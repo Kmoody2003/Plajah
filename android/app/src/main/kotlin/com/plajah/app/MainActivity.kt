@@ -132,7 +132,8 @@ class MainActivity : BridgeActivity() {
         val launchExperience = experienceFor(intent)
         val launchMedia = mediaPayloadFor(intent)
         val launchOrg = PlajahLaunchPlugin.orgFor(intent)
-        if (launchExperience == null && launchMedia == null && launchOrg == null && !isTelevision() && ShellPrefs.isNativeEnabled(this)) {
+        val launchLink = PlajahLaunchPlugin.linkPathFor(intent)
+        if (launchExperience == null && launchMedia == null && launchOrg == null && launchLink == null && !isTelevision() && ShellPrefs.isNativeEnabled(this)) {
             super.onCreate(savedInstanceState)
             startActivity(Intent(this, NativeActivity::class.java)
                 .putExtra("platformContentUrl", intent.getStringExtra("platformContentUrl")))
@@ -161,6 +162,7 @@ class MainActivity : BridgeActivity() {
             launchMedia != null -> "/?open=media"
             launchExperience != null -> "/?view=$launchExperience"
             launchOrg != null -> "/?org=$launchOrg"
+            launchLink != null -> launchLink
             else -> null
         }
         startPath?.let { launchConfig(it) }?.let { config = it }
@@ -384,13 +386,14 @@ class MainActivity : BridgeActivity() {
         if (!televisionMode) pushFoldableStateToWeb(lastFoldFeature)
     }
 
-    /** Warm re-entry (singleTask): a file opened, or an experience icon tapped, while running. */
+    /** Warm re-entry (singleTask): a file opened, an experience icon or a plajah.com link tapped, while running. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent === launchIntent) return
         val plugin = bridge?.getPlugin("PlajahLaunch")?.instance as? PlajahLaunchPlugin ?: return
         mediaPayloadFor(intent)?.let { plugin.emitMedia(it); return }
         PlajahLaunchPlugin.orgFor(intent)?.let { plugin.emitOrg(it); return }
+        PlajahLaunchPlugin.linkPathFor(intent)?.let { plugin.emitLink(it); return }
         experienceFor(intent)?.let { plugin.emitExperience(it) }
     }
 

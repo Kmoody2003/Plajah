@@ -48,7 +48,7 @@ export const heroImage = (url?: string) =>
 
 /** Root of every Elevate surface: sets tokens, voice and the label/size floor. */
 export const EvScope = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(({ className = '', ...rest }, ref) => (
-  <div ref={ref} className={`ev-scope ${className}`} {...rest} />
+  <div ref={ref} className={`ev-scope min-w-0 w-full overflow-x-hidden pb-28 sm:pb-20 ${className}`} {...rest} />
 ));
 EvScope.displayName = 'EvScope';
 
@@ -172,17 +172,17 @@ export const EvModeBar: React.FC<{
     {/* Phones: two rows (back · brand · actions, then the experiences as one horizontal tab strip). sm+: one row. */}
     <div className="max-w-[1240px] mx-auto px-4 sm:px-8 flex flex-wrap sm:flex-nowrap items-center gap-x-4 sm:gap-x-6">
       {onBack && (
-        <button onClick={onBack} aria-label="Back" className="flex items-center justify-center -ml-2 w-10 h-10 sm:w-auto sm:h-auto sm:ml-0 sm:py-3 text-[#A49CB2] hover:text-white transition-colors touch-manipulation">
-          <ChevronLeft size={18} />
+        <button onClick={onBack} aria-label="Back" className="tap flex items-center justify-center -ml-2 min-w-[44px] min-h-[44px] sm:w-auto sm:h-auto sm:ml-0 sm:py-3 text-[#A49CB2] hover:text-white transition-colors touch-manipulation">
+          <ChevronLeft size={20} />
         </button>
       )}
       <EvPlajahMark />
       <span aria-hidden="true" className="hidden sm:block h-4 w-px" style={{ background: EV.line }} />
       <nav aria-label="Page view"
-        className="order-last sm:order-none basis-full sm:basis-auto flex flex-nowrap justify-between sm:justify-start gap-x-5 sm:gap-x-6 sm:flex-1 min-w-0 overflow-x-auto scrollbar-hide overscroll-x-contain -mx-4 px-4 sm:mx-0 sm:px-0"
+        className="order-last sm:order-none basis-full sm:basis-auto flex flex-nowrap justify-between sm:justify-start gap-x-5 sm:gap-x-6 sm:flex-1 min-w-0 overflow-x-auto no-scrollbar scrollbar-hide overscroll-x-contain -mx-4 px-4 sm:mx-0 sm:px-0"
         style={{ scrollSnapType: 'x proximity' }}>
         {modes.map(m => (
-          <button key={m.k} onClick={() => onChange(m.k)} className="ev-tab ev-mode-tab shrink-0 touch-manipulation" style={{ scrollSnapAlign: 'start' }}
+          <button key={m.k} onClick={() => onChange(m.k)} className="ev-tab ev-mode-tab min-h-[44px] shrink-0 touch-manipulation" style={{ scrollSnapAlign: 'start' }}
             aria-current={value === m.k ? 'page' : undefined}>
             {m.label}
           </button>
@@ -208,7 +208,7 @@ export const EvHero: React.FC<{
   uploadingCover?: boolean;
   uploadingLogo?: boolean;
 }> = ({ name, logoUrl, tagline, intro, meta, times, actions, coverUrl, onUploadCover, onUploadLogo, uploadingCover, uploadingLogo }) => (
-  <section className="relative w-full overflow-hidden min-h-[480px] sm:min-h-[600px] flex flex-col justify-end pt-20 sm:pt-28 pb-10 sm:pb-14">
+  <section className="relative w-full min-w-0 overflow-hidden min-h-[380px] sm:min-h-[560px] flex flex-col justify-end pt-16 sm:pt-28 pb-8 sm:pb-14">
     {/* Full-bleed background cover image across the entire top of the page */}
     <div className="absolute inset-0 z-0 pointer-events-none select-none">
       {coverUrl ? (
@@ -246,7 +246,7 @@ export const EvHero: React.FC<{
     {/* Change / Upload Cover Image button anchored in top-right of the full-bleed hero */}
     {onUploadCover && (
       <label
-        className="absolute top-5 right-4 sm:top-6 sm:right-8 z-20 cursor-pointer px-4 py-2 rounded-full text-xs font-bold text-white flex items-center gap-2 shadow-xl transition-all hover:brightness-110"
+        className="absolute top-4 right-4 sm:top-6 sm:right-8 z-20 cursor-pointer min-h-[44px] px-4 py-2 rounded-full text-xs font-bold text-white flex items-center gap-2 shadow-xl transition-all hover:brightness-110"
         style={{
           background: 'rgba(14,12,19,0.78)',
           border: '1px solid rgba(255,255,255,0.2)',
@@ -293,16 +293,16 @@ export const EvHero: React.FC<{
         <h1
           className="ev-display text-white m-0 ev-rise"
           style={{
-            flex: '999 1 560px',
+            flex: '999 1 min(100%, 560px)',
             minWidth: 0,
-            fontSize: 'clamp(3rem, 8vw, 7.5rem)',
+            fontSize: 'clamp(2.25rem, 8vw, 7.5rem)',
             textShadow: '0 10px 36px rgba(0,0,0,0.65)',
             ['--ev-delay' as any]: '80ms',
           }}
         >
           {tagline}
         </h1>
-        <div className="flex flex-col gap-5 pb-2 ev-rise" style={{ flex: '1 1 300px', minWidth: 0, ['--ev-delay' as any]: '220ms' }}>
+        <div className="flex flex-col gap-5 pb-2 ev-rise" style={{ flex: '1 1 min(100%, 300px)', minWidth: 0, ['--ev-delay' as any]: '220ms' }}>
           {intro && <p className="m-0 text-[17px] leading-relaxed text-[#F2EEF6] drop-shadow">{intro}</p>}
           {times && times.length > 0 && (
             <div className="grid gap-x-5 gap-y-2 items-baseline" style={{ gridTemplateColumns: 'auto minmax(0,1fr)' }}>
@@ -329,9 +329,9 @@ export const EvTabs: React.FC<{
   top?: number;
 }> = ({ tabs, value, onChange, top = 0 }) => (
   <div className="sticky z-30 border-b mt-0" style={{ top, background: 'rgba(14,12,19,0.92)', borderColor: EV.line, backdropFilter: 'blur(16px)' }}>
-    <nav aria-label="Sections" className="max-w-[1240px] mx-auto px-4 sm:px-8 flex gap-6 overflow-x-auto scrollbar-hide">
+    <nav aria-label="Sections" className="max-w-[1240px] mx-auto px-4 sm:px-8 flex gap-5 sm:gap-6 overflow-x-auto no-scrollbar scrollbar-hide">
       {tabs.map(t => (
-        <button key={t.k} onClick={() => onChange(t.k)} className="ev-tab" aria-current={value === t.k ? 'page' : undefined}>{t.label}</button>
+        <button key={t.k} onClick={() => onChange(t.k)} className="ev-tab min-h-[44px] shrink-0" aria-current={value === t.k ? 'page' : undefined}>{t.label}</button>
       ))}
     </nav>
   </div>
@@ -350,8 +350,8 @@ export const EvSundaySheet: React.FC<{
   readLabel?: string;
   earlier?: EvSermon[];
 }> = ({ eyebrow, title, byline, verse, onWatch, onRead, readLabel = 'Read along in Verse', earlier }) => (
-  <section className="ev-sheet p-7 sm:p-14 flex flex-wrap gap-12 ev-rise">
-    <div className="flex flex-col gap-4" style={{ flex: '1 1 420px', minWidth: 0 }}>
+  <section className="ev-sheet p-5 sm:p-14 flex flex-wrap gap-8 sm:gap-12 ev-rise">
+    <div className="flex flex-col gap-4" style={{ flex: '1 1 min(100%, 420px)', minWidth: 0 }}>
       <EvLabel>{eyebrow}</EvLabel>
       <h2 className="m-0 ev-display" style={{ fontSize: 'clamp(2.25rem, 4.5vw, 3.25rem)', lineHeight: 1 }}>{title}</h2>
       <div className="text-[15px] ev-muted">{byline}</div>
@@ -367,7 +367,7 @@ export const EvSundaySheet: React.FC<{
       </div>
     </div>
     {earlier && earlier.length > 0 && (
-      <div className="flex flex-col" style={{ flex: '1 1 360px', minWidth: 0 }}>
+      <div className="flex flex-col" style={{ flex: '1 1 min(100%, 360px)', minWidth: 0 }}>
         <EvLabel className="pb-2" style={{ color: EV.vellumMuted }}>Earlier in the series</EvLabel>
         <div className="ev-rule" style={{ borderTop: '1px solid rgba(34,28,20,0.12)' }}>
           {earlier.map(s => (
@@ -385,9 +385,9 @@ export const EvSundaySheet: React.FC<{
 
 /** Numbered index of ministries / departments. */
 export const EvIndexList: React.FC<{ items: { id: string; name: string; when?: string; onClick?: () => void }[] }> = ({ items }) => (
-  <div className="grid gap-x-10" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
+  <div className="grid gap-x-10" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))' }}>
     {items.map((m, i) => (
-      <button key={m.id} onClick={m.onClick} className="ev-row-link ev-rise text-left grid gap-3 items-baseline py-5 px-1" style={{ gridTemplateColumns: '44px minmax(0,1fr) auto', borderTop: `1px solid ${EV.line}`, ['--ev-delay' as any]: `${Math.min(i, 10) * 45}ms` }}>
+      <button key={m.id} onClick={m.onClick} className="ev-row-link ev-rise min-h-[52px] text-left grid gap-3 items-baseline py-4 sm:py-5 px-1" style={{ gridTemplateColumns: '40px minmax(0,1fr) auto', borderTop: `1px solid ${EV.line}`, ['--ev-delay' as any]: `${Math.min(i, 10) * 45}ms` }}>
         <span className="ev-num text-[15px] text-[#A49CB2]">{String(i + 1).padStart(2, '0')}</span>
         <span className="ev-title text-[22px] sm:text-2xl text-white truncate">{m.name}</span>
         {m.when && <span className="text-[13px] text-[#A49CB2] text-right">{m.when}</span>}
@@ -417,14 +417,14 @@ export const EvLectioSheet: React.FC<{
   onAddNote?: () => void;
   footnote?: string;
 }> = ({ planLabel, progressLabel, reference, verses, notes, onContinue, onAddNote, footnote }) => (
-  <section aria-label="Verse — today's reading" className="ev-sheet ev-rise p-7 sm:p-12 flex flex-col gap-5">
+  <section aria-label="Verse — today's reading" className="ev-sheet ev-rise p-5 sm:p-12 flex flex-col gap-5">
     <div className="flex flex-wrap justify-between gap-2">
       <EvLabel>{planLabel}</EvLabel>
       {progressLabel && <EvLabel style={{ color: EV.vellumMuted }}>{progressLabel}</EvLabel>}
     </div>
-    <h2 className="m-0 ev-display" style={{ fontSize: 'clamp(2rem, 4vw, 2.75rem)', lineHeight: 1 }}>{reference}</h2>
-    <div className="flex flex-wrap gap-7">
-      <div className="ev-scripture text-[20px] sm:text-[22px] leading-[1.7]" style={{ flex: '999 1 360px', minWidth: 0 }}>
+    <h2 className="m-0 ev-display" style={{ fontSize: 'clamp(1.75rem, 4vw, 2.75rem)', lineHeight: 1 }}>{reference}</h2>
+    <div className="flex flex-wrap gap-6 sm:gap-7">
+      <div className="ev-scripture text-[18px] sm:text-[22px] leading-[1.7]" style={{ flex: '999 1 min(100%, 360px)', minWidth: 0 }}>
         {verses.map(v => (
           <React.Fragment key={v.n}>
             <sup className="ev-verse">{v.n}</sup>
@@ -435,7 +435,7 @@ export const EvLectioSheet: React.FC<{
         ))}
       </div>
       {notes && notes.length > 0 && (
-        <aside aria-label="Margin notes" className="flex flex-col gap-4 pl-5" style={{ flex: '1 1 200px', minWidth: 0, borderLeft: '1px solid rgba(34,28,20,0.16)' }}>
+        <aside aria-label="Margin notes" className="flex flex-col gap-4 pt-4 md:pt-0 md:pl-5 border-t md:border-t-0 md:border-l border-[rgba(34,28,20,0.16)]" style={{ flex: '1 1 min(100%, 200px)', minWidth: 0 }}>
           <EvLabel style={{ color: EV.vellumMuted }}>In the margin</EvLabel>
           {notes.map((n, i) => (
             <div key={i} className="flex flex-col gap-1">
@@ -486,7 +486,7 @@ export const EvRunSheet: React.FC<{ title: string; subtitle?: string; cues: EvCu
 
 /** KPI strip: big tabular numerals between hairlines, no boxes. */
 export const EvKpiStrip: React.FC<{ items: { label: string; value: string; note?: string; tone?: 'up' | 'warn' | 'flat' }[] }> = ({ items }) => (
-  <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', borderTop: `1px solid ${EV.line}`, borderBottom: `1px solid ${EV.line}` }}>
+  <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 145px), 1fr))', borderTop: `1px solid ${EV.line}`, borderBottom: `1px solid ${EV.line}` }}>
     {items.map(k => (
       <div key={k.label} className="py-5 pr-4 flex flex-col gap-1">
         <div className="text-[13px] text-[#A49CB2]">{k.label}</div>

@@ -145,14 +145,14 @@ body.theme-light {
   color: var(--accent-color) !important; /* Orange for contrast on light backgrounds */
 }
 
-.theme-light .bg-black {
+.theme-light .bg-black:not([data-keep-dark], [data-keep-dark] *, .pj-dark-stage, .pj-dark-stage *) {
   background-color: var(--card-bg) !important;
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
   color: var(--text-primary) !important;
 }
 
-.theme-light svg {
+.theme-light svg:where(:not([class*="text-"]):not(.pj-dark-stage *)) {
   color: var(--text-secondary) !important;
   stroke: var(--text-secondary) !important;
 }
@@ -161,10 +161,10 @@ body.theme-light {
    hover:bg-white/[0.07] on every nav row and forced a grey slab + hard border + bevel on it.
    Match only classes that START a token, and never force a border or shadow here — the refined
    glass lives in styles/theme-system.css. */
-.theme-light .m3-card,
-.theme-light .glass-morphism,
-.theme-light :is([class^="bg-white/"], [class*=" bg-white/"]):not(img, video, canvas, .pj-no-frost, [data-keep-dark], .absolute.inset-0, [class*="aspect-"] *, [class*="thumb" i] *, [class*="poster" i] *, figure *),
-.theme-light :is([class^="bg-black/"], [class*=" bg-black/"]):not(img, video, canvas, .pj-no-frost, [data-keep-dark], .absolute.inset-0, [class*="aspect-"] *, [class*="thumb" i] *, [class*="poster" i] *, figure *) {
+.theme-light .m3-card:not([data-keep-dark], [data-keep-dark] *, .pj-dark-stage, .pj-dark-stage *),
+.theme-light .glass-morphism:not([data-keep-dark], [data-keep-dark] *, .pj-dark-stage, .pj-dark-stage *),
+.theme-light :is([class^="bg-white/"], [class*=" bg-white/"]):not(img, video, canvas, .pj-no-frost, [data-keep-dark], [data-keep-dark] *, .pj-dark-stage, .pj-dark-stage *, .absolute.inset-0, [class*="aspect-"] *, [class*="thumb" i] *, [class*="poster" i] *, figure *),
+.theme-light :is([class^="bg-black/"], [class*=" bg-black/"]):not(img, video, canvas, .pj-no-frost, [data-keep-dark], [data-keep-dark] *, .pj-dark-stage, .pj-dark-stage *, .absolute.inset-0, [class*="aspect-"] *, [class*="thumb" i] *, [class*="poster" i] *, figure *) {
   background-color: var(--card-bg) !important;
   backdrop-filter: blur(16px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
@@ -193,18 +193,20 @@ body.theme-light {
   color: rgba(255, 140, 0, 0.6) !important;
 }
 
-.theme-light .bg-white\/5,
-.theme-light .bg-white\/10,
-.theme-light .bg-white\/20,
-.theme-light .bg-white\/\[0\.02\],
-.theme-light .bg-white\/\[0\.03\],
-.theme-light .bg-white\/\[0\.05\],
-.theme-light .bg-\[\#0a0a0a\],
-.theme-light .bg-\[\#111\],
-.theme-light .bg-\[\#020202\],
-.theme-light .bg-\[\#050505\],
-.theme-light .bg-\[\#080808\],
-.theme-light .bg-\[\#161616\] {
+.theme-light :is(
+  .bg-white\/5,
+  .bg-white\/10,
+  .bg-white\/20,
+  .bg-white\/\[0\.02\],
+  .bg-white\/\[0\.03\],
+  .bg-white\/\[0\.05\],
+  .bg-\[\#0a0a0a\],
+  .bg-\[\#111\],
+  .bg-\[\#020202\],
+  .bg-\[\#050505\],
+  .bg-\[\#080808\],
+  .bg-\[\#161616\]
+):not([data-keep-dark], [data-keep-dark] *, .pj-dark-stage, .pj-dark-stage *) {
   background-color: var(--card-bg) !important;
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
@@ -327,7 +329,7 @@ body.theme-pastel::before {
 .theme-pastel .comment-text,
 .theme-pastel .text-sm.font-medium.text-white\/60,
 .theme-pastel textarea,
-.theme-pastel input:not([type="file"]):not([type="checkbox"]):not([type="radio"]) {
+.theme-pastel input:not([type="file"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
   font-family: var(--font-handwritten) !important;
   font-size: 1.2rem !important;
   color: #000000 !important;
@@ -377,7 +379,7 @@ body.theme-pastel::before {
   opacity: 0.8;
 }
 
-.theme-pastel svg {
+.theme-pastel svg:where(:not([class*="text-"]):not(.pj-dark-stage *)) {
   color: var(--text-primary) !important;
   stroke: var(--text-primary) !important;
 }

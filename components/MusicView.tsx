@@ -86,6 +86,23 @@ const TrackShare: React.FC<{ albumId: string; album?: Album; track: { id: string
     />
   </div>
 );
+// A clear, always-visible share control on album and curated-playlist covers. Playlists share as
+// type=playlist so the link opens that playlist's track list (not the home screen).
+const CoverShare: React.FC<{ id: string; title?: string; artist?: string; cover?: string; playlist?: boolean }> = ({ id, title, artist, cover, playlist }) => (
+  <div className="absolute top-2 right-2 z-10" onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
+    <ShareButton
+      title={title || ''}
+      artist={artist}
+      text={shareText(title, artist)}
+      url={buildShareUrl(playlist ? 'playlist' : 'album', id)}
+      showModeUrl={playlist ? undefined : buildShowUrl(id)}
+      imageUrl={cover}
+      contentType={playlist ? 'music' : 'album'}
+      iconSize={14}
+      className="!w-9 !h-9 !p-0 inline-flex items-center justify-center rounded-full bg-black/60 backdrop-blur-md border border-white/25 text-white shadow-lg hover:bg-[#D40055] hover:border-transparent transition-colors"
+    />
+  </div>
+);
 const shareTrack = (albumId: string, track: { id: string; title?: string; artist?: string }) => {
   shareAsset('track', albumId, {
     title: track.title,
@@ -2019,6 +2036,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                            <div key={`rec_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
                              <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/10 shadow-xl relative">
                                <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                               <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} />
                                <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/75 border border-small-orange/40 text-[7px] font-black uppercase tracking-widest text-small-orange">
                                  Chora
                                </span>
@@ -2123,6 +2141,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                            <div key={`follow_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
                              <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/5 shadow-xl relative">
                                <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                               <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} />
                              </div>
                              <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{album.title}</h4>
                              <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{album.artist}</p>
@@ -2477,8 +2496,10 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                     </div>
                     <AdaptiveGrid phone={2} tablet={3} desktop={4} gap="1.5rem">
                       {curatedPlaylists.map(pl => (
-                        <button
-                          key={pl.id} 
+                        <div
+                          key={pl.id}
+                          role="button"
+                          tabIndex={0}
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -2497,7 +2518,8 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                           }}
                           className="group text-left cursor-pointer p-3 bg-white/[0.03] border border-white/5 rounded-3xl hover:bg-white/[0.08] transition-all"
                         >
-                           <div className="aspect-square rounded-2xl overflow-hidden mb-4 bg-black/40 flex items-center justify-center p-4 group-hover:scale-[1.02] transition-transform">
+                           <div className="relative aspect-square rounded-2xl overflow-hidden mb-4 bg-black/40 flex items-center justify-center p-4 group-hover:scale-[1.02] transition-transform">
+                              <CoverShare id={pl.id} title={pl.title} artist={pl.authorName || 'Curator'} cover={pl.coverImage} playlist />
                               {pl.coverImage ? (
                                   <img src={thumb(coverGridSrc(pl), THUMB.card) || undefined} className="w-full h-full object-cover rounded-xl pointer-events-none" loading="lazy" decoding="async" />
                               ) : (
@@ -2506,7 +2528,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                            </div>
                            <h4 className="text-xs font-black uppercase tracking-widest truncate mb-1">{pl.title}</h4>
                            <p className="text-[9px] font-bold text-white/40 uppercase tracking-widest truncate">by {pl.authorName}</p>
-                        </button>
+                        </div>
                       ))}
                     </AdaptiveGrid>
                   </section>
@@ -2957,7 +2979,8 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                               onClick={() => onSelectAlbum({ id: pl.id, ownerId: pl.ownerId, title: pl.title, artist: pl.authorName || 'Curator', coverImage: pl.coverImage || '', tracks: pl.tracks || [], type: 'MUSIC', subType: 'PLAYLIST', createdAt: pl.timestamp, isPublic: true } as any)}
                               className="group cursor-pointer p-4 bg-white/[0.03] border border-white/5 rounded-3xl hover:bg-white/[0.08] transition-all text-center"
                             >
-                              <div className="aspect-square rounded-2xl overflow-hidden mb-4 bg-black/40 flex items-center justify-center group-hover:scale-[1.02] transition-transform">
+                              <div className="relative aspect-square rounded-2xl overflow-hidden mb-4 bg-black/40 flex items-center justify-center group-hover:scale-[1.02] transition-transform">
+                                <CoverShare id={pl.id} title={pl.title} artist={pl.authorName || 'Curator'} cover={pl.coverImage} playlist />
                                 {pl.coverImage
                                   ? <img src={thumb(coverGridSrc(pl), THUMB.card) || undefined} onError={onThumbError(pl.coverImage)} className="w-full h-full object-cover rounded-xl" loading="lazy" decoding="async" />
                                   : <ListMusic size={48} className="text-white/10 group-hover:text-small-orange transition-colors" />
@@ -3145,6 +3168,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                           <div key={album.id} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
                             <div className="aspect-square rounded-3xl overflow-hidden mb-4 shadow-2xl border border-white/5 relative">
                               <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                              <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} />
                               <div className="absolute bottom-2 left-2 flex items-center gap-1 px-2 py-1 bg-black/70 backdrop-blur-sm rounded-lg">
                                 <HeadphonesIcon size={9} className="text-white/70" />
                                 <span className="text-[9px] font-black text-white/70">{fmtPlays(album.playCount ?? 0)}</span>

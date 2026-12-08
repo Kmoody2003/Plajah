@@ -22,6 +22,8 @@ interface ProfileSupportRailProps {
   merch: MerchItem[];
   isOwnProfile: boolean;
   isMobile: boolean;
+  /** One column, no top margin — sits beside the featured project in the Option A header. */
+  stacked?: boolean;
   onOpenSanctuary: () => void;
   onOpenMerch: () => void;
 }
@@ -67,6 +69,7 @@ const ProfileSupportRail: React.FC<ProfileSupportRailProps> = ({
   merch,
   isOwnProfile,
   isMobile,
+  stacked = false,
   onOpenSanctuary,
   onOpenMerch,
 }) => {
@@ -81,7 +84,7 @@ const ProfileSupportRail: React.FC<ProfileSupportRailProps> = ({
   if (!showSanctuary && !showMerch && !showGoal) return null;
 
   const cells = [showSanctuary, showMerch, showGoal].filter(Boolean).length;
-  const gridCols = isMobile || cells === 1 ? 'grid-cols-1' : cells === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-3';
+  const gridCols = isMobile || stacked || cells === 1 ? 'grid-cols-1' : cells === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 lg:grid-cols-3';
 
   const pct = campaign && campaign.goalAmount > 0
     ? Math.min(100, Math.round((campaign.raisedAmount / campaign.goalAmount) * 100))
@@ -89,7 +92,7 @@ const ProfileSupportRail: React.FC<ProfileSupportRailProps> = ({
   const daysLeft = campaign?.deadline ? Math.max(0, Math.ceil((campaign.deadline - Date.now()) / 86400000)) : null;
 
   return (
-    <div className={`mt-5 grid gap-3 ${gridCols}`}>
+    <div className={`${stacked ? '' : 'mt-5'} grid gap-3 ${gridCols}`}>
       {/* ── Sanctuary ── */}
       {showSanctuary && (
         <section className="flex min-w-0 flex-col rounded-3xl border border-white/10 bg-white/[0.035] p-4">

@@ -25,6 +25,7 @@ import PublicPartiesRow from './party/PublicPartiesRow';
 import ChannelQrBug from './tv/ChannelQrBug';
 import { buildShareUrl } from '../services/deepLinkService';
 
+import UserNameLink from './UserNameLink';
 interface LiveHubViewProps {
   onBack: () => void;
   currentUser: FirebaseUser | null;
@@ -690,7 +691,7 @@ const LiveHubView: React.FC<LiveHubViewProps> = ({ onBack, currentUser, onJoinPo
                     <div className="p-3 space-y-1">
                       <p className="text-sm font-black text-white truncate">{f.title}</p>
                       <div className="flex items-center gap-2 text-white/30 text-[10px]">
-                        <span className="font-semibold">{f.ownerName}</span>
+                        <UserNameLink uid={(f as any).ownerId} className="font-semibold">{f.ownerName}</UserNameLink>
                         {ended && <><span>·</span><Clock size={9} /><span>{ended}</span></>}
                       </div>
                     </div>

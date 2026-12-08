@@ -47,9 +47,9 @@ const SkeletonRow: React.FC = () => (
 );
 
 const Header: React.FC<{ icon: React.ReactNode; title: string; onSeeAll?: () => void }> = ({ icon, title, onSeeAll }) => (
-  <div className="flex items-center justify-between mb-3">
-    <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40 flex items-center gap-2">{icon} {title}</h2>
-    {onSeeAll && <button onClick={onSeeAll} className="text-[9px] font-black uppercase tracking-widest text-small-orange/70 hover:text-small-orange focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded">See all →</button>}
+  <div className="flex items-center justify-between gap-2 mb-3">
+    <h2 className="text-[11px] font-black uppercase tracking-wider flex items-center gap-2" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{icon} {title}</h2>
+    {onSeeAll && <button onClick={onSeeAll} className="min-h-[44px] px-2 text-[11px] font-black uppercase tracking-wider text-small-orange/90 hover:text-small-orange focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded">See all →</button>}
   </div>
 );
 
@@ -77,14 +77,14 @@ const OrgMediaShelves: React.FC<Props> = ({ org, isOwner, canManage, onOrgChange
     <div className="mt-3 flex flex-wrap items-center gap-2">
       {org.creatorId && !uids.includes(org.creatorId) && (
         <button disabled={busy} onClick={() => link([...(org.contentUids || []), org.creatorId])}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/5 border border-white/10 text-[10px] font-black uppercase tracking-widest text-white/70 hover:text-white hover:bg-white/10 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-          {busy ? <Loader2 size={12} className="animate-spin" /> : <Link2 size={12} className="text-small-orange" />} Use my personal channel
+          className="min-h-[44px] flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/5 border border-white/10 text-[11px] font-black uppercase tracking-wider text-white/80 hover:text-white hover:bg-white/10 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Link2 size={13} className="text-small-orange" />} Use my personal channel
         </button>
       )}
       {(org.contentUids || []).map(u => (
-        <span key={u} className="flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-white/5 border border-white/10 text-[9px] font-black uppercase tracking-widest text-white/50">
+        <span key={u} className="min-h-[44px] flex items-center gap-1.5 pl-3.5 pr-1.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] font-bold uppercase tracking-wider text-white/70">
           Linked channel{u === org.creatorId ? ' (you)' : ''}
-          <button disabled={busy} aria-label="Unlink channel" onClick={() => link((org.contentUids || []).filter(x => x !== u))} className="p-1 rounded-full hover:bg-white/10"><X size={10} /></button>
+          <button disabled={busy} aria-label="Unlink channel" onClick={() => link((org.contentUids || []).filter(x => x !== u))} className="tap min-w-[36px] min-h-[36px] rounded-full hover:bg-white/10"><X size={13} /></button>
         </span>
       ))}
     </div>
@@ -112,15 +112,15 @@ const OrgMediaShelves: React.FC<Props> = ({ org, isOwner, canManage, onOrgChange
         <section className="mt-8">
           <Header icon={<Film size={12} className="text-small-orange" />} title="Recent videos" onSeeAll={seeAll} />
           {loading ? <SkeletonRow /> : (
-            <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 snap-x">
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2 -mx-1 px-1 snap-x">
               {videos.map(v => (
-                <button key={v.id} onClick={() => onOpenVideo?.(v)} className="w-52 shrink-0 text-left snap-start group focus:outline-none">
+                <button key={v.id} onClick={() => onOpenVideo?.(v)} className="w-[68vw] max-w-[14rem] sm:w-52 shrink-0 text-left snap-start group focus:outline-none">
                   <div className="relative aspect-video rounded-2xl overflow-hidden bg-[#111] border border-white/10 group-focus-visible:ring-2 group-focus-visible:ring-white">
-                    <MediaThumb src={vidThumb(v)} alt="" className="group-hover:scale-105 transition-transform" fallback={<div className="absolute inset-0 grid place-items-center"><Film size={22} className="text-white/20" /></div>} />
-                    {!!dur(v.duration) && <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-black text-white">{dur(v.duration)}</span>}
+                    <MediaThumb src={vidThumb(v)} alt="" className="group-hover:scale-105 transition-transform" fallback={<div className="absolute inset-0 grid place-items-center"><Film size={22} className="text-white/25" /></div>} />
+                    {!!dur(v.duration) && <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded bg-black/80 text-[11px] font-bold text-white">{dur(v.duration)}</span>}
                   </div>
                   <p className="text-xs font-bold text-white mt-2 line-clamp-2 leading-snug">{v.title}</p>
-                  <p className="text-[10px] text-white/35 mt-0.5">{age(tsOf(v.timestamp))}</p>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{age(tsOf(v.timestamp))}</p>
                 </button>
               ))}
             </div>
@@ -132,15 +132,15 @@ const OrgMediaShelves: React.FC<Props> = ({ org, isOwner, canManage, onOrgChange
         <section className="mt-8">
           <Header icon={<Disc3 size={12} className="text-small-orange" />} title="Releases" onSeeAll={seeAll} />
           {loading ? <SkeletonRow /> : (
-            <div className="flex gap-3 overflow-x-auto pb-2 -mx-1 px-1 snap-x">
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2 -mx-1 px-1 snap-x">
               {releases.map(r => (
-                <button key={r.key} onClick={() => openRelease(r)} className="w-40 shrink-0 text-left snap-start group focus:outline-none">
+                <button key={r.key} onClick={() => openRelease(r)} className="w-[46vw] max-w-[11rem] sm:w-40 shrink-0 text-left snap-start group focus:outline-none">
                   <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#111] border border-white/10 group-focus-visible:ring-2 group-focus-visible:ring-white">
-                    <MediaThumb src={r.cover} alt="" className="group-hover:scale-105 transition-transform" fallback={<div className="absolute inset-0 grid place-items-center"><Disc3 size={24} className="text-white/20" /></div>} />
-                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[8px] font-black uppercase tracking-widest text-white">{r.label}</span>
+                    <MediaThumb src={r.cover} alt="" className="group-hover:scale-105 transition-transform" fallback={<div className="absolute inset-0 grid place-items-center"><Disc3 size={24} className="text-white/25" /></div>} />
+                    <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded bg-black/80 text-[11px] font-bold uppercase tracking-wider text-white">{r.label}</span>
                   </div>
                   <p className="text-xs font-bold text-white mt-2 line-clamp-2 leading-snug">{r.title}</p>
-                  <p className="text-[10px] text-white/35 mt-0.5 truncate">{age(r.ts)}{r.subtitle ? ` · ${r.subtitle}` : ''}</p>
+                  <p className="text-[11px] mt-0.5 truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{age(r.ts)}{r.subtitle ? ` · ${r.subtitle}` : ''}</p>
                 </button>
               ))}
             </div>

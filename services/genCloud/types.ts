@@ -13,6 +13,7 @@ export type Lane = 'standard' | 'premium';
 
 export type EngineId =
   | 'spark-image' | 'pro-image' | 'ultra-image' | 'edit-image'
+  | 'creative-upscale' | 'crisp-upscale'
   | 'motion-lite' | 'motion' | 'motion-pro' | 'motion-multi'
   | 'cinema' | 'cinema-4k'
   | 'voice' | 'voice-studio';

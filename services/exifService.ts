@@ -20,8 +20,12 @@ export interface ExifData {
   shutter?: string;        // '1/250 s'
   iso?: string;            // 'ISO 400'
   dateTaken?: string;
+  /** Parsed capture timestamp in ms since epoch, when dateTaken is valid. */
+  takenAtMs?: number;
   dimensions?: string;     // '6000 × 4000'
   software?: string;
+  /** Optional GPS coordinates parsed from the GPS IFD (only stored when user opts in). */
+  gps?: { lat: number; lng: number };
 }
 
 // EXIF tag ids we care about (in the TIFF/EXIF IFDs)
@@ -39,6 +43,7 @@ const TAGS: Record<number, keyof RawTags> = {
   0xa003: 'pixelYDimension',
   0xa434: 'lensModel',
   0x8769: 'exifIFDPointer',
+  0x8825: 'gpsIFDPointer',
 };
 
 interface RawTags {
@@ -55,6 +60,11 @@ interface RawTags {
   pixelYDimension?: number;
   lensModel?: string;
   exifIFDPointer?: number;
+  gpsIFDPointer?: number;
+  gpsLatRef?: string;
+  gpsLat?: [number, number, number];
+  gpsLngRef?: string;
+  gpsLng?: [number, number, number];
 }
 
 function readString(view: DataView, offset: number, length: number): string {
@@ -107,6 +117,51 @@ function parseIFD(view: DataView, tiffStart: number, dirStart: number, little: b
     tags.exifIFDPointer = undefined;
     try { parseIFD(view, tiffStart, tiffStart + ptr, little, tags); } catch { /* ignore */ }
   }
+
+  // Recurse into the GPS sub-IFD if present
+  if (tags.gpsIFDPointer && tags.gpsIFDPointer !== dirStart - tiffStart) {
+    const ptr = tags.gpsIFDPointer;
+    tags.gpsIFDPointer = undefined;
+    try { parseGpsIFD(view, tiffStart, tiffStart + ptr, little, tags); } catch { /* ignore */ }
+  }
+}
+
+function parseGpsIFD(view: DataView, tiffStart: number, dirStart: number, little: boolean, tags: RawTags): void {
+  const entries = view.getUint16(dirStart, little);
+  const readDms = (valOff: number): [number, number, number] => {
+    const readRat = (o: number) => {
+      const n = view.getUint32(o, little);
+      const d = view.getUint32(o + 4, little);
+      return d ? n / d : n;
+    };
+    return [readRat(valOff), readRat(valOff + 8), readRat(valOff + 16)];
+  };
+  for (let i = 0; i < entries; i++) {
+    const entry = dirStart + 2 + i * 12;
+    const tagId = view.getUint16(entry, little);
+    const type = view.getUint16(entry + 2, little);
+    const count = view.getUint32(entry + 4, little);
+    const typeSize: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8 };
+    const byteLen = (typeSize[type] ?? 1) * count;
+    const valueOffset = byteLen > 4 ? tiffStart + view.getUint32(entry + 8, little) : entry + 8;
+    try {
+      if (tagId === 0x0001 && type === 2) tags.gpsLatRef = readString(view, valueOffset, count);
+      else if (tagId === 0x0002 && type === 5 && count >= 3) tags.gpsLat = readDms(valueOffset);
+      else if (tagId === 0x0003 && type === 2) tags.gpsLngRef = readString(view, valueOffset, count);
+      else if (tagId === 0x0004 && type === 5 && count >= 3) tags.gpsLng = readDms(valueOffset);
+    } catch { /* ignore */ }
+  }
+}
+
+export function parseExifDateMs(raw?: string): number | undefined {
+  if (!raw) return undefined;
+  const m = raw.trim().match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) return undefined;
+  const yr = Number(m[1]), mo = Number(m[2]) - 1, dy = Number(m[3]);
+  const hr = m[4] ? Number(m[4]) : 12, mn = m[5] ? Number(m[5]) : 0, sc = m[6] ? Number(m[6]) : 0;
+  if (yr < 1970 || yr > 2100 || mo < 0 || mo > 11 || dy < 1 || dy > 31) return undefined;
+  const ms = new Date(yr, mo, dy, hr, mn, sc).getTime();
+  return Number.isFinite(ms) ? ms : undefined;
 }
 
 function tagsToExif(t: RawTags): ExifData | null {
@@ -123,10 +178,35 @@ function tagsToExif(t: RawTags): ExifData | null {
   }
   if (t.iso) exif.iso = `ISO ${t.iso}`;
   const date = t.dateTimeOriginal || t.dateTime;
-  if (date) exif.dateTaken = date.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3');
+  if (date) {
+    exif.dateTaken = date.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3');
+    const ms = parseExifDateMs(date);
+    if (ms !== undefined) exif.takenAtMs = ms;
+  }
   if (t.pixelXDimension && t.pixelYDimension) exif.dimensions = `${t.pixelXDimension} × ${t.pixelYDimension}`;
   if (t.software) exif.software = t.software;
+  if (t.gpsLat && t.gpsLng) {
+    const toDec = ([d, m, s]: [number, number, number], ref?: string) => {
+      const dec = d + m / 60 + s / 3600;
+      return ref === 'S' || ref === 'W' ? -dec : dec;
+    };
+    const lat = toDec(t.gpsLat, t.gpsLatRef);
+    const lng = toDec(t.gpsLng, t.gpsLngRef);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0)) {
+      exif.gps = { lat: Math.round(lat * 1e5) / 1e5, lng: Math.round(lng * 1e5) / 1e5 };
+    }
+  }
   return Object.keys(exif).length ? exif : null;
+}
+
+/** Parse EXIF from a local File/Blob (reads only the first 256 KB header). Never throws. */
+export async function parseExifFromFile(file: Blob): Promise<ExifData | null> {
+  try {
+    const buf = await file.slice(0, 262144).arrayBuffer();
+    return parseExifFromBuffer(buf);
+  } catch {
+    return null;
+  }
 }
 
 /** Parse EXIF from a JPEG ArrayBuffer. Returns null if none found. */

@@ -125,6 +125,21 @@ import TelaAssignmentBuilder from './TelaAssignmentBuilder';
 import TelaStyleEraLibrary from './TelaStyleEraLibrary';
 import { instantiateStyleEraDocument } from '../../services/telaStyleEraLibrary';
 import TelaHome, { type TelaHomeDocumentKind } from './TelaHome';
+import {
+  TuttoKeyboardTextBar,
+  TuttoMobileHome,
+  TuttoMobileInspector,
+  TuttoMobilePagePill,
+  TuttoMobileToolDock,
+  TuttoMobileTopBar,
+  TuttoSelectionPill,
+} from './TuttoMobileChrome';
+import {
+  computeFitZoom,
+  useTuttoViewport,
+  useVisualViewportKeyboard,
+  type TuttoSheetId,
+} from '../../services/tela/tuttoMobileLayout';
 import type { TelaStyleEra } from '../../services/telaStyleEraLibrary';
 import TelaPublicationLibrary from './TelaPublicationLibrary';
 import { instantiatePublicationPage, type TelaPublicationTemplate } from '../../services/telaPublicationTemplates';
@@ -589,6 +604,39 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   const [studioAiProgress, setStudioAiProgress] = useState<TelaModelProgress | null>(null);
   const [studioMaskBusy, setStudioMaskBusy] = useState(false);
   const [studioZoom, setStudioZoom] = useState(1);
+  // Tutto responsive mobile & foldable layout + soft-keyboard inset tracking (< 1024px)
+  const tuttoViewport = useTuttoViewport();
+  const tuttoKeyboard = useVisualViewportKeyboard();
+  const isMobileShell = tuttoViewport.isMobileShell;
+  const [mobileSheet, setMobileSheet] = useState<TuttoSheetId>(null);
+  const [mobileFoldableTab, setMobileFoldableTab] = useState<'layers' | 'style' | 'export'>('layers');
+  const [mobileTextEditingId, setMobileTextEditingId] = useState<string | null>(null);
+  const lastMobileFitKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (editingText) setMobileTextEditingId(editingText);
+  }, [editingText]);
+  useEffect(() => {
+    if (isMobileShell && posture === 'BOARD') {
+      setPosture('STUDIO');
+      setStudioDocView('focus');
+    }
+  }, [isMobileShell, posture]);
+  useEffect(() => {
+    if (!studioSel) setMobileTextEditingId(null);
+  }, [studioSel]);
+  useEffect(() => {
+    if (!isMobileShell || showHome || !doc) return;
+    const frame = (activeFrameId ? doc.frames.find(f => f.id === activeFrameId) : null) || doc.frames[0];
+    if (!frame) return;
+    const dev = frame.deviceIds.map(id => doc.devices[id]).find(Boolean);
+    const fw = dev?.type === 'VECTOR' ? dev.width : dev?.type === 'IMAGE' ? dev.width : frame.w;
+    const fh = dev?.type === 'VECTOR' ? dev.height : dev?.type === 'IMAGE' ? dev.height : frame.h;
+    const fitKey = `${doc.id}:${frame.id}:${tuttoViewport.mode}`;
+    if (lastMobileFitKeyRef.current === fitKey) return;
+    lastMobileFitKeyRef.current = fitKey;
+    const availH = Math.max(200, tuttoViewport.height - tuttoViewport.topBarHeight - (tuttoViewport.dockMode === 'bottom' ? 96 : 24));
+    setStudioZoom(computeFitZoom(tuttoViewport.canvasWidth, availH, fw, fh, { x: 24, y: 28 }));
+  }, [isMobileShell, showHome, doc, activeFrameId, tuttoViewport.mode, tuttoViewport.canvasWidth, tuttoViewport.height, tuttoViewport.topBarHeight, tuttoViewport.dockMode]);
   const [studioUnit, setStudioUnit] = useState<StudioUnit>('PX');
   const [studioSnap, setStudioSnap] = useState(true);
   const [studioSafeArea, setStudioSafeArea] = useState<StudioSafeArea>('NONE');
@@ -2954,6 +3002,46 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
     openDoc(next); setShowHome(false); if(kind==='BOARD')setPosture('BOARD');
   };
 
+  const createMobileDesignDoc = async (title = 'Untitled design') => {
+    const cur = docRef.current; if (cur) await saveTelaDoc(cur);
+    const ownerId = auth.currentUser?.uid || 'local';
+    const now = Date.now();
+    const p = PRESETS.LETTER;
+    const vecDev: TelaVectorDevice = { id: uid('dev'), type: 'VECTOR', name: 'Artboard 1', width: p.w, height: p.h, objects: [] };
+    const frame: TelaFrame = { id: uid('frame'), kind: 'PAPER', preset: 'LETTER', x: 0, y: 0, w: p.w, h: p.h, deviceIds: [vecDev.id], label: 'Page 1' };
+    openDoc({ schemaVersion: TELA_SCHEMA_VERSION, id: newTelaId(), ownerId, title, frames: [frame], devices: { [vecDev.id]: vecDev }, bindings: [], createdAt: now, updatedAt: now });
+    setPosture('STUDIO');
+    setStudioDocView('focus');
+    setShowHome(false);
+  };
+
+  const createMobileComicDoc = async () => {
+    const cur = docRef.current; if (cur) await saveTelaDoc(cur);
+    const ownerId = auth.currentUser?.uid || 'local';
+    const now = Date.now();
+    const comicPage = createComicPageFromPreset('action-4-grid', 1);
+    const comicSize = PRESETS.COMIC_US || { w: 636, h: 984, label: 'US Modern Comic' };
+    const overlayVec: TelaVectorDevice = { id: uid('dev'), type: 'VECTOR', name: `${comicPage.title} Overlay`, width: comicSize.w, height: comicSize.h, objects: [] };
+    const frame: TelaFrame = { id: uid('frame'), kind: 'PAPER', preset: 'COMIC_US', x: 0, y: 0, w: comicSize.w, h: comicSize.h, orientation: 'PORTRAIT', deviceIds: [overlayVec.id], label: comicPage.title, isComicPage: true, comicPageSnapshot: comicPage };
+    openDoc({ schemaVersion: TELA_SCHEMA_VERSION, id: newTelaId(), ownerId, title: 'Untitled comic', frames: [frame], devices: { [overlayVec.id]: overlayVec }, bindings: [], createdAt: now, updatedAt: now });
+    setPosture('STUDIO');
+    setStudioDocView('focus');
+    setShowHome(false);
+  };
+
+  const fitMobileCanvas = () => {
+    const cur = docRef.current;
+    if (!cur) return;
+    if (posture === 'BOARD') { fitAll(); return; }
+    const frame = (activeFrameId ? cur.frames.find(f => f.id === activeFrameId) : null) || cur.frames[0];
+    if (!frame) return;
+    const dev = frame.deviceIds.map(id => cur.devices[id]).find(Boolean);
+    const fw = dev?.type === 'VECTOR' ? dev.width : dev?.type === 'IMAGE' ? dev.width : frame.w;
+    const fh = dev?.type === 'VECTOR' ? dev.height : dev?.type === 'IMAGE' ? dev.height : frame.h;
+    const availH = Math.max(200, tuttoViewport.height - tuttoViewport.topBarHeight - (tuttoViewport.dockMode === 'bottom' ? 96 : 24));
+    setStudioZoom(computeFitZoom(tuttoViewport.canvasWidth, availH, fw, fh, { x: 24, y: 28 }));
+  };
+
   // "What are you making today?" — the menu-bar prompt. Plain words pick the page or template to
   // start from (no AI call, so it works signed out and offline); anything it doesn't recognize goes
   // to Aria with the words already typed. The first matching rule wins, so specific kinds come first.
@@ -4212,7 +4300,27 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
       {designImport && <React.Suspense fallback={null}><DesignImportDialog state={designImport} onClose={() => setDesignImport(null)} onOpenSmart={(id, name) => void openImportedSmartObject(id, name)}/></React.Suspense>}
       {libraryPanel && <React.Suspense fallback={null}><TelaLibraryPanel initialTab={libraryPanel.tab} note={libraryPanel.note} onClose={() => setLibraryPanel(null)} onPlaceShape={placeLibraryShape} onUseColor={useLibraryColor} onUsePattern={p => void useLibraryPattern(p)} onUseBrush={useLibraryBrush}/></React.Suspense>}
       {accessEndedNote && <div role="alert" className="fixed top-4 left-1/2 -translate-x-1/2 z-[9000] max-w-[min(560px,calc(100vw-32px))] flex items-start gap-3 rounded-xl border border-amber-300/30 bg-[#1b1710] px-4 py-3 text-xs text-amber-100"><span className="flex-1">{accessEndedNote}</span><button className="font-bold text-white/70 hover:text-white" onClick={() => setAccessEndedNote('')}>Dismiss</button></div>}
-      <TelaHome recent={canvasList || []} viewerUid={auth.currentUser?.uid || null} memberOrgIds={memberOrgIds} orgNames={orgNames} onOpen={id => void openCanvas(id)} onCreate={kind => void createHomeDocument(kind)} onChooseStyle={entry => void createStyleDocument(entry)} onChoosePublication={template => void createPublicationDocument(template)} onChooseTemplate={template => void createTemplateDocument(template)} onImport={() => fileRef.current?.click()} onOpenMerch={() => setMerchStudioOpen(true)} onOpenStoryIntel={() => setStoryIntel({})} onOpenArgilla={() => setArgillaOpen({})} onOpenCad={() => setCadOpen({})} onOpenBio={() => setBioOpen({})} onOpenElec={() => setElecOpen({})} onOpenSew={() => setSewOpen(true)} onOpenPdf={() => setPdfReader({ source: null })} onCreateShow={() => void createShowDocument()} onBack={onBack}/>
+      {isMobileShell ? (
+        <TuttoMobileHome
+          recent={canvasList || []}
+          viewerUid={auth.currentUser?.uid || null}
+          memberOrgIds={memberOrgIds}
+          layout={tuttoViewport}
+          onOpen={id => void openCanvas(id)}
+          onCreateNewDesign={() => void createMobileDesignDoc('Untitled design')}
+          onCreateDoc={kind => void createHomeDocument(kind)}
+          onCreatePoster={() => void createMobileDesignDoc('Untitled poster')}
+          onCreateComic={() => void createMobileComicDoc()}
+          onOpenPdf={() => setPdfReader({ source: null })}
+          onCreateSlides={() => void createShowDocument()}
+          onOpen3D={() => setArgillaOpen({})}
+          onChooseTemplate={template => void createTemplateDocument(template)}
+          onImport={() => fileRef.current?.click()}
+          onBack={onBack}
+        />
+      ) : (
+        <TelaHome recent={canvasList || []} viewerUid={auth.currentUser?.uid || null} memberOrgIds={memberOrgIds} orgNames={orgNames} onOpen={id => void openCanvas(id)} onCreate={kind => void createHomeDocument(kind)} onChooseStyle={entry => void createStyleDocument(entry)} onChoosePublication={template => void createPublicationDocument(template)} onChooseTemplate={template => void createTemplateDocument(template)} onImport={() => fileRef.current?.click()} onOpenMerch={() => setMerchStudioOpen(true)} onOpenStoryIntel={() => setStoryIntel({})} onOpenArgilla={() => setArgillaOpen({})} onOpenCad={() => setCadOpen({})} onOpenBio={() => setBioOpen({})} onOpenElec={() => setElecOpen({})} onOpenSew={() => setSewOpen(true)} onOpenPdf={() => setPdfReader({ source: null })} onCreateShow={() => void createShowDocument()} onBack={onBack}/>
+      )}
     </>;
   }
 
@@ -4240,6 +4348,73 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
   return (
     <div className="flex-1 w-full h-full min-h-0 flex flex-col overflow-hidden select-none" style={{ background: 'var(--bg-color, #070609)' }}>
       {presenting && <TelaPresenter doc={doc} startFrameId={activeFrameId} render={(d) => renderDevice(d, true)} onExit={() => setPresenting(false)} />}
+      {/* Hidden file inputs & global dialogs shared across desktop and mobile shells */}
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        accept={`${SUPPORTED_IMPORT_ACCEPT},${DOCUMENT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`}
+        className="hidden"
+        onChange={e => { const files = [...(e.target.files || [])]; e.target.value = ''; void openPickedFiles(files); }}
+      />
+      <input ref={assetFileRef} type="file" accept={TELA_ASSET_ACCEPT} multiple className="hidden" onChange={e => { const files = [...(e.target.files || [])]; if (files.length) void insertAssetFiles(files); e.target.value = ''; }}/>
+      <input ref={designFileRef} type="file" accept=".psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx" multiple className="hidden" data-testid="design-file-input" onChange={e => { const files = [...(e.target.files || [])]; e.target.value = ''; if (files.length) void importDesignFiles(files); }}/>
+      {designImport && <React.Suspense fallback={null}><DesignImportDialog state={designImport} onClose={() => setDesignImport(null)} onOpenSmart={(id, name) => void openImportedSmartObject(id, name)}/></React.Suspense>}
+      {pluginPanelOpen && <React.Suspense fallback={null}><TelaPluginPanel hasImage={!!pluginTargetImage()} onClose={() => setPluginPanelOpen(false)} onRun={runPluginOnSelection}/></React.Suspense>}
+      {libraryPanel && <React.Suspense fallback={null}><TelaLibraryPanel initialTab={libraryPanel.tab} note={libraryPanel.note} onClose={() => setLibraryPanel(null)} onPlaceShape={placeLibraryShape} onUseColor={useLibraryColor} onUsePattern={p => void useLibraryPattern(p)} onUseBrush={useLibraryBrush}/></React.Suspense>}
+      {docTemplates && !libraryPanel && <React.Suspense fallback={null}>
+        <TelaDocTemplatePanel
+          doc={doc}
+          activeFrameId={activeFrameId}
+          collapsed={docTemplates === 'collapsed'}
+          onCollapse={c => setDocTemplates(c ? 'collapsed' : 'open')}
+          onClose={() => setDocTemplates(null)}
+          origin={nextFramePos}
+          dispatch={(op, focusFrameId) => {
+            dispatchOp(op);
+            const frame = focusFrameId ? docRef.current?.frames.find(f => f.id === focusFrameId) : null;
+            if (frame) { setActiveFrameId(frame.id); requestAnimationFrame(() => (posture === 'PAGE' ? fitFrame(frame) : fitAll())); }
+          }}
+          onOpenFullLibrary={() => setTemplateMenu('library')}
+          onSaveAsTemplate={() => setTemplateMenu('save')}
+        />
+      </React.Suspense>}
+      {exportOpen && <ExportDialog actions={exportActions} initialScope={exportOpen} onClose={() => setExportOpen(null)} />}
+      {generateOpen === 'rail' && <div className="fixed z-[95]" style={{ left: 232, top: 140 }}><GenerateMenu style={{ left: 0, top: 0 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onMake={openMakeForPage} onCreations={() => setPaiGalleryOpen(true)} /></div>}
+      {trashNotice && (
+        <div role="status" data-testid="trash-notice" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[320] flex items-center gap-3 pl-4 pr-2 h-11 rounded-[12px] text-[.78rem] text-white"
+          style={{ background: 'rgba(20,13,30,.97)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 14px 40px rgba(0,0,0,.5)' }}>
+          <Trash2 size={14} className="text-white/60" />
+          <span className="max-w-[260px] truncate">“{trashNotice.title}” moved to Trash</span>
+          <button data-testid="trash-undo" onClick={() => void undoTrash()} className="h-8 px-3 rounded-[9px] font-bold text-[#8FF5FF] hover:bg-white/10">Undo</button>
+        </div>
+      )}
+      {pdfChoice && <PdfOpenChoice fileName={pdfChoice.name} onClose={() => setPdfChoice(null)}
+        onRead={() => { const f = pdfChoice; setPdfChoice(null); void f.arrayBuffer().then(b => setPdfReader({ source: { name: f.name, bytes: new Uint8Array(b) } })); }}
+        onPages={() => { const f = pdfChoice; setPdfChoice(null); void importPdfAsPages(f); }}
+        onText={() => { const f = pdfChoice; setPdfChoice(null); pdfAsTextRef.current = true; void handleImportFile(f); }} />}
+      {securityOpen && <TelaSecurityPanel doc={doc} co={co} threats={docThreats} onClose={() => setSecurityOpen(false)} onClean={(clean, found) => { setDoc(clean); docRef.current = clean; scheduleSave(); setThreatsByDoc(all => ({ ...all, [clean.id]: [...(all[clean.id] || []), ...found] })); void logDocEvent({ pid: coProjectId(TELA_CLOUD_KIND, clean.id), ownerId: clean.ownerId, ...(clean.orgOrigin?.orgId ? { orgId: clean.orgOrigin.orgId } : {}) }, 'threat_blocked', found.map(t => t.kind).join(', ')); }} />}
+
+      {/* ── Mobile / Foldable Slim Top Bar (< 1024px) OR Desktop Streamlined Top Toolbar (>= 1024px) ── */}
+      {isMobileShell ? (
+        <TuttoMobileTopBar
+          title={doc.title}
+          saveLabel={saveLabel}
+          canUndo={!!historyDepth.past && !doc.locked}
+          canRedo={!!historyDepth.future && !doc.locked}
+          zoom={posture === 'BOARD' ? cam.z : studioZoom}
+          exportSheetActive={tuttoViewport.isTwoPane ? mobileFoldableTab === 'export' : mobileSheet === 'export'}
+          onHome={() => { setMobileSheet(null); setMobileTextEditingId(null); void refreshList(); setShowHome(true); }}
+          onRenameTitle={next => dispatchOp({ type: 'SET_TITLE', title: next })}
+          onUndo={() => stepHistory('undo')}
+          onRedo={() => stepHistory('redo')}
+          onZoomFit={fitMobileCanvas}
+          onOpenExport={() => {
+            if (tuttoViewport.isTwoPane) setMobileFoldableTab('export');
+            else setMobileSheet(s => (s === 'export' ? null : 'export'));
+          }}
+        />
+      ) : <>
       {/* ── Streamlined Top Toolbar ─────────────────────────────────────────── */}
       <header
         ref={collabAnchorRef}
@@ -4549,54 +4724,10 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         <button className={topBtn} onClick={() => fileRef.current?.click()} disabled={importBusy} title="Open a document, sheet, PDF, design or CAD file (Ctrl+O)" data-testid="open-button">
           <FileUp size={14} /> <span className={hdrLabel2}>{importBusy ? 'Opening…' : 'Open'}</span>
         </button>
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          accept={`${SUPPORTED_IMPORT_ACCEPT},${DOCUMENT_ACCEPT},.csv,${SHEET_ACCEPT},.tela,.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx,.abr,.csh,.ase,.aco,.pat,${CAD_ACCEPT}`}
-          className="hidden"
-          onChange={e => { const files = [...(e.target.files || [])]; e.target.value = ''; void openPickedFiles(files); }}
-        />
-        <input ref={assetFileRef} type="file" accept={TELA_ASSET_ACCEPT} multiple className="hidden" onChange={e => { const files = [...(e.target.files || [])]; if (files.length) void insertAssetFiles(files); e.target.value = ''; }}/>
-        <input ref={designFileRef} type="file" accept=".psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx" multiple className="hidden" data-testid="design-file-input" onChange={e => { const files = [...(e.target.files || [])]; e.target.value = ''; if (files.length) void importDesignFiles(files); }}/>
-        {designImport && <React.Suspense fallback={null}><DesignImportDialog state={designImport} onClose={() => setDesignImport(null)} onOpenSmart={(id, name) => void openImportedSmartObject(id, name)}/></React.Suspense>}
-        {pluginPanelOpen && <React.Suspense fallback={null}><TelaPluginPanel hasImage={!!pluginTargetImage()} onClose={() => setPluginPanelOpen(false)} onRun={runPluginOnSelection}/></React.Suspense>}
-        {libraryPanel && <React.Suspense fallback={null}><TelaLibraryPanel initialTab={libraryPanel.tab} note={libraryPanel.note} onClose={() => setLibraryPanel(null)} onPlaceShape={placeLibraryShape} onUseColor={useLibraryColor} onUsePattern={p => void useLibraryPattern(p)} onUseBrush={useLibraryBrush}/></React.Suspense>}
-        {docTemplates && !libraryPanel && <React.Suspense fallback={null}>
-          <TelaDocTemplatePanel
-            doc={doc}
-            activeFrameId={activeFrameId}
-            collapsed={docTemplates === 'collapsed'}
-            onCollapse={c => setDocTemplates(c ? 'collapsed' : 'open')}
-            onClose={() => setDocTemplates(null)}
-            origin={nextFramePos}
-            dispatch={(op, focusFrameId) => {
-              dispatchOp(op);
-              const frame = focusFrameId ? docRef.current?.frames.find(f => f.id === focusFrameId) : null;
-              if (frame) { setActiveFrameId(frame.id); requestAnimationFrame(() => (posture === 'PAGE' ? fitFrame(frame) : fitAll())); }
-            }}
-            onOpenFullLibrary={() => setTemplateMenu('library')}
-            onSaveAsTemplate={() => setTemplateMenu('save')}
-          />
-        </React.Suspense>}
 
         <button className={topBtn} onClick={() => setExportOpen('all')} title="Export the document or this page (PDF, Word, web page and more)" data-testid="export-button">
           <FileDown size={14} /> <span className={hdrLabel2}>Export</span>
         </button>
-        {exportOpen && <ExportDialog actions={exportActions} initialScope={exportOpen} onClose={() => setExportOpen(null)} />}
-        {generateOpen === 'rail' && <div className="fixed z-[95]" style={{ left: 232, top: 140 }}><GenerateMenu style={{ left: 0, top: 0 }} onClose={() => setGenerateOpen(null)} onLocal={() => { setLocalStudioOpen(true); setLocalStudioMinimized(false); }} onMake={openMakeForPage} onCreations={() => setPaiGalleryOpen(true)} /></div>}
-        {trashNotice && (
-          <div role="status" data-testid="trash-notice" className="fixed left-1/2 -translate-x-1/2 bottom-6 z-[320] flex items-center gap-3 pl-4 pr-2 h-11 rounded-[12px] text-[.78rem] text-white"
-            style={{ background: 'rgba(20,13,30,.97)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 14px 40px rgba(0,0,0,.5)' }}>
-            <Trash2 size={14} className="text-white/60" />
-            <span className="max-w-[260px] truncate">“{trashNotice.title}” moved to Trash</span>
-            <button data-testid="trash-undo" onClick={() => void undoTrash()} className="h-8 px-3 rounded-[9px] font-bold text-[#8FF5FF] hover:bg-white/10">Undo</button>
-          </div>
-        )}
-        {pdfChoice && <PdfOpenChoice fileName={pdfChoice.name} onClose={() => setPdfChoice(null)}
-          onRead={() => { const f = pdfChoice; setPdfChoice(null); void f.arrayBuffer().then(b => setPdfReader({ source: { name: f.name, bytes: new Uint8Array(b) } })); }}
-          onPages={() => { const f = pdfChoice; setPdfChoice(null); void importPdfAsPages(f); }}
-          onText={() => { const f = pdfChoice; setPdfChoice(null); pdfAsTextRef.current = true; void handleImportFile(f); }} />}
 
         {(doc.docType === 'PRESENTATION' || docHasShow(doc)) && (
           <button className={topBtn} onClick={() => setPresenting(true)} title="Present full screen (→ / Space next shot, ← back, Esc to stop)" data-testid="tela-present">
@@ -4608,7 +4739,6 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
         <button className={topBtn} onClick={() => setSecurityOpen(true)} title={docThreats.length ? 'Unsafe content was blocked in this document' : 'Security'} aria-label="Document security">
           {docThreats.length ? <ShieldAlert size={14} className="text-amber-300" /> : <ShieldCheck size={14} />}
         </button>
-        {securityOpen && <TelaSecurityPanel doc={doc} co={co} threats={docThreats} onClose={() => setSecurityOpen(false)} onClean={(clean, found) => { setDoc(clean); docRef.current = clean; scheduleSave(); setThreatsByDoc(all => ({ ...all, [clean.id]: [...(all[clean.id] || []), ...found] })); void logDocEvent({ pid: coProjectId(TELA_CLOUD_KIND, clean.id), ownerId: clean.ownerId, ...(clean.orgOrigin?.orgId ? { orgId: clean.orgOrigin.orgId } : {}) }, 'threat_blocked', found.map(t => t.kind).join(', ')); }} />}
 
         {/* Share: invite people, or copy a link anyone can open (opens the People panel) */}
         <div className="relative shrink-0">
@@ -4776,6 +4906,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           <Sliders size={13} aria-hidden /> {simpleView ? 'All tools' : 'Simple view'}
         </button>
       </nav>
+      </>}
 
       {importError && (
         <div
@@ -5019,10 +5150,85 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
           ], { defaultCollapsed: true, forceOpen: comicLayoutMode }),
         ];
 
+        const mobileSelectedVecObj = (currentVecDev && studioSel)
+          ? (currentVecDev.objects.find(o => o.id === studioSel) || null)
+          : null;
+        const mobileSelectedImgLayer = (img && studioSel)
+          ? (img.layers.find(l => l.id === studioSel) || null)
+          : null;
+        const mobileEditingTextObj =
+          (currentVecDev && (mobileTextEditingId || editingText))
+            ? (currentVecDev.objects.find(o => o.id === (mobileTextEditingId || editingText) && o.kind === 'TEXT') || null)
+            : (tuttoKeyboard.keyboardOpen && activeSelectedTextObject ? activeSelectedTextObject : null);
+        const mobileTextBarVisible = isMobileShell && !!mobileEditingTextObj;
+        const startMobileTextEdit = (objectId: string) => {
+          setStudioSel(objectId);
+          setMobileSheet(null);
+          setMobileTextEditingId(objectId);
+          if (isVec && studioMode === 'pro' && !isContinuousMode) {
+            setEditingText(objectId);
+          } else {
+            setTextEditRequest({ id: objectId, nonce: Date.now() });
+          }
+        };
+        const stopMobileTextEdit = () => {
+          setEditingText(null);
+          setMobileTextEditingId(null);
+          if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+        };
+        const mobileDockActions = {
+          onSelectTool: () => { setImageSelectionTool('none'); setStudioTool('select'); },
+          onTypeTool: () => {
+            setImageSelectionTool('none');
+            if (activeSelectedTextObject) {
+              startMobileTextEdit(activeSelectedTextObject.id);
+              return;
+            }
+            addTextBoxToActiveFrame(activeFrame.id);
+            setStudioTool('select');
+          },
+          onAddShape: (kind: 'RECT' | 'CIRCLE' | 'STAR' | 'CALLOUT') => {
+            addShapeToActiveFrame(kind, activeFrame.id);
+            setStudioTool('select');
+          },
+          onImageTool: () => {
+            if (img) studioFileRef.current?.click();
+            else assetFileRef.current?.click();
+          },
+          onDrawTool: () => {
+            if (!isVec) addVectorArtboard();
+            const drawTool = (studioMode === 'pro' ? 'pencil' : 'ink') as StudioTool;
+            setStudioTool(prev => (prev === drawTool || prev === 'pen' ? 'select' : drawTool));
+          },
+          onForgeAI: openMakeForPage,
+          onOpenLayers: () => {
+            if (tuttoViewport.isTwoPane) setMobileFoldableTab('layers');
+            else setMobileSheet(s => (s === 'layers' ? null : 'layers'));
+          },
+          onOpenStyle: () => {
+            if (tuttoViewport.isTwoPane) setMobileFoldableTab('style');
+            else setMobileSheet(s => (s === 'style' ? null : 'style'));
+          },
+        };
+
         return (
           <div className="flex-1 flex flex-row min-h-0 h-full overflow-hidden relative">
-            {/* Left tool rail: named sections of labeled tools (Persistent) */}
-            <TelaToolRail sections={simpleView ? railSections.map(section => SIMPLE_RAIL_SECTIONS.has(section.id) ? section : { ...section, tucked: true }) : railSections} />
+            {/* Left tool rail: desktop (>= 1024px) OR slim landscape left rail */}
+            {!isMobileShell && (
+              <TelaToolRail sections={simpleView ? railSections.map(section => SIMPLE_RAIL_SECTIONS.has(section.id) ? section : { ...section, tucked: true }) : railSections} />
+            )}
+            {isMobileShell && tuttoViewport.dockMode === 'left-rail' && (
+              <TuttoMobileToolDock
+                mode="left-rail"
+                activeTool={studioTool as string}
+                activeSheet={mobileSheet}
+                foldableTab={mobileFoldableTab}
+                isTwoPane={tuttoViewport.isTwoPane}
+                {...mobileDockActions}
+              />
+            )}
 
             {/* Center stage — rulers + canvas (supports desktop file drops on ANY page) */}
             <div
@@ -5076,8 +5282,8 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                   </div>
                 </div>
               )}
-              {/* Tool options — the secondary row for whichever tool is active (typography for Type) */}
-              <TelaToolOptionsBar
+              {/* Tool options — desktop secondary row (hidden on < 1024px mobile/foldable) */}
+              {!isMobileShell && <TelaToolOptionsBar
                 trailing={<>
                   <button onClick={() => setStudioSnap(value => !value)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-extrabold shrink-0" style={{ color: studioSnap ? '#8ff5ff' : 'rgba(255,255,255,.42)', background: studioSnap ? 'rgba(0,218,243,.12)' : 'rgba(255,255,255,.045)', border: studioSnap ? '1px solid rgba(0,218,243,.35)' : '1px solid rgba(255,255,255,.08)' }}>Snap {studioSnap ? 'on' : 'off'}</button>
                   <select aria-label="Ruler unit" value={studioUnit} onChange={event => setStudioUnit(event.target.value as StudioUnit)} className="h-7 px-2 rounded-[8px] text-[.62rem] font-bold text-white/65 outline-none shrink-0" style={{ background: '#17131d', border: '1px solid rgba(255,255,255,.1)' }}><option value="PX">Pixels</option><option value="IN">Inches</option><option value="MM">Millimetres</option><option value="CM">Centimetres</option></select>
@@ -5117,7 +5323,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                     />
                   </div>
                 )}
-              />
+              />}
 
               {/* Stage Scrollable Body — ONLY this area scrolls when viewing documents */}
               <div ref={studioScrollRef} className="flex-1 min-h-0 h-full overflow-y-auto overflow-x-auto relative isolate custom-scrollbar flex flex-col" style={{ overscrollBehavior: 'contain' }}>
@@ -5299,11 +5505,29 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                   </div>
                 </div>
               ) : (
-                <div style={{ minWidth: focusWidth * studioZoom + 96, minHeight: focusHeight * studioZoom + 116, padding: '28px 42px 56px 28px', display: 'grid', placeItems: 'start center' }}>
-                  <div style={{ position: 'relative', paddingTop: 22, paddingLeft: 22 }}>
-                    {/* Rulers */}
-                    <div title="Click to add a vertical guide" onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); const x = Math.max(0, Math.min(focusWidth, (event.clientX - rect.left) / studioZoom)); setStudioGuides(guides => ({ ...guides, x: [...guides.x, x] })); }} style={{ position: 'absolute', left: 22, top: 0, width: focusWidth * studioZoom, height: 22, overflow: 'hidden', background: '#0b0a10', borderBottom: '1px solid rgba(255,255,255,.12)', cursor: 's-resize' }}>{xTicks.map(tick => <span key={tick.at} style={{ position: 'absolute', left: tick.at * studioZoom, bottom: 0, height: tick.major ? 12 : 6, borderLeft: `1px solid rgba(255,255,255,${tick.major ? .38 : .17})` }}>{tick.label && <span style={{ position: 'absolute', left: 3, top: -8, whiteSpace: 'nowrap', color: 'rgba(255,255,255,.44)', fontSize: 8, fontWeight: 700 }}>{tick.label}</span>}</span>)}</div>
-                    <div title="Click to add a horizontal guide" onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); const y = Math.max(0, Math.min(focusHeight, (event.clientY - rect.top) / studioZoom)); setStudioGuides(guides => ({ ...guides, y: [...guides.y, y] })); }} style={{ position: 'absolute', left: 0, top: 22, width: 22, height: focusHeight * studioZoom, overflow: 'hidden', background: '#0b0a10', borderRight: '1px solid rgba(255,255,255,.12)', cursor: 'e-resize' }}>{yTicks.map(tick => <span key={tick.at} style={{ position: 'absolute', top: tick.at * studioZoom, right: 0, width: tick.major ? 12 : 6, borderTop: `1px solid rgba(255,255,255,${tick.major ? .38 : .17})` }}>{tick.label && <span style={{ position: 'absolute', right: 4, top: 2, color: 'rgba(255,255,255,.44)', fontSize: 7, fontWeight: 700, writingMode: 'vertical-rl' }}>{tick.label}</span>}</span>)}</div>
+                <div
+                  style={
+                    isMobileShell
+                      ? {
+                          minWidth: Math.max(tuttoViewport.canvasWidth, focusWidth * studioZoom + 24),
+                          minHeight: focusHeight * studioZoom + (tuttoKeyboard.keyboardOpen ? tuttoKeyboard.keyboardHeight + 120 : 156),
+                          padding: tuttoViewport.dockMode === 'bottom'
+                            ? `16px 12px ${tuttoKeyboard.keyboardOpen ? tuttoKeyboard.keyboardHeight + 96 : 148}px 12px`
+                            : `12px 12px ${tuttoKeyboard.keyboardOpen ? tuttoKeyboard.keyboardHeight + 84 : 28}px 12px`,
+                          display: 'grid',
+                          placeItems: 'start center',
+                        }
+                      : { minWidth: focusWidth * studioZoom + 96, minHeight: focusHeight * studioZoom + 116, padding: '28px 42px 56px 28px', display: 'grid', placeItems: 'start center' }
+                  }
+                >
+                  <div style={{ position: 'relative', paddingTop: isMobileShell ? 0 : 22, paddingLeft: isMobileShell ? 0 : 22 }}>
+                    {/* Rulers (desktop >= 1024px only) */}
+                    {!isMobileShell && (
+                      <>
+                        <div title="Click to add a vertical guide" onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); const x = Math.max(0, Math.min(focusWidth, (event.clientX - rect.left) / studioZoom)); setStudioGuides(guides => ({ ...guides, x: [...guides.x, x] })); }} style={{ position: 'absolute', left: 22, top: 0, width: focusWidth * studioZoom, height: 22, overflow: 'hidden', background: '#0b0a10', borderBottom: '1px solid rgba(255,255,255,.12)', cursor: 's-resize' }}>{xTicks.map(tick => <span key={tick.at} style={{ position: 'absolute', left: tick.at * studioZoom, bottom: 0, height: tick.major ? 12 : 6, borderLeft: `1px solid rgba(255,255,255,${tick.major ? .38 : .17})` }}>{tick.label && <span style={{ position: 'absolute', left: 3, top: -8, whiteSpace: 'nowrap', color: 'rgba(255,255,255,.44)', fontSize: 8, fontWeight: 700 }}>{tick.label}</span>}</span>)}</div>
+                        <div title="Click to add a horizontal guide" onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); const y = Math.max(0, Math.min(focusHeight, (event.clientY - rect.top) / studioZoom)); setStudioGuides(guides => ({ ...guides, y: [...guides.y, y] })); }} style={{ position: 'absolute', left: 0, top: 22, width: 22, height: focusHeight * studioZoom, overflow: 'hidden', background: '#0b0a10', borderRight: '1px solid rgba(255,255,255,.12)', cursor: 'e-resize' }}>{yTicks.map(tick => <span key={tick.at} style={{ position: 'absolute', top: tick.at * studioZoom, right: 0, width: tick.major ? 12 : 6, borderTop: `1px solid rgba(255,255,255,${tick.major ? .38 : .17})` }}>{tick.label && <span style={{ position: 'absolute', right: 4, top: 2, color: 'rgba(255,255,255,.44)', fontSize: 7, fontWeight: 700, writingMode: 'vertical-rl' }}>{tick.label}</span>}</span>)}</div>
+                      </>
+                    )}
 
                     {/* Canvas Stage Box */}
                     <div style={{ position: 'relative', width: focusWidth * studioZoom, height: focusHeight * studioZoom, borderRadius: 3, boxShadow: '0 24px 60px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.08)' }}>
@@ -5496,14 +5720,60 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               )}
               </div>
 
-              {/* Variant 2: Docked Bottom Motion Timeline + Collapsible 36px Mini Transport & Tela Document Stats Bar */}
-              {/* Tucked in Simple view unless the user is working on a comic page. */}
-              {(!simpleView || comicLayoutMode || activeFrame.isComicPage) && (
+              {/* Variant 2: Docked Bottom Motion Timeline (desktop >= 1024px) */}
+              {!isMobileShell && (!simpleView || comicLayoutMode || activeFrame.isComicPage) && (
               <TelaComicBottomTransportAndTimeline
                 ctrl={comicVariant2Ctrl}
                 comicModeActive={comicLayoutMode}
                 onToggleComicMode={toggleInlineComicLayoutMode}
               />
+              )}
+
+              {/* Mobile / Foldable Floating Page Pill, Selection Context Pill & Bottom Tool Dock */}
+              {isMobileShell && (
+                <>
+                  <TuttoMobilePagePill
+                    frames={doc.frames}
+                    activeFrameId={activeFrame.id}
+                    onSelectFrame={id => setActiveFrameId(id)}
+                  />
+                  {!tuttoViewport.isTwoPane && !mobileSheet && !mobileTextBarVisible && tuttoViewport.dockMode === 'bottom' && (
+                    <TuttoSelectionPill
+                      selectedVec={mobileSelectedVecObj}
+                      selectedImg={mobileSelectedImgLayer}
+                      onOpenStyle={() => setMobileSheet('style')}
+                      onEditText={() => { if (mobileSelectedVecObj?.kind === 'TEXT') startMobileTextEdit(mobileSelectedVecObj.id); }}
+                      onDuplicate={() => {
+                        if (mobileSelectedVecObj && currentVecDev) {
+                          const copy = duplicateVectorObject(currentVecDev.id, mobileSelectedVecObj);
+                          setStudioSel(copy.id);
+                        } else if (mobileSelectedImgLayer && img) {
+                          const copy = duplicateImageLayer(img.id, mobileSelectedImgLayer);
+                          setStudioSel(copy.id);
+                        }
+                      }}
+                      onDelete={() => {
+                        if (mobileSelectedVecObj && currentVecDev) {
+                          dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId: mobileSelectedVecObj.id });
+                          setStudioSel(null);
+                        } else if (mobileSelectedImgLayer && img) {
+                          dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: img.id, layerId: mobileSelectedImgLayer.id });
+                          setStudioSel(null);
+                        }
+                      }}
+                    />
+                  )}
+                  {tuttoViewport.dockMode === 'bottom' && !mobileTextBarVisible && (
+                    <TuttoMobileToolDock
+                      mode="bottom"
+                      activeTool={studioTool as string}
+                      activeSheet={mobileSheet}
+                      foldableTab={mobileFoldableTab}
+                      isTwoPane={tuttoViewport.isTwoPane}
+                      {...mobileDockActions}
+                    />
+                  )}
+                </>
               )}
 
               <input
@@ -5526,7 +5796,50 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
               />
             </div>
 
-            {/* Right Inspector — Adaptive Studio Panel (Layers first by default) */}
+            {/* Right Inspector — Desktop Studio Panel (>= 1024px) OR Tutto Mobile Sheets / Foldable Two-Pane (< 1024px) */}
+            {isMobileShell ? (
+              <>
+                <TuttoMobileInspector
+                  layout={tuttoViewport}
+                  keyboard={tuttoKeyboard}
+                  activeSheet={mobileSheet}
+                  foldableTab={mobileFoldableTab}
+                  onChangeTab={tab => {
+                    if (tuttoViewport.isTwoPane) setMobileFoldableTab(tab);
+                    else setMobileSheet(tab);
+                  }}
+                  onCloseSheet={() => setMobileSheet(null)}
+                  docTitle={doc.title}
+                  frames={doc.frames}
+                  activeFrame={activeFrame}
+                  onSelectFrame={id => setActiveFrameId(id)}
+                  vecDevice={currentVecDev}
+                  imgDevice={img}
+                  selectedId={studioSel}
+                  onSelectId={setStudioSel}
+                  onAddTextLayer={() => addTextBoxToActiveFrame(activeFrame.id)}
+                  onAddShapeLayer={kind => addShapeToActiveFrame(kind, activeFrame.id)}
+                  onAddImageLayer={() => { if (img) studioFileRef.current?.click(); else assetFileRef.current?.click(); }}
+                  onUpdateVector={(objectId, patch) => { if (currentVecDev) updateVectorObject(currentVecDev.id, objectId, patch); }}
+                  onDeleteVector={objectId => { if (currentVecDev) { dispatchOp({ type: 'DELETE_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId }); if (studioSel === objectId) setStudioSel(null); } }}
+                  onDuplicateVector={object => { if (currentVecDev) { const copy = duplicateVectorObject(currentVecDev.id, object); setStudioSel(copy.id); } }}
+                  onReorderVector={(objectId, toIndex) => { if (currentVecDev) dispatchOp({ type: 'REORDER_VECTOR_OBJECT', deviceId: currentVecDev.id, objectId, toIndex }); }}
+                  onUpdateImage={(layerId, patch) => { if (img) dispatchOp({ type: 'UPDATE_IMAGE_LAYER', deviceId: img.id, layerId, patch }); }}
+                  onDeleteImage={layerId => { if (img) { dispatchOp({ type: 'DELETE_IMAGE_LAYER', deviceId: img.id, layerId }); if (studioSel === layerId) setStudioSel(null); } }}
+                  onDuplicateImage={layer => { if (img) { const copy = duplicateImageLayer(img.id, layer); setStudioSel(copy.id); } }}
+                  onReorderImage={(layerId, toIndex) => { if (img) dispatchOp({ type: 'REORDER_IMAGE_LAYER', deviceId: img.id, layerId, toIndex }); }}
+                  onStartTextEdit={startMobileTextEdit}
+                  exportActions={exportActions}
+                />
+                <TuttoKeyboardTextBar
+                  visible={mobileTextBarVisible}
+                  keyboard={tuttoKeyboard}
+                  textObject={mobileEditingTextObj}
+                  onUpdate={patch => { if (currentVecDev && mobileEditingTextObj) updateVectorObject(currentVecDev.id, mobileEditingTextObj.id, patch); }}
+                  onDone={stopMobileTextEdit}
+                />
+              </>
+            ) : (
             <div
               className="shrink-0 hidden md:flex flex-col min-h-0 h-full select-none z-30"
               style={{ width: 268, height: '100%', maxHeight: '100%', flexShrink: 0, borderLeft: '1px solid rgba(255,255,255,0.08)', background: '#0e0d14' }}
@@ -6028,6 +6341,7 @@ const TelaView: React.FC<TelaViewProps> = ({ onBack, initialDocId, onDocumentCha
                 );
               })()}
             </div>
+            )}
           </div>
         );
       })() : (

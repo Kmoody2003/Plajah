@@ -202,7 +202,7 @@ export const AdminFilmIngestVault: React.FC<AdminFilmIngestVaultProps> = ({ onPr
       if (res.ok && data.success) {
         setActionMessage({
           type: 'success',
-          text: data.message || `Synced ${data.totalCatalog} titles to Platform Firestore & Mux HLS.`,
+          text: data.message || `Synced ${data.totalCatalog} titles to Platform Catalog & Adaptive HLS.`,
         });
         fetchStatus();
       }
@@ -398,7 +398,7 @@ export const AdminFilmIngestVault: React.FC<AdminFilmIngestVaultProps> = ({ onPr
             className="px-5 py-2.5 bg-amber-500 text-black hover:bg-amber-400 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow"
           >
             <Database size={14} />
-            Sync All to Platform &amp; Mux
+            Sync All to Platform Streaming
           </button>
           <button
             onClick={handleDownloadAll}

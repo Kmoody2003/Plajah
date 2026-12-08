@@ -1597,7 +1597,7 @@ export const CouncilV4GraphicNovelStudioView: React.FC<CouncilV4GraphicNovelStud
                     className="w-full h-full object-cover"
                   />
                   <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-amber-300 font-mono text-[9px]">
-                    LIVE MUX FRAME PREVIEW
+                    LIVE FRAME PREVIEW
                   </span>
                 </div>
               )}

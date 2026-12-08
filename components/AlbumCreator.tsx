@@ -600,7 +600,7 @@ const AlbumCreator: React.FC<AlbumCreatorProps> = ({ onCreated, onCancel, onMini
       const RAW_EXTS = new Set(['dpx', 'r3d', 'braw', 'exr', 'ari', 'arri', 'raw']);
       const raw = fileArray.filter(f => RAW_EXTS.has((f.name.toLowerCase().split('.').pop() ?? '')));
       if (raw.length) {
-        setRawFormatNote(`${raw.length === 1 ? raw[0].name : `${raw.length} files`} looks like a camera-raw / image-sequence format (DPX/R3D/BRAW/EXR). Mux can't stream those — it'll upload and stay under your account, but export a ProRes, DNxHD, or H.264 master (MOV/MP4/MXF) for playback.`);
+        setRawFormatNote(`${raw.length === 1 ? raw[0].name : `${raw.length} files`} looks like a camera-raw / image-sequence format (DPX/R3D/BRAW/EXR). Those formats can't be streamed directly — it'll upload and stay under your account, but export a ProRes, DNxHD, or H.264 master (MOV/MP4/MXF) for playback.`);
       }
     }
   };

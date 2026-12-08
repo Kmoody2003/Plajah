@@ -18,7 +18,7 @@ export interface LaunchMediaPayload {
 
 interface PlajahLaunchPlugin {
   getLaunchMedia(): Promise<{ payload?: string }>;
-  addListener(event: 'launchMedia' | 'launchExperience' | 'launchOrg', cb: (data: { payload?: string; experience?: string; orgId?: string }) => void): Promise<{ remove: () => void }>;
+  addListener(event: 'launchMedia' | 'launchExperience' | 'launchOrg' | 'launchLink', cb: (data: { payload?: string; experience?: string; orgId?: string; path?: string }) => void): Promise<{ remove: () => void }>;
 }
 
 const isAndroidNative = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -110,4 +110,16 @@ export function onLaunchExperience(cb: (slug: string) => void): () => void {
     offs.push(() => { cancelled = true; handle?.remove(); });
   }
   return () => offs.forEach(off => off());
+}
+
+/** Android: a plajah.com link (shared playlist, song, profile…) tapped while Plajah is already running.
+ *  Cold launches need nothing here: MainActivity boots the WebView straight at that path. */
+export function onLaunchLink(cb: (path: string) => void): () => void {
+  if (!isAndroidNative()) return () => {};
+  const ok = (p: unknown): p is string => typeof p === 'string' && p.startsWith('/') && !p.startsWith('//') && p.length <= 2048;
+  let handle: { remove: () => void } | null = null;
+  let cancelled = false;
+  PlajahLaunch.addListener('launchLink', d => { if (ok(d?.path)) cb(d.path); })
+    .then(h => { if (cancelled) h.remove(); else handle = h; }).catch(() => {});
+  return () => { cancelled = true; handle?.remove(); };
 }

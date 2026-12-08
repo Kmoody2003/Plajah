@@ -762,7 +762,7 @@ const FastChannelManager: React.FC<FastChannelManagerProps> = ({ user, onBack, i
                         </select>
                       )}
                       {src.type === 'REELLO_LIVE' && (
-                        <input value={src.muxPlaybackId || ''} onChange={e => updateSource(src.id, { muxPlaybackId: e.target.value })} placeholder="Mux playback ID (or leave blank to use your active live stream)"
+                        <input value={src.muxPlaybackId || ''} onChange={e => updateSource(src.id, { muxPlaybackId: e.target.value })} placeholder="Stream playback ID (or leave blank to use your active live stream)"
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-xs outline-none focus:border-white/30 mb-3" />
                       )}
                       <div className="flex items-center gap-3">
@@ -796,7 +796,7 @@ const FastChannelManager: React.FC<FastChannelManagerProps> = ({ user, onBack, i
                 {/* ── Feed library — save named live URLs once, then pick them from the dropdown above. */}
                 <div className="mt-10">
                   <h3 className="text-sm font-black uppercase tracking-widest mb-1">Feed Library</h3>
-                  <p className="text-[9px] text-white/40 uppercase tracking-widest font-bold mb-4">Save any live URL with a name — HLS (.m3u8) preferred, YouTube/Twitch/Mux also work. Your on-platform live streams appear first automatically.{isMultiFeedAccount ? ' Your account can broadcast several at once (main + ASL + languages).' : ''}</p>
+                  <p className="text-[9px] text-white/40 uppercase tracking-widest font-bold mb-4">Save any live URL with a name — HLS (.m3u8) preferred, YouTube/Twitch also work. Your on-platform live streams appear first automatically.{isMultiFeedAccount ? ' Your account can broadcast several at once (main + ASL + languages).' : ''}</p>
 
                   <div className="space-y-2 mb-4">
                     {onPlatformFeeds.map(f => (

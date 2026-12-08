@@ -2,7 +2,7 @@
 // Purple appears here ONLY in the wordmark (brand-chrome rule).
 
 import React, { useCallback, useRef, useState } from 'react';
-import { Play, Square, Activity, X, Circle, UploadCloud, OctagonX, Repeat, SlidersHorizontal, Timer, Mic, Spline, ExternalLink, Sparkles } from 'lucide-react';
+import { Play, Square, Activity, X, Circle, UploadCloud, OctagonX, Repeat, SlidersHorizontal, Timer, Mic, Spline, ExternalLink, Sparkles, Smartphone } from 'lucide-react';
 import type { GrooveDoc, SongKey } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { songTime } from '../../../../services/melos/beats/tempoMap';
@@ -77,6 +77,10 @@ interface TransportBarProps {
   /** Open the full-screen MIDI-playable Chora Sound & Preset Audition Gallery. */
   onOpenSoundGallery?: () => void;
   soundGalleryOpen?: boolean;
+  /** Open Wireless MEKA MIDI Pads & Second-Screen Companion pairing modal. */
+  onOpenRemote?: () => void;
+  remoteConnectedCount?: number;
+  remoteRttMs?: number | null;
   /** The Melos shell owns navigation — no close button when embedded there. */
   hideClose?: boolean;
   onClose: () => void;
@@ -294,8 +298,29 @@ export const TransportBar: React.FC<TransportBarProps> = (p) => {
 
       <div className="flex-1 min-w-2" />
 
-      {/* ── SHARE: collaborate, then publish ── */}
+      {/* ── SHARE: collaborate, pair 2nd screen, then publish ── */}
       <Cluster label="Share">
+        {p.onOpenRemote && (
+          <button
+            onClick={p.onOpenRemote}
+            title="Pair a phone or tablet as wireless MEKA MIDI pads or a Second-Screen Companion"
+            className="h-7 px-2.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap border transition-colors"
+            style={
+              (p.remoteConnectedCount ?? 0) > 0
+                ? { background: 'rgba(6,214,160,0.14)', borderColor: 'rgba(6,214,160,0.45)', color: '#06D6A0' }
+                : { background: 'rgba(255,255,255,0.06)', borderColor: 'rgba(255,255,255,0.14)', color: 'rgba(255,255,255,0.78)' }
+            }
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ background: (p.remoteConnectedCount ?? 0) > 0 ? '#06D6A0' : '#00DAF3' }}
+            />
+            <Smartphone size={11} />
+            {(p.remoteConnectedCount ?? 0) > 0
+              ? `2nd Screen (${p.remoteConnectedCount})${p.remoteRttMs != null ? ` · ${Math.round(p.remoteRttMs)}ms` : ''}`
+              : 'Pair / 2nd Screen'}
+          </button>
+        )}
         {p.shareSlot}
         {/* Brand gradient is reserved for exactly this: the Publish CTA (and the wordmark). */}
         <button onClick={p.onPublish} disabled={!p.onPublish || !!p.busy} title="Render the song and publish it to Chora via the Album Creator"

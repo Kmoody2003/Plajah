@@ -56,6 +56,19 @@ export function falBody(model: string, req: GenRequest, audio = false): Record<s
     if (req.count) body.num_images = req.count;
     return body;
   }
+  if (model.includes('clarity-upscaler')) {
+    return {
+      image_url: req.imageUrl,
+      prompt: req.prompt || 'masterpiece, best quality, highres',
+      upscale_factor: 2,
+      creativity: 0.35,
+      resemblance: 0.65,
+      enable_safety_checker: true,
+    };
+  }
+  if (model.includes('aura-sr')) {
+    return { image_url: req.imageUrl, upscaling_factor: 4 };
+  }
   // Video
   const s = req.seconds;
   const aspect = req.aspect;

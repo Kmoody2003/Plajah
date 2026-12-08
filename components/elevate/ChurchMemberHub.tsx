@@ -478,7 +478,7 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
     : firstService ? `Next: ${firstService.label || vocab.mainService} · ${firstService.day} ${firstService.time}` : org.name;
 
   return (
-    <div className="my-2">
+    <div className="my-2 min-w-0 w-full overflow-x-hidden pb-28 sm:pb-20">
       {/* ── Greeting: one line + next gathering; Give and a ⋯ menu for the occasional tools ── */}
       <div className="flex flex-wrap items-end justify-between gap-3 pb-4">
         <div className="min-w-0">
@@ -486,8 +486,8 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
           <p className="m-0 mt-1.5 text-[14px]" style={{ color: EV.muted }}>{memberRoleTitle ? `${memberRoleTitle} · ` : ''}{subLine}</p>
         </div>
         <div className="flex items-center gap-2 relative">
-          {onOpenGive && <button onClick={onOpenGive} className="ev-btn ev-btn-light" style={{ minHeight: 38 }}><HeartHandshake size={14} /> Give</button>}
-          <button onClick={() => setMoreOpen(v => !v)} aria-haspopup="menu" aria-expanded={moreOpen} aria-label="More" className="ev-btn ev-btn-ghost" style={{ minHeight: 38, padding: '0 12px' }}>⋯</button>
+          {onOpenGive && <button onClick={onOpenGive} className="ev-btn ev-btn-light min-h-[44px]"><HeartHandshake size={15} /> Give</button>}
+          <button onClick={() => setMoreOpen(v => !v)} aria-haspopup="menu" aria-expanded={moreOpen} aria-label="More" className="ev-btn ev-btn-ghost tap min-w-[44px] min-h-[44px]" style={{ padding: '0 12px' }}>⋯</button>
           {moreOpen && (
             <div role="menu" className="absolute right-0 top-full mt-2 z-[60] w-64 rounded-2xl border p-1.5 shadow-2xl" style={{ background: EV.panel, borderColor: EV.line }}>
               {!demo && membership?.status === 'ACTIVE' && (
@@ -513,26 +513,26 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
       {showInstall && <div className="pb-4"><InstallAppCard orgName={org?.name} /></div>}
 
       {/* ── Member home tabs: short names, pinned under the page's mode bar ── */}
-      <nav aria-label="Member home" className="sticky z-30 -mx-4 sm:-mx-8 px-4 sm:px-8 flex gap-6 overflow-x-auto scrollbar-hide border-b"
-        style={{ top: 52, borderColor: EV.line, background: 'rgba(14,12,19,0.94)', backdropFilter: 'blur(16px)' }}>
+      <nav aria-label="Member home" className="sticky top-[92px] sm:top-[52px] z-30 -mx-4 sm:-mx-8 px-4 sm:px-8 flex gap-5 sm:gap-6 overflow-x-auto no-scrollbar scrollbar-hide border-b"
+        style={{ borderColor: EV.line, background: 'rgba(14,12,19,0.94)', backdropFilter: 'blur(16px)' }}>
         {studioNavItems.map(item => (
-          <button key={item.id} onClick={() => { setSection(item.id); setOpenDept(null); }} className="ev-tab shrink-0" aria-current={!openDept && section === item.id ? 'page' : undefined}>
+          <button key={item.id} onClick={() => { setSection(item.id); setOpenDept(null); }} className="ev-tab min-h-[44px] shrink-0" aria-current={!openDept && section === item.id ? 'page' : undefined}>
             {item.label}
           </button>
         ))}
       </nav>
 
-      <div className="flex flex-wrap gap-6 items-start pt-6">
+      <div className={`grid grid-cols-1 ${homeOn ? 'lg:grid-cols-[minmax(0,1fr)_380px]' : ''} gap-6 items-start pt-6`}>
       {/* ── Main column ── */}
-      <div className="min-w-0 space-y-6" style={{ flex: '999 1 420px' }}>
+      <div className="min-w-0 space-y-6">
       {/* Departments live in the left pillar; on narrow screens (no pillar) they stay as a chip row. */}
       {myDepartments.length > 0 && (
-        <nav aria-label="My departments" className="lg:hidden flex items-center gap-2 overflow-x-auto scrollbar-hide">
+        <nav aria-label="My departments" className="lg:hidden flex items-center gap-2 overflow-x-auto no-scrollbar scrollbar-hide pb-1">
           {myDepartments.map(m => {
             const active = openDept?.id === m.id;
             return (
               <button key={m.id} type="button" onClick={() => (active ? setOpenDept(null) : openDepartment(m.id))} aria-current={active ? 'page' : undefined}
-                className={`shrink-0 h-9 px-3.5 rounded-full text-[13px] font-bold border transition ${active ? 'bg-[#7A1FC0] border-[#E2C27E]/60 text-white' : 'bg-white/[0.04] border-white/12 text-white/75 hover:text-white'}`}>
+                className={`shrink-0 min-h-[44px] px-4 rounded-full text-[13px] font-bold border transition ${active ? 'bg-[#7A1FC0] border-[#E2C27E]/60 text-white' : 'bg-white/[0.04] border-white/12 text-white/80 hover:text-white'}`}>
                 {m.name}
               </button>
             );
@@ -652,15 +652,15 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
                     {activeDevo.title}
                   </h3>
                 </div>
-                <div className="flex gap-1.5">
+                <div className="flex gap-1.5 flex-wrap">
                   {SANCTUARY_DAILY_DEVOTIONALS.map(d => (
                     <button
                       key={d.id}
                       onClick={() => setSelectedDevoId(d.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
+                      className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
                         d.id === activeDevo.id
                           ? 'bg-[#E2C27E] text-black border-[#E2C27E]'
-                          : 'bg-white/5 text-white/65 border-white/10 hover:text-white'
+                          : 'bg-white/5 text-white/75 border-white/10 hover:text-white'
                       }`}
                     >
                       {devotionalHourLabel(d.liturgicalHour, vocab, liturgical).split(' · ')[0]}
@@ -742,20 +742,22 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setSelectedDayNum(d => Math.max(1, d - 1))}
-                    className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white"
+                    aria-label="Previous Day"
+                    className="tap min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white"
                     title="Previous Day"
                   >
-                    <ChevronLeft size={14} />
+                    <ChevronLeft size={16} />
                   </button>
-                  <span className="px-3 py-1 rounded-lg bg-[#7A1FC0]/50 border border-[#D8D2E2]/30 text-xs font-mono font-bold text-white">
+                  <span className="px-3 py-2 rounded-xl bg-[#7A1FC0]/50 border border-[#D8D2E2]/30 text-xs font-mono font-bold text-white">
                     Day {activeBibleYearDay.dayNumber} / 365 ({activeBibleYearDay.dateLabel})
                   </span>
                   <button
                     onClick={() => setSelectedDayNum(d => Math.min(365, d + 1))}
-                    className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white"
+                    aria-label="Next Day"
+                    className="tap min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white"
                     title="Next Day"
                   >
-                    <ChevronRight size={14} />
+                    <ChevronRight size={16} />
                   </button>
                 </div>
               </div>
@@ -789,17 +791,17 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
                     key={p.category}
                     className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3"
                   >
-                    <div>
-                      <span className="text-[9.5px] font-extrabold uppercase tracking-widest text-[#E2C27E] block">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#E2C27E] block">
                         {p.category.replace('_', ' ')}
                       </span>
                       <span className="text-sm font-bold text-white">{p.label}</span>
                     </div>
                     <button
                       onClick={() => setFullLectioRef(p.ref)}
-                      className="px-3 py-1.5 rounded-xl bg-[#E2C27E]/15 hover:bg-[#E2C27E]/25 border border-[#E2C27E]/40 text-[#F0D9A6] text-xs font-bold flex items-center gap-1.5"
+                      className="shrink-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-[#E2C27E]/15 hover:bg-[#E2C27E]/25 border border-[#E2C27E]/40 text-[#F0D9A6] text-xs font-bold flex items-center gap-1.5"
                     >
-                      <BookOpen size={12} />
+                      <BookOpen size={13} />
                       <span>Read in Verse</span>
                     </button>
                   </div>
@@ -1045,14 +1047,14 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-xl bg-black/40 border border-white/10 text-xs font-serif">
                         {prayer.originalStanzas?.[0] && (
                           <div className="italic text-[#D8D2E2]/85 border-b sm:border-b-0 sm:border-r border-white/10 pb-2 sm:pb-0 sm:pr-2">
-                            <span className="text-[9px] font-mono uppercase not-italic text-[#E2C27E] block mb-0.5">
+                            <span className="text-[11px] font-mono uppercase not-italic text-[#E2C27E] block mb-0.5">
                               {prayer.originalLanguage || 'Ancient'}
                             </span>
                             {prayer.originalStanzas[0]}
                           </div>
                         )}
                         <div className="text-white/90">
-                          <span className="text-[9px] font-mono uppercase text-[#E2C27E] block mb-0.5">
+                          <span className="text-[11px] font-mono uppercase text-[#E2C27E] block mb-0.5">
                             English Liturgical
                           </span>
                           {prayer.stanzas[0]}
@@ -1085,8 +1087,7 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
 
       {/* ── Right column (Home): the video, today's reading right under it, then this week. One player
           instance for every tab; off Home it floats as the mini player so watching never stops. ── */}
-      <aside aria-label="Watch and today's reading" className="min-w-0 space-y-4"
-        style={homeOn ? { flex: '1 1 320px', maxWidth: 420 } : { flex: '0 0 0px', width: 0 }}>
+      <aside aria-label="Watch and today's reading" className={`min-w-0 space-y-4 w-full ${homeOn ? '' : 'hidden lg:block lg:w-0 lg:overflow-hidden'}`}>
         <RelloChurchViewer
           org={org}
           layout="column"
@@ -1121,8 +1122,8 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
                 </p>
               )}
               <div className="flex flex-wrap gap-2 mt-3.5">
-                <button onClick={() => setFullLectioRef(readingRef)} className="min-h-[36px] px-3.5 rounded-full text-[12px] font-semibold" style={{ background: EV.vellumInk, color: EV.vellum }}>Read today</button>
-                <button onClick={() => setSection('DEVOTIONAL_AND_BIBLE_365')} className="min-h-[36px] px-3.5 rounded-full text-[12px] font-semibold border" style={{ borderColor: 'rgba(34,28,20,0.2)' }}>Reflection</button>
+                <button onClick={() => setFullLectioRef(readingRef)} className="min-h-[44px] px-4 rounded-full text-xs font-semibold" style={{ background: EV.vellumInk, color: EV.vellum }}>Read today</button>
+                <button onClick={() => setSection('DEVOTIONAL_AND_BIBLE_365')} className="min-h-[44px] px-4 rounded-full text-xs font-semibold border" style={{ borderColor: 'rgba(34,28,20,0.22)' }}>Reflection</button>
               </div>
             </section>
 
@@ -1155,8 +1156,8 @@ export const ChurchMemberHub: React.FC<ChurchMemberHubProps> = ({
                 {fullLectioRef.verse ? `:${fullLectioRef.verse}` : ''}
               </span>
             </div>
-            <button onClick={() => setFullLectioRef(null)} className="ev-btn ev-btn-ghost" style={{ minHeight: 36, fontSize: 13 }}>
-              <X size={14} /> Back to Member home
+            <button onClick={() => setFullLectioRef(null)} className="ev-btn ev-btn-ghost min-h-[44px]" style={{ fontSize: 13 }}>
+              <X size={15} /> Back to Member home
             </button>
           </div>
           <div className="flex-1 min-h-0">

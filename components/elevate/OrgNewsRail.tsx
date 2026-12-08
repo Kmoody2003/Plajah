@@ -108,15 +108,17 @@ export const OrgNewsRail: React.FC<{
   const shown = items.slice(page * PAGE, page * PAGE + PAGE);
 
   return (
-    <div className="h-full flex flex-col gap-3 p-4 overflow-y-auto custom-scrollbar" style={{ fontFamily: EV_FONT.ui }} data-testid="org-news-rail"
+    <div className="h-full min-w-0 flex flex-col gap-3 p-4 overflow-y-auto overflow-x-hidden custom-scrollbar" style={{ fontFamily: EV_FONT.ui }} data-testid="org-news-rail"
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       <div className="flex items-center justify-between gap-2">
         <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] truncate" style={{ color: EV.muted }}>From {org.name}</p>
         {pages > 1 && (
-          <div className="flex items-center gap-1 shrink-0" role="tablist" aria-label="Rail pages">
+          <div className="flex items-center gap-0.5 shrink-0" role="tablist" aria-label="Rail pages">
             {Array.from({ length: pages }, (_, i) => (
               <button key={i} role="tab" aria-selected={i === page} aria-label={`Page ${i + 1}`} onClick={() => setPage(i)}
-                className="h-1 rounded-full transition-all" style={{ width: i === page ? 14 : 4, background: i === page ? EV.violetText : 'rgba(255,255,255,0.25)' }} />
+                className="min-w-[28px] min-h-[28px] flex items-center justify-center">
+                <span className="block h-1.5 rounded-full transition-all" style={{ width: i === page ? 16 : 6, background: i === page ? EV.violetText : 'rgba(255,255,255,0.28)' }} />
+              </button>
             ))}
           </div>
         )}
@@ -147,7 +149,7 @@ export const OrgNewsRail: React.FC<{
                 <div className={`flex gap-3 ${wide ? 'p-3' : 'p-3 items-center'}`}>
                   {!wide && it.image && <img src={it.image} alt="" className="w-14 h-14 rounded-xl object-cover shrink-0" loading="lazy" />}
                   <div className="min-w-0">
-                    <p className="m-0 text-[10px] font-semibold uppercase tracking-[0.08em]" style={{ color: k.color }}>{it.kind === 'release' ? `New ${it.label.toLowerCase()}` : k.label}</p>
+                    <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ color: k.color }}>{it.kind === 'release' ? `New ${it.label.toLowerCase()}` : k.label}</p>
                     <p className="m-0 mt-1 text-[13px] font-semibold leading-snug line-clamp-2" style={{ color: EV.ink }}>{it.title}</p>
                     {it.kind === 'product' && Number.isFinite(it.price) && <p className="m-0 mt-0.5 text-[12px]" style={{ color: EV.muted }}>${it.price.toFixed(2)}</p>}
                   </div>

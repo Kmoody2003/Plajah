@@ -65,6 +65,7 @@ import {
   type ShareDestinationOption,
 } from './PlatformGroupSharePicker';
 
+import UserNameLink from './UserNameLink';
 interface PostCardProps {
   post: Post;
   onVisitUser?: (uid: string) => void;
@@ -569,7 +570,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
           <div className="mt-4 relative w-full aspect-video rounded-3xl overflow-hidden border border-white/10 flex flex-col items-center justify-center" style={{ background: 'linear-gradient(135deg,#141418,#0a0a0d)' }}>
             <span className="px-2.5 py-1 rounded-full bg-white/10 text-white/60 text-[10px] font-black uppercase tracking-widest mb-2">Stream ended</span>
             <p className="text-white/80 font-black text-sm truncate max-w-[80%] text-center">{liveTitle}</p>
-            <p className="text-white/40 text-[11px] font-bold mt-0.5">{post.authorName}</p>
+            <p className="text-white/40 text-[11px] font-bold mt-0.5"><UserNameLink uid={post.authorId}>{post.authorName}</UserNameLink></p>
           </div>
         );
       }
@@ -713,7 +714,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
   if (authorIsPrivate && !isAuthor && viewerFollowsAuthor !== true) {
     return (
       <div className="px-4 py-4 text-[11px] text-white/40 flex items-center gap-2">
-        <span className="font-black uppercase tracking-widest">{post.authorName}</span>
+        <UserNameLink uid={post.authorId} className="font-black uppercase tracking-widest">{post.authorName}</UserNameLink>
         <span>has a private account. Follow them to see this post.</span>
       </div>
     );
@@ -1443,7 +1444,7 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
             <div className="flex items-start gap-3 bg-white/5 border border-white/8 rounded-2xl p-3 mb-4">
               <UserAvatar uid={post.authorId} src={post.authorPhoto || ''} className="w-8 h-8 rounded-full shrink-0 object-cover border border-white/10" alt="" />
               <div className="flex-1 min-w-0">
-                <p className="text-[9px] font-black uppercase tracking-widest text-white/40 mb-0.5">{post.authorName}</p>
+                <p className="text-[9px] font-black uppercase tracking-widest text-white/40 mb-0.5"><UserNameLink uid={post.authorId}>{post.authorName}</UserNameLink></p>
                 <p className="text-[11px] text-white/60 line-clamp-2 leading-tight">{post.text || (post.media?.[0]?.title ?? 'Media post')}</p>
                 {post.media && post.media.length > 0 && (
                   <div className="flex gap-1.5 mt-1.5 flex-wrap">

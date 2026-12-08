@@ -1500,7 +1500,7 @@ const injectMetaTags = async (html: string, query: any, host: string) => {
      video: 'videos', reello: 'videos', album: 'albums', track: 'albums', book: 'albums',
      movie: 'albums',
      article: 'articles', game: 'games', feed: 'global_posts', post: 'global_posts',
-     videoPlaylist: 'video_playlists',
+     videoPlaylist: 'video_playlists', playlist: 'playlists',
    };
    const collection = collectionFor[String(type)] || '';
    if (!collection) return html;
@@ -1509,6 +1509,9 @@ const injectMetaTags = async (html: string, query: any, host: string) => {
    if ((!dbData || !dbData.fields) && String(type) === 'movie') {
      dbData = await fetchFirebaseDoc('videos', id);
    }
+   // A Chora curation can be an album doc used as a playlist; old playlist links say type=album.
+   if ((!dbData || !dbData.fields) && String(type) === 'playlist') dbData = await fetchFirebaseDoc('albums', id);
+   if ((!dbData || !dbData.fields) && String(type) === 'album') dbData = await fetchFirebaseDoc('playlists', id);
    if (!dbData || !dbData.fields) return html;
    const f = dbData.fields;
    // An embargoed article must not leak its title/image through a share card before its release time.
@@ -1550,7 +1553,7 @@ const injectMetaTags = async (html: string, query: any, host: string) => {
        const ta = tf?.artist?.stringValue;
        if (ta && !isPlaceholderArtist(ta)) artist = ta; // only a real track artist wins
      } else {
-       const fallback = type === 'mix' ? 'Mix' : type === 'book' ? 'Book' : type === 'game' ? 'Game' : type === 'article' ? 'Article' : type === 'video' ? 'Video' : type === 'videoPlaylist' ? 'Playlist' : type === 'movie' ? 'Film' : 'Album';
+       const fallback = type === 'mix' ? 'Mix' : type === 'book' ? 'Book' : type === 'game' ? 'Game' : type === 'article' ? 'Article' : type === 'video' ? 'Video' : type === 'videoPlaylist' || type === 'playlist' ? 'Playlist' : type === 'movie' ? 'Film' : 'Album';
        title = pick(['title', 'name']) || fallback;
      }
      // Still missing or a placeholder → fall back to the album owner's display name.
@@ -2336,6 +2339,32 @@ async function prepareSale(sellerUid: string, category: string, grossCents: numb
   if (route.ok === false) return route;
   const fees = opts.isBook ? fixedCutBreakdown(grossCents, BOOK_PLATFORM_CUT_PCT) : saleBreakdown(grossCents, await sellerHasPlajahPlus(sellerUid));
   return { ok: true, route, fees, meta: saleMeta(route, fees) };
+}
+
+/**
+ * Direct-to-creator routing for Backstage (Sanctuary) recurring subscriptions.
+ * Money NEVER lands in a platform-held split pool: every new subscription settles straight
+ * to the creator's Stripe Connect account (`transfer_data.destination`) with
+ * `application_fee_percent` (5% standard, 0% with Plajah+, plus estimated card processing).
+ */
+async function prepareDirectSanctuarySale(
+  creatorUid: string,
+  grossCents: number,
+): Promise<{ ok: false; error: string } | { ok: true; route: SaleRoute; fees: SaleBreakdown; meta: Record<string, string>; hasPlajahPlus: boolean }> {
+  const route = await checkSaleRoute({
+    accountOf: async uid => (await firestoreRead('users', uid))?.stripeConnectAccountId as string | undefined,
+    canReceive: userCanReceive,
+  }, creatorUid, [], 'creator');
+  if (route.ok === false) {
+    return {
+      ok: false,
+      error: 'This creator has not finished setting up Stripe Connect payouts yet, so paid memberships are paused. You can still follow or join their free tier.',
+    };
+  }
+  const hasPlajahPlus = await sellerHasPlajahPlus(creatorUid);
+  const fees = saleBreakdown(grossCents, hasPlajahPlus);
+  const directRoute: SaleRoute = { route: 'direct', destination: route.destination };
+  return { ok: true, route: directRoute, fees, meta: saleMeta(directRoute, fees), hasPlajahPlus };
 }
 
 /**
@@ -3588,27 +3617,45 @@ async function startServer() {
           // ── Sanctuary: recurring tier membership ──────────────────────────────
           if (mode === 'subscription' && meta.type === 'sanctuary_membership') {
             const subId = (session.subscription as string) || '';
+            const memDocId = `${meta.creatorId}_${meta.uid}`;
             let renewsAt = now + (meta.billingCycle === 'ANNUAL' ? 365 : 30) * 86_400_000;
+            let trialEndsAt: number | undefined;
             try {
               const sub = subId ? await getStripe().subscriptions.retrieve(subId) : null;
               if (sub?.current_period_end) renewsAt = sub.current_period_end * 1000;
+              if (sub?.trial_end) trialEndsAt = sub.trial_end * 1000;
             } catch {}
+            const [existingMem, memberUser] = await Promise.all([
+              firestoreGetDeep('sanctuaryMemberships', memDocId).catch(() => null),
+              meta.uid ? firestoreGetDeep('users', meta.uid).catch(() => null) : Promise.resolve(null),
+            ]);
+            const prevTierId = existingMem?.status === 'ACTIVE' ? String(existingMem.tierId || '') : '';
+            const nextTierId = String(meta.tierId || '');
             // Deterministic id (one active membership per creator↔member) so a
             // renewal/upgrade overwrites rather than duplicates.
-            await firestoreWrite('sanctuaryMemberships', `${meta.creatorId}_${meta.uid}`, {
-              id: `${meta.creatorId}_${meta.uid}`,
-              tierId: meta.tierId || '',
+            await firestorePatchDeep('sanctuaryMemberships', memDocId, {
+              id: memDocId,
+              tierId: nextTierId,
               tierName: meta.tierName || '',
-              tierColor: meta.tierColor || '#C9A55C',
+              tierColor: meta.tierColor || '#D40055',
               creatorId: meta.creatorId || '',
               memberId: meta.uid || '',
-              memberName: '',
+              memberName: String(memberUser?.displayName || memberUser?.name || existingMem?.memberName || 'Member'),
+              memberPhoto: String(memberUser?.photoURL || memberUser?.avatar || existingMem?.memberPhoto || ''),
               billingCycle: meta.billingCycle || 'MONTHLY',
               status: 'ACTIVE',
-              startedAt: now,
+              cancelAtPeriodEnd: false,
+              startedAt: existingMem?.status === 'ACTIVE' && existingMem?.startedAt ? existingMem.startedAt : now,
               renewsAt,
+              ...(trialEndsAt ? { trialEndsAt } : {}),
               stripeSubscriptionId: subId,
             });
+            if (prevTierId && prevTierId !== nextTierId) {
+              await firestoreIncrement(`sanctuaryTiers/${prevTierId}`, { memberCount: -1 }).catch(() => {});
+            }
+            if (nextTierId && prevTierId !== nextTierId) {
+              await firestoreIncrement(`sanctuaryTiers/${nextTierId}`, { memberCount: 1 }).catch(() => {});
+            }
           }
 
           // ── Sanctuary: one-time à la carte unlock ─────────────────────────────
@@ -14344,31 +14391,75 @@ ${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(set
     }
   });
 
-  // ── Sanctuary: recurring tier subscription (Patreon) ──────────────────────────
+  // ── Sanctuary: creator direct-payout & Plajah+ fee status ─────────────────────
+  app.get('/api/sanctuary/payout-status/:creatorId', async (req: any, res) => {
+    try {
+      const creatorId = String(req.params.creatorId || '').trim();
+      if (!creatorId) return res.status(400).json({ error: 'creatorId is required' });
+      const userDoc = await firestoreRead('users', creatorId);
+      const acctId = typeof userDoc?.stripeConnectAccountId === 'string' ? userDoc.stripeConnectAccountId : '';
+      const [payoutsEnabled, hasPlajahPlus] = await Promise.all([
+        acctId ? userCanReceive(acctId) : Promise.resolve(false),
+        sellerHasPlajahPlus(creatorId),
+      ]);
+      res.json({
+        payoutsEnabled,
+        connectAccountReady: payoutsEnabled,
+        hasPlajahPlus,
+        feePct: hasPlajahPlus ? 0 : 5,
+        route: payoutsEnabled ? 'direct' : 'unconnected',
+      });
+    } catch (err: any) {
+      console.error('[Sanctuary] payout-status error:', err.message);
+      res.status(500).json({ error: 'Could not read payout status' });
+    }
+  });
+
+  // ── Sanctuary: recurring tier subscription (Patreon — direct-to-creator) ──────
   app.post('/api/stripe/sanctuary-tier', authMiddleware, express.json(), async (req: any, res) => {
     try {
-      // The tier (price, name, owner) is read from Firestore — NEVER trusted from the client, which
-      // could otherwise buy a $50/month tier for $0.50.
+      // The tier (price, name, owner, seat limit) is read from Firestore — NEVER trusted from the client.
       const { tierId, billingCycle } = req.body;
       if (!tierId || typeof tierId !== 'string') return res.status(400).json({ error: 'tierId is required' });
       const tier = await firestoreGetDeep('sanctuaryTiers', tierId);
-      if (!tier || tier.isActive === false) return res.status(404).json({ error: 'That tier is not available' });
+      if (!tier || tier.isActive === false || tier.archived === true) {
+        return res.status(404).json({ error: 'That tier is not available' });
+      }
       const creatorId = String(tier.creatorId || '');
       const monthlyPrice = Number(tier.price) || 0;
       if (!creatorId) return res.status(400).json({ error: 'This tier has no creator' });
-      if (creatorId === req.uid) return res.status(400).json({ error: "You can't join your own Sanctuary" });
+      if (creatorId === req.uid) return res.status(400).json({ error: "You can't join your own Backstage" });
       if (monthlyPrice <= 0) return res.status(400).json({ error: 'This tier is free — join it directly' });
-      const tierName = String(tier.name || 'Membership'), tierColor = String(tier.color || '#C9A55C');
+
+      // Enforce limited seat cap (unless caller already holds an active seat in this exact tier).
+      const existingMem = await firestoreGetDeep('sanctuaryMemberships', `${creatorId}_${req.uid}`);
+      const limitedSeats = Number(tier.limitedSeats) || 0;
+      const memberCount = Number(tier.memberCount) || 0;
+      const alreadyInTier = existingMem?.status === 'ACTIVE' && existingMem?.tierId === tierId;
+      if (limitedSeats > 0 && memberCount >= limitedSeats && !alreadyInTier) {
+        return res.status(409).json({ error: 'All seats in this tier are currently full' });
+      }
+
+      const tierName = String(tier.name || 'Membership'), tierColor = String(tier.color || '#D40055');
       const annualPrice = Number(tier.annualPrice) || 0;
       const annual = billingCycle === 'ANNUAL';
-      const amount = annual ? Math.round((annualPrice || monthlyPrice * 12 * 0.9) * 100) : Math.round(monthlyPrice * 100);
-      const sale = await prepareSale(creatorId, 'sanctuary', amount);
+      // Respect exact creator-set annualPrice — NEVER silently fabricate a 10% discount.
+      if (annual && !(annualPrice > 0)) {
+        return res.status(400).json({ error: 'Annual billing is not configured for this tier' });
+      }
+      const amount = annual ? Math.round(annualPrice * 100) : Math.round(monthlyPrice * 100);
+
+      // Direct-to-creator Stripe Connect destination subscription (no platform-held money).
+      const sale = await prepareDirectSanctuarySale(creatorId, amount);
       if (sale.ok === false) return res.status(400).json({ error: sale.error });
+
       const subMeta = {
         type: 'sanctuary_membership', uid: req.uid, creatorUid: creatorId, creatorId,
         tierId, tierName, tierColor, billingCycle: annual ? 'ANNUAL' : 'MONTHLY',
         ...sale.meta,
       };
+      const trialDays = Math.max(0, Math.min(30, Math.floor(Number(tier.freeTrialDays) || 0)));
+      const eligibleForTrial = trialDays > 0 && !existingMem;
       const stripe = getStripe();
       const origin = trustedRequestOrigin(req);
       const session = await stripe.checkout.sessions.create({
@@ -14378,7 +14469,7 @@ ${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(set
           price_data: {
             currency: 'usd',
             recurring: { interval: annual ? 'year' : 'month' },
-            product_data: { name: `${tierName} — Sanctuary Membership` },
+            product_data: { name: `${tierName} — Backstage Membership` },
             unit_amount: amount,
           },
           quantity: 1,
@@ -14386,8 +14477,12 @@ ${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(set
         success_url: `${origin}/?sanctuary_join=${creatorId}&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${origin}/?sanctuary=${creatorId}`,
         metadata: subMeta,
-        // copied onto the Subscription so cancellations / failed payments can find the membership
-        subscription_data: { ...subscriptionRouting(sale.route, amount, sale.fees), metadata: subMeta },
+        // Direct Connect destination + application_fee_percent (5% standard, 0% with Plajah+ + est. processing).
+        subscription_data: {
+          ...subscriptionRouting(sale.route, amount, sale.fees),
+          ...(eligibleForTrial ? { trial_period_days: trialDays } : {}),
+          metadata: subMeta,
+        },
         client_reference_id: req.uid,
       });
       res.json({ url: session.url });
@@ -14415,7 +14510,7 @@ ${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(set
         line_items: [{
           price_data: {
             currency: 'usd',
-            product_data: { name: `${itemTitle || 'Sanctuary content'} — Unlock` },
+            product_data: { name: `${itemTitle || 'Backstage content'} — Unlock` },
             unit_amount: Math.round(price * 100),
           },
           quantity: 1,
@@ -14442,29 +14537,191 @@ ${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(set
   // this endpoint; cancelling → /cancel, which also stops the Stripe subscription.
   app.post('/api/sanctuary/join-free', authMiddleware, express.json(), async (req: any, res) => {
     try {
-      const { tierId, billingCycle } = req.body || {};
-      if (!tierId || typeof tierId !== 'string') return res.status(400).json({ error: 'tierId is required' });
-      const tier = await firestoreGetDeep('sanctuaryTiers', tierId);
-      if (!tier || tier.isActive === false) return res.status(404).json({ error: 'That tier is not available' });
-      if ((Number(tier.price) || 0) > 0) return res.status(402).json({ error: 'This tier is paid — use checkout' });
-      const creatorId = String(tier.creatorId || '');
-      if (!creatorId || creatorId === req.uid) return res.status(400).json({ error: "You can't join this tier" });
+      const { tierId, creatorId: bodyCreatorId, billingCycle } = req.body || {};
+      let resolvedTierId = typeof tierId === 'string' ? tierId : '';
+      let creatorId = typeof bodyCreatorId === 'string' ? bodyCreatorId : '';
+      let tierName = 'Free';
+      let tierColor = '#64748B';
+      let welcomeNote = '';
+      let realTierDoc: Record<string, any> | null = null;
+
+      if (resolvedTierId && resolvedTierId !== 'free') {
+        realTierDoc = await firestoreGetDeep('sanctuaryTiers', resolvedTierId);
+        if (!realTierDoc || realTierDoc.isActive === false || realTierDoc.archived === true) {
+          return res.status(404).json({ error: 'That tier is not available' });
+        }
+        if ((Number(realTierDoc.price) || 0) > 0) return res.status(402).json({ error: 'This tier is paid — use checkout' });
+        creatorId = String(realTierDoc.creatorId || '');
+        tierName = String(realTierDoc.name || 'Free');
+        tierColor = String(realTierDoc.color || '#64748B');
+        welcomeNote = String(realTierDoc.welcomeNote || '');
+      } else {
+        if (!creatorId) return res.status(400).json({ error: 'creatorId or tierId is required' });
+        const sanc = await firestoreGetDeep('sanctuaries', creatorId);
+        if (sanc && sanc.freeTierEnabled === false) {
+          return res.status(400).json({ error: 'Free membership is currently disabled for this Backstage' });
+        }
+        resolvedTierId = `free_${creatorId}`;
+        welcomeNote = String(sanc?.freeTierWelcomeNote || sanc?.welcomeMessage || '');
+      }
+
+      if (!creatorId || creatorId === req.uid) return res.status(400).json({ error: "You can't join this Backstage" });
       const id = `${creatorId}_${req.uid}`;
       const existing = await firestoreGetDeep('sanctuaryMemberships', id);
+      if (realTierDoc) {
+        const limitedSeats = Number(realTierDoc.limitedSeats) || 0;
+        const alreadyInTier = existing?.status === 'ACTIVE' && existing?.tierId === resolvedTierId;
+        if (limitedSeats > 0 && (Number(realTierDoc.memberCount) || 0) >= limitedSeats && !alreadyInTier) {
+          return res.status(409).json({ error: 'All seats in this tier are currently full' });
+        }
+      }
       const now = Date.now();
       const user = await firestoreGetDeep('users', req.uid);
       await firestorePatchDeep('sanctuaryMemberships', id, {
-        id, tierId, tierName: String(tier.name || ''), tierColor: String(tier.color || '#C9A55C'),
+        id, tierId: resolvedTierId, tierName, tierColor,
         creatorId, memberId: req.uid,
         memberName: String(user?.displayName || user?.name || 'Member'), memberPhoto: String(user?.photoURL || user?.avatar || ''),
-        billingCycle: billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY', status: 'ACTIVE',
+        billingCycle: billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY', status: 'ACTIVE', cancelAtPeriodEnd: false,
         startedAt: existing?.status === 'ACTIVE' ? (existing.startedAt || now) : now, renewsAt: 0,
       });
-      if (existing?.status !== 'ACTIVE') await firestoreIncrement(`sanctuaryTiers/${tierId}`, { memberCount: 1 }).catch(() => {});
-      res.json({ id });
+      if (realTierDoc && (existing?.status !== 'ACTIVE' || existing?.tierId !== resolvedTierId)) {
+        await firestoreIncrement(`sanctuaryTiers/${resolvedTierId}`, { memberCount: 1 }).catch(() => {});
+      }
+      res.json({ id, welcomeNote });
     } catch (err: any) {
       console.error('[Sanctuary] join-free error:', err.message);
       res.status(500).json({ error: 'Could not join right now' });
+    }
+  });
+
+  // ── Sanctuary: Upgrade / Downgrade / Switch Monthly ↔ Annual in place ────────
+  app.post('/api/sanctuary/change-plan', authMiddleware, express.json(), async (req: any, res) => {
+    try {
+      const { creatorId, targetTierId, billingCycle } = req.body || {};
+      if (!creatorId || !targetTierId) return res.status(400).json({ error: 'creatorId and targetTierId are required' });
+      const id = `${creatorId}_${req.uid}`;
+      const existing = await firestoreGetDeep('sanctuaryMemberships', id);
+      if (!existing || existing.status !== 'ACTIVE') {
+        return res.status(404).json({ error: 'No active membership found to update' });
+      }
+
+      // Downgrade to free tier: stop paid renewal at period end (or switch immediately if already free)
+      if (targetTierId === 'free' || targetTierId === `free_${creatorId}`) {
+        if (existing.stripeSubscriptionId) {
+          await getStripe().subscriptions.update(String(existing.stripeSubscriptionId), { cancel_at_period_end: true });
+          await firestorePatchDeep('sanctuaryMemberships', id, { cancelAtPeriodEnd: true, cancelledAt: Date.now() });
+          return res.json({ mode: 'scheduled_cancel', status: 'ACTIVE', endsAt: existing.renewsAt || null });
+        }
+        await firestorePatchDeep('sanctuaryMemberships', id, { tierId: `free_${creatorId}`, tierName: 'Free', tierColor: '#64748B', billingCycle: 'MONTHLY', cancelAtPeriodEnd: false });
+        return res.json({ mode: 'updated', status: 'ACTIVE' });
+      }
+
+      const tier = await firestoreGetDeep('sanctuaryTiers', String(targetTierId));
+      if (!tier || tier.isActive === false || tier.archived === true || String(tier.creatorId) !== String(creatorId)) {
+        return res.status(404).json({ error: 'Target tier is not available' });
+      }
+
+      const limitedSeats = Number(tier.limitedSeats) || 0;
+      const alreadyInTier = existing.tierId === targetTierId;
+      if (limitedSeats > 0 && (Number(tier.memberCount) || 0) >= limitedSeats && !alreadyInTier) {
+        return res.status(409).json({ error: 'All seats in this tier are currently full' });
+      }
+
+      const monthlyPrice = Number(tier.price) || 0;
+      const annualPrice = Number(tier.annualPrice) || 0;
+      const nextCycle: 'MONTHLY' | 'ANNUAL' = billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+      if (monthlyPrice <= 0) {
+        if (existing.stripeSubscriptionId) {
+          await getStripe().subscriptions.update(String(existing.stripeSubscriptionId), { cancel_at_period_end: true });
+        }
+        await firestorePatchDeep('sanctuaryMemberships', id, {
+          tierId: targetTierId, tierName: String(tier.name || 'Free'), tierColor: String(tier.color || '#64748B'),
+          billingCycle: 'MONTHLY', cancelAtPeriodEnd: false,
+        });
+        return res.json({ mode: 'updated', status: 'ACTIVE' });
+      }
+
+      if (nextCycle === 'ANNUAL' && !(annualPrice > 0)) {
+        return res.status(400).json({ error: 'Annual billing is not configured for this tier' });
+      }
+      const amount = nextCycle === 'ANNUAL' ? Math.round(annualPrice * 100) : Math.round(monthlyPrice * 100);
+      const sale = await prepareDirectSanctuarySale(String(creatorId), amount);
+      if (sale.ok === false) return res.status(400).json({ error: sale.error });
+
+      const subMeta = {
+        type: 'sanctuary_membership', uid: req.uid, creatorUid: String(creatorId), creatorId: String(creatorId),
+        tierId: String(targetTierId), tierName: String(tier.name || 'Membership'), tierColor: String(tier.color || '#D40055'),
+        billingCycle: nextCycle, ...sale.meta,
+      };
+      const stripe = getStripe();
+
+      // Free -> Paid upgrade: redirect to direct-to-creator Checkout
+      if (!existing.stripeSubscriptionId) {
+        const origin = trustedRequestOrigin(req);
+        const session = await stripe.checkout.sessions.create({
+          mode: 'subscription',
+          payment_method_types: ['card'],
+          line_items: [{
+            price_data: {
+              currency: 'usd',
+              recurring: { interval: nextCycle === 'ANNUAL' ? 'year' : 'month' },
+              product_data: { name: `${subMeta.tierName} — Backstage Membership` },
+              unit_amount: amount,
+            },
+            quantity: 1,
+          }],
+          success_url: `${origin}/?sanctuary_join=${creatorId}&session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${origin}/?sanctuary=${creatorId}`,
+          metadata: subMeta,
+          subscription_data: { ...subscriptionRouting(sale.route, amount, sale.fees), metadata: subMeta },
+          client_reference_id: req.uid,
+        });
+        return res.json({ mode: 'checkout', url: session.url });
+      }
+
+      // Paid -> Paid in-place subscription update (upgrade, downgrade, or switch monthly <-> annual)
+      const sub: any = await stripe.subscriptions.retrieve(String(existing.stripeSubscriptionId));
+      const itemId = sub?.items?.data?.[0]?.id;
+      const productId = typeof sub?.items?.data?.[0]?.price?.product === 'string'
+        ? sub.items.data[0].price.product
+        : sub?.items?.data?.[0]?.price?.product?.id;
+      if (!itemId || !productId) {
+        return res.status(400).json({ error: 'Could not locate subscription item to modify' });
+      }
+
+      const updatedSub: any = await stripe.subscriptions.update(String(existing.stripeSubscriptionId), {
+        cancel_at_period_end: false,
+        proration_behavior: 'create_prorations',
+        items: [{
+          id: itemId,
+          price_data: {
+            currency: 'usd',
+            product: productId,
+            recurring: { interval: nextCycle === 'ANNUAL' ? 'year' : 'month' },
+            unit_amount: amount,
+          },
+        }],
+        ...subscriptionRouting(sale.route, amount, sale.fees),
+        metadata: subMeta,
+      } as any);
+
+      const renewsAt = subPeriodEnd(updatedSub) ? subPeriodEnd(updatedSub)! * 1000 : (existing.renewsAt || 0);
+      await firestorePatchDeep('sanctuaryMemberships', id, {
+        tierId: String(targetTierId),
+        tierName: subMeta.tierName,
+        tierColor: subMeta.tierColor,
+        billingCycle: nextCycle,
+        cancelAtPeriodEnd: false,
+        renewsAt,
+      });
+      if (existing.tierId && existing.tierId !== targetTierId) {
+        await firestoreIncrement(`sanctuaryTiers/${String(existing.tierId)}`, { memberCount: -1 }).catch(() => {});
+        await firestoreIncrement(`sanctuaryTiers/${String(targetTierId)}`, { memberCount: 1 }).catch(() => {});
+      }
+      res.json({ mode: 'updated', status: 'ACTIVE', renewsAt, billingCycle: nextCycle, tierId: targetTierId, tierName: subMeta.tierName });
+    } catch (err: any) {
+      console.error('[Sanctuary] change-plan error:', err.message);
+      res.status(500).json({ error: err.message || 'Could not change membership plan right now' });
     }
   });
 
@@ -14478,16 +14735,174 @@ ${settings.contactEmail ? `<p class="m">Questions? <a href="mailto:${escHtml(set
       if (m.stripeSubscriptionId) {
         // Paid: stop renewal at period end. Access stays until then; the subscription.deleted webhook
         // flips the membership to CANCELLED when Stripe actually ends it.
-        await getStripe().subscriptions.update(String(m.stripeSubscriptionId), { cancel_at_period_end: true });
-        await firestorePatchDeep('sanctuaryMemberships', id, { cancelAtPeriodEnd: true, cancelledAt: Date.now() });
-        return res.json({ status: 'ACTIVE', endsAt: m.renewsAt || null });
+        const sub: any = await getStripe().subscriptions.update(String(m.stripeSubscriptionId), { cancel_at_period_end: true });
+        const endsAt = subPeriodEnd(sub) ? subPeriodEnd(sub)! * 1000 : (m.renewsAt || null);
+        await firestorePatchDeep('sanctuaryMemberships', id, { cancelAtPeriodEnd: true, cancelledAt: Date.now(), ...(endsAt ? { renewsAt: endsAt } : {}) });
+        return res.json({ status: 'ACTIVE', cancelAtPeriodEnd: true, endsAt });
       }
-      await firestorePatchDeep('sanctuaryMemberships', id, { status: 'CANCELLED', cancelledAt: Date.now() });
-      if (m.status === 'ACTIVE' && m.tierId) await firestoreIncrement(`sanctuaryTiers/${String(m.tierId)}`, { memberCount: -1 }).catch(() => {});
-      res.json({ status: 'CANCELLED' });
+      await firestorePatchDeep('sanctuaryMemberships', id, { status: 'CANCELLED', cancelAtPeriodEnd: false, cancelledAt: Date.now() });
+      if (m.status === 'ACTIVE' && m.tierId && !String(m.tierId).startsWith('free_')) {
+        await firestoreIncrement(`sanctuaryTiers/${String(m.tierId)}`, { memberCount: -1 }).catch(() => {});
+      }
+      res.json({ status: 'CANCELLED', cancelAtPeriodEnd: false, endsAt: null });
     } catch (err: any) {
       console.error('[Sanctuary] cancel error:', err.message);
       res.status(500).json({ error: 'Could not cancel right now' });
+    }
+  });
+
+  app.post('/api/sanctuary/resume', authMiddleware, express.json(), async (req: any, res) => {
+    try {
+      const { creatorId } = req.body || {};
+      if (!creatorId || typeof creatorId !== 'string') return res.status(400).json({ error: 'creatorId is required' });
+      const id = `${creatorId}_${req.uid}`;
+      const m = await firestoreGetDeep('sanctuaryMemberships', id);
+      if (!m || m.memberId !== req.uid || !m.stripeSubscriptionId) {
+        return res.status(404).json({ error: 'No cancelling subscription found' });
+      }
+      await getStripe().subscriptions.update(String(m.stripeSubscriptionId), { cancel_at_period_end: false });
+      await firestorePatchDeep('sanctuaryMemberships', id, { cancelAtPeriodEnd: false });
+      res.json({ status: 'ACTIVE', cancelAtPeriodEnd: false, renewsAt: m.renewsAt || null });
+    } catch (err: any) {
+      console.error('[Sanctuary] resume error:', err.message);
+      res.status(500).json({ error: 'Could not resume membership right now' });
+    }
+  });
+
+  // ── Sanctuary: interactive post poll voting ──────────────────────────────────
+  app.post('/api/sanctuary/poll-vote', authMiddleware, express.json(), async (req: any, res) => {
+    try {
+      const { postId, optionId } = req.body || {};
+      if (!postId || !optionId) return res.status(400).json({ error: 'postId and optionId are required' });
+      const post = await firestoreGetDeep('sanctuaryPosts', String(postId));
+      if (!post || !post.poll || !Array.isArray(post.poll.options)) {
+        return res.status(404).json({ error: 'Poll not found' });
+      }
+      if (post.poll.closesAt && Number(post.poll.closesAt) <= Date.now()) {
+        return res.status(400).json({ error: 'This poll has closed' });
+      }
+      const sanctuaryId = String(post.sanctuaryId || '');
+      const isPublicPoll = post.accessType === 'FREE' || post.poll.allowPublicVote === true;
+      if (!isPublicPoll && sanctuaryId !== req.uid) {
+        const mem = await firestoreGetDeep('sanctuaryMemberships', `${sanctuaryId}_${req.uid}`);
+        const required: string[] = Array.isArray(post.requiredTierIds) ? post.requiredTierIds : [];
+        const allowed = mem?.status === 'ACTIVE' && (required.length === 0 || required.includes(String(mem.tierId)));
+        if (!allowed) return res.status(403).json({ error: 'Join a qualifying tier to vote in this poll' });
+      }
+      const options: Array<{ id: string; label: string; votes: number }> = post.poll.options;
+      if (!options.some(o => o.id === optionId)) return res.status(400).json({ error: 'Invalid poll option' });
+
+      const voterChoices: Record<string, string> = { ...(post.poll.voterChoices || {}) };
+      const prevChoice = voterChoices[req.uid];
+      if (prevChoice !== optionId) {
+        const nextOptions = options.map(o => {
+          let votes = Math.max(0, Math.floor(Number(o.votes) || 0));
+          if (prevChoice && o.id === prevChoice) votes = Math.max(0, votes - 1);
+          if (o.id === optionId) votes += 1;
+          return { ...o, votes };
+        });
+        voterChoices[req.uid] = String(optionId);
+        const updatedPoll = { ...post.poll, options: nextOptions, voterChoices };
+        await firestorePatchDeep('sanctuaryPosts', String(postId), { poll: updatedPoll });
+        return res.json({ poll: updatedPoll });
+      }
+      res.json({ poll: post.poll });
+    } catch (err: any) {
+      console.error('[Sanctuary] poll-vote error:', err.message);
+      res.status(500).json({ error: 'Could not submit vote right now' });
+    }
+  });
+
+  // ── Sanctuary: threaded post comments (sanctuaryPosts/{postId}/comments) ─────
+  app.get('/api/sanctuary/post-comments/:postId', authMiddleware, async (req: any, res) => {
+    try {
+      const postId = String(req.params.postId || '').trim();
+      if (!postId) return res.status(400).json({ error: 'postId is required' });
+      const post = await firestoreGetDeep('sanctuaryPosts', postId);
+      if (!post) return res.status(404).json({ error: 'Post not found' });
+      const sanctuaryId = String(post.sanctuaryId || '');
+      if (post.accessType !== 'FREE' && sanctuaryId !== req.uid) {
+        const [mem, unlock] = await Promise.all([
+          firestoreGetDeep('sanctuaryMemberships', `${sanctuaryId}_${req.uid}`),
+          firestoreRead('sanctuaryUnlocks', `${req.uid}_${postId}`),
+        ]);
+        const required: string[] = Array.isArray(post.requiredTierIds) ? post.requiredTierIds : [];
+        const allowed = !!unlock || (mem?.status === 'ACTIVE' && (required.length === 0 || required.includes(String(mem.tierId))));
+        if (!allowed) return res.status(403).json({ error: 'Members only' });
+      }
+      const rows = await fsList(`sanctuaryPosts/${postId}/comments`, { pageSize: 100, maxDocs: 200 });
+      const comments = rows
+        .map(r => ({ id: r.id, ...r.data }))
+        .sort((a: any, b: any) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0));
+      res.json({ comments });
+    } catch (err: any) {
+      console.error('[Sanctuary] list comments error:', err.message);
+      res.status(500).json({ error: 'Could not load comments' });
+    }
+  });
+
+  app.post('/api/sanctuary/post-comment', authMiddleware, express.json(), async (req: any, res) => {
+    try {
+      const { postId, content, parentId } = req.body || {};
+      const body = typeof content === 'string' ? content.trim().slice(0, 2000) : '';
+      if (!postId || !body) return res.status(400).json({ error: 'postId and content are required' });
+      const post = await firestoreGetDeep('sanctuaryPosts', String(postId));
+      if (!post) return res.status(404).json({ error: 'Post not found' });
+      const sanctuaryId = String(post.sanctuaryId || '');
+      const isCreator = sanctuaryId === req.uid;
+      let mem: Record<string, any> | null = null;
+      if (!isCreator) {
+        const [m, unlock] = await Promise.all([
+          firestoreGetDeep('sanctuaryMemberships', `${sanctuaryId}_${req.uid}`),
+          firestoreRead('sanctuaryUnlocks', `${req.uid}_${postId}`),
+        ]);
+        mem = m;
+        if (post.accessType !== 'FREE') {
+          const required: string[] = Array.isArray(post.requiredTierIds) ? post.requiredTierIds : [];
+          const allowed = !!unlock || (mem?.status === 'ACTIVE' && (required.length === 0 || required.includes(String(mem.tierId))));
+          if (!allowed) return res.status(403).json({ error: 'Join this Backstage to comment' });
+        }
+      }
+      const user = await firestoreGetDeep('users', req.uid);
+      const commentId = `c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const comment: Record<string, unknown> = {
+        id: commentId,
+        postId: String(postId),
+        sanctuaryId,
+        authorId: req.uid,
+        authorName: String(user?.displayName || user?.name || 'Member'),
+        authorPhoto: String(user?.photoURL || user?.avatar || ''),
+        content: body,
+        timestamp: Date.now(),
+        isCreator,
+        ...(parentId ? { parentId: String(parentId) } : {}),
+        ...(mem?.status === 'ACTIVE' && mem.tierName ? { tierName: String(mem.tierName), tierColor: String(mem.tierColor || '#D40055') } : {}),
+      };
+      await fsSet(`sanctuaryPosts/${String(postId)}/comments/${commentId}`, comment);
+      await firestoreIncrement(`sanctuaryPosts/${String(postId)}`, { commentCount: 1 }).catch(() => {});
+      res.json({ comment });
+    } catch (err: any) {
+      console.error('[Sanctuary] post-comment error:', err.message);
+      res.status(500).json({ error: 'Could not post comment' });
+    }
+  });
+
+  app.delete('/api/sanctuary/post-comment', authMiddleware, express.json(), async (req: any, res) => {
+    try {
+      const { postId, commentId } = req.body || {};
+      if (!postId || !commentId) return res.status(400).json({ error: 'postId and commentId are required' });
+      const path = `sanctuaryPosts/${String(postId)}/comments/${String(commentId)}`;
+      const existing = await fsGet(path);
+      if (!existing) return res.status(404).json({ error: 'Comment not found' });
+      if (existing.authorId !== req.uid && existing.sanctuaryId !== req.uid) {
+        return res.status(403).json({ error: 'Not allowed to delete this comment' });
+      }
+      await fsDelete(path);
+      await firestoreIncrement(`sanctuaryPosts/${String(postId)}`, { commentCount: -1 }).catch(() => {});
+      res.json({ deleted: true });
+    } catch (err: any) {
+      console.error('[Sanctuary] delete comment error:', err.message);
+      res.status(500).json({ error: 'Could not delete comment' });
     }
   });
 

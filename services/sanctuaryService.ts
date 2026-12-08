@@ -12,34 +12,49 @@ import type {
   SanctuaryGate, SanctuaryAccessType, SanctuaryChatMessage,
   SanctuaryGalleryItem, SanctuaryEvent, SanctuaryPledge,
 } from '../types';
+import type {
+  BackstageBenefitFulfillmentMap, BackstageCollection, BackstageComment,
+  BackstageMembership, BackstagePayoutStatus, BackstagePoll, BackstagePost,
+  BackstageSanctuary, BackstageTier,
+} from './sanctuary/backstageTypes';
 
 const stripUndefined = <T extends Record<string, any>>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 // ── TIERS ─────────────────────────────────────────────────────────────────────
 
-export const saveSanctuaryTier = async (tier: Omit<SanctuaryTier, 'id' | 'memberCount' | 'createdAt'>): Promise<string> => {
+export const saveSanctuaryTier = async (tier: Omit<BackstageTier, 'id' | 'memberCount' | 'createdAt'>): Promise<string> => {
   if (!auth.currentUser) throw new Error('Not authenticated');
   const ref = doc(collection(db, 'sanctuaryTiers'));
   const now = Date.now();
-  const full: SanctuaryTier = {
+  const full: BackstageTier = stripUndefined({
     ...tier,
     id: ref.id,
     // Honor an explicit creatorId (org-owned sanctuaries) — falls back to the user.
     creatorId: tier.creatorId || auth.currentUser.uid,
     memberCount: 0,
     createdAt: now,
-  };
+  }) as BackstageTier;
   await setDoc(ref, full);
   return ref.id;
 };
 
-export const updateSanctuaryTier = async (tierId: string, updates: Partial<SanctuaryTier>): Promise<void> => {
-  await updateDoc(doc(db, 'sanctuaryTiers', tierId), updates);
+export const updateSanctuaryTier = async (tierId: string, updates: Partial<BackstageTier>): Promise<void> => {
+  await updateDoc(doc(db, 'sanctuaryTiers', tierId), stripUndefined({ ...updates }));
 };
 
 export const deleteSanctuaryTier = async (tierId: string): Promise<void> => {
   await deleteDoc(doc(db, 'sanctuaryTiers', tierId));
+};
+
+export const archiveSanctuaryTier = async (tierId: string, archived: boolean): Promise<void> => {
+  await updateDoc(doc(db, 'sanctuaryTiers', tierId), { archived, isActive: !archived });
+};
+
+export const reorderSanctuaryTiers = async (orderedTierIds: string[]): Promise<void> => {
+  await Promise.all(
+    orderedTierIds.map((id, idx) => updateDoc(doc(db, 'sanctuaryTiers', id), { sortOrder: idx })),
+  );
 };
 
 export const fetchCreatorTiers = async (creatorId: string): Promise<SanctuaryTier[]> => {
@@ -53,7 +68,7 @@ export const fetchCreatorTiers = async (creatorId: string): Promise<SanctuaryTie
   return snap.docs.map(d => ({ id: d.id, ...d.data() } as SanctuaryTier));
 };
 
-export const listenToCreatorTiers = (creatorId: string, callback: (tiers: SanctuaryTier[]) => void) => {
+export const listenToCreatorTiers = (creatorId: string, callback: (tiers: BackstageTier[]) => void) => {
   // Always-on demo sanctuary: serve seeded tiers in-memory (no Firestore) so the redesign shows full.
   if (creatorId === DEMO_SANCTUARY_ID) { callback(DEMO_SANCTUARY_TIERS); return () => {}; }
   const q = query(
@@ -62,7 +77,7 @@ export const listenToCreatorTiers = (creatorId: string, callback: (tiers: Sanctu
     orderBy('sortOrder', 'asc'),
   );
   return onSnapshot(q,
-    snap => { callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as SanctuaryTier))); },
+    snap => { callback(snap.docs.map(d => ({ id: d.id, ...d.data() } as BackstageTier))); },
     err => console.warn('[sanctuary] tiers listener:', err.message),
   );
 };
@@ -100,8 +115,55 @@ export const joinSanctuaryTier = async (
  * Cancel a membership. Free → ends now. Paid → the Stripe subscription stops renewing and access
  * lasts until the paid period ends (`endsAt`); the webhook ends the membership then.
  */
-export const cancelMembership = async (creatorId: string): Promise<{ status: 'ACTIVE' | 'CANCELLED'; endsAt?: number | null }> =>
+export const cancelMembership = async (creatorId: string): Promise<{ status: 'ACTIVE' | 'CANCELLED'; cancelAtPeriodEnd?: boolean; endsAt?: number | null }> =>
   sanctuaryApi('/api/sanctuary/cancel', { creatorId });
+
+export const resumeSanctuaryMembership = async (creatorId: string): Promise<{ status: string; cancelAtPeriodEnd: boolean; renewsAt?: number | null }> =>
+  sanctuaryApi('/api/sanctuary/resume', { creatorId });
+
+export const joinFreeBackstage = async (creatorId: string, tierId?: string): Promise<{ id: string; welcomeNote?: string }> =>
+  sanctuaryApi('/api/sanctuary/join-free', { creatorId, ...(tierId ? { tierId } : { tierId: 'free' }) });
+
+export const changeSanctuaryPlan = async (opts: {
+  creatorId: string;
+  targetTierId: string;
+  billingCycle: 'MONTHLY' | 'ANNUAL';
+}): Promise<{ mode: 'updated' | 'checkout' | 'scheduled_cancel'; url?: string; status?: string; endsAt?: number | null; renewsAt?: number }> => {
+  const res = await sanctuaryApi<{ mode: 'updated' | 'checkout' | 'scheduled_cancel'; url?: string; status?: string; endsAt?: number | null; renewsAt?: number }>(
+    '/api/sanctuary/change-plan',
+    opts,
+  );
+  if (res.mode === 'checkout' && res.url) {
+    window.location.href = res.url;
+  }
+  return res;
+};
+
+export const fetchCreatorPayoutStatus = async (creatorId: string): Promise<BackstagePayoutStatus> => {
+  if (creatorId === DEMO_SANCTUARY_ID) {
+    return { payoutsEnabled: true, connectAccountReady: true, hasPlajahPlus: false, feePct: 5, route: 'direct' };
+  }
+  try {
+    const res = await fetch(`/api/sanctuary/payout-status/${encodeURIComponent(creatorId)}`);
+    if (!res.ok) throw new Error('payout status unavailable');
+    return (await res.json()) as BackstagePayoutStatus;
+  } catch {
+    return { payoutsEnabled: false, connectAccountReady: false, hasPlajahPlus: false, feePct: 5, route: 'unconnected' };
+  }
+};
+
+/**
+ * Fetch all Backstage memberships for a creator (ACTIVE, PAUSED, CANCELLED) using a single
+ * equality filter + client-side sort (never requires a composite Firestore index).
+ */
+export const fetchAllCreatorMembers = async (creatorId: string): Promise<BackstageMembership[]> => {
+  if (creatorId === DEMO_SANCTUARY_ID) return [];
+  const q = query(collection(db, 'sanctuaryMemberships'), where('creatorId', '==', creatorId), limit(500));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as BackstageMembership))
+    .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+};
 
 export const fetchMyMemberships = async (): Promise<SanctuaryMembership[]> => {
   if (!auth.currentUser) return [];
@@ -149,7 +211,7 @@ export const fetchRecentMembers = async (creatorId: string, max = 4): Promise<Sa
     .slice(0, max);
 };
 
-export const checkMembership = async (creatorId: string): Promise<SanctuaryMembership | null> => {
+export const checkMembership = async (creatorId: string): Promise<BackstageMembership | null> => {
   if (!auth.currentUser) return null;
   const q = query(
     collection(db, 'sanctuaryMemberships'),
@@ -160,7 +222,7 @@ export const checkMembership = async (creatorId: string): Promise<SanctuaryMembe
   );
   const snap = await getDocs(q);
   if (snap.empty) return null;
-  return { id: snap.docs[0].id, ...snap.docs[0].data() } as SanctuaryMembership;
+  return { id: snap.docs[0].id, ...snap.docs[0].data() } as BackstageMembership;
 };
 
 // ── EXCLUSIVE CONTENT ─────────────────────────────────────────────────────────
@@ -254,17 +316,17 @@ export const fetchSanctuary = async (ownerId: string): Promise<Sanctuary | null>
   return snap.exists() ? ({ id: snap.id, ...snap.data() } as Sanctuary) : null;
 };
 
-export const listenToSanctuary = (ownerId: string, callback: (s: Sanctuary | null) => void) =>
+export const listenToSanctuary = (ownerId: string, callback: (s: BackstageSanctuary | null) => void) =>
   onSnapshot(doc(db, 'sanctuaries', ownerId),
-    snap => callback(snap.exists() ? ({ id: snap.id, ...snap.data() } as Sanctuary) : null),
+    snap => callback(snap.exists() ? ({ id: snap.id, ...snap.data() } as BackstageSanctuary) : null),
     err => console.warn('[sanctuary] identity listener:', err.message),
   );
 
 /** Create or update the caller's Sanctuary. Doc id is the owner id so every
  *  account has at most one — a standard, discoverable space. */
 export const createOrUpdateSanctuary = async (
-  data: Partial<Sanctuary> & { ownerId?: string },
-): Promise<Sanctuary> => {
+  data: Partial<BackstageSanctuary> & { ownerId?: string },
+): Promise<BackstageSanctuary> => {
   if (!auth.currentUser) throw new Error('Not authenticated');
   const ownerId = data.ownerId || auth.currentUser.uid;
   const ref = doc(db, 'sanctuaries', ownerId);
@@ -273,9 +335,9 @@ export const createOrUpdateSanctuary = async (
   if (existing.exists()) {
     const updates = stripUndefined({ ...data, id: ownerId, ownerId, updatedAt: now });
     await updateDoc(ref, updates);
-    return { ...(existing.data() as Sanctuary), ...updates } as Sanctuary;
+    return { ...(existing.data() as BackstageSanctuary), ...updates } as BackstageSanctuary;
   }
-  const full: Sanctuary = stripUndefined({
+  const full: BackstageSanctuary = stripUndefined({
     id: ownerId,
     ownerId,
     ownerType: data.ownerType || 'USER',
@@ -291,13 +353,18 @@ export const createOrUpdateSanctuary = async (
     visibility: data.visibility || 'PUBLIC',
     accessModel: data.accessModel || 'MIXED',
     welcomeMessage: data.welcomeMessage,
+    freeTierEnabled: data.freeTierEnabled ?? true,
+    freeTierPerks: data.freeTierPerks,
+    freeTierWelcomeNote: data.freeTierWelcomeNote,
+    memberShopDiscountPct: data.memberShopDiscountPct,
+    collections: data.collections,
     campaign: data.campaign,
     memberCount: 0,
     contentCount: 0,
     isEnabled: data.isEnabled ?? true,
     createdAt: now,
     updatedAt: now,
-  }) as Sanctuary;
+  }) as BackstageSanctuary;
   await setDoc(ref, full);
   return full;
 };
@@ -328,32 +395,47 @@ export const fetchPublicSanctuaries = async (max = 40): Promise<Sanctuary[]> => 
 // ── SANCTUARY FEED (gated posts) ────────────────────────────────────────────────
 
 export const createSanctuaryPost = async (
-  post: Partial<SanctuaryPost> & { sanctuaryId: string },
-): Promise<SanctuaryPost | null> => {
+  post: Partial<BackstagePost> & { sanctuaryId: string },
+): Promise<BackstagePost | null> => {
   if (!auth.currentUser) return null;
   const ref = doc(collection(db, 'sanctuaryPosts'));
-  const full: SanctuaryPost = stripUndefined({
+  const full: BackstagePost = stripUndefined({
     id: ref.id,
     sanctuaryId: post.sanctuaryId,
     authorId: auth.currentUser.uid,
     authorName: auth.currentUser.displayName || 'Creator',
     authorPhoto: auth.currentUser.photoURL || '',
+    title: post.title,
     content: post.content || '',
+    teaserText: post.teaserText,
     attachments: post.attachments,
     accessType: post.accessType || 'TIER',
     requiredTierIds: post.requiredTierIds,
     oneTimePrice: post.oneTimePrice,
+    collectionId: post.collectionId,
+    poll: post.poll,
+    linkUrl: post.linkUrl,
+    linkTitle: post.linkTitle,
+    previewUrl: post.previewUrl,
+    durationLabel: post.durationLabel,
+    status: post.status || 'PUBLISHED',
+    scheduledAt: post.scheduledAt,
+    mediaKind: post.mediaKind,
     isPinned: post.isPinned ?? false,
     likes: [],
     commentCount: 0,
     timestamp: Date.now(),
-  }) as SanctuaryPost;
+  }) as BackstagePost;
   await setDoc(ref, full);
   return full;
 };
 
-export const listenToSanctuaryPosts = (sanctuaryId: string, callback: (posts: SanctuaryPost[]) => void) => {
-  return listenGated<SanctuaryPost>('sanctuaryPosts', 'sanctuaryId', sanctuaryId, [limit(100)], posts => {
+export const updateSanctuaryPost = async (postId: string, updates: Partial<BackstagePost>): Promise<void> => {
+  await updateDoc(doc(db, 'sanctuaryPosts', postId), stripUndefined({ ...updates }));
+};
+
+export const listenToSanctuaryPosts = (sanctuaryId: string, callback: (posts: BackstagePost[]) => void) => {
+  return listenGated<BackstagePost>('sanctuaryPosts', 'sanctuaryId', sanctuaryId, [limit(100)], posts => {
     posts.sort((a, b) => ((b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0)) || (b.timestamp - a.timestamp));
     callback(posts);
   }, 'posts');
@@ -368,6 +450,76 @@ export const likeSanctuaryPost = async (postId: string, liked: boolean): Promise
   await updateDoc(doc(db, 'sanctuaryPosts', postId), {
     likes: liked ? arrayUnion(auth.currentUser.uid) : arrayRemove(auth.currentUser.uid),
   });
+};
+
+// ── POLLS, THREADED COMMENTS, COLLECTIONS & FULFILLMENT ───────────────────────
+
+export const voteOnBackstagePoll = async (postId: string, optionId: string): Promise<BackstagePoll> => {
+  const { poll } = await sanctuaryApi<{ poll: BackstagePoll }>('/api/sanctuary/poll-vote', { postId, optionId });
+  return poll;
+};
+
+export const fetchSanctuaryPostComments = async (postId: string): Promise<BackstageComment[]> => {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) return [];
+  const res = await fetch(`/api/sanctuary/post-comments/${encodeURIComponent(postId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => ({}))) as { comments?: BackstageComment[] };
+  return Array.isArray(data.comments) ? data.comments : [];
+};
+
+export const addSanctuaryPostComment = async (
+  postId: string,
+  content: string,
+  parentId?: string,
+): Promise<BackstageComment> => {
+  const { comment } = await sanctuaryApi<{ comment: BackstageComment }>('/api/sanctuary/post-comment', {
+    postId,
+    content,
+    ...(parentId ? { parentId } : {}),
+  });
+  return comment;
+};
+
+export const deleteSanctuaryPostComment = async (postId: string, commentId: string): Promise<void> => {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error('Sign in to continue');
+  const res = await fetch('/api/sanctuary/post-comment', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ postId, commentId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as { error?: string }).error || 'Could not delete comment');
+  }
+};
+
+export const saveBackstageCollections = async (
+  sanctuaryId: string,
+  collections: BackstageCollection[],
+): Promise<void> => {
+  await updateDoc(doc(db, 'sanctuaries', sanctuaryId), { collections, updatedAt: Date.now() });
+};
+
+export const toggleMemberBenefitFulfillment = async (
+  sanctuaryId: string,
+  memberId: string,
+  benefitKey: string,
+  fulfilled: boolean,
+  currentMap: BackstageBenefitFulfillmentMap = {},
+): Promise<BackstageBenefitFulfillmentMap> => {
+  const next: BackstageBenefitFulfillmentMap = {
+    ...currentMap,
+    [memberId]: { ...(currentMap[memberId] || {}), [benefitKey]: fulfilled },
+  };
+  await updateDoc(doc(db, 'sanctuaries', sanctuaryId), {
+    benefitFulfillments: next,
+    updatedAt: Date.now(),
+  });
+  return next;
 };
 
 // ── À LA CARTE (one-time unlocks of a single item) ──────────────────────────────

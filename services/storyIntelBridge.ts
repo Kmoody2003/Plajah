@@ -980,7 +980,7 @@ export async function seedFabulaProjectFromStoryReport(
       durationLabel: formatTimecode(totalDurationSec, true),
       fps: 24,
       res: '1920x1080',
-      codec: muxPlaybackId ? 'Mux HLS' : 'H.264',
+      codec: muxPlaybackId ? 'HLS' : 'H.264',
       color: '#f59e0b',
       scene: 'Full Feature',
       take: 1,

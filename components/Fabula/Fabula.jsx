@@ -21,7 +21,7 @@ import {
   Scissors, MousePointer2, FlagTriangleRight, FlagTriangleLeft,
   SlidersHorizontal, Mic2, FolderOpen, Search, Tag, FileText, RefreshCw,
   Image as ImageIcon, HardDrive, Eye, BookOpen, Disc3,
-  ChevronDown,
+  ChevronDown, Tv2,
 } from "lucide-react";
 import SpatialStudio from "./SpatialStudio";
 const AnimaStudio = lazy(() => import("./anima/AnimaStudio"));
@@ -167,6 +167,14 @@ import { adoptCloudListedProductions, studioKey, portableProduction, portableJso
 // Film Production (Development → Release pipeline) lives as a page inside the editor; lazy so the
 // editor boot doesn't pay for the production suite until the tab is opened.
 const FabulaStudio = lazy(() => import("./FabulaStudio"));
+import FabulaMobileShell, { useFabulaViewport } from "./FabulaMobileShell";
+import FabulaSecondScreen from "./FabulaSecondScreen";
+import {
+  createFabulaRemoteSession,
+  applyJogFramesToPlayhead,
+  isValidPairingCode,
+  normalizePairingCode,
+} from "../../services/fabula/secondScreenRemote";
 const mediaTypeOf = (name) => (/\.(mp3|wav|flac|aac|m4a|ogg|opus|aiff?)$/i.test(name) ? "audio" : /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(name) ? "image" : "video");
 
 // Read a drag-and-drop into { path, name, file } items, recursively walking dropped FOLDERS via the
@@ -675,6 +683,43 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   /* ----- splash ----- */
   const [splash, setSplash] = useState(true);
   const [splashOut, setSplashOut] = useState(false);
+  /* ----- mobile / foldable responsive shell + second-screen companion ----- */
+  const fabulaViewport = useFabulaViewport();
+  const [forceDesktopView, setForceDesktopView] = useState(false);
+  const [remoteStandaloneCode, setRemoteStandaloneCode] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get("fabulaRemote");
+      return q && isValidPairingCode(q) ? normalizePairingCode(q) : "";
+    } catch { return ""; }
+  });
+  const [secondScreenOpen, setSecondScreenOpen] = useState(false);
+  const [remoteHostCode, setRemoteHostCode] = useState(null);
+  const [remoteHostStatus, setRemoteHostStatus] = useState("idle");
+  const [remoteHostPeers, setRemoteHostPeers] = useState([]);
+  const remoteHostRef = useRef(null);
+  const remoteCmdHandlerRef = useRef(null);
+  useEffect(() => {
+    if (!remoteHostCode || !isValidPairingCode(remoteHostCode)) {
+      remoteHostRef.current?.close();
+      remoteHostRef.current = null;
+      setRemoteHostStatus("idle");
+      setRemoteHostPeers([]);
+      return undefined;
+    }
+    const sess = createFabulaRemoteSession({
+      code: remoteHostCode,
+      role: "host",
+      deviceName: "Fabula Editor",
+      onCommand: (cmd) => remoteCmdHandlerRef.current?.(cmd),
+      onPeerChange: (peers) => setRemoteHostPeers(peers),
+      onStatusChange: (st) => setRemoteHostStatus(st),
+    });
+    remoteHostRef.current = sess;
+    return () => {
+      sess.close();
+      remoteHostRef.current = null;
+    };
+  }, [remoteHostCode]);
   useEffect(() => {
     if (!splash) return;
     const t1 = setTimeout(() => setSplashOut(true), 4600);
@@ -4743,9 +4788,11 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     }
   };
   useEffect(() => subscribeHandoffs("fabula", (items) => handoffRef.current?.(items)), []);
-  const addTitle = () => {
+  const addTitle = (customText, customStyle) => {
     const sid = titleTrackId(playhead);
-    const clip = { id: uid(), trackId: sid, start: playhead, duration: 3, kind: "title", text: "Title", subtitle: "", titleStyle: "modern", label: "Title", srcIn: 0, fx: { ...SUB_FX } };
+    const txt = typeof customText === "string" && customText.trim() ? customText.trim() : "Title";
+    const style = typeof customStyle === "string" && customStyle ? customStyle : "modern";
+    const clip = { id: uid(), trackId: sid, start: playhead, duration: 3, kind: "title", text: txt, subtitle: "", titleStyle: style, label: txt.slice(0, 28), srcIn: 0, fx: { ...SUB_FX } };
     const nc = [...clips, clip];
     updateProd((p) => { ensureTrackFor(p, sid); writeTimelineClips(p, nc); });
     setClips(nc); setSelClipId(clip.id);
@@ -7894,7 +7941,243 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
 </>
   );
 
+  /* ── Second-Screen Companion Host Sync + Mobile Project Creator ────────── */
+  const addColoredMarker = (color, label) => {
+    setMarkers((m) => [
+      ...m,
+      { id: uid(), t: playhead, ...(color ? { color } : {}), ...(label ? { label } : {}) },
+    ]);
+  };
+  const createMobileProject = async (title, type = "film", aspect = "16:9") => {
+    const cleanTitle = (title || "").trim() || "UNTITLED PROJECT";
+    const isVert = aspect === "9:16";
+    const p = migrate({
+      id: uid(), title: cleanTitle, type, description: "",
+      themes: "", world: "", cast: [], mediaPool: [],
+      defaults: {
+        style: "", aspect, service: "kling", stillTarget: "mj_magnific",
+        format: isVert
+          ? { preset: "vertical1080", label: "Vertical 1080×1920", w: 1080, h: 1920, fps: 30, drop: false }
+          : { preset: "hd1080", label: "HD 1080p", w: 1920, h: 1080, fps: 30, drop: false },
+      },
+      acts: [1, 2, 3].map((n) => ({ id: uid(), number: n, title: "ACT " + ["I", "II", "III"][n - 1], scenes: [] })),
+      createdAt: Date.now(), updatedAt: Date.now(),
+    });
+    const ed = { id: uid(), title: "EDIT 1", timeline: { clips: [], trackSettings: {} }, updatedAt: Date.now() };
+    p.edits.push(ed);
+    await stSet("studio:prod:" + p.id, p);
+    pushProdToCloud(p).catch(() => {});
+    setIndex((cur) => {
+      const entry = { id: p.id, title: p.title, type: p.type, aspect, updated: Date.now(), sceneCount: 0 };
+      const next = [entry, ...cur.filter((x) => x.id !== p.id)];
+      stSet("studio:index", { list: next });
+      return next;
+    });
+    setProd(p); setSceneSel(null); setEditSel(ed.id); setPage("edit"); setEditWs("edit");
+    ping(`Created "${cleanTitle}"`);
+  };
+
+  const activeCaptionClip = clips.find((c) => c.kind === "subtitle" && playhead >= c.start && playhead < c.start + c.duration);
+  const activeVideoClip = clips.find((c) => /^v\d+$/.test(c.trackId || "") && c.kind !== "title" && c.kind !== "subtitle" && playhead >= c.start && playhead < c.start + c.duration);
+  const activeVideoAsset = activeVideoClip?.assetId ? (prod?.mediaPool || []).find((a) => a.id === activeVideoClip.assetId) : null;
+  const localRemoteState = useMemo(() => ({
+    projectId: prod?.id || "",
+    projectTitle: prod?.title || "Fabula",
+    sequenceTitle: container?.title || container?.name || "Main Timeline",
+    playhead,
+    durationSec: seqEnd,
+    playing,
+    rate: rateRef.current || 1,
+    fps: vfmt?.fps || 29.97,
+    dropFrame: !!vfmt?.drop,
+    aspect: prod?.defaults?.aspect || "16:9",
+    activeCaption: activeCaptionClip?.text || "",
+    activeSpeaker: activeCaptionClip?.cap?.speaker || "",
+    activeClipLabel: activeVideoClip?.label || activeVideoAsset?.name || "",
+    activeClipThumb: activeVideoAsset?.type === "image" ? activeVideoAsset.url : (activeVideoAsset?.thumb || undefined),
+    tally: playing ? (rateRef.current !== 1 ? "shuttle" : "playing") : "idle",
+    clipsCount: clips.length,
+    markers: markers.map((m) => ({ id: m.id, t: m.t, label: m.label, color: m.color })),
+    mediaBin: (prod?.mediaPool || []).slice(0, 60).map((a) => ({
+      id: a.id,
+      name: a.name || "Untitled",
+      type: a.type || "video",
+      duration: Number(a.duration || 0),
+      bin: a.bin || "",
+      thumbUrl: a.type === "image" ? a.url : (a.thumb || undefined),
+    })),
+    updatedAt: Date.now(),
+  }), [prod?.id, prod?.title, prod?.defaults?.aspect, prod?.mediaPool, container?.title, container?.name, playhead, seqEnd, playing, vfmt?.fps, vfmt?.drop, activeCaptionClip?.text, activeCaptionClip?.cap?.speaker, activeVideoClip?.label, activeVideoAsset?.name, activeVideoAsset?.type, activeVideoAsset?.url, activeVideoAsset?.thumb, clips.length, markers]);
+
+  const handleRemoteCommand = (cmd) => {
+    if (!cmd || !cmd.type) return;
+    switch (cmd.type) {
+      case "play":
+        resumeAudioCtx(); ensureDiskAccess(); rateRef.current = 1; setPlaying(true); break;
+      case "pause":
+        rateRef.current = 1; setPlaying(false); break;
+      case "togglePlay":
+        resumeAudioCtx(); ensureDiskAccess(); rateRef.current = 1; setPlaying((v) => !v); break;
+      case "stop":
+        rateRef.current = 1; setPlaying(false); clockRef.current = 0; setPlayhead(0); break;
+      case "shuttle":
+        if (cmd.rate === 0) { rateRef.current = 1; setPlaying(false); }
+        else { resumeAudioCtx(); ensureDiskAccess(); rateRef.current = cmd.rate; setPlaying(true); }
+        break;
+      case "seek": {
+        const t = Math.max(0, Number(cmd.timeSec) || 0);
+        clockRef.current = t; setPlayhead(t); break;
+      }
+      case "jog": {
+        setPlaying(false); rateRef.current = 1;
+        setPlayhead((cur) => {
+          const next = applyJogFramesToPlayhead(cur, cmd.frames, vfmt?.fps || 24, Math.max(seqEnd, cur + 30));
+          clockRef.current = next;
+          return next;
+        });
+        break;
+      }
+      case "jumpEdit":
+        jumpEdit(cmd.dir === -1 ? -1 : 1); break;
+      case "addMarker":
+        addColoredMarker(cmd.color || "#FF8C00", cmd.label);
+        ping(cmd.label ? `Marker: ${cmd.label}` : "Remote marker added");
+        break;
+      case "splitAtPlayhead":
+        bladeAtPlayhead(); ping("Split at playhead"); break;
+      case "insertClip": {
+        const asset = (prod?.mediaPool || []).find((a) => a.id === cmd.assetId);
+        if (asset) { insertAssetClip(asset); ping(`Inserted ${asset.name}`); }
+        break;
+      }
+      case "undo":
+        undoEdit(); break;
+      case "redo":
+        redoEdit(); break;
+      case "ping":
+        remoteHostRef.current?.publishState(localRemoteState, true); break;
+      default:
+        break;
+    }
+  };
+  remoteCmdHandlerRef.current = handleRemoteCommand;
+
+  useEffect(() => {
+    if (!remoteHostCode || !remoteHostRef.current) return;
+    remoteHostRef.current.publishState(localRemoteState, !playing);
+  }, [remoteHostCode, localRemoteState, playing]);
+
   /* ════════════════ RENDER ════════════════ */
+  if (remoteStandaloneCode) {
+    return (
+      <div style={{ width: "100%", height: "100%", minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+        <FabulaSecondScreen
+          initialCode={remoteStandaloneCode}
+          onBack={() => {
+            setRemoteStandaloneCode("");
+            try {
+              const u = new URL(window.location.href);
+              u.searchParams.delete("fabulaRemote");
+              window.history.replaceState({}, "", u.toString());
+            } catch { /* ignore */ }
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (fabulaViewport.mode !== "desktop" && !forceDesktopView) {
+    return (
+      <div className="studio" style={{ height: "100%", overflow: "hidden" }}>
+        <style>{CSS}</style>
+        <input ref={fileRef} type="file" multiple accept={`${codecImportAccept()},.lottie,.json,.svg,.ai,.pdf`} style={{ display: "none" }} onChange={handleUpload} />
+        <FabulaMobileShell
+          viewportMode={fabulaViewport.mode}
+          projectsIndex={index}
+          prod={prod}
+          container={container}
+          page={page}
+          onSetPage={setPage}
+          onOpenProject={openProduction}
+          onCreateProject={createMobileProject}
+          onNewEdit={() => newEdit()}
+          clips={clips}
+          tracks={tracks}
+          markers={markers}
+          playhead={playhead}
+          durationSec={seqEnd}
+          playing={playing}
+          fps={vfmt?.fps || 30}
+          dropFrame={!!vfmt?.drop}
+          aspect={prod?.defaults?.aspect || "16:9"}
+          resolution={{ w: vfmt?.w || 1920, h: vfmt?.h || 1080 }}
+          saveState={saveState}
+          selClipId={selClipId}
+          zoom={zoom}
+          canUndo={histRef.current.past.length > 0}
+          canRedo={histRef.current.future.length > 0}
+          looks={LOOKS}
+          activeLookId={prod?.design?.lookId || null}
+          baseSubFx={SUB_FX}
+          makeId={uid}
+          programMonitorNode={prod && container ? renderMonitor() : null}
+          onTogglePlay={() => { resumeAudioCtx(); ensureDiskAccess(); rateRef.current = 1; setPlaying((v) => !v); }}
+          onSeek={(t) => { clockRef.current = t; setPlayhead(t); }}
+          onJumpEdit={jumpEdit}
+          onSelectClip={(id) => setSelClipId(id)}
+          onApplyClips={(next, label) => { applyClips(next); if (label) ping(label); }}
+          onUpdateClip={updateClip}
+          onUpdateFx={updateFx}
+          onBladeAtPlayhead={bladeAtPlayhead}
+          onLiftDelete={liftDelete}
+          onRippleDelete={rippleDelete}
+          onDetachAudio={detachAudio}
+          onDuplicateSel={duplicateSel}
+          onAddMarker={addColoredMarker}
+          onUndo={undoEdit}
+          onRedo={redoEdit}
+          onZoomChange={(z) => setZoom(z)}
+          onAddTitle={addTitle}
+          onOpenLowerThirds={() => setLtGallery("add")}
+          onAddCaptionTrack={addCaptionTrack}
+          onTranscribe={() => { const c = getSel() || clips.find((x) => x.assetId); if (!c) { ping("Select a media clip to transcribe."); return; } void transcribeClip(c); }}
+          onSetLook={(lookId) => updateProd((p) => { p.design = p.design || {}; p.design.lookId = lookId; })}
+          onInsertAsset={(asset) => insertAssetClip(asset)}
+          onImportFiles={() => fileRef.current?.click()}
+          onPublishBlob={(blob, name) => setExportReady({ blob, name })}
+          onRequestDesktopView={() => setForceDesktopView(true)}
+          ping={ping}
+          hostCode={remoteHostCode}
+          hostStatus={remoteHostStatus}
+          hostPeers={remoteHostPeers}
+          onStartHosting={(code) => setRemoteHostCode(code)}
+          onStopHosting={() => setRemoteHostCode(null)}
+          localRemoteState={localRemoteState}
+          onLocalRemoteCommand={handleRemoteCommand}
+        />
+        {ltGallery && <LowerThirdGallery onChoose={addLowerThird} onClose={() => setLtGallery(null)} />}
+        {exportReady && (
+          <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,0.68)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center" }}
+            onMouseDown={(e) => { if (e.target === e.currentTarget && !publishing) setExportReady(null); }}>
+            <div className="glass-dark" style={{ width: 400, maxWidth: "92vw", borderRadius: 18, padding: 16, border: "1px solid rgba(255,140,0,0.28)" }}>
+              <div className="paneltitle">🎬 EXPORT READY</div>
+              <div className="lbl">TITLE</div>
+              <input className="in" value={exportReady.name} onChange={(e) => setExportReady((x) => ({ ...x, name: e.target.value }))} />
+              {renderDestinations()}
+              <div className="btnrow" style={{ gap: 6, marginTop: 12 }}>
+                <button className="cta grow" disabled={publishing || (!pubReello && !pubFabula && !pubTaleo && !pubDownload)} onClick={finishExport}>
+                  {publishing ? "PUBLISHING…" : "EXPORT"}
+                </button>
+                <button className="minibtn" disabled={publishing} onClick={() => setExportReady(null)}>CANCEL</button>
+              </div>
+            </div>
+          </div>
+        )}
+        {notice && <div className="toast">{notice}</div>}
+      </div>
+    );
+  }
+
   return (
     <div className="studio" onMouseMove={onTimelineMove} onMouseUp={onTimelineUp}>
       <style>{CSS}</style>
@@ -8208,6 +8491,19 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
           </div>
         )}
         <div className="hdr-right">
+          {fabulaViewport.mode !== "desktop" && forceDesktopView && (
+            <button className="crumb" onClick={() => setForceDesktopView(false)} title="Return to touch-optimized Mobile / Foldable UI">
+              Mobile UI
+            </button>
+          )}
+          <button
+            className={"crumb" + (remoteHostCode ? " on" : "")}
+            onClick={() => setSecondScreenOpen(true)}
+            title="Pair a phone or second window as Jog Wheel, Marker Pad, Clip Bin, or Program Monitor"
+          >
+            <Tv2 size={12} style={{ color: remoteHostPeers.length ? "#00DAF3" : "#FF8C00" }} />
+            {remoteHostCode ? ` 2nd Screen · ${remoteHostPeers.length || "Ready"}` : " 2nd Screen"}
+          </button>
           <RenderQueueChip onOpen={() => { setPage("edit"); setEditWs("deliver"); }} />
           {storageReady === false && <span className="warn-dot">SESSION ONLY</span>}
           <span className="ver">α</span>
@@ -10441,6 +10737,26 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       </main>
 
       {ltGallery && <LowerThirdGallery onChoose={addLowerThird} onClose={() => setLtGallery(null)} />}
+
+      {secondScreenOpen && (
+        <div
+          role="dialog"
+          aria-label="Fabula Second-Screen Companion"
+          style={{ position: "fixed", inset: 0, zIndex: 9995, background: "rgba(0,0,0,0.66)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setSecondScreenOpen(false); }}
+        >
+          <div style={{ width: 440, maxWidth: "96vw", height: 700, maxHeight: "90vh", borderRadius: 24, overflow: "hidden", border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 24px 64px rgba(0,0,0,0.65)" }}>
+            <FabulaSecondScreen
+              hostCode={remoteHostCode}
+              hostStatus={remoteHostStatus}
+              hostPeers={remoteHostPeers}
+              onStartHosting={(code) => setRemoteHostCode(code)}
+              onStopHosting={() => setRemoteHostCode(null)}
+              onBack={() => setSecondScreenOpen(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* shared production: ask once before uploading device-only media for collaborators */}
       {showMediaAsk && (

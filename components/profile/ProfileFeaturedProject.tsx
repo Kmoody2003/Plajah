@@ -22,6 +22,8 @@ interface ProfileFeaturedProjectProps {
   articles: any[];
   isOwnProfile: boolean;
   isMobile: boolean;
+  /** Option A header: smaller cover and title, no top margin, description kept to one line. */
+  compact?: boolean;
   /** Persisted by the profile view. `null` clears the pick back to "most recent release". */
   onSetFeatured: (ref: FeaturedProjectRef | null) => void;
   onPlayAlbum: (album: Album) => void;
@@ -44,6 +46,7 @@ const ProfileFeaturedProject: React.FC<ProfileFeaturedProjectProps> = ({
   articles,
   isOwnProfile,
   isMobile,
+  compact = false,
   onSetFeatured,
   onPlayAlbum,
   onOpenAlbum,
@@ -69,7 +72,7 @@ const ProfileFeaturedProject: React.FC<ProfileFeaturedProjectProps> = ({
   const trackCount = featured.album?.tracks?.length || 0;
 
   return (
-    <div className="mt-7">
+    <div className={compact ? '' : 'mt-7'}>
       <div className="mb-3 flex items-baseline justify-between gap-4">
         <h3 className="m-0 text-[10px] font-black uppercase tracking-[0.24em] text-white/35">Featured project</h3>
         {isOwnProfile && (
@@ -84,7 +87,7 @@ const ProfileFeaturedProject: React.FC<ProfileFeaturedProjectProps> = ({
       </div>
 
       <div
-        className={`relative overflow-hidden rounded-3xl border border-white/10 p-5 ${isMobile ? '' : 'lg:p-6'}`}
+        className={`relative overflow-hidden rounded-3xl border border-white/10 ${compact ? 'p-4' : 'p-5'} ${isMobile || compact ? '' : 'lg:p-6'}`}
         style={{ background: 'linear-gradient(120deg, rgba(255,255,255,0.07), rgba(255,255,255,0.02))' }}
       >
         <div
@@ -94,7 +97,7 @@ const ProfileFeaturedProject: React.FC<ProfileFeaturedProjectProps> = ({
         />
         <div className={`relative flex gap-5 ${isMobile ? 'flex-col items-center text-center' : 'lg:gap-6'}`}>
           {/* Cover */}
-          <div className={`relative shrink-0 ${isMobile ? 'w-40' : 'w-[176px] lg:w-[196px]'}`}>
+          <div className={`relative shrink-0 ${compact ? (isMobile ? 'w-32' : 'w-[132px]') : isMobile ? 'w-40' : 'w-[176px] lg:w-[196px]'}`}>
             <div
               className="relative aspect-square overflow-hidden rounded-2xl shadow-[0_24px_50px_-28px_rgba(0,0,0,0.95)]"
               style={{ background: 'radial-gradient(70% 70% at 30% 25%, #FF8C00, transparent 60%), radial-gradient(80% 80% at 78% 76%, #D40055, transparent 62%), linear-gradient(150deg,#31003D,#12000E)' }}
@@ -131,17 +134,17 @@ const ProfileFeaturedProject: React.FC<ProfileFeaturedProjectProps> = ({
               )}
             </div>
 
-            <h4 className={`mt-3 font-black uppercase italic leading-[0.98] tracking-tighter text-white ${isMobile ? 'text-2xl' : 'text-3xl lg:text-4xl'}`}>
+            <h4 className={`mt-3 font-black uppercase italic leading-[0.98] tracking-tighter text-white ${compact ? (isMobile ? 'text-xl' : 'text-2xl') : isMobile ? 'text-2xl' : 'text-3xl lg:text-4xl'}`}>
               {featured.title}
             </h4>
 
             {description && (
-              <p className={`mt-2.5 max-w-2xl text-sm font-medium leading-relaxed text-white/55 ${isMobile ? 'mx-auto' : ''}`}>
+              <p className={`mt-2.5 max-w-2xl text-sm font-medium leading-relaxed text-white/55 ${isMobile ? 'mx-auto' : ''} ${compact ? 'line-clamp-1' : ''}`}>
                 {description.length > 220 ? `${description.slice(0, 217)}…` : description}
               </p>
             )}
 
-            <div className={`mt-5 flex flex-wrap items-center gap-2.5 ${isMobile ? 'justify-center' : ''}`}>
+            <div className={`${compact ? 'mt-3' : 'mt-5'} flex flex-wrap items-center gap-2.5 ${isMobile ? 'justify-center' : ''}`}>
               {canPlay && (
                 <button
                   type="button"

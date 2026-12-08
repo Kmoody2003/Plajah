@@ -46,6 +46,18 @@ export const ENGINES: Engine[] = [
     credits: { default: 10 },
     routes: [r('fal', 'fal-ai/flux-pro/kontext', { default: 0.04 })],
   },
+  {
+    id: 'creative-upscale', name: 'Creative Upscale', kind: 'image', lane: 'standard',
+    blurb: 'Re-imagine micro-detail at 2×–4× resolution',
+    credits: { default: 12 },
+    routes: [r('fal', 'fal-ai/clarity-upscaler', { default: 0.05 })],
+  },
+  {
+    id: 'crisp-upscale', name: 'Crisp Upscale', kind: 'image', lane: 'standard',
+    blurb: 'Faithful high-resolution sharpness without altering details',
+    credits: { default: 6 },
+    routes: [r('fal', 'fal-ai/aura-sr', { default: 0.02 })],
+  },
   // ── Video (credits per second) ──────────────────────────────────────────────────────────────
   {
     id: 'motion-lite', name: 'Motion Lite', kind: 'video', lane: 'standard',

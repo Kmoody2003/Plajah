@@ -805,7 +805,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
       {/* ─── Cinematic Hero ───────────────────────────────────────────────────── */}
       {/* NO overflow-hidden here — the blurred layer intentionally bleeds below */}
       <div
-        className={`relative group/header z-10 ${isMobile ? 'h-[44vh] min-h-[240px]' : 'h-[55vh] min-h-[360px]'}`}
+        className={`relative group/header z-10 ${shellNext ? (isMobile ? 'h-[24vh] min-h-[150px]' : 'h-[30vh] min-h-[220px] max-h-[340px]') : isMobile ? 'h-[44vh] min-h-[240px]' : 'h-[55vh] min-h-[360px]'}`}
       >
         {/* Layer 0 — Blurred atmospheric bleed.
             height: 155% so it extends ~55% below the hero boundary.
@@ -906,8 +906,9 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
       </div>
 
       {/* Profile Info — floats up over the bleed zone */}
-      <div className={`max-w-7xl mx-auto px-4 lg:px-16 ${isMobile ? '-mt-16' : '-mt-24 lg:-mt-36'} relative z-30`}>
-        {isOwnProfile && isCreator && (
+      <div className={`max-w-7xl mx-auto px-4 lg:px-16 ${shellNext ? (isMobile ? '-mt-12' : '-mt-24') : isMobile ? '-mt-16' : '-mt-24 lg:-mt-36'} relative z-30`}>
+        {/* Classic header only — the Glass Dock header folds these into its Creator menu. */}
+        {isOwnProfile && isCreator && !shellNext && (
           <div className={`mb-8 p-6 bg-gradient-to-r from-[#6B0099] via-[#D40055] to-[#FF8C00] rounded-[2rem] flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl ${isMobile ? 'mt-4' : 'mt-12 lg:mt-0'}`}>
             <div className={isMobile ? 'text-center' : ''}>
               <h3 className={`${isMobile ? 'text-xl' : 'text-2xl'} font-black uppercase tracking-tighter mb-1`}>Share Your Creations</h3>
@@ -990,6 +991,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
           onOpenArticle={(article) => { if (onSelectArticle) onSelectArticle(article); else setActiveTab('ARTICLES'); }}
           onOpenSanctuary={() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'SANCTUARY', artistId: profile.uid, params: { artistId: profile.uid } } }))}
           onOpenMerch={() => setActiveTab('MERCH')}
+          uploadUnavailable={unavailableReason('upload')}
         />
         ) : (
         <div className={`flex flex-col ${isMobile ? 'items-center text-center' : 'lg:flex-row lg:items-end'} gap-6 lg:gap-10`}>
@@ -1378,7 +1380,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
 
         {/* Pinned Items Row */}
         {profile.pinnedItems && profile.pinnedItems.length > 0 && (
-          <div className="mt-12">
+          <div className={shellNext ? 'mt-6' : 'mt-12'}>
             <div className="flex items-center gap-4 mb-6">
               <span className="w-0.5 h-5 bg-gradient-to-b from-small-orange to-[#D40055] rounded-full shrink-0" />
               <h3 className="text-[10px] font-black uppercase tracking-[0.4em] text-white flex items-center gap-2">
@@ -1523,7 +1525,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
           };
 
           return (
-            <div className={`mt-10 lg:mt-12 sticky ${isMobile ? 'top-14' : 'top-0'} z-40 -mx-4 px-4 lg:mx-0 lg:px-0 py-2 flex flex-col gap-2`}>
+            <div className={`${shellNext ? 'mt-4' : 'mt-10 lg:mt-12'} sticky ${isMobile ? 'top-14' : 'top-0'} z-40 -mx-4 px-4 lg:mx-0 lg:px-0 py-2 flex flex-col gap-2`}>
               <div
                 className="relative rounded-full px-2 py-1.5 backdrop-blur-2xl backdrop-saturate-150"
                 style={{ background: 'linear-gradient(180deg, rgba(20,18,28,0.72), rgba(12,10,18,0.62))' }}
@@ -1627,7 +1629,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
         })()}
 
         {/* Tab Content */}
-        <div className="mt-12">
+        <div className={shellNext ? 'mt-6' : 'mt-12'}>
           <AnimatePresence mode="wait">
             {activeTab === 'OVERVIEW' ? (
               <motion.div key="overview" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }} className="flex flex-col gap-6 -mt-6">

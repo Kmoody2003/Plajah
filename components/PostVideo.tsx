@@ -295,9 +295,10 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
     return (
       <button
         type="button"
+        data-keep-dark=""
         onClick={() => (hasSource ? setActive(true) : undefined)}
         style={{ '--ua': '#D40055', '--ub': '#A020F0' } as React.CSSProperties}
-        className={`relative ${natural ? 'w-full' : 'w-full h-full'} bg-black flex items-center justify-center group overflow-hidden ${className || ''}`}
+        className={`pj-dark-stage relative ${natural ? 'w-full' : 'w-full h-full'} bg-black flex items-center justify-center group overflow-hidden ${className || ''}`}
         aria-label={hasSource ? `Play ${resolvedTitle || 'video'}` : (resolvedTitle || 'Video')}
       >
         {effectivePoster ? (
@@ -318,14 +319,9 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
 
         {/* Top-left Reello Universal mini header badge */}
         <div className="absolute top-3 left-3 pr-12 z-10 flex items-center gap-1.5 max-w-[calc(100%-3.5rem)] pointer-events-none">
-          <span className="text-[9px] uppercase font-black tracking-wider px-2 py-0.5 rounded-full bg-[#020202]/70 text-[var(--ua)] border border-[#D40055]/45 shadow-md shrink-0">
+          <span className="text-[9px] uppercase font-black tracking-wider px-2 py-0.5 rounded-full bg-[#020202]/70 text-[#ff4d94] border border-[#D40055]/45 shadow-md shrink-0">
             Reello Universal
           </span>
-          {playbackId && (
-            <span className="text-[8px] uppercase font-black tracking-widest px-1.5 py-0.5 rounded-full bg-[#020202]/70 text-emerald-300 border border-emerald-400/35 shrink-0">
-              MUX
-            </span>
-          )}
           {resolvedTitle && (
             <span className="text-[11px] font-bold text-white/90 truncate drop-shadow">
               {resolvedTitle}
@@ -341,7 +337,7 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
           </span>
         ) : (
           <span className="absolute bottom-2.5 left-3 text-[10px] font-bold text-white/60 uppercase tracking-widest">
-            {id ? 'Loading Reello Mux stream…' : 'Video unavailable'}
+            {id ? 'Loading Reello stream…' : 'Video unavailable'}
           </span>
         )}
       </button>
@@ -352,11 +348,12 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
   return (
     <div
       ref={containerRef}
+      data-keep-dark=""
       style={{ '--ua': '#D40055', '--ub': '#A020F0' } as React.CSSProperties}
       onMouseMove={bumpHud}
       onTouchStart={bumpHud}
       onContextMenu={(e) => e.preventDefault()}
-      className={`relative ${natural ? 'w-full' : 'w-full h-full'} bg-black flex items-center justify-center overflow-hidden select-none group/reello-post ${className || ''}`}
+      className={`pj-dark-stage relative ${natural ? 'w-full' : 'w-full h-full'} bg-black flex items-center justify-center overflow-hidden select-none group/reello-post ${className || ''}`}
     >
       <video
         ref={videoRef}
@@ -426,11 +423,6 @@ const PostVideo: React.FC<PostVideoProps> = ({ url, id, muxPlaybackId, poster, t
         <span className="text-[9px] uppercase font-black tracking-wider px-2 py-0.5 rounded-full bg-[#D40055]/20 text-[#ff4d94] border border-[#D40055]/40 shrink-0">
           Reello Universal
         </span>
-        {playbackId && (
-          <span className="text-[8px] uppercase font-black tracking-widest px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 shrink-0">
-            MUX
-          </span>
-        )}
         {resolvedTitle && (
           <span className="text-xs font-bold text-white/90 truncate">
             {resolvedTitle}

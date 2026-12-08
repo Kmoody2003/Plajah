@@ -236,6 +236,19 @@ export interface AudioAnalysis {
   songMap?: import('./services/fabula/songMap').SongMap;
 }
 
+export type PhotoPrivacy = 'PRIVATE' | 'FRIENDS' | 'ALBUM_MEMBERS' | 'PUBLIC';
+
+export interface PhotoExifMeta {
+  camera?: string;
+  lens?: string;
+  focalLength?: string;
+  aperture?: string;
+  shutter?: string;
+  iso?: string;
+  dimensions?: string;
+  dateTaken?: string;
+}
+
 export interface Photo {
   id: string;
   /** The OPTIMISED image — render this everywhere. Legacy rows still point at the original. */
@@ -249,15 +262,35 @@ export interface Photo {
   height?: number;
   title?: string;
   description?: string;
+  /** Upload time (ms). For timeline ordering/grouping, prefer `takenAt ?? timestamp`. */
   timestamp: number;
+  /** Capture time extracted from EXIF DateTimeOriginal (or file.lastModified fallback), in ms. */
+  takenAt?: number;
   ownerId: string;
+  /** Legacy public flag — kept synchronized with `privacy === 'PUBLIC'` for Firestore queries. */
   isPublic?: boolean;
+  /** Granular P1 privacy level; defaults to PUBLIC when `isPublic` is true, else PRIVATE. */
+  privacy?: PhotoPrivacy;
   isGalleryEligible?: boolean;
   mediaType?: 'PHOTO' | 'VIDEO';
+  /** Video duration in seconds (for timeline duration badges like 0:24). */
+  durationSec?: number;
+  /** File byte size for info panel and storage readout. */
+  fileSize?: number;
   albumId?: string;
   likesCount?: number;
   favorites?: string[]; // UIDs
   tags?: string[];
+  /** Human-readable place name or opt-in capture location label. */
+  placeLabel?: string;
+  /** Opt-in EXIF GPS coordinates; never shown to others when shared. */
+  gps?: { lat: number; lng: number } | null;
+  /** Cached camera/exposure EXIF metadata captured on upload. */
+  exif?: PhotoExifMeta;
+  /** Soft-delete timestamp (ms). Items stay in Recently Deleted for 30 days before permanent removal. */
+  deletedAt?: number | null;
+  /** Non-destructive PhotoDevelop recipe persisted on the photo document. */
+  editRecipe?: import('./services/photoEditingService').PhotoEditRecipe | null;
   worldId?: string;     // Set when uploaded from the Worlds editor
   addedToLibrary?: boolean; // Whether it also appears in the user's personal library
   /** Optional ≤30s voice note from the photographer. Plays as proximity/spatial audio
@@ -273,6 +306,8 @@ export interface PhotoAlbum {
   description?: string;
   photoIds: string[];
   isPublic: boolean;
+  privacy?: 'PRIVATE' | 'FRIENDS' | 'SHARED' | 'PUBLIC';
+  coverPhotoId?: string;
   timestamp: number;
   order?: string[]; // For slideshow arrangement
 }

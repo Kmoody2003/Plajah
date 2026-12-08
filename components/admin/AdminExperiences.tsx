@@ -107,9 +107,9 @@ const AdminExperiences: React.FC = () => {
   const onUpload = (row: Row, file?: File | null) => {
     if (!file) return;
     if (!/^video\//.test(file.type) && !/\.mp4$/i.test(file.name)) { setMsg({ kind: 'err', text: 'Choose an MP4 video file.' }); return; }
-    if (row.rec?.muxAssetId && !window.confirm('This slot already has a Mux asset. Uploading creates a NEW asset and leaves the old one in Mux (delete it there to stop storage charges). Continue?')) return;
+    if (row.rec?.muxAssetId && !window.confirm('This slot already has a hosted video asset. Uploading creates a NEW asset and leaves the old one stored on the video host (delete it there to stop storage charges). Continue?')) return;
     run(row.id, 'Upload', () => uploadExperience({ slotId: row.id, file, existing: row.rec, onProgress: p => setProgress(s => ({ ...s, [row.id]: p })) }),
-      'Uploaded to Mux. It will show as ready once Mux finishes transcoding; press Refresh to check.');
+      'Uploaded. It will show as ready once transcoding finishes; press Refresh to check.');
   };
 
   const onManifest = async (file?: File | null) => {
@@ -118,7 +118,7 @@ const AdminExperiences: React.FC = () => {
     try {
       const n = await importManifest(JSON.parse(await file.text()), records);
       await load();
-      setMsg({ kind: 'ok', text: `Imported ${n} experience record${n === 1 ? '' : 's'} from the manifest. Press Refresh on each to read its final status from Mux.` });
+      setMsg({ kind: 'ok', text: `Imported ${n} experience record${n === 1 ? '' : 's'} from the manifest. Press Refresh on each to read its final streaming status.` });
     } catch (e: any) { setMsg({ kind: 'err', text: `Import manifest: ${e?.message || e}` }); }
   };
 
@@ -160,8 +160,8 @@ const AdminExperiences: React.FC = () => {
               {rec?.renderedAt ? ` · rendered ${new Date(rec.renderedAt).toLocaleDateString()}` : ''}
             </div>
             {rec?.error && <div className="mt-1 text-[11px] text-red-300 flex items-center gap-1"><AlertTriangle size={12} /> {rec.error}</div>}
-            {isFilm && !hasCanvasFilm && rec && <div className="mt-1 text-[10px] text-white/35">This exhibit has no live canvas film; if put in the hall, the Mux film is the only one.</div>}
-            {!isFilm && <div className="mt-1 text-[11px] text-sky-200/80 flex items-start gap-1.5"><MousePointerClick size={12} className="shrink-0 mt-0.5" /> {INTERACTIVE_NO_ACTIONS} The visitor experience (the animated painting in the exhibit) plays live in the hall from code; this upload is the Mux copy registered for it.</div>}
+            {isFilm && !hasCanvasFilm && rec && <div className="mt-1 text-[10px] text-white/35">This exhibit has no live canvas film; if put in the hall, the hosted film is the only one.</div>}
+            {!isFilm && <div className="mt-1 text-[11px] text-sky-200/80 flex items-start gap-1.5"><MousePointerClick size={12} className="shrink-0 mt-0.5" /> {INTERACTIVE_NO_ACTIONS} The visitor experience (the animated painting in the exhibit) plays live in the hall from code; this upload is the hosted video copy registered for it.</div>}
             {working && <div className="mt-2 text-[11px] text-rose-300 flex items-center gap-2"><Loader2 size={13} className="animate-spin" /> {working}{working === 'Upload' && progress[row.id] != null ? ` ${Math.round(progress[row.id])}%` : ''}…</div>}
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -169,7 +169,7 @@ const AdminExperiences: React.FC = () => {
                 <UploadCloud size={13} /> {rec?.muxAssetId ? 'Replace file' : 'Upload'}
                 <input type="file" accept="video/mp4,video/*" className="hidden" onChange={e => { onUpload(row, e.target.files?.[0]); e.target.value = ''; }} />
               </label>
-              <button className={btn} disabled={!rec || !!working} onClick={() => run(row.id, 'Refresh', () => refreshExperience(rec!), 'Refreshed from Mux.')}><RefreshCw size={13} /> Refresh</button>
+              <button className={btn} disabled={!rec || !!working} onClick={() => run(row.id, 'Refresh', () => refreshExperience(rec!), 'Refreshed streaming status.')}><RefreshCw size={13} /> Refresh</button>
               <button className={btn} disabled={!rec?.muxPlaybackId} onClick={() => setPreview(p => (p === row.id ? null : row.id))}><Play size={13} /> {preview === row.id ? 'Hide preview' : 'Preview'}</button>
               <label className={`${btn} cursor-pointer ${!rec || working ? 'opacity-35 pointer-events-none' : ''}`} title="A .vtt, or an .srt (converted to WebVTT)">
                 <Captions size={13} /> {rec?.captionsUrl ? 'Replace captions' : 'Attach captions'}
@@ -250,7 +250,7 @@ const AdminExperiences: React.FC = () => {
         <div>
           <h2 className="text-2xl font-black tracking-tight text-white flex items-center gap-3"><Clapperboard size={22} className="text-rose-400" /> Experiences</h2>
           <p className="text-[12px] text-white/45 mt-1 max-w-2xl">
-            Dossier films and interactive content hosted on Mux. Admin-only: visitors never see this list. Exhibit films are sourced from Reello:
+            Dossier films and interactive content hosted on platform streaming. Admin-only: visitors never see this list. Exhibit films are sourced from Reello:
             publish the film as a Reello video, make it public, then "Use in the hall" (the live canvas film stays the fallback, and is used again if the
             Reello video goes private or is deleted). Interactive content, such as the animated Bunker Hill painting, is uploaded here only. Public playback only.
           </p>

@@ -70,6 +70,7 @@ import ConversationBackground from './chat/ConversationBackground';
 import ChatTelaDocument, { SendTelaDocument } from './chat/ChatTelaDocument';
 import { TeacherBadge } from './TeacherVerification';
 
+import UserNameLink from './UserNameLink';
 // ── Extended ChatMessage with reactions + reply ───────────────────────────────
 type ExtendedMessage = ChatMessage & {
   replyToId?: string;
@@ -1554,7 +1555,7 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
 
               {/* Bubble */}
               <div className={`${msg.productionEntity ? 'max-w-[92%] sm:max-w-[82%]' : 'max-w-[72%] sm:max-w-[62%]'} flex flex-col gap-1 ${isMe ? 'items-end' : 'items-start'}`}>
-                {showName && <span className="text-[8px] font-black uppercase tracking-widest text-white/30 px-1">{senderProfile?.displayName || msg.senderName}</span>}
+                {showName && <UserNameLink uid={msg.senderId} className="text-[8px] font-black uppercase tracking-widest text-white/30 px-1 hover:text-white/70">{senderProfile?.displayName || msg.senderName}</UserNameLink>}
                 {uid && msg.mentionUids?.includes(uid) && <span className="type-label-sm text-brand-orange px-1">Mentioned you</span>}
                 {msg.forwardedFrom && (
                   <span className="flex items-center gap-1 px-1 text-[10px] italic text-white/35"><Forward size={10} /> Forwarded from {msg.forwardedFrom}</span>

@@ -80,7 +80,7 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
     if (!eligibleForMux.length || bulkOpt?.running) return;
     if (!window.confirm(
       `Optimize ${eligibleForMux.length} film${eligibleForMux.length === 1 ? '' : 's'} for smooth HLS streaming?\n\n` +
-      `Each is ingested into Mux for adaptive streaming (fixes choppy TV playback). This creates a Mux asset per film, ` +
+      `Each is transcoded for adaptive streaming (fixes choppy TV playback). This creates a streaming asset per film, ` +
       `which has encoding + storage cost. Continue?`)) return;
     setBulkOpt({ running: true, done: 0, total: eligibleForMux.length });
     try {
@@ -495,7 +495,7 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
                       <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
                         <motion.div className="h-full bg-small-orange rounded-full" style={{ width: `${uploadProgress}%` }} />
                       </div>
-                      <p className="text-white/30 text-[10px] font-bold">Video will be transcoded by Mux after upload completes</p>
+                      <p className="text-white/30 text-[10px] font-bold">Video will be transcoded for adaptive streaming after upload completes</p>
                     </div>
                   )}
 
@@ -521,9 +521,9 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
                   {bulkOpt?.running ? (
                     <p className="text-[11px] text-white/55 mt-1 truncate">Optimizing {bulkOpt.done + 1} of {bulkOpt.total}{bulkOpt.current ? ` — ${bulkOpt.current}` : ''}…</p>
                   ) : bulkOpt?.result ? (
-                    <p className="text-[11px] text-white/55 mt-1">Done — {bulkOpt.result.optimized} optimized{bulkOpt.result.failed ? `, ${bulkOpt.result.failed} failed` : ''}. Mux finishes encoding in the background; reload in a minute.</p>
+                    <p className="text-[11px] text-white/55 mt-1">Done — {bulkOpt.result.optimized} optimized{bulkOpt.result.failed ? `, ${bulkOpt.result.failed} failed` : ''}. Encoding finishes in the background; reload in a minute.</p>
                   ) : (
-                    <p className="text-[11px] text-white/55 mt-1">{eligibleForMux.length} raw upload{eligibleForMux.length === 1 ? '' : 's'} would stream smoother on TV via Mux HLS.</p>
+                    <p className="text-[11px] text-white/55 mt-1">{eligibleForMux.length} raw upload{eligibleForMux.length === 1 ? '' : 's'} would stream smoother on TV with adaptive HLS.</p>
                   )}
                   {bulkOpt?.running && (
                     <div className="mt-2 h-1.5 rounded-full bg-white/10 overflow-hidden max-w-md">
@@ -616,7 +616,7 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
                                 // playback uses the new HLS stream without a reload.
                                 setVideos(prev => prev.map(v => v.id === video.id ? { ...v, muxPlaybackId: res.playbackId, muxAssetId: res.assetId } : v));
                               } else {
-                                alert('Mux is still processing — reload in a minute and the stream will appear.');
+                                alert('Video is still processing — reload in a minute and the stream will appear.');
                               }
                             } catch (e: any) {
                               alert('Streaming optimization failed: ' + (e?.message || e));
@@ -625,7 +625,7 @@ const VideoManager: React.FC<VideoManagerProps> = ({ user, onBack, seedFile, onS
                             }
                           }}
                           className="w-full py-4 bg-purple-500/10 text-purple-400 rounded-2xl text-[9px] font-black uppercase tracking-widest hover:bg-purple-500/20 transition-all flex items-center justify-center gap-2 disabled:opacity-60"
-                          title="Convert this raw upload to adaptive HLS streaming via Mux — fixes choppy TV playback"
+                          title="Convert this raw upload to adaptive HLS streaming — fixes choppy TV playback"
                         >
                           <Tv size={16} /> {migratingId === video.id ? 'Optimizing…' : 'Optimize for Streaming (HLS)'}
                         </button>

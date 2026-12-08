@@ -21,6 +21,7 @@ interface PhotoEditPanelProps {
   variant?: 'drawer' | 'workflow';
   onClose: () => void;
   onApply?: (recipe: ReturnType<typeof createPhotoEditRecipe>) => void;
+  onRevert?: () => void;
 }
 
 const basicControls: Array<keyof PhotoEditAdjustments> = ['exposure', 'contrast', 'saturation', 'rotation'];
@@ -60,15 +61,18 @@ const ParameterSlider = ({ adjustmentKey, value, onChange }: { adjustmentKey: ke
   </label>;
 };
 
-const PhotoEditPanel: React.FC<PhotoEditPanelProps> = ({ photo, variant = 'drawer', onClose, onApply }) => {
-  const [mode, setMode] = useState<PhotoEditMode>('basic');
+const PhotoEditPanel: React.FC<PhotoEditPanelProps> = ({ photo, variant = 'drawer', onClose, onApply, onRevert }) => {
+  const [mode, setMode] = useState<PhotoEditMode>(photo.editRecipe?.mode || 'basic');
   const [workspace, setWorkspace] = useState<'catalog' | 'develop' | 'mask' | 'export'>('develop');
   const [compare, setCompare] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [lookCategory, setLookCategory] = useState<'All' | CreativeLookCategory>('All');
   const [selectedLook, setSelectedLook] = useState<string | null>(null);
   const [lookGalleryOpen, setLookGalleryOpen] = useState(false);
-  const [adjustments, setAdjustments] = useState<PhotoEditAdjustments>({ ...DEFAULT_PHOTO_ADJUSTMENTS });
+  const [adjustments, setAdjustments] = useState<PhotoEditAdjustments>(() => ({
+    ...DEFAULT_PHOTO_ADJUSTMENTS,
+    ...(photo.editRecipe?.adjustments || {}),
+  }));
   const controls = mode === 'basic' ? basicControls : mode === 'creative' ? creativeControls : [...basicControls, ...advancedControls];
 
   const update = (key: keyof PhotoEditAdjustments, value: any) => {
@@ -211,6 +215,17 @@ const PhotoEditPanel: React.FC<PhotoEditPanelProps> = ({ photo, variant = 'drawe
           <RotateCw size={14} />
           Reset
         </button>
+        {photo.editRecipe && onRevert && (
+          <button
+            onClick={() => {
+              onRevert();
+              onClose();
+            }}
+            className="px-4 py-3 bg-red-500/15 text-red-300 border border-red-500/30 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-red-500/25 flex items-center gap-2"
+          >
+            Revert to Original
+          </button>
+        )}
         <button onClick={apply} className="flex-1 px-4 py-3 bg-white text-black rounded-2xl text-[10px] font-black uppercase tracking-widest hover:scale-[1.02] transition-all flex items-center justify-center gap-2">
           <Check size={14} />
           Save Recipe

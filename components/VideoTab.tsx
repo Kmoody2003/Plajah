@@ -57,7 +57,9 @@ import { isShortForm } from '../services/reello/shortForm';
 import { UserAvatar } from './avatar/UserAvatar';
 import { useShellNext } from '../hooks/useShellNext';
 import { hostedThumbUrl, hostedAnimatedUrl } from '../services/video/playback';
+import { MobileCollapsibleSearch } from './ui/MobileBrowseChrome';
 
+import { isFeedLive } from '../services/liveFeedLiveness';
 interface VideoTabProps {
   profile: UserProfile | null;
   isOwner: boolean;
@@ -187,15 +189,15 @@ const VideoCard: React.FC<{
         </div>
         {/* Badges */}
         {isLive && (
-          <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2.5 py-1 bg-red-600 rounded-full text-[8px] font-black uppercase tracking-widest shadow-xl">
+          <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2.5 py-1 bg-red-600 rounded-full text-[11px] font-black uppercase tracking-wider shadow-xl">
             <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> Live
           </div>
         )}
         {isReplay && (
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#020202]/70 border border-white/[0.09] rounded-full text-[8px] font-black uppercase tracking-widest">Replay</div>
+          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-[#020202]/75 border border-white/[0.12] rounded-full text-[11px] font-black uppercase tracking-wider text-white">Replay</div>
         )}
         {isMV && !isReplay && (
-          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-small-orange/90 rounded-full text-[8px] font-black uppercase tracking-widest">
+          <div className="absolute top-2.5 left-2.5 px-2.5 py-1 bg-small-orange/90 rounded-full text-[11px] font-black uppercase tracking-wider text-white">
             MV
           </div>
         )}
@@ -204,7 +206,7 @@ const VideoCard: React.FC<{
           <div className="absolute bottom-9 left-2.5"><ScheduledBadge video={video as any} /></div>
         )}
         {/* Duration / views pill */}
-        <div className="absolute bottom-2.5 right-2.5 px-2 py-1 bg-[#020202]/70 border border-white/[0.09] rounded-full text-[8px] font-black tracking-widest text-white/80">
+        <div className="absolute bottom-2.5 right-2.5 px-2.5 py-1 bg-[#020202]/75 border border-white/[0.12] rounded-full text-[11px] font-bold tracking-wide text-white/85">
           {(video as any).playsCount ? `${(video as any).playsCount}` : '—'} views
         </div>
         {/* Edit details: title, description, thumbnail, visibility, Shorts, playlists, Story Intelligence (owner only) */}
@@ -212,20 +214,20 @@ const VideoCard: React.FC<{
           <button
             onClick={(e) => { e.stopPropagation(); openVideoStudio(video.id); }}
             aria-label="Edit details"
-            className="absolute top-2.5 right-12 w-8 h-8 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
+            className="absolute top-2 right-14 sm:right-12 tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] sm:w-8 sm:h-8 rounded-full bg-[#020202]/75 border border-white/[0.14] flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
             title="Edit details"
           >
-            <Pencil size={13} className="text-white" />
+            <Pencil size={14} className="text-white" />
           </button>
         )}
         {/* Change Thumbnail button (owner only, not on live streams) */}
         {isCardOwner && !isLive && (
           <label
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
+            className="absolute top-2 right-2 tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] sm:w-8 sm:h-8 rounded-full bg-[#020202]/75 border border-white/[0.14] flex items-center justify-center cursor-pointer opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-small-orange/80 hover:border-small-orange/60"
             title="Change Thumbnail"
           >
-            <Camera size={13} className="text-white" />
+            <Camera size={14} className="text-white" />
             <input
               type="file"
               accept="image/*"
@@ -237,43 +239,45 @@ const VideoCard: React.FC<{
       </div>
 
       {/* Info */}
-      <div className="flex gap-3">
+      <div className="flex gap-3 items-start">
         {showChannel && (
-          <div className="w-8 h-8 rounded-full bg-white/10 shrink-0 mt-0.5 overflow-hidden ring-1 ring-white/10">
+          <div className="w-9 h-9 rounded-full bg-white/10 shrink-0 mt-0.5 overflow-hidden ring-1 ring-white/10">
             {/* The owner's own photo: from the video doc when it has one, else looked up by uid (never a stand-in picture). */}
             <UserAvatar uid={(video as any).ownerId} src={(video as any).ownerPhoto ? thumbUrl((video as any).ownerPhoto, THUMB.micro) : null}
               onError={(video as any).ownerPhoto ? onThumbError((video as any).ownerPhoto) : undefined} loading="lazy" decoding="async" alt="" className="w-full h-full object-cover"
-              fallback={<span className="w-full h-full grid place-items-center text-[11px] font-black text-white/60">{String((video as any).artist || (video as any).ownerName || '?').trim().charAt(0).toUpperCase()}</span>} />
+              fallback={<span className="w-full h-full grid place-items-center text-xs font-black text-white/70">{String((video as any).artist || (video as any).ownerName || '?').trim().charAt(0).toUpperCase()}</span>} />
           </div>
         )}
         <div className="flex-1 min-w-0">
-          <h3 className="text-[11px] font-black uppercase tracking-widest text-white leading-tight mb-1 line-clamp-2 group-hover:text-small-orange transition-colors">
+          <h3 className="text-xs sm:text-[13px] font-black uppercase tracking-wide text-white leading-snug mb-1 line-clamp-2 group-hover:text-small-orange transition-colors">
             {video.title}
           </h3>
-          <p className="text-[9px] font-bold text-white/40 uppercase tracking-widest truncate">
+          <p className="text-[11px] font-bold uppercase tracking-wide truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>
             {(video as any).artist || (video as any).ownerName || 'Creator'}
           </p>
-          <div className="flex items-center gap-2 mt-1 text-[8px] font-bold text-white/25 uppercase tracking-widest">
+          <div className="flex items-center gap-2 mt-0.5 text-[11px] font-semibold tracking-wide" style={{ color: 'var(--pj-text-faint, rgba(255,255,255,0.48))' }}>
             <span>{timeAgo((video as any).timestamp || (video as any).createdAt || Date.now())}</span>
-            {(video as any).genre && <><span>·</span><span>{(video as any).genre}</span></>}
+            {(video as any).genre && <><span>·</span><span className="truncate">{(video as any).genre}</span></>}
           </div>
         </div>
         {onAssignWorld && (
           <button
             onClick={e => { e.stopPropagation(); onAssignWorld(); }}
-            className="p-2 text-white/20 hover:text-small-orange transition-colors opacity-0 group-hover:opacity-100 shrink-0"
+            className="tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] p-2 text-white/55 sm:text-white/30 hover:text-small-orange transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 shrink-0"
             title="Assign to World"
+            aria-label="Assign to World"
           >
-            <MoreVertical size={14} />
+            <MoreVertical size={16} />
           </button>
         )}
         {onShareToClub && (
           <button
             onClick={e => { e.stopPropagation(); onShareToClub(); }}
-            className="p-2 text-white/20 hover:text-small-orange transition-colors opacity-0 group-hover:opacity-100 shrink-0"
+            className="tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] p-2 text-white/55 sm:text-white/30 hover:text-small-orange transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 shrink-0"
             title="Share to Club"
+            aria-label="Share to Club"
           >
-            <Users size={13} />
+            <Users size={15} />
           </button>
         )}
         {/* One-tap Watch Later — self-hides when signed out */}
@@ -283,10 +287,11 @@ const VideoCard: React.FC<{
         {onSave && (
           <button
             onClick={e => { e.stopPropagation(); onSave(); }}
-            className="p-2 text-white/20 hover:text-small-orange transition-colors opacity-0 group-hover:opacity-100 shrink-0"
+            className="tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] p-2 text-white/55 sm:text-white/30 hover:text-small-orange transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 shrink-0"
             title="Save to playlist"
+            aria-label="Save to playlist"
           >
-            <ListPlus size={14} />
+            <ListPlus size={16} />
           </button>
         )}
       </div>
@@ -360,12 +365,12 @@ const VideoWorldAssignModal: React.FC<{
           <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2">
             <Globe size={16} className="text-small-orange" /> Assign to World
           </h2>
-          <button onClick={onClose} className="p-2 text-white/30 hover:text-white transition-colors"><X size={18} /></button>
+          <button onClick={onClose} aria-label="Close" className="tap min-w-[44px] min-h-[44px] rounded-full text-white/50 hover:text-white transition-colors"><X size={18} /></button>
         </div>
-        <p className="text-[9px] font-bold text-white/30 uppercase tracking-widest -mt-2">"{video.title}"</p>
+        <p className="text-xs font-bold uppercase tracking-wider -mt-2" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>"{video.title}"</p>
 
         <div>
-          <label className="block text-[9px] font-black uppercase tracking-widest text-white/40 mb-2">World</label>
+          <label className="block text-[11px] font-black uppercase tracking-wider mb-2" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>World</label>
           <select
             value={worldId}
             onChange={e => { setWorldId(e.target.value); setCharIds([]); }}
@@ -378,21 +383,21 @@ const VideoWorldAssignModal: React.FC<{
 
         {worldId && (
           <div>
-            <label className="block text-[9px] font-black uppercase tracking-widest text-white/40 mb-2">Characters (optional)</label>
+            <label className="block text-[11px] font-black uppercase tracking-wider mb-2" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Characters (optional)</label>
             {loadingChars ? (
-              <div className="text-[9px] text-white/30 font-bold uppercase tracking-widest">Loading…</div>
+              <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Loading…</div>
             ) : characters.length === 0 ? (
-              <div className="text-[9px] text-white/20 font-bold uppercase tracking-widest">No characters in this world yet</div>
+              <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>No characters in this world yet</div>
             ) : (
               <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto custom-scrollbar">
                 {characters.map(c => (
                   <button
                     key={c.id}
                     onClick={() => toggleChar(c.id)}
-                    className={`px-3 py-1.5 rounded-xl text-[8px] font-black uppercase tracking-widest transition-all border ${
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all border ${
                       charIds.includes(c.id)
                         ? 'bg-small-orange/20 border-small-orange/50 text-small-orange'
-                        : 'bg-white/5 border-white/10 text-white/40 hover:border-white/30'
+                        : 'bg-white/5 border-white/10 text-white/65 hover:border-white/30'
                     }`}
                   >
                     {c.name}
@@ -405,23 +410,23 @@ const VideoWorldAssignModal: React.FC<{
 
         {worldId && (
           <div>
-            <label className="block text-[9px] font-black uppercase tracking-widest text-white/40 mb-2">In-Universe Year / Timestamp (optional)</label>
+            <label className="block text-[11px] font-black uppercase tracking-wider mb-2" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>In-Universe Year / Timestamp (optional)</label>
             <input
               type="number"
               placeholder="e.g. 2047"
               value={year}
               onChange={e => setYear(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm font-bold outline-none text-white placeholder-white/20"
+              className="w-full min-h-[44px] bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm font-bold outline-none text-white placeholder-white/30"
             />
           </div>
         )}
 
         <div className="flex gap-3 pt-2">
-          <button onClick={onClose} className="flex-1 py-3 rounded-xl text-[9px] font-black uppercase tracking-widest text-white/40 border border-white/10 hover:border-white/30 transition-all">Cancel</button>
+          <button onClick={onClose} className="flex-1 min-h-[44px] py-3 rounded-xl text-xs font-black uppercase tracking-wider text-white/70 border border-white/15 hover:border-white/30 transition-all">Cancel</button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="flex-1 py-3 rounded-xl text-[9px] font-black uppercase tracking-widest bg-small-orange text-white hover:bg-small-orange/80 transition-all disabled:opacity-50"
+            className="flex-1 min-h-[44px] py-3 rounded-xl text-xs font-black uppercase tracking-wider bg-small-orange text-white hover:bg-small-orange/80 transition-all disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>
@@ -440,42 +445,42 @@ const VideoRow: React.FC<{
   onSelect?: (item: any) => void;
   size?: 'default' | 'small';
 }> = ({ title, icon: Icon, videos, emptyMessage, onSelect, size = 'default' }) => (
-  <section className="mb-14">
-    <div className="flex items-center justify-between mb-5">
-      <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5">
-        <Icon className="text-small-orange" size={16} /> {title}
+  <section className="mb-10 sm:mb-14 min-w-0">
+    <div className="flex items-center justify-between gap-3 mb-4 sm:mb-5">
+      <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5 min-w-0 truncate">
+        <Icon className="text-small-orange shrink-0" size={16} /> <span className="truncate">{title}</span>
       </h2>
       {videos.length > 5 && (
-        <button className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-white/30 hover:text-white transition-colors">
-          View All <ChevronRight size={12} />
+        <button className="shrink-0 min-h-[44px] px-2 flex items-center gap-1 text-[11px] font-black uppercase tracking-wider hover:text-white transition-colors" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>
+          View All <ChevronRight size={14} />
         </button>
       )}
     </div>
     {videos.length > 0 ? (
-      <div className={`flex gap-5 overflow-x-auto pb-3 custom-scrollbar snap-x -mx-1 px-1`}>
+      <div className="flex gap-4 sm:gap-5 overflow-x-auto no-scrollbar pb-3 snap-x -mx-1 px-1">
         {videos.slice(0, 8).map(item => (
           <div
             key={item.id}
-            className={`shrink-0 snap-start ${size === 'small' ? 'w-48' : 'w-72 lg:w-80'}`}
+            className={`shrink-0 snap-start ${size === 'small' ? 'w-48 sm:w-52' : 'w-[78vw] max-w-[18rem] sm:w-72 lg:w-80'}`}
           >
             <VideoCard video={item} onPlay={() => onSelect?.(item)} size="default" />
           </div>
         ))}
       </div>
     ) : emptyMessage ? (
-      <div className="py-10 bg-white/[0.02] rounded-2xl border border-dashed border-white/5 text-center">
-        <p className="text-[9px] font-bold text-white/20 uppercase tracking-widest">{emptyMessage}</p>
+      <div className="py-10 px-4 bg-white/[0.02] rounded-2xl border border-dashed border-white/10 text-center">
+        <p className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.55))' }}>{emptyMessage}</p>
       </div>
     ) : null}
   </section>
 );
 
 // â"€â"€ Live Feed Card (extracted to avoid hook-in-map) â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€
-const LiveFeedCard: React.FC<{ feed: LiveFeed; onSelect: () => void }> = ({ feed, onSelect }) => {
+const LiveFeedCard: React.FC<{ feed: LiveFeed; onSelect: () => void; replay?: boolean }> = ({ feed, onSelect, replay = false }) => {
   const [hovered, setHovered] = useState(false);
   return (
     <div
-      className="shrink-0 w-72 aspect-video rounded-2xl overflow-hidden bg-black relative cursor-pointer shadow-2xl ring-1 ring-red-500/30"
+      className={`shrink-0 w-[78vw] max-w-[18rem] sm:w-72 aspect-video rounded-2xl overflow-hidden bg-black relative cursor-pointer shadow-2xl ring-1 ${replay ? 'ring-white/10' : 'ring-red-500/30'}`}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={onSelect}
@@ -490,24 +495,26 @@ const LiveFeedCard: React.FC<{ feed: LiveFeed; onSelect: () => void }> = ({ feed
           </div>
         )}
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-          <span className="text-[8px] font-black uppercase tracking-widest text-red-400">Live</span>
+          {replay
+            ? <span className="px-2.5 py-0.5 rounded-full border border-white/15 text-[11px] font-black uppercase tracking-wider text-white/75">Replay</span>
+            : <><span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+              <span className="text-[11px] font-black uppercase tracking-wider text-red-400">Live</span></>}
         </div>
       </div>
 
       {/* Hover overlay — "tap to watch" prompt */}
       <div className={`absolute inset-0 bg-black/50 flex items-center justify-center transition-opacity duration-200 ${hovered ? 'opacity-100' : 'opacity-0'}`}>
         <div className="flex flex-col items-center gap-2">
-          <div className="w-12 h-12 rounded-full bg-red-500/90 flex items-center justify-center shadow-lg">
+          <div className={`w-12 h-12 rounded-full flex items-center justify-center shadow-lg ${replay ? 'bg-white/20' : 'bg-red-500/90'}`}>
             <Play size={20} className="text-white ml-0.5" fill="white" />
           </div>
-          <span className="text-[8px] font-black uppercase tracking-widest text-white/80">Watch Live</span>
+          <span className="text-[11px] font-black uppercase tracking-wider text-white/90">{replay ? 'Watch replay' : 'Watch Live'}</span>
         </div>
       </div>
 
       <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/90 to-transparent">
-        <p className="text-[10px] font-black uppercase tracking-widest truncate">{feed.title}</p>
-        <p className="text-[8px] text-white/40 truncate mt-0.5">{feed.ownerName}</p>
+        <p className="text-xs font-black uppercase tracking-wider truncate text-white">{feed.title}</p>
+        <p className="text-[11px] text-white/65 truncate mt-0.5">{feed.ownerName}</p>
       </div>
     </div>
   );
@@ -544,7 +551,17 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
   const [curatedVideoPlaylists, setCuratedVideoPlaylists] = useState<VideoPlaylist[]>([]);
   const [mustWatchMovies, setMustWatchMovies] = useState<Video[]>([]);
   const [playlists, setPlaylists] = useState<VideoPlaylist[]>([]);
-  const [liveFeeds, setLiveFeeds] = useState<LiveFeed[]>([]);
+  const [allLiveFeeds, setLiveFeeds] = useState<LiveFeed[]>([]);
+  // live_feeds docs stay status LIVE when a broadcaster's app closes without ending, so the raw list kept
+  // showing old streams under Live Now. Only feeds that pass isFeedLive (fresh heartbeat) are live; the
+  // rest are replays. Re-checked every minute so a stream that just ended moves over on its own.
+  const [liveTick, setLiveTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setLiveTick(n => n + 1), 60_000); return () => clearInterval(t); }, []);
+  const liveFeeds = useMemo(() => allLiveFeeds.filter(f => isFeedLive(f as any)), [allLiveFeeds, liveTick]);
+  const replayFeeds = useMemo(
+    () => allLiveFeeds.filter(f => !isFeedLive(f as any) && f.isPublic !== false).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0)).slice(0, 24),
+    [allLiveFeeds, liveTick],
+  );
   const [userAlbums, setUserAlbums] = useState<Album[]>([]);
   const [userTracks, setUserTracks] = useState<(Track & { albumTitle: string; albumId: string })[]>([]);
   const [userWorlds, setUserWorlds] = useState<{ id: string; name: string }[]>([]);
@@ -977,20 +994,20 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
     const following = followingProfiles.filter(match);
     const suggested = recommendedProfiles.filter(match);
     if (q && !following.length && !suggested.length) {
-      return <p className="text-[9px] font-bold text-white/25 uppercase tracking-widest py-6">No channels match &ldquo;{query}&rdquo;</p>;
+      return <p className="text-xs font-bold uppercase tracking-wider py-6" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>No channels match &ldquo;{query}&rdquo;</p>;
     }
     return (
       <div className="space-y-8">
         {following.length > 0 && (
           <div>
-            <h3 className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40 mb-4">Following</h3>
-            <div className="flex gap-4 flex-wrap">
+            <h3 className="text-[11px] font-black uppercase tracking-[0.25em] mb-4" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Following</h3>
+            <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap">
               {following.map(p => (
-                <button key={p.uid} onClick={() => onVisitUser?.(p.uid)} className="flex flex-col items-center gap-2 group">
+                <button key={p.uid} onClick={() => onVisitUser?.(p.uid)} className="shrink-0 min-w-[64px] min-h-[44px] flex flex-col items-center gap-2 group">
                   <div className="w-14 h-14 rounded-full overflow-hidden ring-2 ring-white/10 group-hover:ring-small-orange/60 transition-all">
-                    {p.photoURL ? <img loading="lazy" decoding="async" src={thumbUrl(p.photoURL, THUMB.micro) || undefined} onError={onThumbError(p.photoURL)} alt={p.displayName} className="w-full h-full object-cover" /> : <div className="w-full h-full bg-white/10 flex items-center justify-center text-white/40 text-lg font-black">{p.displayName?.[0]}</div>}
+                    {p.photoURL ? <img loading="lazy" decoding="async" src={thumbUrl(p.photoURL, THUMB.micro) || undefined} onError={onThumbError(p.photoURL)} alt={p.displayName} className="w-full h-full object-cover" /> : <div className="w-full h-full bg-white/10 flex items-center justify-center text-white/60 text-lg font-black">{p.displayName?.[0]}</div>}
                   </div>
-                  <span className="text-[8px] font-black uppercase tracking-widest text-white/40 group-hover:text-white transition-colors max-w-[60px] truncate">{p.displayName}</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wide group-hover:text-white transition-colors max-w-[72px] truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{p.displayName}</span>
                 </button>
               ))}
             </div>
@@ -998,24 +1015,24 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
         )}
         {suggested.length > 0 && (
           <div className="space-y-4">
-            <h3 className="text-[10px] font-black uppercase tracking-[0.4em] text-white/40">Discover Channels</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+            <h3 className="text-[11px] font-black uppercase tracking-[0.25em]" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Discover Channels</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {suggested.map(p => {
                 const isFollowed = followedIds.has(p.uid);
                 return (
-                  <div key={p.uid} className="p-4 bg-white/5 border border-white/5 rounded-3xl">
-                    <button onClick={() => onVisitUser?.(p.uid)} className="w-full text-left">
+                  <div key={p.uid} className="p-4 bg-white/5 border border-white/10 rounded-3xl">
+                    <button onClick={() => onVisitUser?.(p.uid)} className="w-full text-left min-h-[44px]">
                       <div className="flex items-center gap-3 mb-4">
-                        <div className="w-12 h-12 rounded-full overflow-hidden bg-white/10 ring-1 ring-white/10">
-                          {p.photoURL ? <img loading="lazy" decoding="async" src={thumbUrl(p.photoURL, THUMB.micro) || undefined} onError={onThumbError(p.photoURL)} alt={p.displayName} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-white/40 text-lg font-black">{p.displayName?.[0]}</div>}
+                        <div className="w-12 h-12 rounded-full overflow-hidden bg-white/10 ring-1 ring-white/10 shrink-0">
+                          {p.photoURL ? <img loading="lazy" decoding="async" src={thumbUrl(p.photoURL, THUMB.micro) || undefined} onError={onThumbError(p.photoURL)} alt={p.displayName} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-white/60 text-lg font-black">{p.displayName?.[0]}</div>}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-black uppercase tracking-widest text-white truncate">{p.displayName}</p>
-                          <p className="text-[8px] text-white/30 uppercase tracking-widest truncate">{p.bio || 'Creator'}</p>
+                          <p className="text-sm font-black uppercase tracking-wide text-white truncate">{p.displayName}</p>
+                          <p className="text-[11px] uppercase tracking-wide truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{p.bio || 'Creator'}</p>
                         </div>
                       </div>
                     </button>
-                    <button onClick={() => handleToggleFollow(p)} className={`w-full px-3 py-2 rounded-full text-[9px] font-black uppercase tracking-widest transition-all ${isFollowed ? 'bg-white/10 border border-white/10 text-white/70 hover:bg-white/15' : 'bg-white text-black hover:bg-small-orange hover:text-white'}`}>
+                    <button onClick={() => handleToggleFollow(p)} className={`w-full min-h-[44px] px-4 py-2.5 rounded-full text-[11px] font-black uppercase tracking-wider transition-all ${isFollowed ? 'bg-white/10 border border-white/15 text-white/80 hover:bg-white/15' : 'bg-white text-black hover:bg-small-orange hover:text-white'}`}>
                       {isFollowed ? 'Following' : 'Follow'}
                     </button>
                   </div>
@@ -1145,18 +1162,18 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
             <div className="space-y-2">
               {/* Owner upload CTA banner */}
               {isOwner && (
-                <div className="flex items-center gap-4 mb-6 p-4 bg-white/[0.03] border border-white/5 rounded-2xl">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 mb-6 p-4 bg-white/[0.03] border border-white/10 rounded-2xl">
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-black uppercase tracking-widest text-white/60">Share your content</p>
-                    <p className="text-[10px] text-white/30 mt-0.5">Upload videos, movies, or import from YouTube</p>
+                    <p className="text-xs font-black uppercase tracking-widest text-white/80">Share your content</p>
+                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Upload videos, movies, or import from YouTube</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <button onClick={() => setShowGoLiveModal(true)} className="flex items-center gap-2 px-3 py-2 rounded-xl bg-red-600/80 text-white font-black text-[9px] uppercase tracking-widest hover:bg-red-600 transition-all">
-                      <Radio size={12} /> Go Live
+                    <button onClick={() => setShowGoLiveModal(true)} className="flex-1 sm:flex-none min-h-[44px] flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-red-600/85 text-white font-black text-[11px] uppercase tracking-wider hover:bg-red-600 transition-all">
+                      <Radio size={14} /> Go Live
                     </button>
                     {canUpload() && (
-                      <button onClick={() => openUpload()} className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-black font-black text-[9px] uppercase tracking-widest hover:bg-small-orange hover:text-white transition-all shadow-lg">
-                        <Upload size={12} /> Upload Video
+                      <button onClick={() => openUpload()} className="flex-1 sm:flex-none min-h-[44px] flex items-center justify-center gap-2 px-4 py-2 rounded-full text-white font-black text-[11px] uppercase tracking-wider transition-all shadow-lg" style={{ backgroundImage: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' }}>
+                        <Upload size={14} /> Upload Video
                       </button>
                     )}
                   </div>
@@ -1182,7 +1199,7 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                   <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5 mb-5">
                     <Clock className="text-small-orange" size={16} /> Continue Watching
                   </h2>
-                  <div className="flex gap-4 overflow-x-auto pb-3 custom-scrollbar snap-x -mx-1 px-1">
+                  <div className="flex gap-4 overflow-x-auto no-scrollbar pb-3 snap-x -mx-1 px-1">
                     {continueWatching.map(entry => {
                       const pct = entry.durationSec > 0
                         ? Math.min(100, Math.max(0, (entry.positionSec / entry.durationSec) * 100))
@@ -1191,7 +1208,7 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                         <button
                           key={entry.id}
                           onClick={() => openWatchEntry(entry)}
-                          className="shrink-0 snap-start w-56 text-left group"
+                          className="shrink-0 snap-start w-[68vw] max-w-[15rem] sm:w-56 text-left group"
                         >
                           <div className="relative overflow-hidden rounded-2xl bg-white/5 ring-1 ring-white/5 aspect-video mb-2">
                             {entry.thumbnailUrl
@@ -1207,11 +1224,11 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                               <div className="h-full bg-small-orange" style={{ width: `${pct}%` }} />
                             </div>
                           </div>
-                          <h3 className="text-[10px] font-black uppercase tracking-widest text-white leading-tight line-clamp-2 group-hover:text-small-orange transition-colors">
+                          <h3 className="text-xs font-black uppercase tracking-wide text-white leading-snug line-clamp-2 group-hover:text-small-orange transition-colors">
                             {entry.title || 'Untitled'}
                           </h3>
                           {entry.ownerName && (
-                            <p className="text-[8px] font-bold text-white/30 uppercase tracking-widest truncate mt-0.5">{entry.ownerName}</p>
+                            <p className="text-[11px] font-bold uppercase tracking-wide truncate mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{entry.ownerName}</p>
                           )}
                         </button>
                       );
@@ -1228,14 +1245,14 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                     {filteredVideos.length} result{filteredVideos.length !== 1 ? 's' : ''} for &ldquo;{searchTerm}&rdquo;
                   </h2>
                   {filteredVideos.length > 0 ? (
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
                       {filteredVideos.map(v => (
                         <VideoCard key={v.id} video={v} onPlay={() => handlePlay(v)} showChannel currentUser={currentUser} onOpenSound={(id) => setOpenSoundTrackId(id)} onShareToClub={auth.currentUser ? () => setShareToClubVideo(v) : undefined} onSave={auth.currentUser ? () => setSaveVideo(v as Video) : undefined} />
                       ))}
                     </div>
                   ) : (
-                    <div className="py-20 bg-white/[0.02] rounded-2xl border border-dashed border-white/5 text-center">
-                      <p className="text-[9px] font-bold text-white/20 uppercase tracking-widest">No videos match &ldquo;{searchTerm}&rdquo;</p>
+                    <div className="py-16 px-4 bg-white/[0.02] rounded-2xl border border-dashed border-white/10 text-center">
+                      <p className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>No videos match &ldquo;{searchTerm}&rdquo;</p>
                     </div>
                   )}
                   {/* Channels matching the query — directory + creators live in search too */}
@@ -1285,8 +1302,7 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                 const genre = heroItem.genre || heroItem.subType?.replace('_', ' ') || 'Video';
                 return (
                   <div
-                    className="relative rounded-[2rem] overflow-hidden mb-6 sm:mb-12 cursor-pointer group shadow-2xl"
-                    style={{ height: 480 }}
+                    className="relative rounded-[2rem] overflow-hidden mb-6 sm:mb-12 cursor-pointer group shadow-2xl h-[300px] sm:h-[400px] lg:h-[480px]"
                     onClick={() => handlePlay(heroItem)}
                   >
                     <MediaThumb
@@ -1298,29 +1314,29 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                       className="scale-105 group-hover:scale-110 transition-transform duration-700"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/60 to-black/10" />
-                    <div className="absolute top-6 left-6 flex items-center gap-2">
-                      <span className="px-3 py-1.5 bg-small-orange/90 rounded-xl text-[9px] font-black uppercase tracking-widest text-white shadow-lg">
+                    <div className="absolute top-4 sm:top-6 left-4 sm:left-6 flex items-center gap-2 flex-wrap">
+                      <span className="px-3 py-1 bg-small-orange/90 rounded-full text-[11px] font-black uppercase tracking-wider text-white shadow-lg">
                         Featured
                       </span>
-                      <span className="px-3 py-1.5 bg-[#020202]/70 rounded-xl text-[9px] font-black uppercase tracking-widest text-white/80 border border-white/[0.09]">
+                      <span className="px-3 py-1 bg-[#020202]/75 rounded-full text-[11px] font-black uppercase tracking-wider text-white/90 border border-white/[0.12]">
                         {genre}
                       </span>
                     </div>
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all">
+                    <div className="absolute inset-0 hidden sm:flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all">
                       <div className="w-20 h-20 rounded-full bg-[#020202]/60 border-2 border-white/50 flex items-center justify-center shadow-2xl">
                         <Play fill="white" size={32} className="ml-1" />
                       </div>
                     </div>
                     <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-8">
-                      <div className="flex items-end justify-between gap-4 sm:gap-6">
+                      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-6">
                         <div className="flex-1 min-w-0">
-                          <p className="text-[9px] font-black uppercase tracking-widest text-white/50 mb-2">{creator}</p>
-                          <h2 className="text-3xl lg:text-5xl font-black uppercase tracking-tight leading-tight text-white mb-1 drop-shadow-lg line-clamp-2">
+                          <p className="text-[11px] font-black uppercase tracking-wider text-white/75 mb-1.5">{creator}</p>
+                          <h2 className="text-2xl sm:text-3xl lg:text-5xl font-black uppercase tracking-tight leading-tight text-white mb-1 drop-shadow-lg line-clamp-2">
                             {heroItem.title}
                           </h2>
                         </div>
                         <button
-                          className="flex items-center gap-3 px-7 py-4 bg-white text-black rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-small-orange hover:text-white transition-all shadow-2xl shrink-0"
+                          className="w-full sm:w-auto min-h-[48px] flex items-center justify-center gap-2.5 px-6 sm:px-7 py-3 bg-white text-black rounded-full font-black text-xs uppercase tracking-wider hover:bg-small-orange hover:text-white transition-all shadow-2xl shrink-0"
                           onClick={(e) => { e.stopPropagation(); handlePlay(heroItem); }}
                         >
                           <Play fill="currentColor" size={16} /> Watch Now
@@ -1339,28 +1355,28 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
 
               {/* Club Picks — videos shared in clubs */}
               {mode === 'VIDEOS' && auth.currentUser && userClubs.length > 0 && (
-                <section className="mb-14">
-                  <div className="flex items-center justify-between mb-5">
+                <section className="mb-10 sm:mb-14">
+                  <div className="flex items-center justify-between mb-4 sm:mb-5">
                     <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5">
                       <Users className="text-small-orange" size={16} /> Club Picks
                     </h2>
-                    <span className="text-[9px] font-black uppercase tracking-widest text-white/25 border border-white/10 px-2 py-0.5 rounded-lg">{userClubs.length} clubs</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider border border-white/10 px-2.5 py-0.5 rounded-full" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{userClubs.length} clubs</span>
                   </div>
                   <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2">
                     {userClubs.map(club => (
-                      <div key={club.id} className="shrink-0 w-52 p-4 bg-white/[0.03] border border-white/8 hover:border-small-orange/30 rounded-2xl transition-all group cursor-pointer space-y-3">
+                      <div key={club.id} className="shrink-0 w-56 p-4 bg-white/[0.03] border border-white/10 hover:border-small-orange/30 rounded-2xl transition-all group cursor-pointer space-y-2.5">
                         <div className="flex items-center gap-3">
                           <div className="w-9 h-9 rounded-xl overflow-hidden bg-white/10 shrink-0">
                             {club.iconImage
                               ? <img src={thumbUrl(club.iconImage, THUMB.micro) || undefined} decoding="async" onError={onThumbError(club.iconImage)} className="w-full h-full object-cover" alt="" loading="lazy" />
-                              : <div className="w-full h-full flex items-center justify-center"><Users size={14} className="text-white/20" /></div>}
+                              : <div className="w-full h-full flex items-center justify-center"><Users size={14} className="text-white/30" /></div>}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-[9px] font-black uppercase tracking-tight truncate group-hover:text-small-orange transition-colors">{club.name}</p>
-                            <p className="text-[7px] text-white/25 font-bold uppercase">{club.memberCount || 0} members</p>
+                            <p className="text-xs font-black uppercase tracking-tight truncate group-hover:text-small-orange transition-colors">{club.name}</p>
+                            <p className="text-[11px] font-semibold" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{club.memberCount || 0} members</p>
                           </div>
                         </div>
-                        <p className="text-[8px] text-white/30 line-clamp-2">{club.description || 'A community for fans'}</p>
+                        <p className="text-[11px] line-clamp-2" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{club.description || 'A community for fans'}</p>
                       </div>
                     ))}
                   </div>
@@ -1372,15 +1388,41 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
 
               {/* Live feeds */}
               {liveFeeds.length > 0 && (
-                <section className="mb-14">
-                  <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5 mb-5">
+                <section className="mb-10 sm:mb-14">
+                  <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5 mb-4 sm:mb-5">
                     <Radio className="text-red-500" size={16} /> Live Now
                   </h2>
-                  <div className="flex gap-5 overflow-x-auto pb-3 custom-scrollbar">
+                  <div className="flex gap-4 sm:gap-5 overflow-x-auto no-scrollbar pb-3">
                     {liveFeeds.map(feed => (
                       <LiveFeedCard
                         key={feed.id}
                         feed={feed}
+                        onSelect={() => {
+                          if (feed.url?.startsWith('livestream:')) {
+                            const sid = feed.url.replace('livestream:', '');
+                            setActiveLiveStream({ streamId: sid, title: feed.title, ownerName: (feed as any).ownerName || '' });
+                          } else {
+                            onSelectVideo?.(feed as any);
+                          }
+                        }}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Replays — streams that have ended (they used to linger under Live Now) */}
+              {replayFeeds.length > 0 && (
+                <section className="mb-10 sm:mb-14">
+                  <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5 mb-4 sm:mb-5">
+                    <Clock className="text-white/60" size={16} /> Live replays
+                  </h2>
+                  <div className="flex gap-4 sm:gap-5 overflow-x-auto no-scrollbar pb-3">
+                    {replayFeeds.map(feed => (
+                      <LiveFeedCard
+                        key={feed.id}
+                        feed={feed}
+                        replay
                         onSelect={() => {
                           if (feed.url?.startsWith('livestream:')) {
                             const sid = feed.url.replace('livestream:', '');
@@ -1419,15 +1461,15 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                   {selectedMovie && (
                     <div className="mt-6 p-4 sm:p-8 bg-white/[0.03] border border-white/10 rounded-[3rem] space-y-8 animate-in fade-in duration-300">
                       {/* Header */}
-                      <div className="flex items-start gap-4 sm:gap-6">
-                        <div className="w-28 h-40 rounded-2xl overflow-hidden shrink-0 shadow-2xl ring-1 ring-white/10">
+                      <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-6">
+                        <div className="w-32 sm:w-28 h-44 sm:h-40 rounded-2xl overflow-hidden shrink-0 shadow-2xl ring-1 ring-white/10">
                           <img loading="lazy" decoding="async" src={thumbUrl(selectedMovie.coverImage, THUMB.card) || undefined} onError={onThumbError(selectedMovie.coverImage)} alt={selectedMovie.title} className="w-full h-full object-cover" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-[9px] font-black uppercase tracking-[0.4em] text-white/30 mb-2">{selectedMovie.subType?.replace('_', ' ')} · {selectedMovie.movieMetadata?.releaseYear}</p>
-                          <h3 className="text-3xl font-display font-black tracking-tight uppercase mb-2 leading-tight">{selectedMovie.title}</h3>
-                          <p className="text-sm text-white/50 leading-relaxed line-clamp-3">{cleanDescription(selectedMovie.description)}</p>
-                          <button type="button" onClick={() => setSelectedMovie(null)} className="mt-4 text-[9px] font-black uppercase tracking-widest text-white/30 hover:text-white transition-colors">Dismiss</button>
+                          <p className="text-[11px] font-black uppercase tracking-[0.25em] mb-2" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{selectedMovie.subType?.replace('_', ' ')} · {selectedMovie.movieMetadata?.releaseYear}</p>
+                          <h3 className="text-2xl sm:text-3xl font-display font-black tracking-tight uppercase mb-2 leading-tight">{selectedMovie.title}</h3>
+                          <p className="text-sm text-white/70 leading-relaxed line-clamp-3">{cleanDescription(selectedMovie.description)}</p>
+                          <button type="button" onClick={() => setSelectedMovie(null)} className="mt-4 min-h-[44px] px-4 rounded-full border border-white/15 bg-white/5 text-xs font-black uppercase tracking-wider text-white/70 hover:text-white transition-colors">Dismiss</button>
                         </div>
                       </div>
 
@@ -1520,14 +1562,14 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                         </div>
                       </div>
                       <div>
-                        <span className="inline-block px-3 py-1 bg-small-orange text-white text-[8px] font-black uppercase tracking-widest rounded-full mb-5">Global Latest</span>
-                        <h3 className="text-3xl lg:text-5xl font-display font-black tracking-tightest uppercase mb-4 leading-tight">{interestVideos[0].title}</h3>
-                        <p className="text-white/40 text-sm leading-relaxed mb-6 max-w-md line-clamp-3">{cleanDescription(interestVideos[0].description) || "Experience the latest release tailored to your taste."}</p>
-                        <div className="flex items-center gap-4">
-                          <button onClick={() => handlePlay(interestVideos[0])} className="px-8 py-3.5 bg-white text-black rounded-full font-black text-[10px] uppercase tracking-widest hover:scale-105 transition-all shadow-xl">Watch Now</button>
-                          <div className="flex items-center gap-3">
-                            <Heart size={16} className="text-white/30" />
-                            <span className="text-[9px] font-black text-white/30 uppercase tracking-widest">{interestVideos[0].likesCount || 0}</span>
+                        <span className="inline-block px-3 py-1 bg-small-orange text-white text-[11px] font-black uppercase tracking-wider rounded-full mb-4">Global Latest</span>
+                        <h3 className="text-2xl sm:text-3xl lg:text-5xl font-display font-black tracking-tightest uppercase mb-4 leading-tight">{interestVideos[0].title}</h3>
+                        <p className="text-sm leading-relaxed mb-6 max-w-md line-clamp-3" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{cleanDescription(interestVideos[0].description) || "Experience the latest release tailored to your taste."}</p>
+                        <div className="flex items-center gap-4 flex-wrap">
+                          <button onClick={() => handlePlay(interestVideos[0])} className="min-h-[48px] px-8 py-3 bg-white text-black rounded-full font-black text-xs uppercase tracking-wider hover:scale-105 transition-all shadow-xl">Watch Now</button>
+                          <div className="flex items-center gap-2">
+                            <Heart size={16} className="text-white/50" />
+                            <span className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{interestVideos[0].likesCount || 0}</span>
                           </div>
                         </div>
                       </div>
@@ -1542,9 +1584,9 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
           {/* â"€â"€ MY VIDEOS â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€ */}
           {activeView === 'uploads' && (
             <div className="space-y-10 pt-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-black uppercase tracking-widest">{profileScoped ? 'Videos' : (isOwner ? 'My Videos' : `${profile?.displayName || 'Creator'}'s Videos`)} <span className="text-white/20 ml-2">{userReello.length}</span></h2>
-                {isOwner && canUpload() && <button onClick={() => openUpload()} className="flex items-center gap-2 px-5 py-2.5 bg-white text-black rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-small-orange hover:text-white transition-all"><Plus size={14} /> Upload</button>}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-black uppercase tracking-widest">{profileScoped ? 'Videos' : (isOwner ? 'My Videos' : `${profile?.displayName || 'Creator'}'s Videos`)} <span className="text-white/30 ml-2">{userReello.length}</span></h2>
+                {isOwner && canUpload() && <button onClick={() => openUpload()} className="min-h-[44px] flex items-center gap-2 px-5 py-2.5 bg-white text-black rounded-full font-black text-[11px] uppercase tracking-wider hover:bg-small-orange hover:text-white transition-all"><Plus size={14} /> Upload</button>}
               </div>
               {/* Unsaved/failed live recordings kept on this device — retry upload or download. */}
               {isOwner && <StreamRecoveryList embedded hideWhenEmpty />}
@@ -1587,19 +1629,19 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
           {/* â"€â"€ LIVE â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€ */}
           {activeView === 'live' && (
             <div className="space-y-8 pt-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <h2 className="text-lg font-black uppercase tracking-widest">Live Studio</h2>
-                <button onClick={() => setShowGoLiveModal(true)} className="flex items-center gap-2 px-5 py-2.5 bg-white/5 border border-white/10 rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-white/10 transition-all"><Settings2 size={14} /> Master Control</button>
+                <button onClick={() => setShowGoLiveModal(true)} className="min-h-[44px] flex items-center gap-2 px-5 py-2.5 bg-white/5 border border-white/10 rounded-full font-black text-[11px] uppercase tracking-wider hover:bg-white/10 transition-all"><Settings2 size={14} /> Master Control</button>
               </div>
-              <div className={`p-4 sm:p-8 rounded-3xl border flex items-center gap-4 sm:gap-6 ${isLiveStreamActive ? 'bg-green-500/10 border-green-500/30' : 'bg-white/[0.02] border-white/5 border-dashed'}`}>
-                <div className={`w-12 h-12 rounded-full flex items-center justify-center ${isLiveStreamActive ? 'bg-green-500' : 'bg-white/5'}`}>
-                  <Radio size={22} className={isLiveStreamActive ? 'text-white' : 'text-white/20'} />
+              <div className={`p-4 sm:p-8 rounded-3xl border flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6 ${isLiveStreamActive ? 'bg-green-500/10 border-green-500/30' : 'bg-white/[0.02] border-white/10 border-dashed'}`}>
+                <div className={`w-12 h-12 rounded-full shrink-0 flex items-center justify-center ${isLiveStreamActive ? 'bg-green-500' : 'bg-white/5'}`}>
+                  <Radio size={22} className={isLiveStreamActive ? 'text-white' : 'text-white/40'} />
                 </div>
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                   <h3 className="font-black uppercase tracking-widest text-sm mb-1">{isLiveStreamActive ? 'Broadcast is Live' : 'Currently Offline'}</h3>
-                  <p className="text-[9px] font-bold text-white/30 uppercase tracking-widest">{isLiveStreamActive ? 'You are broadcasting right now.' : 'Start a broadcast to go live.'}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{isLiveStreamActive ? 'You are broadcasting right now.' : 'Start a broadcast to go live.'}</p>
                 </div>
-                {(canGoLive() || isLiveStreamActive) && <button onClick={() => setShowGoLiveModal(true)} className={`px-6 py-3 rounded-xl font-black text-[9px] uppercase tracking-widest transition-all ${isLiveStreamActive ? 'bg-red-600 text-white' : 'bg-white text-black hover:bg-small-orange hover:text-white'}`}>{isLiveStreamActive ? 'End Broadcast' : 'Go Live'}</button>}
+                {(canGoLive() || isLiveStreamActive) && <button onClick={() => setShowGoLiveModal(true)} className={`w-full sm:w-auto min-h-[44px] px-6 py-3 rounded-full font-black text-xs uppercase tracking-wider transition-all ${isLiveStreamActive ? 'bg-red-600 text-white' : 'bg-white text-black hover:bg-small-orange hover:text-white'}`}>{isLiveStreamActive ? 'End Broadcast' : 'Go Live'}</button>}
               </div>
               <VideoRow title="Past Live Streams" icon={Radio} videos={userVideos.filter(v => v.isLiveRecording || v.genre === 'Live')} onSelect={handlePlay} emptyMessage="No past live streams yet — saved replays land here when you end a stream." />
 
@@ -1647,37 +1689,37 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
             const short = shortVideos[shortsIndex] as any;
             const thumb = short?.thumbnailUrl || short?.coverImage || `https://picsum.photos/seed/${short?.id}/720/1280`;
             return (
-              <div className="relative flex justify-center py-4">
-                <div className="relative overflow-hidden rounded-[2.5rem] shadow-2xl" style={{ width: 380, height: 680, background: '#000' }}>
+              <div className="relative flex flex-col sm:flex-row items-center justify-center gap-4 py-2 sm:py-4 w-full min-w-0">
+                <div className="relative overflow-hidden rounded-[2rem] sm:rounded-[2.5rem] shadow-2xl w-full max-w-[380px] aspect-[9/16] max-h-[min(680px,calc(100dvh-13rem))] bg-black">
                   <div className="absolute inset-0" style={{ backgroundImage: `url(${thumb})`, backgroundSize: 'cover', backgroundPosition: 'center', filter: 'blur(40px) brightness(0.25)', transform: 'scale(1.15)' }} />
                   <img src={thumbUrl(thumb, THUMB.large)} loading="lazy" decoding="async" onError={onThumbError(thumb)} className="absolute inset-0 w-full h-full object-contain z-[1]" alt={short?.title} />
                   <div className="absolute inset-0 z-[2]" style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, transparent 50%, rgba(0,0,0,0.25) 100%)' }} />
-                  <button className="absolute inset-0 z-[3] flex items-center justify-center" onClick={() => handlePlay(short)}>
+                  <button className="absolute inset-0 z-[3] flex items-center justify-center" onClick={() => handlePlay(short)} aria-label={`Play ${short?.title || 'short'}`}>
                     <div className="w-16 h-16 rounded-full bg-[#020202]/60 border-2 border-white/50 flex items-center justify-center shadow-2xl hover:bg-[#020202]/80 transition-all">
                       <Play fill="white" size={24} className="ml-1" />
                     </div>
                   </button>
-                  <div className="absolute right-4 bottom-28 z-[4] flex flex-col items-center gap-5">
-                    <button className="flex flex-col items-center gap-1 group" onClick={() => { if (!auth.currentUser) setSignInAction('like videos'); }}>
-                      <div className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center group-hover:bg-[#020202]/85 transition-all"><Heart size={20} className="text-white" /></div>
-                      <span className="text-[9px] font-black text-white/60">{(short?.likesCount || 0) > 999 ? `${((short?.likesCount||0)/1000).toFixed(1)}k` : (short?.likesCount||0)}</span>
+                  <div className="absolute right-3 sm:right-4 bottom-24 sm:bottom-28 z-[4] flex flex-col items-center gap-4">
+                    <button className="flex flex-col items-center gap-1 group min-w-[44px] min-h-[44px]" onClick={() => { if (!auth.currentUser) setSignInAction('like videos'); }} aria-label="Like short">
+                      <div className="w-11 h-11 rounded-full bg-[#020202]/75 border border-white/[0.14] flex items-center justify-center group-hover:bg-[#020202]/90 transition-all"><Heart size={20} className="text-white" /></div>
+                      <span className="text-[11px] font-bold text-white/85">{(short?.likesCount || 0) > 999 ? `${((short?.likesCount||0)/1000).toFixed(1)}k` : (short?.likesCount||0)}</span>
                     </button>
-                    <button className="flex flex-col items-center gap-1 group" onClick={() => handlePlay(short)}>
-                      <div className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center group-hover:bg-[#020202]/85 transition-all"><MessageCircle size={20} className="text-white" /></div>
-                      <span className="text-[9px] font-black text-white/60">{short?.commentsCount || 0}</span>
+                    <button className="flex flex-col items-center gap-1 group min-w-[44px] min-h-[44px]" onClick={() => handlePlay(short)} aria-label="Comments">
+                      <div className="w-11 h-11 rounded-full bg-[#020202]/75 border border-white/[0.14] flex items-center justify-center group-hover:bg-[#020202]/90 transition-all"><MessageCircle size={20} className="text-white" /></div>
+                      <span className="text-[11px] font-bold text-white/85">{short?.commentsCount || 0}</span>
                     </button>
-                    <button className="flex flex-col items-center gap-1 group">
-                      <div className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center group-hover:bg-[#020202]/85 transition-all"><Share2 size={20} className="text-white" /></div>
-                      <span className="text-[9px] font-black text-white/60">Share</span>
+                    <button className="flex flex-col items-center gap-1 group min-w-[44px] min-h-[44px]" aria-label="Share short">
+                      <div className="w-11 h-11 rounded-full bg-[#020202]/75 border border-white/[0.14] flex items-center justify-center group-hover:bg-[#020202]/90 transition-all"><Share2 size={20} className="text-white" /></div>
+                      <span className="text-[11px] font-bold text-white/85">Share</span>
                     </button>
-                    <button onClick={() => setShortsMuted(v => !v)} className="w-11 h-11 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center hover:bg-[#020202]/85 transition-all">
+                    <button onClick={() => setShortsMuted(v => !v)} aria-label={shortsMuted ? 'Unmute' : 'Mute'} className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#020202]/75 border border-white/[0.14] flex items-center justify-center hover:bg-[#020202]/90 transition-all">
                       {shortsMuted ? <VolumeX size={18} className="text-white" /> : <Volume2 size={18} className="text-white" />}
                     </button>
                   </div>
-                  <div className="absolute left-4 right-16 bottom-6 z-[4]">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-white/50 mb-1">{short?.artist || short?.ownerName || 'Creator'}</p>
-                    <h3 className="text-base font-black uppercase tracking-tight text-white leading-tight line-clamp-2 mb-2">{short?.title}</h3>
-                    {!!cleanDescription(short?.description) && <p className="text-[10px] text-white/40 line-clamp-2 leading-relaxed">{cleanDescription(short?.description)}</p>}
+                  <div className="absolute left-4 right-16 bottom-5 z-[4]">
+                    <p className="text-[11px] font-black uppercase tracking-wider text-white/75 mb-1">{short?.artist || short?.ownerName || 'Creator'}</p>
+                    <h3 className="text-base font-black uppercase tracking-tight text-white leading-tight line-clamp-2 mb-1.5">{short?.title}</h3>
+                    {!!cleanDescription(short?.description) && <p className="text-xs text-white/70 line-clamp-2 leading-relaxed">{cleanDescription(short?.description)}</p>}
                     {/* Sounds (1B.2) — a tappable sound chip when this short has one,
                         otherwise the affordance to turn its audio into a sound.
                         Both render nothing when they don't apply. */}
@@ -1692,9 +1734,24 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                     ))}
                   </div>
                 </div>
-                <div className="absolute right-0 top-1/2 -translate-y-1/2 flex flex-col gap-3 pr-2">
-                  <button onClick={() => setShortsIndex(i => Math.max(0, i - 1))} disabled={shortsIndex === 0} className="w-12 h-12 rounded-full bg-white/8 border border-white/10 flex items-center justify-center hover:bg-white/20 transition-all disabled:opacity-20"><ChevronUp size={20} /></button>
-                  <button onClick={() => setShortsIndex(i => Math.min(shortVideos.length - 1, i + 1))} disabled={shortsIndex >= shortVideos.length - 1} className="w-12 h-12 rounded-full bg-white/8 border border-white/10 flex items-center justify-center hover:bg-white/20 transition-all disabled:opacity-20"><ChevronDown size={20} /></button>
+                {/* Thumb-reachable prev/next bar on mobile (below short) & desktop side controls */}
+                <div className="flex sm:flex-col items-center justify-center gap-3 w-full sm:w-auto">
+                  <button
+                    onClick={() => setShortsIndex(i => Math.max(0, i - 1))}
+                    disabled={shortsIndex === 0}
+                    aria-label="Previous short"
+                    className="flex-1 sm:flex-none min-h-[44px] sm:w-12 sm:h-12 px-4 sm:px-0 rounded-full bg-white/10 border border-white/15 flex items-center justify-center gap-1.5 hover:bg-white/20 transition-all disabled:opacity-30 text-xs font-bold uppercase tracking-wider"
+                  >
+                    <ChevronUp size={20} /><span className="sm:hidden">Prev</span>
+                  </button>
+                  <button
+                    onClick={() => setShortsIndex(i => Math.min(shortVideos.length - 1, i + 1))}
+                    disabled={shortsIndex >= shortVideos.length - 1}
+                    aria-label="Next short"
+                    className="flex-1 sm:flex-none min-h-[44px] sm:w-12 sm:h-12 px-4 sm:px-0 rounded-full bg-white/10 border border-white/15 flex items-center justify-center gap-1.5 hover:bg-white/20 transition-all disabled:opacity-30 text-xs font-bold uppercase tracking-wider"
+                  >
+                    <ChevronDown size={20} /><span className="sm:hidden">Next</span>
+                  </button>
                 </div>
               </div>
             );
@@ -2425,78 +2482,77 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
     const genreChips = CATEGORIES.filter(c => c.id !== 'Live');
 
     return (
-      <div className="flex-1 min-h-0 flex flex-col">
+      <div className="flex-1 min-h-0 min-w-0 w-full overflow-x-hidden flex flex-col">
         {/* ── Top bar: wordmark · mode switch · actions ── */}
-        <div className="sticky top-0 z-40 glass-nav border-b border-white/5 px-4 sm:px-6 lg:px-8 py-3">
-          <div className="flex items-center gap-3">
+        <div className="sticky top-0 z-40 glass-nav border-b border-white/5 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <h1 className="text-lg font-display font-black uppercase tracking-widest shrink-0 hidden sm:block"
               style={{ background: 'linear-gradient(115deg,#a855f7 0%,#D40055 55%,#FF8C00 100%)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' }}>
               {mode === 'MOVIES_TV' ? 'Plajah Cinema' : 'Plajah Reello'}
             </h1>
             {/* Primary mode switch — the main navigation, top center */}
-            <div className="flex-1 flex justify-center">
-              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] border border-white/10">
+            <div className="flex-1 min-w-0 flex justify-start sm:justify-center overflow-x-auto no-scrollbar">
+              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.05] border border-white/10 shrink-0">
                 {modes.map(m => {
                   const on = modeOf === m.id && homeActive;
                   return (
                     <button
                       key={m.id}
                       onClick={() => setActiveView(m.id as any)}
-                      className={`flex items-center gap-2 px-4 sm:px-6 py-2 rounded-full font-black text-[10px] uppercase tracking-[0.14em] transition-all ${on ? 'text-white shadow-[0_6px_22px_rgba(212,0,85,0.4)]' : 'text-white/45 hover:text-white'}`}
-                      style={on ? { background: 'linear-gradient(115deg,#6B0099 0%,#D40055 58%,#FF8C00 100%)' } : undefined}
+                      className={`min-h-[44px] sm:min-h-[38px] flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-6 py-2 rounded-full font-black text-[11px] uppercase tracking-[0.1em] transition-all shrink-0 ${on ? 'text-white shadow-[0_6px_22px_rgba(212,0,85,0.4)]' : 'text-white/65 hover:text-white'}`}
+                      style={on ? { backgroundImage: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' } : undefined}
                     >
-                      <m.icon size={13} /> {m.label}
+                      <m.icon size={14} /> {m.label}
                     </button>
                   );
                 })}
               </div>
             </div>
             {/* Actions — reuse the classic handlers */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 onClick={() => { if (!auth.currentUser) { setSignInAction('go live'); return; } setShowGoLiveModal(true); }}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all font-black text-[9px] uppercase tracking-widest ${isLiveStreamActive ? 'bg-green-600 text-white' : 'bg-red-600/80 text-white hover:bg-red-600'}`}
+                aria-label={isLiveStreamActive ? 'Live' : 'Go Live'}
+                className={`tap min-w-[44px] min-h-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 rounded-full transition-all font-black text-[11px] uppercase tracking-wider ${isLiveStreamActive ? 'bg-green-600 text-white' : 'bg-red-600/85 text-white hover:bg-red-600'}`}
               >
-                <Radio size={14} /> <span className="hidden md:inline">{isLiveStreamActive ? 'Live' : 'Go Live'}</span>
+                <Radio size={16} /> <span className="hidden md:inline">{isLiveStreamActive ? 'Live' : 'Go Live'}</span>
               </button>
               {isOwner && (
-                <button onClick={() => setShowYoutubeImport(true)} className="hidden sm:flex items-center gap-2 px-3.5 py-2 bg-white/5 border border-white/10 text-white rounded-xl hover:bg-white/10 transition-all font-black text-[9px] uppercase tracking-widest">
-                  <Plus size={14} /> <span className="hidden md:inline">Import</span>
+                <button onClick={() => setShowYoutubeImport(true)} aria-label="Import" className="hidden sm:flex min-h-[44px] items-center gap-2 px-4 bg-white/5 border border-white/10 text-white rounded-full hover:bg-white/10 transition-all font-black text-[11px] uppercase tracking-wider">
+                  <Plus size={15} /> <span className="hidden md:inline">Import</span>
                 </button>
               )}
               <button
                 onClick={() => { if (!canUpload()) return; if (!auth.currentUser) { setSignInAction('upload videos'); return; } openUpload(); }}
-                className="flex items-center gap-2 px-3.5 py-2 bg-white text-black rounded-xl hover:bg-small-orange hover:text-white transition-all font-black text-[9px] uppercase tracking-widest shadow-lg"
+                aria-label="Upload video"
+                className="tap min-w-[44px] min-h-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 bg-white text-black rounded-full hover:bg-small-orange hover:text-white transition-all font-black text-[11px] uppercase tracking-wider shadow-lg"
               >
-                <Upload size={14} /> <span className="hidden md:inline">Upload</span>
+                <Upload size={16} /> <span className="hidden md:inline">Upload</span>
               </button>
             </div>
           </div>
           {/* Search */}
-          <div className="mt-2.5 relative max-w-xl mx-auto">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={16} />
-            <input
-              type="text"
-              placeholder="Search videos..."
+          <div className="mt-2.5 max-w-xl mx-auto">
+            <MobileCollapsibleSearch
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 focus:border-white/30 rounded-xl py-2 pl-10 pr-10 text-xs font-black uppercase tracking-widest text-white placeholder:text-white/20 outline-none transition-all"
+              onChange={setSearchTerm}
+              placeholder="Search videos…"
+              defaultExpandedOnPhone={false}
             />
-            {searchTerm && <button onClick={() => setSearchTerm('')} className="absolute right-4 top-1/2 -translate-y-1/2 text-white/30 hover:text-white"><X size={14} /></button>}
           </div>
           {/* Genre filter chips — Watch mode only (Live is a mode, not a chip) */}
           {activeView === 'discover' && (
-            <div className="mt-3 flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            <div className="mt-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
               {genreChips.map(cat => {
                 const on = activeCategory === cat.id;
                 return (
                   <button
                     key={cat.id}
                     onClick={() => setActiveCategory(cat.id)}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-full font-black text-[10px] uppercase tracking-[0.14em] whitespace-nowrap shrink-0 transition-all border ${on ? 'text-white border-transparent scale-105 shadow-[0_6px_22px_rgba(212,0,85,0.4)]' : 'bg-white/[0.04] border-white/8 text-white/45 hover:text-white hover:border-white/20 hover:bg-white/[0.08]'}`}
-                    style={on ? { background: 'linear-gradient(115deg,#6B0099 0%,#D40055 58%,#FF8C00 100%)' } : undefined}
+                    className={`min-h-[44px] sm:min-h-[38px] flex items-center gap-2 px-4 py-2 rounded-full font-black text-[11px] uppercase tracking-[0.1em] whitespace-nowrap shrink-0 transition-all border ${on ? 'text-white border-transparent shadow-[0_6px_22px_rgba(212,0,85,0.4)]' : 'bg-white/[0.05] border-white/10 text-white/70 hover:text-white hover:border-white/20 hover:bg-white/[0.08]'}`}
+                    style={on ? { backgroundImage: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' } : undefined}
                   >
-                    <cat.icon size={12} /> {cat.label}
+                    <cat.icon size={13} /> {cat.label}
                   </button>
                 );
               })}
@@ -2505,23 +2561,23 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
         </div>
 
         {/* ── Body: slim icon rail + content ── */}
-        <div className="flex flex-1 min-h-0 max-w-[1600px] w-full mx-auto">
+        <div className="flex flex-1 min-h-0 min-w-0 max-w-[1600px] w-full mx-auto">
           {/* Slim left icon rail (desktop) — Home · Subs · Library · You */}
           <div className="hidden lg:flex flex-col items-center gap-1.5 w-16 shrink-0 sticky top-[120px] h-fit pt-6 px-1">
             {rail.map(item => (
               <button
                 key={item.id}
                 onClick={item.onClick}
-                className={`w-14 flex flex-col items-center gap-1.5 py-2.5 rounded-2xl transition-all ${item.active ? 'bg-white/10 text-white' : 'text-white/35 hover:text-white hover:bg-white/5'}`}
+                className={`w-14 min-h-[52px] flex flex-col items-center justify-center gap-1 py-2 rounded-2xl transition-all ${item.active ? 'bg-white/10 text-white' : 'text-white/55 hover:text-white hover:bg-white/5'}`}
               >
                 <item.icon size={20} className={item.active ? 'text-small-orange' : ''} />
-                <span className="text-[7px] font-black uppercase tracking-widest">{item.label}</span>
+                <span className="text-[11px] font-bold tracking-tight">{item.label}</span>
               </button>
             ))}
           </div>
 
           {/* Content region */}
-          <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 pb-28 lg:pb-8 space-y-2">
+          <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 pb-32 sm:pb-28 lg:pb-20 space-y-2">
             {activeView === 'discover' && <div className="mb-4"><PlajahPlusBanner variant="COMPACT" /></div>}
 
             {/* Library sub-tabs — Liked · Watch Later · History · Playlists · From Social, one place */}
@@ -2533,9 +2589,9 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
                     <button
                       key={t.id}
                       onClick={() => setActiveView(t.id as any)}
-                      className={`flex items-center gap-2 px-4 py-2 rounded-full font-black text-[9px] uppercase tracking-widest whitespace-nowrap shrink-0 transition-all border ${on ? 'bg-white/10 border-white/20 text-white' : 'bg-white/[0.03] border-white/8 text-white/40 hover:text-white'}`}
+                      className={`min-h-[44px] flex items-center gap-2 px-4 py-2 rounded-full font-black text-[11px] uppercase tracking-wider whitespace-nowrap shrink-0 transition-all border ${on ? 'bg-white/12 border-white/25 text-white' : 'bg-white/[0.04] border-white/10 text-white/65 hover:text-white'}`}
                     >
-                      <t.icon size={12} className={on ? 'text-small-orange' : ''} /> {t.label}
+                      <t.icon size={13} className={on ? 'text-small-orange' : ''} /> {t.label}
                     </button>
                   );
                 })}
@@ -2561,15 +2617,15 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
         </div>
 
         {/* ── Mobile bottom nav — rail destinations; the mode switch stays up top ── */}
-        <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 glass-nav border-t border-white/5 flex items-stretch justify-around px-2 py-1.5">
+        <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 glass-nav border-t border-white/10 flex items-stretch justify-around px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           {rail.map(item => (
             <button
               key={item.id}
               onClick={item.onClick}
-              className={`flex-1 flex flex-col items-center gap-1 py-1.5 rounded-xl transition-all ${item.active ? 'text-white' : 'text-white/35'}`}
+              className={`flex-1 min-h-[48px] flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition-all ${item.active ? 'text-white' : 'text-white/55'}`}
             >
               <item.icon size={20} className={item.active ? 'text-small-orange' : ''} />
-              <span className="text-[7px] font-black uppercase tracking-widest">{item.label}</span>
+              <span className="text-[11px] font-bold tracking-tight">{item.label}</span>
             </button>
           ))}
         </div>
@@ -2580,62 +2636,60 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
   }
 
   return (
-    <div className="flex-1 min-h-0">
+    <div className="flex-1 min-h-0 min-w-0 w-full overflow-x-hidden pb-28 sm:pb-24">
       {/* â"€â"€ Top Bar â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€â"€ */}
-      <div className={`sticky top-0 z-40 glass-nav border-b border-white/5 px-4 sm:px-6 lg:px-12 py-4 ${profileScoped ? 'hidden' : ''}`}>
-        <div className="max-w-7xl mx-auto flex items-center gap-4">
-          <h1 className="text-xl font-display font-black uppercase tracking-widest shrink-0 hidden lg:block"
+      <div className={`sticky top-0 z-40 glass-nav border-b border-white/5 px-3 sm:px-6 lg:px-12 py-3 sm:py-4 ${profileScoped ? 'hidden' : ''}`}>
+        <div className="max-w-7xl mx-auto flex items-center gap-2 sm:gap-4">
+          <h1 className="text-lg sm:text-xl font-display font-black uppercase tracking-widest shrink-0"
             style={{ background: 'linear-gradient(115deg,#a855f7 0%,#D40055 55%,#FF8C00 100%)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' }}>
-            {mode === 'MOVIES_TV' ? 'Plajah Cinema' : 'Plajah Reello'}
+            {mode === 'MOVIES_TV' ? 'Plajah Cinema' : 'Reello'}
           </h1>
 
-          {/* Search */}
-          <div className="flex-1 relative max-w-xl">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={16} />
-            <input
-              type="text"
-              placeholder="Search videos..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 focus:border-white/30 rounded-xl py-2.5 pl-10 pr-10 text-xs font-black uppercase tracking-widest text-white placeholder:text-white/20 outline-none transition-all"
-            />
-            {searchTerm && <button onClick={() => setSearchTerm('')} className="absolute right-4 top-1/2 -translate-y-1/2 text-white/30 hover:text-white"><X size={14} /></button>}
-          </div>
+          {/* Search — collapses cleanly on narrow phones so top bar never crowds */}
+          <MobileCollapsibleSearch
+            value={searchTerm}
+            onChange={setSearchTerm}
+            placeholder="Search videos…"
+            className="flex-1 max-w-xl justify-end sm:justify-start"
+          />
 
           {/* Actions — always visible; require auth when clicked */}
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
             <button
               onClick={() => { if (!auth.currentUser) { setSignInAction('go live'); return; } setShowGoLiveModal(true); }}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all font-black text-[9px] uppercase tracking-widest ${isLiveStreamActive ? 'bg-green-600 text-white' : 'bg-red-600/80 text-white hover:bg-red-600'}`}
+              aria-label={isLiveStreamActive ? 'Live' : 'Go Live'}
+              className={`tap min-w-[44px] min-h-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 rounded-full transition-all font-black text-[11px] uppercase tracking-wider ${isLiveStreamActive ? 'bg-green-600 text-white' : 'bg-red-600/85 text-white hover:bg-red-600'}`}
             >
-              <Radio size={14} /> {isLiveStreamActive ? 'Live' : 'Go Live'}
+              <Radio size={16} /> <span className="hidden sm:inline">{isLiveStreamActive ? 'Live' : 'Go Live'}</span>
             </button>
             {isOwner && (
-              <button onClick={() => setShowYoutubeImport(true)} className="flex items-center gap-2 px-4 py-2.5 bg-white/5 border border-white/10 text-white rounded-xl hover:bg-white/10 transition-all font-black text-[9px] uppercase tracking-widest">
-                <Plus size={14} /> Import
+              <button onClick={() => setShowYoutubeImport(true)} className="hidden md:flex min-h-[44px] items-center gap-2 px-4 bg-white/5 border border-white/10 text-white rounded-full hover:bg-white/10 transition-all font-black text-[11px] uppercase tracking-wider">
+                <Plus size={15} /> Import
               </button>
             )}
             <button
               onClick={() => { if (!canUpload()) return; if (!auth.currentUser) { setSignInAction('upload videos'); return; } openUpload(); }}
-              className="flex items-center gap-2 px-4 py-2.5 bg-white text-black rounded-xl hover:bg-small-orange hover:text-white transition-all font-black text-[9px] uppercase tracking-widest shadow-lg"
+              aria-label="Upload video"
+              className="tap min-w-[44px] min-h-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 text-white rounded-full transition-all font-black text-[11px] uppercase tracking-wider shadow-lg"
+              style={{ backgroundImage: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' }}
             >
-              <Upload size={14} /> Upload
+              <Upload size={16} /> <span className="hidden sm:inline">Upload</span>
             </button>
           </div>
         </div>
 
         {/* Category chips — bold, brand-gradient active state that stands out */}
-        <div className="max-w-7xl mx-auto mt-3.5 flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
+        <div className="max-w-7xl mx-auto mt-3 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
           {CATEGORIES.map(cat => {
             const active = activeCategory === cat.id;
             return (
               <button
                 key={cat.id}
                 onClick={() => setActiveCategory(cat.id)}
-                className={`flex items-center gap-2 px-5 py-2.5 rounded-full font-black text-[10px] uppercase tracking-[0.14em] whitespace-nowrap shrink-0 transition-all border ${active ? 'text-white border-transparent scale-105 shadow-[0_6px_22px_rgba(212,0,85,0.4)]' : 'bg-white/[0.04] border-white/8 text-white/45 hover:text-white hover:border-white/20 hover:bg-white/[0.08]'}`}
-                style={active ? { background: 'linear-gradient(115deg,#6B0099 0%,#D40055 58%,#FF8C00 100%)' } : undefined}
+                className={`min-h-[44px] sm:min-h-[38px] flex items-center gap-2 px-4 sm:px-5 py-2 rounded-full font-black text-[11px] uppercase tracking-[0.1em] whitespace-nowrap shrink-0 transition-all border ${active ? 'text-white border-transparent shadow-[0_6px_22px_rgba(212,0,85,0.4)]' : 'bg-white/[0.05] border-white/10 text-white/70 hover:text-white hover:border-white/20 hover:bg-white/[0.08]'}`}
+                style={active ? { backgroundImage: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' } : undefined}
               >
-                <cat.icon size={12} /> {cat.label}
+                <cat.icon size={13} /> {cat.label}
               </button>
             );
           })}
@@ -2647,9 +2701,9 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
         <PlajahPlusBanner variant="COMPACT" />
       </div>
 
-      <div className="flex max-w-7xl mx-auto">
+      <div className="flex max-w-7xl mx-auto min-w-0">
         {/* Sidebar nav (desktop) — hidden when scoped to a single creator's profile */}
-        <div className={`${profileScoped ? 'hidden' : 'hidden lg:flex'} flex-col gap-1 w-44 shrink-0 sticky top-32 h-fit pt-8 px-6`}>
+        <div className={`${profileScoped ? 'hidden' : 'hidden lg:flex'} flex-col gap-1 w-48 shrink-0 sticky top-32 h-fit pt-8 px-6`}>
           {[
             { id: 'discover', label: 'Discover', icon: Sparkles },
             { id: 'trending', label: 'Trending', icon: Flame },
@@ -2667,9 +2721,9 @@ const VideoTab: React.FC<VideoTabProps> = ({ profile, isOwner, onSelectVideo, mo
             <button
               key={item.id}
               onClick={() => setActiveView(item.id as any)}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl text-left transition-all font-black text-[9px] uppercase tracking-widest ${activeView === item.id ? 'bg-white/10 text-white' : 'text-white/30 hover:text-white hover:bg-white/5'}`}
+              className={`min-h-[44px] flex items-center gap-3 px-4 py-2.5 rounded-xl text-left transition-all font-bold text-xs uppercase tracking-wider ${activeView === item.id ? 'bg-white/10 text-white' : 'text-white/55 hover:text-white hover:bg-white/5'}`}
             >
-              <item.icon size={14} className={activeView === item.id ? 'text-small-orange' : ''} /> {item.label}
+              <item.icon size={15} className={activeView === item.id ? 'text-small-orange' : ''} /> {item.label}
             </button>
           ))}
         </div>

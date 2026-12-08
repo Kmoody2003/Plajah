@@ -3626,7 +3626,7 @@ export const publishToCloud = async (album: Album, onProgress?: (status: string,
       targetId: album.id,
       targetTitle: album.title,
       kind: album.subType || 'MOVIE',
-      reason: 'Publish completed with no playable media — no track url, Mux upload id, episode, or direct video url. Held as a draft.',
+      reason: 'Publish completed with no playable media — no track url, video upload id, episode, or direct video url. Held as a draft.',
     })).catch(() => {});
     onProgress?.('No video attached — saved as a draft', 95);
   }
@@ -5634,37 +5634,16 @@ export const fetchFollowing = async (userId: string): Promise<string[]> => {
 
 // --- PHOTOS & ALBUMS ---
 
-export const uploadPhoto = async (file: File, metadata: Partial<Photo>) => {
-  if (!auth.currentUser) return;
-  const id = `photo_${Date.now()}`;
-  const path = `photos/${id}`;
+export const uploadPhoto = async (
+  file: File,
+  metadata: Partial<Photo>,
+  opts?: import('./photos/photoService').UploadPhotoOpts,
+) => {
   try {
-    // Photos are the platform's heaviest image traffic — a raw camera File is 4–8 MB and that
-    // exact file was what every grid downloaded. `url` now carries the optimised copy so all
-    // existing readers get it for free; the original stays available for editing and download.
-    const isVideo = file.type.startsWith('video/');
-    const img = isVideo ? null : await uploadImageWithDerivatives(`users/${auth.currentUser.uid}/photos/${id}`, file);
-    const url = img ? img.display : await uploadFile(`users/${auth.currentUser.uid}/photos/${id}`, file);
-    const newPhoto: Photo = {
-      id,
-      url,
-      ...(img?.thumb ? { thumbUrl: img.thumb } : {}),
-      ...(img && img.original !== url ? { originalUrl: img.original } : {}),
-      ...(img?.width ? { width: img.width, height: img.height } : {}),
-      ownerId: auth.currentUser!.uid,
-      timestamp: Date.now(),
-      isPublic: metadata.isPublic ?? false, // Default to private
-      isGalleryEligible: metadata.isGalleryEligible ?? false,
-      mediaType: file.type.startsWith('video/') ? 'VIDEO' : 'PHOTO',
-      title: metadata.title || '',
-      description: metadata.description || '',
-      likesCount: 0,
-      favorites: []
-    };
-    await setDoc(doc(db, 'photos', id), newPhoto);
-    return newPhoto;
+    const { uploadLibraryPhoto } = await import('./photos/photoService');
+    return await uploadLibraryPhoto(file, metadata, opts);
   } catch (e) {
-    handleFirestoreError(e, OperationType.CREATE, path);
+    handleFirestoreError(e, OperationType.CREATE, 'photos');
   }
 };
 
@@ -5709,7 +5688,9 @@ export const fetchWorldPhotos = async (worldId: string): Promise<Photo[]> => {
       orderBy('timestamp', 'desc')
     );
     const snap = await getDocs(q);
-    return snap.docs.map(d => d.data() as Photo);
+    return snap.docs
+      .map(d => ({ id: d.id, ...(d.data() as Photo) }))
+      .filter(p => !p.deletedAt);
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, 'photos');
     return [];
@@ -5768,7 +5749,9 @@ export const fetchGlobalPhotos = async (onlyGallery = false): Promise<Photo[]> =
       );
     }
     const snap = await getDocs(q);
-    return snap.docs.map(d => d.data() as Photo);
+    return snap.docs
+      .map(d => ({ id: d.id, ...(d.data() as Photo) }))
+      .filter(p => !p.deletedAt);
   } catch (e) {
     handleFirestoreError(e, OperationType.LIST, path);
     return [];
@@ -5803,31 +5786,30 @@ export const updatePhoto = async (photoId: string, updates: Partial<Photo>) => {
   }
 };
 
-export const deletePhoto = async (photoId: string) => {
+export const deletePhoto = async (photoId: string, photo?: Pick<Photo, 'url' | 'thumbUrl' | 'originalUrl'>) => {
   const path = `photos/${photoId}`;
   try {
-    await deleteDoc(doc(db, 'photos', photoId));
+    const { permanentlyDeletePhotos } = await import('./photos/photoService');
+    await permanentlyDeletePhotos([photoId], photo ? [photo as Photo] : []);
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, path);
   }
 };
 
-export const bulkDeletePhotos = async (photoIds: string[]) => {
+export const bulkDeletePhotos = async (photoIds: string[], photos?: Photo[]) => {
   try {
-    const promises = photoIds.map(id => deleteDoc(doc(db, 'photos', id)));
-    await Promise.all(promises);
+    const { permanentlyDeletePhotos } = await import('./photos/photoService');
+    await permanentlyDeletePhotos(photoIds, photos);
   } catch (e) {
     handleFirestoreError(e, OperationType.DELETE, 'photos/bulk');
   }
 };
 
 export const addPhotosToAlbum = async (albumId: string, photoIds: string[]) => {
-  const path = `albums/${albumId}`;
+  const path = `photo_albums/${albumId}`;
   try {
-    const albumRef = doc(db, 'albums', albumId);
-    await updateDoc(albumRef, {
-      slideshow: arrayUnion(...photoIds)
-    });
+    const { addPhotosToLibraryAlbum } = await import('./photos/photoService');
+    await addPhotosToLibraryAlbum(albumId, photoIds);
   } catch (e) {
     handleFirestoreError(e, OperationType.UPDATE, path);
   }
@@ -8163,7 +8145,7 @@ const uploadVideoFileMuxOnly = async (
       // The upload session exists and the resumable entry is persisted — flag this error
       // as resumable so callers surface it for the ResumeUploadPrompt instead of restarting
       // a whole new (capped, non-crash-safe) Firebase upload from 0%.
-      const err = new Error(e?.detail?.message || 'Mux upload failed') as any;
+      const err = new Error(e?.detail?.message || 'Video upload failed') as any;
       err.resumable = true;
       attempt.settle('FAILED', err);
       reject(err);
@@ -10588,7 +10570,7 @@ export const createMuxDirectUpload = async (passthrough?: string): Promise<{ id:
   });
   if (!res.ok) {
     const data = await res.json();
-    throw new Error(data.error || 'Failed to create Mux upload');
+    throw new Error(data.error || 'Failed to create video upload');
   }
   return res.json();
 };
@@ -10715,7 +10697,7 @@ export const createMuxAssetFromUrl = async (url: string): Promise<{ assetId: str
   } catch {
     // Server not available — fall through to direct Mux API call
   }
-  throw new Error('Mux processing unavailable. Check the server MUX_TOKEN_ID/MUX_TOKEN_SECRET configuration.');
+  throw new Error('Video processing unavailable. Check the server streaming credentials configuration.');
 };
 
 /**

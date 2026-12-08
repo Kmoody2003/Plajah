@@ -27,7 +27,7 @@ function Player({ item, onClose }: { item: OrgMediaItem; onClose: () => void }) 
       hls = new Hls();
       hls.loadSource(src);
       hls.attachMedia(ref.current);
-    }).catch(e => setErr(e?.code === 'NO_SIGNING_KEY' ? 'Private playback isn’t set up yet. Ask an admin to add the Mux signing key.' : e?.message || 'Couldn’t play this.'));
+    }).catch(e => setErr(e?.code === 'NO_SIGNING_KEY' ? 'Private playback isn’t set up yet. Ask an admin to configure the playback signing key.' : e?.message || 'Couldn’t play this.'));
     return () => { gone = true; hls?.destroy?.(); };
   }, [item.id]);
   return (

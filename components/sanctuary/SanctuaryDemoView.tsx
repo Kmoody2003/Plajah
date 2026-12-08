@@ -1,119 +1,265 @@
-import React from 'react';
-import { ChevronLeft, Crown, Users, Gem, Check, Heart, Lock } from 'lucide-react';
-import { SANCTUARY_THEME, SanctuaryBadge, SanctuaryLockChip, SanctuaryPriceTag } from './SanctuaryIdentity';
+import React, { useState } from 'react';
+import { ChevronLeft, Check, Heart, Lock, Shield } from 'lucide-react';
+import { BACKSTAGE_TOKENS } from './SanctuaryIdentity';
 import SanctuaryCampaignBanner from './SanctuaryCampaignBanner';
+import BackstagePollCard from './BackstagePollCard';
 import DemoRibbon from '../DemoRibbon';
 import { DEMO_SANCTUARY, DEMO_SANCTUARY_TIERS, DEMO_SANCTUARY_POSTS } from '../../data/demoShowcase';
+import { calculateBackstageSplit } from '../../services/sanctuary/backstagePricing';
+import type { BackstagePoll } from '../../services/sanctuary/backstageTypes';
 
-// A curated, static tour of a Sanctuary — hero, live campaign, tiers, and a gated
-// feed preview — so anyone (incl. guests) can see what a creator membership looks
-// like, then build their own. No Firestore, no listeners (unlike the live view).
+const DEMO_POLL: BackstagePoll = {
+  question: 'Which song opens the album?',
+  options: [
+    { id: 'gh', label: 'Golden Hour', votes: 308 },
+    { id: 'nb', label: 'Northbound', votes: 199 },
+    { id: 'pm', label: 'Paper Moons', votes: 135 },
+  ],
+  voterChoices: {},
+  allowPublicVote: true,
+};
+
 const SanctuaryDemoView: React.FC<{ onBack?: () => void; onCreate: () => void }> = ({ onBack, onCreate }) => {
   const s = DEMO_SANCTUARY;
-  const demoAction = () => alert('This is a live demo. Create your own Backstage to accept real memberships, unlocks and backing.');
+  const [billing, setBilling] = useState<'MONTHLY' | 'ANNUAL'>('MONTHLY');
+  const [notice, setNotice] = useState('');
+  const showDemoNotice = () =>
+    setNotice('This is an interactive preview. Launch your own Backstage to accept direct-to-creator memberships and unlocks.');
+
+  const featuredTier = DEMO_SANCTUARY_TIERS[1] || DEMO_SANCTUARY_TIERS[0];
+  const sampleSplit = calculateBackstageSplit(featuredTier?.price || 15, false, s.ownerName || 'the creator');
 
   return (
-    <div className="h-full overflow-y-auto scrollbar-hide" style={{ background: SANCTUARY_THEME.obsidian }}>
-      <DemoRibbon label="sanctuary" accent={SANCTUARY_THEME.gold} ctaText="Create your Backstage" onCreate={onCreate} />
+    <div
+      className="h-full overflow-y-auto scrollbar-hide"
+      style={{ background: BACKSTAGE_TOKENS.bg, color: BACKSTAGE_TOKENS.text }}
+    >
+      <DemoRibbon label="Backstage" accent="#D40055" ctaText="Create your Backstage" onCreate={onCreate} />
 
-      {/* Hero */}
       <div className="relative">
-        <div className="h-48 md:h-60 relative overflow-hidden" style={{ background: SANCTUARY_THEME.heroGradient }}>
-          <img src={s.bannerUrl} className="absolute inset-0 w-full h-full object-cover opacity-35" alt="" />
-          <div className="absolute inset-0" style={{ background: SANCTUARY_THEME.goldSheen }} />
+        <div
+          className="h-44 sm:h-56 relative overflow-hidden"
+          style={{ background: 'linear-gradient(135deg, rgba(107,0,153,0.3), rgba(212,0,85,0.22))' }}
+        >
+          {s.bannerUrl && <img src={s.bannerUrl} className="absolute inset-0 w-full h-full object-cover opacity-50" alt="" />}
           {onBack && (
-            <button onClick={onBack} className="absolute top-4 left-6 flex items-center gap-1.5 text-white/60 hover:text-white text-[11px] font-bold uppercase tracking-widest">
-              <ChevronLeft size={16} /> Back
+            <button
+              type="button"
+              data-keep-dark="true"
+              onClick={onBack}
+              className="absolute top-4 left-4 min-h-[40px] px-4 rounded-full bg-black/55 backdrop-blur-md text-white inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ChevronLeft size={15} /> Back
             </button>
           )}
-          <div className="absolute top-4 right-6"><SanctuaryBadge /></div>
         </div>
 
-        <div className="px-6 pb-6 pt-4">
-          <div className="flex items-end gap-4 -mt-12 mb-4">
-            <div className="w-20 h-20 rounded-2xl overflow-hidden shrink-0 shadow-xl" style={{ border: `3px solid ${SANCTUARY_THEME.gold}` }}>
-              <img src={s.avatarUrl} className="w-full h-full object-cover" alt="" />
+        <div className="max-w-5xl mx-auto px-4 sm:px-8 pb-16 space-y-10">
+          {/* Identity */}
+          <div className="flex flex-col sm:flex-row sm:items-end gap-4 -mt-12 relative">
+            <div
+              className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden shrink-0 shadow-lg"
+              style={{ border: `4px solid ${BACKSTAGE_TOKENS.bg}` }}
+            >
+              <img src={s.avatarUrl} className="w-full h-full object-cover" alt={s.name} />
             </div>
-            <div className="min-w-0">
-              <h1 className="text-2xl font-black tracking-tight truncate" style={{ color: SANCTUARY_THEME.goldSoft }}>{s.name}</h1>
-              <div className="flex items-center gap-3 mt-1">
-                <span className="flex items-center gap-1 text-[9px] font-bold text-white/35 uppercase tracking-widest"><Users size={9} /> {s.memberCount.toLocaleString()} members</span>
-                <span className="flex items-center gap-1 text-[9px] font-bold text-white/35 uppercase tracking-widest"><Crown size={9} /> {DEMO_SANCTUARY_TIERS.length} tiers</span>
-              </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <span className="text-xs font-bold uppercase tracking-[0.16em]" style={{ color: BACKSTAGE_TOKENS.eyebrow }}>
+                Backstage · Demo
+              </span>
+              <h1 className="font-[family-name:var(--font-display)] font-bold text-3xl sm:text-4xl truncate">
+                {s.name}
+              </h1>
+              <p className="text-sm" style={{ color: BACKSTAGE_TOKENS.faint }}>
+                {s.memberCount.toLocaleString()} members · {DEMO_SANCTUARY_TIERS.length} tiers
+              </p>
             </div>
           </div>
-          <p className="text-[13px] text-white/55 leading-relaxed max-w-2xl mb-6">{s.tagline}</p>
 
-          {/* Campaign */}
-          {s.campaign && (
-            <div className="mb-8">
-              <SanctuaryCampaignBanner sanctuary={s} isOwner={false} onContribute={async () => demoAction()} onSave={async () => {}} />
+          {s.tagline && (
+            <p className="text-base leading-relaxed max-w-2xl -mt-5" style={{ color: BACKSTAGE_TOKENS.text2 }}>
+              {s.tagline}
+            </p>
+          )}
+
+          {notice && (
+            <div
+              className="p-4 rounded-2xl text-sm flex items-center justify-between gap-3"
+              style={{ background: BACKSTAGE_TOKENS.glass2, border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}` }}
+            >
+              <span>{notice}</span>
+              <button type="button" onClick={onCreate} className="text-xs font-bold underline shrink-0">
+                Create yours
+              </button>
             </div>
           )}
 
           {/* Tiers */}
-          <p className="text-[9px] font-black uppercase tracking-[0.25em] mb-3" style={{ color: SANCTUARY_THEME.gold }}>Membership tiers</p>
-          <div className="grid sm:grid-cols-3 gap-3 mb-10">
-            {DEMO_SANCTUARY_TIERS.map(t => (
-              <div key={t.id} className="rounded-2xl p-4 flex flex-col" style={{ background: 'rgba(23,18,22,0.6)', border: `1px solid ${SANCTUARY_THEME.line}` }}>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-lg">{t.iconEmoji}</span>
-                  <span className="text-lg font-black tabular-nums" style={{ color: t.color }}>${t.price}<span className="text-[9px] text-white/30">/mo</span></span>
-                </div>
-                <h3 className="text-sm font-black uppercase tracking-wide text-white">{t.name}</h3>
-                <p className="text-[11px] text-white/45 leading-snug mt-1 mb-3 flex-1">{t.description}</p>
-                <ul className="space-y-1 mb-3">
-                  {t.benefits.slice(0, 4).map((b, i) => (
-                    <li key={i} className="flex items-start gap-1.5 text-[10px] text-white/55"><Check size={11} className="shrink-0 mt-0.5" style={{ color: t.color }} /> {b}</li>
-                  ))}
-                </ul>
-                <button onClick={demoAction} className="w-full py-2 rounded-xl text-[10px] font-black uppercase tracking-widest text-black" style={{ background: t.color }}>
-                  Join {t.name}
-                </button>
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-[0.16em]" style={{ color: BACKSTAGE_TOKENS.eyebrow }}>
+                  Choose your seat
+                </span>
+                <h2 className="font-[family-name:var(--font-display)] font-bold text-2xl sm:text-3xl mt-0.5">
+                  Memberships
+                </h2>
               </div>
-            ))}
-          </div>
+              <div
+                className="inline-flex p-1 rounded-full"
+                style={{ background: BACKSTAGE_TOKENS.glass2, border: `1px solid ${BACKSTAGE_TOKENS.border}` }}
+              >
+                {(['MONTHLY', 'ANNUAL'] as const).map(cycle => (
+                  <button
+                    key={cycle}
+                    type="button"
+                    onClick={() => setBilling(cycle)}
+                    className="min-h-[36px] px-4 rounded-full text-xs font-semibold"
+                    style={
+                      billing === cycle
+                        ? { background: BACKSTAGE_TOKENS.text, color: BACKSTAGE_TOKENS.bg }
+                        : { color: BACKSTAGE_TOKENS.muted }
+                    }
+                  >
+                    {cycle === 'MONTHLY' ? 'Monthly' : 'Yearly'}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-          {/* Gated feed preview */}
-          <p className="text-[9px] font-black uppercase tracking-[0.25em] mb-3" style={{ color: SANCTUARY_THEME.gold }}>The feed</p>
-          <div className="space-y-4 max-w-2xl">
-            {DEMO_SANCTUARY_POSTS.map(p => {
-              const open = p.accessType === 'FREE';
-              return (
-                <div key={p.id} className="rounded-2xl p-4" style={{ background: 'rgba(23,18,22,0.6)', border: `1px solid ${open ? 'rgba(255,255,255,0.08)' : SANCTUARY_THEME.line}` }}>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <img src={p.authorPhoto} className="w-7 h-7 rounded-full border border-white/10" alt="" />
-                      <p className="text-[11px] font-black uppercase tracking-wide">{p.authorName}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-stretch">
+              {DEMO_SANCTUARY_TIERS.map((t, idx) => {
+                const isFeatured = idx === 1;
+                const priceShown = billing === 'ANNUAL' && t.annualPrice ? t.annualPrice : t.price;
+                return (
+                  <article
+                    key={t.id}
+                    className="rounded-[24px] p-6 flex flex-col gap-4"
+                    style={{
+                      background: BACKSTAGE_TOKENS.surface,
+                      border: isFeatured
+                        ? `1.5px solid ${BACKSTAGE_TOKENS.magenta}`
+                        : `1px solid ${BACKSTAGE_TOKENS.border}`,
+                      boxShadow: BACKSTAGE_TOKENS.elev2,
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ background: t.color }} />
+                      {isFeatured && (
+                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full" style={{ background: BACKSTAGE_TOKENS.glass2 }}>
+                          Most joined
+                        </span>
+                      )}
                     </div>
-                    {p.accessType === 'FREE' ? <SanctuaryPriceTag tier="Free" /> : p.accessType === 'ONE_TIME' ? <SanctuaryPriceTag price={p.oneTimePrice} /> : <SanctuaryLockChip text="Members" />}
-                  </div>
-                  {open ? (
-                    <p className="text-sm text-white/85 leading-relaxed">{p.content}</p>
-                  ) : (
-                    <div className="rounded-xl p-5 text-center" style={{ background: 'rgba(0,0,0,0.4)', border: `1px dashed ${SANCTUARY_THEME.line}` }}>
-                      <Lock size={20} className="mx-auto mb-2" style={{ color: SANCTUARY_THEME.gold }} />
-                      <p className="text-[10px] font-black uppercase tracking-widest mb-3" style={{ color: SANCTUARY_THEME.goldSoft }}>
-                        {p.accessType === 'ONE_TIME' ? 'Unlock this post' : 'Members-only'}
-                      </p>
-                      <button onClick={demoAction} className="px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest text-black" style={{ background: SANCTUARY_THEME.gold }}>
-                        {p.accessType === 'ONE_TIME' ? `Unlock · $${p.oneTimePrice}` : 'Join a tier'}
-                      </button>
+                    <div>
+                      <h3 className="font-[family-name:var(--font-display)] font-semibold text-xl">{t.name}</h3>
+                      <div className="flex items-baseline gap-1 mt-1">
+                        <span className="font-[family-name:var(--font-display)] font-bold text-3xl tabular-nums">${priceShown}</span>
+                        <span className="text-sm" style={{ color: BACKSTAGE_TOKENS.faint }}>/{billing === 'ANNUAL' && t.annualPrice ? 'year' : 'month'}</span>
+                      </div>
                     </div>
-                  )}
-                  <div className="flex items-center gap-4 mt-3 pt-2 border-t border-white/6">
-                    <span className="flex items-center gap-1.5 text-[10px] font-bold text-white/35"><Heart size={13} /> {p.likes?.length || 0}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                    <p className="text-sm leading-relaxed" style={{ color: BACKSTAGE_TOKENS.muted }}>{t.description}</p>
+                    <ul className="space-y-2 flex-1 m-0 p-0 list-none">
+                      {t.benefits.slice(0, 4).map((b, i) => (
+                        <li key={i} className="flex items-start gap-2 text-sm">
+                          <Check size={15} className="shrink-0 mt-0.5" style={{ color: BACKSTAGE_TOKENS.success }} />
+                          <span>{b}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <button
+                      type="button"
+                      data-keep-dark={isFeatured ? 'true' : undefined}
+                      onClick={showDemoNotice}
+                      className="w-full min-h-[46px] rounded-full text-sm font-bold"
+                      style={
+                        isFeatured
+                          ? { background: BACKSTAGE_TOKENS.gradBrand, color: '#FFFFFF', boxShadow: BACKSTAGE_TOKENS.glowBrand }
+                          : { border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`, color: BACKSTAGE_TOKENS.text }
+                      }
+                    >
+                      Join {t.name}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
 
-          <div className="mt-10 mb-6 rounded-2xl p-6 text-center" style={{ background: SANCTUARY_THEME.goldSheen, border: `1px solid ${SANCTUARY_THEME.line}` }}>
-            <Gem size={24} className="mx-auto mb-2" style={{ color: SANCTUARY_THEME.gold }} />
-            <p className="text-sm font-black uppercase tracking-widest mb-1" style={{ color: SANCTUARY_THEME.goldSoft }}>Your turn</p>
-            <p className="text-[12px] text-white/50 max-w-md mx-auto mb-4">Launch your own Backstage in minutes — set tiers, gate any content, run a campaign, and get paid.</p>
-            <button onClick={onCreate} className="px-6 py-2.5 rounded-full text-[11px] font-black uppercase tracking-widest text-black" style={{ background: SANCTUARY_THEME.gold }}>
+            <div className="p-4 rounded-2xl flex items-start gap-3 text-sm" style={{ background: BACKSTAGE_TOKENS.glass2, color: BACKSTAGE_TOKENS.muted }}>
+              <Shield size={18} className="shrink-0 mt-0.5" style={{ color: BACKSTAGE_TOKENS.text }} />
+              <p className="m-0 leading-relaxed">
+                <strong style={{ color: BACKSTAGE_TOKENS.text }}>Paid straight to the creator.</strong> {sampleSplit.summaryLine}. Cancel any time in two taps.
+              </p>
+            </div>
+          </section>
+
+          {/* Interactive poll + posts preview */}
+          <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <article
+              className="rounded-[24px] p-5"
+              style={{ background: BACKSTAGE_TOKENS.surface, border: `1px solid ${BACKSTAGE_TOKENS.border}`, boxShadow: BACKSTAGE_TOKENS.elev2 }}
+            >
+              <BackstagePollCard postId="demo-poll" poll={DEMO_POLL} canVote isDemo />
+            </article>
+
+            <div className="space-y-4">
+              {DEMO_SANCTUARY_POSTS.slice(0, 2).map(p => {
+                const open = p.accessType === 'FREE';
+                return (
+                  <article
+                    key={p.id}
+                    className="rounded-[24px] p-5 space-y-2.5"
+                    style={{ background: BACKSTAGE_TOKENS.surface, border: `1px solid ${BACKSTAGE_TOKENS.border}`, boxShadow: BACKSTAGE_TOKENS.elev2 }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: BACKSTAGE_TOKENS.faint }}>
+                      <span className="font-semibold" style={{ color: BACKSTAGE_TOKENS.text }}>{p.authorName}</span>
+                      <span>{open ? 'Public' : 'Members only'}</span>
+                    </div>
+                    {open ? (
+                      <p className="text-sm leading-relaxed" style={{ color: BACKSTAGE_TOKENS.text2 }}>{p.content}</p>
+                    ) : (
+                      <div className="flex items-center justify-between gap-3 pt-1">
+                        <span className="text-sm inline-flex items-center gap-2" style={{ color: BACKSTAGE_TOKENS.muted }}>
+                          <Lock size={14} /> Locked for members
+                        </span>
+                        <button
+                          type="button"
+                          onClick={showDemoNotice}
+                          className="min-h-[38px] px-4 rounded-full text-xs font-semibold"
+                          style={{ border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`, color: BACKSTAGE_TOKENS.text }}
+                        >
+                          See options
+                        </button>
+                      </div>
+                    )}
+                    <div className="text-xs inline-flex items-center gap-1.5" style={{ color: BACKSTAGE_TOKENS.faint }}>
+                      <Heart size={13} /> {p.likes?.length || 0}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          {s.campaign && (
+            <SanctuaryCampaignBanner sanctuary={s} isOwner={false} onContribute={async () => showDemoNotice()} onSave={async () => {}} />
+          )}
+
+          {/* Create CTA */}
+          <div
+            className="rounded-[28px] p-7 text-center space-y-3"
+            style={{ background: BACKSTAGE_TOKENS.surface, border: `1px solid ${BACKSTAGE_TOKENS.border}`, boxShadow: BACKSTAGE_TOKENS.elev2 }}
+          >
+            <h3 className="font-[family-name:var(--font-display)] font-bold text-2xl">Launch your own Backstage</h3>
+            <p className="text-sm max-w-md mx-auto leading-relaxed" style={{ color: BACKSTAGE_TOKENS.muted }}>
+              Set tiers, publish gated drops and polls, and settle memberships directly to your Stripe account.
+            </p>
+            <button
+              type="button"
+              onClick={onCreate}
+              className="min-h-[46px] px-7 rounded-full text-sm font-bold"
+              style={{ background: BACKSTAGE_TOKENS.text, color: BACKSTAGE_TOKENS.bg }}
+            >
               Create your Backstage
             </button>
           </div>

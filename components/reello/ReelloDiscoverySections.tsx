@@ -87,7 +87,7 @@ export const TrendingSection: React.FC<{
         <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5">
           <Flame className="text-small-orange" size={16} /> Trending
         </h2>
-        <span className="text-[8px] font-black uppercase tracking-[0.25em] text-white/25">Last 7 days</span>
+        <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Last 7 days</span>
       </div>
 
       <div className="space-y-2">
@@ -100,24 +100,24 @@ export const TrendingSection: React.FC<{
             onClick={() => onPlay(v)}
             className="group flex items-center gap-3 sm:gap-4 p-2.5 rounded-2xl hover:bg-white/[0.04] cursor-pointer transition-colors"
           >
-            <span className={`w-7 sm:w-9 shrink-0 text-center font-display font-black tabular-nums ${
-              i < 3 ? 'text-xl sm:text-2xl text-small-orange' : 'text-base sm:text-lg text-white/20'
+            <span className={`w-6 sm:w-9 shrink-0 text-center font-display font-black tabular-nums ${
+              i < 3 ? 'text-xl sm:text-2xl text-small-orange' : 'text-base sm:text-lg text-white/35'
             }`}>{i + 1}</span>
 
-            <div className="relative w-32 sm:w-44 aspect-video rounded-xl overflow-hidden bg-white/[0.04] border border-white/10 shrink-0">
+            <div className="relative w-28 sm:w-44 aspect-video rounded-xl overflow-hidden bg-white/[0.04] border border-white/10 shrink-0">
               {thumbFor(v)
                 ? <MediaThumb src={thumbFor(v)} alt="" loading="lazy" decoding="async" className="group-hover:scale-105 transition-transform duration-500" />
-                : <div className="w-full h-full flex items-center justify-center"><Play size={18} className="text-white/20" /></div>}
+                : <div className="w-full h-full flex items-center justify-center"><Play size={18} className="text-white/25" /></div>}
             </div>
 
             <div className="flex-1 min-w-0">
-              <h3 className="text-[11px] sm:text-xs font-black uppercase tracking-widest text-white leading-tight line-clamp-2 group-hover:text-small-orange transition-colors">{v.title}</h3>
-              <p className="text-[9px] font-bold text-white/40 uppercase tracking-widest truncate mt-1">{v.artist || (v as any).ownerName || 'Creator'}</p>
-              <div className="flex items-center gap-2 mt-1 text-[8px] font-bold text-white/25 uppercase tracking-widest">
+              <h3 className="text-xs sm:text-sm font-black uppercase tracking-wide text-white leading-snug line-clamp-2 group-hover:text-small-orange transition-colors">{v.title}</h3>
+              <p className="text-[11px] font-bold uppercase tracking-wide truncate mt-1" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{v.artist || (v as any).ownerName || 'Creator'}</p>
+              <div className="flex items-center gap-1.5 sm:gap-2 mt-1 text-[11px] font-semibold flex-wrap" style={{ color: 'var(--pj-text-faint, rgba(255,255,255,0.48))' }}>
                 <span>{fmtCount(v.playsCount)} views</span>
                 <span>·</span>
                 <span>{fmtCount(v.likesCount)} likes</span>
-                {!!v.commentsCount && <><span>·</span><span>{fmtCount(v.commentsCount)} comments</span></>}
+                {!!v.commentsCount && <span className="hidden sm:inline">· {fmtCount(v.commentsCount)} comments</span>}
               </div>
               <div className="mt-1.5 hidden sm:block" onClick={e => e.stopPropagation()}>
                 <LearnChip tags={v.tags} text={v.title} compact />
@@ -176,23 +176,23 @@ export const WatchLaterSection: React.FC<{ onPlay: (v: Video) => void }> = ({ on
         <h2 className="text-sm font-black uppercase tracking-widest flex items-center gap-2.5">
           <Clock className="text-small-orange" size={16} /> Watch Later
         </h2>
-        <span className="text-[8px] font-black uppercase tracking-[0.25em] text-white/25">{videos.length} saved</span>
+        <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{videos.length} saved</span>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
         {videos.map(v => (
           <div key={v.id} className="group">
             <button onClick={() => onPlay(v)} className="w-full text-left">
               <div className="relative aspect-video rounded-2xl overflow-hidden bg-white/[0.04] border border-white/10">
                 {thumbFor(v)
                   ? <MediaThumb src={thumbFor(v)} alt="" loading="lazy" decoding="async" className="group-hover:scale-105 transition-transform duration-500" />
-                  : <div className="w-full h-full flex items-center justify-center"><Play size={22} className="text-white/20" /></div>}
+                  : <div className="w-full h-full flex items-center justify-center"><Play size={22} className="text-white/25" /></div>}
                 <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 bg-black/30 transition-opacity">
                   <Play size={26} className="text-white" fill="currentColor" />
                 </div>
               </div>
-              <p className="mt-2 text-[11px] font-black uppercase tracking-widest text-white line-clamp-2 group-hover:text-small-orange transition-colors">{v.title}</p>
-              <p className="text-[9px] font-bold text-white/40 uppercase tracking-widest mt-1 truncate">{v.artist || (v as any).ownerName || 'Creator'}</p>
+              <p className="mt-2 text-xs font-black uppercase tracking-wide text-white line-clamp-2 group-hover:text-small-orange transition-colors">{v.title}</p>
+              <p className="text-[11px] font-bold uppercase tracking-wide mt-1 truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{v.artist || (v as any).ownerName || 'Creator'}</p>
             </button>
             <div className="flex items-center gap-2 mt-2">
               <LearnChip tags={v.tags} text={v.title} compact />
@@ -200,9 +200,10 @@ export const WatchLaterSection: React.FC<{ onPlay: (v: Video) => void }> = ({ on
               <button
                 onClick={() => handleRemove(v.id)}
                 title="Remove from Watch Later"
-                className="p-1.5 text-white/20 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100"
+                aria-label="Remove from Watch Later"
+                className="tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] p-2 text-white/55 sm:text-white/30 hover:text-red-400 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
               >
-                <Trash2 size={13} />
+                <Trash2 size={15} />
               </button>
             </div>
           </div>

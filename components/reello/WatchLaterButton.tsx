@@ -82,11 +82,11 @@ const WatchLaterButton: React.FC<Props> = ({ video, variant = 'icon', className 
       <button
         onClick={handle}
         title={title}
-        className={`inline-flex items-center gap-2 px-4 py-2 rounded-full border font-black text-[9px] uppercase tracking-widest transition-all ${
-          saved ? 'bg-small-orange/15 border-small-orange/40 text-small-orange' : 'bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10'
+        className={`inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-full border font-black text-[11px] uppercase tracking-wider transition-all ${
+          saved ? 'bg-small-orange/15 border-small-orange/40 text-small-orange' : 'bg-white/5 border-white/10 text-white/75 hover:text-white hover:bg-white/10'
         } ${className || ''}`}
       >
-        <Icon size={13} className={busy ? 'animate-spin' : ''} />
+        <Icon size={14} className={busy ? 'animate-spin' : ''} />
         {saved ? 'Saved' : 'Watch Later'}
       </button>
     );
@@ -96,9 +96,10 @@ const WatchLaterButton: React.FC<Props> = ({ video, variant = 'icon', className 
     <button
       onClick={handle}
       title={title}
-      className={`p-2 transition-colors shrink-0 ${saved ? 'text-small-orange' : 'text-white/20 hover:text-small-orange opacity-0 group-hover:opacity-100'} ${className || ''}`}
+      aria-label={title}
+      className={`tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] p-2 transition-colors shrink-0 ${saved ? 'text-small-orange' : 'text-white/55 sm:text-white/30 hover:text-small-orange opacity-100 sm:opacity-0 sm:group-hover:opacity-100'} ${className || ''}`}
     >
-      <Icon size={14} className={busy ? 'animate-spin' : ''} />
+      <Icon size={16} className={busy ? 'animate-spin' : ''} />
     </button>
   );
 };

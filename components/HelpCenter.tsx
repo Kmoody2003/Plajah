@@ -164,7 +164,7 @@ const helpSections: HelpSection[] = [
       },
       {
         name: 'Video Manager',
-        description: 'Video Manager shows all your uploaded videos in one organized grid. From here you can edit video details, toggle videos into your FAST channel, migrate videos to Mux streaming for better performance, add videos to movie or TV series projects, manage playlists, or delete content.'
+        description: 'Video Manager shows all your uploaded videos in one organized grid. From here you can edit video details, toggle videos into your FAST channel, optimize videos for adaptive streaming for better performance, add videos to movie or TV series projects, manage playlists, or delete content.'
       },
       {
         name: 'Privacy & Access Control',

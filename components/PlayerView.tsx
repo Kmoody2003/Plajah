@@ -1040,7 +1040,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
         label: 'Share Song Link',
         icon: <Share2 size={13} />,
         onSelect: () => {
-          const url = buildShareUrl({ albumId: album.id, trackId: targetTrack.id });
+          const url = buildShareUrl('track', album.id, { track: targetTrack.id });
           navigator.clipboard?.writeText(url);
         },
       },
@@ -2360,7 +2360,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                             title={t.title}
                             artist={t.artist || album.artist}
                             text={`Check out ${t.title} by ${t.artist || album.artist} on Plajah.com`}
-                            url={buildShareUrl('album', album.id, { track: t.id })}
+                            url={buildShareUrl((album as any).subType === 'PLAYLIST' ? 'playlist' : 'album', album.id, { track: t.id })}
                             showModeUrl={buildShowUrl(album.id, { track: t.id })}
                             imageUrl={album.coverImage}
                             contentType="music"
@@ -3833,7 +3833,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                           </div>
                           <button 
                             onClick={() => {
-                              const url = buildShareUrl('album', album.id, { track: album.tracks[currentTrackIndex]?.id || 'album' });
+                              const url = buildShareUrl((album as any).subType === 'PLAYLIST' ? 'playlist' : 'album', album.id, { track: album.tracks[currentTrackIndex]?.id || 'album' });
                               navigator.clipboard.writeText(url);
                               alert('Plajah Social link copied to clipboard!');
                             }}
@@ -3982,7 +3982,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
         const shareText = `Check out ${album.title} by ${album.artist} on Plajah.com`;
         // Social shares MUST use the /share route so X/Facebook/etc. crawl the rich album
         // card. A plain /?type= link hits static index.html and previews as generic Plajah.
-        const albumUrl = buildShareUrl('album', album.id, { track: currentTrack?.id, video: activeVideoId || undefined });
+        const albumUrl = buildShareUrl((album as any).subType === 'PLAYLIST' ? 'playlist' : 'album', album.id, { track: currentTrack?.id, video: activeVideoId || undefined });
         // The embed iframe needs a directly-playable URL (not /share, which bounces humans).
         const embedUrl = publicUrl || `${window.location.origin}/?type=album&id=${album.id}`;
         const embedCode = `<iframe src="${embedUrl}${embedUrl.includes('?') ? '&' : '?'}embed=1" width="420" height="160" frameborder="0" allow="autoplay; encrypted-media" style="border-radius:16px;border:none;overflow:hidden"></iframe>`;
@@ -4579,7 +4579,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                   title={currentTrack?.title || album.title}
                   artist={album.artist}
                   text={`Check out ${currentTrack?.title || album.title} by ${album.artist} on Plajah.com`}
-                  url={buildShareUrl('album', album.id, { track: currentTrack?.id })}
+                  url={buildShareUrl((album as any).subType === 'PLAYLIST' ? 'playlist' : 'album', album.id, { track: currentTrack?.id })}
                   showModeUrl={buildShowUrl(album.id, { track: currentTrack?.id })}
                   imageUrl={album.coverImage}
                   contentType="album"

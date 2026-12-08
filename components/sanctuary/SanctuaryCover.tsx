@@ -1,163 +1,320 @@
-import React from 'react';
-import { motion } from 'motion/react';
+import React, { useState } from 'react';
 import {
-  ChevronLeft, Users, Crown, Lock, Shield, Gem, Heart, Check,
-  Settings, MapPin, Sparkles,
+  ChevronLeft, Check, Heart, Settings, Share2, Lock, Shield,
 } from 'lucide-react';
-import { Sanctuary, SanctuaryMembership, UserProfile } from '../../types';
-import { SANCTUARY_THEME, SanctuaryBadge } from './SanctuaryIdentity';
-
-// ── Membership Home · Cover + identity band ─────────────────────────────────────
-// The full-bleed cover, the creator identity, and the primary calls-to-action.
-// Guest / member / owner each get the right CTA. Uses the Plajah DS triad gradient
-// (var(--pj-grad-warm)) for the primary "Join the Sanctuary" button, layered over
-// the Sanctuary's obsidian + gold skin.
+import { UserProfile } from '../../types';
+import type { BackstageMembership, BackstageSanctuary } from '../../services/sanctuary/backstageTypes';
+import { BACKSTAGE_TOKENS, SANCTUARY_THEME } from './SanctuaryIdentity';
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
 interface Props {
-  sanctuary: Sanctuary | null;
+  sanctuary: BackstageSanctuary | null;
   creatorProfile?: UserProfile;
   creatorId: string;
   sanctuaryName: string;
   memberCount: number;
+  postCount?: number;
   tierCount: number;
-  monthlyTotal: number | null;   // null → creator hasn't exposed it
+  monthlyTotal: number | null;
   isOwner?: boolean;
-  membership: SanctuaryMembership | null;
+  membership: BackstageMembership | null;
   following: boolean;
   followBusy: boolean;
   onFollow: () => void;
-  onJoinClick: () => void;       // scrolls to / opens the tiers section
+  onJoinClick: () => void;
   onManageMembership: () => void;
   onOwnerConsole: () => void;
   onBack?: () => void;
 }
 
 const SanctuaryCover: React.FC<Props> = ({
-  sanctuary, creatorProfile, creatorId, sanctuaryName, memberCount, tierCount,
-  monthlyTotal, isOwner, membership, following, followBusy,
-  onFollow, onJoinClick, onManageMembership, onOwnerConsole, onBack,
+  sanctuary,
+  creatorProfile,
+  creatorId,
+  sanctuaryName,
+  memberCount,
+  postCount = 0,
+  tierCount,
+  monthlyTotal,
+  isOwner,
+  membership,
+  following,
+  followBusy,
+  onFollow,
+  onJoinClick,
+  onManageMembership,
+  onOwnerConsole,
+  onBack,
 }) => {
+  const [copied, setCopied] = useState(false);
   const cover = sanctuary?.coverUrl || sanctuary?.bannerUrl;
-  const avatar = sanctuary?.avatarUrl || creatorProfile?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${creatorId}`;
-  const descriptor = sanctuary?.category || sanctuary?.tagline;
+  const avatar =
+    sanctuary?.avatarUrl ||
+    creatorProfile?.photoURL ||
+    `https://api.dicebear.com/7.x/avataaars/svg?seed=${creatorId}`;
+  const displayName = creatorProfile?.displayName || sanctuary?.ownerName || sanctuaryName;
+  const initials = displayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(w => w[0]?.toUpperCase() || '')
+    .join('') || 'B';
+  const category = sanctuary?.category || 'Creator';
+
+  const handleShare = async () => {
+    const url = `${window.location.origin}/?sanctuary=${encodeURIComponent(creatorId)}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: sanctuaryName, url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }
+    } catch {
+      /* cancelled */
+    }
+  };
 
   return (
     <div className="relative">
-      {/* Full-bleed cover band */}
-      <div className="h-52 md:h-72 relative overflow-hidden" style={{ background: SANCTUARY_THEME.heroGradient }}>
-        {cover ? (
-          <img src={cover} className="absolute inset-0 w-full h-full object-cover opacity-45" alt="" />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Gem size={84} style={{ color: 'rgba(201,165,92,0.10)' }} />
-          </div>
-        )}
-        {/* Gold sheen + bottom scrim so the identity reads over any cover */}
-        <div className="absolute inset-0" style={{ background: SANCTUARY_THEME.goldSheen }} />
-        <div className="absolute inset-0" style={{ background: 'linear-gradient(to top, rgba(8,8,11,0.96) 0%, rgba(8,8,11,0.35) 45%, transparent 100%)' }} />
-
-        <div className="absolute top-4 left-5 right-5 flex items-center justify-between">
-          {onBack ? (
-            <button onClick={onBack} className="flex items-center gap-1.5 text-white/60 hover:text-white transition-colors text-[11px] font-bold uppercase tracking-widest">
-              <ChevronLeft size={16} /> Back
+      {/* Top breadcrumb bar */}
+      <div
+        className="flex items-center justify-between px-4 sm:px-8 h-14 border-b"
+        style={{ borderColor: BACKSTAGE_TOKENS.border, background: BACKSTAGE_TOKENS.bg }}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          {onBack && (
+            <button
+              onClick={onBack}
+              aria-label="Back"
+              className="min-w-[44px] min-h-[44px] -ml-2 inline-flex items-center justify-center rounded-full transition-colors"
+              style={{ color: BACKSTAGE_TOKENS.text }}
+            >
+              <ChevronLeft size={20} />
             </button>
-          ) : <span />}
-          <SanctuaryBadge />
+          )}
+          <span
+            className="font-[family-name:var(--font-display)] font-extrabold text-base tracking-tight shrink-0"
+            style={{ color: BACKSTAGE_TOKENS.text }}
+          >
+            Plajah
+          </span>
+          <span className="text-xs" style={{ color: BACKSTAGE_TOKENS.faint }}>/</span>
+          <span className="text-sm font-semibold truncate" style={{ color: BACKSTAGE_TOKENS.muted }}>
+            Backstage
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleShare}
+            className="min-h-[40px] px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+            style={{
+              background: BACKSTAGE_TOKENS.glass2,
+              border: `1px solid ${BACKSTAGE_TOKENS.border}`,
+              color: BACKSTAGE_TOKENS.text,
+            }}
+          >
+            {copied ? <Check size={14} style={{ color: BACKSTAGE_TOKENS.success }} /> : <Share2 size={14} />}
+            <span>{copied ? 'Link copied' : 'Share'}</span>
+          </button>
+          {isOwner && (
+            <button
+              onClick={onOwnerConsole}
+              className="min-h-[40px] px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              style={{
+                background: BACKSTAGE_TOKENS.glass2,
+                border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`,
+                color: BACKSTAGE_TOKENS.text,
+              }}
+            >
+              <Settings size={14} />
+              <span>Studio</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Identity + CTAs */}
-      <div className="px-5 md:px-8 -mt-16 relative">
-        <div className="flex flex-col md:flex-row md:items-end gap-5">
-          {/* Avatar */}
-          <div className="w-28 h-28 rounded-3xl overflow-hidden shrink-0 shadow-2xl" style={{ border: `3px solid ${SANCTUARY_THEME.gold}` }}>
-            <img src={avatar} className="w-full h-full object-cover" alt="" />
+      {/* Full-bleed cover band */}
+      <div
+        className="h-40 sm:h-56 md:h-64 relative overflow-hidden"
+        style={{ background: SANCTUARY_THEME.heroGradient }}
+      >
+        {cover ? (
+          <>
+            <img src={cover} className="absolute inset-0 w-full h-full object-cover" alt="" />
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'linear-gradient(to top, rgba(0,0,0,0.48) 0%, rgba(0,0,0,0.10) 55%, transparent 100%)',
+              }}
+            />
+          </>
+        ) : (
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 70% 90% at 20% 25%, rgba(107,0,153,0.34), transparent 65%), radial-gradient(ellipse 65% 80% at 80% 70%, rgba(212,0,85,0.26), transparent 65%)',
+            }}
+          />
+        )}
+      </div>
+
+      {/* Identity band (matches Claude's Join board) */}
+      <div className="max-w-6xl mx-auto px-4 sm:px-8 pb-2">
+        <div className="flex flex-col md:flex-row md:items-end gap-4 sm:gap-6 -mt-12 sm:-mt-14 relative">
+          {/* Circular overlapping avatar */}
+          <div
+            className="w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 rounded-full overflow-hidden shrink-0 flex items-center justify-center shadow-lg"
+            style={{
+              border: `4px solid ${BACKSTAGE_TOKENS.bg}`,
+              background: 'linear-gradient(135deg, #6B0099, #D40055)',
+            }}
+          >
+            {avatar ? (
+              <img src={avatar} className="w-full h-full object-cover" alt={displayName} />
+            ) : (
+              <span className="font-[family-name:var(--font-display)] font-bold text-3xl text-white">
+                {initials}
+              </span>
+            )}
           </div>
 
-          {/* Name + subtitle */}
-          <div className="min-w-0 flex-1 pb-1">
-            <h1 className="text-3xl md:text-4xl font-black italic tracking-tight leading-none truncate" style={{ color: SANCTUARY_THEME.goldSoft }}>
-              {sanctuaryName}
-            </h1>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5">
-              {descriptor && (
-                <span className="flex items-center gap-1 text-[10px] font-bold text-white/45 uppercase tracking-widest">
-                  <Sparkles size={10} style={{ color: SANCTUARY_THEME.gold }} /> {descriptor}
-                </span>
-              )}
-              {sanctuary?.location && (
-                <span className="flex items-center gap-1 text-[10px] font-bold text-white/40 uppercase tracking-widest">
-                  <MapPin size={10} /> {sanctuary.location}
-                </span>
-              )}
-              <span className="flex items-center gap-1 text-[10px] font-bold text-white/45 uppercase tracking-widest">
-                <Users size={10} /> {memberCount.toLocaleString()} member{memberCount !== 1 ? 's' : ''}
-              </span>
-              <span className="flex items-center gap-1 text-[10px] font-bold text-white/40 uppercase tracking-widest">
-                <Crown size={10} /> {tierCount} tier{tierCount !== 1 ? 's' : ''}
-              </span>
-              {monthlyTotal != null && monthlyTotal > 0 && (
-                <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest" style={{ color: SANCTUARY_THEME.goldSoft }}>
-                  {money(monthlyTotal)}/mo raised
-                </span>
-              )}
+          {/* Creator identity copy */}
+          <div className="min-w-0 flex-1 pb-1 space-y-1.5">
+            <div
+              className="text-xs font-bold uppercase tracking-[0.16em] flex items-center gap-2"
+              style={{ color: BACKSTAGE_TOKENS.eyebrow }}
+            >
+              <span>Backstage · {category}</span>
               {sanctuary?.visibility === 'PRIVATE' && (
-                <span className="flex items-center gap-1 text-[10px] font-bold text-white/40 uppercase tracking-widest">
-                  <Lock size={10} /> Private
+                <span className="inline-flex items-center gap-1">
+                  <Lock size={11} /> Private
                 </span>
               )}
             </div>
+
+            <h1
+              className="font-[family-name:var(--font-display)] font-bold text-3xl sm:text-4xl tracking-tight leading-[1.08] truncate"
+              style={{ color: BACKSTAGE_TOKENS.text }}
+            >
+              {sanctuaryName}
+            </h1>
+
+            {(sanctuary?.tagline || sanctuary?.about) && (
+              <p
+                className="text-[15px] leading-relaxed max-w-2xl"
+                style={{ color: BACKSTAGE_TOKENS.text2 }}
+              >
+                {sanctuary.tagline || sanctuary.about}
+              </p>
+            )}
+
+            <p className="text-sm flex flex-wrap items-center gap-x-2 gap-y-1" style={{ color: BACKSTAGE_TOKENS.faint }}>
+              <span>{memberCount.toLocaleString()} {memberCount === 1 ? 'member' : 'members'}</span>
+              <span>·</span>
+              <span>{postCount} {postCount === 1 ? 'post' : 'posts'}</span>
+              {tierCount > 0 && (
+                <>
+                  <span>·</span>
+                  <span>{tierCount} {tierCount === 1 ? 'tier' : 'tiers'}</span>
+                </>
+              )}
+              {sanctuary?.location && (
+                <>
+                  <span>·</span>
+                  <span>{sanctuary.location}</span>
+                </>
+              )}
+              {monthlyTotal != null && monthlyTotal > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="font-semibold" style={{ color: BACKSTAGE_TOKENS.text2 }}>
+                    {money(monthlyTotal)}/mo
+                  </span>
+                </>
+              )}
+            </p>
           </div>
 
-          {/* CTAs */}
-          <div className="flex items-center gap-2.5 pb-1 shrink-0">
+          {/* Right action buttons (no duplicate primary gradient button on the hero so tier card keeps the single primary CTA) */}
+          <div className="flex flex-wrap items-center gap-2.5 pb-1 shrink-0">
             {isOwner ? (
               <button
                 onClick={onOwnerConsole}
-                className="flex items-center gap-2 px-6 h-12 rounded-full text-[11px] font-black uppercase tracking-widest text-black transition-all hover:brightness-110 active:scale-[0.98]"
-                style={{ background: SANCTUARY_THEME.gold }}
+                className="min-h-[44px] px-5 rounded-full text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                style={{
+                  background: BACKSTAGE_TOKENS.glass2,
+                  border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`,
+                  color: BACKSTAGE_TOKENS.text,
+                }}
               >
-                <Settings size={15} /> Owner console
-              </button>
-            ) : membership ? (
-              <button
-                onClick={onManageMembership}
-                className="flex items-center gap-2 px-6 h-12 rounded-full text-[11px] font-black uppercase tracking-widest transition-all"
-                style={{ color: membership.tierColor, border: `1px solid ${membership.tierColor}55`, background: `${membership.tierColor}18` }}
-              >
-                <Shield size={15} /> {membership.tierName} member
+                <Settings size={15} />
+                <span>Manage Backstage</span>
               </button>
             ) : (
-              <motion.button
-                whileTap={{ scale: 0.97 }}
-                onClick={onJoinClick}
-                className="flex items-center gap-2 px-7 h-12 rounded-full text-[11px] font-black uppercase tracking-widest text-white transition-all hover:brightness-110"
-                style={{ background: 'var(--pj-grad-warm)', boxShadow: 'var(--pj-glow-brand)' }}
-              >
-                <Gem size={15} /> Join Backstage
-              </motion.button>
-            )}
+              <>
+                {membership ? (
+                  <button
+                    onClick={onManageMembership}
+                    className="min-h-[44px] px-5 rounded-full text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                    style={{
+                      background: BACKSTAGE_TOKENS.glass2,
+                      border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`,
+                      color: BACKSTAGE_TOKENS.text,
+                    }}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ background: membership.tierColor || BACKSTAGE_TOKENS.magenta }}
+                    />
+                    <span>{membership.tierName || 'Member'}</span>
+                    <span className="text-xs" style={{ color: BACKSTAGE_TOKENS.faint }}>· Manage</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={onJoinClick}
+                    className="min-h-[44px] px-5 rounded-full text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                    style={{
+                      background: BACKSTAGE_TOKENS.glass2,
+                      border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`,
+                      color: BACKSTAGE_TOKENS.text,
+                    }}
+                  >
+                    <Shield size={15} />
+                    <span>See memberships</span>
+                  </button>
+                )}
 
-            {!isOwner && (
-              <button
-                onClick={onFollow}
-                disabled={followBusy}
-                className="flex items-center gap-2 px-5 h-12 rounded-full text-[11px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
-                style={following
-                  ? { color: SANCTUARY_THEME.goldSoft, background: SANCTUARY_THEME.goldSheen, border: `1px solid ${SANCTUARY_THEME.line}` }
-                  : { color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.14)' }}
-              >
-                {following ? <><Check size={14} /> Following</> : <><Heart size={14} /> Follow</>}
-              </button>
+                <button
+                  onClick={onFollow}
+                  disabled={followBusy}
+                  className="min-h-[44px] px-5 rounded-full text-sm font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
+                  style={{
+                    background: following ? BACKSTAGE_TOKENS.glass3 : BACKSTAGE_TOKENS.surface,
+                    border: `1px solid ${following ? BACKSTAGE_TOKENS.borderStrong : BACKSTAGE_TOKENS.border}`,
+                    color: BACKSTAGE_TOKENS.text,
+                  }}
+                >
+                  {following ? (
+                    <>
+                      <Check size={15} style={{ color: BACKSTAGE_TOKENS.success }} />
+                      <span>Following</span>
+                    </>
+                  ) : (
+                    <>
+                      <Heart size={15} />
+                      <span>Follow</span>
+                    </>
+                  )}
+                </button>
+              </>
             )}
           </div>
         </div>
-
-        {sanctuary?.tagline && sanctuary.tagline !== descriptor && (
-          <p className="text-[13px] text-white/55 leading-relaxed max-w-2xl mt-4">{sanctuary.tagline}</p>
-        )}
       </div>
     </div>
   );

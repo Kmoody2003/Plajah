@@ -43,6 +43,9 @@ class PlajahLaunchPlugin : Plugin() {
 
     fun emitOrg(orgId: String) = notifyListeners("launchOrg", JSObject().put("orgId", orgId), true)
 
+    /** Warm re-entry from a tapped plajah.com link (a shared playlist, song, profile…): the in-app path to open. */
+    fun emitLink(path: String) = notifyListeners("launchLink", JSObject().put("path", path), true)
+
     /** { orgId, label, iconBase64 (PNG, maskable-safe) } → asks the launcher to pin the org's shortcut. */
     @PluginMethod
     fun pinOrgShortcut(call: PluginCall) {
@@ -79,5 +82,24 @@ class PlajahLaunchPlugin : Plugin() {
 
         /** The org id a pinned org shortcut launched with, else null. */
         fun orgFor(intent: Intent?): String? = intent?.getStringExtra(ORG_EXTRA)?.takeIf { ORG_ID_RE.matches(it) }
+
+        /**
+         * A tapped https://plajah.com/… (or com.plajah.app://…) link → the in-app path + query to open, else null.
+         * Capacitor loads server.url and ignores intent.data, so without this a shared playlist link opened the
+         * app wherever it was. `/share?…` is the server's OG-card page that bounces to `/?…`; go straight there.
+         */
+        fun linkPathFor(intent: Intent?): String? {
+            if (intent?.action != Intent.ACTION_VIEW) return null
+            val uri = intent.data ?: return null
+            val host = (uri.host ?: "").lowercase()
+            val ours = (uri.scheme == "https" || uri.scheme == "http") && (host == "plajah.com" || host == "www.plajah.com")
+            if (!ours && uri.scheme != "com.plajah.app") return null
+            var path = uri.encodedPath?.takeIf { it.isNotEmpty() } ?: "/"
+            if (uri.scheme == "com.plajah.app" && !path.startsWith("/")) path = "/$path"
+            if (path == "/share" || path == "/share/") path = "/"
+            val query = uri.encodedQuery
+            val full = if (query.isNullOrEmpty()) path else "$path?$query"
+            return full.takeIf { it.length <= 2048 && it.startsWith("/") && !it.startsWith("//") }
+        }
     }
 }

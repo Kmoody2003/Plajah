@@ -56,11 +56,11 @@ export const SoundChip: React.FC<{
   return (
     <button
       onClick={(e) => { e.stopPropagation(); onOpen?.(id); }}
-      className={`group inline-flex items-center gap-2 max-w-full px-3 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/15 hover:bg-white/20 transition-all ${className}`}
+      className={`group inline-flex items-center gap-2 max-w-full min-h-[44px] sm:min-h-[34px] px-3.5 py-2 rounded-full bg-white/10 backdrop-blur-md border border-white/15 hover:bg-white/20 transition-all ${className}`}
       title="See videos using this sound"
     >
-      <Music2 size={12} className="text-small-orange shrink-0 group-hover:animate-pulse" />
-      <span className="text-[9px] font-black uppercase tracking-widest text-white/80 truncate">
+      <Music2 size={13} className="text-small-orange shrink-0 group-hover:animate-pulse" />
+      <span className="text-[11px] font-bold uppercase tracking-wider text-white/90 truncate">
         {soundLabel(sound)}
       </span>
     </button>
@@ -108,9 +108,9 @@ export const SoundRail: React.FC<{
             : <Disc3 size={24} className="text-white/20" />}
         </div>
         <div className="min-w-0">
-          <p className="text-[8px] font-black uppercase tracking-widest text-small-orange mb-1">Sound</p>
+          <p className="text-[11px] font-black uppercase tracking-wider text-small-orange mb-0.5">Sound</p>
           <h3 className="text-sm font-black uppercase tracking-tight text-white truncate">{soundLabel(sound)}</h3>
-          <p className="text-[9px] font-bold uppercase tracking-widest text-white/30 truncate">
+          <p className="text-[11px] font-semibold uppercase tracking-wider truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>
             {sound?.artist || 'Plajah'}
             {sound?.isVideoAudio ? ' · from video' : ''}
             {' · '}
@@ -154,7 +154,7 @@ export const SoundRail: React.FC<{
                   </div>
                 </div>
                 <div className="absolute left-2 right-2 bottom-2">
-                  <p className="text-[9px] font-black uppercase tracking-tight text-white leading-tight line-clamp-2">{v.title}</p>
+                  <p className="text-[11px] font-black uppercase tracking-tight text-white leading-tight line-clamp-2">{v.title}</p>
                 </div>
               </motion.button>
             );
@@ -187,10 +187,10 @@ export const SoundRailSheet: React.FC<{
           onClick={e => e.stopPropagation()}
           className="w-full sm:max-w-3xl max-h-[85vh] overflow-y-auto no-scrollbar bg-[#0b0b0c] border border-white/10 rounded-t-3xl sm:rounded-3xl p-6 sm:p-8"
         >
-          <div className="flex items-start justify-between mb-6">
-            <p className="text-[9px] font-black uppercase tracking-widest text-white/30">Videos using this sound</p>
-            <button onClick={onClose} className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center transition-all">
-              <X size={14} />
+          <div className="flex items-center justify-between mb-6">
+            <p className="text-xs font-black uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Videos using this sound</p>
+            <button onClick={onClose} aria-label="Close" className="tap min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-all">
+              <X size={16} />
             </button>
           </div>
           <SoundRail trackId={trackId} variant="grid" onPlay={(v) => { onPlay?.(v); onClose(); }} />
@@ -241,12 +241,12 @@ export const UseThisSoundButton: React.FC<{
       <button
         onClick={(e) => { e.stopPropagation(); run(); }}
         disabled={busy}
-        className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/15 hover:bg-white/20 disabled:opacity-40 transition-all"
+        className="inline-flex items-center gap-2 min-h-[44px] sm:min-h-[36px] px-4 py-2 rounded-full bg-white/10 border border-white/15 hover:bg-white/20 disabled:opacity-40 transition-all"
       >
-        {busy ? <Loader2 size={12} className="animate-spin" /> : <Music2 size={12} className="text-small-orange" />}
-        <span className="text-[9px] font-black uppercase tracking-widest text-white/80">Use this sound</span>
+        {busy ? <Loader2 size={13} className="animate-spin" /> : <Music2 size={13} className="text-small-orange" />}
+        <span className="text-[11px] font-black uppercase tracking-wider text-white/90">Use this sound</span>
       </button>
-      {note && <span className="text-[8px] font-bold uppercase tracking-widest text-white/30 px-1">{note}</span>}
+      {note && <span className="text-[11px] font-semibold px-1" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{note}</span>}
     </div>
   );
 };

@@ -47,6 +47,7 @@ import {
 } from 'lucide-react';
 // Photos › Made: everything made with Plajah Make, from any room (components/make/appMake.tsx).
 const PhotosMade = React.lazy(() => import('./make/appMake').then(m => ({ default: m.PhotosMade })));
+const PhotosHomeWorkspace = React.lazy(() => import('./photo/PhotosHomeWorkspace'));
 import { motion, AnimatePresence } from 'motion/react';
 import { uploadPhoto, fetchGlobalPhotos, favoritePhoto, followUser, auth, fetchThemePresets, updateUserProfile, fetchUserProfile, fetchUserProfiles, fetchUserPhotos } from '../services/backendService';
 import { fetchUserGalleries, deleteGallery } from '../services/galleryService';
@@ -78,7 +79,7 @@ import { addWindowsFolder, type SavedFolder } from '../services/folderRegistry';
 import { getPaiGenerations } from '../services/localAi/paiGenerationHistory';
 import { SavedFoldersMenu, lastFolder, setLastFolderId, getLastFolderId } from './ui/SavedFolders';
 
-export type GlobalPhotosMode = 'MADE' | 'WATERFALL' | 'GALLERY' | 'THEMES' | 'EVENTS' | 'IMPORTS' | 'PRO' | 'SOCIAL' | 'SCHOOL' | 'SALON' | 'SYNTHETIC' | 'HYBRID' | 'CATALOG' | 'SPATIAL' | 'WINDOWS_PHOTOS';
+export type GlobalPhotosMode = 'LIBRARY' | 'MADE' | 'WATERFALL' | 'GALLERY' | 'THEMES' | 'EVENTS' | 'IMPORTS' | 'PRO' | 'SOCIAL' | 'SCHOOL' | 'SALON' | 'SYNTHETIC' | 'HYBRID' | 'CATALOG' | 'SPATIAL' | 'WINDOWS_PHOTOS';
 
 interface GlobalPhotosViewProps {
   onVisitUser: (uid: string) => void;
@@ -652,7 +653,11 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
   // (for the non-Explore lenses) inside the Wall shell.
   const renderModeBody = () => (
     <>
-        {mode === 'MADE' ? (
+        {mode === 'LIBRARY' ? (
+          <React.Suspense fallback={<div className="py-24 text-center text-white/40 text-sm">Loading My Library…</div>}>
+            <PhotosHomeWorkspace onOpenMade={() => setMode('MADE')} />
+          </React.Suspense>
+        ) : mode === 'MADE' ? (
           <React.Suspense fallback={<div className="py-24 text-center text-white/40 text-sm">Loading Made…</div>}><PhotosMade /></React.Suspense>
         ) : mode === 'WINDOWS_PHOTOS' ? (
           renderWindowsPhotosView()
@@ -1141,7 +1146,8 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
   // ── THE WALL (flag-ON shell) ────────────────────────────────────────────────
   if (shellNext) {
     const lensActive =
-      mode === 'MADE' ? 'Made'
+      mode === 'LIBRARY' ? 'Library'
+      : mode === 'MADE' ? 'Made'
       : mode === 'WINDOWS_PHOTOS' ? 'Windows'
       : (mode === 'WATERFALL' || mode === 'GALLERY') ? 'Explore'
       : mode === 'PRO' ? 'Rooms'
@@ -1153,8 +1159,9 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
       : '';
 
     const lenses: { id: string; label: string; icon: React.ReactNode }[] = [
+      { id: 'Library', label: 'My Library', icon: <ImageIcon size={14} /> },
       { id: 'Explore', label: 'Explore', icon: <Compass size={14} /> },
-      { id: 'Made', label: 'Made', icon: <Sparkles size={14} /> },
+      { id: 'Made', label: 'Made · Forge', icon: <Sparkles size={14} /> },
       { id: 'Windows', label: 'Windows Library', icon: <Monitor size={14} /> },
       { id: 'Rooms', label: 'Rooms', icon: <Frame size={14} /> },
       { id: 'Feed', label: 'Feed', icon: <Share2 size={14} /> },
@@ -1166,7 +1173,8 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
 
     const selectLens = (id: string) => {
       setMoreOpen(false);
-      if (id === 'Explore') setMode('WATERFALL');
+      if (id === 'Library') setMode('LIBRARY');
+      else if (id === 'Explore') setMode('WATERFALL');
       else if (id === 'Made') setMode('MADE');
       else if (id === 'Windows') setMode('WINDOWS_PHOTOS');
       else if (id === 'Rooms') setMode('PRO');
@@ -1298,7 +1306,23 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
     return (
       <div className={`flex-1 min-w-0 text-theme-content ${editingPhoto ? 'overflow-hidden bg-[#08090b]' : 'overflow-y-auto custom-scrollbar pb-40 bg-transparent'}`}>
         {editingPhoto ? (
-          <PhotoEditPanel photo={editingPhoto} variant="workflow" onClose={() => setEditingPhoto(null)} onApply={() => {}} />
+          <PhotoEditPanel
+            photo={editingPhoto}
+            variant="workflow"
+            onClose={() => setEditingPhoto(null)}
+            onApply={(recipe) => {
+              import('../services/photos/photoService').then(({ savePhotoEditRecipe }) => {
+                void savePhotoEditRecipe(editingPhoto.id, recipe);
+              });
+              setPhotos(ps => ps.map(p => p.id === editingPhoto.id ? { ...p, editRecipe: recipe } : p));
+            }}
+            onRevert={() => {
+              import('../services/photos/photoService').then(({ savePhotoEditRecipe }) => {
+                void savePhotoEditRecipe(editingPhoto.id, null);
+              });
+              setPhotos(ps => ps.map(p => p.id === editingPhoto.id ? { ...p, editRecipe: null } : p));
+            }}
+          />
         ) : <>
         {photoMenu.node}
         {/* Slim top bar */}
@@ -1544,7 +1568,9 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
           <ChipRail
             className="self-start"
             items={[
+              { id: 'LIBRARY', label: 'My Library', icon: <ImageIcon size={13} /> },
               { id: 'WATERFALL', label: 'Waterfall', icon: <Camera size={13} /> },
+              { id: 'MADE', label: 'Made · Forge', icon: <Sparkles size={13} /> },
               { id: 'WINDOWS_PHOTOS', label: 'Windows Library', icon: <Monitor size={13} />, color: '#00DAF3' },
               { id: 'GALLERY', label: 'Art Gallery', icon: <Sparkles size={13} /> },
               { id: 'EVENTS', label: 'Events', icon: <QrCode size={13} /> },
@@ -1566,7 +1592,13 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
 
       {/* Main Mode Rendering */}
       <main className="px-6 lg:px-12">
-        {mode === 'WINDOWS_PHOTOS' ? (
+        {mode === 'LIBRARY' ? (
+          <React.Suspense fallback={<div className="py-24 text-center text-white/40 text-sm">Loading My Library…</div>}>
+            <PhotosHomeWorkspace onOpenMade={() => setMode('MADE')} />
+          </React.Suspense>
+        ) : mode === 'MADE' ? (
+          <React.Suspense fallback={<div className="py-24 text-center text-white/40 text-sm">Loading Made…</div>}><PhotosMade /></React.Suspense>
+        ) : mode === 'WINDOWS_PHOTOS' ? (
           renderWindowsPhotosView()
         ) : mode === 'CATALOG' || mode === 'SPATIAL' ? (
           <PhotoCatalogWorkspace

@@ -52,7 +52,7 @@ const Slide: React.FC<SlideProps> = ({ item, onFull }) => {
   const ambientSrc = item.thumbnail || (item.url ? thumb(item.url, THUMB.small, 60) : '');
 
   return (
-    <div className="relative w-full h-full bg-[#08080c] overflow-hidden flex items-center justify-center select-none group/slide">
+    <div data-keep-dark="" className="pj-dark-stage relative w-full h-full bg-[#08080c] overflow-hidden flex items-center justify-center select-none group/slide">
       {/* Ambient blurred backdrop — fills standard unified frame smoothly for any aspect ratio */}
       {ambientSrc && (
         <img

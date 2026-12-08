@@ -325,47 +325,47 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
 
   const current = nav.find(n => n.key === section);
   const quick = (label: string, Icon: any, to: SectionKey) => nav.some(n => n.key === to) && (
-    <button key={label} onClick={() => setSection(to)} className="ev-btn ev-btn-ghost" style={{ minHeight: 40, fontSize: 13 }}>
+    <button key={label} onClick={() => setSection(to)} className="ev-btn ev-btn-ghost min-h-[44px]" style={{ fontSize: 13 }}>
       <Icon size={14} /> {label}
     </button>
   );
   const roleLine = myMembership?.title || myMembership?.roleKey || myMembership?.role || 'Member';
 
   return (
-    <div className="flex flex-col bg-[#0b0214] text-white" style={{ minHeight: 'calc(100dvh - 48px)' }}>
+    <div className="flex flex-col min-w-0 w-full overflow-x-hidden bg-[#0b0214] text-white" style={{ minHeight: 'calc(100dvh - 48px)' }}>
       {nav.length === 0 ? (
         <div className="m-6 ev-panel p-10 text-center text-sm text-[#A49CB2]">You don't have staff access for this organization yet.</div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col md:flex-row">
+        <div className="flex-1 min-h-0 min-w-0 flex flex-col md:flex-row">
           {/* Phone: one section picker button + a grouped sheet (no 25-pill strip). */}
           <div className="md:hidden sticky top-0 z-20 px-3 py-2 border-b bg-[#090312]/95 backdrop-blur" style={{ borderColor: EV.line }}>
             <button type="button" onClick={() => setNavOpen(true)} aria-haspopup="dialog" aria-expanded={navOpen}
-              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-left"
+              className="w-full min-h-[48px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-left"
               style={{ background: 'linear-gradient(135deg, rgba(107,0,153,0.32), rgba(212,0,85,0.2) 60%, rgba(255,140,0,0.12))', border: '1px solid rgba(212,0,85,0.35)' }}>
               {current && <current.icon size={17} className="text-[#FF8C00] shrink-0" />}
               <span className="min-w-0 flex-1">
-                <span className="block text-[9px] font-black uppercase tracking-[0.22em] text-white/45 truncate">Manage · {org.name}</span>
+                <span className="block text-[11px] font-bold uppercase tracking-[0.16em] text-white/65 truncate">Manage · {org.name}</span>
                 <span className="block text-[15px] font-black text-white truncate" style={{ fontFamily: 'Outfit, sans-serif' }}>{current?.label || 'Manage'}</span>
               </span>
               <CountBadge n={nav.reduce((a, n) => a + (n.badge || 0), 0)} />
-              <ChevronDown size={18} className="text-white/60 shrink-0" />
+              <ChevronDown size={18} className="text-white/70 shrink-0" />
             </button>
           </div>
           {navOpen && (
             <div className="md:hidden fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm" onClick={() => setNavOpen(false)}>
               <div role="dialog" aria-label="Manage sections" onClick={e => e.stopPropagation()}
-                className="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-[#0e0418] border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]" style={{ borderColor: EV.line }}>
+                className="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-3xl bg-[#0e0418] border-t p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]" style={{ borderColor: EV.line }}>
                 <div className="flex items-center justify-between mb-3">
                   <div className="text-sm font-black text-white" style={{ fontFamily: 'Outfit, sans-serif' }}>Manage {org.name}</div>
-                  <button onClick={() => setNavOpen(false)} className="p-2 rounded-full bg-white/5 text-white/70" aria-label="Close"><X size={16} /></button>
+                  <button onClick={() => setNavOpen(false)} className="tap min-w-[44px] min-h-[44px] rounded-full bg-white/10 text-white/80" aria-label="Close"><X size={18} /></button>
                 </div>
                 {navGroups.map(({ g, items }) => (
                   <div key={g} className="mb-4">
-                    <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[#FF8C00]/80 px-1 mb-1.5">{groupLabels[g]}</div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="text-[11px] font-black uppercase tracking-[0.18em] text-[#FF8C00]/90 px-1 mb-1.5">{groupLabels[g]}</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {items.map(n => (
                         <button key={n.key} onClick={() => go(n.key)} aria-current={section === n.key ? 'page' : undefined}
-                          className={`flex items-center gap-2.5 px-3 py-3 rounded-2xl text-[13px] text-left ${section === n.key ? 'bg-white text-black font-black' : 'bg-white/[0.04] text-white/80 border border-white/[0.06]'}`}>
+                          className={`min-h-[48px] flex items-center gap-2.5 px-3.5 py-3 rounded-2xl text-[13px] text-left ${section === n.key ? 'bg-white text-black font-black' : 'bg-white/[0.04] text-white/85 border border-white/[0.08]'}`}>
                           <n.icon size={16} className={section === n.key ? 'text-[#D40055] shrink-0' : 'text-[#FF8C00] shrink-0'} />
                           <span className="truncate flex-1">{n.label}</span>
                           <CountBadge n={n.badge || 0} />
@@ -399,7 +399,7 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
 
             {navGroups.map(({ g, items }, gi) => (
               <div key={g} className={gi ? 'mt-3 pt-3 border-t border-white/[0.06] lg:border-t-0 lg:pt-1' : ''}>
-                <div className="hidden lg:block text-[9px] font-black uppercase tracking-[0.24em] text-white/30 px-3 pb-1.5">{groupLabels[g]}</div>
+                <div className="hidden lg:block text-[11px] font-bold uppercase tracking-[0.18em] text-white/45 px-3 pb-1.5">{groupLabels[g]}</div>
                 {items.map(n => {
                   const activeItem = section === n.key;
                   return (
@@ -423,7 +423,7 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
             ))}
           </nav>
 
-          <div className="flex-1 min-w-0 overflow-y-auto scrollbar-hide p-4 sm:p-6 lg:p-10">
+          <div className="flex-1 min-w-0 overflow-y-auto scrollbar-hide p-4 sm:p-6 lg:p-10 pb-28 sm:pb-24">
             {current && section !== 'overview' && section !== 'mobilize' && section !== 'messages' && section !== 'multisite' && (
               <div className="mb-6">
                 <div className="hidden md:block text-[10px] font-black uppercase tracking-[0.25em] text-[#FF8C00] mb-1" style={{ fontFamily: 'Outfit, sans-serif' }}>
@@ -825,22 +825,23 @@ const PageIdentityStudio: React.FC<{
                 </div>
               ))}
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <input value={newSvc.label} onChange={e => setNewSvc(v => ({ ...v, label: e.target.value }))} placeholder="Service label" className="bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white" />
-              <input value={newSvc.day} onChange={e => setNewSvc(v => ({ ...v, day: e.target.value }))} placeholder="Sunday" className="bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white" />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input value={newSvc.label} onChange={e => setNewSvc(v => ({ ...v, label: e.target.value }))} placeholder="Service label" className="min-h-[44px] bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white" />
+              <input value={newSvc.day} onChange={e => setNewSvc(v => ({ ...v, day: e.target.value }))} placeholder="Sunday" className="min-h-[44px] bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-xs text-white" />
               <div className="flex gap-1.5">
-                <input value={newSvc.time} onChange={e => setNewSvc(v => ({ ...v, time: e.target.value }))} placeholder="10:00 AM" className="w-full bg-black/40 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-white" />
+                <input value={newSvc.time} onChange={e => setNewSvc(v => ({ ...v, time: e.target.value }))} placeholder="10:00 AM" className="w-full min-h-[44px] bg-black/40 border border-white/10 rounded-xl px-2.5 py-2 text-xs text-white" />
                 <button
                   type="button"
+                  aria-label="Add service time"
                   onClick={() => {
                     if (newSvc.label.trim()) {
                       setServices(ss => [...ss, { id: Math.random().toString(36).slice(2, 9), label: newSvc.label.trim(), day: newSvc.day.trim(), time: newSvc.time.trim() }]);
                       setNewSvc({ label: '', day: 'Sunday', time: '10:00 AM' });
                     }
                   }}
-                  className="px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black shrink-0"
+                  className="tap min-w-[44px] min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-black shrink-0"
                 >
-                  <Plus size={13} />
+                  <Plus size={15} />
                 </button>
               </div>
             </div>
@@ -1066,7 +1067,7 @@ const GivingPanel: React.FC<{ org: Organization; canManage: boolean; totals: Rec
   return (
     <div className="space-y-6">
       <div className={`${card} p-5`}>
-        <p className="text-[9px] font-semibold text-white/40">Total given</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-white/60">Total given</p>
         <p className="text-3xl font-black text-white mt-1">${total.toLocaleString()}</p>
         <div className="mt-3 grid sm:grid-cols-2 gap-2">
           {Object.entries(totals).map(([f, v]) => (
@@ -1098,7 +1099,7 @@ const GivingPanel: React.FC<{ org: Organization; canManage: boolean; totals: Rec
             <button type="button" onClick={async () => { const t = await auth.currentUser?.getIdToken(); if (t) connectStripe({ orgId: org.id, userIdToken: t }).catch(e => alert(e?.message || 'Could not start Stripe onboarding')); }}
               className="px-4 py-3 rounded-2xl bg-[#635bff] text-white text-[10px] font-semibold hover:brightness-110 shrink-0 whitespace-nowrap">Connect Stripe</button>
           </div>
-          {orgCanReceiveGiving(org) && <p className="text-[9px] font-semibold text-green-400 mb-3 flex items-center gap-1.5"><Check size={11} /> Payouts connected</p>}
+          {orgCanReceiveGiving(org) && <p className="text-[11px] font-semibold text-green-400 mb-3 flex items-center gap-1.5"><Check size={12} /> Payouts connected</p>}
           <input value={givingUrl} onChange={e => setGivingUrl(e.target.value)} placeholder="External giving link (optional — overrides native Stripe giving)" className={`${field} mb-5`} />
           <h3 className="text-[10px] font-semibold text-[#FF8C00] mb-1">Other ways to give</h3>
           <p className="text-[11px] text-white/50 mb-3">Keep what your church already uses. These show on your Give page and the money goes straight to your account there.</p>

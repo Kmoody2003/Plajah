@@ -89,15 +89,15 @@ const LoopPreview: React.FC<{ video: any; width: number; vertical?: boolean; cla
 };
 
 const LaneHeader: React.FC<{ icon: React.ReactNode; title: string; sub?: string; onMore?: () => void }> = ({ icon, title, sub, onMore }) => (
-  <div className="flex items-center justify-between mb-3">
-    <div className="flex items-center gap-2">
+  <div className="flex items-center justify-between gap-2 mb-3">
+    <div className="flex items-center gap-2 min-w-0">
       {icon}
-      <h2 className="text-xs font-black uppercase tracking-[0.2em] text-white">{title}</h2>
-      {sub && <span className="text-[9px] font-black uppercase tracking-widest text-white/30">{sub}</span>}
+      <h2 className="text-xs sm:text-sm font-black uppercase tracking-[0.16em] text-white truncate">{title}</h2>
+      {sub && <span className="text-[11px] font-bold uppercase tracking-wider truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{sub}</span>}
     </div>
     {onMore && (
-      <button onClick={onMore} className="flex items-center gap-0.5 text-[9px] font-black uppercase tracking-widest text-white/40 hover:text-white transition-colors">
-        See all <ChevronRight size={12} />
+      <button onClick={onMore} className="shrink-0 min-h-[44px] px-2 flex items-center gap-0.5 text-[11px] font-black uppercase tracking-wider hover:text-white transition-colors" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>
+        See all <ChevronRight size={14} />
       </button>
     )}
   </div>
@@ -160,37 +160,37 @@ const ReelloHomeTop: React.FC<Props> = ({ videos, liveFeeds, followedIds, onPlay
   return (
     <div className="mb-10 space-y-5">
       {/* Format switcher — the three things Reello is, with counts. Watch = this page. */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-        <span className="shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-black text-[10px] font-black uppercase tracking-widest">
-          <Play size={12} fill="currentColor" /> Watch
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        <span className="shrink-0 min-h-[44px] flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-black text-[11px] font-black uppercase tracking-wider">
+          <Play size={13} fill="currentColor" /> Watch
         </span>
-        <button onClick={() => onSetFormat('shorts')} className="shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/[0.06] border border-white/10 hover:bg-white/15 text-[10px] font-black uppercase tracking-widest transition-colors">
-          <Smartphone size={12} /> Shorts <span className="text-white/40">{shorts.length}</span>
+        <button onClick={() => onSetFormat('shorts')} className="shrink-0 min-h-[44px] flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/[0.06] border border-white/10 hover:bg-white/15 text-[11px] font-black uppercase tracking-wider transition-colors">
+          <Smartphone size={13} /> Shorts <span className="text-white/60">{shorts.length}</span>
         </button>
-        <button onClick={() => onSetFormat('live')} className={`shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-full border text-[10px] font-black uppercase tracking-widest transition-colors ${live.length ? 'bg-red-600/15 border-red-500/40 text-red-300 hover:bg-red-600/25' : 'bg-white/[0.06] border-white/10 hover:bg-white/15'}`}>
-          <span className={`w-2 h-2 rounded-full ${live.length ? 'bg-red-500 animate-pulse' : 'bg-white/30'}`} /> Live <span className={live.length ? 'text-red-300/70' : 'text-white/40'}>{live.length}</span>
+        <button onClick={() => onSetFormat('live')} className={`shrink-0 min-h-[44px] flex items-center gap-1.5 px-4 py-2 rounded-full border text-[11px] font-black uppercase tracking-wider transition-colors ${live.length ? 'bg-red-600/15 border-red-500/40 text-red-300 hover:bg-red-600/25' : 'bg-white/[0.06] border-white/10 hover:bg-white/15'}`}>
+          <span className={`w-2 h-2 rounded-full ${live.length ? 'bg-red-500 animate-pulse' : 'bg-white/40'}`} /> Live <span className={live.length ? 'text-red-200' : 'text-white/60'}>{live.length}</span>
         </button>
       </div>
 
       {/* Creators — one avatar per person, ring shows what they have right now. */}
       {creators.length > 0 && (
-        <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1">
+        <div className="flex gap-3.5 sm:gap-4 overflow-x-auto no-scrollbar pb-1">
           {creators.map(c => (
             <button
               key={c.uid}
               onClick={() => c.live && c.feed ? onOpenLive(c.feed) : onVisitUser?.(c.uid)}
-              className="shrink-0 w-16 flex flex-col items-center gap-1.5 group"
+              className="shrink-0 w-[68px] min-h-[44px] flex flex-col items-center gap-1.5 group"
               title={c.live ? `${c.name} is live` : `${c.name} · ${c.kind}`}
             >
               <span className={`relative w-14 h-14 rounded-full p-[2px] ${c.live ? 'bg-red-500' : 'bg-gradient-to-tr from-small-orange to-pink-500'}`}>
                 <span className="block w-full h-full rounded-full overflow-hidden bg-zinc-900 ring-2 ring-black">
                   <UserAvatar uid={c.uid} src={c.photo ? (thumbUrl(c.photo, THUMB.micro) || c.photo) : null} alt="" loading="lazy" decoding="async"
                     onError={c.photo ? onThumbError(c.photo) : undefined} className="w-full h-full object-cover"
-                    fallback={<span className="w-full h-full flex items-center justify-center"><Users size={16} className="text-white/30" /></span>} />
+                    fallback={<span className="w-full h-full flex items-center justify-center"><Users size={16} className="text-white/40" /></span>} />
                 </span>
-                {c.live && <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 rounded bg-red-600 text-[7px] font-black uppercase tracking-widest leading-tight py-0.5">Live</span>}
+                {c.live && <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 rounded bg-red-600 text-[10px] font-black uppercase tracking-wider leading-tight py-0.5 text-white">Live</span>}
               </span>
-              <span className="w-full text-[8px] font-bold uppercase tracking-wider text-white/50 group-hover:text-white truncate text-center">{c.name}</span>
+              <span className="w-full text-[11px] font-bold tracking-wide group-hover:text-white truncate text-center" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.65))' }}>{c.name}</span>
             </button>
           ))}
         </div>
@@ -203,20 +203,20 @@ const ReelloHomeTop: React.FC<Props> = ({ videos, liveFeeds, followedIds, onPlay
           <LaneHeader icon={<Sparkles size={14} className="text-small-orange" />} title="Watch" sub={hero?.why} />
           {heroV ? (
             <div
-              className="relative flex-1 min-h-[15rem] lg:min-h-[28rem] rounded-[1.75rem] overflow-hidden cursor-pointer group shadow-2xl ring-1 ring-white/10"
+              className="relative flex-1 min-h-[16rem] sm:min-h-[20rem] lg:min-h-[28rem] rounded-[1.75rem] overflow-hidden cursor-pointer group shadow-2xl ring-1 ring-white/10"
               onClick={() => onPlay(heroV)}
             >
               <LoopPreview video={heroV} width={640} className="scale-[1.02] group-hover:scale-105 transition-transform duration-700" />
-              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-              <div className="absolute bottom-0 inset-x-0 p-5 sm:p-7 flex items-end justify-between gap-4">
+              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent" />
+              <div className="absolute bottom-0 inset-x-0 p-4 sm:p-7 flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
                 <div className="min-w-0">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-white/60 mb-1.5 truncate">{heroV.artist || heroV.ownerName || 'Creator'}</p>
-                  <h3 className="text-2xl sm:text-4xl font-black uppercase tracking-tight leading-[1.05] line-clamp-2 drop-shadow-lg">{heroV.title}</h3>
-                  <p className="mt-2 text-[9px] font-bold uppercase tracking-widest text-white/40">{fmt(heroV.playsCount)} views · {fmt(heroV.likesCount)} likes</p>
+                  <p className="text-[11px] font-black uppercase tracking-wider text-white/75 mb-1 truncate">{heroV.artist || heroV.ownerName || 'Creator'}</p>
+                  <h3 className="text-xl sm:text-3xl lg:text-4xl font-black uppercase tracking-tight leading-[1.08] line-clamp-2 drop-shadow-lg text-white">{heroV.title}</h3>
+                  <p className="mt-1.5 text-[11px] font-bold uppercase tracking-wider text-white/65">{fmt(heroV.playsCount)} views · {fmt(heroV.likesCount)} likes</p>
                 </div>
                 <button
                   onClick={e => { e.stopPropagation(); onPlay(heroV); }}
-                  className="shrink-0 flex items-center gap-2 px-5 sm:px-7 py-3 sm:py-4 bg-white text-black rounded-2xl font-black text-[10px] uppercase tracking-widest hover:bg-small-orange hover:text-white transition-colors shadow-2xl"
+                  className="w-full sm:w-auto min-h-[44px] shrink-0 flex items-center justify-center gap-2 px-5 sm:px-7 py-3 bg-white text-black rounded-full font-black text-xs uppercase tracking-wider hover:bg-small-orange hover:text-white transition-colors shadow-2xl"
                 >
                   <Play size={15} fill="currentColor" /> Watch
                 </button>
@@ -228,7 +228,7 @@ const ReelloHomeTop: React.FC<Props> = ({ videos, liveFeeds, followedIds, onPlay
         {/* SHORTS */}
         <div className="min-w-0 flex flex-col">
           <LaneHeader icon={<Smartphone size={14} className="text-pink-400" />} title="Shorts" onMore={() => onSetFormat('shorts')} />
-          <div className="flex-1 flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory">
+          <div className="flex-1 flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1">
             {shorts.map(s => (
               <button
                 key={s.id}
@@ -238,13 +238,13 @@ const ReelloHomeTop: React.FC<Props> = ({ videos, liveFeeds, followedIds, onPlay
                 <LoopPreview video={s} width={320} vertical className="group-hover:scale-105 transition-transform duration-500" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-black/20" />
                 <div className="absolute bottom-0 inset-x-0 p-3.5">
-                  <p className="text-[8px] font-black uppercase tracking-widest text-white/60 truncate">{(s as any).artist || (s as any).ownerName || 'Creator'}</p>
-                  <h4 className="text-[11px] font-black uppercase tracking-wide leading-tight line-clamp-2 mt-0.5">{s.title}</h4>
-                  <p className="mt-1 text-[8px] font-bold uppercase tracking-widest text-white/40">{fmt(s.playsCount)} views</p>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-white/75 truncate">{(s as any).artist || (s as any).ownerName || 'Creator'}</p>
+                  <h4 className="text-xs font-black uppercase tracking-wide leading-tight line-clamp-2 mt-0.5 text-white">{s.title}</h4>
+                  <p className="mt-1 text-[11px] font-semibold text-white/65">{fmt(s.playsCount)} views</p>
                 </div>
               </button>
             ))}
-            {!shorts.length && <div className="flex-1 rounded-[1.5rem] bg-white/[0.03] border border-dashed border-white/10 flex items-center justify-center text-[9px] font-black uppercase tracking-widest text-white/25">No shorts yet</div>}
+            {!shorts.length && <div className="flex-1 min-h-[120px] rounded-[1.5rem] bg-white/[0.03] border border-dashed border-white/10 flex items-center justify-center text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.55))' }}>No shorts yet</div>}
           </div>
         </div>
 
@@ -259,32 +259,32 @@ const ReelloHomeTop: React.FC<Props> = ({ videos, liveFeeds, followedIds, onPlay
             {live.slice(0, 4).map(f => {
               const viewers = (f as any).viewerCount;
               return (
-                <button key={f.id} onClick={() => onOpenLive(f)} className="flex items-center gap-3 p-2.5 rounded-2xl hover:bg-white/[0.06] text-left transition-colors group">
+                <button key={f.id} onClick={() => onOpenLive(f)} className="min-h-[56px] flex items-center gap-3 p-2.5 rounded-2xl hover:bg-white/[0.06] text-left transition-colors group">
                   <span className="relative shrink-0 w-12 h-12 rounded-full p-[2px] bg-red-500">
                     <span className="block w-full h-full rounded-full overflow-hidden bg-zinc-900 ring-2 ring-black">
                       <UserAvatar uid={f.ownerId} src={f.ownerPhoto ? (thumbUrl(f.ownerPhoto, THUMB.micro) || f.ownerPhoto) : null} alt="" loading="lazy" decoding="async"
                         onError={f.ownerPhoto ? onThumbError(f.ownerPhoto) : undefined} className="w-full h-full object-cover"
-                        fallback={<span className="w-full h-full flex items-center justify-center"><Radio size={16} className="text-white/30" /></span>} />
+                        fallback={<span className="w-full h-full flex items-center justify-center"><Radio size={16} className="text-white/40" /></span>} />
                     </span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[10px] font-black uppercase tracking-wide truncate group-hover:text-red-300 transition-colors">{f.title}</span>
-                    <span className="block text-[9px] font-bold text-white/40 truncate">{f.ownerName}</span>
+                    <span className="block text-xs font-black uppercase tracking-wide truncate group-hover:text-red-300 transition-colors text-white">{f.title}</span>
+                    <span className="block text-[11px] font-semibold truncate" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{f.ownerName}</span>
                     {typeof viewers === 'number' && viewers > 0 && (
-                      <span className="mt-0.5 inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-widest text-red-300"><Eye size={10} /> {fmt(viewers)} watching</span>
+                      <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold text-red-300"><Eye size={11} /> {fmt(viewers)} watching</span>
                     )}
                   </span>
-                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-red-600 text-[7px] font-black uppercase tracking-widest">Live</span>
+                  <span className="shrink-0 px-2 py-0.5 rounded-full bg-red-600 text-[10px] font-black uppercase tracking-wider text-white">Live</span>
                 </button>
               );
             })}
             {!live.length && (
-              <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 px-4">
-                <Radio size={30} className="text-white/15" />
-                <p className="text-[10px] font-black uppercase tracking-widest text-white/30">Nobody is live right now</p>
-                <p className="text-[10px] text-white/25 leading-relaxed">Streams show up here the moment they start.</p>
+              <div className="flex-1 py-6 flex flex-col items-center justify-center text-center gap-3 px-4">
+                <Radio size={30} className="text-white/25" />
+                <p className="text-xs font-black uppercase tracking-wider" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>Nobody is live right now</p>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--pj-text-faint, rgba(255,255,255,0.48))' }}>Streams show up here the moment they start.</p>
                 {onGoLive && (
-                  <button onClick={onGoLive} className="mt-1 px-4 py-2 rounded-xl bg-red-600/80 hover:bg-red-600 text-[9px] font-black uppercase tracking-widest transition-colors">Go live</button>
+                  <button onClick={onGoLive} className="mt-1 min-h-[44px] px-5 py-2.5 rounded-full bg-red-600/85 hover:bg-red-600 text-xs font-black uppercase tracking-wider text-white transition-colors">Go live</button>
                 )}
               </div>
             )}

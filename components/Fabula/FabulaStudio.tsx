@@ -21,6 +21,8 @@ import { UserProfile } from '../../types';
 import '../../styles/fabula-studio.css';
 import { Button } from '../ui';
 import SetToCutAssembly from './SetToCutAssembly';
+import { useFabulaViewport } from './FabulaMobileShell';
+import FabulaSecondScreen from './FabulaSecondScreen';
 import {
   FilmProductionProvider,
   ProductionHubTab,
@@ -136,6 +138,8 @@ const FabulaStudioInner: React.FC<Props> = ({
   onOpenEditor,
 }) => {
   const { prod, scenes } = useProd();
+  const studioViewport = useFabulaViewport();
+  const [secondScreenModalOpen, setSecondScreenModalOpen] = useState(false);
   const [currentStage, setCurrentStage] = useState<StudioStage>(initialStage);
   // Embedded, the NLE tab only jumps back to the host editor — so Post opens on Set-to-Cut.
   const [activeSubtab, setActiveSubtab] = useState<string>(
@@ -276,6 +280,15 @@ const FabulaStudioInner: React.FC<Props> = ({
         </nav>
 
         <div className="fs-hdr-right">
+          <Button
+            variant="secondary"
+            size="xs"
+            icon={<Smartphone size={12} />}
+            onClick={() => setSecondScreenModalOpen(true)}
+            title="Pair a phone or second screen as Fabula Remote / Program Monitor"
+          >
+            <span className="fs-label">2nd Screen</span>
+          </Button>
           {onOpenChoraManager && <Button variant="secondary" size="xs" icon={<Music2 size={12} />} onClick={onOpenChoraManager} title="Open Music Artist Manager in Chora"><span className="fs-label">Chora Manager</span></Button>}
           {onOpenWritersDesk && <Button variant="secondary" size="xs" icon={<BookOpen size={12} />} onClick={onOpenWritersDesk} title="Open The Writer's Desk in Lorea"><span className="fs-label">Writer's Desk</span></Button>}
         </div>
@@ -293,7 +306,10 @@ const FabulaStudioInner: React.FC<Props> = ({
         <div className="fs-tab-hint" style={{ ['--stage' as any]: stageMeta.color }}>{stageMeta.subtitle}</div>
       </div>
 
-      <main className={isNle && !emptyState ? 'fs-main fs-main--bleed' : 'fs-main'}>
+      <main
+        className={isNle && !emptyState ? 'fs-main fs-main--bleed' : 'fs-main'}
+        data-fabula-viewport={studioViewport.mode}
+      >
         {emptyState ? emptyState : (
           <>
             {!isNle && <div className="fs-workspace">{bar}{clock}</div>}
@@ -305,6 +321,42 @@ const FabulaStudioInner: React.FC<Props> = ({
           </>
         )}
       </main>
+
+      {secondScreenModalOpen && (
+        <div
+          role="dialog"
+          aria-label="Fabula Second-Screen Companion"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9990,
+            background: 'rgba(0,0,0,0.68)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSecondScreenModalOpen(false);
+          }}
+        >
+          <div
+            style={{
+              width: 440,
+              maxWidth: '96vw',
+              height: 700,
+              maxHeight: '90vh',
+              borderRadius: 24,
+              overflow: 'hidden',
+              border: '1px solid var(--pj-border, rgba(255,255,255,0.14))',
+              boxShadow: '0 24px 64px rgba(0,0,0,0.6)',
+            }}
+          >
+            <FabulaSecondScreen onBack={() => setSecondScreenModalOpen(false)} />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

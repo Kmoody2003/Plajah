@@ -84,6 +84,9 @@ import { TimelineView } from './timeline/TimelineView';
 import { MixerView } from './mixer/MixerView';
 import { ProjectView } from './project/ProjectView';
 import { BeatsMobileShell } from './mobile/BeatsMobileShell';
+import { StudioRemoteCompanion } from './StudioRemoteCompanion';
+import { useStudioRemote } from './useStudioRemote';
+import { classifyStudioLayout } from '../../../services/melos/wirelessStudioLink';
 import { useViewport } from '../../../hooks/useViewport';
 import { InstrumentPicker } from './instrument/InstrumentPicker';
 import { PresetAuditionGallery } from './instrument/PresetAuditionGallery';
@@ -587,6 +590,34 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
 
   const transportActionsRef = React.useRef({ play: handlePlay, stop: handleStop, toggleRecord: handleToggleRecord });
   transportActionsRef.current = { play: handlePlay, stop: handleStop, toggleRecord: handleToggleRecord };
+
+  // Wireless MEKA MIDI Pads & Second-Screen Companion link (host mode + ?studioPair= auto-join).
+  const [showRemote, setShowRemote] = useState(false);
+  const remote = useStudioRemote({
+    doc,
+    beats: snap.beats,
+    running: snap.running,
+    recording,
+    metronomeOn,
+    selectedPad,
+    meters: snap.meters,
+    onSelectPad: setSelectedPad,
+    onMutate: mutate,
+    onPlay: handlePlay,
+    onStop: handleStop,
+    onToggleRecord: handleToggleRecord,
+    onToggleMetronome: () => setMetronomeOn((v) => !v),
+    onUndo: undo,
+    onPlayFrom: (fromBeats) => {
+      setPlayMode('song');
+      setSongStartBeats(fromBeats);
+      void BeatsEngine.get().prepareInstruments().then(() => BeatsEngine.get().play('song', { fromBeats }));
+    },
+    flash,
+  });
+  useEffect(() => {
+    if (remote.pendingPairCodeFromUrl) setShowRemote(true);
+  }, [remote.pendingPairCodeFromUrl]);
 
   // Space = play/stop, the one shortcut every DAW agrees on.
   useEffect(() => {
@@ -1234,10 +1265,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     ] as MenuNode<string>[];
   });
 
-  // The phone morph — the SAME GrooveDoc, folded into focused full-screen MODES. Gated on the live
-  // viewport so the desktop layout below is never touched. Modals (instrument picker, EQ, Muse,
-  // grooves) still mount from the shared tail after the branch, so nothing phone-specific is lost.
-  if (vp.isPhone) {
+  // The responsive morph — the SAME GrooveDoc, tailored to Phone Portrait, Phone Landscape, and
+  // Foldable Open two-pane layouts. Desktop (>= 1025px) stays completely untouched below.
+  const layoutMode = classifyStudioLayout(vp.width, vp.height, {
+    foldMode: vp.foldMode,
+    foldPosture: vp.foldPosture,
+    maxTouchPoints: typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+  });
+
+  if (layoutMode !== 'desktop') {
     return (
       <>
         <BeatsMobileShell
@@ -1252,23 +1288,40 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           meters={snap.meters}
           limiterReduction={snap.limiterReduction}
           recording={recording}
+          layoutMode={layoutMode}
           onMutate={mutate}
           onSelectPad={setSelectedPad}
+          onSelectPattern={setActivePatternId}
           onPlay={handlePlay}
           onStop={handleStop}
           onToggleRecord={handleToggleRecord}
           onSetPlayMode={setPlayMode}
           onPlayFrom={(fromBeats) => { setPlayMode('song'); setSongStartBeats(fromBeats); void BeatsEngine.get().prepareInstruments().then(() => BeatsEngine.get().play('song', { fromBeats })); }}
+          onBounce={() => { void handleBounce(); }}
+          busy={busy}
           onLoadSampleFile={(padIdx, file) => { void loadSampleFile(padIdx, file); }}
           melosSamples={melosSamples}
           onLoadMelosSample={(padIdx, ref) => { void loadMelosSample(padIdx, ref); }}
           onOpenInstrument={(id) => setOpenInstrumentId(id)}
           onAddInstrument={(dest?: 'meka' | 'track') => { setInstrumentDest(dest || 'meka'); setShowInstrumentPicker(true); }}
+          onOpenSoundGallery={() => setShowSoundGallery(true)}
+          onOpenRemote={() => setShowRemote(true)}
+          remoteConnectedCount={remote.status?.peers.length ?? 0}
+          remoteRttMs={remote.status?.rttMs ?? null}
           onClose={onClose}
           hideClose={embedded}
           embedded={embedded}
           headerRef={phoneHeaderRef}
           headerSlot={grooveDock(phoneHeaderRef, 'inline')}
+        />
+        <StudioRemoteCompanion
+          open={showRemote}
+          initialTab={remote.pendingPairCodeFromUrl ? 'join' : 'host'}
+          initialCode={remote.pendingPairCodeFromUrl}
+          projectName={doc.name || 'Chora Studio'}
+          activeGroupIndex={Math.floor(selectedPad / 16)}
+          hostApi={remote}
+          onClose={() => { setShowRemote(false); remote.clearPendingPairCode(); }}
         />
         {showInstrumentPicker && (
           <InstrumentPicker
@@ -1319,6 +1372,32 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           if (isSuite(t.instrument?.type as InstrumentType)) return <VelaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           return <InstrumentPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
         })()}
+        {showSoundGallery && (
+          <PresetAuditionGallery
+            initialBpm={doc.bpm}
+            activeTrack={openTrack ?? armedTrack}
+            onAddTrackWithPreset={(engine, presetId, presetName) => {
+              let newId = '';
+              mutate((d) => {
+                newId = addInstrument(d, engine);
+                applyPresetToDoc(d, newId, presetId);
+                for (const t of d.arrangement) {
+                  if (t.kind === 'instrument') t.armed = t.id === newId;
+                }
+              });
+              void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
+              flash(`Added “${presetName}” (${instrumentLabel(engine)}) to Song`);
+            }}
+            onLoadIntoActiveTrack={(presetId) => {
+              const target = openTrack ?? armedTrack;
+              if (!target) return;
+              let ok = false;
+              mutate((d) => { ok = applyPresetToDoc(d, target.id, presetId); });
+              if (ok) pushTrackPatch(target.id);
+            }}
+            onClose={() => setShowSoundGallery(false)}
+          />
+        )}
         {showEq && <SpectraPanel doc={doc} onMutate={mutate} onClose={() => setShowEq(false)} />}
         {showLibrary && <MuseLibrary doc={doc} onMutate={mutate} onClose={() => setShowLibrary(false)} />}
       </>
@@ -1448,6 +1527,9 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         onToggleTempo={() => { if (view !== 'timeline') setView('timeline'); toggleTempoLane(); }}
         onOpenSoundGallery={() => setShowSoundGallery((v) => !v)}
         soundGalleryOpen={showSoundGallery}
+        onOpenRemote={() => setShowRemote(true)}
+        remoteConnectedCount={remote.status?.peers.length ?? 0}
+        remoteRttMs={remote.status?.rttMs ?? null}
         onOpenProject={onOpenProject ?? (() => setView('project'))}
         recordSlot={(
           <button onClick={() => setShowInputs((v) => !v)} title="Hardware inputs — record a console or interface, many tracks at once"
@@ -1984,6 +2066,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       )}
 
       {showMidi && <MidiLearnPanel onClose={() => setShowMidi(false)} />}
+      <StudioRemoteCompanion
+        open={showRemote}
+        initialTab={remote.pendingPairCodeFromUrl ? 'join' : 'host'}
+        initialCode={remote.pendingPairCodeFromUrl}
+        projectName={doc.name || 'Chora Studio'}
+        activeGroupIndex={Math.floor(selectedPad / 16)}
+        hostApi={remote}
+        onClose={() => { setShowRemote(false); remote.clearPendingPairCode(); }}
+      />
       <ModulatorHost doc={doc} onMutate={mutate} />
       {showInputs && <HardwareInputsPanel doc={doc} mutate={mutate} recording={recording} onClose={() => setShowInputs(false)} />}
       {showVoice && <VoicePanel doc={doc} mutate={mutate} isRecording={() => recordingRef.current} onClose={() => setShowVoice(false)} />}

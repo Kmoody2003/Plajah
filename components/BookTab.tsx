@@ -915,7 +915,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
 
   if (loreaMode === 'WRITERS_DESK') {
     return (
-      <div className="flex-1 w-full pb-32 lg:pb-40">
+      <div className="flex-1 min-w-0 w-full overflow-x-hidden pb-32 sm:pb-28 lg:pb-40">
         <WritersDesk onBackToLibrary={() => setLoreaMode('LIBRARY')} onOpenNewsroom={() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'JOURNALIST_DESK' } }))} />
       </div>
     );
@@ -924,7 +924,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
   return (
     <div
       ref={loreaRootRef}
-      className="lorea-landing-root relative overflow-hidden flex-1 w-full pb-32 lg:pb-40"
+      className="lorea-landing-root relative min-w-0 w-full overflow-x-hidden flex-1 pb-32 sm:pb-28 lg:pb-40"
       data-lt={loreaTheme === 'plajah' ? undefined : loreaTheme}
     >
       {bookMenu.node}
@@ -1014,8 +1014,8 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
         .lorea-type-ticker.alt {
           animation: lorea-typewriter-loop-b 11s steps(48, end) infinite, lorea-caret-pulse 0.75s step-end infinite;
         }
-        .lorea-landing-root .wrap{position:relative;z-index:2;max-width:1180px;margin-inline:auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-        .lorea-landing-root .eyebrow{font:700 10px var(--f-display);letter-spacing:.5em;text-transform:uppercase;color:var(--sec)}
+        .lorea-landing-root .wrap{position:relative;z-index:2;max-width:1180px;margin-inline:auto;min-width:0;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+        .lorea-landing-root .eyebrow{font:700 11px var(--f-display);letter-spacing:.28em;text-transform:uppercase;color:var(--sec)}
         .lorea-landing-root .disp{font-family:var(--f-display);font-weight:900;letter-spacing:-.045em;line-height:.95;text-wrap:balance}
         .lorea-landing-root .glass{background:var(--card);border:1px solid var(--bd);border-radius:28px;backdrop-filter:blur(14px) saturate(180%);-webkit-backdrop-filter:blur(14px) saturate(180%);box-shadow:0 20px 50px -20px rgba(0,0,0,.45)}
         .lorea-landing-root .nav{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-block:22px;flex-wrap:wrap}
@@ -1069,14 +1069,14 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
         .lorea-landing-root .bk.flip .leaf.front{transform:rotateY(-180deg)}
         .lorea-landing-root .bk.flip .leaf.back{transform:rotateY(0deg)}
         .lorea-landing-root .player{margin:18px auto 0;width:fit-content;max-width:100%;display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:6px 10px;border-radius:999px;white-space:nowrap}
-        .lorea-landing-root .playbtn{flex:none;width:36px;height:36px;border-radius:50%;border:0;background:var(--acc);color:var(--accfg);display:grid;place-items:center;cursor:pointer;transition:transform .15s}
+        .lorea-landing-root .playbtn{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:var(--acc);color:var(--accfg);display:grid;place-items:center;cursor:pointer;transition:transform .15s}
         .lorea-landing-root .playbtn:hover{transform:scale(1.05)}
         .lorea-landing-root .bars{display:flex;gap:2.5px;align-items:center;height:18px;flex:none}
         .lorea-landing-root .bars b{width:2.5px;height:30%;border-radius:2px;background:var(--sec);opacity:.8}
         .lorea-landing-root .playing .bars b{animation:lorea-mb 1s ease-in-out infinite}
         .lorea-landing-root .bars b:nth-child(2n){animation-delay:.2s!important}.lorea-landing-root .bars b:nth-child(3n){animation-delay:.45s!important}
         @keyframes lorea-mb{0%,100%{height:20%}50%{height:100%}}
-        .lorea-landing-root .turnbtn{flex:none;font:800 10.5px var(--f-display);letter-spacing:.14em;text-transform:uppercase;color:var(--fg);background:transparent;border:1px solid var(--bd);padding:8px 13px;border-radius:99px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:border-color .15s,background .15s}
+        .lorea-landing-root .turnbtn{flex:none;min-height:44px;font:800 11px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--fg);background:transparent;border:1px solid var(--bd);padding:8px 14px;border-radius:99px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:border-color .15s,background .15s;touch-action:manipulation}
         .lorea-landing-root .turnbtn:hover{border-color:var(--acc);background:rgba(255,255,255,.05)}
         .lorea-landing-root section.s{padding-block:72px;border-top:1px solid var(--bd)}
         .lorea-landing-root .s h2{font-size:clamp(32px,5vw,60px);margin-top:14px;max-width:18ch}
@@ -1125,21 +1125,21 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
         .lorea-landing-root .search svg{width:16px;height:16px;color:var(--dim);flex:none}
         .lorea-landing-root .search input{all:unset;flex:1;min-width:0;font:700 14px var(--f-display);color:var(--fg)}
         .lorea-landing-root .search input::placeholder{color:var(--dim)}
-        .lorea-landing-root .rail{display:inline-flex;max-width:100%;gap:3px;padding:5px;margin-top:26px;border-radius:99px;background:var(--rail);border:1px solid var(--rail-bd);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);overflow-x:auto;scrollbar-width:none}
+        .lorea-landing-root .rail{display:inline-flex;max-width:100%;gap:4px;padding:5px;margin-top:26px;border-radius:99px;background:var(--rail);border:1px solid var(--rail-bd);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);overflow-x:auto;scrollbar-width:none}
         .lorea-landing-root .rail::-webkit-scrollbar,.lorea-landing-root .pills::-webkit-scrollbar,.lorea-landing-root .car::-webkit-scrollbar{display:none}
-        .lorea-landing-root .rail button{flex:none;display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 16px;border-radius:99px;border:1px solid transparent;background:transparent;color:var(--fg);font:700 11px var(--f-display);letter-spacing:.05em;opacity:.65;cursor:pointer;transition:opacity .2s,border-color .2s,background .2s}
+        .lorea-landing-root .rail button{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 16px;border-radius:99px;border:1px solid transparent;background:transparent;color:var(--fg);font:700 12px var(--f-display);letter-spacing:.04em;opacity:.75;cursor:pointer;white-space:nowrap;transition:opacity .2s,border-color .2s,background .2s;touch-action:manipulation}
         .lorea-landing-root .rail button:hover{opacity:1;border-color:var(--sec);background:var(--card)}
         .lorea-landing-root .rail button[aria-selected="true"]{background-image:var(--grad);color:#fff;font-weight:900;opacity:1}
         .lorea-landing-root .pills{display:flex;gap:10px;margin-top:22px;overflow-x:auto;padding-bottom:6px;scroll-behavior:smooth;scrollbar-width:none}
-        .lorea-landing-root .pills button{flex:none;padding:14px 26px;border-radius:99px;border:1px solid var(--bd);background:var(--card);color:var(--dim);font:900 10px var(--f-display);letter-spacing:.2em;text-transform:uppercase;white-space:nowrap;cursor:pointer;transition:all .25s}
+        .lorea-landing-root .pills button{flex:none;min-height:44px;padding:10px 20px;border-radius:99px;border:1px solid var(--bd);background:var(--card);color:var(--dim);font:800 11px var(--f-display);letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;cursor:pointer;transition:all .25s;touch-action:manipulation}
         .lorea-landing-root .pills button:hover{color:var(--fg)}
-        .lorea-landing-root .pills button[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:var(--accfg);transform:scale(1.05);box-shadow:0 14px 30px -10px var(--glow)}
+        .lorea-landing-root .pills button[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:var(--accfg);box-shadow:0 14px 30px -10px var(--glow)}
         .lorea-landing-root .row{margin-top:34px}
-        .lorea-landing-root .rowhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+        .lorea-landing-root .rowhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
         .lorea-landing-root .rowhead h3{font:900 clamp(20px,2.4vw,28px) var(--f-display);letter-spacing:-.03em}
-        .lorea-landing-root .rowhead small{display:block;font:500 10px var(--f-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--sec);margin-bottom:4px}
+        .lorea-landing-root .rowhead small{display:block;font:600 11px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--sec);margin-bottom:4px}
         .lorea-landing-root .arrows{display:flex;gap:8px;flex:none}
-        .lorea-landing-root .arrows button{width:40px;height:40px;border-radius:50%;border:1px solid var(--bd);background:var(--card);color:var(--fg);display:grid;place-items:center;cursor:pointer}
+        .lorea-landing-root .arrows button{width:44px;height:44px;border-radius:50%;border:1px solid var(--bd);background:var(--card);color:var(--fg);display:grid;place-items:center;cursor:pointer;touch-action:manipulation}
         .lorea-landing-root .arrows button:hover{border-color:var(--acc)}
         .lorea-landing-root .car{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;padding:14px 4px 22px;margin-inline:-4px;scrollbar-width:none}
         .lorea-landing-root .bookc{flex:none;width:clamp(150px,19vw,210px);scroll-snap-align:start;cursor:pointer}
@@ -1147,19 +1147,20 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
         .lorea-landing-root .bookc:hover .cover{transform:translateY(-8px);outline-color:var(--acc)}
         .lorea-landing-root .cover:before{content:"";position:absolute;inset:0;background:radial-gradient(120% 60% at 20% 0%,rgba(255,255,255,.22),transparent 60%);z-index:1;pointer-events:none}
         .lorea-landing-root .cover b{position:relative;z-index:2;font:900 clamp(18px,2.2vw,26px)/.98 var(--f-display);letter-spacing:-.04em;text-transform:uppercase;color:#fff;text-wrap:balance;text-shadow:0 2px 12px rgba(0,0,0,.65)}
-        .lorea-landing-root .cover i{position:relative;z-index:2;font:500 9px var(--f-mono);letter-spacing:.16em;text-transform:uppercase;font-style:normal;color:rgba(255,255,255,.85);text-shadow:0 1px 8px rgba(0,0,0,.75)}
-        .lorea-landing-root .cover em{position:absolute;z-index:3;top:12px;right:12px;font:900 8px var(--f-display);letter-spacing:.18em;text-transform:uppercase;font-style:normal;background:rgba(0,0,0,.65);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.16);padding:6px 9px;border-radius:10px;color:#fff;opacity:0;transition:opacity .3s}
+        .lorea-landing-root .cover i{position:relative;z-index:2;font:600 11px var(--f-mono);letter-spacing:.12em;text-transform:uppercase;font-style:normal;color:rgba(255,255,255,.88);text-shadow:0 1px 8px rgba(0,0,0,.75)}
+        .lorea-landing-root .cover em{position:absolute;z-index:3;top:10px;right:10px;font:800 10px var(--f-display);letter-spacing:.12em;text-transform:uppercase;font-style:normal;background:rgba(0,0,0,.72);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.18);padding:5px 9px;border-radius:10px;color:#fff;opacity:0;transition:opacity .3s}
         .lorea-landing-root .bookc:hover .cover em{opacity:1}
+        @media (hover:none){.lorea-landing-root .cover em{opacity:0.92}}
         .lorea-landing-root .bookc h4{margin:14px 6px 0;font:900 15px var(--f-display);letter-spacing:-.03em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-        .lorea-landing-root .bookc p{margin:2px 6px 0;font:900 9px var(--f-display);letter-spacing:.18em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .lorea-landing-root .bookc p{margin:3px 6px 0;font:700 11px var(--f-display);letter-spacing:.12em;text-transform:uppercase;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         .lorea-landing-root .empty{padding:34px;border:1px dashed var(--bd);border-radius:28px;color:var(--dim);flex:1}
-        .lorea-landing-root .sample{font:500 10px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim);margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+        .lorea-landing-root .sample{font:600 11px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
         .lorea-landing-root .cm{display:grid;grid-template-columns:1.05fr 1fr;gap:36px;margin-top:40px;align-items:start}
         .lorea-landing-root .cm>*{min-width:0}
         .lorea-landing-root .rdr{padding:20px;border-radius:36px}
         .lorea-landing-root .rdrbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
         .lorea-landing-root .rdrbar .rail{margin-top:0}
-        .lorea-landing-root .dir{font:700 11px var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--fg);background:transparent;border:1px solid var(--rail-bd);border-radius:99px;padding:9px 14px;cursor:pointer}
+        .lorea-landing-root .dir{min-height:44px;font:700 11px var(--f-display);letter-spacing:.1em;text-transform:uppercase;color:var(--fg);background:transparent;border:1px solid var(--rail-bd);border-radius:99px;padding:9px 14px;cursor:pointer;touch-action:manipulation}
         .lorea-landing-root .dir[aria-pressed="true"]{border-color:var(--acc);color:var(--sec)}
         .lorea-landing-root .rdrstage{margin-top:16px;border-radius:20px;background:#0b0010;padding:16px;height:min(62vw,430px);display:flex;gap:6px;justify-content:center;align-items:center;overflow:hidden}
         .lorea-landing-root .rdrstage.webtoon{display:block;overflow-y:auto;padding:0 16px;scrollbar-width:thin}
@@ -1169,21 +1170,21 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
         .lorea-landing-root .cpg i{display:block;background:linear-gradient(150deg,hsl(var(--h) 65% 55%),hsl(calc(var(--h) + 50) 60% 28%));border:2px solid #111}
         .lorea-landing-root .cpg i:nth-child(1){grid-column:span 2}
         .lorea-landing-root .cpg span{position:absolute;left:12%;top:40%;max-width:60%;background:#fff;border:2px solid #111;border-radius:14px;padding:4px 8px;font:800 11px/1.2 var(--f-display);transform:rotate(-2deg)}
-        .lorea-landing-root .cpg small{position:absolute;bottom:2px;right:8px;font:500 9px var(--f-mono);opacity:.5}
-        .lorea-landing-root .rdrfoot{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:14px;font:500 11px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
-        .lorea-landing-root .rdrfoot button{width:40px;height:40px;border-radius:50%;border:1px solid var(--bd);background:var(--card);color:var(--fg);cursor:pointer;display:grid;place-items:center}
+        .lorea-landing-root .cpg small{position:absolute;bottom:2px;right:8px;font:600 11px var(--f-mono);opacity:.65}
+        .lorea-landing-root .rdrfoot{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:14px;font:600 11px var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+        .lorea-landing-root .rdrfoot button{width:44px;height:44px;border-radius:50%;border:1px solid var(--bd);background:var(--card);color:var(--fg);cursor:pointer;display:grid;place-items:center;touch-action:manipulation}
         .lorea-landing-root .rdrfoot button:disabled{opacity:.3;cursor:default}
         .lorea-landing-root .note2{color:var(--dim);font-size:15px;margin-top:16px;max-width:52ch}
         .lorea-landing-root .mt{flex:none;width:clamp(190px,22vw,240px);scroll-snap-align:start;padding:20px;border-radius:28px;display:flex;flex-direction:column;gap:8px;min-height:150px;transition:var(--lift);cursor:pointer;text-align:left}
         .lorea-landing-root .mt:hover{transform:translateY(-10px);box-shadow:0 30px 60px -12px rgba(0,0,0,.5)}
         .lorea-landing-root .mt b{font:900 20px/1.05 var(--f-display);letter-spacing:-.03em}
-        .lorea-landing-root .mt span{font:500 10px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--sec)}
+        .lorea-landing-root .mt span{font:600 11px var(--f-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--sec)}
         .lorea-landing-root .mt p{color:var(--dim);font-size:13px;margin-top:auto}
         .lorea-landing-root .lg{width:200px}
         .lorea-landing-root .lg .av{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font:900 16px var(--f-display);color:#fff;background:linear-gradient(135deg,#8B5CF6,#E7B24B)}
         .lorea-landing-root .dgroup{margin-top:36px}
-        .lorea-landing-root .dgroup h3{font:700 10px var(--f-display);letter-spacing:.5em;text-transform:uppercase;color:var(--sec);margin-bottom:14px}
-        .lorea-landing-root .doors{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+        .lorea-landing-root .dgroup h3{font:700 11px var(--f-display);letter-spacing:.28em;text-transform:uppercase;color:var(--sec);margin-bottom:14px}
+        .lorea-landing-root .doors{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:12px}
         .lorea-landing-root .door{display:flex;gap:14px;align-items:flex-start;padding:18px;border-radius:24px;text-decoration:none;min-width:0;transition:var(--lift);cursor:pointer;text-align:left;color:var(--fg)}
         .lorea-landing-root .door:hover{transform:translateY(-8px);box-shadow:0 24px 50px -14px rgba(0,0,0,.5);border-color:var(--dc)}
         .lorea-landing-root .door .dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--dc);margin-top:7px}
@@ -1197,17 +1198,18 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
           .lorea-landing-root .hero h1{font-size:clamp(34px,8.5vw,64px);margin-top:12px}
           .lorea-landing-root .lede{font-size:15px;margin-top:14px}
           .lorea-landing-root .cta{margin-top:20px;gap:10px}
-          .lorea-landing-root .btn{padding:12px 18px;font-size:11px;letter-spacing:.14em}
+          .lorea-landing-root .btn{min-height:44px;padding:12px 18px;font-size:12px;letter-spacing:.12em}
+          .lorea-landing-root .rail button{min-height:44px}
           .lorea-landing-root .tiles{grid-template-columns:1fr 1fr;gap:12px;margin-top:28px}
           .lorea-landing-root .tile{padding:20px;min-height:180px}
-          .lorea-landing-root .player{border-radius:999px;gap:8px;padding:6px 10px;margin-top:14px}
+          .lorea-landing-root .player{border-radius:24px;gap:8px;padding:8px 10px;margin-top:14px;flex-wrap:wrap;white-space:normal}
           .lorea-landing-root .bookbox{transform:none}
           .lorea-landing-root section.s{padding-block:44px}
           .lorea-landing-root .big{padding:24px;border-radius:24px;min-height:200px}
           .lorea-landing-root .browse{padding-block:36px 28px}
           .lorea-landing-root .search{width:100%}
         }
-        @media (max-width:560px){
+        @media (max-width:640px){
           .lorea-landing-root .wrap{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}
           .lorea-landing-root .nav{padding-block:14px;gap:10px}
           .lorea-landing-root .logo{font-size:18px}
@@ -1215,13 +1217,16 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
           .lorea-landing-root .themes::-webkit-scrollbar{display:none}
           .lorea-landing-root .themes span{display:none}
           .lorea-landing-root .tiles{grid-template-columns:1fr}
-          .lorea-landing-root .pills button{padding:10px 18px;font-size:9px;letter-spacing:.15em}
-          .lorea-landing-root .bookc{width:clamp(136px,40vw,180px)}
+          .lorea-landing-root .pills button{min-height:44px;padding:10px 18px;font-size:11px;letter-spacing:.12em}
+          .lorea-landing-root .bookc{width:clamp(140px,42vw,180px)}
           .lorea-landing-root .cover{border-radius:1.35rem;padding:12px}
           .lorea-landing-root .player .bars{display:none}
-          .lorea-landing-root .turnbtn{padding:8px 12px;font-size:10px;letter-spacing:.12em}
-          .lorea-landing-root .base{grid-template-columns:1fr;aspect-ratio:auto}
-          .lorea-landing-root .bk{aspect-ratio:1.15/1}
+          .lorea-landing-root .turnbtn{min-height:44px;padding:8px 12px;font-size:11px;letter-spacing:.1em}
+          .lorea-landing-root .bk{aspect-ratio:auto}
+          .lorea-landing-root .base{position:relative;grid-template-columns:1fr;border-radius:18px}
+          .lorea-landing-root .pg.l{min-height:210px}
+          .lorea-landing-root .pg.r{aspect-ratio:4/3;min-height:220px}
+          .lorea-landing-root .leaf{display:none}
         }
       `}</style>
 
@@ -1474,7 +1479,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                     <button
                       type="button"
                       onClick={() => setSearchTerm('')}
-                      className="text-xs font-mono uppercase tracking-wider opacity-60 hover:opacity-100 cursor-pointer bg-transparent border-0 text-inherit"
+                      className="min-h-[44px] px-3 text-xs font-mono uppercase tracking-wider opacity-75 hover:opacity-100 cursor-pointer bg-transparent border-0 text-inherit"
                     >
                       Clear
                     </button>
@@ -1676,25 +1681,25 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap mb-1">
-                          <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-widest px-2 py-0.5 rounded-full bg-white/10">
+                          <span className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-white/10">
                             {activeGenre.name}
                           </span>
                           {book.download_count > 0 && (
-                            <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-widest opacity-60">
+                            <span className="text-[11px] font-mono uppercase tracking-wider opacity-70">
                               {Math.max(1, Math.floor(book.download_count / 100)).toLocaleString()}+ readers
                             </span>
                           )}
                         </div>
                         <h3 className="font-display font-black text-base sm:text-xl truncate">{book.title}</h3>
-                        <p className="text-xs opacity-70 truncate">{book.authors.join(', ')}</p>
+                        <p className="text-xs opacity-75 truncate">{book.authors.join(', ')}</p>
                         {book.subjects && book.subjects.length > 0 && (
-                          <p className="hidden sm:block text-[11px] opacity-50 truncate mt-1">
+                          <p className="hidden sm:block text-[11px] opacity-60 truncate mt-1">
                             {book.subjects.slice(0, 4).join(' · ')}
                           </p>
                         )}
                       </div>
-                      <button type="button" className="btn p shrink-0 max-sm:px-3.5 max-sm:py-2.5 max-sm:text-[10px]">
-                        <BookOpen size={14} className="shrink-0" />
+                      <button type="button" className="btn p shrink-0 min-h-[44px] min-w-[44px] max-sm:px-3.5 max-sm:py-2.5 max-sm:text-[11px]">
+                        <BookOpen size={15} className="shrink-0" />
                         <span className="hidden sm:inline">Read Book</span>
                       </button>
                     </div>
@@ -1815,7 +1820,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                     className="w-2 h-2 rounded-full animate-pulse shrink-0"
                     style={{ background: activeHeroMaster.accentColor }}
                   />
-                  <span className="text-[9.5px] font-mono uppercase tracking-[0.22em] opacity-80 truncate">
+                  <span className="text-[11px] font-mono uppercase tracking-[0.16em] opacity-85 truncate">
                     Lorea Pantheon &middot; {activeHeroMaster.disciplineLabel}
                   </span>
                 </div>
@@ -1827,13 +1832,13 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                         (prev) => (prev - 1 + LOREA_PANTHEON_MASTERS.length) % LOREA_PANTHEON_MASTERS.length
                       )
                     }
-                    className="w-6 h-6 rounded-full border border-white/15 bg-white/5 hover:bg-white/15 flex items-center justify-center cursor-pointer text-inherit"
+                    className="tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-full border border-white/15 bg-white/5 hover:bg-white/15 flex items-center justify-center cursor-pointer text-inherit"
                     title="Previous Master in Hero Backdrop"
                     aria-label="Previous Master"
                   >
-                    <ChevronLeft size={12} />
+                    <ChevronLeft size={16} />
                   </button>
-                  <span className="text-[9.5px] font-mono opacity-60 px-1">
+                  <span className="text-[11px] font-mono opacity-75 px-1">
                     {heroMasterIdx + 1}/{LOREA_PANTHEON_MASTERS.length}
                   </span>
                   <button
@@ -1841,11 +1846,11 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                     onClick={() =>
                       setHeroMasterIdx((prev) => (prev + 1) % LOREA_PANTHEON_MASTERS.length)
                     }
-                    className="w-6 h-6 rounded-full border border-white/15 bg-white/5 hover:bg-white/15 flex items-center justify-center cursor-pointer text-inherit"
+                    className="tap min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-full border border-white/15 bg-white/5 hover:bg-white/15 flex items-center justify-center cursor-pointer text-inherit"
                     title="Next Master in Hero Backdrop"
                     aria-label="Next Master"
                   >
-                    <ChevronRight size={12} />
+                    <ChevronRight size={16} />
                   </button>
                 </div>
               </div>
@@ -1893,7 +1898,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                         {activeHeroMaster.name}
                       </b>
                       <span
-                        className="text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full"
+                        className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-0.5 rounded-full"
                         style={{
                           background: `${activeHeroMaster.accentColor}24`,
                           color: activeHeroMaster.accentColor,
@@ -1906,7 +1911,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                     <p className="text-xs italic opacity-85 mt-1 line-clamp-2">
                       &ldquo;{activeHeroMaster.quote}&rdquo;
                     </p>
-                    <p className="text-[11px] opacity-70 mt-1 truncate">
+                    <p className="text-xs opacity-75 mt-1 truncate">
                       <strong style={{ color: activeHeroMaster.accentColor }}>Craft Lesson:</strong>{' '}
                       {activeHeroMaster.craftTitle}
                     </p>
@@ -1922,13 +1927,11 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                           }
                           className="turnbtn"
                           style={{
-                            padding: '5px 11px',
-                            fontSize: '9.5px',
                             borderColor: `${activeHeroMaster.accentColor}88`,
                             background: `${activeHeroMaster.accentColor}22`,
                           }}
                         >
-                          <BookOpen size={11} /> Read {activeHeroMaster.keyWorks[0]?.title || 'Masterwork'}
+                          <BookOpen size={12} /> Read {activeHeroMaster.keyWorks[0]?.title || 'Masterwork'}
                         </button>
                       )}
                       {activeHeroMaster.choraScoreBookId && (
@@ -1936,9 +1939,8 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                           type="button"
                           onClick={() => launchClassicBookInChoraDaw(activeHeroMaster.choraScoreBookId!, 0)}
                           className="turnbtn"
-                          style={{ padding: '5px 11px', fontSize: '9.5px' }}
                         >
-                          <Music2 size={11} /> ★ Chora DAW Score
+                          <Music2 size={12} /> ★ Chora DAW Score
                         </button>
                       )}
                       <button
@@ -1949,7 +1951,6 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                           document.getElementById('pantheon')?.scrollIntoView({ behavior: 'smooth' });
                         }}
                         className="turnbtn"
-                        style={{ padding: '5px 11px', fontSize: '9.5px' }}
                       >
                         Bio &amp; Craft Teaching &#8595;
                       </button>
@@ -1970,7 +1971,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                         setHeroMasterIdx(idx);
                         setSelectedPantheonMasterId(m.id);
                       }}
-                      className="shrink-0 px-2.5 py-1 rounded-full text-[9.5px] font-bold tracking-wide transition-all cursor-pointer border"
+                      className="shrink-0 min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-full text-[11px] font-bold tracking-wide transition-all cursor-pointer border"
                       style={{
                         background: isCurrent ? `${m.accentColor}30` : 'rgba(255,255,255,0.04)',
                         borderColor: isCurrent ? m.accentColor : 'rgba(255,255,255,0.12)',
@@ -2695,13 +2696,13 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                     </div>
                     <div className="min-w-0 flex-1">
                       <span
-                        className="text-[8.5px] font-mono uppercase tracking-widest block truncate"
+                        className="text-[11px] font-mono uppercase tracking-wider block truncate"
                         style={{ color: m.accentColor }}
                       >
                         {m.era}
                       </span>
                       <b className="font-display text-sm block truncate mt-0.5">{m.name}</b>
-                      <span className="text-[10px] opacity-65 block truncate">{m.lifespan}</span>
+                      <span className="text-[11px] opacity-70 block truncate">{m.lifespan}</span>
                     </div>
                   </div>
                   <p className="text-[11px] opacity-75 line-clamp-2 leading-snug">{m.epithet}</p>
@@ -2830,17 +2831,17 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                           <div className="flex items-center gap-2 mt-1">
                             {kw.gutenbergId ? (
                               <span
-                                className="text-[9.5px] font-mono uppercase tracking-wider font-bold inline-flex items-center gap-1"
+                                className="text-[11px] font-mono uppercase tracking-wider font-bold inline-flex items-center gap-1"
                                 style={{ color: activePantheonMaster.accentColor }}
                               >
-                                <BookOpen size={11} /> Read on Lorea &#8599;
+                                <BookOpen size={12} /> Read on Lorea &#8599;
                               </span>
                             ) : (
                               <span
-                                className="text-[9.5px] font-mono uppercase tracking-wider font-bold inline-flex items-center gap-1"
+                                className="text-[11px] font-mono uppercase tracking-wider font-bold inline-flex items-center gap-1"
                                 style={{ color: activePantheonMaster.accentColor }}
                               >
-                                <Sparkles size={11} /> Explore in Museum &#8599;
+                                <Sparkles size={12} /> Explore in Museum &#8599;
                               </span>
                             )}
                             {kw.choraBookId && (
@@ -2850,7 +2851,7 @@ const BookTab: React.FC<BookTabProps> = ({ onSelectBook, onVisitUser, onCreateBo
                                   e.stopPropagation();
                                   launchClassicBookInChoraDaw(kw.choraBookId!, 0);
                                 }}
-                                className="ml-auto text-[9px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-amber-200 cursor-pointer"
+                                className="ml-auto min-h-[44px] sm:min-h-[32px] text-[11px] font-mono uppercase tracking-wider px-3 py-1 rounded-full bg-amber-400/20 border border-amber-400/50 text-amber-200 cursor-pointer"
                               >
                                 ★ Chora Score
                               </button>

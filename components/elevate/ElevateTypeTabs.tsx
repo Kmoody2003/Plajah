@@ -152,7 +152,7 @@ const BRAND_GRADIENT = 'linear-gradient(135deg,#6B0099,#D40055 55%,#FF8C00)';
 
 /** Sticky tab strip under the Elevate nav bar. */
 export const ElevateTabBar: React.FC<{ active: ElevateTabKey; onChange: (k: ElevateTabKey) => void }> = ({ active, onChange }) => (
-  <div className="sticky top-14 sm:top-16 z-30 bg-[#0a0612]/90 backdrop-blur-xl border-b border-white/[0.08]">
+  <div className="sticky top-14 sm:top-16 z-30 w-full min-w-0 bg-[#0a0612]/90 backdrop-blur-xl border-b border-white/[0.08]">
     <div role="tablist" aria-label="Organization type" className="max-w-6xl mx-auto px-3.5 sm:px-6 flex gap-1 overflow-x-auto no-scrollbar">
       {ELEVATE_TABS.map(t => {
         const on = t.key === active;
@@ -163,7 +163,7 @@ export const ElevateTabBar: React.FC<{ active: ElevateTabKey; onChange: (k: Elev
             role="tab"
             aria-selected={on}
             onClick={() => onChange(t.key)}
-            className={`relative shrink-0 flex items-center gap-1.5 h-11 sm:h-12 px-3 sm:px-3.5 text-[12.5px] sm:text-[13px] font-bold transition-colors ${on ? 'text-white' : 'text-white/50 hover:text-white/85'}`}
+            className={`relative shrink-0 flex items-center gap-1.5 min-h-[44px] h-11 sm:h-12 px-3 sm:px-3.5 text-[12.5px] sm:text-[13px] font-bold transition-colors ${on ? 'text-white' : 'text-white/60 hover:text-white/90'}`}
           >
             <t.icon size={14} style={{ color: on ? t.accent : undefined }} />
             <span className="sm:hidden">{t.short}</span>
@@ -177,7 +177,7 @@ export const ElevateTabBar: React.FC<{ active: ElevateTabKey; onChange: (k: Elev
 );
 
 const Eyebrow: React.FC<{ color: string; children: React.ReactNode }> = ({ color, children }) => (
-  <div className="text-[10px] font-black uppercase tracking-[0.35em] sm:tracking-[0.45em]" style={{ ...OUTFIT, color }}>{children}</div>
+  <div className="text-[11px] font-black uppercase tracking-[0.2em] sm:tracking-[0.35em]" style={{ ...OUTFIT, color }}>{children}</div>
 );
 
 const FeatureGrid: React.FC<{ features: Feature[]; accent?: string }> = ({ features, accent }) => (
@@ -250,7 +250,7 @@ export const ElevateOverview: React.FC<{
   counts: Record<string, number>;
   isSignedIn: boolean;
 }> = ({ onPickTab, onCreate, onClaim, counts, isSignedIn }) => (
-  <div>
+  <div className="min-w-0 overflow-x-hidden">
     <header className="relative overflow-hidden border-b border-white/[0.08]">
       <div className="pointer-events-none absolute -top-24 right-0 w-[42rem] h-[42rem] rounded-full blur-3xl opacity-40" style={{ background: 'radial-gradient(closest-side,rgba(212,0,85,.35),transparent)' }} />
       <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-16">
@@ -364,7 +364,7 @@ export const ElevateTypePanel: React.FC<{
   extraAction?: { label: string; onClick: () => void };
   isSignedIn: boolean;
 }> = ({ tab, onCreate, onClaim, extraAction, isSignedIn }) => (
-  <div>
+  <div className="min-w-0 overflow-x-hidden">
     <header className="relative overflow-hidden border-b border-white/[0.08]">
       <div className="pointer-events-none absolute -top-24 right-0 w-[40rem] h-[40rem] rounded-full blur-3xl opacity-35" style={{ background: `radial-gradient(closest-side,${tab.accent}55,transparent)` }} />
       <div
@@ -401,7 +401,7 @@ export const ElevateTypePanel: React.FC<{
 
         {/* What launches with it */}
         <aside className="rounded-[26px] border p-5 sm:p-6" style={{ borderColor: `${tab.accent}44`, background: `linear-gradient(160deg, ${tab.accent}1c, rgba(15,6,28,0.92))` }}>
-          <div className="text-[10px] font-black uppercase tracking-[0.3em] text-white/50" style={OUTFIT}>Set up for you at launch</div>
+          <div className="text-[11px] font-black uppercase tracking-[0.22em] text-white/65" style={OUTFIT}>Set up for you at launch</div>
           <div className="mt-4 flex items-center gap-3 p-3 rounded-2xl bg-black/30 border border-white/10">
             <span className="w-9 h-9 rounded-xl grid place-items-center" style={{ background: `${tab.accent}33`, color: tab.accent }}><ShieldCheck size={17} /></span>
             <div>
@@ -445,24 +445,24 @@ export const ElevateTypePanel: React.FC<{
 
 /** Closing call-to-action, tinted per tab. */
 export const ElevateTabCta: React.FC<{ tab: ElevateTabDef; onCreate: () => void; secondary?: { label: string; onClick: () => void } }> = ({ tab, onCreate, secondary }) => (
-  <section className="ev-reveal max-w-6xl mx-auto px-4 sm:px-6 pb-12 sm:pb-20">
+  <section className="ev-reveal max-w-6xl mx-auto px-4 sm:px-6 pb-28 sm:pb-24">
     <div
-      className="relative overflow-hidden rounded-[32px] border border-white/15 px-6 sm:px-10 py-12 sm:py-14 text-center text-white"
+      className="relative overflow-hidden rounded-[28px] sm:rounded-[32px] border border-white/15 px-5 sm:px-10 py-10 sm:py-14 text-center text-white"
       style={{ background: `linear-gradient(135deg,${tab.accent}40,rgba(212,0,85,.16) 55%,rgba(255,140,0,.12))` }}
     >
       <h2 className="relative font-black leading-[0.95] tracking-[-0.03em]" style={{ ...OUTFIT, fontSize: 'clamp(28px,4.6vw,52px)' }}>{tab.ctaTitle}</h2>
-      <p className="relative text-white/70 text-[15px] sm:text-[16px] mt-4 max-w-xl mx-auto leading-relaxed">{tab.ctaSub}</p>
-      <div className="relative mt-7 flex flex-wrap gap-3 justify-center">
+      <p className="relative text-white/75 text-[15px] sm:text-[16px] mt-4 max-w-xl mx-auto leading-relaxed">{tab.ctaSub}</p>
+      <div className="relative mt-7 flex flex-col sm:flex-row flex-wrap gap-3 justify-center">
         <button
           type="button"
           onClick={onCreate}
-          className="flex items-center gap-2.5 h-13 px-7 py-3.5 rounded-full text-[15px] font-black tracking-tight text-white hover:-translate-y-0.5 transition-transform"
+          className="w-full sm:w-auto min-h-[48px] flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full text-[15px] font-black tracking-tight text-white hover:-translate-y-0.5 transition-transform"
           style={{ ...OUTFIT, background: BRAND_GRADIENT, boxShadow: '0 10px 34px rgba(212,0,85,.38)' }}
         >
           <ArrowRight size={18} /> Launch your organization
         </button>
         {secondary && (
-          <button type="button" onClick={secondary.onClick} className="flex items-center gap-2 px-7 py-3.5 rounded-full text-[15px] font-black tracking-tight bg-white/[0.06] border border-white/15 text-white hover:bg-white/10 transition-colors" style={OUTFIT}>
+          <button type="button" onClick={secondary.onClick} className="w-full sm:w-auto min-h-[48px] flex items-center justify-center gap-2 px-7 py-3.5 rounded-full text-[15px] font-black tracking-tight bg-white/[0.06] border border-white/15 text-white hover:bg-white/10 transition-colors" style={OUTFIT}>
             {secondary.label}
           </button>
         )}

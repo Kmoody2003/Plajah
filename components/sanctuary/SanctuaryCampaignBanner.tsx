@@ -2,23 +2,15 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { Target, Users, Clock, Check, Heart, Zap } from 'lucide-react';
 import { Sanctuary, SanctuaryCampaignKind } from '../../types';
-import { SANCTUARY_THEME } from './SanctuaryIdentity';
-
-// Immediate-payout crowdfunding banner. NO escrow / all-or-nothing — a pledge settles
-// straight to the creator at pledge time (Connect Direct). The goal is aspirational;
-// the bar never gates or refunds. Two kinds:
-//   • DONATION — personal-cause fundraiser, gifts & tips (GoFundMe-style)
-//   • PROJECT  — back-a-project / direct support
-// Members & visitors contribute; the owner launches or closes one.
+import { BACKSTAGE_TOKENS } from './SanctuaryIdentity';
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
-// Per-kind copy so the same banner reads correctly for a fundraiser vs a project.
 const KIND_COPY: Record<SanctuaryCampaignKind, {
   eyebrow: string; verb: string; backers: string; icon: typeof Heart;
 }> = {
-  DONATION: { eyebrow: 'Fundraiser',       verb: 'Donate', backers: 'supporters', icon: Heart },
-  PROJECT:  { eyebrow: 'Back this project', verb: 'Back',   backers: 'backers',     icon: Zap },
+  DONATION: { eyebrow: 'Fundraiser · paid out as you give', verb: 'Donate', backers: 'supporters', icon: Heart },
+  PROJECT: { eyebrow: 'Project · paid out as you back it', verb: 'Back', backers: 'backers', icon: Zap },
 };
 
 const SanctuaryCampaignBanner: React.FC<{
@@ -31,85 +23,145 @@ const SanctuaryCampaignBanner: React.FC<{
   const [busy, setBusy] = useState(false);
   const [thanked, setThanked] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState<{ title: string; goalAmount: number; story: string; kind: SanctuaryCampaignKind }>(
-    { title: '', goalAmount: 1000, story: '', kind: 'PROJECT' }
-  );
+  const [expandedPledge, setExpandedPledge] = useState(false);
+  const [form, setForm] = useState<{ title: string; goalAmount: number; story: string; kind: SanctuaryCampaignKind }>({
+    title: '',
+    goalAmount: 1000,
+    story: '',
+    kind: 'PROJECT',
+  });
 
   const contribute = async (amount: number) => {
     setBusy(true);
-    try { await onContribute(amount); setThanked(true); setTimeout(() => setThanked(false), 3000); }
-    finally { setBusy(false); }
+    try {
+      await onContribute(amount);
+      setThanked(true);
+      setTimeout(() => setThanked(false), 3000);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  // Owner, no campaign yet → launch CTA / form.
   if (!c?.isActive) {
     if (!isOwner) return null;
     if (!editing) {
       return (
         <button
+          type="button"
           onClick={() => setEditing(true)}
-          className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all"
-          style={{ color: SANCTUARY_THEME.goldSoft, background: SANCTUARY_THEME.goldSheen, border: `1px solid ${SANCTUARY_THEME.line}` }}
+          className="w-full min-h-[48px] flex items-center justify-center gap-2 px-5 rounded-full text-sm font-semibold transition-all"
+          style={{
+            color: BACKSTAGE_TOKENS.text,
+            background: BACKSTAGE_TOKENS.surface,
+            border: `1px dashed ${BACKSTAGE_TOKENS.borderStrong}`,
+          }}
         >
-          <Target size={13} style={{ color: SANCTUARY_THEME.gold }} /> Start a fundraiser or project
+          <Target size={15} style={{ color: BACKSTAGE_TOKENS.eyebrow }} /> Start a fundraiser or project
         </button>
       );
     }
     const kinds: Array<{ k: SanctuaryCampaignKind; label: string; hint: string }> = [
-      { k: 'PROJECT',  label: 'Back a project', hint: 'Fund a specific thing' },
-      { k: 'DONATION', label: 'Personal cause', hint: 'Gifts & tips' },
+      { k: 'PROJECT', label: 'Back a project', hint: 'Fund a specific release or milestone' },
+      { k: 'DONATION', label: 'Personal cause', hint: 'Direct gifts & support' },
     ];
     return (
-      <div className="rounded-2xl p-4 space-y-3" style={{ background: SANCTUARY_THEME.panel, border: `1px solid ${SANCTUARY_THEME.line}` }}>
-        <p className="text-[9px] font-black uppercase tracking-[0.25em]" style={{ color: SANCTUARY_THEME.gold }}>New campaign</p>
+      <div
+        className="rounded-[24px] p-6 space-y-4"
+        style={{ background: BACKSTAGE_TOKENS.surface, border: `1px solid ${BACKSTAGE_TOKENS.border}`, boxShadow: BACKSTAGE_TOKENS.elev2 }}
+      >
+        <p className="text-xs font-bold uppercase tracking-[0.16em]" style={{ color: BACKSTAGE_TOKENS.eyebrow }}>
+          New campaign
+        </p>
 
-        {/* Kind chooser — decides fee treatment and reward expectations */}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {kinds.map(({ k, label, hint }) => {
             const active = form.kind === k;
             const Icon = KIND_COPY[k].icon;
             return (
-              <button key={k} onClick={() => setForm({ ...form, kind: k })}
-                className={`flex flex-col items-start gap-0.5 px-3 py-2.5 rounded-xl border text-left transition-all ${active ? 'bg-white/10' : 'bg-black/30'}`}
-                style={{ borderColor: active ? SANCTUARY_THEME.gold : 'rgba(255,255,255,0.1)' }}>
-                <span className="flex items-center gap-1.5 text-[11px] font-black tracking-tight text-white">
-                  <Icon size={12} style={{ color: active ? SANCTUARY_THEME.gold : 'rgba(255,255,255,0.5)' }} /> {label}
+              <button
+                key={k}
+                type="button"
+                onClick={() => setForm({ ...form, kind: k })}
+                className="flex flex-col items-start gap-1 px-4 py-3 rounded-2xl text-left transition-all"
+                style={{
+                  background: active ? BACKSTAGE_TOKENS.glass2 : 'transparent',
+                  border: active ? `1.5px solid ${BACKSTAGE_TOKENS.magenta}` : `1px solid ${BACKSTAGE_TOKENS.border}`,
+                }}
+              >
+                <span className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: BACKSTAGE_TOKENS.text }}>
+                  <Icon size={14} style={{ color: active ? BACKSTAGE_TOKENS.eyebrow : BACKSTAGE_TOKENS.faint }} /> {label}
                 </span>
-                <span className="text-[8px] font-bold uppercase tracking-widest text-white/35">{hint}</span>
+                <span className="text-xs" style={{ color: BACKSTAGE_TOKENS.faint }}>{hint}</span>
               </button>
             );
           })}
         </div>
 
-        <input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })}
-          placeholder={form.kind === 'DONATION' ? 'Fundraiser title (e.g. Help with recovery)' : 'Project title (e.g. Fund the album)'}
-          className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm outline-none focus:border-white/25" />
-        <textarea value={form.story} onChange={e => setForm({ ...form, story: e.target.value })} placeholder="What are you raising for?" rows={2}
-          className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-sm outline-none focus:border-white/25 resize-none" />
-        <div className="flex items-center gap-1.5 bg-black/40 border border-white/10 rounded-xl px-3 py-2">
-          <span className="text-white/40 text-sm">$</span>
-          <input type="number" min={1} value={form.goalAmount} onChange={e => setForm({ ...form, goalAmount: Number(e.target.value) })}
-            className="w-full bg-transparent text-sm outline-none" />
-          <span className="text-[8px] font-black uppercase tracking-widest text-white/30">goal</span>
+        <input
+          value={form.title}
+          onChange={e => setForm({ ...form, title: e.target.value })}
+          placeholder={form.kind === 'DONATION' ? 'Fundraiser title' : 'Project title (e.g. Fund the debut album)'}
+          className="w-full min-h-[44px] rounded-xl px-3.5 text-sm outline-none"
+          style={{ background: BACKSTAGE_TOKENS.glass1, border: `1px solid ${BACKSTAGE_TOKENS.border}`, color: BACKSTAGE_TOKENS.text }}
+        />
+        <textarea
+          value={form.story}
+          onChange={e => setForm({ ...form, story: e.target.value })}
+          placeholder="What are you raising for?"
+          rows={2}
+          className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none resize-none"
+          style={{ background: BACKSTAGE_TOKENS.glass1, border: `1px solid ${BACKSTAGE_TOKENS.border}`, color: BACKSTAGE_TOKENS.text }}
+        />
+        <div
+          className="flex items-center gap-2 min-h-[44px] rounded-xl px-3.5"
+          style={{ background: BACKSTAGE_TOKENS.glass1, border: `1px solid ${BACKSTAGE_TOKENS.border}` }}
+        >
+          <span className="text-sm" style={{ color: BACKSTAGE_TOKENS.faint }}>$</span>
+          <input
+            type="number"
+            min={1}
+            value={form.goalAmount}
+            onChange={e => setForm({ ...form, goalAmount: Number(e.target.value) })}
+            className="w-full bg-transparent text-sm outline-none tabular-nums"
+            style={{ color: BACKSTAGE_TOKENS.text }}
+          />
+          <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: BACKSTAGE_TOKENS.faint }}>goal</span>
         </div>
 
-        {/* Honest disclosure: this is immediate-payout, not Kickstarter escrow. */}
-        <p className="text-[10px] leading-relaxed text-white/45">
-          Money reaches you <span className="text-white/70 font-semibold">immediately</span> as people give — it isn’t held until the goal is met. The goal is just a target shown on the bar.
+        <p className="text-xs leading-relaxed" style={{ color: BACKSTAGE_TOKENS.muted }}>
+          Money settles directly to your Stripe account immediately as people back you — never held in escrow.
         </p>
 
-        <div className="flex gap-2">
-          <button onClick={() => setEditing(false)} className="px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-white">Cancel</button>
+        <div className="flex gap-2.5">
           <button
+            type="button"
+            onClick={() => setEditing(false)}
+            className="min-h-[44px] px-5 rounded-full text-sm font-semibold"
+            style={{ border: `1px solid ${BACKSTAGE_TOKENS.border}`, color: BACKSTAGE_TOKENS.muted }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
             disabled={!form.title.trim() || form.goalAmount < 1}
             onClick={async () => {
-              await onSave({ campaign: { isActive: true, kind: form.kind, title: form.title.trim(), story: form.story.trim(), goalAmount: form.goalAmount, raisedAmount: 0, backerCount: 0 } });
+              await onSave({
+                campaign: {
+                  isActive: true,
+                  kind: form.kind,
+                  title: form.title.trim(),
+                  story: form.story.trim(),
+                  goalAmount: form.goalAmount,
+                  raisedAmount: 0,
+                  backerCount: 0,
+                },
+              });
               setEditing(false);
             }}
-            className="flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest text-black disabled:opacity-30"
-            style={{ background: SANCTUARY_THEME.gold }}
+            className="flex-1 min-h-[44px] rounded-full text-sm font-bold disabled:opacity-40"
+            style={{ background: BACKSTAGE_TOKENS.text, color: BACKSTAGE_TOKENS.bg }}
           >
-            Launch
+            Launch campaign
           </button>
         </div>
       </div>
@@ -122,61 +174,101 @@ const SanctuaryCampaignBanner: React.FC<{
   const daysLeft = c.deadline ? Math.max(0, Math.ceil((c.deadline - Date.now()) / 86400000)) : null;
 
   return (
-    <div className="rounded-2xl overflow-hidden" style={{ background: SANCTUARY_THEME.heroGradient, border: `1px solid ${SANCTUARY_THEME.line}` }}>
-      <div className="p-5">
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <div>
-            <p className="flex items-center gap-1.5 text-[8px] font-black uppercase tracking-[0.3em] mb-1" style={{ color: SANCTUARY_THEME.gold }}>
-              <copy.icon size={10} /> {copy.eyebrow}
-            </p>
-            <h3 className="text-lg font-black tracking-tight text-white">{c.title}</h3>
-          </div>
+    <section
+      className="rounded-[28px] p-6 sm:p-7 flex flex-col md:flex-row md:items-center gap-6"
+      style={{
+        background: BACKSTAGE_TOKENS.surface,
+        border: `1px solid ${BACKSTAGE_TOKENS.border}`,
+        boxShadow: BACKSTAGE_TOKENS.elev2,
+      }}
+    >
+      <div className="flex-1 min-w-0 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold uppercase tracking-[0.16em] inline-flex items-center gap-1.5" style={{ color: BACKSTAGE_TOKENS.eyebrow }}>
+            <copy.icon size={12} /> {copy.eyebrow}
+          </span>
           {daysLeft != null && (
-            <span className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-white/50 shrink-0">
-              <Clock size={10} /> {daysLeft}d left
+            <span className="text-xs inline-flex items-center gap-1" style={{ color: BACKSTAGE_TOKENS.faint }}>
+              <Clock size={12} /> {daysLeft} days left
             </span>
           )}
         </div>
-        {c.story && <p className="text-[12px] text-white/55 leading-relaxed mb-4">{c.story}</p>}
 
-        {/* Progress — aspirational goal, never enforced */}
-        <div className="flex items-end justify-between mb-1.5">
-          <span className="text-xl font-black tabular-nums" style={{ color: SANCTUARY_THEME.goldSoft }}>{money(c.raisedAmount)}</span>
-          <span className="text-[10px] font-bold uppercase tracking-widest text-white/40">of {money(c.goalAmount)} goal</span>
-        </div>
-        <div className="h-2 rounded-full bg-black/50 overflow-hidden mb-2">
-          <motion.div initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.8, ease: 'easeOut' }}
-            className="h-full rounded-full" style={{ background: `linear-gradient(90deg, ${SANCTUARY_THEME.goldDeep}, ${SANCTUARY_THEME.gold})` }} />
-        </div>
-        <div className="flex items-center justify-between mb-4">
-          <span className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-white/40"><Users size={10} /> {c.backerCount} {copy.backers}</span>
-          <span className="text-[9px] font-bold uppercase tracking-widest text-white/40 tabular-nums">{Math.round(pct)}% of goal</span>
+        <h3 className="font-[family-name:var(--font-display)] font-semibold text-2xl leading-snug" style={{ color: BACKSTAGE_TOKENS.text }}>
+          {c.title}
+        </h3>
+
+        {c.story && (
+          <p className="text-sm leading-relaxed" style={{ color: BACKSTAGE_TOKENS.muted }}>
+            {c.story}
+          </p>
+        )}
+
+        <div className="h-2 rounded-full overflow-hidden" style={{ background: BACKSTAGE_TOKENS.glass2 }}>
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: `${pct}%` }}
+            transition={{ duration: 0.7, ease: 'easeOut' }}
+            className="h-full rounded-full"
+            style={{ background: BACKSTAGE_TOKENS.orange }}
+          />
         </div>
 
-        {!isOwner && (
-          thanked ? (
-            <div className="flex items-center justify-center gap-2 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest" style={{ color: SANCTUARY_THEME.goldSoft, background: SANCTUARY_THEME.goldSheen }}>
-              <Check size={13} /> Thank you{kind === 'DONATION' ? ' for giving' : ' for backing'}
+        <p className="text-sm flex flex-wrap items-center gap-2" style={{ color: BACKSTAGE_TOKENS.muted }}>
+          <strong className="tabular-nums" style={{ color: BACKSTAGE_TOKENS.text }}>{money(c.raisedAmount)}</strong>
+          <span>of {money(c.goalAmount)}</span>
+          <span>·</span>
+          <span className="inline-flex items-center gap-1">
+            <Users size={13} /> {c.backerCount.toLocaleString()} {copy.backers}
+          </span>
+        </p>
+      </div>
+
+      {!isOwner && (
+        <div className="shrink-0 space-y-2">
+          {thanked ? (
+            <div
+              className="min-h-[44px] px-5 rounded-full text-sm font-semibold inline-flex items-center justify-center gap-2"
+              style={{ background: 'var(--pj-success-soft)', color: BACKSTAGE_TOKENS.success }}
+            >
+              <Check size={15} /> Thank you!
+            </div>
+          ) : expandedPledge ? (
+            <div className="flex flex-wrap gap-2">
+              {[5, 25, 100].map(a => (
+                <button
+                  key={a}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => contribute(a)}
+                  className="min-h-[44px] px-4 rounded-full text-sm font-semibold transition-all disabled:opacity-45"
+                  style={{
+                    background: BACKSTAGE_TOKENS.glass2,
+                    border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`,
+                    color: BACKSTAGE_TOKENS.text,
+                  }}
+                >
+                  {copy.verb} {money(a)}
+                </button>
+              ))}
             </div>
           ) : (
-            <>
-              <div className="flex gap-2">
-                {[5, 25, 100].map(a => (
-                  <button key={a} disabled={busy} onClick={() => contribute(a)}
-                    className="flex-1 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest text-black transition-all disabled:opacity-40 hover:brightness-110"
-                    style={{ background: SANCTUARY_THEME.gold }}>
-                    {copy.verb} {money(a)}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[9px] text-center text-white/35 mt-2 leading-relaxed">
-                Goes straight to the creator now — not held until a goal is met.
-              </p>
-            </>
-          )
-        )}
-      </div>
-    </div>
+            <button
+              type="button"
+              onClick={() => setExpandedPledge(true)}
+              className="w-full md:w-auto min-h-[44px] px-6 rounded-full text-sm font-semibold transition-all"
+              style={{
+                background: 'transparent',
+                border: `1px solid ${BACKSTAGE_TOKENS.borderStrong}`,
+                color: BACKSTAGE_TOKENS.text,
+              }}
+            >
+              {kind === 'DONATION' ? 'Support this cause' : 'Back this project'}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 };
 

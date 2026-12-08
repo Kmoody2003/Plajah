@@ -367,7 +367,7 @@ export default function BrowserStreamCapture({ streamId, streamKey, onStreamStar
         )}
 
         <p className="text-[10px] text-white/20">
-          Uses WebRTC WHIP — streams directly to Mux from your browser.
+          Uses WebRTC WHIP — streams directly from your browser.
           No OBS, no RTMP software needed. Works on Chrome 94+, Edge 94+.
         </p>
       </div>

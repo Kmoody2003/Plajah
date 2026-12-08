@@ -88,7 +88,7 @@ const EdClassClub: React.FC<Props> = props => {
       title: `${p.name} · ${when}`, playlist: p.name, source: 'class-live',
     }, pct => setRecSave(s => (s && s.state === 'uploading' ? { ...s, pct } : s)))
       .then(r => { setRecSave({ pct: 100, state: r.status === 'READY' ? 'done' : 'processing' }); setRecTick(n => n + 1); })
-      .catch(e => setRecSave({ pct: 0, state: 'failed', msg: e?.code === 'NO_SIGNING_KEY' ? 'Private playback isn’t set up yet, so the recording wasn’t saved. Ask an admin to add the Mux signing key.' : e?.message || 'Upload failed' }));
+      .catch(e => setRecSave({ pct: 0, state: 'failed', msg: e?.code === 'NO_SIGNING_KEY' ? 'Private playback isn’t set up yet, so the recording wasn’t saved. Ask an admin to configure the playback signing key.' : e?.message || 'Upload failed' }));
   };
   // Teachers: who checked in to today's live class (enrolled students are checked in when they tune in).
   const [checkIns, setCheckIns] = useState<LiveCheckIn[]>([]);

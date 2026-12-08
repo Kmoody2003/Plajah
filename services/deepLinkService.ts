@@ -11,7 +11,7 @@ export type ShareAsset =
   | 'album' | 'track' | 'video' | 'reello' | 'post' | 'profile' | 'release'
   | 'room' | 'livestream' | 'callin' | 'listen' | 'talk' | 'party'
   | 'book' | 'article' | 'game' | 'club' | 'clubPost' | 'pitch' | 'event' | 'invite' | 'debate' | 'archive'
-  | 'videoPlaylist' | 'movie' | 'channel' | 'mix' | 'taleoCollection' | 'app';
+  | 'videoPlaylist' | 'playlist' | 'movie' | 'channel' | 'mix' | 'taleoCollection' | 'app';
 
 /** Canonical origin for share links — prefer the configured app domain over
  *  whatever host the user is on (e.g. localhost), so links work everywhere. */
@@ -39,6 +39,8 @@ export function buildShareUrl(asset: ShareAsset, id: string, extra?: Record<stri
     // the app. A plain /?type= link hits static index.html and previews as generic Plajah.
     case 'mix':        return `${base}/share?${qs({ type: 'mix', id })}`;
     case 'album':      return `${base}/share?${qs({ type: 'album', id, track: extra?.track, video: extra?.video })}`;
+    // A Chora playlist / curation (Firestore `playlists`, or an album used as one). Opens on its track list.
+    case 'playlist':   return `${base}/share?${qs({ type: 'playlist', id, track: extra?.track })}`;
     case 'track':      return `${base}/share?${qs({ type: 'album', id, track: extra?.track })}`;
     case 'video':      return `${base}/share?${qs({ type: 'video', id })}`;
     case 'reello':     return `${base}/share?${qs({ type: 'reello', id })}`;

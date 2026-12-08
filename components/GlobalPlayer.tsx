@@ -365,7 +365,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
     if (currentVideo) {
       shareUrl = buildShareUrl('video', currentVideo.id);
     } else if (currentAlbum) {
-      shareUrl = buildShareUrl('album', currentAlbum.id, { track: currentTrack?.id });
+      shareUrl = buildShareUrl((currentAlbum as any).subType === 'PLAYLIST' ? 'playlist' : 'album', currentAlbum.id, { track: currentTrack?.id });
     }
     const title = currentTrack?.title || currentVideo?.title || currentAlbum?.title || 'Check this out!';
     const artist = currentTrack?.artist || currentAlbum?.artist;

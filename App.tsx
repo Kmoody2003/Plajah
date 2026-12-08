@@ -216,7 +216,7 @@ const UserDashboard = retryLazy(() => import('./components/UserDashboard'));
 const GlobalPhotosView = retryLazy(() => import('./components/GlobalPhotosView'));
 const NativePhotoViewer = retryLazy(() => import('./components/photo/NativePhotoViewer'));
 import { onMediaFileActivated, isWindowsApp, type WindowsPickedFile } from './services/windowsBridgeService';
-import { onLaunchMedia, onLaunchExperience, onLaunchOrg } from './services/launchService';
+import { onLaunchMedia, onLaunchExperience, onLaunchOrg, onLaunchLink } from './services/launchService';
 import { orgIdFromPath } from './services/orgAppIcon';
 import { experienceView, LAUNCHED_VIA_SHARE, rememberResumeView, readResumeView, parseChannelShareParams } from './src/lib/launchTarget';
 import { MediaPlajahPlayer } from './components/player/MediaPlajahPlayer';
@@ -726,7 +726,7 @@ import { parseShowMode, type ShowMode } from './services/deepLinkService';
 import { loadOwnedMusic, MUSIC_LOCKED_EVENT } from './services/musicAccess';
 import { PENDING_GIFT_KEY } from './services/stripeService';
 import type { ReturnInfo } from './components/SupportReturnModal';
-import { auth, fetchProjectFromCloud, fetchAllPublicAlbums, deleteCloudAlbum, checkCloudConnection, loginWithGoogle, loginWithTwitter, logout, onAuthUpdate, seedMockUsers, seedPublicDomainBooks, createChatRoom, updateGamePlayCount, fetchUserProfile, listenToUserProfile, listenToMyPayItForwardWins, simulateDailySelection, createDemoArticle, updateOnboardingStatus, updateTooltipSettings, updateUserProfile, createIPWorld, updateIPWorld, seedDemoWorlds, fetchThemePresetById, fetchFeaturedProfiles, fetchLatestAlbumForUser, loadUserAd, fetchSystemSettingsConfig, allocateChannelNumber, fetchAllLiveFeeds } from './services/backendService';
+import { auth, fetchProjectFromCloud, fetchPlaylistsByIds, fetchAllPublicAlbums, deleteCloudAlbum, checkCloudConnection, loginWithGoogle, loginWithTwitter, logout, onAuthUpdate, seedMockUsers, seedPublicDomainBooks, createChatRoom, updateGamePlayCount, fetchUserProfile, listenToUserProfile, listenToMyPayItForwardWins, simulateDailySelection, createDemoArticle, updateOnboardingStatus, updateTooltipSettings, updateUserProfile, createIPWorld, updateIPWorld, seedDemoWorlds, fetchThemePresetById, fetchFeaturedProfiles, fetchLatestAlbumForUser, loadUserAd, fetchSystemSettingsConfig, allocateChannelNumber, fetchAllLiveFeeds } from './services/backendService';
 import { initFeatureFlagListener } from './services/featureFlagService';
 import { HardDrive, Plus, Music2, Layers, Mic, Play, Pause, SkipBack, SkipForward, Maximize2, Trash2, User, Share2, Check, Box, Globe, ClipboardList, ShieldCheck, ShieldAlert, Shield, ShoppingBag, LogOut, LogIn, Search, Rss, Sun, Moon, Palette, Radio, Sparkles, Database, Tv, Gamepad2, MessageSquare, MessageCircle, GraduationCap, Ticket, Video as VideoIcon, BookOpen, ChevronLeft, ChevronRight, Camera, Settings, Heart, Pen, Newspaper, Megaphone, HelpCircle, ChevronDown, ChevronUp, Home, Film, Users, AppWindow, Mail, X as XIcon, Upload, Zap, Monitor, Briefcase, TrendingUp, FlaskConical, Clapperboard, AlignJustify, Pin, Activity, Repeat, Repeat1, Volume2, VolumeX, Headphones, RotateCcw, Bell, Compass, Landmark, Library, Cctv, Bug, AlertTriangle, MapPin, Cross, MonitorPlay, Factory, Phone as PhoneIcon } from 'lucide-react';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -2228,6 +2228,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // Second, independent ad cell (always a different ad from the first) + the context cell: the person in view
   // (profile owner, or whoever's post is on screen in the feed). See the ad column in the render below.
   const [adSlotIdx2, setAdSlotIdx2] = useState(3);
+  // Elevate pillar: the org's own billboard and regular ads alternate on the ad clock — never both at once.
+  const railOrgTurn = !railAdsOk || adSlotIdx % 2 === 0;
   const [ctxSlot, setCtxSlot] = useState<AdSlot | null>(null);
   const [feedFocusUid, setFeedFocusUid] = useState<string | null>(null);
   const [showPlajahPlusBillboard, setShowPlajahPlusBillboard] = useState(false);
@@ -3144,6 +3146,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   }, [handleSelectItem, playTrack, setView]);
 
   // A church / org home-screen icon (Android pinned shortcut, Windows shortcut) tapped while Plajah is running.
+  // A shared plajah.com link tapped while the Android app is running: reload at that path so the
+  // boot deep-link handler opens it (a playlist's track list, a song, a profile) instead of leaving
+  // the user wherever they were.
+  useEffect(() => onLaunchLink(path => {
+    try { window.location.assign(window.location.origin + path); } catch {}
+  }), []);
+
   useEffect(() => onLaunchOrg(orgId => {
     setIsMediaPlajahMode(false);
     setActivatedNativeFile(null);
@@ -3507,6 +3516,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         setSelectedAlbum(alb);
         setSelectedVideo(null);
         setView('PLAYER');
+        // Tapping "now playing" passes the album that is already playing with no track: just
+        // open its track list. Replaying from track 1 here restarted the album/playlist.
+        if (!params?.track && !params?.trackId && currentAlbum?.id && alb.id === currentAlbum.id && currentTrack) {
+          return;
+        }
         const requestedTrack =
           params?.track ||
           (params?.trackId ? (alb.tracks || []).find(t => t.id === params.trackId) : undefined) ||
@@ -4076,7 +4090,17 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             const { resolveAudiusShareId } = await import('./services/audiusService');
             return resolveAudiusShareId(id).catch(() => null);
           }
-          return fetchProjectFromCloud(id);
+          // Curated / user playlists live in `playlists`, not `albums` — a shared playlist link
+          // missed here and dropped the visitor on the home screen. Try the album first (old
+          // links say type=album for playlists too), then the playlist, shaped like MusicView's
+          // playlist-as-album so it opens on its track list.
+          const asPlaylist = async () => {
+            const [pl] = await fetchPlaylistsByIds([id]).catch(() => [] as any[]);
+            if (!pl) return null;
+            return { id: pl.id, ownerId: pl.ownerId, title: pl.title, artist: pl.authorName || 'Curator', coverImage: pl.coverImage || '', tracks: pl.tracks || [], type: 'MUSIC', subType: 'PLAYLIST', createdAt: pl.timestamp, isPublic: true } as any;
+          };
+          if (shareType === 'playlist') return (await asPlaylist()) || fetchProjectFromCloud(id);
+          return (await fetchProjectFromCloud(id)) || asPlaylist();
         };
         if (shareType === 'movie') {
           // A shared Taleo film/TV title — always lands on the Taleo movie page
@@ -5423,12 +5447,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   ? 'lg:order-last border-l lg:w-80 sticky top-0 h-screen'
                   : 'lg:w-80 border-r sticky top-0 h-screen'
             }`}>
-              {railOrg && (
-                /* Elevate pages: the org's own billboard. Regular ads only join (below it) once the account is a month old. */
-                <div className={`absolute inset-x-0 top-0 z-10 ${railAdsOk ? 'h-[58%] border-b border-white/[0.06]' : 'bottom-0'}`} style={{ background: '#0E0C13' }}>
+              {railOrg && railOrgTurn && (
+                /* Elevate pages: the org's own billboard. Once the account is a month old, regular ads TAKE TURNS
+                   with it (one thing in the pillar at a time, Kenne 12-08) instead of stacking under it. */
+                <div className="absolute inset-0 z-10" style={{ background: '#0E0C13' }}>
                   <Suspense fallback={null}><OrgNewsRail
                     org={railOrg}
-                    adsBelow={railAdsOk}
+                    adsBelow={false}
                     canManage={!!user && (railOrg.creatorId === user.uid || railOrg.accountUid === user.uid)}
                     onOpen={(item) => {
                       if (item.kind === 'video') { handleSelectItem(item.raw as any); return; }
@@ -5439,8 +5464,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                   /></Suspense>
                 </div>
               )}
-              {(!railOrg || railAdsOk) && (
-              <div className={railOrg ? 'absolute inset-x-0 bottom-0 top-[58%]' : 'contents'}>
+              {(!railOrg || (railAdsOk && !railOrgTurn)) && (
+              <div className={railOrg ? 'absolute inset-0' : 'contents'}>
               {isEducationAccount(effectiveProfile) ? (
                 /* Education accounts never see ads here — a rotating learning rail instead:
                    the Chora/Taleo "history of the day", real Met/Art-Institute open-access art,

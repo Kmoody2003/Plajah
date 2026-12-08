@@ -267,7 +267,7 @@ const LiveBroadcastControlPanel: React.FC<LiveBroadcastControlPanelProps> = ({
               'bg-white/10 text-white/40'
             }`}>
               {muxSignalStatus === 'active' ? <Wifi size={9} /> : <WifiOff size={9} />}
-              {muxSignalStatus === 'active' ? 'Signal Good' : muxSignalStatus === 'waiting' ? 'Waiting for signal…' : muxSignalStatus === 'error' ? 'No signal' : 'Mux'}
+              {muxSignalStatus === 'active' ? 'Signal Good' : muxSignalStatus === 'waiting' ? 'Waiting for signal…' : muxSignalStatus === 'error' ? 'No signal' : 'Stream'}
             </div>
           )}
         </div>

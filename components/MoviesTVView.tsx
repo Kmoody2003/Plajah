@@ -89,7 +89,7 @@ const TaleoTabNav: React.FC<{
   // Platform Chip Rail treatment (components/ui/ChipRail — same rail as the
   // Global Archive + Chora). Explore/Profile are honest doors: they navigate
   // away, so they carry the ↗.
-  <div className="sticky top-16 z-40 bg-[#131314]/90 backdrop-blur-xl border-b border-white/5 px-2 py-2 flex justify-center">
+  <div className="sticky top-16 z-40 w-full min-w-0 bg-[#131314]/90 backdrop-blur-xl border-b border-white/5 px-2 sm:px-4 py-2 flex justify-start sm:justify-center overflow-x-hidden">
     <ChipRail
       items={[
         { id: 'HOME',            icon: <Home size={13} />,        label: 'Home'         },
@@ -144,13 +144,13 @@ const SectionHeader: React.FC<{
   onSeeAll?: () => void;
   accent?: string;
 }> = ({ label, title, onSeeAll, accent = '#D0BCFF' }) => (
-  <div className="flex items-end justify-between mb-5">
-    <div>
-      <p className="text-[9px] font-black uppercase tracking-[0.3em] mb-1.5" style={{ color: accent }}>{label}</p>
-      <h3 className="text-2xl font-black uppercase tracking-tight text-white">{title}</h3>
+  <div className="flex items-end justify-between gap-3 mb-4 sm:mb-5">
+    <div className="min-w-0">
+      <p className="text-[11px] font-black uppercase tracking-[0.2em] mb-1" style={{ color: accent }}>{label}</p>
+      <h3 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-white truncate">{title}</h3>
     </div>
     {onSeeAll && (
-      <button onClick={onSeeAll} className="text-[9px] font-black uppercase tracking-widest text-white/30 hover:text-white/60 transition-colors">
+      <button onClick={onSeeAll} className="shrink-0 min-h-[44px] px-2 flex items-center text-[11px] font-black uppercase tracking-wider hover:text-white transition-colors" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>
         See All
       </button>
     )}
@@ -169,10 +169,10 @@ const RatingBadge: React.FC<{ rating: string }> = ({ rating }) => {
   return (
     <span
       title={`Content rating: ${label}`}
-      className={`px-1.5 py-0.5 rounded-full border text-[7px] font-black uppercase tracking-widest ${
+      className={`px-2 py-0.5 rounded-full border text-[11px] font-black uppercase tracking-wider ${
         mature
-          ? 'bg-rose-950/80 border-rose-400/40 text-rose-200'
-          : 'bg-[#020202]/70 border-white/[0.09] text-white/70'
+          ? 'bg-rose-950/85 border-rose-400/50 text-rose-200'
+          : 'bg-[#020202]/80 border-white/[0.14] text-white/85'
       }`}
     >
       {label}
@@ -230,19 +230,19 @@ const PosterCard: React.FC<{
         }
       }}
       title={`${directorProfile.name} (${directorProfile.lifespan}) — Click for Director Biography & ${directorProfile.filmography.length}-Film Filmography`}
-      className="mt-1.5 flex items-center gap-1.5 p-1 rounded-lg bg-white/[0.04] hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/40 transition cursor-pointer"
+      className="mt-2 min-h-[44px] flex items-center gap-2 p-1.5 rounded-xl bg-white/[0.05] hover:bg-amber-500/15 border border-white/10 hover:border-amber-500/40 transition cursor-pointer"
     >
       <EnrichedPortrait
         name={directorProfile.name}
         wikiSlug={directorProfile.wikiSlug}
         fallbackUrl={directorProfile.portraitUrl}
-        className="w-5 h-5 rounded-full ring-1 ring-amber-400/50"
+        className="w-6 h-6 rounded-full ring-1 ring-amber-400/50 shrink-0"
       />
       <div className="min-w-0 flex-1">
-        <p className="text-[8px] font-black text-amber-300 truncate leading-tight">
+        <p className="text-[11px] font-bold text-amber-300 truncate leading-tight">
           {directorProfile.name}
         </p>
-        <p className="text-[7px] text-white/45 truncate leading-tight">
+        <p className="text-[11px] text-white/65 truncate leading-tight">
           Bio · {directorProfile.filmography.length} Films →
         </p>
       </div>
@@ -286,19 +286,19 @@ const PosterCard: React.FC<{
           </div>
         </div>
         {genre && (
-          <div className="absolute top-2 left-2 max-w-[calc(100%-1rem)] px-2 py-0.5 bg-[#020202]/70 border border-white/[0.09] rounded-full">
-            <span className="block truncate text-[7px] font-black uppercase tracking-widest text-white/70">{genre}</span>
+          <div className="absolute top-2 left-2 max-w-[calc(100%-1rem)] px-2 py-0.5 bg-[#020202]/75 border border-white/[0.12] rounded-full">
+            <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white/85">{genre}</span>
           </div>
         )}
         {hasStoryIntel && (
-          <div className="absolute bottom-2 left-2 px-1.5 py-0.5 bg-orange-500/90 rounded-full text-[6.5px] font-black uppercase tracking-widest text-black">
+          <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-orange-500/95 rounded-full text-[10px] font-black uppercase tracking-wide text-black">
             Story Intel + Cast
           </div>
         )}
         {badge && <div className="absolute top-2 right-2">{badge}</div>}
       </div>
-      <h4 className="mt-2 text-[10px] font-black uppercase tracking-tight truncate text-white/70 group-hover:text-white transition-colors">{title}</h4>
-      {subtitle && <p className="text-[8px] text-white/30 font-black uppercase tracking-widest mt-0.5 truncate">{subtitle}</p>}
+      <h4 className="mt-2 text-xs font-black uppercase tracking-tight truncate text-white/85 group-hover:text-white transition-colors">{title}</h4>
+      {subtitle && <p className="text-[11px] font-semibold truncate mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{subtitle}</p>}
       {directorChip}
     </motion.div>
   );
@@ -519,7 +519,7 @@ const HomeView: React.FC<{
   return (
     <div>
       {/* ── HERO ─────────────────────────────────────────────────────────── */}
-      <section className="relative h-[80vh] w-full overflow-hidden">
+      <section className="relative min-h-[460px] h-[68svh] sm:h-[78vh] max-h-[760px] w-full overflow-hidden">
         <AnimatePresence mode="wait">
           <motion.div
             key={`hero-bg-${heroIdx}`}
@@ -551,21 +551,21 @@ const HomeView: React.FC<{
               className="space-y-4"
             >
               <div className="flex items-center gap-2.5 flex-wrap">
-                <span className={`text-[9px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-lg border ${
+                <span className={`text-[11px] font-black uppercase tracking-[0.14em] px-3 py-1 rounded-full border ${
                   heroIsHalloween
-                    ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
-                    : 'bg-white/10 text-white/70 border-white/12'
+                    ? 'bg-orange-500/20 text-orange-200 border-orange-500/40'
+                    : 'bg-white/10 text-white/85 border-white/15'
                 }`}>
                   {heroIsHalloween ? '🎃 Plajah Horror Classics' : heroIsplatform ? 'Platform Original' : 'Cinema'}
                 </span>
                 {heroGenre && (
-                  <span className="text-[#FFB68D] text-[9px] font-black uppercase tracking-[0.2em]">{heroGenre}</span>
+                  <span className="text-[#FFB68D] text-[11px] font-black uppercase tracking-[0.14em]">{heroGenre}</span>
                 )}
                 {(hero as any)?.year && (
-                  <span className="text-white/45 text-[9px] font-black uppercase tracking-[0.2em]">{(hero as any).year}</span>
+                  <span className="text-white/70 text-[11px] font-bold uppercase tracking-[0.14em]">{(hero as any).year}</span>
                 )}
                 {(hero as any)?.runtime && (
-                  <span className="text-white/45 text-[9px] font-black uppercase tracking-[0.2em]">· {(hero as any).runtime}</span>
+                  <span className="text-white/70 text-[11px] font-bold uppercase tracking-[0.14em]">· {(hero as any).runtime}</span>
                 )}
               </div>
 
@@ -580,19 +580,20 @@ const HomeView: React.FC<{
                 <p className="text-white/55 text-sm md:text-base max-w-md leading-relaxed line-clamp-2">{heroDesc}</p>
               )}
 
-              <div className="flex items-center gap-3 pt-1 flex-wrap">
+              <div className="flex items-center gap-2.5 sm:gap-3 pt-1 flex-wrap">
                 <button
                   onClick={handleHeroPlay}
-                  className="h-12 px-8 bg-[#D0BCFF] hover:bg-[#E8DAFF] text-[#1C1B1F] font-black text-sm uppercase tracking-widest rounded-full flex items-center gap-3 transition-all hover:scale-105 shadow-lg cursor-pointer"
+                  className="min-h-[48px] h-12 px-7 sm:px-8 text-white font-black text-xs sm:text-sm uppercase tracking-wider rounded-full flex items-center gap-2.5 transition-all hover:scale-105 shadow-[0_6px_22px_rgba(212,0,85,0.34)] cursor-pointer"
+                  style={{ backgroundImage: 'var(--pj-grad-brand, linear-gradient(135deg,#6B0099,#D40055))' }}
                 >
                   <Play fill="currentColor" size={18} /> Watch Now
                 </button>
                 <button
                   onClick={() => hero && onToggleWatchlist?.(hero)}
-                  className={`h-12 px-6 border font-black text-sm uppercase tracking-widest rounded-full flex items-center gap-2 transition-all cursor-pointer ${
+                  className={`min-h-[48px] h-12 px-5 sm:px-6 border font-black text-xs sm:text-sm uppercase tracking-wider rounded-full flex items-center gap-2 transition-all cursor-pointer ${
                     heroInWatchlist
                       ? 'bg-[#D0BCFF]/20 border-[#D0BCFF]/50 text-[#D0BCFF]'
-                      : 'bg-white/8 hover:bg-white/12 border-white/15 text-white/70'
+                      : 'bg-white/10 hover:bg-white/15 border-white/20 text-white/85'
                   }`}
                 >
                   {heroInWatchlist ? <Check size={17} /> : <Plus size={17} />}
@@ -601,7 +602,8 @@ const HomeView: React.FC<{
                 <button
                   onClick={handleHeroShare}
                   title="Share this film"
-                  className="h-12 w-12 bg-white/8 hover:bg-white/15 border border-white/15 text-white/70 hover:text-white rounded-full flex items-center justify-center transition-all cursor-pointer"
+                  aria-label="Share this film"
+                  className="tap min-w-[48px] min-h-[48px] h-12 w-12 bg-white/10 hover:bg-white/15 border border-white/20 text-white/80 hover:text-white rounded-full flex items-center justify-center transition-all cursor-pointer"
                 >
                   <Share2 size={16} />
                 </button>
@@ -612,29 +614,34 @@ const HomeView: React.FC<{
 
         {/* Dot pagination */}
         {heroItems.length > 1 && (
-          <div className="absolute bottom-5 right-3 sm:right-6 flex gap-1.5">
+          <div className="absolute bottom-3 right-3 sm:right-6 flex items-center gap-1">
             {heroItems.map((_, i) => (
               <button
                 key={i}
                 onClick={() => setHeroIdx(i)}
-                className={`transition-all duration-300 rounded-full ${i === heroIdx ? 'w-6 h-2 bg-[#D0BCFF]' : 'w-2 h-2 bg-white/20 hover:bg-white/40'}`}
-              />
+                aria-label={`Slide ${i + 1}`}
+                className="min-w-[28px] min-h-[44px] flex items-center justify-center"
+              >
+                <span className={`block transition-all duration-300 rounded-full ${i === heroIdx ? 'w-6 h-2 bg-[#D0BCFF]' : 'w-2 h-2 bg-white/30 hover:bg-white/50'}`} />
+              </button>
             ))}
           </div>
         )}
 
-        {/* Prev / Next arrows */}
+        {/* Prev / Next arrows — hidden on narrow phones so hero copy is never overlapped */}
         {heroItems.length > 1 && (
           <>
             <button
               onClick={() => setHeroIdx(i => (i - 1 + heroItems.length) % heroItems.length)}
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center text-white/60 hover:text-white hover:bg-[#020202]/85 transition-all"
+              aria-label="Previous featured film"
+              className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[#020202]/75 border border-white/[0.12] items-center justify-center text-white/75 hover:text-white hover:bg-[#020202]/90 transition-all"
             >
               <ChevronLeft size={20} />
             </button>
             <button
               onClick={() => setHeroIdx(i => (i + 1) % heroItems.length)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#020202]/70 border border-white/[0.09] flex items-center justify-center text-white/60 hover:text-white hover:bg-[#020202]/85 transition-all"
+              aria-label="Next featured film"
+              className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-[#020202]/75 border border-white/[0.12] items-center justify-center text-white/75 hover:text-white hover:bg-[#020202]/90 transition-all"
             >
               <ChevronRight size={20} />
             </button>
@@ -654,12 +661,12 @@ const HomeView: React.FC<{
         </div>
 
         {/* Taleo Discovery Hero Cards */}
-        <section className="px-4 lg:px-8 mb-6">
-          <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1">
+        <section className="mb-6 min-w-0">
+          <div className="flex gap-3.5 sm:gap-4 overflow-x-auto no-scrollbar pb-1 snap-x">
             {/* Halloween Vault hero card */}
             <button
               onClick={() => setCurrentSubView('HALLOWEEN')}
-              className="shrink-0 relative w-[calc(100vw-32px)] max-w-72 h-40 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
+              className="shrink-0 snap-start relative w-[82vw] max-w-72 h-44 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
               style={{ border: '1px solid rgba(251,146,60,0.45)' }}
             >
               <div className="absolute inset-0 bg-gradient-to-br from-[#3B120C] via-[#1E0F29] to-[#131314]" />
@@ -667,12 +674,12 @@ const HomeView: React.FC<{
               <div className="relative h-full flex flex-col justify-between p-5">
                 <div className="flex items-center gap-1.5">
                   <div className="w-1.5 h-1.5 rounded-full bg-orange-400 animate-pulse" />
-                  <span className="text-[7px] font-black uppercase tracking-[0.35em] text-orange-300">Seasonal Showcase</span>
+                  <span className="text-[11px] font-black uppercase tracking-[0.2em] text-orange-300">Seasonal Showcase</span>
                 </div>
                 <div>
-                  <p className="text-[8px] font-black uppercase tracking-widest text-orange-300/80 mb-0.5">31 Nights of Cinema Terror</p>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-orange-200/90 mb-0.5">31 Nights of Cinema Terror</p>
                   <h3 className="text-lg font-black text-white leading-tight">Halloween Vault</h3>
-                  <p className="text-[9px] text-white/55 mt-1">12 Classics · Double Features · Share →</p>
+                  <p className="text-[11px] text-white/70 mt-1">12 Classics · Double Features →</p>
                 </div>
               </div>
             </button>
@@ -680,7 +687,7 @@ const HomeView: React.FC<{
             {/* Virtual Film Historian hero card */}
             <button
               onClick={() => setCurrentSubView('CURATOR')}
-              className="shrink-0 relative w-[calc(100vw-32px)] max-w-72 h-40 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
+              className="shrink-0 snap-start relative w-[82vw] max-w-72 h-44 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
               style={{ border: '1px solid rgba(208,188,255,0.35)' }}
             >
               <div className="absolute inset-0 bg-gradient-to-br from-[#2A1B3D] via-[#1F172E] to-[#131314]" />
@@ -688,12 +695,12 @@ const HomeView: React.FC<{
               <div className="relative h-full flex flex-col justify-between p-5">
                 <div className="flex items-center gap-1.5">
                   <div className="w-1.5 h-1.5 rounded-full bg-[#D0BCFF] animate-pulse" />
-                  <span className="text-[7px] font-black uppercase tracking-[0.35em] text-[#D0BCFF]">Virtual Curator</span>
+                  <span className="text-[11px] font-black uppercase tracking-[0.2em] text-[#D0BCFF]">Virtual Curator</span>
                 </div>
                 <div>
-                  <p className="text-[8px] font-black uppercase tracking-widest text-[#D0BCFF]/80 mb-0.5">KOFA · Europeana · Silent Era</p>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#D0BCFF]/90 mb-0.5">KOFA · Europeana · Silent Era</p>
                   <h3 className="text-lg font-black text-white leading-tight">Film Historian</h3>
-                  <p className="text-[9px] text-white/50 mt-1">Curated pairings &amp; context →</p>
+                  <p className="text-[11px] text-white/70 mt-1">Curated pairings &amp; context →</p>
                 </div>
               </div>
             </button>
@@ -702,7 +709,7 @@ const HomeView: React.FC<{
             {onNavigate && (
               <button
                 onClick={() => onNavigate('TALEO_HISTORY')}
-                className="shrink-0 relative w-[calc(100vw-32px)] max-w-72 h-40 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
+                className="shrink-0 snap-start relative w-[82vw] max-w-72 h-44 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
                 style={{ border: '1px solid rgba(203,213,225,0.2)' }}
               >
                 <img
@@ -716,12 +723,12 @@ const HomeView: React.FC<{
                 <div className="relative h-full flex flex-col justify-between p-5">
                   <div className="flex items-center gap-1.5">
                     <div className="w-1.5 h-1.5 rounded-full bg-small-orange animate-pulse" />
-                    <span className="text-[7px] font-black uppercase tracking-[0.35em] text-small-orange">Platform Pulse</span>
+                    <span className="text-[11px] font-black uppercase tracking-[0.2em] text-small-orange">Platform Pulse</span>
                   </div>
                   <div>
-                    <p className="text-[8px] font-black uppercase tracking-widest text-slate-300/80 mb-0.5">Today in Film History</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-200/90 mb-0.5">Today in Film History</p>
                     <h3 className="text-lg font-black text-white leading-tight">History Moments</h3>
-                    <p className="text-[9px] text-white/50 mt-1">Directors, actors &amp; auteurs →</p>
+                    <p className="text-[11px] text-white/70 mt-1">Directors, actors &amp; auteurs →</p>
                   </div>
                 </div>
               </button>
@@ -731,7 +738,7 @@ const HomeView: React.FC<{
             {onNavigate && (
               <button
                 onClick={() => onNavigate('FILM_SCHOOL')}
-                className="shrink-0 relative w-[calc(100vw-32px)] max-w-72 h-40 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
+                className="shrink-0 snap-start relative w-[82vw] max-w-72 h-44 rounded-[1.5rem] overflow-hidden group hover:scale-[1.03] transition-all duration-300 shadow-2xl cursor-pointer text-left"
                 style={{ border: '1px solid rgba(245,158,11,0.35)' }}
               >
                 <div className="absolute inset-0 bg-gradient-to-br from-amber-950/90 via-orange-900/60 to-red-950/80" />
@@ -739,12 +746,12 @@ const HomeView: React.FC<{
                 <div className="relative h-full flex flex-col justify-between p-5">
                   <div className="flex items-center gap-1.5">
                     <div className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                    <span className="text-[7px] font-black uppercase tracking-[0.35em] text-amber-400">Learn Filmmaking</span>
+                    <span className="text-[11px] font-black uppercase tracking-[0.2em] text-amber-300">Learn Filmmaking</span>
                   </div>
                   <div>
-                    <p className="text-[8px] font-black uppercase tracking-widest text-amber-300/80 mb-0.5">Story · Script · Direction · Camera</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-amber-200/90 mb-0.5">Story · Script · Direction</p>
                     <h3 className="text-lg font-black text-white leading-tight">Film &amp; TV School</h3>
-                    <p className="text-[9px] text-white/50 mt-1">Script vault · Film history →</p>
+                    <p className="text-[11px] text-white/70 mt-1">Script vault · Film history →</p>
                   </div>
                 </div>
               </button>
@@ -756,7 +763,7 @@ const HomeView: React.FC<{
         {continueWatching.length > 0 && (
           <section>
             <SectionHeader label="Jump Back In" title="Continue Watching" accent="#3FBE85" />
-            <div className="flex gap-6 overflow-x-auto no-scrollbar pb-4 pt-2">
+            <div className="flex gap-5 overflow-x-auto no-scrollbar pb-4 pt-2">
               {continueWatching.map(e => {
                 const pct = e.durationSec > 0 ? Math.min(100, (e.positionSec / e.durationSec) * 100) : 0;
                 return (
@@ -771,15 +778,16 @@ const HomeView: React.FC<{
                       <button
                         type="button"
                         title="Remove from Continue Watching"
+                        aria-label="Remove from Continue Watching"
                         onClick={(ev) => handleRemoveContinueWatching(ev, e.id)}
-                        className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/70 hover:bg-black text-white/60 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-10"
+                        className="absolute top-1.5 right-1.5 tap min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-full bg-black/75 hover:bg-black text-white/80 hover:text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10"
                       >
-                        <X size={12} />
+                        <X size={14} />
                       </button>
                       <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/40"><div className="h-full bg-[#3FBE85]" style={{ width: `${pct}%` }} /></div>
                     </div>
-                    <h4 className="mt-2 text-[10px] font-black uppercase tracking-tight truncate text-white/70 group-hover:text-white transition-colors">{e.title || 'Untitled'}</h4>
-                    <p className="text-[8px] text-white/30 font-black uppercase tracking-widest mt-0.5">{e.completed ? 'Watched' : `${Math.round(pct)}% · Resume`}</p>
+                    <h4 className="mt-2 text-xs font-black uppercase tracking-tight truncate text-white/85 group-hover:text-white transition-colors">{e.title || 'Untitled'}</h4>
+                    <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{e.completed ? 'Watched' : `${Math.round(pct)}% · Resume`}</p>
                   </motion.div>
                 );
               })}
@@ -796,7 +804,7 @@ const HomeView: React.FC<{
               accent="#D0BCFF"
               onSeeAll={() => setCurrentSubView('LIBRARY')}
             />
-            <div className="flex gap-6 overflow-x-auto no-scrollbar pb-4 pt-2">
+            <div className="flex gap-5 overflow-x-auto no-scrollbar pb-4 pt-2">
               {watchlist.map(w => (
                 <div key={`wl-${w.id}`} className="relative group/wl flex-shrink-0">
                   <PosterCard
@@ -810,13 +818,14 @@ const HomeView: React.FC<{
                   <button
                     type="button"
                     title="Remove from Watchlist"
+                    aria-label="Remove from Watchlist"
                     onClick={(ev) => {
                       ev.stopPropagation();
                       onToggleWatchlist?.({ id: w.id, title: w.title });
                     }}
-                    className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/75 hover:bg-rose-600 text-white/70 hover:text-white flex items-center justify-center opacity-0 group-hover/wl:opacity-100 transition-opacity z-10"
+                    className="absolute top-1.5 right-1.5 tap min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-full bg-black/80 hover:bg-rose-600 text-white/85 hover:text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover/wl:opacity-100 transition-opacity z-10"
                   >
-                    <X size={12} />
+                    <X size={14} />
                   </button>
                 </div>
               ))}
@@ -1105,13 +1114,13 @@ const HomeView: React.FC<{
               <div className="flex items-center gap-3 pt-2 flex-wrap">
                 <button
                   onClick={() => setCurrentSubView('CURATOR')}
-                  className="h-10 px-6 bg-[#D0BCFF] hover:bg-[#E8DAFF] text-[#1C1B1F] font-black text-[10px] uppercase tracking-widest rounded-full flex items-center gap-2 transition-all hover:scale-105 shadow-lg cursor-pointer"
+                  className="min-h-[44px] px-6 bg-[#D0BCFF] hover:bg-[#E8DAFF] text-[#1C1B1F] font-black text-xs uppercase tracking-wider rounded-full flex items-center gap-2 transition-all hover:scale-105 shadow-lg cursor-pointer"
                 >
                   <Sparkles size={14} /> Open Film Historian
                 </button>
                 <button
                   onClick={() => onSelectArchiveItem(CURATED_KOFA_FILMS[0])}
-                  className="h-10 px-5 bg-white/10 hover:bg-white/15 border border-white/15 text-white font-black text-[10px] uppercase tracking-widest rounded-full flex items-center gap-2 transition-all cursor-pointer"
+                  className="min-h-[44px] px-5 bg-white/10 hover:bg-white/15 border border-white/15 text-white font-black text-xs uppercase tracking-wider rounded-full flex items-center gap-2 transition-all cursor-pointer"
                 >
                   <Play size={13} fill="currentColor" /> Watch Spotlight Film
                 </button>
@@ -1417,9 +1426,9 @@ const HomeView: React.FC<{
                     )}
                     <button
                       onClick={() => onNavigate ? onNavigate('WORLDS') : setCurrentSubView('UNIVERSE')}
-                      className="mt-4 w-fit h-9 px-5 bg-[#FFB68D] hover:bg-[#FFC9A0] text-[#1C1B1F] font-black text-[10px] uppercase tracking-widest rounded-full flex items-center gap-2 transition-all hover:scale-105 cursor-pointer"
+                      className="mt-4 w-fit min-h-[44px] px-5 bg-[#FFB68D] hover:bg-[#FFC9A0] text-[#1C1B1F] font-black text-xs uppercase tracking-wider rounded-full flex items-center gap-2 transition-all hover:scale-105 cursor-pointer"
                     >
-                      <Globe size={13} /> Explore World
+                      <Globe size={14} /> Explore World
                     </button>
                   </div>
                 </motion.div>
@@ -1551,7 +1560,7 @@ const HomeView: React.FC<{
         {acclaimed.length > 0 && (
           <section>
             <SectionHeader label="Must Watch" title="Critically Acclaimed" accent="#FFB68D" onSeeAll={() => setCurrentSubView('CURATOR')} />
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
               {acclaimed.slice(0, 8).map(m => (
                 <motion.div
                   key={m.identifier}
@@ -1572,7 +1581,7 @@ const HomeView: React.FC<{
                     <p className="text-xs font-black text-white truncate">{m.title}</p>
                     <div className="flex items-center gap-1.5 mt-1">
                       <Star fill="currentColor" size={10} className="text-[#D0BCFF]" />
-                      <p className="text-[9px] text-white/40 font-black uppercase">{m.year} · {m.genre}</p>
+                      <p className="text-[11px] text-white/70 font-bold uppercase">{m.year} · {m.genre}</p>
                     </div>
                   </div>
                 </motion.div>
@@ -1878,9 +1887,9 @@ const HalloweenShowcaseView: React.FC<{
             </a>
             <button
               onClick={onOpenHauntedExhibition}
-              className="px-3 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-[10px] font-black uppercase tracking-wider transition cursor-pointer"
+              className="min-h-[44px] sm:min-h-[38px] px-3 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 text-[11px] font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center"
             >
-              🏰 <span className="sm:hidden">Ravencrest →</span><span className="hidden sm:inline">Explore Ravencrest →</span>
+              🏰 <span className="sm:hidden ml-1">Ravencrest →</span><span className="hidden sm:inline ml-1">Explore Ravencrest →</span>
             </button>
           </div>
         </div>
@@ -1949,7 +1958,7 @@ const HalloweenShowcaseView: React.FC<{
               <button
                 type="button"
                 onClick={() => setHeroSynopsisOpen(v => !v)}
-                className="sm:hidden -my-2 px-0 text-[11px] font-black uppercase tracking-wider text-orange-300"
+                className="sm:hidden min-h-[44px] px-1 text-xs font-black uppercase tracking-wider text-orange-300"
               >
                 {heroSynopsisOpen ? 'Less' : 'More'}
               </button>
@@ -2233,15 +2242,15 @@ const HalloweenShowcaseView: React.FC<{
                 <div className="flex gap-2">
                   <button
                     onClick={() => onSelectArchiveItem(df.films[0])}
-                    className="flex-1 h-9 rounded-xl bg-orange-500/20 hover:bg-orange-500 text-orange-200 hover:text-black border border-orange-500/30 font-black text-[9px] uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl bg-orange-500/20 hover:bg-orange-500 text-orange-200 hover:text-black border border-orange-500/30 font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                   >
-                    <Play size={11} fill="currentColor" /> Play #{1}
+                    <Play size={12} fill="currentColor" /> Play #{1}
                   </button>
                   <button
                     onClick={() => onSelectArchiveItem(df.films[1])}
-                    className="flex-1 h-9 rounded-xl bg-white/8 hover:bg-white/15 text-white/80 border border-white/10 font-black text-[9px] uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl bg-white/8 hover:bg-white/15 text-white/85 border border-white/10 font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                   >
-                    <Play size={11} fill="currentColor" /> Play #{2}
+                    <Play size={12} fill="currentColor" /> Play #{2}
                   </button>
                 </div>
               </div>
@@ -2260,13 +2269,13 @@ const HalloweenShowcaseView: React.FC<{
             </div>
 
             {/* Phone: one swipeable row of shelves instead of four wrapped lines */}
-            <div className="flex gap-2 w-full sm:w-auto overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible">
+            <div className="flex gap-2 w-full sm:w-auto overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible pb-1">
               <button
                 onClick={() => setSelectedShelfId('all')}
-                className={`shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border transition-all cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-full text-[11px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
                   selectedShelfId === 'all'
                     ? 'bg-orange-500 text-black border-orange-400'
-                    : 'bg-white/5 text-white/60 border-white/10 hover:text-white'
+                    : 'bg-white/5 text-white/75 border-white/10 hover:text-white'
                 }`}
               >
                 All {CURATED_HALLOWEEN_FILMS.length} Classics
@@ -2275,10 +2284,10 @@ const HalloweenShowcaseView: React.FC<{
                 <button
                   key={sec.id}
                   onClick={() => setSelectedShelfId(sec.id)}
-                  className={`shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border transition-all cursor-pointer ${
+                  className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-full text-[11px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
                     selectedShelfId === sec.id
                       ? 'bg-orange-500 text-black border-orange-400'
-                      : 'bg-white/5 text-white/60 border-white/10 hover:text-white'
+                      : 'bg-white/5 text-white/75 border-white/10 hover:text-white'
                   }`}
                 >
                   {sec.badge}
@@ -2431,23 +2440,23 @@ const HalloweenShowcaseView: React.FC<{
                     </div>
                   </div>
 
-                  <div className="px-5 pb-5 pt-2 flex items-center gap-2">
+                  <div className="px-4 sm:px-5 pb-5 pt-2 flex items-center gap-2">
                     <button
                       onClick={() => onSelectArchiveItem(film)}
-                      className="flex-1 h-9 rounded-xl bg-orange-500 hover:bg-orange-400 text-black font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      className="flex-1 min-h-[44px] rounded-xl bg-orange-500 hover:bg-orange-400 text-black font-black text-[11px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                     >
-                      <Play size={12} fill="currentColor" /> Watch &amp; Story Intel
+                      <Play size={13} fill="currentColor" /> Watch
                     </button>
                     <button
                       onClick={() => onToggleWatchlist(film)}
                       title={inWl ? 'Remove from Watchlist' : 'Add to Watchlist'}
-                      className={`h-9 px-3 rounded-xl border font-black text-[9px] uppercase tracking-widest flex items-center gap-1 transition-all cursor-pointer ${
+                      className={`min-h-[44px] px-3.5 rounded-xl border font-black text-[11px] uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer ${
                         inWl
                           ? 'bg-[#D0BCFF]/20 border-[#D0BCFF]/50 text-[#D0BCFF]'
-                          : 'bg-white/5 hover:bg-white/10 border-white/15 text-white/70'
+                          : 'bg-white/5 hover:bg-white/10 border-white/15 text-white/80'
                       }`}
                     >
-                      {inWl ? <Check size={12} /> : <Plus size={12} />}
+                      {inWl ? <Check size={13} /> : <Plus size={13} />}
                       {inWl ? 'Saved' : 'List'}
                     </button>
                     <ShareButton
@@ -2479,9 +2488,9 @@ const HalloweenShowcaseView: React.FC<{
                         } as any);
                         onShareToast(`Shared "${film.title}" to Plajah feed!`);
                       }}
-                      className="h-9 px-3 rounded-xl bg-white/5 hover:bg-white/15 border border-white/15 text-white/70 hover:text-white font-black text-[9px] uppercase tracking-widest flex items-center gap-1 transition-all cursor-pointer"
+                      className="min-h-[44px] px-3.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/15 text-white/80 hover:text-white font-black text-[11px] uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer"
                     >
-                      <Share2 size={12} /> Share
+                      <Share2 size={13} /> Share
                     </ShareButton>
                   </div>
                 </motion.div>
@@ -2587,18 +2596,18 @@ const LibraryView: React.FC<{
   return (
     <div className="pt-4 pb-40 px-4 sm:px-6 md:px-12 container mx-auto">
       <div className="mb-10 pt-8">
-        <p className="text-[9px] font-black uppercase tracking-[0.3em] text-[#FFB68D] mb-3">Your Collection</p>
-        <h2 className="text-5xl md:text-7xl font-black leading-[0.9] uppercase tracking-tight text-white">
+        <p className="text-[11px] font-black uppercase tracking-[0.22em] text-[#FFB68D] mb-2.5">Your Collection</p>
+        <h2 className="text-4xl sm:text-5xl md:text-7xl font-black leading-[0.95] uppercase tracking-tight text-white">
           My <span className="text-[#D0BCFF]">Library</span>
         </h2>
-        <p className="mt-4 text-white/40 max-w-lg text-sm leading-relaxed">
+        <p className="mt-4 text-white/55 max-w-lg text-sm leading-relaxed">
           Your saved Watchlist, private movie &amp; TV locker, and the complete {ALL_CURATED_ARCHIVE_FILMS.length}-title On-Platform Public Domain Cinema, Anime &amp; TV Vault.
         </p>
       </div>
 
       {/* Saved Watchlist */}
       <div className="mb-12">
-        <p className="text-[9px] font-black uppercase tracking-[0.3em] text-[#D0BCFF] mb-4">
+        <p className="text-[11px] font-black uppercase tracking-[0.22em] text-[#D0BCFF] mb-4">
           My Watchlist ({watchlist.length})
         </p>
         {watchlist.length === 0 ? (
@@ -2623,13 +2632,14 @@ const LibraryView: React.FC<{
                 <button
                   type="button"
                   title="Remove from Watchlist"
+                  aria-label="Remove from Watchlist"
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleWatchlist({ id: w.id, title: w.title });
                   }}
-                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/80 hover:bg-rose-600 text-white/70 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-10 cursor-pointer"
+                  className="absolute top-1.5 right-1.5 tap min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-full bg-black/80 hover:bg-rose-600 text-white/85 hover:text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10 cursor-pointer"
                 >
-                  <X size={13} />
+                  <X size={14} />
                 </button>
               </div>
             ))}
@@ -2644,7 +2654,7 @@ const LibraryView: React.FC<{
       <div className="mt-14 mb-12">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
           <div>
-            <p className="text-[9px] font-black uppercase tracking-[0.3em] text-[#3FBE85] mb-1.5">
+            <p className="text-[11px] font-black uppercase tracking-[0.22em] text-[#3FBE85] mb-1.5">
               Native On-Platform Vault · 3-Tier Unbreakable Stream Resolution
             </p>
             <h3 className="text-2xl sm:text-3xl font-black uppercase tracking-tight text-white">
@@ -2658,10 +2668,10 @@ const LibraryView: React.FC<{
             <button
               key={f.id}
               onClick={() => setLibraryFilter(f.id)}
-              className={`shrink-0 px-4 py-2 rounded-full text-[9px] font-black uppercase tracking-widest border transition-all cursor-pointer ${
+              className={`shrink-0 min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-full text-[11px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
                 libraryFilter === f.id
                   ? 'bg-[#D0BCFF] text-[#1C1B1F] border-[#D0BCFF] shadow-lg'
-                  : 'bg-white/5 hover:bg-white/10 text-white/65 border-white/10'
+                  : 'bg-white/5 hover:bg-white/10 text-white/75 border-white/10'
               }`}
             >
               {f.label} ({f.count})
@@ -2689,17 +2699,18 @@ const LibraryView: React.FC<{
                 <button
                   type="button"
                   title={inWl ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                  aria-label={inWl ? 'Remove from Watchlist' : 'Add to Watchlist'}
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleWatchlist(item);
                   }}
-                  className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center transition-all z-10 cursor-pointer border ${
+                  className={`absolute top-1.5 right-1.5 tap min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-all z-10 cursor-pointer border ${
                     inWl
                       ? 'bg-[#3FBE85] text-black border-[#3FBE85]'
-                      : 'bg-black/75 hover:bg-[#D0BCFF] text-white hover:text-black border-white/20 opacity-0 group-hover:opacity-100'
+                      : 'bg-black/75 hover:bg-[#D0BCFF] text-white hover:text-black border-white/20 opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
                   }`}
                 >
-                  {inWl ? <Check size={13} /> : <Bookmark size={12} />}
+                  {inWl ? <Check size={14} /> : <Bookmark size={14} />}
                 </button>
               </div>
             );
@@ -2708,7 +2719,7 @@ const LibraryView: React.FC<{
       </div>
 
       {localContent.filter(c => c.type === 'VIDEO').length > 0 && (
-        <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30 mt-12 mb-4">On your account</p>
+        <p className="text-[11px] font-black uppercase tracking-[0.22em] text-white/50 mt-12 mb-4">On your account</p>
       )}
       {localContent.filter(c => c.type === 'VIDEO').length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
@@ -2740,11 +2751,11 @@ const FilmClubsView: React.FC<{
 }> = ({ clubs, loading }) => (
   <div className="pt-4 pb-40 px-4 sm:px-6 md:px-12 container mx-auto">
     <div className="mb-8 pt-8">
-      <p className="text-[9px] font-black uppercase tracking-[0.3em] text-[#FFB68D] mb-3">Fan Communities</p>
-      <h2 className="text-5xl md:text-7xl font-black leading-[0.9] uppercase tracking-tight text-white">
+      <p className="text-[11px] font-black uppercase tracking-[0.22em] text-[#FFB68D] mb-2.5">Fan Communities</p>
+      <h2 className="text-4xl sm:text-5xl md:text-7xl font-black leading-[0.95] uppercase tracking-tight text-white">
         Film <span className="text-[#D0BCFF]">Clubs</span>
       </h2>
-      <p className="mt-4 text-white/40 max-w-lg text-sm leading-relaxed">
+      <p className="mt-4 text-white/55 max-w-lg text-sm leading-relaxed">
         Join a community around the films, genres, and eras you love — watch parties, weekly picks, and discussion.
       </p>
     </div>
@@ -2785,7 +2796,7 @@ const FilmClubsView: React.FC<{
                     <img src={thumb(club.iconImage, THUMB.micro) || undefined} loading="lazy" decoding="async" onError={onThumbError(club.iconImage)} className="w-full h-full object-cover" alt="" />
                   </div>
                 )}
-                <p className="text-[8px] font-black uppercase tracking-widest text-[#D0BCFF]">{club.memberCount || 0} members</p>
+                <p className="text-[11px] font-black uppercase tracking-wider text-[#D0BCFF]">{club.memberCount || 0} members</p>
               </div>
             </div>
             <div className="p-4">
@@ -3223,53 +3234,54 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
   ];
 
   return (
-    <div className="min-h-screen bg-[#131314] text-white overflow-x-hidden pb-32">
+    <div className="min-h-screen min-w-0 w-full bg-[#131314] text-white overflow-x-hidden pb-32 sm:pb-28">
       {/* Top header */}
-      <header className="fixed top-0 w-full z-50 flex items-center px-4 h-16 bg-[#131314]/90 backdrop-blur-xl border-b border-white/5 gap-3">
+      <header className="fixed top-0 w-full z-50 flex items-center px-2 sm:px-4 h-16 bg-[#131314]/90 backdrop-blur-xl border-b border-white/5 gap-2 sm:gap-3">
         {showSearch ? (
           <>
             <button
-              className="text-white/50 hover:text-white transition-colors p-2 rounded-xl hover:bg-white/5 shrink-0"
+              aria-label="Close search"
+              className="tap min-w-[44px] min-h-[44px] text-white/70 hover:text-white transition-colors rounded-full hover:bg-white/5 shrink-0"
               onClick={() => { setShowSearch(false); setSearchQuery(''); }}
             >
               <ChevronLeft size={22} />
             </button>
-            <div className="flex-1 flex items-center gap-2 bg-white/5 border border-white/10 focus-within:border-white/25 rounded-xl px-3 py-2 transition-all">
-              <Search size={15} className="text-white/30 shrink-0" />
+            <div className="flex-1 min-w-0 flex items-center gap-2 bg-white/5 border border-white/10 focus-within:border-white/25 rounded-full px-3.5 min-h-[44px] transition-all">
+              <Search size={16} className="text-white/50 shrink-0" />
               <input
                 autoFocus
                 type="text"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search movies, directors, genres, Halloween classics…"
-                className="flex-1 bg-transparent text-sm text-white outline-none placeholder-white/30 font-bold"
+                placeholder="Search movies, directors, genres…"
+                className="flex-1 min-w-0 bg-transparent text-sm text-white outline-none placeholder-white/40 font-semibold"
               />
               {searchQuery && (
-                <button onClick={() => setSearchQuery('')} className="text-white/30 hover:text-white transition-colors">
-                  <X size={14} />
+                <button onClick={() => setSearchQuery('')} aria-label="Clear search" className="tap min-w-[44px] min-h-[44px] -mr-2 text-white/60 hover:text-white transition-colors">
+                  <X size={16} />
                 </button>
               )}
             </div>
           </>
         ) : (
           <>
-            <button className="text-white/60 hover:text-white transition-colors p-2 rounded-xl hover:bg-white/5 shrink-0" onClick={onBack}>
+            <button aria-label="Back" className="tap min-w-[44px] min-h-[44px] text-white/75 hover:text-white transition-colors rounded-full hover:bg-white/5 shrink-0" onClick={onBack}>
               <ChevronLeft size={22} />
             </button>
-            <span className="flex-1 text-sm font-black uppercase tracking-[0.3em] text-white/80">Cinema</span>
+            <span className="flex-1 min-w-0 truncate text-sm font-black uppercase tracking-[0.25em] text-white/90">Cinema</span>
             <button
               onClick={() => setCurrentSubView('HALLOWEEN')}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/35 text-orange-300 text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer"
+              className="hidden sm:flex min-h-[40px] items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/35 text-orange-300 text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer"
             >
-              <Ghost size={12} /> Halloween Vault
+              <Ghost size={13} /> Halloween Vault
             </button>
             <button
               onClick={() => setCurrentSubView('HAUNTED_EXHIBIT')}
-              className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[9px] font-black uppercase tracking-widest transition-all cursor-pointer"
+              className="hidden md:flex min-h-[40px] items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer"
             >
-              <Flame size={12} className="text-orange-400" /> 🏰 Explore Ravencrest
+              <Flame size={13} className="text-orange-400" /> 🏰 Explore Ravencrest
             </button>
-            <button className="text-white/60 hover:text-white transition-colors p-2 rounded-xl hover:bg-white/5" onClick={() => setShowSearch(true)}>
+            <button aria-label="Search cinema" className="tap min-w-[44px] min-h-[44px] text-white/75 hover:text-white transition-colors rounded-full hover:bg-white/5 shrink-0" onClick={() => setShowSearch(true)}>
               <Search size={20} />
             </button>
           </>
@@ -3302,15 +3314,15 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
           >
             <div className="px-4 sm:px-6 md:px-12 pt-6">
               {/* Instant filter pills */}
-              <div className="flex items-center gap-2 flex-wrap mb-6">
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-2 mb-5">
                 {SEARCH_QUICK_PILLS.map(pill => (
                   <button
                     key={pill.label}
                     onClick={() => setSearchQuery(pill.query)}
-                    className={`px-3.5 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border transition-all cursor-pointer ${
+                    className={`shrink-0 whitespace-nowrap min-h-[44px] sm:min-h-[36px] px-4 py-2 rounded-full text-[11px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
                       searchQuery.toLowerCase() === pill.query.toLowerCase()
                         ? 'bg-orange-500 text-black border-orange-400'
-                        : 'bg-white/5 hover:bg-white/10 text-white/65 border-white/10'
+                        : 'bg-white/5 hover:bg-white/10 text-white/75 border-white/10'
                     }`}
                   >
                     {pill.label}
@@ -3380,13 +3392,13 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
                             </div>
                           </div>
                           {item.genre && (
-                            <div className="absolute top-2 left-2 max-w-[calc(100%-1rem)] px-2 py-0.5 bg-[#020202]/70 border border-white/[0.09] rounded-full">
-                              <span className="block truncate text-[7px] font-black uppercase tracking-widest text-white/70">{item.genre}</span>
+                            <div className="absolute top-2 left-2 max-w-[calc(100%-1rem)] px-2 py-0.5 bg-[#020202]/75 border border-white/[0.12] rounded-full">
+                              <span className="block truncate text-[11px] font-bold uppercase tracking-wide text-white/85">{item.genre}</span>
                             </div>
                           )}
                         </div>
-                        <h4 className="mt-2 text-[10px] font-black uppercase tracking-tight truncate text-white/70 group-hover:text-white transition-colors">{item.title}</h4>
-                        <p className="text-[8px] text-white/30 font-bold uppercase tracking-widest mt-0.5">{item.year || 'Classic'}</p>
+                        <h4 className="mt-2 text-xs font-black uppercase tracking-tight truncate text-white/85 group-hover:text-white transition-colors">{item.title}</h4>
+                        <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--pj-text-muted, rgba(255,255,255,0.62))' }}>{item.year || 'Classic'}</p>
                       </motion.div>
                     ))}
                   </div>
@@ -3589,9 +3601,9 @@ const MoviesTVView: React.FC<MoviesTVViewProps> = ({ onBack, onSelectMovie, onNa
             <div className="pt-16 h-screen w-full">
               {tabNavEl}
               <iframe src={activeAllyUrl} className="w-full h-[calc(100vh-8rem)] border-none" />
-              <div className="fixed top-32 left-8 flex gap-4 z-50">
-                <button className="bg-white text-black px-4 py-2 rounded-full font-bold text-sm" onClick={() => setCurrentSubView('HOME')}>← Back</button>
-                <a href={activeAllyUrl} target="_blank" rel="noopener noreferrer" className="bg-[#D0BCFF]/20 text-white px-4 py-2 rounded-full font-bold backdrop-blur-sm text-sm">Open in New Tab</a>
+              <div className="fixed top-28 left-4 right-4 sm:right-auto flex gap-3 z-50">
+                <button className="min-h-[44px] bg-white text-black px-5 py-2.5 rounded-full font-bold text-sm" onClick={() => setCurrentSubView('HOME')}>← Back</button>
+                <a href={activeAllyUrl} target="_blank" rel="noopener noreferrer" className="min-h-[44px] inline-flex items-center bg-[#D0BCFF]/20 text-white px-5 py-2.5 rounded-full font-bold backdrop-blur-sm text-sm">Open in New Tab</a>
               </div>
             </div>
           )}

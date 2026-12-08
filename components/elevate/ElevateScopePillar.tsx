@@ -89,12 +89,12 @@ export const ElevateScopePillar: React.FC<PillarProps> = ({ org, membership, uid
 
       {depts.length > 0 && (
         <section className="flex flex-col gap-1.5">
-          <p className="px-1 text-[10px] font-bold uppercase tracking-[0.14em] text-white/45 flex items-center gap-1.5">
+          <p className="px-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white/60 flex items-center gap-1.5">
             <Pin size={11} className="text-[#E2C27E] fill-current" /> My {depts.length > 1 ? 'departments' : 'department'}
           </p>
           {depts.map((d, i) => (
             <button key={d.id} onClick={() => go({ ministryId: d.id })}
-              className={`text-left rounded-xl px-3 py-2.5 border transition-colors ${i === 0 ? 'bg-[rgba(122,31,192,0.14)] border-[rgba(208,188,255,0.25)] hover:bg-[rgba(122,31,192,0.22)]' : 'bg-transparent border-white/10 hover:bg-white/[0.05]'}`}>
+              className={`min-h-[44px] text-left rounded-xl px-3 py-2.5 border transition-colors ${i === 0 ? 'bg-[rgba(122,31,192,0.14)] border-[rgba(208,188,255,0.25)] hover:bg-[rgba(122,31,192,0.22)]' : 'bg-transparent border-white/10 hover:bg-white/[0.05]'}`}>
               <span className="block text-[13px] font-bold text-white truncate">{d.name}</span>
               {roleFor(d.id) && <span className="block text-[11px] text-[#D0BCFF] truncate mt-0.5">{roleFor(d.id)}</span>}
             </button>
@@ -103,19 +103,19 @@ export const ElevateScopePillar: React.FC<PillarProps> = ({ org, membership, uid
       )}
 
       <section className="flex flex-col gap-0.5">
-        <p className="px-1 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-white/45 truncate">{org.name}</p>
+        <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white/60 truncate">{org.name}</p>
         {links.map(l => {
           const Icon = l.icon;
           const active = onOrgPage && l.tab === 'HOME';
           return (
             <button key={l.tab} onClick={() => go({ tab: l.tab })}
-              className={`flex items-center gap-2.5 h-9 px-3 rounded-xl text-[13px] font-medium transition-colors ${active ? 'bg-white/[0.08] text-white' : 'text-white/70 hover:text-white hover:bg-white/[0.05]'}`}>
-              <Icon size={15} /> <span className="truncate">{l.label}</span>
+              className={`flex items-center gap-2.5 min-h-[44px] px-3 rounded-xl text-[13px] font-medium transition-colors ${active ? 'bg-white/[0.08] text-white' : 'text-white/75 hover:text-white hover:bg-white/[0.05]'}`}>
+              <Icon size={16} /> <span className="truncate">{l.label}</span>
             </button>
           );
         })}
       </section>
-      {discoverLabel && <p className="px-1 -mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-white/45">Pinned · Discover</p>}
+      {discoverLabel && <p className="px-1 -mb-2 text-[11px] font-bold uppercase tracking-[0.12em] text-white/60">Pinned · Discover</p>}
     </div>
   );
 };

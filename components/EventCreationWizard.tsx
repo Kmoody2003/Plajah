@@ -591,7 +591,7 @@ const EventCreationWizard: React.FC<Props> = ({ currentUser, editingEvent: editi
                         </div>
                         <div>
                           <label className="field-label">Promo Video URL</label>
-                          <input value={heroVideoUrl} onChange={e => setHeroVideoUrl(e.target.value)} placeholder="YouTube, Mux, or direct .mp4 URL" className="field-input" />
+                          <input value={heroVideoUrl} onChange={e => setHeroVideoUrl(e.target.value)} placeholder="YouTube, HLS (.m3u8), or direct .mp4 URL" className="field-input" />
                           <p className="text-[9px] text-white/25 mt-1">Plays as an auto-muted hero on the event page</p>
                         </div>
                       </>}

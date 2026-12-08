@@ -45,9 +45,9 @@ export interface ElevateGatewayProps {
 }
 
 export const ELEVATE_PURPLE = '#7A1FC0';
-const field = 'w-full bg-white/[0.06] border border-white/12 rounded-2xl px-4 py-3 text-sm text-white placeholder:text-white/30 outline-none focus:border-[#7A1FC0]/70 transition-colors';
-const primary = 'w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#7A1FC0] to-[#7A1FC0] text-white text-[11px] font-black uppercase tracking-widest shadow-[0_10px_30px_rgba(122,31,192,0.35)] hover:brightness-110 disabled:opacity-40 flex items-center justify-center gap-2';
-const ghost = 'px-4 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-white/5 border border-white/10 text-white/70 hover:bg-white/10 flex items-center gap-1.5';
+const field = 'w-full min-h-[44px] bg-white/[0.06] border border-white/12 rounded-2xl px-4 py-3 text-sm text-white placeholder:text-white/40 outline-none focus:border-[#7A1FC0]/70 transition-colors';
+const primary = 'w-full min-h-[48px] py-3.5 rounded-full bg-gradient-to-r from-[#6B0099] to-[#D40055] text-white text-xs font-black uppercase tracking-wider shadow-[0_10px_30px_rgba(212,0,85,0.34)] hover:brightness-110 disabled:opacity-40 flex items-center justify-center gap-2';
+const ghost = 'min-h-[44px] px-4 py-2.5 rounded-full text-[11px] font-black uppercase tracking-wider bg-white/5 border border-white/12 text-white/80 hover:bg-white/10 flex items-center justify-center gap-1.5';
 
 const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, initialMemberNumber, signedIn, onClose, onOpenOrg, onCreate }) => {
   const [mode, setMode] = useState<GatewayMode>(initialMode || (orgKey ? 'claim' : 'home'));
@@ -410,18 +410,18 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
   );
 
   const Head: React.FC<{ title: string; sub?: string }> = ({ title, sub }) => (
-    <div className="mb-4">
-      <p className="text-[10px] font-black uppercase tracking-[0.25em] text-[#C4B5FD] flex items-center gap-2"><HeartHandshake size={13} /> Plajah Elevate · Organizations Making a Difference</p>
-      <h2 className="text-2xl font-black text-white mt-1 leading-tight">{title}</h2>
-      {sub && <p className="text-sm text-white/50 mt-1">{sub}</p>}
+    <div className="mb-4 pr-10">
+      <p className="text-[11px] font-black uppercase tracking-[0.18em] text-[#C4B5FD] flex items-center gap-2"><HeartHandshake size={13} /> Plajah Elevate</p>
+      <h2 className="text-xl sm:text-2xl font-black text-white mt-1 leading-tight">{title}</h2>
+      {sub && <p className="text-sm text-white/65 mt-1">{sub}</p>}
     </div>
   );
 
   return (
-    <div className="fixed inset-0 z-[320] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="relative w-full max-w-lg bg-[#0b0712] border border-[#7A1FC0]/30 rounded-[2rem] p-6 sm:p-8 text-white shadow-[0_30px_80px_rgba(122,31,192,0.35)] my-auto max-h-[92vh] overflow-y-auto">
-        <div className="absolute -inset-px rounded-[2rem] bg-gradient-to-br from-[#7A1FC0]/25 via-transparent to-[#7A1FC0]/20 pointer-events-none" />
-        <button onClick={onClose} className="absolute top-4 right-4 p-2 text-white/40 hover:text-white z-10" aria-label="Close"><X size={18} /></button>
+    <div className="fixed inset-0 z-[320] bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-y-auto" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="relative w-full max-w-lg bg-[#0b0712] border border-[#7A1FC0]/30 rounded-t-[2rem] sm:rounded-[2rem] p-5 sm:p-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-white shadow-[0_30px_80px_rgba(122,31,192,0.35)] sm:my-auto max-h-[92dvh] overflow-y-auto overflow-x-hidden">
+        <div className="absolute -inset-px rounded-t-[2rem] sm:rounded-[2rem] bg-gradient-to-br from-[#7A1FC0]/25 via-transparent to-[#7A1FC0]/20 pointer-events-none" />
+        <button onClick={onClose} className="tap absolute top-3 right-3 min-w-[44px] min-h-[44px] rounded-full text-white/60 hover:text-white hover:bg-white/10 z-10" aria-label="Close"><X size={20} /></button>
         <div className="relative">
           {orgLoading ? <div className="py-14 grid place-items-center"><Loader2 className="animate-spin text-white/40" /></div> : (
             <>
@@ -446,13 +446,13 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                       type="button"
                       onClick={handleToggleFollow}
                       disabled={followBusy}
-                      className={`px-3 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest shrink-0 flex items-center gap-1 transition-all ${
+                      className={`min-h-[44px] px-3.5 py-2 rounded-full text-[11px] font-black uppercase tracking-wider shrink-0 flex items-center gap-1.5 transition-all ${
                         followingOrg
                           ? 'bg-white/10 text-white border border-white/20'
                           : 'bg-small-orange text-black hover:brightness-110'
                       }`}
                     >
-                      <Bell size={10} />
+                      <Bell size={12} />
                       {followingOrg ? 'Following' : 'Follow Org'}
                     </button>
                   </div>
@@ -462,20 +462,20 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                     <button
                       type="button"
                       onClick={() => { setMode('claim'); setErr(''); }}
-                      className={`py-2 px-3 rounded-lg text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all ${
-                        mode === 'claim' ? 'bg-[#7A1FC0] text-white shadow' : 'text-white/50 hover:text-white'
+                      className={`min-h-[44px] py-2 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                        mode === 'claim' ? 'bg-[#7A1FC0] text-white shadow' : 'text-white/65 hover:text-white'
                       }`}
                     >
-                      <KeyRound size={12} /> Claim Account
+                      <KeyRound size={13} /> Claim Account
                     </button>
                     <button
                       type="button"
                       onClick={() => { setMode('join'); setErr(''); }}
-                      className={`py-2 px-3 rounded-lg text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-1.5 transition-all ${
-                        mode === 'join' ? 'bg-[#7A1FC0] text-white shadow' : 'text-white/50 hover:text-white'
+                      className={`min-h-[44px] py-2 px-3 rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all ${
+                        mode === 'join' ? 'bg-[#7A1FC0] text-white shadow' : 'text-white/65 hover:text-white'
                       }`}
                     >
-                      <UserCheck size={12} /> Join &amp; Onboard
+                      <UserCheck size={13} /> Join &amp; Onboard
                     </button>
                   </div>
                 </div>
@@ -625,16 +625,16 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                                 <span className="block text-sm font-bold truncate">{o.name}</span>
                                 <span className="block text-[11px] text-white/45 truncate">{[o.denomination || o.orgKindLabel || o.orgType, o.location?.city].filter(Boolean).join(' · ') || o.tagline || ''}</span>
                               </span>
-                              {mem?.status === 'ACTIVE' && <span className="text-[9px] font-black uppercase tracking-widest text-emerald-300">Member</span>}
-                              {mem?.status === 'PENDING' && <span className="text-[9px] font-black uppercase tracking-widest text-amber-300">Pending</span>}
+                              {mem?.status === 'ACTIVE' && <span className="text-[11px] font-black uppercase tracking-widest text-emerald-300 shrink-0">Member</span>}
+                              {mem?.status === 'PENDING' && <span className="text-[11px] font-black uppercase tracking-widest text-amber-300 shrink-0">Pending</span>}
                             </button>
                           );
                         })}
                         {!orgsLoading && !results.length && <p className="text-xs text-white/40 py-4 text-center">Nothing matches yet. Ask your organization for its join link — or set it up below.</p>}
                       </div>
-                      <div className="flex justify-between items-center pt-1">
-                        <button onClick={() => setMode('create')} className="text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-white">Can't find it? Set it up</button>
-                        <button onClick={() => setMode('home')} className="text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-white">Back</button>
+                      <div className="flex justify-between items-center pt-1 gap-2">
+                        <button onClick={() => setMode('create')} className="min-h-[44px] px-2 text-[11px] font-black uppercase tracking-widest text-white/55 hover:text-white">Can't find it? Set it up</button>
+                        <button onClick={() => setMode('home')} className="min-h-[44px] px-3 text-[11px] font-black uppercase tracking-widest text-white/55 hover:text-white">Back</button>
                       </div>
                     </div>
                   ) : !signedIn ? needSignIn : existingMembership?.status === 'ACTIVE' ? (
@@ -662,24 +662,24 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                       </div>
 
                       {/* Name & Connection Role */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1">First Name *</label>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-1">First Name *</label>
                           <input className={field} placeholder="First name" value={firstName} onChange={e => setFirstName(e.target.value)} />
                         </div>
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1">Last Name *</label>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-1">Last Name *</label>
                           <input className={field} placeholder="Last name" value={onboardingLastName} onChange={e => { setOnboardingLastName(e.target.value); setLastName(e.target.value); }} />
                         </div>
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1">Preferred Name</label>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-1">Preferred Name</label>
                           <input className={field} placeholder="Optional" value={preferredName} onChange={e => setPreferredName(e.target.value)} />
                         </div>
                       </div>
 
                       {/* Role / Connection Type */}
                       <div>
-                        <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1">Joining As</label>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-1">Joining As</label>
                         <select
                           value={requestedRoleKey}
                           onChange={e => setRequestedRoleKey(e.target.value)}
@@ -694,45 +694,45 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                       </div>
 
                       {/* Private Email & Phone */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-emerald-300/80 mb-1">🔒 Private Email (Never Public)</label>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-emerald-300/90 mb-1">🔒 Private Email (Never Public)</label>
                           <input className={field} type="email" placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} />
                         </div>
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-emerald-300/80 mb-1">🔒 Private Phone (Pastoral/Care Only)</label>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-emerald-300/90 mb-1">🔒 Private Phone (Pastoral/Care Only)</label>
                           <input className={field} type="tel" placeholder="(555) 123-4567" value={phone} onChange={e => setPhone(e.target.value)} />
                         </div>
                       </div>
 
                       {/* Private Home Address (Populates ChMS Household & Tax Statements — Never Public) */}
-                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
+                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <label className="text-[9px] font-black uppercase tracking-widest text-emerald-300/85">
-                            🔒 Private Home Address (For Church Household &amp; Tax Receipts · Never Public)
+                          <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-300/90">
+                            🔒 Private Home Address (Household &amp; Tax Receipts)
                           </label>
                         </div>
                         <input
-                          className={field + ' !py-2 !text-xs'}
+                          className={field}
                           placeholder="Street address (e.g. 742 Sanctuary Way, Apt 4B)"
                           value={addressLine1}
                           onChange={e => setAddressLine1(e.target.value)}
                         />
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <input
-                            className={field + ' !py-2 !text-xs'}
+                            className={field}
                             placeholder="City"
                             value={addressCity}
                             onChange={e => setAddressCity(e.target.value)}
                           />
                           <input
-                            className={field + ' !py-2 !text-xs'}
+                            className={field}
                             placeholder="State / Region"
                             value={addressRegion}
                             onChange={e => setAddressRegion(e.target.value)}
                           />
                           <input
-                            className={field + ' !py-2 !text-xs'}
+                            className={field}
                             placeholder="ZIP / Postal"
                             value={addressPostal}
                             onChange={e => setAddressPostal(e.target.value)}
@@ -741,42 +741,44 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                       </div>
 
                       {/* Household / Family Members */}
-                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
-                        <label className="block text-[9px] font-black uppercase tracking-widest text-white/55">
-                          🔒 Household &amp; Family Members (Optional · Private ChMS Household Record)
+                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-white/70">
+                          🔒 Household &amp; Family Members (Optional)
                         </label>
-                        <div className="flex gap-1.5">
+                        <div className="flex flex-col sm:flex-row gap-2">
                           <input
-                            className={field + ' !py-2 !text-xs flex-1'}
+                            className={field + ' flex-1'}
                             placeholder="Family member full name"
                             value={familyDraftName}
                             onChange={e => setFamilyDraftName(e.target.value)}
                           />
-                          <select
-                            value={familyDraftRelation}
-                            onChange={e => setFamilyDraftRelation(e.target.value as any)}
-                            className="bg-black/40 border border-white/15 rounded-xl px-2.5 text-xs text-white"
-                          >
-                            <option value="SPOUSE" className="bg-[#120b1d]">Spouse</option>
-                            <option value="CHILD" className="bg-[#120b1d]">Child</option>
-                            <option value="PARENT" className="bg-[#120b1d]">Parent</option>
-                            <option value="SIBLING" className="bg-[#120b1d]">Sibling</option>
-                            <option value="OTHER" className="bg-[#120b1d]">Other</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={addFamilyMember}
-                            className="px-3 py-2 rounded-xl bg-[#7A1FC0]/30 border border-[#7A1FC0]/50 text-xs font-black text-white hover:bg-[#7A1FC0]/50"
-                          >
-                            + Add
-                          </button>
+                          <div className="flex gap-2">
+                            <select
+                              value={familyDraftRelation}
+                              onChange={e => setFamilyDraftRelation(e.target.value as any)}
+                              className="flex-1 sm:flex-none min-h-[44px] bg-black/40 border border-white/15 rounded-xl px-3 text-xs text-white"
+                            >
+                              <option value="SPOUSE" className="bg-[#120b1d]">Spouse</option>
+                              <option value="CHILD" className="bg-[#120b1d]">Child</option>
+                              <option value="PARENT" className="bg-[#120b1d]">Parent</option>
+                              <option value="SIBLING" className="bg-[#120b1d]">Sibling</option>
+                              <option value="OTHER" className="bg-[#120b1d]">Other</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={addFamilyMember}
+                              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#7A1FC0]/30 border border-[#7A1FC0]/50 text-xs font-black text-white hover:bg-[#7A1FC0]/50 shrink-0"
+                            >
+                              + Add
+                            </button>
+                          </div>
                         </div>
                         {familyMembers.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             {familyMembers.map((fm, idx) => (
-                              <span key={idx} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-bold text-white">
+                              <span key={idx} className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs font-bold text-white">
                                 {fm.name} <span className="text-[#C4B5FD]">({fm.relation})</span>
-                                <button type="button" onClick={() => setFamilyMembers(prev => prev.filter((_, i) => i !== idx))} className="text-white/50 hover:text-white">×</button>
+                                <button type="button" onClick={() => setFamilyMembers(prev => prev.filter((_, i) => i !== idx))} className="min-w-[28px] min-h-[28px] text-white/60 hover:text-white">×</button>
                               </span>
                             ))}
                           </div>
@@ -784,17 +786,17 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                       </div>
 
                       {/* Optional Birthdate & Marital Status */}
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1">🔒 Birthdate (Optional)</label>
-                          <input className={field + ' !py-2 !text-xs'} type="date" value={birthDate} onChange={e => setBirthDate(e.target.value)} />
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-1">🔒 Birthdate (Optional)</label>
+                          <input className={field} type="date" value={birthDate} onChange={e => setBirthDate(e.target.value)} />
                         </div>
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1">🔒 Marital Status (Optional)</label>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-1">🔒 Marital Status (Optional)</label>
                           <select
                             value={maritalStatus}
                             onChange={e => setMaritalStatus(e.target.value as any)}
-                            className={field + ' !py-2 !text-xs bg-[#120b1d]'}
+                            className={field + ' bg-[#120b1d]'}
                           >
                             <option value="" className="bg-[#120b1d]">Prefer not to say</option>
                             <option value="SINGLE" className="bg-[#120b1d]">Single</option>
@@ -839,8 +841,8 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
 
                       {/* Spiritual Gifts & Serving Skills */}
                       <div>
-                        <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1.5">Gifts, Skills &amp; Areas of Service (Optional)</label>
-                        <div className="flex flex-wrap gap-1.5">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-2">Gifts, Skills &amp; Areas of Service (Optional)</label>
+                        <div className="flex flex-wrap gap-2">
                           {['Worship & Music', 'Hospitality & Ushers', 'Youth & NextGen', 'Media & Broadcast', 'Prayer & Care', 'Teaching & Study', 'Outreach & Mercy', 'Finance & Admin'].map(skill => {
                             const active = selectedSkills.includes(skill);
                             return (
@@ -848,10 +850,10 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                                 key={skill}
                                 type="button"
                                 onClick={() => toggleSkill(skill)}
-                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold border transition-all ${
+                                className={`min-h-[40px] sm:min-h-[34px] px-3.5 py-1.5 rounded-full text-[11px] font-bold border transition-all ${
                                   active
                                     ? 'bg-[#7A1FC0]/30 border-[#7A1FC0] text-white'
-                                    : 'bg-white/5 border-white/10 text-white/55 hover:text-white'
+                                    : 'bg-white/5 border-white/10 text-white/70 hover:text-white'
                                 }`}
                               >
                                 {skill}
@@ -863,8 +865,8 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
 
                       {!!target.ministries?.filter(m => !m.isInternal).length && (
                         <div>
-                          <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1.5">Programs, Departments &amp; Ministries You Belong To (Optional)</label>
-                          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-2">Programs, Departments &amp; Ministries You Belong To (Optional)</label>
+                          <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1">
                             {target.ministries.filter(m => !m.isInternal).map(m => {
                               const active = selectedMinistries.includes(m.id);
                               return (
@@ -872,10 +874,10 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                                   key={m.id}
                                   type="button"
                                   onClick={() => toggleMinistry(m.id)}
-                                  className={`px-3 py-1 rounded-full text-[10px] font-bold border transition-all ${
+                                  className={`min-h-[40px] sm:min-h-[34px] px-3.5 py-1.5 rounded-full text-[11px] font-bold border transition-all ${
                                     active
                                       ? 'bg-[#7A1FC0]/30 border-[#7A1FC0] text-white'
-                                      : 'bg-white/5 border-white/10 text-white/55 hover:text-white'
+                                      : 'bg-white/5 border-white/10 text-white/70 hover:text-white'
                                   }`}
                                 >
                                   {m.iconEmoji ? `${m.iconEmoji} ` : ''}{m.name}
@@ -887,7 +889,7 @@ const ElevateGateway: React.FC<ElevateGatewayProps> = ({ orgKey, initialMode, in
                       )}
 
                       <div>
-                        <label className="block text-[9px] font-black uppercase tracking-widest text-white/45 mb-1">Pastoral / Leadership Note (Optional · Private)</label>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-white/65 mb-1">Pastoral / Leadership Note (Optional · Private)</label>
                         <textarea
                           rows={2}
                           className={field + ' resize-none !py-2.5 !text-xs'}

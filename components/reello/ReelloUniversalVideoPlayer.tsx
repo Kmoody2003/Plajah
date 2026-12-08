@@ -1157,20 +1157,20 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
           >
             <button
               onClick={() => {}}
-              className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+              className="min-w-[48px] min-h-[48px] px-2 py-1.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-md flex flex-col items-center justify-center gap-0.5 transition-all group"
             >
-              <Heart size={22} className="text-white/80 group-hover:text-rose-500 group-hover:scale-110 transition-all" />
-              <span className="text-[9px] font-bold text-white/70">Like</span>
+              <Heart size={20} className="text-white/85 group-hover:text-rose-500 group-hover:scale-110 transition-all" />
+              <span className="text-[11px] font-bold text-white/85 leading-none">Like</span>
             </button>
 
             <button
               onClick={() => setShowComments(!showComments)}
-              className={`w-12 h-12 rounded-full border backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group ${
-                showComments ? 'bg-[color-mix(in_srgb,var(--ua)_20%,transparent)] border-[color-mix(in_srgb,var(--ua)_60%,transparent)] text-[var(--ua)]' : 'bg-black/50 hover:bg-black/80 border-white/10 text-white/80'
+              className={`min-w-[48px] min-h-[48px] px-2 py-1.5 rounded-full border backdrop-blur-md flex flex-col items-center justify-center gap-0.5 transition-all group ${
+                showComments ? 'bg-[color-mix(in_srgb,var(--ua)_20%,transparent)] border-[color-mix(in_srgb,var(--ua)_60%,transparent)] text-[var(--ua)]' : 'bg-black/55 hover:bg-black/80 border-white/15 text-white/85'
               }`}
             >
-              <MessageCircle size={22} className="group-hover:scale-110 transition-all" />
-              <span className="text-[9px] font-bold">{commentsList.length}</span>
+              <MessageCircle size={20} className="group-hover:scale-110 transition-all" />
+              <span className="text-[11px] font-bold leading-none">{commentsList.length}</span>
             </button>
 
             {/* The owner edits details and reviews Story Intelligence (blog post, Shorts, listings) right from the video. */}
@@ -1179,18 +1179,18 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
                 <button
                   onClick={() => openVideoStudio(activeVideo.id, 'details')}
                   aria-label="Edit details"
-                  className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+                  className="min-w-[48px] min-h-[48px] px-2 py-1.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-md flex flex-col items-center justify-center gap-0.5 transition-all group"
                 >
-                  <Pencil size={20} className="text-white/80 group-hover:text-[var(--ub)] group-hover:scale-110 transition-all" />
-                  <span className="text-[9px] font-bold text-white/70">Edit</span>
+                  <Pencil size={19} className="text-white/85 group-hover:text-[var(--ub)] group-hover:scale-110 transition-all" />
+                  <span className="text-[11px] font-bold text-white/85 leading-none">Edit</span>
                 </button>
                 <button
                   onClick={() => openVideoStudio(activeVideo.id, 'intel')}
                   aria-label="Story Intelligence"
-                  className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+                  className="min-w-[48px] min-h-[48px] px-2 py-1.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-md flex flex-col items-center justify-center gap-0.5 transition-all group"
                 >
-                  <Sparkles size={20} className="text-white/80 group-hover:text-[var(--ua)] group-hover:scale-110 transition-all" />
-                  <span className="text-[9px] font-bold text-white/70">Story</span>
+                  <Sparkles size={19} className="text-white/85 group-hover:text-[var(--ua)] group-hover:scale-110 transition-all" />
+                  <span className="text-[11px] font-bold text-white/85 leading-none">Story</span>
                 </button>
               </>
             )}
@@ -1200,10 +1200,10 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
               <button
                 onClick={() => setShowLocalShare(true)}
                 aria-label="Share"
-                className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+                className="min-w-[48px] min-h-[48px] px-2 py-1.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-md flex flex-col items-center justify-center gap-0.5 transition-all group"
               >
-                <Share2 size={22} className="text-white/80 group-hover:text-[var(--ub)] group-hover:scale-110 transition-all" />
-                <span className="text-[9px] font-bold text-white/70">Share</span>
+                <Share2 size={20} className="text-white/85 group-hover:text-[var(--ub)] group-hover:scale-110 transition-all" />
+                <span className="text-[11px] font-bold text-white/85 leading-none">Share</span>
               </button>
             )}
             {/* Platform share (copy / social / Post to Plajah / Show Mode). Online videos only: local files are private. */}
@@ -1231,19 +1231,19 @@ export const ReelloUniversalVideoPlayer: React.FC<ReelloUniversalVideoPlayerProp
                     }],
                   } as any);
                 } : undefined}
-                className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+                className="min-w-[48px] min-h-[48px] px-2 py-1.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-md flex flex-col items-center justify-center gap-0.5 transition-all group"
               >
-                <Share2 size={22} className="text-white/80 group-hover:text-[var(--ub)] group-hover:scale-110 transition-all" />
-                <span className="text-[9px] font-bold text-white/70">Share</span>
+                <Share2 size={20} className="text-white/85 group-hover:text-[var(--ub)] group-hover:scale-110 transition-all" />
+                <span className="text-[11px] font-bold text-white/85 leading-none">Share</span>
               </ShareButton>
             )}
 
             <button
               onClick={() => setIsPlaylistDrawerOpen(true)}
-              className="w-12 h-12 rounded-full bg-black/50 hover:bg-black/80 border border-white/10 backdrop-blur-md flex flex-col items-center justify-center gap-1 transition-all group"
+              className="min-w-[48px] min-h-[48px] px-2 py-1.5 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 backdrop-blur-md flex flex-col items-center justify-center gap-0.5 transition-all group"
             >
-              <List size={22} className="text-white/80 group-hover:text-[var(--ua)] group-hover:scale-110 transition-all" />
-              <span className="text-[9px] font-bold text-white/70">Queue</span>
+              <List size={20} className="text-white/85 group-hover:text-[var(--ua)] group-hover:scale-110 transition-all" />
+              <span className="text-[11px] font-bold text-white/85 leading-none">Queue</span>
             </button>
           </motion.div>
         )}

@@ -12,6 +12,7 @@ import { formatDistanceToNow } from 'date-fns';
 import CommentSection, { type CommentMedia } from './CommentSection';
 import { subscribeToClubPostComments, addClubPostComment, auth } from '../services/backendService';
 
+import UserNameLink from './UserNameLink';
 // ─── Role colours ─────────────────────────────────────────────────────────────
 
 const ROLE_COLORS: Partial<Record<ClubRole, string>> = {
@@ -266,7 +267,7 @@ const ClubRichPostCard: React.FC<ClubRichPostCardProps> = ({
           <div className="flex-1 min-w-0">
             {/* Header */}
             <div className="flex items-center gap-2 mb-1 flex-wrap">
-              <span className="text-sm font-bold text-white">{post.authorName}</span>
+              <UserNameLink uid={post.authorId} className="text-sm font-bold text-white">{post.authorName}</UserNameLink>
               {memberRole && ROLE_COLORS[memberRole] && (
                 <span className={`text-[8px] font-black uppercase tracking-widest ${ROLE_COLORS[memberRole]}`}>
                   {memberRole}
