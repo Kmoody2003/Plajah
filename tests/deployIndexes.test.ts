@@ -2,12 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
+  buildListIndexesUrl,
   extractCollectionGroup,
   normalizeIndexFields,
   indexSignature,
   parseIndexesJson,
   diffIndexes,
 } from '../scripts/deployIndexes.mjs';
+
+test('buildListIndexesUrl omits pageSize (Firestore Admin v1 rejects non-zero pageSize)', () => {
+  const url1 = buildListIndexesUrl('plajah-prod');
+  assert.ok(!url1.includes('pageSize'), 'must not include pageSize');
+  assert.ok(url1.endsWith('/databases/plajah-prod/collectionGroups/-/indexes'));
+  const url2 = buildListIndexesUrl('plajah-ops', 'tok+1');
+  assert.ok(url2.includes('?pageToken=tok%2B1'));
+  assert.ok(!url2.includes('pageSize'));
+});
 
 test('extractCollectionGroup parses Firestore Admin REST index names', () => {
   const cg = extractCollectionGroup(

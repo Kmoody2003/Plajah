@@ -928,7 +928,7 @@ export const fetchPlaylistsByIds = async (ids: string[]) => {
       // First check playlists
       let docSnap = await getDoc(doc(db, 'playlists', id));
       if (docSnap.exists()) {
-        return { id: docSnap.id, ...docSnap.data() } as Playlist;
+        return { ...docSnap.data(), id: docSnap.id } as Playlist;
       }
       // If not, check albums (projects)
       docSnap = await getDoc(doc(db, 'albums', id));
@@ -4495,7 +4495,7 @@ export const fetchProjectFromCloud = async (id: string): Promise<Album | null> =
   const path = `albums/${id}`;
   try {
     const d = await getDoc(doc(db, "albums", id));
-    return d.exists() ? d.data() as Album : null;
+    return d.exists() ? ({ ...d.data(), id: d.id } as Album) : null;
   } catch (e) {
     handleFirestoreError(e, OperationType.GET, path);
     return null;

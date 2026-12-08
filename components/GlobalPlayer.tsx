@@ -244,8 +244,8 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
     const checkInterventions = async () => {
       if (audioSource !== 'RADIO' || isInterventionPlaying) return;
 
-      const artistId = currentAlbum?.id.startsWith('artist_radio_') 
-        ? currentAlbum.id.replace('artist_radio_', '') 
+      const artistId = currentAlbum?.id?.startsWith('artist_radio_')
+        ? currentAlbum.id.replace('artist_radio_', '')
         : null;
       
       if (!artistId) return;

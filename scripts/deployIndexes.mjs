@@ -128,12 +128,17 @@ async function fetchRetry(url, init, maxAttempts = 6) {
   }
 }
 
+export function buildListIndexesUrl(database, pageToken = '') {
+  // Firestore Admin v1 collectionGroups/-/indexes rejects non-zero pageSize ("Invalid page size. Only 0 is supported.").
+  const qs = pageToken ? `?pageToken=${encodeURIComponent(pageToken)}` : '';
+  return `${FIRESTORE_ADMIN_API}projects/${PROJECT}/databases/${encodeURIComponent(database)}/collectionGroups/-/indexes${qs}`;
+}
+
 async function listLiveIndexes(database, headers) {
   const all = [];
   let pageToken = '';
   while (true) {
-    const qs = pageToken ? `?pageSize=200&pageToken=${encodeURIComponent(pageToken)}` : '?pageSize=200';
-    const url = `${FIRESTORE_ADMIN_API}projects/${PROJECT}/databases/${encodeURIComponent(database)}/collectionGroups/-/indexes${qs}`;
+    const url = buildListIndexesUrl(database, pageToken);
     const res = await fetchRetry(url, { method: 'GET', headers });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {

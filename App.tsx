@@ -4097,10 +4097,12 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           const asPlaylist = async () => {
             const [pl] = await fetchPlaylistsByIds([id]).catch(() => [] as any[]);
             if (!pl) return null;
-            return { id: pl.id, ownerId: pl.ownerId, title: pl.title, artist: pl.authorName || 'Curator', coverImage: pl.coverImage || '', tracks: pl.tracks || [], type: 'MUSIC', subType: 'PLAYLIST', createdAt: pl.timestamp, isPublic: true } as any;
+            return { id: pl.id || id, ownerId: pl.ownerId, title: pl.title, artist: pl.authorName || 'Curator', coverImage: pl.coverImage || '', tracks: pl.tracks || [], type: 'MUSIC', subType: 'PLAYLIST', createdAt: pl.timestamp, isPublic: true } as any;
           };
-          if (shareType === 'playlist') return (await asPlaylist()) || fetchProjectFromCloud(id);
-          return (await fetchProjectFromCloud(id)) || asPlaylist();
+          const found = shareType === 'playlist'
+            ? (await asPlaylist()) || (await fetchProjectFromCloud(id))
+            : (await fetchProjectFromCloud(id)) || (await asPlaylist());
+          return found ? { ...found, id: found.id || id } : null;
         };
         if (shareType === 'movie') {
           // A shared Taleo film/TV title — always lands on the Taleo movie page
