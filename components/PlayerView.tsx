@@ -938,6 +938,22 @@ const PlayerView: React.FC<PlayerViewProps> = ({
     setSelectMode(false);
   }, [trackSelection]);
 
+  // Where an artist name should take you: the album's own artist page, a track's guest artist
+  // (its artistId, else their name via the personal-artist page). Nothing for "Unknown Artist".
+  const artistTargetFor = (name?: string, t?: Track): string | null => {
+    const clean = (name || '').trim();
+    const own = album.ownerId || '';
+    if (!clean || clean.toLowerCase() === (album.artist || '').trim().toLowerCase()) return own || null;
+    if (/^\s*unknown artist\s*$/i.test(clean)) return own || null;
+    return (t as any)?.artistId || `personal:${clean}`;
+  };
+  const canVisitArtist = (name?: string, t?: Track) => !!onVisitUser && !!artistTargetFor(name, t);
+  const visitArtist = (e: React.SyntheticEvent | null, name?: string, t?: Track) => {
+    e?.stopPropagation();
+    const id = artistTargetFor(name, t);
+    if (id && onVisitUser) onVisitUser(id);
+  };
+
   const toggleSelectMode = useCallback(() => {
     trackSelection.clear();
     setSelectMode(current => !current);
@@ -1040,12 +1056,12 @@ const PlayerView: React.FC<PlayerViewProps> = ({
       {
         kind: 'separator' as const,
       },
-      ...(onVisitUser && album.ownerId ? [{
+      ...(canVisitArtist(album.artist) ? [{
         id: 'artist-profile',
-        label: `Artist Profile (${album.artist})`,
+        label: `Visit artist page (${album.artist})`,
         icon: <User size={13} />,
         onSelect: () => {
-          onVisitUser(album.ownerId!);
+          visitArtist(null, album.artist);
         },
       }] : []),
       {
@@ -2007,7 +2023,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                     </p>
                     <h2 className="mt-1 text-white uppercase drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)] line-clamp-2 break-normal" style={{ fontFamily: "'Bricolage Grotesque', var(--font-display), sans-serif", fontWeight: 800, fontSize: 'clamp(1.35rem, 6vw, 1.875rem)', lineHeight: 1.05, letterSpacing: '-0.01em' }}>{album.title}</h2>
                     <p className="mt-1.5 text-[13px] text-white/80">
-                      <button type="button" className="font-bold text-white" onClick={(e) => { e.stopPropagation(); if (onVisitUser && album.ownerId) onVisitUser(album.ownerId); }}>{album.artist}</button>
+                      <button type="button" className="font-bold text-white" onClick={(e) => visitArtist(e, album.artist)}>{album.artist}</button>
                       {(album.releaseDate || album.createdAt) ? <span> · {new Date(album.releaseDate || album.createdAt).getFullYear()}</span> : null}
                     </p>
                     {isCurrentTrackGlobal && globalDuration > 0 && (
@@ -2050,9 +2066,14 @@ const PlayerView: React.FC<PlayerViewProps> = ({
           </div>
         )}
 
-        {shareablePlaylist && !isPreview && !activePartyId && (
+        {shareablePlaylist && !isPreview && !activePartyId && (<>
           <PlaylistActionBar id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} onListenTogether={hostListeningParty} className="pj-pl-stage relative z-20 mx-3 mt-1 mb-2 shrink-0" />
-        )}
+          {canVisitArtist(album.artist) && (
+            <button type="button" onClick={(e) => visitArtist(e, album.artist)} className="relative z-20 mx-3 mb-2 shrink-0 self-start inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-[11px] font-bold text-white/85 hover:bg-white/10 active:scale-95 transition">
+              <User size={12} /> Visit artist page
+            </button>
+          )}
+        </>)}
 
         {/* Listening party (phone): the room sits right under the player — status bar, then the chat at a
             readable size (polls pin to its top, the energy graph above them), always open so it's the
@@ -2341,7 +2362,9 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                         <div className="min-w-0 flex-1 overflow-hidden">
                           {/* Always keep song title and artist horizontal on a single truncated line so narrow viewports never vertically stack letters */}
                           <p className="text-xs font-display font-black uppercase tracking-wider truncate whitespace-nowrap leading-tight">{t.title}</p>
-                          <p className="text-[9px] font-display font-bold text-white/45 uppercase tracking-wider truncate whitespace-nowrap leading-tight mt-0.5">{t.artist || album.artist}</p>
+                          <p className="text-[9px] font-display font-bold text-white/45 uppercase tracking-wider truncate whitespace-nowrap leading-tight mt-0.5">{canVisitArtist(t.artist || album.artist, t)
+                            ? <span role="link" tabIndex={0} className="cursor-pointer hover:text-white hover:underline" onClick={(e) => visitArtist(e, t.artist || album.artist, t)} onKeyDown={(e) => { if (e.key === 'Enter') visitArtist(e, t.artist || album.artist, t); }}>{t.artist || album.artist}</span>
+                            : (t.artist || album.artist)}</p>
                           {(t.isEclipsa || t.isAtmos) && <ImmersiveBadge isEclipsa={t.isEclipsa} isAtmos={t.isAtmos} size="sm" className="mt-1" />}
                         </div>
                       </button>
@@ -3259,7 +3282,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                   <div className="flex-1 space-y-8">
                     <div>
                       <span className="text-[11px] font-display font-black uppercase tracking-[0.5em] text-small-orange mb-4 block">Archive Identity</span>
-                      <h2 className="text-5xl font-display font-black uppercase tracking-tighter leading-none mb-6 cursor-pointer hover:opacity-80 transition-opacity" onClick={() => { if (onVisitUser && album.ownerId) onVisitUser(album.ownerId); }}>{album.artist}</h2>
+                      <h2 className="text-5xl font-display font-black uppercase tracking-tighter leading-none mb-6 cursor-pointer hover:opacity-80 transition-opacity" onClick={() => visitArtist(null, album.artist)}>{album.artist}</h2>
                       <div className="w-20 h-1 bg-white" />
                     </div>
                     <p className="text-lg lg:text-xl font-display font-bold uppercase tracking-wide leading-relaxed text-white/60">{album.artistBio}</p>
@@ -3553,7 +3576,9 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                                     </button>
 
                                     <span className={`relative z-10 hidden xl:block w-[220px] shrink-0 truncate ${isActive ? 'text-white/90' : 'text-white/60'}`} style={{ fontFamily: 'Newsreader, Georgia, serif', fontStyle: 'italic', fontSize: 16 }}>
-                                      {trackArtistName(t)}
+                                      {canVisitArtist(trackArtistName(t), t)
+                                        ? <span role="link" tabIndex={0} className="cursor-pointer hover:underline" onClick={(e) => visitArtist(e, trackArtistName(t), t)} onKeyDown={(e) => { if (e.key === 'Enter') visitArtist(e, trackArtistName(t), t); }}>{trackArtistName(t)}</span>
+                                        : trackArtistName(t)}
                                     </span>
 
                                     <div className="relative z-10 flex items-center gap-2 shrink-0">
@@ -4487,9 +4512,14 @@ const PlayerView: React.FC<PlayerViewProps> = ({
             topRight={cinemaStageNow === 'VISUALIZER' ? <div className="uppercase font-display">{fxSelectorEl}</div> : <ChoraQualityButton className="p-2" />}
           />
 
-          {shareablePlaylist && !isPreview && !activePartyId && (
+          {shareablePlaylist && !isPreview && !activePartyId && (<>
             <PlaylistActionBar id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} onListenTogether={hostListeningParty} className="mx-12 mt-3" />
-          )}
+            {canVisitArtist(album.artist) && (
+              <button type="button" onClick={(e) => visitArtist(e, album.artist)} className="mx-12 mt-2 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-bold text-white/85 hover:bg-white/10 transition">
+                <User size={14} /> Visit artist page
+              </button>
+            )}
+          </>)}
 
           {lyricLaneEl(true)}
 
