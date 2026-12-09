@@ -71,7 +71,7 @@ const VIEW_LABELS: Record<string, { title: string; detail: string }> = {
   CHAT: { title: 'Opened Messages & Class Chat', detail: 'Classmate & teacher messaging' },
   CLUBS: { title: 'Visited School & Community Clubs', detail: 'Club rooms & activities' },
   CLASSROOM_CLUB: { title: 'Visited Classroom Club', detail: 'Student club activities' },
-  LIVE_HUB: { title: 'Opened Live TV+ & Streams', detail: 'Live channels & broadcasts' },
+  LIVE_HUB: { title: 'Opened Plajah TV', detail: 'Live channels & broadcasts' },
   WORLDS: { title: 'Explored 3D Worlds', detail: 'Interactive 3D virtual worlds' },
   TELA: { title: 'Opened Tela Creative Canvas', detail: 'Drawing, design & document studio' },
   AVATAR_STUDIO: { title: 'Customized Avatar in Studio', detail: 'Character & avatar creator' },

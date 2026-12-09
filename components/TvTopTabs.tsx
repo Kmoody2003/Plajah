@@ -19,7 +19,7 @@ const TAB_META: Record<string, { label: string; icon: React.ComponentType<{ size
   MUSIC:        { label: 'Chora',   icon: Music2 },
   VIDEOS:       { label: 'Reello',  icon: Video },
   GAMES:        { label: 'Games',   icon: Gamepad2 },
-  LIVE_HUB:     { label: 'Live TV+', icon: Radio },
+  LIVE_HUB:     { label: 'Plajah TV', icon: Radio },
   USER_PROFILE: { label: 'Profile', icon: User },
 };
 

@@ -1981,7 +1981,7 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                       <h4 className="text-[10px] font-black uppercase tracking-widest text-small-orange">Broadcast Tip</h4>
                     </div>
                     <p className="text-[10px] font-bold text-white/40 uppercase leading-relaxed tracking-widest">
-                      When you are "On Air", your profile will show a live indicator across the platform, and your stream will be featured in the Live Hub and Search results.
+                      When you are "On Air", your profile will show a live indicator across the platform, and your stream will be featured in Plajah TV and Search results.
                     </p>
                   </div>
                 </div>

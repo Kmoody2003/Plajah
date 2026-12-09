@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { LaunchApp } from '../../services/social/launch';
 import { ArrowLeft, BookOpen, Bookmark, ChevronDown, Clapperboard, Clock, Columns2, Factory, FilePlus2, Film, Gamepad2, Music2, Video, Heart, MessageSquare, Mic, Plus, Radio, Search, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react';
 
-export type SocialLens = 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'ELEVATE';
+export type SocialLens = 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'ELEVATE' | 'TV';
 export interface SocialSource { id: string; label: string; detail: string; color: string; on: boolean }
 
 const MenuItem: React.FC<{ icon: React.ReactNode; label: string; detail?: string; on?: boolean; onClick: () => void }> = ({ icon, label, detail, on, onClick }) => (
@@ -76,7 +76,7 @@ const SocialHeader: React.FC<Props> = ({
       </div>
       <div className="pj-social-sub">
         <nav className="pj-social-seg" aria-label="Feed views">
-          {([['ALL', 'For You'], ['FOLLOWING', 'Following'], ['NEWS', 'News'], ['FRONT', 'Front Row'], ['LEARN', 'Learn'], ['ELEVATE', 'Elevate']] as const).map(([id, label]) => (
+          {([['ALL', 'For You'], ['FOLLOWING', 'Following'], ['NEWS', 'News'], ['FRONT', 'Front Row'], ['LEARN', 'Learn'], ['ELEVATE', 'Elevate'], ['TV', 'Plajah TV']] as const).map(([id, label]) => (
             <button key={id} type="button" aria-current={lens === id ? 'page' : undefined} onClick={() => onLens(id)}>{label}</button>
           ))}
         </nav>

@@ -463,7 +463,7 @@ const MobileLiveHub: React.FC<MobileLiveHubProps> = ({ onBack, uid, initialChann
       <div className="shrink-0 flex items-center gap-3 px-4 pt-4 pb-3" style={{ paddingTop: 'max(1rem, env(safe-area-inset-top))' }}>
         <button onClick={onBack} className="p-2.5 rounded-full bg-white/5 text-white active:scale-95"><ArrowLeft size={20} /></button>
         <div className="min-w-0">
-          <h1 className="text-xl font-black uppercase tracking-tighter text-white italic leading-none">Live Hub</h1>
+          <h1 className="text-xl font-black uppercase tracking-tighter text-white italic leading-none">Plajah TV</h1>
           <p className="text-[9px] font-black uppercase tracking-[0.3em] text-white/30">Streams & channels</p>
         </div>
         <div className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-red-600/15 text-red-400 text-[9px] font-black uppercase tracking-widest">

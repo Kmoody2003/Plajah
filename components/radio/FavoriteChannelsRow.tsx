@@ -38,7 +38,7 @@ const FavoriteChannelsRow: React.FC<{ favorites?: FavoriteChannel[]; isOwnProfil
         <button
           onClick={() => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'LIVE_HUB' } }))}
           className="text-[9px] font-black uppercase tracking-widest text-small-orange hover:underline"
-        >Open Live TV+</button>
+        >Open Plajah TV</button>
       </div>
 
       {list.length === 0 ? (
@@ -46,7 +46,7 @@ const FavoriteChannelsRow: React.FC<{ favorites?: FavoriteChannel[]; isOwnProfil
           <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-small-orange shrink-0"><Tv size={20} /></div>
           <div>
             <p className="text-xs font-black uppercase tracking-wider text-white">No Favorite Channels Yet</p>
-            <p className="text-[10px] text-white/40 font-medium">Tap the heart on any Live TV+ channel to keep it here.</p>
+            <p className="text-[10px] text-white/40 font-medium">Tap the heart on any Plajah TV channel to keep it here.</p>
           </div>
         </div>
       ) : (
@@ -57,7 +57,7 @@ const FavoriteChannelsRow: React.FC<{ favorites?: FavoriteChannel[]; isOwnProfil
                 <ChannelLogo src={f.logoUrl} name={f.name} size={48} />
                 <div className="min-w-0 flex-1">
                   <h4 className="text-xs font-black uppercase tracking-tight text-white truncate" title={f.name}>{f.name}</h4>
-                  <p className="text-[9px] font-bold text-white/40 uppercase tracking-wider truncate mt-0.5">{f.number ? `CH ${f.number}` : 'Live TV+'}</p>
+                  <p className="text-[9px] font-bold text-white/40 uppercase tracking-wider truncate mt-0.5">{f.number ? `CH ${f.number}` : 'Plajah TV'}</p>
                 </div>
                 {isOwnProfile && (
                   <button

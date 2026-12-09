@@ -11,6 +11,8 @@
 
 import { Router } from 'express';
 import { fsGet, fsQuery, fsSet, getAccessToken } from '../services/firebaseAdminRest';
+import { isStaffUid } from '../services/staffAccess.server';
+import { STAFF_STORAGE_GB } from '../services/staffPlan';
 import {
   creativeLimitBytes,
   creativePrefixes,
@@ -46,6 +48,7 @@ async function listObjectSizes(prefix: string): Promise<{ name: string; size: nu
 }
 
 async function plusStatusFor(uid: string): Promise<PlusStatus> {
+  if (await isStaffUid(uid)) return { active: true, tier: 3, storageLimitGb: STAFF_STORAGE_GB };
   const subs = await fsQuery('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10);
   const active = subs.map((s) => s.data).find((s) => isPlusStatusActive(String(s.status || '')));
   return active

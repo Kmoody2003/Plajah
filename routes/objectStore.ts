@@ -22,6 +22,7 @@
 
 import { Router, Request, Response } from 'express';
 import { verifyIdTokenDetailed, fsGet, fsQuery } from '../services/firebaseAdminRest';
+import { isStaffUid } from '../services/staffAccess.server';
 import { presignUrl } from '../services/objectStore/sigv4';
 import {
   collabDecision, keyScope, MAX_BATCH_KEYS, MAX_OBJECT_BYTES, MAX_SEGMENT_BYTES, meetingDecision, parseObjectKey, validMime,
@@ -57,6 +58,7 @@ export interface ObjectStoreDeps {
 }
 
 async function livePaid(uid: string): Promise<boolean> {
+  if (await isStaffUid(uid)) return true;
   const rows = await fsQuery('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 20);
   return rows.some((r) => r.data.status === 'active' || r.data.status === 'trialing');
 }

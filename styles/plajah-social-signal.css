@@ -46,7 +46,8 @@
   border-radius: var(--pj-radius-full); background: var(--pj-grad-warm); color: #fff; font: 700 14px/1 var(--font-display);
 }
 .pj-social-create:hover { filter: brightness(1.1); }
-.pj-social-seg { display: inline-flex; padding: 3px; border: 1px solid var(--m3-border); border-radius: var(--pj-radius-full); background: rgba(255,255,255,.045); }
+/* Scrolls rather than pushing Sources off the row when the tabs don't fit. */
+.pj-social-seg { display: inline-flex; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px; border: 1px solid var(--m3-border); border-radius: var(--pj-radius-full); background: rgba(255,255,255,.045); }
 .pj-social-seg button { padding: 6px 16px; border-radius: var(--pj-radius-full); color: rgba(255,255,255,.6); font: 600 14px/1.2 var(--font-display); white-space: nowrap; }
 .pj-social-seg button:hover { color: #fff; }
 .pj-social-seg button[aria-current="page"] { background: #F3EFF8; color: #111; }
@@ -263,3 +264,53 @@ button.pj-social-door-line:hover { color: #fff; text-decoration: underline; text
 
 /* With the doors pinned the header is taller; keep the Now panel clear of it. */
 .plajah-social-signal:has(.pj-social-doors) .pj-now-panel { top: 200px; max-height: calc(100dvh - 228px); }
+
+/* ── Light and Pastel ───────────────────────────────────────────────────────
+   Everything above is written white-on-dark. These re-map it to the theme's ink so the page
+   never depends on the runtime contrast guard (services/themeContrast.ts), which is skipped on
+   low-tier devices and can run late on a busy page. */
+body:is(.theme-light, .theme-pastel) :is(
+  .pj-now-mod-head, .pj-now-text b, .pj-now-link, .pj-now-debate b, .pj-now-score, .pj-now-clock,
+  .pj-social-door-main, .pj-social-mi, .pj-news-item h3 button, .pj-now-fab
+) { color: var(--pj-text); }
+
+body:is(.theme-light, .theme-pastel) :is(
+  .pj-signal-today-toggle:not([aria-pressed="true"]), .pj-social-icon, .pj-social-seg button:not([aria-current="page"]),
+  .pj-social-sources, .pj-now-mod-head button, .pj-now-av-blank, .pj-now-empty, .pj-now-clock small,
+  .pj-social-door-line, .pj-news-topics button:not([aria-pressed="true"]), .pj-news-leagues button:not([aria-pressed="true"]),
+  .pj-news-league-edit p, .pj-news-item p, .pj-social-mi > svg
+) { color: var(--pj-text-muted); }
+
+body:is(.theme-light, .theme-pastel) :is(
+  .pj-social-search, .pj-social-menu h4, .pj-social-mi small, .pj-now-text small, .pj-now-count,
+  .pj-now-link svg:last-child, .pj-now-note, .pj-now-debate small, .pj-now-score small,
+  .pj-now-scrub, .pj-news-meta, .pj-news-empty
+) { color: var(--pj-text-muted); }
+
+body:is(.theme-light, .theme-pastel) .pj-social-door-line.pj-social-door-line.is-live { color: var(--pj-text-2); }
+
+body:is(.theme-light, .theme-pastel) :is(
+  .pj-signal-today-toggle:not([aria-pressed="true"]), .pj-social-icon, .pj-social-search,
+  .pj-social-seg button:not([aria-current="page"]), .pj-social-sources, .pj-now-mod-head button,
+  .pj-now-empty, .pj-now-link, button.pj-social-door-line,
+  .pj-news-topics button:not([aria-pressed="true"]), .pj-news-leagues button:not([aria-pressed="true"])
+):hover { color: var(--pj-text); }
+
+body:is(.theme-light, .theme-pastel) :is(.pj-now-row:hover .pj-now-text b, .pj-now-debate:hover b, .pj-news-item h3 button:hover, .pj-news-read, .pj-news-meta em) { color: var(--pj-link); }
+
+body:is(.theme-light, .theme-pastel) :is(.pj-now-mod, .pj-now-link, .pj-now-score, .pj-social-search, .pj-social-seg, .pj-news-item) {
+  background: var(--pj-surface);
+  border-color: var(--border-color);
+}
+body:is(.theme-light, .theme-pastel) :is(.pj-social-menu, .pj-now-sheet, .pj-now-fab, .pj-news-league-edit) {
+  background: var(--bg-color);
+  border-color: var(--border-color);
+  box-shadow: 0 16px 44px rgba(15,23,42,.18);
+}
+body:is(.theme-light, .theme-pastel) :is(.pj-social-seg button[aria-current="page"], .pj-social-scope, .pj-news-topics button[aria-pressed="true"], .pj-news-leagues button[aria-pressed="true"]) {
+  background: var(--pj-text);
+  border-color: var(--pj-text);
+  color: var(--bg-color);
+}
+body:is(.theme-light, .theme-pastel) :is(.pj-social-switch:not(.on), .pj-now-grab) { background: rgba(15,23,42,.2); }
+body:is(.theme-light, .theme-pastel) .pj-social-sources i span { border-color: var(--bg-color); }

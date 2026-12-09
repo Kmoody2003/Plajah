@@ -94,7 +94,7 @@ const StoriesBar: React.FC<Props> = ({ currentUserId, currentUserName, currentUs
           ))}
         </div>
         {/* Fade edges */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-black to-transparent" />
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[var(--bg-color,#000)] to-transparent" />
       </div>
 
       <AnimatePresence>

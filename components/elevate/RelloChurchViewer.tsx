@@ -571,7 +571,7 @@ export const RelloChurchViewer: React.FC<RelloChurchViewerProps> = ({
                   {muted ? <><VolumeX size={14} /> Unmute</> : <Volume2 size={14} />}
                 </button>
                 {onOpenOnAir && activeStream.onAirItem && (
-                  <button type="button" onClick={() => onOpenOnAir(activeStream.onAirItem!)} aria-label="Open in Live TV+" className="w-9 h-9 rounded-full bg-black/70 border border-white/15 flex items-center justify-center text-white">
+                  <button type="button" onClick={() => onOpenOnAir(activeStream.onAirItem!)} aria-label="Open in Plajah TV" className="w-9 h-9 rounded-full bg-black/70 border border-white/15 flex items-center justify-center text-white">
                     <Maximize2 size={14} />
                   </button>
                 )}
@@ -769,7 +769,7 @@ export const RelloChurchViewer: React.FC<RelloChurchViewerProps> = ({
               <span className="truncate">{activeStream.title || (faith ? 'Watch' : 'Live & on demand')}</span>
             </span>
             {onOpenOnAir && activeStream.onAirItem && (
-              <button type="button" onClick={() => onOpenOnAir(activeStream.onAirItem!)} title="Open in Live TV+"
+              <button type="button" onClick={() => onOpenOnAir(activeStream.onAirItem!)} title="Open in Plajah TV"
                 className="shrink-0 w-8 h-8 rounded-full border border-white/15 text-white/85 hover:bg-white/10 flex items-center justify-center">
                 <Maximize2 size={13} />
               </button>
@@ -914,7 +914,7 @@ export const RelloChurchViewer: React.FC<RelloChurchViewerProps> = ({
                   onClick={() => onOpenOnAir(activeStream.onAirItem!)}
                   className="h-8 px-3 rounded-full text-[12px] font-semibold border border-white/15 text-white/85 hover:bg-white/10 flex items-center gap-1.5"
                 >
-                  <Maximize2 size={12} /> Open in Live TV+
+                  <Maximize2 size={12} /> Open in Plajah TV
                 </button>
               )}
               {faith && (

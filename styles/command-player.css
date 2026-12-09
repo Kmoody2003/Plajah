@@ -1,0 +1,29 @@
+/* Bottom player and nano card on Light / Pastel (components/CommandPlayer.tsx).
+   Their colours are inline, and the runtime contrast guard only re-inks text, never icon buttons,
+   so they are set here. .pj-own-theme keeps the guard from touching them. */
+body:is(.theme-light, .theme-pastel) .pj-transport {
+  --tp-text: var(--pj-text);
+  --tp-fg: var(--pj-text);
+  --tp-muted: var(--pj-text-muted);
+  --tp-accent: var(--pj-link);
+  --tp-bg: color-mix(in srgb, var(--bg-color) 92%, #fff);
+  --tp-line: rgba(15, 23, 42, 0.12);
+  --tp-track: rgba(15, 23, 42, 0.18);
+  --tp-play-bg: var(--pj-text);
+  --tp-play-fg: #fff;
+}
+
+/* Seek bar: the Plajah gradient fill (drawn under the input) with a matching handle.
+   The input's own track stays clear so nothing native paints over the gradient. */
+.pj-transport input.pj-seek { -webkit-appearance: none; appearance: none; background: transparent !important; border: 0; box-shadow: none; }
+.pj-transport input.pj-seek::-webkit-slider-runnable-track { background: transparent; height: 13px; }
+.pj-transport input.pj-seek::-moz-range-track { background: transparent; }
+.pj-transport input.pj-seek::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 13px; height: 13px; margin-top: 0;
+  border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, .4);
+  background: linear-gradient(135deg, #6B0099 0%, #D40055 55%, #FF8C00 100%);
+}
+.pj-transport input.pj-seek::-moz-range-thumb {
+  width: 9px; height: 9px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, .4);
+  background: linear-gradient(135deg, #6B0099 0%, #D40055 55%, #FF8C00 100%);
+}

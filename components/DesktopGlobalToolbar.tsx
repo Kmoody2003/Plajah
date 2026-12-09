@@ -47,7 +47,7 @@ const APP_DESTINATIONS: AppDestination[] = [
   { id: 'MOVIES_TV', label: 'Cinema', category: 'Entertainment', icon: Film },
   { id: 'RADIO', label: 'Radio Stream', category: 'Entertainment', icon: Radio },
   { id: 'GAMES', label: 'Arcade', category: 'Entertainment', icon: Gamepad2 },
-  { id: 'LIVE_HUB', label: 'Live Hub', category: 'Entertainment', icon: Sparkles },
+  { id: 'LIVE_HUB', label: 'Plajah TV', category: 'Entertainment', icon: Sparkles },
   { id: 'PPV_EVENTS', label: 'Live Events', category: 'Entertainment', icon: Ticket },
 
   // Sports & News

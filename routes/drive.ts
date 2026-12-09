@@ -29,6 +29,8 @@
 import { Router, type Request, type Response } from 'express';
 import { randomBytes } from 'node:crypto';
 import { verifyIdTokenDetailed, fsGet, fsSet, fsQuery, fsDelete, hashPassword, verifyPassword } from '../services/firebaseAdminRest';
+import { isStaffUid } from '../services/staffAccess.server';
+import { STAFF_DRIVE_PLAN } from '../services/staffPlan';
 import { lookupUidByEmail, sendViaResend } from '../services/notify/emailNotifyServer';
 import { renderEmail, escapeHtml } from '../services/notify/emailNotifyCore';
 import { objectStoreConfigFromEnv } from './objectStore';
@@ -64,7 +66,7 @@ async function livePersonal(uid: string) {
     fsQuery('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 20).catch(() => []),
   ]);
   const active = subs.find(r => r.data.status === 'active' || r.data.status === 'trialing');
-  const plan: DrivePlan = (acct?.plan as DrivePlan) || (active ? subPlan(active.data) : 'free');
+  const plan: DrivePlan = (await isStaffUid(uid)) ? STAFF_DRIVE_PLAN : (acct?.plan as DrivePlan) || (active ? subPlan(active.data) : 'free');
   return { plan, addOnSkus: Array.isArray(acct?.addOnSkus) ? acct!.addOnSkus : [] };
 }
 
@@ -125,7 +127,7 @@ const live: DriveRouteDeps = {
   },
   orgAccess: liveOrgAccess,
   inDepartment: liveInDepartment,
-  isStaff: async uid => !!(await fsGet(`admins/${uid}`).catch(() => null)),
+  isStaff: isStaffUid,
   now: () => Date.now(),
   newId,
   query: (collection, field, value, limit) => fsQuery(collection, [{ field, value }], limit),

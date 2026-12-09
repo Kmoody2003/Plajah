@@ -73,7 +73,7 @@ object MatterContract {
      */
     val TARGETS: List<Pair<Int, String>> = listOf(
         0 to "Home",
-        1 to "Live TV",
+        1 to "Plajah TV",
         2 to "Movies & TV",
         3 to "Reello",
         4 to "Search",

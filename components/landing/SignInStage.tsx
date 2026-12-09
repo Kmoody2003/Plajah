@@ -14,11 +14,59 @@ import '../../styles/landing-signin.css';
  */
 
 export const TAGLINE = 'Think it. Make it real.';
-/** Two beats: on a phone each gets its own line, so it never breaks mid-phrase. */
+/** Every visit opens on TAGLINE; after that one of these (any, TAGLINE included) is picked at random every 20 s. */
+export const TAGLINES = [
+  TAGLINE,
+  'The world’s next stage',
+  'Where dreams come to manifest',
+  'Imagination lives here',
+  'Where your brilliance is allowed to shine',
+  'Express yourself fearlessly',
+  'The platform that believes you can change the world',
+  'What you create deserves a space',
+];
+export const TAGLINE_ROTATE_MS = 20000;
+
+/** The line on show: starts on TAGLINE, then a random different one each interval (not while the tab is hidden). */
+const useRotatingTagline = () => {
+  const [text, setText] = useState(TAGLINE);
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      setText((cur) => {
+        const pool = TAGLINES.filter((t) => t !== cur);
+        return pool[Math.floor(Math.random() * pool.length)];
+      });
+    }, TAGLINE_ROTATE_MS);
+    return () => window.clearInterval(id);
+  }, []);
+  return text;
+};
+
+/** Two beats ("Think it. Make it real."): on a phone each gets its own line, so it never breaks mid-phrase. */
+const TaglineText: React.FC<{ text: string }> = ({ text }) => {
+  const i = text.indexOf('. ');
+  if (i < 0) return <>{text}</>;
+  return <>{text.slice(0, i + 1)} <span className="pj-ld-beat">{text.slice(i + 2)}</span></>;
+};
+
 const Tagline = () => {
-  const i = TAGLINE.indexOf('. ');
-  if (i < 0) return <>{TAGLINE}</>;
-  return <>{TAGLINE.slice(0, i + 1)} <span className="pj-ld-beat">{TAGLINE.slice(i + 2)}</span></>;
+  const text = useRotatingTagline();
+  const reduce = useReducedMotion();
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.span
+        key={text}
+        className={text.length > 30 ? 'pj-ld-line pj-ld-long' : 'pj-ld-line'}
+        initial={{ opacity: 0, y: reduce ? 0 : 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: reduce ? 0 : -8 }}
+        transition={{ duration: reduce ? 0.01 : 0.5 }}
+      >
+        <TaglineText text={text} />
+      </motion.span>
+    </AnimatePresence>
+  );
 };
 
 export interface StageProvider {

@@ -330,12 +330,12 @@ const LiveHubView: React.FC<LiveHubViewProps> = ({ onBack, currentUser, onJoinPo
             <ArrowLeft size={24} />
           </button>
           <div>
-            <PageHeader textClassName="text-6xl md:text-[12rem] font-black uppercase tracking-tighter text-white leading-[0.8] italic select-none">Plajah Live Hub</PageHeader>
+            <PageHeader textClassName="text-6xl md:text-[12rem] font-black uppercase tracking-tighter text-white leading-[0.8] italic select-none">Plajah TV</PageHeader>
             {/* Platform Chip Rail treatment (components/ui/ChipRail).
                 'Studio Streams' (STREAMS) is retired — kept in code, removed from the guide. */}
             <ChipRail
               items={[
-                { id: 'TV_PLUS',  label: '📺 Live TV+'    },
+                { id: 'TV_PLUS',  label: '📺 Plajah TV'   },
                 { id: 'LIVE_TV',  label: '📺 Guide'       },
                 // Science Live is hidden while its band is off — see SCIENCE_BAND_ENABLED.
                 ...(SCIENCE_BAND_ENABLED ? [{ id: 'SCIENCE', label: '🔭 Science Live' }] : []),

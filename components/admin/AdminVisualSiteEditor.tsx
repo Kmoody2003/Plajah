@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { isAdminDockOff, setAdminDockOff, subscribeAdminDock } from '../../services/admin/adminDock';
 import {
   Sparkles, Edit3, Eye, Users, Radio, Image as ImageIcon, Layers, BookOpen,
   Palette, Wand2, Plus, Trash2, Check, X, ChevronRight, ChevronUp, ChevronDown,
@@ -64,8 +65,9 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
   // The dock must never sit on top of the page's own controls. It rests as a small dot; it opens
   // only on a deliberate hover (a short delay, so a cursor passing through the corner doesn't pop
   // it open), collapses again a moment after the pointer leaves or after a spell of no
-  // interaction (touch screens never fire mouseleave), and can be hidden outright for the session.
-  const [dockHidden, setDockHidden] = useState<boolean>(() => { try { return sessionStorage.getItem('pj:admin-dock-hidden') === '1'; } catch { return false; } });
+  // interaction (touch screens never fire mouseleave), and can be turned off on this device until switched back on.
+  const [dockHidden, setDockHidden] = useState<boolean>(isAdminDockOff);
+  useEffect(() => subscribeAdminDock(setDockHidden), []);
   const dockOpenTimer = useRef<number | undefined>(undefined);
   const dockCloseTimer = useRef<number | undefined>(undefined);
   const openDockSoon = (delay = 380) => {
@@ -79,14 +81,14 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
     dockCloseTimer.current = window.setTimeout(() => setDockHover(false), delay);
   };
   const hideDock = () => {
-    setDockHidden(true); setDockHover(false);
-    try { sessionStorage.setItem('pj:admin-dock-hidden', '1'); } catch { /* private mode */ }
+    setDockHover(false);
+    setAdminDockOff(true);
   };
-  // Alt+Shift+A brings it back (and hides it again).
+  // Alt+Shift+A turns it back on (and off again).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
-        setDockHidden(h => { const n = !h; try { n ? sessionStorage.setItem('pj:admin-dock-hidden', '1') : sessionStorage.removeItem('pj:admin-dock-hidden'); } catch { /* */ } return n; });
+        setAdminDockOff(!isAdminDockOff());
       }
     };
     window.addEventListener('keydown', onKey);
@@ -907,8 +909,8 @@ export const AdminVisualSiteEditor: React.FC<AdminVisualSiteEditorProps> = ({
           <button
             onClick={hideDock}
             className="p-2 rounded-full bg-white/[0.04] hover:bg-white/[0.12] text-white/45 hover:text-white transition-all"
-            title="Hide this for the session (Alt+Shift+A brings it back)"
-            aria-label="Hide admin dock"
+            title="Turn off (switch it back on from the Creator menu on your profile, or Alt+Shift+A)"
+            aria-label="Turn off admin pill"
           >
             <X size={13} />
           </button>

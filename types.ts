@@ -4396,6 +4396,7 @@ export type AppView = 'LANDING' | 'DASHBOARD' | 'CREATOR' | 'PLAYER' | 'PREVIEW'
   | 'LD_MODE'
   // Plajah Build — maker & engineering hub (Electronics, CAD/BIM/Make, Sewing & Plush, Biology, Maker Exchange)
   | 'PLAJAH_BUILD'
+  | 'PLAJAH_FORGE'
   // Plajah Drive — personal + org file storage (B2 + Bunny); owner preview until DRIVE_ENABLED
   | 'PLAJAH_DRIVE'
   // Plajah Phone — default dialer + SMS app on Android (components/phone/PhoneHub)
@@ -5943,6 +5944,8 @@ export interface PlajahPlusSubscription {
   monthlyPoints: number;
   createdAt: number;
   updatedAt: number;
+  /** Set on the stand-in record for Plajah staff, who are comped and have nothing in Stripe. */
+  comp?: 'staff';
 }
 
 export interface BusinessMenuItem {

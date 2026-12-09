@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { gridSrc } from '../services/imageDerivatives';
 import { Photo, UserProfile, PhotoGallery } from '../types';
 import { useContextMenu, type MenuNode } from './ui/ContextMenu';
@@ -116,6 +116,23 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
   const [photographers, setPhotographers] = useState<{ uid: string; name: string; photo: string; count: number }[]>([]);
   const [followed, setFollowed] = useState<Set<string>>(new Set());
   const [moreOpen, setMoreOpen] = useState(false);
+  // The app shell reserves room for its fixed top bar with padding on the scroll container, but a
+  // sticky `top-0` header sticks to the container's edge, so once scrolled it slid UNDER that bar and
+  // its top row looked cut off. Stick below the reserved padding instead.
+  const photosHeaderRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = photosHeaderRef.current;
+    if (!el) return;
+    const apply = () => {
+      let p: HTMLElement | null = el.parentElement;
+      while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+      const pad = p ? parseFloat(getComputedStyle(p).paddingTop) || 0 : 0;
+      el.style.top = `${pad}px`;
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    return () => window.removeEventListener('resize', apply);
+  });
   const moreTrigger = React.useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
 
@@ -728,7 +745,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
               <QrCode size={32} className="text-small-orange mb-6" />
               <h3 className="text-4xl font-black uppercase tracking-tight mb-4">Live Photo Pools</h3>
               <p className="text-sm font-bold text-white/40 leading-relaxed max-w-2xl">
-                Event guests can join through a QR code, upload photos and 30 second clips, and contribute to a shared live album connected to Live Hub, event pages, artist management, social live-now moments, and chat.
+                Event guests can join through a QR code, upload photos and 30 second clips, and contribute to a shared live album connected to Plajah TV, event pages, artist management, social live-now moments, and chat.
               </p>
             </div>
             <div className="p-8 bg-black/30 border border-white/10 rounded-2xl">
@@ -1327,6 +1344,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
         {photoMenu.node}
         {/* Slim top bar */}
         <header
+          ref={photosHeaderRef}
           className="sticky top-0 z-30 flex items-center gap-3 px-4 lg:px-6 h-16 border-b backdrop-blur-xl"
           style={{ borderColor: 'var(--pj-border, rgba(255,255,255,0.08))', background: 'var(--pj-glass-1, rgba(255,255,255,0.045))' }}
         >
@@ -1667,7 +1685,7 @@ const GlobalPhotosView: React.FC<GlobalPhotosViewProps> = ({
               <QrCode size={32} className="text-small-orange mb-6" />
               <h3 className="text-4xl font-black uppercase tracking-tight mb-4">Live Photo Pools</h3>
               <p className="text-sm font-bold text-white/40 leading-relaxed max-w-2xl">
-                Event guests can join through a QR code, upload photos and 30 second clips, and contribute to a shared live album connected to Live Hub, event pages, artist management, social live-now moments, and chat.
+                Event guests can join through a QR code, upload photos and 30 second clips, and contribute to a shared live album connected to Plajah TV, event pages, artist management, social live-now moments, and chat.
               </p>
             </div>
             <div className="p-8 bg-black/30 border border-white/10 rounded-2xl">

@@ -201,8 +201,8 @@ const PlajahPlusLanding: React.FC<PlajahPlusLandingProps> = ({
         >
           <Check size={20} className="text-green-400 shrink-0" />
           <div>
-            <p className="text-sm font-black text-green-400">You're already subscribed to Plajah+ {['', 'Starter', 'Pro', 'Elite'][activeSub.tier]}</p>
-            <p className="text-xs text-white/40 mt-0.5">Manage your subscription via the billing portal</p>
+            <p className="text-sm font-black text-green-400">{activeSub.comp === 'staff' ? 'Your Plajah staff account includes every plan' : `You're already subscribed to Plajah+ ${['', 'Starter', 'Pro', 'Elite'][activeSub.tier]}`}</p>
+            <p className="text-xs text-white/40 mt-0.5">{activeSub.comp === 'staff' ? 'Nothing to buy or manage' : 'Manage your subscription via the billing portal'}</p>
           </div>
         </motion.div>
       )}
