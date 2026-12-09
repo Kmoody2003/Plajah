@@ -261,7 +261,21 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
 
   const openLauncher = () => { setLauncher(true); setQuery(''); setTimeout(() => inputRef.current?.focus(), 40); };
 
-  const go = (id: ViewId) => { setLauncher(false); setFlyoutOpen(false); onNavigate(id); };
+  const go = (id: ViewId) => { setLauncher(false); setFlyoutOpen(false); onNavigate(id); if (!collapsed) foldBack(); };
+
+  // Expanding is temporary: the panel folds back to the icon rail after a pick, or once the
+  // pointer and keyboard have been idle on it for a few seconds (not while the launcher is open
+  // or a search is being typed).
+  const foldBack = () => { if (leanBack) setLeanOpen(false); else setSavedCollapsed(true); };
+  const idleRef = useRef<number | undefined>(undefined);
+  const busyRef = useRef(false);
+  busyRef.current = launcher || query.trim().length > 0;
+  const bumpIdle = () => {
+    window.clearTimeout(idleRef.current);
+    if (collapsed) return;
+    idleRef.current = window.setTimeout(() => { if (busyRef.current) bumpIdle(); else foldBack(); }, 6000);
+  };
+  useEffect(() => { bumpIdle(); return () => window.clearTimeout(idleRef.current); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [collapsed]);
 
   // The P is home: Plajah Social (Kenne, 12-05). Already on the feed → back to the top.
   // A scoped rail without Social falls back to its own home.
@@ -380,7 +394,8 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   return (
     <>
       <PlajahIconGradientDefs />
-      <div className="relative flex sticky top-0 h-screen z-50 shrink-0">
+      <div className="relative flex sticky top-0 h-screen z-50 shrink-0"
+        onPointerMove={bumpIdle} onPointerDown={bumpIdle} onKeyDown={bumpIdle} onWheel={bumpIdle}>
         {/* Tier 1 — category rail */}
         <nav className="pj-rail flex flex-col items-center gap-1.5 py-3.5 h-screen overflow-y-auto custom-scrollbar border-r border-white/[0.07]"
           style={{ width: tier1W, background: 'linear-gradient(180deg,rgba(20,13,32,0.45),rgba(14,10,22,0.50))', backdropFilter: 'blur(28px)', WebkitBackdropFilter: 'blur(28px)' }}>
