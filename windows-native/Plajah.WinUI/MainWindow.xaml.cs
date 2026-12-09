@@ -294,6 +294,12 @@ public sealed partial class MainWindow : Window
         // Ambo output windows must run in THIS environment (same profile) or
         // BroadcastChannel can't reach them.
         _studioBridge.SharedEnvironment = core.Environment;
+        _studioBridge.ConfigureOutputWebViewAsync = ConfigureSecondaryOutputWebViewAsync;
+        _studioBridge.OnOutputWindowClosed = outputId => DispatcherQueue.TryEnqueue(() =>
+        {
+            UpdatePowerMode();
+            PostNativeMessage("OUTPUT_WINDOW_CLOSED", new { outputId });
+        });
 
         Web.DefaultBackgroundColor = Windows.UI.Color.FromArgb(255, 6, 7, 9);
         core.Settings.IsStatusBarEnabled = false;
@@ -303,112 +309,7 @@ public sealed partial class MainWindow : Window
         // Purge stale service worker on boot; disk and cache storage are version-gated in ClearStaleWebViewCacheAsync so local AI models persist across launches
         try { await core.Profile.ClearBrowsingDataAsync(Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.ServiceWorkers); } catch { }
 
-        // High-performance local media streaming handler with Range seeking and CORS support
-        try
-        {
-            core.AddWebResourceRequestedFilter("https://localmedia.plajah/*", CoreWebView2WebResourceContext.All);
-            core.AddWebResourceRequestedFilter("http://localmedia.plajah/*", CoreWebView2WebResourceContext.All);
-            core.AddWebResourceRequestedFilter("https://media.plajah.com/*", CoreWebView2WebResourceContext.All);
-            core.AddWebResourceRequestedFilter("http://media.plajah.com/*", CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested += (sender, args) =>
-            {
-                try
-                {
-                    var reqUri = new Uri(args.Request.Uri);
-                    var host = reqUri.Host.ToLowerInvariant();
-                    if (host == "localmedia.plajah" || host == "media.plajah.com")
-                    {
-                        if (args.Request.Method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var preflight = core.Environment.CreateWebResourceResponse(
-                                null,
-                                204,
-                                "No Content",
-                                "Access-Control-Allow-Origin: *\r\n" +
-                                "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
-                                "Access-Control-Allow-Headers: *\r\n" +
-                                "Access-Control-Max-Age: 86400"
-                            );
-                            args.Response = preflight;
-                            return;
-                        }
-
-                        // Live-input frames: the newest JPEG of a received NDI source.
-                        if (reqUri.AbsolutePath.Equals("/__live", StringComparison.OrdinalIgnoreCase))
-                        {
-                            ServeLiveFrame(core, args, reqUri);
-                            return;
-                        }
-
-                        // Shell thumbnails (Windows' own cached thumbnails for photos AND videos) so
-                        // library grids show pictures at once instead of decoding full files.
-                        if (reqUri.AbsolutePath.Equals("/__thumb", StringComparison.OrdinalIgnoreCase))
-                        {
-                            ServeShellThumbnail(core, args, reqUri);
-                            return;
-                        }
-
-                        // Wide-format playback: convert MKV/AVI/WMV/HEVC/AC-3/WMA… to a cached MP4/M4A.
-                        if (reqUri.AbsolutePath.Equals("/__playable", StringComparison.OrdinalIgnoreCase))
-                        {
-                            ServePlayableStatus(core, args, reqUri);
-                            return;
-                        }
-
-                        // Plajah Files remote preview: stream FTP / WebDAV files where they live, and live
-                        // HLS previews for formats the browser can't decode (MPEG-2, MXF, AVI…).
-                        if (reqUri.AbsolutePath.Equals("/__remote", StringComparison.OrdinalIgnoreCase)
-                            || reqUri.AbsolutePath.Equals("/__hls", StringComparison.OrdinalIgnoreCase)
-                            || reqUri.AbsolutePath.Equals("/__remote_playable", StringComparison.OrdinalIgnoreCase))
-                        {
-                            ServeRemoteMedia(core, args, reqUri);
-                            return;
-                        }
-
-                        // Off the UI thread: path checks, file opens and small-file reads all run on the
-                        // thread pool, so a grid of hundreds of photos never stalls window drag or clicks.
-                        ServeLocalMedia(core, args, reqUri);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[WebResourceRequested] Error: {ex.Message}");
-                }
-            };
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[AddWebResourceRequestedFilter] Error: {ex.Message}");
-        }
-
-        // Server calls in local-shell mode. The bundled site is mapped onto the "plajah.com" virtual host (so the page
-        // keeps the real origin for Firebase auth + CORS), and WebView2 answers EVERY request to a mapped host from the
-        // folder — so /api/* never reached the backend: linked Bluesky/Threads/Mastodon/Audius showed "Not connected",
-        // and anything else server-side failed quietly. Forward those requests to the live server ourselves.
-        try
-        {
-            core.AddWebResourceRequestedFilter("https://plajah.com/api/*", CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested += (sender, args) =>
-            {
-                if (!_localShellAvailable) return;   // live-site mode: the network already serves plajah.com
-                try
-                {
-                    var uri = new Uri(args.Request.Uri);
-                    if (!uri.Host.Equals("plajah.com", StringComparison.OrdinalIgnoreCase) ||
-                        !uri.AbsolutePath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)) return;
-                    var deferral = args.GetDeferral();
-                    _ = ProxyApiRequestAsync(core, args, uri, deferral);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[ApiProxy] {ex.Message}");
-                }
-            };
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ApiProxy filter] {ex.Message}");
-        }
+        AttachLocalMediaAndApiHandlers(core);
 
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             "window.__PLAJAH_WINUI__ = true; window.__PLAJAH_PLATFORM__ = 'windows';" +
@@ -473,6 +374,37 @@ public sealed partial class MainWindow : Window
             var deferral = e.GetDeferral();
             try
             {
+                // Stage physical output window (?amboOut=…): attach a native borderless fullscreen
+                // WinUI window on the requested display while preserving window.opener so the second
+                // screen renders directly from Studio's Program GPU canvas instead of streaming it.
+                if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var outUri) &&
+                    IsAuthOrAppUri(outUri) &&
+                    !string.IsNullOrEmpty(outUri.Query) &&
+                    outUri.Query.Contains("amboOut=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string outputId = "PROGRAM";
+                    int displayIndex = -1;
+                    string title = "Stage Output";
+                    foreach (var part in outUri.Query.TrimStart('?').Split('&'))
+                    {
+                        var eq = part.IndexOf('=');
+                        if (eq <= 0) continue;
+                        var k = part.Substring(0, eq);
+                        var v = Uri.UnescapeDataString(part.Substring(eq + 1).Replace('+', ' '));
+                        if (k.Equals("amboOut", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v)) outputId = v;
+                        else if (k.Equals("amboDisplay", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, out var di)) displayIndex = di;
+                        else if (k.Equals("amboTitle", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v)) title = v;
+                    }
+                    var attached = await _studioBridge.AttachOutputWindowFromNewWindowAsync(
+                        e, sender.Environment, outputId, displayIndex, title);
+                    if (attached)
+                    {
+                        UpdatePowerMode();
+                        PostNativeMessage("OUTPUT_WINDOW_STATUS", new { outputId, active = true, displayIndex });
+                        return;
+                    }
+                }
+
                 if (string.IsNullOrWhiteSpace(e.Uri) || e.Uri == "about:blank" || (Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) && IsAuthOrAppUri(uri)))
                 {
                     var popupWindow = new Window();
@@ -734,6 +666,135 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[DisplayPoll] Failed to start display polling: {ex.Message}");
+        }
+    }
+
+    private void AttachLocalMediaAndApiHandlers(CoreWebView2 core)
+    {
+        // High-performance local media streaming handler with Range seeking and CORS support
+        try
+        {
+            core.AddWebResourceRequestedFilter("https://localmedia.plajah/*", CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter("http://localmedia.plajah/*", CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter("https://media.plajah.com/*", CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter("http://media.plajah.com/*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (sender, args) =>
+            {
+                try
+                {
+                    var reqUri = new Uri(args.Request.Uri);
+                    var host = reqUri.Host.ToLowerInvariant();
+                    if (host == "localmedia.plajah" || host == "media.plajah.com")
+                    {
+                        if (args.Request.Method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var preflight = core.Environment.CreateWebResourceResponse(
+                                null,
+                                204,
+                                "No Content",
+                                "Access-Control-Allow-Origin: *\r\n" +
+                                "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n" +
+                                "Access-Control-Allow-Headers: *\r\n" +
+                                "Access-Control-Max-Age: 86400"
+                            );
+                            args.Response = preflight;
+                            return;
+                        }
+
+                        // Live-input frames: the newest JPEG of a received NDI source.
+                        if (reqUri.AbsolutePath.Equals("/__live", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ServeLiveFrame(core, args, reqUri);
+                            return;
+                        }
+
+                        // Shell thumbnails (Windows' own cached thumbnails for photos AND videos) so
+                        // library grids show pictures at once instead of decoding full files.
+                        if (reqUri.AbsolutePath.Equals("/__thumb", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ServeShellThumbnail(core, args, reqUri);
+                            return;
+                        }
+
+                        // Wide-format playback: convert MKV/AVI/WMV/HEVC/AC-3/WMA… to a cached MP4/M4A.
+                        if (reqUri.AbsolutePath.Equals("/__playable", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ServePlayableStatus(core, args, reqUri);
+                            return;
+                        }
+
+                        // Plajah Files remote preview: stream FTP / WebDAV files where they live, and live
+                        // HLS previews for formats the browser can't decode (MPEG-2, MXF, AVI…).
+                        if (reqUri.AbsolutePath.Equals("/__remote", StringComparison.OrdinalIgnoreCase)
+                            || reqUri.AbsolutePath.Equals("/__hls", StringComparison.OrdinalIgnoreCase)
+                            || reqUri.AbsolutePath.Equals("/__remote_playable", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ServeRemoteMedia(core, args, reqUri);
+                            return;
+                        }
+
+                        // Off the UI thread: path checks, file opens and small-file reads all run on the
+                        // thread pool, so a grid of hundreds of photos never stalls window drag or clicks.
+                        ServeLocalMedia(core, args, reqUri);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[WebResourceRequested] Error: {ex.Message}");
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AddWebResourceRequestedFilter] Error: {ex.Message}");
+        }
+
+        // Server calls in local-shell mode. Forward /api/* requests to the live server.
+        try
+        {
+            core.AddWebResourceRequestedFilter("https://plajah.com/api/*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += (sender, args) =>
+            {
+                if (!_localShellAvailable) return;
+                try
+                {
+                    var uri = new Uri(args.Request.Uri);
+                    if (!uri.Host.Equals("plajah.com", StringComparison.OrdinalIgnoreCase) ||
+                        !uri.AbsolutePath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)) return;
+                    var deferral = args.GetDeferral();
+                    _ = ProxyApiRequestAsync(core, args, uri, deferral);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[ApiProxy] {ex.Message}");
+                }
+            };
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[ApiProxy filter] {ex.Message}");
+        }
+    }
+
+    private async System.Threading.Tasks.Task ConfigureSecondaryOutputWebViewAsync(CoreWebView2 core)
+    {
+        AttachLocalMediaAndApiHandlers(core);
+        try
+        {
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                "window.__PLAJAH_WINUI__ = true; window.__PLAJAH_PLATFORM__ = 'windows';" +
+                "(function() {" +
+                "  try {" +
+                "    if (window.opener && window.opener.__plajahMediaEngine) {" +
+                "      window.__plajahMediaEngine = window.opener.__plajahMediaEngine;" +
+                "      window.plajahMediaEngine = window.opener.__plajahMediaEngine;" +
+                "    }" +
+                "  } catch (e) {}" +
+                "})();");
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[OutputWebView] Script injection failed: {ex.Message}");
         }
     }
 
@@ -1340,17 +1401,20 @@ public sealed partial class MainWindow : Window
                 var targetWidth = root.TryGetProperty("width", out var tw) && tw.TryGetInt32(out var twVal) ? twVal : 0;
                 var targetHeight = root.TryGetProperty("height", out var th) && th.TryGetInt32(out var thVal) ? thVal : 0;
                 var ok = _studioBridge.OpenOutputWindow(outputId, displayIndex, feedHtml, title, targetWidth, targetHeight);
+                UpdatePowerMode();
                 PostNativeMessage("OUTPUT_WINDOW_STATUS", new { outputId, active = ok, displayIndex });
             }
             else if (type == "CLOSE_OUTPUT_WINDOW")
             {
                 var outputId = root.TryGetProperty("outputId", out var oid) ? oid.GetString() ?? "" : "";
                 _studioBridge.CloseOutputWindow(outputId);
+                UpdatePowerMode();
                 PostNativeMessage("OUTPUT_WINDOW_STATUS", new { outputId, active = false });
             }
             else if (type == "CLOSE_ALL_OUTPUTS")
             {
                 _studioBridge.CloseAllOutputWindows();
+                UpdatePowerMode();
                 PostNativeMessage("OUTPUT_WINDOW_STATUS", new { all = true, active = false });
             }
             else if (type == "LIST_OUTPUT_WINDOWS")

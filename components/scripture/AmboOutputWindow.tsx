@@ -46,8 +46,18 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   /** The take this window has already transitioned for — the first state it hears is shown as-is. */
   const shownTakeRef = useRef<number | null>(null);
   const [connected, setConnected] = useState(false);
+  const connectedRef = useRef(false);
+  const mirroringDirectRef = useRef(false);
+  const [identifyLabel, setIdentifyLabel] = useState<string | null>(null);
   const [clock, setClock] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const markConnected = () => {
+    if (!connectedRef.current) {
+      connectedRef.current = true;
+      setConnected(true);
+    }
+  };
 
   // Visualizers here react to the studio's mix: its spectrum arrives over a
   // BroadcastChannel (this window has no access to the studio's AudioContext).
@@ -56,7 +66,17 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   // Subscribe to the studio.
   useEffect(() => {
     if (!id) return;
+    let identifyTimer: ReturnType<typeof setTimeout> | null = null;
     const off = subscribeToStudio((m: OutputMessage) => {
+      if ((m as any).type === 'IDENTIFY_DISPLAY') {
+        const im = m as any;
+        if (!im.outputId || im.outputId === id) {
+          setIdentifyLabel(im.outputName || output?.name || id);
+          if (identifyTimer) clearTimeout(identifyTimer);
+          identifyTimer = setTimeout(() => setIdentifyLabel(null), im.duration || 3000);
+        }
+        return;
+      }
       if (m.type === 'CLOSE') {
         rendererRef.current?.dispose();
         rendererRef.current = null;
@@ -67,22 +87,28 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
         try { window.close(); } catch {}
         return;
       }
-      setConnected(true);
-      // An id the studio doesn't list (renamed output, stale window) still gets
-      // program rather than a black screen that looks connected.
-      const mine = m.outputs?.find(o => o.id === id)
-        ?? m.outputs?.find(o => o.kind === 'PROGRAM')
-        ?? makeOutput('PROGRAM', 'Program', { id });
-      setOutput(prev => (prev && JSON.stringify(prev) === JSON.stringify(mine) ? prev : mine));
-      const pgm = m.outputs?.find(o => o.kind === 'PROGRAM') ?? m.outputs?.[0] ?? null;
-      setProgramOut(prev => (JSON.stringify(prev) === JSON.stringify(pgm) ? prev : pgm));
+      markConnected();
+      // Only update output configs when `m.outputs` is present (lightweight timer ticks omit it).
+      if (m.outputs && m.outputs.length > 0) {
+        // An id the studio doesn't list (renamed output, stale window) still gets
+        // program rather than a black screen that looks connected.
+        const mine = m.outputs.find(o => o.id === id)
+          ?? m.outputs.find(o => o.kind === 'PROGRAM')
+          ?? makeOutput('PROGRAM', 'Program', { id });
+        setOutput(prev => (prev && JSON.stringify(prev) === JSON.stringify(mine) ? prev : mine));
+        const pgm = m.outputs.find(o => o.kind === 'PROGRAM') ?? m.outputs[0] ?? null;
+        setProgramOut(prev => (JSON.stringify(prev) === JSON.stringify(pgm) ? prev : pgm));
+      }
       if (m.stack) setStack(m.stack);
       if (m.timers) setTimers(m.timers);
       if (m.take) setTake(prev => (prev?.seq === m.take!.seq ? prev : m.take));
-      // No opener (native window): take the studio's clock so our own looks run in step with it.
+      // No opener (fallback native window): take the studio's clock so our own looks run in step with it.
       if (m.epochMs && !readOpenerProgramCanvas()) setProgramEpochMs(m.epochMs);
     });
-    return off;
+    return () => {
+      if (identifyTimer) clearTimeout(identifyTimer);
+      off();
+    };
   }, [id]);
 
   const [detectedResolution, setDetectedResolution] = useState<{ w: number; h: number } | null>(null);
@@ -196,6 +222,8 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
   }, [id, useRtcLoopback]);
 
   // One renderer for the life of the window — resized in-place when viewport dimensions change.
+  // When directly mirroring window.opener's Program canvas, the local renderer stays idle and
+  // unloaded so we never spin up duplicate video decoders, shaders, or WebGL2 contexts.
   useEffect(() => {
     const c = canvasRef.current;
     if (!c || !output) return;
@@ -210,6 +238,7 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
 
   // Resize renderer and active procedural sources in-place without restarting generators.
   useEffect(() => {
+    if (mirroringDirectRef.current) return;
     rendererRef.current?.resize(renderWidth, renderHeight);
     const c = canvasRef.current;
     if (c && (c.width !== renderWidth || c.height !== renderHeight)) {
@@ -218,11 +247,25 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
     }
   }, [renderWidth, renderHeight]);
 
-  // Mirror the Studio Master Program Bus directly onto our full-window canvas when available,
-  // pausing the local fallback LayerRenderer so no duplicate generator instance runs.
+  // Keep a ref to latest stack/output so if direct opener mirror ever pauses (e.g. aspect mismatch
+  // while bus resizes), the local renderer immediately picks up the current stack without going black.
+  const latestLocalRef = useRef<{ stack: LiveStack; output: AmboOutput | null }>({ stack, output });
+  latestLocalRef.current = { stack, output };
+
+  // Direct GPU output: blit the Studio Master Program Bus canvas directly onto our full-window
+  // canvas via window.opener (same process — zero streaming, zero encode/decode latency, 1:1 GPU
+  // copy at the display's own vsync). Falls back to local GPU compositing when opener is unavailable
+  // or when this bus has its own independent layers/aspect.
   useEffect(() => {
     if (!isProgramMirror) {
-      rendererRef.current?.start();
+      mirroringDirectRef.current = false;
+      const r = rendererRef.current;
+      const cur = latestLocalRef.current;
+      if (r && cur.output) {
+        r.resize(renderWidth, renderHeight);
+        r.setStack(stackForOutput(cur.stack, cur.output));
+        r.start();
+      }
       return;
     }
     let raf = 0;
@@ -233,25 +276,46 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
       const openerCanvas = readOpenerProgramCanvas();
       const rtcVid = rtcVideoRef.current;
       // The master can still be another shape for a moment (it resizes after this window reports).
-      // Render locally until it matches: a frame of ours beats a frame of bars.
-      const fits = (sw: number, sh: number) => sameAspect({ w: sw, h: sh }, { w: renderWidth, h: renderHeight });
+      // Before BroadcastChannel delivers `output`, blit openerCanvas immediately so the screen is
+      // never black on launch; once `output` is known, require matching aspect (or local-composite).
+      const fits = (sw: number, sh: number) =>
+        !latestLocalRef.current.output || sameAspect({ w: sw, h: sh }, { w: renderWidth, h: renderHeight });
       if (c && openerCanvas && openerCanvas.width > 0 && openerCanvas.height > 0 && fits(openerCanvas.width, openerCanvas.height)) {
-        rendererRef.current?.stop();
-        if (c.width !== renderWidth || c.height !== renderHeight) {
-          c.width = renderWidth;
-          c.height = renderHeight;
+        if (!mirroringDirectRef.current) {
+          mirroringDirectRef.current = true;
+          rendererRef.current?.stop();
+          rendererRef.current?.setStack({});
+        }
+        // Match the master bus's native canvas pixels (1:1 GPU texture copy); CSS scales to fill
+        // the physical display on the compositor without a per-frame 4K Canvas2D software upscale.
+        if (c.width !== openerCanvas.width || c.height !== openerCanvas.height) {
+          c.width = openerCanvas.width;
+          c.height = openerCanvas.height;
         }
         blitProgramSurface(openerCanvas, c);
-        setConnected(true);
+        markConnected();
       } else if (c && rtcVid && rtcVid.readyState >= 2 && rtcVid.videoWidth > 0 && rtcVid.videoHeight > 0 && fits(rtcVid.videoWidth, rtcVid.videoHeight)) {
-        rendererRef.current?.stop();
-        if (c.width !== renderWidth || c.height !== renderHeight) {
-          c.width = renderWidth;
-          c.height = renderHeight;
+        if (!mirroringDirectRef.current) {
+          mirroringDirectRef.current = true;
+          rendererRef.current?.stop();
+          rendererRef.current?.setStack({});
+        }
+        if (c.width !== rtcVid.videoWidth || c.height !== rtcVid.videoHeight) {
+          c.width = rtcVid.videoWidth;
+          c.height = rtcVid.videoHeight;
         }
         blitProgramSurface(rtcVid, c);
-        setConnected(true);
+        markConnected();
       } else {
+        if (mirroringDirectRef.current) {
+          mirroringDirectRef.current = false;
+          const r = rendererRef.current;
+          const cur = latestLocalRef.current;
+          if (r && cur.output) {
+            r.resize(renderWidth, renderHeight);
+            r.setStack(stackForOutput(cur.stack, cur.output));
+          }
+        }
         rendererRef.current?.start();
       }
       raf = requestAnimationFrame(tick);
@@ -263,12 +327,13 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
     };
   }, [isProgramMirror, renderWidth, renderHeight]);
 
-  // Push each new stack through the reconciler — this is where a background
-  // survives a slide change (used for Stage / Key outputs or fallback mode).
+  // Push each new stack through the reconciler — skipped while directly blitting openerCanvas
+  // so no duplicate video decoders or WebGL generators run behind the mirror.
   useEffect(() => {
     const r = rendererRef.current;
     if (!r || !output) return;
     r.setOptions({ timers, outputMask: output.mask, outputTransform: output.transform, fit: output.fit });
+    if (mirroringDirectRef.current) return;
     if (take && shownTakeRef.current !== take.seq) {
       // Stage displays cut — confidence monitors should never lag the speaker.
       if (shownTakeRef.current !== null && output.kind !== 'STAGE') r.beginTransition(take);
@@ -340,6 +405,15 @@ const AmboOutputWindow: React.FC<{ outputId?: string | null }> = ({ outputId }) 
               {k} {fmt(v)}
             </span>
           ))}
+        </div>
+      )}
+
+      {identifyLabel && (
+        <div style={{ ...overlayCentre, background: 'rgba(10,7,17,0.72)' }}>
+          <div style={{ padding: '24px 48px', borderRadius: 20, border: '2px solid #00daf3', background: 'rgba(10,7,17,0.92)', textAlign: 'center', boxShadow: '0 24px 80px rgba(0,0,0,0.8)' }}>
+            <div style={{ fontSize: 42, fontWeight: 900, color: '#fff', letterSpacing: '-0.02em' }}>{identifyLabel}</div>
+            <div style={{ marginTop: 8, fontSize: 16, fontFamily: 'ui-monospace, monospace', color: '#00daf3' }}>{renderWidth}×{renderHeight} · {aspectLabel(renderWidth, renderHeight)}</div>
+          </div>
         </div>
       )}
 

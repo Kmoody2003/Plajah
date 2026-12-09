@@ -17,6 +17,7 @@ import {
   fetchStageInboxBlob, stageUploadLink, type StageInboxItem, type StageInboxControl,
 } from '../../services/ambo/stageInbox';
 import { importFilesIntoTarget } from '../../services/ambo/mediaFolders';
+import { AmboDropdownPortal } from './AmboDropdownPortal';
 
 const ORANGE = '#FF8C00';
 
@@ -49,6 +50,7 @@ const AmboAnnouncementsStrip: React.FC<Props> = ({ orgId, orgName, onTakeVisual,
   const [local, setLocal] = useState<Record<string, LocalCopy>>({});
   const [collapsed, setCollapsed] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
+  const linkBtnRef = useRef<HTMLButtonElement>(null);
   const [qr, setQr] = useState('');
   const [copied, setCopied] = useState(false);
   const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
@@ -185,19 +187,23 @@ const AmboAnnouncementsStrip: React.FC<Props> = ({ orgId, orgName, onTakeVisual,
               <Smartphone size={12} /> Remote by default {control.remoteDefault ? 'ON' : 'OFF'}
             </button>
             <div className="relative">
-              <button onClick={() => setLinkOpen(v => !v)} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-white/5 border-white/10 text-white/70 hover:text-white text-[11px] font-semibold" title="Upload link + QR for phones">
+              <button ref={linkBtnRef} onClick={() => setLinkOpen(v => !v)} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-white/5 border-white/10 text-white/70 hover:text-white text-[11px] font-semibold" title="Upload link + QR for phones">
                 <QrCode size={12} /> Upload link
               </button>
-              {linkOpen && (
-                <div className="absolute right-0 top-8 z-50 w-64 rounded-xl border border-white/15 bg-[#120c1d] p-3 shadow-2xl">
-                  <p className="text-[11px] text-white/70 mb-2">Departments, volunteers and guests scan this to send images, video or backing tracks to Stage.</p>
-                  {qr && <img src={qr} alt="Stage upload QR code" className="w-full rounded-lg bg-white p-1" />}
-                  <button onClick={() => { navigator.clipboard?.writeText(stageUploadLink(orgId)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); }}
-                    className="mt-2 w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-[11px] font-semibold">
-                    {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy link'}
-                  </button>
-                </div>
-              )}
+              <AmboDropdownPortal
+                open={linkOpen}
+                anchorRef={linkBtnRef}
+                onClose={() => setLinkOpen(false)}
+                align="right"
+                className="w-64 rounded-xl border border-white/15 bg-[#120c1d] p-3 shadow-2xl text-white"
+              >
+                <p className="text-[11px] text-white/70 mb-2">Departments, volunteers and guests scan this to send images, video or backing tracks to Stage.</p>
+                {qr && <img src={qr} alt="Stage upload QR code" className="w-full rounded-lg bg-white p-1" />}
+                <button onClick={() => { navigator.clipboard?.writeText(stageUploadLink(orgId)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {}); }}
+                  className="mt-2 w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-[11px] font-semibold">
+                  {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy link'}
+                </button>
+              </AmboDropdownPortal>
             </div>
             <button onClick={toggleAccepting}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-black uppercase tracking-wider border transition-all ${control.accepting ? 'text-white border-[#FF8C00]/80 shadow-[0_0_15px_rgba(255,140,0,0.3)]' : 'bg-white/5 text-white/60 hover:text-white border-white/10'}`}

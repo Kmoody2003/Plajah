@@ -68,7 +68,7 @@ function failCard(ctx: CanvasRenderingContext2D, label: string, w = TW, h = TH) 
 // ── slide template ───────────────────────────────────────────────────────────
 export const SlideThumb: React.FC<{
   templateId: string; theme?: string; fields?: Record<string, string>; className?: string; square?: boolean;
-}> = ({ templateId, theme = 'sanctuary', fields, className, square }) => {
+}> = React.memo(({ templateId, theme = 'sanctuary', fields, className, square }) => {
   const W = square ? SQ : TW, H = square ? SQ : TH;
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
@@ -105,7 +105,7 @@ export const SlideThumb: React.FC<{
       <canvas ref={cv} width={W} height={H} className="block w-full h-full" />
     </div>
   );
-};
+});
 
 // ── scripture look ───────────────────────────────────────────────────────────
 export interface ScriptureSample { text: string; reference: string; translation?: string }
@@ -128,7 +128,7 @@ function stageBackdrop(ctx: CanvasRenderingContext2D, w: number, h: number) {
 
 export const ScriptureThumb: React.FC<{
   layoutId: string; accent?: string; sample?: ScriptureSample; className?: string; square?: boolean;
-}> = ({ layoutId, accent = '#D4AF37', sample, className, square }) => {
+}> = React.memo(({ layoutId, accent = '#D4AF37', sample, className, square }) => {
   const W = square ? SQ : TW, H = square ? SQ : TH;
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
@@ -162,4 +162,4 @@ export const ScriptureThumb: React.FC<{
       <canvas ref={cv} width={W} height={H} className="block w-full h-full" />
     </div>
   );
-};
+});

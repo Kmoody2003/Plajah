@@ -10,7 +10,7 @@ interface AmboSlideStillProps {
   className?: string;
 }
 
-export const AmboSlideStill: React.FC<AmboSlideStillProps> = ({ slide, className = 'absolute inset-0 w-full h-full' }) => {
+export const AmboSlideStill: React.FC<AmboSlideStillProps> = React.memo(({ slide, className = 'absolute inset-0 w-full h-full' }) => {
   // 1. Precomputed or explicit thumbnail
   if (slide.thumb) {
     return <img src={slide.thumb} alt={slide.label || ''} className={`${className} object-cover`} />;
@@ -153,6 +153,6 @@ export const AmboSlideStill: React.FC<AmboSlideStillProps> = ({ slide, className
       <span className="text-[9.5px] font-bold text-white/50 uppercase tracking-wider font-mono">{slide.label || 'Slide'}</span>
     </div>
   );
-};
+});
 
 export default AmboSlideStill;
