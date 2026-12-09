@@ -11,7 +11,8 @@
  *     each one (compositing translucent ancestors; assuming the scrim over custom backgrounds),
  *     and when the ratio is under WCAG AA nudges the text to the theme's ink colour.
  *
- * It is idle-scheduled, capped, and skipped entirely on TV / low-perf tiers.
+ * It is idle-scheduled, capped, and skipped on TV. Low-perf devices skip it only on dark themes:
+ * on Light / Pastel it is what themes hard-coded dark panels, so it has to run.
  */
 
 type RGBA = { r: number; g: number; b: number; a: number };
@@ -454,13 +455,20 @@ export function runContrastGuard(root: ParentNode = document.body): number {
 export function startContrastGuard(enabled: () => boolean): () => void {
   let timer: number | undefined;
   let needFullReset = false;
+  // Latest moment the pending pass may be pushed back to. A plain debounce starved the guard: anything
+  // that keeps updating (an animated ad, a ticker) re-armed the timer forever, so pages opened after it
+  // started never took the theme.
+  let deadline = 0;
   const schedule = (delay: number) => {
+    const now = performance.now();
+    if (!deadline) deadline = now + 1500;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
+      deadline = 0;
       if (!enabled()) { resetContrastGuard(); return; }
       const run = () => { if (needFullReset) { resetContrastGuard(); needFullReset = false; } runContrastGuard(); };
       (window as any).requestIdleCallback ? (window as any).requestIdleCallback(run, { timeout: 1500 }) : run();
-    }, delay);
+    }, Math.max(0, Math.min(delay, deadline - now)));
   };
   // Content changes: incremental.
   const content = new MutationObserver(muts => {

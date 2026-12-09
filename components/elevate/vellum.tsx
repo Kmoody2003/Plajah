@@ -208,7 +208,8 @@ export const EvHero: React.FC<{
   uploadingCover?: boolean;
   uploadingLogo?: boolean;
 }> = ({ name, logoUrl, tagline, intro, meta, times, actions, coverUrl, onUploadCover, onUploadLogo, uploadingCover, uploadingLogo }) => (
-  <section className="relative w-full min-w-0 overflow-hidden min-h-[380px] sm:min-h-[560px] flex flex-col justify-end pt-16 sm:pt-28 pb-8 sm:pb-14">
+  // pj-dark-stage: the cover photo and its scrim are dark in every theme, so the text stays light.
+  <section className="pj-dark-stage relative w-full min-w-0 overflow-hidden min-h-[380px] sm:min-h-[560px] flex flex-col justify-end pt-16 sm:pt-28 pb-8 sm:pb-14">
     {/* Full-bleed background cover image across the entire top of the page */}
     <div className="absolute inset-0 z-0 pointer-events-none select-none">
       {coverUrl ? (

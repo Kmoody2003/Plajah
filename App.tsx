@@ -4959,7 +4959,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   // Last line of defence for text: re-checks real rendered contrast and fixes what CSS missed.
   useEffect(() => {
     if (getPlatformInfo().isTV) return;
-    return startContrastGuard(() => getPerfTier() !== 'low' && theme !== 'BIG_SCREEN' && theme !== 'PHONE');
+    // A slow device may skip this on dark themes, never on Light/Pastel: without it those stay half dark.
+    const needed = theme === 'LIGHT' || theme === 'PASTEL';
+    return startContrastGuard(() => (needed || getPerfTier() !== 'low') && theme !== 'BIG_SCREEN' && theme !== 'PHONE');
   }, [theme]);
 
   useEffect(() => {
