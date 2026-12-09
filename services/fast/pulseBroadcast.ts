@@ -40,6 +40,8 @@ const STUDIO_FLOOR_SEC = 15;
 /** Studio print speed (render seconds per audio second) at which this computer stops starting
  *  new Studio songs for the session: it can't keep a buffer at that rate. */
 const STUDIO_TOO_SLOW = 0.9;
+/** Less than this much printed ahead of the playhead counts as running dry (about one phrase). */
+const STARVED_SEC = 8;
 
 interface ActiveMix {
   track: PulseTrack;
@@ -108,6 +110,10 @@ export class PulseBroadcast {
   private tierFor(track: PulseTrack, urgent = false): PulseAudioTier {
     const set = this.songTier.get(track);
     const base = this.budget.tier;
+    // Running dry: the viewer is hearing phrases that arrive late and play from partway in, with
+    // silence between. Print the cheap native engine (a fraction of real time) until a cushion is
+    // back, then the song's own tier resumes. Not stored: the song's mark stays as it was.
+    if (this.startCtx !== Number.MAX_SAFE_INTEGER && this.bufferedAheadSec() < STARVED_SEC) return 'tv-fast';
     // A Studio song whose buffer ran low (or a phrase that is already due) prints at Hybrid for
     // now. The song keeps its Studio mark, so it goes back to Studio once the buffer recovers.
     if (set === 'studio' && (this.studioOff || urgent || this.bufferedAheadSec() < STUDIO_FLOOR_SEC)) {
@@ -437,11 +443,13 @@ export class PulseBroadcast {
 
     const limit = this.mix ? Math.min(total - 1, this.mix.startSliceA - 1) : total - 1;
     const ahead = this.budget.spec.lookaheadSlices;
-    for (let j = slice; j <= Math.min(limit, slice + ahead); j++) this.request(this.track, j, j === slice);
+    // The phrase after the current one is urgent too: urgent jobs jump the queue and print at
+    // Hybrid, so a long Studio print can't hold the next phrase until it is already due.
+    for (let j = slice; j <= Math.min(limit, slice + ahead); j++) this.request(this.track, j, j <= slice + 1);
     if (this.studioBuffered) this.printAhead(slice, total);
     if (slice <= limit && !this.plain(this.track, slice)) this.renderFallback(this.track, slice);
     for (let j = slice + 1; j <= Math.min(limit, slice + ahead); j++) {
-      if (!this.plain(this.track, j) && j === slice + 1 && this.timeOf(j * PHRASE_BEATS) - ctx.currentTime < 1.5) {
+      if (!this.plain(this.track, j) && j === slice + 1 && this.timeOf(j * PHRASE_BEATS) - ctx.currentTime < 3) {
         this.renderFallback(this.track, j);
       }
     }
