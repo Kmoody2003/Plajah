@@ -1,0 +1,59 @@
+/* Curated playlist share + Listen together. Page rows follow the theme tokens (styles/theme-system.css);
+   controls laid over cover art keep their own dark chip and white ink in every theme. */
+
+.pj-pl-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  padding: 12px 14px; border-radius: 24px;
+  background: var(--pj-surface, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--pj-edge, rgba(255, 255, 255, 0.1));
+  text-transform: none;
+}
+html body .pj-pl-bar .pj-pl-hint {
+  flex: 1 1 220px; min-width: 0; margin: 0; font-size: 13px; line-height: 1.4;
+  color: var(--pj-text-2, rgba(255, 255, 255, 0.78)) !important;
+}
+.pj-pl-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Under a grid card: no panel of its own, smaller buttons that wrap in a narrow column. */
+.pj-pl-bar.pj-pl-compact { padding: 0; border: 0; background: none; }
+html body .pj-pl-compact .pj-pl-btn { min-height: 36px; padding: 0 12px; font-size: 12px; letter-spacing: normal; text-transform: none; }
+html body .pj-pl-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 18px; border-radius: 999px;
+  font-size: 14px; font-weight: 700; white-space: nowrap; cursor: pointer;
+  color: var(--pj-text, #fff) !important;
+  background: var(--pj-surface-2, rgba(255, 255, 255, 0.08));
+  border: 1px solid color-mix(in srgb, var(--pj-text, #fff) 24%, transparent);
+}
+html body .pj-pl-btn :is(span, svg) { color: inherit !important; }
+html body .pj-pl-btn.pj-pl-primary {
+  background: linear-gradient(135deg, #6b0099 0%, #d40055 100%);
+  border-color: transparent; color: #fff !important;
+}
+html body .pj-pl-btn:hover { filter: brightness(1.08); }
+
+.pj-pl-card { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+.pj-pl-card > * { pointer-events: auto; }
+.pj-pl-card-share { position: absolute; top: 8px; right: 8px; }
+html body .pj-pl-onart {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
+  background: rgba(0, 0, 0, 0.72); border: 1px solid rgba(255, 255, 255, 0.3); color: #fff !important;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+html body .pj-pl-onart :is(span, svg) { color: #fff !important; }
+html body .pj-pl-onart:hover { background: #d40055; border-color: transparent; }
+.pj-pl-round { width: 36px; height: 36px; border-radius: 999px; }
+.pj-pl-card-listen {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0 auto; width: fit-content; max-width: calc(100% - 16px);
+  min-height: 34px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; text-transform: none; letter-spacing: normal;
+}
+:is(.pj-pl-btn, .pj-pl-onart):focus-visible { outline: 2px solid #ff8c00; outline-offset: 2px; }
+
+/* Phone playlist page: sits on the player's fixed dark stage (like the Play row above it), so it keeps
+   a solid dark chip and light ink in every theme, and fits both buttons on one row. */
+html body .pj-pl-bar.pj-pl-stage { background: #06040a; border-color: rgba(255, 255, 255, 0.16); padding: 10px; gap: 8px; }
+html body .pj-pl-bar.pj-pl-stage .pj-pl-hint { flex-basis: 100%; padding: 0 4px; color: rgba(255, 255, 255, 0.82) !important; }
+html body .pj-pl-stage .pj-pl-btns { width: 100%; flex-wrap: nowrap; }
+html body .pj-pl-stage .pj-pl-btns > * { flex: 1 1 0; min-width: 0; }
+html body .pj-pl-stage .pj-pl-btns button { width: 100%; padding: 0 10px; font-size: 13px; }
+html body .pj-pl-stage .pj-pl-btn:not(.pj-pl-primary) { color: #fff !important; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.3); }

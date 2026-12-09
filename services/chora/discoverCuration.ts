@@ -40,31 +40,38 @@ export interface Moment {
   /** Energy window a song must sit in to fit. */
   energy: [number, number];
   shape: JourneyShape;
-  /** Plajah brand tint for the tile (rgba). */
+  /** Plajah brand tint for the tile (rgba), shown while the art loads. */
   tint: string;
+  /** Square artwork in public/chora/moments, used on the tile and as the journey's cover. */
+  art: string;
+  /** CSS object-position that keeps the subject in the wide tile crop. */
+  artFocus?: string;
   seasonal?: boolean;
 }
 
+/** Every moment, and every season, needs a file here: a new season means a new image (tests check it). */
+const momentArt = (name: string) => `/chora/moments/${name}.webp`;
+
 export const MOMENTS: Moment[] = [
-  { id: 'workout', label: 'Workout', sub: 'Builds to 150 BPM', audiusGenres: ['Electronic', 'Hip-Hop/Rap', 'House'], queries: ['workout', 'gym'], nativeGenres: ['hip', 'rap', 'electronic', 'trap', 'house', 'dance', 'rock'], energy: [0.6, 1], shape: 'build', tint: 'rgba(255,140,0,0.32)' },
-  { id: 'romantic', label: 'Romantic', sub: 'Slow R&B and soul', audiusGenres: ['R&B/Soul'], queries: ['love', 'slow jam'], nativeGenres: ['r&b', 'soul', 'jazz', 'pop'], energy: [0, 0.5], shape: 'steady', tint: 'rgba(212,0,85,0.34)' },
-  { id: 'soulful', label: 'Soulful', sub: 'Soul, gospel, neo-soul', audiusGenres: ['R&B/Soul', 'Jazz'], queries: ['gospel', 'neo soul'], nativeGenres: ['soul', 'gospel', 'r&b', 'funk', 'jazz'], energy: [0.2, 0.65], shape: 'steady', tint: 'rgba(107,0,153,0.42)' },
-  { id: 'focus', label: 'Focus', sub: 'Low vocals, steady', audiusGenres: ['Ambient', 'Classical', 'Electronic'], queries: ['lofi', 'study'], nativeGenres: ['ambient', 'classical', 'lo-fi', 'lofi', 'soundtrack', 'jazz'], energy: [0, 0.45], shape: 'steady', tint: 'rgba(0,218,243,0.26)' },
-  { id: 'late-drive', label: 'Late drive', sub: 'Night city', audiusGenres: ['Electronic', 'Hip-Hop/Rap', 'Alternative'], queries: ['night drive', 'synthwave'], nativeGenres: ['electronic', 'hip', 'rap', 'alternative', 'r&b'], energy: [0.35, 0.75], shape: 'steady', tint: 'rgba(208,188,255,0.26)' },
-  { id: 'party', label: 'Party', sub: 'All hands up', audiusGenres: ['Hip-Hop/Rap', 'Pop', 'House', 'Latin'], queries: ['party', 'club'], nativeGenres: ['hip', 'rap', 'pop', 'dance', 'house', 'latin', 'afro'], energy: [0.65, 1], shape: 'surprise', tint: 'rgba(212,0,85,0.22)' },
+  { id: 'workout', art: momentArt('workout'), artFocus: '50% 22%', label: 'Workout', sub: 'Builds to 150 BPM', audiusGenres: ['Electronic', 'Hip-Hop/Rap', 'House'], queries: ['workout', 'gym'], nativeGenres: ['hip', 'rap', 'electronic', 'trap', 'house', 'dance', 'rock'], energy: [0.6, 1], shape: 'build', tint: 'rgba(255,140,0,0.32)' },
+  { id: 'romantic', art: momentArt('romantic'), artFocus: '50% 20%', label: 'Romantic', sub: 'Slow R&B and soul', audiusGenres: ['R&B/Soul'], queries: ['love', 'slow jam'], nativeGenres: ['r&b', 'soul', 'jazz', 'pop'], energy: [0, 0.5], shape: 'steady', tint: 'rgba(212,0,85,0.34)' },
+  { id: 'soulful', art: momentArt('soulful'), artFocus: '50% 25%', label: 'Soulful', sub: 'Soul, gospel, neo-soul', audiusGenres: ['R&B/Soul', 'Jazz'], queries: ['gospel', 'neo soul'], nativeGenres: ['soul', 'gospel', 'r&b', 'funk', 'jazz'], energy: [0.2, 0.65], shape: 'steady', tint: 'rgba(107,0,153,0.42)' },
+  { id: 'focus', art: momentArt('focus'), artFocus: '50% 62%', label: 'Focus', sub: 'Low vocals, steady', audiusGenres: ['Ambient', 'Classical', 'Electronic'], queries: ['lofi', 'study'], nativeGenres: ['ambient', 'classical', 'lo-fi', 'lofi', 'soundtrack', 'jazz'], energy: [0, 0.45], shape: 'steady', tint: 'rgba(0,218,243,0.26)' },
+  { id: 'late-drive', art: momentArt('late-drive'), artFocus: '50% 45%', label: 'Late drive', sub: 'Night city', audiusGenres: ['Electronic', 'Hip-Hop/Rap', 'Alternative'], queries: ['night drive', 'synthwave'], nativeGenres: ['electronic', 'hip', 'rap', 'alternative', 'r&b'], energy: [0.35, 0.75], shape: 'steady', tint: 'rgba(208,188,255,0.26)' },
+  { id: 'party', art: momentArt('party'), artFocus: '50% 35%', label: 'Party', sub: 'All hands up', audiusGenres: ['Hip-Hop/Rap', 'Pop', 'House', 'Latin'], queries: ['party', 'club'], nativeGenres: ['hip', 'rap', 'pop', 'dance', 'house', 'latin', 'afro'], energy: [0.65, 1], shape: 'surprise', tint: 'rgba(212,0,85,0.22)' },
 ];
 
 /** The season's moment, by month. December leans holiday; February leans love songs. */
 export function seasonalMoment(date = new Date()): Moment {
   const m = date.getMonth();
   const base = { audiusGenres: ['Pop', 'R&B/Soul'], nativeGenres: ['pop', 'r&b', 'soul'], energy: [0.2, 0.75] as [number, number], shape: 'steady' as JourneyShape, tint: 'rgba(255,140,0,0.2)', seasonal: true };
-  if (m === 11) return { ...base, id: 'season', label: 'Winter warmers', sub: 'Seasonal · December', queries: ['christmas', 'holiday', 'winter'] };
-  if (m === 0) return { ...base, id: 'season', label: 'Fresh start', sub: 'Seasonal · January', queries: ['new year', 'motivation'], energy: [0.4, 0.85] };
-  if (m === 1) return { ...base, id: 'season', label: 'Love season', sub: 'Seasonal · February', queries: ['love', 'valentine'], energy: [0, 0.55] };
-  if (m <= 4) return { ...base, id: 'season', label: 'Spring bloom', sub: 'Seasonal · Spring', queries: ['spring', 'sunshine'] };
-  if (m <= 7) return { ...base, id: 'season', label: 'Summer heat', sub: 'Seasonal · Summer', queries: ['summer', 'beach'], audiusGenres: ['Pop', 'Latin', 'Hip-Hop/Rap'], energy: [0.5, 1] };
-  if (m === 9) return { ...base, id: 'season', label: 'Spooky season', sub: 'Seasonal · October', queries: ['halloween', 'dark'] };
-  return { ...base, id: 'season', label: 'Autumn rain', sub: 'Seasonal · Fall', queries: ['autumn', 'rainy day'], energy: [0.1, 0.55] };
+  if (m === 11) return { ...base, id: 'season', art: momentArt('winter-warmers'), artFocus: '50% 68%', label: 'Winter warmers', sub: 'Seasonal · December', queries: ['christmas', 'holiday', 'winter'] };
+  if (m === 0) return { ...base, id: 'season', art: momentArt('fresh-start'), artFocus: '50% 48%', label: 'Fresh start', sub: 'Seasonal · January', queries: ['new year', 'motivation'], energy: [0.4, 0.85] };
+  if (m === 1) return { ...base, id: 'season', art: momentArt('love-season'), artFocus: '50% 40%', label: 'Love season', sub: 'Seasonal · February', queries: ['love', 'valentine'], energy: [0, 0.55] };
+  if (m <= 4) return { ...base, id: 'season', art: momentArt('spring-bloom'), artFocus: '50% 45%', label: 'Spring bloom', sub: 'Seasonal · Spring', queries: ['spring', 'sunshine'] };
+  if (m <= 7) return { ...base, id: 'season', art: momentArt('summer-heat'), artFocus: '50% 62%', label: 'Summer heat', sub: 'Seasonal · Summer', queries: ['summer', 'beach'], audiusGenres: ['Pop', 'Latin', 'Hip-Hop/Rap'], energy: [0.5, 1] };
+  if (m === 9) return { ...base, id: 'season', art: momentArt('spooky-season'), artFocus: '50% 52%', label: 'Spooky season', sub: 'Seasonal · October', queries: ['halloween', 'dark'] };
+  return { ...base, id: 'season', art: momentArt('autumn-rain'), artFocus: '50% 30%', label: 'Autumn rain', sub: 'Seasonal · Fall', queries: ['autumn', 'rainy day'], energy: [0.1, 0.55] };
 }
 
 export function allMoments(date = new Date()): Moment[] {
@@ -132,6 +139,8 @@ export interface Journey {
   nativeCount: number;
   audiusCount: number;
   minutes: number;
+  /** Fixed artwork (moments); without it the cover comes from the songs. */
+  art?: string;
 }
 
 function finish(id: string, title: string, eyebrow: string, blurb: string, shape: JourneyShape, items: JourneyCandidate[]): Journey {
@@ -151,7 +160,7 @@ export async function buildMomentJourney(m: Moment, albums: Album[], opts: { len
   const audius = (await audiusForMoment(m)).filter(c => fits(c, m));
   const shape = opts.shape ?? m.shape;
   const items = shapeJourney([...nativePool, ...audius], { shape, length: opts.length ?? 20, share, base: (m.energy[0] + m.energy[1]) / 2 });
-  return finish(`moment:${m.id}`, m.label, m.seasonal ? 'This season' : 'Moment', m.sub, shape, items);
+  return { ...finish(`moment:${m.id}`, m.label, m.seasonal ? 'This season' : 'Moment', m.sub, shape, items), art: m.art };
 }
 
 /** Time-of-day framing for the hero journey. */
@@ -225,7 +234,7 @@ export async function buildSeedJourney(seed: string, albums: Album[], shape: Jou
 
 /** A journey as a playable album: the player walks it in order, then Up Next radio takes over. */
 export function journeyAlbum(j: Journey): Album {
-  const cover = j.items.find(i => i.native)?.album.coverImage || j.items[0]?.track.albumCover || j.items[0]?.album.coverImage || '';
+  const cover = j.art || j.items.find(i => i.native)?.album.coverImage || j.items[0]?.track.albumCover || j.items[0]?.album.coverImage || '';
   return {
     id: `journey:${j.id}:${Date.now().toString(36)}`,
     title: j.title,
