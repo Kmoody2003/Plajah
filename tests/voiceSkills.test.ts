@@ -13,7 +13,7 @@ import {
   handleBixbyRequest,
   type BixbyRequest,
 } from '../services/bixbyService.js';
-import { matterCastingService } from '../services/matterCastingService.js';
+import { matterCastingService, isMatterSenderAvailable, castLink } from '../services/matterCastingService.js';
 import { TizenService } from '../services/tizenService.js';
 
 const mockTracks: ChoraVoiceTrack[] = [
@@ -164,16 +164,20 @@ async function runTests() {
 
   console.log('--- 4. Testing Matter Casting ---');
 
-  // 8. Matter Casting Player Discovery & LaunchURL
+  // 8. Matter casting sender: off the Android app there is no sender and no invented TVs.
+  if (isMatterSenderAvailable()) throw new Error('Matter sender should be unavailable off-native');
   const players = await matterCastingService.startDiscovery();
-  console.log('Discovered Matter casting players:', players.length);
-  if (players.length === 0) throw new Error('Matter discovery failed');
-
-  const castSuccess = await matterCastingService.castChoraTrack(mockTracks[0]);
-  console.log('Matter cast success:', castSuccess);
-  console.log('Matter playback state:', matterCastingService.getPlaybackState().state);
-  if (!castSuccess || matterCastingService.getPlaybackState().state !== 'PLAYING') {
-    throw new Error('Matter casting failed');
+  console.log('Discovered Matter casting players (off-native):', players.length);
+  if (players.length !== 0) throw new Error('Matter discovery must not invent devices');
+  const link = new URL(castLink({
+    url: mockTracks[0].url, contentType: 'audio/mpeg', title: mockTracks[0].title, artist: mockTracks[0].artist,
+    imageUrl: mockTracks[0].cover, mediaType: 'audio', startTime: 42.7, live: false,
+  }));
+  console.log('Matter cast link:', link.href);
+  if (link.hostname !== 'plajah.com' || link.searchParams.get('type') !== 'cast'
+    || link.searchParams.get('src') !== mockTracks[0].url || link.searchParams.get('t') !== '42'
+    || link.searchParams.get('kind') !== 'audio') {
+    throw new Error('Matter cast link is wrong');
   }
 
   console.log('--- 5. Testing Tizen Samsung Smart TV Bridge ---');

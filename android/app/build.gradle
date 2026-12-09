@@ -4,6 +4,11 @@ apply plugin: 'kotlin-android'
 // classpath is declared in the root build.gradle (compose-compiler-gradle-plugin).
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 def plajahConfig = new groovy.json.JsonSlurper().parse(rootProject.file('../firebase-applet-config.json'))
+// CSA tv-casting library present? (jars + arm64 .so; see scripts/matter/build-tv-casting-lib.sh)
+def matterCastingLib = file('libs/matter-casting')
+ext.hasMatterCasting = new File(matterCastingLib, 'jars/TvCastingApp.jar').isFile() &&
+    new File(matterCastingLib, 'jniLibs/arm64-v8a/libTvCastingApp.so').isFile()
+if (!hasMatterCasting) logger.lifecycle('Matter casting sender: library not found in app/libs/matter-casting, building the stub')
 
 android {
     namespace = "com.plajah.app"
@@ -54,6 +59,16 @@ android {
     sourceSets {
         main {
             java.srcDirs += 'src/main/kotlin'
+            // Matter casting sender (phone → Fire TV / Matter TVs). The real plugin needs the CSA
+            // tv-casting library, built off-machine by scripts/matter/build-tv-casting-lib.sh (or the
+            // "Matter tv-casting library" workflow) into libs/matter-casting. Without it the stub
+            // registers nothing and the cast sheet hides the Matter row.
+            if (hasMatterCasting) {
+                java.srcDirs += ['src/matterSender/kotlin', 'libs/matter-casting/src']
+                jniLibs.srcDirs += 'libs/matter-casting/jniLibs'
+            } else {
+                java.srcDirs += 'src/matterSenderStub/kotlin'
+            }
         }
     }
 
@@ -77,6 +92,9 @@ repositories {
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
+    if (hasMatterCasting) {
+        implementation fileTree(include: ['*.jar'], dir: 'libs/matter-casting/jars')
+    }
 
     // Kotlin stdlib
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion"

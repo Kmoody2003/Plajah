@@ -1,0 +1,45 @@
+# Builds the CSA Matter tv-casting library for the Android app's Matter casting sender and
+# uploads it as the `matter-casting` artifact. Manual only. Unzip the artifact into
+# android/app/libs/matter-casting/ and rebuild the APK (see scripts/matter/build-tv-casting-lib.sh).
+name: Matter tv-casting library
+
+on:
+  workflow_dispatch:
+    inputs:
+      chip_tag:
+        description: connectedhomeip tag
+        default: v1.4.0.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - name: Fetch connectedhomeip
+        run: |
+          mkdir -p "$RUNNER_TEMP/chip"
+          git clone --depth 1 --branch "${{ inputs.chip_tag }}" https://github.com/project-chip/connectedhomeip.git "$RUNNER_TEMP/chip/connectedhomeip"
+          # The Android build image version that matches this tag.
+          ver=$(cut -d' ' -f1 "$RUNNER_TEMP/chip/connectedhomeip/integrations/docker/images/base/chip-build/version")
+          echo "CHIP_IMAGE=ghcr.io/project-chip/chip-build-android:$ver" >> "$GITHUB_ENV"
+      - name: Build in the chip-build-android image
+        run: |
+          docker run --rm \
+            -e CHIP_TAG="${{ inputs.chip_tag }}" -e CHIP_WORK=/work \
+            -v "$GITHUB_WORKSPACE:/plajah" -v "$RUNNER_TEMP/chip:/work" \
+            "$CHIP_IMAGE" \
+            bash -c "git config --global --add safe.directory '*' && /plajah/scripts/matter/build-tv-casting-lib.sh /plajah/out/matter-casting"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matter-casting
+          path: out/matter-casting
+          retention-days: 30
