@@ -94,7 +94,15 @@ export interface TransferOptions {
   getTempDir?: () => Promise<string>;
   /** Files sent at once (default 1). Many small files over FTP / to Drive go far faster with 3–4. */
   parallelFiles?: number;
+  /**
+   * Waits between "did it arrive after all?" checks when a send errors out. Servers often finish a big
+   * upload (rename from a hidden temp name, flush to disk) seconds after the connection broke.
+   */
+  arrivalCheckDelaysMs?: number[];
 }
+
+/** ~1 minute of looking before a broken send is called failed (and, on a dropped link, re-sent). */
+const DEFAULT_ARRIVAL_CHECK_DELAYS_MS = [0, 2000, 3000, 5000, 10_000, 15_000, 25_000];
 
 export interface TransferResult extends TransferProgress {
   cancelled: boolean;
@@ -298,15 +306,30 @@ export async function runTransfer(
   /**
    * Did the file arrive after all? Servers often drop the final "transfer complete" reply on big files
    * (an idle control connection gets cut while the data is still flowing) even though every byte landed.
+   * The file often shows up (or reaches full size) only a little later: many servers store uploads under a
+   * hidden temp name and rename it once done, or are still flushing to disk. So look again for a while —
+   * checking once, too early, is what made a finished upload get sent again.
    */
   const arrivedWhole = async (dir: string, name: string, size: number): Promise<boolean> => {
     if (!size) return false;
-    try {
-      const there = (await dst.list(dir)).find(x => !x.isDirectory && x.name.toLowerCase() === name.toLowerCase());
-      return Boolean(there && there.size === size);
-    } catch {
-      return false;
+    const delays = opts.arrivalCheckDelaysMs ?? DEFAULT_ARRIVAL_CHECK_DELAYS_MS;
+    let lastSeen: number | undefined;
+    for (const wait of delays) {
+      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+      if (cancelled()) return false;
+      let seen: number | undefined;
+      try {
+        const there = (await dst.list(dir)).find(x => !x.isDirectory && x.name.toLowerCase() === name.toLowerCase());
+        seen = there ? there.size || 0 : undefined;
+      } catch {
+        seen = undefined; // the server is busy or the link is still down: keep looking
+      }
+      if (seen === size) return true;
+      // There, shorter, and not growing since the last look = a real cut-off. Absent or growing = keep waiting.
+      if (seen !== undefined && lastSeen !== undefined && seen === lastSeen && seen < size) return false;
+      lastSeen = seen;
     }
+    return false;
   };
 
   const sendFile = async (e: UnifiedEntry, dir: string): Promise<boolean> => {
