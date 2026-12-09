@@ -62,6 +62,9 @@ html body .pj-ld-root .pj-ld-tagline {
   color: var(--ld-ink) !important;
   text-shadow: var(--ld-halo);
 }
+/* Rotating taglines: the long ones step down a size so they stay a few clean lines, never a wall of text. */
+.pj-ld-tagline .pj-ld-line { display: block; }
+.pj-ld-tagline .pj-ld-long { font-size: 0.74em; line-height: 1.12; }
 /* The hero words (Plajah + tagline) are white on every theme: they sit on the picture, not the page. */
 html body .pj-ld-root .pj-ld-tagline,
 html body .pj-ld-root .pj-ld-wordmark {
