@@ -1,16 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
-import { ArrowLeft, ArrowRight, Loader2, Mail } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Loader2, Mail, User } from 'lucide-react';
 import Logo from '../Logo';
 import type { OrgDoor } from './OrgDoors';
 import '../../styles/landing-signin.css';
 
 /**
- * The landing page's sign-in: one tagline, one Sign in, and a frosted-glass menu with the four
- * entry points (Academia, Elevate, Business, Productions) as circles with their names.
+ * The landing page's sign-in: one tagline, one Sign in, and a frosted-glass menu with the entry
+ * points as circles with their names: For Me first, then Academia, Elevate, Business, Productions.
  * Desktop — the Sign in pill grows into a glass dock. Phone — a glass sheet rises out of the
  * bottom button. Tapping a circle turns the same glass into that door's choices.
- * "Just me" (personal providers + email) and "Enter without signing in" stay on both.
+ * For Me opens the personal providers + email. "Enter without signing in" stays on both.
  */
 
 export const TAGLINE = 'Think it. Make it real.';
@@ -61,7 +61,10 @@ const usePhone = () => {
 
 const SPRING = { type: 'spring', damping: 30, stiffness: 320, mass: 0.9 } as const;
 
-const DoorRow: React.FC<{ door: OrgDoor; i: number; onOpen: () => void }> = ({ door, i, onOpen }) => (
+/** The individual's way in. It leads the list, ahead of the organisation doors. */
+const ME = { key: 'me', brand: 'For Me', who: 'Just you, no organization needed', color: 'linear-gradient(135deg, #6B0099 0%, #D40055 55%, #FF8C00 100%)', Icon: User };
+
+const DoorRow: React.FC<{ door: Pick<OrgDoor, 'key' | 'brand' | 'who' | 'color' | 'Icon'>; i: number; onOpen: () => void }> = ({ door, i, onOpen }) => (
   <motion.button
     type="button"
     className="pj-ld-row"
@@ -110,9 +113,14 @@ const Room: React.FC<{ door: OrgDoor; onBack: () => void; onDone: () => void }> 
   </motion.div>
 );
 
-const JustMe: React.FC<{ providers: StageProvider[]; anyBusy: boolean; onEmail: () => void }> = ({ providers, anyBusy, onEmail }) => (
-  <div className="pj-ld-justme">
-    <span className="pj-ld-quiet">Just me</span>
+const ForMe: React.FC<{ providers: StageProvider[]; anyBusy: boolean; onEmail: () => void; onBack: () => void }> = ({ providers, anyBusy, onEmail, onBack }) => (
+  <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
+    <div className="pj-ld-room-head">
+      <button type="button" className="pj-ld-back" onClick={onBack} aria-label="Back to all ways in"><ArrowLeft size={16} /></button>
+      <span className="pj-ld-dot" style={{ background: ME.color, width: 34, height: 34 }}><ME.Icon size={16} /></span>
+      <span className="pj-ld-room-title">{ME.brand}</span>
+    </div>
+    <p className="pj-ld-voice">Your voice is waiting to be heard.</p>
     <div className="pj-ld-minis">
       {providers.map(p => (
         <button
@@ -125,14 +133,14 @@ const JustMe: React.FC<{ providers: StageProvider[]; anyBusy: boolean; onEmail: 
           title={p.current ? `Continue with ${p.label} — you’re already signed in` : `Sign in with ${p.label}`}
           aria-label={p.current ? `Continue with ${p.label}` : `Sign in with ${p.label}`}
         >
-          {p.busy ? <Loader2 size={15} className="animate-spin" /> : <p.Icon size={15} />}
+          {p.busy ? <Loader2 size={19} className="animate-spin" /> : <p.Icon size={19} />}
         </button>
       ))}
       <button type="button" className="pj-ld-mini pj-ld-mini--email" onClick={onEmail} disabled={anyBusy} title="Sign in or join with email" aria-label="Sign in or join with email">
-        <Mail size={15} />
+        <Mail size={19} />
       </button>
     </div>
-  </div>
+  </motion.div>
 );
 
 const SignInStage: React.FC<Props> = ({ tone, doors, providers, anyBusy, onEmail, onEnterWithout, signedIn, onContinue, error, background }) => {
@@ -141,6 +149,9 @@ const SignInStage: React.FC<Props> = ({ tone, doors, providers, anyBusy, onEmail
   const [open, setOpen] = useState(false);
   const [roomKey, setRoomKey] = useState<string | null>(null);
   const room = doors.find(d => d.key === roomKey) || null;
+  const mine = roomKey === ME.key;
+  const forMe = <ForMe providers={providers} anyBusy={anyBusy} onEmail={onEmail} onBack={() => setRoomKey(null)} />;
+  const rows = [ME, ...doors].map((d, i) => <DoorRow key={d.key} door={d} i={i} onOpen={() => setRoomKey(d.key)} />);
   const close = () => { setOpen(false); setRoomKey(null); };
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -208,12 +219,13 @@ const SignInStage: React.FC<Props> = ({ tone, doors, providers, anyBusy, onEmail
                 >
                   <div className="pj-ld-grip" />
                   <AnimatePresence mode="wait" initial={false}>
-                    {room ? (
+                    {mine ? (
+                      <React.Fragment key="me">{forMe}</React.Fragment>
+                    ) : room ? (
                       <Room key={room.key} door={room} onBack={() => setRoomKey(null)} onDone={close} />
                     ) : (
                       <motion.div key="doors" exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-                        {doors.map((d, i) => <DoorRow key={d.key} door={d} i={i} onOpen={() => setRoomKey(d.key)} />)}
-                        <JustMe providers={providers} anyBusy={anyBusy} onEmail={onEmail} />
+                        {rows}
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -236,7 +248,7 @@ const SignInStage: React.FC<Props> = ({ tone, doors, providers, anyBusy, onEmail
               layout
               transition={SPRING}
               className={`pj-ld-dock pj-ld-glass${open ? '' : ' is-closed'}`}
-              style={{ borderRadius: open && room ? 28 : 999 }}
+              style={{ borderRadius: open && (room || mine) ? 28 : 999 }}
               role={open ? 'dialog' : undefined}
               aria-label={open ? 'Ways in' : undefined}
             >
@@ -245,24 +257,19 @@ const SignInStage: React.FC<Props> = ({ tone, doors, providers, anyBusy, onEmail
                   <motion.div key="pill" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
                     {trigger('pj-ld-pill--grad')}
                   </motion.div>
+                ) : mine ? (
+                  <motion.div key="room-me" layout="position" className="pj-ld-room">{forMe}</motion.div>
                 ) : room ? (
                   <motion.div key={`room-${room.key}`} layout="position" className="pj-ld-room">
                     <Room door={room} onBack={() => setRoomKey(null)} onDone={close} />
                   </motion.div>
                 ) : (
                   <motion.div key="doors" layout="position" className="pj-ld-doors-row" exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-                    {doors.map((d, i) => <DoorRow key={d.key} door={d} i={i} onOpen={() => setRoomKey(d.key)} />)}
+                    {rows}
                   </motion.div>
                 )}
               </AnimatePresence>
             </motion.div>
-            <AnimatePresence>
-              {open && !room && (
-                <motion.div key="justme" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.35, delay: 0.2 }}>
-                  <JustMe providers={providers} anyBusy={anyBusy} onEmail={onEmail} />
-                </motion.div>
-              )}
-            </AnimatePresence>
             {error && <div className="pj-ld-error" role="alert">{error}</div>}
             {!open && secondary}
             {open && !signedIn && <button type="button" className="pj-ld-link" onClick={onEnterWithout}>Enter without signing in<span className="pj-ld-link-arrow" aria-hidden>→</span></button>}
