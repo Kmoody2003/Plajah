@@ -27,3 +27,18 @@ body:is(.theme-light, .theme-pastel) .pj-transport {
   width: 9px; height: 9px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, .4);
   background: linear-gradient(135deg, #6B0099 0%, #D40055 55%, #FF8C00 100%);
 }
+
+/* Collapsed side pillar: reveals the nano controller once the bottom bar is minimized. */
+.pj-transport-reveal {
+  background: linear-gradient(135deg, #6B0099 0%, #D40055 55%, #FF8C00 100%);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .22), 0 4px 14px rgba(212, 0, 85, .35);
+  transition: transform .15s ease;
+}
+.pj-transport-reveal:hover { transform: scale(1.06); }
+.pj-transport-reveal:active { transform: scale(.95); }
+.pj-transport-reveal.is-playing { animation: pj-transport-pulse 1.8s ease-in-out infinite; }
+@keyframes pj-transport-pulse {
+  0%, 100% { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .22), 0 0 0 0 rgba(212, 0, 85, .55); }
+  50% { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .35), 0 0 0 9px rgba(255, 140, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) { .pj-transport-reveal.is-playing { animation: none; } }

@@ -14,6 +14,7 @@
  */
 import { UserAvatar } from './avatar/UserAvatar';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { auth } from '../services/firebase';
 import { Anvil,
   User, Settings as SettingsIcon, Music2, Globe, Video as VideoIcon, Film, Zap, Activity,
@@ -22,10 +23,12 @@ import { Anvil,
   Mail, Rss, Sparkles, Clapperboard, MonitorPlay, Cctv, Search, HelpCircle, Monitor, Factory, Building2,
   Briefcase, MapPin, TrendingUp, Ticket, Home, LayoutPanelTop, Megaphone,
   Compass, Palette, Trophy, Bell, ChevronLeft,
-  ChevronRight, LogOut, RotateCcw, X, Disc3, Grid3x3, Lightbulb, CalendarDays, HardDrive, ListChecks,
+  ChevronRight, LogOut, Play, X, Disc3, Grid3x3, Lightbulb, CalendarDays, HardDrive, ListChecks,
 } from 'lucide-react';
 import UniversalCommandResults from './UniversalCommandResults';
 import AriaMark from './aria/AriaMark';
+import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
+import '../styles/command-player.css';
 
 type ViewId = string;
 
@@ -216,6 +219,10 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   const [leanOpen, setLeanOpen] = useState(false);
   useEffect(() => { setLeanOpen(false); }, [view]);
   const collapsed = savedCollapsed || (leanBack && !leanOpen);
+  // Collapsed rail: once the full player bar is minimized, a play button pops the nano controller out.
+  const [nanoPop, setNanoPop] = useState(false);
+  const nowPlaying = !!useGlobalPlayerState().isPlaying;
+  useEffect(() => { if (!playerController || !collapsed) setNanoPop(false); }, [playerController, collapsed]);
   const toggleCollapsed = () => {
     if (collapsed) { setSavedCollapsed(false); if (leanBack) setLeanOpen(true); }
     else if (leanBack) setLeanOpen(false);
@@ -433,9 +440,19 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
             <IconBtn title="Files & Drive" onClick={() => go('PLAJAH_DRIVE')} active={view === 'PLAJAH_DRIVE'}><HardDrive size={18} style={view === 'PLAJAH_DRIVE' ? undefined : plajahIconStroke} /></IconBtn>
             <IconBtn title="Settings" onClick={() => go('CREATOR')}><SettingsIcon size={18} style={plajahIconStroke} /></IconBtn>
             {hasUser && <IconBtn title="Sign out" onClick={onSignOut}><LogOut size={18} style={plajahIconStroke} /></IconBtn>}
-            {onExitNew && (
-              <button title="Back to Classic navigation" onClick={onExitNew}
-                className="grid place-items-center w-11 h-11 rounded-[13px] text-[#00DAF3] hover:bg-white/[0.08] transition-colors"><RotateCcw size={18} /></button>
+            {playerController && (
+              <button title={nanoPop ? 'Hide player controls' : 'Show player controls'} aria-label="Show player controls" aria-expanded={nanoPop}
+                onClick={() => setNanoPop(o => !o)}
+                className={`pj-transport-reveal grid place-items-center w-11 h-11 rounded-full text-white shrink-0 ${nowPlaying ? 'is-playing' : ''}`}>
+                <Play size={18} fill="currentColor" strokeWidth={0} className="ml-0.5" />
+              </button>
+            )}
+            {playerController && nanoPop && createPortal(
+              <>
+                <div className="fixed inset-0 z-[1090]" onClick={() => setNanoPop(false)} aria-hidden="true" />
+                <div className="fixed z-[1100]" style={{ left: slim ? 72 : 84, bottom: 16 }}>{playerController}</div>
+              </>,
+              document.body,
             )}
             <div className="w-10 h-px bg-white/[0.08] my-1" />
             <button title="Switch account" onClick={onOpenAccountSwitcher}
