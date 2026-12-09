@@ -2179,6 +2179,9 @@ class PlajahSidecarHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        # Chrome's Private Network Access: a public https page (plajah.com) may only call this loopback engine
+        # when it answers the preflight with this header; without it every request from the live site is blocked.
+        self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def do_OPTIONS(self):
         self.send_response(200)

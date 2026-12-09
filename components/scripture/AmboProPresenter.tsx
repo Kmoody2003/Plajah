@@ -119,6 +119,7 @@ import { templateById, defaultFields } from '../../services/ambo/slideTemplates/
 import { pendingCallShows, acknowledgeCallShow } from '../../services/ambo/liveCallShows';
 import { themeById } from '../../services/ambo/slideTemplates/themes';
 import { SlideTemplateMenu, ScriptureLookMenu, anchorOf, type MenuAnchor } from './AmboTemplateMenus';
+import { AmboDropdownPortal } from './AmboDropdownPortal';
 import { SlideThumb } from './AmboTemplateThumbs';
 import { renderSlideTemplate } from '../../services/ambo/slideTemplates/canvasRender';
 import { thumbFromCanvas } from '../../services/ambo/templateLibrary';
@@ -224,7 +225,7 @@ const SlideHoverPeek = React.memo<{ slide: Slide; index: number; aspect: number;
     let top = y + gap;
     if (left + width > window.innerWidth - 8) left = x - gap - width;
     if (top + height > window.innerHeight - 8) top = y - gap - height;
-    el.style.transform = `translate(${Math.max(8, left)}px, ${Math.max(8, top)}px)`;
+    el.style.transform = `translate3d(${Math.max(8, left)}px, ${Math.max(8, top)}px, 0)`;
   }, [width, height]);
   useEffect(() => {
     place(at.x, at.y);
@@ -233,7 +234,7 @@ const SlideHoverPeek = React.memo<{ slide: Slide; index: number; aspect: number;
     return () => window.removeEventListener('mousemove', mv);
   }, [at.x, at.y, place]);
   return (
-    <div ref={ref} className="fixed left-0 top-0 z-[140] pointer-events-none rounded-xl overflow-hidden border border-white/20 bg-black shadow-[0_18px_50px_rgba(0,0,0,0.7)]" style={{ width }}>
+    <div ref={ref} className="fixed left-0 top-0 z-[9980] pointer-events-none rounded-xl overflow-hidden border border-white/20 bg-black shadow-[0_18px_50px_rgba(0,0,0,0.7)]" style={{ width, willChange: 'transform' }}>
       <OutputMonitor stack={stack} aspect={aspect} />
       <div className="flex items-center gap-1.5 px-2 h-[26px] text-[10.5px] text-white/80 bg-black/85 border-t border-white/10">
         {slide.color && <span className="w-2 h-2 rounded-full flex-none" style={{ background: slide.color }} />}
@@ -280,6 +281,324 @@ const fmt = (s: number) => {
   const m = Math.floor(s / 60), ss = s % 60;
   return `${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 };
+
+function formatElapsedClock(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/** Self-contained 1s toolbar clock so ticking time never re-renders the 5k-line presenter. */
+const ToolbarElapsedClock = React.memo<{ getElapsedSec: () => number }>(({ getElapsedSec }) => {
+  const [sec, setSec] = useState(() => getElapsedSec());
+  useEffect(() => {
+    const id = window.setInterval(() => setSec(getElapsedSec()), 1000);
+    return () => window.clearInterval(id);
+  }, [getElapsedSec]);
+  return <span className="font-mono text-[19px] font-semibold tabular-nums">{formatElapsedClock(sec)}</span>;
+});
+
+/** Self-contained stage display wrapper so elapsed ticks only re-render while stage display is open. */
+const StageDisplayWithClock = React.memo<{
+  currentSlide: Slide | null;
+  nextSlide: Slide | undefined;
+  getElapsedSec: () => number;
+  live: boolean;
+  onClose: () => void;
+}>(({ currentSlide, nextSlide, getElapsedSec, live, onClose }) => {
+  const [sec, setSec] = useState(() => getElapsedSec());
+  useEffect(() => {
+    const id = window.setInterval(() => setSec(getElapsedSec()), 1000);
+    return () => window.clearInterval(id);
+  }, [getElapsedSec]);
+  return (
+    <AmboStageDisplay
+      currentSlide={currentSlide}
+      nextSlide={nextSlide}
+      elapsedSec={sec}
+      live={live}
+      onClose={onClose}
+    />
+  );
+});
+
+type DeckTypeFilter = 'all' | 'lyrics' | 'scripture' | 'media' | 'audio';
+
+function slideMatchesDeckFilter(s: Slide, tf: DeckTypeFilter): boolean {
+  if (tf === 'all') return true;
+  if (tf === 'lyrics') {
+    return s.layers.some(l => l.content.kind === 'LYRICS' || (l.content.kind === 'TELA_TEMPLATE' && (templateById((l.content as TemplateContent).templateId)?.category === 'Worship' || templateById((l.content as TemplateContent).templateId)?.category === 'Lyrics' || (l.content as TemplateContent).templateId.startsWith('audio-')))) || s.group === 'Worship' || s.group === 'Verse 1' || s.group === 'Chorus';
+  }
+  if (tf === 'scripture') {
+    return s.layers.some(l => l.content.kind === 'SCRIPTURE') || s.group === 'Scripture';
+  }
+  if (tf === 'media') {
+    return s.layers.some(l => l.content.kind === 'VIDEO' || l.content.kind === 'IMAGE' || l.content.kind === 'SHADER' || l.content.kind === 'LIVE');
+  }
+  if (tf === 'audio') {
+    return s.layers.some(l => l.content.kind === 'AUDIO') || s.group === 'Audio Assets' || s.group === 'Audio' || Boolean(s.onEnter?.some(a => a.kind === 'AUDIO_PLAY'));
+  }
+  return true;
+}
+
+interface DeckSlideActions {
+  suppressCardClickRef: React.MutableRefObject<boolean>;
+  draggingSlideRef: React.MutableRefObject<number | null>;
+  openEditor: (i: number) => void;
+  selectSlide: (i: number) => void;
+  beginSlideDrag: (e: React.MouseEvent, from: number, threshold?: number) => void;
+  startGripDrag: (e: React.MouseEvent, from: number) => void;
+  nudgeSlide: (i: number, delta: -1 | 1) => void;
+  hideSlidePeek: () => void;
+  peekEnter: (i: number, e: React.MouseEvent) => void;
+  peekMove: (e: React.MouseEvent) => void;
+  setInsertAt: React.Dispatch<React.SetStateAction<number | null>>;
+  setDragOverIndex: React.Dispatch<React.SetStateAction<number | null>>;
+  handleDropOnSlide: (e: React.DragEvent, i: number) => void;
+  cueSlideToPreview: (s: Slide, idx?: number) => void;
+  setSelected: React.Dispatch<React.SetStateAction<number>>;
+  take: (s: Slide) => void;
+  openTplMenu: (i: number, anchor: MenuAnchor | null) => void;
+  renameSlide: (i: number, label: string) => void;
+  setRenamingIdx: React.Dispatch<React.SetStateAction<number | null>>;
+}
+
+interface DeckSlideCardProps {
+  slide: Slide;
+  index: number;
+  isLive: boolean;
+  isSel: boolean;
+  isDragOver: boolean;
+  isDragging: boolean;
+  insertEdge: 'left' | 'right' | null;
+  isRenaming: boolean;
+  showHeader: boolean;
+  showSlideNames: boolean;
+  deckGroupingMode: 'sequential' | 'grouped';
+  loopBadge: string | null;
+  slideMenuBind: (idx: number) => {
+    onContextMenu: (e: React.MouseEvent) => void;
+    onPointerDown: (e: React.PointerEvent) => void;
+    onPointerUp: () => void;
+    onPointerMove: (e: React.PointerEvent) => void;
+    onPointerCancel: () => void;
+  };
+  actionsRef: React.MutableRefObject<DeckSlideActions>;
+}
+
+/** Memoized slide card: only cards whose own live/selection/drag/content state changes re-render. */
+const DeckSlideCard = React.memo<DeckSlideCardProps>(({
+  slide: s,
+  index: i,
+  isLive,
+  isSel,
+  isDragOver,
+  isDragging,
+  insertEdge,
+  isRenaming,
+  showHeader,
+  showSlideNames,
+  deckGroupingMode,
+  loopBadge,
+  slideMenuBind,
+  actionsRef,
+}) => {
+  const menuBind = useMemo(() => slideMenuBind(i), [slideMenuBind, i]);
+  const meta = useMemo(() => {
+    let hasAudio = s.group === 'Audio Assets' || Boolean(s.onEnter?.some(a => a.kind === 'AUDIO_PLAY'));
+    let templateName: string | undefined;
+    let isScripture = false;
+    let hasVisual = false;
+    for (const l of s.layers) {
+      const k = l.content.kind;
+      if (k === 'AUDIO') { hasAudio = true; hasVisual = true; }
+      else if (k === 'TELA_TEMPLATE') {
+        hasVisual = true;
+        if (!templateName) templateName = templateById((l.content as TemplateContent).templateId)?.name;
+      } else if (k === 'SCRIPTURE') {
+        isScripture = true;
+        hasVisual = true;
+      } else if (k === 'VIDEO' || k === 'IMAGE') {
+        hasVisual = true;
+      }
+    }
+    const sourceFile = slideSourceFile(s);
+    const fallbackText = s.layers.length > 0 && !s.thumb && !hasVisual ? slideText(s) : null;
+    return { hasAudio, templateName, isScripture, sourceFileName: sourceFile.fileName, fallbackText };
+  }, [s]);
+
+  return (
+    <>
+      {showHeader && (
+        <div className="flex items-center gap-2 mt-1.5" style={{ gridColumn: '1 / -1' }}>
+          <span className="inline-block w-4 h-[3px] rounded" style={{ background: s.groupColor ?? '#888' }} />
+          <span className="text-[10px] font-extrabold uppercase tracking-[0.12em]" style={{ color: s.groupColor ?? '#aaa' }}>{s.group}</span>
+        </div>
+      )}
+      <button
+        onClick={(e) => {
+          const a = actionsRef.current;
+          if (a.suppressCardClickRef.current) return;
+          if (e.altKey) {
+            e.preventDefault();
+            a.openEditor(i);
+          } else {
+            a.selectSlide(i);
+          }
+        }}
+        onDoubleClick={() => actionsRef.current.openEditor(i)}
+        data-ambo-slide={i}
+        {...menuBind}
+        onMouseDown={e => actionsRef.current.beginSlideDrag(e, i, 6)}
+        onContextMenuCapture={() => actionsRef.current.hideSlidePeek()}
+        onMouseEnter={e => actionsRef.current.peekEnter(i, e)}
+        onMouseMove={e => actionsRef.current.peekMove(e)}
+        onMouseLeave={() => actionsRef.current.hideSlidePeek()}
+        onDragOver={e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const a = actionsRef.current;
+          if (a.draggingSlideRef.current !== null) {
+            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            e.dataTransfer.dropEffect = 'move';
+            const nextAt = insertionIndexFor(i, e.clientX - r.left, r.width);
+            a.setInsertAt(prev => (prev === nextAt ? prev : nextAt));
+          } else {
+            a.setDragOverIndex(prev => (prev === i ? prev : i));
+          }
+        }}
+        onDragLeave={() => {
+          if (isDragOver) actionsRef.current.setDragOverIndex(null);
+        }}
+        onDrop={e => {
+          e.preventDefault();
+          const a = actionsRef.current;
+          a.setDragOverIndex(null);
+          a.handleDropOnSlide(e, i);
+        }}
+        className="relative rounded-[10px] overflow-hidden border-2 text-left transition-[transform,border-color,box-shadow,opacity] duration-100 hover:-translate-y-0.5 group cursor-grab active:cursor-grabbing select-none"
+        style={{
+          contain: 'layout style paint',
+          opacity: isDragging ? 0.38 : 1,
+          borderColor: isDragOver ? CYAN : isLive ? ORANGE : isSel ? CYAN : line,
+          borderStyle: isDragOver ? 'dashed' : 'solid',
+          boxShadow: isDragOver
+            ? '0 0 24px rgba(0,218,243,0.5)'
+            : isLive
+            ? '0 0 18px rgba(255,140,0,0.3)'
+            : isSel
+            ? '0 0 16px rgba(0,218,243,0.25)'
+            : 'none',
+        }}
+      >
+        {/* Sequential Order Number Badge (solid translucent fill — avoids per-card backdrop-filter GPU cost) */}
+        <span className="absolute top-1.5 left-1.5 z-[4] px-1.5 py-0.5 rounded text-[9px] font-mono font-black text-white/90 bg-black/75 border border-white/20 shadow-md">
+          {i + 1}
+        </span>
+        <span
+          className="inline-flex items-center rounded bg-black/75 border border-white/25 text-white/85 text-[11px] leading-none select-none absolute bottom-1.5 left-1.5 z-[6]"
+          onClick={e => e.stopPropagation()}
+          onDoubleClick={e => e.stopPropagation()}
+        >
+          <span role="button" title="Move earlier" onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); actionsRef.current.nudgeSlide(i, -1); }} className="px-1.5 py-0.5 hover:bg-white/20 cursor-pointer">‹</span>
+          <span role="button" title="Drag to move this slide" onMouseDown={e => actionsRef.current.startGripDrag(e, i)} className="px-1.5 py-0.5 border-x border-white/20 hover:bg-white/20 cursor-grab">⠿</span>
+          <span role="button" title="Move later" onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); actionsRef.current.nudgeSlide(i, 1); }} className="px-1.5 py-0.5 hover:bg-white/20 cursor-pointer">›</span>
+        </span>
+        {insertEdge === 'left' && <span className="absolute top-0 bottom-0 left-0 w-[4px] z-[8] pointer-events-none" style={{ background: CYAN, boxShadow: '0 0 10px rgba(0,218,243,0.9)' }} />}
+        {insertEdge === 'right' && <span className="absolute top-0 bottom-0 right-0 w-[4px] z-[8] pointer-events-none" style={{ background: CYAN, boxShadow: '0 0 10px rgba(0,218,243,0.9)' }} />}
+        {!isLive && !isSel && s.groupColor && deckGroupingMode === 'grouped' && <span className="absolute top-0 left-0 right-0 h-[3px] z-[3]" style={{ background: s.groupColor }} />}
+        {s.color && <span className="absolute top-0 bottom-0 left-0 w-[5px] z-[3] pointer-events-none" style={{ background: s.color }} title="Colour label" />}
+        {isLive && (
+          <span className="absolute top-1 right-1.5 z-[3] text-[8px] font-extrabold px-1.5 rounded flex items-center gap-1" style={{ background: ORANGE, color: '#2a1400' }}>
+            LIVE {loopBadge && <span className="font-mono">{loopBadge}</span>}
+          </span>
+        )}
+        {!isLive && isSel && <span className="absolute top-1 right-1.5 z-[3] text-[8px] font-extrabold px-1.5 rounded" style={{ background: CYAN, color: '#04222a' }}>PREVIEW</span>}
+        {meta.hasAudio && (
+          <span className="absolute bottom-1 right-1.5 z-[3] p-1 rounded bg-[#D0BCFF]/20 text-[#D0BCFF]" title="Audio Asset Slide">
+            <Music size={11} />
+          </span>
+        )}
+        <div className="aspect-square grid place-items-center px-2 text-center relative overflow-hidden" style={{ background: 'linear-gradient(135deg,#1a0b2e,#06121f)' }}>
+          <AmboSlideStill slide={s} className="absolute inset-0 w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20 pointer-events-none" />
+          {meta.templateName && (
+            <span className="absolute bottom-1 left-1.5 z-[3] max-w-[70%] truncate text-[8px] font-bold px-1.5 py-0.5 rounded shadow-sm" style={{ background: 'rgba(16,12,28,0.85)', border: '1px solid rgba(208,188,255,0.3)', color: LILAC }} title={`Template: ${meta.templateName}`}>
+              {meta.templateName}
+            </span>
+          )}
+          <span className="text-[12px] font-semibold text-white leading-tight line-clamp-3 relative z-[2] px-1" style={{ fontFamily: 'Palatino Linotype, Palatino, Georgia, serif', textShadow: '0 1px 8px rgba(0,0,0,0.85), 0 2px 14px rgba(0,0,0,0.95)' }}>
+            {s.layers.length === 0
+              ? <span className="flex flex-col items-center gap-1 text-white/35 font-sans" data-empty-slide><span className="w-8 h-5 rounded-[3px] border border-dashed border-white/30" /><span className="text-[9.5px] font-bold uppercase tracking-wider">Empty slide</span><span className="text-[9px] font-normal normal-case tracking-normal">Double-click to design</span></span>
+              : meta.fallbackText}
+          </span>
+          {/* Hover Quick Action Buttons */}
+          <div className="absolute inset-0 bg-black/65 opacity-0 group-hover:opacity-100 transition-opacity duration-100 flex items-center justify-center gap-1.5 z-[5] p-1 pointer-events-none group-hover:pointer-events-auto">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                actionsRef.current.cueSlideToPreview(s, i);
+                actionsRef.current.setSelected(i);
+              }}
+              className="px-2 py-1 rounded bg-[#00DAF3] text-black font-extrabold text-[10px] shadow hover:brightness-110 active:scale-95 transition-transform"
+              title="Cue slide to Preview"
+            >
+              CUE
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                actionsRef.current.take(s);
+              }}
+              className="px-2 py-1 rounded bg-[#FF8C00] text-black font-extrabold text-[10px] shadow hover:brightness-110 active:scale-95 transition-transform"
+              title="Take slide live to Program"
+            >
+              TAKE
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                actionsRef.current.openTplMenu(i, anchorOf(e.currentTarget));
+              }}
+              className="w-6 h-6 grid place-items-center rounded bg-[#D0BCFF]/90 text-[#1a1030] shadow hover:brightness-110 active:scale-95 transition-transform"
+              title={meta.isScripture ? "Change this scripture slide's look" : "Change this slide's template"}
+              aria-label="Change template"
+            >
+              <LayoutTemplate size={12} />
+            </button>
+          </div>
+        </div>
+        {isRenaming ? (
+          <div className="px-1 py-0.5 bg-black/70 border-t border-white/10" data-no-card-drag onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+            <input
+              autoFocus
+              defaultValue={s.label || ''}
+              placeholder={meta.sourceFileName?.replace(/\.[^/.]+$/, '') || `Slide ${i + 1}`}
+              onFocus={e => e.currentTarget.select()}
+              onKeyDown={e => {
+                e.stopPropagation();
+                if (e.key === 'Enter') e.currentTarget.blur();
+                if (e.key === 'Escape') { e.currentTarget.value = s.label || ''; e.currentTarget.blur(); }
+              }}
+              onBlur={e => { actionsRef.current.renameSlide(i, e.currentTarget.value); actionsRef.current.setRenamingIdx(null); }}
+              className="w-full h-5 px-1 rounded bg-white/10 border border-[#7CC8FF]/60 text-[10px] font-semibold text-white outline-none"
+            />
+          </div>
+        ) : showSlideNames && (
+          <div className="px-2 py-1 text-[10px] font-semibold text-white/75 truncate bg-black/55 border-t border-white/10 flex items-center gap-1.5"
+            title={`${s.label || `Slide ${i + 1}`}${meta.sourceFileName ? ` · ${meta.sourceFileName}` : ''} (F2 or right-click to rename)`}>
+            {s.color && <span className="w-2 h-2 rounded-full flex-none" style={{ background: s.color }} />}
+            <span className="truncate">{s.label || `Slide ${i + 1}`}</span>
+          </div>
+        )}
+      </button>
+    </>
+  );
+});
 
 // Simple QR code-like pairing display (uses a text-based code + link)
 const PairingPanel = React.memo(({ info, onRefresh }: { info: any; onRefresh: () => void }) => {
@@ -355,6 +674,10 @@ const AmboProPresenter: React.FC<AmboProPresenterProps> = ({ onBack }) => {
   // File menu & Output settings dropdown state
   const [isFileMenuOpen, setIsFileMenuOpen] = useState(false);
   const [isOutputMenuOpen, setIsOutputMenuOpen] = useState(false);
+  const fileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const outputMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const pairBtnRef = useRef<HTMLButtonElement>(null);
+  const displayPickerBtnRef = useRef<HTMLButtonElement>(null);
   const [isSaveAsModalOpen, setIsSaveAsModalOpen] = useState(false);
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
@@ -381,7 +704,8 @@ const AmboProPresenter: React.FC<AmboProPresenterProps> = ({ onBack }) => {
   const [stageOpen, setStageOpen] = useState(false);
   const [scriptureOpen, setScriptureOpen] = useState(false);
   const [editorIdx, setEditorIdx] = useState<number | null>(null);
-  const [elapsed, setElapsed] = useState(1 * 3600 + 12 * 44);
+  const elapsedRef = useRef(1 * 3600 + 12 * 44);
+  const getElapsedSec = useCallback(() => elapsedRef.current, []);
   const [cleanFeedOpen, setCleanFeedOpen] = useState(false);
   const [deckGroupingMode, setDeckGroupingMode] = useState<'sequential' | 'grouped'>('sequential');
   const [deckTypeFilter, setDeckTypeFilter] = useState<'all' | 'lyrics' | 'scripture' | 'media' | 'audio'>('all');
@@ -1145,9 +1469,9 @@ useEffect(() => {
       audioEnabled: !isBlackout,
       fit: programFit,
       outputTransform: programTransform,
-      timers: { elapsed },
+      timers: { elapsed: elapsedRef.current },
     });
-  }, [isBlackout, programFit, programTransform, elapsed]);
+  }, [isBlackout, programFit, programTransform]);
 
   useEffect(() => {
     const r = masterBusRendererRef.current;
@@ -1159,11 +1483,12 @@ useEffect(() => {
     r.setStack(withScriptureLook(effectiveLiveStack));
   }, [effectiveLiveStack, programTake]);
 
-  // Sync Live Stack & Timers to physical output windows
+  // Sync Live Stack & output configuration to physical output windows
   useEffect(() => {
     if (!routerRef.current) return;
-    routerRef.current.send(withScriptureLook(effectiveLiveStack), { elapsed }, programTake);
-  }, [effectiveLiveStack, elapsed, programTake]);
+    routerRef.current.outputs = outputs;
+    routerRef.current.send(withScriptureLook(effectiveLiveStack), { elapsed: elapsedRef.current }, programTake);
+  }, [effectiveLiveStack, programTake, outputs]);
 
   // Cleanup output windows and stop orphaned audio on window close or unmount
   useEffect(() => {
@@ -1225,7 +1550,7 @@ useEffect(() => {
     if (success) {
       setIsProgramWindowOpen(true);
       // Same stack the program monitor shows — master-off and blackout included.
-      routerRef.current.send(withScriptureLook(effectiveLiveStack), { elapsed }, programTake);
+      routerRef.current.send(withScriptureLook(effectiveLiveStack), { elapsed: elapsedRef.current }, programTake);
     }
   };
 
@@ -1585,46 +1910,128 @@ useEffect(() => {
     const scroller = (e.currentTarget as HTMLElement).parentElement?.closest('.overflow-y-auto, .overflow-auto, .overflow-x-auto') as HTMLElement | null;
     let dragging = false;
     let at: number | null = null;
-    const find = (x: number, y: number): number | null => {
-      const el = document.elementFromPoint(x, y) as HTMLElement | null;
-      const c = el?.closest('[data-ambo-slide],[data-tl-slide]') as HTMLElement | null;
-      if (!c) return null;
-      const idx = +(c.getAttribute('data-ambo-slide') ?? c.getAttribute('data-tl-slide') ?? '-1');
-      if (idx < 0) return null;
-      const r = c.getBoundingClientRect();
-      return insertionIndexFor(idx, x - r.left, r.width);
+    let curX = sx, curY = sy;
+    let rafId = 0;
+    let rectsDirty = true;
+    let cachedRects: Array<{ idx: number; left: number; right: number; top: number; bottom: number; width: number }> = [];
+    let cachedScrollerRect: DOMRect | null = null;
+
+    const measureRects = () => {
+      rectsDirty = false;
+      cachedScrollerRect = scroller ? scroller.getBoundingClientRect() : null;
+      const nodes = document.querySelectorAll<HTMLElement>('[data-ambo-slide],[data-tl-slide]');
+      const list: typeof cachedRects = [];
+      for (let k = 0; k < nodes.length; k++) {
+        const el = nodes[k];
+        const idx = +(el.getAttribute('data-ambo-slide') ?? el.getAttribute('data-tl-slide') ?? '-1');
+        if (idx < 0) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        list.push({ idx, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width });
+      }
+      cachedRects = list;
     };
-    const moveGhost = (x: number, y: number) => { if (dragGhostRef.current) dragGhostRef.current.style.transform = `translate(${x + 12}px, ${y + 12}px)`; };
+
+    const findCached = (x: number, y: number): number | null => {
+      if (rectsDirty) measureRects();
+      // 1. Direct bounding-box hit (O(N) pure arithmetic, zero layout thrash)
+      for (let k = 0; k < cachedRects.length; k++) {
+        const r = cachedRects[k];
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+          return insertionIndexFor(r.idx, x - r.left, r.width);
+        }
+      }
+      // 2. Nearest card on the same row so grid gaps feel magnetic instead of dead
+      let bestIdx: number | null = null;
+      let bestDist = Infinity;
+      let bestDx = 0;
+      let bestWidth = 1;
+      for (let k = 0; k < cachedRects.length; k++) {
+        const r = cachedRects[k];
+        if (y < r.top - 16 || y > r.bottom + 16) continue;
+        const cx = r.left + r.width * 0.5;
+        const dist = Math.abs(x - cx);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = r.idx;
+          bestDx = x - r.left;
+          bestWidth = r.width;
+        }
+      }
+      if (bestIdx !== null && bestDist < 220) {
+        return insertionIndexFor(bestIdx, Math.max(0, Math.min(bestWidth, bestDx)), bestWidth);
+      }
+      return null;
+    };
+
+    const moveGhost = (x: number, y: number) => {
+      if (dragGhostRef.current) {
+        dragGhostRef.current.style.transform = `translate3d(${x + 12}px, ${y + 12}px, 0)`;
+      }
+    };
+
+    const onScrollerScroll = () => { rectsDirty = true; };
+
+    const tick = () => {
+      if (!dragging) { rafId = 0; return; }
+      moveGhost(curX, curY);
+      // Continuous smooth edge auto-scroll at display refresh rate while dragging near edges
+      if (scroller) {
+        const r = cachedScrollerRect ?? scroller.getBoundingClientRect();
+        cachedScrollerRect = r;
+        let dx = 0, dy = 0;
+        const edge = 48;
+        if (curY < r.top + edge && curY >= r.top - 40) {
+          dy = -Math.round(4 + 14 * Math.min(1, (r.top + edge - curY) / edge));
+        } else if (curY > r.bottom - edge && curY <= r.bottom + 40) {
+          dy = Math.round(4 + 14 * Math.min(1, (curY - (r.bottom - edge)) / edge));
+        }
+        if (curX < r.left + edge && curX >= r.left - 40) {
+          dx = -Math.round(4 + 14 * Math.min(1, (r.left + edge - curX) / edge));
+        } else if (curX > r.right - edge && curX <= r.right + 40) {
+          dx = Math.round(4 + 14 * Math.min(1, (curX - (r.right - edge)) / edge));
+        }
+        if (dx !== 0 || dy !== 0) {
+          scroller.scrollBy(dx, dy);
+          rectsDirty = true;
+        }
+      }
+      const v = findCached(curX, curY);
+      if (v !== null && v !== at) {
+        at = v;
+        setInsertAt(v);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
     const start = () => {
       dragging = true;
       hideSlidePeek();
       document.body.style.cursor = 'grabbing';
       document.body.style.userSelect = 'none';
+      measureRects();
+      scroller?.addEventListener('scroll', onScrollerScroll, { passive: true });
       setDragGhostIdx(from);
-      requestAnimationFrame(() => moveGhost(sx, sy));
+      rafId = requestAnimationFrame(tick);
     };
     if (threshold === 0) start();
     const mv = (ev: MouseEvent) => {
+      curX = ev.clientX;
+      curY = ev.clientY;
       if (!dragging) {
-        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < threshold) return;
+        if (Math.hypot(curX - sx, curY - sy) < threshold) return;
         start();
       }
       ev.preventDefault();
-      moveGhost(ev.clientX, ev.clientY);
-      // Drag near the edge of the deck to scroll it.
-      if (scroller) {
-        const r = scroller.getBoundingClientRect();
-        if (ev.clientY < r.top + 40) scroller.scrollBy(0, -14);
-        else if (ev.clientY > r.bottom - 40) scroller.scrollBy(0, 14);
-        if (ev.clientX < r.left + 40) scroller.scrollBy(-14, 0);
-        else if (ev.clientX > r.right - 40) scroller.scrollBy(14, 0);
-      }
-      const v = find(ev.clientX, ev.clientY);
-      if (v !== null) { at = v; setInsertAt(v); }
     };
-    const up = () => {
-      window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up);
+    const cleanup = (commit: boolean) => {
+      window.removeEventListener('mousemove', mv);
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('blur', onBlur);
+      scroller?.removeEventListener('scroll', onScrollerScroll);
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       if (!dragging) return;
+      dragging = false;
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       setDragGhostIdx(null);
@@ -1632,9 +2039,13 @@ useEffect(() => {
       // The click that follows this mouseup must not also select the card.
       suppressCardClickRef.current = true;
       window.setTimeout(() => { suppressCardClickRef.current = false; }, 0);
-      if (at !== null) reorderSlide(from, at);
+      if (commit && at !== null) reorderSlide(from, at);
     };
-    window.addEventListener('mousemove', mv); window.addEventListener('mouseup', up);
+    const up = () => cleanup(true);
+    const onBlur = () => cleanup(false);
+    window.addEventListener('mousemove', mv);
+    window.addEventListener('mouseup', up);
+    window.addEventListener('blur', onBlur);
   };
   const startGripDrag = (e: React.MouseEvent, from: number) => beginSlideDrag(e, from, 0);
 
@@ -1646,16 +2057,18 @@ useEffect(() => {
     if (peekTimerRef.current) { window.clearTimeout(peekTimerRef.current); peekTimerRef.current = null; }
     setSlidePeek(null);
   };
+  const peekEnter = (i: number, e: React.MouseEvent) => {
+    peekPosRef.current = { x: e.clientX, y: e.clientY };
+    if (peekTimerRef.current) window.clearTimeout(peekTimerRef.current);
+    peekTimerRef.current = window.setTimeout(() => {
+      peekTimerRef.current = null;
+      if (document.body.style.cursor !== 'grabbing') setSlidePeek({ idx: i, ...peekPosRef.current });
+    }, 450);
+  };
+  const peekMove = (e: React.MouseEvent) => { peekPosRef.current = { x: e.clientX, y: e.clientY }; };
   const peekHandlers = (i: number) => ({
-    onMouseEnter: (e: React.MouseEvent) => {
-      peekPosRef.current = { x: e.clientX, y: e.clientY };
-      if (peekTimerRef.current) window.clearTimeout(peekTimerRef.current);
-      peekTimerRef.current = window.setTimeout(() => {
-        peekTimerRef.current = null;
-        if (document.body.style.cursor !== 'grabbing') setSlidePeek({ idx: i, ...peekPosRef.current });
-      }, 450);
-    },
-    onMouseMove: (e: React.MouseEvent) => { peekPosRef.current = { x: e.clientX, y: e.clientY }; },
+    onMouseEnter: (e: React.MouseEvent) => peekEnter(i, e),
+    onMouseMove: peekMove,
     onMouseLeave: hideSlidePeek,
   });
 
@@ -1940,7 +2353,7 @@ useEffect(() => {
   const cueSlideToPreview = (s: Slide, idx?: number) => {
     const slideIdx = idx ?? slides.findIndex(item => item.id === s.id);
     if (slideIdx >= 0) setSelected(slideIdx);
-    setPreviewClearingMask(new Set()); // fresh cue restores cleared layers
+    setPreviewClearingMask(prev => (prev.size === 0 ? prev : new Set())); // fresh cue restores cleared layers
     setPreviewBackgroundOverride(null);
     setPreviewScriptureOverride(null);
     setCuedPreviewSourceId(s.id);
@@ -2353,7 +2766,12 @@ useEffect(() => {
   };
 
   useEffect(() => {
-    const t = setInterval(() => setElapsed(v => v + 1), 1000);
+    const t = setInterval(() => {
+      elapsedRef.current += 1;
+      const timers = { elapsed: elapsedRef.current };
+      masterBusRendererRef.current?.setOptions({ timers });
+      routerRef.current?.sendTimers(timers);
+    }, 1000);
     return () => clearInterval(t);
   }, []);
 
@@ -3104,10 +3522,43 @@ useEffect(() => {
     }
   }, [live, liveSlideObj, nextSlide, isBlackout, partySession?.isActive]);
 
-  const elapsedClock = `${String(Math.floor(elapsed / 3600)).padStart(2, '0')}:${String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
-
   // Which layer slots are currently live (for the layer bar).
-  const liveSlots = new Set(Object.keys(live));
+  const liveSlots = useMemo(() => new Set(Object.keys(live)), [live]);
+
+  const deckFilterCounts = useMemo(() => {
+    const counts: Record<DeckTypeFilter, number> = { all: slides.length, lyrics: 0, scripture: 0, media: 0, audio: 0 };
+    for (let k = 0; k < slides.length; k++) {
+      const sl = slides[k];
+      if (slideMatchesDeckFilter(sl, 'lyrics')) counts.lyrics++;
+      if (slideMatchesDeckFilter(sl, 'scripture')) counts.scripture++;
+      if (slideMatchesDeckFilter(sl, 'media')) counts.media++;
+      if (slideMatchesDeckFilter(sl, 'audio')) counts.audio++;
+    }
+    return counts;
+  }, [slides]);
+
+  const deckSlideActionsRef = useRef<DeckSlideActions>(null as unknown as DeckSlideActions);
+  deckSlideActionsRef.current = {
+    suppressCardClickRef,
+    draggingSlideRef,
+    openEditor,
+    selectSlide,
+    beginSlideDrag,
+    startGripDrag,
+    nudgeSlide,
+    hideSlidePeek,
+    peekEnter,
+    peekMove,
+    setInsertAt,
+    setDragOverIndex,
+    handleDropOnSlide,
+    cueSlideToPreview,
+    setSelected,
+    take,
+    openTplMenu,
+    renameSlide,
+    setRenamingIdx,
+  };
 
   const primaryOut = outputs[0];
   const detectedResolutionText = (primaryOut && primaryOut.width && primaryOut.height)
@@ -3188,7 +3639,7 @@ useEffect(() => {
   return (
     <div ref={amboRootRef} className="pj-stage fixed inset-0 z-[120] flex flex-col overflow-hidden" style={{ background: GROUND }}>
       {/* toolbar — split into 2 rows so controls never collide with native window buttons */}
-      <div className="flex-none border-b backdrop-blur-xl" style={{ borderColor: line, background: HEADER }}>
+      <div className="relative z-30 flex-none border-b backdrop-blur-xl" style={{ borderColor: line, background: HEADER }}>
       {/* ── ROW 1: App Bar — identity, menus, project info ── */}
       <header className="flex items-center gap-3 px-4 py-1.5 border-b border-white/[0.04]" style={{ paddingRight: 'calc(max(1rem, 140px))' }}>
         {onBack && (
@@ -3204,23 +3655,15 @@ useEffect(() => {
           </div>
         </div>
 
-        {/* Backdrop for closing dropdown menus on outside click */}
-        {(isFileMenuOpen || isOutputMenuOpen) && (
-          <div
-            className="fixed inset-0 z-30 bg-transparent"
-            onClick={() => {
-              setIsFileMenuOpen(false);
-              setIsOutputMenuOpen(false);
-            }}
-          />
-        )}
-
         {/* ── FILE MENU ── */}
-        <div className="relative z-40">
+        <div className="relative">
           <button
+            ref={fileMenuBtnRef}
             onClick={() => {
               setIsFileMenuOpen(v => !v);
               setIsOutputMenuOpen(false);
+              setIsDisplayPickerOpen(false);
+              setShowPairing(false);
             }}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
               isFileMenuOpen
@@ -3234,8 +3677,12 @@ useEffect(() => {
             <ChevronDown size={11} className={`text-white/40 transition-transform ${isFileMenuOpen ? 'rotate-180 text-white' : ''}`} />
           </button>
 
-          {isFileMenuOpen && (
-            <div className="absolute top-full left-0 mt-1.5 w-64 bg-[#120d1c] border border-white/15 rounded-xl shadow-2xl p-1.5 z-50 text-white animate-in fade-in duration-100">
+          <AmboDropdownPortal
+            open={isFileMenuOpen}
+            anchorRef={fileMenuBtnRef}
+            onClose={() => setIsFileMenuOpen(false)}
+            className="w-64 bg-[#120d1c] border border-white/15 rounded-xl shadow-2xl p-1.5 text-white overflow-y-auto custom-scrollbar animate-in fade-in duration-100"
+          >
               <div className="px-2.5 py-1 text-[9px] font-black uppercase tracking-[0.14em] text-white/40 border-b border-white/10 mb-1">
                 Project File
               </div>
@@ -3362,16 +3809,18 @@ useEffect(() => {
                 </span>
                 <span className="font-mono text-[9px] text-emerald-400">IndexedDB + Cloud</span>
               </div>
-            </div>
-          )}
+          </AmboDropdownPortal>
         </div>
 
         {/* ── OUTPUT SETTINGS MENU ── */}
-        <div className="relative z-40">
+        <div className="relative">
           <button
+            ref={outputMenuBtnRef}
             onClick={() => {
               setIsOutputMenuOpen(v => !v);
               setIsFileMenuOpen(false);
+              setIsDisplayPickerOpen(false);
+              setShowPairing(false);
             }}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
               isOutputMenuOpen
@@ -3388,8 +3837,12 @@ useEffect(() => {
             <ChevronDown size={11} className={`text-white/40 transition-transform ${isOutputMenuOpen ? 'rotate-180 text-white' : ''}`} />
           </button>
 
-          {isOutputMenuOpen && (
-            <div className="absolute top-full left-0 mt-1.5 w-80 bg-[#120d1c] border border-white/15 rounded-xl shadow-2xl p-2 z-50 text-white max-h-[85vh] overflow-y-auto custom-scrollbar animate-in fade-in duration-100 space-y-2">
+          <AmboDropdownPortal
+            open={isOutputMenuOpen}
+            anchorRef={outputMenuBtnRef}
+            onClose={() => setIsOutputMenuOpen(false)}
+            className="w-80 bg-[#120d1c] border border-white/15 rounded-xl shadow-2xl p-2 text-white overflow-y-auto custom-scrollbar animate-in fade-in duration-100 space-y-2"
+          >
               {/* PRIMARY PRO FEATURE ENTRY POINT: LED Wall & Digital Signage Studio */}
               <button
                 onClick={() => {
@@ -3576,8 +4029,7 @@ useEffect(() => {
                   <span>{isMasterProgramOn ? 'PGM ACTIVE' : 'PGM MUTED'}</span>
                 </button>
               </div>
-            </div>
-          )}
+          </AmboDropdownPortal>
         </div>
 
         {/* Project Switcher & Workspace Details */}
@@ -3833,7 +4285,13 @@ useEffect(() => {
         {/* Pair Device Button */}
         <div className="relative">
           <button
-            onClick={() => setShowPairing(!showPairing)}
+            ref={pairBtnRef}
+            onClick={() => {
+              setShowPairing(v => !v);
+              setIsDisplayPickerOpen(false);
+              setIsFileMenuOpen(false);
+              setIsOutputMenuOpen(false);
+            }}
             className={`px-2 py-1.5 h-9 rounded-lg text-[10px] font-bold transition-all flex items-center gap-1 ${
               showPairing
                 ? 'bg-[#00DAF3]/20 text-[#00DAF3] border border-[#00DAF3]/40'
@@ -3844,8 +4302,14 @@ useEffect(() => {
             <Smartphone size={12} />
             <span>Pair</span>
           </button>
-          {showPairing && pairingInfo && (
-            <div className="absolute top-full mt-1 right-0 z-50">
+          <AmboDropdownPortal
+            open={!!(showPairing && pairingInfo)}
+            anchorRef={pairBtnRef}
+            onClose={() => setShowPairing(false)}
+            align="right"
+            className="text-white"
+          >
+            {pairingInfo && (
               <PairingPanel
                 info={pairingInfo}
                 onRefresh={() => {
@@ -3853,8 +4317,8 @@ useEffect(() => {
                   if (uid) setPairingInfo(generatePairingInfo(uid));
                 }}
               />
-            </div>
-          )}
+            )}
+          </AmboDropdownPortal>
         </div>
 
         {/* Routines: next scheduled routine + operator windows (scheduler lives in AmboRoutineHost) */}
@@ -3877,6 +4341,7 @@ useEffect(() => {
         {/* Dedicated Physical Program Out Window Control */}
         <div className="relative">
           <button
+            ref={displayPickerBtnRef}
             onClick={() => handleToggleProgramWindow()}
             className={`flex items-center gap-1.5 px-3 h-9 rounded-lg text-[13px] font-semibold border transition-all ${
               isProgramWindowOpen
@@ -3900,6 +4365,9 @@ useEffect(() => {
               onClick={e => {
                 e.stopPropagation();
                 setIsDisplayPickerOpen(v => !v);
+                setIsFileMenuOpen(false);
+                setIsOutputMenuOpen(false);
+                setShowPairing(false);
                 // Opening the picker is a click, so the browser may ask for multi-screen access here.
                 void probeDisplays();
               }}
@@ -3910,8 +4378,12 @@ useEffect(() => {
             </span>
           </button>
 
-          {isDisplayPickerOpen && (
-            <div className="absolute top-full left-0 mt-1.5 w-72 bg-[#120d1c] border border-white/15 rounded-xl shadow-2xl p-2 z-50">
+          <AmboDropdownPortal
+            open={isDisplayPickerOpen}
+            anchorRef={displayPickerBtnRef}
+            onClose={() => setIsDisplayPickerOpen(false)}
+            className="w-72 bg-[#120d1c] border border-white/15 rounded-xl shadow-2xl p-2 text-white overflow-y-auto custom-scrollbar"
+          >
               <div className="flex items-center justify-between px-2 py-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-white/40">Program Out → Display</span>
                 <button onClick={() => void probeDisplays()} className="text-[10px] text-[#00DAF3] hover:underline flex items-center gap-1" title="Rescan displays">
@@ -3973,7 +4445,7 @@ useEffect(() => {
                             onClick={() => {
                               if (!routerRef.current) return;
                               if (isOpen) routerRef.current.closeWindow(o.id);
-                              else if (routerRef.current.openWindow(o, cssScreens)) routerRef.current.send(withScriptureLook(effectiveLiveStack), { elapsed }, programTake);
+                              else if (routerRef.current.openWindow(o, cssScreens)) routerRef.current.send(withScriptureLook(effectiveLiveStack), { elapsed: elapsedRef.current }, programTake);
                               setOutputs(prev => [...prev]);
                             }}
                             className={`h-6 px-2 rounded text-[10px] font-bold border ${isOpen ? 'text-[#FF8C00] border-[#FF8C00]/50 bg-[#FF8C00]/15' : 'text-white/70 border-white/15 hover:bg-white/10'}`}>
@@ -3985,15 +4457,14 @@ useEffect(() => {
                   </div>
                 );
               })()}
-            </div>
-          )}
+          </AmboDropdownPortal>
         </div>
         <div className="flex-1" />
         <span className="inline-flex items-center gap-2 h-[26px] px-3 rounded-full text-[11.5px] font-bold text-white border" style={{ background: 'rgba(255,140,0,0.14)', borderColor: 'rgba(255,140,0,0.5)', boxShadow: '0 0 22px rgba(255,140,0,0.3)' }}>
           <span className="w-2 h-2 rounded-full animate-pulse" style={{ background: ORANGE }} /> ON AIR
         </span>
         <div className="flex flex-col items-end leading-none">
-          <span className="font-mono text-[19px] font-semibold tabular-nums">{elapsedClock}</span>
+          <ToolbarElapsedClock getElapsedSec={getElapsedSec} />
           <span className="text-[9px] text-white/40 uppercase tracking-widest">Elapsed</span>
         </div>
         <button onClick={takeSelected} className="h-11 px-6 rounded-xl text-white font-extrabold tracking-wide text-[14.5px]" style={{ background: 'linear-gradient(135deg,#D40055,#FF8C00)', boxShadow: '0 0 22px rgba(255,140,0,0.3)' }}>
@@ -4456,23 +4927,7 @@ useEffect(() => {
               {/* Type Filter Pills */}
               <div className="flex items-center gap-1">
                 {(['all', 'lyrics', 'scripture', 'media', 'audio'] as const).map(tf => {
-                  const count = tf === 'all'
-                    ? slides.length
-                    : slides.filter(sl => {
-                        if (tf === 'lyrics') {
-                          return sl.layers.some(l => l.content.kind === 'LYRICS' || (l.content.kind === 'TELA_TEMPLATE' && (templateById((l.content as TemplateContent).templateId)?.category === 'Worship' || templateById((l.content as TemplateContent).templateId)?.category === 'Lyrics' || (l.content as TemplateContent).templateId.startsWith('audio-')))) || sl.group === 'Worship' || sl.group === 'Verse 1' || sl.group === 'Chorus';
-                        }
-                        if (tf === 'scripture') {
-                          return sl.layers.some(l => l.content.kind === 'SCRIPTURE') || sl.group === 'Scripture';
-                        }
-                        if (tf === 'media') {
-                          return sl.layers.some(l => l.content.kind === 'VIDEO' || l.content.kind === 'IMAGE' || l.content.kind === 'SHADER' || l.content.kind === 'LIVE_INPUT');
-                        }
-                        if (tf === 'audio') {
-                          return sl.layers.some(l => l.content.kind === 'AUDIO') || sl.group === 'Audio Assets' || sl.group === 'Audio' || sl.onEnter?.some(a => a.kind === 'AUDIO_PLAY');
-                        }
-                        return true;
-                      }).length;
+                  const count = deckFilterCounts[tf];
                   return (
                     <button
                       key={tf}
@@ -4562,189 +5017,32 @@ useEffect(() => {
 
             <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
               {slides.map((s, i) => {
-                const matchesFilter = (() => {
-                  if (deckTypeFilter === 'all') return true;
-                  if (deckTypeFilter === 'lyrics') {
-                    return s.layers.some(l => l.content.kind === 'LYRICS' || (l.content.kind === 'TELA_TEMPLATE' && (templateById((l.content as TemplateContent).templateId)?.category === 'Worship' || templateById((l.content as TemplateContent).templateId)?.category === 'Lyrics' || (l.content as TemplateContent).templateId.startsWith('audio-')))) || s.group === 'Worship' || s.group === 'Verse 1' || s.group === 'Chorus';
-                  }
-                  if (deckTypeFilter === 'scripture') {
-                    return s.layers.some(l => l.content.kind === 'SCRIPTURE') || s.group === 'Scripture';
-                  }
-                  if (deckTypeFilter === 'media') {
-                    return s.layers.some(l => l.content.kind === 'VIDEO' || l.content.kind === 'IMAGE' || l.content.kind === 'SHADER' || l.content.kind === 'LIVE_INPUT');
-                  }
-                  if (deckTypeFilter === 'audio') {
-                    return s.layers.some(l => l.content.kind === 'AUDIO') || s.group === 'Audio Assets' || s.group === 'Audio' || s.onEnter?.some(a => a.kind === 'AUDIO_PLAY');
-                  }
-                  return true;
-                })();
-                if (!matchesFilter) return null;
-
+                if (!slideMatchesDeckFilter(s, deckTypeFilter)) return null;
                 const isLive = s.id === liveSlideId;
-                const isSel = i === selected;
                 const prevGroup = i > 0 ? slides[i - 1].group : undefined;
-                const showHeader = deckGroupingMode === 'grouped' && s.group && s.group !== prevGroup;
-                const isDragOver = dragOverIndex === i;
-                const hasAudio = s.layers.some(l => l.content.kind === 'AUDIO') || s.group === 'Audio Assets' || s.onEnter?.some(a => a.kind === 'AUDIO_PLAY');
+                const showHeader = Boolean(deckGroupingMode === 'grouped' && s.group && s.group !== prevGroup);
+                const insertEdge: 'left' | 'right' | null =
+                  insertAt === i ? 'left' : insertAt === slides.length && i === slides.length - 1 ? 'right' : null;
+                const loopBadge = isLive && isLoopDeckActive ? `(${currentSlideLoops}/${loopDeckCount})` : null;
 
                 return (
-                  <React.Fragment key={s.id}>
-                    {showHeader && (
-                      <div className="flex items-center gap-2 mt-1.5" style={{ gridColumn: '1 / -1' }}>
-                        <span className="inline-block w-4 h-[3px] rounded" style={{ background: s.groupColor ?? '#888' }} />
-                        <span className="text-[10px] font-extrabold uppercase tracking-[0.12em]" style={{ color: s.groupColor ?? '#aaa' }}>{s.group}</span>
-                      </div>
-                    )}
-                    <button
-                      onClick={(e) => {
-                        if (suppressCardClickRef.current) return;
-                        if (e.altKey) {
-                          e.preventDefault();
-                          openEditor(i);
-                        } else {
-                          selectSlide(i);
-                        }
-                      }}
-                      onDoubleClick={() => openEditor(i)}
-                      data-ambo-slide={i}
-                      {...slideMenu.bind(i)}
-                      onMouseDown={e => beginSlideDrag(e, i, 6)}
-                      onContextMenuCapture={hideSlidePeek}
-                      {...peekHandlers(i)}
-                      onDragOver={e => {
-                        e.preventDefault();
-                        e.stopPropagation(); // the deck's own onDragOver would flash the "drop files" overlay for a card reorder
-                        if (draggingSlideRef.current !== null) {
-                          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                          e.dataTransfer.dropEffect = 'move';
-                          setInsertAt(insertionIndexFor(i, e.clientX - r.left, r.width));
-                        } else {
-                          setDragOverIndex(i);
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverIndex === i) setDragOverIndex(null);
-                      }}
-                      onDrop={e => {
-                        e.preventDefault();
-                        setDragOverIndex(null);
-                        handleDropOnSlide(e, i);
-                      }}
-                      className="relative rounded-[10px] overflow-hidden border-2 text-left transition-transform hover:-translate-y-0.5 group cursor-grab active:cursor-grabbing select-none"
-                      style={{
-                        opacity: dragGhostIdx === i ? 0.4 : 1,
-                        borderColor: isDragOver ? CYAN : isLive ? ORANGE : isSel ? CYAN : line,
-                        borderStyle: isDragOver ? 'dashed' : 'solid',
-                        boxShadow: isDragOver
-                          ? '0 0 24px rgba(0,218,243,0.5)'
-                          : isLive
-                          ? '0 0 18px rgba(255,140,0,0.3)'
-                          : isSel
-                          ? '0 0 16px rgba(0,218,243,0.25)'
-                          : 'none',
-                      }}
-                    >
-                      {/* Sequential Order Number Badge */}
-                      <span className="absolute top-1.5 left-1.5 z-[4] px-1.5 py-0.5 rounded text-[9px] font-mono font-black text-white/90 bg-black/70 backdrop-blur-sm border border-white/20 shadow-md">
-                        {i + 1}
-                      </span>
-                      {gripBar(i, 'absolute bottom-1.5 left-1.5 z-[6]')}
-                      {insertAt === i && <span className="absolute top-0 bottom-0 left-0 w-[4px] z-[8] pointer-events-none" style={{ background: CYAN, boxShadow: '0 0 10px rgba(0,218,243,0.9)' }} />}
-                      {insertAt === slides.length && i === slides.length - 1 && <span className="absolute top-0 bottom-0 right-0 w-[4px] z-[8] pointer-events-none" style={{ background: CYAN, boxShadow: '0 0 10px rgba(0,218,243,0.9)' }} />}
-                      {!isLive && !isSel && s.groupColor && deckGroupingMode === 'grouped' && <span className="absolute top-0 left-0 right-0 h-[3px] z-[3]" style={{ background: s.groupColor }} />}
-                      {s.color && <span className="absolute top-0 bottom-0 left-0 w-[5px] z-[3] pointer-events-none" style={{ background: s.color }} title="Colour label" />}
-                      {isLive && (
-                        <span className="absolute top-1 right-1.5 z-[3] text-[8px] font-extrabold px-1.5 rounded flex items-center gap-1" style={{ background: ORANGE, color: '#2a1400' }}>
-                          LIVE {isLoopDeckActive && <span className="font-mono">({currentSlideLoops}/{loopDeckCount})</span>}
-                        </span>
-                      )}
-                      {!isLive && isSel && <span className="absolute top-1 right-1.5 z-[3] text-[8px] font-extrabold px-1.5 rounded" style={{ background: CYAN, color: '#04222a' }}>PREVIEW</span>}
-                      {hasAudio && (
-                        <span className="absolute bottom-1 right-1.5 z-[3] p-1 rounded bg-[#D0BCFF]/20 text-[#D0BCFF]" title="Audio Asset Slide">
-                          <Music size={11} />
-                        </span>
-                      )}
-                      <div className="aspect-square grid place-items-center px-2 text-center relative overflow-hidden" style={{ background: 'linear-gradient(135deg,#1a0b2e,#06121f)' }}>
-                        {/* Universal Slide Thumbnail (Precomputed, Tela, Scripture, Images, Videos, Waveforms/Audio, Shaders, Empty) */}
-                        <AmboSlideStill slide={s} className="absolute inset-0 w-full h-full object-cover" />
-
-                        {/* Subtle gradient scrim */}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20 pointer-events-none" />
-
-                        {(() => {
-                          const tl = s.layers.find(l => l.content.kind === 'TELA_TEMPLATE');
-                          const nm = tl && tl.content.kind === 'TELA_TEMPLATE' ? templateById(tl.content.templateId)?.name : undefined;
-                          return nm ? <span className="absolute bottom-1 left-1.5 z-[3] max-w-[70%] truncate text-[8px] font-bold px-1.5 py-0.5 rounded shadow-sm" style={{ background: 'rgba(16,12,28,0.85)', border: '1px solid rgba(208,188,255,0.3)', color: LILAC }} title={`Template: ${nm}`}>{nm}</span> : null;
-                        })()}
-                        <span className="text-[12px] font-semibold text-white leading-tight line-clamp-3 relative z-[2] px-1" style={{ fontFamily: 'Palatino Linotype, Palatino, Georgia, serif', textShadow: '0 1px 8px rgba(0,0,0,0.85), 0 2px 14px rgba(0,0,0,0.95)' }}>
-                          {s.layers.length === 0
-                            ? <span className="flex flex-col items-center gap-1 text-white/35 font-sans" data-empty-slide><span className="w-8 h-5 rounded-[3px] border border-dashed border-white/30" /><span className="text-[9.5px] font-bold uppercase tracking-wider">Empty slide</span><span className="text-[9px] font-normal normal-case tracking-normal">Double-click to design</span></span>
-                            : (!s.thumb && !s.layers.some(l => l.content.kind === 'TELA_TEMPLATE' || l.content.kind === 'SCRIPTURE' || l.content.kind === 'AUDIO' || l.content.kind === 'VIDEO' || l.content.kind === 'IMAGE')) ? slideText(s) : null}
-                        </span>
-                        {/* Hover Quick Action Buttons */}
-                        <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5 z-[5] p-1 pointer-events-none group-hover:pointer-events-auto">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              cueSlideToPreview(s);
-                              setSelected(i);
-                            }}
-                            className="px-2 py-1 rounded bg-[#00DAF3] text-black font-extrabold text-[10px] shadow hover:brightness-110 active:scale-95 transition-all"
-                            title="Cue slide to Preview"
-                          >
-                            CUE
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              take(s);
-                            }}
-                            className="px-2 py-1 rounded bg-[#FF8C00] text-black font-extrabold text-[10px] shadow hover:brightness-110 active:scale-95 transition-all"
-                            title="Take slide live to Program"
-                          >
-                            TAKE
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openTplMenu(i, anchorOf(e.currentTarget));
-                            }}
-                            className="w-6 h-6 grid place-items-center rounded bg-[#D0BCFF]/90 text-[#1a1030] shadow hover:brightness-110 active:scale-95 transition-all"
-                            title={slideKindOf(s) === 'scripture' ? 'Change this scripture slide\'s look' : 'Change this slide\'s template'}
-                            aria-label="Change template"
-                          >
-                            <LayoutTemplate size={12} />
-                          </button>
-                        </div>
-                      </div>
-                      {renamingIdx === i ? (
-                        <div className="px-1 py-0.5 bg-black/70 border-t border-white/10" data-no-card-drag onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
-                          <input
-                            autoFocus
-                            defaultValue={s.label || ''}
-                            placeholder={slideSourceFile(s).fileName?.replace(/\.[^/.]+$/, '') || `Slide ${i + 1}`}
-                            onFocus={e => e.currentTarget.select()}
-                            onKeyDown={e => {
-                              e.stopPropagation();
-                              if (e.key === 'Enter') e.currentTarget.blur();
-                              if (e.key === 'Escape') { e.currentTarget.value = s.label || ''; e.currentTarget.blur(); }
-                            }}
-                            onBlur={e => { renameSlide(i, e.currentTarget.value); setRenamingIdx(null); }}
-                            className="w-full h-5 px-1 rounded bg-white/10 border border-[#7CC8FF]/60 text-[10px] font-semibold text-white outline-none"
-                          />
-                        </div>
-                      ) : showSlideNames && (
-                        <div className="px-2 py-1 text-[10px] font-semibold text-white/75 truncate bg-black/55 border-t border-white/10 flex items-center gap-1.5"
-                          title={`${s.label || `Slide ${i + 1}`}${slideSourceFile(s).fileName ? ` · ${slideSourceFile(s).fileName}` : ''} (F2 or right-click to rename)`}>
-                          {s.color && <span className="w-2 h-2 rounded-full flex-none" style={{ background: s.color }} />}
-                          <span className="truncate">{s.label || `Slide ${i + 1}`}</span>
-                        </div>
-                      )}
-                    </button>
-                  </React.Fragment>
+                  <DeckSlideCard
+                    key={s.id}
+                    slide={s}
+                    index={i}
+                    isLive={isLive}
+                    isSel={i === selected}
+                    isDragOver={dragOverIndex === i}
+                    isDragging={dragGhostIdx === i}
+                    insertEdge={insertEdge}
+                    isRenaming={renamingIdx === i}
+                    showHeader={showHeader}
+                    showSlideNames={showSlideNames}
+                    deckGroupingMode={deckGroupingMode}
+                    loopBadge={loopBadge}
+                    slideMenuBind={slideMenu.bind}
+                    actionsRef={deckSlideActionsRef}
+                  />
                 );
               })}
             </div>
@@ -4857,7 +5155,7 @@ useEffect(() => {
         liveSlide={liveSlideObj}
         previewSlide={previewSlide}
         nextSlide={nextSlide}
-        elapsedSec={elapsed}
+        getElapsedSec={getElapsedSec}
         outputs={outputs}
         onToggleOutput={toggleOutput}
         onProbeDisplays={probeDisplays}
@@ -5000,7 +5298,7 @@ useEffect(() => {
         <SlideHoverPeek slide={slides[slidePeek.idx]} index={slidePeek.idx} aspect={programAspect} at={slidePeek} />
       )}
       {dragGhostIdx !== null && slides[dragGhostIdx] && (
-        <div ref={dragGhostRef} className="fixed left-0 top-0 z-[141] pointer-events-none w-[132px] rounded-lg overflow-hidden border-2 shadow-2xl" style={{ borderColor: '#7CC8FF', transform: 'translate(-9999px,-9999px)' }}>
+        <div ref={dragGhostRef} className="fixed left-0 top-0 z-[9995] pointer-events-none w-[132px] rounded-lg overflow-hidden border-2 shadow-2xl" style={{ borderColor: '#7CC8FF', transform: 'translate3d(-9999px,-9999px,0)', willChange: 'transform' }}>
           <div className="relative aspect-video bg-black"><AmboSlideStill slide={slides[dragGhostIdx]} className="absolute inset-0 w-full h-full object-cover" /></div>
           <div className="px-1.5 py-0.5 text-[9.5px] font-semibold text-white bg-black/85 truncate">{dragGhostIdx + 1}. {slides[dragGhostIdx].label || `Slide ${dragGhostIdx + 1}`}</div>
         </div>
@@ -5059,10 +5357,10 @@ useEffect(() => {
       })()}
 
       {stageOpen && (
-        <AmboStageDisplay
+        <StageDisplayWithClock
           currentSlide={liveSlideObj}
           nextSlide={nextSlide}
-          elapsedSec={elapsed}
+          getElapsedSec={getElapsedSec}
           live={!!liveSlideId}
           onClose={() => setStageOpen(false)}
         />

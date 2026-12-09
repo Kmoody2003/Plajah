@@ -725,6 +725,7 @@ const THEME_BG: Record<string, string> = {
   ].join(','),
 };
 import { parseShowMode, type ShowMode } from './services/deepLinkService';
+import { resolveSharedMusic, loadBuiltInPlaylist } from './services/chora/playlistShare';
 import { loadOwnedMusic, MUSIC_LOCKED_EVENT } from './services/musicAccess';
 import { PENDING_GIFT_KEY } from './services/stripeService';
 import type { ReturnInfo } from './components/SupportReturnModal';
@@ -1627,7 +1628,13 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       setView('BOOK_READER');
       document.title = `Read-Along · ${book.title} | Plajah`;
     } else if (p.kind === 'LISTEN') {
-      const alb = await m.fetchAlbumById(p.content.id).catch(() => null);
+      // A room can be on a release or a curated playlist (Plajah, Audius or built-in).
+      const alb = await resolveSharedMusic(p.content.id, {
+        fetchAlbum: m.fetchAlbumById,
+        fetchPlaylist: async (id) => (await m.fetchPlaylistsByIds([id]))[0],
+        resolveAudius: async (id) => (await import('./services/audiusService')).resolveAudiusShareId(id),
+        builtIn: loadBuiltInPlaylist,
+      });
       if (!alb) { noAccess(); return; }
       setIsPublicView(true);
       setPartyIdForAlbum(partyId);
@@ -3771,15 +3778,10 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         // run if the person switched Smart Guide on themselves. A new account gets ONE notification
         // offering the tour instead.
         setHasSeenSmartGuide(true);
-        setSmartGuideEnabled(!!p?.smartGuideEnabled);
-        if (withinFirstDay && !doorEntry && !p?.hasSeenSmartGuide && firstTime('smart_guide_offer')) {
-          import('./services/localNotifications').then(m => m.addLocalNotification({
-            id: 'smart-guide-offer',
-            title: 'Want a quick tour?',
-            message: 'Turn on Smart Guide and Plajah will point things out as you explore. You can switch it off any time from the compass in the sidebar.',
-            link: 'pj:smart-guide',
-          })).catch(() => {});
-        }
+        // Smart Guide is always OFF when the site opens (a saved "on" no longer re-arms it on every
+        // visit, and no tour offer is sent). The compass toggle still works for the current session.
+        setSmartGuideEnabled(false);
+        void withinFirstDay;
         // Load linked accounts for hot-switch. The DEVICE roster (localStorage) is
         // the source of truth so saved slots survive account switches; seed it from
         // the profile's list on first run, then upsert the now-active account.
@@ -4087,25 +4089,14 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       if (projectId) {
         // Audius songs/albums/mixes (`audius:…` ids) live on the Audius network, not in Firestore —
         // rebuild them from Audius, or the lookup misses and the visitor lands on the sign-in page.
-        const loadSharedMusic = async (id: string): Promise<any> => {
-          if (id.startsWith('audius:')) {
-            const { resolveAudiusShareId } = await import('./services/audiusService');
-            return resolveAudiusShareId(id).catch(() => null);
-          }
-          // Curated / user playlists live in `playlists`, not `albums` — a shared playlist link
-          // missed here and dropped the visitor on the home screen. Try the album first (old
-          // links say type=album for playlists too), then the playlist, shaped like MusicView's
-          // playlist-as-album so it opens on its track list.
-          const asPlaylist = async () => {
-            const [pl] = await fetchPlaylistsByIds([id]).catch(() => [] as any[]);
-            if (!pl) return null;
-            return { id: pl.id || id, ownerId: pl.ownerId, title: pl.title, artist: pl.authorName || 'Curator', coverImage: pl.coverImage || '', tracks: pl.tracks || [], type: 'MUSIC', subType: 'PLAYLIST', createdAt: pl.timestamp, isPublic: true } as any;
-          };
-          const found = shareType === 'playlist'
-            ? (await asPlaylist()) || (await fetchProjectFromCloud(id))
-            : (await fetchProjectFromCloud(id)) || (await asPlaylist());
-          return found ? { ...found, id: found.id || id } : null;
-        };
+        // Curated / user playlists live in `playlists`, not `albums`; the same resolver serves party
+        // joiners, so a shared playlist link and its listening room open the same thing.
+        const loadSharedMusic = (id: string): Promise<any> => resolveSharedMusic(id, {
+          fetchAlbum: fetchProjectFromCloud,
+          fetchPlaylist: async (pid) => (await fetchPlaylistsByIds([pid]))[0],
+          resolveAudius: async (aid) => (await import('./services/audiusService')).resolveAudiusShareId(aid),
+          builtIn: loadBuiltInPlaylist,
+        }, shareType === 'playlist');
         if (shareType === 'movie') {
           // A shared Taleo film/TV title — always lands on the Taleo movie page
           // (MOVIE_UX). Reconstruct it from wherever it lives: creator film (album),
@@ -6132,7 +6123,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                         DISCUSSION: { label: 'Discussion', icon: MessageCircle },
                         POSTMAN: { label: 'The Postman', icon: Mail },
                         FEED: { label: 'Plajah Social', icon: Rss },
-                        LIVE_HUB: { label: 'Live Hub', icon: Sparkles },
+                        LIVE_HUB: { label: 'Plajah TV', icon: Sparkles },
                         FABULA: { label: 'Fabula', icon: Film }, PLAJAH_BUILD: { label: 'Plajah Build', icon: Factory }, PLAJAH_FORGE: { label: 'Plajah Forge', icon: Anvil }, PLAJAH_DRIVE: { label: 'Files & Drive', icon: HardDrive },
                         TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay },
                         AMBO_PRO: { label: 'Stage', icon: MonitorPlay },
@@ -6285,7 +6276,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       GLOBAL_PHOTOS: { label: 'Photos', icon: Camera },
                       PAY_IT_FORWARD: { label: 'Pay It Forward', icon: Heart }, CHAT: { label: 'Chat', icon: MessageSquare },
                       DISCUSSION: { label: 'Discussion', icon: MessageCircle }, POSTMAN: { label: 'The Postman', icon: Mail },
-                      FEED: { label: 'Plajah Social', icon: Rss }, LIVE_HUB: { label: 'Live Hub', icon: Sparkles },
+                      FEED: { label: 'Plajah Social', icon: Rss }, LIVE_HUB: { label: 'Plajah TV', icon: Sparkles },
                       FABULA: { label: 'Fabula', icon: Film }, PLAJAH_BUILD: { label: 'Plajah Build', icon: Factory }, PLAJAH_FORGE: { label: 'Plajah Forge', icon: Anvil }, PLAJAH_DRIVE: { label: 'Files & Drive', icon: HardDrive }, TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay }, AMBO_PRO: { label: 'Stage', icon: MonitorPlay }, MEDIA_ROUTER: { label: 'Router & Switcher', icon: Cctv }, SEARCH: { label: 'Find People', icon: Search },
                       HELP_CENTER: { label: 'Help Center', icon: HelpCircle }, BROWSER: { label: 'Partner Sites', icon: Monitor },
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },
@@ -6385,7 +6376,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       GLOBAL_PHOTOS: { label: 'Photos', icon: Camera },
                       PAY_IT_FORWARD: { label: 'Pay It Forward', icon: Heart }, CHAT: { label: 'Chat', icon: MessageSquare },
                       DISCUSSION: { label: 'Discussion', icon: MessageCircle }, POSTMAN: { label: 'The Postman', icon: Mail },
-                      FEED: { label: 'Plajah Social', icon: Rss }, LIVE_HUB: { label: 'Live Hub', icon: Sparkles },
+                      FEED: { label: 'Plajah Social', icon: Rss }, LIVE_HUB: { label: 'Plajah TV', icon: Sparkles },
                       FABULA: { label: 'Fabula', icon: Film }, PLAJAH_BUILD: { label: 'Plajah Build', icon: Factory }, PLAJAH_FORGE: { label: 'Plajah Forge', icon: Anvil }, PLAJAH_DRIVE: { label: 'Files & Drive', icon: HardDrive }, TV_STUDIO: { label: 'TV Studio', icon: Clapperboard }, AMBO: { label: 'Plajah Stage', icon: MonitorPlay }, AMBO_PRO: { label: 'Stage', icon: MonitorPlay }, MEDIA_ROUTER: { label: 'Router & Switcher', icon: Cctv }, SEARCH: { label: 'Find People', icon: Search },
                       HELP_CENTER: { label: 'Help Center', icon: HelpCircle }, BROWSER: { label: 'Partner Sites', icon: Monitor },
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },

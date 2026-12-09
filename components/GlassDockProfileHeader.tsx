@@ -59,6 +59,7 @@ import ProfileFeaturedProject from './profile/ProfileFeaturedProject';
 import ProfileSupportRail from './profile/ProfileSupportRail';
 import ProfileOrgBanner from './elevate/ProfileOrgBanner';
 import ProfileMenu, { MenuHead, MenuItem, MenuDivider, MENU_ITEM_CLS } from './profile/ProfileMenu';
+import { isAdminDockOff, setAdminDockOff } from '../services/admin/adminDock';
 import { TeacherBadge } from './TeacherVerification';
 import {
   useRadioNowPlaying,
@@ -375,6 +376,14 @@ const GlassDockProfileHeader: React.FC<GlassDockProfileHeaderProps> = ({
                             sub="Staff and admins only"
                             icon={<Shield size={15} />}
                             onClick={() => { close(); window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'ADMIN_DASHBOARD' } })); }}
+                          />
+                        )}
+                        {(profile.role === 'admin' || profile.role === 'staff') && (
+                          <MenuItem
+                            title={isAdminDockOff() ? 'Turn admin pill on' : 'Turn admin pill off'}
+                            sub="The floating tools, bottom right"
+                            icon={<Shield size={15} />}
+                            onClick={() => { close(); setAdminDockOff(!isAdminDockOff()); }}
                           />
                         )}
                       </>

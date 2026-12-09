@@ -26,6 +26,7 @@ import {
 import { slideText } from '../../services/ambo/servicePlanDemo';
 import { cuesForRef } from '../../services/ambo/autoScripture';
 import { parseRef } from '../../services/scriptureRef';
+import { AmboDropdownPortal } from './AmboDropdownPortal';
 
 const ACTIVE_LAYOUT_KEY = 'ambo_active_layout_v1';
 
@@ -60,6 +61,7 @@ export default function AmboRoutineHost(props: RoutineHostProps) {
   const now = useNow(1000);
   const [presence, setPresence] = useState(1);
   const [menu, setMenu] = useState(false);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
   const sessionRef = useRef<SessionSync | null>(null);
   const screensRef = useRef<DetectedScreenInfo[]>([]);
   const activeLayoutRef = useRef<string | null>((() => { try { return localStorage.getItem(ACTIVE_LAYOUT_KEY); } catch { return null; } })());
@@ -223,21 +225,26 @@ export default function AmboRoutineHost(props: RoutineHostProps) {
         )}
       </div>
       <button
+        ref={menuBtnRef}
         onClick={() => setMenu(v => !v)}
         className="flex items-center gap-1 px-2 h-9 rounded-lg border text-[11px] border-white/15 bg-white/5 text-white/70 hover:bg-white/10"
         title="Open another operator window for this project"
       >
         <Users size={13} /> <span className="font-mono">{presence}</span>
       </button>
-      {menu && (
-        <div className="absolute top-full mt-1 right-0 z-50 rounded-lg border border-white/15 bg-[#120c1c] p-1.5 w-52 shadow-xl">
-          <div className="text-[9px] uppercase tracking-wide text-white/40 px-1.5 pb-1">New operator window ({presence} open)</div>
-          {([['all', 'Full control'], ['lyrics', 'Lyrics / slides'], ['scripture', 'Scripture'], ['media', 'Media / routines']] as Array<[OperatorRole, string]>).map(([r, l]) => (
-            <button key={r} onClick={() => openOp(r)} className="w-full text-left px-2 py-1 rounded text-[11px] text-white/80 hover:bg-white/10">{l}</button>
-          ))}
-          <div className="text-[9px] text-white/35 px-1.5 pt-1">Operator windows show the live state and send take / clear commands; this window stays the owner of the project.</div>
-        </div>
-      )}
+      <AmboDropdownPortal
+        open={menu}
+        anchorRef={menuBtnRef}
+        onClose={() => setMenu(false)}
+        align="right"
+        className="rounded-lg border border-white/15 bg-[#120c1c] p-1.5 w-52 shadow-2xl text-white"
+      >
+        <div className="text-[9px] uppercase tracking-wide text-white/40 px-1.5 pb-1">New operator window ({presence} open)</div>
+        {([['all', 'Full control'], ['lyrics', 'Lyrics / slides'], ['scripture', 'Scripture'], ['media', 'Media / routines']] as Array<[OperatorRole, string]>).map(([r, l]) => (
+          <button key={r} onClick={() => openOp(r)} className="w-full text-left px-2 py-1 rounded text-[11px] text-white/80 hover:bg-white/10">{l}</button>
+        ))}
+        <div className="text-[9px] text-white/35 px-1.5 pt-1">Operator windows show the live state and send take / clear commands; this window stays the owner of the project.</div>
+      </AmboDropdownPortal>
     </div>
   );
 }

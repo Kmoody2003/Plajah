@@ -104,7 +104,7 @@ const helpSections: HelpSection[] = [
       },
       {
         name: 'Going Live',
-        description: 'Click the "Go Live" button at the top of the Reello page to start a live stream. You\'ll be prompted to connect a streaming source — RTMP, YouTube Live, Twitch, or a custom stream URL. Your live feed appears on your profile and in the platform\'s Live Hub for all viewers to discover.'
+        description: 'Click the "Go Live" button at the top of the Reello page to start a live stream. You\'ll be prompted to connect a streaming source — RTMP, YouTube Live, Twitch, or a custom stream URL. Your live feed appears on your profile and on Plajah TV for all viewers to discover.'
       },
       {
         name: 'Video Playlists',

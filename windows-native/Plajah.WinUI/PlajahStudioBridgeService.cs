@@ -347,81 +347,6 @@ public sealed class PlajahStudioBridgeService
     private readonly Dictionary<string, OutputWindowEntry> _outputWindows = new();
 
     /// <summary>
-    /// Open a native output window on the specified display.
-    /// If an output with the same ID already exists, it is moved/updated.
-    /// The feedHtml is written directly into the WebView2 via NavigateToString,
-    /// so no URL navigation or auth is needed.
-    /// </summary>
-    public bool OpenOutputWindow(string outputId, int displayIndex, string feedHtml,
-        string title = "Ambo Output", int targetWidth = 0, int targetHeight = 0)
-    {
-        try
-        {
-            var displayAreas = DisplayArea.FindAll();
-            DisplayArea? targetDisplay = null;
-
-            if (displayIndex >= 0 && displayIndex < displayAreas.Count)
-            {
-                targetDisplay = displayAreas[displayIndex];
-            }
-            else
-            {
-                // Find first non-primary display, or fallback to primary
-                foreach (var da in displayAreas)
-                {
-                    if (!da.IsPrimary) { targetDisplay = da; break; }
-                }
-                targetDisplay ??= DisplayArea.Primary;
-            }
-
-            if (targetDisplay == null) return false;
-
-            // Close existing window with same ID
-            if (_outputWindows.ContainsKey(outputId))
-            {
-                CloseOutputWindow(outputId);
-            }
-
-            // Create new native window
-            var outputWindow = new Window();
-            var hwnd = WindowNative.GetWindowHandle(outputWindow);
-            var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
-            var appWin = AppWindow.GetFromWindowId(windowId);
-
-            var webView = new WebView2();
-            outputWindow.Content = webView;
-            outputWindow.Closed += (_, _) =>
-            {
-                _outputWindows.Remove(outputId);
-            };
-
-            // Configure window: borderless fullscreen on target display
-            appWin.Title = title;
-            appWin.SetPresenter(AppWindowPresenterKind.FullScreen);
-
-            var bounds = targetDisplay.OuterBounds;
-            int w = targetWidth > 0 ? targetWidth : bounds.Width;
-            int h = targetHeight > 0 ? targetHeight : bounds.Height;
-            appWin.MoveAndResize(new Windows.Graphics.RectInt32(bounds.X, bounds.Y, w, h));
-
-            // Track the window
-            var entry = new OutputWindowEntry(outputId, outputWindow, appWin, webView, displayIndex);
-            _outputWindows[outputId] = entry;
-
-            outputWindow.Activate();
-
-            // Initialize WebView2 with shared user data folder and inject HTML
-            _ = InitializeOutputWebViewAsync(webView, feedHtml);
-
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
     /// The main window's WebView2 environment. Output windows MUST share it: a
     /// separate environment is a separate browser profile, and BroadcastChannel
     /// does not cross profiles — the output would never receive program.
@@ -431,7 +356,193 @@ public sealed class PlajahStudioBridgeService
     /// <summary>Folder mapped to https://plajah.com in the main WebView, if any.</summary>
     public string? VirtualHostFolder { get; set; }
 
-    private async System.Threading.Tasks.Task InitializeOutputWebViewAsync(WebView2 webView, string feed)
+    /// <summary>
+    /// Hook from MainWindow that attaches localmedia.plajah, media.plajah.com,
+    /// plajah.com/api/* proxy, and WinUI bridge scripts to every output WebView2.
+    /// </summary>
+    public Func<CoreWebView2, System.Threading.Tasks.Task>? ConfigureOutputWebViewAsync { get; set; }
+
+    /// <summary>Fired when an output window closes so Studio updates UI &amp; EcoQoS state.</summary>
+    public Action<string>? OnOutputWindowClosed { get; set; }
+
+    private static DisplayArea? ResolveTargetDisplay(int displayIndex)
+    {
+        var displayAreas = DisplayArea.FindAll();
+        if (displayIndex >= 0 && displayIndex < displayAreas.Count)
+            return displayAreas[displayIndex];
+
+        foreach (var da in displayAreas)
+        {
+            if (!da.IsPrimary) return da;
+        }
+        return DisplayArea.Primary;
+    }
+
+    /// <summary>
+    /// In local-shell mode (SetVirtualHostNameToFolderMapping), WebView2 only serves literal
+    /// files from VirtualHostFolder — SPA routes like / or /profile/uid return 404. Rewrite
+    /// any non-file plajah.com route to /index.html while preserving ?amboOut=... query params.
+    /// </summary>
+    private string NormalizeLocalShellUrl(string feed)
+    {
+        if (string.IsNullOrEmpty(VirtualHostFolder)) return feed;
+        if (!Uri.TryCreate(feed, UriKind.Absolute, out var uri)) return feed;
+        if (!uri.Host.Equals("plajah.com", StringComparison.OrdinalIgnoreCase)) return feed;
+
+        var relPath = uri.AbsolutePath.TrimStart('/');
+        if (string.IsNullOrEmpty(relPath) || !File.Exists(Path.Combine(VirtualHostFolder, relPath.Replace('/', Path.DirectorySeparatorChar))))
+        {
+            return $"https://plajah.com/index.html{uri.Query}{uri.Fragment}";
+        }
+        return feed;
+    }
+
+    private OutputWindowEntry? CreateOutputWindowShell(string outputId, int displayIndex, string title, int targetWidth, int targetHeight)
+    {
+        var targetDisplay = ResolveTargetDisplay(displayIndex);
+        if (targetDisplay == null) return null;
+
+        if (_outputWindows.ContainsKey(outputId))
+        {
+            CloseOutputWindow(outputId);
+        }
+
+        var outputWindow = new Window();
+        var hwnd = WindowNative.GetWindowHandle(outputWindow);
+        var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
+        var appWin = AppWindow.GetFromWindowId(windowId);
+
+        var webView = new WebView2
+        {
+            DefaultBackgroundColor = Windows.UI.Color.FromArgb(255, 0, 0, 0),
+        };
+        outputWindow.Content = webView;
+        outputWindow.Closed += (_, _) =>
+        {
+            if (_outputWindows.TryGetValue(outputId, out var cur) && ReferenceEquals(cur.NativeWindow, outputWindow))
+            {
+                _outputWindows.Remove(outputId);
+                try { OnOutputWindowClosed?.Invoke(outputId); } catch { }
+            }
+        };
+
+        // Move onto the target monitor FIRST, then switch to FullScreen. Calling
+        // SetPresenter(FullScreen) before MoveAndResize pins the window to the primary monitor.
+        appWin.Title = title;
+        var bounds = targetDisplay.OuterBounds;
+        int w = targetWidth > 0 ? targetWidth : bounds.Width;
+        int h = targetHeight > 0 ? targetHeight : bounds.Height;
+        appWin.MoveAndResize(new Windows.Graphics.RectInt32(bounds.X, bounds.Y, w, h));
+        if (targetWidth <= 0 && targetHeight <= 0)
+        {
+            appWin.SetPresenter(AppWindowPresenterKind.FullScreen);
+        }
+
+        var entry = new OutputWindowEntry(outputId, outputWindow, appWin, webView, displayIndex);
+        _outputWindows[outputId] = entry;
+        return entry;
+    }
+
+    private async System.Threading.Tasks.Task ConfigureOutputCoreAsync(string outputId, CoreWebView2 core)
+    {
+        core.Settings.IsStatusBarEnabled = false;
+        core.Settings.AreDefaultContextMenusEnabled = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.Settings.IsZoomControlEnabled = false;
+
+        if (!string.IsNullOrEmpty(VirtualHostFolder))
+        {
+            core.SetVirtualHostNameToFolderMapping("plajah.com", VirtualHostFolder,
+                CoreWebView2HostResourceAccessKind.Allow);
+
+            core.NavigationStarting += (_, args) =>
+            {
+                var normalized = NormalizeLocalShellUrl(args.Uri);
+                if (!string.Equals(normalized, args.Uri, StringComparison.Ordinal))
+                {
+                    args.Cancel = true;
+                    core.Navigate(normalized);
+                }
+            };
+        }
+
+        core.WindowCloseRequested += (_, _) =>
+        {
+            CloseOutputWindow(outputId);
+        };
+
+        if (ConfigureOutputWebViewAsync != null)
+        {
+            await ConfigureOutputWebViewAsync(core);
+        }
+    }
+
+    /// <summary>
+    /// Attach a Stage physical output window created via window.open(?amboOut=...) inside
+    /// MainWindow's NewWindowRequested handler. Sharing e.NewWindow keeps window.opener live
+    /// in the same renderer process so the second screen blits directly from Studio's Program
+    /// canvas with zero WebRTC streaming, zero encode/decode latency, and full localmedia/blob access.
+    /// </summary>
+    public async System.Threading.Tasks.Task<bool> AttachOutputWindowFromNewWindowAsync(
+        CoreWebView2NewWindowRequestedEventArgs e,
+        CoreWebView2Environment env,
+        string outputId,
+        int displayIndex,
+        string title = "Stage Output")
+    {
+        try
+        {
+            var entry = CreateOutputWindowShell(outputId, displayIndex, title, 0, 0);
+            if (entry == null) return false;
+
+            entry.NativeWindow.Activate();
+            await entry.WebView.EnsureCoreWebView2Async(env);
+            var core = entry.WebView.CoreWebView2;
+            if (core == null)
+            {
+                CloseOutputWindow(outputId);
+                return false;
+            }
+
+            await ConfigureOutputCoreAsync(outputId, core);
+            e.NewWindow = core;
+            e.Handled = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[OutputWindow] AttachFromNewWindow failed: {ex.Message}");
+            CloseOutputWindow(outputId);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Open a native output window on the specified display (fallback when not opened via window.open).
+    /// If an output with the same ID already exists, it is moved/updated.
+    /// </summary>
+    public bool OpenOutputWindow(string outputId, int displayIndex, string feedHtml,
+        string title = "Ambo Output", int targetWidth = 0, int targetHeight = 0)
+    {
+        try
+        {
+            var entry = CreateOutputWindowShell(outputId, displayIndex, title, targetWidth, targetHeight);
+            if (entry == null) return false;
+
+            entry.NativeWindow.Activate();
+
+            // Initialize WebView2 with shared user data folder and navigate
+            _ = InitializeOutputWebViewAsync(outputId, entry.WebView, feedHtml);
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async System.Threading.Tasks.Task InitializeOutputWebViewAsync(string outputId, WebView2 webView, string feed)
     {
         try
         {
@@ -439,27 +550,22 @@ public sealed class PlajahStudioBridgeService
             else await webView.EnsureCoreWebView2Async();
 
             var core = webView.CoreWebView2;
-            core.Settings.IsStatusBarEnabled = false;
-            core.Settings.AreDefaultContextMenusEnabled = false;
-            core.Settings.AreDevToolsEnabled = false;
-            core.Settings.IsZoomControlEnabled = false;
-
-            if (!string.IsNullOrEmpty(VirtualHostFolder))
-            {
-                core.SetVirtualHostNameToFolderMapping("plajah.com", VirtualHostFolder,
-                    CoreWebView2HostResourceAccessKind.Allow);
-            }
+            if (core == null) return;
+            await ConfigureOutputCoreAsync(outputId, core);
 
             // A URL is the same-origin ?amboOut= page (preferred — it shares the
             // studio's origin, so BroadcastChannel reaches it). Raw HTML stays
             // supported for older callers.
             if (Uri.TryCreate(feed, UriKind.Absolute, out var uri) &&
                 (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
-                core.Navigate(feed);
+                core.Navigate(NormalizeLocalShellUrl(feed));
             else
                 core.NavigateToString(feed);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[OutputWindow] InitializeOutputWebViewAsync failed: {ex.Message}");
+        }
     }
 
     /// <summary>Close a specific output window by ID.</summary>
@@ -469,8 +575,10 @@ public sealed class PlajahStudioBridgeService
         {
             if (_outputWindows.TryGetValue(outputId, out var entry))
             {
-                entry.AppWin.Destroy();
                 _outputWindows.Remove(outputId);
+                try { entry.NativeWindow.Close(); }
+                catch { try { entry.AppWin.Destroy(); } catch { } }
+                try { OnOutputWindowClosed?.Invoke(outputId); } catch { }
             }
         }
         catch { }
@@ -483,7 +591,8 @@ public sealed class PlajahStudioBridgeService
         {
             foreach (var entry in _outputWindows.Values.ToList())
             {
-                try { entry.AppWin.Destroy(); } catch { }
+                try { entry.NativeWindow.Close(); }
+                catch { try { entry.AppWin.Destroy(); } catch { } }
             }
             _outputWindows.Clear();
         }

@@ -41,6 +41,7 @@ import { type NativeSourceInfo } from '../../services/mediaEngine/bridge';
 import { type AmboMediaSourceItem } from './AmboMediaBin';
 import { useContextMenu } from '../ui/ContextMenu';
 import { AmboLiveInputTile } from './AmboLiveInputTile';
+import { AmboDropdownPortal } from './AmboDropdownPortal';
 import { isNativeLiveInput, isLiveAudioOn, setLiveAudio } from '../../services/ambo/liveInputs';
 import { savedFolders, getFolder, addWindowsFolder, addHandleFolder, removeFolder, renameFolder, touchFolder, onFoldersChanged, type SavedFolder } from '../../services/folderRegistry';
 import { type ScriptureCue } from './AmboScriptureDock';
@@ -439,6 +440,7 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(searchQuery), 300);
     return () => clearTimeout(t);
@@ -1870,7 +1872,7 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
 
         {/* Global Search Bar — centred in the header */}
         <div className="flex items-center justify-center">
-          <div className="relative">
+          <div ref={searchBoxRef} className="relative">
             <Search size={11} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40" />
             <input
               type="text"
@@ -1896,44 +1898,51 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
                 <X size={10} />
               </button>
             )}
-            {searchFocused && scriptureQuery && (scriptureQuery.book || scriptureQuery.contextual || scriptureQuery.ordinalOnly || scriptureQuery.matches.length === 0) && (
-              <div className="absolute left-0 right-0 top-full mt-1 z-50 rounded-lg border border-white/15 bg-[#120d1c]/98 shadow-2xl p-1 text-[11px]">
-                {scriptureQuery.ordinalOnly ? (
-                  <div className="px-2 py-1 text-white/45">Books with a {['', 'first', 'second', 'third', 'fourth'][scriptureQuery.ordinal ?? 0]} — keep typing or pick one</div>
-                ) : scriptureQuery.contextual ? (
-                  <button onMouseDown={e => { e.preventDefault(); handleScriptureSearchSubmit(searchQuery); }}
-                    className="w-full text-left px-2 py-1.5 rounded-md bg-[#E3C57E]/15 text-[#E3C57E] font-bold flex items-center justify-between">
-                    <span>{activeBook.name} {scriptureQuery.chapter}{scriptureQuery.verse != null ? `:${scriptureQuery.verse}` : ''}</span>
-                    <span className="text-[9px] font-mono text-white/40">↵ cue · ⇧↵ live</span>
-                  </button>
-                ) : scriptureQuery.book ? (
-                  <button onMouseDown={e => { e.preventDefault(); handleScriptureSearchSubmit(searchQuery); }}
-                    className="w-full text-left px-2 py-1.5 rounded-md bg-[#E3C57E]/15 text-[#E3C57E] font-bold flex items-center justify-between">
-                    <span>{queryLabel(scriptureQuery)}{scriptureQuery.chapter !== undefined && !scriptureQuery.ref ? <span className="text-[#F5C542] font-normal"> — {scriptureQuery.book.name} has {scriptureQuery.book.chapters} chapters</span> : null}</span>
-                    <span className="text-[9px] font-mono text-white/40">↵ cue · ⇧↵ live</span>
-                  </button>
-                ) : (
-                  <div className="px-2 py-1 text-white/45">No book matches “{searchQuery}”</div>
-                )}
-                {scriptureQuery.matches.length > (scriptureQuery.ordinalOnly ? 0 : 1) && (
-                  <div className="flex flex-wrap gap-1 px-1 pt-1">
-                    {scriptureQuery.matches.slice(scriptureQuery.ordinalOnly ? 0 : 1, 10).map(m => (
-                      <button key={m.book.num}
-                        onMouseDown={e => {
-                          e.preventDefault();
-                          const n = m.book.name;
-                          const nums = searchQuery.match(/\d[\d\s:.,v\-–]*$/)?.[0] ?? '';
-                          const lead = /^\s*\d/.test(searchQuery) && !scriptureQuery.bookText ? '' : nums;
-                          setSearchQuery(`${n}${lead ? ' ' + lead.trim() : ' '}`);
-                        }}
-                        className="px-1.5 py-0.5 rounded border border-white/10 text-white/75 hover:text-white hover:bg-white/10">
-                        {m.book.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            <AmboDropdownPortal
+              open={!!(searchFocused && scriptureQuery && (scriptureQuery.book || scriptureQuery.contextual || scriptureQuery.ordinalOnly || scriptureQuery.matches.length === 0))}
+              anchorRef={searchBoxRef}
+              onClose={() => setSearchFocused(false)}
+              className="w-72 lg:w-80 rounded-lg border border-white/15 bg-[#120d1c]/98 shadow-2xl p-1 text-[11px] text-white"
+            >
+              {scriptureQuery && (
+                <>
+                  {scriptureQuery.ordinalOnly ? (
+                    <div className="px-2 py-1 text-white/45">Books with a {['', 'first', 'second', 'third', 'fourth'][scriptureQuery.ordinal ?? 0]} — keep typing or pick one</div>
+                  ) : scriptureQuery.contextual ? (
+                    <button onMouseDown={e => { e.preventDefault(); handleScriptureSearchSubmit(searchQuery); }}
+                      className="w-full text-left px-2 py-1.5 rounded-md bg-[#E3C57E]/15 text-[#E3C57E] font-bold flex items-center justify-between">
+                      <span>{activeBook.name} {scriptureQuery.chapter}{scriptureQuery.verse != null ? `:${scriptureQuery.verse}` : ''}</span>
+                      <span className="text-[9px] font-mono text-white/40">↵ cue · ⇧↵ live</span>
+                    </button>
+                  ) : scriptureQuery.book ? (
+                    <button onMouseDown={e => { e.preventDefault(); handleScriptureSearchSubmit(searchQuery); }}
+                      className="w-full text-left px-2 py-1.5 rounded-md bg-[#E3C57E]/15 text-[#E3C57E] font-bold flex items-center justify-between">
+                      <span>{queryLabel(scriptureQuery)}{scriptureQuery.chapter !== undefined && !scriptureQuery.ref ? <span className="text-[#F5C542] font-normal"> — {scriptureQuery.book.name} has {scriptureQuery.book.chapters} chapters</span> : null}</span>
+                      <span className="text-[9px] font-mono text-white/40">↵ cue · ⇧↵ live</span>
+                    </button>
+                  ) : (
+                    <div className="px-2 py-1 text-white/45">No book matches “{searchQuery}”</div>
+                  )}
+                  {scriptureQuery.matches.length > (scriptureQuery.ordinalOnly ? 0 : 1) && (
+                    <div className="flex flex-wrap gap-1 px-1 pt-1">
+                      {scriptureQuery.matches.slice(scriptureQuery.ordinalOnly ? 0 : 1, 10).map(m => (
+                        <button key={m.book.num}
+                          onMouseDown={e => {
+                            e.preventDefault();
+                            const n = m.book.name;
+                            const nums = searchQuery.match(/\d[\d\s:.,v\-–]*$/)?.[0] ?? '';
+                            const lead = /^\s*\d/.test(searchQuery) && !scriptureQuery.bookText ? '' : nums;
+                            setSearchQuery(`${n}${lead ? ' ' + lead.trim() : ' '}`);
+                          }}
+                          className="px-1.5 py-0.5 rounded border border-white/10 text-white/75 hover:text-white hover:bg-white/10">
+                          {m.book.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </AmboDropdownPortal>
           </div>
         </div>
 

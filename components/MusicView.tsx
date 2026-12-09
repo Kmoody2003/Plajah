@@ -66,6 +66,8 @@ import { ANTHEM_LYRICS } from '../data/anthemLyrics';
 import { WC_ANTHEM_ALBUM } from '../data/wcAnthemAlbum';
 import { shareAsset, shareText, buildShareUrl, buildShowUrl } from '../services/deepLinkService';
 import ShareButton from './ShareButton';
+import { PlaylistCardActions, PlaylistActionBar } from './chora/PlaylistActions';
+import { playlistAsAlbum, requestListenTogether } from '../services/chora/playlistShare';
 
 // Share a single Chora track — the link lands on the track's album page and (via the
 // AutoPlayCountdown) offers a 5s auto-play. `albumId` is the track's parent album.
@@ -88,7 +90,9 @@ const TrackShare: React.FC<{ albumId: string; album?: Album; track: { id: string
 );
 // A clear, always-visible share control on album and curated-playlist covers. Playlists share as
 // type=playlist so the link opens that playlist's track list (not the home screen).
-const CoverShare: React.FC<{ id: string; title?: string; artist?: string; cover?: string; playlist?: boolean }> = ({ id, title, artist, cover, playlist }) => (
+const CoverShare: React.FC<{ id: string; title?: string; artist?: string; cover?: string; playlist?: boolean; onListenTogether?: () => void }> = ({ id, title, artist, cover, playlist, onListenTogether }) => playlist && onListenTogether ? (
+  <PlaylistCardActions id={id} title={title} artist={artist} cover={cover} onListenTogether={onListenTogether} />
+) : (
   <div className="absolute top-2 right-2 z-10" onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
     <ShareButton
       title={title || ''}
@@ -158,7 +162,7 @@ const AudiusLibraryPanel = lazy(() => import('./AudiusLibraryPanel'));
 const ChoraConservatory = lazy(() => import('./ChoraConservatory'));
 
 // ── World Cup Anthems Playlist ─────────────────────────────────────────────────
-const WcAnthemPlaylist: React.FC<{ onOpenAlbum?: (album: Album) => void }> = ({ onOpenAlbum }) => {
+const WcAnthemPlaylist: React.FC<{ onOpenAlbum?: (album: Album) => void; onListenTogether?: (album: Album) => void }> = ({ onOpenAlbum, onListenTogether }) => {
   const { playTrack } = useGlobalPlayerState();
   const [open, setOpen] = React.useState(false);
   const [playingId, setPlayingId] = React.useState<string | null>(null);
@@ -223,6 +227,10 @@ const WcAnthemPlaylist: React.FC<{ onOpenAlbum?: (album: Album) => void }> = ({ 
           {open ? <ChevronUp size={16} className="text-white/30" /> : <ChevronDown size={16} className="text-white/30" />}
         </div>
       </div>
+
+      {onListenTogether && (
+        <PlaylistActionBar id={WC_ANTHEM_ALBUM.id} title={WC_ANTHEM_ALBUM.title} artist={WC_ANTHEM_ALBUM.artist} cover={WC_ANTHEM_ALBUM.coverImage} hint={false} className="pj-pl-compact mx-6 mb-5" onListenTogether={() => onListenTogether(WC_ANTHEM_ALBUM)} />
+      )}
 
       {/* Track list */}
       {open && (
@@ -1213,6 +1221,18 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
     onSelectAlbum(audiusAlbumToNativeAlbum(album, tracks, curator));
   };
 
+  // "Listen together" from a card: open the playlist page, which starts the listening party.
+  const listenTogether = (album: Album) => {
+    if (!auth.currentUser) { setSignInAction('host a listening party'); return; }
+    requestListenTogether(album.id);
+    onSelectAlbum(album);
+  };
+  const listenTogetherAudius = (pl: AudiusPlaylist) => {
+    if (!auth.currentUser) { setSignInAction('host a listening party'); return; }
+    requestListenTogether(`audius:album:${pl.id}`);
+    handleOpenAudiusPlaylist(pl);
+  };
+
   // Keep the play-directly path for quick-play from search etc.
   const handlePlayAudiusPlaylist = async (playlist: AudiusPlaylist) => {
     handleOpenAudiusPlaylist(playlist);
@@ -2036,7 +2056,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                            <div key={`rec_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
                              <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/10 shadow-xl relative">
                                <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
-                               <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} />
+                               <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} onListenTogether={() => listenTogether(album)} />
                                <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/75 border border-small-orange/40 text-[7px] font-black uppercase tracking-widest text-small-orange">
                                  Chora
                                </span>
@@ -2141,7 +2161,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                            <div key={`follow_native_${album.id}`} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
                              <div className="aspect-square rounded-[2rem] overflow-hidden mb-3 border border-white/5 shadow-xl relative">
                                <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
-                               <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} />
+                               <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} onListenTogether={() => listenTogether(album)} />
                              </div>
                              <h4 className="text-[10px] font-black uppercase tracking-widest truncate">{album.title}</h4>
                              <p className="text-[8px] font-bold text-white/40 uppercase tracking-widest truncate">{album.artist}</p>
@@ -2519,7 +2539,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                           className="group text-left cursor-pointer p-3 bg-white/[0.03] border border-white/5 rounded-3xl hover:bg-white/[0.08] transition-all"
                         >
                            <div className="relative aspect-square rounded-2xl overflow-hidden mb-4 bg-black/40 flex items-center justify-center p-4 group-hover:scale-[1.02] transition-transform">
-                              <CoverShare id={pl.id} title={pl.title} artist={pl.authorName || 'Curator'} cover={pl.coverImage} playlist />
+                              <PlaylistCardActions id={pl.id} title={pl.title} artist={pl.authorName || 'Curator'} cover={pl.coverImage} onListenTogether={() => listenTogether(playlistAsAlbum(pl))} />
                               {pl.coverImage ? (
                                   <img src={thumb(coverGridSrc(pl), THUMB.card) || undefined} className="w-full h-full object-cover rounded-xl pointer-events-none" loading="lazy" decoding="async" />
                               ) : (
@@ -2811,7 +2831,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                     )}
 
                     {/* ── World Cup 2026 National Anthems ── */}
-                    <WcAnthemPlaylist onOpenAlbum={onSelectAlbum} />
+                    <WcAnthemPlaylist onOpenAlbum={onSelectAlbum} onListenTogether={listenTogether} />
 
                     {/* My Playlists */}
                     <div>
@@ -2980,7 +3000,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                               className="group cursor-pointer p-4 bg-white/[0.03] border border-white/5 rounded-3xl hover:bg-white/[0.08] transition-all text-center"
                             >
                               <div className="relative aspect-square rounded-2xl overflow-hidden mb-4 bg-black/40 flex items-center justify-center group-hover:scale-[1.02] transition-transform">
-                                <CoverShare id={pl.id} title={pl.title} artist={pl.authorName || 'Curator'} cover={pl.coverImage} playlist />
+                                <PlaylistCardActions id={pl.id} title={pl.title} artist={pl.authorName || 'Curator'} cover={pl.coverImage} onListenTogether={() => listenTogether(playlistAsAlbum(pl))} />
                                 {pl.coverImage
                                   ? <img src={thumb(coverGridSrc(pl), THUMB.card) || undefined} onError={onThumbError(pl.coverImage)} className="w-full h-full object-cover rounded-xl" loading="lazy" decoding="async" />
                                   : <ListMusic size={48} className="text-white/10 group-hover:text-small-orange transition-colors" />
@@ -3168,7 +3188,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                           <div key={album.id} onClick={() => onSelectAlbum(album)} className="group cursor-pointer">
                             <div className="aspect-square rounded-3xl overflow-hidden mb-4 shadow-2xl border border-white/5 relative">
                               <ThreeDImage src={thumb(coverGridSrc(album), THUMB.card)} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                              <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} />
+                              <CoverShare id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} playlist={(album as any).subType === 'PLAYLIST'} onListenTogether={() => listenTogether(album)} />
                               <div className="absolute bottom-2 left-2 flex items-center gap-1 px-2 py-1 bg-black/70 backdrop-blur-sm rounded-lg">
                                 <HeadphonesIcon size={9} className="text-white/70" />
                                 <span className="text-[9px] font-black text-white/70">{fmtPlays(album.playCount ?? 0)}</span>
@@ -3209,6 +3229,7 @@ const MusicView: React.FC<MusicViewProps> = ({ onBack, onSelectAlbum, onVisitUse
                               </div>
                               <h4 className="text-xs font-black uppercase tracking-widest truncate">{pl.title}</h4>
                               <p className="text-[9px] font-bold uppercase tracking-widest truncate" style={{ color: 'rgba(168,85,247,0.6)' }}>by {pl.curator}</p>
+                              <PlaylistActionBar id={`audius:album:${pl.id}`} title={pl.title} artist={pl.curator} cover={pl.artworkUrl} hint={false} className="pj-pl-compact mt-2" onListenTogether={() => listenTogetherAudius(pl)} />
                             </motion.div>
                           ))}
                         </AdaptiveGrid>

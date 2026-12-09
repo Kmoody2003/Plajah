@@ -141,7 +141,7 @@ const TEXT_TIPS: Record<string, Tip> = {
   "lorea":              { icon: "📚", label: "Lorea — Books", desc: "The digital library. Read books, comics, and graphic novels directly in your browser with the built-in reader." },
   "plajah labs":        { icon: "🔬", label: "Plajah Musecion", desc: "Science, engineering, and academia hub — research tools, living museum disciplines, and peer discussion for curious minds." },
   "radio":              { icon: "📻", label: "Radio", desc: "Live artist radio stations and curated broadcasts. Music that plays continuously like a real radio station." },
-  "live hub":           { icon: "🔴", label: "Live Hub", desc: "See everything happening live on the platform right now. Browse streams or go live yourself to your audience." },
+  "plajah tv":          { icon: "🔴", label: "Plajah TV", desc: "See everything happening live on the platform right now. Browse streams or go live yourself to your audience." },
   "clubs":              { icon: "🏛️", label: "Clubs", desc: "Community groups around shared interests — genres, artists, sports, topics. Join public clubs instantly." },
   "chat":               { icon: "💬", label: "Chats", desc: "Private and group messaging. Send text, voice notes, and drop music tracks directly into conversations." },
   "discussion":         { icon: "🗣️", label: "Discussion Boards", desc: "Open forum boards for community conversation. Post questions, opinions, and debates on any topic." },
@@ -413,7 +413,7 @@ const PAGE_FEATURES: Record<string, PageEntry> = {
     ],
   },
   LIVE_HUB: {
-    title: "Live Hub",
+    title: "Plajah TV",
     intro: "Browse active streams from creators you follow, or go live yourself to your audience in real-time.",
     tips: [
       { icon: "🔴", label: "Live Now", desc: "Cards with a red dot are actively broadcasting. Click any to watch." },

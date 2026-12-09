@@ -311,7 +311,7 @@ export function useLiveHubTvPlusSources(
       pushItem({
         id: `org-ch-${ch.key}`,
         title: ch.nowPlaying ? `${ch.name} · ${ch.nowPlaying}` : ch.name,
-        channelName: typeof ch.number === 'number' ? `Ch ${ch.number} · ${ch.name}` : `${ch.name} · Live Hub TV+`,
+        channelName: typeof ch.number === 'number' ? `Ch ${ch.number} · ${ch.name}` : `${ch.name} · Plajah TV`,
         speaker: org?.name || ch.name,
         number: ch.number,
         badgeText: typeof ch.number === 'number' ? `CH ${ch.number} · ORG TV+` : `ORG TV+ · CH ${idx + 1}`,

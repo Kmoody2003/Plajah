@@ -15,6 +15,8 @@ import {
 } from '../../services/chora/discoverCuration';
 import { chartMovement, mixShelf, plajahShareFor } from '../../services/chora/journeyShape';
 import EnergyCurve, { PLAJAH_DOT, AUDIUS_DOT } from './EnergyCurve';
+import { PlaylistCardActions } from './PlaylistActions';
+import { playlistAsAlbum, requestListenTogether } from '../../services/chora/playlistShare';
 
 const GRAD_BRAND = 'linear-gradient(135deg, #6B0099 0%, #D40055 100%)';
 const GLOW_BRAND = '0 6px 22px rgba(212,0,85,0.34)';
@@ -92,14 +94,14 @@ const ChoraDiscover: React.FC<Props> = ({
   };
 
   // ── Featured playlists: Plajah staff picks lead, Audius playlists for depth ──
-  type Shelf = { key: string; title: string; sub: string; cover?: string; native: boolean; open: () => void };
+  type Shelf = { key: string; id: string; title: string; artist: string; sub: string; cover?: string; native: boolean; open: () => void };
   const featured: Shelf[] = useMemo(() => {
     const native: Shelf[] = curatedPlaylists.map(pl => ({
-      key: `pl:${pl.id}`, title: pl.title, sub: pl.authorName ? `by ${pl.authorName}` : 'Plajah pick', cover: pl.coverImage || pl.coverUrl, native: true,
-      open: () => onSelectAlbum({ id: pl.id, ownerId: pl.ownerId, title: pl.title, artist: pl.authorName || 'Curator', coverImage: pl.coverImage || pl.coverUrl || '', tracks: pl.tracks || [], type: 'MUSIC', subType: 'PLAYLIST', createdAt: pl.timestamp, isPublic: true, description: pl.description || '', themeColor: '#6B0099' } as any),
+      key: `pl:${pl.id}`, id: pl.id, title: pl.title, artist: pl.authorName || 'Curator', sub: pl.authorName ? `by ${pl.authorName}` : 'Plajah pick', cover: pl.coverImage || pl.coverUrl, native: true,
+      open: () => onSelectAlbum(playlistAsAlbum(pl)),
     }));
     const audius: Shelf[] = audiusPlaylists.map(pl => ({
-      key: `apl:${pl.id}`, title: pl.title, sub: `${pl.curator} · ${pl.trackCount} songs`, cover: pl.artworkUrl, native: false, open: () => onPlayAudiusPlaylist(pl),
+      key: `apl:${pl.id}`, id: `audius:album:${pl.id}`, title: pl.title, artist: pl.curator, sub: `${pl.curator} · ${pl.trackCount} songs`, cover: pl.artworkUrl, native: false, open: () => onPlayAudiusPlaylist(pl),
     }));
     return mixShelf(native, audius, share, 10);
   }, [curatedPlaylists, audiusPlaylists, share, onSelectAlbum, onPlayAudiusPlaylist]);
@@ -186,11 +188,14 @@ const ChoraDiscover: React.FC<Props> = ({
         <div className="grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(160px, 46%), 1fr))' }}>
           {moments.map(m => (
             <button key={m.id} type="button" onClick={() => playMoment(m)} aria-label={`Play the ${m.label} journey`}
-              className="h-[120px] p-4 text-left flex flex-col justify-end transition-transform hover:-translate-y-0.5 relative"
+              className="pj-dark-stage group h-[140px] p-4 text-left flex flex-col justify-end overflow-hidden isolate transition-transform hover:-translate-y-0.5 relative"
               style={{ borderRadius: 24, background: `linear-gradient(160deg, ${m.tint}, rgba(255,255,255,0.03))`, border: m.seasonal ? '1px solid rgba(255,140,0,0.4)' : BORDER }}>
+              <img src={m.art} alt="" loading="lazy" decoding="async" className="absolute inset-0 -z-10 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" style={{ objectPosition: m.artFocus }} />
+              {/* Dark foot under the words, so they read on any picture in every theme. */}
+              <span aria-hidden="true" className="absolute inset-0 -z-10" style={{ background: 'linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,0.62) 66%, rgba(0,0,0,0.9) 100%)' }} />
               {momentBusy === m.id && <Loader2 size={16} className="animate-spin absolute top-4 right-4" />}
               <span className="text-white" style={{ ...display, fontWeight: 800, fontSize: 20 }}>{m.label}</span>
-              <span className="text-xs" style={{ color: m.seasonal ? '#FF8C00' : 'rgba(255,255,255,0.6)' }}>{m.sub}</span>
+              <span className="text-xs" style={{ color: m.seasonal ? '#FFB45A' : 'rgba(255,255,255,0.85)' }}>{m.sub}</span>
             </button>
           ))}
         </div>
@@ -202,14 +207,20 @@ const ChoraDiscover: React.FC<Props> = ({
           <div><Eyebrow>Chora × Audius</Eyebrow><div className="mt-1.5"><H2 id="chora-featured">Featured playlists</H2></div></div>
           <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(170px, 44%), 1fr))' }}>
             {featured.map(f => (
-              <button key={f.key} type="button" onClick={f.open} className="text-left flex flex-col gap-2 group">
-                <div className="aspect-square w-full overflow-hidden relative" style={{ borderRadius: 24, background: f.native ? GRAD_BRAND : 'linear-gradient(135deg,#00DAF3,#6B0099)' }}>
-                  {f.cover && <img src={f.cover} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />}
-                  <span className="absolute top-2.5 left-2.5"><SourceChip native={f.native} /></span>
+              <div key={f.key} className="min-w-0 relative group">
+                <button type="button" onClick={f.open} className="w-full text-left flex flex-col gap-2">
+                  <div className="aspect-square w-full overflow-hidden relative" style={{ borderRadius: 24, background: f.native ? GRAD_BRAND : 'linear-gradient(135deg,#00DAF3,#6B0099)' }}>
+                    {f.cover && <img src={f.cover} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />}
+                    <span className="absolute top-2.5 left-2.5"><SourceChip native={f.native} /></span>
+                  </div>
+                  <span className="text-white text-base truncate" style={{ ...display, fontWeight: 700 }}>{f.title}</span>
+                  <span className="text-[13px] text-white/60 truncate -mt-1">{f.sub}</span>
+                </button>
+                {/* Sits over the cover only; siblings of the open button, never nested inside it. */}
+                <div className="absolute top-0 inset-x-0 aspect-square pointer-events-none">
+                  <PlaylistCardActions id={f.id} title={f.title} artist={f.artist} cover={f.cover} onListenTogether={() => { requestListenTogether(f.id); f.open(); }} />
                 </div>
-                <span className="text-white text-base truncate" style={{ ...display, fontWeight: 700 }}>{f.title}</span>
-                <span className="text-[13px] text-white/60 truncate -mt-1">{f.sub}</span>
-              </button>
+              </div>
             ))}
           </div>
         </section>

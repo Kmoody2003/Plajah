@@ -549,7 +549,7 @@ const LeafPlayer: React.FC<LeafPlayerProps> = props => {
                 ))}
                 {props.onOpenLiveTv && (
                   <button type="button" className="ev-leaf-row" onClick={props.onOpenLiveTv}>
-                    <span className="ev-leaf-rowtitle">Watch in Live TV+</span>
+                    <span className="ev-leaf-rowtitle">Watch in Plajah TV</span>
                   </button>
                 )}
                 <p className="ev-leaf-fine">

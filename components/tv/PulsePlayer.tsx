@@ -106,6 +106,26 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     const paletteFor = (t: PulseTrack): PulsePalette =>
       buildPulsePalette(station.seed, t.seed, { keyPc: t.keyPc, isVyra: t.isVyraSet, styleHueBias: t.style.hueBias });
     let palette = paletteFor(station.track);
+
+    const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const governor = new FlashGovernor({ calm: calmMotion });
+    // Initialize WebGL before wiring `showFor` / `station.start()` — `station.start()` fires
+    // `onTrack` synchronously, which reads `gl2` inside `showFor`. Declaring `gl2` below
+    // `station.start()` threw a TDZ ReferenceError ("Cannot access 'Z' before initialization").
+    const glOpts = { antialias: false, alpha: false, powerPreference: 'low-power' as const };
+    const gl2 = station.audioTier === 'tv-fast' ? null : (canvas.getContext('webgl2', glOpts) as WebGL2RenderingContext | null);
+    // WebGL2 runs every WebGL1 call, so the scenes and NoteField treat either as WebGL1.
+    const gl = (gl2 ?? canvas.getContext('webgl', glOpts)) as WebGLRenderingContext | null;
+    const pulseProg = gl ? createProgram(gl) : null;
+    const U = pulseProg?.U ?? null;
+    let field: NoteFieldRenderer | null = null;
+    try { field = gl ? new NoteFieldRenderer(gl) : null; } catch (e) { console.warn('[pulse] NoteField unavailable here:', e); }
+    let nfFrame: NoteFieldFrame | undefined;
+    // The visualizer library, loaded in the background the first time a WebGL2 screen starts.
+    let lib: { renderer: LibraryRenderer; bySet: Map<string, LibraryWork[]> } | null = null;
+    let spec: ScoreSpectrum | undefined;
+    if (gl2) void loadLibrary().then((l) => { if (alive) lib = { renderer: new LibraryRenderer(gl2, l.kit), bySet: l.bySet }; }).catch((e) => console.warn('[pulse] library unavailable:', e));
+
     // The VJ council's show for each song. A low-power screen gets the all-NoteField version.
     const shows = new WeakMap<PulseTrack, VjShow>();
     const showFor = (t: PulseTrack): VjShow => {
@@ -129,24 +149,6 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     station.setMuted(mutedRef.current);
     void audio.resume().catch(() => {});
     void station.start().catch((e) => { if (alive) setFailed(String((e as Error)?.message ?? e)); });
-
-    const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const governor = new FlashGovernor({ calm: calmMotion });
-    // WebGL2 when the screen has it: it still runs the WebGL1 scenes and NoteField, and it can also
-    // play the visualizer library. Low-power screens stay on WebGL1 and never load the library.
-    const glOpts = { antialias: false, alpha: false, powerPreference: 'low-power' as const };
-    const gl2 = station.audioTier === 'tv-fast' ? null : (canvas.getContext('webgl2', glOpts) as WebGL2RenderingContext | null);
-    // WebGL2 runs every WebGL1 call, so the scenes and NoteField treat either as WebGL1.
-    const gl = (gl2 ?? canvas.getContext('webgl', glOpts)) as WebGLRenderingContext | null;
-    const pulseProg = gl ? createProgram(gl) : null;
-    const U = pulseProg?.U ?? null;
-    let field: NoteFieldRenderer | null = null;
-    try { field = gl ? new NoteFieldRenderer(gl) : null; } catch (e) { console.warn('[pulse] NoteField unavailable here:', e); }
-    let nfFrame: NoteFieldFrame | undefined;
-    // The visualizer library, loaded in the background the first time a WebGL2 screen starts.
-    let lib: { renderer: LibraryRenderer; bySet: Map<string, LibraryWork[]> } | null = null;
-    let spec: ScoreSpectrum | undefined;
-    if (gl2) void loadLibrary().then((l) => { if (alive) lib = { renderer: new LibraryRenderer(gl2, l.kit), bySet: l.bySet }; }).catch((e) => console.warn('[pulse] library unavailable:', e));
     let cueNow: VjCue | null = null;
     let cuePrev: VjCue | null = null;
     let cueMix = 1;

@@ -17,7 +17,7 @@ import { getTvHome, setTvHome, type TvHomeView } from '../services/tvCapabilitie
  */
 
 const HOME_OPTIONS: { id: TvHomeView; label: string; blurb: string }[] = [
-  { id: 'LIVE_HUB',  label: 'Live TV+', blurb: 'Channels, on the moment you turn on' },
+  { id: 'LIVE_HUB',  label: 'Plajah TV', blurb: 'Channels, on the moment you turn on' },
   { id: 'MOVIES_TV', label: 'Cinema',  blurb: 'Films and series' },
   { id: 'MUSIC',     label: 'Chora',  blurb: 'Music and radio' },
   { id: 'VIDEOS',    label: 'Reello', blurb: 'Videos and shorts' },

@@ -83,7 +83,7 @@ const MenuShell: React.FC<{
   if (typeof document === 'undefined') return null;
   return createPortal(
     <div ref={ref} role="dialog" aria-label={label}
-      className="fixed z-[220] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
+      className="fixed z-[9990] flex flex-col rounded-2xl border shadow-2xl overflow-hidden"
       style={{ left: pos.left, top: pos.top, width: Math.min(width, window.innerWidth - 20), maxHeight: pos.maxH, background: 'rgba(14,10,22,0.98)', borderColor: 'rgba(208,188,255,0.28)', boxShadow: '0 24px 70px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.04)', backdropFilter: 'blur(14px)' }}>
       {children}
     </div>,

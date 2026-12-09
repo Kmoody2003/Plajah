@@ -1765,7 +1765,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             </label>
           )}
           <SheetToggle on={asChannel} onToggle={() => setAsChannel(v => !v)} icon={<Radio size={18} />}
-            title="Show as a live channel" hint="List this stream as its own channel in the Live Hub guide." />
+            title="Show as a live channel" hint="List this stream as its own channel in the Plajah TV guide." />
           <SheetToggle on={interruptFast} onToggle={() => setInterruptFast(v => !v)} icon={<Zap size={18} />}
             title="Interrupt my FAST channel" hint="Cut your channel over to this stream. Viewers are told they're being pre-empted." />
             {pendingRec && (
@@ -2356,7 +2356,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
                   <div className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${addToChannel ? 'bg-[#36c5f0]/20 text-[#36c5f0]' : 'bg-white/8 text-white/40'}`}><Monitor size={18} /></div>
                   <div className="flex-1 min-w-0 text-left">
                     <p className="text-[12px] font-black text-white">Add to my FAST channel</p>
-                    <p className="text-[10px] text-white/45 leading-snug">Schedules the replay onto your channel in the Live Hub guide.</p>
+                    <p className="text-[10px] text-white/45 leading-snug">Schedules the replay onto your channel in the Plajah TV guide.</p>
                   </div>
                   <div className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 ${addToChannel ? 'bg-[#36c5f0]' : 'bg-white/15'}`}>
                     <div className={`w-5 h-5 rounded-full bg-white transition-transform ${addToChannel ? 'translate-x-4' : ''}`} />

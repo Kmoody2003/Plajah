@@ -20,7 +20,7 @@
 // set up since 1998.
 
 import type { LayerContent, LayerSlot, LiveStack, MaskSpec, TransformSpec } from './showModel';
-import { isWindowsApp, postNativeMessage } from '../windowsBridgeService';
+import { isWindowsApp, onNativeMessage, postNativeMessage } from '../windowsBridgeService';
 import { allowedSlots, LAYER_ORDER } from './showModel';
 import { getProgramEpochMs } from './programBus';
 import {
@@ -210,11 +210,13 @@ export class OutputRouter {
   private channel: BroadcastChannel | null = null;
   private windows = new Map<string, Window>();
   private busClearingMasks = new Map<string, Set<LayerSlot>>();
-  /** Native (WinUI) output windows — no Window ref, the shell owns them. */
+  /** Native (WinUI) output windows — tracked alongside Window refs so OS-level closes stay synced. */
   private nativeOpen = new Set<string>();
+  private unsubNative: (() => void) | null = null;
   private lastStack: LiveStack = {};
   private lastTimers?: Record<string, number>;
   private lastTake?: ProgramTake;
+  private peerSeen = false;
   private seq = 0;
   outputs: AmboOutput[] = [];
 
@@ -224,6 +226,16 @@ export class OutputRouter {
       this.channel = new BroadcastChannel(AMBO_CHANNEL);
       this.channel.addEventListener('message', this.onChannelMessage);
     } catch { this.channel = null; }
+    if (isWindowsApp()) {
+      try {
+        this.unsubNative = onNativeMessage((msg: any) => {
+          if (msg?.type === 'OUTPUT_WINDOW_CLOSED' && typeof msg.outputId === 'string') {
+            this.nativeOpen.delete(msg.outputId);
+            this.windows.delete(msg.outputId);
+          }
+        });
+      } catch { /* */ }
+    }
   }
 
   add(output: AmboOutput): void {
@@ -280,9 +292,23 @@ export class OutputRouter {
   /** Broadcast the live stack to every open output window. */
   send(stack: LiveStack, timers?: Record<string, number>, take?: ProgramTake): void {
     this.lastStack = stack;
-    this.lastTimers = timers;
+    if (timers !== undefined) this.lastTimers = timers;
     if (take) this.lastTake = take;
     this.post();
+  }
+
+  /** Lightweight 1 Hz timer tick — updates stage/timer readouts without cloning the full stack. */
+  sendTimers(timers: Record<string, number>): void {
+    this.lastTimers = timers;
+    if (this.openCount() === 0 && !this.peerSeen) return;
+    try {
+      this.channel?.postMessage({
+        type: 'STATE',
+        seq: ++this.seq,
+        timers,
+        at: Date.now(),
+      } satisfies OutputMessage);
+    } catch { /* */ }
   }
 
   /**
@@ -317,12 +343,28 @@ export class OutputRouter {
 
   /** An output window just came up and is asking for the current state. */
   private onChannelMessage = (e: MessageEvent) => {
-    if ((e.data as { type?: string } | null)?.type === 'HELLO') this.post();
+    if ((e.data as { type?: string } | null)?.type === 'HELLO') {
+      this.peerSeen = true;
+      this.post();
+    }
   };
 
-  /** The ?amboOut= URL every output loads — same origin, so BroadcastChannel reaches it. */
-  static outputUrl(id: string): string {
-    return `${location.origin}${location.pathname}?amboOut=${encodeURIComponent(id)}`;
+  /**
+   * The ?amboOut= URL every output loads — same origin, so BroadcastChannel and
+   * window.opener reach it. Uses /index.html in the Windows app (where the virtual
+   * host maps static files from wwwroot/ and SPA routes like /profile/<uid> 404).
+   */
+  static outputUrl(id: string, opts?: { displayIndex?: number; title?: string }): string {
+    const basePath = isWindowsApp() || (typeof location !== 'undefined' && location.pathname.endsWith('/index.html'))
+      ? '/index.html'
+      : '/';
+    const params = new URLSearchParams();
+    params.set('amboOut', id);
+    if (opts?.displayIndex != null && Number.isFinite(opts.displayIndex)) {
+      params.set('amboDisplay', String(opts.displayIndex));
+    }
+    if (opts?.title) params.set('amboTitle', opts.title);
+    return `${location.origin}${basePath}?${params.toString()}`;
   }
 
   /**
@@ -335,19 +377,31 @@ export class OutputRouter {
    */
   openWindow(output: AmboOutput, screens?: Array<{ left: number; top: number; width: number; height: number }>): boolean {
     if (typeof window === 'undefined') return false;
-    const url = OutputRouter.outputUrl(output.id);
 
-    // Windows app: a native borderless window on the target display, loading
-    // the SAME-ORIGIN ?amboOut= page in the main WebView2 environment. An
-    // inline NavigateToString page has an opaque origin and never receives the
-    // BroadcastChannel — that is why the projector showed nothing.
+    const existing = this.windows.get(output.id);
+    if (existing && !existing.closed) { existing.focus(); return true; }
+
+    // Windows app: open via window.open(?amboOut=…&amboDisplay=…&amboTitle=…) FIRST so
+    // MainWindow's NewWindowRequested attaches a borderless fullscreen WinUI Window on the
+    // target display with e.NewWindow — keeping window.opener LIVE in the same renderer
+    // process for direct zero-copy GPU canvas output (no WebRTC streaming). Falls back to
+    // OPEN_OUTPUT_WINDOW only if window.open returns null.
     if (isWindowsApp()) {
+      const displayIndex = output.screenIndex ?? output.displayIndex ?? 1;
+      const title = output.name || 'Stage Output';
+      const url = OutputRouter.outputUrl(output.id, { displayIndex, title });
+      const w = window.open(url, `ambo_${output.id}`, 'popup=yes,menubar=no,toolbar=no,location=no,status=no');
+      if (w) {
+        this.windows.set(output.id, w);
+        this.nativeOpen.add(output.id);
+        return true;
+      }
       postNativeMessage({
         type: 'OPEN_OUTPUT_WINDOW',
         outputId: output.id,
-        displayIndex: output.screenIndex ?? 1,
+        displayIndex,
         feedUrl: url,
-        title: output.name || 'Stage Output',
+        title,
         // 0×0 = cover the whole display. This is the WINDOW, not the bus format: passing the
         // bus's (often stale 1920×1080) size pinned the window to 16:9 on any other screen.
         width: 0,
@@ -357,9 +411,7 @@ export class OutputRouter {
       return true;
     }
 
-    const existing = this.windows.get(output.id);
-    if (existing && !existing.closed) { existing.focus(); return true; }
-
+    const url = OutputRouter.outputUrl(output.id);
     const s = output.screenIndex != null ? screens?.[output.screenIndex] : undefined;
     const baseFeatures = 'popup=yes,menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=no';
     const features = s
@@ -383,16 +435,28 @@ export class OutputRouter {
 
   /** Is this output's window open right now? */
   isOpen(id: string): boolean {
-    if (this.nativeOpen.has(id)) return true;
     const w = this.windows.get(id);
-    return !!w && !w.closed;
+    if (w) {
+      if (!w.closed) return true;
+      this.windows.delete(id);
+      this.nativeOpen.delete(id);
+      return false;
+    }
+    return this.nativeOpen.has(id);
   }
 
   /** How many output windows are actually open — the real count, not intent. */
   openCount(): number {
-    let n = this.nativeOpen.size;
-    for (const w of this.windows.values()) if (w && !w.closed) n++;
-    return n;
+    const open = new Set<string>(this.nativeOpen);
+    for (const [id, w] of [...this.windows.entries()]) {
+      if (w && !w.closed) open.add(id);
+      else {
+        this.windows.delete(id);
+        this.nativeOpen.delete(id);
+        open.delete(id);
+      }
+    }
+    return open.size;
   }
 
   dispose(): void {
@@ -404,6 +468,8 @@ export class OutputRouter {
       });
     } catch {}
     for (const id of [...this.windows.keys(), ...this.nativeOpen]) this.closeWindow(id);
+    try { this.unsubNative?.(); } catch { /* */ }
+    this.unsubNative = null;
     try {
       this.channel?.removeEventListener('message', this.onChannelMessage);
       this.channel?.close();
@@ -448,7 +514,7 @@ export function subscribeToStudio(onState: Listener): () => void {
     const m = e.data as OutputMessage;
     if (!m) return;
     if (m.type === 'STATE') { gotState = true; onState(m); }
-    else if (m.type === 'CLOSE') onState(m);
+    else if (m.type === 'CLOSE' || (m as any).type === 'IDENTIFY_DISPLAY') onState(m);
   };
   ch.addEventListener('message', handler);
   // Ask for the current state — this window may have opened after the last

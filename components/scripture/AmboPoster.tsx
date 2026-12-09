@@ -48,7 +48,7 @@ export const AmboPoster: React.FC<{
   seekPct?: number;
   /** A full-size image with no thumbnail (local file): shown as a small cached copy, not decoded full-size per tile. */
   imageSrc?: string;
-}> = ({ label, cover, videoSrc, gradient, kind = 'other', seekPct = 10, imageSrc }) => {
+}> = React.memo(({ label, cover, videoSrc, gradient, kind = 'other', seekPct = 10, imageSrc }) => {
   const [ref, near] = useNearScreen<HTMLDivElement>();
   // One small JPEG per file, made once and shared (services/ambo/localThumbs) — a grid of
   // hundreds of clips no longer starts hundreds of video decoders.
@@ -112,6 +112,6 @@ export const AmboPoster: React.FC<{
       )}
     </div>
   );
-};
+});
 
 export default AmboPoster;

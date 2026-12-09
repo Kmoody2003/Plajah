@@ -58,7 +58,7 @@ export interface LineupRow {
  *  "is this number one of the known static rows" without duplicating the list. */
 export const LINEUP_ROWS: LineupRow[] = [
   // Live leads the rail because it is the home screen (getTvHome) — what you land on is first.
-  { num: '41+', name: 'Live TV+', view: 'LIVE_HUB', group: 'live' },
+  { num: '41+', name: 'Plajah TV', view: 'LIVE_HUB', group: 'live' },
   { num: '1', name: 'Cinema', view: 'MOVIES_TV', group: 'apps' },
   { num: '2', name: 'Chora', view: 'MUSIC', group: 'apps' },
   { num: '3', name: 'Reello', view: 'VIDEOS', group: 'apps' },

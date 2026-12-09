@@ -73,7 +73,7 @@ const isNativeAndroid = (): boolean => {
 // ── TargetNavigator targets — keep in sync with MatterContract.TARGETS (MatterCasting.kt) ──
 export const MATTER_TARGETS: ReadonlyArray<{ id: number; name: string }> = [
   { id: 0, name: 'Home' },
-  { id: 1, name: 'Live TV' },
+  { id: 1, name: 'Plajah TV' },
   { id: 2, name: 'Movies & TV' },
   { id: 3, name: 'Reello' },
   { id: 4, name: 'Search' },

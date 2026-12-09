@@ -85,6 +85,8 @@ test('tabs and makers go to the right places', () => {
   assert.equal(experienceView((resolvePlace('elevate', false) as any).slug), 'PLAJAH_ELEVATE');
   assert.equal(experienceView((resolvePlace('fabula', true) as any).slug), 'FABULA');
   assert.equal(experienceView((resolvePlace('build', true) as any).slug), 'PLAJAH_BUILD');
+  assert.deepEqual(resolvePlace('tv', true), { kind: 'navigate', target: 'LIVE_HUB' });
+  assert.deepEqual(resolvePlace('tv', false), { kind: 'navigate', target: 'LIVE_HUB' });
   assert.deepEqual(resolvePlace('doc', true), { kind: 'event', name: 'plajah:openTela', detail: { newDoc: true } });
   markSocialReturn('elevate');
   assert.equal(readSocialReturn()?.app, 'elevate');

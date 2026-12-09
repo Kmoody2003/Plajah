@@ -8,6 +8,7 @@ import {
   calculateAspectRatio,
   autoDetectOutputResolution,
   makeOutput,
+  OutputRouter,
   type DetectedScreenInfo,
   type AmboOutput,
 } from '../services/ambo/outputRouter';
@@ -203,4 +204,64 @@ describe('Intelligent Visualizer Scaling & Master Program Bus Mirroring', () => 
     assert.equal(getProgramBusCanvas(), null);
   });
 });
+
+describe('Direct Secondary Output Routing & Lightweight Timer Sync', () => {
+  test('OutputRouter.outputUrl strips stale SPA routes so WinUI virtual host never hits 404', () => {
+    const prevWin = (globalThis as any).window;
+    const prevLoc = (globalThis as any).location;
+    try {
+      // Simulate signed-in WinUI shell where App.tsx called history.replaceState(..., '/profile/uid_123')
+      (globalThis as any).location = { origin: 'https://plajah.com', pathname: '/profile/uid_123' };
+      (globalThis as any).window = { __PLAJAH_WINUI__: true, location: (globalThis as any).location };
+
+      const winUrl = OutputRouter.outputUrl('out_pgm', { displayIndex: 1, title: 'Main Screen' });
+      assert.equal(winUrl, 'https://plajah.com/index.html?amboOut=out_pgm&amboDisplay=1&amboTitle=Main+Screen');
+
+      // Standard web browser should target root '/' rather than '/profile/uid_123'
+      (globalThis as any).window = { location: (globalThis as any).location };
+      const webUrl = OutputRouter.outputUrl('out_pgm');
+      assert.equal(webUrl, 'https://plajah.com/?amboOut=out_pgm');
+    } finally {
+      if (prevWin === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = prevWin;
+      if (prevLoc === undefined) delete (globalThis as any).location;
+      else (globalThis as any).location = prevLoc;
+    }
+  });
+
+  test('OutputRouter.sendTimers skips idle broadcasts and posts timer-only ticks when an output is active', () => {
+    const sent: any[] = [];
+    const listeners: Array<(e: any) => void> = [];
+    const prevBC = (globalThis as any).BroadcastChannel;
+    try {
+      (globalThis as any).BroadcastChannel = class FakeBC {
+        addEventListener(type: string, cb: (e: any) => void) { if (type === 'message') listeners.push(cb); }
+        removeEventListener() {}
+        postMessage(msg: any) { sent.push(msg); }
+        close() {}
+      };
+      const router = new OutputRouter([makeOutput('PROGRAM', 'Main')]);
+      // No open windows or peers yet -> skipped (zero overhead)
+      router.sendTimers({ elapsed: 41 });
+      assert.equal(sent.length, 0);
+
+      // Simulate an output window connecting with HELLO -> triggers initial STATE sync
+      for (const cb of listeners) cb({ data: { type: 'HELLO' } });
+      assert.equal(sent.length, 1);
+
+      // Next 1 Hz tick posts timer-only payload without re-sending stack/outputs
+      router.sendTimers({ elapsed: 42 });
+      assert.equal(sent.length, 2);
+      assert.equal(sent[1].type, 'STATE');
+      assert.deepEqual(sent[1].timers, { elapsed: 42 });
+      assert.equal('stack' in sent[1], false);
+      assert.equal('outputs' in sent[1], false);
+      router.dispose();
+    } finally {
+      if (prevBC === undefined) delete (globalThis as any).BroadcastChannel;
+      else (globalThis as any).BroadcastChannel = prevBC;
+    }
+  });
+});
+
 

@@ -1394,7 +1394,7 @@ const LiveTvPlus: React.FC<{
       <div className="fixed inset-0 z-[60] bg-[#04050a] text-white flex flex-col items-center justify-center gap-4">
         <Tv size={48} className="text-white/20" />
         <p className="text-white/50 font-bold">No live channels right now.</p>
-        <button onClick={onOpenClassic || onBack} className="px-5 py-2.5 rounded-xl bg-white/10 text-[12px] font-black uppercase tracking-widest">Open the Live Hub</button>
+        <button onClick={onOpenClassic || onBack} className="px-5 py-2.5 rounded-xl bg-white/10 text-[12px] font-black uppercase tracking-widest">Open Plajah TV</button>
       </div>
     );
   }

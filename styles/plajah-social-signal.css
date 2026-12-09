@@ -46,7 +46,8 @@
   border-radius: var(--pj-radius-full); background: var(--pj-grad-warm); color: #fff; font: 700 14px/1 var(--font-display);
 }
 .pj-social-create:hover { filter: brightness(1.1); }
-.pj-social-seg { display: inline-flex; padding: 3px; border: 1px solid var(--m3-border); border-radius: var(--pj-radius-full); background: rgba(255,255,255,.045); }
+/* Scrolls rather than pushing Sources off the row when the tabs don't fit. */
+.pj-social-seg { display: inline-flex; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px; border: 1px solid var(--m3-border); border-radius: var(--pj-radius-full); background: rgba(255,255,255,.045); }
 .pj-social-seg button { padding: 6px 16px; border-radius: var(--pj-radius-full); color: rgba(255,255,255,.6); font: 600 14px/1.2 var(--font-display); white-space: nowrap; }
 .pj-social-seg button:hover { color: #fff; }
 .pj-social-seg button[aria-current="page"] { background: #F3EFF8; color: #111; }

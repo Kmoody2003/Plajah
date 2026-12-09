@@ -205,7 +205,7 @@ const PostLinkBanner: React.FC<{ url: string }> = ({ url }) => {
     >
       <LinkIcon size={11} className="text-small-orange/60 shrink-0" />
       <span className="text-[10px] font-black uppercase tracking-widest text-white/50 shrink-0 group-hover:text-white/80 transition-colors">
-        {channelTarget ? 'PLAJAH LIVE TV' : choraTarget ? 'PLAJAH CHORA' : domain}
+        {channelTarget ? 'PLAJAH TV' : choraTarget ? 'PLAJAH CHORA' : domain}
       </span>
       <span className="text-[9px] text-white/20 truncate flex-1 min-w-0 font-mono group-hover:text-white/35 transition-colors">
         {url}

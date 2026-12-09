@@ -1653,7 +1653,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
 
         {/* Favorite Live TV+ channels — same area as the radio presets */}
         {(isOwnProfile || ((profile.favoriteChannels as any)?.length ?? 0) > 0) && (
-          <ProfileFold title="Favorite channels" hint="Live TV+" count={(profile.favoriteChannels as any)?.length ?? 0} accent="linear-gradient(135deg,#6B0099,#D40055)">
+          <ProfileFold title="Favorite channels" hint="Plajah TV" count={(profile.favoriteChannels as any)?.length ?? 0} accent="linear-gradient(135deg,#6B0099,#D40055)">
         <FavoriteChannelsRow favorites={profile.favoriteChannels} isOwnProfile={isOwnProfile} ownerUid={profile.uid} />
           </ProfileFold>
         )}

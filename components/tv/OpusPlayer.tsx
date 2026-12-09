@@ -29,7 +29,7 @@ import { OpusSmartLightingBridge } from '../../services/opus/smartLightingSync';
 import { buildConcertItemScore, nextAfterFinished, onAirJoinPoint, type PlannedConcertItem } from '../../services/opus/schedule';
 import { fnv1a } from '../../services/opus/symphonyComposer';
 import { OpusTelaLowerThirdController, buildOpusLowerThirdTexts } from '../../services/opus/telaBroadcastLowerThird';
-import type { OpusScore } from '../../services/opus/types';
+import type { OpusRigId, OpusScore } from '../../services/opus/types';
 import { useResumeAudio } from './useResumeAudio';
 
 const ART_CYCLE_MS = 18_000;
@@ -142,24 +142,30 @@ export const OpusPlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) => 
     host.voiceEnabled = !mutedRef.current;
     hostRef.current = host;
 
-    // Mount 3D 12-Venue Concert Stage behind the Tela Broadcast Lower Third
+    // Mount 3D 12-Venue Concert Stage on the next animation frame so audio fetch + WASM worker boot
+    // starts immediately without blocking behind synchronous hall/piano/PMREM construction!
     let stage: OrchestraHallStage3D | null = null;
+    let stageMountRaf = 0;
     if (stage3dRef.current) {
-      try {
-        stage = new OrchestraHallStage3D(stage3dRef.current, {
-          onDirectorChange: (st) => {
-            if (alive) setSpotlightLabel(`CAM ${st.cameraNum} · ${st.motionStyle} · ${st.focusRigLabel}`);
-          },
-          onLightingCue: (cue, hallId, focusRig) => {
-            if (alive) setSyncHex(cue.hex);
-            smartBridge.pushCue(cue, { hallId, focusRig, energy: engine.liveVisualState.dynamicEnergy });
-          },
-        });
-        stage.setVenueHall(activeHallRef.current);
-        stageInstanceRef.current = stage;
-      } catch {
-        setStage3dActive(false);
-      }
+      const stageHost = stage3dRef.current;
+      stageMountRaf = requestAnimationFrame(() => {
+        if (!alive) return;
+        try {
+          stage = new OrchestraHallStage3D(stageHost, {
+            onDirectorChange: (st) => {
+              if (alive) setSpotlightLabel(`CAM ${st.cameraNum} · ${st.motionStyle} · ${st.focusRigLabel}`);
+            },
+            onLightingCue: (cue, hallId, focusRig) => {
+              if (alive) setSyncHex(cue.hex);
+              smartBridge.pushCue(cue, { hallId, focusRig, energy: engine.liveVisualState.dynamicEnergy });
+            },
+          });
+          stage.setVenueHall(activeHallRef.current);
+          stageInstanceRef.current = stage;
+        } catch {
+          setStage3dActive(false);
+        }
+      });
     }
 
     const seed = deviceSeed();
@@ -249,13 +255,24 @@ export const OpusPlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) => 
       }
     }, 2000);
 
-    const feedStage = () => {
+    let cachedRigsScoreId = '';
+    let cachedWorkRigs: OpusRigId[] = [];
+    let lastTelemetryMs = 0;
+    const feedStage = (nowMs: number) => {
       if (!alive) return;
       rafId = requestAnimationFrame(feedStage);
-      const cur = scoreRef.current;
-      const isPlaying = audio.state === 'running';
-      const tSec = cur ? Math.max(0, Math.min(cur.durationSec, audio.currentTime - workStartAudioRef.current)) : 0;
-      if (stage) {
+      if (stage && nowMs - lastTelemetryMs >= 30) {
+        lastTelemetryMs = nowMs;
+        const cur = scoreRef.current;
+        const isPlaying = audio.state === 'running';
+        const tSec = cur ? Math.max(0, Math.min(cur.durationSec, audio.currentTime - workStartAudioRef.current)) : 0;
+        if (cur && cur.id !== cachedRigsScoreId) {
+          cachedRigsScoreId = cur.id;
+          cachedWorkRigs = cur.movements.flatMap((m) => m.rigs);
+        } else if (!cur && cachedRigsScoreId) {
+          cachedRigsScoreId = '';
+          cachedWorkRigs = [];
+        }
         const vis = engine.liveVisualState;
         const mov = cur ? activeMovementAndSection(cur, tSec).movement : null;
         const liveNotes = cur && isPlaying ? sampleLiveNotesAt(cur.events, tSec) : undefined;
@@ -264,7 +281,7 @@ export const OpusPlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) => 
           bpm: mov?.bpm ?? 96,
           chairLevels: vis.chairLevels,
           activeRigs: vis.activeRigs,
-          workRigs: cur ? cur.movements.flatMap((m) => m.rigs) : [],
+          workRigs: cachedWorkRigs,
           dynamicEnergy: vis.dynamicEnergy,
           playing: isPlaying,
           applauding: applaudingRef.current,
@@ -273,12 +290,13 @@ export const OpusPlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) => 
           score: cur ?? undefined,
         });
       }
-      telaControllerRef.current?.renderFrame(performance.now());
+      telaControllerRef.current?.renderFrame(nowMs);
     };
     rafId = requestAnimationFrame(feedStage);
 
     return () => {
       alive = false;
+      cancelAnimationFrame(stageMountRaf);
       cancelAnimationFrame(rafId);
       window.clearInterval(clockTimer);
       window.clearTimeout(nextTimer);

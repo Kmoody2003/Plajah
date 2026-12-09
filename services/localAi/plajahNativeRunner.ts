@@ -94,7 +94,12 @@ export async function executePlajahNativeTask(
   });
 
   // ── PRIORITY 1: Plajah Native GPU Sidecar on port 51122 or local server proxy ──
-  const sidecarEndpoints = ['http://127.0.0.1:51122/generate'];
+  // FLUX Klein runs only in the Tela Diffusion Runtime (51123); the sidecar has no Klein weights and would quietly
+  // substitute SDXL Turbo, so a Klein request goes to Tela's engine first.
+  const kleinTask = /klein/i.test(String(task.modelId || ''));
+  const sidecarEndpoints = kleinTask
+    ? ['http://127.0.0.1:51123/generate', 'http://127.0.0.1:51122/generate']
+    : ['http://127.0.0.1:51122/generate'];
   if (typeof window !== 'undefined' && window.location?.origin && !window.location.origin.includes('51122')) {
     sidecarEndpoints.push(`${window.location.origin}/api/local-ai/generate`);
   }

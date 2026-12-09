@@ -1150,8 +1150,22 @@ export interface OrchestraHallStageCallbacks {
   onLightingCue?: (cue: ConcertLightingCue, hallId: ConcertHallId, focusRig: OpusRigId | null) => void;
 }
 
-/** The channel's film look: the hall is drawn at 24 frames a second. */
-const FILM_FRAME_MS = 1000 / 24;
+/** Smooth broadcast cadence per governor level (30 fps = exact 2:1 on 60 Hz, 4:1 on 120 Hz; never drops to 12 fps). */
+const OPUS_CADENCE_FPS = [30, 30, 30, 24, 18] as const;
+const FILM_FRAME_MS = 1000 / OPUS_CADENCE_FPS[0];
+
+function detectOpusGpuTier(renderer: THREE.WebGLRenderer): 'low' | 'mid' | 'high' {
+  try {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)).toLowerCase();
+    if (/swiftshader|llvmpipe|software|basic render/.test(name)) return 'low';
+    if (/nvidia|geforce|rtx|radeon rx|radeon pro|quadro rtx/.test(name)) return 'high';
+    return 'mid';
+  } catch {
+    return 'mid';
+  }
+}
 
 export class OrchestraHallStage3D {
   readonly container: HTMLElement;
@@ -1168,6 +1182,8 @@ export class OrchestraHallStage3D {
   private readonly sheetCanvases: Record<SheetPartGroup, HTMLCanvasElement>;
   private readonly sheetTextures: Record<SheetPartGroup, THREE.CanvasTexture>;
   private lastSheetRenderKey = '';
+  private pendingSheetJob: { parts: SheetPartGroup[]; score: OpusScore; movement: ReturnType<typeof activeMovementAndSection>['movement']; timeSec: number } | null = null;
+  private gpuTier: 'low' | 'mid' | 'high' = 'mid';
 
   // Dynamic Plajah Lighting Director rig (`lightShowEngine.ts` CueList -> 5 stage zones + Smart Home!)
   private readonly hemiLight: THREE.HemisphereLight;
@@ -1296,13 +1312,15 @@ export class OrchestraHallStage3D {
     this.sheetTextures = sTex;
 
     // 1. WebGLRenderer calibrated for dark, moody, high-contrast live concert cinema + auto-focus DoF!
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
-    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false, stencil: false });
+    this.gpuTier = detectOpusGpuTier(this.renderer);
+    const dpr = window.devicePixelRatio || 1;
+    this.basePixelRatio = this.gpuTier === 'high' ? Math.min(dpr, 1.5) : this.gpuTier === 'mid' ? Math.min(dpr, 1.0) : Math.min(dpr, 0.85);
     this.renderer.setPixelRatio(this.basePixelRatio);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = this.gpuTier !== 'low';
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
@@ -1319,29 +1337,32 @@ export class OrchestraHallStage3D {
 
     this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.15, 95);
 
-    // 2b. Cinematic Camera Depth of Field (`EffectComposer` -> `RenderPass` -> `BokehPass` -> `OutputPass`)
-    // Automatically tracks focal distance & lens aperture per broadcast camera (creamy telephoto bokeh on
-    // Cam 4/5/7 soloists, crisp optical depth on wide master hall shots)!
-    try {
-      const w0 = Math.max(2, container.clientWidth || 1280);
-      const h0 = Math.max(2, container.clientHeight || 720);
-      const pr0 = this.renderer.getPixelRatio();
-      const comp = new EffectComposer(this.renderer, makeDepthComposerTarget(Math.round(w0 * pr0), Math.round(h0 * pr0)));
-      comp.setSize(w0, h0);
-      comp.addPass(new RenderPass(this.scene, this.camera));
-      const bokeh = new SceneDepthBokehPass(this.camera, {
-        focus: 3.2,
-        aperture: 0.00035,
-        maxblur: 0.0085,
-      });
-      comp.addPass(bokeh);
-      comp.addPass(new OutputPass());
-      this.composer = comp;
-      this.bokehPass = bokeh;
-    } catch (err) {
-      console.warn('[opus-stage] Depth of Field BokehPass unavailable — falling back to direct render:', err);
-      this.composer = null;
-      this.bokehPass = null;
+    // 2b. Cinematic Camera Depth of Field (`EffectComposer` -> `RenderPass` -> `SceneDepthBokehPass` -> `OutputPass`)
+    // Only allocate the full-res HalfFloat + DepthTexture bokeh composer on discrete GPUs; integrated
+    // and mobile GPUs render straight to screen for fast startup and stutter-free visuals.
+    this.dofEnabled = this.gpuTier === 'high';
+    if (this.dofEnabled) {
+      try {
+        const w0 = Math.max(2, container.clientWidth || 1280);
+        const h0 = Math.max(2, container.clientHeight || 720);
+        const pr0 = this.renderer.getPixelRatio();
+        const comp = new EffectComposer(this.renderer, makeDepthComposerTarget(Math.round(w0 * pr0), Math.round(h0 * pr0)));
+        comp.setSize(w0, h0);
+        comp.addPass(new RenderPass(this.scene, this.camera));
+        const bokeh = new SceneDepthBokehPass(this.camera, {
+          focus: 3.2,
+          aperture: 0.00035,
+          maxblur: 0.0085,
+        });
+        comp.addPass(bokeh);
+        comp.addPass(new OutputPass());
+        this.composer = comp;
+        this.bokehPass = bokeh;
+      } catch (err) {
+        console.warn('[opus-stage] Depth of Field BokehPass unavailable — falling back to direct render:', err);
+        this.composer = null;
+        this.bokehPass = null;
+      }
     }
 
     // 3. Dramatic Theatrical Concert Lighting Rig + Visible Volumetric Follow-Spot Beam
@@ -1470,6 +1491,7 @@ export class OrchestraHallStage3D {
     this.resize();
 
     this.lastPerfMs = performance.now();
+    this.perfLevelChangedMs = this.lastPerfMs;
     this.rafId = requestAnimationFrame(this.tick);
   }
 
@@ -1496,7 +1518,7 @@ export class OrchestraHallStage3D {
     return this.activeHallId;
   }
 
-  /** Engrave live sheet music for the active work & current measure onto all 6 stage part folios! */
+  /** Engrave live sheet music for the active work & current measure onto all 6 stage part folios (1 per frame to prevent spikes). */
   updateLiveSheetMusic(score: OpusScore, timeSec: number): void {
     const { movement } = activeMovementAndSection(score, timeSec);
     const bpm = Math.max(40, movement?.bpm ?? 96);
@@ -1507,11 +1529,24 @@ export class OrchestraHallStage3D {
     if (key === this.lastSheetRenderKey) return;
     this.lastSheetRenderKey = key;
 
-    const parts: SheetPartGroup[] = ['conductor', 'violin', 'lowStrings', 'winds', 'brass', 'piano'];
-    for (const part of parts) {
-      renderLiveSheetMusicPage(this.sheetCanvases[part], score, movement, timeSec, part);
-      this.sheetTextures[part].needsUpdate = true;
+    this.pendingSheetJob = {
+      parts: ['conductor', 'violin', 'lowStrings', 'winds', 'brass', 'piano'],
+      score,
+      movement,
+      timeSec,
+    };
+  }
+
+  private pumpOneSheetFolio(): void {
+    const job = this.pendingSheetJob;
+    if (!job || job.parts.length === 0) {
+      this.pendingSheetJob = null;
+      return;
     }
+    const part = job.parts.shift()!;
+    renderLiveSheetMusicPage(this.sheetCanvases[part], job.score, job.movement, job.timeSec, part);
+    this.sheetTextures[part].needsUpdate = true;
+    if (job.parts.length === 0) this.pendingSheetJob = null;
   }
 
   private buildConductorOnPodium(
@@ -1737,12 +1772,16 @@ export class OrchestraHallStage3D {
     }
 
     const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-    const budget = cores >= 8 ? 34 : cores >= 4 ? 20 : 10;
+    const tierCap = this.gpuTier === 'high' ? 20 : this.gpuTier === 'mid' ? 14 : 8;
+    const budget = Math.min(tierCap, cores >= 8 ? 20 : cores >= 4 ? 14 : 8);
     const targets = queue.slice(0, budget);
 
-    const nextFrame = () => new Promise<void>((resolve) => {
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
-      else setTimeout(resolve, 16);
+    // Let the first rendered frames and opening audio chunk settle before hydrating heavy skinned avatars.
+    await new Promise<void>((r) => setTimeout(r, 450));
+    if (this.disposed) return;
+
+    const pauseBetween = (ms: number) => new Promise<void>((resolve) => {
+      setTimeout(resolve, ms);
     });
 
     for (let slot = 0; slot < targets.length; slot++) {
@@ -1802,7 +1841,7 @@ export class OrchestraHallStage3D {
         // Keep fast proxy body intact if a single hydration fails
         console.warn(`[opus-stage] avatar hydration failed for ${m.rigId}:`, err);
       }
-      await nextFrame();
+      await pauseBetween(slot < 4 ? 120 : 180);
     }
   }
 
@@ -2118,16 +2157,16 @@ export class OrchestraHallStage3D {
 
   private tick = (nowMs: number): void => {
     if (this.disposed) return;
-    // 24 fps film look (12 fps at the governor's last step). Frames are paced against a fixed
-    // grid so a 60 Hz screen gets the steady 2-3-2-3 film cadence, not random drops.
-    const frameIv = FILM_FRAME_MS * (this.perfLevel >= 4 ? 2 : 1);
-    if (this.nextFrameAt > 0 && nowMs < this.nextFrameAt - 4) {
+    // Smooth broadcast cadence (30 -> 24 -> 18 fps), exact 2:1 divisor of 60 Hz with zero 3:2 pulldown judder.
+    const frameIv = 1000 / OPUS_CADENCE_FPS[Math.min(OPUS_CADENCE_FPS.length - 1, this.perfLevel)];
+    if (this.nextFrameAt > 0 && nowMs < this.nextFrameAt - 3) {
       this.rafId = requestAnimationFrame(this.tick);
       return;
     }
-    this.nextFrameAt = this.nextFrameAt > 0 && nowMs - this.nextFrameAt < frameIv ? this.nextFrameAt + frameIv : nowMs + frameIv;
+    this.nextFrameAt = this.nextFrameAt > 0 && nowMs - this.nextFrameAt < frameIv * 2 ? this.nextFrameAt + frameIv : nowMs + frameIv;
     const tickStart = performance.now();
     this.governFrameBudget(nowMs, frameIv);
+    this.pumpOneSheetFolio();
     const dt = Math.max(0.001, Math.min(0.08, (nowMs - this.lastPerfMs) * 0.001));
     this.lastPerfMs = nowMs;
     this.animClock += dt;
@@ -2368,11 +2407,14 @@ export class OrchestraHallStage3D {
       this.pendingBatchRoots.length = 0;
     }
     this.batcher.sync();
-    this.venueBatcher.sync();
+    // Venue architecture is static once rebuilt (rebuild() already synced it) — skip per-frame static walk.
     this.cullOffscreenAvatars();
-    // One shadow-map pass per frame (with auto-update the composer's extra render calls redid it);
-    // past governor level 2 the governor refreshes it every 6th frame instead.
-    if (this.perfLevel < 2) this.renderer.shadowMap.needsUpdate = true;
+    // Refresh shadow map at half cadence on top tiers (every 2nd frame) and every 6th frame past level 2.
+    this.frameNo++;
+    if (this.renderer.shadowMap.enabled) {
+      const shadowEvery = this.perfLevel < 2 ? 2 : 6;
+      if (this.frameNo % shadowEvery === 1) this.renderer.shadowMap.needsUpdate = true;
+    }
     this.renderer.info.reset();
     this.frameStats.passes.length = 0;
     this.frameStats.shadowCalls = 0;
@@ -2410,29 +2452,30 @@ export class OrchestraHallStage3D {
 
   private governFrameBudget(nowMs: number, frameIv: number): void {
     if (this.lastPerfMs > 0) {
-      const raw = Math.min(3000, Math.max(0, nowMs - this.lastPerfMs));
-      this.frameEmaMs = this.frameEmaMs * 0.85 + raw * 0.15;
+      const raw = Math.max(0, nowMs - this.lastPerfMs);
+      // Ignore isolated hydration or hidden-tab stalls (> 3x period) so startup avatar loads never
+      // poison frameEmaMs and pin the governor at low quality.
+      if (raw < frameIv * 3) {
+        this.frameEmaMs = this.frameEmaMs * 0.88 + raw * 0.12;
+      }
     }
     const since = nowMs - this.perfLevelChangedMs;
     let next = this.perfLevel;
-    // Drawn frames arrive late (GPU-bound) or the frame's own work eats most of the 24 fps budget
-    // (CPU-bound; the main thread must stay free to schedule the audio): shed a step. Climb back
-    // only when a frame costs a small part of the 24 fps budget, and not within 30 s.
-    const late = this.frameEmaMs > frameIv * 1.7;
-    const heavy = this.costEmaMs > FILM_FRAME_MS * 0.6;
-    if ((late || heavy) && since > 2500 && this.perfLevel < 4) next = this.perfLevel + 1;
-    else if (!late && this.costEmaMs < FILM_FRAME_MS * 0.25 && since > 30_000 && this.perfLevel > 0) next = this.perfLevel - 1;
+    // Drawn frames arrive late (GPU-bound) or the frame's own work eats most of the frame budget
+    // (CPU-bound; the main thread must stay free to schedule the audio): shed a step.
+    const late = this.frameEmaMs > frameIv * 1.65;
+    const heavy = this.costEmaMs > frameIv * 0.65;
+    if ((late || heavy) && since > 3000 && this.perfLevel < 4) next = this.perfLevel + 1;
+    else if (!late && this.costEmaMs < frameIv * 0.28 && since > 20_000 && this.perfLevel > 0) next = this.perfLevel - 1;
     if (next !== this.perfLevel) {
       this.perfLevel = next;
       this.perfLevelChangedMs = nowMs;
-      const pr = next >= 3 ? Math.min(this.basePixelRatio, 0.67) : this.basePixelRatio;
+      const pr = next >= 3 ? Math.min(this.basePixelRatio, 0.72) : this.basePixelRatio;
       if (this.renderer.getPixelRatio() !== pr) {
         this.renderer.setPixelRatio(pr);
         this.composer?.setPixelRatio(pr);
       }
     }
-    // Live shadows off: refresh them a few times a second instead of every frame.
-    if (this.perfLevel >= 2 && this.frameNo++ % 6 === 0) this.renderer.shadowMap.needsUpdate = true;
   }
 
   /** Depress the exact sounding MIDI keys (`21..108`) on the 9-ft Steinway Concert Grand! */

@@ -37,6 +37,11 @@ window.addEventListener('unhandledrejection', (e: any) => {
 // We short-circuit here and mount only the ProgramOutView clone, lazily so it
 // never weighs on the main bundle.
 const ProgramOutView = React.lazy(() => import('./components/plajahPixels/components/ProgramOutView'));
+// Plajah Stage physical output window (?amboOut=<id>) & secondary operator console (?amboOp=1).
+// Mounted directly before FullApp / GlobalPlayerProvider / Firebase so second screens open
+// immediately with zero platform-shell overhead.
+const AmboOutputWindow = React.lazy(() => import('./components/scripture/AmboOutputWindow'));
+const AmboOperatorWindow = React.lazy(() => import('./components/scripture/AmboOperatorWindow'));
 // Teleprompter talent window — opened by the Operator Console at ?role=prompter.
 // Its OWN minimal entry (like ProgramOut): render only the scrolling Prompter,
 // which syncs to the operator over a same-origin BroadcastChannel.
@@ -413,10 +418,29 @@ function dismissBootSplash(): void {
 const search = new URLSearchParams(window.location.search);
 let deferBootSplash = false;
 const isProgramOut = search.get('programOut') === '1';
+const amboOutId = search.get('amboOut');
+const isAmboOp = !!search.get('amboOp');
 const isUlLab = search.get('ullab') === '1';
 const isPrompterWindow = search.get('role') === 'prompter';
 
-if (isProgramOut) {
+if (amboOutId) {
+  // Stage physical display output — composite / direct GPU mirror only, no platform shell.
+  root.render(
+    <ErrorBoundary>
+      <React.Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#000' }} />}>
+        <AmboOutputWindow outputId={amboOutId} />
+      </React.Suspense>
+    </ErrorBoundary>
+  );
+} else if (isAmboOp) {
+  root.render(
+    <ErrorBoundary>
+      <React.Suspense fallback={<div style={{ width: '100vw', height: '100vh', background: '#000' }} />}>
+        <AmboOperatorWindow />
+      </React.Suspense>
+    </ErrorBoundary>
+  );
+} else if (isProgramOut) {
   // External display / video-wall clone — composite only, no platform shell.
   root.render(
     <ErrorBoundary>

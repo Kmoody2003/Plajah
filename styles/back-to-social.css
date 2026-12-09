@@ -10,3 +10,6 @@
 .pj-back-to-social > button:first-child:hover { color: var(--pj-lilac, #D0BCFF); }
 .pj-back-to-social-x { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; color: rgba(255,255,255,.55); }
 .pj-back-to-social-x:hover { background: rgba(255,255,255,.1); color: #fff; }
+
+/* The full player bar (components/CommandPlayer.tsx, 76px) owns the bottom edge: sit above it. */
+body:has(.pj-transport-full) .pj-back-to-social { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }

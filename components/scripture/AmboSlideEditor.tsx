@@ -28,6 +28,7 @@ import {
 } from '../../services/ambo/slideEditorGeometry';
 import { ensureFontsForObjects, fontCss } from '../../services/tela/telaFonts';
 import { classifyFile } from '../../services/ambo/mediaLibrary';
+import { AmboDropdownPortal } from './AmboDropdownPortal';
 import { thumbFromCanvas } from '../../services/ambo/templateLibrary';
 import { AmboSlideTemplateGallery } from './AmboSlideTemplateGallery';
 import { AmboSaveTemplateDialog, type TemplatePayload } from './AmboSaveTemplateDialog';
@@ -58,10 +59,13 @@ const Sep = () => <span className="w-px h-5 mx-1 flex-none" style={{ background:
 const MenuCtx = React.createContext<{ menu: string | null; setMenu: (m: string | null) => void }>({ menu: null, setMenu: () => {} });
 const MenuBtn: React.FC<{ id: string; title: string; icon: React.ReactNode; children: React.ReactNode }> = ({ id, title, icon, children }) => {
   const { menu, setMenu } = React.useContext(MenuCtx);
+  const btnRef = useRef<HTMLButtonElement>(null);
   return (
     <div className="relative" onPointerDown={e => e.stopPropagation()}>
-      <button type="button" title={title} aria-label={title} aria-haspopup="menu" aria-expanded={menu === id} onClick={() => setMenu(menu === id ? null : id)} className={`${tb} gap-1 flex items-center`} style={menu === id ? { background: 'rgba(208,188,255,.22)' } : undefined}>{icon}<ChevronDown size={11} className="opacity-50" /></button>
-      {menu === id && <div role="menu" className="absolute left-0 top-9 z-50 min-w-[170px] rounded-lg p-1 shadow-2xl" style={{ background: 'rgba(16,13,28,.98)', border: `1px solid ${line2}` }}>{children}</div>}
+      <button ref={btnRef} type="button" title={title} aria-label={title} aria-haspopup="menu" aria-expanded={menu === id} onClick={() => setMenu(menu === id ? null : id)} className={`${tb} gap-1 flex items-center`} style={menu === id ? { background: 'rgba(208,188,255,.22)' } : undefined}>{icon}<ChevronDown size={11} className="opacity-50" /></button>
+      <AmboDropdownPortal open={menu === id} anchorRef={btnRef} onClose={() => setMenu(null)} className="min-w-[170px] rounded-lg p-1 shadow-2xl text-white" style={{ background: 'rgba(16,13,28,.98)', border: `1px solid ${line2}` }}>
+        <div role="menu">{children}</div>
+      </AmboDropdownPortal>
     </div>
   );
 };

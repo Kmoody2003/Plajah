@@ -1,3 +1,4 @@
+import '../styles/command-player.css';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1,
@@ -28,6 +29,10 @@ const PANEL = 'rgba(20,13,32,0.92)';
 const PANEL_SOLID = 'rgba(20,13,32,1)';
 const BRAND_GRADIENT = 'linear-gradient(90deg,#6B0099 0%,#D40055 55%,#FF8C00 100%)';
 const HAIRLINE = 'rgba(255,255,255,0.08)';
+// Player colours. Fallbacks are the dark look; styles/command-player.css swaps them on Light/Pastel.
+const FG = 'var(--tp-fg, rgba(255,255,255,0.82))';
+const MUTED = 'var(--tp-muted, rgba(255,255,255,0.55))';
+const PLAY_STYLE = { background: 'var(--tp-play-bg, #fff)', color: 'var(--tp-play-fg, #0A0410)' };
 
 export interface CommandPlayerProps {
   variant: 'full' | 'nano';
@@ -72,7 +77,7 @@ const IconBtn: React.FC<IconBtnProps> = ({ onClick, title, active, accent, size 
     style={{
       width: size,
       height: size,
-      color: active ? (accent || CYAN) : 'rgba(255,255,255,0.82)',
+      color: active ? (accent || `var(--tp-accent, ${CYAN})`) : FG,
       background: active ? `${accent || CYAN}1f` : 'transparent',
       border: active ? `1px solid ${accent || CYAN}55` : '1px solid transparent',
     }}
@@ -92,13 +97,13 @@ const Scrubber: React.FC<ScrubberProps> = ({ currentTime, duration, onSeek, comp
   const pct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   return (
     <div className="flex items-center gap-2 w-full" style={{ fontSize: 11 }}>
-      <span style={{ color: 'rgba(255,255,255,0.55)', minWidth: 34, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+      <span style={{ color: MUTED, minWidth: 34, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
         {fmtTime(currentTime)}
       </span>
       <div className="relative flex-1" style={{ height: compact ? 14 : 18 }}>
         <div
           className="absolute rounded-full"
-          style={{ left: 0, right: 0, top: '50%', transform: 'translateY(-50%)', height: 4, background: 'rgba(255,255,255,0.14)' }}
+          style={{ left: 0, right: 0, top: '50%', transform: 'translateY(-50%)', height: 4, background: 'var(--tp-track, rgba(255,255,255,0.14))' }}
         />
         <div
           className="absolute rounded-full pointer-events-none"
@@ -112,11 +117,11 @@ const Scrubber: React.FC<ScrubberProps> = ({ currentTime, duration, onSeek, comp
           value={Math.min(currentTime, duration || 0)}
           onChange={(e) => onSeek(parseFloat(e.target.value))}
           aria-label="Seek"
-          className="absolute inset-0 w-full appearance-none bg-transparent cursor-pointer"
+          className="pj-seek absolute inset-0 w-full appearance-none bg-transparent cursor-pointer"
           style={{ height: '100%', margin: 0 }}
         />
       </div>
-      <span style={{ color: 'rgba(255,255,255,0.55)', minWidth: 34, fontVariantNumeric: 'tabular-nums' }}>
+      <span style={{ color: MUTED, minWidth: 34, fontVariantNumeric: 'tabular-nums' }}>
         {fmtTime(duration)}
       </span>
     </div>
@@ -445,13 +450,13 @@ const FullBar: React.FC<CommandPlayerProps & { onOpenSheet: () => void; onOpenCa
 
   return (
     <div
-      className="w-full flex items-center gap-3 px-3 sm:px-4"
+      className="pj-transport pj-transport-full pj-own-theme w-full flex items-center gap-3 px-3 sm:px-4"
       style={{
         height: 76,
-        background: PANEL,
+        background: `var(--tp-bg, ${PANEL})`,
         backdropFilter: 'blur(20px)',
-        borderTop: `1px solid ${HAIRLINE}`,
-        color: '#fff',
+        borderTop: `1px solid var(--tp-line, ${HAIRLINE})`,
+        color: 'var(--tp-text, #fff)',
       }}
     >
       {/* left: cover + meta → open stage */}
@@ -468,7 +473,7 @@ const FullBar: React.FC<CommandPlayerProps & { onOpenSheet: () => void; onOpenCa
         />
         <span className="flex flex-col min-w-0 text-left">
           <span className="truncate" style={{ fontWeight: 600, fontSize: 13.5 }}>{title}</span>
-          <span className="truncate" style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.55)' }}>{artist}</span>
+          <span className="truncate" style={{ fontSize: 11.5, color: MUTED }}>{artist}</span>
         </span>
       </button>
 
@@ -483,9 +488,9 @@ const FullBar: React.FC<CommandPlayerProps & { onOpenSheet: () => void; onOpenCa
             title={p.isPlaying ? 'Pause' : 'Play'}
             aria-label={p.isPlaying ? 'Pause' : 'Play'}
             className="flex items-center justify-center rounded-full"
-            style={{ width: 44, height: 44, background: '#fff', color: '#0A0410' }}
+            style={{ width: 44, height: 44, ...PLAY_STYLE }}
           >
-            {p.isPlaying ? <Pause size={20} fill="#0A0410" /> : <Play size={20} fill="#0A0410" style={{ marginLeft: 2 }} />}
+            {p.isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />}
           </button>
           <IconBtn size={36} title="Next" onClick={() => p.next()}><SkipForward size={19} /></IconBtn>
           <IconBtn
@@ -511,7 +516,7 @@ const FullBar: React.FC<CommandPlayerProps & { onOpenSheet: () => void; onOpenCa
             onChange={(e) => p.setVolume(parseFloat(e.target.value))}
             aria-label="Volume"
             className="flex-1 appearance-none cursor-pointer"
-            style={{ height: 4, borderRadius: 4, background: `linear-gradient(90deg, ${CYAN} ${p.volume * 100}%, rgba(255,255,255,0.15) ${p.volume * 100}%)` }}
+            style={{ height: 4, borderRadius: 4, background: `linear-gradient(90deg, ${CYAN} ${p.volume * 100}%, var(--tp-track, rgba(255,255,255,0.15)) ${p.volume * 100}%)` }}
           />
         </div>
         <IconBtn
@@ -556,7 +561,7 @@ const NanoCard: React.FC<CommandPlayerProps & { onOpenSheet: () => void; onOpenC
 
   return (
     <div
-      className="w-full rounded-card overflow-hidden flex flex-col"
+      className="pj-transport pj-own-theme w-full rounded-card overflow-hidden flex flex-col"
       style={{ background: 'var(--glass-3)', backdropFilter: 'blur(var(--glassmorphism-blur, 20px))', border: '1px solid var(--border-color)', color: 'var(--text-primary)', boxShadow: 'var(--pj-elev-3)' }}
     >
       {/* album art with real 3D flip */}
@@ -622,7 +627,7 @@ const NanoCard: React.FC<CommandPlayerProps & { onOpenSheet: () => void; onOpenC
       {/* meta */}
       <div className="px-4 text-center">
         <div className="truncate" style={{ fontWeight: 700, fontSize: 14 }}>{title}</div>
-        <div className="truncate" style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.55)' }}>{artist}</div>
+        <div className="truncate" style={{ fontSize: 11.5, color: MUTED }}>{artist}</div>
       </div>
 
       {/* mini visualizer (analyser-driven, reduced-motion aware) */}
@@ -644,9 +649,9 @@ const NanoCard: React.FC<CommandPlayerProps & { onOpenSheet: () => void; onOpenC
           title={p.isPlaying ? 'Pause' : 'Play'}
           aria-label={p.isPlaying ? 'Pause' : 'Play'}
           className="flex items-center justify-center rounded-full"
-          style={{ width: 46, height: 46, background: '#fff', color: '#0A0410' }}
+          style={{ width: 46, height: 46, ...PLAY_STYLE }}
         >
-          {p.isPlaying ? <Pause size={21} fill="#0A0410" /> : <Play size={21} fill="#0A0410" style={{ marginLeft: 2 }} />}
+          {p.isPlaying ? <Pause size={21} fill="currentColor" /> : <Play size={21} fill="currentColor" style={{ marginLeft: 2 }} />}
         </button>
         <IconBtn size={36} title="Next" onClick={() => p.next()}><SkipForward size={18} /></IconBtn>
       </div>

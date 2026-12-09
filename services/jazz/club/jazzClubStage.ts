@@ -59,7 +59,8 @@ export interface ClubStats {
   bodies: number;
 }
 
-const CADENCE = [24, 24, 24, 24, 18];
+// 30 fps is an exact 2:1 divisor of 60 Hz (and 4:1 of 120 Hz), avoiding 24 fps 3:2 pulldown judder.
+const CADENCE = [30, 30, 24, 24, 18];
 const SCALE = [1, 1, 0.8, 0.67, 0.6];
 
 function gpuTier(renderer: THREE.WebGLRenderer): 'low' | 'mid' | 'high' {
@@ -190,8 +191,8 @@ export class JazzClubStage {
       (this.mats.bandFront as THREE.MeshStandardMaterial).needsUpdate = true;
     }
     this.singer.setVenue(spec);
-    // the singer is dressed in the background once the band has had its turn, ready for her first song
-    if (!this.singerTimer) this.singerTimer = window.setTimeout(() => { if (!this.disposed) void this.singer.preload(); }, 12000);
+    // Warm the singer once the front line has started loading, ready for her first song without waiting 12 s
+    if (!this.singerTimer) this.singerTimer = window.setTimeout(() => { if (!this.disposed) void this.singer.preload(); }, 4500);
     room.setAccent(tune.style?.look.glow ?? '#6aa0ff');
     const rigs = [...new Set(tune.events.map((e) => e.rig))].sort();
     const key = `${spec.id}|${rigs.join(',')}`;

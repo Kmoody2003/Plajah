@@ -30,7 +30,7 @@ import AriaMark from './aria/AriaMark';
 type ViewId = string;
 
 type IconProps = { size?: number; className?: string; style?: React.CSSProperties };
-export interface NavDest { id: ViewId; label: string; icon: React.ComponentType<IconProps>; requiresUser?: boolean; }
+export interface NavDest { id: ViewId; label: string; icon: React.ComponentType<IconProps>; requiresUser?: boolean; /** old names that search should still find */ keywords?: string; }
 export interface NavSection { key: string; icon: React.ComponentType<IconProps>; items: NavDest[]; }
 
 // ── Plajah brand-gradient icon treatment ──────────────────────────────────────
@@ -70,7 +70,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'GAMES', label: 'Games', icon: Gamepad2 },
     { id: 'GLOBAL_PHOTOS', label: 'Photos', icon: Camera },
     { id: 'BOOKS', label: 'Lorea', icon: BookOpen },
-    { id: 'LIVE_HUB', label: 'Live Hub', icon: Sparkles },
+    { id: 'LIVE_HUB', label: 'Plajah TV', icon: Sparkles, keywords: 'live hub live tv' },
     { id: 'PPV_EVENTS', label: 'Live Events', icon: Ticket },
   ]},
   { key: 'Sports & News', icon: Trophy, items: [
@@ -279,7 +279,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [] as NavDest[];
-    return ALL_DESTS.filter(d => (!d.requiresUser || hasUser) && allowed(d.id) && (d.label.toLowerCase().includes(q)));
+    return ALL_DESTS.filter(d => (!d.requiresUser || hasUser) && allowed(d.id) && (d.label.toLowerCase().includes(q) || d.keywords?.includes(q)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, hasUser, allowedIds]);
 
@@ -392,6 +392,16 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
               WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent', WebkitTextFillColor: 'transparent',
             }}>P</span>
           </button>
+          {hasUser && (
+            <button onClick={() => go('USER_PROFILE')} title="My profile" aria-label="Open my profile"
+              aria-current={view === 'USER_PROFILE' ? 'page' : undefined}
+              className="relative w-10 h-10 shrink-0 rounded-full overflow-hidden grid place-items-center mb-1 transition-transform hover:scale-[1.06] active:scale-95 bg-white/[0.10]"
+              style={{ boxShadow: view === 'USER_PROFILE' ? '0 0 0 2px #D40055' : '0 0 0 1.5px rgba(255,255,255,.22)' }}>
+              {avatarUrl
+                ? <UserAvatar uid={auth.currentUser?.uid} src={avatarUrl} alt="" className="w-full h-full object-cover" />
+                : <User size={18} className="text-white" />}
+            </button>
+          )}
           {homeOrg && onOpenHomeOrg && (
             <button onClick={() => { setLauncher(false); setFlyoutOpen(false); onOpenHomeOrg(homeOrg.id); }}
               title={`${homeOrg.name} (your org home)`} aria-label={`Back to ${homeOrg.name}`}

@@ -66,7 +66,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
   { id: 'BUSINESS_DASHBOARD', label: 'Plajah Business', group: 'Creator Tools' },
   { id: 'TERRA', label: 'Terra', group: 'Creator Tools' },
   { id: 'AD_PACKAGES', label: 'Promote', group: 'Creator Tools' },
-  { id: 'LIVE_HUB', label: 'Live Hub', group: 'Creator Tools' },
+  { id: 'LIVE_HUB', label: 'Plajah TV', group: 'Creator Tools' },
   { id: 'FABULA', label: 'Fabula', group: 'Creator Tools' },
   { id: 'PLAJAH_FORGE', label: 'Plajah Forge', group: 'Creator Tools' },
   { id: 'PLAJAH_BUILD', label: 'Plajah Build', group: 'Creator Tools' },

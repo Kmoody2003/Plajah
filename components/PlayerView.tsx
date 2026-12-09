@@ -42,6 +42,8 @@ import { useUniversalMultiSelect } from '../hooks/useUniversalMultiSelect';
 import { createParty, createPartyPoll, partyShareUrl, planDriftCorrection } from '../services/partyService';
 import { autoPollDue, buildAutoPoll } from '../services/partyEngagement';
 import PartyBar from './party/PartyBar';
+import { PlaylistActionBar, PartyInvite } from './chora/PlaylistActions';
+import { isShareablePlaylist, takeListenTogether } from '../services/chora/playlistShare';
 import { canPlayFull, PREVIEW_SECONDS } from '../services/musicAccess';
 import { useParty } from '../hooks/useParty';
 import useContextMenu from './ui/ContextMenu';
@@ -623,18 +625,37 @@ const PlayerView: React.FC<PlayerViewProps> = ({
 
   const startListeningParty = useCallback(async () => {
     try {
-      const track = globalTrack || album?.tracks?.[currentTrackIndex] || album?.tracks?.[0];
+      // Something else may be playing (a playlist card starts a party before its first song): the
+      // room opens on THIS release, never on another one's track and position.
+      const playingMine = !!globalTrack && !!album?.tracks?.some(t => t.id === globalTrack.id);
+      if (!playingMine && globalIsPlaying) pause();
+      const track = (playingMine ? globalTrack : null) || album?.tracks?.[currentTrackIndex] || album?.tracks?.[0];
       const id = await createParty({
         kind: 'LISTEN',
         content: { type: 'ALBUM', id: album.id, title: album.title, thumbnail: album.coverImage },
-        initial: { isPlaying: globalIsPlaying, positionSec: globalCurrentTime || 0, contentId: track?.id, trackIndex: currentTrackIndex },
+        initial: { isPlaying: playingMine && globalIsPlaying, positionSec: playingMine ? globalCurrentTime || 0 : 0, contentId: track?.id, trackIndex: currentTrackIndex },
       });
       setActivePartyId(id);
+      // Playlists show the invite strip under the room instead of popping the system share sheet.
+      if (isShareablePlaylist(album)) return;
       const url = partyShareUrl(id);
       if (navigator.share) navigator.share({ title: `Listen to “${album.title}” with me on Plajah`, url }).catch(() => {});
       else navigator.clipboard?.writeText(url).catch(() => {});
     } catch (e) { console.error('start listening party failed', e); }
-  }, [album, globalTrack, globalIsPlaying, globalCurrentTime, currentTrackIndex]);
+  }, [album, globalTrack, globalIsPlaying, globalCurrentTime, currentTrackIndex, pause]);
+
+  const hostListeningParty = useCallback(() => {
+    if (auth.currentUser) startListeningParty();
+    else alert('Sign in to host a listening party.');
+  }, [startListeningParty]);
+
+  // A "Listen together" tap on a playlist card opens the page, then the room opens here.
+  const shareablePlaylist = isShareablePlaylist(album);
+  useEffect(() => {
+    if (isPreview || !takeListenTogether(album.id)) return;
+    hostListeningParty();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [album.id]);
 
   // HOST: "Start together" — 3-2-1 for everyone, then play the current (or first) track.
   const startListeningTogether = useCallback(() => {
@@ -2021,12 +2042,16 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                 <ListPlus size={18} />
               </button>
             )}
-            {!isPreview && !activePartyId && (
-              <button type="button" onClick={() => auth.currentUser ? startListeningParty() : alert('Sign in to host a listening party.')} aria-label="Listen together" title="Start a listening party" className="w-[52px] h-[52px] rounded-full grid place-items-center border border-white/25 text-white">
+            {!isPreview && !activePartyId && !shareablePlaylist && (
+              <button type="button" onClick={hostListeningParty} aria-label="Listen together" title="Start a listening party" className="w-[52px] h-[52px] rounded-full grid place-items-center border border-white/25 text-white">
                 <Users size={18} />
               </button>
             )}
           </div>
+        )}
+
+        {shareablePlaylist && !isPreview && !activePartyId && (
+          <PlaylistActionBar id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} onListenTogether={hostListeningParty} className="pj-pl-stage relative z-20 mx-3 mt-1 mb-2 shrink-0" />
         )}
 
         {/* Listening party (phone): the room sits right under the player — status bar, then the chat at a
@@ -2047,6 +2072,9 @@ const PlayerView: React.FC<PlayerViewProps> = ({
               chatLayout="inline"
               defaultChatOpen
             />
+            {shareablePlaylist && party.isHost && !party.ended && (
+              <PartyInvite url={partyShareUrl(activePartyId)} title={album.title} cover={album.coverImage} className="pj-pl-stage" />
+            )}
             {partyNeedsTap && party.isFollower && !partyLockedTrack && (
               <button onClick={() => { resume(); setPartyNeedsTap(false); blockedTriesRef.current = 0; }}
                 className="w-full px-4 py-3 rounded-full text-xs font-display font-black uppercase tracking-widest text-white"
@@ -3192,6 +3220,9 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                     chatLayout="side"
                     defaultChatOpen={typeof window !== 'undefined' && window.innerWidth >= 1024}
                   />
+                )}
+                {activePartyId && shareablePlaylist && party.isHost && !party.ended && (
+                  <PartyInvite url={partyShareUrl(activePartyId)} title={album.title} cover={album.coverImage} />
                 )}
                 {activePartyId && partyNeedsTap && party.isFollower && !partyLockedTrack && (
                   <button onClick={() => { resume(); setPartyNeedsTap(false); blockedTriesRef.current = 0; }}
@@ -4456,6 +4487,10 @@ const PlayerView: React.FC<PlayerViewProps> = ({
             topRight={cinemaStageNow === 'VISUALIZER' ? <div className="uppercase font-display">{fxSelectorEl}</div> : <ChoraQualityButton className="p-2" />}
           />
 
+          {shareablePlaylist && !isPreview && !activePartyId && (
+            <PlaylistActionBar id={album.id} title={album.title} artist={album.artist} cover={album.coverImage} onListenTogether={hostListeningParty} className="mx-12 mt-3" />
+          )}
+
           {lyricLaneEl(true)}
 
           <div className="grid gap-12 px-12 pt-3 pb-16" style={{ gridTemplateColumns: 'minmax(0, 1fr) 400px' }}>
@@ -4543,7 +4578,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
               )}
 
               {deckPartyEl}
-              {!activePartyId && !isPreview && (
+              {!activePartyId && !isPreview && !shareablePlaylist && (
                 <div className="rounded-3xl px-5 py-4 flex items-center gap-4 border" style={{ background: 'linear-gradient(135deg, rgba(107,0,153,0.32), rgba(212,0,85,0.16))', borderColor: 'rgba(208,188,255,0.22)' }}>
                   <Users size={20} className="shrink-0 text-[#D0BCFF]" />
                   <p className="flex-1 min-w-0 text-sm text-white/85 leading-snug">Start a listening party — everyone hears it in sync, with chat and reactions.</p>

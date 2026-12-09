@@ -381,7 +381,7 @@ export function isSurfaceAllowedForChild(
       GAMES: 'Games & Arcade',
       FEED: 'Social Feed',
       CHAT: 'Messages & Chat',
-      LIVE_HUB: 'Live TV & Streams',
+      LIVE_HUB: 'Plajah TV',
       LABS: 'Creation Studios & Labs',
     };
     return {

@@ -44,12 +44,12 @@ const LiveHubShowcase: React.FC<LiveHubShowcaseProps> = ({ feeds, onOpenHub, onW
       brand
       padded={false}
       className="min-h-[340px] overflow-hidden flex flex-col"
-      aria-label="Live TV and Live Hub showcase"
+      aria-label="Plajah TV showcase"
     >
       <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-white/10">
         <div className="min-w-0">
           <Eyebrow className="text-small-orange">On Plajah now</Eyebrow>
-          <h2 className="text-lg font-black uppercase tracking-tight text-white">Live TV + Hub</h2>
+          <h2 className="text-lg font-black uppercase tracking-tight text-white">Plajah TV</h2>
         </div>
         <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/60">
           <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" aria-hidden="true" />
@@ -95,7 +95,7 @@ const LiveHubShowcase: React.FC<LiveHubShowcaseProps> = ({ feeds, onOpenHub, onW
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-8">
             <Tv size={32} className="text-small-orange mb-4" aria-hidden="true" />
             <p className="font-black uppercase tracking-widest text-sm text-white">The live stage is ready</p>
-            <p className="text-xs text-white/50 mt-2 max-w-xs">Browse Live TV, creator channels, events and the full program guide.</p>
+            <p className="text-xs text-white/50 mt-2 max-w-xs">Browse live channels, creator channels, events and the full program guide.</p>
           </div>
         )}
       </div>
@@ -128,7 +128,7 @@ const LiveHubShowcase: React.FC<LiveHubShowcaseProps> = ({ feeds, onOpenHub, onW
         <div className="flex flex-wrap gap-2">
           {selected && <Button size="sm" variant="accent" icon={<Play />} onClick={() => onWatch(selected)}>Watch full</Button>}
           <Button size="sm" variant={selected ? 'secondary' : 'accent'} icon={<Tv />} iconRight={<ArrowUpRight />} onClick={onOpenHub}>
-            Open Live Hub
+            Open Plajah TV
           </Button>
         </div>
       </div>

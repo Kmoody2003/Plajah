@@ -176,7 +176,7 @@ const ElevateLivePanel: React.FC<{ church: Organization }> = ({ church }) => {
           </div>
           <div className="grid sm:grid-cols-2 gap-3 text-sm text-white/70">
             <label className="flex items-center gap-2"><input type="checkbox" checked={srcOn('LIVE_STREAM')} onChange={e => setSrc('LIVE_STREAM', e.target.checked)} /> Live streams</label>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={srcOn('FAST_CHANNEL')} onChange={e => setSrc('FAST_CHANNEL', e.target.checked)} /> Live Hub TV channel</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={srcOn('FAST_CHANNEL')} onChange={e => setSrc('FAST_CHANNEL', e.target.checked)} /> Plajah TV channel</label>
             <label className="flex items-center gap-2">Channel # <input type="number" min={1} max={9} value={ordinal} onChange={e => setOrdinal(Math.max(1, Number(e.target.value) || 1))} className={`${field} w-20`} /></label>
           </div>
           <label className="flex items-center gap-2 text-sm text-white/70 mt-4">

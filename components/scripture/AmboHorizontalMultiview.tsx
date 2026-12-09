@@ -29,7 +29,9 @@ interface AmboHorizontalMultiviewProps {
   liveSlide?: Slide | null;
   previewSlide?: Slide | null;
   nextSlide?: Slide | null;
-  elapsedSec: number;
+  elapsedSec?: number;
+  /** Optional getter for live elapsed seconds so the clock ticks without re-rendering the multiview. */
+  getElapsedSec?: () => number;
   outputs?: AmboOutput[];
   isCollapsed: boolean;
   onToggleCollapse: () => void;
@@ -75,7 +77,7 @@ const BusFrame: React.FC<{ aspect: number; className?: string; children: React.R
   </div>
 );
 
-const MiniCanvasMonitor: React.FC<{ stack: LiveStack; audio?: boolean; label: string; take?: ProgramTake; className?: string; aspect?: number; keepShape?: boolean }> = ({
+const MiniCanvasMonitor = React.memo<{ stack: LiveStack; audio?: boolean; label: string; take?: ProgramTake; className?: string; aspect?: number; keepShape?: boolean }>(({
   stack,
   audio,
   label,
@@ -130,7 +132,55 @@ const MiniCanvasMonitor: React.FC<{ stack: LiveStack; audio?: boolean; label: st
       <canvas ref={ref} className="absolute inset-0 w-full h-full block object-contain" />
     </div>
   );
+});
+
+const formatElapsed = (sec: number) => {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 };
+
+/** Self-contained 1 Hz clock readout so ticking never re-renders the whole multiview dock. */
+const MultiviewClock: React.FC<{
+  elapsedSec?: number;
+  getElapsedSec?: () => number;
+  variant: 'collapsed' | 'stage' | 'stageTile';
+}> = React.memo(({ elapsedSec, getElapsedSec, variant }) => {
+  const [now, setNow] = useState(() => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+  const [sec, setSec] = useState(() => (getElapsedSec ? getElapsedSec() : (elapsedSec ?? 0)));
+
+  useEffect(() => {
+    const update = () => {
+      setNow(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      if (getElapsedSec) setSec(getElapsedSec());
+    };
+    update();
+    const interval = setInterval(update, 1000);
+    return () => clearInterval(interval);
+  }, [getElapsedSec]);
+
+  const shownSec = getElapsedSec ? sec : (elapsedSec ?? sec);
+  if (variant === 'collapsed') {
+    return (
+      <span className="text-white/50 font-mono text-[9.5px]">
+        {now} ({formatElapsed(shownSec)})
+      </span>
+    );
+  }
+  if (variant === 'stageTile') {
+    return <>{now}</>;
+  }
+  return (
+    <div className="flex items-center justify-between">
+      <span className="font-mono text-[13px] font-extrabold text-amber-300 tracking-wider">
+        {now || '10:00:00 AM'}
+      </span>
+      <span className="font-mono text-[10px] font-bold text-white/80 bg-white/10 px-1 rounded">
+        +{formatElapsed(shownSec)}
+      </span>
+    </div>
+  );
+});
 
 export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = ({
   liveStack,
@@ -139,6 +189,7 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
   previewSlide,
   nextSlide,
   elapsedSec,
+  getElapsedSec,
   outputs = [],
   isCollapsed,
   onToggleCollapse,
@@ -172,8 +223,6 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
     { id: 'take', label: 'Take to Program', onSelect: () => onTakePreview?.(), disabled: !onTakePreview },
   ]);
 
-  // Real-time local digital clock for stage confidence monitor
-  const [timeStr, setTimeStr] = useState('');
   const [activeTab, setActiveTab] = useState<'broadcast' | 'party'>('broadcast');
 
   useEffect(() => {
@@ -181,24 +230,6 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
       setActiveTab('party');
     }
   }, [partySession?.isActive, partyDevices.length]);
-
-  useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      setTimeStr(
-        now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      );
-    };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const formatElapsed = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
 
   const activeScreensCount = outputs.filter(o => o.enabled).length;
   const isPartyActive = !!partySession?.isActive;
@@ -319,9 +350,7 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
               </>
             )}
             <span className="text-white/30">·</span>
-            <span className="text-white/50 font-mono text-[9.5px]">
-              {timeStr} ({formatElapsed(elapsedSec)})
-            </span>
+            <MultiviewClock elapsedSec={elapsedSec} getElapsedSec={getElapsedSec} variant="collapsed" />
           </div>
         </div>
 
@@ -556,7 +585,7 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
                         <div className="w-full h-full bg-[#0a0815] flex flex-col items-center justify-center p-2 text-center">
                           <Clock size={22} className="text-amber-400 mb-1" />
                           <div className="text-[11px] font-mono font-bold text-amber-300">
-                            {timeStr}
+                            <MultiviewClock elapsedSec={elapsedSec} getElapsedSec={getElapsedSec} variant="stageTile" />
                           </div>
                           <div className="text-[7.5px] text-white/40 uppercase">Stage Foldback</div>
                         </div>
@@ -734,14 +763,7 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
               <span className="text-[8px] font-mono text-white/40">FOLDBACK</span>
             </div>
             <BusFrame aspect={busAspect(stageOut)} className="bg-[#0b0816] border border-white/10 p-2 flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[13px] font-extrabold text-amber-300 tracking-wider">
-                  {timeStr || '10:00:00 AM'}
-                </span>
-                <span className="font-mono text-[10px] font-bold text-white/80 bg-white/10 px-1 rounded">
-                  +{formatElapsed(elapsedSec)}
-                </span>
-              </div>
+              <MultiviewClock elapsedSec={elapsedSec} getElapsedSec={getElapsedSec} variant="stage" />
               <div className="my-auto text-center px-1">
                 <div className="text-[9px] font-bold text-white/50 uppercase tracking-wider">CURRENT</div>
                 <div className="text-[11px] font-semibold text-white truncate">
