@@ -450,6 +450,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
               className="grid place-items-center w-11 h-11 rounded-[13px] hover:bg-white/[0.08] transition-colors shrink-0">
               <AriaMark size={30} lively />
             </button>
+            {allowed('CHAT') && <IconBtn title="Messages" onClick={() => go('CHAT')} active={view === 'CHAT'}><MessageSquare size={18} style={view === 'CHAT' ? undefined : plajahIconStroke} /></IconBtn>}
             <IconBtn title="Go Live" onClick={onGoLive}><Radio size={18} style={plajahIconStroke} /></IconBtn>
             <IconBtn title="Notifications" onClick={onOpenNotifications} badge={notificationCount}><Bell size={18} style={plajahIconStroke} /></IconBtn>
             <IconBtn title="Files & Drive" onClick={() => go('PLAJAH_DRIVE')} active={view === 'PLAJAH_DRIVE'}><HardDrive size={18} style={view === 'PLAJAH_DRIVE' ? undefined : plajahIconStroke} /></IconBtn>
