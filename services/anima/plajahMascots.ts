@@ -71,7 +71,7 @@ export type PlajahMascotId = 'rello' | 'chora' | 'tutto';
 export interface PlajahMascotRig {
   id: PlajahMascotId;
   name: string;
-  alias: string;
+  alias?: string;
   title: string;
   species: 'Kith Kaiju';
   domain: 'Film & Vision' | 'Music & Sound' | 'Canvas & Creation';
