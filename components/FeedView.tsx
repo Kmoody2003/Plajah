@@ -7,7 +7,8 @@ import { AdaptiveGrid, TYPE } from '../src/lib/designSystem';
 import HistoryMomentPulseCard from './HistoryMomentPulseCard';
 import { FeedItem, UserProfile, FeedPage, Game, Album, PostThemeBackground, LiveTalk, Post } from '../types';
 import PageHeader from './PageHeader';
-import { fetchFeed, fetchFollowedFeed, postToFeed, followUser, unfollowUser, isFollowing, deleteFeedItem, fetchUserProfile, fetchUserAlbums, fetchThemeBackgrounds, listenToActiveLiveTalks, updateUserProfile, searchUserProfiles, listenToGlobalPosts, listenToFollowedPosts, listenToLikedPosts, createPost, postFieldsForAssetEmbed, recordFeedInteraction, fetchAlbumsByIds, fetchAllPublicAlbums, fetchPublicBooks, fetchAllLiveFeeds, fetchStreamArchives } from '../services/backendService';
+import { fetchFeed, fetchFollowedFeed, postToFeed, followUser, unfollowUser, isFollowing, deleteFeedItem, fetchUserProfile, fetchUserAlbums, fetchThemeBackgrounds, listenToActiveLiveTalks, updateUserProfile, searchUserProfiles, listenToGlobalPosts, listenToFollowedPosts, listenToLikedPosts, createPost, postFieldsForAssetEmbed, recordFeedInteraction, fetchAlbumsByIds, fetchAllPublicAlbums, fetchPublicBooks, fetchAllLiveFeeds, fetchStreamArchives, fetchPlaylistsByIds } from '../services/backendService';
+import { playlistAsAlbum } from '../services/chora/playlistShare';
 import { talkCapacityLabel } from '../services/liveTalk/liveTalkCore';
 import { filterPostsForViewer } from '../services/contentSafety';
 import { useViewerDiscovery, useDwellTracker } from '../hooks/useFeedScoring';
@@ -31,11 +32,11 @@ import FediversePostCard from './FediversePostCard';
 import ExternalPostCard from './feed/ExternalPostCard';
 import BlueskyOverlayHost from './feed/BlueskyOverlays';
 import { openBluesky } from '../services/fediverse/blueskyNav';
-import { selectExternalForFeed, mergeExternalEntries } from '../services/feedMerge';
+import { selectExternalForFeed, weaveExternalEntries } from '../services/feedMerge';
 import NowPanel, { type NowView } from './feed/NowPanel';
 import SocialHeader, { type SocialSource } from './feed/SocialHeader';
 import SocialDoors, { type DoorStatus } from './feed/SocialDoors';
-import { launch, appForRelease, openPlace, type LaunchApp } from '../services/social/launch';
+import { launch, appForRelease, openPlace, markSocialReturn, OPEN_EXPERIENCE_EVENT, type LaunchApp } from '../services/social/launch';
 import RightNowFeed, { PresenceSync } from './RightNowFeed';
 import { RightNowOnboardingController } from './RightNowOnboarding';
 import { updateUserProfile as _updatePresence } from '../services/backendService';
@@ -84,6 +85,7 @@ import { useFeedPreferences, applyFeedPreferences } from '../services/feedPrefer
 import { useFeedCards, interleaveCards } from '../services/feedCardsService';
 import type { FeedCardItem, FeedEntry } from '../services/feedCardsService';
 import FeedCardView from './feed/cards/FeedCards';
+import { useSpotlightCards } from '../services/feedSpotlightService';
 import DiscoveryModuleSlot from './feed/cards/DiscoveryModuleSlot';
 import MeetNewPeopleRow from './discovery/MeetNewPeopleRow';
 import PeopleDiscoveryPage from './discovery/PeopleDiscoveryPage';
@@ -1669,15 +1671,25 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
   const { cards: feedCards } = useFeedCards(viewerUid ? { uid: viewerUid } : null, following.list, myClubIds, {
     hiddenUids, mutedKinds: feedPrefs.prefs.mutedCardKinds, viewerProfile: feedViewer, enabled: forYouActive && !!viewerUid,
   });
+  // Plajah spotlight (games, Chora, Reello, Cinema, Lorea, teach, sneak peeks, museum, Conservatory, factoids):
+  // no follows needed, so it shows on For You AND Following, signed in or not.
+  const followingActive = activeTab === 'GLOBAL' && !hashtagView && plajahFilter === 'FOLLOWING';
+  const spotlightCards = useSpotlightCards({
+    enabled: forYouActive || followingActive, viewerProfile: feedViewer, viewerId: viewerUid, mutedKinds: feedPrefs.prefs.mutedCardKinds,
+  });
   const feedEntries = React.useMemo<FeedEntry<Post>[]>(() => forYouActive
-    ? interleaveCards(displayedPosts, feedCards, {
+    ? interleaveCards(displayedPosts, [...feedCards, ...spotlightCards], {
+        firstCardAfter: 2, gaps: [4, 5, 6],
         modules: viewerUid ? [
           { id: 'trending', firstAfter: 6, every: 40, max: 1 },
           { id: 'people', firstAfter: 11, every: 16, max: 2 },
         ] : [],
       })
-    : displayedPosts.map(post => ({ type: 'post' as const, key: `post:${post.id}`, post })),
-  [forYouActive, displayedPosts, feedCards, viewerUid]);
+    : followingActive
+      // Following stays mostly people you follow: Plajah cards come less often, and only after a few posts.
+      ? interleaveCards(displayedPosts, spotlightCards, { firstCardAfter: 3, gaps: [6, 7, 8] })
+      : displayedPosts.map(post => ({ type: 'post' as const, key: `post:${post.id}`, post })),
+  [forYouActive, followingActive, displayedPosts, feedCards, spotlightCards, viewerUid]);
 
   // Posts from the user's Bluesky/Mastodon/Audius timeline, woven into the same list by time and rendered as native posts.
   // Off by default only when no network account is connected; the chip next to the feed filters turns it off.
@@ -1703,8 +1715,8 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     // On by default for everyone: a connected Audius account gets its personal feed, everyone else the public one.
     const session = getAudiusSession();
     const load = session?.userId
-      ? fetchAudiusFeed(audiusMode, { limit: 30 }).then(p => (p.length ? p : fetchAudiusPublicFeed(audiusMode, { limit: 20 })))
-      : fetchAudiusPublicFeed(audiusMode, { limit: 20 });
+      ? fetchAudiusFeed(audiusMode, { limit: 40 }).then(p => (p.length ? p : fetchAudiusPublicFeed(audiusMode, { limit: 40 })))
+      : fetchAudiusPublicFeed(audiusMode, { limit: 40 });
     load
       .then(posts => { if (alive) setAudiusFeeds(cur => ({ ...cur, [audiusMode]: posts as unknown as FediversePost[] })); })
       .catch(() => {});
@@ -1720,7 +1732,7 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
     let alive = true;
     fetch('/api/fediverse/bluesky/c/public/feed?feed=discover')
       .then(r => (r.ok ? r.json() : { posts: [] }))
-      .then(d => { if (alive) setPublicBluesky(Array.isArray(d?.posts) ? d.posts.slice(0, 25) : []); })
+      .then(d => { if (alive) setPublicBluesky(Array.isArray(d?.posts) ? d.posts.slice(0, 40) : []); })
       .catch(() => { if (alive) setPublicBluesky([]); });
     return () => { alive = false; };
   }, [hasBlueskyAccount, activeTab, sourcesOff, publicBluesky]);
@@ -1736,8 +1748,9 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
       ? selectExternalForFeed(combinedExternalFeed.filter(p => !sourcesOff.includes(p.protocol as string)), displayedPosts) : [],
     [sourcesOff, activeTab, hashtagView, plajahFilter, hasExternalAccounts, combinedExternalFeed, displayedPosts]);
   const mergedEntries = React.useMemo(
-    () => mergeExternalEntries(feedEntries, externalForFeed, e => (e.type === 'post' ? e.post.timestamp : null)),
-    [feedEntries, externalForFeed]);
+    // Following leans on the people you follow (an outside post every 2nd post); For You mixes 1:1.
+    () => weaveExternalEntries(feedEntries, externalForFeed, { every: plajahFilter === 'FOLLOWING' ? 2 : 1 }),
+    [feedEntries, externalForFeed, plajahFilter]);
 
   const followingVisible = React.useMemo(() => following.list.filter(u => !hiddenUids.has(u)), [following.list, hiddenUids]);
 
@@ -1755,6 +1768,9 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
   const saveFeedScrollRef = useRef<() => void>(() => {});
   const openFeedCard = useCallback((item: FeedCardItem) => {
     const nav = (target: string, params?: any) => window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target, params } }));
+    const openSlug = (slug: string) => window.dispatchEvent(new CustomEvent(OPEN_EXPERIENCE_EVENT, { detail: { slug } }));
+    // Play now: queue the game for GamesView (sessionStorage + event), then open Games. Lazy so the catalog stays out of Social's bundle.
+    const playGame = (id: string) => { markSocialReturn('games'); import('./ads/GameRailCard').then(m => { m.requestPlayGame(id); openSlug('games'); }).catch(() => openSlug('games')); };
     switch (item.kind) {
       case 'LIVE_NOW':
         window.dispatchEvent(new CustomEvent('PLAY_LIVE_FEED', { detail: { feed: {
@@ -1771,8 +1787,33 @@ const FeedView: React.FC<FeedViewProps> = ({ onBack, currentUser, onVisitUser, o
       case 'EVENT_SOON': nav('EVENT_DETAIL', { eventId: item.data.eventId }); break;
       case 'HISTORY_MOMENT': nav('CHORA_HISTORY'); break;
       case 'LOREA_NUGGET': window.dispatchEvent(new CustomEvent('plajah:openLoreaExhibit', { detail: {} })); break;
+      // ── Plajah spotlight ──
+      case 'GAME_SPOTLIGHT': saveFeedScrollRef.current(); playGame(item.data.gameId); break;
+      case 'CHORA_PLAYLIST':
+        saveFeedScrollRef.current();
+        if (item.data.playlistId) {
+          const pid = item.data.playlistId;
+          markSocialReturn('chora');
+          fetchPlaylistsByIds([pid]).then(([pl]) => (pl ? nav('PLAYER', { album: playlistAsAlbum(pl as any, pid) }) : launch({ app: 'chora' }))).catch(() => launch({ app: 'chora' }));
+        } else launch({ app: 'chora' });
+        break;
+      case 'REELLO_PICK': saveFeedScrollRef.current(); launch({ app: 'reello', id: item.data.videoId }); break;
+      case 'CINEMA_PICK': saveFeedScrollRef.current(); launch({ app: 'cinema', id: item.data.titleId }); break;
+      case 'LOREA_READ': saveFeedScrollRef.current(); launch({ app: 'lorea', id: item.data.bookId }); break;
+      case 'TEACH_INVITE': saveFeedScrollRef.current(); nav('CREATOR_COURSES'); break;
+      case 'SNEAK_PEEK': {
+        saveFeedScrollRef.current();
+        const r = item.data.route;
+        if ('slug' in r) openSlug(r.slug);
+        else if ('navigate' in r) nav(r.navigate, r.params);
+        else playGame(r.game);
+        break;
+      }
+      case 'MUSEUM_PIECE': saveFeedScrollRef.current(); openSlug('museum'); break;
+      case 'CONSERVATORY_EAR': saveFeedScrollRef.current(); openSlug('conservatory'); break;
+      case 'FACTOID': saveFeedScrollRef.current(); openPlace('learn', !!viewerUid); break;
     }
-  }, [onVisitUser]);
+  }, [onVisitUser, viewerUid]);
 
   useEffect(() => {
     const el = feedScrollRef.current;
