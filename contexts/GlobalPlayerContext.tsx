@@ -798,6 +798,10 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
   // and ensureAnalyserTap / connectAudioSource stays connected with active live signal.
   useEffect(() => {
     if (!isPlaying) return;
+    // A quiet passage reads as "flat" on the low bins, and re-tapping the element (captureStream +
+    // a new MediaStreamSource) in the middle of a song is audible as a sudden processing change on
+    // desktop. So a flat reading only re-taps when nothing is routed at all, and at most twice.
+    let forcedTaps = 0;
     const checkInterval = setInterval(() => {
       const ctx = audioContextRef.current;
       if (ctx?.state === 'suspended') {
@@ -814,8 +818,11 @@ export const GlobalPlayerProvider: React.FC<{ children: React.ReactNode }> = ({ 
           an.getByteFrequencyData(testBuf);
           let sum = 0;
           for (let i = 0; i < 32; i++) sum += testBuf[i];
-          if (sum === 0) {
-            // Signal is flat despite audio actively playing (e.g. CORS block or stale graph)
+          if (sum === 0 && !sourceRef.current && forcedTaps < 2) {
+            // Signal is flat despite audio actively playing (e.g. CORS block or stale graph).
+            // With a live MediaElementSource graph, flat just means quiet; the playback-health
+            // watchdog below handles genuine silence.
+            forcedTaps++;
             ensureAnalyserTap(true);
           }
         }
