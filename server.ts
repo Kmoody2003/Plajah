@@ -186,6 +186,7 @@ import { registerShuffleRoutes } from './services/shuffle/shuffleServer';
 import { createDefaultShuffleDeps } from './services/shuffle/shuffleDeps';
 import { decideVerifiedAgentTier, type VerifiedAgentTier, type VerifiedFacts } from './services/aria/ariaTier';
 import { isVerifiedAdmin } from './services/platformAdmin';
+import { isStaffUid } from './services/staffAccess.server';
 import { socialServerRouter } from './routes/socialServer';
 import { createTrustSafetyRouter } from './routes/trustSafety';
 import { createEnforcementRouter, requireCapability } from './routes/enforcement';
@@ -1202,6 +1203,7 @@ const queryFirebase = async (collectionId: string, filters: Array<{ field: strin
 // integer/double compare numerically in Firestore, but this avoids any type mismatch.
 /** Active Plajah+ (same statuses the rest of billing treats as paid). */
 async function hasPlajahPlusSub(uid: string): Promise<boolean> {
+  if (await isStaffUid(uid)) return true; // staff are comped, never billed
   const subs = await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10);
   return subs.some((s: any) => ['active', 'trialing', 'past_due'].includes(String(s.status)));
 }
@@ -16911,6 +16913,21 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
         return { plan, restricted, verifiedAdult: !restricted && over?.verifiedAdult === true, owner: uid };
       },
       ledger: genCloudLedger,
+      recipient: async uid => {
+        const u = await fsGet(`users/${uid}`);
+        if (!u) return null;
+        return { name: String(u.displayName || u.name || u.username || 'this person').slice(0, 80), staff: await isStaffUid(uid) };
+      },
+      notifyGift: async ({ toUid, fromUid, credits, key, fromCompany }) => {
+        const u = fromCompany ? null : await fsGet(`users/${fromUid}`).catch(() => null);
+        const from = fromCompany ? 'Plajah' : String(u?.displayName || u?.name || u?.username || 'Someone').slice(0, 80);
+        await fsSet(`notifications/gift_${key.replace(/[^A-Za-z0-9_-]/g, '_')}`, {
+          userId: toUid, senderId: fromCompany ? 'plajah-billing' : fromUid, senderName: from, senderPhoto: String(u?.photoURL || ''), type: 'SYSTEM',
+          title: `${from} sent you ${credits.toLocaleString('en-US')} credits`,
+          message: 'Use them on Plajah Cloud models in Plajah Forge. They last up to 12 months.',
+          targetId: 'PLAJAH_CREDITS', isRead: false, timestamp: Date.now(),
+        });
+      },
       origin: req => trustedRequestOrigin(req),
       createCheckout: async ({ pack, metadata, origin }) => {
         const session = await getStripe().checkout.sessions.create({
@@ -16943,6 +16960,11 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
       now: () => Date.now(),
       newId: () => nodeCrypto.randomBytes(12).toString('base64url'),
     }));
+    // Is the caller Plajah staff? The browser asks the server because the profile's role field is self-editable.
+    app.get('/api/staff/me', rateLimit({ windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false }), async (req: any, res: any) => {
+      const t = await genCloudToken(req);
+      res.json({ staff: !!t && !t.isAnonymous && await isPlatformAdminReq({ uid: t.uid, email: t.email, emailVerified: t.emailVerified === true }) });
+    });
     // Plajah Make planner (routes/make.ts) for web users without an on-device model: cheap text lane, signed-in only.
     app.use('/api/make', rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false }), express.json({ limit: '16kb' }), createMakeRouter({
       callerUid: async req => { const t = await genCloudToken(req); return t && !t.isAnonymous ? t.uid : null; },

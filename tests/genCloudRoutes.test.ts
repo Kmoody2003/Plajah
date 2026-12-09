@@ -10,8 +10,8 @@ import { memoryCasStore } from '../services/casCore';
 import { runwareAdapter } from '../services/genCloud/providers';
 import { ledgerStore, jobStore } from '../services/genCloud/store';
 import { judgePrompt, promptModerator } from '../services/genCloud/moderation';
-import { emptyLedger, grantBonus, hold, balance, LedgerError } from '../services/genCloud/ledger';
-import { createGenCloudRouter, refreshAllowance, type GenCloudAccount, type GenCloudRouteDeps } from '../routes/genCloud';
+import { emptyLedger, grantBonus, grantPack, hold, balance, receiveGift, sendGift, LedgerError } from '../services/genCloud/ledger';
+import { createGenCloudRouter, onPackChargeRefunded, refreshAllowance, type GenCloudAccount, type GenCloudRouteDeps } from '../routes/genCloud';
 import type { ProviderAdapter } from '../services/genCloud/types';
 import type { AccountFacts } from '../services/genCloud/tiers';
 
@@ -135,6 +135,7 @@ async function harness(opts: { account?: Partial<GenCloudAccount>; accountFn?: G
     isAdmin: async (_req, uid) => uid === 'boss',
     account: opts.accountFn ?? (async uid => ({ plan: 'glow', verifiedAdult: false, restricted: false, owner: uid, ...opts.account })),
     ledger: ledgerStore(memoryCasStore(), () => T0),
+    recipient: async uid => (uid === 'nobody' ? null : { name: uid, staff: uid === 'boss' }),
     jobs: jobStore({ get: async p => docs.get(p) ?? null, set: async (p, d) => { docs.set(p, d); return true; } }),
     adapters: { runware, google },
     moderate: async () => ({ ok: true }),
@@ -219,7 +220,7 @@ test('router: admin bonus grant is admin-only and idempotent', async () => {
   } finally { h.close(); }
 });
 
-test('router: org plan — shared pool of 1,000 + 250 per extra location; non-members refused', async () => {
+test('router: org plan — shared pool of 2,500 + 500 per extra location; non-members refused', async () => {
   const h = await harness({
     accountFn: async (uid, orgId) => {
       if (!orgId) return { plan: 'free', verifiedAdult: false, restricted: false, owner: uid };
@@ -228,10 +229,87 @@ test('router: org plan — shared pool of 1,000 + 250 per extra location; non-me
   });
   try {
     const org = await h.call('GET', '/balance', undefined, 'good', { 'x-plajah-org': 'church1' });
-    assert.equal(org.body.available, 1500);
+    assert.equal(org.body.available, 3500);
     const own = await h.call('GET', '/balance');
     assert.equal(own.body.available, 0, 'personal balance is separate from the org pool');
     assert.equal((await h.call('GET', '/balance', undefined, 'good', { 'x-plajah-org': 'other' })).status, 403);
     assert.equal((await h.call('GET', '/balance', undefined, 'good', { 'x-plajah-org': 'bad id!' })).status, 403);
+  } finally { h.close(); }
+});
+
+// ── Staff (company balance) and gifting ─────────────────────────────────────────────────────────
+
+const freeAccounts = (x: Partial<GenCloudAccount> = {}): GenCloudRouteDeps['account'] =>
+  async uid => ({ plan: 'free', verifiedAdult: false, restricted: uid === 'kid1', owner: uid, ...x });
+
+test('staff: a Free account that is a platform admin gets every engine on the company balance, never Stripe', async () => {
+  const h = await harness({ accountFn: freeAccounts() });
+  try {
+    const bal = await h.call('GET', '/balance', undefined, 'admin');
+    assert.deepEqual([bal.body.plan, bal.body.team, bal.body.available], ['staff', true, 30000]);
+    const eng = await h.call('GET', '/engines', undefined, 'admin');
+    assert.ok(eng.body.engines.every((e: any) => e.allowed));
+    assert.equal((await h.call('POST', '/jobs', { engine: 'pro-image', prompt: 'a man in a suit on a bus' }, 'admin')).status, 200);
+    assert.equal((await h.call('GET', '/balance', undefined, 'admin')).body.available, 29990);
+    const mine = await h.call('GET', '/balance');
+    assert.deepEqual([mine.body.plan, mine.body.available], ['free', 0]);
+  } finally { h.close(); }
+});
+
+test('gifts: staff send company credits once; the recipient can use them; bad gifts are refused', async () => {
+  const h = await harness({ accountFn: freeAccounts() });
+  const gift = (over: object = {}, token = 'admin') => h.call('POST', '/gifts', { toUid: 'u1', credits: 100, giftId: 'gift-0001', ...over }, token);
+  try {
+    assert.equal((await gift()).status, 200);
+    assert.equal((await gift()).status, 200, 'a retry is accepted');
+    const mine = await h.call('GET', '/balance');
+    assert.deepEqual([mine.body.available, mine.body.giftable], [100, 0], 'added once, and cannot be passed on');
+    assert.equal((await h.call('GET', '/balance', undefined, 'admin')).body.available, 29900);
+    assert.equal((await h.call('POST', '/jobs', { engine: 'spark-image', prompt: 'x' })).status, 200);
+    assert.equal((await gift({ credits: 200 })).status, 409, 'same id, different gift');
+    assert.equal((await gift({ toUid: 'boss' })).status, 400, 'self');
+    assert.equal((await gift({ toUid: 'kid1', giftId: 'gift-0002' })).status, 403);
+    assert.equal((await gift({ toUid: 'nobody', giftId: 'gift-0003' })).status, 404);
+    for (const credits of [0, 9, 5001, 10.5, -50]) assert.equal((await gift({ credits, giftId: 'gift-0004' })).status, 400);
+    assert.equal((await gift({ toUid: 'friend', giftId: 'gift-0005' }, 'good')).status, 402, 'gifted credits are not giftable');
+  } finally { h.close(); }
+});
+
+test('gifts: only bought credits move between users, and a refund claws them back from the recipient', async () => {
+  let a = grantBonus(emptyLedger('a'), 'promo', 500, T0);
+  assert.throws(() => sendGift(a, 'a.g1', 'b', 10, T0), LedgerError);
+  a = grantPack(a, 'cs_1', 100, T0);
+  a = sendGift(a, 'a.g1', 'b', 80, T0);
+  assert.equal(sendGift(a, 'a.g1', 'b', 80, T0), a);
+  let b = receiveGift(emptyLedger('b'), 'a.g1', a.gifts!['a.g1'].draws, T0);
+  assert.equal(receiveGift(b, 'a.g1', a.gifts!['a.g1'].draws, T0), b);
+  assert.equal(balance(b, T0).pack, 80);
+
+  const ledgers: Record<string, any> = { a, b };
+  const deps = {
+    ledger: { read: async (o: string) => ledgers[o], update: async (o: string, fn: any) => (ledgers[o] = fn(ledgers[o])) },
+    purchases: { get: async () => ({ owner: 'a', purchaseId: 'cs_1', credits: 100 }), set: async () => true },
+    now: () => T0,
+  };
+  const refund = { payment_intent: 'pi_1', amount: 1000, amount_refunded: 1000 };
+  assert.equal(await onPackChargeRefunded(refund, deps), 100);
+  assert.equal(await onPackChargeRefunded(refund, deps), 0, 'redelivery takes nothing more');
+  assert.equal(balance(ledgers.a, T0).pack, 0);
+  assert.equal(balance(ledgers.b, T0).pack, 0);
+});
+
+test('staff: an organization’s own admin or staff is not Plajah staff; Plajah staff acting for an org use the org pool', async () => {
+  const h = await harness({
+    accountFn: async (uid, orgId) => orgId
+      ? { plan: 'org', verifiedAdult: false, restricted: false, owner: `org_${orgId}` }
+      : { plan: 'free', verifiedAdult: false, restricted: false, owner: uid },
+  });
+  try {
+    const orgOwn = await h.call('GET', '/balance');
+    assert.deepEqual([orgOwn.body.plan, orgOwn.body.team], ['free', false]);
+    const orgPool = await h.call('GET', '/balance', undefined, 'good', { 'x-plajah-org': 'church1' });
+    assert.deepEqual([orgPool.body.plan, orgPool.body.team, orgPool.body.available, orgPool.body.giftable], ['org', false, 2500, 0]);
+    const staffForOrg = await h.call('GET', '/balance', undefined, 'admin', { 'x-plajah-org': 'church1' });
+    assert.deepEqual([staffForOrg.body.plan, staffForOrg.body.team], ['org', false]);
   } finally { h.close(); }
 });

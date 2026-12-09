@@ -4,6 +4,8 @@
 import { Router, type Request, type Response } from 'express';
 import { randomBytes } from 'node:crypto';
 import { verifyIdTokenDetailed, fsGet, fsSet, fsQuery, fsDelete } from '../services/firebaseAdminRest';
+import { isStaffUid } from '../services/staffAccess.server';
+import { STAFF_DRIVE_PLAN } from '../services/staffPlan';
 import { objectStoreConfigFromEnv } from './objectStore';
 import type { DrivePlan } from '../services/drive/plans';
 import { cdnConfigFromEnv } from '../services/drive/cdnLinks';
@@ -39,6 +41,7 @@ async function livePlanOf(uid: string): Promise<DrivePlan> {
     fsQuery('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 20).catch(() => []),
   ]);
   const active = subs.find(r => r.data.status === 'active' || r.data.status === 'trialing');
+  if (await isStaffUid(uid)) return STAFF_DRIVE_PLAN;
   return (acct?.plan as DrivePlan) || (active ? subPlan(active.data) : 'free');
 }
 
@@ -67,7 +70,7 @@ const live: DriveTransferRouteDeps = {
       return { name, email: a?.emailVerified && a.email ? a.email : undefined };
     },
   } : undefined,
-  isStaff: async uid => !!(await fsGet(`admins/${uid}`).catch(() => null)),
+  isStaff: isStaffUid,
   now: () => Date.now(),
   newId: () => randomBytes(12).toString('base64url'),
 };

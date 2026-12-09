@@ -68,6 +68,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
   { id: 'AD_PACKAGES', label: 'Promote', group: 'Creator Tools' },
   { id: 'LIVE_HUB', label: 'Live Hub', group: 'Creator Tools' },
   { id: 'FABULA', label: 'Fabula', group: 'Creator Tools' },
+  { id: 'PLAJAH_FORGE', label: 'Plajah Forge', group: 'Creator Tools' },
   { id: 'PLAJAH_BUILD', label: 'Plajah Build', group: 'Creator Tools' },
   { id: 'TV_STUDIO', label: 'TV Studio', group: 'Creator Tools' },
   { id: 'AMBO_PRO', label: 'Stage', group: 'Creator Tools' },

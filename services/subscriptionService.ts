@@ -5,6 +5,9 @@ import {
   PlajahPlusSubscription, SubscriptionTier
 } from '../types';
 
+import { staffSubscription } from './staffPlan';
+import { amIStaff } from './staffClient';
+
 const COLLECTION = 'plajahPlusSubscriptions';
 
 // ── Fetch current user's subscription ────────────────────────────────────────
@@ -20,7 +23,7 @@ export async function fetchMySubscription(): Promise<PlajahPlusSubscription | nu
     limit(1)
   );
   const snap = await getDocs(q);
-  if (snap.empty) return null;
+  if (snap.empty) return (await amIStaff()) ? staffSubscription(uid) : null;
   return { id: snap.docs[0].id, ...snap.docs[0].data() } as PlajahPlusSubscription;
 }
 
@@ -39,10 +42,14 @@ export function listenToMySubscription(
     limit(1)
   );
 
-  return onSnapshot(q, snap => {
-    if (snap.empty) { callback(null); return; }
-    callback({ id: snap.docs[0].id, ...snap.docs[0].data() } as PlajahPlusSubscription);
+  let live = true;
+  let latest = 0;
+  const stop = onSnapshot(q, snap => {
+    const n = ++latest;
+    if (!snap.empty) { callback({ id: snap.docs[0].id, ...snap.docs[0].data() } as PlajahPlusSubscription); return; }
+    void amIStaff().then(staff => { if (live && n === latest) callback(staff ? staffSubscription(uid) : null); });
   });
+  return () => { live = false; stop(); };
 }
 
 // ── Check if a user has an active subscription ───────────────────────────────
@@ -55,7 +62,7 @@ export async function hasActiveSubscription(uid: string): Promise<boolean> {
     limit(1)
   );
   const snap = await getDocs(q);
-  return !snap.empty;
+  return !snap.empty || (uid === auth.currentUser?.uid && await amIStaff());
 }
 
 // ── Get subscription tier benefits ───────────────────────────────────────────

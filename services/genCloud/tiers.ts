@@ -8,7 +8,7 @@
 
 import type { Engine, Lane } from './types';
 
-export type PlanId = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org' | 'film';
+export type PlanId = 'free' | 'spark' | 'glow' | 'nova' | 'all_access' | 'studio_max' | 'studio_team' | 'production_house' | 'org' | 'film' | 'staff';
 
 export interface PlanGrant {
   monthlyCredits: number;
@@ -34,7 +34,13 @@ export const PLAN_GRANTS: Record<PlanId, PlanGrant> = {
   org:              { monthlyCredits: 2500,  rolloverMonths: 1, lanes: ['standard', 'premium'], seats: 1 },
   // Plajah Film (owner 2026-11-29): 2,000 credits on every Film price, AI past that $10 per 1,000 (credit packs).
   film:             { monthlyCredits: 2000,  rolloverMonths: 1, lanes: ['standard', 'premium'], seats: 1 },
+  // Plajah staff (platform admins): free, never sold. One company ledger shared by the whole team, so this
+  // is the TEAM's monthly ceiling on provider spend, not a per-person grant. Top up with /admin/grant.
+  staff:            { monthlyCredits: 30000, rolloverMonths: 0, lanes: ['standard', 'premium'], seats: 1 },
 };
+
+/** The ledger every staff generation and staff gift draws from. */
+export const COMPANY_OWNER = 'company_plajah';
 
 /** Each extra location on the org plan (+$27/mo, Business +$29) adds this many monthly credits. Owner 2026-11-30: 500. */
 export const ORG_LOCATION_CREDITS = 500;

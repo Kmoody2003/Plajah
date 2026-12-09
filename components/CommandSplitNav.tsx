@@ -15,7 +15,7 @@
 import { UserAvatar } from './avatar/UserAvatar';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { auth } from '../services/firebase';
-import {
+import { Anvil,
   User, Settings as SettingsIcon, Music2, Globe, Video as VideoIcon, Film, Zap, Activity,
   Newspaper, BookOpen, Cross, FlaskConical, Radio, AppWindow, Repeat, Gamepad2, Users, UsersRound,
   Heart, Landmark, Shield, ShoppingBag, GraduationCap, Camera, MessageSquare, MessageCircle,
@@ -105,6 +105,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'PLAJAH_STUDIO', label: 'Marketing', icon: Megaphone, requiresUser: true },
     { id: 'PLAJAH_BUSINESS', label: 'Plajah Business', icon: Briefcase, requiresUser: true },
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
+    { id: 'PLAJAH_FORGE', label: 'Plajah Forge', icon: Anvil },
     { id: 'TELA', label: 'Tela', icon: LayoutPanelTop },
     { id: 'FABULA', label: 'Fabula', icon: Film },
     { id: 'PLAJAH_BUILD', label: 'Plajah Build', icon: Factory },

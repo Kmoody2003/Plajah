@@ -17,7 +17,7 @@ export interface EngineView {
   durations?: number[]; resolutions?: Resolution[]; audio?: boolean; adultOnly?: boolean;
   allowed: boolean; reason?: 'restricted_account' | 'adult_only' | 'lane_locked'; upgradeTo?: string;
 }
-export interface BalanceView { available: number; monthly: number; bonus: number; pack: number; held: number; frozen: number; plan: string }
+export interface BalanceView { available: number; monthly: number; bonus: number; pack: number; held: number; frozen: number; plan: string; team?: boolean; giftable?: number }
 export interface PackView { id: string; name: string; credits: number; priceCents: number; bonusPct: number }
 export interface JobOutput { url: string; mime: string; width?: number; height?: number; seconds?: number }
 export interface JobView { id: string; engine: string; status: 'queued' | 'running' | 'succeeded' | 'failed'; credits: number; outputs: JobOutput[]; error?: string; createdAt: number; aiGenerated: true }
@@ -57,13 +57,14 @@ export const genCloud = {
   job: (id: string) => call<{ job: JobView }>('GET', `/jobs/${encodeURIComponent(id)}`),
   packs: () => call<{ onSale: boolean; packs: PackView[] }>('GET', '/packs'),
   checkout: (packId: string) => call<{ url: string }>('POST', '/packs/checkout', { packId }),
+  gift: (toUid: string, credits: number, giftId: string) => call<{ sent: number; to: string; giftable: number }>('POST', '/gifts', { toUid, credits, giftId }),
 };
 
 /** Plan ids → names users see. */
 export const PLAN_LABEL: Record<string, string> = {
   free: 'Free', spark: 'Spark', glow: 'Glow', nova: 'Nova', all_access: 'All Access',
   studio_max: 'Studio Max', studio_team: 'Studio Team', production_house: 'Production House',
-  org: 'Org & Business',
+  org: 'Org & Business', film: 'Film', staff: 'Plajah Staff',
 };
 
 /** Download a generated result as a File (for rooms that insert local files, e.g. Tela). */
