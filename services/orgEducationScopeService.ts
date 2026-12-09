@@ -21,6 +21,7 @@ import { isViewerDepartmentLeader } from './orgCentralCalendarService';
 import { elevateCan, memberRoleKeys, isCredentialedAcademiaTeacher } from './elevateRoles';
 import { isOrgOwner } from './orgPermissions';
 import type { ChurchProgram } from './churchEducationService';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export type OrgEducationScopeTrackId =
   | 'RELIGIOUS_AND_BIBLICAL'
@@ -55,14 +56,14 @@ export const ORG_EDUCATION_TRACKS: OrgEducationTrackDefinition[] = [
   },
   {
     id: 'ORG_UPLOADED_RESOURCES',
-    label: 'Organization Uploaded Body of Resources & Tela Units',
+    label: `Organization Uploaded Body of Resources & ${CANVAS_BRAND} Units`,
     shortLabel: 'Org Uploaded Resources',
     description:
-      'Your organization’s own uploaded study guides, pastor notes, PDFs, Word docs, worksheets, and extracted interactive Tela lessons.',
+      `Your organization’s own uploaded study guides, pastor notes, PDFs, Word docs, worksheets, and extracted interactive ${CANVAS_BRAND} lessons.`,
     defaultEnabledForChurch: true,
     lockedCore: true,
     badgeColor: '#10B981',
-    sampleTopics: ['Department Uploads', 'Extracted Tela Lessons', 'Pastor & Instructor Handouts'],
+    sampleTopics: ['Department Uploads', `Extracted ${CANVAS_BRAND} Lessons`, 'Pastor & Instructor Handouts'],
   },
   {
     id: 'LIFE_SKILLS_AND_STEWARDSHIP',
@@ -388,7 +389,7 @@ export function getOrgScopedSubjectBands(config: OrgEducationScopeConfig): OrgEd
           id: 'ced.org.1',
           code: 'ORG-RES-1',
           title: 'Organization Study Guide & Sermon Companion Mastery',
-          description: 'Complete interactive Tela study guides and worksheets uploaded by your department instructors.',
+          description: `Complete interactive ${CANVAS_BRAND} study guides and worksheets uploaded by your department instructors.`,
           ageBand: 'Organization-Wide',
         },
         {

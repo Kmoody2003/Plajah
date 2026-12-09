@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useMemo } from 'react';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 /**
  * AcademiaHubView — the Academia course-directory LANDING (the page before you enter a course).
@@ -77,7 +78,7 @@ const RAILS = [
   },
   {
     key: 'creative', title: 'Taught by creators', sub: 'Masterclasses — portfolio, not just theory', cards: [
-      { t: 'Beat Making in Melos', prov: 'Kenne', kind: '🎛️', hue: 'music', badge: 'Masterclass', meta: ['All levels'] },
+      { t: `Beat Making in ${MUSIC_ENGINE_BRAND}`, prov: 'Kenne', kind: '🎛️', hue: 'music', badge: 'Masterclass', meta: ['All levels'] },
       { t: 'Intro to Film Editing', prov: 'Fabula', kind: '🎬', hue: 'art', badge: 'Masterclass', meta: ['Portfolio'] },
       { t: 'Songwriting in Chora', prov: 'Guest', kind: '🎼', hue: 'music', badge: 'Masterclass', meta: ['Release'] },
       { t: 'Digital Illustration', prov: 'Studio', kind: '🖌️', hue: 'art', badge: 'Masterclass', meta: ['Studio'] },
@@ -158,7 +159,7 @@ const ROLES: Record<Role, RoleData> = {
     tiles: [{ hue: 'music', ico: '🎛️', live: 'Live', kicker: 'Creator workshop', t: 'Mixing masterclass', s: 'Kenne · live Q&A', cap: 'Hover to peek · click to join' },
     { hue: 'language', ico: '🗣️', live: 'Open', kicker: 'Conversation room', t: 'Spanish B1', s: 'Drop-in · streak 9', cap: 'Hover to peek' }],
     kpis: [{ l: 'This week', v: '2.5h', s: '3 tracks', hue: '#FF8C00', ico: '⏳', sp: [1, 2, 2, 3, 2, 3, 4, 5] }, { l: 'Badges', v: '11', s: 'verifiable', hue: '#00DAF3', ico: '🏅', sp: [6, 7, 8, 9, 9, 10, 11, 11] }, { l: 'Done', v: '23', s: 'lifetime', hue: '#06D6A0', ico: '✅', sp: [15, 17, 18, 19, 20, 21, 22, 23] }, { l: 'Goal', v: '68%', s: 'Spanish B1', hue: '#8B5CF6', ico: '🎯', sp: [40, 45, 50, 55, 60, 63, 66, 68] }],
-    focus: { kick: '✦ One credential away', h: '2 lessons unlocks Audio Production', p: 'Finish mixing & mastering in Melos and Academia mints an Open Badge 3.0 — anchored, shareable.', std: 'Creator credential · Audio Production', cta: ['btn-accent', 'Finish the track →'] },
+    focus: { kick: '✦ One credential away', h: '2 lessons unlocks Audio Production', p: `Finish mixing & mastering in ${MUSIC_ENGINE_BRAND} and Academia mints an Open Badge 3.0 — anchored, shareable.`, std: 'Creator credential · Audio Production', cta: ['btn-accent', 'Finish the track →'] },
     bentoTitle: 'Learn anything', bentoSub: 'No grade levels — subjects and skills, beginner to university, each writing to the record you own.', showMastery: false,
     feature: { chips: ['One away', 'Audio'], hot: 'Almost minted', ico: '🎛️', hue: 'music', title: 'Audio Production', desc: 'Two lessons from a verifiable credential, cryptographically anchored and shareable to any employer.', facts: [['84%', 'Complete'], ['2', 'Left'], ['11', 'Held']], actions: [['btn-accent', 'Finish →'], ['btn-ghost', 'Preview badge']] },
     mastery: { reading: 20, math: 10, science: 37, history: 15, language: 68, art: 30, music: 84 }, enrolledLabel: true,

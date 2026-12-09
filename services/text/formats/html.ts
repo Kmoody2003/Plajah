@@ -14,6 +14,7 @@ import {
   type ExportOptions, type ImportResult, LSEP, clean, cssColor, imageRun, imageSize, isEmptyObj, lengthToPx, mediaBytes, noteNumberRun, noteRefRun, objectKind, para,
   parseDataUrl, round2, story,
 } from './common';
+import { CANVAS_BRAND } from '../../tela/telaBrand';
 
 // ── CSS ───────────────────────────────────────────────────────────────────────────────────────
 type Decls = Record<string, string>;
@@ -488,7 +489,7 @@ export async function exportHtml(doc: WriterDocument, opts: ExportOptions & { ti
     '.notes{font-size:0.85em;margin-top:2em}pre{white-space:pre-wrap}',
     '@media print{body{margin:0;max-width:none}}',
   ].join('\n');
-  return `<!DOCTYPE html>\n<html lang="${escapeXml(doc.settings?.language || 'en')}">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="generator" content="Plajah Tela">\n<title>${escapeXml(title)}</title>\n<style>\n${css}\n</style>\n</head>\n<body>\n${body}${notes}\n</body>\n</html>\n`;
+  return `<!DOCTYPE html>\n<html lang="${escapeXml(doc.settings?.language || 'en')}">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="generator" content="Plajah ${CANVAS_BRAND}">\n<title>${escapeXml(title)}</title>\n<style>\n${css}\n</style>\n</head>\n<body>\n${body}${notes}\n</body>\n</html>\n`;
 }
 
 const px = (n: number) => `${round2(n)}px`;

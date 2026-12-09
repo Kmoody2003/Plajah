@@ -9,6 +9,7 @@ import type { IngestedCurriculumUnit } from '../../services/curriculumIngestionS
 import { getDefaultLivingTemplateForUnit, getLivingTemplateById } from '../../services/council/livingDocumentTemplates';
 import { LivingTemplateBespokeRenderer } from './LivingTemplateBespokeRenderer';
 import LayoutPages from './LayoutPages';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type Side = 'none' | 'original' | 'key' | 'deeper';
 
@@ -64,7 +65,7 @@ export default function DeskView({ unit, onClose, canViewAnswerKey = false, onEd
           {(unit.sourceUrl || unit.rawCurriculumText) && <button type="button" className="dv-b" aria-pressed={side === 'original'} onClick={() => toggle('original')}>Original</button>}
           {hasKey && <button type="button" className="dv-b" aria-pressed={side === 'key'} onClick={() => toggle('key')}><KeyRound size={13} /> Answer key</button>}
           {supplements.length > 0 && <button type="button" className="dv-b" aria-pressed={side === 'deeper'} onClick={() => toggle('deeper')}>Dig deeper</button>}
-          {onEdit && <button type="button" className="dv-b p" onClick={onEdit}><PenLine size={13} /> Edit in Tela</button>}
+          {onEdit && <button type="button" className="dv-b p" onClick={onEdit}><PenLine size={13} /> Edit in {CANVAS_BRAND}</button>}
           <button type="button" className="dv-b" onClick={onClose} aria-label="Close" autoFocus><X size={15} /></button>
         </div>
         <div className="dv-body">

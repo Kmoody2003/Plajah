@@ -16,6 +16,7 @@ import { gunzipB64, gzipB64 } from './coedit/chunks';
 import { prepareLiveDoc, type LiveDocMode } from './liveDocPrepare';
 import type { TelaDoc } from '../types';
 import type { TelaOp } from '../components/tela/telaOps';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export type LiveDocAudience = 'public' | 'signedIn' | 'members';
 
@@ -84,10 +85,10 @@ export async function startLiveDoc(params: {
   const data = await gzipB64(JSON.stringify(clean));
   const parts: string[] = [];
   for (let i = 0; i < data.length; i += CHUNK_CHARS) parts.push(data.slice(i, i + CHUNK_CHARS));
-  if (parts.length > MAX_CHUNKS) throw new Error('This document is too large to present live. Move embedded files to links in Tela.');
+  if (parts.length > MAX_CHUNKS) throw new Error(`This document is too large to present live. Move embedded files to links in ${CANVAS_BRAND}.`);
   const rev = Date.now();
   const head: LiveDocState = {
-    id: params.id, hostUid, hostName: params.hostName, title: clean.title || 'Tela document', docId: clean.id, active: false,
+    id: params.id, hostUid, hostName: params.hostName, title: clean.title || `${CANVAS_BRAND} document`, docId: clean.id, active: false,
     mode: params.mode, audience: params.audience, memberUids: (params.memberUids || []).slice(0, 2000), invitedUids: [], rev, chunks: parts.length,
     updatedAt: Date.now(), frameId: clean.frames[0]?.id || '', y: 0,
   };

@@ -5,6 +5,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileDown, FileText, Image as ImageIcon, LayoutPanelTop, Monitor, Printer, Shapes, X } from 'lucide-react';
 import { EXPORT_FORMATS, type DocFormat } from '../../../services/text/formats';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 export interface ExportActions {
   pageLabel: string;
@@ -40,7 +41,7 @@ export const ExportDialog: React.FC<{ actions: ExportActions; onClose: () => voi
         ext: f.ext, icon: <FileText size={15} />, run: () => a.documentAs(f.format),
         disabledReason: a.hasDocumentPages ? undefined : 'Add a document page to export this format',
       })),
-      { id: 'tela', label: 'Tela file', detail: 'The whole document, to open in Tela anywhere', ext: 'tela', icon: <LayoutPanelTop size={15} />, run: a.telaFile },
+      { id: 'tela', label: `${CANVAS_BRAND} file`, detail: `The whole document, to open in ${CANVAS_BRAND} anywhere`, ext: 'tela', icon: <LayoutPanelTop size={15} />, run: a.telaFile },
     ]
     : [
       { id: 'pdf-page', label: 'PDF', detail: 'This page at its exact size', ext: 'pdf', icon: <FileDown size={15} />, run: a.printPage },

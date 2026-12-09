@@ -14,6 +14,7 @@ import { TelaSignCeremony, type SignActions } from './TelaSignCeremony';
 import { readSignerLink, signerApi, viewAsEnvelope, SignApiError, type SignerView } from '../../../services/tela/sign/signClient';
 import { addPasskey, passkeysAvailable } from '../../../services/auth/passkeyClient';
 import type { Envelope } from '../../../services/tela/sign/signCore';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 const CYAN = '#4FC3D6';
 const GREEN = '#3DD68C';
@@ -142,7 +143,7 @@ function documentPages(v: SignerView): React.ReactNode[] {
         {i === 0 && (paras.length
           ? paras.map((p, j) => <p key={j} className={j === 0 ? 'mt-[5%] font-bold' : 'mt-[2.5%]'} style={j === 0 ? { fontSize: '1.2em' } : undefined}>{p}</p>)
           : <p className="mt-[5%] text-black/60">This document was sent as a file. Its fingerprint is shown below; ask the sender for a copy if it doesn’t appear here.</p>)}
-        <p className="mt-auto text-black/35" style={{ fontSize: '0.7em' }}>Document {v.docHash.slice(0, 16)}… · Tela Sign</p>
+        <p className="mt-auto text-black/35" style={{ fontSize: '0.7em' }}>Document {v.docHash.slice(0, 16)}… · {CANVAS_BRAND} Sign</p>
       </div>,
     );
   }
@@ -186,7 +187,7 @@ function Frame({ children }: { children: React.ReactNode }) {
       <div className="border-b border-white/[0.06]">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center gap-3">
           <span className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: `linear-gradient(135deg, #A78BFA, ${CYAN})` }}><FileSignature size={15} /></span>
-          <span className="text-[13px] font-black">Tela Sign</span>
+          <span className="text-[13px] font-black">{CANVAS_BRAND} Sign</span>
         </div>
       </div>
       <main className="max-w-4xl mx-auto px-4 py-10">{children}</main>
@@ -200,7 +201,7 @@ function Problem({ msg }: { msg: string }) {
       <AlertTriangle size={22} className="text-amber-300" />
       <h1 className="mt-3 text-xl font-black">We couldn’t open this document</h1>
       <p role="alert" className="mt-1 text-sm text-white/65">{msg}</p>
-      <p className="mt-4 text-[12px] text-white/45">Tela Sign never asks for your password by email. If something about this request looks wrong, don’t sign it: contact the sender another way.</p>
+      <p className="mt-4 text-[12px] text-white/45">{CANVAS_BRAND} Sign never asks for your password by email. If something about this request looks wrong, don’t sign it: contact the sender another way.</p>
     </div>
   );
 }

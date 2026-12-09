@@ -7,6 +7,7 @@ import './plan.css';
 import { PIPELINES, STAGE_LABEL, PLAN_SIGNAL_EVENT, type PlanSignal } from '../../services/plan/signals';
 import type { PlanTask } from '../../services/plan/model';
 import { AddToPlanButton } from './AddToPlanButton';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface WorkStatusApi {
   work(kind: string, id: string): Promise<{ stage: string | null; label: string | null; at: number | null; tasks: PlanTask[] }>;
@@ -59,7 +60,7 @@ export function WorkStatusStrip({ kind, id, title, pipeline = 'print', api }: {
       </div>
       {tasks.length > 0 && <span className="pl-pill" title={tasks.map(t => t.title).join('\n')}>{open ? `${open} task${open === 1 ? '' : 's'} following` : 'Tasks done ✓'}</span>}
       <AddToPlanButton compact title={`Print ${title}`} add={api.add}
-        input={{ source: { kind, id, label: `Tela · ${title}` }, doneWhen: pipeline === 'print' ? 'delivered' : steps[steps.length - 1] }}
+        input={{ source: { kind, id, label: `${CANVAS_BRAND} · ${title}` }, doneWhen: pipeline === 'print' ? 'delivered' : steps[steps.length - 1] }}
         label="Add a task that follows this doc" />
     </div>
   );

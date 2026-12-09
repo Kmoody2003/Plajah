@@ -36,6 +36,7 @@ import {
 } from './sacredLibraryCurriculumBridge';
 import { getDefaultLivingTemplateForUnit } from './council/livingDocumentTemplates';
 import { pushLibraryUnit, removeLibraryUnit, libraryActorIsAdmin, libraryActorUid, fetchLibraryUnits } from './lessonLibraryStore';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export type CurriculumSourceKind =
   | 'GOOGLE_FORM'
@@ -806,7 +807,7 @@ export async function extractGoogleForm(urlOrHtml: string): Promise<{
 
   return {
     title: 'Google Form Interactive Lesson',
-    description: 'Extracted from Google Forms into Tela',
+    description: `Extracted from Google Forms into ${CANVAS_BRAND}`,
     rawText: stripped,
     readingText: stripped,
     detailFields: [],
@@ -1488,7 +1489,7 @@ export function parseCurriculumAndBuildUnit(params: {
       id,
       title,
       description: passage
-        ? `Mastery of ${title} (${passage}) through interactive Tela practice and assessment.`
+        ? `Mastery of ${title} (${passage}) through interactive ${CANVAS_BRAND} practice and assessment.`
         : `Mastery of ${title} across lesson readings and auto-graded checks.`,
       standardCode: `MASTERY.${skillsMap.size + 1}`,
       scripturePassage: passage,
@@ -1605,8 +1606,8 @@ export function parseCurriculumAndBuildUnit(params: {
         title: wkTitle,
         passage: parsedRef ? formatRef(parsedRef) : passage || 'John 1:1-14',
         ...(parsedRef ? { refId: refId(parsedRef) } : {}),
-        note: lines[i + 1] && !/^\d+[.)]/.test(lines[i + 1]) ? lines[i + 1] : `Interactive Tela study for ${wkTitle}`,
-        worksheetPrompt: `Complete the ${wkTitle} interactive check in Tela.`,
+        note: lines[i + 1] && !/^\d+[.)]/.test(lines[i + 1]) ? lines[i + 1] : `Interactive ${CANVAS_BRAND} study for ${wkTitle}`,
+        worksheetPrompt: `Complete the ${wkTitle} interactive check in ${CANVAS_BRAND}.`,
       });
 
       lessonBlocks.push({
@@ -1820,8 +1821,8 @@ export function parseCurriculumAndBuildUnit(params: {
       title: detectedTitle || sourceLabel,
       passage: parsedRef ? formatRef(parsedRef) : firstPassage,
       ...(parsedRef ? { refId: refId(parsedRef) } : {}),
-      note: lessonBlocks.find(b => b.kind === 'p')?.text || `Interactive Tela unit imported from ${sourceLabel}.`,
-      worksheetPrompt: `Complete the ${countQuestions(questions)}-question interactive Tela check.`,
+      note: lessonBlocks.find(b => b.kind === 'p')?.text || `Interactive ${CANVAS_BRAND} unit imported from ${sourceLabel}.`,
+      worksheetPrompt: `Complete the ${countQuestions(questions)}-question interactive ${CANVAS_BRAND} check.`,
     });
   }
 
@@ -2642,7 +2643,7 @@ export async function openUnitInTela(unit: IngestedCurriculumUnit, opts: { fromT
     let base: TelaDoc | null = null;
     if (opts.fromTelaDocId) { try { base = await loadTelaDoc(opts.fromTelaDocId); } catch { base = null; } }
     const doc = base || worksheetToTelaDoc(unit.worksheet, opts.ownerUid || unit.ownerUid || '');
-    await saveTelaDoc({ ...doc, id: unit.telaDocId, title: `${unit.title} (Interactive Tela)`, ownerId: opts.ownerUid || doc.ownerId, editedBy: undefined });
+    await saveTelaDoc({ ...doc, id: unit.telaDocId, title: `${unit.title} (Interactive ${CANVAS_BRAND})`, ownerId: opts.ownerUid || doc.ownerId, editedBy: undefined });
   }
   window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: unit.telaDocId, returnTo: { label: 'Lesson Library' } } }));
 }

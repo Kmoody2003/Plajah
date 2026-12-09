@@ -28,6 +28,7 @@ import {
   savePageVisualConfig,
   updateHeroArtSlot,
 } from '../services/siteVisualEditorService';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 export type ElevateLayoutVariant = 'A_BUSINESS_DIRECTORY' | 'B_LOREA_STAGE' | 'C_PORTAL_CONCIERGE';
 
@@ -881,7 +882,7 @@ const PlajahElevate: React.FC<PlajahElevateProps> = ({ onOpenOrg, onCreate, onNa
                   <input
                     value={newCardDraft.subtitle}
                     onChange={e => setNewCardDraft({ ...newCardDraft, subtitle: e.target.value })}
-                    placeholder="Interactive study & Melos score"
+                    placeholder={`Interactive study & ${MUSIC_ENGINE_BRAND} score`}
                     className="w-full rounded-xl bg-black/50 border border-white/15 px-3 py-2 text-xs text-white"
                   />
                 </div>
@@ -901,7 +902,7 @@ const PlajahElevate: React.FC<PlajahElevateProps> = ({ onOpenOrg, onCreate, onNa
                   >
                     <option value="LIVING_BOOK">Lorea · Living Book</option>
                     <option value="AMBO_STAGE">Stage · Sanctuary Visualizer</option>
-                    <option value="TELA_DESIGN">Tela · Publication Design</option>
+                    <option value="TELA_DESIGN">{CANVAS_BRAND} · Publication Design</option>
                     <option value="CURATED_PLAYLIST">Chora · Worship Stems</option>
                     <option value="PIXELS_ART">Plajah Pixels · Visual Art</option>
                   </select>
@@ -1408,7 +1409,7 @@ const PlajahElevate: React.FC<PlajahElevateProps> = ({ onOpenOrg, onCreate, onNa
             {[
               { title: 'Shifts & Auto-Waitlists', sub: 'Multi-shift scheduling, QR check-in & automatic waitlists', color: '#FF8C00', act: () => onOpenOrg(DEMO_CHURCH_ID) },
               { title: 'Licensed Watch Parties', sub: 'Community Screening Licenses for Reello live, Cinema film & Stage slides', color: '#00DAF3', act: () => onOpenOrg(DEMO_CHURCH_ID) },
-              { title: '30s Voice Covenants & Tela PDF', sub: 'Spoken testimonies, SeedRaiser matches & bound open-letter dossiers', color: '#D40055', act: () => onOpenOrg(DEMO_CHURCH_ID) },
+              { title: `30s Voice Covenants & ${CANVAS_BRAND} PDF`, sub: 'Spoken testimonies, SeedRaiser matches & bound open-letter dossiers', color: '#D40055', act: () => onOpenOrg(DEMO_CHURCH_ID) },
               { title: 'ChMS & CRM Sync', sub: 'PCO, Servant Keeper & VAN sync + opt-in local civic compliance', color: '#06D6A0', act: () => onOpenOrg(DEMO_CHURCH_ID) },
             ].map(d => (
               <button

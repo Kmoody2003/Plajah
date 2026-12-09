@@ -1,3 +1,4 @@
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 // changelog.ts — the platform's historical ledger.
 //
 // ONE source of truth for every shipped change. Each entry carries BOTH a
@@ -78,7 +79,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
   {
     id: 'melos-music-lab-onda-kera', date: '2026-09-14', time: '09:00', level: 'major', area: 'Melos',
-    title: 'Melos DAW: ONDA synth, KERA multisampler, Spectra EQ & VST3 hosting',
+    title: `${MUSIC_ENGINE_BRAND} DAW: ONDA synth, KERA multisampler, Spectra EQ & VST3 hosting`,
     technical: 'Shipped full private generative music production workspace: ONDA wavetable synthesizer (Rust/WASM), KERA multisampler with deep zone map and SF2/SFZ soundfont parsers, Spectra mix-bus EQ and dynamics, Motion modulators with 7 shapes, hardware MIDI learn for Maschine/Kontrol, Windows VST3 plugin bridge, sample rights licensing model, and one-tap "→ Fabula" groove transfer.',
     plain: 'Melos is Plajah\'s full-featured music production studio in your browser or desktop app: play expressive wavetable synths, load realistic instrument sample libraries, sculpt audio with mastering-grade EQs, plug in your MIDI keyboard, and send your completed beats straight to video projects in Fabula.',
   },

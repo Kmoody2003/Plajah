@@ -13,6 +13,7 @@ import type { GenCloudOpenRequest } from '../../services/genCloud/open';
 import { auth } from '../../services/firebase';
 import { fetchUserOrganizations } from '../../services/organizationService';
 import type { GenKind, Resolution } from '../../services/genCloud/types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type Tab = 'create' | 'credits';
 type Aspect = NonNullable<GenBody['aspect']>;
@@ -23,7 +24,7 @@ const KIND_META: Record<GenKind, { label: string; icon: React.ReactNode }> = {
   voice: { label: 'Voice', icon: <Mic size={15} /> },
 };
 const ASPECTS: Aspect[] = ['1:1', '16:9', '9:16', '4:3', '3:4'];
-const SOURCE_LABEL: Record<string, string> = { tela: 'Tela', fabula: 'Fabula' };
+const SOURCE_LABEL: Record<string, string> = { tela: CANVAS_BRAND, fabula: 'Fabula' };
 
 const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 const lockText = (e: EngineView) =>
@@ -371,7 +372,7 @@ export default function GenCloudStudio({ request, notice, onClose }: GenCloudStu
                     ))}
                   </div>
                 )}
-                <p className="text-[11px] leading-relaxed text-white/40">Credits work with every Plajah Cloud engine. Pack credits last 12 months and can’t be cashed out or transferred. Plan credits arrive each month with Plajah+ and roll over for a limited time. Local generation in Tela, Fabula and the Plajah app is always free.</p>
+                <p className="text-[11px] leading-relaxed text-white/40">Credits work with every Plajah Cloud engine. Pack credits last 12 months and can’t be cashed out or transferred. Plan credits arrive each month with Plajah+ and roll over for a limited time. Local generation in {CANVAS_BRAND}, Fabula and the Plajah app is always free.</p>
               </section>
             </div>
           )}

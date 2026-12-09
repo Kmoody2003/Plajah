@@ -834,6 +834,7 @@ import { ChoraNavBar, NavLayoutSwitcher, type NavPage } from './components/Chora
 const DesktopGlobalToolbar = retryLazy(() => import('./components/DesktopGlobalToolbar'));
 import { onNativeMessage, requestWindowState, toggleNativeFullscreen } from './services/windowsBridgeService';
 import { isTelecomAvailable, getTelecomStatus } from './services/phone/telecom';
+import { CANVAS_BRAND } from './services/tela/telaBrand';
 
 const App: React.FC = () => {
   // Dedicated physical output window for secondary displays, video walls, and switcher feeds.
@@ -6282,7 +6283,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },
                       ARTIST_MANAGER: { label: 'Chora Artist Manager', icon: Music2 },
                       PLAJAH_STUDIO: { label: 'Marketing', icon: Megaphone },
-                      CREATOR: { label: 'Creator Hub', icon: Clapperboard },
+                      CREATOR: { label: 'Plajah Create', icon: Clapperboard },
                     };
                     // A television gets five destinations, in TV order. Everything else is
                     // uncontrollable with a remote, meaningless at ten feet, or too costly to
@@ -6382,7 +6383,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                       BUSINESS_DASHBOARD: { label: 'Plajah Business', icon: Briefcase }, TERRA: { label: 'Terra', icon: MapPin }, AD_PACKAGES: { label: 'Promote', icon: TrendingUp },
                       ARTIST_MANAGER: { label: 'Chora Artist Manager', icon: Music2 },
                       PLAJAH_STUDIO: { label: 'Marketing', icon: Megaphone },
-                      CREATOR: { label: 'Creator Hub', icon: Clapperboard },
+                      CREATOR: { label: 'Plajah Create', icon: Clapperboard },
                     };
                     const allNavIds = ['USER_PROFILE', 'DASHBOARD', 'FEED', 'WORLDS', 'SEARCH', 'MUSIC', 'VIDEOS', 'MOVIES_TV', 'RADIO', 'GAMES', 'APPS', 'GLOBAL_PHOTOS', 'PLAJAH_SPORTS', 'HEALTH_FITNESS', 'ARTICLES', 'BOOKS', 'CLASSROOMS', 'PLAJAH_LABS', 'PLAJAH_HOME', 'CLUBS', 'CHAT', 'DISCUSSION', 'PLAJAH_ELEVATE', 'CHARITY', 'PAY_IT_FORWARD', 'SANCTUARY_HUB', 'STORE_HUB', 'LIVE_HUB', 'PLAJAH_FORGE', 'FABULA', 'PLAJAH_BUILD', 'TV_STUDIO', 'MEDIA_ROUTER', 'POSTMAN', 'HELP_CENTER', 'BROWSER', 'CREATOR', ...(user ? ['ARTIST_MANAGER', 'PLAJAH_STUDIO', 'BUSINESS_DASHBOARD', 'TERRA', 'AD_PACKAGES'] : [])];
                     const handleNavClick = (id: string) => {
@@ -8796,7 +8797,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 <div className="min-h-full bg-[#0b0908] px-4 py-6 text-white sm:px-8">
                   <button onClick={() => goBack(publicationTier === 'student' ? 'JOURNALISM_SCHOOL' : 'JOURNALIST_DESK')} className="mb-4 rounded-full border border-white/10 px-4 py-2 text-xs font-black uppercase tracking-widest text-white/60">← Back</button>
                   <h1 className="mb-1 font-serif text-3xl font-black">Publication Studio</h1>
-                  <p className="mb-6 text-sm text-white/50">{publicationTier === 'student' ? 'Run your class newspaper or magazine — adviser-approved issues, printed and on Lorea.' : 'Run a periodical: masthead, issues, layout in Tela, print-ready files and Lorea distribution.'}</p>
+                  <p className="mb-6 text-sm text-white/50">{publicationTier === 'student' ? 'Run your class newspaper or magazine — adviser-approved issues, printed and on Lorea.' : `Run a periodical: masthead, issues, layout in ${CANVAS_BRAND}, print-ready files and Lorea distribution.`}</p>
                   <PublicationStudio tier={publicationTier} user={user} isTeacher={(userProfile as any)?.accountType === 'TEACHER' || !!(userProfile as any)?.isTeacher || roleLens === 'teacher'} />
                 </div>
               </Suspense>
@@ -8981,7 +8982,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
               </Suspense>
             )}
             {view === 'TELA' && (
-              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening Tela…</div>}>
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-white/20 text-sm">Opening {CANVAS_BRAND}…</div>}>
                 <TelaView
                   initialDocId={telaRequestedDocId}
                   startNew={telaStartNew}

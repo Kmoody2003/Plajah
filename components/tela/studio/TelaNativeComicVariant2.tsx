@@ -96,6 +96,7 @@ import {
   openShowcaseAsProject,
   type ShowcaseCatalogEntry,
 } from '../../../services/comicProject/catalog';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 export type {
   BalloonSafeDockZone,
@@ -1603,7 +1604,7 @@ export const TelaComicPageStreamCanvas: React.FC<{
               P{focusedPanel.panel.order}
             </span>
             <span className="text-white font-bold">
-              Nested Smart-Object Tela Page ({focusedPanel.panel.cameraShot.replace(/_/g, ' ')})
+              Nested Smart-Object {CANVAS_BRAND} Page ({focusedPanel.panel.cameraShot.replace(/_/g, ' ')})
             </span>
             <span className="text-white/40 text-[10px]">
               ({focusedPanel.panel.nestedDocument.layers.length} Layers · {focusedPanel.panel.nestedDocument.timelineDurationSec}s Timeline)
@@ -1755,7 +1756,7 @@ export const TelaComicPageStreamCanvas: React.FC<{
                     if (targetPanelId) ctrl.setDeepFocusPanelId(targetPanelId);
                   }}
                   className="px-2.5 py-1 rounded-[7px] bg-white/5 hover:bg-white/10 text-white/70 hover:text-white transition-colors flex items-center gap-1 font-semibold"
-                  title="Focus active panel as a nested Smart-Object Tela page"
+                  title={`Focus active panel as a nested Smart-Object ${CANVAS_BRAND} page`}
                 >
                   <PenLine size={12} className="text-[#00DAF3]" /> Studio Focus
                 </button>
@@ -2989,7 +2990,7 @@ const SingleComicPanelSurface: React.FC<{
               title={
                 isDeepFocus
                   ? 'Exit Nested Smart-Object Panel View'
-                  : 'Open Panel as Nested Smart-Object Tela Page'
+                  : `Open Panel as Nested Smart-Object ${CANVAS_BRAND} Page`
               }
             >
               {isDeepFocus ? <Minimize2 size={10} /> : <Maximize2 size={10} />}

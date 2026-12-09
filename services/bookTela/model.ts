@@ -9,6 +9,7 @@ import { parseFrameId } from './bookToTela';
 import { esc, stripTags } from './html';
 import { objectsToSvg } from '../tela/telaSvg';
 import { FIXED_PAGE_MARK, livingReaderOnlyNotes } from './livingNotes';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export type XBlockKind = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'quote' | 'li' | 'oli' | 'hr';
 
@@ -207,7 +208,7 @@ export function buildExportModel(inp: BuildModelInput, opts: ModelOptions): Expo
     }
     if (role.role === 'enhancement') {
       const ch = get(role.chapterId); const inst = byId.get(role.enhancementId || '');
-      if (!inst) { omitted.push({ id: f.id, label: f.label || 'Tela element', reason: 'Not described in the upgrade record, so it is left out of exports.' }); continue; }
+      if (!inst) { omitted.push({ id: f.id, label: f.label || `${CANVAS_BRAND} element`, reason: 'Not described in the upgrade record, so it is left out of exports.' }); continue; }
       const r = fallbackItems(inst, doc, { url, asOf });
       if (r.omitted) omitted.push(r.omitted); ch.items.push(...r.items); visualFrames++;
       continue;
@@ -226,7 +227,7 @@ export function buildExportModel(inp: BuildModelInput, opts: ModelOptions): Expo
         visualFrames++;
         ch.items.push({ t: 'figure', src: d.src, alt: d.name || '', ...(f.label ? { caption: f.label } : {}) });
       } else if (role.role === 'foreign') {
-        omitted.push({ id: f.id, label: f.label || d.type, reason: `A ${d.type} element added in Tela has no export fallback, so it is left out.` });
+        omitted.push({ id: f.id, label: f.label || d.type, reason: `A ${d.type} element added in ${CANVAS_BRAND} has no export fallback, so it is left out.` });
       }
     }
   }
@@ -290,7 +291,7 @@ export function pageFidelity(doc: Pick<TelaDoc, 'id' | 'frames' | 'devices'>, up
     }
     if (r.role === 'foreign') {
       const unsupported = f.deviceIds.map(id => doc.devices[id]).filter(d => d && d.type !== 'WRITER' && !(d.type === 'MEDIA' && d.kind === 'IMAGE'));
-      if (unsupported.length && !byId.has(f.id)) { fid = worst(fid, 'OMITTED'); changes.push(`Contains ${unsupported.map(d => d!.type).join(', ')} added in Tela with no export fallback. It is left out.`); }
+      if (unsupported.length && !byId.has(f.id)) { fid = worst(fid, 'OMITTED'); changes.push(`Contains ${unsupported.map(d => d!.type).join(', ')} added in ${CANVAS_BRAND} with no export fallback. It is left out.`); }
     }
     out.push({ frameId: f.id, label: f.label || r.role, chapterId: 'chapterId' in r ? r.chapterId : undefined, fidelity: fid, changes, enhancementIds: ids });
   }

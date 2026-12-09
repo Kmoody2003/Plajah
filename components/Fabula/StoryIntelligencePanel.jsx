@@ -27,6 +27,7 @@ import {
 import { encodeMonoWav } from "../../services/audio/proceduralFoleyEngine";
 import { getLocalAceStepUrl, setLocalAceStepUrl, localAceStepAvailable } from "../../services/melos/generation/localAceStep";
 import { compareFrames, grabVideoFrame, continuityVerdict } from "../../services/continuityCheck";
+import { CANVAS_BRAND } from "../../services/tela/telaBrand";
 
 const STATUS = {
   shot: { label: "Shot", color: "#34d399" },
@@ -614,12 +615,12 @@ export default function StoryIntelligencePanel({
                   {(onOpenScript || onNewScript) && (
                     <div className="si-row">
                       {onOpenScript && (prod?.scriptId || scriptPick) && (
-                        <button className="si-btn" disabled={!!working} onClick={() => openScript(scriptPick || prod.scriptId)} title="The screenplay is written in Tela. Back returns you here.">
-                          {working === "open" ? "Opening…" : "Write it in Tela"}
+                        <button className="si-btn" disabled={!!working} onClick={() => openScript(scriptPick || prod.scriptId)} title={`The screenplay is written in ${CANVAS_BRAND}. Back returns you here.`}>
+                          {working === "open" ? "Opening…" : `Write it in ${CANVAS_BRAND}`}
                         </button>
                       )}
                       {onNewScript && !prod?.scriptId && (
-                        <button className="si-btn" disabled={!!working} onClick={newScript} title="Makes a Lorea screenplay from this production's scenes, links each scene to it, and opens it in Tela.">
+                        <button className="si-btn" disabled={!!working} onClick={newScript} title={`Makes a Lorea screenplay from this production's scenes, links each scene to it, and opens it in ${CANVAS_BRAND}.`}>
                           {working === "new" ? "Making…" : "New screenplay from these scenes"}
                         </button>
                       )}

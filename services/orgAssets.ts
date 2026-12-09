@@ -4,6 +4,7 @@ import { ref, uploadBytesResumable, deleteObject } from 'firebase/storage';
 import { db, opsDb, auth, storage } from './firebase';
 import type { Ministry, TelaDoc } from '../types';
 import { hqCacheKey, isStandaloneTeacherScopeId, onlyRowsInScope, ownUnitStorageIds, resolveHqReadScope, type HqReadScope } from './hqScopeWall';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export { isStandaloneTeacherScopeId } from './hqScopeWall';
 
@@ -416,7 +417,7 @@ export async function copyCurriculumPairToOrgAssets(params: {
     scopeKind: targetScopeKind,
     scopeId: assetScopeId,
     uploadedByUid: uid,
-    name: `${params.unitTitle} (Interactive Tela Document).tela`,
+    name: `${params.unitTitle} (Interactive ${CANVAS_BRAND} Document).tela`,
     kind: 'doc',
     mimeType: 'application/vnd.plajah.tela+json',
     url: `/tela/${encodeURIComponent(params.telaDoc.id)}`,
@@ -431,7 +432,7 @@ export async function copyCurriculumPairToOrgAssets(params: {
     pairedAssetId: originalAssetId,
     sourceUrl: params.sourceUrl,
     rawContentText: params.rawCurriculumText,
-    tags: [departmentFolder, documentClassFolder, 'Interactive Tela Document', 'Mastery Enabled'],
+    tags: [departmentFolder, documentClassFolder, `Interactive ${CANVAS_BRAND} Document`, 'Mastery Enabled'],
     status: 'APPROVED',
     scanStatus: 'CLEAN',
     versionCount: 1,
@@ -602,13 +603,13 @@ function localOnlyAssets(read: HqReadScope, orgName: string, known: Set<string>)
           tags: [primaryFolder, docClass, 'Original Source', u.sourceKind || 'DOCUMENT'], uploadedAt: created,
         });
         add({
-          ...shared, id: telaId, name: `${u.title} (Interactive Tela Document).tela`, kind: 'doc',
+          ...shared, id: telaId, name: `${u.title} (Interactive ${CANVAS_BRAND} Document).tela`, kind: 'doc',
           mimeType: 'application/vnd.plajah.tela+json', url: `/tela/${encodeURIComponent(u.telaDocId)}`,
           storagePath: `protected-hq/${read.kind}/${read.id}/${primaryFolder}/${telaId}/${u.id}.tela.json`,
           sizeBytes: Math.max(2048, (u.rawCurriculumText || u.title).length * 2),
           folder: primaryFolder, departmentName: primaryFolder, documentClassFolder: docClass,
           assetVariant: 'TELA_DOCUMENT', pairedAssetId: origId, sourceUrl: u.sourceUrl, rawContentText: u.rawCurriculumText,
-          tags: [primaryFolder, docClass, 'Interactive Tela Document', 'Mastery Enabled'], uploadedAt: created + 1,
+          tags: [primaryFolder, docClass, `Interactive ${CANVAS_BRAND} Document`, 'Mastery Enabled'], uploadedAt: created + 1,
         });
         if (u.rawAnswerKeyText) add({
           ...shared, id: keyId, name: `${u.title} (Teacher Answer Key).doc`, kind: 'doc', mimeType: 'text/plain',

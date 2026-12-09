@@ -44,6 +44,7 @@ import Logo from './Logo';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { FLUX_SCENES } from '../services/fabula/fluxNode';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 interface AppsViewProps {
   onBack: () => void;
@@ -717,7 +718,7 @@ const AppsView: React.FC<AppsViewProps> = ({ onBack, currentUser, initialAppId, 
                     <div className="absolute inset-0" style={{ background: 'linear-gradient(135deg, rgba(107,0,153,0.30), rgba(0,218,243,0.18) 55%, rgba(255,140,0,0.15))' }} />
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-center p-8">
                       <LayoutPanelTop size={56} className="text-[#00DAF3] drop-shadow-[0_0_24px_rgba(0,218,243,0.5)]" />
-                      <p className="text-2xl font-black uppercase tracking-tighter italic text-white">Tela</p>
+                      <p className="text-2xl font-black uppercase tracking-tighter italic text-white">{CANVAS_BRAND}</p>
                     </div>
                     <div className="absolute top-4 left-4 px-2.5 py-1 rounded-md bg-white/90 text-black text-[8px] font-black uppercase tracking-widest">Native</div>
                     <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-all flex flex-col items-center justify-center backdrop-blur-sm">
@@ -726,7 +727,7 @@ const AppsView: React.FC<AppsViewProps> = ({ onBack, currentUser, initialAppId, 
                     </div>
                   </div>
                   <div className="space-y-2 px-2">
-                    <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">Tela</h3>
+                    <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">{CANVAS_BRAND}</h3>
                     <p className="text-[10px] font-bold uppercase tracking-widest text-white/30">Docs · sheets · forms · design · one canvas</p>
                   </div>
                 </div>
@@ -845,7 +846,7 @@ const AppsView: React.FC<AppsViewProps> = ({ onBack, currentUser, initialAppId, 
                     </div>
                   </div>
                   <div className="space-y-2 px-2">
-                    <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">Melos Studio</h3>
+                    <h3 className="text-lg font-black uppercase tracking-tight text-white truncate">{MUSIC_ENGINE_BRAND} Studio</h3>
                     <p className="text-[10px] font-bold uppercase tracking-widest text-white/30">Pads · step sequencer · .dawproject</p>
                   </div>
                 </div>

@@ -3,17 +3,18 @@
 import React, { useMemo } from 'react';
 import { CheckCircle2, Eye, Layers, Loader2, Package, Sparkles, Type, X, AlertTriangle, Flame } from 'lucide-react';
 import type { FeatureRow, FeatureStatus, ImportReport } from '../../../services/tela/import/types';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 export interface DesignImportState { name: string; stage?: string; done?: number; total?: number; report?: ImportReport; error?: string }
 
 const STATUS: Record<FeatureStatus, { title: string; hint: string; color: string; icon: React.ReactNode }> = {
-  live: { title: 'Fully editable', hint: 'Works in Tela the way it does in the source app.', color: '#34d399', icon: <CheckCircle2 size={13} /> },
+  live: { title: 'Fully editable', hint: `Works in ${CANVAS_BRAND} the way it does in the source app.`, color: '#34d399', icon: <CheckCircle2 size={13} /> },
   look: { title: 'Exact look, editable on demand', hint: 'Shows the original rendering until you edit it.', color: '#8FF5FF', icon: <Eye size={13} /> },
   approx: { title: 'Close, not identical', hint: 'Editable, with small visual differences.', color: '#f59e0b', icon: <Sparkles size={13} /> },
   baked: { title: 'Baked into pixels or colours', hint: 'The look is kept; the setting itself is not adjustable.', color: '#a78bfa', icon: <Flame size={13} /> },
   dropped: { title: 'Did not come across', hint: 'Still safe in your original file.', color: '#FF8FA8', icon: <AlertTriangle size={13} /> },
 };
-const FONT_STATUS = { installed: { label: 'Installed', color: '#34d399' }, library: { label: 'Tela library', color: '#8FF5FF' }, substitute: { label: 'Missing', color: '#FF8FA8' } };
+const FONT_STATUS = { installed: { label: 'Installed', color: '#34d399' }, library: { label: `${CANVAS_BRAND} library`, color: '#8FF5FF' }, substitute: { label: 'Missing', color: '#FF8FA8' } };
 
 interface Props { state: DesignImportState; onClose: () => void; onOpenSmart?: (assetId: string, name: string) => void }
 

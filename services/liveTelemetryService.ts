@@ -1,6 +1,7 @@
 import { collection, doc, setDoc, getDocs, onSnapshot, query, where, deleteDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import { AppView } from '../types';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export interface PresenceSession {
   sessionId: string;
@@ -57,7 +58,7 @@ export const VIEW_METADATA: Record<string, { label: string; category: string; co
   [AppView.BOOKS]: { label: 'Lorea · Living Books', category: 'Publishing', color: '#D0BCFF' },
   [AppView.CLASSROOMS]: { label: 'Plajah Academia · Campus', category: 'Education', color: '#06D6A0' },
   [AppView.PLAJAH_BUSINESS]: { label: 'Small Business · Guild', category: 'Commerce', color: '#FFD166' },
-  [AppView.TELA_STUDIO]: { label: 'Tela · Design Studio', category: 'Creative Tools', color: '#FF5E7E' },
+  [AppView.TELA_STUDIO]: { label: `${CANVAS_BRAND} · Design Studio`, category: 'Creative Tools', color: '#FF5E7E' },
   [AppView.PLAJAH_PIXELS]: { label: 'Plajah Pixels · Visual Lab', category: 'Creative Tools', color: '#38BDF8' },
   [AppView.ADMIN]: { label: 'Admin Command Center', category: 'Operations', color: '#F43F5E' },
   [AppView.SOCIAL]: { label: 'Community Pulse · Social', category: 'Community', color: '#A855F7' },

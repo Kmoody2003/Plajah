@@ -12,6 +12,7 @@ import { createUpgrade, makeBundle, type BookTelaBundle, type VersionStamp } fro
 import { telaDocToBook } from './bookToTela';
 import { bundleFromVersionDoc } from './bundleStorage';
 import type { PublishUpdate } from '../bookEditions/policy';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export const MAX_BUNDLE_BYTES = 900_000;
 
@@ -67,13 +68,13 @@ export async function publishBookTela(album: { id: string; ownerId: string; pric
   const user = auth.currentUser;
   if (!user || user.uid !== album.ownerId) return { ok: false, error: 'Only the author can publish this book.' };
   const live = await loadTelaDoc(upgrade.docId);
-  if (!live) return { ok: false, error: 'The Tela document for this book is not on this device. Open the book on the device where you upgraded it.' };
+  if (!live) return { ok: false, error: `The ${CANVAS_BRAND} document for this book is not on this device. Open the book on the device where you upgraded it.` };
   const { ok, version } = await publishTelaVersion({ ...live, updatedAt: Date.now() }, label);
-  if (!ok) return { ok: false, error: 'Could not store the Tela version on this device.' };
+  if (!ok) return { ok: false, error: `Could not store the ${CANVAS_BRAND} version on this device.` };
   const synced = telaDocToBook(version.bundle, book);
   const bundle: BookTelaBundle = makeBundle({ ...book, chapters: synced.chapters }, upgrade, version.bundle, version.versionId, Date.now(), label);
   const bundleJson = JSON.stringify(bundle);
-  if (bundleJson.length > MAX_BUNDLE_BYTES) return { ok: false, error: 'This book is too large to publish as a Tela edition (embedded images?). Use uploaded image links instead of pasted image data.' };
+  if (bundleJson.length > MAX_BUNDLE_BYTES) return { ok: false, error: `This book is too large to publish as a ${CANVAS_BRAND} edition (embedded images?). Use uploaded image links instead of pasted image data.` };
   try {
     await setDoc(fsDoc(db, 'albums', album.id, 'telaVersions', version.versionId), { versionId: version.versionId, bookId: book.id, ownerId: user.uid, createdAt: bundle.createdAt, ...(label ? { label } : {}), bundleJson });
     await updateDoc(fsDoc(db, 'albums', album.id), {

@@ -82,6 +82,7 @@ import {
 import { Button, Surface, Eyebrow, Chip } from '../ui';
 import { EV, EvLabel, EvKpiStrip } from './vellum';
 import { isDemoOrg } from '../../services/elevateTruth';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 /** Quiet empty state used by every tab when the organization has not added anything yet. */
 const HubEmpty: React.FC<{ title: string; detail?: string; action?: React.ReactNode }> = ({ title, detail, action }) => (
@@ -1294,7 +1295,7 @@ export const ElevateMobilizeHub: React.FC<ElevateMobilizeHubProps> = ({
                       )}
                       {pet.telaExportReady && (
                         <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-[#7A1FC0]/25 text-[#D0BCFF] border border-[#7A1FC0]/40">
-                          Tela Studio Dossier Ready
+                          {CANVAS_BRAND} Dossier Ready
                         </span>
                       )}
                     </div>
@@ -1315,7 +1316,7 @@ export const ElevateMobilizeHub: React.FC<ElevateMobilizeHubProps> = ({
                       className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-[#D8D2E2] flex items-center gap-1.5"
                     >
                       <FileText size={13} />
-                      <span>Export to Tela Dossier</span>
+                      <span>Export to {CANVAS_BRAND} Dossier</span>
                     </button>
                     <button
                       onClick={() =>
@@ -1607,7 +1608,7 @@ export const ElevateMobilizeHub: React.FC<ElevateMobilizeHubProps> = ({
                         <code className="px-1.5 py-0.5 rounded bg-black/50 text-[#F0D9A6] font-mono">
                           {camp.screeningLicense.licenseCode}
                         </code>{' '}
-                        · Includes Synchronized Stage Follow-Along Slide Deck + Tela Discussion Guide
+                        · Includes Synchronized Stage Follow-Along Slide Deck + {CANVAS_BRAND} Discussion Guide
                       </div>
                     </div>
 
@@ -2146,7 +2147,7 @@ export const ElevateMobilizeHub: React.FC<ElevateMobilizeHubProps> = ({
                   Statutory Bordered Box Disclaimer Preview (11 CFR § 110.11 / Local Election Code)
                 </span>
                 <span className="text-[10px] font-mono text-state-success">
-                  Auto-injected on Campaign Pages, Post Man Emails, Reello Lower-Thirds &amp; Tela PDFs
+                  Auto-injected on Campaign Pages, Post Man Emails, Reello Lower-Thirds &amp; {CANVAS_BRAND} PDFs
                 </span>
               </div>
               <div className="p-3 border border-white/90 text-xs font-mono font-bold text-white tracking-wide">
@@ -2699,7 +2700,7 @@ export const ElevateMobilizeHub: React.FC<ElevateMobilizeHubProps> = ({
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-[10px] font-black uppercase tracking-widest text-[#E2C27E]">
-                  Plajah Tela Studio · Print &amp; Civic Publication Dossier
+                  Plajah {CANVAS_BRAND} · Print &amp; Civic Publication Dossier
                 </div>
                 <h3 className="text-lg font-black">{telaDossierModal.title}</h3>
               </div>
@@ -2725,7 +2726,7 @@ export const ElevateMobilizeHub: React.FC<ElevateMobilizeHubProps> = ({
                 }}
                 className="px-5 py-2.5 rounded-xl bg-[#E2C27E] text-black text-xs font-black"
               >
-                Open in Tela Studio →
+                Open in {CANVAS_BRAND} →
               </button>
             </div>
           </div>

@@ -7,6 +7,7 @@ import { fontKeysInStacks } from '../tela/telaFonts';
 import { embedBroadcastFonts } from '../fabula/broadcastFontEmbed';
 import type { DiscMenu, DiscProject, MenuButton } from './project';
 import { GRAPHICS_PLANE } from './spec';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export type ArtKey = string;
 export const menuArtKey = (menuId: string) => `menu:${menuId}`;
@@ -25,7 +26,7 @@ export function svgImage(svg: string): Promise<HTMLImageElement> {
   if (!p) {
     p = new Promise((res, rej) => {
       const img = new Image();
-      img.onload = () => res(img); img.onerror = () => rej(new Error('Tela art did not render'));
+      img.onload = () => res(img); img.onerror = () => rej(new Error(`${CANVAS_BRAND} art did not render`));
       img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     });
     cache.set(svg, p);

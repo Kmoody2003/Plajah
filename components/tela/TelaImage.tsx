@@ -33,6 +33,7 @@ import { CREATIVE_LOOKS } from '../../services/photoEditingService';
 import { getLutById, lutToCssFilter } from '../../services/color/cinematicLutLibrary';
 import { TelaLookGallery } from './color/TelaLookGallery';
 import { useTelaFillModels } from './useTelaFillModels';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export const NEUTRAL_ADJUST: TelaImageAdjust = {
   brightness: 1,
@@ -977,7 +978,7 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
 
             {/* Colorist Suite & Scopes */}
             <button
-              title="Tela Colorist Suite & Live Scopes (C)"
+              title={`${CANVAS_BRAND} Colorist Suite & Live Scopes (C)`}
               onClick={() => setColoristOpen(!coloristOpen)}
               style={{
                 width: 30, height: 30, borderRadius: 8, border: 'none', cursor: 'pointer',
@@ -1087,7 +1088,7 @@ const TelaImage: React.FC<TelaImageProps> = (props) => {
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <Palette size={14} className="text-[#00DAF3]" />
               <span style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.06em', color: '#fff' }}>
-                Tela Colorist Suite
+                {CANVAS_BRAND} Colorist Suite
               </span>
             </div>
             <button

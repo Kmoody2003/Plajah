@@ -71,6 +71,7 @@ import { EV, EvKpiStrip } from './vellum';
 import { opsPresetForOrg } from '../../services/opsPresets';
 import type { MailRecipient } from '../../services/marketing/handoff';
 import type { PeopleTab } from './chms/PeopleHub';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const card = 'ev-panel';
 const SECTION_SUB: Partial<Record<SectionKey, string>> = {
@@ -80,15 +81,15 @@ const SECTION_SUB: Partial<Record<SectionKey, string>> = {
   giving: 'Funds, recurring gifts and payouts — on your own Stripe account.',
   events: 'Ticketing, RSVPs and check-in — built in.',
   prayer: 'Moderate requests, mark answered, keep private ones private.',
-  education: 'Christian Education, Academia Teacher Dashboard, Google Forms/Docs & PDF → Interactive Tela & Mastery.',
-  tela_ops: 'Facilities & Room Floorplan Tela, Multi-Week Matrix & Blockouts, Child Ratios & Paging, Automated Workflows, Camp Logistics & Non-Cash IRS Receipts.',
+  education: `Christian Education, Academia Teacher Dashboard, Google Forms/Docs & PDF → Interactive ${CANVAS_BRAND} & Mastery.`,
+  tela_ops: `Facilities & Room Floorplan ${CANVAS_BRAND}, Multi-Week Matrix & Blockouts, Child Ratios & Paging, Automated Workflows, Camp Logistics & Non-Cash IRS Receipts.`,
   faith_tools: 'Your tradition’s template, prayer and iqamah times, zakat, yahrzeits, Shabbat mode and the holiday calendar.',
   fundraising: 'Campaigns with peer-to-peer pages and teams, a silent auction with live bids, and licensed raffles with a draw anyone can verify.',
   grants: 'Find federal grants that fit, then let Aria fill in your applications — and learn the process in Grant School.',
   org_theme: 'Colours, background and emoji/sticker/GIF pack that Plajah wears while people are on your page.',
   sidebar_layout: 'The default left sidebar on your page — turn sections of Plajah on or off. Everyone can still switch to their own.',
   calendar: 'Centralized Organization Calendar built on Postman — detects cross-department timing conflicts and ranks weighted substitutes.',
-  content_hq: 'Organization Asset Management — manage Christian Education assignments, Original Docs, Interactive Tela Documents, Answer Keys, and department uploads.',
+  content_hq: `Organization Asset Management — manage Christian Education assignments, Original Docs, Interactive ${CANVAS_BRAND} Documents, Answer Keys, and department uploads.`,
 };
 const field = 'w-full bg-black/40 border border-white/10 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:border-[#FF8C00]/60 transition-all placeholder:text-white/25';
 

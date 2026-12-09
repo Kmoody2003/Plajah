@@ -5,6 +5,7 @@ import { Sparkles, Maximize2, X } from 'lucide-react';
 import { useMakeSession } from './useMakeSession';
 import { MicButton, ModeSwitch, PlanCard } from './parts';
 import type { MakeContext, MakeOutput } from '../../services/make/types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export const MAKE_DRAG_TYPE = 'application/x-plajah-make-output';
 
@@ -58,7 +59,7 @@ export default function SparkBar({ ctx, onUse, useLabel, onClose, onExpand }: {
         <MicButton size={48} deviceVoice={s.deviceVoice} onPartial={setText} onText={(t, by) => send(t, by)} />
         <button type="button" aria-label="Close Spark" onClick={onClose} className="w-10 h-10 rounded-full flex items-center justify-center text-[#A9A3B3] hover:text-white"><X size={16} /></button>
       </form>
-      <div className="pointer-events-none text-xs text-[#A9A3B3] text-center">Alt + Space anywhere · the same bar in Photos, Fabula, Chora, Tela and Aria</div>
+      <div className="pointer-events-none text-xs text-[#A9A3B3] text-center">Alt + Space anywhere · the same bar in Photos, Fabula, Chora, {CANVAS_BRAND} and Aria</div>
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { compile } from '../../services/disc/navigation';
 import { disasm } from '../../services/disc/hdmv';
 import { menuToTelaDoc, telaToMenu } from '../../services/disc/menuTela';
 import { makeDisc, type StepUpdate, type StepId } from '../../services/disc/discWriter';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface DiscSource { id: string; name: string; durationSec: number; kind: 'timeline' | 'edit' | 'asset'; markers?: { t: number; label?: string }[]; path?: string; url?: string }
 
@@ -423,16 +424,16 @@ function Inspector({ disc, sel, selBtn, mut, ownerId, ping }: { disc: DiscProjec
       await saveTelaDoc(menuToTelaDoc(menu, { id, ownerId: ownerId || 'local', discName: disc.name }));
       mm(m => { m.telaDocId = id; });
       window.dispatchEvent(new CustomEvent('plajah:openTela', { detail: { docId: id } }));
-      ping?.('Menu opened in Tela — design it, then Pull from Tela');
-    } catch (e: any) { ping?.(`Could not open Tela: ${e?.message || e}`); }
+      ping?.(`Menu opened in ${CANVAS_BRAND} — design it, then Pull from ${CANVAS_BRAND}`);
+    } catch (e: any) { ping?.(`Could not open ${CANVAS_BRAND}: ${e?.message || e}`); }
   };
   const pullTela = async () => {
     if (!menu.telaDocId) return;
     const { loadTelaDocFreshest } = await import('../../services/telaStore');
     const doc = await loadTelaDocFreshest(menu.telaDocId);
-    if (!doc) { ping?.('That Tela design was not found'); return; }
+    if (!doc) { ping?.(`That ${CANVAS_BRAND} design was not found`); return; }
     mut(d => { const i = d.menus.findIndex(x => x.id === menu.id); d.menus[i] = telaToMenu(doc, d.menus[i]); });
-    ping?.('Pulled the Tela design into the menu');
+    ping?.(`Pulled the ${CANVAS_BRAND} design into the menu`);
   };
   return (
     <div style={wrap} data-testid="disc-inspector">
@@ -482,8 +483,8 @@ function Inspector({ disc, sel, selBtn, mut, ownerId, ping }: { disc: DiscProjec
             </div>
           )}
           <div style={lbl}>Design</div>
-          <button style={btnS(false, C.blue)} onClick={openTela} data-testid="disc-open-tela"><PenTool size={13} />Design in Tela</button>
-          {menu.telaDocId && <button style={btnS()} onClick={pullTela}><RefreshCw size={13} />Pull from Tela</button>}
+          <button style={btnS(false, C.blue)} onClick={openTela} data-testid="disc-open-tela"><PenTool size={13} />Design in {CANVAS_BRAND}</button>
+          {menu.telaDocId && <button style={btnS()} onClick={pullTela}><RefreshCw size={13} />Pull from {CANVAS_BRAND}</button>}
           <div style={{ fontSize: 11, color: C.dim }}>Click a button on the canvas to edit it. Drag to move. Neighbours fill in from layout unless you set them.</div>
           {disc.menus.length > 1 && <button style={{ ...btnS(), color: C.bad }} onClick={() => mut(d => { d.menus = d.menus.filter(x => x.id !== menu.id); if (d.topMenuId === menu.id) d.topMenuId = d.menus[0]?.id; if (d.popupMenuId === menu.id) d.popupMenuId = undefined; })}><Trash2 size={12} />Delete menu</button>}
         </>

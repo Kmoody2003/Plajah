@@ -20,6 +20,7 @@ import { CgLivePanel } from './CgLivePanel';
 import { CgSourcesRoom } from './CgSourcesRoom';
 import { useCgLiveRuntime } from './useCgLiveRuntime';
 import type { VisualSource, VisualPaintMode } from '../../../services/visualFill/visualFill';
+import { ENGINE_BRAND } from '../../../services/tela/telaBrand';
 
 type Room = 'library' | 'designer' | 'live' | 'sources';
 const PAGE = 48;
@@ -70,7 +71,7 @@ export const CgWorkspace: React.FC<CgWorkspaceProps> = ({ onSendToTimeline, onOp
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         {onBack && <button className="minibtn" onClick={onBack}>← EDIT</button>}
         <div style={{ fontWeight: 800, letterSpacing: '.14em', fontSize: 12 }}>FABULA CG</div>
-        <div className="dim small">motion graphics &amp; titles · powered by Tela</div>
+        <div className="dim small">motion graphics &amp; titles · powered by {ENGINE_BRAND}</div>
         <span style={{ flex: 1 }} />
         {(['library', 'designer', 'live', 'sources'] as Room[]).map(r => (
           <button key={r} className={`minibtn ${room === r ? 'on' : ''}`} onClick={() => setRoom(r)} style={{ minWidth: 76, fontWeight: 700 }}>

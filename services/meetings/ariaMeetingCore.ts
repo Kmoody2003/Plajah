@@ -8,6 +8,7 @@
 
 import type { TelaBlock } from '../../types';
 import { rulesRecap, type CaptionLine } from './meetingRecordingCore';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export type AriaLane = 'local' | 'cloud' | 'rules';
 
@@ -279,7 +280,7 @@ export function recapMessage(n: AriaNotes, title: string, durationMs: number): s
   const lines = [`Aria's meeting notes: ${title} (${mins} min)`, n.summary || 'No summary yet.'];
   if (n.decisions.length) lines.push('', 'Decisions:', ...n.decisions.slice(0, 6).map(d => `• ${d}`));
   if (n.actions.length) lines.push('', 'Action items:', ...n.actions.slice(0, 8).map(a => `• ${a.owner ? `${a.owner}: ` : ''}${a.text}`));
-  lines.push('', 'Full notes are on the "Meeting notes · Aria" page in the Tela doc.');
+  lines.push('', `Full notes are on the "Meeting notes · Aria" page in the ${CANVAS_BRAND} document.`);
   return lines.join('\n').slice(0, 3800);
 }
 

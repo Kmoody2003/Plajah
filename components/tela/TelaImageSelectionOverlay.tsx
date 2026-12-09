@@ -60,6 +60,7 @@ import {
 import { samSegmentationService, type PromptPoint } from '../../services/samSegmentationService';
 import type { TelaImageLayer } from '../../types';
 import { useTelaFillModels } from './useTelaFillModels';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface TelaImageSelectionOverlayProps {
   width: number;
@@ -1069,7 +1070,7 @@ export const TelaImageSelectionOverlay: React.FC<TelaImageSelectionOverlayProps>
             <select
               value={genFillModel}
               onChange={(e) => setGenFillModel(e.target.value as GenerativeFillModelId)}
-              title="Generative Fill model — runs on this PC through the Tela runtime; Auto picks the best installed model"
+              title={`Generative Fill model — runs on this PC through the ${CANVAS_BRAND} runtime; Auto picks the best installed model`}
               style={{
                 height: 26,
                 padding: '0 6px',

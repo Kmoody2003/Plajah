@@ -20,6 +20,7 @@ import { fsGet, fsSet, fsPatch, fsQuery, getAccessToken, verifyIdToken } from '.
 import { chooseVersion, licenceActive, readRegistry, stampVersion, type BookVersionStamp, type EditionLicense, type PublishUpdate } from '../services/bookEditions/policy';
 import { canonical } from '../services/ledger/licenseLedger';
 import { appendLedger } from './ledger';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 export interface BookVaultDeps {
   authMiddleware: any;
@@ -179,7 +180,7 @@ export async function registerTelaVersion(albumId: string, actorUid: string, ver
   const album = await fsGet(`albums/${encodeURIComponent(albumId)}`);
   if (!album) throw new Error('Book not found');
   const ver = await fsGet(`albums/${encodeURIComponent(albumId)}/telaVersions/${encodeURIComponent(versionId)}`);
-  if (!ver) throw new Error('That Tela version was not published');
+  if (!ver) throw new Error(`That ${CANVAS_BRAND} version was not published`);
   const bt = album.bookTela && typeof album.bookTela === 'object' ? album.bookTela : {};
   const existing: BookVersionStamp[] = Array.isArray(bt.versions) ? bt.versions : [];
   const already = existing.find(v => v.versionId === versionId && v.edition);

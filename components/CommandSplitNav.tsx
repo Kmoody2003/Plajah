@@ -29,6 +29,7 @@ import UniversalCommandResults from './UniversalCommandResults';
 import AriaMark from './aria/AriaMark';
 import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import '../styles/command-player.css';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 type ViewId = string;
 
@@ -87,7 +88,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'PLAJAH_LABS', label: 'Museion', icon: FlaskConical },
     { id: 'DOSSIER', label: 'Exhibition Hall', icon: Landmark },
     { id: 'LOREA_EXHIBITS', label: 'Writer’s Craft', icon: BookOpen },
-    { id: 'TELA', label: 'Tela', icon: LayoutPanelTop },
+    { id: 'TELA', label: CANVAS_BRAND, icon: LayoutPanelTop },
   ]},
   { key: 'Community', icon: UsersRound, items: [
     { id: 'EVENTS', label: 'Events', icon: CalendarDays },
@@ -103,13 +104,13 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'STORE_HUB', label: 'Plajah Store', icon: ShoppingBag },
   ]},
   { key: 'Creator Tools', icon: Palette, items: [
-    { id: 'CREATOR_HUB', label: 'Creator Hub', icon: Clapperboard },
+    { id: 'CREATOR_HUB', label: 'Plajah Create', icon: Clapperboard },
     { id: 'ARTIST_MANAGER', label: 'Artist Manager', icon: Music2, requiresUser: true },
     { id: 'PLAJAH_STUDIO', label: 'Marketing', icon: Megaphone, requiresUser: true },
     { id: 'PLAJAH_BUSINESS', label: 'Plajah Business', icon: Briefcase, requiresUser: true },
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
     { id: 'PLAJAH_FORGE', label: 'Plajah Forge', icon: Anvil },
-    { id: 'TELA', label: 'Tela', icon: LayoutPanelTop },
+    { id: 'TELA', label: CANVAS_BRAND, icon: LayoutPanelTop },
     { id: 'FABULA', label: 'Fabula', icon: Film },
     { id: 'PLAJAH_BUILD', label: 'Plajah Build', icon: Factory },
     { id: 'BOOKS', label: 'Lorea', icon: BookOpen },
@@ -129,7 +130,7 @@ export const NAV_SECTIONS: NavSection[] = [
     { id: 'PLAJAH_BUILD', label: 'Plajah Build', icon: Factory },
     { id: 'TERRA', label: 'Terra', icon: MapPin, requiresUser: true },
     { id: 'CHAT', label: 'Chat', icon: MessageSquare },
-    { id: 'TELA', label: 'Tela', icon: LayoutPanelTop },
+    { id: 'TELA', label: CANVAS_BRAND, icon: LayoutPanelTop },
     { id: 'PLAN', label: 'Plan', icon: ListChecks, requiresUser: true },
   ]},
   { key: 'Platform', icon: Factory, items: [

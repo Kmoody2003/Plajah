@@ -18,6 +18,7 @@ import {
   type BookMusicBrief, type BookPageBrief, type ComposerPlan, type Mood, type SoundInteraction,
 } from '../../services/living/composer/composerCouncil';
 import { scoreToSingleClip } from '../../services/living/composer/melosBridge';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 const lbl = 'text-[9px] font-extrabold uppercase tracking-[.1em] text-white/40 mb-0.5';
 const inp = 'w-full h-7 px-2 rounded-[7px] text-[11px] text-white bg-white/[.06] border border-white/[.14] outline-none focus:border-[#00DAF3]/60';
@@ -101,7 +102,7 @@ export default function ComposeWithCouncil({ doc, frameId, dispatchOp }: Compose
     if (!plan) return;
     const { clip, tempo, loss } = scoreToSingleClip(plan.cues[cue]);
     const payload = JSON.stringify({ kind: 'melos-clip', tempo, clip, lost: loss.dropped }, null, 1);
-    try { await navigator.clipboard.writeText(payload); setNote('Melos clip JSON copied. Melos has no import-clip entry point yet, so paste it where you can use it; drums and effects are not included.'); }
+    try { await navigator.clipboard.writeText(payload); setNote(`${MUSIC_ENGINE_BRAND} clip JSON copied. ${MUSIC_ENGINE_BRAND} has no import-clip entry point yet, so paste it where you can use it; drums and effects are not included.`); }
     catch { setNote('Could not copy to the clipboard.'); }
   };
   const openMelos = () => window.dispatchEvent(new CustomEvent('OPEN_MELOS_BEATS', { detail: {} }));
@@ -131,7 +132,7 @@ export default function ComposeWithCouncil({ doc, frameId, dispatchOp }: Compose
           <label className="flex items-center gap-1.5 text-[10px] text-white/60"><input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} />AI melody (optional, needs the AI service; falls back automatically)</label>
           <div className="flex gap-1.5">
             <button type="button" className={btn} disabled={busy} onClick={() => void generate()}>{busy ? 'Composing...' : plan ? 'Compose again' : 'Compose suggestions'}</button>
-            <button type="button" className={btn} onClick={openMelos} title="Opens the Melos Beats room. Melos cannot import a clip from here yet: use Copy for Melos.">Open Melos</button>
+            <button type="button" className={btn} onClick={openMelos} title={`Opens the ${MUSIC_ENGINE_BRAND} Beats room. ${MUSIC_ENGINE_BRAND} cannot import a clip from here yet: use Copy for ${MUSIC_ENGINE_BRAND}.`}>Open {MUSIC_ENGINE_BRAND}</button>
           </div>
           {note && <div role="status" className="text-[10px] text-[#F7C46C]">{note}</div>}
           {plan && (
@@ -146,7 +147,7 @@ export default function ComposeWithCouncil({ doc, frameId, dispatchOp }: Compose
                   <div className="mt-1 flex flex-wrap gap-1.5">
                     {dir.cue && <button type="button" className={btn} onClick={() => void (playing === dir.cue ? stop() : audition(dir.cue!))}>{playing === dir.cue ? 'Stop' : 'Audition'}</button>}
                     <button type="button" className={btn} onClick={() => apply([dir.page])}>Apply to this page</button>
-                    {dir.cue && <button type="button" className={btn} onClick={() => void copyMelos(dir.cue!)}>Copy for Melos</button>}
+                    {dir.cue && <button type="button" className={btn} onClick={() => void copyMelos(dir.cue!)}>Copy for {MUSIC_ENGINE_BRAND}</button>}
                   </div>
                 </div>
               )}

@@ -8,6 +8,7 @@ import { X, Repeat, Plus, Trash2, DollarSign, Gift, Library, Lock } from 'lucide
 import {
   newClearance, splitsValid, type SampleClearance, type SampleOffer, type SampleSplit,
 } from '../../../services/melos/sampling/clearance';
+import { MUSIC_ENGINE_BRAND } from '../../../services/tela/telaBrand';
 
 export interface SamplingSubject { trackId: string; title: string; ownerId: string; ownerName: string; durationSec?: number; }
 
@@ -22,7 +23,7 @@ interface Props {
 const OFFERS: { id: SampleOffer; label: string; icon: React.ReactNode; hint: string }[] = [
   { id: 'sell', label: 'Sell', icon: <DollarSign size={13} />, hint: 'a sample pack listeners buy' },
   { id: 'free', label: 'Free', icon: <Gift size={13} />, hint: 'free to everyone' },
-  { id: 'library', label: 'Melos Library', icon: <Library size={13} />, hint: 'listed for producers on Melos' },
+  { id: 'library', label: `${MUSIC_ENGINE_BRAND} Library`, icon: <Library size={13} />, hint: `listed for producers on ${MUSIC_ENGINE_BRAND}` },
   { id: 'gated', label: 'Club / Backstage', icon: <Lock size={13} />, hint: 'members-only' },
 ];
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;

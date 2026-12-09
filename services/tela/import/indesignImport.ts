@@ -8,6 +8,7 @@ import type { TelaBlock, TelaVectorObject } from '../../../types';
 import { cmykToRgb8 } from './psdChannels';
 import { ReportBuilder, type ImportEnv, type ImportedDocument, type ImportedPage, type ResolvedFont } from './types';
 import type { StudioGroup } from '../studio/model';
+import { CANVAS_BRAND } from '../telaBrand';
 
 const PT_TO_PX = 96 / 72;
 const yieldTick = () => new Promise<void>(r => setTimeout(r, 0));
@@ -322,7 +323,7 @@ function importInddBinary(bytes: Uint8Array, fileName: string): ImportedDocument
   }
 
   if (!thumbs.length) {
-    throw new Error(`${fileName} is a proprietary binary .indd saved without embedded page previews. In InDesign, choose File → Export → InDesign Markup (.idml) or Adobe PDF (Print) so Tela can import every editable frame, layer, and font cleanly.`);
+    throw new Error(`${fileName} is a proprietary binary .indd saved without embedded page previews. In InDesign, choose File → Export → InDesign Markup (.idml) or Adobe PDF (Print) so ${CANVAS_BRAND} can import every editable frame, layer, and font cleanly.`);
   }
 
   const baseName = fileName.replace(/\.[^.]+$/, '');

@@ -24,6 +24,7 @@ import type { PlanSpace } from '../../services/plan/spaces';
 import type { PlanPrefs } from '../../services/plan/digest';
 import type { PlanLink } from '../../services/plan/model';
 import type { PlanCalChip } from '../../services/plan/calendarBridge';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type View = 'today' | 'list' | 'board' | 'calendar';
 export interface PlanWorkspaceProps {
@@ -270,7 +271,7 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack, 
               {cloudPrefs && (
                 <>
                   <label><input type="checkbox" id="plan-pref-assign" checked={cloudPrefs.assignAlerts} onChange={e => changePrefs({ assignAlerts: e.target.checked })} /> Tell me when I’m put on a task</label>
-                  <label><input type="checkbox" id="plan-pref-auto" checked={cloudPrefs.autoSetup !== false} onChange={e => changePrefs({ autoSetup: e.target.checked })} /> Start the work my calendar and meetings call for (a story opens a Tela script + Fabula project, a song opens Chora)</label>
+                  <label><input type="checkbox" id="plan-pref-auto" checked={cloudPrefs.autoSetup !== false} onChange={e => changePrefs({ autoSetup: e.target.checked })} /> Start the work my calendar and meetings call for (a story opens a {CANVAS_BRAND} script + Fabula project, a song opens Chora)</label>
                   <div className="pl-digest">
                     <span>Daily digest</span>
                     <select id="plan-pref-digest" aria-label="Daily digest" value={cloudPrefs.digest} onChange={e => changePrefs({ digest: e.target.value as PlanPrefs['digest'] })}>
@@ -297,8 +298,8 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack, 
               : <h1>{inPersonal ? 'Plan' : spaceLabel(spaceId)}</h1>}
             {scopeProject && (scopeProject.members?.length ?? 0) > 0 && <span className="pl-people">{scopeProject.members.slice(0, 4).map(m => <PersonAvatar key={m.uid} person={m} size={26} />)}</span>}
             {scopeProject && tela && (
-              <button type="button" className="pl-secondary" id="plan-open-tela" title="This project is a Tela document: write its brief, print or export it, and edit its tasks there"
-                onClick={() => tela.open(scopeProject.id)}><FileText size={12} style={{ verticalAlign: -1, marginRight: 6 }} />Open in Tela</button>
+              <button type="button" className="pl-secondary" id="plan-open-tela" title={`This project is a ${CANVAS_BRAND} document: write its brief, print or export it, and edit its tasks there`}
+                onClick={() => tela.open(scopeProject.id)}><FileText size={12} style={{ verticalAlign: -1, marginRight: 6 }} />Open in {CANVAS_BRAND}</button>
             )}
             {scopeProject && !!spaceById[scopeProject.spaceId] && (
               <button type="button" className="pl-ghost" id="plan-reuse" onClick={() => setReuseOpen(true)}>Run again</button>
@@ -342,9 +343,9 @@ export default function PlanWorkspace({ store, firstName, searchPeople, onBack, 
           {scopeProject && tela && (() => {
             const lines = (scopeProject.brief ?? []).filter(b => b.kind !== 'h1').map(b => b.text.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim()).filter(Boolean);
             return (
-              <button type="button" className="pl-brief pl-glass" id="plan-brief" onClick={() => tela.open(scopeProject.id)} aria-label="Open the brief in Tela">
-                <span className="pl-eyebrow">Brief · Tela</span>
-                <span className="pl-brief-text">{lines.length ? lines.slice(0, 3).join(' · ') : 'No brief yet. Write what this project is for in Tela; everyone on it reads the same page.'}</span>
+              <button type="button" className="pl-brief pl-glass" id="plan-brief" onClick={() => tela.open(scopeProject.id)} aria-label={`Open the brief in ${CANVAS_BRAND}`}>
+                <span className="pl-eyebrow">Brief · {CANVAS_BRAND}</span>
+                <span className="pl-brief-text">{lines.length ? lines.slice(0, 3).join(' · ') : `No brief yet. Write what this project is for in ${CANVAS_BRAND}; everyone on it reads the same page.`}</span>
               </button>
             );
           })()}
@@ -643,7 +644,7 @@ function BoardView({ tasks, onMove, ...c }: RowCommon & { tasks: PlanTask[]; onM
 // ── Calendar ──────────────────────────────────────────────────────────────────────────────────────────
 const WEEK_HEAD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const APP_NAME: Record<string, string> = { tela: 'Tela', fabula: 'Fabula', chora: 'Chora', build: 'Build', academia: 'Academia', business: 'Business', stage: 'Stage' };
+const APP_NAME: Record<string, string> = { tela: CANVAS_BRAND, fabula: 'Fabula', chora: 'Chora', build: 'Build', academia: 'Academia', business: 'Business', stage: 'Stage' };
 
 function CalendarView({ tasks, chips, onChip, chipIsWork, onMoveDate, ...c }: RowCommon & {
   tasks: PlanTask[]; chips: PlanCalChip[]; onChip?: (chip: PlanCalChip) => void; chipIsWork?: (chip: PlanCalChip) => boolean; onMoveDate: (t: PlanTask, ymd: string) => void;

@@ -80,6 +80,7 @@ import {
   type RaisedHandEntry,
   type WhiteboardStroke,
 } from '../../services/sharedClassroomService';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface SharedClassroomClubHubProps {
   classId: string;
@@ -1135,7 +1136,7 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
                     <button type="button" aria-pressed={lecture.stageSurface === 'LESSON' || lecture.stageSurface === 'TELA_DOC'} aria-expanded={lessonPicker} onClick={() => setLessonPicker(v => !v)}><BookOpen size={14} /> Lesson</button>
                     {lessonPicker && (
                       <div className="lh-pick" role="menu" aria-label="Choose a lesson">
-                        <button type="button" role="menuitem" onClick={() => { setLessonPicker(false); setTelaPicker(true); }}><strong>Present a Tela document…</strong></button>
+                        <button type="button" role="menuitem" onClick={() => { setLessonPicker(false); setTelaPicker(true); }}><strong>Present a {CANVAS_BRAND} document…</strong></button>
                         {stageLessons.length === 0 && <p>This class has no lessons yet. Add one from the Lesson Library.</p>}
                         {stageLessons.map(u => (
                           <button key={u.id} type="button" role="menuitem" aria-current={lecture.lessonSource?.unitId === u.id} onClick={() => handlePutLessonOnStage(u)}>{u.title}</button>
@@ -1382,11 +1383,11 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
                           <MonitorUp size={26} />
                         </div>
                         <h4 className="text-base font-black text-white" style={{ fontFamily: "'Outfit', sans-serif" }}>
-                          Classroom Screen Share &amp; Tela Presentation Stage
+                          Classroom Screen Share &amp; {CANVAS_BRAND} Presentation Stage
                         </h4>
                         <p className="text-xs text-white/60 leading-relaxed">
                           {isTeacher
-                            ? 'Share your desktop window, slide deck, or interactive Tela document with the entire classroom. Students who raise their hand can also be invited on camera/mic while you share your screen.'
+                            ? `Share your desktop window, slide deck, or interactive ${CANVAS_BRAND} document with the entire classroom. Students who raise their hand can also be invited on camera/mic while you share your screen.`
                             : "Your teacher's shared screen appears here when they start sharing."}
                         </p>
                         {isTeacher && <button
@@ -1760,7 +1761,7 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
               <UniversalPostComposer
                 currentUser={auth.currentUser}
                 compact
-                placeholder={`Post an announcement, question, study note, or Tela assignment to ${className}...`}
+                placeholder={`Post an announcement, question, study note, or ${CANVAS_BRAND} assignment to ${className}...`}
                 postLabel="Post to Class"
                 onPost={handleCreateSocialPost}
               />
@@ -1897,7 +1898,7 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
                         <div className="flex items-center gap-2">
                           <Sparkles size={15} className="text-amber-300" />
                           <span className="text-xs font-bold text-white">
-                            Interactive Tela Document: {post.telaTitle || post.telaDocId}
+                            Interactive {CANVAS_BRAND} Document: {post.telaTitle || post.telaDocId}
                           </span>
                         </div>
                         <button
@@ -1909,7 +1910,7 @@ export const SharedClassroomClubHub: React.FC<SharedClassroomClubHubProps> = ({
                           }
                           className="px-3 py-1.5 rounded-xl bg-amber-400 text-black text-[11px] font-black inline-flex items-center gap-1"
                         >
-                          <ExternalLink size={11} /> Open in Tela
+                          <ExternalLink size={11} /> Open in {CANVAS_BRAND}
                         </button>
                       </div>
                     )}

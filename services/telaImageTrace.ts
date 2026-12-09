@@ -1,5 +1,6 @@
 import ImageTracer from 'imagetracerjs';
 import type { TelaVectorNode, TelaVectorObject } from '../types';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export type TelaTracePreset = 'LINE_ART' | 'LOGO' | 'DETAILED';
 
@@ -28,7 +29,7 @@ function loadBitmap(src: string): Promise<HTMLImageElement> {
     const image = new Image();
     image.crossOrigin = 'anonymous';
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('Tela could not read this bitmap. Upload the file directly if the image host blocks local tracing.'));
+    image.onerror = () => reject(new Error(`${CANVAS_BRAND} could not read this bitmap. Upload the file directly if the image host blocks local tracing.`));
     image.src = src;
   });
 }

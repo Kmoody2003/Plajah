@@ -338,7 +338,7 @@ const GlassDockProfileHeader: React.FC<GlassDockProfileHeaderProps> = ({
                         )}
                         <MenuItem title="Manage my content" icon={<LayoutGrid size={15} />} onClick={() => { close(); window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: 'CONTENT_MANAGER' } })); }} />
                         {onNavigate && (
-                          <MenuItem title="Creator Hub" sub="Your daily creator tools" icon={<Rocket size={15} />} onClick={() => { close(); onNavigate('CREATOR_HUB' as AppView); }} />
+                          <MenuItem title="Plajah Create" sub="Your daily creator tools" icon={<Rocket size={15} />} onClick={() => { close(); onNavigate('CREATOR_HUB' as AppView); }} />
                         )}
                         {uploadUnavailable && <p className="px-3 py-2 text-[11px] text-white/50">{uploadUnavailable}</p>}
                         <MenuHead>Your page</MenuHead>

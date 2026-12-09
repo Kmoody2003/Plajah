@@ -14,6 +14,7 @@ import { FeatureTutorialModal } from './tutorial/FeatureTutorialModal';
 import { LEGAL_LAUNCHED } from '../services/legal/terms';
 const DMCARequestForm = React.lazy(() => import('./DMCARequestForm'));
 import { getTutorialForFeature, TUTORIAL_REGISTRY, FeatureTutorial } from '../services/tutorial/tutorialRegistry';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 interface HelpSection {
   id: string;
@@ -541,13 +542,13 @@ const helpSections: HelpSection[] = [
   },
   {
     id: 'melos',
-    title: 'Melos Pro Audio Studio',
+    title: `${MUSIC_ENGINE_BRAND} Pro Audio Studio`,
     icon: Sliders,
     description: 'Browser and desktop DAW featuring ONDA wavetable synthesis, KERA multi-sample engine, Spectra mastering EQ, and VST3 plugin hosting.',
     features: [
       {
         name: 'ONDA Wavetable Synthesizer',
-        description: 'ONDA is a high-performance Rust/WASM synthesizer built natively into Melos. Choose from hundreds of wavetables, shape sounds with visual LFO Motion modulators, and sculpt rich analog-style pads, leads, and basses.',
+        description: `ONDA is a high-performance Rust/WASM synthesizer built natively into ${MUSIC_ENGINE_BRAND}. Choose from hundreds of wavetables, shape sounds with visual LFO Motion modulators, and sculpt rich analog-style pads, leads, and basses.`,
         tutorial: 'melos-synth-sampler'
       },
       {
@@ -562,7 +563,7 @@ const helpSections: HelpSection[] = [
       },
       {
         name: 'Hardware MIDI Learn & Windows VST3',
-        description: 'Plug in Native Instruments Maschine, Komplete Kontrol, or any MIDI keyboard. Melos auto-detects and premaps controllers. On Windows, host external 64-bit VST3 plugins directly inside your Melos project.',
+        description: `Plug in Native Instruments Maschine, Komplete Kontrol, or any MIDI keyboard. ${MUSIC_ENGINE_BRAND} auto-detects and premaps controllers. On Windows, host external 64-bit VST3 plugins directly inside your ${MUSIC_ENGINE_BRAND} project.`,
         tutorial: 'melos-synth-sampler'
       },
       {

@@ -3,6 +3,7 @@
 // Spec §13. Org-made templates come later; any finished project can already be reused (`reuseProject`).
 
 import { addDays, blankProject, blankTask, fromYmd, newPlanId, toYmd, type PlanColor, type PlanProject, type PlanTask } from './model';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export interface TemplateTask { title: string; offset: number; checklist?: string[]; notes?: string; priority?: 'high' }
 export interface PlanTemplate {
@@ -42,7 +43,7 @@ export const PLAN_TEMPLATES: PlanTemplate[] = [
       { title: 'Pick songs and set rehearsal dates with the choir', offset: -42 },
       { title: 'Recruit greeters, ushers and parking volunteers', offset: -35, checklist: ['Greeters', 'Ushers', 'Parking', 'Kids ministry'] },
       { title: 'Plan the Easter egg hunt', offset: -35 },
-      { title: 'Design the Easter program in Tela', offset: -28 },
+      { title: `Design the Easter program in ${CANVAS_BRAND}`, offset: -28 },
       { title: 'Film and publish the Easter promo', offset: -21 },
       { title: 'Order flowers and decorations', offset: -21 },
       { title: 'Print programs and invite cards', offset: -14, checklist: ['Final proof', 'Send to printer', 'Pick up'] },

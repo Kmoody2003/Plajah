@@ -48,6 +48,7 @@ import { announceWorkChanged, fmtDay } from './christianEd/edWork';
 import useContextMenu, { type MenuNode } from '../ui/ContextMenu';
 import { autoSchedule } from '../../services/edu/assignmentPolicy';
 import { canChangeUnit, copyAsTemplate, fetchLibraryUnits, provisionedOf, pushLibraryUnit, setLibraryActor, type LibraryTier } from '../../services/lessonLibraryStore';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface OrgLessonLibraryHubProps {
   orgId: string;
@@ -390,7 +391,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
         { id: 'sel', label: selected.includes(u.id) ? 'Deselect' : 'Select', onSelect: () => toggle(u.id) },
       );
     }
-    if (canChange(u)) nodes.push({ kind: 'separator' }, { id: 'edit', label: 'Edit in Tela', onSelect: () => void editInTela(u) });
+    if (canChange(u)) nodes.push({ kind: 'separator' }, { id: 'edit', label: `Edit in ${CANVAS_BRAND}`, onSelect: () => void editInTela(u) });
     return nodes;
   });
   const newInTela = () =>
@@ -414,8 +415,8 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
       const copy = copyAsTemplate(u, { uid: currentUserUid, name: currentUserName }, copyInto.orgId);
       saveIngestedUnit({ ...copy, scopeKind: isStandaloneTeacherScopeId(copyInto.orgId) ? 'user' : 'org' });
       setStatus(tier === 'org'
-        ? `Your custom version, “${copy.title}”, is in My custom lessons. ${orgName}’s original is unchanged. Opening yours in Tela…`
-        : `Copied to ${copyInto.label} as “${copy.title}”. Opening it in Tela…`);
+        ? `Your custom version, “${copy.title}”, is in My custom lessons. ${orgName}’s original is unchanged. Opening yours in ${CANVAS_BRAND}…`
+        : `Copied to ${copyInto.label} as “${copy.title}”. Opening it in ${CANVAS_BRAND}…`);
       await openUnitInTela(copy, { fromTelaDocId: u.telaDocId, ownerUid: currentUserUid });
     } finally { setBusy(''); }
   };
@@ -492,7 +493,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
         <div className={report.failed.length ? 'err' : 'okmsg'} style={{ display: 'grid', gap: 6 }}>
           <div className="row">
             <span className="grow">
-              <strong>{report.hubTitle}</strong>: {report.imported.length} of {report.total} links read into their own Tela documents
+              <strong>{report.hubTitle}</strong>: {report.imported.length} of {report.total} links read into their own {CANVAS_BRAND} documents
               {report.failed.length ? ` · ${report.failed.length} couldn’t be read` : ''}
             </span>
             <button type="button" className="btn sm" aria-expanded={reportOpen} onClick={() => setReportOpen(o => !o)}>{reportOpen ? 'Hide' : 'Check each one'}</button>
@@ -561,9 +562,9 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
                   ? 'Try another filter or search.'
                   : tier === 'platform'
                     ? 'No lessons have been shared yet. Share one of your own lessons from My lessons and it shows up here for every teacher.'
-                    : 'Make a lesson, assignment or quiz in Tela Classwork — from scratch or a template, or from a PDF, Word doc or Google Doc — and it lands here, ready to assign.'}
+                    : `Make a lesson, assignment or quiz in ${CANVAS_BRAND} Classwork — from scratch or a template, or from a PDF, Word doc or Google Doc — and it lands here, ready to assign.`}
               </p>
-              {!visible.length && canUploadToLibrary && <button type="button" className="btn p" onClick={newInTela}><Plus size={15} /> New in Tela Classwork</button>}
+              {!visible.length && canUploadToLibrary && <button type="button" className="btn p" onClick={newInTela}><Plus size={15} /> New in {CANVAS_BRAND} Classwork</button>}
             </div>
           ) : (
             <div className="lib-grid">
@@ -703,7 +704,7 @@ export const OrgLessonLibraryHub: React.FC<OrgLessonLibraryHubProps> = ({
                 <button type="button" className="btn sm" onClick={() => toggle(preview.id)}>{selected.includes(preview.id) ? 'Selected ✓' : 'Add to selection'}</button>
               )}
               {canChange(preview) && tier !== 'platform' && (
-                <button type="button" className="btn sm" disabled={busy === preview.id} onClick={() => editInTela(preview)}><PenLine size={14} /> Edit in Tela</button>
+                <button type="button" className="btn sm" disabled={busy === preview.id} onClick={() => editInTela(preview)}><PenLine size={14} /> Edit in {CANVAS_BRAND}</button>
               )}
               {copyInto && currentUserUid && (tier === 'platform' || canUploadToLibrary) && (
                 <button type="button" className="btn sm" disabled={busy === preview.id} onClick={() => makeCopy(preview)}

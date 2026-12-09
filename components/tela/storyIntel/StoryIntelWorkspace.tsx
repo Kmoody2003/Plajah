@@ -18,6 +18,7 @@ import type { IntelSourceView, SourceKind } from '../../../services/storyIntel/s
 import DeskPlayer from './DeskPlayer';
 import { clock, stateOf, DEFAULT_RULES, RULE_KINDS, type Finding, type FindingEdits, type FindingKind, type RuleMode, type StoryIntelRules } from '../../../services/storyIntel/findings';
 import type { IPWorld } from '../../../types';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 type View = 'inbox' | 'desk';
 
@@ -149,7 +150,7 @@ export default function StoryIntelWorkspace({ onClose, initialVideoId, initialSo
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-[#0d0c12] text-white font-sans">
       <header className="flex flex-wrap items-center gap-2 px-3 sm:px-5 py-2.5 border-b border-white/10 bg-[#121119]">
-        <button onClick={onClose} className="h-9 w-9 grid place-items-center rounded-lg hover:bg-white/10" aria-label="Back to Tela"><ArrowLeft size={17} /></button>
+        <button onClick={onClose} className="h-9 w-9 grid place-items-center rounded-lg hover:bg-white/10" aria-label={`Back to ${CANVAS_BRAND}`}><ArrowLeft size={17} /></button>
         <Sparkles size={16} className="text-[#b9a4ff]" />
         <h1 className="text-[15px] font-bold mr-2">Story Intelligence</h1>
         <div role="tablist" className="flex rounded-lg bg-white/[.06] p-0.5">

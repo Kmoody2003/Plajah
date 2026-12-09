@@ -11,6 +11,7 @@ import { getEngine } from '../../services/genCloud/catalog';
 import type { MakeContext, MakeOutput, MakeRun } from '../../services/make/types';
 import type { ShelfSource } from '../../services/make/partShelf';
 import PartsShelf from '../parts/PartsShelf';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type Filter = 'all' | 'images' | 'motion' | 'starred' | 'rooms' | 'parts';
 const FILTERS: { id: Filter; label: string }[] = [
@@ -18,7 +19,7 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 export type ProjectTarget = 'tela' | 'fabula' | 'chora' | 'merch';
 const TARGETS: { id: ProjectTarget; label: (o: MakeOutput) => string }[] = [
-  { id: 'tela', label: () => 'Design in Tela' },
+  { id: 'tela', label: () => `Design in ${CANVAS_BRAND}` },
   { id: 'fabula', label: o => (o.mime.startsWith('video') ? 'Cut it in Fabula' : 'Video project in Fabula') },
   { id: 'merch', label: () => 'Product in Merch' },
 ];

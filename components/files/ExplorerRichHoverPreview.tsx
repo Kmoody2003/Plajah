@@ -48,6 +48,7 @@ import {
 import { TELA_MOTION_CSS, TelaReveal, playReveal } from '../tela/telaMotion';
 import ScrollingWaveform from '../ScrollingWaveform';
 import Visualizer from '../Visualizer';
+import { CANVAS_BRAND, ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 const TelaEmbed = lazy(() => import('../tela/TelaEmbed'));
 
@@ -271,7 +272,7 @@ export const ExplorerEntryThumb: React.FC<ExplorerEntryThumbProps> = React.memo(
           <Sparkles size={variant === 'grid' ? 26 : 16} className="text-indigo-300" />
           {variant === 'grid' && (
             <span className="mt-1 text-[9px] font-bold uppercase tracking-wider text-indigo-200/80">
-              Tela Motion
+              {CANVAS_BRAND} Motion
             </span>
           )}
         </div>
@@ -332,7 +333,7 @@ export const TelaRichPreviewCard: React.FC<{
     return (
       <div className="p-6 flex flex-col items-center justify-center gap-2 text-xs text-white/60">
         <Sparkles size={22} className="text-indigo-400 animate-spin" />
-        <span>Rendering Tela document & motion layers…</span>
+        <span>Rendering {CANVAS_BRAND} document & motion layers…</span>
       </div>
     );
   }
@@ -342,7 +343,7 @@ export const TelaRichPreviewCard: React.FC<{
       <div className="p-5 flex flex-col items-center justify-center gap-2 text-center text-xs text-white/55">
         <FileText size={26} className="text-indigo-300" />
         <div className="font-semibold text-white/85 truncate max-w-full">{title}</div>
-        <span>Tela document preview unavailable for this file slice.</span>
+        <span>{CANVAS_BRAND} document preview unavailable for this file slice.</span>
       </div>
     );
   }
@@ -396,7 +397,7 @@ export const TelaRichPreviewCard: React.FC<{
         >
           <Suspense
             fallback={
-              <div className="py-10 text-xs text-white/50">Mounting Tela engine…</div>
+              <div className="py-10 text-xs text-white/50">Mounting {ENGINE_BRAND} engine…</div>
             }
           >
             <div data-tela-reveal="" className="rounded-lg overflow-hidden shadow-lg">
