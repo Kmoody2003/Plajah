@@ -314,8 +314,38 @@ export const RECOMMENDED_MODELS: ModelPackage[] = [
   },
 ];
 
-/** Audit local model inventory against Plajah's native model store and GPU sidecar */
+/**
+ * The Tela Diffusion Runtime (port 51123) keeps FLUX.2 / FLUX.3 Klein as diffusers folders under
+ * D:\Plajah Models\hf, which the sidecar's single-file scan never sees. Whatever it reports as installed is real.
+ */
+async function auditTelaRuntime(): Promise<Record<string, boolean>> {
+  const found: Record<string, boolean> = {};
+  for (const ep of ['http://127.0.0.1:51123/models', 'http://localhost:51123/models']) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1500);
+      const res = await fetch(ep, { signal: ctrl.signal });
+      clearTimeout(t);
+      if (!res.ok) continue;
+      const data = await res.json();
+      for (const m of Array.isArray(data?.models) ? data.models : []) {
+        if (m?.installed === true && typeof m.id === 'string') found[m.id === 'sd15' ? 'sd15_base' : m.id] = true;
+      }
+      return found;
+    } catch {
+      // engine not running — fine
+    }
+  }
+  return found;
+}
+
+/** Audit local model inventory against Plajah's native model store, GPU sidecar and Tela runtime */
 export async function auditInstalledModels(): Promise<Record<string, boolean>> {
+  const [base, tela] = await Promise.all([auditSidecarAndHost(), auditTelaRuntime()]);
+  return { ...base, ...tela };
+}
+
+async function auditSidecarAndHost(): Promise<Record<string, boolean>> {
   const installed: Record<string, boolean> = {};
 
   // 1. Priority #1: Query Plajah GPU Sidecar on port 51122 or local server proxy

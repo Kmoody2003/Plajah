@@ -20,10 +20,10 @@ import {
   Cpu,
   Download,
   Film,
+  Gift,
   Image as ImageIcon,
   Layers,
   Loader2,
-  Lock,
   Music,
   Plus,
   Share2,
@@ -55,7 +55,6 @@ import type { PlajahLora } from '../../services/localAi/plajahLoraRegistry';
 import {
   buildForgeCatalog,
   estimateForgeCredits,
-  filterForgeModels,
   resolveDefaultForgeModel,
   type ForgeModality,
   type ForgeModel,
@@ -69,6 +68,8 @@ import {
 } from '../../services/forge/forgeHandoff';
 import ForgeCanvasStudio from './ForgeCanvasStudio';
 import ForgeLocalModelsPanel from './ForgeLocalModelsPanel';
+import ForgeModelPicker from './ForgeModelPicker';
+import GiftCreditsModal from '../genCloud/GiftCreditsModal';
 
 type ForgeView = 'feed' | 'studio' | 'local';
 type ModalityFilter = 'all' | ForgeModality;
@@ -105,6 +106,9 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
   const [balance, setBalance] = useState<BalanceView | null>(null);
   const [packs, setPacks] = useState<PackView[]>([]);
   const [showPacksModal, setShowPacksModal] = useState(false);
+  const [showGiftModal, setShowGiftModal] = useState(false);
+  // Until the person picks a model, keep following the best default as the GPU and account load in.
+  const userPickedModel = useRef(false);
 
   // Unified history (Make runs + PAI local generations)
   const [makeRuns, setMakeRuns] = useState<MakeRun[]>([]);
@@ -160,6 +164,11 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
   }, []);
 
   // Probe local GPU + installed weights + live Cloud engines + Plajah+ credit balance
+  const pickModel = useCallback((id: string) => {
+    userPickedModel.current = true;
+    setSelectedModelId(id);
+  }, []);
+
   const refreshEnvironment = useCallback(async () => {
     const [gpu, inst, engRes, balRes] = await Promise.all([
       getLocalEngineStatus().catch(() => null),
@@ -186,7 +195,7 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
 
   // Pick smart default model once catalog/GPU resolves
   useEffect(() => {
-    if (selectedModelId && catalog.some((m) => m.id === selectedModelId)) return;
+    if (userPickedModel.current && catalog.some((m) => m.id === selectedModelId)) return;
     const def = resolveDefaultForgeModel(catalog, localGpuOnline, 'image');
     if (def) setSelectedModelId(def.id);
   }, [catalog, localGpuOnline, selectedModelId]);
@@ -206,14 +215,6 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
       setResolution(selectedModel.resolutions[0]);
     }
   }, [selectedModel?.id]);
-
-  // Close model menu on outside click
-  useEffect(() => {
-    if (!modelMenuOpen) return;
-    const close = () => setModelMenuOpen(false);
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  }, [modelMenuOpen]);
 
   // Merge Make runs + PAI local generations (deduped by URL) into one chronological feed
   const unifiedRuns: MakeRun[] = useMemo(() => {
@@ -395,10 +396,15 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
     setView('studio');
   };
 
-  const visibleMenuModels = useMemo(
-    () => filterForgeModels(catalog, { runtime: runtimeFilter }),
-    [catalog, runtimeFilter],
-  );
+  const refreshBalance = async () => {
+    const b = await genCloud.balance().catch(() => null);
+    if (b && !failed(b)) setBalance(b);
+  };
+
+  const balanceLine = balance
+    ? `${balance.team ? 'Company balance' : `Plajah+ ${PLAN_LABEL[balance.plan] || balance.plan}`} · ${balance.available.toLocaleString()} credits`
+    : undefined;
+
   const installedCount = useMemo(
     () => catalog.filter((m) => m.runtime === 'local' && m.installed).length,
     [catalog],
@@ -427,7 +433,7 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
         >
           <div className="px-2 pt-1">
             <div className="text-[11px] font-bold uppercase tracking-[0.14em]" style={{ color: 'var(--pj-accent-ink, #FF8C00)' }}>
-              Photos › Made
+              Generative Studio
             </div>
             <div className="text-[24px] font-bold leading-tight mt-0.5" style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}>
               Plajah Forge
@@ -527,11 +533,20 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
             <div className="p-3 rounded-2xl border flex flex-col gap-2" style={{ background: 'var(--pj-glass-2)', borderColor: 'var(--pj-border)' }}>
               <div className="flex items-center justify-between text-[12px]">
                 <span className="font-bold">
-                  {balance ? `Plajah+ ${PLAN_LABEL[balance.plan] || balance.plan}` : 'Plajah Cloud'}
+                  {balance ? (balance.team ? 'Plajah Staff' : `Plajah+ ${PLAN_LABEL[balance.plan] || balance.plan}`) : 'Plajah Cloud'}
                 </span>
-                <button type="button" onClick={() => void openCreditPacks()} className="text-[11px] font-bold hover:underline" style={{ color: 'var(--pj-accent-ink, #FF8C00)' }}>
-                  Top up
-                </button>
+                <span className="flex items-center gap-2.5">
+                  {balance && (
+                    <button type="button" onClick={() => setShowGiftModal(true)} className="text-[11px] font-bold hover:underline inline-flex items-center gap-1" style={{ color: 'var(--pj-accent-ink, #FF8C00)' }}>
+                      <Gift size={11} /> Gift
+                    </button>
+                  )}
+                  {!balance?.team && (
+                    <button type="button" onClick={() => void openCreditPacks()} className="text-[11px] font-bold hover:underline" style={{ color: 'var(--pj-accent-ink, #FF8C00)' }}>
+                      Top up
+                    </button>
+                  )}
+                </span>
               </div>
               {balance ? (
                 <>
@@ -545,7 +560,7 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
                     <div className="h-full rounded-full" style={{ width: `${creditPct}%`, background: 'var(--pj-grad-warm)' }} />
                   </div>
                   <div className="text-[11px]" style={{ color: 'var(--pj-text-muted)' }}>
-                    {balance.monthly} monthly · {balance.pack} pack
+                    {balance.team ? 'Company balance · shared by Plajah staff' : `${balance.monthly} monthly · ${balance.pack} pack`}
                   </div>
                 </>
               ) : (
@@ -563,13 +578,18 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
         {/* Mobile Header & Quick Mode Switch */}
         <div className="lg:hidden px-4 pt-4 pb-2 flex items-center justify-between gap-2 border-b" style={{ borderColor: 'var(--pj-border)' }}>
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: 'var(--pj-accent-ink, #FF8C00)' }}>Photos › Made</div>
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em]" style={{ color: 'var(--pj-accent-ink, #FF8C00)' }}>Generative Studio</div>
             <div className="text-[20px] font-bold leading-tight" style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}>Plajah Forge</div>
           </div>
           <div className="flex items-center gap-1.5">
             {balance && (
-              <button type="button" onClick={() => void openCreditPacks()} className="px-2.5 py-1 rounded-full text-[11px] font-bold" style={{ background: 'rgba(255,140,0,0.16)', color: 'var(--pj-accent-ink, #FF8C00)' }}>
-                {balance.available} cr
+              <button type="button" onClick={() => (balance.team ? setShowGiftModal(true) : void openCreditPacks())} className="px-2.5 py-1 rounded-full text-[11px] font-bold" style={{ background: 'rgba(255,140,0,0.16)', color: 'var(--pj-accent-ink, #FF8C00)' }}>
+                {balance.available.toLocaleString()} cr
+              </button>
+            )}
+            {balance && (
+              <button type="button" onClick={() => setShowGiftModal(true)} aria-label="Gift credits" className="w-8 h-8 rounded-full border flex items-center justify-center" style={{ borderColor: 'var(--pj-border-strong)' }}>
+                <Gift size={14} />
               </button>
             )}
             <button type="button" onClick={() => setView(view === 'studio' ? 'feed' : 'studio')} className="h-8 px-3 rounded-full border text-[12px] font-semibold" style={{ borderColor: 'var(--pj-border-strong)' }}>
@@ -612,7 +632,7 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
             onRefresh={() => void refreshEnvironment()}
             onUseLocalModel={(pkgId) => {
               const target = catalog.find((m) => m.id === `local:${pkgId}`);
-              if (target) setSelectedModelId(target.id);
+              if (target) pickModel(target.id);
               setView('feed');
               flash('Selected local model — 0 credits on This PC');
             }}
@@ -716,84 +736,20 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
                     ))}
                   </div>
 
-                  {/* Unified Hybrid Model Dropdown */}
-                  <div className="relative" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      type="button"
-                      onClick={() => setModelMenuOpen((v) => !v)}
-                      className="h-[34px] px-3.5 rounded-full border text-[12px] font-bold inline-flex items-center gap-2"
-                      style={{ background: 'var(--pj-glass-2)', borderColor: 'var(--pj-border-strong)' }}
-                    >
-                      <span className="w-2 h-2 rounded-full" style={{ background: selectedModel?.accent || '#FF8C00' }} />
-                      <span className="max-w-[200px] truncate">
-                        {selectedModel ? `${selectedModel.name} · ${selectedModel.runtime === 'local' ? 'This PC' : 'Cloud'}` : 'Select Model'}
-                      </span>
-                      <ChevronDown size={13} className="opacity-70" />
-                    </button>
-
-                    {modelMenuOpen && (
-                      <div
-                        className="absolute left-0 top-[42px] z-50 w-[370px] max-w-[90vw] max-h-[400px] overflow-y-auto p-2 rounded-2xl border shadow-2xl"
-                        style={{ background: 'var(--bg-color, #14101B)', borderColor: 'var(--pj-border-strong)' }}
-                      >
-                        {(['local', 'cloud'] as const).map((rt) => {
-                          const group = visibleMenuModels.filter((m) => m.runtime === rt);
-                          if (!group.length) return null;
-                          return (
-                            <div key={rt} className="mb-2 last:mb-0">
-                              <div
-                                className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] flex items-center justify-between"
-                                style={{ color: rt === 'local' ? '#06D6A0' : 'var(--pj-accent-ink, #FF8C00)' }}
-                              >
-                                <span>{rt === 'local' ? '⚡ This PC · Free & Unlimited' : '☁ Plajah Cloud · Subscription Credits'}</span>
-                              </div>
-                              {group.map((m) => {
-                                const picked = m.id === selectedModel?.id;
-                                const lockedCloud = m.runtime === 'cloud' && !m.allowed;
-                                return (
-                                  <button
-                                    key={m.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedModelId(m.id);
-                                      setModelMenuOpen(false);
-                                    }}
-                                    className="w-full p-2.5 rounded-xl flex items-center gap-2.5 text-left transition hover:bg-black/10 dark:hover:bg-white/10"
-                                    style={{
-                                      background: picked ? (rt === 'local' ? 'rgba(6,214,160,0.14)' : 'rgba(255,140,0,0.14)') : 'transparent',
-                                      opacity: lockedCloud ? 0.55 : 1,
-                                    }}
-                                  >
-                                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: m.accent }} />
-                                    <div className="flex-1 min-w-0">
-                                      <div className="text-[12px] font-bold flex items-center gap-1.5">
-                                        <span className="truncate">{m.name}</span>
-                                        <span className="text-[10px] uppercase opacity-60">{m.modality}</span>
-                                      </div>
-                                      <div className="text-[11px] truncate" style={{ color: 'var(--pj-text-muted)' }}>{m.blurb}</div>
-                                    </div>
-                                    <div className="shrink-0 text-right">
-                                      {m.runtime === 'local' ? (
-                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold" style={{ background: 'rgba(6,214,160,0.16)', color: '#06D6A0' }}>
-                                          {m.installed ? 'Free' : `${m.sizeGb}GB`}
-                                        </span>
-                                      ) : lockedCloud ? (
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-pink-600/20 text-pink-300">
-                                          <Lock size={10} /> {m.upgradeTo ? PLAN_LABEL[m.upgradeTo] || m.upgradeTo : 'Upgrade'}
-                                        </span>
-                                      ) : (
-                                        <span className="text-[12px] font-bold tabular-nums">{m.creditsPerUnit} cr</span>
-                                      )}
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  {/* Model picker trigger */}
+                  <button
+                    type="button"
+                    onClick={() => setModelMenuOpen(true)}
+                    aria-haspopup="dialog"
+                    className="h-[34px] px-3.5 rounded-full border text-[12px] font-bold inline-flex items-center gap-2"
+                    style={{ background: 'var(--pj-glass-2)', borderColor: 'var(--pj-border-strong)' }}
+                  >
+                    <span className="w-2 h-2 rounded-full" style={{ background: selectedModel?.accent || '#FF8C00' }} />
+                    <span className="max-w-[200px] truncate">
+                      {selectedModel ? `${selectedModel.name} · ${selectedModel.runtime === 'local' ? 'This PC' : 'Cloud'}` : 'Select Model'}
+                    </span>
+                    <ChevronDown size={13} className="opacity-70" />
+                  </button>
 
                   {/* Modality-specific pills */}
                   {selectedModel?.modality === 'image' && (
@@ -1248,6 +1204,30 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {modelMenuOpen && (
+        <ForgeModelPicker
+          models={catalog}
+          selectedId={selectedModel?.id}
+          localGpuOnline={localGpuOnline}
+          initialModality={selectedModel?.modality}
+          initialRuntime={runtimeFilter}
+          balanceLine={balanceLine}
+          onSelect={(m) => { pickModel(m.id); setModelMenuOpen(false); setRunError(null); }}
+          onManageLocal={() => { setModelMenuOpen(false); setView('local'); }}
+          onClose={() => setModelMenuOpen(false)}
+        />
+      )}
+
+      {showGiftModal && balance && (
+        <GiftCreditsModal
+          giftable={balance.giftable ?? 0}
+          team={balance.team}
+          onSent={() => void refreshBalance()}
+          onBuy={() => { setShowGiftModal(false); void openCreditPacks(); }}
+          onClose={() => setShowGiftModal(false)}
+        />
       )}
 
       {/* Subtle Toast */}

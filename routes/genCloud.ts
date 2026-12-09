@@ -1,7 +1,8 @@
 // routes/genCloud.ts — Plajah cloud generation (white-label images / video / voice), paid in credits.
 //
 //   GET  /engines              → engines a user may see, each with allowed / upgradeTo (no providers, no costs)
-//   GET  /balance              → { available, monthly, bonus, pack, held, frozen, plan }
+//   GET  /balance              → { available, monthly, bonus, pack, held, frozen, plan, giftable, team }
+//   POST /gifts { toUid, credits, giftId }  give credits to another user (idempotent per giftId)
 //   POST /quote   { engine, prompt, seconds?, resolution?, count?, aspect?, text? } → { credits, units, unitLabel }
 //   POST /jobs    same body (+ imageUrl?, voiceId?)                                  → job (public view)
 //   GET  /jobs/:id                                                                  → job, advanced one poll step
@@ -10,6 +11,7 @@
 //   POST /packs/checkout { packId } → { url } Stripe Checkout (credits arrive via the Stripe webhook)
 //
 // Mounted in server.ts at /api/gen-cloud; OFF until GENCLOUD_ENABLED=1 (503 gencloud_off).
+// Plajah's own staff (platform admins — NOT an org's or business's admins/staff) need no subscription: they spend from the shared company ledger with every lane open.
 // Monthly Plajah+ credits are granted lazily on the first call of each month (idempotent per period),
 // so no cron is needed. Providers, model ids and provider costs never leave the server.
 // Server-only Firestore: genCloudLedgers/{owner}, genCloudJobs/{id}, genCloudAccounts/{uid}
@@ -18,8 +20,8 @@
 import { Router, type Request, type Response } from 'express';
 import { ENGINES, publicEngine, withRouteOverrides } from '../services/genCloud/catalog';
 import { quote, QuoteError } from '../services/genCloud/pricing';
-import { canUseEngine, PLAN_GRANTS, type AccountFacts, type PlanId } from '../services/genCloud/tiers';
-import { balance, grantBonus, grantMonthly, grantPack, lapse, LedgerError, revokePack, type Ledger } from '../services/genCloud/ledger';
+import { canUseEngine, COMPANY_OWNER, PLAN_GRANTS, type AccountFacts, type PlanId } from '../services/genCloud/tiers';
+import { balance, giftable, giftClawback, grantBonus, grantMonthly, grantPack, lapse, LedgerError, receiveGift, revokePack, sendGift, type Ledger } from '../services/genCloud/ledger';
 import { CREDIT_PACKS, getPack, packFromSession, packMetadata, refundRevokeTarget, type CreditPack } from '../services/genCloud/packs';
 import { GenError, pollJob, submitJob, type GatewayDeps, type GenJob } from '../services/genCloud/gateway';
 import type { Engine, GenRequest } from '../services/genCloud/types';
@@ -49,6 +51,10 @@ export interface GenCloudRouteDeps extends Omit<GatewayDeps, 'updateLedger' | 's
   account: (uid: string, orgId?: string) => Promise<GenCloudAccount | null>;
   ledger: { read(owner: string): Promise<Ledger>; update(owner: string, fn: (l: Ledger) => Ledger): Promise<Ledger> };
   jobs: { save(job: GenJob): Promise<void>; get(id: string): Promise<GenJob | null> };
+  /** Who a gift is going to; null if there is no such user. Absent = gifting is off. */
+  recipient?: (uid: string) => Promise<{ name: string; staff: boolean } | null>;
+  /** Tell the recipient (best effort). */
+  notifyGift?: (g: { toUid: string; fromUid: string; credits: number; key: string; fromCompany: boolean }) => Promise<void>;
   /** GENCLOUD_ROUTES override JSON (read per request so ops can change it without a deploy). */
   routeOverrides?: () => string | undefined;
   /** Create a Stripe Checkout Session for a pack; returns its URL. Absent = packs not on sale. */
@@ -91,7 +97,13 @@ export async function onPackChargeRefunded(charge: any, deps: PackWebhookDeps): 
   if (!p?.owner || !p.purchaseId) return 0;
   const target = refundRevokeTarget(Number(p.credits) || 0, Number(charge.amount_refunded) || 0, Number(charge.amount) || 0);
   let taken = 0;
-  await deps.ledger.update(String(p.owner), l => { const r = revokePack(l, String(p.purchaseId), target); taken = r.taken; return r.ledger; });
+  const sender = await deps.ledger.update(String(p.owner), l => { const r = revokePack(l, String(p.purchaseId), target); taken = r.taken; return r.ledger; });
+  // Credits already given away from this pack come back from whoever received them.
+  for (const g of giftClawback(sender, String(p.purchaseId), target)) {
+    let n = 0;
+    await deps.ledger.update(g.to, l => { const r = revokePack(l, g.purchaseId, g.target); n = r.taken; return r.ledger; });
+    taken += n;
+  }
   return taken;
 }
 
@@ -110,6 +122,9 @@ export function refreshAllowance(l: Ledger, plan: PlanId, now: number, extraLoca
 export function publicJob(j: GenJob) {
   return { id: j.id, engine: j.engine, status: j.status, credits: j.credits, outputs: j.outputs, error: j.error, createdAt: j.createdAt, updatedAt: j.updatedAt, aiGenerated: true as const };
 }
+
+export const GIFT_MIN = 10;
+export const GIFT_MAX = 5000;
 
 const ENGINE_IDS = new Set(ENGINES.map(e => e.id));
 const RESOLUTIONS = new Set(['720p', '1080p', '4k']);
@@ -140,6 +155,7 @@ function parseRequest(b: any): GenRequest {
 const STATUS: Record<string, number> = {
   unknown_engine: 400, bad_prompt: 400, bad_image: 400, blocked: 422, not_found: 404, packs_off: 503, bad_pack: 400,
   restricted_account: 403, not_org_member: 403, adult_only: 403, lane_locked: 403,
+  bad_gift: 400, gifts_off: 503, gift_conflict: 409, team_account: 409,
 };
 
 export function createGenCloudRouter(deps: GenCloudRouteDeps) {
@@ -161,6 +177,7 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
       if (e instanceof GenError) return res.status(STATUS[e.code] ?? 400).json({ error: e.message, code: e.code, ...(e.extra || {}) });
       if (e instanceof QuoteError) return res.status(400).json({ error: e.message, code: e.code });
       if (e instanceof LedgerError && e.code === 'insufficient') return res.status(402).json({ error: 'Not enough credits for this one.', code: 'insufficient' });
+      if (e instanceof LedgerError && e.code === 'gift_conflict') return res.status(409).json({ error: 'That gift was already sent. Start a new one.', code: 'gift_conflict' });
       console.warn('[genCloud]', e?.message || e);
       res.status(502).json({ error: 'Generation is having trouble. Please try again.', code: 'gencloud_error' });
     }
@@ -173,6 +190,10 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
     if (raw && !orgId) throw new GenError('not_org_member', 'Unknown organization.');
     const acct = await deps.account(uid, orgId);
     if (!acct) throw new GenError('not_org_member', orgId ? 'You can’t use this organization’s credits.' : 'Account not found.');
+    // Staff never buy a plan: whatever their personal record says, they draw on the company balance.
+    if (!orgId && !acct.restricted && (await deps.isAdmin(req, uid).catch(() => false))) {
+      return { plan: 'staff', owner: COMPANY_OWNER, verifiedAdult: true, restricted: false };
+    }
     return acct;
   };
 
@@ -183,7 +204,7 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
     const ledger = await deps.ledger.update(acct.owner, l => refreshAllowance(l, acct.plan, now, acct.extraLocations ?? 0));
     const bal = balance(ledger, now);
     const facts: AccountFacts = { plan: acct.plan, packCredits: bal.pack, verifiedAdult: acct.verifiedAdult, restricted: acct.restricted };
-    return { acct, facts, bal };
+    return { acct, facts, bal, ledger };
   };
 
   router.get('/engines', handle(async req => {
@@ -197,8 +218,11 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
   }));
 
   router.get('/balance', handle(async req => {
-    const { acct, bal } = await load(req, (req as any).uid);
-    return { ...bal, plan: acct.plan };
+    const { acct, bal, ledger } = await load(req, (req as any).uid);
+    const team = acct.owner === COMPANY_OWNER;
+    // An organization's shared credits are never one member's to give away.
+    const canGive = !!deps.recipient && !acct.restricted && !acct.owner.startsWith('org_');
+    return { ...bal, plan: acct.plan, team, giftable: canGive ? giftable(ledger, deps.now(), team) : 0 };
   }));
 
   router.post('/quote', handle(async req => {
@@ -235,10 +259,41 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
     const credits = Math.floor(Number(b.credits));
     const grantId = typeof b.grantId === 'string' && /^[A-Za-z0-9_-]{3,64}$/.test(b.grantId) ? b.grantId : '';
     if (!to || !grantId || !(credits > 0 && credits <= 100000)) throw new GenError('bad_prompt', 'uid, grantId and 1–100000 credits are required.');
-    const acct = await deps.account(to);
+    const acct = to === COMPANY_OWNER ? { owner: COMPANY_OWNER } : await deps.account(to); // company top-up
     if (!acct) throw new GenError('not_found', 'No such account.');
     const l = await deps.ledger.update(acct.owner, x => grantBonus(x, grantId, credits, deps.now()));
     return { owner: acct.owner, balance: balance(l, deps.now()) };
+  }));
+
+  router.post('/gifts', handle(async req => {
+    if (!deps.recipient) throw new GenError('gifts_off', 'Gifting isn’t available yet.');
+    const uid = (req as any).uid as string;
+    const b = req.body || {};
+    const toUid = typeof b.toUid === 'string' && /^[A-Za-z0-9_-]{2,128}$/.test(b.toUid) ? b.toUid : '';
+    const giftId = typeof b.giftId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(b.giftId) ? b.giftId : '';
+    const credits = Number(b.credits);
+    if (!toUid || !giftId) throw new GenError('bad_gift', 'Pick who the credits are for.');
+    if (!Number.isInteger(credits) || credits < GIFT_MIN || credits > GIFT_MAX) throw new GenError('bad_gift', `Gifts are ${GIFT_MIN}–${GIFT_MAX.toLocaleString('en-US')} credits.`);
+    if (toUid === uid) throw new GenError('bad_gift', 'You can’t gift yourself.');
+    if (req.get?.(ORG_HEADER)) throw new GenError('bad_gift', 'Organization credits can’t be gifted.');
+    const acct = await accountFor(req, uid);
+    if (acct.restricted) throw new GenError('restricted_account', 'Gifting isn’t available on this account.');
+    const who = await deps.recipient(toUid);
+    if (!who) throw new GenError('not_found', 'No such person on Plajah.');
+    if (who.staff) throw new GenError('team_account', `${who.name} is Plajah staff and already uses the company balance.`);
+    const theirs = await deps.account(toUid);
+    if (!theirs) throw new GenError('not_found', 'No such person on Plajah.');
+    if (theirs.restricted) throw new GenError('restricted_account', 'Credits can’t be sent to this account.');
+
+    const company = acct.owner === COMPANY_OWNER;
+    const key = `${uid}.${giftId}`;
+    const now = deps.now();
+    // Debit first, then credit. Both are idempotent on the key, so a retry finishes a half-done send.
+    const sender = await deps.ledger.update(acct.owner, l => sendGift(refreshAllowance(l, acct.plan, now), key, theirs.owner, credits, now, company));
+    const draws = sender.gifts![key].draws;
+    await deps.ledger.update(theirs.owner, l => receiveGift(l, key, draws, now));
+    await deps.notifyGift?.({ toUid, fromUid: uid, credits, key, fromCompany: company }).catch(() => {});
+    return { sent: credits, to: who.name, giftable: giftable(sender, now, company) };
   }));
 
   router.get('/packs', handle(async () => ({
@@ -253,6 +308,7 @@ export function createGenCloudRouter(deps: GenCloudRouteDeps) {
     if (!pack) throw new GenError('bad_pack', 'Choose a credit pack.');
     const acct = await accountFor(req, uid);
     if (acct.restricted) throw new GenError('restricted_account', 'Credit packs aren’t available on this account.');
+    if (acct.owner === COMPANY_OWNER) throw new GenError('team_account', 'Plajah staff use the company balance — there’s nothing to buy.');
     const url = await deps.createCheckout({ uid, owner: acct.owner, pack, metadata: packMetadata(pack, uid, acct.owner), origin: deps.origin(req) });
     return { url };
   }));

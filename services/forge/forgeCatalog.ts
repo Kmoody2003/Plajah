@@ -30,6 +30,8 @@ export interface ForgeModel {
   /** Allowed on the current account (populated from /api/gen-cloud/engines; local is always allowed). */
   allowed: boolean;
   upgradeTo?: string;
+  /** Why a cloud model is locked (server's word). */
+  reason?: 'restricted_account' | 'adult_only' | 'lane_locked';
   /** Local metadata */
   vramGb?: number;
   sizeGb?: number;
@@ -108,7 +110,7 @@ export function buildForgeCatalog(opts: {
     id: string; name: string; kind: string; lane: 'standard' | 'premium'; blurb: string;
     credits: Partial<Record<Resolution | 'default', number>>;
     durations?: number[]; resolutions?: Resolution[]; audio?: boolean;
-    allowed: boolean; upgradeTo?: string;
+    allowed: boolean; upgradeTo?: string; reason?: ForgeModel['reason'];
   }> = opts.cloudEngines?.length
     ? opts.cloudEngines
     : ENGINES.map((e) => ({
@@ -147,6 +149,7 @@ export function buildForgeCatalog(opts: {
       lane: e.lane,
       allowed: e.allowed,
       upgradeTo: e.upgradeTo,
+      reason: e.reason,
       durations: e.durations,
       resolutions: e.resolutions,
       audio: e.audio,
@@ -156,6 +159,15 @@ export function buildForgeCatalog(opts: {
   }
 
   return list;
+}
+
+/** Can this account run the model right now, and if not, what's in the way? */
+export type ForgeAvailability = 'ready' | 'locked' | 'download' | 'offline';
+
+export function forgeAvailability(m: ForgeModel, localGpuOnline: boolean): ForgeAvailability {
+  if (m.runtime === 'cloud') return m.allowed ? 'ready' : 'locked';
+  if (!m.installed) return 'download';
+  return localGpuOnline ? 'ready' : 'offline';
 }
 
 export function filterForgeModels(
