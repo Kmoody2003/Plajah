@@ -376,3 +376,12 @@ test('signals: a railway through the junction itself turns every approach red wh
   for (let t = 0; t < 30 && !green; t += 1 / 30) { sig.beginStep(); J.demand[0] = J.demand[1] = true; sig.step(1 / 30); green = J.approaches.some((a) => a.group >= 0 && sig.lamp(J, a) === 'G'); }
   assert.ok(green, 'service resumes');
 });
+
+test('rail: a designed road (a scenic highway) is always bridged with full headroom and never listed as a crossing', () => {
+  const scenic = buildRoadGraph([{ id: 'scenic0', cls: 'collector', pts: [[0, 0], [3000, 0]], half: 3.4 }]);
+  const net = layoutRail([{ id: 'L', kind: 'single', pts: [[1500, -2000], [1500, 2000]], service: 'passenger' }], [], () => 10, null, scenic);
+  assert.equal(net.crossings.length, 0, 'no level crossing on a scenic road');
+  const P = net.lines[0].profile;
+  let i = 0; while (i < P.pts.length - 1 && P.pts[i][1] < 0) i++;
+  assert.ok(P.y[i] >= 10 + 7.1, `the rail is lifted over the road (${P.y[i].toFixed(1)} m over ground 10 m)`);
+});

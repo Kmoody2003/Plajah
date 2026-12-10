@@ -51,7 +51,7 @@ export const RAIL_OVER_CLEAR = 7.2, ROAD_OVER_CLEAR = 7.4;
 /** rail head to the street over a cut-and-cover box (5.2 m to the roof slab, a 1 m slab) */
 export const BOX_CLEAR = 6.2;
 
-interface Hit { s: number; x: number; z: number; e: RoadGraph['edges'][number]; k: number; edgeS: number }
+interface Hit { s: number; x: number; z: number; e: RoadGraph['edges'][number]; k: number; edgeS: number; /** a designed road the sim does not drive (a scenic highway): always bridged, never a listed crossing */ fixed?: boolean }
 /** every place a line's track crosses a road edge (one per road, the twin left out) */
 function roadHits(P: RailProfile, graph: RoadGraph): Hit[] {
   const out: Hit[] = [];
@@ -97,11 +97,12 @@ function classify(P: RailProfile, h: Hit, ground: (x: number, z: number) => numb
   if (near) return { kind: near.mode === 'subway' ? 'railUnder' : 'railOver', railY, roadY };
   if (railY < roadY - 4.5) return { kind: designed ? 'roadOver' : 'railUnder', railY, roadY };
   if (railY > roadY + 3) return { kind: 'railOver', railY, roadY };
+  if (h.fixed) return { kind: 'railOver', railY, roadY };
   if (h.e.cls !== 'highway' && h.e.cls !== 'ramp') return { kind: 'level', railY, roadY };
   return { kind: designed ? 'roadOver' : 'railOver', railY, roadY };
 }
 
-export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], ground: (x: number, z: number) => number, graph?: RoadGraph | null): RailNetwork {
+export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], ground: (x: number, z: number) => number, graph?: RoadGraph | null, fixedRoads?: RoadGraph | null): RailNetwork {
   const hitsOf: Hit[][] = [], cityOf: ForcedSection[][] = [], dipOf: Map<Hit, number>[] = [];
   const lines: RailLine[] = inputs.filter((l) => l.pts.length >= 2).map((l, index) => {
     // mountain lines and city metros (electric multiple units, which climb 4 % like a light-rail line) are steeper than the main lines
@@ -110,7 +111,8 @@ export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], 
     const sm = smoothPath(l.pts), cum = cumLen(sm);
     const forced: ForcedSection[] = (l.sections ?? []).map((q) => { const a = project(sm, cum, q.a[0], q.a[1]).s, b = project(sm, cum, q.b[0], q.b[1]).s; return { from: Math.min(a, b), to: Math.max(a, b), mode: q.mode, station: true }; });
     let profile = railProfile(l.pts, ground, { ...base, forced });
-    const hits = graph ? roadHits(profile, graph) : [], city = l.city ? forced : [];
+    // the designed roads (the scenic highways and passes) keep their own profile: the railway always bridges them, with full headroom (no level crossing, no dip)
+    const hits = [...(graph ? roadHits(profile, graph) : []), ...(fixedRoads ? roadHits(profile, fixedRoads).map((h) => ({ ...h, fixed: true })) : [])], city = l.city ? forced : [];
     // grade separation: where the railway must bridge a road it is held up over it (a short viaduct over the road's width and 12 m either side), where it runs
     // under one it is held down; then the profile is laid again with those bounds, until no crossing asks for more (a bridge raised for one road can lift the line over its neighbour)
     const lim = new Map<Hit, HeightLimit>(), extra: ForcedSection[] = [], dip = new Map<Hit, number>();
@@ -128,7 +130,7 @@ export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], 
         if (c.kind === 'railOver') {
           // a rail bridge over the road: where the line is already 3 m or more over it the road dips under (an underpass); nearer the ground the line is lifted
           if (c.railY < c.roadY + RAIL_OVER_CLEAR - 0.05) {
-            if (c.railY - c.roadY >= 3 || dip.has(h)) { dip.set(h, c.railY - RAIL_OVER_CLEAR); more = true; }
+            if ((c.railY - c.roadY >= 3 && !h.fixed) || dip.has(h)) { dip.set(h, c.railY - RAIL_OVER_CLEAR); more = true; }
             else bound(h, sp.along + 12, c.roadY + RAIL_OVER_CLEAR);
           }
           if (m !== 'bridge') span(h, h.s - sp.along - 12, h.s + sp.along + 12, 'viaduct');
@@ -165,6 +167,7 @@ export function layoutRail(inputs: RailLineInput[], stationsIn: StationInput[], 
   for (const line of lines) {
     const P = line.profile;
     for (const h of hitsOf[line.index]) {
+      if (h.fixed) continue;                                                     // bridged: nothing for the traffic sim to wait at
       const c = classify(P, h, ground, cityOf[line.index], dipOf[line.index]), sp = roadSpan(P, h), e = h.e;
       crossings.push({ id: crossings.length, line: line.index, s: h.s, x: h.x, z: h.z, roadClass: e.cls, level: c.kind === 'level', kind: c.kind, railY: c.railY, roadY: c.roadY, groundY: ground(h.x, h.z), edge: e.id, edgeS: h.edgeS, twin: e.twin, twinS: e.twin >= 0 ? e.len - h.edgeS : 0, closed: false, closedFor: 0, rx: sp.rx, rz: sp.rz, half: sp.half });   // the road's own width where it has one (a 6.4 m collector)
     }

@@ -130,7 +130,12 @@ export class CompetitionEngine {
     for (const sp of specs) this.limitsFor(sp);                        // measure each car once, before the lights
     const includePlayer = options?.includePlayer ?? true;
 
-    this.curve = new THREE.CatmullRomCurve3(circuitPts, true, 'centripetal', 0.5);
+    // a repeated point (a lap stitched from roads that share a sample, or a closing point equal to the first) is a zero-length span: the centripetal spline
+    // kinks there and the samples' tangents swing, right on the start line. Drop points within 0.5 m of the last kept one.
+    const pts: THREE.Vector3[] = [];
+    for (const p of circuitPts) if (!pts.length || Math.hypot(p.x - pts[pts.length - 1].x, p.z - pts[pts.length - 1].z) > 0.5) pts.push(p);
+    while (pts.length > 3 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].z - pts[pts.length - 1].z) <= 0.5) pts.pop();
+    this.curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
     this.samples = [];
     this.completedLapsMap.clear();
     this.finishOrderTime.clear();

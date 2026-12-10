@@ -102,7 +102,7 @@ function makeVariants(): Variant[] {
       ];
   for (const [speciesId, seed] of PLAYKIT_APEX_SPECIES) {
     try {
-      const grown = buildPlaykitGrownTreeVariantMeshes(speciesId, seed, 78);
+      const grown = buildPlaykitGrownTreeVariantMeshes(speciesId, seed, 120, true);   // thinned for the triangle budget, clusters grown to keep the crown full
       if (!grown) continue;
       VARIANTS.push({
         conifer: grown.conifer,

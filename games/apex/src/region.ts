@@ -869,6 +869,12 @@ const terrO = { value: new THREE.Vector2(0, 0) };                         // wor
 const terrV = { value: new THREE.Vector2(16512, 9216) };                  // world size of the height grid, for sampling the land class map
 const classTex = new THREE.TextureLoader().load('/games/apex/region/landclass.png');
 classTex.colorSpace = THREE.NoColorSpace; classTex.minFilter = THREE.LinearFilter; classTex.generateMipmaps = false;
+// the mountains' rock: a photo-scanned cliff (albedo + normal) and a rock face for the close-up grain (Poly Haven, CC0; shipped with Ravencrest)
+const rockTex = (() => {
+  const L = new THREE.TextureLoader(), base = '/games/ravencrest/assets/polyhaven/textures/';
+  const ld = (f: string, srgb: boolean): { value: THREE.Texture } => { const t = L.load(base + f); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return { value: t }; };
+  return { a: ld('cliff_side/diff_1k.jpg', true), b: ld('rock_face/diff_1k.jpg', true), n: ld('cliff_side/nor_gl_1k.jpg', false) };
+})();
 function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
   m.userData.__playkitWebglGi = true;
   m.onBeforeCompile = (sh) => {
@@ -880,6 +886,7 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
     // Surface our curated high-res PBR asphalt & architectural concrete sidewalk sets (1K mipmapped for low VRAM + 8x aniso crispness)
     sh.uniforms.tAsph = { value: loadPbr1K('ground_asphalt_dry.png', true, 0x35373c, 1024) };
     sh.uniforms.tPave = { value: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512) };
+    sh.uniforms.tRockA = rockTex.a; sh.uniforms.tRockB = rockTex.b; sh.uniforms.tRockN = rockTex.n;     // photo-scanned cliff and rock face (Poly Haven, CC0)
     sh.uniforms.tMask = { value: maskTex };
     sh.uniforms.tClass = { value: classTex };
     sh.uniforms.uTerr = terrV; sh.uniforms.uTerrO = terrO;
@@ -890,7 +897,7 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nvWNorm = normalize(mat3(modelMatrix) * normal);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + PK_WEBGL_GI_PARS + 'varying vec3 vWPos;\nvarying vec3 vWNorm;\nuniform highp sampler2DArray tGA;\nuniform highp sampler2DArray tGP;\nuniform float uGroundOn;\nuniform vec4 uGTune;\nuniform sampler2D tMask;\nuniform sampler2D tAsph;\nuniform sampler2D tPave;\nuniform vec4 uMask;\nuniform float uWet;\nuniform float uPool;\nuniform float uMapFade;\nuniform vec2 uEdge;\nuniform vec3 uCam;\nuniform sampler2D tClass;\nuniform vec2 uTerr;\nuniform vec2 uTerrO;\nfloat tHash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }\nfloat tNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(tHash(i), tHash(i + vec2(1.0, 0.0)), f.x), mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), f.x), f.y); }\n' + PUDDLE_GLSL)
+      .replace('#include <common>', '#include <common>\n' + PK_WEBGL_GI_PARS + 'varying vec3 vWPos;\nvarying vec3 vWNorm;\nuniform highp sampler2DArray tGA;\nuniform highp sampler2DArray tGP;\nuniform float uGroundOn;\nuniform vec4 uGTune;\nuniform sampler2D tMask;\nuniform sampler2D tAsph;\nuniform sampler2D tPave;\nuniform sampler2D tRockA;\nuniform sampler2D tRockB;\nuniform sampler2D tRockN;\nuniform vec4 uMask;\nuniform float uWet;\nuniform float uPool;\nuniform float uMapFade;\nuniform vec2 uEdge;\nuniform vec3 uCam;\nuniform sampler2D tClass;\nuniform vec2 uTerr;\nuniform vec2 uTerrO;\nfloat tHash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }\nfloat tNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(tHash(i), tHash(i + vec2(1.0, 0.0)), f.x), mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), f.x), f.y); }\n' + PUDDLE_GLSL)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
       gl_FragColor.a *= mix(1.0, smoothstep(0.0, 1300.0, min(uEdge.x - abs(vWPos.x - uTerrO.x), uEdge.y - abs(vWPos.z - uTerrO.y))), uMapFade);`)
       .replace('#include <map_fragment>', `#include <map_fragment>
@@ -1134,30 +1141,36 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
         float snowMask = smoothstep(0.68, 0.88, lumB) * smoothstep(220.0, 340.0, vWPos.y);
         float rockAmt = steep * (1.0 - snowMask) * (1.0 - road);
         if (rockAmt > 0.01) {
+          // Photo-real rock: the scanned cliff projected from three sides (no smearing down a face), at two scales so it holds from the roadside to across
+          // the valley (the far scale breaks the tiling into ledges and buttresses), with the rock-face scan adding grain close up. Bedding and weathering
+          // only tint the scan now; they used to paint the whole face, which read as smooth grey bands from a distance.
           float yStrata = vWPos.y * 0.34 + vWPos.x * 0.045 - vWPos.z * 0.035 + warpLo;
           float strata = smoothstep(0.15, 0.85, tNoise(vec2(yStrata * 0.85, (vWPos.x - vWPos.z) / 55.0)));
-          vec2 rockUv = vec2(vWPos.x * 0.75 + vWPos.z * 0.66, vWPos.y * 0.95);
-          float crag = tNoise(rockUv / 11.0);
-          float vertCrack = tNoise(vec2(rockUv.x / 3.4, rockUv.y / 14.0 + crag * 2.4));
-          float microF = tNoise(rockUv / 2.2 + 4.1);
-          float fissure = smoothstep(0.20, 0.46, vertCrack * 0.62 + microF * 0.38);
           float blot = tNoise(vec2(vWPos.x - vWPos.z, vWPos.y * 0.4) / 28.0);
-          // Rich dark Lake Superior basalt/granite with weathered iron-ochre veins (realistic dark linear albedo under bright sun)
-          vec3 darkBasalt = vec3(0.085, 0.092, 0.102);
-          vec3 slateGranite = vec3(0.21, 0.21, 0.215);
-          vec3 warmIron = vec3(0.27, 0.21, 0.16);
-          vec3 rockC = mix(darkBasalt, mix(slateGranite, warmIron, smoothstep(0.42, 0.82, blot)), strata * 0.48 + crag * 0.34 + microF * 0.18);
-          rockC *= (0.48 + 0.62 * fissure) * clamp(lumB / 0.32, 0.62, 1.05);
-          // Dark evergreen moss clinging to gentler upper cliff shelves below alpine snowline
-          float mossK = smoothstep(0.54, 0.78, smoothN.y + (crag - 0.5) * 0.22) * smoothstep(260.0, 130.0, vWPos.y) * (1.0 - smoothstep(10.0, 4.0, vWPos.y));
-          rockC = mix(rockC, vec3(0.07, 0.12, 0.055), mossK * 0.58);
+          vec3 tw = pow(abs(smoothN), vec3(4.0)); tw /= max(1e-4, tw.x + tw.y + tw.z);
+          vec3 P = vWPos + vec3(warpLo * 0.7, 0.0, warpLo * 0.5);
+          vec3 cMid = texture2D(tRockA, P.zy / 13.0).rgb * tw.x + texture2D(tRockA, P.xz / 13.0).rgb * tw.y + texture2D(tRockA, P.xy / 13.0).rgb * tw.z;
+          vec3 cFar = texture2D(tRockA, P.zy / 97.0 + 0.31).rgb * tw.x + texture2D(tRockA, P.xz / 97.0 + 0.31).rgb * tw.y + texture2D(tRockA, P.xy / 97.0 + 0.31).rgb * tw.z;
+          float lFar = max(0.04, dot(cFar, vec3(0.333)));
+          vec3 rockC = cMid * mix(vec3(1.0), cFar / lFar, 0.35) * (0.45 + 1.4 * lFar);
+          float nearK = 1.0 - smoothstep(110.0, 360.0, camD);
+          if (nearK > 0.01) {
+            vec3 cNear = texture2D(tRockB, P.zy / 3.4).rgb * tw.x + texture2D(tRockB, P.xz / 3.4).rgb * tw.y + texture2D(tRockB, P.xy / 3.4).rgb * tw.z;
+            rockC = mix(rockC, rockC * cNear / max(0.04, dot(cNear, vec3(0.333))), 0.45 * nearK);
+          }
+          rockC *= mix(vec3(0.94, 0.97, 1.02), vec3(1.10, 0.98, 0.84), smoothstep(0.42, 0.82, blot) * 0.8);     // iron-stained and grey bands of the same rock
+          rockC *= 0.84 + 0.30 * strata;                                                                       // bedding
+          rockC *= clamp(lumB / 0.30, 0.78, 1.08);                                                             // keep the satellite's broad light and shade
+          float crev = smoothstep(0.03, 0.16, dot(cMid, vec3(0.333)));                                         // the scan's dark cracks and overhangs
+          // Dark evergreen moss and lichen on the gentler shelves below the snowline
+          float mossK = smoothstep(0.54, 0.78, smoothN.y + (tNoise(P.xz / 11.0) - 0.5) * 0.22) * smoothstep(260.0, 130.0, vWPos.y) * (1.0 - smoothstep(10.0, 4.0, vWPos.y));
+          rockC = mix(rockC, vec3(0.06, 0.10, 0.045) * (0.7 + 0.6 * crev), mossK * 0.55);
           diffuseColor.rgb = mix(diffuseColor.rgb, rockC, rockAmt);
-          // Analytical jagged crag + fracture normal relief (zero extra texture sampler)
-          float dFx = (tNoise((rockUv + vec2(0.9, 0.0)) / 3.8) - tNoise((rockUv - vec2(0.9, 0.0)) / 3.8)) * 2.6;
-          float dFy = (tNoise((rockUv + vec2(0.0, 0.9)) / 4.4) - tNoise((rockUv - vec2(0.0, 0.9)) / 4.4)) * 2.1;
-          gRockN = vec3(dFx * 0.85, dFy * 0.75 + (strata - 0.5) * 0.55, -dFx * 0.85);
+          // the scan's normal map, projected the same three ways, as world-space relief
+          vec3 nX = texture2D(tRockN, P.zy / 13.0).xyz * 2.0 - 1.0, nY = texture2D(tRockN, P.xz / 13.0).xyz * 2.0 - 1.0, nZ = texture2D(tRockN, P.xy / 13.0).xyz * 2.0 - 1.0;
+          gRockN = (vec3(0.0, nX.y, nX.x) * tw.x + vec3(nY.x, 0.0, nY.y) * tw.y + vec3(nZ.x, nZ.y, 0.0) * tw.z) * 1.7;
           gRockW = rockAmt * (1.0 - smoothstep(1400.0, 5200.0, camD) * 0.65);
-          gRockR = mix(0.94, 0.56, fissure * (0.35 + 0.65 * blot)) * (1.0 - 0.52 * uWet);
+          gRockR = mix(0.97, 0.72, crev) * (1.0 - 0.52 * uWet);
         } else if (snowMask > 0.05) {
           // Crystalline micro-normal & wind-scoured sastrugi snow sparkle on high alpine ridges
           float s1 = tNoise(vWPos.xz / 14.0), s2 = tNoise(vWPos.xz / 3.2 + 5.7);
@@ -1268,7 +1281,7 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
       }`);
     m.userData.shader = sh;
   };
-  m.customProgramCacheKey = () => 'apex-terrain-detail-pkgi-v2';
+  m.customProgramCacheKey = () => 'apex-terrain-detail-pkgi-v3';
 }
 
 let composer: EffectComposer | null = null;
@@ -1572,6 +1585,7 @@ function buildTerrain(): void {
       paveMap: loadPbr1K('ground_concrete_sidewalk.png', true, 0xa2a09a, 512),
       grassMap: loadPbr1K('ground_grass_meadow.png', true, 0x3f642c, 512),
       forestMap: loadPbr1K('ground_forest_floor.png', true, 0x2a3b1e, 512),
+      rockMap: rockTex.a.value,
       maskVec,
       terrSize: terrV.value,
       terrOrigin: terrO.value,
@@ -2385,6 +2399,7 @@ function grassOk(x: number, z: number): boolean {
   if (wild && wild.grassBlocked(x, z, hAt(x, z))) return false;                       // on a motor trail's ruts or under marsh water
   if (air && air.paving(x, z)) return false;
   if (onCourse(x, z, 1.1, TARMAC_CIRCUITS)) return false;
+  if (scenicPavedNear && scenicPavedNear(x, z, 7.2)) return false;                    // nor on the paved scenic highways (Superior Range, Escarpment): 6.4 m of asphalt + shoulder
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.05) || countryScenes.dirtNear(x, z, 0.35))) return false;
   if (insideBuilding(x, z, 1.0)) return false;
   if (bridgeNear && bridgeNear(x, z, 8.5)) return false;
@@ -5607,7 +5622,7 @@ function buildFurniture(): void {
     if (simLayer) scene.remove(simLayer.group);
     const gcx = meta.circuits.ironport_grand_circuit as { xz?: number[][]; y?: number[] } | undefined;
     const inCircuit = gcx?.xz ? makeCorridor(smoothClosedPath(gcx.xz, gcx.y, 12, 6).xz.map((p) => ({ x: p[0], z: p[1] }))) : null;
-    simLayer = new SimLayer(simPlan, { ground: (x, z) => meshH(x, z), carGround: (x, z) => groundH(x, z), water: (x, z) => hAt(x, z) < 2.5, keepOut: (x, z) => paintedRoad(x, z, 0.5) || !!inCircuit?.(x, z, 7.6) });
+    simLayer = new SimLayer(simPlan, { ground: (x, z) => meshH(x, z), carGround: (x, z) => groundH(x, z), water: (x, z) => hAt(x, z) < 2.5, keepOut: (x, z) => paintedRoad(x, z, 0.5) || !!inCircuit?.(x, z, 7.6), roadDist });
     simLayer.group.userData.dynamicInstanced = true;
     // Add directly to scene (not furnitureGroup) so operating Rail & Halcyon Airport stay live & visible even on 60 FPS Map Overview!
     scene.add(simLayer.group);
@@ -6157,6 +6172,7 @@ let festivalData: FestivalData | null = null;                                   
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
 let hiddenInst: HiddenRoads | null = null;
 const hiddenMapQueue: MapRoad[] = [];                                                 // found since the festival map collected its roads
+let scenicJson: { roads: ScenicRoad[] } | null = null;                             // scenic_roads.json, fetched before the railway is planned
 let scenicData: ScenicRoad[] = [];                                                    // the festival's designed roads (Kettle Pass, ...)
 let shoreHw: Shoreline | null = null;                                                  // the shoreline highway and its open gallery
 let countryScenesBarriersAdded = false;
@@ -9382,7 +9398,10 @@ async function boot(): Promise<void> {
     // the simulation layer: plan the rails and the airfield on the ground as it is, then grade the ground for them
     const cityRuns = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
     const tall = await cityJson().then((d) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
-    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
+    // the scenic roads are designed (their own profile): the railway is planned to bridge them, so it is laid out with them known
+    scenicJson = await fetch(BASE + 'scenic_roads.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { roads: ScenicRoad[] } | null;
+    const fixedRoads = (scenicJson?.roads ?? []).map((r, i): RoadInput => ({ id: 'scenic' + i, cls: r.speed >= 80 ? 'highway' : 'collector', pts: r.xz.map((q) => [q[0], q[1]] as [number, number]), half: r.half }));
+    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall, fixedRoads);
     carveSim(simPlan, heights, meta.width, meta.height, meta.mpp);
   }
   setBootProgress(30, 'GRADING IRONPORT STREETS & HIGHWAYS');
@@ -9421,7 +9440,7 @@ async function boot(): Promise<void> {
     if (air) pads.push(air.pad());                                                      // the airfield, graded flat
     console.log('graded pads', carvePads(heights, meta.width, meta.height, meta.mpp, pads));
   }
-  scenicData = ((await fetch(BASE + 'scenic_roads.json').then((x) => (x.ok ? x.json() : null)).catch(() => null)) as { roads: ScenicRoad[] } | null)?.roads ?? [];
+  scenicData = scenicJson?.roads ?? [];
   roadHash = null;                                                                     // rebuilt with the scenic roads in it (tree and grass clearance)
   const scenicFlat = carveScenicRoads(heights, meta.width, meta.height, meta.mpp, scenicData);     // the scenic roads are graded to their own banked design
   {
@@ -9442,16 +9461,19 @@ async function boot(): Promise<void> {
   }
   {
     // the Superior Range Circuit: a closed lap made of two designed roads. North on the Superior Coast Highway along the cliffs and over the fjord bridges, back
-    // south over Glacier Pass (the saddle between the glaciated peaks, 430 m), down through the giant forest to the junction. The grid sits on the highway 60 m
+    // south over Glacier Pass (the saddle between the glaciated peaks, 430 m), down through the giant forest to the junction. The grid sits on the highway 160 m
     // north of the junction, so the lap ends after the forest descent.
     const hw = scenicData.find((r) => r.name === 'Superior Coast Highway'), gp = scenicData.find((r) => r.name === 'Glacier Pass');
     if (hw && gp) {
       const j0 = gp.xz[0];
       let j = 0, best = 1e18;
       hw.xz.forEach((p, i) => { const d = (p[0] - j0[0]) ** 2 + (p[1] - j0[1]) ** 2; if (d < best) { best = d; j = i; } });
-      const g = Math.min(hw.xz.length - 1, j + 15);
-      const xz = [...hw.xz.slice(g), ...gp.xz.slice(0, -1).reverse(), ...hw.xz.slice(j, g + 1)];
-      const y = [...hw.y.slice(g), ...gp.y.slice(0, -1).reverse(), ...hw.y.slice(j, g + 1)];
+      // the pass meets the highway in a T (tools/design_scenic_roads.py): the grid is 160 m clear of that corner, so the back rows never sit in it. The pass
+      // ends on the highway's junction sample (its first point) and the lap closes on the grid sample, so each is taken once (a repeated point is a
+      // zero-length segment: the rivals' racing line kinked at the start line)
+      const g = Math.min(hw.xz.length - 1, j + 40);
+      const xz = [...hw.xz.slice(g), ...gp.xz.slice(0, -1).reverse(), ...hw.xz.slice(j + 1, g)];
+      const y = [...hw.y.slice(g), ...gp.y.slice(0, -1).reverse(), ...hw.y.slice(j + 1, g)];
       meta.circuits.superior_range_circuit = { name: 'Superior Range Circuit', kind: 'road', xz, y };
     }
   }
@@ -9464,8 +9486,8 @@ async function boot(): Promise<void> {
       const near = (pts: number[][], p: number[]) => { let k = 0, best = 1e18; pts.forEach((q, i) => { const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (d < best) { best = d; k = i; } }); return k; };
       const jE = near(fl.xz, er.xz[0]), jC = near(fl.xz, cr.xz[cr.xz.length - 1]), b = near(er.xz, cr.xz[0]), g = jC - 20;   // the grid: 80 m up the shore from the T
       const rev = <T,>(a: T[]) => a.slice().reverse();
-      const xz = [...rev(fl.xz.slice(jE, g + 1)), ...er.xz.slice(1, b + 1), ...cr.xz.slice(1), ...rev(fl.xz.slice(g, jC))];
-      const y = [...rev(fl.y.slice(jE, g + 1)), ...er.y.slice(1, b + 1), ...cr.y.slice(1), ...rev(fl.y.slice(g, jC))];
+      const xz = [...rev(fl.xz.slice(jE, g + 1)), ...er.xz.slice(1, b + 1), ...cr.xz.slice(1), ...rev(fl.xz.slice(g + 1, jC))];   // the grid sample once (a repeated closing point is a zero-length segment)
+      const y = [...rev(fl.y.slice(jE, g + 1)), ...er.y.slice(1, b + 1), ...cr.y.slice(1), ...rev(fl.y.slice(g + 1, jC))];
       meta.circuits.escarpment_circuit = { name: 'Escarpment Circuit', kind: 'road', xz, y };
     }
   }
