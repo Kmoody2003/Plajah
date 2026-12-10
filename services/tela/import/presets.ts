@@ -9,6 +9,7 @@
 import { readAbr, readCsh } from 'ag-psd';
 import { cmykToRgb8, decodeLayerPixels } from './psdChannels';
 import type { RgbaImage } from './types';
+import { CANVAS_BRAND } from '../telaBrand';
 
 export interface ImportedBrush {
   id: string; name: string; source: string;
@@ -211,6 +212,6 @@ export function parsePresetFile(name: string, bytes: Uint8Array): PresetBundle {
     case 'ase': return parseAse(bytes, name);
     case 'aco': return parseAco(bytes, name);
     case 'pat': return parsePat(bytes, name);
-    default: { const o = empty(); o.warnings.push(`${name} is not a preset type Tela reads yet.`); return o; }
+    default: { const o = empty(); o.warnings.push(`${name} is not a preset type ${CANVAS_BRAND} reads yet.`); return o; }
   }
 }

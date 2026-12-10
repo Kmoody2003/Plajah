@@ -37,6 +37,7 @@ import { FACTORY_PRESETS } from './instruments/onda/presets';
 import { tablesFor as ondaTablesFor } from './instruments/onda/patch';
 import { getWavetable as getOndaWavetable, wavetableIndex as ondaTableIndex, FRAMES as ONDA_FRAMES, FRAME_SIZE as ONDA_FRAME_SIZE } from './instruments/onda/wavetables';
 import { evaluateNoteMpeAtProgress, type NoteEvent } from './beats/grooveDoc';
+import { MUSIC_ENGINE_BRAND } from '../tela/telaBrand';
 
 export type MelosWasmInstrumentType = 'aura' | 'bajo' | 'vela' | 'cantus' | 'ison' | 'pneuma' | 'onda';
 
@@ -146,7 +147,7 @@ export async function getMelosWasmModule(customWasmBytes?: ArrayBuffer | Uint8Ar
           // try next url
         }
       }
-      throw new Error('Failed to load Melos DSP engine (plajah_audio.wasm)');
+      throw new Error(`Failed to load ${MUSIC_ENGINE_BRAND} DSP engine (plajah_audio.wasm)`);
     })();
   }
   return compiledWasmModulePromise;

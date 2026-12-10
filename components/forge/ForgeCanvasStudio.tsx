@@ -27,6 +27,7 @@ import {
 import { executeForgeRun, recordForgeOutput } from '../../services/forge/forgeRunner';
 import type { ForgeModel } from '../../services/forge/forgeCatalog';
 import type { MakeOutput } from '../../services/make/types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type StudioTab = 'inpaint' | 'outpaint' | 'upscale';
 type OutpaintPreset = 'wide' | 'tall' | 'all' | 'right';
@@ -183,7 +184,7 @@ const ForgeCanvasStudio: React.FC<ForgeCanvasStudioProps> = ({
           }
         } else {
           const maskDataUrl = exportBwMaskDataUrl();
-          setStatus('Running Tela scene-reasoned inpaint (on-device)…');
+          setStatus(`Running ${CANVAS_BRAND} scene-reasoned inpaint (on-device)…`);
           const res = await executeGenerativeInpaint({
             sourceImageUrl: sourceUrl,
             maskDataUrl,
@@ -199,7 +200,7 @@ const ForgeCanvasStudio: React.FC<ForgeCanvasStudioProps> = ({
             url: outUrl,
             where: 'local',
             creditsSpent: 0,
-            label: `Tela Inpaint (${res.modelUsed || inpaintModel})`,
+            label: `${CANVAS_BRAND} Inpaint (${res.modelUsed || inpaintModel})`,
             width: res.newLayer.naturalWidth,
             height: res.newLayer.naturalHeight,
           });
@@ -218,7 +219,7 @@ const ForgeCanvasStudio: React.FC<ForgeCanvasStudioProps> = ({
             : outpaintPreset === 'right'
             ? { left: 0, right: Math.round(w * 0.4), top: 0, bottom: 0 }
             : { left: Math.round(w * 0.18), right: Math.round(w * 0.18), top: Math.round(h * 0.18), bottom: Math.round(h * 0.18) };
-        setStatus('Running Tela contextual outpainting (on-device)…');
+        setStatus(`Running ${CANVAS_BRAND} contextual outpainting (on-device)…`);
         const res = await executeGenerativeOutpaint({
           sourceImageUrl: sourceUrl,
           outpaint: margins,
@@ -234,7 +235,7 @@ const ForgeCanvasStudio: React.FC<ForgeCanvasStudioProps> = ({
           url: outUrl,
           where: 'local',
           creditsSpent: 0,
-          label: `Tela Outpaint (${res.modelUsed || 'auto'})`,
+          label: `${CANVAS_BRAND} Outpaint (${res.modelUsed || 'auto'})`,
           width: res.newLayer.naturalWidth,
           height: res.newLayer.naturalHeight,
         });
@@ -288,7 +289,7 @@ const ForgeCanvasStudio: React.FC<ForgeCanvasStudioProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-[0.14em]" style={{ color: 'var(--pj-accent-ink, #FF8C00)' }}>
-              Tela Tools Inside Forge
+              {CANVAS_BRAND} Tools Inside Forge
             </div>
             <h2 className="m-0 mt-0.5 text-[19px] font-bold" style={{ fontFamily: 'var(--font-display, Outfit, sans-serif)' }}>
               Inpaint · Outpaint · Upscale

@@ -58,6 +58,7 @@ const SpatialMedia = React.lazy(() => import('../SpatialMedia'));
 import { useContextMenu } from '../ui/ContextMenu';
 import { ImageConverter, ConvertSource, sourceFromPicked } from './ImageConverter';
 import { heicPreviewUrl, isHeicName } from '../../services/crossover/imageConvert';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface NativePhotoViewerProps {
   initialFile: WindowsPickedFile;
@@ -645,7 +646,7 @@ export default function NativePhotoViewer({
     },
     {
       id: 'send_tela',
-      label: 'Open in Tela Studio',
+      label: `Open in ${CANVAS_BRAND}`,
       icon: <Layout size={14} className="text-amber-300" />,
       onSelect: (f) => onSendToTela?.(f),
     },
@@ -940,7 +941,7 @@ export default function NativePhotoViewer({
                     className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-white/80 hover:text-white hover:bg-white/10 text-left"
                   >
                     <Layout size={14} className="text-amber-300" />
-                    Open in Tela Studio
+                    Open in {CANVAS_BRAND}
                   </button>
                 )}
                 {onSendToSalon && (

@@ -4,6 +4,7 @@ import { uploadTelaImage } from '../../telaAssets';
 import { putTelaAsset, getTelaAssetBlob } from '../telaAssetStore';
 import { resolveFontsInPage } from './fontResolve';
 import type { ImportEnv, ImportedDocument, RgbaImage } from './types';
+import { CANVAS_BRAND } from '../telaBrand';
 
 export const DESIGN_FILE_ACCEPT = '.psd,.psb,.psdt,.ai,.ait,.eps,.idml,.indd,.inx';
 export const isDesignFile = (name: string) => /\.(psd|psb|psdt|ai|ait|eps|idml|indd|inx)$/i.test(name);
@@ -239,7 +240,7 @@ export async function importDesignFile(file: File | { name: string; size: number
   }
 
   const native = await importAiNative(new Uint8Array(buffer), { fileName: name, format: /\.eps$/i.test(name) ? 'eps' : 'ai', env });
-  if (!native) throw new Error(`Tela could not find vector art in ${name}. Re-save it from Illustrator as a PDF-compatible .ai or SVG.`);
+  if (!native) throw new Error(`${CANVAS_BRAND} could not find vector art in ${name}. Re-save it from Illustrator as a PDF-compatible .ai or SVG.`);
   return native;
 }
 

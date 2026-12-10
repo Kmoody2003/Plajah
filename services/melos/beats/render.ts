@@ -25,6 +25,7 @@ import { overlayPadHit } from './modulators';
 import { encodeWav } from '../../audio/wavEncode';
 import { uploadFile } from '../../backendService';
 import { auth } from '../../firebase';
+import { MUSIC_ENGINE_BRAND } from '../../tela/telaBrand';
 
 const SAMPLE_RATE = 48000;
 const TAIL_SEC = 2; // let releases/reverbs ring out past the last step
@@ -374,7 +375,7 @@ export async function publishGroove(doc: GrooveDoc, buffers: [string, AudioBuffe
     subType: 'SINGLE',
     genre: 'Beats',
     coverImage: '',
-    description: 'Made in Melos Beats.',
+    description: `Made in ${MUSIC_ENGINE_BRAND} Beats.`,
     createdAt: Date.now(),
     tracks: [{
       id: `t_${Math.random().toString(36).slice(2, 9)}`,

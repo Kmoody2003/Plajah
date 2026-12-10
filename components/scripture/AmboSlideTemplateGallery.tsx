@@ -29,6 +29,7 @@ const THEME_SETS = ['Classic', 'Modern & Abstract', 'Urban & Grunge'] as const;
 type ThemeSet = typeof THEME_SETS[number];
 const themeSetOf = (id: string): ThemeSet => URBAN_IDS.has(id) ? 'Urban & Grunge' : MODERN_IDS.has(id) ? 'Modern & Abstract' : 'Classic';
 import { renderSlideTemplate, loadThemeFonts, loadSlideFonts, invalidateSlideLayouts, slideTemplateTiming, prefersReducedMotion } from '../../services/ambo/slideTemplates/canvasRender';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const ASPECTS: Array<{ id: string; label: string; w: number; h: number }> = [
   { id: '16:9', label: '16:9', w: 1920, h: 1080 },
@@ -286,7 +287,7 @@ export const AmboSlideTemplateGallery: React.FC<AmboSlideTemplateGalleryProps> =
           <LayoutTemplate size={18} style={{ color: LILAC }} />
           <div className="min-w-0">
             <div className="text-[13px] font-extrabold tracking-wide">Slide Templates</div>
-            <div className="text-[10px] text-white/45 truncate">Designed in Tela · re-flows to every output's aspect · animates in, breathes, animates out</div>
+            <div className="text-[10px] text-white/45 truncate">Designed in {CANVAS_BRAND} · re-flows to every output's aspect · animates in, breathes, animates out</div>
           </div>
           <div className="ml-auto flex items-center gap-1 rounded-lg p-0.5" style={{ background: 'rgba(255,255,255,.05)' }} title="Preview aspect — every output draws its own">
             {ASPECTS.map(a => (

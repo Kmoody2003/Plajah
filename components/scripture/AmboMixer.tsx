@@ -14,6 +14,7 @@ import { amboAudio, AMBO_CHANNELS, type AmboChannelId, type VizFollow } from '..
 import { ERA_PROFILES, ENGINEERS, applyEra, eraById, defaultMastering, defaultSpectra } from '../../services/fabula/audioFx';
 import { useAudioBus } from './AmboAudioBus';
 import { getReactivityMode, setReactivityMode, subscribeReactivity, type ReactivityMode } from '../../services/ambo/audioReactivity';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 type StripId = AmboChannelId | 'master' | 'live';
 
@@ -268,7 +269,7 @@ const AmboMixer: React.FC = () => {
               <MeterBridge tap={amboAudio.masterMeterTap} />
             </div>
             <div className="min-h-0 overflow-auto">
-              <FxRack instances={M.inserts} onChange={next => amboAudio.setMaster({ inserts: next })} title="MASTER INSERTS" emptyHint="Add a master plugin — the same rack Melos Studio uses" />
+              <FxRack instances={M.inserts} onChange={next => amboAudio.setMaster({ inserts: next })} title="MASTER INSERTS" emptyHint={`Add a master plugin — the same rack ${MUSIC_ENGINE_BRAND} Studio uses`} />
             </div>
           </div>
         </div>
@@ -310,7 +311,7 @@ const AmboMixer: React.FC = () => {
       <div className="flex items-center gap-2 px-3 py-2 border-b border-white/10">
         <SlidersHorizontal size={14} className="text-[#D0BCFF]" />
         <div className="text-[11px] font-bold text-white">Stage Mixer</div>
-        <div className="text-[9.5px] text-white/40">Same audio device, plugins and meters as Chora, DJ mode, Melos and Fabula</div>
+        <div className="text-[9.5px] text-white/40">Same audio device, plugins and meters as Chora, DJ mode, {MUSIC_ENGINE_BRAND} and Fabula</div>
         {busState.unmetered && <span className="px-1.5 py-0.5 rounded text-[8.5px] font-bold text-[#F5C542] bg-[#F5C542]/15" title="This song's host blocks cross-origin audio, so it plays directly — no meters, plugins or visualizer reaction">PLAYLIST SONG UNMETERED</span>}
         {!amboAudio.isRunning() && <span className="px-1.5 py-0.5 rounded text-[8.5px] font-bold text-white/60 bg-white/10">Audio starts on first click</span>}
         <div className="flex-1" />

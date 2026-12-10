@@ -9,6 +9,7 @@ import type { TelaDocMeta } from '../../types';
 import type { LiveDocMode } from '../../services/liveDocPrepare';
 import { useLiveDocSource, type LiveDocSource } from '../../hooks/useLiveDocSource';
 import type { LiveDocAudience } from '../../services/liveDocSource';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const LiveDocStage = lazy(() => import('./LiveDocStage'));
 
@@ -49,16 +50,16 @@ export function LiveDocPicker({ src, onClose, onStarted }: { src: LiveDocSource;
     setBusy(false);
     if (!d) { setWarn('That document could not open.'); return; }
     if (!res) return;
-    if (res.deadMedia > 0) { setWarn(`${res.deadMedia} file${res.deadMedia === 1 ? '' : 's'} in this document only open on your device, so others won't see them. Save the document in Tela while signed in, then present it again.`); onStarted?.(); return; }
+    if (res.deadMedia > 0) { setWarn(`${res.deadMedia} file${res.deadMedia === 1 ? '' : 's'} in this document only open on your device, so others won't see them. Save the document in ${CANVAS_BRAND} while signed in, then present it again.`); onStarted?.(); return; }
     onStarted?.();
     onClose();
   };
   return (
-    <div className="ldd-pick" role="dialog" aria-modal="true" aria-label="Present a Tela document">
+    <div className="ldd-pick" role="dialog" aria-modal="true" aria-label={`Present a ${CANVAS_BRAND} document`}>
       <style>{CSS}</style>
       <div className="ldd-card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h3>Present a Tela document</h3>
+          <h3>Present a {CANVAS_BRAND} document</h3>
           <button type="button" aria-label="Close" onClick={onClose} style={{ width: 40, height: 40, border: 0, borderRadius: '50%', background: 'rgba(255,255,255,.1)', color: '#fff', display: 'grid', placeItems: 'center', cursor: 'pointer' }}><X size={16} /></button>
         </div>
         <fieldset className="ldd-modes" style={{ border: 0, padding: 0, margin: 0 }}>
@@ -70,7 +71,7 @@ export function LiveDocPicker({ src, onClose, onStarted }: { src: LiveDocSource;
         {(warn || src.error) && <p role="alert" style={{ color: '#ffb066' }}>{warn || src.error}</p>}
         <div className="ldd-list">
           {docs === null && <p>Finding your documents…</p>}
-          {docs?.length === 0 && <p>You have no Tela documents on this device yet. Make one in Tela first.</p>}
+          {docs?.length === 0 && <p>You have no {CANVAS_BRAND} documents on this device yet. Make one in {CANVAS_BRAND} first.</p>}
           {docs?.map(m => <button key={m.id} type="button" disabled={busy} onClick={() => void choose(m.id)}>{m.title || 'Untitled'}</button>)}
         </div>
         {busy && <p>Putting it on the stream…</p>}
@@ -105,7 +106,7 @@ export default function LiveDocDock({ sessionKey, canPresent, hostName, audience
       <style>{CSS}</style>
       {showPill && (
         <button type="button" className="ldd-pill" onClick={() => (src.active ? setHidden(false) : setPicking(true))}>
-          <FileText size={15} /> {src.active ? `Open ${src.state?.title || 'the document'}` : 'Present a Tela doc'}
+          <FileText size={15} /> {src.active ? `Open ${src.state?.title || 'the document'}` : `Present a ${CANVAS_BRAND} document`}
         </button>
       )}
       {src.active && !hidden && (

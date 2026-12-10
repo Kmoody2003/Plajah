@@ -34,6 +34,7 @@ import {
   PUBLIC_DOMAIN_GOSPEL_SONGS,
   type SacredHymnOrPrayer,
 } from '../data/sacredHymnsAndPrayers';
+import { CANVAS_BRAND, MUSIC_ENGINE_BRAND } from './tela/telaBrand';
 
 // ═══ Song state — the two independent axes ═══════════════════════════════════
 // These are deliberately NOT one status. A song can be FINISHED and TENTATIVE
@@ -259,8 +260,8 @@ export const MUSIC_SUB_DEPARTMENTS: MusicSubDepartmentMeta[] = [
     emoji: '🎼',
     badgeColor: '#10B981',
     leadTitle: 'Collective Music Department · Songwriters, Arrangers & Producers',
-    callTime: 'Tuesdays 7:00 PM Chora Scratchpad Lab & Melos Studio',
-    focus: 'Writing original sanctuary worship songs, re-arranging public-domain hymns, Melos stems & Tela songwriting.',
+    callTime: `Tuesdays 7:00 PM Chora Scratchpad Lab & ${MUSIC_ENGINE_BRAND} Studio`,
+    focus: `Writing original sanctuary worship songs, re-arranging public-domain hymns, ${MUSIC_ENGINE_BRAND} stems & ${CANVAS_BRAND} songwriting.`,
     rosterCount: 19,
   },
 ];

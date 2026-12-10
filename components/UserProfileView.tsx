@@ -951,7 +951,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
                 className="w-full sm:w-auto px-8 py-4 bg-black/25 hover:bg-black/40 text-white border border-white/25 rounded-full font-black uppercase tracking-widest text-[10px] lg:text-xs hover:scale-105 transition-all flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <Rocket size={16} />
-                Creator Hub
+                Plajah Create
               </button>
             </div>
           </div>
@@ -1050,7 +1050,7 @@ const UserProfileView: React.FC<UserProfileViewProps> = ({
                   onClick={() => onNavigate('CREATOR')}
                   className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-[#6B0099]/15 border border-[#6B0099]/40 text-[#D0BCFF] text-[9px] font-black uppercase tracking-widest hover:bg-[#6B0099]/25 transition-all"
                 >
-                  🎬 Creator Hub
+                  🎬 Plajah Create
                 </button>
               )}
               {/* Teacher hotlink → the Academia teacher landing/dashboard we built. Own teacher

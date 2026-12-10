@@ -31,6 +31,7 @@ import { searchUsersSafe as searchUsers } from '../services/searchUsersSafe';
 import ContentLabelPicker from './safety/ContentLabelPicker';
 import { SanctuaryGatePicker } from './sanctuary/SanctuaryGate';
 import StandingGateNotice, { useStandingAllows } from './enforcement/StandingGateNotice';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -1239,7 +1240,7 @@ Post it anyway?`)) return;
                 <BarChart2 size={11} />
                 Visualizer Template
               </span>
-              <span className="text-[8px] font-bold uppercase tracking-wider text-white/30">Tela & Fabula Gallery</span>
+              <span className="text-[8px] font-bold uppercase tracking-wider text-white/30">{CANVAS_BRAND} & Fabula Gallery</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>

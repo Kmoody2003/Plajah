@@ -8,6 +8,7 @@ import { listIntel } from '../../services/reello/reelloApi';
 import type { ReelloIntelJob } from '../../services/reello/intel/types';
 import { openStoryIntelWorkspace } from '../../services/storyIntel/open';
 import { waitingCount } from '../../services/storyIntel/findings';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const ARTICLE_STATE: Record<string, string> = { POSTED: 'Published', DISCARDED: 'Discarded', DRAFT: 'Draft', NEEDS_REVIEW: 'Needs a look' };
 
@@ -23,7 +24,7 @@ export default function StoryIntelShelf() {
         <span className="flex-1" />
         <button onClick={() => openStoryIntelWorkspace({ view: 'inbox' })}
           className="px-3 py-1.5 rounded-xl bg-[#7c5cff]/20 hover:bg-[#7c5cff]/30 text-[#d7ccff] border border-[#7c5cff]/40 text-xs font-bold flex items-center gap-1.5">
-          <Sparkles size={13} /> Open in Tela
+          <Sparkles size={13} /> Open in {CANVAS_BRAND}
         </button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

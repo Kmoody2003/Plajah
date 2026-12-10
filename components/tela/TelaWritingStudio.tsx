@@ -5,6 +5,7 @@ import type { TelaWriterDevice } from '../../types';
 import { loreaScriptWriter } from '../../services/telaDomainAdapters';
 import ScriptShelf from '../lorea/ScriptShelf';
 import WritersDesk from '../lorea/WritersDesk';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface TelaWritingStudioProps {
   isOpen: boolean;
@@ -60,7 +61,7 @@ export const TelaWritingStudio: React.FC<TelaWritingStudioProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-display italic text-white text-base font-bold">
-                  Tela Writing Studio
+                  {CANVAS_BRAND} Writing Studio
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-purple-500/20 text-purple-300 border border-purple-500/30">
                   Lorea + Screenplay

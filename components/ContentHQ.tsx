@@ -35,6 +35,7 @@ import { TelaDocumentPreviewModal } from './church/TelaDocumentPreviewModal';
 import { openLessonLibrary } from '../services/lessonLibraryNav';
 import SendToClassSheet, { type SendItem } from './church/library/SendToClassSheet';
 import { ED_CSS } from './church/christianEd/edStyles';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Content HQ — an admin surface for an org OR a single account: a private
@@ -112,7 +113,7 @@ const ContentHQ: React.FC<Props> = ({ scope, canEdit, canViewAnswerKey, mediaOwn
             type="button"
             onClick={() => openLessonLibrary(scope.kind === 'org' && !isStandaloneTeacherScopeId(scope.id) ? { orgId: scope.id, orgName: scope.label } : { mine: true })}
             className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-black uppercase tracking-widest bg-[#34e0d0]/15 text-[#34e0d0] border border-[#34e0d0]/40 hover:bg-[#34e0d0]/25"
-            title="Lessons, assignments and exams as Tela pages: preview, copy, assign and schedule"
+            title={`Lessons, assignments and exams as ${CANVAS_BRAND} pages: preview, copy, assign and schedule`}
           >
             <BookOpen className="w-3.5 h-3.5" /> Lesson Library
           </button>}
@@ -462,7 +463,7 @@ export const HqFilesTab: React.FC<{
   const resolveTelaPreviewProps = (asset: OrgAsset) => {
     const { telaDocId, originalAsset } = telaPreviewSources(asset);
     return {
-      title: asset.name.replace(/\s*\((Original Source|Original Document|Interactive Tela Document|Teacher Answer Key)\)\s*$/i, ''),
+      title: asset.name.replace(/\s*\((Original Source|Original Document|Interactive \w+ Document|Teacher Answer Key)\)\s*$/i, ''),
       telaDocId,
       originalUrl: originalAsset?.sourceUrl || asset.sourceUrl || (asset as any).downloadUrl,
       originalText: previewText.original || undefined,
@@ -522,7 +523,7 @@ export const HqFilesTab: React.FC<{
                 [
                   ['ALL', 'All'],
                   ['ORIGINAL_SOURCE', 'Original Docs'],
-                  ['TELA_DOCUMENT', 'Tela Documents'],
+                  ['TELA_DOCUMENT', `${CANVAS_BRAND} Documents`],
                   ...(allowAnswerKeyAccess ? ([['ANSWER_KEY', 'Answer Keys']] as const) : []),
                 ] as const
               ).map(([vId, vLabel]) => (
@@ -796,7 +797,7 @@ export const HqFilesTab: React.FC<{
                             ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
                             : 'bg-purple-500/15 text-purple-300 border-purple-500/30'
                         }`}>
-                          {isTelaVariant ? 'Interactive Tela Doc' : isOriginalVariant ? 'Original Document' : 'Answer Key'}
+                          {isTelaVariant ? `Interactive ${CANVAS_BRAND} document` : isOriginalVariant ? 'Original Document' : 'Answer Key'}
                         </span>
                       )}
                     </div>}
@@ -849,7 +850,7 @@ export const HqFilesTab: React.FC<{
                         }}
                         className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-[10px] font-black uppercase tracking-wider transition-colors"
                       >
-                        <Eye className="w-3.5 h-3.5" /> Preview as Tela Doc
+                        <Eye className="w-3.5 h-3.5" /> Preview as {CANVAS_BRAND} document
                       </button>
                     ) : <span />}
                     {a.sourceUrl && (

@@ -16,6 +16,7 @@
 import { registerLiveAdapter, type LiveSource } from './liveDataHub';
 import { tableFromMatrix, type LiveTable } from './csv';
 import { fetchWeather } from './weather';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 // ── Tela sheet / base ───────────────────────────────────────────────────────
 function scalarText(v: unknown): string {
@@ -28,7 +29,7 @@ function scalarText(v: unknown): string {
 export async function telaDeviceTable(docId: string, deviceId?: string, sheetName?: string): Promise<LiveTable> {
   const { loadTelaDocFreshest } = await import('../telaStore');
   const doc: any = await loadTelaDocFreshest(docId);
-  if (!doc) throw new Error('Tela document not found');
+  if (!doc) throw new Error(`${CANVAS_BRAND} document not found`);
   const devices: any[] = Object.values(doc.devices || {});
   const dev = (deviceId && doc.devices?.[deviceId]) || devices.find(d => d.type === 'GRID') || devices.find(d => d.type === 'BASE');
   if (!dev) throw new Error('This document has no sheet or base');
@@ -58,7 +59,7 @@ export async function telaDeviceTable(docId: string, deviceId?: string, sheetNam
 }
 
 registerLiveAdapter({
-  kind: 'tela-sheet', label: 'Tela Sheet or Base (updates as rows are added)',
+  kind: 'tela-sheet', label: `${CANVAS_BRAND} Sheet or Base (updates as rows are added)`,
   watch(ctx) {
     const { docId, deviceId, sheet } = ctx.source.config;
     let alive = true, busy = false;

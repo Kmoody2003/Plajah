@@ -7,8 +7,9 @@ import { Composer, PlanCard, brandGrad } from './parts';
 import { useMakeEngine } from './engine';
 import { whatItMakes } from '../../services/make/money';
 import type { MakeContext, MakeOutput, MakeRun } from '../../services/make/types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
-const ROOM_NAME: Record<string, string> = { photos: 'Photos', fabula: 'Fabula', chora: 'Chora', tela: 'Tela', aria: 'Aria', app: 'Plajah' };
+const ROOM_NAME: Record<string, string> = { photos: 'Photos', fabula: 'Fabula', chora: 'Chora', tela: CANVAS_BRAND, aria: 'Aria', app: 'Plajah' };
 
 export default function MakeThread({ ctx, onUse, useLabel, onClose, initialText }: {
   ctx: MakeContext; onUse?: (o: MakeOutput[], meta: { runId: string; prompt: string }) => void | Promise<void>;
@@ -115,7 +116,7 @@ export default function MakeThread({ ctx, onUse, useLabel, onClose, initialText 
             <div key={st.id} className="flex justify-between gap-3"><dt className="text-[#A9A3B3] truncate">{st.kind[0].toUpperCase() + st.kind.slice(1)}</dt><dd>{st.where === 'local' ? 'This PC' : 'Plajah Cloud'}</dd></div>
           ))}
         </dl>
-        <div className="mt-auto text-xs text-[#A9A3B3] leading-relaxed">The same thread opens from Photos, Fabula, Chora, Tela or by asking Aria. Everything you make is saved to Made in Photos.</div>
+        <div className="mt-auto text-xs text-[#A9A3B3] leading-relaxed">The same thread opens from Photos, Fabula, Chora, {CANVAS_BRAND} or by asking Aria. Everything you make is saved to Made in Photos.</div>
       </aside>
     </div>
   );

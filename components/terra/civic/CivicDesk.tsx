@@ -26,6 +26,7 @@ import { TelaSignCeremony } from '../../tela/sign/TelaSignCeremony';
 import { createEnvelope, send as sendEnvelope, sha256Hex, canonical, type Envelope } from '../../../services/tela/sign/signCore';
 import { senderApi, SignApiError, type SignerLink } from '../../../services/tela/sign/signClient';
 import { auth } from '../../../services/firebase';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 const CYAN = '#4FC3D6';
 const ORANGE = '#FF8C00';
@@ -526,7 +527,7 @@ function SignSection(p: QueueProps & { c: Case }) {
         {t.lines.map((l, i) => <p key={i} className="mt-[2.5%]">{l}</p>)}
         <p className="mt-[3%] pl-[6%]">I accept the conditions above.</p>
         <div className="mt-auto grid grid-cols-2 gap-[8%] text-black/50" style={{ fontSize: '0.85em' }}><span>Applicant</span><span>For the department</span></div>
-        <p className="mt-[9%] text-black/35" style={{ fontSize: '0.7em' }}>Document {e.docHash.slice(0, 16)}… · Tela Sign</p>
+        <p className="mt-[9%] text-black/35" style={{ fontSize: '0.7em' }}>Document {e.docHash.slice(0, 16)}… · {CANVAS_BRAND} Sign</p>
       </div>
     )];
   };
@@ -552,7 +553,7 @@ function SignSection(p: QueueProps & { c: Case }) {
           <div key={e.id} className="mt-2 rounded-lg border border-white/[0.06] p-2.5">
             <div className="flex flex-wrap items-center gap-2 text-[12px]">
               <span className="flex-1 min-w-0 truncate">{e.title}</span>
-              <Pill color={server ? GREEN : AMBER}>{server ? 'Tela Sign server' : 'Preview copy'}</Pill>
+              <Pill color={server ? GREEN : AMBER}>{server ? `${CANVAS_BRAND} Sign server` : 'Preview copy'}</Pill>
               <Pill color={e.status === 'completed' ? GREEN : e.status === 'sent' ? CYAN : AMBER}>{e.status === 'sent' ? 'Out for signature' : e.status}</Pill>
               {server && <button onClick={() => refresh(e.id)} className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/10" aria-label="Refresh status"><RefreshCw size={12} /></button>}
               <button onClick={() => setOpen({ envId: e.id, signerId: '__cert' })} className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/10">Certificate</button>

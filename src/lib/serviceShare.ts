@@ -1,6 +1,7 @@
 // Entry points people can share: each main landing page of Plajah gets a link whose preview card
 // names the service (server.ts mirrors this table for the /share?type=app card).
 import type { AppView } from '../../types';
+import { MUSIC_ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 export interface ServiceShare { slug: string; name: string; blurb: string }
 
@@ -16,7 +17,7 @@ export const SERVICE_SHARE: Partial<Record<AppView, ServiceShare>> = {
   GAMES:          { slug: 'games',    name: 'Plajah Games',    blurb: 'Play games on Plajah.' },
   LIVE_HUB:       { slug: 'live',     name: 'Plajah Live',     blurb: 'Watch who is live on Plajah right now.' },
   APPS:           { slug: 'apps',     name: 'Plajah Apps',     blurb: 'Every Plajah app and studio in one place.' },
-  MELOS:          { slug: 'chora-studio', name: 'Chora Studio', blurb: 'Music production, powered by Melos.' },
+  MELOS:          { slug: 'chora-studio', name: 'Chora Studio', blurb: `Music production, powered by ${MUSIC_ENGINE_BRAND}.` },
   FABULA:         { slug: 'fabula',   name: 'Fabula',          blurb: 'The AI film editor on Plajah.' },
   PLAJAH_PIXELS:  { slug: 'pixels',   name: 'Plajah Pixels',   blurb: 'Live visuals and VJ performance.' },
   ACADEMIA_HOME:  { slug: 'academia', name: 'Plajah Academia', blurb: 'Classes, assignments and learning on Plajah.' },

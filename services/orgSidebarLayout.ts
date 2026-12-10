@@ -60,7 +60,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
   { id: 'PAY_IT_FORWARD', label: 'Pay It Forward', group: 'Community' },
   { id: 'SANCTUARY_HUB', label: 'Backstage', group: 'Community' },
   { id: 'STORE_HUB', label: 'Plajah Store', group: 'Community' },
-  { id: 'CREATOR', label: 'Creator Hub', group: 'Creator Tools' },
+  { id: 'CREATOR', label: 'Plajah Create', group: 'Creator Tools' },
   { id: 'ARTIST_MANAGER', label: 'Chora Artist Manager', group: 'Creator Tools' },
   { id: 'PLAJAH_STUDIO', label: 'Marketing', group: 'Creator Tools' },
   { id: 'BUSINESS_DASHBOARD', label: 'Plajah Business', group: 'Creator Tools' },

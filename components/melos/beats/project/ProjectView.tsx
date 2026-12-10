@@ -58,6 +58,7 @@ import { PublishBay } from './desk/PublishBay';
 import { TrackDeck } from './desk/TrackDeck';
 import { Knob } from '../shared/Knob';
 import { ARMED, PLAYHEAD, SELECT, slabPanel } from '../theme';
+import { MUSIC_ENGINE_BRAND } from '../../../../services/tela/telaBrand';
 
 const SERIF = 'Georgia, "Times New Roman", serif';
 
@@ -898,8 +899,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 onChange={(e) => { if (e.target.value) void populateFromArrangement(e.target.value); }}
                 disabled={!!busy}
                 className="h-8 rounded-lg bg-black/40 border border-white/12 text-[11px] text-white/80 px-2 outline-none disabled:opacity-40"
-                aria-label="Build the album from a Melos arrangement"
-                title="Pull the songs of a Melos running order onto the proof sheet"
+                aria-label={`Build the album from a ${MUSIC_ENGINE_BRAND} arrangement`}
+                title={`Pull the songs of a ${MUSIC_ENGINE_BRAND} running order onto the proof sheet`}
               >
                 <option value="">Build from arrangement…</option>
                 {arrangements.map((a) => (

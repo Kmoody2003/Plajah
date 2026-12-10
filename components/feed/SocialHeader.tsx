@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { LaunchApp } from '../../services/social/launch';
 import { ArrowLeft, BookOpen, Bookmark, ChevronDown, Clapperboard, Clock, Columns2, Factory, FilePlus2, Film, Gamepad2, Music2, Video, Heart, MessageSquare, Mic, Plus, Radio, Search, SlidersHorizontal, Sparkles, User, Users, X } from 'lucide-react';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export type SocialLens = 'ALL' | 'FOLLOWING' | 'NEWS' | 'FRONT' | 'LEARN' | 'ELEVATE' | 'TV';
 export interface SocialSource { id: string; label: string; detail: string; color: string; on: boolean }
@@ -92,7 +93,7 @@ const SocialHeader: React.FC<Props> = ({
 
       {menu === 'create' && (
         <div className="pj-social-menu" role="menu">
-          {on.newDoc && <MenuItem icon={<FilePlus2 size={17} />} label="New document" detail="A blank page in Tela" onClick={pick(on.newDoc)} />}
+          {on.newDoc && <MenuItem icon={<FilePlus2 size={17} />} label="New document" detail={`A blank page in ${CANVAS_BRAND}`} onClick={pick(on.newDoc)} />}
           <MenuItem icon={<MessageSquare size={17} />} label="Post" detail="Share with your audience" onClick={pick(on.post)} />
           <MenuItem icon={<Clock size={17} />} label="Today" detail="Gone in 24 hours" onClick={pick(on.today)} />
           <MenuItem icon={<Sparkles size={17} />} label="Story" detail="Photos and clips at the top" onClick={pick(on.story)} />

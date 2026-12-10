@@ -8,6 +8,7 @@
  */
 import { loadPdfjs } from '../pdf/client';
 import { pdfAssetOptions } from '../../pdfjsAssets';
+import { CANVAS_BRAND } from '../telaBrand';
 
 export interface PdfPagePicture {
   index: number;
@@ -39,7 +40,7 @@ export async function renderPdfPages(
   const pdf = await pdfjs.getDocument({ ...pdfAssetOptions(), data: bytes.slice() }).promise;
   try {
     const total = pdf.numPages;
-    if (total > MAX_PDF_PAGES) throw new Error(`This PDF has ${total} pages. Tela imports up to ${MAX_PDF_PAGES} at a time — open it in the PDF reader, or split it and import the parts.`);
+    if (total > MAX_PDF_PAGES) throw new Error(`This PDF has ${total} pages. ${CANVAS_BRAND} imports up to ${MAX_PDF_PAGES} at a time — open it in the PDF reader, or split it and import the parts.`);
     const out: PdfPagePicture[] = [];
     for (let i = 1; i <= total; i++) {
       const page = await pdf.getPage(i);

@@ -57,6 +57,7 @@ import {
   stopRealtimeSympPlayback,
   seekRealtimeSympPlayback,
 } from '../../../../services/melos/melosRealtimeSympPlayer';
+import { MUSIC_ENGINE_BRAND } from '../../../../services/tela/telaBrand';
 
 const LANE_H = 44;
 const PAD_LANE_H = 28;
@@ -1191,7 +1192,7 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
                     ? 'bg-rose-500/25 border-rose-400 text-rose-200 shadow-[0_0_15px_rgba(244,63,94,0.35)]'
                     : 'bg-emerald-500/25 border-emerald-400/80 text-emerald-200 hover:bg-emerald-500/35 shadow-[0_0_14px_rgba(16,185,129,0.28)]'
                 }`}
-                title="Stream the full 2:15–5:30m hybrid orchestral + MPE score (ACE-Step 2.5 Strings, Solo Violin/Cello, Brass, YuE2 Choir + 7 Melos MPE Synths)"
+                title={`Stream the full 2:15–5:30m hybrid orchestral + MPE score (ACE-Step 2.5 Strings, Solo Violin/Cello, Brass, YuE2 Choir + 7 ${MUSIC_ENGINE_BRAND} MPE Synths)`}
               >
                 <span>{sympStreaming.playing ? '■ Stop Full Film Score Stream' : '▶ Audition Full ACE-Step 2.5 + MPE Film Score'}</span>
                 {sympStreaming.playing && sympStreaming.duration > 0 && (

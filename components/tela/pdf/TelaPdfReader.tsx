@@ -22,6 +22,7 @@ import {
 } from '../../../services/tela/pdf/smartFill';
 import { writePdf, type Markup, type Rect } from '../../../services/tela/pdf/pdfWrite';
 import { pdfAssetOptions } from '../../../services/pdfjsAssets';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 export interface PdfSource { name: string; bytes?: Uint8Array; url?: string }
 
@@ -592,7 +593,7 @@ export default function TelaPdfReader({ source, onClose, onSaveToTela, saveLabel
   };
   const saveToTela = async () => {
     if (!onSaveToTela) return; const b = await build(); if (!b) return;
-    setBusy('Saving to Tela…'); try { await onSaveToTela(b, outName()); flash('Saved to Tela.'); setSavedPrint(fingerprint); } catch (e: any) { flash(`Could not save: ${e?.message ?? e}`); } finally { setBusy(null); }
+    setBusy(`Saving to ${CANVAS_BRAND}…`); try { await onSaveToTela(b, outName()); flash(`Saved to ${CANVAS_BRAND}.`); setSavedPrint(fingerprint); } catch (e: any) { flash(`Could not save: ${e?.message ?? e}`); } finally { setBusy(null); }
   };
   const print = async () => {
     const edited = markups.length || dirty.size || removed.size || Object.keys(pageRot).length || rotation;
@@ -646,7 +647,7 @@ export default function TelaPdfReader({ source, onClose, onSaveToTela, saveLabel
 
       {/* Top bar */}
       <div className="flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-white/10 bg-[#121019]">
-        <button type="button" onClick={close} className={btn} title="Back to Tela"><ArrowLeft size={16} /><span className="hidden md:inline">Tela</span></button>
+        <button type="button" onClick={close} className={btn} title={`Back to ${CANVAS_BRAND}`}><ArrowLeft size={16} /><span className="hidden md:inline">{CANVAS_BRAND}</span></button>
         <div className="flex items-center gap-1.5 min-w-0 px-1"><FileText size={15} className="text-cyan-300 shrink-0" /><div className="truncate max-w-[34vw] text-[13px] font-bold" title={src?.name}>{src?.name ?? 'PDF reader'}</div>{unsaved && <span className="text-[10px] text-amber-300">• edited</span>}</div>
         <div className="mx-1 h-5 w-px bg-white/10 hidden sm:block" />
         <button type="button" className={`${btn} ${side ? on : ''}`} title="Pages and outline" onClick={() => setSide(s => s ? null : 'thumbs')}><LayoutGrid size={15} /></button>
@@ -676,7 +677,7 @@ export default function TelaPdfReader({ source, onClose, onSaveToTela, saveLabel
           <button type="button" className={btn} title="Open another PDF" onClick={() => fileInput.current?.click()}><Upload size={15} /></button>
           <button type="button" className={btn} title="Print (Ctrl P)" onClick={() => void print()} disabled={!pdf}><Printer size={15} /></button>
           <button type="button" className={btn} title="Download PDF with your changes" onClick={() => void download()} disabled={!pdf}><Download size={15} /></button>
-          {onSaveToTela && <button type="button" className={`${btn} bg-cyan-400/15 text-cyan-100`} title="Save into Tela (Ctrl S)" onClick={() => void saveToTela()} disabled={!pdf}><Save size={15} /><span className="hidden sm:inline">{saveLabel ?? 'Save'}</span></button>}
+          {onSaveToTela && <button type="button" className={`${btn} bg-cyan-400/15 text-cyan-100`} title={`Save into ${CANVAS_BRAND} (Ctrl S)`} onClick={() => void saveToTela()} disabled={!pdf}><Save size={15} /><span className="hidden sm:inline">{saveLabel ?? 'Save'}</span></button>}
         </div>
       </div>
 

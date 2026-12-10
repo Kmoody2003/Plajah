@@ -21,6 +21,7 @@ import { progressionToClip } from '../../melos/composition/progressionToClip';
 import { mulberry32, hash32 } from '../audio/dsp';
 import { noteToMidi } from '../audio/notes';
 import { clipToScore } from './melosBridge';
+import { MUSIC_ENGINE_BRAND } from '../../tela/telaBrand';
 
 // ───────────────────────── types ─────────────────────────
 export type Mood = 'calm' | 'sleepy' | 'cozy' | 'playful' | 'curious' | 'wonder' | 'sad' | 'tense' | 'triumphant' | 'spooky' | 'adventure';
@@ -650,7 +651,7 @@ function deliberate(plan: ComposerPlan, brief: BookMusicBrief): { proposals: Pro
 
   proposals.push({ personaId: 'CHILDRENS_SONG', headline: 'A tune a child can hum back', moves: [
     { text: `${cueIds.length} cue${cueIds.length === 1 ? '' : 's'} cover ${musical} musical page${musical === 1 ? '' : 's'}: pages with the same mood share a cue, so the tune comes back and becomes familiar.`, yourCall: 'This changes if you want every page to have its own theme (more variety, less memory).' },
-    { text: 'Melodies stay inside about an octave and a half, move mostly by step, and repeat a two-bar rhythm.', yourCall: 'Edit any cue in Melos if you want a specific tune; the notes are plain data.' },
+    { text: 'Melodies stay inside about an octave and a half, move mostly by step, and repeat a two-bar rhythm.', yourCall: `Edit any cue in ${MUSIC_ENGINE_BRAND} if you want a specific tune; the notes are plain data.` },
   ] });
 
   const peak = plan.pages.filter((p) => p.dynamic === 'grow').map((p) => p.page);
@@ -671,14 +672,14 @@ function deliberate(plan: ComposerPlan, brief: BookMusicBrief): { proposals: Pro
   ] });
 
   proposals.push({ personaId: 'MELOS_COMPOSER', headline: 'Harmony from the Melos repository', moves: [
-    { text: `Progressions: ${cueIds.map((id) => `${id} = ${plan.cueMeta[id].progressionName} in ${plan.cueMeta[id].key} ${plan.cueMeta[id].mode}`).join('; ') || 'none'}.`, yourCall: 'Swap any progression by regenerating with another seed, or open the cue in Melos.' },
+    { text: `Progressions: ${cueIds.map((id) => `${id} = ${plan.cueMeta[id].progressionName} in ${plan.cueMeta[id].key} ${plan.cueMeta[id].mode}`).join('; ') || 'none'}.`, yourCall: `Swap any progression by regenerating with another seed, or open the cue in ${MUSIC_ENGINE_BRAND}.` },
     ...MUSIC_PERSONAS.COMPOSER.questions.slice(0, 1).map((q) => ({ text: `Question from the Composer seat: ${q}`, yourCall: 'Answering it is the author\'s job, not ours.' })),
   ] });
 
   const auditBad = Object.entries(plan.lensReport.audit).filter(([, v]) => v.length);
   proposals.push({ personaId: 'MELOS_MIX', headline: 'Balance and headroom', moves: [
     { text: auditBad.length ? `Lens audit found issues in ${auditBad.map(([id]) => id).join(', ')} (see lensReport.audit).` : 'Every cue passes the children\'s lens audit (velocity, range, tempo, attack jumps, density proxy).', yourCall: 'The audit checks the notes, not the sound. Listen on a phone speaker and in headphones before publishing.' },
-    { text: 'Melody sits on top, harmony underneath at about half level, no bass for the youngest.', yourCall: 'Adjust track gains in the Behaviours JSON or in Melos.' },
+    { text: 'Melody sits on top, harmony underneath at about half level, no bass for the youngest.', yourCall: `Adjust track gains in the Behaviours JSON or in ${MUSIC_ENGINE_BRAND}.` },
   ] });
 
   const tensions: string[] = [];

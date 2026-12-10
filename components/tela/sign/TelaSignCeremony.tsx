@@ -13,6 +13,7 @@ import { PenLine, Type, Check, X, ShieldCheck, FileSignature, Undo2, AlertTriang
 import {
   type Envelope, type Field, type SignatureMark, ESIGN_DISCLOSURE, view, consent, fillField, finish, decline, certificate, verifyAudit,
 } from '../../../services/tela/sign/signCore';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 const VIOLET = '#A78BFA';
 const CYAN = '#4FC3D6';
@@ -242,7 +243,7 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
       <div className="sticky top-0 z-10 bg-[#0d0c13]/95 backdrop-blur border-b border-white/[0.06]">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center gap-3">
           <span className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: `linear-gradient(135deg, ${VIOLET}, ${CYAN})` }}><FileSignature size={15} /></span>
-          <span className="flex-1 min-w-0"><span className="block text-[13px] font-black truncate">{title}</span><span className="block text-[10px] text-white/40">Tela Sign</span></span>
+          <span className="flex-1 min-w-0"><span className="block text-[13px] font-black truncate">{title}</span><span className="block text-[10px] text-white/40">{CANVAS_BRAND} Sign</span></span>
           <button onClick={onClose} className="p-2 rounded-xl bg-white/5 border border-white/10 text-white/60 hover:text-white" aria-label="Close"><X size={15} /></button>
         </div>
       </div>
@@ -281,7 +282,7 @@ export function Certificate({ env }: { env: Envelope }) {
         {cert.events.map((e) => (
           <li key={e.seq} className="grid grid-cols-[28px_minmax(0,1fr)_auto] gap-2 text-[12px] rounded-lg bg-white/[0.03] px-3 py-2">
             <span className="font-mono text-white/35">{e.seq}</span>
-            <span className="min-w-0"><b className="capitalize">{e.event}</b> <span className="text-white/45">· {env.signers.find((s) => s.id === e.actor)?.name ?? (e.actor === 'system' ? 'Tela Sign' : env.sender.name)} · {new Date(e.at).toLocaleString()}</span>{e.detail ? <span className="block text-white/55 truncate">{e.detail}</span> : null}</span>
+            <span className="min-w-0"><b className="capitalize">{e.event}</b> <span className="text-white/45">· {env.signers.find((s) => s.id === e.actor)?.name ?? (e.actor === 'system' ? `${CANVAS_BRAND} Sign` : env.sender.name)} · {new Date(e.at).toLocaleString()}</span>{e.detail ? <span className="block text-white/55 truncate">{e.detail}</span> : null}</span>
             <span className="font-mono text-[10.5px] text-white/35" title={e.hash}>{e.hash.slice(0, 10)}…</span>
           </li>
         ))}

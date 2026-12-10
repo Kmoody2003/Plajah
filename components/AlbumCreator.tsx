@@ -60,6 +60,7 @@ import {
   type CharacterAccessTier,
   type CreatorFilmInteractivePolicy,
 } from '../services/halloween/storyIntelCharacterRigAndVoiceEngine';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 interface AlbumCreatorProps {
   onCreated: (album: Album, opts?: { keepOpen?: boolean }) => void;
@@ -1761,7 +1762,7 @@ const AlbumCreator: React.FC<AlbumCreatorProps> = ({ onCreated, onCancel, onMini
       {type === 'BOOK' && initialAlbum?.id && bookChapters.some(c => c.content?.trim()) && (
         <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/5">
           <div className="min-w-0">
-            <p className="text-[11px] font-black uppercase tracking-widest text-white">Tela edition and export</p>
+            <p className="text-[11px] font-black uppercase tracking-widest text-white">{CANVAS_BRAND} edition and export</p>
             <p className="text-[11px] text-white/40 leading-snug">Give readers a richer book on Plajah, and export a normal EPUB or PDF whenever you like.</p>
           </div>
           <button type="button" onClick={() => setShowBookTela(true)} className="shrink-0 px-5 py-3 min-h-[44px] rounded-2xl text-[10px] font-black uppercase tracking-widest bg-small-orange text-white hover:scale-105 transition-all">Open</button>

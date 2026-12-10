@@ -175,6 +175,7 @@ import {
   isValidPairingCode,
   normalizePairingCode,
 } from "../../services/fabula/secondScreenRemote";
+import { CANVAS_BRAND } from "../../services/tela/telaBrand";
 const mediaTypeOf = (name) => (/\.(mp3|wav|flac|aac|m4a|ogg|opus|aiff?)$/i.test(name) ? "audio" : /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(name) ? "image" : "video");
 
 // Read a drag-and-drop into { path, name, file } items, recursively walking dropped FOLDERS via the
@@ -6661,7 +6662,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                             <input className="in" value={selClip.subtitle || ""} placeholder="Role, place, handle…" onChange={(e) => updateClip(selClip.id, { subtitle: e.target.value })} />
                             {(() => { const sp = findLowerThird(selClip.tGraphic.specId); return sp && (sp.tag || selClip.tGraphic.tag) ? (<><div className="lbl" style={{ marginTop: 6 }}>TAG</div><input className="in" value={selClip.tag || ""} placeholder="Live · Location · Kicker" onChange={(e) => updateClip(selClip.id, { tag: e.target.value })} /></>) : null; })()}
                             <LowerThirdInspector clip={selClip} onPatch={(patch) => updateClip(selClip.id, patch)} onSwap={() => setLtGallery(selClip.id)}
-                              onOpenInTela={() => { const sp = findLowerThird(selClip.tGraphic.specId); if (!sp) return; openLowerThirdInTela(sp, selClip.tGraphic, { title: selClip.text || "", subtitle: selClip.subtitle, tag: selClip.tag }, selClip.tx != null && selClip.ty != null ? { x: selClip.tx, y: selClip.ty } : undefined).catch((e) => ping("Could not open in Tela — " + (e?.message || e))); }} />
+                              onOpenInTela={() => { const sp = findLowerThird(selClip.tGraphic.specId); if (!sp) return; openLowerThirdInTela(sp, selClip.tGraphic, { title: selClip.text || "", subtitle: selClip.subtitle, tag: selClip.tag }, selClip.tx != null && selClip.ty != null ? { x: selClip.tx, y: selClip.ty } : undefined).catch((e) => ping(`Could not open in ${CANVAS_BRAND} — ` + (e?.message || e))); }} />
                             <div className="dim small">Duration, position on the timeline and the FX stack below work like any title clip. IN plays from the clip start, OUT ends at the clip end — trim the clip to retime the whole graphic.</div>
                           </>
                         )}
@@ -6800,7 +6801,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                             <input className="in" value={asset.chart.title||''} onChange={(e)=>setChart({title:e.target.value})}/>
                             <div className="btnrow" style={{gap:5,marginTop:5}}><select className="sel grow" value={asset.chart.kind} onChange={(e)=>setChart({kind:e.target.value})}>{['BAR','LINE','AREA','DONUT','SCATTER','RADAR','WATERFALL','FUNNEL','GAUGE','BAR_3D','SCATTER_3D','SURFACE_3D'].map(x=><option key={x}>{x}</option>)}</select><select className="sel grow" value={asset.chart.style} onChange={(e)=>setChart({style:e.target.value})}>{['PLAJAH','SWISS','BAUHAUS','EDITORIAL','NEON','GLASS','INK','TOPOGRAPHIC','SPORTS','BROADCAST','MONO','CEREMONIAL'].map(x=><option key={x}>{x}</option>)}</select></div>
                             <div className="btnrow" style={{gap:5,marginTop:5}}><select className="sel grow" value={asset.chart.animation?.preset||'CASCADE'} onChange={(e)=>setChart({animation:{...asset.chart.animation,preset:e.target.value}})}>{['NONE','RISE','DRAW','CASCADE','ORBIT','MORPH'].map(x=><option key={x}>{x}</option>)}</select><button className={`minibtn grow ${asset.chart.interactive?'blue':''}`} onClick={()=>setChart({interactive:!asset.chart.interactive})}>INTERACTIVE {asset.chart.interactive?'ON':'OFF'}</button></div>
-                            <div className="dim small">Open Data Motion to replace the dataset or reconnect a Tela Grid/Base. Timeline transforms, blend, trim and FX remain live below.</div>
+                            <div className="dim small">Open Data Motion to replace the dataset or reconnect a {CANVAS_BRAND} Grid/Base. Timeline transforms, blend, trim and FX remain live below.</div>
                           </>;
                         })()}
                         {selShot && (
@@ -10089,7 +10090,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                       <CgWorkspace host="fabula" ping={ping} openGraphic={cgOpenGraphic}
                         onBack={() => setEditWs("edit")}
                         onSendToTimeline={(ref) => addCgGraphic(ref)}
-                        onOpenInTela={(g) => import("../../services/fabula/cg/cgToTela").then((m) => m.openCgInTela(g)).catch((err) => ping("Could not open in Tela — " + (err?.message || err)))} />
+                        onOpenInTela={(g) => import("../../services/fabula/cg/cgToTela").then((m) => m.openCgInTela(g)).catch((err) => ping(`Could not open in ${CANVAS_BRAND} — ` + (err?.message || err)))} />
                     </Suspense>
                   </div>
                 )}

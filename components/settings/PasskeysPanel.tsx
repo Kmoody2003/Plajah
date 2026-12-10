@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Fingerprint, Trash2, Plus, ShieldCheck, Loader2 } from 'lucide-react';
 import { auth } from '../../services/firebase';
 import { addPasskey, passkeysAvailable } from '../../services/auth/passkeyClient';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 interface Row { credentialId: string; label: string; createdAt: number; lastUsedAt: number | null; backedUp: boolean }
 
@@ -56,7 +57,7 @@ export default function PasskeysPanel() {
           <div className="min-w-0">
             <p className="text-sm font-black">Use your fingerprint, face or Windows Hello</p>
             <p className="mt-1 text-[12px] text-white/55 leading-relaxed">
-              A passkey lets you confirm it’s you with the same unlock you use for your device. Tela Sign uses it to seal your
+              A passkey lets you confirm it’s you with the same unlock you use for your device. {CANVAS_BRAND} Sign uses it to seal your
               signature to exactly what you signed. Your fingerprint or face never leaves your device: Plajah only keeps a public key.
             </p>
           </div>

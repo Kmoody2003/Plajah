@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRight, LayoutGrid, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 export interface TelaRailItem {
   id: string;
@@ -195,7 +196,7 @@ export const TelaToolRail: React.FC<{ sections: TelaRailSection[] }> = ({ sectio
       ref={railRef}
       role="toolbar"
       aria-orientation="vertical"
-      aria-label="Tela tools"
+      aria-label={`${CANVAS_BRAND} tools`}
       onKeyDown={onKeyDown}
       onScroll={hideTip}
       className="shrink-0 flex flex-col overflow-y-auto overflow-x-hidden custom-scrollbar select-none z-30"

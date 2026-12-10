@@ -42,6 +42,7 @@ import type {
   Organization,
 } from '../types';
 import { isDemoOrg } from './elevateTruth';
+import { CANVAS_BRAND } from './tela/telaBrand';
 
 export function stripUndefined<T>(val: T): T {
   if (Array.isArray(val)) return val.map(stripUndefined) as unknown as T;
@@ -609,8 +610,8 @@ export function buildSampleElevateMobilizeBundle(
         {
           id: 'ms-500',
           targetSignatures: 500,
-          title: '500 Signers · Commemorative Tela Living Book Publication',
-          description: 'Compiles all member signatures and transcribed testimonies into a commemorative Tela Studio volume.',
+          title: `500 Signers · Commemorative ${CANVAS_BRAND} Living Book Publication`,
+          description: `Compiles all member signatures and transcribed testimonies into a commemorative ${CANVAS_BRAND} volume.`,
           unlockType: 'TELA_DOSSIER_PUBLICATION',
           unlocked: false,
         },
@@ -626,7 +627,7 @@ export function buildSampleElevateMobilizeBundle(
       title: 'Interfaith & Cultural Coalition Open Letter: Safe Youth Corridors & Family Housing',
       summary:
         'A joint public open letter co-signed by clergy, cultural leaders, and verified congregants calling for safe after-school transit corridors and family housing preservation.',
-      bodyMarkdown: `### Joint Open Letter from the Plajah Elevate Coalition\nTo the Municipal Planning Council & Regional Housing Authority:\n\nRepresenting congregations, cultural centers, and neighborhood nonprofits across the metro area, we urge immediate adoption of the **Safe Youth Transit & Family Preservation Accord**.\n\n* **Verified Constituent Voices:** Every signature below is backed by a verified member or neighbor in the district.\n* **Print-Ready Civic Dossier:** Exportable directly via **Plajah Tela Studio** with QR links to video and voice testimonies.`,
+      bodyMarkdown: `### Joint Open Letter from the Plajah Elevate Coalition\nTo the Municipal Planning Council & Regional Housing Authority:\n\nRepresenting congregations, cultural centers, and neighborhood nonprofits across the metro area, we urge immediate adoption of the **Safe Youth Transit & Family Preservation Accord**.\n\n* **Verified Constituent Voices:** Every signature below is backed by a verified member or neighbor in the district.\n* **Print-Ready Civic Dossier:** Exportable directly via **Plajah ${CANVAS_BRAND}** with QR links to video and voice testimonies.`,
       recipientTarget: 'Metro City Council & Regional Housing Authority',
       goalSignatures: 500,
       signatureCount: 384,
@@ -648,7 +649,7 @@ export function buildSampleElevateMobilizeBundle(
         {
           id: 'ms-letter-500',
           targetSignatures: 500,
-          title: '500 Signers · Official Tela Bound Dossier Delivery',
+          title: `500 Signers · Official ${CANVAS_BRAND} Bound Dossier Delivery`,
           description: 'Delivers the typeset Open Letter with embedded QR voice testimonies to City Hall.',
           unlockType: 'CITY_COUNCIL_DELIVERY',
           unlocked: false,
@@ -720,7 +721,7 @@ export function buildSampleElevateMobilizeBundle(
       toolkitSummary: [
         'Official Community Screening License (Reello Live Stream + Cinema Documentary)',
         'Synchronized Stage Mobile Follow-Along link for every guest in your living room',
-        'Printable Host Discussion Guide & Prayer / Action Cards (via Tela)',
+        `Printable Host Discussion Guide & Prayer / Action Cards (via ${CANVAS_BRAND})`,
         'Automatic RSVP check-in that rolls up into our congregation-wide impact map',
       ],
       screeningLicense: {

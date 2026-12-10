@@ -85,6 +85,7 @@ import {
 import { ComicRichPreviewCard, TelaRichPreviewCard } from '../files/ExplorerRichHoverPreview';
 import ScrollingWaveform from '../ScrollingWaveform';
 import Visualizer from '../Visualizer';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const stageAudioAnalyserCache = new WeakMap<HTMLAudioElement, AnalyserNode>();
 let sharedStageAudioCtx: AudioContext | null = null;
@@ -1176,7 +1177,7 @@ export const PlajahMediaStage: React.FC<PlajahMediaStageProps> = ({
                           onClick={() => setTelaRawJsonMode(false)}
                           className="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-[11px] text-indigo-200 cursor-pointer"
                         >
-                          Tela Preview
+                          {CANVAS_BRAND} Preview
                         </button>
                       )}
                       <button

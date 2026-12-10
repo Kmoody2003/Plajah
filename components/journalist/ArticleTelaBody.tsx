@@ -6,6 +6,7 @@ import { resolveArticleDoc, type ResolvedArticleDoc } from '../../services/journ
 import { NOTICE_LABELS, isRetracted, sortForDisplay } from '../../services/journalist/correctionLog';
 import type { Article, TelaDoc } from '../../types';
 import type { ArticleNotice } from '../../services/journalist/types';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const TelaEmbed = lazy(() => import('../tela/TelaEmbed'));
 
@@ -66,7 +67,7 @@ export const ArticleTelaBody: React.FC<BodyProps> = ({ article, versionOverride 
         ))}
       </Suspense>
       <p className="mt-3 text-[10px] uppercase tracking-widest opacity-40">
-        {resolved.legacy ? 'Rendered from the original article through Tela (read-only)' : resolved.pinned ? 'Archived version' : 'Live article'}
+        {resolved.legacy ? `Rendered from the original article through ${CANVAS_BRAND} (read-only)` : resolved.pinned ? 'Archived version' : 'Live article'}
       </p>
     </div>
   );

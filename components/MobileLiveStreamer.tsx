@@ -89,6 +89,7 @@ import {
 } from 'firebase/firestore';
 import { onSnapshot } from '../services/safeSnapshot';
 import { postableDepartments, type PostableOrg } from '../services/reello/orgChannels';
+import { CANVAS_BRAND } from '../services/tela/telaBrand';
 
 // ─── ICE + helpers ────────────────────────────────────────────────────────────
 
@@ -1781,7 +1782,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
             )}
           <button onClick={() => { setSetupFxOpen(false); setDocPick(n => n + 1); }} className="w-full flex items-center gap-3 px-3 py-3 text-left rounded-2xl bg-white/[0.05]">
             <FileText size={18} className="text-white/60" />
-            <span className="flex-1 text-[13px] font-semibold text-white">Present a Tela doc</span>
+            <span className="flex-1 text-[13px] font-semibold text-white">Present a {CANVAS_BRAND} document</span>
             <span className="text-white/50">›</span>
           </button>
           {onOpenStudio && (
@@ -2203,7 +2204,7 @@ function MobileStreamer({ onClose, clubId, isPrivate, liveOverlay, onOpenStudio,
                     <div className="w-full shrink-0 snap-center overflow-y-auto px-2 py-1">
                       <button onClick={() => { setModeMenuOpen(false); setDocPick(n => n + 1); }}
                         className="mb-2 mr-2 px-3 py-2 rounded-xl text-[11px] font-black bg-white/[0.08] text-white inline-flex items-center gap-1.5">
-                        <FileText size={13} /> Present a Tela doc
+                        <FileText size={13} /> Present a {CANVAS_BRAND} document
                       </button>
                       <button onClick={() => { setModeMenuOpen(false); setPollOpen(true); }}
                         className="mb-2 px-3 py-2 rounded-xl text-[11px] font-black bg-gradient-to-r from-[#6B0099] to-[#FF8C00] text-white flex items-center gap-1.5">

@@ -23,6 +23,7 @@ import { VOLTA_PENDING_CIRCUIT_KEY } from '../../services/melos/instruments/volt
 import type { ElecRoomProps } from '../elec/ElecRoom';
 import type { PatternRoomProps } from '../soft/PatternRoom';
 import type { BioRoomProps } from '../bio/BioRoom';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const CadRoom = React.lazy(() => import('../cad/CadRoom'));
 const ElecRoom = React.lazy(() => import('../elec/ElecRoom'));
@@ -91,7 +92,7 @@ export default function WorkspaceShell({ initial = 'architecture', launch, getTo
       {onClose && (backLabel
         ? <button className="ws-back" onClick={onClose} aria-label={`Back to ${backLabel}`} title={`Back to ${backLabel}`} data-testid="ws-back"><ArrowLeft size={14}/><span className="truncate">{backLabel}</span></button>
         : <button className="ws-btn" onClick={onClose} aria-label="Leave the workspace" data-testid="ws-back"><ArrowLeft size={15}/></button>)}
-      <div className="ws-brand" aria-hidden="true">Tela</div>
+      <div className="ws-brand" aria-hidden="true">{CANVAS_BRAND}</div>
       <nav className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto ws-scroll" role="tablist" aria-label="Open workspaces">
         {tabs.map(id => { const w = workspaceById(id)!; const I = ICONS[w.icon] ?? LayoutGrid; const on = id === active; return <div key={id} role="tab" aria-selected={on} className={`ws-tab${on ? ' ws-on' : ''}`} style={{ ['--tone' as any]: w.tone }}>
           <button onClick={() => setActive(id)} className="flex items-center gap-1.5 min-w-0" data-testid={`ws-tab-${id}`}><I size={14} style={{ color: w.tone }}/><span className="truncate">{w.name}</span>{soon(w) && <span className="ws-soon">soon</span>}</button>

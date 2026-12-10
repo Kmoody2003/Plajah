@@ -18,6 +18,7 @@ import { getStandaloneTeacherScopeId } from '../../../services/orgAssets';
 import { listPrograms, saveProgram, type ChurchProgram } from '../../../services/churchEducationService';
 import { assignUnitToClassroomDesk } from '../../../services/universalStudentDeskService';
 import type { TelaClassworkContext } from './classworkTypes';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 type ItemStatus = 'queued' | 'working' | 'built' | 'failed';
 interface QueueItem {
@@ -263,7 +264,7 @@ const TelaClassworkStudio: React.FC<{
           </button>
         )}
         <div className="min-w-0">
-          <div className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#FF8C00]">Tela Classwork</div>
+          <div className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#FF8C00]">{CANVAS_BRAND} Classwork</div>
           <div className="text-[.95rem] font-black truncate" style={{ fontFamily: "'Outfit', sans-serif" }}>
             {orgName}
             {program ? ` › ${program.name}` : context?.programName ? ` › ${context.programName}` : ''}
@@ -364,10 +365,10 @@ const TelaClassworkStudio: React.FC<{
               <div className="flex flex-wrap items-center gap-3">
                 <button type="button" className={primary} style={primaryStyle} disabled={running || counts.queued + counts.failed === 0} onClick={run}>
                   {running ? <Loader2 size={14} className="animate-spin" /> : null}
-                  {running ? 'Building…' : `Build ${counts.queued + counts.failed || ''} into Tela`}
+                  {running ? 'Building…' : `Build ${counts.queued + counts.failed || ''} into ${CANVAS_BRAND}`}
                 </button>
                 <span className="text-[.76rem] text-white/45">
-                  Everything is filed to {personal ? 'your Content HQ' : `Content HQ › ${orgName} Education`}, with the original kept next to the Tela version.
+                  Everything is filed to {personal ? 'your Content HQ' : `Content HQ › ${orgName} Education`}, with the original kept next to the {CANVAS_BRAND} version.
                 </span>
               </div>
             </>
@@ -376,7 +377,7 @@ const TelaClassworkStudio: React.FC<{
           {step === 2 && (
             <>
               <div className="text-[.84rem] text-white/60">
-                {built.length} built. Open any of them in Tela to fix a question; answer keys are visible to teachers only.
+                {built.length} built. Open any of them in {CANVAS_BRAND} to fix a question; answer keys are visible to teachers only.
               </div>
               {counts.failed > 0 && (
                 <button type="button" className="justify-self-start text-[.8rem] text-rose-300 underline" onClick={() => setStep(1)}>
@@ -406,7 +407,7 @@ const TelaClassworkStudio: React.FC<{
                         </div>
                         <div className="flex gap-2 mt-1">
                           <button type="button" className={ghost} onClick={() => onOpenDoc(u.telaDocId)}>
-                            Open in Tela
+                            Open in {CANVAS_BRAND}
                           </button>
                           <button type="button" className={ghost} onClick={() => removeUnit(u)}>
                             Remove

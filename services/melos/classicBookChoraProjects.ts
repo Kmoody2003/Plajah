@@ -59,6 +59,7 @@ import type { MusicEngineId } from '../musicEnginePolicy';
 import { promptToScore } from './composition/promptToScore';
 import { ChoraGenerativeMusicEngine, type ChoraMusicStem } from '../chora/choraGenerativeMusicEngine';
 import type { MixerTrackStrip } from '../audio/mackieControlService';
+import { MUSIC_ENGINE_BRAND } from '../tela/telaBrand';
 
 export type PlatformMusicModelId = 'gemini-melos' | MusicEngineId;
 
@@ -406,7 +407,7 @@ export function conveneBookScoreCouncil(
     trackId: track.id,
     trackTitle: track.title,
     summary: masterScore
-      ? `${masterScore.suiteTitle} (${masterScore.composerLineage}) — Movement ${track.trackNumber}: "${track.title}". Admin-seeded 7-track Melos Studio project combining 5 real synth patches, Qwen symbolic counterpoint, and rendered/ACE-Step 1.5 symphonic audio stems.`
+      ? `${masterScore.suiteTitle} (${masterScore.composerLineage}) — Movement ${track.trackNumber}: "${track.title}". Admin-seeded 7-track ${MUSIC_ENGINE_BRAND} Studio project combining 5 real synth patches, Qwen symbolic counterpoint, and rendered/ACE-Step 1.5 symphonic audio stems.`
       : `Joint session of the Living Composer Council & Melos Music Council for "${album.bookTitle}" — Movement ${track.trackNumber}: "${track.title}". Configured ${album.ensembleName} across 4 Chora synth engines.`,
     members,
     tensions: [

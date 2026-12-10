@@ -13,6 +13,7 @@ import { assetFileUrl, listAssets, uploadAsset, uploadSource } from '../../servi
 import { latest, type Asset } from '../../services/gamestudio/library/schema';
 import { KIT_PIECES } from '../../services/gamestudio/props/kits';
 import { ModelPreview } from './ModelPreview';
+import { ENGINE_BRAND } from '../../services/tela/telaBrand';
 
 const ArgillaStudio = React.lazy(() => import('../argilla/ArgillaStudio'));
 type Level = 'simple' | 'pro';
@@ -156,7 +157,7 @@ function FromSheet({ getToken, onSaved }: { getToken: GetToken; onSaved: (a: Ass
     try {
       const t3 = await import('../../services/tela/tela3dService');
       const st = await t3.ensureTela3d();
-      if (!st.online) throw new Error('The 3D engine on this PC (Tela 3D) isn’t running. Start the Plajah desktop app or the local server and try again.');
+      if (!st.online) throw new Error(`The 3D engine on this PC (${ENGINE_BRAND} 3D) isn’t running. Start the Plajah desktop app or the local server and try again.`);
       const { buildFromSheet } = await import('../../services/argilla/understand/sheetBuild');
       const out = await buildFromSheet(file, { onStage: s => setStage(s) });
       // overlap is per view (front/side/back); the room shows their mean.

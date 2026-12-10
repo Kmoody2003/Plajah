@@ -4,6 +4,7 @@ import type { CollabProject, TelaDoc } from '../../types';
 import { db } from '../../services/firebase';
 import { collaborationTela, serializeCollaborationTela } from '../../services/collaborationTela';
 import { saveTelaDoc } from '../../services/telaStore';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 const TelaView = lazy(() => import('../tela/TelaView'));
 
 export default function TelaCollaborationWorkspace({ project, onClose }: { project: CollabProject; onClose: () => void }) {
@@ -18,7 +19,7 @@ export default function TelaCollaborationWorkspace({ project, onClose }: { proje
     saveTelaDoc(current.current).then(result => {
       if (!live) return;
       if (result.ok) setReady(true); else setError('Could not open the board in local storage.');
-    }).catch(() => { if (live) setError('Could not open this Tela board.'); });
+    }).catch(() => { if (live) setError(`Could not open this ${CANVAS_BRAND} board.`); });
     return () => { live = false; };
   }, []);
   const checkpoint = async () => {
@@ -41,7 +42,7 @@ export default function TelaCollaborationWorkspace({ project, onClose }: { proje
       if (message.startsWith('A collaborator shared')) {
         const draft = { ...current.current, id: `tela_collab_draft_${crypto.randomUUID()}`, title: `${current.current.title} · Conflict copy` };
         const result = await saveTelaDoc(draft);
-        setError(`${message} ${result.ok ? 'A conflict copy is available in your Tela library.' : 'Keep this editor open to preserve your draft.'}`);
+        setError(`${message} ${result.ok ? `A conflict copy is available in your ${CANVAS_BRAND} library.` : 'Keep this editor open to preserve your draft.'}`);
       } else setError(message);
     }
     finally { setSaving(false); }
@@ -53,6 +54,6 @@ export default function TelaCollaborationWorkspace({ project, onClose }: { proje
       <button disabled={!ready || saving} onClick={() => void checkpoint()} className="rounded-lg px-3 py-2 bg-small-orange disabled:opacity-50">{saving ? 'Sharing…' : 'Share checkpoint'}</button>
       {error && <p role="alert" className="w-full text-xs text-red-300">{error}</p>}
     </div>
-    <div className="flex-1 min-h-0">{ready ? <Suspense fallback={<p className="p-8">Opening Tela…</p>}><TelaView initialDocId={current.current.id} onDocumentChange={document => { current.current = document; }} /></Suspense> : <p className="p-8">Opening board…</p>}</div>
+    <div className="flex-1 min-h-0">{ready ? <Suspense fallback={<p className="p-8">Opening {CANVAS_BRAND}…</p>}><TelaView initialDocId={current.current.id} onDocumentChange={document => { current.current = document; }} /></Suspense> : <p className="p-8">Opening board…</p>}</div>
   </div>;
 }

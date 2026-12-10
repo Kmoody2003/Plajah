@@ -16,6 +16,7 @@
  */
 
 import type { AnimaLayer, AnimaProject } from './types';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export interface TelaVectorObjectStub {
   id: string;
@@ -54,7 +55,7 @@ export class TelaAnimaBridge {
       doc.layers.forEach((tl, idx) => {
         const animaLayer: AnimaLayer = {
           id: `tela_${tl.id}`,
-          name: tl.name || `Tela Layer ${idx + 1}`,
+          name: tl.name || `${CANVAS_BRAND} Layer ${idx + 1}`,
           type: 'vector',
           visible: tl.visible !== false,
           locked: false,

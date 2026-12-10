@@ -16,6 +16,7 @@ import type { StoreProduct, StoreProductMedia, StoreProductVariant } from '../..
 import {
   mediaOf, moveMedia, replaceMedia, newMediaId, mediaKindOfFile, validateLiveEdit, changedSince, LIVE_EDIT_KEYS,
 } from '../../services/productMediaCore';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 // ── Who can edit + the draft ─────────────────────────────────────────────────
 
@@ -135,7 +136,7 @@ export const MediaLightbox: React.FC<{ items: StoreProductMedia[]; start: number
   return (
     <div className="fixed inset-0 z-[420] bg-black flex flex-col" role="dialog" aria-label={`${title} photos and videos`}>
       <div className="flex items-center justify-between px-4 h-14 shrink-0">
-        <span className="text-[13px] text-white/60 tabular-nums">{i + 1} / {n}{m?.kind === 'tela' ? ' · made in Tela' : ''}</span>
+        <span className="text-[13px] text-white/60 tabular-nums">{i + 1} / {n}{m?.kind === 'tela' ? ` · made in ${CANVAS_BRAND}` : ''}</span>
         <button onClick={onClose} className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center" aria-label="Close"><X size={20} /></button>
       </div>
       <div className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden"
@@ -222,10 +223,10 @@ export const MediaGallery: React.FC<{
         </button>
       ) : <Package size={48} className="absolute inset-0 m-auto text-white/15" />}
       {badge}
-      {cur?.kind === 'tela' && <span className="absolute top-4 right-4 px-2.5 py-1 rounded-full bg-black/65 text-[11px] font-bold">Made in Tela</span>}
+      {cur?.kind === 'tela' && <span className="absolute top-4 right-4 px-2.5 py-1 rounded-full bg-black/65 text-[11px] font-bold">Made in {CANVAS_BRAND}</span>}
       {canEdit && cur && cur.kind !== 'video' && (
-        <button onClick={() => onTela(cur)} className="absolute bottom-3 left-3 h-10 px-4 rounded-full bg-black/75 hover:bg-black/90 text-[13px] font-bold flex items-center gap-2" aria-label="Edit this picture in Tela">
-          <Wand2 size={15} /> Edit in Tela
+        <button onClick={() => onTela(cur)} className="absolute bottom-3 left-3 h-10 px-4 rounded-full bg-black/75 hover:bg-black/90 text-[13px] font-bold flex items-center gap-2" aria-label={`Edit this picture in ${CANVAS_BRAND}`}>
+          <Wand2 size={15} /> Edit in {CANVAS_BRAND}
         </button>
       )}
       {items.length > 1 && cur?.kind !== 'video' && (
@@ -260,7 +261,7 @@ export const MediaGallery: React.FC<{
 
       {editing && (
         <div className="mt-4 rounded-2xl border border-white/12 bg-white/[0.03] p-3">
-          <p className="text-[13px] font-semibold text-white/80 mb-2">Photos, videos and Tela designs <span className="font-normal text-white/45">· the first one is the cover</span></p>
+          <p className="text-[13px] font-semibold text-white/80 mb-2">Photos, videos and {CANVAS_BRAND} designs <span className="font-normal text-white/45">· the first one is the cover</span></p>
           <div className="flex gap-2 flex-wrap">
             {items.map((m, k) => (
               <div key={m.id} className={`relative w-[88px] h-[88px] rounded-xl overflow-hidden border-2 ${i === k ? '' : 'border-transparent'}`} style={i === k ? { borderColor: accent } : undefined}>
@@ -268,7 +269,7 @@ export const MediaGallery: React.FC<{
                 {k === 0 && <span className="absolute top-1 left-1 px-1.5 rounded bg-black/70 text-[9px] font-bold flex items-center gap-0.5"><Star size={8} /> COVER</span>}
                 <div className="absolute inset-x-0 bottom-0 flex justify-between bg-gradient-to-t from-black/85 to-transparent pt-3 px-0.5 pb-0.5">
                   <button onClick={() => { onChange(moveMedia(items, k, k - 1)); setI(k - 1); }} disabled={k === 0} aria-label="Move earlier" className="w-6 h-6 grid place-items-center disabled:opacity-25"><ChevronLeft size={14} /></button>
-                  {m.kind !== 'video' && <button onClick={() => onTela(m)} aria-label="Edit in Tela" className="w-6 h-6 grid place-items-center"><Wand2 size={12} /></button>}
+                  {m.kind !== 'video' && <button onClick={() => onTela(m)} aria-label={`Edit in ${CANVAS_BRAND}`} className="w-6 h-6 grid place-items-center"><Wand2 size={12} /></button>}
                   <button onClick={() => onChange(items.filter(x => x.id !== m.id))} aria-label="Remove" className="w-6 h-6 grid place-items-center text-red-300"><Trash2 size={12} /></button>
                   <button onClick={() => { onChange(moveMedia(items, k, k + 1)); setI(k + 1); }} disabled={k === items.length - 1} aria-label="Move later" className="w-6 h-6 grid place-items-center disabled:opacity-25"><ChevronRight size={14} /></button>
                 </div>
@@ -278,7 +279,7 @@ export const MediaGallery: React.FC<{
               {busy ? <Loader2 size={18} className="animate-spin" /> : <Upload size={18} />} Photo / video
             </button>
             <button onClick={() => onTela(null)} className="w-[88px] h-[88px] rounded-xl border border-dashed border-white/25 hover:border-white/45 flex flex-col items-center justify-center gap-1 text-[11px] text-white/65">
-              <Wand2 size={18} /> New Tela design
+              <Wand2 size={18} /> New {CANVAS_BRAND} design
             </button>
             <input ref={fileRef} type="file" accept="image/*,video/*" multiple hidden onChange={e => add(e.target.files)} />
           </div>

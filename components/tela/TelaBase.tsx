@@ -14,6 +14,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Plus, Trash2, Link2, Table2, Columns3 } from 'lucide-react';
 import type { TelaBaseDevice, TelaField, TelaFieldType, TelaRow } from '../../types';
 import SignatureMarkView from './share/SignatureMarkView';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 const uid = (p: string) => `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -205,7 +206,7 @@ const TelaBase: React.FC<TelaBaseProps> = ({
             </select>
           )}
           {device.domainBinding && (
-            <span className="tela-base-live" title={isPlan ? 'These rows are this project\u2019s tasks in Plajah Plan. Edits here land in Plan, and Plan\u2019s land here.' : 'Bidirectional Tela component'}
+            <span className="tela-base-live" title={isPlan ? 'These rows are this project\u2019s tasks in Plajah Plan. Edits here land in Plan, and Plan\u2019s land here.' : `Bidirectional ${CANVAS_BRAND} component`}
               style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700, color: '#0094A8' }}>
               <Link2 size={11} /> {isPlan ? 'Live with Plan' : (device.domainBinding.label || 'Live')}
             </span>

@@ -128,6 +128,7 @@ import { FileCommander } from './FileCommander';
 import { endFilesDrag, peekFilesDrag, readOsDrop, startFilesDrag, takeFilesDrag } from './filesDrag';
 import { createAdapter, previewItemFor, sourceDir, sourceLabel, transferTempDir, uploadLocalFileToDrive, withRemotePreview, type PaneSource } from '../../services/files/fileSources';
 import { removeEntries, runTransfer, type TransferMode } from '../../services/files/transferEngine';
+import { CANVAS_BRAND } from '../../services/tela/telaBrand';
 
 type SidebarSection =
   | { kind: 'local'; root: StorageRoot; path: string }
@@ -1537,7 +1538,7 @@ export const PlajahFilesWorkspace: React.FC<PlajahFilesWorkspaceProps> = ({
                         ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
                         : 'bg-white/8 border-transparent text-white/60 hover:text-white'
                     }`}
-                    title="Toggle fast rich hover previews (Tela, Comics, Video, Photos, Chora Audio)"
+                    title={`Toggle fast rich hover previews (${CANVAS_BRAND}, Comics, Video, Photos, Chora Audio)`}
                   >
                     <Sparkles size={12} />
                     <span>Hover Rich</span>

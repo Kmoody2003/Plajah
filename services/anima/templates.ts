@@ -36,6 +36,7 @@ export function makeLayer(type: AnimaLayer['type'], name: string, extra: Partial
 export const RIG_CHOICES: { id: AnimaRigId; name: string }[] = [
   { id: 'rello', name: 'Reello (Lumi) · Film' },
   { id: 'chora', name: 'Chora (Lorik) · Music' },
+  // Tutto is hidden from the picker until its rig is redrawn from docs/mascots/tutto-concepts.
   { id: 'steamboat_willie', name: 'Willie (1928)' },
   { id: 'felix_the_cat', name: 'Felix (1919)' },
   { id: 'fleischer_flapper', name: 'Jazz Flapper (1930)' },

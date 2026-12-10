@@ -17,6 +17,7 @@ import EducationCouncilView from './EducationCouncilView';
 import type { TelaDoc } from '../../../types';
 import { stemLessonsForCcss } from '../../../data/stem';
 import { openStemTrack, BUILD_ROOM_LABEL } from '../../../services/stem/launch';
+import { CANVAS_BRAND } from '../../../services/tela/telaBrand';
 
 interface Props { user?: { uid: string; displayName?: string | null } | null; onBack?: () => void; onNavigate?: (v: string) => void }
 
@@ -178,9 +179,9 @@ export default function YearCurriculumView({ user, onBack, onNavigate }: Props) 
                 <button type="button" disabled={day >= lessons.length} onClick={() => setDay(d => Math.min(lessons.length, d + 1))} className="px-3 py-1 rounded-full border border-white/15 text-[12px] disabled:opacity-30">Next ›</button>
                 <span className="ml-auto" />
                 <button type="button" onClick={() => setShowKey(k => !k)} className={chip(showKey)}><KeyRound size={13} className="inline -mt-0.5 mr-1" />Teacher key</button>
-                <button type="button" onClick={() => laid && saveAndOpen(laid.doc)} className="px-3 py-1.5 rounded-full text-[12px] font-bold bg-[#00DAF3] text-black inline-flex items-center gap-1.5"><PenTool size={13} />Open in Tela</button>
+                <button type="button" onClick={() => laid && saveAndOpen(laid.doc)} className="px-3 py-1.5 rounded-full text-[12px] font-bold bg-[#00DAF3] text-black inline-flex items-center gap-1.5"><PenTool size={13} />Open in {CANVAS_BRAND}</button>
                 <button type="button" onClick={() => printPages(worksheet.title)} className="px-3 py-1.5 rounded-full text-[12px] font-bold border border-white/20 inline-flex items-center gap-1.5"><Printer size={13} />Print</button>
-                <button type="button" onClick={exportWeek} disabled={busy === 'week'} className="px-3 py-1.5 rounded-full text-[12px] font-bold border border-white/20 inline-flex items-center gap-1.5 disabled:opacity-50"><Package size={13} />{busy === 'week' ? 'Building…' : 'Week packet → Tela'}</button>
+                <button type="button" onClick={exportWeek} disabled={busy === 'week'} className="px-3 py-1.5 rounded-full text-[12px] font-bold border border-white/20 inline-flex items-center gap-1.5 disabled:opacity-50"><Package size={13} />{busy === 'week' ? 'Building…' : `Week packet → ${CANVAS_BRAND}`}</button>
               </div>
               <div className="space-y-5 flex flex-col items-center">
                 {pages.map(p => (
@@ -206,7 +207,7 @@ export default function YearCurriculumView({ user, onBack, onNavigate }: Props) 
                 ))}
               </dl>
               <div className="mt-3 text-[11px] text-white/55 leading-relaxed">{lesson.ccss.join(' · ')}<br />{[lesson.intl.uk && `England ${lesson.intl.uk}`, lesson.intl.cambridge && `Cambridge ${lesson.intl.cambridge}`, lesson.intl.ib, lesson.intl.singapore && `Singapore ${lesson.intl.singapore}`].filter(Boolean).join(' · ')}</div>
-              <button type="button" onClick={() => saveAndOpen(lessonPlanToTela(lesson, user?.uid))} className="mt-3 text-[12px] font-bold rounded-full border border-white/15 px-3 py-1.5 hover:bg-white/10">Lesson plan → Tela</button>
+              <button type="button" onClick={() => saveAndOpen(lessonPlanToTela(lesson, user?.uid))} className="mt-3 text-[12px] font-bold rounded-full border border-white/15 px-3 py-1.5 hover:bg-white/10">Lesson plan → {CANVAS_BRAND}</button>
             </section>
           )}
 

@@ -79,6 +79,7 @@ const TvFxSurface = React.lazy(() => import('./tv/TvFxSurface'));
 import PlajahPlusButton from './PlajahPlusButton';
 import { thumb, onThumbError, THUMB } from '../src/lib/imageThumb';
 import { AdaptiveGrid, TYPE } from '../src/lib/designSystem';
+import { MUSIC_ENGINE_BRAND } from '../services/tela/telaBrand';
 
 type RepeatMode = 'NONE' | 'ONE' | 'ALL';
 
@@ -1066,7 +1067,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
       }] : []),
       {
         id: 'melos',
-        label: 'Add to Melos (Studio)',
+        label: `Add to ${MUSIC_ENGINE_BRAND} (Studio)`,
         icon: <Music2 size={13} />,
         onSelect: () => {
           setMelosPickerTracks(targets);
@@ -4276,7 +4277,7 @@ const PlayerView: React.FC<PlayerViewProps> = ({
                 onClick={() => setMelosPickerTracks(selectedTracks)}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer"
               >
-                <Layers size={14} /> Add to Melos
+                <Layers size={14} /> Add to {MUSIC_ENGINE_BRAND}
               </button>
               <button
                 type="button"

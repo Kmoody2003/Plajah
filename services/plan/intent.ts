@@ -6,12 +6,13 @@
 // project, its tasks and the app projects; the scout (services/plan/scout.ts) decides when to do it.
 
 import type { PlanColor } from './model';
+import { CANVAS_BRAND } from '../tela/telaBrand';
 
 export type WorkApp = 'tela' | 'fabula' | 'chora' | 'build' | 'academia' | 'business' | 'stage';
 export type KitId = 'story' | 'song' | 'album' | 'sermon' | 'video' | 'podcast' | 'build' | 'lesson' | 'business' | 'print' | 'deck';
 
 export const WORK_APP_LABEL: Record<WorkApp, string> = {
-  tela: 'Tela', fabula: 'Fabula', chora: 'Chora', build: 'Plajah Build', academia: 'Academia', business: 'Business', stage: 'Stage',
+  tela: CANVAS_BRAND, fabula: 'Fabula', chora: 'Chora', build: 'Plajah Build', academia: 'Academia', business: 'Business', stage: 'Stage',
 };
 
 /** One thing to start in another app. `kind` is the adapter key in components/plan/workAdapters.ts. */
