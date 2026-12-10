@@ -1,4 +1,5 @@
 import { type AirportLayout, toWorld } from './airport';
+import { APRONS, BUILDINGS, RUNWAYS, TAXI } from './halcyon';
 
 /**
  * Keeping an airfield an airfield. The fenced airside (runway strip, end safety areas, taxiways, apron, hangars) is a union of boxes with a signed
@@ -14,6 +15,8 @@ export interface KeepOut {
   ring: (off: number, step?: number) => number[][];
   /** runway thresholds and direction, for the approach surfaces */
   runway?: { a: [number, number]; b: [number, number]; ux: number; uz: number };
+  /** every runway (more than one at Halcyon); `runway` is the first */
+  runways?: { a: [number, number]; b: [number, number]; ux: number; uz: number }[];
 }
 
 export function sdBox(b: KeepBox, x: number, z: number): number {
@@ -22,7 +25,7 @@ export function sdBox(b: KeepBox, x: number, z: number): number {
   return Math.hypot(Math.max(qa, 0), Math.max(qb, 0)) + Math.min(Math.max(qa, qb), 0);
 }
 
-export function keepOut(boxes: KeepBox[], runway?: KeepOut['runway']): KeepOut {
+export function keepOut(boxes: KeepBox[], runway?: KeepOut['runway'], runways?: KeepOut['runways']): KeepOut {
   const sd = (x: number, z: number): number => { let d = Infinity; for (const b of boxes) d = Math.min(d, sdBox(b, x, z)); return d; };
   const rings = new Map<string, number[][]>();
   const ring = (off: number, step = 8): number[][] => {
@@ -32,7 +35,7 @@ export function keepOut(boxes: KeepBox[], runway?: KeepOut['runway']): KeepOut {
     rings.set(key, out);
     return out;
   };
-  return { boxes, sd, ring, runway };
+  return { boxes, sd, ring, runway, runways: runways ?? (runway ? [runway] : []) };
 }
 
 /** follow the iso-line sd = off once round, starting on box 0's first axis */
@@ -62,6 +65,7 @@ function traceContour(sd: (x: number, z: number) => number, b0: KeepBox, off: nu
 
 /** Halcyon-style airport (sim/airport.ts layout): the runway strip with 300 m end safety areas and the parallel taxiway, plus the apron and hangars up to the terminal's airside face */
 export function airportKeepOut(L: AirportLayout, o: { strip?: number; resa?: number } = {}): KeepOut {
+  if (L.halcyon) return halcyonKeepOut();
   const strip = o.strip ?? 150, resa = o.resa ?? 300;
   const uv = (p: number[]): [number, number] => [(p[0] - L.a[0]) * L.ux + (p[1] - L.a[1]) * L.uz, (p[0] - L.a[0]) * L.vx + (p[1] - L.a[1]) * L.vz];
   const vTaxi = L.taxiV + 40;                                                           // the parallel taxiway and its safety area
@@ -85,12 +89,36 @@ export function airportKeepOut(L: AirportLayout, o: { strip?: number; resa?: num
   return keepOut(boxes, { a: [L.a[0], L.a[1]], b: [L.b[0], L.b[1]], ux: L.ux, uz: L.uz });
 }
 
+const axisBox = (x0: number, z0: number, x1: number, z1: number): KeepBox => ({ cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, ax: 1, az: 0, hw: Math.abs(x1 - x0) / 2, hd: Math.abs(z1 - z0) / 2 });
+const segBox = (a: number[], b: number[], half: number, ext = 0): KeepBox => {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ax = (b[0] - a[0]) / l, az = (b[1] - a[1]) / l;
+  return { cx: (a[0] + b[0]) / 2, cz: (a[1] + b[1]) / 2, ax, az, hw: l / 2 + ext, hd: half };
+};
+/**
+ * Halcyon International's airside (sim/halcyon.ts): each runway's strip and end safety areas with its parallel taxiway, the midfield between the
+ * parallels, the aprons (cargo, GA) and the GA crossing taxiway. The terminals, cargo sheds and FBO straddle the fence; the landside is outside.
+ */
+export function halcyonKeepOut(): KeepOut {
+  const [R1, R2, R3] = RUNWAYS;
+  const boxes: KeepBox[] = [
+    axisBox(R1.a[0] - R1.resa, TAXI.r1.laneZ - 20, R1.b[0] + R1.resa, R1.a[1] + R1.strip),       // 09R/27L: strip, RESAs, taxiway and taxilane
+    axisBox(R2.a[0] - R2.resa, R2.a[1] - R2.strip, R2.b[0] + R2.resa, TAXI.r2.laneZ + 20),       // 09L/27R
+    axisBox(-4480, TAXI.r2.taxiZ - 25, -1850, 3990),                                              // the midfield: Concourse A's north apron, the East Terminal's, the GA ramp's front
+    axisBox(-4480, 3990, -3040, TAXI.r1.laneZ),                                                    // Concourse A and its south apron
+    segBox(R3.a, R3.b, R3.strip, R3.resa),                                                         // the crosswind
+  ];
+  for (const a of APRONS) { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const p of a.poly) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } boxes.push(axisBox(x0 - 10, z0, x1 + 10, z1)); }
+  for (const b of BUILDINGS) if (b.kind === 'hangar' || b.kind === 'thangar') boxes.push(axisBox(b.x0 - 8, b.z0 - 10, b.x1 + 8, b.z1 + 5));
+  for (let i = 0; i < TAXI.ga.length - 1; i++) boxes.push(segBox(TAXI.ga[i], TAXI.ga[i + 1], 30, 10));
+  const rw = RUNWAYS.map((r) => { const l = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]); return { a: [r.a[0], r.a[1]] as [number, number], b: [r.b[0], r.b[1]] as [number, number], ux: (r.b[0] - r.a[0]) / l, uz: (r.b[1] - r.a[1]) / l }; });
+  return keepOut(boxes, rw[0], rw);
+}
+
 /** a buildings-only test: inside the fence (with a margin), on the terminal's site, or poking up through the approach surface (2 % from 60 m off each threshold, 3 km out) */
 export function blocksAirfield(K: KeepOut, x: number, z: number, radius: number, height: number, extra: KeepBox[] = []): boolean {
   if (K.sd(x, z) < radius + 25) return true;
   for (const b of extra) if (sdBox(b, x, z) < radius + 15) return true;
-  const R = K.runway;
-  if (R) for (const [t, dir] of [[R.a, -1], [R.b, 1]] as [[number, number], number][]) {
+  for (const R of K.runways ?? (K.runway ? [K.runway] : [])) for (const [t, dir] of [[R.a, -1], [R.b, 1]] as [[number, number], number][]) {
     const dx = x - t[0], dz = z - t[1], along = (dx * R.ux + dz * R.uz) * dir, across = Math.abs(-dx * R.uz + dz * R.ux);
     if (along < 60 || along > 3000) continue;
     const d = along - 60;
@@ -104,7 +132,7 @@ export function blocksAirfield(K: KeepOut, x: number, z: number, radius: number,
  * shorter way round) and rejoins its course where it comes out. A road that ends inside, or `cutOnly` (drives), stops at the fence instead.
  * Returns the pieces (none, one, or more when it was cut); pieces shorter than `minLen` are dropped.
  */
-export function routeAround(xz: number[][], K: KeepOut, o: { off?: number; cutOnly?: boolean; minLen?: number } = {}): number[][][] {
+export function routeAround(xz: number[][], K: KeepOut, o: { off?: number; cutOnly?: boolean; minLen?: number; /** a way round longer than this (m) is not taken: the road stops at the fence instead */ maxDetour?: number } = {}): number[][][] {
   const off = o.off ?? 18, minLen = o.minLen ?? 40;
   const isIn = (p: number[]): boolean => K.sd(p[0], p[1]) < off - 0.05;
   // densify only near the fence
@@ -140,8 +168,10 @@ export function routeAround(xz: number[][], K: KeepOut, o: { off?: number; cutOn
     cur.push(e);
     if (j >= pts.length) break;                                                    // it ends inside: it stops at the fence
     const x = edge(pts[j - 1], pts[j]);
-    if (o.cutOnly) { pieces.push(cur); cur = [x]; }
-    else cur.push(...around(e, x), x);
+    const way = o.cutOnly ? [] : around(e, x);
+    let wl = 0; for (let k = 1; k < way.length; k++) wl += Math.hypot(way[k][0] - way[k - 1][0], way[k][1] - way[k - 1][1]);
+    if (o.cutOnly || (o.maxDetour !== undefined && wl > o.maxDetour)) { pieces.push(cur); cur = [x]; }
+    else cur.push(...way, x);
     i = j - 1;
   }
   pieces.push(cur);

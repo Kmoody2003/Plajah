@@ -174,7 +174,8 @@ import { denseArea } from './sim/signals';
 import { featuresToSim, type UserMapData } from './sim/data';
 import { levelCrossingPatches, overpassPatches, railCorridors } from './sim/rail';
 import { clockText } from './sim/timetable';
-import { layoutAirport } from './sim/airport';
+import { layoutAirport, layoutHalcyon } from './sim/airport';
+import { CAMERA as KIPT_CAM, DRIVE_SPAWN as KIPT_SPAWN, KIPT, LABEL_AT as KIPT_AT, RUNWAYS as KIPT_RUNWAYS, landsideRoads as kiptRoads, landsideSites as kiptSites } from './sim/halcyon';
 import { airportKeepOut, blocksAirfield, keepOut, routeAround, sdBox, type KeepBox, type KeepOut } from './sim/airfieldClear';
 import { designAirfield } from './air/airfield';
 import { buildPortDistrict, carvePlatform, inPort, type PortData } from './portDistrict';
@@ -4582,7 +4583,7 @@ function renderTransitBoard(): void {
     ? trains.map((t) => `<tr style="border-bottom:1px solid rgba(255,255,255,.07)"><td style="padding:5px 4px;font:700 11px 'JetBrains Mono',monospace;color:${t.kind === 'passenger' ? '#68f2ff' : '#ffb86c'}">${t.serviceNo}</td><td style="padding:5px 4px">${t.dest}<div style="font-size:10px;opacity:.6">next ${t.nextStop}</div></td><td style="padding:5px 4px;font:700 10px 'JetBrains Mono',monospace;color:${t.state === 'dwell' ? '#00f5d4' : t.delaySec >= 120 ? '#ff7b8a' : '#e0d6ff'}">${t.state === 'dwell' ? 'AT STATION' : t.state === 'hold' ? 'SIGNAL' : `${t.speedKmh} km/h`}${t.delaySec >= 120 ? ` · +${Math.round(t.delaySec / 60)}m` : ''}</td><td style="padding:5px 4px;text-align:right;font:600 11px 'JetBrains Mono',monospace">${when(t.due + Math.max(0, t.delaySec))}</td></tr>`).join('')
     : '<tr><td colspan="4" style="padding:8px;opacity:.6">No trains running</td></tr>';
   transitTablesEl.innerHTML = `
-    <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#FF8C00;margin:6px 0 4px">HALCYON INTL AIRPORT (KIPT · RWY 09/27) — LIVE FLIGHTS</div>
+    <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#FF8C00;margin:6px 0 4px">${KIPT.name.toUpperCase()} (${KIPT.code} · RWY ${KIPT_RUNWAYS.map((r) => r.name).join(' · ')}) — LIVE FLIGHTS</div>
     <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>FLT</th><th>ROUTE</th><th>GATE</th><th>STATUS</th><th style="text-align:right">ETA</th></tr></thead><tbody>${flightRows}</tbody></table>
     <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#ffd24a;margin:6px 0 4px">DEPARTURES — ${transitStationEl.selectedOptions[0]?.textContent ?? ''} · ${clockOn && T ? clockText(T.now) : 'COUNTDOWN (24H SKY)'}</div>
     <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>TIME</th><th>TO</th><th style="text-align:center">PLAT</th><th style="text-align:right">STATUS</th></tr></thead><tbody>${depRows}</tbody></table>
@@ -4591,7 +4592,7 @@ function renderTransitBoard(): void {
 }
 (transitPanel.querySelector('#transitClose') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; };
 (transitPanel.querySelector('#tJumpAirport') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); preset('airport'); };
-(transitPanel.querySelector('#tDriveAirport') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; freeSpawn = { p: [-4850, 3915], q: [-4350, 3915] }; startDrive('free'); };
+(transitPanel.querySelector('#tDriveAirport') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; freeSpawn = { p: [...KIPT_SPAWN.p], q: [...KIPT_SPAWN.q] }; startDrive('free'); };
 (transitPanel.querySelector('#tJumpKettle') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); preset('kettle'); };
 (transitPanel.querySelector('#tDriveKettle') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; freeSpawn = { p: [-1520, 1380], q: [-1460, 1490] }; startDrive('free'); };
 transitBtn.onclick = (e) => {
@@ -5167,7 +5168,7 @@ function preset(name: string, keepMap = false): void {
   if (name === 'superior' && meta.circuits.superior_range_circuit) { const c = centroid(meta.circuits.superior_range_circuit); look(new THREE.Vector3(c.x + 4200, 3600, c.z + 5200), new THREE.Vector3(c.x - 200, 200, c.z)); }
   if (name === 'escarpment' && meta.circuits.escarpment_circuit) { const c = centroid(meta.circuits.escarpment_circuit); look(new THREE.Vector3(c.x + 1800, 1500, c.z + 2600), new THREE.Vector3(c.x, 180, c.z - 300)); }
   if (name === 'dunes') look(new THREE.Vector3(-6500, 1500, 1500), new THREE.Vector3(-5200, 10, 400));
-  if (name === 'airport') look(new THREE.Vector3(-5650, 175, 3780), new THREE.Vector3(-4550, 16, 4220), true);
+  if (name === 'airport' || name.startsWith('airport-')) { const v = KIPT_CAM[(name.slice(8) || 'terminals') as keyof typeof KIPT_CAM] ?? KIPT_CAM.terminals, y0 = meshH(v.at[0], v.at[2]); look(new THREE.Vector3(v.cam[0], y0 + v.cam[1], v.cam[2]), new THREE.Vector3(v.at[0], y0 + v.at[1], v.at[2]), true); }
   if (name === 'kettle') look(new THREE.Vector3(-1760, 155, 1760), new THREE.Vector3(-1460, 14, 1450), true);
 }
 
@@ -5720,7 +5721,7 @@ function buildFurniture(): void {
     for (const town of RURAL_TOWNS) {
       labelGroup.add(label(town.name, town.x, meshH(town.x, town.z) + 55, town.z, '#ffd98a', 0.85));
     }
-    labelGroup.add(label('Halcyon Intl Airport (KIPT)', -4750, meshH(-4750, 4150) + 75, 4150, '#7ff7ff', 0.95));
+    labelGroup.add(label(`${KIPT.name} (${KIPT.code})`, KIPT_AT[0], meshH(KIPT_AT[0], KIPT_AT[1]) + 75, KIPT_AT[1], '#7ff7ff', 0.95));
     console.log('rural towns', JSON.stringify(rtBuilt.counts));
   }
   // Living Michigan Countryside Wildlife: grazing cows & horses beside pasture hay bales, shy woodland white-tail deer & soaring bird flocks
@@ -7393,7 +7394,7 @@ function satnavPlaces(): Place[] {
   for (const v of venues?.landmarks() ?? []) out.push({ name: v.name, x: v.x, z: v.z, kind: 'venue' });
   for (const t of wild?.list() ?? []) out.push({ name: t.name + ' trailhead', x: t.start[0], z: t.start[1], kind: t.kind === 'boardwalk' ? 'marsh' : 'trail' });
   if (air) out.push({ name: air.spec.name, x: air.spec.x, z: air.spec.z, kind: 'airfield' });
-  out.push({ name: 'Halcyon Intl Airport', x: -4750, z: 4150, kind: 'airport' });
+  out.push({ name: KIPT.name, x: KIPT_AT[0], z: KIPT_AT[1], kind: 'airport' });
   const head = saltMineFound();
   if (head) out.push({ name: 'Salt Mine · No. 2 Shaft', x: head.x, z: head.z, kind: 'venue' });
   return out;
@@ -8096,7 +8097,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
       kind: 'rail',
       points: rl.pts.map((pt) => ({ x: pt[0], z: pt[1] })),
     })),
-    { kind: 'runway', points: [{ x: -5390, z: 4160 }, { x: -4110, z: 4160 }] },
+    ...KIPT_RUNWAYS.map((r): MapRoadLayer => ({ kind: 'runway', points: [{ x: r.a[0], z: r.a[1] }, { x: r.b[0], z: r.b[1] }] })),
   ];
   racingHud.configure(free ? 'Free roam' : c?.name ?? 'Ironport Grand Circuit', route, mapLayers);
   labelGroup.visible = false;
@@ -9265,10 +9266,15 @@ async function boot(): Promise<void> {
     // the airfields' airside: Halcyon International (the map editor's runway, sim/airport.ts) and Meadowbrook (air/airfield.ts)
     airfieldKeeps = []; airfieldSites = [];
     try {
-      const L = layoutAirport(featuresToSim(userMap as unknown as UserMapData | null).airport, 4);
+      // a runway drawn in the map editor wins; otherwise Halcyon is built from sim/halcyon.ts (its landside roads join the country network)
+      const L = layoutAirport(featuresToSim(userMap as unknown as UserMapData | null).airport, 4) ?? layoutHalcyon(4);
       if (L) {
         airfieldKeeps.push(airportKeepOut(L));
-        if (L.terminal.length >= 3) {
+        if (L.halcyon) {
+          for (const s of kiptSites()) airfieldSites.push({ cx: (s.x0 + s.x1) / 2, cz: (s.z0 + s.z1) / 2, ax: 1, az: 0, hw: (s.x1 - s.x0) / 2, hd: (s.z1 - s.z0) / 2 });
+          if (!countryNet) countryNet = { roads: [] };
+          for (const r of kiptRoads()) countryNet.roads.push({ kind: 'paved', xz: r.xz.map((q) => [q[0], q[1]]), half: r.half, airfieldAccess: true } as typeof countryNet.roads[number]);
+        } else if (L.terminal.length >= 3) {
           const uv = L.terminal.map((p) => [(p[0] - L.a[0]) * L.ux + (p[1] - L.a[1]) * L.uz, (p[0] - L.a[0]) * L.vx + (p[1] - L.a[1]) * L.vz]);
           const u0 = Math.min(...uv.map((q) => q[0])), u1 = Math.max(...uv.map((q) => q[0])), v0 = Math.min(...uv.map((q) => q[1])), v1 = Math.max(...uv.map((q) => q[1]));
           const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
@@ -9342,7 +9348,7 @@ async function boot(): Promise<void> {
     for (const r of countryNet.roads) {
       if ((r as { airfieldAccess?: boolean }).airfieldAccess) { out.push(r); continue; }
       let pcs = [r.xz];
-      for (const K of airfieldKeeps) pcs = pcs.flatMap((xz) => routeAround(xz, K, { off: (r.half ?? 3.6) + 16, cutOnly: (r.kind as string) === 'drive' || !!(r as { trail?: boolean }).trail || r.kind === 'dirt' }));
+      for (const K of airfieldKeeps) pcs = pcs.flatMap((xz) => routeAround(xz, K, { off: (r.half ?? 3.6) + 16, cutOnly: (r.kind as string) === 'drive' || !!(r as { trail?: boolean }).trail || r.kind === 'dirt', maxDetour: K.runways && K.runways.length > 1 ? 1500 : undefined }));   // round a big airport only if it's short; else it stops at the fence
       if (pcs.length === 1 && pcs[0] === r.xz) { out.push(r); continue; }
       if (pcs.length) moved++; else cut++;
       for (const xz of pcs) out.push({ ...r, xz, prof: undefined });                // a new course: graded afresh
@@ -9563,7 +9569,7 @@ async function boot(): Promise<void> {
     if (portData?.cranes?.length) lm.push({ name: 'Container Port', x: portData.cranes[0].x, z: portData.cranes[0].z, kind: 'industrial' });
     if (portData?.tanks?.length) lm.push({ name: 'Refinery Tanks', x: portData.tanks[0].x, z: portData.tanks[0].z, kind: 'industrial' });
     for (const town of RURAL_TOWNS) lm.push({ name: town.name, x: town.x, z: town.z, kind: 'town' });
-    lm.push({ name: 'Halcyon Intl Airport', x: -4750, z: 4150, kind: 'airport' });
+    lm.push({ name: KIPT.name, x: KIPT_AT[0], z: KIPT_AT[1], kind: 'airport' });
     // Build live procedural topographic & biome minimap canvas straight from graded heights (replaces stale satellite albedo!)
     const buildMinimapCanvas = (): HTMLCanvasElement => {
       const sz = 512;
