@@ -6199,6 +6199,8 @@ let cliffTunnelNear: ((x: number, z: number, r: number) => boolean) | null = nul
 let mapEditor: ReturnType<typeof createMapEditor> | null = null;
 let userMap: UserMap | null = null;                                                    // roads and zones drawn in the map editor (F2)
 let festivalData: FestivalData | null = null;                                         // Chora Fest sites and PR stunts (region/festival.json)
+/** Halcyon International's runway as laid out (sim/airport.ts layoutAirport), for the minimap */
+let airportRunway: number[][] | null = null;
 let netDest: NetDestination[] = [], repairedCity: { c: string; p: number[][] }[] | null = null, festivalAccessIn = false;   // the planning commission's pass (civil/networkRepair.ts)
 let finalRoads: NetRoad[] | null = null;                                               // the network as built, after grading: the minimap and window.apexNetAudit read it
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
@@ -8135,7 +8137,17 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   controls.enabled = false;
   circuitGroup.visible = false;      // the review ribbons are drawn wider than the road
   const route = city && cityPath.length ? cityPath.map((p) => ({ x: p.x, z: p.z })) : (c?.xz ?? []).map((p) => ({ x: p[0], z: p[1] }));
-  const mapLayers: MapRoadLayer[] = [
+  // the minimap draws the network the car drives on (the planning commission's final network: repaired, with the towns, the scenic roads and the
+  // hidden roads found so far), and the runway where the airport laid it out
+  const finalLayers: MapRoadLayer[] | null = finalRoads ? finalRoads
+    .filter((r) => r.cls !== 'drive' && !r.id.startsWith('h') && r.pts.length >= 2)
+    .map((r): MapRoadLayer => ({ kind: mapKind(r.cls), points: r.pts.map((pt) => ({ x: pt[0], z: pt[1] })) })) : null;
+  const mapLayers: MapRoadLayer[] = finalLayers ? [
+    ...finalLayers,
+    ...(hiddenInst?.found() ?? []).map((r): MapRoadLayer => ({ kind: r.surface === 'paved' ? 'paved' : 'dirt', points: r.xz.map((pt) => ({ x: pt[0], z: pt[1] })) })),
+    ...(simPlan?.data.rails ?? []).map((rl): MapRoadLayer => ({ kind: 'rail', points: rl.pts.map((pt) => ({ x: pt[0], z: pt[1] })) })),
+    { kind: 'runway', points: (airportRunway ?? [[-5390, 4160], [-4110, 4160]]).map((pt) => ({ x: pt[0], z: pt[1] })) },
+  ] : [
     { kind: 'highway', points: meta.coastal_highway.xz.map((pt) => ({ x: pt[0], z: pt[1] })) },
     ...(countryNet?.roads ?? [])
       .filter((r) => r.kind !== 'drive' && r.xz.length >= 2)
@@ -8156,7 +8168,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
       kind: 'rail',
       points: rl.pts.map((pt) => ({ x: pt[0], z: pt[1] })),
     })),
-    { kind: 'runway', points: [{ x: -5390, z: 4160 }, { x: -4110, z: 4160 }] },
+    { kind: 'runway', points: (airportRunway ?? [[-5390, 4160], [-4110, 4160]]).map((pt) => ({ x: pt[0], z: pt[1] })) },
   ];
   racingHud.configure(free ? 'Free roam' : c?.name ?? 'Ironport Grand Circuit', route, mapLayers);
   labelGroup.visible = false;
@@ -9327,6 +9339,7 @@ async function boot(): Promise<void> {
     airfieldKeeps = []; airfieldSites = [];
     try {
       const L = layoutAirport(featuresToSim(userMap as unknown as UserMapData | null).airport, 4);
+      airportRunway = L ? [L.a, L.b] : null;
       if (L) {
         airfieldKeeps.push(airportKeepOut(L));
         if (L.terminal.length >= 3) {
