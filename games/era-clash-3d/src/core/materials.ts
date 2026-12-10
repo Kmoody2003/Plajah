@@ -11,6 +11,7 @@ const PH = '/games/ravencrest/assets/polyhaven/textures';
 // desktop app on a discrete GPU. Set once by main.ts before any material is built.
 let TIER: '1k' | '2k' = '1k';
 export function setTextureTier(t: '1k' | '2k') { TIER = t; }
+export const textureTier = () => TIER;
 const sfx = () => (TIER === '1k' ? '_1k' : '');
 const loader = new THREE.TextureLoader();
 const cache = new Map<string, THREE.Texture>();

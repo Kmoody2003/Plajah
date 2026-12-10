@@ -29,7 +29,7 @@ import { WorldMap } from './worldMap';
 import { updateWind } from './core/wind';
 import { castleRoadPoints } from './castleHill';
 import { COAST_DZ } from './river';
-import { EmptyInstanceSkip, GpuDynamicResolution } from './core/perfKit';
+import { CharacterLod, EmptyInstanceSkip, GpuDynamicResolution } from './core/perfKit';
 import { cityPlaces, PLANNED } from './places';
 import { uvMaterial } from './core/materials';
 import { Forest } from './core/forest';
@@ -492,6 +492,20 @@ showStory();
     cont.addEventListener('click', () => { climate = new Climate(pinnedDay(saved)); pinClimate(); $('stGo').click(); });
   }
 }
+// The GPU can drop the device (driver reset, an integrated chip out of shared memory: seen 12-10 in Chrome); the canvas
+// then stays black while the game runs on. Save the day and reload once; a second loss within a minute asks instead
+// of looping.
+renderer.onDeviceLost = (info: unknown) => {
+  console.warn('[eraclash3d] GPU device lost', info);
+  if ((info as { reason?: string } | undefined)?.reason === 'destroyed') return;   // our own dispose, not a crash
+  try { saveDay(climate.state); } catch { /* the day just isn't saved */ }
+  const last = Number(sessionStorage.getItem('ec3d.deviceLost') || 0);
+  if (Date.now() - last > 60_000) {
+    sessionStorage.setItem('ec3d.deviceLost', String(Date.now()));
+    card('Graphics reset', 'Reloading — your day is saved');
+    setTimeout(() => location.reload(), 1500);
+  } else card('Graphics stopped', 'Close other games or tabs, then reload the page');
+};
 document.getElementById('pSave')?.addEventListener('click', () => { saveDay(climate.state); const b = document.getElementById('pSave')!; b.textContent = 'Saved — ' + dayLabel(); setTimeout(() => { b.textContent = 'Save progress'; }, 2200); });
 setLoad(100, 'Ready');
 $('loading').classList.add('done');
@@ -579,8 +593,10 @@ function setStance(st: Stance) {
   if (mode === 'play') { floatText(player.object.position, STANCE[st].name, STANCE[st].col); sfx('swing', 0.4); }
 }
 /** Seconds from the press to the blow landing (the captured wind-up is squeezed into this), and the follow-through rate. */
-const TO_HIT: Record<Kind, number> = { punch: 0.09, kick: 0.14, blade: 0.12 };
-const POST: Record<Kind, number> = { punch: 1.7, kick: 1.5, blade: 1.45 };
+// 12-10: the katana's wind-up was squeezed to 0.12 s (3× the capture) and its follow-through ran at 1.45×, so the cut
+// read as a twitch; a readable coil (0.17 s) and a full follow-through, while punches stay quick
+const TO_HIT: Record<Kind, number> = { punch: 0.1, kick: 0.15, blade: 0.17 };
+const POST: Record<Kind, number> = { punch: 1.45, kick: 1.3, blade: 1.1 };
 let chainStep = 0, chainT = 0, heat = 0, curHitT = 0, counterT = 0, heroSpeed = 0, lastKind: Kind = 'punch';
 /** A tap that lands mid-blow waits here and fires the moment this blow connects (the chain opens at contact). */
 let buffered: { kind: Kind; t: number } | null = null;
@@ -1094,6 +1110,10 @@ addEventListener('resize', resize); resize();
 // otherwise the frame-time rule below stays in charge
 const dynres = params.get('dynres') === '0' ? null : (() => { const d = new GpuDynamicResolution(renderer, { start: internalH, min: Q.resMin, max: resMax, targetMs: frameTarget, apply: (h) => { internalH = h; applyRes(); } }); return d.timestamps ? d : null; })();
 const emptySkip = new EmptyInstanceSkip(scene);   // instanced meshes with no instances skip their draw
+// figures lose detail, then shadow, then are dropped with distance (Haru never): ranges per quality, in metres
+const CHAR_LOD = { low: { mid: 6, far: 16, shadow: 14, hide: 70 }, medium: { mid: 8, far: 22, shadow: 22, hide: 110 },
+  high: { mid: 12, far: 32, shadow: 35, hide: 170 }, ultra: { mid: 16, far: 45, shadow: 50, hide: 260 } } as const;
+const charLod = params.get('charlod') === '0' ? null : new CharacterLod(scene, camera, { ...(CHAR_LOD[quality as keyof typeof CHAR_LOD] ?? CHAR_LOD.medium), exempt: player.object });
 const ZERO = new THREE.Vector3();
 const _vTo = new THREE.Vector3(), _vSide = new THREE.Vector3(), _vLead = new THREE.Vector3();
 const _vDp = new THREE.Vector3(), _vD = new THREE.Vector3();
@@ -1251,7 +1271,9 @@ let coachHidden = false;
 const lastPos = player.object.position.clone();
 const playerVel = new THREE.Vector3();
 const clock = new THREE.Clock();
+let filming = false;   // dev film(): the live loop stands still while frames are stepped and captured
 renderer.setAnimationLoop(() => {
+  if (filming) return;
   const raw = clock.getDelta();
   frameEma += (raw * 1000 - frameEma) * 0.1;
   scaleTimer += raw;
@@ -1276,6 +1298,7 @@ renderer.setAnimationLoop(() => {
   fightLook.impact.value = Math.max(0, fightLook.impact.value - Math.min(raw, 0.05) * 3.2);
   world.forest.cull(camera);   // after any camera change this frame: the trees drawn match the view rendered
   emptySkip.tick(raw);
+  charLod?.tick(raw);
   post.pipeline.render();
   dynres?.afterRender(raw);
   if (params.has('fps')) $('fps').textContent = `${(1000 / frameEma).toFixed(0)} fps · ${internalH}p · ${quality}`;
@@ -1435,6 +1458,8 @@ let camHold: (() => void) | null = null;
   worldMap, rafts, get hero() { return hero; }, shrine, camp, guide, voice, music, pad, callGuide,
   /** Dev: run the kill-cam on the nearest living foe (or set the impact pulse). */
   killCam() { const v = enemies.find((e) => e.alive) ?? enemies[0]; if (v) killCam(v); return !!v; }, fightLook,
+  /** Dev: the clocks that bend time in a fight (filmstrip diagnosis). */
+  get timing() { return { simTime, slowmo, hitstop, killCamT, telling: !!telling, paused, haruAct: haru?.acting ? `${haru.acting.name} ${haru.acting.t.toFixed(2)}/${haru.acting.dur.toFixed(2)}` : '' }; },
   /** Dev: write docs/era-clash-3d-map.png + .md from the running game (the vite dev server saves them). */
   async mapDoc() {
     const places = cityPlaces({ ...qSpots, landings: world.landings, rafts: world.rafts, bridges: world.bridges, river: world.river }).filter((p) => p.kind !== 'travel' && p.kind !== 'quest');
@@ -1444,6 +1469,39 @@ let camHold: (() => void) | null = null;
     await fetch('/__mapdoc?f=png', { method: 'POST', body: png });
     await fetch('/__mapdoc?f=md', { method: 'POST', body: md });
     return { pngBytes: png.length, md: md.length };
+  },
+  /**
+   * Dev: a filmstrip of a move for review. The live loop stands still; the game is stepped at a fixed 30 fps from
+   * `act(frame)` (called each step: e.g. (f) => f === 0 && strike('blade')), every `every`-th frame rendered and kept, and the grid saved to review/<name>
+   * by the dev server. Independent of the frame rate, so a slow GPU still shows every pose.
+   */
+  async film(name: string, act: (frame: number) => void, o: { frames?: number; every?: number; w?: number; cols?: number } = {}) {
+    const n = o.frames ?? 18, every = o.every ?? 2, W = o.w ?? 360, cols = o.cols ?? 6, dt = 1 / 30;
+    filming = true;
+    try {
+      const shots: HTMLImageElement[] = [];
+      for (let f = 0; f < n * every; f++) {
+        act(f);   // frame 0 starts the move; later frames can press on (combos)
+        tick(dt); camHold?.(); killCamFrame(dt); world.forest.cull(camera); emptySkip.tick(dt); charLod?.tick(dt);
+        if (f % every) continue;
+        post.pipeline.render();
+        // read the canvas only once this frame is on it: queued GPU work done and the frame presented
+        await (renderer.backend as unknown as { device?: GPUDevice }).device?.queue.onSubmittedWorkDone();
+        await new Promise((r) => requestAnimationFrame(r));
+        const img = new Image(); img.src = renderer.domElement.toDataURL('image/jpeg', 0.8); await img.decode(); shots.push(img);
+      }
+      const H = Math.round((W * shots[0].height) / shots[0].width), c = document.createElement('canvas');
+      c.width = W * cols; c.height = H * Math.ceil(shots.length / cols);
+      const g = c.getContext('2d')!;
+      g.font = '15px sans-serif';
+      shots.forEach((im, i) => {
+        const x = (i % cols) * W, y = ((i / cols) | 0) * H;
+        g.drawImage(im, x, y, W, H);
+        g.fillStyle = '#000a'; g.fillRect(x, y, 64, 22); g.fillStyle = '#fff'; g.fillText(`${Math.round(i * every * dt * 1000)} ms`, x + 5, y + 16);
+      });
+      await fetch(`/__capture?name=${encodeURIComponent(name)}`, { method: 'POST', body: c.toDataURL('image/jpeg', 0.85) }).catch(() => {});
+      return shots.length;
+    } finally { filming = false; clock.getDelta(); }
   },
   async capture(name: string) {
     post.pipeline.render();
