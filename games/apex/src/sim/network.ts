@@ -133,6 +133,10 @@ export function buildRoadGraph(inputs: RoadInput[]): RoadGraph {
         const lr = isLimited(r), lq = isLimited(q);
         if (lq && !lr && !((o.i === 0 && t < 0.05) || (o.i === q.pts.length - 2 && t > 0.95))) return;
         if (r.ys && q.ys && Math.abs(r.ys[endIdx] - yAt(q, o.i, t)) >= GRADE_SEP) return;
+        // a short road (a 10 m stub between two junctions) must not fold its end back onto the junction at its other end: that collapsed it to a
+        // point and cut the link it made
+        const oe = r.pts[endIdx === 0 ? r.pts.length - 1 : 0];
+        if (d > 0.5 && Math.hypot(px - oe[0], pz - oe[1]) < d + 0.5) return;
         if (d < SNAP && (!best || d < best.d) && ((r.cls === 'highway' && lr) || joinOK(r, q))) best = { r: o.r, i: o.i, t, d, x: px, z: pz };
       });
       if (best) {
@@ -165,6 +169,16 @@ export function buildRoadGraph(inputs: RoadInput[]): RoadGraph {
       const endNode = nodeAt(endPt[0], endPt[1]);
       const cum = cumLen(cur), len = cum[cum.length - 1];
       if (len >= 1.5 && endNode !== startNode) addEdge(r, ri, startNode, endNode, cur, cum, len);
+      else if (endNode === startNode && len >= 12 && cur.length >= 3) {
+        // a loop (a street round a green, a cul-de-sac's ring) back to where it started: two edges through a node at its far side, not none
+        const mi = Math.max(1, Math.min(cur.length - 2, cum.findIndex((c) => c >= len / 2)));
+        const midNode = nodeAt(cur[mi][0], cur[mi][1]);
+        if (midNode !== startNode) {
+          const p1 = cur.slice(0, mi + 1), p2 = cur.slice(mi), c1 = cumLen(p1), c2 = cumLen(p2);
+          addEdge(r, ri, startNode, midNode, p1, c1, c1[c1.length - 1]);
+          addEdge(r, ri, midNode, endNode, p2, c2, c2[c2.length - 1]);
+        }
+      }
       startNode = endNode; cur = [endPt];
     };
     for (let i = 0; i < r.pts.length - 1; i++) {

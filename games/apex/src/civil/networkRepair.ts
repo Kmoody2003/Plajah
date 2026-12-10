@@ -30,6 +30,8 @@ export interface RepairRoad extends CountryRoadLike {
   airfieldAccess?: boolean;
   /** part of the network this pass may join to but never cut, trim or leave out (the scenic roads, the hidden roads) */
   fixed?: boolean;
+  /** a span on a structure drawn on its own (the freeway on a bridge or in the trench): limited access, links only at its ends */
+  structure?: boolean;
   [k: string]: unknown;
 }
 
@@ -88,7 +90,7 @@ function corridor(lines: P[][], cell = 40): (x: number, z: number, r: number) =>
     return false;
   };
 }
-const isFreeway = (r: RepairRoad): boolean => (r.half ?? 0) >= 9 && !r.boulevard && r.kind !== 'drive';
+const isFreeway = (r: RepairRoad): boolean => (r.half ?? 0) >= 9 && !r.boulevard && r.kind !== 'drive' && !r.fixed;
 
 export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: RepairRoad[]; city: CityRunLike[]; stats: RepairStats } {
   const st: RepairStats = { boulevardM: 0, overpasses: 0, culDeSacs: 0, interchanges: 0, ramps: 0, connectors: 0, islandsDropped: 0, roadsDropped: 0, tailsTrimmed: 0, tailM: 0, cityIslands: 0, rounds: 0 };
@@ -225,10 +227,12 @@ export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: R
       const purposeful = [...roadsIn].some((id) => clsOf.get(id) === 'drive') || ids.some((i) => served(g.nodes[i].x, g.nodes[i].z)) || (km.get(c) ?? 0) >= 300;
       let best = null as { from: number; x: number; z: number; d: number; nx: number; nz: number } | null;
       const maxD = onlyDrives || !purposeful ? 0 : isCity ? 120 : 1500;
-      for (const i of ids) {
+      // the nearest link from anywhere on the island: every node at one reach before any node at the next (a big island found a long link from
+      // its first node and missed a short one elsewhere)
+      for (let R = 60; R <= maxD * 2 && !best; R *= 2) for (const i of ids) {
         const n = g.nodes[i];
-        for (let R = 60; R <= maxD && !best; R *= 2) {
-          for (const e of g.edgesNear(n.x, n.z, R)) {
+        {
+          for (const e of g.edgesNear(n.x, n.z, Math.min(R, maxD))) {
             if (find(e.a) !== main || e.cls === 'service' || LIMITED(clsOf.get(e.road) ?? 'street')) continue;
             for (let k = 0; k < e.pts.length - 1; k++) {
               const a = e.pts[k], b = e.pts[k + 1], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1;
@@ -243,7 +247,6 @@ export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: R
               best = { from: i, x: px, z: pz, d, nx: -dz / l * s, nz: dx / l * s };
             }
           }
-          if (best) break;
         }
       }
       if (best && best.d > 1) {

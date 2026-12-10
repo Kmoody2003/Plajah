@@ -26,10 +26,14 @@ export interface FinalNetworkInput {
   /** the region's coastal highway and freeway lines (identity, as region.ts pushes them into the country network) */
   coastalXZ?: number[][];
   freewayXZ?: number[][];
+  /** spans carried by a structure drawn on its own (the freeway on the Halcyon Gateway and the river bridges, down in the downtown trench): each a
+   * straight link from the end of one drawn piece to the start of the next, so the network runs on through them */
+  structures?: number[][][];
 }
 
 export function countryClass(r: CountryRoadLike, coastalXZ?: number[][], freewayXZ?: number[][]): NetClass {
   if (r.kind === 'drive' || r.driveway) return 'drive';                         // a farm drive (dirt, driveways.json) is a driveway too
+  if ((r as { structure?: boolean }).structure) return 'freeway';
   if (r.ramp) return 'ramp';
   if (r.boulevard) return 'arterial';
   if (r.kind === 'dirt' || r.trail) return 'lane';
@@ -69,6 +73,12 @@ export function finalNetwork(inp: FinalNetworkInput): NetRoad[] {
   });
   inp.city.forEach((r, i) => { if (r.p.length >= 2) out.push({ id: 'c' + i, cls: cityClass(r.c), pts: P(r.p), city: true }); });
   (inp.scenic ?? []).forEach((r, i) => { if (r.xz.length >= 2) out.push({ id: 's' + i, cls: r.surface === 'paved' || !r.surface ? 'rural' : 'lane', pts: P(r.xz), ys: r.y && r.y.length === r.xz.length ? r.y : undefined }); });
+  (inp.structures ?? []).forEach((xz, i) => {
+    if (xz.length < 2) return;
+    const a = xz[0], b = xz[xz.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 30));
+    const over = Array.from({ length: n + 1 }, (_, k) => ({ x: a[0] + (b[0] - a[0]) * k / n, z: a[1] + (b[1] - a[1]) * k / n, r: 40 }));
+    out.push({ id: 'x' + i, cls: 'freeway', pts: P(xz), bridges: over });
+  });
   (inp.hidden ?? []).forEach((r, i) => { if (r.xz.length >= 2) out.push({ id: 'h' + i, cls: r.surface === 'paved' ? 'rural' : 'lane', pts: P(r.xz) }); });
   return out;
 }
