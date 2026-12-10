@@ -92,6 +92,10 @@ import { buildCityExpansion } from './cityExpansion';
 import { buildCoastalWorld } from './coastalWorld';
 import { buildRiverfrontWorld } from './riverfrontWorld';
 import { buildRuralRoadNetwork, buildRuralTownPads, buildRuralTowns, nearRuralTown, RURAL_TOWNS, worldLinesFrom } from './ruralTownsAndRoads';
+import { lastRuralNetwork } from './ruralTownPlan';
+import { repairNetwork, type RepairRoad } from './civil/networkRepair';
+import { auditNetwork, auditSummary, type NetDestination, type NetRoad } from './civil/networkAudit';
+import { destinationsFrom, finalNetwork, mapKind } from './civil/finalNetwork';
 import { buildRiverBridges, carveRiverReaches, routeOverBridges, gradeFromFoot, bridgeCorridors } from './riverBridges';
 import {
   gradeRoads,
@@ -6148,6 +6152,8 @@ let cliffTunnelNear: ((x: number, z: number, r: number) => boolean) | null = nul
 let mapEditor: ReturnType<typeof createMapEditor> | null = null;
 let userMap: UserMap | null = null;                                                    // roads and zones drawn in the map editor (F2)
 let festivalData: FestivalData | null = null;                                         // Chora Fest sites and PR stunts (region/festival.json)
+let netDest: NetDestination[] = [], repairedCity: { c: string; p: number[][] }[] | null = null, festivalAccessIn = false;   // the planning commission's pass (civil/networkRepair.ts)
+let finalRoads: NetRoad[] | null = null;                                               // the network as built, after grading: the minimap and window.apexNetAudit read it
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
 let hiddenInst: HiddenRoads | null = null;
 const hiddenMapQueue: MapRoad[] = [];                                                 // found since the festival map collected its roads
@@ -9350,6 +9356,28 @@ async function boot(): Promise<void> {
     countryNet.roads.splice(0, countryNet.roads.length, ...out);
     console.log('airfield perimeter', moved, 'roads taken round,', cut, 'dropped');
   }
+  if (countryNet) {
+    // the planning commission's pass (civil/networkRepair.ts): the freeway is a boulevard where it runs at grade through the city, country roads cross it on
+    // overpasses (a highway by a diamond interchange), every island is joined to the network or left out, and road ends that serve nothing are taken back
+    const [cityR, festR, scenR] = await Promise.all(['city_streets.json', 'festival.json', 'scenic_roads.json'].map((f) => fetch(BASE + f).then((x) => (x.ok ? x.json() : null)).catch(() => null)));
+    const cj = await cityJson();
+    netDest = destinationsFrom({
+      parking: parkingData ?? [], buildings: cj?.items ?? [], lots: lastRuralNetwork().plans.flatMap((p) => p.lots),
+      trailheads: (wild?.list() ?? []).map((t) => t.start), docks: portData?.piers ?? [],
+      sites: [...((festR as FestivalData | null)?.sites ?? []).map((q) => ({ x: q.x, z: q.z, r: 200 })), ...(venues?.landmarks() ?? []).map((q) => ({ x: q.x, z: q.z, r: 400 })),
+        ...(air ? [{ x: air.spec.x, z: air.spec.z, r: 900 }] : []), ...airfieldSites.map((q) => ({ x: q.cx, z: q.cz, r: 900 }))],
+      stations: (userMap?.features ?? []).filter((f) => f.type === 'station').map((f) => f.pts[0]),
+    });
+    const fa = (festR as FestivalData | null)?.access ?? [];
+    countryNet.roads.push(...fa.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half, ends: ['site', 'site'] }) as never)); festivalAccessIn = fa.length > 0;
+    const hx = meta.width * meta.mpp / 2 - 60, hz = meta.height * meta.mpp / 2 - 60;
+    const clean = (r: RepairRoad): RepairRoad[] => { if (r.kind === 'drive' || r.xz === meta.coastal_highway.xz) return [r]; const p = sanitizeRoadPolyline(r.xz, (x, z) => hAt(x, z)); return p.length >= 2 ? [{ ...r, xz: p }] : []; };
+    const fixed = ((scenR as { roads?: { xz: number[][] }[] } | null)?.roads ?? []).map((r) => ({ kind: 'paved', xz: r.xz, half: 4, fixed: true }) as RepairRoad);
+    const rep = repairNetwork([...(countryNet.roads as RepairRoad[]).flatMap(clean), ...fixed], { city: (cityR as { c: string; p: number[][] }[] | null) ?? [], water: (x, z) => hAt(x, z) < 2.5, destinations: netDest, bounds: { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz } });
+    countryNet.roads = rep.roads.filter((r) => !r.fixed) as typeof countryNet.roads;
+    repairedCity = rep.city;
+    console.log('network repair', JSON.stringify(rep.stats));
+  }
   // Carve rural small-town graded pads BEFORE planSim() so rail elevations (P.y) & grade crossings match town streets flush!
   carvePads(heights, meta.width, meta.height, meta.mpp, buildRuralTownPads());
   if (countryNet) console.log('country road alignment', alignCountryRoads(countryNet.roads, meta.coastal_highway.xz));   // curves at the bends before anything is planned along them
@@ -9357,7 +9385,7 @@ async function boot(): Promise<void> {
     // the simulation layer: plan the rails and the airfield on the ground as it is, then grade the ground for them
     const cityRuns = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
     const tall = await cityJson().then((d) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
-    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
+    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: repairedCity ?? cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
     carveSim(simPlan, heights, meta.width, meta.height, meta.mpp);
   }
   setBootProgress(30, 'GRADING IRONPORT STREETS & HIGHWAYS');
@@ -9390,7 +9418,7 @@ async function boot(): Promise<void> {
     for (const l of (parkingData ?? []) as number[][]) pads.push({ x: l[0], z: l[1], w: l[2], d: l[3], rot: l[4] });
     festivalData = await fetch(BASE + 'festival.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as FestivalData | null;
     // every Chora Fest stage has a gravel access track from the nearest road (tools/plan_festival.py); they join the country-road network
-    if (festivalData?.access?.length) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
+    if (festivalData?.access?.length && !festivalAccessIn) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
     for (const st of festivalData?.sites ?? []) { const k = st.kind === 'main' ? 1.6 : 1; pads.push({ x: st.x, z: st.z, w: 70 * k, d: 70 * k, rot: 0 }); }   // a graded pad under every festival stage and its crowd area
     if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
     if (air) pads.push(air.pad());                                                      // the airfield, graded flat
@@ -9481,11 +9509,12 @@ async function boot(): Promise<void> {
     }
     for (const r of countryNet?.roads ?? []) {
       const rr = r as { kind: string; xz: number[][]; half?: number; trail?: boolean; driveway?: boolean; town?: boolean };
-      const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
+      const rp = r as RepairRoad;
+      const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rp.ramp || rp.boulevard ? 'highway' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
       // the country roads, lanes, town streets, and the freeway and coastal highway where they cross the country, are designed roads: vertical curves, a crowned and banked pavement on its own bed, daylighted slopes;
       // the road mesh lays the pavement on the designed profile (countryScenes) instead of on the 12 m terrain mesh
       const design = cls !== 'drive';                                                  // the freeway and coastal highway through the country too (their own K)
-      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
+      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, over: rp.over, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
     }
     // level crossings: the road meets the rails flush (it used to run on at its own grade, so the ballast bed stood up to 0.9 m proud across the road)
     const xings = simPlan?.net ? levelCrossingPatches(simPlan.net, (x, z) => hAt(x, z)) : [];
@@ -9512,6 +9541,14 @@ async function boot(): Promise<void> {
       if (c?.xz && ys) console.log(nm + ' formation', JSON.stringify(carveCourseFormation(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, c.xz.map((q) => ({ x: q[0], z: q[1] })), ys)));
     }
     console.log('road grade pass', st);
+    // the network as built (graded profiles and all): the minimap draws it and the planning commission's audit checks it (civil/networkAudit.ts)
+    finalRoads = finalNetwork({ country: (countryNet?.roads ?? []) as RepairRoad[], city: repairedCity ?? runs ?? [], scenic: scenicData, hidden: hiddenData, coastalXZ: meta.coastal_highway.xz });
+    {
+      const hx = meta.width * meta.mpp / 2 - 60, hz = meta.height * meta.mpp / 2 - 60, bounds = { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz };
+      const audit = (): Record<string, unknown> => { const r = auditNetwork(finalRoads ?? [], { destinations: netDest, bounds, heightAt: (x, z) => hAt(x, z) }); return { ...auditSummary(r), examples: r.examples }; };
+      (window as unknown as { apexNetAudit: unknown }).apexNetAudit = audit;   // review hook: orphans, purposeless ends, skew and crowded junctions, grades, at-grade freeway crossings
+      if (import.meta.env.DEV) { const a = audit(); console.log('network audit', JSON.stringify({ ...a, examples: undefined })); }
+    }
     (window as unknown as { roadGrade: unknown }).roadGrade = st;
   }
   {

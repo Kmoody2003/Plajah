@@ -26,7 +26,13 @@ export function canJoin(a: RoadClass, b: RoadClass): boolean {
   return true;
 }
 
-export interface RoadInput { id: string; cls: RoadClass; pts: P2[]; oneway?: boolean; speed?: number; lanes?: number; /** half the paved width, m (the class default otherwise) */ half?: number }
+export interface RoadInput {
+  id: string; cls: RoadClass; pts: P2[]; oneway?: boolean; speed?: number; lanes?: number; /** half the paved width, m (the class default otherwise) */ half?: number;
+  /** limited access (a freeway or its ramps): it crosses other roads on bridges and joins them only where a ramp ends */
+  limited?: boolean;
+  /** design height of each point, when known: two roads crossing more than 1.5 m apart in height pass over each other */
+  ys?: number[];
+}
 
 export interface GNode { id: number; x: number; z: number; out: number[] }
 export interface GEdge {
@@ -54,6 +60,17 @@ interface Cut { road: number; seg: number; t: number; x: number; z: number }
 
 const SNAP = 14;     // an end within this of another road is joined to it
 const MERGE = 4;     // two junctions closer than this are one
+/** two roads crossing with more height than this between them are grade separated (a bridge over the other) */
+export const GRADE_SEP = 1.5;
+const yAt = (r: RoadInput, seg: number, t: number): number => { const y = r.ys!; return y[seg] + ((y[seg + 1] ?? y[seg]) - y[seg]) * t; };
+/** limited access: given, or (for older callers) every road of the highway class */
+export const isLimited = (r: Pick<RoadInput, 'cls' | 'limited'>): boolean => r.limited ?? r.cls === 'highway';
+/** may two roads meet? Where neither is limited access they are on the ground together, so where they cross or one ends on the other there is
+ *  a junction (a gravel lane meets a highway at a stop sign); a limited-access road follows the class hierarchy */
+function joinOK(r: RoadInput, q: RoadInput): boolean {
+  if (isLimited(r) || isLimited(q)) return canJoin(r.cls, q.cls);
+  return true;
+}
 
 export function buildRoadGraph(inputs: RoadInput[]): RoadGraph {
   const roads = inputs.filter((r) => r.pts.length >= 2);
@@ -88,11 +105,15 @@ export function buildRoadGraph(inputs: RoadInput[]): RoadGraph {
     segGrid.query(x0, z0, x1, z1, (o) => {
       if (o.r <= ri) return;
       const q = roads[o.r];
-      if (!canJoin(r.cls, q.cls)) return;
+      if (!joinOK(r, q)) return;
+      // limited-access roads (a freeway and its ramps) never meet anything mid-span: they pass over or under on structures, and join only where a ramp ends
+      if (isLimited(r) || isLimited(q)) return;
       const key = ri + ':' + i + ':' + o.r + ':' + o.i;
       if (done.has(key)) return; done.add(key);
       const hit = segIntersect(a, b, q.pts[o.i], q.pts[o.i + 1]);
       if (!hit) return;
+      // two roads at different heights there (a bridge, an underpass): no junction
+      if (r.ys && q.ys && Math.abs(yAt(r, i, hit.t) - yAt(q, o.i, hit.u)) >= GRADE_SEP) return;
       const x = a[0] + (b[0] - a[0]) * hit.t, z = a[1] + (b[1] - a[1]) * hit.t;
       cuts.push({ road: ri, seg: i, t: hit.t, x, z }, { road: o.r, seg: o.i, t: hit.u, x, z });
     });
@@ -107,8 +128,12 @@ export function buildRoadGraph(inputs: RoadInput[]): RoadGraph {
         const q = roads[o.r], a = q.pts[o.i], b = q.pts[o.i + 1], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1;
         const t = Math.max(0, Math.min(1, ((e[0] - a[0]) * dx + (e[1] - a[1]) * dz) / l2));
         const px = a[0] + dx * t, pz = a[1] + dz * t, d = Math.hypot(px - e[0], pz - e[1]);
-        // a highway end may meet anything (it is a terminus); other classes follow the hierarchy
-        if (d < SNAP && (!best || d < best.d) && (r.cls === 'highway' || canJoin(r.cls, q.cls))) best = { r: o.r, i: o.i, t, d, x: px, z: pz };
+        // a highway end may meet anything (it is a terminus); other classes follow the hierarchy. Nothing but a ramp or another limited road ends on a
+        // freeway (a street that stops beside it is not an entrance), and an end only joins a road at its own height
+        const lr = isLimited(r), lq = isLimited(q);
+        if (lq && !lr && !((o.i === 0 && t < 0.05) || (o.i === q.pts.length - 2 && t > 0.95))) return;
+        if (r.ys && q.ys && Math.abs(r.ys[endIdx] - yAt(q, o.i, t)) >= GRADE_SEP) return;
+        if (d < SNAP && (!best || d < best.d) && ((r.cls === 'highway' && lr) || joinOK(r, q))) best = { r: o.r, i: o.i, t, d, x: px, z: pz };
       });
       if (best) {
         const bb = best as { r: number; i: number; t: number; d: number; x: number; z: number };

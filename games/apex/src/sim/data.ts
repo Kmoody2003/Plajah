@@ -38,15 +38,19 @@ export function featuresToSim(map: UserMapData | null, gen: GeneratedRoads = {})
   // town connectors and main streets (5.0) collectors, subdivision streets (3.4) local streets, the country section roads (no width) collectors
   gen.country?.forEach((set, si) => set.roads.forEach((r, i) => {
     if (r.xz.length < 2 || (r.kind as string) === 'drive' || (r as { trail?: boolean }).trail) return;
-    const h = r.half ?? 3.6;
+    const h = r.half ?? 3.6, rr = r as { boulevard?: boolean; ramp?: boolean };
+    // networkRepair.ts: the freeway's piece through the city grid is a boulevard (at grade, junctions allowed); its interchange ramps are ramps
+    if (rr.ramp) { out.roads.push({ id: `g${si}-${i}`, cls: 'ramp', pts: p2(r.xz), half: r.half, limited: true }); return; }
+    if (rr.boulevard) { out.roads.push({ id: `g${si}-${i}`, cls: 'avenue', pts: p2(r.xz), half: r.half, speed: 17 }); return; }
     const cls: RoadClass = r.kind === 'dirt' ? 'dirt' : h >= 9 ? 'highway' : h >= 6 ? 'collector' : h >= 4.6 ? 'collector' : h <= 3.5 ? 'street' : si === 0 ? 'collector' : 'street';
-    out.roads.push({ id: `g${si}-${i}`, cls, pts: p2(r.xz), half: r.half, speed: h >= 6 && h < 9 ? 22 : undefined });
+    out.roads.push({ id: `g${si}-${i}`, cls, pts: p2(r.xz), half: r.half, speed: h >= 6 && h < 9 ? 22 : undefined, limited: h >= 9 || undefined });
   }));
-  gen.city?.forEach((r, i) => { if (r.p.length >= 2) out.roads.push({ id: `c${i}`, cls: CITY[r.c] ?? 'street', pts: p2(r.p), half: CITY_HALF[r.c] }); });
+  // the freeway and its ramps are limited access: they cross the street grid on bridges and in the trench, and meet it only where a ramp ends
+  gen.city?.forEach((r, i) => { if (r.p.length >= 2) out.roads.push({ id: `c${i}`, cls: CITY[r.c] ?? 'street', pts: p2(r.p), half: CITY_HALF[r.c], limited: r.c === 'freeway' || r.c === 'ramp' || undefined }); });
   if (gen.shoreline && gen.shoreline.xz.length >= 2) out.roads.push({ id: 'shoreline', cls: 'collector', speed: 20, pts: p2(gen.shoreline.xz) });
   for (const f of map?.features ?? []) {
     if (!f.pts || !f.pts.length) continue;
-    if (f.type === 'road') { const cls = ROAD_KINDS[f.kind]; if (cls && f.pts.length >= 2) out.roads.push({ id: f.id, cls, pts: p2(f.pts), oneway: f.oneway ?? f.kind === 'ramp', lanes: f.lanes }); }
+    if (f.type === 'road') { const cls = ROAD_KINDS[f.kind]; if (cls && f.pts.length >= 2) out.roads.push({ id: f.id, cls, pts: p2(f.pts), oneway: f.oneway ?? f.kind === 'ramp', lanes: f.lanes, limited: f.kind === 'highway' ? false : undefined }); }   // the map editor's highway is laid at grade
     else if (f.type === 'zone') { if (f.pts.length >= 3) out.zones.push({ id: f.id, kind: f.kind as ZoneKind, pts: p2(f.pts), name: f.name }); }
     else if (f.type === 'rail') { if (f.pts.length >= 2) out.rails.push({ id: f.id, kind: (f.kind === 'double' ? 'double' : 'single') as RailKind, pts: p2(f.pts), service: f.service, name: f.name || undefined, scenic: f.scenic || undefined, city: f.city || undefined, sections: f.sections?.map((q) => ({ mode: q.mode, a: [q.a[0], q.a[1]] as [number, number], b: [q.b[0], q.b[1]] as [number, number] })) }); }
     else if (f.type === 'station') out.stations.push({ id: f.id, kind: f.kind as StationInput['kind'], x: f.pts[0][0], z: f.pts[0][1], name: f.name || undefined });
