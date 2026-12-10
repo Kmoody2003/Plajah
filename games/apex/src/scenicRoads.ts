@@ -3,6 +3,7 @@
 // edge and centre lines, guardrails on the outside of tight bends and where the road stands on fill, and piers where it crosses a hollow on a viaduct.
 import * as THREE from 'three';
 import { GRID } from './grid';
+import { makeShoulderMaterial } from './shoulderMaterial';
 
 export interface ScenicRoad { name: string; surface: 'paved' | 'gravel'; half: number; speed: number; xz: number[][]; y: number[]; bank: number[] }
 
@@ -135,7 +136,7 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
   const decks: THREE.Mesh[] = [];
   const asphaltBase = roadMat ? (roadMat as THREE.MeshStandardMaterial).clone() : new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.88 });
   asphaltBase.polygonOffset = true; asphaltBase.polygonOffsetFactor = -4; asphaltBase.polygonOffsetUnits = -6;
-  const gravel = new THREE.MeshStandardMaterial({ color: 0x8b8274, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const gravel = makeShoulderMaterial(0x8b8274, -2, -4);   // shoulders + gravel roads: grit, dirt patches, verge grass at the edges (shoulderMaterial.ts)
   const white = new THREE.MeshStandardMaterial({ color: 0xe8e8e2, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8 });
   const yellow = new THREE.MeshStandardMaterial({ color: 0xe0b020, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -8 });
   const steel = new THREE.MeshStandardMaterial({ color: 0xb4b9be, metalness: 0.6, roughness: 0.45 });

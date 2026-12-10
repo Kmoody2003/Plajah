@@ -169,7 +169,12 @@ export class TreeField {
               float edge = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
               float n = lh(floor(vObj * 3.2)) * 0.6 + lh(floor(vObj * 7.5) + 3.0) * 0.4;
               if (n < edge * edge * 0.9 + 0.04) discard;
-            }`);
+            }`)
+            .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+            // foliage normals are a soft outward field: a back face seen through a leaf gap must keep it, not flip inward to black
+            #ifdef DOUBLE_SIDED
+            if (vLeaf > 0.5) normal *= faceDirection;
+            #endif`);
           sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLeaf; varying float vLeaf; varying vec3 vObj;\nuniform float uTime, uWind;')
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeaf = aLeaf; vObj = position;')
             .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -181,7 +186,7 @@ export class TreeField {
               transformed.z += cos(uTime * 1.2 + ib.z * 0.06) * sw * 0.7;
               #endif`);
         };
-        wm.customProgramCacheKey = () => 'treefield';
+        wm.customProgramCacheKey = () => 'treefield-v2';
         m = wm;
       }
       const im = new THREE.InstancedMesh(g, m, this.cap);

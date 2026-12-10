@@ -24,6 +24,14 @@ export function installScreenSizeLod(lod: THREE.LOD): THREE.LOD {
   lod.update = function update(this: THREE.LOD, camera: THREE.Camera): void {
     const levels = this.levels;
     if (levels.length <= 1) return;
+    // a replay pins the hero level whatever the lens: userData.forceLevel (the index into levels, usually 0)
+    const force = this.userData.forceLevel as number | undefined;
+    if (force !== undefined && force >= 0) {
+      const k = Math.min(levels.length - 1, force);
+      for (let j = 0; j < levels.length; j++) levels[j].object.visible = j === k;
+      (this as unknown as { _currentLevel: number })._currentLevel = k;
+      return;
+    }
     _v1.setFromMatrixPosition(camera.matrixWorld);
     _v2.setFromMatrixPosition(this.matrixWorld);
     const cam = camera as THREE.PerspectiveCamera;
@@ -110,4 +118,12 @@ export function transferTriClass(geo: THREE.BufferGeometry, ref: TriClassIndex, 
     out[t] = cls >= 0 ? cls : (fallback?.[t] ?? 0);
   }
   return out;
+}
+
+/** pins every screen-size LOD under `root` to its best level (`on`), or hands them back to the screen-size pick */
+export function forceHeroLod(root: THREE.Object3D, on: boolean): void {
+  root.traverse((o) => {
+    if (!(o as THREE.LOD).isLOD) return;
+    if (on) o.userData.forceLevel = 0; else delete o.userData.forceLevel;
+  });
 }

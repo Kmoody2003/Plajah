@@ -143,6 +143,8 @@ export interface DirectorWorld {
    * `top` = the height of its top (the wall plus any catch fence on it). null away from any circuit.
    */
   barrierAt?: (x: number, z: number) => { off: number; top: number; fenceOff?: number; fenceTop?: number } | null;
+  /** true when trees (trunk or crown) or tall grass at the lens stand between camera `a` and car `b` */
+  foliageBlocks?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean;
 }
 
 /** the barrier lines between a point `off` m from the barrier line and the track: the wall, and the fence when the point is behind it */
@@ -242,6 +244,7 @@ export function isSegmentClear3D(
       }
     }
   }
+  if (world.foliageBlocks?.(ax, ay, az, bx, by, bz)) return false;
   const steps = Math.max(4, Math.min(28, Math.ceil(dist / 3.8)));
   for (let i = 1; i < steps; i++) {
     const u = i / steps;
