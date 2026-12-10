@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Music, Film, Clapperboard, FolderOpen, Lock, ExternalLink, Play, Download, Loader2 } from 'lucide-react';
+import { Music, Film, Clapperboard, FolderOpen, Lock, ExternalLink, Play, Download, Loader2, Gamepad2 } from 'lucide-react';
 import MiniMusicPlayer from '../MiniMusicPlayer';
 import PostVideo from '../PostVideo';
 import type { Album, Video } from '../../types';
 import { embedKindLabel, embedShareUrl, type ChatEmbed } from '../../services/chat/chatEmbed';
 import type { PublicTransferInfo } from '../../services/drive/transfersClient';
 import { formatBytes } from '../../services/chat/chatCore';
+import GameInviteCard from '../games/together/GameInviteCard';
 
 // One shared item in a chat bubble, played or viewed in place — the same players the social feed
 // uses (MiniMusicPlayer through the global player, PostVideo on Mux HLS). Each viewer resolves the
@@ -67,6 +68,7 @@ async function resolveEmbed(e: ChatEmbed): Promise<Resolved> {
       }
       return { state: 'film', item, playable };
     }
+    case 'GAME': return { state: 'missing' };
     case 'TRANSFER': {
       const { createTransfersApi } = await import('../../services/drive/transfersClient');
       const info = await createTransfersApi(async () => null).inspectPublic(e.id, { inline: true }).catch(() => null);
@@ -88,7 +90,7 @@ function useResolved(e: ChatEmbed): Resolved {
 }
 
 const KIND_ICON: Record<ChatEmbed['kind'], React.ComponentType<{ size?: number; className?: string }>> = {
-  ALBUM: Music, TRACK: Music, VIDEO: Film, REELLO: Clapperboard, MOVIE: Clapperboard, TRANSFER: FolderOpen,
+  ALBUM: Music, TRACK: Music, VIDEO: Film, REELLO: Clapperboard, MOVIE: Clapperboard, TRANSFER: FolderOpen, GAME: Gamepad2,
 };
 
 const Frame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -159,7 +161,11 @@ const TransferBody: React.FC<{ embed: ChatEmbed; info: PublicTransferInfo }> = (
   );
 };
 
-const ChatEmbedCard: React.FC<{ embed: ChatEmbed }> = ({ embed }) => {
+// Game invites are a live table, not media: they get their own Join card (no resolve step).
+const ChatEmbedCard: React.FC<{ embed: ChatEmbed }> = ({ embed }) =>
+  embed.kind === 'GAME' ? <GameInviteCard compact code={embed.id} game={embed.game} host={embed.subtitle} /> : <MediaEmbedCard embed={embed} />;
+
+const MediaEmbedCard: React.FC<{ embed: ChatEmbed }> = ({ embed }) => {
   const r = useResolved(embed);
   const Icon = KIND_ICON[embed.kind];
 

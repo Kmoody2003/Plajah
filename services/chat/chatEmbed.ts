@@ -9,20 +9,22 @@
 
 import { buildShareUrl } from '../deepLinkService';
 
-export type ChatEmbedKind = 'ALBUM' | 'TRACK' | 'VIDEO' | 'REELLO' | 'MOVIE' | 'TRANSFER';
+export type ChatEmbedKind = 'ALBUM' | 'TRACK' | 'VIDEO' | 'REELLO' | 'MOVIE' | 'TRANSFER' | 'GAME';
 
 export interface ChatEmbed {
   kind: ChatEmbedKind;
-  /** Album id (ALBUM/TRACK), video id (VIDEO/REELLO), title id (MOVIE), transfer id (TRANSFER). */
+  /** Album id (ALBUM/TRACK), video id (VIDEO/REELLO), title id (MOVIE), transfer id (TRANSFER), table code (GAME). */
   id: string;
   /** The song within the album (TRACK). */
   trackId?: string;
   title?: string;
   subtitle?: string;
   imageUrl?: string;
+  /** GAME: which Parlor game the invite table is for (chess, spades…). */
+  game?: string;
 }
 
-const KINDS: ChatEmbedKind[] = ['ALBUM', 'TRACK', 'VIDEO', 'REELLO', 'MOVIE', 'TRANSFER'];
+const KINDS: ChatEmbedKind[] = ['ALBUM', 'TRACK', 'VIDEO', 'REELLO', 'MOVIE', 'TRANSFER', 'GAME'];
 
 function isPlajahUrl(u: URL): boolean {
   const here = typeof window !== 'undefined' ? window.location.origin : '';
@@ -50,6 +52,8 @@ export function parsePlajahUrl(raw: string): ChatEmbed | null {
   if (q.get('view') === 'transfer' && id) return { kind: 'TRANSFER', id };
   if (q.get('reello')) return { kind: 'REELLO', id: q.get('reello')! };
   if (q.get('video') && !type) return { kind: 'VIDEO', id: q.get('video')! };
+  if (parts.length === 2 && parts[0] === 'play' && /^[A-Za-z0-9]{6}$/.test(parts[1])) return { kind: 'GAME', id: parts[1].toUpperCase() };
+  if (q.get('join') && /^[A-Za-z0-9]{6}$/.test(q.get('join')!)) return { kind: 'GAME', id: q.get('join')!.toUpperCase() };
   if (parts.length === 2 && parts[1]) {
     if (parts[0] === 'transfer') return { kind: 'TRANSFER', id: parts[1] };
     if (parts[0] === 'reello') return { kind: 'REELLO', id: parts[1] };
@@ -96,13 +100,13 @@ export function embedForMessage(m: {
 }
 
 const KIND_WORD: Record<ChatEmbedKind, string> = {
-  ALBUM: 'Album', TRACK: 'Song', VIDEO: 'Video', REELLO: 'Reello', MOVIE: 'Cinema', TRANSFER: 'Files',
+  ALBUM: 'Album', TRACK: 'Song', VIDEO: 'Video', REELLO: 'Reello', MOVIE: 'Cinema', TRANSFER: 'Files', GAME: 'Game invite',
 };
 export const embedKindLabel = (k: ChatEmbedKind) => KIND_WORD[k] || 'Media';
 
 /** Room-list / notification line for a shared item. */
 export function embedPreviewLine(e: ChatEmbed): string {
-  const icon = e.kind === 'ALBUM' || e.kind === 'TRACK' ? '🎵' : e.kind === 'TRANSFER' ? '📁' : '🎬';
+  const icon = e.kind === 'ALBUM' || e.kind === 'TRACK' ? '🎵' : e.kind === 'TRANSFER' ? '📁' : e.kind === 'GAME' ? '🎲' : '🎬';
   return `${icon} ${e.title || embedKindLabel(e.kind)}`;
 }
 
@@ -114,6 +118,10 @@ export function embedShareUrl(e: ChatEmbed): string {
     case 'VIDEO': return buildShareUrl('video', e.id);
     case 'REELLO': return buildShareUrl('reello', e.id);
     case 'MOVIE': return buildShareUrl('movie', e.id);
+    case 'GAME': {
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://plajah.com';
+      return `${origin}/play/${encodeURIComponent(e.id)}`;
+    }
     case 'TRANSFER': {
       const origin = typeof window !== 'undefined' ? window.location.origin : 'https://plajah.com';
       return `${origin}/?view=transfer&id=${encodeURIComponent(e.id)}`;
@@ -128,5 +136,6 @@ export function cleanEmbed(e: ChatEmbed): ChatEmbed {
   if (e.title) out.title = e.title.slice(0, 200);
   if (e.subtitle) out.subtitle = e.subtitle.slice(0, 200);
   if (e.imageUrl && /^https?:\/\//.test(e.imageUrl)) out.imageUrl = e.imageUrl.slice(0, 1000);
+  if (e.game && /^[a-z]{2,20}$/.test(e.game)) out.game = e.game;
   return out;
 }

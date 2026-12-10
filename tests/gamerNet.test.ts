@@ -178,9 +178,18 @@ test('router: invite code, timeout forfeit, rematch swaps seats', async () => {
   try {
     const inv = (await h.call('alice', 'POST', '/private', { game: 'ttt' })).json;
     assert.match(inv.code, /^[A-Z0-9]{6}$/);
-    assert.equal((await h.call('alice', 'POST', '/join', { code: inv.code })).status, 409, 'cannot join own match');
+    const own = await h.call('alice', 'POST', '/join', { code: inv.code });
+    assert.equal(own.json.matchId, inv.matchId, 'tapping your own invite reopens your table');
+    assert.equal(own.json.host, true);
+    const peek = (await h.call('carol', 'GET', `/invite/${inv.code}`)).json;
+    assert.equal(peek.open, true); assert.equal(peek.game, 'ttt');
     const j = await h.call('bob', 'POST', '/join', { code: inv.code.toLowerCase() });
     assert.equal(j.json.matchId, inv.matchId);
+    // A third friend taps the same invite: without auto it's a 404, with auto they get a fresh lobby.
+    assert.equal((await h.call('carol', 'POST', '/join', { code: inv.code })).status, 404);
+    const late = (await h.call('carol', 'POST', '/join', { code: inv.code, auto: true })).json;
+    assert.equal(late.fresh, true); assert.match(late.code, /^[A-Z0-9]{6}$/); assert.notEqual(late.matchId, inv.matchId);
+    assert.equal((await h.call('carol', 'GET', `/invite/${inv.code}`)).json.open, false);
     h.tick(46_000);
     const m = (await h.call('bob', 'GET', `/match/${inv.matchId}`)).json.match;
     assert.equal(m.endReason, 'timeout'); assert.equal(m.winnerSeat, 1, 'alice (X) let her clock run out');

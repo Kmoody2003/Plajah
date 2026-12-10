@@ -19,8 +19,10 @@
 .pc-lg { --pc-w: 5.2rem; }
 @media (min-width: 640px) { .pc-md { --pc-w: 4.5rem; } .pc-lg { --pc-w: 6rem; } }
 .pc-red { color: var(--pc-red); }
-.pc-live { cursor: pointer; }
-.pc-live:hover { transform: translateY(calc(var(--pc-w) * -.14)); box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 calc(var(--pc-w) * .16) calc(var(--pc-w) * .3) rgba(0,0,0,.55); }
+.pc-live { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.pc-live:active { filter: brightness(.94); }
+/* Touch screens keep :hover after a tap, which left cards stuck half-raised; lift on hover only with a mouse. */
+@media (hover: hover) { .pc-live:hover { transform: translateY(calc(var(--pc-w) * -.14)); box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 calc(var(--pc-w) * .16) calc(var(--pc-w) * .3) rgba(0,0,0,.55); } }
 .pc-live:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
 .pc-dim { opacity: .38; filter: saturate(.5); }
 .pc-raised { transform: translateY(calc(var(--pc-w) * -.2)); box-shadow: 0 0 0 3px #fbbf24, 0 calc(var(--pc-w) * .2) calc(var(--pc-w) * .35) rgba(245,158,11,.35); }
@@ -108,7 +110,8 @@
 .pc-sheen { position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; mix-blend-mode: soft-light;
   background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.85) 47%, rgba(255,244,200,.6) 52%, transparent 68%);
   background-size: 260% 100%; background-position: 130% 0; transition: background-position .7s ease; }
-.pc-tier2:hover .pc-sheen, .pc-tier2.pc-raised .pc-sheen { background-position: -40% 0; }
+@media (hover: hover) { .pc-tier2:hover .pc-sheen { background-position: -40% 0; } }
+.pc-tier2.pc-raised .pc-sheen { background-position: -40% 0; }
 .pc-tier3 .pc-sheen { animation: pc-sheen 5.5s ease-in-out infinite; }
 .pc-tier3 { box-shadow: 0 0 0 1px rgba(255,236,170,.5) inset, 0 0 calc(var(--pc-w) * .22) color-mix(in srgb, var(--pc-accent) 45%, transparent), 0 calc(var(--pc-w) * .05) calc(var(--pc-w) * .14) rgba(0,0,0,.5) !important; }
 @keyframes pc-sheen { 0%, 55% { background-position: 130% 0; } 85%, 100% { background-position: -40% 0; } }
@@ -159,3 +162,14 @@
   .hand-spacer { display: block; height: calc(var(--hf-w, 3.7rem) * 1.4 + 2.6rem + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { .hf-slot { transition: none; } }
+
+/* Parlor tables on phones: taps act at once (no double-tap zoom wait), no grey tap flash, no text
+   selection or iOS callout on a long press, and the page still scrolls vertically past the felt. */
+.parlor-touch { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.parlor-touch button, .parlor-touch [role="button"] { touch-action: manipulation; }
+@media (pointer: coarse) {
+  .parlor-touch { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .parlor-touch input, .parlor-touch textarea { -webkit-user-select: text; user-select: text; }
+  /* Header chips and small controls get a finger-sized hit area (44px Apple / 48dp Android guidance). */
+  .parlor-touch .tap-chip { min-height: 40px; min-width: 40px; justify-content: center; }
+}

@@ -69,7 +69,9 @@ export const gamer = {
   pollQueue: (game: string) => call<{ status: 'idle' | 'waiting' | 'matched'; matchId?: string; waitedMs?: number }>('GET', `/queue?game=${encodeURIComponent(game)}`),
   leaveQueue: (game: string) => call<{ status: string; matchId?: string }>('DELETE', `/queue?game=${encodeURIComponent(game)}`),
   invite: (game: string) => call<{ matchId: string; code: string }>('POST', '/private', { game }),
-  join: (code: string) => call<{ matchId: string }>('POST', '/join', { code }),
+  join: (code: string, opts?: { auto?: boolean; game?: string }) => call<{ matchId: string; game?: string; code?: string; fresh?: boolean; host?: boolean; hostName?: string }>('POST', '/join', { code, ...opts }),
+  /** Public invite preview: who is hosting which game, and whether the seat is still open. */
+  invitePeek: (code: string) => call<{ code: string; game: string; host: string; hostPhoto: string; open: boolean; status: string }>('GET', `/invite/${encodeURIComponent(code)}`),
   match: (id: string) => call<MatchView>('GET', `/match/${encodeURIComponent(id)}`),
   move: (id: string, move: unknown, v: number) => call<MatchView>('POST', `/match/${encodeURIComponent(id)}/move`, { move, v }),
   resign: (id: string) => call<MatchView>('POST', `/match/${encodeURIComponent(id)}/resign`),

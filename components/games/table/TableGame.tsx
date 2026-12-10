@@ -2,7 +2,7 @@
 // local play against the CPU and server-refereed online matches (quick match, invite code, rematch). The rules
 // modules in services/gamerNet/games are shared with the server, so the board only offers moves the referee accepts.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Cpu, Globe, GraduationCap, Lightbulb, Palette, Sparkles, Trophy, Users } from 'lucide-react';
+import { Cpu, Globe, GraduationCap, Lightbulb, Palette, Sparkles, Trophy, Users } from 'lucide-react';
 import { gamer, isSignedIn, failed, type MatchView } from '../../../services/gamerNet/client';
 import { tableGame } from '../../../services/gamerNet/games/table';
 import { ChessBoard, CheckersBoard, DominoTable } from './TableBoards';
@@ -23,6 +23,8 @@ import ParlorLocker from '../cards/ParlorLocker';
 import { applyLedger, recordParlor, useNitro, useParlorLook } from '../../../services/gamerNet/cosmetics/store';
 import { NitroBurst, NitroToggle } from '../cards/NitroBurst';
 import { startParlorSync } from '../../../services/gamerNet/cosmetics/cloud';
+import GameInviteSheet from '../together/GameInviteSheet';
+import { auth } from '../../../services/firebase';
 
 
 const GAME_EMBLEM: Record<string, string> = {
@@ -51,7 +53,7 @@ function tipFor(game: string, view: string, you: number): string {
   return coachTip(game, view, you);
 }
 
-type TableProps = { gameId: string; onExit(): void; onOpenLeaderboard?(): void };
+type TableProps = { gameId: string; onExit(): void; onOpenLeaderboard?(): void; /** Seat me at this invite table on open (link, chat card, post). */ joinCode?: string };
 
 /** Table games (2 seats, vs CPU or online) and solo card games share one entry point. */
 export default function TableGame(p: TableProps) {
@@ -60,14 +62,13 @@ export default function TableGame(p: TableProps) {
   return <PairTable {...p} />;
 }
 
-function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
+function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }: TableProps) {
   const g = tableGame(gameId)!;
   const [learn, setLearn] = useState(false);
   const [coach, setCoach] = useState(() => isNewTo(gameId));
   const newHere = useMemo(() => isNewTo(gameId), [gameId, learn]); // eslint-disable-line react-hooks/exhaustive-deps
   const [screen, setScreen] = useState<Screen>('lobby');
   const [stage3d, setStage3d] = useState(true);
-  const [copied, setCopied] = useState(false);
   const [locker, setLocker] = useState(false);
   const [tourney, setTourney] = useState(false);
   const look = useParlorLook();
@@ -110,6 +111,9 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
   const [inviteCode, setInviteCode] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [netError, setNetError] = useState('');
+  const [freshNote, setFreshNote] = useState('');
+  const [signedIn, setSignedIn] = useState(isSignedIn());
+  useEffect(() => auth.onAuthStateChanged(u => setSignedIn(!!u && !u.isAnonymous)), []);
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(0);
   const skew = useRef(0);
@@ -182,6 +186,27 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
     if (failed(r)) { setNetError(r.error); return; }
     setInviteCode(''); setMatchId(r.matchId); setScreen('online');
   };
+  // Arriving from an invite link, a chat card or a post: sit down at once. A taken or expired seat
+  // opens a fresh table in the same game for this player (server `auto`), so a tap never dead-ends.
+  const arrived = useRef('');
+  useEffect(() => {
+    if (!arrivingCode || !signedIn || arrived.current === arrivingCode) return;
+    arrived.current = arrivingCode;
+    setNetError(''); setBusy(true);
+    void gamer.join(arrivingCode, { auto: true, game: g.id }).then(r => {
+      setBusy(false);
+      if (failed(r)) { setNetError(r.error); return; }
+      if (r.fresh && r.code) {
+        setInviteCode(r.code);
+        setFreshNote(r.hostName ? `${r.hostName}'s seat was already taken, so we opened a new ${g.title} table for you. Invite a friend:` : `That invite had expired, so we opened a new ${g.title} table for you. Invite a friend:`);
+      } else if (r.host) {
+        // Your own link: back to your open table (the code stays on screen to share).
+        setInviteCode(arrivingCode);
+      } else setInviteCode('');
+      setMv(null); setMatchId(r.matchId); setScreen('online');
+    });
+  }, [arrivingCode, signedIn, g.id, g.title]);
+
   const onlineMove = async (move: unknown) => {
     if (!m || !matchId || !myTurn || busy) return;
     setBusy(true);
@@ -223,21 +248,17 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
     screen === 'online' && m?.status === 'active' && clock > 0 && clock <= 15 ? 0.85 :
     screen !== 'lobby' ? 0.45 : 0.2;
 
-  const copyCode = () => {
-    if (!inviteCode) return;
-    void navigator.clipboard?.writeText(inviteCode).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {});
-  };
 
   return (
-    <div className={`relative min-h-full w-full overflow-hidden bg-gradient-to-b from-[#07110e] via-[#070e12] to-[#05080f] text-white${nitro ? ' nitro' : ''}${nitro && ((screen === 'cpu' && localTurn === 0) || (screen === 'online' && myTurn)) ? ' nitro-myturn' : ''}`} data-testid={`table-${g.id}`}>
+    <div className={`parlor-touch relative min-h-full w-full overflow-x-hidden bg-gradient-to-b from-[#07110e] via-[#070e12] to-[#05080f] text-white${nitro ? ' nitro' : ''}${nitro && ((screen === 'cpu' && localTurn === 0) || (screen === 'online' && myTurn)) ? ' nitro-myturn' : ''}`} data-testid={`table-${g.id}`}>
       {nitro && <NitroBurst
         fire={screen === 'cpu' && localOutcome && !localOutcome.draw && localOutcome.winnerSeat === 0 ? `cpu-${cpuGame.current}` : screen === 'online' && m?.status === 'done' && you >= 0 && m.winnerSeat === you ? `online-${matchId}` : ''}
         title={g.partnered ? 'TEAM WINS' : 'YOU WIN'} />}
       <VenueBackdrop venue={look.venue} stage3dEnabled={stage3d} tension={tension} className="pointer-events-none fixed inset-0 z-0" />
       {locker && <ParlorLocker onClose={() => setLocker(false)} />}
       {tourney && <TourneyHub gameId={g.id} gameTitle={g.title} onClose={() => setTourney(false)} onPlayMatch={id => { setTourney(false); setMv(null); setInviteCode(''); setMatchId(id); setScreen('online'); }} />}
-      <header className="relative z-10 flex items-center gap-2 border-b border-amber-400/20 bg-black/45 px-2.5 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-md sm:gap-3 sm:px-4 sm:py-3">
-        <button type="button" onClick={back} aria-label={screen === 'lobby' ? 'Back to games' : 'Leave table'} className="shrink-0 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-sm font-semibold transition hover:bg-white/15 sm:px-3">←<span className="hidden sm:inline"> {screen === 'lobby' ? 'Games' : 'Leave'}</span></button>
+      <header className="relative z-10 flex items-center gap-2 border-b border-amber-400/20 bg-black/45 py-2 pl-2.5 pr-14 sm:pr-16 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-md sm:gap-3 sm:px-4 sm:py-3">
+        <button type="button" onClick={back} aria-label={screen === 'lobby' ? 'Back to games' : 'Leave table'} className="tap-chip shrink-0 rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-sm font-semibold transition hover:bg-white/15 sm:px-3">←<span className="hidden sm:inline"> {screen === 'lobby' ? 'Games' : 'Leave'}</span></button>
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/35 bg-gradient-to-br from-amber-500/25 to-emerald-600/20 text-xl text-amber-200 shadow-inner sm:flex">
             {GAME_EMBLEM[g.id] ?? '★'}
@@ -247,15 +268,15 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
             <p className="hidden truncate text-xs text-white/60 sm:block">{g.blurb}</p>
           </div>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {howTo(g.id) && <button type="button" onClick={() => setLearn(true)} aria-label="How to play" title="How to play" className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-100 hover:bg-sky-500/25"><GraduationCap size={14} /><span className="hidden sm:inline">Rules</span></button>}
-          {screen === 'cpu' && <button type="button" onClick={() => setCoach(v => !v)} aria-pressed={coach} data-testid="coach-toggle" className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${coach ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100' : 'border-white/15 bg-black/40 text-white/70'}`}><Lightbulb size={14} /><span className="hidden sm:inline">Coach {coach ? 'on' : 'off'}</span></button>}
+        <div className="ml-auto flex min-w-0 shrink items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:shrink-0 sm:gap-2 sm:overflow-visible [&::-webkit-scrollbar]:hidden">
+          {howTo(g.id) && <button type="button" onClick={() => setLearn(true)} aria-label="How to play" title="How to play" className="tap-chip inline-flex items-center gap-1.5 rounded-full border border-sky-300/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-100 hover:bg-sky-500/25"><GraduationCap size={14} /><span className="hidden sm:inline">Rules</span></button>}
+          {screen === 'cpu' && <button type="button" onClick={() => setCoach(v => !v)} aria-pressed={coach} data-testid="coach-toggle" className={`tap-chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${coach ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100' : 'border-white/15 bg-black/40 text-white/70'}`}><Lightbulb size={14} /><span className="hidden sm:inline">Coach {coach ? 'on' : 'off'}</span></button>}
           <NitroToggle on={nitro} onChange={setNitro} />
-          <button type="button" onClick={() => setLocker(true)} data-testid="style-open" title="Decks and tables" className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/25"><Palette size={14} /><span className="hidden sm:inline">Style</span></button>
+          <button type="button" onClick={() => setLocker(true)} data-testid="style-open" title="Decks and tables" className="tap-chip inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/25"><Palette size={14} /><span className="hidden sm:inline">Style</span></button>
           {look.venue.stage3d && <button
             type="button"
             onClick={() => setStage3d(v => !v)}
-            className="hidden rounded-full border border-amber-300/25 bg-black/40 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-100/80 transition hover:bg-black/65 md:block"
+            className="tap-chip hidden rounded-full border border-amber-300/25 bg-black/40 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-100/80 transition hover:bg-black/65 md:block"
           >
             {stage3d ? '3D Lounge: On' : '3D Lounge: Off'}
           </button>}
@@ -278,6 +299,17 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
             <p className="mt-1 text-xs text-white/65">{g.blurb}</p>
           </div>
 
+          {arrivingCode && !signedIn && (
+            <div className="rounded-2xl border border-emerald-400/45 bg-emerald-950/60 p-4 text-center shadow-xl backdrop-blur-md" data-testid="invite-guest">
+              <p className="font-bold text-emerald-50">You've been invited to play {g.title} on Plajah</p>
+              <p className="mt-1 text-xs text-white/70">Sign in and you'll sit right down at your friend's table.</p>
+              <button type="button" onClick={() => void import('../../../services/backendService').then(m => m.loginWithGoogle()).catch(() => {})} data-testid="invite-signin"
+                className="mt-3 min-h-[48px] w-full rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 text-base font-black text-slate-950">Sign in to join</button>
+            </div>
+          )}
+          {arrivingCode && signedIn && busy && screen === 'lobby' && (
+            <div className="rounded-2xl border border-emerald-400/45 bg-black/55 p-4 text-center font-bold text-emerald-100 backdrop-blur-md" role="status">Taking your seat…</div>
+          )}
           {howTo(g.id) && (
             <button type="button" onClick={() => setLearn(true)} data-testid="howto-open" className={`flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left font-bold backdrop-blur-md transition ${newHere ? 'border-sky-300/60 bg-sky-500/20 shadow-lg shadow-sky-500/10 hover:bg-sky-500/30' : 'border-white/15 bg-black/40 hover:border-sky-300/40 hover:bg-black/55'}`}>
               <GraduationCap size={22} className="shrink-0 text-sky-300" />
@@ -301,7 +333,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
               <span className="block text-xs font-medium opacity-80">{g.partnered ? 'You and a CPU partner against two CPUs' : g.id === 'holdem' ? 'Practice table — play chips only, not rated' : g.id === 'hearts' ? 'You against three CPUs — not rated' : 'Practice table — not rated'}</span>
             </span>
           </button>
-          {isSignedIn() ? (
+          {signedIn ? (
             <>
               {searching ? (
                 <div className="rounded-2xl border border-emerald-400/35 bg-black/50 p-4 text-center backdrop-blur-md">
@@ -322,7 +354,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
                 <Users size={22} className="shrink-0 text-amber-300" />
                 <span>
                   <span className="block text-base">Invite a friend</span>
-                  <span className="block text-xs font-normal text-white/65">Get a 6-letter table code · friendly, not rated</span>
+                  <span className="block text-xs font-normal text-white/65">Send a link in Plajah chat or a text · they tap and play · not rated</span>
                 </span>
               </button>
               <div className="flex gap-2 rounded-2xl border border-white/15 bg-black/40 p-2 backdrop-blur-md">
@@ -363,13 +395,9 @@ function PairTable({ gameId, onExit, onOpenLeaderboard }: TableProps) {
       {screen === 'online' && (
         <div className="relative z-10 px-3 pt-2 sm:p-5">
           {inviteCode && m?.status === 'waiting' && (
-            <div className="mx-auto mb-4 max-w-md rounded-2xl border border-amber-400/40 bg-black/55 p-5 text-center shadow-2xl backdrop-blur-md" data-testid="code-card">
-              <div className="text-xs font-bold uppercase tracking-[0.2em] text-amber-300/80">Share this table code</div>
-              <div className="my-2 font-mono text-3xl font-black tracking-[0.32em] text-amber-100">{inviteCode}</div>
-              <button type="button" onClick={copyCode} className="mx-auto mb-2 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold hover:bg-white/20">
-                {copied ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy code</>}
-              </button>
-              <div className="text-xs text-white/65">Waiting for your friend to sit down…</div>
+            <div className="mb-4" data-testid="code-card">
+              {freshNote && <p className="mx-auto mb-2 max-w-md rounded-xl border border-sky-400/40 bg-sky-950/60 px-3 py-2 text-center text-sm text-sky-100">{freshNote}</p>}
+              <GameInviteSheet invite={{ code: inviteCode, game: g.id, title: g.title, host: m.cards?.[0]?.name || auth.currentUser?.displayName || 'A friend' }} />
             </div>
           )}
           {m?.status === 'done' && (

@@ -12000,6 +12000,42 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
             }
           } catch {}
         }
+        // Game invite link: /play/:code previews as "<host> has invited you to play <game> with them on
+        // Plajah" in texts, chats and socials. The match lives in the gamer store, so ask our own
+        // public /api/gamer/invite endpoint (loopback) rather than reading Firestore here.
+        if (pathParts[0] === 'play' && pathParts[1] && /^[A-Za-z0-9]{6}$/.test(pathParts[1])) {
+          try {
+            const code = pathParts[1].toUpperCase();
+            const titles: Record<string, string> = { chess: 'Chess', checkers: 'Checkers', dominoes: 'Dominoes', spades: 'Spades', euchre: 'Euchre', bidwhist: 'Bid Whist', tunk: 'Tunk', hearts: 'Hearts', holdem: "Texas Hold'em" };
+            const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 2500);
+            const r = await fetch(`http://127.0.0.1:${process.env.PORT || '3000'}/api/gamer/invite/${code}`, { signal: ctl.signal }).catch(() => null);
+            clearTimeout(timer);
+            const inv = r && r.ok ? await r.json().catch(() => null) as { game?: string; host?: string } | null : null;
+            const gameName = (inv?.game && titles[inv.game]) || 'a game';
+            const title = `${inv?.host || 'A friend'} has invited you to play ${gameName} with them on Plajah`;
+            const desc = 'Tap to join the table — no download, plays right in your browser.';
+            const host = publicHost(req);
+            const safeT = htmlEscape(title); const safeD = htmlEscape(desc); const safeH = htmlEscape(host); const safeC = htmlEscape(code);
+            const image = `https://${safeH}/og-default.png`;
+            const playMeta = `
+    <title>${safeT}</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Plajah" />
+    <meta property="og:title" content="${safeT}" />
+    <meta property="og:description" content="${safeD}" />
+    <meta property="og:image" content="${image}" />
+    <meta property="og:url" content="https://${safeH}/play/${safeC}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@plajah" />
+    <meta name="twitter:title" content="${safeT}" />
+    <meta name="twitter:description" content="${safeD}" />
+    <meta name="twitter:image" content="${image}" />
+    <meta name="description" content="${safeD}" />`;
+            html = html.replace(/[ \t]*<meta\s+(?:property|name)="(?:og:[^"]*|twitter:[^"]*)"[^>]*\/?>\s*/gi, '');
+            html = html.replace(/<title>[\s\S]*?<\/title>/i, '');
+            html = html.replace('</head>', `${playMeta}\n</head>`);
+          } catch {}
+        }
         // Org home-screen address: /org/:id gets the org's own manifest, iOS icon and title so
         // "Add to Home Screen" / "Install" makes the church's icon, not Plajah's (services/orgAppIcon.ts).
         if (pathParts[0] === 'org' && pathParts[1] && pathParts.length === 2 && ORG_ID_RE.test(pathParts[1])) {

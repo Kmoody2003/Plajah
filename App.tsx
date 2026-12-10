@@ -916,6 +916,8 @@ const App: React.FC = () => {
   }
   const pitchInitialView: AppView =
     channelShareOnLoad            ? 'LIVE_HUB'           :
+    // Game invite links (/play/CODE, ?join=CODE) open Games, which seats the friend at the table.
+    (/^\/play\/[A-Za-z0-9]{6}\/?$/.test(window.location.pathname) || /^[A-Za-z0-9]{6}$/.test(searchParamsOnLoad.get('join') || '')) ? 'GAMES' :
     callinParam                   ? 'PODCAST_CALLIN'     :
     listenParam                   ? 'PODCAST_LISTEN'     :
     roomParam                     ? 'ROOM'               :
@@ -952,13 +954,13 @@ const App: React.FC = () => {
   const hasDeepLink = (() => {
     if (channelShareOnLoad) return true;
     const sp = new URLSearchParams(window.location.search);
-    if (['id', 'type', 'reello', 'video', 'v', 'org', 'elevate', 'debate', 'club', 'livestream', 'stream', 'room', 'callin', 'listen', 'invite', 'pitch', 'view', 'law', 'g', 'atlas', 'party', 'collection', 'film', 'channel', 'ch', 'plajahId'].some(k => sp.get(k))) return true;
+    if (['id', 'type', 'reello', 'video', 'v', 'org', 'elevate', 'debate', 'club', 'livestream', 'stream', 'room', 'callin', 'listen', 'invite', 'pitch', 'view', 'law', 'g', 'atlas', 'party', 'collection', 'film', 'channel', 'ch', 'plajahId', 'join'].some(k => sp.get(k))) return true;
     if (/^#g\//.test(window.location.hash)) return true;
     // /link (TV sign-in approval) must not bounce a signed-out visitor to LANDING — they may
     // need to sign in on the phone first and then approve, and losing the ?c= code mid-flow
     // means walking back to the television for a new one.
     if (window.location.pathname.startsWith('/link')) return true;
-    return /^\/(profile|release|event|clubs|athlete|book|artist|reello|video|party|share|channel|ch)(\/|$)/.test(window.location.pathname);
+    return /^\/(profile|release|event|clubs|athlete|book|artist|reello|video|party|share|channel|ch|play)(\/|$)/.test(window.location.pathname);
   })();
 
   // A browser reload resumes the screen the person was on (see launchTarget.readResumeView);

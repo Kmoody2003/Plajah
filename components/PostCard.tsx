@@ -37,6 +37,7 @@ import { useGateAccess, SanctuaryGateLock } from './sanctuary/SanctuaryGate';
 const CommunityNoteBadge = lazy(() => import('./notes/CommunityNotes'));
 const GameEmbedCard = lazy(() => import('./games/social/GameEmbedCard'));
 const LiveGameCard = lazy(() => import('./liveGames/LiveGameCard'));
+const GameInvitePostCard = lazy(() => import('./games/together/GameInviteCard'));
 const ShowPostCard = lazy(() => import('./photo/show/ShowPostCard'));
 import { TYPE } from '../src/lib/designSystem';
 import { isActiveToday, formatTodayCountdown, todayProgress } from '../services/todayPosts';
@@ -1016,6 +1017,15 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
             <Suspense fallback={null}>
               <LiveGameCard embed={post.liveGameEmbed} />
             </Suspense>
+          )}
+
+          {/* Parlor game invite — tap Join and you're seated (or a fresh lobby opens if the seat was taken) */}
+          {post.gameInviteEmbed?.code && (
+            <div className="mt-3">
+              <Suspense fallback={null}>
+                <GameInvitePostCard code={post.gameInviteEmbed.code} game={post.gameInviteEmbed.game} host={post.gameInviteEmbed.host || post.authorName} mine={!!auth.currentUser && auth.currentUser.uid === post.authorId} />
+              </Suspense>
+            </div>
           )}
 
           {/* Embedded Album Player */}

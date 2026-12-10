@@ -1162,9 +1162,19 @@ body.has-theme-bg::after {
 }
 
 /* Spatialized UI Effects */
-.spatial-root {
+/* Perspective + preserve-3d on the app's main scroll container knocks Chrome on Android off threaded
+   (compositor) scrolling, so swipes stall whenever the page is busy, and it makes this box the
+   containing block for every `position: fixed` overlay inside it. Phones and tablets (touch) only get
+   it while spatial mode is on; desktop mice keep the original depth. */
+.spatial-root.is-spatial {
   perspective: 2000px;
   transform-style: preserve-3d;
+}
+@media (hover: hover) and (pointer: fine) {
+  .spatial-root {
+    perspective: 2000px;
+    transform-style: preserve-3d;
+  }
 }
 
 .is-spatial .spatial-layer-back {
