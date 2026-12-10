@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadTexTwin } from './texTwin';
 
 export interface HeroBridgeOptions {
   start: THREE.Vector3;
@@ -25,7 +26,7 @@ function loadTex(
   repX = 1,
   repY = 1,
 ): THREE.Texture {
-  const t = texLoader.load(TEX_BASE + file);
+  const t = loadTexTwin(texLoader, TEX_BASE + file);
   t.wrapS = THREE.RepeatWrapping;
   t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repX, repY);

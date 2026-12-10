@@ -2,6 +2,7 @@
 // walls up to the street, Jersey barriers along the medians, and an overpass for every surface street that crosses the trench. The terrain is cut away over the trench by the
 // street mask's alpha (the terrain shader discards there), so the trench is real geometry seen through a hole in the ground.
 import * as THREE from 'three';
+import { loadTexTwin } from './texTwin';
 
 export interface TrenchLine { c: string; half: number; xz: number[][]; y: number[]; depth: number[] }
 export interface TrenchOpts {
@@ -16,7 +17,7 @@ export interface Trench { group: THREE.Group; surfaces: THREE.Mesh[]; overpasses
 const TEX = '/games/apex/tex/';
 function concrete(color: number): THREE.MeshStandardMaterial {
   const tl = new THREE.TextureLoader();
-  const t = (f: string, srgb: boolean): THREE.Texture => { const x = tl.load(TEX + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
+  const t = (f: string, srgb: boolean): THREE.Texture => { const x = loadTexTwin(tl, TEX + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
   return new THREE.MeshStandardMaterial({ color, map: t('ground_concrete_sidewalk.png', true), normalMap: t('ground_concrete_sidewalk_normal.png', false), roughness: 0.92, side: THREE.DoubleSide });
 }
 

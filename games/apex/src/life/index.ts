@@ -8,6 +8,7 @@ import { LifeSim } from './lifeSim';
 import { lifeExtras } from './places';
 import type { BuildingIn, Register, StreetIn } from './register';
 import { LANES as LANE_NAMES } from './names';
+import { regionJson } from '../regionJson';
 
 export { LifeSim } from './lifeSim';
 export type { Whereabouts } from './lifeSim';
@@ -37,7 +38,7 @@ export function lifeFromFiles(f: LifeFiles, seed = 'apex-1'): LifeSim {
 
 /** fetch the files from the region folder and build (the game's path): the register is built in a worker when one can be started */
 export async function loadLife(base: string, seed?: string): Promise<LifeSim> {
-  const get = (n: string): Promise<unknown> => fetch(base + n).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const get = (n: string): Promise<unknown> => regionJson(base + n);   // shared with region.ts: city.json downloads once
   const [city, streets, zones, riverfront, shoreline, userStreets] = await Promise.all(LIFE_FILES.map(get));
   const files: LifeFiles = { city: (city as LifeFiles['city']) ?? { items: [] }, streets: (streets as StreetIn[]) ?? [], zones: zones as LifeFiles['zones'], riverfront: riverfront as LifeFiles['riverfront'], shoreline: shoreline as LifeFiles['shoreline'], userStreets: userStreets as LifeFiles['userStreets'] };
   if (typeof Worker !== 'undefined') {

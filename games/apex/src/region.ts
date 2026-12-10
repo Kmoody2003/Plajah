@@ -178,6 +178,7 @@ import { layoutAirport } from './sim/airport';
 import { airportKeepOut, blocksAirfield, keepOut, routeAround, sdBox, type KeepBox, type KeepOut } from './sim/airfieldClear';
 import { designAirfield } from './air/airfield';
 import { buildPortDistrict, carvePlatform, inPort, type PortData } from './portDistrict';
+import { regionJson } from './regionJson';
 import { injectRoadPbr, roadUniforms, loadRoadPbr, loadPbr1K, roadRipples, createUsRoadTexture } from './roadpbr';
 import { buildWildlifeWorld, type WildlifeWorld } from './wildlifeWorld';
 loadRoadPbr();
@@ -2967,12 +2968,14 @@ async function buildCivic(): Promise<void> {
   (window as unknown as { civicSpots: unknown }).civicSpots = civicSpots;
   console.log('civic riverfront', JSON.stringify(d.counts));
 }
+// city.json (~2.4 MB) is read by the ground grading, the pads, buildCity and the town's life: one download and one parse, shared (regionJson.ts).
+const cityJson = (): Promise<{ items: CityItem[] } | null> => regionJson<{ items: CityItem[] }>(BASE + 'city.json');
 async function buildCity(): Promise<void> {
-  const res = await fetch(BASE + 'city.json');
-  if (!res.ok) return;
+  const cityData = await cityJson();
+  if (!cityData) return;
   // the new Ironworks runs through the old yards: a building whose footprint (w x d, the world footprint) touches its course is left out (downtown and the
   // other circuits are not touched)
-  cityItems = ((await res.json()) as { items: CityItem[] }).items.filter((it) => {
+  cityItems = cityData.items.filter((it) => {
     if (venues?.data.arena.replacesSlug && it.slug === venues.data.arena.replacesSlug) return false;   // Ironport Arena is now the enterable venue (venues/arena.ts)
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, c = Math.cos(it.rotY), sn = Math.sin(it.rotY);
     if (airfieldBlocked(cx, cz, Math.hypot(it.w, it.d) / 2, it.h)) return false;       // nothing on the airfield or up into its approach (the hotel and farm by the runway)
@@ -9353,7 +9356,7 @@ async function boot(): Promise<void> {
   {
     // the simulation layer: plan the rails and the airfield on the ground as it is, then grade the ground for them
     const cityRuns = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
-    const tall = await fetch(BASE + 'city.json').then((x) => (x.ok ? x.json() : null)).then((d: { items: CityItem[] } | null) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
+    const tall = await cityJson().then((d) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
     simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
     carveSim(simPlan, heights, meta.width, meta.height, meta.mpp);
   }
@@ -9381,7 +9384,7 @@ async function boot(): Promise<void> {
   }
   {
     // flat graded pads under every large building and parking lot (pads.ts); houses sit on their small lots as the ground lies
-    const cj = await fetch(BASE + 'city.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { items: CityItem[] } | null;
+    const cj = await cityJson();
     const pads: Pad[] = [];
     for (const it of cj?.items ?? []) if (Math.max(it.w, it.d) >= 24) pads.push({ x: it.bx ?? it.x, z: it.bz ?? it.z, w: it.w, d: it.d, rot: it.rotY });   // w, d are the world footprint (as groundMin reads them)
     for (const l of (parkingData ?? []) as number[][]) pads.push({ x: l[0], z: l[1], w: l[2], d: l[3], rot: l[4] });

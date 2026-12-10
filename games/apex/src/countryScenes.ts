@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildCoveredBridge, coveredBridgeStone, metreUV } from './library/coveredBridge';
 import { GRID } from './grid';
 import { crossSlopes, roadBed, SURFACE_LIFT } from '../../../services/civil/grade';
+import { loadTexTwin } from './texTwin';
 
 /**
  * Countryside set pieces for the reference shots (docs/apex-elohim/reference-scenes.md):
@@ -349,7 +350,7 @@ export function buildCountryScenes(o: {
   // driveways: brushed concrete, no markings, a touch below the street surface so the street wins where they meet at the curb
   const driveMat = (() => {
     const tl = new THREE.TextureLoader(), T = '/games/apex/tex/';
-    const t = (f: string, srgb: boolean): THREE.Texture => { const x = tl.load(T + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
+    const t = (f: string, srgb: boolean): THREE.Texture => { const x = loadTexTwin(tl, T + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
     return new THREE.MeshStandardMaterial({ map: t('ground_concrete_sidewalk.png', true), normalMap: t('ground_concrete_sidewalk_normal.png', false), roughnessMap: t('ground_concrete_sidewalk_roughness.png', false), color: 0xd9d6cf, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   })();
   const edgeMat = new THREE.MeshStandardMaterial({ map: noiseTex([112, 100, 70], 70, false, 1, 1), roughness: 1 });
@@ -752,7 +753,7 @@ export function buildCountryScenes(o: {
     }
     if (wallIdx.length) {
       const tl = new THREE.TextureLoader(), T = '/games/apex/tex/';
-      const t = (f: string, srgb: boolean): THREE.Texture => { const x = tl.load(T + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
+      const t = (f: string, srgb: boolean): THREE.Texture => { const x = loadTexTwin(tl, T + f); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; x.anisotropy = 4; return x; };
       const wm = new THREE.MeshStandardMaterial({ map: t('tex-shared-15-concrete-boardformed_base.png', true), normalMap: t('tex-shared-15-concrete-boardformed_normal.png', false), roughnessMap: t('tex-shared-15-concrete-boardformed_roughness.png', false), color: 0xc9c5bc, roughness: 0.92, side: THREE.DoubleSide });
       const wg = new THREE.BufferGeometry(); wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3)); wg.setAttribute('uv', new THREE.Float32BufferAttribute(wallUv, 2)); wg.setIndex(wallIdx); wg.computeVertexNormals();
       const w = new THREE.Mesh(wg, wm); w.name = 'country-retaining-walls'; w.castShadow = true; w.receiveShadow = true; group.add(w);

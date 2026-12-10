@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { catchFence, type FencePoint } from '../catchFence';
 import { detailedStand, pitGarage } from '../trackArchitecture';
 import { TRACK_HALF, TUNNEL_CUT, cliffSurface, indexTrack, type TrackDesign } from './cliffTrack';
+import { loadTexTwin } from '../texTwin';
 
 export interface CircuitCorner {
   n?: number;
@@ -59,7 +60,7 @@ const COLS = 5;
 const texLoader = new THREE.TextureLoader();
 
 function loadPbrTex(file: string, isColor: boolean, repeat: boolean | number = true): THREE.Texture {
-  const tex = texLoader.load(TEX_BASE + file);
+  const tex = loadTexTwin(texLoader, TEX_BASE + file);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.anisotropy = 8;
   if (repeat) {
