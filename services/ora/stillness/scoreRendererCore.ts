@@ -10,7 +10,17 @@
 
 import { AetherHall } from './aetherHall';
 import { SanctuaryBowlEngine, type SanctuaryVoiceKind } from './sanctuaryBowls';
-import { CHANNEL_RIGS, type ChannelRigId } from './channelInstruments';
+import { CHANNEL_RIGS, type ChannelRigId, type ChannelRigSpec } from './channelInstruments';
+
+/**
+ * Extra instrument rigs registered by another score (e.g. the Kith Quest game score) so it can render
+ * on this engine with its own chairs. The FAST channels never register any, so they only see CHANNEL_RIGS.
+ */
+const EXTRA_RIGS = new Map<string, ChannelRigSpec>();
+export function registerScoreRigs(specs: Record<string, ChannelRigSpec>): void {
+  for (const [id, spec] of Object.entries(specs)) EXTRA_RIGS.set(id, spec);
+}
+const rigSpec = (id: ChannelRigId): ChannelRigSpec => EXTRA_RIGS.get(id) ?? CHANNEL_RIGS[id];
 import type { EndlessScore, ScoreEvent, ScoreMovement } from './scoreComposer';
 import { DEFAULT_TUNING, type SoundTuning } from './soundTuning';
 
@@ -83,7 +93,7 @@ const STEM_FADE_SEC = 1.5;
 
 /** Fold a note into a rig's range by octaves (fallback voices have their own ranges). */
 function foldToRig(note: number, id: ChannelRigId): number {
-  const spec = CHANNEL_RIGS[id];
+  const spec = rigSpec(id);
   let n = note;
   while (n > spec.ceiling) n -= 12;
   while (n < spec.floor) n += 12;
@@ -282,7 +292,7 @@ export class ScoreRendererCore {
 
   private ensureRig(id: ChannelRigId, mov: ScoreMovement | null, nowSec: number): ActiveRig {
     let rig = this.rigs.get(id);
-    const spec = CHANNEL_RIGS[id];
+    const spec = rigSpec(id);
     if (!rig) {
       const inst = new WebAssembly.Instance(this.mod, {});
       const x = inst.exports as unknown as WasmExports;
@@ -323,7 +333,7 @@ export class ScoreRendererCore {
   }
 
   private knobScale(id: ChannelRigId): number {
-    const spec = CHANNEL_RIGS[id];
+    const spec = rigSpec(id);
     const v = this.tuning[spec.knob];
     const val = typeof v === 'number' && Number.isFinite(v) ? v : 0.75;
     // Normalize relative to DEFAULT_TUNING so defaults sit at 1.0× calibrated orchestral balance
@@ -393,7 +403,7 @@ export class ScoreRendererCore {
 
       // Pure-DSP Sanctuary Sound-Healing voices (crystalBowl, tibetanBowl, breathDrone, softPulse)
       if (isSanctuaryRig(e.rig)) {
-        const spec = CHANNEL_RIGS[e.rig];
+        const spec = rigSpec(e.rig);
         this.bowls.scheduleNote(
           e.rig,
           e.note,
@@ -413,7 +423,7 @@ export class ScoreRendererCore {
     // Skipping silent WASM engines saves 50-75% Worker CPU with ZERO audible difference.
     const activeList: Array<{ rig: ActiveRig; gainL: number; gainR: number; revSend: number; echSend: number }> = [];
     for (const rig of this.rigs.values()) {
-      const spec = CHANNEL_RIGS[rig.id];
+      const spec = rigSpec(rig.id);
       const tailEnd = rig.lastNoteEndSec + tailWindowSec(spec.engine);
       if (!chunkActiveWasm.has(rig.id) && startSec > tailEnd) continue;
       if (rig.syncedFrame < startFrame) {

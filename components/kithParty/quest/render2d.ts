@@ -5,7 +5,7 @@
  */
 import {T, TILE, type Biome} from './level';
 import {MOVE, isEnemy, playerLashBox, type QuestState, type Ent, type Shot} from './sim';
-import {characterById, portrait} from '../catalog';
+import {questCharacter, questPortrait} from './roster';
 
 const CHUNK = 16;
 const VIEW_W = 960;
@@ -15,7 +15,7 @@ interface Palette {
  earthTop: string; earth: string; earthDeep: string; rim: string; lip: string; lipHi: string; blade: string;
  ledge: string; ledgeHi: string; accent: string; light: string;
  ray: string; cloudHi: string; cloudLo: string; bloom: string; water: string;
- ambient: 'fireflies' | 'mist' | 'embers' | 'pollen' | 'starlight';
+ ambient: 'fireflies' | 'mist' | 'embers' | 'pollen' | 'starlight' | 'bubbles' | 'snow' | 'petals';
 }
 const PAL: Record<Biome, Palette> = {
  moss: {
@@ -45,6 +45,55 @@ const PAL: Record<Biome, Palette> = {
   ledge: '#7d563c', ledgeHi: '#f0c482', accent: '#ffe680', light: '#fff8d4',
   ray: 'rgba(255,240,165,.18)', cloudHi: 'rgba(255,252,235,.64)', cloudLo: 'rgba(105,165,175,.32)', bloom: '#ff9ec4', water: 'rgba(110,235,210,.30)',
   ambient: 'pollen',
+ },
+ lagoon: {
+  sky: ['#1f7fa6', '#7fd4d8', '#ffd9a8'], far: '#5fa9b8', mid: '#2f7f8a', near: '#164a55', fog: 'rgba(210,255,250,.16)',
+  earthTop: '#e8c890', earth: '#b98c62', earthDeep: '#5d4433', rim: '#3a2a22', lip: '#f4ddb0', lipHi: '#fff6dc', blade: '#58c79a',
+  ledge: '#9a6c4a', ledgeHi: '#f0caa0', accent: '#9ff7ff', light: '#fff8e0',
+  ray: 'rgba(255,250,220,.16)', cloudHi: 'rgba(255,255,255,.62)', cloudLo: 'rgba(120,190,205,.32)', bloom: '#ff9ab8', water: 'rgba(60,200,215,.42)',
+  ambient: 'bubbles',
+ },
+ frost: {
+  sky: ['#18234f', '#4a6aa8', '#c8b8e8'], far: '#7c8fc4', mid: '#4d5f94', near: '#24305c', fog: 'rgba(225,240,255,.16)',
+  earthTop: '#8aa0c8', earth: '#5a6a98', earthDeep: '#283358', rim: '#1b2240', lip: '#f4f9ff', lipHi: '#ffffff', blade: '#d8ecff',
+  ledge: '#7d86a8', ledgeHi: '#e8f2ff', accent: '#bff3ff', light: '#f4fbff',
+  ray: 'rgba(220,240,255,.12)', cloudHi: 'rgba(235,240,255,.34)', cloudLo: 'rgba(60,80,140,.34)', bloom: '#9fe8ff', water: 'rgba(150,220,255,.36)',
+  ambient: 'snow',
+ },
+ orchard: {
+  sky: ['#4f8fc8', '#a8d8e8', '#ffe8c8'], far: '#8fb8a8', mid: '#5f9070', near: '#2e5640', fog: 'rgba(255,240,235,.15)',
+  earthTop: '#7a5a3e', earth: '#5a4030', earthDeep: '#2a1d18', rim: '#1d1410', lip: '#6cc860', lipHi: '#d8ffa0', blade: '#86dc6e',
+  ledge: '#a8743c', ledgeHi: '#ffd48a', accent: '#ffcf6a', light: '#fffaf0',
+  ray: 'rgba(255,245,220,.16)', cloudHi: 'rgba(255,255,255,.6)', cloudLo: 'rgba(150,190,210,.3)', bloom: '#ffb0d0', water: 'rgba(110,210,220,.3)',
+  ambient: 'petals',
+ },
+ dream: {
+  sky: ['#0b0a2a', '#2a2560', '#6a4f8e'], far: '#3a3a78', mid: '#232458', near: '#121236', fog: 'rgba(190,170,255,.13)',
+  earthTop: '#4a4a7a', earth: '#30305a', earthDeep: '#16162e', rim: '#0c0c20', lip: '#5fb08e', lipHi: '#c8ffe4', blade: '#7fd6b0',
+  ledge: '#5a4a72', ledgeHi: '#c8b0f0', accent: '#c8b0ff', light: '#f0e8ff',
+  ray: 'rgba(200,180,255,.10)', cloudHi: 'rgba(210,195,255,.2)', cloudLo: 'rgba(40,30,90,.36)', bloom: '#ffd8f0', water: 'rgba(120,110,210,.38)',
+  ambient: 'fireflies',
+ },
+ ember: {
+  sky: ['#1a0a12', '#5a1a1e', '#e8683a'], far: '#5a2a2a', mid: '#38181c', near: '#1a0c10', fog: 'rgba(255,120,60,.12)',
+  earthTop: '#4a3438', earth: '#2e2024', earthDeep: '#140c0e', rim: '#0a0507', lip: '#6a4a48', lipHi: '#ff9a5a', blade: '#8a5a4a',
+  ledge: '#4a3434', ledgeHi: '#ff8a4a', accent: '#ffb060', light: '#ffd8a0',
+  ray: 'rgba(255,140,70,.10)', cloudHi: 'rgba(255,150,110,.2)', cloudLo: 'rgba(50,15,20,.42)', bloom: '#ff8a3a', water: 'rgba(255,120,40,.5)',
+  ambient: 'embers',
+ },
+ cloud: {
+  sky: ['#5aa0e8', '#a8d4ff', '#fff0f4'], far: '#d8e8ff', mid: '#b8d0f4', near: '#8fb0e0', fog: 'rgba(255,255,255,.24)',
+  earthTop: '#f8fbff', earth: '#d8e4f8', earthDeep: '#a8b8dc', rim: '#8898c4', lip: '#ffffff', lipHi: '#ffffff', blade: '#ffe6a8',
+  ledge: '#f0f4ff', ledgeHi: '#ffffff', accent: '#ffe6a8', light: '#ffffff',
+  ray: 'rgba(255,250,235,.2)', cloudHi: 'rgba(255,255,255,.75)', cloudLo: 'rgba(170,200,240,.34)', bloom: '#ffd76a', water: 'rgba(170,210,255,.3)',
+  ambient: 'pollen',
+ },
+ heart: {
+  sky: ['#0a0614', '#2a1440', '#a8486a'], far: '#3a2450', mid: '#251838', near: '#120c1e', fog: 'rgba(255,190,120,.12)',
+  earthTop: '#6a5468', earth: '#43344a', earthDeep: '#1c1424', rim: '#0e0914', lip: '#c8a060', lipHi: '#ffe0a0', blade: '#b08a50',
+  ledge: '#6a4a3a', ledgeHi: '#e8b47a', accent: '#ffd27a', light: '#fff0c8',
+  ray: 'rgba(255,200,130,.13)', cloudHi: 'rgba(255,190,200,.18)', cloudLo: 'rgba(30,15,45,.4)', bloom: '#ffcf7a', water: 'rgba(180,140,230,.3)',
+  ambient: 'embers',
  },
  starwell: {
   sky: ['#061024', '#143359', '#2b6782'], far: '#1c4469', mid: '#112a46', near: '#091829', fog: 'rgba(120,235,245,.11)',
@@ -80,11 +129,11 @@ export interface QuestRenderer { render(s: QuestState, dt: number): void; resize
 export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): QuestRenderer {
  const ctx = canvas.getContext('2d', { alpha: false })!;
  const level = s0.level, pal = PAL[level.biome];
- const char = characterById(s0.player.character);
+ const char = questCharacter(s0.player.character);
  const traits = s0.player.traits;
- const sprite = new Image(); sprite.decoding = 'async'; sprite.src = portrait(char);
+ const sprite = new Image(); sprite.decoding = 'async'; sprite.src = questPortrait(char);
  let spriteReady = false; sprite.onload = () => { spriteReady = true; };
- const glow = { warm: glowSprite('#ffd28a'), cool: glowSprite('#9ff7e8'), kith: glowSprite(traits.glow), red: glowSprite('#ff5a6e'), white: glowSprite('#ffffff'), violet: glowSprite('#c79bff') };
+ const glow = { warm: glowSprite('#ffd28a'), cool: glowSprite('#9ff7e8'), kith: glowSprite(traits.glow), red: glowSprite('#ff5a6e'), white: glowSprite('#ffffff'), violet: glowSprite('#c79bff'), ember: glowSprite('#ff7a30') };
  let scale = 1, vw = VIEW_W, vh = 540, dpr = 1;
  const cam = { x: s0.player.x - 300, y: s0.player.y - 300, look: 0, shake: 0, sx: 0, sy: 0 };
  const particles: Particle[] = [];
@@ -116,8 +165,10 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
  /* --------------------------- terrain bake -------------------------- */
  function tile(s: QuestState, c: number, r: number) { if (c < 0 || c >= level.w) return T.SOLID; if (r < 0) return T.EMPTY; if (r >= level.h) return T.SOLID; return s.tiles[r * level.w + c]; }
  const baseTile = (c: number, r: number) => { if (c < 0 || c >= level.w) return T.SOLID; if (r < 0) return T.EMPTY; if (r >= level.h) return T.SOLID; return level.tiles[r * level.w + c]; };
- const isGround = (v: number) => v === T.SOLID;
- const openAbove = (v: number) => v === T.EMPTY || v === T.ONEWAY || v === T.SPIKES || v === T.BRICK || v === T.BOX || v === T.CRUMBLE;
+ const isGround = (v: number) => v === T.SOLID || v === T.ICE;
+ const openAbove = (v: number) => v === T.EMPTY || v === T.ONEWAY || v === T.SPIKES || v === T.BRICK || v === T.BOX || v === T.CRUMBLE || v === T.WATER || v === T.LAVA;
+ /** Masonry biomes paint their ground as cut stone. */
+ const stony = level.biome === 'keep' || level.biome === 'starwell' || level.biome === 'heart' || level.biome === 'ember';
  function surfaceDepth(c: number, r: number) { let d = 0; while (d < 8 && isGround(baseTile(c, r - d - 1))) d++; return d; }
 
  function bakeChunk(cx: number, cy: number) {
@@ -140,17 +191,27 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
     const gr = g.createLinearGradient(0, y, 0, y + TILE); gr.addColorStop(0, shade(d)); gr.addColorStop(1, shade(d + 1));
     g.fillStyle = gr;
     g.fillRect(x - .5, y - .5, TILE + 1, TILE + 1);
-    if (level.biome === 'keep' || level.biome === 'starwell') {
-     g.strokeStyle = level.biome === 'starwell' ? 'rgba(90,235,245,.22)' : 'rgba(0,0,0,.28)'; g.lineWidth = 1.5;
+    if (v === T.ICE) {
+     // glassy ice: cool gradient, a diagonal shine and a few frozen bubbles
+     const ig = g.createLinearGradient(x, y, x + TILE, y + TILE); ig.addColorStop(0, '#d8f4ff'); ig.addColorStop(.55, '#8fd0f0'); ig.addColorStop(1, '#5a98c8');
+     g.fillStyle = ig; g.fillRect(x - .5, y - .5, TILE + 1, TILE + 1);
+     g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.moveTo(x + 4, y + 26); g.lineTo(x + 20, y + 4); g.lineTo(x + 25, y + 4); g.lineTo(x + 9, y + 26); g.fill();
+     g.fillStyle = 'rgba(255,255,255,.4)'; g.beginPath(); g.arc(x + 22 + hash(c, r) * 6, y + 20, 1.6, 0, Math.PI * 2); g.arc(x + 8, y + 9 + hash(r, c) * 8, 1.1, 0, Math.PI * 2); g.fill();
+     continue;
+    }
+    if (stony) {
+     g.strokeStyle = level.biome === 'starwell' ? 'rgba(90,235,245,.22)' : level.biome === 'ember' ? 'rgba(0,0,0,.45)' : level.biome === 'heart' ? 'rgba(255,200,130,.12)' : 'rgba(0,0,0,.28)'; g.lineWidth = 1.5;
      const off = (r % 2) * 16;
      g.beginPath(); g.moveTo(x, y + .75); g.lineTo(x + TILE, y + .75); g.moveTo(x + off + .5, y); g.lineTo(x + off + .5, y + TILE); g.moveTo(x + off + 16.5, y + 16); g.lineTo(x + off + 16.5, y + TILE); g.moveTo(x, y + 16.5); g.lineTo(x + TILE, y + 16.5); g.stroke();
      g.fillStyle = level.biome === 'starwell' ? 'rgba(130,245,255,.06)' : 'rgba(255,255,255,.035)'; g.fillRect(x + 2, y + 2, 12, 5);
      if (level.biome === 'starwell' && hash(c, r, 11) > .85) { g.fillStyle = 'rgba(143,247,208,.28)'; g.fillRect(x + 12, y + 8, 8, 3); }
+     if (level.biome === 'ember' && hash(c, r, 13) > .78) { g.strokeStyle = 'rgba(255,120,40,.55)'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(x + 4, y + 10 + hash(c, r) * 10); g.lineTo(x + 14, y + 16); g.lineTo(x + 26, y + 12 + hash(r, c) * 12); g.stroke(); }
+     if (level.biome === 'heart' && hash(c, r, 17) > .9) { g.fillStyle = 'rgba(255,210,122,.22)'; g.beginPath(); g.arc(x + 16, y + 16, 3, 0, Math.PI * 2); g.fill(); }
     } else {
      const n = 2 + Math.floor(hash(c, r) * 3);
      for (let i = 0; i < n; i++) {
       const hx = hash(c, r, i + 1), hy = hash(r, c, i + 7), hs = hash(c + i, r - i);
-      g.fillStyle = `rgba(${level.biome === 'sunbloom' ? '255,232,175' : level.biome === 'moss' ? '255,220,255' : '220,240,255'},${.04 + hs * .06})`;
+      g.fillStyle = `rgba(${level.biome === 'sunbloom' || level.biome === 'lagoon' || level.biome === 'orchard' ? '255,232,175' : level.biome === 'moss' || level.biome === 'dream' ? '255,220,255' : level.biome === 'cloud' ? '255,255,255' : '220,240,255'},${(level.biome === 'cloud' ? .22 : .04) + hs * .06})`;
       g.beginPath(); g.ellipse(x + hx * TILE, y + hy * TILE, 3 + hs * 6, 2 + hs * 4, hs * 3, 0, Math.PI * 2); g.fill();
      }
      if (d > 1 && hash(c * 3, r) > .86) { g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(x + 16, y + 16, 9, 6, hash(c, r) * 3, 0, Math.PI * 2); g.fill(); g.fillStyle = 'rgba(255,255,255,.06)'; g.beginPath(); g.ellipse(x + 14, y + 13, 6, 3, 0, 0, Math.PI * 2); g.fill(); }
@@ -199,16 +260,26 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
 
  function lip(g: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, c: number, r: number) {
   const len = Math.hypot(x1 - x0, y1 - y0), nx = (y0 - y1) / len, ny = (x1 - x0) / len; // normal pointing down-ish
-  const steps = 6, thick = level.biome === 'keep' ? 7 : 10;
+  const bare = level.biome === 'keep' || level.biome === 'ember';
+  const steps = 6, thick = bare ? 7 : level.biome === 'cloud' || level.biome === 'frost' ? 12 : 10;
   g.fillStyle = pal.lip;
   g.beginPath();
   g.moveTo(x0 - 1, y0 - 2);
   for (let i = 0; i <= steps; i++) { const t = i / steps, bump = Math.sin((c * 7 + r * 3 + i) * 1.7) * 1.8; g.lineTo(lerp(x0, x1, t), lerp(y0, y1, t) - 2 + bump * .4); }
-  for (let i = steps; i >= 0; i--) { const t = i / steps, sag = thick + Math.sin((c * 5 + i * 2.3)) * 3 + (level.biome === 'keep' ? 0 : hash(c, i) * 3.5); g.lineTo(lerp(x0, x1, t) + nx * sag, lerp(y0, y1, t) + ny * sag); }
+  for (let i = steps; i >= 0; i--) { const t = i / steps, sag = thick + Math.sin((c * 5 + i * 2.3)) * 3 + (bare ? 0 : hash(c, i) * 3.5); g.lineTo(lerp(x0, x1, t) + nx * sag, lerp(y0, y1, t) + ny * sag); }
   g.closePath(); g.fill();
   g.strokeStyle = pal.lipHi; g.lineWidth = 2.2; g.globalAlpha = .78;
   g.beginPath(); g.moveTo(x0, y0 - 1.5); g.lineTo(x1, y1 - 1.5); g.stroke(); g.globalAlpha = 1;
-  if (level.biome !== 'keep') {
+  if (level.biome === 'frost') {
+   // snow cap with icicles
+   g.fillStyle = 'rgba(200,235,255,.9)';
+   for (let i = 0; i < 3; i++) { if (hash(c, r, i + 50) < .45) continue; const ix = lerp(x0, x1, .2 + i * .3), iy = lerp(y0, y1, .2 + i * .3) + thick - 2, ih = 6 + hash(r, c, i) * 12; g.beginPath(); g.moveTo(ix - 3, iy); g.lineTo(ix, iy + ih); g.lineTo(ix + 3, iy); g.fill(); }
+  } else if (level.biome === 'cloud') {
+   // puffy cloud lip
+   g.fillStyle = '#ffffff';
+   for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(lerp(x0, x1, .15 + i * .35), lerp(y0, y1, .15 + i * .35) + 2, 7 + hash(c, i) * 4, 0, Math.PI * 2); g.fill(); }
+   g.fillStyle = 'rgba(160,190,240,.35)'; g.beginPath(); g.ellipse(lerp(x0, x1, .5), lerp(y0, y1, .5) + thick + 2, 14, 3, 0, 0, Math.PI * 2); g.fill();
+  } else if (!bare) {
    g.strokeStyle = pal.blade; g.lineWidth = 1.7; g.lineCap = 'round';
    for (let i = 0; i < 5; i++) {
     const t = hash(c, r, i), bx = lerp(x0, x1, t), by = lerp(y0, y1, t) - 1, h = 5 + hash(r, c, i) * 9, lean = (hash(i, c) - .5) * 7;
@@ -227,7 +298,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   }
  }
  function ledge(g: CanvasRenderingContext2D, x: number, y: number, c: number, r: number) {
-  if (level.biome === 'keep') {
+  if (level.biome === 'keep' || level.biome === 'ember' || level.biome === 'heart') {
    g.fillStyle = pal.earthTop; g.fillRect(x, y, TILE, 10); g.fillStyle = pal.lipHi; g.globalAlpha = .5; g.fillRect(x, y, TILE, 2); g.globalAlpha = 1;
    g.fillStyle = pal.rim; g.fillRect(x, y + 10, TILE, 3);
    if (baseTile(c - 1, r) !== T.ONEWAY || c % 3 === 0) { g.fillStyle = pal.earth; g.beginPath(); g.moveTo(x + 4, y + 12); g.lineTo(x + 16, y + 26); g.lineTo(x + 20, y + 12); g.fill(); }
@@ -243,7 +314,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   if (hash(c, r, 3) > .4) { g.beginPath(); g.moveTo(x + 8, y + 11); g.quadraticCurveTo(x + 6, y + 20, x + 10, y + 26 + hash(c, r) * 8); g.stroke(); }
  }
  function spikes(g: CanvasRenderingContext2D, x: number, y: number, c: number) {
-  g.fillStyle = level.biome === 'keep' ? '#9aa0b8' : '#3a1f3a';
+  g.fillStyle = level.biome === 'keep' || level.biome === 'heart' ? '#9aa0b8' : level.biome === 'frost' ? '#a8d8f8' : '#3a1f3a';
   for (let i = 0; i < 4; i++) {
    const bx = x + i * 8, h = 14 + hash(c, i) * 8;
    g.beginPath(); g.moveTo(bx, y + TILE); g.lineTo(bx + 4, y + TILE - h); g.lineTo(bx + 8, y + TILE); g.fill();
@@ -268,6 +339,30 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   } else if (level.biome === 'falls') {
    if (h > .8) { g.fillStyle = '#f7d6e0'; for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(x + 6 + i * 9, y - 4 - hash(c, i) * 6, 2.4, 0, Math.PI * 2); g.fill(); } g.fillStyle = '#ffe48a'; for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(x + 6 + i * 9, y - 4 - hash(c, i) * 6, 1, 0, Math.PI * 2); g.fill(); } }
    else if (h > .66) { g.fillStyle = '#8b9cb3'; g.beginPath(); g.ellipse(x + 16, y - 4, 10, 6, 0, Math.PI, 0); g.fill(); g.fillStyle = '#59c3a0'; g.beginPath(); g.ellipse(x + 13, y - 8, 6, 2, 0, Math.PI, 0); g.fill(); }
+  } else if (level.biome === 'lagoon') {
+   if (h > .82) { // conch + starfish
+    g.fillStyle = '#ffb08a'; g.save(); g.translate(x + 12, y - 4); g.rotate(hash(c, r) * 2); g.beginPath(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, rr = i % 2 ? 2.2 : 6; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); g.fill(); g.restore();
+    g.fillStyle = '#f4d0e8'; g.beginPath(); g.ellipse(x + 24, y - 4, 5, 3.5, -.4, 0, Math.PI * 2); g.fill();
+   } else if (h > .64) { g.strokeStyle = '#3fae7a'; g.lineWidth = 2; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(x + 10 + k * 6, y); g.quadraticCurveTo(x + 6 + k * 6, y - 10, x + 12 + k * 6, y - 18 - hash(c, k) * 8); g.stroke(); } }
+  } else if (level.biome === 'frost') {
+   if (h > .8) { // little snow pine
+    g.fillStyle = '#2e4870'; g.beginPath(); g.moveTo(x + 16, y - 28); g.lineTo(x + 26, y - 4); g.lineTo(x + 6, y - 4); g.fill();
+    g.fillStyle = '#f4f9ff'; g.beginPath(); g.moveTo(x + 16, y - 28); g.lineTo(x + 21, y - 16); g.lineTo(x + 11, y - 16); g.fill(); g.fillRect(x + 14, y - 4, 4, 4);
+   } else if (h > .66) { g.fillStyle = 'rgba(190,240,255,.85)'; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(x + 8 + k * 7, y); g.lineTo(x + 10 + k * 7, y - 8 - hash(c, k) * 8); g.lineTo(x + 13 + k * 7, y); g.fill(); } }
+  } else if (level.biome === 'orchard') {
+   if (h > .8) { // fallen blossoms + a tiny brass cog
+    g.fillStyle = '#ffc0d8'; for (let k = 0; k < 4; k++) { g.beginPath(); g.ellipse(x + 6 + k * 6, y - 2 - hash(c, k) * 2, 2.6, 1.6, k, 0, Math.PI * 2); g.fill(); }
+    g.strokeStyle = '#c8963c'; g.lineWidth = 2; g.beginPath(); g.arc(x + 24, y - 6, 4, 0, Math.PI * 2); g.stroke();
+   } else if (h > .66) { g.fillStyle = '#fff2a8'; for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(x + 8 + k * 8, y - 6 - hash(c, k) * 5, 2.4, 0, Math.PI * 2); g.fill(); } }
+  } else if (level.biome === 'dream') {
+   if (h > .78) { // glowing toadstools
+    for (let i = 0; i < 2; i++) { const mx = x + 9 + i * 12, mh = 6 + hash(r, i) * 10; g.fillStyle = '#d8d0f0'; g.fillRect(mx - 1, y - mh, 2, mh); g.fillStyle = i ? '#ffb0e8' : '#b0a8ff'; g.beginPath(); g.ellipse(mx, y - mh, 5.5, 3.6, 0, Math.PI, 0); g.fill(); }
+   } else if (h > .62) { g.strokeStyle = '#4a7a6a'; g.lineWidth = 1.6; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(x + 10 + k * 5, y); g.lineTo(x + 10 + k * 5 + (k - 1) * 3, y - 16 - k * 3); g.stroke(); } g.fillStyle = '#6a4a3a'; g.fillRect(x + 14, y - 22, 3, 7); }
+  } else if (level.biome === 'ember') {
+   if (h > .8) { g.fillStyle = '#1a0c10'; g.beginPath(); g.moveTo(x + 6, y); g.lineTo(x + 12, y - 16); g.lineTo(x + 18, y); g.fill(); g.fillStyle = 'rgba(255,120,40,.8)'; g.fillRect(x + 11, y - 9, 2, 6); }
+   else if (h > .66) { g.fillStyle = '#3a2024'; g.beginPath(); g.ellipse(x + 16, y - 3, 9, 4, 0, Math.PI, 0); g.fill(); g.fillStyle = 'rgba(255,140,60,.6)'; g.beginPath(); g.arc(x + 16, y - 4, 1.5, 0, Math.PI * 2); g.fill(); }
+  } else if (level.biome === 'cloud') {
+   if (h > .8) { g.fillStyle = '#ffe6a8'; g.fillRect(x + 15, y - 20, 2, 20); g.beginPath(); g.moveTo(x + 17, y - 20); g.lineTo(x + 28, y - 16); g.lineTo(x + 17, y - 12); g.fill(); }
   } else {
    if (h > .84) { g.fillStyle = '#2a2236'; g.fillRect(x + 6, y - 14, 4, 14); g.fillRect(x + 4, y - 15, 8, 3); }
    else if (h > .74) { g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(x + 16, y - 2, 10, 3, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = '#c9c0d8'; g.beginPath(); g.arc(x + 14, y - 5, 4, 0, Math.PI * 2); g.fill(); g.fillStyle = '#1a1424'; g.fillRect(x + 12, y - 6, 1.5, 1.5); g.fillRect(x + 15, y - 6, 1.5, 1.5); }
@@ -283,7 +378,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
  }
  function text(x: number, y: number, t: string, color = '#fff') { particles.push({ x, y, vx: 0, vy: -60, life: 1, max: 1, size: 14, color, kind: 'text', rot: 0, g: 0, text: t }); }
  function ring(x: number, y: number, color: string, size = 30, life = .35) { particles.push({ x, y, vx: 0, vy: 0, life, max: life, size, color, kind: 'ring', rot: 0, g: 0, add: true }); }
- function dust(x: number, y: number, n = 6, dir = 0) { for (let i = 0; i < n; i++) particles.push({ x: x + (Math.random() - .5) * 16, y, vx: (Math.random() - .5) * 120 + dir * 80, vy: -Math.random() * 80, life: .4 + Math.random() * .3, max: .7, size: 4 + Math.random() * 5, color: level.biome === 'falls' ? 'rgba(255,255,255,.55)' : 'rgba(220,200,230,.4)', kind: 'dot', rot: 0, g: -40, add: false }); }
+ function dust(x: number, y: number, n = 6, dir = 0) { for (let i = 0; i < n; i++) particles.push({ x: x + (Math.random() - .5) * 16, y, vx: (Math.random() - .5) * 120 + dir * 80, vy: -Math.random() * 80, life: .4 + Math.random() * .3, max: .7, size: 4 + Math.random() * 5, color: level.biome === 'falls' || level.biome === 'frost' || level.biome === 'cloud' ? 'rgba(255,255,255,.6)' : level.biome === 'lagoon' ? 'rgba(250,230,190,.55)' : level.biome === 'ember' ? 'rgba(90,70,70,.5)' : 'rgba(220,200,230,.4)', kind: 'dot', rot: 0, g: -40, add: false }); }
 
  function consume(s: QuestState) {
   for (const e of s.events) {
@@ -325,6 +420,25 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
     case 'crumble': dust(e.x, e.y, 4); break;
     case 'crumbleFall': for (let i = 0; i < 5; i++) particles.push({ x: e.x + (Math.random() - .5) * 24, y: e.y, vx: (Math.random() - .5) * 80, vy: Math.random() * 80, life: 1, max: 1, size: 5 + Math.random() * 4, color: pal.earthTop, kind: 'shard', rot: Math.random() * 6, g: 1400 }); break;
     case 'oneup': text(e.x, e.y - 20, '1-UP!', '#9dff9d'); break;
+    case 'splash': for (let i = 0; i < 12; i++) particles.push({ x: e.x + (Math.random() - .5) * 20, y: e.y, vx: (Math.random() - .5) * 160, vy: -120 - Math.random() * 220, life: .6, max: .6, size: 2.5 + Math.random() * 2, color: level.biome === 'dream' ? '#c8c0ff' : '#c8faff', kind: 'dot', rot: 0, g: 900, add: true }); ring(e.x, e.y, '#ffffff', 26, .4); break;
+    case 'stroke': for (let i = 0; i < 3; i++) particles.push({ x: e.x + (Math.random() - .5) * 14, y: e.y + 10, vx: (Math.random() - .5) * 30, vy: -40 - Math.random() * 40, life: 1, max: 1, size: 2 + Math.random() * 2.5, color: '#e8ffff', kind: 'ring', rot: 0, g: -60, add: true }); break;
+    case 'poundStart': ring(e.x, e.y, traits.glow, 30, .2); break;
+    case 'pound': { const big = e.data === 'big'; ring(e.x, e.y, traits.glow, big ? 140 : 70, .45); dust(e.x - 10, e.y, big ? 14 : 8, -1); dust(e.x + 10, e.y, big ? 14 : 8, 1); cam.shake = Math.max(cam.shake, big ? 14 : 7); break; }
+    case 'crack': for (let i = 0; i < 10; i++) particles.push({ x: e.x + (Math.random() - .5) * 24, y: e.y + (Math.random() - .5) * 20, vx: (Math.random() - .5) * 300, vy: -150 - Math.random() * 300, life: 1, max: 1, size: 6 + Math.random() * 6, color: pal.earthTop, kind: 'shard', rot: Math.random() * 6, g: 1500 }); burst(e.x, e.y, 14, '#ffe8a8', 200, 'star', 3, 200); cam.shake = Math.max(cam.shake, 6); text(e.x, e.y - 30, 'DEEP ROUTE!', '#7ff0e0'); break;
+    case 'sizzle': burst(e.x, e.y, 6, '#ffb040', 120, 'dot', 2.5, -100); break;
+    case 'beat': ring(e.x, e.y + 30, traits.glow, 24 + Number(e.data) * 14, .35); text(e.x, e.y - 8, Number(e.data) > 1 ? '♫ ♫' : '♪', traits.glow); break;
+    case 'flap': for (let i = 0; i < 10; i++) particles.push({ x: e.x + (Math.random() - .5) * 40, y: e.y + 10, vx: (Math.random() - .5) * 140, vy: 60 + Math.random() * 120, life: .6, max: .6, size: 3 + Math.random() * 3, color: i % 2 ? '#ffb03f' : '#ff4a5a', kind: 'leaf', rot: Math.random() * 6, g: 200, add: true }); ring(e.x, e.y, '#ffb03f', 34, .3); break;
+    case 'rebirth': ring(e.x, e.y, '#ffb03f', 160, 1); burst(e.x, e.y, 60, '#ffb03f', 380, 'leaf', 5, 100); burst(e.x, e.y, 30, '#ff4a5a', 260, 'star', 4, 100); text(e.x, e.y - 40, 'PHOENIX RISING!', '#ffd27a'); cam.shake = 14; break;
+    case 'climb': particles.push({ x: e.x, y: e.y, vx: 0, vy: 40, life: .4, max: .4, size: 3, color: '#9be15d', kind: 'leaf', rot: Math.random() * 6, g: 300 }); break;
+    case 'confetti': for (let i = 0; i < 18; i++) particles.push({ x: e.x, y: e.y, vx: (Math.random() - .5) * 260, vy: -Math.random() * 200, life: 1.1, max: 1.1, size: 3, color: ['#ff8fc4', '#ffe46b', '#9ff7ff', '#c79bff'][i % 4], kind: 'shard', rot: Math.random() * 6, g: 300 }); break;
+    case 'grapple': ring(e.x, e.y - 22, '#ffd9a1', 30, .3); break;
+    case 'grappleEnd': burst(e.x, e.y, 8, '#ffd9a1', 160, 'star', 2.5, 200); break;
+    case 'freeze': ring(e.x, e.y, '#bff3ff', 40, .4); burst(e.x, e.y, 12, '#e8fbff', 160, 'star', 3, 200); break;
+    case 'thaw': case 'shatter': for (let i = 0; i < 10; i++) particles.push({ x: e.x + (Math.random() - .5) * 24, y: e.y + (Math.random() - .5) * 24, vx: (Math.random() - .5) * 260, vy: -100 - Math.random() * 200, life: .8, max: .8, size: 4 + Math.random() * 4, color: '#d8f4ff', kind: 'shard', rot: Math.random() * 6, g: 1400, add: true }); break;
+    case 'zap': burst(e.x, e.y, 10, '#fff3a8', 260, 'streak', 3, 0); break;
+    case 'feather': burst(e.x, e.y, 10, '#ffd76a', 150, 'star', 3, 0); text(e.x, e.y - 18, `☀ ${e.data}`, '#ffe08a'); break;
+    case 'shell': burst(e.x, e.y, 10, '#7ff0e0', 150, 'star', 3, 0); text(e.x, e.y - 18, `◎ ${e.data}`, '#a8fff0'); break;
+    case 'chest': { const sky = e.data === '1'; ring(e.x, e.y - 10, sky ? '#ffd76a' : '#7ff0e0', 90, .8); burst(e.x, e.y - 10, 40, sky ? '#ffd76a' : '#7ff0e0', 320, 'star', 4, 150); text(e.x, e.y - 50, sky ? 'SKY CHEST! +1 LIFE' : 'DEEP CHEST! +5 SPARKS', sky ? '#ffe08a' : '#a8fff0'); cam.shake = Math.max(cam.shake, 5); break; }
     case 'clear': ring(e.x, e.y, '#ffe46b', 120, 1); burst(e.x, e.y, 60, '#ffe46b', 420, 'star', 4, 200); break;
     case 'bossIntro': cam.shake = 10; break;
     case 'bossHit': burst(e.x, e.y, 14, '#ffb46b', 260, 'star', 4, 200); cam.shake = Math.max(cam.shake, 5); if (e.data === 'reflect') text(e.x, e.y - 50, 'REFLECTED!', '#ffe46b'); break;
@@ -366,8 +480,9 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   g.addColorStop(0, pal.sky[0]); g.addColorStop(.6, pal.sky[1]); g.addColorStop(1, pal.sky[2]);
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   // twilight stars / aurora ribbons for night & sanctuary biomes
-  if (level.biome === 'keep' || level.biome === 'starwell' || level.biome === 'moss') {
-   ctx.fillStyle = level.biome === 'starwell' ? '#c8fcff' : '#fff5d8';
+  const night = level.biome === 'keep' || level.biome === 'starwell' || level.biome === 'moss' || level.biome === 'frost' || level.biome === 'dream' || level.biome === 'heart';
+  if (night) {
+   ctx.fillStyle = level.biome === 'starwell' || level.biome === 'frost' ? '#c8fcff' : level.biome === 'dream' ? '#f4e0ff' : '#fff5d8';
    for (let i = 0; i < 36; i++) {
     const sx = (hash(i, 1) * W * 1.2 - cam.x * .01 * scale) % W;
     const sy = hash(i, 2) * H * .52;
@@ -376,31 +491,46 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
     ctx.beginPath(); ctx.arc(sx < 0 ? sx + W : sx, sy, (1 + hash(i, 4) * 1.4) * scale, 0, Math.PI * 2); ctx.fill();
    }
    ctx.globalAlpha = 1;
-   if (level.biome === 'starwell') {
+   if (level.biome === 'dream' || level.biome === 'heart') {
+    // a few shooting stars and slow constellation lines
+    for (let i = 0; i < 2; i++) { const ph = (time * .13 + i * .5) % 1; if (ph < .12) { const sx = W * (.2 + hash(i, Math.floor(time * .13 + i * .5)) * .6), sy = H * .1 + i * 40 * scale, k = ph / .12; ctx.strokeStyle = `rgba(255,240,255,${.7 * (1 - k)})`; ctx.lineWidth = 2 * scale; ctx.beginPath(); ctx.moveTo(sx + k * 220 * scale, sy + k * 90 * scale); ctx.lineTo(sx + k * 220 * scale - 60 * scale, sy + k * 90 * scale - 25 * scale); ctx.stroke(); } }
+   }
+   if (level.biome === 'starwell' || level.biome === 'frost' || level.biome === 'dream') {
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    for (let b = 0; b < 2; b++) {
+    const auroraA = level.biome === 'frost' ? 'rgba(120,255,200,.16)' : level.biome === 'dream' ? 'rgba(255,150,220,.12)' : 'rgba(130,245,255,.16)';
+    const auroraB = level.biome === 'frost' ? 'rgba(150,170,255,.15)' : level.biome === 'dream' ? 'rgba(160,140,255,.14)' : 'rgba(180,140,255,.14)';
+    for (let b = 0; b < (level.biome === 'starwell' ? 2 : 3); b++) {
      ctx.beginPath(); ctx.moveTo(0, H * (.2 + b * .09));
      for (let x = 0; x <= W; x += 60 * scale) {
       ctx.lineTo(x, H * (.22 + b * .09) + Math.sin(x * .005 + time * .4 + b * 2) * 24 * scale);
      }
-     ctx.strokeStyle = b ? 'rgba(130,245,255,.16)' : 'rgba(180,140,255,.14)';
+     ctx.strokeStyle = b % 2 ? auroraA : auroraB;
      ctx.lineWidth = (28 + b * 14) * scale; ctx.stroke();
     }
     ctx.restore();
    }
+  }
+  if (level.biome === 'ember') {
+   // a far volcano glow pulsing on the horizon
+   ctx.globalCompositeOperation = 'lighter';
+   // cached glow sprite instead of a per-frame full-screen gradient (cheap on integrated GPUs)
+   const gx = W * .62 - cam.x * .015 * scale, gr = H * .8;
+   ctx.globalAlpha = .5 * (.7 + .3 * Math.sin(time * .9)); ctx.drawImage(glow.ember, gx - gr, H * .86 - gr, gr * 2, gr * 2); ctx.globalAlpha = 1;
+   ctx.globalCompositeOperation = 'source-over';
   }
   // celestial body + Ghibli cumulus cloud banks
   const mx = W * (level.biome === 'sunbloom' ? .28 : .72) - cam.x * .02 * scale;
   const my = H * (level.biome === 'falls' || level.biome === 'sunbloom' ? .2 : .22) - cam.y * .02 * scale;
   const mr = (level.biome === 'falls' || level.biome === 'sunbloom' ? 58 : 46) * scale;
   ctx.globalCompositeOperation = 'lighter';
-  ctx.drawImage(level.biome === 'keep' ? glow.violet : level.biome === 'starwell' ? glow.cool : glow.warm, mx - mr * 4.5, my - mr * 4.5, mr * 9, mr * 9);
+  ctx.drawImage(level.biome === 'keep' || level.biome === 'dream' || level.biome === 'heart' ? glow.violet : level.biome === 'starwell' || level.biome === 'frost' ? glow.cool : glow.warm, mx - mr * 4.5, my - mr * 4.5, mr * 9, mr * 9);
   ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = level.biome === 'keep' ? '#f4e9ff' : level.biome === 'starwell' ? '#cffaff' : level.biome === 'falls' ? '#fff8e6' : '#ffe9c4';
+  ctx.fillStyle = level.biome === 'keep' || level.biome === 'dream' ? '#f4e9ff' : level.biome === 'starwell' || level.biome === 'frost' ? '#cffaff' : level.biome === 'falls' || level.biome === 'cloud' ? '#fff8e6' : level.biome === 'ember' ? '#ff9a5a' : level.biome === 'heart' ? '#ffe0b0' : '#ffe9c4';
   ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
-  if (level.biome === 'keep') { ctx.fillStyle = pal.sky[1]; ctx.beginPath(); ctx.arc(mx + mr * .45, my - mr * .2, mr * .9, 0, Math.PI * 2); ctx.fill(); }
+  if (level.biome === 'dream') { ctx.fillStyle = 'rgba(200,180,255,.35)'; ctx.beginPath(); ctx.arc(mx - mr * .3, my + mr * .2, mr * .18, 0, Math.PI * 2); ctx.arc(mx + mr * .25, my - mr * .3, mr * .12, 0, Math.PI * 2); ctx.fill(); }
+  if (level.biome === 'keep' || level.biome === 'frost') { ctx.fillStyle = pal.sky[1]; ctx.beginPath(); ctx.arc(mx + mr * .45, my - mr * .2, mr * .9, 0, Math.PI * 2); ctx.fill(); }
   // painted Studio Ghibli towering cloud clusters
-  const clouds = level.biome === 'keep' ? 3 : 6;
+  const clouds = level.biome === 'keep' || level.biome === 'heart' ? 3 : level.biome === 'cloud' ? 10 : 6;
   for (let i = 0; i < clouds; i++) {
    const cw = (170 + hash(i, 9) * 160) * scale;
    const ch = (36 + hash(i, 12) * 32) * scale;
@@ -425,6 +555,12 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
    for (let x = ox; x < W; x += w) ctx.drawImage(L, x, oy, w + 1, h);
    if (i === 0 || i === 1) { const fy = oy + h * .45, fg = ctx.createLinearGradient(0, fy, 0, fy + h * .3); fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, pal.fog); ctx.fillStyle = fg; ctx.fillRect(0, fy, W, H - fy); }
   });
+  // lagoon: a glittering sea band on the horizon
+  if (level.biome === 'lagoon') {
+   ctx.save(); ctx.globalCompositeOperation = 'lighter';
+   for (let i = 0; i < 40; i++) { const gx = ((hash(i, 61) * W * 1.3 - cam.x * .05 * scale) % W + W) % W, gy = H * (.6 + hash(i, 62) * .1); ctx.globalAlpha = .3 + .5 * Math.max(0, Math.sin(time * 3 + i * 1.7)); ctx.fillStyle = '#fffbe0'; ctx.fillRect(gx, gy, 10 * scale, 1.5 * scale); }
+   ctx.restore();
+  }
   // animated waterfalls / sunbeam pools
   if (level.biome === 'falls' || level.biome === 'sunbloom') {
    const nFalls = level.biome === 'falls' ? 4 : 2;
@@ -437,7 +573,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
    }
   }
   ctx.globalCompositeOperation = 'lighter';
-  const rays = level.biome === 'keep' ? 3 : 5;
+  const rays = level.biome === 'keep' || level.biome === 'dream' || level.biome === 'ember' ? 3 : 5;
   for (let i = 0; i < rays; i++) {
    const x = ((i * 380 + 120 - cam.x * .28) * scale) % (W + 520) - 220;
    ctx.save(); ctx.translate(x, -20); ctx.rotate(level.biome === 'sunbloom' ? .44 : .36);
@@ -463,6 +599,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) {
    const v = tile(s, c, r), x = c * TILE, y = r * TILE;
    if (v === T.BRICK) brick(x, y, c, r);
+   else if (v === T.CRACKED) cracked(x, y, c, r, s);
    else if (v === T.BOX) box(x, y, false);
    else if (v === T.USED) box(x, y, true);
    else if (v === T.CRUMBLE) {
@@ -474,8 +611,66 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
    }
   }
  }
+ /** Cracked stone lid over a deep route: looks like the ground, with a glowing fracture that pulses. */
+ function cracked(x: number, y: number, c: number, r: number, s: QuestState) {
+  const top = !(tile(s, c, r - 1) === T.SOLID || tile(s, c, r - 1) === T.CRACKED);
+  ctx.fillStyle = pal.earthTop; ctx.fillRect(x - .5, y - .5, TILE + 1, TILE + 1);
+  ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(x, y + TILE - 6, TILE, 6);
+  if (top) { ctx.fillStyle = pal.lip; ctx.fillRect(x - .5, y - 2, TILE + 1, 6); ctx.fillStyle = pal.lipHi; ctx.globalAlpha = .7; ctx.fillRect(x, y - 2, TILE, 1.5); ctx.globalAlpha = 1; }
+  const pulse = .45 + .35 * Math.sin(time * 3 + c);
+  ctx.strokeStyle = `rgba(255,236,170,${pulse})`; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x + 4, y + 8); ctx.lineTo(x + 12, y + 14); ctx.lineTo(x + 10, y + 22); ctx.lineTo(x + 18, y + 28);
+  ctx.moveTo(x + 12, y + 14); ctx.lineTo(x + 24, y + 10); ctx.lineTo(x + 29, y + 18); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 1; ctx.stroke();
+  void hash(c, r);
+ }
+ /** Water and lava, drawn over the actors so a swimmer reads as underwater. */
+ function drawLiquids(s: QuestState) {
+  // batched: one path per layer, so adjacent tiles share edges (no seams) and a pool costs a handful of draw calls
+  const c0 = Math.floor(cam.x / TILE) - 1, c1 = Math.ceil((cam.x + vw) / TILE) + 1, r0 = Math.max(0, Math.floor(cam.y / TILE) - 1), r1 = Math.min(level.h - 1, Math.ceil((cam.y + vh) / TILE) + 1);
+  const deep = level.biome === 'dream' ? 'rgba(40,30,110,.62)' : level.biome === 'heart' ? 'rgba(60,40,120,.55)' : 'rgba(10,70,110,.55)';
+  let any = false;
+  const water = new Path2D(), lava = new Path2D(), wSurf = new Path2D(), lSurf = new Path2D(), caustic = new Path2D(), blobs = new Path2D();
+  const depthP = [new Path2D(), new Path2D(), new Path2D(), new Path2D(), new Path2D()];
+  for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) {
+   const v = tile(s, c, r); if (v !== T.WATER && v !== T.LAVA) continue;
+   any = true;
+   const x = c * TILE, y = r * TILE, surface = tile(s, c, r - 1) !== v;
+   if (v === T.WATER) {
+    water.rect(x, y, TILE, TILE);
+    let depth = 0; while (depth < 5 && tile(s, c, r - depth - 1) === T.WATER) depth++;
+    if (depth > 0) depthP[depth - 1].rect(x, y, TILE, TILE);
+    const yy = y + 10 + Math.sin(time * 1.7 + c * .8 + r) * 6; caustic.moveTo(x, yy); caustic.quadraticCurveTo(x + 16, yy + Math.sin(time * 2.3 + c) * 6, x + TILE, yy);
+    if (surface) {
+     wSurf.moveTo(x, y + 6);
+     for (let k = 0; k <= 4; k++) wSurf.lineTo(x + k * 8, y + 2 + Math.sin(time * 3.2 + (c * 4 + k) * .8) * 2);
+     wSurf.lineTo(x + TILE, y + 6); wSurf.closePath();
+     if (hash(c, r, Math.floor(time * 2)) > .96) particles.push({ x: x + Math.random() * TILE, y: y + 2, vx: 0, vy: -20, life: .6, max: .6, size: 2, color: '#ffffff', kind: 'ring', rot: 0, g: 0, add: true });
+    }
+   } else {
+    lava.rect(x, y, TILE, TILE);
+    blobs.ellipse(x + 16 + Math.sin(time + c) * 8, y + 16 + Math.cos(time * .7 + r) * 6, 6, 3, 0, 0, Math.PI * 2); blobs.closePath();
+    if (surface) {
+     lSurf.moveTo(x, y + 6); for (let k = 0; k <= 4; k++) lSurf.lineTo(x + k * 8, y + Math.sin(time * 2 + (c * 4 + k)) * 2.5); lSurf.lineTo(x + TILE, y + 6); lSurf.closePath();
+     if (Math.random() < .015) particles.push({ x: x + Math.random() * TILE, y, vx: (Math.random() - .5) * 40, vy: -160 - Math.random() * 120, life: .7, max: .7, size: 2.5, color: '#ffb040', kind: 'dot', rot: 0, g: 500, add: true });
+    }
+   }
+  }
+  if (!any) return;
+  ctx.save();
+  ctx.fillStyle = pal.water; ctx.fill(water);
+  ctx.fillStyle = deep; depthP.forEach((d, i) => { ctx.globalAlpha = (i + 1) / 5 * .8; ctx.fill(d); }); ctx.globalAlpha = 1;
+  ctx.fillStyle = '#e2501f'; ctx.fill(lava);
+  ctx.fillStyle = 'rgba(255,240,170,.35)'; ctx.fill(blobs);
+  ctx.fillStyle = '#ffd060'; ctx.fill(lSurf);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = `rgba(200,255,250,${.1 + .04 * Math.sin(time * 2)})`; ctx.lineWidth = 1.5; ctx.stroke(caustic);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fill(wSurf);
+  ctx.restore();
+ }
  function brick(x: number, y: number, c: number, r: number) {
-  const base = level.biome === 'keep' ? '#6b5a80' : level.biome === 'falls' ? '#8d7a6a' : '#8a5a4a';
+  const base = level.biome === 'keep' || level.biome === 'heart' ? '#6b5a80' : level.biome === 'falls' || level.biome === 'frost' ? '#8d7a6a' : level.biome === 'orchard' ? '#b8743c' : level.biome === 'ember' ? '#5a3a3a' : '#8a5a4a';
   ctx.fillStyle = base; ctx.fillRect(x, y, TILE, TILE);
   ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fillRect(x, y, TILE, 3);
   ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 1.5;
@@ -504,6 +699,54 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   ctx.save();
   if (e.hurt > 0 && Math.floor(e.hurt * 30) % 2 === 0) ctx.globalAlpha = .45;
   switch (e.kind) {
+   case 'feather': {
+    // Sun Feather: a golden quill that rocks in the breeze
+    ctx.translate(cx, e.y + e.h / 2); ctx.rotate(Math.sin(t * 2.2) * .35 + .4);
+    const fg = ctx.createLinearGradient(0, -13, 0, 13); fg.addColorStop(0, '#fff3b0'); fg.addColorStop(1, '#f0a020');
+    ctx.fillStyle = fg; ctx.beginPath(); ctx.moveTo(0, -13); ctx.quadraticCurveTo(9, -4, 1, 12); ctx.quadraticCurveTo(-8, -2, 0, -13); ctx.fill();
+    ctx.strokeStyle = '#b86a10'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(0, -11); ctx.quadraticCurveTo(2, 0, 1, 14); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.7)'; for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(1, k * 4); ctx.lineTo(5, k * 4 - 3); ctx.stroke(); }
+    break;
+   }
+   case 'shell': {
+    // Tide Shell: a pearly spiral
+    ctx.translate(cx, e.y + e.h / 2); ctx.rotate(Math.sin(t * 1.6) * .2);
+    const sg = ctx.createRadialGradient(-3, -3, 1, 0, 0, 12); sg.addColorStop(0, '#ffffff'); sg.addColorStop(.5, '#9ff7e8'); sg.addColorStop(1, '#3fb8b0');
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.moveTo(-10, 6); ctx.quadraticCurveTo(-11, -9, 0, -10); ctx.quadraticCurveTo(11, -9, 10, 6); ctx.quadraticCurveTo(0, 10, -10, 6); ctx.fill();
+    ctx.strokeStyle = 'rgba(30,110,120,.7)'; ctx.lineWidth = 1.2;
+    for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(k * 4.5, -8); ctx.stroke(); }
+    ctx.fillStyle = '#ffe6f4'; ctx.beginPath(); ctx.arc(0, 0, 2.2 + Math.sin(t * 4) * .5, 0, Math.PI * 2); ctx.fill();
+    break;
+   }
+   case 'chest': {
+    const open = e.state === 'open', sky = e.data === 1;
+    const body = sky ? ['#ffe08a', '#c8861c'] : ['#8ff0e0', '#2a8a8a'];
+    ctx.translate(cx, by);
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(0, 0, 22, 4, 0, 0, Math.PI * 2); ctx.fill();
+    const bg = ctx.createLinearGradient(0, -24, 0, 0); bg.addColorStop(0, body[0]); bg.addColorStop(1, body[1]);
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(-19, -20, 38, 20, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(60,30,10,.6)'; ctx.lineWidth = 2; ctx.strokeRect(-19, -20, 38, 20);
+    ctx.save(); ctx.translate(0, -20); if (open) ctx.rotate(-1.1 - Math.min(1, e.stateT * 4) * .3);
+    ctx.fillStyle = body[0]; ctx.beginPath(); ctx.moveTo(-20, 0); ctx.quadraticCurveTo(0, -18, 20, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    ctx.fillStyle = '#fff8d8'; ctx.beginPath(); ctx.arc(0, -12, 3.5, 0, Math.PI * 2); ctx.fill();
+    // route emblem
+    ctx.fillStyle = sky ? '#fff3b0' : '#e8fffb'; ctx.font = '900 11px system-ui'; ctx.textAlign = 'center'; if (!open) ctx.fillText(sky ? '☀' : '◎', 0, -2);
+    if (open) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .6 * Math.max(0, 1 - e.stateT * .25); ctx.fillStyle = body[0]; ctx.beginPath(); ctx.moveTo(-16, -20); ctx.lineTo(16, -20); ctx.lineTo(28, -90); ctx.lineTo(-28, -90); ctx.fill(); }
+    break;
+   }
+   case 'updraft': {
+    // rising warm air: shimmering ribbons climbing the column
+    ctx.globalCompositeOperation = 'lighter';
+    const col = level.biome === 'ember' ? '255,170,90' : level.biome === 'cloud' ? '255,255,255' : '220,250,255';
+    const ug = ctx.createLinearGradient(0, e.y, 0, by); ug.addColorStop(0, `rgba(${col},0)`); ug.addColorStop(1, `rgba(${col},.16)`);
+    ctx.fillStyle = ug; ctx.fillRect(e.x + 6, e.y, e.w - 12, e.h);
+    ctx.strokeStyle = `rgba(${col},.35)`; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    for (let k = 0; k < 5; k++) {
+     const ph = ((time * .7 + k / 5) % 1), yy = by - ph * e.h, xx = cx + Math.sin(time * 3 + k * 2) * 16;
+     ctx.globalAlpha = Math.sin(ph * Math.PI); ctx.beginPath(); ctx.moveTo(xx - 6, yy + 14); ctx.quadraticCurveTo(xx + 8, yy + 6, xx - 2, yy - 10); ctx.stroke();
+    }
+    break;
+   }
    case 'mote': {
     const y = e.y + e.h / 2 + Math.sin(t * 3) * 3;
     ctx.translate(cx, y); ctx.rotate(Math.sin(t * 2) * .3);
@@ -720,6 +963,14 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
    }
   }
   ctx.restore();
+  if (e.state === 'frozen') {
+   // Fenn's frost: the foe sits inside a glassy ice block (cracks as it thaws)
+   ctx.save(); ctx.fillStyle = 'rgba(190,235,255,.55)'; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2;
+   ctx.beginPath(); ctx.roundRect(e.x - 3, e.y - 3, e.w + 6, e.h + 6, 4); ctx.fill(); ctx.stroke();
+   ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillRect(e.x + 2, e.y + 2, 6, e.h * .5);
+   if (e.stateT > 3.5) { ctx.strokeStyle = 'rgba(60,110,160,.8)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx - 8, e.y); ctx.lineTo(cx, e.y + e.h * .5); ctx.lineTo(cx + 6, e.y + e.h); ctx.stroke(); }
+   ctx.restore();
+  }
  }
 
  function drawBoss(s: QuestState) {
@@ -764,6 +1015,30 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
     ctx.fillStyle = '#3f5a98'; ctx.beginPath(); ctx.arc(hx, hy, 12, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#8ff7d0'; ctx.beginPath(); ctx.arc(hx, hy, 5, 0, Math.PI * 2); ctx.fill();
    }
+  } else if (B.kind === 'hush') {
+   // The Hush — a soft dusk veil with stars caught in its folds, a quiet crescent eye, and the Heartflame shard it holds
+   const breathe = Math.sin(t * 1.6) * 4;
+   const vg = ctx.createLinearGradient(0, B.y - 40, 0, B.y + B.h + 20); vg.addColorStop(0, '#2a2050'); vg.addColorStop(1, 'rgba(14,10,34,.2)');
+   ctx.fillStyle = vg;
+   ctx.beginPath(); ctx.moveTo(cx, B.y - 46 - breathe);
+   ctx.bezierCurveTo(cx + 70, B.y - 30, cx + 64, cy + 20, cx + 54, B.y + B.h);
+   for (let i = 0; i <= 8; i++) ctx.lineTo(cx + 54 - i * 13.5, B.y + B.h + Math.sin(t * 2.4 + i) * 9 + (i % 2) * 10);
+   ctx.bezierCurveTo(cx - 64, cy + 20, cx - 70, B.y - 30, cx, B.y - 46 - breathe); ctx.fill();
+   // stars caught in the veil
+   for (let i = 0; i < 9; i++) { const sx = cx + Math.sin(i * 2.3 + t * .3) * 40, sy = cy - 20 + Math.cos(i * 1.7) * 40; ctx.fillStyle = `rgba(230,220,255,${.35 + .35 * Math.sin(t * 3 + i)})`; ctx.beginPath(); ctx.arc(sx, sy, 1.6, 0, Math.PI * 2); ctx.fill(); }
+   // ribbons (arms)
+   ctx.strokeStyle = 'rgba(120,100,200,.65)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+   for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(cx + sd * 40, cy - 10); ctx.bezierCurveTo(cx + sd * 80, cy - 30 + Math.sin(t * 2 + sd) * 20, cx + sd * 90, cy + 30, cx + sd * (70 + Math.sin(t * 3) * 10), cy + 50 + (B.state === 'volley' ? -30 : 0)); ctx.stroke(); }
+   // the eye: a closed crescent that opens to tell an attack
+   const open = tell || B.state === 'volley' ? 1 : .25 + .1 * Math.sin(t * 2);
+   ctx.fillStyle = tell ? '#ff7a96' : '#e8dcff';
+   ctx.beginPath(); ctx.ellipse(cx + B.dir * 3, cy - 40, 16, 7 * open + 1, 0, 0, Math.PI * 2); ctx.fill();
+   ctx.fillStyle = '#120c28'; ctx.beginPath(); ctx.arc(cx + B.dir * 5, cy - 40, 4 * open + .5, 0, Math.PI * 2); ctx.fill();
+   // the stolen Heartflame shard
+   ctx.save(); ctx.translate(cx, cy + 4); ctx.rotate(Math.sin(t) * .2);
+   ctx.fillStyle = B.phase === 2 ? '#ff9a6a' : '#ffd27a'; ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(9, 0); ctx.lineTo(0, 16); ctx.lineTo(-9, 0); ctx.closePath(); ctx.fill();
+   ctx.fillStyle = '#fff6d8'; ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(4, 0); ctx.lineTo(0, 8); ctx.lineTo(-4, 0); ctx.closePath(); ctx.fill();
+   ctx.restore();
   } else {
    // Hollow Warden
    ctx.fillStyle = '#1a1028';
@@ -802,6 +1077,8 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   else if (sh.kind === 'arc') { ctx.rotate(t * .5); ctx.fillStyle = traits.color; ctx.beginPath(); ctx.moveTo(0, -sh.r - 3); ctx.quadraticCurveTo(sh.r, 0, 0, sh.r); ctx.quadraticCurveTo(-sh.r, 0, 0, -sh.r - 3); ctx.fill(); ctx.fillStyle = '#fff4c4'; ctx.beginPath(); ctx.arc(0, 1, sh.r * .4, 0, Math.PI * 2); ctx.fill(); }
   else if (sh.kind === 'bolt') { ctx.strokeStyle = traits.color; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-Math.sign(sh.vx) * 22, 0); for (let i = 1; i <= 4; i++) ctx.lineTo(-Math.sign(sh.vx) * (22 - i * 6), (i % 2 ? -5 : 5) * Math.sin(t + i)); ctx.stroke(); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill(); }
   else if (sh.kind === 'ring') { ctx.rotate(t); ctx.strokeStyle = traits.color; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.arc(0, 0, sh.r, 0, Math.PI * 1.6); ctx.stroke(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, sh.r - 5, .5, Math.PI * 1.3); ctx.stroke(); }
+  else if (sh.kind === 'frost') { ctx.rotate(t * .4); ctx.strokeStyle = '#e8f8ff'; ctx.lineWidth = 2.5; for (let i = 0; i < 3; i++) { ctx.rotate(Math.PI / 3); ctx.beginPath(); ctx.moveTo(-sh.r, 0); ctx.lineTo(sh.r, 0); ctx.moveTo(sh.r * .5, -3); ctx.lineTo(sh.r * .7, 0); ctx.lineTo(sh.r * .5, 3); ctx.stroke(); } ctx.fillStyle = '#9fe8ff'; ctx.beginPath(); ctx.arc(0, 0, 3.5, 0, Math.PI * 2); ctx.fill(); }
+  else if (sh.kind === 'flare') { ctx.rotate(Math.atan2(sh.vy, sh.vx)); const fg = ctx.createLinearGradient(-22, 0, 10, 0); fg.addColorStop(0, 'rgba(255,80,40,0)'); fg.addColorStop(1, '#ffcf5a'); ctx.fillStyle = fg; ctx.beginPath(); ctx.moveTo(10, 0); ctx.quadraticCurveTo(-6, -8, -24, 0); ctx.quadraticCurveTo(-6, 8, 10, 0); ctx.fill(); ctx.fillStyle = '#fff6d0'; ctx.beginPath(); ctx.arc(6, 0, 3, 0, Math.PI * 2); ctx.fill(); }
   else if (sh.kind === 'wave') { ctx.fillStyle = traits.color; ctx.beginPath(); ctx.moveTo(-16, 10); ctx.quadraticCurveTo(-6, -18 + Math.sin(t) * 3, Math.sign(sh.vx) * 14, -6); ctx.quadraticCurveTo(4, 2, 16, 10); ctx.fill(); ctx.fillStyle = '#fff'; ctx.globalAlpha = .7; ctx.beginPath(); ctx.arc(Math.sign(sh.vx) * 8, -8, 3, 0, Math.PI * 2); ctx.fill(); }
   ctx.restore();
  }
@@ -841,6 +1118,10 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
    case 'hurt': rot = -p.facing * .3; break;
    case 'bash': sy = .9; sx *= 1.08; break;
    case 'idle': sy = 1 + Math.sin(time * 3) * .025; break;
+   case 'swim': rot = p.facing * (.5 + Math.sin(time * 5) * .12); bob = Math.sin(time * 4) * 3; break;
+   case 'climb': rot = -p.wallDir * .1; sy = 1 + Math.sin(time * 18) * .05; break;
+   case 'pound': sy = 1.18; sx *= .84; rot = 0; break;
+   case 'grapple': rot = p.facing * .35; sx *= 1.1; break;
   }
   if (p.land > 0) { const k = p.land / .14; sy *= 1 - .2 * k; sx *= 1 + .18 * k; }
   if (p.rolling) {
@@ -864,6 +1145,31 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
     ctx.strokeStyle = traits.glow; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(0, -10); ctx.moveTo(0, -2); ctx.lineTo(-14, -2); ctx.moveTo(0, -2); ctx.lineTo(14, -2); ctx.stroke();
     ctx.restore();
    }
+   // Tutto's phoenix wings: folded on the ground, open in the air, a big beat on each flap
+   if (traits.ability === 'phoenix' && !p.swimming) {
+    const air = !p.onGround, open = air ? (p.vy < 0 ? .9 + .1 * Math.sin(time * 26) : .55 + .1 * Math.sin(time * 8)) : .18;
+    ctx.save(); ctx.translate(cx, feet - H * .55 + bob); ctx.globalCompositeOperation = 'lighter';
+    for (const sd of [-1, 1]) {
+     ctx.save(); ctx.scale(sd, 1); ctx.rotate(-open * .9);
+     const wg = ctx.createLinearGradient(0, 0, 50, -30); wg.addColorStop(0, 'rgba(255,90,60,.75)'); wg.addColorStop(1, 'rgba(255,200,70,.0)');
+     ctx.fillStyle = wg;
+     ctx.beginPath(); ctx.moveTo(4, 0); ctx.quadraticCurveTo(30, -20 - open * 20, 56 * (.5 + open * .5), -26 * open); ctx.quadraticCurveTo(36, -6, 44 * (.5 + open * .5), 8); ctx.quadraticCurveTo(24, 6, 4, 10); ctx.fill();
+     ctx.restore();
+    }
+    ctx.restore();
+    // flaps left as tiny feathers over the head
+    if (air) for (let i = 0; i < p.flaps; i++) { ctx.fillStyle = '#ffc23f'; ctx.beginPath(); ctx.ellipse(cx - 10 + i * 10, p.y - 12, 3, 5, .4, 0, Math.PI * 2); ctx.fill(); }
+   }
+   // Tavi's grapple line
+   if (p.grapple) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = '#ffd9a1'; ctx.lineWidth = 3; ctx.setLineDash([8, 5]); ctx.lineDashOffset = -time * 80;
+    ctx.beginPath(); ctx.moveTo(cx, p.y + p.h * .4); ctx.lineTo(p.grapple.x, p.grapple.y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p.grapple.x, p.grapple.y, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+   }
+   // Fenn: frost blooms where they step on water
+   if (traits.ability === 'frost' && p.onGround && Math.random() < .3) { const below = Math.floor((feet + 4) / TILE), col = Math.floor(cx / TILE); if (level.tiles[below * level.w + col] === T.WATER) particles.push({ x: cx + (Math.random() - .5) * 16, y: feet, vx: 0, vy: 0, life: .9, max: .9, size: 5 + Math.random() * 4, color: '#e8fbff', kind: 'ring', rot: 0, g: 0, add: true }); }
+   // ground pound streak
+   if (p.pound > 0 && p.vy > 200) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const pg = ctx.createLinearGradient(0, feet - 120, 0, feet); pg.addColorStop(0, 'rgba(255,255,255,0)'); pg.addColorStop(1, traits.glow); ctx.fillStyle = pg; ctx.globalAlpha = .6; ctx.fillRect(cx - 14, feet - 120, 28, 120); ctx.restore(); }
    // shadow + Ori spirit rim aura
    const gy = feet;
    ctx.fillStyle = 'rgba(0,0,0,.22)'; if (p.onGround) { ctx.beginPath(); ctx.ellipse(cx, gy, 16 * Math.abs(sx), 4, 0, 0, Math.PI * 2); ctx.fill(); }
@@ -933,6 +1239,9 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
    else if (e.kind === 'flyer') g(glow.warm, cx, cy, 20, .4);
    else if (e.kind === 'petal' || e.kind === 'spark') g(glow.warm, cx, cy, 34, .5);
    else if (e.kind === 'platH' || e.kind === 'platV') g(glow.cool, cx, e.y + e.h, 26, .5);
+   else if (e.kind === 'feather') g(glow.warm, cx, cy, 30, .6);
+   else if (e.kind === 'shell') g(glow.cool, cx, cy, 30, .6);
+   else if (e.kind === 'chest') g(e.data === 1 ? glow.warm : glow.cool, cx, e.y + 10, e.state === 'open' ? 70 : 44, e.state === 'open' ? .7 : .4);
   }
   for (const sh of s.shots) g(sh.friendly ? glow.kith : sh.kind === 'spore' ? glow.cool : glow.violet, sh.x, sh.y, sh.r * 4, .8);
   const p = s.player;
@@ -973,23 +1282,25 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
   const W = canvas.width, H = canvas.height;
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (const a of ambient) {
-   const driftX = pal.ambient === 'pollen' ? time * 14 * a.z * scale : 0;
-   const driftY = pal.ambient === 'embers' ? -time * 30 * a.z * scale : pal.ambient === 'mist' || pal.ambient === 'pollen' ? time * 9 * scale : pal.ambient === 'starlight' ? Math.sin(time * .8 + a.ph) * 14 * scale : 0;
+   const driftX = pal.ambient === 'pollen' || pal.ambient === 'petals' ? time * 14 * a.z * scale : pal.ambient === 'snow' ? Math.sin(time * .6 + a.ph) * 30 * scale - time * 8 * scale : 0;
+   const driftY = pal.ambient === 'embers' || pal.ambient === 'bubbles' ? -time * 30 * a.z * scale : pal.ambient === 'snow' ? time * 34 * a.z * scale : pal.ambient === 'mist' || pal.ambient === 'pollen' || pal.ambient === 'petals' ? time * 9 * scale : pal.ambient === 'starlight' ? Math.sin(time * .8 + a.ph) * 14 * scale : 0;
    let x = (a.x * W - cam.x * a.z * scale * .6 + driftX) % W; if (x < 0) x += W;
    let y = (a.y * H - cam.y * a.z * scale * .3 + driftY) % H; if (y < 0) y += H;
    const tw = .5 + .5 * Math.sin(time * 2.2 + a.ph);
+   if (pal.ambient === 'bubbles') { if (a.i % 3) continue; ctx.globalAlpha = .18 + .14 * tw; ctx.strokeStyle = '#e8ffff'; ctx.lineWidth = scale; ctx.beginPath(); ctx.arc(x + Math.sin(time * 1.6 + a.ph) * 8 * scale, y, (2 + a.z * 3) * scale, 0, Math.PI * 2); ctx.stroke(); continue; }
+   if (pal.ambient === 'snow') { ctx.globalAlpha = .45 + .4 * a.z; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, (1.2 + a.z * 2.4) * scale, 0, Math.PI * 2); ctx.fill(); continue; }
    const r = (pal.ambient === 'mist' ? 26 : pal.ambient === 'starlight' ? 11 : 10) * a.z * scale;
    ctx.globalAlpha = (pal.ambient === 'mist' ? .08 : .58) * tw;
-   const spr = pal.ambient === 'embers' || pal.ambient === 'pollen' ? glow.warm : pal.ambient === 'mist' ? glow.white : glow.cool;
+   const spr = pal.ambient === 'embers' || pal.ambient === 'pollen' || pal.ambient === 'petals' ? glow.warm : pal.ambient === 'mist' ? glow.white : glow.cool;
    ctx.drawImage(spr, x + Math.sin(time + a.ph) * 10 * scale - r, y - r, r * 2, r * 2);
   }
-  if (pal.ambient === 'pollen') {
+  if (pal.ambient === 'pollen' || pal.ambient === 'petals') {
    ctx.globalCompositeOperation = 'source-over';
-   for (let i = 0; i < 10; i++) {
+   for (let i = 0; i < (pal.ambient === 'petals' ? 18 : 10); i++) {
     const px = ((hash(i, 31) * W * 1.4 - cam.x * .85 * scale + time * 42 * scale) % W + W) % W;
     const py = ((hash(i, 37) * H + time * (22 + i * 3) * scale) % H + H) % H;
     ctx.save(); ctx.translate(px, py); ctx.rotate(time * 2.4 + i);
-    ctx.globalAlpha = .72; ctx.fillStyle = i % 2 ? '#ffd4e6' : '#ffe89a';
+    ctx.globalAlpha = .72; ctx.fillStyle = pal.ambient === 'petals' ? (i % 3 ? '#ffc8dc' : '#fff0f4') : i % 2 ? '#ffd4e6' : '#ffe89a';
     ctx.beginPath(); ctx.ellipse(0, 0, 5 * scale, 2.4 * scale, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
    }
@@ -1026,7 +1337,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
  function vignette() {
   const W = canvas.width, H = canvas.height;
   const g = ctx.createRadialGradient(W / 2, H * .55, H * .35, W / 2, H * .55, H * .95);
-  const edge = level.biome === 'falls' ? 'rgba(10,30,50,.32)' : level.biome === 'sunbloom' ? 'rgba(20,38,24,.26)' : level.biome === 'starwell' ? 'rgba(4,12,28,.48)' : 'rgba(5,0,15,.55)';
+  const edge = level.biome === 'falls' || level.biome === 'lagoon' ? 'rgba(10,30,50,.3)' : level.biome === 'sunbloom' || level.biome === 'orchard' ? 'rgba(20,38,24,.24)' : level.biome === 'cloud' ? 'rgba(60,90,150,.18)' : level.biome === 'starwell' || level.biome === 'frost' ? 'rgba(4,12,28,.46)' : level.biome === 'ember' ? 'rgba(30,4,4,.55)' : 'rgba(5,0,15,.55)';
   g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, edge);
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
  }
@@ -1049,6 +1360,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
    drawBoss(s);
    for (const sh of s.shots) drawShot(sh);
    drawPlayer(s, dt);
+   drawLiquids(s);
    drawParticles(dt);
    drawGlow(s);
    ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1064,7 +1376,7 @@ export function createQuestRenderer(canvas: HTMLCanvasElement, s0: QuestState): 
 
 /* ------------------------- procedural layers ------------------------- */
 function buildLayers(biome: Biome, pal: Palette, W: number, H: number): HTMLCanvasElement[] {
- const seed = biome === 'moss' ? 11 : biome === 'falls' ? 23 : biome === 'sunbloom' ? 41 : biome === 'starwell' ? 53 : 37;
+ const seed = biome === 'moss' ? 11 : biome === 'falls' ? 23 : biome === 'sunbloom' ? 41 : biome === 'starwell' ? 53 : biome.length * 7 + biome.charCodeAt(0);
  const rnd = mulberry(seed);
  const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
  const out: HTMLCanvasElement[] = [];
@@ -1072,7 +1384,8 @@ function buildLayers(biome: Biome, pal: Palette, W: number, H: number): HTMLCanv
  {
   const c = mk(), g = c.getContext('2d')!;
   g.fillStyle = pal.far;
-  if (biome === 'keep') {
+  if (paintNew(biome, 0, g, pal, W, H, rnd)) { /* new-world art */ }
+  else if (biome === 'keep') {
    g.beginPath(); g.moveTo(0, H);
    for (let x = 0; x <= W; x += 40) g.lineTo(x, H * .62 + Math.sin(x * .01) * 30 + Math.sin(x * .031) * 14);
    g.lineTo(W, H); g.fill();
@@ -1125,7 +1438,8 @@ function buildLayers(biome: Biome, pal: Palette, W: number, H: number): HTMLCanv
  {
   const c = mk(), g = c.getContext('2d')!;
   g.fillStyle = pal.mid;
-  if (biome === 'moss') {
+  if (paintNew(biome, 1, g, pal, W, H, rnd)) { /* new-world art */ }
+  else if (biome === 'moss') {
    for (let i = 0; i < 9; i++) {
     const x = i / 9 * W + rnd() * 80, w = 40 + rnd() * 40;
     g.beginPath(); g.moveTo(x - w * .7, H); g.quadraticCurveTo(x - w * .4, H * .5, x - w * .25, 0); g.lineTo(x + w * .25, 0); g.quadraticCurveTo(x + w * .4, H * .5, x + w * .7, H); g.fill();
@@ -1195,7 +1509,8 @@ function buildLayers(biome: Biome, pal: Palette, W: number, H: number): HTMLCanv
   g.beginPath(); g.moveTo(0, H);
   for (let x = 0; x <= W; x += 20) g.lineTo(x, H * .8 + Math.sin(x * .013) * 22 + Math.sin(x * .041) * 10);
   g.lineTo(W, H); g.fill();
-  if (biome === 'keep') {
+  if (paintNew(biome, 2, g, pal, W, H, rnd)) { /* new-world art */ }
+  else if (biome === 'keep') {
    for (let i = 0; i < 10; i++) { const x = rnd() * W; g.fillRect(x, H * .7, 10, H * .3); g.beginPath(); g.moveTo(x - 6, H * .7); g.lineTo(x + 5, H * .64); g.lineTo(x + 16, H * .7); g.fill(); }
   } else if (biome === 'starwell') {
    for (let i = 0; i < 12; i++) {
@@ -1219,11 +1534,165 @@ function buildLayers(biome: Biome, pal: Palette, W: number, H: number): HTMLCanv
  return out;
 }
 
+/** Backdrop art for the second-world biomes. layer 0 far, 1 mid, 2 near. Returns false for biomes it doesn't paint. */
+function paintNew(biome: Biome, layer: number, g: CanvasRenderingContext2D, pal: Palette, W: number, H: number, rnd: () => number): boolean {
+ const hills = (base: number, amp: number, step = 40) => { g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += step) g.lineTo(x, H * base + Math.sin(x * .008 + layer) * amp + Math.sin(x * .027) * amp * .4); g.lineTo(W, H); g.closePath(); g.fill(); };
+ if (biome === 'lagoon') {
+  if (layer === 0) {
+   // sea stacks and a far lighthouse isle
+   hills(.74, 10, 60);
+   for (const x of [160, 520, 880, 1260]) { const w = 40 + rnd() * 50, h = 120 + rnd() * 140; g.beginPath(); g.moveTo(x - w, H * .74); g.quadraticCurveTo(x - w * .7, H * .74 - h, x, H * .74 - h - 10); g.quadraticCurveTo(x + w * .7, H * .74 - h, x + w, H * .74); g.fill(); g.fillStyle = 'rgba(120,200,150,.4)'; g.beginPath(); g.ellipse(x, H * .74 - h - 8, w * .6, 10, 0, Math.PI, 0); g.fill(); g.fillStyle = pal.far; }
+   g.fillRect(W * .64, H * .44, 12, H * .3); g.fillStyle = 'rgba(255,240,180,.8)'; g.beginPath(); g.arc(W * .64 + 6, H * .44, 7, 0, Math.PI * 2); g.fill();
+  } else if (layer === 1) {
+   // palms on dunes
+   hills(.8, 18);
+   for (let i = 0; i < 7; i++) { const x = i / 7 * W + rnd() * 90, h = H * (.3 + rnd() * .2), lean = (rnd() - .5) * 80; g.strokeStyle = pal.mid; g.lineWidth = 9; g.beginPath(); g.moveTo(x, H * .82); g.quadraticCurveTo(x + lean * .3, H * .82 - h * .6, x + lean, H * .82 - h); g.stroke();
+    for (let k = 0; k < 6; k++) { const a = -Math.PI + k * .6 + .1; g.beginPath(); g.moveTo(x + lean, H * .82 - h); g.quadraticCurveTo(x + lean + Math.cos(a) * 60, H * .82 - h + Math.sin(a) * 40 - 10, x + lean + Math.cos(a) * 100, H * .82 - h + 30 + Math.sin(a) * 20); g.quadraticCurveTo(x + lean + Math.cos(a) * 50, H * .82 - h + 6, x + lean, H * .82 - h + 4); g.fill(); } }
+  } else {
+   for (let i = 0; i < 10; i++) { const x = rnd() * W, h = 40 + rnd() * 70; g.beginPath(); g.ellipse(x, H, 30 + rnd() * 30, h, 0, Math.PI, 0); g.fill(); }
+   g.fillStyle = 'rgba(255,160,190,.55)'; for (let i = 0; i < 12; i++) { g.beginPath(); g.arc(rnd() * W, H * (.82 + rnd() * .1), 3 + rnd() * 3, 0, Math.PI * 2); g.fill(); }
+  }
+  return true;
+ }
+ if (biome === 'frost') {
+  if (layer === 0) {
+   // jagged snowy peaks with bright caps
+   const tops = Array.from({ length: 9 }, () => H * (.2 + rnd() * .25));
+   g.beginPath(); g.moveTo(0, H); for (let i = 0; i <= 8; i++) { const x = i / 8 * W, top = tops[i]; g.lineTo(x - 50, H * .72); g.lineTo(x, top); g.lineTo(x + 50, H * .72); } g.lineTo(W, H); g.closePath(); g.fill();
+   g.fillStyle = 'rgba(240,248,255,.55)'; for (let i = 0; i <= 8; i++) { const x = i / 8 * W, top = tops[i]; g.beginPath(); g.moveTo(x - 20, top + (H * .72 - top) * .4); g.lineTo(x, top); g.lineTo(x + 20, top + (H * .72 - top) * .4); g.lineTo(x + 6, top + (H * .72 - top) * .3); g.lineTo(x - 6, top + (H * .72 - top) * .36); g.closePath(); g.fill(); }
+  } else if (layer === 1) {
+   // tall pines dusted with snow
+   hills(.84, 12);
+   for (let i = 0; i < 14; i++) { const x = i / 14 * W + rnd() * 60, h = H * (.3 + rnd() * .25), base = H * .86; g.fillStyle = pal.mid; for (let k = 0; k < 4; k++) { const ty = base - h + k * h * .22, w = 18 + k * 12; g.beginPath(); g.moveTo(x, ty); g.lineTo(x + w, ty + h * .3); g.lineTo(x - w, ty + h * .3); g.closePath(); g.fill(); g.fillStyle = 'rgba(240,248,255,.5)'; g.beginPath(); g.moveTo(x, ty); g.lineTo(x + w * .5, ty + h * .14); g.lineTo(x - w * .5, ty + h * .14); g.closePath(); g.fill(); g.fillStyle = pal.mid; } }
+  } else {
+   g.fillStyle = 'rgba(235,245,255,.55)'; g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 20) g.lineTo(x, H * .83 + Math.sin(x * .013) * 18); g.lineTo(W, H); g.fill();
+   g.fillStyle = pal.near; for (let i = 0; i < 9; i++) { const x = rnd() * W, h = 60 + rnd() * 90; g.beginPath(); g.moveTo(x - 16, H); g.lineTo(x, H - h); g.lineTo(x + 16, H); g.fill(); }
+  }
+  return true;
+ }
+ if (biome === 'orchard') {
+  if (layer === 0) {
+   // rolling patchwork hills and a windmill
+   hills(.62, 30, 30);
+   g.fillStyle = 'rgba(255,230,150,.18)'; for (let i = 0; i < 5; i++) { g.beginPath(); g.ellipse(rnd() * W, H * (.7 + rnd() * .1), 120, 20, 0, 0, Math.PI * 2); g.fill(); }
+   g.fillStyle = pal.far; const wx = W * .7; g.beginPath(); g.moveTo(wx - 16, H * .66); g.lineTo(wx - 8, H * .42); g.lineTo(wx + 8, H * .42); g.lineTo(wx + 16, H * .66); g.fill();
+   g.strokeStyle = pal.far; g.lineWidth = 6; for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + .4; g.beginPath(); g.moveTo(wx, H * .42); g.lineTo(wx + Math.cos(a) * 60, H * .42 + Math.sin(a) * 60); g.stroke(); }
+  } else if (layer === 1) {
+   // round fruit trees in rows
+   hills(.82, 14);
+   for (let i = 0; i < 9; i++) { const x = i / 9 * W + rnd() * 60, r = 40 + rnd() * 26, ty = H * .82 - 40 - r; g.fillStyle = pal.mid; g.fillRect(x - 6, ty + r * .6, 12, H * .82 - ty); g.beginPath(); g.arc(x, ty, r, 0, Math.PI * 2); g.arc(x - r * .6, ty + r * .3, r * .7, 0, Math.PI * 2); g.arc(x + r * .6, ty + r * .3, r * .7, 0, Math.PI * 2); g.fill();
+    g.fillStyle = i % 3 ? 'rgba(255,150,90,.6)' : 'rgba(255,200,230,.6)'; for (let k = 0; k < 6; k++) { g.beginPath(); g.arc(x + (rnd() - .5) * r * 1.6, ty + (rnd() - .3) * r, 4, 0, Math.PI * 2); g.fill(); } }
+  } else {
+   // fence line and hay
+   g.fillStyle = pal.near; for (let x = 0; x < W; x += 50) g.fillRect(x, H * .76, 6, H * .1); g.fillRect(0, H * .78, W, 4); g.fillRect(0, H * .82, W, 4);
+   g.fillStyle = 'rgba(230,190,100,.5)'; for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(rnd() * W, H * .86, 22, Math.PI, 0); g.fill(); }
+  }
+  return true;
+ }
+ if (biome === 'dream') {
+  if (layer === 0) {
+   // floating pillow islands with dangling lanterns
+   hills(.8, 16);
+   for (let i = 0; i < 6; i++) { const x = i / 6 * W + rnd() * 80, y = H * (.25 + rnd() * .3), w = 70 + rnd() * 60; g.fillStyle = pal.far; g.beginPath(); g.ellipse(x, y, w, 20, 0, 0, Math.PI * 2); g.fill(); g.beginPath(); g.ellipse(x, y + 10, w * .7, 26, 0, 0, Math.PI); g.fill();
+    g.strokeStyle = 'rgba(220,200,255,.35)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x + w * .3, y + 20); g.lineTo(x + w * .3, y + 70); g.stroke(); g.fillStyle = 'rgba(255,220,160,.55)'; g.beginPath(); g.arc(x + w * .3, y + 76, 5, 0, Math.PI * 2); g.fill(); }
+  } else if (layer === 1) {
+   // giant soft mushrooms
+   hills(.84, 10);
+   for (let i = 0; i < 7; i++) { const x = i / 7 * W + rnd() * 70, h = H * (.25 + rnd() * .3), r = 50 + rnd() * 40; g.fillStyle = pal.mid; g.fillRect(x - 10, H * .84 - h, 20, h); g.beginPath(); g.ellipse(x, H * .84 - h, r, r * .55, 0, Math.PI, 0); g.fill();
+    g.fillStyle = 'rgba(200,180,255,.3)'; for (let k = 0; k < 4; k++) { g.beginPath(); g.arc(x + (rnd() - .5) * r * 1.2, H * .84 - h - rnd() * r * .4, 5, 0, Math.PI * 2); g.fill(); } }
+  } else {
+   for (let i = 0; i < 12; i++) { const x = rnd() * W, h = 30 + rnd() * 60; g.fillStyle = pal.near; g.fillRect(x - 3, H - h, 6, h); g.beginPath(); g.ellipse(x, H - h, 18, 10, 0, Math.PI, 0); g.fill(); g.fillStyle = 'rgba(160,240,220,.45)'; g.beginPath(); g.arc(x, H - h - 4, 3, 0, Math.PI * 2); g.fill(); }
+  }
+  return true;
+ }
+ if (biome === 'ember') {
+  if (layer === 0) {
+   // volcano cone with a glowing crown
+   hills(.78, 14);
+   const vx = W * .6; g.beginPath(); g.moveTo(vx - 360, H * .8); g.lineTo(vx - 70, H * .3); g.lineTo(vx + 70, H * .3); g.lineTo(vx + 360, H * .8); g.fill();
+   const vg = g.createLinearGradient(0, H * .3, 0, H * .6); vg.addColorStop(0, 'rgba(255,120,40,.7)'); vg.addColorStop(1, 'rgba(255,60,20,0)'); g.fillStyle = vg;
+   g.beginPath(); g.moveTo(vx - 70, H * .3); g.lineTo(vx + 70, H * .3); g.lineTo(vx + 40, H * .6); g.lineTo(vx - 30, H * .6); g.fill();
+   g.strokeStyle = 'rgba(255,110,40,.4)'; g.lineWidth = 3; for (const d of [-30, 10, 40]) { g.beginPath(); g.moveTo(vx + d, H * .31); g.quadraticCurveTo(vx + d * 2, H * .5, vx + d * 3 + 20, H * .78); g.stroke(); }
+  } else if (layer === 1) {
+   // basalt columns
+   for (let i = 0; i < 16; i++) { const x = i / 16 * W + rnd() * 30, w = 30 + rnd() * 30, top = H * (.4 + rnd() * .3); g.fillStyle = pal.mid; g.fillRect(x, top, w, H - top); g.fillStyle = 'rgba(255,140,60,.14)'; g.fillRect(x, top, w, 4); }
+  } else {
+   for (let i = 0; i < 14; i++) { const x = rnd() * W, h = 50 + rnd() * 90; g.fillStyle = pal.near; g.beginPath(); g.moveTo(x - 14, H); g.lineTo(x - 2, H - h); g.lineTo(x + 14, H); g.fill(); }
+   g.fillStyle = 'rgba(255,110,40,.4)'; for (let i = 0; i < 6; i++) g.fillRect(rnd() * W, H * (.9 + rnd() * .05), 30 + rnd() * 40, 2);
+  }
+  return true;
+ }
+ if (biome === 'cloud') {
+  if (layer === 0) {
+   // towering cumulus castles
+   for (let i = 0; i < 7; i++) { const x = i / 7 * W + rnd() * 60, top = H * (.2 + rnd() * .3); g.fillStyle = pal.far; for (let k = 0; k < 6; k++) { g.beginPath(); g.arc(x + (rnd() - .5) * 140, top + k * 50 + rnd() * 20, 50 + rnd() * 40, 0, Math.PI * 2); g.fill(); } }
+   g.fillRect(0, H * .7, W, H * .3);
+  } else if (layer === 1) {
+   // sky-ships and floating bell-less towers
+   hills(.82, 20, 30);
+   for (let i = 0; i < 4; i++) { const x = i / 4 * W + 80 + rnd() * 100, y = H * (.3 + rnd() * .2); g.fillStyle = pal.mid; g.beginPath(); g.moveTo(x - 50, y); g.quadraticCurveTo(x, y + 30, x + 50, y); g.closePath(); g.fill(); g.fillRect(x - 2, y - 50, 4, 50); g.beginPath(); g.moveTo(x + 2, y - 48); g.quadraticCurveTo(x + 36, y - 30, x + 2, y - 8); g.fill(); g.beginPath(); g.ellipse(x, y - 64, 30, 16, 0, 0, Math.PI * 2); g.fill(); }
+  } else {
+   for (let i = 0; i < 14; i++) { g.beginPath(); g.arc(rnd() * W, H * (.86 + rnd() * .1), 30 + rnd() * 40, 0, Math.PI * 2); g.fill(); }
+  }
+  return true;
+ }
+ if (biome === 'heart') {
+  if (layer === 0) {
+   // the Heartwood: a giant ancient tree silhouette, its hollow glowing
+   hills(.82, 10);
+   const tx = W * .5; g.beginPath(); g.moveTo(tx - 160, H * .82); g.quadraticCurveTo(tx - 70, H * .5, tx - 60, H * .2); g.lineTo(tx + 60, H * .2); g.quadraticCurveTo(tx + 70, H * .5, tx + 160, H * .82); g.fill();
+   for (let k = 0; k < 7; k++) { g.beginPath(); g.arc(tx + (k - 3) * 90, H * (.12 + Math.abs(k - 3) * .03), 90 - Math.abs(k - 3) * 10, 0, Math.PI * 2); g.fill(); }
+   const hg = g.createRadialGradient(tx, H * .55, 0, tx, H * .55, 60); hg.addColorStop(0, 'rgba(255,210,130,.7)'); hg.addColorStop(1, 'rgba(255,160,90,0)'); g.fillStyle = hg; g.beginPath(); g.ellipse(tx, H * .55, 34, 52, 0, 0, Math.PI * 2); g.fill();
+  } else if (layer === 1) {
+   // ruined arches with lantern glints
+   for (let i = 0; i < 5; i++) { const x = i / 5 * W + 50; g.fillStyle = pal.mid; g.fillRect(x, H * .36, 30, H * .64); g.fillRect(x + 150, H * .36, 30, H * .64); g.beginPath(); g.moveTo(x, H * .38); g.quadraticCurveTo(x + 90, H * .14, x + 180, H * .38); g.lineTo(x + 150, H * .38); g.quadraticCurveTo(x + 90, H * .24, x + 30, H * .38); g.fill(); g.fillStyle = 'rgba(255,200,120,.35)'; g.beginPath(); g.arc(x + 90, H * .42, 5, 0, Math.PI * 2); g.fill(); }
+   g.fillStyle = pal.mid; g.fillRect(0, H * .84, W, H * .16);
+  } else {
+   for (let i = 0; i < 10; i++) { const x = rnd() * W; g.fillRect(x, H * .72, 12, H * .28); g.beginPath(); g.moveTo(x - 6, H * .72); g.lineTo(x + 6, H * .66); g.lineTo(x + 18, H * .72); g.fill(); }
+  }
+  return true;
+ }
+ return false;
+}
+
 function buildForeground(biome: Biome, pal: Palette) {
  const c = document.createElement('canvas'); c.width = 600; c.height = 500;
  const g = c.getContext('2d')!, rnd = mulberry(99);
- g.fillStyle = biome === 'falls' ? 'rgba(20,50,60,.85)' : biome === 'sunbloom' ? 'rgba(16,44,46,.82)' : biome === 'starwell' ? 'rgba(10,12,32,.9)' : 'rgba(6,4,12,.92)';
- if (biome === 'keep') {
+ g.fillStyle = biome === 'falls' ? 'rgba(20,50,60,.85)' : biome === 'sunbloom' ? 'rgba(16,44,46,.82)' : biome === 'starwell' ? 'rgba(10,12,32,.9)' : biome === 'lagoon' ? 'rgba(10,44,52,.84)' : biome === 'frost' ? 'rgba(16,22,48,.88)' : biome === 'orchard' ? 'rgba(20,40,26,.84)' : biome === 'dream' ? 'rgba(8,8,28,.9)' : biome === 'ember' ? 'rgba(14,4,6,.92)' : biome === 'cloud' ? 'rgba(150,175,225,.55)' : 'rgba(6,4,12,.92)';
+ if (biome === 'lagoon') {
+  // palm fronds overhead + a leaning trunk
+  g.lineWidth = 10; g.strokeStyle = g.fillStyle as string; g.beginPath(); g.moveTo(40, 500); g.quadraticCurveTo(70, 250, 150, 60); g.stroke();
+  for (let i = 0; i < 6; i++) { const a = -2.6 + i * .55; g.beginPath(); g.moveTo(150, 60); g.quadraticCurveTo(150 + Math.cos(a) * 90, 60 + Math.sin(a) * 60 - 20, 150 + Math.cos(a) * 170, 60 + Math.sin(a) * 40 + 60); g.quadraticCurveTo(150 + Math.cos(a) * 80, 60 + Math.sin(a) * 30 + 10, 150, 66); g.fill(); }
+  g.beginPath(); g.ellipse(90, 500, 140, 40, 0, Math.PI, 0); g.fill();
+ } else if (biome === 'frost') {
+  // a snow-heavy pine bough and icicles
+  for (let k = 0; k < 4; k++) { const y = 20 + k * 40; g.beginPath(); g.moveTo(0, y); g.lineTo(240 - k * 40, y + 30); g.lineTo(0, y + 46); g.fill(); g.fillStyle = 'rgba(240,248,255,.7)'; g.beginPath(); g.ellipse(110 - k * 20, y + 18, 90 - k * 14, 7, .12, 0, Math.PI * 2); g.fill(); g.fillStyle = 'rgba(16,22,48,.88)'; }
+  for (let i = 0; i < 6; i++) { const x = 30 + rnd() * 170, h = 120 + rnd() * 170; g.beginPath(); g.moveTo(x - 20, 500); g.lineTo(x, 500 - h); g.lineTo(x + 20, 500); g.fill(); }
+ } else if (biome === 'orchard') {
+  // fruit-heavy branch with blossoms
+  g.lineWidth = 9; g.strokeStyle = g.fillStyle as string; g.beginPath(); g.moveTo(0, 40); g.quadraticCurveTo(140, 60, 260, 20); g.stroke();
+  for (let i = 0; i < 9; i++) { g.beginPath(); g.arc(20 + i * 28, 40 + Math.sin(i) * 14, 22, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = 'rgba(255,150,90,.7)'; for (const [x, y] of [[60, 74], [150, 70], [210, 52]]) { g.beginPath(); g.arc(x, y, 9, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = 'rgba(255,200,220,.6)'; for (let i = 0; i < 8; i++) { g.beginPath(); g.arc(20 + rnd() * 240, 20 + rnd() * 50, 4, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = 'rgba(20,40,26,.84)'; for (let i = 0; i < 6; i++) { const x = 20 + rnd() * 160, h = 120 + rnd() * 180; g.beginPath(); g.moveTo(x - 12, 500); g.quadraticCurveTo(x - 40, 500 - h * .6, x - 6, 500 - h); g.quadraticCurveTo(x + 30, 500 - h * .5, x + 12, 500); g.fill(); }
+ } else if (biome === 'dream') {
+  // hanging moon-mobile and soft mushroom caps
+  g.strokeStyle = 'rgba(200,180,255,.5)'; g.lineWidth = 2; for (const [x, l] of [[60, 120], [140, 80], [210, 150]]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, l); g.stroke(); g.fillStyle = 'rgba(230,210,255,.55)'; g.beginPath(); g.arc(x, l + 10, 10, .6, Math.PI * 2 - .6); g.fill(); }
+  g.fillStyle = 'rgba(8,8,28,.9)'; for (let i = 0; i < 4; i++) { const x = 30 + i * 50 + rnd() * 20, h = 140 + rnd() * 160; g.fillRect(x - 6, 500 - h, 12, h); g.beginPath(); g.ellipse(x, 500 - h, 40, 22, 0, Math.PI, 0); g.fill(); }
+ } else if (biome === 'ember') {
+  // jagged obsidian teeth
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(150, 0); g.lineTo(110, 60); g.lineTo(80, 30); g.lineTo(40, 110); g.lineTo(0, 80); g.fill();
+  for (let i = 0; i < 6; i++) { const x = 20 + rnd() * 180, h = 140 + rnd() * 200; g.beginPath(); g.moveTo(x - 22, 500); g.lineTo(x - 4, 500 - h); g.lineTo(x + 6, 500 - h + 30); g.lineTo(x + 22, 500); g.fill(); }
+  g.strokeStyle = 'rgba(255,120,40,.5)'; g.lineWidth = 2; g.beginPath(); g.moveTo(60, 500); g.lineTo(70, 380); g.lineTo(62, 300); g.stroke();
+ } else if (biome === 'cloud') {
+  // soft near cloud puffs drifting past the lens
+  for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(40 + i * 40 + rnd() * 20, 470 - rnd() * 40, 50 + rnd() * 30, 0, Math.PI * 2); g.fill(); }
+ } else if (biome === 'heart') {
+  // a broken pillar and a hanging lantern chain
+  g.fillRect(30, 140, 50, 360); g.beginPath(); g.moveTo(24, 140); g.lineTo(56, 100); g.lineTo(70, 124); g.lineTo(86, 140); g.fill();
+  g.strokeStyle = 'rgba(6,4,12,.9)'; g.lineWidth = 3; g.beginPath(); g.moveTo(200, 0); g.lineTo(200, 140); g.stroke();
+  g.fillStyle = 'rgba(255,200,120,.5)'; g.beginPath(); g.arc(200, 150, 9, 0, Math.PI * 2); g.fill();
+ } else if (biome === 'keep') {
   g.fillRect(40, 0, 46, 500); g.fillRect(20, 0, 86, 30); g.beginPath(); g.moveTo(86, 30); g.quadraticCurveTo(220, 40, 300, 0); g.lineTo(86, 0); g.fill();
   g.strokeStyle = 'rgba(6,4,12,.9)'; g.lineWidth = 3; g.beginPath(); g.moveTo(180, 0); g.lineTo(180, 120); g.stroke(); g.beginPath(); g.arc(180, 130, 10, 0, Math.PI * 2); g.stroke();
  } else if (biome === 'sunbloom') {

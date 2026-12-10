@@ -33,7 +33,7 @@ import { QUEST_CUES, barVoicings, parseLine, type Cue, type CuePart } from '../.
 import { KITH_QUEST_MIX } from '../../data/gameScores/kithQuestMix';
 
 /** The part's gain with the mix engineer's trim (scripts/games/balanceKithQuest.ts measures every track). */
-const partGain = (c: Cue, p: CuePart) => (p.gainDb ?? -10) + (KITH_QUEST_MIX[c.id]?.[p.key] ?? 0);
+export const partGain = (c: Cue, p: CuePart) => (p.gainDb ?? -10) + (KITH_QUEST_MIX[c.id]?.[p.key] ?? 0);
 
 export const KITH_QUEST_PREFIX = 'kithquest-';
 /** Bars of silence after the body so the last notes ring out (the build wraps them onto the loop start). */
@@ -161,6 +161,20 @@ export function divisiLines(c: Cue): DivNote[][] {
 }
 
 /** Volume automation for a part: written dynamics (`dyn`) and/or breathing swells, in dB around the track's gain. */
+/** The part's dynamics at a (fractional) bar in dB relative to its gain: the `dyn` curve plus the `swell` breathing. */
+export function partDynDb(p: CuePart, bar: number): number {
+  const d = p.dyn;
+  let dyn = 0;
+  if (d?.length) {
+    if (bar <= d[0][0]) dyn = d[0][1];
+    else { dyn = d[d.length - 1][1]; for (let i = 1; i < d.length; i++) if (bar <= d[i][0]) { const f = (bar - d[i - 1][0]) / (d[i][0] - d[i - 1][0]); dyn = d[i - 1][1] + (d[i][1] - d[i - 1][1]) * f; break; } }
+  }
+  if (!p.swell) return dyn;
+  const f = (bar % p.swell.bars) / p.swell.bars;
+  const g = f < 0.6 ? Math.sin((f / 0.6) * Math.PI / 2) : Math.cos(((f - 0.6) / 0.4) * Math.PI / 2) * 0.55 + 0.45;
+  return dyn - p.swell.depth * (1 - g);
+}
+
 function dynamicsLane(c: Cue, p: CuePart, trackId: string): TrackAutomationLane | null {
   if (!p.dyn && !p.swell) return null;
   const base = partGain(c, p), bars = c.chords.length, pts = new Map<number, number>();
@@ -223,7 +237,7 @@ function figureNotes(c: Cue, p: CuePart, add: (t: number, d: number, key: number
   for (const n of notes) add(n.t, n.d * gate, n.key, Math.round(clamp(n.vel, 12, 127)));
 }
 
-function partNotes(c: Cue, p: CuePart): NoteEvent[] {
+export function partNotes(c: Cue, p: CuePart): NoteEvent[] {
   const bars = c.chords.length, oct = p.oct ?? 0, out: NoteEvent[] = [];
   const add = (t: number, d: number, key: number, vel?: number) => {
     const bar = Math.floor(t / c.beats + 1e-6);

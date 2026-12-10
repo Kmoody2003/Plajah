@@ -1,7 +1,11 @@
 /**
- * Kith Quest music director: plays the Chora-built score (one Chora project per cue, bounced to
- * /kith-party/quest-music/*.mp3 by scripts/games/buildKithQuestAudio.ts) and falls back to the synthesized
- * Lullaby Orchestra (./score.ts) when the bounces can't be loaded.
+ * Kith Quest music director: plays the written score as performed by the FAST-channel engine
+ * (/kith-party/quest-music/fast/, scripts/games/renderKithQuestFast.ts: ARCO strings, LYRA winds, harp and piano,
+ * SOMA drums, the AetherHall), then the older Chora bounces (/kith-party/quest-music/) for any cue the fast set
+ * lacks, and falls back to the synthesized Lullaby Orchestra (./score.ts) when neither can be loaded.
+ *
+ * Every stage has its own lullaby and gallop (calm-<level id>, energy-<level id>); a stage without its own cue
+ * borrows a World 1 one by its musicTheme. The Heartflame boss fights to "The Hush".
  *
  * Same calls as the synth score (start / setMood / setPaused / cadence / stop) plus title() and gameOver().
  * Moods crossfade (the cues have different tempos and keys, so they hand over rather than cut on a bar line):
@@ -16,13 +20,21 @@ declare global { var __kithQuestMusic: {manifest: Manifest; urls: Record<string,
 
 const BASE = '/kith-party/quest-music/';
 const STAGES = ['glowmoss', 'cascade', 'keep', 'cascade', 'keep'];
+/** Level ids whose battle music isn't the Hollow Warden's. */
+const BOSS_CUE: Record<string, string> = {heart: 'hush'};
 const LEVEL = .9;
 
 let manifestP: Promise<Manifest | null> | null = null;
 function loadManifest(): Promise<Manifest | null> {
  if (!manifestP) manifestP = (async () => {
   if (globalThis.__kithQuestMusic) return globalThis.__kithQuestMusic.manifest;
-  try { const r = await fetch(`${BASE}manifest.json`); if (!r.ok) return null; const m = await r.json() as Manifest; return Object.keys(m).length ? m : null; } catch { return null; }
+  const read = async (dir: string): Promise<Manifest> => {
+   try { const r = await fetch(`${BASE}${dir}manifest.json`); return r.ok ? await r.json() as Manifest : {}; } catch { return {}; }
+  };
+  const [v1, fast] = await Promise.all([read(''), read('fast/')]);
+  const m: Manifest = {...v1};
+  for (const [id, e] of Object.entries(fast)) m[id] = {...e, file: `fast/${e.file}`};
+  return Object.keys(m).length ? m : null;
  })();
  return manifestP;
 }
@@ -48,6 +60,9 @@ class QuestMusic {
  private voice: Voice | null = null;
  private want = '';
  private stage = 0;
+ /** the level's own cue key (its id) and the World 1 cue it borrows when the score has none for it */
+ private stageKey = 'glowmoss';
+ private fallbackKey = 'glowmoss';
  private paused = false;
  private timer: ReturnType<typeof setInterval> | null = null;
  private muted = false;
@@ -59,12 +74,18 @@ class QuestMusic {
 
  /** The title theme ("The Lantern Road") for the stage select. Chora only: the synth score has no title cue. */
  title() { void this.begin(0, 'title', false); }
- start(stage: number) { this.stage = Math.max(0, Math.min(STAGES.length - 1, stage)); void this.begin(this.stage, `calm-${STAGES[this.stage]}`, true); }
+ /** `stage` picks the World 1 theme to borrow (the level's musicTheme); `levelId` asks for the level's own cues first. */
+ start(stage: number, levelId?: string) {
+  this.stage = Math.max(0, Math.min(STAGES.length - 1, stage));
+  this.fallbackKey = STAGES[this.stage];
+  this.stageKey = levelId === 'lanternkeep' ? 'keep' : levelId ?? this.fallbackKey;
+  void this.begin(this.stage, `calm-${this.stageKey}`, true);
+ }
 
  setMood(mood: QuestMood, intensity = 0) {
   if (this.mode === 'synth') return questScore.setMood(mood, intensity);
   if (this.mode !== 'chora') return;
-  const id = mood === 'battle' ? 'battle' : mood === 'danger' ? (intensity >= 1 ? 'fear' : 'danger') : `${mood}-${STAGES[this.stage]}`;
+  const id = mood === 'battle' ? (BOSS_CUE[this.stageKey] ?? 'battle') : mood === 'danger' ? (intensity >= 1 ? 'fear' : 'danger') : `${mood}-${this.stageKey}`;
   this.play(id, id === 'fear' || this.want === 'fear' ? .6 : 1.4);
  }
  setPaused(p: boolean) { if (this.mode === 'synth') return questScore.setPaused(p); this.paused = p; this.level(.5); }
@@ -80,13 +101,21 @@ class QuestMusic {
   this.mode = 'off';
  }
 
- private async begin(stage: number, cue: string, synthFallback: boolean) {
+ /** A stage without its own cue borrows its World 1 theme's; the Hush falls back to the Warden. */
+ private resolve(m: Manifest, id: string): string {
+  if (m[id]) return id;
+  if (id === BOSS_CUE[this.stageKey]) return 'battle';
+  return id.replace(`-${this.stageKey}`, `-${this.fallbackKey}`);
+ }
+
+ private async begin(stage: number, want: string, synthFallback: boolean) {
   this.stop(.4);
   const token = ++this.token;
   gameAudio.unlock();
   const ctx = gameAudio.context;
   const m = ctx ? await loadManifest() : null;
   if (token !== this.token) return;
+  const cue = m ? this.resolve(m, want) : want;
   if (!ctx || !m || !m[cue]) { if (synthFallback) { this.mode = 'synth'; questScore.start(stage); } return; }
   gameAudio.stopMusic();
   this.mode = 'chora'; this.ctx = ctx; this.paused = false;
@@ -94,9 +123,9 @@ class QuestMusic {
   this.muted = gameAudio.isMuted; this.level(0);
   this.timer = setInterval(() => { if (gameAudio.isMuted !== this.muted) { this.muted = gameAudio.isMuted; this.level(.3); } }, 250);
   // warm this stage's other cues so mood changes land quickly
-  const warm = cue === 'title' ? ['title'] : [cue, `energy-${STAGES[stage]}`, 'danger', 'fear', 'clear', 'gameover', ...(stage >= 2 ? ['battle'] : [])];
-  for (const id of warm) void bufferFor(ctx, id, m);
-  this.play(cue, 2);
+  const warm = cue === 'title' ? ['title'] : [cue, `energy-${this.stageKey}`, 'danger', 'fear', 'clear', 'gameover', ...(stage >= 2 ? [BOSS_CUE[this.stageKey] ?? 'battle'] : [])];
+  for (const id of warm) void bufferFor(ctx, this.resolve(m, id), m);
+  this.play(want, 2);
  }
 
  private level(ramp: number) {
@@ -117,7 +146,11 @@ class QuestMusic {
   this.want = id;
   const ctx = this.ctx, token = this.token;
   if (!ctx) return;
-  void loadManifest().then(m => m ? bufferFor(ctx, id, m).then(buf => ({buf, e: m[id]})) : null).then(r => {
+  void loadManifest().then(m => {
+   if (!m) return null;
+   const cue = this.resolve(m, id);
+   return bufferFor(ctx, cue, m).then(buf => ({buf, e: m[cue]}));
+  }).then(r => {
    if (!r || !r.buf || token !== this.token || this.want !== id || !this.bus) return;
    const {buf, e} = r;
    const src = ctx.createBufferSource(); src.buffer = buf;

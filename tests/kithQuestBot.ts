@@ -4,6 +4,8 @@ import {TILE,tileAt} from '../components/kithParty/quest/level';
 export function botInput(s:QuestState,mem:{hold:number;dashed:boolean;wj:number}){
  const p=s.player,inp=emptyQuestInput();inp.x=1;
  const cx=p.x+p.w/2,feet=p.y+p.h;
+ if(p.swimming){ // stroke toward the far bank, leap out at the surface
+  inp.jump=!s.prev.jump&&(s.time*120|0)%14===0;inp.attack=false;return inp;}
  const aheadG=groundBelow(s,p.x+p.w+18,feet-4);
  const wallAhead=[1,2,3].some(k=>{const c=Math.floor((p.x+p.w+6)/TILE),r=Math.floor((feet-1-k*14)/TILE);const v=tileAt(s.level,c,r);return v===1||v===5||v===6||v===7;})||(p.vx<5&&s.time>.3&&p.onGround);
  if(p.wallSliding||(p.wallDir&&!p.onGround&&p.vy>0)){ if(mem.wj<=0){inp.jump=true;mem.wj=14;} }
@@ -21,8 +23,8 @@ export function botInput(s:QuestState,mem:{hold:number;dashed:boolean;wj:number}
  inp.attack=s.player.attackCd<=0&&!s.prev.attack;
  return inp;
 }
-export function runBot(lv:number,maxSec=300,char='rello'){
- const s=createQuestState(char,lv);const mem={hold:0,dashed:false,wj:0};
+export function runBot(lv:number,maxSec=300,char='rello',assist:'breezy'|'classic'|'daring'='classic'){
+ const s=createQuestState(char,lv,undefined,assist);const mem={hold:0,dashed:false,wj:0};
  let lastX=0,stuck=0,deaths:string[]=[];let lastLives=s.player.lives,lastHp=s.player.hp;
  for(let i=0;i<120*maxSec&&s.phase!=='clear'&&s.phase!=='over';i++){
   stepQuest(s,botInput(s,mem),1/120);
