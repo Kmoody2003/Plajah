@@ -110,8 +110,9 @@ def main():
                 line = np.array([p0, *mid, p1])
                 L = float(np.sum(np.hypot(*np.diff(line, axis=0).T)))
                 if L < 60: continue
-                # one way with the traffic below: right-hand driving, so the drive on the line's right (side -1 in x-z with z south) runs with the line
-                if side == 1: line = line[::-1]
+                # one way with the traffic below: right-hand driving, and +nrm (-tz, tx) is the driver's right in the game (three.js, y up: facing +z,
+                # right is -x; the sim offsets its cars the same way), so the drive on side +1 runs with the line and the one on side -1 against it
+                if side == -1: line = line[::-1]
                 drives.append({"c": "street", "n": "Service Dr", "gen": "svc", "ow": 1, "p": [[round(float(x), 1), round(float(z), 1)] for x, z in line]})
     # buildings on a drive's corridor
     cj = json.load(open(os.path.join(R, "city.json")))
