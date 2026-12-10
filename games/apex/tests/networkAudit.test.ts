@@ -7,11 +7,21 @@ import { loadNetWorld } from './netWorld';
 // The planning commission's audit of the road network the car drives on: the load-time network assembled the way region.ts assembles it (tests/netWorld.ts),
 // after the repair pass (src/civil/networkRepair.ts). `npx tsx --test games/apex/tests/networkAudit.test.ts`
 const raw = loadNetWorld({ repair: false });
-const net = loadNetWorld();
-const before = auditNetwork(raw.roads, { destinations: raw.destinations, bounds: raw.bounds });
+const net = loadNetWorld({ regrade: true });
+const before = auditNetwork(raw.roads, { destinations: raw.destinations, bounds: raw.bounds, heightAt: raw.hAt });
 const after = auditNetwork(net.roads, { destinations: net.destinations, bounds: net.bounds, heightAt: net.hAt });
 console.log('audit before', JSON.stringify(auditSummary(before)));
-console.log('audit after ', JSON.stringify(auditSummary(after)), 'repair', JSON.stringify(net.repair));
+console.log('audit after ', JSON.stringify(auditSummary(after)), 'repair', JSON.stringify(net.repair), 'regrade', JSON.stringify(net.regrade));
+// city streets lie on the ground itself (country roads get a designed profile at load, which this does not run): their grades are the terrain's
+const cityOver = (a: typeof after, roads: NetRoad[]): number => { const city = new Set(roads.filter((r) => r.city).map((r) => r.id)); return new Set(a.examples.grade.filter((e) => city.has(e.road!)).map((e) => e.road)).size; };
+const beforeG = auditNetwork(net.roads, { destinations: net.destinations, bounds: net.bounds, heightAt: raw.hAt, examples: 1000 } as never);
+const afterG = auditNetwork(net.roads, { destinations: net.destinations, bounds: net.bounds, heightAt: net.hAt, examples: 1000 } as never);
+console.log('city streets over their grade cap', cityOver(beforeG, net.roads), '→', cityOver(afterG, net.roads));
+
+test('city streets are graded to their caps (a handful of pockets on the circuits and the trench, which keep their ground)', () => {
+  assert.ok(cityOver(afterG, net.roads) <= 14, `${cityOver(afterG, net.roads)} city streets over the cap`);
+  assert.ok(cityOver(afterG, net.roads) < cityOver(beforeG, net.roads) / 2);
+});
 
 test('every road reaches the network: no orphans', () => {
   assert.equal(after.orphanRoads, 0, `orphans: ${after.examples.orphan.map((i) => `${i.road} at ${i.x.toFixed(0)},${i.z.toFixed(0)} (${i.note})`).join('; ')}`);

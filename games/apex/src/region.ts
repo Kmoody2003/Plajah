@@ -96,6 +96,7 @@ import { lastRuralNetwork } from './ruralTownPlan';
 import { repairNetwork, type RepairRoad } from './civil/networkRepair';
 import { auditNetwork, auditSummary, type NetDestination, type NetRoad } from './civil/networkAudit';
 import { destinationsFrom, finalNetwork, mapKind } from './civil/finalNetwork';
+import { regradeCityStreets } from './civil/cityRegrade';
 import { buildRiverBridges, carveRiverReaches, routeOverBridges, gradeFromFoot, bridgeCorridors } from './riverBridges';
 import {
   gradeRoads,
@@ -9398,6 +9399,13 @@ async function boot(): Promise<void> {
   const gcRaw = meta.circuits.ironport_grand_circuit as { xz?: number[][] } | undefined;
   const apronStats = gcRaw?.xz ? softenTrackBermApron(heights, meta.width, meta.height, meta.mpp, gcRaw.xz, preTrenchLock) : { cellsRaised: 0, maxRaise: 0 };
   console.log('downtown berm apron', apronStats);
+  {
+    // the city's streets graded to their caps (a street 10.5 %, an avenue 8 %): cut at the brow, filled at the foot, faded into the blocks; the circuits
+    // and the trench keep their own ground (src/civil/cityRegrade.ts)
+    const runs = repairedCity ?? (await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null) ?? [];
+    const circ = corridor(Object.values(meta.circuits as Record<string, { xz?: number[][] }>).filter((c) => c?.xz && c.xz.length > 1).map((c) => ({ xz: c.xz!, r: 22 })));
+    console.log('city street regrade', regradeCityStreets(heights, meta.width, meta.height, meta.mpp, runs, { ox: GRID.ox, oz: GRID.oz, keep: (x, z) => preTrenchLock(x, z) || circ(x, z) }));
+  }
   // Civil-engineering road network sanitizer: removes folded <54 deg acute hairpin spikes & underwater cliff-plunge stubs before grading and 3D meshing
   const sanStats: SanitizeStats = { roadsIn: 0, roadsOut: 0, acuteSpikesRemoved: 0, waterStubsClipped: 0, underwaterDropped: 0 };
   if (countryNet?.roads) {

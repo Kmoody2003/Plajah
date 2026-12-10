@@ -5,14 +5,21 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { planRuralNetwork, worldLinesFrom } from '../src/ruralTownPlan';
-import { sanitizeRoadPolyline } from '../src/roadGrade';
+import { corridor, sanitizeRoadPolyline, softenTrackBermApron } from '../src/roadGrade';
+import { GRID } from '../src/grid';
 import { airportKeepOut, routeAround, type KeepOut } from '../src/sim/airfieldClear';
 import { layoutAirport } from '../src/sim/airport';
 import { featuresToSim, type UserMapData } from '../src/sim/data';
 import { destinationsFrom, finalNetwork, type CountryRoadLike } from '../src/civil/finalNetwork';
 import type { NetDestination, NetRoad } from '../src/civil/networkAudit';
 import { repairNetwork, type RepairStats } from '../src/civil/networkRepair';
+import { regradeCityStreets, type RegradeStats } from '../src/civil/cityRegrade';
 import { loadWater, loadWorld } from './ruralWorld';
+
+const segD = (x: number, z: number, a: number[], b: number[]): number => {
+  const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2));
+  return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
+};
 
 const ROOT = fileURLToPath(new URL('../../../public/games/apex/region/', import.meta.url));
 const read = <T>(f: string): T => JSON.parse(readFileSync(ROOT + f, 'utf8')) as T;
@@ -46,10 +53,10 @@ export function loadSunken(): (x: number, z: number) => boolean {
 export interface NetWorld {
   roads: NetRoad[]; destinations: NetDestination[]; bounds: { x0: number; x1: number; z0: number; z1: number };
   country: CountryRoadLike[]; city: { c: string; p: number[][] }[]; heights: HeightGrid; hAt: (x: number, z: number) => number;
-  repair: RepairStats | null;
+  repair: RepairStats | null; regrade?: RegradeStats | null;
 }
 
-export function loadNetWorld(opts: { repair?: boolean } = {}): NetWorld {
+export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {}): NetWorld {
   const { region, countryRoads } = loadWorld();
   const water = loadWater();
   const heights = loadHeights();
@@ -123,5 +130,20 @@ export function loadNetWorld(opts: { repair?: boolean } = {}): NetWorld {
     out = rep.roads.filter((r) => !r.fixed); city = rep.city; repair = rep.stats;
   }
   const roads = finalNetwork({ country: out, city, scenic });
-  return { roads, destinations, bounds, country: out, city, heights, hAt, repair };
+  let regrade: RegradeStats | null = null;
+  if (opts.regrade) {
+    // the city streets graded to their caps, as region.ts does after the downtown berm apron (the circuits and the trench keep their ground)
+    const sunken = loadSunken();
+    // first the downtown berm apron (the circuit's hill softened into the blocks), as region.ts does just before
+    GRID.ox = heights.ox; GRID.oz = heights.oz;
+    const tj = read<{ lines: { xz: number[][]; half: number }[] }>('trench.json');
+    const gc = (region.circuits as Record<string, { xz?: number[][] }>).ironport_grand_circuit;
+    if (gc?.xz) softenTrackBermApron(heights.h, heights.W, heights.H, heights.mpp, gc.xz, corridor(tj.lines.map((l) => ({ xz: l.xz, r: l.half + 8 }))));
+    const circ = Object.values(region.circuits as Record<string, { xz?: number[][] }>).filter((c) => c?.xz && c.xz.length > 1).map((c) => c.xz!);
+    const nearCirc = (x: number, z: number): boolean => circ.some((xz) => xz.some((p, i) => i > 0 && segD(x, z, xz[i - 1], p) < 22));
+    const C = 60, cells = new Set<string>();
+    for (const xz of circ) for (const p of xz) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) cells.add((Math.floor(p[0] / C) + i) + ',' + (Math.floor(p[1] / C) + j));
+    regrade = regradeCityStreets(heights.h, heights.W, heights.H, heights.mpp, city, { ox: heights.ox, oz: heights.oz, keep: (x, z) => sunken(x, z) || (cells.has(Math.floor(x / C) + ',' + Math.floor(z / C)) && nearCirc(x, z)) });
+  }
+  return { roads, destinations, bounds, country: out, city, heights, hAt, repair, regrade };
 }
