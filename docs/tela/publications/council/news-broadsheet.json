@@ -1,0 +1,196 @@
+{
+  "layout": "news-broadsheet",
+  "name": "The Broadsheet",
+  "model": "gemini-3.5-flash-lite",
+  "id": "mxgukqcj5zuvlb",
+  "uid": "news-layouts",
+  "createdAt": 1796864241763,
+  "depth": "QUICK",
+  "status": "DONE",
+  "brief": {
+    "ask": "Direct a printed daily newspaper system: a FRONT PAGE (nameplate, a lead story with hero photo, two secondary stories, an index rail and a headline ticker strip), an INSIDE PAGE with a “continued from A1” jump, an OPINION PAGE (editorial, columns, letters) and a BACK PAGE (weather, briefs, corrections, membership).",
+    "domain": "a city daily printed and read as a PDF edition",
+    "audience": "subscribers who read the whole front page and the jump",
+    "feeling": "authoritative, dense but ordered, civic — the paper of record",
+    "surface": "Tutto Edition layout \"The Broadsheet\" — ARTICLE, print US Letter 816 × 1056; pages FRONT PAGE, INSIDE PAGE, OPINION PAGE, BACK PAGE",
+    "constraints": [
+      "Surface: a Plajah Tutto Edition — an outlet’s article rendered as a designed page. Pages are vector object stacks (rects, rules, paths, text boxes, image wells); every object is editable and labelled. No photographs are baked in: image wells are tonal fields with a small typographic hint.",
+      "Fonts available (FontKeys — use only these): Sans: inter, dmSans, workSans, manrope, karla, archivo, epilogue, lexend, spaceGrotesk, outfit, sora, bricolage, chakra. Serif text: ebGaramond, libreBaskerville, lora, crimson, spectral, merriweather, alegreya, cardo. Display serif: playfair, fraunces, dmSerif, bodoni, instrumentSerif, gloock, yeseva, abril, tenor, italiana, cormorant. Slab: robotoSlab, zilla, bitter. Condensed: archivoBlack, bebas, anton, oswald, leagueGothic, bigShoulders, sixCaps, staatliches, unbounded, syne. Mono: jetbrains, ibmPlexMono, spaceMono, dmMono. Blackletter (nameplates only): unifraktur. Two or three families per layout.",
+      "Page types the system knows: ARTICLE HEADER, REVIEW VERDICT, BODY PAGE, END PAGE, FRONT PAGE, INSIDE PAGE, OPINION PAGE, BACK PAGE, FEATURE OPENER, SIDEBAR, PHOTO ESSAY, GUIDE COVER, RANKED PICKS, COMPARISON TABLE, DEAL ROUNDUP.",
+      "Live binding: the opener page carries EXACTLY ONE of each slot — HEADLINE (article title), DECK (subtitle), KICKER (section), BYLINE (author), DATELINE (published date), LABEL (read time) — plus one HERO image well. Review and guide pages mark PRICE, SKU and SPEC consistently so a product feed can bind to them.",
+      "Screen law (1080 px wide pages): body 17–19 px is too big for this system; keep body 12.5–13 px at 1080 for parity with print proofs, headlines ≥ 56 px, touch targets ≥ 44 px tall. Print law (816 × 1056, US Letter at 96 px/in): body 10.5–12 px, captions 8.5–10 px, headline ≥ 40 px, nothing vital within 24 px of the trim, contrast ≥ 4.5:1.",
+      "Decided Plajah rules: (1) any synthetic voice or avatar (an AI-read audio version, an AI news presenter) carries a visible “AI voice” / “AI presenter” label; (2) a breaking-news strip is shown only as editor-confirmed (“Confirmed by the desk · time”); (3) outlets sell memberships directly — a membership panel names the tier and monthly price and says the money goes to the outlet; (4) outlets own media: “Watch on [Outlet] TV”, podcast “Listen” slots and playlists are first-class blocks, not ads; (5) affiliate links are disclosed in plain words next to the price.",
+      "Give production-ready specifics: palette as hex (paper, ink, accent, secondary, any muted tone), the exact FontKeys, sizes in px, the grid (columns, gutter, margins), the masthead/nameplate treatment, and the ONE detail that makes this layout recognisable at thumbnail size.",
+      "No placeholder language (no lorem, “your story”, “add image”, “placeholder”). Sample copy must be plausible tech/news copy about invented products and places."
+    ],
+    "references": [
+      "Plajah Tutto publication system (pubKit typeset/table/pill/meter, magazineKit flow/pullQuote/sidebar/adSlot)",
+      "docs/NEWSROOM_OUTLET_STACK_SPEC.md — outlets, memberships, Outlet TV/podcast slots"
+    ]
+  },
+  "directors": [
+    "CLASSICAL",
+    "REBEL",
+    "FUTURIST",
+    "WORLD_ECLECTIC",
+    "BAROQUE",
+    "RADICAL_MINIMAL"
+  ],
+  "proposals": [
+    {
+      "directorId": "CLASSICAL",
+      "title": "The Cantus Firmus Broadsheet",
+      "idea": "A dense, authoritative daily paper built on a rigorous 6-column structural bay system derived from the weaving intervals of Jacob Jordaens' 1650 tapestry.",
+      "geometry": "A 6-column grid on a US Letter surface (816 × 1056 px) with 36 px side margins, a 14 px gutter, and a baseline grid locked at 12 pt to ensure absolute vertical rhythm across columns.",
+      "typography": "Primary display set in unifraktur and cormorant for the nameplate, body text in libreBaskerville at 10.5 px with 14 px leading, and secondary headers in workSans, all sourced from Google Fonts.",
+      "imageLogic": "Image wells are treated as structural apertures framed by thin black rules, referencing the slit-tapestry weave counts of the Art Institute of Chicago collection (artic.edu/artworks/462), containing only a typographic tone-note rather than baked pixels.",
+      "texture": "Simulated ivory laid paper with a subtle S-ply yarn tooth texture and deep black carbon ink imprint, mimicking Heinrich Aldegrever's 1555 engraving technique.",
+      "motion": "Static vector objects governed by fixed-prior opacity swells; the concept plate's blend opacity rises from 0.28 to 0.44 only at swell peak, never repositioned.",
+      "productionMethod": "Pure vector object stacks and procedural CSS/SVG rendering, utilizing no external assets or commissioned photography beyond programmatic tonal fields.",
+      "humanTrace": "Visible simulated ink bleed, paper tooth density variations, and the precise mechanical cadence of a hand-typeset metal press.",
+      "risk": "Risking severe density that might repel casual readers, but necessary to preserve uncompromising civic authority and readability.",
+      "arguesWith": {
+        "directorId": "REBEL",
+        "why": "The Rebellious Hand calls my hierarchy a cage, but I maintain that a mark with no structure behind it is merely noise with confidence."
+      }
+    },
+    {
+      "directorId": "REBEL",
+      "title": "Ink Bleed and Heavy Lead",
+      "idea": "A dense, high-urgency broadsheet built from raw wood-type noise, ragged column breaks, and visible press-cylinder strike-through.",
+      "geometry": "6-column asymmetrical grid with compressed 8pt gutters and deep 24pt margins. The nameplate breaks the top grid entirely with an unaligned woodcut block.",
+      "typography": "unifraktur for nameplate, archivoBlack for subheads, ibmPlexMono for data and tickers, lora for body text set tightly at 11/13pt.",
+      "imageLogic": "Tonal placeholder fields rendered as high-contrast halftone dots with visible screen angles and simulated ink saturation instead of clean grey boxes.",
+      "texture": "Heavy newsprint paper tooth (#F4F1EA) with deep carbon-black ink (#121110), random roller streaks, and edge fraying.",
+      "motion": "Static print publication; motion is restricted to the physical turn of the page and the hand-thumb smear across wet column rules.",
+      "productionMethod": "Generative procedural noise passes simulating high-speed rotary letterpress under-inking and ink bleed on fibrous newsprint.",
+      "humanTrace": "Uneven baseline registration, visible cross-hair registration marks, and a hand-inked correction stamp in the footer.",
+      "risk": "It risks illegibility and ink-clogged density in exchange for genuine civic weight and physical presence that digital PDFs try to sanitize.",
+      "arguesWith": {
+        "directorId": "CLASSICAL",
+        "why": "The Classical Mind wants symmetrical, self-contained grids and quiet margins. I say the civic reality of the news is messy, crowded, and bursting out of its frame."
+      }
+    },
+    {
+      "directorId": "FUTURIST",
+      "title": "Procedural Broadsheet System",
+      "idea": "A newsroom engine built on programmatic modular geometry and systematic luminance grids, treating the newspaper page as an instrument of dynamic civic data.",
+      "geometry": "6-column structural grid on an 816 × 1056 canvas, 36 px exterior margins, 12 px internal gutters, with a baseline grid locked to a strict 14 px leading multiple across all text blocks.",
+      "typography": "ebGaramond for body text at 10.5 px with 14 px leading; instrumentSerif for display headlines at 44–64 px with -2 px tracking; ibmPlexMono for data rails, tickers, and metadata at 9 px.",
+      "imageLogic": "Monochrome tonal field wells derived from a strict 24×14 luminance sample grid, referencing Heinrich Aldegrever's 'Susanna Surprised by the Elders' engraving logic; no baked-in raster photos, only programmatic halftone simulation fields with typographic coordinate callouts.",
+      "texture": "Simulated ivory laid paper ground (#F5F2EB) with dark carbon ink (#1C1A17) and an accent rust red (#8C2D19) for rule weights and live data ticks.",
+      "motion": "Static print layout exported as a high-fidelity PDF edition, with interactive state transitions governed by responsive layout collapsing rules when viewed via the Plajah Tutto digital viewer.",
+      "productionMethod": "Generated via vector object stacks (rectangles, rules, paths, text boxes, and image wells) using procedural layout tokens and automated pagination rules specified in NEWSROOM_OUTLET_STACK_SPEC.md.",
+      "humanTrace": "Visible paper tooth grain, ink bleed simulation parameters, and explicitly stamped audit traces from the editorial desk.",
+      "risk": "Risking complete functional austerity by rejecting decorative flourishes entirely; worth it because true broadsheet authority comes from absolute structural integrity and data fidelity.",
+      "arguesWith": {
+        "directorId": "BAROQUE",
+        "why": "The Baroque Dramatist relies on theatrical reveals and empty spectacle without structural rules. A broadsheet is an instrument of record, not a screensaver for your breakfast table."
+      }
+    },
+    {
+      "directorId": "WORLD_ECLECTIC",
+      "title": "Weave, Warp, and Ledger",
+      "idea": "A dense broadsheet anchored in the physical textile structure of Jacob Jordaens’s 1650 wool-and-silk tapestry weave, treating the page layout not as a blank grid but as an interlocking warp and weft of civic news.",
+      "geometry": "Six-column broadsheet grid on 816 × 1056 US Letter, structured around the 8-warps-per-cm rhythm of the Art Institute of Chicago's 'Four Servants' tapestry (AIC 462). Margins 36 px, gutter 12 px, with persistent 24 px clearance from all trims.",
+      "typography": "ebGaramond for dense text at 11 pt with 14 pt leading; libreBaskerville for secondary deck and kickers; unifraktur for the authoritative masthead nameplate; jetbrains mono for datelines, pricing, and affiliate disclosures.",
+      "imageLogic": "Tonal field image wells referencing the slit-and-double-interlocking tapestry weave structure of AIC 462, labelled with precise archival citation and vector line indicators rather than simulated raster photos.",
+      "texture": "Warm ivory laid paper tone (#F5F0E6) with a dense carbon ink (#1A1816), accented by tapestry red-brown (#6B2D26) for rules and section dividers, echoing the wool-and-silk weft counts.",
+      "motion": "Static vector object stack for print PDF export; interactive layer reveals structural grid lines and provenance metadata on hover when viewed in Plajah Tutto digital edition mode.",
+      "productionMethod": "Procedural PDF generation via Plajah pubKit layout engine, assembling vector rects, rules, and text boxes directly from live newsroom data feeds without raster image caching.",
+      "humanTrace": "Visible structural imperfections and varied weft densities mathematically simulated from the 17-to-30 wefts-per-cm variations recorded in the 1650 Jordaens tapestry weave documentation.",
+      "risk": "Risking severe density that challenges modern readers accustomed to white space, but necessary to restore the authoritative, uncompromising weight of a true paper of record.",
+      "arguesWith": {
+        "directorId": "BAROQUE",
+        "why": "The Baroque Dramatist reaches for Jordaens's figures as mere decorative theater, stripping away the actual physical weave, warp counts, and material provenance of AIC 462 to flatter an empty grandiosity."
+      }
+    },
+    {
+      "directorId": "BAROQUE",
+      "title": "Chiaroscuro of the Daily Ledger",
+      "idea": "A broadsheet built like a Jordaens tapestry weave where dark velvet columns swallow the margins and dramatic headline falls cut through the newsprint like raking studio light.",
+      "geometry": "A dense 6-column grid with deep, uneven gutters (12px) and asymmetric outer margins (32px left, 24px right) that force the eye into a dramatic serpentine reading path, referencing the diagonal composition of 'Four Servants, part of Telemachus Leading Theoclymenus to Penelope' (Art Institute of Chicago, https://www.artic.edu/artworks/462).",
+      "typography": "Nameplate in unifraktur (unifrakturMaguntia) at 96px, headlines in instrumentSerif at 44px with tight -1px tracking and deep hanging punctuation, body in ebGaramond at 11pt with 14pt leading, bylines and metadata in jetbrains mono at 8.5pt.",
+      "imageLogic": "Image wells are treated as deep-etched plate engravings (referencing Heinrich Aldegrever's 1555 engraving 'Susanna Surprised by the Elders', Art Institute of Chicago, https://www.artic.edu/artworks/50), rendered as high-contrast tonal fields on ivory laid paper with simulated plate marks and dark ink pooling at the perimeter.",
+      "texture": "Heavy cream wove newsprint (#F4F0EA) saturated with dense carbon black ink (#141210), featuring simulated fibrous tooth, stochastic dot gain, and subtle vignetting along the spine and trim edges.",
+      "motion": "Static print edition; digital reader view introduces a sweeping lateral curtain wipe from left to right at 800ms easing cubic-bezier(0.16, 1, 0.3, 1), revealing the lead headline as if a gallery spotlight were sliding across a grand canvas.",
+      "productionMethod": "Generated via vector object stacks (rects, rules, paths, text boxes, image wells) rendered directly to US Letter 816x1056 specs through programmatic CSS/SVG layout engines with procedural ink-bleed shaders.",
+      "humanTrace": "Simulated physical ink absorption, plate-impression indentation around image wells, and deliberate irregularities in column rule weights that mimic hand-set hot metal typography.",
+      "risk": "Risking severe visual claustrophobia and heavy ink weight that challenges traditional newspaper legibility; worth it because it restores monumental, theatrical presence to civic journalism.",
+      "arguesWith": {
+        "directorId": "RADICAL_MINIMAL",
+        "why": "The Radical Minimalist will call these deep ink pools and heavy plate marks 'unnecessary friction' and visual noise. I call it the necessary chiaroscuro of human history—restraint here is just an alibi for cowardice."
+      }
+    },
+    {
+      "directorId": "RADICAL_MINIMAL",
+      "title": "Unsparing Structural Silence",
+      "idea": "We strip the newspaper to its absolute skeletal chassis, letting raw white space do the work of a dozen ornamental rules.",
+      "geometry": "US Letter 816 x 1056; 6 columns on a 12pt baseline grid; 36pt margins; 12pt gutters. No vertical rules—whitespace alone separates columns.",
+      "typography": "Display: 'instrumentSerif' 52pt uppercase; Body: 'jetbrains' 11pt at 16pt leading; Metadata: 'ibmPlexMono' 8.5pt.",
+      "imageLogic": "Tonal grey fields bounded by single 0.5pt hairline rules with center-aligned metadata text, referencing Heinrich Aldegrever's 'Susanna Surprised by the Elders' (1555) engraving plate boundaries.",
+      "texture": "Warm archival newsprint (#F4F1EA) carrying a subtle digital grain profile simulating ivory laid paper, printed with rich carbon black ink (#111110) and a single rust-oxide accent (#8C3A22).",
+      "motion": "Static PDF edition; page turns rendered with precise physics via WebGL shader without decorative flourishes.",
+      "productionMethod": "Pure SVG vector object stack with embedded CSS, fully editable and programmatically bindable via pubKit specs.",
+      "humanTrace": "Simulated ink bleed at microscopic level and the precise, deliberate irregularity of hand-set tracking on display caps.",
+      "risk": "Austerity so severe readers may mistake it for a technical paper rather than a daily gazette. Worth it because absolute reduction builds immediate civic trust.",
+      "arguesWith": {
+        "directorId": "BAROQUE",
+        "why": "The Dramatist adds decorative flourishes and heavy blackletter ornamentation until something happens. I remove elements until only the load-bearing truth remains."
+      }
+    }
+  ],
+  "disputes": [
+    {
+      "from": "CLASSICAL",
+      "against": "REBEL",
+      "objection": "The Rebellious Hand calls my hierarchy a cage, but I maintain that a mark with no structure behind it is merely noise with confidence."
+    },
+    {
+      "from": "REBEL",
+      "against": "CLASSICAL",
+      "objection": "The Classical Mind wants symmetrical, self-contained grids and quiet margins. I say the civic reality of the news is messy, crowded, and bursting out of its frame."
+    },
+    {
+      "from": "FUTURIST",
+      "against": "BAROQUE",
+      "objection": "The Baroque Dramatist relies on theatrical reveals and empty spectacle without structural rules. A broadsheet is an instrument of record, not a screensaver for your breakfast table."
+    },
+    {
+      "from": "WORLD_ECLECTIC",
+      "against": "BAROQUE",
+      "objection": "The Baroque Dramatist reaches for Jordaens's figures as mere decorative theater, stripping away the actual physical weave, warp counts, and material provenance of AIC 462 to flatter an empty grandiosity."
+    },
+    {
+      "from": "BAROQUE",
+      "against": "RADICAL_MINIMAL",
+      "objection": "The Radical Minimalist will call these deep ink pools and heavy plate marks 'unnecessary friction' and visual noise. I call it the necessary chiaroscuro of human history—restraint here is just an alibi for cowardice."
+    },
+    {
+      "from": "RADICAL_MINIMAL",
+      "against": "BAROQUE",
+      "objection": "The Dramatist adds decorative flourishes and heavy blackletter ornamentation until something happens. I remove elements until only the load-bearing truth remains."
+    }
+  ],
+  "reflections": [],
+  "synthesis": {
+    "lead": "WORLD_ECLECTIC",
+    "counterpoint": "CLASSICAL",
+    "editor": "FUTURIST",
+    "direction": "A dense, authoritative 6-column broadsheet on US Letter (816 × 1056 px) with 36 px side margins, a 12 px gutter, and a 14 px baseline grid locked to a strict typographic rhythm. The design features a unifraktur nameplate, ebGaramond body text at 11 pt with 14 pt leading, instrumentSerif display headers, and jetbrains mono for metadata, pricing, and affiliate disclosures. Tonal image wells are rendered as structural apertures referencing the slit-and-double-interlocking tapestry weave counts of Jacob Jordaens' 1650 'Four Servants' (AIC 462).",
+    "keepFromCounterpoint": "The Classical Mind's rigorous structural bay system and absolute vertical rhythm across columns.",
+    "editorCut": "The Baroque Dramatist's deep velvet ink pools and asymmetric outer margins were removed to preserve readability and strict print-production tolerances.",
+    "openDecision": "Confirm whether the membership panel should feature a monthly contribution tier of $12 or $24 to anchor the footer of the front page.",
+    "ariaSummary": "I convened the council to direct our printed daily newspaper system as an uncompromising paper of record under Plajah's strict generative-only and open-licensed font policies. \n\nThe team split sharply over how to balance historic weight with modern rigor. The Classical Mind argued that 'a mark with no structure behind it is merely noise with confidence,' while The World-Eclectic Traveler countered that the layout must actively embody the physical weave and warp counts of historical textile artifacts like the 1650 Jordaens tapestry.\n\nI sided with The World-Eclectic Traveler's material grounding while adopting The Classical Mind's strict grid baseline. The Futurist served as editor, cutting away theatrical excess to ensure our vector object stacks meet every print-production law without visual bloat.",
+    "quotes": [
+      {
+        "directorId": "CLASSICAL",
+        "line": "A mark with no structure behind it is merely noise with confidence."
+      },
+      {
+        "directorId": "WORLD_ECLECTIC",
+        "line": "A dense broadsheet anchored in the physical textile structure of Jacob Jordaens’s 1650 wool-and-silk tapestry weave."
+      }
+    ]
+  }
+}

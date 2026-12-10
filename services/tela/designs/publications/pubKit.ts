@@ -223,6 +223,37 @@ export function label(x: number, y: number, w: number, value: string, o: { size?
 
 export { circle };
 
+// ── Product card (catalogs, buyer's guides) ──────────────────────────────────
+/** One product: SKU, name, one-line description, price. Optional guide extras: rank, spec lines, "Best for". */
+export interface ProductLike { sku: string; name: string; desc: string; price: string; rank?: string; bestFor?: string; specs?: string[] }
+export interface ProductCardStyle {
+  ink: string; accent: string; soft: string; hair: string; card: string; shade: string;
+  skuFont: FontKey; nameFont: FontKey; bodyFont: FontKey; priceFont?: FontKey;
+  /** Quantity box beside the price (order catalogs); off for editorial guides. Default true. */
+  qty?: boolean; imgH?: number; rx?: number; rankFill?: string; rankInk?: string;
+  /** Width divisor for the description, for body faces the node measurer reads narrow. Default 1. */
+  bodyK?: number;
+}
+/** A product card with templateRole SKU / PRICE / SPEC so a product feed can bind to it. Lifted from catalogsA (Supply Catalog). */
+export function productCard(x: number, y: number, w: number, h: number, p: ProductLike, big: boolean, s: ProductCardStyle): TelaVectorObject[] {
+  const imgH = s.imgH ?? (big ? 168 : 92), priceFont = s.priceFont ?? s.nameFont;
+  const o: TelaVectorObject[] = [rect(x, y, w, h, s.card, { stroke: s.hair, strokeWidth: 1, rx: s.rx ?? 0, label: 'Product card', role: 'SIDEBAR' }), ...imageSlot(x, y, w, imgH, { tone: 'light', shade: s.shade, caption: big ? 'Product photograph' : '', silent: !big, label: 'Product image' })];
+  const sx = x + 14, sw = w - 28;
+  o.push(text(sx, y + imgH + 10, sw, p.sku, { size: big ? 10 : 9, font: s.skuFont, weight: 700, color: s.accent, wrap: false, label: 'SKU', role: 'SKU' }));
+  const nm = text(sx, y + imgH + (big ? 26 : 24), sw, p.name, { size: big ? 16 : 12, font: s.nameFont, weight: 800, color: s.ink, leading: 1.15, label: 'Product name', role: 'HEADLINE' }); o.push(nm);
+  if (big) o.push(text(sx, below(nm, 4), sw / (s.bodyK ?? 1), p.desc, { size: 11, font: s.bodyFont, color: s.soft, leading: 1.4, label: 'Product description', role: 'BODY' }));
+  if (!big) o.push(text(sx, y + imgH + 42, sw, p.desc, { size: 9, font: s.bodyFont, color: s.soft, leading: 1.35, label: 'Product description', role: 'BODY' }));
+  o.push(text(sx, y + h - (big ? 40 : 30), 120, p.price, { size: big ? 22 : 15, font: priceFont, weight: 800, color: s.ink, wrap: false, label: 'Price', role: 'PRICE' }));
+  if (s.qty !== false) o.push(label(x + w - 92, y + h - (big ? 36 : 28), 40, 'Qty', { size: 7.5, font: s.skuFont, color: s.soft, tracking: .1, transform: 'none' }), rect(x + w - 66, y + h - (big ? 42 : 32), 52, big ? 26 : 20, 'none', { stroke: s.ink, strokeWidth: 1, label: 'Quantity box', role: 'ORNAMENT' }));
+  if (p.rank) o.push(rect(x, y, 44, 44, s.rankFill ?? s.ink, { label: 'Rank badge', role: 'ORNAMENT' }), text(x, y + 9, 44, p.rank, { size: 22, font: priceFont, weight: 800, color: s.rankInk ?? s.card, align: 'center', wrap: false, label: 'Rank', role: 'LABEL' }));
+  if (p.bestFor) o.push(...pill(x + w - 12 - (Math.ceil(measureApprox(p.bestFor, 8.5, .06)) + 24), y + 12, p.bestFor, { fill: s.card, color: s.ink, font: s.skuFont, size: 8.5, stroke: s.hair, tracking: .06 }).objs);
+  if (p.specs?.length) {
+    const top = y + h - (big ? 40 : 30) - 12 - p.specs.length * 15;
+    p.specs.forEach((sp, i) => o.push(text(sx, top + i * 15, sw, sp, { size: 9.5, font: s.skuFont, color: s.ink, wrap: false, label: 'Spec line', role: 'SPEC' })));
+  }
+  return o;
+}
+
 /** Pour one story through several pages in sequence: each page takes what the previous one left over. */
 export function pour(blocks: Block[], pages: Box[][], base: Style & { size: number; font: FontKey; color: string }): TypesetResult[] {
   const out: TypesetResult[] = []; let rest = blocks;

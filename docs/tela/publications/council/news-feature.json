@@ -1,0 +1,196 @@
+{
+  "layout": "news-feature",
+  "name": "Longform Feature",
+  "model": "gemini-3.5-flash-lite",
+  "id": "mxguohpiols6qd",
+  "uid": "news-layouts",
+  "createdAt": 1796864417190,
+  "depth": "QUICK",
+  "status": "DONE",
+  "brief": {
+    "ask": "Direct a magazine-grade longform feature: a FEATURE OPENER that is a poster, a BODY PAGE with pull quote and captioned figure, a SIDEBAR page for data and explainer, a PHOTO ESSAY of numbered plates, and an END PAGE with the writer’s bio and a podcast/listen slot (with the AI-voice label rule).",
+    "domain": "narrative reporting published by a Plajah outlet",
+    "audience": "readers who settle in for twenty minutes",
+    "feeling": "hushed, cinematic, deliberate — the page slows you down",
+    "surface": "Tutto Edition layout \"Longform Feature\" — MAGAZINE, print 816 × 1056; pages FEATURE OPENER, BODY PAGE, SIDEBAR, PHOTO ESSAY, END PAGE",
+    "constraints": [
+      "Surface: a Plajah Tutto Edition — an outlet’s article rendered as a designed page. Pages are vector object stacks (rects, rules, paths, text boxes, image wells); every object is editable and labelled. No photographs are baked in: image wells are tonal fields with a small typographic hint.",
+      "Fonts available (FontKeys — use only these): Sans: inter, dmSans, workSans, manrope, karla, archivo, epilogue, lexend, spaceGrotesk, outfit, sora, bricolage, chakra. Serif text: ebGaramond, libreBaskerville, lora, crimson, spectral, merriweather, alegreya, cardo. Display serif: playfair, fraunces, dmSerif, bodoni, instrumentSerif, gloock, yeseva, abril, tenor, italiana, cormorant. Slab: robotoSlab, zilla, bitter. Condensed: archivoBlack, bebas, anton, oswald, leagueGothic, bigShoulders, sixCaps, staatliches, unbounded, syne. Mono: jetbrains, ibmPlexMono, spaceMono, dmMono. Blackletter (nameplates only): unifraktur. Two or three families per layout.",
+      "Page types the system knows: ARTICLE HEADER, REVIEW VERDICT, BODY PAGE, END PAGE, FRONT PAGE, INSIDE PAGE, OPINION PAGE, BACK PAGE, FEATURE OPENER, SIDEBAR, PHOTO ESSAY, GUIDE COVER, RANKED PICKS, COMPARISON TABLE, DEAL ROUNDUP.",
+      "Live binding: the opener page carries EXACTLY ONE of each slot — HEADLINE (article title), DECK (subtitle), KICKER (section), BYLINE (author), DATELINE (published date), LABEL (read time) — plus one HERO image well. Review and guide pages mark PRICE, SKU and SPEC consistently so a product feed can bind to them.",
+      "Screen law (1080 px wide pages): body 17–19 px is too big for this system; keep body 12.5–13 px at 1080 for parity with print proofs, headlines ≥ 56 px, touch targets ≥ 44 px tall. Print law (816 × 1056, US Letter at 96 px/in): body 10.5–12 px, captions 8.5–10 px, headline ≥ 40 px, nothing vital within 24 px of the trim, contrast ≥ 4.5:1.",
+      "Decided Plajah rules: (1) any synthetic voice or avatar (an AI-read audio version, an AI news presenter) carries a visible “AI voice” / “AI presenter” label; (2) a breaking-news strip is shown only as editor-confirmed (“Confirmed by the desk · time”); (3) outlets sell memberships directly — a membership panel names the tier and monthly price and says the money goes to the outlet; (4) outlets own media: “Watch on [Outlet] TV”, podcast “Listen” slots and playlists are first-class blocks, not ads; (5) affiliate links are disclosed in plain words next to the price.",
+      "Give production-ready specifics: palette as hex (paper, ink, accent, secondary, any muted tone), the exact FontKeys, sizes in px, the grid (columns, gutter, margins), the masthead/nameplate treatment, and the ONE detail that makes this layout recognisable at thumbnail size.",
+      "No placeholder language (no lorem, “your story”, “add image”, “placeholder”). Sample copy must be plausible tech/news copy about invented products and places."
+    ],
+    "references": [
+      "Plajah Tutto publication system (pubKit typeset/table/pill/meter, magazineKit flow/pullQuote/sidebar/adSlot)",
+      "docs/NEWSROOM_OUTLET_STACK_SPEC.md — outlets, memberships, Outlet TV/podcast slots"
+    ]
+  },
+  "directors": [
+    "CLASSICAL",
+    "REBEL",
+    "FUTURIST",
+    "WORLD_ECLECTIC",
+    "BAROQUE",
+    "RADICAL_MINIMAL"
+  ],
+  "proposals": [
+    {
+      "directorId": "CLASSICAL",
+      "title": "Proportion Holds the Plate",
+      "idea": "An architectural longform feature anchored by a strict harmonic bay system where every column, gutter, and image well derives from the 1.618 golden ratio, proving that classical rigor outlasts transient editorial fashion.",
+      "geometry": "12-column structural grid on an 816×1056 US Letter canvas, maintaining a 48px outer margin and an 18px baseline rhythm derived from Fibonacci intervals.",
+      "typography": "ebGaramond for body text at 11pt with 16pt leading; libreBaskerville for subheads; instrumentSerif for display headlines at 56px. All open-licensed Google Fonts.",
+      "imageLogic": "Image wells act as tonal structural bays—using generative procedural shaders simulating plate engravings inspired by Gerard Edelinck's 'Martin Vanden Bogaert Desjardins'—guided strictly by coordinate intersections on the underlying grid.",
+      "texture": "Simulated warm cream wove paper stock with subtle grain and natural plate-ink impression depth on text elements.",
+      "motion": "Sequential page-load pacing where the structural grid renders first as thin rules before ink fields and typography fade into place over 400 milliseconds.",
+      "productionMethod": "Vector object stack rendered via procedural SVG generation, utilizing programmatic layout rules and shader-based texture generation within the Plajah Tutto engine.",
+      "humanTrace": "Visible ink bleed characteristics, paper tooth simulation, and deliberate optical kerning adjustments that mimic hand-set metal type.",
+      "risk": "Risking severe editorial rigidity by refusing to break the grid for arbitrary visual flair; this is worth it because the resulting legibility and enduring authority require an unshakeable structural spine.",
+      "arguesWith": {
+        "directorId": "REBEL",
+        "why": "The Rebellious Hand calls my proportional hierarchy a cage, but a mark with no structure behind it is merely noise with confidence."
+      }
+    },
+    {
+      "directorId": "REBEL",
+      "title": "Stamping Out The Grid",
+      "idea": "An ink-soaked, zinc-corroded longform feature built on violent plate misregistrations and physical pressure, pulling material witness from armor plate and copperplate engravings.",
+      "geometry": "A brutalist, broken column grid with 36px margins, 14px gutters, and intentional 3-degree baseline rotations across image wells to simulate sloppy mechanical registration on a vintage proof press.",
+      "typography": "unifraktur for nameplates, jetbrains for deck/captions at 10px, and instrumentSerif for headlines at 52px; tracked loose with a 0.8em line-height to let the letterforms bleed into each other under simulated ink weight.",
+      "imageLogic": "Generative shaders rendering procedural copperplate engravings based on Gerard David's 'Lamentation over the Body of Christ' and Jacob Halder's 'Portions of a Field Armor', treated with a heavy half-tone dot grain and high-contrast thresholding so they read like photocopied zine plates rather than clean renders.",
+      "texture": "Heavy cotton paper tooth, uneven roller coverage, chemical splash halos, and dark umber blotches mimicking corroded iron and linseed oil.",
+      "motion": "Abrupt, staggered block-fadeins at 200ms intervals with a jagged noise displacement map sliding across the screen to mimic a misaligned printing pass.",
+      "productionMethod": "Vector object stack rendered via WebGL fragment shaders simulating ink bleed and substrate absorbency, combining procedural Voronoi micro-fractures with high-contrast threshold maps.",
+      "humanTrace": "Uneven ink pooling, jagged manual cutlines, and simulated registration marks scratched directly into the vector bounds.",
+      "risk": "Legibility is deliberately strained by low-contrast ink bleed and overlapping plates, risking reader patience for the sake of undeniable material friction.",
+      "arguesWith": {
+        "directorId": "CLASSICAL",
+        "why": "The Classical Mind wants symmetrical balance and clean typographic hierarchies that resolve the page. I reject that comfort; real history and real labor are messy, unaligned, and stained with the grease of the press."
+      }
+    },
+    {
+      "directorId": "FUTURIST",
+      "title": "Data-Driven Luminous Mechanics",
+      "idea": "An algorithmic layout where historical artifact luminance maps from Jacob Halder's field armor dictate dynamic typographic density across print-spec vector object stacks.",
+      "geometry": "12-column modular grid at 816×1056 US Letter, 24px margins, 12px gutters; asymmetrical vertical rhythm driven by calculated light transport coordinates rather than static column rules.",
+      "typography": "Display serif: instrumentSerif (72px, leading 68px, tracking -0.04em); Body serif: spectral (11.5px, leading 16px); Mono data labels: jetbrains (9px, tracking 0.08em uppercase); strictly limited to two font families.",
+      "imageLogic": "No raster files; image wells are generated procedural luminance maps derived directly from Art Institute of Chicago collection coordinates (Jacob Halder's 'Portions of a Field Armor', 1588), rendered as reactive vector contour topologies with a 4.5:1 contrast floor.",
+      "texture": "Matte archival paper simulation (Plajah Tutto stock #41) with procedurally generated specular highlights driven by simulated physical light transport calculations.",
+      "motion": "On input change, vector object coordinates re-render across the stack in an exact 300ms easing curve, translating luminance intensity data into proportional layout shifts.",
+      "productionMethod": "Generated entirely via programmatic pubKit typeset and layout shaders; vector object stacks (rects, rules, paths, text boxes) compiled dynamically without pre-baked assets.",
+      "humanTrace": "Simulated physical light transport calculations and procedurally encoded historical surface warmth drawn from actual museum object metallurgy.",
+      "risk": "Treating historical armor luminance data as rigid mathematical constraints risks alienating readers accustomed to nostalgic illustration, but it ensures total systemic coherence.",
+      "arguesWith": {
+        "directorId": "CLASSICAL",
+        "why": "The Classical Mind builds static monuments that cannot respond to data; I build instruments where every typographic baseline and column width is a calculated response to an external rule."
+      }
+    },
+    {
+      "directorId": "WORLD_ECLECTIC",
+      "title": "Geographies of Stamped Iron",
+      "idea": "A twenty-minute journey through Jacob Halder’s 1588 Greenwich armor plates, treating steel, brass, and velvet not as costume but as an archive of labor mapped onto an authentic 31.7°N coordinates grid.",
+      "geometry": "Three-column editorial grid on 816 × 1056 print canvas, 36 px margins, 18 px gutters; asymmetric 4-step vertical rhythm anchoring image wells to exact historical plate dimensions.",
+      "typography": "Display serif instrumentSerif for headlines (52 px, tight tracking), serif text ebGaramond for body (11 px, 16 px leading), mono jetbrains for data and coordinates (9 px).",
+      "imageLogic": "Tonal field wells acting as archival plates, referencing 'Portions of a Field Armor' by Jacob Halder (Art Institute of Chicago, 106377, c. 1588), captioned with exact material constituents and accession metadata.",
+      "texture": "Simulated rag paper tooth (warm ecru #F5F2EB), oxidized steel black ink (#1C1A17), burnished brass accent (#C29B38), and muted silk velvet maroon (#5C1D24).",
+      "motion": "Page-turn physics with inertia; podcast audio wave for the mandatory 'AI voice' slot renders as a procedural sound line mapped to Greenwich meridian time.",
+      "productionMethod": "Procedural vector object stack with generative shaders for paper tooth and metal patination; generated via pubKit schema without external raster baking.",
+      "humanTrace": "Grain and surface scratch maps derived from high-resolution digital captures of the 1588 Greenwich workshops, retaining hammer-mark geometry and stitch registration errors.",
+      "risk": "Refusing to flatten 16th-century Greenwich metalwork into a generic 'dark ages' mood board risks alienating readers who want quick fantasy tropes, but it anchors the feature in verifiable labor history.",
+      "arguesWith": {
+        "directorId": "BAROQUE",
+        "why": "The Baroque Dramatist reaches for the gold gilding of the Halder armor to stage a theatrical clash; I argue that borrowing that grandeur without crediting the specific Greenwich guild workshops is stolen history."
+      }
+    },
+    {
+      "directorId": "BAROQUE",
+      "title": "Chiaroscuro Armor and Velvet Night",
+      "idea": "An operatic descent into industrial metallurgy where deep umber fields and gilded plate light transform the magazine spread into a Renaissance stage.",
+      "geometry": "Asymmetric double-page spread with an 8-column primary measure shifted hard against a massive 4-column marginal theater on the left, enforcing structural tension across the fold.",
+      "typography": "Display serif: instrumentSerif at 64 px for the headline; Serif text: ebGaramond at 11.5 px for body with generous 17 px leading; Mono: ibmPlexMono at 9 px for technical metadata labels.",
+      "imageLogic": "Generative shaders rendering Jacob Halder's 'Portions of a Field Armor' illuminated by harsh directional side-lighting, treated with deep atmospheric vignette and etched copper grain.",
+      "texture": "Simulated heavy cream wove paper stock with tactile fiber tooth, overlaid with a persistent 0.72 opacity deep umber wash that deepens the page shadows.",
+      "motion": "Sequential page-turn reveals: the poster opener drops its gilded headline from darkness first, followed one heartbeat later by the slow, stately emergence of the marginal data theater.",
+      "productionMethod": "Vector object stack rendered via pubKit typesetting engine combined with procedural shaders and generative plate-lighting passes.",
+      "humanTrace": "Visible film grain, physical light falloff modeled on 16th-century oil painting chiaroscuro, and hand-tuned editorial kerning.",
+      "risk": "The deep umber shadows and heavy marginal asymmetry risk swallowing impatient readers, but this deliberate friction forces the pace to slow down to a cinematic crawl.",
+      "arguesWith": {
+        "directorId": "RADICAL_MINIMAL",
+        "why": "The Minimalist calls our deep umber shadows and heavy asymmetrical staging an excess; I call minimalism an alibi for avoiding the hard work of making a page feel like an emotional place."
+      }
+    },
+    {
+      "directorId": "RADICAL_MINIMAL",
+      "title": "Silence Bears the Weight",
+      "idea": "A feature opener and narrative sequence built entirely on extreme typographic reduction, asymmetrical column divisions, and unadorned tonal wells referencing Halder's armor plate.",
+      "geometry": "816×1056 US Letter, 12-column grid, 48px margins, 16px gutters; feature opener uses a single off-center vertical division holding 336px of metadata in an asymmetrical left column, leaving a massive right-side negative space field.",
+      "typography": "Display: instrumentSerif (56px, 1.0 leading, -0.04em tracking), Body: dmSans (11px, 1.5 leading, 0 tracking), Mono: ibmPlexMono (9px for metadata and labels). All lowercase section kickers.",
+      "imageLogic": "Zero photographs. Image wells are solid tonal fields (#EAE6DF) with a single 10px ibmPlexMono coordinate tag in the bottom-left corner referencing 'Portions of a Field Armor' — Jacob Halder, c. 1588 [Art Institute of Chicago].",
+      "texture": "Matte unbleached paper simulation via subtle noise grain overlay (#F6F4F0 background, #181716 ink); absolute restraint from decorative rules or drop shadows.",
+      "motion": "Static print layout with a precise 300ms fade-in sequence on the digital edition: metadata column first, then structural rules, then text blocks.",
+      "productionMethod": "Procedural CSS / SVG vector object stack generated via Plajah pubKit layout engine; no raster assets except procedural grain shaders.",
+      "humanTrace": "Subtle paper tooth grain, precise asymmetrical optical alignment, and deliberate typographic ragged edges exposing manual line-breaking intent.",
+      "risk": "Will be misread as unfinished by those who mistake emptiness for a lack of content; worth it because true focus requires stripping away every redundant gesture.",
+      "arguesWith": {
+        "directorId": "BAROQUE",
+        "why": "The Dramatist adds until something happens; I remove until only the thing that matters can. His crowded theatrical gestures destroy the necessary silence."
+      }
+    }
+  ],
+  "disputes": [
+    {
+      "from": "CLASSICAL",
+      "against": "REBEL",
+      "objection": "The Rebellious Hand calls my proportional hierarchy a cage, but a mark with no structure behind it is merely noise with confidence."
+    },
+    {
+      "from": "REBEL",
+      "against": "CLASSICAL",
+      "objection": "The Classical Mind wants symmetrical balance and clean typographic hierarchies that resolve the page. I reject that comfort; real history and real labor are messy, unaligned, and stained with the grease of the press."
+    },
+    {
+      "from": "FUTURIST",
+      "against": "CLASSICAL",
+      "objection": "The Classical Mind builds static monuments that cannot respond to data; I build instruments where every typographic baseline and column width is a calculated response to an external rule."
+    },
+    {
+      "from": "WORLD_ECLECTIC",
+      "against": "BAROQUE",
+      "objection": "The Baroque Dramatist reaches for the gold gilding of the Halder armor to stage a theatrical clash; I argue that borrowing that grandeur without crediting the specific Greenwich guild workshops is stolen history."
+    },
+    {
+      "from": "BAROQUE",
+      "against": "RADICAL_MINIMAL",
+      "objection": "The Minimalist calls our deep umber shadows and heavy asymmetrical staging an excess; I call minimalism an alibi for avoiding the hard work of making a page feel like an emotional place."
+    },
+    {
+      "from": "RADICAL_MINIMAL",
+      "against": "BAROQUE",
+      "objection": "The Dramatist adds until something happens; I remove until only the thing that matters can. His crowded theatrical gestures destroy the necessary silence."
+    }
+  ],
+  "reflections": [],
+  "synthesis": {
+    "lead": "CLASSICAL",
+    "counterpoint": "REBEL",
+    "editor": "WORLD_ECLECTIC",
+    "direction": "An architectural longform feature using a 12-column structural grid on an 816×1056 US Letter canvas with a 48px outer margin. Typography pairs instrumentSerif for headlines at 56px with ebGaramond for body text at 11pt and 16pt leading. Image wells are tonal procedural plates referencing 'Portions of a Field Armor' by Jacob Halder (Art Institute of Chicago, 106377, c. 1588).",
+    "keepFromCounterpoint": "The material grit and physical pressure of inked plate edges, preventing the layout from becoming sterile.",
+    "editorCut": "The messy 3-degree baseline rotations and low-contrast ink bleeds proposed by the Rebellious Hand, because they sacrifice readability on a twenty-minute longform read.",
+    "openDecision": "Choose whether to apply the warm ecru rag paper tint (#F5F2EB) or the stark matte archival white (#FAF9F6) for the background substrate.",
+    "ariaSummary": "The team converged on our Tutto Edition longform feature with fierce disagreements about order and friction. The Classical Mind argued that \"proportion holds the plate\" and warned against arbitrary visual noise, while the Rebellious Hand fired back that \"real history and real labor are messy, unaligned, and stained with the grease of the press.\"\n\nI sided with the Classical Mind's harmonic bay system to ensure the twenty-minute read remains legible and authoritative. However, the World-Eclectic Traveler acted as editor to cut the chaotic 3-degree rotations while preserving the material metalwork metadata and historical provenance from the Art Institute of Chicago collection.\n\nThe result is a cinematic, hushed layout that honors both structural rigor and historical artifact weight under our generative production policy. The team has built the vector object stacks and defined every FontKey and hex value — now the final decision rests with the user.",
+    "quotes": [
+      {
+        "directorId": "CLASSICAL",
+        "line": "Proportion holds the plate: an architectural longform feature anchored by a strict harmonic bay system."
+      },
+      {
+        "directorId": "REBEL",
+        "line": "Real history and real labor are messy, unaligned, and stained with the grease of the press."
+      }
+    ]
+  }
+}

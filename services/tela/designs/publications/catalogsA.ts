@@ -9,7 +9,7 @@ import type { DesignLesson } from '../types';
 import type { PublicationDesigner } from './types';
 import { rect, circle, hr, vr, path, text, below, imageSlot, mix, alpha } from '../../templateKit';
 import * as orn from '../../ornaments';
-import { typeset, cols, figure, pullQuote, table, pill, button, barcode, checkbox, runningFoot, label, verso } from './pubKit';
+import { typeset, cols, figure, pullQuote, table, pill, button, barcode, checkbox, runningFoot, label, verso, productCard as sharedProductCard } from './pubKit';
 
 const obj = (...parts: Array<TelaVectorObject | TelaVectorObject[]>): TelaVectorObject[] => parts.flat();
 const stars = (x: number, y: number, n: number, size: number, color: string, empty: string): TelaVectorObject[] => Array.from({ length: 5 }, (_, i) => path(x + i * (size + 3), y, size, size, orn.starPath(5, .42), i < n ? color : empty, { label: 'Rating star' }));
@@ -42,17 +42,8 @@ const supply: PublicationDesigner = (ctx) => {
   const foot = (): TelaVectorObject[] => obj(hr(M, H - 40, CW, hair, .75, { label: 'Foot rule' }), text(verso(pageIndex) ? M : R - 60, H - 30, 60, String(pageIndex * 2 + 5), { size: 9, font: 'jetbrains', weight: 700, color: ink, align: verso(pageIndex) ? 'left' : 'right', wrap: false, label: 'Folio', role: 'FOLIO' }), text(verso(pageIndex) ? M + 40 : M, H - 30, 500, 'Free shipping over $150  ·  Order by 4 p.m. for same-day dispatch', { size: 8.5, font: 'inter', color: soft, wrap: false, label: 'Running foot', role: 'FOLIO' }));
   const reg = (x: number, y: number, c: string): TelaVectorObject[] => [circle(x, y, 7, 'none', { stroke: c, strokeWidth: 1, label: 'Registration mark' }), hr(x - 12, y, 24, c, 1, { label: 'Registration mark' }), vr(x, y - 12, 24, c, 1, { label: 'Registration mark' })];
 
-  const productCard = (x: number, y: number, w: number, h: number, p: [string, string, string, string], big: boolean): TelaVectorObject[] => {
-    const imgH = big ? 168 : 92; const o: TelaVectorObject[] = [rect(x, y, w, h, card, { stroke: hair, strokeWidth: 1, label: 'Product card', role: 'SIDEBAR' }), ...imageSlot(x, y, w, imgH, { tone: 'light', shade: mix(paper, -.05), caption: big ? 'Product photograph' : '', silent: !big, label: 'Product image' })];
-    const sx = x + 14, sw = w - 28;
-    o.push(text(sx, y + imgH + 10, sw, p[0], { size: big ? 10 : 9, font: 'jetbrains', weight: 700, color: accent, wrap: false, label: 'SKU', role: 'SKU' }));
-    const nm = text(sx, y + imgH + (big ? 26 : 24), sw, p[1], { size: big ? 16 : 12, font: 'archivo', weight: 800, color: ink, leading: 1.15, label: 'Product name', role: 'HEADLINE' }); o.push(nm);
-    if (big) o.push(text(sx, below(nm, 4), sw, p[2], { size: 11, font: 'inter', color: soft, leading: 1.4, label: 'Product description', role: 'BODY' }));
-    if (!big) o.push(text(sx, y + imgH + 42, sw, p[2], { size: 9, font: 'inter', color: soft, leading: 1.35, label: 'Product description', role: 'BODY' }));
-    o.push(text(sx, y + h - (big ? 40 : 30), 120, p[3], { size: big ? 22 : 15, font: 'archivo', weight: 800, color: ink, wrap: false, label: 'Price', role: 'PRICE' }));
-    o.push(label(x + w - 92, y + h - (big ? 36 : 28), 40, 'Qty', { size: 7.5, font: 'jetbrains', color: soft, tracking: .1, transform: 'none' }), rect(x + w - 66, y + h - (big ? 42 : 32), 52, big ? 26 : 20, 'none', { stroke: ink, strokeWidth: 1, label: 'Quantity box', role: 'ORNAMENT' }));
-    return o;
-  };
+  const productCard = (x: number, y: number, w: number, h: number, p: [string, string, string, string], big: boolean): TelaVectorObject[] =>
+    sharedProductCard(x, y, w, h, { sku: p[0], name: p[1], desc: p[2], price: p[3] }, big, { ink, accent, soft, hair, card, shade: mix(paper, -.05), skuFont: 'jetbrains', nameFont: 'archivo', bodyFont: 'inter' });
 
   switch (pageType) {
     case 'COVER': {
