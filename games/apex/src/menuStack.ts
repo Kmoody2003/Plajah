@@ -36,7 +36,10 @@ export interface MenuStack {
   add(stack: StackId, card: HTMLElement, at?: MapAt): void;
   /** arrow keys / Enter; returns true when it used the key */
   key(e: KeyboardEvent): boolean;
+  /** controller navigation; returns true when it used the action (false lets the caller handle it, e.g. B with nothing to close) */
+  nav(a: MenuNavAction): boolean;
 }
+export type MenuNavAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevStack' | 'nextStack';
 
 const GLASS = 'border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.62);backdrop-filter:blur(14px);box-shadow:0 10px 30px rgba(0,0,0,.35)';
 
@@ -157,5 +160,47 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
     return false;
   }
 
-  return { el, add, key };
+  function openInto(s: Stack): void {
+    if (!s.open) toggle(s, true);
+    setFocus(s.items[0] ?? s.head, true);
+  }
+  function nav(a: MenuNavAction): boolean {
+    const list = reachable();
+    if (!list.length) return false;
+    const i = focused ? list.indexOf(focused) : -1;
+    const headStack = [...stacks.values()].find((s) => s.head === focused);
+    const inStack = focused && i >= 0 ? stacks.get(parentOf.get(focused)!) : undefined;
+    switch (a) {
+      case 'up': case 'down': {
+        const d = a === 'down' ? 1 : -1;
+        setFocus(list[i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + d))], true);     // stops at the ends: a held stick doesn't wrap and lose the player
+        return true;
+      }
+      case 'right': if (headStack) { openInto(headStack); return true; } return false;
+      case 'confirm':
+        if (!focused || i < 0) { setFocus(list[0], true); return true; }
+        if (headStack) { if (headStack.open && headStack.items.length) setFocus(headStack.items[0], true); else openInto(headStack); return true; }
+        focused.click();
+        return true;
+      case 'left': case 'back': {
+        const s = headStack ?? inStack;
+        if (!s) return false;
+        if (inStack) { setFocus(s.head, true); if (a === 'left') toggle(s, false); return true; }       // B from a card: up to its header, stack stays open
+        if (s.open) { toggle(s, false); return true; }
+        return false;
+      }
+      case 'prevStack': case 'nextStack': {
+        const vis = [...stacks.values()].filter((s) => s.root.style.display !== 'none');
+        if (!vis.length) return false;
+        const cur = headStack ?? inStack;
+        const k = cur ? vis.indexOf(cur) : -1;
+        const nxt = vis[(k + (a === 'nextStack' ? 1 : -1) + vis.length) % vis.length];
+        openInto(nxt);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return { el, add, key, nav };
 }

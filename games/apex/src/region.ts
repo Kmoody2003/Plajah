@@ -52,6 +52,9 @@ import { patchFacadeMasonry, patchGlassInterior, patchPunchedInterior, type Faca
 import { makeSovereign } from './car';
 import { makeRivalCar, type RivalCarVariant } from './rivalCars';
 import { createMenuStack, stackForTag, type MapAt, type MapPoint } from './menuStack';
+import { createQuickMenu } from './ui/quickMenu';
+import { RoadHaptics, type WheelSample, type HapticSurface } from './roadHaptics';
+import { lapsFor, lapInfoFromBrief, defaultLaps, saveLaps, savedLaps, MAX_LAPS } from './raceLaps';
 import { createMenuAvatar } from './menuAvatar';
 import { statValue } from './garage/objectives';
 import { garage, cloud, activeSpec, hasCar, RunTracker, PathProgress, refParSec, showBanner, showCard, showRaceResultsOverlay, DeliveryGame, makeSpots, TIER_LIST, type RaceFinishStanding } from './garageGame';
@@ -3683,6 +3686,7 @@ async function buildCity(): Promise<void> {
       pending.entries.push(e);
       unflushed.add(e);
       inFlight.delete(e);
+      if (!coreDone && !bootDismissed) bootHeartbeat();                // each downtown block in counts as progress for the splash's stall watchdog
       await checkNear();
       if (!coreDone && !coreLeft()) coreDone = onCore();
     }
@@ -5083,11 +5087,28 @@ function openBrief(id: string): void {
     <div style="font:800 26px Outfit,sans-serif;margin:4px 0 12px">${b.name}</div>
     ${b.lines.map((l) => `<div style="font:400 13px Inter,sans-serif;color:rgba(255,255,255,.78);margin:4px 0">${l}</div>`).join('')}
     <div style="font:400 12px Inter,sans-serif;color:rgba(208,188,255,.8);margin:14px 0 18px">${b.blurb}</div>
+    ${lapRow(id, b)}
     <div style="display:flex;gap:10px"><button id="briefGo" style="height:50px;padding:0 32px;background:#FF8C00;color:#14001c;border:0;border-radius:999px;font:800 14px Outfit,sans-serif;letter-spacing:.2em;cursor:pointer;box-shadow:0 0 24px rgba(255,140,0,.45)">START</button>
     <button id="briefBack" style="height:50px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button></div>`;
   briefEl.style.display = 'block';
   (document.getElementById('briefGo') as HTMLElement).onclick = () => { void startDriveWhenCompiled(b.drive, document.getElementById('briefGo') as HTMLButtonElement); };
+  const lapSel = document.getElementById('briefLaps') as HTMLSelectElement | null;
+  if (lapSel) lapSel.onchange = () => saveLaps(b.drive, parseInt(lapSel.value, 10));
   (document.getElementById('briefBack') as HTMLElement).onclick = () => { if (wxOverride === 'auto') wx.setWeather('partly', false, true); preset('overview'); };
+}
+
+/** the briefing's lap picker (closed circuits only); left/right on a controller steps it */
+function lapRow(id: string, b: { drive: string; lines: string[] }): string {
+  if (id === 'free' || !CLOSED_CIRCUITS.has(b.drive)) return '';
+  const info = lapInfoFromBrief(b.lines[0] ?? '', true);
+  const def = defaultLaps(info), cur = savedLaps(b.drive) ?? def;
+  const opts = Array.from({ length: MAX_LAPS }, (_, i) => i + 1).map((n) => `<option value="${n}"${n === cur ? ' selected' : ''}>${n} ${n === 1 ? 'lap' : 'laps'}${n === def ? '  (default)' : ''}</option>`).join('');
+  return `<div style="display:flex;align-items:center;gap:12px;margin:-6px 0 16px"><span style="font:600 10px Outfit,sans-serif;letter-spacing:.24em;color:rgba(255,255,255,.6)">RACE LENGTH</span><select id="briefLaps" style="height:34px;padding:0 12px;border-radius:999px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.18);font:600 12px Outfit,sans-serif;letter-spacing:.08em">${opts}</select></div>`;
+}
+function pathLen(p: { x: number; z: number }[]): number {
+  let L = 0;
+  for (let i = 1; i < p.length; i++) L += Math.hypot(p[i].x - p[i - 1].x, p[i].z - p[i - 1].z);
+  return L;
 }
 
 // ---------- camera presets ----------
@@ -6182,8 +6203,48 @@ const driveInput = new DriveInput();
 driveInput.drivingOn = () => !!driving;
 driveInput.replayOn = () => replay.active;
 driveInput.photoOn = () => photo.active;
-driveInput.settingsOpen = () => settingsEl.style.display === 'block';
-driveInput.toggleSettings = () => toggleSettings();
+const roadHaptics = new RoadHaptics();
+const hapticWheels: WheelSample[] = [];
+// controller rumble strength (Settings slider; 0 turns it off), applied to every rumble the game plays
+{
+  const el = document.getElementById('rumbleAmt') as HTMLInputElement | null, lbl = document.getElementById('rumbleAmtVal');
+  let v = 1; try { const sv = localStorage.getItem('apex.rumble'); if (sv != null && Number.isFinite(+sv)) v = Math.max(0, Math.min(1.5, +sv)); } catch { /* storage blocked */ }
+  driveInput.rumbleScale = v;
+  const show = (): void => { if (lbl) lbl.textContent = Math.round(driveInput.rumbleScale * 100) + '%'; };
+  if (el) { el.value = String(v); el.addEventListener('input', () => { driveInput.rumbleScale = +el.value; show(); try { localStorage.setItem('apex.rumble', el.value); } catch { /* blocked */ } driveInput.rumble(0.5, 0.5, 120); }); }
+  show();
+}
+// the quick menu (Start / Esc while driving) pauses the drive; DriveInput treats it as an open panel for focus, A and B
+let lastStart: Parameters<typeof startDrive> | null = null;
+const quickMenu = createQuickMenu({
+  title: () => (driving ? (driving.circuitId === 'free' ? 'Free roam' : (Object.values(BRIEFS).find((b) => b.drive === driving!.circuitId)?.name ?? driving.circuitId)) : ''),
+  canRestart: () => !!lastStart && !!driving && driving.circuitId !== 'free',
+  onOpenChange: (open) => { keys.clear(); gameAudio.setPaused(open); },
+  onAction: (a) => {
+    if (a === 'resume') { quickMenu.close(); return; }
+    if (a === 'settings') { toggleSettings(true); return; }                     // B in Settings comes back here
+    quickMenu.close();
+    if (a === 'restart' && lastStart) { clearVictoryCine(); startDrive(...lastStart); return; }
+    if (a === 'leave') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
+    if (a === 'waypoint') { if (festMap) { keys.clear(); festMap.open(); } else openSatnav(); }
+  },
+});
+driveInput.settingsOpen = () => settingsEl.style.display === 'block' || quickMenu.isOpen();
+driveInput.toggleSettings = () => {
+  if (settingsEl.style.display === 'block') toggleSettings(false);                // Settings first (it may sit on top of the quick menu)
+  else if (quickMenu.isOpen()) quickMenu.close();
+  else if (driving && !replay.active && !photo.active && !victoryCine?.active) quickMenu.open();
+  else toggleSettings();
+};
+// the map menu column takes the controller while it is the screen in front (not under a briefing, results, the attract film or the splash)
+driveInput.menuNav = (a) => {
+  if (cineOn && !driving) { lastInput = performance.now(); endCine(); return true; }     // any controller input wakes the menu from the attract film
+  if (menuEl.style.display === 'none' || briefEl.style.display === 'block' || driving || !bootDismissed) return false;
+  const res = document.querySelector<HTMLElement>('.results-overlay, [data-results-overlay]');
+  if (res && res.offsetParent !== null) return false;
+  lastInput = performance.now();
+  return menuStack.nav(a);
+};
 const VIEW_NAMES =['Chase', 'Far chase', 'Hood', 'Dash', 'Driver'];
 let pedalT = 0, pedalB = 0;
 let carY = -1e9, carPitch = 0, carRoll = 0, slopePS = 0, slopeRS = 0;
@@ -7434,7 +7495,9 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   competition = new CompetitionEngine();
   competition.attachNpu(apexNpu);
   const leanAiGrid = USE_WEBGPU && perfTier !== 'high';
-  competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps: isClosed ? 3 : 1, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
+  const lapBrief = Object.values(BRIEFS).find((b) => b.drive === id);
+  const totalLaps = lapsFor(id, lapBrief ? lapInfoFromBrief(lapBrief.lines[0] ?? '', isClosed) : { lengthM: pathLen(pts), closed: isClosed, oneLap: false });
+  competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
   const aiVariants: RivalCarVariant[] = ['gt-track', 'exotic-wedge', 'gt-track', 'sport-coupe'];
   let aiVarIdx = 0;
   const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
@@ -7586,6 +7649,8 @@ interface DriveIntroDrone {
   /** seconds of swoop actually shown: frame gaps are capped, so a compile stall on the first drive frame does not count as flight time */
   wall: number;
   vegWarmed: boolean;
+  /** smoothed frame step (s): uneven frames don't make the swoop lurch */
+  dtS: number;
   p0: THREE.Vector3;
   p1: THREE.Vector3;
   p2: THREE.Vector3;
@@ -7863,6 +7928,8 @@ async function startDriveWhenCompiled(id: string, btn: HTMLButtonElement | null)
   }
 }
 function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole?: PursuitRoleChoice): void {
+  lastStart = [id, courier, pursuitRole];
+  quickMenu.close();
   const playMode = pursuitRole ? 'race' : courier ? 'race' : id === 'free' ? 'free_roam' : 'race';
   play.emit('level_start', { level: id, mode: playMode });
   void PlajahAndroidRuntimeBridge.setLoadingState(false, true);
@@ -7943,11 +8010,12 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (flyDist > 18 && Number.isFinite(flyDist)) {
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
     const lx = cy, lz = -sy;
-    const dur = Math.min(2.35, Math.max(1.70, 1.45 + Math.log10(Math.max(10, flyDist)) * 0.28));
+    // long enough to read as one continuous flight: ~3 s for a short hop, ~4.2 s from the far side of the map
+    const dur = Math.min(4.2, Math.max(2.6, 1.6 + Math.log10(Math.max(10, flyDist)) * 0.75));
     const p1 = entryFromPos.clone().lerp(carTarget, 0.42);
     p1.y = Math.max(p1.y, y + Math.min(260, flyDist * 0.22));
     const p2 = new THREE.Vector3(p[0] - sy * 34 + lx * 14, Math.max(groundH(p[0] - sy * 34, p[1] - cy * 34) + 12, y + 16), p[1] - cy * 34 + lz * 14);
-    driveIntro = { active: true, t: 0, dur, startedAt: 0, lastAt: 0, wall: 0, vegWarmed: false, p0: entryFromPos, p1, p2, fromLook: entryFromLook, fromFov: entryFromFov, fromNear: Math.min(180, Math.max(1, entryFromNear)) };
+    driveIntro = { active: true, t: 0, dur, startedAt: 0, lastAt: 0, wall: 0, vegWarmed: false, dtS: 0, p0: entryFromPos, p1, p2, fromLook: entryFromLook, fromFov: entryFromFov, fromNear: Math.min(180, Math.max(1, entryFromNear)) };
   } else {
     driveIntro = null;
   }
@@ -8035,6 +8103,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   photoBtn.style.display = 'block';
 }
 function stopDrive(): void {
+  quickMenu.close();
   if (!driving) return;
   clearVictoryCine();
   if (lineMesh) { scene.remove(lineMesh); lineMesh.geometry.dispose(); lineMesh = null; }
@@ -8608,6 +8677,7 @@ function stepDrive(dt: number): void {
     const sy1 = Math.sin(s.yaw), cy1 = Math.cos(s.yaw), spdH = Math.hypot(ps.vel.x, ps.vel.z), road = surfaceAtXZ(s.pos.x, s.pos.z) === 'asphalt';
     const wetBase = road ? wx.cur.wet * 0.42 : wx.cur.wet * 0.12;
     let sfxWheel = 0, sfxExposure = 0, sfxPaved = true;
+    hapticWheels.length = 0;
     for (const [ox, oz, bigK] of [[0.81, 1.48, 0.0], [-0.81, 1.48, 0.0], [0.82, -1.59, 0.4], [-0.82, -1.59, 0.4]]) {
       const x = s.pos.x + cy1 * ox + sy1 * oz, z = s.pos.z - sy1 * ox + cy1 * oz;
       const pd = road ? puddleDepth(x, z, poolLevel) : 0;
@@ -8623,12 +8693,19 @@ function stepDrive(dt: number): void {
         const spinK = rear ? Math.max(0, Math.min(1, (input.throttle - 0.55) * 2.2)) * Math.max(0, 1 - spdH / 22) : 0;
         const scrub = Math.min(1.5, (ps.wheelSlip[wi] ?? 0) + lock + spinK * 0.7 + (ps.isDrifting ? 0.35 : 0));
         const gy = groundH(x, z);
+        hapticWheels.push({ y: gy, surf: (sf === 'gravel' || sf === 'grass' || sf === 'sand' ? sf : 'asphalt') as HapticSurface });
         sfxExposure += surfaceWheel(dt, 'player', wi, x, gy, z, ps.vel.x, ps.vel.z, spdH, sf, inMud, scrub, spinK, bigK + 0.3) * 0.25;
         if (sf !== 'asphalt') sfxPaved = false;
         if (inMud && spdH > 4 && Math.random() < dt * (0.6 + scrub * 2 + spdH / 14)) { const R = sfx(); R.mud.track('player', s.car); R.mud.selfSplat('player', ox, oz, 0.02 + Math.random() * 0.03); }
       }
     }
     if (sfxRig) { sfxRig.exposureNow = Math.max(sfxRig.exposureNow, sfxExposure); sfxRig.playerPaved = sfxPaved; }
+  }
+  // what the tyres roll over, felt in the controller (roadHaptics.ts): kerbs, steps, loose ground, rail crossings, landings
+  if (!locked && !walker.active && !air?.flying && !air?.diving) {
+    const fx = s.pos.x + Math.sin(s.yaw) * 1.48, fz = s.pos.z + Math.cos(s.yaw) * 1.48;
+    const rr = roadHaptics.step(dt, ps.isAirborne ? [] : hapticWheels, Math.hypot(ps.vel.x, ps.vel.z), ps.isAirborne, crossingPatches.length > 0 && crossingFlatAt(fx, fz) > 0.97);
+    if (rr) driveInput.rumble(rr.strong, rr.weak, rr.ms);
   }
   // Record 1:1 frame-accurate replay telemetry once launch begins (never record dead pre-race grid hold frames)
   if (!inVictory && !locked) {
@@ -8685,7 +8762,9 @@ function stepDrive(dt: number): void {
     if (driveIntro.startedAt <= 0) {
       driveIntro.startedAt = nowMs;
     } else {
-      driveIntro.t += Math.min(dt, 0.055);
+      const step = Math.min(dt, 0.05);
+      driveIntro.dtS = driveIntro.dtS > 0 ? driveIntro.dtS + (step - driveIntro.dtS) * 0.2 : step;
+      driveIntro.t += driveIntro.dtS;
       // Safety ceiling so a crawling frame rate can never trap the camera for long. It counts frame gaps capped at 0.25 s: the first drive-mode frame can stall
       // for seconds while shaders compile, and counting that stall as flight time ended the swoop on the frame after it (the camera cut straight to the car).
       driveIntro.wall += Math.min(0.25, (nowMs - driveIntro.lastAt) / 1000);
@@ -8693,7 +8772,7 @@ function stepDrive(dt: number): void {
     }
     driveIntro.lastAt = nowMs;
     const u = Math.min(1, driveIntro.t / driveIntro.dur);
-    if (!driveIntro.vegWarmed && u >= 0.72) {
+    if (!driveIntro.vegWarmed && u >= 0.5) {                     // while still high up, where a one-frame hitch is least visible
       driveIntro.vegWarmed = true;
       vegetation?.prewarmAt(s.pos, new THREE.Vector3(nfx, 0, nfz));
     }
@@ -8710,13 +8789,20 @@ function stepDrive(dt: number): void {
       .addScaledVector(driveIntro.p1, 3 * om * om * e)
       .addScaledVector(driveIntro.p2, 3 * om * e * e)
       .addScaledVector(p3, e * e * e);
+    // soft floor (softplus) instead of a hard clamp, so terrain under the path bends it smoothly rather than kinking it
     const minGround = groundH(curPos.x, curPos.z) + 1.1;
-    if (curPos.y < minGround) curPos.y = minGround;
+    const over = curPos.y - minGround;
+    if (over < 6) curPos.y = minGround + Math.log1p(Math.exp(over * 1.5)) / 1.5;
     const targetEnd = new THREE.Vector3(s.pos.x + nfx * 9, s.car.position.y + 0.95, s.pos.z + nfz * 9);
-    const lookCur = driveIntro.fromLook.clone().lerp(targetEnd, Math.min(1, e * 1.15));
-    s.camPos.copy(curPos);
+    // turn the gaze by angle (slerp between "looking at the map focus" and "looking at the car"), not by sliding a point between two far-apart
+    // targets, which whipped the view round in the last half-second
     camera.position.copy(curPos);
-    camera.lookAt(lookCur);
+    camera.lookAt(driveIntro.fromLook);
+    const qFrom = camera.quaternion.clone();
+    camera.lookAt(targetEnd);
+    const w = Math.min(1, u * 1.08);
+    camera.quaternion.slerpQuaternions(qFrom, camera.quaternion.clone(), w * w * w * (w * (w * 6 - 15) + 10));
+    s.camPos.copy(curPos);
     camera.fov = driveIntro.fromFov + (54 - driveIntro.fromFov) * e;
     camera.near = Math.max(1.0, driveIntro.fromNear + (1.0 - driveIntro.fromNear) * Math.min(1, u * 1.4));
     camera.far = 18000 + (40000 - 18000) * (1 - e);
@@ -8830,6 +8916,10 @@ function stepDrive(dt: number): void {
   racingHud.update(dt, { speed: ps.forwardSpeed, rpm: ps.rpm, redline: SOV_SPEC.engine.redlineRpm, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear, gears: SOV_SPEC.gearRatios.length, shift: ps.shiftTimer > 0, x: hudF ? hudF.pos.x : ps.pos.x, z: hudF ? hudF.pos.z : ps.pos.z, yaw: hudF ? hudF.yaw : ps.yaw, throttle: locked ? rawGas : input.throttle, brake: input.brake, rain: wx.cur.rain, wetness: roadWater.wetness, hydro, drift: ps.isDrifting, collision: s.hit > 0, assist: assistBrakeShown > 0.25, lapHtml: lapTxt, mode: VIEW_NAMES[s.camView], touch: driveInput.touchMode, opponents });
 }
 addEventListener('keydown', (e) => {
+  if (quickMenu.isOpen()) {                                                           // paused: only the menu's own keys
+    if ((e.code === 'Escape' || e.code === 'Tab') && settingsEl.style.display !== 'block') { e.preventDefault(); quickMenu.close(); }
+    return;
+  }
   if (e.isTrusted) flightPadLabels = false;                                           // a real key: keyboard labels (the controller's presses arrive as synthetic keys)
   if (e.code === 'KeyG' && driving && !pursuitMode && !replay.active && (walker.active || air?.flying || !isPlayerPoliceCar())) { e.preventDefault(); toggleWalker(); return; }   // D-pad left: in and out (F on the keyboard)
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }
@@ -8883,7 +8973,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.triggerAirHorn(); return; }
   if (e.code === 'KeyB') { lookBack = true; return; }
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
-  if (e.code === 'Escape') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
+  if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
   if (e.code === 'KeyR') { (driving.car.userData.kit as CarKit | undefined)?.damage.repair(); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-5]$/.test(e.code)) {
     const V = [[5.8, 1.6], [8.6, 2.6]];
@@ -8905,7 +8995,10 @@ function s2cam(): void { if (driving) driving.camPos.copy(camera.position); }
 
 // ---------- full-page boot splash controller ----------
 let bootDismissed = false;
+let bootProgressAt = performance.now();                 // last time the load moved on (the stall watchdog below reads it)
+function bootHeartbeat(): void { bootProgressAt = performance.now(); }
 function setBootProgress(pct: number, stage: string): void {
+  bootProgressAt = performance.now();
   const fill = document.getElementById('bootBarFill');
   const pctEl = document.getElementById('bootPct');
   const stageEl = document.getElementById('bootStage');
@@ -8914,21 +9007,37 @@ function setBootProgress(pct: number, stage: string): void {
   if (pctEl) pctEl.textContent = `${clamped}%`;
   if (stageEl) stageEl.textContent = stage;
 }
+// The world renders UNDER the curtain first (bootRevealing lets frame() draw), so the first frames' shader compiles and
+// texture uploads happen behind the splash; the curtain lifts only after several real frames have been presented.
+let bootRevealing = false;
 function dismissBootSplash(): void {
-  if (bootDismissed) return;
-  bootDismissed = true;
-  setBootProgress(100, 'WELCOME TO IRONPORT');
-  hud.style.visibility = 'visible';
-  const splash = document.getElementById('bootSplash');
-  if (!splash) return;
-  // Wait two painted frames so the GPU has actually presented the fully populated map + menu before fading the curtain
-  requestAnimationFrame(() => requestAnimationFrame(() => {
+  if (bootDismissed || bootRevealing) return;
+  bootRevealing = true;
+  setBootProgress(99, 'FINALIZING MENU & LIGHTING');
+  const startFrame = frameNo;
+  const lift = (): void => {
+    bootDismissed = true;
+    setBootProgress(100, 'WELCOME TO IRONPORT');
+    hud.style.visibility = 'visible';
+    const splash = document.getElementById('bootSplash');
+    if (!splash) return;
     splash.classList.add('boot-done');
     setTimeout(() => splash.remove(), 760);
-  }));
+  };
+  const t0 = performance.now();
+  const wait = (): void => {
+    // 6 drawn frames (the first ones hitch on shader compiles), or 4 s if the tab is throttled; then fade in one go
+    if (frameNo - startFrame >= 6 || performance.now() - t0 > 4000) lift();
+    else requestAnimationFrame(wait);
+  };
+  requestAnimationFrame(wait);
 }
-// Absolute safety guard so the splash can never stall indefinitely even on an offline or degraded GPU
-setTimeout(() => { if (!bootDismissed) dismissBootSplash(); }, 18000);
+// No timer may lift the curtain over a half-built map: a slow machine that is still loading keeps the splash up however long
+// it takes. Only a real stall (no progress at all for 75 s: offline, a dead GPU) shows the game, so the page never hangs forever.
+const bootWatch = setInterval(() => {
+  if (bootDismissed || bootRevealing) { clearInterval(bootWatch); return; }
+  if (performance.now() - bootProgressAt > 75000) { clearInterval(bootWatch); dismissBootSplash(); }
+}, 5000);
 
 // ---------- boot ----------
 async function boot(): Promise<void> {
@@ -9531,10 +9640,11 @@ async function boot(): Promise<void> {
   // Hold the full-page Plajah Motorsport: Apex splash screen until the map, streets, harbor, trench,
   // downtown Wave-0 skyline, and menu are genuinely populated — then reveal cleanly in one smooth fade!
   // With geometry-first DEFER_CITY_TEX streaming, mobile phones place Wave-0 downtown geometry in seconds, not minutes.
-  void Promise.race([
-    Promise.allSettled([cityCorePromise, streetsP, harborP, trenchP, forestP]),
-    new Promise<void>((res) => setTimeout(res, IS_PHONE ? 14000 : 9500)),
-  ]).then(() => {
+  // Wait for every layer to really settle (each one catches its own failure, so allSettled always resolves).
+  // A slow layer keeps the curtain up and only says so; it never reveals a half-built map.
+  const slowNote = setTimeout(() => { const st = document.getElementById('bootStage'); if (st) st.textContent = 'STREAMING DOWNTOWN — ALMOST THERE'; }, IS_PHONE ? 14000 : 9500);
+  void Promise.allSettled([cityCorePromise, streetsP, harborP, trenchP, forestP]).then(() => {
+    clearTimeout(slowNote);
     if (USE_WEBGPU) {
       sanitizeObjectForWebGPU(scene);
       if (perfTier !== 'high') {
@@ -10137,7 +10247,7 @@ const blackGuard = new BlackGuard({
 });
 function frame(now: number): void {
   frameNo++;
-  if (USE_WEBGPU && (!webgpuReady || !bootDismissed)) { requestAnimationFrame(frame); return; }
+  if (USE_WEBGPU && (!webgpuReady || (!bootDismissed && !bootRevealing))) { requestAnimationFrame(frame); return; }
   if (TV_MODE && now < tvNext) { requestAnimationFrame(frame); return; }
   if (TV_MODE) tvNext = now + 1000 / 30 - 4;
   // When the opaque 2D interactive World Map is open, pause all 3D world updates & WebGL rendering so the map runs at locked 60+ FPS
@@ -10199,7 +10309,7 @@ function frame(now: number): void {
   if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null);
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
-  if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active) stepDrive(dt); }      // photo mode pauses the drive
+  if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); }      // photo mode pauses the drive
   if (trackKit && !mapMode && (!(USE_WEBGPU && perfTier !== 'high') || (frameNo & 1) === 0)) {
     trackKit.update(dt * ((USE_WEBGPU && perfTier !== 'high') ? 2 : 1), camera.position, wx.cur.wind + wx.cur.rain * 0.35, driving ? driving.pos : null, driving ? driving.ps.vel : null);
   }

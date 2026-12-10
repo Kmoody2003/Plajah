@@ -84,6 +84,7 @@ export class DriveInput {
   // menu / UI focus & repeat timers
   private focusedEl: HTMLElement | null = null;
   private navRepeatAt = 0;
+  private navRepeatN = 0;
   private navLastDir = '';
   private toastEl: HTMLDivElement | null = null;
   private toastHideTimer = 0;
@@ -98,6 +99,8 @@ export class DriveInput {
   drivingOn: () => boolean = () => false;
   photoOn: () => boolean = () => false;
   settingsOpen: () => boolean = () => false;
+  /** the map menu's own controller navigation (menuStack.nav); returns false when the menu isn't the active screen or didn't use the action */
+  menuNav: ((a: 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevStack' | 'nextStack') => boolean) | null = null;
   toggleSettings: () => void = () => {
     const btn = document.getElementById('settingsBtn') ?? document.querySelector<HTMLElement>('[aria-label="Settings"]');
     btn?.click();
@@ -198,12 +201,14 @@ export class DriveInput {
 
   private collectFocusable(): HTMLElement[] {
     // Scope focus cleanly to the highest active modal/panel (Settings -> Results -> Briefing -> Menu)
+    const quick = document.getElementById('quickMenu');
     const panel = document.getElementById('panel');
     const results = document.querySelector<HTMLElement>('.results-overlay, [data-results-overlay]');
     const brief = document.getElementById('brief');
     const menu = document.getElementById('menu');
     const scope: HTMLElement =
       (panel && isElementVisible(panel)) ? panel :
+      (quick && quick.style.display !== 'none') ? quick :
       (results && isElementVisible(results)) ? results :
       (brief && isElementVisible(brief)) ? brief :
       (menu && isElementVisible(menu)) ? menu :
@@ -309,7 +314,11 @@ export class DriveInput {
   }
 
   /** Short dual-motor haptic rumble on the controller (impacts, kerbs, drift, hydroplane) */
+  /** the player's rumble strength (Settings), 0..1.5 */
+  rumbleScale = 1;
   rumble(strong: number, weak: number, ms: number): void {
+    strong *= this.rumbleScale; weak *= this.rumbleScale;
+    if (strong < 0.01 && weak < 0.01) return;
     const a = this.pad?.vibrationActuator as (GamepadHapticActuator & { playEffect?: (t: string, p: object) => Promise<unknown> }) | undefined;
     try { a?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) }); } catch { /* not supported */ }
   }
@@ -397,20 +406,29 @@ export class DriveInput {
           down(15) || lsX > 0.52 ? 'right' : '';
 
         const now = performance.now();
+        // the map menu column handles its own stacks (open a stack, step into its cards, back out); other screens use spatial focus
+        const menuNav = !isSettings && !isDriving ? this.menuNav : null;
+        const nav = (a: 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevStack' | 'nextStack'): boolean => {
+          if (!menuNav || !menuNav(a)) return false;
+          this.clearFocus();
+          return true;
+        };
         if (dir) {
           if (dir !== this.navLastDir || now >= this.navRepeatAt) {
-            this.moveFocus(dir);
+            if (!nav(dir)) this.moveFocus(dir);
             const firstPress = dir !== this.navLastDir;
+            this.navRepeatN = firstPress ? 0 : this.navRepeatN + 1;
             this.navLastDir = dir;
-            this.navRepeatAt = now + (firstPress ? 300 : 105);
+            // a quick first repeat, then it speeds up the longer the direction is held (fluid scrolling through long lists)
+            this.navRepeatAt = now + (firstPress ? 260 : Math.max(55, 120 - this.navRepeatN * 9));
           }
         } else {
           this.navLastDir = '';
           this.navRepeatAt = 0;
         }
 
-        if (edgeDown(0)) this.activateFocused(); // A = Confirm / Start / Toggle
-        if (edgeDown(1)) {
+        if (edgeDown(0) && !nav('confirm')) this.activateFocused(); // A = Confirm / Start / Toggle
+        if (edgeDown(1) && !nav('back')) {
           // B = Close Settings -> Close Briefing -> Escape to Map
           if (isSettings) {
             this.toggleSettings();
@@ -420,9 +438,9 @@ export class DriveInput {
             else press('Escape');
           }
         }
-        // LB/RB quick station switch even in menu
-        if (edgeDown(4)) press('BracketLeft', '[');
-        if (edgeDown(5)) press('BracketRight', ']');
+        // LB/RB: jump between menu stacks (Circuits, Venues, Modes…); elsewhere the quick station switch
+        if (edgeDown(4) && !nav('prevStack')) press('BracketLeft', '[');
+        if (edgeDown(5) && !nav('nextStack')) press('BracketRight', ']');
       } else if (isReplay) {
         // ── BROADCAST REPLAY MODE ──
         this.clearFocus();
