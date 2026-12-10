@@ -4101,6 +4101,10 @@ export interface Article {
   section?: string;
   /** 'FREE' (default) | 'SUBSCRIBERS' | 'PAID' (buy-to-own issue). */
   access?: 'FREE' | 'SUBSCRIBERS' | 'PAID';
+  /** Members-only articles: the free preview shown to non-members (the full text is server-only). */
+  preview?: string;
+  /** True when the body lives in articles/{id}/private/body and is served by /api/articles/:id/body. */
+  bodyPrivate?: boolean;
   modifiedAt?: number;
   /** Unpublished edits to an already-published (or scheduled) article. Never visible to readers; copied live only by an explicit publish (with a notice when the text changed). */
   draft?: { title: string; subtitle?: string; coverImage?: string; blocks: ArticleBlock[]; category?: string; tags?: string[]; savedAt: number } | null;

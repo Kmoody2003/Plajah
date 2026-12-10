@@ -200,8 +200,13 @@ export const ArticleDesk: React.FC<Props> = (p) => {
               )}
               <div className="flex gap-2 text-sm items-center">Reader access:
                 <Chip interactive selected={access === 'FREE'} onClick={() => setAccess('FREE')}>Free</Chip>
-                <Chip interactive selected={access === 'SUBSCRIBERS'} onClick={() => setAccess('SUBSCRIBERS')}>Subscribers</Chip>
+                <Chip interactive selected={access === 'SUBSCRIBERS'} onClick={() => setAccess('SUBSCRIBERS')} title={publicationId ? undefined : 'Pick a publication first'}>Members only</Chip>
               </div>
+              {access === 'SUBSCRIBERS' && (
+                <p className="text-xs opacity-70">{publicationId
+                  ? 'Members of this outlet read the whole story. Everyone else sees the headline, deck and the first two paragraphs. The full text is kept on the server, not in the public article.'
+                  : 'Pick a publication first: members-only stories are read by that outlet’s members.'}</p>
+              )}
               <Input label="Embargo / schedule (your local time)" type="datetime-local" value={embargo} onChange={e => setEmbargo(e.target.value)} hint="Hidden from readers until then; it appears on its own at that moment." />
               {embargo && <ReleaseAnnouncementField value={announce} onChange={setAnnounce} name={auth.currentUser?.displayName || ""} noun="article" title={content.title} />}
             </section>

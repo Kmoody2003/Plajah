@@ -27,7 +27,7 @@ import { useGlobalPlayerState } from '../contexts/GlobalPlayerContext';
 import { createArticle, updateArticle, uploadFile } from '../services/backendService';
 import { useAriaSurface } from '../services/aria/useAriaSurface';
 import ArticleDesk, { type DeskTab } from './journalist/ArticleDesk';
-import { loadArticleTemplates, prepareTelaDoc, saveDraft, workingCopy, type ArticleTemplateCatalog } from '../services/journalist/articleService';
+import { loadArticleTemplates, loadEditableArticle, prepareTelaDoc, saveDraft, workingCopy, type ArticleTemplateCatalog } from '../services/journalist/articleService';
 import { makeVariants } from '../services/journalist/headlineTester';
 import { detectCheckableClaims } from '../services/journalist/factCheck';
 import type { Claim } from '../services/journalist/types';
@@ -39,7 +39,7 @@ interface ArticleEditorProps {
   user: UserProfile;
 }
 
-const ArticleEditor: React.FC<ArticleEditorProps> = ({ article, onSave, onCancel, user }) => {
+const ArticleEditorInner: React.FC<ArticleEditorProps> = ({ article, onSave, onCancel, user }) => {
   // Open with the unpublished working copy when there is one (edits to a live article never go live without a publish).
   const wc = article ? workingCopy(article) : null;
   const [title, setTitle] = useState(wc?.title || '');
@@ -507,6 +507,21 @@ const ArticleEditor: React.FC<ArticleEditorProps> = ({ article, onSave, onCancel
       />
     </div>
   );
+};
+
+/** A members-only article keeps its text on the server: load the author's copy before the editor opens. */
+const ArticleEditor: React.FC<ArticleEditorProps> = (props) => {
+  const needsLoad = !!props.article?.bodyPrivate;
+  const [loaded, setLoaded] = useState<Article | null>(null);
+  useEffect(() => {
+    if (!needsLoad || !props.article) return;
+    let live = true;
+    loadEditableArticle(props.article).then(a => { if (live) setLoaded(a); }).catch(() => { if (live) setLoaded(props.article!); });
+    return () => { live = false; };
+  }, [needsLoad, props.article?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!needsLoad) return <ArticleEditorInner {...props} />;
+  if (!loaded) return <div className="py-24 text-center text-sm opacity-70" role="status">Loading the members-only text…</div>;
+  return <ArticleEditorInner key={loaded.id} {...props} article={loaded} />;
 };
 
 export default ArticleEditor;

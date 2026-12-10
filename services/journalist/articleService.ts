@@ -23,6 +23,8 @@ import { appendNotice, classifyEdit } from './correctionLog';
 import { evaluatePublishGate, type GateResult } from './publishGate';
 import { isEmbargoed, effectiveStatus } from './embargo';
 import type { ArticleDisclosures, ArticleNotice, Claim, ImageRights, NoticeLabel } from './types';
+import { isMembersOnly, splitForMembers } from './paywallCore';
+import { fetchArticleBody, fetchPrivateVersion, storePrivateBody } from './outletClient';
 
 export const MAX_BUNDLE_BYTES = 900_000; // Firestore doc limit is 1 MiB; leave headroom
 
@@ -96,6 +98,10 @@ export async function publishArticle(input: PublishInput, existing?: Article | n
   const emptyGate: GateResult = { canPublish: false, action: 'PUBLISH', blockers: [], warnings: [] };
   if (!user) return { ok: false, gate: { ...emptyGate, blockers: ['Sign in to publish.'] }, error: 'not signed in' };
 
+  const membersOnly = isMembersOnly(input.access);
+  if (membersOnly && !input.publicationId) {
+    return { ok: false, gate: { ...emptyGate, blockers: ['Members-only stories belong to an outlet. Pick the publication whose members can read it.'] }, error: 'members article without outlet' };
+  }
   const source = input.source || 'blocks';
   const articleId = input.articleId || existing?.id;
   const docId = existing?.tela?.docId || `article:${articleId || `new_${Date.now().toString(36)}`}`;
@@ -168,20 +174,29 @@ export async function publishArticle(input: PublishInput, existing?: Article | n
     notices, disclosures: input.disclosures, imageRights: input.rights, embargoUntil: input.embargoUntil, releaseAnnouncement: scheduled ? input.releaseAnnouncement : undefined, publicationId: input.publicationId, section: input.section, access: input.access || 'FREE',
   });
 
+  // Members-only: the public doc carries only the masthead and a preview; the server stores the body and bundle.
+  const writeFields = membersOnly ? splitForMembers(fields as Record<string, unknown>).publicFields : { ...fields, preview: null, bodyPrivate: false };
+  const noticeId = input.notice && notices.length > prior.length ? notices[notices.length - 1].id : undefined;
   let id = articleId;
   try {
     if (id) {
-      await updateArticle(id, fields as Partial<Article>);
+      await updateArticle(id, writeFields as Partial<Article>);
       // A draft going public for the first time announces itself the way createArticle does for direct publishes.
       if (!wasPublished && !scheduled) {
         await postToFeed({ authorId: user.uid, authorName: user.displayName || 'Author', authorPhoto: user.photoURL || '', type: 'NEWS', content: `Just published a new article: ${input.title}`, imageUrl: input.coverImage, url: id, shareCount: 0 } as any).catch(() => undefined);
       }
-    } else id = await createArticle(fields as Partial<Article>);
+    } else id = await createArticle(writeFields as Partial<Article>);
     if (!id) return { ok: false, gate, error: 'The article could not be saved.' };
-    await setDoc(fsDoc(db, 'articles', id, 'versions', version.versionId), removeUndef({
-      versionId: version.versionId, articleId: id, authorId: user.uid, createdAt: now, label, bundleJson,
-      noticeId: input.notice && notices.length > prior.length ? notices[notices.length - 1].id : undefined, previousVersionId: existing?.tela?.versionId,
-    }));
+    if (membersOnly) {
+      const stored = await storePrivateBody(id, {
+        blocks: input.blocks, bodyText, bodyHtml, versionId: version.versionId, bundleJson, label, noticeId, previousVersionId: existing?.tela?.versionId,
+      });
+      if (!stored.ok) return { ok: false, articleId: id, gate, error: `${stored.error || 'The members-only text was not stored'}. Publish again to finish.` };
+    } else {
+      await setDoc(fsDoc(db, 'articles', id, 'versions', version.versionId), removeUndef({
+        versionId: version.versionId, articleId: id, authorId: user.uid, createdAt: now, label, bundleJson, noticeId, previousVersionId: existing?.tela?.versionId,
+      }));
+    }
     await saveTelaDoc({ ...version.bundle, id: docId });
   } catch (e) {
     return { ok: false, gate, error: e instanceof Error ? e.message : 'Publish failed.' };
@@ -222,6 +237,11 @@ export interface DraftInput { title: string; subtitle?: string; coverImage?: str
 export async function saveDraft(input: DraftInput, existing?: Article | null): Promise<{ ok: boolean; articleId?: string; error?: string }> {
   if (!auth.currentUser) return { ok: false, error: 'Sign in to save.' };
   try {
+    if (existing?.bodyPrivate && isMembersOnly(existing.access)) {
+      // A members-only article's draft is stored with its private body, never on the public doc.
+      const r = await storePrivateBody(existing.id, { draft: removeUndef({ ...input }) });
+      return r.ok ? { ok: true, articleId: existing.id } : { ok: false, error: r.error };
+    }
     if (existing?.tela?.versionId || isLiveArticle(existing)) {
       await updateArticle(existing!.id, { draft: removeUndef({ ...input, savedAt: Date.now() }) as Article['draft'] });
       return { ok: true, articleId: existing.id };
@@ -240,15 +260,38 @@ export function workingCopy(a: Article): DraftInput {
            : { title: a.title, subtitle: a.subtitle, coverImage: a.coverImage, category: a.category, tags: a.tags, blocks: a.blocks };
 }
 
+/**
+ * The article with its full text filled in for the editor. A members-only article keeps its body on the server,
+ * so the author's copy (blocks + draft) is loaded through the paywall route, which lets the author in.
+ */
+export async function loadEditableArticle(a: Article): Promise<Article> {
+  if (!a.bodyPrivate) return a;
+  const b = await fetchArticleBody(a.id);
+  if (!b || b.access !== 'FULL') return a;
+  return { ...a, blocks: b.blocks, bodyText: b.bodyText, bodyHtml: b.bodyHtml, draft: b.draft ?? a.draft ?? null };
+}
+
 // ── reading ───────────────────────────────────────────────────────────────────
 
-export async function fetchVersionBundle(articleId: string, versionId: string): Promise<TelaDoc | null> {
+/** Thrown by resolveArticleDoc when the server says this reader may only see the preview. */
+export class MembersOnlyError extends Error { constructor() { super('members only'); this.name = 'MembersOnlyError'; } }
+
+export async function fetchVersionBundle(articleId: string, versionId: string, membersOnly = false): Promise<TelaDoc | null> {
   try {
-    const s = await getDoc(fsDoc(db, 'articles', articleId, 'versions', versionId));
-    if (!s.exists()) return null;
-    const json = s.data().bundleJson;
-    return typeof json === 'string' ? (JSON.parse(json) as TelaDoc) : null;
-  } catch (e) { console.warn('[articleService] version fetch failed', e); return null; }
+    if (!membersOnly) {
+      const s = await getDoc(fsDoc(db, 'articles', articleId, 'versions', versionId));
+      const json = s.exists() ? s.data().bundleJson : undefined;
+      if (typeof json === 'string' && json) return JSON.parse(json) as TelaDoc;
+      if (!s.exists()) return null;
+    }
+    // Members-only bundles (and free articles that used to be members-only) are served by the paywall route.
+    const priv = await fetchPrivateVersion(articleId, versionId);
+    if (priv === 'LOCKED') throw new MembersOnlyError();
+    return priv ? (JSON.parse(priv) as TelaDoc) : null;
+  } catch (e) {
+    if (e instanceof MembersOnlyError) throw e;
+    console.warn('[articleService] version fetch failed', e); return null;
+  }
 }
 
 export interface ResolvedArticleDoc { doc: TelaDoc; versionId: string | null; legacy: boolean; pinned: boolean }
@@ -258,8 +301,14 @@ export async function resolveArticleDoc(article: Article, versionOverride?: stri
   const t = article.tela;
   if (t) {
     const vid = versionOverride || (t.mode === 'archived' ? t.pinnedVersionId || t.versionId : t.versionId);
-    const doc = await fetchVersionBundle(article.id, vid);
+    const doc = await fetchVersionBundle(article.id, vid, !!article.bodyPrivate);
     if (doc) return { doc, versionId: vid, legacy: false, pinned: !!versionOverride || t.mode === 'archived' };
+  }
+  if (article.bodyPrivate) {
+    // No frozen version to show: build the bridge from the server copy of the body, if this reader may have it.
+    const b = await fetchArticleBody(article.id);
+    if (!b || b.access !== 'FULL') throw new MembersOnlyError();
+    article = { ...article, blocks: b.blocks };
   }
   return { doc: legacyArticleSnapshot({ ...article, authorName: article.authorName, timestamp: typeof article.timestamp === 'number' ? article.timestamp : Date.now() } as any), versionId: null, legacy: true, pinned: false };
 }

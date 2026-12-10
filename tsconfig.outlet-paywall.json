@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "include": [
+    "services/journalist/paywallCore.ts",
+    "services/journalist/outletClient.ts",
+    "services/journalist/articleService.ts",
+    "services/journalist/feedGenerators.ts",
+    "routes/outletMembership.ts",
+    "components/journalist/OutletJoinCard.tsx",
+    "components/journalist/OutletPricingEditor.tsx",
+    "components/journalist/PublicationPage.tsx",
+    "components/journalist/PublicationManager.tsx",
+    "components/journalist/ArticleTelaBody.tsx",
+    "components/journalist/ArticleDesk.tsx",
+    "components/ArticleView.tsx",
+    "components/ArticleEditor.tsx",
+    "scripts/journalist/migrateMembersBodies.ts",
+    "tests/outletPaywall.test.ts"
+  ]
+}

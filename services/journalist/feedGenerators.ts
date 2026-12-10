@@ -306,8 +306,9 @@ export function feedArticleFromRecord(id: string, d: Record<string, any>, base: 
     authorId: d.authorId,
     publishedAt: toMs(d.publishedAt) || toMs(d.timestamp) || 0,
     updatedAt: toMs(d.modifiedAt) || undefined,
-    bodyHtml: typeof d.bodyHtml === 'string' && d.bodyHtml ? d.bodyHtml : articleBodyHtml(blocks),
-    bodyText: typeof d.bodyText === 'string' && d.bodyText ? d.bodyText : articlePlainText(blocks),
+    // A members-only body is server-only (articles/{id}/private/body): feeds get the public preview, never the text.
+    bodyHtml: d.bodyPrivate ? '' : typeof d.bodyHtml === 'string' && d.bodyHtml ? d.bodyHtml : articleBodyHtml(blocks),
+    bodyText: d.bodyPrivate ? String(d.preview || '') : typeof d.bodyText === 'string' && d.bodyText ? d.bodyText : articlePlainText(blocks),
     category: d.category && d.category !== 'Article' ? String(d.category) : undefined,
     tags: Array.isArray(d.tags) ? d.tags.map(String) : undefined,
     coverImage: d.coverImage || undefined,

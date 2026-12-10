@@ -77,6 +77,7 @@ import { staffActorInfo as bizStaffActorInfo, mergeSeats as mergeBizSeats } from
 import { payrollConnectRouter } from './routes/payrollConnect';
 import { postmanRouter } from './routes/postman';
 import { articleFeedsRouter } from './routes/articleFeeds';
+import { createOutletMembershipRouter, onOutletCheckoutCompleted, syncOutletSubscription } from './routes/outletMembership';
 import { socialConnectRouter,publishToSocialAccounts, socialAccountIds, parseScope } from './routes/socialConnect';
 import './routes/socialEngage'; // adds inbox + approval routes to socialConnectRouter
 import { blueskyOAuthRouter } from './routes/blueskyOAuth';
@@ -2287,9 +2288,10 @@ const CREATOR_PAYMENT_TYPES: Record<string, string> = {
   copy_pool: 'content_purchase',     // sponsored/gift copies of a book (routes/sponsorCopies.ts)
   event_ticket: 'other',
   ppv_ticket: 'other',
+  outlet_membership: 'other',      // newsroom outlet membership (routes/outletMembership.ts)
 };
 const DESTINATION_CHARGE_TYPES = new Set(['live_tip']);
-const RECURRING_PAYMENT_TYPES = new Set(['plajahplus', 'sanctuary_membership', 'club_membership']);
+const RECURRING_PAYMENT_TYPES = new Set(['plajahplus', 'sanctuary_membership', 'club_membership', 'outlet_membership']);
 
 /**
  * Plajah+ for an organization or business (Plajah's own revenue, not a creator sale). A shop id is an org id or a
@@ -2530,6 +2532,7 @@ async function recordCreatorSale(sale: { saleId: string; meta: Record<string, st
     meta.type === 'sanctuary_membership'  ? `Sanctuary Membership` :
     meta.type === 'plajahplus'            ? `Plajah+ Subscription` :
     meta.type === 'club_membership'       ? `Club Membership` :
+    meta.type === 'outlet_membership'     ? `Outlet Membership${meta.tierName ? `: ${meta.tierName}` : ''}` :
     meta.type === 'seedraiser_pledge'     ? `SeedRaiser Pledge` :
     meta.type === 'event_ticket'          ? `Tickets${meta.tierName ? `: ${meta.tierName}` : ''}` :
     meta.type === 'ppv_ticket'            ? `Pay-per-view${meta.title ? `: ${meta.title}` : ''}` :
@@ -3619,6 +3622,11 @@ async function startServer() {
             });
           }
 
+          // ── Newsroom outlet membership (routes/outletMembership.ts) ─────────────
+          if (mode === 'subscription' && meta.type === 'outlet_membership') {
+            if (!(await onOutletCheckoutCompleted(session, getStripe()).catch((e: any) => { console.error('[Outlet] checkout webhook failed:', e?.message || e); return false; }))) needsRedelivery = true;
+          }
+
           // ── Sanctuary: recurring tier membership ──────────────────────────────
           if (mode === 'subscription' && meta.type === 'sanctuary_membership') {
             const subId = (session.subscription as string) || '';
@@ -4036,6 +4044,7 @@ async function startServer() {
         case 'customer.subscription.updated': {
           const sub = event.data.object;
           await syncSanctuarySubscription(sub, false).catch((e: any) => console.error('[Sanctuary] sub.updated failed:', e?.message));
+          await syncOutletSubscription(sub, false).catch((e: any) => console.error('[Outlet] sub.updated failed:', e?.message));
           await syncPlajahPlusSubscription(sub, false);
           await onPlanCatalogSubscription(sub, planWebhookDeps).catch((e: any) => { console.error('[planStore] sub.updated failed:', sub.id, e?.message || e); needsRedelivery = true; });
           break;
@@ -4044,6 +4053,7 @@ async function startServer() {
         case 'customer.subscription.deleted': {
           const sub = event.data.object;
           await syncSanctuarySubscription(sub, true).catch((e: any) => console.error('[Sanctuary] sub.deleted failed:', e?.message));
+          await syncOutletSubscription(sub, true).catch((e: any) => console.error('[Outlet] sub.deleted failed:', e?.message));
           await syncPlajahPlusSubscription(sub, true);
           await onPlanCatalogSubscription(sub, planWebhookDeps).catch((e: any) => { console.error('[planStore] sub.deleted failed:', sub.id, e?.message || e); needsRedelivery = true; });
           console.log('Subscription cancelled:', sub.id);
@@ -16696,6 +16706,12 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/books', express.json({ limit: '14mb' }), bookSubmissionsRouter);
   // Article syndication (RSS/Atom per author or publication, AMP-lite, Apple News Format, email render).
   app.use('/feeds', articleFeedsRouter);
+  // Newsroom outlets: membership pricing + checkout, and the server-side paywall for members-only article bodies.
+  app.use('/api', createOutletMembershipRouter({
+    authMiddleware, isPlatformAdminReq, getStripe: () => getStripe(), trustedRequestOrigin: (req: any) => trustedRequestOrigin(req),
+    uidFromToken: async (t: string) => (await verifyFirebaseToken(t))?.uid || null,
+    stripeTestMode: STRIPE_TEST_MODE, orgStripeAccount, canReceive: userCanReceive, hasPlajahPlus: shopHasPlajahPlus,
+  }));
 
   // Campaigns — built-in email marketing. Compliance (postal address, one-click
   // unsubscribe, suppression) is enforced inside the router, not by its callers.

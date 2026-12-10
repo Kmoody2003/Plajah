@@ -23,6 +23,8 @@ import CommentSection, { type CommentMedia } from './CommentSection';
 import The411 from './The411';
 import PlajahPlusPill from './PlajahPlusPill';
 import { ArticleNotices, ArticleTelaBody, useLiveArticle } from './journalist/ArticleTelaBody';
+import { OutletJoinCard, OutletMembershipBadge } from './journalist/OutletJoinCard';
+import { fetchArticleBody, type ArticleBodyResult } from '../services/journalist/outletClient';
 import { isRetracted } from '../services/journalist/correctionLog';
 import { getJournalistBadge } from '../services/journalist/newsroomStore';
 
@@ -35,7 +37,20 @@ interface ArticleViewProps {
 
 const ArticleView: React.FC<ArticleViewProps> = ({ article: articleProp, onBack, onVisitUser, currentUser }) => {
   // Live article doc: a correction or new Tela version published elsewhere appears without a reload.
-  const article = useLiveArticle(articleProp);
+  const liveArticle = useLiveArticle(articleProp);
+  // Members-only stories: the body comes from the server, which decides whether this reader may have it.
+  const [privateBody, setPrivateBody] = useState<ArticleBodyResult | null | 'loading'>(null);
+  useEffect(() => {
+    if (!liveArticle.bodyPrivate) { setPrivateBody(null); return; }
+    let live = true; setPrivateBody('loading');
+    fetchArticleBody(liveArticle.id).then(b => { if (live) setPrivateBody(b); }).catch(() => { if (live) setPrivateBody(null); });
+    return () => { live = false; };
+  }, [liveArticle.id, liveArticle.bodyPrivate, liveArticle.tela?.versionId, currentUser?.uid]);
+  const locked = !!liveArticle.bodyPrivate && privateBody !== 'loading' && privateBody?.access !== 'FULL';
+  const previewInfo = privateBody && privateBody !== 'loading' && privateBody.access === 'PREVIEW' ? privateBody : null;
+  const article = liveArticle.bodyPrivate && privateBody && privateBody !== 'loading' && privateBody.access === 'FULL'
+    ? { ...liveArticle, blocks: privateBody.blocks, bodyText: privateBody.bodyText, bodyHtml: privateBody.bodyHtml }
+    : liveArticle;
   const [viewVersion, setViewVersion] = useState<string | undefined>(undefined);
   const [classic, setClassic] = useState(() => { try { return localStorage.getItem('plajah_article_classic') === '1'; } catch { return false; } });
   const [shareNote, setShareNote] = useState('');
@@ -172,7 +187,16 @@ const ArticleView: React.FC<ArticleViewProps> = ({ article: articleProp, onBack,
           {isRetracted(article.notices as any) && !viewVersion && <p className="text-xs mb-6 opacity-60">The text below is kept for the record.</p>}
 
           {/* Tela-rendered body (Tela articles, and legacy block articles through the read-only bridge) */}
-          {useTela && <ArticleTelaBody article={article} versionOverride={viewVersion} />}
+          {article.bodyPrivate && article.publicationId && !locked && <OutletMembershipBadge publicationId={article.publicationId} />}
+          {locked && (
+            <OutletJoinCard
+              publicationId={previewInfo?.publicationId || article.publicationId || null}
+              preview={previewInfo?.preview || article.preview || ''}
+              reason={previewInfo?.reason}
+              signedIn={!!currentUser}
+            />
+          )}
+          {useTela && !locked && privateBody !== 'loading' && <ArticleTelaBody article={article} versionOverride={viewVersion} />}
           {useTela && article.disclosures && (article.disclosures.aiAssisted || article.disclosures.sponsored || article.disclosures.affiliateLinks || article.disclosures.conflictOfInterest) && (
             <aside aria-label="Disclosures" className="mt-8 text-xs opacity-70 border-t border-white/10 pt-4 flex flex-col gap-1">
               {article.disclosures.aiAssisted && <p>AI disclosure: {article.disclosures.aiNote || 'AI tools were used in producing this article.'}</p>}
@@ -185,7 +209,7 @@ const ArticleView: React.FC<ArticleViewProps> = ({ article: articleProp, onBack,
 
           {/* Content Blocks (classic view) */}
           <div className={useTela ? 'hidden' : 'space-y-12'}>
-            {(useTela ? [] : article.blocks).map(block => (
+            {(useTela || locked ? [] : article.blocks).map(block => (
               <div key={block.id} className="relative group">
                 {block.type === 'HEADING' && (
                   <h2 className="text-3xl lg:text-4xl font-black uppercase tracking-tight mt-20 mb-8">
