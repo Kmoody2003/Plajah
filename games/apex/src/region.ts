@@ -5927,9 +5927,10 @@ async function buildTrenchLayer(): Promise<void> {
   });
   furnitureGroup.add(t.group);
   driveSurfaces.push(...t.surfaces);
+  for (const b of t.solids) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1);   // the barriers at the freeway's edges and median, the overpasses' piers
   surfGrid = null;
   scheduleCullerReindex();
-  console.log('freeway trench:', td.lines.length, 'lines,', t.overpasses, 'overpasses');
+  console.log('freeway trench:', td.lines.length, 'lines,', t.overpasses, 'overpasses,', t.piers, 'pier bents,', t.solids.length, 'solids');
   if (import.meta.env.DEV) (window as unknown as { apexTrench: unknown }).apexTrench = t.group;   // review hook on the dev server: the trench's meshes
 }
 let heroBridgeUpdate: ((elapsed: number, nightFactor: number) => void) | null = null;
@@ -5974,6 +5975,7 @@ function lapStep(x: number, z: number, now: number): string {
 const keys = new Set<string>();
 interface DriveState { lock: number; readyHold: number; readyStartedAt: number; gridCompiled: boolean; camDist: number; camH: number; camView: number; circuitId: string; pos: THREE.Vector3; yaw: number; sp: number; lat: number; steer: number; car: THREE.Group; startPos: THREE.Vector3; startYaw: number; camPos: THREE.Vector3; hit: number; ps: CarState }
 let driving: DriveState | null = null;
+if (import.meta.env.DEV) (window as unknown as { apexDrive: unknown }).apexDrive = (): DriveState | null => driving;   // review hook on the dev server: the drive in progress
 // racing line and assists (Settings > Driving)
 const assist = { line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
 let driveAssistsKey = '', driveAssistsMemo: DynAssists = NO_ASSISTS;
@@ -9480,8 +9482,10 @@ async function boot(): Promise<void> {
   // Civil-engineering berm apron softening BEFORE building pads & road grading:
   // turns the razor-steep 55% side cliff of Ironport Grand Circuit's 42 m downtown hill into a smooth <=9.5% urban hillside
   // so downtown towers, building pads, Woodward Ave, Campus Martius, Randolph St & Jefferson Ave sit cleanly without impossible grades!
-  const preTrench = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number }[] } | null;
-  const preTrenchLock = corridor((preTrench?.lines ?? []).map((l) => ({ xz: l.xz, r: l.half + 8 })));
+  const preTrench = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number; es?: number[][] }[] } | null;
+  // the cut keeps its own ground out to 8 m past a wall, and past an embankment's top (plan_trench.py "es")
+  const trenchReach = (l: { half: number; es?: number[][] }): number => (l.es ? Math.max(...l.es.flat()) - 1.2 : l.half) + 8;
+  const preTrenchLock = corridor((preTrench?.lines ?? []).map((l) => ({ xz: l.xz, r: trenchReach(l) })));
   const gcRaw = meta.circuits.ironport_grand_circuit as { xz?: number[][] } | undefined;
   const apronStats = gcRaw?.xz ? softenTrackBermApron(heights, meta.width, meta.height, meta.mpp, gcRaw.xz, preTrenchLock) : { cellsRaised: 0, maxRaise: 0 };
   console.log('downtown berm apron', apronStats);
@@ -9573,7 +9577,7 @@ async function boot(): Promise<void> {
     const td = preTrench;
     const cc = meta.circuits.great_lakes_cliff_raceway as { xz?: number[][] } | undefined;
     const locked = corridor([
-      ...(td?.lines ?? []).map((l) => ({ xz: l.xz, r: l.half + 8 })),
+      ...(td?.lines ?? []).map((l) => ({ xz: l.xz, r: trenchReach(l) })),
       ...bridgeCorridors((x, z) => hAt(x, z)),
       ...(shoreHw ? [{ xz: shoreHw.xz, r: 30 }] : []),
       ...(cc?.xz ? [{ xz: cc.xz, r: 30 }] : []),

@@ -121,13 +121,65 @@ def main():
         depth = ends[0] * (1 - t) + ends[1] * t
         # no steeper than 7 %: shorten the climb toward the deeper end if the ramp is short
         l["depth"] = depth
+    # the sides of the regional cut, Detroit style: through the neighbourhoods a grass embankment (1 up : 2 across, as on the Ford and the Chrysler), and
+    # a vertical retaining wall (as on the Lodge downtown) only where there is no room: a street running alongside within the slope's reach, a landmark,
+    # or the downtown interchange's other cuts. A slope run shorter than 150 m stays a wall. "es" per point is the distance from the centre line to the
+    # top of the cut on the + normal side and the - normal side (normal = (-dz, dx)); a wall's top is at half + 1.2.
+    cur = [q for q in json.load(open(os.path.join(R, "city_streets.json"))) if q.get("gen") != "svc" and q["c"] in ("street", "arterial")]
+    seg_a, seg_b = [], []
+    for q in cur:
+        for a, b in zip(q["p"][:-1], q["p"][1:]): seg_a.append(a); seg_b.append(b)
+    seg_a, seg_b = np.array(seg_a, float), np.array(seg_b, float)
+    seg_m = (seg_a + seg_b) / 2; seg_t = seg_b - seg_a; seg_L = np.hypot(seg_t[:, 0], seg_t[:, 1]); seg_t /= np.maximum(seg_L, 1e-6)[:, None]
+    mtree = cKDTree(seg_m)
+    heroes = np.array([[it["x"], it["z"], max(it.get("w", 10), it.get("d", 10)) / 2] for it in json.load(open(os.path.join(R, "city.json")))["items"] if it["kind"] == "hero"], float).reshape(-1, 3)
+    other_cut = np.concatenate([l["xz"] for l in lines if not l.get("regional")])
+    otree = cKDTree(other_cut)
+    SLOPE = 2.0
+    for l in lines:
+        if not l.get("regional"): continue
+        xz, dep, half = l["xz"], l["depth"], l["half"]; n = len(xz)
+        tan = np.gradient(xz, axis=0); tan /= np.maximum(np.linalg.norm(tan, axis=1, keepdims=True), 1e-6)
+        nrm = np.stack([-tan[:, 1], tan[:, 0]], 1)
+        es = np.zeros((n, 2))
+        for si, side in enumerate((1, -1)):
+            room = np.zeros(n, bool)
+            for i in range(n):
+                wall_e = half + 1.2; slope_e = wall_e + SLOPE * max(dep[i], 0.0)
+                if dep[i] <= 1.0: continue
+                if otree.query(xz[i])[0] < 45.0: continue
+                ok = True
+                # a street alongside (within 35 deg of the freeway's line) anywhere from the wall to 6 m past the slope's top
+                for j in mtree.query_ball_point(xz[i] + nrm[i] * side * (slope_e / 2 + 3), slope_e / 2 + 9 + 40):
+                    if abs(float(seg_t[j] @ tan[i])) < math.cos(math.radians(35)): continue
+                    a, b = seg_a[j], seg_b[j]
+                    for t in np.linspace(0, 1, max(2, int(seg_L[j] // 4) + 1)):
+                        q = a + (b - a) * t; v = q - xz[i]
+                        off, along = float(v @ nrm[i]) * side, float(v @ tan[i])
+                        if abs(along) < 6 and wall_e - 2 < off < slope_e + 6 + 4.25: ok = False; break
+                    if not ok: break
+                if ok and len(heroes):
+                    c = xz[i] + nrm[i] * side * slope_e / 2
+                    if (np.hypot(heroes[:, 0] - c[0], heroes[:, 1] - c[1]) - heroes[:, 2] < slope_e / 2 + 4).any(): ok = False
+                room[i] = ok
+            k = 0
+            while k < n:
+                if not room[k]: k += 1; continue
+                j = k
+                while j + 1 < n and room[j + 1]: j += 1
+                if j - k + 1 < 150 / STEP: room[k:j + 1] = False
+                k = j + 1
+            es[:, si] = np.where(room, half + 1.2 + SLOPE * np.maximum(dep, 0), half + 1.2)
+        l["es"] = es
+        print("regional cut sides: slope", int((es[:, 0] > half + 2).sum()), "/", int((es[:, 1] > half + 2).sum()), "of", n, "points")
     out = []
     for l in lines:
         g = np.array([grade(x, z) for x, z in l["xz"]])
         y = g - l["depth"]
         if len(y) > 5: y = uniform_filter1d(y, 5, mode="nearest")
         out.append({"c": l["c"], "half": l.get("half", HALF[l["c"]]), **({"regional": True} if l.get("regional") else {}), "xz": [[round(float(x), 1), round(float(z), 1)] for x, z in l["xz"]],
-                    "y": [round(float(v), 2) for v in y], "depth": [round(float(v), 2) for v in l["depth"]]})
+                    "y": [round(float(v), 2) for v in y], "depth": [round(float(v), 2) for v in l["depth"]],
+                    **({"es": [[round(float(a), 1), round(float(b), 1)] for a, b in l["es"]]} if "es" in l else {})})
     json.dump({"lines": out}, open(os.path.join(R, "trench.json"), "w"), separators=(",", ":"))
     deep = sum(1 for l in out for d in l["depth"] if d > 1.0)
     print("trench lines", len(out), "points", sum(len(l["xz"]) for l in out), "below 1 m", deep)

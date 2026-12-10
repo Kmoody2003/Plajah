@@ -11,7 +11,7 @@
  *   - a street that ran down the freeway's line inside the cut is gone; a piece left shorter than 12 m is dropped
  * The trench's own carriageways and ramps (c 'freeway' / 'ramp') are left alone.
  */
-export interface TrenchLineLike { xz: number[][]; depth: number[]; half: number; c?: string }
+export interface TrenchLineLike { xz: number[][]; depth: number[]; half: number; c?: string; /** the top of the cut each side (+ normal, - normal; normal = (-dz, dx)): a wall's or an embankment's */ es?: number[][] }
 export interface CityRunLike { c: string; p: number[][] }
 export interface TrenchCutStats { crossings: number; shallowCut: number; endsCut: number; dropped: number }
 
@@ -20,13 +20,14 @@ export const CLEAR = 6.3;
 /** the cut in the ground (build_city_mask.py): where the bed is more than 1 m down, half + 1.2 m either side */
 const HOLE_DEPTH = 1.0, HOLE_PAD = 1.2;
 
-interface Seg { ax: number; az: number; bx: number; bz: number; da: number; db: number; r: number }
+interface Seg { ax: number; az: number; bx: number; bz: number; da: number; db: number; r: number; rp: number; rn: number }
 
 function index(lines: TrenchLineLike[]): (x: number, z: number) => { inHole: boolean; depth: number; tx: number; tz: number; side: number } {
   const C = 40, h = new Map<string, Seg[]>();
   for (const l of lines) for (let i = 0; i < l.xz.length - 1; i++) {
     if (Math.min(l.depth[i], l.depth[i + 1]) <= HOLE_DEPTH) continue;
-    const s: Seg = { ax: l.xz[i][0], az: l.xz[i][1], bx: l.xz[i + 1][0], bz: l.xz[i + 1][1], da: l.depth[i], db: l.depth[i + 1], r: l.half + HOLE_PAD };
+    const rp = l.es ? Math.max(l.es[i][0], l.es[i + 1][0]) : l.half + HOLE_PAD, rn = l.es ? Math.max(l.es[i][1], l.es[i + 1][1]) : l.half + HOLE_PAD;
+    const s: Seg = { ax: l.xz[i][0], az: l.xz[i][1], bx: l.xz[i + 1][0], bz: l.xz[i + 1][1], da: l.depth[i], db: l.depth[i + 1], r: Math.max(rp, rn), rp, rn };
     const x0 = Math.floor((Math.min(s.ax, s.bx) - s.r) / C), x1 = Math.floor((Math.max(s.ax, s.bx) + s.r) / C);
     const z0 = Math.floor((Math.min(s.az, s.bz) - s.r) / C), z1 = Math.floor((Math.max(s.az, s.bz) + s.r) / C);
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { const k = x + ',' + z; let a = h.get(k); if (!a) h.set(k, (a = [])); a.push(s); }
@@ -37,7 +38,9 @@ function index(lines: TrenchLineLike[]): (x: number, z: number) => { inHole: boo
     if (a) for (const s of a) {
       const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / L2));
       const d = Math.hypot(x - s.ax - dx * t, z - s.az - dz * t);
-      if (d - s.r < bd) { bd = d - s.r; best = s; bt = t; }
+      // which side of the line: + normal (-dz, dx) or - normal; an embankment side reaches further than a wall side
+      const r = (x - s.ax) * -dz + (z - s.az) * dx >= 0 ? s.rp : s.rn;
+      if (d - r < bd) { bd = d - r; best = s; bt = t; }
     }
     if (!best || bd > 0) return { inHole: false, depth: 0, tx: 0, tz: 0, side: 0 };
     const dx = best.bx - best.ax, dz = best.bz - best.az, L = Math.hypot(dx, dz) || 1;
