@@ -12,9 +12,33 @@
     #view { position: fixed; inset: 0; }
     #view canvas { display: block; width: 100%; height: 100%; }
     .cz { font-family: Cinzel, Georgia, serif; letter-spacing: .12em; }
-    #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #0c0806; z-index: 40; transition: opacity .6s; }
+    /* loading: a reference painting slowly drifting under a vignette, the chapter's name, a lore line, the progress bar */
+    #loading { position: fixed; inset: 0; background: #0c0806; z-index: 40; transition: opacity .8s; overflow: hidden; }
     #loading.done { opacity: 0; pointer-events: none; }
-    #loading .cz { font-size: 13px; color: #c9a46a; }
+    #loading .art { position: absolute; inset: -4%; background-size: cover; background-position: center; opacity: 0; transition: opacity 1.6s; animation: drift 18s ease-in-out infinite alternate; filter: saturate(.85) contrast(1.05); }
+    #loading .art.on { opacity: 1; }
+    @keyframes drift { from { transform: scale(1.02) translate(-1%, 0); } to { transform: scale(1.1) translate(1%, -1%); } }
+    #loading .vig { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 30%, #0c0806cc 72%, #0c0806 100%), linear-gradient(transparent 55%, #0c0806f0 92%); }
+    #loading .ld-foot { position: absolute; left: 0; right: 0; bottom: max(7vh, env(safe-area-inset-bottom)); text-align: center; padding: 0 24px; }
+    #loading .ld-k { font-size: 12px; color: #c9973f; } #loading .ld-t { font-size: clamp(24px, 4vw, 44px); color: #f4e6c8; margin: 6px 0 10px; text-shadow: 0 2px 18px #000; }
+    #loading .ld-lore { font-style: italic; font-size: 17px; color: #e8d8b0cc; max-width: 640px; margin: 0 auto 18px; min-height: 2.8em; transition: opacity .6s; }
+    #loading .ld-bar { width: min(520px, 80vw); height: 4px; margin: 0 auto; background: #2a1c10; border: 1px solid #6b4d2a; position: relative; overflow: hidden; }
+    #loading .ld-bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #8a2a14, #f0c46a); box-shadow: 0 0 10px #f0c46a88; transition: width .5s ease; }
+    #loading .ld-msg { font-size: 11px; color: #c9a46a; margin-top: 8px; }
+    /* pad glyphs (Xbox colours) */
+    .gp { display: inline-grid; place-items: center; min-width: 1.45em; height: 1.45em; padding: 0 .25em; box-sizing: border-box; border-radius: .75em; font: 700 .72em/1 system-ui, sans-serif; color: #fff; background: #3a3a3a; border: 1px solid #ffffff44; vertical-align: .05em; letter-spacing: 0; }
+    .gp-A { background: #2f8f2f; } .gp-B { background: #b8322a; } .gp-X { background: #2a5ab8; } .gp-Y { background: #c9a020; color: #1a1408; }
+    .gp-LB, .gp-RB, .gp-LT, .gp-RT, .gp-VIEW, .gp-MENU { border-radius: .3em; } .gp-LS, .gp-RS, .gp-L3, .gp-R3, .gp-DPAD { background: #555; }
+    .padonly { display: none; } html.pad .padonly { display: inline; } html.pad .keyonly { display: none; }
+    /* subtitles: the narrator and Haru */
+    #sub { position: fixed; left: 50%; bottom: 15vh; transform: translateX(-50%); width: min(820px, 90vw); text-align: center; color: #f4e6c8; font: 19px/1.45 Georgia, serif; text-shadow: 0 1px 3px #000, 0 0 14px #000; opacity: 0; transition: opacity .35s; pointer-events: none; z-index: 31; }
+    #sub.on { opacity: 1; }
+    /* the story card already shows the words being read: no subtitle over it, the paragraph lights instead */
+    body:has(#story.on) #sub { display: none; }
+    #stBody p { transition: color .5s, opacity .5s; } #stBody.reading p { opacity: .5; } #stBody.reading p.now { opacity: 1; color: #fff3da; }
+    #sub b { display: block; font: 600 11px Cinzel, serif; letter-spacing: .2em; margin-bottom: 4px; } #sub b.n { color: #e8b4c4; } #sub b.h { color: #f0c46a; }
+    #run { font-size: 11px; color: #9fe8b0; margin-top: 4px; letter-spacing: .14em; }
+    .st-actions .gp { margin-right: 6px; }
     /* story card */
     #story { position: fixed; inset: 0; display: none; place-items: center; background: radial-gradient(ellipse at center, #1a120acc, #050302ee); z-index: 30;
       padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); box-sizing: border-box; }
@@ -36,6 +60,7 @@
     .btn.primary { background: #8a2a14; border-color: #e8a24a; }
     .st-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 14px; }
     .hint { font-size: 13px; color: #8a7a5c; margin-top: 10px; line-height: 1.4; }
+    .navhint { font-size: 12px; color: #a8987a; margin-top: 10px; text-align: center; } html:not(.pad) .navhint { display: none; }
     /* HUD */
     #hud { position: fixed; left: 18px; top: 16px; width: 260px; pointer-events: none; text-shadow: 0 1px 2px #000; }
     #hud .name { font-size: 15px; color: #f4e6c8; margin-bottom: 6px; }
@@ -154,7 +179,7 @@
   <div id="labels"></div>
   <div id="hud"><div class="name cz">HARU <span style="color:#c9973f;font-size:11px">· THE CRIMSON BLADE</span></div><div class="bar"><i id="hpFill" style="width:100%"></i></div><div class="bar" id="mt"><i id="mtFill" style="width:0%"></i></div><div id="allyBars"></div></div>
   <div id="qObj"></div><div id="qWay"><b>◆</b><span></span></div><div id="qCompass"></div><div id="qHint"></div>
-  <div id="hudR" class="cz"><div id="hudWave"></div><div id="foes"></div><div id="stance">CHŪDAN · MID</div></div>
+  <div id="hudR" class="cz"><div id="hudWave"></div><div id="foes"></div><div id="stance">CHŪDAN · MID</div><div id="run"></div></div>
   <div id="combo" class="cz"></div>
   <div id="card" class="cz"><div id="cardT"></div><div id="cardS"></div></div>
   <div id="go" class="cz">GO →</div>
@@ -163,16 +188,53 @@
   <div id="keys">WASD move · Shift run · mouse look · <b>Left-click</b> punch · <b>Right-click</b> kick · <b>Middle-click</b> / <b>E</b> katana · <b>Q</b> block · <b>C</b> roll · <b>Space</b> jump · <b>F</b> super (full meter)</div>
   <div id="fps"></div>
   <button id="gear" title="Controls">⚙</button>
-  <div id="pause"><div class="panel"><div class="cz" style="font-size:22px;color:#f4e6c8">PAUSED</div><div id="qLog"></div><button id="pResume" class="btn primary">Resume</button><button id="pSave" class="btn">Save progress</button><button id="pControls" class="btn">Controls</button><button class="btn" onclick="location.href='/games/era-clash/index.html'">Leave the field</button></div></div>
+  <div id="pause"><div class="panel"><div class="cz" style="font-size:22px;color:#f4e6c8">PAUSED</div><div id="qLog"></div><button id="pResume" class="btn primary">Resume</button><button id="pMap" class="btn">Map</button><button id="pControls" class="btn">Controls</button><button id="pSave" class="btn">Save progress</button><button class="btn" onclick="location.href='/games/era-clash/index.html'">Leave the field</button><div class="navhint"><span class="gp gp-A">A</span> choose · <span class="gp gp-B">B</span> resume</div></div></div>
   <div id="binds"></div>
   <div id="story"><div class="st-panel">
     <div id="stKicker" class="cz"></div><div id="stTitle" class="cz"></div><div id="stPlace" class="cz"></div>
     <div id="stBody" tabindex="0"></div><div id="stCheck"></div>
     <div class="hint">Tales of the Ages in 3D (preview): The Falling Petal, Chapter I. Fiction woven over real history.</div>
-    <div class="st-actions"><button class="btn" onclick="location.href='/games/era-clash/index.html'">Back</button><button id="stCont" class="btn" style="display:none">Continue saved day</button><button id="stGo" class="btn primary">To Battle →</button></div>
+    <div class="st-actions"><button class="btn" onclick="location.href='/games/era-clash/index.html'">Back</button><button id="stListen" class="btn">▶ Hear the tale</button><button id="stSkip" class="btn" style="display:none"><span class="gp gp-Y padonly">Y</span>Stop</button><button id="stCont" class="btn" style="display:none">Continue saved day</button><button id="stGo" class="btn primary"><span class="gp gp-A padonly">A</span>To Battle →</button></div>
+    <div class="navhint"><span class="gp gp-DPAD">✚</span> choose · <span class="gp gp-A">A</span> select · <span class="gp gp-MENU">≡</span> to battle</div>
   </div></div>
   <div id="end"><div class="panel"><div id="endT" class="cz"></div><div id="endS"></div><button id="endAgain" class="btn">Fight Again</button> <button id="endBack" class="btn primary">Back to Era Clash</button></div></div>
-  <div id="loading"><div class="cz"><span id="loadMsg">Waking the graphics card</span></div></div>
+  <div id="loading">
+    <div class="art" id="ldA"></div><div class="art" id="ldB"></div><div class="vig"></div>
+    <div class="ld-foot"><div class="cz ld-k">ERA CLASH · TALES OF THE AGES</div><div class="cz ld-t">The Falling Petal</div>
+      <div class="ld-lore" id="ldLore"></div>
+      <div class="ld-bar"><i id="ldBar"></i></div><div class="cz ld-msg"><span id="loadMsg">Waking the graphics card</span> · <span id="ldPct">0%</span></div></div>
+  </div>
+  <script>
+    // the loading vignettes start before the game module (which waits on the GPU): a painting every 6 s, cross-faded
+    (function () {
+      var ART = ['harbour', 'docks', 'raid', 'petals', 'rain', 'burning', 'mountain', 'duel'];
+      var LORE = [
+        'Otsu-no-ura, its castle above the bay and the snow mountain behind it, kept the peace while the land made war.',
+        'Out of the seam in the sea came the wakō: tall men of another century, told the city was theirs.',
+        'Lord Takamine sent his sword-arm, Haru, the Crimson Blade.',
+        'Guard as the blow comes, not before. A perfect guard leaves a man open to the counter.',
+        'The forest road keeps old secrets. Pilgrims once walked it to a spring.',
+        'The magistrate trusts deeds, not words.',
+        'Click the left stick to run. Click it again to walk.',
+        'Lost? Open the map, or follow the mark on the compass.'
+      ];
+      var i = Math.floor(Math.random() * ART.length), flip = false;
+      ART.forEach(function (a) { var im = new Image(); im.src = '/games/era-clash/3d/loading/' + a + '.webp'; });
+      function show() {
+        var a = document.getElementById(flip ? 'ldA' : 'ldB'), b = document.getElementById(flip ? 'ldB' : 'ldA');
+        if (!a) return;
+        a.style.backgroundImage = "url('/games/era-clash/3d/loading/" + ART[i % ART.length] + ".webp')";
+        a.classList.add('on'); b.classList.remove('on');
+        var l = document.getElementById('ldLore'); l.style.opacity = 0;
+        setTimeout(function () { l.textContent = LORE[i % LORE.length]; l.style.opacity = 1; i++; }, 500);
+        flip = !flip;
+      }
+      show();
+      var t = setInterval(function () { if (document.getElementById('loading').classList.contains('done')) { clearInterval(t); return; } show(); }, 6000);
+      // until the game reports real steps, creep toward the first one so the bar is never dead
+      window.__ldTimer = setInterval(function () { var b = document.getElementById('ldBar'), p = parseFloat(b.style.width) || 0; if (p < 8) { b.style.width = (p + 0.4) + '%'; document.getElementById('ldPct').textContent = Math.round(p) + '%'; } }, 200);
+    })();
+  </script>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

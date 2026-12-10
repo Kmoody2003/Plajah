@@ -9,11 +9,14 @@
 // Stems per cue: music (instrument tracks), kit (MEKA Group A house kit), soma (MEKA Group B SOMA drums).
 // The game mix is their sum (plus the kick side-chain on the music), so the balance can be checked per stem.
 // 3D campaign cues (eraClash3dChoraProjects.ts) have no kit: music + soma only. ?cues=taiko bounces the
-// 3D taiko stingers (sting-<id>-soma) for buildEraClashAudio.ts taiko.
+// 3D taiko stingers (sting-<id>-soma) for buildEraClashAudio.ts taiko. The Chapter I adaptive score
+// (eraClash3dScore.ts: ?cues=3d-explore,3d-combat,3d-boss,3d-shrine,3d-narration) bounces music + soma, or
+// music only for the cues with no drums; the shrine's VOX choir comes from scripts/games/eraClash3dVox.ts.
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { buildEraClashGrooveDoc, eraClashProjects } from './services/melos/eraClashChoraProjects';
 import { buildEraClash3dGrooveDoc, buildEraClash3dStingerDoc, eraClash3dProjects, isEraClash3dProjectId, ERA_CLASH_3D_STINGERS } from './services/melos/eraClash3dChoraProjects';
+import { buildScore3dGrooveDoc, score3dProjects, score3dCue } from './services/melos/eraClash3dScore';
 import { renderGroove } from './services/melos/beats/render';
 import type { GrooveDoc } from './services/melos/beats/grooveDoc';
 import { playDrumSynthHit } from './services/melos/beats/engine/drumSynthVoice';
@@ -64,7 +67,7 @@ declare global { interface Window { eraClashLab?: { rows: Row[]; done: boolean; 
 function App() {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
-  const all = [...eraClashProjects(), ...eraClash3dProjects()];
+  const all = [...eraClashProjects(), ...eraClash3dProjects(), ...score3dProjects()];
 
   const run = async (cues?: string[], only?: Stem[]) => {
     setBusy(true);
@@ -72,7 +75,9 @@ function App() {
     const push = (r: Row) => { list.push(r); setRows([...list]); window.eraClashLab!.rows = list; };
     window.eraClashLab!.done = false;
     const jobs: { cueId: string; doc: GrooveDoc; stems: Stem[] }[] = all.filter((x) => !cues?.length || cues.includes(x.cueId)).map((p) => (
-      isEraClash3dProjectId(p.id)
+      score3dCue(p.cueId)
+        ? { cueId: p.cueId, doc: buildScore3dGrooveDoc(p.cueId, 'eraclash-lab'), stems: (score3dCue(p.cueId)!.drums.length ? ['music', 'soma'] : ['music']) as Stem[] }
+        : isEraClash3dProjectId(p.id)
         ? { cueId: p.cueId, doc: buildEraClash3dGrooveDoc(p.id, 'eraclash-lab'), stems: ['music', 'soma'] as Stem[] }
         : { cueId: p.cueId, doc: buildEraClashGrooveDoc(p.id, 'eraclash-lab'), stems: STEMS }));
     if (cues?.includes('taiko')) for (const id of ERA_CLASH_3D_STINGERS) jobs.push({ cueId: `sting-${id}`, doc: buildEraClash3dStingerDoc(id), stems: ['soma'] });

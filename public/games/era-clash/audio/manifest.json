@@ -55,6 +55,46 @@
    "bpm": 108,
    "loopStart": 9.038875,
    "loopEnd": 80.15
+  },
+  "3d-narration": {
+   "file": "music-3d-narration.mp3",
+   "title": "The Falling Petal (narration)",
+   "bpm": 72,
+   "key": "D in-sen",
+   "loopStart": 6.816687,
+   "loopEnd": 60.15
+  },
+  "3d-explore": {
+   "file": "music-3d-explore.mp3",
+   "title": "The Harbour Road",
+   "bpm": 72,
+   "key": "D in-sen",
+   "loopStart": 6.816687,
+   "loopEnd": 113.483375
+  },
+  "3d-combat": {
+   "file": "music-3d-combat.mp3",
+   "title": "Wakō on the Road",
+   "bpm": 144,
+   "key": "D in-sen",
+   "loopStart": 6.816687,
+   "loopEnd": 86.816688
+  },
+  "3d-boss": {
+   "file": "music-3d-boss.mp3",
+   "title": "The Wakō Captain",
+   "bpm": 144,
+   "key": "D in-sen",
+   "loopStart": 6.816687,
+   "loopEnd": 86.816688
+  },
+  "3d-shrine": {
+   "file": "music-3d-shrine.mp3",
+   "title": "Glade of the Archangel",
+   "bpm": 64,
+   "key": "D yo",
+   "loopStart": 7.65,
+   "loopEnd": 67.65
   }
  },
  "sfx": {

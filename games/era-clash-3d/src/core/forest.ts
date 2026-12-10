@@ -177,6 +177,21 @@ function depthPrepass(im: THREE.InstancedMesh) {
   return pre;
 }
 
+/**
+ * An InstancedMesh holding `n` trees, with room for at least 1025. three r184 reads a small instance matrix set
+ * (≤ 1024 × 64 B, the uniform-buffer limit) from a uniform array sized to the capacity, which is baked into the vertex
+ * shader: every forest set of a different size compiled a vertex shader of its own (54 new shaders on first sight of
+ * the forest belt, each a hitch), and the whole array was uploaded each frame. Past the limit the matrices are an
+ * instanced vertex attribute: one shader per material for every set, and cull() uploads only the slots that changed.
+ * (~66 KB per set; the drawn instances and the picture are the same.)
+ */
+const MIN_CAPACITY = 1025;
+function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, n: number) {
+  const im = new THREE.InstancedMesh(geo, mat, Math.max(n, MIN_CAPACITY));
+  im.count = n;
+  return im;
+}
+
 /** A still, whole tree for the impostor bake: the variant's geometry with zero wind and no LOD band. */
 function bakeView(src: THREE.BufferGeometry) {
   const g = new THREE.BufferGeometry();
@@ -193,7 +208,18 @@ const _frustum = new THREE.Frustum(), _vp = new THREE.Matrix4(), _sphere = new T
 /** One set of instanced meshes sharing instance order (bark + leaves + prepass of a variant). */
 interface CullSet { meshes: THREE.InstancedMesh[]; attrs: THREE.InstancedBufferAttribute[]; phaseAttrs: THREE.InstancedBufferAttribute[]; mats: THREE.Matrix4[]; phases: Float32Array; sphere: THREE.Sphere;
   /** Distance band (m) from the camera where this set draws: full trees near, their impostors beyond (LOD). */
-  minD: number; maxD: number }
+  minD: number; maxD: number;
+  /** Apex's packed culling (games/apex/src/instanceVisibility.ts): per instance its world bounding sphere (x, y, z, r)
+   *  and its matrix in one flat array (scanned without allocating), and which instance each draw slot holds now, so
+   *  only the slots that changed are re-uploaded. */
+  bounds: Float32Array; src: Float32Array; slot: Int32Array }
+
+/** Sphere against the six frustum planes, inline (no Sphere objects per instance). */
+function inFrustum(f: THREE.Frustum, x: number, y: number, z: number, r: number) {
+  const p = f.planes;
+  for (let i = 0; i < 6; i++) { const n = p[i].normal; if (n.x * x + n.y * y + n.z * z + p[i].constant < -r) return false; }
+  return true;
+}
 
 export class Forest {
   /** Fraction of trees actually planted (main.ts lowers it on phones). */
@@ -314,7 +340,7 @@ export class Forest {
         geo.setIndex(src.index);
         for (const [k, a] of Object.entries(src.attributes)) geo.setAttribute(k, a);
         geo.boundingSphere = src.boundingSphere; geo.boundingBox = src.boundingBox;
-        const im = new THREE.InstancedMesh(geo, mat, ms.length);
+        const im = instanced(geo, mat, ms.length);
         ms.forEach((m, i) => im.setMatrixAt(i, m));
         im.castShadow = true; im.receiveShadow = true;
         im.computeBoundingSphere();
@@ -445,7 +471,7 @@ export class Forest {
         (mat as unknown as { emissiveNode: unknown }).emissiveNode = (mat.colorNode as any).mul(spName === 'cherry' ? seasonU.bloom.mul(0.31).add(0.14) : float(0.14));   // eslint-disable-line @typescript-eslint/no-explicit-any
         mat.positionNode = sway(0.012, 0.02);
         mat.maskNode = keep(mat.opacityNode);
-        const im = new THREE.InstancedMesh(geo, mat, ms.length);
+        const im = instanced(geo, mat, ms.length);
         ms.forEach((m, i) => im.setMatrixAt(i, m));
         im.computeBoundingSphere();
         const pre = depthPrepass(im);
@@ -476,7 +502,14 @@ export class Forest {
     const geo = meshes[0].geometry;
     if (!geo.boundingSphere) geo.computeBoundingSphere();
     for (const m of meshes) m.frustumCulled = false;   // culled per instance in cull()
-    this.cullSets.push({ meshes, attrs, phaseAttrs, mats, phases, sphere: geo.boundingSphere!.clone(), minD, maxD });
+    const sphere = geo.boundingSphere!.clone();
+    const bounds = new Float32Array(mats.length * 4), src = new Float32Array(mats.length * 16), slot = new Int32Array(mats.length);
+    mats.forEach((m, i) => {
+      _sphere.copy(sphere).applyMatrix4(m);
+      bounds[i * 4] = _sphere.center.x; bounds[i * 4 + 1] = _sphere.center.y; bounds[i * 4 + 2] = _sphere.center.z; bounds[i * 4 + 3] = _sphere.radius;
+      src.set(m.elements, i * 16); slot[i] = i;   // planted in order: slot i holds instance i
+    });
+    this.cullSets.push({ meshes, attrs, phaseAttrs, mats, phases, sphere, minD, maxD, bounds, src, slot });
   }
 
   private packed = false;
@@ -487,7 +520,8 @@ export class Forest {
     for (const s of this.cullSets) {
       s.mats.forEach((m, i) => { for (const a of s.attrs) (a.array as Float32Array).set(m.elements, i * 16); });
       for (const a of s.phaseAttrs) (a.array as Float32Array).set(s.phases);
-      for (const a of [...s.attrs, ...s.phaseAttrs]) a.needsUpdate = true;
+      for (const a of [...s.attrs, ...s.phaseAttrs]) { a.clearUpdateRanges(); a.needsUpdate = true; }
+      for (let i = 0; i < s.slot.length; i++) s.slot[i] = i;
       for (const m of s.meshes) { m.count = s.mats.length; m.visible = true; }
     }
   }
@@ -500,21 +534,36 @@ export class Forest {
     _vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_vp, camera.coordinateSystem, camera.reversedDepth);
     this.frame++;
+    const cp = camera.position, cx = cp.x, cz = cp.z;
     for (const s of this.cullSets) {
-      // the big impostor sets (thousands of far trees) only need a fresh pick every third frame
-      if (s.mats.length > 1500 && this.frame % 3 !== 0 && s.meshes[0].count > 0) continue;
-      let n = 0;
-      const lo = s.minD * s.minD, hi = s.maxD * s.maxD, cp = camera.position;
-      for (let i = 0; i < s.mats.length; i++) {
-        const e = s.mats[i].elements, dx = e[12] - cp.x, dz = e[14] - cp.z, d2 = dx * dx + dz * dz;
-        if (d2 < lo || d2 >= hi) continue;
-        if (!_frustum.intersectsSphere(_sphere.copy(s.sphere).applyMatrix4(s.mats[i]))) continue;
-        for (const a of s.attrs) (a.array as Float32Array).set(s.mats[i].elements, n * 16);
-        for (const a of s.phaseAttrs) (a.array as Float32Array).set(s.phases.subarray(i * 4, i * 4 + 4), n * 4);
+      // the big impostor sets (thousands of far trees) only need a fresh pick every third frame — so their view test is
+      // padded by the angle a fast camera turn sweeps in those frames (Apex: 4 m + 12 % of the distance), or a tree at
+      // the screen edge would come into view a frame or two late
+      const sliced = s.mats.length > 1500;
+      if (sliced && this.frame % 3 !== 0 && s.meshes[0].count > 0) continue;
+      let n = 0, lo = Infinity, hiSlot = -1;
+      const lo2 = s.minD * s.minD, hi2 = s.maxD * s.maxD, B = s.bounds, slot = s.slot, N = s.mats.length;
+      const mArr = s.attrs.map((a) => a.array as Float32Array), pArr = s.phaseAttrs.map((a) => a.array as Float32Array);
+      for (let i = 0; i < N; i++) {
+        const o = i * 4, x = B[o], z = B[o + 2], dx = x - cx, dz = z - cz;
+        // the band is judged at the trunk (the instance's ground position), as before
+        const e = s.src, tx = e[i * 16 + 12] - cx, tz = e[i * 16 + 14] - cz, t2 = tx * tx + tz * tz;
+        if (t2 < lo2 || t2 >= hi2) continue;
+        if (!inFrustum(_frustum, x, B[o + 1], z, sliced ? B[o + 3] + 4 + Math.sqrt(dx * dx + dz * dz) * 0.12 : B[o + 3])) continue;
+        // upload only what changed: an instance already in this slot needs nothing
+        if (slot[n] !== i) {
+          slot[n] = i;
+          for (let k = 0; k < mArr.length; k++) mArr[k].set(e.subarray(i * 16, i * 16 + 16), n * 16);
+          for (let k = 0; k < pArr.length; k++) pArr[k].set(s.phases.subarray(i * 4, i * 4 + 4), n * 4);
+          if (n < lo) lo = n;
+          hiSlot = n;
+        }
         n++;
       }
-      for (const a of s.attrs) a.needsUpdate = true;
-      for (const a of s.phaseAttrs) a.needsUpdate = true;
+      if (hiSlot >= 0) {
+        for (const a of s.attrs) { a.clearUpdateRanges(); a.addUpdateRange(lo * 16, (hiSlot - lo + 1) * 16); a.needsUpdate = true; }
+        for (const a of s.phaseAttrs) { a.clearUpdateRanges(); a.addUpdateRange(lo * 4, (hiSlot - lo + 1) * 4); a.needsUpdate = true; }
+      }
       for (const m of s.meshes) { m.count = n; m.visible = n > 0; }
     }
   }

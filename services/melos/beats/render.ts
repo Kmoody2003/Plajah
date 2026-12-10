@@ -149,6 +149,8 @@ export async function renderGroove(
 
   for (const track of instrumentTracks) {
     if (anySolo && !track.solo) continue;
+    // VOX is not in the realtime engine yet: counted as skipped rather than bounced as an ONDA patch
+    if (track.instrument?.type === 'vox') { skippedInstruments++; continue; }
     try {
       const inst = await Instrument.create(offline, {
         onError: (m) => console.warn('[beats] offline instrument error', track.name, m),
@@ -192,6 +194,11 @@ export async function renderGroove(
           const { deserializeTonosPatch, applyTonosPatch } = await import('../instruments/tonos/patch');
           const p = deserializeTonosPatch(track.instrument.patch);
           if (p) applyTonosPatch(inst, p);
+        } else if (tType === 'arco' || tType === 'cornu' || tType === 'aulos') {
+          // the orchestral family (same branch as the live engine); without it a bounce played them as ONDA
+          const { deserializeOrchestraPatch, applyOrchestraPatch } = await import('../instruments/orchestra/patch');
+          const p = deserializeOrchestraPatch(tType, track.instrument.patch);
+          if (p) applyOrchestraPatch(inst, p);
         } else if (tType === 'bajo') {
           const { deserializeBajoPatch, applyBajoPatch } = await import('../instruments/bajo/patch');
           const p = deserializeBajoPatch(track.instrument.patch);
