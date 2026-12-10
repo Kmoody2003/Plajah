@@ -19,11 +19,11 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, asin, atan, attribute, cameraPosition, clamp, color as tslColor, cos, dot, exp, float, floor, fract,
+  abs, asin, atan, attribute, cameraPosition, cameraViewMatrix, clamp, color as tslColor, cos, directionToFaceDirection, dot, exp, float, floor, fract,
   instanceIndex, length, luminance, max, min, mix, modelWorldMatrix, mx_fractal_noise_float,
-  normalLocal, normalView, normalWorld, normalize, positionLocal, positionView,
+  normalLocal, normalView, normalViewGeometry, normalWorld, normalize, positionGeometry, positionLocal, positionView,
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, sqrt, step,
-  texture as tslTexture, uniform, uniformArray, uv, vec2, vec3, vec4, vertexColor,
+  texture as tslTexture, transformNormalToView, uniform, uniformArray, uv, vec2, vec3, vec4, vertexColor,
 } from 'three/tsl';
 import {
   enhanceMaterialWithPlaykitGi,
@@ -35,6 +35,12 @@ import {
 } from './apexMaterialsTsl';
 import type { SkyState } from '../sky';
 import type { WaterState } from '../water';
+
+/** a view-space direction turned toward the viewer on back faces (DoubleSide); typed loosely like the other TSL helpers here */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function faceToViewer(n: any): any {
+  return directionToFaceDirection(n);
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function tslHash21(p: any): any {
@@ -617,6 +623,9 @@ export function createApexTreeCardLodTslMaterial(
   const indirectBounce = col.mul(mix(vec3(0.05, 0.08, 0.03), vec3(0.04, 0.07, 0.09), cardH));
 
   mat.colorNode = col;
+  // like the WebGL card (patchTreeCard): the crossed card's face normal, turned to the viewer and leant hard toward the sky, so a card whose
+  // face points away from the sun reads as a lit crown rather than a dark slab
+  mat.normalNode = normalize(mix(normalView, cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz, 0.72));
   mat.roughnessNode = mix(float(0.68), float(0.46), cardH).mul(float(1.0).sub(fU.uWet.mul(0.42)));
   mat.emissiveNode = sss.add(indirectBounce);
   mat.opacityNode = step(float(0.74), texS.a).mul(ditherKeep).mul(step(float(0.005), cardFade));
@@ -674,9 +683,13 @@ export function createApexEzTreeTslMaterial(opts: {
   mat.positionNode = positionLocal.add(vec3(dx, float(0.0), dz));
 
   // Keep mat.normalMap active (do NOT override mat.normalNode when normalMap is attached!)
+  // normalNode is read as a VIEW-space normal. It used to be fed local/instance-space values (normalLocal, and a "crown-out" vector built from
+  // positionLocal, which after instancing is the tree's world position), so a whole crown shared one normal that swung with the camera's
+  // heading: canopies went to black slabs from some angles, worst looking up from the road. Now: the card's own two-sided face normal
+  // (normalView inside the normal build already faces the viewer) biased toward the sky, the same trick the distant tree cards use.
+  const upV = cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz;
   if (isLeaf && !opts.normalMap) {
-    const crownOut = normalize(positionLocal.sub(vec3(0.0, 0.56, 0.0)).add(vec3(0.0, 0.14, 0.0)));
-    mat.normalNode = normalize(mix(normalLocal, crownOut, 0.72));
+    mat.normalNode = normalize(normalView.mul(0.55).add(upV.mul(0.65)));
   }
 
   const distXZ = length(positionWorld.xz.sub(cameraPosition.xz));
@@ -686,7 +699,9 @@ export function createApexEzTreeTslMaterial(opts: {
 
   const texS = tslTexture(opts.map, uv());
   const baseC = tslColor(opts.colorHex);
-  const treeH = clamp(positionLocal.y, 0.0, 1.0);
+  // the tree's own unit-height geometry (positionLocal is already instanced, i.e. metres in the world, so it clamped to 1 everywhere)
+  const pG = positionGeometry;
+  const treeH = clamp(pG.y, 0.0, 1.0);
   const viewW = normalize(cameraPosition.sub(positionWorld));
   const sunDirW = opts.fU.uSunDir;
   const nW = normalWorld;
@@ -694,7 +709,7 @@ export function createApexEzTreeTslMaterial(opts: {
 
   if (isLeaf) {
     // Radial 3D volumetric crown AO (deep shaded inner branches -> rich saturated chlorophyll outer foliage shell)
-    const crownAO = clamp(length(positionLocal.sub(vec3(0.0, 0.56, 0.0)).mul(vec3(2.2, 1.6, 2.2))), 0.0, 1.0);
+    const crownAO = clamp(length(pG.sub(vec3(0.0, 0.56, 0.0)).mul(vec3(2.2, 1.6, 2.2))), 0.0, 1.0);
     const cavity = smoothstep(float(0.12), float(0.95), crownAO.mul(0.68).add(treeH.mul(0.32)));
     const treeRand = fract(sin(float(instanceIndex).mul(12.9898).add(78.233)).mul(43758.5453));
     const autumnAccent = smoothstep(float(0.86), float(0.98), treeRand);
@@ -704,7 +719,7 @@ export function createApexEzTreeTslMaterial(opts: {
     const satLeaf = mix(vec3(leafLum, leafLum, leafLum), texS.rgb, float(1.45));
     const leafThick = clamp(leafLum.mul(1.35), 0.22, 1.0);
     const shaded = satLeaf.mul(baseC).mul(tint)
-      .mul(mix(float(0.28), float(1.05), cavity))
+      .mul(mix(float(0.58), float(1.05), cavity))
       .mul(float(1.0).sub(opts.fU.uWet.mul(0.24)));
 
     // 1. Physical normal-distorted backlit Subsurface Scattering (rich transmitted chlorophyll emerald-gold glow, zero milky grey!)
@@ -724,6 +739,15 @@ export function createApexEzTreeTslMaterial(opts: {
     const fres = omN2.mul(omN2).mul(float(0.03).add(opts.fU.uWet.mul(0.14))).mul(cavity);
     const cutSpec = mix(shaded.mul(1.3), opts.fU.uSunCol, 0.45).mul(fres);
 
+    // 4. Diffuse transmission: a leaf seen from its shaded side (from below, or against the sun) passes sunlight through as yellow-green,
+    //    plus a small daylight floor, so no leaf card ever reads near-black. Both fade out once the sun is down.
+    const dayK = clamp(sunDirW.y.mul(4.0).add(0.2), 0.0, 1.0);
+    const sunV = cameraViewMatrix.mul(vec4(sunDirW, 0.0)).xyz;
+    const faceV = faceToViewer(normalViewGeometry);
+    const transK = clamp(dot(faceV.negate(), sunV), 0.0, 1.0);
+    const transmit = shaded.mul(vec3(0.95, 1.12, 0.52)).mul(opts.fU.uSunCol)
+      .mul(transK.mul(0.38).add(0.07)).mul(float(0.45).add(leafThick.mul(0.55))).mul(dayK);
+
     mat.colorNode = shaded;
     if (opts.roughnessMap) {
       const rSamp = tslTexture(opts.roughnessMap, uv()).r;
@@ -731,7 +755,7 @@ export function createApexEzTreeTslMaterial(opts: {
     } else {
       mat.roughnessNode = clamp(mix(float(0.62), float(0.38), leafThick).mul(float(1.0).sub(opts.fU.uWet.mul(0.52))), 0.16, 0.82);
     }
-    mat.emissiveNode = sssGlow.add(groundBounce).add(skyFill).add(cutSpec);
+    mat.emissiveNode = sssGlow.add(groundBounce).add(skyFill).add(cutSpec).add(transmit);
     mat.opacityNode = texS.a.mul(fadeKeep).mul(step(float(0.005), treeFade));
   } else {
     // Rich bark with mossy damp lower trunk + north-side lichen & warm soil bounce
@@ -840,11 +864,21 @@ export function createApexGrassStrandTslMaterial(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const dyPos: any = rotP.y.mul(yScale);
   mat.positionNode = vec3(dxPos, dyPos, dzPos).add(aPos);
-  mat.normalNode = vec3(
+  // normalNode is a VIEW-space normal: the blade's rotated object normal must be taken to view space and turned toward the viewer (it was
+  // handed over in object space, so the meadow's shading swung with the camera's heading), then leant a little toward the sky so the
+  // sward lights as one surface with the ground instead of a field of random dark blades
+  mat.normalNode = normalize(faceToViewer(transformNormalToView(vec3(
     normalLocal.x.mul(vc).add(normalLocal.z.mul(vs)),
     normalLocal.y,
     normalLocal.x.negate().mul(vs).add(normalLocal.z.mul(vc)),
-  );
+  ))).add(cameraViewMatrix.mul(vec4(0.0, 1.0, 0.0, 0.0)).xyz.mul(0.45)));
+  // world-position colour patches (computed per vertex from the plant's root, so they cost nothing per pixel): drier straw-green swathes,
+  // lusher dark-green hollows and clump-to-clump brightness, so verges and meadows stop reading as one flat green
+  const patchN = tslNoise2(aPos.xz.div(9.0)).mul(0.6).add(tslNoise2(aPos.xz.div(31.0)).mul(0.4));
+  const clumpN = tslNoise2(aPos.xz.div(1.7));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const patchMul: any = mix(vec3(0.82, 1.0, 0.80), vec3(1.16, 1.03, 0.66), smoothstep(float(0.30), float(0.78), patchN))
+    .mul(float(0.84).add(clumpN.mul(0.30))).toVarying('vGrassPatch');
 
   // Fragment: IGN screen-door LOD + botanical midrib shading + deep soil root AO + physical SSS + indirect bounce + Kajiya-Kay cuticle sheen
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
@@ -862,7 +896,7 @@ export function createApexGrassStrandTslMaterial(
   const grad = mix(mix(rootTone, midTone, smoothstep(float(0.0), float(0.42), h)), tipTone, smoothstep(float(0.42), float(1.0), h));
   const dapple = float(0.84).add(sin(positionWorld.x.mul(0.055).add(sin(positionWorld.z.mul(0.042)).mul(2.1))).mul(0.22));
   const rootAO = float(0.26).add(smoothstep(float(0.0), float(0.68), h).mul(0.74));
-  const baseCol = grad.mul(ribShade).mul(dapple).mul(rootAO).mul(float(1.0).sub(fU.uWet.mul(0.28)));
+  const baseCol = grad.mul(ribShade).mul(dapple).mul(patchMul).mul(rootAO).mul(float(1.0).sub(fU.uWet.mul(0.28)));
 
   // Physical normal-distorted backlit Subsurface Scattering + rich grounded meadow bounce (keeps lush chlorophyll contrast!)
   const viewW = normalize(cameraPosition.sub(positionWorld));
@@ -944,11 +978,12 @@ export function createApexVegClusterTslMaterial(opts: {
   const vp = vec3(vp0.x.add(wx), vp0.y, vp0.z.add(wz));
   mat.positionNode = vec3(vp.x.mul(vc).add(vp.z.mul(vs)), vp.y, vp.x.negate().mul(vs).add(vp.z.mul(vc))).add(aPos);
   if (!useNormalMap) {
-    mat.normalNode = vec3(
+    // normalNode is VIEW space: take the rotated object normal there and face it toward the viewer (it was used raw, in object space)
+    mat.normalNode = normalize(faceToViewer(transformNormalToView(vec3(
       normalLocal.x.mul(vc).add(normalLocal.z.mul(vs)),
       normalLocal.y,
       normalLocal.x.negate().mul(vs).add(normalLocal.z.mul(vc)),
-    );
+    ))));
   }
 
   const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
@@ -1003,6 +1038,58 @@ export function createApexVegClusterTslMaterial(opts: {
   }
   if (opts.gi) {
     enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: isFoliage ? 0.24 : 0.14 });
+  }
+  return mat;
+}
+
+// =============================================================================
+// 3b. ROAD SHOULDERS / GRAVEL ROADS (scenicRoads.ts `gravel`; WebGL twin in shoulderMaterial.ts)
+// =============================================================================
+
+/** Gravel shoulder & unpaved road surface: grit and pebble speckle, darker packed-dirt patches, grass creeping in at the strip edges (uv.x 0/1),
+ *  roughness and a small normal tilt from the same world-position noise. Material only: the strip geometry is untouched. */
+export function createApexShoulderTslMaterial(opts: {
+  colorHex: number;
+  polygonOffsetFactor: number;
+  polygonOffsetUnits: number;
+  gi?: PlaykitGiUniforms;
+}): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({
+    roughness: 0.95,
+    metalness: 0,
+    polygonOffset: true,
+    polygonOffsetFactor: opts.polygonOffsetFactor,
+    polygonOffsetUnits: opts.polygonOffsetUnits,
+  });
+  const wp = positionWorld.xz;
+  const camD = length(positionWorld.sub(cameraPosition));
+  const nearK = float(1.0).sub(smoothstep(float(25.0), float(140.0), camD));          // fine grit only where it can resolve (no shimmer far off)
+  const patch = tslNoise2(wp.div(5.5)).mul(0.65).add(tslNoise2(wp.div(17.0)).mul(0.35));
+  const clump = tslNoise2(wp.div(1.1));
+  const grit = tslNoise2(wp.mul(3.3));
+  const pebble = tslHash21(floor(wp.div(0.11)));
+  const base = tslColor(opts.colorHex);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let col: any = base.mul(float(0.80).add(clump.mul(0.34)));
+  // light and dark stones in the grit, fading with distance into the mean tone
+  col = col.mul(float(1.0).add(pebble.sub(0.5).mul(0.42).add(grit.sub(0.5).mul(0.22)).mul(nearK)));
+  // packed dark earth in the wheel-worn patches
+  const dirtK = smoothstep(float(0.55), float(0.82), patch).mul(0.65);
+  col = mix(col, vec3(0.105, 0.080, 0.058).mul(float(0.85).add(clump.mul(0.3))), dirtK);
+  // verge grass creeping over both strip edges, broken up by the patch noise
+  const edge = abs(uv().x.mul(2.0).sub(1.0));
+  const grassK = smoothstep(float(0.62), float(1.0), edge.mul(0.75).add(tslNoise2(wp.div(2.4)).mul(0.45))).mul(0.7);
+  col = mix(col, mix(vec3(0.075, 0.115, 0.042), vec3(0.13, 0.15, 0.06), clump), grassK);
+  mat.colorNode = col;
+  mat.roughnessNode = clamp(mix(float(0.86), float(1.0), clump).sub(grassK.mul(0.08)), 0.6, 1.0);
+  // a little world-space relief from the clump noise's slope (finite difference), in view space for normalNode
+  const e = float(0.35);
+  const dX = tslNoise2(wp.add(vec2(e, 0.0)).div(1.1)).sub(clump);
+  const dZ = tslNoise2(wp.add(vec2(0.0, e)).div(1.1)).sub(clump);
+  const tiltV = cameraViewMatrix.mul(vec4(dX.mul(-0.9), float(0.0), dZ.mul(-0.9), 0.0)).xyz.mul(float(0.35).add(nearK.mul(0.65)));
+  mat.normalNode = normalize(normalView.add(tiltV));
+  if (opts.gi) {
+    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: 0.16 });
   }
   return mat;
 }
@@ -1112,13 +1199,15 @@ export function createApexIronportTerrainTslMaterial(
     const wheatC = mix(vec3(0.42, 0.37, 0.17), vec3(0.56, 0.48, 0.23), macro).mul(float(0.84).add(turfFine.mul(0.28).mul(nearDetail)));
     const soilC = mix(vec3(0.21, 0.16, 0.11), vec3(0.31, 0.24, 0.16), micro).mul(float(0.84).add(turfFine.mul(0.28).mul(nearDetail)));
     const farmC = mix(pastureC, mix(wheatC, soilC, smoothstep(float(0.68), float(0.86), pHash)), smoothstep(float(0.38), float(0.62), pHash)).mul(cropRow);
-    const forestC = mix(forestPbr, grassPbr.mul(vec3(0.66, 0.78, 0.58)), float(0.24));
+    // forest floor: leaf litter and needles sit around 0.1-0.15 linear albedo, a little warmer and brighter than the texture alone (was muddy under canopies)
+    const forestC = mix(forestPbr, grassPbr.mul(vec3(0.66, 0.78, 0.58)), float(0.24)).mul(vec3(1.26, 1.20, 1.08));
     const sandC = mix(vec3(0.58, 0.50, 0.35), vec3(0.72, 0.64, 0.46), micro).mul(float(0.88).add(turfFine.mul(0.20).mul(nearDetail)));
     const meadowC = grassPbr;
     const biomeBase = mix(mix(mix(meadowC, farmC, clamp(fField.mul(1.25), 0.0, 1.0)), forestC, clamp(fForest.mul(1.25), 0.0, 1.0)), sandC, clamp(fSand.mul(1.35), 0.0, 1.0));
     const satLift = satCol.mul(float(1.0).add(macro.sub(0.5).mul(0.26).mul(fade)));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let col: any = mix(biomeBase, satLift, float(0.18).add(uMapFade.mul(0.26)));
+    // the satellite photo shows the canopy tops (near-black green) where the land class is forest: let less of it onto the forest floor
+    let col: any = mix(biomeBase, satLift, float(0.18).mul(float(1.0).sub(clamp(fForest.mul(1.25), 0.0, 1.0).mul(0.5))).add(uMapFade.mul(0.26)));
 
     // Steep coastal basalt cliffs + alpine snow (reusing macro/micro + 1 strata noise)
     const slopeRaw = float(1.0).sub(smoothN.y);
@@ -1195,13 +1284,15 @@ export function createApexIronportTerrainTslMaterial(
   const wheatC = mix(vec3(0.46, 0.41, 0.20), vec3(0.58, 0.50, 0.25), macro);
   const soilC = mix(vec3(0.24, 0.19, 0.13), vec3(0.32, 0.25, 0.17), micro);
   const farmC = mix(pastureC, mix(wheatC, soilC, smoothstep(float(0.68), float(0.86), pHash)), smoothstep(float(0.38), float(0.62), pHash)).mul(cropRow);
-  const forestC = mix(forestPbrHi, grassPbrHi.mul(vec3(0.66, 0.78, 0.58)), float(0.24));
+  // forest floor: leaf litter and needles sit around 0.1-0.15 linear albedo, a little warmer and brighter than the texture alone (was muddy under canopies)
+  const forestC = mix(forestPbrHi, grassPbrHi.mul(vec3(0.66, 0.78, 0.58)), float(0.24)).mul(vec3(1.26, 1.20, 1.08));
   const sandC = mix(vec3(0.62, 0.54, 0.38), vec3(0.74, 0.66, 0.48), micro);
   const meadowC = grassPbrHi;
   const biomeBase = mix(mix(mix(meadowC, farmC, clamp(fField.mul(1.25), 0.0, 1.0)), forestC, clamp(fForest.mul(1.25), 0.0, 1.0)), sandC, clamp(fSand.mul(1.35), 0.0, 1.0));
   const satLift = satCol.mul(float(1.0).add(macro.sub(0.5).mul(0.28).mul(fade)));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let col: any = mix(biomeBase, satLift, float(0.18).add(uMapFade.mul(0.26)));
+  // the satellite photo shows the canopy tops (near-black green) where the land class is forest: let less of it onto the forest floor
+  let col: any = mix(biomeBase, satLift, float(0.18).mul(float(1.0).sub(clamp(fForest.mul(1.25), 0.0, 1.0).mul(0.5))).add(uMapFade.mul(0.26)));
 
   // Wine Country tulip flower rows
   const chroma = max(satCol.r, max(satCol.g, satCol.b)).sub(min(satCol.r, min(satCol.g, satCol.b)));

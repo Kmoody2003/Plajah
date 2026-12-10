@@ -35,6 +35,9 @@ export type PlaykitLutPreset = 'elderwood-still' | 'fable-warm' | 'era-clash-cin
 export interface PlaykitPostLook {
   aoRadius?: number;
   aoScale?: number;
+  /** How much of the GTAO term reaches the final colour (default 0.85). It multiplies the whole lit image, direct sun included, so a game
+   *  under dense alpha-tested foliage (many occluders at the ground and inside the crowns) may want it lower. */
+  aoMix?: number;
   contrast?: number;
   toe?: number;
   warm?: number;
@@ -257,7 +260,7 @@ export function createPlaykitPostPipeline(
       aoPass.distanceFallOff.value = 0.6;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const occl = (gaussianBlur((aoPass as any).getTextureNode(), float(1) as never, 2) as any).r;
-      lit = colorTex.rgb.mul(mix(float(1), occl, 0.85));
+      lit = colorTex.rgb.mul(mix(float(1), occl, look.aoMix ?? 0.85));
       activePasses.push('gtao');
     }
 

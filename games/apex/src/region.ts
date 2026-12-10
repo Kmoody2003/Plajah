@@ -40,7 +40,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { CarProbe } from './carProbe';
+import { CarProbe, type CarProbeGpuKit } from './carProbe';
+import { TreeOcclusion, grassBlocks } from './treeOcclusion';
+import { MatrixFreezer } from './matrixFreeze';
 import { carvePads, type Pad } from './pads';
 import { groundU, loadGroundArrays } from './groundArrays';
 import { buildYards, type YardData } from './yards';
@@ -271,7 +273,13 @@ if (!USE_WEBGPU) {
 }
 view.appendChild(renderer.domElement);
 const frameProfiler = new FrameProfiler(renderer);
-const carProbe: CarProbe | null = USE_WEBGPU ? null : new CarProbe(renderer);              // WebGPU uses Playkit SSR + PMREM natively
+// WebGPU: live driving keeps Playkit SSR + the sky PMREM (a per-frame cube capture hitched mid/low GPUs); the probe runs only while a replay plays,
+// so the replayed cars reflect the trees, walls and road around them instead of a fixed sky
+const carProbe: CarProbe | null = USE_WEBGPU
+  ? new CarProbe(renderer, 128, { CubeRenderTarget: THREE_GPU.CubeRenderTarget as unknown as CarProbeGpuKit['CubeRenderTarget'], PMREMGenerator: THREE_GPU.PMREMGenerator as unknown as CarProbeGpuKit['PMREMGenerator'] }, 240)
+  : new CarProbe(renderer);
+if (carProbe && USE_WEBGPU) carProbe.active = false;
+const PROBE_WARM = !location.search.includes('probewarm=0');                      // ?probewarm=0: no background compile (the A/B for scripts/apex-replay-look.mjs)
 if (carProbe) (window as unknown as { carProbe: CarProbe }).carProbe = carProbe;
 queueMicrotask(() => { (window as unknown as { setTod: (k: string) => void }).setTod = (k: string) => setTimeOfDay(k); });   // review hook: daylight for looking at materials
 if (!USE_WEBGPU) initKTX2(renderer);
@@ -1007,7 +1015,7 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
       vec3 beachSandCol = mix(vec3(0.36, 0.305, 0.215), vec3(0.46, 0.395, 0.285), macroB * 0.6 + macroC * 0.4);
       vec3 duneCol = mix(beachSandCol, vec3(0.18, 0.205, 0.095), smoothstep(3.0, 9.5, vWPos.y) * (0.35 + 0.45 * macroB));
       vec3 coastCol = mix(duneCol, wetSandCol, wetShore);
-      vec3 forestCol = mix(vec3(0.052, 0.094, 0.038), vec3(0.098, 0.148, 0.058), macro * 0.7 + macroC * 0.3);
+      vec3 forestCol = mix(vec3(0.068, 0.104, 0.046), vec3(0.124, 0.165, 0.074), macro * 0.7 + macroC * 0.3);   // leaf litter ~0.1 linear, not mud
       vec3 meadowCol = mix(vec3(0.095, 0.172, 0.058), vec3(0.168, 0.222, 0.082), macro * 0.68 + macroC * 0.32);
       // Higher alpine hills & northern ridges transition naturally to cooler heather & sunlit stone-meadow
       float altK = smoothstep(95.0, 250.0, vWPos.y);
@@ -2299,7 +2307,9 @@ let utilData: UtilitiesData | null = null;          // power plant, substations,
 let portData: PortData | null = null;               // the Ironworks port district: graded platform, quay, piers, containers, tank farm (tools/plan_port_district.py)
 let vegetation: Vegetation | null = null;            // the streamed grass, shrub and rock system (src/vegetation.ts); ?veg=old brings back the previous grass
 /** the Ravencrest/Era Clash trees (ez-tree skeletons, bark scans, painted leaves); the simple procedural trees only if those fail to build */
+const treeOcc = new TreeOcclusion();                 // the replay director's tree sight-line test (treeOcclusion.ts): every tree field's points
 function mkTrees(pts: number[][], h: (x: number, z: number) => number, ex: () => number, syncCardLod = false): TreeLayer {
+  treeOcc.add(pts);
   try { return new EzTreeField(pts, h, ex, syncCardLod); } catch (e) { console.warn('high-quality trees unavailable, using simple trees', e); return new TreeField(pts, h, ex); }
 }
 // ---------- keep trees and grass off the roads ----------
@@ -5212,6 +5222,10 @@ let goClock = 99;
 const furnitureGroup = new THREE.Group();
 furnitureGroup.name = 'furniture';
 scene.add(furnitureGroup);
+// the street furniture barely moves: still objects stop recomposing their matrices every frame (matrixFreeze.ts; a mover is unfrozen by the sweep).
+// The scene root never moves either: left auto-updating, it forced every object in the world to re-multiply its world matrix each frame.
+const furnitureFreeze = location.search.includes('freeze=0') ? null : new MatrixFreezer(furnitureGroup);
+if (furnitureFreeze) { scene.updateMatrix(); scene.matrixAutoUpdate = false; }
 let cityRoadMat: THREE.Material | null = null;                  // US MUTCD 2-lane asphalt (double-yellow center, white outer fog lines, wet-road PBR)
 let usRoadMat4Lane: THREE.Material | null = null;               // US MUTCD 4-lane highway/freeway asphalt (double-yellow divider + dashed white lanes)
 let usRoadMatPlain: THREE.Material | null = null;               // Clean unmarked weathered asphalt for intersection aprons (prevents X line clashes!)
@@ -6388,18 +6402,50 @@ const replayEnv: ReplayEnvHooks = {
   discrete: [1 + 2 * ENV_N, 1 + 2 * ENV_N + 8],
   wrap: [[0, 24]],
 };
+const AI_WHEEL_P = new THREE.Vector3();
+/** replay: the player's car pins its best mesh (lod0, 2048 maps), and lean-tier opponents swap up to the hero build for as long as the replay plays */
+function setReplayHeroCars(on: boolean): void {
+  driving?.car.traverse((o) => { (o.userData.setHero as ((b: boolean) => void) | undefined)?.(on); });
+  for (const m of aiMeshes) {
+    const ud = m.userData as { opp?: { id: string; paint: number; quality: string }; hero?: THREE.Object3D; heroLoading?: boolean; low?: THREE.Object3D; lowUpdate?: unknown; update?: unknown };
+    if (!ud.opp || ud.opp.quality !== 'traffic') continue;
+    const swapIn = (): void => {
+      if (!ud.hero || ud.hero.parent === m && ud.hero.visible) return;
+      ud.low = m.children.find((c) => c !== ud.hero);
+      if (!ud.low) return;
+      ud.low.visible = false;
+      ud.lowUpdate = ud.update;
+      if (ud.hero.parent !== m) m.add(ud.hero);
+      ud.hero.visible = true;
+      ud.update = ud.hero.userData.update;
+      carProbe?.apply(m, 0.85);
+    };
+    if (on) {
+      if (ud.hero) swapIn();
+      else if (!ud.heroLoading) {
+        ud.heroLoading = true;
+        void loadScanOpponentCar(ud.opp.id, ud.opp.paint, 'hero').then((h) => { ud.hero = h; if (replay.active && m.parent) swapIn(); }).catch(() => { /* keep the lean build */ });
+      }
+    } else if (ud.hero?.visible && ud.low) {
+      ud.hero.visible = false;
+      ud.low.visible = true;
+      ud.update = ud.lowUpdate;
+    }
+  }
+}
+let replayHeroOn = false;
 const replay = new Replay({
   camera,
   car: () => driving?.car ?? null,
   opponents: () => {
-    const out: Array<{ mesh: THREE.Object3D; speed?: number; steer?: number; pitch?: number; roll?: number; brake?: number; wetNight?: number }> = [];
+    const out: Array<{ mesh: THREE.Object3D; speed?: number; steer?: number; pitch?: number; roll?: number; brake?: number; wetNight?: number; wheelComp?: readonly number[] }> = [];
     const wnNow = Math.min(1, wx.cur.wet * 0.85 + (NIGHT_K[todKey] ?? 0) * 1.15);
     if (competition && aiMeshes.length) {
       let aiIdx = 0;
       for (const r of competition.racers) {
         if (r.isPlayer) continue;
         const m = aiMeshes[aiIdx++];
-        if (m) out.push({ mesh: m, speed: r.state.forwardSpeed, steer: r.state.steerAngle, pitch: m.rotation.x, roll: m.rotation.z, brake: r.brakeAmt, wetNight: wnNow });
+        if (m) out.push({ mesh: m, speed: r.state.forwardSpeed, steer: r.state.steerAngle, pitch: m.rotation.x, roll: m.rotation.z, brake: r.brakeAmt, wetNight: wnNow, wheelComp: m.userData.wheelComp as number[] | undefined });
       }
     }
     if (trafficMgr && trafficMeshes.length) {
@@ -6419,6 +6465,10 @@ const replay = new Replay({
   floorAt: (x, z, yaw) => carFloorY(x, z, yaw) - 0.03,
   deckY: (x, z) => groundH(x, z),
   barrierAt: (x, z) => replayBarrier()?.at(x, z) ?? null,
+  // trunks, crowns and verge grass between the lens and the car (treeOcclusion.ts)
+  foliageBlocks: (ax, ay, az, bx, by, bz) => treeOcc.blocks(ax, ay, az, bx, by, bz, (x, z) => hAt(x, z) * exag)
+    || !!vegetation?.shrubBlocks(ax, ay, az, bx, by, bz)
+    || grassBlocks(ax, ay, az, bx, by, bz, (x, z) => hAt(x, z) * exag, (x, z) => roadDist(x, z) > 7.5 && !paintedRoad(x, z, 0, true)),
   env: replayEnv,
   exag: () => exag,
   blocked: (x, z) => {
@@ -7658,6 +7708,7 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
     aiMeshes.push(m);
     // Streamlined GT-R scan opponents ('traffic' on iGPUs = ~12 draws/car instead of ~85 draws/car, cutting 1,017 AI draws -> ~72 draws!)
     const oppQuality = leanAiGrid ? 'traffic' : 'hero';
+    m.userData.opp = { id: oppCarId, paint: r.paintHex, quality: oppQuality };        // a replay swaps lean opponents up to the hero build (setReplayHeroCars)
     setTimeout(() => {
       if (gen !== runGen || !m.parent) return;
       void loadScanOpponentCar(oppCarId, r.paintHex, oppQuality).then((realOpp) => {
@@ -8535,6 +8586,16 @@ function stepDrive(dt: number): void {
           ayaw,
           Math.max(-0.25, Math.min(0.25, Math.atan(aSlopeR) + r.state.roll * 0.45)),
         );
+        // the AI has no wheel model: each wheel's travel is the road under it against where the tilted body would hold it rigidly,
+        // so the tyres follow crests and kerbs and the arms work under pitch and roll (recorded for the replay as the player's are)
+        {
+          m.updateMatrix();
+          const wc = (m.userData.wheelComp as number[] | undefined) ?? (m.userData.wheelComp = [0, 0, 0, 0]);
+          for (let k = 0; k < 4; k++) {
+            AI_WHEEL_P.set(k % 2 === 0 ? 0.82 : -0.82, 0, k < 2 ? 1.45 : -1.4).applyMatrix4(m.matrix);
+            wc[k] = Math.max(-0.12, Math.min(0.14, groundH(AI_WHEEL_P.x, AI_WHEEL_P.z) - AI_WHEEL_P.y));
+          }
+        }
         // a rival on a wet road throws its own spray (and the car behind it drives into it)
         if ((wx.cur.wet > 0.05 || poolLevel > 0.02) && Math.abs(ax - camera.position.x) + Math.abs(az - camera.position.z) < 160) {
           const avx = r.state.vel.x, avz = r.state.vel.z, asp = Math.hypot(avx, avz);
@@ -8543,13 +8604,14 @@ function stepDrive(dt: number): void {
             wetTyre(dt, wxp, wzp, avx, avz, asp, wx.cur.wet * 0.42, puddleDepth(wxp, wzp, poolLevel), bk, false, `a${aiIdx}${ox}${oz}`);
           }
         }
-        (m.userData.update as ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number) => void) | undefined)?.(
+        (m.userData.update as ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly number[]) => void) | undefined)?.(
           r.state.forwardSpeed,
           r.state.steerAngle,
           dt,
           wetNightNow > 0.25,
           r.brakeAmt,
           wetNightNow,
+          m.userData.wheelComp as number[],
         );
       }
       if (!locked) { const hit = carHit(ps, r.state.pos, r.state.yaw, r.state.vel, 1); if (hit > 3) { r.state.vel.multiplyScalar(0.985); } }
@@ -9247,6 +9309,7 @@ async function boot(): Promise<void> {
       scene.userData.look = {
         aoRadius: 1.15,
         aoScale: 0.92,
+        aoMix: 0.62,      // GTAO multiplies the whole lit frame (sun included): at 0.85 forest floors and canopy interiors went near-black
         bloomStrength: perfTier === 'high' ? 0.30 : 0.24,
         bloomRadius: 0.44,
         bloomThreshold: 1.18,
@@ -9897,7 +9960,7 @@ async function boot(): Promise<void> {
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); cineIdx = i % cineShots.length; cineT = 1.2; };
   (window as any).vegStats = () => vegetation?.stats;
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -10778,17 +10841,31 @@ function frame(now: number): void {
   const __t2 = performance.now();
   // Throttle live car cubemap probe (and disable on WebGPU mid/low iGPUs where CubeCamera target switches trigger ~200 ms WGSL pipeline/draw hitches; cars reflect crisp scene.environment PMREM instead!)
   const probeStride = (TV_MODE || perfTier !== 'high' || IS_INTEL_IGPU) ? 24 : 6;
-  // replay cameras too, at half the rate: without it the cars kept the last live probe and their glass showed a frozen, baked-looking scene
-  if (carProbe && !(USE_WEBGPU && perfTier !== 'high') && driving && !mapMode && (frameNo % (replay.active ? probeStride * 2 : probeStride)) === 0) {
-    const hideList: THREE.Object3D[] = [driving.car, spray.points, dust.points, forestGroup, scapeGroup, aiGroup, trafficGroup, roofGroup];
+  // replay cameras: a face every frame (every other frame below high tier) around the replayed car, so body and glass reflect where it is now.
+  // On WebGPU the probe exists only for the replay; on exit the cars go back to the scene environment.
+  if (replay.active !== replayHeroOn) { replayHeroOn = replay.active; setReplayHeroCars(replayHeroOn); }
+  // WebGPU: the probe's pipelines compile in the background while driving (mid/high; re-warmed every ~20 s as districts stream in), and a replay
+  // uses the probe once they are ready; low tier (iGPUs) keeps the sky environment in replays too
+  const gpuProbeTier = !USE_WEBGPU || perfTier !== 'low';
+  if (carProbe && USE_WEBGPU && gpuProbeTier && PROBE_WARM && driving && !mapMode && (frameNo % 1200 === 300 || (replay.active && !carProbe.ready))) carProbe.warm(renderer, scene, probePos.set(driving.car.position.x, driving.car.position.y + 1.1, driving.car.position.z), !replay.active);
+  const replayProbe = replay.active && !!driving && !mapMode && gpuProbeTier && (!USE_WEBGPU || !PROBE_WARM || !!carProbe?.ready);
+  if (carProbe && USE_WEBGPU && carProbe.active !== replayProbe) {
+    carProbe.active = replayProbe;
+    if (!replayProbe) { carProbe.release(driving?.car ?? scene, 0.85); carProbe.release(aiGroup, 0.85); carProbe.release(trafficGroup, 0.78); }
+  }
+  // the replay probe's rate by tier: every frame on high (the RTX desktops), every other on mid, every 4th on low (an iGPU: a face is a scene render)
+  const probeEvery = replayProbe ? (perfTier === 'high' ? 1 : perfTier === 'mid' ? 2 : 4) : probeStride;
+  if (carProbe && (replayProbe || !USE_WEBGPU) && driving && !mapMode && (frameNo % probeEvery) === 0) {
+    // the trees stay in a replay capture (instanced, a few draws): under a canopy the paint should show leaves, not open sky
+    const hideList: THREE.Object3D[] = replayProbe && perfTier !== 'low' ? [driving.car, spray.points, dust.points, aiGroup, trafficGroup, roofGroup] : [driving.car, spray.points, dust.points, forestGroup, scapeGroup, aiGroup, trafficGroup, roofGroup];
     if (simLayer?.group) hideList.push(simLayer.group);
     if (vegetation?.group) hideList.push(vegetation.group);
     if (grassField?.group) hideList.push(grassField.group);
     const probeAt = replay.active ? driving.car.position : driving.pos;               // the replayed car, not where the live one was parked
     if (carProbe.step(renderer, scene, probePos.set(probeAt.x, driving.car.position.y + 1.1, probeAt.z), hideList)) {
-      carProbe?.apply(driving.car, 0.85);
-      carProbe?.apply(aiGroup, 0.85);
-      carProbe?.apply(trafficGroup, 0.78);
+      carProbe.apply(driving.car, 0.85);
+      carProbe.apply(aiGroup, 0.85);
+      carProbe.apply(trafficGroup, 0.78);
     }
   }
   if (!mapMode) {
@@ -10803,6 +10880,7 @@ function frame(now: number): void {
     if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); }
     spatialCuller.update(camera, renderer, false, baseCullView, tierCfg.cullShadowDist, shadowStride, sun);
   }
+  furnitureFreeze?.step(now);
   const __t3 = performance.now();
   frameProfiler.context = { mode: mapMode ? 'map' : driving ? 'drive' : 'review', weather: wx.name, camera: camera.position.toArray().map((v) => Math.round(v)) };
   // Update Downtown architectural building lighting waves, live LED marquee banners & live 3D race broadcast video walls!

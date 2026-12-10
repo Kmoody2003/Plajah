@@ -3,8 +3,9 @@
 // The generated mesh is only the shell. Paint is one solid clearcoat colour, wheels / brakes / suspension / engine / exhaust / lamps /
 // trim are built from the spec, and the doors, hood and trunk are real separate panels that open.
 import * as THREE from 'three';
-import { buildTriClassIndex, installScreenSizeLod, transferTriClass, type TriClassIndex } from './carLodShare';
+import { buildTriClassIndex, forceHeroLod, installScreenSizeLod, transferTriClass, type TriClassIndex } from './carLodShare';
 import { attachCarKit } from './carKit';
+import { addSpinBlur } from './wheelBlur';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { wheel, type CarRig, type WheelStyle } from './car';
 import { batchStatic, mergeByMaterial } from './carBatch';
@@ -1401,6 +1402,7 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
     if (!noDisc) g.add(w.root);
     WH.push({ root: w.root, baseY, spin: w.spin, steer: w.steer, discMat: w.discMat, front, left });
   }
+  const spinBlurLegacy = addSpinBlur(noDisc ? [] : WH.map((w) => ({ steer: w.steer, left: w.left, radius: 0.356, faceX: w.front ? 0.147 : 0.162 })));
   // about 1,200 small meshes were 1,200 draw calls a frame: merge what cannot move relative to its parent (carBatch.ts); keep wheel roots movable for real 4-corner suspension travel!
   const hideClosedSubGroups: Array<{ grp: THREE.Object3D; panel: string }> = [];
   if (engineGrp) hideClosedSubGroups.push({ grp: engineGrp, panel: 'hood' });
@@ -1440,6 +1442,7 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
     update(speed: number, steer: number, dt: number, _lights?: boolean, brake = 0, wetNight = 0, wheelComp?: readonly [number, number, number, number]) {
       for (const h of hideClosedSubGroups) h.grp.visible = (pivots[h.panel]?.t ?? 0) > 0.01 || (pivots[h.panel]?.target ?? 0) > 0.01;
       ang += (speed / (W.tyreR || 0.355)) * dt;
+      spinBlurLegacy.update(speed / (W.tyreR || 0.355));
       // Thermal brake rotor glow under heavy high-speed braking + HDR brake-light surge
       const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
       rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
@@ -1530,19 +1533,20 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const loader = new GLTFLoader();
   const levels = lean ? T.lods.filter((_, i) => i > 0 || T.lods.length === 1) : T.lods;
   // per LOD file: geometry by primitive name, in the car frame
+  const loadParts = async (file: string): Promise<Record<string, THREE.BufferGeometry>> => {
+    const gl = await loader.loadAsync(`${T.dir}${file}.glb`);
+    const parts: Record<string, THREE.BufferGeometry> = {};
+    gl.scene.updateMatrixWorld(true);
+    gl.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const key = (m.name || m.parent?.name || 'trim').replace(/\.\d+$/, '');
+      parts[parts[key] ? `${key}#${m.id}` : key] = m.geometry.clone().applyMatrix4(m.matrixWorld);
+    });
+    return parts;
+  };
   const [files, map, nrm, mr, pmap] = await Promise.all([
-    Promise.all(levels.map(async ([dist, file]) => {
-      const gl = await loader.loadAsync(`${T.dir}${file}.glb`);
-      const parts: Record<string, THREE.BufferGeometry> = {};
-      gl.scene.updateMatrixWorld(true);
-      gl.scene.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        const key = (m.name || m.parent?.name || 'trim').replace(/\.\d+$/, '');
-        parts[parts[key] ? `${key}#${m.id}` : key] = m.geometry.clone().applyMatrix4(m.matrixWorld);
-      });
-      return [dist, parts] as [number, Record<string, THREE.BufferGeometry>];
-    })),
+    Promise.all(levels.map(async ([dist, file]) => [dist, await loadParts(file)] as [number, Record<string, THREE.BufferGeometry>])),
     load('base', true), load('nrm', false), load('mr', false), load('paint', true),
   ]);
   trimMat.map = map; trimMat.normalMap = nrm; trimMat.roughnessMap = mr; trimMat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
@@ -1600,48 +1604,89 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     const part = i > 0 ? k.slice(0, i) : 'body', kind = i > 0 ? k.slice(i + 1) : k;
     return { part: pnames.includes(part) ? part : 'body', paint: kind === 'paint' };
   };
+  /** one LOD level of `part` from one file's primitives; `refCls` carries the part's glass / lamp sort from the best level (null: sort this one) */
+  const buildLevel = (part: string, hinge: THREE.Vector3, parts: Record<string, THREE.BufferGeometry>, refCls: TriClassIndex | null): { lvl: THREE.Group; ref: TriClassIndex | null } => {
+    const lvl = new THREE.Group();
+    let ref = refCls;
+    for (const paint of [true, false]) {
+      const geos = Object.entries(parts).filter(([k]) => { const p = partOf(k); return p.part === part && p.paint === paint; }).map(([, gg]) => gg);
+      if (!geos.length) continue;
+      const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos);
+      if (!geo) continue;
+      let cls: Uint8Array | null = null;
+      if (!paint) {
+        const own = triClass(geo);
+        if (!refCls) { cls = own; if (own) ref = buildTriClassIndex(geo, own); }
+        else cls = transferTriClass(geo, refCls, 0.12, own);
+      }
+      if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
+      let base = geo;
+      if (cls && cls.some((k) => k > 0)) {
+        // the rest stays trim; glass and lamps share its vertex buffers (so a dent moves them too) and stay out of the dent list
+        const rest = subset(geo, cls, 0);
+        for (const [k, mat] of [[1, glassMat], [2, tailMat]] as [number, THREE.Material][]) {
+          const sub = subset(geo, cls, k);
+          if (!sub) continue;
+          const sm = new THREE.Mesh(sub, mat); sm.castShadow = k === 1; sm.receiveShadow = true; sm.userData.sharedShell = true;
+          lvl.add(sm);
+        }
+        if (rest) base = rest;
+      }
+      const m = new THREE.Mesh(base, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
+      lvl.add(m);
+      if (pnames.length) {                                                       // shares the geometry, so dents carry over
+        const ln = new THREE.Mesh(geo, liningMat); ln.receiveShadow = true; ln.userData.lining = true;
+        lvl.add(ln);
+      }
+    }
+    return { lvl, ref };
+  };
+  const lodList: { lod: THREE.LOD; part: string; hinge: THREE.Vector3 }[] = [];
   const lodFor = (part: string, hinge: THREE.Vector3): THREE.LOD => {
     // picked by on-screen size (the replay's long lenses), not raw distance: carLodShare.ts
     const lod = installScreenSizeLod(new THREE.LOD());
     lod.name = `${spec.id}-${part}`;
     // glass and tail lamps are sorted once, on the best level loaded, in the car frame; the other levels take the nearest sorted triangle's class
     let refCls: TriClassIndex | null = null;
-    for (const [li, [dist, parts]] of files.entries()) {
-      const lvl = new THREE.Group();
-      for (const paint of [true, false]) {
-        const geos = Object.entries(parts).filter(([k]) => { const p = partOf(k); return p.part === part && p.paint === paint; }).map(([, gg]) => gg);
-        if (!geos.length) continue;
-        const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos);
-        if (!geo) continue;
-        let cls: Uint8Array | null = null;
-        if (!paint) {
-          const own = triClass(geo);
-          if (li === 0 || !refCls) { cls = own; if (own) refCls = buildTriClassIndex(geo, own); }
-          else cls = transferTriClass(geo, refCls, 0.12, own);
-        }
-        if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
-        let base = geo;
-        if (cls && cls.some((k) => k > 0)) {
-          // the rest stays trim; glass and lamps share its vertex buffers (so a dent moves them too) and stay out of the dent list
-          const rest = subset(geo, cls, 0);
-          for (const [k, mat] of [[1, glassMat], [2, tailMat]] as [number, THREE.Material][]) {
-            const sub = subset(geo, cls, k);
-            if (!sub) continue;
-            const sm = new THREE.Mesh(sub, mat); sm.castShadow = k === 1; sm.receiveShadow = true; sm.userData.sharedShell = true;
-            lvl.add(sm);
-          }
-          if (rest) base = rest;
-        }
-        const m = new THREE.Mesh(base, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
-        lvl.add(m);
-        if (pnames.length) {                                                       // shares the geometry, so dents carry over
-          const ln = new THREE.Mesh(geo, liningMat); ln.receiveShadow = true; ln.userData.lining = true;
-          lvl.add(ln);
+    for (const [dist, parts] of files) {
+      const b = buildLevel(part, hinge, parts, refCls);
+      refCls = b.ref;
+      lod.addLevel(b.lvl, lean ? Math.max(0, dist - levels[0][0]) : dist);
+    }
+    lodList.push({ lod, part, hinge });
+    return lod;
+  };
+  // the hero level for a lean (non-high tier) car, loaded on demand: a replay's close and long-lens shots need the best mesh and the 2048 maps
+  // whatever the live tier, so the first replay fetches lod0 and puts it in front of the lean levels (which get their files' own distances back)
+  let heroLoad: Promise<void> | null = null;
+  const loadHero = (): Promise<void> => {
+    if (heroLoad) return heroLoad;
+    heroLoad = (async () => {
+      if (lean && T.lods.length > 1) {
+        const [dist0, file0] = T.lods[0];
+        const parts = await loadParts(file0);
+        for (const { lod, part, hinge } of lodList) {
+          lod.levels.forEach((l, i) => { l.distance = levels[i]?.[0] ?? l.distance; });
+          const b = buildLevel(part, hinge, parts, null);
+          if (getRegionTslContext()) sanitizeObjectForWebGPU(b.lvl);
+          lod.addLevel(b.lvl, dist0);
+          if (lod.userData.forceLevel !== undefined) lod.userData.forceLevel = 0;
         }
       }
-      lod.addLevel(lvl, lean ? Math.max(0, dist - levels[0][0]) : dist);
-    }
-    return lod;
+      if (texSize < 2048) {
+        const big = (name: string, color: boolean): Promise<THREE.Texture> => new Promise((res) => loadKtxOrPlain(`${T.dir}${name}_2048.jpg`, (t) => res(prep(t, color))));
+        const [bMap, bNrm, bMr, bPaint] = await Promise.all([big('base', true), big('nrm', false), big('mr', false), big('paint', true)]);
+        const swap = (mat: THREE.MeshStandardMaterial, key: 'map' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'emissiveMap', from: THREE.Texture, to: THREE.Texture): void => {
+          if (mat[key] === from) { mat[key] = to; mat.needsUpdate = true; }
+        };
+        for (const m of [trimMat, paintMat, glassMat, tailMat] as THREE.MeshStandardMaterial[]) {
+          swap(m, 'map', map, bMap); swap(m, 'map', pmap, bPaint); swap(m, 'emissiveMap', map, bMap);
+          swap(m, 'normalMap', nrm, bNrm); swap(m, 'roughnessMap', mr, bMr); swap(m, 'metalnessMap', mr, bMr);
+        }
+        map.dispose(); nrm.dispose(); mr.dispose(); pmap.dispose();
+      }
+    })().catch(() => { /* keep the lean levels */ });
+    return heroLoad;
   };
   const g = new THREE.Group();
   g.name = `scan-${spec.id}`;
@@ -1706,7 +1751,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const kit = attachCarKit(g, { wheels: W, bodyMeshes, accent: Number(spec.accent ?? spec.paint), belt: (T.panels as unknown as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY, cockpit: kitSpec?.cockpit });
   g.userData.kit = kit;
   for (const i of inside) i.grp.visible = false;
+  const spinBlur = addSpinBlur(WH.map((w) => ({ steer: w.steer, left: w.left, radius: 0.356, faceX: w.front ? 0.147 : 0.162 })));
   if (getRegionTslContext()) sanitizeObjectForWebGPU(g);
+  // replay: the best mesh and maps whatever the shot length (the lean tier's lod0 is fetched the first time)
+  g.userData.setHero = (on: boolean): void => { forceHeroLod(g, on); if (on) void loadHero(); };
   let ang = 0, rotorHeat = 0, tailGlow = 0.12;
   return {
     group: g,
@@ -1732,6 +1780,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     },
     update(speed: number, steer: number, dt: number, lights?: boolean, brake = 0, wetNight = 0, wheelComp?: readonly [number, number, number, number]) {
       ang += (speed / (W.tyreR || 0.355)) * dt;
+      spinBlur.update(speed / (W.tyreR || 0.355));
       const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
       rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
       const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.8;
@@ -2289,7 +2338,7 @@ export async function loadScanOpponentCar(
   g.add(lightPools.group);
 
   // Clone the pre-batched hero wheel rigs (shared GPU vertex buffers; traffic/pursuit collapses spin meshes by material for ~2 draws/wheel!)
-  const wheels: Array<{ spin: THREE.Object3D; steer: THREE.Object3D; discMat?: THREE.MeshPhysicalMaterial; front: boolean; left: boolean }> = [];
+  const wheels: Array<{ root: THREE.Object3D; baseY: number; spin: THREE.Object3D; steer: THREE.Object3D; discMat?: THREE.MeshPhysicalMaterial; front: boolean; left: boolean }> = [];
   for (const wt of wheelTemplates) {
     const cloned = wt.root.clone(true);
     const steerObj = cloned.getObjectByName('opp-steer') ?? cloned;
@@ -2305,13 +2354,15 @@ export async function loadScanOpponentCar(
       mergeByMaterial(spinObj);
     }
     g.add(cloned);
-    wheels.push({ spin: spinObj, steer: steerObj, discMat, front: wt.front, left: wt.left });
+    wheels.push({ root: cloned, baseY: cloned.position.y, spin: spinObj, steer: steerObj, discMat, front: wt.front, left: wt.left });
   }
+  const spinBlur = addSpinBlur(wheels.map((w) => ({ steer: w.steer, left: w.left, radius: 0.356, faceX: w.front ? 0.147 : 0.162 })));
 
   let ang = 0;
   let rotorHeat = 0;
-  g.userData.update = (speed: number, steer: number, dt: number, _lights?: boolean, brake = 0, wetNight = 0): void => {
+  g.userData.update = (speed: number, steer: number, dt: number, _lights?: boolean, brake = 0, wetNight = 0, wheelComp?: readonly number[] | null): void => {
     ang += (speed / (W.tyreR || 0.355)) * dt;
+    spinBlur.update(speed / (W.tyreR || 0.355));
     const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
     rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
     const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.8;
@@ -2323,10 +2374,13 @@ export async function loadScanOpponentCar(
       lightPools.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + beamDrive * 1.05));
       lightPools.frontMat.opacity = Math.min(0.32, Math.max(0, (beamDrive - 0.06) * 0.34));
     }
-    for (const w of wheels) {
+    // wheel order matches the template's: FL, FR, RL, RR; travel is in the car frame (metres), applied before the wheel's own scale
+    for (let wi = 0; wi < wheels.length; wi++) {
+      const w = wheels[wi];
       w.spin.rotation.x = w.left ? -ang : ang;
       w.steer.rotation.y = w.front ? steer : 0;
       if (w.discMat) w.discMat.emissiveIntensity = w.front ? glow : glow * 0.72;
+      if (wheelComp) { const c = wheelComp[wi]; w.root.position.y = w.baseY + (Number.isFinite(c) ? Math.max(-0.15, Math.min(0.16, c)) : 0); }
     }
   };
   if (tslCtx) sanitizeObjectForWebGPU(g);

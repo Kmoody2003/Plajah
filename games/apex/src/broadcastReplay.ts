@@ -85,6 +85,8 @@ export interface ReplayDeps {
   deckY?: (x: number, z: number) => number;
   /** Optional: the circuit barrier nearest (x, z): off = signed metres outside the barrier line (> 0 = behind it), top = its top height (wall + any fence). */
   barrierAt?: DirectorWorld['barrierAt'];
+  /** Optional: true when trees or tall grass stand between a camera and the car (trunks, crowns, verge grass at the lens). */
+  foliageBlocks?: DirectorWorld['foliageBlocks'];
   /** Optional: weather / time of day / wind / road water, recorded at the start and about once a second, replayed and restored. */
   env?: ReplayEnvHooks;
 }
@@ -148,6 +150,7 @@ export class Replay {
       inTunnel: this.d.inTunnel,
       deckY: this.d.deckY,
       barrierAt: this.d.barrierAt,
+      foliageBlocks: this.d.foliageBlocks,
     };
     const env = this.d.env;
     this.envTrack = new ReplayEnvTrack(1, new Set(env?.discrete ?? []), new Map(env?.wrap ?? []));
