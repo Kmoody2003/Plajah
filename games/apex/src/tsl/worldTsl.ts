@@ -1089,17 +1089,20 @@ export function createApexIronportTerrainTslMaterial(
   // the scanned cliff projected from three sides at a scale `inv` (1 / metres per repeat), blended by the surface normal: no smearing down a rock face
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const triA = abs(smoothN) as any, triW = triA.mul(triA).mul(triA).mul(triA); const triN = triW.div(max(float(1e-4), triW.x.add(triW.y).add(triW.z)));
+  // warped and tilted so the scan's bedding undulates and dips instead of repeating as level contour lines
+  const rWarp = tslNoise2(wp.xz.div(65.0)).mul(14.0).add(tslNoise2(wp.xz.div(19.0)).mul(4.2));
+  const rP = wp.add(vec3(rWarp.mul(0.7), rWarp.mul(0.9).add(wp.x.mul(0.11)).sub(wp.z.mul(0.07)), rWarp.mul(0.5)));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const triRock = (map: THREE.Texture, inv: number, off: number): any => tslTexture(map, wp.zy.mul(inv).add(off)).rgb.mul(triN.x)
-    .add(tslTexture(map, wp.xz.mul(inv).add(off)).rgb.mul(triN.y)).add(tslTexture(map, wp.xy.mul(inv).add(off)).rgb.mul(triN.z));
-  // photo rock: the mid scale carries the grain, the far scale breaks the tiling into ledges and buttresses; `tint` is the old painted rock, kept as weathering
+  const triRock = (map: THREE.Texture, inv: number, off: number): any => tslTexture(map, rP.zy.mul(inv).add(off)).rgb.mul(triN.x)
+    .add(tslTexture(map, rP.xz.mul(inv).add(off)).rgb.mul(triN.y)).add(tslTexture(map, rP.xy.mul(inv).add(off)).rgb.mul(triN.z));
+  // photo rock: the scanned cliff gives the light and shade only (it is orange sandstone; divided by its mean, 0.113 linear), the tint (the painted granite
+  // and basalt) gives the colour; the mid scale carries the grain, the far scale breaks the tiling into ledges and buttresses
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const photoRock = (tint: any, lumB: any): any => {
+  const photoRock = (tint: any): any => {
     if (!opts.rockMap) return tint;
-    const cMid = triRock(opts.rockMap, 1 / 13, 0), cFar = triRock(opts.rockMap, 1 / 97, 0.31);
-    const lFar = max(float(0.04), dot(cFar, vec3(0.333)));
-    const base = cMid.mul(mix(vec3(1.0), cFar.div(lFar), 0.35)).mul(float(0.45).add(lFar.mul(1.4))).mul(clamp(lumB.div(0.30), 0.78, 1.08));
-    return base.mul(mix(vec3(1.0), tint.div(max(float(0.05), dot(tint, vec3(0.333)))), 0.25));
+    const dMid = dot(triRock(opts.rockMap, 1 / 13, 0), vec3(0.333)).div(0.113);
+    const dFar = dot(triRock(opts.rockMap, 1 / 97, 0.31), vec3(0.333)).div(0.113);
+    return tint.mul(mix(float(1.0), dMid, 0.8)).mul(mix(float(1.0), dFar, 0.75)).mul(1.15);
   };
   const fade = float(1.0).sub(smoothstep(float(250.0), float(1500.0), camD));
   // Lean iGPU path: 4 cheap tslNoise2 calls + real tiled grass/forest/asphalt/pave textures -> photorealistic turf & soil with ~5x faster pixel shading!
@@ -1139,13 +1142,14 @@ export function createApexIronportTerrainTslMaterial(
 
     // Steep coastal basalt cliffs + alpine snow (reusing macro/micro + 1 strata noise)
     const slopeRaw = float(1.0).sub(smoothN.y);
-    const steep = smoothstep(float(0.20), float(0.46), slopeRaw);
+    const altK = smoothstep(float(140.0), float(320.0), wp.y);   // high in the range rock starts on gentler slopes (see the full shader)
+    const steep = smoothstep(mix(float(0.20), float(0.06), altK), mix(float(0.46), float(0.22), altK), slopeRaw);
     const lumB = luminance(col);
     const snowMask = smoothstep(float(0.68), float(0.88), lumB).mul(smoothstep(float(220.0), float(340.0), wp.y));
     const rockAmt = steep.mul(float(1.0).sub(snowMask)).mul(float(1.0).sub(road));
     const strata = tslNoise2(vec2(wp.y.mul(0.28).add(macro.mul(3.5)), wp.x.sub(wp.z).div(55.0)));
     const rockC = photoRock(mix(vec3(0.09, 0.095, 0.105), vec3(0.23, 0.22, 0.20), strata.mul(0.65).add(micro.mul(0.35)))
-      .mul(clamp(lumB.div(0.32), 0.65, 1.05)), lumB);
+      .mul(clamp(lumB.div(0.32), 0.65, 1.05)));
     col = mix(col, rockC, rockAmt);
 
     // City sidewalks, curbs & asphalt roads (reusing single asphaltMap fetch + paveMap fetch)
@@ -1234,7 +1238,10 @@ export function createApexIronportTerrainTslMaterial(
   // Dramatic dark Lake Superior basalt/granite coastal cliffs + mossy ledges
   const warpLo = tslNoise2(wp.xz.div(65.0)).mul(14.0).add(tslNoise2(wp.xz.div(19.0)).mul(4.2));
   const slopeRaw = float(1.0).sub(smoothN.y);
-  const steep = smoothstep(float(0.20), float(0.46), slopeRaw.add(tslNoise2(wp.xz.div(24.0)).sub(0.5).mul(0.10)));
+  // high in the range bare rock starts on gentler slopes (about 20 degrees at 320 m and up, against 37 at the coast): the 20-35 degree mountainsides
+  // were left to the satellite photo, which stretches into a smooth tan smear at that height
+  const altK = smoothstep(float(140.0), float(320.0), wp.y);
+  const steep = smoothstep(mix(float(0.20), float(0.06), altK), mix(float(0.46), float(0.22), altK), slopeRaw.add(tslNoise2(wp.xz.div(24.0)).sub(0.5).mul(0.10)));
   const lumB = luminance(col);
   const snowMask = smoothstep(float(0.68), float(0.88), lumB).mul(smoothstep(float(220.0), float(340.0), wp.y));
   const rockAmt = steep.mul(float(1.0).sub(snowMask)).mul(float(1.0).sub(road));
@@ -1255,7 +1262,7 @@ export function createApexIronportTerrainTslMaterial(
   const mossK = smoothstep(float(0.54), float(0.78), smoothN.y.add(crag.sub(0.5).mul(0.22)))
     .mul(smoothstep(float(260.0), float(130.0), wp.y))
     .mul(float(1.0).sub(smoothstep(float(10.0), float(4.0), wp.y)));
-  rockC = mix(photoRock(rockC, lumB), vec3(0.06, 0.10, 0.045), mossK.mul(0.55));
+  rockC = mix(photoRock(rockC), vec3(0.06, 0.10, 0.045), mossK.mul(0.55));
   col = mix(col, rockC, rockAmt);
 
   // City streets, concrete sidewalks, curbs & urban parcels/plazas/lawns beyond the track

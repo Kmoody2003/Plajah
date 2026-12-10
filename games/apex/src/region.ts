@@ -869,11 +869,11 @@ const terrO = { value: new THREE.Vector2(0, 0) };                         // wor
 const terrV = { value: new THREE.Vector2(16512, 9216) };                  // world size of the height grid, for sampling the land class map
 const classTex = new THREE.TextureLoader().load('/games/apex/region/landclass.png');
 classTex.colorSpace = THREE.NoColorSpace; classTex.minFilter = THREE.LinearFilter; classTex.generateMipmaps = false;
-// the mountains' rock: a photo-scanned cliff (albedo + normal) and a rock face for the close-up grain (Poly Haven, CC0; shipped with Ravencrest)
+// the mountains' rock: a photo-scanned cliff (albedo + normal) and a rock face for the close-up grain (Poly Haven cliff_side and rock_face, CC0)
 const rockTex = (() => {
-  const L = new THREE.TextureLoader(), base = '/games/ravencrest/assets/polyhaven/textures/';
+  const L = new THREE.TextureLoader(), base = BASE + 'rock/';
   const ld = (f: string, srgb: boolean): { value: THREE.Texture } => { const t = L.load(base + f); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return { value: t }; };
-  return { a: ld('cliff_side/diff_1k.jpg', true), b: ld('rock_face/diff_1k.jpg', true), n: ld('cliff_side/nor_gl_1k.jpg', false) };
+  return { a: ld('cliff_diff.jpg', true), b: ld('face_diff.jpg', true), n: ld('cliff_nrm.jpg', false) };
 })();
 function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
   m.userData.__playkitWebglGi = true;
@@ -1136,7 +1136,10 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
         // Dramatic dark coastal basalt & granite cliffs: irregular domain-warped oblique strata, vertical crag fissures, crevice AO & mossy ledges (zero flat diamonds or tan Venetian blinds)
         float warpLo = tNoise(vWPos.xz / 65.0) * 14.0 + tNoise(vWPos.xz / 19.0) * 4.2;
         float slopeRaw = 1.0 - smoothN.y;
-        float steep = smoothstep(0.20, 0.46, slopeRaw + (tNoise(vWPos.xz / 24.0) - 0.5) * 0.10);
+        // high in the range bare rock starts on gentler slopes (about 20 degrees at 320 m and up, against 37 at the coast): the 20-35 degree mountainsides
+        // were left to the satellite photo, which stretches into a smooth tan smear at that height
+        float altK = smoothstep(140.0, 320.0, vWPos.y);
+        float steep = smoothstep(mix(0.20, 0.06, altK), mix(0.46, 0.22, altK), slopeRaw + (tNoise(vWPos.xz / 24.0) - 0.5) * 0.10);
         float lumB = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         float snowMask = smoothstep(0.68, 0.88, lumB) * smoothstep(220.0, 340.0, vWPos.y);
         float rockAmt = steep * (1.0 - snowMask) * (1.0 - road);
@@ -1148,20 +1151,22 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
           float strata = smoothstep(0.15, 0.85, tNoise(vec2(yStrata * 0.85, (vWPos.x - vWPos.z) / 55.0)));
           float blot = tNoise(vec2(vWPos.x - vWPos.z, vWPos.y * 0.4) / 28.0);
           vec3 tw = pow(abs(smoothN), vec3(4.0)); tw /= max(1e-4, tw.x + tw.y + tw.z);
-          vec3 P = vWPos + vec3(warpLo * 0.7, 0.0, warpLo * 0.5);
+          // warp and tilt the projection so the scan's bedding undulates and dips instead of repeating as level contour lines every 13 m
+          vec3 P = vWPos + vec3(warpLo * 0.7, warpLo * 0.9 + dot(vWPos.xz, vec2(0.11, -0.07)), warpLo * 0.5);
           vec3 cMid = texture2D(tRockA, P.zy / 13.0).rgb * tw.x + texture2D(tRockA, P.xz / 13.0).rgb * tw.y + texture2D(tRockA, P.xy / 13.0).rgb * tw.z;
           vec3 cFar = texture2D(tRockA, P.zy / 97.0 + 0.31).rgb * tw.x + texture2D(tRockA, P.xz / 97.0 + 0.31).rgb * tw.y + texture2D(tRockA, P.xy / 97.0 + 0.31).rgb * tw.z;
-          float lFar = max(0.04, dot(cFar, vec3(0.333)));
-          vec3 rockC = cMid * mix(vec3(1.0), cFar / lFar, 0.35) * (0.45 + 1.4 * lFar);
+          // the scan is orange sandstone, so only its light and shade are used (divided by its mean, 0.113 linear); the colour is Superior granite and basalt
+          float dMid = dot(cMid, vec3(0.333)) / 0.113, dFar = dot(cFar, vec3(0.333)) / 0.113;
+          vec3 tone = mix(vec3(0.075, 0.080, 0.088), vec3(0.20, 0.196, 0.19), smoothstep(0.25, 0.75, tNoise(P.xz / 140.0) * 0.6 + strata * 0.4));
+          tone = mix(tone, vec3(0.23, 0.18, 0.14), smoothstep(0.5, 0.85, blot) * 0.6);                        // iron-stained bands of the same rock
+          vec3 rockC = tone * mix(1.0, dMid, 0.8) * mix(1.0, dFar, 0.75);
           float nearK = 1.0 - smoothstep(110.0, 360.0, camD);
           if (nearK > 0.01) {
             vec3 cNear = texture2D(tRockB, P.zy / 3.4).rgb * tw.x + texture2D(tRockB, P.xz / 3.4).rgb * tw.y + texture2D(tRockB, P.xy / 3.4).rgb * tw.z;
-            rockC = mix(rockC, rockC * cNear / max(0.04, dot(cNear, vec3(0.333))), 0.45 * nearK);
+            rockC *= mix(1.0, dot(cNear, vec3(0.333)) / 0.072, 0.5 * nearK);                                   // close-up grain (rock-face scan, mean 0.072)
           }
-          rockC *= mix(vec3(0.94, 0.97, 1.02), vec3(1.10, 0.98, 0.84), smoothstep(0.42, 0.82, blot) * 0.8);     // iron-stained and grey bands of the same rock
-          rockC *= 0.84 + 0.30 * strata;                                                                       // bedding
           rockC *= clamp(lumB / 0.30, 0.78, 1.08);                                                             // keep the satellite's broad light and shade
-          float crev = smoothstep(0.03, 0.16, dot(cMid, vec3(0.333)));                                         // the scan's dark cracks and overhangs
+          float crev = smoothstep(0.35, 1.1, dMid);                                                            // the scan's dark cracks and overhangs
           // Dark evergreen moss and lichen on the gentler shelves below the snowline
           float mossK = smoothstep(0.54, 0.78, smoothN.y + (tNoise(P.xz / 11.0) - 0.5) * 0.22) * smoothstep(260.0, 130.0, vWPos.y) * (1.0 - smoothstep(10.0, 4.0, vWPos.y));
           rockC = mix(rockC, vec3(0.06, 0.10, 0.045) * (0.7 + 0.6 * crev), mossK * 0.55);
@@ -1281,7 +1286,7 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
       }`);
     m.userData.shader = sh;
   };
-  m.customProgramCacheKey = () => 'apex-terrain-detail-pkgi-v3';
+  m.customProgramCacheKey = () => 'apex-terrain-detail-pkgi-v6';
 }
 
 let composer: EffectComposer | null = null;

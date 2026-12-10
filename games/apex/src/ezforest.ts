@@ -102,7 +102,9 @@ function makeVariants(): Variant[] {
       ];
   for (const [speciesId, seed] of PLAYKIT_APEX_SPECIES) {
     try {
-      const grown = buildPlaykitGrownTreeVariantMeshes(speciesId, seed, 120, true);   // thinned for the triangle budget, clusters grown to keep the crown full
+      const grown = buildPlaykitGrownTreeVariantMeshes(speciesId, seed, 120, true, 1.4);   // thinned for the triangle budget, clusters grown to keep the crown full;
+      // 1.4x: the grown oak and maple carry about half the leaf area of the ez-tree broadleaves (4.5-5.7 vs 7-11 per unit tree), so their fine branches showed
+      // through as bare trees close up; 1.4 linear (about 2x area) brings them level
       if (!grown) continue;
       VARIANTS.push({
         conifer: grown.conifer,
