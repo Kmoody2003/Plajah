@@ -63,7 +63,8 @@ export function templatesForKind(gallery: ReadonlyArray<TemplateLike>, kind: Art
 
 /** Pick the page of a template that works as an article opener. */
 export function openerPage(t: TemplateLike): TemplateLike['pages'][number] | undefined {
-  const rank = (label: string) => /feature opener|article|cover/i.test(label) ? (/feature opener/i.test(label) ? 0 : /article/i.test(label) ? 1 : 2) : 9;
+  // News layouts open on a FRONT PAGE (broadsheet) or GUIDE COVER (buyer's guide); they rank with FEATURE OPENER.
+  const rank = (label: string) => /feature opener|front page|guide cover/i.test(label) ? 0 : /article/i.test(label) ? 1 : /cover/i.test(label) ? 2 : 9;
   return [...t.pages].sort((a, b) => rank(a.label) - rank(b.label))[0];
 }
 
@@ -150,22 +151,48 @@ export function bylineText(a: ArticleLike): string {
   return parts.join('  ·  ');
 }
 
-/** Fill a template page's slots with the article. Slots are found by templateRole, never by position. */
+/** Article covers are 16:9 (the cover frame is 720x405); centre-crop that to the well's shape so it fills without stretching. */
+const COVER_W = 1600, COVER_H = 900;
+function coverCrop(w: number, h: number): NonNullable<TelaVectorObject['sourceCrop']> {
+  const k = Math.min(COVER_W / Math.max(1, w), COVER_H / Math.max(1, h)), cw = w * k, ch = h * k;
+  return { x: (COVER_W - cw) / 2, y: (COVER_H - ch) / 2, width: cw, height: ch, sourceWidth: COVER_W, sourceHeight: COVER_H };
+}
+
+/**
+ * Fill a template page's slots with the article. Slots are found by templateRole, never by position.
+ * Openers with their own KICKER / BYLINE / DATELINE slots (the news layouts) get section, author and date
+ * in those, and their LABEL becomes the read time; older templates keep the combined LABEL line.
+ * The first HERO well takes the cover image.
+ */
 export function fillTemplateObjects(objects: ReadonlyArray<TelaVectorObject>, a: ArticleLike): TelaVectorObject[] {
-  let headline = false; let deck = false; let label = false;
+  const seen = new Set<string>();
+  const first = (role: string) => (seen.has(role) ? false : (seen.add(role), true));
+  const hasByline = objects.some(o => o.kind === 'TEXT' && o.templateRole === 'BYLINE');
+  const dateline = a.dateline || (a.timestamp ? apDate(a.timestamp) : '');
   const out: TelaVectorObject[] = [];
   for (const o of objects) {
     const c: TelaVectorObject = { ...o, id: o.id };
+    const r = c.templateRole;
     if (c.kind === 'TEXT') {
-      if (c.templateRole === 'HEADLINE' && !headline) { c.text = a.title; headline = true; }
-      else if (c.templateRole === 'DECK' && !deck) { c.text = a.subtitle || ''; deck = true; if (!a.subtitle) continue; }
-      else if (c.templateRole === 'LABEL' && !label) { c.text = [a.category, bylineText(a)].filter(Boolean).join('  ·  '); label = true; }
-      else if (c.templateRole === 'BODY' || c.templateRole === 'CAPTION' || c.templateRole === 'FOLIO') continue; // body lives in the Writer frames
+      if (r === 'HEADLINE' && first(r)) c.text = a.title;
+      else if (r === 'DECK' && first(r)) { if (!a.subtitle) continue; c.text = a.subtitle; }
+      else if (r === 'KICKER' && first(r)) { if (!a.category) continue; c.text = a.category; }
+      else if (r === 'BYLINE' && first(r)) { if (!a.authorName) continue; c.text = `By ${a.authorName}`; }
+      else if (r === 'DATELINE' && first(r)) { if (!dateline) continue; c.text = dateline; }
+      else if (r === 'LABEL' && first(r)) c.text = hasByline ? `${readMinutes(wordCount(articlePlainText(a.blocks)))} min read` : [a.category, bylineText(a)].filter(Boolean).join('  ·  ');
+      else if (r === 'BODY' || r === 'CAPTION' || r === 'FOLIO') continue; // body lives in the Writer frames
+    } else if (r === 'HERO' && a.coverImage && first(r)) {
+      c.kind = 'IMAGE'; c.sourceImageSrc = a.coverImage; c.fill = 'none'; c.stroke = 'none'; c.strokeWidth = 0; c.sourceCrop = coverCrop(c.w, c.h);
+      c.objectLabel = a.coverCredit ? `Cover. ${a.coverCredit}` : 'Cover';
     }
     out.push(c);
   }
   return out;
 }
+
+/** True when a filled masthead already shows the cover in its HERO well, so no separate cover frame is needed. */
+export const mastheadHasCover = (objects: ReadonlyArray<TelaVectorObject>, a: ArticleLike) =>
+  !!a.coverImage && objects.some(o => o.kind === 'IMAGE' && o.templateRole === 'HERO' && o.sourceImageSrc === a.coverImage);
 
 function builtInMasthead(a: ArticleLike, palette: string[]): { objects: TelaVectorObject[]; w: number; h: number } {
   const [paper = '#FBF8F2', ink = '#16130F', accent = '#B3261E'] = palette;
@@ -224,7 +251,7 @@ export function buildArticleTelaDoc(a: ArticleLike, opts: BuildOptions = {}): Te
   add({ id: `${docId}:f:masthead`, w: mast.w, h: mast.h, deviceIds: [mid], label: 'Masthead' });
 
   // cover photo (template image slots hold placeholder art; the real cover is its own media frame)
-  if (a.coverImage) {
+  if (a.coverImage && !mastheadHasCover(mast.objects, a)) {
     const cid = `${docId}:cover`;
     devices[cid] = { id: cid, type: 'MEDIA', kind: 'IMAGE', name: a.coverCredit ? `Cover. ${a.coverCredit}` : 'Cover', src: a.coverImage, mimeType: '', size: 0, width: ARTICLE_FRAME_W, height: 405 } as TelaMediaDevice;
     add({ id: `${docId}:f:cover`, w: ARTICLE_FRAME_W, h: 405, deviceIds: [cid], label: 'Cover' });
