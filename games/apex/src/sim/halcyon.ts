@@ -160,6 +160,8 @@ export const HANGAR_SPOTS: GaSpot[] = [{ id: 'HG1', kind: 'pelican', x: -2015, z
 
 // ---- where things are, for the HUD, the camera, the satnav and the labels ----
 export const LABEL_AT: P2 = [-4200, 4040];
+/** the airport's substation: landside between the west economy lot and the rail station, north of the terminal ring; both feeders reach it underground (overhead lines can't cross the approaches) */
+export const SUBSTATION: P2 = [-4850, 3880];
 export const DRIVE_SPAWN = { p: [-5440, 3990] as P2, q: [-5200, 3950] as P2 };
 export const CAMERA = {
   overview: { cam: [-5300, 260, 3420] as [number, number, number], at: [-4000, 15, 4060] as [number, number, number] },

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { layoutHalcyon, AirportSim, toWorld } from '../src/sim/airport';
 import { GaTraffic } from '../src/sim/gaTraffic';
-import { airportKeepOut } from '../src/sim/airfieldClear';
-import { BUILDINGS, LOTS, ROADS, RUNWAYS, STANDS, landsideSites, lifeBuildings, lifePlaceName } from '../src/sim/halcyon';
+import { airportKeepOut, blocksAirfield } from '../src/sim/airfieldClear';
+import { BUILDINGS, LOTS, ROADS, RUNWAYS, STANDS, SUBSTATION, landsideSites, lifeBuildings, lifePlaceName } from '../src/sim/halcyon';
 import { classify, jobsFor } from '../src/life/buildings';
 
 const L = layoutHalcyon(35);
@@ -111,4 +111,16 @@ test('Halcyon: the airport is a workplace in the life sim', () => {
     assert.ok(lifePlaceName(b.slug), 'named');
   }
   assert.equal(classify('kipt-rcc').label, 'Rental car centre');
+});
+
+test('Halcyon: the airport substation stands landside, clear of the fence, the approaches, the lots and the roads', () => {
+  const [x, z] = SUBSTATION, hw = 22, hd = 17;                                    // the yard utilities.ts draws (44 × 34 m)
+  const K = airportKeepOut(L);
+  for (const [dx, dz] of [[-hw, -hd], [hw, -hd], [-hw, hd], [hw, hd], [0, 0]]) assert.ok(K.sd(x + dx, z + dz) > 20, 'outside the fence');
+  assert.ok(!blocksAirfield(K, x, z, 25, 12), 'its gantries are under the approach surfaces');
+  for (const s of landsideSites()) assert.ok(x + hw < s.x0 || x - hw > s.x1 || z + hd < s.z0 || z - hd > s.z1, 'not on a lot or site');
+  for (const r of ROADS) for (let i = 0; i < r.xz.length - 1; i++) {
+    const a = r.xz[i], b = r.xz[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2));
+    assert.ok(Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) > Math.hypot(hw, hd) + r.half, `clear of ${r.id}`);
+  }
 });

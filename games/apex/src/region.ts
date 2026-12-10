@@ -175,7 +175,7 @@ import { featuresToSim, type UserMapData } from './sim/data';
 import { levelCrossingPatches, overpassPatches, railCorridors } from './sim/rail';
 import { clockText } from './sim/timetable';
 import { layoutAirport, layoutHalcyon } from './sim/airport';
-import { CAMERA as KIPT_CAM, DRIVE_SPAWN as KIPT_SPAWN, KIPT, LABEL_AT as KIPT_AT, RUNWAYS as KIPT_RUNWAYS, landsideRoads as kiptRoads, landsideSites as kiptSites } from './sim/halcyon';
+import { SUBSTATION as KIPT_SUBSTATION, CAMERA as KIPT_CAM, DRIVE_SPAWN as KIPT_SPAWN, KIPT, LABEL_AT as KIPT_AT, RUNWAYS as KIPT_RUNWAYS, landsideRoads as kiptRoads, landsideSites as kiptSites } from './sim/halcyon';
 import { airportKeepOut, blocksAirfield, keepOut, routeAround, sdBox, type KeepBox, type KeepOut } from './sim/airfieldClear';
 import { designAirfield } from './air/airfield';
 import { buildPortDistrict, carvePlatform, inPort, type PortData } from './portDistrict';
@@ -2246,6 +2246,7 @@ let simLayer: SimLayer | null = null;
 let airfieldKeeps: KeepOut[] = [];
 /** the terminals: landside, outside the fence, but no other building on their site */
 let airfieldSites: KeepBox[] = [];
+let kiptOn = false;                                   // Halcyon is built from sim/halcyon.ts (no runway drawn in the map editor)
 const airfieldBlocked = (x: number, z: number, r: number, h: number): boolean => airfieldKeeps.some((K) => blocksAirfield(K, x, z, r, h, airfieldSites));
 /** on the railway's ground: the bed (and 4 m) wherever the line is on the ground, on a viaduct or in a shallow box; deep tunnels leave the surface free (built on first use, once the rails are planned) */
 let railKeep: ((x: number, z: number) => boolean) | null = null;
@@ -2356,6 +2357,8 @@ function inBuiltZone(x: number, z: number): boolean {
   }
   return false;
 }
+/** inside a substation's fenced yard (44 × 34 m, utilities.ts) with a margin: no trees or grass grow there */
+const inSubstation = (x: number, z: number, m: number): boolean => !!utilData?.substations.some((s) => Math.abs(x - s.x) < 22 + m && Math.abs(z - s.z) < 17 + m);
 function vegOk(x: number, z: number, extra = 0): boolean {
   if (extra === 0 && !growable(x, z, 6.5, 2.5, true)) return false;
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.6 + extra) || countryScenes.dirtNear(x, z, 0.9 + extra))) return false;
@@ -2365,6 +2368,7 @@ function vegOk(x: number, z: number, extra = 0): boolean {
   if (civicNear && civicNear(x, z, 10 + extra)) return false;
   if (portData && inPort(portData, x, z, 14 + extra)) return false;
   if (utilData && inPort({ platform: utilData.platform } as PortData, x, z, 14 + extra)) return false;
+  if (inSubstation(x, z, 6 + extra)) return false;
   if (simLayer && simLayer.near(x, z, 7 + extra)) return false;
   if (townWalks && townWalks.near(x, z, extra)) return false;
   if (parkingLots && parkingLots.near(x, z, 3 + extra)) return false;
@@ -2389,6 +2393,7 @@ function grassOk(x: number, z: number): boolean {
   if (civicNear && civicNear(x, z, 6.5)) return false;
   if (portData && inPort(portData, x, z, 10)) return false;
   if (utilData && inPort({ platform: utilData.platform } as PortData, x, z, 10)) return false;
+  if (inSubstation(x, z, 0)) return false;
   if (simLayer && simLayer.near(x, z, 4.5)) return false;
   if (townWalks && townWalks.near(x, z, 0.2)) return false;
   if (parkingLots && parkingLots.near(x, z, 1.2)) return false;
@@ -9271,6 +9276,7 @@ async function boot(): Promise<void> {
       if (L) {
         airfieldKeeps.push(airportKeepOut(L));
         if (L.halcyon) {
+          kiptOn = true;
           for (const s of kiptSites()) airfieldSites.push({ cx: (s.x0 + s.x1) / 2, cz: (s.z0 + s.z1) / 2, ax: 1, az: 0, hw: (s.x1 - s.x0) / 2, hd: (s.z1 - s.z0) / 2 });
           if (!countryNet) countryNet = { roads: [] };
           for (const r of kiptRoads()) countryNet.roads.push({ kind: 'paved', xz: r.xz.map((q) => [q[0], q[1]]), half: r.half, airfieldAccess: true } as typeof countryNet.roads[number]);
@@ -9304,6 +9310,19 @@ async function boot(): Promise<void> {
     }
   };
   for (const sub of utilData?.substations ?? []) pushOffAirfield(sub, 45);
+  if (utilData && airfieldKeeps.length) {
+    // near an airfield the power lines go underground, as they do at real airports: a pylon inside the fence or tall enough to break an approach
+    // surface is not built (nor its spans), so each line ends at its last clear tower; a pylon left with no wires goes too. Before this, the towers
+    // were nudged sideways onto the terminal frontage and the lines still crossed the midfield and ran along 09L's approach.
+    const U = utilData, gone = U.pylons.map((p) => airfieldBlocked(p.x, p.z, 6, p.h));
+    let spans = U.spans.filter(([a, b]) => !gone[a] && !gone[b]);
+    U.pylons.forEach((_, i) => { if (!gone[i] && !spans.some(([a, b]) => a === i || b === i) && U.spans.some(([a, b]) => a === i || b === i)) gone[i] = true; });
+    spans = spans.filter(([a, b]) => !gone[a] && !gone[b]);
+    const idx: number[] = []; let n = 0; U.pylons.forEach((_, i) => { idx[i] = gone[i] ? -1 : n++; }); const kept = U.pylons.filter((_, i) => !gone[i]);
+    if (kept.length < U.pylons.length) console.log('pylons underground near the airfields', U.pylons.length - kept.length);
+    U.pylons = kept; U.spans = spans.map(([a, b]) => [idx[a], idx[b]]);
+    if (kiptOn) { const s = U.substations.find((q) => q.name === 'airport'); if (s) { s.x = KIPT_SUBSTATION[0]; s.z = KIPT_SUBSTATION[1]; } }
+  }
   for (const py of utilData?.pylons ?? []) pushOffAirfield(py, 6);
   { const us2 = await fetch(BASE + 'utility_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null); if (us2) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...us2.roads); } }
   { const ps = await fetch(BASE + 'port_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null); if (ps) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...ps.roads); } }
