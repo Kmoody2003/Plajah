@@ -2,6 +2,7 @@ import { type P2, Grid, distToPoly } from './geom';
 import type { AirportLayout } from './airport';
 import type { RailProfile } from './railProfile';
 import { GRID } from '../grid';
+import { landsideRoads, landsideSites } from './halcyon';
 
 /**
  * Cut and fill: grade the height map (metres, 1 sample per `mpp`) for railway beds and the airfield before the terrain is meshed,
@@ -57,13 +58,24 @@ function footprint(L: AirportLayout): ((x: number, z: number) => number)[] {
   if (L.apron.length >= 3) sh.push((x, z) => distToPoly(L.apron, x, z));
   if (L.terminal.length >= 3) sh.push((x, z) => Math.max(0, distToPoly(L.terminal, x, z) - 70));
   for (const h of L.hangars) if (h.length >= 3) sh.push((x, z) => Math.max(0, distToPoly(h, x, z) - 50));
+  if (L.halcyon) {
+    // the other runways, every apron, building and landside site (garages, lots, the rental centre, the terminal roads)
+    for (const R of L.runways.slice(1)) {
+      const rh = R.use === 'ga' ? 90 : hw, re = R.use === 'ga' ? 150 : ext;
+      sh.push((x, z) => { const u = (x - R.a[0]) * R.ux + (z - R.a[1]) * R.uz, v = (x - R.a[0]) * R.vx + (z - R.a[1]) * R.vz; return Math.hypot(Math.max(0, -re - u, u - (R.len + re)), Math.max(0, Math.abs(v) - rh, v - (R.taxiV + 40))); });
+    }
+    for (const a of L.aprons) if (a.length >= 3) sh.push((x, z) => distToPoly(a, x, z));
+    for (const b of [...L.buildings, ...landsideSites()]) sh.push((x, z) => Math.hypot(Math.max(0, b.x0 - x, x - b.x1), Math.max(0, b.z0 - z, z - b.z1)));
+    for (const r of landsideRoads()) if (r.id !== 'kipt-freeway' && r.id !== 'kipt-east-access') for (let i = 0; i < r.xz.length - 1; i++) { const a = r.xz[i], b = r.xz[i + 1]; sh.push((x, z) => { const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2)); return Math.max(0, Math.hypot(a[0] + dx * k - x, a[1] + dz * k - z) - r.half - 6); }); }
+  }
   return sh;
 }
 
 /** level the airfield; returns the field elevation (metres) and sets it on the layout */
 export function carveAirport(heights: Float32Array, W: number, H: number, mpp: number, L: AirportLayout, reach = 150): number {
   const sh = footprint(L);
-  const allPts: P2[] = [L.a, L.b, ...L.taxiways.flat(), ...L.apron, ...L.terminal, ...L.hangars.flat()];
+  const allPts: P2[] = [L.a, L.b, ...L.taxiways.flat(), ...L.apron, ...L.terminal, ...L.hangars.flat(), ...L.runways.flatMap((r) => [r.a, r.b]), ...L.aprons.flat()];
+  if (L.halcyon) for (const s of landsideSites()) allPts.push([s.x0, s.z0], [s.x1, s.z1]);
   let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
   for (const p of allPts) { mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mnz = Math.min(mnz, p[1]); mxz = Math.max(mxz, p[1]); }
   const pad = reach + 300;

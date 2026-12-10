@@ -5,6 +5,7 @@
 import { classify, isHome, jobsFor, shiftsFor, unitsFor, type Use } from './buildings';
 import { FIRST, LAST, LANES } from './names';
 import { hash, Rng } from './rng';
+import { lifePlaceName } from '../sim/halcyon';
 
 export interface BuildingIn { slug: string; x: number; z: number; w: number; d: number; h: number; rotY: number; bx?: number; bz?: number }
 export interface StreetIn { n: string; p: number[][] }
@@ -124,6 +125,7 @@ const placeName = (use: PlaceUse, label: string, street: string, rng: Rng, slug 
   const noun = SLUG_NOUN.find(([re]) => re.test(slug))?.[1];
   if (noun && use !== 'food' && use !== 'grocery') return `${st} ${noun}`;
   switch (use) {
+    case 'airport': return lifePlaceName(slug) ?? `${st} ${label}`;
     case 'food': return `${rng.pick(['The ', '', ''])}${st} ${rng.pick(['Diner', 'Café', 'Grill', 'Kitchen', 'Coney', 'Bakery', 'Pizza'])}`;
     case 'grocery': return `${st} ${rng.pick(['Market', 'Grocery', 'Fresh Foods'])}`;
     case 'church': return `${rng.pick(['St. Anne', 'Grace', 'Second Baptist', 'Holy Trinity', 'Mount Zion', 'St. Hyacinth', 'New Hope'])} ${rng.pick(['Church', 'Chapel'])}`;

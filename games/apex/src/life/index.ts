@@ -9,6 +9,7 @@ import { lifeExtras } from './places';
 import type { BuildingIn, Register, StreetIn } from './register';
 import { LANES as LANE_NAMES } from './names';
 import { regionJson } from '../regionJson';
+import { lifeBuildings } from '../sim/halcyon';
 
 export { LifeSim } from './lifeSim';
 export type { Whereabouts } from './lifeSim';
@@ -27,7 +28,7 @@ export interface LifeFiles {
 export function lifeFromFiles(f: LifeFiles, seed = 'apex-1'): LifeSim {
   const SUF = ['St', 'Ave', 'Dr', 'Ln', 'Ct', 'Way'];
   const lanes = (f.userStreets?.roads ?? []).map((r, i) => ({ n: `${LANE_NAMES[(i * 7 + 3) % LANE_NAMES.length]} ${SUF[i % SUF.length]}`, p: r.xz }));
-  const buildings = f.city.items, streets = [...f.streets, ...lanes];
+  const buildings = [...f.city.items, ...lifeBuildings()], streets = [...f.streets, ...lanes];
   const extras = lifeExtras({
     buildings, streets,
     waterfront: (f.zones?.zones ?? []).filter((z) => z.kind === 'waterfront').map((z) => ({ name: z.name, center: z.center })),
