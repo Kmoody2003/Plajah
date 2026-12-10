@@ -16,7 +16,7 @@ export interface CountryRoadLike {
   ramp?: boolean;
 }
 export interface CityRunLike { c: string; p: number[][]; n?: string }
-export interface ScenicLike { xz: number[][]; y?: number[]; surface?: string; name?: string }
+export interface ScenicLike { xz: number[][]; y?: number[]; surface?: string; name?: string; half?: number }
 
 export interface FinalNetworkInput {
   country: CountryRoadLike[];
@@ -72,14 +72,14 @@ export function finalNetwork(inp: FinalNetworkInput): NetRoad[] {
     out.push({ id: 'k' + i, cls: countryClass(r, inp.coastalXZ, inp.freewayXZ), pts: P(r.xz), half: r.half, ys: ysFromProfile(r.xz, r.prof), endPurpose: r.ends, bridges: (r as { over?: { x: number; z: number }[] }).over });
   });
   inp.city.forEach((r, i) => { if (r.p.length >= 2) out.push({ id: 'c' + i, cls: cityClass(r.c), pts: P(r.p), city: true }); });
-  (inp.scenic ?? []).forEach((r, i) => { if (r.xz.length >= 2) out.push({ id: 's' + i, cls: r.surface === 'paved' || !r.surface ? 'rural' : 'lane', pts: P(r.xz), ys: r.y && r.y.length === r.xz.length ? r.y : undefined }); });
+  (inp.scenic ?? []).forEach((r, i) => { if (r.xz.length >= 2) out.push({ id: 's' + i, cls: r.surface === 'paved' || !r.surface ? 'rural' : 'lane', pts: P(r.xz), half: r.half, ys: r.y && r.y.length === r.xz.length ? r.y : undefined }); });
   (inp.structures ?? []).forEach((xz, i) => {
     if (xz.length < 2) return;
     const a = xz[0], b = xz[xz.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 30));
     const over = Array.from({ length: n + 1 }, (_, k) => ({ x: a[0] + (b[0] - a[0]) * k / n, z: a[1] + (b[1] - a[1]) * k / n, r: 40 }));
     out.push({ id: 'x' + i, cls: 'freeway', pts: P(xz), bridges: over });
   });
-  (inp.hidden ?? []).forEach((r, i) => { if (r.xz.length >= 2) out.push({ id: 'h' + i, cls: r.surface === 'paved' ? 'rural' : 'lane', pts: P(r.xz) }); });
+  (inp.hidden ?? []).forEach((r, i) => { if (r.xz.length >= 2) out.push({ id: 'h' + i, cls: r.surface === 'paved' ? 'rural' : 'lane', pts: P(r.xz), half: r.half }); });
   return out;
 }
 

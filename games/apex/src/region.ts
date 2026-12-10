@@ -83,7 +83,7 @@ import { DriveInput } from './inputs';
 import { TrackKit } from './trackkit';
 import { buildPinewoodRallyCircuit } from './circuits/pinewoodRally';
 import { buildCliffRacewayCircuit } from './circuits/cliffRaceway';
-import { carveCliffRaceway, designCliffTrack, indexTrack, cliffSurface, type TrackDesign, type TrackIndex } from './circuits/cliffTrack';
+import { carveCliffRaceway, designCliffTrack, indexTrack, cliffSurface, TRACK_HALF, type TrackDesign, type TrackIndex } from './circuits/cliffTrack';
 import { alignCountryRoads, auditRoads, profileNear } from './countryRoadDesign';
 import { buildCountryScenes, carveCreek, creekLine, CREEK_WATER_HALF, type CountryScenes, type RoadNetwork, type Shoreline, carveShoreline } from './countryScenes';
 import { buildRuralOpenWorldDetail } from './ruralDetail';
@@ -108,6 +108,8 @@ import {
   type GradeClass,
   type SanitizeStats,
 } from './roadGrade';
+import { auditRoadEdges, type EdgeRoad } from './civil/edgeAudit';
+import { planVerges, vergeSection } from './civil/roadVerge';
 import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
 import { CompetitionEngine } from './racingAI';
@@ -5808,6 +5810,7 @@ function buildFurniture(): void {
       const sr = buildScenicRoads(scenicData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
       if (hiddenData.length) {
         const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
+        hiddenRails = hr.rails;
         hiddenInst = new HiddenRoads({ scene, banner: (t, k, ms) => showBanner(t, k, ms), discover: (k) => fishing.journal.discover(k), known: (k) => fishing.journal.data.discovered.includes(k) }, hiddenData);
         hiddenInst.onFind = (r) => {                                                     // found mid-session: on the map, the minimap and the satnav at once
           hiddenMapQueue.push({ xz: r.xz, kind: r.surface === 'gravel' ? 'dirt' : 'country', name: r.name }); festMap?.refresh();
@@ -5818,11 +5821,12 @@ function buildFurniture(): void {
           }
         };
       }
-      scenicRails = railIndex(sr.rails);
+      railList = [...sr.rails, ...hiddenRails]; scenicRails = railIndex(railList);
       const pavedPts = scenicData.filter((r) => r.surface === 'paved').flatMap((r) => r.xz.map((p) => ({ x: p[0], z: p[1] })));
       const gravelPts = scenicData.filter((r) => r.surface !== 'paved').flatMap((r) => r.xz.map((p) => ({ x: p[0], z: p[1] })));
       if (pavedPts.length) scenicPavedNear = makeCorridor(pavedPts);
       if (gravelPts.length) scenicGravelNear = makeCorridor(gravelPts);
+      scenicEdge = lineDistance([...scenicData, ...hiddenData].map((r) => ({ xz: r.xz, half: r.half, paved: r.surface === 'paved' })));
     }
     // the arch's road direction: the named scenic road (or any scenic road) nearest the arch, over +-2 samples
     const roadDir = (x: number, z: number, name?: string): [number, number] | null => {
@@ -6068,12 +6072,13 @@ function buildSurfGrid(): SurfGrid {
   const cell = 5, map = new Map<string, number[]>(), flat: number[] = [];
   for (const m of driveSurfaces) {
     m.updateMatrixWorld(true);
-    const pos = m.geometry.attributes.position, idx = m.geometry.index!;
+    const pos = m.geometry.attributes.position, idx = m.geometry.index;   // a non-indexed mesh (the verges) is its triangles in order
     const v = new THREE.Vector3();
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i < pos.count; i++) pts.push(v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld).clone());
-    for (let t = 0; t < idx.count; t += 3) {
-      const a = pts[idx.getX(t)], b = pts[idx.getX(t + 1)], c = pts[idx.getX(t + 2)];
+    const n = idx ? idx.count : pos.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const a = pts[idx ? idx.getX(t) : t], b = pts[idx ? idx.getX(t + 1) : t + 1], c = pts[idx ? idx.getX(t + 2) : t + 2];
       const id = flat.length / 9;
       flat.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
       const x0 = Math.floor(Math.min(a.x, b.x, c.x) / cell), x1 = Math.floor(Math.max(a.x, b.x, c.x) / cell);
@@ -6223,6 +6228,26 @@ let countryScenes: CountryScenes | null = null;                                 
 let rallyNear: ((x: number, z: number, r: number) => boolean) | null = null;         // the rally stage's gravel road
 let scenicPavedNear: ((x: number, z: number, r: number) => boolean) | null = null;   // paved scenic highways (Escarpment Circuit, Superior Range)
 let scenicGravelNear: ((x: number, z: number, r: number) => boolean) | null = null;  // gravel scenic passes
+/** the scenic and hidden roads by distance from their centre lines: the pavement within the half width, the gravel shoulders past it (scenicRoads.ts SHOULDER 1.6) */
+let scenicEdge: ((x: number, z: number) => { d: number; half: number; paved: boolean } | null) | null = null;
+let hiddenRails: RailSeg[] = [];
+/** every guardrail the car collides with (scenicRailHit): the scenic and hidden roads', then the verges' */
+let railList: RailSeg[] = [];
+/** a line set's nearest centre line to x,z within 12 m (10 m cells): its distance, half width and surface */
+function lineDistance(lines: { xz: number[][]; half: number; paved: boolean }[]): (x: number, z: number) => { d: number; half: number; paved: boolean } | null {
+  const C = 10, h = new Map<number, number[]>();
+  lines.forEach((l, li) => { for (let i = 0; i + 1 < l.xz.length; i++) { const [ax, az] = l.xz[i], [bx, bz] = l.xz[i + 1]; for (let cx = Math.floor((Math.min(ax, bx) - 12) / C); cx <= Math.floor((Math.max(ax, bx) + 12) / C); cx++) for (let cz = Math.floor((Math.min(az, bz) - 12) / C); cz <= Math.floor((Math.max(az, bz) + 12) / C); cz++) { const k = cx * 65536 + cz; let a = h.get(k); if (!a) { a = []; h.set(k, a); } a.push(li, i); } } });
+  return (x, z) => {
+    const a = h.get(Math.floor(x / C) * 65536 + Math.floor(z / C)); if (!a) return null;
+    let best = 12, bl = -1;
+    for (let k = 0; k < a.length; k += 2) {
+      const l = lines[a[k]], [ax, az] = l.xz[a[k + 1]], [bx, bz] = l.xz[a[k + 1] + 1], ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / L2)), d = Math.hypot(ax + ex * t - x, az + ez * t - z);
+      if (d - l.half < best) { best = d - l.half; bl = a[k]; }
+    }
+    return bl < 0 ? null : { d: best + lines[bl].half, half: lines[bl].half, paved: lines[bl].paved };
+  };
+}
 let venues: Venues | null = null;                                                      // the speedway, derby bowls, Ironport Arena and motocross courses (region/venues.json)
 let air: Air | null = null;                                                            // Meadowbrook Airfield: prop planes, a helicopter, skydiving (region/airfield.json)
 let wild: Wild | null = null;                                                          // off-road trails (4x4, enduro, walking), marsh boardwalks and marshes (region/trails.json)
@@ -6231,6 +6256,7 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
   { const vs = venues?.surfaceAt(x, z); if (vs) return vs; }                         // the venues set their own (oval asphalt, mud, dirt, sand)
   { const ws = wild?.surfaceAt(x, z); if (ws) return ws; }                             // dirt on the motor trails, bog in the marshes
   if (air?.paving(x, z)) return 'asphalt';                                             // the airfield's runway, taxiway and apron
+  if (vergeGravelAt?.(x, z)) return 'gravel';                                           // the verges' gravel shoulders (civil/roadVerge.ts)
   // roads and pavement from the baked street mask, the coastal highway and the city circuit corridor, beach sand near the water, grass elsewhere
   if (roadMask) {
     const u = (x - maskVec.x) / maskVec.z, v = (z - maskVec.y) / maskVec.w;
@@ -6250,8 +6276,15 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
     if (best < 80) return 'asphalt';
   }
   if (cliffNear && cliffNear(x, z, 6.6)) return 'asphalt';
-  if (scenicPavedNear && scenicPavedNear(x, z, 6.4)) return 'asphalt';
-  if (scenicGravelNear && scenicGravelNear(x, z, 6.0)) return 'gravel';
+  if (scenicEdge) {
+    // the scenic roads: pavement (or the gravel passes' gravel) across the carriageway, gravel on the 1.6 m shoulders
+    const e = scenicEdge(x, z);
+    if (e && e.d <= e.half + 0.1) return e.paved ? 'asphalt' : 'gravel';
+    if (e && e.d <= e.half + 1.75) return 'gravel';
+  } else {
+    if (scenicPavedNear && scenicPavedNear(x, z, 6.4)) return 'asphalt';
+    if (scenicGravelNear && scenicGravelNear(x, z, 6.0)) return 'gravel';
+  }
   if (rallyNear && rallyNear(x, z, 5.2)) return 'gravel';
   if (bridgeNear && bridgeNear(x, z, 10)) return 'asphalt';
   if (indNear && indNear(x, z, 7.2)) return 'asphalt';
@@ -6604,6 +6637,156 @@ function freeRoamBarrierHit(s: DriveState): boolean {
 }
 /** the scenic roads' guardrails are solid on every drive (a car that runs wide on a viaduct or a mountain bend scrapes the rail instead of dropping off) */
 let scenicRails: Map<number, RailSeg[]> | null = null;
+/** what a car stands on at x,z given the height it is at (groundH with that hint) */
+function groundAtHint(x: number, z: number, h: number): number { const g = groundYHint; groundYHint = h; const y = groundH(x, z); groundYHint = g; return y; }
+/** a guardrail of the scenic or hidden roads, or of the verges, within 0.7 m of x,z */
+function railNear(x: number, z: number): boolean {
+  const l = scenicRails?.get((Math.floor(x / 10) + 4096) * 8192 + (Math.floor(z / 10) + 4096));
+  return !!l?.some((g) => { const ex = g.bx - g.ax, ez = g.bz - g.az, L2 = ex * ex + ez * ez || 1, t = ((x - g.ax) * ex + (z - g.az) * ez) / L2; return t > -0.05 && t < 1.05 && Math.hypot(g.ax + ex * t - x, g.az + ez * t - z) < 0.7; });
+}
+const ROAD_HALF: Record<string, number> = { freeway: 10, highway: 6.4, arterial: 7, ramp: 4.2, street: 4.25, rural: 3.6, lane: 2.6, drive: 2 };
+/** the roads whose edges the verge and the edge audit look at: every country, rural and scenic road (not the city's kerbed streets, not driveways) and the
+ *  circuits on roads of their own (the Superior and the Escarpment are scenic roads, the Grand Circuit city streets) */
+function edgeRoads(cls?: string[]): EdgeRoad[] {
+  const roads: EdgeRoad[] = (finalRoads ?? []).filter((r) => !r.city && r.cls !== 'drive' && (!cls || cls.includes(r.cls))).map((r) => ({ id: r.id, pts: r.pts, half: r.half ?? ROAD_HALF[r.cls] ?? 3.6, cls: r.id[0] === 's' || r.id[0] === 'h' ? 'scenic' : r.cls, bridges: r.bridges }));
+  for (const [id, c] of Object.entries(meta?.circuits ?? {}) as [string, { xz?: number[][] }][]) {
+    // not the venues' own tracks: the speedway's banking and the motocross and supercross jumps are built to be what they are (venues carve them)
+    if (!c?.xz || c.xz.length < 2 || /superior|escarpment|ironport_grand|speedway|^moto_|_sx$/.test(id) || (cls && !cls.includes('circuit'))) continue;
+    // the cliff raceway is laid along its engineered line (the survey points stray up to 14 m off it), 14 m of asphalt; the rally stage is 8 m of gravel
+    if (id === 'great_lakes_cliff_raceway' && cliffDesign) { roads.push({ id: 'circuit:' + id, cls: 'circuit', half: TRACK_HALF, pts: cliffDesign.pts.map((q) => [q.x, q.z] as [number, number]) }); continue; }
+    roads.push({ id: 'circuit:' + id, cls: 'circuit', half: id === 'pinewood_rally_stage' ? 4 : 6, pts: c.xz.map((q) => [q[0], q[1]] as [number, number]) });
+  }
+  return roads;
+}
+const edgeWater = (x: number, z: number): boolean => hAt(x, z) < 1.0 || creekWater(x, z) !== null;
+/** the road-edge audit (civil/edgeAudit.ts) over the network as built and the circuits: steps and banks a car that left the road can't climb back over */
+function edgeAudit(o: { spacing?: number; examples?: number; cls?: string[] } = {}): Record<string, unknown> {
+  const r = auditRoadEdges(edgeRoads(o.cls), { ground: groundAtHint, terrain: (x, z) => meshH(x, z), barrier: (x, z) => worldPhys.wallNear(x, z, 0.6) || railNear(x, z), water: edgeWater, otherRoad: otherRoadAt ?? undefined },
+    { spacing: o.spacing ?? 12, examples: o.examples ?? 40 });
+  return r as unknown as Record<string, unknown>;
+}
+/** the verges' gravel (for the surface under a wheel): each section pair's edge line, its direction and outward normal, 8 m cells */
+let vergeGravelAt: ((x: number, z: number) => boolean) | null = null;
+let vergeStats: Record<string, unknown> | null = null;
+/** another road's carriageway (any height) at x,z, every road's line with its half width (built with the verges) */
+let otherRoadAt: ((x: number, z: number, id: string) => boolean) | null = null;
+/**
+ * The verges (civil/roadVerge.ts): wherever a road's pavement stands over the ground beside it, a gravel shoulder and a 1:4 earth slope down to the ground, built
+ * as drivable surfaces, so a car that leaves the road drives back up onto it; where the drop is too deep for a slope, a solid guardrail. Planned from the
+ * world as built, so it runs once every road deck is in (after the boot layers settle).
+ */
+async function buildVerges(): Promise<void> {
+  if (!finalRoads || vergeStats) return;
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('noverge')) { vergeStats = { off: true }; return; }   // review: the edge audit without the verges
+  vergeStats = { building: true };
+  const t0 = performance.now();
+  const roads = edgeRoads();
+  // every road's carriageway (the city's too), for "a verge never covers another road"
+  const C = 16, segs = new Map<number, number[]>(), segList: { id: string; ax: number; az: number; bx: number; bz: number; half: number }[] = [];
+  const addLine = (id: string, pts: number[][], half: number): void => {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const g = { id, ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], half }, gi = segList.push(g) - 1;
+      for (let cx = Math.floor((Math.min(g.ax, g.bx) - half) / C); cx <= Math.floor((Math.max(g.ax, g.bx) + half) / C); cx++) for (let cz = Math.floor((Math.min(g.az, g.bz) - half) / C); cz <= Math.floor((Math.max(g.az, g.bz) + half) / C); cz++) { const k = cx * 65536 + cz; let a = segs.get(k); if (!a) { a = []; segs.set(k, a); } a.push(gi); }
+    }
+  };
+  for (const r of roads) addLine(r.id, r.pts, r.half);
+  for (const r of finalRoads) if (r.city) addLine(r.id, r.pts, r.half ?? ROAD_HALF[r.cls] ?? 4.25);
+  const otherRoad = otherRoadAt = (x: number, z: number, id: string): boolean => {
+    for (const gi of segs.get(Math.floor(x / C) * 65536 + Math.floor(z / C)) ?? []) {
+      const g = segList[gi]; if (g.id === id) continue;
+      const ex = g.bx - g.ax, ez = g.bz - g.az, L2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - g.ax) * ex + (z - g.az) * ez) / L2));
+      if (Math.hypot(g.ax + ex * t - x, g.az + ez * t - z) < g.half + 0.3) return true;
+    }
+    return false;
+  };
+  // planned a few hundred roads at a time, a frame apart, so the menu stays live while it runs
+  const probe = { ground: groundAtHint, terrain: (x: number, z: number) => meshH(x, z), water: edgeWater, barrier: (x: number, z: number) => worldPhys.wallNear(x, z, 0.6) || railNear(x, z), otherRoad };
+  const plan: ReturnType<typeof planVerges> = { runs: [], rails: [], stats: { stations: 0, verged: 0, flush: 0, railed: 0, held: 0, meanRun: 0, maxDrop: 0 } };
+  let busy = 0, runM = 0;
+  for (let i = 0; i < roads.length; i += 60) {
+    const t = performance.now(), part = planVerges(roads.slice(i, i + 60), probe);
+    plan.runs.push(...part.runs); plan.rails.push(...part.rails);
+    for (const k of ['stations', 'verged', 'flush', 'railed', 'held'] as const) plan.stats[k] += part.stats[k];
+    for (const [k, n] of Object.entries(part.stats.why ?? {})) (plan.stats.why ??= {})[k] = (plan.stats.why[k] ?? 0) + n;
+    runM += part.stats.meanRun * part.stats.verged; plan.stats.maxDrop = Math.max(plan.stats.maxDrop, part.stats.maxDrop);
+    busy += performance.now() - t;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  plan.stats.meanRun = plan.stats.verged ? Math.round(runM / plan.stats.verged * 10) / 10 : 0;
+  // the meshes: the gravel (edge to gravel end) and the earth slope (gravel end to toe), one pair per 1 km tile so the far ones are culled
+  const T = 1024, tiles = new Map<number, { g: number[]; s: number[] }>();
+  const gravelIdx = new Map<number, number[]>(), gravelSegs: number[] = [];   // ex, ez, along x, along z, length, out x, out z
+  for (const run of plan.runs) {
+    for (let i = 0; i + 1 < run.secs.length; i++) {
+      const a = run.secs[i], b = run.secs[i + 1];
+      if (Math.hypot(b.e[0] - a.e[0], b.e[2] - a.e[2]) > 6) continue;        // a gap in the run (a junction mouth between): no quad across it
+      const key = Math.floor(a.e[0] / T) * 65536 + Math.floor(a.e[2] / T);
+      let tl = tiles.get(key); if (!tl) { tl = { g: [], s: [] }; tiles.set(key, tl); }
+      // wound so the faces point up on either side of the road
+      const quad = (out: number[], p: number[], q: number[], r2: number[], t2: number[]): void => {
+        if (run.side === 1) out.push(...p, ...q, ...r2, ...q, ...t2, ...r2); else out.push(...p, ...r2, ...q, ...q, ...r2, ...t2);
+      };
+      quad(tl.g, a.e, a.g, b.e, b.g);
+      quad(tl.s, a.g, a.t, b.g, b.t);
+      const ax = b.e[0] - a.e[0], az = b.e[2] - a.e[2], L = Math.hypot(ax, az) || 1, ox = a.g[0] - a.e[0], oz = a.g[2] - a.e[2], OL = Math.hypot(ox, oz) || 1;
+      const si = gravelSegs.length / 7; gravelSegs.push(a.e[0], a.e[2], ax / L, az / L, L, ox / OL, oz / OL);
+      for (let cx = Math.floor((Math.min(a.e[0], b.g[0]) - 2) / 8); cx <= Math.floor((Math.max(a.e[0], b.g[0]) + 2) / 8); cx++) for (let cz = Math.floor((Math.min(a.e[2], b.g[2]) - 2) / 8); cz <= Math.floor((Math.max(a.e[2], b.g[2]) + 2) / 8); cz++) { const k = cx * 65536 + cz; let l = gravelIdx.get(k); if (!l) { l = []; gravelIdx.set(k, l); } l.push(si); }
+    }
+  }
+  const group = new THREE.Group(); group.name = 'road-verges';
+  // the colours ride on the vertices: the weather darkens every drive surface's material colour (wet roads), and a colour there would be lost
+  const vergeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  const tint = { 'verge-gravel': new THREE.Color(0x8b8274), 'verge-slope': new THREE.Color(0x5b6438) };
+  const surfaces: THREE.Mesh[] = [];
+  for (const tl of tiles.values()) for (const [arr, nm] of [[tl.g, 'verge-gravel'], [tl.s, 'verge-slope']] as const) {
+    if (!arr.length) continue;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); geo.computeVertexNormals(); geo.computeBoundingSphere();
+    const col = new Float32Array(arr.length), c = tint[nm];
+    for (let i = 0; i < col.length; i += 3) { col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b; }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.Mesh(geo, vergeMat); m.name = nm; m.receiveShadow = true; m.matrixAutoUpdate = false; m.updateMatrix();
+    group.add(m); surfaces.push(m);
+  }
+  // the rails where a slope can't reach the ground: a W-beam on posts, solid to the car
+  const beams: THREE.Matrix4[] = [], posts: THREE.Matrix4[] = [];
+  const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const railSegs: RailSeg[] = [];
+  for (const R of plan.rails) for (let i = 0; i + 1 < R.pts.length; i++) {
+    const [ax, ay, az] = R.pts[i], [bx, by, bz] = R.pts[i + 1], [ox, oz] = R.out[i], off = 0.45;
+    const x0 = ax + ox * off, z0 = az + oz * off, x1 = bx + ox * off, z1 = bz + oz * off, L = Math.hypot(x1 - x0, z1 - z0);
+    if (L < 0.05) continue;
+    const y = (ay + by) / 2, rot = Math.atan2(x1 - x0, z1 - z0);
+    worldPhys.addSolidBox((x0 + x1) / 2, (z0 + z1) / 2, 0.18, L / 2 + 0.05, rot, 'wall', y - 0.6, y + 1.1);
+    railSegs.push({ ax: x0, az: z0, bx: x1, bz: z1, y, ox, oz });
+    q.setFromAxisAngle(up, rot);
+    beams.push(new THREE.Matrix4().compose(new THREE.Vector3((x0 + x1) / 2, y + 0.6, (z0 + z1) / 2), q.clone(), new THREE.Vector3(0.08, 0.32, L)));
+    posts.push(new THREE.Matrix4().compose(new THREE.Vector3(x0, y + 0.35, z0), q.clone(), new THREE.Vector3(0.12, 0.8, 0.12)));
+  }
+  if (beams.length) {
+    const steel = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, roughness: 0.45, metalness: 0.7 });
+    const bm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), steel, beams.length), pm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), steel, posts.length);
+    beams.forEach((b, i) => bm.setMatrixAt(i, b)); posts.forEach((p, i) => pm.setMatrixAt(i, p));
+    bm.name = 'verge-rails'; pm.name = 'verge-rail-posts'; bm.castShadow = pm.castShadow = true; bm.computeBoundingSphere(); pm.computeBoundingSphere();
+    group.add(bm, pm);
+  }
+  // the verge rails count as rails for the audit and hold the car like the scenic roads' (railPenetration)
+  if (railSegs.length) { railList.push(...railSegs); scenicRails = railIndex(railList); }
+  if (import.meta.env.DEV) Object.assign(window, { __vergePlan: plan, __vergeAt: (id: string, cx: number, cz: number, nx: number, nz: number, yc: number) => { const r = roads.find((q) => q.id === id); return r ? vergeSection(r, probe, cx, cz, nx, nz, yc) : null; } });   // review hooks
+  furnitureGroup.add(group);
+  driveSurfaces.push(...surfaces);
+  surfGrid = null;
+  scheduleCullerReindex();
+  vergeGravelAt = (x, z) => {
+    const l = gravelIdx.get(Math.floor(x / 8) * 65536 + Math.floor(z / 8)); if (!l) return false;
+    for (const si of l) {
+      const o = si * 7, dx = x - gravelSegs[o], dz = z - gravelSegs[o + 1], al = dx * gravelSegs[o + 2] + dz * gravelSegs[o + 3], lat = dx * gravelSegs[o + 5] + dz * gravelSegs[o + 6];
+      if (al >= -0.2 && al <= gravelSegs[o + 4] + 0.2 && lat >= -0.05 && lat <= 1.75) return true;
+    }
+    return false;
+  };
+  vergeStats = { ...plan.stats, runs: plan.runs.length, rails: plan.rails.length, railM: Math.round(railSegs.reduce((a, g) => a + Math.hypot(g.bx - g.ax, g.bz - g.az), 0)), planMs: Math.round(busy), ms: Math.round(performance.now() - t0) };
+  console.log('road verges', JSON.stringify(vergeStats));
+}
 function scenicRailHit(s: DriveState): boolean {
   if (!scenicRails) return false;
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
@@ -9647,6 +9830,10 @@ async function boot(): Promise<void> {
       const audit = (): Record<string, unknown> => { const r = auditNetwork(finalRoads ?? [], { destinations: netDest, bounds, heightAt: (x, z) => hAt(x, z) }); return { ...auditSummary(r), examples: r.examples }; };
       (window as unknown as { apexNetAudit: unknown }).apexNetAudit = audit;   // review hook: orphans, purposeless ends, skew and crowded junctions, grades, at-grade freeway crossings
       (window as unknown as { apexNetRoads: unknown }).apexNetRoads = () => finalRoads;
+      (window as unknown as { apexEdgeAudit: unknown }).apexEdgeAudit = (o: { spacing?: number; examples?: number; cls?: string[] } = {}) => edgeAudit(o);
+      (window as unknown as { apexVerges: unknown }).apexVerges = () => vergeStats;
+      (window as unknown as { apexEdgeRoads: unknown }).apexEdgeRoads = () => edgeRoads();   // review hook: road edges a car can't climb back onto
+      (window as unknown as { apexGroundAt: unknown }).apexGroundAt = (x: number, z: number, hint?: number) => { const g = groundYHint; groundYHint = hint ?? null; const y = groundH(x, z); groundYHint = g; return { y, terrain: meshH(x, z), surface: surfaceAtXZ(x, z) }; };
       if (import.meta.env.DEV) { const a = audit(); console.log('network audit', JSON.stringify({ ...a, examples: undefined })); }
     }
     (window as unknown as { roadGrade: unknown }).roadGrade = st;
@@ -9785,6 +9972,7 @@ async function boot(): Promise<void> {
   const slowNote = setTimeout(() => { const st = document.getElementById('bootStage'); if (st) st.textContent = 'STREAMING DOWNTOWN — ALMOST THERE'; }, IS_PHONE ? 14000 : 9500);
   void Promise.allSettled([cityCorePromise, streetsP, harborP, trenchP, forestP]).then(() => {
     clearTimeout(slowNote);
+    buildVerges().catch((e) => console.error('road verges failed', e));   // every road deck is in: the verges are planned on the world as built
     if (USE_WEBGPU) {
       sanitizeObjectForWebGPU(scene);
       if (perfTier !== 'high') {

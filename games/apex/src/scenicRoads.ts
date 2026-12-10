@@ -7,8 +7,9 @@ import { GRID } from './grid';
 export interface ScenicRoad { name: string; surface: 'paved' | 'gravel'; half: number; speed: number; xz: number[][]; y: number[]; bank: number[] }
 
 const SHOULDER = 1.6, BLEND = 14, MAX_FILL = 8, MAX_CUT = 115;
-/** side slope run per metre of height (the smoothstep's steepest pitch is 1.5x the mean): fill ~1:2, cut ~1:1.25 */
-const FILL_RUN = 3.2, CUT_RUN = 1.45;              // deep mountain rock cuts (Escarpment Stair & Glacier Pass) cut cleanly all the way down to roadbed level
+/** side slope run per metre of height (the smoothstep's steepest pitch is 1.5x the mean): fill 1:4 at its steepest (a car that leaves the road drives back
+ *  up it; the game pushes a car back down anything over ~1:3), cut ~1:1.25 (a car in a cut rolls back down onto the road) */
+const FILL_RUN = 6, CUT_RUN = 1.45;              // deep mountain rock cuts (Escarpment Stair & Glacier Pass) cut cleanly all the way down to roadbed level
 
 /** left normal (the side the road turns to when the curvature is positive) */
 function frames(r: ScenicRoad): { nx: number[]; nz: number[] } {
