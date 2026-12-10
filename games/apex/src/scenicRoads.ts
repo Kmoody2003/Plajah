@@ -4,12 +4,14 @@
 import * as THREE from 'three';
 import { GRID } from './grid';
 import { makeShoulderMaterial } from './shoulderMaterial';
+import { layRailRuns, type InsideRoad, type RailPoint } from './civil/guardrail';
 
 export interface ScenicRoad { name: string; surface: 'paved' | 'gravel'; half: number; speed: number; xz: number[][]; y: number[]; bank: number[] }
 
 const SHOULDER = 1.6, BLEND = 14, MAX_FILL = 8, MAX_CUT = 115;
-/** side slope run per metre of height (the smoothstep's steepest pitch is 1.5x the mean): fill ~1:2, cut ~1:1.25 */
-const FILL_RUN = 3.2, CUT_RUN = 1.45;              // deep mountain rock cuts (Escarpment Stair & Glacier Pass) cut cleanly all the way down to roadbed level
+/** side slope run per metre of height (the smoothstep's steepest pitch is 1.5x the mean): fill 1:4 at its steepest (a car that leaves the road drives back
+ *  up it; the game pushes a car back down anything over ~1:3), cut ~1:1.25 (a car in a cut rolls back down onto the road) */
+const FILL_RUN = 6, CUT_RUN = 1.45;              // deep mountain rock cuts (Escarpment Stair & Glacier Pass) cut cleanly all the way down to roadbed level
 
 /** left normal (the side the road turns to when the curvature is positive) */
 function frames(r: ScenicRoad): { nx: number[]; nz: number[] } {
@@ -95,8 +97,31 @@ export function carveScenicRoads(heights: Float32Array, W: number, H: number, mp
 }
 
 /** a guardrail segment the car collides with: from a to b at height y; (ox, oz) points away from the road */
-export interface RailSeg { ax: number; az: number; bx: number; bz: number; y: number; ox: number; oz: number }
+export interface RailSeg { ax: number; az: number; bx: number; bz: number; y: number; ox: number; oz: number;
+  /** the beam's height as a share of full (a terminal's turned-down end is lower): omitted = full */
+  h?: number }
 const RAIL_CELL = 10;
+/** the W-beam (a continuous face between the posts, turned down into the ground over each terminal) and its posts, for rail runs laid by layRailRuns */
+export function railMeshes(runs: RailPoint[][], steel: THREE.Material): THREE.Object3D[] | null {
+  const pos: number[] = [], idx: number[] = [], posts: number[][] = [];
+  for (const R of runs) for (let k = 0; k + 1 < R.length; k++) {
+    const p = R[k], q = R[k + 1];
+    const top = (a: RailPoint) => a.y + 0.3 + 0.48 * a.h - (1 - a.h) * 0.35, bot = (a: RailPoint) => top(a) - 0.31 * Math.max(0.35, a.h);
+    const v = pos.length / 3;
+    pos.push(p.x, bot(p), p.z, q.x, bot(q), q.z, q.x, top(q), q.z, p.x, top(p), p.z);
+    idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+    if (p.h > 0.3) posts.push([p.x, p.y, p.z]);
+    if (k + 2 === R.length && q.h > 0.3) posts.push([q.x, q.y, q.z]);
+  }
+  if (!idx.length) return null;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const mat = (steel as THREE.MeshStandardMaterial).clone(); mat.side = THREE.DoubleSide;
+  const beam = new THREE.Mesh(g, mat); beam.name = 'guardrail-beam'; beam.castShadow = true;
+  const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), steel, Math.max(1, posts.length)), m4 = new THREE.Matrix4();
+  posts.forEach((p, i) => pm.setMatrixAt(i, m4.makeTranslation(p[0], p[1] + 0.3, p[2])));
+  pm.count = posts.length; pm.name = 'guardrail-posts'; pm.castShadow = true; pm.computeBoundingSphere();
+  return [beam, pm];
+}
 /** spatial hash of rail segments (10 m cells) */
 export function railIndex(segs: RailSeg[]): Map<number, RailSeg[]> {
   const m = new Map<number, RailSeg[]>(), key = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
@@ -113,7 +138,7 @@ export function railPenetration(idx: Map<number, RailSeg[]>, x: number, y: numbe
   let d = 0, ox = 0, oz = 0;
   if (!l) return { d, ox, oz };
   for (const g of l) {
-    if (Math.abs(y - g.y) > 2.2) continue;
+    if (y < g.y - 1.2 || y > g.y + 1.8) continue;                              // the rail's own level: a car on the road under a viaduct, or on a bridge over it, passes
     const ex = g.bx - g.ax, ez = g.bz - g.az, L2 = ex * ex + ez * ez || 1, t = ((x - g.ax) * ex + (z - g.az) * ez) / L2;
     if (t < -0.05 || t > 1.05) continue;
     const lat = (x - g.ax) * g.ox + (z - g.az) * g.oz;                          // past the rail line, measured outward
@@ -122,7 +147,8 @@ export function railPenetration(idx: Map<number, RailSeg[]>, x: number, y: numbe
   return { d, ox, oz };
 }
 
-export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: number) => number, roadMat?: THREE.Material, keepClear: number[][][] = []): { group: THREE.Group; decks: THREE.Mesh[]; rails: RailSeg[] } {
+export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: number) => number, roadMat?: THREE.Material, keepClear: number[][][] = [],
+  opts: { inside?: InsideRoad; idPrefix?: string } = {}): { group: THREE.Group; decks: THREE.Mesh[]; rails: RailSeg[]; railRuns: { road: string; pts: RailPoint[] }[] } {
   // no guardrail across another road's mouth: rails stay 10 m clear of every other road's centreline (junctions, crossings)
   const clear = new Map<number, number[]>(), ck = (x: number, z: number) => (Math.floor(x / 10) + 4096) * 8192 + (Math.floor(z / 10) + 4096);
   const addClear = (pts: number[][], id: number) => { for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[Math.min(pts.length - 1, i + 1)], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4)); for (let k = 0; k < n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, key = ck(x, z); const l = clear.get(key); if (l) l.push(x, z, id); else clear.set(key, [x, z, id]); } } };
@@ -131,7 +157,7 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = clear.get(ck(x + i * 10, z + j * 10)); if (!l) continue; for (let q = 0; q < l.length; q += 3) if (l[q + 2] !== self && (l[q] - x) ** 2 + (l[q + 1] - z) ** 2 < 100) return true; }
     return false;
   };
-  const railSegs: RailSeg[] = [];
+  const railSegs: RailSeg[] = [], railRuns: { road: string; pts: RailPoint[] }[] = [];
   const group = new THREE.Group(); group.name = 'scenic-roads';
   const decks: THREE.Mesh[] = [];
   const asphaltBase = roadMat ? (roadMat as THREE.MeshStandardMaterial).clone() : new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.88 });
@@ -214,21 +240,21 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
         has.add(key); rails.push({ i, side: q.side });
       }
     }
-    if (rails.length) {
-      const post = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.75, 0.14), steel, rails.length);
-      const beam = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 0.32, 4.1), steel, rails.length);
-      const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-      rails.forEach(({ i, side }, k) => {
-        const s = side * (r.half + SHOULDER - 0.4), x = r.xz[i][0] + nx[i] * s, z = r.xz[i][1] + nz[i] * s, y = surf(r, i, s);
-        qt.setFromAxisAngle(up, Math.atan2(-nz[i], nx[i]));                            // the beam's long axis (local z) along the road: (sin, cos) of this is the tangent (-nz, nx)
-        post.setMatrixAt(k, m4.compose(p.set(x, y + 0.375, z), qt, one));
-        beam.setMatrixAt(k, m4.compose(p.set(x - nx[i] * side * 0.1, y + 0.6, z - nz[i] * side * 0.1), qt, one));
-      });
-      post.castShadow = beam.castShadow = true; group.add(post, beam);
-      for (const { i, side } of rails) {
-        if (i >= n - 1) continue;
-        const s0 = side * (r.half + SHOULDER - 0.5);
-        railSegs.push({ ax: r.xz[i][0] + nx[i] * s0, az: r.xz[i][1] + nz[i] * s0, bx: r.xz[i + 1][0] + nx[i + 1] * s0, bz: r.xz[i + 1][1] + nz[i + 1] * s0, y: surf(r, i, s0), ox: nx[i] * side, oz: nz[i] * side });
+    // the rail laid as runs along each side (civil/guardrail.ts): opened where another road's carriageway is at the rail's level (a mouth, a crossing; the
+    // roads of the other set too: the hidden roads against the scenic ones and back), each run ending in a flared, buried terminal, the beam continuous
+    // between the posts (it was a 4.1 m beam per post, which on a bend stood out past the next post)
+    for (const side of [-1, 1]) {
+      const on: boolean[] = new Array<boolean>(n).fill(false);
+      for (const q of rails) if (q.side === side) on[q.i] = true;
+      const s0 = side * (r.half + SHOULDER - 0.4);
+      const line = r.xz.map((p, i) => ({ x: p[0] + nx[i] * s0, y: surf(r, i, s0), z: p[1] + nz[i] * s0, ox: nx[i] * side, oz: nz[i] * side }));
+      for (const run of layRailRuns(line, on, { inside: opts.inside, self: (opts.idPrefix ?? 's') + self })) {
+        railRuns.push({ road: (opts.idPrefix ?? 's') + self, pts: run });
+        for (let k = 0; k + 1 < run.length; k++) {
+          const a = run[k], b = run[k + 1], hm = Math.min(a.h, b.h);
+          // the car meets the rail where it stands full height; over the terminal it is turned down to the ground and rides over it
+          if (hm >= 0.5) railSegs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, y: (a.y + b.y) / 2, ox: a.ox ?? 0, oz: a.oz ?? 0, h: hm });
+        }
       }
     }
     // piers where the road crosses a hollow on a viaduct (more than 4 m over the ground)
@@ -246,7 +272,8 @@ export function buildScenicRoads(roads: ScenicRoad[], ground: (x: number, z: num
       const und = strip(-r.half - SHOULDER, r.half + SHOULDER, -0.9, conc); und.material = conc;
     }
   });
-  return { group, decks, rails: railSegs };
+  { const m = railMeshes(railRuns.map((q) => q.pts), steel); if (m) group.add(...m); }
+  return { group, decks, rails: railSegs, railRuns };
 }
 
 /** corridor of every scenic road (for passes that must leave them alone) */

@@ -298,6 +298,8 @@ export interface CountryScenes {
   /** the retaining walls and guardrails beside the country roads, as boxes for the car physics (centre, half width, half length, yaw) */
   /** colliders: retaining walls and guardrails from the ground up; bridge parapets only over their deck's height (`y0`..`y1`), so a road under the bridge passes */
   barriers: { x: number; z: number; hw: number; hd: number; rot: number; y0?: number; y1?: number }[];
+  /** the guardrails' lines (h: the beam's height as a share of full, 0 at a buried terminal), by road, for the rail audit */
+  railRuns: { road: string; pts: { x: number; y: number; z: number; h: number }[] }[];
 }
 
 /** a straight two-point run resampled every `step` metres (driveways: no spline overshoot) */
@@ -337,6 +339,9 @@ export function buildCountryScenes(o: {
   roadMaterial4Lane?: THREE.Material;
   plainRoadMaterial?: THREE.Material;
   network?: RoadNetwork;
+  /** another road's carriageway at a rail's level (civil/guardrail.ts roadLineIndex): a country road's guardrail and retaining wall stop there (a road's
+   *  line ends on the centreline of the road it joins, so its rail used to run on into that road) */
+  railClear?: (x: number, z: number, y: number, margin?: number) => string | null;
   shoreline?: Shoreline;
   /** 0..1 at a point: a level railway crossing, where the pavement's crown and banking run out so the road lies flat in the rail plane */
   flatAt?: (x: number, z: number) => number;
@@ -408,7 +413,7 @@ export function buildCountryScenes(o: {
   // or a corridor the grade pass may not touch), a guardrail where the ground drops away steeper than a recoverable slope ----
   const wallPos: number[] = [], wallUv: number[] = [], wallIdx: number[] = [];
   const railPos: number[] = [], railIdx: number[] = [], posts: { x: number; y: number; z: number }[] = [];
-  const barriers: CountryScenes['barriers'] = [];
+  const barriers: CountryScenes['barriers'] = [], railRuns: CountryScenes['railRuns'] = [];
   const quad = (P: number[], U: number[] | null, I: number[], a: number[], b: number[], c: number[], d: number[], ua?: number[]) => {
     const q = P.length / 3; P.push(...a, ...b, ...c, ...d); if (U && ua) U.push(...ua); I.push(q, q + 1, q + 2, q, q + 2, q + 3);
   };
@@ -421,7 +426,7 @@ export function buildCountryScenes(o: {
     while (i < flag.length) { if (!flag[i]) { i++; continue; } let j = i; while (j + 1 < flag.length && flag[j + 1]) j++; if (j - i + 1 >= minLen) out.push([i, j]); i = j + 1; }
     return out;
   };
-  const sideWorks = (line: Pt[], ys: number[], yPos: Float32Array, yNeg: Float32Array, gy: number[], half: number): void => {
+  const sideWorks = (line: Pt[], ys: number[], yPos: Float32Array, yNeg: Float32Array, gy: number[], half: number, roadId = ''): void => {
     const n = line.length, sw = half >= 6.8 ? 2.15 : 1.75;
     const dir = line.map((p, i) => { const a = line[Math.max(0, i - 1)], b = line[Math.min(n - 1, i + 1)]; const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { dx: dx / l, dz: dz / l }; });
     for (const sg of [1, -1]) {
@@ -430,12 +435,14 @@ export function buildCountryScenes(o: {
       const g = (i: number, off: number) => { const q = at(i, off); return o.ground(q.x, q.z); };
       const wallOff = half + sw + 0.4, railOff = half + sw - 0.35;
       const cutH = new Array<number>(n).fill(0), cut: boolean[] = [], drop: boolean[] = [];
+      // clear: no other road's carriageway at the rail's line at its level (the wall and the rail open at a junction's mouth and end before it)
+      const clear = line.map((_, i) => { if (!o.railClear) return true; const q = at(i, railOff); return !o.railClear(q.x, q.z, edge[i], 0.6); });
       for (let i = 0; i < n; i++) {
         const dry = gy[i] >= 2.5 && Math.abs(ys[i] - gy[i]) < 1.2;
         const up = Math.max(g(i, wallOff + 0.5), g(i, wallOff + 2)) - edge[i];
-        cutH[i] = up; cut.push(dry && up > 1.2);
+        cutH[i] = up; cut.push(dry && up > 1.2 && clear[i]);
         const d2 = edge[i] - g(i, half + sw + 2), d8 = edge[i] - g(i, half + sw + 8);
-        drop.push(gy[i] >= 2.5 && (d8 > 3 || d2 > 1.6));
+        drop.push(gy[i] >= 2.5 && (d8 > 3 || d2 > 1.6) && clear[i]);
       }
       // retaining walls: board-formed concrete on a buried footing, a coping along the top, the ends stepped down into the slope
       for (const [i0, i1] of runsOf(cut, 2)) {
@@ -467,10 +474,14 @@ export function buildCountryScenes(o: {
       }
       // guardrails: a W-beam on posts at the shoulder's outer edge, run on 10 m past the drop at each end and turned down into the ground there
       for (const [i0, i1] of runsOf(drop, 3)) {
-        const a0 = Math.max(0, i0 - 2), a1 = Math.min(n - 1, i1 + 2);
+        // the terminals run on past the drop only where the way is clear; at a junction the run ends in its terminal before the mouth instead
+        let a0 = i0, a1 = i1;
+        while (a0 > Math.max(0, i0 - 2) && clear[a0 - 1]) a0--;
+        while (a1 < Math.min(n - 1, i1 + 2) && clear[a1 + 1]) a1++;
+        const ti0 = a0 === i0 ? Math.min(i1, i0 + 2) : i0, ti1 = a1 === i1 ? Math.max(i0, i1 - 2) : i1;   // no room past the drop: the terminal is laid on the run's own ends
         const R: { x: number; z: number; y: number; h: number }[] = [];
         for (let i = a0; i <= a1; i++) {
-          const k = i < i0 ? (i0 - i) / 2 : i > i1 ? (i - i1) / 2 : 0;          // 0 on the run, 1 at the buried terminal
+          const k = i < ti0 ? (ti0 - i) / (ti0 - a0) : i > ti1 ? (i - ti1) / (a1 - ti1) : 0;          // 0 on the run, 1 at the buried terminal
           const flare = 0.9 * k * k, q = at(i, railOff + flare);
           R.push({ x: q.x, z: q.z, y: edge[i] - 0.12 * (sw - 0.35), h: 1 - k });
         }
@@ -479,8 +490,9 @@ export function buildCountryScenes(o: {
           const pt = p.y + 0.3 + 0.48 * p.h, qt = q.y + 0.3 + 0.48 * q.h, pb = pt - 0.31 * Math.max(0.35, p.h), qb = qt - 0.31 * Math.max(0.35, q.h);
           quad(railPos, null, railIdx, [p.x, pb - (1 - p.h) * 0.35, p.z], [q.x, qb - (1 - q.h) * 0.35, q.z], [q.x, qt - (1 - q.h) * 0.35, q.z], [p.x, pt - (1 - p.h) * 0.35, p.z]);
           for (const t of [0, 0.5]) if (Math.max(p.h, q.h) > 0.3) posts.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z + (q.z - p.z) * t });
-          if (p.h > 0.5 && q.h > 0.5) barrier(p.x, p.z, q.x, q.z, 0.2);
+          if (p.h > 0.5 && q.h > 0.5) barrier(p.x, p.z, q.x, q.z, 0.2, Math.min(p.y, q.y) - 1.2, Math.max(p.y, q.y) + 1.4);   // held at the rail's own level only
         }
+        railRuns.push({ road: roadId, pts: R });
       }
     }
   };
@@ -612,7 +624,7 @@ export function buildCountryScenes(o: {
       }
       if (r.kind === 'paved') pavedRuns.push({ line, ys, half, town: !!r.town, design: !!design });
       else if (r.kind === 'drive') driveMouths.push(line[0], line[line.length - 1]);
-      if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half);
+      if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half, 'k' + o.network.roads.indexOf(r));
       let dist = 0;
       const base = a.v;
       // three vertices across: edge, crown line, edge (the crown and the banking need the centre line)
@@ -1156,5 +1168,5 @@ export function buildCountryScenes(o: {
     { name: 'Hollow barn and silo', cam: [BARN.x - 60, o.ground(BARN.x - 60, BARN.z + 45) + 5, BARN.z + 45], at: [BARN.x, o.ground(BARN.x, BARN.z) + 6, BARN.z] },
     { name: 'Millbrook hairpin from above', cam: [-380, o.ground(-380, -1440) + 120, -1250], at: [-450, o.ground(-450, -1450), -1450] },
   ];
-  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths, mist, barriers };
+  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths, mist, barriers, railRuns };
 }

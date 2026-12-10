@@ -376,3 +376,35 @@ test('signals: a railway through the junction itself turns every approach red wh
   for (let t = 0; t < 30 && !green; t += 1 / 30) { sig.beginStep(); J.demand[0] = J.demand[1] = true; sig.step(1 / 30); green = J.approaches.some((a) => a.group >= 0 && sig.lamp(J, a) === 'G'); }
   assert.ok(green, 'service resumes');
 });
+
+test('data + world: a one-way city street (a service drive) runs one way only, its two lanes across its width', () => {
+  const { roads, zones } = town();
+  // a service drive along the top of the grid, west to east only, as plan_service_drives.py writes it (ow 1)
+  const sim = featuresToSim(null, { city: [{ c: 'street', ow: 1, p: [[-200, -60], [2200, -60]] }, { c: 'street', p: [[0, -60], [0, 0]] }, { c: 'street', p: [[2000, -60], [2000, 0]] }] });
+  const svc = sim.roads.find((r) => r.id === 'c0')!;
+  assert.equal(svc.oneway, true); assert.equal(svc.lanes, 2);
+  assert.equal(sim.roads.find((r) => r.id === 'c1')!.oneway, undefined);
+  const w = new SimWorld({ roads: [...roads, ...sim.roads], zones, services: [], seed: 3, maxCars: 160, dayLength: 600, startHour: 7.5 });
+  const drive = w.graph.edges.filter((e) => e.road === 'c0');
+  assert.ok(drive.length > 0);
+  for (const e of drive) { assert.equal(e.twin, -1); assert.ok(e.pts[e.pts.length - 1][0] > e.pts[0][0], 'every piece of the drive runs west to east'); }
+  // a route from the east end to the west end can't use it against its direction
+  const east = w.graph.nearestNode(2000, -60, 5)!, west = w.graph.nearestNode(0, -60, 5)!;
+  const back = shortestPath(w.graph, east.id, west.id)!;
+  assert.ok(back && !back.some((ei) => w.graph.edges[ei].road === 'c0'), 'nobody drives the drive the wrong way');
+  // commuters made to use it (homes west, works east, a two-way street back): both lanes, across the width, all heading east
+  const loop = featuresToSim(null, { city: [
+    { c: 'street', ow: 1, p: [[0, 0], [1000, 0], [2000, 0]] }, { c: 'street', p: [[2000, 300], [1000, 300], [0, 300]] },
+    { c: 'street', p: [[0, 0], [0, 300]] }, { c: 'street', p: [[2000, 0], [2000, 300]] }] });
+  const w2 = new SimWorld({ roads: loop.roads, services: [], seed: 3, maxCars: 80, dayLength: 600, startHour: 7.5, zones: [
+    { id: 'a', kind: 'residential', pts: rect(-400, -200, 380, 700) }, { id: 'b', kind: 'industrial', pts: rect(2020, -200, 380, 700) }] });
+  w2.setFocus(1000, 0);
+  const offs = new Set<number>(); let wrongWay = 0;
+  for (let i = 0; i < 20 * 120; i++) {
+    w2.step(1 / 20);
+    for (const c of w2.cars) if (w2.graph.edges[c.path[c.pi]].road === 'c0') { offs.add(Math.round(c.z * 10) / 10); if (Math.sin(c.yaw) < 0) wrongWay++; }
+  }
+  assert.ok(offs.size >= 2, 'cars on the drive: ' + [...offs].join(','));
+  assert.equal(wrongWay, 0);
+  for (const o of offs) assert.ok(Math.abs(o) > 1 && Math.abs(o) < 4.25, 'a lane inside the 8.5 m carriageway: ' + o);
+});

@@ -14,6 +14,8 @@ import { destinationsFrom, finalNetwork, type CountryRoadLike } from '../src/civ
 import type { NetDestination, NetRoad } from '../src/civil/networkAudit';
 import { repairNetwork, type RepairStats } from '../src/civil/networkRepair';
 import { regradeCityStreets, type RegradeStats } from '../src/civil/cityRegrade';
+import { cutAtDeep, downtownJoins, structureSpans, trimCityAtTrench, type TrenchCutStats } from '../src/civil/trenchCut';
+import { routeOverBridges } from '../src/riverBridges';
 import { loadWater, loadWorld } from './ruralWorld';
 
 const segD = (x: number, z: number, a: number[], b: number[]): number => {
@@ -53,7 +55,7 @@ export function loadSunken(): (x: number, z: number) => boolean {
 export interface NetWorld {
   roads: NetRoad[]; destinations: NetDestination[]; bounds: { x0: number; x1: number; z0: number; z1: number };
   country: CountryRoadLike[]; city: { c: string; p: number[][] }[]; heights: HeightGrid; hAt: (x: number, z: number) => number;
-  repair: RepairStats | null; regrade?: RegradeStats | null;
+  repair: RepairStats | null; regrade?: RegradeStats | null; trenchCut: TrenchCutStats;
 }
 
 export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {}): NetWorld {
@@ -70,15 +72,17 @@ export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {})
   const coastal = country.find((r) => r.half === 6.4 && r.xz.length === region.coastal_highway.xz.length);
   const freeway = country.find((r) => r.half === 10);
   if (coastal) coastal.xz = region.coastal_highway.xz;
+  let links: number[][][] = [];
   if (freeway) {
     // region.ts: where the freeway runs down into the downtown trench (trench.json, depth > 0.3 m) the trench bed is the road; the draped line stops
     const tj = read<{ lines: { xz: number[][]; half: number; depth: number[] }[] }>('trench.json');
-    const deep = tj.lines.flatMap((l) => l.xz.filter((_, i) => l.depth[i] > 0.3).map((p) => [p[0], p[1], l.half + 3]));
-    const isDeep = (p: number[]): boolean => deep.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < q[2] + 6);
-    const pcs: number[][][] = []; let run: number[][] = [];
-    for (const p of region.freeway.xz) { if (isDeep(p)) { if (run.length > 1) pcs.push(run); run = []; } else run.push(p); }
-    if (run.length > 1) pcs.push(run);
+    const deepPts = tj.lines.flatMap((l) => l.xz.filter((_, i) => l.depth[i] > 0.3).map((p) => [p[0], p[1], l.half + 3]));
+    const isDeep = (x: number, z: number): boolean => deepPts.some((q) => Math.hypot(q[0] - x, q[1] - z) < q[2]);
+    const pcs = cutAtDeep(routeOverBridges(region.freeway.xz, sampler(heights)), isDeep);
     country.splice(country.indexOf(freeway), 1, ...pcs.map((xz) => ({ ...freeway, xz })));
+    // the spans between the pieces are on structures drawn on their own (the Gateway, the trench), as region.ts links them
+    links = structureSpans(region.freeway.xz, pcs, isDeep);
+    links.push(...downtownJoins(region.freeway.xz[0], read<{ c: string; p: number[][] }[]>('city_streets.json')));
   }
   const pushJ = (f: string): void => { try { const j = read<{ roads: CountryRoadLike[] }>(f); country.push(...j.roads); } catch { /* optional */ } };
   // driveways, utility and port streets join before the towns are planned
@@ -99,7 +103,9 @@ export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {})
   // the sanitizer (drives pass through), as region.ts runs it inside the repair pass
   out = out.flatMap((r) => { if (r.kind === 'drive') return [r]; const p = sanitizeRoadPolyline(r.xz, hAt); return p.length >= 2 ? [{ ...r, xz: p }] : []; });
   const cityRaw = read<{ c: string; p: number[][] }[]>('city_streets.json');
-  let city = cityRaw.map((r) => ({ c: r.c, p: r.p }));
+  // the streets over the depressed freeway: carried over it, or ended at its wall (civil/trenchCut.ts), as region.ts does
+  const cut = trimCityAtTrench(cityRaw.map((r) => ({ c: r.c, p: r.p })), read<{ lines: { xz: number[][]; half: number; depth: number[] }[] }>('trench.json').lines);
+  let city = cut.city;
   const scenic = read<{ roads: { xz: number[][]; y?: number[]; surface?: string; name?: string }[] }>('scenic_roads.json').roads;
   const fest = read<{ access?: { xz: number[][]; half: number }[]; sites: { x: number; z: number; kind: string }[] }>('festival.json');
   const cityJ = read<{ items: { x: number; z: number; w: number; d: number; bx?: number; bz?: number }[] }>('city.json');
@@ -126,10 +132,10 @@ export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {})
     // the planning commission's pass, as region.ts runs it (the scenic roads join as fixed network: never cut, then split off again)
     // the festival's access tracks join first (each runs from a road to its site, so that road's end is not trimmed away under it)
     out.push(...(fest.access ?? []).map((q) => ({ kind: 'dirt', xz: q.xz, half: q.half, ends: ['site', 'site'] as [string, string] })));
-    const rep = repairNetwork([...out, ...scenic.map((r) => ({ kind: 'paved', xz: r.xz, half: 4, fixed: true }))], { city, water, destinations, bounds });
+    const rep = repairNetwork([...out, ...scenic.map((r) => ({ kind: 'paved', xz: r.xz, half: 4, fixed: true })), ...links.map((xz) => ({ kind: 'paved', xz, half: 10, fixed: true, structure: true }))], { city, water, destinations, bounds });
     out = rep.roads.filter((r) => !r.fixed); city = rep.city; repair = rep.stats;
   }
-  const roads = finalNetwork({ country: out, city, scenic });
+  const roads = finalNetwork({ country: out, city, scenic, structures: links });
   let regrade: RegradeStats | null = null;
   if (opts.regrade) {
     // the city streets graded to their caps, as region.ts does after the downtown berm apron (the circuits and the trench keep their ground)
@@ -145,5 +151,5 @@ export function loadNetWorld(opts: { repair?: boolean; regrade?: boolean } = {})
     for (const xz of circ) for (const p of xz) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) cells.add((Math.floor(p[0] / C) + i) + ',' + (Math.floor(p[1] / C) + j));
     regrade = regradeCityStreets(heights.h, heights.W, heights.H, heights.mpp, city, { ox: heights.ox, oz: heights.oz, keep: (x, z) => sunken(x, z) || (cells.has(Math.floor(x / C) + ',' + Math.floor(z / C)) && nearCirc(x, z)) });
   }
-  return { roads, destinations, bounds, country: out, city, heights, hAt, repair, regrade };
+  return { roads, destinations, bounds, country: out, city, heights, hAt, repair, regrade, trenchCut: cut.stats };
 }

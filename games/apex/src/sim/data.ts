@@ -18,7 +18,7 @@ export interface GeneratedRoads {
   /** country_roads.json, user_streets.json: { roads: [{ kind: 'paved' | 'dirt', xz }] } */
   country?: { roads: { kind: string; xz: number[][]; half?: number }[] }[];
   /** the downtown street runs (city_streets.json): [{ c: street | arterial | freeway | ramp, p }] */
-  city?: { c: string; p: number[][] }[];
+  city?: { c: string; p: number[][]; ow?: number; gen?: string }[];
   /** shoreline_highway.json */
   shoreline?: { xz: number[][] } | null;
 }
@@ -46,7 +46,13 @@ export function featuresToSim(map: UserMapData | null, gen: GeneratedRoads = {})
     out.roads.push({ id: `g${si}-${i}`, cls, pts: p2(r.xz), half: r.half, speed: h >= 6 && h < 9 ? 22 : undefined, limited: h >= 9 || undefined });
   }));
   // the freeway and its ramps are limited access: they cross the street grid on bridges and in the trench, and meet it only where a ramp ends
-  gen.city?.forEach((r, i) => { if (r.p.length >= 2) out.roads.push({ id: `c${i}`, cls: CITY[r.c] ?? 'street', pts: p2(r.p), half: CITY_HALF[r.c], limited: r.c === 'freeway' || r.c === 'ramp' || undefined }); });
+  // a one-way street (ow 1: the service drives along the trench, plan_service_drives.py) runs only in the order of its points, two lanes across its
+  // width at 14 m/s (~30 mph), as Detroit's service drives carry the freeway's local traffic
+  gen.city?.forEach((r, i) => {
+    if (r.p.length < 2) return;
+    const ow = r.ow === 1 || undefined;
+    out.roads.push({ id: `c${i}`, cls: CITY[r.c] ?? 'street', pts: p2(r.p), half: CITY_HALF[r.c], limited: r.c === 'freeway' || r.c === 'ramp' || undefined, oneway: ow, lanes: ow && r.c === 'street' ? 2 : undefined, speed: ow && r.c === 'street' ? 14 : undefined });
+  });
   if (gen.shoreline && gen.shoreline.xz.length >= 2) out.roads.push({ id: 'shoreline', cls: 'collector', speed: 20, pts: p2(gen.shoreline.xz) });
   for (const f of map?.features ?? []) {
     if (!f.pts || !f.pts.length) continue;

@@ -115,6 +115,18 @@ export class WorldCollisionAndBreakables {
     list.push({ x, z, r, kind });
   }
 
+  /** a wall, a pillar or a parapet within `pad` metres of x,z (any height): the road-edge audit (civil/edgeAudit.ts) asks whether a car leaving the road there is held */
+  wallNear(x: number, z: number, pad = 0.6): boolean {
+    const l = this.boxGrid.get(this.key(Math.floor(x / CELL), Math.floor(z / CELL)));
+    if (!l) return false;
+    for (const b of l) {
+      if (b.kind !== 'wall' && b.kind !== 'pillar') continue;
+      const dx = x - b.x, dz = z - b.z, lx = dx * b.c - dz * b.s, lz = dx * b.s + dz * b.c;
+      if (Math.abs(lx) <= b.hw + pad && Math.abs(lz) <= b.hd + pad) return true;
+    }
+    return false;
+  }
+
   /** `y0` / `y1`: the box stands only between these heights (a bridge parapet up on its deck): a car below it or above it passes. Omitted: from the ground up, always. */
   addSolidBox(x: number, z: number, hw: number, hd: number, rotY: number, kind: SolidKind = 'car', y0?: number, y1?: number): void {
     const reach = Math.hypot(hw, hd) + 1.5;
