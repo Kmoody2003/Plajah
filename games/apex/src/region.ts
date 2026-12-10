@@ -94,6 +94,7 @@ import { buildRiverfrontWorld } from './riverfrontWorld';
 import { buildRuralRoadNetwork, buildRuralTownPads, buildRuralTowns, nearRuralTown, RURAL_TOWNS, worldLinesFrom } from './ruralTownsAndRoads';
 import { lastRuralNetwork } from './ruralTownPlan';
 import { repairNetwork, type RepairRoad } from './civil/networkRepair';
+import { cutAtDeep, downtownJoins, structureSpans, trimCityAtTrench } from './civil/trenchCut';
 import { auditNetwork, auditSummary, type NetDestination, type NetRoad } from './civil/networkAudit';
 import { destinationsFrom, finalNetwork, mapKind } from './civil/finalNetwork';
 import { regradeCityStreets } from './civil/cityRegrade';
@@ -5915,8 +5916,10 @@ function scheduleCullerReindex(immediate = false): void {
 async function buildTrenchLayer(): Promise<void> {
   const td = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: TrenchLine[] } | null;
   if (!td || !td.lines.length) return;
-  const streets = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
   for (let i = 0; i < 200 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));
+  // the streets as the planning commission left them (trenchCut.ts ended the ones that only met the freeway at its wall): only those carried over get a deck
+  for (let i = 0; i < 300 && !repairedCity; i++) await new Promise((r) => setTimeout(r, 100));
+  const streets = repairedCity ?? await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
   const W: Record<string, number> = { street: 8.5, arterial: 14 };
   const t = buildTrench({
     lines: td.lines, ground: (x, z) => meshH(x, z), hole: trenchHole, roadMaterial: cityRoadMat ?? undefined,
@@ -5927,6 +5930,7 @@ async function buildTrenchLayer(): Promise<void> {
   surfGrid = null;
   scheduleCullerReindex();
   console.log('freeway trench:', td.lines.length, 'lines,', t.overpasses, 'overpasses');
+  if (import.meta.env.DEV) (window as unknown as { apexTrench: unknown }).apexTrench = t.group;   // review hook on the dev server: the trench's meshes
 }
 let heroBridgeUpdate: ((elapsed: number, nightFactor: number) => void) | null = null;
 
@@ -9392,6 +9396,7 @@ async function boot(): Promise<void> {
   if (shoreHw) carveShoreline(heights, meta.width, meta.height, meta.mpp, shoreHw);
   carveRiverReaches(heights, meta.width, meta.height, meta.mpp);                // the satellite's baked bridge strips come out of the river
   if (countryNet) {                                                                 // the freeway crosses the river on the Halcyon Gateway, not on a low deck of its own beside it
+    let trenchDeep: ((x: number, z: number) => boolean) | null = null;
     const fw = countryNet.roads.findIndex((r) => r.xz === meta.freeway.xz);
     if (fw >= 0) { const r = countryNet.roads[fw]; let pcs = routeOverBridges(r.xz, (x, z) => hAt(x, z));
       {
@@ -9399,16 +9404,18 @@ async function boot(): Promise<void> {
         // where the trench gets deeper than 0.3 m
         const tj = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number; depth: number[] }[] } | null;
         const deep = corridor((tj?.lines ?? []).map((l) => ({ xz: l.xz.filter((_, i) => l.depth[i] > 0.3), r: l.half + 3 })).filter((l) => l.xz.length > 1));
-        const cut: number[][][] = [];
-        for (const pc of pcs) { let run: number[][] = []; for (const p of pc) { if (deep(p[0], p[1])) { if (run.length > 1) cut.push(run); run = []; } else run.push(p); } if (run.length > 1) cut.push(run); }
-        pcs = cut;
+        pcs = cutAtDeep(pcs, deep);
+        trenchDeep = deep;
       }
       if (pcs.length > 1) for (let q = 0; q < pcs.length; q++) {                     // grade the joining curves like the approaches (5 %, cut and embankment)
         if (q > 0) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, pcs[q], r.half ?? 10);
         if (q < pcs.length - 1) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, [...pcs[q]].reverse(), r.half ?? 10);
       } countryNet.roads.splice(fw, 1, ...pcs.map((xz) => ({ ...r, xz })));
       // the spans between the pieces are on structures drawn on their own (the Gateway, the trench): the network runs on through them
-      freewayLinks = pcs.slice(1).map((xz, q) => [pcs[q][pcs[q].length - 1], xz[0]]).filter((l) => Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]) > 2); }
+      freewayLinks = structureSpans(r.xz, pcs, trenchDeep ?? undefined);
+      // and the freeway's downtown end tied into the downtown carriageways and ramps it meets there
+      const cityJ = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
+      if (freewayLinks.length && cityJ) freewayLinks.push(...downtownJoins(r.xz[0], cityJ)); }
   }
   if (portData) carvePlatform(heights, meta.width, meta.height, meta.mpp, portData);
   if (utilData) carvePlatform(heights, meta.width, meta.height, meta.mpp, { platform: utilData.platform } as PortData);
@@ -9448,7 +9455,11 @@ async function boot(): Promise<void> {
       ...((scenR as { roads?: { xz: number[][] }[] } | null)?.roads ?? []).map((r) => ({ kind: 'paved', xz: r.xz, half: 4, fixed: true }) as RepairRoad),
       ...freewayLinks.map((xz) => ({ kind: 'paved', xz, half: 10, fixed: true, structure: true }) as RepairRoad),
     ];
-    const rep = repairNetwork([...(countryNet.roads as RepairRoad[]).flatMap(clean), ...fixed], { city: (cityR as { c: string; p: number[][] }[] | null) ?? [], water: (x, z) => hAt(x, z) < 2.5, destinations: netDest, bounds: { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz } });
+    // the streets over the depressed freeway: carried over it where it is deep enough, or ended at its wall (civil/trenchCut.ts)
+    const trenchJ = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number; depth: number[] }[] } | null;
+    const tc = trimCityAtTrench((cityR as { c: string; p: number[][] }[] | null) ?? [], trenchJ?.lines ?? []);
+    console.log('streets at the trench', JSON.stringify(tc.stats));
+    const rep = repairNetwork([...(countryNet.roads as RepairRoad[]).flatMap(clean), ...fixed], { city: tc.city, water: (x, z) => hAt(x, z) < 2.5, destinations: netDest, bounds: { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz } });
     countryNet.roads = rep.roads.filter((r) => !r.fixed) as typeof countryNet.roads;
     repairedCity = rep.city;
     console.log('network repair', JSON.stringify(rep.stats));

@@ -31,6 +31,10 @@ def main():
     src = os.path.join(R, "city_streets.before_subdiv.json")
     streets = json.load(open(src if os.path.exists(src) else os.path.join(R, "city_streets.json")))
     lines = []
+
+    def arclen(xz):
+        return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xz, axis=0).T))])
+
     for s in streets:
         if s["c"] not in HALF: continue
         p = np.array(s["p"], float)
@@ -39,27 +43,64 @@ def main():
             L = float(np.hypot(*(b - a))); n = max(1, int(round(L / STEP)))
             for k in range(1, n + 1): out.append(a + (b - a) * k / n)
         lines.append({"c": s["c"], "xz": np.array(out)})
-    # the regional freeway (region.json) ends in the downtown interchange: its last 600 m is part of the depressed system, so it ramps down into the trench there
-    # instead of running across it at street level. Its end that meets the interchange takes full depth; the other end climbs to grade (the 350 m rule below).
+    # the regional freeway (region.json) runs from the downtown interchange west through the city grid to the Halcyon Gateway. Through the city it is depressed
+    # like the downtown system (Detroit's Lodge and Ford): 7.5 m down in its walled trench, every cross street carried over it. It comes up to grade before the
+    # river, where it curves off its line onto the Halcyon Gateway's approach (riverBridges.ts routeOverBridges), and wherever it would leave the street mask (which
+    # holds the cut) or cross 400 m of open country. Each climb is 200 m (3.75 %). The line runs as one carriageway pair (half 10, the draped freeway's own width).
     rf = np.array(json.load(open(os.path.join(R, "region.json")))["freeway"]["xz"], float)
-    stub, acc = [rf[0]], 0.0
+    city_pts = []
+    for s_ in streets:
+        if s_["c"] in HALF: continue
+        for a, b in zip(s_["p"][:-1], s_["p"][1:]):
+            a, b = np.array(a, float), np.array(b, float); n = max(1, int(np.hypot(*(b - a)) // 10))
+            city_pts.extend(a + (b - a) * k / n for k in range(n))
+        city_pts.append(s_["p"][-1])
+    city_pts = np.array(city_pts, float)
+    ctree = cKDTree(city_pts)
+    mx0, mx1 = city_pts[:, 0].min() - 40 + 30, city_pts[:, 0].max() + 40 - 30      # the street mask's extent (build_city_mask.py), less a margin
+    mz0, mz1 = city_pts[:, 1].min() - 40 + 30, city_pts[:, 1].max() + 40 - 30
+    raw = lambda x, z: float(hi[min(max(int(round((z - hm.get("oz", 0)) / hm["mpp"] + hm["h"] / 2)), 0), hm["h"] - 1), min(max(int(round((x - hm.get("ox", 0)) / hm["mpp"] + hm["w"] / 2)), 0), hm["w"] - 1)])
+    full = [rf[0]]
     for a, b in zip(rf[:-1], rf[1:]):
         L = float(np.hypot(*(b - a))); n = max(1, int(round(L / STEP)))
-        for k in range(1, n + 1):
-            stub.append(a + (b - a) * k / n); acc += L / n
-            if acc >= 600.0: break
-        if acc >= 600.0: break
-    lines.append({"c": "freeway", "xz": np.array(stub), "regional": True})
+        for k in range(1, n + 1): full.append(a + (b - a) * k / n)
+    full = np.array(full); fs = arclen(full)
+    near_city = ctree.query(full)[0] < 100.0
+    wet = np.array([raw(x, z) < 2.5 for x, z in full])
+    inside = (full[:, 0] > mx0) & (full[:, 0] < mx1) & (full[:, 1] > mz0) & (full[:, 1] < mz1)
+    stop = int(np.nonzero(wet)[0][0]) if wet.any() else len(full) - 1                # the line ends at the river: past it the freeway is on the Gateway approach
+    # a short break in the grid (a park, the river bank) doesn't bring the freeway up: only 400 m or more of open country does
+    open_ = np.zeros(len(full), bool); k = 0
+    while k < len(full):
+        if near_city[k]: k += 1; continue
+        j = k
+        while j + 1 < len(full) and not near_city[j + 1]: j += 1
+        if fs[j] - fs[k] >= 400.0 or j == len(full) - 1: open_[k:j + 1] = True
+        k = j + 1
+    need = open_ | (~inside)
+    ws = fs[wet]                                                                         # the bridges: at grade 60 m either side of the water
+    if len(ws): need |= np.min(np.abs(fs[:, None] - ws[None, :]), axis=1) < 60.0
+    need[0] = False                                                                      # the downtown end joins the depressed system at full depth
+    need[stop:] = True
+    gs = fs[need]
+    rdepth = DEPTH * np.clip(np.min(np.abs(fs[:, None] - gs[None, :]), axis=1) / 200.0, 0, 1)
+    end = int(np.nonzero(rdepth > 0)[0].max()) + 2
+    # one line per sunken stretch (the river bridge between them is the draped road's own), each with a point at grade on either side
+    k = 0
+    while k < end:
+        if rdepth[k] <= 0: k += 1; continue
+        j = k
+        while j + 1 < end and rdepth[j + 1] > 0: j += 1
+        a, b = max(0, k - 1), min(len(full) - 1, j + 1)
+        lines.append({"c": "freeway", "xz": full[a:b + 1], "regional": True, "depth": rdepth[a:b + 1], "half": 10.0})
+        k = j + 1
     fw_pts = np.concatenate([l["xz"] for l in lines if l["c"] == "freeway"])
     fw_owner = np.concatenate([[i] * len(l["xz"]) for i, l in enumerate(lines) if l["c"] == "freeway"])
     ftree = cKDTree(fw_pts)
 
-    def arclen(xz):
-        return np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xz, axis=0).T))])
-
     # freeways: full depth, climbing out at ends that join nothing
     for i, l in enumerate(lines):
-        if l["c"] != "freeway": continue
+        if l["c"] != "freeway" or "depth" in l: continue
         s = arclen(l["xz"]); depth = np.full(len(s), DEPTH)
         for end, d_from_end in ((0, s), (-1, s[-1] - s)):
             e = l["xz"][end]
@@ -85,7 +126,7 @@ def main():
         g = np.array([grade(x, z) for x, z in l["xz"]])
         y = g - l["depth"]
         if len(y) > 5: y = uniform_filter1d(y, 5, mode="nearest")
-        out.append({"c": l["c"], "half": HALF[l["c"]], **({"regional": True} if l.get("regional") else {}), "xz": [[round(float(x), 1), round(float(z), 1)] for x, z in l["xz"]],
+        out.append({"c": l["c"], "half": l.get("half", HALF[l["c"]]), **({"regional": True} if l.get("regional") else {}), "xz": [[round(float(x), 1), round(float(z), 1)] for x, z in l["xz"]],
                     "y": [round(float(v), 2) for v in y], "depth": [round(float(v), 2) for v in l["depth"]]})
     json.dump({"lines": out}, open(os.path.join(R, "trench.json"), "w"), separators=(",", ":"))
     deep = sum(1 for l in out for d in l["depth"] if d > 1.0)

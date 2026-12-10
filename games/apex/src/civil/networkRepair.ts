@@ -2,8 +2,8 @@
  * networkRepair.ts — the planning commission's corrections to the country network before it is graded and built (region.ts runs it once at load,
  * right after the airfield reroute; tests/netWorld.ts runs it the same way). Pure data.
  *
- *   1. The regional freeway is limited access only where it runs through open country. Inside the city grid it is laid at grade, so there it is
- *      what it physically is: a surface boulevard (signals at its cross streets, city speed) until it drops into the downtown trench.
+ *   1. The regional freeway is limited access all the way. Through the city grid it runs in its trench (plan_trench.py; the streets over it are
+ *      sorted by trenchCut.ts before this pass), so it arrives here in pieces joined by structure spans; nothing here makes it a surface road.
  *   2. Where a country road crosses the freeway it is carried over on an overpass (roadGrade.ts `over`; countryScenes draws the deck, fascia and
  *      parapets). A highway that crosses it gets a diamond interchange: four ramps between the freeway and the highway. A subdivision's streets
  *      are not all bridged: the freeway cut the subdivision in two, one street per 500 m keeps its overpass and the rest end in a cul-de-sac at the
@@ -97,21 +97,7 @@ export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: R
   let roads: RepairRoad[] = input.slice();
   let city = o.city.slice();
 
-  // ---- 1. the freeway inside the city grid is a boulevard ----
-  const inCity = corridor(city.filter((c) => c.c !== 'freeway' && c.c !== 'ramp').map((c) => c.p));
-  roads = roads.flatMap((r) => {
-    if (!isFreeway(r)) return [r];
-    const flag = r.xz.map((p) => inCity(p[0], p[1], 60));
-    if (!flag.some(Boolean)) return [r];
-    const out: RepairRoad[] = []; let i = 0;
-    while (i < r.xz.length) {
-      let j = i; while (j + 1 < r.xz.length && flag[j + 1] === flag[i]) j++;
-      const xz = r.xz.slice(i, Math.min(r.xz.length, j + 2)).map((q) => [q[0], q[1]]);
-      if (xz.length >= 2) { out.push({ ...r, xz, boulevard: flag[i] || undefined, prof: undefined }); if (flag[i]) st.boulevardM += len(xz); }
-      i = j + 1;
-    }
-    return out;
-  });
+  // ---- 1. (the freeway through the city is in its trench: see trenchCut.ts) ----
 
   // ---- 2. crossings of the freeway: overpasses, cul-de-sacs, interchanges ----
   const fw = roads.filter(isFreeway);

@@ -60,7 +60,10 @@ export function buildTrench(o: TrenchOpts): Trench {
       for (let i = 0; i < n - 1; i++) {
         if (Math.min(l.depth[i], l.depth[i + 1]) < 1.0) continue;
         const [n0x, n0z] = nrm(i), [n1x, n1z] = nrm(i + 1), p0 = l.xz[i], p1 = l.xz[i + 1];
-        const e = l.half + 1.0, out = l.half + 2.6;
+        // a median (the next carriageway's cut on the far side) or a retaining wall up to the street: probe 4 m past the shoulder. The cut is rasterised
+        // into the street mask at 1.5 m a pixel and lands up to a pixel off centre, so a probe 2.6 m out read the cut's own edge as a median on one side and
+        // left a knee-high barrier where the wall belongs (a gap down to the bed under the street)
+        const e = l.half + 1.0, out = l.half + 4.0;
         const e0 = [p0[0] + n0x * e * side, p0[1] + n0z * e * side], e1 = [p1[0] + n1x * e * side, p1[1] + n1z * e * side];
         const median = o.hole(p0[0] + n0x * out * side, p0[1] + n0z * out * side) && o.hole(p1[0] + n1x * out * side, p1[1] + n1z * out * side);
         const y0 = l.y[i], y1 = l.y[i + 1];

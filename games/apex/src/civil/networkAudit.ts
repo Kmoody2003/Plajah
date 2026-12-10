@@ -205,6 +205,7 @@ export function auditNetwork(roads: NetRoad[], o: AuditOptions = {}): AuditRepor
           if ((i === 0 && h.t < 0.02) || (i === L.pts.length - 2 && h.t > 0.98)) continue;     // the freeway's own end: its terminus junction
           const x = a[0] + (b[0] - a[0]) * h.t, z = a[1] + (b[1] - a[1]) * h.t;
           if (w.r.bridges?.some((g) => Math.hypot(g.x - x, g.z - z) < 40)) continue;
+          if (L.bridges?.some((g) => Math.hypot(g.x - x, g.z - z) < 40)) continue;           // the freeway is on a structure of its own here (the Gateway)
           if (o.sunken?.(x, z)) continue;
           if (L.ys && w.r.ys) { const y1 = L.ys[i] + (L.ys[i + 1] - L.ys[i]) * h.t, y2 = w.r.ys[w.i] + (w.r.ys[w.i + 1] - w.r.ys[w.i]) * h.u; if (Math.abs(y1 - y2) >= 1.5) continue; }
           unbridged++; push('unbridged', { x, z, road: L.id, note: `${L.cls} × ${w.r.cls}` });
