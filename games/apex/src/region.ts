@@ -71,7 +71,9 @@ import {
   REPLAY_FLAG_DRIFT,
   REPLAY_FLAG_HEADLIGHTS,
   REPLAY_FLAG_TUNNEL,
+  type ReplayEnvHooks,
 } from './broadcastReplay';
+import { makeBarrierQuery, type BarrierQuery } from './barrierLine';
 import { createApexRegionBridge } from './tsl/regionWebGpuBridge';
 import { createCarState, stepCarPhysics, setWorldBounds, type CarState, type CarInput } from './physics';
 import { DRIVE_PRESETS, NO_ASSISTS, stepCarDynamics, type DynAssists } from './vehicleDynamics';
@@ -4029,15 +4031,16 @@ const WX_GREY = new THREE.Color(0x7d8794), WX_TINT = new THREE.Color(0.52, 0.58,
 let wxGripSpec: typeof CARS.kestrel | null = null;       // the car's spec with the weather's grip folded in
 let mineWxSaved: { wet: number; pool: number } | null = null;                         // the surface's wet and puddles, kept while the car is in the mine
 function stepWeather(dt: number): void {
-  stepDayNight(dt);
+  if (!envFrozen) stepDayNight(dt);                                                  // in a replay the clock and weather come from the recording (replayEnv)
   const below = !!saltMineRt?.underground;
   wx.sheltered = below;                                                                // 366 m down: no rain, no lightning, a dry floor
   if (below) { mineWxSaved ??= { wet: roadWater.wetness, pool: poolLevel }; roadWater.wetness = 0; roadWater.pooling = 0; poolLevel = 0; }
   else if (mineWxSaved) { roadWater.wetness = mineWxSaved.wet; roadWater.pooling = poolLevel = mineWxSaved.pool; mineWxSaved = null; }
   wx.step(dt, camera.position, mapMode, driving ? Math.abs(driving.ps.speedMps) : 0, below);
+  if (envFrozen) { wx.windVec.set(envWind.x, envWind.z); wx.gust = envWind.gust; }     // the recorded wind, not the live gusts
   const w = wx.cur;
   // Don't soak or pool the race track while hovering storm forecast cards on the overview menu
-  if (!mapMode && !below) {
+  if (!mapMode && !below && !envFrozen) {
     roadWater.pooling = poolLevel;
     roadWater.update(dt, w.rain, w.sun, w.wind);
   }
@@ -4185,7 +4188,7 @@ function stepWeather(dt: number): void {
   const g = SOV_SPEC.corneringGrip * (1 - 0.24 * (SOV_SPEC.wetSensitivity ?? 1) * roadWater.wetness) * (1 - 0.82 * hydro);
   if (!wxGripSpec || Math.abs(wxGripSpec.corneringGrip - g) > 0.004 || wxGripSpec.suspension !== SOV_SPEC.suspension) wxGripSpec = { ...SOV_SPEC, corneringGrip: g };
   // the race's plan: step through its weather as the clock runs
-  if (driving && wxPlan && wxOverride === 'auto' && driving.lock <= 0) {
+  if (driving && wxPlan && wxOverride === 'auto' && driving.lock <= 0 && !envFrozen) {
     wxPlanT += dt;
     while (wxPlanI + 1 < wxPlan.length && wxPlanT >= wxPlan[wxPlanI + 1].t) { wxPlanI++; wx.setWeather(wxPlan[wxPlanI].w, false, false); }
   }
@@ -6258,6 +6261,8 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
 
 // ---------- replay + free-look camera ----------
 let driveClock = 0;
+// the replay's clock: the time the car physics actually stepped (both models cap a step at 0.05 s), so a slow frame records no time the car did not move
+let replayClock = 0;
 let driveViewShown = 0;
 const driveInput = new DriveInput();
 driveInput.drivingOn = () => !!driving;
@@ -6312,6 +6317,71 @@ let camYawOff = 0, camPitchOff = 0, camZoom = 1, camIdle = 0, lookBack = false;
 const apexBridge = createApexRegionBridge(renderer);
 (window as unknown as { apexEngine: unknown }).apexEngine = apexBridge.diagnostics;
 
+/** the lowest a car body may sit at (x, z, yaw): the drive loop's 4-wheel floor (same footprint, edge clamp, lift and +2 cm), shared with the replay */
+function carFloorY(x: number, z: number, yaw: number, maxBankRoll = 0.29): number {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw), lx = Math.cos(yaw), lz = -Math.sin(yaw);
+  const HW = 1.48, HT = 0.81;
+  const gc = groundH(x, z);
+  if (!Number.isFinite(gc)) return -Infinity;
+  const w = (ox: number, oz: number): number => { const g = groundH(x + lx * ox + fx * oz, z + lz * ox + fz * oz); return Number.isFinite(g) ? Math.max(gc - 0.34, Math.min(gc + 0.34, g)) : gc; };
+  const cFL = w(HT, HW), cFR = w(-HT, HW), cRL = w(HT, -HW), cRR = w(-HT, -HW);
+  const mean = (cFL + cFR + cRL + cRR) / 4;
+  const slopeP = Math.max(-0.36, Math.min(0.36, ((cFL + cFR) - (cRL + cRR)) / 2 / (2 * HW)));
+  const slopeR = Math.max(-maxBankRoll, Math.min(maxBankRoll, ((cFL + cRL) - (cFR + cRR)) / 2 / (2 * HT)));
+  const lift = Math.max(0, cFL - (mean + slopeP * HW + slopeR * HT), cFR - (mean + slopeP * HW - slopeR * HT), cRL - (mean - slopeP * HW + slopeR * HT), cRR - (mean - slopeP * HW - slopeR * HT));
+  return Math.max(mean + Math.min(lift, 0.42), gc - 0.03) + 0.02;
+}
+// the replay cameras' view of the circuit barriers: the course being driven, its barrier line (6.9 m from the centre, the cliff raceway's Armco at
+// about 8.3 m), the 0.92 m jersey wall, and on Ironport the trackkit's 4.4 m catch fence 3.2 m behind it
+const barrierQueries = new Map<string, BarrierQuery>();
+function replayBarrier(): BarrierQuery | null {
+  const cid = driving?.circuitId;
+  if (!cid) return null;
+  const cliff = cid === 'great_lakes_cliff_raceway';
+  const P = cliff ? cliffPathPts : cid === IND ? industrialPath : cid === HARB ? harborPath : cid === CIV ? civicPath : cid === 'ironport_grand_circuit' ? cityPath : null;
+  if (!P || P.length < 8) return null;
+  const key = `${cid}:${P.length}`;
+  let q = barrierQueries.get(key);
+  if (!q) {
+    q = makeBarrierQuery(P, { offset: cliff ? 8.3 : 6.9, topAbove: 0.92, fence: cid === 'ironport_grand_circuit' ? { off: 3.2, topAbove: 4.4 } : undefined, surfaceY: (x, z) => groundH(x, z) });
+    barrierQueries.set(key, q);
+  }
+  return q;
+}
+// the replay's environment vector: [hour, weather now (WxParams), weather heading to (WxParams), weather name, wind x, wind z, gust,
+// road wetness, pooling, puddle level, race weather-plan clock, plan step]. While a replay runs, the live weather is frozen (envFrozen) and set from it.
+const ENV_WX_KEYS = Object.keys(WEATHERS.clear.p) as (keyof typeof WEATHERS.clear.p)[];
+const ENV_WX_NAMES = Object.keys(WEATHERS);
+const ENV_N = ENV_WX_KEYS.length;
+let envFrozen = false, envHourApplied = Number.NaN;
+const envWind = { x: 0, z: 0, gust: 0 };
+const replayEnv: ReplayEnvHooks = {
+  capture: () => {
+    const v: number[] = [todMode === 'realtime' ? localRealHour() : cycleHour];
+    for (const k of ENV_WX_KEYS) v.push(wx.cur[k]);
+    for (const k of ENV_WX_KEYS) v.push(wx.target[k]);
+    v.push(Math.max(0, ENV_WX_NAMES.indexOf(wx.name)), wx.windVec.x, wx.windVec.y, wx.gust, roadWater.wetness, roadWater.pooling, poolLevel, wxPlanT, wxPlanI);
+    return v;
+  },
+  apply: (v, snap) => {
+    const h = v[0];
+    if (todMode !== 'preset' && (snap || !(Math.abs(h - envHourApplied) < 0.01))) {
+      if (todMode === 'dynamic') cycleHour = h;
+      applySolarHour(h, false);
+      envHourApplied = h;
+    }
+    ENV_WX_KEYS.forEach((k, i) => { wx.cur[k] = v[1 + i]; wx.target[k] = v[1 + ENV_N + i]; });
+    const o = 1 + 2 * ENV_N;
+    wx.name = ENV_WX_NAMES[Math.round(v[o])] ?? wx.name;
+    envWind.x = v[o + 1]; envWind.z = v[o + 2]; envWind.gust = v[o + 3];
+    wx.windVec.set(envWind.x, envWind.z); wx.gust = envWind.gust;
+    roadWater.wetness = v[o + 4]; roadWater.pooling = v[o + 5]; poolLevel = v[o + 6];
+    wxPlanT = v[o + 7]; wxPlanI = Math.round(v[o + 8]);
+  },
+  freeze: (on) => { envFrozen = on; envHourApplied = Number.NaN; },
+  discrete: [1 + 2 * ENV_N, 1 + 2 * ENV_N + 8],
+  wrap: [[0, 24]],
+};
 const replay = new Replay({
   camera,
   car: () => driving?.car ?? null,
@@ -6339,14 +6409,11 @@ const replay = new Replay({
     return out;
   },
   hAt: (x, z) => hAt(x, z),
-  // the live car's own floor (the road under its four wheels, edge-clamped like the drive loop), so a replayed car can never sit below it
-  floorAt: (x, z, yaw) => {
-    const fx = Math.sin(yaw), fz = Math.cos(yaw), lx = Math.cos(yaw), lz = -Math.sin(yaw);
-    const gc = groundH(x, z);
-    if (!Number.isFinite(gc)) return -Infinity;
-    const w = (ox: number, oz: number): number => { const g = groundH(x + lx * ox + fx * oz, z + lz * ox + fz * oz); return Number.isFinite(g) ? Math.max(gc - 0.34, Math.min(gc + 0.34, g)) : gc; };
-    return Math.max((w(0.81, 1.48) + w(-0.81, 1.48) + w(0.81, -1.48) + w(-0.81, -1.48)) / 4, gc - 0.03) - 0.02;
-  },
+  // the live car's own floor (carFloorY: the drive loop's four-wheel footprint, lift and offset), less the 3 cm the live spring may droop
+  floorAt: (x, z, yaw) => carFloorY(x, z, yaw) - 0.03,
+  deckY: (x, z) => groundH(x, z),
+  barrierAt: (x, z) => replayBarrier()?.at(x, z) ?? null,
+  env: replayEnv,
   exag: () => exag,
   blocked: (x, z) => {
     const list = colGrid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL));
@@ -8134,7 +8201,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (!driveIntro) {
     vegetation?.prewarmAt(new THREE.Vector3(p[0], y, p[1]), new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
   }
-  replay.clear(); driveClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1;
+  replay.clear(); driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1;
   lensRain.clear(); sfxRig?.lens.clean();                                          // a new run starts with clean glass
   controls.enabled = false;
   circuitGroup.visible = false;      // the review ribbons are drawn wider than the road
@@ -8794,7 +8861,7 @@ function stepDrive(dt: number): void {
     if (wetNightAmt > 0.25) rFlags |= REPLAY_FLAG_HEADLIGHTS;
     const hitImpact = bumped ? Math.min(1, Math.hypot(s.sp, s.lat) / 26) : 0;
     replay.record({
-      t: (driveClock += dt),
+      t: (driveClock += dt, replayClock += Math.min(dt, 0.05)),            // the race clock runs on frame time; the replay on the physics step
       x: s.car.position.x,
       y: s.car.position.y,
       z: s.car.position.z,
@@ -8810,6 +8877,7 @@ function stepDrive(dt: number): void {
       gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear,
       hit: hitImpact,
       flags: rFlags,
+      wheelComp: ps.wheelCompression,
     });
   }
   camIdle += dt;
@@ -10698,12 +10766,14 @@ function frame(now: number): void {
   const __t2 = performance.now();
   // Throttle live car cubemap probe (and disable on WebGPU mid/low iGPUs where CubeCamera target switches trigger ~200 ms WGSL pipeline/draw hitches; cars reflect crisp scene.environment PMREM instead!)
   const probeStride = (TV_MODE || perfTier !== 'high' || IS_INTEL_IGPU) ? 24 : 6;
-  if (carProbe && !(USE_WEBGPU && perfTier !== 'high') && driving && !mapMode && !replay.active && (frameNo % probeStride) === 0) {
+  // replay cameras too, at half the rate: without it the cars kept the last live probe and their glass showed a frozen, baked-looking scene
+  if (carProbe && !(USE_WEBGPU && perfTier !== 'high') && driving && !mapMode && (frameNo % (replay.active ? probeStride * 2 : probeStride)) === 0) {
     const hideList: THREE.Object3D[] = [driving.car, spray.points, dust.points, forestGroup, scapeGroup, aiGroup, trafficGroup, roofGroup];
     if (simLayer?.group) hideList.push(simLayer.group);
     if (vegetation?.group) hideList.push(vegetation.group);
     if (grassField?.group) hideList.push(grassField.group);
-    if (carProbe.step(renderer, scene, probePos.set(driving.pos.x, driving.car.position.y + 1.1, driving.pos.z), hideList)) {
+    const probeAt = replay.active ? driving.car.position : driving.pos;               // the replayed car, not where the live one was parked
+    if (carProbe.step(renderer, scene, probePos.set(probeAt.x, driving.car.position.y + 1.1, probeAt.z), hideList)) {
       carProbe?.apply(driving.car, 0.85);
       carProbe?.apply(aiGroup, 0.85);
       carProbe?.apply(trafficGroup, 0.78);

@@ -3,6 +3,7 @@
 // The generated mesh is only the shell. Paint is one solid clearcoat colour, wheels / brakes / suspension / engine / exhaust / lamps /
 // trim are built from the spec, and the doors, hood and trunk are real separate panels that open.
 import * as THREE from 'three';
+import { buildTriClassIndex, installScreenSizeLod, transferTriClass, type TriClassIndex } from './carLodShare';
 import { attachCarKit } from './carKit';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { wheel, type CarRig, type WheelStyle } from './car';
@@ -1600,18 +1601,26 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     return { part: pnames.includes(part) ? part : 'body', paint: kind === 'paint' };
   };
   const lodFor = (part: string, hinge: THREE.Vector3): THREE.LOD => {
-    const lod = new THREE.LOD();
+    // picked by on-screen size (the replay's long lenses), not raw distance: carLodShare.ts
+    const lod = installScreenSizeLod(new THREE.LOD());
     lod.name = `${spec.id}-${part}`;
-    for (const [dist, parts] of files) {
+    // glass and tail lamps are sorted once, on the best level loaded, in the car frame; the other levels take the nearest sorted triangle's class
+    let refCls: TriClassIndex | null = null;
+    for (const [li, [dist, parts]] of files.entries()) {
       const lvl = new THREE.Group();
       for (const paint of [true, false]) {
         const geos = Object.entries(parts).filter(([k]) => { const p = partOf(k); return p.part === part && p.paint === paint; }).map(([, gg]) => gg);
         if (!geos.length) continue;
         const geo = geos.length === 1 ? geos[0] : mergeGeometries(geos);
         if (!geo) continue;
+        let cls: Uint8Array | null = null;
+        if (!paint) {
+          const own = triClass(geo);
+          if (li === 0 || !refCls) { cls = own; if (own) refCls = buildTriClassIndex(geo, own); }
+          else cls = transferTriClass(geo, refCls, 0.12, own);
+        }
         if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
         let base = geo;
-        const cls = paint ? null : triClass(geo);
         if (cls && cls.some((k) => k > 0)) {
           // the rest stays trim; glass and lamps share its vertex buffers (so a dent moves them too) and stay out of the dent list
           const rest = subset(geo, cls, 0);
