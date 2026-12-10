@@ -1,3 +1,4 @@
+import { TERMINAL_POSTS } from './guardrail';
 /**
  * roadVerge.ts — the verge a highway department builds where a road stands above the ground beside it: past the pavement's edge a gravel shoulder (GRAVEL m,
  * falling 5 % away from the road), then an earth fill slope at 1 : SLOPE down to where it meets the ground. A car that leaves the road can drive back up it.
@@ -84,13 +85,16 @@ export function planVerges(roads: VergeRoad[], p: VergeProbe, o: { spacing?: num
       }
     }
   }
-  // a rail one station long still holds a car: give it the station's length; and every rail runs on a station past the drop at each end
+  // a rail one station long still holds a car: give it the station's length; and every rail runs on a station past the drop at each end, then turns down
+  // into its terminal
   for (const R of rails) {
     const [x0, y0, z0] = R.pts[0], [ox0, oz0] = R.out[0], [x1, y1, z1] = R.pts[R.pts.length - 1], [ox1, oz1] = R.out[R.out.length - 1];
     const t0x = R.pts.length > 1 ? x0 - R.pts[1][0] : -oz0 * R.side, t0z = R.pts.length > 1 ? z0 - R.pts[1][2] : ox0 * R.side, l0 = Math.hypot(t0x, t0z) || 1;
     const t1x = R.pts.length > 1 ? x1 - R.pts[R.pts.length - 2][0] : oz1 * R.side, t1z = R.pts.length > 1 ? z1 - R.pts[R.pts.length - 2][2] : -ox1 * R.side, l1 = Math.hypot(t1x, t1z) || 1;
-    R.pts.unshift([x0 + t0x / l0 * ds, y0, z0 + t0z / l0 * ds]); R.out.unshift([ox0, oz0]);
-    R.pts.push([x1 + t1x / l1 * ds, y1, z1 + t1z / l1 * ds]); R.out.push([ox1, oz1]);
+    for (let k = 1; k <= 1 + TERMINAL_POSTS; k++) {                       // one station full height past the drop, then the terminal's two (civil/guardrail.ts)
+      R.pts.unshift([x0 + t0x / l0 * ds * k, y0, z0 + t0z / l0 * ds * k]); R.out.unshift([ox0, oz0]);
+      R.pts.push([x1 + t1x / l1 * ds * k, y1, z1 + t1z / l1 * ds * k]); R.out.push([ox1, oz1]);
+    }
   }
   const kept = runs.filter((r) => r.secs.length >= 2);
   st.meanRun = st.verged ? Math.round(runSum / st.verged * 10) / 10 : 0;

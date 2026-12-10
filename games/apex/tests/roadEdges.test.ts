@@ -83,3 +83,30 @@ test('verges: never laid over another road passing below the fill', () => {
   assert.ok(plan.rails.some((R) => R.side === 1));
   assert.ok(plan.runs.some((r) => r.side === -1) && !plan.runs.some((r) => r.side === 1));
 });
+
+// ---- guardrails (civil/guardrail.ts): each road's rail stops at another road at its level, and every run ends in a buried terminal ----
+import { roadLineIndex, layRailRuns, auditRails } from '../src/civil/guardrail';
+
+test('guardrail: a rail opens where a side road meets the course, each piece ends turned down; the audit finds a rail laid across the mouth', () => {
+  // the course along z = 0 (half 4), its rail at z = -5.2; a side road comes in from the south along x = 100 (half 3.6) and ends on the course's centreline
+  const inside = roadLineIndex([{ id: 'course', pts: [[0, 0], [200, 0]], half: 4 }, { id: 'side', pts: [[100, -60], [100, 0]], half: 3.6 }], () => 0);
+  const line = Array.from({ length: 51 }, (_, i) => ({ x: i * 4, y: 0, z: -5.2, ox: 0, oz: -1 }));
+  const runs = layRailRuns(line, line.map(() => true), { inside, self: 'course' });
+  assert.equal(runs.length, 2, 'the rail is split at the mouth');
+  for (const r of runs) {
+    assert.ok(r[0].h <= 0.05 && r[r.length - 1].h <= 0.05, 'both ends buried');
+    assert.ok(r[0].z < -5.2 - 0.5, 'the terminal flares away from the road');
+    assert.ok(r.every((p) => Math.abs(p.x - 100) >= 3.6), 'nothing inside the side road');
+  }
+  const ok = auditRails(runs.map((pts) => ({ road: 'course', pts })), inside);
+  assert.equal(ok.inRoad, 0); assert.equal(ok.bareEnds, 0);
+  // the old way: one run straight across the mouth, cut off square
+  const bad = auditRails([{ road: 'course', pts: line.map((p) => ({ ...p, h: 1 })) }], inside);
+  assert.ok(bad.inRoad > 0, 'a rail across the mouth is counted'); assert.equal(bad.bareEnds, 2);
+});
+
+test('guardrail: a road passing under a viaduct does not open the viaduct\'s rail', () => {
+  const inside = roadLineIndex([{ id: 'under', pts: [[100, -60], [100, 60]], half: 3.6 }], () => 0);
+  const line = Array.from({ length: 51 }, (_, i) => ({ x: i * 4, y: 14, z: -5.2, ox: 0, oz: -1 }));
+  assert.equal(layRailRuns(line, line.map(() => true), { inside, self: 'viaduct' }).length, 1);
+});

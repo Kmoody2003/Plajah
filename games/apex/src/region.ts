@@ -110,7 +110,8 @@ import {
 } from './roadGrade';
 import { auditRoadEdges, type EdgeRoad } from './civil/edgeAudit';
 import { planVerges, vergeSection } from './civil/roadVerge';
-import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, type ScenicRoad, type RailSeg } from './scenicRoads';
+import { roadLineIndex, layRailRuns, auditRails, type InsideRoad, type RoadLine, type RailPoint } from './civil/guardrail';
+import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
 import { CompetitionEngine } from './racingAI';
 import { TrafficManager, OpenWorldChallengeManager, type FestivalData } from './openWorldEvents';
@@ -5584,6 +5585,7 @@ function buildFurniture(): void {
       roadMaterial4Lane: usRoadMat4Lane ?? undefined,
       plainRoadMaterial: usRoadMatPlain ?? undefined,
       network: netOff,
+      railClear: railRoadIndex(),
       shoreline: shoreHw ?? undefined,
       flatAt: (x, z) => crossingFlatAt(x, z),
     });
@@ -5807,9 +5809,12 @@ function buildFurniture(): void {
     if (scenicData.length) {
       // guardrails stay clear of every other road's mouth (country roads, driveways, city streets); they are solid (scenicRailHit)
       const keep = [...(countryNet?.roads ?? []).map((r) => r.xz), ...streetRuns.map((r) => r.p)];
-      const sr = buildScenicRoads(scenicData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
+      const inside = railRoadIndex();    // every road at the rails' level: a scenic road's rail opens where a hidden road meets it, and back
+      const sr = buildScenicRoads(scenicData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 's' }); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
+      scenicRailRuns = sr.railRuns;
       if (hiddenData.length) {
-        const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
+        const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 'h' }); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
+        scenicRailRuns.push(...hr.railRuns);
         hiddenRails = hr.rails;
         hiddenInst = new HiddenRoads({ scene, banner: (t, k, ms) => showBanner(t, k, ms), discover: (k) => fishing.journal.discover(k), known: (k) => fishing.journal.data.discovered.includes(k) }, hiddenData);
         hiddenInst.onFind = (r) => {                                                     // found mid-session: on the map, the minimap and the satnav at once
@@ -6233,6 +6238,31 @@ let scenicEdge: ((x: number, z: number) => { d: number; half: number; paved: boo
 let hiddenRails: RailSeg[] = [];
 /** every guardrail the car collides with (scenicRailHit): the scenic and hidden roads', then the verges' */
 let railList: RailSeg[] = [];
+/** the guardrails' runs as laid (scenic and hidden roads, the verges), by road, for the rail audit */
+let scenicRailRuns: { road: string; pts: RailPoint[] }[] = [], vergeRailRuns: { road: string; pts: RailPoint[] }[] = [];
+/** every road's carriageway at its own level (scenic, hidden, country roads and driveways, city streets), for "a rail stops at another road" */
+function railRoadIndex(forAudit = false): InsideRoad {
+  if (!forAudit && import.meta.env.DEV && new URLSearchParams(location.search).get('railclip') === '0') return () => null;   // review: the rails unclipped, for the audit's baseline
+  // once the network is final, its own ids (the verges and the edge audit name roads by them, so a rail's own road is known for what it is)
+  if (finalRoads) return roadLineIndex(finalRoads.map((r) => ({ id: r.id, pts: r.pts, ys: r.ys && r.ys.length === r.pts.length ? r.ys : undefined, half: r.half ?? ROAD_HALF[r.cls] ?? 3.6 })), (x, z) => meshH(x, z));
+  const CW: Record<string, number> = { street: 4.25, arterial: 7, freeway: 6.25, ramp: 2.75 };
+  const lines: RoadLine[] = [
+    ...scenicData.map((r, i) => ({ id: 's' + i, pts: r.xz, ys: r.y, half: r.half })),
+    ...hiddenData.map((r, i) => ({ id: 'h' + i, pts: r.xz, ys: r.y, half: r.half })),
+    ...(countryNet?.roads ?? []).map((r, i) => ({ id: 'k' + i, pts: r.xz, half: r.half ?? (r.kind === 'paved' ? 3.6 : r.kind === 'drive' ? 2 : 2.6) })),
+    ...streetRuns.map((r, i) => ({ id: 'c' + i, pts: r.p, half: CW[r.c] ?? 4.25 })),
+  ];
+  return roadLineIndex(lines, (x, z) => meshH(x, z));
+}
+/** the rail audit (civil/guardrail.ts): rail segments standing inside another road's carriageway, run ends with no terminal */
+function railAudit(examples = 30): Record<string, unknown> {
+  const inside = railRoadIndex(true);
+  const sets: Record<string, { road: string; pts: RailPoint[] }[]> = { scenic: scenicRailRuns.filter((r) => r.road[0] === 's'), hidden: scenicRailRuns.filter((r) => r.road[0] === 'h'), country: (countryScenes?.railRuns ?? []).map((r) => ({ road: r.road, pts: r.pts })), verge: vergeRailRuns };
+  const out: Record<string, unknown> = {};
+  let inRoad = 0, bareEnds = 0, runs = 0, segments = 0;
+  for (const [k, v] of Object.entries(sets)) { const r = auditRails(v, inside, { examples }); out[k] = r; inRoad += r.inRoad; bareEnds += r.bareEnds; runs += r.runs; segments += r.segments; }
+  return { runs, segments, inRoad, bareEnds, ...out };
+}
 /** a line set's nearest centre line to x,z within 12 m (10 m cells): its distance, half width and surface */
 function lineDistance(lines: { xz: number[][]; half: number; paved: boolean }[]): (x: number, z: number) => { d: number; half: number; paved: boolean } | null {
   const C = 10, h = new Map<number, number[]>();
@@ -6748,26 +6778,26 @@ async function buildVerges(): Promise<void> {
     group.add(m); surfaces.push(m);
   }
   // the rails where a slope can't reach the ground: a W-beam on posts, solid to the car
-  const beams: THREE.Matrix4[] = [], posts: THREE.Matrix4[] = [];
-  const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  const railSegs: RailSeg[] = [];
-  for (const R of plan.rails) for (let i = 0; i + 1 < R.pts.length; i++) {
-    const [ax, ay, az] = R.pts[i], [bx, by, bz] = R.pts[i + 1], [ox, oz] = R.out[i], off = 0.45;
-    const x0 = ax + ox * off, z0 = az + oz * off, x1 = bx + ox * off, z1 = bz + oz * off, L = Math.hypot(x1 - x0, z1 - z0);
-    if (L < 0.05) continue;
-    const y = (ay + by) / 2, rot = Math.atan2(x1 - x0, z1 - z0);
-    worldPhys.addSolidBox((x0 + x1) / 2, (z0 + z1) / 2, 0.18, L / 2 + 0.05, rot, 'wall', y - 0.6, y + 1.1);
-    railSegs.push({ ax: x0, az: z0, bx: x1, bz: z1, y, ox, oz });
-    q.setFromAxisAngle(up, rot);
-    beams.push(new THREE.Matrix4().compose(new THREE.Vector3((x0 + x1) / 2, y + 0.6, (z0 + z1) / 2), q.clone(), new THREE.Vector3(0.08, 0.32, L)));
-    posts.push(new THREE.Matrix4().compose(new THREE.Vector3(x0, y + 0.35, z0), q.clone(), new THREE.Vector3(0.12, 0.8, 0.12)));
+  // laid like every road's rail (civil/guardrail.ts): stopped at another road, each run ending in a flared, buried terminal
+  const railSegs: RailSeg[] = [], rInside = railRoadIndex();
+  vergeRailRuns = [];
+  for (const R of plan.rails) {
+    const line = R.pts.map(([x, y, z], i) => ({ x: x + R.out[i][0] * 0.45, y, z: z + R.out[i][1] * 0.45, ox: R.out[i][0], oz: R.out[i][1] }));
+    for (const run of layRailRuns(line, line.map(() => true), { inside: rInside, self: R.road, minPts: 4 })) {
+      vergeRailRuns.push({ road: R.road, pts: run });
+      for (let i = 0; i + 1 < run.length; i++) {
+        const a = run[i], b = run[i + 1], hm = Math.min(a.h, b.h), L = Math.hypot(b.x - a.x, b.z - a.z);
+        if (hm < 0.5 || L < 0.05) continue;                                       // over the terminal the rail is down at the ground: a car rides over it
+        const y = (a.y + b.y) / 2;
+        worldPhys.addSolidBox((a.x + b.x) / 2, (a.z + b.z) / 2, 0.18, L / 2 + 0.05, Math.atan2(b.x - a.x, b.z - a.z), 'wall', y - 0.6, y + 1.1);
+        railSegs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, y, ox: a.ox ?? 0, oz: a.oz ?? 0, h: hm });
+      }
+    }
   }
-  if (beams.length) {
+  {
     const steel = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, roughness: 0.45, metalness: 0.7 });
-    const bm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), steel, beams.length), pm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), steel, posts.length);
-    beams.forEach((b, i) => bm.setMatrixAt(i, b)); posts.forEach((p, i) => pm.setMatrixAt(i, p));
-    bm.name = 'verge-rails'; pm.name = 'verge-rail-posts'; bm.castShadow = pm.castShadow = true; bm.computeBoundingSphere(); pm.computeBoundingSphere();
-    group.add(bm, pm);
+    const m = railMeshes(vergeRailRuns.map((r) => r.pts), steel);
+    if (m) { m[0].name = 'verge-rails'; m[1].name = 'verge-rail-posts'; group.add(...m); }
   }
   // the verge rails count as rails for the audit and hold the car like the scenic roads' (railPenetration)
   if (railSegs.length) { railList.push(...railSegs); scenicRails = railIndex(railList); }
@@ -9832,7 +9862,8 @@ async function boot(): Promise<void> {
       (window as unknown as { apexNetRoads: unknown }).apexNetRoads = () => finalRoads;
       (window as unknown as { apexEdgeAudit: unknown }).apexEdgeAudit = (o: { spacing?: number; examples?: number; cls?: string[] } = {}) => edgeAudit(o);
       (window as unknown as { apexVerges: unknown }).apexVerges = () => vergeStats;
-      (window as unknown as { apexEdgeRoads: unknown }).apexEdgeRoads = () => edgeRoads();   // review hook: road edges a car can't climb back onto
+      (window as unknown as { apexEdgeRoads: unknown }).apexEdgeRoads = () => edgeRoads();
+      (window as unknown as { apexRailAudit: unknown }).apexRailAudit = (n?: number) => railAudit(n);   // review hook: rails inside another road, rail ends with no terminal   // review hook: road edges a car can't climb back onto
       (window as unknown as { apexGroundAt: unknown }).apexGroundAt = (x: number, z: number, hint?: number) => { const g = groundYHint; groundYHint = hint ?? null; const y = groundH(x, z); groundYHint = g; return { y, terrain: meshH(x, z), surface: surfaceAtXZ(x, z) }; };
       if (import.meta.env.DEV) { const a = audit(); console.log('network audit', JSON.stringify({ ...a, examples: undefined })); }
     }
