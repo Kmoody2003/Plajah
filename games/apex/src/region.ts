@@ -5213,6 +5213,10 @@ let usRoadMat4Lane: THREE.Material | null = null;               // US MUTCD 4-la
 let usRoadMatPlain: THREE.Material | null = null;               // Clean unmarked weathered asphalt for intersection aprons (prevents X line clashes!)
 let wildlifeWorld: WildlifeWorld | null = null;
 let cityPath: { x: number; y: number; z: number }[] = [];       // dense path (about 6 m) for timing and barriers
+/** the Grand Circuit's Jersey barriers in free roam: open (per side, per path index) where a street crosses the course, and the barrier's height */
+let cityBarrierGap: [Uint8Array, Uint8Array] | null = null, cityBarrierY: Float32Array | null = null;
+/** the pieces that close those openings, shown only while the Grand Circuit is being raced */
+let cityJerseyFill: THREE.Object3D[] = [];
 function densify(c: CircuitDef, step: number): { x: number; y: number; z: number }[] {
   const out: { x: number; y: number; z: number }[] = [];
   const n = c.xz.length;
@@ -5253,7 +5257,40 @@ function buildFurniture(): void {
     const redRuns: [number, number, number][][] = [];
     const hazRuns: [number, number, number][][] = [];
     const off = HALF + 1.4;
+    // where a street crosses the course the barrier opens in free roam (it ran on straight across the junction, so the street met a wall); the
+    // opening is closed by a filler only while the circuit is raced
+    const gaps: [Uint8Array, Uint8Array] = [new Uint8Array(n), new Uint8Array(n)];
+    cityBarrierY = new Float32Array(n);
+    for (let i = 0; i < n; i++) cityBarrierY[i] = Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z));
+    {
+      const streets = (repairedCity ?? []).filter((r) => r.c !== 'freeway' && r.c !== 'ramp' && r.p.length > 1);
+      const C = 40, grid = new Map<string, [number[], number[], number][]>();
+      for (const r of streets) { const hw = r.c === 'arterial' ? 7.5 : 5; for (let k = 0; k < r.p.length - 1; k++) { const a = r.p[k], b = r.p[k + 1]; for (let gx = Math.floor(Math.min(a[0], b[0]) / C); gx <= Math.floor(Math.max(a[0], b[0]) / C); gx++) for (let gz = Math.floor(Math.min(a[1], b[1]) / C); gz <= Math.floor(Math.max(a[1], b[1]) / C); gz++) { const key = gx + ',' + gz; const l = grid.get(key); if (l) l.push([a, b, hw]); else grid.set(key, [[a, b, hw]]); } } }
+      const X = (a: number[], b: number[], c: number[], d: number[]): number => {
+        const den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]); if (Math.abs(den) < 1e-9) return -1;
+        const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den, u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den;
+        return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+      };
+      for (const [si, side] of [[0, -1], [1, 1]] as const) {
+        const edgeAt = (i: number): number[] => { const [tx, tz] = tan(i); return [P[i].x - tz * off * side, P[i].z + tx * off * side]; };
+        for (let i = 0; i < n; i++) {
+          const a = edgeAt(i), b = edgeAt((i + 1) % n), [tx, tz] = tan(i);
+          const l = grid.get(Math.floor(a[0] / C) + ',' + Math.floor(a[1] / C)); if (!l) continue;
+          for (const [c0, c1, hw] of l) {
+            if (X(a, b, c0, c1) < 0) continue;
+            const sx = c1[0] - c0[0], sz = c1[1] - c0[1], sl = Math.hypot(sx, sz) || 1;
+            if (Math.abs((sx * tx + sz * tz) / sl) > 0.82) continue;                     // running along the course (the course's own street), not across it
+            const reach = Math.ceil((hw + 2.5) / 6);
+            for (let k = -reach; k <= reach + 1; k++) gaps[si][((i + k) % n + n) % n] = 1;
+          }
+        }
+      }
+    }
+    cityBarrierGap = gaps;
+    const fillRuns: [number, number, number][][] = [];
     for (const side of [-1, 1]) {
+      const gap = gaps[side < 0 ? 0 : 1];
+      let fill: [number, number, number][] = [];
       const edge: ({ p: [number, number, number]; kind: 'grey' | 'red' | 'hazard' } | null)[] = [];
       for (let i = 0; i < n; i++) {
         const [tx, tz] = tan(i);
@@ -5264,8 +5301,12 @@ function buildFurniture(): void {
         const roadY = Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z)) + RIBBON_LIFT - 0.04;
         const isOutsideCorner = Math.abs(turn) > 0.20 && (turn > 0 ? -1 : 1) === side;
         const kind: 'grey' | 'red' | 'hazard' = isOutsideCorner ? (side > 0 ? 'red' : 'hazard') : 'grey';
-        edge.push({ p: [x, roadY, z], kind });
+        // an opening: the run stops a point into it (so it ends at the street's edge), and the filler covers it
+        const open = gap[i] && gap[(i - 1 + n) % n] && gap[(i + 1) % n];
+        edge.push(open ? null : { p: [x, roadY, z], kind });
+        if (gap[i]) fill.push([x, roadY, z]); else if (fill.length) { fill.push([x, roadY, z]); if (fill.length >= 2) fillRuns.push(fill); fill = []; }
       }
+      if (fill.length >= 2) fillRuns.push(fill);
       let curKind: 'grey' | 'red' | 'hazard' = 'grey';
       let curRun: [number, number, number][] = [];
       const flush = (): void => {
@@ -5299,6 +5340,9 @@ function buildFurniture(): void {
     if (gWall) furnitureGroup.add(gWall);
     if (rWall) furnitureGroup.add(rWall);
     if (hWall) furnitureGroup.add(hWall);
+    const fWall = fillRuns.length ? buildJerseyBarrierRibbon(fillRuns, concreteBarrierMaterial('grey'), 'city-jersey-race-fill') : null;
+    cityJerseyFill = fWall ? [fWall] : [];
+    if (fWall) { fWall.visible = false; furnitureGroup.add(fWall); }
   }
   // Crisp uniform-width FIA corner apex kerbs (0.95 m constant width tucked strictly along the inside corner curb;
   // anchored +4.5 cm above the exact road centerline+edge height with strong polygonOffset so they NEVER z-fight, widen, or chase the car!)
@@ -5544,7 +5588,7 @@ function buildFurniture(): void {
     driveSurfaces.push(...countryScenes.roads);
     surfGrid = null;
     (window as any).countryShots = countryScenes.shots;
-    if (!countryScenesBarriersAdded) { countryScenesBarriersAdded = true; for (const b of countryScenes.barriers) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall'); }   // the country roads' retaining walls and guardrails hold the car
+    if (!countryScenesBarriersAdded) { countryScenesBarriersAdded = true; for (const b of countryScenes.barriers) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1); }   // the country roads' retaining walls and guardrails hold the car
     { const cs = countryScenes; (window as any).apexRoadAudit = () => auditRoads(cs.pavedRuns, (x, z) => meshH(x, z)); (window as any).apexRoadProfileAt = (x: number, z: number) => profileNear(countryNet?.roads ?? [], x, z); }   // review hook: kinks, steep grades and faces beside the country roads
   }
 
@@ -6068,7 +6112,9 @@ function groundH(x: number, z: number): number {
     if (groundYHint !== null) { const t = surfaceTop(x, z, groundYHint + 2.2); if (t > -1e8) return t; }
     return lowestSurface(x, z, meshH(x, z) - 7.5);
   }
-  const top = surfaceTop(x, z);
+  // with the car's own height known, the surface it is on is the highest one no more than a kerb-and-a-bit above it (an overpass deck the car is
+  // on, or the road under it when it drives beneath): the highest surface anywhere lifted a car under a bridge up onto the deck
+  const top = groundYHint !== null ? surfaceTop(x, z, groundYHint + 1.2) : surfaceTop(x, z);
   if (cliffTunnelNear && cliffTunnelNear(x, z, 15)) {
     if (top > -1e8) return top;
     const sy = cliffIx ? cliffSurface(cliffIx, x, z, 14) : NaN;                         // a wheel past the road edge inside the tunnel stands on the road's own plane, never on the mountain above
@@ -6530,6 +6576,13 @@ function freeRoamBarrierHit(s: DriveState): boolean {
       const x = s.pos.x + cy * lx + sy * lz, z = s.pos.z - sy * lx + cy * lz;
       const c = corridorAt(P, n, bi, x, z); if (c.d < 1e-3) continue;
       const ox = c.nx / c.d, oz = c.nz / c.d;
+      if (id === 'ironport_grand_circuit' && cityBarrierGap) {
+        // the course's barrier is open where a street crosses it, and stands only at the course's own level (not for a car on a bridge over it or in the trench under it)
+        const a = P[(bi - 1 + n) % n], b = P[(bi + 1) % n], tl = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const side = (-(b.z - a.z) / tl) * ox + ((b.x - a.x) / tl) * oz < 0 ? 0 : 1;
+        if (cityBarrierGap[side][bi]) continue;
+        if (cityBarrierY && Math.abs(s.ps.pos.y - cityBarrierY[bi]) > 3) continue;
+      }
       // a gap Ironworks left (another leg of the course within 7.6 m of where the block would stand)
       if (id === IND) { const bx = x - ox * (c.d - B), bz = z - oz * (c.d - B); let gap = false; for (let j = 0; j < n && !gap; j += 2) { const di = Math.min(Math.abs(j - bi), n - Math.abs(j - bi)); if (di >= 8 && Math.hypot(P[j].x - bx, P[j].z - bz) < 7.6) gap = true; } if (gap) continue; }
       const over = inside ? c.d - (B - T) : (B + T) - c.d;
@@ -8624,6 +8677,7 @@ function stepDrive(dt: number): void {
   })) {
     bumped = true;
   }
+  for (const f of cityJerseyFill) f.visible = s.circuitId === 'ironport_grand_circuit';      // the barrier's openings at the cross streets close for the race
   if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
   else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
   else if (scenicRailHit(s)) { s.hit = 0.4; bumped = true; }
