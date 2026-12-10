@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { layoutHalcyon, AirportSim, toWorld } from '../src/sim/airport';
 import { GaTraffic } from '../src/sim/gaTraffic';
 import { airportKeepOut, blocksAirfield } from '../src/sim/airfieldClear';
-import { BUILDINGS, LOTS, ROADS, RUNWAYS, STANDS, SUBSTATION, landsideSites, lifeBuildings, lifePlaceName } from '../src/sim/halcyon';
+import { BUILDINGS, LOTS, ROADS, RAIL_STATION, RUNWAYS, STANDS, SUBSTATION, landsideSites, lifeBuildings, lifePlaceName } from '../src/sim/halcyon';
 import { classify, jobsFor } from '../src/life/buildings';
 
 const L = layoutHalcyon(35);
@@ -123,4 +123,26 @@ test('Halcyon: the airport substation stands landside, clear of the fence, the a
     const a = r.xz[i], b = r.xz[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2));
     assert.ok(Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) > Math.hypot(hw, hd) + r.half, `clear of ${r.id}`);
   }
+});
+
+test('Halcyon: the main line and the coastal branch run side by side, parallel, through one airport station', () => {
+  const um = JSON.parse(fs.readFileSync(new URL('../../../public/games/apex/region/user_map.json', import.meta.url), 'utf8')) as { features: { id: string; pts: number[][] }[] };
+  const F = (id: string): number[][] => um.features.find((f) => f.id === id)!.pts;
+  const S = RAIL_STATION, [ux, uz] = S.u, nx = uz, nz = -ux;
+  // the platform stretch of each line: 200 m either side of the station, measured along u
+  const stretch = (pts: number[][]): { off: number; dir: number }[] => pts.slice(0, -1).flatMap((a, i) => {
+    const b = pts[i + 1], along = ((a[0] + b[0]) / 2 - S.x) * ux + ((a[1] + b[1]) / 2 - S.z) * uz;
+    if (Math.abs(along) > 200) return [];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return [{ off: ((a[0] + b[0]) / 2 - S.x) * nx + ((a[1] + b[1]) / 2 - S.z) * nz, dir: Math.abs(((b[0] - a[0]) * ux + (b[1] - a[1]) * uz) / L) }];
+  });
+  const main = stretch(F('gen-rail-main')), coast = stretch(F('gen-rail-coast'));
+  assert.ok(main.length && coast.length, 'both lines pass the station');
+  for (const q of [...main, ...coast]) assert.ok(q.dir > 0.995, `parallel to the platforms (cos ${q.dir.toFixed(3)})`);
+  for (const q of main) assert.ok(Math.abs(q.off) < 2, 'the main line runs through the station point');
+  for (const q of coast) assert.ok(Math.abs(Math.abs(q.off) - 30) < 2, `the coastal branch is 30 m beside it (${q.off.toFixed(1)})`);
+  // one station feature, between the two; and the station clear of the landside
+  const st = F('gen-st-airport')[0];
+  assert.ok(Math.hypot(st[0] - S.x, st[1] - S.z) < 20, 'the station feature sits at the platforms');
+  for (const b of landsideSites()) assert.ok(S.x < b.x0 - 60 || S.x > b.x1 + 60 || S.z < b.z0 - 60 || S.z > b.z1 + 60, 'clear of the landside sites');
 });

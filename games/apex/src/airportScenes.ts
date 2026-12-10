@@ -7,7 +7,7 @@ import { mergeStaticScenery } from './carBatch';
 import { airportKeepOut } from './sim/airfieldClear';
 import { AIRLINER } from './airportModels';
 import { buildAirportLife } from './airportLife';
-import { CAMERA, CONCOURSE_A, DEPARTURES_DECK, EAST_TERMINAL, HEADHOUSE, HELIPADS, KERBS, KIPT, LIVE_RADIUS, distToAirport, landsideSites, type BuildingDef } from './sim/halcyon';
+import { CAMERA, CONCOURSE_A, DEPARTURES_DECK, EAST_TERMINAL, HEADHOUSE, HELIPADS, KERBS, KIPT, LIVE_RADIUS, RAIL_STATION, distToAirport, landsideSites, type BuildingDef } from './sim/halcyon';
 
 /**
  * The airfield in the world: runways with their markings, taxiways, aprons with stands, the terminals with jet bridges, the control tower,
@@ -178,7 +178,7 @@ export function buildAirportScenes(o: { L: AirportLayout; sim: AirportSim | null
         sign(kb.level === 'departures' ? 'DEPARTURES · TICKETING' : kb.terminal === 'East Terminal' ? 'EAST TERMINAL · ARRIVALS' : 'ARRIVALS · BAGGAGE CLAIM', 30, 3, cx + (alongX ? 0 : 6), Y + kb.y + 7, cz + (alongX ? -6 : 0), alongX ? 0 : -Math.PI / 2, kb.level === 'departures' ? '#0d2f55' : '#1f5a2a');
       }
       // the covered walkway from the rail station to the headhouse
-      const sx = -4556, sz = 3858, hx = H.x0 + 40, hz = H.z0, l = Math.hypot(hx - sx, hz - sz);
+      const [[sx, sz], [hx, hz]] = RAIL_STATION.walk, l = Math.hypot(hx - sx, hz - sz);
       box(l, 3.4, 5, glass, (sx + hx) / 2, Y + 6.7, (sz + hz) / 2, statics, -Math.atan2(hz - sz, hx - sx));
       for (let t = 0; t <= 1; t += 0.25) box(1, 5, 1, wallMat, sx + (hx - sx) * t, Y + 2.5, sz + (hz - sz) * t);
     }
