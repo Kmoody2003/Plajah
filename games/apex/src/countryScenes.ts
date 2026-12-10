@@ -296,7 +296,8 @@ export interface CountryScenes {
   /** the mist lying on Millbrook Creek: set material.opacity from the weather (0 hides it) */
   mist: THREE.Mesh | null;
   /** the retaining walls and guardrails beside the country roads, as boxes for the car physics (centre, half width, half length, yaw) */
-  barriers: { x: number; z: number; hw: number; hd: number; rot: number }[];
+  /** colliders: retaining walls and guardrails from the ground up; bridge parapets only over their deck's height (`y0`..`y1`), so a road under the bridge passes */
+  barriers: { x: number; z: number; hw: number; hd: number; rot: number; y0?: number; y1?: number }[];
 }
 
 /** a straight two-point run resampled every `step` metres (driveways: no spline overshoot) */
@@ -411,9 +412,9 @@ export function buildCountryScenes(o: {
   const quad = (P: number[], U: number[] | null, I: number[], a: number[], b: number[], c: number[], d: number[], ua?: number[]) => {
     const q = P.length / 3; P.push(...a, ...b, ...c, ...d); if (U && ua) U.push(...ua); I.push(q, q + 1, q + 2, q, q + 2, q + 3);
   };
-  const barrier = (ax: number, az: number, bx: number, bz: number, hw: number) => {
+  const barrier = (ax: number, az: number, bx: number, bz: number, hw: number, y0?: number, y1?: number) => {
     const L = Math.hypot(bx - ax, bz - az); if (L < 0.5) return;
-    barriers.push({ x: (ax + bx) / 2, z: (az + bz) / 2, hw, hd: L / 2, rot: Math.atan2(bx - ax, bz - az) });
+    barriers.push({ x: (ax + bx) / 2, z: (az + bz) / 2, hw, hd: L / 2, rot: Math.atan2(bx - ax, bz - az), y0, y1 });
   };
   const runsOf = (flag: boolean[], minLen: number): [number, number][] => {
     const out: [number, number][] = []; let i = 0;
@@ -857,6 +858,10 @@ export function buildCountryScenes(o: {
           for (const side of [-1, 1]) {
             const e = br.half + 0.45;
             wall(p.x + nx * side * e, p.z + nz * side * e, q.x + nx * side * e, q.z + nz * side * e, br.ys[i] - 0.9, br.ys[i + 1] - 0.9, br.ys[i] + 0.95, br.ys[i + 1] + 0.95);   // fascia + parapet in one
+            // the parapet holds a car on the deck (it was drawn only: a car ran straight off the side); it stands at deck height only, so the
+            // road or the stream under the bridge is not walled off, and it ends with the deck at the abutments
+            const by0 = Math.min(br.ys[i], br.ys[i + 1]), by1 = Math.max(br.ys[i], br.ys[i + 1]) + 0.95;
+            barrier(p.x + nx * side * (e + 0.1), p.z + nz * side * (e + 0.1), q.x + nx * side * (e + 0.1), q.z + nz * side * (e + 0.1), 0.25, by0, by1);
           }
           // soffit
           const b0 = pos.length / 3, e2 = br.half + 0.45;

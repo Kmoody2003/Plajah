@@ -92,6 +92,11 @@ import { buildCityExpansion } from './cityExpansion';
 import { buildCoastalWorld } from './coastalWorld';
 import { buildRiverfrontWorld } from './riverfrontWorld';
 import { buildRuralRoadNetwork, buildRuralTownPads, buildRuralTowns, nearRuralTown, RURAL_TOWNS, worldLinesFrom } from './ruralTownsAndRoads';
+import { lastRuralNetwork } from './ruralTownPlan';
+import { repairNetwork, type RepairRoad } from './civil/networkRepair';
+import { auditNetwork, auditSummary, type NetDestination, type NetRoad } from './civil/networkAudit';
+import { destinationsFrom, finalNetwork, mapKind } from './civil/finalNetwork';
+import { regradeCityStreets } from './civil/cityRegrade';
 import { buildRiverBridges, carveRiverReaches, routeOverBridges, gradeFromFoot, bridgeCorridors } from './riverBridges';
 import {
   gradeRoads,
@@ -5208,6 +5213,10 @@ let usRoadMat4Lane: THREE.Material | null = null;               // US MUTCD 4-la
 let usRoadMatPlain: THREE.Material | null = null;               // Clean unmarked weathered asphalt for intersection aprons (prevents X line clashes!)
 let wildlifeWorld: WildlifeWorld | null = null;
 let cityPath: { x: number; y: number; z: number }[] = [];       // dense path (about 6 m) for timing and barriers
+/** the Grand Circuit's Jersey barriers in free roam: open (per side, per path index) where a street crosses the course, and the barrier's height */
+let cityBarrierGap: [Uint8Array, Uint8Array] | null = null, cityBarrierY: Float32Array | null = null;
+/** the pieces that close those openings, shown only while the Grand Circuit is being raced */
+let cityJerseyFill: THREE.Object3D[] = [];
 function densify(c: CircuitDef, step: number): { x: number; y: number; z: number }[] {
   const out: { x: number; y: number; z: number }[] = [];
   const n = c.xz.length;
@@ -5248,7 +5257,40 @@ function buildFurniture(): void {
     const redRuns: [number, number, number][][] = [];
     const hazRuns: [number, number, number][][] = [];
     const off = HALF + 1.4;
+    // where a street crosses the course the barrier opens in free roam (it ran on straight across the junction, so the street met a wall); the
+    // opening is closed by a filler only while the circuit is raced
+    const gaps: [Uint8Array, Uint8Array] = [new Uint8Array(n), new Uint8Array(n)];
+    cityBarrierY = new Float32Array(n);
+    for (let i = 0; i < n; i++) cityBarrierY[i] = Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z));
+    {
+      const streets = (repairedCity ?? []).filter((r) => r.c !== 'freeway' && r.c !== 'ramp' && r.p.length > 1);
+      const C = 40, grid = new Map<string, [number[], number[], number][]>();
+      for (const r of streets) { const hw = r.c === 'arterial' ? 7.5 : 5; for (let k = 0; k < r.p.length - 1; k++) { const a = r.p[k], b = r.p[k + 1]; for (let gx = Math.floor(Math.min(a[0], b[0]) / C); gx <= Math.floor(Math.max(a[0], b[0]) / C); gx++) for (let gz = Math.floor(Math.min(a[1], b[1]) / C); gz <= Math.floor(Math.max(a[1], b[1]) / C); gz++) { const key = gx + ',' + gz; const l = grid.get(key); if (l) l.push([a, b, hw]); else grid.set(key, [[a, b, hw]]); } } }
+      const X = (a: number[], b: number[], c: number[], d: number[]): number => {
+        const den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]); if (Math.abs(den) < 1e-9) return -1;
+        const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den, u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den;
+        return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+      };
+      for (const [si, side] of [[0, -1], [1, 1]] as const) {
+        const edgeAt = (i: number): number[] => { const [tx, tz] = tan(i); return [P[i].x - tz * off * side, P[i].z + tx * off * side]; };
+        for (let i = 0; i < n; i++) {
+          const a = edgeAt(i), b = edgeAt((i + 1) % n), [tx, tz] = tan(i);
+          const l = grid.get(Math.floor(a[0] / C) + ',' + Math.floor(a[1] / C)); if (!l) continue;
+          for (const [c0, c1, hw] of l) {
+            if (X(a, b, c0, c1) < 0) continue;
+            const sx = c1[0] - c0[0], sz = c1[1] - c0[1], sl = Math.hypot(sx, sz) || 1;
+            if (Math.abs((sx * tx + sz * tz) / sl) > 0.82) continue;                     // running along the course (the course's own street), not across it
+            const reach = Math.ceil((hw + 2.5) / 6);
+            for (let k = -reach; k <= reach + 1; k++) gaps[si][((i + k) % n + n) % n] = 1;
+          }
+        }
+      }
+    }
+    cityBarrierGap = gaps;
+    const fillRuns: [number, number, number][][] = [];
     for (const side of [-1, 1]) {
+      const gap = gaps[side < 0 ? 0 : 1];
+      let fill: [number, number, number][] = [];
       const edge: ({ p: [number, number, number]; kind: 'grey' | 'red' | 'hazard' } | null)[] = [];
       for (let i = 0; i < n; i++) {
         const [tx, tz] = tan(i);
@@ -5259,8 +5301,12 @@ function buildFurniture(): void {
         const roadY = Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z)) + RIBBON_LIFT - 0.04;
         const isOutsideCorner = Math.abs(turn) > 0.20 && (turn > 0 ? -1 : 1) === side;
         const kind: 'grey' | 'red' | 'hazard' = isOutsideCorner ? (side > 0 ? 'red' : 'hazard') : 'grey';
-        edge.push({ p: [x, roadY, z], kind });
+        // an opening: the run stops a point into it (so it ends at the street's edge), and the filler covers it
+        const open = gap[i] && gap[(i - 1 + n) % n] && gap[(i + 1) % n];
+        edge.push(open ? null : { p: [x, roadY, z], kind });
+        if (gap[i]) fill.push([x, roadY, z]); else if (fill.length) { fill.push([x, roadY, z]); if (fill.length >= 2) fillRuns.push(fill); fill = []; }
       }
+      if (fill.length >= 2) fillRuns.push(fill);
       let curKind: 'grey' | 'red' | 'hazard' = 'grey';
       let curRun: [number, number, number][] = [];
       const flush = (): void => {
@@ -5294,6 +5340,9 @@ function buildFurniture(): void {
     if (gWall) furnitureGroup.add(gWall);
     if (rWall) furnitureGroup.add(rWall);
     if (hWall) furnitureGroup.add(hWall);
+    const fWall = fillRuns.length ? buildJerseyBarrierRibbon(fillRuns, concreteBarrierMaterial('grey'), 'city-jersey-race-fill') : null;
+    cityJerseyFill = fWall ? [fWall] : [];
+    if (fWall) { fWall.visible = false; furnitureGroup.add(fWall); }
   }
   // Crisp uniform-width FIA corner apex kerbs (0.95 m constant width tucked strictly along the inside corner curb;
   // anchored +4.5 cm above the exact road centerline+edge height with strong polygonOffset so they NEVER z-fight, widen, or chase the car!)
@@ -5539,7 +5588,7 @@ function buildFurniture(): void {
     driveSurfaces.push(...countryScenes.roads);
     surfGrid = null;
     (window as any).countryShots = countryScenes.shots;
-    if (!countryScenesBarriersAdded) { countryScenesBarriersAdded = true; for (const b of countryScenes.barriers) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall'); }   // the country roads' retaining walls and guardrails hold the car
+    if (!countryScenesBarriersAdded) { countryScenesBarriersAdded = true; for (const b of countryScenes.barriers) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1); }   // the country roads' retaining walls and guardrails hold the car
     { const cs = countryScenes; (window as any).apexRoadAudit = () => auditRoads(cs.pavedRuns, (x, z) => meshH(x, z)); (window as any).apexRoadProfileAt = (x: number, z: number) => profileNear(countryNet?.roads ?? [], x, z); }   // review hook: kinks, steep grades and faces beside the country roads
   }
 
@@ -6063,7 +6112,9 @@ function groundH(x: number, z: number): number {
     if (groundYHint !== null) { const t = surfaceTop(x, z, groundYHint + 2.2); if (t > -1e8) return t; }
     return lowestSurface(x, z, meshH(x, z) - 7.5);
   }
-  const top = surfaceTop(x, z);
+  // with the car's own height known, the surface it is on is the highest one no more than a kerb-and-a-bit above it (an overpass deck the car is
+  // on, or the road under it when it drives beneath): the highest surface anywhere lifted a car under a bridge up onto the deck
+  const top = groundYHint !== null ? surfaceTop(x, z, groundYHint + 1.2) : surfaceTop(x, z);
   if (cliffTunnelNear && cliffTunnelNear(x, z, 15)) {
     if (top > -1e8) return top;
     const sy = cliffIx ? cliffSurface(cliffIx, x, z, 14) : NaN;                         // a wheel past the road edge inside the tunnel stands on the road's own plane, never on the mountain above
@@ -6148,6 +6199,12 @@ let cliffTunnelNear: ((x: number, z: number, r: number) => boolean) | null = nul
 let mapEditor: ReturnType<typeof createMapEditor> | null = null;
 let userMap: UserMap | null = null;                                                    // roads and zones drawn in the map editor (F2)
 let festivalData: FestivalData | null = null;                                         // Chora Fest sites and PR stunts (region/festival.json)
+/** Halcyon International's runway as laid out (sim/airport.ts layoutAirport), for the minimap */
+let airportRunway: number[][] | null = null;
+/** the freeway's spans on its own structures (the Halcyon Gateway, the downtown trench), as straight links between the drawn pieces */
+let freewayLinks: number[][][] = [];
+let netDest: NetDestination[] = [], repairedCity: { c: string; p: number[][] }[] | null = null, festivalAccessIn = false;   // the planning commission's pass (civil/networkRepair.ts)
+let finalRoads: NetRoad[] | null = null;                                               // the network as built, after grading: the minimap and window.apexNetAudit read it
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
 let hiddenInst: HiddenRoads | null = null;
 const hiddenMapQueue: MapRoad[] = [];                                                 // found since the festival map collected its roads
@@ -6523,6 +6580,13 @@ function freeRoamBarrierHit(s: DriveState): boolean {
       const x = s.pos.x + cy * lx + sy * lz, z = s.pos.z - sy * lx + cy * lz;
       const c = corridorAt(P, n, bi, x, z); if (c.d < 1e-3) continue;
       const ox = c.nx / c.d, oz = c.nz / c.d;
+      if (id === 'ironport_grand_circuit' && cityBarrierGap) {
+        // the course's barrier is open where a street crosses it, and stands only at the course's own level (not for a car on a bridge over it or in the trench under it)
+        const a = P[(bi - 1 + n) % n], b = P[(bi + 1) % n], tl = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const side = (-(b.z - a.z) / tl) * ox + ((b.x - a.x) / tl) * oz < 0 ? 0 : 1;
+        if (cityBarrierGap[side][bi]) continue;
+        if (cityBarrierY && Math.abs(s.ps.pos.y - cityBarrierY[bi]) > 3) continue;
+      }
       // a gap Ironworks left (another leg of the course within 7.6 m of where the block would stand)
       if (id === IND) { const bx = x - ox * (c.d - B), bz = z - oz * (c.d - B); let gap = false; for (let j = 0; j < n && !gap; j += 2) { const di = Math.min(Math.abs(j - bi), n - Math.abs(j - bi)); if (di >= 8 && Math.hypot(P[j].x - bx, P[j].z - bz) < 7.6) gap = true; } if (gap) continue; }
       const over = inside ? c.d - (B - T) : (B + T) - c.d;
@@ -8075,7 +8139,17 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   controls.enabled = false;
   circuitGroup.visible = false;      // the review ribbons are drawn wider than the road
   const route = city && cityPath.length ? cityPath.map((p) => ({ x: p.x, z: p.z })) : (c?.xz ?? []).map((p) => ({ x: p[0], z: p[1] }));
-  const mapLayers: MapRoadLayer[] = [
+  // the minimap draws the network the car drives on (the planning commission's final network: repaired, with the towns, the scenic roads and the
+  // hidden roads found so far), and the runway where the airport laid it out
+  const finalLayers: MapRoadLayer[] | null = finalRoads ? finalRoads
+    .filter((r) => r.cls !== 'drive' && !r.id.startsWith('h') && !r.id.startsWith('x') && r.pts.length >= 2)   // the structures' own spans are drawn by the city's freeway runs
+    .map((r): MapRoadLayer => ({ kind: mapKind(r.cls), points: r.pts.map((pt) => ({ x: pt[0], z: pt[1] })) })) : null;
+  const mapLayers: MapRoadLayer[] = finalLayers ? [
+    ...finalLayers,
+    ...(hiddenInst?.found() ?? []).map((r): MapRoadLayer => ({ kind: r.surface === 'paved' ? 'paved' : 'dirt', points: r.xz.map((pt) => ({ x: pt[0], z: pt[1] })) })),
+    ...(simPlan?.data.rails ?? []).map((rl): MapRoadLayer => ({ kind: 'rail', points: rl.pts.map((pt) => ({ x: pt[0], z: pt[1] })) })),
+    { kind: 'runway', points: (airportRunway ?? [[-5390, 4160], [-4110, 4160]]).map((pt) => ({ x: pt[0], z: pt[1] })) },
+  ] : [
     { kind: 'highway', points: meta.coastal_highway.xz.map((pt) => ({ x: pt[0], z: pt[1] })) },
     ...(countryNet?.roads ?? [])
       .filter((r) => r.kind !== 'drive' && r.xz.length >= 2)
@@ -8096,7 +8170,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
       kind: 'rail',
       points: rl.pts.map((pt) => ({ x: pt[0], z: pt[1] })),
     })),
-    { kind: 'runway', points: [{ x: -5390, z: 4160 }, { x: -4110, z: 4160 }] },
+    { kind: 'runway', points: (airportRunway ?? [[-5390, 4160], [-4110, 4160]]).map((pt) => ({ x: pt[0], z: pt[1] })) },
   ];
   racingHud.configure(free ? 'Free roam' : c?.name ?? 'Ironport Grand Circuit', route, mapLayers);
   labelGroup.visible = false;
@@ -8617,6 +8691,7 @@ function stepDrive(dt: number): void {
   })) {
     bumped = true;
   }
+  for (const f of cityJerseyFill) f.visible = s.circuitId === 'ironport_grand_circuit';      // the barrier's openings at the cross streets close for the race
   if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
   else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
   else if (scenicRailHit(s)) { s.hit = 0.4; bumped = true; }
@@ -9266,6 +9341,7 @@ async function boot(): Promise<void> {
     airfieldKeeps = []; airfieldSites = [];
     try {
       const L = layoutAirport(featuresToSim(userMap as unknown as UserMapData | null).airport, 4);
+      airportRunway = L ? [L.a, L.b] : null;
       if (L) {
         airfieldKeeps.push(airportKeepOut(L));
         if (L.terminal.length >= 3) {
@@ -9330,7 +9406,9 @@ async function boot(): Promise<void> {
       if (pcs.length > 1) for (let q = 0; q < pcs.length; q++) {                     // grade the joining curves like the approaches (5 %, cut and embankment)
         if (q > 0) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, pcs[q], r.half ?? 10);
         if (q < pcs.length - 1) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, [...pcs[q]].reverse(), r.half ?? 10);
-      } countryNet.roads.splice(fw, 1, ...pcs.map((xz) => ({ ...r, xz }))); }
+      } countryNet.roads.splice(fw, 1, ...pcs.map((xz) => ({ ...r, xz })));
+      // the spans between the pieces are on structures drawn on their own (the Gateway, the trench): the network runs on through them
+      freewayLinks = pcs.slice(1).map((xz, q) => [pcs[q][pcs[q].length - 1], xz[0]]).filter((l) => Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]) > 2); }
   }
   if (portData) carvePlatform(heights, meta.width, meta.height, meta.mpp, portData);
   if (utilData) carvePlatform(heights, meta.width, meta.height, meta.mpp, { platform: utilData.platform } as PortData);
@@ -9350,6 +9428,32 @@ async function boot(): Promise<void> {
     countryNet.roads.splice(0, countryNet.roads.length, ...out);
     console.log('airfield perimeter', moved, 'roads taken round,', cut, 'dropped');
   }
+  if (countryNet) {
+    // the planning commission's pass (civil/networkRepair.ts): the freeway is a boulevard where it runs at grade through the city, country roads cross it on
+    // overpasses (a highway by a diamond interchange), every island is joined to the network or left out, and road ends that serve nothing are taken back
+    const [cityR, festR, scenR] = await Promise.all(['city_streets.json', 'festival.json', 'scenic_roads.json'].map((f) => fetch(BASE + f).then((x) => (x.ok ? x.json() : null)).catch(() => null)));
+    const cj = await cityJson();
+    netDest = destinationsFrom({
+      parking: parkingData ?? [], buildings: cj?.items ?? [], lots: lastRuralNetwork().plans.flatMap((p) => p.lots),
+      trailheads: (wild?.list() ?? []).map((t) => t.start), docks: portData?.piers ?? [],
+      sites: [...((festR as FestivalData | null)?.sites ?? []).map((q) => ({ x: q.x, z: q.z, r: 200 })), ...(venues?.landmarks() ?? []).map((q) => ({ x: q.x, z: q.z, r: 400 })),
+        ...(air ? [{ x: air.spec.x, z: air.spec.z, r: 900 }] : []), ...airfieldSites.map((q) => ({ x: q.cx, z: q.cz, r: 900 }))],
+      stations: (userMap?.features ?? []).filter((f) => f.type === 'station').map((f) => f.pts[0]),
+    });
+    const fa = (festR as FestivalData | null)?.access ?? [];
+    countryNet.roads.push(...fa.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half, ends: ['site', 'site'] }) as never)); festivalAccessIn = fa.length > 0;
+    const hx = meta.width * meta.mpp / 2 - 60, hz = meta.height * meta.mpp / 2 - 60;
+    const clean = (r: RepairRoad): RepairRoad[] => { if (r.kind === 'drive' || r.xz === meta.coastal_highway.xz) return [r]; const p = sanitizeRoadPolyline(r.xz, (x, z) => hAt(x, z)); return p.length >= 2 ? [{ ...r, xz: p }] : []; };
+    const fixed = [
+      ...((scenR as { roads?: { xz: number[][] }[] } | null)?.roads ?? []).map((r) => ({ kind: 'paved', xz: r.xz, half: 4, fixed: true }) as RepairRoad),
+      ...freewayLinks.map((xz) => ({ kind: 'paved', xz, half: 10, fixed: true, structure: true }) as RepairRoad),
+    ];
+    const rep = repairNetwork([...(countryNet.roads as RepairRoad[]).flatMap(clean), ...fixed], { city: (cityR as { c: string; p: number[][] }[] | null) ?? [], water: (x, z) => hAt(x, z) < 2.5, destinations: netDest, bounds: { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz } });
+    countryNet.roads = rep.roads.filter((r) => !r.fixed) as typeof countryNet.roads;
+    repairedCity = rep.city;
+    console.log('network repair', JSON.stringify(rep.stats));
+    (window as unknown as { apexNetRepair: unknown }).apexNetRepair = { stats: rep.stats, links: freewayLinks.length };
+  }
   // Carve rural small-town graded pads BEFORE planSim() so rail elevations (P.y) & grade crossings match town streets flush!
   carvePads(heights, meta.width, meta.height, meta.mpp, buildRuralTownPads());
   if (countryNet) console.log('country road alignment', alignCountryRoads(countryNet.roads, meta.coastal_highway.xz));   // curves at the bends before anything is planned along them
@@ -9357,7 +9461,7 @@ async function boot(): Promise<void> {
     // the simulation layer: plan the rails and the airfield on the ground as it is, then grade the ground for them
     const cityRuns = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
     const tall = await cityJson().then((d) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
-    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
+    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: repairedCity ?? cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
     carveSim(simPlan, heights, meta.width, meta.height, meta.mpp);
   }
   setBootProgress(30, 'GRADING IRONPORT STREETS & HIGHWAYS');
@@ -9370,13 +9474,21 @@ async function boot(): Promise<void> {
   const gcRaw = meta.circuits.ironport_grand_circuit as { xz?: number[][] } | undefined;
   const apronStats = gcRaw?.xz ? softenTrackBermApron(heights, meta.width, meta.height, meta.mpp, gcRaw.xz, preTrenchLock) : { cellsRaised: 0, maxRaise: 0 };
   console.log('downtown berm apron', apronStats);
+  {
+    // the city's streets graded to their caps (a street 10.5 %, an avenue 8 %): cut at the brow, filled at the foot, faded into the blocks; the circuits
+    // and the trench keep their own ground (src/civil/cityRegrade.ts)
+    const runs = repairedCity ?? (await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null) ?? [];
+    const circ = corridor(Object.values(meta.circuits as Record<string, { xz?: number[][] }>).filter((c) => c?.xz && c.xz.length > 1).map((c) => ({ xz: c.xz!, r: 22 })));
+    console.log('city street regrade', regradeCityStreets(heights, meta.width, meta.height, meta.mpp, runs, { ox: GRID.ox, oz: GRID.oz, keep: (x, z) => preTrenchLock(x, z) || circ(x, z) }));
+  }
   // Civil-engineering road network sanitizer: removes folded <54 deg acute hairpin spikes & underwater cliff-plunge stubs before grading and 3D meshing
   const sanStats: SanitizeStats = { roadsIn: 0, roadsOut: 0, acuteSpikesRemoved: 0, waterStubsClipped: 0, underwaterDropped: 0 };
   if (countryNet?.roads) {
     const cleanedRoads: typeof countryNet.roads = [];
     for (const r of countryNet.roads) {
       sanStats.roadsIn++;
-      if (r.kind === 'drive') { cleanedRoads.push(r); sanStats.roadsOut++; continue; }
+      // the freeway and its boulevard run down onto the Gateway's abutment at the river: clipping that 'water stub' cut the country off the city
+      if (r.kind === 'drive' || (r.half ?? 0) >= 9 || r.xz === meta.coastal_highway.xz) { cleanedRoads.push(r); sanStats.roadsOut++; continue; }
       const p = sanitizeRoadPolyline(r.xz, (x, z) => hAt(x, z), sanStats);
       if (p.length >= 2) { cleanedRoads.push({ ...r, xz: p }); sanStats.roadsOut++; }
     }
@@ -9390,7 +9502,7 @@ async function boot(): Promise<void> {
     for (const l of (parkingData ?? []) as number[][]) pads.push({ x: l[0], z: l[1], w: l[2], d: l[3], rot: l[4] });
     festivalData = await fetch(BASE + 'festival.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as FestivalData | null;
     // every Chora Fest stage has a gravel access track from the nearest road (tools/plan_festival.py); they join the country-road network
-    if (festivalData?.access?.length) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
+    if (festivalData?.access?.length && !festivalAccessIn) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
     for (const st of festivalData?.sites ?? []) { const k = st.kind === 'main' ? 1.6 : 1; pads.push({ x: st.x, z: st.z, w: 70 * k, d: 70 * k, rot: 0 }); }   // a graded pad under every festival stage and its crowd area
     if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
     if (air) pads.push(air.pad());                                                      // the airfield, graded flat
@@ -9481,11 +9593,12 @@ async function boot(): Promise<void> {
     }
     for (const r of countryNet?.roads ?? []) {
       const rr = r as { kind: string; xz: number[][]; half?: number; trail?: boolean; driveway?: boolean; town?: boolean };
-      const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
+      const rp = r as RepairRoad;
+      const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rp.ramp || rp.boulevard ? 'highway' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
       // the country roads, lanes, town streets, and the freeway and coastal highway where they cross the country, are designed roads: vertical curves, a crowned and banked pavement on its own bed, daylighted slopes;
       // the road mesh lays the pavement on the designed profile (countryScenes) instead of on the 12 m terrain mesh
       const design = cls !== 'drive';                                                  // the freeway and coastal highway through the country too (their own K)
-      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
+      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, over: rp.over, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
     }
     // level crossings: the road meets the rails flush (it used to run on at its own grade, so the ballast bed stood up to 0.9 m proud across the road)
     const xings = simPlan?.net ? levelCrossingPatches(simPlan.net, (x, z) => hAt(x, z)) : [];
@@ -9512,6 +9625,15 @@ async function boot(): Promise<void> {
       if (c?.xz && ys) console.log(nm + ' formation', JSON.stringify(carveCourseFormation(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, c.xz.map((q) => ({ x: q[0], z: q[1] })), ys)));
     }
     console.log('road grade pass', st);
+    // the network as built (graded profiles and all): the minimap draws it and the planning commission's audit checks it (civil/networkAudit.ts)
+    finalRoads = finalNetwork({ country: (countryNet?.roads ?? []) as RepairRoad[], city: repairedCity ?? runs ?? [], scenic: scenicData, hidden: hiddenData, coastalXZ: meta.coastal_highway.xz, structures: freewayLinks });
+    {
+      const hx = meta.width * meta.mpp / 2 - 60, hz = meta.height * meta.mpp / 2 - 60, bounds = { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz };
+      const audit = (): Record<string, unknown> => { const r = auditNetwork(finalRoads ?? [], { destinations: netDest, bounds, heightAt: (x, z) => hAt(x, z) }); return { ...auditSummary(r), examples: r.examples }; };
+      (window as unknown as { apexNetAudit: unknown }).apexNetAudit = audit;   // review hook: orphans, purposeless ends, skew and crowded junctions, grades, at-grade freeway crossings
+      (window as unknown as { apexNetRoads: unknown }).apexNetRoads = () => finalRoads;
+      if (import.meta.env.DEV) { const a = audit(); console.log('network audit', JSON.stringify({ ...a, examples: undefined })); }
+    }
     (window as unknown as { roadGrade: unknown }).roadGrade = st;
   }
   {

@@ -27,6 +27,10 @@ export interface GradeRoad {
   design?: boolean;
   /** Called with the designed surface: [x, z, y] every 6 m along the line (the road mesh lays its pavement on it). */
   onProfile?: (pts: Float32Array, flags: Uint8Array) => void;
+  /** Overpasses: where this road crosses a freeway it is carried over it, `clear` metres (default 7.2) above the freeway's finished surface, on
+   *  a deck `r` metres either side of the crossing (default 18: the freeway's carriageway and shoulders); the approaches run up to it on the
+   *  class's vertical curves. The ground under the deck is left alone (the road mesh bridges it). */
+  over?: { x: number; z: number; r?: number; clear?: number }[];
 }
 
 const RULES = ROAD_RULES;
@@ -361,21 +365,31 @@ export function gradeRoads(
       S.push(r.xz[r.xz.length - 1]);
     }
     const n = S.length; if (n < 3) continue;
-    const skip = S.map((p) => locked(p[0], p[1]));
+    // an overpass: the samples over the freeway are fixed at its surface plus the clearance, and kept off the ground (no earthworks under the deck)
+    const overY = S.map((p) => {
+      for (const o of r.over ?? []) {
+        if (Math.hypot(p[0] - o.x, p[1] - o.z) > (o.r ?? 18)) continue;
+        const sv = surf[idx(o.x, o.z)];
+        return (Number.isNaN(sv) ? sample(o.x, o.z) : sv) + (o.clear ?? 7.2);
+      }
+      return NaN;
+    });
+    const skip = S.map((p, i) => !Number.isNaN(overY[i]) || locked(p[0], p[1]));
     const raw = S.map((p) => sample(p[0], p[1]));
-    const hard = S.map((p) => lock[idx(p[0], p[1])] === 1);
+    const hard = S.map((p, i) => !Number.isNaN(overY[i]) || lock[idx(p[0], p[1])] === 1);
     const wet = raw.map((h) => h < WATER);
     const bed = r.design ? roadBed(r.half) : 0.15;
     // a designed road meets the road it crosses at that road's surface (not its bed); over water its profile keeps a deck's clearance
     // and where it runs through a corridor the grade pass may not touch (a bridge approach, a scenic road) the ground there is a floor:
     // the road keeps its curves and never dips into it (where it runs well above it, the road mesh bridges the gap)
     const gin = raw.map((h, i) => {
+      if (!Number.isNaN(overY[i])) return overY[i] - SURFACE_LIFT;
       const k = idx(S[i][0], S[i][1]);
       if (fixedCell[k]) return surf[k] - (r.design ? SURFACE_LIFT : 0.03);         // a level crossing: flush with the rails, whatever the road
       if (r.design && hard[i]) { const sv = surf[k]; return Number.isNaN(sv) ? h + 0.15 : sv - SURFACE_LIFT; }
       return h;
     });
-    const floor = r.design && skip.some(Boolean) ? raw.map((h, i) => (skip[i] && !wet[i] ? h + 0.12 : -Infinity)) : undefined;
+    const floor = r.design && skip.some(Boolean) ? raw.map((h, i) => (skip[i] && !wet[i] && Number.isNaN(overY[i]) ? h + 0.12 : -Infinity)) : undefined;
     // over water the road is a span (the profile runs between the banks); 5-sample smoothing (30 m) ignores the
     // map's small bumps; fixed points keep their height; the grade never passes the class's maximum; designed roads get vertical curves
     // (a designed road may cut half as deep again as the class's limit: its cuts are daylighted at 1:2, 1:1.5 in rock, not walled)

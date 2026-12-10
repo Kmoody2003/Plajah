@@ -24,6 +24,8 @@ interface SolidBox {
   c: number;
   s: number;
   kind: SolidKind;
+  /** the height range it stands over (unset: everything) */
+  y0?: number; y1?: number;
 }
 
 interface BreakableProp {
@@ -113,11 +115,12 @@ export class WorldCollisionAndBreakables {
     list.push({ x, z, r, kind });
   }
 
-  addSolidBox(x: number, z: number, hw: number, hd: number, rotY: number, kind: SolidKind = 'car'): void {
+  /** `y0` / `y1`: the box stands only between these heights (a bridge parapet up on its deck): a car below it or above it passes. Omitted: from the ground up, always. */
+  addSolidBox(x: number, z: number, hw: number, hd: number, rotY: number, kind: SolidKind = 'car', y0?: number, y1?: number): void {
     const reach = Math.hypot(hw, hd) + 1.5;
     const x0 = Math.floor((x - reach) / CELL), x1 = Math.floor((x + reach) / CELL);
     const z0 = Math.floor((z - reach) / CELL), z1 = Math.floor((z + reach) / CELL);
-    const entry: SolidBox = { x, z, hw, hd, c: Math.cos(rotY), s: Math.sin(rotY), kind };
+    const entry: SolidBox = { x, z, hw, hd, c: Math.cos(rotY), s: Math.sin(rotY), kind, y0, y1 };
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
         const k = this.key(cx, cz);
@@ -274,6 +277,7 @@ export class WorldCollisionAndBreakables {
           const b = list[i];
           if (seenBox.has(b)) continue;
           seenBox.add(b);
+          if (b.y0 !== undefined && (pos.y < b.y0 - 0.6 || pos.y > (b.y1 ?? b.y0 + 1.2) + 0.3)) continue;   // not at this level (the road under the bridge, the deck over the wall)
           const dx = pos.x - b.x, dz = pos.z - b.z;
           const lx = dx * b.c - dz * b.s;
           const lz = dx * b.s + dz * b.c;

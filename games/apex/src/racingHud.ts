@@ -138,7 +138,9 @@ export class RacingHud {
     c.fillStyle = 'rgba(7,15,24,.92)'; c.fillRect(0, 0, size, size);
     const range = 260 + Math.min(340, Math.abs(data.speed) * 5.2), scale = 180 / range;
     const sn = Math.sin(data.yaw), cs = Math.cos(data.yaw);
-    const project = (p: { x: number; z: number }): [number, number] => { const x = p.x - data.x, z = p.z - data.z; return [cx + (x * cs - z * sn) * scale, cy - (x * sn + z * cs) * scale]; };
+    // heading up: ahead (sin yaw, cos yaw) is up the map and the driver's right, (-cos yaw, sin yaw), is to the right (the map was drawn mirrored:
+    // a turn to the right showed as a road going off to the left)
+    const project = (p: { x: number; z: number }): [number, number] => { const x = p.x - data.x, z = p.z - data.z; return [cx + (-x * cs + z * sn) * scale, cy - (x * sn + z * cs) * scale]; };
     const line = (route: Route, color: string, width: number): void => {
       if (!route.length) return;
       c.beginPath(); let pen = false;
@@ -165,7 +167,7 @@ export class RacingHud {
         const drawPx = cropWorld * scale;
         c.save();
         c.translate(cx, cy);
-        c.scale(1, -1);
+        c.scale(-1, -1);                                                          // the same heading-up, unmirrored view as project()
         c.rotate(data.yaw);
         c.globalAlpha = isCanvas ? 0.90 : 0.62;
         c.drawImage(env, sx, sy, sw, sh, -drawPx * 0.5, -drawPx * 0.5, drawPx, drawPx);
