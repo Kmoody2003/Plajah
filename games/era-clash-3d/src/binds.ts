@@ -3,7 +3,7 @@
 // side button). Saved per browser. The editor is a panel opened from the pause menu (Esc) or the ⚙ button.
 // Movement stays on WASD / arrows (the controller reads those keys itself).
 
-export type Action = 'punch' | 'kick' | 'blade' | 'block' | 'roll' | 'jump' | 'super' | 'grab' | 'stanceHigh' | 'stanceMid' | 'stanceLow';
+export type Action = 'punch' | 'kick' | 'blade' | 'block' | 'roll' | 'jump' | 'super' | 'grab' | 'stanceHigh' | 'stanceMid' | 'stanceLow' | 'spirit' | 'sight';
 export const ACTIONS: { id: Action; label: string; hold?: boolean }[] = [
   { id: 'punch', label: 'Punch' },
   { id: 'kick', label: 'Kick' },
@@ -16,6 +16,8 @@ export const ACTIONS: { id: Action; label: string; hold?: boolean }[] = [
   { id: 'stanceHigh', label: 'Stance: high (jōdan)' },
   { id: 'stanceMid', label: 'Stance: middle (chūdan)' },
   { id: 'stanceLow', label: 'Stance: low (gedan)' },
+  { id: 'spirit', label: 'Spirit burst (full spirit)' },
+  { id: 'sight', label: 'Spirit sight on / off' },
 ];
 export const DEFAULT_BINDS: Record<Action, string[]> = {
   punch: ['Mouse0', 'Mouse3', 'KeyJ'],
@@ -29,6 +31,8 @@ export const DEFAULT_BINDS: Record<Action, string[]> = {
   stanceHigh: ['Digit1'],
   stanceMid: ['Digit2'],
   stanceLow: ['Digit3'],
+  spirit: ['KeyR'],
+  sight: ['KeyV'],
 };
 const KEY = 'eraclash3d.binds.v1';
 

@@ -487,6 +487,61 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     else if (EX_LEGS.test(o.name)) exBones.push({ b: o, leg: true, share: trunk ? 0.33 : 1 });
   });
   let exRef: THREE.Quaternion[] | null = null, exGain = 1, exLegs = false;
+  // The push is written on top of the mixer's pose, so it is undone before the next mixer pass: a bone no clip
+  // drives (the neck, a spine joint) would otherwise keep last frame's push and compound it, frame after frame,
+  // into a torso stuck at 90° or a head thrown back (12-10 playtest). exPlain holds the mixer's own pose.
+  const exPlain = exBones.map((e) => e.b.quaternion.clone());
+  let exDirty = false;
+  /**
+   * Posture: the CMU walk retargeted onto Haru arches the chest ~20° back and lifts the chin ~35° (12-10 measure,
+   * face direction against the bind pose); standing it's ~10°. After the mixer, the chest and face pitch are read
+   * against the bind pose and eased toward a natural carriage (chest near upright, eyes level, a touch down), split
+   * over chest, neck and head. Full while standing / walking / running, light under a strike. Undone before the
+   * next mixer pass like the strike push, so it can't compound on bones no clip drives.
+   */
+  let skinned: THREE.SkinnedMesh | null = null;
+  model.traverse((o) => { if (!skinned && (o as THREE.SkinnedMesh).isSkinnedMesh) skinned = o as THREE.SkinnedMesh; });
+  const postNames = ['Spine2', 'Neck', 'Head'];
+  const postBones = postNames.map((n) => findBone(model, n));
+  const postBind = postBones.map((b) => {
+    const sk = (skinned as THREE.SkinnedMesh | null)?.skeleton; const i = b && sk ? sk.bones.indexOf(b as THREE.Bone) : -1;
+    if (!sk || i < 0) return null;
+    const q = new THREE.Quaternion(); new THREE.Matrix4().copy(sk.boneInverses[i]).invert().decompose(new THREE.Vector3(), q, new THREE.Vector3());
+    return q.invert();
+  });
+  const postOk = !!skinned && postBones.every((b, i) => b && postBind[i]);
+  const postPlain = postBones.map((b) => (b ? b.quaternion.clone() : new THREE.Quaternion()));
+  let postDirty = false;
+  const _pq = new THREE.Quaternion(), _pm = new THREE.Quaternion(), _pf = new THREE.Vector3(), _px = new THREE.Vector3(), _pd = new THREE.Quaternion(), _pw = new THREE.Quaternion();
+  const facePitch = (i: number) => {   // radians, + = facing up, relative to the bind pose
+    (skinned as THREE.SkinnedMesh).getWorldQuaternion(_pm);
+    postBones[i]!.getWorldQuaternion(_pq);
+    _pq.premultiply(_pm.invert()).multiply(postBind[i]!);
+    _pf.set(0, 0, 1).applyQuaternion(_pq);
+    return Math.atan2(_pf.y, Math.hypot(_pf.x, _pf.z));
+  };
+  const pitchDown = (i: number, a: number) => {   // turn bone i forward-down by a (world axis: the model's right)
+    const b = postBones[i]!; if (!b.parent || Math.abs(a) < 1e-4) return;
+    (skinned as THREE.SkinnedMesh).getWorldQuaternion(_pm);
+    _px.set(1, 0, 0).applyQuaternion(_pm);
+    b.parent.getWorldQuaternion(_pw);
+    _pd.setFromAxisAngle(_px, a);
+    b.quaternion.premultiply(_pw.clone().invert().multiply(_pd).multiply(_pw));
+    b.updateMatrixWorld(true);
+  };
+  const D2R = Math.PI / 180;
+  const posture = (w: number) => {
+    if (!postOk || w <= 0.01) return;
+    for (let i = 0; i < 3; i++) postPlain[i].copy(postBones[i]!.quaternion);
+    postDirty = true;
+    const chest = facePitch(0);
+    const cFix = THREE.MathUtils.clamp((chest - 4 * D2R) * 0.65, -12 * D2R, 22 * D2R) * w;
+    pitchDown(0, cFix);
+    const head = facePitch(2);
+    const hFix = THREE.MathUtils.clamp(head - -4 * D2R, -15 * D2R, 40 * D2R) * w;
+    pitchDown(1, hFix * 0.4);
+    pitchDown(2, hFix * 0.6);
+  };
   const _exD = new THREE.Quaternion(), _exI = new THREE.Quaternion();
   const EX_GAIN: Record<string, number> = { blade: 1.5, punch: 1.35, kick: 1.3 };
   const play = (name: keyof typeof clips) => { manual = name; };
@@ -515,7 +570,7 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     a.setEffectiveWeight(0);
     a.play();
     // the stance this string started from (a chained blow keeps the first one's, so the push doesn't compound)
-    if (!chained || !exRef) exRef = exBones.map((e) => e.b.quaternion.clone());
+    if (!chained || !exRef) exRef = exPlain.map((q) => q.clone());
     const kind = String(name).split('_')[0];
     exGain = EX_GAIN[kind] ?? 1.3; exLegs = kind === 'kick';
     acting = { name, t: 0, dur, a, fadeIn: chained ? 0.035 : 0.06, hitT, post: speed };
@@ -565,8 +620,13 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       actions.walk.setEffectiveWeight(w.walk * (1 - ow));
       actions.run.setEffectiveWeight(w.run * (1 - ow));
     }
+    if (postDirty) { for (let i = 0; i < 3; i++) postBones[i]!.quaternion.copy(postPlain[i]); postDirty = false; }
+    if (exDirty) { for (let i = 0; i < exBones.length; i++) exBones[i].b.quaternion.copy(exPlain[i]); exDirty = false; }
     const r = origUpdate(dt);
+    for (let i = 0; i < exBones.length; i++) exPlain[i].copy(exBones[i].b.quaternion);
+    if (!manual) { model.updateMatrixWorld(true); posture(1 - 0.7 * ow); }
     if (acting && exRef && ow > 0.01) {
+      exDirty = true;
       const k = 1 + (exGain - 1) * ow;
       for (let i = 0; i < exBones.length; i++) {
         const e = exBones[i];

@@ -39,7 +39,11 @@ North (+Z, up the valley) is at the top. As in the game view from above, +X is t
 | Forest-road ambush | 7 | -385 |  | The Wakō rearguard waits on the road through the trees: the first fight after the harbour. |
 | Bridge rescue | -4 | -245 |  | Brigands hold Ishida the merchant and his wife (proposed names) at the river bridge. His wife tells of the glade. |
 | Wakō scouts | -0 | -112 |  | Three scouts between the bridge and the fields: the last fight before the Outer Wall. |
-| Raiders' hidden camp | -27 | -344 |  | Smoke in the lower forest, west of the road: guards, tents and a fire to kick into them (Smoke in the Trees, a deed for the magistrate). |
+| Raiders' hidden camp | -27 | -344 |  | Smoke in the lower forest, west of the road: guards, tents, a fire pit and a torch rack. Take a torch and burn the tents (Smoke in the Trees: three to five camps by quality tier). |
+| Raiders' camp 2 | -78 | -292 |  | Another raiders’ camp in the lower forest, west of the road (built when the machine carries more than three; Smoke in the Trees). |
+| Raiders' camp 3 | -112 | -372 |  | Another raiders’ camp in the lower forest, west of the road (built when the machine carries more than three; Smoke in the Trees). |
+| Raiders' camp 4 | -64 | -228 |  | Another raiders’ camp in the lower forest, west of the road (built when the machine carries more than three; Smoke in the Trees). |
+| Raiders' camp 5 | -98 | -418 |  | Another raiders’ camp in the lower forest, west of the road (built when the machine carries more than three; Smoke in the Trees). |
 | The Archangel's Glade | 27 | -168 |  | A hidden shrine of Michael east of the road past the river bridge, found by a lantern trail. Drinking from the spring blesses Haru (+20% damage, healing out of combat) and wakes the Guiding Petals and the map's waypoints. A secret, so it carries no label on the map. |
 | The keep door | 55 | 374 |  | The keep stands empty; the search here starts the end of Act I. |
 | Hōrin-ji (proposed) | -16 | 262 |  | Temple on a terrace by the castle road: main hall, bell house, stable. Abbot Ennen and Sōta (proposed). |
@@ -97,7 +101,7 @@ North (+Z, up the valley) is at the top. As in the game view from above, +X is t
 | ◇ The Broker's Strongbox | Grand Marketplace → Sōbei's shop (proposed) |
 | ◇ The Hidden Children | Oyone's house (proposed) → Hill temple and pagoda |
 | ◇ Fire from the Roofs | Rooftop lookout |
-| ◇ Smoke in the Trees | Raiders' hidden camp |
+| ◇ Smoke in the Trees | Raiders' camp 5 |
 | ◇ The Archangel's Glade | The Archangel's Glade |
 
 ## Planned, not built yet
@@ -106,6 +110,6 @@ North (+Z, up the valley) is at the top. As in the game view from above, +X is t
 - The castle keep on its moated stone base, the ramparts over the harbour (still 8).
 - Shop interiors you can step into in the merchant streets.
 - Canal boats moving on the water; the Petals on the Water escort.
-- The forest road: the open fish market on the new quay, watchtowers, more hidden camps, wildlife (docs/era-clash-3d-forest-road.md). Built: the ambush, the bridge rescue, the scouts, one raiders’ camp and the shrine of Michael.
+- The forest road: the open fish market on the new quay, watchtowers, more hidden camps, wildlife (docs/era-clash-3d-forest-road.md). Built: the ambush, the bridge rescue, the scouts, three to five raiders’ camps and the shrine of Michael.
 - Horses at the temple stable (they wait now; riding comes with the horse rig).
 - Act II (its own area): the valley ride, the mine and Gōzan (proposed), the ascent, the crystal cave, the lava caverns, the crater oasis and Kurenai the Ash Witch (proposed).

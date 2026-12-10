@@ -463,10 +463,13 @@ export class PlayerController {
       const moving = speed > 0.5;
       const sidestep = moving && this.lastIz === 0 && this.lastIx !== 0;
       const backing = moving && this.lastIz < 0;
-      if (!sidestep && !backing) {
+      // 12-10 playtest: "the camera doesn't recenter behind him". Diagonals now swing round nearly as fast as
+      // running straight, and a sidestep drifts round slowly (a strafe around a foe still reads); only backing
+      // toward the camera leaves it put, so it never spins to face him.
+      if (!backing) {
         const behind = this.yaw + Math.PI;
         const d = Math.atan2(Math.sin(behind - this.camYaw), Math.cos(behind - this.camYaw));
-        const rate = !moving ? (idle > 0.9 ? 2.4 : 0) : this.lastIx === 0 ? 4.2 : 1.8;
+        const rate = !moving ? (idle > 0.8 ? 2.6 : 0) : sidestep ? 0.9 : this.lastIx === 0 ? 4.4 : 3.2;
         this.camYaw += d * Math.min(1, dt * rate);
       }
     }

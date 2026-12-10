@@ -34,8 +34,8 @@ export interface QuestCtx {
   voice(id: string): void;
   /** The archangel's spring: the blessing and the Guiding Petals. */
   bless(): void;
-  /** The raiders' forest camp burns. */
-  burnCamp(): void;
+  /** The raiders' forest camps (camps.ts): how many burnt, how many there are, the nearest still standing. */
+  camps(): { burnt: number; total: number; standing: THREE.Vector3 | null; near(r: number): boolean };
 }
 
 interface Step {
@@ -212,12 +212,11 @@ export class Quests {
 
     // ── The forest: the raiders' hidden camp (a deed) and the archangel's glade (a secret the merchant's wife tells of) ──
     this.add({ id: 'camp', title: 'Smoke in the Trees', opens: () => (this.get('main')?.i ?? 0) >= 1 && c.section() === 0, steps: [
-      { text: () => 'Smoke rises west of the road, in the lower forest: find the raiders’ camp', at: () => F.camp, voice: ['n-camp'], done: () => near(F.camp, 16) },
-      { text: (q) => `Defeat the camp’s guards (${4 - (q.count?.() ?? 4)}/4)`, at: () => F.camp,
-        enter: (q) => { q.count = c.band(F.camp, 4, 'Wakō Camp Guard', 4); }, done: (q) => (q.count?.() ?? 1) === 0 },
-      { text: () => 'Burn the camp: kick its fire into the tents', at: () => F.campFire,
-        use: { at: () => F.campFire, r: 2.8, label: 'Burn the camp', act: (q) => { q.vars.burnt = 1; c.burnCamp(); c.sfx('splinter'); } }, done: (q) => q.vars.burnt === 1 },
-    ], reward: () => { c.heal(0.25); c.voice('h-deed'); c.card('Smoke in the Trees', 'The raiders have nowhere to fall back to.'); } });
+      { text: () => 'Smoke rises west of the road, in the lower forest: find the raiders’ camp', at: () => c.camps().standing ?? F.camp, voice: ['n-camp'], done: () => c.camps().near(18) },
+      // every camp: cut down its guards, take a torch from its fire, put the tents to the flame
+      { text: () => { const k = c.camps(); return `Raid the camps: take a torch from their fire and burn the tents (${k.burnt}/${k.total} burnt)`; },
+        at: () => c.camps().standing, done: () => { const k = c.camps(); return k.burnt >= k.total; } },
+    ], reward: () => { c.heal(0.25); c.voice('h-deed'); c.card('Smoke in the Trees', 'Every camp is ash. The raiders have nowhere to fall back to.'); } });
 
     this.add({ id: 'glade', title: "The Archangel's Glade", secret: true, opens: () => this.vars.rumor === 1 || near(F.trail, 22) || near(F.glade, 26), steps: [
       { text: () => 'Find the winged guardian’s glade: past the river bridge, on the east side of the road, moss-grown lanterns lead into the trees',

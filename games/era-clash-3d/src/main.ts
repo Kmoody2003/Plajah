@@ -41,6 +41,7 @@ import { Precip } from './core/precip';
 import { seasonU } from './core/seasonLook';
 import { groundWeather, puddleAt } from './ground';
 import { Particles } from './core/vfx';
+import { Spirit, type AuraTarget } from './spirit';
 import { wind } from './core/wind';
 import { mountTouch } from './touch';
 import { mountMenuNav } from './menuNav';
@@ -48,7 +49,9 @@ import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { INTRO_IDS } from './narration';
 import { MusicDirector } from './music';
-import { Shrine, GuidePetals, buildCamp, CAMP } from './shrine';
+import { Shrine, GuidePetals } from './shrine';
+import { Camps, FireAudio, campCount } from './camps';
+import { findBone } from './core/character';
 import { createPlaythroughKit } from '../../../playkit/playthrough';
 import { ERA_CLASH_3D_PLAYTHROUGH } from '../../../playkit/playthrough/scripts/eraClash';
 
@@ -131,7 +134,28 @@ scene.fog = new THREE.Fog(0x8a5a6a, 70, 620);
 const hemi = new THREE.HemisphereLight(0xb8a8d8, 0x6a5040, 2.4); scene.add(hemi);
 const amb = new THREE.AmbientLight(0x6a5a6a, 0.6); scene.add(amb);
 /** Where the sun is (set from the HDRI when there is one); the light follows the player along it. */
-let lookCtl: { setRaid(k: number): void; setClimate(c: { elevDeg: number; azDeg: number; cloud: number; precip: number }): void } | null = null;
+let lookCtl: { setRaid(k: number): void; setClimate(c: { elevDeg: number; azDeg: number; cloud: number; precip: number }): void; readonly night?: number; readonly cloud?: number } | null = null;
+/**
+ * Night hero key: a soft, cool light carried just above and beside the camera, so after dark Haru and whoever he's
+ * fighting stay readable (the trick night scenes in film and games use: a motivated moon-ish key near the lens).
+ * Off by day; no shadows; short range, so the world past the fight stays dark.
+ */
+const heroKey = new THREE.PointLight(0xb4c6ff, 0, 11, 1.6);
+heroKey.castShadow = false;
+scene.add(heroKey);
+const _hk = new THREE.Vector3();
+/** The spirit warrior's gifts (spirit.ts): woken at Michael's spring. */
+const spirit = new Spirit(scene);
+const _people: AuraTarget[] = [];
+function heroKeyFrame() {
+  const n = lookCtl?.night ?? 0;
+  heroKey.intensity = n * (2.6 + 1.4 * (lookCtl?.cloud ?? 0));
+  // always in the scene (intensity 0 by day): toggling a light's visibility changes the light set and recompiles every shader
+  if (heroKey.intensity < 0.02) return;
+  // between the camera and Haru, lifted and a little to the camera's left: a key from above the lens
+  _hk.copy(player.object.position).add(new THREE.Vector3(0, 1.3, 0)).lerp(camera.position, 0.55);
+  heroKey.position.copy(_hk).add(new THREE.Vector3(0, 1.6, 0)).addScaledVector(new THREE.Vector3(-1, 0, 0).applyQuaternion(camera.quaternion), 0.9);
+}
 let raidK = 0, raidShown = -1;
 const sunDir = new THREE.Vector3(-120, 60, 260).normalize();
 const sun = new THREE.DirectionalLight(0xffb088, 3.2);
@@ -156,8 +180,9 @@ setLoad(52, 'Lighting the sky');
 // the archangel's glade and the raiders' forest camp (shrine.ts), placed before the collision world is built
 const shrine = new Shrine(world.heightAt);
 scene.add(shrine.group);
-const camp = buildCamp(world.heightAt);
-scene.add(camp.group);
+// three to five raider camps in the lower forest, as many as this machine carries (camps.ts); ?camps=N picks
+const camps = new Camps(world.heightAt, params.has('camps') ? Number(params.get('camps')) : campCount(quality));
+scene.add(camps.group);
 const guide = new GuidePetals(world.heightAt);
 scene.add(guide.mesh);
 
@@ -302,7 +327,7 @@ const post = buildPost(renderer, scene, camera, {
 
 // ── Haru and the warband ───────────────────────────────────────────────────────────────────────────
 const player = new PlayerController(renderer.domElement);
-player.orbitHold = 2;   // a right-stick look holds 2 s, then the camera settles back behind Haru
+player.orbitHold = 1.1;   // a right-stick look holds ~1 s, then the camera settles back behind Haru (2 s felt like it never came back)
 player.world = collision;
 // the waterways: swim where it's deep; the raiders keep out of it; rafts to ride (waterways.ts, raft.ts)
 player.water = (x, z) => { const s = world.water.surfaceAt(x, z); return s !== null && world.water.depthAt(x, z) > 1.2 ? s : null; };
@@ -614,11 +639,11 @@ let slowmo = 0, hitstop = 0, flashT = 0;
 // ── Kill-cam: a finishing blow, a super or the wave's last foe — time slows, the camera swings round the two
 //    fighters, the bars close in and the colour drains (core/post.ts fightLook). ?nokillcam turns it off.
 const KILLCAM = 1.15;
-let killCamT = 0, killSide = 1, killVictim: Mob | null = null;
+let killCamT = 0, killSide = 1, killVictim: Mob | null = null, killDur = KILLCAM, killEl = 0, killFollow: Mob | null = null;
 const killAt = new THREE.Vector3(), _kc = new THREE.Vector3(), _km = new THREE.Vector3();
-function killCam(v: Mob) {
+function killCam(v: Mob, dur = KILLCAM) {
   if (params.has('nokillcam') || killCamT > 0) return;
-  killCamT = KILLCAM; killAt.copy(v.object.position);
+  killCamT = dur; killDur = dur; killEl = 0; killFollow = v; killAt.copy(v.object.position);
   killSide = Math.random() < 0.5 ? -1 : 1;
   slowmo = Math.max(slowmo, 0.95);
   document.getElementById('bars')?.classList.add('on');
@@ -626,15 +651,18 @@ function killCam(v: Mob) {
 /** After the player camera is placed: swing round the kill, then hand the camera back. */
 function killCamFrame(raw: number) {
   if (killCamT <= 0) { fightLook.drama.value = Math.max(0, fightLook.drama.value - raw * 3); return; }
-  killCamT -= raw;
-  const k = 1 - Math.max(0, killCamT) / KILLCAM;                       // 0 → 1 over the shot
+  killCamT -= raw; killEl += raw;
+  if (killFollow) killAt.lerp(killFollow.object.position, Math.min(1, raw * 6));   // the victim staggers; the shot keeps him
+  const k = Math.min(1, killEl / killDur);                               // 0 → 1 over the shot
   const env = Math.min(1, k * 6) * Math.min(1, Math.max(0, killCamT) * 5);   // ease in, ease out
   fightLook.drama.value = env;
   const hp = player.object.position;
   _km.copy(hp).add(killAt).multiplyScalar(0.5); _km.y += 1.15;
   const ax = killAt.x - hp.x, az = killAt.z - hp.z, l = Math.hypot(ax, az) || 1;
   // side-on to the line between them, sweeping a little as the blow lands
-  const a = Math.atan2(ax / l, az / l) + killSide * (Math.PI / 2 - 0.55 + 0.5 * k);
+  // a short kill-cam sweeps a little; a finishing combo's long shot orbits slowly round the two of them
+  const sweep = killDur > KILLCAM * 1.5 ? Math.min(1.7, killEl * 0.34) : 0.5 * k;
+  const a = Math.atan2(ax / l, az / l) + killSide * (Math.PI / 2 - 0.55 + sweep);
   const r = 3.4 + l * 0.5;
   _kc.set(_km.x + Math.sin(a) * r, _km.y + 0.25 - 0.2 * k, _km.z + Math.cos(a) * r);
   camera.position.lerp(_kc, env);
@@ -643,13 +671,96 @@ function killCamFrame(raw: number) {
   camera.lookAt(look);
   camera.quaternion.copy(q0.slerp(camera.quaternion, env));
   camera.fov -= 9 * env; camera.updateProjectionMatrix();   // the player camera sets its own fov every frame
-  if (killCamT <= 0) document.getElementById('bars')?.classList.remove('on');
+  if (killCamT <= 0) { document.getElementById('bars')?.classList.remove('on'); killFollow = null; }
+}
+// ── Finishing combos: a blow that would end a raider (a string's closer, a counter, the wave's last man, or deep in a
+//    chain) instead opens a three-move combo under the kill-cam, time slowed so every move reads: a kick that
+//    staggers, a cut, and the finishing stroke. Haru can't be touched while it plays. ?nokillcam turns it off. ──
+type FinStep = [Kind, number];
+const FIN: Record<Kind, FinStep[][]> = {
+  blade: [[['kick', 1], ['blade', 1], ['blade', 2]], [['blade', 0], ['kick', 2], ['blade', 2]]],
+  punch: [[['punch', 3], ['kick', 2], ['blade', 2]], [['punch', 1], ['blade', 1], ['kick', 2]]],
+  kick: [[['kick', 2], ['punch', 3], ['blade', 2]], [['kick', 0], ['blade', 0], ['blade', 2]]],
+};
+let fin: { v: Mob; steps: FinStep[]; i: number; t: number; hitAt: number; hit: boolean; end: number } | null = null;
+let finCd = 0;
+function startFinisher(v: Mob, kind: Kind) {
+  const opts = FIN[kind];
+  fin = { v, steps: opts[(Math.random() * opts.length) | 0], i: -1, t: 0, hitAt: 0, hit: true, end: 0 };
+  finCd = 7; pendingHit = null; buffered = null; chainT = 0;
+  hero.inv = 99;
+  killCam(v, 9);   // cut short when the combo ends
+  floatText(player.object.position, 'FINISHER', '#ffe8b8');
+}
+function finisherTick(dt: number) {
+  if (!fin || !haru) return;
+  const f = fin, v = f.v, p = player.object.position;
+  f.t += dt;
+  if (!f.hit && f.t >= f.hitAt) {
+    f.hit = true;
+    const last = f.i === f.steps.length - 1, kind = f.steps[f.i][0];
+    const to = v.object.position.clone().sub(p).setY(0).normalize();
+    spark(v.object.position, 0xffd27a);
+    sfx(kind === 'blade' ? 'slash' : 'hitHard', 1);
+    hero.combo += 1; hero.comboT = 1.4;
+    if (last) {
+      v.hp = Math.min(v.hp, 1);
+      if (v.damage(999, p)) { play.emit('enemy_ko', { by: 'finisher' }); sfx('bodyfall', 1); hero.meter = Math.min(100, hero.meter + 18); }
+      spark(v.object.position, 0xfff0c0);
+      hitstop = Math.max(hitstop, 0.16); player.shake = Math.max(player.shake, 0.4); flashT = 0.12;
+      fightLook.impact.value = 1; pad.rumble(0.8, 260);
+      spirit.gain(0.2);
+    } else {
+      v.hp = Math.max(v.hp, 3); v.damage(1, p); v.hp = Math.max(v.hp, 2);
+      v.vel.addScaledVector(to, 1.6);
+      hitstop = Math.max(hitstop, 0.07); player.shake = Math.max(player.shake, 0.16);
+      fightLook.impact.value = Math.max(fightLook.impact.value, 0.6); pad.rumble(0.4, 90);
+      spirit.gain(0.06);
+    }
+  }
+  if (f.t < f.end) return;
+  f.i++;
+  if (f.i >= f.steps.length || !v.alive) { fin = null; hero.inv = 0.4; killCamT = Math.min(killCamT, 0.5); return; }
+  const [kind, idx] = f.steps[f.i], last = f.i === f.steps.length - 1;
+  const to = v.object.position.clone().sub(p).setY(0), d = to.length();
+  if (d > 0.01) player.faceYaw(Math.atan2(to.x, to.z), 1);
+  if (d > 1.9) player.impulse(to.clone().normalize(), Math.min(18, (d - 1.5) / 0.12), 0.12, false);
+  const key = `${kind}_${idx}`, cap = mocapMoves.get(key), toHit = TO_HIT[kind] * 1.15;
+  const s = STRINGS[kind][idx % STRINGS[kind].length];
+  const dur = cap ? haru.act(key, POST[kind], { hit: cap.hitAt, toHit }) : haru.act(s.move, s.speed * 1.3);
+  lastKind = kind;
+  f.t = 0; f.hit = false; f.hitAt = cap ? toHit : dur * 0.3;
+  f.end = last ? dur + 0.25 : Math.max(f.hitAt + 0.14, dur * 0.62);
+  sfx(kind === 'blade' ? 'swingHeavy' : 'swing', 0.85);
+}
+/** Spirit burst: the gathered spirit let go as a ring of force that throws every raider near Haru back. */
+function spiritBurst(auto = false) {
+  if (!haru || mode !== 'play' || !hero.alive || fin) return;
+  if (!spirit.awakened) { if (!auto) card('The spirit sleeps', 'Drink at Michael’s spring to wake it'); return; }
+  if (!spirit.full) { if (!auto) floatText(player.object.position, 'The spirit is still gathering', '#bfe0ff'); return; }
+  spirit.energy = 0;
+  const p = player.object.position;
+  spirit.burst(p);
+  let n = 0;
+  for (const m of enemies) {
+    if (!m.alive) continue;
+    const to = m.object.position.clone().sub(p).setY(0), d = to.length();
+    if (d > 7) continue;
+    to.normalize();
+    const killed = m.damage(14 * shrine.damageMul * (1 - d / 10), p);
+    if (!killed && !bossMobs.has(m)) m.vel.addScaledVector(to, 30 * (1 - d / 9) + 12);   // mobs bleed velocity at ~6/s: this throws a man 5–6 m
+    spark(m.object.position, 0xcfe6ff); n++;
+    if (killed) { play.emit('enemy_ko', { by: 'spirit' }); hero.meter = Math.min(100, hero.meter + 12); }
+  }
+  hitstop = Math.max(hitstop, 0.12); slowmo = Math.max(slowmo, 0.45); player.shake = Math.max(player.shake, 0.5); flashT = 0.22;
+  fightLook.impact.value = 1; pad.rumble(1, 420, 0.8); hero.inv = Math.max(hero.inv, 0.6);
+  sfx('super', 1); floatText(p, 'SPIRIT BURST', '#e8f2ff'); play.emit('spirit_burst', { hit: n });
 }
 /** The chain opens once the blow has visibly landed (a beat of follow-through, never a twitch). */
 const CHAIN_AFTER: Record<Kind, number> = { punch: 0.07, kick: 0.11, blade: 0.1 };
 const canChain = () => { const a = haru?.acting; return !a || a.t >= curHitT + CHAIN_AFTER[lastKind]; };
 function strike(kind: Kind) {
-  if (!haru || mode !== 'play' || !hero.alive) return;
+  if (!haru || mode !== 'play' || !hero.alive || fin) return;
   if (held) { throwHeld(); return; }
   // mid-roll or mid-blow: hold the press and fire it the instant it can go (roll-out strikes, seamless strings)
   if ((rollT >= 0 && rollT < ROLL_TIME * 0.55) || !canChain()) { buffered = { kind, t: 0.45 }; return; }
@@ -695,6 +806,7 @@ function strike(kind: Kind) {
 let held: Body | null = null, throwT = -1;
 function grabOrThrow() {
   if (!haru || mode !== 'play' || !hero.alive || throwT >= 0) return;
+  if (!held && campAction()) return;
   if (!held && quests?.interact()) return;
   if (!held && raftAction()) return;
   if (held) { throwHeld(); return; }
@@ -748,7 +860,7 @@ villagers.onFreed = () => {
 };
 function superMove() {
   if (mode === 'play' && hero.meter < 100) play.emit('super_empty');
-  if (!haru || mode !== 'play' || hero.meter < 100) return;
+  if (!haru || mode !== 'play' || hero.meter < 100 || fin) return;
   hero.meter = 0;
   play.emit('super'); play.emit('super_used');
   const dur = haru.act('kata', 1.1);
@@ -776,7 +888,7 @@ function pickTarget(range: number) {
 }
 /** Combat roll (Ravencrest): a dash with i-frames while Haru tumbles through it; cancels a blow at any point. */
 function roll() {
-  if (!haru || mode !== 'play' || !hero.alive || rollCd > 0) return;
+  if (!haru || mode !== 'play' || !hero.alive || rollCd > 0 || fin) return;
   if (haru.acting) { haru.cancel(); pendingHit = null; buffered = null; }
   rollT = 0;
   const dir = player.inputDir();
@@ -800,7 +912,15 @@ function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
       if (r < g.deflect) { m.deflect(p); sfx('parry', 0.8); spark(m.object.position, 0xfff0c0); player.impulse(fwd.clone().negate(), 3.5, 0.14, false); hitstop = Math.max(hitstop, 0.06); floatText(m.object.position, 'Deflected', '#c8d6ff'); continue; }
       if (r < g.deflect + g.evade) { m.dodge(p); continue; }
     }
-    const killed = m.damage(h.dmg * (1 + hero.combo * 0.04) * (h.finisher ? 1.3 : 1) * shrine.damageMul, p);
+    const dmgNow = h.dmg * (1 + hero.combo * 0.04) * (h.finisher ? 1.3 : 1) * shrine.damageMul;
+    if (!fin && !h.super && finCd <= 0 && killCamT <= 0 && haru && !params.has('nokillcam') && !bossMobs.has(m) && m.hp - dmgNow <= 0
+      && (h.finisher || heat >= 2 || !enemies.some((e) => e !== m && e.alive && e.team === 'enemy'))) {
+      m.hp = Math.max(m.hp, 4); m.damage(1, p);
+      landed++; spark(m.object.position, 0xffd27a); sfx(lastKind === 'blade' ? 'slash' : 'hitHard', 0.9);
+      startFinisher(m, lastKind);
+      continue;
+    }
+    const killed = m.damage(dmgNow, p);
     if (!killed && h.knock && !bossMobs.has(m)) m.vel.addScaledVector(to, h.knock);
     landed++;
     spark(m.object.position, 0xffd27a);
@@ -824,6 +944,12 @@ function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
     if (h.super) flashT = 0.25;
     pad.rumble(h.super ? 0.9 : h.finisher ? 0.55 : 0.22, h.super ? 380 : h.finisher ? 160 : 70);
     fightLook.impact.value = Math.max(fightLook.impact.value, h.super ? 1 : h.finisher ? 0.6 : 0.28);
+    // the spirit gathers with every blow of a chain (once woken); full, a string's closer lets it go
+    if (spirit.awakened && !fin) {
+      const filled = spirit.gain(0.045 * landed + heat * 0.012 + (h.finisher ? 0.06 : 0));
+      if (filled) { floatText(p, 'Spirit gathered · R / LB', '#e8f2ff'); sfx('relic', 0.7); }
+      else if (spirit.full && h.finisher && !h.super) spiritBurst(true);
+    }
   }
   if (killVictim) { killCam(killVictim); killVictim = null; }
 }
@@ -956,6 +1082,8 @@ function press(a: Action) {
     case 'roll': roll(); play.emit('roll'); break;
     case 'jump': player.jump(); sfx('jump', 0.5); break;
     case 'super': superMove(); break;
+    case 'spirit': spiritBurst(); break;
+    case 'sight': if (spirit.awakened) { spirit.sight = !spirit.sight; floatText(player.object.position, spirit.sight ? 'Spirit sight' : 'Spirit sight rests', '#bfe0ff'); } break;
     case 'grab': grabOrThrow(); break;
     case 'stanceHigh': setStance('HIGH'); break;
     case 'stanceMid': setStance('MID'); break;
@@ -997,7 +1125,7 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 // Pad (pad.ts): the whole fight on an Xbox controller; L3 toggles run, menus answer to the D-pad (menuNav.ts).
 const pad: Pad = new Pad({
   // the right stick orbits the camera (it no longer turns Haru); 2 s after letting go it settles back behind him
-  stick: player.stick, look: (y, p) => player.look(y, p, true), setRun: (on) => { player.stickRun = on; }, recenter: () => player.recenter(),
+  stick: player.stick, look: (y, p) => player.look(y * (player.invertX ? -1 : 1) * player.mouseSens, p * (player.invertY ? -1 : 1) * player.mouseSens, true), setRun: (on) => { player.stickRun = on; }, recenter: () => player.recenter(),
   press, release, pause: () => { if (mode === 'play') setPaused(true); },
   map: () => { worldMap.toggle(); if (worldMap.open) document.exitPointerLock?.(); },
   guide: () => callGuide(),
@@ -1127,6 +1255,8 @@ function tick(rawDt: number) {
   let dt = rawDt;
   if (hitstop > 0) { hitstop -= rawDt; dt = rawDt * 0.05; }
   if (slowmo > 0) { slowmo -= rawDt; dt *= 0.35; }
+  else if (fin) dt *= fin.i === fin.steps.length - 1 && fin.hit ? 0.3 : 0.6;
+  if (finCd > 0) finCd -= rawDt;
   simTime += dt;
   if (play.coach.active && mode === 'play' && (player.stick.lengthSq() > 0.2 || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => (player as any).keys?.has(k)))) play.emit('move');
   if (hero.hurt > 0) hero.hurt -= dt;
@@ -1159,6 +1289,15 @@ function tick(rawDt: number) {
   heroSpeed = sp;
   if (haru) { haru.setLocomotion(sp, 1.6, 4.8); haru.mixer.update(dt); }
   if (pendingHit) { pendingHit.t += dt; if (pendingHit.t >= pendingHit.at) { const h = pendingHit; pendingHit = null; resolveHeroHit(h); } }
+  finisherTick(dt);
+  // the spirit: auras on everyone in sight, the blade's flow in a chain
+  spirit.awakened = shrine.blessed;
+  _people.length = 0;
+  for (const m of enemies) _people.push({ obj: m.object, kind: 'foe', alive: m.alive, height: m.spec.height });
+  for (const m of allies) _people.push({ obj: m.object, kind: 'friend', alive: m.alive, height: m.spec.height });
+  for (const f of townsfolk.list) _people.push({ obj: f.group, kind: 'folk', alive: f.group.visible, height: 1.65 });
+  for (const v of villagers.list) _people.push({ obj: v.group, kind: 'folk', alive: v.group.visible, height: 1.6 });
+  spirit.update(dt, camera, { blade: haru?.blade ?? null, flowing: !!haru?.acting && (heat >= 1 || !!fin) && rollT < 0, people: _people, heroPos: player.object.position, fighting: !!fin || hero.comboT > 0 });
   if (buffered) { buffered.t -= dt; if (buffered.t <= 0) buffered = null; else if (canChain() && !(rollT >= 0 && rollT < ROLL_TIME * 0.55)) { const k = buffered.kind; buffered = null; strike(k); } }
   // after the blow lands, steering cuts the follow-through: you are never stuck finishing a move
   { const a = haru?.acting; if (a && !pendingHit && !buffered && a.t > curHitT + 0.1 && a.t < a.dur - 0.12 && player.inputDir().lengthSq() > 0) haru!.cancel(); }
@@ -1299,6 +1438,7 @@ renderer.setAnimationLoop(() => {
   world.forest.cull(camera);   // after any camera change this frame: the trees drawn match the view rendered
   emptySkip.tick(raw);
   charLod?.tick(raw);
+  heroKeyFrame();
   post.pipeline.render();
   dynres?.afterRender(raw);
   if (params.has('fps')) $('fps').textContent = `${(1000 / frameEma).toFixed(0)} fps · ${internalH}p · ${quality}`;
@@ -1335,7 +1475,7 @@ const qSpots = (() => {
     castle: world.castleHill.spots,
     forest: {
       ambush: at(roadX(-385), -385), bridge: at(world.river.bridge.x, world.river.bridge.z), bridgeYaw: world.river.bridge.yaw,
-      scouts: at(roadX(-112), -112), camp: at(CAMP.x, CAMP.z), campFire: camp.fireAt, trail: shrine.trailHead, glade: shrine.centre, drink: shrine.drinkAt,
+      scouts: at(roadX(-112), -112), camp: camps.list[0].centre.clone(), campFire: camps.list[0].fireAt.clone(), camps: camps.list.map((c) => c.centre.clone()), trail: shrine.trailHead, glade: shrine.centre, drink: shrine.drinkAt,
     },
   };
 })();
@@ -1367,10 +1507,57 @@ const quests: Quests = new Quests({
     hero.hp = hero.maxHp; hero.meter = 100;
     sfx('powerup', 1); pad.rumble(0.4, 500, 0.6); flashT = 0.2;
     floatText(player.object.position, 'The guardian’s blessing', '#ffe2a8');
+    // the drink wakes the spirit: the first steps of a spirit warrior, one of the first of his kind
+    spirit.awakened = true; spirit.energy = 1;
+    window.setTimeout(() => card('The Spirit Awakens', 'Haru walks the way of the spirit warrior'), 2600);
+    window.setTimeout(() => card('Spirit Sight', 'The light in every person shows · V'), 6200);
+    window.setTimeout(() => card('The Blade’s Flow', 'Chained blows gather spirit · full, R or LB lets it burst'), 10400);
     window.setTimeout(() => guide.show(quests.target(), 14), 9000);
   },
-  burnCamp: () => camp.burn(),
+  camps: () => ({ burnt: camps.burntCount, total: camps.total, standing: camps.nearestStanding(player.object.position)?.centre ?? null, near: (r) => camps.list.some((c) => c.centre.distanceTo(player.object.position) < r) }),
 }, qSpots);
+// ── The raider camps: guards rouse as Haru comes near; a torch from the fire burns the tents ──
+let leftHand: THREE.Object3D | null = null, torchTold = false;
+const _lh = new THREE.Vector3();
+const fireAudio = new FireAudio(actx, sfxBus);
+camps.onIgnite = () => { fireAudio.whoosh(0.5); pad.rumble(0.3, 200); };
+camps.onCampBurnt = (c) => {
+  const n = camps.burntCount, tot = camps.total;
+  card(n >= tot ? 'Every camp burns' : 'The camp burns', `${n} of ${tot} raider camps destroyed`);
+  hero.meter = Math.min(100, hero.meter + 25); hero.hp = Math.min(hero.maxHp, hero.hp + 12);
+  play.emit('camp_burnt', { n, total: tot });
+  if (n < tot) window.setTimeout(() => { if (shrine.blessed) guide.show(camps.nearestStanding(c.centre)?.centre ?? null, 14); }, 3500);
+};
+function campAction() {
+  const p = player.object.position, fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+  const r = camps.interact(p, fwd);
+  if (!r) return false;
+  if (r === 'torch') {
+    sfx('swing', 0.5, [0.7, 0.8]); fireAudio.whoosh(0.2);
+    floatText(p, 'Torch', '#ffb060');
+    if (!torchTold) { torchTold = true; card('A burning torch', 'Set it to their tents: G / RB beside one, or throw it at one'); }
+  } else if (r === 'lit') { sfx('swing', 0.5, [0.9, 1]); }
+  else if (r === 'thrown') { haru?.act('throw', 1.9); sfx('swingHeavy', 0.6); }
+  return true;
+}
+function campsTick(dt: number) {
+  const pp = player.object.position;
+  // the guards: a band at each camp, roused as Haru comes within sight
+  camps.list.forEach((c, i) => {
+    if (c.roused || c.burnt || c.centre.distanceTo(pp) > 42 || mode !== 'play') return;
+    c.roused = true;
+    const nG = 3 + (i % 3);
+    for (let k = 0; k < nG; k++) {
+      const a = (k / nG) * Math.PI * 2, at = c.centre.clone().add(new THREE.Vector3(Math.cos(a) * 4.5, 0, Math.sin(a) * 4.5));
+      spawnFoe({ c: 'viking', n: i === 0 ? 'Wakō Camp Guard' : 'Wakō Camp Raider', hp: 0.55, dm: 0.75 }, at, 1.6);
+    }
+    say(['h-fight-1', 'h-fight-2', 'h-fight-3'][i % 3], 0);
+  });
+  if (haru && !leftHand) leftHand = findBone(haru.model, 'LeftHand') ?? null;
+  if (leftHand) leftHand.getWorldPosition(_lh);
+  camps.update(dt, camera, leftHand ? _lh : null, pp);
+  fireAudio.update(dt, camps.loudness);
+}
 // ── The story's pulse: the shrine and camp, the Guiding Petals, Haru's calls, the adaptive score, the narrator's help ──
 let quietT = 0, wasFighting = false;
 function callGuide() {
@@ -1380,7 +1567,8 @@ function callGuide() {
   else card('The petals rest', 'Nothing to follow just now');
 }
 function storyTick(dt: number, engagedN: number) {
-  shrine.update(dt); camp.update(dt);
+  shrine.update(dt);
+  campsTick(dt);
   guide.update(dt, player.object.position, guide.showing ? quests.target() : null);
   if (mode !== 'play') return;
   const fighting = engagedN > 0;
@@ -1455,7 +1643,7 @@ let camHold: (() => void) | null = null;
   useCapture, mocapMoves,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
   warp(z: number) { const x = roadX(z); player.teleport(new THREE.Vector3(x, world.heightAt(x, z), z), 0); allies.forEach((a, i) => a.object.position.set(x + (i ? 2 : -2), world.heightAt(x, z), z - 2)); },
-  worldMap, rafts, get hero() { return hero; }, shrine, camp, guide, voice, music, pad, callGuide,
+  worldMap, rafts, get hero() { return hero; }, shrine, camps, spirit, guide, voice, music, pad, callGuide,
   /** Dev: run the kill-cam on the nearest living foe (or set the impact pulse). */
   killCam() { const v = enemies.find((e) => e.alive) ?? enemies[0]; if (v) killCam(v); return !!v; }, fightLook,
   /** Dev: the clocks that bend time in a fight (filmstrip diagnosis). */

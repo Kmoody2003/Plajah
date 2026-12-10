@@ -2,7 +2,8 @@
 // with its storehouses burning and the watchtower bell, then the climb to the hilltop of the Kyoto Dusk painting
 // (stage-japan.webp): the wooden platform, the five-storey pagoda and the cherry trees, with the painting itself
 // hung as the far backdrop. +Z runs up the valley; sea level is y = 0.
-import { SHRINE, CAMP, SHRINE_TRAIL } from './shrine';
+import { SHRINE, SHRINE_TRAIL } from './shrine';
+import { CAMP_SPOTS } from './camps';
 import * as THREE from 'three/webgpu';
 import { bellyCloth } from './core/wind';
 import { color, positionWorld, normalize, mix, smoothstep, vertexColor, texture, uv, vec2, vec3, time, sin, float, instancedBufferAttribute, uniform, attribute, normalMap } from 'three/tsl';
@@ -617,7 +618,7 @@ export async function buildChapter1(): Promise<Chapter1World> {
       if (pz > -90 && hr(px, pz) < 0.75) continue;                              // thinning toward the fields
       const rv = riverAt(px, pz); if (rv && rv.d < rv.half + 2.2) continue;     // the river
       if (pz > -470 && pz < -440 && px > -60 && px < 0) continue;               // the harbour's back
-      if (Math.hypot(px - SHRINE.x, pz - SHRINE.z) < SHRINE.clear || Math.hypot(px - CAMP.x, pz - CAMP.z) < CAMP.clear) continue;   // the archangel's glade, the raiders' camp
+      if (Math.hypot(px - SHRINE.x, pz - SHRINE.z) < SHRINE.clear || CAMP_SPOTS.some((c) => Math.hypot(px - c.x, pz - c.z) < c.clear)) continue;   // the archangel's glade, the raiders' camps
       if (SHRINE_TRAIL.some(([tx, tz]) => Math.hypot(px - tx, pz - tz) < 3)) continue;   // the lantern trail
       const r = hr(px * 1.3, pz * 0.7);
       const byWater = rv && rv.d < rv.half + 9;
@@ -650,7 +651,8 @@ export async function buildChapter1(): Promise<Chapter1World> {
   // ── Grass blades (grassField.ts): everywhere the meadow is, but never under a building, on a road or a cliff ─
   const blocked: THREE.Box3[] = [...village.footprints, ...otsu.footprints, ...canal.footprints, ...hill.footprints, ...channel.footprints, ...river.footprints, ...castleHill.footprints];
   // the archangel's glade and the raiders' camp keep their floors clear of logs, boulders and ferns
-  for (const c of [SHRINE, CAMP]) blocked.push(new THREE.Box3(new THREE.Vector3(c.x - 6, -50, c.z - 7), new THREE.Vector3(c.x + 6, 80, c.z + 7)));
+  blocked.push(new THREE.Box3(new THREE.Vector3(SHRINE.x - 6, -50, SHRINE.z - 7), new THREE.Vector3(SHRINE.x + 6, 80, SHRINE.z + 7)));
+  for (const c of CAMP_SPOTS) blocked.push(new THREE.Box3(new THREE.Vector3(c.x - 9, -50, c.z - 9), new THREE.Vector3(c.x + 9, 80, c.z + 9)));
   group.updateMatrixWorld(true);
   for (const o of group.children) {
     if (o === ground || !o.userData.collide) continue;

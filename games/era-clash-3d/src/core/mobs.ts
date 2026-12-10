@@ -213,6 +213,7 @@ export class Mob {
    *  little overshoot). The 'hit' clip still plays when poise allows; this answers the blows in between. */
   private flinch = { a: 0, v: 0, axis: new THREE.Vector3(1, 0, 0) };
   private spine: THREE.Object3D[] | null = null;
+  private flinchBase: THREE.Quaternion[] | null = null;
   private wanderTarget = new THREE.Vector3();
   vel = new THREE.Vector3();
   private respawnIn = 0;
@@ -568,6 +569,8 @@ export class Mob {
     this.animLag += dt;
     if (!this.object.visible && this.animLag < 0.25) return;
     const step = this.animLag;
+    // undo last frame's flinch first, so a spine bone no clip drives can't keep it and compound it
+    if (this.flinchBase && this.spine) { for (let i = 0; i < this.spine.length; i++) this.spine[i].quaternion.copy(this.flinchBase[i]); this.flinchBase = null; }
     this.mixer.update(step);
     this.animLag = 0;
     this.applyFlinch(step);
@@ -585,6 +588,7 @@ export class Mob {
       for (const n of ['Spine', 'Spine1', 'Spine2', 'Neck']) { const b = this.object.getObjectByName(n) ?? this.object.getObjectByName('mixamorig' + n); if (b) this.spine.push(b); }
     }
     const pw = Mob._pw, d = Mob._d;
+    this.flinchBase = this.spine.map((b) => b.quaternion.clone());
     for (let i = 0; i < this.spine.length; i++) {
       const b = this.spine[i], p = b.parent; if (!p) continue;
       p.getWorldQuaternion(pw);

@@ -44,6 +44,10 @@ export class Pad {
   onRun: ((on: boolean) => void) | null = null;
   private prev: boolean[] = [];
   private held = new Set<Action>();
+  private lookT = performance.now();
+  private restT = 0;
+  private lbAt = 0;
+  private lbClean = false;
   private superArmed = false;
 
   constructor(private h: PadHooks) {
@@ -89,11 +93,24 @@ export class Pad {
     const lx = ax(0), ly = ax(1), m = Math.hypot(lx, ly);
     const k = m > 0 ? Math.min(1, (m - 0.16) / 0.8) / m : 0;
     this.h.stick.set(lx * k, -ly * k);
-    // run: L3 toggles; it stays on until L3 again (stopping doesn't drop it)
+    // run: L3 toggles it on; it drops on L3 again, or once the stick has rested ~0.6 s (12-10 playtest: a run left
+    // latched sprinted Haru into the next person he walked up to). Pausing mid-run for a beat keeps it.
     if (edge(B.L3)) { this.running = !this.running; this.h.setRun(this.running); this.onRun?.(this.running); this.rumble(0.15, 40); }
+    if (this.running) {
+      this.restT = m > 0.2 ? 0 : this.restT + 1 / 60;
+      if (this.restT > 0.6) { this.running = false; this.restT = 0; this.h.setRun(false); this.onRun?.(false); }
+    }
     // camera: a curve so small pushes are fine aim and the edge turns quickly
-    const rx = ax(2), ry = ax(3);
-    if (rx || ry) this.h.look(-Math.sign(rx) * rx * rx * 0.075, -Math.sign(ry) * ry * ry * 0.04);
+    // Radial dead zone (0.22, rescaled so the first movement past it is gentle, not a jump) — the old 0.16
+    // per-axis zone let a worn stick's drift count as looking, which kept resetting the swing back behind
+    // Haru, and snapped diagonals to the axes. Turn rate is per second, not per frame, so it feels the same
+    // at 30 or 60 fps: up to ~4.2 rad/s across, ~2.2 rad/s up/down, on a squared curve for fine aim.
+    const now = performance.now(), dt = Math.min(0.05, Math.max(0, (now - this.lookT) / 1000)); this.lookT = now;
+    const rx0 = pad.axes[2] ?? 0, ry0 = pad.axes[3] ?? 0, rm = Math.hypot(rx0, ry0);
+    if (rm > 0.22) {
+      const g = Math.min(1, (rm - 0.22) / 0.72), cx = (rx0 / rm) * g, cy = (ry0 / rm) * g;
+      this.h.look(-Math.sign(cx) * cx * cx * 4.2 * dt, -Math.sign(cy) * cy * cy * 2.2 * dt);
+    }
     if (edge(B.R3)) this.h.recenter();
 
     // the fight
@@ -107,6 +124,10 @@ export class Pad {
     if (b(B.LB) && b(B.RB) && (edge(B.LB) || edge(B.RB)) && !this.superArmed) { this.superArmed = true; this.h.press('super'); }
     else if (edge(B.RB) && !b(B.LB)) this.h.press('grab');
     if (!b(B.LB) && !b(B.RB)) this.superArmed = false;
+    // LB tapped on its own (no RB with it): spirit burst
+    if (edge(B.LB)) { this.lbAt = performance.now(); this.lbClean = !b(B.RB); }
+    if (b(B.LB) && b(B.RB)) this.lbClean = false;
+    if (up(B.LB) && this.lbClean && performance.now() - this.lbAt < 350) this.h.press('spirit');
     if (edge(B.UP)) this.h.press('stanceHigh');
     if (edge(B.RIGHT)) this.h.press('stanceMid');
     if (edge(B.DOWN)) this.h.press('stanceLow');
@@ -131,7 +152,7 @@ export const glyph = (k: 'A' | 'B' | 'X' | 'Y' | 'LB' | 'RB' | 'LT' | 'RT' | 'L3
 export const PAD_ROWS: [string, string][] = [
   [glyph('LS'), 'Move'], [glyph('L3'), 'Run on / off (click the stick)'], [glyph('RS'), 'Camera'], [glyph('R3'), 'Camera behind Haru'],
   [glyph('X'), 'Punch'], [glyph('Y'), 'Kick'], [glyph('RT'), 'Katana'], [glyph('LT'), 'Block (hold) · perfect block just before the blow'],
-  [glyph('B'), 'Roll / evade'], [glyph('A'), 'Jump'], [glyph('RB'), 'Interact · grab · throw'], [`${glyph('LB')}+${glyph('RB')}`, 'Super (full meter)'],
+  [glyph('B'), 'Roll / evade'], [glyph('A'), 'Jump'], [glyph('RB'), 'Interact · grab · throw'], [`${glyph('LB')}+${glyph('RB')}`, 'Super (full meter)'], [glyph('LB'), 'Spirit burst (full spirit)'],
   [`${glyph('DPAD')} ↑ → ↓`, 'Stance: high / middle / low'], [`${glyph('DPAD')} ←`, 'Guiding Petals (after the shrine)'],
   [glyph('VIEW'), 'Map'], [glyph('MENU'), 'Pause'],
 ];

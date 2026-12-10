@@ -374,6 +374,11 @@
         border-radius: 6px; padding: 10px 14px; margin: 10px 0; font-size: 14.5px; text-align: left;
       }
       .panel-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+      .help-road { text-align: left; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(201,150,62,0.35); }
+      .help-road h4 { margin: 0 0 4px; }
+      .help-road p { font-size: 13px; margin: 0 0 8px; }
+      .help-road .road-step { background: rgba(20,13,4,0.5); }
+      .help-road .help-blurb { margin: 10px 0 0; font-style: italic; opacity: 0.85; }
       .help-cols { display: flex; gap: 18px; text-align: left; flex-wrap: wrap; justify-content: center; }
       .help-cols div { min-width: 200px; }
       .help-cols h4 { font-family: "Cinzel", serif; color: #eec26a; margin: 8px 0 5px; font-size: 13px; letter-spacing: 0.08em; }
@@ -520,6 +525,43 @@
         .mode-row { grid-template-columns: repeat(3, 1fr); }
         .mode-row .mode-btn .mb-d { display: none; }
       }
+
+      /* ---------- title screen (12-10): the painting is the menu's backdrop, not its tablecloth ----------
+         Title up in the sky, the modes one quiet line of words along the foot of the frame, and only the
+         chosen mode says what it is. Nothing sits on the fighters or the mountain. */
+      #menuScreen { justify-content: space-between; padding: 0; overflow: hidden;
+        background: linear-gradient(180deg, rgba(10,6,2,0.42) 0%, rgba(10,6,2,0) 24%, rgba(10,6,2,0) 62%, rgba(10,6,2,0.78) 86%, rgba(10,6,2,0.9) 100%); }
+      #menuScreen > *:first-child, #menuScreen > *:last-child { margin: 0; }
+      #menuScreen .game-title { margin-top: clamp(14px, 4.5%, 40px); font-size: clamp(28px, 5vw, 50px); letter-spacing: 0.16em;
+        text-shadow: 0 2px 0 rgba(0,0,0,0.5), 0 0 28px rgba(0,0,0,0.55); }
+      #menuScreen .game-sub { margin: 2px 0 0; font-size: clamp(11.5px, 1.5vw, 14.5px); opacity: 0.88; }
+      #menuScreen .game-sub { order: 0; }
+      #menuScreen .mode-row { order: 2; margin-top: auto; display: flex; flex-wrap: nowrap; justify-content: center; gap: clamp(6px, 2.4vw, 34px);
+        width: 100%; padding: 0 12px; box-sizing: border-box; grid-template-columns: none; }
+      #menuScreen .mode-btn { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 8px 2px 7px; min-width: 0; max-width: none;
+        text-align: center; position: relative; color: rgba(245,231,198,0.72); transition: color 0.18s; }
+      #menuScreen .mode-btn .mb-t { font-size: clamp(12px, 1.7vw, 16px); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap;
+        text-shadow: 0 1px 6px rgba(0,0,0,0.9); }
+      #menuScreen .mode-btn .mb-d { display: none; }
+      #menuScreen .mode-btn::after { content: ""; position: absolute; left: 50%; right: 50%; bottom: 1px; height: 1.5px; background: #eec26a;
+        box-shadow: 0 0 8px rgba(238,194,106,0.8); transition: left 0.2s, right 0.2s; }
+      #menuScreen .mode-btn:hover, #menuScreen .mode-btn:focus-visible, #menuScreen .mode-btn.pad-focus, #menuScreen .mode-btn.cap-on { color: #fff3d6; transform: none; outline: none; }
+      #menuScreen .mode-btn:hover::after, #menuScreen .mode-btn:focus-visible::after, #menuScreen .mode-btn.pad-focus::after, #menuScreen .mode-btn.cap-on::after { left: 18%; right: 18%; }
+      body.nav-on #menuScreen .mode-btn.pad-focus { outline: none; box-shadow: none; transform: none; }
+      #menuScreen .mode-btn.quick { background: none; color: #eec26a; }
+      #menuScreen .mode-cap { order: 3; margin: 2px 0 0; min-height: 1.4em; padding: 0 16px; font-style: italic; font-size: clamp(11.5px, 1.4vw, 14px);
+        color: #e3cc98; text-shadow: 0 1px 4px #000; transition: opacity 0.18s; }
+      #menuScreen .diff-row { order: 4; margin: 6px 0 clamp(10px, 2.6%, 20px); font-size: 10.5px; opacity: 0.7; transition: opacity 0.2s; }
+      #menuScreen .diff-row:hover, #menuScreen .diff-row:focus-within, body.nav-on #menuScreen .diff-row { opacity: 1; }
+      #menuScreen .seg { border-color: rgba(201,150,62,0.55); }
+      #menuScreen .seg button { padding: 4px 11px; font-size: 10.5px; background: rgba(20,13,4,0.35); }
+      #menuScreen .seg button.sel { background: var(--gold); color: #241806; }
+      #menuScreen .menu-lvl { display: none; }
+      body.hints-on #menuScreen .diff-row { margin-bottom: 42px; }
+      @media (max-width: 720px) {
+        #menuScreen .mode-row { flex-wrap: wrap; gap: 2px 16px; }
+        #menuScreen .mode-cap { display: none; }
+      }
       body.nav-on .pad-focus, body.nav-on .pad-focus2 { position: relative; z-index: 2; }
       body.nav-on .pad-focus { outline: 3px solid #eec26a; outline-offset: 2px; box-shadow: 0 0 0 1px rgba(20,13,4,0.95), 0 0 20px rgba(238,194,106,0.6); }
       body.nav-on .pad-focus2 { outline: 3px solid #7fd4e6; outline-offset: 2px; box-shadow: 0 0 0 1px rgba(20,13,4,0.95), 0 0 20px rgba(127,212,230,0.55); }
@@ -629,12 +671,13 @@
             <button class="mode-btn" id="modeOnline"><span class="mb-t">Online</span><span class="mb-d">Fight a friend anywhere: trade invite codes to connect directly.</span></button>
             <button class="mode-btn" id="modeOptions"><span class="mb-t">Options</span><span class="mb-d">Difficulty, music, sound, rumble, controls and the move list.</span></button>
           </div>
+          <p class="mode-cap" id="modeCap" aria-live="polite"></p>
           <div class="diff-row">CPU DIFFICULTY
             <div class="seg" id="diffSeg">
               <button data-diff="easy">Easy</button><button data-diff="normal" class="sel">Normal</button><button data-diff="hard">Hard</button>
             </div>
           </div>
-          <p class="menu-note">Everyone starts bare-handed. Reach Level 2 to draw your weapon, Level 4 to unleash your super.</p>
+          <p class="menu-note menu-lvl">Everyone starts bare-handed. Reach Level 2 to draw your weapon, Level 4 to unleash your super.</p>
         </div>
 
         <!-- Character select -->
@@ -651,6 +694,8 @@
             <table>
               <tr><td>Hook</td><td>P1: toward + Num 1</td><td>P2: toward + ,</td><td>Roundhouse punch — spins the foe round. Toward + PUNCH</td></tr>
               <tr><td>High Kick</td><td>P1: toward + Num 2</td><td>P2: toward + .</td><td>Head-height snap kick. Toward + KICK</td></tr>
+              <tr><td>Spinning Backfist</td><td>P1: away + Num 1</td><td>P2: away + ,</td><td>Whips round and cracks the foe sideways. Away + PUNCH</td></tr>
+              <tr><td>Push Kick</td><td>P1: away + Num 2</td><td>P2: away + .</td><td>Shoves the foe off to make room. Away + KICK</td></tr>
               <tr><td>Low Kick</td><td>P1: S + Num 2</td><td>P2: ↓ + .</td><td>Shin kick from your guard — buckles the lead leg. BLK + KICK</td></tr>
               <tr><td>Flying Kick</td><td>P1: kick in the air</td><td>P2: kick in the air</td><td>Jump, then kick.</td></tr>
               <tr><td>Body Blow</td><td>P1: S + Num 1</td><td>P2: ↓ + ,</td><td>Low gut punch — doubles them over. Down + PUNCH</td></tr>
@@ -859,6 +904,16 @@
             </div>
             <p style="text-align:left">Best of three rounds, 60 seconds each in duels; Campaign battles end when the field is won or lost. Blocking blunts almost all damage. Landing and taking hits charges your super meter. Every warrior knows seven specials from Level 1: Flurry Jab, Haymaker, Roundhouse, Axe Kick, Rising Uppercut, Low Sweep/Throw, and Dash — see the Move List on the character select and pause screens. Attacks you tap a beat early are buffered and fire the moment you're free. On phones and tablets the touch controls appear during the match: left thumb moves (hold ◀ ▶, tap ▲ to jump, DASH to dash), right thumb fights (PUNCH, KICK, BLK, FLUR, HAYM, RNDH, AXEK, UPC, SWP, plus WPN and SUPER as they unlock). They are multi-touch — hold a direction and tap an attack at the same time. Hold the phone sideways for the biggest arena, and use Full Screen for an unobstructed view. In online duels the host's screen runs the match — a steady connection keeps it smooth.</p>
             <p style="text-align:left">In Campaign, the same moves carry you through battlefield brawls: you fight as one warrior beside two companions against waves of foes. Clear every wave to take the field and reach the next checkpoint. On touch devices the thumb controls work exactly as in a duel.</p>
+            <div class="help-road">
+              <h4>THE ROAD OF THE WARRIOR</h4>
+              <p>Every duel earns experience: wins pay more, but even a hard loss teaches something. Your level rises for the whole roster at once.</p>
+              <div class="road">
+            <div class="road-step" id="road1"><div class="rl">LEVEL 1</div><div class="rt">Bare Hands</div><div class="rd">Punches, kicks, blocks and jumps. Learn the dance.</div></div>
+            <div class="road-step" id="road2"><div class="rl">LEVEL 2</div><div class="rt">Weapons Drawn</div><div class="rd">Each warrior's signature weapon unlocks — longer reach, heavier hits.</div></div>
+            <div class="road-step" id="road4"><div class="rl">LEVEL 4</div><div class="rt">Supers Awakened</div><div class="rd">Fill the meter and unleash a warrior's legendary technique.</div></div>
+          </div>
+              <p class="help-blurb">Six warriors, six arenas painted in the styles of their homelands, each with a score played on instruments of its age. Best of three rounds takes the duel.</p>
+            </div>
             <div class="panel-actions"><button class="btn primary" id="btnCloseHelp">Back</button></div>
           </div>
         </div>
@@ -872,6 +927,8 @@
               <table>
                 <tr><td>Hook</td><td>toward + punch</td><td>→ + X</td></tr>
                 <tr><td>High Kick</td><td>toward + kick</td><td>→ + A</td></tr>
+                <tr><td>Spinning Backfist</td><td>away + punch</td><td>← + X</td></tr>
+                <tr><td>Push Kick</td><td>away + kick</td><td>← + A</td></tr>
                 <tr><td>Low Kick</td><td>block + kick</td><td>B + A</td></tr>
                 <tr><td>Flying Kick</td><td>kick in the air</td><td>A in air</td></tr>
                 <tr><td>Body Blow</td><td>block + punch</td><td>B + X</td></tr>
@@ -1020,31 +1077,6 @@
         </div>
       </div>
 
-      <div class="info-grid">
-        <div class="info-card">
-          <h3>The Road of the Warrior</h3>
-          <p>Every duel earns experience — wins pay more, but even a hard loss teaches something. Your level rises for the whole roster at once:</p>
-          <div class="road">
-            <div class="road-step" id="road1"><div class="rl">LEVEL 1</div><div class="rt">Bare Hands</div><div class="rd">Punches, kicks, blocks and jumps. Learn the dance.</div></div>
-            <div class="road-step" id="road2"><div class="rl">LEVEL 2</div><div class="rt">Weapons Drawn</div><div class="rd">Each warrior's signature weapon unlocks — longer reach, heavier hits.</div></div>
-            <div class="road-step" id="road4"><div class="rl">LEVEL 4</div><div class="rt">Supers Awakened</div><div class="rd">Fill the meter and unleash a warrior's legendary technique.</div></div>
-          </div>
-        </div>
-        <div class="info-card">
-          <h3>Controls at a Glance</h3>
-          <table class="keys-table">
-            <tr><td>Player 1</td><td>A/D move · W jump · S block · attacks on the number pad: Num 1 punch · Num 2 kick · Num 3 weapon · Num 0 super · Num 4/5 Flurry/Haymaker · Num 6/8 Roundhouse/Axe · Num 7 uppercut · Num 9 sweep/throw · Num Enter dash</td></tr>
-            <tr><td>No number pad</td><td>Outside Local Versus, the right half of the keyboard mirrors the pad for Player 1: ←/→ move · ↑ jump · ↓ block · , punch · . kick · / weapon · Right Shift super · ; ' [ ] P O I specials and dash. The classic F/G/H/J keys work too.</td></tr>
-            <tr><td>Player 2</td><td>←/→ move · ↑ jump · ↓ block · , punch · . kick · ;/' Flurry/Haymaker · [/] Roundhouse/Axe · P uppercut · O sweep/throw · I dash · / weapon · Right Shift super</td></tr>
-            <tr><td>Xbox pad</td><td>Pair an Xbox controller (Bluetooth or USB) and its native layout just works: stick/D-pad moves, X punch · A kick · B block · Y jump · LB/LT Flurry/Haymaker · RB/RT Roundhouse/Axe · L3 uppercut · R3 sweep · LB+RB weapon · LT+RT super · flick the right stick (or double-tap the left) to dash · Menu pause. Every menu runs on the pad too: A selects, B goes back. A second pad becomes Player 2 in Local Versus.</td></tr>
-            <tr><td>Touch</td><td>On-screen thumb controls appear for Player 1 during matches on phones and tablets — left cluster moves, jumps and dashes, right cluster punches, kicks, blocks, all seven specials (FLUR, HAYM, RNDH, AXEK, UPC, SWP, DASH), and (once unlocked) weapon and super. Multi-touch, so movement and attacks combine. Sideways + Full Screen gives the biggest arena.</td></tr>
-            <tr><td>Pause</td><td>Esc, or the pause button during a match (offline modes).</td></tr>
-          </table>
-          <p>Six warriors, six arenas painted in the styles of their homelands — and a score for each land, played on instruments of its age. Best of three rounds takes the duel.</p>
-        </div>
-      </div>
-
-      <footer>Six cultures, six arenas, one canvas. Fists at Level 1 — the rest is earned.</footer>
     </div>
 
     <script src="rig2d.js"></script>
@@ -1794,6 +1826,9 @@
       bodyBlow: { dmg: 7,  range: 66,  startup: 0.05, active: 0.08, recovery: 0.13, kb: 150, stun: 0.25, meter: 8,  name: "Body Blow" },
       risingKick:{ dmg: 11, range: 80, startup: 0.05, active: 0.12, recovery: 0.16, kb: 170, stun: 0.30, meter: 10, name: "Rising Kick" },
       airPunch: { dmg: 8,  range: 72,  startup: 0.04, active: 0.16, recovery: 0.08, kb: 180, stun: 0.25, meter: 8,  name: "Diving Punch" },
+      /* away + punch = Spinning Backfist (whips round, turns the foe), away + kick = Push Kick (shoves them off to reset the space) */
+      backfist: { dmg: 10, range: 78, startup: 0.09, active: 0.09, recovery: 0.19, kb: 240, stun: 0.28, meter: 10, name: "Spinning Backfist" },
+      pushKick: { dmg: 8,  range: 94, startup: 0.07, active: 0.09, recovery: 0.18, kb: 430, stun: 0.24, meter: 9,  name: "Push Kick" },
       /* mash specials: five quick taps with a third of the meter. Multi-hit; the last blow knocks down. */
       fury:     { dmg: 4,  hits: 5, range: 80, startup: 0.05, active: 0.42, recovery: 0.20, kb: 70,  stun: 0.22, meter: 0, name: "Fury Rush" },
       cyclone:  { dmg: 5,  hits: 4, range: 94, startup: 0.06, active: 0.38, recovery: 0.22, kb: 90,  stun: 0.24, meter: 0, name: "Cyclone Kick" },
@@ -1812,10 +1847,13 @@
       punch: "high", spPunch1: "high", hook: "spin", spPunch2: "spin", uppercut: "high",
       kick: "body", highKick: "high", lowKick: "low", flyKick: "high",
       spKick1: "spin", spKick2: "high", sweep: "low", throw: "thrown", weapon: "high", super: "body",
-      bodyBlow: "body", risingKick: "high", airPunch: "high", fury: "spin", cyclone: "spin"
+      bodyBlow: "body", risingKick: "high", airPunch: "high", fury: "spin", cyclone: "spin", backfist: "spin", pushKick: "body"
     };
     var KNOCKDOWN = { uppercut: 1, spKick1: 1, spKick2: 1, sweep: 1, throw: 1, super: 1, risingKick: 1 };
-    var KICK_MOVES = { kick: 1, highKick: 1, lowKick: 1, flyKick: 1, spKick1: 1, spKick2: 1, sweep: 1, risingKick: 1, cyclone: 1 };
+    var KICK_MOVES = { kick: 1, highKick: 1, lowKick: 1, flyKick: 1, spKick1: 1, spKick2: 1, sweep: 1, risingKick: 1, cyclone: 1, pushKick: 1 };
+    /* Strikes step in: a grounded blow carries the body a short way forward (px/s at the start, bleeding off fast),
+       so exchanges move across the floor instead of two planted fighters trading in place. */
+    var STEP_IN = { punch: 150, hook: 210, bodyBlow: 200, spPunch2: 260, kick: 120, highKick: 140, lowKick: 110, spKick2: 170, backfist: 230, weapon: 220 };
     function canBeHit(f){ return f.state !== "ko" && f.state !== "down" && f.state !== "getup"; }
     var ATTACK_KEYS = ["punch","kick","spPunch1","spPunch2","spKick1","spKick2","uppercut","sweep","weapon","super","dash"];
 
@@ -1953,7 +1991,7 @@
       var knock = !blocked && !armored && (KNOCKDOWN[moveKey] || finalOfMulti || !def.onGround || ambushed || (clinched && KICK_MOVES[moveKey]) || (styleOf(att).lowEvade && moveKey === "sweep"));
       if (!blocked && !armored){
         def.state = "hit"; def.stateT = 0; def.hurtFlash = 1;
-        def.move = null; def.react = REACT[moveKey] || "high"; def.knock = !!knock;
+        def.move = null; def.react = REACT[moveKey] || "high"; def.knock = !!knock; def.hitVar = (def.hitVar || 0) + 1;
         def.crashable = moveKey === "throw" || moveKey === "super" || moveKey === "spKick1" || moveKey === "spPunch2" || !!finalOfMulti;
         /* slick floor: low strikes take the legs clean out */
         var wetNow = game.wx ? game.wx.wet : 0;
@@ -2044,6 +2082,7 @@
            kick:  toward = High Kick · down = Low Kick · down+toward = Sweep · up (off the jump) = Rising Kick · in the air = Flying Kick */
       var toward = f.facing > 0 ? f.input.right && !f.input.left : f.input.left && !f.input.right;
       var down = f.input.block, rising = !f.onGround && f.state === "jump" && f.stateT < 0.13 && f.input.jump;
+      var awayHeld = f.facing > 0 ? f.input.left && !f.input.right : f.input.right && !f.input.left;
       if (rising && key === "punch") key = "uppercut";
       else if (rising && key === "kick") key = "risingKick";
       else if (key === "kick" && !f.onGround) key = "flyKick";
@@ -2054,6 +2093,8 @@
       else if (key === "punch" && down) key = "bodyBlow";
       else if (key === "kick" && toward) key = "highKick";
       else if (key === "punch" && toward) key = "hook";
+      else if (key === "punch" && awayHeld && f.onGround) key = "backfist";
+      else if (key === "kick" && awayHeld && f.onGround) key = "pushKick";
       /* Low Sweep up close becomes a Throw: unblockable, biggest shove. */
       if (key === "sweep" && foe && Math.abs(foe.x - f.x) < (styleOf(f).throwRange || 62) && Math.abs(foe.y - f.y) < 50) key = "throw";
       if (key === "weapon" && !f.canWeapon){ if (f === controlledFighter()) toast("Weapons unlock at Level 2 — keep fighting to level up"); return; }
@@ -2097,6 +2138,7 @@
       f.state = "attack"; f.stateT = 0; f.move = key; f.hasHit = false; f.hitIdx = 0; f.connected = false; f.swoosh = [];
       sfx(key === "punch" || key === "kick" || key === "spPunch1" || key === "spKick1" || key === "lowKick" || key === "hook" || key === "flyKick" || key === "bodyBlow" || key === "airPunch" ? "swing" : "swingHeavy", f.x);
       if (key === "flyKick") f.vx = f.facing * 260;
+      if (STEP_IN[key] && f.onGround && !(foe && Math.abs(foe.x - f.x) < 58)) f.vx = f.facing * STEP_IN[key];
       if (key === "risingKick"){ f.vy = -760; f.onGround = false; f.vx = f.facing * 70; }
       if (key === "airPunch"){ f.vy = Math.max(f.vy, 380); f.vx = f.facing * 240; }
       if (key === "fury" || key === "cyclone"){ f.vx = f.facing * 120; f.superFx = 0.8; }
@@ -2375,7 +2417,7 @@
         else if (foeBlocking && Math.random() < 0.6){
           /* A turtling foe gets thrown or swept: the close sweep turns into a throw. */
           var rb = Math.random();
-          if (rb < 0.5) plan.sweep = true; else if (rb < 0.8){ plan.block = true; plan.kick = true; } else plan.spKick2 = true;
+          if (rb < 0.45) plan.sweep = true; else if (rb < 0.7){ plan.block = true; plan.kick = true; } else if (rb < 0.85){ plan[away] = true; plan.kick = true; } else plan.spKick2 = true;
         }
         else {
           var r = Math.random();
@@ -2395,7 +2437,9 @@
           else if (r < 0.82){ plan.block = true; plan[toward] = true; plan.punch = true; } /* down + toward + punch = uppercut */
           else if (r < 0.89) plan.sweep = true;
           else if (r < 0.93 && f.canWeapon) plan.weapon = true;
-          else if (r < 0.96) plan[away] = true;
+          else if (r < 0.935){ plan[away] = true; plan.punch = true; }   /* spinning backfist */
+          else if (r < 0.955){ plan[away] = true; plan.kick = true; }    /* push kick: make room */
+          else if (r < 0.97) plan[away] = true;
           else plan.block = true;
         }
         /* style habits: each warrior leans on what their art is good at */
@@ -2676,7 +2720,7 @@
         }
       }
       var posed = rigOn ? EraRig.draw(ctx, f, img, f.state === "attack" ? MOVES[f.move] : null, game.time, w, h,
-        { flash: f.hurtFlash > 0 ? clamp(f.hurtFlash, 0, 1) * 0.55 : 0, ghost: f.state === "dash" ? 0.28 : 0 }) : null;
+        { flash: f.hurtFlash > 0 ? clamp(f.hurtFlash, 0, 1) * 0.55 : 0, ghost: f.state === "dash" ? 0.28 : 0, noBlend: !!game.cine }) : null;
       if (!posed){
         /* dash after-image */
         if (f.state === "dash"){
@@ -6315,7 +6359,7 @@
       var rows = [
         [G("X"), "Punch · tap again to chain a combo"], [G("A"), "Kick · tap again to chain a combo"],
         [G("B"), "Block (hold) · B + X body blow · B + A low kick"], [G("Y"), "Jump · Y + X uppercut · Y + A rising kick"],
-        ["→ " + G("X") + " " + G("A"), "Hook / High Kick (toward the foe)"], ["↘ " + G("X") + " " + G("A"), "Uppercut / Sweep"],
+        ["→ " + G("X") + " " + G("A"), "Hook / High Kick (toward the foe)"], ["← " + G("X") + " " + G("A"), "Backfist / Push Kick (away)"], ["↘ " + G("X") + " " + G("A"), "Uppercut / Sweep"],
         [G("LB") + " " + G("RB"), "Flurry Jab / Roundhouse"], [G("LT") + " " + G("RT"), "Haymaker / Axe Kick"],
         [G("LB") + "+" + G("RB"), "Weapon (Level 2)"], [G("LT") + "+" + G("RT"), "Super: EX at half meter, cinematic at full (Level 4) · X + A works too"],
         [G("L3") + " " + G("R3"), "Rising Uppercut / Sweep or Throw (up close)"], ['<span class="gl gm">R</span> flick', "Dash that way · or double-tap the stick, or View"],
@@ -6330,6 +6374,21 @@
       $("modeOptions").addEventListener("click", function(){ audio(); sfx("click"); navSaveLast({ menu: "modeOptions" }); navSyncOpts(); showScreen("optionsScreen"); });
       $("optBack").addEventListener("click", function(){ sfx("click"); showScreen("menuScreen"); game.attract = true; });
       $("modeQuick").addEventListener("click", quickFight);
+      // title screen caption: the chosen mode (mouse, keys or pad) says what it is; nothing else does
+      (function(){
+        var row = $("modeRow"), cap = $("modeCap"); if (!row || !cap) return;
+        var btns = row.querySelectorAll(".mode-btn"), last = null;
+        function show(b){
+          if (!b) b = row.querySelector(".mode-btn.pad-focus") || last || $("modeCampaign");
+          last = b;
+          btns.forEach(function(x){ x.classList.toggle("cap-on", x === b); });
+          var d = b.querySelector(".mb-d"); cap.textContent = d ? d.textContent : "";
+        }
+        btns.forEach(function(b){ b.addEventListener("mouseenter", function(){ show(b); }); b.addEventListener("focus", function(){ show(b); }); });
+        new MutationObserver(function(){ var f = row.querySelector(".mode-btn.pad-focus"); if (f && f !== last) show(f); })
+          .observe(row, { subtree: true, attributes: true, attributeFilter: ["class"] });
+        show();
+      })();
       ["optDiff", "optMusic", "optSfx", "optRumble"].forEach(function(id){ $(id).addEventListener("click", function(){ navAdjust($(id), 1); }); });
       $("optControls").addEventListener("click", function(){ openControls("pad"); });
       $("optHelp").addEventListener("click", function(){ $("btnHelp").click(); });

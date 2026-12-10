@@ -10,8 +10,6 @@ import { uvMaterial } from './core/materials';
 
 /** The glade's centre and the clearing the forest keeps open round it (chapter1 plants no trees inside). */
 export const SHRINE = { x: 27, z: -168, clear: 14 };
-/** The raiders' hidden camp in the lower forest, west of the road. */
-export const CAMP = { x: -27, z: -344, clear: 10 };
 /** Where the lantern trail leaves the road. */
 export const SHRINE_TRAIL: [number, number][] = [[12.5, -172.5], [15.5, -171], [18.4, -170.3], [17.9, -167.4], [19.4, -173]];   // three up the path, two flanking the glade's mouth
 
@@ -151,39 +149,6 @@ export class Shrine {
     (this.shaft.material as THREE.MeshBasicNodeMaterial).opacity = 0.06 + 0.015 * Math.sin(this.t * 0.7) + (this.blessed ? 0.02 : 0);
     this.water.position.y = 0.08 + 0.008 * Math.sin(this.t * 1.3);
   }
-}
-
-/** The raiders' hidden camp: two tents, a fire pit, loot. The fire is burned out with interact once the guards fall. */
-export function buildCamp(heightAt: HeightAt) {
-  const g = new THREE.Group(); g.name = 'raiderCamp';
-  const { x, z } = CAMP, y = heightAt(x, z);
-  const canvas = new THREE.MeshStandardNodeMaterial({ color: 0x7a6a52, roughness: 0.95, side: THREE.DoubleSide });
-  const wood = new THREE.MeshStandardNodeMaterial({ color: 0x4a3524, roughness: 0.85 });
-  for (const [dx, dz, r] of [[-3.5, 1.5, 0.4], [3.2, 2.2, -0.5]] as const) {
-    const t = new THREE.Mesh(new THREE.ConeGeometry(1.9, 2.4, 6, 1, true), canvas); t.position.set(x + dx, heightAt(x + dx, z + dz) + 1.2, z + dz); t.rotation.y = r; t.castShadow = true; g.add(collide(t));
-  }
-  const fireAt = new THREE.Vector3(x, y, z);
-  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, s = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), new THREE.MeshStandardNodeMaterial({ color: 0x5a5650, roughness: 1 })); s.position.set(x + Math.sin(a) * 0.65, y + 0.06, z + Math.cos(a) * 0.65); g.add(s); }
-  for (let i = 0; i < 4; i++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.9, 6), wood); l.position.set(x, y + 0.18, z); l.rotation.set(Math.PI / 2 - 0.4, i * 0.8, 0); g.add(l); }
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.9, 8, 1, true).translate(0, 0.55, 0), new THREE.MeshBasicNodeMaterial({ color: 0xff9a3a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-  flame.position.copy(fireAt); g.add(flame);
-  // loot: crates and a stack of stolen rice bales
-  const crate = new THREE.BoxGeometry(0.7, 0.6, 0.7), bale = new THREE.CylinderGeometry(0.32, 0.32, 0.8, 10);
-  const straw = new THREE.MeshStandardNodeMaterial({ color: 0xb49a62, roughness: 1 });
-  [[1.8, -2.4], [2.4, -1.9], [-2, -2.6]].forEach(([dx, dz], i) => { const c = new THREE.Mesh(i < 2 ? crate : bale, i < 2 ? wood : straw); c.position.set(x + dx, heightAt(x + dx, z + dz) + 0.32, z + dz); if (i === 2) c.rotation.z = Math.PI / 2; c.castShadow = true; g.add(c); });
-  let burnt = false, t = 0;
-  return {
-    group: g, fireAt,
-    get burnt() { return burnt; },
-    burn() { burnt = true; flame.scale.set(2.4, 3.2, 2.4); },
-    update(dt: number) {
-      t += dt;
-      if (!burnt) { flame.scale.y = 1 + 0.15 * Math.sin(t * 9) + 0.1 * Math.sin(t * 23); return; }
-      // burnt: a last flare, then embers
-      const k = Math.max(0.15, flame.scale.y - dt * 0.6); flame.scale.set(k * 0.8, k, k * 0.8);
-      (flame.material as THREE.MeshBasicNodeMaterial).color.setHex(k > 0.5 ? 0xff8a2a : 0xc0441a);
-    },
-  };
 }
 
 /** The Guiding Petals: a stream of glowing petals that flows from Haru toward a point, low over the ground. */

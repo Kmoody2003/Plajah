@@ -1,5 +1,6 @@
 // Every named place in Otsu-no-ura, for the map (worldMap.ts) and the gazetteer doc it writes. When a new place is
 // built, add it here in the same change, so the map stays a true map of the game.
+import { CAMP_SPOTS } from './camps';
 import * as THREE from 'three/webgpu';
 import type { Place } from './worldMap';
 import { CANAL, CHANNEL, HILL, roadX } from './chapter1';
@@ -49,7 +50,9 @@ export function cityPlaces(s: PlaceSources): Place[] {
     P('ambush', 'Forest-road ambush', 'landmark', s.forest.ambush.x, s.forest.ambush.z, 'The Wakō rearguard waits on the road through the trees: the first fight after the harbour.', undefined, false),
     P('bridgeRescue', 'Bridge rescue', 'landmark', s.forest.bridge.x, s.forest.bridge.z, 'Brigands hold Ishida the merchant and his wife (proposed names) at the river bridge. His wife tells of the glade.', undefined, false),
     P('scouts', 'Wakō scouts', 'landmark', s.forest.scouts.x, s.forest.scouts.z, 'Three scouts between the bridge and the fields: the last fight before the Outer Wall.', undefined, false),
-    P('camp', "Raiders' hidden camp", 'landmark', s.forest.camp.x, s.forest.camp.z, 'Smoke in the lower forest, west of the road: guards, tents and a fire to kick into them (Smoke in the Trees, a deed for the magistrate).'),
+    ...CAMP_SPOTS.map((c, k) => P(k ? `camp${k + 1}` : 'camp', k ? `Raiders' camp ${k + 1}` : "Raiders' hidden camp", 'landmark', c.x, c.z, k
+      ? 'Another raiders’ camp in the lower forest, west of the road (built when the machine carries more than three; Smoke in the Trees).'
+      : 'Smoke in the lower forest, west of the road: guards, tents, a fire pit and a torch rack. Take a torch and burn the tents (Smoke in the Trees: three to five camps by quality tier).')),
     P('glade', "The Archangel's Glade", 'landmark', s.forest.glade.x, s.forest.glade.z, "A hidden shrine of Michael east of the road past the river bridge, found by a lantern trail. Drinking from the spring blesses Haru (+20% damage, healing out of combat) and wakes the Guiding Petals and the map's waypoints. A secret, so it carries no label on the map.", undefined, false),
     P('keep', 'The keep door', 'landmark', s.castle.keepDoor.x, s.castle.keepDoor.z, 'The keep stands empty; the search here starts the end of Act I.'),
     P('horinji', 'Hōrin-ji (proposed)', 'landmark', s.castle.temple.x, s.castle.temple.z, 'Temple on a terrace by the castle road: main hall, bell house, stable. Abbot Ennen and Sōta (proposed).'),
@@ -80,7 +83,7 @@ export const PLANNED = [
   'The castle keep on its moated stone base, the ramparts over the harbour (still 8).',
   'Shop interiors you can step into in the merchant streets.',
   'Canal boats moving on the water; the Petals on the Water escort.',
-  'The forest road: the open fish market on the new quay, watchtowers, more hidden camps, wildlife (docs/era-clash-3d-forest-road.md). Built: the ambush, the bridge rescue, the scouts, one raiders’ camp and the shrine of Michael.',
+  'The forest road: the open fish market on the new quay, watchtowers, more hidden camps, wildlife (docs/era-clash-3d-forest-road.md). Built: the ambush, the bridge rescue, the scouts, three to five raiders’ camps and the shrine of Michael.',
   'Horses at the temple stable (they wait now; riding comes with the horse rig).',
   'Act II (its own area): the valley ride, the mine and Gōzan (proposed), the ascent, the crystal cave, the lava caverns, the crater oasis and Kurenai the Ash Witch (proposed).',
 ];
