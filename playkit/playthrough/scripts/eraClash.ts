@@ -19,15 +19,15 @@ export const ERA_CLASH_2D_PLAYTHROUGH: PlaythroughScript = {
 };
 
 export const ERA_CLASH_3D_PLAYTHROUGH: PlaythroughScript = {
-  game: 'era-clash-3d', version: 'v1', title: 'Falling Petal', accent: '#f472b6', placement: 'below-hud',
+  game: 'era-clash-3d', version: 'v1', title: 'Falling Petal', accent: '#f472b6', placement: 'side', compactAfterMs: 6000,
   steps: [
-    { id: 'move', title: 'Move', body: 'Haru runs with Shift — or double-tap a direction to sprint.', kbm: ['W', 'A', 'S', 'D'], pad: ['Left stick'], touch: ['Stick'], until: 'move' },
+    { id: 'move', title: 'Move', body: 'Haru runs with Shift (or click the left stick to toggle running).', kbm: ['W', 'A', 'S', 'D'], pad: ['Left stick', 'Click L3 to run'], touch: ['Stick'], until: 'move' },
     { id: 'punch', title: 'Punch', body: 'Chain punches for a combo.', kbm: ['Left mouse', 'J'], pad: ['X'], touch: ['PUNCH'], until: 'punch', count: 2 },
-    { id: 'kick', title: 'Kick', body: 'Mix kicks into the chain.', kbm: ['Right mouse', 'K'], pad: ['A'], touch: ['KICK'], until: 'kick' },
-    { id: 'blade', title: 'Katana', body: 'Heavy, wide cuts.', kbm: ['E', 'Middle mouse'], pad: ['Y'], touch: ['BLADE'], until: 'blade' },
-    { id: 'block', title: 'Block', body: 'Hold to block. Time it as the hit lands for a perfect block.', kbm: ['Hold Q'], pad: ['Hold B'], touch: ['BLOCK'], until: 'block' },
-    { id: 'roll', title: 'Roll', body: 'Roll through attacks.', kbm: ['C'], pad: ['RB'], touch: ['ROLL'], until: 'roll' },
+    { id: 'kick', title: 'Kick', body: 'Mix kicks into the chain.', kbm: ['Right mouse', 'K'], pad: ['Y'], touch: ['KICK'], until: 'kick' },
+    { id: 'blade', title: 'Katana', body: 'Heavy, wide cuts.', kbm: ['E', 'Middle mouse'], pad: ['RT'], touch: ['BLADE'], until: 'blade' },
+    { id: 'block', title: 'Block', body: 'Hold to block. Time it as the hit lands for a perfect block.', kbm: ['Hold Q'], pad: ['Hold LT'], touch: ['BLOCK'], until: 'block' },
+    { id: 'roll', title: 'Roll', body: 'Roll through attacks.', kbm: ['C'], pad: ['B'], touch: ['ROLL'], until: 'roll' },
     { id: 'combo', title: 'Land a combo', body: 'Hit an enemy 3 times without getting hit.', until: 'combo3', hint: 'Get close and alternate punch and kick.', timeoutMs: 120_000 },
-    { id: 'super', title: 'Super', body: 'When the meter is full, unleash it.', kbm: ['F'], pad: ['LT + RT'], touch: ['SUPER'], until: ['super', 'super_empty'], hint: 'Land hits to fill the meter.', timeoutMs: 120_000 },
+    { id: 'super', title: 'Super', body: 'When the meter is full, unleash it.', kbm: ['F'], pad: ['LB + RB'], touch: ['SUPER'], until: ['super', 'super_empty'], hint: 'Land hits to fill the meter.', timeoutMs: 120_000 },
   ],
 };

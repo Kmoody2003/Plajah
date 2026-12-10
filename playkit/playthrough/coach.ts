@@ -40,8 +40,12 @@ export interface PlaythroughScript {
   version: string;
   title: string;
   accent?: string;
-  /** Where step cards sit: 'top' (default), 'below-hud' (clear of a top health/score bar), or 'bottom'. */
-  placement?: 'top' | 'below-hud' | 'bottom';
+  /** Where step cards sit: 'top' (default), 'below-hud' (clear of a top health/score bar), 'bottom', or 'side'
+   *  (a narrow card at the right edge, out of the middle of the screen). */
+  placement?: 'top' | 'below-hud' | 'bottom' | 'side';
+  /** Shrink a step card to its title and keys after this long, so it stops covering play (it grows again on the
+   *  next step or a hover). Off when omitted. */
+  compactAfterMs?: number;
   intro?: { title: string; body: string };
   steps: PlaythroughStep[];
   outro?: { title: string; body: string };
@@ -90,6 +94,11 @@ const CSS = `
   transition:opacity .25s,transform .25s}
 .pt-root.pt-below-hud .pt-card.pt-step{top:max(96px,14vh)}
 .pt-root.pt-bottom .pt-card.pt-step{top:auto;bottom:max(96px,env(safe-area-inset-bottom))}
+.pt-root.pt-side .pt-card.pt-step{left:auto;right:max(14px,env(safe-area-inset-right));top:max(120px,24vh);transform:none;width:min(300px,calc(100vw - 24px))}
+.pt-root.pt-side .pt-card.pt-step.pt-hide{transform:translateX(8px)}
+.pt-card.pt-compact .pt-body,.pt-card.pt-compact .pt-hint,.pt-card.pt-compact .pt-dots{display:none}
+.pt-card.pt-compact{opacity:.72;padding:8px 12px}
+.pt-card.pt-compact:hover{opacity:1}
 .pt-card.pt-hide{opacity:0;transform:translate(-50%,-8px);pointer-events:none}
 .pt-card.pt-center{top:50%;transform:translate(-50%,-50%);width:min(480px,calc(100vw - 24px));padding:20px}
 .pt-top{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:rgba(245,243,255,.7)}
@@ -110,9 +119,9 @@ const CSS = `
 .pt-btn:hover{background:rgba(255,255,255,.16)}
 .pt-btn:focus-visible{outline:2px solid var(--pt-accent,#a78bfa);outline-offset:2px}
 .pt-btn.pt-primary{background:var(--pt-accent,#a78bfa);border-color:transparent;color:#120a24}
-.pt-skip{position:absolute;top:8px;right:10px;background:none;border:0;color:rgba(245,243,255,.55);font:600 11px Inter,system-ui,sans-serif;cursor:pointer;padding:4px 6px;letter-spacing:.06em;text-transform:uppercase}
+.pt-skip{position:absolute;top:6px;right:8px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:7px;color:rgba(245,243,255,.8);font:600 11px Inter,system-ui,sans-serif;cursor:pointer;padding:4px 6px;letter-spacing:.06em;text-transform:uppercase}
 .pt-skip:hover{color:#fff}
-.pt-card.pt-step .pt-top{padding-right:46px}
+.pt-card.pt-step .pt-top{padding-right:92px}
 .pt-check{display:inline-block;margin-left:6px;color:#86efac;animation:pt-pop .35s ease-out}
 @keyframes pt-pop{0%{transform:scale(.4);opacity:0}100%{transform:scale(1);opacity:1}}
 @media (prefers-reduced-motion:reduce){.pt-card,.pt-check{transition:none;animation:none}}
@@ -125,7 +134,7 @@ export function createCoach(opts: CoachOptions): Coach {
   const host = opts.container ?? document.body;
   let root: HTMLDivElement | null = null, card: HTMLDivElement | null = null, live: HTMLDivElement | null = null;
   let active = false, hidden = false, idx = -1, got = 0, t0 = 0, stepT0 = 0, completing = false;
-  let hintTimer = 0, timeoutTimer = 0, advanceTimer = 0;
+  let hintTimer = 0, timeoutTimer = 0, advanceTimer = 0, compactTimer = 0;
   let lastInput: InputKind = matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'kbm';
   const steps = () => script.steps;
 
@@ -140,7 +149,7 @@ export function createCoach(opts: CoachOptions): Coach {
   };
   const inputKind = (): InputKind => opts.input?.() ?? lastInput;
 
-  const clearTimers = () => { clearTimeout(hintTimer); clearTimeout(timeoutTimer); clearTimeout(advanceTimer); };
+  const clearTimers = () => { clearTimeout(hintTimer); clearTimeout(timeoutTimer); clearTimeout(advanceTimer); clearTimeout(compactTimer); };
 
   function mount() {
     if (root) return;
@@ -192,7 +201,8 @@ export function createCoach(opts: CoachOptions): Coach {
     const kind = inputKind();
     const keys = (kind === 'pad' ? s.pad : kind === 'touch' ? s.touch : s.kbm) ?? s.kbm ?? [];
     const need = s.count ?? 1;
-    card.className = 'pt-card pt-step' + (hidden ? ' pt-hide' : '');
+    const compact = !justDone && !!card.classList.contains('pt-compact');
+    card.className = 'pt-card pt-step' + (hidden ? ' pt-hide' : '') + (compact ? ' pt-compact' : '');
     const dots = steps().map((_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'on' : ''}"></i>`).join('');
     card.innerHTML =
       `<div class="pt-top"><b>${idx + 1}/${steps().length}</b> ${esc(script.title)}<span class="pt-dots">${dots}</span></div>` +
@@ -201,7 +211,7 @@ export function createCoach(opts: CoachOptions): Coach {
       (keys.length ? `<div class="pt-keys">${keys.map(k => `<span>${esc(k)}</span>`).join('')}</div>` : '') +
       (need > 1 ? `<div class="pt-count">${Math.min(got, need)} / ${need}</div>` : '') +
       `<div class="pt-hint">${esc(s.hint ?? '')}</div>`;
-    const skip = document.createElement('button'); skip.type = 'button'; skip.className = 'pt-skip'; skip.textContent = 'Skip tutorial';
+    const skip = document.createElement('button'); skip.type = 'button'; skip.className = 'pt-skip'; skip.textContent = '✕ Skip tips'; skip.title = 'Turn the tutorial off';
     skip.addEventListener('click', e => { e.stopPropagation(); finish(true); });
     skip.addEventListener('pointerdown', e => e.stopPropagation());
     card.appendChild(skip);
@@ -222,7 +232,9 @@ export function createCoach(opts: CoachOptions): Coach {
     idx = i; got = 0; stepT0 = performance.now(); completing = false;
     const s = steps()[idx];
     track('tutorial_step', { step: s.id, phase: 'shown', i: idx });
+    card?.classList.remove('pt-compact');   // a new step shows in full
     renderStep();
+    if (script.compactAfterMs) compactTimer = window.setTimeout(() => card?.classList.add('pt-compact'), script.compactAfterMs);
     announce(`Step ${idx + 1} of ${steps().length}: ${s.title}. ${s.body}`);
     opts.onStep?.(s, idx);
     if (s.until) {

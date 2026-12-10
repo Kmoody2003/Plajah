@@ -63,6 +63,10 @@ export class PlayerController {
   /** Swing the camera in behind Jack now (pad R3). */
   recenter() { this.camHurry = 0.6; }
   private lastOrbit = -10;
+  /** Seconds a stick orbit holds before the camera settles back behind (and level with) Jack on its own. */
+  orbitHold = 1.2;
+  /** The camera's resting tilt; R3 and the auto-settle after a stick orbit return to it. */
+  restPitch = -0.15;
   /** Look (touch drag / right stick): radians this frame. Counts as mouse activity. */
   look(dYaw: number, dPitch: number, orbitOnly = false) {
     if (!this.enabled) return;
@@ -344,7 +348,7 @@ export class PlayerController {
     let mag = 1;
     const usingStick = !ix && !iz && this.stick.lengthSq() > 0.02;
     if (usingStick) { ix = this.stick.x; iz = this.stick.y; mag = Math.min(1, this.stick.length()); }
-    const stickCamera = usingStick || this.xrMode || (this.time - this.lastOrbit < 1.2);
+    const stickCamera = usingStick || this.xrMode || (this.time - this.lastOrbit < this.orbitHold);
     const running = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintLatch || this.stickRun;
     // The camera logic wants clean intent (straight / diagonal / sidestep), not stick noise.
     this.lastIx = Math.abs(ix) < 0.3 ? 0 : Math.sign(ix); this.lastIz = Math.abs(iz) < 0.3 ? 0 : Math.sign(iz);
@@ -446,12 +450,16 @@ export class PlayerController {
     // The user wants the camera behind Jack, always: whenever the mouse rests, it settles in
     // behind him — fast running straight, gentler on diagonals (a soft arc, never a spin), also
     // standing or fighting. Only a pure sidestep or backing up toward the camera leaves it put.
+    const padLookLast = this.lastOrbit >= this.lastMouse - 1e-3;
+    if (this.camHurry > 0 || (padLookLast && this.time - this.lastOrbit > this.orbitHold)) {
+      this.camPitch += (this.restPitch - this.camPitch) * Math.min(1, dt * (this.camHurry > 0 ? 7 : 2.2));
+    }
     this.camHurry = Math.max(0, this.camHurry - dt);
     if ((!this.followCam || stickCamera) && this.camHurry > 0) {
       const behind = this.yaw + Math.PI;
       const d = Math.atan2(Math.sin(behind - this.camYaw), Math.cos(behind - this.camYaw));
       this.camYaw += d * Math.min(1, dt * 7);
-    } else if ((!this.followCam || stickCamera) && idle > 0.45) {
+    } else if ((!this.followCam || stickCamera) && idle > 0.45 && this.time - this.lastOrbit > this.orbitHold) {
       const moving = speed > 0.5;
       const sidestep = moving && this.lastIz === 0 && this.lastIx !== 0;
       const backing = moving && this.lastIz < 0;

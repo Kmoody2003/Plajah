@@ -302,6 +302,7 @@ const post = buildPost(renderer, scene, camera, {
 
 // ── Haru and the warband ───────────────────────────────────────────────────────────────────────────
 const player = new PlayerController(renderer.domElement);
+player.orbitHold = 2;   // a right-stick look holds 2 s, then the camera settles back behind Haru
 player.world = collision;
 // the waterways: swim where it's deep; the raiders keep out of it; rafts to ride (waterways.ts, raft.ts)
 player.water = (x, z) => { const s = world.water.surfaceAt(x, z); return s !== null && world.water.depthAt(x, z) > 1.2 ? s : null; };
@@ -916,7 +917,7 @@ let paused = false, editor: ReturnType<typeof openBindEditor> | null = null;
 function setPaused(on: boolean) {
   if (mode !== 'play' && on) return;
   paused = on;
-  play.coach.setHidden(on);
+  $('pTips').style.display = on && play.coach.active ? '' : 'none';
   if (on) play.emit('pause');
   if (on) quests?.log();
   $('pause').classList.toggle('on', on);
@@ -927,6 +928,7 @@ $('pResume').addEventListener('click', () => setPaused(false));
 const padPanel = { rows: PAD_ROWS, rumble: () => pad.rumbleOn, setRumble: (on: boolean) => pad.setRumble(on) };
 $('pControls').addEventListener('click', () => { editor = openBindEditor($('binds'), binds, refreshHint, padPanel); });
 $('gear').addEventListener('click', () => { if (mode === 'play') setPaused(true); editor = openBindEditor($('binds'), binds, refreshHint, padPanel); });
+$('pTips').addEventListener('click', () => { play.coach.skip(); $('pTips').style.display = 'none'; ($('pResume') as HTMLElement).focus(); });
 $('pMap').addEventListener('click', () => { setPaused(false); document.exitPointerLock?.(); if (!worldMap.open) worldMap.toggle(); });
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && mode === 'play' && !paused && hadLock) setPaused(true); hadLock = !!document.pointerLockElement; });
 let hadLock = false;
@@ -978,7 +980,8 @@ addEventListener('auxclick', (e) => { if (!inUi(e.target)) e.preventDefault(); }
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 // Pad (pad.ts): the whole fight on an Xbox controller; L3 toggles run, menus answer to the D-pad (menuNav.ts).
 const pad: Pad = new Pad({
-  stick: player.stick, look: (y, p) => player.look(y, p), setRun: (on) => { player.stickRun = on; }, recenter: () => player.recenter(),
+  // the right stick orbits the camera (it no longer turns Haru); 2 s after letting go it settles back behind him
+  stick: player.stick, look: (y, p) => player.look(y, p, true), setRun: (on) => { player.stickRun = on; }, recenter: () => player.recenter(),
   press, release, pause: () => { if (mode === 'play') setPaused(true); },
   map: () => { worldMap.toggle(); if (worldMap.open) document.exitPointerLock?.(); },
   guide: () => callGuide(),
@@ -1244,6 +1247,7 @@ function tick(rawDt: number) {
   sun.target.position.copy(player.object.position); sun.position.copy(player.object.position).addScaledVector(sunDir, 280);
   void ZERO;
 }
+let coachHidden = false;
 const lastPos = player.object.position.clone();
 const playerVel = new THREE.Vector3();
 const clock = new THREE.Clock();
@@ -1262,6 +1266,9 @@ renderer.setAnimationLoop(() => {
   kick.update(Math.min(raw, 0.05), camera);
   tick(Math.min(raw, 0.05));
   if (mode !== 'story') { hud(); labels(); }
+  // tutorial tips stay out of the way of the map, spoken scenes, menus and the story card
+  const coachHide = paused || mapOpen() || !!telling || mode !== 'play';
+  if (coachHide !== coachHidden) { coachHidden = coachHide; play.coach.setHidden(coachHide); }
   worldMap.update();
   $('flash').style.opacity = String(Math.max(0, flashT -= raw) * 3);
   camHold?.();
