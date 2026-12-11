@@ -317,9 +317,11 @@ describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI 
     assert.ok(wobRates.size >= 4, `dubstep-wobble must cycle >=4 distinct wobble rates (1/2, 1/4, 1/8, 1/8T, 1/16), got ${wobRates.size}`);
     assert.ok(dubstep.notes.some((n) => n.seat === 'bass' && n.gateRate !== undefined), 'dubstep-wobble must fire Ghost-Gate chopped hits');
     assert.ok(dubstep.notes.some((n) => n.seat === 'bass' && n.vowel !== undefined), 'dubstep-wobble must sweep Throat vocal formants');
+    // With KLASMA installed the channel bass plays it; the vault seat is kept as its fallback.
+    const vaultSeat = dubstep.seats.bass.fallback ?? dubstep.seats.bass;
     assert.ok(
-      EDM_PRESET_VAULT['dubstep-wobble'].bass.some((p) => p.preset === dubstep.seats.bass.preset),
-      `dubstep bass preset ${dubstep.seats.bass.preset} must come from Dubstep Pro Vault`,
+      EDM_PRESET_VAULT['dubstep-wobble'].bass.some((p) => p.preset === vaultSeat.preset),
+      `dubstep bass preset ${vaultSeat.preset} must come from Dubstep Pro Vault`,
     );
     assert.ok(dubstep.seats.bass.fx?.some((f) => f.type === 'saturator'), 'dubstep bass must drive Plajah Saturator FX');
     assert.ok(dubstep.seats.pad.fx?.some((f) => f.type === 'gater'), 'dubstep pad must drive Plajah Gater FX');

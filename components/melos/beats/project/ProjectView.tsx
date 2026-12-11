@@ -172,6 +172,64 @@ function computePeaks(buffer: AudioBuffer, buckets = 600): Float32Array {
   return out;
 }
 
+/** A song handed off from a Plajah channel: where it aired, the council room that made it and the
+ *  Session Band players who sat in (their tracks are their band seats). Folds open for what the
+ *  room changed. */
+const ChannelOriginStrip: React.FC<{ origin: NonNullable<GrooveDoc['channelOrigin']> }> = ({ origin }) => {
+  const [open, setOpen] = useState(false);
+  const room = origin.council ?? [];
+  const changes = origin.changes ?? [];
+  const aired = origin.playedAtMs ? new Date(origin.playedAtMs).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+  return (
+    <div className="px-4 py-1.5 border-b border-[#FF8C00]/20 bg-[#FF8C00]/[0.05] text-[11px] text-white/70 shrink-0" data-testid="channel-origin">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="font-bold uppercase tracking-wider text-[#FF8C00] shrink-0">From {origin.channelName}</span>
+        <span className="truncate">
+          <i className="text-white/85">{origin.title}</i>
+          {aired && <> · aired {aired}</>}
+          {origin.producer && <> · produced by {origin.producer.name}</>}
+          {origin.guests?.length ? <> · sat in: {origin.guests.map((g) => `${g.name} (${g.instrument})`).join(', ')}</> : null}
+        </span>
+        <span className="flex-1" />
+        {(room.length > 0 || changes.length > 0) && (
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+            className="h-6 px-2 rounded-md border border-white/15 text-white/70 hover:text-white hover:bg-white/10 shrink-0">
+            {open ? 'Hide the room' : 'Who made it'}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-2 mb-1 grid gap-3 md:grid-cols-2">
+          {room.length > 0 && (
+            <div>
+              <div className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-white/40 mb-1">The council room</div>
+              <ul className="space-y-0.5">
+                {room.map((s) => (
+                  <li key={s.name} className="flex items-center gap-2">
+                    <span className="h-1.5 rounded-full bg-[#FF8C00]/70" style={{ width: `${Math.max(6, Math.round(s.weight * 40))}px` }} />
+                    <span className="text-white/85">{s.name}</span>
+                    <span className="text-white/40 truncate">{s.council === 'band' ? 'Session Band' : s.title} · {s.stance}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {changes.length > 0 && (
+            <div>
+              <div className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-white/40 mb-1">What the room changed</div>
+              <ul className="space-y-0.5">
+                {changes.map((c, i) => (
+                  <li key={i} className="truncate">{c.what}{c.by.length ? <span className="text-white/40"> — {c.by.join(', ')}</span> : null}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const ProjectView: React.FC<ProjectViewProps> = ({
   doc,
   snap,
@@ -879,6 +937,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           )}
         </div>
       )}
+      {doc.channelOrigin && <ChannelOriginStrip origin={doc.channelOrigin} />}
       <div className="flex-1 min-h-0 overflow-auto p-4">
       <div className={`${slabPanel} p-5`}>
 

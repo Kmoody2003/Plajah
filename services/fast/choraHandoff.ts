@@ -19,7 +19,10 @@ import {
   PAD_BANK, emptyPad, newGrooveDoc,
   type ArrangeTrack, type GrooveDoc, type MeloNote, type NoteEvent, type PadConfig, type Pattern, type Scene,
   type SongKey, type SongSection, type Step, type TimelineClip, type TrackAutomationLane, type InstrumentType,
+  type ChannelOrigin,
 } from '../melos/beats/grooveDoc';
+
+export type { ChannelOrigin };
 import type { DrumSynthPatch } from '../melos/beats/drumSynth';
 import { SCENE_COLORS, syncSongFromSections } from '../melos/beats/songSections';
 import { makeInstrumentTrack, instrumentLabel } from '../melos/beats/instrumentFactory';
@@ -101,6 +104,9 @@ export interface ChannelPart {
   /** The bass as a MEKA pad instrument in Group C (club bass); otherwise a Timeline track. */
   padBased?: boolean;
   folder: PartFolder;
+  /** The Chora Session Band player who played it on air (band/roster.ts id): the track becomes
+   *  that player's seat in the project, so the band strip and the councils know who it is. */
+  player?: string;
 }
 
 export interface ChannelSection {
@@ -127,6 +133,10 @@ export interface ChannelSong {
   parts: ChannelPart[];
   masterPreset?: string;
   targetLufs?: number;
+  /** The Session Band style the guests played in (band genre id). */
+  bandGenre?: string;
+  /** Where it aired and who made it; kept on the project as `channelOrigin`. */
+  origin?: ChannelOrigin;
 }
 
 // ── layout constants ─────────────────────────────────────────────────────────
@@ -455,6 +465,10 @@ export function buildChoraHandoff(song: ChannelSong, ownerId: string, opts: Hand
       const track = instrumentTrack(doc, part, ids, opts.installed);
       track.folderId = f.id;
       track.clips = sectionClips(part.notes, sections, song.bars, part.label, ids);
+      if (part.player) {
+        doc.band ??= { genre: song.bandGenre ?? '', seats: {} };
+        doc.band.seats[part.player] = track.id;
+      }
     }
   }
 
@@ -471,6 +485,7 @@ export function buildChoraHandoff(song: ChannelSong, ownerId: string, opts: Hand
   if (song.masterPreset) doc.mixer.master.preset = song.masterPreset;
   if (song.targetLufs !== undefined) doc.mixer.master.targetLufs = song.targetLufs;
   doc.loop = { on: false, startBeats: 0, endBeats: song.bars * 4 };
+  if (song.origin) doc.channelOrigin = song.origin;
   return doc;
 }
 

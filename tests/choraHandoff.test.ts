@@ -161,10 +161,16 @@ test('Pulse jazz-club plays the physical upright, and the project gets a played 
   assert.ok(doc.arrangement.some((t) => t.kind === 'instrument' && !t.padOwned && t.name.startsWith('Bass')));
 });
 
-test('without KLASMA in the build the dubstep bass seat is unchanged (server and player agree)', () => {
+test('the dubstep bass seat follows the build: KLASMA when it is installed, else the style seat (server and player agree)', () => {
   const wob = generatePulseTrack({ ...PLAN, styleId: 'dubstep-wobble' } as typeof PLAN, {});
-  assert.equal(wob.seats.bass.engine, 'bajo');
-  assert.equal(wob.seats.bass.fallback, undefined);
+  if (engineAvailable('klasma')) {
+    assert.equal(wob.seats.bass.engine, 'klasma');
+    assert.ok(PULSE_BASS['dubstep-wobble'].presets.includes(wob.seats.bass.preset));
+    assert.equal(wob.seats.bass.fallback?.engine, 'bajo', 'the style seat stays as the fallback');
+  } else {
+    assert.equal(wob.seats.bass.engine, 'bajo');
+    assert.equal(wob.seats.bass.fallback, undefined);
+  }
 });
 
 test('Blue Lantern 8.9: every stop’s bassist is the physical upright (BANDSTAND piece 7)', () => {

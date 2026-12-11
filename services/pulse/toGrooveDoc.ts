@@ -8,8 +8,10 @@ import { serializeGroove, type GrooveDoc, type InstrumentType, type TrackAutomat
 import { exportProjectMidi } from '../melos/beats/midiExport';
 import {
   buildChoraHandoff,
-  type ChannelDrumVoice, type ChannelInstrument, type ChannelPart, type ChannelSong, type HandoffOptions, type PartFolder,
+  type ChannelDrumVoice, type ChannelInstrument, type ChannelOrigin, type ChannelPart, type ChannelSong, type HandoffOptions, type PartFolder,
 } from '../fast/choraHandoff';
+import { playerById } from '../melos/beats/band/roster';
+import { INFLUENCES } from './composer/influences';
 import type { PulseDrumVoice } from './pulseKit';
 import type { PulseSeatId } from './algorithms';
 import type { SeatRecipe } from './styles';
@@ -72,6 +74,9 @@ export function pulseTrackToChannelSong(track: PulseTrack): ChannelSong {
   }
   const seatOrder: PulseSeatId[] = ['bass', 'harmony', 'pad', 'lead', 'guest', 'unique'];
   const parts: ChannelPart[] = [];
+  // The melodic Session Band guest owns the 'guest' seat: in Chora it is their seat track.
+  const guest = track.guests?.find((g) => g.kind === 'melodic');
+  const guestPlayer = guest ? playerById(guest.id) : undefined;
   for (const seatId of seatOrder) {
     const notes = track.notes.filter((n) => n.seat === seatId);
     if (!notes.length) continue;
@@ -81,11 +86,13 @@ export function pulseTrackToChannelSong(track: PulseTrack): ChannelSong {
       .filter((a) => a.seat === seatId && a.target === 'cutoff')
       .map((a) => ({ beat: a.beat, value: a.value, curve: 'linear' as const }));
     const automation: TrackAutomationLane[] = cutoff.length ? [{ id: `cut_${seatId}`, target: { kind: 'mod-wheel' }, points: cutoff }] : [];
+    const player = seatId === 'guest' ? guestPlayer : undefined;
     parts.push({
       id: seatId,
-      label: meta.label,
+      label: player ? `Guest · ${player.name}` : meta.label,
       credit: recipe.credit || undefined,
-      color: meta.color,
+      color: player?.color ?? meta.color,
+      player: player?.id,
       instrument: seatInstrument(recipe),
       notes: notes.map((n) => ({ beat: n.beat, len: n.len, midi: n.midi, vel: n.vel })),
       gainDb: meta.gainDb,
@@ -111,6 +118,28 @@ export function pulseTrackToChannelSong(track: PulseTrack): ChannelSong {
     parts,
     masterPreset: `Pulse 8.3 · ${track.mixEngineer.name} (${track.mixEngineer.moniker}) · ${track.mixEngineer.pressingEraId}`,
     targetLufs: -9,
+    bandGenre: guest ? INFLUENCES[guest.influence]?.guests.find((o) => o.player === guest.id)?.genre : undefined,
+    origin: pulseOrigin(track),
+  };
+}
+
+/** Who made it on air: the council room, what it changed, and the band players who sat in. */
+export function pulseOrigin(track: PulseTrack): ChannelOrigin {
+  const council = track.council;
+  return {
+    channel: '8.3',
+    channelName: 'Pulse 8.3',
+    title: track.title,
+    styleId: track.style.id,
+    producer: council?.lead ? { name: council.lead.name, title: council.lead.title } : null,
+    council: (council?.seats ?? [])
+      .slice()
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 8)
+      .map((s) => ({ name: s.name, title: s.title, council: s.council, weight: Math.round(s.weight * 100) / 100, stance: s.stance })),
+    changes: (council?.changes ?? []).slice(0, 12).map((c) => ({ what: c.what, by: c.by.slice(0, 3) })),
+    guests: (track.guests ?? []).map((g) => ({ id: g.id, name: g.name, instrument: g.instrument })),
+    credits: track.creditsLine,
   };
 }
 

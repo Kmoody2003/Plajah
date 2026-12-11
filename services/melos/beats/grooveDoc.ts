@@ -598,6 +598,31 @@ export interface GroupMeta {
   offsets?: { tune?: number; level?: number; decay?: number; cutoff?: number };
 }
 
+/** Where a project handed off from a Plajah channel came from: the channel, the song, the council
+ *  room that produced it and the Session Band players who sat in. Read by the Project view and the
+ *  composer council, so a remix keeps the people who made the original. */
+export interface ChannelOrigin {
+  /** "8.3" */
+  channel: string;
+  channelName: string;
+  title: string;
+  styleId?: string;
+  /** Remix ticket (services/pulse/remix.ts), when claimed from the air. */
+  hourMs?: number;
+  index?: number;
+  playedAtMs?: number;
+  claimedAtMs?: number;
+  /** The council's lead producer. */
+  producer?: { name: string; title: string } | null;
+  /** The council room, heaviest vote first. */
+  council?: Array<{ name: string; title: string; council: 'producer' | 'composer' | 'band'; weight: number; stance: string }>;
+  /** What the council changed, and who pushed for it. */
+  changes?: Array<{ what: string; by: string[] }>;
+  /** Session Band players who sat in (ids from band/roster.ts). */
+  guests?: Array<{ id: string; name: string; instrument: string }>;
+  credits?: string;
+}
+
 export interface GrooveDoc {
   id: string;
   name: string;
@@ -633,6 +658,8 @@ export interface GrooveDoc {
   mixerLink?: MixerLinkSession;
   /** Session band (band/): the genre it last played, the chart, and each player's seat track. */
   band?: { genre: string; chart?: string; seats: Record<string, string>; takes?: number };
+  /** A channel song handed to Chora (services/fast/choraHandoff.ts): where it aired and who made it. */
+  channelOrigin?: ChannelOrigin;
   /** Film cue section markers across the arrangement timeline (Overture, Theme A, Theme B, Development, Climax, Coda) */
   sectionMarkers?: FilmScoreSectionMarker[];
   /** The song's words, line by line, each on the (0-based) bar where it is sung. Read by the
