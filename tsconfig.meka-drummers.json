@@ -31,6 +31,10 @@
     "services/melos/padControllers.ts",
     "services/melos/midiMap.ts",
     "services/melos/midiRouting.ts",
-    "tests/mekaPadControllers.test.ts"
+    "tests/mekaPadControllers.test.ts",
+    "services/melos/beats/presetPlacement.ts",
+    "services/melos/beats/drummers/kitAudition.ts",
+    "components/melos/beats/machine/GenreLibrary.tsx",
+    "tests/mekaPresetPlacement.test.ts"
   ]
 }
