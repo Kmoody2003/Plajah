@@ -4,11 +4,12 @@
 // be the style's era kit (drum-machine or early-sampler character, instant), the recorded MEKA kit
 // that suits it, or whatever kit is already in the Group. "Another take" plays it again, differently.
 
-import React, { useMemo, useState } from 'react';
-import { Drum, RefreshCw, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Drum, Play, RefreshCw, Square, X } from 'lucide-react';
 import { DRUMMER_PRESETS, drummerPreviewPattern, type DrummerPreset } from '../../../../services/melos/beats/drummers/library';
 import { STYLE_FAMILIES } from '../../../../services/melos/beats/drummers/styles';
 import { eraKitById } from '../../../../services/melos/beats/drummers/eraKits';
+import { startAudition, type Audition } from '../../../../services/melos/beats/drummers/audition';
 import type { StyleFamilyId } from '../../../../services/melos/beats/drummers/performer';
 import { DrumPatternThumb } from '../PatternThumb';
 
@@ -36,7 +37,19 @@ export const DrummerLibrary: React.FC<{ group: string; busy?: string | null; onA
   const kitChoice: DrummerKitChoice = kit === 'recorded' && !preset?.recorded ? 'era' : kit;
   const tempo = preset ? Math.max(preset.tempo[0], Math.min(preset.tempo[1], bpm ?? preset.bpm)) : 120;
   const phrase = preset ? (bars || Math.max(4, preset.drummer.fills.every)) as 4 | 8 | 16 : 4;
-  const apply = () => preset && onApply({ preset, kit: kitChoice, bars: phrase, bpm: tempo, seed: (Math.random() * 2 ** 31) | 0, setTempo });
+  // Preview: hear the drummer on its era kit before anything is written. Stops on any change.
+  const audition = useRef<Audition | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const stopPreview = () => { audition.current?.stop(); audition.current = null; };
+  const togglePreview = () => {
+    if (audition.current) { stopPreview(); return; }
+    if (!preset) return;
+    audition.current = startAudition(preset, tempo, phrase, () => setPreviewing(false));
+    setPreviewing(true);
+  };
+  useEffect(() => stopPreview, [presetId, family, tempo, phrase]);
+  useEffect(() => stopPreview, []);
+  const apply = () => { stopPreview(); if (preset) onApply({ preset, kit: kitChoice, bars: phrase, bpm: tempo, seed: (Math.random() * 2 ** 31) | 0, setTempo }); };
 
   const chip = (on: boolean) => (on ? { background: `${ACCENT}33`, borderColor: ACCENT, color: '#fff' } : { borderColor: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.55)' });
 
@@ -46,7 +59,7 @@ export const DrummerLibrary: React.FC<{ group: string; busy?: string | null; onA
         <Drum size={12} style={{ color: ACCENT }} />
         <span className="text-[11px] font-bold text-white">Drummers</span>
         <span className="text-[9.5px] text-white/40">{DRUMMER_PRESETS.length} grooves, each played by a drummer with their own feel</span>
-        <button onClick={onClose} className="ml-auto w-5 h-5 grid place-items-center rounded-md text-white/40 hover:text-white" aria-label="Close"><X size={11} /></button>
+        <button onClick={() => { stopPreview(); onClose(); }} className="ml-auto w-5 h-5 grid place-items-center rounded-md text-white/40 hover:text-white" aria-label="Close"><X size={11} /></button>
       </div>
 
       <div className="flex flex-wrap gap-1">
@@ -101,6 +114,9 @@ export const DrummerLibrary: React.FC<{ group: string; busy?: string | null; onA
       )}
 
       <div className="flex items-center gap-1.5">
+        <button onClick={togglePreview} disabled={!preset} title={previewing ? 'Stop the preview' : 'Hear this drummer on the era kit, before writing anything'} className="h-7 px-2.5 rounded-lg text-[10.5px] font-bold border flex items-center gap-1 disabled:opacity-50" style={previewing ? { background: `${ACCENT}33`, borderColor: ACCENT, color: '#fff' } : { borderColor: `${ACCENT}aa`, color: ACCENT }}>
+          {previewing ? <Square size={10} /> : <Play size={10} />} {previewing ? 'Stop' : 'Preview'}
+        </button>
         <button onClick={apply} disabled={!!busy} className="h-7 px-3 rounded-lg text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50" style={{ background: ACCENT, color: '#000' }}>
           <Drum size={11} /> Play it into {group}
         </button>
