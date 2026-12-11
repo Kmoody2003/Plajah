@@ -32,6 +32,8 @@ import {
 } from '../../../../services/melos/instruments/elektra/patch';
 import { Knob } from '../shared/Knob';
 import { SURFACE, SURFACE_RAISED } from '../theme';
+import { InstrumentBandSeat } from './InstrumentBandSeat';
+import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 
 interface Props {
   doc: GrooveDoc;
@@ -435,6 +437,18 @@ export const ElektraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedd
           </div>
         </div>
       </div>
+      <InstrumentBandSeat
+        instrument="elektra"
+        playerId="theo"
+        loreId="tine-electric-piano"
+        role="Session Band electric piano · live"
+        intro={PANEL_SEAT_INTROS.elektra}
+        screenText={`ELEKTRA · ${patch.name}`}
+        accent={ACCENT}
+        track={track}
+        presetName={patch.name}
+        defaultNote={60}
+      />
     </div>
   );
 };

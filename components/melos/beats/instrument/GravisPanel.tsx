@@ -33,6 +33,8 @@ import {
 } from '../../../../services/melos/instruments/gravis/patch';
 import { Knob } from '../shared/Knob';
 import { SURFACE, SURFACE_RAISED } from '../theme';
+import { InstrumentBandSeat } from './InstrumentBandSeat';
+import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 
 interface Props {
   doc: GrooveDoc;
@@ -369,6 +371,18 @@ export const GravisPanel: React.FC<Props> = ({ track, onMutate, onClose, embedde
           </div>
         </div>
       </div>
+      <InstrumentBandSeat
+        instrument="gravis"
+        playerId="dwayne"
+        loreId="bass"
+        role="Session Band electric bass · live"
+        intro={PANEL_SEAT_INTROS.gravis}
+        screenText={`GRAVIS · ${patch.name} · ${fretless ? 'fretless' : 'fretted'}, ${active ? 'active' : 'passive'} pickups, ${strings.length} strings`}
+        accent={ACCENT}
+        track={track}
+        presetName={patch.name}
+        defaultNote={36}
+      />
     </div>
   );
 };

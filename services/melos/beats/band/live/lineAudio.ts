@@ -47,5 +47,13 @@ export const PANEL_SEAT_INTROS: Record<string, string> = {
   pneuma: 'This is PNEUMA — physical air, flute overtone turbulence, and bowed breath sustained without harsh transients.',
   kera: 'This is KERA — multi-zone sampler for SoundFonts, SFZ libraries, and your own chopped field recordings.',
   volta: 'This is VOLTA — a dual-era circuit-modeled Super-Synth pairing 1974 discrete transistor ladders, 1N4148 diodes, and 12V rail sag with Buchla wavefolding, Thru-Zero FM, and a 2026 Cytomic ZDF filter — buildable for real in Plajah Builder.',
+  gravis: 'This is GRAVIS — a physical electric bass: the string, the frets or fretless board, single-coil and humbucking pickups, active or passive preamps, and the amp it plays into.',
+  klasma: 'This is KLASMA — the bass-music synth: FM and wavetable growls, tempo-locked wobble, detuned reese, vowel formants and a glitch slicer, built for drops.',
+  fulgur: 'This is FULGUR — a physical electric guitar played into simulated tube amp circuits: the pickups, the preamp valves, the power stage and the speaker cabinet, solved like the real circuit.',
+  clavis: 'This is CLAVIS — physical keyboards: felt hammers on real strings and soundboards for the grands and harpsichord, spinning tonewheels and a rotary speaker for the organs, and pipe ranks for the church.',
+  elektra: 'This is ELEKTRA — physical electric pianos: struck tines and reeds, the pickups that hear them, and the clavichord-style funk keyboard with its own muted strings.',
+  arco: 'This is ARCO — the bowed strings: the bow’s stick-slip on the string, the bridge, the body, and a whole section of players who never quite bow together.',
+  cornu: 'This is CORNU — the brass section: lips buzzing into a bore, the bell that shapes it, mutes, and the players breathing together.',
+  aulos: 'This is AULOS — the woodwinds: air jets and reeds driving a bore with tone holes, from flute and oboe to clarinet, bassoon and saxophone.',
   kit: 'This is our Maschine-style kit rack — 16 velocity-responsive pads per bank wired through Chora\'s mix and swing engine.',
 };

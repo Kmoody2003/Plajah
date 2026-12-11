@@ -43,6 +43,8 @@ import { KlasmaSlicer } from '../../../../services/melos/instruments/klasma/slic
 import { SLICER_CATEGORY_LABELS, SLICER_PROGRAMS } from '../../../../services/melos/instruments/klasma/slicerPrograms';
 import { Knob } from '../shared/Knob';
 import { SURFACE, SURFACE_RAISED } from '../theme';
+import { InstrumentBandSeat } from './InstrumentBandSeat';
+import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 
 interface Props {
   doc: GrooveDoc;
@@ -416,6 +418,18 @@ export const KlasmaPanel: React.FC<Props> = ({ doc, track, onMutate, onClose, em
           <p className="text-[10px] text-white/45">{SLICER_PROGRAMS.find((x) => x.id === programId)?.description} Plays at the song tempo ({doc.bpm || 120} BPM).</p>
         </div>
       </div>
+      <InstrumentBandSeat
+        instrument="klasma"
+        playerId="dwayne"
+        loreId="synthesizer"
+        role="Session Band bass-music synth · live"
+        intro={PANEL_SEAT_INTROS.klasma}
+        screenText={`KLASMA · ${patch.name}`}
+        accent={ACCENT}
+        track={track}
+        presetName={patch.name}
+        defaultNote={36}
+      />
     </div>
   );
 };
