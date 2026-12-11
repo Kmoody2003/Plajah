@@ -36,7 +36,8 @@ test('the melodic guest plays their own band seat in the project', () => {
   assert.ok(seatTrackId, `doc.band.seats has ${g.id}`);
   const t = doc.arrangement.find((x) => x.id === seatTrackId)!;
   assert.ok(t, 'the seat points at a real track');
-  assert.match(t.name, new RegExp(`^Guest · ${g.name}`));
+  assert.match(t.name, /^Guest — /);
+  assert.ok(t.name.includes(g.name), `${t.name} names ${g.name}`);
   assert.equal(t.color, playerById(g.id)!.color);
   assert.ok(t.clips.length > 0, 'the guest part has its notes');
   assert.ok(doc.band!.genre, 'the band genre the guest played in');

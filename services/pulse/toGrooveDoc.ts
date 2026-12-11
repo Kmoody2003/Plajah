@@ -89,7 +89,8 @@ export function pulseTrackToChannelSong(track: PulseTrack): ChannelSong {
     const player = seatId === 'guest' ? guestPlayer : undefined;
     parts.push({
       id: seatId,
-      label: player ? `Guest · ${player.name}` : meta.label,
+      // The guest's credit already names them ("Rosa Alvarado (Guitar)") → "Guest — Rosa Alvarado (Guitar)".
+      label: player ? 'Guest' : meta.label,
       credit: recipe.credit || undefined,
       color: player?.color ?? meta.color,
       player: player?.id,
