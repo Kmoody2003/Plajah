@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import '/index.css';
 import { Instrument } from '../../services/melos/beats/engine/InstrumentHost';
 import { FxChainHost, newInstance, type FxInstance } from '../../services/melos/beats/fx/devices';
-import { FX_ENSEMBLES, FX_MACROS, INSTRUMENT_ENSEMBLES } from '../../services/melos/instruments/modular/ensembles';
+import { FX_ENSEMBLES, FX_GROUPS, FX_MACROS, INSTRUMENT_ENSEMBLES, INSTRUMENT_GROUPS } from '../../services/melos/instruments/modular/ensembles';
 import { applyModularPatch } from '../../services/melos/instruments/modular/host';
 import { fxEnsembleFor } from '../../services/melos/instruments/modular/fxDevice';
 import { newEnsemble, type Ensemble } from '../../services/melos/instruments/modular/patch';
@@ -185,6 +185,7 @@ function App() {
           ensemble={ens}
           onChange={(next) => setEns(next)}
           starters={INSTRUMENT_ENSEMBLES}
+          groups={INSTRUMENT_GROUPS}
           onNew={() => newEnsemble('instrument')}
           onNoteOn={noteOn}
           onNoteOff={noteOff}
@@ -195,6 +196,7 @@ function App() {
           ensemble={fxEnsemble}
           onChange={(next, what) => setFx((x) => applyFxEnsembleEdit(x, next, what))}
           starters={FX_ENSEMBLES}
+          groups={FX_GROUPS}
           onNew={() => newEnsemble('fx')}
           maxMacros={FX_MACROS}
           macroValues={Array.from({ length: FX_MACROS }, (_, i) => fx.params[`m${i + 1}`] ?? 0.5)}

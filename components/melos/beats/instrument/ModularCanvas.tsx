@@ -27,6 +27,8 @@ export interface ModularCanvasProps {
   onChange: (next: Ensemble, what: EnsembleChange) => void;
   /** Starters offered in the picker (same mode as the ensemble). */
   starters: readonly Ensemble[];
+  /** Optional shelves for the picker (each starter in one group); flat list when absent. */
+  groups?: readonly { label: string; ensembles: readonly Ensemble[] }[];
   /** Blank ensemble for "New". */
   onNew?: () => Ensemble;
   /** Instrument mode: audition keys. */
@@ -240,7 +242,7 @@ function BindRow({ e, m, spec, params, maxMacros, onChange }: {
 interface Pending { from: PortRef; dir: 'out' | 'in'; x: number; y: number }
 
 export const ModularCanvas: React.FC<ModularCanvasProps> = ({
-  ensemble: e, onChange, starters, onNew, onNoteOn, onNoteOff, macroValues, onMacro, maxMacros = 16, height = 460,
+  ensemble: e, onChange, starters, groups, onNew, onNoteOn, onNoteOff, macroValues, onMacro, maxMacros = 16, height = 460,
 }) => {
   const [selected, setSelected] = useState<{ kind: 'module' | 'cable'; id: string } | null>(null);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; ox: number; oy: number } | null>(null);
@@ -353,7 +355,13 @@ export const ModularCanvas: React.FC<ModularCanvasProps> = ({
             }}
           >
             {!starters.some((s) => s.id === e.id) && <option value="">{e.name} (edited)</option>}
-            {starters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {groups
+              ? groups.map((g) => (
+                <optgroup key={g.label} label={g.label}>
+                  {g.ensembles.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </optgroup>
+              ))
+              : starters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             {onNew && <option value="__new">New blank ensemble</option>}
           </select>
           {e.mode === 'instrument' && (

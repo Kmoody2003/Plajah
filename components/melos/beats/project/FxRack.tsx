@@ -151,7 +151,13 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
                         title="Load a factory preset"
                       >
                         <option value="" disabled>Factory presets</option>
-                        {presets.map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.name}</option>)}
+                        {presets.some((p) => p.group)
+                          ? [...new Set(presets.map((p) => p.group ?? ''))].map((group) => (
+                            <optgroup key={group} label={group}>
+                              {presets.filter((p) => (p.group ?? '') === group).map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.name}</option>)}
+                            </optgroup>
+                          ))
+                          : presets.map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.name}</option>)}
                       </select>
                     )}
                     <span className="flex items-center gap-2 text-[7.5px] uppercase tracking-[0.14em]">

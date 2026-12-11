@@ -2,6 +2,9 @@
 // the user can open on the canvas, take apart and save as their own (docs/chora-modular-spec.md).
 
 import { EXTERNAL_BASE, KIND, kindSpec } from './catalog';
+import { FX_LIBRARY } from './library/effects';
+import { INSTRUMENT_LIBRARY, type PresetGroup } from './library/instruments';
+import { LIBRARY_LEVELS } from './library/levels.generated';
 import { ENSEMBLE_FORMAT, ENSEMBLE_VERSION, type Cable, type Ensemble, type EnsembleMode, type Macro, type MacroBinding, type ModuleNode } from './patch';
 
 type ParamMap = Record<number, number>;
@@ -277,8 +280,32 @@ const ampRoom = new B()
   .mac('Master', 0.6, ['rig', 8, 0.2, 1])
   .build('ens-amp-room', 'Amp in a Room', 'fx', 1, 'The Pressing amp rig as a module — compressor, amp, cabinet and mics — in a small room. Shows how whole engines patch in.', '#EF4444', ['amp', 'guitar', 'engine']);
 
-export const INSTRUMENT_ENSEMBLES: readonly Ensemble[] = [monoBass, polyPad, fmBells, stepArp, foldLead];
-export const FX_ENSEMBLES: readonly Ensemble[] = [tapeEcho, autoWah, pump, chorusHall, ampRoom];
+// ── the library (library/*.ts), levels matched by scripts/calibrate-modular-levels.ts ──
+
+export interface EnsembleGroup { label: string; ensembles: readonly Ensemble[] }
+
+function leveled(groups: PresetGroup[]): EnsembleGroup[] {
+  return groups.map((g) => ({
+    label: g.label,
+    ensembles: g.ensembles.map((e) => {
+      const gain = LIBRARY_LEVELS[e.id];
+      if (gain === undefined) return e;
+      return { ...e, modules: e.modules.map((m) => (m.kind === KIND.out ? { ...m, params: [gain, ...m.params.slice(1)] } : m)) };
+    }),
+  }));
+}
+
+export const INSTRUMENT_GROUPS: readonly EnsembleGroup[] = [
+  { label: 'Starters', ensembles: [monoBass, polyPad, fmBells, stepArp, foldLead] },
+  ...leveled(INSTRUMENT_LIBRARY),
+];
+/** FX instances store their ensemble as an index into FX_ENSEMBLES: only ever append. */
+export const FX_GROUPS: readonly EnsembleGroup[] = [
+  { label: 'Starters', ensembles: [tapeEcho, autoWah, pump, chorusHall, ampRoom] },
+  ...leveled(FX_LIBRARY),
+];
+export const INSTRUMENT_ENSEMBLES: readonly Ensemble[] = INSTRUMENT_GROUPS.flatMap((g) => g.ensembles);
+export const FX_ENSEMBLES: readonly Ensemble[] = FX_GROUPS.flatMap((g) => g.ensembles);
 export const STARTER_ENSEMBLES: readonly Ensemble[] = [...INSTRUMENT_ENSEMBLES, ...FX_ENSEMBLES];
 
 /** An FX instance shows 8 macro knobs (m1..m8). */

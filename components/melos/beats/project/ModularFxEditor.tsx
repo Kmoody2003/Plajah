@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { Waypoints, X } from 'lucide-react';
 import type { FxInstance } from '../../../../services/melos/beats/fx/devices';
-import { FX_ENSEMBLES, FX_MACROS, macroParams } from '../../../../services/melos/instruments/modular/ensembles';
+import { FX_ENSEMBLES, FX_GROUPS, FX_MACROS, macroParams } from '../../../../services/melos/instruments/modular/ensembles';
 import { fxEnsembleFor } from '../../../../services/melos/instruments/modular/fxDevice';
 import { newEnsemble, serializeEnsemble, type Ensemble } from '../../../../services/melos/instruments/modular/patch';
 import { ModularCanvas, type EnsembleChange } from '../instrument/ModularCanvas';
@@ -58,6 +58,7 @@ export const ModularFxEditor: React.FC<{
             <ModularCanvas
               ensemble={e}
               starters={FX_ENSEMBLES}
+              groups={FX_GROUPS}
               onNew={() => newEnsemble('fx')}
               onChange={(next, what) => onChange(applyFxEnsembleEdit(inst, next, what))}
               maxMacros={FX_MACROS}

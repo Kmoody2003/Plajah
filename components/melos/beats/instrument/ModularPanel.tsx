@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { ArrangeTrack, GrooveDoc } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
-import { INSTRUMENT_ENSEMBLES } from '../../../../services/melos/instruments/modular/ensembles';
+import { INSTRUMENT_ENSEMBLES, INSTRUMENT_GROUPS } from '../../../../services/melos/instruments/modular/ensembles';
 import {
   applyModularPatch, deserializeModularPatch, newModularPatch, serializeModularPatch, type ModularPatch,
 } from '../../../../services/melos/instruments/modular/host';
@@ -67,6 +67,7 @@ export const ModularPanel: React.FC<Props> = ({ track, onMutate, onClose, embedd
         ensemble={patch.ensemble}
         onChange={onChange}
         starters={INSTRUMENT_ENSEMBLES}
+        groups={INSTRUMENT_GROUPS}
         onNew={() => newEnsemble('instrument')}
         onNoteOn={noteOn}
         onNoteOff={noteOff}

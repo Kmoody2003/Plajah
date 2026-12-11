@@ -210,11 +210,44 @@ The FX device exposes 11 parameters to automation and the rack: **Ensemble** (wh
 
 Each starter has named macros (Cutoff, Drive, Space and so on). FX starters use only Macro 1–8.
 
+### 6.1 The preset library
+
+Beyond the starters, `services/melos/instruments/modular/library/` holds about 100 instruments and 120 effects. Every one is an ordinary ensemble: open it on the canvas and every cable and knob is there to change. The pickers (canvas, Modular panel, FX rack presets) show them on shelves.
+
+| Instruments (`library/instruments.ts`) | |
+|---|---|
+| Psychedelic Pads & Leads | Kaleido Pad, Lysergic Swirl, Melting Clock, Paisley Strings, Fractal Bloom, Acid Sunrise, Theremin Ghost, Wah Fuzz, Sitar Drone, Spiral Arp, Mirror Lead, Cosmic Organ |
+| Meditation & Transcendence | Singing Bowl (inharmonic FM), Tanpura Drone, Om Breath, Crystal Bowl Choir, Theta Pulse (6 Hz), Alpha Shimmer (10 Hz), Temple Gong, Monk Chant, Stillness, Lotus Drone 432, Healing Rain, Inner Light Bells |
+| House & EDM | Supersaw, Trance Pluck, Detroit chord memory, deep-house chords, organ bass, Reese, wobble, Acid 303, Hoover, big-room lead, future-bass chords, pumping pad, house piano, garage organ, techno rumble, minimal blip, electro brass, dubstep growl, trance gate, progressive arp, offbeat stabs, 808 glide, laser, euphoric pluck |
+| Heavy | Drop-D sub grind, nu-metal wobble, djent chug, doom drone, grunge fuzz lead, industrial scream, post-grunge power synth, metal choir, shred lead, breakdown drop, bit-crushed riff bass |
+| Neo Soul | FM Rhodes with a 14:1 tine, Wurli, Dilla warble keys, velvet pad, sub and finger basses, gospel organ, smoky square, flute, clav, lofi haze, silk strings, vibes, analog lead |
+| Soundscapes | Two dozen evolving patches: slow LFOs at unrelated rates, sample-and-hold, noise winds and oceans, odd-length step patterns against the bar (13, 11, 15 steps), long progressions and near-endless echoes, so a held chord never repeats itself |
+
+Instruments are written as data for one shared voice architecture (`library/voice.ts`): up to seven sources (oscillators, FM pairs, noise), an optional step sequencer, glide, pitch envelope, shaper, filter and envelopes, LFOs routed to cutoff, resonance, pitch (direct or on the mod wheel), pulse width, pan, drive or amplitude, then chorus, delay, reverb and tempo pump. Knobs are generated from what a preset uses (Cutoff, Resonance, Index, Env Amount, Drive, Motion, Attack, Release, Glide, Space, Pump …).
+
+| Effects (`library/effects.ts`) | |
+|---|---|
+| Vocal — Polish & Shine | EQ → compressor → de-esser → exciter → plate chains for pop, radio, R&B, intimate, breathy, rap, trap, gospel, backing glue, podcast, rock, neo soul, EDM topline, indie, metal scream; plus Pristine Restore. Knobs: Air, Body, Squash, De-ess, Presence, Sparkle, Space, Throw/Double |
+| Vocal — Space & Doubles | Wide double, slapback, throw delay, plate, ballad hall, shimmer halo, reverse swell, choir stack, ping-pong, dub echo, octave ghost |
+| Vocal — Vocoders | Built from the modular parts: the voice is split into 8–14 band-pass bands, an envelope follower on each drives a VCA on the same band of a synth carrier (a chord of oscillators, plus noise for breath), and the consonants pass through a high-pass so the words stay clear. Classic robot, disco talkbox, choir, synthwave, house diva (pumping), trap, dark techno, gospel organ, whisper, alien, neo soul, hip-hop talkbox; plus the Pressing vocoder as Monotone Robot. Knobs: Pitch, Formant, Articulation, Response, Resonance, Chorus, Space, Echo |
+| Vocal — Character | Telephone, megaphone, walkie-talkie, chipmunk, demon, robot ring, underwater, radio ghost, stutter chop, glitch, formant comb, alien shift, lo-fi bedroom |
+| Vocal — Genre Chains | House diva, hyperpop, drill, reggae, country, lo-fi hip-hop, worship, emo/alt, nu-metal verse, 60s psychedelic, meditation guide voice |
+| Creative | Shimmer, granular freeze, barberpole shifter, comb resonator, reverse bloom, S&H filter, glitch chopper, ducking delay, breathing wavefolder, infinite drone, underwater, bit rot, jet flanger, swirl phaser, canyon echo, gothic cathedral, space radio, cassette, noise riser, ring mod, widener, beat repeat, rotary, dynamic tremolo |
+| Amp Rigs | Nu-metal wall, thrash, doom sludge, post-grunge crunch, grunge fuzz, djent, parallel bass grind, metalcore lead, alt-rock clean, stoner wah fuzz |
+| House & EDM Tools | Filter rise, trance gate, big-room hall, dub-techno echo, bitcrush build, telephone drop, 1/8 pump, house chord space, club loudness, acid squelch filter |
+| Psychedelic & Meditation Spaces · Neo Soul Colour | Kaleidoscope, Tibetan hall, breath space, lotus bloom, astral drift, ocean mind, Om resonance, third eye · Rhodes tremolo room, warm tape bus, dusty vinyl, soulful phase, late-night plate, Leslie organ |
+
+Presets are written with a small builder (`builder.ts`): modules and cables by name, Pressing devices as `fx:<type>` with every parameter filled from `pressingDefaults.ts` (generated from the device table by `scripts/gen-modular-pressing-defaults.ts`, because the Rust host starts an unset device parameter at zero), and knobs whose stored value matches the patch.
+
+**Levels.** `scripts/calibrate-modular-levels.ts` renders every library preset through the shipped wasm and writes each one's `Out` gain to `library/levels.generated.ts`: instruments to the same playing loudness (a held chord and a melody, ≈0.15 RMS, peak ≤ 0.8), effects to the loudness of what goes in (voice, guitar and drums, peak ≤ 0.95). Rerun it after changing a preset.
+
+**Order.** An FX instance stores its ensemble as an index into `FX_ENSEMBLES` (starters, then the shelves in order), so new effects are only ever appended to the last shelf or a new shelf at the end.
+
 ---
 
 ## 7. Quality bar and tests
 
-- **Bit-identical everywhere:** live equals offline, SIMD equals scalar, and any block size gives the same output (§1.2). This is tested for every starter.
+- **Bit-identical everywhere:** live equals offline, SIMD equals scalar, and any block size gives the same output (§1.2). This is tested for every starter and two presets from each library shelf; every library preset is also rendered for level and clipping.
 - **Catalog contract:** the Rust and TS kinds, ports and parameter counts share `catalog.sig`. Regenerate it with `MODULAR_WRITE_SIG=1 cargo test -p plajah-modular`.
 - **Safety:**
   - a bad blob never replaces a working instrument;
