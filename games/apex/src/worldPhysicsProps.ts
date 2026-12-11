@@ -115,6 +115,12 @@ export class WorldCollisionAndBreakables {
     list.push({ x, z, r, kind });
   }
 
+  /** every solid box of a kind, once each (the footprint audit: no building on a road) */
+  eachBox(kind: SolidKind, cb: (x: number, z: number, hw: number, hd: number, c: number, s: number) => void): void {
+    const seen = new Set<SolidBox>();
+    for (const l of this.boxGrid.values()) for (const b of l) if (b.kind === kind && !seen.has(b)) { seen.add(b); cb(b.x, b.z, b.hw, b.hd, b.c, b.s); }
+  }
+
   /** a wall, a pillar or a parapet within `pad` metres of x,z (any height): the road-edge audit (civil/edgeAudit.ts) asks whether a car leaving the road there is held */
   wallNear(x: number, z: number, pad = 0.6): boolean {
     const l = this.boxGrid.get(this.key(Math.floor(x / CELL), Math.floor(z / CELL)));
