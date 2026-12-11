@@ -194,3 +194,88 @@ test('sourcing groups parts and reads distributor replies', () => {
   assert.deepEqual([mo[0].stock, mo[0].price], [12345, 0.61]);
   assert.ok(suppliersFor(['plush']).length >= 2 && suppliersFor(['textile']).length >= 4 && SUPPLIERS.every(s => /^https:\/\//.test(s.url)));
 });
+
+// ── Guitar-rig circuits (tubes, op-amps, germanium, transformers, speakers) ──
+import { guitarWiring, tubePreampStage, toneStack, overdrivePedal, germaniumFuzz, pushPullPower } from '../services/elec/guitarDesigns';
+import { Builder } from '../services/elec/designs';
+import type { Design } from '../services/elec/designs';
+
+/** Peak and RMS of a pin's voltage over the second half of a transient (after start-up). */
+function settled(d: Design, ref: string, pin: string, opts: Partial<import('../services/elec/sim').SimOptions> = {}) {
+  const r = simulate(d.circuit, { ...d.sim, ...opts }); assert.ok(r.converged, `${d.id} did not converge: ${r.warnings.join(' ')}`);
+  const part = d.circuit.parts.find(p => p.ref === ref)!; const a = r.nets[r.netlist.pinNet[part.id][pin]]; const tail = a.slice(Math.floor(a.length / 2));
+  const mean = tail.reduce((s, x) => s + x, 0) / tail.length;
+  return { dc: a[0], mean, pk: Math.max(...tail.map(x => Math.abs(x - mean))), rms: Math.sqrt(tail.reduce((s, x) => s + (x - mean) ** 2, 0) / tail.length), r };
+}
+const toneAt = (d: Design, src: string, f: number, ref: string, pin: string, amp = 0.1) => settled(d, ref, pin, { tEnd: 14 / f, steps: 1400, inputs: { [src]: t => amp * Math.sin(2 * Math.PI * f * t) } }).pk / amp;
+
+test('tube stage: a 12AX7 biases where the textbook says and gains about 50', () => {
+  const d = tubePreampStage({ drive: '0.05' });
+  const p = settled(d, 'V2', 'P'), k = settled(d, 'V2', 'K'), out = settled(d, 'RL', '1');
+  assert.ok(p.dc > 190 && p.dc < 235, `plate ${p.dc}`); assert.ok(k.dc > 0.9 && k.dc < 1.6, `cathode ${k.dc}`);
+  const gain = out.pk / 0.05; assert.ok(gain > 40 && gain < 70, `gain ${gain}`);
+  // Driven hard it clips, and the two halves of the wave clip differently (even harmonics).
+  const hot = settled(tubePreampStage({ drive: '4' }), 'RL', '1'); const tail = hot.r.nets[hot.r.netlist.pinNet.RL['1']].slice(2000);
+  const up = Math.max(...tail), down = -Math.min(...tail); assert.ok(Math.abs(up - down) / Math.max(up, down) > 0.04, `symmetric ${up} ${down}`);
+});
+
+test('passive guitar wiring: the pickup resonates with the cable, and the tone knob pulls it down', () => {
+  const open = guitarWiring(), dark = guitarWiring({ tone: 0.05 });
+  const low = toneAt(open, 'PU1', 200, 'J1', 'T'), res = Math.max(...[2200, 2600, 3000, 3400].map(f => toneAt(open, 'PU1', f, 'J1', 'T'))), high = toneAt(open, 'PU1', 9000, 'J1', 'T');
+  assert.ok(res > 1.3 * low, `no resonance: ${res} vs ${low}`); assert.ok(high < 0.5 * low, `no roll-off: ${high}`);
+  assert.ok(toneAt(dark, 'PU1', 2600, 'J1', 'T') < 0.5 * toneAt(open, 'PU1', 2600, 'J1', 'T'), 'tone knob had no effect');
+});
+
+test('tone stack: knobs at noon scoop the mids; middle at zero drops the level', () => {
+  const brit = toneStack(); const m100 = toneAt(brit, 'V1', 100, 'RL', '1', 1), m1k5 = toneAt(brit, 'V1', 1500, 'RL', '1', 1), m4k = toneAt(brit, 'V1', 4000, 'RL', '1', 1);
+  assert.ok(m1k5 < 0.7 * m100 && m4k >= 0.97 * m1k5, `no scoop: ${m100} ${m1k5} ${m4k}`);
+  assert.ok(toneAt(toneStack({ mid: 0.01 }), 'V1', 1000, 'RL', '1', 1) < 0.6 * toneAt(brit, 'V1', 1000, 'RL', '1', 1), 'middle knob');
+  assert.ok(toneAt(toneStack({ bass: 1 }), 'V1', 80, 'RL', '1', 1) > 1.4 * toneAt(toneStack({ bass: 0 }), 'V1', 80, 'RL', '1', 1), 'bass knob');
+  assert.ok(toneAt(toneStack({ treble: 1 }), 'V1', 4000, 'RL', '1', 1) > 1.3 * toneAt(toneStack({ treble: 0 }), 'V1', 4000, 'RL', '1', 1), 'treble knob');
+});
+
+test('overdrive pedal: biased at half supply, clips softly near a diode drop', () => {
+  const d = overdrivePedal({ drive: 0.9 }); const plus = settled(d, 'U1', '+'), out = settled(d, 'U1', 'OUT');
+  assert.ok(Math.abs(plus.dc - 4.5) < 0.1, `bias ${plus.dc}`);
+  assert.ok(out.pk > 0.4 && out.pk < 1.0, `clip level ${out.pk}`);
+  const clean = settled(overdrivePedal({ drive: 0 }), 'U1', 'OUT', { inputs: { V1: t => 0.02 * Math.sin(2 * Math.PI * 1000 * t) } });
+  assert.ok(clean.pk / 0.02 > 8 && clean.pk / 0.02 < 20, `minimum gain ${clean.pk / 0.02}`);
+});
+
+test('germanium fuzz: positive-ground bias settles and the output is fuzz, not a sine', () => {
+  const d = germaniumFuzz(); const q2c = settled(d, 'Q2', 'C'), out = settled(d, 'J1', 'T');
+  assert.ok(q2c.dc < -3 && q2c.dc > -8, `Q2 collector ${q2c.dc}`);
+  assert.ok(out.pk > 1, `output ${out.pk}`);
+  // Mostly harmonics: project the settled output onto the 220 Hz fundamental.
+  const a = out.r.nets[out.r.netlist.pinNet.J1.T]; const dt = out.r.time[1] - out.r.time[0]; const tail = a.slice(Math.floor(a.length / 2)); const t0 = Math.floor(a.length / 2);
+  let c = 0, s = 0; tail.forEach((x, i) => { const ph = 2 * Math.PI * 220 * (t0 + i) * dt; c += (x - out.mean) * Math.cos(ph); s += (x - out.mean) * Math.sin(ph); });
+  const fund = Math.hypot(c, s) * 2 / tail.length / Math.SQRT2; const thd = Math.sqrt(Math.max(0, out.rms ** 2 - fund ** 2)) / fund;
+  assert.ok(thd > 0.25, `THD ${thd}: still a sine`);
+});
+
+test('push-pull power stage: a pair of EL34s makes about 50 W into 8 Ω', () => {
+  const s = settled(pushPullPower({ drive: '45' }), 'LS1', '+'); const watts = s.rms ** 2 / 8;
+  assert.ok(watts > 35 && watts < 65, `${watts} W`);
+  const idle = simulate(pushPullPower({ drive: '0' }).circuit, { mode: 'dc' }); const ma = idle.parts.J1.i[0] * 1000; assert.ok(ma > 30 && ma < 120, `idle ${ma} mA`);
+});
+
+test('transformer and speaker: turns ratio steps voltage down; the cone resonance shows in the impedance', () => {
+  const b = new Builder();
+  b.part('signal', 'V1', -8, 0, 0, { Vpk: '10', f: '1k', Rout: 10 }).part('transformer', 'T1', 0, 0, 0, { Lp: '20', ratio: 10, k: 0.999, Rp: 1, Rs: 0.01, ct: 'no' }).part('resistor', 'RL', 6, 0, 1, { R: '1k' });
+  b.w(['V1', '+'], ['T1', 'P1'], [[-8, -2]], 'vh'); b.w(['V1', '-'], ['T1', 'P2'], [[-8, 2]], 'vh'); b.w(['T1', 'P2'], [b.gnd(-3, 5), 'GND']);
+  b.w(['T1', 'S1'], ['RL', '1'], [[6, -2]]); b.w(['T1', 'S2'], ['RL', '2'], [[6, 2]]); b.w(['RL', '2'], [b.gnd(6, 5), 'GND']);
+  const tx: Design = { id: 'tx', title: 'tx', about: '', circuit: b.done('tx'), sim: { mode: 'tran', tEnd: 0.01, steps: 4000 }, licence: 'CC0-1.0', tags: [], pairs: b.pairs };
+  assert.deepEqual(verifyDesign(tx), []); const v = settled(tx, 'RL', '1').pk; assert.ok(v > 0.9 && v < 1.05, `secondary ${v}`);
+  const s = new Builder();
+  s.part('signal', 'V1', -6, 0, 0, { Vpk: '1', f: '1k', Rout: 1000 }).part('gspeaker', 'LS1', 0, 0, 0, { R: 8 });
+  s.w(['V1', '+'], ['LS1', '+'], [[-6, -1]], 'vh'); s.w(['V1', '-'], ['LS1', '-'], [[-6, 1]], 'vh'); s.w(['V1', '-'], [s.gnd(-6, 4), 'GND']);
+  const spk: Design = { id: 'spk', title: 'spk', about: '', circuit: s.done('spk'), sim: { mode: 'tran', tEnd: 0.1, steps: 4000 }, licence: 'CC0-1.0', tags: [], pairs: s.pairs };
+  const z = (f: number) => toneAt(spk, 'V1', f, 'LS1', '+', 1) * 1000; // ≈ |Z| (current source through 1k)
+  const zfs = z(75), z400 = z(400), z5k = z(5000);
+  assert.ok(zfs > 3 * z400, `no resonance peak: ${zfs} vs ${z400}`); assert.ok(z400 > 5 && z400 < 12, `nominal ${z400}`); assert.ok(z5k > z400 * 1.3, `no voice-coil rise: ${z5k}`);
+});
+
+test('safety: tube designs raise the high-voltage hazard', () => {
+  const h = designHazards({ circuit: pushPullPower().circuit }); assert.ok(h.some(x => x.id === 'tube-hv' && x.severity === 'critical' && x.ack));
+  assert.ok(!designHazards({ circuit: overdrivePedal().circuit }).some(x => x.id === 'tube-hv'));
+});

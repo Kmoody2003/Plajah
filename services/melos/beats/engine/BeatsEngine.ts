@@ -89,6 +89,9 @@ export class BeatsEngine {
   private voxClips: import('../../instruments/voice/voxClips').VoxClipCache | null = null;
   private voxClipsLoading: Promise<typeof import('../../instruments/voice/voxClips')> | null = null;
   private voxPrepTimer: ReturnType<typeof setTimeout> | null = null;
+  private fulgurClips: import('../../instruments/fulgur/fulgurClips').FulgurClipCache | null = null;
+  private fulgurClipsMod: typeof import('../../instruments/fulgur/fulgurClips') | null = null;
+  private fulgurClipsLoading: Promise<typeof import('../../instruments/fulgur/fulgurClips')> | null = null;
 
   // One Instrument (worklet node + Rust engine) per instrument track, connected into the same
   // track strips audio clips use — the bus architecture doesn't change for instruments.
@@ -199,6 +202,7 @@ export class BeatsEngine {
       trigger: (padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods) => this.trigger(padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods),
       startAudioClip: (track, clip, when, offset) => (track.kind === 'instrument' ? this.startVoxClip(track, clip, when, offset) : this.startAudioClip(track, clip, when, offset)),
       startInstrumentNote: (track, note, when, durSec) => this.startInstrumentNote(track, note, when, durSec),
+      playRenderedClip: (track, clip, when, offset) => this.startFulgurClip(track, clip, when, offset),
       paramLocks: (trackId, when, until, locks) => this.lockParams(trackId, when, until, locks),
       loop: () => this.doc.loop ?? null,
       metronome: () => this.metronomeOn,
@@ -328,6 +332,7 @@ export class BeatsEngine {
     if (this.graph && this.ctx) this.automation.parkParams(doc, this.graph, this.anchorBeats, this.ctx.currentTime);
     if (this.ctx) { this.syncInstruments(); this.syncMasterEq(); this.syncMastering(); }
     this.prepareVoxClips();
+    this.prepareFulgurClips();
   }
 
   /**
@@ -339,7 +344,7 @@ export class BeatsEngine {
     Object.assign(this.doc, patch);
     // an edited VOX clip re-renders in the background shortly after the edit settles
     if (this.voxPrepTimer) clearTimeout(this.voxPrepTimer);
-    this.voxPrepTimer = setTimeout(() => { this.voxPrepTimer = null; this.prepareVoxClips(); }, 600);
+    this.voxPrepTimer = setTimeout(() => { this.voxPrepTimer = null; this.prepareVoxClips(); this.prepareFulgurClips(); }, 600);
     const next = TempoMap.fromDoc(this.doc);
     if (next.signature !== this.tempo.signature) {
       // Re-anchor at the current position (read through the OLD map) so the playhead is
@@ -792,6 +797,11 @@ export class BeatsEngine {
           await import('../../instruments/elektra/patch');
         const patch = deserializeElektraPatch(track.instrument.patch);
         if (patch) applyElektraPatch(inst, patch);
+      } else if (track.instrument?.type === 'fulgur' && track.instrument?.patch) {
+        const { deserializeFulgurPatch, applyFulgurPatch } =
+          await import('../../instruments/fulgur/patch');
+        const patch = deserializeFulgurPatch(track.instrument.patch);
+        if (patch) applyFulgurPatch(inst, patch);
       } else if (track.instrument?.type === 'gravis' && track.instrument?.patch) {
         const { deserializeGravisPatch, applyGravisPatch } =
           await import('../../instruments/gravis/patch');
@@ -1074,6 +1084,12 @@ export class BeatsEngine {
       const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
       const patch = deserializeElektraPatch(track.instrument.patch);
       if (patch) applyElektraPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'fulgur') {
+      const { deserializeFulgurPatch, applyFulgurPatch } = await import('../../instruments/fulgur/patch');
+      const patch = deserializeFulgurPatch(track.instrument.patch);
+      if (patch) applyFulgurPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'gravis') {
@@ -1546,6 +1562,7 @@ export class BeatsEngine {
     this.resetLoudness(); // integrated/LRA/TP measure THIS pass, not everything since page load
     this.currentPatternIds = opts.patternIds ?? (opts.patternId ? [opts.patternId] : []);
     this.prepareVoxClips();
+    this.prepareFulgurClips();
     this.scheduler.start(mode, from, this.currentPatternIds);
     this.automation.resetMessages();
     this.rescheduleAutomation();
@@ -1616,6 +1633,7 @@ export class BeatsEngine {
     this.instruments.clear();
     this.liveNotes.clear();
     this.voxClips?.dispose(); this.voxClips = null;
+    this.fulgurClips?.dispose(); this.fulgurClips = null;
     try { this.clock?.disconnect(); } catch { /* */ }
     try { this.loudnessNode?.disconnect(); } catch { /* */ }
     this.loudnessNode = null; this.loudnessSnap = null;
@@ -1818,6 +1836,37 @@ export class BeatsEngine {
         if (into > 0 && into < clipSec) play(a, at, into);
       });
     });
+  }
+
+  // ── FULGUR clips: a written guitar part is rendered ahead on the stem workers, then played like
+  // audio — the heavy tube-amp solve stays off the real-time thread (fulgurClips.ts) ──
+  private loadFulgurClips() {
+    return (this.fulgurClipsLoading ??= import('../../instruments/fulgur/fulgurClips').then((m) => (this.fulgurClipsMod = m)));
+  }
+
+  /** Render the song's FULGUR clips ahead of playback (only what changed since the last render). */
+  prepareFulgurClips(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.doc.arrangement.some((t) => t.kind === 'instrument' && t.instrument?.type === 'fulgur' && t.clips.some((c) => c.notes?.length))) return;
+    void this.loadFulgurClips().then((m) => {
+      this.fulgurClips ??= new m.FulgurClipCache();
+      return this.fulgurClips.prepare(ctx, this.doc, (b) => this.tempo.beatToSec(b));
+    }).catch((e) => console.warn('[beats] FULGUR clips unavailable', e));
+  }
+
+  /** The scheduler's per-pass choice: start this clip's rendered buffer if it is ready. */
+  private startFulgurClip(track: ArrangeTrack, clip: TimelineClip, when: number, offsetIntoClipSec: number): boolean {
+    const ctx = this.ctx, graph = this.graph, m = this.fulgurClipsMod;
+    if (!ctx || !graph || track.instrument?.type !== 'fulgur') return false;
+    if (!m) { this.prepareFulgurClips(); return false; }
+    const cache = (this.fulgurClips ??= new m.FulgurClipCache());
+    const a = cache.get(ctx, this.doc, track, clip, (b) => this.tempo.beatToSec(b));
+    if (!a) return false;
+    const clipSec = this.tempo.secBetween(clip.startBeats, clip.startBeats + clip.lengthBeats);
+    const started = m.startFulgurClipSource(ctx, graph.trackDestination(track), a, when, offsetIntoClipSec, clipSec);
+    if (!started) return false;
+    this.liveClipSources.push(started);
+    return true;
   }
 
   /** The song beat sounding at an absolute context time (follows the current anchor). */

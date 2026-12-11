@@ -5,7 +5,12 @@ import { type Pt, compByKind, rotPt } from './components';
 
 export interface CPart { id: string; kind: string; ref: string; x: number; y: number; rot: number; params: Record<string, number | string> }
 export interface CWire { id: string; pts: Pt[] }
-export interface Circuit { name: string; parts: CPart[]; wires: CWire[]; about?: string }
+export interface Circuit {
+  name: string; parts: CPart[]; wires: CWire[]; about?: string;
+  /** Netlist-defined circuit (no drawn wires): pin → net name per part; net 'gnd' is ground. Used by the
+   *  amp models the guitar engine compiles, which are simulated here exactly as they are played. */
+  nets?: Record<string, Record<string, string>>;
+}
 
 export interface Netlist {
   /** Net id per part pin: pinNet[partId][pinName]. Net 0 is ground. */
@@ -27,6 +32,7 @@ function onSegment(p: Pt, a: Pt, b: Pt) {
 }
 
 export function netlist(c: Circuit): Netlist {
+  if (c.nets) return explicitNetlist(c);
   const parent = new Map<string, string>();
   const find = (k: string): string => { let r = k; while (parent.get(r) !== r) { const n = parent.get(r); if (n === undefined) { parent.set(r, r); return r; } r = n; } return r; };
   const add = (k: string) => { if (!parent.has(k)) parent.set(k, k); };
@@ -68,4 +74,24 @@ export function bom(c: Circuit): string[][] {
   }
   const sortRef = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
   return [['Qty', 'References', 'Part', 'Value'], ...[...groups.values()].sort((a, b) => sortRef(a.refs[0], b.refs[0])).map(g => [String(g.refs.length), g.refs.sort(sortRef).join(', '), g.name, g.value])];
+}
+
+/** Netlist of a circuit defined by named nets rather than drawn wires. */
+function explicitNetlist(c: Circuit): Netlist {
+  const ids = new Map<string, number>([['gnd', 0]]); let next = 1; const pinNet: Netlist['pinNet'] = {}; const members: string[][] = [[]];
+  for (const part of c.parts) {
+    const map = c.nets![part.id] ?? {}; const def = compByKind(part.kind); if (!def) continue;
+    for (const pin of def.pins) {
+      const name = map[pin.name] ?? `${part.id}.${pin.name}:nc`; let id = ids.get(name); if (id === undefined) { id = next++; ids.set(name, id); }
+      (pinNet[part.id] ??= {})[pin.name] = id; (members[id] ??= []).push(`${part.ref}.${pin.name}`);
+    }
+  }
+  for (let i = 0; i < next; i++) members[i] ??= [];
+  return { pinNet, netCount: next, members, wireNet: {}, hasGround: true };
+}
+/** Net names of an explicit circuit, by net id (for probing). */
+export function netNames(c: Circuit): Map<string, number> {
+  const nl = netlist(c); const out = new Map<string, number>();
+  for (const part of c.parts) for (const [pin, name] of Object.entries(c.nets?.[part.id] ?? {})) { const id = nl.pinNet[part.id]?.[pin]; if (id !== undefined) out.set(name, id); }
+  return out;
 }

@@ -111,6 +111,21 @@ export function footprintFor(p: CPart, style: FpStyle = 'tht'): Footprint | null
       : twoPin('SW_Lead_2.54', 'Switch lead: 2-pin 2.54 mm to a panel switch', 2.54, 1.0, 1.7, ['1', '2'], [5.1, 2.6], true);
     case 'fuse': return twoPin('Fuse_TR5', 'Radial fuse TR5 (5.08 mm pitch)', 5.08, 0.9, 1.8, ['1', '2'], [8.5, 4], false, 'For mains, use a fuse rated for the voltage (250 V AC) and a slow-blow type sized to the module.');
     case 'speaker': return twoPin('Speaker_Lead_2.54', 'Speaker lead: 2-pin 2.54 mm', 2.54, 1.0, 1.7, ['+', '-'], [5.1, 2.6], true);
+    case 'gspeaker': return twoPin('Speaker_Terminal_5.08', 'Speaker output: 2-pin 5.08 mm terminal to the cabinet jack', 5.08, 1.3, 2.4, ['+', '-'], [10.2, 7.6], true);
+    case 'triode': return row('Tube_Socket_Leads_3', 'Triode: leads to a chassis-mounted 9-pin (noval) socket (plate, grid, cathode)', ['P', 'G', 'K'], { pitch: 5.08, drill: 1.1, d: 2.2, body: [14, 5], note: 'Tube sockets belong on the chassis or on standoffs with heat relief, wired to these pads. Plate is high voltage: keep 2.5 mm or more clearance.' });
+    case 'pentode': return row('Tube_Socket_Leads_4', 'Power tube: leads to a chassis-mounted octal / noval socket (plate, grid 1, screen, cathode)', ['P', 'G1', 'G2', 'K'], { pitch: 5.08, drill: 1.3, d: 2.6, body: [22, 6], note: 'Mount the socket on the chassis. Plate and screen are 400 V+: keep wide clearance and use 630 V parts.' });
+    case 'njfet': return smd ? fp('SOT-23_NJFET', 'SOT-23 N-JFET (MMBFJ201 class: 1 D, 2 S, 3 G)', [sm('D', -0.95, 1.0, 0.6, 0.9), sm('S', 0.95, 1.0, 0.6, 0.9), sm('G', 0, -1.0, 0.6, 0.9)], { body: [-1.5, -0.7, 1.5, 0.7], margin: 0.3 })
+      : row('TO-92_Wide_JFET', 'TO-92, legs spread to 2.54 mm (J201: D S G)', ['D', 'S', 'G'], { drill: 0.8, d: 1.5, body: [5, 4], bodyDy: 0.6 });
+    case 'pnp': return pr.material === 'germanium'
+      ? row('TO-1_Germanium', 'TO-1 metal can germanium transistor (E B C), socket recommended', ['E', 'B', 'C'], { drill: 0.8, d: 1.5, body: [6, 6], note: 'Use a transistor socket: germanium parts are heat-sensitive and are usually hand-selected for gain and leakage.' })
+      : smd ? fp('SOT-23_PNP', 'SOT-23 PNP (MMBT3906: 1 B, 2 E, 3 C)', [sm('B', -0.95, 1.0, 0.6, 0.9), sm('E', 0.95, 1.0, 0.6, 0.9), sm('C', 0, -1.0, 0.6, 0.9)], { body: [-1.5, -0.7, 1.5, 0.7], margin: 0.3 })
+      : row('TO-92_Wide_PNP', 'TO-92, legs spread to 2.54 mm (2N3906: E B C)', ['E', 'B', 'C'], { drill: 0.8, d: 1.5, body: [5, 4], bodyDy: 0.6 });
+    case 'opamp': {
+      const L = ['OUT', '-', '+', 'V-'], R = ['V+', '', '', '']; // one half of a dual op-amp (pins 1-4, 8); pins 5-7 are the unused second half
+      if (smd) { const pads = [...L.map((n, i) => sm(n, -2.7, -1.905 + i * 1.27, 1.55, 0.6)), ...R.map((n, i) => sm(n, 2.7, -1.905 + i * 1.27, 1.55, 0.6))]; return fp('SOIC-8_OPAMP', 'SOIC-8 dual op-amp (section A)', pads, { body: [-1.95, -2.45, 1.95, 2.45], silk: [[-1.95, -2.45, 1.95, -2.45], [-1.95, 2.45, 1.95, 2.45], [-3.6, -2.6, -2.1, -2.6]], margin: 0.3, note: 'Tie the unused half as a follower to the bias reference.' }); }
+      return dual('DIP-8_OPAMP', 'DIP-8 dual op-amp, section A (TL072 / 4558 pinout)', L, R, { span: 7.62, drill: 0.8, d: 1.6, body: [6.4, 10.2], note: 'Tie the unused half (pins 5-7) as a follower to the bias reference.' });
+    }
+    case 'transformer': return row('Transformer_Leads_5', 'Transformer: chassis-mounted, leads to pads (P1 CT P2 S1 S2)', ['P1', 'CT', 'P2', 'S1', 'S2'], { pitch: 5.08, drill: 1.3, d: 2.6, body: [28, 8], note: 'Output and power transformers bolt to the chassis; only their leads land here. Primary leads are high voltage.' });
     case 'pickup': return twoPin('Pickup_Lead_2.54', 'Pickup lead: 2-pin 2.54 mm', 2.54, 1.0, 1.7, ['+', '-'], [5.1, 2.6], true);
     case 'jack': return twoPin('Jack_Lead_2.54', 'Output jack lead: 2-pin 2.54 mm (tip, sleeve)', 2.54, 1.0, 1.7, ['T', 'S'], [5.1, 2.6], true);
     case 'signal': return twoPin('Audio_In_2.54', 'Audio input lead: 2-pin 2.54 mm', 2.54, 1.0, 1.7, ['+', '-'], [5.1, 2.6], true);

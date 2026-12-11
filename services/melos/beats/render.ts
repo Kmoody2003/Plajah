@@ -185,6 +185,10 @@ export async function renderGroove(
           const { deserializeElektraPatch, applyElektraPatch } = await import('../instruments/elektra/patch');
           const p = deserializeElektraPatch(track.instrument.patch);
           if (p) applyElektraPatch(inst, p);
+        } else if (tType === 'fulgur') {
+          const { deserializeFulgurPatch, applyFulgurPatch } = await import('../instruments/fulgur/patch');
+          const p = deserializeFulgurPatch(track.instrument.patch);
+          if (p) applyFulgurPatch(inst, p);
         } else if (tType === 'gravis') {
           const { deserializeGravisPatch, applyGravisPatch } = await import('../instruments/gravis/patch');
           const p = deserializeGravisPatch(track.instrument.patch);

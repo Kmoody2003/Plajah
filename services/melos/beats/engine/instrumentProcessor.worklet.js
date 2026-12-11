@@ -8,6 +8,9 @@
 // a Module is structured-cloneable, and `new WebAssembly.Instance(module)` is SYNCHRONOUS, which
 // is what makes this possible at all: a processor constructor cannot await.
 
+/** FULGUR_BASE + FG_LIVE_ONE (rust/plajah-audio/src/params.rs). */
+const FG_LIVE_ONE_ID = 3142;
+
 class InstrumentProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
@@ -15,12 +18,25 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     this.ready = false;
     this.eng = 0;
     this.paramQ = [];
+    this.exprQ = [];
     this.noteOffQ = [];
     this.channels = 2;
     this.watchVoltaProbes = false;
     this.outPtrs = [];
     this.views = [];
     this.memBytes = 0;
+    // Live load watch (real-time contexts only — an offline bounce runs flat out by design and
+    // must always render the full patch). When the engine uses most of each render quantum, a
+    // double-tracked FULGUR guitar drops to one take (FG_LIVE_ONE); it gets the second back after
+    // three calm seconds (the engine itself waits for a rest in the playing before it switches).
+    this.live = !!opts.live;
+    this.now = (globalThis.performance && typeof globalThis.performance.now === 'function')
+      ? () => globalThis.performance.now()
+      : () => Date.now();
+    this.busyMs = 0;
+    this.winFrames = 0;
+    this.short = false;
+    this.calmWins = 0;
 
     try {
       const instance = new WebAssembly.Instance(opts.module, {});
@@ -127,6 +143,10 @@ class InstrumentProcessor extends AudioWorkletProcessor {
       case 'expression':
         x.pa_set_expression(this.eng, msg.voiceId, msg.bend || 0, msg.pressure || 0, msg.timbre || 0);
         break;
+      // Frame-stamped expression (render-ahead clips replaying the live path's MPE ticks).
+      case 'expressionAt':
+        this.exprQ.push(msg);
+        break;
       case 'modWheel':
         x.pa_set_mod_wheel(this.eng, msg.value);
         break;
@@ -226,6 +246,25 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     this.ready = false;
   }
 
+  /** Every half second: the share of real time the engine took to render it. */
+  checkLoad() {
+    const load = this.busyMs / ((this.winFrames / sampleRate) * 1000);
+    this.busyMs = 0;
+    this.winFrames = 0;
+    if (!this.short && load > 0.7) {
+      this.short = true;
+      this.calmWins = 0;
+    } else if (this.short) {
+      // one take costs about half, so ~0.3 here means two would fit with room to spare
+      this.calmWins = load < 0.3 ? this.calmWins + 1 : 0;
+      if (this.calmWins >= 6) this.short = false;
+    } else {
+      return;
+    }
+    // re-sent every window while short, so a patch reload can't leave it stale
+    this.x.pa_set_param(this.eng, FG_LIVE_ONE_ID, this.short ? 1 : 0);
+  }
+
   process(_inputs, outputs) {
     if (!this.ready) return true;
     const out = outputs[0];
@@ -243,6 +282,23 @@ class InstrumentProcessor extends AudioWorkletProcessor {
       if (n) this.paramQ.splice(0, n);
     }
 
+    // Frame-stamped expression: applied at the start of the block holding `frame`, and again at
+    // the next block's start — a voice scheduled mid-block doesn't exist until that block renders.
+    if (this.exprRetry) {
+      for (const m of this.exprRetry) this.x.pa_set_expression(this.eng, m.voiceId, m.bend || 0, m.pressure || 0, m.timbre || 0);
+      this.exprRetry = null;
+    }
+    if (this.exprQ.length) {
+      const end = currentFrame + frames;
+      this.exprQ.sort((a, b) => a.frame - b.frame);
+      let n = 0;
+      while (n < this.exprQ.length && this.exprQ[n].frame < end) {
+        const m = this.exprQ[n++];
+        this.x.pa_set_expression(this.eng, m.voiceId, m.bend || 0, m.pressure || 0, m.timbre || 0);
+      }
+      if (n) this.exprRetry = this.exprQ.splice(0, n);
+    }
+
     if (this.noteOffQ.length) {
       const end = currentFrame + frames;
       this.noteOffQ.sort((a, b) => a.frame - b.frame);
@@ -253,7 +309,15 @@ class InstrumentProcessor extends AudioWorkletProcessor {
       if (n) this.noteOffQ.splice(0, n);
     }
 
-    this.x.pa_render(this.eng, frames);
+    if (this.live) {
+      const t0 = this.now();
+      this.x.pa_render(this.eng, frames);
+      this.busyMs += this.now() - t0;
+      this.winFrames += frames;
+      if (this.winFrames >= sampleRate * 0.5) this.checkLoad();
+    } else {
+      this.x.pa_render(this.eng, frames);
+    }
 
     if (this.x.memory.buffer.byteLength !== this.memBytes) this.refreshViews();
 

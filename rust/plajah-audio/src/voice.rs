@@ -11,6 +11,7 @@ use crate::bandstand::BandstandVoice;
 use crate::gravis::GravisVoice;
 use crate::clavis::ClavisVoice;
 use crate::elektra::ElektraVoice;
+use crate::fulgur::FulgurVoice;
 use crate::klasma::KlasmaVoice;
 use crate::metallon::MetallonVoice;
 use crate::env::Envelope;
@@ -148,6 +149,9 @@ pub struct Voice {
     clavis_active: bool,
     /// ELEKTRA physically-modeled classic electric keys (Rhodes, Wurlitzer, Clavinet, CP-70, Pianet; lazy-allocated).
     pub(crate) elektra: Option<Box<ElektraVoice>>,
+    pub(crate) fulgur: Option<Box<FulgurVoice>>,
+    fulgur_active: bool,
+    fulgur_seed: u32,
     /// KLASMA glitch / bass-music synth (allocated when the block is switched on).
     pub(crate) klasma: Option<Box<KlasmaVoice>>,
     klasma_active: bool,
@@ -209,6 +213,9 @@ impl Voice {
             clavis_rng: Rng((seed ^ 0x434C_4156) | 1),
             clavis_active: false,
             elektra: None,
+            fulgur: None,
+            fulgur_active: false,
+            fulgur_seed: seed ^ 0x4655_4c47,
             klasma: None,
             klasma_active: false,
             elektra_rng: Rng((seed ^ 0x454C_454B) | 1),
@@ -356,6 +363,11 @@ impl Voice {
     pub fn ensure_clavis(&mut self, sr: f32) {
         let c = self.clavis.get_or_insert_with(|| Box::new(ClavisVoice::new(sr)));
         c.set_sample_rate(sr);
+    }
+
+    pub fn ensure_fulgur(&mut self, sr: f32) {
+        let f = self.fulgur.get_or_insert_with(|| Box::new(FulgurVoice::new(sr)));
+        f.set_sample_rate(sr);
     }
 
     pub fn ensure_elektra(&mut self, sr: f32) {
@@ -563,6 +575,20 @@ impl Voice {
             ev.set_sample_rate(sr_hint);
             ev.trigger(midi_to_hz(note), self.velocity, p, &mut self.elektra_rng);
         }
+        self.fulgur_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && p.get(FULGUR_BASE + FG_ENABLE) > 0.5;
+        if self.fulgur_active {
+            let fv = self.fulgur.get_or_insert_with(|| Box::new(FulgurVoice::new(sr_hint)));
+            fv.set_sample_rate(sr_hint);
+            self.fulgur_seed = self.fulgur_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            fv.trigger(note, self.velocity, p, self.fulgur_seed);
+        }
         self.metallon_active = !self.soma_active
             && !self.lyra_active
             && !self.tonos_active
@@ -570,6 +596,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && p.get(METALLON_BASE + MT_ENABLE) > 0.5;
         if self.metallon_active {
             let mv = self.metallon.get_or_insert_with(|| Box::new(MetallonVoice::new(sr_hint)));
@@ -583,6 +610,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && !self.metallon_active
             && p.get(CHORUS_BASE + CH_ENABLE) > 0.5;
         if self.chorus_active {
@@ -597,6 +625,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && !self.metallon_active
             && !self.chorus_active
             && p.get(BANDSTAND_BASE + BS_ENABLE) > 0.5;
@@ -612,6 +641,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && !self.metallon_active
             && !self.chorus_active
             && !self.bandstand_active
@@ -629,6 +659,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && !self.metallon_active
             && !self.chorus_active
             && !self.bandstand_active
@@ -672,6 +703,11 @@ impl Voice {
         if self.elektra_active {
             if let Some(ev) = self.elektra.as_deref_mut() {
                 ev.release();
+            }
+        }
+        if self.fulgur_active {
+            if let Some(fv) = self.fulgur.as_deref_mut() {
+                fv.release();
             }
         }
         if self.metallon_active {
@@ -728,6 +764,10 @@ impl Voice {
             ev.reset();
         }
         self.elektra_active = false;
+        if let Some(fv) = self.fulgur.as_deref_mut() {
+            fv.reset();
+        }
+        self.fulgur_active = false;
         if let Some(mv) = self.metallon.as_deref_mut() {
             mv.reset();
         }
@@ -772,6 +812,9 @@ impl Voice {
         }
         if self.elektra_active {
             return self.elektra.as_deref().map(|e| e.is_quiet()).unwrap_or(true);
+        }
+        if self.fulgur_active {
+            return self.fulgur.as_deref().map(|f| f.is_quiet()).unwrap_or(true);
         }
         if self.metallon_active {
             return self.metallon.as_deref().map(|m| m.is_quiet()).unwrap_or(true);
@@ -1325,6 +1368,45 @@ impl Voice {
 
     /// ELEKTRA classic electric keys (Rhodes, Wurlitzer 200A, Clavinet D6, CP-70, Pianet N).
     #[allow(clippy::too_many_arguments)]
+    /// FULGUR: the pickup voltage of take A into channel 0 and take B into channel 1, unpanned and
+    /// unscaled — the rig (`FulgurRack`) turns the pair into the amplified stereo output.
+    fn render_fulgur(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        globals: &ModValues,
+    ) {
+        let Some(fv) = self.fulgur.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        if self.released {
+            fv.release();
+        }
+        let bend_range = (p.get(P_BEND_RANGE) * 24.0).max(2.0);
+        let total_bend = (globals.pitch_bend + self.expr.pitch_bend).clamp(-1.0, 1.0);
+        let bend = (2.0f32).powf((total_bend * bend_range) / 12.0);
+        let mod_wheel = (globals.mod_wheel + self.expr.pressure).clamp(0.0, 1.0);
+        let vib = mod_wheel * p.get(FULGUR_BASE + FG_VIBRATO).clamp(0.0, 1.0);
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let (a, b) = fv.render_sample(bend, vib);
+            if !a.is_finite() || !b.is_finite() {
+                continue;
+            }
+            out[0][f] += a;
+            out[1][f] += b;
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
     fn render_elektra(
         &mut self,
         out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
@@ -1633,6 +1715,10 @@ impl Voice {
         }
         if self.elektra_active {
             self.render_elektra(out, frames, p, layout, base_pos);
+            return;
+        }
+        if self.fulgur_active {
+            self.render_fulgur(out, frames, p, globals);
             return;
         }
         if self.metallon_active {

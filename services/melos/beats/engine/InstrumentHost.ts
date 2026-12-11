@@ -22,7 +22,7 @@ function secToNorm(sec: number): number {
 
 /** 11 adds AURA (param block 1700+): 1960s & 1970s analogue synthesis circuitry. Bumping this
  *  is what stops a stale committed .wasm from loading against a host that expects the new parameters. */
-export const DSP_ABI_VERSION = 25; // 25: GRAVIS electric bass (3200..3299); 24: KLASMA glitch / bass synth (3300..3399); 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+export const DSP_ABI_VERSION = 26; // 26: FULGUR electric guitar (3100..3199) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (3200..3299); 24: KLASMA glitch / bass synth (3300..3399); 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 /** Output layouts — must mirror `spatial::Layout` in the Rust crate. */
 export enum SpatialLayout {
@@ -190,7 +190,8 @@ export class Instrument {
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [opts.channels ?? 2],
-      processorOptions: { module, abi: DSP_ABI_VERSION },
+      // live: a real-time context may trade a doubled guitar's second take for headroom
+      processorOptions: { module, abi: DSP_ABI_VERSION, live: typeof AudioContext !== 'undefined' && ctx instanceof AudioContext },
     });
     return new Instrument(ctx, node, opts);
   }
@@ -674,6 +675,11 @@ export class Instrument {
   /** MPE per-note expression. Wired from day one so MPE is additive, not a rewrite. */
   setExpression(voiceId: number, bend: number, pressure: number, timbre: number): void {
     this.post({ type: 'expression', voiceId, bend, pressure, timbre });
+  }
+
+  /** Expression for a scheduled voice at an absolute frame (render-ahead replays of the live ticks). */
+  expressionAt(voiceId: number, frame: number, bend: number, pressure: number, timbre: number): void {
+    this.post({ type: 'expressionAt', voiceId, frame, bend, pressure, timbre });
   }
 
   setModWheel(v: number): void {

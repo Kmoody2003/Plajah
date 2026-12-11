@@ -3,6 +3,7 @@
 use crate::aura::AuraRack;
 use crate::clavis::ClavisRack;
 use crate::elektra::ElektraRack;
+use crate::fulgur::FulgurRack;
 use crate::klasma::KlasmaRack;
 use crate::gravis::GravisRack;
 use crate::diffuser::{Diffuser, VeilSpec};
@@ -93,6 +94,7 @@ pub struct Engine {
     clavis: Option<Box<ClavisRack>>,
     /// ELEKTRA's Baxandall EQ, envelope Auto-Wah, 4-stage optical phaser, BBD chorus, amp/cab & Suitcase autopan (lazy).
     elektra: Option<Box<ElektraRack>>,
+    pub(crate) fulgur: Option<Box<FulgurRack>>,
     /// KLASMA's bus rack (multiband up/down compression, width, bass mono, clipper).
     klasma: Option<Box<KlasmaRack>>,
     /// GRAVIS's pickup circuit, active preamp, compressor, drive, bass amp and cabinet (lazy).
@@ -143,6 +145,7 @@ impl Engine {
             volta: VoltaRack::new(sr_real),
             clavis: None,
             elektra: None,
+            fulgur: None,
             klasma: None,
             gravis: None,
             voices,
@@ -354,6 +357,8 @@ impl Engine {
             self.ensure_chorus();
         } else if id == ELEKTRA_BASE + EL_ENABLE && value > 0.5 {
             self.ensure_elektra();
+        } else if id == FULGUR_BASE + FG_ENABLE && value > 0.5 {
+            self.ensure_fulgur();
         } else if id == KLASMA_BASE + KL_ENABLE && value > 0.5 {
             self.ensure_klasma();
         } else if id == GRAVIS_BASE + GV_ENABLE && value > 0.5 {
@@ -400,6 +405,16 @@ impl Engine {
         let sr = self.sr;
         for v in self.voices.iter_mut() {
             v.ensure_chorus(sr);
+        }
+    }
+
+    fn ensure_fulgur(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_fulgur(sr);
+        }
+        if self.fulgur.is_none() {
+            self.fulgur = Some(Box::new(FulgurRack::new(sr)));
         }
     }
 
@@ -738,6 +753,9 @@ impl Engine {
             if let Some(e) = self.elektra.as_deref_mut() {
                 e.clear();
             }
+            if let Some(g) = self.fulgur.as_deref_mut() {
+                g.clear();
+            }
             if let Some(k) = self.klasma.as_deref_mut() {
                 k.clear();
             }
@@ -907,13 +925,16 @@ impl Engine {
         if ElektraRack::active(&self.params) && self.elektra.is_none() {
             self.elektra = Some(Box::new(ElektraRack::new(self.sr)));
         }
+        if FulgurRack::active(&self.params) && self.fulgur.is_none() {
+            self.fulgur = Some(Box::new(FulgurRack::new(self.sr)));
+        }
         if KlasmaRack::active(&self.params) && self.klasma.is_none() {
             self.ensure_klasma();
         }
         if GravisRack::active(&self.params) && self.gravis.is_none() {
             self.gravis = Some(Box::new(GravisRack::new(self.sr)));
         }
-        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, klasma, gravis, .. } = self;
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, fulgur, klasma, gravis, .. } = self;
         let mut active_cnt = 0u32;
         orch.clear_bus(frames);
         let mut clavis_bus = clavis.as_deref_mut().map(|r| {
@@ -964,6 +985,11 @@ impl Engine {
         if ElektraRack::active(params) {
             if let Some(er) = elektra.as_deref_mut() {
                 er.process(scratch, frames, nch, params);
+            }
+        }
+        if FulgurRack::active(params) {
+            if let Some(fr) = fulgur.as_deref_mut() {
+                fr.process(scratch, frames, nch, params);
             }
         }
         if KlasmaRack::active(params) {
@@ -1017,7 +1043,13 @@ impl Engine {
 
         // Soft clip on the way out: a synth stacking 32 voices × 16 unison will hit the rails,
         // and a gentle saturation is far kinder than a hard digital clip.
+        // (A FULGUR take rendered alone for render-ahead skips it: the two halves are summed
+        // first and the same curve applied once — `tanhFast` in fulgurClips.ts.)
+        let split_take = FulgurRack::active(params) && params.get(FULGUR_BASE + FG_TAKE) > 0.5;
         for c in 0..nch {
+            if split_take {
+                break;
+            }
             for s in 0..frames {
                 let x = scratch[c][s];
                 scratch[c][s] = crate::filter::tanh_fast(x * 0.85);
