@@ -8,6 +8,9 @@ import * as DM from '../../../services/gamerNet/games/dominoes';
 import type { BoardProps } from './TableGame';
 import { FeltTable } from '../cards/VenueBackdrop';
 import { useParlorLook } from '../../../services/gamerNet/cosmetics/store';
+import { playSfx } from '../../../services/gamerNet/sfx/parlorSfx';
+import { toCell } from '../../../services/gamerNet/rhythm/checkersGroove';
+import { GrooveHud, GrooveLayer, useGrooveSession } from './RhythmCheckers';
 
 /** Crisp layered Staunton SVG chess pieces (ivory white with warm gold shadow vs obsidian black with silver trim). */
 function ChessPieceSvg({ color, type }: { color: 'w' | 'b'; type: 'k' | 'q' | 'r' | 'b' | 'n' | 'p' }) {
@@ -113,7 +116,9 @@ export function ChessBoard({ state, you, myTurn, names, onMove }: BoardProps) {
       onMove({ from: sel, to: sq }); setSel(null); return;
     }
     const p = c.get(sq as Square);
-    setSel(p && p.color === (you === 0 ? 'w' : 'b') ? sq : null);
+    const pick = p && p.color === (you === 0 ? 'w' : 'b') ? sq : null;
+    if (pick && pick !== sel) playSfx('tick');
+    setSel(pick);
   };
   return (
     <div className="mx-auto max-w-[min(92vw,580px)]">
@@ -173,9 +178,11 @@ export function ChessBoard({ state, you, myTurn, names, onMove }: BoardProps) {
 }
 
 // ── checkers ─────────────────────────────────────────────────────────────────────
-export function CheckersBoard({ state, you, myTurn, names, onMove }: BoardProps) {
+export function CheckersBoard({ state, you, myTurn, names, onMove, rhythm }: BoardProps) {
   const st = JSON.parse(state) as CK.CheckersState;
   const legal = useMemo(() => CK.legalMoves(st), [state]); // eslint-disable-line react-hooks/exhaustive-deps
+  const landings = useMemo(() => (myTurn ? [...new Set(legal.map(m => m[m.length - 1]))].map(sq => toCell(sq, you)) : []), [legal, myTurn, you]);
+  const groove = useGrooveSession(rhythm, landings);
   const [path, setPath] = useState<number[]>([]);
   const fitting = legal.filter(m => path.every((x, i) => m[i] === x));
   const nextSteps = path.length ? fitting.filter(m => m.length > path.length).map(m => m[path.length]) : [];
@@ -187,16 +194,22 @@ export function CheckersBoard({ state, you, myTurn, names, onMove }: BoardProps)
       const np = [...path, sq];
       const exact = legal.filter(m => m.length === np.length && m.every((x, i) => x === np[i]));
       const longer = legal.filter(m => m.length > np.length && m.every((x, i) => m[i] === x));
-      if (exact.length && !longer.length) { onMove(np); setPath([]); } else setPath(np);
+      if (exact.length && !longer.length) {
+        if (groove) groove.judge(toCell(sq, you), Math.abs(np[0] - np[1]) > 9 ? np.length - 1 : 0);
+        onMove(np); setPath([]);
+      } else { playSfx('tick'); setPath(np); }
       return;
     }
+    if (starts.has(sq) && path[0] !== sq) playSfx('tick');
     setPath(starts.has(sq) ? [sq] : []);
   };
   const order = Array.from({ length: 64 }, (_, i) => (you === 1 ? 63 - i : i));
   return (
     <div className="mx-auto max-w-[min(92vw,580px)]">
+      {rhythm && <GrooveHud session={groove} rhythm={rhythm} />}
       {P.top}
       <div className="my-2.5 rounded-2xl border-2 border-amber-500/35 bg-gradient-to-br from-[#3f2314] via-[#26140b] to-[#170c06] p-2.5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-3.5">
+        <div className="relative">
         <div className="grid aspect-square grid-cols-8 grid-rows-8 overflow-hidden rounded-lg ring-1 ring-amber-200/30" data-testid="checkers-board">
           {order.map(sq => {
             const r = Math.floor(sq / 8), c = sq % 8, dark = (r + c) % 2 === 1, ch = st.b[sq];
@@ -230,6 +243,8 @@ export function CheckersBoard({ state, you, myTurn, names, onMove }: BoardProps)
               </button>
             );
           })}
+        </div>
+        {groove && !rhythm?.ended && <GrooveLayer session={groove} myTurn={myTurn} />}
         </div>
       </div>
       {P.bottom}

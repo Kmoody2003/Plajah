@@ -60,6 +60,8 @@ export interface FediversePost {
   authorDisplayName: string;
   authorAvatarUrl?: string;
   authorDid?: string;             // Bluesky DID
+  /** Bluesky: the viewer's follow record for the author (present = already following). */
+  authorFollowUri?: string;
   authorVerified?: boolean;       // Bluesky verification badge (app.bsky.actor.defs#verificationState)
   authorIsLive?: boolean;         // Bluesky live status (app.bsky.actor.status#live)
   content: string;                // may contain HTML (Mastodon) or plain text

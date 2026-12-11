@@ -53,6 +53,36 @@ blueskyClientRouter.get('/public/feed', async (req: Request, res: Response) => {
   }
 });
 
+// Public thread (no account): the replies under a Discover-feed post, read inline in Social. Same label filter as
+// the public feed; short cache per post so a busy thread isn't refetched by every viewer.
+const threadCache = new Map<string, { at: number; body: unknown }>();
+blueskyClientRouter.get('/public/thread', async (req: Request, res: Response) => {
+  const uri = str(req.query.uri, 400); if (!uri || !AT_URI.test(uri)) return bad(res, 'valid at:// uri required');
+  const hit = threadCache.get(uri);
+  if (hit && Date.now() - hit.at < 60_000) { res.set('Cache-Control', 'public, max-age=30'); return res.json(hit.body); }
+  try {
+    const r = await fetch(`https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=4&parentHeight=0`, { signal: AbortSignal.timeout(10_000) });
+    if (r.status === 400 || r.status === 404) return res.status(404).json({ error: 'That post is no longer available', code: 'NOT_FOUND' });
+    if (!r.ok) throw new Error(`Bluesky ${r.status}`);
+    const data: any = await r.json();
+    const root = data?.thread;
+    const isPost = (n: any) => n && n.$type === 'app.bsky.feed.defs#threadViewPost' && n.post && !hasHiddenLabel(n.post);
+    if (!isPost(root)) return res.status(404).json({ error: 'That post is no longer available', code: 'NOT_FOUND' });
+    const map = (p: any) => ({ ...mapPostView(p, 'public'), isLiked: false, isReposted: false, isBookmarked: false });
+    const walk = (nodes: any[] | undefined): any[] => (nodes ?? []).filter(isPost)
+      .map(n => ({ post: map(n.post), replies: walk(n.replies) }))
+      .sort((a, b) => (b.post.likeCount + b.post.replyCount) - (a.post.likeCount + a.post.replyCount));
+    const body = { parents: [], post: map(root.post), replies: walk(root.replies) };
+    if (threadCache.size > 500) threadCache.clear();
+    threadCache.set(uri, { at: Date.now(), body });
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json(body);
+  } catch (e: any) {
+    if (hit) return res.json(hit.body);
+    res.status(502).json({ error: e?.message ?? 'Bluesky is unreachable' });
+  }
+});
+
 const ACTOR = /^(@?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+|did:[a-z]+:[\w.:%-]{1,200})$/i;
 const AT_URI = /^at:\/\/[\w.:%-]+\/[\w.]+\/[\w.~-]+$/;
 const FILTERS: AuthorFeedFilter[] = ['posts_with_replies', 'posts_no_replies', 'posts_with_media', 'posts_and_author_threads'];

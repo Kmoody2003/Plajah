@@ -149,8 +149,8 @@ export async function renderGroove(
 
   for (const track of instrumentTracks) {
     if (anySolo && !track.solo) continue;
-    // VOX is not in the realtime engine yet: counted as skipped rather than bounced as an ONDA patch
-    if (track.instrument?.type === 'vox') { skippedInstruments++; continue; }
+    // VOX clips print as whole rendered phrases (voxClips.ts, below), not through a synth voice
+    if (track.instrument?.type === 'vox') continue;
     try {
       const inst = await Instrument.create(offline, {
         onError: (m) => console.warn('[beats] offline instrument error', track.name, m),
@@ -251,6 +251,21 @@ export async function renderGroove(
     }
   }
 
+  // ── VOX: every clip rendered whole first (the same renders the live transport plays) ──
+  let voxClips: import('../instruments/voice/voxClips').VoxClipCache | null = null;
+  let voxMod: typeof import('../instruments/voice/voxClips') | null = null;
+  if (doc.arrangement.some((t) => t.kind === 'instrument' && t.instrument?.type === 'vox' && !t.mute && t.clips.some((c) => c.notes?.length))) {
+    try {
+      voxMod = await import('../instruments/voice/voxClips');
+      voxClips = new voxMod.VoxClipCache(1000);
+      await voxClips.prepare(offline, doc, (b) => tempo.beatToSec(b));
+    } catch (e) {
+      console.warn('[beats] VOX clips failed to render', e);
+      voxClips = null;
+      skippedInstruments++;
+    }
+  }
+
   const scheduler = new StepScheduler({
     doc: () => doc,
     toTime: (beats) => anchor + tempo.beatToSec(beats),
@@ -278,9 +293,15 @@ export async function renderGroove(
       voices.trigger(doc, padIdx, vel, when, gateSec, semiOffset, pan, undefined, skipChoke, mods);
       undoHit?.();
     },
-    startAudioClip: (track, clip, when, offset) =>
+    startAudioClip: (track, clip, when, offset) => {
+      if (track.kind === 'instrument') {
+        const a = voxClips?.get(offline, track, clip, (b) => tempo.beatToSec(b));
+        if (a && voxMod) voxMod.startVoxClipSource(offline, graph.trackDestination(track), a, when, offset, tempo.secBetween(clip.startBeats, clip.startBeats + clip.lengthBeats));
+        return;
+      }
       void startAudioClipSource(offline, graph, (k) => voices.getBuffer(k), track, clip, when, offset,
-        tempo.secBetween(clip.startBeats, clip.startBeats + clip.lengthBeats)),
+        tempo.secBetween(clip.startBeats, clip.startBeats + clip.lengthBeats));
+    },
     startInstrumentNote: () => { /* see RenderResult.skippedInstruments */ },
     paramLocks: (trackId, when, until, locks) => {
       const inst = instByTrackId.get(trackId);
@@ -360,6 +381,7 @@ export async function renderGroove(
   await airwindowsSettled(offline);
 
   const rendered = await offline.startRendering();
+  voxClips?.dispose();
   return { blob: encodeWav(rendered, opts.bitDepth ?? 24), buffer: rendered, seconds, skippedInstruments };
 }
 

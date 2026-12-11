@@ -1,6 +1,7 @@
 // Parlor style store (browser): what's equipped, Parlor XP and wins per skin. Kept on this device and, for signed-in
 // players, synced to their account (./cloud.ts). Their XP also never drops below what their Gamer Ledger proves.
 import { useEffect, useState } from 'react';
+import { GROOVE_TEMPOS } from '../rhythm/checkersGroove';
 import { DECK_SKINS, VENUES, XP, isUnlocked, skinById, venueById, tierOf, type DeckSkin, type ParlorProgress, type SkinTier, type Venue } from './catalog';
 
 const KEY = 'plajah.parlor.style.v1';
@@ -15,9 +16,11 @@ export interface StyleState extends ParlorProgress {
   chosenAt: number;
   /** Account this device's progress belongs to ('' = played signed out, claimed by the next sign-in). */
   owner: string;
+  /** Best Rhythm Checkers score per tempo; synced, higher score wins. */
+  groove: Record<string, number>;
 }
 
-export const blankStyle = (): StyleState => ({ skin: 'parlor', venue: 'grand-parlor', xp: 0, skinWins: {}, ledgerXp: 0, chosenAt: 0, owner: '' });
+export const blankStyle = (): StyleState => ({ skin: 'parlor', venue: 'grand-parlor', xp: 0, skinWins: {}, ledgerXp: 0, chosenAt: 0, owner: '', groove: {} });
 const blank = blankStyle;
 
 export function readStyle(): StyleState {
@@ -49,6 +52,16 @@ export function recordParlor(kind: 'play' | 'win' | 'lesson') {
   const skinWins = kind === 'win' ? { ...s.skinWins, [s.skin]: (s.skinWins[s.skin] ?? 0) + 1 } : s.skinWins;
   write({ ...s, xp, skinWins });
 }
+
+/** Keep a Rhythm Checkers score if it beats this tempo's best. Returns true for a new best. */
+export function recordGroove(tempo: string, score: number): boolean {
+  const s = readStyle();
+  const n = Math.floor(score);
+  if (!GROOVE_TEMPOS.some(t => t.id === tempo) || !(n > 0) || n <= (s.groove?.[tempo] ?? 0)) return false;
+  write({ ...s, groove: { ...s.groove, [tempo]: n } });
+  return true;
+}
+export const grooveBest = (tempo: string, s = readStyle()) => s.groove?.[tempo] ?? 0;
 
 /** Ledger floor: verified parlor plays and wins (from GET /api/gamer/me). */
 export function applyLedger(games: Record<string, { wins: number; losses: number; draws: number }>, localPlays = 0) {

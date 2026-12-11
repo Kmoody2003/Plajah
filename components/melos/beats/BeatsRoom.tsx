@@ -94,6 +94,7 @@ import { InstrumentPanel } from './instrument/InstrumentPanel';
 import { KeraPanel } from './instrument/KeraPanel';
 import { VelaPanel } from './instrument/VelaPanel';
 import { BajoPanel } from './instrument/BajoPanel';
+import { VoxPanel } from './instrument/VoxPanel';
 import { AuraPanel } from './instrument/AuraPanel';
 import { VoltaPanel } from './instrument/VoltaPanel';
 import { ClavisPanel } from './instrument/ClavisPanel';
@@ -1361,6 +1362,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           const close = () => setOpenInstrumentId(null);
           if (t.instrument?.type === 'kera') return <KeraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'bajo') return <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'vox') return <VoxPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'aura') return <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'volta') return <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'clavis') return <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
@@ -2031,6 +2033,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             const close = () => setOpenInstrumentId(null);
             return t.instrument?.type === 'kera' ? <KeraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'bajo' ? <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'vox' ? <VoxPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'aura' ? <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
@@ -2175,6 +2178,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         const close = () => setOpenInstrumentId(null);
         const body = t.instrument?.type === 'kera' ? <KeraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'bajo' ? <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'vox' ? <VoxPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'aura' ? <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />

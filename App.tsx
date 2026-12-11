@@ -353,9 +353,11 @@ import {
 const DEFAULT_BOTTOM_TABS = [
   { id: 'MUSIC',     icon: Music2,        label: 'Chora'  },
   { id: 'VIDEOS',    icon: VideoIcon,     label: 'Reello' },
-  { id: 'DASHBOARD', icon: Home,          label: 'Home'   },
+  // Home is Plajah Social — the main street and the entry point, same as desktop (12-05).
+  // Front Row moves to the far slot so it's still one tap away.
+  { id: 'FEED',      icon: Home,          label: 'Home'   },
   { id: 'CHAT',      icon: MessageSquare, label: 'Chat'   },
-  { id: 'FEED',      icon: Rss,           label: 'Social' },
+  { id: 'DASHBOARD', icon: Sparkles,      label: 'Front Row' },
 ];
 // The education bar is ROLE-AWARE. One bar for every school account meant a teacher and a
 // twelve-year-old got the identical five tabs, so neither got the one thing they open the app

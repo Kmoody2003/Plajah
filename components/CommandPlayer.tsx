@@ -718,7 +718,9 @@ const CommandPlayer: React.FC<CommandPlayerProps> = (props) => {
           artist,
           albumTitle: p.currentAlbum?.title,
           imageUrl: cover,
-          contentUrl: (p.currentTrack as any)?.audioUrl || (p.currentTrack as any)?.fileUrl || (p.currentTrack as any)?.url,
+          contentUrl: p.currentVideo
+            ? ((p.currentVideo as any).videoUrl || (p.currentVideo as any).url)
+            : ((p.currentTrack as any)?.url || (p.currentTrack as any)?.audioUrl),
           mediaType: p.currentVideo ? 'video' : 'audio',
         }}
       />

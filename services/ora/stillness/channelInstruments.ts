@@ -636,8 +636,8 @@ export const CHANNEL_RIGS: Record<ChannelRigId, ChannelRigSpec> = {
     floor: 46,
     gain: 0.78,
     pan: 0.12,
-    reverbSend: 0.6,
-    echoSend: 0.26,
+    reverbSend: 0.95, // wetter, sits in the hall (was 0.6 and read dry)
+    echoSend: 0.32,
     knob: 'solo',
     buildParams: (opts) => lyraWithOverrides('lyra-rnb-midnight-sax', {
       [LY.BRIGHTNESS]: 0.34 + clamp01(opts?.brightness ?? 0.4) * 0.12,
@@ -645,7 +645,7 @@ export const CHANNEL_RIGS: Record<ChannelRigId, ChannelRigSpec> = {
       [LY.DRIVE]: 0.06,       // no honk
       [LY.EXCITE_HARD]: 0.52, // a supported, centred reed
       [LY.ATTACK]: 0.12,      // a soft tongue, so the note speaks at once
-      [LY.VIB_DEPTH]: 0.3,
+      [LY.VIB_DEPTH]: 0.2,     // narrower vibrato reads as steadier pitch
       [LY.VIB_DELAY]: 0.3,    // straight, then the vibrato opens on long notes
       [LY.LEGATO]: 1,
     }),
@@ -671,9 +671,9 @@ export const CHANNEL_RIGS: Record<ChannelRigId, ChannelRigSpec> = {
     name: 'Kargyraa Monk Chant (CANTUS)',
     performer: 'The Schola (CANTUS)',
     engine: 'vela',
-    ceiling: 45,
+    ceiling: 52,
     floor: 31,
-    gain: 0.3,
+    gain: 0.5,
     pan: 0.0,
     reverbSend: 0.55,
     echoSend: 0.0,
@@ -685,9 +685,9 @@ export const CHANNEL_RIGS: Record<ChannelRigId, ChannelRigSpec> = {
     name: 'Overtone Chant (CANTUS)',
     performer: 'The Schola (CANTUS)',
     engine: 'vela',
-    ceiling: 45,
+    ceiling: 52,
     floor: 31,
-    gain: 0.26,
+    gain: 0.44,
     pan: 0.0,
     reverbSend: 0.6,
     echoSend: 0.0,

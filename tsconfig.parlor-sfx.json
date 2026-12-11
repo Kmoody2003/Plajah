@@ -1,0 +1,24 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "services/gamerNet/sfx/parlorSfx.ts",
+    "services/gamerNet/sfx/tableSfx.ts",
+    "services/gamerNet/sfx/useTableSfx.ts",
+    "services/gamerNet/rhythm/checkersGroove.ts",
+    "services/gamerNet/rhythm/grooveEngine.ts",
+    "components/games/table/RhythmCheckers.tsx",
+    "components/games/table/TableBoards.tsx",
+    "components/games/table/TableGame.tsx",
+    "components/games/table/SoloTable.tsx",
+    "components/games/solo/SolitaireGame.tsx",
+    "components/games/solo/BlackjackGame.tsx",
+    "tests/parlorSfxRhythm.test.ts",
+    "services/gamerNet/cosmetics/sync.ts",
+    "services/gamerNet/cosmetics/store.ts",
+    "services/gamerNet/cosmetics/cloud.ts",
+    "tests/parlorSync.test.ts"
+  ]
+}

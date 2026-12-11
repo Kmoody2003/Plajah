@@ -2,7 +2,7 @@
 // local play against the CPU and server-refereed online matches (quick match, invite code, rematch). The rules
 // modules in services/gamerNet/games are shared with the server, so the board only offers moves the referee accepts.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Cpu, Globe, GraduationCap, Lightbulb, Palette, Sparkles, Trophy, Users } from 'lucide-react';
+import { Cpu, Globe, GraduationCap, Lightbulb, Music2, Palette, Sparkles, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
 import { gamer, isSignedIn, failed, type MatchView } from '../../../services/gamerNet/client';
 import { tableGame } from '../../../services/gamerNet/games/table';
 import { ChessBoard, CheckersBoard, DominoTable } from './TableBoards';
@@ -23,6 +23,10 @@ import ParlorLocker from '../cards/ParlorLocker';
 import { applyLedger, recordParlor, useNitro, useParlorLook } from '../../../services/gamerNet/cosmetics/store';
 import { NitroBurst, NitroToggle } from '../cards/NitroBurst';
 import { startParlorSync } from '../../../services/gamerNet/cosmetics/cloud';
+import { useSfxPrefs } from '../../../services/gamerNet/sfx/parlorSfx';
+import { useTableSfx } from '../../../services/gamerNet/sfx/useTableSfx';
+import type { RhythmSettings } from './RhythmCheckers';
+import type { GrooveTempo } from '../../../services/gamerNet/rhythm/checkersGroove';
 import GameInviteSheet from '../together/GameInviteSheet';
 import { auth } from '../../../services/firebase';
 
@@ -31,7 +35,7 @@ const GAME_EMBLEM: Record<string, string> = {
   chess: '♞', checkers: '⛀', dominoes: '🁫', spades: '♠', euchre: '♣', bidwhist: '♦', tunk: '🃏', holdem: '♠', hearts: '♥',
 };
 
-export interface BoardProps { game: string; state: string; you: 0 | 1; myTurn: boolean; names: [string, string]; onMove(move: unknown): void }
+export interface BoardProps { game: string; state: string; you: 0 | 1; myTurn: boolean; names: [string, string]; onMove(move: unknown): void; rhythm?: RhythmSettings | null }
 
 function Board(p: BoardProps) {
   if (p.game === 'chess') return <ChessBoard {...p} />;
@@ -74,6 +78,9 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
   const look = useParlorLook();
   const [nitro, setNitro] = useNitro();
   const cpuGame = useRef(0);
+  const [sfx, setSfx] = useSfxPrefs();
+  const [rhythmOn, setRhythmOn] = useState(false);
+  const [tempo, setTempo] = useState<GrooveTempo>('groove');
   // Signed-in players: verified ledger plays set a floor under Parlor XP, so the look follows them across devices.
   useEffect(() => { startParlorSync(); }, []);
   useEffect(() => { if (!isSignedIn()) return; void gamer.me().then(r => { if (!failed(r)) applyLedger(r.profile.games ?? {}, r.profile.localPlays ?? 0); }); }, []);
@@ -83,7 +90,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
   const localOutcome = local ? g.outcome(local) : null;
   const localTurn = local && !localOutcome ? g.seatToMove(local) : -1;
   const recorded = useRef(false);
-  const startCpu = () => { recorded.current = false; cpuGame.current += 1; setLocal(g.initial()); setScreen('cpu'); };
+  const startCpu = (rhythm = rhythmOn) => { setRhythmOn(rhythm && g.id === 'checkers'); recorded.current = false; cpuGame.current += 1; setLocal(g.initial()); setScreen('cpu'); };
   const localView = local ? (g.viewFor ? g.viewFor(local, 0) : local) : '';
   const cpuTip = useMemo(() => (coach && screen === 'cpu' && localView && localTurn === 0 ? tipFor(g.id, localView, 0) : ''), [coach, screen, localView, localTurn, g.id]);
   const localMove = (mv: unknown) => { if (localTurn !== 0) return; const n = g.apply(local, 0, mv); if (n) setLocal(n); };
@@ -235,6 +242,20 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
 
   const names = useMemo<[string, string]>(() => (m?.cards?.length ? [m.cards[0]?.name || 'Player', m.cards[1]?.name || 'Waiting…'] : ['You', 'CPU']), [m?.cards]);
 
+  // ───────────── sound
+  const outcomeFor = (winner: number | null | undefined, draw: boolean, me: number) => (draw || winner === null || winner === undefined ? 'tie' : winner === me ? 'win' : 'lose') as 'win' | 'lose' | 'tie';
+  useTableSfx({
+    game: g.id,
+    view: screen === 'cpu' ? localView : screen === 'online' && m && m.status !== 'waiting' && you >= 0 ? m.state : '',
+    myTurn: screen === 'online' ? myTurn : localTurn === 0,
+    pingTurn: screen === 'online',
+    result: screen === 'cpu' && localOutcome ? outcomeFor(localOutcome.winnerSeat, localOutcome.draw, 0) : screen === 'online' && m?.status === 'done' && you >= 0 ? outcomeFor(m.winnerSeat, m.winnerSeat === null, you) : null,
+    resultKey: screen === 'cpu' && localOutcome ? `cpu-${cpuGame.current}` : screen === 'online' && m?.status === 'done' ? `online-${matchId}` : '',
+  });
+  const rhythm: RhythmSettings | null = g.id === 'checkers' && rhythmOn && screen !== 'lobby'
+    ? { tempo, onTempo: setTempo, ended: screen === 'cpu' ? !!localOutcome : m?.status === 'done' }
+    : null;
+
   const endLine = (winnerSeat: number | null | undefined, draw: boolean, me: number, reason?: string) => {
     if (draw || winnerSeat === null || winnerSeat === undefined) return 'Draw';
     const won = winnerSeat === me;
@@ -271,6 +292,8 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
         <div className="ml-auto flex min-w-0 shrink items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:shrink-0 sm:gap-2 sm:overflow-visible [&::-webkit-scrollbar]:hidden">
           {howTo(g.id) && <button type="button" onClick={() => setLearn(true)} aria-label="How to play" title="How to play" className="tap-chip inline-flex items-center gap-1.5 rounded-full border border-sky-300/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-100 hover:bg-sky-500/25"><GraduationCap size={14} /><span className="hidden sm:inline">Rules</span></button>}
           {screen === 'cpu' && <button type="button" onClick={() => setCoach(v => !v)} aria-pressed={coach} data-testid="coach-toggle" className={`tap-chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${coach ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100' : 'border-white/15 bg-black/40 text-white/70'}`}><Lightbulb size={14} /><span className="hidden sm:inline">Coach {coach ? 'on' : 'off'}</span></button>}
+          {g.id === 'checkers' && screen !== 'lobby' && <button type="button" onClick={() => setRhythmOn(v => !v)} aria-pressed={rhythmOn} data-testid="rhythm-toggle" title="Rhythm mode: time your moves to the beat" className={`tap-chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold ${rhythmOn ? 'border-fuchsia-400/60 bg-fuchsia-500/25 text-fuchsia-100' : 'border-white/15 bg-black/40 text-white/70'}`}><Music2 size={14} /><span className="hidden sm:inline">Rhythm {rhythmOn ? 'on' : 'off'}</span></button>}
+          <button type="button" onClick={() => setSfx({ on: !sfx.on })} aria-pressed={sfx.on} aria-label={sfx.on ? 'Mute table sounds' : 'Turn table sounds on'} title={sfx.on ? 'Sound on' : 'Sound off'} data-testid="sfx-toggle" className={`tap-chip inline-flex items-center rounded-full border px-2 py-1 text-xs font-bold ${sfx.on ? 'border-white/20 bg-black/40 text-white/85' : 'border-white/10 bg-black/40 text-white/45'}`}>{sfx.on ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
           <NitroToggle on={nitro} onChange={setNitro} />
           <button type="button" onClick={() => setLocker(true)} data-testid="style-open" title="Decks and tables" className="tap-chip inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-100 hover:bg-amber-500/25"><Palette size={14} /><span className="hidden sm:inline">Style</span></button>
           {look.venue.stage3d && <button
@@ -326,13 +349,22 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
               <span className="block truncate text-xs font-normal text-white/65">{look.skin.name} deck · {look.venue.name} · play to unlock more</span>
             </span>
           </button>
-          <button type="button" onClick={startCpu} className="flex items-center gap-3.5 rounded-2xl border border-amber-300/45 bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-500 px-4 py-3.5 text-left font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-105 active:scale-[0.99]">
+          <button type="button" onClick={() => startCpu(false)} className="flex items-center gap-3.5 rounded-2xl border border-amber-300/45 bg-gradient-to-r from-amber-400 via-amber-500 to-yellow-500 px-4 py-3.5 text-left font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-105 active:scale-[0.99]">
             <Cpu size={22} className="shrink-0" />
             <span>
               <span className="block text-base">Play vs CPU</span>
               <span className="block text-xs font-medium opacity-80">{g.partnered ? 'You and a CPU partner against two CPUs' : g.id === 'holdem' ? 'Practice table — play chips only, not rated' : g.id === 'hearts' ? 'You against three CPUs — not rated' : 'Practice table — not rated'}</span>
             </span>
           </button>
+          {g.id === 'checkers' && (
+            <button type="button" onClick={() => startCpu(true)} data-testid="rhythm-start" className="flex items-center gap-3.5 rounded-2xl border border-fuchsia-400/50 bg-gradient-to-r from-fuchsia-600/35 via-violet-600/30 to-cyan-600/30 px-4 py-3.5 text-left font-bold text-white shadow-lg shadow-fuchsia-500/15 backdrop-blur-md transition hover:brightness-110">
+              <Music2 size={22} className="shrink-0 text-fuchsia-200" />
+              <span>
+                <span className="block text-base">Rhythm Checkers vs CPU</span>
+                <span className="block text-xs font-normal text-white/75">Notes stream down the board · land your move on a note, on the beat, for combos</span>
+              </span>
+            </button>
+          )}
           {signedIn ? (
             <>
               {searching ? (
@@ -380,7 +412,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
           {localOutcome && (
             <div className="mx-auto mb-3.5 flex max-w-xl items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-black/60 px-4 py-3 shadow-xl backdrop-blur-md" data-testid="result">
               <span className="flex items-center gap-2 font-bold text-amber-100"><Sparkles size={16} className="text-amber-300" /> {endLine(localOutcome.winnerSeat, localOutcome.draw, 0, (localOutcome.detail as any)?.reason)}</span>
-              <button type="button" onClick={startCpu} className="rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-sm font-bold text-slate-950">Play again</button>
+              <button type="button" onClick={() => startCpu()} className="rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-sm font-bold text-slate-950">Play again</button>
             </div>
           )}
           {coach && !localOutcome && localTurn === 0 && cpuTip && (
@@ -388,7 +420,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
               <Lightbulb size={17} className="mt-0.5 shrink-0 text-emerald-300" /><span><b className="text-emerald-200">Coach: </b>{cpuTip}</span>
             </div>
           )}
-          <Board game={g.id} state={localView} you={0} myTurn={localTurn === 0} names={['You', 'CPU']} onMove={localMove} />
+          <Board game={g.id} state={localView} you={0} myTurn={localTurn === 0} names={['You', 'CPU']} onMove={localMove} rhythm={rhythm} />
         </div>
       )}
 
@@ -412,7 +444,7 @@ function PairTable({ gameId, onExit, onOpenLeaderboard, joinCode: arrivingCode }
             </div>
           )}
           {m && m.status !== 'waiting' && you >= 0 && (
-            <Board game={g.id} state={m.state} you={you as 0 | 1} myTurn={myTurn && !busy} names={names} onMove={onlineMove} />
+            <Board game={g.id} state={m.state} you={you as 0 | 1} myTurn={myTurn && !busy} names={names} onMove={onlineMove} rhythm={rhythm} />
           )}
           {matchId && m && m.status !== 'waiting' && <MatchTogether matchId={matchId} player={you >= 0} active={m.status === 'active'} myName={you >= 0 ? m.cards?.[you]?.name : undefined} />}
           {m?.status === 'active' && (

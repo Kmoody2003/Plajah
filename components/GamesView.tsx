@@ -11,6 +11,7 @@ import { takePendingPlayGame, PLAY_GAME_EVENT } from './ads/GameRailCard';
 import { inviteCodeFromUrl, takePendingJoin, JOIN_GAME_EVENT } from '../services/gamerNet/gameInvite';
 import type { GameId as KithGameId } from './kithParty/catalog';
 import { gamer, failed, isSignedIn, type GamerProfile } from '../services/gamerNet/client';
+import { useBackLayer } from '../hooks/useBackLayer';
 const KithParty = React.lazy(() => import('./kithParty/KithParty'));
 const EraClashFrame = React.lazy(() => import('./games/EraClashFrame'));
 const EraClash3DFrame = React.lazy(() => import('./games/EraClash3DFrame'));
@@ -222,6 +223,18 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
     }
   };
   launchRef.current = launchCatalogGame;
+
+  // Android Back inside the arcade steps back one screen at a time — out of the game to the
+  // arcade, out of a game's detail page, then back to the Home tab — before the Games view
+  // itself is left. A game's own menus register their own layers above these.
+  const gameOpen = !!(tableGameId || showTtt || liveGameKind || showEraClash || iframeGame || showEraClash3d || showFirstlight || showRavencrest || showKithParty);
+  useBackLayer(activeTab !== 'HOME_BASE' && !gameOpen, () => setActiveTab('HOME_BASE'));
+  useBackLayer(!!selectedDetailGame && !gameOpen, () => setSelectedDetailGame(null));
+  useBackLayer(gameOpen, () => {
+    setTableGameId(null); setShowTtt(false); setLiveGameKind(null); setShowEraClash(false);
+    setIframeGame(null); setShowEraClash3d(false); setShowFirstlight(false); setShowRavencrest(false);
+    setShowKithParty(false); setKithInitialGame(undefined);
+  });
 
   const handleLaunchGame = async (game: Game) => {
     if (isTicTacToe(game)) { setShowTtt(true); return; }

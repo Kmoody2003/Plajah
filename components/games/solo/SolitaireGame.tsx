@@ -2,6 +2,8 @@
 // selected and the next tap picks where it goes. Drag works on desktop too (optional). The parent page
 // supplies the header, back button and background; this renders only the felt and its controls.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { playSfxSeq, playSfx } from '../../../services/gamerNet/sfx/parlorSfx';
+import { blackjackSfx, solitaireSfx } from '../../../services/gamerNet/sfx/tableSfx';
 import * as K from '../../../services/gamerNet/games/solo/klondike';
 import { newSeed } from '../../../services/gamerNet/games/rng';
 import { SUIT_GLYPH } from '../../../services/gamerNet/games/cards';
@@ -72,6 +74,8 @@ export default function SolitaireGame({ coach = false, onResult }: SolitaireGame
   const [prefDraw, setPrefDraw] = useState<1 | 3>(1);
   const [s, setS] = useState<K.KlondikeState>(() => K.deal(newSeed(), 1));
   const [hist, setHist] = useState<K.KlondikeState[]>([]);
+  const prevS = useRef<K.KlondikeState | null>(null);
+  useEffect(() => { const names = solitaireSfx(prevS.current, s); prevS.current = s; if (names.length) playSfxSeq(names, 0.08); }, [s]);
   const [sel, setSel] = useState<Sel>(null);
   const [shownHint, setShownHint] = useState<K.Hint | null>(null);
   const [msg, setMsg] = useState<string | null>(null);

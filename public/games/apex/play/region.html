@@ -10,7 +10,7 @@
   <title>Plajah Motorsport: Apex · Pre-alpha</title>
   <link rel="icon" type="image/svg+xml" href="/games/apex/brand/apex-mark.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <style>
     /* Plajah design tokens (styles/plajah-ds.css): brand is theme-invariant */
     :root {
@@ -115,7 +115,7 @@
     }
     #bootSplash .bs-logo {
       display:block; width:100%; height:auto;
-      filter:drop-shadow(0 12px 38px rgba(0,0,0,.72)) drop-shadow(0 0 28px rgba(255,140,0,.22));
+      filter:drop-shadow(0 12px 38px rgba(0,0,0,.72)) drop-shadow(0 0 28px rgba(201,178,139,.18));
       animation:bsFloat 3.4s ease-in-out infinite alternate;
     }
     #bootSplash .bs-spinner-row {
@@ -193,9 +193,9 @@
     @keyframes bsShimmer { 0% { transform:translateX(-100%); } 100% { transform:translateX(220%); } }
     @keyframes bsDot { 0%, 80%, 100% { transform:scale(.65); opacity:.35; } 40% { transform:scale(1.25); opacity:1; } }
   </style>
-  <script type="module" crossorigin src="/games/apex/play/assets/region-C_PpXE6U.js"></script>
-  <link rel="modulepreload" crossorigin href="/games/apex/play/assets/ao-CJEUicL4.js">
-  <link rel="modulepreload" crossorigin href="/games/apex/play/assets/apexWebGpuAdapter-DZ8dOD_R.js">
+  <script type="module" crossorigin src="/games/apex/play/assets/region-BHl-ix4i.js"></script>
+  <link rel="modulepreload" crossorigin href="/games/apex/play/assets/ao-CILx14a3.js">
+  <link rel="modulepreload" crossorigin href="/games/apex/play/assets/apexWebGpuAdapter-CiPJ7vL8.js">
   <link rel="stylesheet" crossorigin href="/games/apex/play/assets/region-BamvQdch.css">
 </head>
 <body>
@@ -242,6 +242,7 @@
     <label class="sh-row"><span>Music volume <b id="musicVolVal" style="font-family:var(--font-mono);color:#ffd166;margin-left:6px">80%</b></span><input type="range" id="musicVol" min="0" max="1" step="0.02" value="0.8" /></label>
     <label class="sh-row"><span>Engine volume <b id="engVolVal" style="font-family:var(--font-mono);color:#00DAF3;margin-left:6px">75%</b></span><input type="range" id="engVol" min="0" max="1.5" step="0.02" value="0.75" /></label>
     <label class="sh-row"><span>SFX &amp; tyre volume <b id="sfxVolVal" style="font-family:var(--font-mono);color:#ff9e58;margin-left:6px">85%</b></span><input type="range" id="sfxVol" min="0" max="1.5" step="0.02" value="0.85" /></label>
+    <label class="sh-row"><span>Controller rumble <b id="rumbleAmtVal" style="font-family:var(--font-mono);color:#ff7ab8;margin-left:6px">100%</b></span><input type="range" id="rumbleAmt" min="0" max="1.5" step="0.05" value="1" /></label>
     <label class="sh-row"><span>Chora Radio ( [ / ] )</span><span style="display:flex;gap:6px;align-items:center"><button id="radioPrev" type="button">&lsaquo;</button><b id="radioLabel" style="font-size:11px;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Plajah FM</b><button id="radioNext" type="button">&rsaquo;</button></span></label>
     <label class="sh-row"><span>Radio host voices (device speech)</span><input type="checkbox" id="tHostVoice" /></label>
     <div class="sh-group">Driving</div>
@@ -251,6 +252,11 @@
     <label class="sh-row"><span>Racing line (L)</span><input type="checkbox" id="tLine" checked /></label>
     <label class="sh-row"><span>Braking assist</span><input type="checkbox" id="tBrkAssist" checked /></label>
     <label class="sh-row"><span>Steering assist</span><input type="checkbox" id="tStrAssist" checked /></label>
+    <label class="sh-row" title="Classic is the original handling. Arcade and Simulation drive the same tyre model: Arcade adds grip, stability that still lets you hold a drift, and counter-steer; Simulation is the tyre as it is."><span>Driving model</span><select id="driveModel"><option value="classic">Classic</option><option value="arcade">Arcade</option><option value="simulation">Simulation</option></select></label>
+    <label class="sh-row"><span>ABS (anti-lock brakes)</span><input type="checkbox" id="tAbs" checked /></label>
+    <label class="sh-row"><span>Traction control</span><input type="checkbox" id="tTcs" checked /></label>
+    <label class="sh-row"><span>Stability control (STM)</span><input type="checkbox" id="tStm" checked /></label>
+    <label class="sh-row" title="Assisted limits the steering lock to what the front tyres can use (pads and keys). Simulation gives full lock."><span>Steering</span><select id="driveSteering"><option value="assisted">Assisted</option><option value="simulation">Simulation</option></select></label>
     <div class="sh-group">Graphics</div>
     <label class="sh-row"><span>Render engine <b id="rendererBadge" style="font-family:var(--font-mono);color:#00DAF3;margin-left:4px">WebGPU</b></span><select id="rendererSel"><option value="webgpu">WebGPU + Playkit SSR</option><option value="webgl">WebGL2 (Legacy)</option></select></label>
     <div class="sh-row" id="siliconRow" style="font-size:11px"><span>Silicon &amp; NPU <b id="siliconBadge" style="font-family:var(--font-mono);color:#74e0bd;margin-left:4px">Probing…</b></span><button id="checkUpdateBtn" type="button" style="display:none">CHECK UPDATE</button></div>
@@ -290,6 +296,6 @@
     </details>
   </div>
   <div id="hud">loading…</div>
-  <div id="msg">loading terrain…</div>
+  <div id="msg">loading terrain…</div>
 </body>
 </html>

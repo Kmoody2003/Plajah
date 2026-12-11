@@ -24,6 +24,7 @@ import { LYRA_PRESETS } from '../instruments/lyra/presets';
 import { LYRA_MODEL_LABELS } from '../instruments/lyra/params';
 import { newLyraPatch, deserializeLyraPatch, applyLyraPreset, serializeLyraPatch } from '../instruments/lyra/patch';
 import { TONOS_PRESETS } from '../instruments/tonos/presets';
+import { VOX_GALLERY, galleryVoices, newVoxPatch, deserializeVoxPatch, serializeVoxPatch } from '../instruments/voice/voxStudio';
 import { TONOS_INSTRUMENTS, TONOS_REGIONS } from '../instruments/tonos/catalog';
 import { newTonosPatch, deserializeTonosPatch, applyTonosPreset, serializeTonosPatch } from '../instruments/tonos/patch';
 import {
@@ -214,6 +215,8 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: p.family,
       description: p.description || p.blurb,
     }));
+  } else if (type === 'vox') {
+    factory = VOX_GALLERY.map((p) => ({ id: `f_${p.id}`, name: p.name, category: galleryVoices(p) > 1 ? 'VOX groups' : 'VOX voices', description: p.blurb }));
   } else if (isOrchestra(type)) {
     const label = type === 'arco' ? 'ARCO Strings' : type === 'cornu' ? 'CORNU Brass' : 'AULOS Woodwinds';
     factory = presetsForOrchestra(type).map((p) => ({
@@ -323,6 +326,13 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const current = deserializeTonosPatch(t.instrument.patch);
     const next = current ? applyTonosPreset(current, preset) : newTonosPatch(preset);
     t.instrument.patch = serializeTonosPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'vox') {
+    const preset = VOX_GALLERY.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeVoxPatch(t.instrument.patch) ?? newVoxPatch();
+    t.instrument.patch = serializeVoxPatch({ ...current, presetId: preset.id, name: preset.name }) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (isSuite(type)) {

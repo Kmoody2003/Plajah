@@ -60,7 +60,7 @@ export interface MusicianStageControlsProps {
 }
 
 const INSTRUMENT_TYPES = new Set<string>([
-  'onda', 'kera', 'vela', 'cantus', 'ison', 'pneuma', 'bajo', 'aura', 'soma', 'lyra', 'tonos', 'volta',
+  'onda', 'kera', 'vela', 'cantus', 'ison', 'pneuma', 'bajo', 'aura', 'soma', 'lyra', 'tonos', 'volta', 'vox',
 ]);
 
 function roleForPlayer(playerId: string, instrument: string): FreshTakeRole {
