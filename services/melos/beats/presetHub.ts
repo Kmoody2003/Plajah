@@ -42,6 +42,8 @@ import {
   newClavisPatch, deserializeClavisPatch, applyClavisPreset, serializeClavisPatch,
 } from '../instruments/clavis/patch';
 import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
+import { KLASMA_PRESETS, KLASMA_CATEGORY_LABELS } from '../instruments/klasma/presets';
+import { newKlasmaPatch, deserializeKlasmaPatch, applyKlasmaPreset, serializeKlasmaPatch } from '../instruments/klasma/patch';
 import {
   newElektraPatch, deserializeElektraPatch, applyElektraPreset, serializeElektraPatch,
 } from '../instruments/elektra/patch';
@@ -200,6 +202,13 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: CLAVIS_CATEGORY_LABELS[p.category],
       description: p.description,
     }));
+  } else if (type === 'klasma') {
+    factory = KLASMA_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: KLASMA_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
   } else if (type === 'elektra') {
     factory = ELEKTRA_PRESETS.map((p) => ({
       id: `f_${p.id}`,
@@ -294,6 +303,13 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const current = deserializeClavisPatch(t.instrument.patch);
     const next = current ? applyClavisPreset(current, preset) : newClavisPatch(preset);
     t.instrument.patch = serializeClavisPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'klasma') {
+    const preset = KLASMA_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const next = t.instrument.patch ? applyKlasmaPreset(deserializeKlasmaPatch(t.instrument.patch), preset) : newKlasmaPatch(preset);
+    t.instrument.patch = serializeKlasmaPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'elektra') {

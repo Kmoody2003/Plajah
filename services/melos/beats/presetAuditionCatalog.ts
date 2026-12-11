@@ -9,6 +9,7 @@ import { FACTORY_PRESETS as ONDA_PRESETS } from '../instruments/onda/presets';
 import { VOLTA_PRESETS, VOLTA_CATEGORY_LABELS } from '../instruments/volta/presets';
 import { CLAVIS_PRESETS, CLAVIS_CATEGORY_LABELS } from '../instruments/clavis/presets';
 import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
+import { KLASMA_PRESETS, KLASMA_CATEGORY_LABELS } from '../instruments/klasma/presets';
 import { AURA_PRESETS, AURA_CATEGORY_LABELS } from '../instruments/aura/presets';
 import { A as AURA_A } from '../instruments/aura/params';
 import { BAJO_PRESETS } from '../instruments/bajo/presets';
@@ -47,6 +48,7 @@ export const AUDITION_ENGINES: AuditionEngineMeta[] = [
   { id: 'clavis', label: 'CLAVIS', shortRole: 'Concert Pianos, Pipe & B3 Organs', group: 'acoustic', accent: '#EAB308', defaultNote: 60 },
   { id: 'elektra', label: 'ELEKTRA', shortRole: 'Rhodes, Wurlitzer, Clavinet & CP-70', group: 'acoustic', accent: '#38BDF8', defaultNote: 60 },
   { id: 'aura', label: 'AURA', shortRole: 'Vintage Analog & Tape Poly', group: 'synth', accent: '#F472B6', defaultNote: 60 },
+  { id: 'klasma', label: 'KLASMA', shortRole: 'Growl, Wobble, Reese & Neuro Bass', group: 'synth', accent: '#A3E635', defaultNote: 36 },
   { id: 'bajo', label: 'BAJO', shortRole: 'Sub, 808 & Ghost-Gate Bass', group: 'synth', accent: '#FF6B35', defaultNote: 36 },
   { id: 'vela', label: 'VELA', shortRole: 'Modal Harmonic Synth', group: 'synth', accent: '#A78BFA', defaultNote: 60 },
   { id: 'cantus', label: 'CANTUS', shortRole: 'Vocal Overtone Choir', group: 'synth', accent: '#E879F9', defaultNote: 60 },
@@ -207,6 +209,21 @@ export function getAuditionCatalog(): AuditionPresetItem[] {
       tags: [p.category, 'piano', 'organ', 'keys', 'acoustic'],
       description: p.description || '',
       defaultNote: 60,
+      hasArp: false,
+      hasGate: false,
+    }));
+  }
+
+  for (const p of KLASMA_PRESETS) {
+    const cat = KLASMA_CATEGORY_LABELS[p.category] ?? p.category;
+    out.push(makeItem({
+      engine: 'klasma',
+      presetId: `f_${p.id}`,
+      name: p.name,
+      category: cat,
+      tags: [p.category, ...p.genres, 'bass', 'dubstep', 'drum and bass'],
+      description: p.description || '',
+      defaultNote: p.note,
       hasArp: false,
       hasGate: false,
     }));

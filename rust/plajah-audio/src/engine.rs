@@ -3,6 +3,7 @@
 use crate::aura::AuraRack;
 use crate::clavis::ClavisRack;
 use crate::elektra::ElektraRack;
+use crate::klasma::KlasmaRack;
 use crate::diffuser::{Diffuser, VeilSpec};
 use crate::bajo::BajoRack;
 use crate::lyra::LyraRack;
@@ -52,7 +53,7 @@ pub struct Engine {
     pub sr: f32,
     pub params: Params,
     pub matrix: ModMatrix,
-    voices: Vec<Voice>,
+    pub(crate) voices: Vec<Voice>,
     lfos: [Lfo; NUM_LFO],
     tables: Vec<WaveTable>,
     samples: SampleBank,
@@ -91,6 +92,8 @@ pub struct Engine {
     clavis: Option<Box<ClavisRack>>,
     /// ELEKTRA's Baxandall EQ, envelope Auto-Wah, 4-stage optical phaser, BBD chorus, amp/cab & Suitcase autopan (lazy).
     elektra: Option<Box<ElektraRack>>,
+    /// KLASMA's bus rack (multiband up/down compression, width, bass mono, clipper).
+    klasma: Option<Box<KlasmaRack>>,
 
     events: Vec<ScheduledEvent>,
     events_dirty: bool,
@@ -137,6 +140,7 @@ impl Engine {
             volta: VoltaRack::new(sr_real),
             clavis: None,
             elektra: None,
+            klasma: None,
             voices,
             lfos: [Lfo::default(); NUM_LFO],
             tables,
@@ -346,6 +350,8 @@ impl Engine {
             self.ensure_chorus();
         } else if id == ELEKTRA_BASE + EL_ENABLE && value > 0.5 {
             self.ensure_elektra();
+        } else if id == KLASMA_BASE + KL_ENABLE && value > 0.5 {
+            self.ensure_klasma();
         }
     }
 
@@ -382,6 +388,16 @@ impl Engine {
         let sr = self.sr;
         for v in self.voices.iter_mut() {
             v.ensure_chorus(sr);
+        }
+    }
+
+    fn ensure_klasma(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_klasma(sr);
+        }
+        if self.klasma.is_none() {
+            self.klasma = Some(Box::new(KlasmaRack::new(sr)));
         }
     }
 
@@ -543,6 +559,19 @@ impl Engine {
             }
         }
 
+        if self.params.get(KLASMA_BASE + KL_ENABLE) > 0.5 && self.params.get(KLASMA_BASE + KL_MONO) > 0.5 {
+            if let Some(v) = self.voices.iter_mut().find(|v| v.is_klasma() && !v.released) {
+                v.velocity = vel.clamp(0.0, 1.0);
+                v.voice_id = voice_id;
+                v.klasma_slur(note, vel);
+                return;
+            }
+            for v in self.voices.iter_mut() {
+                if v.is_klasma() {
+                    v.note_off();
+                }
+            }
+        }
         if self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 {
             let vmode = self.params.get(VOLTA_BASE + VL_VOICE_MODE).round() as u32;
             if vmode == 2 {
@@ -561,7 +590,10 @@ impl Engine {
                 }
             }
         }
-        let glide_from = if self.params.get(P_GLIDE) > 0.0005 || (self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 && self.params.get(VOLTA_BASE + VL_GLIDE) > 0.0005) {
+        let glide_from = if self.params.get(P_GLIDE) > 0.0005
+            || (self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 && self.params.get(VOLTA_BASE + VL_GLIDE) > 0.0005)
+            || (self.params.get(KLASMA_BASE + KL_ENABLE) > 0.5 && self.params.get(KLASMA_BASE + KL_GLIDE) > 0.0005)
+        {
             self.voices.iter().find(|v| v.active).map(|v| v.note)
         } else {
             None
@@ -667,6 +699,9 @@ impl Engine {
             }
             if let Some(e) = self.elektra.as_deref_mut() {
                 e.clear();
+            }
+            if let Some(k) = self.klasma.as_deref_mut() {
+                k.clear();
             }
         }
     }
@@ -831,7 +866,10 @@ impl Engine {
         if ElektraRack::active(&self.params) && self.elektra.is_none() {
             self.elektra = Some(Box::new(ElektraRack::new(self.sr)));
         }
-        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, .. } = self;
+        if KlasmaRack::active(&self.params) && self.klasma.is_none() {
+            self.ensure_klasma();
+        }
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, klasma, .. } = self;
         let mut active_cnt = 0u32;
         orch.clear_bus(frames);
         let mut clavis_bus = clavis.as_deref_mut().map(|r| {
@@ -841,6 +879,9 @@ impl Engine {
         for v in voices.iter_mut() {
             if v.active {
                 active_cnt += 1;
+                if let Some(k) = v.klasma.as_deref_mut() {
+                    k.song_beats = beats;
+                }
                 v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus(), clavis_bus.as_deref_mut());
             }
         }
@@ -879,6 +920,11 @@ impl Engine {
         if ElektraRack::active(params) {
             if let Some(er) = elektra.as_deref_mut() {
                 er.process(scratch, frames, nch, params);
+            }
+        }
+        if KlasmaRack::active(params) {
+            if let Some(kr) = klasma.as_deref_mut() {
+                kr.process(scratch, frames, nch, params);
             }
         }
         if LyraRack::active(params) {

@@ -14,6 +14,9 @@ pub mod devices;
 pub mod dsp;
 pub mod dynamics;
 pub mod master;
+pub mod slicer;
+#[cfg(test)]
+mod slicer_tests;
 
 use batch2::*;
 use batch3::*;
@@ -22,7 +25,7 @@ use master::*;
 use devices::*;
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 5; // 5: KLASMA slicer (sl_*)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.

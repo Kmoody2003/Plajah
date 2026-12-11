@@ -783,6 +783,10 @@ export class BeatsEngine {
           await import('../../instruments/clavis/patch');
         const patch = deserializeClavisPatch(track.instrument.patch);
         if (patch) applyClavisPatch(inst, patch);
+      } else if (track.instrument?.type === 'klasma' && track.instrument?.patch) {
+        const { deserializeKlasmaPatch, applyKlasmaPatch } =
+          await import('../../instruments/klasma/patch');
+        applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
       } else if (track.instrument?.type === 'elektra' && track.instrument?.patch) {
         const { deserializeElektraPatch, applyElektraPatch } =
           await import('../../instruments/elektra/patch');
@@ -1054,6 +1058,11 @@ export class BeatsEngine {
       const { deserializeClavisPatch, applyClavisPatch } = await import('../../instruments/clavis/patch');
       const patch = deserializeClavisPatch(track.instrument.patch);
       if (patch) applyClavisPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'klasma') {
+      const { deserializeKlasmaPatch, applyKlasmaPatch } = await import('../../instruments/klasma/patch');
+      applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
       return;
     }
     if (track.instrument.type === 'elektra') {

@@ -47,6 +47,11 @@ async function pushPatchToInstrument(inst: Instrument, track: ArrangeTrack): Pro
     if (p) applyClavisPatch(inst, p);
     return;
   }
+  if (type === 'klasma') {
+    const { deserializeKlasmaPatch, applyKlasmaPatch } = await import('../../instruments/klasma/patch');
+    applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
+    return;
+  }
   if (type === 'elektra') {
     const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
     const p = deserializeElektraPatch(track.instrument.patch);
