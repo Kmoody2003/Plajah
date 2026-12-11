@@ -44,6 +44,8 @@ import {
 import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
 import { KLASMA_PRESETS, KLASMA_CATEGORY_LABELS } from '../instruments/klasma/presets';
 import { newKlasmaPatch, deserializeKlasmaPatch, applyKlasmaPreset, serializeKlasmaPatch } from '../instruments/klasma/patch';
+import { GRAVIS_PRESETS, GRAVIS_CATEGORY_LABELS } from '../instruments/gravis/presets';
+import { newGravisPatch, deserializeGravisPatch, applyGravisPreset, serializeGravisPatch } from '../instruments/gravis/patch';
 import {
   newElektraPatch, deserializeElektraPatch, applyElektraPreset, serializeElektraPatch,
 } from '../instruments/elektra/patch';
@@ -216,6 +218,13 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: ELEKTRA_CATEGORY_LABELS[p.category],
       description: p.description,
     }));
+  } else if (type === 'gravis') {
+    factory = GRAVIS_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: GRAVIS_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
   } else if (isSuite(type)) {
     const bank = type === 'vela' ? VELA_PRESETS : presetsFor(type);
     factory = bank.map((p) => ({
@@ -318,6 +327,14 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const current = deserializeElektraPatch(t.instrument.patch);
     const next = current ? applyElektraPreset(current, preset) : newElektraPatch(preset);
     t.instrument.patch = serializeElektraPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'gravis') {
+    const preset = GRAVIS_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeGravisPatch(t.instrument.patch);
+    const next = current ? applyGravisPreset(current, preset) : newGravisPatch(preset);
+    t.instrument.patch = serializeGravisPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'soma') {

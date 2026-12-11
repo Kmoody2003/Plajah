@@ -792,6 +792,11 @@ export class BeatsEngine {
           await import('../../instruments/elektra/patch');
         const patch = deserializeElektraPatch(track.instrument.patch);
         if (patch) applyElektraPatch(inst, patch);
+      } else if (track.instrument?.type === 'gravis' && track.instrument?.patch) {
+        const { deserializeGravisPatch, applyGravisPatch } =
+          await import('../../instruments/gravis/patch');
+        const patch = deserializeGravisPatch(track.instrument.patch);
+        if (patch) applyGravisPatch(inst, patch);
       } else if (track.instrument?.type === 'soma' && track.instrument?.patch) {
         const { deserializeSomaPatch, applySomaPatch } =
           await import('../../instruments/soma/patch');
@@ -1069,6 +1074,12 @@ export class BeatsEngine {
       const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
       const patch = deserializeElektraPatch(track.instrument.patch);
       if (patch) applyElektraPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'gravis') {
+      const { deserializeGravisPatch, applyGravisPatch } = await import('../../instruments/gravis/patch');
+      const patch = deserializeGravisPatch(track.instrument.patch);
+      if (patch) applyGravisPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'soma') {

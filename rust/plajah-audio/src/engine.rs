@@ -4,6 +4,7 @@ use crate::aura::AuraRack;
 use crate::clavis::ClavisRack;
 use crate::elektra::ElektraRack;
 use crate::klasma::KlasmaRack;
+use crate::gravis::GravisRack;
 use crate::diffuser::{Diffuser, VeilSpec};
 use crate::bajo::BajoRack;
 use crate::lyra::LyraRack;
@@ -94,6 +95,8 @@ pub struct Engine {
     elektra: Option<Box<ElektraRack>>,
     /// KLASMA's bus rack (multiband up/down compression, width, bass mono, clipper).
     klasma: Option<Box<KlasmaRack>>,
+    /// GRAVIS's pickup circuit, active preamp, compressor, drive, bass amp and cabinet (lazy).
+    gravis: Option<Box<GravisRack>>,
 
     events: Vec<ScheduledEvent>,
     events_dirty: bool,
@@ -141,6 +144,7 @@ impl Engine {
             clavis: None,
             elektra: None,
             klasma: None,
+            gravis: None,
             voices,
             lfos: [Lfo::default(); NUM_LFO],
             tables,
@@ -352,6 +356,14 @@ impl Engine {
             self.ensure_elektra();
         } else if id == KLASMA_BASE + KL_ENABLE && value > 0.5 {
             self.ensure_klasma();
+        } else if id == GRAVIS_BASE + GV_ENABLE && value > 0.5 {
+            let sr = self.sr;
+            for v in self.voices.iter_mut() {
+                v.ensure_gravis(sr);
+            }
+            if self.gravis.is_none() {
+                self.gravis = Some(Box::new(GravisRack::new(sr)));
+            }
         }
     }
 
@@ -572,6 +584,32 @@ impl Engine {
                 }
             }
         }
+        // GRAVIS: one note per string. A note into the string already sounding is a hammer-on,
+        // pull-off or slide when legato is on and that note is held; otherwise the new pluck stops
+        // the old note (notes on other strings ring on until released).
+        if self.params.get(GRAVIS_BASE + GV_ENABLE) > 0.5 {
+            let s = crate::gravis::string_for(note, &self.params);
+            let legato = self.params.get(GRAVIS_BASE + GV_LEGATO) > 0.5;
+            let min_age = (self.sr * 0.04) as u32;
+            if legato {
+                let mut held = self.voices.iter_mut().filter_map(|v| v.gravis_held().map(|t| (t, v)));
+                if let (Some((t, v)), None) = (held.next(), held.next()) {
+                    let same = v.gravis_string() == Some(s);
+                    if t > min_age && (same || (note - v.note).abs() <= 7.0) && v.gravis_slur(note, vel) {
+                        v.note = note;
+                        v.velocity = vel.clamp(0.0, 1.0);
+                        v.voice_id = voice_id;
+                        return;
+                    }
+                }
+            }
+            for v in self.voices.iter_mut() {
+                if v.gravis_string() == Some(s) {
+                    v.gravis_choke();
+                }
+            }
+        }
+
         if self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 {
             let vmode = self.params.get(VOLTA_BASE + VL_VOICE_MODE).round() as u32;
             if vmode == 2 {
@@ -702,6 +740,9 @@ impl Engine {
             }
             if let Some(k) = self.klasma.as_deref_mut() {
                 k.clear();
+            }
+            if let Some(g) = self.gravis.as_deref_mut() {
+                g.clear();
             }
         }
     }
@@ -869,7 +910,10 @@ impl Engine {
         if KlasmaRack::active(&self.params) && self.klasma.is_none() {
             self.ensure_klasma();
         }
-        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, klasma, .. } = self;
+        if GravisRack::active(&self.params) && self.gravis.is_none() {
+            self.gravis = Some(Box::new(GravisRack::new(self.sr)));
+        }
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, klasma, gravis, .. } = self;
         let mut active_cnt = 0u32;
         orch.clear_bus(frames);
         let mut clavis_bus = clavis.as_deref_mut().map(|r| {
@@ -925,6 +969,11 @@ impl Engine {
         if KlasmaRack::active(params) {
             if let Some(kr) = klasma.as_deref_mut() {
                 kr.process(scratch, frames, nch, params, bps, beats);
+            }
+        }
+        if GravisRack::active(params) {
+            if let Some(gr) = gravis.as_deref_mut() {
+                gr.process(scratch, frames, nch, params);
             }
         }
         if LyraRack::active(params) {

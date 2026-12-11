@@ -8,6 +8,7 @@
 use crate::bajo::{wob_eval, WobbleFrame};
 use crate::chorus::ChorusVoice;
 use crate::bandstand::BandstandVoice;
+use crate::gravis::GravisVoice;
 use crate::clavis::ClavisVoice;
 use crate::elektra::ElektraVoice;
 use crate::klasma::KlasmaVoice;
@@ -164,6 +165,10 @@ pub struct Voice {
     pub(crate) bandstand: Option<Box<BandstandVoice>>,
     bandstand_rng: Rng,
     bandstand_active: bool,
+    /// GRAVIS physically modeled electric bass (lazy-allocated).
+    pub(crate) gravis: Option<Box<GravisVoice>>,
+    gravis_rng: Rng,
+    gravis_active: bool,
 }
 
 impl Voice {
@@ -217,6 +222,9 @@ impl Voice {
             bandstand: None,
             bandstand_rng: Rng((seed ^ 0x4241_4E44) | 1),
             bandstand_active: false,
+            gravis: None,
+            gravis_rng: Rng((seed ^ 0x4752_4156) | 1),
+            gravis_active: false,
             active: false,
             note: 60.0,
             velocity: 0.8,
@@ -285,6 +293,43 @@ impl Voice {
         if let Some(k) = self.klasma.as_deref_mut() {
             k.set_sample_rate(sr);
         }
+        if let Some(g) = self.gravis.as_deref_mut() {
+            g.set_sample_rate(sr);
+        }
+    }
+
+    pub fn ensure_gravis(&mut self, sr: f32) {
+        let g = self.gravis.get_or_insert_with(|| Box::new(GravisVoice::new(sr)));
+        g.set_sample_rate(sr);
+    }
+
+    /// GRAVIS: the string this voice's note sounds on, while it sounds.
+    pub fn gravis_string(&self) -> Option<usize> {
+        if !self.active || !self.gravis_active {
+            return None;
+        }
+        self.gravis.as_deref().and_then(|g| g.string())
+    }
+
+    /// GRAVIS: samples this note has been held, if it is held and sounding.
+    pub fn gravis_held(&self) -> Option<u32> {
+        if !self.active || !self.gravis_active || self.released {
+            return None;
+        }
+        self.gravis.as_deref().and_then(|g| g.held())
+    }
+
+    /// GRAVIS: another note landed on this string — stop it.
+    pub fn gravis_choke(&mut self) {
+        if let Some(g) = self.gravis.as_deref_mut() {
+            g.choke();
+        }
+        self.released = true;
+    }
+
+    /// GRAVIS: hammer-on / pull-off / slide to `note` on the sounding string.
+    pub fn gravis_slur(&mut self, note: f32, vel: f32) -> bool {
+        self.gravis.as_deref_mut().map(|g| g.slur(note, vel)).unwrap_or(false)
     }
 
     pub fn ensure_klasma(&mut self, sr: f32) {
@@ -577,6 +622,24 @@ impl Voice {
             kv.set_sample_rate(sr_hint);
             kv.trigger(note, self.velocity, p, glide_from, seed);
         }
+        self.gravis_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && !self.metallon_active
+            && !self.chorus_active
+            && !self.bandstand_active
+            && !self.klasma_active
+            && p.get(GRAVIS_BASE + GV_ENABLE) > 0.5;
+        if self.gravis_active {
+            let seed = self.gravis_rng.next_u32();
+            let gv = self.gravis.get_or_insert_with(|| Box::new(GravisVoice::new(sr_hint)));
+            gv.set_sample_rate(sr_hint);
+            gv.trigger(note, self.velocity, p, seed);
+        }
 
         if self.modal_active {
             self.modal.reset();
@@ -631,6 +694,11 @@ impl Voice {
                 kv.release();
             }
         }
+        if self.gravis_active {
+            if let Some(gv) = self.gravis.as_deref_mut() {
+                gv.release();
+            }
+        }
         for e in self.envs.iter_mut() {
             e.note_off();
         }
@@ -676,6 +744,10 @@ impl Voice {
             kv.reset();
         }
         self.klasma_active = false;
+        if let Some(gv) = self.gravis.as_deref_mut() {
+            gv.reset();
+        }
+        self.gravis_active = false;
     }
 
     #[inline]
@@ -712,6 +784,9 @@ impl Voice {
         }
         if self.klasma_active {
             return self.klasma.as_deref().map(|k| k.is_quiet()).unwrap_or(true);
+        }
+        if self.gravis_active {
+            return self.gravis.as_deref().map(|g| g.is_quiet()).unwrap_or(true);
         }
 
         if self.modal_active {
@@ -1433,6 +1508,49 @@ impl Voice {
         }
     }
 
+    /// GRAVIS electric bass: the pickup's EMF, mono (the rack runs the circuit and the amp).
+    fn render_gravis(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(gv) = self.gravis.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            gv.release();
+        }
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let y = gv.render();
+            if !y.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                for c in 0..nch {
+                    out[c][f] += y * level * gains[c] * if c < 2 { 1.4142 } else { 1.0 };
+                }
+            } else if nch == 1 {
+                out[0][f] += y * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
     /// BANDSTAND jazz kit pieces, upright bass and vibraphone.
     fn render_bandstand(
         &mut self,
@@ -1531,6 +1649,10 @@ impl Voice {
         }
         if self.klasma_active {
             self.render_klasma(out, frames, p, beats_per_sec, layout, base_pos);
+            return;
+        }
+        if self.gravis_active {
+            self.render_gravis(out, frames, p, layout, base_pos);
             return;
         }
         if self.soma_active {

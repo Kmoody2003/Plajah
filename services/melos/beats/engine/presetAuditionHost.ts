@@ -58,6 +58,12 @@ async function pushPatchToInstrument(inst: Instrument, track: ArrangeTrack): Pro
     if (p) applyElektraPatch(inst, p);
     return;
   }
+  if (type === 'gravis') {
+    const { deserializeGravisPatch, applyGravisPatch } = await import('../../instruments/gravis/patch');
+    const p = deserializeGravisPatch(track.instrument.patch);
+    if (p) applyGravisPatch(inst, p);
+    return;
+  }
   if (type === 'soma') {
     const { deserializeSomaPatch, applySomaPatch } = await import('../../instruments/soma/patch');
     const p = deserializeSomaPatch(track.instrument.patch);
