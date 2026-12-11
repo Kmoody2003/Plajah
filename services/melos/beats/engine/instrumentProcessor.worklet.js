@@ -18,6 +18,7 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     this.ready = false;
     this.eng = 0;
     this.paramQ = [];
+    this.exprQ = [];
     this.noteOffQ = [];
     this.channels = 2;
     this.watchVoltaProbes = false;
@@ -141,6 +142,10 @@ class InstrumentProcessor extends AudioWorkletProcessor {
         break;
       case 'expression':
         x.pa_set_expression(this.eng, msg.voiceId, msg.bend || 0, msg.pressure || 0, msg.timbre || 0);
+        break;
+      // Frame-stamped expression (render-ahead clips replaying the live path's MPE ticks).
+      case 'expressionAt':
+        this.exprQ.push(msg);
         break;
       case 'modWheel':
         x.pa_set_mod_wheel(this.eng, msg.value);
@@ -275,6 +280,23 @@ class InstrumentProcessor extends AudioWorkletProcessor {
         for (let i = 0; i < m.ids.length; i++) this.x.pa_set_param(this.eng, m.ids[i], m.values[i]);
       }
       if (n) this.paramQ.splice(0, n);
+    }
+
+    // Frame-stamped expression: applied at the start of the block holding `frame`, and again at
+    // the next block's start — a voice scheduled mid-block doesn't exist until that block renders.
+    if (this.exprRetry) {
+      for (const m of this.exprRetry) this.x.pa_set_expression(this.eng, m.voiceId, m.bend || 0, m.pressure || 0, m.timbre || 0);
+      this.exprRetry = null;
+    }
+    if (this.exprQ.length) {
+      const end = currentFrame + frames;
+      this.exprQ.sort((a, b) => a.frame - b.frame);
+      let n = 0;
+      while (n < this.exprQ.length && this.exprQ[n].frame < end) {
+        const m = this.exprQ[n++];
+        this.x.pa_set_expression(this.eng, m.voiceId, m.bend || 0, m.pressure || 0, m.timbre || 0);
+      }
+      if (n) this.exprRetry = this.exprQ.splice(0, n);
     }
 
     if (this.noteOffQ.length) {

@@ -1350,6 +1350,8 @@ pub struct FulgurRack {
     quiet: u32,
     /// down to one take because the live host was short of time
     dropped: bool,
+    /// loudest output sample of the last block (for sleeping)
+    out_peak: f32,
 }
 
 impl FulgurRack {
@@ -1395,6 +1397,7 @@ impl FulgurRack {
             two: false,
             quiet: 0,
             dropped: false,
+            out_peak: 1.0,
         }
     }
 
@@ -1560,7 +1563,19 @@ impl FulgurRack {
             return;
         }
         let double = self.double_now(p, out, frames, nch);
+        if self.quiet as f32 > 2.0 * self.sr && self.out_peak < 1e-7 {
+            // asleep: nothing played for two seconds and the rig has rung out (it makes no hiss
+            // of its own), so its silence costs nothing — the amps keep their resting state and
+            // wake with the next pickup signal
+            for c in out.iter_mut().take(nch) {
+                c[..frames].fill(0.0);
+            }
+            return;
+        }
         self.configure(p, double);
+        let take = p.get(FULGUR_BASE + FG_TAKE).round() as i32;
+        let (run_a, run_b) = (take != 2, double && take != 1);
+        let mut peak = 0.0f32;
         let amp = pidx(p, FG_AMP, NUM_AMPS + 1);
         // master volume ahead of the power amp: log taper, unity (the stock circuit) at 0.75,
         // −30 dB at 0, +10 dB at 1
@@ -1583,9 +1598,12 @@ impl FulgurRack {
             let xa = self.a.gate(xa, thr, sr);
             let (mut l, mut r);
             if amp < NUM_AMPS {
-                let ya = self.a.process(xa, master);
-                (l, r) = self.spk_a.conv.tick(ya * norm);
-                if double {
+                (l, r) = (0.0, 0.0);
+                if run_a {
+                    let ya = self.a.process(xa, master);
+                    (l, r) = self.spk_a.conv.tick(ya * norm);
+                }
+                if run_b {
                     let xb = self.b.gate(xb, thr, sr);
                     let yb = self.b.process(xb, master);
                     let (bl, br) = self.spk_b.conv.tick(yb * norm);
@@ -1595,8 +1613,8 @@ impl FulgurRack {
             } else {
                 // direct: the pickup straight to the desk (a DI box), no amp, no speaker
                 let xb = if double { self.b.gate(xb, thr, sr) } else { xa };
-                l = xa * norm;
-                r = xb * norm;
+                l = if run_a { xa * norm } else { 0.0 };
+                r = if run_b || !double { xb * norm } else { 0.0 };
             }
             l = self.high_cut[0].tick(self.low_cut[0].tick(l));
             r = self.high_cut[1].tick(self.low_cut[1].tick(r));
@@ -1604,6 +1622,7 @@ impl FulgurRack {
                 l = 0.0;
                 r = 0.0;
             }
+            peak = peak.max(l.abs()).max(r.abs());
             if nch >= 2 {
                 out[0][f] = l * level;
                 out[1][f] = r * level;
@@ -1614,6 +1633,7 @@ impl FulgurRack {
                 out[0][f] = 0.5 * (l + r) * level;
             }
         }
+        self.out_peak = peak;
         self.knob_tick = self.knob_tick.wrapping_add(1);
     }
 }

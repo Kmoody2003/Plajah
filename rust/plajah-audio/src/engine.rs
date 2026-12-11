@@ -948,7 +948,13 @@ impl Engine {
 
         // Soft clip on the way out: a synth stacking 32 voices × 16 unison will hit the rails,
         // and a gentle saturation is far kinder than a hard digital clip.
+        // (A FULGUR take rendered alone for render-ahead skips it: the two halves are summed
+        // first and the same curve applied once — `tanhFast` in fulgurClips.ts.)
+        let split_take = FulgurRack::active(params) && params.get(FULGUR_BASE + FG_TAKE) > 0.5;
         for c in 0..nch {
+            if split_take {
+                break;
+            }
             for s in 0..frames {
                 let x = scratch[c][s];
                 scratch[c][s] = crate::filter::tanh_fast(x * 0.85);

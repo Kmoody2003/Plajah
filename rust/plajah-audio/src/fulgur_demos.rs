@@ -444,3 +444,34 @@ fn fulgur_live_one_take() {
     assert!(db.abs() < 1.5, "one take should sit near the doubled level ({db:+.1} dB)");
     assert!(one.cost > 1.5 * two.cost, "one take should be much cheaper");
 }
+
+/// Render-ahead splits a doubled part into its two takes on two cores: take A alone plus take B
+/// alone must be the doubled render, sample for sample. And a rig left silent goes to sleep.
+#[test]
+fn fulgur_takes_sum_to_the_double() {
+    let f = |k: u32, v: f32| (FULGUR_BASE + k, v);
+    const NONE: &[(u32, f32)] = &[];
+    let base = vec![f(FG_COILS, 3.0), f(FG_PICKUP, 4.0), f(FG_AMP, 1.0), f(FG_GAIN, 0.6), f(FG_CAB, 1.0), f(FG_DOUBLE, 1.0), f(FG_WIDTH, 0.9), f(FG_GATE, 0.3)];
+    let notes: Vec<GNote> = vec![(0.0, 40.0, 0.9, 0.3, NONE), (0.35, 47.0, 0.8, 0.3, NONE)];
+    let with = |t: f32| {
+        let mut s = base.clone();
+        s.push(f(FG_TAKE, t));
+        play_guitar(&s, &notes, None, None, 0.4)
+    };
+    let (all, a, b) = (with(0.0), with(1.0), with(2.0));
+    let mut err = 0.0f32;
+    let mut peak = 0.0f32;
+    for i in 0..all.l.len() {
+        let sum = |x: f32, y: f32| crate::filter::tanh_fast((x + y) * 0.85);
+        err = err.max((all.l[i] - sum(a.l[i], b.l[i])).abs()).max((all.r[i] - sum(a.r[i], b.r[i])).abs());
+        peak = peak.max(all.l[i].abs());
+    }
+    println!("split error {err:e} of peak {peak}");
+    // (float summation order only: ~-76 dB under the peak)
+    assert!(peak > 0.01 && err < 1e-3 * peak, "take A + take B must equal the doubled render ({err:e})");
+
+    // asleep after two quiet seconds: a long rest renders far faster than the playing did
+    let rest = play_guitar(&base, &notes[..1], None, None, 8.0);
+    println!("cost with an 8 s rest: {:.1}x real time", rest.cost);
+    assert!(rest.l[rest.l.len() - 1000..].iter().all(|x| *x == 0.0));
+}

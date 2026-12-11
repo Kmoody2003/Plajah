@@ -677,6 +677,11 @@ export class Instrument {
     this.post({ type: 'expression', voiceId, bend, pressure, timbre });
   }
 
+  /** Expression for a scheduled voice at an absolute frame (render-ahead replays of the live ticks). */
+  expressionAt(voiceId: number, frame: number, bend: number, pressure: number, timbre: number): void {
+    this.post({ type: 'expressionAt', voiceId, frame, bend, pressure, timbre });
+  }
+
   setModWheel(v: number): void {
     if (modCapture.active) modCapture.messages.push({ trackId: this.trackId, target: { kind: 'mod-wheel' } });
     this.modWheelValue = Math.max(0, Math.min(1, v));

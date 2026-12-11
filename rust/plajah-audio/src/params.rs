@@ -763,6 +763,9 @@ pub const FG_HIGH_CUT: u32 = 41;   // 0..1 post high cut (20 kHz..4 kHz)
 /// Set by the live host only (never a patch): >0.5 = the audio thread is short of time, so a
 /// double-tracked rig plays one take. Offline renders never set it.
 pub const FG_LIVE_ONE: u32 = 42;
+/// Set by the render-ahead path only: 0 both takes, 1 only take A, 2 only take B. A doubled part
+/// renders as two jobs on two cores and the halves are summed (everything after the amps is linear).
+pub const FG_TAKE: u32 = 43;
 
 pub const MAX_PARAM_ID: usize = 3400;
 
