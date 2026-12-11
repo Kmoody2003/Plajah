@@ -13,7 +13,26 @@ import ThreeDImage from './ThreeDImage';
 import ShareButton from './ShareButton';
 import ElevateBriefingDoc from './ElevateBriefingDoc';
 import { formatDistanceToNow } from 'date-fns';
-import { auth, updatePost, deletePost, togglePostLike, processDonation, fetchUserClubs, createClubPost, fetchAlbumsByIds } from '../services/backendService';
+import { auth, updatePost, deletePost, togglePostLike, processDonation, fetchUserClubs, createClubPost, fetchAlbumsByIds, followUser, unfollowUser, isFollowing } from '../services/backendService';
+import FollowPill from './feed/FollowPill';
+
+// Follow state per author, shared by every card in the feed: one read per author (not per post), and a follow on one
+// card updates every other card by the same person.
+const followCache = new Map<string, Promise<boolean> | boolean>();
+const followListeners = new Set<() => void>();
+function useAuthorFollow(authorId: string | undefined, enabled: boolean) {
+  const key = authorId && auth.currentUser ? `${auth.currentUser.uid}:${authorId}` : '';
+  const [, bump] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => { followListeners.add(bump); return () => { followListeners.delete(bump); }; }, []);
+  React.useEffect(() => {
+    if (!enabled || !key || followCache.has(key)) return;
+    const pr = isFollowing(authorId!).catch(() => false);
+    followCache.set(key, pr);
+    pr.then(v => { followCache.set(key, v); followListeners.forEach(f => f()); });
+  }, [key, enabled, authorId]);
+  const v = key ? followCache.get(key) : undefined;
+  return { known: typeof v === 'boolean', following: v === true, set: (next: boolean) => { if (key) { followCache.set(key, next); followListeners.forEach(f => f()); } } };
+}
 import { searchUsersSafe as searchUsers } from '../services/searchUsersSafe';
 import { db } from '../services/firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -37,6 +56,7 @@ import { useGateAccess, SanctuaryGateLock } from './sanctuary/SanctuaryGate';
 const CommunityNoteBadge = lazy(() => import('./notes/CommunityNotes'));
 const GameEmbedCard = lazy(() => import('./games/social/GameEmbedCard'));
 const LiveGameCard = lazy(() => import('./liveGames/LiveGameCard'));
+const GameInvitePostCard = lazy(() => import('./games/together/GameInviteCard'));
 const ShowPostCard = lazy(() => import('./photo/show/ShowPostCard'));
 import { TYPE } from '../src/lib/designSystem';
 import { isActiveToday, formatTodayCountdown, todayProgress } from '../services/todayPosts';
@@ -216,6 +236,23 @@ const PostLinkBanner: React.FC<{ url: string }> = ({ url }) => {
 };
 
 const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp, presentation = 'default', onShowLess, ignoreHidden = false, onQuote, referrer = 'FEED' }) => {
+  // Follow the author right from the post. Shown for people you don't follow yet; after a tap it stays on this card
+  // as "Following" so it can be undone in place.
+  const canFollowAuthor = !!auth.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.uid !== post.authorId && !!post.authorId;
+  const authorFollow = useAuthorFollow(post.authorId, canFollowAuthor);
+  const [followTouched, setFollowTouched] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const toggleAuthorFollow = async () => {
+    if (followBusy) return;
+    setFollowBusy(true); setFollowTouched(true);
+    try {
+      if (authorFollow.following) { await unfollowUser(post.authorId); authorFollow.set(false); }
+      else {
+        const r = await followUser(post.authorId);
+        if (r === 'followed' || r === 'requested' || r === 'already') authorFollow.set(true);
+      }
+    } catch { /* unchanged */ } finally { setFollowBusy(false); }
+  };
   // Opening the author's profile from a card counts toward that post's "profile visits" insight.
   const onVisitUser = onVisitUserProp
     ? (uid: string) => { if (uid === post.authorId) void recordPostStat(post.id, post.authorId, 'profileVisits'); onVisitUserProp(uid); }
@@ -822,6 +859,11 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
               )}
             </div>
 
+            {canFollowAuthor && authorFollow.known && (!authorFollow.following || followTouched) && (
+              <FollowPill following={authorFollow.following} busy={followBusy} onClick={toggleAuthorFollow}
+                title={authorFollow.following ? `Unfollow ${post.authorName}` : `Follow ${post.authorName}`} />
+            )}
+
             {/* Safety menu for other people's posts (report / mute / block / show less / copy link) */}
             {!isAuthor && auth.currentUser && (
               <UserSafetyMenu
@@ -1016,6 +1058,15 @@ const PostCard: React.FC<PostCardProps> = ({ post, onVisitUser: onVisitUserProp,
             <Suspense fallback={null}>
               <LiveGameCard embed={post.liveGameEmbed} />
             </Suspense>
+          )}
+
+          {/* Parlor game invite — tap Join and you're seated (or a fresh lobby opens if the seat was taken) */}
+          {post.gameInviteEmbed?.code && (
+            <div className="mt-3">
+              <Suspense fallback={null}>
+                <GameInvitePostCard code={post.gameInviteEmbed.code} game={post.gameInviteEmbed.game} host={post.gameInviteEmbed.host || post.authorName} mine={!!auth.currentUser && auth.currentUser.uid === post.authorId} />
+              </Suspense>
+            </div>
           )}
 
           {/* Embedded Album Player */}

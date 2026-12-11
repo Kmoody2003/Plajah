@@ -14,11 +14,16 @@ import { scoreText } from '../src/lib/scoreText';
 
 export type FeedCardKind =
   | 'LIVE_NOW' | 'NEW_RELEASE' | 'NEW_VIDEO' | 'CLUB_HIGHLIGHT' | 'LABS_DATAVIZ' | 'HISTORY_MOMENT' | 'EVENT_SOON'
-  | 'DEBATE' | 'ACHIEVEMENT' | 'SPORTS_MOMENT' | 'LOREA_NUGGET';
+  | 'DEBATE' | 'ACHIEVEMENT' | 'SPORTS_MOMENT' | 'LOREA_NUGGET'
+  // Plajah spotlight (services/feedSpotlightCore.ts): from across Plajah, shown to everyone, signed in or not.
+  | 'GAME_SPOTLIGHT' | 'CHORA_PLAYLIST' | 'REELLO_PICK' | 'CINEMA_PICK' | 'LOREA_READ' | 'TEACH_INVITE'
+  | 'SNEAK_PEEK' | 'MUSEUM_PIECE' | 'CONSERVATORY_EAR' | 'FACTOID';
 
 export const FEED_CARD_KINDS: FeedCardKind[] = [
   'LIVE_NOW', 'NEW_RELEASE', 'NEW_VIDEO', 'CLUB_HIGHLIGHT', 'LABS_DATAVIZ', 'HISTORY_MOMENT', 'EVENT_SOON',
   'DEBATE', 'ACHIEVEMENT', 'SPORTS_MOMENT', 'LOREA_NUGGET',
+  'GAME_SPOTLIGHT', 'CHORA_PLAYLIST', 'REELLO_PICK', 'CINEMA_PICK', 'LOREA_READ', 'TEACH_INVITE',
+  'SNEAK_PEEK', 'MUSEUM_PIECE', 'CONSERVATORY_EAR', 'FACTOID',
 ];
 
 export const FEED_CARD_LABELS: Record<FeedCardKind, string> = {
@@ -26,6 +31,10 @@ export const FEED_CARD_LABELS: Record<FeedCardKind, string> = {
   LABS_DATAVIZ: 'Labs data stories', HISTORY_MOMENT: 'History moments', EVENT_SOON: 'Upcoming events',
   DEBATE: 'Debates', ACHIEVEMENT: 'Friends\' achievements', SPORTS_MOMENT: 'Your teams',
   LOREA_NUGGET: 'Writer\'s craft notes',
+  GAME_SPOTLIGHT: 'Games to play', CHORA_PLAYLIST: 'Chora playlists', REELLO_PICK: 'Fresh on Reello',
+  CINEMA_PICK: 'Cinema picks', LOREA_READ: 'Lorea reads', TEACH_INVITE: 'Invitations to teach',
+  SNEAK_PEEK: 'Sneak peeks', MUSEUM_PIECE: 'Museum pieces', CONSERVATORY_EAR: 'Conservatory ear games',
+  FACTOID: 'Did you know',
 };
 
 export interface LiveNowData {
@@ -77,7 +86,39 @@ export interface FeedCardDataMap {
   LABS_DATAVIZ: DataVizData; HISTORY_MOMENT: HistoryMomentData; EVENT_SOON: EventSoonData;
   DEBATE: DebateCardData; ACHIEVEMENT: AchievementCardData; SPORTS_MOMENT: SportsMomentData;
   LOREA_NUGGET: LoreaNuggetData;
+  GAME_SPOTLIGHT: GameSpotlightData; CHORA_PLAYLIST: ChoraPlaylistData; REELLO_PICK: NewVideoData;
+  CINEMA_PICK: CinemaPickData; LOREA_READ: LoreaReadData; TEACH_INVITE: TeachInviteData;
+  SNEAK_PEEK: SneakPeekData; MUSEUM_PIECE: MuseumPieceData; CONSERVATORY_EAR: ConservatoryEarData;
+  FACTOID: FactoidData;
 }
+
+// ─── Plajah spotlight data (built in services/feedSpotlightCore.ts) ──────────
+
+export interface GameSpotlightData {
+  gameId: string; title: string; subtitle: string; thumbnailUrl: string; categoryLabel: string;
+  playersLabel: string; duration: string; accentColor: string; tagline: string;
+}
+/** A curated Chora playlist (playlistId set) or, when none is published, the season's listening moment. */
+export interface ChoraPlaylistData {
+  playlistId?: string; title: string; curator: string; coverImage: string; trackCount: number;
+  description?: string; momentId?: string; tint?: string; artFocus?: string;
+}
+export interface CinemaPickData {
+  titleId: string; title: string; year?: string; runtime?: string; genre?: string; thumbnailUrl?: string;
+  description: string; director?: string;
+}
+export interface LoreaReadData { bookId: string; title: string; author: string; coverImage?: string; description?: string }
+export interface TeachInviteData { subject: string; pitch: string; emoji: string }
+/** Where a sneak peek's "Try it" goes: an experience slug, a NAVIGATE target, or a game id. */
+export type SpotlightRoute = { slug: string } | { navigate: string; params?: Record<string, unknown> } | { game: string };
+export interface SneakPeekData { peekId: string; title: string; blurb: string; status: string; emoji: string; tint: string; route: SpotlightRoute }
+export interface MuseumPieceData {
+  objectId: string; title: string; culture: string; date: string; medium: string; imageUrl: string; thumbUrl: string;
+  source: string; sourceLabel: string; sourceUrl: string; theme: string;
+}
+/** Two notes, three choices: name the interval. `answer` indexes `choices`. */
+export interface ConservatoryEarData { rootMidi: number; semitones: number; choices: string[]; answer: number; day: number }
+export interface FactoidData { factId: string; subject: string; emoji: string; text: string; source: string }
 
 /** A Lorea exhibit teaser; the renderer picks the nugget for (day, slot) at the reader's depth. */
 export interface LoreaNuggetData { day: number; slot: number }

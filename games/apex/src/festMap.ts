@@ -243,6 +243,48 @@ export function createFestMap(o: FestMapOpts): { open(): void; close(): void; to
     sc = Math.max(0.2, Math.min(4, sc * Math.exp(-e.deltaY * 0.0015)));
     cx = bx - (mx - cv.width / 2) / sc; cz = bz - (my - cv.height / 2) / sc; scheduleDraw(true);
   }, { passive: false });
+  // ---- controller: the game loop doesn't poll the pad while this map covers the screen, so the map polls it itself.
+  // Left stick pans under a fixed centre crosshair, triggers zoom, A sets a satnav waypoint at the crosshair, B closes.
+  const cross = document.createElement('div');
+  cross.style.cssText = 'position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid #ff2d9a;border-radius:50%;box-shadow:0 0 14px rgba(255,45,154,.6);pointer-events:none;display:none';
+  cross.innerHTML = '<div style="position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:#fff"></div>';
+  const padHint = document.createElement('div');
+  padHint.style.cssText = 'position:absolute;left:50%;bottom:28px;transform:translateX(-50%);padding:8px 16px;border-radius:999px;background:rgba(8,10,20,.72);border:1px solid rgba(255,255,255,.14);font:600 11px Outfit,sans-serif;letter-spacing:.12em;color:#fff;pointer-events:none;display:none;white-space:nowrap';
+  padHint.textContent = (o.onWaypoint ? 'Ⓐ SET WAYPOINT  ·  ' : '') + 'L-STICK MOVE  ·  LT / RT ZOOM  ·  Ⓑ CLOSE';
+  root.append(cross, padHint);
+  let padRaf = 0, padLast = 0, padPrev: boolean[] = [], padUsed = false;
+  const padFrame = (now: number): void => {
+    if (root.style.display === 'none') { padRaf = 0; return; }
+    padRaf = requestAnimationFrame(padFrame);
+    const dt = padLast ? Math.min(0.05, (now - padLast) / 1000) : 0; padLast = now;
+    const pad = (navigator.getGamepads?.() ?? []).find((g) => g && g.connected && (g.buttons.some((b) => b.pressed) || g.axes.some((v) => Math.abs(v) > 0.2))) ?? (navigator.getGamepads?.() ?? []).find((g) => g && g.connected);
+    if (!pad) return;
+    const dz = (v: number): number => (Math.abs(v) < 0.15 ? 0 : Math.sign(v) * ((Math.abs(v) - 0.15) / 0.85) ** 1.6);
+    const lx = dz(pad.axes[0] ?? 0), ly = dz(pad.axes[1] ?? 0);
+    const zin = pad.buttons[7]?.value ?? 0, zout = pad.buttons[6]?.value ?? 0;
+    const btn = (i: number): boolean => !!pad.buttons[i]?.pressed;
+    const edge = (i: number): boolean => btn(i) && !padPrev[i];
+    if (lx || ly || zin > 0.05 || zout > 0.05 || pad.buttons.some((b) => b.pressed)) {
+      if (!padUsed) { padUsed = true; cross.style.display = padHint.style.display = 'block'; }
+    }
+    let moved = false;
+    if (lx || ly) { const r = dpr(), k = (900 * r * dt) / sc; cx += lx * k; cz += ly * k; moved = true; }   // screen-speed panning at any zoom
+    if (zin > 0.05 || zout > 0.05) { sc = Math.max(0.2, Math.min(4, sc * Math.exp((zin - zout) * dt * 2.2))); moved = true; }
+    if (moved) { pop.style.display = 'none'; scheduleDraw(true); }
+    if (padUsed && edge(0) && o.onWaypoint) {
+      const wx = o.bounds.minX + cx * MPP, wz = o.bounds.minZ + cz * MPP;
+      o.onWaypoint(wx, wz); draw(); close();
+    }
+    if (edge(1)) close();
+    padPrev = pad.buttons.map((b) => b.pressed);
+  };
+  function startPad(): void {
+    padLast = 0; padUsed = false; cross.style.display = padHint.style.display = 'none';
+    const pad = (navigator.getGamepads?.() ?? []).find((g) => g && g.connected);
+    padPrev = pad ? pad.buttons.map((b) => b.pressed) : [];               // a button still held from opening the map doesn't fire here
+    if (pad) { padUsed = true; cross.style.display = padHint.style.display = 'block'; }
+    if (!padRaf) padRaf = requestAnimationFrame(padFrame);
+  }
   function showPop(s: MapSite & { open: boolean; canOpen: boolean }, x: number, y: number): void {
     pop.innerHTML = `<div style="font:600 10px Outfit;letter-spacing:.22em;color:#ff7ab8">${s.kind === 'main' ? 'MAIN SITE' : 'OUTPOST'}</div><div style="font:700 17px Outfit;margin:2px 0 8px">${s.name}</div>` +
       (s.open ? '<button data-a="go">FAST TRAVEL</button>' : s.canOpen ? '<button data-a="open">OPEN · 1 STAGE PASS</button>' : '<div style="font:400 12px Inter;color:rgba(255,255,255,.65)">Closed: earn a Stage Pass with Fest Points.</div>');
@@ -259,6 +301,7 @@ export function createFestMap(o: FestMapOpts): { open(): void; close(): void; to
     cv.width = Math.round(innerWidth * r); cv.height = Math.round(innerHeight * r); fit();
     const p = o.player(); if (p) { const [px, pz] = toPx(p.x, p.z); cx = px; cz = pz; sc = Math.max(sc, 1.2); }
     draw(); addEventListener('resize', resize);
+    startPad();
     o.onOpen?.();
   }
   function close(): void { if (root.style.display === 'none') return; root.style.display = 'none'; removeEventListener('resize', resize); o.onClose?.(); }

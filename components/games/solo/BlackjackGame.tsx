@@ -1,6 +1,8 @@
 // Blackjack — solo play area. Play chips only: no real money, nothing to buy. The parent page supplies the
 // header, back button and background; this renders only the table, bets and actions.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { playSfxSeq, playSfx } from '../../../services/gamerNet/sfx/parlorSfx';
+import { blackjackSfx, solitaireSfx } from '../../../services/gamerNet/sfx/tableSfx';
 import * as B from '../../../services/gamerNet/games/solo/blackjack';
 import { newSeed } from '../../../services/gamerNet/games/rng';
 import PlayingCard from '../cards/PlayingCard';
@@ -42,6 +44,11 @@ export default function BlackjackGame({ coach = false, onResult }: BlackjackGame
   const [pending, setPending] = useState(0);
   const [shuffling, setShuffling] = useState(false);
   const [reveal, setReveal] = useState(2);
+  const prevS = useRef<B.BJState | null>(null);
+  useEffect(() => { const names = blackjackSfx(prevS.current, s); prevS.current = s; if (names.length) playSfxSeq(names, 0.08); }, [s]);
+  const lastReveal = useRef(reveal);
+  useEffect(() => { if (reveal > lastReveal.current && reveal >= 2) playSfx('card'); lastReveal.current = reveal; }, [reveal]);
+  useEffect(() => { if (shuffling) playSfx('shuffle'); }, [shuffling]);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const reported = useRef(0);
   const sRef = useRef(s);

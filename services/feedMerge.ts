@@ -1,9 +1,9 @@
-// Weaving posts from the network (Bluesky / Mastodon) into the Plajah timeline.
+// Weaving posts from the networks (Bluesky, Threads, Mastodon, Audius) into the Plajah timeline.
 //
-// The native timeline is a list of entries (posts, cards, discovery modules). External posts are slotted in by
-// TIME: before each native post is emitted, every not-yet-placed external post that is newer than it goes first.
-// Ranked ("For You") order is only roughly chronological, so this keeps external posts spread through the list
-// instead of clumped at the top or bottom, and it never reorders the native entries relative to each other.
+// The native timeline is a list of entries (posts, cards, discovery modules). `weaveExternalEntries` mixes the
+// outside posts in evenly: one after every N Plajah posts, rotating networks so no network stacks up, newest
+// first within each network. Slotting by time (mergeExternalEntries, kept for reference) clumped them: network
+// posts are usually newer than most Plajah posts, so they all landed in one block at the top.
 
 import type { FediversePost } from './fediverse/types';
 
@@ -48,5 +48,47 @@ export function mergeExternalEntries<E extends { type: string }>(
   }
   // Anything older than every native post trails the list (only the first few, so it never swamps a short timeline).
   for (const p of queue.slice(0, 3)) emit(p);
+  return out;
+}
+
+/**
+ * Order outside posts so networks take turns (Bluesky, Audius, Threads, Mastodon…), newest first within each.
+ * The network with the newest post leads.
+ */
+export function roundRobinByNetwork(posts: readonly FediversePost[]): FediversePost[] {
+  const groups = new Map<string, FediversePost[]>();
+  for (const p of [...posts].sort((a, b) => b.createdAt - a.createdAt)) {
+    const k = String(p.protocol);
+    (groups.get(k) ?? groups.set(k, []).get(k)!).push(p);
+  }
+  const lanes = [...groups.values()];
+  const out: FediversePost[] = [];
+  for (let i = 0; lanes.some(l => i < l.length); i++) for (const l of lanes) if (i < l.length) out.push(l[i]);
+  return out;
+}
+
+/**
+ * Mix outside posts evenly between Plajah posts: one after every `every` native posts (cards and modules don't
+ * count), networks rotating. Positions depend only on the post count before them, so loading the next page of
+ * Plajah posts appends without reshuffling what's on screen. Left-over outside posts (short Plajah timelines)
+ * follow at the end, up to `tail`.
+ */
+export function weaveExternalEntries<E extends { type: string }>(
+  entries: readonly E[],
+  external: readonly FediversePost[],
+  opts: { every?: number; tail?: number; isPost?: (e: E) => boolean } = {},
+): (E | ExternalEntry)[] {
+  if (!external.length) return entries as (E | ExternalEntry)[];
+  const every = Math.max(1, Math.floor(opts.every ?? 1));
+  const isPost = opts.isPost ?? ((e: E) => e.type === 'post');
+  const queue = roundRobinByNetwork(external);
+  const out: (E | ExternalEntry)[] = [];
+  const emit = (p: FediversePost) => out.push({ type: 'external', key: `ext:${p.protocol}:${p.uri}`, post: p });
+  let posts = 0;
+  for (const e of entries) {
+    out.push(e);
+    if (isPost(e) && ++posts % every === 0 && queue.length) emit(queue.shift()!);
+  }
+  for (const p of queue.slice(0, opts.tail ?? 8)) emit(p);
   return out;
 }

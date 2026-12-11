@@ -38,13 +38,14 @@ interface BodyProps {
 export const ArticleTelaBody: React.FC<BodyProps> = ({ article, versionOverride }) => {
   const [resolved, setResolved] = useState<ResolvedArticleDoc | null>(null);
   const [failed, setFailed] = useState(false);
+  const [locked, setLocked] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(680);
   const versionKey = `${article.id}|${versionOverride || ''}|${article.tela?.mode}|${article.tela?.versionId}|${article.tela?.pinnedVersionId}|${article.blocks?.length}`;
 
   useEffect(() => {
     let live = true; setFailed(false);
-    resolveArticleDoc(article, versionOverride).then(r => { if (live) setResolved(r); }).catch(() => { if (live) setFailed(true); });
+    resolveArticleDoc(article, versionOverride).then(r => { if (live) setResolved(r); }).catch(e => { if (live) { setFailed(true); setLocked((e as Error)?.name === 'MembersOnlyError'); } });
     return () => { live = false; };
   }, [versionKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -55,7 +56,7 @@ export const ArticleTelaBody: React.FC<BodyProps> = ({ article, versionOverride 
     return () => ro.disconnect();
   }, []);
 
-  if (failed) return <p className="text-sm opacity-70">This article could not be displayed.</p>;
+  if (failed) return <p className="text-sm opacity-70">{locked ? 'This version is for members of the outlet.' : 'This article could not be displayed.'}</p>;
   if (!resolved) return <div className="py-16 grid place-items-center"><Loader2 className="animate-spin opacity-60" /></div>;
   const d: TelaDoc = resolved.doc;
   return (

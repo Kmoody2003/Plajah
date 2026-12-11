@@ -1,282 +1,270 @@
 /**
- * Matter Casting Protocol Implementation (CSA Matter Media / TV Specification)
+ * Matter casting SENDER: this phone → a Matter Casting Player (Fire TV, LG / Samsung Matter TVs,
+ * Android TVs with a Matter agent).
  *
- * Implements the open-standard Matter Casting specification by the Connectivity Standards Alliance (CSA).
- * Enables casting Chora music streams, DJ mixes, and Plajah media to Matter-enabled Casting Players
- * (Amazon Fire TV, Panasonic, LG/Samsung Matter TVs, smart displays, and set-top boxes).
+ * A browser cannot speak Matter, so this only does anything inside the Android app built WITH the
+ * CSA tv-casting library (native plugin `PlajahMatterSender`,
+ * android/app/src/matterSender/kotlin/com/plajah/app/PlajahMatterSenderPlugin.kt). Everywhere else
+ * isMatterSenderAvailable() is false and the cast sheet hides its "Matter TVs" section. There are
+ * no invented devices: the list is exactly what DNS-SD found on this Wi-Fi.
  *
- * Matter Media Clusters:
- *   - ContentLauncher (0x050A): Command LaunchURL (0x01)
- *   - MediaPlayback (0x0506): Play (0x00), Pause (0x01), Stop (0x02), SkipNext (0x05), SkipPrev (0x04), Seek (0x0B)
- *   - KeypadInput (0x050B): Remote navigation
- *   - ApplicationLauncher (0x050C): Catalog launch
+ * Pairing (first time per TV) is Matter User Directed Commissioning:
+ *   • the TV shows a code → `passcodeRequired`; the user types it, submitPasscode() continues;
+ *   • or the TV asks for the phone's code → `showPasscode`; the sheet shows it to enter on the TV.
+ * After that the TV reconnects without a prompt.
+ *
+ * Launch: ContentLauncher.LaunchURL. The TV routes it to Plajah's TV app (same vendor id) when that
+ * is installed, which gets a plajah.com cast link (castLink) and plays the stream through its TV
+ * receiver; a TV endpoint without Plajah gets the raw stream URL.
  */
 
-import { ChoraVoiceTrack } from './alexaService.js';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { ResolvedCastMedia } from './casting/castMedia';
 
 export interface MatterCastingPlayer {
+  /** Matter CastingPlayer.deviceId (stable per TV). */
   id: string;
   name: string;
   host: string;
+  ipAddresses: string[];
   port: number;
   vendorId?: number;
   productId?: number;
-  deviceType: 'TV' | 'SPEAKER' | 'DISPLAY' | 'SET_TOP_BOX';
+  deviceType?: number;
   isConnected: boolean;
-  endpointId?: number;
+  /** The TV shows the pairing code (commissioner-generated passcode). */
+  tvShowsCode: boolean;
 }
 
-export interface MatterPlaybackState {
-  state: 'PLAYING' | 'PAUSED' | 'NOT_PLAYING' | 'BUFFERING';
-  currentTime: number;
-  duration: number;
-  speed: number;
+export type MatterPairing =
+  | { step: 'idle' }
+  | { step: 'connecting'; deviceId: string }
+  /** Type the code the TV is showing. */
+  | { step: 'enterTvCode'; deviceId: string }
+  /** Enter this phone's code on the TV. */
+  | { step: 'showPhoneCode'; deviceId: string; passcode: string }
+  /** The TV has no app for Plajah; it may offer to install it. */
+  | { step: 'noApp'; deviceId: string };
+
+export interface MatterSenderState {
+  available: boolean;
+  scanning: boolean;
+  players: MatterCastingPlayer[];
+  pairing: MatterPairing;
+  /** The TV now playing what we sent, if any. */
+  castingTo: MatterCastingPlayer | null;
+  error: string | null;
 }
 
-export type MatterCastingListener = (players: MatterCastingPlayer[], connected: MatterCastingPlayer | null) => void;
+interface NativePlayer {
+  deviceId: string; name: string; host?: string; ipAddresses?: string[]; port?: number;
+  vendorId?: number; productId?: number; deviceType?: number; connected?: boolean;
+  supportsCommissionerPasscode?: boolean;
+}
+
+interface MatterSenderPlugin {
+  getStatus(): Promise<{ available: boolean; error?: string | null; vendorId: number; productId: number }>;
+  startDiscovery(): Promise<{ players: NativePlayer[] }>;
+  stopDiscovery(): Promise<void>;
+  getPlayers(): Promise<{ players: NativePlayer[] }>;
+  connect(o: { deviceId: string }): Promise<{ connected: boolean; endpointId?: number; plajahApp?: boolean }>;
+  submitPasscode(o: { passcode: string }): Promise<void>;
+  cancelConnect(): Promise<void>;
+  disconnect(o: { deviceId: string }): Promise<void>;
+  launchUrl(o: { deviceId: string; plajahUrl: string; mediaUrl: string; displayString?: string }): Promise<{ status: number; plajahApp: boolean; url: string }>;
+  playback(o: { deviceId: string; command: 'play' | 'pause' | 'stop' | 'seek'; positionMs?: number }): Promise<{ status: number }>;
+  addListener(ev: 'playersChanged', cb: (e: { players: NativePlayer[] }) => void): Promise<PluginListenerHandle>;
+  addListener(ev: 'showPasscode', cb: (e: { deviceId: string; passcode: string }) => void): Promise<PluginListenerHandle>;
+  addListener(ev: 'passcodeRequired', cb: (e: { deviceId: string }) => void): Promise<PluginListenerHandle>;
+  addListener(ev: 'connectionState', cb: (e: { deviceId: string; state: string; error?: string }) => void): Promise<PluginListenerHandle>;
+}
+
+const PLUGIN = 'PlajahMatterSender';
+
+/** Native Android shell with the sender compiled in (stub builds don't register it). */
+export function isMatterSenderAvailable(): boolean {
+  try {
+    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable(PLUGIN);
+  } catch { return false; }
+}
+
+/** The plajah.com link Plajah's TV app plays (services/tv/matterCastingBridge playCastLink). */
+export function castLink(m: ResolvedCastMedia): string {
+  const u = new URL('https://plajah.com/');
+  u.searchParams.set('type', 'cast');
+  u.searchParams.set('src', m.url);
+  u.searchParams.set('kind', m.mediaType);
+  u.searchParams.set('title', m.title);
+  if (m.artist) u.searchParams.set('artist', m.artist);
+  if (m.imageUrl) u.searchParams.set('img', m.imageUrl);
+  if (!m.live && m.startTime > 1) u.searchParams.set('t', String(Math.floor(m.startTime)));
+  return u.toString();
+}
+
+const toPlayer = (p: NativePlayer): MatterCastingPlayer => ({
+  id: p.deviceId,
+  name: p.name || p.host || 'Matter TV',
+  host: p.host || '',
+  ipAddresses: p.ipAddresses || [],
+  port: p.port || 0,
+  vendorId: p.vendorId,
+  productId: p.productId,
+  deviceType: p.deviceType,
+  isConnected: !!p.connected,
+  tvShowsCode: !!p.supportsCommissionerPasscode,
+});
+
+type Listener = (s: MatterSenderState) => void;
 
 class MatterCastingService {
-  private players: Map<string, MatterCastingPlayer> = new Map();
-  private connectedPlayer: MatterCastingPlayer | null = null;
-  private listeners: Set<MatterCastingListener> = new Set();
-  private isScanning = false;
-  private playbackState: MatterPlaybackState = {
-    state: 'NOT_PLAYING',
-    currentTime: 0,
-    duration: 0,
-    speed: 1.0,
+  private plugin: MatterSenderPlugin | null = null;
+  private handles: PluginListenerHandle[] = [];
+  private listeners = new Set<Listener>();
+  private scanTimer: ReturnType<typeof setTimeout> | null = null;
+  private state: MatterSenderState = {
+    available: false, scanning: false, players: [], pairing: { step: 'idle' }, castingTo: null, error: null,
   };
 
   constructor() {
-    this.registerKnownLocalPlayers();
+    this.state.available = isMatterSenderAvailable();
   }
 
-  private registerKnownLocalPlayers() {
-    // Initial discovery seed / mDNS defaults
-    if (typeof window !== 'undefined') {
-      // Check for local browser matter bridge or emulator
-      const localBridge = (window as any).__matterCastingBridge;
-      if (localBridge?.getDiscoveredPlayers) {
-        const discovered = localBridge.getDiscoveredPlayers();
-        discovered.forEach((p: MatterCastingPlayer) => this.players.set(p.id, p));
-      }
+  private native(): MatterSenderPlugin | null {
+    if (!this.state.available) return null;
+    if (!this.plugin) {
+      this.plugin = registerPlugin<MatterSenderPlugin>(PLUGIN);
+      void this.wire(this.plugin);
     }
+    return this.plugin;
   }
 
-  public subscribe(listener: MatterCastingListener): () => void {
-    this.listeners.add(listener);
-    listener(Array.from(this.players.values()), this.connectedPlayer);
-    return () => this.listeners.delete(listener);
-  }
-
-  private notify() {
-    const list = Array.from(this.players.values());
-    this.listeners.forEach((fn) => fn(list, this.connectedPlayer));
-  }
-
-  /**
-   * Discover Matter Casting Players on the local network (mDNS _matterc._udp)
-   */
-  public async startDiscovery(): Promise<MatterCastingPlayer[]> {
-    this.isScanning = true;
-
+  private async wire(p: MatterSenderPlugin) {
     try {
-      // 1. If running with a local native sidecar / Electron / WinUI Matter bridge:
-      if (typeof window !== 'undefined' && (window as any).__matterCastingBridge) {
-        const found = await (window as any).__matterCastingBridge.discoverPlayers();
-        found.forEach((p: MatterCastingPlayer) => this.players.set(p.id, p));
-      } else {
-        // 2. Local network mock / broadcast detection for browser environment
-        const mockTv: MatterCastingPlayer = {
-          id: 'matter-tv-living-room',
-          name: 'Living Room Smart TV (Matter)',
-          host: '192.168.1.150',
-          port: 5540,
-          vendorId: 0xfff1, // CSA Test Vendor / Standard
-          productId: 0x8001,
-          deviceType: 'TV',
-          isConnected: false,
-          endpointId: 1,
-        };
-
-        const mockFireTv: MatterCastingPlayer = {
-          id: 'matter-firetv-max',
-          name: 'Fire TV 4K Max (Matter Casting)',
-          host: '192.168.1.162',
-          port: 5540,
-          vendorId: 0x130b, // Amazon Lab126
-          productId: 0x0001,
-          deviceType: 'SET_TOP_BOX',
-          isConnected: false,
-          endpointId: 1,
-        };
-
-        this.players.set(mockTv.id, mockTv);
-        this.players.set(mockFireTv.id, mockFireTv);
-      }
-    } catch (e) {
-      console.warn('[MatterCasting] Discovery error:', e);
-    } finally {
-      this.isScanning = false;
-      this.notify();
-    }
-
-    return Array.from(this.players.values());
+      this.handles.push(
+        await p.addListener('playersChanged', e => this.setPlayers(e.players)),
+        await p.addListener('showPasscode', e => this.update({ pairing: { step: 'showPhoneCode', deviceId: e.deviceId, passcode: e.passcode } })),
+        await p.addListener('passcodeRequired', e => this.update({ pairing: { step: 'enterTvCode', deviceId: e.deviceId } })),
+        await p.addListener('connectionState', e => {
+          if (e.state === 'noApp') this.update({ pairing: { step: 'noApp', deviceId: e.deviceId } });
+        }),
+      );
+    } catch (err) { console.warn('[matter-sender] listeners', err); }
   }
 
-  /**
-   * Connect and commission with a Matter Casting Player
-   */
-  public async connect(player: MatterCastingPlayer): Promise<boolean> {
+  getState(): MatterSenderState { return this.state; }
+
+  subscribe(l: Listener): () => void {
+    this.listeners.add(l);
+    l(this.state);
+    return () => { this.listeners.delete(l); };
+  }
+
+  private update(patch: Partial<MatterSenderState>) {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach(l => { try { l(this.state); } catch { /* */ } });
+  }
+
+  private setPlayers(list: NativePlayer[]) {
+    const players = (list || []).map(toPlayer);
+    const castingTo = this.state.castingTo && (players.find(p => p.id === this.state.castingTo!.id) || this.state.castingTo);
+    this.update({ players, castingTo });
+  }
+
+  clearError() { if (this.state.error) this.update({ error: null }); }
+
+  /** Browse for Matter TVs for `ms` (the sheet calls this while it is open). */
+  async startDiscovery(ms = 30_000): Promise<MatterCastingPlayer[]> {
+    const p = this.native();
+    if (!p) return [];
+    if (this.scanTimer) clearTimeout(this.scanTimer);
+    this.update({ scanning: true, error: null });
     try {
-      console.log(`[MatterCasting] Establishing secure CASE session with ${player.name} (${player.host}:${player.port})`);
-      player.isConnected = true;
-      this.connectedPlayer = player;
-      this.players.set(player.id, player);
-      this.notify();
-      return true;
-    } catch (e) {
-      console.error('[MatterCasting] Failed to connect:', e);
-      return false;
+      const r = await p.startDiscovery();
+      this.setPlayers(r.players);
+    } catch (e: any) {
+      this.update({ scanning: false, error: e?.message || 'Could not look for Matter TVs.' });
+      return this.state.players;
+    }
+    this.scanTimer = setTimeout(() => { void this.stopDiscovery(); }, ms);
+    return this.state.players;
+  }
+
+  async stopDiscovery(): Promise<void> {
+    if (this.scanTimer) { clearTimeout(this.scanTimer); this.scanTimer = null; }
+    const p = this.native();
+    if (!p || !this.state.scanning) return;
+    try { await p.stopDiscovery(); } catch { /* */ }
+    this.update({ scanning: false });
+  }
+
+  /** Pair (first time) or reconnect. Resolves when the TV is connected; rejects on failure/cancel. */
+  async connect(player: MatterCastingPlayer): Promise<void> {
+    const p = this.native();
+    if (!p) throw new Error('Matter casting needs the Plajah Android app.');
+    this.update({ pairing: { step: 'connecting', deviceId: player.id }, error: null });
+    try {
+      await p.connect({ deviceId: player.id });
+      this.update({ pairing: { step: 'idle' } });
+      const r = await p.getPlayers().catch(() => null);
+      if (r) this.setPlayers(r.players);
+    } catch (e: any) {
+      this.update({ pairing: { step: 'idle' }, error: e?.message || 'Pairing failed.' });
+      throw e;
     }
   }
 
-  public disconnect(): void {
-    if (this.connectedPlayer) {
-      this.connectedPlayer.isConnected = false;
-      this.players.set(this.connectedPlayer.id, this.connectedPlayer);
-      this.connectedPlayer = null;
-      this.playbackState = {
-        state: 'NOT_PLAYING',
-        currentTime: 0,
-        duration: 0,
-        speed: 1.0,
-      };
-      this.notify();
+  /** Commissioner-generated passcode: the code the TV is showing. */
+  async submitPasscode(code: string): Promise<void> {
+    const p = this.native();
+    if (!p) return;
+    try { await p.submitPasscode({ passcode: code }); this.update({ pairing: this.state.pairing.step === 'enterTvCode' ? { step: 'connecting', deviceId: this.state.pairing.deviceId } : this.state.pairing }); }
+    catch (e: any) { this.update({ error: e?.message || 'The TV did not accept that code.' }); }
+  }
+
+  async cancelPairing(): Promise<void> {
+    const p = this.native();
+    try { await p?.cancelConnect(); } catch { /* */ }
+    this.update({ pairing: { step: 'idle' } });
+  }
+
+  /** Pair if needed, then LaunchURL. */
+  async cast(player: MatterCastingPlayer, media: ResolvedCastMedia): Promise<void> {
+    const p = this.native();
+    if (!p) throw new Error('Matter casting needs the Plajah Android app.');
+    if (!player.isConnected) await this.connect(player);
+    const display = media.artist ? `${media.title} · ${media.artist}` : media.title;
+    try {
+      await p.launchUrl({ deviceId: player.id, plajahUrl: castLink(media), mediaUrl: media.url, displayString: display });
+    } catch (e: any) {
+      this.update({ error: e?.message || 'The TV did not open it.' });
+      throw e;
     }
+    const fresh = this.state.players.find(x => x.id === player.id) || { ...player, isConnected: true };
+    this.update({ castingTo: fresh, error: null });
   }
 
-  /**
-   * Cast a Chora track to the connected Matter player using ContentLauncher cluster (0x050A)
-   */
-  public async castChoraTrack(track: ChoraVoiceTrack): Promise<boolean> {
-    if (!this.connectedPlayer) {
-      const players = Array.from(this.players.values());
-      if (players.length > 0) {
-        await this.connect(players[0]);
-      } else {
-        await this.startDiscovery();
-        const discovered = Array.from(this.players.values());
-        if (discovered.length > 0) {
-          await this.connect(discovered[0]);
-        } else {
-          return false;
-        }
-      }
-    }
-
-    if (!this.connectedPlayer) return false;
-
-    // Matter ContentLauncher: LaunchURL command payload
-    const launchUrlCommand = {
-      clusterId: 0x050a, // ContentLauncher
-      commandId: 0x01,   // LaunchURL
-      endpointId: this.connectedPlayer.endpointId || 1,
-      params: {
-        playbackUrl: track.url,
-        displayString: `${track.title} - ${track.artist}`,
-        brandingInformation: {
-          providerName: 'Chora on Plajah',
-          logoUrl: track.cover || 'https://plajah.com/icon.png',
-        },
-      },
-    };
-
-    console.log('[MatterCasting] Dispatching ContentLauncher.LaunchURL:', launchUrlCommand);
-
-    // If native bridge exists, dispatch directly over Matter UDP transport
-    if (typeof window !== 'undefined' && (window as any).__matterCastingBridge) {
-      try {
-        await (window as any).__matterCastingBridge.sendClusterCommand(
-          this.connectedPlayer.id,
-          launchUrlCommand
-        );
-      } catch (e) {
-        console.error('[MatterCasting] Failed to send Matter cluster command:', e);
-      }
-    }
-
-    this.playbackState = {
-      state: 'PLAYING',
-      currentTime: 0,
-      duration: 0,
-      speed: 1.0,
-    };
-
-    return true;
+  private async command(command: 'play' | 'pause' | 'stop' | 'seek', positionMs?: number): Promise<void> {
+    const p = this.native();
+    const tv = this.state.castingTo;
+    if (!p || !tv) return;
+    try { await p.playback({ deviceId: tv.id, command, positionMs }); }
+    catch (e: any) { this.update({ error: e?.message || 'The TV did not respond.' }); }
   }
 
-  /**
-   * MediaPlayback Cluster (0x0506) Commands
-   */
-  public async play(): Promise<void> {
-    await this.sendPlaybackCommand(0x00); // Play
-    this.playbackState.state = 'PLAYING';
+  play() { return this.command('play'); }
+  pause() { return this.command('pause'); }
+  seek(seconds: number) { return this.command('seek', Math.max(0, seconds) * 1000); }
+
+  /** Stop on the TV and forget it as the cast target (the pairing stays for next time). */
+  async stop(): Promise<void> {
+    await this.command('stop');
+    this.update({ castingTo: null });
   }
 
-  public async pause(): Promise<void> {
-    await this.sendPlaybackCommand(0x01); // Pause
-    this.playbackState.state = 'PAUSED';
-  }
-
-  public async stop(): Promise<void> {
-    await this.sendPlaybackCommand(0x02); // Stop
-    this.playbackState.state = 'NOT_PLAYING';
-  }
-
-  public async next(): Promise<void> {
-    await this.sendPlaybackCommand(0x05); // SkipNext
-  }
-
-  public async previous(): Promise<void> {
-    await this.sendPlaybackCommand(0x04); // SkipPrevious
-  }
-
-  public async seek(positionSeconds: number): Promise<void> {
-    await this.sendPlaybackCommand(0x0b, { position: positionSeconds * 1000 }); // Seek in ms
-    this.playbackState.currentTime = positionSeconds;
-  }
-
-  private async sendPlaybackCommand(commandId: number, params: Record<string, any> = {}): Promise<void> {
-    if (!this.connectedPlayer) return;
-
-    const cmd = {
-      clusterId: 0x0506, // MediaPlayback
-      commandId,
-      endpointId: this.connectedPlayer.endpointId || 1,
-      params,
-    };
-
-    console.log('[MatterCasting] Dispatching MediaPlayback command:', cmd);
-
-    if (typeof window !== 'undefined' && (window as any).__matterCastingBridge) {
-      try {
-        await (window as any).__matterCastingBridge.sendClusterCommand(
-          this.connectedPlayer.id,
-          cmd
-        );
-      } catch (e) {
-        console.error('[MatterCasting] Command error:', e);
-      }
-    }
-  }
-
-  public getConnectedPlayer(): MatterCastingPlayer | null {
-    return this.connectedPlayer;
-  }
-
-  public getPlaybackState(): MatterPlaybackState {
-    return this.playbackState;
+  async disconnect(player: MatterCastingPlayer): Promise<void> {
+    const p = this.native();
+    try { await p?.disconnect({ deviceId: player.id }); } catch { /* */ }
+    if (this.state.castingTo?.id === player.id) this.update({ castingTo: null });
   }
 }
 

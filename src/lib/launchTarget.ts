@@ -40,6 +40,10 @@ export const EXPERIENCE_VIEWS: Record<string, AppView> = {
   build: 'PLAJAH_BUILD',
   learn: 'ACADEMIA_LANDING',
   elevate: 'PLAJAH_ELEVATE',
+  // Social spotlight cards (services/feedSpotlightCore.ts): sneak peeks, museum pieces, the Conservatory.
+  labs: 'PLAJAH_LABS',
+  museum: 'ART_GALLERY',
+  conservatory: 'CHORA_CONSERVATORY',
 };
 
 export function experienceView(slug: string | null | undefined): AppView | null {

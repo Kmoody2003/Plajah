@@ -2480,6 +2480,8 @@ export interface Post {
   gameEmbed?: import('./services/gamerNet/social').GameEmbed;
   /** A live party game room (Sketch Rush) anyone can play from the card — services/liveGames/client.ts. */
   liveGameEmbed?: import('./services/liveGames/client').LiveGameEmbed;
+  /** A Parlor table-game invite (services/gamerNet/gameInviteSend.ts): renders a Join card. */
+  gameInviteEmbed?: import('./services/gamerNet/gameInviteSend').GameInviteEmbed;
   isLiveNow?: boolean;
   /** Live Room — when set, this post is a time-boxed live room (see services/roomService). */
   roomId?: string;
@@ -4101,6 +4103,10 @@ export interface Article {
   section?: string;
   /** 'FREE' (default) | 'SUBSCRIBERS' | 'PAID' (buy-to-own issue). */
   access?: 'FREE' | 'SUBSCRIBERS' | 'PAID';
+  /** Members-only articles: the free preview shown to non-members (the full text is server-only). */
+  preview?: string;
+  /** True when the body lives in articles/{id}/private/body and is served by /api/articles/:id/body. */
+  bodyPrivate?: boolean;
   modifiedAt?: number;
   /** Unpublished edits to an already-published (or scheduled) article. Never visible to readers; copied live only by an explicit publish (with a notice when the text changed). */
   draft?: { title: string; subtitle?: string; coverImage?: string; blocks: ArticleBlock[]; category?: string; tags?: string[]; savedAt: number } | null;

@@ -209,6 +209,11 @@ export class Mob {
   private hitThisSwing = false;
   private cooldown = 0;
   private flash = 0;
+  /** Every blow shows on the body: the spine and neck snap away from the hit and spring back (a damped spring, a
+   *  little overshoot). The 'hit' clip still plays when poise allows; this answers the blows in between. */
+  private flinch = { a: 0, v: 0, axis: new THREE.Vector3(1, 0, 0) };
+  private spine: THREE.Object3D[] | null = null;
+  private flinchBase: THREE.Quaternion[] | null = null;
   private wanderTarget = new THREE.Vector3();
   vel = new THREE.Vector3();
   private respawnIn = 0;
@@ -359,7 +364,15 @@ export class Mob {
     this.cooldown = Math.min(this.cooldown, savage ? 0.12 : 0.35);
     this.sinceHit = 0;
     this.hp -= n;
-    this.flash = 0.18;
+    // a short warm flash, not a glowing silhouette: the body and its flinch stay readable (12-10 filmstrips)
+    this.flash = 0.08;
+    {
+      const away = this.object.position.clone().sub(from).setY(0);
+      if (away.lengthSq() > 1e-4) {
+        this.flinch.axis.set(0, 1, 0).cross(away.normalize());   // tips the chest away from the blow
+        this.flinch.v += THREE.MathUtils.clamp(7 + n * 0.22, 7, 15);
+      }
+    }
     // Knockback away from the hit.
     const push = this.object.position.clone().sub(from).setY(0);
     if (push.lengthSq() > 1e-4) this.vel.add(push.normalize().multiplyScalar((this.kind as string) === 'troll' ? 0.35 : (this.kind as string) === 'werewolf' || (this.kind as string) === 'stitch' ? 1.2 : 2.2));
@@ -543,8 +556,8 @@ export class Mob {
     }
     // Hit flash.
     this.flash = Math.max(0, this.flash - dt);
-    for (const m of this.mats) m.emissiveIntensity = this.flash > 0 ? 2.5 : k.ghostly ? 0.6 : 0;
-    if (this.flash > 0) for (const m of this.mats) m.emissive?.setRGB(1, 0.25, 0.1);
+    for (const m of this.mats) m.emissiveIntensity = this.flash > 0 ? 0.14 * (this.flash / 0.08) : k.ghostly ? 0.6 : 0;
+    if (this.flash > 0) for (const m of this.mats) m.emissive?.setRGB(1, 0.62, 0.42);
     else if (k.ghostly) for (const m of this.mats) m.emissive?.setHex(0x4a7a8a);
     this.animate(dt);
   }
@@ -555,9 +568,37 @@ export class Mob {
   private animate(dt: number) {
     this.animLag += dt;
     if (!this.object.visible && this.animLag < 0.25) return;
-    this.mixer.update(this.animLag);
+    const step = this.animLag;
+    // undo last frame's flinch first, so a spine bone no clip drives can't keep it and compound it
+    if (this.flinchBase && this.spine) { for (let i = 0; i < this.spine.length; i++) this.spine[i].quaternion.copy(this.flinchBase[i]); this.flinchBase = null; }
+    this.mixer.update(step);
     this.animLag = 0;
+    this.applyFlinch(step);
   }
+  private static readonly FLINCH_W = [0.3, 0.3, 0.25, 0.15];
+  private applyFlinch(dt: number) {
+    const f = this.flinch;
+    if (Math.abs(f.a) < 1e-3 && Math.abs(f.v) < 1e-2) { f.a = 0; f.v = 0; return; }
+    // damped spring: back to rest in ~0.3 s with a small overshoot
+    const h = Math.min(dt, 1 / 30);
+    for (let t = 0; t < dt; t += h) { f.v += (-190 * f.a - 15 * f.v) * Math.min(h, dt - t); f.a += f.v * Math.min(h, dt - t); }
+    f.a = THREE.MathUtils.clamp(f.a, -0.6, 0.6);
+    if (!this.spine) {
+      this.spine = [];
+      for (const n of ['Spine', 'Spine1', 'Spine2', 'Neck']) { const b = this.object.getObjectByName(n) ?? this.object.getObjectByName('mixamorig' + n); if (b) this.spine.push(b); }
+    }
+    const pw = Mob._pw, d = Mob._d;
+    this.flinchBase = this.spine.map((b) => b.quaternion.clone());
+    for (let i = 0; i < this.spine.length; i++) {
+      const b = this.spine[i], p = b.parent; if (!p) continue;
+      p.getWorldQuaternion(pw);
+      d.setFromAxisAngle(f.axis, f.a * Mob.FLINCH_W[i]);
+      // world-space turn about the bone's own joint, in its parent's frame
+      b.quaternion.premultiply(pw.clone().invert().multiply(d).multiply(pw));
+    }
+  }
+  private static _pw = new THREE.Quaternion();
+  private static _d = new THREE.Quaternion();
 
   respawn() {
     this.hp = this.maxHp;

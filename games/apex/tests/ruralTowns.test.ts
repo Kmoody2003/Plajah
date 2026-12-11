@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planRuralNetwork, distToLine, lineToRect, rectCorners, RURAL_TOWNS, type RuralRoadDef } from '../src/ruralTownPlan';
+import { planRuralNetwork, foundingAnchor, FOUNDING_REACH, distToLine, lineToRect, rectCorners, RURAL_TOWNS, type RuralRoadDef } from '../src/ruralTownPlan';
 import { loadWater, loadWorld } from './ruralWorld';
 
 // The rural small towns are planned against the real world data (country roads, the user map's highway, rail lines and stations, the height map's water),
@@ -59,18 +59,29 @@ test('no lot stands on a road, a rail line, a station platform, the water or ano
   }
 });
 
+test('each town stands on what it was founded on, and grew a 1990s court', () => {
+  for (const p of net.plans) {
+    const a = foundingAnchor(p.town, world, water);
+    assert.ok(a && a.d <= FOUNDING_REACH[p.town.founding], `${p.town.name}: ${a ? a.d.toFixed(0) : '—'} m from its ${p.town.founding}`);
+    const court = p.streets.find((s) => s.ends?.[1] === 'culdesac');
+    if (court) assert.ok(p.lots.filter((l) => l.street === court.name).length >= 6, `${p.town.name}: ${court.name} has homes`);
+  }
+  assert.ok(net.plans.filter((p) => p.streets.some((s) => s.ends?.[1] === 'culdesac')).length >= 3, 'most towns grew a court');
+});
+
 test('no road dead-ends: every end of a street, lane or county road meets another road or a building lot', () => {
   const roads = net.roads.filter((r) => r.kind !== 'drive');
   const others = [...roads, ...world.filter((w) => w.kind === 'road').map((w) => ({ name: 'world road', ...w }))];
   const lots = net.plans.flatMap((p) => p.lots);
   for (const r of roads) {
-    for (const end of [r.xz[0], r.xz[r.xz.length - 1]]) {
+    for (const [k, end] of [r.xz[0], r.xz[r.xz.length - 1]].entries()) {
+      if (r.ends?.[k] === 'culdesac') continue;                              // a subdivision court ends in its turning bulb, by design
       const joined = others.some((o) => o.xz !== r.xz && touches(end, o));
       const atLot = lots.some((l) => lineToRect([end], l) <= r.half + 7);
       assert.ok(joined || atLot, `${r.name}: the end at ${end[0].toFixed(0)},${end[1].toFixed(0)} meets nothing`);
     }
   }
-  for (const p of net.plans) for (const g of p.gates) assert.ok(g.used || g.street.endsWith('Main St'), `${p.town.name}: the gate on ${g.street} leads nowhere`);
+  for (const p of net.plans) for (const g of p.gates) assert.ok(g.used || g.closed || g.street.endsWith('Main St'), `${p.town.name}: the gate on ${g.street} leads nowhere`);
 });
 
 test('every town reaches every other town, and the country road network, over the road graph', () => {

@@ -27,9 +27,15 @@ export interface QuestCtx {
   /** The lookout's signal fire goes out. */
   douseSignal(): void;
   /** A spoken scene: the game holds while the lines play (G / Enter / click advances); then `done`. */
-  tell(lines: { who: string; line: string }[], done?: () => void): void;
+  tell(lines: { who: string; line: string; voice?: string }[], done?: () => void): void;
   /** The end of Act I: the crew rides for the mountain. */
   actEnd(): void;
+  /** Speak a line from narration.ts (narrator or Haru). */
+  voice(id: string): void;
+  /** The archangel's spring: the blessing and the Guiding Petals. */
+  bless(): void;
+  /** The raiders' forest camps (camps.ts): how many burnt, how many there are, the nearest still standing. */
+  camps(): { burnt: number; total: number; standing: THREE.Vector3 | null; near(r: number): boolean };
 }
 
 interface Step {
@@ -40,14 +46,18 @@ interface Step {
   use?: { at: (q: QuestState) => THREE.Vector3 | null; r?: number; label: string; act: (q: QuestState) => void };
   enter?: (q: QuestState) => void;
   done: (q: QuestState) => boolean;
+  /** Lines spoken as the step begins (narration.ts ids). */
+  voice?: string[];
+  /** What the narrator says when the player has been stuck on this step a while. */
+  hint?: string;
 }
-interface QuestDef { id: string; title: string; main?: boolean; /** becomes available */ opens?: (s: Quests) => boolean; steps: Step[]; reward?: (q: QuestState) => void }
+interface QuestDef { id: string; title: string; main?: boolean; /** kept out of the log and the HUD until it opens */ secret?: boolean; /** becomes available */ opens?: (s: Quests) => boolean; steps: Step[]; reward?: (q: QuestState) => void }
 export interface QuestState { def: QuestDef; i: number; state: 'hidden' | 'active' | 'done'; vars: Record<string, number>; count?: () => number }
 
-const MAGISTRATE = 'Magistrate Kuroda', BROKER = 'Sōbei the broker', MOTHER = 'Oyone';   // (proposed names)
+const MAGISTRATE = 'Magistrate Kuroda', BROKER = 'Sōbei the broker', MOTHER = 'Oyone';   // (proposed names; so are Ishida the merchant and his wife on the river bridge)
 // Act I's end and Act II (docs/era-clash-3d-act2-volcano.md) — all proposed names
 const LORD = 'Lord Kageyama', ABBOT = 'Abbot Ennen', SOTA = 'Sōta', WITCH = 'Kurenai, the Ash Witch', DISCIPLE = 'Gōzan', TEMPLE_NAME = 'Hōrin-ji';
-const DEEDS = ['captives', 'boats', 'strongbox', 'children', 'signal'];
+const DEEDS = ['captives', 'boats', 'strongbox', 'children', 'signal', 'camp'];
 
 export class Quests {
   readonly list: QuestState[] = [];
@@ -72,31 +82,53 @@ export class Quests {
     hill: { mother: THREE.Vector3; hides: THREE.Vector3[]; temple: THREE.Vector3; templeGate: THREE.Vector3; lookoutFoot: THREE.Vector3; brazier: THREE.Vector3 };
     /** The castle on its hill and Hōrin-ji (castleHill.ts). */
     castle: { castleGate: THREE.Vector3; keepDoor: THREE.Vector3; temple: THREE.Vector3; templeGate: THREE.Vector3; bellHouse: THREE.Vector3; abbot: THREE.Vector3; stable: THREE.Vector3 };
+    /** The forest road (shrine.ts, river.ts): the ambush, the bridge, the scouts, the camp, the glade. */
+    forest: { ambush: THREE.Vector3; bridge: THREE.Vector3; bridgeYaw: number; scouts: THREE.Vector3; camp: THREE.Vector3; campFire: THREE.Vector3; trail: THREE.Vector3; glade: THREE.Vector3; drink: THREE.Vector3 };
   }) {
     c.scene.add(this.markers);
     const $ = (id: string) => document.getElementById(id)!;
     this.el = { obj: $('qObj'), way: $('qWay'), compass: $('qCompass'), hint: $('qHint'), log: $('qLog') };
     const S = spots, K = spots.castle;
     const near = (p: THREE.Vector3, r: number) => c.hero().distanceTo(p) < r;
+    const F = spots.forest;
 
     // ── The main road: from the beach to the castle ─────────────────────────────────────────────────
     this.add({ id: 'main', title: 'Smoke Over Otsu-no-ura', main: true, steps: [
-      { text: () => 'Drive the raiders off the beach', at: () => S.beach,
+      { text: () => 'Drive the raiders off the beach', at: () => S.beach, hint: 'n-hint-block',
         done: (q) => { if (!c.waveClear()) q.vars.seen = 1; return c.section() >= 1 || (q.vars.seen === 1 && c.waveClear()); } },
-      { text: () => 'Break through the Outer Wall: take the gatehouse', at: () => S.gate, done: () => c.section() >= 1 },
-      { text: () => 'Clear the Grand Marketplace', at: () => S.plaza, done: () => c.section() >= 1 && c.clearNear(S.plaza, 24) },
-      { text: () => `Find ${MAGISTRATE} in the Samurai District`, at: () => S.magistrate.gate, done: () => near(S.magistrate.gate, 7) },
+      // ── the forest road (docs/era-clash-3d-forest-road.md): an ambush, the bridge rescue, the scouts ──
+      { text: (q) => `Raiders hold the forest road: cut through them (${4 - (q.count?.() ?? 4)}/4)`, at: () => F.ambush, voice: ['n-road', 'h-road'],
+        enter: (q) => { q.count = c.band(F.ambush, 4, 'Wakō Rearguard', 4); }, done: (q) => (q.count?.() ?? 1) === 0 || c.section() >= 1 },
+      { text: (q) => q.vars.seen ? `Save the merchant family on the river bridge (${5 - (q.count?.() ?? 5)}/5)` : 'Follow the road north to the river bridge', at: () => F.bridge,
+        enter: (q) => { q.count = c.band(F.bridge, 5, 'Wakō Brigand', 3.5); },
+        done: (q) => {
+          if (!q.vars.seen && near(F.bridge, 38)) { q.vars.seen = 1; c.voice('n-bridge'); c.voice('h-bridge'); c.card('The River Bridge', 'A family held at blade-point'); }
+          return (q.count?.() ?? 1) === 0 || c.section() >= 1;
+        } },
+      { text: () => 'Speak with the merchant family', at: () => F.bridge,
+        use: { at: () => this.family ?? F.bridge, r: 3.4, label: 'Speak with the merchant', act: (q) => {
+          c.tell([
+            { who: 'Ishida the merchant', line: 'You came out of nowhere. Like the stories. My wife, my boy, we owe you our lives.' },
+            { who: 'Haru', line: 'Keep to the road and go north to the wall. We will clear the way ahead of you.', voice: 'h-merchant' },
+            { who: 'Ishida’s wife', line: 'Wait. My grandmother walked these woods as a pilgrim. Past the bridge, east of the road, old lanterns lead to a glade. A winged guardian keeps a spring there. She said it shows the lost their way.' },
+          ], () => { q.vars.told = 1; this.vars.rumor = 1; c.voice('n-glade-rumor'); c.heal(0.3); });
+        } }, done: (q) => q.vars.told === 1 || c.section() >= 1 },
+      { text: (q) => q.count ? `Wakō scouts on the road ahead (${3 - (q.count?.() ?? 3)}/3)` : 'Push north through the forest to the Outer Wall', at: () => F.scouts,
+        enter: (q) => { q.count = c.band(F.scouts, 3, 'Wakō Scout', 3); }, done: (q) => near(S.gate, 30) || c.section() >= 1 },
+      { text: () => 'Break through the Outer Wall: take the gatehouse', at: () => S.gate, voice: ['n-wall', 'h-wall'], done: () => c.section() >= 1 },
+      { text: () => 'Clear the Grand Marketplace', at: () => S.plaza, voice: ['n-market'], done: () => c.section() >= 1 && c.clearNear(S.plaza, 24) },
+      { text: () => `Find ${MAGISTRATE} in the Samurai District`, at: () => S.magistrate.gate, voice: ['n-magistrate'], done: () => near(S.magistrate.gate, 7) },
       { text: (q) => `Break the siege on the magistrate's house (${4 - (q.count?.() ?? 4)}/4)`, at: () => S.magistrate.yard,
         enter: (q) => { q.count = c.band(S.magistrate.yard, 4, 'Wakō Besieger', 4); }, done: (q) => (q.count?.() ?? 1) === 0 },
-      { text: () => this.deeds >= 2 ? `Speak with ${MAGISTRATE}` : `${MAGISTRATE} trusts deeds, not strangers: help the city (${this.deeds}/2 deeds)`,
+      { voice: ['n-deeds'], hint: 'n-hint-deeds', text: () => this.deeds >= 2 ? `Speak with ${MAGISTRATE}` : `${MAGISTRATE} trusts deeds, not strangers: help the city (${this.deeds}/2 deeds)`,
         at: () => this.deeds >= 2 ? S.magistrate.yard : this.nextDeed(),
         use: { at: () => S.magistrate.yard, label: `Speak with ${MAGISTRATE}`, act: (q) => { if (this.deeds >= 2) q.vars.seal = 1; else c.card(MAGISTRATE, 'Free our people, save our boats, find what was stolen, help the hill folk — then come back.'); } },
         done: (q) => q.vars.seal === 1 },
-      { text: () => "Carry the magistrate's seal to the castle's main gate", at: () => S.otemon, done: () => near(S.otemon, 6),
+      { voice: ['n-seal'], text: () => "Carry the magistrate's seal to the castle's main gate", at: () => S.otemon, done: () => near(S.otemon, 6),
         enter: () => c.card("The Magistrate's Seal", 'Show it at the castle gate.') },
-      { text: () => 'Take the castle forecourt', at: () => S.forecourt, enter: () => c.openGate(), done: () => c.section() >= 2 && c.clearNear(S.forecourt, 45) },
+      { voice: ['n-forecourt'], text: () => 'Take the castle forecourt', at: () => S.forecourt, enter: () => c.openGate(), done: () => c.section() >= 2 && c.clearNear(S.forecourt, 45) },
       // ── the end of Act I: the castle on its hill, the empty keep, the temple ──
-      { text: () => `The lord's banners are down on the hill. Climb the road to the castle`, at: () => K.castleGate, done: () => near(K.castleGate, 9),
+      { voice: ['n-castle'], text: () => `The lord's banners are down on the hill. Climb the road to the castle`, at: () => K.castleGate, done: () => near(K.castleGate, 9),
         enter: () => c.card('The Castle Road', `No banner flies over ${LORD}'s keep.`) },
       { text: () => `Search the keep for ${LORD}`, at: () => K.keepDoor,
         use: { at: () => K.keepDoor, r: 3.2, label: 'Search the keep', act: (q) => {
@@ -107,7 +139,7 @@ export class Quests {
             { who: 'The keep', line: `Below the castle, ${TEMPLE_NAME}'s bell is silent. If anyone saw where they took him, the monks did.` },
           ]);
         } }, done: (q) => q.vars.found === 1 },
-      { text: (q) => `Raiders hold ${TEMPLE_NAME}: drive them out (${5 - (q.count?.() ?? 5)}/5)`, at: () => K.temple,
+      { voice: ['n-temple'], text: (q) => `Raiders hold ${TEMPLE_NAME}: drive them out (${5 - (q.count?.() ?? 5)}/5)`, at: () => K.temple,
         enter: (q) => { q.count = c.band(K.temple, 5, 'Wakō Temple-Raider', 5); }, done: (q) => (q.count?.() ?? 1) === 0 },
       { text: () => 'A soldier is bound in the bell house: cut him free', at: () => K.bellHouse,
         use: { at: () => K.bellHouse, r: 2.6, label: 'Cut the ropes', act: (q) => {
@@ -178,7 +210,26 @@ export class Quests {
         use: { at: () => H.brazier, r: 2.2, label: 'Smother the signal fire', act: (q) => { q.vars.out = 1; c.douseSignal(); c.sfx('splinter'); } }, done: (q) => q.vars.out === 1 },
     ], reward: () => { c.heal(0.2); c.card('Fire from the Roofs', 'The signal is dark. No more ships will find the harbour.'); } });
 
+    // ── The forest: the raiders' hidden camp (a deed) and the archangel's glade (a secret the merchant's wife tells of) ──
+    this.add({ id: 'camp', title: 'Smoke in the Trees', opens: () => (this.get('main')?.i ?? 0) >= 1 && c.section() === 0, steps: [
+      { text: () => 'Smoke rises west of the road, in the lower forest: find the raiders’ camp', at: () => c.camps().standing ?? F.camp, voice: ['n-camp'], done: () => c.camps().near(18) },
+      // every camp: cut down its guards, take a torch from its fire, put the tents to the flame
+      { text: () => { const k = c.camps(); return `Raid the camps: take a torch from their fire and burn the tents (${k.burnt}/${k.total} burnt)`; },
+        at: () => c.camps().standing, done: () => { const k = c.camps(); return k.burnt >= k.total; } },
+    ], reward: () => { c.heal(0.25); c.voice('h-deed'); c.card('Smoke in the Trees', 'Every camp is ash. The raiders have nowhere to fall back to.'); } });
+
+    this.add({ id: 'glade', title: "The Archangel's Glade", secret: true, opens: () => this.vars.rumor === 1 || near(F.trail, 22) || near(F.glade, 26), steps: [
+      { text: () => 'Find the winged guardian’s glade: past the river bridge, on the east side of the road, moss-grown lanterns lead into the trees',
+        at: () => (near(F.trail, 45) || near(F.glade, 45) ? F.glade : null), hint: 'n-hint-shrine',
+        done: (q) => { if (!q.vars.near && near(F.trail, 14)) { q.vars.near = 1; c.voice('n-glade-near'); } return near(F.glade, 10); } },
+      { text: () => 'Kneel at the spring and drink', at: () => F.drink, voice: ['n-glade-find', 'h-glade'],
+        use: { at: () => F.drink, r: 2.8, label: 'Drink from the spring', act: (q) => { q.vars.drank = 1; c.bless(); } }, done: (q) => q.vars.drank === 1 },
+    ], reward: () => { c.voice('n-blessing'); c.card('The Guardian’s Blessing', 'Harder blows · wounds close between fights · the Guiding Petals'); } });
+
     // the people the quests talk to
+    void this.npc('/games/era-clash/3d/assets/characters/fisherman.glb', F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4, 0, Math.cos(F.bridgeYaw) * 4)), F.bridgeYaw + Math.PI, 1.62).then((n) => { this.family = n?.position.clone() ?? null; });
+    void this.npc('/games/era-clash/3d/assets/characters/peasant.glb', F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4.6 + 0.9, 0, Math.cos(F.bridgeYaw) * 4.6 + 0.4)), F.bridgeYaw + Math.PI * 0.8, 1.5);
+    void this.npc('/games/era-clash/3d/assets/characters/peasant.glb', F.bridge.clone().add(new THREE.Vector3(Math.sin(F.bridgeYaw) * 4.4 - 0.8, 0, Math.cos(F.bridgeYaw) * 4.4 - 0.5)), F.bridgeYaw + Math.PI * 1.1, 1.1);
     void this.npc('/games/era-clash/3d/assets/characters/monk.glb', K.abbot, -Math.PI / 2, 1.6);
     void this.npc('/games/era-clash/3d/assets/characters/samurai.glb', K.bellHouse.clone().add(new THREE.Vector3(0.9, 0, 1.2)), Math.PI, 1.66).then((n) => { this.sota = n; });
     void this.npc('/games/era-clash/3d/assets/characters/carpenter.glb', S.magistrate.yard, S.magistrate.facing + Math.PI, 1.66);
@@ -198,6 +249,20 @@ export class Quests {
     return null;
   }
   private kids: (THREE.Object3D | null)[] = [];
+  /** Story flags shared by quests (e.g. the merchant's wife told of the glade). */
+  vars: Record<string, number> = {};
+  private family: THREE.Vector3 | null = null;
+  /** Seconds since any quest last moved on (the narrator's guidance waits on it). */
+  stall = 0;
+  /** The narrator's hint for where the player is stuck. */
+  hint(): string {
+    const cur = this.current();
+    const g = this.get('glade');
+    if (g?.state === 'active' && this.c.section() === 0) return 'n-hint-shrine';
+    return cur?.st.hint ?? 'n-hint-lost';
+  }
+  /** The tracked step's place (for the Guiding Petals and the map). */
+  target(): THREE.Vector3 | null { const cur = this.current(); if (!cur) return null; return cur.st.at?.(cur.q) ?? cur.st.use?.at(cur.q) ?? null; }
   private sota: THREE.Object3D | null = null;
   private async npc(url: string, at: THREE.Vector3, yaw: number, height: number): Promise<THREE.Object3D | null> {
     try {
@@ -234,7 +299,8 @@ export class Quests {
     if (cur) { const p = cur.st.at?.(cur.q) ?? cur.st.use?.at(cur.q); if (p) out.push({ x: p.x, z: p.z, title: cur.q.def.title, tracked: true }); }
     for (const q of this.list) {
       if (q.state !== 'active') continue;
-      const p = q.def.steps[q.i].use?.at(q); if (p) out.push({ x: p.x, z: p.z, title: q.def.title, tracked: false });
+      // the guardian's sight (the glade's blessing): every task's next place shows on the map, not only where to act
+      const st = q.def.steps[q.i], p = st.use?.at(q) ?? (this.vars.blessed ? st.at?.(q) : null); if (p) out.push({ x: p.x, z: p.z, title: q.def.title, tracked: false });
     }
     return out;
   }
@@ -257,17 +323,17 @@ export class Quests {
   }
 
   update(dt: number) {
-    this.t += dt;
+    this.t += dt; this.stall += dt;
     for (const m of this.npcMixers) m.update(dt);
     // open, advance and finish
     for (const q of this.list) {
-      if (q.state === 'hidden' && q.def.opens?.(this)) { q.state = 'active'; q.def.steps[0].enter?.(q); this.c.card('New task', q.def.title); this.c.sfx('taikoWave'); }
+      if (q.state === 'hidden' && q.def.opens?.(this)) { q.state = 'active'; this.stall = 0; q.def.steps[0].enter?.(q); q.def.steps[0].voice?.forEach((v) => this.c.voice(v)); this.c.card(q.def.secret ? 'A secret of the forest' : 'New task', q.def.title); this.c.sfx('taikoWave'); }
       if (q.state !== 'active') continue;
       let guard = 0;
       while (q.state === 'active' && q.def.steps[q.i].done(q) && guard++ < 8) {
-        q.i++; q.count = undefined;
+        q.i++; q.count = undefined; this.stall = 0;
         if (q.i >= q.def.steps.length) { q.state = 'done'; q.def.reward?.(q); this.c.sfx('taikoWin'); }
-        else q.def.steps[q.i].enter?.(q);
+        else { q.def.steps[q.i].enter?.(q); q.def.steps[q.i].voice?.forEach((v) => this.c.voice(v)); }
       }
     }
     if (this.box && this.get('strongbox')?.vars.box === 1) { this.box.removeFromParent(); this.box = null; }

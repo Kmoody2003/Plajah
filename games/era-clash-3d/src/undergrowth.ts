@@ -10,6 +10,7 @@ import { positionLocal, vec3, attribute, float, texture, uv, time, sin, mix } fr
 import { camDist, cutAlpha, keep, fadeIn, fadeOut } from './core/lodFade';
 import { seasonU } from './core/seasonLook';
 import { windAt, localWindDir } from './core/wind';
+import { skipEmpty } from './core/perfKit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -266,7 +267,7 @@ export function buildUndergrowth(env: FloorEnv): Undergrowth {
         const g = geo.clone();
         g.setAttribute('aWind', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
         const m = new THREE.InstancedMesh(g, mat, cap);
-        m.count = 0; m.castShadow = false; m.receiveShadow = true; m.frustumCulled = true;
+        m.count = 0; skipEmpty(m); m.castShadow = false; m.receiveShadow = true; m.frustumCulled = true;
         group.add(m);
         return m;
       });
@@ -283,7 +284,7 @@ export function buildUndergrowth(env: FloorEnv): Undergrowth {
             m4.compose(p, q, sv); mesh.setMatrixAt(n, m4); wa.setXYZ(n, x, z, yaw); n++;
           });
         }
-        mesh.count = n; mesh.instanceMatrix.needsUpdate = true; wa.needsUpdate = true; mesh.computeBoundingSphere();
+        mesh.count = n; skipEmpty(mesh); mesh.instanceMatrix.needsUpdate = true; wa.needsUpdate = true; mesh.computeBoundingSphere();
       });
     }
     let ccx = 1e9, ccz = 1e9, first = true;
@@ -304,7 +305,7 @@ export function buildUndergrowth(env: FloorEnv): Undergrowth {
           const [x, z] = key.split(',').map(Number); t.cx = x; t.cz = z;
           const qi = queue.indexOf(t); if (qi >= 0) queue.splice(qi, 1);
           // a recycled tile is at the far edge of its ring, where this layer has already faded away
-          if (first) fill(t); else { for (const m of t.meshes) if (m) m.count = 0; queue.push(t); }
+          if (first) fill(t); else { for (const m of t.meshes) if (m) { m.count = 0; skipEmpty(m); } queue.push(t); }
         }
         queue.sort((a, b) => Math.hypot(a.cx - cx, a.cz - cz) - Math.hypot(b.cx - cx, b.cz - cz));
         first = false;

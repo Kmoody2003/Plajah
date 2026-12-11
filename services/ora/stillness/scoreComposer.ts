@@ -1135,7 +1135,7 @@ function renderGroove(mov: ScoreMovement, rng: () => number, out: ScoreEvent[]):
 function renderMonkChant(mov: ScoreMovement, rng: () => number, stateAt: (t: number) => SessionState, out: ScoreEvent[]): void {
   const rig: ChannelRigId = mov.rigs.includes('overtoneChant') ? 'overtoneChant' : 'monkChant';
   if (!mov.rigs.includes(rig)) return;
-  const note = clampMidiToRig(closestPitchInRange(mov.tonicPc, 38, 33, 43), rig);
+  const note = clampMidiToRig(closestPitchInRange(mov.tonicPc, 46, 40, 52), rig);
   let t = mov.at + 12;
   while (t < mov.end - 12) {
     const s = stateAt(t);

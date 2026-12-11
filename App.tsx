@@ -353,9 +353,11 @@ import {
 const DEFAULT_BOTTOM_TABS = [
   { id: 'MUSIC',     icon: Music2,        label: 'Chora'  },
   { id: 'VIDEOS',    icon: VideoIcon,     label: 'Reello' },
-  { id: 'DASHBOARD', icon: Home,          label: 'Home'   },
+  // Home is Plajah Social — the main street and the entry point, same as desktop (12-05).
+  // Front Row moves to the far slot so it's still one tap away.
+  { id: 'FEED',      icon: Home,          label: 'Home'   },
   { id: 'CHAT',      icon: MessageSquare, label: 'Chat'   },
-  { id: 'FEED',      icon: Rss,           label: 'Social' },
+  { id: 'DASHBOARD', icon: Sparkles,      label: 'Front Row' },
 ];
 // The education bar is ROLE-AWARE. One bar for every school account meant a teacher and a
 // twelve-year-old got the identical five tabs, so neither got the one thing they open the app
@@ -916,6 +918,8 @@ const App: React.FC = () => {
   }
   const pitchInitialView: AppView =
     channelShareOnLoad            ? 'LIVE_HUB'           :
+    // Game invite links (/play/CODE, ?join=CODE) open Games, which seats the friend at the table.
+    (/^\/play\/[A-Za-z0-9]{6}\/?$/.test(window.location.pathname) || /^[A-Za-z0-9]{6}$/.test(searchParamsOnLoad.get('join') || '')) ? 'GAMES' :
     callinParam                   ? 'PODCAST_CALLIN'     :
     listenParam                   ? 'PODCAST_LISTEN'     :
     roomParam                     ? 'ROOM'               :
@@ -952,13 +956,13 @@ const App: React.FC = () => {
   const hasDeepLink = (() => {
     if (channelShareOnLoad) return true;
     const sp = new URLSearchParams(window.location.search);
-    if (['id', 'type', 'reello', 'video', 'v', 'org', 'elevate', 'debate', 'club', 'livestream', 'stream', 'room', 'callin', 'listen', 'invite', 'pitch', 'view', 'law', 'g', 'atlas', 'party', 'collection', 'film', 'channel', 'ch', 'plajahId'].some(k => sp.get(k))) return true;
+    if (['id', 'type', 'reello', 'video', 'v', 'org', 'elevate', 'debate', 'club', 'livestream', 'stream', 'room', 'callin', 'listen', 'invite', 'pitch', 'view', 'law', 'g', 'atlas', 'party', 'collection', 'film', 'channel', 'ch', 'plajahId', 'join'].some(k => sp.get(k))) return true;
     if (/^#g\//.test(window.location.hash)) return true;
     // /link (TV sign-in approval) must not bounce a signed-out visitor to LANDING — they may
     // need to sign in on the phone first and then approve, and losing the ?c= code mid-flow
     // means walking back to the television for a new one.
     if (window.location.pathname.startsWith('/link')) return true;
-    return /^\/(profile|release|event|clubs|athlete|book|artist|reello|video|party|share|channel|ch)(\/|$)/.test(window.location.pathname);
+    return /^\/(profile|release|event|clubs|athlete|book|artist|reello|video|party|share|channel|ch|play)(\/|$)/.test(window.location.pathname);
   })();
 
   // A browser reload resumes the screen the person was on (see launchTarget.readResumeView);

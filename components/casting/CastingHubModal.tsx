@@ -1,38 +1,31 @@
 /**
- * CastingHubModal: Universal Casting Hub for Plajah
- * 
- * Supports:
- * - Google Cast (Chromecast / Google Nest / Android TV)
- * - Matter 1.3 Casting (Smart Displays, Smart TVs, Matter Audio Clusters)
- * - Samsung Smart View (Tizen Smart TVs, Soundbars & Multiroom Groups)
- * - Single Devices & Speaker/Display Groups
+ * CastingHubModal: the Cast sheet.
+ *
+ * An overlay on top of whatever page is open, never a page of its own: a floating panel docked
+ * above the player on desktop, a bottom sheet on phones. The page behind stays visible and
+ * usable; Esc, Android Back, a tap outside, or the X closes it, and casting carries on.
+ *
+ * Targets (services/casting/unifiedCastingService):
+ *  • Google Cast: Chromecast, Google TV, Nest, TVs with Chromecast built in (Chrome / Edge)
+ *  • AirPlay: Apple TV, HomePod, AirPlay 2 TVs incl. Samsung / LG / Vizio / Sony (Safari)
+ *  • Nearby devices: the system cast picker (Chrome on Android)
+ *  • Plajah on your TV: Samsung, LG, Fire TV, Android TV running Plajah (same account, or a pair code)
+ *  • Matter TVs: Fire TV, LG / Samsung Matter TVs, through the native Matter sender (Android app
+ *    only; the section is absent everywhere else)
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { useUnifiedCasting } from '../../hooks/useUnifiedCasting';
-import { CastDevice, CastProtocol } from '../../services/casting/unifiedCastingService';
-import { 
-  Cast, 
-  Tv, 
-  Speaker, 
-  Radio, 
-  Volume2, 
-  VolumeX, 
-  RefreshCw, 
-  X, 
-  Check, 
-  Sparkles, 
-  Layers, 
-  Users, 
-  Plus, 
-  ChevronRight,
-  Disc,
-  Wifi,
-  ShieldCheck,
-  Smartphone,
-  Trash2
-} from 'lucide-react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { Cast, Tv, Volume2, VolumeX, X, Play, Pause, KeyRound, Loader2, AlertCircle, Airplay, Smartphone, Check, Square, Wifi } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { useUnifiedCasting } from '../../hooks/useUnifiedCasting';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { useOptionalGlobalPlayerState } from '../../contexts/GlobalPlayerContext';
+import { resolveCastMedia } from '../../services/casting/castMedia';
+import type { TvTarget } from '../../services/tv/tvReceiverService';
+import { auth } from '../../services/backendService';
+import { matterCastingService, type MatterCastingPlayer, type MatterSenderState } from '../../services/matterCastingService';
+import { speakers, onRoutesChanged, type SpeakerRoute } from '../../services/speakerGroupsBridge';
 
 interface CastingHubModalProps {
   isOpen: boolean;
@@ -47,653 +40,500 @@ interface CastingHubModalProps {
   };
 }
 
-const CYAN = '#00F5D4';
-const VIOLET = '#7928CA';
-const SAMSUNG_BLUE = '#1428A0';
-const GOOGLE_YELLOW = '#FBBC05';
+const ACCENT = '#00F5D4';
+const PROTOCOL_LABEL: Record<string, string> = {
+  google_cast: 'Google Cast',
+  airplay: 'AirPlay',
+  remote_playback: 'Nearby device',
+  plajah_tv: 'Plajah TV',
+  matter: 'Matter',
+};
+
+function useIsPhone() {
+  const q = '(max-width: 639px)';
+  const [m, setM] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(q);
+    const on = () => setM(mq.matches);
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  return m;
+}
+
+/** Same-account TVs live, plus TVs paired by code. Only while the sheet is open. */
+function usePlajahTvs(active: boolean) {
+  const [signedIn, setSignedIn] = useState(() => !!auth.currentUser);
+  const [targets, setTargets] = useState<TvTarget[]>([]);
+  useEffect(() => auth.onAuthStateChanged(u => setSignedIn(!!u)), []);
+  useEffect(() => {
+    if (!active || !signedIn) return;
+    let stop: (() => void) | undefined; let dead = false;
+    import('../../services/tv/tvReceiverService').then(m => {
+      if (!dead) stop = m.listenToMyTvTargets(setTargets);
+    }).catch(() => {});
+    return () => { dead = true; stop?.(); };
+  }, [active, signedIn]);
+  return { signedIn, targets };
+}
+
+/** Android app: Cast devices from the native plugin (the web Cast SDK can't run in a WebView). */
+function useNativeCastRoutes(active: boolean, enabled: boolean) {
+  const [routes, setRoutes] = useState<SpeakerRoute[]>([]);
+  const [scanning, setScanning] = useState(false);
+  useEffect(() => {
+    if (!active || !enabled) return;
+    let dead = false;
+    const off = onRoutesChanged(r => { if (!dead) setRoutes(r); });
+    setScanning(true);
+    void speakers.startDiscovery().then(r => { if (!dead) setRoutes(r); });
+    const t = window.setTimeout(() => { if (!dead) setScanning(false); }, 8000);
+    return () => { dead = true; off(); window.clearTimeout(t); setScanning(false); void speakers.stopDiscovery(); };
+  }, [active, enabled]);
+  return { routes, scanning };
+}
+
+/** Matter TVs on this Wi-Fi (native sender). Browses only while the sheet is open. */
+function useMatterTvs(active: boolean, enabled: boolean) {
+  const [m, setM] = useState<MatterSenderState>(() => matterCastingService.getState());
+  useEffect(() => matterCastingService.subscribe(setM), []);
+  useEffect(() => {
+    if (!active || !enabled) return;
+    void matterCastingService.startDiscovery();
+    return () => { void matterCastingService.stopDiscovery(); };
+  }, [active, enabled]);
+  return m;
+}
+
+const Row: React.FC<{
+  icon: React.ReactNode; title: string; sub: string; onClick?: () => void; disabled?: boolean;
+  busy?: boolean; active?: boolean; trailing?: React.ReactNode;
+}> = ({ icon, title, sub, onClick, disabled, busy, active, trailing }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled || busy}
+    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors ${
+      active ? 'bg-[#00F5D4]/12 ring-1 ring-[#00F5D4]/40'
+        : disabled ? 'opacity-45 cursor-not-allowed' : 'hover:bg-white/[0.07] active:bg-white/10'
+    }`}
+  >
+    <span className={`w-10 h-10 rounded-xl grid place-items-center shrink-0 ${active ? 'bg-[#00F5D4] text-black' : 'bg-white/[0.06] text-white/80'}`}>
+      {icon}
+    </span>
+    <span className="min-w-0 flex-1">
+      <span className="block text-[13.5px] font-semibold text-white truncate">{title}</span>
+      <span className="block text-[11.5px] text-white/50 truncate">{sub}</span>
+    </span>
+    {busy ? <Loader2 size={16} className="animate-spin text-[#00F5D4] shrink-0" />
+      : active ? <Check size={16} className="text-[#00F5D4] shrink-0" />
+      : trailing}
+  </button>
+);
 
 export const CastingHubModal: React.FC<CastingHubModalProps> = ({ isOpen, onClose, media }) => {
-  const {
-    isCasting,
-    isScanning,
-    activeDevice,
-    devices,
-    groups,
-    volume,
-    isMuted,
-    scanDevices,
-    startCasting,
-    stopCasting,
-    setVolume,
-    toggleMute,
-    addCustomDevice,
-    removeCustomDevice,
-    requestGoogleCastPicker,
-  } = useUnifiedCasting();
+  const cast = useUnifiedCasting();
+  const player = useOptionalGlobalPlayerState();
+  const isPhone = useIsPhone();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const { signedIn, targets } = usePlajahTvs(isOpen);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pairOpen, setPairOpen] = useState(false);
+  const [pairCode, setPairCode] = useState('');
+  const [pairErr, setPairErr] = useState<string | null>(null);
+  const matter = useMatterTvs(isOpen, cast.abilities.matter);
+  const nativeCast = useNativeCastRoutes(isOpen, cast.abilities.nativeCast);
+  const [tvCode, setTvCode] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'devices' | 'groups' | 'samsung' | 'matter'>('devices');
-  const [protocolFilter, setProtocolFilter] = useState<'all' | CastProtocol>('all');
-  const [manualIp, setManualIp] = useState('');
-  const [manualName, setManualName] = useState('');
-  const [matterCode, setMatterCode] = useState('');
-  const [isConnectingId, setIsConnectingId] = useState<string | null>(null);
+  const clearError = cast.clearError; // module-level action, stable across renders
+  const close = useCallback(() => { clearError(); setPairOpen(false); onClose(); }, [clearError, onClose]);
+  useBackLayer(isOpen, close);
 
+  // Warm the Cast SDK so the first tap opens the picker straight away.
+  useEffect(() => { if (isOpen) void cast.prepare(); }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Esc, and a click anywhere outside the panel (desktop), close it without blocking the page.
   useEffect(() => {
-    if (isOpen) {
-      scanDevices();
-    }
-  }, [isOpen, scanDevices]);
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (!panelRef.current || !t || panelRef.current.contains(t)) return;
+      // The cast buttons that open the sheet toggle it themselves.
+      if ((t as Element).closest?.('[data-cast-trigger]')) return;
+      close();
+    };
+    window.addEventListener('keydown', onKey, true);
+    const id = window.setTimeout(() => document.addEventListener('pointerdown', onDown, true), 0);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.clearTimeout(id);
+      document.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [isOpen, close]);
 
-  // Filtered devices
-  const filteredDevices = useMemo(() => {
-    if (protocolFilter === 'all') return devices;
-    return devices.filter(d => d.protocol === protocolFilter);
-  }, [devices, protocolFilter]);
+  const hasMedia = !!resolveCastMedia(media) || !!media.contentUrl;
+  const nothingPlaying = !media.title || media.title === 'Nothing playing';
 
-  const handleDeviceClick = async (device: CastDevice) => {
-    if (activeDevice?.id === device.id && isCasting) {
-      await stopCasting();
-      return;
-    }
-    setIsConnectingId(device.id);
+  /** TV now plays the stream itself: pause here so they don't double up, then get out of the way. */
+  const afterRemoteHandoff = () => {
+    try { player?.pause?.(); } catch { /* */ }
+    window.setTimeout(close, 900);
+  };
+
+  const doGoogle = async () => {
+    setBusy('google');
+    const r = await cast.castWithGoogle(media);
+    setBusy(null);
+    if (r === 'remote') afterRemoteHandoff();
+  };
+  const doTv = async (t: TvTarget) => {
+    const key = `tv:${t.deviceId}`;
+    setBusy(key);
+    const r = await cast.sendToPlajahTv(t, media);
+    setBusy(null);
+    if (r === 'remote') afterRemoteHandoff();
+  };
+  const doNativeCast = async (r: SpeakerRoute) => {
+    setBusy(`gcast:${r.id}`);
+    const res = await cast.castToNativeCast(r, media);
+    setBusy(null);
+    if (res === 'remote') afterRemoteHandoff();
+  };
+  const doMatter = async (p: MatterCastingPlayer) => {
+    setBusy(`matter:${p.id}`);
+    setTvCode('');
+    const r = await cast.castToMatter(p, media);
+    setBusy(null);
+    if (r === 'remote') afterRemoteHandoff();
+  };
+  const pairing = matter.pairing;
+  const matterPrompt = pairing.step === 'enterTvCode' || pairing.step === 'showPhoneCode' || pairing.step === 'noApp';
+  const doPair = async () => {
+    setPairErr(null);
+    const code = pairCode.trim().toUpperCase();
+    if (!code) return;
+    setBusy('pair');
     try {
-      await startCasting(device, media);
-    } finally {
-      setIsConnectingId(null);
-    }
+      const m = await import('../../services/tv/tvReceiverService');
+      await m.claimTvPairing(code);
+      setPairCode(''); setPairOpen(false);
+    } catch (e: any) {
+      setPairErr(e?.message || 'That code did not work. Check the code on the TV.');
+    } finally { setBusy(null); }
   };
 
-  const handleAddSamsungDevice = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualIp.trim()) return;
-    const name = manualName.trim() || `Samsung Smart TV (${manualIp.trim()})`;
-    addCustomDevice({
-      name,
-      protocol: 'samsung_smartview',
-      type: 'tv',
-      model: 'Samsung Tizen Smart View',
-      ip: manualIp.trim(),
-      location: 'Custom Network Device',
-      isGroup: false,
-      volume: 0.8,
-      isMuted: false,
-      capabilities: { audio: true, video: true, lyrics: true, visualizer: true, hiresAudio: true }
-    });
-    setManualIp('');
-    setManualName('');
-    setActiveTab('devices');
-  };
+  const ab = cast.abilities;
+  const active = cast.activeDevice;
+  const isActive = (p: string, id?: string) => cast.isCasting && active?.protocol === p && (!id || active?.id === id);
 
-  const handleAddMatterEndpoint = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!matterCode.trim()) return;
-    addCustomDevice({
-      name: `Matter Display (${matterCode.slice(0, 6)}...)`,
-      protocol: 'matter',
-      type: 'display',
-      model: 'Matter 1.3 Commissioned Node',
-      location: 'Commissioned Device',
-      isGroup: false,
-      volume: 0.8,
-      isMuted: false,
-      capabilities: { audio: true, video: true, lyrics: true, visualizer: false, hiresAudio: true }
-    });
-    setMatterCode('');
-    setActiveTab('devices');
-  };
+  const panel = (
+    <motion.div
+      ref={panelRef}
+      role="dialog"
+      aria-label="Cast to a TV or speaker"
+      initial={isPhone ? { y: '100%' } : { opacity: 0, y: 12, scale: 0.98 }}
+      animate={isPhone ? { y: 0 } : { opacity: 1, y: 0, scale: 1 }}
+      exit={isPhone ? { y: '100%' } : { opacity: 0, y: 12, scale: 0.98 }}
+      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+      className={isPhone
+        ? 'fixed inset-x-0 bottom-0 z-[10001] max-h-[78vh] flex flex-col rounded-t-3xl border-t border-white/10 pb-[env(safe-area-inset-bottom)]'
+        : 'fixed right-4 bottom-24 z-[10001] w-[380px] max-h-[min(640px,calc(100vh-120px))] flex flex-col rounded-3xl border border-white/10'}
+      style={{
+        background: 'rgba(14,14,20,0.94)',
+        backdropFilter: 'blur(24px) saturate(140%)',
+        WebkitBackdropFilter: 'blur(24px) saturate(140%)',
+        boxShadow: '0 24px 64px rgba(0,0,0,0.6)',
+      }}
+    >
+      {isPhone && <div className="mx-auto mt-2 mb-1 h-1 w-10 rounded-full bg-white/20" />}
 
-  if (!isOpen) return null;
+      {/* Header: what's playing + close */}
+      <div className="flex items-center gap-3 px-4 pt-3 pb-3 border-b border-white/[0.07]">
+        <div className="w-11 h-11 rounded-xl overflow-hidden bg-white/5 shrink-0 grid place-items-center">
+          {media.imageUrl ? <img src={media.imageUrl} alt="" className="w-full h-full object-cover" /> : <Cast size={18} className="text-white/50" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-white/40">Cast</div>
+          <div className="text-[14px] font-semibold text-white truncate">{nothingPlaying ? 'Nothing playing' : media.title}</div>
+          {media.artist && <div className="text-[12px] text-white/50 truncate">{media.artist}</div>}
+        </div>
+        <button type="button" onClick={close} aria-label="Close" className="p-2 rounded-full hover:bg-white/10 text-white/60 hover:text-white">
+          <X size={18} />
+        </button>
+      </div>
 
-  return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 md:p-6 select-none">
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-          className="absolute inset-0 bg-black/80 backdrop-blur-xl"
-        />
-
-        {/* Modal Window */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.94, y: 18 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 16 }}
-          transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-          className="relative w-full max-w-2xl max-h-[92vh] flex flex-col rounded-3xl overflow-hidden shadow-[0_32px_80px_rgba(0,0,0,0.95)] border border-white/10"
-          style={{
-            background: 'linear-gradient(180deg, rgba(20,20,30,0.96) 0%, rgba(10,10,18,0.98) 100%)',
-          }}
-        >
-          {/* Header */}
-          <div className="px-6 pt-6 pb-4 border-b border-white/10 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div 
-                className="w-10 h-10 rounded-2xl flex items-center justify-center relative overflow-hidden"
-                style={{
-                  background: isCasting ? `linear-gradient(135deg, ${CYAN}, ${VIOLET})` : 'rgba(255,255,255,0.06)',
-                  boxShadow: isCasting ? `0 0 20px ${CYAN}66` : 'none',
-                }}
-              >
-                <Cast size={20} className={isCasting ? 'text-black' : 'text-white/80'} />
-                {isCasting && (
-                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-400 border-2 border-black animate-ping" />
-                )}
+      <div className="overflow-y-auto px-2.5 py-2.5 space-y-1">
+        {/* Now casting */}
+        {cast.isCasting && active && (
+          <div className="mx-1 mb-2 p-3 rounded-2xl border border-[#00F5D4]/35 bg-[#00F5D4]/[0.07]">
+            <div className="flex items-center gap-2.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-semibold text-white truncate">Playing on {active.name}</div>
+                <div className="text-[11px] text-white/50">{PROTOCOL_LABEL[active.protocol]}</div>
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-bold text-white tracking-tight">Cast Audio & Video</h2>
-                  {isCasting && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                      Live
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-white/50">
-                  Google Cast • Matter 1.3 • Samsung Smart View
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => scanDevices()}
-                disabled={isScanning}
-                title="Scan for nearby devices"
-                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/70 hover:text-white transition-all flex items-center gap-1.5 text-xs font-semibold"
-              >
-                <RefreshCw size={14} className={isScanning ? 'animate-spin text-cyan-400' : ''} />
-                <span className="hidden sm:inline">{isScanning ? 'Scanning...' : 'Scan'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                title="Close"
-                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/50 hover:text-white transition-all"
-              >
-                <X size={18} />
-              </button>
-            </div>
-          </div>
-
-          {/* Active Session Bar (if connected) */}
-          {isCasting && activeDevice && (
-            <div 
-              className="mx-6 mt-4 p-4 rounded-2xl border flex flex-col gap-3 relative overflow-hidden"
-              style={{
-                background: 'linear-gradient(135deg, rgba(0, 245, 212, 0.08) 0%, rgba(121, 40, 202, 0.08) 100%)',
-                borderColor: 'rgba(0, 245, 212, 0.35)',
-                boxShadow: '0 8px 32px rgba(0, 245, 212, 0.1)',
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-400 flex items-center justify-center flex-shrink-0">
-                    {activeDevice.type === 'tv' ? <Tv size={20} /> : <Speaker size={20} />}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-white truncate">{activeDevice.name}</span>
-                      <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-white/10 text-cyan-300">
-                        {activeDevice.protocol === 'google_cast' ? 'Google' : activeDevice.protocol === 'samsung_smartview' ? 'Samsung' : 'Matter'}
-                      </span>
-                    </div>
-                    <div className="text-xs text-white/60 truncate flex items-center gap-1.5 mt-0.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>{media.title} — {media.artist || 'Plajah'}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={stopCasting}
-                  className="px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 text-xs font-semibold transition-all"
-                >
-                  Disconnect
+              {(active.protocol === 'google_cast' || active.protocol === 'matter') && (
+                <button type="button" onClick={cast.togglePlayPause} aria-label="Play or pause on TV" className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white">
+                  {cast.remotePaused ? <Play size={14} /> : <Pause size={14} />}
                 </button>
-              </div>
-
-              {/* Volume Slider for Cast Target */}
-              <div className="flex items-center gap-3 pt-1 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  title={isMuted ? 'Unmute' : 'Mute'}
-                  className="text-white/60 hover:text-white transition-all"
-                >
-                  {isMuted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              )}
+              <button type="button" onClick={() => void cast.stopCasting()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-red-500/25 text-white text-[12px] font-semibold">
+                <Square size={11} /> Stop
+              </button>
+            </div>
+            {active.protocol === 'google_cast' && (
+              <div className="flex items-center gap-2.5 mt-3">
+                <button type="button" onClick={cast.toggleMute} aria-label={cast.isMuted ? 'Unmute TV' : 'Mute TV'} className="text-white/60 hover:text-white">
+                  {cast.isMuted || cast.volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
                 </button>
                 <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={isMuted ? 0 : volume}
-                  onChange={(e) => setVolume(parseFloat(e.target.value))}
-                  aria-label="Cast Volume"
-                  className="flex-1 appearance-none cursor-pointer h-1.5 rounded-full bg-white/10"
-                  style={{
-                    background: `linear-gradient(90deg, ${CYAN} ${(isMuted ? 0 : volume) * 100}%, rgba(255,255,255,0.15) ${(isMuted ? 0 : volume) * 100}%)`
-                  }}
+                  type="range" min={0} max={1} step={0.01}
+                  value={cast.isMuted ? 0 : cast.volume}
+                  onChange={(e) => cast.setVolume(parseFloat(e.target.value))}
+                  aria-label="TV volume"
+                  className="flex-1 h-1.5 appearance-none rounded-full cursor-pointer"
+                  style={{ background: `linear-gradient(90deg, ${ACCENT} ${(cast.isMuted ? 0 : cast.volume) * 100}%, rgba(255,255,255,0.15) ${(cast.isMuted ? 0 : cast.volume) * 100}%)` }}
                 />
-                <span className="text-xs font-mono text-white/50 w-8 text-right">
-                  {Math.round((isMuted ? 0 : volume) * 100)}%
-                </span>
               </div>
-            </div>
-          )}
-
-          {/* Navigation Tabs */}
-          <div className="flex items-center gap-1 px-6 pt-4 border-b border-white/10 text-xs font-semibold overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveTab('devices')}
-              className={`pb-3 px-3 transition-all relative whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === 'devices' ? 'text-white' : 'text-white/50 hover:text-white/80'
-              }`}
-            >
-              <Tv size={14} />
-              <span>Devices ({devices.length})</span>
-              {activeTab === 'devices' && (
-                <motion.div layoutId="tab-underline" className="absolute bottom-0 left-0 right-0 h-0.5 bg-cyan-400" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('groups')}
-              className={`pb-3 px-3 transition-all relative whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === 'groups' ? 'text-white' : 'text-white/50 hover:text-white/80'
-              }`}
-            >
-              <Users size={14} />
-              <span>Speaker & TV Groups ({groups.length})</span>
-              {activeTab === 'groups' && (
-                <motion.div layoutId="tab-underline" className="absolute bottom-0 left-0 right-0 h-0.5 bg-cyan-400" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('samsung')}
-              className={`pb-3 px-3 transition-all relative whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === 'samsung' ? 'text-white' : 'text-white/50 hover:text-white/80'
-              }`}
-            >
-              <Smartphone size={14} />
-              <span>Samsung Connect</span>
-              {activeTab === 'samsung' && (
-                <motion.div layoutId="tab-underline" className="absolute bottom-0 left-0 right-0 h-0.5 bg-cyan-400" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('matter')}
-              className={`pb-3 px-3 transition-all relative whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === 'matter' ? 'text-white' : 'text-white/50 hover:text-white/80'
-              }`}
-            >
-              <ShieldCheck size={14} />
-              <span>Matter Setup</span>
-              {activeTab === 'matter' && (
-                <motion.div layoutId="tab-underline" className="absolute bottom-0 left-0 right-0 h-0.5 bg-cyan-400" />
-              )}
-            </button>
+            )}
           </div>
+        )}
 
-          {/* Sub-Filters for Protocol (Devices Tab Only) */}
-          {activeTab === 'devices' && (
-            <div className="flex items-center gap-1.5 px-6 pt-3 pb-1 text-[11px] font-semibold">
-              <span className="text-white/40 mr-1">Filter:</span>
-              {(['all', 'google_cast', 'matter', 'samsung_smartview'] as const).map((p) => {
-                const label = p === 'all' ? 'All Ecosystems' : p === 'google_cast' ? 'Google Cast' : p === 'matter' ? 'Matter' : 'Samsung';
-                const isSel = protocolFilter === p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setProtocolFilter(p)}
-                    className={`px-2.5 py-1 rounded-lg transition-all ${
-                      isSel 
-                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' 
-                        : 'bg-white/5 text-white/50 hover:text-white hover:bg-white/10'
-                    }`}
-                  >
-                    {label}
+        {cast.lastError && (
+          <div className="mx-1 mb-1 flex items-start gap-2 p-2.5 rounded-xl bg-red-500/10 border border-red-500/25 text-[12px] text-red-200">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+            <span className="flex-1">{cast.lastError}</span>
+            <button type="button" onClick={cast.clearError} aria-label="Dismiss" className="text-red-200/70 hover:text-white"><X size={13} /></button>
+          </div>
+        )}
+
+        {nothingPlaying && !cast.isCasting && (
+          <div className="mx-1 mb-1 p-2.5 rounded-xl bg-white/[0.04] text-[12px] text-white/55">
+            Start a song, video, or channel, then pick where to play it.
+          </div>
+        )}
+
+        {/* System pickers */}
+        <div className="px-2 pt-1 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-white/35">Cast from this device</div>
+
+        {ab.nativeCast ? (
+          <>
+            {nativeCast.routes.length === 0 && (
+              <Row
+                icon={nativeCast.scanning ? <Loader2 size={18} className="animate-spin" /> : <Cast size={18} />}
+                title="Google Cast"
+                sub={nativeCast.scanning ? 'Looking for Chromecast, Google TV and Nest on this Wi-Fi…' : 'No Cast devices found on this Wi-Fi'}
+                disabled
+              />
+            )}
+            {nativeCast.routes.map(r => {
+              const key = `gcast:${r.id}`;
+              return (
+                <Row
+                  key={key}
+                  icon={r.deviceType === 'tv' ? <Tv size={18} /> : <Cast size={18} />}
+                  title={r.name}
+                  sub={`Google Cast${r.isGroup ? ' · speaker group' : ''}${r.description ? ` · ${r.description}` : ''}`}
+                  onClick={() => void doNativeCast(r)}
+                  disabled={!hasMedia || (busy !== null && busy !== key)}
+                  busy={busy === key}
+                  active={isActive('google_cast', key)}
+                />
+              );
+            })}
+          </>
+        ) : ab.googleCast ? (
+          <Row
+            icon={<Cast size={18} />}
+            title="Google Cast"
+            sub="Chromecast, Google TV, Nest, TVs with Chromecast built in"
+            onClick={doGoogle}
+            disabled={!hasMedia}
+            busy={busy === 'google'}
+            active={isActive('google_cast')}
+          />
+        ) : (
+          <Row icon={<Cast size={18} />} title="Google Cast" sub="Open Plajah in Chrome or Edge to use Google Cast" disabled />
+        )}
+
+        {ab.airplay && (
+          <Row
+            icon={<Airplay size={18} />}
+            title="AirPlay"
+            sub="Apple TV, HomePod, and AirPlay TVs (Samsung, LG, Vizio, Sony)"
+            onClick={() => cast.openAirPlay(media)}
+            disabled={!hasMedia}
+            active={isActive('airplay')}
+          />
+        )}
+
+        {ab.remotePlayback && (
+          <Row
+            icon={<Smartphone size={18} />}
+            title="Nearby TVs and speakers"
+            sub="Your device's own cast list"
+            onClick={() => void cast.openRemotePlayback(media)}
+            disabled={!hasMedia}
+            active={isActive('remote_playback')}
+          />
+        )}
+
+        {/* Plajah TVs */}
+        <div className="px-2 pt-3 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-white/35">Plajah on your TV</div>
+        {!signedIn ? (
+          <div className="px-3 py-2 text-[12px] text-white/50">Sign in to see the TVs on your account.</div>
+        ) : (
+          <>
+            {targets.length === 0 && (
+              <div className="px-3 py-2 text-[12px] text-white/50 leading-relaxed">
+                Open Plajah on a Samsung, LG, Fire TV, or Android TV signed in to your account and it shows up here. Someone else's TV? Pair it with the code on its screen.
+              </div>
+            )}
+            {targets.map(t => {
+              const key = `tv:${t.deviceId}`;
+              return (
+                <Row
+                  key={t.kind === 'own' ? t.deviceId : `p_${t.code}`}
+                  icon={<Tv size={18} />}
+                  title={t.name}
+                  sub={`${t.online ? 'Online' : 'Offline'}${t.kind === 'paired' ? ' · paired' : ''}`}
+                  onClick={() => void doTv(t)}
+                  disabled={!t.online || !hasMedia}
+                  busy={busy === key}
+                  active={isActive('plajah_tv', key)}
+                  trailing={<span className={`w-2 h-2 rounded-full shrink-0 ${t.online ? 'bg-emerald-400' : 'bg-white/20'}`} />}
+                />
+              );
+            })}
+            {pairOpen ? (
+              <form onSubmit={(e) => { e.preventDefault(); void doPair(); }} className="flex items-center gap-2 px-2 pt-1">
+                <input
+                  autoFocus
+                  value={pairCode}
+                  onChange={(e) => setPairCode(e.target.value)}
+                  placeholder="Code on the TV"
+                  aria-label="TV pairing code"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-black/40 border border-white/10 text-white text-[13px] font-mono uppercase tracking-widest outline-none focus:border-[#00F5D4]/60"
+                />
+                <button type="submit" disabled={busy === 'pair'} className="h-9 px-3.5 rounded-xl text-[12px] font-bold text-black" style={{ background: ACCENT }}>
+                  {busy === 'pair' ? <Loader2 size={14} className="animate-spin" /> : 'Pair'}
+                </button>
+              </form>
+            ) : (
+              <button type="button" onClick={() => setPairOpen(true)} className="flex items-center gap-2 px-3 py-2 text-[12px] font-semibold text-white/60 hover:text-white">
+                <KeyRound size={13} /> Pair a TV with a code
+              </button>
+            )}
+            {pairErr && <div className="px-3 pb-1 text-[11.5px] text-red-300">{pairErr}</div>}
+          </>
+        )}
+
+        {/* Matter TVs (native sender, Android app only) */}
+        {ab.matter && (
+          <>
+            <div className="flex items-center gap-2 px-2 pt-3 pb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-white/35">
+              <span className="flex-1">Matter TVs</span>
+              {matter.scanning
+                ? <Loader2 size={11} className="animate-spin" aria-label="Looking for Matter TVs" />
+                : (
+                  <button type="button" onClick={() => void matterCastingService.startDiscovery()} className="normal-case tracking-normal text-[11px] text-white/50 hover:text-white">
+                    Look again
                   </button>
-                );
-              })}
+                )}
             </div>
-          )}
-
-          {/* Content Area */}
-          <div className="flex-1 overflow-y-auto px-6 py-4 min-h-[260px] max-h-[460px] space-y-2">
-            {/* DEVICES TAB */}
-            {activeTab === 'devices' && (
-              <>
-                <div className="flex items-center gap-2 mb-3">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await requestGoogleCastPicker();
-                    }}
-                    className="flex-1 py-2.5 px-4 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-2 border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 shadow-sm"
-                  >
-                    <Cast size={15} />
-                    <span>Scan Local Network (Google Cast / Nest)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('samsung')}
-                    className="py-2.5 px-3 rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-1.5 border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-300"
-                  >
-                    <Tv size={15} />
-                    <span className="hidden sm:inline">Add Samsung</span>
-                  </button>
-                </div>
-
-                {filteredDevices.length === 0 ? (
-                  <div className="py-10 px-4 text-center rounded-2xl border border-white/5 bg-white/[0.01] space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-white/5 text-white/40 flex items-center justify-center mx-auto">
-                      <Cast size={24} />
-                    </div>
-                    <div>
-                      <h4 className="text-sm font-semibold text-white">No Local Casting Devices Found Yet</h4>
-                      <p className="text-xs text-white/50 max-w-sm mx-auto mt-1">
-                        Make sure your Chromecast, Google TV, Nest Hub, or Smart TV is powered on and connected to the same Wi-Fi network.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await requestGoogleCastPicker();
-                        }}
-                        className="px-4 py-2 rounded-xl text-xs font-bold text-black flex items-center gap-2 transition-all shadow-md hover:brightness-110"
-                        style={{ background: CYAN }}
-                      >
-                        <Cast size={14} /> Open Cast Picker
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('samsung')}
-                        className="px-4 py-2 rounded-xl text-xs font-semibold text-white/80 bg-white/10 hover:bg-white/20 transition-all flex items-center gap-2"
-                      >
-                        <Tv size={14} /> Connect Samsung TV by IP
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  filteredDevices.map((device) => {
-                    const isCurrent = activeDevice?.id === device.id && isCasting;
-                    const isPending = isConnectingId === device.id;
-
-                    return (
-                      <div
-                        key={device.id}
-                        className={`w-full p-3.5 rounded-2xl border flex items-center justify-between transition-all ${
-                          isCurrent
-                            ? 'bg-cyan-500/15 border-cyan-400/50 shadow-[0_0_20px_rgba(0,245,212,0.15)]'
-                            : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/5 hover:border-white/15'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleDeviceClick(device)}
-                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
-                        >
-                          <div 
-                            className={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 ${
-                              isCurrent ? 'bg-cyan-400 text-black' : 'bg-white/5 text-white/70'
-                            }`}
-                          >
-                            {device.type === 'tv' ? <Tv size={20} /> : <Speaker size={20} />}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-sm text-white truncate">{device.name}</span>
-                              <span 
-                                className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded"
-                                style={{
-                                  background: device.protocol === 'google_cast' 
-                                    ? 'rgba(251, 188, 5, 0.15)' 
-                                    : device.protocol === 'samsung_smartview'
-                                    ? 'rgba(20, 40, 160, 0.25)'
-                                    : 'rgba(121, 40, 202, 0.2)',
-                                  color: device.protocol === 'google_cast' 
-                                    ? GOOGLE_YELLOW 
-                                    : device.protocol === 'samsung_smartview'
-                                    ? '#58A6FF'
-                                    : '#D2A8FF',
-                                  border: '1px solid currentColor'
-                                }}
-                              >
-                                {device.protocol === 'google_cast' ? 'Google Cast' : device.protocol === 'samsung_smartview' ? 'Samsung View' : 'Matter 1.3'}
-                              </span>
-                            </div>
-                            <div className="text-xs text-white/40 truncate mt-0.5 flex items-center gap-2">
-                              <span>{device.location || device.model || 'Smart Endpoint'}</span>
-                              {device.capabilities?.hiresAudio && (
-                                <span className="text-[10px] text-emerald-400 font-mono">Hi-Res Audio</span>
-                              )}
-                            </div>
-                          </div>
+            {matter.players.length === 0 && (
+              <div className="px-3 py-2 text-[12px] text-white/50 leading-relaxed">
+                {matter.scanning
+                  ? 'Looking for Fire TV and Matter TVs on this Wi-Fi…'
+                  : 'No Matter TVs found. The TV must be on and on the same Wi-Fi as this phone.'}
+              </div>
+            )}
+            {matter.players.map(p => {
+              const key = `matter:${p.id}`;
+              const thisPairing = pairing.step !== 'idle' && pairing.deviceId === p.id;
+              return (
+                <React.Fragment key={key}>
+                  <Row
+                    icon={<Wifi size={18} />}
+                    title={p.name}
+                    sub={p.isConnected ? 'Paired · Matter' : `Tap to pair${p.ipAddresses[0] ? ` · ${p.ipAddresses[0]}` : ''}`}
+                    onClick={() => void doMatter(p)}
+                    disabled={!hasMedia || busy !== null}
+                    busy={busy === key && !matterPrompt}
+                    active={isActive('matter', key)}
+                  />
+                  {thisPairing && pairing.step === 'enterTvCode' && (
+                    <form
+                      onSubmit={(e) => { e.preventDefault(); void matterCastingService.submitPasscode(tvCode); }}
+                      className="mx-1 mb-1 p-2.5 rounded-xl bg-white/[0.04] space-y-2"
+                    >
+                      <div className="text-[12px] text-white/70">Type the code shown on {p.name}.</div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          autoFocus inputMode="numeric" autoComplete="one-time-code"
+                          value={tvCode}
+                          onChange={(e) => setTvCode(e.target.value.replace(/[^\d-]/g, '').slice(0, 9))}
+                          placeholder="1234-5678"
+                          aria-label="Code shown on the TV"
+                          className="flex-1 min-w-0 h-9 px-3 rounded-xl bg-black/40 border border-white/10 text-white text-[14px] font-mono tracking-widest outline-none focus:border-[#00F5D4]/60"
+                        />
+                        <button type="submit" disabled={tvCode.replace(/\D/g, '').length !== 8} className="h-9 px-3.5 rounded-xl text-[12px] font-bold text-black disabled:opacity-40" style={{ background: ACCENT }}>
+                          Pair
                         </button>
-
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          {isPending ? (
-                            <RefreshCw size={16} className="animate-spin text-cyan-400" />
-                          ) : isCurrent ? (
-                            <button
-                              type="button"
-                              onClick={() => handleDeviceClick(device)}
-                              className="flex items-center gap-1.5 text-xs font-bold text-cyan-400 hover:text-red-400 transition-colors"
-                            >
-                              <Check size={16} /> Connected
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleDeviceClick(device)}
-                              className="p-1.5 text-white/30 hover:text-white"
-                            >
-                              <ChevronRight size={16} />
-                            </button>
-                          )}
-
-                          {device.id.startsWith('custom-') && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                removeCustomDevice(device.id);
-                              }}
-                              title="Remove custom device"
-                              className="p-1.5 rounded-lg hover:bg-red-500/20 text-white/30 hover:text-red-400 transition-all"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
                       </div>
-                    );
-                  })
-                )}
-              </>
-            )}
-
-            {/* GROUPS TAB */}
-            {activeTab === 'groups' && (
-              <>
-                {groups.length === 0 ? (
-                  <div className="py-12 px-4 text-center rounded-2xl border border-white/5 bg-white/[0.01] space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 text-cyan-400 flex items-center justify-center mx-auto">
-                      <Layers size={24} />
+                      {matter.error && <div className="text-[11.5px] text-red-300">{matter.error}</div>}
+                      <button type="button" onClick={() => void matterCastingService.cancelPairing()} className="text-[11.5px] text-white/50 hover:text-white">Cancel</button>
+                    </form>
+                  )}
+                  {thisPairing && pairing.step === 'showPhoneCode' && (
+                    <div className="mx-1 mb-1 p-2.5 rounded-xl bg-white/[0.04]">
+                      <div className="text-[12px] text-white/70">On {p.name}, accept Plajah and enter this code:</div>
+                      <div className="my-1.5 text-[22px] font-mono font-bold tracking-[0.2em] text-[#00F5D4]">{pairing.passcode}</div>
+                      <button type="button" onClick={() => void matterCastingService.cancelPairing()} className="text-[11.5px] text-white/50 hover:text-white">Cancel</button>
                     </div>
-                    <div>
-                      <h4 className="text-sm font-semibold text-white">No Speaker or TV Groups</h4>
-                      <p className="text-xs text-white/50 max-w-sm mx-auto mt-1">
-                        Create speaker groups in the Google Home app or Samsung SmartThings app, and they will automatically appear here for synchronized whole-home playback.
-                      </p>
+                  )}
+                  {thisPairing && pairing.step === 'noApp' && (
+                    <div className="mx-1 mb-1 p-2.5 rounded-xl bg-white/[0.04] text-[12px] text-white/70">
+                      {p.name} does not have Plajah yet. Install it from the TV's app store if it asks, then try again.
+                      <button type="button" onClick={() => void matterCastingService.cancelPairing()} className="block mt-1.5 text-[11.5px] text-white/50 hover:text-white">Cancel</button>
                     </div>
-                  </div>
-                ) : (
-                  groups.map((group) => {
-                    const isCurrent = activeDevice?.id === group.id && isCasting;
-                    const isPending = isConnectingId === group.id;
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </>
+        )}
 
-                    return (
-                      <button
-                        key={group.id}
-                        type="button"
-                        onClick={() => handleDeviceClick(group)}
-                        className={`w-full p-4 rounded-2xl border text-left flex items-center justify-between transition-all ${
-                          isCurrent
-                            ? 'bg-cyan-500/15 border-cyan-400/50 shadow-[0_0_20px_rgba(0,245,212,0.15)]'
-                            : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/5 hover:border-white/15'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5 min-w-0">
-                          <div 
-                            className={`w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${
-                              isCurrent ? 'bg-cyan-400 text-black' : 'bg-white/5 text-cyan-400'
-                            }`}
-                          >
-                            <Layers size={22} />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-sm text-white truncate">{group.name}</span>
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                                {group.groupMemberCount} Speakers / TVs
-                              </span>
-                            </div>
-                            <div className="text-xs text-white/50 truncate mt-1">
-                              {group.groupMemberNames?.join(' • ')}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          {isPending ? (
-                            <RefreshCw size={16} className="animate-spin text-cyan-400" />
-                          ) : isCurrent ? (
-                            <span className="flex items-center gap-1.5 text-xs font-bold text-cyan-400">
-                              <Check size={16} /> In Sync
-                            </span>
-                          ) : (
-                            <ChevronRight size={16} className="text-white/30" />
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
-              </>
-            )}
-
-            {/* SAMSUNG DIRECT CONNECT TAB */}
-            {activeTab === 'samsung' && (
-              <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/10 space-y-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 flex items-center justify-center">
-                    <Tv size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">Samsung Smart View & Multiroom</h3>
-                    <p className="text-xs text-white/50">Direct LAN WebSocket connection (port 8001 / 8002) for Samsung Smart TVs</p>
-                  </div>
-                </div>
-
-                <form onSubmit={handleAddSamsungDevice} className="space-y-3 pt-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-white/70 mb-1">Samsung TV IP Address</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 192.168.1.145"
-                      value={manualIp}
-                      onChange={(e) => setManualIp(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-sm focus:outline-none focus:border-cyan-400 transition-all font-mono"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-white/70 mb-1">Custom Label (Optional)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Master Bedroom The Frame"
-                      value={manualName}
-                      onChange={(e) => setManualName(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-sm focus:outline-none focus:border-cyan-400 transition-all"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider text-black transition-all shadow-lg"
-                    style={{ background: CYAN }}
-                  >
-                    Add Samsung Device
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {/* MATTER SETUP TAB */}
-            {activeTab === 'matter' && (
-              <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/10 space-y-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-violet-600/20 text-violet-400 flex items-center justify-center">
-                    <ShieldCheck size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-white">Matter 1.3 Commissioning</h3>
-                    <p className="text-xs text-white/50">Pair with CSA Matter Content Launcher (0x0504) media endpoint</p>
-                  </div>
-                </div>
-
-                <form onSubmit={handleAddMatterEndpoint} className="space-y-3 pt-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-white/70 mb-1">Matter Commissioning Code / PIN</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 3497-201-8461"
-                      value={matterCode}
-                      onChange={(e) => setMatterCode(e.target.value)}
-                      className="w-full px-3.5 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-sm focus:outline-none focus:border-cyan-400 transition-all font-mono"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider text-white transition-all shadow-lg"
-                    style={{ background: `linear-gradient(135deg, ${VIOLET}, #4F46E5)` }}
-                  >
-                    Pair Matter Screen
-                  </button>
-                </form>
-              </div>
-            )}
-          </div>
-
-          {/* Footer Media Summary */}
-          <div className="px-6 py-3.5 border-t border-white/10 bg-black/40 flex items-center justify-between text-xs text-white/50">
-            <div className="flex items-center gap-2 truncate">
-              <span className="font-semibold text-white/80 truncate">Broadcasting:</span>
-              <span className="truncate text-cyan-300 font-medium">{media.title}</span>
-              {media.artist && <span className="text-white/40 truncate">({media.artist})</span>}
-            </div>
-            <div className="flex items-center gap-1.5 flex-shrink-0 text-[11px] font-mono text-white/40">
-              <Wifi size={12} /> Lossless Wi-Fi Audio
-            </div>
-          </div>
-        </motion.div>
+        <div className="px-3 pt-2 pb-1 text-[11px] text-white/35 leading-relaxed">
+          {ab.matter
+            ? 'Samsung TVs: use AirPlay from an iPhone, iPad, or Mac, or open Plajah on the TV.'
+            : 'Samsung TVs: use AirPlay from an iPhone, iPad, or Mac, or open Plajah on the TV. Matter TVs: open Plajah on the TV and pick it above, or cast from the Plajah Android app.'}
+        </div>
       </div>
-    </AnimatePresence>
+    </motion.div>
+  );
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <AnimatePresence>
+      {isOpen && (
+        <React.Fragment key="cast-sheet">
+          {/* Phones get a light scrim to tap away; desktop keeps the page fully usable. */}
+          {isPhone && (
+            <motion.div
+              key="cast-scrim"
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[10000] bg-black/35"
+              onClick={close}
+            />
+          )}
+          {panel}
+        </React.Fragment>
+      )}
+    </AnimatePresence>,
+    document.body,
   );
 };
+
+export default CastingHubModal;

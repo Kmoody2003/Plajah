@@ -22,7 +22,10 @@
 
 export type QuestCueId =
  | 'title' | 'calm-glowmoss' | 'calm-cascade' | 'calm-keep' | 'energy-glowmoss' | 'energy-cascade' | 'energy-keep'
- | 'danger' | 'fear' | 'battle' | 'clear' | 'gameover';
+ | 'danger' | 'fear' | 'battle' | 'clear' | 'gameover'
+ | 'calm-lagoon' | 'calm-frost' | 'calm-orchard' | 'calm-dream' | 'calm-ember' | 'calm-cloud' | 'calm-heart'
+ | 'energy-lagoon' | 'energy-frost' | 'energy-orchard' | 'energy-dream' | 'energy-ember' | 'energy-cloud' | 'energy-heart'
+ | 'hush';
 
 /** Which written line (or chord figure) a part plays. */
 export type PartSrc =
@@ -582,8 +585,169 @@ const GAMEOVER: Cue = {
  ],
 };
 
+/* ════════════════════════════════════════════════════════════════════════════════════════════
+ * WORLD 2 — the Far Lanterns (2026-12-10, written for the FAST-channel engine). Every stage keeps the lullaby /
+ * gallop pair and the lantern motif (sol · do – re – mi) in its own key; no bell voices.
+ * ════════════════════════════════════════════════════════════════════════════════════════════ */
+interface Stage2 { id: string; name: string; key: number; scale: string; calmBpm: number; runBpm: number; chords: string[]; mel: string; answer: string; v: StageVoices; col: StageColour; run: GallopColour; space: number; calmBlurb: string; runBlurb: string }
+function stagePair(st: Stage2): [Cue, Cue] {
+ return [
+  lullaby(`calm-${st.id}` as QuestCueId, `${st.name} Lullaby`, st.calmBlurb, st.calmBpm, st.key, st.scale, st.chords, st.mel, st.answer, st.v, st.col, st.space),
+  adventure(`energy-${st.id}` as QuestCueId, `${st.name} Gallop`, st.runBlurb, st.runBpm, st.key, st.scale, st.chords, st.mel, st.answer, st.run, st.space),
+ ];
+}
+
+const [CALM_LAGOON, ENERGY_LAGOON] = stagePair({
+ id: 'lagoon', name: 'Tidepearl', key: 7, scale: 'major', calmBpm: 66, runBpm: 140, space: HALL,
+ chords: ['G2+D3+B3+F#4', 'E2+B2+D3+G3', 'C3+G3+B3+E4', 'D3+A3+C4+F#4', 'G2+D3+B3+D4', 'B2+F#3+A3+D4', 'C3+G3+D4+E4', 'D3+G3+A3+D4',
+  'E2+B2+G3+D4', 'C3+G3+C4+E4', 'A2+E3+G3+C4', 'D3+A3+C4+F#4', 'B2+D3+G3+D4', 'C3+E3+B3+E4', 'D3+A3+C4+F#4', 'G2+D3+B3+G4'],
+ mel: 'B5:2 A5:1 | G5:1 E5:1 G5:1 | C6:1.5 B5:.5 G5:1 | A5:3 | D5:1 G5:1 B5:1 | D6:2 B5:1 | E5:1 G5:1 C6:1 | G5:1 A5:2 |' +
+  'B5:2 G5:1 | E6:2 C6:1 | C6:1 B5:1 A5:1 | F#5:2 A5:1 | G5:1.5 A5:.5 B5:1 | E6:1 D6:1 B5:1 | C6:1 A5:1 F#5:1 | G5:3',
+ answer: 'r:3 | r:3 | r:2 E6:1 | D6:.75 G6:.25 A6:1 B6:1 | r:3 | r:2 F#6:1 | r:3 | D6:.75 G6:.25 A6:1 C7:1 |' +
+  'r:3 | r:2 G6:1 | r:3 | D6:.75 F#6:.25 A6:1 C7:1 | r:3 | r:2 G6:1 | r:2 F#6:1 | D6:.75 G6:.25 A6:1 B6:1',
+ v: {leadA: ALTO_FLUTE, leadALabel: 'Alto Flute', leadAOct: -12, leadB: VIOLIN, leadBLabel: 'Solo Violin'},
+ col: {pluck: KORA, pluckLabel: 'Kora (tide picking)', pluckFig: '0- 2 1+ 2 3 2', pluckReg: 62, extra: [
+  {key: 'ripple', ...HARP, label: 'Harp (pearl ripples)', src: 'figure', fig: '. . . . . . ^0 ^2 ^4 ^7 ^9 ^11', step: .25, reg: 67, vel: 52, gainDb: -15, pan: .35, hall: .5, every: 2},
+ ]},
+ run: {lead2: CLARINET, lead2Label: 'Clarinet (with the horns)', motor: KORA, motorLabel: 'Kora (swells)', motorFig: '0 2 1+ 2 3 2', motorStep: .5, extra: []},
+ calmBlurb: 'Tidepearl Lagoon, G major waltz: alto flute over kora picking and harp ripples; then a solo violin with the section, the oboe answering with the lantern motif.',
+ runBlurb: 'Tidepearl running: the lagoon waltz at 140, horns and clarinet over kora; then violins and flute, trumpets calling the motif.',
+});
+
+const [CALM_FROST, ENERGY_FROST] = stagePair({
+ id: 'frost', name: 'Frostfern', key: 4, scale: 'minor', calmBpm: 60, runBpm: 136, space: HALL,
+ chords: ['E2+B2+G3+F#4', 'C3+G3+B3+E4', 'G2+D3+B3+D4', 'D3+A3+D4+F#4', 'E2+B2+E3+G3', 'A2+E3+G3+C4', 'B2+D#3+A3+F#4', 'E2+B2+G3+B3',
+  'C3+G3+B3+E4', 'D3+F#3+A3+D4', 'B2+F#3+A3+D4', 'E2+B2+D3+G3', 'A2+E3+G3+C4', 'D3+A3+B3+F#4', 'B2+F#3+A3+D#4', 'E2+B2+G3+E4'],
+ mel: 'B5:2 F#5:1 | G5:1.5 E5:.5 G5:1 | D6:2 B5:1 | A5:3 | B5:1 E6:1 D6:1 | C6:2 A5:1 | B5:1 A5:1 F#5:1 | G5:2 E5:1 |' +
+  'E5:1 G5:1 B5:1 | A5:2 F#5:1 | D6:1.5 B5:.5 A5:1 | G5:3 | E6:2 C6:1 | B5:1 A5:1 F#5:1 | B5:1 A5:1 D#5:1 | E5:3',
+ answer: 'r:3 | r:3 | r:2 G6:1 | A5:.75 D6:.25 E6:1 F#6:1 | r:3 | r:2 E6:1 | r:2 D#6:1 | B5:.75 E6:.25 F#6:1 G6:1 |' +
+  'r:3 | r:2 F#6:1 | r:3 | B5:.75 E6:.25 F#6:1 B6:1 | r:3 | r:2 F#6:1 | r:2 D#6:1 | B5:.75 E6:.25 F#6:1 G6:1',
+ v: {leadA: FLUTE, leadALabel: 'Flute', leadB: CELLO, leadBLabel: 'Solo Cello (high)', leadBOct: -12},
+ col: {pluck: QANUN, pluckLabel: 'Qanun (frost picking)', pluckFig: '0 2 1+ 2 0+ 2', pluckReg: 64, extra: [
+  {key: 'shimmer', ...TREMOLO, label: 'Violins (aurora tremolo)', src: 'divisi', voices: [0], vel: 40, gainDb: -18, pan: -.3, hall: .55, bars: A(16, 32), swell: {bars: 4, depth: 9}},
+ ]},
+ run: {lead2: ENGLISH_HORN, lead2Label: 'English Horn (with the horns)', motor: KOTO, motorLabel: 'Koto (ice sixteenths)', motorFig: '0 2 1+ 2 0+ 2 1 2 1+ 2 0+ 2', motorStep: .25, extra: []},
+ calmBlurb: 'Frostfern Peaks, E minor waltz: flute over qanun picking and breathing strings; then a high cello with the section and an aurora tremolo, the oboe answering in minor.',
+ runBlurb: 'Frostfern running: the ice waltz at 136, horns and English horn over koto sixteenths; then violins, flute and the trumpets’ motif.',
+});
+
+const [CALM_ORCHARD, ENERGY_ORCHARD] = stagePair({
+ id: 'orchard', name: 'Clockwork Orchard', key: 10, scale: 'major', calmBpm: 70, runBpm: 144, space: HALL,
+ chords: ['Bb2+F3+A3+D4', 'G2+D3+F3+Bb3', 'Eb3+Bb3+D4+G4', 'F2+C3+Eb3+A3', 'Bb2+D3+F3+Bb3', 'D3+A3+C4+F4', 'Eb3+G3+Bb3+Eb4', 'F2+C3+F3+A3',
+  'G2+D3+G3+Bb3', 'Eb3+Bb3+Eb4+G4', 'C3+G3+Bb3+Eb4', 'F2+C3+Eb3+A3', 'D3+F3+Bb3+D4', 'Eb3+Bb3+D4+G4', 'F2+Eb3+A3+C4', 'Bb2+F3+D4+Bb4'],
+ mel: 'D6:1 C6:.5 Bb5:.5 F5:1 | G5:1 Bb5:1 D6:1 | Eb6:1.5 D6:.5 Bb5:1 | C6:3 | D6:1 C6:.5 Bb5:.5 F5:1 | A5:1 C6:1 F6:1 | Eb6:1 D6:1 Bb5:1 | C6:2 A5:1 |' +
+  'Bb5:1 G5:.5 A5:.5 Bb5:1 | G5:1 Bb5:1 Eb6:1 | Eb6:1 D6:.5 C6:.5 Bb5:1 | A5:2 C6:1 | D6:1 F6:1 D6:1 | Eb6:1.5 D6:.5 Bb5:1 | C6:1 A5:1 F5:1 | Bb5:3',
+ answer: 'r:3 | r:2 F6:1 | r:3 | C6:.75 F6:.25 G6:1 A6:1 | r:3 | r:2 A6:1 | r:2 G6:1 | F6:.75 Bb6:.25 C7:1 A6:1 |' +
+  'r:3 | r:2 G6:1 | r:3 | C6:.75 F6:.25 G6:1 Eb6:1 | r:3 | r:2 G6:1 | r:2 Eb6:1 | F6:.75 Bb6:.25 C7:1 D7:1',
+ v: {leadA: CLARINET, leadALabel: 'Clarinet', leadAOct: -12, leadB: OBOE, leadBLabel: 'Oboe', leadBOct: -12},
+ col: {pluck: LUTE, pluckLabel: 'Lute (clockwork picking)', pluckFig: '0- . 2 . 1+ .', pluckReg: 57, extra: [
+  {key: 'tick', ...PIZZ, label: 'Pizzicato (the orchard ticks)', src: 'pizz', vel: 54, gainDb: -15, pan: .25, hall: .3},
+ ]},
+ run: {lead2: BASSOON, lead2Label: 'Bassoon (with the horns)', motor: LUTE, motorLabel: 'Lute (gears)', motorFig: '0! 2 1+ 2 1 2', motorStep: .5, extra: [
+  {key: 'tick2', ...PIZZ, label: 'Pizzicato (gear ticks)', src: 'tick', vel: 70, gainDb: -14, pan: .3, hall: .2, gate: .5, bars: A(16, 32)},
+ ]},
+ calmBlurb: 'Clockwork Orchard, B-flat major waltz: clarinet over lute picking and ticking pizzicato; then the oboe sings with the section and the lantern motif answers.',
+ runBlurb: 'Orchard running: the clockwork waltz at 144, horns and bassoon over lute gears; then violins, flute and ticking pizzicato.',
+});
+
+const [CALM_DREAM, ENERGY_DREAM] = stagePair({
+ id: 'dream', name: 'Dreamtide', key: 0, scale: 'major', calmBpm: 56, runBpm: 126, space: CHAPEL,
+ chords: ['C3+G3+B3+E4', 'F2+C3+A3+E4', 'A2+E3+G3+B3', 'F2+C3+Ab3+D4', 'C3+G3+B3+E4', 'E2+B2+D3+G3', 'F2+C3+E3+A3', 'G2+D3+F3+C4',
+  'A2+E3+G3+C4', 'E2+B2+D3+G3', 'F2+C3+E3+A3', 'Ab2+Eb3+G3+C4', 'G2+C3+E3+G3', 'F2+Ab2+D3+C4', 'G2+D3+F3+B3', 'C3+G3+E4+G4'],
+ mel: 'G5:1 B5:1 E6:1 | C6:2 A5:1 | B5:1.5 A5:.5 E5:1 | Ab5:3 | G5:1 B5:1 E6:1 | D6:2 B5:1 | C6:1 A5:1 E5:1 | D5:1 F5:1 G5:1 |' +
+  'C6:2 B5:.5 A5:.5 | G5:2 B5:1 | A5:1 C6:1 E6:1 | Eb6:2 C6:1 | E6:1.5 D6:.5 C6:1 | Ab5:1 F5:1 D5:1 | F5:1 D5:1 B4:1 | C5:3',
+ answer: 'r:3 | r:2 G6:1 | r:3 | C6:.75 F6:.25 G6:1 Ab6:1 | r:3 | r:2 G6:1 | r:3 | G5:.75 C6:.25 D6:1 F6:1 |' +
+  'r:3 | r:2 D6:1 | r:3 | Eb6:.75 Ab6:.25 Bb6:1 C7:1 | r:3 | r:2 Ab6:1 | r:2 F6:1 | G5:.75 C6:.25 D6:1 E6:1',
+ v: {leadA: FELT, leadALabel: 'Felt Piano', leadB: ALTO_FLUTE, leadBLabel: 'Alto Flute', leadBOct: -12},
+ col: {pluck: VALIHA, pluckLabel: 'Valiha (wisp picking)', pluckFig: '0- 2 1+ 2 1+ 2', pluckReg: 60, extra: [
+  {key: 'drone', ...CAVERN, label: 'Drone (C, the marsh)', src: 'line', line: 'C2+G2:96', vel: 38, gainDb: -19, pan: 0, hall: .45},
+  {key: 'breath', ...BREATH, label: 'Breath (mist swells)', src: 'divisi', voices: [1], vel: 44, gainDb: -18, pan: 0, hall: .55, bars: A(16, 32), swell: {bars: 4, depth: 9}},
+ ]},
+ run: {lead2: ALTO_FLUTE, lead2Label: 'Alto Flute (with the horns)', motor: VALIHA, motorLabel: 'Valiha (wisps)', motorFig: '0 1 2 1+ 2 1', motorStep: .5, extra: []},
+ calmBlurb: 'Dreamtide Marsh, C major with the moon’s borrowed A-flat: felt piano over valiha and a low drone; then alto flute with the section, mist swells and the motif in F minor.',
+ runBlurb: 'Dreamtide running at 126: horns and alto flute over valiha wisps; then violins, flute and the trumpets’ motif.',
+});
+
+const [CALM_EMBER, ENERGY_EMBER] = stagePair({
+ id: 'ember', name: 'Emberforge', key: 7, scale: 'minor', calmBpm: 62, runBpm: 132, space: CHAPEL,
+ chords: ['G2+D3+Bb3+A4', 'Eb3+Bb3+D4+G4', 'C3+G3+Bb3+Eb4', 'D3+A3+C4+F#4', 'G2+D3+G3+Bb3', 'Bb2+F3+Bb3+D4', 'Eb3+G3+Bb3+Eb4', 'D3+G3+A3+D4',
+  'C3+G3+C4+Eb4', 'Bb2+D3+G3+D4', 'A2+Eb3+G3+C4', 'D3+F#3+C4+A4', 'G2+D3+Bb3+D4', 'Eb3+Bb3+D4+G4', 'D3+A3+C4+F#4', 'G2+D3+Bb3+G4'],
+ mel: 'D6:2 Bb5:1 | G5:1 Bb5:1 D6:1 | Eb6:1.5 D6:.5 C6:1 | F#5:2 A5:1 | G5:1 Bb5:1 D6:1 | F6:2 D6:1 | Eb6:1 D6:1 Bb5:1 | A5:3 |' +
+  'G5:1 C6:1 Eb6:1 | D6:2 Bb5:1 | C6:1 Bb5:1 A5:1 | F#5:2 D5:1 | G5:1.5 A5:.5 Bb5:1 | D6:1 Bb5:1 G5:1 | C6:1 A5:1 F#5:1 | G5:3',
+ answer: 'r:3 | r:2 F6:1 | r:3 | D6:.75 G6:.25 A6:1 F#6:1 | r:3 | r:2 F6:1 | r:2 G6:1 | D6:.75 G6:.25 A6:1 D7:1 |' +
+  'r:3 | r:2 F6:1 | r:3 | D6:.75 G6:.25 A6:1 C7:1 | r:3 | r:2 F6:1 | r:2 F#6:1 | D6:.75 G6:.25 A6:1 Bb6:1',
+ v: {leadA: ENGLISH_HORN, leadALabel: 'English Horn', leadAOct: -12, leadB: VIOLIN, leadBLabel: 'Solo Violin'},
+ col: {pluck: NGONI, pluckLabel: 'Ngoni (ember picking)', pluckFig: '0- . 2 1+ 2 .', pluckReg: 55, extra: [
+  {key: 'drone', ...CAVERN, label: 'Drone (G, the caldera)', src: 'line', line: 'G1+D2:96', vel: 40, gainDb: -18, pan: 0, hall: .4},
+  {key: 'heart', ...TAR, label: 'Forge heartbeat (tar)', src: 'drum', line: 'X-----------', vel: 64, gainDb: -16, pan: 0, hall: .3},
+ ]},
+ run: {lead2: TROMBONE, lead2Label: 'Trombone (with the horns)', motor: NYCKELHARPA, motorLabel: 'Fiddle (bellows)', motorFig: '0! 1 2 1 0 1', motorStep: .5, extra: [
+  {key: 'daf', ...DAF, label: 'Daf', src: 'drum', line: 'X--x--x--x-.', vel: 74, gainDb: -14, pan: .2, hall: .15},
+ ]},
+ calmBlurb: 'Emberforge Caldera, G minor waltz: English horn over ngoni picking, a low drone and a slow forge heartbeat; then a solo violin with the section, the oboe answering in minor.',
+ runBlurb: 'Emberforge running: the forge waltz at 132, horns and trombone over a driving fiddle and daf; then violins, flute and the trumpets’ motif.',
+});
+
+const [CALM_CLOUD, ENERGY_CLOUD] = stagePair({
+ id: 'cloud', name: 'Cloudharp', key: 9, scale: 'major', calmBpm: 68, runBpm: 142, space: HALL,
+ chords: ['A2+E3+G#3+C#4', 'F#2+C#3+E3+A3', 'D3+A3+C#4+F#4', 'E2+B2+E3+G#3', 'A2+E3+A3+C#4', 'C#3+G#3+B3+E4', 'D3+A3+E4+F#4', 'E3+A3+B3+E4',
+  'F#2+C#3+F#3+A3', 'D3+A3+D4+F#4', 'B2+F#3+A3+D4', 'E2+B2+D3+G#3', 'C#3+E3+A3+E4', 'D3+A3+C#4+F#4', 'E2+B2+D3+G#3', 'A2+E3+C#4+A4'],
+ mel: 'C#6:2 B5:1 | A5:1 C#6:1 E6:1 | F#6:1.5 E6:.5 C#6:1 | B5:3 | E5:1 A5:1 C#6:1 | E6:2 B5:1 | A5:1 F#5:1 E5:1 | A5:2 B5:1 |' +
+  'F#5:1 A5:1 C#6:1 | F#6:2 D6:1 | D6:1 C#6:1 B5:1 | G#5:2 B5:1 | A5:1.5 B5:.5 C#6:1 | F#6:1 E6:1 C#6:1 | D6:1 B5:1 G#5:1 | A5:3',
+ answer: 'r:3 | r:2 E6:1 | r:3 | B5:.75 E6:.25 F#6:1 G#6:1 | r:3 | r:2 G#6:1 | r:3 | E6:.75 A6:.25 B6:1 E6:1 |' +
+  'r:3 | r:2 F#6:1 | r:3 | B5:.75 E6:.25 F#6:1 G#6:1 | r:3 | r:2 A6:1 | r:2 G#6:1 | E6:.75 A6:.25 B6:1 C#7:1',
+ v: {leadA: HARP, leadALabel: 'Harp (the tune)', leadB: FLUTE, leadBLabel: 'Flute'},
+ col: {pluck: KORA, pluckLabel: 'Kora (cloud picking)', pluckFig: '0- 2 1+ 2 1+ 2', pluckReg: 62, extra: [
+  {key: 'breath', ...BREATH, label: 'Breath (wind swells)', src: 'divisi', voices: [1], vel: 44, gainDb: -18, pan: 0, hall: .55, bars: A(16, 32), swell: {bars: 4, depth: 9}},
+ ]},
+ run: {lead2: FLUGEL, lead2Label: 'Flugelhorn (with the horns)', motor: QANUN, motorLabel: 'Qanun (updrafts)', motorFig: '0 1 2 3 2+ 1+', motorStep: .25, extra: [
+  {key: 'pic', ...PICCOLO, label: 'Piccolo (gusts)', src: 'figure', fig: '. . . . . . ^11 ^10 ^9 ^8 ^7 ^6', step: .25, reg: 74, vel: 64, gainDb: -15, pan: .25, hall: .35, bars: A(16, 32), every: 2},
+ ]},
+ calmBlurb: 'Cloudharp Heights, A major waltz: the harp sings the tune over kora picking; then the flute with the full section and wind swells, the oboe answering.',
+ runBlurb: 'Cloudharp running: the sky waltz at 142, horns and flugelhorn over qanun updrafts; then violins, flute, piccolo gusts and the trumpets’ motif.',
+});
+
+const [CALM_HEART, ENERGY_HEART] = stagePair({
+ id: 'heart', name: 'Heartflame', key: 5, scale: 'major', calmBpm: 60, runBpm: 138, space: HALL,
+ chords: ['F2+C3+A3+C4', 'D3+A3+C4+F4', 'Bb2+F3+A3+D4', 'C3+G3+C4+E4', 'A2+F3+C4+F4', 'G2+D3+F3+Bb3', 'Bb2+F3+Bb3+D4', 'C3+F3+G3+Bb3',
+  'D3+A3+D4+F4', 'A2+E3+G3+C4', 'Bb2+F3+A3+D4', 'C3+F3+A3+C4', 'G2+D3+F3+A3', 'C3+Bb3+D4+F4', 'C3+G3+Bb3+E4', 'F2+C3+A3+F4'],
+ mel: 'C5:.75 F5:.25 G5:1 A5:1 | F5:1 A5:1 C6:1 | D6:2 C6:1 | G5:3 | C5:.75 F5:.25 G5:1 A5:1 | Bb5:2 D6:1 | D6:1 C6:1 Bb5:1 | C6:3 |' +
+  'D6:1.5 C6:.5 A5:1 | C6:1 G5:1 E5:1 | F5:1 A5:1 D6:1 | C6:2 A5:1 | Bb5:1 A5:1 G5:1 | D6:2 Bb5:1 | C6:1 Bb5:1 G5:1 | F5:3',
+ answer: 'r:3 | r:2 A6:1 | r:3 | C6:.75 E6:.25 G6:1 C7:1 | r:3 | r:2 F6:1 | r:3 | C6:.75 F6:.25 G6:1 Bb6:1 |' +
+  'r:3 | r:2 E6:1 | r:3 | C6:.75 F6:.25 G6:1 A6:1 | r:3 | r:2 F6:1 | r:2 E6:1 | C6:.75 F6:.25 G6:1 A6:1',
+ v: {leadA: HORN, leadALabel: 'Horn (the lantern sings)', leadAOct: -12, leadB: FLUTE, leadBLabel: 'Flute'},
+ col: {pluck: KORA, pluckLabel: 'Kora (home picking)', pluckFig: '0- 2 1+ 2 3 2', pluckReg: 60, extra: [
+  {key: 'hum', ...PLAINSONG, label: 'Hushed strings (hum)', src: 'divisi', voices: [1, 2], oct: -12, vel: 40, gainDb: -18, pan: 0, hall: .55, bars: A(8, 16), swell: {bars: 4, depth: 8}},
+ ]},
+ run: {lead2: CELLO, lead2Label: 'Cello (with the horns)', motor: KORA, motorLabel: 'Kora (motor)', motorFig: '0 1 2 1+ 2 1', motorStep: .5, extra: []},
+ calmBlurb: 'The Heartflame, F major (the title’s key): a horn opens with the lantern motif itself over kora; then the flute with the full section, the motif answering everywhere.',
+ runBlurb: 'Heartflame running: home in F at 138, horns and cello over kora; then violins, flute and the trumpets calling the motif.',
+});
+
+/** The Hush (Heartflame boss): the Warden's war-waltz in F minor; the second pass carries the harp and the motif back. */
+const HUSH_CHORDS = ['F2+C3+F3+Ab3', 'Db3+Ab3+C4+F4', 'Bb2+F3+Bb3+Db4', 'C3+G3+Bb3+E4', 'F2+C3+F3+Ab3', 'Eb3+Bb3+Eb4+G4', 'Db3+F3+Ab3+C4', 'C3+G3+C4+E4',
+ 'Ab2+Eb3+Ab3+C4', 'Eb3+G3+Bb3+Db4', 'Db3+Ab3+Db4+F4', 'C3+G3+Bb3+E4', 'F2+C3+F3+Ab3', 'Bb2+F3+Bb3+Db4', 'Db3+Ab3+C4+F4', 'C3+G3+Bb3+E4'];
+const HUSH_MEL =
+ 'C5:.75 F5:.25 G5:1 Ab5:1 | C6:2 Ab5:1 | Bb5:1 Db6:1 F6:1 | E6:2 C6:1 | C5:.75 F5:.25 G5:1 Ab5:1 | G5:1 Bb5:1 Eb6:1 | F6:1.5 Eb6:.5 C6:1 | C6:3 |' +
+ 'Eb6:1 C6:1 Ab5:1 | Bb5:1 Db6:1 G5:1 | Ab5:1.5 F5:.5 Db6:1 | C6:2 Bb5:1 | Ab5:1 G5:1 F5:1 | Db6:2 Bb5:1 | C6:1 Ab5:1 F5:1 | G5:1 E5:1 C5:1';
+const HUSH_ANSWER =
+ 'C4:1.5 F4:.5 G4:1 | Ab4:3 | r:3 | r:3 | C4:1.5 F4:.5 G4:1 | Ab4:3 | r:3 | r:3 |' +
+ 'Eb4:1.5 Ab4:.5 Bb4:1 | C5:3 | r:3 | r:3 | C4:1.5 F4:.5 G4:1 | F4:3 | r:3 | r:3';
+const HUSH: Cue = {
+ ...BATTLE, id: 'hush', title: 'The Hush', bpm: 152, tonicPc: 5, scale: 'minor',
+ blurb: 'Heartflame boss, F minor war-waltz: horns, then trumpets and violins over spiccato, timpani and bendir; the trombones answer with the motif and a harp carries it home.',
+ chords: [...HUSH_CHORDS, ...HUSH_CHORDS], melody: twice(HUSH_MEL), counter: `${rests(16, 3)} | ${HUSH_ANSWER}`,
+ sections: [['The Hush · horns', 0, 16], ['The Hush · the lantern answers', 16, 32]],
+ parts: [
+  ...BATTLE.parts.filter((p) => p.key !== 'choir'),
+  {key: 'harp', ...HARP, label: 'Harp (the lantern returns)', src: 'harp', oct: 12, vel: 70, gainDb: -12, pan: .35, hall: .35, bars: A(16, 32)},
+ ],
+};
+
 export const QUEST_CUES: Cue[] = [
  TITLE, CALM_GLOWMOSS, CALM_CASCADE, CALM_KEEP, ENERGY_GLOWMOSS, ENERGY_CASCADE, ENERGY_KEEP, DANGER, FEAR, BATTLE, CLEAR, GAMEOVER,
+ CALM_LAGOON, ENERGY_LAGOON, CALM_FROST, ENERGY_FROST, CALM_ORCHARD, ENERGY_ORCHARD, CALM_DREAM, ENERGY_DREAM,
+ CALM_EMBER, ENERGY_EMBER, CALM_CLOUD, ENERGY_CLOUD, CALM_HEART, ENERGY_HEART, HUSH,
 ];
 export const questCue = (id: string) => QUEST_CUES.find(c => c.id === id);
 

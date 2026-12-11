@@ -3,11 +3,11 @@ import React, { useEffect, useState } from 'react';
 import { collection, doc as fsDoc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { ChevronLeft, Rss } from 'lucide-react';
 import { db } from '../../services/backendService';
-import { hasActiveSubscription } from '../../services/subscriptionService';
-import { readerAccess } from '../../services/journalist/publicationLogic';
+import { getOutletMembership } from '../../services/journalist/outletClient';
+import { isMembersOnly } from '../../services/journalist/paywallCore';
 import type { Article, UserProfile } from '../../types';
 import type { Publication } from '../../services/journalist/types';
-import PlajahPlusPill from '../PlajahPlusPill';
+import { OutletMembershipBadge } from './OutletJoinCard';
 import ArticleBadges from './ArticleBadges';
 
 interface Props {
@@ -42,7 +42,8 @@ export const PublicationPage: React.FC<Props> = ({ publicationId, currentUser, o
     return () => { live = false; };
   }, [publicationId]);
 
-  useEffect(() => { if (currentUser?.uid) hasActiveSubscription(currentUser.uid).then(setSubscribed).catch(() => setSubscribed(false)); }, [currentUser?.uid]);
+  // An outlet's own membership (its own prices) unlocks its members-only stories; the server enforces it.
+  useEffect(() => { if (currentUser?.uid) getOutletMembership(publicationId).then(v => setSubscribed(!!v?.mine?.active)).catch(() => setSubscribed(false)); else setSubscribed(false); }, [currentUser?.uid, publicationId]);
 
   if (pub === undefined) return <div className="p-10 text-sm opacity-60">Loading...</div>;
   if (pub === null) return <div className="p-10"><button onClick={onBack} className="underline">Back</button><p className="mt-4">This publication could not be found.</p></div>;
@@ -59,9 +60,9 @@ export const PublicationPage: React.FC<Props> = ({ publicationId, currentUser, o
           <div className="flex flex-wrap gap-3 items-center mt-2">
             <a href={`${origin}/feeds/publication/${pub.slug}.rss`} className="text-xs underline inline-flex items-center gap-1" target="_blank" rel="noopener noreferrer"><Rss size={12} /> RSS</a>
             <a href={`${origin}/feeds/publication/${pub.slug}.atom`} className="text-xs underline" target="_blank" rel="noopener noreferrer">Atom</a>
-            {pub.access === 'SUBSCRIBERS' && !subscribed && <PlajahPlusPill creatorId={pub.ownerId} creatorName={pub.name} />}
-            {pub.access === 'SUBSCRIBERS' && subscribed && <span className="text-[10px] uppercase tracking-widest" style={{ color: '#06D6A0' }}>Subscriber</span>}
+            {pub.access === 'SUBSCRIBERS' && !subscribed && <span className="text-[10px] uppercase tracking-widest opacity-70">Members get every story · open one to join</span>}
           </div>
+          {pub.access === 'SUBSCRIBERS' && subscribed && <OutletMembershipBadge publicationId={pub.id} />}
         </header>
 
         {pub.sections.length > 1 && (
@@ -73,14 +74,14 @@ export const PublicationPage: React.FC<Props> = ({ publicationId, currentUser, o
 
         <ul className="flex flex-col gap-6">
           {shown.map(a => {
-            const locked = readerAccess(a.access ?? (pub.access === 'SUBSCRIBERS' ? 'SUBSCRIBERS' : 'FREE'), { uid: currentUser?.uid, isAuthor: currentUser?.uid === a.authorId, subscribed }) === 'SUMMARY_ONLY';
+            const locked = isMembersOnly(a.access) && !subscribed && currentUser?.uid !== a.authorId;
             return (
               <li key={a.id}>
                 <button type="button" onClick={() => onSelectArticle(a)} className="text-left w-full group">
                   {a.section && <p className="text-[10px] uppercase tracking-widest opacity-50">{a.section}</p>}
                   <h2 className="text-2xl font-bold group-hover:underline" style={{ fontFamily: 'Georgia, serif' }}>{a.title}</h2>
                   {a.subtitle && <p className="opacity-70 mt-1">{a.subtitle}</p>}
-                  <p className="text-xs opacity-50 mt-2">{a.authorName} · {new Date(a.publishedAt || a.timestamp).toLocaleDateString()}{locked ? ' · subscribers' : ''}</p>
+                  <p className="text-xs opacity-50 mt-2">{a.authorName} · {new Date(a.publishedAt || a.timestamp).toLocaleDateString()}{isMembersOnly(a.access) ? (locked ? ' · members only' : ' · members') : ''}</p>
                   <ArticleBadges article={a} />
                 </button>
               </li>

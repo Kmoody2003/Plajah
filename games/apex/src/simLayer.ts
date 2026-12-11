@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { type GeneratedRoads, type SimData, type UserMapData, featuresToSim } from './sim/data';
 import { buildRoadGraph } from './sim/network';
 import { type RailNetwork, layoutRail } from './sim/rail';
-import { type AirportLayout, layoutAirport } from './sim/airport';
+import { type AirportLayout, layoutAirport, layoutHalcyon } from './sim/airport';
+import { CENTRE } from './sim/halcyon';
 import { carveAirport, carveRail } from './sim/carve';
 import { SimWorld } from './sim/world';
 import { denseArea } from './sim/signals';
@@ -23,11 +24,10 @@ export function planSim(map: UserMapData | null, gen: GeneratedRoads, ground: (x
   let net: RailNetwork | null = null, L: AirportLayout | null = null;
   try {
     if (data.rails.length) net = layoutRail(data.rails, data.stations, ground, buildRoadGraph(data.roads));
-    if (data.airport.length) {
-      const rw = data.airport.find((a) => a.kind === 'runway');
-      const e = rw ? ground((rw.pts[0][0] + rw.pts[1][0]) / 2, (rw.pts[0][1] + rw.pts[1][1]) / 2) : 4;
-      L = layoutAirport(data.airport, Math.max(e, 4));
-    }
+    // an airport drawn in the map editor, else Halcyon International (sim/halcyon.ts)
+    const rw = data.airport.find((a) => a.kind === 'runway');
+    if (rw) L = layoutAirport(data.airport, Math.max(ground((rw.pts[0][0] + rw.pts[1][0]) / 2, (rw.pts[0][1] + rw.pts[1][1]) / 2), 4));
+    else L = layoutHalcyon(Math.max(ground(CENTRE[0], CENTRE[1]), 4));
   } catch (e) { console.warn('sim plan failed', e); }
   return { data, net, L, tall };
 }
@@ -67,7 +67,8 @@ export class SimLayer {
     this.junctions = buildIntersections(this.world.signals, this.world.graph, o.carGround ?? o.ground, o.keepOut);
     this.group.add(this.junctions.group);
     this.rail = plan.net ? buildRailScenes({ net: plan.net, sim: this.world.trains, ground: o.ground, surface: o.carGround }) : null;
-    this.airport = plan.L ? buildAirportScenes({ L: plan.L, sim: this.world.air, ground: o.ground }) : null;
+    this.airport = plan.L ? buildAirportScenes({ L: plan.L, sim: this.world.air, ga: this.world.ga, ground: o.ground }) : null;
+    if (typeof window !== 'undefined') (window as unknown as { apexAirport?: unknown }).apexAirport = { scenes: this.airport, sim: this.world.air, ga: this.world.ga };   // the dev console's handle on the airport
     if (this.rail) this.group.add(this.rail.group);
     if (this.airport) this.group.add(this.airport.group);
     this.carGroup.name = 'sim-library-traffic';
@@ -128,6 +129,7 @@ export class SimLayer {
     const stepDt = Math.min(dt, 0.1);
     this.world.trains?.step(stepDt);
     this.world.air?.step(stepDt);
+    this.world.ga?.step(stepDt);
     this.rail?.update(this.t, stepDt);
     this.airport?.update(this.t, stepDt);
   }

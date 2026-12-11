@@ -1,0 +1,83 @@
+// Plajah Motorsport Apex: the in-drive quick menu (Start on a controller, Esc on a keyboard).
+// Opening it pauses the drive and the race clock (region.ts skips stepDrive while it is open).
+// Controller focus and A/B come from DriveInput's menu mode: region.ts reports the menu as an open panel, and
+// inputs.ts scopes focus to #quickMenu first. This file only builds the panel and says which action was picked.
+
+export type QuickAction = 'resume' | 'waypoint' | 'restart' | 'leave' | 'settings';
+
+export interface QuickMenuOpts {
+  /** the race/mode label at the top, e.g. "Ironport Grand Circuit" or "Free roam" */
+  title: () => string;
+  /** whether Restart makes sense here (free roam has nothing to restart) */
+  canRestart: () => boolean;
+  onAction: (a: QuickAction) => void;
+  onOpenChange?: (open: boolean) => void;
+}
+
+export interface QuickMenu {
+  el: HTMLElement;
+  open(): void;
+  close(): void;
+  toggle(): void;
+  isOpen(): boolean;
+}
+
+const ITEMS: { a: QuickAction; label: string; sub: string }[] = [
+  { a: 'resume', label: 'RESUME', sub: 'Back to the drive' },
+  { a: 'waypoint', label: 'SET WAYPOINT', sub: 'Pick a spot on the map; the satnav guides you there' },
+  { a: 'restart', label: 'RESTART', sub: 'Start this race or mode again from the grid' },
+  { a: 'settings', label: 'SETTINGS', sub: 'Graphics, sound, controls, assists' },
+  { a: 'leave', label: 'LEAVE', sub: 'Back to the map menu' },
+];
+
+export function createQuickMenu(o: QuickMenuOpts): QuickMenu {
+  const el = document.createElement('div');
+  el.id = 'quickMenu';
+  el.style.cssText = 'position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:flex-start;padding-left:max(48px,6vw);background:linear-gradient(90deg,rgba(4,2,10,.82),rgba(4,2,10,.35) 55%,rgba(4,2,10,0));backdrop-filter:blur(3px);font-family:Outfit,system-ui,sans-serif;color:#fff';
+  const col = document.createElement('div');
+  col.style.cssText = 'display:flex;flex-direction:column;gap:10px;width:min(380px,80vw)';
+  const head = document.createElement('div');
+  head.innerHTML = '<div style="font:600 10px Outfit;letter-spacing:.3em;color:#ff7ab8">PAUSED</div><div data-t style="font:700 24px Outfit;margin:4px 0 12px"></div>';
+  col.appendChild(head);
+  const buttons = new Map<QuickAction, HTMLButtonElement>();
+  for (const it of ITEMS) {
+    const b = document.createElement('button');
+    b.dataset.a = it.a;
+    b.style.cssText = 'text-align:left;padding:13px 18px;border-radius:18px;border:1px solid rgba(255,255,255,.12);background:rgba(26,0,38,.66);color:#fff;cursor:pointer;transition:transform .15s cubic-bezier(.2,0,0,1),border-color .15s,background .15s';
+    b.innerHTML = `<div style="font:700 15px Outfit;letter-spacing:.14em">${it.label}</div><div style="font:400 12px Inter,sans-serif;color:rgba(255,255,255,.62);margin-top:3px">${it.sub}</div>`;
+    const lit = (on: boolean): void => { b.style.transform = on ? 'translateX(8px)' : ''; b.style.borderColor = on ? '#ff2d9a' : 'rgba(255,255,255,.12)'; b.style.background = on ? 'rgba(255,45,154,.22)' : 'rgba(26,0,38,.66)'; };
+    b.addEventListener('mouseenter', () => lit(true));
+    b.addEventListener('mouseleave', () => { if (document.activeElement !== b) lit(false); });
+    b.addEventListener('focus', () => lit(true));
+    b.addEventListener('blur', () => lit(false));
+    b.onclick = () => o.onAction(it.a);
+    buttons.set(it.a, b);
+    col.appendChild(b);
+  }
+  const hint = document.createElement('div');
+  hint.style.cssText = 'margin-top:8px;font:600 10px Outfit;letter-spacing:.16em;color:rgba(255,255,255,.55)';
+  hint.textContent = 'Ⓐ SELECT  ·  Ⓑ / START RESUME  ·  ESC RESUME';
+  col.appendChild(hint);
+  el.appendChild(col);
+  document.body.appendChild(el);
+
+  let isOpenNow = false;
+  function open(): void {
+    if (isOpenNow) return;
+    isOpenNow = true;
+    (head.querySelector('[data-t]') as HTMLElement).textContent = o.title();
+    const r = buttons.get('restart')!;
+    r.style.display = o.canRestart() ? '' : 'none';
+    el.style.display = 'flex';
+    buttons.get('resume')!.focus({ preventScroll: true });
+    o.onOpenChange?.(true);
+  }
+  function close(): void {
+    if (!isOpenNow) return;
+    isOpenNow = false;
+    el.style.display = 'none';
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    o.onOpenChange?.(false);
+  }
+  return { el, open, close, toggle: () => (isOpenNow ? close() : open()), isOpen: () => isOpenNow };
+}

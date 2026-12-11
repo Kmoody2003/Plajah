@@ -23,7 +23,9 @@ import { getAudiusSession, startAudiusAuth } from '../../services/audiusAuth';
 import { invalidateAudiusLibrary } from '../../services/audiusLibrary';
 import AudiusComments from './AudiusComments';
 import { MusicPostBackdrop, MusicPostActions, usePostMusicPlaying } from './MusicPostStage';
-import { bskyBookmarkPost, bskyUnbookmarkPost } from '../../services/fediverse/blueskyClient';
+import { bskyBookmarkPost, bskyUnbookmarkPost, bskyFollow, bskyUnfollow } from '../../services/fediverse/blueskyClient';
+import ExternalReplies from './ExternalReplies';
+import FollowPill from './FollowPill';
 
 const NET: Record<string, { label: string; color: string; logo: string }> = {
   bluesky:  { label: 'Bluesky',  color: '#1185fe', logo: '🦋' },
@@ -77,6 +79,12 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
   const net = NET[post.protocol] ?? NET.bluesky;
   const isAudius = (post.protocol as string) === 'audius';
   const [addedComments, setAddedComments] = useState(0);
+  // Inline reply thread (read the conversation) — separate from `replying` (the compose box).
+  const [threadOpen, setThreadOpen] = useState(false);
+  const [threadReload, setThreadReload] = useState(0);
+  // Bluesky follow: the post carries the viewer's follow record for the author; '' = unfollowed locally.
+  const [localFollowUri, setLocalFollowUri] = useState<string | null>(null);
+  const [followBusy, setFollowBusy] = useState(false);
   const replyCount = post.replyCount + addedComments;
 
   // Audius song on the post → the same native one-track album the play button uses, so the backdrop,
@@ -182,6 +190,32 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
     }
   };
 
+  const followUri = localFollowUri ?? post.authorFollowUri ?? '';
+  const isFollowingAuthor = !!followUri;
+  const toggleFollow = async () => {
+    if (post.protocol !== 'bluesky') { openProfile(); return; } // Mastodon / Threads: follow on their profile
+    if (isPublicBsky) { connectBluesky(); return; }
+    if (followBusy || !post.authorDid) return;
+    setFollowBusy(true);
+    try {
+      if (isFollowingAuthor) { await bskyUnfollow(followUri); setLocalFollowUri(''); }
+      else { const r = await bskyFollow(post.authorDid); setLocalFollowUri(r.followRecordUri || 'pending'); }
+    } catch { /* leave as it was */ } finally { setFollowBusy(false); }
+  };
+  // The full conversation: Plajah's in-app Bluesky thread screen, otherwise the post on its own network.
+  const openFullThread = (p: FediversePost) => {
+    if (p.protocol === 'bluesky') openBluesky({ kind: 'thread', uri: p.uri });
+    else window.open(p.url, '_blank', 'noopener,noreferrer');
+  };
+  const canReplyHere = !isPublicBsky;
+  const onCommentButton = () => {
+    if (isAudius) { setReplying(r => !r); return; }
+    if (threadOpen) { setThreadOpen(false); setReplying(false); return; }
+    setThreadOpen(true);
+    // Nothing to read yet → go straight to writing (when this account can reply).
+    if (replyCount === 0 && canReplyHere) setReplying(true);
+  };
+
   const share = async () => {
     try { await navigator.clipboard.writeText(post.url); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { window.open(post.url, '_blank', 'noopener,noreferrer'); }
   };
@@ -214,7 +248,13 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
                   {net.logo} {net.label}
                 </span>
               </div>
-              <a href={post.url} target="_blank" rel="noopener noreferrer" title={`Open on ${net.label}`} className="text-white/20 hover:text-white/60 transition-colors"><ExternalLink size={13} /></a>
+              <div className="flex items-center gap-2 shrink-0">
+                {!isAudius && (
+                  <FollowPill following={isFollowingAuthor} busy={followBusy} onClick={toggleFollow}
+                    title={isPublicBsky ? 'Connect Bluesky to follow' : post.protocol === 'bluesky' ? (isFollowingAuthor ? 'Unfollow on Bluesky' : 'Follow on Bluesky') : `Follow on ${net.label}`} />
+                )}
+                <a href={post.url} target="_blank" rel="noopener noreferrer" title={`Open on ${net.label}`} className="text-white/20 hover:text-white/60 transition-colors"><ExternalLink size={13} /></a>
+              </div>
             </div>
 
             {text && (
@@ -320,9 +360,9 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
 
             {/* Action bar — same buttons, spacing and icons as a native post */}
             <div className="flex items-center gap-1 mt-3 -ml-1.5">
-              <motion.button whileTap={{ scale: 0.85 }} onClick={() => (isPublicBsky ? connectBluesky() : setReplying(r => !r))}
-                title={isAudius ? 'Comments on Audius' : 'Reply'}
-                className={`tap flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[40px] min-w-[40px] touch-manipulation select-none rounded-full text-[13px] transition-all ${replying ? 'text-sky-400 bg-sky-400/10' : 'text-white/40 hover:text-sky-400 hover:bg-sky-400/10'}`}>
+              <motion.button whileTap={{ scale: 0.85 }} onClick={onCommentButton}
+                title={isAudius ? 'Comments on Audius' : 'Replies'}
+                className={`tap flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[40px] min-w-[40px] touch-manipulation select-none rounded-full text-[13px] transition-all ${replying || threadOpen ? 'text-sky-400 bg-sky-400/10' : 'text-white/40 hover:text-sky-400 hover:bg-sky-400/10'}`}>
                 <MessageSquare size={16} strokeWidth={1.5} />{replyCount > 0 && <span className="text-[12px]">{replyCount}</span>}
               </motion.button>
 
@@ -352,9 +392,20 @@ const ExternalPostCard: React.FC<ExternalPostCardProps> = ({ post, onOpenProfile
               </motion.button>
             </div>
 
+            {/* Read the replies right here, like a Plajah post's comment thread. */}
+            {!isAudius && !threadOpen && replyCount > 0 && (
+              <button onClick={() => setThreadOpen(true)} className="mt-1 ml-1 text-[12px] font-bold text-white/45 hover:text-sky-400 transition-colors">
+                View {replyCount === 1 ? '1 reply' : `${replyCount.toLocaleString()} replies`}
+              </button>
+            )}
+            {!isAudius && threadOpen && (
+              <ExternalReplies post={post} reloadKey={threadReload} onOpenThread={openFullThread}
+                onWriteReply={replying ? null : canReplyHere ? () => setReplying(true) : connectBluesky}
+                writeLabel={canReplyHere ? undefined : 'Connect Bluesky to reply'} />
+            )}
             {replying && (isAudius
               ? <AudiusComments trackId={post.id} trackNumericId={(post as any).audiusTrackNumericId} disabled={(post as any).audiusCommentsDisabled} onPosted={() => setAddedComments(n => n + 1)} />
-              : <ReplySheet post={post} onClose={() => setReplying(false)} onSent={() => setAddedComments(n => n + 1)} />)}
+              : canReplyHere && <ReplySheet post={post} onClose={() => setReplying(false)} onSent={() => { setAddedComments(n => n + 1); setThreadOpen(true); setTimeout(() => setThreadReload(n => n + 1), 1500); /* the network indexes a new reply after a beat */ }} />)}
           </div>
         </div>
       </div>

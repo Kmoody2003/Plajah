@@ -8,6 +8,8 @@ import { LifeSim } from './lifeSim';
 import { lifeExtras } from './places';
 import type { BuildingIn, Register, StreetIn } from './register';
 import { LANES as LANE_NAMES } from './names';
+import { regionJson } from '../regionJson';
+import { lifeBuildings } from '../sim/halcyon';
 
 export { LifeSim } from './lifeSim';
 export type { Whereabouts } from './lifeSim';
@@ -26,7 +28,7 @@ export interface LifeFiles {
 export function lifeFromFiles(f: LifeFiles, seed = 'apex-1'): LifeSim {
   const SUF = ['St', 'Ave', 'Dr', 'Ln', 'Ct', 'Way'];
   const lanes = (f.userStreets?.roads ?? []).map((r, i) => ({ n: `${LANE_NAMES[(i * 7 + 3) % LANE_NAMES.length]} ${SUF[i % SUF.length]}`, p: r.xz }));
-  const buildings = f.city.items, streets = [...f.streets, ...lanes];
+  const buildings = [...f.city.items, ...lifeBuildings()], streets = [...f.streets, ...lanes];
   const extras = lifeExtras({
     buildings, streets,
     waterfront: (f.zones?.zones ?? []).filter((z) => z.kind === 'waterfront').map((z) => ({ name: z.name, center: z.center })),
@@ -37,7 +39,7 @@ export function lifeFromFiles(f: LifeFiles, seed = 'apex-1'): LifeSim {
 
 /** fetch the files from the region folder and build (the game's path): the register is built in a worker when one can be started */
 export async function loadLife(base: string, seed?: string): Promise<LifeSim> {
-  const get = (n: string): Promise<unknown> => fetch(base + n).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const get = (n: string): Promise<unknown> => regionJson(base + n);   // shared with region.ts: city.json downloads once
   const [city, streets, zones, riverfront, shoreline, userStreets] = await Promise.all(LIFE_FILES.map(get));
   const files: LifeFiles = { city: (city as LifeFiles['city']) ?? { items: [] }, streets: (streets as StreetIn[]) ?? [], zones: zones as LifeFiles['zones'], riverfront: riverfront as LifeFiles['riverfront'], shoreline: shoreline as LifeFiles['shoreline'], userStreets: userStreets as LifeFiles['userStreets'] };
   if (typeof Worker !== 'undefined') {

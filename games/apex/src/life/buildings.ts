@@ -4,11 +4,13 @@
 export type Use =
   | 'house' | 'apartments' | 'dorm' | 'senior'
   | 'office' | 'hotel' | 'shop' | 'food' | 'grocery' | 'service' | 'auto' | 'gas'
-  | 'industrial' | 'farm' | 'school' | 'daycare' | 'church' | 'library' | 'community' | 'clinic' | 'emergency' | 'gym' | 'arena' | 'marina' | 'parking' | 'ruin';
+  | 'industrial' | 'farm' | 'school' | 'daycare' | 'church' | 'library' | 'community' | 'clinic' | 'emergency' | 'gym' | 'arena' | 'marina' | 'parking' | 'ruin' | 'airport';
 
 export interface BuildingUse { use: Use; label: string }
 
 const RULES: [RegExp, Use, string][] = [
+  // Halcyon International's buildings (sim/halcyon.ts lifeBuildings): slugs kipt-<id>
+  [/^kipt-rcc/, 'airport', 'Rental car centre'], [/^kipt-cargo/, 'airport', 'Air cargo'], [/^kipt-(fbo|hangar|thangar)/, 'airport', 'General aviation'], [/^kipt-/, 'airport', 'Airport'],
   [/opera-house|theatre|music-hall|casino|museum|expo|ballpark/, 'arena', 'Venue'],
   [/cathedral|temple/, 'church', 'Church'],
   [/roundhouse|silos/, 'industrial', 'Industry'],
@@ -84,6 +86,7 @@ export function jobsFor(use: Use, w: number, d: number, h: number): number {
     case 'marina': return 6;
     case 'senior': return 20;
     case 'dorm': return 4;
+    case 'airport': return Math.max(12, Math.min(350, Math.round(area / 110)));
     default: return 0;
   }
 }
@@ -101,6 +104,7 @@ export function shiftsFor(use: Use): [number, number][] {
     case 'industrial': return [[7 * 60, 15 * 60], [15 * 60, 23 * 60], [23 * 60, 31 * 60]];
     case 'farm': return [[6 * 60, 15 * 60]];
     case 'arena': return [[16 * 60, 23 * 60]];
+    case 'airport': return [[4 * 60 + 30, 13 * 60], [12 * 60, 20 * 60 + 30], [20 * 60, 28 * 60 + 30]];   // the first bank leaves at six
     default: return [[9 * 60, 17 * 60]];
   }
 }

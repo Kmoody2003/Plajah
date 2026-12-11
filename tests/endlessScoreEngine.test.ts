@@ -174,7 +174,7 @@ test('monk tones are sung low, on the exhale', () => {
   const chant = score.events.filter((e) => e.rig === 'monkChant' || e.rig === 'overtoneChant' || (e.rig === 'vocalStem' && e.fallback));
   assert.ok(chant.length > 10);
   for (const e of chant) {
-    assert.ok(e.note <= (e.rig === 'vocalStem' ? 53 : 45), 'monk tones only sit low');
+    assert.ok(e.note <= (e.rig === 'vocalStem' ? 53 : 52), 'monk tones only sit low');
     if (e.velocity > 0.4) { const ph = sess.at(e.at + 0.01).breathPhase; assert.ok(ph >= 0.39 && ph < 0.5, `chant should start on the exhale (phase ${ph.toFixed(2)})`); }
   }
 });

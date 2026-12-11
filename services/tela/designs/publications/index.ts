@@ -16,8 +16,9 @@ import * as storyAnime from './storyAnime';
 import * as storyPixel from './storyPixel';
 import * as storyBoard from './storyBoard';
 import * as storyDoodle from './storyDoodle';
+import * as news from './news';
 
-const groups = [campaigns, editorial, books, storybooksB, storybooksA, comics, articles, catalogs, magazines, storybooksC, storyBoard, storyDoodle, storyAnime, storyPixel];
+const groups = [campaigns, editorial, books, storybooksB, storybooksA, comics, articles, catalogs, magazines, storybooksC, storyBoard, storyDoodle, storyAnime, storyPixel, news];
 export const PUBLICATION_DESIGNS: Record<string, PublicationDesigner> = Object.assign({}, ...groups.map(g => g.DESIGNS));
 export const PUBLICATION_LESSONS: Record<string, DesignLesson> = Object.assign({}, ...groups.map(g => g.LESSONS));
 export type { PublicationCtx, PublicationDesigner } from './types';

@@ -140,8 +140,44 @@ export interface Publication {
   mastheadTemplateId?: string;
   ethicsUrl?: string;
   correctionsPolicy?: string;
+  /** Membership tiers the outlet set. Written only by the server (POST /api/outlets/:id/membership). */
+  membership?: OutletMembership;
   createdAt: number;
   updatedAt: number;
+}
+
+/** One membership tier an outlet sells. Prices are whole cents; the outlet is paid directly (Stripe Connect). */
+export interface OutletTier {
+  id: string;
+  name: string;
+  monthlyCents: number;
+  /** Optional yearly price the outlet chose. Never derived from the monthly price. */
+  annualCents?: number;
+  /** 0–30 free days for a reader's first membership with this outlet. */
+  trialDays: number;
+  perks: string[];
+}
+
+export interface OutletMembership {
+  tiers: OutletTier[];
+  updatedAt: number;
+  updatedBy: string;
+}
+
+/** Server-only record: outletMemberships/{publicationId}_{uid}. Clients never read it directly. */
+export interface OutletMemberRecord {
+  publicationId: string;
+  uid: string;
+  tierId: string;
+  tierName: string;
+  billingCycle: 'MONTHLY' | 'ANNUAL';
+  status: 'ACTIVE' | 'PAUSED' | 'CANCELLED';
+  cancelAtPeriodEnd: boolean;
+  renewsAt: number;
+  startedAt: number;
+  trialEndsAt?: number;
+  stripeSubscriptionId: string;
+  testMode?: boolean;
 }
 
 export interface PressCredential {

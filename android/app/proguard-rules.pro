@@ -52,3 +52,12 @@
 # JNA (PlajahHubService -> nodejs-mobile libnode.so): JNA reflects on its own classes from native code.
 -keep class com.sun.jna.** { *; }
 -dontwarn java.awt.**
+
+# CSA Matter tv-casting library (Matter casting sender, src/matterSender): libTvCastingApp.so calls
+# back into these Java classes by name over JNI. Absent from stub builds; -dontwarn covers that.
+-keep class com.matter.casting.** { *; }
+-keep class chip.** { *; }
+-keep class matter.tlv.** { *; }
+-keep class matter.jsontlv.** { *; }
+-dontwarn com.matter.casting.**
+-dontwarn chip.**

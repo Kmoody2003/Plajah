@@ -30,6 +30,13 @@ const post = (path: string, body: object) => call<any>(path, { method: 'POST', b
 export const bskyProfile = (actor: string) => call<BskyProfileDetail>(`/profile?${qs({ actor })}`);
 export const bskyAuthorFeed = (actor: string, filter?: AuthorFeedFilter, cursor?: string) => call<{ posts: FediversePost[]; cursor?: string }>(`/author-feed?${qs({ actor, filter, cursor })}`);
 export const bskyThread = (uri: string) => call<BskyThread>(`/thread?${qs({ uri })}`);
+/** A public post's replies with no account (the Discover feed people see before connecting Bluesky). */
+export async function bskyPublicThread(uri: string): Promise<BskyThread> {
+  const res = await fetch(`/api/fediverse/bluesky/c/public/thread?${qs({ uri })}`);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(json?.error || `Request failed (${res.status})`), { code: json?.code as string | undefined });
+  return json as BskyThread;
+}
 export const bskySearchPostsApi = (q: string, sort?: 'top' | 'latest', cursor?: string) => call<{ posts: FediversePost[]; cursor?: string }>(`/search/posts?${qs({ q, sort, cursor })}`);
 export const bskySearchPeople = (q: string, cursor?: string) => call<{ profiles: FediverseProfile[]; cursor?: string }>(`/search/actors?${qs({ q, cursor })}`);
 export const bskyFollowers = (actor: string, cursor?: string) => call<{ profiles: FediverseProfile[]; cursor?: string }>(`/followers?${qs({ actor, cursor })}`);

@@ -79,16 +79,16 @@ export const CUES_3D: Cue3d[] = [
 
 /* ── Drums ────────────────────────────────────────────────────────────────────────────────── */
 
-type Sec = 'intro' | 'call1' | 'call2' | 'bat1' | 'bat2' | 'bat3' | 'bat4' | 'ma' | 'rise' | 'tail';
+export type Sec = 'intro' | 'call1' | 'call2' | 'bat1' | 'bat2' | 'bat3' | 'bat4' | 'ma' | 'rise' | 'tail';
 const BODY: Sec[] = ['call1', 'call2', 'bat1', 'bat2', 'bat3', 'bat4', 'ma', 'rise'];
 const SEC_NAME: Record<Sec, string> = {
   intro: 'Intro · Ma', call1: 'Call 1', call2: 'Call 2', bat1: 'Battle 1', bat2: 'Battle 2', bat3: 'Battle 3', bat4: 'Battle 4',
   ma: 'Ma · Breakdown', rise: 'Oroshi · Rise', tail: 'Tail',
 };
 
-interface Drum { key: 'o' | 'chu' | 'shime' | 'hira' | 'kotsu'; preset: string; label: string; gainDb: number; pan: number; note?: number; hand?: boolean }
+export interface Drum { key: 'o' | 'chu' | 'shime' | 'hira' | 'kotsu'; preset: string; label: string; gainDb: number; pan: number; note?: number; hand?: boolean }
 
-const DRUMS: Drum[] = [
+export const DRUMS: Drum[] = [
   { key: 'o', preset: 'nagado-daiko-odaiko', label: 'O-Daiko', gainDb: -3, pan: -0.08 },
   { key: 'chu', preset: 'nagado-daiko-odaiko', label: 'Chu-Daiko', gainDb: -6, pan: 0.22, note: 45 },
   { key: 'shime', preset: 'shime-daiko-tense', label: 'Shime-Daiko', gainDb: -11, pan: -0.3 },
@@ -97,14 +97,14 @@ const DRUMS: Drum[] = [
 ];
 
 /** One char per 16th: X accent · x stroke · o soft · . ghost · - rest. Bars may be split with '|'. */
-const VEL: Record<string, number> = { X: 118, x: 96, o: 72, '.': 46 };
-const B = (s: string) => s.replace(/\|/g, '');
-const rep = (bar: string, n = 4) => Array.from({ length: n }, () => bar).join('');
+export const VEL: Record<string, number> = { X: 118, x: 96, o: 72, '.': 46 };
+export const B = (s: string) => s.replace(/\|/g, '');
+export const rep = (bar: string, n = 4) => Array.from({ length: n }, () => bar).join('');
 
-type DrumParts = Partial<Record<Drum['key'], string>> & { ramp?: [number, number] };
+export type DrumParts = Partial<Record<Drum['key'], string>> & { ramp?: [number, number] };
 
 /** The taiko writing, section by section (64 steps = 4 bars each). */
-const TAIKO: Record<Sec, DrumParts> = {
+export const TAIKO: Record<Sec, DrumParts> = {
   // Ma: single strokes and long silences, an oroshi on the shime into the call.
   intro: {
     o: B('X---------------|--------o-------|X-------x-------|X-------X---X-X-'),
@@ -171,7 +171,7 @@ const TAIKO: Record<Sec, DrumParts> = {
 };
 
 /** Kotsuzumi role: hand-drum ideas (pon = open tone T, ta = slap S, chi = fingertip F), performed. */
-const kotsuIdea = (id: string, strokes: string, about: string): HandRhythm => ({
+export const kotsuIdea = (id: string, strokes: string, about: string): HandRhythm => ({
   id, name: `Kotsuzumi role · ${id}`, tradition: 'Studio', kind: 'study', meter: '4/4', grid: 16, bars: 1,
   parts: [{ drum: 0, strokes }], bpm: 108, suits: ['west-african'], preset: 'talking-drum-gangan', about,
 });
@@ -198,7 +198,7 @@ const VOICES: Record<Role, Voice> = {
 const ROLE_ORDER: Role[] = ['shaku', 'koto', 'kotoArp', 'shami'];
 
 const PCS: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-function midi(name: string): number {
+export function midi(name: string): number {
   const m = /^([A-G])(b|#)?(\d)$/.exec(name);
   if (!m) throw new Error(`eraClash3d: bad note ${name}`);
   return (Number(m[3]) + 1) * 12 + PCS[m[1]] + (m[2] === 'b' ? -1 : m[2] === '#' ? 1 : 0);
@@ -258,7 +258,7 @@ const DYN: Record<Sec, number> = { intro: 70, call1: 84, call2: 90, bat1: 100, b
 
 /* ── Form ─────────────────────────────────────────────────────────────────────────────────── */
 
-interface Span { sec: Sec; name: string; bar: number; bars: number }
+export interface Span { sec: Sec; name: string; bar: number; bars: number }
 
 export function eraClash3dForm(): Span[] {
   const out: Span[] = [{ sec: 'intro', name: SEC_NAME.intro, bar: 0, bars: 4 }];
@@ -285,9 +285,9 @@ export const isEraClash3dProjectId = (id: unknown): id is string =>
 
 /* ── Building blocks ──────────────────────────────────────────────────────────────────────── */
 
-interface SomaPad { drum: Drum; padIdx: number; trackId: string; homeNote: number }
+export interface SomaPad { drum: Drum; padIdx: number; trackId: string; homeNote: number }
 
-function somaTracks(tag: string, drums: Drum[], kit: PadConfig[], arrangement: ArrangeTrack[]): SomaPad[] {
+export function somaTracks(tag: string, drums: Drum[], kit: PadConfig[], arrangement: ArrangeTrack[]): SomaPad[] {
   return drums.map((d, i) => {
     const padIdx = 16 + i;
     const preset = SOMA_PRESETS.find((p) => p.id === d.preset)!;
@@ -307,7 +307,7 @@ function somaTracks(tag: string, drums: Drum[], kit: PadConfig[], arrangement: A
   });
 }
 
-function stickRow(s: string, ramp?: [number, number]): Record<number, Step> {
+export function stickRow(s: string, ramp?: [number, number]): Record<number, Step> {
   const out: Record<number, Step> = {};
   for (let i = 0; i < Math.min(64, s.length); i++) {
     const v = VEL[s[i]];
@@ -363,7 +363,7 @@ function partNotes(role: Role, form: Span[]): NoteEvent[] {
   return out;
 }
 
-function clipsFor(trackId: string, notes: NoteEvent[], form: Span[], color: string): TimelineClip[] {
+export function clipsFor(trackId: string, notes: NoteEvent[], form: Span[], color: string): TimelineClip[] {
   const clips: TimelineClip[] = [];
   for (const s of form) {
     const start = s.bar * 4, end = (s.bar + s.bars) * 4;
@@ -387,11 +387,11 @@ function arpFor(c: Cue3d): ArpPatch {
   };
 }
 
-function modulator(id: string, label: string, target: ModTarget, min: number, max: number, wave: string, syncBeats: number, randomness = 0): Modulator {
+export function modulator(id: string, label: string, target: ModTarget, min: number, max: number, wave: string, syncBeats: number, randomness = 0): Modulator {
   return { id, on: true, label, target, min, max, wave, syncBeats, rateHz: 0.5, phase: 0, probability: 1, rest: 0.5, randomness, curve: 'linear', curveAmt: 0.5, seed: seedOf(id) };
 }
 
-function finish(doc: GrooveDoc, tag: string, groupName: string): GrooveDoc {
+export function finish(doc: GrooveDoc, tag: string, groupName: string): GrooveDoc {
   syncSongFromSections(doc);
   doc.arrangement.filter((t) => t.songGroup !== undefined).forEach((t) => { t.id = `${tag}_trk_group_${t.songGroup}`; t.name = groupName; });
   doc.kit.forEach((p, i) => { if (p.empty) p.id = `${tag}_pad_${i}`; });
@@ -399,7 +399,7 @@ function finish(doc: GrooveDoc, tag: string, groupName: string): GrooveDoc {
   return doc;
 }
 
-function shell(id: string, name: string, ownerId: string, bpm: number, key: GrooveDoc['key'], kit: PadConfig[], groupName: string): GrooveDoc {
+export function shell(id: string, name: string, ownerId: string, bpm: number, key: GrooveDoc['key'], kit: PadConfig[], groupName: string): GrooveDoc {
   const now = Date.now();
   return {
     id, name, ownerId, bpm, swing: 0, key, kit, patterns: [], scenes: [], sections: [],

@@ -410,7 +410,40 @@ describe('FTP resume and lost final replies', () => {
     const srv = new MemFs({}, ['/up']);
     const dst = ftpAdapter(srv, pc);
     dst.fromLocalFile = async (_lp, parent, name) => { srv.nodes.set(join(parent, name), { data: 'ABC' }); throw new Error('Connection reset'); };
-    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth' });
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/a.bin', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 5, 5, 5] });
     assert.equal(r.failed.length, 1);
+    assert.equal(r.failed[0].error, 'Connection reset');
+  });
+
+  test('a finished upload that the server only shows a moment later is not sent again', async () => {
+    // Servers that store uploads under a hidden temp name rename it after the final reply — which got lost.
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({}, ['/up']);
+    const dst = ftpAdapter(srv, pc);
+    let sends = 0;
+    dst.fromLocalFile = async (_lp, parent, name) => {
+      sends++;
+      setTimeout(() => srv.nodes.set(join(parent, name), { data: 'BIGFILEBYTES' }), 15);
+      throw new Error('The operation has timed out');
+    };
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 10, 10, 10] });
+    assert.equal(r.failed.length, 0, 'counted as sent once it appeared');
+    assert.equal(r.filesDone, 1);
+    assert.equal(sends, 1);
+  });
+
+  test('a file still growing on the server is waited for, not given up on', async () => {
+    const pc = new MemFs({ '/C/big.mov': 'BIGFILEBYTES' });
+    const srv = new MemFs({}, ['/up']);
+    const dst = ftpAdapter(srv, pc);
+    dst.fromLocalFile = async (_lp, parent, name) => {
+      const p = join(parent, name);
+      srv.nodes.set(p, { data: 'BIG' });
+      setTimeout(() => srv.nodes.set(p, { data: 'BIGFILE' }), 5);
+      setTimeout(() => srv.nodes.set(p, { data: 'BIGFILEBYTES' }), 15);
+      throw new Error('Connection closed');
+    };
+    const r = await runTransfer(pcAdapter(pc), dst, [pc.entry('/C/big.mov', 'local')], '/up', { mode: 'copy', conflict: 'keepBoth', arrivalCheckDelaysMs: [0, 10, 10, 10] });
+    assert.equal(r.failed.length, 0);
   });
 });

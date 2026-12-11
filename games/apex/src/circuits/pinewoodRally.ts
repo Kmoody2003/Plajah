@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadTexTwin } from '../texTwin';
 
 export interface CircuitDef {
   xz: number[][];
@@ -69,7 +70,7 @@ function canvasTex(
 const texLoader = new THREE.TextureLoader();
 
 function loadRepeatTex(url: string, srgb: boolean, repX = 1, repY = 1): THREE.Texture {
-  const t = texLoader.load(url);
+  const t = loadTexTwin(texLoader, url);
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.wrapS = THREE.RepeatWrapping;
   t.wrapT = THREE.RepeatWrapping;

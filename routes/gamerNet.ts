@@ -15,7 +15,8 @@
 //   GET    /queue?game=ttt                poll (also tries to pair)
 //   DELETE /queue?game=ttt                leave
 //   POST   /private     {game}            invite match       → { matchId, code }
-//   POST   /join        {code}            join an invite     → { matchId }
+//   POST   /join        {code, auto?}     join an invite     → { matchId, code?, fresh? }
+//   GET    /invite/:code                  invite preview     → { game, host, open }
 //   GET    /match/:id                     match state (applies an expired move clock)
 //   POST   /match/:id/move  {move, v}
 //   POST   /match/:id/resign
@@ -337,26 +338,61 @@ export function createGamerRouter(deps: GamerDeps): Router & { appendEvent: Game
     return { match, you, serverNow: now() };
   };
 
+  /** Opens a friendly invite table hosted by `uid`; the code is what invite links and chat cards carry. */
+  async function openInviteTable(uid: string, game: string): Promise<{ matchId: string; code: string } | null> {
+    const code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
+    const doc = M.newMatch({ id: randomUUID(), game, rated: false, now: now(), seat0: await card(uid, game), code });
+    if (!doc || (await store.createOnce(MATCHES, doc.id, doc as unknown as Record<string, unknown>)) !== 'created') return null;
+    return { matchId: doc.id, code };
+  }
+  const cleanCode = (v: unknown) => s(v, 12).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const INVITE_TTL = 6 * 3600_000;
+  /** Newest match carrying this invite code (codes are random, so there is at most one in practice). */
+  async function byCode(code: string) {
+    const rows = await store.query(MATCHES, [{ field: 'code', value: code }], 5);
+    return rows.sort((a, b) => Number(b.data.createdAt) - Number(a.data.createdAt))[0] ?? null;
+  }
+
   r.post('/private', async (req, res) => {
     const uid = await needUid(req, res); if (!uid) return;
     const game = s(req.body?.game, 20); if (!gameRules(game)) { res.status(400).json({ error: 'Unknown game' }); return; }
-    const code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
-    const doc = M.newMatch({ id: randomUUID(), game, rated: false, now: now(), seat0: await card(uid, game), code });
-    if (!doc || (await store.createOnce(MATCHES, doc.id, doc as unknown as Record<string, unknown>)) !== 'created') { res.status(503).json({ error: 'Could not open a match' }); return; }
-    res.json({ matchId: doc.id, code });
+    const out = await openInviteTable(uid, game);
+    if (!out) { res.status(503).json({ error: 'Could not open a match' }); return; }
+    res.json(out);
   });
 
+  // Public: what an invite link or chat card shows before anyone signs in (host, game, seat still open).
+  r.get('/invite/:code', async (req, res) => {
+    const code = cleanCode(req.params.code);
+    if (code.length !== 6) { res.status(400).json({ error: 'Codes are 6 letters and numbers' }); return; }
+    const hit = await byCode(code);
+    if (!hit) { res.status(404).json({ error: 'That invite has expired' }); return; }
+    const d = hit.data as unknown as M.MatchDoc;
+    const fresh = now() - Number(d.createdAt) < INVITE_TTL;
+    res.json({ code, game: d.game, host: d.cards?.[0]?.name || 'A friend', hostPhoto: d.cards?.[0]?.photo || '', open: d.status === 'waiting' && fresh, status: d.status });
+  });
+
+  // Join from a code, an invite link, a chat card or a post. Tapping your own link (or one you already
+  // joined) just reopens the match. With `auto`, a full or expired table opens a fresh lobby for this
+  // player in the same game, so a tap on an invite always lands at a table.
   r.post('/join', async (req, res) => {
     const uid = await needUid(req, res); if (!uid) return;
-    const code = s(req.body?.code, 12).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const code = cleanCode(req.body?.code);
     if (code.length !== 6) { res.status(400).json({ error: 'Codes are 6 letters and numbers' }); return; }
-    const rows = await store.query(MATCHES, [{ field: 'code', value: code }, { field: 'status', value: 'waiting' }], 5);
-    const hit = rows.find(x => now() - Number(x.data.createdAt) < 6 * 3600_000);
-    if (!hit) { res.status(404).json({ error: 'No open match with that code' }); return; }
-    const c = await card(uid, hit.data.game);
-    const out = await step(hit.id, d => M.join(d, c, now()));
-    if ('error' in out) { res.status(out.status).json({ error: out.error }); return; }
-    res.json({ matchId: hit.id });
+    const hit = await byCode(code);
+    const d = hit?.data as unknown as M.MatchDoc | undefined;
+    if (hit && d && d.players?.includes(uid) && d.status !== 'done') { res.json({ matchId: hit.id, host: d.players[0] === uid, game: d.game }); return; }
+    if (hit && d && d.status === 'waiting' && now() - Number(d.createdAt) < INVITE_TTL) {
+      const c = await card(uid, d.game);
+      const out = await step(hit.id, x => M.join(x, c, now()));
+      if (!('error' in out)) { res.json({ matchId: hit.id, game: d.game }); return; }
+      if (!req.body?.auto) { res.status(out.status).json({ error: out.error }); return; }
+    }
+    const game = d?.game || s(req.body?.game, 20);
+    if (!req.body?.auto || !gameRules(game)) { res.status(404).json({ error: 'No open match with that code' }); return; }
+    const fresh = await openInviteTable(uid, game);
+    if (!fresh) { res.status(503).json({ error: 'Could not open a match' }); return; }
+    res.json({ ...fresh, game, fresh: true, hostName: d?.cards?.[0]?.name || '' });
   });
 
   r.get('/match/:id', async (req, res) => {

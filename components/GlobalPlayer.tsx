@@ -477,7 +477,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                         <button 
                           onClick={() => setIsCastModalOpen(true)} 
                           className={`p-2 transition-all rounded-xl relative ${isCasting ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 shadow-[0_0_12px_rgba(0,245,212,0.3)]' : 'text-white/40 hover:text-white bg-white/5'}`} 
-                          title={isCasting ? `Casting to ${activeDevice?.name || 'Device'}` : "Cast to TV or Speakers (Google, Matter, Samsung)"}
+                          title={isCasting ? `Casting to ${activeDevice?.name || 'Device'}` : "Cast to a TV or speaker"}
                         >
                           <Cast size={14} />
                           {isCasting && (
@@ -1238,15 +1238,13 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                       </button>
 
                       {/* Cast (if available) */}
-                      {isCastAvailable && (
-                        <button
-                          onClick={() => { isCasting ? stopCasting() : (currentTrack && castTrack(currentTrack)); setIsSpillOverOpen(false); }}
-                          className={`flex flex-col items-center gap-2 p-4 rounded-2xl transition-all ${isCasting ? 'bg-small-orange/20 text-small-orange' : 'bg-white/5 text-white/40'}`}
-                        >
-                          <Cast size={18} />
-                          <span className="text-[7px] font-black uppercase tracking-widest">{isCasting ? 'Stop' : 'Cast'}</span>
-                        </button>
-                      )}
+                      <button
+                        onClick={() => { setIsCastModalOpen(true); setIsSpillOverOpen(false); }}
+                        className={`flex flex-col items-center gap-2 p-4 rounded-2xl transition-all ${isCasting ? 'bg-small-orange/20 text-small-orange' : 'bg-white/5 text-white/40'}`}
+                      >
+                        <Cast size={18} />
+                        <span className="text-[7px] font-black uppercase tracking-widest">{isCasting ? 'Casting' : 'Cast'}</span>
+                      </button>
 
                       {/* Tooltips toggle — suppress native title tooltips app-wide (handy on touch/WebView) */}
                       <button
@@ -1392,11 +1390,12 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
               </div>
 
               {/* Balanced Controls Hub at Bottom */}
-              <div className={`flex items-center justify-between ${isLandscape ? 'flex-1 gap-2' : 'w-full'} ${isShrunk ? 'px-1 gap-2' : (isLandscape ? 'px-0' : 'px-3 gap-2')}`}>
-                {/* Left Side: shuffle + repeat toggles always visible in portrait.
-                    flex-1 (matching the right side) so the center Play pill stays dead-centered
-                    regardless of how many buttons each side happens to show. */}
-                <div className={`flex items-center justify-start flex-1 ${isLandscape ? 'hidden' : ''}`}>
+              {/* Portrait is a 1fr | auto | 1fr grid, not flex-1 sides: on a Z Fold cover screen
+                  (~344px) the right side's buttons outgrew their flex share and shoved the Play
+                  pill off centre. Grid columns hold the pill dead-centre whatever the sides hold. */}
+              <div className={`${isLandscape ? 'flex items-center justify-between flex-1 gap-2 px-0' : `grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center w-full ${isShrunk ? 'px-1 gap-2' : 'px-3 gap-2'}`}`}>
+                {/* Left Side: shuffle + repeat toggles always visible in portrait. */}
+                <div className={`flex items-center justify-start min-w-0 ${isLandscape ? 'hidden' : ''}`}>
                   <button
                     onClick={() => setIsShuffle(!isShuffle)}
                     className={`p-2 transition-all rounded-full android-press ${isShuffle ? 'text-green-400' : 'text-white/20'}`}
@@ -1434,11 +1433,13 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
               </div>
 
                 {/* Right Side: aria + share + music video + queue buttons */}
-                <div className={`flex items-center justify-end gap-1 flex-1 ${isLandscape ? 'hidden' : ''}`}>
+                {/* Aria + Share also sit in the info row above, so narrow screens (fold cover,
+                    compact phones) drop these copies to keep both sides the same width. */}
+                <div className={`flex items-center justify-end gap-1 min-w-0 overflow-hidden ${isLandscape ? 'hidden' : ''}`}>
                   {onOpenAria && (
                     <button
                       onClick={onOpenAria}
-                      className="p-2 android-press transition-all rounded-full"
+                      className={`p-2 android-press transition-all rounded-full ${isShrunk ? '' : 'max-[430px]:hidden'}`}
                       style={{ minWidth: 36, minHeight: 36 }}
                       title="Ask Aria"
                     >
@@ -1455,7 +1456,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                   </button>
                   <button
                     onClick={handleShare}
-                    className="p-2 android-press transition-all rounded-full text-white/30 hover:text-white"
+                    className={`p-2 android-press transition-all rounded-full text-white/30 hover:text-white ${isShrunk ? '' : 'max-[430px]:hidden'}`}
                     style={{ minWidth: 36, minHeight: 36 }}
                     title="Share"
                   >
@@ -1762,15 +1763,13 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                       </AnimatePresence>
                     </div>
 
-                    {isCastAvailable && (
-                      <button 
-                        onClick={() => isCasting ? stopCasting() : castTrack(currentTrack!)}
-                        className={`p-2 rounded-xl transition-all border ${isCasting ? 'text-small-orange bg-small-orange/10 border-small-orange/30' : 'text-white/40 hover:text-white bg-white/5 border-white/5'}`}
-                        title={isCasting ? "Stop Casting" : "Cast to Device"}
-                      >
-                        <Cast size={16} />
-                      </button>
-                    )}
+                    <button
+                      onClick={() => setIsCastModalOpen(true)}
+                      className={`p-2 rounded-xl transition-all border ${isCasting ? 'text-small-orange bg-small-orange/10 border-small-orange/30' : 'text-white/40 hover:text-white bg-white/5 border-white/5'}`}
+                      title={isCasting ? `Casting to ${activeDevice?.name || 'a device'}` : 'Cast to TV or speakers'}
+                    >
+                      <Cast size={16} />
+                    </button>
                   </div>
                 </div>
                 
@@ -1971,7 +1970,7 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
                     <button
                       onClick={() => setIsCastModalOpen(true)}
                       className={`p-2 rounded-xl transition-all relative ${isCasting ? 'text-cyan-400 bg-cyan-500/20 border border-cyan-500/30' : 'text-white/20 hover:text-white'}`}
-                      title={isCasting ? `Casting to ${activeDevice?.name || 'Device'}` : "Cast to TV or Speakers (Google, Matter, Samsung)"}
+                      title={isCasting ? `Casting to ${activeDevice?.name || 'Device'}` : "Cast to a TV or speaker"}
                     >
                       <Cast size={16} />
                       {isCasting && (
@@ -2202,7 +2201,11 @@ const GlobalPlayer: React.FC<GlobalPlayerProps> = ({
         artist: currentTrack?.artist || currentAlbum?.artist,
         albumTitle: currentAlbum?.title,
         imageUrl: (currentTrack ? (currentTrack.albumCover || currentAlbum?.coverImage) : currentVideo?.thumbnailUrl) || '',
-        contentUrl: (currentTrack as any)?.audioUrl || (currentTrack as any)?.fileUrl || (currentVideo as any)?.videoUrl,
+        // Tracks and videos keep their stream in `url` (types.ts). The hub also falls back to the
+        // element that is actually playing, so an HLS/Mux pick still casts the right stream.
+        contentUrl: currentVideo
+          ? ((currentVideo as any).videoUrl || currentVideo.url)
+          : ((currentTrack as any)?.url || (currentTrack as any)?.videoUrl || (currentTrack as any)?.audioUrl),
         mediaType: currentVideo ? 'video' : 'audio',
       }}
     />

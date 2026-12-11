@@ -266,7 +266,9 @@ export class Vegetation {
         .replace('#include <common>', `#include <common>
           attribute vec3 aPos; attribute vec2 aRS; attribute vec3 aCol; attribute vec4 aBlade;
           uniform vec3 uCam; uniform vec4 uFade; uniform float uSpread;
-          varying vec3 vTint; varying float vGrassH; varying float vBladePhase; varying vec3 vGrassWorld; varying float vGrassFade;
+          varying vec3 vTint; varying float vGrassH; varying float vBladePhase; varying vec3 vGrassWorld; varying float vGrassFade; varying vec3 vGrassPatch;
+          float gpHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+          float gpNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(gpHash(i), gpHash(i + vec2(1.0, 0.0)), f.x), mix(gpHash(i + vec2(0.0, 1.0)), gpHash(i + vec2(1.0, 1.0)), f.x), f.y); }
           ${STRAND_WIND_TRAMPLE_GLSL}`)
         .replace('#include <beginnormal_vertex>', `
           float vr = aRS.x, vc = cos(vr), vs = sin(vr);
@@ -294,9 +296,15 @@ export class Vegetation {
           vGrassH = aBlade.x;
           vBladePhase = aBlade.y;
           vGrassWorld = transformed;
-          vGrassFade = vfade * onScreen;`);
+          vGrassFade = vfade * onScreen;
+          // world-position colour patches from the plant's root (per vertex, free per pixel): drier straw swathes, lusher hollows, clump contrast
+          float gPatch = gpNoise(aPos.xz / 9.0) * 0.6 + gpNoise(aPos.xz / 31.0) * 0.4;
+          vGrassPatch = mix(vec3(0.82, 1.0, 0.80), vec3(1.16, 1.03, 0.66), smoothstep(0.30, 0.78, gPatch)) * (0.84 + 0.30 * gpNoise(aPos.xz / 1.7));`);
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uWet;\nvarying vec3 vTint; varying float vGrassH; varying float vBladePhase; varying vec3 vGrassWorld; varying float vGrassFade;')
+        .replace('#include <common>', '#include <common>\nuniform float uWet;\nvarying vec3 vTint; varying float vGrassH; varying float vBladePhase; varying vec3 vGrassWorld; varying float vGrassFade; varying vec3 vGrassPatch;')
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          // lean the blade normal toward the sky so the sward lights as one surface with the ground, not a field of random dark blades
+          normal = normalize(normal + normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) * 0.45);`)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           if (vGrassFade <= 0.005) discard;
           if (vGrassFade < 0.995) {
@@ -311,7 +319,7 @@ export class Vegetation {
           vec3 tipTone  = vTint * mix(vec3(1.26, 1.38, 0.86), vec3(1.42, 1.24, 0.76), dryTint);
           vec3 grad = mix(rootTone, midTone, smoothstep(0.0, 0.45, h));
           float dapple = 0.88 + 0.24 * sin(vGrassWorld.x * 0.055 + sin(vGrassWorld.z * 0.042) * 2.1);
-          diffuseColor.rgb *= mix(grad, tipTone, smoothstep(0.45, 1.0, h)) * dapple * (1.0 - 0.26 * uWet);`)
+          diffuseColor.rgb *= mix(grad, tipTone, smoothstep(0.45, 1.0, h)) * dapple * vGrassPatch * (1.0 - 0.26 * uWet);`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           roughnessFactor = mix(0.84, 0.42, vGrassH) * (1.0 - 0.45 * uWet);`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
@@ -335,7 +343,7 @@ export class Vegetation {
           }
           #endif`);
     };
-    mat.customProgramCacheKey = () => 'veg-strand-v4-' + keySuffix;
+    mat.customProgramCacheKey = () => 'veg-strand-v5-' + keySuffix;
     return mat;
   }
 
@@ -700,6 +708,39 @@ export class Vegetation {
     const cos = dot / d;
     return cos > 0.57 ? d : d * (1 + (0.57 - cos) * 2.3);
   }
+
+  /**
+   * true when a shrub stands in the sight line a (camera) -> b (car): the replay director's foliage test (treeOcclusion.ts covers trees and
+   * grass). Shrub cells are deterministic, so cells not streamed in yet are generated here (about 36 samples a cell). Each shrub is a sphere
+   * of its drawn size, tested at 80% so a line over its thin top passes. The last 4% of the line (at the car) is not tested.
+   */
+  shrubBlocks(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    const sp = this.species.find((x) => x.name === 'shrubs');
+    if (!sp || !this.cls || !this.alb) return false;
+    if (this.shrubH === 0) { sp.geo.computeBoundingBox(); const bb = sp.geo.boundingBox!; this.shrubH = Math.max(0.3, bb.max.y - Math.min(0, bb.min.y)); }
+    const pad = 3;
+    const i0 = Math.floor((Math.min(ax, bx) - pad) / CELL), i1 = Math.floor((Math.max(ax, bx) + pad) / CELL);
+    const j0 = Math.floor((Math.min(az, bz) - pad) / CELL), j1 = Math.floor((Math.max(az, bz) + pad) / CELL);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 120) return false;
+    const dx = bx - ax, dy = by - ay, dz = bz - az, L = dx * dx + dy * dy + dz * dz;
+    if (L < 1) return false;
+    for (let ci = i0; ci <= i1; ci++) for (let cj = j0; cj <= j1; cj++) {
+      const key = this.shrubKey(ci, cj);
+      let cell = this.shrubCells.get(key);
+      if (!cell) { cell = this.genCell(sp, ci, cj); this.shrubCells.set(key, cell); if (this.shrubCells.size > 4000) this.shrubCells.clear(); }
+      for (let k = 0; k < cell.length; k += 8) {
+        const h = this.shrubH * cell[k + 4], r = h * 0.5 * 0.8;
+        const cx = cell[k], cy = cell[k + 1] + h * 0.5, cz = cell[k + 2];
+        const u = Math.max(0, Math.min(0.96, ((cx - ax) * dx + (cy - ay) * dy + (cz - az) * dz) / L));
+        const ex = ax + dx * u - cx, ey = ay + dy * u - cy, ez = az + dz * u - cz;
+        if (ex * ex + ey * ey + ez * ez < r * r) return true;
+      }
+    }
+    return false;
+  }
+  private shrubH = 0;
+  private shrubCells = new Map<number, Float32Array>();
+  private shrubKey(ci: number, cj: number): number { return (ci + 32768) * 65536 + (cj + 32768); }
 
   /** Synchronously pre-populate vegetation around a drive spawn / fast-travel point so grass & crops are ALREADY carpeted before the camera arrives (zero popping!). */
   prewarmAt(pos: THREE.Vector3, fwd?: THREE.Vector3): void {

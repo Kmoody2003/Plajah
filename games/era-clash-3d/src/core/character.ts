@@ -3,7 +3,9 @@
 // and the bushido combat set retargeted from the grindhouse survivor rig.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { ktx2Ready } from './ktx2';
+import { textureTier } from './materials';
 import { bakeMove, MOVES } from './fightClips';
 import { addPonytail, type Ponytail } from './hair';
 import { forgeRig, findForgeExtras, type ForgeRig } from '../../../../playkit/character/forgeRig';
@@ -271,13 +273,43 @@ export function retarget(dst: THREE.Object3D, src: THREE.Object3D, clip: THREE.A
 const glbCache = new Map<string, Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>>();
 /** Shared GLB loads (Jack, the monsters and the cast all draw clips from the grindhouse file). */
 const GPU_PACKED = /^\/games\/ravencrest\/assets\/(characters\/(?!muse\/)|vehicles\/|creatures\/)[^?]*\.glb$/;
+/** Models with a `.web.glb` twin, made by scripts/games/packGlb.mjs (meshopt + WebP; nodes, names and extras kept). */
+const WEB_PACKED = new Set(['/games/era-clash/3d/assets/characters/samurai_v3.glb']);
+/** The model in use as the hero keeps its full-size maps on every tier (the camera lives at Haru's shoulder);
+ *  prefetchHero/loadJack register it before its parse. Sota's samurai.glb is the old Haru and an NPC now. */
+const HERO_URLS = new Set<string>();
+/**
+ * On the 1k texture tier (browsers, integrated GPUs) every other figure's maps are cut to 1024 px as the model loads:
+ * the cast arrive with 2048² colour/normal/roughness sets, ~21 of them in the village, ~440 MB of GPU memory with
+ * mips on a chip that shares system RAM (12-10: texture uploads failing and the device dropping out in Chrome).
+ * Seen at arm's length at most, 1k holds up; the model's own files are untouched.
+ */
+async function shrinkMaps(root: THREE.Object3D, max = 1024) {
+  const seen = new Set<THREE.Texture>(), jobs: Promise<void>[] = [];
+  root.traverse((o) => {
+    const mats = (o as THREE.Mesh).material; if (!mats) return;
+    for (const m of Array.isArray(mats) ? mats : [mats]) for (const k in m) {
+      const t = (m as unknown as Record<string, unknown>)[k] as THREE.Texture | undefined;
+      if (!t?.isTexture || seen.has(t) || (t as THREE.CompressedTexture).isCompressedTexture) continue;
+      seen.add(t);
+      const img = t.image as ImageBitmap | HTMLImageElement | undefined;
+      if (!img || !(img.width > max || img.height > max) || typeof createImageBitmap !== 'function') continue;
+      const s = max / Math.max(img.width, img.height);
+      jobs.push(createImageBitmap(img, { resizeWidth: Math.round(img.width * s), resizeHeight: Math.round(img.height * s), resizeQuality: 'high', imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+        .then((b) => { (img as ImageBitmap).close?.(); t.image = b; t.needsUpdate = true; }, () => {}));
+    }
+  });
+  await Promise.all(jobs);
+}
 export function loadGLB(url: string) {
   // Starts downloading at once; parsing waits for the KTX2 transcoder (ktx2.ts), which needs the renderer.
   if (!glbCache.has(url)) {
     const M = THREE.DefaultLoadingManager;   // keeps the loading bar counting these downloads
     M.itemStart(url);
     // The game reads the KTX2-packaged copy (assets/gpu/, scripts/ravencrest/ktxGlb.py) when there is one.
-    const gpu = GPU_PACKED.test(url) ? url.replace('/games/ravencrest/assets/', '/games/ravencrest/assets/gpu/') : null;
+    // Web-packed twin (meshopt geometry + WebP textures, about a sixth of the bytes) when there is one.
+    const gpu = GPU_PACKED.test(url) ? url.replace('/games/ravencrest/assets/', '/games/ravencrest/assets/gpu/')
+      : WEB_PACKED.has(url) ? url.replace(/\.glb$/, '.web.glb') : null;
     const get = (u: string) => fetch(u).then((r) => {
       if (!r.ok || /text\/html/.test(r.headers.get('content-type') ?? '')) throw new Error(`${r.status} ${u}`);
       return r.arrayBuffer();
@@ -285,7 +317,10 @@ export function loadGLB(url: string) {
     const bytes = (gpu ? get(gpu).catch(() => get(url)) : get(url))
       .then((b) => { M.itemEnd(url); return b; }, (e) => { M.itemError(url); M.itemEnd(url); throw e; });
     glbCache.set(url, Promise.all([bytes, ktx2Ready]).then(([buf, ktx]) =>
-      new GLTFLoader().setKTX2Loader(ktx).parseAsync(buf, url.slice(0, url.lastIndexOf('/') + 1))).then((g) => { snapshotRest(g.scene); return g; }));
+      new GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(MeshoptDecoder).parseAsync(buf, url.slice(0, url.lastIndexOf('/') + 1))).then(async (g) => {
+        if (textureTier() === '1k' && !HERO_URLS.has(url)) await shrinkMaps(g.scene);
+        snapshotRest(g.scene); return g;
+      }));
   }
   return glbCache.get(url)!;
 }
@@ -330,11 +365,12 @@ const HEROES: Record<Hero, { url: string; height: number; name: string; mocap?: 
 
 /** Start downloading a hero's model (and the shared locomotion rig) early; loadJack reuses the fetch. */
 /** Start the hero's model (or the one `url` swaps in) and the animation source downloading before they are needed. */
-export function prefetchHero(hero: Hero, url?: string) { loadGLB(url ?? HEROES[hero].url).catch(() => {}); loadGLB(ANIM_SOURCE_URL).catch(() => {}); }
+export function prefetchHero(hero: Hero, url?: string) { HERO_URLS.add(url ?? HEROES[hero].url); loadGLB(url ?? HEROES[hero].url).catch(() => {}); loadGLB(ANIM_SOURCE_URL).catch(() => {}); }
 
 /** `url` swaps the hero's model (e.g. Haru v3 from the Character Forge); everything else is the hero's own. */
 export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {}): Promise<Character> {
   const H = { ...HEROES[hero], ...(opts.url ? { url: opts.url } : {}) };
+  HERO_URLS.add(H.url);
   const [jack, soldier] = await Promise.all([loadGLB(H.url), loadGLB(ANIM_SOURCE_URL)]);
   const model = jack.scene;
   // A Forge model carries real PBR (lacquer, silk, iron) and its own sword, springs and correctives.
@@ -435,6 +471,79 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
   let acting: { name: CombatMove | string; t: number; dur: number; a: THREE.AnimationAction; fadeIn: number; hitT: number; post: number } | null = null;
   /** The blow being cut away from when a new one starts: it fades out over a few frames instead of popping. */
   let leaving: { a: THREE.AnimationAction; w: number } | null = null;
+  /**
+   * Exaggeration (the animator's push on captured motion): during a blow every body bone's turn away from the stance it
+   * started from is scaled up, so a cut or a punch travels further in the direction the capture already goes, and the
+   * hips and spine wind and unwind with it. 12-10 filmstrips: the CMU cuts read as a small arm wave from behind.
+   */
+  const EX_BODY = /^(mixamorig:?)?(Spine\d?|Neck|(Left|Right)(Shoulder|Arm|ForeArm|Hand))$/;
+  const EX_LEGS = /^(mixamorig:?)?(Hips|(Left|Right)(UpLeg|Leg))$/;
+  // the trunk takes a third of the push (a full push folded him to the ground after the overhead cut); arms and legs all of it
+  const exBones: { b: THREE.Object3D; leg: boolean; share: number }[] = [];
+  root.traverse((o) => {
+    if (!(o as THREE.Bone).isBone) return;
+    const trunk = /Spine|Neck|Hips/.test(o.name);
+    if (EX_BODY.test(o.name)) exBones.push({ b: o, leg: false, share: trunk ? 0.33 : 1 });
+    else if (EX_LEGS.test(o.name)) exBones.push({ b: o, leg: true, share: trunk ? 0.33 : 1 });
+  });
+  let exRef: THREE.Quaternion[] | null = null, exGain = 1, exLegs = false;
+  // The push is written on top of the mixer's pose, so it is undone before the next mixer pass: a bone no clip
+  // drives (the neck, a spine joint) would otherwise keep last frame's push and compound it, frame after frame,
+  // into a torso stuck at 90° or a head thrown back (12-10 playtest). exPlain holds the mixer's own pose.
+  const exPlain = exBones.map((e) => e.b.quaternion.clone());
+  let exDirty = false;
+  /**
+   * Posture: the CMU walk retargeted onto Haru arches the chest ~20° back and lifts the chin ~35° (12-10 measure,
+   * face direction against the bind pose); standing it's ~10°. After the mixer, the chest and face pitch are read
+   * against the bind pose and eased toward a natural carriage (chest near upright, eyes level, a touch down), split
+   * over chest, neck and head. Full while standing / walking / running, light under a strike. Undone before the
+   * next mixer pass like the strike push, so it can't compound on bones no clip drives.
+   */
+  let skinned: THREE.SkinnedMesh | null = null;
+  model.traverse((o) => { if (!skinned && (o as THREE.SkinnedMesh).isSkinnedMesh) skinned = o as THREE.SkinnedMesh; });
+  const postNames = ['Spine2', 'Neck', 'Head'];
+  const postBones = postNames.map((n) => findBone(model, n));
+  const postBind = postBones.map((b) => {
+    const sk = (skinned as THREE.SkinnedMesh | null)?.skeleton; const i = b && sk ? sk.bones.indexOf(b as THREE.Bone) : -1;
+    if (!sk || i < 0) return null;
+    const q = new THREE.Quaternion(); new THREE.Matrix4().copy(sk.boneInverses[i]).invert().decompose(new THREE.Vector3(), q, new THREE.Vector3());
+    return q.invert();
+  });
+  const postOk = !!skinned && postBones.every((b, i) => b && postBind[i]);
+  const postPlain = postBones.map((b) => (b ? b.quaternion.clone() : new THREE.Quaternion()));
+  let postDirty = false;
+  const _pq = new THREE.Quaternion(), _pm = new THREE.Quaternion(), _pf = new THREE.Vector3(), _px = new THREE.Vector3(), _pd = new THREE.Quaternion(), _pw = new THREE.Quaternion();
+  const facePitch = (i: number) => {   // radians, + = facing up, relative to the bind pose
+    (skinned as THREE.SkinnedMesh).getWorldQuaternion(_pm);
+    postBones[i]!.getWorldQuaternion(_pq);
+    _pq.premultiply(_pm.invert()).multiply(postBind[i]!);
+    _pf.set(0, 0, 1).applyQuaternion(_pq);
+    return Math.atan2(_pf.y, Math.hypot(_pf.x, _pf.z));
+  };
+  const pitchDown = (i: number, a: number) => {   // turn bone i forward-down by a (world axis: the model's right)
+    const b = postBones[i]!; if (!b.parent || Math.abs(a) < 1e-4) return;
+    (skinned as THREE.SkinnedMesh).getWorldQuaternion(_pm);
+    _px.set(1, 0, 0).applyQuaternion(_pm);
+    b.parent.getWorldQuaternion(_pw);
+    _pd.setFromAxisAngle(_px, a);
+    b.quaternion.premultiply(_pw.clone().invert().multiply(_pd).multiply(_pw));
+    b.updateMatrixWorld(true);
+  };
+  const D2R = Math.PI / 180;
+  const posture = (w: number) => {
+    if (!postOk || w <= 0.01) return;
+    for (let i = 0; i < 3; i++) postPlain[i].copy(postBones[i]!.quaternion);
+    postDirty = true;
+    const chest = facePitch(0);
+    const cFix = THREE.MathUtils.clamp((chest - 4 * D2R) * 0.65, -12 * D2R, 22 * D2R) * w;
+    pitchDown(0, cFix);
+    const head = facePitch(2);
+    const hFix = THREE.MathUtils.clamp(head - -4 * D2R, -15 * D2R, 40 * D2R) * w;
+    pitchDown(1, hFix * 0.4);
+    pitchDown(2, hFix * 0.6);
+  };
+  const _exD = new THREE.Quaternion(), _exI = new THREE.Quaternion();
+  const EX_GAIN: Record<string, number> = { blade: 1.5, punch: 1.35, kick: 1.3 };
   const play = (name: keyof typeof clips) => { manual = name; };
   const extraShots: Record<string, THREE.AnimationAction> = {};
   const extraClips: Record<string, THREE.AnimationClip> = {};
@@ -460,6 +569,10 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     a.setEffectiveTimeScale(pre);
     a.setEffectiveWeight(0);
     a.play();
+    // the stance this string started from (a chained blow keeps the first one's, so the push doesn't compound)
+    if (!chained || !exRef) exRef = exPlain.map((q) => q.clone());
+    const kind = String(name).split('_')[0];
+    exGain = EX_GAIN[kind] ?? 1.3; exLegs = kind === 'kick';
     acting = { name, t: 0, dur, a, fadeIn: chained ? 0.035 : 0.06, hitT, post: speed };
     return acting.dur;
   };
@@ -488,7 +601,8 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     if (acting) {
       acting.t += dt;
       if (acting.hitT && acting.t >= acting.hitT) { acting.a.setEffectiveTimeScale(acting.post); acting.hitT = 0; }
-      ow = THREE.MathUtils.clamp(Math.min(acting.t / acting.fadeIn, (acting.dur - acting.t) / 0.16), 0, 1);
+      // the tail blends back over 220 ms: the follow-through finishes before the stance returns
+      ow = THREE.MathUtils.clamp(Math.min(acting.t / acting.fadeIn, (acting.dur - acting.t) / 0.22), 0, 1);
       acting.a.setEffectiveWeight(ow);
       if (acting.t >= acting.dur) { acting.a.stop(); acting = null; ow = 0; }
     }
@@ -506,7 +620,28 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       actions.walk.setEffectiveWeight(w.walk * (1 - ow));
       actions.run.setEffectiveWeight(w.run * (1 - ow));
     }
+    if (postDirty) { for (let i = 0; i < 3; i++) postBones[i]!.quaternion.copy(postPlain[i]); postDirty = false; }
+    if (exDirty) { for (let i = 0; i < exBones.length; i++) exBones[i].b.quaternion.copy(exPlain[i]); exDirty = false; }
     const r = origUpdate(dt);
+    for (let i = 0; i < exBones.length; i++) exPlain[i].copy(exBones[i].b.quaternion);
+    if (!manual) { model.updateMatrixWorld(true); posture(1 - 0.7 * ow); }
+    if (acting && exRef && ow > 0.01) {
+      exDirty = true;
+      const k = 1 + (exGain - 1) * ow;
+      for (let i = 0; i < exBones.length; i++) {
+        const e = exBones[i];
+        if (e.leg && !exLegs) continue;
+        const q = e.b.quaternion, ref = exRef[i];
+        _exD.copy(_exI.copy(ref).invert()).multiply(q);          // the turn the blow made from the stance
+        if (_exD.w < 0) { _exD.x *= -1; _exD.y *= -1; _exD.z *= -1; _exD.w *= -1; }
+        const ang = 2 * Math.acos(Math.min(1, _exD.w));
+        if (ang < 1e-4) continue;
+        const extra = Math.min(ang * (k - 1) * e.share, e.share < 1 ? 0.2 : 0.6);   // at most ~11° on the trunk, ~34° on a limb
+        const s2 = Math.sin(ang / 2), na = ang + extra;
+        _exD.set((_exD.x / s2) * Math.sin(na / 2), (_exD.y / s2) * Math.sin(na / 2), (_exD.z / s2) * Math.sin(na / 2), Math.cos(na / 2));
+        q.copy(ref).multiply(_exD);
+      }
+    } else if (!acting) exRef = null;
     hair?.update(dt);
     forge?.update(dt);
     return r;

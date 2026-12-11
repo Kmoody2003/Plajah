@@ -10,9 +10,9 @@ const run=(s:QuestState,sec:number,inp:(i:number)=>Partial<QuestInput>)=>{for(le
 /** Flat test pad: strip enemies so mechanics are measured in isolation. */
 const pad=(lv=0)=>{const s=createQuestState('rello',lv);s.ents=s.ents.filter(e=>e.kind==='mote'||e.kind==='sign');settle(s);return s;};
 
-test('five stages with a start, a goal (or boss) and three Star Seeds each',()=>{
- assert.equal(LEVELS.length,5);
- assert.equal(LEVEL_INFO.length,5);
+test('twelve stages with a start, a goal (or boss) and three Star Seeds each',()=>{
+ assert.equal(LEVELS.length,12);
+ assert.equal(LEVEL_INFO.length,12);
  for(let i=0;i<LEVELS.length;i++){
   const L=LEVELS[i]();
   const seeds=L.ents.filter(e=>e.kind==='seed').length+Object.values(L.boxes).filter(p=>p==='seed').length;
@@ -258,7 +258,7 @@ import {buildKithQuestGrooveDoc,kithQuestProjects,isKithQuestProjectId,KITH_QUES
 import {KITH_QUEST_MIX} from '../data/gameScores/kithQuestMix';
 
 test('every cue is written in whole bars and its parts stay inside the body',()=>{
- assert.equal(QUEST_CUES.length,12);
+ assert.equal(QUEST_CUES.length,27);
  for(const c of QUEST_CUES){
   const bars=c.chords.length,want=bars*c.beats;
   c.chords.forEach(f=>assert.ok(barVoicings(f).every(v=>v.length>=3),`${c.id} chord ${f}`));
@@ -271,15 +271,15 @@ test('every cue is written in whole bars and its parts stay inside the body',()=
 test('the lantern motif (sol · do – re – mi) opens the title theme and closes every lullaby answer',()=>{
  const intervals=(line:string,n:number)=>{const k=parseLine(line).slice(0,n).map(e=>e.keys[0]);return k.slice(1).map((x,i)=>x-k[i]);};
  assert.deepEqual(intervals(QUEST_CUES.find(c=>c.id==='title')!.melody,4),[5,2,2]);
- for(const id of ['calm-glowmoss','calm-cascade']){
-  const ev=parseLine(QUEST_CUES.find(c=>c.id===id)!.counter!), last=ev.slice(-4).map(e=>e.keys[0]);
-  assert.deepEqual(last.slice(1).map((x,i)=>x-last[i]),[5,2,2],id);
+ for(const id of ['calm-glowmoss','calm-cascade','calm-lagoon','calm-frost','calm-orchard','calm-dream','calm-ember','calm-cloud','calm-heart']){
+  const c=QUEST_CUES.find(c=>c.id===id)!, ev=parseLine(c.counter!), last=ev.slice(-4).map(e=>e.keys[0]);
+  assert.deepEqual(last.slice(1).map((x,i)=>x-last[i]),c.scale==='minor'?[5,2,1]:[5,2,2],id);
  }
 });
 
 test('each cue builds a Chora project: instrument tracks, a loop region, a ring-out tail, ARP on the generative parts',()=>{
  const infos=kithQuestProjects();
- assert.equal(infos.length,12);
+ assert.equal(infos.length,27);
  for(const p of infos){
   assert.ok(isKithQuestProjectId(p.id));
   const c=QUEST_CUES.find(x=>x.id===p.cueId)!, d=buildKithQuestGrooveDoc(p.id);
@@ -315,4 +315,129 @@ test('the council orchestration: a voice-led string section, TONOS in every loop
   for(let t=0;t<c.chords.length*c.beats;t+=c.beats){const ks=[0,1,2,3].map(v=>at(v,t)!);for(let i=0;i<3;i++)assert.ok(ks[i]>ks[i+1],`${id} beat ${t}: crossed ${ks}`);}
   for(const line of L){let leaps=0;for(let i=1;i<line.length;i++)if(Math.abs(line[i].key-line[i-1].key)>4)leaps++;assert.ok(leaps/line.length<0.25,`${id}: too many leaps`);}
  }
+});
+
+
+/* ---------------- Worlds 6–12: routes, terrain, abilities, difficulty ---------------- */
+const flat=(ch:string,lv=0,assist:'breezy'|'classic'|'daring'='classic')=>{const s=createQuestState(ch,lv,undefined,assist);s.ents=s.ents.filter(e=>e.kind==='mote'||e.kind==='sign');settle(s);return s;};
+
+test('new stages: three routes each — a sky chest, a deep chest, feathers, shells and a Star Seed per route',()=>{
+ for(let i=5;i<12;i++){
+  const L=LEVELS[i]();
+  assert.equal(L.ents.filter(e=>e.kind==='chest'&&e.data===1).length,1,`${L.name} sky chest`);
+  assert.equal(L.ents.filter(e=>e.kind==='chest'&&e.data===2).length,1,`${L.name} deep chest`);
+  assert.ok(L.ents.filter(e=>e.kind==='feather').length>=6,`${L.name} feathers`);
+  assert.ok(L.ents.filter(e=>e.kind==='shell').length>=6,`${L.name} shells`);
+  assert.ok(L.tiles.includes(T.CRACKED),`${L.name} has a cracked lid to the deep route`);
+  assert.ok(L.story&&L.lore?.sky&&L.lore?.deep,`${L.name} story + lore`);
+ }
+});
+
+test('every Kith can finish every new stage (bot on the Lantern Road), and reach the Hush',()=>{
+ for(const ch of ['rello','tutto','bram','nori','fenn','moki','luma','chora','zippi','pippa','tavi'])for(let lv=5;lv<11;lv++){
+  const {s}=runBot(lv,300,ch);assert.equal(s.phase,'clear',`${ch} on ${s.level.name} stopped at col ${Math.floor(s.player.x/TILE)}`);
+ }
+ const {s}=runBot(11,300,'rello');assert.ok(s.arenaLocked,'reached the Hush');
+});
+
+test('Ground Pound (↓ + Dash in the air) breaks the cracked lid into the deep route',()=>{
+ const s=createQuestState('rello',5);settle(s);const p=s.player;
+ const i=s.tiles.indexOf(T.CRACKED),c=i%s.level.w,r=Math.floor(i/s.level.w);
+ p.x=c*TILE+4;p.y=(r-4)*TILE;p.vy=0;p.onGround=false;s.ents=[];
+ stepQuest(s,{...emptyQuestInput(),y:1,dash:true},DT);
+ assert.ok(p.pound!==0,'pound started');
+ for(let k=0;k<120&&s.tiles[i]===T.CRACKED;k++)stepQuest(s,{...emptyQuestInput(),y:1},DT);
+ assert.equal(s.tiles[i],T.EMPTY,'lid broken');
+ assert.ok(s.events.some(e=>e.type==='pound'));
+});
+
+test('swimming: strokes rise, Nori is faster, a surface jump leaps out',()=>{
+ const pool=(ch:string)=>{const s=flat(ch,5);const p=s.player;const i=s.tiles.indexOf(T.WATER),c=i%s.level.w,r=Math.floor(i/s.level.w);
+  p.x=c*TILE+4;p.y=(r+2)*TILE;p.vx=0;p.vy=0;p.onGround=false;stepQuest(s,emptyQuestInput(),DT);return s;};
+ const a=pool('rello');assert.equal(a.player.swimming,true);
+ run(a,.6,()=>({x:1}));const nori=pool('nori');run(nori,.6,()=>({x:1}));
+ assert.ok(nori.player.vx>a.player.vx+60,`nori ${nori.player.vx} vs ${a.player.vx}`);
+ const y0=a.player.y;run(a,.25,i=>({jump:i===0}));assert.ok(a.player.y<y0,'stroke rises');
+ assert.ok(a.player.hp===a.player.maxHp,'no drowning');
+});
+
+test('Fenn walks on water; lava stings and bounces instead of a pit loss',()=>{
+ const s=flat('fenn',5);const p=s.player;const i=s.tiles.indexOf(T.WATER),c=i%s.level.w,r=Math.floor(i/s.level.w);
+ p.x=c*TILE+4;p.y=(r-3)*TILE;p.vy=0;p.onGround=false;run(s,.6,()=>({}));
+ assert.equal(p.onGround,true);assert.equal(p.swimming,false);
+ const e=flat('rello',9);const q=e.player;const j=e.tiles.indexOf(T.LAVA),lc=j%e.level.w,lr=Math.floor(j/e.level.w);
+ q.x=lc*TILE+4;q.y=(lr-2)*TILE;q.vy=200;q.onGround=false;
+ let bounced=false;for(let k=0;k<60;k++){stepQuest(e,emptyQuestInput(),DT);if(q.vy< -700)bounced=true;}
+ assert.ok(bounced,'bounced out');assert.equal(q.hp,q.maxHp-1);assert.equal(q.lives,3);
+});
+
+test('signature abilities: Encore Dash, Phoenix wings + rebirth, Moon Hop hang, Zip refresh, Vine Climb, Beat Jump',()=>{
+ // Reello dashes twice in the air
+ {const s=flat('rello');const p=s.player;run(s,.1,i=>({jump:i<6}));run(s,.05,i=>({dash:i===0}));run(s,.4,()=>({}));run(s,.05,i=>({dash:i===0}));assert.ok(p.dashT>0||s.events.filter(e=>e.type==='dash').length>=2,'second air dash');}
+ // Tutto flaps after the double jump and rises again once
+ {const s=flat('tutto');const p=s.player;run(s,.3,i=>({jump:i<20}));run(s,.05,i=>({jump:i<3}));run(s,.2,()=>({}));const y=p.y;run(s,.05,i=>({jump:i<3}));run(s,.1,()=>({}));assert.ok(p.y<y,'flap lifts');
+  p.hp=1;p.invuln=0;const lives=p.lives;s.shots.push({id:9,x:p.x+p.w/2,y:p.y+p.h/2,vx:0,vy:0,r:10,friendly:false,kind:'spore',t:0,alive:true,dmg:1});stepQuest(s,emptyQuestInput(),DT);
+  assert.equal(p.lives,lives);assert.equal(p.hp,3);assert.equal(p.rebirth,false);assert.ok(s.events.some(e=>e.type==='rebirth'));}
+ // Luma hangs longer than Rello at the top of a held jump
+ {const air=(ch:string)=>{const s=flat(ch);let t=0;run(s,.02,()=>({jump:true}));while(!s.player.onGround&&t<400){stepQuest(s,{...emptyQuestInput(),jump:true},DT);t++;}return t;};assert.ok(air('luma')>air('rello')+6,`luma ${air('luma')} rello ${air('rello')}`);}
+ // Moki climbs a wall
+ {const s=flat('moki');const p=s.player;p.x=TILE+1;p.y-=40;p.vy=0;p.onGround=false;const y=p.y;run(s,.6,()=>({x:-1}));assert.ok(p.y<y-60,`climbed ${y-p.y}`);
+  const r=flat('rello');r.player.x=TILE+1;r.player.y-=40;r.player.onGround=false;run(r,.6,()=>({x:-1}));assert.ok(r.player.y>y-10,'others only slide');}
+ // Chora's third beat jump is higher than a plain jump
+ {const s=flat('chora');const p=s.player;const y0=p.y;let best=0;for(let k=0;k<3;k++){run(s,.02,()=>({jump:true}));let m=p.y;while(!p.onGround){stepQuest(s,{...emptyQuestInput(),jump:true},DT);m=Math.min(m,p.y);}best=Math.max(best,y0-m);stepQuest(s,emptyQuestInput(),DT);}
+  const r=flat('rello');const ry=r.player.y;let rm=ry;run(r,.02,()=>({jump:true}));while(!r.player.onGround){stepQuest(r,{...emptyQuestInput(),jump:true},DT);rm=Math.min(rm,r.player.y);}
+  assert.ok(best>(ry-rm)*1.25,`chain ${best} vs ${ry-rm}`);}
+});
+
+test('Fenn freezes a foe into a block you can stand on; Tutto flares three feathers',()=>{
+ const s=flat('fenn');const p=s.player;const s0=createQuestState('rello',0);const w={...s0.ents.find(e=>e.kind==='walker')!,id:4242,x:p.x+140,y:p.y+p.h-24,vx:0};s.ents.push(w);
+ run(s,.5,i=>({special:i===0}));const e=s.ents.find(x=>x.id===4242)!;assert.equal(e.state,'frozen');assert.equal(e.alive,true);
+ const t=flat('tutto');run(t,.02,i=>({special:i===0}));assert.equal(t.shots.filter(x=>x.friendly&&x.kind==='flare').length,3);
+});
+
+test('route pickups and chests: feathers/shells count, the sky chest gives a life, the deep chest sparks',()=>{
+ const s=createQuestState('rello',5);settle(s);const p=s.player;
+ const f=s.ents.find(e=>e.kind==='feather')!;p.x=f.x;p.y=f.y;stepQuest(s,emptyQuestInput(),DT);assert.equal(p.feathers,1);
+ const sky=s.ents.find(e=>e.kind==='chest'&&e.data===1)!,lives=p.lives;p.x=sky.x;p.y=sky.y-10;stepQuest(s,emptyQuestInput(),DT);assert.equal(p.lives,lives+1);assert.equal(p.chests[1],true);
+ const deep=s.ents.find(e=>e.kind==='chest'&&e.data===2)!,sp=p.sparks;p.x=deep.x;p.y=deep.y-10;stepQuest(s,emptyQuestInput(),DT);assert.equal(p.sparks,sp+5);assert.equal(p.chests[2],true);
+});
+
+test('difficulty: Breezy = 7 petals, free falls, gentler foes; Daring = 4 petals, tougher bosses',()=>{
+ const b=flat('rello',0,'breezy');assert.equal(b.player.maxHp,7);assert.equal(b.player.lives,5);
+ b.player.x=-500;b.player.y=b.level.h*TILE+80;stepQuest(b,emptyQuestInput(),DT);assert.equal(b.player.hp,7);
+ const d=createQuestState('rello',2,undefined,'daring');assert.equal(d.player.maxHp,4);assert.ok(d.boss!.maxHp>30);
+ const c=createQuestState('rello',11);assert.equal(c.boss!.kind,'hush');
+});
+
+/* ---------------- the FAST-channel score: same writing, the FAST engine's chairs ---------------- */
+test('every stage has its own lullaby + gallop (World 1 borrows by theme) and the Heartflame fights to the Hush',()=>{
+ const ids=new Set(QUEST_CUES.map(c=>c.id));
+ const STAGE_KEY:Record<string,string>={glowmoss:'glowmoss',cascade:'cascade',lanternkeep:'keep'};
+ for(let i=0;i<LEVELS.length;i++){
+  const L=LEVELS[i](), key=STAGE_KEY[L.id]??L.id, theme=['glowmoss','cascade','keep'][L.musicTheme??Math.min(i,2)];
+  for(const mood of ['calm','energy']) assert.ok(ids.has(`${mood}-${key}`)||ids.has(`${mood}-${theme}`),`${L.name} ${mood}`);
+ }
+ for(const id of ['lagoon','frost','orchard','dream','ember','cloud','heart']) for(const mood of ['calm','energy']) assert.ok(ids.has(`${mood}-${id}`),`${mood}-${id}`);
+ assert.ok(ids.has('hush'));
+});
+
+test('FAST score: every cue becomes one ScoreRendererCore movement on ARCO / LYRA / SOMA chairs, no bells, deterministic',async()=>{
+ const {buildFastCue,chairFor}=await import('../services/melos/kithQuestFastScore');
+ const BELLS=/celesta|bell|glass|vibraphone|glock|marimba|music-box|kalimba/;
+ for(const c of QUEST_CUES){
+  const f=buildFastCue(c.id);
+  assert.equal(f.score.movements.length,1);
+  assert.equal(Object.keys(f.rigs).length,c.parts.length,c.id);
+  for(const r of Object.values(f.rigs)){
+   assert.ok(['arco','lyra','soma'].includes(r.engine),`${c.id} ${r.name} on ${r.engine}`);
+   assert.ok(!BELLS.test(r.name),`${c.id}: bell-type chair ${r.name}`);
+   assert.ok(r.gain>0&&r.gain<4,`${c.id} ${r.name} gain ${r.gain}`);
+  }
+  assert.ok(f.score.events.length>50,c.id);
+  assert.ok(f.score.events.every(e=>f.rigs[e.rig]&&e.at>=0&&e.at<f.bodySec+.1&&e.velocity>=.05&&e.velocity<=.95&&e.note>=21&&e.note<=108),`${c.id} events`);
+  // the strings are the physical ARCO sections, not LYRA patches
+  for(const p of c.parts.filter(p=>/silk-strings|viola|cello|double-bass/.test(p.preset))) assert.equal(chairFor(c,p).engine,'arco',`${c.id} ${p.key}`);
+ }
+ const a=buildFastCue('calm-heart'),b=buildFastCue('calm-heart');
+ assert.deepEqual(a.score.events,b.score.events);
 });

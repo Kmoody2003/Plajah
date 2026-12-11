@@ -7,7 +7,7 @@ import './nitro.css';
 export function NitroToggle({ on, onChange }: { on: boolean; onChange(on: boolean): void }) {
   return (
     <button type="button" onClick={() => onChange(!on)} aria-pressed={on} data-testid="nitro-toggle" title={on ? 'Nitro mode on' : 'Nitro mode: more motion and energy'}
-      className="nitro-btn inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-black/40 px-2.5 py-1 text-xs font-black uppercase tracking-wide text-amber-100 hover:bg-black/60">
+      className="tap-chip nitro-btn inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-black/40 px-2.5 py-1 text-xs font-black uppercase tracking-wide text-amber-100 hover:bg-black/60">
       <Zap size={14} className={on ? 'fill-current' : ''} /><span className="hidden sm:inline">Nitro</span>
     </button>
   );

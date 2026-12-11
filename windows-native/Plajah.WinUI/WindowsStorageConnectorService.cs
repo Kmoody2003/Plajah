@@ -12,6 +12,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Windows.Security.Credentials;
@@ -890,7 +891,7 @@ internal sealed class WindowsStorageConnectorService
                 reqStream.Close();
                 using var _ = (FtpWebResponse)req.GetResponse();
             }
-            catch (Exception) when (FtpRemoteSize(uri, useSsl, usePassive, user, secret) == total)
+            catch (Exception) when (FtpArrivedWhole(uri, useSsl, usePassive, user, secret, total))
             {
                 // Every byte landed but the "226 Transfer complete" reply got lost (the idle control
                 // connection is often cut on long uploads). The file is whole — don't make the page resend it.
@@ -1161,6 +1162,27 @@ internal sealed class WindowsStorageConnectorService
         {
             return -1;
         }
+    }
+
+    /// <summary>
+    /// After a lost final reply: does the server hold all <paramref name="total"/> bytes? Many servers store an
+    /// upload under a hidden temp name and rename it once done, or are still flushing, so the file may be
+    /// missing or short for a little while. Look again for about a minute; give up early only when the file
+    /// is there, shorter, and has stopped growing (a real cut-off).
+    /// </summary>
+    private static bool FtpArrivedWhole(string uri, bool useSsl, bool usePassive, string user, string? secret, long total)
+    {
+        if (total <= 0) return false;
+        long last = -2;
+        foreach (var wait in new[] { 0, 2000, 3000, 5000, 10_000, 15_000, 25_000 })
+        {
+            if (wait > 0) Thread.Sleep(wait);
+            var size = FtpRemoteSize(uri, useSsl, usePassive, user, secret);
+            if (size == total) return true;
+            if (size >= 0 && size < total && size == last) return false;
+            last = size;
+        }
+        return false;
     }
 
     private static FtpWebRequest NewFtpRequest(string uri, bool useSsl, bool usePassive, string user, string? secret, string method)

@@ -197,10 +197,29 @@ class GoogleCastService {
   /**
    * Prompts the native browser Google Cast device picker
    */
+  /** True once the Cast framework is up (Chrome / Edge / Chromium on desktop + Android only). */
+  public isSdkReady(): boolean { return !!this.castContext; }
+
+  /**
+   * Wait (briefly) for the SDK. It loads async from gstatic, so a tap in the first second
+   * after page load used to return false and do nothing.
+   */
+  public async waitForSdk(timeoutMs = 2500): Promise<boolean> {
+    if (this.castContext) return true;
+    this.initSdk();
+    const until = Date.now() + timeoutMs;
+    while (!this.castContext && Date.now() < until) {
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return !!this.castContext;
+  }
+
+  public hasSession(): boolean { return !!this.castContext?.getCurrentSession?.(); }
+
   public async requestSession(): Promise<boolean> {
     if (!this.castContext) {
-      this.initSdk();
-      return false;
+      const ready = await this.waitForSdk();
+      if (!ready) return false;
     }
     try {
       await this.castContext.requestSession();
@@ -265,6 +284,65 @@ class GoogleCastService {
       console.error('[GoogleCastService] Failed to loadMedia on Cast device:', e);
       return false;
     }
+  }
+
+  /**
+   * Load any media (audio or video, progressive or HLS/DASH) on the connected receiver.
+   * Opens the device picker first when no session exists. Throws with a readable reason so the
+   * hub can say why instead of showing a fake "Connected".
+   */
+  public async loadMedia(req: {
+    url: string;
+    contentType: string;
+    title: string;
+    artist?: string;
+    album?: string;
+    imageUrl?: string;
+    mediaType: 'audio' | 'video';
+    startTime?: number;
+    live?: boolean;
+  }): Promise<void> {
+    if (!this.castContext?.getCurrentSession()) {
+      const ok = await this.requestSession();
+      if (!ok) throw new Error('No Cast device was picked.');
+    }
+    const session = this.castContext.getCurrentSession();
+    if (!session) throw new Error('The Cast device did not connect.');
+
+    const chrome = (window as any).chrome;
+    const mediaInfo = new chrome.cast.media.MediaInfo(req.url, req.contentType);
+    mediaInfo.streamType = req.live ? chrome.cast.media.StreamType.LIVE : chrome.cast.media.StreamType.BUFFERED;
+    if (/mpegurl/i.test(req.contentType)) {
+      // Default Media Receiver: tell it the HLS segments are TS/AAC unless they're fMP4.
+      try { mediaInfo.hlsSegmentFormat = chrome.cast.media.HlsSegmentFormat?.TS; } catch { /* old SDK */ }
+    }
+    const md = req.mediaType === 'video'
+      ? new chrome.cast.media.GenericMediaMetadata()
+      : new chrome.cast.media.MusicTrackMediaMetadata();
+    md.title = req.title;
+    if (req.mediaType === 'video') md.subtitle = req.artist || 'Plajah';
+    else {
+      md.artist = req.artist || 'Plajah';
+      if (req.album) md.albumName = req.album;
+    }
+    if (req.imageUrl) md.images = [new chrome.cast.Image(req.imageUrl)];
+    mediaInfo.metadata = md;
+
+    const request = new chrome.cast.media.LoadRequest(mediaInfo);
+    request.autoplay = true;
+    if (req.startTime && req.startTime > 1 && !req.live) request.currentTime = req.startTime;
+
+    try {
+      await session.loadMedia(request);
+    } catch (e: any) {
+      const code = typeof e === 'string' ? e : (e?.code || e?.message || '');
+      throw new Error(`The Cast device could not play this stream${code ? ` (${code})` : ''}.`);
+    }
+    this.updateState({
+      connectionState: 'CONNECTED',
+      deviceName: session.getCastDevice()?.friendlyName || this.state.deviceName,
+      currentMedia: { title: req.title, artist: req.artist, albumTitle: req.album, imageUrl: req.imageUrl, contentUrl: req.url },
+    });
   }
 
   /**

@@ -40,7 +40,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { CarProbe } from './carProbe';
+import { CarProbe, type CarProbeGpuKit } from './carProbe';
+import { TreeOcclusion, grassBlocks } from './treeOcclusion';
+import { MatrixFreezer } from './matrixFreeze';
 import { carvePads, type Pad } from './pads';
 import { groundU, loadGroundArrays } from './groundArrays';
 import { buildYards, type YardData } from './yards';
@@ -52,6 +54,9 @@ import { patchFacadeMasonry, patchGlassInterior, patchPunchedInterior, type Faca
 import { makeSovereign } from './car';
 import { makeRivalCar, type RivalCarVariant } from './rivalCars';
 import { createMenuStack, stackForTag, type MapAt, type MapPoint } from './menuStack';
+import { createQuickMenu } from './ui/quickMenu';
+import { RoadHaptics, type WheelSample, type HapticSurface } from './roadHaptics';
+import { lapsFor, lapInfoFromBrief, defaultLaps, saveLaps, savedLaps, MAX_LAPS } from './raceLaps';
 import { createMenuAvatar } from './menuAvatar';
 import { statValue } from './garage/objectives';
 import { garage, cloud, activeSpec, hasCar, RunTracker, PathProgress, refParSec, showBanner, showCard, showRaceResultsOverlay, DeliveryGame, makeSpots, TIER_LIST, type RaceFinishStanding } from './garageGame';
@@ -68,7 +73,9 @@ import {
   REPLAY_FLAG_DRIFT,
   REPLAY_FLAG_HEADLIGHTS,
   REPLAY_FLAG_TUNNEL,
+  type ReplayEnvHooks,
 } from './broadcastReplay';
+import { makeBarrierQuery, type BarrierQuery } from './barrierLine';
 import { createApexRegionBridge } from './tsl/regionWebGpuBridge';
 import { createCarState, stepCarPhysics, setWorldBounds, type CarState, type CarInput } from './physics';
 import { DRIVE_PRESETS, NO_ASSISTS, stepCarDynamics, type DynAssists } from './vehicleDynamics';
@@ -80,7 +87,7 @@ import { DriveInput } from './inputs';
 import { TrackKit } from './trackkit';
 import { buildPinewoodRallyCircuit } from './circuits/pinewoodRally';
 import { buildCliffRacewayCircuit } from './circuits/cliffRaceway';
-import { carveCliffRaceway, designCliffTrack, indexTrack, cliffSurface, type TrackDesign, type TrackIndex } from './circuits/cliffTrack';
+import { carveCliffRaceway, designCliffTrack, indexTrack, cliffSurface, TRACK_HALF, type TrackDesign, type TrackIndex } from './circuits/cliffTrack';
 import { alignCountryRoads, auditRoads, profileNear } from './countryRoadDesign';
 import { buildCountryScenes, carveCreek, creekLine, CREEK_WATER_HALF, type CountryScenes, type RoadNetwork, type Shoreline, carveShoreline } from './countryScenes';
 import { buildRuralOpenWorldDetail } from './ruralDetail';
@@ -89,6 +96,12 @@ import { buildCityExpansion } from './cityExpansion';
 import { buildCoastalWorld } from './coastalWorld';
 import { buildRiverfrontWorld } from './riverfrontWorld';
 import { buildRuralRoadNetwork, buildRuralTownPads, buildRuralTowns, nearRuralTown, RURAL_TOWNS, worldLinesFrom } from './ruralTownsAndRoads';
+import { lastRuralNetwork } from './ruralTownPlan';
+import { repairNetwork, type RepairRoad } from './civil/networkRepair';
+import { cutAtDeep, downtownJoins, structureSpans, trimCityAtTrench } from './civil/trenchCut';
+import { auditNetwork, auditSummary, type NetDestination, type NetRoad } from './civil/networkAudit';
+import { destinationsFrom, finalNetwork, mapKind } from './civil/finalNetwork';
+import { regradeCityStreets } from './civil/cityRegrade';
 import { buildRiverBridges, carveRiverReaches, routeOverBridges, gradeFromFoot, bridgeCorridors } from './riverBridges';
 import {
   gradeRoads,
@@ -99,7 +112,10 @@ import {
   type GradeClass,
   type SanitizeStats,
 } from './roadGrade';
-import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, type ScenicRoad, type RailSeg } from './scenicRoads';
+import { auditRoadEdges, type EdgeRoad } from './civil/edgeAudit';
+import { planVerges, vergeSection } from './civil/roadVerge';
+import { roadLineIndex, layRailRuns, auditRails, type InsideRoad, type RoadLine, type RailPoint } from './civil/guardrail';
+import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
 import { CompetitionEngine } from './racingAI';
 import { TrafficManager, OpenWorldChallengeManager, type FestivalData } from './openWorldEvents';
@@ -171,10 +187,12 @@ import { denseArea } from './sim/signals';
 import { featuresToSim, type UserMapData } from './sim/data';
 import { levelCrossingPatches, overpassPatches, railCorridors } from './sim/rail';
 import { clockText } from './sim/timetable';
-import { layoutAirport } from './sim/airport';
+import { layoutAirport, layoutHalcyon } from './sim/airport';
+import { CAMERA as KIPT_CAM, DRIVE_SPAWN as KIPT_SPAWN, KIPT, LABEL_AT as KIPT_AT, RUNWAYS as KIPT_RUNWAYS, landsideRoads as kiptRoads, landsideSites as kiptSites } from './sim/halcyon';
 import { airportKeepOut, blocksAirfield, keepOut, routeAround, sdBox, type KeepBox, type KeepOut } from './sim/airfieldClear';
 import { designAirfield } from './air/airfield';
 import { buildPortDistrict, carvePlatform, inPort, type PortData } from './portDistrict';
+import { regionJson } from './regionJson';
 import { injectRoadPbr, roadUniforms, loadRoadPbr, loadPbr1K, roadRipples, createUsRoadTexture } from './roadpbr';
 import { buildWildlifeWorld, type WildlifeWorld } from './wildlifeWorld';
 loadRoadPbr();
@@ -259,7 +277,13 @@ if (!USE_WEBGPU) {
 }
 view.appendChild(renderer.domElement);
 const frameProfiler = new FrameProfiler(renderer);
-const carProbe: CarProbe | null = USE_WEBGPU ? null : new CarProbe(renderer);              // WebGPU uses Playkit SSR + PMREM natively
+// WebGPU: live driving keeps Playkit SSR + the sky PMREM (a per-frame cube capture hitched mid/low GPUs); the probe runs only while a replay plays,
+// so the replayed cars reflect the trees, walls and road around them instead of a fixed sky
+const carProbe: CarProbe | null = USE_WEBGPU
+  ? new CarProbe(renderer, 128, { CubeRenderTarget: THREE_GPU.CubeRenderTarget as unknown as CarProbeGpuKit['CubeRenderTarget'], PMREMGenerator: THREE_GPU.PMREMGenerator as unknown as CarProbeGpuKit['PMREMGenerator'] }, 240)
+  : new CarProbe(renderer);
+if (carProbe && USE_WEBGPU) carProbe.active = false;
+const PROBE_WARM = !location.search.includes('probewarm=0');                      // ?probewarm=0: no background compile (the A/B for scripts/apex-replay-look.mjs)
 if (carProbe) (window as unknown as { carProbe: CarProbe }).carProbe = carProbe;
 queueMicrotask(() => { (window as unknown as { setTod: (k: string) => void }).setTod = (k: string) => setTimeOfDay(k); });   // review hook: daylight for looking at materials
 if (!USE_WEBGPU) initKTX2(renderer);
@@ -995,7 +1019,7 @@ function applyTerrainDetail(m: THREE.MeshStandardMaterial): void {
       vec3 beachSandCol = mix(vec3(0.36, 0.305, 0.215), vec3(0.46, 0.395, 0.285), macroB * 0.6 + macroC * 0.4);
       vec3 duneCol = mix(beachSandCol, vec3(0.18, 0.205, 0.095), smoothstep(3.0, 9.5, vWPos.y) * (0.35 + 0.45 * macroB));
       vec3 coastCol = mix(duneCol, wetSandCol, wetShore);
-      vec3 forestCol = mix(vec3(0.052, 0.094, 0.038), vec3(0.098, 0.148, 0.058), macro * 0.7 + macroC * 0.3);
+      vec3 forestCol = mix(vec3(0.068, 0.104, 0.046), vec3(0.124, 0.165, 0.074), macro * 0.7 + macroC * 0.3);   // leaf litter ~0.1 linear, not mud
       vec3 meadowCol = mix(vec3(0.095, 0.172, 0.058), vec3(0.168, 0.222, 0.082), macro * 0.68 + macroC * 0.32);
       // Higher alpine hills & northern ridges transition naturally to cooler heather & sunlit stone-meadow
       float altK = smoothstep(95.0, 250.0, vWPos.y);
@@ -2287,7 +2311,9 @@ let utilData: UtilitiesData | null = null;          // power plant, substations,
 let portData: PortData | null = null;               // the Ironworks port district: graded platform, quay, piers, containers, tank farm (tools/plan_port_district.py)
 let vegetation: Vegetation | null = null;            // the streamed grass, shrub and rock system (src/vegetation.ts); ?veg=old brings back the previous grass
 /** the Ravencrest/Era Clash trees (ez-tree skeletons, bark scans, painted leaves); the simple procedural trees only if those fail to build */
+const treeOcc = new TreeOcclusion();                 // the replay director's tree sight-line test (treeOcclusion.ts): every tree field's points
 function mkTrees(pts: number[][], h: (x: number, z: number) => number, ex: () => number, syncCardLod = false): TreeLayer {
+  treeOcc.add(pts);
   try { return new EzTreeField(pts, h, ex, syncCardLod); } catch (e) { console.warn('high-quality trees unavailable, using simple trees', e); return new TreeField(pts, h, ex); }
 }
 // ---------- keep trees and grass off the roads ----------
@@ -2964,12 +2990,14 @@ async function buildCivic(): Promise<void> {
   (window as unknown as { civicSpots: unknown }).civicSpots = civicSpots;
   console.log('civic riverfront', JSON.stringify(d.counts));
 }
+// city.json (~2.4 MB) is read by the ground grading, the pads, buildCity and the town's life: one download and one parse, shared (regionJson.ts).
+const cityJson = (): Promise<{ items: CityItem[] } | null> => regionJson<{ items: CityItem[] }>(BASE + 'city.json');
 async function buildCity(): Promise<void> {
-  const res = await fetch(BASE + 'city.json');
-  if (!res.ok) return;
+  const cityData = await cityJson();
+  if (!cityData) return;
   // the new Ironworks runs through the old yards: a building whose footprint (w x d, the world footprint) touches its course is left out (downtown and the
   // other circuits are not touched)
-  cityItems = ((await res.json()) as { items: CityItem[] }).items.filter((it) => {
+  cityItems = cityData.items.filter((it) => {
     if (venues?.data.arena.replacesSlug && it.slug === venues.data.arena.replacesSlug) return false;   // Ironport Arena is now the enterable venue (venues/arena.ts)
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, c = Math.cos(it.rotY), sn = Math.sin(it.rotY);
     if (airfieldBlocked(cx, cz, Math.hypot(it.w, it.d) / 2, it.h)) return false;       // nothing on the airfield or up into its approach (the hotel and farm by the runway)
@@ -3683,6 +3711,7 @@ async function buildCity(): Promise<void> {
       pending.entries.push(e);
       unflushed.add(e);
       inFlight.delete(e);
+      if (!coreDone && !bootDismissed) bootHeartbeat();                // each downtown block in counts as progress for the splash's stall watchdog
       await checkNear();
       if (!coreDone && !coreLeft()) coreDone = onCore();
     }
@@ -4017,15 +4046,16 @@ const WX_GREY = new THREE.Color(0x7d8794), WX_TINT = new THREE.Color(0.52, 0.58,
 let wxGripSpec: typeof CARS.kestrel | null = null;       // the car's spec with the weather's grip folded in
 let mineWxSaved: { wet: number; pool: number } | null = null;                         // the surface's wet and puddles, kept while the car is in the mine
 function stepWeather(dt: number): void {
-  stepDayNight(dt);
+  if (!envFrozen) stepDayNight(dt);                                                  // in a replay the clock and weather come from the recording (replayEnv)
   const below = !!saltMineRt?.underground;
   wx.sheltered = below;                                                                // 366 m down: no rain, no lightning, a dry floor
   if (below) { mineWxSaved ??= { wet: roadWater.wetness, pool: poolLevel }; roadWater.wetness = 0; roadWater.pooling = 0; poolLevel = 0; }
   else if (mineWxSaved) { roadWater.wetness = mineWxSaved.wet; roadWater.pooling = poolLevel = mineWxSaved.pool; mineWxSaved = null; }
   wx.step(dt, camera.position, mapMode, driving ? Math.abs(driving.ps.speedMps) : 0, below);
+  if (envFrozen) { wx.windVec.set(envWind.x, envWind.z); wx.gust = envWind.gust; }     // the recorded wind, not the live gusts
   const w = wx.cur;
   // Don't soak or pool the race track while hovering storm forecast cards on the overview menu
-  if (!mapMode && !below) {
+  if (!mapMode && !below && !envFrozen) {
     roadWater.pooling = poolLevel;
     roadWater.update(dt, w.rain, w.sun, w.wind);
   }
@@ -4173,7 +4203,7 @@ function stepWeather(dt: number): void {
   const g = SOV_SPEC.corneringGrip * (1 - 0.24 * (SOV_SPEC.wetSensitivity ?? 1) * roadWater.wetness) * (1 - 0.82 * hydro);
   if (!wxGripSpec || Math.abs(wxGripSpec.corneringGrip - g) > 0.004 || wxGripSpec.suspension !== SOV_SPEC.suspension) wxGripSpec = { ...SOV_SPEC, corneringGrip: g };
   // the race's plan: step through its weather as the clock runs
-  if (driving && wxPlan && wxOverride === 'auto' && driving.lock <= 0) {
+  if (driving && wxPlan && wxOverride === 'auto' && driving.lock <= 0 && !envFrozen) {
     wxPlanT += dt;
     while (wxPlanI + 1 < wxPlan.length && wxPlanT >= wxPlan[wxPlanI + 1].t) { wxPlanI++; wx.setWeather(wxPlan[wxPlanI].w, false, false); }
   }
@@ -4575,7 +4605,7 @@ function renderTransitBoard(): void {
     ? trains.map((t) => `<tr style="border-bottom:1px solid rgba(255,255,255,.07)"><td style="padding:5px 4px;font:700 11px 'JetBrains Mono',monospace;color:${t.kind === 'passenger' ? '#68f2ff' : '#ffb86c'}">${t.serviceNo}</td><td style="padding:5px 4px">${t.dest}<div style="font-size:10px;opacity:.6">next ${t.nextStop}</div></td><td style="padding:5px 4px;font:700 10px 'JetBrains Mono',monospace;color:${t.state === 'dwell' ? '#00f5d4' : t.delaySec >= 120 ? '#ff7b8a' : '#e0d6ff'}">${t.state === 'dwell' ? 'AT STATION' : t.state === 'hold' ? 'SIGNAL' : `${t.speedKmh} km/h`}${t.delaySec >= 120 ? ` · +${Math.round(t.delaySec / 60)}m` : ''}</td><td style="padding:5px 4px;text-align:right;font:600 11px 'JetBrains Mono',monospace">${when(t.due + Math.max(0, t.delaySec))}</td></tr>`).join('')
     : '<tr><td colspan="4" style="padding:8px;opacity:.6">No trains running</td></tr>';
   transitTablesEl.innerHTML = `
-    <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#FF8C00;margin:6px 0 4px">HALCYON INTL AIRPORT (KIPT · RWY 09/27) — LIVE FLIGHTS</div>
+    <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#FF8C00;margin:6px 0 4px">${KIPT.name.toUpperCase()} (${KIPT.code} · RWY ${KIPT_RUNWAYS.map((r) => r.name).join(' · ')}) — LIVE FLIGHTS</div>
     <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>FLT</th><th>ROUTE</th><th>GATE</th><th>STATUS</th><th style="text-align:right">ETA</th></tr></thead><tbody>${flightRows}</tbody></table>
     <div style="font:800 10px 'JetBrains Mono',monospace;letter-spacing:.16em;color:#ffd24a;margin:6px 0 4px">DEPARTURES — ${transitStationEl.selectedOptions[0]?.textContent ?? ''} · ${clockOn && T ? clockText(T.now) : 'COUNTDOWN (24H SKY)'}</div>
     <table style="width:100%;border-collapse:collapse;margin-bottom:12px;font-size:11px"><thead><tr style="color:#9db0c8;text-align:left;border-bottom:1px solid rgba(255,255,255,.14)"><th>TIME</th><th>TO</th><th style="text-align:center">PLAT</th><th style="text-align:right">STATUS</th></tr></thead><tbody>${depRows}</tbody></table>
@@ -4584,7 +4614,7 @@ function renderTransitBoard(): void {
 }
 (transitPanel.querySelector('#transitClose') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; };
 (transitPanel.querySelector('#tJumpAirport') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); preset('airport'); };
-(transitPanel.querySelector('#tDriveAirport') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; freeSpawn = { p: [-4850, 3915], q: [-4350, 3915] }; startDrive('free'); };
+(transitPanel.querySelector('#tDriveAirport') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; freeSpawn = { p: [...KIPT_SPAWN.p], q: [...KIPT_SPAWN.q] }; startDrive('free'); };
 (transitPanel.querySelector('#tJumpKettle') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); preset('kettle'); };
 (transitPanel.querySelector('#tDriveKettle') as HTMLButtonElement).onclick = (e) => { e.stopPropagation(); transitOpen = false; transitPanel.style.display = 'none'; freeSpawn = { p: [-1520, 1380], q: [-1460, 1490] }; startDrive('free'); };
 transitBtn.onclick = (e) => {
@@ -5083,11 +5113,28 @@ function openBrief(id: string): void {
     <div style="font:800 26px Outfit,sans-serif;margin:4px 0 12px">${b.name}</div>
     ${b.lines.map((l) => `<div style="font:400 13px Inter,sans-serif;color:rgba(255,255,255,.78);margin:4px 0">${l}</div>`).join('')}
     <div style="font:400 12px Inter,sans-serif;color:rgba(208,188,255,.8);margin:14px 0 18px">${b.blurb}</div>
+    ${lapRow(id, b)}
     <div style="display:flex;gap:10px"><button id="briefGo" style="height:50px;padding:0 32px;background:#FF8C00;color:#14001c;border:0;border-radius:999px;font:800 14px Outfit,sans-serif;letter-spacing:.2em;cursor:pointer;box-shadow:0 0 24px rgba(255,140,0,.45)">START</button>
     <button id="briefBack" style="height:50px;padding:0 24px;background:rgba(255,255,255,.06);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;font:600 12px Outfit,sans-serif;letter-spacing:.18em;cursor:pointer">BACK</button></div>`;
   briefEl.style.display = 'block';
   (document.getElementById('briefGo') as HTMLElement).onclick = () => { void startDriveWhenCompiled(b.drive, document.getElementById('briefGo') as HTMLButtonElement); };
+  const lapSel = document.getElementById('briefLaps') as HTMLSelectElement | null;
+  if (lapSel) lapSel.onchange = () => saveLaps(b.drive, parseInt(lapSel.value, 10));
   (document.getElementById('briefBack') as HTMLElement).onclick = () => { if (wxOverride === 'auto') wx.setWeather('partly', false, true); preset('overview'); };
+}
+
+/** the briefing's lap picker (closed circuits only); left/right on a controller steps it */
+function lapRow(id: string, b: { drive: string; lines: string[] }): string {
+  if (id === 'free' || !CLOSED_CIRCUITS.has(b.drive)) return '';
+  const info = lapInfoFromBrief(b.lines[0] ?? '', true);
+  const def = defaultLaps(info), cur = savedLaps(b.drive) ?? def;
+  const opts = Array.from({ length: MAX_LAPS }, (_, i) => i + 1).map((n) => `<option value="${n}"${n === cur ? ' selected' : ''}>${n} ${n === 1 ? 'lap' : 'laps'}${n === def ? '  (default)' : ''}</option>`).join('');
+  return `<div style="display:flex;align-items:center;gap:12px;margin:-6px 0 16px"><span style="font:600 10px Outfit,sans-serif;letter-spacing:.24em;color:rgba(255,255,255,.6)">RACE LENGTH</span><select id="briefLaps" style="height:34px;padding:0 12px;border-radius:999px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.18);font:600 12px Outfit,sans-serif;letter-spacing:.08em">${opts}</select></div>`;
+}
+function pathLen(p: { x: number; z: number }[]): number {
+  let L = 0;
+  for (let i = 1; i < p.length; i++) L += Math.hypot(p[i].x - p[i - 1].x, p[i].z - p[i - 1].z);
+  return L;
 }
 
 // ---------- camera presets ----------
@@ -5143,7 +5190,7 @@ function preset(name: string, keepMap = false): void {
   if (name === 'superior' && meta.circuits.superior_range_circuit) { const c = centroid(meta.circuits.superior_range_circuit); look(new THREE.Vector3(c.x + 4200, 3600, c.z + 5200), new THREE.Vector3(c.x - 200, 200, c.z)); }
   if (name === 'escarpment' && meta.circuits.escarpment_circuit) { const c = centroid(meta.circuits.escarpment_circuit); look(new THREE.Vector3(c.x + 1800, 1500, c.z + 2600), new THREE.Vector3(c.x, 180, c.z - 300)); }
   if (name === 'dunes') look(new THREE.Vector3(-6500, 1500, 1500), new THREE.Vector3(-5200, 10, 400));
-  if (name === 'airport') look(new THREE.Vector3(-5650, 175, 3780), new THREE.Vector3(-4550, 16, 4220), true);
+  if (name === 'airport' || name.startsWith('airport-')) { const v = KIPT_CAM[(name.slice(8) || 'terminals') as keyof typeof KIPT_CAM] ?? KIPT_CAM.terminals, y0 = meshH(v.at[0], v.at[2]); look(new THREE.Vector3(v.cam[0], y0 + v.cam[1], v.cam[2]), new THREE.Vector3(v.at[0], y0 + v.at[1], v.at[2]), true); }
   if (name === 'kettle') look(new THREE.Vector3(-1760, 155, 1760), new THREE.Vector3(-1460, 14, 1450), true);
 }
 
@@ -5179,11 +5226,19 @@ let goClock = 99;
 const furnitureGroup = new THREE.Group();
 furnitureGroup.name = 'furniture';
 scene.add(furnitureGroup);
+// the street furniture barely moves: still objects stop recomposing their matrices every frame (matrixFreeze.ts; a mover is unfrozen by the sweep).
+// The scene root never moves either: left auto-updating, it forced every object in the world to re-multiply its world matrix each frame.
+const furnitureFreeze = location.search.includes('freeze=0') ? null : new MatrixFreezer(furnitureGroup);
+if (furnitureFreeze) { scene.updateMatrix(); scene.matrixAutoUpdate = false; }
 let cityRoadMat: THREE.Material | null = null;                  // US MUTCD 2-lane asphalt (double-yellow center, white outer fog lines, wet-road PBR)
 let usRoadMat4Lane: THREE.Material | null = null;               // US MUTCD 4-lane highway/freeway asphalt (double-yellow divider + dashed white lanes)
 let usRoadMatPlain: THREE.Material | null = null;               // Clean unmarked weathered asphalt for intersection aprons (prevents X line clashes!)
 let wildlifeWorld: WildlifeWorld | null = null;
 let cityPath: { x: number; y: number; z: number }[] = [];       // dense path (about 6 m) for timing and barriers
+/** the Grand Circuit's Jersey barriers in free roam: open (per side, per path index) where a street crosses the course, and the barrier's height */
+let cityBarrierGap: [Uint8Array, Uint8Array] | null = null, cityBarrierY: Float32Array | null = null;
+/** the pieces that close those openings, shown only while the Grand Circuit is being raced */
+let cityJerseyFill: THREE.Object3D[] = [];
 function densify(c: CircuitDef, step: number): { x: number; y: number; z: number }[] {
   const out: { x: number; y: number; z: number }[] = [];
   const n = c.xz.length;
@@ -5224,7 +5279,40 @@ function buildFurniture(): void {
     const redRuns: [number, number, number][][] = [];
     const hazRuns: [number, number, number][][] = [];
     const off = HALF + 1.4;
+    // where a street crosses the course the barrier opens in free roam (it ran on straight across the junction, so the street met a wall); the
+    // opening is closed by a filler only while the circuit is raced
+    const gaps: [Uint8Array, Uint8Array] = [new Uint8Array(n), new Uint8Array(n)];
+    cityBarrierY = new Float32Array(n);
+    for (let i = 0; i < n; i++) cityBarrierY[i] = Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z));
+    {
+      const streets = (repairedCity ?? []).filter((r) => r.c !== 'freeway' && r.c !== 'ramp' && r.p.length > 1);
+      const C = 40, grid = new Map<string, [number[], number[], number][]>();
+      for (const r of streets) { const hw = r.c === 'arterial' ? 7.5 : 5; for (let k = 0; k < r.p.length - 1; k++) { const a = r.p[k], b = r.p[k + 1]; for (let gx = Math.floor(Math.min(a[0], b[0]) / C); gx <= Math.floor(Math.max(a[0], b[0]) / C); gx++) for (let gz = Math.floor(Math.min(a[1], b[1]) / C); gz <= Math.floor(Math.max(a[1], b[1]) / C); gz++) { const key = gx + ',' + gz; const l = grid.get(key); if (l) l.push([a, b, hw]); else grid.set(key, [[a, b, hw]]); } } }
+      const X = (a: number[], b: number[], c: number[], d: number[]): number => {
+        const den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]); if (Math.abs(den) < 1e-9) return -1;
+        const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den, u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den;
+        return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+      };
+      for (const [si, side] of [[0, -1], [1, 1]] as const) {
+        const edgeAt = (i: number): number[] => { const [tx, tz] = tan(i); return [P[i].x - tz * off * side, P[i].z + tx * off * side]; };
+        for (let i = 0; i < n; i++) {
+          const a = edgeAt(i), b = edgeAt((i + 1) % n), [tx, tz] = tan(i);
+          const l = grid.get(Math.floor(a[0] / C) + ',' + Math.floor(a[1] / C)); if (!l) continue;
+          for (const [c0, c1, hw] of l) {
+            if (X(a, b, c0, c1) < 0) continue;
+            const sx = c1[0] - c0[0], sz = c1[1] - c0[1], sl = Math.hypot(sx, sz) || 1;
+            if (Math.abs((sx * tx + sz * tz) / sl) > 0.82) continue;                     // running along the course (the course's own street), not across it
+            const reach = Math.ceil((hw + 2.5) / 6);
+            for (let k = -reach; k <= reach + 1; k++) gaps[si][((i + k) % n + n) % n] = 1;
+          }
+        }
+      }
+    }
+    cityBarrierGap = gaps;
+    const fillRuns: [number, number, number][][] = [];
     for (const side of [-1, 1]) {
+      const gap = gaps[side < 0 ? 0 : 1];
+      let fill: [number, number, number][] = [];
       const edge: ({ p: [number, number, number]; kind: 'grey' | 'red' | 'hazard' } | null)[] = [];
       for (let i = 0; i < n; i++) {
         const [tx, tz] = tan(i);
@@ -5235,8 +5323,12 @@ function buildFurniture(): void {
         const roadY = Math.max(hAt(P[i].x, P[i].z) * exag, meshH(P[i].x, P[i].z)) + RIBBON_LIFT - 0.04;
         const isOutsideCorner = Math.abs(turn) > 0.20 && (turn > 0 ? -1 : 1) === side;
         const kind: 'grey' | 'red' | 'hazard' = isOutsideCorner ? (side > 0 ? 'red' : 'hazard') : 'grey';
-        edge.push({ p: [x, roadY, z], kind });
+        // an opening: the run stops a point into it (so it ends at the street's edge), and the filler covers it
+        const open = gap[i] && gap[(i - 1 + n) % n] && gap[(i + 1) % n];
+        edge.push(open ? null : { p: [x, roadY, z], kind });
+        if (gap[i]) fill.push([x, roadY, z]); else if (fill.length) { fill.push([x, roadY, z]); if (fill.length >= 2) fillRuns.push(fill); fill = []; }
       }
+      if (fill.length >= 2) fillRuns.push(fill);
       let curKind: 'grey' | 'red' | 'hazard' = 'grey';
       let curRun: [number, number, number][] = [];
       const flush = (): void => {
@@ -5270,6 +5362,9 @@ function buildFurniture(): void {
     if (gWall) furnitureGroup.add(gWall);
     if (rWall) furnitureGroup.add(rWall);
     if (hWall) furnitureGroup.add(hWall);
+    const fWall = fillRuns.length ? buildJerseyBarrierRibbon(fillRuns, concreteBarrierMaterial('grey'), 'city-jersey-race-fill') : null;
+    cityJerseyFill = fWall ? [fWall] : [];
+    if (fWall) { fWall.visible = false; furnitureGroup.add(fWall); }
   }
   // Crisp uniform-width FIA corner apex kerbs (0.95 m constant width tucked strictly along the inside corner curb;
   // anchored +4.5 cm above the exact road centerline+edge height with strong polygonOffset so they NEVER z-fight, widen, or chase the car!)
@@ -5508,6 +5603,7 @@ function buildFurniture(): void {
       roadMaterial4Lane: usRoadMat4Lane ?? undefined,
       plainRoadMaterial: usRoadMatPlain ?? undefined,
       network: netOff,
+      railClear: railRoadIndex(),
       shoreline: shoreHw ?? undefined,
       flatAt: (x, z) => crossingFlatAt(x, z),
     });
@@ -5515,7 +5611,7 @@ function buildFurniture(): void {
     driveSurfaces.push(...countryScenes.roads);
     surfGrid = null;
     (window as any).countryShots = countryScenes.shots;
-    if (!countryScenesBarriersAdded) { countryScenesBarriersAdded = true; for (const b of countryScenes.barriers) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall'); }   // the country roads' retaining walls and guardrails hold the car
+    if (!countryScenesBarriersAdded) { countryScenesBarriersAdded = true; for (const b of countryScenes.barriers) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1); }   // the country roads' retaining walls and guardrails hold the car
     { const cs = countryScenes; (window as any).apexRoadAudit = () => auditRoads(cs.pavedRuns, (x, z) => meshH(x, z)); (window as any).apexRoadProfileAt = (x: number, z: number) => profileNear(countryNet?.roads ?? [], x, z); }   // review hook: kinks, steep grades and faces beside the country roads
   }
 
@@ -5696,7 +5792,7 @@ function buildFurniture(): void {
     for (const town of RURAL_TOWNS) {
       labelGroup.add(label(town.name, town.x, meshH(town.x, town.z) + 55, town.z, '#ffd98a', 0.85));
     }
-    labelGroup.add(label('Halcyon Intl Airport (KIPT)', -4750, meshH(-4750, 4150) + 75, 4150, '#7ff7ff', 0.95));
+    labelGroup.add(label(`${KIPT.name} (${KIPT.code})`, KIPT_AT[0], meshH(KIPT_AT[0], KIPT_AT[1]) + 75, KIPT_AT[1], '#7ff7ff', 0.95));
     console.log('rural towns', JSON.stringify(rtBuilt.counts));
   }
   // Living Michigan Countryside Wildlife: grazing cows & horses beside pasture hay bales, shy woodland white-tail deer & soaring bird flocks
@@ -5731,9 +5827,13 @@ function buildFurniture(): void {
     if (scenicData.length) {
       // guardrails stay clear of every other road's mouth (country roads, driveways, city streets); they are solid (scenicRailHit)
       const keep = [...(countryNet?.roads ?? []).map((r) => r.xz), ...streetRuns.map((r) => r.p)];
-      const sr = buildScenicRoads(scenicData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
+      const inside = railRoadIndex();    // every road at the rails' level: a scenic road's rail opens where a hidden road meets it, and back
+      const sr = buildScenicRoads(scenicData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 's' }); furnitureGroup.add(sr.group); driveSurfaces.push(...sr.decks);
+      scenicRailRuns = sr.railRuns;
       if (hiddenData.length) {
-        const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
+        const hr = buildScenicRoads(hiddenData, (x, z) => meshH(x, z), cityRoadMat ?? undefined, keep, { inside, idPrefix: 'h' }); hr.group.name = 'hidden-road-surfaces'; furnitureGroup.add(hr.group); driveSurfaces.push(...hr.decks);
+        scenicRailRuns.push(...hr.railRuns);
+        hiddenRails = hr.rails;
         hiddenInst = new HiddenRoads({ scene, banner: (t, k, ms) => showBanner(t, k, ms), discover: (k) => fishing.journal.discover(k), known: (k) => fishing.journal.data.discovered.includes(k) }, hiddenData);
         hiddenInst.onFind = (r) => {                                                     // found mid-session: on the map, the minimap and the satnav at once
           hiddenMapQueue.push({ xz: r.xz, kind: r.surface === 'gravel' ? 'dirt' : 'country', name: r.name }); festMap?.refresh();
@@ -5744,11 +5844,12 @@ function buildFurniture(): void {
           }
         };
       }
-      scenicRails = railIndex(sr.rails);
+      railList = [...sr.rails, ...hiddenRails]; scenicRails = railIndex(railList);
       const pavedPts = scenicData.filter((r) => r.surface === 'paved').flatMap((r) => r.xz.map((p) => ({ x: p[0], z: p[1] })));
       const gravelPts = scenicData.filter((r) => r.surface !== 'paved').flatMap((r) => r.xz.map((p) => ({ x: p[0], z: p[1] })));
       if (pavedPts.length) scenicPavedNear = makeCorridor(pavedPts);
       if (gravelPts.length) scenicGravelNear = makeCorridor(gravelPts);
+      scenicEdge = lineDistance([...scenicData, ...hiddenData].map((r) => ({ xz: r.xz, half: r.half, paved: r.surface === 'paved' })));
     }
     // the arch's road direction: the named scenic road (or any scenic road) nearest the arch, over +-2 samples
     const roadDir = (x: number, z: number, name?: string): [number, number] | null => {
@@ -5842,8 +5943,10 @@ function scheduleCullerReindex(immediate = false): void {
 async function buildTrenchLayer(): Promise<void> {
   const td = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: TrenchLine[] } | null;
   if (!td || !td.lines.length) return;
-  const streets = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
   for (let i = 0; i < 200 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));
+  // the streets as the planning commission left them (trenchCut.ts ended the ones that only met the freeway at its wall): only those carried over get a deck
+  for (let i = 0; i < 300 && !repairedCity; i++) await new Promise((r) => setTimeout(r, 100));
+  const streets = repairedCity ?? await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
   const W: Record<string, number> = { street: 8.5, arterial: 14 };
   const t = buildTrench({
     lines: td.lines, ground: (x, z) => meshH(x, z), hole: trenchHole, roadMaterial: cityRoadMat ?? undefined,
@@ -5851,9 +5954,11 @@ async function buildTrenchLayer(): Promise<void> {
   });
   furnitureGroup.add(t.group);
   driveSurfaces.push(...t.surfaces);
+  for (const b of t.solids) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'wall', b.y0, b.y1);   // the barriers at the freeway's edges and median, the overpasses' piers
   surfGrid = null;
   scheduleCullerReindex();
-  console.log('freeway trench:', td.lines.length, 'lines,', t.overpasses, 'overpasses');
+  console.log('freeway trench:', td.lines.length, 'lines,', t.overpasses, 'overpasses,', t.piers, 'pier bents,', t.solids.length, 'solids');
+  if (import.meta.env.DEV) (window as unknown as { apexTrench: unknown }).apexTrench = t.group;   // review hook on the dev server: the trench's meshes
 }
 let heroBridgeUpdate: ((elapsed: number, nightFactor: number) => void) | null = null;
 
@@ -5897,6 +6002,7 @@ function lapStep(x: number, z: number, now: number): string {
 const keys = new Set<string>();
 interface DriveState { lock: number; readyHold: number; readyStartedAt: number; gridCompiled: boolean; camDist: number; camH: number; camView: number; circuitId: string; pos: THREE.Vector3; yaw: number; sp: number; lat: number; steer: number; car: THREE.Group; startPos: THREE.Vector3; startYaw: number; camPos: THREE.Vector3; hit: number; ps: CarState }
 let driving: DriveState | null = null;
+if (import.meta.env.DEV) (window as unknown as { apexDrive: unknown }).apexDrive = (): DriveState | null => driving;   // review hook on the dev server: the drive in progress
 // racing line and assists (Settings > Driving)
 const assist = { line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
 let driveAssistsKey = '', driveAssistsMemo: DynAssists = NO_ASSISTS;
@@ -5989,12 +6095,13 @@ function buildSurfGrid(): SurfGrid {
   const cell = 5, map = new Map<string, number[]>(), flat: number[] = [];
   for (const m of driveSurfaces) {
     m.updateMatrixWorld(true);
-    const pos = m.geometry.attributes.position, idx = m.geometry.index!;
+    const pos = m.geometry.attributes.position, idx = m.geometry.index;   // a non-indexed mesh (the verges) is its triangles in order
     const v = new THREE.Vector3();
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i < pos.count; i++) pts.push(v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld).clone());
-    for (let t = 0; t < idx.count; t += 3) {
-      const a = pts[idx.getX(t)], b = pts[idx.getX(t + 1)], c = pts[idx.getX(t + 2)];
+    const n = idx ? idx.count : pos.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const a = pts[idx ? idx.getX(t) : t], b = pts[idx ? idx.getX(t + 1) : t + 1], c = pts[idx ? idx.getX(t + 2) : t + 2];
       const id = flat.length / 9;
       flat.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
       const x0 = Math.floor(Math.min(a.x, b.x, c.x) / cell), x1 = Math.floor(Math.max(a.x, b.x, c.x) / cell);
@@ -6039,7 +6146,9 @@ function groundH(x: number, z: number): number {
     if (groundYHint !== null) { const t = surfaceTop(x, z, groundYHint + 2.2); if (t > -1e8) return t; }
     return lowestSurface(x, z, meshH(x, z) - 7.5);
   }
-  const top = surfaceTop(x, z);
+  // with the car's own height known, the surface it is on is the highest one no more than a kerb-and-a-bit above it (an overpass deck the car is
+  // on, or the road under it when it drives beneath): the highest surface anywhere lifted a car under a bridge up onto the deck
+  const top = groundYHint !== null ? surfaceTop(x, z, groundYHint + 1.2) : surfaceTop(x, z);
   if (cliffTunnelNear && cliffTunnelNear(x, z, 15)) {
     if (top > -1e8) return top;
     const sy = cliffIx ? cliffSurface(cliffIx, x, z, 14) : NaN;                         // a wheel past the road edge inside the tunnel stands on the road's own plane, never on the mountain above
@@ -6124,6 +6233,17 @@ let cliffTunnelNear: ((x: number, z: number, r: number) => boolean) | null = nul
 let mapEditor: ReturnType<typeof createMapEditor> | null = null;
 let userMap: UserMap | null = null;                                                    // roads and zones drawn in the map editor (F2)
 let festivalData: FestivalData | null = null;                                         // Chora Fest sites and PR stunts (region/festival.json)
+/** Halcyon International's runway as laid out (sim/airport.ts layoutAirport), for the minimap */
+let airportRunway: number[][] | null = null;
+/** minimap runways: the map editor's runway when one is drawn, else Halcyon's own set (sim/halcyon.ts) */
+function runwayLayers(): MapRoadLayer[] {
+  if (airportRunway) return [{ kind: 'runway', points: airportRunway.map((pt) => ({ x: pt[0], z: pt[1] })) }];
+  return KIPT_RUNWAYS.map((r): MapRoadLayer => ({ kind: 'runway', points: [{ x: r.a[0], z: r.a[1] }, { x: r.b[0], z: r.b[1] }] }));
+}
+/** the freeway's spans on its own structures (the Halcyon Gateway, the downtown trench), as straight links between the drawn pieces */
+let freewayLinks: number[][][] = [];
+let netDest: NetDestination[] = [], repairedCity: { c: string; p: number[][] }[] | null = null, festivalAccessIn = false;   // the planning commission's pass (civil/networkRepair.ts)
+let finalRoads: NetRoad[] | null = null;                                               // the network as built, after grading: the minimap and window.apexNetAudit read it
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
 let hiddenInst: HiddenRoads | null = null;
 const hiddenMapQueue: MapRoad[] = [];                                                 // found since the festival map collected its roads
@@ -6136,6 +6256,51 @@ let countryScenes: CountryScenes | null = null;                                 
 let rallyNear: ((x: number, z: number, r: number) => boolean) | null = null;         // the rally stage's gravel road
 let scenicPavedNear: ((x: number, z: number, r: number) => boolean) | null = null;   // paved scenic highways (Escarpment Circuit, Superior Range)
 let scenicGravelNear: ((x: number, z: number, r: number) => boolean) | null = null;  // gravel scenic passes
+/** the scenic and hidden roads by distance from their centre lines: the pavement within the half width, the gravel shoulders past it (scenicRoads.ts SHOULDER 1.6) */
+let scenicEdge: ((x: number, z: number) => { d: number; half: number; paved: boolean } | null) | null = null;
+let hiddenRails: RailSeg[] = [];
+/** every guardrail the car collides with (scenicRailHit): the scenic and hidden roads', then the verges' */
+let railList: RailSeg[] = [];
+/** the guardrails' runs as laid (scenic and hidden roads, the verges), by road, for the rail audit */
+let scenicRailRuns: { road: string; pts: RailPoint[] }[] = [], vergeRailRuns: { road: string; pts: RailPoint[] }[] = [];
+/** every road's carriageway at its own level (scenic, hidden, country roads and driveways, city streets), for "a rail stops at another road" */
+function railRoadIndex(forAudit = false): InsideRoad {
+  if (!forAudit && import.meta.env.DEV && new URLSearchParams(location.search).get('railclip') === '0') return () => null;   // review: the rails unclipped, for the audit's baseline
+  // once the network is final, its own ids (the verges and the edge audit name roads by them, so a rail's own road is known for what it is)
+  if (finalRoads) return roadLineIndex(finalRoads.map((r) => ({ id: r.id, pts: r.pts, ys: r.ys && r.ys.length === r.pts.length ? r.ys : undefined, half: r.half ?? ROAD_HALF[r.cls] ?? 3.6 })), (x, z) => meshH(x, z));
+  const CW: Record<string, number> = { street: 4.25, arterial: 7, freeway: 6.25, ramp: 2.75 };
+  const lines: RoadLine[] = [
+    ...scenicData.map((r, i) => ({ id: 's' + i, pts: r.xz, ys: r.y, half: r.half })),
+    ...hiddenData.map((r, i) => ({ id: 'h' + i, pts: r.xz, ys: r.y, half: r.half })),
+    ...(countryNet?.roads ?? []).map((r, i) => ({ id: 'k' + i, pts: r.xz, half: r.half ?? (r.kind === 'paved' ? 3.6 : r.kind === 'drive' ? 2 : 2.6) })),
+    ...streetRuns.map((r, i) => ({ id: 'c' + i, pts: r.p, half: CW[r.c] ?? 4.25 })),
+  ];
+  return roadLineIndex(lines, (x, z) => meshH(x, z));
+}
+/** the rail audit (civil/guardrail.ts): rail segments standing inside another road's carriageway, run ends with no terminal */
+function railAudit(examples = 30): Record<string, unknown> {
+  const inside = railRoadIndex(true);
+  const sets: Record<string, { road: string; pts: RailPoint[] }[]> = { scenic: scenicRailRuns.filter((r) => r.road[0] === 's'), hidden: scenicRailRuns.filter((r) => r.road[0] === 'h'), country: (countryScenes?.railRuns ?? []).map((r) => ({ road: r.road, pts: r.pts })), verge: vergeRailRuns };
+  const out: Record<string, unknown> = {};
+  let inRoad = 0, bareEnds = 0, runs = 0, segments = 0;
+  for (const [k, v] of Object.entries(sets)) { const r = auditRails(v, inside, { examples }); out[k] = r; inRoad += r.inRoad; bareEnds += r.bareEnds; runs += r.runs; segments += r.segments; }
+  return { runs, segments, inRoad, bareEnds, ...out };
+}
+/** a line set's nearest centre line to x,z within 12 m (10 m cells): its distance, half width and surface */
+function lineDistance(lines: { xz: number[][]; half: number; paved: boolean }[]): (x: number, z: number) => { d: number; half: number; paved: boolean } | null {
+  const C = 10, h = new Map<number, number[]>();
+  lines.forEach((l, li) => { for (let i = 0; i + 1 < l.xz.length; i++) { const [ax, az] = l.xz[i], [bx, bz] = l.xz[i + 1]; for (let cx = Math.floor((Math.min(ax, bx) - 12) / C); cx <= Math.floor((Math.max(ax, bx) + 12) / C); cx++) for (let cz = Math.floor((Math.min(az, bz) - 12) / C); cz <= Math.floor((Math.max(az, bz) + 12) / C); cz++) { const k = cx * 65536 + cz; let a = h.get(k); if (!a) { a = []; h.set(k, a); } a.push(li, i); } } });
+  return (x, z) => {
+    const a = h.get(Math.floor(x / C) * 65536 + Math.floor(z / C)); if (!a) return null;
+    let best = 12, bl = -1;
+    for (let k = 0; k < a.length; k += 2) {
+      const l = lines[a[k]], [ax, az] = l.xz[a[k + 1]], [bx, bz] = l.xz[a[k + 1] + 1], ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / L2)), d = Math.hypot(ax + ex * t - x, az + ez * t - z);
+      if (d - l.half < best) { best = d - l.half; bl = a[k]; }
+    }
+    return bl < 0 ? null : { d: best + lines[bl].half, half: lines[bl].half, paved: lines[bl].paved };
+  };
+}
 let venues: Venues | null = null;                                                      // the speedway, derby bowls, Ironport Arena and motocross courses (region/venues.json)
 let air: Air | null = null;                                                            // Meadowbrook Airfield: prop planes, a helicopter, skydiving (region/airfield.json)
 let wild: Wild | null = null;                                                          // off-road trails (4x4, enduro, walking), marsh boardwalks and marshes (region/trails.json)
@@ -6144,6 +6309,7 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
   { const vs = venues?.surfaceAt(x, z); if (vs) return vs; }                         // the venues set their own (oval asphalt, mud, dirt, sand)
   { const ws = wild?.surfaceAt(x, z); if (ws) return ws; }                             // dirt on the motor trails, bog in the marshes
   if (air?.paving(x, z)) return 'asphalt';                                             // the airfield's runway, taxiway and apron
+  if (vergeGravelAt?.(x, z)) return 'gravel';                                           // the verges' gravel shoulders (civil/roadVerge.ts)
   // roads and pavement from the baked street mask, the coastal highway and the city circuit corridor, beach sand near the water, grass elsewhere
   if (roadMask) {
     const u = (x - maskVec.x) / maskVec.z, v = (z - maskVec.y) / maskVec.w;
@@ -6163,8 +6329,15 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
     if (best < 80) return 'asphalt';
   }
   if (cliffNear && cliffNear(x, z, 6.6)) return 'asphalt';
-  if (scenicPavedNear && scenicPavedNear(x, z, 6.4)) return 'asphalt';
-  if (scenicGravelNear && scenicGravelNear(x, z, 6.0)) return 'gravel';
+  if (scenicEdge) {
+    // the scenic roads: pavement (or the gravel passes' gravel) across the carriageway, gravel on the 1.6 m shoulders
+    const e = scenicEdge(x, z);
+    if (e && e.d <= e.half + 0.1) return e.paved ? 'asphalt' : 'gravel';
+    if (e && e.d <= e.half + 1.75) return 'gravel';
+  } else {
+    if (scenicPavedNear && scenicPavedNear(x, z, 6.4)) return 'asphalt';
+    if (scenicGravelNear && scenicGravelNear(x, z, 6.0)) return 'gravel';
+  }
   if (rallyNear && rallyNear(x, z, 5.2)) return 'gravel';
   if (bridgeNear && bridgeNear(x, z, 10)) return 'asphalt';
   if (indNear && indNear(x, z, 7.2)) return 'asphalt';
@@ -6177,13 +6350,55 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
 
 // ---------- replay + free-look camera ----------
 let driveClock = 0;
+// the replay's clock: the time the car physics actually stepped (both models cap a step at 0.05 s), so a slow frame records no time the car did not move
+let replayClock = 0;
 let driveViewShown = 0;
 const driveInput = new DriveInput();
 driveInput.drivingOn = () => !!driving;
 driveInput.replayOn = () => replay.active;
 driveInput.photoOn = () => photo.active;
-driveInput.settingsOpen = () => settingsEl.style.display === 'block';
-driveInput.toggleSettings = () => toggleSettings();
+const roadHaptics = new RoadHaptics();
+const hapticWheels: WheelSample[] = [];
+// controller rumble strength (Settings slider; 0 turns it off), applied to every rumble the game plays
+{
+  const el = document.getElementById('rumbleAmt') as HTMLInputElement | null, lbl = document.getElementById('rumbleAmtVal');
+  let v = 1; try { const sv = localStorage.getItem('apex.rumble'); if (sv != null && Number.isFinite(+sv)) v = Math.max(0, Math.min(1.5, +sv)); } catch { /* storage blocked */ }
+  driveInput.rumbleScale = v;
+  const show = (): void => { if (lbl) lbl.textContent = Math.round(driveInput.rumbleScale * 100) + '%'; };
+  if (el) { el.value = String(v); el.addEventListener('input', () => { driveInput.rumbleScale = +el.value; show(); try { localStorage.setItem('apex.rumble', el.value); } catch { /* blocked */ } driveInput.rumble(0.5, 0.5, 120); }); }
+  show();
+}
+// the quick menu (Start / Esc while driving) pauses the drive; DriveInput treats it as an open panel for focus, A and B
+let lastStart: Parameters<typeof startDrive> | null = null;
+const quickMenu = createQuickMenu({
+  title: () => (driving ? (driving.circuitId === 'free' ? 'Free roam' : (Object.values(BRIEFS).find((b) => b.drive === driving!.circuitId)?.name ?? driving.circuitId)) : ''),
+  canRestart: () => !!lastStart && !!driving && driving.circuitId !== 'free',
+  onOpenChange: (open) => { keys.clear(); gameAudio.setPaused(open); },
+  onAction: (a) => {
+    if (a === 'resume') { quickMenu.close(); return; }
+    if (a === 'settings') { toggleSettings(true); return; }                     // B in Settings comes back here
+    quickMenu.close();
+    if (a === 'restart' && lastStart) { clearVictoryCine(); startDrive(...lastStart); return; }
+    if (a === 'leave') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
+    if (a === 'waypoint') { if (festMap) { keys.clear(); festMap.open(); } else openSatnav(); }
+  },
+});
+driveInput.settingsOpen = () => settingsEl.style.display === 'block' || quickMenu.isOpen();
+driveInput.toggleSettings = () => {
+  if (settingsEl.style.display === 'block') toggleSettings(false);                // Settings first (it may sit on top of the quick menu)
+  else if (quickMenu.isOpen()) quickMenu.close();
+  else if (driving && !replay.active && !photo.active && !victoryCine?.active) quickMenu.open();
+  else toggleSettings();
+};
+// the map menu column takes the controller while it is the screen in front (not under a briefing, results, the attract film or the splash)
+driveInput.menuNav = (a) => {
+  if (cineOn && !driving) { lastInput = performance.now(); endCine(); return true; }     // any controller input wakes the menu from the attract film
+  if (menuEl.style.display === 'none' || briefEl.style.display === 'block' || driving || !bootDismissed) return false;
+  const res = document.querySelector<HTMLElement>('.results-overlay, [data-results-overlay]');
+  if (res && res.offsetParent !== null) return false;
+  lastInput = performance.now();
+  return menuStack.nav(a);
+};
 const VIEW_NAMES =['Chase', 'Far chase', 'Hood', 'Dash', 'Driver'];
 let pedalT = 0, pedalB = 0;
 let carY = -1e9, carPitch = 0, carRoll = 0, slopePS = 0, slopeRS = 0;
@@ -6191,18 +6406,115 @@ let camYawOff = 0, camPitchOff = 0, camZoom = 1, camIdle = 0, lookBack = false;
 const apexBridge = createApexRegionBridge(renderer);
 (window as unknown as { apexEngine: unknown }).apexEngine = apexBridge.diagnostics;
 
+/** the lowest a car body may sit at (x, z, yaw): the drive loop's 4-wheel floor (same footprint, edge clamp, lift and +2 cm), shared with the replay */
+function carFloorY(x: number, z: number, yaw: number, maxBankRoll = 0.29): number {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw), lx = Math.cos(yaw), lz = -Math.sin(yaw);
+  const HW = 1.48, HT = 0.81;
+  const gc = groundH(x, z);
+  if (!Number.isFinite(gc)) return -Infinity;
+  const w = (ox: number, oz: number): number => { const g = groundH(x + lx * ox + fx * oz, z + lz * ox + fz * oz); return Number.isFinite(g) ? Math.max(gc - 0.34, Math.min(gc + 0.34, g)) : gc; };
+  const cFL = w(HT, HW), cFR = w(-HT, HW), cRL = w(HT, -HW), cRR = w(-HT, -HW);
+  const mean = (cFL + cFR + cRL + cRR) / 4;
+  const slopeP = Math.max(-0.36, Math.min(0.36, ((cFL + cFR) - (cRL + cRR)) / 2 / (2 * HW)));
+  const slopeR = Math.max(-maxBankRoll, Math.min(maxBankRoll, ((cFL + cRL) - (cFR + cRR)) / 2 / (2 * HT)));
+  const lift = Math.max(0, cFL - (mean + slopeP * HW + slopeR * HT), cFR - (mean + slopeP * HW - slopeR * HT), cRL - (mean - slopeP * HW + slopeR * HT), cRR - (mean - slopeP * HW - slopeR * HT));
+  return Math.max(mean + Math.min(lift, 0.42), gc - 0.03) + 0.02;
+}
+// the replay cameras' view of the circuit barriers: the course being driven, its barrier line (6.9 m from the centre, the cliff raceway's Armco at
+// about 8.3 m), the 0.92 m jersey wall, and on Ironport the trackkit's 4.4 m catch fence 3.2 m behind it
+const barrierQueries = new Map<string, BarrierQuery>();
+function replayBarrier(): BarrierQuery | null {
+  const cid = driving?.circuitId;
+  if (!cid) return null;
+  const cliff = cid === 'great_lakes_cliff_raceway';
+  const P = cliff ? cliffPathPts : cid === IND ? industrialPath : cid === HARB ? harborPath : cid === CIV ? civicPath : cid === 'ironport_grand_circuit' ? cityPath : null;
+  if (!P || P.length < 8) return null;
+  const key = `${cid}:${P.length}`;
+  let q = barrierQueries.get(key);
+  if (!q) {
+    q = makeBarrierQuery(P, { offset: cliff ? 8.3 : 6.9, topAbove: 0.92, fence: cid === 'ironport_grand_circuit' ? { off: 3.2, topAbove: 4.4 } : undefined, surfaceY: (x, z) => groundH(x, z) });
+    barrierQueries.set(key, q);
+  }
+  return q;
+}
+// the replay's environment vector: [hour, weather now (WxParams), weather heading to (WxParams), weather name, wind x, wind z, gust,
+// road wetness, pooling, puddle level, race weather-plan clock, plan step]. While a replay runs, the live weather is frozen (envFrozen) and set from it.
+const ENV_WX_KEYS = Object.keys(WEATHERS.clear.p) as (keyof typeof WEATHERS.clear.p)[];
+const ENV_WX_NAMES = Object.keys(WEATHERS);
+const ENV_N = ENV_WX_KEYS.length;
+let envFrozen = false, envHourApplied = Number.NaN;
+const envWind = { x: 0, z: 0, gust: 0 };
+const replayEnv: ReplayEnvHooks = {
+  capture: () => {
+    const v: number[] = [todMode === 'realtime' ? localRealHour() : cycleHour];
+    for (const k of ENV_WX_KEYS) v.push(wx.cur[k]);
+    for (const k of ENV_WX_KEYS) v.push(wx.target[k]);
+    v.push(Math.max(0, ENV_WX_NAMES.indexOf(wx.name)), wx.windVec.x, wx.windVec.y, wx.gust, roadWater.wetness, roadWater.pooling, poolLevel, wxPlanT, wxPlanI);
+    return v;
+  },
+  apply: (v, snap) => {
+    const h = v[0];
+    if (todMode !== 'preset' && (snap || !(Math.abs(h - envHourApplied) < 0.01))) {
+      if (todMode === 'dynamic') cycleHour = h;
+      applySolarHour(h, false);
+      envHourApplied = h;
+    }
+    ENV_WX_KEYS.forEach((k, i) => { wx.cur[k] = v[1 + i]; wx.target[k] = v[1 + ENV_N + i]; });
+    const o = 1 + 2 * ENV_N;
+    wx.name = ENV_WX_NAMES[Math.round(v[o])] ?? wx.name;
+    envWind.x = v[o + 1]; envWind.z = v[o + 2]; envWind.gust = v[o + 3];
+    wx.windVec.set(envWind.x, envWind.z); wx.gust = envWind.gust;
+    roadWater.wetness = v[o + 4]; roadWater.pooling = v[o + 5]; poolLevel = v[o + 6];
+    wxPlanT = v[o + 7]; wxPlanI = Math.round(v[o + 8]);
+  },
+  freeze: (on) => { envFrozen = on; envHourApplied = Number.NaN; },
+  discrete: [1 + 2 * ENV_N, 1 + 2 * ENV_N + 8],
+  wrap: [[0, 24]],
+};
+const AI_WHEEL_P = new THREE.Vector3();
+/** replay: the player's car pins its best mesh (lod0, 2048 maps), and lean-tier opponents swap up to the hero build for as long as the replay plays */
+function setReplayHeroCars(on: boolean): void {
+  driving?.car.traverse((o) => { (o.userData.setHero as ((b: boolean) => void) | undefined)?.(on); });
+  for (const m of aiMeshes) {
+    const ud = m.userData as { opp?: { id: string; paint: number; quality: string }; hero?: THREE.Object3D; heroLoading?: boolean; low?: THREE.Object3D; lowUpdate?: unknown; update?: unknown };
+    if (!ud.opp || ud.opp.quality !== 'traffic') continue;
+    const swapIn = (): void => {
+      if (!ud.hero || ud.hero.parent === m && ud.hero.visible) return;
+      ud.low = m.children.find((c) => c !== ud.hero);
+      if (!ud.low) return;
+      ud.low.visible = false;
+      ud.lowUpdate = ud.update;
+      if (ud.hero.parent !== m) m.add(ud.hero);
+      ud.hero.visible = true;
+      ud.update = ud.hero.userData.update;
+      carProbe?.apply(m, 0.85);
+    };
+    if (on) {
+      if (ud.hero) swapIn();
+      else if (!ud.heroLoading) {
+        ud.heroLoading = true;
+        void loadScanOpponentCar(ud.opp.id, ud.opp.paint, 'hero').then((h) => { ud.hero = h; if (replay.active && m.parent) swapIn(); }).catch(() => { /* keep the lean build */ });
+      }
+    } else if (ud.hero?.visible && ud.low) {
+      ud.hero.visible = false;
+      ud.low.visible = true;
+      ud.update = ud.lowUpdate;
+    }
+  }
+}
+let replayHeroOn = false;
 const replay = new Replay({
   camera,
   car: () => driving?.car ?? null,
   opponents: () => {
-    const out: Array<{ mesh: THREE.Object3D; speed?: number; steer?: number; pitch?: number; roll?: number; brake?: number; wetNight?: number }> = [];
+    const out: Array<{ mesh: THREE.Object3D; speed?: number; steer?: number; pitch?: number; roll?: number; brake?: number; wetNight?: number; wheelComp?: readonly number[] }> = [];
     const wnNow = Math.min(1, wx.cur.wet * 0.85 + (NIGHT_K[todKey] ?? 0) * 1.15);
     if (competition && aiMeshes.length) {
       let aiIdx = 0;
       for (const r of competition.racers) {
         if (r.isPlayer) continue;
         const m = aiMeshes[aiIdx++];
-        if (m) out.push({ mesh: m, speed: r.state.forwardSpeed, steer: r.state.steerAngle, pitch: m.rotation.x, roll: m.rotation.z, brake: r.brakeAmt, wetNight: wnNow });
+        if (m) out.push({ mesh: m, speed: r.state.forwardSpeed, steer: r.state.steerAngle, pitch: m.rotation.x, roll: m.rotation.z, brake: r.brakeAmt, wetNight: wnNow, wheelComp: m.userData.wheelComp as number[] | undefined });
       }
     }
     if (trafficMgr && trafficMeshes.length) {
@@ -6218,14 +6530,15 @@ const replay = new Replay({
     return out;
   },
   hAt: (x, z) => hAt(x, z),
-  // the live car's own floor (the road under its four wheels, edge-clamped like the drive loop), so a replayed car can never sit below it
-  floorAt: (x, z, yaw) => {
-    const fx = Math.sin(yaw), fz = Math.cos(yaw), lx = Math.cos(yaw), lz = -Math.sin(yaw);
-    const gc = groundH(x, z);
-    if (!Number.isFinite(gc)) return -Infinity;
-    const w = (ox: number, oz: number): number => { const g = groundH(x + lx * ox + fx * oz, z + lz * ox + fz * oz); return Number.isFinite(g) ? Math.max(gc - 0.34, Math.min(gc + 0.34, g)) : gc; };
-    return Math.max((w(0.81, 1.48) + w(-0.81, 1.48) + w(0.81, -1.48) + w(-0.81, -1.48)) / 4, gc - 0.03) - 0.02;
-  },
+  // the live car's own floor (carFloorY: the drive loop's four-wheel footprint, lift and offset), less the 3 cm the live spring may droop
+  floorAt: (x, z, yaw) => carFloorY(x, z, yaw) - 0.03,
+  deckY: (x, z) => groundH(x, z),
+  barrierAt: (x, z) => replayBarrier()?.at(x, z) ?? null,
+  // trunks, crowns and verge grass between the lens and the car (treeOcclusion.ts)
+  foliageBlocks: (ax, ay, az, bx, by, bz) => treeOcc.blocks(ax, ay, az, bx, by, bz, (x, z) => hAt(x, z) * exag)
+    || !!vegetation?.shrubBlocks(ax, ay, az, bx, by, bz)
+    || grassBlocks(ax, ay, az, bx, by, bz, (x, z) => hAt(x, z) * exag, (x, z) => roadDist(x, z) > 7.5 && !paintedRoad(x, z, 0, true)),
+  env: replayEnv,
   exag: () => exag,
   blocked: (x, z) => {
     const list = colGrid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL));
@@ -6459,6 +6772,13 @@ function freeRoamBarrierHit(s: DriveState): boolean {
       const x = s.pos.x + cy * lx + sy * lz, z = s.pos.z - sy * lx + cy * lz;
       const c = corridorAt(P, n, bi, x, z); if (c.d < 1e-3) continue;
       const ox = c.nx / c.d, oz = c.nz / c.d;
+      if (id === 'ironport_grand_circuit' && cityBarrierGap) {
+        // the course's barrier is open where a street crosses it, and stands only at the course's own level (not for a car on a bridge over it or in the trench under it)
+        const a = P[(bi - 1 + n) % n], b = P[(bi + 1) % n], tl = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const side = (-(b.z - a.z) / tl) * ox + ((b.x - a.x) / tl) * oz < 0 ? 0 : 1;
+        if (cityBarrierGap[side][bi]) continue;
+        if (cityBarrierY && Math.abs(s.ps.pos.y - cityBarrierY[bi]) > 3) continue;
+      }
       // a gap Ironworks left (another leg of the course within 7.6 m of where the block would stand)
       if (id === IND) { const bx = x - ox * (c.d - B), bz = z - oz * (c.d - B); let gap = false; for (let j = 0; j < n && !gap; j += 2) { const di = Math.min(Math.abs(j - bi), n - Math.abs(j - bi)); if (di >= 8 && Math.hypot(P[j].x - bx, P[j].z - bz) < 7.6) gap = true; } if (gap) continue; }
       const over = inside ? c.d - (B - T) : (B + T) - c.d;
@@ -6470,6 +6790,156 @@ function freeRoamBarrierHit(s: DriveState): boolean {
 }
 /** the scenic roads' guardrails are solid on every drive (a car that runs wide on a viaduct or a mountain bend scrapes the rail instead of dropping off) */
 let scenicRails: Map<number, RailSeg[]> | null = null;
+/** what a car stands on at x,z given the height it is at (groundH with that hint) */
+function groundAtHint(x: number, z: number, h: number): number { const g = groundYHint; groundYHint = h; const y = groundH(x, z); groundYHint = g; return y; }
+/** a guardrail of the scenic or hidden roads, or of the verges, within 0.7 m of x,z */
+function railNear(x: number, z: number): boolean {
+  const l = scenicRails?.get((Math.floor(x / 10) + 4096) * 8192 + (Math.floor(z / 10) + 4096));
+  return !!l?.some((g) => { const ex = g.bx - g.ax, ez = g.bz - g.az, L2 = ex * ex + ez * ez || 1, t = ((x - g.ax) * ex + (z - g.az) * ez) / L2; return t > -0.05 && t < 1.05 && Math.hypot(g.ax + ex * t - x, g.az + ez * t - z) < 0.7; });
+}
+const ROAD_HALF: Record<string, number> = { freeway: 10, highway: 6.4, arterial: 7, ramp: 4.2, street: 4.25, rural: 3.6, lane: 2.6, drive: 2 };
+/** the roads whose edges the verge and the edge audit look at: every country, rural and scenic road (not the city's kerbed streets, not driveways) and the
+ *  circuits on roads of their own (the Superior and the Escarpment are scenic roads, the Grand Circuit city streets) */
+function edgeRoads(cls?: string[]): EdgeRoad[] {
+  const roads: EdgeRoad[] = (finalRoads ?? []).filter((r) => !r.city && r.cls !== 'drive' && (!cls || cls.includes(r.cls))).map((r) => ({ id: r.id, pts: r.pts, half: r.half ?? ROAD_HALF[r.cls] ?? 3.6, cls: r.id[0] === 's' || r.id[0] === 'h' ? 'scenic' : r.cls, bridges: r.bridges }));
+  for (const [id, c] of Object.entries(meta?.circuits ?? {}) as [string, { xz?: number[][] }][]) {
+    // not the venues' own tracks: the speedway's banking and the motocross and supercross jumps are built to be what they are (venues carve them)
+    if (!c?.xz || c.xz.length < 2 || /superior|escarpment|ironport_grand|speedway|^moto_|_sx$/.test(id) || (cls && !cls.includes('circuit'))) continue;
+    // the cliff raceway is laid along its engineered line (the survey points stray up to 14 m off it), 14 m of asphalt; the rally stage is 8 m of gravel
+    if (id === 'great_lakes_cliff_raceway' && cliffDesign) { roads.push({ id: 'circuit:' + id, cls: 'circuit', half: TRACK_HALF, pts: cliffDesign.pts.map((q) => [q.x, q.z] as [number, number]) }); continue; }
+    roads.push({ id: 'circuit:' + id, cls: 'circuit', half: id === 'pinewood_rally_stage' ? 4 : 6, pts: c.xz.map((q) => [q[0], q[1]] as [number, number]) });
+  }
+  return roads;
+}
+const edgeWater = (x: number, z: number): boolean => hAt(x, z) < 1.0 || creekWater(x, z) !== null;
+/** the road-edge audit (civil/edgeAudit.ts) over the network as built and the circuits: steps and banks a car that left the road can't climb back over */
+function edgeAudit(o: { spacing?: number; examples?: number; cls?: string[] } = {}): Record<string, unknown> {
+  const r = auditRoadEdges(edgeRoads(o.cls), { ground: groundAtHint, terrain: (x, z) => meshH(x, z), barrier: (x, z) => worldPhys.wallNear(x, z, 0.6) || railNear(x, z), water: edgeWater, otherRoad: otherRoadAt ?? undefined },
+    { spacing: o.spacing ?? 12, examples: o.examples ?? 40 });
+  return r as unknown as Record<string, unknown>;
+}
+/** the verges' gravel (for the surface under a wheel): each section pair's edge line, its direction and outward normal, 8 m cells */
+let vergeGravelAt: ((x: number, z: number) => boolean) | null = null;
+let vergeStats: Record<string, unknown> | null = null;
+/** another road's carriageway (any height) at x,z, every road's line with its half width (built with the verges) */
+let otherRoadAt: ((x: number, z: number, id: string) => boolean) | null = null;
+/**
+ * The verges (civil/roadVerge.ts): wherever a road's pavement stands over the ground beside it, a gravel shoulder and a 1:4 earth slope down to the ground, built
+ * as drivable surfaces, so a car that leaves the road drives back up onto it; where the drop is too deep for a slope, a solid guardrail. Planned from the
+ * world as built, so it runs once every road deck is in (after the boot layers settle).
+ */
+async function buildVerges(): Promise<void> {
+  if (!finalRoads || vergeStats) return;
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has('noverge')) { vergeStats = { off: true }; return; }   // review: the edge audit without the verges
+  vergeStats = { building: true };
+  const t0 = performance.now();
+  const roads = edgeRoads();
+  // every road's carriageway (the city's too), for "a verge never covers another road"
+  const C = 16, segs = new Map<number, number[]>(), segList: { id: string; ax: number; az: number; bx: number; bz: number; half: number }[] = [];
+  const addLine = (id: string, pts: number[][], half: number): void => {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const g = { id, ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], half }, gi = segList.push(g) - 1;
+      for (let cx = Math.floor((Math.min(g.ax, g.bx) - half) / C); cx <= Math.floor((Math.max(g.ax, g.bx) + half) / C); cx++) for (let cz = Math.floor((Math.min(g.az, g.bz) - half) / C); cz <= Math.floor((Math.max(g.az, g.bz) + half) / C); cz++) { const k = cx * 65536 + cz; let a = segs.get(k); if (!a) { a = []; segs.set(k, a); } a.push(gi); }
+    }
+  };
+  for (const r of roads) addLine(r.id, r.pts, r.half);
+  for (const r of finalRoads) if (r.city) addLine(r.id, r.pts, r.half ?? ROAD_HALF[r.cls] ?? 4.25);
+  const otherRoad = otherRoadAt = (x: number, z: number, id: string): boolean => {
+    for (const gi of segs.get(Math.floor(x / C) * 65536 + Math.floor(z / C)) ?? []) {
+      const g = segList[gi]; if (g.id === id) continue;
+      const ex = g.bx - g.ax, ez = g.bz - g.az, L2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - g.ax) * ex + (z - g.az) * ez) / L2));
+      if (Math.hypot(g.ax + ex * t - x, g.az + ez * t - z) < g.half + 0.3) return true;
+    }
+    return false;
+  };
+  // planned a few hundred roads at a time, a frame apart, so the menu stays live while it runs
+  const probe = { ground: groundAtHint, terrain: (x: number, z: number) => meshH(x, z), water: edgeWater, barrier: (x: number, z: number) => worldPhys.wallNear(x, z, 0.6) || railNear(x, z), otherRoad };
+  const plan: ReturnType<typeof planVerges> = { runs: [], rails: [], stats: { stations: 0, verged: 0, flush: 0, railed: 0, held: 0, meanRun: 0, maxDrop: 0 } };
+  let busy = 0, runM = 0;
+  for (let i = 0; i < roads.length; i += 60) {
+    const t = performance.now(), part = planVerges(roads.slice(i, i + 60), probe);
+    plan.runs.push(...part.runs); plan.rails.push(...part.rails);
+    for (const k of ['stations', 'verged', 'flush', 'railed', 'held'] as const) plan.stats[k] += part.stats[k];
+    for (const [k, n] of Object.entries(part.stats.why ?? {})) (plan.stats.why ??= {})[k] = (plan.stats.why[k] ?? 0) + n;
+    runM += part.stats.meanRun * part.stats.verged; plan.stats.maxDrop = Math.max(plan.stats.maxDrop, part.stats.maxDrop);
+    busy += performance.now() - t;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  plan.stats.meanRun = plan.stats.verged ? Math.round(runM / plan.stats.verged * 10) / 10 : 0;
+  // the meshes: the gravel (edge to gravel end) and the earth slope (gravel end to toe), one pair per 1 km tile so the far ones are culled
+  const T = 1024, tiles = new Map<number, { g: number[]; s: number[] }>();
+  const gravelIdx = new Map<number, number[]>(), gravelSegs: number[] = [];   // ex, ez, along x, along z, length, out x, out z
+  for (const run of plan.runs) {
+    for (let i = 0; i + 1 < run.secs.length; i++) {
+      const a = run.secs[i], b = run.secs[i + 1];
+      if (Math.hypot(b.e[0] - a.e[0], b.e[2] - a.e[2]) > 6) continue;        // a gap in the run (a junction mouth between): no quad across it
+      const key = Math.floor(a.e[0] / T) * 65536 + Math.floor(a.e[2] / T);
+      let tl = tiles.get(key); if (!tl) { tl = { g: [], s: [] }; tiles.set(key, tl); }
+      // wound so the faces point up on either side of the road
+      const quad = (out: number[], p: number[], q: number[], r2: number[], t2: number[]): void => {
+        if (run.side === 1) out.push(...p, ...q, ...r2, ...q, ...t2, ...r2); else out.push(...p, ...r2, ...q, ...q, ...r2, ...t2);
+      };
+      quad(tl.g, a.e, a.g, b.e, b.g);
+      quad(tl.s, a.g, a.t, b.g, b.t);
+      const ax = b.e[0] - a.e[0], az = b.e[2] - a.e[2], L = Math.hypot(ax, az) || 1, ox = a.g[0] - a.e[0], oz = a.g[2] - a.e[2], OL = Math.hypot(ox, oz) || 1;
+      const si = gravelSegs.length / 7; gravelSegs.push(a.e[0], a.e[2], ax / L, az / L, L, ox / OL, oz / OL);
+      for (let cx = Math.floor((Math.min(a.e[0], b.g[0]) - 2) / 8); cx <= Math.floor((Math.max(a.e[0], b.g[0]) + 2) / 8); cx++) for (let cz = Math.floor((Math.min(a.e[2], b.g[2]) - 2) / 8); cz <= Math.floor((Math.max(a.e[2], b.g[2]) + 2) / 8); cz++) { const k = cx * 65536 + cz; let l = gravelIdx.get(k); if (!l) { l = []; gravelIdx.set(k, l); } l.push(si); }
+    }
+  }
+  const group = new THREE.Group(); group.name = 'road-verges';
+  // the colours ride on the vertices: the weather darkens every drive surface's material colour (wet roads), and a colour there would be lost
+  const vergeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  const tint = { 'verge-gravel': new THREE.Color(0x8b8274), 'verge-slope': new THREE.Color(0x5b6438) };
+  const surfaces: THREE.Mesh[] = [];
+  for (const tl of tiles.values()) for (const [arr, nm] of [[tl.g, 'verge-gravel'], [tl.s, 'verge-slope']] as const) {
+    if (!arr.length) continue;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); geo.computeVertexNormals(); geo.computeBoundingSphere();
+    const col = new Float32Array(arr.length), c = tint[nm];
+    for (let i = 0; i < col.length; i += 3) { col[i] = c.r; col[i + 1] = c.g; col[i + 2] = c.b; }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const m = new THREE.Mesh(geo, vergeMat); m.name = nm; m.receiveShadow = true; m.matrixAutoUpdate = false; m.updateMatrix();
+    group.add(m); surfaces.push(m);
+  }
+  // the rails where a slope can't reach the ground: a W-beam on posts, solid to the car
+  // laid like every road's rail (civil/guardrail.ts): stopped at another road, each run ending in a flared, buried terminal
+  const railSegs: RailSeg[] = [], rInside = railRoadIndex();
+  vergeRailRuns = [];
+  for (const R of plan.rails) {
+    const line = R.pts.map(([x, y, z], i) => ({ x: x + R.out[i][0] * 0.45, y, z: z + R.out[i][1] * 0.45, ox: R.out[i][0], oz: R.out[i][1] }));
+    for (const run of layRailRuns(line, line.map(() => true), { inside: rInside, self: R.road, minPts: 4 })) {
+      vergeRailRuns.push({ road: R.road, pts: run });
+      for (let i = 0; i + 1 < run.length; i++) {
+        const a = run[i], b = run[i + 1], hm = Math.min(a.h, b.h), L = Math.hypot(b.x - a.x, b.z - a.z);
+        if (hm < 0.5 || L < 0.05) continue;                                       // over the terminal the rail is down at the ground: a car rides over it
+        const y = (a.y + b.y) / 2;
+        worldPhys.addSolidBox((a.x + b.x) / 2, (a.z + b.z) / 2, 0.18, L / 2 + 0.05, Math.atan2(b.x - a.x, b.z - a.z), 'wall', y - 0.6, y + 1.1);
+        railSegs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, y, ox: a.ox ?? 0, oz: a.oz ?? 0, h: hm });
+      }
+    }
+  }
+  {
+    const steel = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, roughness: 0.45, metalness: 0.7 });
+    const m = railMeshes(vergeRailRuns.map((r) => r.pts), steel);
+    if (m) { m[0].name = 'verge-rails'; m[1].name = 'verge-rail-posts'; group.add(...m); }
+  }
+  // the verge rails count as rails for the audit and hold the car like the scenic roads' (railPenetration)
+  if (railSegs.length) { railList.push(...railSegs); scenicRails = railIndex(railList); }
+  if (import.meta.env.DEV) Object.assign(window, { __vergePlan: plan, __vergeAt: (id: string, cx: number, cz: number, nx: number, nz: number, yc: number) => { const r = roads.find((q) => q.id === id); return r ? vergeSection(r, probe, cx, cz, nx, nz, yc) : null; } });   // review hooks
+  furnitureGroup.add(group);
+  driveSurfaces.push(...surfaces);
+  surfGrid = null;
+  scheduleCullerReindex();
+  vergeGravelAt = (x, z) => {
+    const l = gravelIdx.get(Math.floor(x / 8) * 65536 + Math.floor(z / 8)); if (!l) return false;
+    for (const si of l) {
+      const o = si * 7, dx = x - gravelSegs[o], dz = z - gravelSegs[o + 1], al = dx * gravelSegs[o + 2] + dz * gravelSegs[o + 3], lat = dx * gravelSegs[o + 5] + dz * gravelSegs[o + 6];
+      if (al >= -0.2 && al <= gravelSegs[o + 4] + 0.2 && lat >= -0.05 && lat <= 1.75) return true;
+    }
+    return false;
+  };
+  vergeStats = { ...plan.stats, runs: plan.runs.length, rails: plan.rails.length, railM: Math.round(railSegs.reduce((a, g) => a + Math.hypot(g.bx - g.ax, g.bz - g.az), 0)), planMs: Math.round(busy), ms: Math.round(performance.now() - t0) };
+  console.log('road verges', JSON.stringify(vergeStats));
+}
 function scenicRailHit(s: DriveState): boolean {
   if (!scenicRails) return false;
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
@@ -7329,7 +7799,7 @@ function satnavPlaces(): Place[] {
   for (const v of venues?.landmarks() ?? []) out.push({ name: v.name, x: v.x, z: v.z, kind: 'venue' });
   for (const t of wild?.list() ?? []) out.push({ name: t.name + ' trailhead', x: t.start[0], z: t.start[1], kind: t.kind === 'boardwalk' ? 'marsh' : 'trail' });
   if (air) out.push({ name: air.spec.name, x: air.spec.x, z: air.spec.z, kind: 'airfield' });
-  out.push({ name: 'Halcyon Intl Airport', x: -4750, z: 4150, kind: 'airport' });
+  out.push({ name: KIPT.name, x: KIPT_AT[0], z: KIPT_AT[1], kind: 'airport' });
   const head = saltMineFound();
   if (head) out.push({ name: 'Salt Mine · No. 2 Shaft', x: head.x, z: head.z, kind: 'venue' });
   return out;
@@ -7434,7 +7904,9 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   competition = new CompetitionEngine();
   competition.attachNpu(apexNpu);
   const leanAiGrid = USE_WEBGPU && perfTier !== 'high';
-  competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps: isClosed ? 3 : 1, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
+  const lapBrief = Object.values(BRIEFS).find((b) => b.drive === id);
+  const totalLaps = lapsFor(id, lapBrief ? lapInfoFromBrief(lapBrief.lines[0] ?? '', isClosed) : { lengthM: pathLen(pts), closed: isClosed, oneLap: false });
+  competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
   const aiVariants: RivalCarVariant[] = ['gt-track', 'exotic-wedge', 'gt-track', 'sport-coupe'];
   let aiVarIdx = 0;
   const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
@@ -7455,6 +7927,7 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
     aiMeshes.push(m);
     // Streamlined GT-R scan opponents ('traffic' on iGPUs = ~12 draws/car instead of ~85 draws/car, cutting 1,017 AI draws -> ~72 draws!)
     const oppQuality = leanAiGrid ? 'traffic' : 'hero';
+    m.userData.opp = { id: oppCarId, paint: r.paintHex, quality: oppQuality };        // a replay swaps lean opponents up to the hero build (setReplayHeroCars)
     setTimeout(() => {
       if (gen !== runGen || !m.parent) return;
       void loadScanOpponentCar(oppCarId, r.paintHex, oppQuality).then((realOpp) => {
@@ -7586,6 +8059,8 @@ interface DriveIntroDrone {
   /** seconds of swoop actually shown: frame gaps are capped, so a compile stall on the first drive frame does not count as flight time */
   wall: number;
   vegWarmed: boolean;
+  /** smoothed frame step (s): uneven frames don't make the swoop lurch */
+  dtS: number;
   p0: THREE.Vector3;
   p1: THREE.Vector3;
   p2: THREE.Vector3;
@@ -7863,6 +8338,8 @@ async function startDriveWhenCompiled(id: string, btn: HTMLButtonElement | null)
   }
 }
 function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole?: PursuitRoleChoice): void {
+  lastStart = [id, courier, pursuitRole];
+  quickMenu.close();
   const playMode = pursuitRole ? 'race' : courier ? 'race' : id === 'free' ? 'free_roam' : 'race';
   play.emit('level_start', { level: id, mode: playMode });
   void PlajahAndroidRuntimeBridge.setLoadingState(false, true);
@@ -7943,11 +8420,12 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (flyDist > 18 && Number.isFinite(flyDist)) {
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
     const lx = cy, lz = -sy;
-    const dur = Math.min(2.35, Math.max(1.70, 1.45 + Math.log10(Math.max(10, flyDist)) * 0.28));
+    // long enough to read as one continuous flight: ~3 s for a short hop, ~4.2 s from the far side of the map
+    const dur = Math.min(4.2, Math.max(2.6, 1.6 + Math.log10(Math.max(10, flyDist)) * 0.75));
     const p1 = entryFromPos.clone().lerp(carTarget, 0.42);
     p1.y = Math.max(p1.y, y + Math.min(260, flyDist * 0.22));
     const p2 = new THREE.Vector3(p[0] - sy * 34 + lx * 14, Math.max(groundH(p[0] - sy * 34, p[1] - cy * 34) + 12, y + 16), p[1] - cy * 34 + lz * 14);
-    driveIntro = { active: true, t: 0, dur, startedAt: 0, lastAt: 0, wall: 0, vegWarmed: false, p0: entryFromPos, p1, p2, fromLook: entryFromLook, fromFov: entryFromFov, fromNear: Math.min(180, Math.max(1, entryFromNear)) };
+    driveIntro = { active: true, t: 0, dur, startedAt: 0, lastAt: 0, wall: 0, vegWarmed: false, dtS: 0, p0: entryFromPos, p1, p2, fromLook: entryFromLook, fromFov: entryFromFov, fromNear: Math.min(180, Math.max(1, entryFromNear)) };
   } else {
     driveIntro = null;
   }
@@ -7999,12 +8477,22 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (!driveIntro) {
     vegetation?.prewarmAt(new THREE.Vector3(p[0], y, p[1]), new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
   }
-  replay.clear(); driveClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1;
+  replay.clear(); driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1;
   lensRain.clear(); sfxRig?.lens.clean();                                          // a new run starts with clean glass
   controls.enabled = false;
   circuitGroup.visible = false;      // the review ribbons are drawn wider than the road
   const route = city && cityPath.length ? cityPath.map((p) => ({ x: p.x, z: p.z })) : (c?.xz ?? []).map((p) => ({ x: p[0], z: p[1] }));
-  const mapLayers: MapRoadLayer[] = [
+  // the minimap draws the network the car drives on (the planning commission's final network: repaired, with the towns, the scenic roads and the
+  // hidden roads found so far), and the runway where the airport laid it out
+  const finalLayers: MapRoadLayer[] | null = finalRoads ? finalRoads
+    .filter((r) => r.cls !== 'drive' && !r.id.startsWith('h') && !r.id.startsWith('x') && r.pts.length >= 2)   // the structures' own spans are drawn by the city's freeway runs
+    .map((r): MapRoadLayer => ({ kind: mapKind(r.cls), points: r.pts.map((pt) => ({ x: pt[0], z: pt[1] })) })) : null;
+  const mapLayers: MapRoadLayer[] = finalLayers ? [
+    ...finalLayers,
+    ...(hiddenInst?.found() ?? []).map((r): MapRoadLayer => ({ kind: r.surface === 'paved' ? 'paved' : 'dirt', points: r.xz.map((pt) => ({ x: pt[0], z: pt[1] })) })),
+    ...(simPlan?.data.rails ?? []).map((rl): MapRoadLayer => ({ kind: 'rail', points: rl.pts.map((pt) => ({ x: pt[0], z: pt[1] })) })),
+    ...runwayLayers(),
+  ] : [
     { kind: 'highway', points: meta.coastal_highway.xz.map((pt) => ({ x: pt[0], z: pt[1] })) },
     ...(countryNet?.roads ?? [])
       .filter((r) => r.kind !== 'drive' && r.xz.length >= 2)
@@ -8025,7 +8513,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
       kind: 'rail',
       points: rl.pts.map((pt) => ({ x: pt[0], z: pt[1] })),
     })),
-    { kind: 'runway', points: [{ x: -5390, z: 4160 }, { x: -4110, z: 4160 }] },
+    ...runwayLayers(),
   ];
   racingHud.configure(free ? 'Free roam' : c?.name ?? 'Ironport Grand Circuit', route, mapLayers);
   labelGroup.visible = false;
@@ -8035,6 +8523,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   photoBtn.style.display = 'block';
 }
 function stopDrive(): void {
+  quickMenu.close();
   if (!driving) return;
   clearVictoryCine();
   if (lineMesh) { scene.remove(lineMesh); lineMesh.geometry.dispose(); lineMesh = null; }
@@ -8316,6 +8805,16 @@ function stepDrive(dt: number): void {
           ayaw,
           Math.max(-0.25, Math.min(0.25, Math.atan(aSlopeR) + r.state.roll * 0.45)),
         );
+        // the AI has no wheel model: each wheel's travel is the road under it against where the tilted body would hold it rigidly,
+        // so the tyres follow crests and kerbs and the arms work under pitch and roll (recorded for the replay as the player's are)
+        {
+          m.updateMatrix();
+          const wc = (m.userData.wheelComp as number[] | undefined) ?? (m.userData.wheelComp = [0, 0, 0, 0]);
+          for (let k = 0; k < 4; k++) {
+            AI_WHEEL_P.set(k % 2 === 0 ? 0.82 : -0.82, 0, k < 2 ? 1.45 : -1.4).applyMatrix4(m.matrix);
+            wc[k] = Math.max(-0.12, Math.min(0.14, groundH(AI_WHEEL_P.x, AI_WHEEL_P.z) - AI_WHEEL_P.y));
+          }
+        }
         // a rival on a wet road throws its own spray (and the car behind it drives into it)
         if ((wx.cur.wet > 0.05 || poolLevel > 0.02) && Math.abs(ax - camera.position.x) + Math.abs(az - camera.position.z) < 160) {
           const avx = r.state.vel.x, avz = r.state.vel.z, asp = Math.hypot(avx, avz);
@@ -8324,13 +8823,14 @@ function stepDrive(dt: number): void {
             wetTyre(dt, wxp, wzp, avx, avz, asp, wx.cur.wet * 0.42, puddleDepth(wxp, wzp, poolLevel), bk, false, `a${aiIdx}${ox}${oz}`);
           }
         }
-        (m.userData.update as ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number) => void) | undefined)?.(
+        (m.userData.update as ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly number[]) => void) | undefined)?.(
           r.state.forwardSpeed,
           r.state.steerAngle,
           dt,
           wetNightNow > 0.25,
           r.brakeAmt,
           wetNightNow,
+          m.userData.wheelComp as number[],
         );
       }
       if (!locked) { const hit = carHit(ps, r.state.pos, r.state.yaw, r.state.vel, 1); if (hit > 3) { r.state.vel.multiplyScalar(0.985); } }
@@ -8545,6 +9045,7 @@ function stepDrive(dt: number): void {
   })) {
     bumped = true;
   }
+  for (const f of cityJerseyFill) f.visible = s.circuitId === 'ironport_grand_circuit';      // the barrier's openings at the cross streets close for the race
   if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
   else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
   else if (scenicRailHit(s)) { s.hit = 0.4; bumped = true; }
@@ -8608,6 +9109,7 @@ function stepDrive(dt: number): void {
     const sy1 = Math.sin(s.yaw), cy1 = Math.cos(s.yaw), spdH = Math.hypot(ps.vel.x, ps.vel.z), road = surfaceAtXZ(s.pos.x, s.pos.z) === 'asphalt';
     const wetBase = road ? wx.cur.wet * 0.42 : wx.cur.wet * 0.12;
     let sfxWheel = 0, sfxExposure = 0, sfxPaved = true;
+    hapticWheels.length = 0;
     for (const [ox, oz, bigK] of [[0.81, 1.48, 0.0], [-0.81, 1.48, 0.0], [0.82, -1.59, 0.4], [-0.82, -1.59, 0.4]]) {
       const x = s.pos.x + cy1 * ox + sy1 * oz, z = s.pos.z - sy1 * ox + cy1 * oz;
       const pd = road ? puddleDepth(x, z, poolLevel) : 0;
@@ -8623,12 +9125,19 @@ function stepDrive(dt: number): void {
         const spinK = rear ? Math.max(0, Math.min(1, (input.throttle - 0.55) * 2.2)) * Math.max(0, 1 - spdH / 22) : 0;
         const scrub = Math.min(1.5, (ps.wheelSlip[wi] ?? 0) + lock + spinK * 0.7 + (ps.isDrifting ? 0.35 : 0));
         const gy = groundH(x, z);
+        hapticWheels.push({ y: gy, surf: (sf === 'gravel' || sf === 'grass' || sf === 'sand' ? sf : 'asphalt') as HapticSurface });
         sfxExposure += surfaceWheel(dt, 'player', wi, x, gy, z, ps.vel.x, ps.vel.z, spdH, sf, inMud, scrub, spinK, bigK + 0.3) * 0.25;
         if (sf !== 'asphalt') sfxPaved = false;
         if (inMud && spdH > 4 && Math.random() < dt * (0.6 + scrub * 2 + spdH / 14)) { const R = sfx(); R.mud.track('player', s.car); R.mud.selfSplat('player', ox, oz, 0.02 + Math.random() * 0.03); }
       }
     }
     if (sfxRig) { sfxRig.exposureNow = Math.max(sfxRig.exposureNow, sfxExposure); sfxRig.playerPaved = sfxPaved; }
+  }
+  // what the tyres roll over, felt in the controller (roadHaptics.ts): kerbs, steps, loose ground, rail crossings, landings
+  if (!locked && !walker.active && !air?.flying && !air?.diving) {
+    const fx = s.pos.x + Math.sin(s.yaw) * 1.48, fz = s.pos.z + Math.cos(s.yaw) * 1.48;
+    const rr = roadHaptics.step(dt, ps.isAirborne ? [] : hapticWheels, Math.hypot(ps.vel.x, ps.vel.z), ps.isAirborne, crossingPatches.length > 0 && crossingFlatAt(fx, fz) > 0.97);
+    if (rr) driveInput.rumble(rr.strong, rr.weak, rr.ms);
   }
   // Record 1:1 frame-accurate replay telemetry once launch begins (never record dead pre-race grid hold frames)
   if (!inVictory && !locked) {
@@ -8639,7 +9148,7 @@ function stepDrive(dt: number): void {
     if (wetNightAmt > 0.25) rFlags |= REPLAY_FLAG_HEADLIGHTS;
     const hitImpact = bumped ? Math.min(1, Math.hypot(s.sp, s.lat) / 26) : 0;
     replay.record({
-      t: (driveClock += dt),
+      t: (driveClock += dt, replayClock += Math.min(dt, 0.05)),            // the race clock runs on frame time; the replay on the physics step
       x: s.car.position.x,
       y: s.car.position.y,
       z: s.car.position.z,
@@ -8655,6 +9164,7 @@ function stepDrive(dt: number): void {
       gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear,
       hit: hitImpact,
       flags: rFlags,
+      wheelComp: ps.wheelCompression,
     });
   }
   camIdle += dt;
@@ -8685,7 +9195,9 @@ function stepDrive(dt: number): void {
     if (driveIntro.startedAt <= 0) {
       driveIntro.startedAt = nowMs;
     } else {
-      driveIntro.t += Math.min(dt, 0.055);
+      const step = Math.min(dt, 0.05);
+      driveIntro.dtS = driveIntro.dtS > 0 ? driveIntro.dtS + (step - driveIntro.dtS) * 0.2 : step;
+      driveIntro.t += driveIntro.dtS;
       // Safety ceiling so a crawling frame rate can never trap the camera for long. It counts frame gaps capped at 0.25 s: the first drive-mode frame can stall
       // for seconds while shaders compile, and counting that stall as flight time ended the swoop on the frame after it (the camera cut straight to the car).
       driveIntro.wall += Math.min(0.25, (nowMs - driveIntro.lastAt) / 1000);
@@ -8693,7 +9205,7 @@ function stepDrive(dt: number): void {
     }
     driveIntro.lastAt = nowMs;
     const u = Math.min(1, driveIntro.t / driveIntro.dur);
-    if (!driveIntro.vegWarmed && u >= 0.72) {
+    if (!driveIntro.vegWarmed && u >= 0.5) {                     // while still high up, where a one-frame hitch is least visible
       driveIntro.vegWarmed = true;
       vegetation?.prewarmAt(s.pos, new THREE.Vector3(nfx, 0, nfz));
     }
@@ -8710,13 +9222,20 @@ function stepDrive(dt: number): void {
       .addScaledVector(driveIntro.p1, 3 * om * om * e)
       .addScaledVector(driveIntro.p2, 3 * om * e * e)
       .addScaledVector(p3, e * e * e);
+    // soft floor (softplus) instead of a hard clamp, so terrain under the path bends it smoothly rather than kinking it
     const minGround = groundH(curPos.x, curPos.z) + 1.1;
-    if (curPos.y < minGround) curPos.y = minGround;
+    const over = curPos.y - minGround;
+    if (over < 6) curPos.y = minGround + Math.log1p(Math.exp(over * 1.5)) / 1.5;
     const targetEnd = new THREE.Vector3(s.pos.x + nfx * 9, s.car.position.y + 0.95, s.pos.z + nfz * 9);
-    const lookCur = driveIntro.fromLook.clone().lerp(targetEnd, Math.min(1, e * 1.15));
-    s.camPos.copy(curPos);
+    // turn the gaze by angle (slerp between "looking at the map focus" and "looking at the car"), not by sliding a point between two far-apart
+    // targets, which whipped the view round in the last half-second
     camera.position.copy(curPos);
-    camera.lookAt(lookCur);
+    camera.lookAt(driveIntro.fromLook);
+    const qFrom = camera.quaternion.clone();
+    camera.lookAt(targetEnd);
+    const w = Math.min(1, u * 1.08);
+    camera.quaternion.slerpQuaternions(qFrom, camera.quaternion.clone(), w * w * w * (w * (w * 6 - 15) + 10));
+    s.camPos.copy(curPos);
     camera.fov = driveIntro.fromFov + (54 - driveIntro.fromFov) * e;
     camera.near = Math.max(1.0, driveIntro.fromNear + (1.0 - driveIntro.fromNear) * Math.min(1, u * 1.4));
     camera.far = 18000 + (40000 - 18000) * (1 - e);
@@ -8830,6 +9349,10 @@ function stepDrive(dt: number): void {
   racingHud.update(dt, { speed: ps.forwardSpeed, rpm: ps.rpm, redline: SOV_SPEC.engine.redlineRpm, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear, gears: SOV_SPEC.gearRatios.length, shift: ps.shiftTimer > 0, x: hudF ? hudF.pos.x : ps.pos.x, z: hudF ? hudF.pos.z : ps.pos.z, yaw: hudF ? hudF.yaw : ps.yaw, throttle: locked ? rawGas : input.throttle, brake: input.brake, rain: wx.cur.rain, wetness: roadWater.wetness, hydro, drift: ps.isDrifting, collision: s.hit > 0, assist: assistBrakeShown > 0.25, lapHtml: lapTxt, mode: VIEW_NAMES[s.camView], touch: driveInput.touchMode, opponents });
 }
 addEventListener('keydown', (e) => {
+  if (quickMenu.isOpen()) {                                                           // paused: only the menu's own keys
+    if ((e.code === 'Escape' || e.code === 'Tab') && settingsEl.style.display !== 'block') { e.preventDefault(); quickMenu.close(); }
+    return;
+  }
   if (e.isTrusted) flightPadLabels = false;                                           // a real key: keyboard labels (the controller's presses arrive as synthetic keys)
   if (e.code === 'KeyG' && driving && !pursuitMode && !replay.active && (walker.active || air?.flying || !isPlayerPoliceCar())) { e.preventDefault(); toggleWalker(); return; }   // D-pad left: in and out (F on the keyboard)
   if (e.code === 'KeyK' && driving && !replay.active) { e.preventDefault(); photo.toggle(); return; }
@@ -8883,7 +9406,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.triggerAirHorn(); return; }
   if (e.code === 'KeyB') { lookBack = true; return; }
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
-  if (e.code === 'Escape') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
+  if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
   if (e.code === 'KeyR') { (driving.car.userData.kit as CarKit | undefined)?.damage.repair(); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-5]$/.test(e.code)) {
     const V = [[5.8, 1.6], [8.6, 2.6]];
@@ -8905,7 +9428,10 @@ function s2cam(): void { if (driving) driving.camPos.copy(camera.position); }
 
 // ---------- full-page boot splash controller ----------
 let bootDismissed = false;
+let bootProgressAt = performance.now();                 // last time the load moved on (the stall watchdog below reads it)
+function bootHeartbeat(): void { bootProgressAt = performance.now(); }
 function setBootProgress(pct: number, stage: string): void {
+  bootProgressAt = performance.now();
   const fill = document.getElementById('bootBarFill');
   const pctEl = document.getElementById('bootPct');
   const stageEl = document.getElementById('bootStage');
@@ -8914,21 +9440,37 @@ function setBootProgress(pct: number, stage: string): void {
   if (pctEl) pctEl.textContent = `${clamped}%`;
   if (stageEl) stageEl.textContent = stage;
 }
+// The world renders UNDER the curtain first (bootRevealing lets frame() draw), so the first frames' shader compiles and
+// texture uploads happen behind the splash; the curtain lifts only after several real frames have been presented.
+let bootRevealing = false;
 function dismissBootSplash(): void {
-  if (bootDismissed) return;
-  bootDismissed = true;
-  setBootProgress(100, 'WELCOME TO IRONPORT');
-  hud.style.visibility = 'visible';
-  const splash = document.getElementById('bootSplash');
-  if (!splash) return;
-  // Wait two painted frames so the GPU has actually presented the fully populated map + menu before fading the curtain
-  requestAnimationFrame(() => requestAnimationFrame(() => {
+  if (bootDismissed || bootRevealing) return;
+  bootRevealing = true;
+  setBootProgress(99, 'FINALIZING MENU & LIGHTING');
+  const startFrame = frameNo;
+  const lift = (): void => {
+    bootDismissed = true;
+    setBootProgress(100, 'WELCOME TO IRONPORT');
+    hud.style.visibility = 'visible';
+    const splash = document.getElementById('bootSplash');
+    if (!splash) return;
     splash.classList.add('boot-done');
     setTimeout(() => splash.remove(), 760);
-  }));
+  };
+  const t0 = performance.now();
+  const wait = (): void => {
+    // 6 drawn frames (the first ones hitch on shader compiles), or 4 s if the tab is throttled; then fade in one go
+    if (frameNo - startFrame >= 6 || performance.now() - t0 > 4000) lift();
+    else requestAnimationFrame(wait);
+  };
+  requestAnimationFrame(wait);
 }
-// Absolute safety guard so the splash can never stall indefinitely even on an offline or degraded GPU
-setTimeout(() => { if (!bootDismissed) dismissBootSplash(); }, 18000);
+// No timer may lift the curtain over a half-built map: a slow machine that is still loading keeps the splash up however long
+// it takes. Only a real stall (no progress at all for 75 s: offline, a dead GPU) shows the game, so the page never hangs forever.
+const bootWatch = setInterval(() => {
+  if (bootDismissed || bootRevealing) { clearInterval(bootWatch); return; }
+  if (performance.now() - bootProgressAt > 75000) { clearInterval(bootWatch); dismissBootSplash(); }
+}, 5000);
 
 // ---------- boot ----------
 async function boot(): Promise<void> {
@@ -8986,6 +9528,7 @@ async function boot(): Promise<void> {
       scene.userData.look = {
         aoRadius: 1.15,
         aoScale: 0.92,
+        aoMix: 0.62,      // GTAO multiplies the whole lit frame (sun included): at 0.85 forest floors and canopy interiors went near-black
         bloomStrength: perfTier === 'high' ? 0.30 : 0.24,
         bloomRadius: 0.44,
         bloomThreshold: 1.18,
@@ -9153,10 +9696,17 @@ async function boot(): Promise<void> {
     // the airfields' airside: Halcyon International (the map editor's runway, sim/airport.ts) and Meadowbrook (air/airfield.ts)
     airfieldKeeps = []; airfieldSites = [];
     try {
-      const L = layoutAirport(featuresToSim(userMap as unknown as UserMapData | null).airport, 4);
+      // a runway drawn in the map editor wins; otherwise Halcyon is built from sim/halcyon.ts (its landside roads join the country network)
+      const drawn = layoutAirport(featuresToSim(userMap as unknown as UserMapData | null).airport, 4);
+      airportRunway = drawn ? [drawn.a, drawn.b] : null;
+      const L = drawn ?? layoutHalcyon(4);
       if (L) {
         airfieldKeeps.push(airportKeepOut(L));
-        if (L.terminal.length >= 3) {
+        if (L.halcyon) {
+          for (const s of kiptSites()) airfieldSites.push({ cx: (s.x0 + s.x1) / 2, cz: (s.z0 + s.z1) / 2, ax: 1, az: 0, hw: (s.x1 - s.x0) / 2, hd: (s.z1 - s.z0) / 2 });
+          if (!countryNet) countryNet = { roads: [] };
+          for (const r of kiptRoads()) countryNet.roads.push({ kind: 'paved', xz: r.xz.map((q) => [q[0], q[1]]), half: r.half, airfieldAccess: true } as typeof countryNet.roads[number]);
+        } else if (L.terminal.length >= 3) {
           const uv = L.terminal.map((p) => [(p[0] - L.a[0]) * L.ux + (p[1] - L.a[1]) * L.uz, (p[0] - L.a[0]) * L.vx + (p[1] - L.a[1]) * L.vz]);
           const u0 = Math.min(...uv.map((q) => q[0])), u1 = Math.max(...uv.map((q) => q[0])), v0 = Math.min(...uv.map((q) => q[1])), v1 = Math.max(...uv.map((q) => q[1]));
           const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
@@ -9204,6 +9754,7 @@ async function boot(): Promise<void> {
   if (shoreHw) carveShoreline(heights, meta.width, meta.height, meta.mpp, shoreHw);
   carveRiverReaches(heights, meta.width, meta.height, meta.mpp);                // the satellite's baked bridge strips come out of the river
   if (countryNet) {                                                                 // the freeway crosses the river on the Halcyon Gateway, not on a low deck of its own beside it
+    let trenchDeep: ((x: number, z: number) => boolean) | null = null;
     const fw = countryNet.roads.findIndex((r) => r.xz === meta.freeway.xz);
     if (fw >= 0) { const r = countryNet.roads[fw]; let pcs = routeOverBridges(r.xz, (x, z) => hAt(x, z));
       {
@@ -9211,14 +9762,18 @@ async function boot(): Promise<void> {
         // where the trench gets deeper than 0.3 m
         const tj = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number; depth: number[] }[] } | null;
         const deep = corridor((tj?.lines ?? []).map((l) => ({ xz: l.xz.filter((_, i) => l.depth[i] > 0.3), r: l.half + 3 })).filter((l) => l.xz.length > 1));
-        const cut: number[][][] = [];
-        for (const pc of pcs) { let run: number[][] = []; for (const p of pc) { if (deep(p[0], p[1])) { if (run.length > 1) cut.push(run); run = []; } else run.push(p); } if (run.length > 1) cut.push(run); }
-        pcs = cut;
+        pcs = cutAtDeep(pcs, deep);
+        trenchDeep = deep;
       }
       if (pcs.length > 1) for (let q = 0; q < pcs.length; q++) {                     // grade the joining curves like the approaches (5 %, cut and embankment)
         if (q > 0) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, pcs[q], r.half ?? 10);
         if (q < pcs.length - 1) gradeFromFoot(heights, meta.width, meta.height, meta.mpp, [...pcs[q]].reverse(), r.half ?? 10);
-      } countryNet.roads.splice(fw, 1, ...pcs.map((xz) => ({ ...r, xz }))); }
+      } countryNet.roads.splice(fw, 1, ...pcs.map((xz) => ({ ...r, xz })));
+      // the spans between the pieces are on structures drawn on their own (the Gateway, the trench): the network runs on through them
+      freewayLinks = structureSpans(r.xz, pcs, trenchDeep ?? undefined);
+      // and the freeway's downtown end tied into the downtown carriageways and ramps it meets there
+      const cityJ = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
+      if (freewayLinks.length && cityJ) freewayLinks.push(...downtownJoins(r.xz[0], cityJ)); }
   }
   if (portData) carvePlatform(heights, meta.width, meta.height, meta.mpp, portData);
   if (utilData) carvePlatform(heights, meta.width, meta.height, meta.mpp, { platform: utilData.platform } as PortData);
@@ -9230,7 +9785,7 @@ async function boot(): Promise<void> {
     for (const r of countryNet.roads) {
       if ((r as { airfieldAccess?: boolean }).airfieldAccess) { out.push(r); continue; }
       let pcs = [r.xz];
-      for (const K of airfieldKeeps) pcs = pcs.flatMap((xz) => routeAround(xz, K, { off: (r.half ?? 3.6) + 16, cutOnly: (r.kind as string) === 'drive' || !!(r as { trail?: boolean }).trail || r.kind === 'dirt' }));
+      for (const K of airfieldKeeps) pcs = pcs.flatMap((xz) => routeAround(xz, K, { off: (r.half ?? 3.6) + 16, cutOnly: (r.kind as string) === 'drive' || !!(r as { trail?: boolean }).trail || r.kind === 'dirt', maxDetour: K.runways && K.runways.length > 1 ? 1500 : undefined }));   // round a big airport only if it's short; else it stops at the fence
       if (pcs.length === 1 && pcs[0] === r.xz) { out.push(r); continue; }
       if (pcs.length) moved++; else cut++;
       for (const xz of pcs) out.push({ ...r, xz, prof: undefined });                // a new course: graded afresh
@@ -9238,14 +9793,44 @@ async function boot(): Promise<void> {
     countryNet.roads.splice(0, countryNet.roads.length, ...out);
     console.log('airfield perimeter', moved, 'roads taken round,', cut, 'dropped');
   }
+  if (countryNet) {
+    // the planning commission's pass (civil/networkRepair.ts): the freeway is a boulevard where it runs at grade through the city, country roads cross it on
+    // overpasses (a highway by a diamond interchange), every island is joined to the network or left out, and road ends that serve nothing are taken back
+    const [cityR, festR, scenR] = await Promise.all(['city_streets.json', 'festival.json', 'scenic_roads.json'].map((f) => fetch(BASE + f).then((x) => (x.ok ? x.json() : null)).catch(() => null)));
+    const cj = await cityJson();
+    netDest = destinationsFrom({
+      parking: parkingData ?? [], buildings: cj?.items ?? [], lots: lastRuralNetwork().plans.flatMap((p) => p.lots),
+      trailheads: (wild?.list() ?? []).map((t) => t.start), docks: portData?.piers ?? [],
+      sites: [...((festR as FestivalData | null)?.sites ?? []).map((q) => ({ x: q.x, z: q.z, r: 200 })), ...(venues?.landmarks() ?? []).map((q) => ({ x: q.x, z: q.z, r: 400 })),
+        ...(air ? [{ x: air.spec.x, z: air.spec.z, r: 900 }] : []), ...airfieldSites.map((q) => ({ x: q.cx, z: q.cz, r: 900 }))],
+      stations: (userMap?.features ?? []).filter((f) => f.type === 'station').map((f) => f.pts[0]),
+    });
+    const fa = (festR as FestivalData | null)?.access ?? [];
+    countryNet.roads.push(...fa.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half, ends: ['site', 'site'] }) as never)); festivalAccessIn = fa.length > 0;
+    const hx = meta.width * meta.mpp / 2 - 60, hz = meta.height * meta.mpp / 2 - 60;
+    const clean = (r: RepairRoad): RepairRoad[] => { if (r.kind === 'drive' || r.xz === meta.coastal_highway.xz) return [r]; const p = sanitizeRoadPolyline(r.xz, (x, z) => hAt(x, z)); return p.length >= 2 ? [{ ...r, xz: p }] : []; };
+    const fixed = [
+      ...((scenR as { roads?: { xz: number[][] }[] } | null)?.roads ?? []).map((r) => ({ kind: 'paved', xz: r.xz, half: 4, fixed: true }) as RepairRoad),
+      ...freewayLinks.map((xz) => ({ kind: 'paved', xz, half: 10, fixed: true, structure: true }) as RepairRoad),
+    ];
+    // the streets over the depressed freeway: carried over it where it is deep enough, or ended at its wall (civil/trenchCut.ts)
+    const trenchJ = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number; depth: number[] }[] } | null;
+    const tc = trimCityAtTrench((cityR as { c: string; p: number[][] }[] | null) ?? [], trenchJ?.lines ?? []);
+    console.log('streets at the trench', JSON.stringify(tc.stats));
+    const rep = repairNetwork([...(countryNet.roads as RepairRoad[]).flatMap(clean), ...fixed], { city: tc.city, water: (x, z) => hAt(x, z) < 2.5, destinations: netDest, bounds: { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz } });
+    countryNet.roads = rep.roads.filter((r) => !r.fixed) as typeof countryNet.roads;
+    repairedCity = rep.city;
+    console.log('network repair', JSON.stringify(rep.stats));
+    (window as unknown as { apexNetRepair: unknown }).apexNetRepair = { stats: rep.stats, links: freewayLinks.length };
+  }
   // Carve rural small-town graded pads BEFORE planSim() so rail elevations (P.y) & grade crossings match town streets flush!
   carvePads(heights, meta.width, meta.height, meta.mpp, buildRuralTownPads());
   if (countryNet) console.log('country road alignment', alignCountryRoads(countryNet.roads, meta.coastal_highway.xz));   // curves at the bends before anything is planned along them
   {
     // the simulation layer: plan the rails and the airfield on the ground as it is, then grade the ground for them
     const cityRuns = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
-    const tall = await fetch(BASE + 'city.json').then((x) => (x.ok ? x.json() : null)).then((d: { items: CityItem[] } | null) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
-    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
+    const tall = await cityJson().then((d) => (d?.items ?? []).filter((i) => i.h >= 30).map((i) => [i.x, i.z] as [number, number])).catch(() => [] as [number, number][]);   // downtown, for the junction control
+    simPlan = planSim(userMap as unknown as UserMapData | null, { country: countryNet ? [countryNet] : [], city: repairedCity ?? cityRuns ?? [], shoreline: shoreHw }, (x, z) => hAt(x, z), tall);
     carveSim(simPlan, heights, meta.width, meta.height, meta.mpp);
   }
   setBootProgress(30, 'GRADING IRONPORT STREETS & HIGHWAYS');
@@ -9253,18 +9838,28 @@ async function boot(): Promise<void> {
   // Civil-engineering berm apron softening BEFORE building pads & road grading:
   // turns the razor-steep 55% side cliff of Ironport Grand Circuit's 42 m downtown hill into a smooth <=9.5% urban hillside
   // so downtown towers, building pads, Woodward Ave, Campus Martius, Randolph St & Jefferson Ave sit cleanly without impossible grades!
-  const preTrench = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number }[] } | null;
-  const preTrenchLock = corridor((preTrench?.lines ?? []).map((l) => ({ xz: l.xz, r: l.half + 8 })));
+  const preTrench = await fetch(BASE + 'trench.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { lines: { xz: number[][]; half: number; es?: number[][] }[] } | null;
+  // the cut keeps its own ground out to 8 m past a wall, and past an embankment's top (plan_trench.py "es")
+  const trenchReach = (l: { half: number; es?: number[][] }): number => (l.es ? Math.max(...l.es.flat()) - 1.2 : l.half) + 8;
+  const preTrenchLock = corridor((preTrench?.lines ?? []).map((l) => ({ xz: l.xz, r: trenchReach(l) })));
   const gcRaw = meta.circuits.ironport_grand_circuit as { xz?: number[][] } | undefined;
   const apronStats = gcRaw?.xz ? softenTrackBermApron(heights, meta.width, meta.height, meta.mpp, gcRaw.xz, preTrenchLock) : { cellsRaised: 0, maxRaise: 0 };
   console.log('downtown berm apron', apronStats);
+  {
+    // the city's streets graded to their caps (a street 10.5 %, an avenue 8 %): cut at the brow, filled at the foot, faded into the blocks; the circuits
+    // and the trench keep their own ground (src/civil/cityRegrade.ts)
+    const runs = repairedCity ?? (await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null) ?? [];
+    const circ = corridor(Object.values(meta.circuits as Record<string, { xz?: number[][] }>).filter((c) => c?.xz && c.xz.length > 1).map((c) => ({ xz: c.xz!, r: 22 })));
+    console.log('city street regrade', regradeCityStreets(heights, meta.width, meta.height, meta.mpp, runs, { ox: GRID.ox, oz: GRID.oz, keep: (x, z) => preTrenchLock(x, z) || circ(x, z) }));
+  }
   // Civil-engineering road network sanitizer: removes folded <54 deg acute hairpin spikes & underwater cliff-plunge stubs before grading and 3D meshing
   const sanStats: SanitizeStats = { roadsIn: 0, roadsOut: 0, acuteSpikesRemoved: 0, waterStubsClipped: 0, underwaterDropped: 0 };
   if (countryNet?.roads) {
     const cleanedRoads: typeof countryNet.roads = [];
     for (const r of countryNet.roads) {
       sanStats.roadsIn++;
-      if (r.kind === 'drive') { cleanedRoads.push(r); sanStats.roadsOut++; continue; }
+      // the freeway and its boulevard run down onto the Gateway's abutment at the river: clipping that 'water stub' cut the country off the city
+      if (r.kind === 'drive' || (r.half ?? 0) >= 9 || r.xz === meta.coastal_highway.xz) { cleanedRoads.push(r); sanStats.roadsOut++; continue; }
       const p = sanitizeRoadPolyline(r.xz, (x, z) => hAt(x, z), sanStats);
       if (p.length >= 2) { cleanedRoads.push({ ...r, xz: p }); sanStats.roadsOut++; }
     }
@@ -9272,13 +9867,13 @@ async function boot(): Promise<void> {
   }
   {
     // flat graded pads under every large building and parking lot (pads.ts); houses sit on their small lots as the ground lies
-    const cj = await fetch(BASE + 'city.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { items: CityItem[] } | null;
+    const cj = await cityJson();
     const pads: Pad[] = [];
     for (const it of cj?.items ?? []) if (Math.max(it.w, it.d) >= 24) pads.push({ x: it.bx ?? it.x, z: it.bz ?? it.z, w: it.w, d: it.d, rot: it.rotY });   // w, d are the world footprint (as groundMin reads them)
     for (const l of (parkingData ?? []) as number[][]) pads.push({ x: l[0], z: l[1], w: l[2], d: l[3], rot: l[4] });
     festivalData = await fetch(BASE + 'festival.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as FestivalData | null;
     // every Chora Fest stage has a gravel access track from the nearest road (tools/plan_festival.py); they join the country-road network
-    if (festivalData?.access?.length) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
+    if (festivalData?.access?.length && !festivalAccessIn) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...festivalData.access.map((r) => ({ kind: 'dirt' as const, xz: r.xz, half: r.half }))); }
     for (const st of festivalData?.sites ?? []) { const k = st.kind === 'main' ? 1.6 : 1; pads.push({ x: st.x, z: st.z, w: 70 * k, d: 70 * k, rot: 0 }); }   // a graded pad under every festival stage and its crowd area
     if (venues) pads.push(...venues.pads());                                           // the derby bowls' sites
     if (air) pads.push(air.pad());                                                      // the airfield, graded flat
@@ -9338,7 +9933,7 @@ async function boot(): Promise<void> {
     const td = preTrench;
     const cc = meta.circuits.great_lakes_cliff_raceway as { xz?: number[][] } | undefined;
     const locked = corridor([
-      ...(td?.lines ?? []).map((l) => ({ xz: l.xz, r: l.half + 8 })),
+      ...(td?.lines ?? []).map((l) => ({ xz: l.xz, r: trenchReach(l) })),
       ...bridgeCorridors((x, z) => hAt(x, z)),
       ...(shoreHw ? [{ xz: shoreHw.xz, r: 30 }] : []),
       ...(cc?.xz ? [{ xz: cc.xz, r: 30 }] : []),
@@ -9369,11 +9964,12 @@ async function boot(): Promise<void> {
     }
     for (const r of countryNet?.roads ?? []) {
       const rr = r as { kind: string; xz: number[][]; half?: number; trail?: boolean; driveway?: boolean; town?: boolean };
-      const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
+      const rp = r as RepairRoad;
+      const cls: GradeClass = rr.kind === 'drive' ? 'drive' : rr.kind === 'dirt' || rr.trail ? 'lane' : rp.ramp || rp.boulevard ? 'highway' : rr.half === 10 ? 'freeway' : rr.xz === meta.coastal_highway.xz ? 'highway' : rr.town ? 'street' : 'rural';
       // the country roads, lanes, town streets, and the freeway and coastal highway where they cross the country, are designed roads: vertical curves, a crowned and banked pavement on its own bed, daylighted slopes;
       // the road mesh lays the pavement on the designed profile (countryScenes) instead of on the 12 m terrain mesh
       const design = cls !== 'drive';                                                  // the freeway and coastal highway through the country too (their own K)
-      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
+      roads.push({ xz: rr.xz, half: rr.half ?? 3.6, cls, design, over: rp.over, onProfile: design ? (pts, flags) => { (r as { prof?: Float32Array; profFlags?: Uint8Array }).prof = pts; (r as { profFlags?: Uint8Array }).profFlags = flags; } : undefined });
     }
     // level crossings: the road meets the rails flush (it used to run on at its own grade, so the ballast bed stood up to 0.9 m proud across the road)
     const xings = simPlan?.net ? levelCrossingPatches(simPlan.net, (x, z) => hAt(x, z)) : [];
@@ -9400,6 +9996,20 @@ async function boot(): Promise<void> {
       if (c?.xz && ys) console.log(nm + ' formation', JSON.stringify(carveCourseFormation(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, c.xz.map((q) => ({ x: q[0], z: q[1] })), ys)));
     }
     console.log('road grade pass', st);
+    // the network as built (graded profiles and all): the minimap draws it and the planning commission's audit checks it (civil/networkAudit.ts)
+    finalRoads = finalNetwork({ country: (countryNet?.roads ?? []) as RepairRoad[], city: repairedCity ?? runs ?? [], scenic: scenicData, hidden: hiddenData, coastalXZ: meta.coastal_highway.xz, structures: freewayLinks });
+    {
+      const hx = meta.width * meta.mpp / 2 - 60, hz = meta.height * meta.mpp / 2 - 60, bounds = { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz };
+      const audit = (): Record<string, unknown> => { const r = auditNetwork(finalRoads ?? [], { destinations: netDest, bounds, heightAt: (x, z) => hAt(x, z) }); return { ...auditSummary(r), examples: r.examples }; };
+      (window as unknown as { apexNetAudit: unknown }).apexNetAudit = audit;   // review hook: orphans, purposeless ends, skew and crowded junctions, grades, at-grade freeway crossings
+      (window as unknown as { apexNetRoads: unknown }).apexNetRoads = () => finalRoads;
+      (window as unknown as { apexEdgeAudit: unknown }).apexEdgeAudit = (o: { spacing?: number; examples?: number; cls?: string[] } = {}) => edgeAudit(o);
+      (window as unknown as { apexVerges: unknown }).apexVerges = () => vergeStats;
+      (window as unknown as { apexEdgeRoads: unknown }).apexEdgeRoads = () => edgeRoads();
+      (window as unknown as { apexRailAudit: unknown }).apexRailAudit = (n?: number) => railAudit(n);   // review hook: rails inside another road, rail ends with no terminal   // review hook: road edges a car can't climb back onto
+      (window as unknown as { apexGroundAt: unknown }).apexGroundAt = (x: number, z: number, hint?: number) => { const g = groundYHint; groundYHint = hint ?? null; const y = groundH(x, z); groundYHint = g; return { y, terrain: meshH(x, z), surface: surfaceAtXZ(x, z) }; };
+      if (import.meta.env.DEV) { const a = audit(); console.log('network audit', JSON.stringify({ ...a, examples: undefined })); }
+    }
     (window as unknown as { roadGrade: unknown }).roadGrade = st;
   }
   {
@@ -9451,7 +10061,7 @@ async function boot(): Promise<void> {
     if (portData?.cranes?.length) lm.push({ name: 'Container Port', x: portData.cranes[0].x, z: portData.cranes[0].z, kind: 'industrial' });
     if (portData?.tanks?.length) lm.push({ name: 'Refinery Tanks', x: portData.tanks[0].x, z: portData.tanks[0].z, kind: 'industrial' });
     for (const town of RURAL_TOWNS) lm.push({ name: town.name, x: town.x, z: town.z, kind: 'town' });
-    lm.push({ name: 'Halcyon Intl Airport', x: -4750, z: 4150, kind: 'airport' });
+    lm.push({ name: KIPT.name, x: KIPT_AT[0], z: KIPT_AT[1], kind: 'airport' });
     // Build live procedural topographic & biome minimap canvas straight from graded heights (replaces stale satellite albedo!)
     const buildMinimapCanvas = (): HTMLCanvasElement => {
       const sz = 512;
@@ -9531,10 +10141,12 @@ async function boot(): Promise<void> {
   // Hold the full-page Plajah Motorsport: Apex splash screen until the map, streets, harbor, trench,
   // downtown Wave-0 skyline, and menu are genuinely populated — then reveal cleanly in one smooth fade!
   // With geometry-first DEFER_CITY_TEX streaming, mobile phones place Wave-0 downtown geometry in seconds, not minutes.
-  void Promise.race([
-    Promise.allSettled([cityCorePromise, streetsP, harborP, trenchP, forestP]),
-    new Promise<void>((res) => setTimeout(res, IS_PHONE ? 14000 : 9500)),
-  ]).then(() => {
+  // Wait for every layer to really settle (each one catches its own failure, so allSettled always resolves).
+  // A slow layer keeps the curtain up and only says so; it never reveals a half-built map.
+  const slowNote = setTimeout(() => { const st = document.getElementById('bootStage'); if (st) st.textContent = 'STREAMING DOWNTOWN — ALMOST THERE'; }, IS_PHONE ? 14000 : 9500);
+  void Promise.allSettled([cityCorePromise, streetsP, harborP, trenchP, forestP]).then(() => {
+    clearTimeout(slowNote);
+    buildVerges().catch((e) => console.error('road verges failed', e));   // every road deck is in: the verges are planned on the world as built
     if (USE_WEBGPU) {
       sanitizeObjectForWebGPU(scene);
       if (perfTier !== 'high') {
@@ -9582,7 +10194,7 @@ async function boot(): Promise<void> {
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); cineIdx = i % cineShots.length; cineT = 1.2; };
   (window as any).vegStats = () => vegetation?.stats;
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -10137,7 +10749,7 @@ const blackGuard = new BlackGuard({
 });
 function frame(now: number): void {
   frameNo++;
-  if (USE_WEBGPU && (!webgpuReady || !bootDismissed)) { requestAnimationFrame(frame); return; }
+  if (USE_WEBGPU && (!webgpuReady || (!bootDismissed && !bootRevealing))) { requestAnimationFrame(frame); return; }
   if (TV_MODE && now < tvNext) { requestAnimationFrame(frame); return; }
   if (TV_MODE) tvNext = now + 1000 / 30 - 4;
   // When the opaque 2D interactive World Map is open, pause all 3D world updates & WebGL rendering so the map runs at locked 60+ FPS
@@ -10199,7 +10811,7 @@ function frame(now: number): void {
   if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null);
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
-  if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active) stepDrive(dt); }      // photo mode pauses the drive
+  if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); }      // photo mode pauses the drive
   if (trackKit && !mapMode && (!(USE_WEBGPU && perfTier !== 'high') || (frameNo & 1) === 0)) {
     trackKit.update(dt * ((USE_WEBGPU && perfTier !== 'high') ? 2 : 1), camera.position, wx.cur.wind + wx.cur.rain * 0.35, driving ? driving.pos : null, driving ? driving.ps.vel : null);
   }
@@ -10463,15 +11075,31 @@ function frame(now: number): void {
   const __t2 = performance.now();
   // Throttle live car cubemap probe (and disable on WebGPU mid/low iGPUs where CubeCamera target switches trigger ~200 ms WGSL pipeline/draw hitches; cars reflect crisp scene.environment PMREM instead!)
   const probeStride = (TV_MODE || perfTier !== 'high' || IS_INTEL_IGPU) ? 24 : 6;
-  if (carProbe && !(USE_WEBGPU && perfTier !== 'high') && driving && !mapMode && !replay.active && (frameNo % probeStride) === 0) {
-    const hideList: THREE.Object3D[] = [driving.car, spray.points, dust.points, forestGroup, scapeGroup, aiGroup, trafficGroup, roofGroup];
+  // replay cameras: a face every frame (every other frame below high tier) around the replayed car, so body and glass reflect where it is now.
+  // On WebGPU the probe exists only for the replay; on exit the cars go back to the scene environment.
+  if (replay.active !== replayHeroOn) { replayHeroOn = replay.active; setReplayHeroCars(replayHeroOn); }
+  // WebGPU: the probe's pipelines compile in the background while driving (mid/high; re-warmed every ~20 s as districts stream in), and a replay
+  // uses the probe once they are ready; low tier (iGPUs) keeps the sky environment in replays too
+  const gpuProbeTier = !USE_WEBGPU || perfTier !== 'low';
+  if (carProbe && USE_WEBGPU && gpuProbeTier && PROBE_WARM && driving && !mapMode && (frameNo % 1200 === 300 || (replay.active && !carProbe.ready))) carProbe.warm(renderer, scene, probePos.set(driving.car.position.x, driving.car.position.y + 1.1, driving.car.position.z), !replay.active);
+  const replayProbe = replay.active && !!driving && !mapMode && gpuProbeTier && (!USE_WEBGPU || !PROBE_WARM || !!carProbe?.ready);
+  if (carProbe && USE_WEBGPU && carProbe.active !== replayProbe) {
+    carProbe.active = replayProbe;
+    if (!replayProbe) { carProbe.release(driving?.car ?? scene, 0.85); carProbe.release(aiGroup, 0.85); carProbe.release(trafficGroup, 0.78); }
+  }
+  // the replay probe's rate by tier: every frame on high (the RTX desktops), every other on mid, every 4th on low (an iGPU: a face is a scene render)
+  const probeEvery = replayProbe ? (perfTier === 'high' ? 1 : perfTier === 'mid' ? 2 : 4) : probeStride;
+  if (carProbe && (replayProbe || !USE_WEBGPU) && driving && !mapMode && (frameNo % probeEvery) === 0) {
+    // the trees stay in a replay capture (instanced, a few draws): under a canopy the paint should show leaves, not open sky
+    const hideList: THREE.Object3D[] = replayProbe && perfTier !== 'low' ? [driving.car, spray.points, dust.points, aiGroup, trafficGroup, roofGroup] : [driving.car, spray.points, dust.points, forestGroup, scapeGroup, aiGroup, trafficGroup, roofGroup];
     if (simLayer?.group) hideList.push(simLayer.group);
     if (vegetation?.group) hideList.push(vegetation.group);
     if (grassField?.group) hideList.push(grassField.group);
-    if (carProbe.step(renderer, scene, probePos.set(driving.pos.x, driving.car.position.y + 1.1, driving.pos.z), hideList)) {
-      carProbe?.apply(driving.car, 0.85);
-      carProbe?.apply(aiGroup, 0.85);
-      carProbe?.apply(trafficGroup, 0.78);
+    const probeAt = replay.active ? driving.car.position : driving.pos;               // the replayed car, not where the live one was parked
+    if (carProbe.step(renderer, scene, probePos.set(probeAt.x, driving.car.position.y + 1.1, probeAt.z), hideList)) {
+      carProbe.apply(driving.car, 0.85);
+      carProbe.apply(aiGroup, 0.85);
+      carProbe.apply(trafficGroup, 0.78);
     }
   }
   if (!mapMode) {
@@ -10486,6 +11114,7 @@ function frame(now: number): void {
     if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); }
     spatialCuller.update(camera, renderer, false, baseCullView, tierCfg.cullShadowDist, shadowStride, sun);
   }
+  furnitureFreeze?.step(now);
   const __t3 = performance.now();
   frameProfiler.context = { mode: mapMode ? 'map' : driving ? 'drive' : 'review', weather: wx.name, camera: camera.position.toArray().map((v) => Math.round(v)) };
   // Update Downtown architectural building lighting waves, live LED marquee banners & live 3D race broadcast video walls!

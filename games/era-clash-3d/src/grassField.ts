@@ -7,6 +7,7 @@ import { uv, mix, color, time, sin, positionLocal, vec3, attribute, float, textu
 import { camDist, cutAlpha, keep, fadeIn, fadeOut } from './core/lodFade';
 import { seasonU } from './core/seasonLook';
 import { windAt, localWindDir } from './core/wind';
+import { skipEmpty } from './core/perfKit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -100,7 +101,7 @@ export function buildGrassField(heightAt: (x: number, z: number) => number, gras
         n++;
       }
     });
-    mesh.count = n;
+    mesh.count = n; skipEmpty(mesh);   // empty tiles (the town, the woods) cost no per-object work
     mesh.instanceMatrix.needsUpdate = true; ph.needsUpdate = true; ti.needsUpdate = true; wa.needsUpdate = true;
     mesh.computeBoundingSphere();
   }
@@ -136,7 +137,7 @@ export function buildGrassField(heightAt: (x: number, z: number) => number, gras
         const [x, z] = key.split(',').map(Number); t.cx = x; t.cz = z;
         // until refilled, a recycled tile shows nothing (not its old blades in the wrong place)
         const qi = queue.indexOf(t); if (qi >= 0) queue.splice(qi, 1);
-        if (first) fill(t); else { t.mesh.count = 0; queue.push(t); }
+        if (first) fill(t); else { t.mesh.count = 0; skipEmpty(t.mesh); queue.push(t); }
       }
       // the tile underfoot first
       queue.sort((a, b) => Math.hypot(a.cx - cx, a.cz - cz) - Math.hypot(b.cx - cx, b.cz - cz));
@@ -196,7 +197,7 @@ function tuftLayer(group: THREE.Group, heightAt: (x: number, z: number) => numbe
     const g = geo.clone();
     g.setAttribute('aWind', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
     const mesh = new THREE.InstancedMesh(g, mat, cap);
-    mesh.count = 0; mesh.castShadow = false; mesh.receiveShadow = true;
+    mesh.count = 0; skipEmpty(mesh); mesh.castShadow = false; mesh.receiveShadow = true;
     group.add(mesh); tiles.push({ mesh, cx: 1e9, cz: 1e9 });
   }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
@@ -212,7 +213,7 @@ function tuftLayer(group: THREE.Group, heightAt: (x: number, z: number) => numbe
         m4.compose(p, q, s); t.mesh.setMatrixAt(n, m4); wa.setXYZ(n, x, z, yaw); n++;
       });
     }
-    t.mesh.count = n; t.mesh.instanceMatrix.needsUpdate = true; wa.needsUpdate = true; t.mesh.computeBoundingSphere();
+    t.mesh.count = n; skipEmpty(t.mesh); t.mesh.instanceMatrix.needsUpdate = true; wa.needsUpdate = true; t.mesh.computeBoundingSphere();
   }
   let ccx = 1e9, ccz = 1e9, first = true;
   const queue: T[] = [];
@@ -230,7 +231,7 @@ function tuftLayer(group: THREE.Group, heightAt: (x: number, z: number) => numbe
         const t = free.pop(); if (!t) break;
         const [x, z] = key.split(',').map(Number); t.cx = x; t.cz = z;
         const qi = queue.indexOf(t); if (qi >= 0) queue.splice(qi, 1);
-        if (first) fill(t); else { t.mesh.count = 0; queue.push(t); }
+        if (first) fill(t); else { t.mesh.count = 0; skipEmpty(t.mesh); queue.push(t); }
       }
       queue.sort((a, b) => Math.hypot(a.cx - cx, a.cz - cz) - Math.hypot(b.cx - cx, b.cz - cz));
       first = false;

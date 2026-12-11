@@ -20,7 +20,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { QUEST_CUES, type Cue } from '../../data/gameScores/kithQuest';
 
-const OUT = path.resolve('public/kith-party/quest-music');
+const OUT = path.resolve(process.env.KITHQUEST_AUDIO_OUT || 'public/kith-party/quest-music');
 const CACHE = process.env.KITHQUEST_AUDIO_CACHE || (fs.existsSync('D:/Plajah Runtime') ? 'D:/Plajah Runtime/cache/kith-quest-audio' : path.join(os.tmpdir(), 'kith-quest-audio'));
 const BOUNCE = path.join(CACHE, 'bounce');
 const ANCHOR = 0.05; // renderGroove's lead-in before beat 0
@@ -89,7 +89,7 @@ function master(L: Float32Array, R: Float32Array, targetLufs: number, sr: number
 }
 
 /** Integrated loudness per mood (LUFS) — the council's targets. */
-const LUFS_TARGET: Record<string, number> = { calm: -19, title: -16, energy: -16, danger: -17.5, fear: -17.5, battle: -15, clear: -15, gameover: -16 };
+const LUFS_TARGET: Record<string, number> = { calm: -19, title: -16, energy: -16, danger: -17.5, fear: -17.5, battle: -15, hush: -15, clear: -15, gameover: -16 };
 const targetFor = (c: Cue) => LUFS_TARGET[c.id.split('-')[0]] ?? -17;
 
 /* ── The Lyria bed (hybrid score, Kenne 2026-11-13) ─────────────────────────────────────────
@@ -115,7 +115,7 @@ function readBed(id: string, sr: number, len: number): { L: Float32Array; R: Flo
 }
 function layBed(c: Cue, L: Float32Array, R: Float32Array, sr: number): string {
   const rel = BED_REL[c.id.split('-')[0]];
-  if (rel === undefined) return '';
+  if (rel === undefined || process.env.KITHQUEST_NO_BED) return ''; // the FAST-engine score is all instruments, no bed
   const bed = readBed(c.id, sr, L.length);
   if (!bed) return ' (no bed)';
   const g = Math.pow(10, (lufs(L, R, sr) + rel - lufs(bed.L, bed.R, sr)) / 20);

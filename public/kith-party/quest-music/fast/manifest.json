@@ -1,0 +1,241 @@
+{
+ "title": {
+  "title": "The Lantern Road",
+  "file": "title.mp3",
+  "loop": true,
+  "bpm": 108,
+  "duration": 71.71110416666667,
+  "loopStart": 0.3,
+  "loopEnd": 71.41110416666666
+ },
+ "calm-glowmoss": {
+  "title": "Glowmoss Lullaby",
+  "file": "calm-glowmoss.mp3",
+  "loop": true,
+  "bpm": 64,
+  "duration": 90.6,
+  "loopStart": 0.3,
+  "loopEnd": 90.3
+ },
+ "calm-cascade": {
+  "title": "Cascade Lullaby",
+  "file": "calm-cascade.mp3",
+  "loop": true,
+  "bpm": 72,
+  "duration": 80.6,
+  "loopStart": 0.3,
+  "loopEnd": 80.3
+ },
+ "calm-keep": {
+  "title": "Lanternkeep Lullaby",
+  "file": "calm-keep.mp3",
+  "loop": true,
+  "bpm": 58,
+  "duration": 99.91035416666666,
+  "loopStart": 0.3,
+  "loopEnd": 99.61035416666667
+ },
+ "energy-glowmoss": {
+  "title": "Glowmoss Gallop",
+  "file": "energy-glowmoss.mp3",
+  "loop": true,
+  "bpm": 138,
+  "duration": 42.339125,
+  "loopStart": 0.3,
+  "loopEnd": 42.039125
+ },
+ "energy-cascade": {
+  "title": "Cascade Gallop",
+  "file": "energy-cascade.mp3",
+  "loop": true,
+  "bpm": 144,
+  "duration": 40.6,
+  "loopStart": 0.3,
+  "loopEnd": 40.3
+ },
+ "energy-keep": {
+  "title": "Lanternkeep Gallop",
+  "file": "energy-keep.mp3",
+  "loop": true,
+  "bpm": 132,
+  "duration": 44.236354166666665,
+  "loopStart": 0.3,
+  "loopEnd": 43.93635416666666
+ },
+ "danger": {
+  "title": "Thorns in the Dark",
+  "file": "danger.mp3",
+  "loop": true,
+  "bpm": 63,
+  "duration": 46.31429166666667,
+  "loopStart": 0.3,
+  "loopEnd": 46.014291666666665
+ },
+ "fear": {
+  "title": "One Petal Left",
+  "file": "fear.mp3",
+  "loop": true,
+  "bpm": 84,
+  "duration": 46.31429166666667,
+  "loopStart": 0.3,
+  "loopEnd": 46.014291666666665
+ },
+ "battle": {
+  "title": "The Hollow Warden",
+  "file": "battle.mp3",
+  "loop": true,
+  "bpm": 160,
+  "duration": 36.6,
+  "loopStart": 0.3,
+  "loopEnd": 36.3
+ },
+ "clear": {
+  "title": "Lantern Lit",
+  "file": "clear.mp3",
+  "loop": false,
+  "bpm": 132,
+  "duration": 6.708895833333333
+ },
+ "gameover": {
+  "title": "The Lantern Dims",
+  "file": "gameover.mp3",
+  "loop": false,
+  "bpm": 72,
+  "duration": 14.630229166666666
+ },
+ "calm-lagoon": {
+  "title": "Tidepearl Lullaby",
+  "file": "calm-lagoon.mp3",
+  "loop": true,
+  "bpm": 66,
+  "duration": 87.87272916666667,
+  "loopStart": 0.3,
+  "loopEnd": 87.57272916666666
+ },
+ "energy-lagoon": {
+  "title": "Tidepearl Gallop",
+  "file": "energy-lagoon.mp3",
+  "loop": true,
+  "bpm": 140,
+  "duration": 41.74285416666667,
+  "loopStart": 0.3,
+  "loopEnd": 41.44285416666666
+ },
+ "calm-frost": {
+  "title": "Frostfern Lullaby",
+  "file": "calm-frost.mp3",
+  "loop": true,
+  "bpm": 60,
+  "duration": 96.6,
+  "loopStart": 0.3,
+  "loopEnd": 96.3
+ },
+ "energy-frost": {
+  "title": "Frostfern Gallop",
+  "file": "energy-frost.mp3",
+  "loop": true,
+  "bpm": 136,
+  "duration": 42.9529375,
+  "loopStart": 0.3,
+  "loopEnd": 42.6529375
+ },
+ "calm-orchard": {
+  "title": "Clockwork Orchard Lullaby",
+  "file": "calm-orchard.mp3",
+  "loop": true,
+  "bpm": 70,
+  "duration": 82.88570833333333,
+  "loopStart": 0.3,
+  "loopEnd": 82.58570833333333
+ },
+ "energy-orchard": {
+  "title": "Clockwork Orchard Gallop",
+  "file": "energy-orchard.mp3",
+  "loop": true,
+  "bpm": 144,
+  "duration": 40.6,
+  "loopStart": 0.3,
+  "loopEnd": 40.3
+ },
+ "calm-dream": {
+  "title": "Dreamtide Lullaby",
+  "file": "calm-dream.mp3",
+  "loop": true,
+  "bpm": 56,
+  "duration": 103.45714583333333,
+  "loopStart": 0.3,
+  "loopEnd": 103.15714583333333
+ },
+ "energy-dream": {
+  "title": "Dreamtide Gallop",
+  "file": "energy-dream.mp3",
+  "loop": true,
+  "bpm": 126,
+  "duration": 46.31429166666667,
+  "loopStart": 0.3,
+  "loopEnd": 46.014291666666665
+ },
+ "calm-ember": {
+  "title": "Emberforge Lullaby",
+  "file": "calm-ember.mp3",
+  "loop": true,
+  "bpm": 62,
+  "duration": 93.50322916666667,
+  "loopStart": 0.3,
+  "loopEnd": 93.20322916666666
+ },
+ "energy-ember": {
+  "title": "Emberforge Gallop",
+  "file": "energy-ember.mp3",
+  "loop": true,
+  "bpm": 132,
+  "duration": 44.236354166666665,
+  "loopStart": 0.3,
+  "loopEnd": 43.93635416666666
+ },
+ "calm-cloud": {
+  "title": "Cloudharp Lullaby",
+  "file": "calm-cloud.mp3",
+  "loop": true,
+  "bpm": 68,
+  "duration": 85.305875,
+  "loopStart": 0.3,
+  "loopEnd": 85.005875
+ },
+ "energy-cloud": {
+  "title": "Cloudharp Gallop",
+  "file": "energy-cloud.mp3",
+  "loop": true,
+  "bpm": 142,
+  "duration": 41.163375,
+  "loopStart": 0.3,
+  "loopEnd": 40.863375
+ },
+ "calm-heart": {
+  "title": "Heartflame Lullaby",
+  "file": "calm-heart.mp3",
+  "loop": true,
+  "bpm": 60,
+  "duration": 96.6,
+  "loopStart": 0.3,
+  "loopEnd": 96.3
+ },
+ "energy-heart": {
+  "title": "Heartflame Gallop",
+  "file": "energy-heart.mp3",
+  "loop": true,
+  "bpm": 138,
+  "duration": 42.339125,
+  "loopStart": 0.3,
+  "loopEnd": 42.039125
+ },
+ "hush": {
+  "title": "The Hush",
+  "file": "hush.mp3",
+  "loop": true,
+  "bpm": 152,
+  "duration": 38.494729166666666,
+  "loopStart": 0.3,
+  "loopEnd": 38.19472916666666
+ }
+}

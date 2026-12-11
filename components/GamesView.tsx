@@ -8,8 +8,10 @@ import ChipRail from './ui/ChipRail';
 import { ERA_CLASH_GAME } from '../packages/first-party-games/games/era-clash/registry';
 import { PLAJAH_GAMES_CATALOG, getPlajahGameById, type PlajahGameEntry } from '../data/plajahGamesCatalog';
 import { takePendingPlayGame, PLAY_GAME_EVENT } from './ads/GameRailCard';
+import { inviteCodeFromUrl, takePendingJoin, JOIN_GAME_EVENT } from '../services/gamerNet/gameInvite';
 import type { GameId as KithGameId } from './kithParty/catalog';
 import { gamer, failed, isSignedIn, type GamerProfile } from '../services/gamerNet/client';
+import { useBackLayer } from '../hooks/useBackLayer';
 const KithParty = React.lazy(() => import('./kithParty/KithParty'));
 const EraClashFrame = React.lazy(() => import('./games/EraClashFrame'));
 const EraClash3DFrame = React.lazy(() => import('./games/EraClash3DFrame'));
@@ -64,6 +66,7 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
   const [iframeGame, setIframeGame] = useState<{ url: string; title: string; id: string } | null>(null);
   const [showTtt, setShowTtt] = useState(false);
   const [tableGameId, setTableGameId] = useState<string | null>(null);
+  const [tableJoinCode, setTableJoinCode] = useState<string | undefined>(undefined);
   const [liveGameKind, setLiveGameKind] = useState<null | 'pick' | 'sketch' | 'trivia' | 'crowd' | 'impostor'>(null);
   const [selectedDetailGame, setSelectedDetailGame] = useState<PlajahGameEntry | null>(null);
   const [gamerProfile, setGamerProfile] = useState<GamerProfile | null>(null);
@@ -180,6 +183,31 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
     return () => window.removeEventListener(PLAY_GAME_EVENT, onReq);
   }, []);
 
+  // Game invites (a /play/CODE link, ?join=CODE, a chat Join card or a post) open the table and seat
+  // this player. The game comes with the card; a bare link asks the server which game the code is for.
+  useEffect(() => {
+    let alive = true;
+    const open = async (code: string, game?: string) => {
+      let id = game;
+      if (!id) { const r = await gamer.invitePeek(code); id = failed(r) ? '' : r.game; }
+      if (!alive) return;
+      if (!id) { window.alert('That game invite has expired. Ask your friend to send a new one.'); return; }
+      setSelectedDetailGame(null); setTableJoinCode(code); setTableGameId(id);
+    };
+    try {
+      const fromUrl = inviteCodeFromUrl();
+      if (fromUrl) {
+        void open(fromUrl);
+        // Leave the address bar on Games so a reload doesn't re-join.
+        window.history.replaceState(window.history.state, '', '/?view=games');
+      }
+    } catch { /* no URL access */ }
+    const pend = takePendingJoin(); if (pend) void open(pend.code, pend.game || undefined);
+    const onReq = () => { const p = takePendingJoin(); if (p) void open(p.code, p.game || undefined); };
+    window.addEventListener(JOIN_GAME_EVENT, onReq);
+    return () => { alive = false; window.removeEventListener(JOIN_GAME_EVENT, onReq); };
+  }, []);
+
   const launchCatalogGame = (entry: PlajahGameEntry) => {
     logPlay(entry);
     switch (entry.launch.type) {
@@ -190,11 +218,23 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
       case 'iframe': setIframeGame({ url: entry.launch.url, title: entry.launch.title, id: entry.id }); break;
       case 'kith-party': setKithInitialGame(entry.launch.gameId); setShowKithParty(true); break;
       case 'cyber-ttt': setShowTtt(true); break;
-      case 'table': setTableGameId(entry.launch.gameId); break;
+      case 'table': setTableJoinCode(undefined); setTableGameId(entry.launch.gameId); break;
       case 'live-game': setLiveGameKind(entry.launch.kind); break;
     }
   };
   launchRef.current = launchCatalogGame;
+
+  // Android Back inside the arcade steps back one screen at a time — out of the game to the
+  // arcade, out of a game's detail page, then back to the Home tab — before the Games view
+  // itself is left. A game's own menus register their own layers above these.
+  const gameOpen = !!(tableGameId || showTtt || liveGameKind || showEraClash || iframeGame || showEraClash3d || showFirstlight || showRavencrest || showKithParty);
+  useBackLayer(activeTab !== 'HOME_BASE' && !gameOpen, () => setActiveTab('HOME_BASE'));
+  useBackLayer(!!selectedDetailGame && !gameOpen, () => setSelectedDetailGame(null));
+  useBackLayer(gameOpen, () => {
+    setTableGameId(null); setShowTtt(false); setLiveGameKind(null); setShowEraClash(false);
+    setIframeGame(null); setShowEraClash3d(false); setShowFirstlight(false); setShowRavencrest(false);
+    setShowKithParty(false); setKithInitialGame(undefined);
+  });
 
   const handleLaunchGame = async (game: Game) => {
     if (isTicTacToe(game)) { setShowTtt(true); return; }
@@ -211,7 +251,7 @@ const GamesView: React.FC<GamesViewProps> = ({ onBack, onSelectGame, onLaunchFse
 
   if (tableGameId) return (
     <React.Suspense fallback={<div className="p-8">Loading…</div>}>
-      <TableGame gameId={tableGameId} onExit={() => setTableGameId(null)} onOpenLeaderboard={() => { setTableGameId(null); setActiveTab('LEADERBOARDS'); }} />
+      <TableGame key={`${tableGameId}:${tableJoinCode ?? ''}`} gameId={tableGameId} joinCode={tableJoinCode} onExit={() => { setTableGameId(null); setTableJoinCode(undefined); }} onOpenLeaderboard={() => { setTableGameId(null); setActiveTab('LEADERBOARDS'); }} />
     </React.Suspense>
   );
   if (showTtt) return (

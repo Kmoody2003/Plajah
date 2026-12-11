@@ -20,6 +20,7 @@ import {lyriaMusic,type LyriaStatus} from './lyriaMusic';
 import {vocaAnswer} from './race';
 import {useKithPlay,placeOf,placeKey} from './playthrough';
 import {WordChallenge,lexiconPool,pickLexiconWord,pickRaceWord,primeMic,recordRaceWord,setVocaPref,setWordSourcePref,vocaBlocker,vocaPref,vocaReader,wordSourcePref,type ChallengeView,type RaceWord,type WordSource} from './vocaBoost';
+import {useBackLayer} from '../../hooks/useBackLayer';
 type Scores=Partial<Record<GameId,number>>;
 function readScores():Scores {try{const saved=JSON.parse(localStorage.getItem('kith-party-best-v1')||'{}');return Object.fromEntries(GAMES.filter(g=>Number.isFinite(saved?.[g.id])&&saved[g.id]>=0).map(g=>[g.id,saved[g.id]]));}catch{return {};}}
 const Art=({id,className=''}:{id:string;className?:string})=><img className={className} src={portrait(characterById(id))} alt={characterById(id).name} draggable={false}/>;
@@ -55,6 +56,12 @@ export default function KithParty({onBack,profile,uid,initialGame,initialCourse}
  const gesture=()=>{if(gameAudio.unlock()){audioReady.current=true;if(screenRef.current!=='play')gameAudio.playTrack('menu');}};
  useEffect(()=>{if(audioReady.current&&screen!=='play')gameAudio.playTrack('menu');},[screen]);
  useEffect(()=>()=>{gameAudio.stopMusic();},[]);
+ // Android Back walks back through Kith's own screens: play → setup → gallery. Setup is the root
+ // when the arcade launched straight into a game, so Back there leaves to the Games page instead.
+ const setupIsRoot=!!(initialGame||launchCourse);
+ useBackLayer(screen==='play',()=>setScreen('setup'));
+ useBackLayer(screen==='setup'&&!setupIsRoot,()=>setScreen('gallery'));
+ useBackLayer(help,()=>setHelp(false));
  useEffect(()=>{if(!help)return;const handle=(e:KeyboardEvent)=>{if(e.key==='Escape'){setHelp(false);return;}if(e.key==='Tab'){const buttons=[...document.querySelectorAll<HTMLButtonElement>('.kp-modal button')];const first=buttons[0],last=buttons[buttons.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};window.addEventListener('keydown',handle);return()=>window.removeEventListener('keydown',handle);},[help]);
  const setup=(id:GameId,cupMode=false)=>{gameAudio.uiClick();setGame(id);setCup(cupMode);setRound(0);setTotals([0,0]);setScreen('setup');};
  const record=(state:State)=>{const best=state.players.filter(p=>p.human).reduce((a,p)=>Math.max(a,state.game==='circuit'&&p.finish!==null?Math.round(p.finish*1000):p.score),0);setScores(prev=>{const old=prev[state.game];const score=state.game==='circuit'?Math.min(old||Infinity,...state.players.filter(p=>p.human&&p.finish!==null).map(p=>Math.round(p.finish!*1000))):Math.max(old||0,best);if(!Number.isFinite(score))return prev;const next={...prev,[state.game]:score};try{localStorage.setItem('kith-party-best-v1',JSON.stringify(next));}catch{}return next;});if(cup){const ranked=standings(state);setTotals(t=>t.map((v,i)=>v+(state.players[i]?.human?[10,7,4,2][ranked.findIndex(p=>p.index===i)]||0:0)));}};

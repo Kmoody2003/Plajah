@@ -231,10 +231,18 @@ export class EzTreeField {
             // Natural botanical variation per tree (warm sunlit olive vs deep forest emerald) + interior crown depth shading
             vec3 warmTint = vec3(1.10, 1.04, 0.84);
             vec3 coolTint = vec3(0.84, 1.02, 0.90);
-            diffuseColor.rgb *= mix(coolTint, warmTint, vTreeRand) * mix(0.62, 1.12, smoothstep(0.18, 0.95, vCrownAO * 0.65 + vTreeH * 0.35));`)
+            diffuseColor.rgb *= mix(coolTint, warmTint, vTreeRand) * mix(0.74, 1.12, smoothstep(0.18, 0.95, vCrownAO * 0.65 + vTreeH * 0.35));`)
+            .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            // The vertex normal here is the smoothed crown-out field, not the card's own facing, so a back face must NOT flip it: DOUBLE_SIDED
+            // turned every card seen from its back (half of them, and most of them looking up from below) inward, into black slabs.
+            // Undo that flip (the normal map's tilt rides along), then lean a little toward the sky like the distant cards.
+            #ifdef DOUBLE_SIDED
+            normal *= faceDirection;
+            #endif
+            normal = normalize(normal + normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz) * 0.35);`)
             .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
             // Volumetric canopy interior AO + warm golden backlit leaf translucency
-            float aoCrown = mix(0.46, 1.04, clamp(vCrownAO * 0.60 + vTreeH * 0.48, 0.0, 1.0));
+            float aoCrown = mix(0.64, 1.04, clamp(vCrownAO * 0.60 + vTreeH * 0.48, 0.0, 1.0));
             reflectedLight.indirectDiffuse *= aoCrown;
             #if NUM_DIR_LIGHTS > 0
             {
@@ -244,6 +252,10 @@ export class EzTreeField {
               float topMask = 0.38 + 0.62 * vTreeH;
               vec3 sssTint = diffuseColor.rgb * vec3(1.32, 1.24, 0.62);
               reflectedLight.directDiffuse += sssTint * directionalLights[0].color * (0.08 + 0.56 * back) * topMask * aoCrown;
+              // diffuse transmission through the leaf: the side facing away from the sun (the crown's underside seen from the road) glows
+              // yellow-green with light passed through, plus a small daylight floor, so no leaf goes near-black
+              float transK = clamp(dot(-normal, lDir), 0.0, 1.0);
+              reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.95, 1.12, 0.52) * directionalLights[0].color * (0.03 + 0.12 * transK);
             }
             #endif`);
         } else {
@@ -255,7 +267,7 @@ export class EzTreeField {
             diffuseColor.rgb *= mix(0.56, 1.0, smoothstep(0.0, 0.14, vTreeH));`);
         }
       };
-      m.customProgramCacheKey = () => 'ezsway-' + key + '-v5';
+      m.customProgramCacheKey = () => 'ezsway-' + key + '-v6';
     };
     const tslCtx = getRegionTslContext();
     if (tslCtx) {

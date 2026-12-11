@@ -121,7 +121,9 @@ export function goldenHour(o: {
   const GOLD = { sun: C(0xffb978), sunI: 4.2, hemi: C(0xa8b8d0), hemiG: C(0x9a6a40), hemiI: 0.55, amb: C(0x8a96b0), ambI: 0.12, env: 0.7 };
   const DAY = { sun: C(0xfff0dc), sunI: 3.6, hemi: C(0xb8cde8), hemiG: C(0x8a7a5a), hemiI: 0.95, amb: C(0x9aa6bc), ambI: 0.16, env: 0.95 };
   const LOW = { sun: C(0xff8a50), sunI: 2.6, hemi: C(0x8a90b0), hemiG: C(0x6a4a3a), hemiI: 0.5, amb: C(0x6a7090), ambI: 0.14, env: 0.45 };
-  const NIGHT = { sun: C(0x9ab0e0), sunI: 0.42, hemi: C(0x2a3858), hemiG: C(0x14161e), hemiI: 0.42, amb: C(0x26324e), ambI: 0.2, env: 0.12 };
+  // 12-10 playtest: "at night we can't see much of anything". A brighter moon key and fill: still clearly night (cool,
+  // low, long shadows) but shapes and faces read. The camera-side hero key (main.ts) does the rest close up.
+  const NIGHT = { sun: C(0xa4b8e6), sunI: 0.8, hemi: C(0x34446a), hemiG: C(0x1a1d28), hemiI: 0.58, amb: C(0x2e3a5a), ambI: 0.28, env: 0.2 };
   const RAID = { sun: C(0xff7a48), hemi: C(0x52607e), hemiG: C(0x3a2a22), amb: C(0x2a3450) };
   const st = { raid: 0, elevDeg: THREE.MathUtils.radToDeg(e0), azDeg: 0, cloud: 0, precip: 0 };
   const tmp = { a: new THREE.Color(), b: new THREE.Color() };
@@ -139,7 +141,7 @@ export function goldenHour(o: {
     Lt = mixL(Lt, LOW, low * (1 - night));
     Lt = mixL(Lt, NIGHT, night);
     const cl = st.cloud;
-    Lt.sunI *= 1 - 0.78 * cl; Lt.hemiI *= 1 + 0.35 * cl * (1 - night); Lt.env *= 1 - 0.35 * cl;
+    Lt.sunI *= 1 - 0.78 * cl * (1 - 0.45 * night);   // cloud by night dims the moon less, or a rainy night goes black Lt.hemiI *= 1 + 0.35 * cl * (1 - night); Lt.env *= 1 - 0.35 * cl;
     Lt.hemi.lerp(tmp.a.set(0x9aa2ac).multiplyScalar(1 - 0.75 * night), cl * 0.7);
     const r = st.raid;
     sun.color.copy(Lt.sun).lerp(RAID.sun, r * 0.6); sun.intensity = Lt.sunI * (1 - 0.55 * r);
@@ -169,6 +171,10 @@ export function goldenHour(o: {
     setRaid(k: number) { st.raid = THREE.MathUtils.clamp(k, 0, 1); apply(); },
     /** The hour's sun (elevation, degrees off the evening azimuth), cloud cover and precipitation (core/climate.ts). */
     setClimate(c: { elevDeg: number; azDeg: number; cloud: number; precip: number }) { Object.assign(st, c); apply(); },
+    /** 0 the sun up … 1 full night (for lights that only work at night). */
+    get night() { return nightU.value as number; },
+    /** 0 clear … 1 overcast. */
+    get cloud() { return cloudU.value as number; },
   };
 }
 

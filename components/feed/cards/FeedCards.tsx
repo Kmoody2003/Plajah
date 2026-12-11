@@ -20,6 +20,10 @@ import { UserAvatar } from '../../avatar/UserAvatar';
 import React from 'react';
 import { Radio, Disc3, Play, Users, BarChart3, CalendarClock, Swords, Trophy, Activity } from 'lucide-react';
 import FeedCardFrame from './FeedCardFrame';
+import {
+  GameSpotlightCard, ChoraPlaylistCard, ReelloPickCard, CinemaPickCard, LoreaReadCard, TeachInviteCard, SneakPeekCard,
+  MuseumPieceCard, ConservatoryEarCard, FactoidCard,
+} from './SpotlightCards';
 import HistoryMomentPulseCard from '../../HistoryMomentPulseCard';
 import { LoreaNuggetView } from '../../lorea/exhibits/LoreaNugget';
 import { dailyNuggets, useLoreaDepth, useLoreaExhibits } from '../../../services/loreaExhibits/loreaExhibitStore';
@@ -247,6 +251,16 @@ export const FeedCard: React.FC<{
     case 'SPORTS_MOMENT': return <SportsMomentCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
     case 'HISTORY_MOMENT': return <HistoryMomentCard item={item} onOpen={onOpen} />;
     case 'LOREA_NUGGET': return <LoreaNuggetFeedCard item={item} />;
+    case 'GAME_SPOTLIGHT': return <GameSpotlightCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'CHORA_PLAYLIST': return <ChoraPlaylistCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'REELLO_PICK': return <ReelloPickCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'CINEMA_PICK': return <CinemaPickCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'LOREA_READ': return <LoreaReadCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'TEACH_INVITE': return <TeachInviteCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'SNEAK_PEEK': return <SneakPeekCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'MUSEUM_PIECE': return <MuseumPieceCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'CONSERVATORY_EAR': return <ConservatoryEarCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
+    case 'FACTOID': return <FactoidCard item={item} onOpen={onOpen} onDismiss={onDismiss} />;
     default: return null;
   }
 };

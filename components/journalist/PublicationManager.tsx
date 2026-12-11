@@ -7,8 +7,9 @@ import { slugify, mastheadProblems } from '../../services/journalist/publication
 import type { PressCredential, Publication } from '../../services/journalist/types';
 import { useNewsroomList } from './useNewsroom';
 import { passportIdFor } from '../../services/creatorPassport';
+import { OutletPricingEditor } from './OutletPricingEditor';
 
-const ACCESS_LABEL: Record<Publication['access'], string> = { FREE: 'Free to read', SUBSCRIBERS: 'Subscribers (Plajah+ / creator subscription)', PAID_ISSUES: 'Paid issues (buy-to-own)' };
+const ACCESS_LABEL: Record<Publication['access'], string> = { FREE: 'Free to read', SUBSCRIBERS: 'Memberships (your own prices)', PAID_ISSUES: 'Paid issues (buy-to-own)' };
 
 export const PublicationManager: React.FC<{ orgId?: string }> = ({ orgId }) => {
   const pubs = useNewsroomList<Publication>('publications', orgId);
@@ -79,9 +80,10 @@ export const PublicationManager: React.FC<{ orgId?: string }> = ({ orgId }) => {
                   ? <Chip key={a} title="Not wired yet" style={{ opacity: 0.5 }}>{ACCESS_LABEL[a]} (not available yet)</Chip>
                   : <Chip key={a} interactive selected={publication.access === a} onClick={() => upd({ access: a })}>{ACCESS_LABEL[a]}</Chip>)}
               </div>
-              {publication.access === 'SUBSCRIBERS' && <p className="text-xs opacity-70">Uses Plajah+ and creator subscriptions. Readers without an active subscription see the summary and a subscribe prompt; the RSS feed carries the summary only for locked articles.</p>}
+              {publication.access === 'SUBSCRIBERS' && <p className="text-xs opacity-70">Mark stories "Members only" when you publish them. Members read the whole story; everyone else sees the headline, deck and first two paragraphs with your join card. Feeds carry the summary only.</p>}
+              {publication.access === 'SUBSCRIBERS' && <OutletPricingEditor publicationId={publication.id} outletName={publication.name || 'This outlet'} />}
               {publication.access === 'PAID_ISSUES' && <p className="text-xs" style={{ color: '#FF8C00' }}>Paid issues are not wired. BuyToOwn and the server purchase route support film, book, album and track only; selling an issue needs an 'issue' kind added server-side. Until then, use Subscribers.</p>}
-              <p className="text-[11px]" style={{ color: '#FF8C00' }}>Paywall enforcement is soft: locked article bodies are hidden by the app and left out of feeds, but the article text is still readable by anyone who queries the database directly. Do not put content here that must stay secret.</p>
+              <p className="text-[11px] opacity-60">Members-only text is stored on Plajah's server, not in the public article, and is sent only to readers the server lets in: members, the author, and this outlet's staff.</p>
             </div>
 
             {problems.length > 0 && <ul className="text-xs list-disc pl-5" style={{ color: '#FF8C00' }}>{problems.map(p => <li key={p}>{p}</li>)}</ul>}

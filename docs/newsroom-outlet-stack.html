@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plajah Newsroom — Outlet Stack + Tutto Editions</title>
+<meta name="claude:search" content="A product design document for a newsroom and digital magazine publishing stack: a capability map, a prioritised feature set, a 24/7 news channel, podcasts and livestream plan, a roadmap and open decisions. It shows how one story can read as a web article, a designed magazine spread or a phone reflow. Dark glass cards with purple and magenta accents. Resembles a CMS spec or editorial platform blueprint.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;700;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,700;1,8..60,400&display=swap">
+<style>
+/* Plajah design language — tokens mirror styles/plajah-ds.css */
+:root{
+  --pj-purple:#6B0099;--pj-magenta:#D40055;--pj-orange:#FF8C00;--pj-cyan:#00DAF3;--pj-lilac:#D0BCFF;
+  --pj-success:#06D6A0;--pj-warning:#F59E0B;--pj-danger:#EF4444;
+  --pj-grad-brand:linear-gradient(135deg,var(--pj-purple) 0%,var(--pj-magenta) 100%);
+  --pj-grad-warm:linear-gradient(135deg,var(--pj-purple) 0%,var(--pj-magenta) 55%,var(--pj-orange) 100%);
+  --pj-grad-spatial:linear-gradient(135deg,var(--pj-purple) 0%,var(--pj-cyan) 100%);
+  --pj-glow-brand:0 6px 22px rgba(212,0,85,.34);
+  --bg:#020202;--fg:#F4F1F8;--muted:rgba(244,241,248,.62);--faint:rgba(244,241,248,.42);
+  --g1:rgba(255,255,255,.04);--g2:rgba(255,255,255,.07);--g3:rgba(255,255,255,.10);--g4:rgba(255,255,255,.14);
+  --line:rgba(255,255,255,.09);--line-strong:rgba(255,255,255,.15);
+  --ok-bg:rgba(6,214,160,.14);--part-bg:rgba(245,158,11,.14);--miss-bg:rgba(239,68,68,.14);--info-bg:rgba(0,218,243,.12);
+  --ok-fg:#06D6A0;--part-fg:#F5B544;--miss-fg:#FF7A7A;--info-fg:#00DAF3;
+  --paper:#F6F1E7;--ink:#17121C;
+  --display:"Outfit",system-ui,sans-serif;--body:"Inter",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace;--serif:"Source Serif 4",Georgia,serif;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
+  --bg:#FAF8FC;--fg:#16101C;--muted:rgba(22,16,28,.64);--faint:rgba(22,16,28,.45);
+  --g1:rgba(22,16,28,.03);--g2:rgba(22,16,28,.05);--g3:rgba(22,16,28,.08);--g4:rgba(22,16,28,.11);
+  --line:rgba(22,16,28,.10);--line-strong:rgba(22,16,28,.18);
+  --ok-fg:#05886A;--part-fg:#A86A00;--miss-fg:#C42B2B;--info-fg:#007C8C;color-scheme:light}}
+*{box-sizing:border-box}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 var(--body);-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:-20% -10% auto -10%;height:70vh;background:radial-gradient(60% 60% at 20% 30%,rgba(107,0,153,.28),transparent 70%),radial-gradient(40% 50% at 85% 10%,rgba(212,0,85,.18),transparent 70%);pointer-events:none;z-index:0}
+a{color:inherit}
+.wrap{position:relative;z-index:1;max-width:1240px;margin:0 auto;padding:40px max(18px,env(safe-area-inset-right)) 96px max(18px,env(safe-area-inset-left));display:grid;grid-template-columns:210px minmax(0,1fr);gap:48px}
+nav.rail{position:sticky;top:24px;align-self:start;display:flex;flex-direction:column;gap:2px;font:600 13px var(--display)}
+nav.rail .k,.eye{font:700 11px var(--display);letter-spacing:.42em;text-transform:uppercase;color:var(--pj-orange)}
+nav.rail .k{margin-bottom:10px}
+nav.rail a{color:var(--muted);text-decoration:none;padding:7px 14px;border-radius:9999px;transition:background .2s,color .2s}
+nav.rail a:hover,nav.rail a:focus-visible{background:var(--g2);color:var(--fg);outline:none}
+nav.rail a span{color:var(--faint);font:500 11px var(--mono);margin-right:8px}
+main{min-width:0}
+.glass{background:var(--g1);border:1px solid var(--line);border-radius:24px;backdrop-filter:blur(16px) saturate(180%);-webkit-backdrop-filter:blur(16px) saturate(180%)}
+/* hero */
+.hero{border-radius:36px;padding:48px 44px;background:linear-gradient(160deg,rgba(107,0,153,.30),rgba(212,0,85,.10) 55%,rgba(255,255,255,.02));border:1px solid var(--line-strong);overflow:hidden;position:relative}
+.hero h1{font:900 clamp(36px,6vw,68px)/1.0 var(--display);letter-spacing:-.035em;margin:14px 0 16px;text-wrap:balance}
+.hero h1 em{font-style:normal;background:var(--pj-grad-warm);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.lede{font-size:17px;color:var(--muted);max-width:62ch;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:9999px;background:var(--g2);border:1px solid var(--line);font:600 12px var(--display);color:var(--muted);white-space:nowrap}
+.cta{display:inline-flex;align-items:center;gap:8px;height:50px;padding:0 26px;border-radius:9999px;background:var(--pj-grad-brand);box-shadow:var(--pj-glow-brand);color:#fff;font:700 15px var(--display);text-decoration:none;margin-top:28px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:20px}
+.stat{padding:18px 20px}
+.stat b{display:block;font:800 34px/1 var(--display);letter-spacing:-.03em}
+.stat span{font-size:12.5px;color:var(--muted)}
+/* sections */
+section{margin-top:76px}
+h2{font:800 clamp(26px,3.4vw,38px)/1.1 var(--display);letter-spacing:-.025em;margin:10px 0 14px;text-wrap:balance}
+h3{font:700 19px/1.25 var(--display);letter-spacing:-.01em;margin:0 0 6px}
+p{max-width:72ch}
+.sub{color:var(--muted);margin:0 0 26px}
+.grid{display:grid;gap:14px}
+.g3{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.card{padding:22px 22px 20px}
+.card p{margin:6px 0 0;color:var(--muted);font-size:14px}
+.card .icon{width:40px;height:40px;border-radius:14px;display:grid;place-items:center;font:800 16px var(--display);margin-bottom:14px;color:#fff}
+.i-brand{background:var(--pj-grad-brand)}.i-warm{background:var(--pj-grad-warm)}.i-spatial{background:var(--pj-grad-spatial)}
+/* status badges */
+.b{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:9999px;font:700 10.5px var(--display);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.b::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.ok{background:var(--ok-bg);color:var(--ok-fg)}.part{background:var(--part-bg);color:var(--part-fg)}.miss{background:var(--miss-bg);color:var(--miss-fg)}.info{background:var(--info-bg);color:var(--info-fg)}
+.p0{background:rgba(212,0,85,.16);color:#FF5C93}.p1{background:rgba(255,140,0,.14);color:var(--pj-orange)}.p2{background:var(--g3);color:var(--muted)}
+.p0::before,.p1::before,.p2::before{display:none}
+/* capability map */
+.cap{padding:20px}
+.cap h3{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.cap ul{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.cap li{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;font-size:13.5px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.cap li:last-child{border-bottom:0;padding-bottom:0}
+.bar{height:6px;border-radius:9999px;background:var(--g3);overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;background:var(--pj-grad-brand)}
+/* tables */
+.tw{overflow-x:auto;border-radius:24px;border:1px solid var(--line);background:var(--g1)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:14px}
+th{font:700 11px var(--display);letter-spacing:.2em;text-transform:uppercase;color:var(--faint);text-align:left;padding:14px 18px;border-bottom:1px solid var(--line)}
+td{padding:13px 18px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td:first-child{font:700 14px var(--display);white-space:nowrap}
+td .muted{color:var(--muted)}
+.feat-group{margin-top:34px}
+.feat-group>.eye{display:block;margin-bottom:12px}
+/* editions mock */
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:22px}
+.mode{padding:18px;border-radius:24px;border:1px solid var(--line);background:var(--g1)}
+.mode b{font:800 17px var(--display)}
+.mode p{margin:4px 0 0;font-size:13px;color:var(--muted)}
+.renders{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,.62fr) minmax(0,1fr);gap:16px;align-items:end}
+.rlabel{font:700 11px var(--display);letter-spacing:.3em;text-transform:uppercase;color:var(--pj-orange);margin:12px 0 2px}
+.rnote{font-size:12.5px;color:var(--muted);margin:0}
+.spread{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:#bdb6a8;border-radius:10px;padding:2px;box-shadow:0 30px 60px -12px rgba(0,0,0,.6)}
+.page{background:var(--paper);color:var(--ink);aspect-ratio:8.5/11;padding:9%;font-family:var(--serif);position:relative;overflow:hidden}
+.page:first-child{border-radius:8px 0 0 8px}.page:last-child{border-radius:0 8px 8px 0}
+.kick{font:800 7px var(--display);letter-spacing:.3em;text-transform:uppercase;color:var(--pj-magenta)}
+.pgh{font:900 clamp(16px,2.3vw,26px)/.95 var(--display);letter-spacing:-.03em;margin:6px 0 6px}
+.dek{font:italic 400 clamp(7px,.8vw,9.5px)/1.3 var(--serif);color:#4a4150}
+.hero-img{margin-top:8%;height:46%;border-radius:3px;background:linear-gradient(135deg,#3a0d52,#a3124f 60%,#ff8c00)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:7%;height:100%}
+.lines{display:flex;flex-direction:column;gap:4.2%}
+.lines i{display:block;height:3px;border-radius:2px;background:rgba(23,18,28,.28)}
+.lines i.s{width:62%}
+.drop{font:900 22px/0.8 var(--serif);float:left;margin:2px 4px 0 0;color:var(--pj-purple)}
+.pull{border-top:2px solid var(--pj-magenta);border-bottom:2px solid var(--pj-magenta);padding:6% 0;margin:6% 0;font:italic 700 clamp(7px,.9vw,10px)/1.2 var(--serif);color:var(--pj-purple)}
+.fig{height:24%;border-radius:2px;background:linear-gradient(135deg,#00DAF3,#6B0099);margin:4% 0}
+.folio{position:absolute;bottom:4%;left:9%;right:9%;display:flex;justify-content:space-between;font:600 6px var(--display);letter-spacing:.2em;color:#8a8190;text-transform:uppercase}
+.phone{border-radius:28px;border:6px solid #1b1820;background:#0c0a10;aspect-ratio:390/780;padding:14px 10px;overflow:hidden;box-shadow:0 30px 60px -12px rgba(0,0,0,.6)}
+.phone .ph-h{font:900 14px/1 var(--display);letter-spacing:-.02em;color:#fff;margin:8px 0 6px}
+.phone .ph-k{font:800 6px var(--display);letter-spacing:.3em;color:var(--pj-orange);text-transform:uppercase}
+.phone .ph-img{height:26%;border-radius:10px;background:linear-gradient(135deg,#3a0d52,#a3124f 60%,#ff8c00);margin:8px 0}
+.phone .lines i{background:rgba(255,255,255,.25);height:3px}
+.phone .ph-toggle{display:flex;gap:4px;margin-bottom:6px}
+.phone .ph-toggle span{font:700 6.5px var(--display);padding:3px 7px;border-radius:9999px;background:rgba(255,255,255,.08);color:rgba(255,255,255,.6)}
+.phone .ph-toggle span.on{background:var(--pj-grad-brand);color:#fff}
+.html{border-radius:18px;border:1px solid var(--line);background:var(--g2);padding:14px 16px;font:11px/1.6 var(--mono);color:var(--muted);overflow:hidden}
+.html .t{color:#FF5C93}.html .a{color:var(--pj-cyan)}.html .s{color:var(--pj-success)}
+/* engine list */
+.eng{counter-reset:e;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:28px;padding:0;list-style:none}
+.eng li{counter-increment:e;padding:18px 20px 18px 62px;position:relative;border-radius:24px;border:1px solid var(--line);background:var(--g1);font-size:14px;color:var(--muted)}
+.eng li b{display:block;color:var(--fg);font:700 15.5px var(--display);margin-bottom:2px}
+.eng li::before{content:counter(e,decimal-leading-zero);position:absolute;left:18px;top:18px;font:800 15px var(--display);background:var(--pj-grad-warm);-webkit-background-clip:text;background-clip:text;color:transparent}
+.eng li.key{border-color:rgba(212,0,85,.45);background:linear-gradient(160deg,rgba(212,0,85,.10),var(--g1))}
+/* network guide mock */
+.tv{border-radius:24px;overflow:hidden;border:1px solid var(--line-strong);background:#07060a;color:#fff;box-shadow:0 30px 60px -12px rgba(0,0,0,.55)}
+.tv-screen{position:relative;aspect-ratio:16/6.2;background:radial-gradient(80% 90% at 30% 40%,rgba(107,0,153,.55),transparent 70%),linear-gradient(135deg,#1a0b24,#3a0d2c 60%,#2a1405)}
+.tv-live{position:absolute;top:14px;left:16px;display:flex;gap:8px;align-items:center;font:800 11px var(--display);letter-spacing:.14em}
+.tv-live i{width:8px;height:8px;border-radius:50%;background:#ff3b3b}
+.tv-ch{position:absolute;top:12px;right:16px;font:800 12px var(--display);opacity:.85}
+.tv-l3{position:absolute;left:16px;bottom:44px;max-width:70%}
+.tv-l3 b{display:block;font:900 clamp(16px,2.4vw,26px)/1.05 var(--display);letter-spacing:-.02em}
+.tv-l3 span{display:inline-block;margin-top:6px;font:700 11px var(--display);background:var(--pj-grad-brand);padding:3px 10px;border-radius:9999px}
+.tv-tick{position:absolute;left:0;right:0;bottom:0;height:32px;display:flex;align-items:center;gap:10px;background:rgba(0,0,0,.72);font:600 12px var(--body);white-space:nowrap;overflow:hidden;padding-left:0}
+.tv-tick em{font-style:normal;font:800 10px var(--display);letter-spacing:.2em;background:var(--pj-orange);color:#120a00;height:100%;display:grid;place-items:center;padding:0 12px}
+.guide{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;padding:10px;background:#0d0b12}
+.slot{border-radius:8px;padding:7px 6px;overflow-wrap:anywhere;font:600 10.5px/1.25 var(--body);background:rgba(255,255,255,.07);color:rgba(255,255,255,.82);min-height:46px;overflow:hidden}
+.slot small{display:block;font:700 9px var(--display);letter-spacing:.12em;color:rgba(255,255,255,.45);margin-bottom:2px}
+.slot.news{background:linear-gradient(135deg,rgba(107,0,153,.75),rgba(212,0,85,.6))}
+.slot.live{background:rgba(255,59,59,.22);outline:1px solid rgba(255,59,59,.6)}
+.slot.ever{background:rgba(0,218,243,.13)}
+.s1{grid-column:span 1}.s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}
+.legend{display:flex;flex-wrap:wrap;gap:14px;padding:10px 14px 14px;background:#0d0b12;font:600 11px var(--body);color:rgba(255,255,255,.6)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.embeds{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.embeds code{font-size:12px}
+@media (max-width:600px){.guide{grid-template-columns:repeat(4,minmax(0,1fr))}.s1,.s2,.s3,.s4{grid-column:span 2}.tv-screen{aspect-ratio:16/9}}
+/* ownership diagram */
+.tree{display:grid;gap:12px;justify-items:center;padding:30px 20px}
+.node{padding:12px 20px;border-radius:16px;border:1px solid var(--line-strong);background:var(--g2);text-align:center;min-width:180px}
+.node b{display:block;font:800 15px var(--display)}
+.node small{color:var(--muted);font-size:12px}
+.node.org{background:var(--pj-grad-brand);border:0;color:#fff;box-shadow:var(--pj-glow-brand)}
+.node.org small{color:rgba(255,255,255,.8)}
+.branch{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;position:relative;padding-top:16px;border-top:1px dashed var(--line-strong)}
+.vline{width:1px;height:18px;background:var(--line-strong)}
+.people{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px}
+pre{margin:0;overflow-x:auto;border-radius:24px;border:1px solid var(--line);background:var(--g1);padding:22px 24px;font:12.5px/1.7 var(--mono);color:var(--muted)}
+pre .c{color:var(--pj-orange)}pre .k{color:var(--fg);font-weight:500}
+/* roadmap */
+.road{display:grid;gap:12px}
+.ph{display:grid;grid-template-columns:96px minmax(0,1fr);gap:20px;padding:22px}
+.ph .n{font:900 44px/1 var(--display);letter-spacing:-.04em;background:var(--pj-grad-warm);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ph .goal{color:var(--pj-orange);font:700 12px var(--display);letter-spacing:.2em;text-transform:uppercase}
+.ph .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.ph.now{border-color:rgba(212,0,85,.5);background:linear-gradient(160deg,rgba(107,0,153,.22),var(--g1))}
+/* decisions */
+.dec{display:grid;gap:10px;counter-reset:d;padding:0;list-style:none}
+.dec li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start;padding:18px 20px;border-radius:24px;border:1px solid var(--line);background:var(--g1)}
+.dec li .b{margin-top:2px}
+.dec li b{font:700 15.5px var(--display)}
+.dec li p{margin:4px 0 0;font-size:14px;color:var(--muted)}
+.warn{padding:20px 22px;border-radius:24px;border:1px solid rgba(245,158,11,.35);background:rgba(245,158,11,.07)}
+.warn ul{margin:8px 0 0;padding-left:20px;display:grid;gap:6px;color:var(--muted);font-size:14px}
+code{font:12.5px var(--mono);background:var(--g3);padding:1px 6px;border-radius:6px;overflow-wrap:anywhere}
+footer{margin-top:72px;padding-top:22px;border-top:1px solid var(--line);color:var(--faint);font-size:12.5px}
+@media (max-width:920px){
+  .wrap{grid-template-columns:minmax(0,1fr);gap:0;padding-top:16px}
+  nav.rail{position:sticky;top:0;z-index:5;flex-direction:row;overflow-x:auto;gap:4px;padding:10px 0;margin-bottom:16px;background:var(--bg);scrollbar-width:none}
+  nav.rail .k{display:none}
+  nav.rail a{white-space:nowrap;background:var(--g2);padding:6px 12px}
+  .hero{padding:32px 22px;border-radius:28px}
+  .renders{grid-template-columns:minmax(0,1fr)}
+  .renders .phone{max-width:240px}
+  .ph{grid-template-columns:minmax(0,1fr);gap:6px}
+}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="rail" aria-label="Sections">
+  <div class="k">Contents</div>
+  <a href="#product"><span>01</span>The product</a>
+  <a href="#capabilities"><span>02</span>Capability map</a>
+  <a href="#features"><span>03</span>Feature set</a>
+  <a href="#editions"><span>04</span>Tutto Editions</a>
+  <a href="#network"><span>05</span>Outlet Network</a>
+  <a href="#ownership"><span>06</span>Outlet ownership</a>
+  <a href="#data"><span>07</span>Data model</a>
+  <a href="#roadmap"><span>08</span>Roadmap</a>
+  <a href="#mustfix"><span>09</span>Must-fix</a>
+  <a href="#decisions"><span>10</span>Decisions</a>
+</nav>
+
+<main>
+<header class="hero">
+  <div class="eye">Plajah Newsroom · Design document</div>
+  <h1>Run a newsroom.<br><em>Publish an edition.</em></h1>
+  <p class="lede">The vertical stack that sites like The Verge, Engadget and Windows Central run on (CMS, editorial workflow, fronts, reviews, live coverage, newsletters, memberships), built into Plajah for people starting their own outlet. Plus two things no CMS has: the outlet runs as a <strong>network</strong> (a 24/7 channel launched from its video library, podcasts, live shows, curated music), and <strong>Tutto Editions</strong> let every story read as a designed magazine, newspaper or catalog, right on the page.</p>
+  <div class="meta">
+    <span class="chip">Scoping · nothing built yet</span>
+    <span class="chip">Tutto canvas · Telaio engine</span>
+    <span class="chip">9 Dec 2026</span>
+    <span class="chip">Branch feat/apex-elohim</span>
+    <span class="chip">Source: docs/NEWSROOM_OUTLET_STACK_SPEC.md</span>
+  </div>
+  <a class="cta" href="#roadmap">See the roadmap →</a>
+</header>
+
+<div class="stats">
+  <div class="glass stat"><b>12</b><span>newsroom tools already built</span></div>
+  <div class="glass stat"><b>30</b><span>Tutto publication designs ready to convert</span></div>
+  <div class="glass stat"><b>9</b><span>P0 gaps to run an outlet</span></div>
+  <div class="glass stat"><b>6</b><span>phases to full stack</span></div>
+  <div class="glass stat"><b>3 / 7</b><span>decisions made</span></div>
+</div>
+
+<!-- 01 -->
+<section id="product">
+  <div class="eye">01 · The product</div>
+  <h2>For people building their own outlet, not for winning over the big sites</h2>
+  <p class="sub">An outlet gets a branded site, a real editorial workflow, its own revenue, and Telaio, a layout engine no CMS has. It starts the same way for a solo writer and for a forty-person desk.</p>
+  <div class="grid g3">
+    <div class="glass card"><div class="icon i-brand">1</div><h3>Solo writer</h3><p>Starts an outlet in one step. A personal org is made quietly in the background. Writes, self-publishes, sends a newsletter, and earns from members.</p></div>
+    <div class="glass card"><div class="icon i-warm">5</div><h3>Small tech blog</h3><p>An editor and a few writers. Reviews with scores, quick posts, deals, a curated homepage, and a copy desk before anything goes live.</p></div>
+    <div class="glass card"><div class="icon i-spatial">40</div><h3>Org newsroom</h3><p>A media company, church or school running several outlets under one org. Section editors, staff roles, finance kept separate, weekly print issue.</p></div>
+  </div>
+</section>
+
+<!-- 02 -->
+<section id="capabilities">
+  <div class="eye">02 · Capability map</div>
+  <h2>The journalist half is strong. The outlet half is where the work is.</h2>
+  <p class="sub">From a read-only scan of the code. "Built" means the code exists, not that it shipped: the newsroom's database rules were never deployed.</p>
+  <div class="grid g3">
+    <div class="glass cap">
+      <h3>Reporting + trust <span class="b ok">Strong</span></h3>
+      <div class="bar"><i style="width:85%"></i></div>
+      <ul>
+        <li>Pitches, story board, deadlines <span class="b ok">Built</span></li>
+        <li>Sources vault, interviews, quotes <span class="b ok">Built</span></li>
+        <li>Fact-checks (human-verified only) <span class="b ok">Built</span></li>
+        <li>Corrections log (add-only) <span class="b ok">Built</span></li>
+        <li>Publish check, disclosures, image rights <span class="b ok">Built</span></li>
+        <li>AP-style checker, headline tester <span class="b ok">Built</span></li>
+      </ul>
+    </div>
+    <div class="glass cap">
+      <h3>Outlet + workflow <span class="b miss">Thin</span></h3>
+      <div class="bar"><i style="width:25%"></i></div>
+      <ul>
+        <li>Masthead (publication) page <span class="b part">Partial</span></li>
+        <li>Staff roles on the outlet <span class="b miss">Missing</span></li>
+        <li>Editor edits / publishes reporter's piece <span class="b miss">Missing</span></li>
+        <li>Co-author bylines <span class="b miss">Missing</span></li>
+        <li>Review states on the article <span class="b miss">Missing</span></li>
+        <li>Scheduled publish that announces <span class="b part">Partial</span></li>
+      </ul>
+    </div>
+    <div class="glass cap">
+      <h3>The public site <span class="b miss">Thin</span></h3>
+      <div class="bar"><i style="width:20%"></i></div>
+      <ul>
+        <li>Homepage + section-front builder <span class="b miss">Missing</span></li>
+        <li>Outlet themes <span class="b miss">Missing</span></li>
+        <li>Readable URLs (slugs) <span class="b miss">Missing</span></li>
+        <li>Custom domains <span class="b miss">Missing</span></li>
+        <li>Comments <span class="b ok">Built</span></li>
+        <li>Share cards <span class="b ok">Built</span></li>
+      </ul>
+    </div>
+    <div class="glass cap">
+      <h3>Reach <span class="b part">Mixed</span></h3>
+      <div class="bar"><i style="width:50%"></i></div>
+      <ul>
+        <li>RSS / Atom / Apple News / AMP-lite <span class="b ok">Built</span></li>
+        <li>Server-rendered pages for search <span class="b miss">Missing</span></li>
+        <li>Sitemaps + Google News sitemap <span class="b miss">Missing</span></li>
+        <li>Newsletters that send <span class="b part">Partial</span></li>
+        <li>Social / fediverse auto-post <span class="b part">Partial</span></li>
+      </ul>
+    </div>
+    <div class="glass cap">
+      <h3>Money + numbers <span class="b part">Mixed</span></h3>
+      <div class="bar"><i style="width:30%"></i></div>
+      <ul>
+        <li>Per-outlet memberships <span class="b miss">Missing</span></li>
+        <li>Paywall enforced on the server <span class="b miss">Missing</span></li>
+        <li>Article ad slots <span class="b miss">Missing</span></li>
+        <li>Affiliate / deal links <span class="b miss">Missing</span></li>
+        <li>Article view analytics <span class="b part">Partial</span></li>
+      </ul>
+    </div>
+    <div class="glass cap">
+      <h3>Network media <span class="b ok">Strong engine</span></h3>
+      <div class="bar"><i style="width:65%"></i></div>
+      <ul>
+        <li>24/7 channel from a video library <span class="b ok">Built</span></li>
+        <li>Podcasts + RSS, chapters, transcripts <span class="b ok">Built</span></li>
+        <li>Livestream (Livewire) + replays <span class="b ok">Built</span></li>
+        <li>Video / airing → article drafts <span class="b ok">Built</span></li>
+        <li>Owned by the outlet, news format <span class="b miss">Missing</span></li>
+        <li>Players embedded in articles <span class="b miss">Missing</span></li>
+      </ul>
+    </div>
+    <div class="glass cap">
+      <h3>Layout + print <span class="b part">Mixed</span></h3>
+      <div class="bar"><i style="width:45%"></i></div>
+      <ul>
+        <li>Article versions in Tutto <span class="b ok">Built</span></li>
+        <li>30 magazine/article/catalog designs <span class="b part">Static art</span></li>
+        <li>Periodicals + issue reader <span class="b ok">Built</span></li>
+        <li>Print-ready PDF, imposition <span class="b ok">Built</span></li>
+        <li>Live magazine layout of a story <span class="b miss">Missing</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 03 -->
+<section id="features">
+  <div class="eye">03 · Feature set</div>
+  <h2>What an outlet gets</h2>
+  <p class="sub"><span class="b p0">P0</span> can't run an outlet without it &nbsp; <span class="b p1">P1</span> needed to compete &nbsp; <span class="b p2">P2</span> polish and scale</p>
+
+  <div class="feat-group"><span class="eye">Outlet + staff</span>
+  <div class="tw"><table>
+    <tr><th>Feature</th><th>What it does</th><th>Priority</th><th>Today</th></tr>
+    <tr><td>Outlet under an org</td><td class="muted">One org runs many outlets, each with its own masthead, theme, sections, domain and editors.</td><td><span class="b p0">P0</span></td><td><span class="b part">Publication only</span></td></tr>
+    <tr><td>Staff roles</td><td class="muted">Editor-in-chief, managing, section and copy editors, writers, contributors, photo/video, ads, analyst.</td><td><span class="b p0">P0</span></td><td><span class="b miss">Display only</span></td></tr>
+    <tr><td>Outlet-owned articles</td><td class="muted">Editors and copy desk edit any story; editors publish a reporter's piece.</td><td><span class="b p0">P0</span></td><td><span class="b miss">Author only</span></td></tr>
+    <tr><td>Co-author bylines</td><td class="muted">By / with / photos by / additional reporting; author pages per outlet.</td><td><span class="b p0">P0</span></td><td><span class="b miss">One author</span></td></tr>
+    <tr><td>Topics + series</td><td class="muted">Sections, topic hubs, running-story streams, weekly franchises.</td><td><span class="b p1">P1</span></td><td><span class="b part">Sections only</span></td></tr>
+  </table></div></div>
+
+  <div class="feat-group"><span class="eye">Editorial workflow</span>
+  <div class="tw"><table>
+    <tr><th>Feature</th><th>What it does</th><th>Priority</th><th>Today</th></tr>
+    <tr><td>Review states</td><td class="muted">Draft → In review → Copy → Ready → Scheduled → Published, with per-step permissions set by the outlet.</td><td><span class="b p0">P0</span></td><td><span class="b part">On the board, not the article</span></td></tr>
+    <tr><td>Scheduled publish</td><td class="muted">A server job releases on time and fires newsletter, push, social and fediverse at that moment.</td><td><span class="b p0">P0</span></td><td><span class="b part">Clock check only</span></td></tr>
+    <tr><td>Revisions + suggestions</td><td class="muted">Diff between versions; inline editor comments using Plajah's live co-editing.</td><td><span class="b p1">P1</span></td><td><span class="b part">Versions only</span></td></tr>
+  </table></div></div>
+
+  <div class="feat-group"><span class="eye">Content types</span>
+  <div class="tw"><table>
+    <tr><th>Type</th><th>What it needs</th><th>Priority</th><th>Today</th></tr>
+    <tr><td>Review</td><td class="muted">Score, verdict, pros/cons, spec sheet, price and where to buy, "tested by", re-review history.</td><td><span class="b p1">P1</span></td><td><span class="b miss">Missing</span></td></tr>
+    <tr><td>Live blog</td><td class="muted">Timestamped entries in real time, pinned key points, several writers, optional live video header from Stage.</td><td><span class="b p1">P1</span></td><td><span class="b miss">Missing</span></td></tr>
+    <tr><td>Deals</td><td class="muted">Product cards, affiliate link manager, automatic disclosure and "prices may change".</td><td><span class="b p1">P1</span></td><td><span class="b miss">Flag only</span></td></tr>
+    <tr><td>Guides</td><td class="muted">"Updated on" with a change note, ranked best-of lists, how-to steps.</td><td><span class="b p1">P1</span></td><td><span class="b miss">Missing</span></td></tr>
+    <tr><td>Quick posts</td><td class="muted">Short items for the homepage feed.</td><td><span class="b p1">P1</span></td><td><span class="b miss">Missing</span></td></tr>
+    <tr><td>Gallery · video · podcast</td><td class="muted">Photo galleries, Reello video, podcast episodes in the outlet's feed.</td><td><span class="b p2">P2</span></td><td><span class="b part">Blocks only</span></td></tr>
+  </table></div></div>
+
+  <div class="feat-group"><span class="eye">Site, reach, money</span>
+  <div class="tw"><table>
+    <tr><th>Feature</th><th>What it does</th><th>Priority</th><th>Today</th></tr>
+    <tr><td>Front builder</td><td class="muted">Homepage and section fronts in zones (hero, top stories, feed, rails, signup, ads); curated or automatic.</td><td><span class="b p0">P0</span></td><td><span class="b miss">Missing</span></td></tr>
+    <tr><td>Outlet theme</td><td class="muted">Logo, fonts, colours from a brand kit; presets Tech Daily, Magazine, Broadsheet, Minimal.</td><td><span class="b p0">P0</span></td><td><span class="b miss">Missing</span></td></tr>
+    <tr><td>Readable URLs</td><td class="muted"><code>/outlet/section/2026/12/slug</code>, redirects when a slug changes.</td><td><span class="b p0">P0</span></td><td><span class="b miss">?type=article&amp;id=</span></td></tr>
+    <tr><td>Search-ready pages</td><td class="muted">Server-built article HTML + structured data (news, review, live blog, product), sitemaps, Google News.</td><td><span class="b p0">P0</span></td><td><span class="b part">Share cards only</span></td></tr>
+    <tr><td>Newsletters</td><td class="muted">Per-outlet lists, daily/weekly digests from the front page, paid newsletter tiers.</td><td><span class="b p1">P1</span></td><td><span class="b part">Built, not sent</span></td></tr>
+    <tr><td>Memberships + paywall</td><td class="muted">The outlet's own tiers, metered option, locked text served only by the server.</td><td><span class="b p1">P1</span></td><td><span class="b part">Plajah+ only, app-side</span></td></tr>
+    <tr><td>Ads + affiliate</td><td class="muted">Slots from the existing ad platform, direct campaigns first, payouts straight to the outlet.</td><td><span class="b p1">P1</span></td><td><span class="b miss">Not wired</span></td></tr>
+    <tr><td>Analytics</td><td class="muted">Views, read depth, referrers, "hot now" board for editors, per-author stats, live headline tests.</td><td><span class="b p1">P1</span></td><td><span class="b part">Ingest only</span></td></tr>
+    <tr><td>Media library</td><td class="muted">Shared uploads with credit, license, alt text, focal crop, expiry for wire photos.</td><td><span class="b p1">P1</span></td><td><span class="b miss">Per image only</span></td></tr>
+    <tr><td>Custom domains</td><td class="muted">Outlet on its own domain through the CDN with TLS.</td><td><span class="b p2">P1–P2</span></td><td><span class="b miss">Missing</span></td></tr>
+  </table></div></div>
+</section>
+
+<!-- 04 -->
+<section id="editions">
+  <div class="eye">04 · Tutto Editions</div>
+  <h2>One story, three ways to read it</h2>
+  <p class="sub">Writers stay in the normal article editor. A Layout tab binds the story to a Tutto template. Readers flip between Article and Magazine view, and search engines get clean HTML. All three come from the same source.</p>
+
+  <div class="modes">
+    <div class="mode"><b>Magazine</b><p>Openers, pull quotes, columns, figures, folios. Longform and features.</p></div>
+    <div class="mode"><b>Newspaper</b><p>Broadsheet or tabloid front, inside pages, "continued on page N".</p></div>
+    <div class="mode"><b>Catalog</b><p>Product cards filled from Tutto table rows; shoppable through the store.</p></div>
+    <div class="mode"><b>Web edition</b><p>Tech-site layout: hero, specs box, verdict, deals rail.</p></div>
+  </div>
+
+  <div class="renders">
+    <div>
+      <div class="spread" aria-label="Designed magazine spread mockup">
+        <div class="page">
+          <div class="kick">Review · Laptops</div>
+          <div class="pgh">The quiet machine</div>
+          <div class="dek">A fanless flagship that finally keeps up with the work, and stays silent doing it.</div>
+          <div class="hero-img"></div>
+          <div class="folio"><span>Plajah Tech</span><span>12</span></div>
+        </div>
+        <div class="page">
+          <div class="cols">
+            <div class="lines"><span class="drop">T</span><i></i><i></i><i></i><i></i><i class="s"></i><div class="pull">"It never once spun up a fan."</div><i></i><i></i><i></i><i class="s"></i></div>
+            <div class="lines"><div class="fig"></div><i></i><i></i><i></i><i></i><i></i><i></i><i class="s"></i><i></i><i></i></div>
+          </div>
+          <div class="folio"><span>December 2026</span><span>13</span></div>
+        </div>
+      </div>
+      <p class="rlabel">Designed</p>
+      <p class="rnote">Desktop and tablet. Spreads, zoom, swipe, page-flip.</p>
+    </div>
+    <div>
+      <div class="phone" aria-label="Phone linear reflow mockup">
+        <div class="ph-toggle"><span class="on">Article</span><span>Magazine</span></div>
+        <div class="ph-k">Review · Laptops</div>
+        <div class="ph-h">The quiet machine</div>
+        <div class="ph-img"></div>
+        <div class="lines"><i></i><i></i><i></i><i class="s"></i><i></i><i></i><i></i><i></i><i class="s"></i><i></i><i></i></div>
+      </div>
+      <p class="rlabel">Linear</p>
+      <p class="rnote">Phones. Reflows in reading order. No shrunken pages.</p>
+    </div>
+    <div>
+      <div class="html" aria-label="Server HTML mockup">
+<span class="t">&lt;article&gt;</span><br>
+&nbsp;<span class="t">&lt;h1&gt;</span>The quiet machine<span class="t">&lt;/h1&gt;</span><br>
+&nbsp;<span class="t">&lt;p</span> <span class="a">class</span>=<span class="s">"dek"</span><span class="t">&gt;</span>A fanless…<span class="t">&lt;/p&gt;</span><br>
+&nbsp;<span class="t">&lt;script</span> <span class="a">type</span>=<span class="s">"ld+json"</span><span class="t">&gt;</span><br>
+&nbsp;&nbsp;{"@type":"Review",<br>
+&nbsp;&nbsp;&nbsp;"reviewRating":{"ratingValue":9}}<br>
+&nbsp;<span class="t">&lt;/script&gt;</span><br>
+<span class="t">&lt;/article&gt;</span>
+      </div>
+      <p class="rlabel">Indexable</p>
+      <p class="rnote">Server HTML + structured data for search, feeds and Google News.</p>
+    </div>
+  </div>
+
+  <ol class="eng">
+    <li class="key"><b>Slot templates (the keystone)</b>Pages, master pages and named slots: headline, deck, byline, hero, body, pull quotes, figures, captions, folios, product cards. The 30 existing designs get converted to emit these instead of fixed art.</li>
+    <li><b>Live story binding</b>Slots fill from the article; editing the story re-flows the edition. Replaces today's one-time copy that fills only the opening page.</li>
+    <li><b>Body flows across pages</b>Text chains across columns and pages, adding pages from the master as needed. Driven by the paginator Tutto's word documents already use.</li>
+    <li><b>Text wrap + spanning heads</b>Text wraps around images and shapes; heads span columns; baseline grid snap.</li>
+    <li><b>Master pages + live grid</b>Columns, gutters, margins and facing pages from the print settings, shown as guides.</li>
+    <li><b>Data merge</b>Table rows fill repeating product cards. The same feature serves catalogs, spec sheets and deal roundups.</li>
+    <li><b>Three renders</b>Designed, linear and indexable from one source, with an Article / Magazine toggle for readers.</li>
+    <li><b>Accessible reading order</b>Order across text boxes, headings and landmarks, required alt text.</li>
+    <li><b>New design families</b>Broadsheet newspaper, tech-site web edition, shoppable catalog.</li>
+    <li><b>Edition products</b>Today's paper from the live front, weekly issue from top stories, single-story feature edition, print PDF.</li>
+  </ol>
+</section>
+
+<!-- 05 -->
+<section id="network">
+  <div class="eye">05 · Outlet Network</div>
+  <h2>The outlet is a network, not just a website</h2>
+  <p class="sub">Most of the engine already exists on Plajah: a 24/7 channel built from a video library in one tap, podcasts with RSS, live shows on Livewire, and AI that drafts articles from what aired. What's missing is wiring it to the outlet and making it news-shaped.</p>
+
+  <div class="tv" aria-label="Mockup of an outlet's 24/7 channel with ticker and guide">
+    <div class="tv-screen">
+      <div class="tv-live"><i></i>LIVE · BREAKING</div>
+      <div class="tv-ch">PLAJAH TECH · 41.2</div>
+      <div class="tv-l3"><b>New handheld PC leaks ahead of launch</b><span>Read the story →</span></div>
+      <div class="tv-tick"><em>HEADLINES</em>Review: The quiet machine scores 9/10 &nbsp;·&nbsp; Live: build-a-PC night at 8 PM &nbsp;·&nbsp; Podcast: Patch Notes ep. 112 is out &nbsp;·&nbsp; Deals: top laptops this week</div>
+    </div>
+    <div class="guide">
+      <div class="slot news s1"><small>12:00</small>Newscast</div>
+      <div class="slot s2"><small>12:10</small>What's new today</div>
+      <div class="slot ever s3"><small>12:40</small>Review: The quiet machine</div>
+      <div class="slot news s1"><small>1:00</small>Newscast</div>
+      <div class="slot live s2"><small>1:10 · LIVE</small>Breaking interrupt</div>
+      <div class="slot ever s2"><small>1:30</small>Explainer: chips</div>
+      <div class="slot s1"><small>2:00</small>Podcast (video)</div>
+    </div>
+    <div class="legend"><span><i style="background:linear-gradient(135deg,#6B0099,#D40055)"></i>Top-of-hour newscast</span><span><i style="background:rgba(255,255,255,.2)"></i>Newest uploads</span><span><i style="background:rgba(0,218,243,.35)"></i>Evergreen from the library</span><span><i style="background:rgba(255,59,59,.5)"></i>Live interrupt (editor-confirmed)</span></div>
+  </div>
+
+  <div class="tw" style="margin-top:18px"><table>
+    <tr><th>Already on Plajah</th><th>What it does today</th><th>State</th></tr>
+    <tr><td>24/7 channel, one tap</td><td class="muted">Picks up to 100–400 playable videos and builds the schedule; manager with weekly rotation, bumpers, ads, fan vote.</td><td><span class="b ok">Built</span></td></tr>
+    <tr><td>Playout, numbers, guide</td><td class="muted">Deterministic playout, N.1 live / N.2 channel numbering, XMLTV + MRSS guide.</td><td><span class="b ok">Built</span></td></tr>
+    <tr><td>Live interrupt</td><td class="muted">Cuts a channel to a live stream. The hook for breaking news.</td><td><span class="b ok">Built</span></td></tr>
+    <tr><td>Podcasts</td><td class="muted">Studio, episodes, RSS with iTunes + Podcasting 2.0 tags, chapters, transcripts, call-ins, ad rolls.</td><td><span class="b ok">Built</span></td></tr>
+    <tr><td>Livestream</td><td class="muted">In-app Go Live on Livewire (own origin + CDN), cloud recording to replays.</td><td><span class="b ok">Live in prod</span></td></tr>
+    <tr><td>Video → article</td><td class="muted">Story Intelligence drafts articles and clips from uploads; Event Intelligence from channel airings.</td><td><span class="b ok">Built</span></td></tr>
+    <tr><td>Chora playlists</td><td class="muted">Curated playlists with share cards and Listen together.</td><td><span class="b part">Not pushed</span></td></tr>
+    <tr><td>Simulcast · outside carriage</td><td class="muted">Restream from the desktop app only; external HLS channel is a pilot with no ads.</td><td><span class="b part">Partial</span></td></tr>
+  </table></div>
+
+  <div class="grid g3" style="margin-top:16px">
+    <div class="glass card"><div class="icon i-brand">TV</div><h3>Outlet channel</h3><p>"Launch our 24/7 channel" on the outlet dashboard. A news format: newscast at the top of the hour, newest uploads, evergreen reviews and explainers, overnight replays. A live headline ticker and lower thirds fed by published articles. Breaks carry only Plajah's own and the outlet's direct-sold spots.</p></div>
+    <div class="glass card"><div class="icon i-warm">●</div><h3>Breaking + live</h3><p>Marking a story BREAKING or going live from the desk offers a channel interrupt; an editor always confirms it, and there's no automatic setting. Go Live gets "Stream for: outlet / desk". The live blog gets a live player header. Scheduled premieres show a countdown. Replays become draft articles.</p></div>
+    <div class="glass card"><div class="icon i-spatial">♪</div><h3>Podcasts + music</h3><p>Shows owned by the outlet, with staff credited as hosts. Article → audio episodes and avatar-anchored newscasts (Plajah Voice or the author), with an AI label that can't be turned off. Editors curate Chora playlists as the outlet; Plajah artists come first. Only cleared tracks air on the channel.</p></div>
+  </div>
+
+  <div class="glass card" style="margin-top:14px">
+    <h3>Players inside articles (P0 for this section)</h3>
+    <p>Today article blocks hold a raw URL, and exports turn video into a "Watch:" link. New typed blocks render real players on the web, as a poster + link in Tutto Editions print, and as structured data for search. Each holds an id rather than a URL, so access, rights and embargo checks all go through one path.</p>
+    <div class="embeds"><code>REELLO_VIDEO</code><code>LIVE_STREAM</code><code>CHANNEL</code><code>PODCAST_EPISODE</code><code>CHORA_TRACK</code><code>CHORA_PLAYLIST</code><code>GALLERY</code></div>
+  </div>
+  <div class="glass card" style="margin-top:14px">
+    <h3>One Network tab</h3>
+    <p>Channel status and guide editor, podcast shows, live schedule, playlists, and the Story / Event Intelligence drafts waiting for approval. Analytics count watch time and listens next to reads. Channel breaks, podcast ad rolls, live tips and memberships land in one ledger, paid directly to the outlet.</p>
+  </div>
+</section>
+
+<!-- 06 -->
+<section id="ownership">
+  <div class="eye">06 · Outlet ownership · decided 9 Dec 2026</div>
+  <h2>An outlet belongs to an org</h2>
+  <p class="sub">Staff, permissions, billing, Plajah ID, Drive and direct payouts already live on orgs. An outlet works like a department: its staff see only their outlet, and a freelancer can join one outlet without any org access.</p>
+  <div class="glass tree">
+    <div class="node org"><b>Org</b><small>owner · IT Admin · admins · finance</small></div>
+    <div class="vline"></div>
+    <div class="branch">
+      <div class="node"><b>Plajah Tech</b><small>outlet</small><div class="people"><span class="chip">EIC</span><span class="chip">Section editor</span><span class="chip">Writers</span></div></div>
+      <div class="node"><b>Weekend Review</b><small>outlet</small><div class="people"><span class="chip">EIC</span><span class="chip">Copy desk</span><span class="chip">Freelancer</span></div></div>
+      <div class="node"><b>Youth Magazine</b><small>outlet</small><div class="people"><span class="chip">Adviser</span><span class="chip">Student staff</span></div></div>
+    </div>
+  </div>
+
+  <div class="tw" style="margin-top:16px"><table>
+    <tr><th>Role</th><th>Comes from</th><th>Power</th></tr>
+    <tr><td>Org owner / IT Admin</td><td class="muted">org</td><td class="muted">Full: create or close outlets, assign editors-in-chief, see outlet revenue.</td></tr>
+    <tr><td>Org admin</td><td class="muted">org</td><td class="muted">Create outlets, see all outlet content. No revenue amounts unless finance grants it.</td></tr>
+    <tr><td>Org finance</td><td class="muted">org</td><td class="muted">Outlet revenue, payouts, membership money.</td></tr>
+    <tr><td>Editor-in-chief / Managing</td><td class="muted">outlet</td><td class="muted">Everything inside the outlet: staff, sections, fronts, publish any story.</td></tr>
+    <tr><td>Section editor</td><td class="muted">outlet, by section</td><td class="muted">Edit and publish in their sections.</td></tr>
+    <tr><td>Copy editor</td><td class="muted">outlet</td><td class="muted">Edit any story in review. Can't publish.</td></tr>
+    <tr><td>Writer / Contributor</td><td class="muted">outlet</td><td class="muted">Own drafts, submit for review. Publish only if the outlet allows it.</td></tr>
+    <tr><td>Photo/Video · Ads · Analyst</td><td class="muted">outlet</td><td class="muted">Media library · ad and affiliate slots · analytics.</td></tr>
+  </table></div>
+
+  <div class="grid g3" style="margin-top:16px">
+    <div class="glass card"><h3>Solo writers</h3><p>Starting an outlet quietly makes a personal org. They're owner and editor-in-chief and never see org setup.</p></div>
+    <div class="glass card"><h3>Grow without moving</h3><p>Upgrading to a full org turns on more of the same org. Nothing to migrate.</p></div>
+    <div class="glass card"><h3>No self-promotion</h3><p>Outlet roles are written only by the server, so nobody can make themselves editor-in-chief.</p></div>
+  </div>
+</section>
+
+<!-- 06 -->
+<section id="data">
+  <div class="eye">07 · Phase 1 data model</div>
+  <h2>Sketch</h2>
+  <p class="sub">The existing publications become outlets. Existing listed editors become section editors, so nobody gains access until the owner confirms them.</p>
+<pre><span class="k">orgs/{orgId}</span>                     <span class="c">// existing</span>
+  + outletIds[]
+
+<span class="k">outlets/{outletId}</span>               <span class="c">// evolves publications</span>
+  orgId (required), name, slug, tagline
+  sections[{ id, name, slug, editorUids[] }]
+  theme { brandKitId?, preset: tech-daily | magazine | broadsheet | minimal }
+  policy { selfPublish, requireCopyEdit, correctionsPolicy, ethicsUrl }
+  access FREE | MEMBERS | METERED,  domain?,  plajahId (PJO- child)
+
+<span class="k">outletMembers/{outletId}_{uid}</span>   <span class="c">// server-written only</span>
+  role, sectionIds[], addedBy, since
+
+<span class="k">articles/{id}</span>                    <span class="c">// existing</span>
+  + outletId, authors[{ uid, role: by | with | photos | additional }]
+  + state DRAFT | IN_REVIEW | COPY | READY | SCHEDULED | PUBLISHED | RETRACTED
+  + slug, canonicalPath, reviewedBy?, publishedBy?
+
+<span class="k">outletFronts/{outletId}_{frontId}</span>  <span class="c">// homepage + section fronts</span>
+  zones[{ kind, storyIds[] | rule }], version, updatedBy</pre>
+</section>
+
+<!-- 07 -->
+<section id="roadmap">
+  <div class="eye">08 · Roadmap</div>
+  <h2>Six phases</h2>
+  <div class="road">
+    <div class="glass ph now"><div class="n">01</div><div><div class="goal">Outlet foundation</div><h3>A small team can run a real web outlet</h3>
+      <div class="tags"><span class="chip">Outlet under org</span><span class="chip">Staff roles</span><span class="chip">Personal-org onboarding</span><span class="chip">Outlet-owned articles</span><span class="chip">Co-authors</span><span class="chip">Review states</span><span class="chip">Scheduled publish job</span><span class="chip">Slugs + server pages + sitemaps</span><span class="chip">Front builder v1</span><span class="chip">Theme presets</span><span class="chip">Deploy rules</span></div></div></div>
+    <div class="glass ph"><div class="n">02</div><div><div class="goal">Formats + reach</div><h3>What tech sites publish every day</h3>
+      <div class="tags"><span class="chip">Reviews</span><span class="chip">Live blog</span><span class="chip">Quick posts</span><span class="chip">Media library</span><span class="chip">Newsletters that send</span><span class="chip">Push</span><span class="chip">Analytics board</span></div></div></div>
+    <div class="glass ph"><div class="n">03</div><div><div class="goal">Outlet Network</div><h3>The outlet becomes a network</h3>
+      <div class="tags"><span class="chip">Typed media embeds</span><span class="chip">Outlet 24/7 channel</span><span class="chip">News format + live ticker</span><span class="chip">Breaking interrupt (editor-confirmed)</span><span class="chip">Stream for outlet</span><span class="chip">Live blog player</span><span class="chip">Outlet podcasts</span><span class="chip">Article → audio</span><span class="chip">Premieres</span><span class="chip">Network tab</span></div></div></div>
+    <div class="glass ph"><div class="n">04</div><div><div class="goal">Tutto Editions v1</div><h3>The differentiator</h3>
+      <div class="tags"><span class="chip">Slot templates (12 article designs first)</span><span class="chip">Live binding</span><span class="chip">Body flow across pages</span><span class="chip">Three renders</span><span class="chip">Article / Magazine toggle</span><span class="chip">Layout tab in the editor</span></div></div></div>
+    <div class="glass ph"><div class="n">05</div><div><div class="goal">Money</div><h3>Outlets earn, paid directly</h3>
+      <div class="tags"><span class="chip">Outlet memberships</span><span class="chip">Server paywall</span><span class="chip">Ad slots</span><span class="chip">Channel breaks + podcast ad rolls</span><span class="chip">Affiliate + deals</span><span class="chip">Paid issues</span></div></div></div>
+    <div class="glass ph"><div class="n">06</div><div><div class="goal">Editions v2 + reach</div><h3>Newspaper, catalog, carriage</h3>
+      <div class="tags"><span class="chip">Broadsheet family</span><span class="chip">Page jumps</span><span class="chip">Master pages + grid</span><span class="chip">Catalog data merge</span><span class="chip">Page-flip reader</span><span class="chip">Auto weekly issue</span><span class="chip">Custom domains</span><span class="chip">Playlist franchises</span><span class="chip">Server simulcast</span><span class="chip">Outside FAST carriage</span></div></div></div>
+  </div>
+</section>
+
+<!-- 08 -->
+<section id="mustfix">
+  <div class="eye">09 · Before anything ships</div>
+  <h2>Must-fix</h2>
+  <div class="warn">
+    <b style="font:700 15px var(--display)">Known problems in what's already built</b>
+    <ul>
+      <li>The newsroom's Firestore rules were never deployed. Confirm which collections are in the deployed ops rules, then deploy through CI from master.</li>
+      <li>An existing article rule expects fields that article creation doesn't send, so article saves may already fail if the deployed rules match the repo.</li>
+      <li>None of the journalist tools have been run in the live app or against an emulator.</li>
+      <li>The feed route scans up to 2,000 articles in memory; it needs indexed queries before outlets scale.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 09 -->
+<section id="decisions">
+  <div class="eye">10 · Decisions</div>
+  <h2>Three made, four open</h2>
+  <ol class="dec">
+    <li><span class="b ok">Decided</span><div><b>Synthetic anchors + narration: yes</b><p>Outlets may use Plajah avatar hosts and Plajah Voice for newscasts and article audio. An AI label shows on screen, in the guide and in feeds, and can't be turned off. Never a real person's face or voice without their recorded consent.</p></div></li>
+    <li><span class="b ok">Decided</span><div><b>Breaking-news interrupts: always editor-confirmed</b><p>BREAKING stories and desk lives only offer the interrupt; an editor confirms before anything goes to air. There is no automatic setting, even for the editor-in-chief.</p></div></li>
+    <li><span class="b ok">Decided</span><div><b>Outlet ownership</b><p>An outlet belongs to an org; one org runs many outlets; solo writers get a quiet personal org.</p></div></li>
+    <li><span class="b part">Open</span><div><b>Pricing</b><p>What the solo / small outlet tier costs below the $97 org plan, and whether bigger outlets pay per staff seat.</p></div></li>
+    <li><span class="b part">Open</span><div><b>Custom domains timing</b><p>Ship in Phase 1 for search credibility, or start with plajah.com/outlet?</p></div></li>
+    <li><span class="b part">Open</span><div><b>Paywall strictness</b><p>Move locked article text onto the server in Phase 5 (recommended if outlets sell memberships).</p></div></li>
+    <li><span class="b part">Open</span><div><b>Template conversion</b><p>Convert all 30 designs to slot templates, or the 12 article designs first and let the Art Council make the rest.</p></div></li>
+
+  </ol>
+</section>
+
+<footer>Plajah Newsroom design document · scoping only, nothing built · 9 Dec 2026 · Full text: docs/NEWSROOM_OUTLET_STACK_SPEC.md</footer>
+</main>
+</div>
+</body>
+</html>

@@ -16,6 +16,7 @@ import { newTonosPatch, serializeTonosPatch } from '../instruments/tonos/patch';
 import { newOrchestraPatch, serializeOrchestraPatch } from '../instruments/orchestra/patch';
 import type { OrchestraFamily } from '../instruments/orchestra/params';
 import { SUITE, SUITE_ORDER, presetsFor } from '../instruments/vela/suite';
+import { newVoxPatch, serializeVoxPatch } from '../instruments/voice/voxStudio';
 
 /** True for any member of the meditation suite — they share a patch shape and an editor. */
 export function isSuite(type: InstrumentType): type is 'vela' | 'cantus' | 'ison' | 'pneuma' {
@@ -51,6 +52,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
   { type: 'arco', name: 'ARCO', blurb: 'Orchestral strings — Solo Violin, Viola, Cello, Double Bass, Quartet & Full String Orchestra with physical bow dynamics and articulations.', color: '#E8B86D', ready: true },
   { type: 'cornu', name: 'CORNU', blurb: 'Orchestral brass — French Horn, Trumpet, Trombone, Tuba, Brass Quintet & Big Band Horn sections with lip tension, bell brilliance & mutes.', color: '#F29F4B', ready: true },
   { type: 'aulos', name: 'AULOS', blurb: 'Orchestral woodwinds — Flute, Oboe, Clarinet, Bassoon, Saxophones & Woodwind Choir with reed hardness, embouchure & tone-hole lattice.', color: '#6EE7B7', ready: true },
+  { type: 'vox', name: 'VOX', blurb: 'Physical-model human voice: singers built from a body (voice type, age, height, lungs, training), from solo to a 48-voice choir — chant, overtone singing, maqam and raga runs, hymns.', color: '#F472B6', ready: true },
   { type: 'kera', name: 'KERA', blurb: 'Sampler. Play SoundFonts, SFZ and your own recordings across the keys.', color: '#00DAF3', ready: true },
   // The meditation suite. Four entries because they are four instruments, even though they
   // share an engine — what makes an instrument an instrument is what you reach for it FOR.
@@ -78,6 +80,7 @@ export function instrumentLabel(type: InstrumentType): string {
   if (type === 'arco') return 'ARCO';
   if (type === 'cornu') return 'CORNU';
   if (type === 'aulos') return 'AULOS';
+  if (type === 'vox') return 'VOX';
   if (isSuite(type)) return SUITE[type].name;
   return 'ONDA';
 }
@@ -97,6 +100,7 @@ export function instrumentColor(type: InstrumentType): string {
   if (type === 'arco') return '#E8B86D';
   if (type === 'cornu') return '#F29F4B';
   if (type === 'aulos') return '#6EE7B7';
+  if (type === 'vox') return '#F472B6';
   if (isSuite(type)) return SUITE[type].accent;
   return '#B84DFF';
 }
@@ -139,6 +143,8 @@ export function makeInstrumentTrack(type: InstrumentType, count: number, presetP
               ? (serializeLyraPatch(newLyraPatch()) as ReturnType<typeof serializePatch>)
             : type === 'tonos'
               ? (serializeTonosPatch(newTonosPatch()) as ReturnType<typeof serializePatch>)
+            : type === 'vox'
+              ? (serializeVoxPatch(newVoxPatch()) as ReturnType<typeof serializePatch>)
             : isOrchestra(type)
               ? (serializeOrchestraPatch(newOrchestraPatch(type)) as ReturnType<typeof serializePatch>)
             : serializePatch(newPatch(label))),

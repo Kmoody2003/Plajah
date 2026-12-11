@@ -423,8 +423,13 @@
     if (!f.onGround && (st === 'ko' || (st === 'hit' && f.knock))) return airFall(rig, f, t);
 
     if (st === 'idle' || st === 'intro' || !st) {
-      pose.hip[1] = 0.004 * breathe; pose.torso = 0.012 * breathe;
-      pose.hF = [restF[0], restF[1] + 6 * breathe]; pose.hR = [restR[0], restR[1] + 4 * breathe];
+      /* a fighter's stance, not a statue: a springy knee bounce on a beat, weight rolling between the feet,
+         the lead fist feinting now and then (the feint lands on its own slow cycle so two fighters never sync) */
+      var bounce = Math.abs(Math.sin(time * 4.4 + ph)), roll = Math.sin(time * 1.3 + ph * 1.7);
+      var feint = Math.max(0, Math.sin(time * 0.9 + ph * 2.3) - 0.82) / 0.18;
+      pose.hip = [0.006 * roll, 0.004 * breathe + 0.007 * bounce]; pose.torso = 0.012 * breathe + 0.025 * roll; pose.head = -0.02 * roll;
+      pose.hF = [restF[0] + 0.05 * H * feint, restF[1] + 6 * breathe - 0.01 * H * feint + 4 * bounce];
+      pose.hR = [restR[0], restR[1] + 4 * breathe + 3 * bounce];
       pose.fF = plantF; pose.fB = plantB;
     } else if (st === 'walk') {
       var w = f.walkPh || 0, s = Math.sin(w), c = Math.cos(w);
@@ -432,6 +437,10 @@
       pose.fF = [plantF[0] + s * 0.045 * H, plantF[1] - Math.max(0, c) * 0.035 * H];
       pose.fB = [plantB[0] - s * 0.045 * H, plantB[1] - Math.max(0, -c) * 0.035 * H];
       pose.hF = [restF[0] + s * 6, restF[1]]; pose.hR = [restR[0] - s * 5, restR[1]];
+      if ((f.vx || 0) * (f.facing || 1) < -20) { /* backing off: guard up, chin down, weight on the rear foot */
+        pose.torso = -0.05; pose.head = 0.06; pose.hip[0] -= 0.01;
+        pose.hF = [restF[0] - 0.02 * H, restF[1] - 0.035 * H]; pose.hR = [restR[0] + 0.03 * H, restR[1] - 0.04 * H];
+      }
     } else if (st === 'dash') {
       pose.hip = [0.02, 0.025]; pose.torso = 0.22; pose.head = -0.12;
       pose.fF = [plantF[0] + 0.06 * H, plantF[1]]; pose.fB = [plantB[0] - 0.04 * H, plantB[1] - 0.04 * H];
@@ -493,10 +502,18 @@
         pose.hF = lp(restF, reach(r.shF, 2.3, 0.85, armF), k); pose.hR = lp(restR, reach(r.shR, -2.4, 0.8, armR), k);
         pose.fF = [plantF[0] + 0.03 * H * k, plantF[1]];
         break;
-      default: /* 'high': head snapped back */
-        pose.hip = [-0.025 * k, 0.01 * k]; pose.torso = -0.22 * k + shake; pose.head = -0.4 * k;
-        pose.hF = lp(restF, reach(r.shF, -0.9, 0.7, armF), k); pose.hR = [restR[0] - 14 * k, restR[1] - 10 * k];
+      default: /* 'high': head snapped back; every other blow it's knocked sideways, guard flung wide */
+        if ((f.hitVar || 0) % 2) {
+          pose.hip = [-0.03 * k, 0.015 * k]; pose.torso = -0.12 * k + shake; pose.head = 0.45 * k;
+          pose.hF = lp(restF, reach(r.shF, -2.0, 0.8, armF), k); pose.hR = lp(restR, reach(r.shR, 2.6, 0.7, armR), k);
+          pose.fF = [plantF[0] - 0.03 * H * k, plantF[1] - 0.015 * H * k];
+        } else {
+          pose.hip = [-0.025 * k, 0.01 * k]; pose.torso = -0.22 * k + shake; pose.head = -0.4 * k;
+          pose.hF = lp(restF, reach(r.shF, -0.9, 0.7, armF), k); pose.hR = [restR[0] - 14 * k, restR[1] - 10 * k];
+        }
     }
+    /* a staggering step: the rear foot catches the body as it's driven back (heavier blows, longer stun) */
+    if (f.onGround && (f.stunDur || 0) > 0.26) pose.fB = [pose.fB[0] - 0.05 * H * k, pose.fB[1] - 0.025 * H * Math.sin(Math.PI * clamp01(t / 0.18))];
     if (!f.onGround) { pose.fF = null; pose.fB = null; }
   }
 
@@ -636,6 +653,18 @@
         pose.hF = lp(restF, reach(r.shF, 2.6, 0.8, armF), on3); pose.hR = lp(restR, reach(r.shR, -2.6, 0.8, armR), on3);
         break;
       }
+      case 'backfist': /* spinning backfist: the body coils away, then whips round and the fist cracks out at head height */
+        pose.hF = arc(r.shF, armF, restF, 2.9, 0.6, -0.15, 0.99);
+        pose.torso = sv(0, 0.32, -0.26); pose.head = sv(0, 0.3, -0.12); pose.hip = [sv(0, -0.02, 0.035), sv(0, 0.01, 0)];
+        pose.hR = seq(restR, [restR[0] + 0.06 * H, restR[1] + 0.02 * H], [restR[0] - 0.04 * H, restR[1] - 0.02 * H]);
+        pose.fB = [plantB[0] + 0.04 * H * ph.strike * out, plantB[1] - 0.015 * H * ph.strike * out];
+        break;
+      case 'pushKick': /* teep: knee chambers to the chest, the sole drives straight out into the belly, body leaning back */
+        pose.fF = seq(plantF, [hipF[0] + 0.2 * legF, hipF[1] + 0.1 * legF], [hipF[0] + 1.0 * legF, hipF[1] + 0.12 * legF]);
+        pose.torso = sv(0, -0.14, -0.3); pose.head = sv(0, 0.06, 0.18); pose.hip = [sv(0, -0.015, 0.02), sv(0, -0.01, 0.01)];
+        pose.hF = seq(restF, [restF[0] - 0.02 * H, restF[1] - 0.02 * H], [restF[0] - 0.05 * H, restF[1] + 0.03 * H]);
+        pose.hR = [restR[0] - 0.03 * H * ph.strike * out, restR[1] + 0.03 * H * ph.strike * out];
+        break;
       case 'weapon':
       case 'super': /* overhead swing through */
         pose.hF = arc(r.shF, armF, restF, -2.1, 0.92, 0.5, 0.98);
@@ -646,6 +675,30 @@
       default:
         pose.hF = restF;
     }
+  }
+
+  /* ---------------------------------------------------------------- crossfade
+     Poses are computed fresh from state each frame, so every state change (walk → strike, a chained blow
+     cutting into the next, struck mid-swing, landing) used to jump. The pose actually shown is remembered,
+     and when the state or move changes the body blends from it to the new pose over a few frames: fast into
+     strikes and reactions so they stay sharp, slower back to the stance. */
+  var FADE = { attack: 0.035, hit: 0.03, block: 0.06, dash: 0.05, jump: 0.08, walk: 0.11, idle: 0.13, win: 0.2, down: 0.06, ko: 0.06 };
+  function lp2(a, b, t) { return a && b ? lp(a, b, t) : b; }
+  function settle(rig, f, pose, time) {
+    var key = f.state + '|' + (f.state === 'attack' ? f.move + (f.chainN || 0) : f.state === 'hit' ? (f.react || '') + (f.hitVar || 0) : '') + (f.onGround ? '' : '^');
+    var c = f._rig || (f._rig = { key: key, from: null, t0: 0, dur: 0, last: null });
+    if (c.key !== key) {
+      c.key = key; c.from = c.last; c.t0 = time;
+      c.dur = f.state === 'getup' ? 0 : (FADE[f.state] != null ? FADE[f.state] : 0.08);
+    }
+    var out = pose;
+    if (c.from && c.dur > 0 && time - c.t0 < c.dur && time >= c.t0) {
+      var u = easeOut((time - c.t0) / c.dur), a = c.from, b = pose;
+      out = { hip: lp(a.hip, b.hip, u), body: lerp(a.body || 0, b.body || 0, u), torso: lerp(a.torso || 0, b.torso || 0, u), head: lerp(a.head || 0, b.head || 0, u),
+        hF: lp2(a.hF || rig.r.haF, b.hF || rig.r.haF, u), hR: lp2(a.hR || rig.r.haR, b.hR || rig.r.haR, u), fF: lp2(a.fF, b.fF, u), fB: lp2(a.fB, b.fB, u) };
+    } else c.from = null;
+    c.last = out;
+    return out;
   }
 
   /* ---------------------------------------------------------------- draw */
@@ -686,6 +739,7 @@
     var rig = build(f.char.id, img);
     if (!rig) return null;
     var pose = (opts && opts.pose) || poseFor(rig, f, mv, time);
+    if (!(opts && (opts.pose || opts.alpha != null || opts.noBlend))) pose = settle(rig, f, pose, time);
     var M = solve(rig, pose);
     var tf = ctx.getTransform ? ctx.getTransform() : null, devScale = tf ? Math.hypot(tf.a, tf.b) : 1;
     var res = Math.max(0.12, Math.min(RES, dstH * devScale / H * 1.25));

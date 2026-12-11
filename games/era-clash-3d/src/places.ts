@@ -1,5 +1,6 @@
 // Every named place in Otsu-no-ura, for the map (worldMap.ts) and the gazetteer doc it writes. When a new place is
 // built, add it here in the same change, so the map stays a true map of the game.
+import { CAMP_SPOTS } from './camps';
 import * as THREE from 'three/webgpu';
 import type { Place } from './worldMap';
 import { CANAL, CHANNEL, HILL, roadX } from './chapter1';
@@ -18,6 +19,7 @@ export interface PlaceSources {
   bridges: { canal: number[]; channel: number[] };
   river: River;
   castle: { castleGate: V; keepDoor: V; yard: V; temple: V; templeGate: V; bellHouse: V; abbot: V; stable: V };
+  forest: { ambush: V; bridge: V; scouts: V; camp: V; glade: V };
 }
 
 export function cityPlaces(s: PlaceSources): Place[] {
@@ -45,6 +47,13 @@ export function cityPlaces(s: PlaceSources): Place[] {
     P('forecourt', 'Forecourt under the keep', 'landmark', s.forecourt.x, s.forecourt.z, 'The last fight.', [19]),
     ...s.boats.map((b, i) => P(`pier${i}`, `Pier ${i + 1}`, 'landmark', b.pier.x, b.pier.z, 'A burning boat to douse (The Burning Boats).', [16, 28], false)),
     P('roadBridge', 'River bridge', 'landmark', s.river.bridge.x, s.river.bridge.z, 'The road crosses the river halfway through the forest on a timber bridge.'),
+    P('ambush', 'Forest-road ambush', 'landmark', s.forest.ambush.x, s.forest.ambush.z, 'The Wakō rearguard waits on the road through the trees: the first fight after the harbour.', undefined, false),
+    P('bridgeRescue', 'Bridge rescue', 'landmark', s.forest.bridge.x, s.forest.bridge.z, 'Brigands hold Ishida the merchant and his wife (proposed names) at the river bridge. His wife tells of the glade.', undefined, false),
+    P('scouts', 'Wakō scouts', 'landmark', s.forest.scouts.x, s.forest.scouts.z, 'Three scouts between the bridge and the fields: the last fight before the Outer Wall.', undefined, false),
+    ...CAMP_SPOTS.map((c, k) => P(k ? `camp${k + 1}` : 'camp', k ? `Raiders' camp ${k + 1}` : "Raiders' hidden camp", 'landmark', c.x, c.z, k
+      ? 'Another raiders’ camp in the lower forest, west of the road (built when the machine carries more than three; Smoke in the Trees).'
+      : 'Smoke in the lower forest, west of the road: guards, tents, a fire pit and a torch rack. Take a torch and burn the tents (Smoke in the Trees: three to five camps by quality tier).')),
+    P('glade', "The Archangel's Glade", 'landmark', s.forest.glade.x, s.forest.glade.z, "A hidden shrine of Michael east of the road past the river bridge, found by a lantern trail. Drinking from the spring blesses Haru (+20% damage, healing out of combat) and wakes the Guiding Petals and the map's waypoints. A secret, so it carries no label on the map.", undefined, false),
     P('keep', 'The keep door', 'landmark', s.castle.keepDoor.x, s.castle.keepDoor.z, 'The keep stands empty; the search here starts the end of Act I.'),
     P('horinji', 'Hōrin-ji (proposed)', 'landmark', s.castle.temple.x, s.castle.temple.z, 'Temple on a terrace by the castle road: main hall, bell house, stable. Abbot Ennen and Sōta (proposed).'),
     P('bellhouse', 'Bell house', 'landmark', s.castle.bellHouse.x, s.castle.bellHouse.z, 'Where Sōta is bound.', undefined, false),
@@ -74,7 +83,7 @@ export const PLANNED = [
   'The castle keep on its moated stone base, the ramparts over the harbour (still 8).',
   'Shop interiors you can step into in the merchant streets.',
   'Canal boats moving on the water; the Petals on the Water escort.',
-  'The forest road: the open fish market on the new quay, watchtowers, hidden camps, the bridge rescue, the shrine of Michael, wildlife (docs/era-clash-3d-forest-road.md).',
+  'The forest road: the open fish market on the new quay, watchtowers, more hidden camps, wildlife (docs/era-clash-3d-forest-road.md). Built: the ambush, the bridge rescue, the scouts, three to five raiders’ camps and the shrine of Michael.',
   'Horses at the temple stable (they wait now; riding comes with the horse rig).',
   'Act II (its own area): the valley ride, the mine and Gōzan (proposed), the ascent, the crystal cave, the lava caverns, the crater oasis and Kurenai the Ash Witch (proposed).',
 ];

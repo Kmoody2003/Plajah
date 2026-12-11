@@ -26,6 +26,7 @@ import {
   resolveClearMovingCamera,
   solveStaticRigAnchor,
 } from './replayDirector';
+import { ReplayEnvTrack, ReplayTrack, type ReplayOppPose, type ReplayOppRecord, type ReplayRecordFrame } from './replayTrack';
 
 export {
   REPLAY_FLAG_AIRBORNE,
@@ -36,74 +37,7 @@ export {
   type DirectorStyleId,
 };
 
-// Player frame layout (16 floats):
-// 0:t, 1:x, 2:y, 3:z, 4:yaw, 5:pitch, 6:roll, 7:speed, 8:steerAngle,
-// 9:brake, 10:wetNight, 11:latSpeed, 12:rpm, 13:gear, 14:hit, 15:flags
-const STRIDE = 16;
-
-// Opponent frame layout (10 floats per slot):
-// 0:x, 1:y, 2:z, 3:yaw, 4:pitch, 5:roll, 6:speed, 7:steer, 8:brake, 9:wetNight
-const OPP_STRIDE = 10;
-
-const MAX_FRAMES = 60 * 60 * 15; // 15 minutes @ 60 Hz
-const DISCONTINUITY_JUMP_M = 12.0;
-
-function lerpAngle(a: number, b: number, t: number): number {
-  let d = (b - a) % (Math.PI * 2);
-  if (d > Math.PI) d -= Math.PI * 2;
-  else if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * t;
-}
-
-/**
- * Time-weighted monotone Cubic Hermite interpolation (Fritsch-Carlson PCHIP):
- * Uses actual frame timestamps (t0, t1, t2, t3) so playback has C1-continuous physical velocity
- * even when recording frames have variable dt (15–60 FPS), with zero surging, stalling, or overshoot!
- */
-function monotoneHermite(
-  t0: number, p0: number,
-  t1: number, p1: number,
-  t2: number, p2: number,
-  t3: number, p3: number,
-  u: number,
-): number {
-  const h1 = t2 - t1;
-  if (h1 <= 1e-6) return p1;
-  const d1 = (p2 - p1) / h1;
-  const h0 = t1 - t0;
-  const h2 = t3 - t2;
-
-  let m1 = d1;
-  if (h0 > 1e-6) {
-    const d0 = (p1 - p0) / h0;
-    if (d0 * d1 > 0) {
-      const w0 = 2 * h1 + h0;
-      const w1 = h1 + 2 * h0;
-      m1 = (w0 + w1) / (w0 / d0 + w1 / d1);
-    } else {
-      m1 = 0;
-    }
-  }
-
-  let m2 = d1;
-  if (h2 > 1e-6) {
-    const d2 = (p3 - p2) / h2;
-    if (d1 * d2 > 0) {
-      const w1 = 2 * h2 + h1;
-      const w2 = h2 + 2 * h1;
-      m2 = (w1 + w2) / (w1 / d1 + w2 / d2);
-    } else {
-      m2 = 0;
-    }
-  }
-
-  const u2 = u * u;
-  const u3 = u2 * u;
-  return (2 * u3 - 3 * u2 + 1) * p1
-    + (u3 - 2 * u2 + u) * h1 * m1
-    + (-2 * u3 + 3 * u2) * p2
-    + (u3 - u2) * h1 * m2;
-}
+export { REPLAY_HZ, type ReplayRecordFrame } from './replayTrack';
 
 export interface ReplayOpponentSource {
   mesh: THREE.Object3D;
@@ -113,25 +47,23 @@ export interface ReplayOpponentSource {
   roll?: number;
   brake?: number;
   wetNight?: number;
+  /** suspension compression of its four wheels, when the car has a live suspension */
+  wheelComp?: readonly number[];
 }
 
-export interface ReplayRecordFrame {
-  t: number;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  pitch: number;
-  roll: number;
-  speed: number;
-  steerAngle: number;
-  brake: number;
-  wetNight: number;
-  latSpeed: number;
-  rpm?: number;
-  gear?: number;
-  hit?: number;
-  flags?: number;
+/**
+ * The world's environment for the replay: weather, time of day, wind, road water. The caller owns the vector layout.
+ * capture() reads the live state; apply() drives it from the recording (snap = a cut in time: start, seek, loop, exit);
+ * freeze(true) stops the live weather from evolving on its own while the replay runs, freeze(false) hands it back.
+ */
+export interface ReplayEnvHooks {
+  capture: () => ArrayLike<number>;
+  apply: (v: Float32Array, snap: boolean) => void;
+  freeze: (on: boolean) => void;
+  /** vector indices that step instead of blending (a weather name index) */
+  discrete?: number[];
+  /** vector indices that wrap with the given period (the hour of the day: 24) */
+  wrap?: [number, number][];
 }
 
 export interface ReplayDeps {
@@ -149,19 +81,27 @@ export interface ReplayDeps {
   /** Optional tunnel detector so aerial cameras switch cleanly to low tunnel chase rigs. */
   inTunnel?: (x: number, z: number) => boolean;
   lapInfo: () => string;
+  /** Optional: the drivable surface height at (x, z) (road deck, bridge, kerb), not the bare terrain. Trackside cameras stand on it. */
+  deckY?: (x: number, z: number) => number;
+  /** Optional: the circuit barrier nearest (x, z): off = signed metres outside the barrier line (> 0 = behind it), top = its top height (wall + any fence). */
+  barrierAt?: DirectorWorld['barrierAt'];
+  /** Optional: true when trees or tall grass stand between a camera and the car (trunks, crowns, verge grass at the lens). */
+  foliageBlocks?: DirectorWorld['foliageBlocks'];
+  /** Optional: weather / time of day / wind / road water, recorded at the start and about once a second, replayed and restored. */
+  env?: ReplayEnvHooks;
 }
 
 const STYLE_CYCLE: DirectorStyleId[] = ['gt', 'forza', 'auteur'];
 
 export class Replay {
-  data = new Float32Array(STRIDE * 4096);
-  private oppData = new Float32Array(0);
-  private oppCap = 0;
+  readonly track = new ReplayTrack();
+  readonly envTrack: ReplayEnvTrack;
   private savedCar: { pos: THREE.Vector3; rot: THREE.Euler } | null = null;
   private savedOpps: Array<{ mesh: THREE.Object3D; x: number; y: number; z: number; rx: number; ry: number; rz: number }> = [];
-  private pendingDiscontinuity = false;
+  private savedEnv: Float32Array | null = null;
+  private envSnap = true;
 
-  n = 0;
+  get n(): number { return this.track.n; }
   active = false;
   paused = false;
   rate = 1;
@@ -185,12 +125,6 @@ export class Replay {
   private fov = 40;
   private slow = 1;
   private t = 0;
-  private smoothDt = 1 / 60;
-  private poseSmoothReady = false;
-  private sPos = new THREE.Vector3();
-  private sYaw = 0;
-  private sPitch = 0;
-  private sRoll = 0;
   private baseFov = 55;
   private world: DirectorWorld;
 
@@ -214,7 +148,12 @@ export class Replay {
       blocked2D: (x: number, z: number) => this.d.blocked(x, z),
       buildingTopAt: this.d.buildingTopAt,
       inTunnel: this.d.inTunnel,
+      deckY: this.d.deckY,
+      barrierAt: this.d.barrierAt,
+      foliageBlocks: this.d.foliageBlocks,
     };
+    const env = this.d.env;
+    this.envTrack = new ReplayEnvTrack(1, new Set(env?.discrete ?? []), new Map(env?.wrap ?? []));
 
     const root = document.createElement('div');
     root.style.cssText = 'position:fixed;inset:0;display:none;pointer-events:none;font-family:Outfit,Inter,sans-serif;color:#fff;z-index:30';
@@ -251,21 +190,13 @@ export class Replay {
     this.el.styleBtn.addEventListener('click', () => this.cycleStyle());
   }
 
-  get startTime(): number {
-    return this.n ? this.data[0] : 0;
-  }
-
-  get endTime(): number {
-    return this.n ? this.data[(this.n - 1) * STRIDE] : 0;
-  }
-
-  get length(): number {
-    return this.n > 1 ? Math.max(0, this.endTime - this.startTime) : 0;
-  }
+  get startTime(): number { return this.track.startTime; }
+  get endTime(): number { return this.track.endTime; }
+  get length(): number { return this.track.length; }
 
   /** Marks the next recorded sample as a hard discontinuity (KeyR reset / respawn) so replay snaps instead of flying through walls. */
   markDiscontinuity(): void {
-    this.pendingDiscontinuity = true;
+    this.track.markDiscontinuity();
   }
 
   setStyle(style: DirectorStyleId): void {
@@ -284,218 +215,34 @@ export class Replay {
   }
 
   record(frame: ReplayRecordFrame): void {
-    // Reject non-monotonic timestamps (can happen after a race reset before clear)
-    if (this.n > 0 && frame.t <= this.data[(this.n - 1) * STRIDE] + 1e-4) return;
-
     const opps = this.d.opponents?.() ?? [];
-    const needOppCap = opps.length;
-    if (needOppCap > this.oppCap) {
-      const oldCap = this.oppCap;
-      const oldFrameStride = oldCap * OPP_STRIDE;
-      const newCap = Math.max(needOppCap, oldCap);
-      const newFrameStride = newCap * OPP_STRIDE;
-      const frameCap = Math.max(4096, Math.floor(this.data.length / STRIDE));
-      const nextOpp = new Float32Array(frameCap * newFrameStride);
-      nextOpp.fill(Number.NaN);
-      if (oldCap > 0 && this.n > 0) {
-        for (let f = 0; f < this.n; f++) {
-          nextOpp.set(
-            this.oppData.subarray(f * oldFrameStride, f * oldFrameStride + oldFrameStride),
-            f * newFrameStride,
-          );
-        }
-      }
-      this.oppData = nextOpp;
-      this.oppCap = newCap;
+    const recs: ReplayOppRecord[] = opps.map((op) => ({
+      x: op.mesh.position.x, y: op.mesh.position.y, z: op.mesh.position.z,
+      yaw: op.mesh.rotation.y, pitch: op.pitch ?? op.mesh.rotation.x, roll: op.roll ?? op.mesh.rotation.z,
+      speed: op.speed, steer: op.steer, brake: op.brake, wetNight: op.wetNight, wheelComp: op.wheelComp,
+    }));
+    const before = this.track.n;
+    this.track.record(frame, recs);
+    if (this.track.n === before && before > 0) return;
+    // the environment: the first keyframe is the green light's conditions, then about one a second
+    const env = this.d.env;
+    if (env) {
+      this.envTrack.record(frame.t, env.capture, this.envTrack.size === 0);
+      this.envTrack.trimBefore(this.track.startTime);
     }
-
-    if (this.n * STRIDE >= this.data.length) {
-      if (this.n >= MAX_FRAMES) {
-        const drop = 600;
-        this.data.copyWithin(0, STRIDE * drop);
-        if (this.oppCap > 0) this.oppData.copyWithin(0, this.oppCap * OPP_STRIDE * drop);
-        this.n -= drop;
-      } else {
-        const nd = new Float32Array(this.data.length * 2);
-        nd.set(this.data);
-        this.data = nd;
-        if (this.oppCap > 0) {
-          const newFrameCap = Math.floor(this.data.length / STRIDE);
-          const no = new Float32Array(newFrameCap * this.oppCap * OPP_STRIDE);
-          no.fill(Number.NaN);
-          no.set(this.oppData);
-          this.oppData = no;
-        }
-      }
-    }
-
-    let flags = frame.flags ?? 0;
-    if (this.pendingDiscontinuity) {
-      flags |= REPLAY_FLAG_DISCONTINUITY;
-      this.pendingDiscontinuity = false;
-    } else if (this.n > 0) {
-      const prevO = (this.n - 1) * STRIDE;
-      const jump = Math.hypot(frame.x - this.data[prevO + 1], frame.z - this.data[prevO + 3]);
-      if (jump > DISCONTINUITY_JUMP_M) flags |= REPLAY_FLAG_DISCONTINUITY;
-    }
-
-    const o = this.n * STRIDE;
-    this.data[o] = frame.t;
-    this.data[o + 1] = frame.x;
-    this.data[o + 2] = frame.y;
-    this.data[o + 3] = frame.z;
-    this.data[o + 4] = frame.yaw;
-    this.data[o + 5] = frame.pitch;
-    this.data[o + 6] = frame.roll;
-    this.data[o + 7] = frame.speed;
-    this.data[o + 8] = frame.steerAngle;
-    this.data[o + 9] = frame.brake;
-    this.data[o + 10] = frame.wetNight;
-    this.data[o + 11] = frame.latSpeed;
-    this.data[o + 12] = frame.rpm ?? 0;
-    this.data[o + 13] = frame.gear ?? 1;
-    this.data[o + 14] = frame.hit ?? 0;
-    this.data[o + 15] = flags;
-
-    if (this.oppCap > 0) {
-      const base = this.n * this.oppCap * OPP_STRIDE;
-      for (let i = 0; i < this.oppCap; i++) {
-        const op = opps[i];
-        const oo = base + i * OPP_STRIDE;
-        if (op) {
-          this.oppData[oo] = op.mesh.position.x;
-          this.oppData[oo + 1] = op.mesh.position.y;
-          this.oppData[oo + 2] = op.mesh.position.z;
-          this.oppData[oo + 3] = op.mesh.rotation.y;
-          this.oppData[oo + 4] = op.pitch ?? op.mesh.rotation.x;
-          this.oppData[oo + 5] = op.roll ?? op.mesh.rotation.z;
-          this.oppData[oo + 6] = op.speed ?? 0;
-          this.oppData[oo + 7] = op.steer ?? 0;
-          this.oppData[oo + 8] = op.brake ?? 0;
-          this.oppData[oo + 9] = op.wetNight ?? 0;
-        } else {
-          this.oppData[oo] = Number.NaN;
-        }
-      }
-    }
-    this.n++;
   }
 
   clear(): void {
-    this.n = 0;
-    this.oppCap = 0;
-    this.oppData = new Float32Array(0);
-    this.pendingDiscontinuity = false;
-  }
-
-  private findBracket(relT: number): { lo: number; hi: number; f: number } {
-    const D = this.data;
-    const n = this.n;
-    const absT = this.startTime + Math.max(0, Math.min(this.length, relT));
-    let lo = 0;
-    let hi = n - 1;
-    while (lo < hi - 1) {
-      const m = (lo + hi) >> 1;
-      if (D[m * STRIDE] <= absT) lo = m;
-      else hi = m;
-    }
-    const next = Math.min(n - 1, lo + 1);
-    const a = lo * STRIDE;
-    const b = next * STRIDE;
-    const span = D[b] - D[a];
-    const f = span > 1e-6 ? Math.min(1, Math.max(0, (absT - D[a]) / span)) : 0;
-    return { lo, hi: next, f };
-  }
-
-  private isDiscontinuousPair(lo: number, hi: number): boolean {
-    if (lo === hi) return false;
-    const a = lo * STRIDE;
-    const b = hi * STRIDE;
-    if ((this.data[b + 15] & REPLAY_FLAG_DISCONTINUITY) !== 0) return true;
-    const jump = Math.hypot(this.data[b + 1] - this.data[a + 1], this.data[b + 3] - this.data[a + 3]);
-    return jump > DISCONTINUITY_JUMP_M;
+    this.track.clear();
+    this.envTrack.clear();
   }
 
   sampleAt(relT: number): ReplaySample {
-    const D = this.data;
-    const clamped = Math.max(0, Math.min(this.length, relT));
-    const { lo, hi, f } = this.findBracket(clamped);
-    const a = lo * STRIDE;
-    const b = hi * STRIDE;
-
-    // Never interpolate across a reset / water-respawn teleport!
-    if (this.isDiscontinuousPair(lo, hi)) {
-      const src = f < 0.5 ? a : b;
-      return {
-        t: clamped,
-        x: D[src + 1],
-        y: D[src + 2],
-        z: D[src + 3],
-        yaw: D[src + 4],
-        pitch: D[src + 5],
-        roll: D[src + 6],
-        speed: D[src + 7],
-        steerAngle: D[src + 8],
-        brake: D[src + 9],
-        wetNight: D[src + 10],
-        latSpeed: D[src + 11],
-        rpm: D[src + 12],
-        gear: D[src + 13],
-        hit: D[src + 14],
-        flags: D[src + 15],
-      };
-    }
-
-    // Use true time-weighted monotone Cubic Hermite interpolation (C1-continuous velocity even under variable 15–60 fps recording!)
-    const p0Idx = lo > 0 && !this.isDiscontinuousPair(lo - 1, lo) ? lo - 1 : lo;
-    const p3Idx = hi + 1 < this.n && !this.isDiscontinuousPair(hi, hi + 1) ? hi + 1 : hi;
-    const o0 = p0Idx * STRIDE;
-    const o3 = p3Idx * STRIDE;
-    const t0 = D[o0], t1 = D[a], t2 = D[b], t3 = D[o3];
-
-    return {
-      t: clamped,
-      x: monotoneHermite(t0, D[o0 + 1], t1, D[a + 1], t2, D[b + 1], t3, D[o3 + 1], f),
-      y: monotoneHermite(t0, D[o0 + 2], t1, D[a + 2], t2, D[b + 2], t3, D[o3 + 2], f),
-      z: monotoneHermite(t0, D[o0 + 3], t1, D[a + 3], t2, D[b + 3], t3, D[o3 + 3], f),
-      yaw: lerpAngle(D[a + 4], D[b + 4], f),
-      pitch: D[a + 5] + (D[b + 5] - D[a + 5]) * f,
-      roll: D[a + 6] + (D[b + 6] - D[a + 6]) * f,
-      speed: D[a + 7] + (D[b + 7] - D[a + 7]) * f,
-      steerAngle: D[a + 8] + (D[b + 8] - D[a + 8]) * f,
-      brake: D[a + 9] + (D[b + 9] - D[a + 9]) * f,
-      wetNight: D[a + 10] + (D[b + 10] - D[a + 10]) * f,
-      latSpeed: D[a + 11] + (D[b + 11] - D[a + 11]) * f,
-      rpm: D[a + 12] + (D[b + 12] - D[a + 12]) * f,
-      gear: Math.round(f < 0.5 ? D[a + 13] : D[b + 13]),
-      hit: D[a + 14] + (D[b + 14] - D[a + 14]) * f,
-      flags: f < 0.5 ? D[a + 15] : D[b + 15],
-    };
+    return this.track.sampleAt(relT);
   }
 
-  private sampleOpponentsAt(relT: number): ReplayOppSample[] {
-    const out: ReplayOppSample[] = [];
-    if (this.oppCap <= 0 || this.n < 2) return out;
-    const { lo, hi, f } = this.findBracket(relT);
-    const frameStride = this.oppCap * OPP_STRIDE;
-    const aBase = lo * frameStride;
-    const bBase = hi * frameStride;
-    for (let i = 0; i < this.oppCap; i++) {
-      const oa = aBase + i * OPP_STRIDE;
-      const ob = bBase + i * OPP_STRIDE;
-      const ax = this.oppData[oa];
-      const bx = this.oppData[ob];
-      if (!Number.isFinite(ax) && !Number.isFinite(bx)) continue;
-      const snap = !Number.isFinite(ax) || !Number.isFinite(bx) || Math.hypot(bx - ax, this.oppData[ob + 2] - this.oppData[oa + 2]) > DISCONTINUITY_JUMP_M;
-      const useB = snap && (!Number.isFinite(ax) || f >= 0.5);
-      const x = snap ? (useB ? bx : ax) : ax + (bx - ax) * f;
-      const y = snap ? (useB ? this.oppData[ob + 1] : this.oppData[oa + 1]) : this.oppData[oa + 1] + (this.oppData[ob + 1] - this.oppData[oa + 1]) * f;
-      const z = snap ? (useB ? this.oppData[ob + 2] : this.oppData[oa + 2]) : this.oppData[oa + 2] + (this.oppData[ob + 2] - this.oppData[oa + 2]) * f;
-      const yaw = snap ? (useB ? this.oppData[ob + 3] : this.oppData[oa + 3]) : lerpAngle(this.oppData[oa + 3], this.oppData[ob + 3], f);
-      const speed = snap ? (useB ? this.oppData[ob + 6] : this.oppData[oa + 6]) : this.oppData[oa + 6] + (this.oppData[ob + 6] - this.oppData[oa + 6]) * f;
-      out.push({ x, y, z, yaw, speed });
-    }
-    return out;
+  private sampleOpponentsAt(relT: number): ReplayOppPose[] {
+    return this.track.sampleOpponents(relT);
   }
 
   private plan(): void {
@@ -543,8 +290,6 @@ export class Replay {
     this.rate = 1;
     this.pt = 0;
     this.slow = 1;
-    this.smoothDt = 1 / 60;
-    this.poseSmoothReady = false;
     this.occludedTimer = 0;
     this.overrideType = null;
     this.overrideReason = '';
@@ -561,6 +306,15 @@ export class Replay {
       ry: o.mesh.rotation.y,
       rz: o.mesh.rotation.z,
     }));
+
+    // the world goes back to the green light: live weather stops evolving and is driven from the recording until Esc
+    const env = this.d.env;
+    if (env && this.envTrack.size) {
+      this.savedEnv = Float32Array.from(env.capture());
+      env.freeze(true);
+      this.envSnap = true;
+      this.applyEnv();
+    }
 
     this.plan();
     this.shotIdx = -1;
@@ -588,6 +342,12 @@ export class Replay {
     }
     this.savedCar = null;
     this.savedOpps = [];
+    const env = this.d.env;
+    if (env && this.savedEnv) {
+      env.apply(this.savedEnv, true);
+      env.freeze(false);
+    }
+    this.savedEnv = null;
     this.el.root.style.display = 'none';
     this.el.top.style.height = '0';
     this.el.bot.style.height = '0';
@@ -599,8 +359,8 @@ export class Replay {
     if (!this.active) return false;
     if (code === 'Escape') { this.stop(); return true; }
     if (code === 'Space') this.paused = !this.paused;
-    else if (code === 'ArrowRight') { this.pt = Math.min(this.length, this.pt + 5); this.poseSmoothReady = false; }
-    else if (code === 'ArrowLeft') { this.pt = Math.max(0, this.pt - 5); this.poseSmoothReady = false; }
+    else if (code === 'ArrowRight') { this.pt = Math.min(this.length, this.pt + 5); this.envSnap = true; }
+    else if (code === 'ArrowLeft') { this.pt = Math.max(0, this.pt - 5); this.envSnap = true; }
     else if (code === 'BracketRight') this.rate = Math.min(4, this.rate * 2);
     else if (code === 'BracketLeft') this.rate = Math.max(0.125, this.rate / 2);
     else if (code === 'KeyG') this.cycleStyle();
@@ -609,6 +369,7 @@ export class Replay {
       this.overrideType = null;
       const next = this.shots[Math.min(this.shots.length - 1, Math.max(0, this.shotIdx) + 1)];
       this.pt = next ? next.t0 : 0;
+      this.envSnap = true;
     } else if (/^Digit[1-8]$/.test(code)) {
       this.manualCam = Number(code.slice(5)) - 1;
       this.manualShown = false;
@@ -761,69 +522,44 @@ export class Replay {
     return { want, look, fov, follow, isStatic };
   }
 
-  private applyLivePose(s: ReplaySample, stepDt: number): void {
+  /** drives the world's weather / time of day from the recording at the playhead */
+  private applyEnv(): void {
+    const env = this.d.env;
+    if (!env || !this.savedEnv) return;
+    const v = this.envTrack.sampleAt(this.startTime + this.pt);
+    if (v) env.apply(v, this.envSnap);
+    this.envSnap = false;
+  }
+
+  private applyLivePose(s: ReplaySample, opps: ReplayOppPose[], stepDt: number): void {
+    type CarUpdate = (sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly [number, number, number, number]) => void;
     const car = this.d.car();
     if (car) {
       const fl = this.d.floorAt ? this.d.floorAt(s.x, s.z, s.yaw) : -Infinity;
       car.position.set(s.x, Number.isFinite(fl) ? Math.max(s.y, fl) : s.y, s.z);
       car.rotation.order = 'YXZ';
       car.rotation.set(s.pitch, s.yaw, s.roll);
-      const upd = car.userData.update as
-        | ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number) => void)
-        | undefined;
-      // Pass EXACT recorded steerAngle, headlights, brakeAmt, and wetNightAmt so brake lights, rotors & wheels match 1:1!
-      upd?.(s.speed, s.steerAngle, stepDt, (s.flags & REPLAY_FLAG_HEADLIGHTS) !== 0 || s.wetNight > 0.25, s.brake, s.wetNight);
+      // the recorded steer, lights, brake, wet/night AND the four wheels' suspension travel, so wheels, arms and dampers stay joined
+      (car.userData.update as CarUpdate | undefined)?.(s.speed, s.steerAngle, stepDt, (s.flags & REPLAY_FLAG_HEADLIGHTS) !== 0 || s.wetNight > 0.25, s.brake, s.wetNight, s.wheelComp);
     }
-
-    if (this.oppCap > 0) {
-      const opps = this.d.opponents?.() ?? [];
-      if (opps.length) {
-        const { lo, hi, f } = this.findBracket(this.pt);
-        const frameStride = this.oppCap * OPP_STRIDE;
-        const aBase = lo * frameStride;
-        const bBase = hi * frameStride;
-        const nOpp = Math.min(opps.length, this.oppCap);
-        for (let i = 0; i < nOpp; i++) {
-          const oa = aBase + i * OPP_STRIDE;
-          const ob = bBase + i * OPP_STRIDE;
-          const ax = this.oppData[oa];
-          const bx = this.oppData[ob];
-          if (!Number.isFinite(ax) && !Number.isFinite(bx)) continue;
-          const snap =
-            !Number.isFinite(ax) ||
-            !Number.isFinite(bx) ||
-            Math.hypot(bx - ax, this.oppData[ob + 2] - this.oppData[oa + 2]) > DISCONTINUITY_JUMP_M;
-          const useB = snap && (!Number.isFinite(ax) || f >= 0.5);
-          const x = snap ? (useB ? bx : ax) : ax + (bx - ax) * f;
-          const y = snap ? (useB ? this.oppData[ob + 1] : this.oppData[oa + 1]) : this.oppData[oa + 1] + (this.oppData[ob + 1] - this.oppData[oa + 1]) * f;
-          const z = snap ? (useB ? this.oppData[ob + 2] : this.oppData[oa + 2]) : this.oppData[oa + 2] + (this.oppData[ob + 2] - this.oppData[oa + 2]) * f;
-          const yaw = snap ? (useB ? this.oppData[ob + 3] : this.oppData[oa + 3]) : lerpAngle(this.oppData[oa + 3], this.oppData[ob + 3], f);
-          const pitch = snap ? (useB ? this.oppData[ob + 4] : this.oppData[oa + 4]) : this.oppData[oa + 4] + (this.oppData[ob + 4] - this.oppData[oa + 4]) * f;
-          const roll = snap ? (useB ? this.oppData[ob + 5] : this.oppData[oa + 5]) : this.oppData[oa + 5] + (this.oppData[ob + 5] - this.oppData[oa + 5]) * f;
-          const sp = snap ? (useB ? this.oppData[ob + 6] : this.oppData[oa + 6]) : this.oppData[oa + 6] + (this.oppData[ob + 6] - this.oppData[oa + 6]) * f;
-          const st = snap ? (useB ? this.oppData[ob + 7] : this.oppData[oa + 7]) : this.oppData[oa + 7] + (this.oppData[ob + 7] - this.oppData[oa + 7]) * f;
-          const brk = snap ? (useB ? this.oppData[ob + 8] : this.oppData[oa + 8]) : this.oppData[oa + 8] + (this.oppData[ob + 8] - this.oppData[oa + 8]) * f;
-          const wn = snap ? (useB ? this.oppData[ob + 9] : this.oppData[oa + 9]) : this.oppData[oa + 9] + (this.oppData[ob + 9] - this.oppData[oa + 9]) * f;
-          const m = opps[i].mesh;
-          const ofl = this.d.floorAt ? this.d.floorAt(x, z, yaw) : -Infinity;
-          m.position.set(x, Number.isFinite(ofl) ? Math.max(y, ofl) : y, z);
-          m.rotation.order = 'YXZ';
-          m.rotation.set(pitch, yaw, roll);
-          const upd = m.userData.update as
-            | ((sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number) => void)
-            | undefined;
-          upd?.(sp, st, stepDt, wn > 0.25, brk, wn);
-        }
-      }
+    if (!opps.length) return;
+    const live = this.d.opponents?.() ?? [];
+    for (const p of opps) {
+      const src = live[p.slot];
+      if (!src) continue;
+      const m = src.mesh;
+      const ofl = this.d.floorAt ? this.d.floorAt(p.x, p.z, p.yaw) : -Infinity;
+      m.position.set(p.x, Number.isFinite(ofl) ? Math.max(p.y, ofl) : p.y, p.z);
+      m.rotation.order = 'YXZ';
+      m.rotation.set(p.pitch, p.yaw, p.roll);
+      (m.userData.update as CarUpdate | undefined)?.(p.speed, p.steer, stepDt, p.wetNight > 0.25, p.brake, p.wetNight, p.wheelComp ?? undefined);
     }
   }
 
   step(dt: number): void {
     if (!this.active || this.n < 2) return;
-    // Smooth playback dt gently so display micro-jitter never causes jerky replay clock stepping
-    const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
-    this.smoothDt += (clampedDt - this.smoothDt) * Math.min(1, clampedDt * 10);
-    const playDt = this.smoothDt;
+    // the real frame time: the samples are already smooth, a low-passed clock only made the playhead surge after every hitch
+    const playDt = Math.min(Math.max(dt, 0), 0.1);
     this.t += playDt;
 
     // Only apply dramatic slow-mo on genuine high-impact crashes (>= 0.78), never on ordinary driving or minor kerb taps
@@ -834,38 +570,18 @@ export class Replay {
 
     if (!this.paused) this.pt += playDt * this.rate * this.slow;
     if (this.pt >= this.length) {
+      // loop: back to the start, the start's weather and light included
       this.pt = 0;
       this.shotIdx = -1;
       this.overrideType = null;
-      this.poseSmoothReady = false;
+      this.envSnap = true;
     }
+    this.applyEnv();
 
-    const rawS = this.sampleAt(this.pt);
+    const s = this.sampleAt(this.pt);
     const opps = this.sampleOpponentsAt(this.pt);
     const stepDt = this.paused ? 0 : playDt * this.rate * this.slow;
-
-    // Lightly filter sub-frame physics suspension chatter & yaw micro-noise (resets instantly on cut, seek, or >6m discontinuity)
-    let s = rawS;
-    if (!this.poseSmoothReady || Math.hypot(rawS.x - this.sPos.x, rawS.z - this.sPos.z) > 6.0 || (rawS.flags & REPLAY_FLAG_DISCONTINUITY) !== 0) {
-      this.sPos.set(rawS.x, rawS.y, rawS.z);
-      this.sYaw = rawS.yaw;
-      this.sPitch = rawS.pitch;
-      this.sRoll = rawS.roll;
-      this.poseSmoothReady = true;
-    } else if (!this.paused) {
-      // x/z follow the (already C1-smooth) Hermite path exactly: low-passing them made the car cut the chord of every crest and
-      // corner, which sank it into the road on rises. Only the height is filtered, and it snaps up so it never lags into a slope.
-      const kPos = 1 - Math.exp(-playDt * 34);
-      const kAng = 1 - Math.exp(-playDt * 20);
-      this.sPos.x = rawS.x;
-      this.sPos.y = rawS.y > this.sPos.y ? rawS.y : this.sPos.y + (rawS.y - this.sPos.y) * kPos;
-      this.sPos.z = rawS.z;
-      this.sYaw = lerpAngle(this.sYaw, rawS.yaw, kAng);
-      this.sPitch += (rawS.pitch - this.sPitch) * kAng;
-      this.sRoll += (rawS.roll - this.sRoll) * kAng;
-      s = { ...rawS, x: this.sPos.x, y: this.sPos.y, z: this.sPos.z, yaw: this.sYaw, pitch: this.sPitch, roll: this.sRoll };
-    }
-    this.applyLivePose(s, stepDt);
+    this.applyLivePose(s, opps, stepDt);
 
     if (!this.shots.length) this.plan();
     let idx = this.shots.findIndex((x) => this.pt >= x.t0 && this.pt < x.t1);

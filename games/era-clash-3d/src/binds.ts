@@ -3,7 +3,7 @@
 // side button). Saved per browser. The editor is a panel opened from the pause menu (Esc) or the ⚙ button.
 // Movement stays on WASD / arrows (the controller reads those keys itself).
 
-export type Action = 'punch' | 'kick' | 'blade' | 'block' | 'roll' | 'jump' | 'super' | 'grab' | 'stanceHigh' | 'stanceMid' | 'stanceLow';
+export type Action = 'punch' | 'kick' | 'blade' | 'block' | 'roll' | 'jump' | 'super' | 'grab' | 'stanceHigh' | 'stanceMid' | 'stanceLow' | 'spirit' | 'sight';
 export const ACTIONS: { id: Action; label: string; hold?: boolean }[] = [
   { id: 'punch', label: 'Punch' },
   { id: 'kick', label: 'Kick' },
@@ -16,6 +16,8 @@ export const ACTIONS: { id: Action; label: string; hold?: boolean }[] = [
   { id: 'stanceHigh', label: 'Stance: high (jōdan)' },
   { id: 'stanceMid', label: 'Stance: middle (chūdan)' },
   { id: 'stanceLow', label: 'Stance: low (gedan)' },
+  { id: 'spirit', label: 'Spirit burst (full spirit)' },
+  { id: 'sight', label: 'Spirit sight on / off' },
 ];
 export const DEFAULT_BINDS: Record<Action, string[]> = {
   punch: ['Mouse0', 'Mouse3', 'KeyJ'],
@@ -29,6 +31,8 @@ export const DEFAULT_BINDS: Record<Action, string[]> = {
   stanceHigh: ['Digit1'],
   stanceMid: ['Digit2'],
   stanceLow: ['Digit3'],
+  spirit: ['KeyR'],
+  sight: ['KeyV'],
 };
 const KEY = 'eraclash3d.binds.v1';
 
@@ -65,10 +69,13 @@ export class Binds {
 }
 
 /** The editor panel: one row per action, its inputs as chips (click × to drop one), "+ Add" listens for the next input. */
-export function openBindEditor(host: HTMLElement, binds: Binds, onChange: () => void) {
+export function openBindEditor(host: HTMLElement, binds: Binds, onChange: () => void, pad?: { rows: [string, string][]; rumble: () => boolean; setRumble: (on: boolean) => void }) {
   let listening: { a: Action; btn: HTMLButtonElement } | null = null;
   const render = () => {
-    host.innerHTML = `<div class="bd-panel"><div class="cz bd-h">CONTROLS</div><div class="bd-rows">${ACTIONS.map((a) => `
+    const padHtml = pad ? `<div class="cz bd-h" style="font-size:14px">CONTROLLER</div><div class="bd-rows">${pad.rows.map(([g, l]) => `<div class="bd-row"><span>${l}</span><div class="bd-chips">${g}</div></div>`).join('')}
+      <div class="bd-row"><span>Rumble</span><div class="bd-chips"><button class="bd-chip" id="bdRumble">${pad.rumble() ? 'On' : 'Off'}</button></div></div></div>
+      <div class="cz bd-h" style="font-size:14px;margin-top:14px">KEYBOARD AND MOUSE</div>` : '';
+    host.innerHTML = `<div class="bd-panel"><div class="cz bd-h">CONTROLS</div>${padHtml}<div class="bd-rows">${ACTIONS.map((a) => `
       <div class="bd-row"><span>${a.label}</span><div class="bd-chips">${binds.map[a.id].map((c, i) => `<button class="bd-chip" data-a="${a.id}" data-i="${i}" title="Remove">${inputName(c)} ×</button>`).join('')}
       ${binds.map[a.id].length < 3 ? `<button class="bd-add" data-a="${a.id}">+ Add</button>` : ''}</div></div>`).join('')}</div>
       <div class="bd-foot"><button class="btn" id="bdReset">Reset to defaults</button><button class="btn primary" id="bdDone">Done</button></div>
@@ -82,6 +89,8 @@ export function openBindEditor(host: HTMLElement, binds: Binds, onChange: () => 
     });
     (host.querySelector('#bdReset') as HTMLButtonElement).onclick = () => { binds.reset(); onChange(); render(); };
     (host.querySelector('#bdDone') as HTMLButtonElement).onclick = () => close();
+    const rb = host.querySelector<HTMLButtonElement>('#bdRumble');
+    if (rb && pad) rb.onclick = () => { pad.setRumble(!pad.rumble()); rb.textContent = pad.rumble() ? 'On' : 'Off'; };
   };
   const take = (code: string) => {
     if (!listening) return false;

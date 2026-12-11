@@ -107,6 +107,8 @@ export interface ReplaySample {
   gear: number;
   hit: number;
   flags: number;
+  /** suspension compression of the four wheels (m), FL FR RL RR */
+  wheelComp?: [number, number, number, number];
 }
 
 export interface ReplayOppSample {
@@ -134,6 +136,34 @@ export interface DirectorWorld {
   buildingTopAt?: (x: number, z: number, margin: number) => number;
   /** True when the car or camera lies inside a tunnel (e.g. Cliff Raceway tunnel). */
   inTunnel?: (x: number, z: number) => boolean;
+  /** Drivable surface height (road deck, bridge, kerb) at (x, z); cameras stand on it rather than on the bare terrain under a deck. */
+  deckY?: (x: number, z: number) => number;
+  /**
+   * The circuit barrier nearest (x, z): `off` = signed metres from the barrier line (> 0 behind it, away from the track),
+   * `top` = the height of its top (the wall plus any catch fence on it). null away from any circuit.
+   */
+  barrierAt?: (x: number, z: number) => { off: number; top: number; fenceOff?: number; fenceTop?: number } | null;
+  /** true when trees (trunk or crown) or tall grass at the lens stand between camera `a` and car `b` */
+  foliageBlocks?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean;
+}
+
+/** the barrier lines between a point `off` m from the barrier line and the track: the wall, and the fence when the point is behind it */
+function barrierLines(b: { off: number; top: number; fenceOff?: number; fenceTop?: number }): { at: number; top: number }[] {
+  const lines = [{ at: 0, top: b.top }];
+  if (b.fenceOff !== undefined && b.fenceTop !== undefined) lines.push({ at: b.fenceOff, top: b.fenceTop });
+  return lines;
+}
+
+/** where a camera stands: the road deck when there is one, else the terrain */
+export function standY(world: DirectorWorld, x: number, z: number): number {
+  const g = world.groundY(x, z);
+  const d = world.deckY?.(x, z);
+  return d !== undefined && Number.isFinite(d) ? Math.max(g, d) : g;
+}
+
+/** metres a trackside camera tower rises above the barrier top (2.5-4 m, varied by the shot seed) */
+export function towerLift(seed: number): number {
+  return 2.5 + Math.max(0, Math.min(1, seed)) * 1.5;
 }
 
 export interface DirectedShot {
@@ -171,7 +201,7 @@ export function isPointClear3D(
   margin = 2.0,
   minGroundClear = 0.35,
 ): boolean {
-  const gy = world.groundY(x, z);
+  const gy = standY(world, x, z);
   if (y < gy + minGroundClear) return false;
   if (world.buildingTopAt) {
     const topY = world.buildingTopAt(x, z, margin);
@@ -200,6 +230,21 @@ export function isSegmentClear3D(
   const dz = bz - az;
   const dist = Math.hypot(dx, dy, dz);
   if (dist < 1.2) return true;
+  // the track's own barrier (and the catch fence behind it): a sight line that crosses one must pass over its top, not through it
+  if (world.barrierAt) {
+    const ba = world.barrierAt(ax, az), bb = world.barrierAt(bx, bz);
+    if (ba && bb) {
+      for (const line of barrierLines(ba.off > bb.off ? ba : bb)) {
+        const oa = ba.off - line.at, ob = bb.off - line.at;
+        if ((oa > 0) === (ob > 0)) continue;
+        const u = oa / (oa - ob);
+        const bc = world.barrierAt(ax + dx * u, az + dz * u);
+        const top = bc ? (line.at === 0 ? bc.top : bc.fenceTop ?? line.top) : line.top;
+        if (ay + dy * u < top + 0.3) return false;
+      }
+    }
+  }
+  if (world.foliageBlocks?.(ax, ay, az, bx, by, bz)) return false;
   const steps = Math.max(4, Math.min(28, Math.ceil(dist / 3.8)));
   for (let i = 1; i < steps; i++) {
     const u = i / steps;
@@ -453,10 +498,21 @@ export function solveStaticRigAnchor(
   let bestEnd: THREE.Vector3 | null = null;
 
   for (const c of candidates) {
-    const gy = world.groundY(c.px, c.pz);
+    const gy = standY(world, c.px, c.pz);
     // Keep camera roughly on the same elevation band as the car (never down in a trench or up on a cliff!)
     if (Math.abs(gy - mid.y) > 9.5) continue;
-    const ay = Math.max(gy, mid.y - 1.2) + c.h;
+    let ay = Math.max(gy, mid.y - 1.2) + c.h;
+    // Behind (or on) the circuit barrier: never at the foot of the wall looking at concrete. Kerb cams stay on the track side;
+    // trackside and crane rigs stand on a tower 2.5-4 m above the barrier top (catch fence included).
+    const bar = world.barrierAt?.(c.px, c.pz);
+    if (bar && bar.off > -0.6) {
+      if (type === 'apex-kerb' || bar.off < 0.9) continue;
+      // the tallest line between the camera and the track: the wall, or the fence when the camera stands behind it
+      const tallest = barrierLines(bar).filter((l) => bar.off > l.at).reduce((m, l) => Math.max(m, l.top), bar.top);
+      ay = Math.max(ay, tallest + towerLift(seed));
+    } else if (bar && type !== 'apex-kerb') {
+      continue;                                                    // inside the barriers is the racing surface: no tripod on the track
+    }
     const sc = scoreStaticAnchor(world, c.px, ay, c.pz, samples, c.idealDist, type === 'apex-kerb');
     if (sc > bestScore) {
       // For crane-jib, also validate the elevated end of the jib arm!

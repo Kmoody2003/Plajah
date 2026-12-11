@@ -85,6 +85,10 @@ export class BeatsEngine {
   private initTask: Promise<void> | null = null;
   private doc: GrooveDoc = newGrooveDoc('');
   private liveClipSources: LiveClipSource[] = [];
+  /** VOX clips rendered whole (voxClips.ts), loaded only when a song has a VOX track. */
+  private voxClips: import('../../instruments/voice/voxClips').VoxClipCache | null = null;
+  private voxClipsLoading: Promise<typeof import('../../instruments/voice/voxClips')> | null = null;
+  private voxPrepTimer: ReturnType<typeof setTimeout> | null = null;
 
   // One Instrument (worklet node + Rust engine) per instrument track, connected into the same
   // track strips audio clips use — the bus architecture doesn't change for instruments.
@@ -193,7 +197,7 @@ export class BeatsEngine {
       // Forward pan + stepFx too — the scheduler passes step.pan/step.fx, and dropping them here
       // is why per-step Step Effects (and per-step pan) applied on Audition but were dry on playback.
       trigger: (padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods) => this.trigger(padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods),
-      startAudioClip: (track, clip, when, offset) => this.startAudioClip(track, clip, when, offset),
+      startAudioClip: (track, clip, when, offset) => (track.kind === 'instrument' ? this.startVoxClip(track, clip, when, offset) : this.startAudioClip(track, clip, when, offset)),
       startInstrumentNote: (track, note, when, durSec) => this.startInstrumentNote(track, note, when, durSec),
       paramLocks: (trackId, when, until, locks) => this.lockParams(trackId, when, until, locks),
       loop: () => this.doc.loop ?? null,
@@ -323,6 +327,7 @@ export class BeatsEngine {
     this.graph?.applyDoc(doc, this.automation.automated);
     if (this.graph && this.ctx) this.automation.parkParams(doc, this.graph, this.anchorBeats, this.ctx.currentTime);
     if (this.ctx) { this.syncInstruments(); this.syncMasterEq(); this.syncMastering(); }
+    this.prepareVoxClips();
   }
 
   /**
@@ -332,6 +337,9 @@ export class BeatsEngine {
    */
   applyDocPatch(patch: Partial<GrooveDoc>): void {
     Object.assign(this.doc, patch);
+    // an edited VOX clip re-renders in the background shortly after the edit settles
+    if (this.voxPrepTimer) clearTimeout(this.voxPrepTimer);
+    this.voxPrepTimer = setTimeout(() => { this.voxPrepTimer = null; this.prepareVoxClips(); }, 600);
     const next = TempoMap.fromDoc(this.doc);
     if (next.signature !== this.tempo.signature) {
       // Re-anchor at the current position (read through the OLD map) so the playhead is
@@ -720,6 +728,9 @@ export class BeatsEngine {
 
   private async createInstrument(track: ATrack): Promise<Instrument | null> {
     try {
+      // VOX renders whole phrases offline (VoxPanel plays them through its own worker pool); it has
+      // no voice in the realtime synth engine yet, so a VOX track must not fall back to an ONDA patch.
+      if (track.instrument?.type === 'vox') return null;
       await this.init();
       if (!this.ctx || !this.graph) return null;
       const inst = await Instrument.create(this.ctx, {
@@ -1514,6 +1525,7 @@ export class BeatsEngine {
     this.lastTickAudio = 0;
     this.resetLoudness(); // integrated/LRA/TP measure THIS pass, not everything since page load
     this.currentPatternIds = opts.patternIds ?? (opts.patternId ? [opts.patternId] : []);
+    this.prepareVoxClips();
     this.scheduler.start(mode, from, this.currentPatternIds);
     this.automation.resetMessages();
     this.rescheduleAutomation();
@@ -1583,6 +1595,7 @@ export class BeatsEngine {
     for (const inst of this.instruments.values()) inst.dispose();
     this.instruments.clear();
     this.liveNotes.clear();
+    this.voxClips?.dispose(); this.voxClips = null;
     try { this.clock?.disconnect(); } catch { /* */ }
     try { this.loudnessNode?.disconnect(); } catch { /* */ }
     this.loudnessNode = null; this.loudnessSnap = null;
@@ -1746,6 +1759,50 @@ export class BeatsEngine {
     if (this.liveClipSources.length > 64) {
       this.liveClipSources = this.liveClipSources.filter((c) => { try { return c.gain.gain.value > 0; } catch { return false; } });
     }
+  }
+
+  // ── VOX clips: a singer's phrase is rendered whole in the background, then played like audio ──
+  private loadVoxClips() {
+    return (this.voxClipsLoading ??= import('../../instruments/voice/voxClips'));
+  }
+
+  /** Render the song's VOX clips ahead of playback (only what changed since the last render). */
+  prepareVoxClips(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.doc.arrangement.some((t) => t.kind === 'instrument' && t.instrument?.type === 'vox' && t.clips.some((c) => c.notes?.length))) return;
+    void this.loadVoxClips().then((m) => {
+      this.voxClips ??= new m.VoxClipCache();
+      return this.voxClips.prepare(ctx, this.doc, (b) => this.tempo.beatToSec(b));
+    }).catch((e) => console.warn('[beats] VOX clips unavailable', e));
+  }
+
+  private startVoxClip(track: ArrangeTrack, clip: TimelineClip, when: number, offsetIntoClipSec: number): void {
+    const ctx = this.ctx, graph = this.graph;
+    if (!ctx || !graph) return;
+    const clipSec = this.tempo.secBetween(clip.startBeats, clip.startBeats + clip.lengthBeats);
+    const secOf = (b: number) => this.tempo.beatToSec(b);
+    void this.loadVoxClips().then((m) => {
+      const cache = (this.voxClips ??= new m.VoxClipCache());
+      const play = (a: import('../../instruments/voice/voxClips').VoxClipAudio, at: number, off: number) => {
+        const started = m.startVoxClipSource(ctx, graph.trackDestination(track), a, at, off, clipSec);
+        if (started) this.liveClipSources.push(started);
+      };
+      if (!this.running) return; // stopped before the module loaded
+      const ready = cache.get(ctx, track, clip, secOf);
+      if (ready) { play(ready, when, offsetIntoClipSec); return; }
+      // not rendered yet (just edited, or the first play): join the clip where the song is when it lands
+      void cache.ensure(ctx, track, clip, secOf).then((a) => {
+        if (!a || !this.running || this.mode !== 'song') return;
+        const at = ctx.currentTime + 0.05;
+        const into = this.tempo.secBetween(clip.startBeats, this.beatAtTime(at));
+        if (into > 0 && into < clipSec) play(a, at, into);
+      });
+    });
+  }
+
+  /** The song beat sounding at an absolute context time (follows the current anchor). */
+  private beatAtTime(t: number): number {
+    return this.tempo.secToBeat(this.tempo.beatToSec(this.anchorBeats) + (t - this.anchorTime));
   }
 
   private installResumeOnGesture(ctx: AudioContext): void {

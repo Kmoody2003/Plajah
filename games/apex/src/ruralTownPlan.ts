@@ -19,6 +19,10 @@ export interface RuralRoadDef {
   half: number;
   town?: boolean;
   xz: number[][];
+  /** what each end of the road is for, where it meets no other road ('culdesac': the turning bulb of a subdivision court) */
+  ends?: [string, string];
+  /** the era the street was laid in (1850s core, 1900s grid, 1990s court) */
+  era?: number;
 }
 
 export interface RuralTownDef {
@@ -32,6 +36,12 @@ export interface RuralTownDef {
   labelSubtitle: string;
   /** cross street and back street names */
   names: { cross: [string, string]; back: [string, string] };
+  /** why the town is here (what it grew from): the depot of the railway, the meeting of two county roads, the mill on the creek, a harbour */
+  founding: 'rail_depot' | 'crossroads' | 'river_mill' | 'harbour';
+  /** when it was founded: the 1850s core, then the eras it grew through (1900s grid toward the depot, 1950s highway strip, 1990s cul-de-sacs) */
+  founded: number;
+  /** the name of the 1990s subdivision court */
+  court: string;
 }
 
 /**
@@ -40,11 +50,33 @@ export interface RuralTownDef {
  * the tracks by the Section Road halt; Maple Ridge and Cedar Creek are open country crossroads.
  */
 export const RURAL_TOWNS: RuralTownDef[] = [
-  { id: 'kettle_crossing', name: 'Kettle Crossing', x: -1376, z: 1666, yaw: 0.594, theme: 'rail_market', mainLen: 240, labelSubtitle: 'Rail Depot · Market Town', names: { cross: ['Depot St', 'Mill St'], back: ['Elm St', 'Walnut St'] } },
-  { id: 'section_corners', name: 'Section Corners', x: 1330, z: -306, yaw: -0.735, theme: 'grain_hub', mainLen: 220, labelSubtitle: 'Grain Elevators · Farm Hub', names: { cross: ['Grange Rd', 'Elevator St'], back: ['Prairie Ave', 'Wheat St'] } },
-  { id: 'maple_ridge', name: 'Maple Ridge', x: -2250, z: 2920, yaw: 0.12, theme: 'hill_farm', mainLen: 220, labelSubtitle: 'Hilly Farm Crossroads', names: { cross: ['Church St', 'Orchard St'], back: ['Ridge Rd', 'Hillcrest Ave'] } },
-  { id: 'cedar_creek', name: 'Cedar Creek', x: 620, z: -4050, yaw: -0.35, theme: 'timber_woods', mainLen: 210, labelSubtitle: 'Wooded Timber Village', names: { cross: ['Sawmill Rd', 'Spruce St'], back: ['Cedar Ave', 'Pine St'] } },
+  { id: 'kettle_crossing', name: 'Kettle Crossing', x: -1376, z: 1666, yaw: 0.594, theme: 'rail_market', mainLen: 240, labelSubtitle: 'Rail Depot · Market Town', names: { cross: ['Depot St', 'Mill St'], back: ['Elm St', 'Walnut St'] }, founding: 'rail_depot', founded: 1856, court: 'Depot Meadows Ct' },
+  { id: 'section_corners', name: 'Section Corners', x: 1330, z: -306, yaw: -0.735, theme: 'grain_hub', mainLen: 220, labelSubtitle: 'Grain Elevators · Farm Hub', names: { cross: ['Grange Rd', 'Elevator St'], back: ['Prairie Ave', 'Wheat St'] }, founding: 'rail_depot', founded: 1871, court: 'Harvest Ct' },
+  { id: 'maple_ridge', name: 'Maple Ridge', x: -2250, z: 2920, yaw: 0.12, theme: 'hill_farm', mainLen: 220, labelSubtitle: 'Hilly Farm Crossroads', names: { cross: ['Church St', 'Orchard St'], back: ['Ridge Rd', 'Hillcrest Ave'] }, founding: 'crossroads', founded: 1848, court: 'Orchard View Ct' },
+  // Cedar Creek grew around the sawmill on the creek: sited 220 m from the water (it stood 590 m off in open woods, with no reason to be there)
+  { id: 'cedar_creek', name: 'Cedar Creek', x: 967, z: -4172, yaw: -0.35, theme: 'timber_woods', mainLen: 210, labelSubtitle: 'Sawmill on the Creek', names: { cross: ['Sawmill Rd', 'Spruce St'], back: ['Cedar Ave', 'Pine St'] }, founding: 'river_mill', founded: 1852, court: 'Timber Ridge Ct' },
 ];
+
+/**
+ * The thing a town was founded on, as a point: the railway station for a depot town, the nearest water for a mill or harbour town, the town's own
+ * crossroads (its county roads meet at its gates) for a crossroads town. A town stands within `FOUNDING_REACH` of it.
+ */
+export const FOUNDING_REACH: Record<RuralTownDef['founding'], number> = { rail_depot: 320, crossroads: 1, river_mill: 260, harbour: 200 };
+export function foundingAnchor(t: RuralTownDef, world: WorldLine[], water?: (x: number, z: number) => boolean): { x: number; z: number; d: number } | null {
+  if (t.founding === 'crossroads') return { x: t.x, z: t.z, d: 0 };
+  if (t.founding === 'rail_depot') {
+    let best: { x: number; z: number; d: number } | null = null;
+    for (const w of world) if (w.kind === 'rail' && w.xz.length === 1) { const d = Math.hypot(w.xz[0][0] - t.x, w.xz[0][1] - t.z); if (!best || d < best.d) best = { x: w.xz[0][0], z: w.xz[0][1], d }; }
+    return best;
+  }
+  if (!water) return null;
+  let best: { x: number; z: number; d: number } | null = null;
+  for (let dx = -900; dx <= 900; dx += 15) for (let dz = -900; dz <= 900; dz += 15) {
+    const d = Math.hypot(dx, dz); if (d > 900 || (best && d >= best.d)) continue;
+    if (water(t.x + dx, t.z + dz)) best = { x: t.x + dx, z: t.z + dz, d };
+  }
+  return best;
+}
 
 // ---- street dimensions (metres) ----
 export const MAIN_HALF = 5.2, CROSS_HALF = 4.0, BACK_HALF = 3.6, DRIVE_HALF = 1.5, LANE_HALF = 3.4;
@@ -69,7 +101,7 @@ export interface TownLot {
   w: number; d: number; h: number;
   seed: number;
 }
-export interface TownGate { town: string; x: number; z: number; dx: number; dz: number; street: string; used: boolean }
+export interface TownGate { town: string; x: number; z: number; dx: number; dz: number; street: string; used: boolean; /** nothing worth reaching lies out past it: its arm ends at the back street */ closed?: boolean }
 export interface TownPlan { town: RuralTownDef; streets: RuralRoadDef[]; drives: RuralRoadDef[]; lanes: RuralRoadDef[]; lots: TownLot[]; gates: TownGate[]; lamps: [number, number][]; pad: { x: number; z: number; w: number; d: number; rot: number } }
 /** a road or rail of the world the towns must respect */
 export interface WorldLine { xz: number[][]; half: number; kind: 'road' | 'rail' }
@@ -115,6 +147,19 @@ export function nearestOnLine(x: number, z: number, xz: number[][]): { x: number
     if (d < best.d) best = { x: px, z: pz, d };
   }
   return best;
+}
+/** the last two points of a road that meets `hit` (a point on one of `lines`) square-on: a point 30 m out along the road's normal, then the road */
+export function squaredApproach(from: number[], hit: { x: number; z: number; d: number }, lines: number[][][]): number[][] {
+  // the direction of the road hit, from the nearest segment of the line it lies on
+  let tx = 0, tz = 0, bd = Infinity;
+  for (const xz of lines) for (let i = 0; i < xz.length - 1; i++) {
+    const d = distToSeg(hit.x, hit.z, xz[i][0], xz[i][1], xz[i + 1][0], xz[i + 1][1]);
+    if (d < bd) { bd = d; const l = Math.hypot(xz[i + 1][0] - xz[i][0], xz[i + 1][1] - xz[i][1]) || 1; tx = (xz[i + 1][0] - xz[i][0]) / l; tz = (xz[i + 1][1] - xz[i][1]) / l; }
+  }
+  let nx = -tz, nz = tx;
+  if ((from[0] - hit.x) * nx + (from[1] - hit.z) * nz < 0) { nx = -nx; nz = -nz; }
+  const lead = Math.min(30, hit.d * 0.4);
+  return hit.d > 20 ? [[hit.x + nx * lead, hit.z + nz * lead], [hit.x, hit.z]] : [[hit.x, hit.z]];
 }
 function segsCross(a: number[], b: number[], c: number[], d: number[]): boolean {
   const o = (p: number[], q: number[], r: number[]): number => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
@@ -290,14 +335,21 @@ export function planRuralNetwork(world: WorldLine[] = [], water?: (x: number, z:
     if (cur.length >= 2) pieces.push(cur);
     pieces.forEach((ctrl, k) => {
       // a free end (not at a town) that stops short of the world's roads runs on to the nearest one
-      for (const end of [0, ctrl.length - 1]) {
+      // the far end first: growing the near end shifts the indices
+      for (const end of [ctrl.length - 1, 0]) {
         const p = ctrl[end];
         const atTown = [...sks.values()].some((sk) => sk.gates.some((g) => Math.hypot(g.x - p[0], g.z - p[1]) < 0.5));
         if (atTown) continue;
         const others = [...worldRoads.map((w) => w.xz), ...roads.map((r) => r.xz)];
         let best: { x: number; z: number; d: number } | null = null;
         for (const xz of others) { const n = nearestOnLine(p[0], p[1], xz); if (!best || n.d < best.d) best = n; }
-        if (best && best.d > 1 && best.d < 600) { if (end === 0) ctrl.unshift([best.x, best.z]); else ctrl.push([best.x, best.z]); }
+        // a county road is the town's way to the rest of the county, so its end runs on to the road it was laid toward, but square-on to it
+        // (it used to meet whatever was nearest at whatever angle); past 600 m there is no road it was plainly meant to meet, and the end is
+        // left for the network repair to take back
+        if (best && best.d > 1 && best.d < 600) {
+          const sq = squaredApproach(p, best, others);
+          if (end === 0) ctrl.unshift(...sq.reverse()); else ctrl.push(...sq);
+        }
       }
       const road: RuralRoadDef = { name: pieces.length > 1 ? `${cr.name} (${k + 1})` : cr.name, kind: cr.kind, half: cr.half, xz: smoothRoad(ctrl, cr.step ?? 18) };
       roads.push(road);
@@ -322,14 +374,17 @@ export function planRuralNetwork(world: WorldLine[] = [], water?: (x: number, z:
         if (ahead < 0.35 * Math.hypot(n.x - g.x, n.z - g.z) || Math.hypot(n.x - t.x, n.z - t.z) < sk.X + 80) continue;
         if (!best || n.d < best.d) best = n;
       }
-      if (best && best.d < 1100) {
+      // a gate is only run out to a road that is close (a second way out of the grid to a road already there); a lane to a road a kilometre off
+      // served nothing on the way and met it at whatever angle
+      if (best && best.d < 400) {
         const lead = [g.x + g.dx * 40, g.z + g.dz * 40];
-        lanes.push({ name: `${g.street} (gravel)`, kind: 'dirt', half: LANE_HALF, xz: smoothRoad([[g.x, g.z], lead, [best.x, best.z]], 14) });
+        const sq = squaredApproach(lead, best, [...worldRoads.map((w) => w.xz), ...roads.map((r) => r.xz)]);
+        lanes.push({ name: `${g.street} (gravel)`, kind: 'dirt', half: LANE_HALF, xz: smoothRoad([[g.x, g.z], lead, ...sq], 14) });
         g.used = true;
       } else if (g.street !== sk.streets[0].name) {
         // nowhere to go: trim the arm back to the back street, so it ends at a junction
         const arm = sk.streets.find((s) => s.arm === sk.gates.indexOf(g));
-        if (arm) arm.xz = arm.xz.slice(0, 2);
+        if (arm) { arm.xz = arm.xz.slice(0, 2); g.closed = true; }
       }
     }
     plans.push(placeLots(sk, lanes, roads, world, water));
@@ -346,6 +401,22 @@ function placeLots(sk: Skeleton, lanes: RuralRoadDef[], county: RuralRoadDef[], 
   const lots: TownLot[] = [];
   const drives: RuralRoadDef[] = [];
   const streets: RuralRoadDef[] = sk.streets.map(({ name, kind, half, town, xz }) => ({ name, kind, half, town, xz }));
+  // ── the 1990s: a cul-de-sac court off the back street on whichever side has room (no road, rail or water across it), the last growth ──
+  const near0 = world.filter((w) => distToLine(t.x, t.z, w.xz) < 600);
+  let court: RuralRoadDef | null = null, courtSgn = 0;
+  for (const [sgn, a0] of [[1, 0], [-1, 0], [1, -K / 2], [1, K / 2], [-1, -K / 2], [-1, K / 2]]) {
+    const len = 105, path = [W(a0, sgn * BACK_OFF), W(a0, sgn * (BACK_OFF + len * 0.5)), W(a0, sgn * (BACK_OFF + len))];
+    const room = (p: number[]): boolean => !(water && water(p[0], p[1]))
+      && !near0.some((w) => distToLine(p[0], p[1], w.xz) < w.half + (w.kind === 'rail' ? RAIL_CLEAR : ROAD_CLEAR) + 20)
+      && ![...lanes, ...county].some((R) => distToLine(p[0], p[1], R.xz) < R.half + 24);
+    const probe: number[][] = [];
+    for (let k = 1; k <= 10; k++) for (const off of [-22, 0, 22]) probe.push(W(a0 + off, sgn * (BACK_OFF + 8 + (len + 10) * k / 10)));
+    if (!probe.every(room)) continue;
+    court = { name: `${t.name} ${t.court}`, kind: 'paved', half: BACK_HALF, town: true, xz: path, ends: ['', 'culdesac'], era: 1990 };
+    courtSgn = sgn;
+    break;
+  }
+  if (court) streets.push(court);
   const allRoads = [...streets, ...lanes, ...county];
   const near = world.filter((w) => w.xz.some((p) => Math.hypot(p[0] - t.x, p[1] - t.z) < 900) || distToLine(t.x, t.z, w.xz) < 400);
   // facing: the front of a lot looks toward local direction (fa, fc) in (along, across)
@@ -456,6 +527,12 @@ function placeLots(sk: Skeleton, lanes: RuralRoadDef[], county: RuralRoadDef[], 
     for (const facing of [-1, 1]) {                                        // −1: the house stands toward Main Street, +1: beyond the back street
       for (let a = -K + 16; a <= K - 16; a += 21) home(bk, [a, sgn * BACK_OFF], 0, sgn * facing, 1, 0);
     }
+  }
+  // ── the court's homes: both sides down to the turning bulb ──
+  if (court) {
+    const sgn = courtSgn, len = 105;
+    const ca = (court.xz[0][0] - t.x) * u[0] + (court.xz[0][1] - t.z) * u[1];
+    for (let c = 20; c <= len - 14; c += 21) for (const fa of [-1, 1]) home(court, [ca, sgn * (BACK_OFF + c)], fa, 0, 0, sgn);
   }
   // ── homes on the cross streets past the back streets ──
   for (const i of [0, 1]) for (const sgn of [-1, 1]) {

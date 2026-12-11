@@ -1,2 +1,5 @@
 /build/*
 !/build/.npmkeep
+
+# CSA tv-casting library (Matter casting sender): built by scripts/matter/build-tv-casting-lib.sh, not committed
+/libs/matter-casting/

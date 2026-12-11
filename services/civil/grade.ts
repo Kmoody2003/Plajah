@@ -64,8 +64,9 @@ export const ROAD_CLASS_INFO: Record<RoadClass, { name: string; blurb: string }>
   circuit: { name: 'Circuit', blurb: 'At most 8%, smooth for racing.' },
 };
 
-/** Side slope run per metre of height (the easing's steepest pitch is 1.5× the mean): fill ~1:2, cut ~1:1.2. */
-export const FILL_RUN = 3.2;
+/** Side slope run per metre of height (the easing's steepest pitch is 1.5× the mean): fill 1:4 at its steepest (recoverable: a car that runs off
+ *  drives back up it; Apex pushes a car back down anything steeper than ~1:3), cut ~1:1.2 (a car in a cutting rolls back down onto the road). */
+export const FILL_RUN = 6;
 export const CUT_RUN = 1.8;
 
 export interface ProfileInput {
@@ -292,8 +293,8 @@ const smin = (a: number, b: number, k: number) => { const h = Math.max(0, Math.m
 /**
  * Daylighted earthworks: the ground's new height `dOut` metres past the shoulder, where it was `h` and the road bed is `bed`.
  * Cut: a flat ditch bench `ditch` metres wide, then a back slope rising at 1:2 (V:H) in soil, steepening to 1:1.5 in deep (rock) cuts,
- * until it meets the natural ground. Fill: a recoverable 1:4 fore slope for the first 1.5 m of height, then a 1:2 embankment down to
- * the natural ground. Both slopes are rounded where they meet the land (no crease at the top of the cut or the toe of the fill).
+ * until it meets the natural ground. Fill: a recoverable 1:4 slope all the way down to the natural ground (a car that leaves the road
+ * drives back up it; it used to steepen to 1:2 past the first 1.5 m of height, a bank no car could climb). Both slopes are rounded where they meet the land (no crease at the top of the cut or the toe of the fill).
  * No vertical faces: the slope always runs out to the natural ground (within `reach`; past that it eases back to the land).
  */
 export function daylightAt(h: number, bed: number, dOut: number, o: { ditch?: number; reach?: number } = {}): number {
@@ -308,7 +309,7 @@ export function daylightAt(h: number, bed: number, dOut: number, o: { ditch?: nu
       v = smin(h, bed + x / run, 0.8);
     }
   } else {
-    const plane = bed - (dOut <= 6 ? dOut / 4 : 1.5 + (dOut - 6) / 2);
+    const plane = bed - dOut / 4;
     v = -smin(-h, -plane, 0.8);
   }
   const fade = dOut <= reach - 12 ? 1 : dOut >= reach ? 0 : (reach - dOut) / 12;

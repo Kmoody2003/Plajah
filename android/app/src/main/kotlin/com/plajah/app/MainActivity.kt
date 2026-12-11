@@ -151,6 +151,8 @@ class MainActivity : BridgeActivity() {
         registerPlugin(PlajahFilesPlugin::class.java)
         registerPlugin(PlajahSpeakersPlugin::class.java)
         registerPlugin(PlajahMatterPlugin::class.java)
+        // Matter casting SENDER (phone → Matter TV); null when built without the CSA library.
+        MatterSenderRegistry.pluginClass?.let { registerPlugin(it) }
         registerPlugin(PlajahDevicePlugin::class.java)
         registerPlugin(PlajahHubPlugin::class.java)
         registerPlugin(PlajahGameRuntimePlugin::class.java)

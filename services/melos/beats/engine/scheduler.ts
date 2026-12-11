@@ -28,6 +28,11 @@ const STEP_BEATS = 0.25; // 16th notes — the step grid is meter-independent
 
 export type PlayMode = 'pattern' | 'song';
 
+/** Tracks whose clips play as buffers: audio clips, and VOX clips (a singer's phrase is rendered
+ *  whole, voxClips.ts, then started like an audio clip — the engine's startAudioClip tells them apart). */
+const playsBuffers = (t: ArrangeTrack) => t.kind === 'audio' || (t.kind === 'instrument' && t.instrument?.type === 'vox' && !t.padOwned);
+const isBufferClip = (t: ArrangeTrack, c: TimelineClip) => (t.kind === 'audio' ? !!c.audio : !!c.notes?.length);
+
 export interface SchedulerDeps {
   doc(): GrooveDoc;
   toTime(beats: number): number;         // absolute AudioContext time for a beat position
@@ -331,6 +336,7 @@ export class StepScheduler {
     const anySoloTrack = doc.arrangement.some((t) => t.solo);
     for (const track of doc.arrangement) {
       if (track.kind !== 'instrument' || track.mute || track.padOwned || (anySoloTrack && !track.solo)) continue;
+      if (track.instrument?.type === 'vox') continue; // VOX clips play as whole rendered phrases (startAudioClip)
       // Note FX: this track plays its clip notes after the chain (worked out once per edit).
       const chain = trackChain(track);
       if (chain) {
@@ -359,9 +365,9 @@ export class StepScheduler {
     // Audio clips whose start lands on this step: schedule once, sample-accurately.
     const anySolo = doc.arrangement.some((t) => t.solo);
     for (const track of doc.arrangement) {
-      if (track.kind !== 'audio' || track.mute || (anySolo && !track.solo)) continue;
+      if (!playsBuffers(track) || track.mute || (anySolo && !track.solo)) continue;
       for (const clip of track.clips) {
-        if (!clip.audio || this.startedAudioClips.has(clip.id)) continue;
+        if (!isBufferClip(track, clip) || this.startedAudioClips.has(clip.id)) continue;
         const startTime = d.toTime(clip.startBeats);
         if (clip.startBeats >= beat - 1e-9 && clip.startBeats < beat + STEP_BEATS - 1e-9 && startTime < horizonSec) {
           this.startedAudioClips.add(clip.id);
@@ -386,9 +392,9 @@ export class StepScheduler {
     this.startedAudioClips.clear();
     const anySolo = doc.arrangement.some((t) => t.solo);
     for (const track of doc.arrangement) {
-      if (track.kind !== 'audio' || track.mute || (anySolo && !track.solo)) continue;
+      if (!playsBuffers(track) || track.mute || (anySolo && !track.solo)) continue;
       for (const clip of track.clips) {
-        if (!clip.audio) continue;
+        if (!isBufferClip(track, clip)) continue;
         const end = clip.startBeats + clip.lengthBeats;
         if (fromBeats > clip.startBeats + 1e-9 && fromBeats < end) {
           this.startedAudioClips.add(clip.id);
@@ -407,9 +413,9 @@ export class StepScheduler {
     const doc = d.doc();
     const anySolo = doc.arrangement.some((t) => t.solo);
     for (const track of doc.arrangement) {
-      if (track.kind !== 'audio' || track.mute || (anySolo && !track.solo)) continue;
+      if (!playsBuffers(track) || track.mute || (anySolo && !track.solo)) continue;
       for (const clip of track.clips) {
-        if (!clip.audio) continue;
+        if (!isBufferClip(track, clip)) continue;
         if (fromBeats > clip.startBeats + 1e-9 && fromBeats < clip.startBeats + clip.lengthBeats) {
           this.startedAudioClips.add(clip.id);
           const intoClipSec = d.secBetween(clip.startBeats, fromBeats);

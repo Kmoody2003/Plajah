@@ -156,6 +156,12 @@ export function routeMatterUrl(rawUrl: string): void {
   const id = sp.get('id') || '';
   const seg = url.pathname.split('/').filter(Boolean);
 
+  // A phone's Matter cast (services/matterCastingService castLink): play that stream here now.
+  if (type === 'cast') {
+    void playCastLink(sp);
+    return;
+  }
+
   // Live channel: same shape App builds for liveChannelFocus from `?type=channel&id=…&n=…&source=…`.
   if (type === 'channel') {
     const number = sp.get('n') || undefined;
@@ -183,6 +189,41 @@ export function routeMatterUrl(rawUrl: string): void {
   if (target !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
     window.location.assign(target);
   }
+}
+
+/**
+ * `https://plajah.com/?type=cast&src=<stream>&kind=audio|video&title=&artist=&img=&t=<sec>`, the
+ * link a phone sends with ContentLauncher.LaunchURL. Played through the TV receiver's own duty
+ * (the same CHORA_PLAYLIST / REELLO_VIDEO a Plajah-to-Plajah cast uses).
+ */
+async function playCastLink(sp: URLSearchParams): Promise<void> {
+  const src = sp.get('src') || '';
+  if (!/^https:\/\//i.test(src)) return;
+  const title = sp.get('title') || 'Plajah';
+  const artist = sp.get('artist') || undefined;
+  const img = sp.get('img');
+  const coverImage = img && /^https:\/\//i.test(img) ? img : undefined;
+  const startTime = Math.max(0, Number(sp.get('t')) || 0);
+  const sourceLabel = 'Matter cast';
+  const duty = sp.get('kind') === 'video'
+    ? { dutyType: 'REELLO_VIDEO', title, subtitle: artist,
+        sourceData: { videoUrl: src, videoTitle: title, thumbnail: coverImage, startTime, sourceLabel } }
+    : { dutyType: 'CHORA_PLAYLIST', title, subtitle: artist,
+        sourceData: { tracks: [{ id: src, title, artist: artist || 'Plajah', url: src, coverImage }], currentTrackIndex: 0, startTime, sourceLabel } };
+  try {
+    const tv = await import('./tvReceiverService');
+    await tv.setOwnTvDuty(duty as any);
+  } catch (err) { console.warn('[matter] cast link failed', err); }
+}
+
+/** A cold launch whose first page IS a cast link (MainActivity's platformContentUrl). */
+function consumeBootCastLink(): void {
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('type') !== 'cast') return;
+    void playCastLink(sp);
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+  } catch { /* */ }
 }
 
 // ── MediaPlayback ───────────────────────────────────────────────────────────────────────────
@@ -302,6 +343,7 @@ let started: Promise<PluginListenerHandle | null> | null = null;
 export function startMatterCasting(): () => void {
   if (!isNativeAndroid()) return () => {};
   if (!started) {
+    consumeBootCastLink();
     started = PlajahMatter.addListener('matterCommand', (ev) => {
       try { handleMatterCommand(ev); } catch (err) { console.warn('[matter] command failed', err); }
     }).catch(() => null);

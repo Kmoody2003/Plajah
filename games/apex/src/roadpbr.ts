@@ -78,8 +78,14 @@ export function loadPbr1K(file: string, srgb: boolean, fallbackHex = 0x808080, m
       tex.needsUpdate = true;
       finish();
     };
-    img.onerror = finish;
-    img.src = BASE + file;
+    // The WebP twin already at the size drawn here (scripts/games/apexTexWeb.mjs: 1024/512, a tenth of the 2048 PNG's bytes);
+    // the 2048 PNG only if the twin is missing.
+    const twin = sz === 1024 || sz === 512 ? `${BASE}web/${file.replace(/\.png$/, '')}_${sz}.webp` : null;
+    img.onerror = () => {
+      if (twin && img.src.endsWith('.webp')) { img.src = BASE + file; return; }
+      finish();
+    };
+    img.src = twin ?? BASE + file;
   }));
   return tex;
 }

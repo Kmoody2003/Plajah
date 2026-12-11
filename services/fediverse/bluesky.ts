@@ -226,6 +226,7 @@ export function mapPostView(post: any, accountId: string, reason?: any): Fediver
     authorDisplayName: String(author.displayName || author.handle || ''),
     authorAvatarUrl: author.avatar ? String(author.avatar) : undefined,
     authorDid: String(author.did ?? ''),
+    authorFollowUri: author.viewer?.following ? String(author.viewer.following) : undefined,
     authorVerified: !!(ver?.verifiedStatus === 'valid' || ver?.trustedVerifierStatus === 'valid'),
     authorIsLive: !!(st?.status === 'app.bsky.actor.status#live' && st?.isActive !== false),
     content: String(record.text ?? ''),

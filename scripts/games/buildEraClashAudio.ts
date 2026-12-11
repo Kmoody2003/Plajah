@@ -10,6 +10,9 @@
  *   node node_modules/tsx/dist/cli.mjs scripts/games/buildEraClashAudio.ts sfx      sound-effect bank
  *   ... buildEraClashAudio.ts music3d [cueId ...]   3D campaign cues (eraClash3dChoraProjects.ts: no kit, no
  *      side-chain, taiko-led mix); bounce them first with eraclash-score-lab.html?auto=1&cues=3d-ch1
+ *   ... buildEraClashAudio.ts score3d [cueId ...]  Chapter I adaptive score (eraClash3dScore.ts: 3d-explore,
+ *      3d-combat, 3d-boss, 3d-shrine, 3d-narration): bounce with eraclash-score-lab.html?auto=1&cues=<ids>, the
+ *      shrine's VOX stem with scripts/games/eraClash3dVox.ts; mastered to integrated LUFS, bpm + key in the manifest
  *   ... buildEraClashAudio.ts taiko                  SOMA taiko stingers (lab ?auto=1&cues=taiko), added to
  *      the sfx section as taikoWin / taikoWave without touching the other effects
  *
@@ -26,6 +29,7 @@ import { execFileSync } from 'node:child_process';
 import { CUES, INTRO_BARS, BODY_BARS } from '../../data/gameScores/eraClash';
 import { buildEraClashGrooveDoc } from '../../services/melos/eraClashChoraProjects';
 import { CUES_3D, buildEraClash3dGrooveDoc, ERA_CLASH_3D_STINGERS } from '../../services/melos/eraClash3dChoraProjects';
+import { SCORE_3D, buildScore3dGrooveDoc, score3dBars } from '../../services/melos/eraClash3dScore';
 import type { GrooveDoc } from '../../services/melos/beats/grooveDoc';
 
 const OUT = path.resolve('public/games/era-clash/audio');
@@ -115,9 +119,9 @@ function shareAbove(x: Float32Array, sr: number, hz: number): number {
   return all > 0 ? e / all : 0;
 }
 
-function readStem(id: string, stem: string): { L: Float32Array; R: Float32Array } {
+function readStem(id: string, stem: string, optional = false): { L: Float32Array; R: Float32Array } | null {
   const f = path.join(BOUNCE, `${id}-${stem}.f32`);
-  if (!fs.existsSync(f)) throw new Error(`missing bounce ${f}: run eraclash-score-lab.html?auto=1 first`);
+  if (!fs.existsSync(f)) { if (optional) return null; throw new Error(`missing bounce ${f}: run eraclash-score-lab.html?auto=1 first`); }
   const meta = JSON.parse(fs.readFileSync(f.replace(/\.f32$/, '.json'), 'utf8'));
   if (meta.sampleRate !== BOUNCE_SR) throw new Error(`${f}: expected ${BOUNCE_SR} Hz, got ${meta.sampleRate}`);
   const raw = new Float32Array(new Uint8Array(fs.readFileSync(f)).buffer);
@@ -145,10 +149,19 @@ function kickTimes(doc: GrooveDoc, bpm: number): number[] {
 interface CueRender { id: string; title: string; bpm: number }
 
 /** `opts` (3D campaign cues): their own project, no kit stem (so no side-chain), their own stem levels and loudness. */
-async function renderCue(c: CueRender, opts: { doc?: GrooveDoc; noKit?: boolean; mix?: typeof MIX; rms?: number; airMax?: number } = {}) {
+interface RenderOpts {
+  doc?: GrooveDoc; noKit?: boolean; mix?: typeof MIX; rms?: number; airMax?: number;
+  /** score3d: form lengths, integrated-loudness target, the optional VOX stem's level, its own MP3 quality */
+  introBars?: number; bodyBars?: number; lufs?: number; vox?: number; soma?: boolean;
+}
+async function renderCue(c: CueRender, opts: RenderOpts = {}) {
   const sr = BOUNCE_SR;
-  const music = readStem(c.id, 'music'), soma = readStem(c.id, 'soma');
-  const kit = opts.noKit ? { L: new Float32Array(music.L.length), R: new Float32Array(music.L.length) } : readStem(c.id, 'kit');
+  const music = readStem(c.id, 'music')!;
+  const silent = () => ({ L: new Float32Array(music.L.length), R: new Float32Array(music.L.length) });
+  const soma = (opts.soma === false ? null : readStem(c.id, 'soma', opts.lufs !== undefined)) ?? silent();
+  const kit = opts.noKit ? silent() : readStem(c.id, 'kit')!;
+  const vox = opts.vox ? readStem(c.id, 'vox') : null;
+  if (vox) for (let i = 0; i < music.L.length && i < vox.L.length; i++) { music.L[i] += vox.L[i] * opts.vox!; music.R[i] += vox.R[i] * opts.vox!; }
   const n = Math.min(music.L.length, kit.L.length, soma.L.length);
   const doc = opts.doc ?? buildEraClashGrooveDoc(c.id);
   const MIX_ = opts.mix ?? MIX;
@@ -185,12 +198,13 @@ async function renderCue(c: CueRender, opts: { doc?: GrooveDoc; noKit?: boolean;
     R[i] = r + pR.run(r) * presence + aR.run(r) * air - mR.run(r) * TONE.mud;
   }
   if (process.env.STEMS) writeWav(path.join(TMP, `${c.id}-mix.wav`), [L, R], sr);
-  master(L, R, opts.rms ?? 0.17, sr);
+  if (opts.lufs !== undefined) masterLufs(L, R, opts.lufs, sr);
+  else master(L, R, opts.rms ?? 0.17, sr);
 
   // cut: intro, then the second pass of the body (its first moments carry the first pass's tail) as the loop
   const spb = 60 / c.bpm, bar = 4 * spb;
-  const introEnd = Math.round((ANCHOR + INTRO_BARS * bar) * sr);
-  const bodyLen = Math.round(BODY_BARS * bar * sr);
+  const introEnd = Math.round((ANCHOR + (opts.introBars ?? INTRO_BARS) * bar) * sr);
+  const bodyLen = Math.round((opts.bodyBars ?? BODY_BARS) * bar * sr);
   const body2 = introEnd + bodyLen;
   const margin = Math.round(0.1 * sr), keep = bodyLen + margin + Math.round(0.4 * sr);
   const xf = Math.round(0.03 * sr);
@@ -209,6 +223,18 @@ async function renderCue(c: CueRender, opts: { doc?: GrooveDoc; noKit?: boolean;
   for (let i = 0; i < sx; i++) {
     const w = 0.5 - 0.5 * Math.cos(Math.PI * i / sx), k = leI - sx + i, j = lsI - sx + i;
     oL[k] = oL[k] * (1 - w) + oL[j] * w; oR[k] = oR[k] * (1 - w) + oR[j] * w;
+  }
+  if (opts.lufs !== undefined) {
+    /* score3d: the loop starts `margin` after the body's downbeat, so its last `margin` would be the TAIL's
+       downbeat (the score ends body 2 with a tail, not a third body). Play the body's own downbeat there
+       instead (output just before loopStart: body 2's start over body 1's tails, i.e. what a third pass
+       would sound like): the jump at loopEnd then lands inside one continuous stretch of audio, and the
+       only switch is on the downbeat itself, with a 5 ms crossfade. */
+    const m0 = leI - (lsI - introEnd), fx5 = Math.round(0.005 * sr);
+    for (let k = 0; k < lsI - introEnd; k++) {
+      const w = k < fx5 ? k / fx5 : 1;
+      oL[m0 + k] = oL[m0 + k] * (1 - w) + oL[introEnd + k] * w; oR[m0 + k] = oR[m0 + k] * (1 - w) + oR[introEnd + k] * w;
+    }
   }
   for (let i = 0; leI + i < total && lsI + i < total; i++) { oL[leI + i] = oL[lsI + i]; oR[leI + i] = oR[lsI + i]; }
   const file = `music-${c.id}.mp3`;
@@ -237,6 +263,70 @@ function master(L: Float32Array, R: Float32Array, rmsTarget: number, sr = 32000)
   }
   let env = 1;
   for (let i = 0; i < n; i++) { env = gain[i] < env ? gain[i] : gain[i] + (env - gain[i]) * relCoef; L[i] *= g * env; R[i] *= g * env; }
+  for (let i = 0; i < n; i++) { L[i] = Math.max(-0.84, Math.min(0.84, L[i])); R[i] = Math.max(-0.84, Math.min(0.84, R[i])); }
+}
+
+/** Integrated loudness (ITU-R BS.1770-4: K-weighting, 400 ms blocks at 75 % overlap, -70 LUFS and -10 LU gates). */
+export function integratedLufs(L: Float32Array, R: Float32Array, sr: number): number {
+  // K-weighting at 48 kHz (the spec's own coefficients); other rates fall back to a bilinear design
+  let s1 = { b: [1.53512485958697, -2.69169618940638, 1.19839281085285], a: [-1.69065929318241, 0.73248077421585] };
+  let s2 = { b: [1, -2, 1], a: [-1.99004745483398, 0.99007225036621] };
+  if (sr !== 48000) {
+    const f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196, K = Math.tan(Math.PI * f0 / sr);
+    const Vh = Math.pow(10, G / 20), Vb = Math.pow(Vh, 0.4996667741545416), a0 = 1 + K / Q + K * K;
+    s1 = { b: [(Vh + Vb * K / Q + K * K) / a0, 2 * (K * K - Vh) / a0, (Vh - Vb * K / Q + K * K) / a0], a: [2 * (K * K - 1) / a0, (1 - K / Q + K * K) / a0] };
+    const f1 = 38.13547087602444, Q1 = 0.5003270373238773, K1 = Math.tan(Math.PI * f1 / sr), a1 = 1 + K1 / Q1 + K1 * K1;
+    s2 = { b: [1, -2, 1], a: [2 * (K1 * K1 - 1) / a1, (1 - K1 / Q1 + K1 * K1) / a1] };
+  }
+  const kw = (x: Float32Array) => {
+    const y = new Float64Array(x.length);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0, u1 = 0, u2 = 0, z1 = 0, z2 = 0;
+    for (let i = 0; i < x.length; i++) {
+      const u = s1.b[0] * x[i] + s1.b[1] * x1 + s1.b[2] * x2 - s1.a[0] * y1 - s1.a[1] * y2;
+      x2 = x1; x1 = x[i]; y2 = y1; y1 = u;
+      const z = s2.b[0] * u + s2.b[1] * u1 + s2.b[2] * u2 - s2.a[0] * z1 - s2.a[1] * z2;
+      u2 = u1; u1 = u; z2 = z1; z1 = z; y[i] = z;
+    }
+    return y;
+  };
+  const kl = kw(L), kr = kw(R), blk = Math.round(0.4 * sr), hop = Math.round(0.1 * sr), ms: number[] = [];
+  for (let s = 0; s + blk <= L.length; s += hop) { let e = 0; for (let i = s; i < s + blk; i++) e += kl[i] * kl[i] + kr[i] * kr[i]; ms.push(e / blk); }
+  const lk = (m: number) => -0.691 + 10 * Math.log10(Math.max(1e-12, m));
+  const abs = ms.filter((m) => lk(m) > -70);
+  if (!abs.length) return -70;
+  const rel = lk(abs.reduce((a, b) => a + b, 0) / abs.length) - 10;
+  const gated = abs.filter((m) => lk(m) > rel);
+  return lk(gated.reduce((a, b) => a + b, 0) / gated.length);
+}
+
+/** Master to an integrated loudness: gain, the look-ahead limiter, then a correction for what the limiter took. */
+function masterLufs(L: Float32Array, R: Float32Array, target: number, sr: number) {
+  const L0 = L.slice(), R0 = R.slice();
+  let gainDb = target - integratedLufs(L, R, sr);
+  for (let pass = 0; pass < 3; pass++) {
+    const g = Math.pow(10, gainDb / 20);
+    for (let i = 0; i < L.length; i++) { L[i] = L0[i] * g; R[i] = R0[i] * g; }
+    limit(L, R, sr);
+    const got = integratedLufs(L, R, sr);
+    console.log(`  loudness pass ${pass + 1}: gain ${gainDb.toFixed(2)} dB -> ${got.toFixed(2)} LUFS`);
+    if (Math.abs(got - target) < 0.2) break;
+    gainDb += target - got;
+  }
+}
+/** The same 5 ms look-ahead limiter as master() (ceiling 0.8 = -1.9 dBFS), at unity gain. */
+function limit(L: Float32Array, R: Float32Array, sr: number) {
+  const n = L.length, ceil = 0.8, look = Math.round(0.005 * sr), relCoef = Math.exp(-1 / (0.09 * sr));
+  const need = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const p = Math.max(Math.abs(L[i]), Math.abs(R[i])); need[i] = p > ceil ? ceil / p : 1; }
+  const gain = new Float32Array(n), dq: number[] = []; let head = 0;
+  for (let i = 0; i < n + look; i++) {
+    if (i < n) { while (dq.length > head && need[dq[dq.length - 1]] >= need[i]) dq.pop(); dq.push(i); }
+    const j = i - look; if (j < 0) continue;
+    while (dq[head] < j - look) head++;
+    gain[j] = need[dq[head]];
+  }
+  let env = 1;
+  for (let i = 0; i < n; i++) { env = gain[i] < env ? gain[i] : gain[i] + (env - gain[i]) * relCoef; L[i] *= env; R[i] *= env; }
   for (let i = 0; i < n; i++) { L[i] = Math.max(-0.84, Math.min(0.84, L[i])); R[i] = Math.max(-0.84, Math.min(0.84, R[i])); }
 }
 
@@ -287,7 +377,7 @@ function taikoStingers(): Record<string, string[]> {
   const names: Record<string, string> = { taikoWin: 'sfx-taiko-win.mp3', taikoWave: 'sfx-taiko-wave.mp3' };
   const maxSec: Record<string, number> = { taikoWin: 4.4, taikoWave: 1.6 };
   for (const id of ERA_CLASH_3D_STINGERS) {
-    const { L, R } = readStem(`sting-${id}`, 'soma');
+    const { L, R } = readStem(`sting-${id}`, 'soma')!;
     const sr = BOUNCE_SR, start = Math.round(ANCHOR * sr * 0.5);
     let end = Math.min(L.length, start + Math.round(maxSec[id] * sr));
     let pk = 0; for (let i = start; i < end; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
@@ -525,6 +615,15 @@ function sfxBank() {
 
 /* ── main ─────────────────────────────────────────────────────────────────────────────────── */
 
+/** Write via a temp file + rename, retried: a dev server or the game reading the manifest can hold it open (EBUSY/UNKNOWN on Windows). */
+function saveManifest(file: string, man: unknown) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(man, null, 1));
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, file); return; } catch (e) { if (i >= 20) throw e; const until = Date.now() + 250; while (Date.now() < until) { /* wait */ } }
+  }
+}
+
 async function main() {
   const mode = process.argv[2] ?? 'music';
   const manPath = path.join(OUT, 'manifest.json');
@@ -537,7 +636,7 @@ async function main() {
       flushEncodes();
       man.music[c.id] = { file: r.file, title: r.title, bpm: r.bpm, loopStart: +r.loopStart.toFixed(6), loopEnd: +r.loopEnd.toFixed(6) };
       console.log(`  ${r.file}: ${r.duration.toFixed(1)}s, loop ${r.loopStart.toFixed(2)}–${r.loopEnd.toFixed(2)}s, ${(fs.statSync(path.join(OUT, r.file)).size / 1024).toFixed(0)} KB`);
-      fs.writeFileSync(manPath, JSON.stringify(man, null, 1));
+      saveManifest(manPath, man);
     }
   } else if (mode === 'music3d') {
     const only = process.argv.slice(3);
@@ -547,7 +646,21 @@ async function main() {
       flushEncodes();
       man.music[c.id] = { file: r.file, title: r.title, bpm: r.bpm, loopStart: +r.loopStart.toFixed(6), loopEnd: +r.loopEnd.toFixed(6) };
       console.log(`  ${r.file}: ${r.duration.toFixed(1)}s, loop ${r.loopStart.toFixed(2)}–${r.loopEnd.toFixed(2)}s, ${(fs.statSync(path.join(OUT, r.file)).size / 1024).toFixed(0)} KB`);
-      fs.writeFileSync(manPath, JSON.stringify(man, null, 1));
+      saveManifest(manPath, man);
+    }
+  } else if (mode === 'score3d') {
+    const only = process.argv.slice(3);
+    for (const c of SCORE_3D.filter((x) => !only.length || only.includes(x.id))) {
+      console.log(`${c.id}: ${c.title} (${c.bpm} bpm, ${c.key}, Chapter I score)`);
+      const b = score3dBars(c);
+      const r = await renderCue(c, {
+        doc: buildScore3dGrooveDoc(c.id), noKit: true, mix: { music: c.mix.music, kit: 0, soma: c.mix.soma, duck: 0 }, airMax: 0.2,
+        introBars: b.intro, bodyBars: b.body, lufs: c.mix.lufs, vox: c.mix.vox, soma: c.drums.length > 0,
+      });
+      flushEncodes();
+      man.music[c.id] = { file: r.file, title: r.title, bpm: c.bpm, key: c.key, loopStart: +r.loopStart.toFixed(6), loopEnd: +r.loopEnd.toFixed(6) };
+      console.log(`  ${r.file}: ${r.duration.toFixed(1)}s, loop ${r.loopStart.toFixed(2)}–${r.loopEnd.toFixed(2)}s (${(r.loopEnd - r.loopStart).toFixed(1)} s), ${(fs.statSync(path.join(OUT, r.file)).size / 1024).toFixed(0)} KB`);
+      saveManifest(manPath, man);
     }
   } else if (mode === 'taiko') {
     const files = taikoStingers();
@@ -560,7 +673,7 @@ async function main() {
     let total = 0; for (const list of Object.values(man.sfx) as string[][]) for (const f of list) total += fs.statSync(path.join(OUT, f)).size;
     console.log(`sfx: ${Object.keys(man.sfx).length} effects, ${(total / 1024).toFixed(0)} KB`);
   }
-  fs.writeFileSync(manPath, JSON.stringify(man, null, 1));
+  saveManifest(manPath, man);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

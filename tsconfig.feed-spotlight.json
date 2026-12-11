@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "services/feedCardsCore.ts",
+    "services/feedMerge.ts",
+    "services/feedSpotlightCore.ts",
+    "services/feedSpotlightService.ts",
+    "components/feed/cards/SpotlightCards.tsx",
+    "components/feed/cards/FeedCards.tsx",
+    "src/lib/launchTarget.ts",
+    "tests/feedSpotlight.test.ts"
+  ]
+}

@@ -1,6 +1,7 @@
 import { type P2, rng, sampleAt, dist } from './geom';
 import { type GEdge, type RoadClass, type RoadGraph, type RoadInput, buildRoadGraph, shortestPath } from './network';
 import { type AirportLayout, AirportSim } from './airport';
+import { GaTraffic } from './gaTraffic';
 import { type RailNetwork, TrainSim } from './rail';
 import { type ServiceInput, type Zone, type ZoneInput, ZoneSim } from './zones';
 import { SignalSystem, type SignalCar, type PlayerCall } from './signals';
@@ -34,6 +35,8 @@ export class SimWorld {
   readonly zones: ZoneSim;
   readonly trains: TrainSim | null;
   readonly air: AirportSim | null;
+  /** Halcyon's GA ramp: light aircraft circuits on the crosswind, helicopter hops */
+  readonly ga: GaTraffic | null;
   cars: Car[] = [];
   /** hours since midnight, 0..24 */
   hour: number;
@@ -66,6 +69,8 @@ export class SimWorld {
     this.zones = new ZoneSim(input.zones, input.services, this.graph, { stations, airport: ap, water: input.water ?? (() => false) });
     this.trains = input.rail && input.rail.lines.length ? new TrainSim(input.rail, input.seed ?? 1, (input.startHour ?? 7.6) * 3600) : null;
     this.air = input.airport ? new AirportSim(input.airport, input.seed ?? 3) : null;
+    const air = this.air;
+    this.ga = air && input.airport?.halcyon ? new GaTraffic(5, (dur) => air.requestRunway(1, dur)) : null;
     this.maxCars = input.maxCars ?? 260;
     this.dayLength = input.dayLength ?? 600;
     this.hour = input.startHour ?? 7.6;
@@ -143,7 +148,8 @@ export class SimWorld {
   }
 
   private place(c: Car): void {
-    const e = this.graph.edges[c.path[c.pi]], sm = sampleAt(e.pts, e.cum, c.s), off = (e.cls === 'street' ? 1.45 : LANE0) + Math.min(c.lane, e.lanes - 1) * LANE_W;     // local streets: a little in, clear of the parked cars
+    const e = this.graph.edges[c.path[c.pi]], sm = sampleAt(e.pts, e.cum, c.s), off = e.twin < 0 && e.cls !== 'ramp' && e.lanes > 1 ? (Math.min(c.lane, e.lanes - 1) - (e.lanes - 1) / 2) * LANE_W   // a one-way street: its lanes across the whole width
+      : (e.cls === 'street' ? 1.45 : LANE0) + Math.min(c.lane, e.lanes - 1) * LANE_W;     // local streets: a little in, clear of the parked cars
     c.x = sm.x - sm.dz * off; c.z = sm.z + sm.dx * off; c.yaw = Math.atan2(sm.dx, sm.dz);
   }
 
@@ -154,6 +160,7 @@ export class SimWorld {
     this.zones.step(simSec);
     this.trains?.step(dt);
     this.air?.step(dt);
+    this.ga?.step(dt);
     this.stepCars(dt);
   }
 

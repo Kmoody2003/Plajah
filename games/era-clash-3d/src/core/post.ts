@@ -13,6 +13,7 @@ import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { godrays } from 'three/addons/tsl/display/GodraysNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
+import { compileEverything } from './fastCompile';
 
 // bloom 'full' = three's 5-mip UnrealBloom (12 passes); 'lean' = threshold + one quarter-res
 // separable Gaussian (3 passes) — the iGPU tier, where each pass costs real CPU.
@@ -262,9 +263,22 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
   composed = lut3D(composed as any, lutTex as any, LUT_SIZE, lutAmount as any) as unknown as V4;
   pipeline.outputNode = composed;
 
-  return {
+  const out = {
     pipeline, ssrNode, bloomNode,
     /** Internal render scale relative to the drawing buffer (1 = native). */
     setInternalScale(s: number) { scenePass.setResolutionScale(s); },
+    /**
+     * Shader warm-up for the frame as it is really drawn (core/fastCompile.ts): every object in `root` — in view or
+     * not — compiled in parallel against this chain's scene pass (its MSAA samples, formats and MRT), not the canvas.
+     * `background` spreads the work over animation frames (4 ms slices) so play goes on meanwhile.
+     */
+    warm(root: THREE.Scene, cam: THREE.Camera = camera, background = false) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const sp = scenePass as any;
+      return compileEverything(renderer, root, cam, { target: sceneRT, mrt: sp.getMRT?.() ?? sp._mrt ?? null, background });
+    },
   };
+  // dev access for benches / the console (the post chain isn't otherwise reachable from eraclash3d.*)
+  (renderer as unknown as { __ecPost?: unknown }).__ecPost = out;
+  return out;
 }

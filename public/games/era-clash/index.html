@@ -374,6 +374,11 @@
         border-radius: 6px; padding: 10px 14px; margin: 10px 0; font-size: 14.5px; text-align: left;
       }
       .panel-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+      .help-road { text-align: left; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(201,150,62,0.35); }
+      .help-road h4 { margin: 0 0 4px; }
+      .help-road p { font-size: 13px; margin: 0 0 8px; }
+      .help-road .road-step { background: rgba(20,13,4,0.5); }
+      .help-road .help-blurb { margin: 10px 0 0; font-style: italic; opacity: 0.85; }
       .help-cols { display: flex; gap: 18px; text-align: left; flex-wrap: wrap; justify-content: center; }
       .help-cols div { min-width: 200px; }
       .help-cols h4 { font-family: "Cinzel", serif; color: #eec26a; margin: 8px 0 5px; font-size: 13px; letter-spacing: 0.08em; }
@@ -510,6 +515,104 @@
       .keys-table td { padding: 3.5px 6px 3.5px 0; color: var(--ink-soft); }
       .keys-table td:first-child { font-family: "Cinzel", serif; font-weight: 700; font-size: 12px; color: var(--ink); white-space: nowrap; }
       footer { margin-top: 22px; text-align: center; color: var(--ink-soft); font-size: 13px; font-style: italic; }
+
+      /* ---------- controller / keyboard focus (one focus system for every menu) ---------- */
+      .mode-row { display: grid; grid-template-columns: repeat(3, minmax(0, 232px)); gap: 12px; justify-content: center; }
+      .mode-row .mode-btn { min-width: 0; max-width: none; }
+      .mode-btn.quick { border-color: #eec26a; background: linear-gradient(180deg, #5a4115, #2e1f07); }
+      .mode-btn.quick .mb-t::before { content: "» "; color: #eec26a; }
+      @media (max-width: 720px) {
+        .mode-row { grid-template-columns: repeat(3, 1fr); }
+        .mode-row .mode-btn .mb-d { display: none; }
+      }
+
+      /* ---------- title screen (12-10): the painting is the menu's backdrop, not its tablecloth ----------
+         Title up in the sky, the modes one quiet line of words along the foot of the frame, and only the
+         chosen mode says what it is. Nothing sits on the fighters or the mountain. */
+      #menuScreen { justify-content: space-between; padding: 0; overflow: hidden;
+        background: linear-gradient(180deg, rgba(10,6,2,0.42) 0%, rgba(10,6,2,0) 24%, rgba(10,6,2,0) 62%, rgba(10,6,2,0.78) 86%, rgba(10,6,2,0.9) 100%); }
+      #menuScreen > *:first-child, #menuScreen > *:last-child { margin: 0; }
+      #menuScreen .game-title { margin-top: clamp(14px, 4.5%, 40px); font-size: clamp(28px, 5vw, 50px); letter-spacing: 0.16em;
+        text-shadow: 0 2px 0 rgba(0,0,0,0.5), 0 0 28px rgba(0,0,0,0.55); }
+      #menuScreen .game-sub { margin: 2px 0 0; font-size: clamp(11.5px, 1.5vw, 14.5px); opacity: 0.88; }
+      #menuScreen .game-sub { order: 0; }
+      #menuScreen .mode-row { order: 2; margin-top: auto; display: flex; flex-wrap: nowrap; justify-content: center; gap: clamp(6px, 2.4vw, 34px);
+        width: 100%; padding: 0 12px; box-sizing: border-box; grid-template-columns: none; }
+      #menuScreen .mode-btn { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 8px 2px 7px; min-width: 0; max-width: none;
+        text-align: center; position: relative; color: rgba(245,231,198,0.72); transition: color 0.18s; }
+      #menuScreen .mode-btn .mb-t { font-size: clamp(12px, 1.7vw, 16px); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap;
+        text-shadow: 0 1px 6px rgba(0,0,0,0.9); }
+      #menuScreen .mode-btn .mb-d { display: none; }
+      #menuScreen .mode-btn::after { content: ""; position: absolute; left: 50%; right: 50%; bottom: 1px; height: 1.5px; background: #eec26a;
+        box-shadow: 0 0 8px rgba(238,194,106,0.8); transition: left 0.2s, right 0.2s; }
+      #menuScreen .mode-btn:hover, #menuScreen .mode-btn:focus-visible, #menuScreen .mode-btn.pad-focus, #menuScreen .mode-btn.cap-on { color: #fff3d6; transform: none; outline: none; }
+      #menuScreen .mode-btn:hover::after, #menuScreen .mode-btn:focus-visible::after, #menuScreen .mode-btn.pad-focus::after, #menuScreen .mode-btn.cap-on::after { left: 18%; right: 18%; }
+      body.nav-on #menuScreen .mode-btn.pad-focus { outline: none; box-shadow: none; transform: none; }
+      #menuScreen .mode-btn.quick { background: none; color: #eec26a; }
+      #menuScreen .mode-cap { order: 3; margin: 2px 0 0; min-height: 1.4em; padding: 0 16px; font-style: italic; font-size: clamp(11.5px, 1.4vw, 14px);
+        color: #e3cc98; text-shadow: 0 1px 4px #000; transition: opacity 0.18s; }
+      #menuScreen .diff-row { order: 4; margin: 6px 0 clamp(10px, 2.6%, 20px); font-size: 10.5px; opacity: 0.7; transition: opacity 0.2s; }
+      #menuScreen .diff-row:hover, #menuScreen .diff-row:focus-within, body.nav-on #menuScreen .diff-row { opacity: 1; }
+      #menuScreen .seg { border-color: rgba(201,150,62,0.55); }
+      #menuScreen .seg button { padding: 4px 11px; font-size: 10.5px; background: rgba(20,13,4,0.35); }
+      #menuScreen .seg button.sel { background: var(--gold); color: #241806; }
+      #menuScreen .menu-lvl { display: none; }
+      body.hints-on #menuScreen .diff-row { margin-bottom: 42px; }
+      @media (max-width: 720px) {
+        #menuScreen .mode-row { flex-wrap: wrap; gap: 2px 16px; }
+        #menuScreen .mode-cap { display: none; }
+      }
+      body.nav-on .pad-focus, body.nav-on .pad-focus2 { position: relative; z-index: 2; }
+      body.nav-on .pad-focus { outline: 3px solid #eec26a; outline-offset: 2px; box-shadow: 0 0 0 1px rgba(20,13,4,0.95), 0 0 20px rgba(238,194,106,0.6); }
+      body.nav-on .pad-focus2 { outline: 3px solid #7fd4e6; outline-offset: 2px; box-shadow: 0 0 0 1px rgba(20,13,4,0.95), 0 0 20px rgba(127,212,230,0.55); }
+      body.nav-on .pad-focus.pad-focus2 { outline-color: #eec26a; box-shadow: 0 0 0 6px #7fd4e6, 0 0 22px rgba(238,194,106,0.6); }
+      body.nav-on .mode-btn.pad-focus, body.nav-on .char-card.pad-focus, body.nav-on .char-card.pad-focus2, body.nav-on .camp-card.pad-focus { transform: translateY(-3px); border-color: #eec26a; }
+      body.nav-on .btn.pad-focus, body.nav-on .seg button.pad-focus { border-color: #ffe3a0; }
+      .char-card .cur-flag { position: absolute; top: 6px; right: 6px; font-family: "Cinzel", serif; font-weight: 900; font-size: 10px; padding: 2px 6px; border-radius: 3px; display: none; background: #7fd4e6; color: #0a2a33; z-index: 3; }
+      body.nav-on .char-card.pad-focus2 .cur-flag { display: block; }
+      #navHints {
+        position: absolute; left: 0; right: 0; bottom: 0; z-index: 36; display: none; justify-content: center; align-items: center;
+        gap: 16px; flex-wrap: wrap; padding: 6px 12px 7px; pointer-events: none;
+        background: linear-gradient(180deg, rgba(20,13,4,0), rgba(20,13,4,0.82) 40%);
+        font-family: "Cinzel", serif; font-weight: 700; font-size: 12px; letter-spacing: 0.05em; color: #f0dfb4;
+      }
+      #navHints.on { display: flex; }
+      #navHints .hn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+      body.hints-on .screen { padding-bottom: 40px; }
+      .gl {
+        display: inline-flex; align-items: center; justify-content: center; min-width: 19px; height: 19px; border-radius: 50%;
+        font: 900 11px/1 "Cinzel", serif; color: #fff; box-shadow: 0 1px 0 rgba(0,0,0,0.5), inset 0 -2px 0 rgba(0,0,0,0.25); box-sizing: border-box;
+      }
+      .gl.ga { background: #4f9a3c; } .gl.gb { background: #c23b2c; } .gl.gx { background: #2f6fc4; } .gl.gy { background: #d9a520; color: #2a1c05; }
+      .gl.gs { border-radius: 4px; padding: 0 5px; background: #d8c193; color: #241806; font-size: 9.5px; }
+      .gl.gm { border-radius: 50%; background: #3a2a12; border: 1.5px solid #d8c193; color: #f5e7c6; font-size: 10px; }
+      .gl.gk { border-radius: 3px; padding: 0 6px; background: #f5e7c6; color: #241806; font-size: 10px; }
+      /* options */
+      .opt-list { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 460px; }
+      .opt-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer;
+        font-family: "Cinzel", serif; font-weight: 700; font-size: 15px; letter-spacing: 0.05em; text-align: left;
+        border: 2px solid rgba(201,151,63,0.6); border-radius: 6px; padding: 11px 16px;
+        background: linear-gradient(180deg, #3a2a12, #241806); color: #f5e7c6;
+      }
+      .opt-row:hover { border-color: #eec26a; }
+      .opt-row b { color: #eec26a; font-weight: 900; }
+      .opt-row[data-adjust] b::before { content: "‹  "; opacity: 0.6; }
+      .opt-row[data-adjust] b::after { content: "  ›"; opacity: 0.6; }
+      /* controls screen */
+      #controlsScreen { z-index: 34; }
+      #controlsScreen .panel-card { max-width: 760px; width: 96%; padding: 16px 18px; display: flex; flex-direction: column; max-height: 100%; box-sizing: border-box; }
+      .ctl-tabs { display: flex; gap: 6px; justify-content: center; align-items: center; margin: 4px 0 10px; }
+      .ctl-tab { font-family: "Cinzel", serif; font-weight: 700; font-size: 12.5px; letter-spacing: 0.05em; padding: 7px 14px; border-radius: 4px; cursor: pointer; border: 1.5px solid rgba(201,151,63,0.6); background: rgba(20,13,4,0.6); color: #d8c193; }
+      .ctl-tab.sel { background: var(--gold); color: #241806; border-color: var(--gold); }
+      .ctl-body { overflow-y: auto; min-height: 0; flex: 1 1 auto; text-align: left; }
+      .ctl-pane { display: none; } .ctl-pane.on { display: block; }
+      .ctl-pane .moves-panel { margin-top: 0; }
+      .pad-svg { width: 100%; max-width: 660px; display: block; margin: 0 auto; }
+      .pad-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 18px; font-size: 13px; margin-top: 8px; }
+      .pad-list div { display: flex; gap: 8px; align-items: center; color: #e9dcbc; }
+      .pad-list div > span:first-child { min-width: 92px; display: inline-flex; gap: 3px; align-items: center; justify-content: flex-end; font-family: "Cinzel", serif; font-size: 11px; color: #eec26a; }
+      @media (max-width: 720px) { .pad-list { grid-template-columns: 1fr; font-size: 12px; } }
     </style>
     <script src="/games/shared/plajah-game-ads.js" defer></script>
   </head>
@@ -560,18 +663,21 @@
         <div class="screen on" id="menuScreen">
           <h1 class="game-title">ERA CLASH</h1>
           <p class="game-sub">Warriors of every age. One arena. Fists first — glory follows.</p>
-          <div class="mode-row">
-            <button class="mode-btn" id="modeCpu"><span class="mb-t">Single Player</span><span class="mb-d">Face the CPU. Three difficulties, quick rounds, easy to learn.</span></button>
-            <button class="mode-btn" id="mode2p"><span class="mb-t">Local Versus</span><span class="mb-d">Two players, one keyboard. Settle it with the person next to you.</span></button>
-            <button class="mode-btn" id="modeOnline"><span class="mb-t">Online Duel</span><span class="mb-d">Fight a friend anywhere — trade invite codes to connect directly.</span></button>
-            <button class="mode-btn" id="modeCampaign"><span class="mb-t">Campaign</span><span class="mb-d">Read the tale, then take the field — you and your allies against the foe, chapter by chapter.</span></button>
+          <div class="mode-row" id="modeRow">
+            <button class="mode-btn quick" id="modeQuick" style="display:none"><span class="mb-t">Quick Fight</span><span class="mb-d" id="quickDesc">Your last warrior, your last arena, a fresh foe.</span></button>
+            <button class="mode-btn" id="modeCampaign"><span class="mb-t">Story</span><span class="mb-d">Read the tale, then take the field beside your companions, chapter by chapter.</span></button>
+            <button class="mode-btn" id="modeCpu"><span class="mb-t">Versus CPU</span><span class="mb-d">Face the CPU. Quick rounds, easy to learn.</span></button>
+            <button class="mode-btn" id="mode2p"><span class="mb-t">2 Players</span><span class="mb-d">Two controllers or one keyboard. Settle it with the person next to you.</span></button>
+            <button class="mode-btn" id="modeOnline"><span class="mb-t">Online</span><span class="mb-d">Fight a friend anywhere: trade invite codes to connect directly.</span></button>
+            <button class="mode-btn" id="modeOptions"><span class="mb-t">Options</span><span class="mb-d">Difficulty, music, sound, rumble, controls and the move list.</span></button>
           </div>
+          <p class="mode-cap" id="modeCap" aria-live="polite"></p>
           <div class="diff-row">CPU DIFFICULTY
             <div class="seg" id="diffSeg">
               <button data-diff="easy">Easy</button><button data-diff="normal" class="sel">Normal</button><button data-diff="hard">Hard</button>
             </div>
           </div>
-          <p class="menu-note">Everyone starts bare-handed. Reach Level 2 to draw your weapon, Level 4 to unleash your super.</p>
+          <p class="menu-note menu-lvl">Everyone starts bare-handed. Reach Level 2 to draw your weapon, Level 4 to unleash your super.</p>
         </div>
 
         <!-- Character select -->
@@ -588,6 +694,8 @@
             <table>
               <tr><td>Hook</td><td>P1: toward + Num 1</td><td>P2: toward + ,</td><td>Roundhouse punch — spins the foe round. Toward + PUNCH</td></tr>
               <tr><td>High Kick</td><td>P1: toward + Num 2</td><td>P2: toward + .</td><td>Head-height snap kick. Toward + KICK</td></tr>
+              <tr><td>Spinning Backfist</td><td>P1: away + Num 1</td><td>P2: away + ,</td><td>Whips round and cracks the foe sideways. Away + PUNCH</td></tr>
+              <tr><td>Push Kick</td><td>P1: away + Num 2</td><td>P2: away + .</td><td>Shoves the foe off to make room. Away + KICK</td></tr>
               <tr><td>Low Kick</td><td>P1: S + Num 2</td><td>P2: ↓ + .</td><td>Shin kick from your guard — buckles the lead leg. BLK + KICK</td></tr>
               <tr><td>Flying Kick</td><td>P1: kick in the air</td><td>P2: kick in the air</td><td>Jump, then kick.</td></tr>
               <tr><td>Body Blow</td><td>P1: S + Num 1</td><td>P2: ↓ + ,</td><td>Low gut punch — doubles them over. Down + PUNCH</td></tr>
@@ -616,6 +724,7 @@
           </div>
           <div class="sel-actions">
             <span class="sel-hint" id="selHint"></span>
+            <button class="btn ghost" id="selMoves">Move List</button>
             <button class="btn primary" id="selFight" style="display:none">To Battle →</button>
           </div>
         </div>
@@ -693,7 +802,7 @@
             <div class="story-kicker" id="storyKicker"></div>
             <h3 class="story-title" id="storyTitle"></h3>
             <div class="story-era" id="storyEra"></div>
-            <div class="story-scroll" id="storyScroll"><div id="storyBody"></div></div>
+            <div class="story-scroll nav-scroll" id="storyScroll"><div id="storyBody"></div></div>
             <div class="story-progress" id="storyProgress"></div>
             <div class="story-check" id="storyCheck"></div>
             <div class="sel-actions">
@@ -786,14 +895,25 @@
                   <tr><td>LB / LT</td><td>Flurry Jab / Haymaker</td></tr>
                   <tr><td>RB / RT</td><td>Roundhouse / Axe Kick</td></tr>
                   <tr><td>L3 / R3</td><td>Rising Uppercut / Low Sweep</td></tr>
-                  <tr><td>View</td><td>Dash</td></tr>
+                  <tr><td>R-stick flick</td><td>Dash (or double-tap the stick, or View)</td></tr>
                   <tr><td>Menu</td><td>Pause</td></tr>
+                  <tr><td>In menus</td><td>Stick / D-pad move · A select · B back · Y random / quick · LB RB switch</td></tr>
                 </table>
                 <p style="font-size:12.5px; margin:8px 0 0">Pair an Xbox controller over Bluetooth or USB — its native layout is picked up automatically. The first pad fights as Player 1; plug in a second and it becomes Player 2 in Local Versus.</p>
               </div>
             </div>
             <p style="text-align:left">Best of three rounds, 60 seconds each in duels; Campaign battles end when the field is won or lost. Blocking blunts almost all damage. Landing and taking hits charges your super meter. Every warrior knows seven specials from Level 1: Flurry Jab, Haymaker, Roundhouse, Axe Kick, Rising Uppercut, Low Sweep/Throw, and Dash — see the Move List on the character select and pause screens. Attacks you tap a beat early are buffered and fire the moment you're free. On phones and tablets the touch controls appear during the match: left thumb moves (hold ◀ ▶, tap ▲ to jump, DASH to dash), right thumb fights (PUNCH, KICK, BLK, FLUR, HAYM, RNDH, AXEK, UPC, SWP, plus WPN and SUPER as they unlock). They are multi-touch — hold a direction and tap an attack at the same time. Hold the phone sideways for the biggest arena, and use Full Screen for an unobstructed view. In online duels the host's screen runs the match — a steady connection keeps it smooth.</p>
             <p style="text-align:left">In Campaign, the same moves carry you through battlefield brawls: you fight as one warrior beside two companions against waves of foes. Clear every wave to take the field and reach the next checkpoint. On touch devices the thumb controls work exactly as in a duel.</p>
+            <div class="help-road">
+              <h4>THE ROAD OF THE WARRIOR</h4>
+              <p>Every duel earns experience: wins pay more, but even a hard loss teaches something. Your level rises for the whole roster at once.</p>
+              <div class="road">
+            <div class="road-step" id="road1"><div class="rl">LEVEL 1</div><div class="rt">Bare Hands</div><div class="rd">Punches, kicks, blocks and jumps. Learn the dance.</div></div>
+            <div class="road-step" id="road2"><div class="rl">LEVEL 2</div><div class="rt">Weapons Drawn</div><div class="rd">Each warrior's signature weapon unlocks — longer reach, heavier hits.</div></div>
+            <div class="road-step" id="road4"><div class="rl">LEVEL 4</div><div class="rt">Supers Awakened</div><div class="rd">Fill the meter and unleash a warrior's legendary technique.</div></div>
+          </div>
+              <p class="help-blurb">Six warriors, six arenas painted in the styles of their homelands, each with a score played on instruments of its age. Best of three rounds takes the duel.</p>
+            </div>
             <div class="panel-actions"><button class="btn primary" id="btnCloseHelp">Back</button></div>
           </div>
         </div>
@@ -802,11 +922,13 @@
         <div class="screen dim" id="pauseScreen">
           <div class="panel-card" style="max-width:440px">
             <h2>Paused</h2>
-            <div class="moves-panel" style="margin: 4px 0 12px; max-height: 38vh; overflow-y: auto;">
+            <div class="moves-panel" id="pauseMoves">
               <h3>MOVE LIST</h3>
               <table>
                 <tr><td>Hook</td><td>toward + punch</td><td>→ + X</td></tr>
                 <tr><td>High Kick</td><td>toward + kick</td><td>→ + A</td></tr>
+                <tr><td>Spinning Backfist</td><td>away + punch</td><td>← + X</td></tr>
+                <tr><td>Push Kick</td><td>away + kick</td><td>← + A</td></tr>
                 <tr><td>Low Kick</td><td>block + kick</td><td>B + A</td></tr>
                 <tr><td>Flying Kick</td><td>kick in the air</td><td>A in air</td></tr>
                 <tr><td>Body Blow</td><td>block + punch</td><td>B + X</td></tr>
@@ -833,12 +955,97 @@
             <div class="panel-actions" style="flex-direction:column; align-items:stretch">
               <button class="btn primary" id="btnResume">Resume</button>
               <button class="btn" id="btnRestart">Restart Match</button>
+              <button class="btn" id="btnPauseControls">Controls &amp; Move List</button>
               <button class="btn" id="btnChoraSong" title="Every Era Clash song is a Chora Studio project you can open, remix and replay">Open This Song in Chora Studio</button>
               <button class="btn ghost" id="btnQuitMatch">Quit to Menu</button>
             </div>
           </div>
         </div>
 
+        <!-- Options -->
+        <div class="screen solid" id="optionsScreen">
+          <div class="sel-head">
+            <button class="btn ghost" id="optBack">← Back</button>
+            <h2 class="sel-title">Options</h2>
+            <span style="width:86px"></span>
+          </div>
+          <div class="opt-list">
+            <button class="opt-row" id="optDiff" data-adjust="1"><span>CPU Difficulty</span><b id="optDiffVal">Normal</b></button>
+            <button class="opt-row" id="optMusic" data-adjust="1"><span>Music</span><b id="optMusicVal">On</b></button>
+            <button class="opt-row" id="optSfx" data-adjust="1"><span>Sound Effects</span><b id="optSfxVal">On</b></button>
+            <button class="opt-row" id="optRumble" data-adjust="1"><span>Controller Rumble</span><b id="optRumbleVal">On</b></button>
+            <button class="opt-row" id="optControls"><span>Controls &amp; Move List</span><b>›</b></button>
+            <button class="opt-row" id="optHelp"><span>How to Play</span><b>›</b></button>
+            <button class="opt-row" id="optFull"><span>Full Screen</span><b>›</b></button>
+          </div>
+        </div>
+
+        <!-- Controls: pad diagram, move list, keyboard -->
+        <div class="screen dim" id="controlsScreen">
+          <div class="panel-card">
+            <h2>Controls</h2>
+            <div class="ctl-tabs" id="ctlTabs">
+              <span class="gl gs ctl-lb">LB</span>
+              <button class="ctl-tab sel" data-tab="pad">Controller</button>
+              <button class="ctl-tab" data-tab="moves">Move List</button>
+              <button class="ctl-tab" data-tab="keys">Keyboard</button>
+              <span class="gl gs ctl-rb">RB</span>
+            </div>
+            <div class="ctl-body nav-scroll" id="ctlBody">
+              <div class="ctl-pane on" data-pane="pad">
+                <svg class="pad-svg" viewBox="0 0 660 250" role="img" aria-label="Xbox controller layout">
+                  <g fill="none" stroke="#c9973f" stroke-width="1.2" opacity="0.85">
+                    <path d="M200 22 H232 M200 43 H228 M460 22 H428 M460 43 H432 M206 100 H244 M206 152 H281 M376 87 V62 H452 M409 77 L452 80 M431 99 H452 M409 121 L452 124 M379 152 L452 168"/>
+                  </g>
+                  <rect x="232" y="14" width="62" height="16" rx="6" fill="#4a3612" stroke="#eec26a"/>
+                  <rect x="366" y="14" width="62" height="16" rx="6" fill="#4a3612" stroke="#eec26a"/>
+                  <rect x="228" y="36" width="70" height="12" rx="5" fill="#3a2a12" stroke="#eec26a"/>
+                  <rect x="362" y="36" width="70" height="12" rx="5" fill="#3a2a12" stroke="#eec26a"/>
+                  <g font-family="Cinzel, serif" font-weight="900" font-size="10" fill="#f5e7c6" text-anchor="middle">
+                    <text x="263" y="26">LT</text><text x="397" y="26">RT</text><text x="263" y="45.5">LB</text><text x="397" y="45.5">RB</text>
+                  </g>
+                  <path d="M246 54 H414 Q446 54 456 84 L486 186 Q496 232 458 234 Q432 236 414 204 L398 178 H262 L246 204 Q228 236 202 234 Q164 232 174 186 L204 84 Q214 54 246 54 Z" fill="#2a1c05" stroke="#c9973f" stroke-width="2"/>
+                  <text x="314" y="73" font-family="Cinzel, serif" font-weight="700" font-size="8.5" fill="#d8c193" text-anchor="middle">VIEW Dash · MENU Pause</text>
+                  <circle cx="310" cy="90" r="6" fill="#3a2a12" stroke="#d8c193"/><circle cx="350" cy="90" r="6" fill="#3a2a12" stroke="#d8c193"/>
+                  <circle cx="262" cy="100" r="19" fill="#1a1104" stroke="#eec26a" stroke-width="1.5"/><circle cx="262" cy="100" r="11" fill="#3a2a12"/>
+                  <path d="M290 140 h12 v12 h12 v12 h-12 v12 h-12 v-12 h-12 v-12 h12 Z" transform="translate(0,-12)" fill="#3a2a12" stroke="#eec26a"/>
+                  <circle cx="364" cy="152" r="16" fill="#1a1104" stroke="#eec26a" stroke-width="1.5"/><circle cx="364" cy="152" r="9" fill="#3a2a12"/>
+                  <g font-family="Cinzel, serif" font-weight="900" font-size="12" text-anchor="middle">
+                    <circle cx="398" cy="77" r="11" fill="#d9a520"/><text x="398" y="81.5" fill="#2a1c05">Y</text>
+                    <circle cx="376" cy="99" r="11" fill="#2f6fc4"/><text x="376" y="103.5" fill="#fff">X</text>
+                    <circle cx="420" cy="99" r="11" fill="#c23b2c"/><text x="420" y="103.5" fill="#fff">B</text>
+                    <circle cx="398" cy="121" r="11" fill="#4f9a3c"/><text x="398" y="125.5" fill="#fff">A</text>
+                  </g>
+                  <g font-family="Alegreya, serif" font-size="13" fill="#f0dfb4">
+                    <g text-anchor="end">
+                      <text x="196" y="26">Haymaker</text>
+                      <text x="196" y="47">Flurry Jab</text>
+                      <text x="200" y="97">Move · ↑ Jump · ↓ Block</text>
+                      <text x="200" y="112" font-size="11" fill="#cdb684">flick twice: Dash · click: Uppercut</text>
+                      <text x="200" y="156">D-pad: Move</text>
+                    </g>
+                    <g text-anchor="start">
+                      <text x="464" y="26">Axe Kick</text>
+                      <text x="464" y="47">Roundhouse</text>
+                      <text x="456" y="66">Punch</text>
+                      <text x="456" y="84">Jump</text>
+                      <text x="456" y="103">Block (hold)</text>
+                      <text x="456" y="128">Kick</text>
+                      <text x="456" y="172">Flick: Dash</text>
+                      <text x="456" y="187" font-size="11" fill="#cdb684">click: Sweep / Throw</text>
+                    </g>
+                  </g>
+                </svg>
+                <div class="pad-list" id="padList"></div>
+              </div>
+              <div class="ctl-pane" data-pane="moves" id="ctlMovesPane"></div>
+              <div class="ctl-pane" data-pane="keys" id="ctlKeysPane"></div>
+            </div>
+            <div class="panel-actions" style="margin-top:10px"><button class="btn primary" id="btnCloseControls">Back</button></div>
+          </div>
+        </div>
+
+        <div id="navHints" aria-hidden="true"></div>
         <div id="toast"></div>
         <div id="rotateHint"><span class="ric">▭</span> Rotate your phone for a bigger arena</div>
 
@@ -870,31 +1077,6 @@
         </div>
       </div>
 
-      <div class="info-grid">
-        <div class="info-card">
-          <h3>The Road of the Warrior</h3>
-          <p>Every duel earns experience — wins pay more, but even a hard loss teaches something. Your level rises for the whole roster at once:</p>
-          <div class="road">
-            <div class="road-step" id="road1"><div class="rl">LEVEL 1</div><div class="rt">Bare Hands</div><div class="rd">Punches, kicks, blocks and jumps. Learn the dance.</div></div>
-            <div class="road-step" id="road2"><div class="rl">LEVEL 2</div><div class="rt">Weapons Drawn</div><div class="rd">Each warrior's signature weapon unlocks — longer reach, heavier hits.</div></div>
-            <div class="road-step" id="road4"><div class="rl">LEVEL 4</div><div class="rt">Supers Awakened</div><div class="rd">Fill the meter and unleash a warrior's legendary technique.</div></div>
-          </div>
-        </div>
-        <div class="info-card">
-          <h3>Controls at a Glance</h3>
-          <table class="keys-table">
-            <tr><td>Player 1</td><td>A/D move · W jump · S block · attacks on the number pad: Num 1 punch · Num 2 kick · Num 3 weapon · Num 0 super · Num 4/5 Flurry/Haymaker · Num 6/8 Roundhouse/Axe · Num 7 uppercut · Num 9 sweep/throw · Num Enter dash</td></tr>
-            <tr><td>No number pad</td><td>Outside Local Versus, the right half of the keyboard mirrors the pad for Player 1: ←/→ move · ↑ jump · ↓ block · , punch · . kick · / weapon · Right Shift super · ; ' [ ] P O I specials and dash. The classic F/G/H/J keys work too.</td></tr>
-            <tr><td>Player 2</td><td>←/→ move · ↑ jump · ↓ block · , punch · . kick · ;/' Flurry/Haymaker · [/] Roundhouse/Axe · P uppercut · O sweep/throw · I dash · / weapon · Right Shift super</td></tr>
-            <tr><td>Xbox pad</td><td>Pair an Xbox controller (Bluetooth or USB) and its native layout just works: stick/D-pad moves, X punch · A kick · B block · Y jump · LB/LT Flurry/Haymaker · RB/RT Roundhouse/Axe · L3 uppercut · R3 sweep · LB+RB weapon · LT+RT super · View dash · Menu pause. A second pad becomes Player 2 in Local Versus.</td></tr>
-            <tr><td>Touch</td><td>On-screen thumb controls appear for Player 1 during matches on phones and tablets — left cluster moves, jumps and dashes, right cluster punches, kicks, blocks, all seven specials (FLUR, HAYM, RNDH, AXEK, UPC, SWP, DASH), and (once unlocked) weapon and super. Multi-touch, so movement and attacks combine. Sideways + Full Screen gives the biggest arena.</td></tr>
-            <tr><td>Pause</td><td>Esc, or the pause button during a match (offline modes).</td></tr>
-          </table>
-          <p>Six warriors, six arenas painted in the styles of their homelands — and a score for each land, played on instruments of its age. Best of three rounds takes the duel.</p>
-        </div>
-      </div>
-
-      <footer>Six cultures, six arenas, one canvas. Fists at Level 1 — the rest is earned.</footer>
     </div>
 
     <script src="rig2d.js"></script>
@@ -1386,7 +1568,10 @@
       if (target !== "AUTO") return target;
       return (typeof game !== "undefined" && game && game.mode === "2p") ? "P2" : "P1";
     }
+    function typingInField(e){ var t = e.target; return !!(t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")); }
     window.addEventListener("keydown", function(e){
+      if (typingInField(e)){ if (e.code === "Escape") e.target.blur(); return; }
+      if (navKey(e)) return;
       for (var i=0;i<KEYMAP.length;i++){
         if (KEYMAP[i][0]===e.code){
           var home = routeKey(e.code, KEYMAP[i][1]);
@@ -1416,13 +1601,33 @@
        pad fights as Player 2. Poll once per frame into level buffers and
        the fighter's normal edge/buffer logic does the rest. */
     var padIn1 = blankInput(), padIn2 = blankInput();
-    var padPausePrev = [false, false];
+    /* per-pad state: chord resolution for the shoulder pairs, right-stick flick,
+       and a hold-off so the A that confirmed a menu doesn't also throw a kick */
+    var padSt = [{}, {}];
+    /* Pairs (LB+RB weapon, LT+RT super) resolve over a 55 ms window, so pressing
+       both together never leaks a single special first. */
+    function padPair(st, a, b, now){
+      if (!a && !b){ st.m = null; return 0; }
+      if (!st.m){ st.m = "wait"; st.t0 = now; }
+      if (a && b) st.m = "both";
+      else if (st.m === "wait" && now - st.t0 >= 55) st.m = "one";
+      if (st.m === "both") return 3;
+      if (st.m === "one") return (a ? 1 : 0) | (b ? 2 : 0);
+      return 0;
+    }
     function pollPad(pad, out, idx){
       for (var k in out) out[k] = false;
-      if (!pad || !pad.connected) { padPausePrev[idx] = false; return; }
+      var st = padSt[idx];
+      if (!pad || !pad.connected) { st.hold = false; return; }
       var b = pad.buttons || [], ax = pad.axes || [];
       function pressed(i){ return !!(b[i] && b[i].pressed); }
       function btn(i){ var bb = b[i]; return !!(bb && (bb.pressed || (bb.value || 0) > 0.4)); }
+      /* after a menu press, stay quiet until every face/shoulder button is let go */
+      if (st.hold){
+        var any = false; for (var hi = 0; hi < 12; hi++) if (btn(hi)) any = true;
+        if (any) return; st.hold = false;
+      }
+      var now = performance.now();
       var sx = ax[0] || 0, sy = ax[1] || 0, DZ = 0.35;
       if (pressed(14) || sx < -DZ) out.left = true;            /* D-pad / stick ◀ */
       if (pressed(15) || sx > DZ) out.right = true;            /* D-pad / stick ▶ */
@@ -1436,29 +1641,58 @@
       if (pressed(2)) out.punch = true;                        /* X */
       if (pressed(0)) out.kick = true;                         /* A */
       if (pressed(1)) out.block = true;                        /* B (hold) */
-      var lb = btn(4), rb = btn(5), lt = btn(6), rt = btn(7);
-      if (lb && rb) out.weapon = true;                         /* LB+RB: draw weapon (Lv 2) */
-      else { if (lb) out.spPunch1 = true; if (rb) out.spKick1 = true; }  /* Flurry Jab / Roundhouse */
-      if (lt && rt) out.super = true;                          /* LT+RT: super (Lv 4, full meter) */
-      else { if (lt) out.spPunch2 = true; if (rt) out.spKick2 = true; }  /* Haymaker / Axe Kick */
+      var sh = padPair(st.sh || (st.sh = {}), btn(4), btn(5), now);
+      if (sh === 3) out.weapon = true;                         /* LB+RB: draw weapon (Lv 2) */
+      else { if (sh & 1) out.spPunch1 = true; if (sh & 2) out.spKick1 = true; }  /* Flurry Jab / Roundhouse */
+      var tr = padPair(st.tr || (st.tr = {}), btn(6), btn(7), now);
+      if (tr === 3) out.super = true;                          /* LT+RT: super (Lv 4, full meter) */
+      else { if (tr & 1) out.spPunch2 = true; if (tr & 2) out.spKick2 = true; }  /* Haymaker / Axe Kick */
       if (pressed(10)) out.uppercut = true;                    /* L3 */
       if (pressed(11)) out.sweep = true;                       /* R3 */
       if (pressed(8)) out.dash = true;                         /* View */
-      var pauseNow = pressed(9);                               /* Menu */
-      if (pauseNow && !padPausePrev[idx]) onEscape();
-      padPausePrev[idx] = pauseNow;
+      /* right stick: flick left or right to dash that way */
+      var rx = ax[2] || 0;
+      if (Math.abs(rx) < 0.3) st.rsArmed = true;
+      if (st.rsArmed && Math.abs(rx) > 0.7){ st.rsArmed = false; st.rsDir = rx < 0 ? -1 : 1; st.rsT = now; }
+      if (st.rsT && now - st.rsT < 50){ out.dash = true; if (st.rsDir < 0){ out.left = true; out.right = false; } else { out.right = true; out.left = false; } }
+    }
+    /* connected pads, in slot order: slot 0 is Player 1, slot 1 is Player 2 */
+    function connectedPads(){
+      var out = [];
+      if (!navigator.getGamepads) return out;
+      var pads = null;
+      try { pads = navigator.getGamepads(); } catch(e){ return out; }
+      if (!pads) return out;
+      for (var i = 0; i < pads.length; i++) if (pads[i] && pads[i].connected) out.push(pads[i]);
+      return out;
     }
     function pollGamepads(){
-      if (!navigator.getGamepads) return;
-      var pads = null;
-      try { pads = navigator.getGamepads(); } catch(e){ return; }
-      if (!pads) return;
+      var pads = connectedPads();
       pollPad(pads[0], padIn1, 0);
       pollPad(pads[1], padIn2, 1);
+      navPoll(pads);
     }
-    window.addEventListener("gamepadconnected", function(e){
-      var who = e.gamepad.index === 1 ? "Player 2" : "Player 1";
-      toast("Controller connected — fighting as " + who);
+    /* Rumble: short dual-rumble pulses on heavy hits, K.O.s and supers (Options → Controller Rumble) */
+    function rumbleSlot(slot, strong, weak, ms){
+      if (slot < 0 || !navOpts.rumble) return;
+      var pad = connectedPads()[slot]; if (!pad) return;
+      try {
+        var va = pad.vibrationActuator;
+        if (va && va.playEffect){ var pr = va.playEffect(va.type || "dual-rumble", { startDelay: 0, duration: ms, strongMagnitude: strong, weakMagnitude: weak }); if (pr && pr.catch) pr.catch(function(){}); }
+        else if (pad.hapticActuators && pad.hapticActuators[0] && pad.hapticActuators[0].pulse) pad.hapticActuators[0].pulse(Math.max(strong, weak), ms);
+      } catch(e){}
+    }
+    function padSlotOf(f){
+      if (!f || typeof game === "undefined") return -1;
+      if (game.mode === "2p") return f === game.p1 ? 0 : f === game.p2 ? 1 : -1;
+      if (game.mode === "online" && net.role === "guest") return f === game.p2 ? 0 : -1;
+      return f === game.p1 ? 0 : -1;
+    }
+    function rumbleFighter(f, strong, weak, ms){ rumbleSlot(padSlotOf(f), strong, weak, ms); }
+    window.addEventListener("gamepadconnected", function(){
+      var n = connectedPads().length;
+      toast(n >= 2 ? "Controller " + n + " connected: Player 2 in 2 Players" : "Controller connected: Player 1");
+      navSetDevice("pad");
     });
     window.addEventListener("gamepaddisconnected", function(){
       toast("Controller disconnected");
@@ -1592,6 +1826,9 @@
       bodyBlow: { dmg: 7,  range: 66,  startup: 0.05, active: 0.08, recovery: 0.13, kb: 150, stun: 0.25, meter: 8,  name: "Body Blow" },
       risingKick:{ dmg: 11, range: 80, startup: 0.05, active: 0.12, recovery: 0.16, kb: 170, stun: 0.30, meter: 10, name: "Rising Kick" },
       airPunch: { dmg: 8,  range: 72,  startup: 0.04, active: 0.16, recovery: 0.08, kb: 180, stun: 0.25, meter: 8,  name: "Diving Punch" },
+      /* away + punch = Spinning Backfist (whips round, turns the foe), away + kick = Push Kick (shoves them off to reset the space) */
+      backfist: { dmg: 10, range: 78, startup: 0.09, active: 0.09, recovery: 0.19, kb: 240, stun: 0.28, meter: 10, name: "Spinning Backfist" },
+      pushKick: { dmg: 8,  range: 94, startup: 0.07, active: 0.09, recovery: 0.18, kb: 430, stun: 0.24, meter: 9,  name: "Push Kick" },
       /* mash specials: five quick taps with a third of the meter. Multi-hit; the last blow knocks down. */
       fury:     { dmg: 4,  hits: 5, range: 80, startup: 0.05, active: 0.42, recovery: 0.20, kb: 70,  stun: 0.22, meter: 0, name: "Fury Rush" },
       cyclone:  { dmg: 5,  hits: 4, range: 94, startup: 0.06, active: 0.38, recovery: 0.22, kb: 90,  stun: 0.24, meter: 0, name: "Cyclone Kick" },
@@ -1610,16 +1847,21 @@
       punch: "high", spPunch1: "high", hook: "spin", spPunch2: "spin", uppercut: "high",
       kick: "body", highKick: "high", lowKick: "low", flyKick: "high",
       spKick1: "spin", spKick2: "high", sweep: "low", throw: "thrown", weapon: "high", super: "body",
-      bodyBlow: "body", risingKick: "high", airPunch: "high", fury: "spin", cyclone: "spin"
+      bodyBlow: "body", risingKick: "high", airPunch: "high", fury: "spin", cyclone: "spin", backfist: "spin", pushKick: "body"
     };
     var KNOCKDOWN = { uppercut: 1, spKick1: 1, spKick2: 1, sweep: 1, throw: 1, super: 1, risingKick: 1 };
-    var KICK_MOVES = { kick: 1, highKick: 1, lowKick: 1, flyKick: 1, spKick1: 1, spKick2: 1, sweep: 1, risingKick: 1, cyclone: 1 };
+    var KICK_MOVES = { kick: 1, highKick: 1, lowKick: 1, flyKick: 1, spKick1: 1, spKick2: 1, sweep: 1, risingKick: 1, cyclone: 1, pushKick: 1 };
+    /* Strikes step in: a grounded blow carries the body a short way forward (px/s at the start, bleeding off fast),
+       so exchanges move across the floor instead of two planted fighters trading in place. */
+    var STEP_IN = { punch: 150, hook: 210, bodyBlow: 200, spPunch2: 260, kick: 120, highKick: 140, lowKick: 110, spKick2: 170, backfist: 230, weapon: 220 };
     function canBeHit(f){ return f.state !== "ko" && f.state !== "down" && f.state !== "getup"; }
     var ATTACK_KEYS = ["punch","kick","spPunch1","spPunch2","spKick1","spKick2","uppercut","sweep","weapon","super","dash"];
 
     function startMatch(p1Char, p2Char, stageId){
       WORLD_W = 1500;
       game.p1Char = p1Char; game.p2Char = p2Char; game.stageId = stageId;
+      if (game.mode === "cpu") navSaveLast({ p1: p1Char, stage: stageId });
+      else if (game.mode === "2p") navSaveLast({ p1: p1Char, p2: p2Char, stage: stageId });
       var w1, s1, w2, s2, tag1, tag2;
       if (game.mode === "cpu"){
         var d = DIFFS[game.difficulty];
@@ -1749,7 +1991,7 @@
       var knock = !blocked && !armored && (KNOCKDOWN[moveKey] || finalOfMulti || !def.onGround || ambushed || (clinched && KICK_MOVES[moveKey]) || (styleOf(att).lowEvade && moveKey === "sweep"));
       if (!blocked && !armored){
         def.state = "hit"; def.stateT = 0; def.hurtFlash = 1;
-        def.move = null; def.react = REACT[moveKey] || "high"; def.knock = !!knock;
+        def.move = null; def.react = REACT[moveKey] || "high"; def.knock = !!knock; def.hitVar = (def.hitVar || 0) + 1;
         def.crashable = moveKey === "throw" || moveKey === "super" || moveKey === "spKick1" || moveKey === "spPunch2" || !!finalOfMulti;
         /* slick floor: low strikes take the legs clean out */
         var wetNow = game.wx ? game.wx.wet : 0;
@@ -1783,6 +2025,7 @@
       /* heavy blows: an impact frame, a shock ring and spark streaks; the crowd rises with every one */
       var heavy = !blocked && (knock || dmg >= 10);
       if (heavy){
+        rumbleFighter(def, 0.75, 0.55, 150); rumbleFighter(att, 0.2, 0.45, 80);
         game.impactFlash = Math.max(game.impactFlash || 0, 0.07);
         game.hitFlashes.push({ x: def.x, y: def.y - 78, t: 0, life: 0.28, size: 46, color: att.char.accent, ring: true });
         spawnStreaks(def.x - att.facing * 8, def.y - 80, att.facing, ["#fff6dc", att.char.accent, "#ffd27a"], 12);
@@ -1815,6 +2058,7 @@
       if (def.hp <= 0 && !def.dead){
         def.dead = true; def.state = "ko"; def.stateT = 0; def.vx = att.facing * 320; def.vy = -260; def.onGround = false;
         def.react = REACT[moveKey] === "thrown" ? "thrown" : "high"; def.knock = true;
+        rumbleFighter(def, 1, 1, 420); rumbleFighter(att, 0.55, 0.8, 300);
         announce("K.O.!", 900); sfx("ko", def.x); musicDuck(0.35, 1.1); crowdRoar(1); game.hype = 1; game.impactFlash = 0.1; game.koSlow = 0.48; game.slowmo = 0.28; game.hitstop = Math.max(game.hitstop, 0.085); game.shake = 16; camKick(0.16, att.facing * 0.02);
         events.push({ e:"ko", x: def.x, y: def.y - 60, c: def.char.id, ct: att.facing * 0.02 });
       }
@@ -1838,6 +2082,7 @@
            kick:  toward = High Kick · down = Low Kick · down+toward = Sweep · up (off the jump) = Rising Kick · in the air = Flying Kick */
       var toward = f.facing > 0 ? f.input.right && !f.input.left : f.input.left && !f.input.right;
       var down = f.input.block, rising = !f.onGround && f.state === "jump" && f.stateT < 0.13 && f.input.jump;
+      var awayHeld = f.facing > 0 ? f.input.left && !f.input.right : f.input.right && !f.input.left;
       if (rising && key === "punch") key = "uppercut";
       else if (rising && key === "kick") key = "risingKick";
       else if (key === "kick" && !f.onGround) key = "flyKick";
@@ -1848,6 +2093,8 @@
       else if (key === "punch" && down) key = "bodyBlow";
       else if (key === "kick" && toward) key = "highKick";
       else if (key === "punch" && toward) key = "hook";
+      else if (key === "punch" && awayHeld && f.onGround) key = "backfist";
+      else if (key === "kick" && awayHeld && f.onGround) key = "pushKick";
       /* Low Sweep up close becomes a Throw: unblockable, biggest shove. */
       if (key === "sweep" && foe && Math.abs(foe.x - f.x) < (styleOf(f).throwRange || 62) && Math.abs(foe.y - f.y) < 50) key = "throw";
       if (key === "weapon" && !f.canWeapon){ if (f === controlledFighter()) toast("Weapons unlock at Level 2 — keep fighting to level up"); return; }
@@ -1891,6 +2138,7 @@
       f.state = "attack"; f.stateT = 0; f.move = key; f.hasHit = false; f.hitIdx = 0; f.connected = false; f.swoosh = [];
       sfx(key === "punch" || key === "kick" || key === "spPunch1" || key === "spKick1" || key === "lowKick" || key === "hook" || key === "flyKick" || key === "bodyBlow" || key === "airPunch" ? "swing" : "swingHeavy", f.x);
       if (key === "flyKick") f.vx = f.facing * 260;
+      if (STEP_IN[key] && f.onGround && !(foe && Math.abs(foe.x - f.x) < 58)) f.vx = f.facing * STEP_IN[key];
       if (key === "risingKick"){ f.vy = -760; f.onGround = false; f.vx = f.facing * 70; }
       if (key === "airPunch"){ f.vy = Math.max(f.vy, 380); f.vx = f.facing * 240; }
       if (key === "fury" || key === "cyclone"){ f.vx = f.facing * 120; f.superFx = 0.8; }
@@ -2169,7 +2417,7 @@
         else if (foeBlocking && Math.random() < 0.6){
           /* A turtling foe gets thrown or swept: the close sweep turns into a throw. */
           var rb = Math.random();
-          if (rb < 0.5) plan.sweep = true; else if (rb < 0.8){ plan.block = true; plan.kick = true; } else plan.spKick2 = true;
+          if (rb < 0.45) plan.sweep = true; else if (rb < 0.7){ plan.block = true; plan.kick = true; } else if (rb < 0.85){ plan[away] = true; plan.kick = true; } else plan.spKick2 = true;
         }
         else {
           var r = Math.random();
@@ -2189,7 +2437,9 @@
           else if (r < 0.82){ plan.block = true; plan[toward] = true; plan.punch = true; } /* down + toward + punch = uppercut */
           else if (r < 0.89) plan.sweep = true;
           else if (r < 0.93 && f.canWeapon) plan.weapon = true;
-          else if (r < 0.96) plan[away] = true;
+          else if (r < 0.935){ plan[away] = true; plan.punch = true; }   /* spinning backfist */
+          else if (r < 0.955){ plan[away] = true; plan.kick = true; }    /* push kick: make room */
+          else if (r < 0.97) plan[away] = true;
           else plan.block = true;
         }
         /* style habits: each warrior leans on what their art is good at */
@@ -2470,7 +2720,7 @@
         }
       }
       var posed = rigOn ? EraRig.draw(ctx, f, img, f.state === "attack" ? MOVES[f.move] : null, game.time, w, h,
-        { flash: f.hurtFlash > 0 ? clamp(f.hurtFlash, 0, 1) * 0.55 : 0, ghost: f.state === "dash" ? 0.28 : 0 }) : null;
+        { flash: f.hurtFlash > 0 ? clamp(f.hurtFlash, 0, 1) * 0.55 : 0, ghost: f.state === "dash" ? 0.28 : 0, noBlend: !!game.cine }) : null;
       if (!posed){
         /* dash after-image */
         if (f.state === "dash"){
@@ -2819,6 +3069,7 @@
       if (game.cine || !att || !def) return;
       function snap(f){ var o = {}; CINE_KEYS.forEach(function(k){ o[k] = f[k]; }); return o; }
       kind = kind || "super";
+      if (kind === "super" || kind === "brutal"){ rumbleFighter(att, 0.7, 0.9, 320); rumbleFighter(def, 0.9, 0.6, 360); }
       var mv = (moves || []).filter(function(k){ return MOVES[k] && !MOVES[k].hits && k !== "super" && k !== "throw"; });
       var m1 = mv.length > 1 ? mv[mv.length - 2] : "hook", m2 = mv.length ? mv[mv.length - 1] : "uppercut";
       game.cine = { kind: kind, shots: kind === "brutal" ? BRUTAL_SHOTS : kind === "crash" ? CRASH_SHOTS : kind === "boss" ? [0.55, 1.7] : CINE_SHOTS, t: 0, att: att, def: def, sa: snap(att), sd: snap(def), shot: -1, u: 0,
@@ -3834,7 +4085,7 @@
     /* ============================== UI HELPERS ============================== */
     var $ = function(id){ return document.getElementById(id); };
     function showScreen(name){
-      ["menuScreen","selectScreen","onlineScreen","resultScreen","campaignScreen","storyScreen","campEndScreen"].forEach(function(id){
+      ["menuScreen","selectScreen","onlineScreen","resultScreen","campaignScreen","storyScreen","campEndScreen","optionsScreen"].forEach(function(id){
         $(id).classList.toggle("on", id === name);
       });
       if (name) game.screen = name.replace("Screen","");
@@ -3938,7 +4189,7 @@
         var b = document.createElement("button");
         b.className = "char-card"; b.setAttribute("data-id", c.id);
         b.innerHTML =
-          '<span class="pick-flag f1">P1</span><span class="pick-flag f2">P2</span>' +
+          '<span class="pick-flag f1">P1</span><span class="pick-flag f2">P2</span><span class="cur-flag">P2</span>' +
           '<img src="' + c.img + '" alt="Painterly portrait of ' + c.name + ', ' + c.culture + '" />' +
           '<div class="char-info"><div class="char-name">' + c.name + '</div><div class="char-culture">' + c.culture + '</div>' +
           statBar("PWR", c.pwr) + statBar("SPD", c.spd) + statBar("VIT", c.hp) +
@@ -3971,10 +4222,28 @@
     function openSelect(){
       sel = { p1: null, p2: null, stage: null, step: 1 };
       buildSelectGrid();
-      $("stageRow").style.display = "none"; $("selFight").style.display = "none";
-      $("selTitle").textContent = game.mode === "online" ? "Choose Your Warrior" : "Player 1 — Choose Your Warrior";
-      $("selHint").textContent = game.mode === "2p" ? "Player 1 picks first." : "Pick your fighter.";
+      selShowStep();
       showScreen("selectScreen");
+      navReset();
+    }
+    /* title, hint and stage row for the current pick state (step 1: P1 picks, 2: P2 picks, 3: arena) */
+    function selShowStep(){
+      $("stageRow").style.display = "none"; $("selFight").style.display = "none";
+      if (sel.step === 3) return;
+      var dual = navDualSelect();
+      if (game.mode === "online"){ $("selTitle").textContent = "Choose Your Warrior"; $("selHint").textContent = "Pick your fighter."; }
+      else if (game.mode === "2p" && dual){
+        $("selTitle").textContent = "Both Players — Choose Your Warriors";
+        $("selHint").textContent = (sel.p1 ? "Player 1: " + fighterById(sel.p1).name + ". " : "Player 1 picks with pad 1. ") + (sel.p2 ? "Player 2: " + fighterById(sel.p2).name + "." : "Player 2 picks with pad 2.");
+      } else if (sel.step === 2){
+        $("selTitle").textContent = "Player 2 — Choose Your Warrior";
+        $("selHint").textContent = fighterById(sel.p1).name + styleSummaryLine(sel.p1) + " — Now Player 2 picks.";
+      } else {
+        $("selTitle").textContent = game.mode === "2p" ? "Player 1 — Choose Your Warrior" : "Choose Your Warrior";
+        $("selHint").textContent = game.mode === "2p" ? "Player 1 picks first." : "Pick your fighter.";
+      }
+      refreshSelCards();
+      navHints();
     }
     function refreshSelCards(){
       document.querySelectorAll(".char-card").forEach(function(card){
@@ -3992,6 +4261,7 @@
         sel.p1 = id; refreshSelCards();
         $("selHint").textContent = fighterById(id).name + " — " + fighterById(id).title + "." + styleSummaryLine(id);
         $("selFight").style.display = "inline-block"; $("selFight").textContent = "Continue →";
+        navFocusEl($("selFight")); navHints();
         return;
       }
       if (sel.step === 1){
@@ -4002,10 +4272,12 @@
           sel.p2 = pool[(Math.random()*pool.length)|0].id;
           sel.stage = fighterById(sel.p2).stage || STAGES[(Math.random() * STAGES.length) | 0].id;
           afterPicks();
+        } else if (sel.p2){
+          sel.stage = fighterById(sel.p2).stage || fighterById(sel.p1).stage || STAGES[(Math.random() * STAGES.length) | 0].id;
+          afterPicks();
         } else {
           sel.step = 2;
-          $("selTitle").textContent = "Player 2 — Choose Your Warrior";
-          $("selHint").textContent = fighterById(id).name + styleSummaryLine(id) + " — Now Player 2 picks.";
+          selShowStep();
         }
       } else if (sel.step === 2){
         sel.p2 = id; sel.stage = fighterById(id).stage || fighterById(sel.p1).stage || STAGES[(Math.random() * STAGES.length) | 0].id;
@@ -4013,14 +4285,64 @@
       }
       refreshSelCards();
     }
+    /* Two pads in 2 Players: each pad picks for its own player, at the same time */
+    function pickFor(slot, id){
+      if (slot === 0) sel.p1 = id; else sel.p2 = id;
+      if (slot === 0) ptEmit("fighter_pick", { fighter: String(id), mode: ptMode() });
+      if (sel.p1 && sel.p2){
+        sel.stage = fighterById(sel.p2).stage || fighterById(sel.p1).stage || STAGES[(Math.random() * STAGES.length) | 0].id;
+        afterPicks();
+      } else { sel.step = sel.p1 ? 2 : 1; selShowStep(); }
+      refreshSelCards();
+    }
+    /* B on the select screen: undo one pick at a time, then leave */
+    function selBackOne(slot){
+      if (game.mode === "online"){
+        if (sel.p1){ sel.p1 = null; refreshSelCards(); selShowStep(); navReset(); return; }
+        $("selBack").click(); return;
+      }
+      if (navDualSelect() || (game.mode === "2p" && slot === 1)){
+        var key = slot === 1 ? "p2" : "p1";
+        if (sel[key]){ sel[key] = null; sel.step = sel.p1 ? 2 : 1; selShowStep(); navReset(); return; }
+        if (slot === 1) return;
+        $("selBack").click(); return;
+      }
+      if (sel.step === 3){
+        if (game.mode === "cpu"){ sel.p2 = null; sel.p1 = null; sel.step = 1; }
+        else { sel.p2 = null; sel.step = 2; }
+        selShowStep(); navReset(); return;
+      }
+      if (sel.step === 2){ sel.p1 = null; sel.step = 1; selShowStep(); navReset(); return; }
+      $("selBack").click();
+    }
+    function selRandom(slot){
+      var avoid = slot === 1 ? sel.p1 : sel.p2;
+      var pool = FIGHTERS.filter(function(c){ return c.id !== avoid; });
+      var id = pool[(Math.random() * pool.length) | 0].id;
+      sfx("click");
+      if (navDualSelect()) pickFor(slot, id);
+      else pickChar(id);
+    }
+    function selCycleStage(dir){
+      if (sel.step !== 3) return;
+      var i = 0; for (var k = 0; k < STAGES.length; k++) if (STAGES[k].id === sel.stage) i = k;
+      var id = STAGES[(i + dir + STAGES.length) % STAGES.length].id;
+      sfx("click"); selSetStage(id);
+    }
+    function selSetStage(id){
+      sel.stage = id; buildStageRow($("stageRow"), id, selSetStage);
+      $("selHint").textContent = "Arena: " + stageById(id).name + "." + styleSummaryLine(sel.p1);
+    }
     function afterPicks(){
       sel.step = 3;
       $("selTitle").textContent = fighterById(sel.p1).name + " vs " + fighterById(sel.p2).name;
-      $("selHint").textContent = fighterById(sel.p1).name + styleSummaryLine(sel.p1) + " · Arena: " + stageById(sel.stage).name + " (tap arena to change)";
+      $("selHint").textContent = fighterById(sel.p1).name + styleSummaryLine(sel.p1) + " · Arena: " + stageById(sel.stage).name + " (choose an arena to change it)";
       var row = $("stageRow"); row.style.display = "flex";
-      var rebuildStages = function(id){ sel.stage = id; buildStageRow(row, id, rebuildStages); $("selHint").textContent = "Arena: " + stageById(id).name + "." + styleSummaryLine(sel.p1); };
-      buildStageRow(row, sel.stage, rebuildStages);
+      buildStageRow(row, sel.stage, selSetStage);
       $("selFight").style.display = "inline-block"; $("selFight").textContent = "To Battle →";
+      refreshSelCards();
+      navFocusEl($("selFight"));
+      navHints();
     }
 
     /* ============================== RESULTS / XP ============================== */
@@ -4908,7 +5230,7 @@
         else if (pr.next > 0) status = "Checkpoint reached — " + cp.chapters[pr.next].title + " awaits.";
         else status = "The tale is unwritten. Begin at the beginning.";
         var b = document.createElement("button");
-        b.className = "camp-card";
+        b.className = "camp-card"; b.setAttribute("data-w", cp.warrior);
         b.innerHTML =
           '<img src="' + w.img + '" alt="Painterly portrait of ' + w.name + ', ' + w.culture + '" />' +
           '<div class="camp-info"><div class="camp-name">' + w.name + " — " + cp.title + '</div>' +
@@ -4921,7 +5243,7 @@
       });
     }
     function startCampaign(warriorId){
-      CAMP.warrior = warriorId;
+      CAMP.warrior = warriorId; navSaveLast({ warrior: warriorId });
       var pr = campProg(warriorId);
       if (pr.done){ CAMP.progress[warriorId] = { next: 0, done: false }; pr = CAMP.progress[warriorId]; }
       if (pr.next > 0) showStory("chapter", pr.next); /* resume at the checkpoint */
@@ -5528,7 +5850,7 @@
           (m.ev || []).forEach(function(ev){
             var cd = fighterById(ev.c);
             spawnHitFx(ev.x, ev.y, cd, ev.e === "block", ev.big);
-            if (ev.e === "hit") sfx(ev.ck > 0.08 ? "hitHard" : "hit", ev.x); else if (ev.e === "block") sfx("block", ev.x); else if (ev.e === "ko"){ sfx("ko", ev.x); musicDuck(0.35, 1.1); crowdRoar(1); }
+            if (ev.e === "hit") sfx(ev.ck > 0.08 ? "hitHard" : "hit", ev.x); else if (ev.e === "block") sfx("block", ev.x); else if (ev.e === "ko"){ sfx("ko", ev.x); musicDuck(0.35, 1.1); crowdRoar(1); rumbleSlot(0, 0.9, 0.9, 380); }
             if (ev.ck) camKick(ev.ck, ev.ct || 0);
             if (ev.sh) game.shake = Math.min(16, game.shake + ev.sh);
             if (ev.e === "ko"){ game.shake = 16; camKick(0.16, ev.ct || 0); game.hype = 1; }
@@ -5643,15 +5965,460 @@
       else { try { document.execCommand("copy"); } catch(e){} done(); }
     }
 
+    /* ============================== MENU NAVIGATION ==============================
+       One focus system for every menu screen, driven by controller, keyboard or mouse.
+       Stick / D-pad (or arrows / WASD) move a gold focus ring between buttons by position on
+       screen (so grids just work), A / Enter confirms, B / Esc goes back one level, Y / R is the
+       screen's secondary action, X / M opens Controls, LB RB / Q E switch tabs or cycle a value.
+       In 2 Players with two pads connected, pad 2 drives its own (blue) cursor on the fighter grid. */
+    var NAV_SCREENS = ["menuScreen","selectScreen","onlineScreen","resultScreen","campaignScreen","storyScreen","campEndScreen","optionsScreen"];
+    var NAV_MEMO = { optionsScreen: 1, campaignScreen: 1, onlineScreen: 1, helpScreen: 1 };
+    var navOpts = (function(){ try { var o = JSON.parse(localStorage.getItem("eraclash.opts") || "{}") || {}; return { rumble: o.rumble !== false }; } catch(e){ return { rumble: true }; } })();
+    var navLast = (function(){ try { return JSON.parse(localStorage.getItem("eraclash.last") || "{}") || {}; } catch(e){ return {}; } })();
+    function navSaveLast(patch){ for (var k in patch) navLast[k] = patch[k]; try { localStorage.setItem("eraclash.last", JSON.stringify(navLast)); } catch(e){} }
+    function navSaveOpts(){ try { localStorage.setItem("eraclash.opts", JSON.stringify(navOpts)); } catch(e){} }
+    var NAV = { device: "mouse", f: [null, null], layer: null, lockUntil: 0, prev: [[], []], rep: [{ dir: null, next: 0 }, { dir: null, next: 0 }], mem: {}, padCount: 0 };
+
+    function navSetDevice(d){
+      if (NAV.device === d) return;
+      NAV.device = d;
+      document.body.classList.toggle("nav-on", d === "pad" || d === "kb");
+      if (d === "pad" || d === "kb"){ if (NAV.f[0]) navReveal(NAV.f[0]); }
+      navHints();
+    }
+    function padHoldAll(){ padSt[0].hold = true; padSt[1].hold = true; }
+    function navDualSelect(){ return game.mode === "2p" && game.screen === "select" && NAV.padCount >= 2 && sel.step < 3; }
+    function navLayer(){
+      if ($("controlsScreen").classList.contains("on")) return $("controlsScreen");
+      if ($("helpScreen").classList.contains("on")) return $("helpScreen");
+      if ($("pauseScreen").classList.contains("on")) return $("pauseScreen");
+      if (game.screen === "fight") return null;
+      for (var i = 0; i < NAV_SCREENS.length; i++){ var el = $(NAV_SCREENS[i]); if (el.classList.contains("on")) return el; }
+      return null;
+    }
+    function navVisible(el){
+      if (!el || !el.isConnected) return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 2 && r.height > 2;
+    }
+    function navItems(layer, slot){
+      if (!layer) return [];
+      var list = layer.querySelectorAll(slot === 1 ? "#selGrid .char-card" : "button, textarea"), out = [];
+      for (var i = 0; i < list.length; i++){ var el = list[i]; if (el.getAttribute("data-nav") === "skip") continue; if (navVisible(el)) out.push(el); }
+      return out;
+    }
+    function navDefault(layer, slot){
+      var items = navItems(layer, slot); if (!items.length) return null;
+      function ok(e){ return e && items.indexOf(e) >= 0 ? e : null; }
+      function card(id){ return id ? ok(layer.querySelector('.char-card[data-id="' + id + '"]')) : null; }
+      var id = layer.id, pick = null;
+      if (slot === 1) return card(sel.p2) || card(navLast.p2) || items[Math.min(1, items.length - 1)];
+      if (NAV_MEMO[id] && ok(NAV.mem[id])) return NAV.mem[id];
+      if (id === "menuScreen") pick = ok($(navLast.menu)) || ok($("modeCpu"));
+      else if (id === "selectScreen"){
+        if (sel.step === 3 || (game.mode === "online" && sel.p1)) pick = ok($("selFight"));
+        else if (sel.step === 2) pick = card(sel.p2) || card(navLast.p2) || card(navLast.p1);
+        else pick = card(sel.p1) || card(navLast.p1);
+        if (!pick) pick = ok(layer.querySelector(".char-card"));
+      }
+      else if (id === "campaignScreen") pick = (navLast.warrior ? ok(layer.querySelector('.camp-card[data-w="' + navLast.warrior + '"]')) : null) || ok(layer.querySelector(".camp-card"));
+      else if (id === "onlineScreen") pick = ok($("btnCreateInvite"));
+      else if (id === "storyScreen") pick = ok($("btnStoryGo"));
+      else if (id === "campEndScreen") pick = ok($("btnCampNext")) || ok($("btnCampRetry")) || ok($("btnCampMap"));
+      else if (id === "optionsScreen") pick = ok(layer.querySelector(".opt-row"));
+      else if (id === "controlsScreen") pick = ok(layer.querySelector(".ctl-tab.sel"));
+      if (!pick) pick = ok(layer.querySelector(".btn.primary"));
+      return pick || items[0];
+    }
+    /* scroll only the nearest scrolling box inside the arena, never the host page */
+    function navReveal(el){
+      var p = el.parentElement;
+      while (p && p !== document.body){
+        var cs = getComputedStyle(p);
+        if ((cs.overflowY === "auto" || cs.overflowY === "scroll") && p.scrollHeight > p.clientHeight + 2){
+          var r = el.getBoundingClientRect(), pr = p.getBoundingClientRect(), bottomPad = document.body.classList.contains("hints-on") && p.classList.contains("screen") ? 46 : 10;
+          if (r.top < pr.top + 10) p.scrollTop -= (pr.top + 10 - r.top);
+          else if (r.bottom > pr.bottom - bottomPad) p.scrollTop += Math.min(r.top - pr.top - 10, r.bottom - (pr.bottom - bottomPad));
+          return;
+        }
+        p = p.parentElement;
+      }
+    }
+    function navFocusEl(el, slot){
+      slot = slot || 0;
+      var cls = slot === 1 ? "pad-focus2" : "pad-focus";
+      var old = NAV.f[slot]; if (old && old !== el) old.classList.remove(cls);
+      NAV.f[slot] = el || null;
+      if (!el) return;
+      el.classList.add(cls);
+      if (NAV.layer && NAV_MEMO[NAV.layer.id] && slot === 0) NAV.mem[NAV.layer.id] = el;
+      if (NAV.device === "pad" || NAV.device === "kb"){
+        navReveal(el);
+        /* on the fighter grid, the hint line names whoever the cursor is on */
+        if (el.classList.contains("char-card") && sel.step < 3 && game.screen === "select"){
+          var c = fighterById(el.getAttribute("data-id"));
+          var who = game.mode === "2p" ? ((slot === 1 || (sel.step === 2 && !navDualSelect())) ? "Player 2: " : "Player 1: ") : "";
+          $("selHint").textContent = who + c.name + " — " + c.title + "." + styleSummaryLine(c.id);
+        }
+      }
+    }
+    function navReset(){
+      var layer = navLayer(); NAV.layer = layer;
+      navFocusEl(layer ? navDefault(layer, 0) : null, 0);
+      if (layer && navDualSelect()) navFocusEl(navDefault(layer, 1), 1); else navFocusEl(null, 1);
+      navHints();
+    }
+    function navLayerChanged(layer){
+      var from = NAV.layer;
+      if (NAV.f[0]) NAV.f[0].classList.remove("pad-focus");
+      if (NAV.f[1]) NAV.f[1].classList.remove("pad-focus2");
+      NAV.f = [null, null]; NAV.layer = layer;
+      if (layer){
+        /* coming off the fight (results, pause): a mashed button must not pick something */
+        if (!from && (layer.id === "resultScreen" || layer.id === "campEndScreen")) NAV.lockUntil = performance.now() + 450;
+        if (layer.id === "menuScreen") navRefreshQuick();
+        if (layer.id === "optionsScreen") navSyncOpts();
+        navFocusEl(navDefault(layer, 0), 0);
+        if (navDualSelect()) navFocusEl(navDefault(layer, 1), 1);
+      }
+      navHints();
+    }
+    /* spatial pick: nearest item in the pressed direction, preferring ones that share the row/column */
+    function navPick(items, cur, dir){
+      var r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, best = null, bs = 1e9;
+      for (var i = 0; i < items.length; i++){
+        var el = items[i]; if (el === cur) continue;
+        var q = el.getBoundingClientRect(), x = q.left + q.width / 2, y = q.top + q.height / 2, dx = x - cx, dy = y - cy, main, gap, off;
+        if (dir === "left" || dir === "right"){
+          main = dir === "left" ? -dx : dx; if (main <= 4) continue;
+          gap = Math.max(0, q.top - r.bottom, r.top - q.bottom); off = Math.abs(dy);
+        } else {
+          main = dir === "up" ? -dy : dy; if (main <= 4) continue;
+          gap = Math.max(0, q.left - r.right, r.left - q.right); off = Math.abs(dx);
+        }
+        var score = main + gap * 4 + off * 0.35;
+        if (score < bs){ bs = score; best = el; }
+      }
+      return best;
+    }
+    function navScroll(layer, amount){
+      var sc = layer.querySelector(".nav-scroll");
+      if (!sc || !navVisible(sc) || sc.scrollHeight <= sc.clientHeight + 2) sc = layer;
+      sc.scrollTop += amount;
+    }
+    function navMove(dir, slot){
+      var layer = navLayer(); if (!layer) return;
+      if (layer !== NAV.layer) navLayerChanged(layer);
+      /* reading screens: up / down scroll the text first, then move the focus */
+      if (dir === "up" || dir === "down"){
+        var sc = layer.querySelector(".nav-scroll");
+        if (sc && navVisible(sc)){
+          var max = sc.scrollHeight - sc.clientHeight;
+          if (max > 4 && (dir === "down" ? sc.scrollTop < max - 2 : sc.scrollTop > 2)){ sc.scrollTop += (dir === "down" ? 1 : -1) * Math.max(60, sc.clientHeight * 0.4); return; }
+        }
+      }
+      var cur = NAV.f[slot], items = navItems(layer, slot);
+      if (!cur || items.indexOf(cur) < 0){ navFocusEl(navDefault(layer, slot), slot); return; }
+      if ((dir === "left" || dir === "right") && cur.hasAttribute("data-adjust")){ navAdjust(cur, dir === "left" ? -1 : 1); return; }
+      var nx = navPick(items, cur, dir);
+      if (nx) navFocusEl(nx, slot);
+    }
+    function navLocked(){ return performance.now() < NAV.lockUntil; }
+    function navConfirm(slot){
+      var layer = navLayer(); if (!layer || navLocked()) return;
+      if (layer !== NAV.layer) navLayerChanged(layer);
+      var el = NAV.f[slot], items = navItems(layer, slot);
+      if (!el || items.indexOf(el) < 0){ navFocusEl(navDefault(layer, slot), slot); el = NAV.f[slot]; if (!el) return; }
+      if (el.disabled){ toast(layer.id === "storyScreen" ? "Read the chapter to its end first: scroll with the stick" : "Not available yet"); return; }
+      if (el.tagName === "TEXTAREA"){ el.focus(); return; }
+      audio();
+      if (el.classList.contains("char-card") && (slot === 1 || navDualSelect())){ sfx("click"); pickFor(slot, el.getAttribute("data-id")); return; }
+      var chip = el.classList.contains("stage-chip") && layer.id === "selectScreen" && sel.step === 3;
+      el.click();
+      if (chip) $("selFight").click();   /* pad / keyboard: choosing an arena takes you straight to the fight */
+    }
+    function navBack(slot){
+      if (navLocked()) return;
+      if ($("controlsScreen").classList.contains("on")){ closeControls(); return; }
+      if ($("helpScreen").classList.contains("on")){ sfx("click"); $("helpScreen").classList.remove("on"); return; }
+      if ($("pauseScreen").classList.contains("on")){ togglePause(); return; }
+      var layer = navLayer(); if (!layer) return;
+      switch (layer.id){
+        case "selectScreen": sfx("click"); selBackOne(slot || 0); return;
+        case "onlineScreen": $("onlBack").click(); return;
+        case "campaignScreen": $("campBack").click(); return;
+        case "storyScreen": $("storyBack").click(); return;
+        case "optionsScreen": $("optBack").click(); return;
+        case "resultScreen": $("btnChangeChars").click(); return;
+        case "campEndScreen": $("btnCampMap").click(); return;
+      }
+    }
+    function navTab(dir){
+      var layer = navLayer(); if (!layer || navLocked()) return;
+      switch (layer.id){
+        case "controlsScreen": ctlTabStep(dir); return;
+        case "menuScreen": case "optionsScreen": cycleDiff(dir); toast("CPU difficulty: " + DIFFS[game.difficulty].label); return;
+        case "selectScreen": selCycleStage(dir); return;
+        case "campaignScreen":
+          var other = document.querySelector('#campModeSeg button:not(.sel)'); if (other) other.click(); toast("Reading: " + (CAMP.mode === "scholar" ? "Scholar" : "Adventure")); return;
+      }
+    }
+    function navSecondary(slot){
+      var layer = navLayer(); if (!layer || navLocked()) return;
+      if (layer.id === "menuScreen"){ quickFight(); return; }
+      if (layer.id === "selectScreen"){
+        if (sel.step === 3){ var others = STAGES.filter(function(s){ return s.id !== sel.stage; }); sfx("click"); selSetStage(others[(Math.random() * others.length) | 0].id); return; }
+        if (game.mode === "online" && sel.p1) return;
+        selRandom(slot);
+      }
+    }
+    function navThird(){
+      var layer = navLayer(); if (!layer || navLocked()) return;
+      if (layer.id === "selectScreen" || layer.id === "pauseScreen") openControls("moves");
+      else if (layer.id === "menuScreen" || layer.id === "optionsScreen") openControls("pad");
+    }
+    function navStart(slot){
+      if ($("controlsScreen").classList.contains("on") || $("helpScreen").classList.contains("on")){ navBack(slot); return; }
+      if (game.screen === "fight"){ if (game.mode !== "online") togglePause(); return; }
+      navConfirm(slot);
+    }
+    function navPoll(pads){
+      NAV.padCount = pads.length;
+      var layer = navLayer();
+      if (layer !== NAV.layer) navLayerChanged(layer);
+      else if (layer){
+        if (NAV.f[0] && !navVisible(NAV.f[0])) navFocusEl(navDefault(layer, 0), 0);
+        var dual = navDualSelect();
+        if (dual && (!NAV.f[1] || !navVisible(NAV.f[1]))) navFocusEl(navDefault(layer, 1), 1);
+        else if (!dual && NAV.f[1]) navFocusEl(null, 1);
+      }
+      var now = performance.now();
+      for (var slot = 0; slot < 2; slot++){
+        var pad = pads[slot], prev = NAV.prev[slot], R = NAV.rep[slot];
+        if (!pad){ NAV.prev[slot] = []; R.dir = null; continue; }
+        var b = pad.buttons || [], ax = pad.axes || [], cur = [], i;
+        for (i = 0; i < 17; i++) cur[i] = !!(b[i] && (b[i].pressed || (b[i].value || 0) > 0.5));
+        NAV.prev[slot] = cur;
+        var edges = []; for (i = 0; i < 17; i++) if (cur[i] && !prev[i]) edges.push(i);
+        var edge = function(n){ return edges.indexOf(n) >= 0; };
+        var sx = ax[0] || 0, sy = ax[1] || 0, ry = ax[3] || 0;
+        if (edges.length || Math.abs(sx) > 0.5 || Math.abs(sy) > 0.5) navSetDevice("pad");
+        layer = navLayer();
+        if (!layer){
+          /* in the fight only Menu matters here; the fighter reads the rest */
+          if (edge(9) && game.screen === "fight" && game.mode !== "online"){ togglePause(); padHoldAll(); }
+          R.dir = null; continue;
+        }
+        var target = (slot === 1 && navDualSelect()) ? 1 : 0;
+        var dir = null;
+        if (cur[12]) dir = "up"; else if (cur[13]) dir = "down"; else if (cur[14]) dir = "left"; else if (cur[15]) dir = "right";
+        else if (Math.abs(sx) > 0.5 || Math.abs(sy) > 0.5) dir = Math.abs(sx) > Math.abs(sy) ? (sx < 0 ? "left" : "right") : (sy < 0 ? "up" : "down");
+        if (dir !== R.dir){ R.dir = dir; if (dir){ navMove(dir, target); R.next = now + 250; } }
+        else if (dir && now >= R.next){ navMove(dir, target); R.next = now + 110; }
+        if (Math.abs(ry) > 0.25) navScroll(layer, ry * 16);
+        if (!edges.length) continue;
+        var acted = true;
+        if (edge(0)) navConfirm(target);
+        else if (edge(1)) navBack(target);
+        else if (edge(9)) navStart(target);
+        else if (edge(3)) navSecondary(target);
+        else if (edge(2)) navThird();
+        else if (edge(4)) navTab(-1);
+        else if (edge(5)) navTab(1);
+        else if (edge(8) && layer.id === "selectScreen" && NAV.f[target] && NAV.f[target].classList.contains("char-card")){
+          var st = STYLES[NAV.f[target].getAttribute("data-id")]; if (st && st.atlas) openAtlas(st.atlas);
+        }
+        else acted = false;
+        if (acted) padHoldAll();
+      }
+    }
+    function navKey(e){
+      var layer = navLayer();
+      if (!layer) return false;              /* fighting: the fight keymap owns the keyboard */
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      navSetDevice("kb");
+      var c = e.code, dir = null;
+      if (c === "ArrowUp" || c === "KeyW") dir = "up";
+      else if (c === "ArrowDown" || c === "KeyS") dir = "down";
+      else if (c === "ArrowLeft" || c === "KeyA") dir = "left";
+      else if (c === "ArrowRight" || c === "KeyD") dir = "right";
+      if (dir) navMove(dir, 0);
+      else if (e.repeat){ /* held keys only repeat movement */ }
+      else if (c === "Enter" || c === "NumpadEnter" || c === "Space") navConfirm(0);
+      else if (c === "Escape" || c === "Backspace") navBack(0);
+      else if (c === "KeyQ" || c === "PageUp") navTab(-1);
+      else if (c === "KeyE" || c === "PageDown") navTab(1);
+      else if (c === "KeyR") navSecondary(0);
+      else if (c === "KeyM") navThird();
+      else if (c === "Tab") return false;
+      else return true;
+      e.preventDefault();
+      if (document.activeElement && document.activeElement.tagName === "BUTTON") document.activeElement.blur();
+      return true;
+    }
+    /* ---------- hint bar: button glyphs for the device last used ---------- */
+    function navGlyph(k){
+      var pad = NAV.device === "pad";
+      var P = { A: '<span class="gl ga">A</span>', B: '<span class="gl gb">B</span>', X: '<span class="gl gx">X</span>', Y: '<span class="gl gy">Y</span>',
+        LBRB: '<span class="gl gs">LB</span><span class="gl gs">RB</span>', DPAD: '<span class="gl gm">✥</span>', RS: '<span class="gl gm">R</span>',
+        LR: '<span class="gl gs">◀ ▶</span>', START: '<span class="gl gm">≡</span>' };
+      var K = { A: "Enter", B: "Esc", X: "M", Y: "R", LBRB: "Q</span><span class=\"gl gk\">E", DPAD: "Arrows", RS: "↑ ↓", LR: "← →", START: "Esc" };
+      return pad ? P[k] : '<span class="gl gk">' + K[k] + '</span>';
+    }
+    function navHintList(id){
+      switch (id){
+        case "menuScreen": return [["DPAD","Move"],["A","Select"]].concat(navLast.p1 ? [["Y","Quick Fight"]] : []).concat([["LBRB","Difficulty"],["X","Controls"]]);
+        case "selectScreen":
+          if (sel.step === 3) return [["LBRB","Arena"],["Y","Random Arena"],["A","To Battle"],["B","Back"]];
+          if (game.mode === "online" && sel.p1) return [["A","Continue"],["B","Back"]];
+          return [["DPAD","Move"],["A","Pick"],["Y","Random"],["X","Move List"],["B","Back"]];
+        case "onlineScreen": return [["DPAD","Move"],["A","Select"],["B","Back"]];
+        case "campaignScreen": return [["DPAD","Move"],["A","Begin"],["LBRB","Reading"],["B","Back"]];
+        case "storyScreen": return [["RS","Scroll"],["A","Continue"],["B","Tales"]];
+        case "campEndScreen": return [["A","Select"],["B","Tales"]];
+        case "resultScreen": return [["A","Select"],["B","Change Fighters"]];
+        case "pauseScreen": return [["A","Select"],["X","Controls"],["B","Resume"]];
+        case "optionsScreen": return [["DPAD","Move"],["LR","Change"],["A","Select"],["B","Back"]];
+        case "controlsScreen": return [["LBRB","Tab"],["RS","Scroll"],["B","Back"]];
+        case "helpScreen": return [["RS","Scroll"],["B","Back"]];
+      }
+      return [];
+    }
+    function navHints(){
+      var el = $("navHints"); if (!el) return;
+      var layer = NAV.layer, show = !!layer && NAV.device !== "touch";
+      if (show){
+        var list = navHintList(layer.id);
+        if (layer.id === "selectScreen" && navDualSelect() && NAV.device === "pad") list = [["DPAD","Move"],["A","Pick"],["Y","Random"],["B","Back"],[null,"Pad 2 picks for Player 2"]];
+        el.innerHTML = list.map(function(h){ return '<span class="hn">' + (h[0] ? navGlyph(h[0]) : "") + h[1] + '</span>'; }).join("");
+        show = list.length > 0;
+      }
+      el.classList.toggle("on", show);
+      document.body.classList.toggle("hints-on", show);
+    }
+    /* ---------- quick fight, options, controls ---------- */
+    function navRefreshQuick(){
+      var ok = navLast.p1 && FIGHTERS.some(function(c){ return c.id === navLast.p1; });
+      $("modeQuick").style.display = ok ? "" : "none";
+      if (ok){
+        var st = navLast.stage && STAGES.some(function(s){ return s.id === navLast.stage; }) ? stageById(navLast.stage).name : "a random arena";
+        $("quickDesc").textContent = fighterById(navLast.p1).name + " in " + st + ", against a fresh CPU foe.";
+      }
+    }
+    function quickFight(){
+      if (!navLast.p1 || !FIGHTERS.some(function(c){ return c.id === navLast.p1; })) { toast("Fight once first, and Quick Fight remembers your warrior"); return; }
+      audio(); sfx("click");
+      game.mode = "cpu";
+      var pool = FIGHTERS.filter(function(c){ return c.id !== navLast.p1; });
+      var foe = pool[(Math.random() * pool.length) | 0].id;
+      var stage = navLast.stage && STAGES.some(function(s){ return s.id === navLast.stage; }) ? navLast.stage : (fighterById(foe).stage || STAGES[0].id);
+      navSaveLast({ menu: "modeQuick" });
+      startMatch(navLast.p1, foe, stage);
+    }
+    function cycleDiff(dir){
+      var order = ["easy", "normal", "hard"], i = order.indexOf(game.difficulty);
+      var next = order[(i + dir + order.length) % order.length];
+      var b = document.querySelector('#diffSeg button[data-diff="' + next + '"]'); if (b) b.click();
+      navSyncOpts();
+    }
+    function navSyncOpts(){
+      $("optDiffVal").textContent = DIFFS[game.difficulty].label;
+      $("optMusicVal").textContent = musicOn ? "On" : "Off";
+      $("optSfxVal").textContent = sfxOn ? "On" : "Off";
+      $("optRumbleVal").textContent = navOpts.rumble ? "On" : "Off";
+    }
+    function navAdjust(el, dir){
+      if (el.id === "optDiff") cycleDiff(dir);
+      else if (el.id === "optMusic") $("btnMusic").click();
+      else if (el.id === "optSfx") $("btnSfx").click();
+      else if (el.id === "optRumble"){ navOpts.rumble = !navOpts.rumble; navSaveOpts(); if (navOpts.rumble) rumbleSlot(0, 0.5, 0.5, 160); sfx("click"); }
+      navSyncOpts();
+    }
+    var CTL_TABS = ["pad", "moves", "keys"];
+    function openControls(tab){
+      audio(); sfx("click");
+      $("controlsScreen").classList.add("on");
+      ctlShowTab(tab || "pad");
+    }
+    function closeControls(){ sfx("click"); $("controlsScreen").classList.remove("on"); }
+    function ctlShowTab(tab){
+      document.querySelectorAll("#ctlTabs .ctl-tab").forEach(function(b){ b.classList.toggle("sel", b.getAttribute("data-tab") === tab); });
+      document.querySelectorAll("#ctlBody .ctl-pane").forEach(function(p){ p.classList.toggle("on", p.getAttribute("data-pane") === tab); });
+      $("ctlBody").scrollTop = 0;
+      if (NAV.layer && NAV.layer.id === "controlsScreen") navFocusEl(document.querySelector('#ctlTabs .ctl-tab[data-tab="' + tab + '"]'), 0);
+    }
+    function ctlTabStep(dir){
+      var curTab = document.querySelector("#ctlTabs .ctl-tab.sel"), i = CTL_TABS.indexOf(curTab ? curTab.getAttribute("data-tab") : "pad");
+      sfx("click"); ctlShowTab(CTL_TABS[(i + dir + CTL_TABS.length) % CTL_TABS.length]);
+    }
+    function navInit(){
+      /* the old move lists live on in the Controls screen */
+      $("ctlMovesPane").appendChild($("pauseMoves"));
+      $("ctlKeysPane").appendChild($("movesPanel"));
+      var G = function(k){ return '<span class="gl ' + ({ A: "ga", B: "gb", X: "gx", Y: "gy" }[k] || "gs") + '">' + k + '</span>'; };
+      var rows = [
+        [G("X"), "Punch · tap again to chain a combo"], [G("A"), "Kick · tap again to chain a combo"],
+        [G("B"), "Block (hold) · B + X body blow · B + A low kick"], [G("Y"), "Jump · Y + X uppercut · Y + A rising kick"],
+        ["→ " + G("X") + " " + G("A"), "Hook / High Kick (toward the foe)"], ["← " + G("X") + " " + G("A"), "Backfist / Push Kick (away)"], ["↘ " + G("X") + " " + G("A"), "Uppercut / Sweep"],
+        [G("LB") + " " + G("RB"), "Flurry Jab / Roundhouse"], [G("LT") + " " + G("RT"), "Haymaker / Axe Kick"],
+        [G("LB") + "+" + G("RB"), "Weapon (Level 2)"], [G("LT") + "+" + G("RT"), "Super: EX at half meter, cinematic at full (Level 4) · X + A works too"],
+        [G("L3") + " " + G("R3"), "Rising Uppercut / Sweep or Throw (up close)"], ['<span class="gl gm">R</span> flick', "Dash that way · or double-tap the stick, or View"],
+        [G("X") + " ×5", "Fury Rush · A ×5 Cyclone (a third of the meter)"], ['<span class="gl gm">≡</span>', "Pause"],
+        ["Story", "Stick ↑ ↓ walks the field's depth · Y jumps · B blocks"], ["2 Players", "Pad 1 is Player 1, pad 2 is Player 2"]
+      ];
+      $("padList").innerHTML = rows.map(function(r){ return "<div><span>" + r[0] + "</span><span>" + r[1] + "</span></div>"; }).join("");
+      document.querySelectorAll("#ctlTabs .ctl-tab").forEach(function(b){ b.addEventListener("click", function(){ sfx("click"); ctlShowTab(b.getAttribute("data-tab")); }); });
+      $("btnCloseControls").addEventListener("click", closeControls);
+      $("btnPauseControls").addEventListener("click", function(){ openControls("moves"); });
+      $("selMoves").addEventListener("click", function(){ openControls("moves"); });
+      $("modeOptions").addEventListener("click", function(){ audio(); sfx("click"); navSaveLast({ menu: "modeOptions" }); navSyncOpts(); showScreen("optionsScreen"); });
+      $("optBack").addEventListener("click", function(){ sfx("click"); showScreen("menuScreen"); game.attract = true; });
+      $("modeQuick").addEventListener("click", quickFight);
+      // title screen caption: the chosen mode (mouse, keys or pad) says what it is; nothing else does
+      (function(){
+        var row = $("modeRow"), cap = $("modeCap"); if (!row || !cap) return;
+        var btns = row.querySelectorAll(".mode-btn"), last = null;
+        function show(b){
+          if (!b) b = row.querySelector(".mode-btn.pad-focus") || last || $("modeCampaign");
+          last = b;
+          btns.forEach(function(x){ x.classList.toggle("cap-on", x === b); });
+          var d = b.querySelector(".mb-d"); cap.textContent = d ? d.textContent : "";
+        }
+        btns.forEach(function(b){ b.addEventListener("mouseenter", function(){ show(b); }); b.addEventListener("focus", function(){ show(b); }); });
+        new MutationObserver(function(){ var f = row.querySelector(".mode-btn.pad-focus"); if (f && f !== last) show(f); })
+          .observe(row, { subtree: true, attributes: true, attributeFilter: ["class"] });
+        show();
+      })();
+      ["optDiff", "optMusic", "optSfx", "optRumble"].forEach(function(id){ $(id).addEventListener("click", function(){ navAdjust($(id), 1); }); });
+      $("optControls").addEventListener("click", function(){ openControls("pad"); });
+      $("optHelp").addEventListener("click", function(){ $("btnHelp").click(); });
+      $("optFull").addEventListener("click", function(){ $("btnFullscreen").click(); });
+      ["modeCpu", "mode2p", "modeOnline", "modeCampaign"].forEach(function(id){ $(id).addEventListener("click", function(){ navSaveLast({ menu: id }); }); });
+      document.querySelectorAll("#diffSeg button").forEach(function(b){ b.addEventListener("click", function(){ navSaveLast({ diff: b.getAttribute("data-diff") }); navSyncOpts(); }); });
+      if (navLast.diff && DIFFS[navLast.diff]){ var db = document.querySelector('#diffSeg button[data-diff="' + navLast.diff + '"]'); if (db) db.click(); }
+      $("btnMusic").addEventListener("click", navSyncOpts); $("btnSfx").addEventListener("click", navSyncOpts);
+      /* mouse and touch take the hints back to keyboard style (or hide them on touch) */
+      document.addEventListener("mousemove", function(e){ if ((e.movementX || e.movementY) && NAV.device !== "touch") navSetDevice("mouse"); }, { passive: true });
+      document.addEventListener("pointerdown", function(e){ navSetDevice(e.pointerType === "touch" ? "touch" : "mouse"); }, true);
+      document.addEventListener("mouseover", function(e){
+        if (NAV.device !== "mouse") return;
+        var layer = navLayer(); if (!layer) return;
+        var el = e.target.closest && e.target.closest("button, textarea");
+        if (el && layer.contains(el) && el !== NAV.f[0]) navFocusEl(el, 0);
+      });
+      navRefreshQuick(); navSyncOpts(); navReset();
+    }
+
     /* ============================== WIRING ============================== */
     function onEscape(){
+      if (navLayer()){ navBack(0); return; }
       if (game.screen === "fight" && game.mode !== "online") togglePause();
-      else if ($("helpScreen").classList.contains("on")) $("helpScreen").classList.remove("on");
     }
     function togglePause(){
       game.paused = !game.paused;
       if (game.paused) clearTouch();
       if (PT){ PT.coach.setHidden(game.paused); if (game.paused) ptEmit("pause"); }
+      if (!game.paused) $("controlsScreen").classList.remove("on");
       $("btnQuitMatch").textContent = game.mode === "campaign" ? "Quit to Tales" : "Quit to Menu";
       $("pauseScreen").classList.toggle("on", game.paused);
     }
@@ -5754,6 +6521,7 @@
         if (audio() && game.screen === "menu") startMusic("menu");
         document.removeEventListener("pointerdown", once);
       });
+      navInit();
       requestAnimationFrame(loop);
     }
     init();
