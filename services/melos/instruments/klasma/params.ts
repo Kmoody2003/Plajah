@@ -52,5 +52,5 @@ export const klasmaDefaults = (): Record<number, number> => ({
   [KL.OTT_DEPTH]: 0, [KL.OTT_TIME]: 0.5, [KL.OTT_UP]: 1, [KL.OTT_DOWN]: 1, [KL.OTT_GAIN]: 0, [KL.OTT_XLO]: 120, [KL.OTT_XHI]: 2500,
   [KL.STEREO_MODE]: 0, [KL.STEREO_AMT]: 0, [KL.BASS_MONO]: 120, [KL.BUS_DRIVE]: 0, [KL.BUS_CLIP]: 1,
   [KL.ARP_RATE]: 0, [KL.ARP_MODE]: 0, [KL.ARP_OCT]: 1, [KL.ARP_GATE]: 0.5, [KL.AIR]: 0, [KL.SHIMMER]: 0, [KL.GLITCH]: 0, [KL.GLITCH_RATE]: 4,
-  [KL_RV.SIZE]: 0.4, [KL_RV.DECAY]: 0.35, [KL_RV.DIFFUSION]: 0.7, [KL_RV.MIX]: 0,
+  [KL_RV.SIZE]: 0.4, [KL_RV.DECAY]: 0.2, [KL_RV.DIFFUSION]: 0.7, [KL_RV.MIX]: 0,
 });

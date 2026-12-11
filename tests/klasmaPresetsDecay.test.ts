@@ -36,9 +36,9 @@ test('every KLASMA preset decays to silence after note-off', () => {
   for (const p of KLASMA_PRESETS) {
     const { tail } = tailLevels(p.id);
     // Last note released at 2.2 s. From 4 s on every second must be quieter than the one before
-    // (≥ 3 dB, i.e. no loop sustaining or building), and the last second well below audibility.
+    // (≥ 3 dB, i.e. no loop sustaining or building), and the last second below -90 dB.
     const rising = tail.slice(4).some((v, i, a) => i > 0 && v > -95 && v > a[i - 1] - 3);
-    if (rising || tail[10] > -75) bad.push(`${p.id}: ${tail.map((v) => v.toFixed(0)).join(' ')}`);
+    if (rising || tail[10] > -90) bad.push(`${p.id}: ${tail.map((v) => v.toFixed(0)).join(' ')}`);
   }
   assert.deepEqual(bad, [], `presets still sounding long after note-off:\n${bad.join('\n')}`);
 });

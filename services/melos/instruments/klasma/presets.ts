@@ -276,5 +276,7 @@ export function expandKlasmaMacros(base: Record<number, number>, m: Record<Klasm
   out[KL.STEREO_AMT] = c(out[KL.STEREO_AMT] + d('width'));
   if (d('width') > 0 && out[KL.STEREO_MODE] === 0) out[KL.STEREO_MODE] = 3;
   out[KL_RV.MIX] = c(out[KL_RV.MIX] + d('space') * 0.5, 0, 0.8);
+  // Tight ~1.5 s tail by default (bass music); turning Space up also lengthens it, up to ~8 s.
+  out[KL_RV.DECAY] = c(out[KL_RV.DECAY] + Math.max(0, d('space')) * 0.3, 0, 0.6);
   return out;
 }
