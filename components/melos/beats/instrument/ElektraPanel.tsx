@@ -159,7 +159,7 @@ export const ElektraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedd
         const t = engine.getDoc().arrangement.find((x) => x.id === track.id);
         if (!t) return;
         void engine.ensureInstrument(t).then((inst) => {
-          inst?.noteOn(midi, 0.84, 7200 + midi);
+          inst?.noteOn(midi, 0.84);
         });
       });
     },
@@ -169,7 +169,7 @@ export const ElektraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedd
   const noteOff = useCallback(
     (midi: number) => {
       setHeldNote((prev) => (prev === midi ? null : prev));
-      BeatsEngine.get().getInstrument(track.id)?.noteOff(7200 + midi);
+      BeatsEngine.get().getInstrument(track.id)?.noteOff(midi);
     },
     [track.id],
   );
