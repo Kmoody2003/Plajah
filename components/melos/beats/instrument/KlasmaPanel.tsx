@@ -117,10 +117,10 @@ export const KlasmaPanel: React.FC<Props> = ({ doc, track, onMutate, onClose, em
     const engine = BeatsEngine.get();
     void engine.init().then(() => {
       const t = engine.getDoc().arrangement.find((x) => x.id === track.id);
-      if (t) void engine.ensureInstrument(t).then((inst) => inst?.noteOn(midi, 0.9, 7300 + midi));
+      if (t) void engine.ensureInstrument(t).then((inst) => inst?.noteOn(midi, 0.9));
     });
   }, [track.id]);
-  const noteOff = useCallback((midi: number) => BeatsEngine.get().getInstrument(track.id)?.noteOff(7300 + midi), [track.id]);
+  const noteOff = useCallback((midi: number) => BeatsEngine.get().getInstrument(track.id)?.noteOff(midi), [track.id]);
 
   const visible = KLASMA_PRESETS.filter((x) => (catFilter === 'all' || x.category === catFilter) && (genre === 'all' || x.genres.includes(genre)));
   const rateKeys = Object.keys(WOB_RATES) as (keyof typeof WOB_RATES)[];
