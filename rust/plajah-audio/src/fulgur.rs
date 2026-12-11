@@ -1355,7 +1355,13 @@ impl FulgurRack {
         let c = &mut self.a;
         for st in c.pedal.iter_mut().chain(c.stages.iter_mut()).chain(c.power.iter_mut()) {
             let n = st.steps.max(1) as f64;
-            out += &format!("{} it {:.2} fac {:.2} fail {} | ", st.id(), st.iters as f64 / n, st.nfactor as f64 / n, st.fails);
+            let (m, ns) = st.dims();
+            out += &format!("{} m{m} ns{ns} it {:.2} fac {:.2} fail {} {:.0}ns | ", st.id(), st.iters as f64 / n, st.nfactor as f64 / n, st.fails, st.nanos as f64 / n);
+            st.nanos = 0;
+            if st.id().ends_with("power") || st.id().ends_with("tone") {
+                out += &format!("\n      hist {:?}\n    ", &st.hist[..]);
+            }
+            st.hist = [0; 26];
             st.iters = 0;
             st.steps = 0;
             st.nfactor = 0;
@@ -1576,6 +1582,7 @@ impl FulgurRack {
         self.knob_tick = self.knob_tick.wrapping_add(1);
     }
 }
+
 
 #[cfg(test)]
 mod tests {

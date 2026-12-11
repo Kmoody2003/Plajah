@@ -241,3 +241,119 @@ fn power_stages_at_48k() {
         eprintln!("{id:10} in {level:6.2} dc {:8.3}/{:8.3} h1 {:8.4}/{:8.4} h2 {:7.4}/{:7.4} h3 {:7.4}/{:7.4} it {it:.2} f {fails}", m[0], g[0], m[1], g[1], m[2], g[2], m[3], g[3]);
     }
 }
+
+#[test]
+#[ignore]
+fn probe_power_parts() {
+    use crate::fulgur_circuits::*;
+    for c in [&HG_POWER, &HG_TONE, &HG_V1A, &HG_V2A] {
+        let mut st = Stage::new(c, 48_000.0);
+        st.warm_up();
+        for i in 0..4800 {
+            st.step(40.0 * (i as f64 * 2.0 * std::f64::consts::PI * 110.0 / 48_000.0).sin());
+        }
+        let mut p = [f64::MAX; 4];
+        for _ in 0..15 {
+            let q = st.bench_parts(20_000);
+            for i in 0..4 {
+                p[i] = p[i].min(q[i]);
+            }
+        }
+        eprintln!("{}", st.tiny_counts());
+
+        eprintln!("{}: eval {:.0}ns factor {:.0}ns solve {:.0}ns step(rest) {:.0}ns", c.id, p[0], p[1], p[2], p[3]);
+    }
+}
+
+/// Replays recorded stage inputs (FULGUR_REC=1 on a rig probe writes them) through fresh stages.
+#[test]
+#[ignore]
+fn probe_stage_replay() {
+    use crate::fulgur_circuits::*;
+    for c in [&OVERDRIVE_PEDAL, &HG_V1A, &HG_V1B, &HG_V2A, &HG_TONE, &HG_POWER] {
+        let Ok(bytes) = std::fs::read(format!("D:/plajah-tmp/temp/rec_{}.bin", c.id)) else { continue };
+        let u: Vec<f64> = bytes.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect();
+        let fs = if c.id.ends_with("power") { 48_000.0 } else { 96_000.0 };
+        let mut best = f64::MAX;
+        let mut its = 0.0;
+        let mut sum = 0.0;
+        for _ in 0..3 {
+            let mut st = Stage::new(c, fs);
+            st.warm_up();
+            let t0 = std::time::Instant::now();
+            let mut acc = 0.0;
+            for &x in &u {
+                acc += st.step_raw(x);
+            }
+            best = best.min(t0.elapsed().as_secs_f64() * 1e9 / u.len() as f64);
+            its = st.iters as f64 / u.len() as f64;
+            sum = acc;
+        }
+        eprintln!("{:16} {:7} samples  {:6.1} ns/step  it {:.2}  check {:.6e}", c.id, u.len(), best, its, sum);
+    }
+}
+
+#[test]
+#[ignore]
+fn probe_stage_dims() {
+    for c in all_stages() {
+        let st = Stage::new(c, 96_000.0);
+        let (m, ns) = st.dims();
+        eprintln!("{:18} m {m:2} ns {ns:2}", c.id);
+    }
+}
+
+/// Per-stage solver error on recorded inputs: the shipping tolerance against a 10⁴× tighter one.
+#[test]
+#[ignore]
+fn probe_stage_error() {
+    use crate::fulgur_circuits::*;
+    for c in [&OVERDRIVE_PEDAL, &HG_V1A, &HG_V1B, &HG_V2A, &HG_TONE, &HG_POWER] {
+        let Ok(bytes) = std::fs::read(format!("D:/plajah-tmp/temp/rec_{}.bin", c.id)) else { continue };
+        let u: Vec<f64> = bytes.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect();
+        let fs = if c.id.ends_with("power") { 48_000.0 } else { 96_000.0 };
+        let run = |scale: f64| -> (Vec<f64>, f64) {
+            crate::fulgur_dk::set_tol_scale(scale);
+            let mut st = Stage::new(c, fs);
+            st.warm_up();
+            let y: Vec<f64> = u.iter().map(|&x| st.step_raw(x) - st.y_dc).collect();
+            (y, st.iters as f64 / u.len() as f64)
+        };
+        let (r, ir) = run(1e-4);
+        let (y, iy) = run(1.0);
+        crate::fulgur_dk::set_tol_scale(1.0);
+        let sig = (r.iter().map(|v| v * v).sum::<f64>() / r.len() as f64).sqrt();
+        let err = (r.iter().zip(&y).map(|(a, b)| (a - b) * (a - b)).sum::<f64>() / r.len() as f64).sqrt();
+        let peak = r.iter().zip(&y).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        eprintln!("{:16} error {:6.1} dB rms, {:6.1} dB peak (re signal rms)  it {iy:.2} (ref {ir:.2})", c.id, 20.0 * (err / sig).log10(), 20.0 * (peak / sig).log10());
+    }
+}
+
+#[test]
+#[ignore]
+fn probe_tone_trace() {
+    use crate::fulgur_circuits::*;
+    let power = std::env::var("FULGUR_POWER").is_ok();
+    let bytes = std::fs::read(if power { "D:/plajah-tmp/temp/rec_hg-power.bin" } else { "D:/plajah-tmp/temp/rec_hg-tone.bin" }).unwrap();
+    let u: Vec<f64> = bytes.chunks_exact(8).map(|b| f64::from_le_bytes(b.try_into().unwrap())).collect();
+    let want: usize = std::env::var("FULGUR_N").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let mut st = if power { Stage::new(&HG_POWER, 48_000.0) } else { Stage::new(&HG_TONE, 96_000.0) };
+    st.warm_up();
+    let mut shown = 0;
+    let mut hist = [0u32; 8];
+    for (i, &x) in u.iter().enumerate() {
+        let keep = st.clone();
+        let i0 = st.iters;
+        st.step_raw(x);
+        let n = (st.iters - i0) as usize;
+        hist[n.min(7)] += 1;
+        if n >= want && shown < 3 && i > 100_000 && i % 7 == 0 {
+            shown += 1;
+            let mut c = keep;
+            eprintln!("sample {i} u {x:.3}");
+            c.debug = true;
+            c.step_raw(x);
+        }
+    }
+    eprintln!("hist {hist:?}");
+}

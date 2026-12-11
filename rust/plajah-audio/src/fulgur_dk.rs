@@ -23,6 +23,71 @@
 
 pub const VT: f64 = 0.025852;
 pub const MAXM: usize = 12; // nonlinear ports per stage
+pub const MAXNS: usize = 20; // reactive states per stage
+
+/// Tests can tighten the solver to get a reference to measure its error against.
+#[cfg(test)]
+static TOL_SCALE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x3FF0_0000_0000_0000); // 1.0
+#[cfg(test)]
+#[inline(always)]
+fn tol_scale() -> f64 {
+    f64::from_bits(TOL_SCALE.load(std::sync::atomic::Ordering::Relaxed))
+}
+#[cfg(test)]
+pub fn set_tol_scale(v: f64) {
+    TOL_SCALE.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn tol_scale() -> f64 {
+    1.0
+}
+
+/// The step's matrices, column-major and padded to fixed strides: every product in a step walks
+/// down a column, so the rows of each product run side by side (vector lanes) instead of each
+/// row's dot product waiting on its own running sum.
+#[derive(Clone)]
+struct Packed {
+    dc: [f64; MAXNS * MAXM], // D: column j at j·MAXM
+    ec: [f64; 2 * MAXM],
+    kc: [f64; MAXM * MAXM], // K: column q at q·MAXM
+    ac: [f64; MAXNS * MAXNS], // A: column j at j·MAXNS
+    bc: [f64; 2 * MAXNS],
+    cc: [f64; MAXM * MAXNS], // C: column q at q·MAXNS
+    lim: [f64; MAXM],
+    plate: [bool; MAXM],
+}
+
+/// A stage's size, known at compile time for the circuits that ship (so the step's loops unroll
+/// and vectorise), at run time for anything else.
+trait Dims: Copy {
+    fn m(self) -> usize;
+    fn ns(self) -> usize;
+}
+#[derive(Clone, Copy)]
+struct Fix<const M: usize, const NS: usize>;
+impl<const M: usize, const NS: usize> Dims for Fix<M, NS> {
+    #[inline(always)]
+    fn m(self) -> usize {
+        M
+    }
+    #[inline(always)]
+    fn ns(self) -> usize {
+        NS
+    }
+}
+#[derive(Clone, Copy)]
+struct Dyn(usize, usize);
+impl Dims for Dyn {
+    #[inline(always)]
+    fn m(self) -> usize {
+        self.0
+    }
+    #[inline(always)]
+    fn ns(self) -> usize {
+        self.1
+    }
+}
 /// Newton stops when no port moved more than this, relative to (1 V + its voltage). Newton
 /// converges quadratically, so after a step this small the remaining error is ~TOL² — and the
 /// port currents are corrected to first order for the step just taken.
@@ -30,7 +95,14 @@ pub const MAXM: usize = 12; // nonlinear ports per stage
 const REFACTOR_BIG: f64 = 1e-2;
 const TOL: f64 = 3e-4;
 /// After a full Newton step this small, the remaining error is ~its square (≲1e-7 relative).
-const QUAD_ACCEPT: f64 = 3e-4;
+const QUAD_ACCEPT: f64 = 3e-3;
+/// Tube-only stages: tube laws are gentle powers, so a fresh Newton step this small leaves an error
+/// near its square (junctions' exponentials don't allow it — they keep QUAD_ACCEPT).
+const QUAD_ACCEPT_TUBES: f64 = 1e-2;
+/// Stages this small factor afresh at a sample's first iteration when the last sample needed more
+/// than one: a factorisation costs less than an iteration there, and full Newton from the guess
+/// usually lands within the acceptance at once.
+const FRESH_M: usize = 5;
 
 /// A linear element. Node 0 is ground.
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +146,8 @@ struct Port {
     /// Largest Newton step on this port (volts) — tubes take big steps. Negative: a junction, which
     /// steps freely while reverse-biased but at most |lim| once forward (the exponential's knee).
     lim: f64,
+    /// a tube's plate: may shrink toward 0 V by at most 90% per Newton step (see `step_n`)
+    plate: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,10 +242,6 @@ fn softplus_sig(x: f64) -> (f64, f64) {
         (fln(1.0 + e), e / (1.0 + e))
     }
 }
-#[inline]
-fn softplus(x: f64) -> f64 {
-    softplus_sig(x).0
-}
 /// Smooth grid current and its slope (plus the lab's 1 nΩ⁻¹ leakage).
 #[inline]
 fn grid(v: f64, k: f64) -> (f64, f64) {
@@ -198,16 +268,16 @@ fn junction(v: f64, is: f64, n: f64) -> (f64, f64) {
 
 impl Dev {
     fn ports(&self, out: &mut Vec<Port>) {
-        let p = |sa: u16, sb: u16, ia: u16, ib: u16, lim: f64| Port { sa, sb, ia, ib, lim };
+        let p = |sa: u16, sb: u16, ia: u16, ib: u16, lim: f64| Port { sa, sb, ia, ib, lim, plate: false };
         match *self {
             Dev::Triode { p: pl, g, k, .. } => {
-                out.push(p(pl, k, pl, k, 300.0));
+                out.push(Port { plate: true, ..p(pl, k, pl, k, 300.0) });
                 out.push(p(g, k, g, k, 40.0));
             }
             Dev::Pentode { p: pl, g1, g2, k, .. } => {
                 // a push-pull plate legitimately swings hundreds of volts in a sample when its
                 // partner cuts off (the transformer's leakage kicks): let Newton follow it
-                out.push(p(pl, k, pl, k, 600.0));
+                out.push(Port { plate: true, ..p(pl, k, pl, k, 600.0) });
                 out.push(p(g1, k, g1, k, 60.0));
                 out.push(p(g2, k, g2, k, 300.0));
             }
@@ -542,15 +612,20 @@ impl TubeTabs {
 
 /// One set of tables per distinct tube in a stage (a push-pull pair shares one: half the cache).
 fn shared_tables(devs: &[Dev]) -> Vec<Option<std::sync::Arc<TubeTabs>>> {
-    let mut out: Vec<Option<std::sync::Arc<TubeTabs>>> = Vec::with_capacity(devs.len());
-    for (i, d) in devs.iter().enumerate() {
-        let same = (0..i).find(|&j| out[j].is_some() && same_tube(&devs[j], d));
-        out.push(match same {
-            Some(j) => out[j].clone(),
-            None => d.tables().map(std::sync::Arc::new),
-        });
-    }
-    out
+    // One set per distinct tube for the whole process — every stage of both takes shares it, so
+    // the tables stay hot in cache instead of each stage dragging its own copy through it.
+    static CACHE: std::sync::Mutex<Vec<(Dev, std::sync::Arc<TubeTabs>)>> = std::sync::Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    devs.iter()
+        .map(|d| {
+            if let Some((_, t)) = cache.iter().find(|(c, _)| same_tube(c, d)) {
+                return Some(t.clone());
+            }
+            let t = std::sync::Arc::new(d.tables()?);
+            cache.push((*d, t.clone()));
+            Some(t)
+        })
+        .collect()
 }
 
 fn same_tube(a: &Dev, b: &Dev) -> bool {
@@ -692,7 +767,7 @@ pub struct Stage {
     oi: Vec<f64>,
     // state
     x: Vec<f64>,
-    xn: Vec<f64>,
+    pk: Box<Packed>,
     v: [f64; MAXM],
     f: [f64; MAXM],
     jf: [f64; MAXM * MAXM],
@@ -704,6 +779,12 @@ pub struct Stage {
     pub debug: bool,
     v_prev: [f64; MAXM],
     v_prev2: [f64; MAXM],
+    /// this sample's extrapolated guess, and how far off extrapolating vs holding has been lately
+    guess_q: [f64; MAXM],
+    err_q: f64,
+    err_h: f64,
+    quad_accept: f64,
+    last_its: u32,
     predict: bool,
     blocks: Vec<(usize, usize)>,
     tabs: Vec<Option<std::sync::Arc<TubeTabs>>>,
@@ -715,6 +796,10 @@ pub struct Stage {
     lu_age: u32,
     pub(crate) nfactor: u64,
     last_big0: f64,
+    #[cfg(test)]
+    pub(crate) nanos: u64,
+    #[cfg(test)]
+    pub(crate) hist: [u64; 26],
 }
 
 impl Stage {
@@ -748,6 +833,7 @@ impl Stage {
         let ns = states.len();
         let m = ports.len();
         assert!(m <= MAXM, "stage {} has {} device ports", circ.id, m);
+        assert!(ns <= MAXNS, "stage {} has {} states", circ.id, ns);
         let knob: Vec<f32> = circ.knobs.iter().map(|k| k.default).collect();
         let wiper = circ.knobs.iter().zip(&knob).map(|(k, &v)| k.wiper(v)).collect();
         let mut st = Stage {
@@ -775,7 +861,16 @@ impl Stage {
             ou: [0.0; 2],
             oi: vec![0.0; m],
             x: vec![0.0; ns],
-            xn: vec![0.0; ns],
+            pk: Box::new(Packed {
+                dc: [0.0; MAXNS * MAXM],
+                ec: [0.0; 2 * MAXM],
+                kc: [0.0; MAXM * MAXM],
+                ac: [0.0; MAXNS * MAXNS],
+                bc: [0.0; 2 * MAXNS],
+                cc: [0.0; MAXM * MAXNS],
+                lim: [0.0; MAXM],
+                plate: [false; MAXM],
+            }),
             v: [0.0; MAXM],
             f: [0.0; MAXM],
             jf: [0.0; MAXM * MAXM],
@@ -787,6 +882,11 @@ impl Stage {
             debug: false,
             v_prev: [0.0; MAXM],
             v_prev2: [0.0; MAXM],
+            guess_q: [0.0; MAXM],
+            err_q: 0.0,
+            err_h: 0.0,
+            quad_accept: if circ.devs.iter().all(|d| matches!(d, Dev::Triode { .. } | Dev::Pentode { .. })) { QUAD_ACCEPT_TUBES } else { QUAD_ACCEPT },
+            last_its: 2,
             predict: false,
             blocks: Vec::new(),
             tabs: if cfg!(test) && std::env::var("FULGUR_EXACT").is_ok() { vec![None; circ.devs.len()] } else { shared_tables(circ.devs) },
@@ -798,6 +898,10 @@ impl Stage {
             lu_age: 0,
             nfactor: 0,
             last_big0: 1.0,
+            #[cfg(test)]
+            nanos: 0,
+            #[cfg(test)]
+            hist: [0; 26],
         };
         for (i, &o) in st.dev_first.iter().enumerate() {
             let end = if i + 1 < st.dev_first.len() { st.dev_first[i + 1] } else { m };
@@ -1007,6 +1111,37 @@ impl Stage {
                 }
             }
         }
+        self.pack();
+    }
+
+    /// Lay the folded matrices out column-major for the step (see `Packed`).
+    fn pack(&mut self) {
+        let (ns, m) = (self.ns, self.m);
+        let pk = &mut *self.pk;
+        for r in 0..m {
+            for j in 0..ns {
+                pk.dc[j * MAXM + r] = self.d[r * ns + j];
+            }
+            for col in 0..2 {
+                pk.ec[col * MAXM + r] = self.e[r * 2 + col];
+            }
+            for q in 0..m {
+                pk.kc[q * MAXM + r] = self.k[r * m + q];
+            }
+            pk.lim[r] = self.ports[r].lim;
+            pk.plate[r] = self.ports[r].plate;
+        }
+        for r in 0..ns {
+            for j in 0..ns {
+                pk.ac[j * MAXNS + r] = self.a[r * ns + j];
+            }
+            for col in 0..2 {
+                pk.bc[col * MAXNS + r] = self.b[r * 2 + col];
+            }
+            for q in 0..m {
+                pk.cc[q * MAXNS + r] = self.c[r * m + q];
+            }
+        }
     }
 
     /// Set a knob (0..1). Refolds the matrices when the wiper moves.
@@ -1049,24 +1184,94 @@ impl Stage {
     /// One sample: input volts → output volts (absolute, including the stage's DC).
     #[inline]
     pub fn step(&mut self, u_in: f64) -> f64 {
+        #[cfg(test)]
+        {
+            self.record(u_in);
+            let t0 = std::time::Instant::now();
+            let i0 = self.iters;
+            let y = self.step_n(u_in, 24);
+            self.hist[((self.iters - i0) as usize).min(25)] += 1;
+            self.nanos += t0.elapsed().as_nanos() as u64;
+            return y;
+        }
+        #[cfg(not(test))]
         self.step_n(u_in, 24)
+    }
+    /// FULGUR_REC: save the first instance's input per stage id (replayed by `probe_stage_replay`).
+    #[cfg(test)]
+    fn record(&self, u_in: f64) {
+        static REC: std::sync::Mutex<Vec<(usize, &'static str, Vec<f64>)>> = std::sync::Mutex::new(Vec::new());
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("FULGUR_REC").is_ok()) {
+            return;
+        }
+        let me = self as *const Stage as usize;
+        let id = self.circ.id;
+        let mut g = REC.lock().unwrap();
+        if !g.iter().any(|e| e.1 == id) {
+            g.push((me, id, Vec::new()));
+        }
+        if let Some(e) = g.iter_mut().find(|e| e.0 == me && e.1 == id) {
+            e.2.push(u_in);
+            if e.2.len() % 100_000 == 0 {
+                let bytes: Vec<u8> = e.2.iter().flat_map(|v| v.to_le_bytes()).collect();
+                std::fs::write(format!("D:/plajah-tmp/temp/rec_{id}.bin"), bytes).unwrap();
+            }
+        }
+    }
+    #[cfg(test)]
+    pub fn step_raw(&mut self, u_in: f64) -> f64 {
+        self.step_n(u_in, 24)
+    }
+    #[cfg(test)]
+    pub fn dims(&self) -> (usize, usize) {
+        (self.m, self.ns)
     }
 
     fn step_n(&mut self, u_in: f64, maxit: u32) -> f64 {
-        let (ns, m) = (self.ns, self.m);
+        // the shipped circuits' sizes, each its own unrolled kernel
+        match (self.m, self.ns) {
+            (0, 3) => self.step_g(Fix::<0, 3>, u_in, maxit),
+            (2, 4) => self.step_g(Fix::<2, 4>, u_in, maxit),
+            (2, 5) => self.step_g(Fix::<2, 5>, u_in, maxit),
+            (2, 6) => self.step_g(Fix::<2, 6>, u_in, maxit),
+            (4, 4) => self.step_g(Fix::<4, 4>, u_in, maxit),
+            (4, 11) => self.step_g(Fix::<4, 11>, u_in, maxit),
+            (5, 8) => self.step_g(Fix::<5, 8>, u_in, maxit),
+            (8, 17) => self.step_g(Fix::<8, 17>, u_in, maxit),
+            (10, 17) => self.step_g(Fix::<10, 17>, u_in, maxit),
+            (10, 18) => self.step_g(Fix::<10, 18>, u_in, maxit),
+            (10, 19) => self.step_g(Fix::<10, 19>, u_in, maxit),
+            (m, ns) => self.step_g(Dyn(m, ns), u_in, maxit),
+        }
+    }
+
+    #[inline(always)]
+    fn step_g<D: Dims>(&mut self, dims: D, u_in: f64, maxit: u32) -> f64 {
+        let (ns, m) = (dims.ns(), dims.m());
         let u = [u_in, self.supply];
         let mut p = [0.0f64; MAXM];
-        for r in 0..m {
-            let row = &self.d[r * ns..(r + 1) * ns];
-            let mut acc = self.e[r * 2] * u[0] + self.e[r * 2 + 1] * u[1];
-            for (dj, xj) in row.iter().zip(self.x[..ns].iter()) {
-                acc += dj * xj;
+        {
+            let pk = &*self.pk;
+            let x = &self.x[..ns];
+            for r in 0..m {
+                p[r] = pk.ec[r] * u[0] + pk.ec[MAXM + r] * u[1];
             }
-            p[r] = acc;
+            for j in 0..ns {
+                let xj = x[j];
+                let col = &pk.dc[j * MAXM..j * MAXM + MAXM];
+                for r in 0..m {
+                    p[r] += col[r] * xj;
+                }
+            }
         }
         // Newton on the port voltages: r(v) = v − p − K·f(v) = 0, from a linear extrapolation
         if self.predict {
-            // quadratic extrapolation through the last three solutions
+            // Start Newton from the last solution, or from a quadratic extrapolation through the
+            // last three — whichever has been landing closer lately. The first chord step from the
+            // last solution already follows the input's change; extrapolating adds the trend, which
+            // wins on smooth stretches and loses at every clipping corner.
+            let quad = self.err_q < self.err_h;
             for r in 0..m {
                 let (v1, v2, v3) = (self.v[r], self.v_prev[r], self.v_prev2[r]);
                 self.v_prev2[r] = v2;
@@ -1076,7 +1281,10 @@ impl Stage {
                 let lin = v1 - v2;
                 let q = 3.0 * (v1 - v2) + v3 - v1;
                 let cap = 2.0 * lin.abs() + 0.05 * (1.0 + v1.abs()).min(20.0);
-                self.v[r] = v1 + q.clamp(-cap, cap);
+                self.guess_q[r] = v1 + q.clamp(-cap, cap);
+                if quad {
+                    self.v[r] = self.guess_q[r];
+                }
             }
         }
         let mut ok = false;
@@ -1085,21 +1293,28 @@ impl Stage {
         let mut last_dv = [0.0f64; MAXM];
         let mut prev_big = f64::MAX;
         let mut prev2_big = f64::MAX;
+        let iters0 = self.iters;
         for it in 0..maxit {
             self.eval_devices();
-            for r in 0..m {
-                let kr = &self.k[r * m..(r + 1) * m];
-                let mut acc = self.v[r] - p[r];
-                for (kq, fq) in kr.iter().zip(self.f[..m].iter()) {
-                    acc -= kq * fq;
+            {
+                let kc = &self.pk.kc;
+                for r in 0..m {
+                    res[r] = p[r] - self.v[r];
                 }
-                res[r] = -acc;
+                for q in 0..m {
+                    let fq = self.f[q];
+                    let col = &kc[q * MAXM..q * MAXM + MAXM];
+                    for r in 0..m {
+                        res[r] += col[r] * fq;
+                    }
+                }
             }
             // Chord Newton: keep factoring J = I − K·Jf only when the last factors stop paying —
             // stale, or the previous step didn't shrink fast — and otherwise reuse them across samples.
             // a chord step costs a third of a refactor, so keep chording while each step at least
             // quarters the last; refactor when it stalls, when the first step was big, or late
             let refactor = !self.lu_ok
+                || (it == 0 && m <= FRESH_M && self.last_its > 1)
                 || self.lu_age >= 64
                 || it >= 4
                 || (it == 1 && prev_big > REFACTOR_BIG)
@@ -1116,7 +1331,7 @@ impl Stage {
             }
             let mut big = 0.0f64;
             for r in 0..m {
-                let lim = self.ports[r].lim;
+                let lim = self.pk.lim[r];
                 let base = if lim >= 0.0 {
                     lim
                 } else if self.v[r] + res[r] > 0.35 || self.v[r] > 0.35 {
@@ -1127,9 +1342,19 @@ impl Stage {
                 // a trust region per port: a step that reverses the last one, nearly as large,
                 // is Newton bouncing across a kink — halve this port's reach until it settles
                 let l = base * shrink[r];
-                let dv = res[r].clamp(-l, l);
+                let mut dv = res[r].clamp(-l, l);
+                // a plate bottoming out (a saturated power tube sits a few volts above its cathode):
+                // the full step from hundreds of volts overshoots far below zero, where the tube law
+                // has no meaning, and Newton then bounces across 0 V — approach it geometrically
+                if self.pk.plate[r] && self.v[r] > 1.0 && self.v[r] + dv < 0.1 * self.v[r] {
+                    dv = -0.9 * self.v[r];
+                }
                 if it > 0 && dv * last_dv[r] < 0.0 && dv.abs() > 0.3 * last_dv[r].abs() && dv.abs() > 1e-3 * (1.0 + self.v[r].abs()) {
                     shrink[r] *= 0.5;
+                } else if shrink[r] < 1.0 && dv * last_dv[r] > 0.0 && res[r].abs() > l {
+                    // clipped twice the same way: the bouncing is over and the port is crawling
+                    // toward a far answer at the shrunken reach — open the region back up
+                    shrink[r] = (shrink[r] * 2.0).min(1.0);
                 }
                 last_dv[r] = dv;
                 res[r] = dv;
@@ -1145,7 +1370,7 @@ impl Stage {
             if self.debug { eprintln!("  it {it} big {big:.3e} v {:?}", &self.v[..m]); }
             // Converged: a step below TOL — or, right after a fresh factorisation (full Newton,
             // quadratic), a step small enough that what remains is ~its square.
-            let conv = big < TOL || (refactor && big < QUAD_ACCEPT);
+            let conv = big < TOL * tol_scale() || (refactor && big < self.quad_accept * tol_scale());
             if conv || it + 1 == maxit {
                 // currents at the final voltages, to first order (the step was tiny)
                 let fold = self.f;
@@ -1166,132 +1391,89 @@ impl Stage {
             self.v = self.v_prev;
             self.retry = true;
             self.predict = false;
-            let y = self.step_n(u_in, maxit);
+            let y = self.step_g(dims, u_in, maxit);
             self.predict = true;
             self.retry = false;
             return y;
         }
+        self.last_its = (self.iters - iters0) as u32;
         if !ok {
             self.fails += 1;
             self.lu_ok = false;
+        } else if self.predict {
+            // score both starting points against where this sample landed
+            let (mut eq, mut eh) = (0.0f64, 0.0f64);
+            for r in 0..m {
+                let s = 1.0 / (1.0 + self.v[r].abs());
+                eq = eq.max((self.v[r] - self.guess_q[r]).abs() * s);
+                eh = eh.max((self.v[r] - self.v_prev[r]).abs() * s);
+            }
+            self.err_q += 0.05 * (eq.min(1.0) - self.err_q);
+            self.err_h += 0.05 * (eh.min(1.0) - self.err_h);
         }
         self.lu_age += 1;
         self.steps += 1;
         // output, then state update
+        let pk = &*self.pk;
+        let x = &mut self.x[..ns];
         let mut y = self.ou[0] * u[0] + self.ou[1] * u[1];
+        let ox = &self.ox[..ns];
         for j in 0..ns {
-            y += self.ox[j] * self.x[j];
+            y += ox[j] * x[j];
+        }
+        let oi = &self.oi[..m];
+        for q in 0..m {
+            y += oi[q] * self.f[q];
+        }
+        let mut xn = [0.0f64; MAXNS];
+        for r in 0..ns {
+            xn[r] = pk.bc[r] * u[0] + pk.bc[MAXNS + r] * u[1];
+        }
+        for j in 0..ns {
+            let xj = x[j];
+            let col = &pk.ac[j * MAXNS..j * MAXNS + MAXNS];
+            for r in 0..ns {
+                xn[r] += col[r] * xj;
+            }
         }
         for q in 0..m {
-            y += self.oi[q] * self.f[q];
-        }
-        for r in 0..ns {
-            let row = &self.a[r * ns..(r + 1) * ns];
-            let crow = &self.c[r * m..(r + 1) * m];
-            let mut acc = self.b[r * 2] * u[0] + self.b[r * 2 + 1] * u[1];
-            for (aj, xj) in row.iter().zip(self.x[..ns].iter()) {
-                acc += aj * xj;
+            let fq = self.f[q];
+            let col = &pk.cc[q * MAXNS..q * MAXNS + MAXNS];
+            for r in 0..ns {
+                xn[r] += col[r] * fq;
             }
-            for (cq, fq) in crow.iter().zip(self.f[..m].iter()) {
-                acc += cq * fq;
-            }
-            self.xn[r] = acc;
         }
-        std::mem::swap(&mut self.x, &mut self.xn);
+        x.copy_from_slice(&xn[..ns]);
         y
     }
 
     /// Build J = I − K·Jf (Jf block-diagonal) and LU-factor it in place, with partial pivoting.
+    /// Dispatches to a kernel built for this stage's port count, so every loop is unrolled.
     fn factor(&mut self) {
-        let m = self.m;
-        debug_assert!(m <= MAXM);
-        let lu = &mut self.lu;
-        let k = &self.k;
-        let jf = &self.jf;
-        // SAFETY (all unchecked indexing below): r, c, q < m ≤ MAXM; k is m×m, lu and jf MAXM×MAXM.
-        unsafe {
-            for &(b0, b1) in &self.blocks {
-                for c in b0..b1 {
-                    for r in 0..m {
-                        let mut acc = if r == c { 1.0 } else { 0.0 };
-                        for q in b0..b1 {
-                            acc -= k.get_unchecked(r * m + q) * jf.get_unchecked(q * MAXM + c);
-                        }
-                        *lu.get_unchecked_mut(r * MAXM + c) = acc;
-                    }
+        macro_rules! go {
+            ($($n:literal)*) => {
+                match self.m {
+                    $($n => factor_k::<$n>(&mut self.lu, &mut self.piv, &self.pk.kc, &self.jf, &self.blocks),)*
+                    _ => unreachable!(),
                 }
-            }
-            self.lu_ok = true;
-            self.lu_age = 0;
-            self.nfactor += 1;
-            for col in 0..m {
-                let mut piv = col;
-                let mut best = lu.get_unchecked(col * MAXM + col).abs();
-                for r in col + 1..m {
-                    let v = lu.get_unchecked(r * MAXM + col).abs();
-                    if v > best {
-                        best = v;
-                        piv = r;
-                    }
-                }
-                *self.piv.get_unchecked_mut(col) = piv;
-                if best < 1e-300 {
-                    self.lu_ok = false;
-                    return;
-                }
-                if piv != col {
-                    for c in 0..m {
-                        lu.swap(col * MAXM + c, piv * MAXM + c);
-                    }
-                }
-                let d = 1.0 / lu.get_unchecked(col * MAXM + col);
-                *lu.get_unchecked_mut(col * MAXM + col) = d; // the reciprocal pivot
-                let (top, rest) = lu.split_at_mut((col + 1) * MAXM);
-                let prow = &top[col * MAXM..];
-                for r in 0..m - col - 1 {
-                    let row = &mut rest[r * MAXM..r * MAXM + MAXM];
-                    let f = *row.get_unchecked(col) * d;
-                    *row.get_unchecked_mut(col) = f;
-                    if f != 0.0 {
-                        for c in col + 1..m {
-                            *row.get_unchecked_mut(c) -= f * prow.get_unchecked(c);
-                        }
-                    }
-                }
-            }
+            };
         }
+        self.lu_ok = go!(0 1 2 3 4 5 6 7 8 9 10 11 12);
+        self.lu_age = 0;
+        self.nfactor += 1;
     }
     /// Solve with the stored factors (b ← J⁻¹·b).
     #[inline]
     fn lu_solve(&self, b: &mut [f64; MAXM]) {
-        let m = self.m;
-        let lu = &self.lu;
-        // SAFETY: indices < m ≤ MAXM.
-        unsafe {
-            // row interchanges in order (the factors' rows were swapped whole), then L, then U
-            for col in 0..m {
-                let pv = *self.piv.get_unchecked(col);
-                if pv != col {
-                    b.swap(col, pv);
+        macro_rules! go {
+            ($($n:literal)*) => {
+                match self.m {
+                    $($n => solve_k::<$n>(&self.lu, &self.piv, b),)*
+                    _ => unreachable!(),
                 }
-            }
-            for col in 0..m {
-                let bc = *b.get_unchecked(col);
-                if bc != 0.0 {
-                    for r in col + 1..m {
-                        *b.get_unchecked_mut(r) -= lu.get_unchecked(r * MAXM + col) * bc;
-                    }
-                }
-            }
-            for col in (0..m).rev() {
-                let row = &lu[col * MAXM..col * MAXM + MAXM];
-                let mut acc = *b.get_unchecked(col);
-                for c in col + 1..m {
-                    acc -= row.get_unchecked(c) * b.get_unchecked(c);
-                }
-                *b.get_unchecked_mut(col) = acc * row.get_unchecked(col);
-            }
+            };
         }
+        go!(0 1 2 3 4 5 6 7 8 9 10 11 12)
     }
 
     /// Keep each transistor junction's forward voltage from jumping more than 0.1 V past its knee
@@ -1432,8 +1614,8 @@ impl Stage {
         }
         let c = t0.elapsed().as_secs_f64() * 1e9 / n as f64;
         let t0 = Instant::now();
-        for _ in 0..n {
-            self.step(0.0);
+        for i in 0..n {
+            std::hint::black_box(self.step_n(if i & 64 == 0 { 0.0 } else { 1e-9 }, 24));
         }
         let d = t0.elapsed().as_secs_f64() * 1e9 / n as f64;
         [a, b, c, d]
@@ -1535,45 +1717,90 @@ pub fn invert(a: &mut [f64], n: usize) {
     a.copy_from_slice(&inv);
 }
 
-/// Solve J·x = b in place (b ← x), J is MAXM-strided. Returns false if singular.
-fn solve(j: &mut [f64; MAXM * MAXM], b: &mut [f64; MAXM], m: usize) -> bool {
-    for col in 0..m {
-        let mut piv = col;
-        let mut best = j[col * MAXM + col].abs();
-        for r in col + 1..m {
-            let v = j[r * MAXM + col].abs();
+
+/// J = I − K·Jf → LU in place (row-swapped, reciprocal pivots on the diagonal); false if singular.
+/// Factor A = Jᵀ, J = I − K·Jf (Jf block-diagonal), in place with partial pivoting: P·A = L·U,
+/// row-major, unit L below the diagonal, U above, reciprocal pivots on it; false if singular.
+/// Jᵀ, because its rows are combinations of K's columns, which `Packed` keeps contiguous, and the
+/// solves below then run along rows too.
+#[inline(always)]
+fn factor_k<const M: usize>(lu: &mut [f64; MAXM * MAXM], piv: &mut [usize; MAXM], kc: &[f64; MAXM * MAXM], jf: &[f64; MAXM * MAXM], blocks: &[(usize, usize)]) -> bool {
+    let mut a = [[0.0f64; M]; M];
+    for &(b0, b1) in blocks {
+        for c in b0..b1 {
+            let mut row = [0.0f64; M];
+            row[c] = 1.0;
+            for q in b0..b1 {
+                let j = jf[q * MAXM + c];
+                let kq = &kc[q * MAXM..q * MAXM + M];
+                for r in 0..M {
+                    row[r] -= kq[r] * j;
+                }
+            }
+            a[c] = row;
+        }
+    }
+    for col in 0..M {
+        let mut p = col;
+        let mut best = a[col][col].abs();
+        for r in col + 1..M {
+            let v = a[r][col].abs();
             if v > best {
                 best = v;
-                piv = r;
+                p = r;
             }
         }
+        piv[col] = p;
         if best < 1e-300 {
             return false;
         }
-        if piv != col {
-            for c in 0..m {
-                j.swap(col * MAXM + c, piv * MAXM + c);
-            }
-            b.swap(col, piv);
+        if p != col {
+            a.swap(col, p);
         }
-        let d = 1.0 / j[col * MAXM + col];
-        for r in col + 1..m {
-            let f = j[r * MAXM + col] * d;
-            if f == 0.0 {
-                continue;
+        let d = 1.0 / a[col][col];
+        a[col][col] = d;
+        let prow = a[col];
+        for r in col + 1..M {
+            let f = a[r][col] * d;
+            a[r][col] = f;
+            for c in col + 1..M {
+                a[r][c] -= f * prow[c];
             }
-            for c in col..m {
-                j[r * MAXM + c] -= f * j[col * MAXM + c];
-            }
-            b[r] -= f * b[col];
         }
     }
-    for col in (0..m).rev() {
-        let mut acc = b[col];
-        for c in col + 1..m {
-            acc -= j[col * MAXM + c] * b[c];
-        }
-        b[col] = acc / j[col * MAXM + col];
+    for r in 0..M {
+        lu[r * MAXM..r * MAXM + M].copy_from_slice(&a[r]);
     }
     true
+}
+
+/// Solve J·x = b with the factors of Jᵀ from `factor_k`: Uᵀ·z = b, Lᵀ·w = z, x = Pᵀ·w.
+#[inline(always)]
+fn solve_k<const M: usize>(lu: &[f64; MAXM * MAXM], piv: &[usize; MAXM], b: &mut [f64; MAXM]) {
+    let mut x = [0.0f64; M];
+    x.copy_from_slice(&b[..M]);
+    // Uᵀ (lower, reciprocal diagonal): row j of U is contiguous
+    for j in 0..M {
+        let row = &lu[j * MAXM..j * MAXM + M];
+        let zj = x[j] * row[j];
+        x[j] = zj;
+        for i in j + 1..M {
+            x[i] -= row[i] * zj;
+        }
+    }
+    // Lᵀ (unit upper): row j of L, left of the diagonal
+    for j in (0..M).rev() {
+        let row = &lu[j * MAXM..j * MAXM + M];
+        let wj = x[j];
+        for i in 0..j {
+            x[i] -= row[i] * wj;
+        }
+    }
+    for k in (0..M).rev() {
+        let p = piv[k];
+        if p != k {
+            x.swap(k, p);
+        }
+    }
+    b[..M].copy_from_slice(&x);
 }
