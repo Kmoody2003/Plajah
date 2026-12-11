@@ -11,7 +11,7 @@ const CIRCUIT = process.env.CIRCUIT || 'superior_range_circuit', FRAC = Number(p
 const RENDERER = process.env.RENDERER || 'webgpu', TIER = process.env.TIER || '', DRIVE_S = Number(process.env.DRIVE_S || 35);
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const result = {circuit: CIRCUIT, frac: FRAC, renderer: RENDERER, tier: TIER || 'auto'};
-const browser = await chromium.launch({args: ['--enable-unsafe-webgpu', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist']});
+const browser = await chromium.launch({args: ['--mute-audio', '--enable-unsafe-webgpu', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist']});
 const page = await browser.newPage({viewport: {width: 1280, height: 720}});
 const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
 await page.goto(`${process.env.APEX_URL || 'http://127.0.0.1:4366'}/region.html?renderer=${RENDERER}&telemetry=off${TIER ? `&tier=${TIER}` : ''}${process.env.EXTRA || ''}`, {timeout: 120000});

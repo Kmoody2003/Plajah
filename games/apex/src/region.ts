@@ -43,6 +43,7 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { CarProbe, type CarProbeGpuKit } from './carProbe';
 import { TreeOcclusion, grassBlocks } from './treeOcclusion';
 import { MatrixFreezer } from './matrixFreeze';
+import { superiorRangeLap } from './superiorLap';
 import { carvePads, type Pad } from './pads';
 import { groundU, loadGroundArrays } from './groundArrays';
 import { buildYards, type YardData } from './yards';
@@ -8465,6 +8466,21 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   lapReset();
   buildRacingLine(id);
   setupRun(id, courier, resolvedPursuitRole);
+  {
+    // a race puts the player in the grid slot the field was built around (the back row): the spawn above is the start line itself, on the
+    // centre line 7 m ahead of the pole car, so at the lights every rival launched straight into a car crawling away in front of it
+    const slot = competition?.racers.find((r) => r.isPlayer);
+    if (slot && driving && !free && !resolvedPursuitRole && !courier) {
+      const sx = slot.state.pos.x, sz = slot.state.pos.z, syaw = slot.state.yaw, sy = groundH(sx, sz) + 0.05;
+      driving.pos.set(sx, sy, sz); driving.startPos.set(sx, sy, sz); driving.yaw = driving.startYaw = syaw;
+      driving.ps = createCarState(sx, sy, sz, syaw);
+      driving.camPos.set(sx - Math.sin(syaw) * 5.8, sy + 1.6, sz - Math.cos(syaw) * 5.8);
+      if (driveIntro) {                                                   // the fly-in ends behind the slot, not the start line
+        const sny = Math.sin(syaw), cny = Math.cos(syaw);
+        driveIntro.p2.set(sx - sny * 34 + cny * 14, Math.max(groundH(sx - sny * 34, sz - cny * 34) + 12, sy + 16), sz - cny * 34 - sny * 14);
+      }
+    }
+  }
   gameAudio.setSirenEnabled(false);
   syncPoliceControlsUi();
   // On WebGPU mid/low iGPUs during closed-circuit races (e.g. Ironport Grand Circuit), hide off-track side-street parked cars,
@@ -8698,6 +8714,8 @@ function stepDrive(dt: number): void {
     const drive = playerDrive();
     if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, [], drive.assists);
     else stepCarPhysics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, []);
+    // on the grid (lights, fly-in) the car stands where it was put: the suspension settles, but a sloped grid no longer rolls it out of its slot
+    if (locked) { ps.pos.x = ox; ps.pos.z = oz; ps.vel.x = 0; ps.vel.z = 0; ps.angularVel = 0; }
     if (trenchHole(ps.pos.x, ps.pos.z) !== trenchHole(ox, oz)) {
       const g = groundH(ps.pos.x, ps.pos.z);
       if (Math.abs(g - oy) > 1.8) {
@@ -9899,17 +9917,10 @@ async function boot(): Promise<void> {
     setWorldBounds(GRID.ox - hx, GRID.ox + hx, GRID.oz - hz, GRID.oz + hz);
   }
   {
-    // the Superior Range Circuit: a closed lap made of two designed roads. North on the Superior Coast Highway along the cliffs and over the fjord bridges, back
-    // south over Glacier Pass (the saddle between the glaciated peaks, 430 m), down through the giant forest to the junction. The grid sits on the highway 60 m
-    // north of the junction, so the lap ends after the forest descent.
+    // the Superior Range Circuit: the highway north, Glacier Pass back south, the line on the highway ~120 m north of the junction (superiorLap.ts)
     const hw = scenicData.find((r) => r.name === 'Superior Coast Highway'), gp = scenicData.find((r) => r.name === 'Glacier Pass');
     if (hw && gp) {
-      const j0 = gp.xz[0];
-      let j = 0, best = 1e18;
-      hw.xz.forEach((p, i) => { const d = (p[0] - j0[0]) ** 2 + (p[1] - j0[1]) ** 2; if (d < best) { best = d; j = i; } });
-      const g = Math.min(hw.xz.length - 1, j + 15);
-      const xz = [...hw.xz.slice(g), ...gp.xz.slice(0, -1).reverse(), ...hw.xz.slice(j, g + 1)];
-      const y = [...hw.y.slice(g), ...gp.y.slice(0, -1).reverse(), ...hw.y.slice(j, g + 1)];
+      const { xz, y } = superiorRangeLap(hw, gp);
       meta.circuits.superior_range_circuit = { name: 'Superior Range Circuit', kind: 'road', xz, y };
     }
   }
