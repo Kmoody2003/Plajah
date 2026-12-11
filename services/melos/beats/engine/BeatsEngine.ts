@@ -788,6 +788,10 @@ export class BeatsEngine {
           await import('../../instruments/clavis/patch');
         const patch = deserializeClavisPatch(track.instrument.patch);
         if (patch) applyClavisPatch(inst, patch);
+      } else if (track.instrument?.type === 'klasma' && track.instrument?.patch) {
+        const { deserializeKlasmaPatch, applyKlasmaPatch } =
+          await import('../../instruments/klasma/patch');
+        applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
       } else if (track.instrument?.type === 'elektra' && track.instrument?.patch) {
         const { deserializeElektraPatch, applyElektraPatch } =
           await import('../../instruments/elektra/patch');
@@ -798,6 +802,11 @@ export class BeatsEngine {
           await import('../../instruments/fulgur/patch');
         const patch = deserializeFulgurPatch(track.instrument.patch);
         if (patch) applyFulgurPatch(inst, patch);
+      } else if (track.instrument?.type === 'gravis' && track.instrument?.patch) {
+        const { deserializeGravisPatch, applyGravisPatch } =
+          await import('../../instruments/gravis/patch');
+        const patch = deserializeGravisPatch(track.instrument.patch);
+        if (patch) applyGravisPatch(inst, patch);
       } else if (track.instrument?.type === 'soma' && track.instrument?.patch) {
         const { deserializeSomaPatch, applySomaPatch } =
           await import('../../instruments/soma/patch');
@@ -1066,6 +1075,11 @@ export class BeatsEngine {
       if (patch) applyClavisPatch(inst, patch);
       return;
     }
+    if (track.instrument.type === 'klasma') {
+      const { deserializeKlasmaPatch, applyKlasmaPatch } = await import('../../instruments/klasma/patch');
+      applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
+      return;
+    }
     if (track.instrument.type === 'elektra') {
       const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
       const patch = deserializeElektraPatch(track.instrument.patch);
@@ -1076,6 +1090,12 @@ export class BeatsEngine {
       const { deserializeFulgurPatch, applyFulgurPatch } = await import('../../instruments/fulgur/patch');
       const patch = deserializeFulgurPatch(track.instrument.patch);
       if (patch) applyFulgurPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'gravis') {
+      const { deserializeGravisPatch, applyGravisPatch } = await import('../../instruments/gravis/patch');
+      const patch = deserializeGravisPatch(track.instrument.patch);
+      if (patch) applyGravisPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'soma') {

@@ -766,6 +766,119 @@ pub const FG_LIVE_ONE: u32 = 42;
 /// Set by the render-ahead path only: 0 both takes, 1 only take A, 2 only take B. A doubled part
 /// renders as two jobs on two cores and the halves are summed (everything after the amps is linear).
 pub const FG_TAKE: u32 = 43;
+// ── KLASMA glitch / bass-music synth (3300..3399) ───────────────────────────────────────────────
+// (3100..3199 electric guitar and 3200..3299 electric bass are reserved for their engines.)
+pub const KLASMA_BASE: u32 = 3300;
+pub const KL_ENABLE: u32 = 0;        // 0 = off, >0.5 = on
+pub const KL_ENGINE: u32 = 1;        // 0 Wavetable, 1 FM, 2 Reese, 3 Neuro, 4 Vowel, 5 Stab, 6 Ear-candy FX, 7 Sub/808
+pub const KL_WT_POS: u32 = 2;        // 0..1 wavetable morph position
+pub const KL_WT_BANK: u32 = 3;       // 0 Analog, 1 Growl (window-sync formant), 2 Metal (hard sync), 3 Digital (PWM+bits), 4 Vocal, 5 Harsh (fold)
+pub const KL_FM_RATIO: u32 = 4;      // modulator ratio 0.25..16 (raw)
+pub const KL_FM_INDEX: u32 = 5;      // 0..1 → 0..10 radians phase-mod depth
+pub const KL_FM_FEEDBACK: u32 = 6;   // 0..1 modulator self-feedback
+pub const KL_DETUNE: u32 = 7;        // 0..1 → 0..60 cents unison spread
+pub const KL_UNISON: u32 = 8;        // 1..7 unison voices (raw)
+pub const KL_WIDTH: u32 = 9;         // 0..1 unison stereo spread
+pub const KL_VOWEL: u32 = 10;        // 0..1 vowel A→E→I→O→U (Vowel engine formant bank)
+pub const KL_FOLD: u32 = 11;         // 0..1 wavefolder
+pub const KL_SUB: u32 = 12;          // 0..1 sine sub level
+pub const KL_SUB_OCT: u32 = 13;      // 0 = −1 oct, 1 = −2 oct
+pub const KL_NOISE: u32 = 14;        // 0..1 noise level
+pub const KL_FILTER_TYPE: u32 = 15;  // 0 LP24, 1 LP12, 2 BP, 3 HP, 4 Notch, 5 Off
+pub const KL_CUTOFF: u32 = 16;       // 0..1 → 20 Hz..20 kHz (exponential)
+pub const KL_RES: u32 = 17;          // 0..1
+pub const KL_FILTER_DRIVE: u32 = 18; // 0..1 pre-filter drive
+pub const KL_FENV_AMT: u32 = 19;     // −1..1 filter envelope (cutoff units)
+pub const KL_AMP_A: u32 = 20;        // seconds
+pub const KL_AMP_D: u32 = 21;        // seconds
+pub const KL_AMP_S: u32 = 22;        // 0..1
+pub const KL_AMP_R: u32 = 23;        // seconds
+pub const KL_FENV_A: u32 = 24;
+pub const KL_FENV_D: u32 = 25;
+pub const KL_FENV_S: u32 = 26;
+pub const KL_FENV_R: u32 = 27;
+pub const KL_PENV_AMT: u32 = 28;     // semitones −48..48 at note start, decaying to 0
+pub const KL_PENV_TIME: u32 = 29;    // seconds (time constant)
+pub const KL_WOB_RATE: u32 = 30;     // synced: cycles per beat (0.25..32; 1.5/3/6 = triplets); free: Hz
+pub const KL_WOB_SYNC: u32 = 31;     // >0.5 = tempo-synced
+pub const KL_WOB_SHAPE: u32 = 32;    // 0 sine, 1 tri, 2 saw down, 3 saw up, 4 square, 5 S&H, 6 smooth random, 7 steps, 8 wub (sharp sine)
+pub const KL_WOB_DEPTH: u32 = 33;    // 0..1
+pub const KL_WOB_DEST: u32 = 34;     // bits: 1 cutoff, 2 wt pos, 4 fm index, 8 vowel, 16 fold, 32 amp, 64 pitch, 128 comb
+pub const KL_WOB_STEP0: u32 = 35;    // ..42: eight step values 0..1 for the Steps shape
+pub const KL_WOB_STEPS: u32 = 43;    // 1..8 steps used
+pub const KL_WOB_SMOOTH: u32 = 44;   // 0..1 slew on stepped shapes
+pub const KL_DIST_TYPE: u32 = 45;    // 0 soft, 1 hard, 2 fold, 3 crush, 4 rectify, 5 tube
+pub const KL_DIST_DRIVE: u32 = 46;   // 0..1
+pub const KL_DIST_MIX: u32 = 47;     // 0..1
+pub const KL_GLIDE: u32 = 48;        // seconds
+pub const KL_MONO: u32 = 49;         // >0.5 = mono legato (slides between held notes)
+pub const KL_LEVEL: u32 = 50;        // 0..1 (0.8 nominal)
+pub const KL_FX_MODE: u32 = 51;      // FX engine: 0 riser, 1 downlifter, 2 impact, 3 sweep, 4 laser, 5 reverse swell, 6 drop, 7 siren
+pub const KL_FX_TIME: u32 = 52;      // seconds 0.1..16
+pub const KL_PHASER: u32 = 53;       // 0..1 in-voice phaser (reese movement)
+pub const KL_DRIFT: u32 = 54;        // 0..1 slow unison detune drift
+pub const KL_COMB: u32 = 55;         // 0..1 comb resonance (Neuro)
+pub const KL_COMB_RATIO: u32 = 56;   // comb pitch as a ratio of the note (0.5..8, raw)
+pub const KL_CHORD: u32 = 57;        // 0 single, 1 octave, 2 fifth, 3 minor, 4 major, 5 min7, 6 sus4, 7 min9
+pub const KL_VEL_SENS: u32 = 58;     // 0..1
+pub const KL_WOB_RETRIG: u32 = 59;   // >0.5 = wobble restarts on each note (else runs on the song clock)
+pub const KL_OTT_DEPTH: u32 = 60;    // 0..1 multiband up/down compression mix
+pub const KL_OTT_TIME: u32 = 61;     // 0..1 → ×0.25..×4 attack/release
+pub const KL_OTT_UP: u32 = 62;       // 0..1 upward amount
+pub const KL_OTT_DOWN: u32 = 63;     // 0..1 downward amount
+pub const KL_OTT_GAIN: u32 = 64;     // dB −12..12 (raw)
+pub const KL_OTT_XLO: u32 = 65;      // low crossover Hz (raw, 60..500)
+pub const KL_OTT_XHI: u32 = 66;      // high crossover Hz (raw, 1000..8000)
+pub const KL_STEREO_MODE: u32 = 67;  // 0 off, 1 Haas, 2 mid/side, 3 dimension
+pub const KL_STEREO_AMT: u32 = 68;   // 0..1
+pub const KL_BASS_MONO: u32 = 69;    // Hz below which the bus is mono (0 = off)
+pub const KL_BUS_DRIVE: u32 = 70;    // 0..1 bus saturation
+pub const KL_BUS_CLIP: u32 = 71;     // >0.5 = soft clipper at −0.3 dBFS
+pub const KL_ARP_RATE: u32 = 72;     // arpeggiator steps per beat (0 = off; 2 = 1/8, 3 = 1/8T, 4 = 1/16, 6 = 1/16T, 8 = 1/32)
+pub const KL_ARP_MODE: u32 = 73;     // 0 up, 1 down, 2 up-down, 3 random
+pub const KL_ARP_OCT: u32 = 74;      // 1..4 octaves
+pub const KL_ARP_GATE: u32 = 75;     // 0.05..1 of each step sounding (short = pluck, 1 = legato)
+pub const KL_AIR: u32 = 76;          // 0..1 bus exciter: the bright top-end sheen
+pub const KL_SHIMMER: u32 = 77;      // 0..1 octave-up shimmer tail
+pub const KL_GLITCH: u32 = 78;       // 0..1 chance per step of a computer glitch (repeat, pitch-up repeat, reverse, crush, gate)
+pub const KL_GLITCH_RATE: u32 = 79;  // glitch steps per beat (2 = 1/8, 4 = 1/16, 8 = 1/32)
+// ── GRAVIS physically modeled electric bass (3200..3299) ─────────────────────────────────────────
+pub const GRAVIS_BASE: u32 = 3200;
+pub const GV_ENABLE: u32 = 0;        // 0 = off, >0.5 = on
+pub const GV_PICKUP: u32 = 1;        // 0 = split single coil, 1 = two single coils, 2 = humbucker (active)
+pub const GV_PICKUP_BLEND: u32 = 2;  // two single coils: 0 neck … 0.5 both … 1 bridge
+pub const GV_PICKUP_HEIGHT: u32 = 3; // 0 low (clean, quiet) … 1 close to the strings (hot, harmonics)
+pub const GV_APERTURE: u32 = 4;      // 0 narrow … 1 wide magnetic window
+pub const GV_STRINGS: u32 = 5;       // 0 flatwound … 1 roundwound
+pub const GV_STRING_AGE: u32 = 6;    // 0 new … 1 dead strings
+pub const GV_TUNING: u32 = 7;        // 0 EADG, 1 BEADG, 2 drop D, 3 BEAD, 4 drop A 5-string
+pub const GV_TECHNIQUE: u32 = 8;     // 0 fingers, 1 pick, 2 slap (thumb low strings, pop high), 3 thumb
+pub const GV_PLUCK_POS: u32 = 9;     // 0 at the bridge … 1 over the neck
+pub const GV_FINGER: u32 = 10;       // 0 thin, hard attack … 1 broad, soft flesh
+pub const GV_ACTION: u32 = 11;       // 0 low (buzzy) … 1 high (clean)
+pub const GV_FRETLESS: u32 = 12;     // >0.5 fretless board
+pub const GV_SUSTAIN: u32 = 13;      // 0..1 ring time
+pub const GV_MUTE: u32 = 14;         // 0..1 palm mute
+pub const GV_GHOST: u32 = 15;        // 0..1 notes below this velocity (×0.32) are dead ghost notes
+pub const GV_LEGATO: u32 = 16;       // >0.5 overlapping notes hammer, pull or slide on one string
+pub const GV_SLIDE: u32 = 17;        // 0 hammer-on / pull-off … 1 slow slide
+pub const GV_POSITION: u32 = 18;     // 0 first position … 1 up the neck (lowest fret used ≈ 9×)
+pub const GV_TONE: u32 = 19;         // passive tone pot 0 dark … 1 open
+pub const GV_PREAMP: u32 = 20;       // 0 passive, 1 active 2-band, 2 active 3-band
+pub const GV_EQ_BASS: u32 = 21;      // 0.5 flat, ±15 dB
+pub const GV_EQ_MID: u32 = 22;       // 0.5 flat, ±12 dB (3-band)
+pub const GV_EQ_MID_FREQ: u32 = 23;  // 0 220 Hz … 1 2 kHz
+pub const GV_EQ_TREBLE: u32 = 24;    // 0.5 flat, ±15 dB
+pub const GV_COMP: u32 = 25;         // 0..1 compressor
+pub const GV_DRIVE: u32 = 26;        // 0..1 overdrive pedal (lows kept clean)
+pub const GV_AMP_TYPE: u32 = 27;     // 0 tube, 1 solid state
+pub const GV_AMP_GAIN: u32 = 28;     // 0..1 amp preamp gain
+pub const GV_CAB: u32 = 29;          // 0 1×15, 1 4×10, 2 8×10
+pub const GV_BLEND: u32 = 30;        // 0 DI only … 1 amp only
+pub const GV_DEADSPOT: u32 = 31;     // 0..1 neck dead-spot depth
+pub const GV_NOISE: u32 = 32;        // 0..1 finger, fret and slide noise
+pub const GV_VEL_SENS: u32 = 33;     // 0..1 velocity → pluck strength
+pub const GV_AMP_TONE: u32 = 34;     // 0 vintage warm … 1 modern scooped growl
 
 pub const MAX_PARAM_ID: usize = 3400;
 
@@ -1309,6 +1422,18 @@ impl Params {
         self.set(BANDSTAND_BASE + BS_DAMP, 0.0);
         self.set(BANDSTAND_BASE + BS_WIDTH, 0.5);
         self.set(BANDSTAND_BASE + BS_BODY, 0.5);
+        // GRAVIS defaults: a passive split-coil bass, roundwounds, fingers, DI + a little amp
+        for (o, v) in [
+            (GV_ENABLE, 0.0), (GV_PICKUP, 0.0), (GV_PICKUP_BLEND, 0.5), (GV_PICKUP_HEIGHT, 0.5), (GV_APERTURE, 0.5),
+            (GV_STRINGS, 1.0), (GV_STRING_AGE, 0.25), (GV_TUNING, 0.0), (GV_TECHNIQUE, 0.0), (GV_PLUCK_POS, 0.45),
+            (GV_FINGER, 0.5), (GV_ACTION, 0.5), (GV_FRETLESS, 0.0), (GV_SUSTAIN, 0.5), (GV_MUTE, 0.0), (GV_GHOST, 0.3),
+            (GV_LEGATO, 0.0), (GV_SLIDE, 0.0), (GV_POSITION, 0.0), (GV_TONE, 0.8), (GV_PREAMP, 0.0), (GV_EQ_BASS, 0.5),
+            (GV_EQ_MID, 0.5), (GV_EQ_MID_FREQ, 0.4), (GV_EQ_TREBLE, 0.5), (GV_COMP, 0.3), (GV_DRIVE, 0.0), (GV_AMP_TYPE, 0.0),
+            (GV_AMP_GAIN, 0.3), (GV_CAB, 1.0), (GV_BLEND, 0.35), (GV_DEADSPOT, 0.4), (GV_NOISE, 0.4), (GV_VEL_SENS, 0.8),
+            (GV_AMP_TONE, 0.4),
+        ] {
+            self.set(GRAVIS_BASE + o, v);
+        }
     }
 }
 

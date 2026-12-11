@@ -10,7 +10,7 @@ import type { FxDescriptor, FxNode } from './devices';
 import { irByIndex, getCachedIr, loadIr } from './irLibrary';
 import { trackAsyncInsert } from './airwindows';
 
-export const PRESSING_ABI_VERSION = 4;
+export const PRESSING_ABI_VERSION = 5; // 5: KLASMA slicer (sl_*) beside the devices
 
 /** TS device type → Rust kind (permanent numbers; rust/plajah-fx/src/lib.rs KINDS). */
 export const RUST_KINDS: Readonly<Record<string, number>> = {

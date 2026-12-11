@@ -178,6 +178,9 @@ export async function renderGroove(
           const { deserializeClavisPatch, applyClavisPatch } = await import('../instruments/clavis/patch');
           const p = deserializeClavisPatch(track.instrument.patch);
           if (p) applyClavisPatch(inst, p);
+        } else if (tType === 'klasma') {
+          const { deserializeKlasmaPatch, applyKlasmaPatch } = await import('../instruments/klasma/patch');
+          applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
         } else if (tType === 'elektra') {
           const { deserializeElektraPatch, applyElektraPatch } = await import('../instruments/elektra/patch');
           const p = deserializeElektraPatch(track.instrument.patch);
@@ -186,6 +189,10 @@ export async function renderGroove(
           const { deserializeFulgurPatch, applyFulgurPatch } = await import('../instruments/fulgur/patch');
           const p = deserializeFulgurPatch(track.instrument.patch);
           if (p) applyFulgurPatch(inst, p);
+        } else if (tType === 'gravis') {
+          const { deserializeGravisPatch, applyGravisPatch } = await import('../instruments/gravis/patch');
+          const p = deserializeGravisPatch(track.instrument.patch);
+          if (p) applyGravisPatch(inst, p);
         } else if (tType === 'soma') {
           const { deserializeSomaPatch, applySomaPatch } = await import('../instruments/soma/patch');
           const p = deserializeSomaPatch(track.instrument.patch);

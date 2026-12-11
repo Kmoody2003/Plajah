@@ -44,6 +44,10 @@ import {
 import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
 import { FULGUR_PRESETS, FULGUR_CATEGORY_LABELS } from '../instruments/fulgur/presets';
 import { newFulgurPatch, deserializeFulgurPatch, applyFulgurPreset, serializeFulgurPatch } from '../instruments/fulgur/patch';
+import { KLASMA_PRESETS, KLASMA_CATEGORY_LABELS } from '../instruments/klasma/presets';
+import { newKlasmaPatch, deserializeKlasmaPatch, applyKlasmaPreset, serializeKlasmaPatch } from '../instruments/klasma/patch';
+import { GRAVIS_PRESETS, GRAVIS_CATEGORY_LABELS } from '../instruments/gravis/presets';
+import { newGravisPatch, deserializeGravisPatch, applyGravisPreset, serializeGravisPatch } from '../instruments/gravis/patch';
 import {
   newElektraPatch, deserializeElektraPatch, applyElektraPreset, serializeElektraPatch,
 } from '../instruments/elektra/patch';
@@ -202,6 +206,13 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: CLAVIS_CATEGORY_LABELS[p.category],
       description: p.description,
     }));
+  } else if (type === 'klasma') {
+    factory = KLASMA_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: KLASMA_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
   } else if (type === 'elektra') {
     factory = ELEKTRA_PRESETS.map((p) => ({
       id: `f_${p.id}`,
@@ -214,6 +225,13 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       id: `f_${p.id}`,
       name: p.name,
       category: FULGUR_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
+  } else if (type === 'gravis') {
+    factory = GRAVIS_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: GRAVIS_CATEGORY_LABELS[p.category],
       description: p.description,
     }));
   } else if (isSuite(type)) {
@@ -305,6 +323,13 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     t.instrument.patch = serializeClavisPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
+  } else if (type === 'klasma') {
+    const preset = KLASMA_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const next = t.instrument.patch ? applyKlasmaPreset(deserializeKlasmaPatch(t.instrument.patch), preset) : newKlasmaPatch(preset);
+    t.instrument.patch = serializeKlasmaPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
   } else if (type === 'elektra') {
     const preset = ELEKTRA_PRESETS.find((p) => p.id === fid);
     if (!preset) return false;
@@ -319,6 +344,14 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const current = deserializeFulgurPatch(t.instrument.patch);
     const next = current ? applyFulgurPreset(current, preset) : newFulgurPatch(preset);
     t.instrument.patch = serializeFulgurPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'gravis') {
+    const preset = GRAVIS_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeGravisPatch(t.instrument.patch);
+    const next = current ? applyGravisPreset(current, preset) : newGravisPatch(preset);
+    t.instrument.patch = serializeGravisPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'soma') {
