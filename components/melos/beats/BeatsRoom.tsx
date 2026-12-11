@@ -99,6 +99,7 @@ import { AuraPanel } from './instrument/AuraPanel';
 import { VoltaPanel } from './instrument/VoltaPanel';
 import { ClavisPanel } from './instrument/ClavisPanel';
 import { ElektraPanel } from './instrument/ElektraPanel';
+import { GravisPanel } from './instrument/GravisPanel';
 import { SomaPanel } from './instrument/SomaPanel';
 import { LyraPanel } from './instrument/LyraPanel';
 import { TonosPanel } from './instrument/TonosPanel';
@@ -1367,6 +1368,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           if (t.instrument?.type === 'volta') return <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'clavis') return <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'elektra') return <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'gravis') return <GravisPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'soma') return <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'lyra') return <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'tonos') return <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
@@ -2038,8 +2040,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
               : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'elektra' ? <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'gravis' ? <GravisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'elektra' ? <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'gravis' ? <GravisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'soma' ? <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'lyra' ? <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'tonos' ? <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
@@ -2183,6 +2187,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'elektra' ? <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'gravis' ? <GravisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'soma' ? <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'lyra' ? <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'tonos' ? <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
