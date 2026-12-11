@@ -16,6 +16,8 @@ export interface RacerEntry {
   splineT: number;
   laneOffset: number;
   targetLaneOffset: number;
+  /** the lane it was gridded in: held through the launch so the two columns pull away side by side */
+  gridLane: number;
   basePace: number;
   lap: number;
   sector: number;
@@ -54,8 +56,18 @@ const DRIVER_ROSTER: readonly { name: string; paintHex: number; basePace: number
   { name: 'You', paintHex: 0xffffff, basePace: 0.865 },
 ];
 
-const SPLINE_SAMPLES = 720;
+// spline samples: one about every 6 m of lap (the old fixed 720 put them 31 m apart on the 22.6 km Superior Range lap, coarser than a grid row
+// and the AI's lookahead), never fewer than 720
+const SAMPLE_SPACING_M = 6;
+const MIN_SPLINE_SAMPLES = 720;
+const MAX_SPLINE_SAMPLES = 8000;
 const TRACK_HALF_WIDTH = 5.2;
+// The start: for LAUNCH_HOLD_S after the lights every AI car keeps its grid lane (no passing moves; the grid is two columns 5.4 m
+// apart, so a car that dives for the gap meets the other column), then racing lines blend in over LAUNCH_BLEND_S. Lane targets move
+// at a bounded rate at all times (a 3.4 m jump in one frame read as a swerve), and the throttle is fed in over LAUNCH_RAMP_S.
+export const LAUNCH_HOLD_S = 3.5;
+export const LAUNCH_BLEND_S = 2.5;
+export const LAUNCH_RAMP_S = 0.7;
 
 function wrap01(t: number): number {
   const r = t % 1;
@@ -86,6 +98,7 @@ export class CompetitionEngine {
   private _npuTick = 0;
   private _npuPending = false;
   private goElapsed = 0;
+  private sampleN = MIN_SPLINE_SAMPLES;
   /** the driving model the rivals race on: the one the player picked when the grid formed, so the race is fair */
   public driveModel: DriveModelId = 'classic';
   private aiAid: DynAssists | null = null;
@@ -130,7 +143,17 @@ export class CompetitionEngine {
     for (const sp of specs) this.limitsFor(sp);                        // measure each car once, before the lights
     const includePlayer = options?.includePlayer ?? true;
 
-    this.curve = new THREE.CatmullRomCurve3(circuitPts, true, 'centripetal', 0.5);
+    // A closed curve must not repeat its first point at the end (Superior Range's lap is stitched from two roads and does): the zero-length
+    // closing segment made the centripetal spline loop back on itself at the seam, right where the grid stands, so the whole field was
+    // placed on that loop, crammed together and facing every way. Consecutive repeats go too.
+    const pts: THREE.Vector3[] = [];
+    for (const p of circuitPts) if (!pts.length || Math.hypot(p.x - pts[pts.length - 1].x, p.z - pts[pts.length - 1].z) > 0.5) pts.push(p);
+    while (pts.length > 3 && Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].z - pts[0].z) <= 0.5) pts.pop();
+    let polyLen = 0;
+    for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; polyLen += Math.hypot(b.x - a.x, b.z - a.z); }
+    this.sampleN = THREE.MathUtils.clamp(Math.ceil(polyLen / SAMPLE_SPACING_M), MIN_SPLINE_SAMPLES, MAX_SPLINE_SAMPLES);
+    this.curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
+    this.curve.arcLengthDivisions = this.sampleN * 2;                  // getPointAt's arc-length table (default 200 divisions: 113 m each on a long lap)
     this.samples = [];
     this.completedLapsMap.clear();
     this.finishOrderTime.clear();
@@ -138,8 +161,8 @@ export class CompetitionEngine {
 
     let cumLen = 0;
     let prevPos: THREE.Vector3 | null = null;
-    for (let i = 0; i < SPLINE_SAMPLES; i++) {
-      const t = i / SPLINE_SAMPLES;
+    for (let i = 0; i < this.sampleN; i++) {
+      const t = i / this.sampleN;
       const pos = this.curve.getPointAt(t);
       const tan = this.curve.getTangentAt(t);
       const tanLen = Math.hypot(tan.x, tan.z) || 1;
@@ -199,6 +222,7 @@ export class CompetitionEngine {
         splineT,
         laneOffset,
         targetLaneOffset: laneOffset,
+        gridLane: laneOffset,
         basePace: THREE.MathUtils.clamp(roster.basePace, 0.86, 1.02),
         lap: 1,
         sector: 3,
@@ -267,7 +291,7 @@ export class CompetitionEngine {
         continue;
       }
 
-      const input = this.computeAIInput(entry, i, safeDt);
+      const input = this.computeAIInput(entry, i, safeDt, this.goElapsed - reactionDelay);
       entry.brakeAmt = input.brake;
       stepAiCar(entry.state, entry.spec, input, safeDt, terrainHeight, surfaceAt, colliders, this.aiAid);
 
@@ -404,7 +428,7 @@ export class CompetitionEngine {
     return this.racers;
   }
 
-  private computeAIInput(entry: RacerEntry, selfIdx: number, dt: number): CarInput {
+  private computeAIInput(entry: RacerEntry, selfIdx: number, dt: number, sinceGo = 1e9): CarInput {
     const state = entry.state;
     const spec = entry.spec;
 
@@ -416,8 +440,23 @@ export class CompetitionEngine {
     const rightX = cosY;
     const rightZ = -sinY;
 
-    let desiredLane = THREE.MathUtils.lerp(entry.targetLaneOffset, 0, 1 - Math.exp(-0.9 * dt));
+    // 0 through the launch hold, 1 once racing lines are fully back
+    const raceK = THREE.MathUtils.clamp((sinceGo - LAUNCH_HOLD_S) / LAUNCH_BLEND_S, 0, 1);
+    const launching = raceK < 1;
+    let desiredLane = launching
+      ? THREE.MathUtils.lerp(entry.gridLane, THREE.MathUtils.lerp(entry.targetLaneOffset, 0, 1 - Math.exp(-0.9 * dt)), raceK)
+      : THREE.MathUtils.lerp(entry.targetLaneOffset, 0, 1 - Math.exp(-0.9 * dt));
     let trafficThrottleCap = 1.0;
+    let alongside = false;
+    let nudge = 0;
+    // who is beside me (either side, from just behind to just ahead): a pass never moves into an occupied side
+    let busyLeft = false, busyRight = false;
+    for (let j = 0; j < this.racers.length; j++) {
+      if (j === selfIdx) continue;
+      const o = this.racers[j].state, dx = o.pos.x - state.pos.x, dz = o.pos.z - state.pos.z;
+      const f = dx * fwdX + dz * fwdZ, r = dx * rightX + dz * rightZ;
+      if (f > -9 && f < 9 && Math.abs(r) > 0.8 && Math.abs(r) < 4.2) { if (r > 0) busyRight = true; else busyLeft = true; }
+    }
 
     for (let j = 0; j < this.racers.length; j++) {
       if (j === selfIdx) continue;
@@ -429,11 +468,15 @@ export class CompetitionEngine {
 
       // Car ahead within 18m
       if (fwdDot > 0.5 && fwdDot < 18.0 && Math.abs(rightDot) < 3.6) {
-        const closing = state.speedMps > other.state.speedMps - 1.5;
-        if (closing) {
+        // closing = actually faster than the car ahead (it used to read "not much slower", so every car behind another pulled out at a standstill)
+        const closing = state.speedMps > other.state.speedMps + 1.0 && state.speedMps > 8;
+        if (closing && raceK > 0) {
           // Shift left or right into open space to pass cleanly
-          const passDir = other.laneOffset >= 0 ? -1 : 1;
-          desiredLane = THREE.MathUtils.clamp(
+          // lane +x is the car's right; prefer the side with more road, never a side with a car on it
+          let passDir = other.laneOffset >= 0 ? -1 : 1;
+          if ((passDir > 0 && busyRight) || (passDir < 0 && busyLeft)) passDir = -passDir;
+          if ((passDir > 0 && busyRight) || (passDir < 0 && busyLeft)) trafficThrottleCap = Math.min(trafficThrottleCap, 0.6);   // boxed in: wait behind
+          else desiredLane = THREE.MathUtils.clamp(
             other.laneOffset + passDir * 3.4,
             -TRACK_HALF_WIDTH + 1.1,
             TRACK_HALF_WIDTH - 1.1
@@ -445,15 +488,18 @@ export class CompetitionEngine {
         }
       }
 
-      // Side-by-side clearance nudge
-      if (Math.abs(fwdDot) < 4.5 && Math.abs(rightDot) < 2.6) {
+      // Side-by-side clearance nudge (through the launch only for a car really alongside: the grid's columns sit 5.4 m apart)
+      if (Math.abs(fwdDot) < 4.5 && Math.abs(rightDot) < (launching ? 2.0 : 2.6)) {
         const pushDir = rightDot >= 0 ? -1 : 1;
-        desiredLane = THREE.MathUtils.clamp(
-          desiredLane + pushDir * 1.8,
-          -TRACK_HALF_WIDTH + 1.0,
-          TRACK_HALF_WIDTH - 1.0
-        );
+        alongside = true;
+        nudge += pushDir * 1.8;                                       // applied after the loop: a pass target set for a later car must not erase it
       }
+    }
+
+    if (nudge !== 0) {
+      // a car alongside wins over a pass: whatever the pass wanted, the target moves away from it
+      const away = nudge > 0 ? Math.max(desiredLane + Math.min(nudge, 2.4), entry.laneOffset + 0.9) : Math.min(desiredLane + Math.max(nudge, -2.4), entry.laneOffset - 0.9);
+      desiredLane = THREE.MathUtils.clamp(away, -TRACK_HALF_WIDTH + 1.0, TRACK_HALF_WIDTH - 1.0);
     }
 
     // Blend subtle NPU-batched tactical overtaking/slipstream bias when active (bounded for stability)
@@ -461,11 +507,15 @@ export class CompetitionEngine {
     const npuLaneBias = hasNpuScore ? this._npuScores[selfIdx * 3] * 0.45 : 0;
     const npuThrottleMod = hasNpuScore ? this._npuScores[selfIdx * 3 + 1] : 1.0;
 
-    entry.targetLaneOffset = THREE.MathUtils.clamp(
-      desiredLane + npuLaneBias,
+    const laneWant = THREE.MathUtils.clamp(
+      desiredLane + npuLaneBias * raceK,
       -TRACK_HALF_WIDTH + 1.5,
       TRACK_HALF_WIDTH - 1.5
     );
+    // a lane change takes time: at most ~1.2 m/s sideways from rest, ~3.2 m/s at 40 m/s
+    // (moving away from a car alongside is allowed twice as fast)
+    const laneStep = (1.2 + state.speedMps * 0.05) * (alongside ? 2.5 : 1) * dt;
+    entry.targetLaneOffset += THREE.MathUtils.clamp(laneWant - entry.targetLaneOffset, -laneStep, laneStep);
 
     // ── B. Adaptive curvature-aware lookahead steering (never cuts inside tight hairpins!) ──
     const cornerSpeedLimit = this.computeLookaheadCornerSpeed(entry.splineT, spec, entry.basePace);
@@ -507,6 +557,9 @@ export class CompetitionEngine {
       throttle = THREE.MathUtils.clamp((0.78 + 0.22 * entry.basePace) * trafficThrottleCap * turnMod * npuThrottleMod, state.speedMps < 10 ? 0.55 : 0, 1);
       brake = 0;
     }
+
+    // feed the throttle in off the line (full throttle from rest lit the rear tyres and kicked the tail out)
+    if (sinceGo < LAUNCH_RAMP_S) throttle = Math.min(throttle, 0.45 + 0.55 * Math.max(0, sinceGo) / LAUNCH_RAMP_S);
 
     // Cooldown slightly after finishing
     if (entry.finished) {
@@ -585,9 +638,10 @@ export class CompetitionEngine {
 
   private sampleAtT(t: number, out?: SplineSample): SplineSample {
     const wt = wrap01(t);
-    const f = wt * SPLINE_SAMPLES;
-    const idx0 = Math.floor(f) % SPLINE_SAMPLES;
-    const idx1 = (idx0 + 1) % SPLINE_SAMPLES;
+    const n = this.sampleN;
+    const f = wt * n;
+    const idx0 = Math.floor(f) % n;
+    const idx1 = (idx0 + 1) % n;
     const alpha = f - Math.floor(f);
 
     const s0 = this.samples[idx0];
@@ -616,10 +670,12 @@ export class CompetitionEngine {
     let bestD2 = Infinity;
 
     if (hintT !== undefined) {
-      const centerIdx = Math.floor(wrap01(hintT) * SPLINE_SAMPLES);
-      const windowRadius = Math.floor(SPLINE_SAMPLES * 0.08);
+      const n = this.sampleN;
+      const centerIdx = Math.floor(wrap01(hintT) * n);
+      // ±8% of the lap, but no more than ~360 m each way (a long lap's 8% reached across hairpins to the road's other leg)
+      const windowRadius = Math.min(Math.floor(n * 0.08), Math.max(57, Math.ceil(360 / (this.circuitLength / n || SAMPLE_SPACING_M))));
       for (let offset = -windowRadius; offset <= windowRadius; offset++) {
-        const idx = (centerIdx + offset + SPLINE_SAMPLES) % SPLINE_SAMPLES;
+        const idx = (centerIdx + offset + n) % n;
         const s = this.samples[idx];
         const dx = x - s.pos.x;
         const dz = z - s.pos.z;
@@ -634,7 +690,7 @@ export class CompetitionEngine {
     // Fallback to full scan if no hint or far from hinted window
     if (hintT === undefined || bestD2 > 45 * 45) {
       bestD2 = Infinity;
-      for (let idx = 0; idx < SPLINE_SAMPLES; idx++) {
+      for (let idx = 0; idx < this.sampleN; idx++) {
         const s = this.samples[idx];
         const dx = x - s.pos.x;
         const dz = z - s.pos.z;
