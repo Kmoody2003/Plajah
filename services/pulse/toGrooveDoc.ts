@@ -1,197 +1,127 @@
-// Pulse 8.3 — Chora GrooveDoc & Standard MIDI File Compiler (spec §9.3 "Take this track").
-//
-// Compiles any procedurally generated `PulseTrack` into a genuine, editable Chora `GrooveDoc`:
-//   • Exact BPM, swing, key (`SongKey`), and key-tuned MEKA DrumSynth patches on the 16-pad kit
-//   • One MEKA drum pattern track with 16th-step velocity, micro-timing and pitch shifts
-//   • One named instrument `ArrangeTrack` per active Plajah synth seat (BAJO, ONDA, AURA, VOLTA,
-//     LYRA, VELA — including the Listener-Unique Soloist!) with real MIDI NoteEvents, serialized
-//     instrument patches, and Mod-Wheel / Expression filter-automation lanes
-//   • Exports directly to a Standard MIDI File (.mid, SMF Type-1, 480 PPQ) via Plajah's own
-//     `services/melos/beats/midiExport.ts` `exportProjectMidi`!
+// Pulse 8.3 — the song on air as a Chora Studio project (spec §9.3 "Take this track"), and as a
+// Standard MIDI File. The project is built for Chora's workflow by services/fast/choraHandoff.ts:
+// drums and percussion as MEKA Groups A/B with per-section patterns and scenes, the club bass as a
+// pad instrument in Group C, the song form as sections (→ Timeline), every other seat as an
+// instrument track with the preset that aired, Group buses and Reverb/Delay returns.
 
-import {
-  grooveUid,
-  newGrooveDoc,
-  serializeGroove,
-  type ArrangeTrack,
-  type GrooveDoc,
-  type NoteEvent,
-  type Pattern,
-  type TrackAutomationLane,
-} from '../melos/beats/grooveDoc';
+import { serializeGroove, type GrooveDoc, type InstrumentType, type TrackAutomationLane } from '../melos/beats/grooveDoc';
 import { exportProjectMidi } from '../melos/beats/midiExport';
+import {
+  buildChoraHandoff,
+  type ChannelDrumVoice, type ChannelInstrument, type ChannelPart, type ChannelSong, type HandoffOptions, type PartFolder,
+} from '../fast/choraHandoff';
 import type { PulseDrumVoice } from './pulseKit';
 import type { PulseSeatId } from './algorithms';
+import type { SeatRecipe } from './styles';
 import type { PulseTrack } from './trackGenerator';
 
-// Maps Pulse's 15 MEKA drum voices onto DEFAULT_KIT 16-pad indices (grooveDoc.ts:670-686)
-const DRUM_TO_PAD: Record<PulseDrumVoice, number> = {
-  kick: 0,
-  subKick: 2,
-  snare: 4,
-  clap: 5,
-  ghostSnare: 6,
-  rim: 7,
-  hatC: 8,
-  hatO: 9,
-  crash: 10,
-  ride: 11,
-  perc: 12,
-  shaker: 13,
-  tom: 14,
-  cowbell: 15,
-  snareRoll: 6,
+// Pulse's drum voices on MEKA's drummer layout (Group A) and the percussion Group (B).
+const DRUM_VOICE: Record<PulseDrumVoice, Omit<ChannelDrumVoice, 'patch' | 'gainDb' | 'pan'>> = {
+  kick: { bus: 'drums', role: 'kick', name: 'Kick' },
+  subKick: { bus: 'drums', role: 'sub', name: '808 Sub Kick' },
+  snare: { bus: 'drums', role: 'snare', name: 'Snare' },
+  clap: { bus: 'drums', role: 'clap', name: 'Clap' },
+  ghostSnare: { bus: 'drums', role: 'snare2', name: 'Ghost Snare 2' },
+  rim: { bus: 'drums', role: 'rim', name: 'Rim' },
+  hatC: { bus: 'drums', role: 'chat', name: 'Closed Hat', choke: 1 },
+  hatO: { bus: 'drums', role: 'ohat', name: 'Open Hat', choke: 1 },
+  ride: { bus: 'drums', role: 'ride', name: 'Ride' },
+  crash: { bus: 'drums', role: 'crash', name: 'Crash' },
+  tom: { bus: 'drums', role: 'tomMid', name: 'Tom Mid' },
+  snareRoll: { bus: 'drums', slot: 10, name: 'Snare Roll' },
+  perc: { bus: 'perc', name: 'Perc' },
+  shaker: { bus: 'perc', name: 'Shaker' },
+  cowbell: { bus: 'perc', name: 'Cowbell' },
 };
 
-const SEAT_META: Record<PulseSeatId, { label: string; color: string; gainDb: number }> = {
-  bass: { label: 'Bass', color: '#D40055', gainDb: 0 },
-  harmony: { label: 'Harmony / Chords', color: '#00DAF3', gainDb: -2.5 },
-  lead: { label: 'Lead / Hook', color: '#FF8C00', gainDb: -2.0 },
-  pad: { label: 'Pad / Atmosphere', color: '#8B5CF6', gainDb: -3.5 },
-  unique: { label: 'Only Yours (Solo)', color: '#FFD166', gainDb: -1.5 },
-  guest: { label: 'Guest Musician', color: '#34D399', gainDb: -3 },
+const SEAT_META: Record<PulseSeatId, { label: string; color: string; gainDb: number; folder: PartFolder }> = {
+  bass: { label: 'Bass', color: '#D40055', gainDb: 0, folder: 'Bass' },
+  harmony: { label: 'Harmony / Chords', color: '#00DAF3', gainDb: -2.5, folder: 'Keys & Pads' },
+  lead: { label: 'Lead / Hook', color: '#FF8C00', gainDb: -2.0, folder: 'Leads & Solos' },
+  pad: { label: 'Pad / Atmosphere', color: '#8B5CF6', gainDb: -3.5, folder: 'Keys & Pads' },
+  unique: { label: 'Only Yours (Solo)', color: '#FFD166', gainDb: -1.5, folder: 'Leads & Solos' },
+  guest: { label: 'Guest Musician', color: '#34D399', gainDb: -3, folder: 'Leads & Solos' },
 };
 
-/**
- * Compile a `PulseTrack` into a genuine, editable Chora `GrooveDoc`.
- * Pure & deterministic — no audio/DOM imports required.
- */
-export function pulseTrackToGrooveDoc(track: PulseTrack, ownerId = 'pulse-8.3'): GrooveDoc {
-  const doc = newGrooveDoc(ownerId, `${track.title} · Pulse 8.3`);
-  doc.bpm = Math.round(track.bpm * 100) / 100;
-  doc.swing = track.style.swing;
-  doc.key = { tonic: track.keyPc, scale: track.scaleId };
+/** A Pulse seat as a Chora instrument: the same engine and preset that aired. The physical upright
+ *  has no Chora track of its own yet, so it lands on GRAVIS's upright-ish fretless flats (or LYRA's
+ *  plucked bass); GRAVIS/KLASMA fall back to the style's own seat in builds without them. */
+export function seatInstrument(recipe: SeatRecipe): ChannelInstrument {
+  const fb = recipe.fallback ? { type: recipe.fallback.engine as InstrumentType, preset: recipe.fallback.preset } : undefined;
+  if (recipe.engine === 'upright') return { type: 'gravis', preset: 'fusion-fretless-flats', fallback: { type: 'lyra', preset: 'lyra-pizzicato' } };
+  return { type: recipe.engine, preset: recipe.preset, fallback: fb };
+}
 
-  // Write the key-tuned MEKA Pulse kit patches directly onto the GrooveDoc's 16-pad kit
-  for (const [voiceName, padIdx] of Object.entries(DRUM_TO_PAD) as Array<[PulseDrumVoice, number]>) {
-    const pad = doc.kit[padIdx];
-    const kitVoice = track.kit[voiceName];
-    if (!pad || !kitVoice) continue;
-    pad.name = voiceName === 'kick' ? `Pulse Kick (${track.kickHz.toFixed(0)}Hz)` : voiceName;
-    pad.source = 'synth';
-    pad.drumSynth = kitVoice.patch;
-    pad.pan = kitVoice.pan;
-    pad.gainDb = Math.round(20 * Math.log10(Math.max(0.05, kitVoice.level)) * 10) / 10;
+/** Club basses (808s, wobbles, reese, acid) play from a MEKA pad; played basses get a track. */
+export const pulseBassIsPad = (track: PulseTrack): boolean =>
+  (track.style.mix ?? 'club') !== 'band' && !['upright', 'gravis'].includes(track.seats.bass.engine);
+
+/** The channel-neutral song (services/fast/choraHandoff.ts) for a Pulse track. */
+export function pulseTrackToChannelSong(track: PulseTrack): ChannelSong {
+  const drumVoices: Record<string, ChannelDrumVoice> = {};
+  for (const [voice, meta] of Object.entries(DRUM_VOICE) as Array<[PulseDrumVoice, (typeof DRUM_VOICE)[PulseDrumVoice]]>) {
+    const kv = track.kit[voice];
+    if (!kv) continue;
+    drumVoices[voice] = {
+      ...meta,
+      name: voice === 'kick' ? `Kick (${track.kickHz.toFixed(0)} Hz)` : meta.name,
+      patch: kv.patch,
+      pan: kv.pan,
+      gainDb: Math.round(20 * Math.log10(Math.max(0.05, kv.level)) * 10) / 10,
+    };
   }
-
-  // Group MEKA drum hits into 4-bar (64-step) Patterns arranged sequentially across the song
-  const patterns: Pattern[] = [];
-  const drumClips: ArrangeTrack['clips'] = [];
-  const blockBars = 4;
-  const totalBlocks = Math.ceil(track.bars / blockBars);
-
-  for (let blk = 0; blk < totalBlocks; blk++) {
-    const startBar = blk * blockBars;
-    const startBeat = startBar * 4;
-    const endBeat = Math.min(track.bars * 4, startBeat + blockBars * 4);
-    const blockHits = track.hits.filter((h) => h.beat >= startBeat - 1e-6 && h.beat < endBeat - 1e-6);
-    if (!blockHits.length) continue;
-
-    const steps: Pattern['steps'] = {};
-    for (const h of blockHits) {
-      const padIdx = DRUM_TO_PAD[h.drum];
-      const rawStep = (h.beat - startBeat) * 4;
-      const stepIdx = Math.max(0, Math.min(63, Math.round(rawStep)));
-      const micro = Math.max(-0.48, Math.min(0.48, rawStep - stepIdx));
-      const v = Math.max(1, Math.min(127, Math.round(h.vel * 127)));
-      const padRow = (steps[padIdx] ??= {});
-      const existing = padRow[stepIdx];
-      if (!existing || v > existing.v) {
-        padRow[stepIdx] = {
-          v,
-          ...(Math.abs(micro) > 0.02 ? { micro: Math.round(micro * 100) / 100 } : {}),
-          ...(h.semis ? { pitch: h.semis } : {}),
-        };
-      }
-    }
-
-    const patId = grooveUid();
-    patterns.push({
-      id: patId,
-      name: `Drums ${startBar + 1}-${Math.min(track.bars, startBar + blockBars)}`,
-      length: 64,
-      steps,
-    });
-    drumClips.push({
-      id: grooveUid(),
-      startBeats: startBeat,
-      lengthBeats: endBeat - startBeat,
-      patternId: patId,
-    });
-  }
-
-  doc.patterns = patterns.length ? patterns : doc.patterns;
-  const arrangement: ArrangeTrack[] = [];
-  if (drumClips.length) {
-    arrangement.push({
-      id: grooveUid(),
-      kind: 'pattern',
-      name: `MEKA Pulse Kit (${track.style.drummerCredit})`,
-      color: '#FF2BD6',
-      mute: false,
-      solo: false,
-      gainDb: 0,
-      pan: 0,
-      clips: drumClips,
-    });
-  }
-
-  // Create one editable Chora instrument track per active Plajah synth seat
-  const seatOrder: PulseSeatId[] = ['bass', 'harmony', 'lead', 'pad', 'guest', 'unique'];
+  const seatOrder: PulseSeatId[] = ['bass', 'harmony', 'pad', 'lead', 'guest', 'unique'];
+  const parts: ChannelPart[] = [];
   for (const seatId of seatOrder) {
-    const seatNotes = track.notes.filter((n) => n.seat === seatId);
-    if (!seatNotes.length) continue;
-
+    const notes = track.notes.filter((n) => n.seat === seatId);
+    if (!notes.length) continue;
     const recipe = track.seats[seatId];
     const meta = SEAT_META[seatId];
-    const noteEvents: NoteEvent[] = seatNotes.map((n) => ({
-      id: grooveUid(),
-      startBeats: Math.round(n.beat * 1000) / 1000,
-      lengthBeats: Math.max(0.0625, Math.round(n.len * 1000) / 1000),
-      key: Math.max(0, Math.min(127, Math.round(n.midi))),
-      vel: Math.max(1, Math.min(127, Math.round(n.vel * 127))),
-    }));
-
-    // Map Pulse's cutoff automation onto Chora's CC1 Mod-Wheel automation lane (exported to SMF!)
-    const cutoffPts = track.automation
+    const cutoff = track.automation
       .filter((a) => a.seat === seatId && a.target === 'cutoff')
       .map((a) => ({ beat: a.beat, value: a.value, curve: 'linear' as const }));
-    const automationLanes: TrackAutomationLane[] = cutoffPts.length
-      ? [{ id: grooveUid(), target: { kind: 'mod-wheel' }, points: cutoffPts }]
-      : [];
-
-    arrangement.push({
-      id: grooveUid(),
-      kind: 'instrument',
-      name: `${meta.label} — ${recipe.credit}`,
+    const automation: TrackAutomationLane[] = cutoff.length ? [{ id: `cut_${seatId}`, target: { kind: 'mod-wheel' }, points: cutoff }] : [];
+    parts.push({
+      id: seatId,
+      label: meta.label,
+      credit: recipe.credit || undefined,
       color: meta.color,
-      mute: false,
-      solo: false,
+      instrument: seatInstrument(recipe),
+      notes: notes.map((n) => ({ beat: n.beat, len: n.len, midi: n.midi, vel: n.vel })),
       gainDb: meta.gainDb,
       pan: recipe.pan ?? 0,
-      instrument: {
-        type: recipe.engine,
-        presetName: recipe.preset,
-        patch: { preset: recipe.preset, engine: recipe.engine, source: 'pulse-8.3' },
-      },
-      clips: [
-        {
-          id: grooveUid(),
-          name: `${track.style.name} ${meta.label}`,
-          startBeats: 0,
-          lengthBeats: track.bars * 4,
-          notes: noteEvents,
-        },
-      ],
-      automationLanes,
+      reverb: recipe.verbSend,
+      delay: recipe.delaySend,
+      automation,
+      padBased: seatId === 'bass' && pulseBassIsPad(track),
+      folder: meta.folder,
     });
   }
+  return {
+    channel: '8.3',
+    channelName: 'Pulse 8.3',
+    title: track.title,
+    bpm: track.bpm,
+    swing: track.style.swing,
+    key: { tonic: track.keyPc, scale: track.scaleId },
+    bars: track.bars,
+    sections: track.sections.map((s) => ({ label: s.label, startBar: s.startBar, bars: s.bars, energy: (s.energyStart + s.energyEnd) / 2 })),
+    drumVoices,
+    hits: track.hits.map((h) => ({ beat: h.beat, voice: h.drum, vel: h.vel, semis: h.semis, pan: h.pan })),
+    parts,
+    masterPreset: `Pulse 8.3 · ${track.mixEngineer.name} (${track.mixEngineer.moniker}) · ${track.mixEngineer.pressingEraId}`,
+    targetLufs: -9,
+  };
+}
 
-  doc.arrangement = arrangement;
-  doc.mixer.master.preset = `Pulse 8.3 · ${track.mixEngineer.name} (${track.mixEngineer.moniker}) · ${track.mixEngineer.pressingEraId}`;
-  doc.mixer.master.targetLufs = -9;
-
-  return doc;
+/**
+ * Compile a `PulseTrack` into a structured, editable Chora Studio project: MEKA Groups with
+ * per-section patterns and scenes, the song form as sections, instrument tracks with their real
+ * presets in folders, Group buses and FX returns (services/fast/choraHandoff.ts).
+ * Pure & deterministic — no audio/DOM imports required.
+ */
+export function pulseTrackToGrooveDoc(track: PulseTrack, ownerId = 'pulse-8.3', opts?: HandoffOptions): GrooveDoc {
+  return buildChoraHandoff(pulseTrackToChannelSong(track), ownerId, opts);
 }
 
 /** Export any `PulseTrack` to a Standard MIDI File (SMF Type-1, 480 PPQ) via Plajah's MIDI engine. */

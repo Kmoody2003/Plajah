@@ -60,6 +60,7 @@ import type { SeatRecipe, PulseStyleId } from './styles';
 import { tuneInstrumentForGenre } from './synthSoundDesigner';
 import { laneLevelLoss, scheduleInstrumentLanes } from './instrumentLanes';
 import { autoValueAt, type PulseTrack } from './trackGenerator';
+import { channelBassPlayable, configureChannelBass } from './channelBassEngines';
 import { scheduleNativeTvSeat } from './tvSynth';
 
 /** Phase 4 mix parts (each switchable back to the Phase 3 behaviour for A/B). */
@@ -109,6 +110,10 @@ function configureInstrumentSeat(
   bpm: number,
 ): void {
   inst.setTempo(bpm / 60);
+
+  // The channel basses (physical upright, GRAVIS, KLASMA) are played instruments, voiced by their
+  // own presets: no synth sound-designer pass on top.
+  if (configureChannelBass(inst, recipe)) return;
 
   switch (recipe.engine) {
     case 'bajo': {
@@ -359,6 +364,11 @@ export async function renderPulsePhrase(
 ): Promise<RenderedPhrase> {
   const t0 = performance.now();
   const timings: Record<string, number> = {};
+  // A channel-bass seat this build can't play (no GRAVIS/KLASMA here) falls back to the style's seat.
+  const bassSeat = track.seats.bass;
+  if (bassSeat?.fallback && !(await channelBassPlayable(bassSeat))) {
+    track = { ...track, seats: { ...track.seats, bass: bassSeat.fallback } };
+  }
   const fullDepth = (opts.instrumentDepth ?? 'full') === 'full';
   const modernMix = fullDepth && opts.mix !== 'legacy';
   const mp = (k: MixPart) => modernMix && opts.mixParts?.[k] !== false;
@@ -1133,7 +1143,7 @@ export async function renderPulsePhrase(
 
   // Schedule Native C++ EDM seats (instant — used on TV Native / Smart TV tier!)
   for (const seatId of nativeSeats) {
-    const recipe = track.seats[seatId];
+    const recipe = track.seats[seatId].fallback ?? track.seats[seatId];
     const seatNotes = phraseNotes.filter((n) => n.seat === seatId);
     const seatIn = createSeatInputBus(seatId, recipe);
     scheduleNativeTvSeat({ ctx: off, dest: seatIn, track, seatId, recipe, notes: seatNotes, b0, b1, spb });
@@ -1368,7 +1378,7 @@ export async function renderPulsePhrase(
         engineNote = 'Native C++ EDM fallback (WASM unavailable)';
         const seatIn = createSeatInputBus(res.seatId, res.recipe);
         const seatNotes = phraseNotes.filter((n) => n.seat === res.seatId);
-        scheduleNativeTvSeat({ ctx: off, dest: seatIn, track, seatId: res.seatId, recipe: res.recipe, notes: seatNotes, b0, b1, spb });
+        scheduleNativeTvSeat({ ctx: off, dest: seatIn, track, seatId: res.seatId, recipe: res.recipe.fallback ?? res.recipe, notes: seatNotes, b0, b1, spb });
         enginesUsed.push(`${res.recipe.engine.toUpperCase()}·TV`);
       }
     }
