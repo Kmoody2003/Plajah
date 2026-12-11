@@ -1056,7 +1056,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     const mine = scene.slots[currentGroup];
     if (mine) setActivePatternIdRaw(mine);
     setPlayMode('pattern');
-    BeatsEngine.get().queuePatternSet(ids);
+    // Running: every Group switches on the next bar line. Stopped: the scene is just selected,
+    // and it is what plays when the transport starts (the choice above) — no sudden playback.
+    const engine = BeatsEngine.get();
+    if (engine.isRunning()) engine.queuePatternSet(ids);
   }, [doc, currentGroup]);
 
   // Live pad recording: armed record + a running transport → pad hits land in the playing

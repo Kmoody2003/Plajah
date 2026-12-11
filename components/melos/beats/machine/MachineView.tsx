@@ -21,6 +21,8 @@ import { ControlArea } from './ControlArea';
 import { BrowserRail } from './BrowserRail';
 import { PitchRoll } from './PitchRoll';
 import { SongArranger } from './SongArranger';
+import { PatternStrip } from './PatternStrip';
+import { patternGroup } from '../../../../services/melos/beats/songSections';
 import { DrumGrid } from './DrumGrid';
 import { makeVariation } from '../../../../services/melos/beats/arrangeBridges';
 import { PanelTitle } from './PanelTitle';
@@ -41,7 +43,7 @@ interface MachineViewProps {
   frame: number;
   playMode: 'pattern' | 'song';
   onSelectPad: (i: number) => void;
-  onMutate: (fn: (d: GrooveDoc) => void) => void;
+  onMutate: (fn: (d: GrooveDoc) => void, opts?: { coalesce?: string }) => void;
   onLoadSampleFile: (padIdx: number, file: File) => void;
   melosSamples?: MelosSampleRef[];
   onLoadMelosSample?: (padIdx: number, ref: MelosSampleRef) => void;
@@ -102,6 +104,8 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
   const [railWide, setRailWide] = useState(false);
   // Edit: every pad of the Group at once (drum machine) or the selected pad's 16 steps.
   const [stepView, setStepView] = useState<'all' | 'one'>('all');
+  // The scene that pattern picks write into (shared by the arranger's scene row and the strip).
+  const [targetScene, setTargetScene] = useState<string | null>(null);
   // Which Maschine "Group" (bank of 16) is showing. Follows the selected pad across banks.
   const banks = bankCount(p.doc.kit);
   const [bank, setBank] = useState(() => Math.floor(p.selectedPad / 16));
@@ -201,6 +205,8 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
           running={p.running}
           playMode={p.playMode}
           onOpenTimeline={p.onOpenView ? () => p.onOpenView!('timeline') : undefined}
+          selScene={targetScene}
+          onSelScene={setTargetScene}
         />
 
         <div className="flex flex-wrap gap-3.5 items-stretch">
@@ -288,6 +294,22 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
                 title={p.recQuantize ? 'Record quantize ON — recorded hits snap to the 16th' : 'Record quantize OFF — recorded hits keep your timing'}
               >Rec Q</button>
             </div>
+            {/* Patterns of this Group, and the scene they go into — one move from pad to scene. */}
+            {p.onPickPattern && (
+              <div className="mb-2.5 rounded-xl border border-white/8 px-2 py-1.5" style={{ background: 'rgba(0,0,0,0.18)' }}>
+                <PatternStrip
+                  doc={p.doc}
+                  group={patternGroup(p.pattern)}
+                  groupTint={groupTint(patternGroup(p.pattern))}
+                  activePatternId={p.pattern.id}
+                  choice={p.choice}
+                  targetSceneId={targetScene}
+                  onTargetScene={setTargetScene}
+                  onPickPattern={p.onPickPattern}
+                  onMutate={p.onMutate}
+                />
+              </div>
+            )}
             {/* Pad modes (Maschine PAD MODE / KEYBOARD / CHORDS / 16 VEL) + FIXED VEL + MUTE / SOLO. */}
             <div className="flex items-center justify-center gap-1 mb-2.5 flex-wrap">
               <span className="text-[8px] uppercase tracking-[0.18em] text-white/25 font-semibold mr-1">Pads</span>
