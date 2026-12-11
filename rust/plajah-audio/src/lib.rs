@@ -119,7 +119,7 @@ use spatial::{IamfRole, Layout, Position};
 /// v26 brings FULGUR (electric guitar + amp rig, `FULGUR_BASE = 3100`) alongside them. v25 added GRAVIS (physically modeled electric bass: modal string, frets, magnetic pickups as
 /// flux + RLC circuit, active preamp, amp/cab rack; `GRAVIS_BASE = 3200`), next to KLASMA (v24); MAX_PARAM_ID stays 3400
 /// (3100..3199 FULGUR electric guitar and 3300..3399 are reserved for sibling engines).
-pub const ABI_VERSION: u32 = 26; // 26: FULGUR electric guitar (block 3100) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (block 3200) alongside KLASMA; 24: KLASMA glitch/bass synth (block 3300) + MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+pub const ABI_VERSION: u32 = 27; // 27: physical brass in LYRA (LY_PHYS 1939) with FULGUR + GRAVIS + KLASMA; 26: FULGUR electric guitar (block 3100) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (block 3200) alongside KLASMA; 24: KLASMA glitch/bass synth (block 3300) + MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_abi_version() -> u32 {
