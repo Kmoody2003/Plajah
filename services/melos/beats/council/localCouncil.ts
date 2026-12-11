@@ -24,6 +24,8 @@ import { critiqueComposition, validateComposition, type Composition, type Compos
 import { arrangeRole, defaultInstrument, MODEL_ROLES, readMood, regionChords, type Mood } from './rulesArranger';
 import { parseNoteLines, partPrompt } from './noteLines';
 import { repairComposition } from './councilRepair';
+import { councilGenre, councilSeat } from './councilSeats';
+import { playerById } from '../band/roster';
 import { identifyChord, pcName } from '../../theory';
 
 export type WriterLane = 'desktop' | 'device' | 'studio' | 'rules';
@@ -239,6 +241,8 @@ export async function composeLocally(
 ): Promise<LocalTake> {
   const say = (s: string) => opts.onProgress?.(s);
   const mood = readMood(ctx.request.description);
+  // The style decides who in the Session Band plays each new part (none named → the council's own sounds).
+  const genre = councilGenre(ctx.request.description, ctx.song.genre);
   const chords = regionChords(ctx, mood);
   const sung = ctx.lyrics.some((l) => l.inRegion);
   const credits: string[] = [];
@@ -281,11 +285,14 @@ export async function composeLocally(
       notes = merged.notes;
     }
     if (t.role === 'melody') melody = notes;
-    credits.push(`${existingTrack ? existingTrack.name : ROLE_NAME[t.role]}: ${by}`);
+    const seat = existingTrack ? null : councilSeat(t.role, genre, sung);
+    const seatName = seat ? playerById(seat.player)?.name : undefined;
+    credits.push(`${existingTrack ? existingTrack.name : ROLE_NAME[t.role]}: ${by}${seatName ? ` · played by ${seatName}` : ''}`);
     parts.push({
-      target, name: existingTrack?.name ?? ROLE_NAME[t.role], role: t.role,
-      instrument: (existingTrack?.instrument as ComposedPart['instrument']) ?? defaultInstrument(t.role, sung),
+      target, name: existingTrack?.name ?? (seatName ? `${ROLE_NAME[t.role]} · ${seatName}` : ROLE_NAME[t.role]), role: t.role,
+      instrument: (existingTrack?.instrument as ComposedPart['instrument']) ?? seat?.instrument ?? defaultInstrument(t.role, sung),
       intent: '', notes,
+      ...(seat ? { seat } : {}),
     });
   }
 

@@ -16,8 +16,9 @@ import { identifyChord, midiToName, nameToPc, pcName, scalePitchClasses } from '
 export const PART_ROLES = ['melody', 'counter-melody', 'harmony', 'bass', 'pad', 'arp', 'fill'] as const;
 export type PartRole = typeof PART_ROLES[number];
 
-/** Instruments the council may ask for (KERA is a sampler with no content of its own — not offered). */
-export const COUNCIL_INSTRUMENTS = ['onda', 'aura', 'bajo', 'vela', 'cantus', 'ison', 'pneuma', 'soma'] as const satisfies readonly InstrumentType[];
+/** Instruments the council may ask for — every Chora engine but KERA, a sampler with no content of
+ *  its own. The Session Band's seats (councilSeats.ts) reach the physical engines by style. */
+export const COUNCIL_INSTRUMENTS = ['onda', 'aura', 'bajo', 'vela', 'cantus', 'ison', 'pneuma', 'soma', 'lyra', 'volta', 'tonos', 'vox', 'clavis', 'elektra', 'fulgur', 'gravis', 'klasma', 'arco', 'cornu', 'aulos'] as const satisfies readonly InstrumentType[];
 export type CouncilInstrument = typeof COUNCIL_INSTRUMENTS[number];
 
 /** One thing the council is asked to write: a new part in a role, or a rewrite of an existing track. */
@@ -81,6 +82,8 @@ export interface ComposeContext {
     meter: string;
     sections: string[];
     totalBars: number;
+    /** The style the Session Band last played this song in (band genre id), when it has. */
+    genre?: string;
   };
   region: { startBar: number; endBar: number; beats: number; seconds: number };
   bars: ContextBar[];
@@ -291,6 +294,7 @@ export function buildComposeContext(doc: GrooveDoc, req: ComposeRequest): Compos
       meter: meter.isConstant ? '4/4' : [...new Set(bars.map((b) => b.sig))].join(', '),
       sections,
       totalBars,
+      genre: doc.band?.genre,
     },
     region: {
       startBar: firstBar + 1, endBar: lastBar + 1, beats: r3(regionBeats),
