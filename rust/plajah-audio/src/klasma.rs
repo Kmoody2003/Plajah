@@ -989,6 +989,8 @@ pub struct KlasmaRack {
     sh_w: usize,
     sh_lp: [f32; 2],
     sh_fb: f32,
+    sh_dc_x: f32,
+    sh_dc_y: f32,
     // Glitch: tempo-synced beat repeat / reverse / crush / gate on the last bar of audio.
     gb: [Vec<f32>; 2],
     gw: usize,
@@ -1014,7 +1016,7 @@ impl KlasmaRack {
             air_hp: [Zdf::default(); 2], air_hp2: [Zdf::default(); 2],
             ps: vec![0.0; 8192], ps_w: 0, ps_ph: 0.0,
             sh_ap: core::array::from_fn(|c| core::array::from_fn(|j| vec![0.0; SH_AP[c][j]])), sh_ap_i: [[0; 3]; 2],
-            sh_dl: [vec![0.0; 8192], vec![0.0; 8192]], sh_w: 0, sh_lp: [0.0; 2], sh_fb: 0.0,
+            sh_dl: [vec![0.0; 8192], vec![0.0; 8192]], sh_w: 0, sh_lp: [0.0; 2], sh_fb: 0.0, sh_dc_x: 0.0, sh_dc_y: 0.0,
             gb: [vec![0.0; GB], vec![0.0; GB]], gw: 0, g_step: i64::MIN, g_act: 0, g_start: 0, g_len: 1, g_pos: 0, g_rpos: 0.0, g_mix: 0.0, g_rng: 0x6C17_C4ED, g_hold: [0.0; 2],
         }
     }
@@ -1057,7 +1059,8 @@ impl KlasmaRack {
         let g_air = g_of(3000.0, sr);
         let g_air2 = g_of(6000.0, sr);
         let shim = g(KL_SHIMMER).clamp(0.0, 1.0);
-        let sh_g = 0.5 + 0.35 * shim;
+        // Loop gain = sh_g (shifter, allpasses, delay and damping are all ≤ 1): keep it well under 1.
+        let sh_g = 0.35 + 0.25 * shim;
         let glitch = g(KL_GLITCH).clamp(0.0, 1.0);
         let g_rate = g(KL_GLITCH_RATE).clamp(1.0, 16.0);
         let step_n = (sr / (bps.max(0.25) * g_rate)) as usize;
@@ -1197,7 +1200,8 @@ impl KlasmaRack {
             // Shimmer: an octave up, diffused, fed back so each repeat climbs another octave and fades.
             if shim > 0.0 {
                 let pw = self.ps_w;
-                self.ps[pw] = 0.5 * (l + r) * 0.5 + self.sh_fb * sh_g;
+                // The feedback is soft-limited so no input can push the loop past unity.
+                self.ps[pw] = 0.5 * (l + r) * 0.5 + tanh_fast(self.sh_fb * sh_g);
                 self.ps_w = (pw + 1) & 8191;
                 const PW: f32 = 2048.0;
                 self.ps_ph = (self.ps_ph + 1.0 / PW).fract();
@@ -1220,11 +1224,15 @@ impl KlasmaRack {
                     }
                     let d = self.sh_dl[c][(sw + 8192 - SH_DL[c]) & 8191];
                     self.sh_lp[c] += (d - self.sh_lp[c]) * 0.45;
-                    self.sh_dl[c][sw] = x + self.sh_lp[c] * 0.35;
+                    self.sh_dl[c][sw] = x;
                     outs[c] = self.sh_lp[c];
                 }
                 self.sh_w = (sw + 1) & 8191;
-                self.sh_fb = 0.5 * (outs[0] + outs[1]);
+                // DC-free, and flushed to zero once it is inaudible.
+                let fb = 0.5 * (outs[0] + outs[1]);
+                let fbh = fb - self.sh_dc_x + 0.995 * self.sh_dc_y;
+                self.sh_dc_x = fb; self.sh_dc_y = fbh;
+                self.sh_fb = if fbh.abs() < 1e-9 { 0.0 } else { fbh };
                 l += shim * 0.9 * outs[0];
                 r += shim * 0.9 * outs[1];
             }
