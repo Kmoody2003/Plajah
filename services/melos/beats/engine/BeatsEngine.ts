@@ -788,6 +788,11 @@ export class BeatsEngine {
           await import('../../instruments/elektra/patch');
         const patch = deserializeElektraPatch(track.instrument.patch);
         if (patch) applyElektraPatch(inst, patch);
+      } else if (track.instrument?.type === 'fulgur' && track.instrument?.patch) {
+        const { deserializeFulgurPatch, applyFulgurPatch } =
+          await import('../../instruments/fulgur/patch');
+        const patch = deserializeFulgurPatch(track.instrument.patch);
+        if (patch) applyFulgurPatch(inst, patch);
       } else if (track.instrument?.type === 'soma' && track.instrument?.patch) {
         const { deserializeSomaPatch, applySomaPatch } =
           await import('../../instruments/soma/patch');
@@ -1060,6 +1065,12 @@ export class BeatsEngine {
       const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
       const patch = deserializeElektraPatch(track.instrument.patch);
       if (patch) applyElektraPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'fulgur') {
+      const { deserializeFulgurPatch, applyFulgurPatch } = await import('../../instruments/fulgur/patch');
+      const patch = deserializeFulgurPatch(track.instrument.patch);
+      if (patch) applyFulgurPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'soma') {

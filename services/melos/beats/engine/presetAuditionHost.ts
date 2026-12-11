@@ -53,6 +53,12 @@ async function pushPatchToInstrument(inst: Instrument, track: ArrangeTrack): Pro
     if (p) applyElektraPatch(inst, p);
     return;
   }
+  if (type === 'fulgur') {
+    const { deserializeFulgurPatch, applyFulgurPatch } = await import('../../instruments/fulgur/patch');
+    const p = deserializeFulgurPatch(track.instrument.patch);
+    if (p) applyFulgurPatch(inst, p);
+    return;
+  }
   if (type === 'soma') {
     const { deserializeSomaPatch, applySomaPatch } = await import('../../instruments/soma/patch');
     const p = deserializeSomaPatch(track.instrument.patch);

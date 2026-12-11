@@ -9,6 +9,7 @@ import { FACTORY_PRESETS as ONDA_PRESETS } from '../instruments/onda/presets';
 import { VOLTA_PRESETS, VOLTA_CATEGORY_LABELS } from '../instruments/volta/presets';
 import { CLAVIS_PRESETS, CLAVIS_CATEGORY_LABELS } from '../instruments/clavis/presets';
 import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
+import { FULGUR_PRESETS, FULGUR_CATEGORY_LABELS } from '../instruments/fulgur/presets';
 import { AURA_PRESETS, AURA_CATEGORY_LABELS } from '../instruments/aura/presets';
 import { A as AURA_A } from '../instruments/aura/params';
 import { BAJO_PRESETS } from '../instruments/bajo/presets';
@@ -46,6 +47,7 @@ export const AUDITION_ENGINES: AuditionEngineMeta[] = [
   { id: 'volta', label: 'VOLTA', shortRole: 'Circuit-Modeled Super-Synth', group: 'synth', accent: '#F59E0B', defaultNote: 60 },
   { id: 'clavis', label: 'CLAVIS', shortRole: 'Concert Pianos, Pipe & B3 Organs', group: 'acoustic', accent: '#EAB308', defaultNote: 60 },
   { id: 'elektra', label: 'ELEKTRA', shortRole: 'Rhodes, Wurlitzer, Clavinet & CP-70', group: 'acoustic', accent: '#38BDF8', defaultNote: 60 },
+  { id: 'fulgur', label: 'FULGUR', shortRole: 'Physical Electric Guitar & Tube Amps', group: 'acoustic', accent: '#EF4444', defaultNote: 52 },
   { id: 'aura', label: 'AURA', shortRole: 'Vintage Analog & Tape Poly', group: 'synth', accent: '#F472B6', defaultNote: 60 },
   { id: 'bajo', label: 'BAJO', shortRole: 'Sub, 808 & Ghost-Gate Bass', group: 'synth', accent: '#FF6B35', defaultNote: 36 },
   { id: 'vela', label: 'VELA', shortRole: 'Modal Harmonic Synth', group: 'synth', accent: '#A78BFA', defaultNote: 60 },
@@ -222,6 +224,21 @@ export function getAuditionCatalog(): AuditionPresetItem[] {
       tags: [p.category, 'electric piano', 'keys', 'rhodes', 'wurlitzer', 'clavinet'],
       description: p.description || '',
       defaultNote: 60,
+      hasArp: false,
+      hasGate: false,
+    }));
+  }
+
+  for (const p of FULGUR_PRESETS) {
+    const cat = FULGUR_CATEGORY_LABELS[p.category] ?? p.category;
+    out.push(makeItem({
+      engine: 'fulgur',
+      presetId: `f_${p.id}`,
+      name: p.name,
+      category: cat,
+      tags: [p.category, 'guitar', 'electric guitar', 'amp', 'rock'],
+      description: p.description || '',
+      defaultNote: 52,
       hasArp: false,
       hasGate: false,
     }));

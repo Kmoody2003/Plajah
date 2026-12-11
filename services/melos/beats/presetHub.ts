@@ -42,6 +42,8 @@ import {
   newClavisPatch, deserializeClavisPatch, applyClavisPreset, serializeClavisPatch,
 } from '../instruments/clavis/patch';
 import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
+import { FULGUR_PRESETS, FULGUR_CATEGORY_LABELS } from '../instruments/fulgur/presets';
+import { newFulgurPatch, deserializeFulgurPatch, applyFulgurPreset, serializeFulgurPatch } from '../instruments/fulgur/patch';
 import {
   newElektraPatch, deserializeElektraPatch, applyElektraPreset, serializeElektraPatch,
 } from '../instruments/elektra/patch';
@@ -207,6 +209,13 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: ELEKTRA_CATEGORY_LABELS[p.category],
       description: p.description,
     }));
+  } else if (type === 'fulgur') {
+    factory = FULGUR_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: FULGUR_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
   } else if (isSuite(type)) {
     const bank = type === 'vela' ? VELA_PRESETS : presetsFor(type);
     factory = bank.map((p) => ({
@@ -302,6 +311,14 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     const current = deserializeElektraPatch(t.instrument.patch);
     const next = current ? applyElektraPreset(current, preset) : newElektraPatch(preset);
     t.instrument.patch = serializeElektraPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'fulgur') {
+    const preset = FULGUR_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeFulgurPatch(t.instrument.patch);
+    const next = current ? applyFulgurPreset(current, preset) : newFulgurPatch(preset);
+    t.instrument.patch = serializeFulgurPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'soma') {

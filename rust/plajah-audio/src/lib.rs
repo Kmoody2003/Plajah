@@ -21,6 +21,8 @@ mod lyra_demos;
 mod orch_demos;
 #[cfg(test)]
 mod realism_demos;
+#[cfg(test)]
+mod fulgur_demos;
 mod sax;
 mod upright;
 mod sax_habits;
@@ -55,6 +57,13 @@ mod spatial;
 mod tables;
 mod voice;
 mod volta;
+mod fulgur;
+mod fulgur_dk;
+mod fulgur_circuits;
+#[cfg(test)]
+mod fulgur_golden;
+#[cfg(test)]
+mod fulgur_tests;
 
 use engine::Engine;
 use spatial::{IamfRole, Layout, Position};
@@ -96,7 +105,7 @@ use spatial::{IamfRole, Layout, Position};
 /// v21 adds VOLTA circuit-modeled vintage+modern super-synth (`VOLTA_BASE = 2500`) and `pa_volta_probe`.
 /// v22 adds CLAVIS (physically-modeled acoustic pianos, pipe organs & tonewheel/combo organs, `CLAVIS_BASE = 2600`)
 /// and ELEKTRA (physically-modeled classic electric keys: Rhodes, Wurlitzer 200A, Clavinet D6, CP-70, Pianet N, `ELEKTRA_BASE = 2700`).
-pub const ABI_VERSION: u32 = 23; // 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+pub const ABI_VERSION: u32 = 25; // 25: FULGUR electric guitar + amp rig (block 3100), MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_abi_version() -> u32 {

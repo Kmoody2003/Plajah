@@ -3,6 +3,7 @@
 use crate::aura::AuraRack;
 use crate::clavis::ClavisRack;
 use crate::elektra::ElektraRack;
+use crate::fulgur::FulgurRack;
 use crate::diffuser::{Diffuser, VeilSpec};
 use crate::bajo::BajoRack;
 use crate::lyra::LyraRack;
@@ -91,6 +92,7 @@ pub struct Engine {
     clavis: Option<Box<ClavisRack>>,
     /// ELEKTRA's Baxandall EQ, envelope Auto-Wah, 4-stage optical phaser, BBD chorus, amp/cab & Suitcase autopan (lazy).
     elektra: Option<Box<ElektraRack>>,
+    pub(crate) fulgur: Option<Box<FulgurRack>>,
 
     events: Vec<ScheduledEvent>,
     events_dirty: bool,
@@ -137,6 +139,7 @@ impl Engine {
             volta: VoltaRack::new(sr_real),
             clavis: None,
             elektra: None,
+            fulgur: None,
             voices,
             lfos: [Lfo::default(); NUM_LFO],
             tables,
@@ -346,6 +349,8 @@ impl Engine {
             self.ensure_chorus();
         } else if id == ELEKTRA_BASE + EL_ENABLE && value > 0.5 {
             self.ensure_elektra();
+        } else if id == FULGUR_BASE + FG_ENABLE && value > 0.5 {
+            self.ensure_fulgur();
         }
     }
 
@@ -382,6 +387,16 @@ impl Engine {
         let sr = self.sr;
         for v in self.voices.iter_mut() {
             v.ensure_chorus(sr);
+        }
+    }
+
+    fn ensure_fulgur(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_fulgur(sr);
+        }
+        if self.fulgur.is_none() {
+            self.fulgur = Some(Box::new(FulgurRack::new(sr)));
         }
     }
 
@@ -668,6 +683,9 @@ impl Engine {
             if let Some(e) = self.elektra.as_deref_mut() {
                 e.clear();
             }
+            if let Some(g) = self.fulgur.as_deref_mut() {
+                g.clear();
+            }
         }
     }
 
@@ -831,7 +849,10 @@ impl Engine {
         if ElektraRack::active(&self.params) && self.elektra.is_none() {
             self.elektra = Some(Box::new(ElektraRack::new(self.sr)));
         }
-        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, .. } = self;
+        if FulgurRack::active(&self.params) && self.fulgur.is_none() {
+            self.fulgur = Some(Box::new(FulgurRack::new(self.sr)));
+        }
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, fulgur, .. } = self;
         let mut active_cnt = 0u32;
         orch.clear_bus(frames);
         let mut clavis_bus = clavis.as_deref_mut().map(|r| {
@@ -879,6 +900,11 @@ impl Engine {
         if ElektraRack::active(params) {
             if let Some(er) = elektra.as_deref_mut() {
                 er.process(scratch, frames, nch, params);
+            }
+        }
+        if FulgurRack::active(params) {
+            if let Some(fr) = fulgur.as_deref_mut() {
+                fr.process(scratch, frames, nch, params);
             }
         }
         if LyraRack::active(params) {

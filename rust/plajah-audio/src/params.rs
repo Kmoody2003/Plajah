@@ -721,7 +721,47 @@ pub const BS_WIDTH: u32 = 10;   // 0..1 stereo spread
 pub const BS_BODY: u32 = 11;    // 0..1 upright bass body size
 pub const BS_CLASSIC: u32 = 12; // upright bass: >0.5 = older waveguide bass (cheaper), else physical upright
 
-pub const MAX_PARAM_ID: usize = 3100;
+// ── FULGUR electric guitar + amp rig (3100..3199) ──────────────────────────────────────────────
+pub const FULGUR_BASE: u32 = 3100;
+pub const FG_ENABLE: u32 = 0;      // 0 = off, >0.5 = on
+pub const FG_PICKUP: u32 = 1;      // 0 neck, 1 neck+middle, 2 middle, 3 middle+bridge, 4 bridge, 5 neck+bridge
+pub const FG_COILS: u32 = 2;       // 0 single coil, 1 wide single coil, 2 humbucker, 3 high-output humbucker
+pub const FG_BODY: u32 = 3;        // 0 solid bolt-on, 1 solid set-neck, 2 semi-hollow, 3 hollow archtop
+pub const FG_TONE: u32 = 4;        // 0..1 guitar tone pot (1 = open)
+pub const FG_VOLUME: u32 = 5;      // 0..1 guitar volume pot
+pub const FG_ATTACK: u32 = 6;      // 0..1 pick hardness / attack
+pub const FG_PICK_POS: u32 = 7;    // 0 at the bridge .. 1 over the neck
+pub const FG_PALM: u32 = 8;        // 0..1 palm mute
+pub const FG_PINCH: u32 = 9;       // 0..1 pinch harmonic
+pub const FG_BUZZ: u32 = 10;       // 0..1 fret buzz (low action)
+pub const FG_SUSTAIN: u32 = 11;    // 0..1 string sustain
+pub const FG_STRINGS: u32 = 12;    // 0 flatwound/dead .. 1 fresh roundwound
+pub const FG_FINGERS: u32 = 13;    // 0 pick .. 1 thumb/fingers
+pub const FG_VIBRATO: u32 = 14;    // 0..1 finger vibrato depth (on the mod wheel)
+pub const FG_DEAD: u32 = 15;       // 0..1 fret-hand mute (dead notes / funk scratch)
+pub const FG_PEDAL: u32 = 20;      // 0 none, 1 overdrive, 2 germanium fuzz
+pub const FG_PEDAL_DRIVE: u32 = 21; // 0..1
+pub const FG_PEDAL_LEVEL: u32 = 22; // 0..1
+pub const FG_AMP: u32 = 24;        // 0 American clean, 1 British stack, 2 British chime, 3 modern high gain, 4 tweed combo, 5 direct
+pub const FG_GAIN: u32 = 25;       // 0..1 the amp's gain/volume pot
+pub const FG_BASS: u32 = 26;
+pub const FG_MID: u32 = 27;
+pub const FG_TREBLE: u32 = 28;
+pub const FG_PRESENCE: u32 = 29;
+pub const FG_MASTER: u32 = 30;     // 0..1 master volume into the power amp (0.75 = stock)
+pub const FG_CUT: u32 = 31;        // 0..1 the chime amp's cut control
+pub const FG_GATE: u32 = 32;       // 0 off .. 1 heavy noise gate
+pub const FG_CAB: u32 = 33;        // 0 4x12 closed modern, 1 4x12 closed vintage, 2 2x12 open alnico, 3 1x12 open, 4 4x10 open, 5 1x15 jazz
+pub const FG_MIC: u32 = 34;        // 0 dynamic, 1 ribbon, 2 condenser, 3 dynamic+ribbon
+pub const FG_MIC_POS: u32 = 35;    // 0 cap centre .. 1 cone edge
+pub const FG_ROOM: u32 = 36;       // 0..1 room mic
+pub const FG_DOUBLE: u32 = 37;     // >0.5 = double-tracked (two takes, two amps, panned)
+pub const FG_WIDTH: u32 = 38;      // 0..1 stereo width
+pub const FG_OUTPUT: u32 = 39;     // 0..1 output level
+pub const FG_LOW_CUT: u32 = 40;    // 0..1 post low cut (20..300 Hz)
+pub const FG_HIGH_CUT: u32 = 41;   // 0..1 post high cut (20 kHz..4 kHz)
+
+pub const MAX_PARAM_ID: usize = 3400;
 
 /// Flat store. A plain array keeps `set_param` and the mod matrix's destination lookup O(1)
 /// with no hashing on the audio thread.
@@ -1189,6 +1229,17 @@ impl Params {
         self.set(CLAVIS_BASE + CL_SWELL, 0.85);
 
         // ELEKTRA defaults ('73 Rhodes Suitcase 73)
+        for (id, v) in [
+            (FG_ENABLE, 0.0), (FG_PICKUP, 4.0), (FG_COILS, 2.0), (FG_BODY, 1.0), (FG_TONE, 1.0), (FG_VOLUME, 1.0),
+            (FG_ATTACK, 0.6), (FG_PICK_POS, 0.35), (FG_PALM, 0.0), (FG_PINCH, 0.0), (FG_BUZZ, 0.2), (FG_SUSTAIN, 0.6),
+            (FG_STRINGS, 0.75), (FG_FINGERS, 0.0), (FG_VIBRATO, 0.5), (FG_DEAD, 0.0), (FG_PEDAL, 0.0), (FG_PEDAL_DRIVE, 0.5),
+            (FG_PEDAL_LEVEL, 0.6), (FG_AMP, 1.0), (FG_GAIN, 0.6), (FG_BASS, 0.5), (FG_MID, 0.5), (FG_TREBLE, 0.5),
+            (FG_PRESENCE, 0.5), (FG_MASTER, 0.75), (FG_CUT, 0.3), (FG_GATE, 0.0), (FG_CAB, 0.0), (FG_MIC, 0.0),
+            (FG_MIC_POS, 0.3), (FG_ROOM, 0.2), (FG_DOUBLE, 0.0), (FG_WIDTH, 0.8), (FG_OUTPUT, 0.7), (FG_LOW_CUT, 0.25),
+            (FG_HIGH_CUT, 0.15),
+        ] {
+            self.set(FULGUR_BASE + id, v);
+        }
         self.set(ELEKTRA_BASE + EL_ENABLE, 0.0);
         self.set(ELEKTRA_BASE + EL_MODEL, 0.0);
         self.set(ELEKTRA_BASE + EL_TINE, 0.52);
