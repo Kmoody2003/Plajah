@@ -24,6 +24,11 @@ import { eraClash3dProjects, eraClash3dProjectCopy, isEraClash3dProjectId } from
 import { TEMPLATE_PROJECT_PENDING_KEY } from '../../../services/melos/eraClashChoraLaunch';
 import { kithQuestProjects, kithQuestProjectCopy, isKithQuestProjectId } from '../../../services/melos/kithQuestChoraProjects';
 import { HandDrumLibrary, type HandDrumChoice } from './machine/HandDrumLibrary';
+import { DrummerLibrary, type DrummerChoice } from './machine/DrummerLibrary';
+import { hydrateAll } from './machine/FactoryKitShelf';
+import { applyDrummerPreset, findDrummerPreset, DRUMMER_PRESETS } from '../../../services/melos/beats/drummers/library';
+import { applyUserKit } from '../../../services/melos/beats/kits/applyKit';
+import { factoryKitRefs, factoryKitToUserKit } from '../../../services/melos/beats/kits/factoryKits';
 import { playerById } from '../../../services/melos/beats/band/roster';
 import { registerStudioDocMutator } from '../../../services/melos/beats/band/studioContext';
 import { BASSLINES, applyBassline, type BasslinePreset } from '../../../services/melos/beats/bassLines';
@@ -1097,6 +1102,39 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     void BeatsEngine.get().init().then(() => BeatsEngine.get().syncInstruments());
   }, [mutate, selectedPad]);
 
+  // Drummer library — a drummer performs a style's groove into the current Group, on its era kit,
+  // a recorded MEKA kit, or the kit that's there.
+  const [showDrummers, setShowDrummers] = useState(false);
+  const [drummerBusy, setDrummerBusy] = useState<string | null>(null);
+  const applyDrummer = useCallback(async (c: DrummerChoice) => {
+    const bank = padGroup(selectedPad);
+    const engine = BeatsEngine.get();
+    await engine.init();
+    let kit: 'era' | 'keep' = c.kit === 'era' ? 'era' : 'keep';
+    if (c.kit === 'recorded' && c.preset.recorded) {
+      const { FACTORY_KITS, FACTORY_KIT_TOKEN } = await import('../../../services/melos/beats/kits/factoryKitData');
+      const fk = FACTORY_KITS.find((k) => k.id === c.preset.recorded);
+      if (fk) {
+        const uk = factoryKitToUserKit(fk, FACTORY_KIT_TOKEN);
+        const mains = uk.pads.flatMap((p) => (p?.sample ? [p.sample] : []));
+        setDrummerBusy(`Loading ${fk.name}…`);
+        const got = await hydrateAll(mains);
+        if (!got) { setDrummerBusy(`Couldn't reach the ${fk.name} samples — playing on the era kit.`); kit = 'era'; }
+        else {
+          mutate((d: GrooveDoc) => applyUserKit(d, bank, uk));
+          const rest = factoryKitRefs(uk).filter((r) => !mains.some((m) => m.key === r.key));
+          void hydrateAll(rest);
+        }
+      } else kit = 'era';
+    }
+    let ids: string[] = [];
+    mutate((d: GrooveDoc) => { ids = applyDrummerPreset(d, c.preset, { bank, seed: c.seed, bars: c.bars, bpm: c.bpm, kit, setTempo: c.setTempo }).patternIds; });
+    engine.syncInstruments();
+    if (ids[0]) setActivePatternId(ids[0]);
+    setDrummerBusy(null);
+    setShowDrummers(false);
+  }, [mutate, selectedPad]);
+
   // Genre MIDI basslines — spawn a BAJO on the next pad and write the line into the active pattern.
   const [showBass, setShowBass] = useState(false);
   const applyBass = useCallback((preset: BasslinePreset) => {
@@ -1217,6 +1255,9 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       { id: 'applyGenre', label: 'Apply a genre groove',
         description: `Drop in a ready-made drum pattern + tempo/swing for a genre. Available: ${GENRE_PRESETS.map(g => g.name).join(', ')}.`,
         params: { genre: 'the genre name from the available list' } },
+      { id: 'applyDrummer', label: 'Have a drummer play a style',
+        description: `A drummer performs a style's groove into the current Group on its era kit (swing, ghosts, fills, crash after). Styles: ${[...new Set(DRUMMER_PRESETS.map(p => p.family.name))].join(', ')}. Name a style, groove or drummer, e.g. "trap", "jungle chop", "neo-soul ayo".`,
+        params: { style: 'a style, groove or drummer name' } },
       { id: 'addBassline', label: 'Add a bassline',
         description: `Spawn a bass instrument and write a genre bassline into the active pattern. Available: ${BASSLINES.map(b => b.name).join(', ')}.`,
         params: { genre: 'a bassline name or genre from the available list' } },
@@ -1235,6 +1276,12 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         const s = Math.max(0, Math.min(1, n > 1 ? n / 100 : n));
         mutate((d: GrooveDoc) => { d.swing = s; });
         return { ok: true, message: `Swing set to ${Math.round(s * 100)}%.` };
+      },
+      applyDrummer: ({ style }) => {
+        const preset = findDrummerPreset(String(style ?? ''));
+        if (!preset) return { ok: false, message: 'No drummer preset matches that style.' };
+        void applyDrummer({ preset, kit: 'era', bars: Math.max(4, preset.drummer.fills.every) as 4 | 8 | 16, bpm: preset.bpm, seed: (Math.random() * 2 ** 31) | 0, setTempo: true });
+        return { ok: true, message: `${preset.drummer.name} is playing ${preset.groove.name} at ${preset.bpm} BPM.` };
       },
       applyGenre: ({ genre }) => {
         const preset = aiFindGenre(genre);
@@ -1756,6 +1803,18 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowHands(false)} />
                 <HandDrumLibrary onApply={applyHands} onClose={() => setShowHands(false)} />
+              </>
+            )}
+          </div>
+          <div className="relative shrink-0">
+            <button onClick={() => setShowDrummers(v => !v)} title="Drummers: a style's groove played into this Group by a drummer with their own feel"
+              className="h-6 px-2.5 rounded-lg text-[10px] border border-[#FFB86B]/40 text-[#FFB86B] hover:bg-[#FFB86B]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">
+              <Sparkles size={10} /> Drummers
+            </button>
+            {showDrummers && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setShowDrummers(false)} />
+                <DrummerLibrary group={groupLetter(currentGroup)} busy={drummerBusy} onApply={(c) => { void applyDrummer(c); }} onClose={() => setShowDrummers(false)} />
               </>
             )}
           </div>

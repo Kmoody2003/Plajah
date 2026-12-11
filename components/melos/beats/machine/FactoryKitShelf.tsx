@@ -21,7 +21,8 @@ interface Props {
   onSelectPad: (i: number) => void;
 }
 
-async function hydrateAll(refs: SampleRef[], onEach?: () => void): Promise<number> {
+/** Fetch samples into the engine a few at a time (also used by the drummer library's recorded kits). */
+export async function hydrateAll(refs: SampleRef[], onEach?: () => void): Promise<number> {
   const engine = BeatsEngine.get();
   const ctx = engine.getContext();
   if (!ctx) return 0;
