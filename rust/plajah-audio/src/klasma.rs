@@ -191,6 +191,69 @@ impl Zdf {
     }
 }
 
+/// The frequency to pick a wavetable mip for under phase modulation. PM deviates harmonic n by n × the
+/// index, so its peak instantaneous frequency is n·f0·(1 + index·ratio): size the table for that peak.
+#[inline]
+fn fm_hz_eff(f0: f32, idx: f32, ratio: f32, fb: f32, _sr: f32) -> f32 {
+    f0 * (1.0 + idx * ratio * (1.0 + fb))
+}
+
+/// 2:1 half-band decimator (15 taps) for the oversampled shaper.
+#[derive(Clone, Copy, Default)]
+struct HalfBand { z: [f32; 16], i: usize }
+impl HalfBand {
+    const H: [f32; 4] = [0.3150, -0.0898, 0.0349, -0.0101];
+    /// Push two oversampled values (even, odd); returns one output sample.
+    #[inline(always)]
+    fn push(&mut self, a: f32, b: f32) -> f32 {
+        self.z[self.i] = a; self.z[(self.i + 1) & 15] = b;
+        self.i = (self.i + 2) & 15;
+        // newest at i-1; centre tap 7 samples back from the newest.
+        let at = |k: usize, z: &[f32; 16], i: usize| z[(i + 16 - 1 - k) & 15];
+        let c = 7;
+        let mut y = 0.5 * at(c, &self.z, self.i);
+        for (j, h) in Self::H.iter().enumerate() {
+            let o = 2 * j + 1;
+            y += h * (at(c - o, &self.z, self.i) + at(c + o, &self.z, self.i));
+        }
+        y
+    }
+}
+
+/// log(cosh(x)), stable for large |x| — the antiderivative of tanh.
+#[inline(always)]
+fn logcosh(x: f32) -> f32 { let a = x.abs(); a + (-2.0 * a).exp().ln_1p() - core::f32::consts::LN_2 }
+
+#[inline(always)]
+fn shaper(t: u32, u: f32, b: f32) -> f32 {
+    match t {
+        1 => u.clamp(-1.0, 1.0),
+        2 => (u * PI * 0.5).sin(),
+        4 => u.abs().tanh() * 1.2 - 0.3,
+        5 => (u + b).tanh() - b.tanh(),
+        _ => u.tanh(),
+    }
+}
+
+#[inline(always)]
+fn shaper_ad(t: u32, u: f32, b: f32) -> f32 {
+    match t {
+        1 => { let a = u.abs(); if a <= 1.0 { 0.5 * u * u } else { a - 0.5 } }
+        2 => -(u * PI * 0.5).cos() * (2.0 / PI),
+        4 => 1.2 * u.signum() * logcosh(u) - 0.3 * u,
+        5 => logcosh(u + b) - b.tanh() * u,
+        _ => logcosh(u),
+    }
+}
+
+/// First-order antiderivative anti-aliasing: the shaper averaged over the step between samples,
+/// which removes most of the fold-back a waveshaper makes at 48 kHz without oversampling.
+#[inline(always)]
+fn adaa1(t: u32, u: f32, prev: f32, b: f32) -> f32 {
+    let dx = u - prev;
+    if dx.abs() < 1e-3 { shaper(t, 0.5 * (u + prev), b) } else { (shaper_ad(t, u, b) - shaper_ad(t, prev, b)) / dx }
+}
+
 #[inline]
 fn g_of(fc: f32, sr: f32) -> f32 { (PI * fc.clamp(10.0, sr * 0.45) / sr).tan() }
 
@@ -234,6 +297,7 @@ struct K {
     penv_amt: f32, penv_time: f32, wob_rate: f32, wob_sync: bool, wob_shape: u32, wob_depth: f32, wob_dest: u32,
     steps: [f32; 8], nsteps: usize, smooth: f32, dist_type: u32, dist_drive: f32, dist_mix: f32, glide: f32, level: f32,
     fx_mode: u32, fx_time: f32, phaser: f32, drift: f32, comb: f32, comb_ratio: f32, chord: usize, vel_sens: f32, retrig: bool,
+    arp_rate: f32, arp_mode: u32, arp_oct: usize, arp_gate: f32,
 }
 
 impl K {
@@ -274,7 +338,7 @@ impl K {
             dist_mix: g(KL_DIST_MIX).clamp(0.0, 1.0),
             glide: g(KL_GLIDE).clamp(0.0, 4.0),
             level: g(KL_LEVEL).clamp(0.0, 1.5),
-            fx_mode: g(KL_FX_MODE).round().clamp(0.0, 7.0) as u32,
+            fx_mode: g(KL_FX_MODE).round().clamp(0.0, 11.0) as u32,
             fx_time: g(KL_FX_TIME).clamp(0.1, 16.0),
             phaser: g(KL_PHASER).clamp(0.0, 1.0),
             drift: g(KL_DRIFT).clamp(0.0, 1.0),
@@ -283,6 +347,10 @@ impl K {
             chord: g(KL_CHORD).round().clamp(0.0, 7.0) as usize,
             vel_sens: g(KL_VEL_SENS).clamp(0.0, 1.0),
             retrig: g(KL_WOB_RETRIG) > 0.5,
+            arp_rate: g(KL_ARP_RATE).clamp(0.0, 16.0),
+            arp_mode: g(KL_ARP_MODE).round().clamp(0.0, 3.0) as u32,
+            arp_oct: g(KL_ARP_OCT).round().clamp(1.0, 4.0) as usize,
+            arp_gate: g(KL_ARP_GATE).clamp(0.05, 1.0),
         }
     }
 }
@@ -300,6 +368,7 @@ pub fn klasma_defaults(p: &mut Params) {
         (KL_LEVEL, 0.8), (KL_FX_MODE, 0.0), (KL_FX_TIME, 2.0), (KL_PHASER, 0.0), (KL_DRIFT, 0.0), (KL_COMB, 0.0), (KL_COMB_RATIO, 1.0), (KL_CHORD, 0.0),
         (KL_VEL_SENS, 0.3), (KL_WOB_RETRIG, 1.0), (KL_OTT_DEPTH, 0.0), (KL_OTT_TIME, 0.5), (KL_OTT_UP, 1.0), (KL_OTT_DOWN, 1.0), (KL_OTT_GAIN, 0.0),
         (KL_OTT_XLO, 120.0), (KL_OTT_XHI, 2500.0), (KL_STEREO_MODE, 0.0), (KL_STEREO_AMT, 0.0), (KL_BASS_MONO, 120.0), (KL_BUS_DRIVE, 0.0), (KL_BUS_CLIP, 1.0),
+        (KL_ARP_RATE, 0.0), (KL_ARP_MODE, 0.0), (KL_ARP_OCT, 1.0), (KL_ARP_GATE, 0.5), (KL_AIR, 0.0), (KL_SHIMMER, 0.0), (KL_GLITCH, 0.0), (KL_GLITCH_RATE, 4.0),
     ];
     for &(i, v) in d { p.set(KLASMA_BASE + i, v); }
     for i in 0..8 { p.set(KLASMA_BASE + KL_WOB_STEP0 + i, [1.0, 0.2, 0.7, 0.0, 1.0, 0.5, 0.3, 0.8][i as usize]); }
@@ -340,6 +409,20 @@ pub struct KlasmaVoice {
     rng: Rng,
     pub song_beats: f64,
     done: bool,
+    arp_ph: f64,
+    arp_step: i64,
+    arp_base: i64,
+    arp_semi: f32,
+    arp_amp: f32,
+    arp_count: u32,
+    /// Previous shaper inputs for the anti-aliased (ADAA) distortion and folder.
+    adaa: [f32; 2],
+    fold_x: [f32; 2],
+    os: [HalfBand; 2],
+    fx_hz: [f32; 2],
+    fx_env: [f32; 2],
+    fx_pan: [f32; 2],
+    fx_slot: usize,
 }
 
 impl KlasmaVoice {
@@ -354,6 +437,8 @@ impl KlasmaVoice {
             ap: [[0.0; 4]; 2], ap_fb: [0.0; 2], phaser_ph: 0.0,
             fxf: [Zdf::default(); 2], fx_ph: [0.0; 3], crush_hold: [0.0; 2], crush_n: 0, dc: [[0.0; 2]; 2],
             rng: Rng(0x4B4C_4153), song_beats: 0.0, done: true,
+            arp_ph: 0.0, arp_step: i64::MIN, arp_base: 0, arp_semi: 0.0, arp_amp: 1.0, arp_count: 0,
+            adaa: [0.0; 2], fold_x: [0.0; 2], os: [HalfBand::default(); 2], fx_hz: [0.0; 2], fx_env: [0.0; 2], fx_pan: [0.0; 2], fx_slot: 0,
         }
     }
 
@@ -391,6 +476,15 @@ impl KlasmaVoice {
         self.fxf = [Zdf::default(); 2];
         self.fx_ph = [0.0; 3];
         self.dc = [[0.0; 2]; 2];
+        self.arp_step = i64::MIN;
+        self.arp_count = 0;
+        self.arp_amp = 1.0;
+        self.arp_semi = 0.0;
+        self.adaa = [0.0; 2];
+        self.fold_x = [0.0; 2];
+        self.os = [HalfBand::default(); 2];
+        self.fx_env = [0.0; 2];
+        self.fx_hz = [0.0; 2];
         self.done = false;
     }
 
@@ -428,7 +522,7 @@ impl KlasmaVoice {
     }
 
     /// Ear-candy generator (engine 6). Returns stereo and whether it has finished.
-    fn fx_sample(&mut self, k: &K, f0: f32) -> (f32, f32) {
+    fn fx_sample(&mut self, k: &K, f0: f32, bps: f32) -> (f32, f32) {
         let sr = self.sr;
         let t = self.t;
         let tt = k.fx_time;
@@ -502,6 +596,74 @@ impl KlasmaVoice {
                 if u >= 1.0 { self.done = true; }
                 (s, s)
             }
+            8 => {
+                // Chirp: a bright FM blip that shoots up four octaves and dies away.
+                let up = 4.0 * (1.0 - (-t / (tt * 0.12)).exp());
+                let hz = f0 * 2f32.powf(up);
+                self.fx_ph[0] = (self.fx_ph[0] + hz / sr).fract();
+                self.fx_ph[1] = (self.fx_ph[1] + 2.0 * hz / sr).fract();
+                let env = (-t / (tt * 0.18)).exp() * (t / 0.0015).min(1.0);
+                let y = (TAU * self.fx_ph[0] + 1.2 * env * (TAU * self.fx_ph[1]).sin()).sin() * env;
+                if t > tt * 1.5 { self.done = true; }
+                (y, y)
+            }
+            9 => {
+                // Data bleeps: the computer talking — random square-wave tones on a tempo grid, some steps silent.
+                let rate = bps.max(0.5) * (16.0 / tt).clamp(2.0, 32.0);
+                self.fx_ph[2] += rate / sr;
+                if self.fx_ph[2] >= 1.0 || t == 0.0 {
+                    self.fx_ph[2] = self.fx_ph[2].fract();
+                    let mult = [1.0f32, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0][(self.rng.uni() * 8.0) as usize & 7];
+                    self.fx_hz[0] = f0 * mult;
+                    self.fx_env[0] = if self.rng.uni() < 0.72 { 1.0 } else { 0.0 };
+                    self.fx_pan[0] = self.rng.bi() * 0.7;
+                }
+                let hz = self.fx_hz[0];
+                self.fx_ph[0] = (self.fx_ph[0] + hz / sr).fract();
+                let base = saw_base + mip_for(hz, sr) * TLEN;
+                let sq = wt_frame(tab, base, self.fx_ph[0]) - wt_frame(tab, base, (self.fx_ph[0] + 0.5).fract());
+                let fr = self.fx_ph[2];
+                let step_n = sr / rate;
+                let env = self.fx_env[0] * (-fr * 3.5).exp() * (fr * step_n / 48.0).min(1.0) * ((1.0 - fr) * step_n / 48.0).min(1.0);
+                let y = sq * 0.45 * env;
+                (y * (1.0 - self.fx_pan[0]), y * (1.0 + self.fx_pan[0]))
+            }
+            10 => {
+                // Zap: a short FM laser hit with a click — a fraction of a second.
+                let kk = (-t / (tt * 0.03)).exp();
+                let hz = f0 * (1.0 + 15.0 * kk);
+                self.fx_ph[0] = (self.fx_ph[0] + hz / sr).fract();
+                self.fx_ph[1] = (self.fx_ph[1] + 1.5 * hz / sr).fract();
+                let env = (-t / (tt * 0.07)).exp();
+                let click = if t < 0.002 { (1.0 - t / 0.002) * 0.4 } else { 0.0 };
+                let y = (TAU * self.fx_ph[0] + 4.0 * kk * (TAU * self.fx_ph[1]).sin()).sin() * env;
+                if t > tt * 0.6 { self.done = true; }
+                (y + click * nl, y + click * nr)
+            }
+            11 => {
+                // Glitter: bright random pings on the note's upper harmonics, scattered across the stereo field.
+                let per_sec = (12.0 / tt).clamp(2.0, 60.0);
+                if self.rng.uni() < per_sec / sr {
+                    let s = self.fx_slot ^ 1;
+                    self.fx_slot = s;
+                    self.fx_hz[s] = f0 * [4.0f32, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0][(self.rng.uni() * 8.0) as usize & 7];
+                    while self.fx_hz[s] > 9000.0 { self.fx_hz[s] *= 0.5; }
+                    self.fx_env[s] = 1.0;
+                    self.fx_pan[s] = self.rng.bi() * 0.9;
+                    self.fx_ph[s] = 0.0;
+                }
+                let dec = (-1.0 / (0.07 * sr)).exp();
+                let (mut a, mut b) = (0.0, 0.0);
+                for s in 0..2 {
+                    if self.fx_env[s] < 1e-4 { continue; }
+                    self.fx_ph[s] = (self.fx_ph[s] + self.fx_hz[s] / sr).fract();
+                    let y = (TAU * self.fx_ph[s]).sin() * self.fx_env[s] * 0.5;
+                    self.fx_env[s] *= dec;
+                    a += y * (1.0 - self.fx_pan[s]);
+                    b += y * (1.0 + self.fx_pan[s]);
+                }
+                (a, b)
+            }
             _ => {
                 self.fx_ph[2] = (self.fx_ph[2] + (2.0 + 4.0 * u) / sr).fract();
                 let hz = f0 * 2f32.powf(7.0 * (TAU * self.fx_ph[2]).sin() / 12.0);
@@ -527,7 +689,18 @@ impl KlasmaVoice {
         let (fd_c, fs_v, fr_c) = (coef(g(KL_FENV_D), sr), g(KL_FENV_S).clamp(0.0, 1.0), coef(g(KL_FENV_R), sr));
         let p_dec = (-1.0 / (k.penv_time * sr)).exp();
         let glide_c = if k.glide > 0.0005 { (-1.0 / (k.glide * 0.25 * sr)).exp() } else { 0.0 };
-        let chord = CHORDS[k.chord];
+        // Arpeggiator: the chord's notes over N octaves, one per step on the song grid, instead of stacked.
+        let arp_on = k.arp_rate > 0.0 && k.engine != 6;
+        let chord: &[f32] = if arp_on { CHORDS[0] } else { CHORDS[k.chord] };
+        let mut seq = [0.0f32; 48];
+        let mut nseq = 0usize;
+        if arp_on {
+            for o in 0..k.arp_oct { for &c in CHORDS[k.chord] { seq[nseq] = c + 12.0 * o as f32; nseq += 1; } }
+            if k.arp_mode == 2 && nseq > 2 { for j in (1..nseq - 1).rev() { seq[nseq + (nseq - 2 - j)] = seq[j]; } nseq += nseq - 2; }
+            self.arp_ph = self.song_beats * k.arp_rate as f64;
+        }
+        let arp_inc = (bps.max(0.01) * k.arp_rate / sr) as f64;
+        let arp_slew = 1.0 - (-1.0 / (0.0012 * sr)).exp();
         let uni = k.unison.min(MAX_OSC / chord.len()).max(1);
         let nosc = uni * chord.len();
         // Unison spread (cents) and pans.
@@ -577,14 +750,30 @@ impl KlasmaVoice {
             self.penv *= p_dec;
             wob = self.wobble(&k, bps) * k.wob_depth;
             let wd = k.wob_dest;
-            let semis = self.note + self.penv + if wd & 64 != 0 { wob * 12.0 } else { 0.0 };
+            if arp_on {
+                self.arp_ph += arp_inc;
+                let st = self.arp_ph.floor() as i64;
+                if st != self.arp_step {
+                    if self.arp_step == i64::MIN { self.arp_base = st; }
+                    self.arp_step = st;
+                    let n = (st - self.arp_base).max(0) as usize;
+                    let idx = match k.arp_mode { 1 => nseq - 1 - n % nseq, 3 => ((self.rng.uni() * nseq as f32) as usize).min(nseq - 1), _ => n % nseq };
+                    self.arp_semi = seq[idx];
+                    if self.arp_count > 0 { self.fenv.v = 0.0; self.fenv.gate(true); }
+                    self.arp_count += 1;
+                }
+                let on = self.arp_count <= 1 || (self.arp_ph.fract() as f32) < k.arp_gate;
+                self.arp_amp += (if on { 1.0 } else { 0.0 } - self.arp_amp) * arp_slew;
+            }
+            let semis = self.note + self.penv + if arp_on { self.arp_semi } else { 0.0 } + if wd & 64 != 0 { wob * 12.0 } else { 0.0 };
             let f0 = 440.0 * 2f32.powf((semis - 69.0) / 12.0);
             cur_f0 = f0;
             let amp_e = self.amp.tick(a_inc, d_c, s_v, r_c);
             let fenv_e = self.fenv.tick(fa_inc, fd_c, fs_v, fr_c);
             if self.amp.stage == 0 { self.done = true; for j in i..frames { l[j] = 0.0; r[j] = 0.0; } break; }
             if ctrl {
-                mip = (mip_for(f0 * if use_fm { 1.0 + pm_index * 0.5 } else { 1.0 }, sr) + if k.fold > 0.0 || wd & 16 != 0 { 1 } else { 0 }).min(MIPS - 1);
+                let idx_now = pm_index * (1.0 + if wd & 4 != 0 { wob * 2.0 } else { 0.0 });
+                mip = (mip_for(if use_fm { fm_hz_eff(f0, idx_now, k.ratio, k.fb, sr) } else { f0 }, sr) + if k.fold > 0.0 || wd & 16 != 0 { 1 } else { 0 }).min(MIPS - 1);
                 let cn = (k.cutoff + k.fenv * fenv_e + if wd & 1 != 0 { wob * 0.55 } else { 0.0 }).clamp(0.0, 1.0);
                 fco = 20.0 * 1000f32.powf(cn);
                 gfil = g_of(fco, sr);
@@ -605,7 +794,7 @@ impl KlasmaVoice {
             }
             let (mut sl, mut sr_) = (0.0f32, 0.0f32);
             if engine == 6 {
-                let (a, b) = self.fx_sample(&k, f0);
+                let (a, b) = self.fx_sample(&k, f0, bps);
                 sl = a; sr_ = b;
             } else {
                 let pos = (k.pos + if wd & 2 != 0 { wob } else { 0.0 }).clamp(0.0, 1.0);
@@ -650,8 +839,10 @@ impl KlasmaVoice {
                 let fold = (k.fold + if wd & 16 != 0 { wob } else { 0.0 }).clamp(0.0, 1.0);
                 if fold > 0.0 {
                     let gf = 1.0 + 7.0 * fold;
-                    sl = (PI * 0.5 * sl * gf).sin();
-                    sr_ = (PI * 0.5 * sr_ * gf).sin();
+                    let (ul, ur) = (sl * gf, sr_ * gf);
+                    sl = adaa1(2, ul, self.fold_x[0], 0.0);
+                    sr_ = adaa1(2, ur, self.fold_x[1], 0.0);
+                    self.fold_x = [ul, ur];
                 }
                 if engine == 4 {
                     let (mut ol, mut or) = (0.0, 0.0);
@@ -716,9 +907,18 @@ impl KlasmaVoice {
             if k.dist_drive > 0.0 {
                 for (ch, x) in [&mut sl, &mut sr_].into_iter().enumerate() {
                     let d = *x;
+                    let u = d * dist_g;
+                    let pu = self.adaa[ch];
+                    self.adaa[ch] = u;
                     let y = match k.dist_type {
-                        1 => (d * dist_g).clamp(-1.0, 1.0),
-                        2 => (d * dist_g * PI * 0.5).sin(),
+                        t if t != 3 => {
+                            // 2× oversampled ADAA: shape at the midpoint and the sample, then half-band decimate.
+                            let mid = 0.5 * (u + pu);
+                            let b = 0.3 * k.dist_drive;
+                            let z0 = adaa1(t, mid, pu, b);
+                            let z1 = adaa1(t, u, mid, b);
+                            self.os[ch].push(z0, z1)
+                        }
                         3 => {
                             let rate = 1 + (k.dist_drive * 15.0) as u32;
                             if ch == 0 { self.crush_n += 1; }
@@ -728,9 +928,7 @@ impl KlasmaVoice {
                             }
                             self.crush_hold[ch]
                         }
-                        4 => tanh_fast((d * dist_g).abs()) * 1.2 - 0.3,
-                        5 => { let b = 0.3 * k.dist_drive; tanh_fast(d * dist_g + b) - tanh_fast(b) }
-                        _ => tanh_fast(d * dist_g),
+                        _ => 0.0,
                     };
                     let y = y * (1.0 / (1.0 + k.dist_drive * 0.6));
                     *x = d + (y - d) * k.dist_mix;
@@ -738,7 +936,7 @@ impl KlasmaVoice {
             }
             // DC block, amp, level.
             let ampw = if k.wob_dest & 32 != 0 { 1.0 - k.wob_depth + wob } else { 1.0 };
-            let gain = amp_e * vel_gain * ampw * k.level;
+            let gain = amp_e * vel_gain * ampw * k.level * if arp_on { self.arp_amp } else { 1.0 };
             for (ch, x) in [&mut sl, &mut sr_].into_iter().enumerate() {
                 let y = *x - self.dc[ch][0] + 0.9985 * self.dc[ch][1];
                 self.dc[ch][0] = *x;
@@ -778,12 +976,51 @@ pub struct KlasmaRack {
     mod_ph: f32,
     side_hp: Zdf,
     side_hp2: Zdf,
+    // Air: high-band exciter.
+    air_hp: [Zdf; 2],
+    air_hp2: [Zdf; 2],
+    // Shimmer: octave-up pitch shifter feeding a diffused, damped feedback delay.
+    ps: Vec<f32>,
+    ps_w: usize,
+    ps_ph: f32,
+    sh_ap: [[Vec<f32>; 3]; 2],
+    sh_ap_i: [[usize; 3]; 2],
+    sh_dl: [Vec<f32>; 2],
+    sh_w: usize,
+    sh_lp: [f32; 2],
+    sh_fb: f32,
+    // Glitch: tempo-synced beat repeat / reverse / crush / gate on the last bar of audio.
+    gb: [Vec<f32>; 2],
+    gw: usize,
+    g_step: i64,
+    g_act: u8,
+    g_start: usize,
+    g_len: usize,
+    g_pos: usize,
+    g_rpos: f32,
+    g_mix: f32,
+    g_rng: u32,
+    g_hold: [f32; 2],
 }
+
+const SH_AP: [[usize; 3]; 2] = [[347, 557, 911], [383, 613, 967]];
+const SH_DL: [usize; 2] = [4799, 5381];
+const GB: usize = 1 << 17;
 
 impl KlasmaRack {
     pub fn new(sr: f32) -> Self {
-        Self { sr, lo_lp: [Lr4::default(); 2], lo_hp: [Lr4::default(); 2], hi_lp: [Lr4::default(); 2], hi_hp: [Lr4::default(); 2], env: [0.0; 3], gain: [1.0; 3], gain_tgt: [1.0; 3], n: 0, dly: [vec![0.0; 4096], vec![0.0; 4096]], w: 0, mod_ph: 0.0, side_hp: Zdf::default(), side_hp2: Zdf::default() }
+        Self {
+            sr, lo_lp: [Lr4::default(); 2], lo_hp: [Lr4::default(); 2], hi_lp: [Lr4::default(); 2], hi_hp: [Lr4::default(); 2], env: [0.0; 3], gain: [1.0; 3], gain_tgt: [1.0; 3], n: 0, dly: [vec![0.0; 4096], vec![0.0; 4096]], w: 0, mod_ph: 0.0, side_hp: Zdf::default(), side_hp2: Zdf::default(),
+            air_hp: [Zdf::default(); 2], air_hp2: [Zdf::default(); 2],
+            ps: vec![0.0; 8192], ps_w: 0, ps_ph: 0.0,
+            sh_ap: core::array::from_fn(|c| core::array::from_fn(|j| vec![0.0; SH_AP[c][j]])), sh_ap_i: [[0; 3]; 2],
+            sh_dl: [vec![0.0; 8192], vec![0.0; 8192]], sh_w: 0, sh_lp: [0.0; 2], sh_fb: 0.0,
+            gb: [vec![0.0; GB], vec![0.0; GB]], gw: 0, g_step: i64::MIN, g_act: 0, g_start: 0, g_len: 1, g_pos: 0, g_rpos: 0.0, g_mix: 0.0, g_rng: 0x6C17_C4ED, g_hold: [0.0; 2],
+        }
     }
+
+    #[inline(always)]
+    fn g_uni(&mut self) -> f32 { let mut x = self.g_rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; self.g_rng = x; (x >> 8) as f32 / 16_777_216.0 }
 
     pub fn active(p: &Params) -> bool { p.get(KLASMA_BASE + KL_ENABLE) > 0.5 }
 
@@ -792,7 +1029,7 @@ impl KlasmaRack {
         *self = Self::new(sr);
     }
 
-    pub fn process(&mut self, scratch: &mut [[f32; MAX_BLOCK]; MAX_CHANNELS], frames: usize, nch: usize, p: &Params) {
+    pub fn process(&mut self, scratch: &mut [[f32; MAX_BLOCK]; MAX_CHANNELS], frames: usize, nch: usize, p: &Params, bps: f32, beats: f64) {
         if nch < 2 { return; }
         let g = |i: u32| p.get(KLASMA_BASE + i);
         let sr = self.sr;
@@ -816,8 +1053,73 @@ impl KlasmaRack {
         let dnorm = 1.0 / tanh_fast(dg).max(0.2);
         let clip = g(KL_BUS_CLIP) > 0.5;
         let ott = depth > 0.001;
+        let air = g(KL_AIR).clamp(0.0, 1.0);
+        let g_air = g_of(3000.0, sr);
+        let g_air2 = g_of(6000.0, sr);
+        let shim = g(KL_SHIMMER).clamp(0.0, 1.0);
+        let sh_g = 0.5 + 0.35 * shim;
+        let glitch = g(KL_GLITCH).clamp(0.0, 1.0);
+        let g_rate = g(KL_GLITCH_RATE).clamp(1.0, 16.0);
+        let step_n = (sr / (bps.max(0.25) * g_rate)) as usize;
+        let mut gph = beats * g_rate as f64;
+        let g_inc = (bps.max(0.0) * g_rate / sr) as f64;
+        let g_slew = 1.0 - (-1.0 / (0.0015 * sr)).exp();
         for i in 0..frames {
             let (mut l, mut r) = (scratch[0][i], scratch[1][i]);
+            // Glitch: decide on each grid step, then play the chosen move from the recent-audio buffer.
+            if glitch > 0.0 || self.g_act != 0 {
+                let w = self.gw;
+                self.gb[0][w] = l; self.gb[1][w] = r;
+                self.gw = (w + 1) & (GB - 1);
+                let st = gph.floor() as i64;
+                gph += g_inc;
+                if st != self.g_step {
+                    self.g_step = st;
+                    self.g_act = if glitch > 0.0 && self.g_uni() < glitch { 1 + (self.g_uni() * 6.0) as u8 % 6 } else { 0 };
+                    self.g_pos = 0;
+                    self.g_rpos = 0.0;
+                    self.g_len = match self.g_act { 1 => step_n / 2, 2 => step_n / 4, 6 => step_n / 8, _ => step_n }.max(64);
+                    self.g_start = (w + GB - self.g_len) & (GB - 1);
+                }
+                if self.g_act != 0 {
+                    let len = self.g_len;
+                    let pos = self.g_pos;
+                    let (wl, wr) = match self.g_act {
+                        1 | 6 => { // repeat the last 1/32 (or 1/128 — the "machine gun" buzz)
+                            let ph = pos % len;
+                            let e = ((ph as f32 / 24.0).min(1.0)) * (((len - ph) as f32 / 24.0).min(1.0));
+                            let j = (self.g_start + ph) & (GB - 1);
+                            (self.gb[0][j] * e, self.gb[1][j] * e)
+                        }
+                        2 => { // pitch-up repeat: the last 1/64 read at double speed
+                            let ph = (pos * 2) % len;
+                            let e = ((ph as f32 / 24.0).min(1.0)) * (((len - ph) as f32 / 24.0).min(1.0));
+                            let j = (self.g_start + ph) & (GB - 1);
+                            (self.gb[0][j] * e, self.gb[1][j] * e)
+                        }
+                        3 => { // reverse the previous step
+                            let j = (w + GB - 1 - (2 * pos).min(GB - 2)) & (GB - 1);
+                            let e = ((pos as f32 / 32.0).min(1.0)) * (((step_n.saturating_sub(pos)) as f32 / 32.0).min(1.0));
+                            (self.gb[0][j] * e, self.gb[1][j] * e)
+                        }
+                        4 => { // computer crush: sample-rate and bit reduction
+                            if pos % 7 == 0 { self.g_hold = [(l * 24.0).round() / 24.0, (r * 24.0).round() / 24.0]; }
+                            (self.g_hold[0], self.g_hold[1])
+                        }
+                        _ => { // 1/64 gate stutter
+                            let on = (pos * 16 / step_n.max(1)) % 2 == 0;
+                            let x = if on { 1.0 } else { 0.0 };
+                            (l * x, r * x)
+                        }
+                    };
+                    self.g_pos += 1;
+                    self.g_mix += (1.0 - self.g_mix) * g_slew;
+                    l += (wl - l) * self.g_mix;
+                    r += (wr - r) * self.g_mix;
+                } else if self.g_mix > 1e-4 {
+                    self.g_mix *= 1.0 - g_slew;
+                }
+            }
             if ott {
                 let mut bands = [[0.0f32; 2]; 3];
                 for (ch, x) in [l, r].into_iter().enumerate() {
@@ -881,6 +1183,50 @@ impl KlasmaRack {
                 let s1 = self.side_hp.run(s, gmono, 1.414).2;
                 let s2 = self.side_hp2.run(s1, gmono, 1.414).2;
                 l = m + s2; r = m - s2;
+            }
+            // Air: the modern bright sheen. The 3 kHz+ band is lifted, and rectifying it makes new
+            // octave-up overtones (at any level) which a 6 kHz high-pass keeps as pure top-end sparkle.
+            if air > 0.0 {
+                let bl = self.air_hp[0].run(l, g_air, 1.0).2;
+                let br = self.air_hp[1].run(r, g_air, 1.0).2;
+                let gl = self.air_hp2[0].run(bl.abs(), g_air2, 0.9).2;
+                let gr = self.air_hp2[1].run(br.abs(), g_air2, 0.9).2;
+                l += air * (0.55 * bl + 2.2 * gl);
+                r += air * (0.55 * br + 2.2 * gr);
+            }
+            // Shimmer: an octave up, diffused, fed back so each repeat climbs another octave and fades.
+            if shim > 0.0 {
+                let pw = self.ps_w;
+                self.ps[pw] = 0.5 * (l + r) * 0.5 + self.sh_fb * sh_g;
+                self.ps_w = (pw + 1) & 8191;
+                const PW: f32 = 2048.0;
+                self.ps_ph = (self.ps_ph + 1.0 / PW).fract();
+                let tap = |buf: &Vec<f32>, ph: f32| { let d = 4.0 + PW * (1.0 - ph); let rp = pw as f32 - d; let f = rp.floor(); let fr = rp - f; let i0 = (f as isize).rem_euclid(8192) as usize; let a = buf[i0]; a + (buf[(i0 + 1) & 8191] - a) * fr };
+                let p2 = (self.ps_ph + 0.5).fract();
+                let w1 = (PI * self.ps_ph).sin(); let w2 = (PI * p2).sin();
+                let up = tap(&self.ps, self.ps_ph) * w1 * w1 + tap(&self.ps, p2) * w2 * w2;
+                let sw = self.sh_w;
+                let mut outs = [0.0f32; 2];
+                for c in 0..2 {
+                    let mut x = up;
+                    for j in 0..3 {
+                        let n = SH_AP[c][j];
+                        let ii = self.sh_ap_i[c][j];
+                        let z = self.sh_ap[c][j][ii];
+                        let y = -0.6 * x + z;
+                        self.sh_ap[c][j][ii] = x + 0.6 * y;
+                        self.sh_ap_i[c][j] = (ii + 1) % n;
+                        x = y;
+                    }
+                    let d = self.sh_dl[c][(sw + 8192 - SH_DL[c]) & 8191];
+                    self.sh_lp[c] += (d - self.sh_lp[c]) * 0.45;
+                    self.sh_dl[c][sw] = x + self.sh_lp[c] * 0.35;
+                    outs[c] = self.sh_lp[c];
+                }
+                self.sh_w = (sw + 1) & 8191;
+                self.sh_fb = 0.5 * (outs[0] + outs[1]);
+                l += shim * 0.9 * outs[0];
+                r += shim * 0.9 * outs[1];
             }
             if drive > 0.0 { l = tanh_fast(l * dg) * dnorm; r = tanh_fast(r * dg) * dnorm; }
             if clip {
@@ -947,7 +1293,7 @@ mod tests {
     #[test]
     fn every_engine_and_fx_mode_is_finite_and_audible() {
         for engine_id in 0..8 {
-            for fx in 0..if engine_id == 6 { 8 } else { 1 } {
+            for fx in 0..if engine_id == 6 { 12 } else { 1 } {
                 let mut e = engine(&[(KL_ENGINE, engine_id as f32), (KL_FX_MODE, fx as f32), (KL_FX_TIME, 0.5), (KL_UNISON, 5.0), (KL_DIST_DRIVE, 0.5), (KL_WOB_DEPTH, 0.8), (KL_WOB_DEST, 255.0), (KL_OTT_DEPTH, 0.6), (KL_STEREO_MODE, 3.0), (KL_STEREO_AMT, 0.7)]);
                 let (l, r) = render(&mut e, &[36.0, 43.0], 1.0, 0.6);
                 assert!(l.iter().chain(r.iter()).all(|v| v.is_finite() && v.abs() < 4.0), "engine {engine_id} fx {fx} not bounded");
@@ -1011,11 +1357,77 @@ mod tests {
         assert_eq!(active, 1, "legato opened a second voice");
     }
 
+    fn rising_crossings(x: &[f32]) -> usize { x.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() }
+
+    #[test]
+    fn arp_steps_through_the_chord_on_the_grid() {
+        // Major chord, one octave, 1/16 at 140 BPM: steps of 0.107 s cycling root, third, fifth.
+        let mut e = engine(&[(KL_ENGINE, 0.0), (KL_WT_POS, 0.0), (KL_CUTOFF, 0.45), (KL_SUB, 0.0), (KL_CHORD, 4.0), (KL_ARP_RATE, 4.0), (KL_ARP_GATE, 1.0), (KL_BUS_CLIP, 0.0), (KL_BASS_MONO, 0.0)]);
+        let (l, _) = render(&mut e, &[60.0], 0.75, 0.75);
+        let step = 60.0 / 140.0 / 4.0;
+        let hz = |n: usize| { let a = ((n as f32 * step + 0.015) * SR) as usize; let b = ((n as f32 * step + 0.095) * SR) as usize; rising_crossings(&l[a..b]) as f32 / 0.08 };
+        let f: Vec<f32> = (0..6).map(hz).collect();
+        assert!((f[1] / f[0] - 1.26).abs() < 0.08, "third step ratio {:?}", f);
+        assert!((f[2] / f[0] - 1.50).abs() < 0.08, "fifth step ratio {:?}", f);
+        assert!((f[3] / f[0] - 1.0).abs() < 0.06, "arp did not cycle back to the root {:?}", f);
+    }
+
+    #[test]
+    fn short_arp_gate_plucks_each_step() {
+        let mut e = engine(&[(KL_CHORD, 3.0), (KL_ARP_RATE, 4.0), (KL_ARP_GATE, 0.3), (KL_BUS_CLIP, 0.0)]);
+        let (l, _) = render(&mut e, &[60.0], 0.65, 0.65);
+        let step = (60.0 / 140.0 / 4.0 * SR) as usize;
+        // Step 2: open in its first 30 %, near-silent in its last 40 %.
+        let open = rms(&l[2 * step + step / 20..2 * step + step / 4]);
+        let shut = rms(&l[2 * step + step * 6 / 10..3 * step - 10]);
+        assert!(open > 20.0 * shut.max(1e-6), "gate open {open} shut {shut}");
+    }
+
+    #[test]
+    fn sheen_and_glitch_change_the_sound_and_stay_bounded() {
+        let base = [(KL_ENGINE, 0.0), (KL_UNISON, 3.0), (KL_CUTOFF, 0.8), (KL_BUS_CLIP, 0.0)];
+        let run = |extra: &[(u32, f32)]| { let mut v = base.to_vec(); v.extend_from_slice(extra); let mut e = engine(&v); render(&mut e, &[48.0, 55.0], 2.0, 1.2) };
+        let (dry, _) = run(&[]);
+        let hf = |x: &[f32]| rms(&x.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>());
+        let (air, _) = run(&[(KL_AIR, 1.0)]);
+        assert!(hf(&air) > 1.4 * hf(&dry), "air should brighten: {} vs {}", hf(&air), hf(&dry));
+        let (sh, _) = run(&[(KL_SHIMMER, 1.0), (KL_AMP_R, 0.05)]);
+        let tail = |x: &[f32]| rms(&x[(1.45 * SR) as usize..(1.9 * SR) as usize]);
+        assert!(tail(&sh) > 5.0 * tail(&dry).max(1e-6), "shimmer should ring after release: {} vs {}", tail(&sh), tail(&dry));
+        let (gl, gr) = run(&[(KL_GLITCH, 1.0), (KL_GLITCH_RATE, 8.0)]);
+        let diff = rms(&gl.iter().zip(dry.iter()).map(|(a, b)| a - b).collect::<Vec<_>>());
+        assert!(diff > 0.2 * rms(&dry), "glitch should change the audio ({diff})");
+        for x in [&air, &sh, &gl, &gr] { assert!(x.iter().all(|v| v.is_finite() && v.abs() < 4.0)); }
+    }
+
+    #[test]
+    fn hard_clip_is_anti_aliased() {
+        // A single 1.1 kHz saw through hard clipping: energy between the harmonics (fold-back) must
+        // stay far below the harmonics. Goertzel at the harmonics vs. at the half-way bins.
+        let mut e = engine(&[(KL_ENGINE, 0.0), (KL_WT_POS, 1.0), (KL_SUB, 0.0), (KL_FILTER_TYPE, 5.0), (KL_DIST_TYPE, 1.0), (KL_DIST_DRIVE, 0.8), (KL_BUS_CLIP, 0.0), (KL_BASS_MONO, 0.0), (KL_VEL_SENS, 0.0)]);
+        let (l, _) = render(&mut e, &[85.0], 0.6, 0.6);
+        let x = &l[(0.1 * SR) as usize..(0.6 * SR) as usize];
+        let f0 = 440.0 * 2f32.powf((85.0 - 69.0) / 12.0);
+        let pw = |f: f32| { let w = TAU * f / SR; let (mut re, mut im) = (0.0f64, 0.0f64); for (i, v) in x.iter().enumerate().step_by(1) { let h = 0.5 - 0.5 * (TAU * i as f32 / x.len() as f32).cos(); re += (v * h * (w * i as f32).cos()) as f64; im += (v * h * (w * i as f32).sin()) as f64; } re * re + im * im };
+        // Scan 100 Hz..20 kHz every 6 Hz; bins within 12 Hz of a harmonic count as signal, the rest as fold-back.
+        let (mut harm, mut between) = (0.0, 0.0);
+        let mut f = 100.0f32;
+        while f < 20000.0 {
+            let h = f / f0;
+            let p = pw(f);
+            if (h - h.round()).abs() * f0 < 12.0 { harm += p; } else { between += p; }
+            f += 6.0;
+        }
+        let db = 10.0 * (between / harm).log10();
+        println!("[klasma] hard-clip fold-back between harmonics: {db:.1} dB");
+        assert!(db < -40.0, "fold-back {db:.1} dB");
+    }
+
     #[test]
     fn renders_far_faster_than_real_time() {
         // Worst realistic case: 8 notes × 7-voice unison FM growl with wobble, fold, comb,
         // distortion and the full rack.
-        let mut e = engine(&[(KL_ENGINE, 3.0), (KL_UNISON, 7.0), (KL_FM_INDEX, 0.4), (KL_FOLD, 0.3), (KL_DIST_DRIVE, 0.5), (KL_WOB_DEPTH, 0.8), (KL_WOB_DEST, 23.0), (KL_OTT_DEPTH, 0.7), (KL_STEREO_MODE, 3.0), (KL_STEREO_AMT, 0.5), (KL_BUS_DRIVE, 0.3)]);
+        let mut e = engine(&[(KL_ENGINE, 3.0), (KL_UNISON, 7.0), (KL_FM_INDEX, 0.4), (KL_FOLD, 0.3), (KL_DIST_DRIVE, 0.5), (KL_DIST_TYPE, 1.0), (KL_WOB_DEPTH, 0.8), (KL_WOB_DEST, 23.0), (KL_OTT_DEPTH, 0.7), (KL_STEREO_MODE, 3.0), (KL_STEREO_AMT, 0.5), (KL_BUS_DRIVE, 0.3), (KL_AIR, 0.5), (KL_SHIMMER, 0.4), (KL_GLITCH, 0.3)]);
         let t = std::time::Instant::now();
         let secs = 20.0;
         let _ = render(&mut e, &[36.0, 43.0, 48.0, 51.0, 55.0, 60.0, 63.0, 67.0], secs, secs);

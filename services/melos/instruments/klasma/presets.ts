@@ -5,10 +5,10 @@
 
 import { KL, KL_RV, WOB, WOB_RATES, klasmaDefaults, type KlKey } from './params';
 
-export type KlasmaCategory = 'growl' | 'wobble' | 'reese' | 'neuro' | 'vowel' | 'stab' | 'lead' | 'sub' | 'fx';
-export type KlasmaGenre = 'brostep' | 'riddim' | 'melodic-dubstep' | 'liquid' | 'neuro-dnb' | 'jump-up' | 'jungle' | 'glitch-hop' | 'breakbeat' | 'trap' | 'idm';
+export type KlasmaCategory = 'growl' | 'wobble' | 'reese' | 'neuro' | 'vowel' | 'stab' | 'lead' | 'arp' | 'glitch' | 'sub' | 'fx';
+export type KlasmaGenre = 'brostep' | 'riddim' | 'melodic-dubstep' | 'liquid' | 'neuro-dnb' | 'jump-up' | 'jungle' | 'glitch-hop' | 'breakbeat' | 'trap' | 'idm' | 'future-bass' | 'hyperpop' | 'trance' | 'house' | 'electro';
 
-export const KLASMA_CATEGORY_ORDER: KlasmaCategory[] = ['growl', 'wobble', 'reese', 'neuro', 'vowel', 'stab', 'lead', 'sub', 'fx'];
+export const KLASMA_CATEGORY_ORDER: KlasmaCategory[] = ['growl', 'wobble', 'reese', 'neuro', 'vowel', 'stab', 'lead', 'arp', 'glitch', 'sub', 'fx'];
 export const KLASMA_CATEGORY_LABELS: Record<KlasmaCategory, string> = {
   growl: 'Growls (FM & wavetable)',
   wobble: 'Wobbles',
@@ -17,12 +17,15 @@ export const KLASMA_CATEGORY_LABELS: Record<KlasmaCategory, string> = {
   vowel: 'Vowel & talking',
   stab: 'Stabs & chords',
   lead: 'Leads & screeches',
+  arp: 'Arps & plucks',
+  glitch: 'Computer glitch',
   sub: 'Subs & 808s',
-  fx: 'Ear candy (risers, impacts, sweeps)',
+  fx: 'Ear candy (risers, lasers, chirps, impacts)',
 };
 export const KLASMA_GENRE_LABELS: Record<KlasmaGenre, string> = {
   brostep: 'Brostep', riddim: 'Riddim', 'melodic-dubstep': 'Melodic dubstep', liquid: 'Liquid DnB', 'neuro-dnb': 'Neuro DnB',
   'jump-up': 'Jump-up', jungle: 'Jungle', 'glitch-hop': 'Glitch-hop', breakbeat: 'Breakbeat', trap: 'Trap / hybrid', idm: 'IDM',
+  'future-bass': 'Future bass', hyperpop: 'Hyperpop', trance: 'Trance', house: 'House', electro: 'Electro',
 };
 
 export type KlasmaMacro = 'growl' | 'wobble' | 'drive' | 'ott' | 'width' | 'space';
@@ -210,6 +213,52 @@ export const KLASMA_PRESETS: KlasmaPreset[] = [
   mk('fx-riser-crushed', 'Crushed Riser', 'fx', ['idm', 'glitch-hop'], 'Riser through the crusher — digital grit on the way up.', { ENGINE: 6, FX_MODE: 0, FX_TIME: 4, FILTER_TYPE: 5, DIST_TYPE: 3, DIST_DRIVE: 0.5, DIST_MIX: 0.6, BASS_MONO: 0 }, 60),
   mk('fx-impact-metal', 'Metal Impact', 'fx', ['neuro-dnb'], 'Impact through the comb for a clanging hit.', { ENGINE: 6, FX_MODE: 2, FX_TIME: 1.2, COMB: 0.5, COMB_RATIO: 3, FILTER_TYPE: 5, RV_MIX: 0.2 }, 36),
   mk('fx-wide-sweep', 'Haas Sweep', 'fx', ['trap', 'melodic-dubstep'], 'Sweep with Haas widening — huge on headphones, safe in mono.', { ENGINE: 6, FX_MODE: 3, FX_TIME: 2.5, FILTER_TYPE: 5, STEREO_MODE: 1, STEREO_AMT: 0.6, BASS_MONO: 0 }, 60),
+  // ── Arps & plucks (the built-in arpeggiator plays the Chord's notes over N octaves on the song grid) ──
+  mk('arp-trance-pluck', 'Trance Pluck Arp', 'arp', ['trance', 'melodic-dubstep'], 'Detuned supersaw pluck rolling a minor chord over two octaves in 16ths, with air and shimmer.', { ENGINE: 0, WT_BANK: 0, WT_POS: 0.85, UNISON: 5, DETUNE: 0.35, WIDTH: 0.8, CHORD: 3, ARP_RATE: 4, ARP_OCT: 2, ARP_MODE: 0, ARP_GATE: 0.45, CUTOFF: 0.42, RES: 0.3, FENV_AMT: 0.45, FENV_D: 0.16, SUB: 0, AIR: 0.4, SHIMMER: 0.2, STEREO_MODE: 3, STEREO_AMT: 0.5, RV_MIX: 0.22, BASS_MONO: 0 }, 60),
+  mk('arp-hyperpop-chirp', 'Hyper Chirp Arp', 'arp', ['hyperpop', 'future-bass'], 'Glassy FM blips up and down three octaves in 32nds — the bubbly hyperpop top line.', { ENGINE: 1, FM_RATIO: 2, FM_INDEX: 0.22, CHORD: 4, ARP_RATE: 8, ARP_OCT: 3, ARP_MODE: 2, ARP_GATE: 0.3, AMP_R: 0.08, CUTOFF: 0.9, SUB: 0, AIR: 0.6, SHIMMER: 0.25, STEREO_MODE: 2, STEREO_AMT: 0.5, BASS_MONO: 0 }, 72),
+  mk('arp-random-glass', 'Random Glass Arp', 'arp', ['idm', 'glitch-hop'], 'Bell-like FM picking random notes from a minor 9th in 16th triplets, with the odd glitch.', { ENGINE: 1, FM_RATIO: 3.5, FM_INDEX: 0.18, CHORD: 7, ARP_RATE: 6, ARP_OCT: 3, ARP_MODE: 3, ARP_GATE: 0.25, AMP_R: 0.2, SUB: 0, GLITCH: 0.15, GLITCH_RATE: 8, SHIMMER: 0.3, AIR: 0.3, RV_MIX: 0.25, BASS_MONO: 0 }, 72),
+  mk('arp-liquid-roll', 'Liquid Rolling Arp', 'arp', ['liquid'], 'Soft minor-7 triplet arp, warm filter, long shimmer tail for rollers.', { ENGINE: 0, WT_POS: 0.4, UNISON: 3, DETUNE: 0.2, CHORD: 5, ARP_RATE: 3, ARP_OCT: 2, ARP_MODE: 2, ARP_GATE: 0.7, CUTOFF: 0.5, FENV_AMT: 0.25, FENV_D: 0.3, SUB: 0, SHIMMER: 0.35, AIR: 0.25, RV_MIX: 0.3, BASS_MONO: 0 }, 60),
+  mk('arp-octave-bounce', 'Octave Bounce', 'arp', ['house', 'electro'], 'Root and octave bouncing in 16ths — the classic house bassline.', { ENGINE: 0, WT_POS: 0.7, CHORD: 1, ARP_RATE: 4, ARP_OCT: 1, ARP_GATE: 0.4, CUTOFF: 0.35, RES: 0.45, FENV_AMT: 0.35, FENV_D: 0.12, SUB: 0.35, DIST_DRIVE: 0.15, ...MONO }, 36),
+  mk('arp-electro-down', 'Electro Down Arp', 'arp', ['electro', 'breakbeat'], 'Major chord falling over two octaves through the hard clipper.', { ENGINE: 0, WT_BANK: 3, WT_POS: 0.5, CHORD: 4, ARP_RATE: 4, ARP_OCT: 2, ARP_MODE: 1, ARP_GATE: 0.5, CUTOFF: 0.55, FENV_AMT: 0.3, DIST_TYPE: 1, DIST_DRIVE: 0.3, SUB: 0, AIR: 0.2, BASS_MONO: 0 }, 60),
+  mk('arp-neuro-step', 'Neuro Step Arp', 'arp', ['neuro-dnb'], 'Neuro bass jumping root–fifth–octave at random in 16ths.', { ENGINE: 3, COMB: 0.45, COMB_RATIO: 2, CHORD: 2, ARP_RATE: 4, ARP_OCT: 2, ARP_MODE: 3, ARP_GATE: 0.65, CUTOFF: 0.6, DIST_DRIVE: 0.35, ...OTT(0.6), ...MONO }, 36),
+  mk('arp-sparkle-bells', 'Sparkle Bells', 'arp', ['future-bass', 'trance', 'melodic-dubstep'], 'Tiny FM bells in 16th triplets over three octaves, drenched in shimmer.', { ENGINE: 1, FM_RATIO: 3.5, FM_INDEX: 0.14, CHORD: 4, ARP_RATE: 6, ARP_OCT: 3, ARP_GATE: 0.2, AMP_R: 0.3, SUB: 0, SHIMMER: 0.55, AIR: 0.5, STEREO_MODE: 3, STEREO_AMT: 0.6, RV_MIX: 0.3, BASS_MONO: 0 }, 72),
+  mk('arp-trance-gate', 'Gated Supersaw', 'arp', ['trance', 'future-bass'], 'Seven-voice supersaw minor 9th chopped in 16ths by a square gate.', { ENGINE: 0, WT_POS: 0.9, UNISON: 7, DETUNE: 0.45, WIDTH: 1, CHORD: 7, CUTOFF: 0.75, SUB: 0, WOB_SHAPE: 4, WOB_RATE: R['1/16'], WOB_DEPTH: 1, WOB_DEST: W.AMP, WOB_RETRIG: 0, WOB_SMOOTH: 0.05, AIR: 0.5, SHIMMER: 0.25, STEREO_MODE: 3, STEREO_AMT: 0.5, RV_MIX: 0.2, BASS_MONO: 0 }, 60),
+  mk('arp-pluck-house', 'Deep Pluck Arp', 'arp', ['house'], 'Rounded sus-4 pluck in 8th triplets — deep-house stab arp.', { ENGINE: 0, WT_POS: 0.3, CHORD: 6, ARP_RATE: 3, ARP_OCT: 2, ARP_GATE: 0.35, CUTOFF: 0.4, FENV_AMT: 0.35, FENV_D: 0.14, SUB: 0, RV_MIX: 0.25, BASS_MONO: 0 }, 60),
+
+  // ── Computer glitch (KLASMA's own Glitch engine: tempo-synced repeats, pitch-up repeats, reverse, crush, gate) ──
+  mk('glitch-stutter-growl', 'Stutter Growl', 'glitch', ['brostep', 'glitch-hop'], 'FM growl that randomly repeats, reverses and crushes itself on the 16th grid.', { ENGINE: 1, FM_RATIO: 1, FM_INDEX: 0.3, FM_FEEDBACK: 0.2, CUTOFF: 0.6, WOB_SHAPE: 8, WOB_RATE: R['1/8'], WOB_DEPTH: 0.8, WOB_DEST: W.FM | W.CUTOFF, DIST_DRIVE: 0.35, GLITCH: 0.35, GLITCH_RATE: 4, ...OTT(0.7), ...MONO }),
+  mk('glitch-machine-wob', 'Machine Glitch Wob', 'glitch', ['riddim', 'idm'], 'Riddim wob chopped into 32nd-note buzz rolls and pitch-up repeats.', { ENGINE: 0, WT_BANK: 3, WT_POS: 0.5, CUTOFF: 0.45, WOB_SHAPE: 4, WOB_RATE: R['1/8'], WOB_DEPTH: 0.8, WOB_DEST: W.CUTOFF, DIST_DRIVE: 0.3, GLITCH: 0.3, GLITCH_RATE: 8, ...OTT(0.6), ...MONO }),
+  mk('glitch-broken-lead', 'Broken Lead', 'glitch', ['idm', 'hyperpop'], 'Bright saw lead that stutters and bit-crushes itself like a failing computer.', { ENGINE: 0, WT_POS: 0.9, UNISON: 3, DETUNE: 0.2, CUTOFF: 0.8, SUB: 0, GLITCH: 0.4, GLITCH_RATE: 8, AIR: 0.4, BASS_MONO: 0, ...MONO }, 72),
+  mk('glitch-sub', 'Glitch Sub', 'glitch', ['trap', 'glitch-hop'], 'Clean 808-style sub with occasional repeats and reverse sucks.', { ENGINE: 7, CUTOFF: 1, FILTER_TYPE: 5, DIST_DRIVE: 0.2, GLITCH: 0.2, GLITCH_RATE: 4, ...MONO }),
+  mk('glitch-reese-chop', 'Chopped Reese', 'glitch', ['neuro-dnb', 'jungle'], 'Wide reese cut up by 16th-note repeats and gates — rolling and broken.', { ENGINE: 2, DETUNE: 0.4, PHASER: 0.5, CUTOFF: 0.55, GLITCH: 0.3, GLITCH_RATE: 4, ...OTT(0.5), ...MONO }),
+  mk('glitch-vowel-stutter', 'Stuttering Vowel', 'glitch', ['glitch-hop', 'riddim'], 'Talking bass that stammers its vowels in 32nds.', { ENGINE: 4, VOWEL: 0.3, WOB_SHAPE: 6, WOB_RATE: R['1/4'], WOB_DEPTH: 0.8, WOB_DEST: W.VOWEL, GLITCH: 0.35, GLITCH_RATE: 8, DIST_DRIVE: 0.2, ...OTT(0.5), ...MONO }),
+  mk('glitch-data-bleeps', 'Data Bleeps', 'glitch', ['idm', 'electro'], 'The computer talking: random square tones on a 32nd-note grid. Hold a note.', { ENGINE: 6, FX_MODE: 9, FX_TIME: 2, FILTER_TYPE: 5, AMP_R: 0.05, STEREO_MODE: 1, STEREO_AMT: 0.3, RV_MIX: 0.12, BASS_MONO: 0 }, 72),
+  mk('glitch-chatter', 'Computer Chatter', 'glitch', ['idm', 'glitch-hop'], 'Faster, crushed bleeps — a machine mid-calculation.', { ENGINE: 6, FX_MODE: 9, FX_TIME: 1, FILTER_TYPE: 5, DIST_TYPE: 3, DIST_DRIVE: 0.3, DIST_MIX: 0.5, AMP_R: 0.05, BASS_MONO: 0 }, 60),
+  mk('glitch-modem', 'Modem Tones', 'glitch', ['electro', 'idm'], 'Slow band-passed bleeps in 16ths, like an old modem handshake.', { ENGINE: 6, FX_MODE: 9, FX_TIME: 4, FILTER_TYPE: 2, CUTOFF: 0.8, RES: 0.5, AMP_R: 0.05, RV_MIX: 0.15, BASS_MONO: 0 }, 84),
+  mk('glitch-broken-arp', 'Broken Arp', 'glitch', ['idm', 'hyperpop'], 'A 16th arp that keeps glitching: repeats, reverse blips and crushed steps.', { ENGINE: 1, FM_RATIO: 2, FM_INDEX: 0.2, CHORD: 5, ARP_RATE: 4, ARP_OCT: 2, ARP_MODE: 2, ARP_GATE: 0.4, SUB: 0, GLITCH: 0.3, GLITCH_RATE: 8, AIR: 0.4, RV_MIX: 0.2, BASS_MONO: 0 }, 60),
+
+  // ── Sheen: modern bright leads and chords (Air exciter + Shimmer) ──
+  mk('lead-supersaw-sheen', 'Supersaw Sheen', 'lead', ['trance', 'future-bass', 'melodic-dubstep'], 'Seven-voice supersaw with an excited top end and an octave-up shimmer tail.', { ENGINE: 0, WT_POS: 0.95, UNISON: 7, DETUNE: 0.45, WIDTH: 1, CUTOFF: 0.85, SUB: 0, AIR: 0.6, SHIMMER: 0.25, STEREO_MODE: 3, STEREO_AMT: 0.5, RV_MIX: 0.2, BASS_MONO: 0 }, 72),
+  mk('lead-future-pluck', 'Future Pluck', 'lead', ['future-bass', 'hyperpop'], 'Pitch-snapping pluck (an octave flick into each note), glassy and wide.', { ENGINE: 0, WT_POS: 0.8, UNISON: 5, DETUNE: 0.3, CUTOFF: 0.5, FENV_AMT: 0.45, FENV_D: 0.15, AMP_D: 0.35, AMP_S: 0.2, PENV_AMT: 12, PENV_TIME: 0.012, SUB: 0, AIR: 0.5, SHIMMER: 0.3, STEREO_MODE: 3, STEREO_AMT: 0.5, BASS_MONO: 0 }, 72),
+  mk('lead-hyper-saw', 'Hyper Saw', 'lead', ['hyperpop'], 'Overdriven, pitch-flicked saw with blinding air and a little glitch.', { ENGINE: 0, WT_POS: 1, UNISON: 5, DETUNE: 0.35, CUTOFF: 0.9, PENV_AMT: 7, PENV_TIME: 0.02, DIST_TYPE: 5, DIST_DRIVE: 0.4, SUB: 0, AIR: 0.75, GLITCH: 0.1, GLITCH_RATE: 8, BASS_MONO: 0 }, 72),
+  mk('lead-shimmer-bell', 'Shimmer Bell', 'lead', ['melodic-dubstep', 'future-bass', 'trance'], 'Clear FM bell whose tail climbs in octaves.', { ENGINE: 1, FM_RATIO: 3.5, FM_INDEX: 0.16, AMP_D: 1.2, AMP_S: 0, AMP_R: 0.8, SUB: 0, SHIMMER: 0.7, AIR: 0.35, RV_MIX: 0.25, BASS_MONO: 0 }, 72),
+  mk('lead-electro-square', 'Electro Square Lead', 'lead', ['electro', 'house'], 'Hollow pulse lead with a bright bite.', { ENGINE: 0, WT_BANK: 3, WT_POS: 0.3, CUTOFF: 0.7, RES: 0.3, FENV_AMT: 0.2, SUB: 0, AIR: 0.3, DIST_DRIVE: 0.15, BASS_MONO: 0, ...MONO }, 72),
+  mk('stab-future-chord', 'Future Chord', 'stab', ['future-bass'], 'Wide supersaw minor-9 chord, pumping on the beat, with air and shimmer.', { ENGINE: 5, WT_POS: 0.9, UNISON: 5, DETUNE: 0.4, WIDTH: 1, CHORD: 7, CUTOFF: 0.8, SUB: 0, WOB_SHAPE: 3, WOB_RATE: R['1/4'], WOB_DEPTH: 0.65, WOB_DEST: W.AMP, WOB_RETRIG: 0, AIR: 0.55, SHIMMER: 0.3, STEREO_MODE: 3, STEREO_AMT: 0.5, RV_MIX: 0.2, BASS_MONO: 0 }, 60),
+  mk('stab-house-chord', 'House Chord Stab', 'stab', ['house'], 'Short minor-7 organ-ish stab with a filter snap.', { ENGINE: 5, WT_POS: 0.5, CHORD: 5, CUTOFF: 0.45, FENV_AMT: 0.4, FENV_D: 0.12, AMP_D: 0.25, AMP_S: 0, AMP_R: 0.12, SUB: 0, AIR: 0.25, RV_MIX: 0.2, BASS_MONO: 0 }, 60),
+  mk('wob-future-chord', 'Future Wobble Chord', 'wobble', ['future-bass', 'melodic-dubstep'], 'Minor-9 supersaw chord wobbling in 8th triplets, bright and wide.', { ENGINE: 0, WT_POS: 0.85, UNISON: 5, DETUNE: 0.35, CHORD: 7, CUTOFF: 0.45, RES: 0.35, WOB_SHAPE: 0, WOB_RATE: R['1/8T'], WOB_DEPTH: 0.7, WOB_DEST: W.CUTOFF, SUB: 0, AIR: 0.45, SHIMMER: 0.15, STEREO_MODE: 3, STEREO_AMT: 0.4, BASS_MONO: 0 }, 48),
+  mk('growl-glassy', 'Glassy Growl', 'growl', ['melodic-dubstep', 'future-bass'], 'Formant growl polished with air and a touch of shimmer — clean enough to carry a melody.', { ENGINE: 0, WT_BANK: 1, WT_POS: 0.4, CUTOFF: 0.65, WOB_SHAPE: 8, WOB_RATE: R['1/4'], WOB_DEPTH: 0.6, WOB_DEST: W.WT_POS, DIST_DRIVE: 0.2, AIR: 0.5, SHIMMER: 0.15, ...OTT(0.6), ...MONO }),
+
+  // ── Lasers, zaps, chirps, glitter ──
+  mk('fx-zap', 'Zap', 'fx', ['brostep', 'electro', 'glitch-hop'], 'A fraction-of-a-second FM zap with a click.', { ENGINE: 6, FX_MODE: 10, FX_TIME: 0.4, FILTER_TYPE: 5, RV_MIX: 0.15, BASS_MONO: 0 }, 72),
+  mk('fx-laser-gun', 'Laser Gun', 'fx', ['brostep', 'riddim', 'hyperpop'], 'Short, bright, slightly driven pew — play it in 16ths.', { ENGINE: 6, FX_MODE: 10, FX_TIME: 0.22, FILTER_TYPE: 5, DIST_TYPE: 1, DIST_DRIVE: 0.2, AIR: 0.3, BASS_MONO: 0 }, 84),
+  mk('fx-laser-pew', 'Pew Laser', 'fx', ['electro', 'idm'], 'Quick pitch-diving laser with sheen.', { ENGINE: 6, FX_MODE: 4, FX_TIME: 0.25, FILTER_TYPE: 5, AIR: 0.3, RV_MIX: 0.15, BASS_MONO: 0 }, 84),
+  mk('fx-laser-dive', 'Dive-bomb Laser', 'fx', ['brostep', 'trap'], 'A long laser falling three octaves into the drop.', { ENGINE: 6, FX_MODE: 4, FX_TIME: 3, FILTER_TYPE: 5, SHIMMER: 0.2, RV_MIX: 0.25, BASS_MONO: 0 }, 60),
+  mk('fx-chirp', 'Chirp', 'fx', ['hyperpop', 'idm', 'future-bass'], 'A bright FM blip that shoots up four octaves.', { ENGINE: 6, FX_MODE: 8, FX_TIME: 0.4, FILTER_TYPE: 5, RV_MIX: 0.15, BASS_MONO: 0 }, 72),
+  mk('fx-robot-bird', 'Robot Bird', 'fx', ['idm', 'glitch-hop'], 'Tiny fast chirps — play them in rolls.', { ENGINE: 6, FX_MODE: 8, FX_TIME: 0.14, FILTER_TYPE: 5, SHIMMER: 0.2, BASS_MONO: 0 }, 84),
+  mk('fx-bass-chirp', 'Bass Chirp', 'fx', ['riddim', 'trap'], 'A sub-to-mid chirp for drop fills.', { ENGINE: 6, FX_MODE: 8, FX_TIME: 0.8, FILTER_TYPE: 5, DIST_DRIVE: 0.25 }, 36),
+  mk('fx-glitter', 'Glitter', 'fx', ['future-bass', 'trance', 'melodic-dubstep'], 'Random high pings scattered across the stereo field. Hold a note under a chorus.', { ENGINE: 6, FX_MODE: 11, FX_TIME: 1, FILTER_TYPE: 5, SHIMMER: 0.5, AIR: 0.4, RV_MIX: 0.25, BASS_MONO: 0 }, 72),
+  mk('fx-star-dust', 'Star Dust', 'fx', ['future-bass', 'hyperpop'], 'Dense glitter with a long shimmer tail.', { ENGINE: 6, FX_MODE: 11, FX_TIME: 0.3, FILTER_TYPE: 5, SHIMMER: 0.65, AIR: 0.5, RV_MIX: 0.3, BASS_MONO: 0 }, 72),
+  mk('fx-sparkle-riser', 'Sparkle Riser', 'fx', ['future-bass', 'trance'], 'Four-bar riser with heavy air and shimmer on top.', { ENGINE: 6, FX_MODE: 0, FX_TIME: 6.9, FILTER_TYPE: 5, AIR: 0.7, SHIMMER: 0.5, STEREO_MODE: 3, STEREO_AMT: 0.6, RV_MIX: 0.2, BASS_MONO: 0 }, 60),
 ];
 
 export const DEFAULT_KLASMA_PRESET = KLASMA_PRESETS[0];

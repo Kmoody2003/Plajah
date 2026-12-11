@@ -789,6 +789,14 @@ pub const KL_STEREO_AMT: u32 = 68;   // 0..1
 pub const KL_BASS_MONO: u32 = 69;    // Hz below which the bus is mono (0 = off)
 pub const KL_BUS_DRIVE: u32 = 70;    // 0..1 bus saturation
 pub const KL_BUS_CLIP: u32 = 71;     // >0.5 = soft clipper at −0.3 dBFS
+pub const KL_ARP_RATE: u32 = 72;     // arpeggiator steps per beat (0 = off; 2 = 1/8, 3 = 1/8T, 4 = 1/16, 6 = 1/16T, 8 = 1/32)
+pub const KL_ARP_MODE: u32 = 73;     // 0 up, 1 down, 2 up-down, 3 random
+pub const KL_ARP_OCT: u32 = 74;      // 1..4 octaves
+pub const KL_ARP_GATE: u32 = 75;     // 0.05..1 of each step sounding (short = pluck, 1 = legato)
+pub const KL_AIR: u32 = 76;          // 0..1 bus exciter: the bright top-end sheen
+pub const KL_SHIMMER: u32 = 77;      // 0..1 octave-up shimmer tail
+pub const KL_GLITCH: u32 = 78;       // 0..1 chance per step of a computer glitch (repeat, pitch-up repeat, reverse, crush, gate)
+pub const KL_GLITCH_RATE: u32 = 79;  // glitch steps per beat (2 = 1/8, 4 = 1/16, 8 = 1/32)
 
 pub const MAX_PARAM_ID: usize = 3400;
 

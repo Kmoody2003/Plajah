@@ -8,8 +8,13 @@ import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine
 import { syncPadWithTrack } from '../../../../services/melos/beats/instrumentFactory';
 import {
   KL,
+  ARP_RATES,
+  GLITCH_RATES,
+  KLASMA_ARP_MODES,
   KLASMA_BANKS,
+  KLASMA_CHORDS,
   KLASMA_DISTS,
+  KLASMA_FX_MODES,
   KLASMA_ENGINES,
   KLASMA_FILTERS,
   KLASMA_STEREO,
@@ -307,6 +312,46 @@ export const KlasmaPanel: React.FC<Props> = ({ doc, track, onMutate, onClose, em
             {knob('Smooth', KL.WOB_SMOOTH, 0.1)}
             {knob('Phaser', KL.PHASER, 0, 0, 1, '#C084FC')}
             {knob('Comb', KL.COMB, 0, 0, 1, '#C084FC')}
+          </div>
+        </div>
+
+        {/* Arp, chords and ear candy */}
+        <div className="p-3 rounded-xl border border-white/10 bg-white/[0.02] flex flex-col gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="text-[9px] uppercase tracking-[0.16em] text-white/40">Arp</span>
+            <div className="flex gap-1 flex-wrap">
+              {(Object.keys(ARP_RATES) as (keyof typeof ARP_RATES)[]).map((k) => (
+                <button key={k} type="button" onClick={() => setParam(KL.ARP_RATE, ARP_RATES[k])} className="h-6 px-2 rounded-md text-[10px] border" style={chip(Math.abs(p(KL.ARP_RATE, 0) - ARP_RATES[k]) < 0.01)}>{k}</button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {select('Chord / arp notes', KL.CHORD, KLASMA_CHORDS)}
+            {select('Arp order', KL.ARP_MODE, KLASMA_ARP_MODES)}
+            {select('Ear-candy FX', KL.FX_MODE, KLASMA_FX_MODES)}
+          </div>
+          <div className="grid grid-cols-4 gap-3 justify-items-center">
+            {knob('Octaves', KL.ARP_OCT, 1, 1, 4, '#22D3EE')}
+            {knob('Gate', KL.ARP_GATE, 0.5, 0.05, 1, '#22D3EE')}
+            {knob('FX time', KL.FX_TIME, 2, 0.1, 16)}
+            {knob('Pitch env', KL.PENV_AMT, 0, -48, 48)}
+          </div>
+        </div>
+
+        {/* Sheen + glitch */}
+        <div className="p-3 rounded-xl border border-white/10 bg-white/[0.02] flex flex-col gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="text-[9px] uppercase tracking-[0.16em] text-white/40">Sheen &amp; glitch</span>
+            <div className="flex gap-1 flex-wrap">
+              {(Object.keys(GLITCH_RATES) as (keyof typeof GLITCH_RATES)[]).map((k) => (
+                <button key={k} type="button" onClick={() => setParam(KL.GLITCH_RATE, GLITCH_RATES[k])} className="h-6 px-2 rounded-md text-[10px] border" style={chip(Math.abs(p(KL.GLITCH_RATE, 4) - GLITCH_RATES[k]) < 0.01)}>{k}</button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3 justify-items-center">
+            {knob('Air', KL.AIR, 0, 0, 1, '#FDE68A')}
+            {knob('Shimmer', KL.SHIMMER, 0, 0, 1, '#A5B4FC')}
+            {knob('Glitch', KL.GLITCH, 0, 0, 1, '#F472B6')}
           </div>
         </div>
 

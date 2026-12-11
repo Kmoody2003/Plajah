@@ -11,6 +11,7 @@ export const KL_OFF = {
   DIST_TYPE: 45, DIST_DRIVE: 46, DIST_MIX: 47, GLIDE: 48, MONO: 49, LEVEL: 50, FX_MODE: 51, FX_TIME: 52, PHASER: 53, DRIFT: 54,
   COMB: 55, COMB_RATIO: 56, CHORD: 57, VEL_SENS: 58, WOB_RETRIG: 59, OTT_DEPTH: 60, OTT_TIME: 61, OTT_UP: 62, OTT_DOWN: 63,
   OTT_GAIN: 64, OTT_XLO: 65, OTT_XHI: 66, STEREO_MODE: 67, STEREO_AMT: 68, BASS_MONO: 69, BUS_DRIVE: 70, BUS_CLIP: 71,
+  ARP_RATE: 72, ARP_MODE: 73, ARP_OCT: 74, ARP_GATE: 75, AIR: 76, SHIMMER: 77, GLITCH: 78, GLITCH_RATE: 79,
 } as const;
 
 export type KlKey = keyof typeof KL_OFF;
@@ -24,7 +25,11 @@ export const KLASMA_BANKS = ['Analog', 'Growl', 'Metal', 'Digital', 'Vocal', 'Ha
 export const KLASMA_FILTERS = ['LP 24', 'LP 12', 'Band-pass', 'High-pass', 'Notch', 'Off'] as const;
 export const KLASMA_WOB_SHAPES = ['Sine', 'Triangle', 'Saw down', 'Saw up', 'Square', 'Sample & hold', 'Smooth random', 'Steps', 'Wub'] as const;
 export const KLASMA_DISTS = ['Soft', 'Hard', 'Fold', 'Crush', 'Rectify', 'Tube'] as const;
-export const KLASMA_FX_MODES = ['Riser', 'Downlifter', 'Impact', 'Sweep', 'Laser', 'Reverse swell', 'Drop', 'Siren'] as const;
+export const KLASMA_FX_MODES = ['Riser', 'Downlifter', 'Impact', 'Sweep', 'Laser', 'Reverse swell', 'Drop', 'Siren', 'Chirp', 'Data bleeps', 'Zap', 'Glitter'] as const;
+export const KLASMA_ARP_MODES = ['Up', 'Down', 'Up–down', 'Random'] as const;
+/** Arp and glitch rates, in steps per beat. */
+export const ARP_RATES = { Off: 0, '1/8': 2, '1/8T': 3, '1/16': 4, '1/16T': 6, '1/32': 8 } as const;
+export const GLITCH_RATES = { '1/8': 2, '1/16': 4, '1/32': 8 } as const;
 export const KLASMA_CHORDS = ['Single', 'Octave', 'Fifth', 'Minor', 'Major', 'Minor 7', 'Sus 4', 'Minor 9'] as const;
 export const KLASMA_STEREO = ['Off', 'Haas', 'Mid / side', 'Dimension'] as const;
 
@@ -46,5 +51,6 @@ export const klasmaDefaults = (): Record<number, number> => ({
   [KL.PHASER]: 0, [KL.DRIFT]: 0, [KL.COMB]: 0, [KL.COMB_RATIO]: 1, [KL.CHORD]: 0, [KL.VEL_SENS]: 0.3, [KL.WOB_RETRIG]: 1,
   [KL.OTT_DEPTH]: 0, [KL.OTT_TIME]: 0.5, [KL.OTT_UP]: 1, [KL.OTT_DOWN]: 1, [KL.OTT_GAIN]: 0, [KL.OTT_XLO]: 120, [KL.OTT_XHI]: 2500,
   [KL.STEREO_MODE]: 0, [KL.STEREO_AMT]: 0, [KL.BASS_MONO]: 120, [KL.BUS_DRIVE]: 0, [KL.BUS_CLIP]: 1,
+  [KL.ARP_RATE]: 0, [KL.ARP_MODE]: 0, [KL.ARP_OCT]: 1, [KL.ARP_GATE]: 0.5, [KL.AIR]: 0, [KL.SHIMMER]: 0, [KL.GLITCH]: 0, [KL.GLITCH_RATE]: 4,
   [KL_RV.SIZE]: 0.4, [KL_RV.DECAY]: 0.35, [KL_RV.DIFFUSION]: 0.7, [KL_RV.MIX]: 0,
 });

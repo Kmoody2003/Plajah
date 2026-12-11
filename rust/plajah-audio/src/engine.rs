@@ -924,7 +924,7 @@ impl Engine {
         }
         if KlasmaRack::active(params) {
             if let Some(kr) = klasma.as_deref_mut() {
-                kr.process(scratch, frames, nch, params);
+                kr.process(scratch, frames, nch, params, bps, beats);
             }
         }
         if LyraRack::active(params) {

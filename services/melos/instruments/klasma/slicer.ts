@@ -93,7 +93,7 @@ export interface SlicerProgram {
   fx?: SlicerFx[];
 }
 
-export type SlicerCategory = 'stutter' | 'rearrange' | 'tape' | 'granular' | 'gate' | 'timeshift' | 'fx' | 'resample';
+export type SlicerCategory = 'stutter' | 'glitch' | 'rearrange' | 'tape' | 'granular' | 'gate' | 'timeshift' | 'fx' | 'resample';
 
 interface SlExports {
   memory: WebAssembly.Memory;
