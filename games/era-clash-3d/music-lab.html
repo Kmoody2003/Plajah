@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Era Clash 3D · Music lab</title>
+<style>
+  :root { color-scheme: dark; --bg: #020202; --glass: rgba(255,255,255,0.05); --line: rgba(255,255,255,0.1); --dim: rgba(255,255,255,0.55); --live: #e05ad0; --fixed: #7fc4ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: #eee; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  .sub { color: var(--dim); margin: 0 0 20px; }
+  .card { background: var(--glass); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; backdrop-filter: blur(12px); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { background: rgba(255,255,255,0.07); color: #eee; border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; font: inherit; cursor: pointer; }
+  button:hover { background: rgba(255,255,255,0.12); }
+  button.on { background: #eee; color: #020202; border-color: #eee; }
+  button.big { padding: 12px 26px; font-weight: 600; }
+  label { color: var(--dim); font-size: 13px; }
+  input[type=range] { width: 220px; accent-color: #eee; }
+  .val { min-width: 42px; display: inline-block; text-align: right; font-variant-numeric: tabular-nums; }
+  .mode { font-size: 18px; font-weight: 600; }
+  .mode.fixed { color: var(--fixed); } .mode.live { color: var(--live); }
+  .bar { position: relative; height: 26px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .zone { position: absolute; top: 0; bottom: 0; background: rgba(127,196,255,0.18); border-left: 1px solid var(--fixed); border-right: 1px solid var(--fixed); }
+  .needle { position: absolute; top: -2px; bottom: -2px; width: 3px; background: #fff; border-radius: 2px; }
+  .target { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.35); }
+  .meters { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+  .meter { text-align: center; }
+  .meter .tube { height: 110px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); border-radius: 8px; position: relative; overflow: hidden; }
+  .meter .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--live); transition: height 0.08s linear; }
+  .meter.fx .fill { background: var(--fixed); }
+  .meter .unity { position: absolute; left: 0; right: 0; height: 1px; background: rgba(255,255,255,0.4); }
+  .meter b { display: block; margin-top: 6px; font-weight: 500; } .meter span { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .timeline { display: flex; gap: 3px; height: 64px; position: relative; }
+  .sec { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid transparent; display: flex; align-items: flex-end; padding: 4px 5px; font-size: 11px; color: rgba(255,255,255,0.85); }
+  .sec.cur { border-color: #fff; }
+  .sec .play { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; }
+  .sec .nm { position: relative; z-index: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log { font: 12px/1.6 ui-monospace, Consolas, monospace; color: var(--dim); max-height: 150px; overflow: auto; }
+  .log .j { color: var(--live); }
+  .muted { color: var(--dim); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } .meters { grid-template-columns: repeat(5, 1fr); gap: 6px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Era Clash 3D · Music lab</h1>
+  <p class="sub">The game's own music director (src/music.ts) with the fight faked by sliders. Near the state's normal tension you hear the fixed score as written; push it away and the live layers take over and the phrase order follows the tension.</p>
+
+  <div class="card row" id="startCard"><button class="big" id="start">Start the music</button><span class="muted">Headphones help: the layers move under the melody.</span></div>
+
+  <div class="card">
+    <div class="row" id="states"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="row" style="margin-bottom:10px"><label style="width:120px">Foes on the hero</label><input type="range" id="foes" min="0" max="6" step="1" value="0" /><span class="val" id="foesV">0</span></div>
+      <div class="row" style="margin-bottom:10px"><label style="width:120px">Hero health</label><input type="range" id="hp" min="0" max="100" step="1" value="100" /><span class="val" id="hpV">100%</span></div>
+      <div class="row"><label style="width:120px"><input type="checkbox" id="direct" /> Set tension directly</label><input type="range" id="tens" min="0" max="100" step="1" value="30" disabled /><span class="val" id="tensV">0.30</span></div>
+      <p class="muted" style="margin:10px 0 0;font-size:12px">On the road, staying calm (no foes) for 20 s and then 40 s lowers the tension by itself.</p>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px"><span>Now playing</span><span class="mode fixed" id="mode">—</span></div>
+      <div class="bar" id="bar"><div class="zone" id="zone"></div><div class="target" id="target"></div><div class="needle" id="needle"></div></div>
+      <div class="row" style="justify-content:space-between;margin-top:6px;font-size:12px" ><span class="muted">calm 0</span><span id="tensRead" class="muted"></span><span class="muted">1 desperate</span></div>
+      <p class="muted" style="margin:8px 0 0;font-size:12px">Blue band: the state's normal tension ± the dead zone (fixed score). White line: tension now.</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><span>Mix</span><span class="muted" id="cueName"></span></div>
+    <div class="meters" id="meters"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><span>Phrases (4-bar sections, colour = energy)</span><span class="muted" id="secName"></span></div>
+    <div class="timeline" id="timeline"></div>
+  </div>
+
+  <div class="card"><div style="margin-bottom:6px">What happened</div><div class="log" id="log"></div></div>
+</main>
+<script type="module" src="/src/musicLab.ts"></script>
+</body>
+</html>

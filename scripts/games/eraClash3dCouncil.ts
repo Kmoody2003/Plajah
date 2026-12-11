@@ -14,7 +14,7 @@ import { reviewWithCouncil, seatById } from '../../services/melos/council/signat
 
 export const BRIEFS: Record<string, { style: string; form: string }> = {
   '3d-explore': {
-    style: 'title: Otsu-no-ura Road\ncinematic game score, ambient travel, koto, shamisen, shakuhachi, soft taiko, harp, cello, D minor, 72 bpm',
+    style: 'title: Otsu-no-ura Road\ncinematic game score, ambient travel, koto, lead koto, shamisen, soft taiko, harp, cello, D minor, 72 bpm',
     form: '[Intro | 2 bars | pp]\n[Theme | 8 bars | p]\n[Development | 8 bars | mp]\n[Interlude | 4 bars | pp]\n[Theme | 8 bars | mp]\n[Outro | 4 bars | p]',
   },
   '3d-combat': {

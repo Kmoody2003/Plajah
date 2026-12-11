@@ -5,6 +5,8 @@
 //   npx vite --config eraclash-score-lab.vite.config.mjs  ->  http://127.0.0.1:3243/eraclash-score-lab.html
 //   ?cues=title,japan   only these cues        ?auto=1   start bouncing on load     ?stems=soma   only these stems
 //   ?studio=eraclash-japan   open that project in Chora Studio (BeatsRoom, signed out) the way the game does
+//   ?stems=bed,lead,drive   3D score cues with `layers`: the adaptive layer stems (<cue>-bed/-lead/-drive; with the
+//                      SOMA stem as drums they sum to the music + soma mix), cut by buildEraClashAudio.ts layers3d
 //   ?solo=shaku,koto   instead of the stems, bounce each named instrument track alone (<cue>-solo-<role>), for
 //                      listening checks on one voice (3D score cues: the role keys in eraClash3dScore.ts voices)
 //
@@ -18,7 +20,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { buildEraClashGrooveDoc, eraClashProjects } from './services/melos/eraClashChoraProjects';
 import { buildEraClash3dGrooveDoc, buildEraClash3dStingerDoc, eraClash3dProjects, isEraClash3dProjectId, ERA_CLASH_3D_STINGERS } from './services/melos/eraClash3dChoraProjects';
-import { buildScore3dGrooveDoc, score3dProjects, score3dCue } from './services/melos/eraClash3dScore';
+import { buildScore3dGrooveDoc, score3dProjects, score3dCue, layerOf, SCORE_LAYERS } from './services/melos/eraClash3dScore';
 import { renderGroove } from './services/melos/beats/render';
 import type { GrooveDoc } from './services/melos/beats/grooveDoc';
 import { playDrumSynthHit } from './services/melos/beats/engine/drumSynthVoice';
@@ -41,15 +43,23 @@ async function warmDrumHits(doc: GrooveDoc): Promise<void> {
   void ac.close();
 }
 
-type Stem = 'music' | 'kit' | 'soma' | `solo-${string}`;
+type Stem = 'music' | 'kit' | 'soma' | 'bed' | 'lead' | 'drive' | `solo-${string}`;
 const STEMS: Stem[] = ['music', 'kit', 'soma'];
 
 /** A copy of the project with only one stem's tracks audible. */
-function stemDoc(doc: GrooveDoc, stem: Stem): GrooveDoc {
+function stemDoc(doc: GrooveDoc, stem: Stem, cueId = ''): GrooveDoc {
   const d: GrooveDoc = JSON.parse(JSON.stringify(doc));
+  const sc = score3dCue(cueId);
+  if (sc && (SCORE_LAYERS as readonly string[]).includes(stem)) {
+    for (const t of d.arrangement) {
+      const role = /_trk_(.+)$/.exec(t.id)?.[1];
+      t.mute = !(t.kind === 'instrument' && !t.padOwned && t.songGroup === undefined && role !== undefined && layerOf(sc, role) === stem);
+    }
+    return d;
+  }
   if (stem.startsWith('solo-')) {
     const role = stem.slice(5);
-    for (const t of d.arrangement) t.mute = !(t.kind === 'instrument' && !t.padOwned && t.songGroup === undefined && t.id.endsWith(`_trk_${role}`));
+    for (const t of d.arrangement) t.mute = !(t.kind === 'instrument' && !t.padOwned && t.songGroup === undefined && (t.id.endsWith(`_trk_${role}`) || t.id.includes(`_trk_${role}-`)));
     return d;
   }
   for (const t of d.arrangement) {
@@ -83,21 +93,21 @@ function App() {
     window.eraClashLab!.done = false;
     const jobs: { cueId: string; doc: GrooveDoc; stems: Stem[] }[] = all.filter((x) => !cues?.length || cues.includes(x.cueId)).map((p) => (
       score3dCue(p.cueId)
-        ? { cueId: p.cueId, doc: buildScore3dGrooveDoc(p.cueId, 'eraclash-lab'), stems: (score3dCue(p.cueId)!.drums.length ? ['music', 'soma'] : ['music']) as Stem[] }
+        ? { cueId: p.cueId, doc: buildScore3dGrooveDoc(p.cueId, 'eraclash-lab'), stems: (score3dCue(p.cueId)!.drums.length ? ['music', 'soma', ...(score3dCue(p.cueId)!.layers ? SCORE_LAYERS : [])] : ['music']) as Stem[] }
         : isEraClash3dProjectId(p.id)
         ? { cueId: p.cueId, doc: buildEraClash3dGrooveDoc(p.id, 'eraclash-lab'), stems: ['music', 'soma'] as Stem[] }
         : { cueId: p.cueId, doc: buildEraClashGrooveDoc(p.id, 'eraclash-lab'), stems: STEMS }));
     if (cues?.includes('taiko')) for (const id of ERA_CLASH_3D_STINGERS) jobs.push({ cueId: `sting-${id}`, doc: buildEraClash3dStingerDoc(id), stems: ['soma'] });
     for (const { cueId, doc, stems } of jobs) {
       const p = { cueId };
-      const soloStems = solo?.length ? solo.filter((r) => doc.arrangement.some((t) => t.id.endsWith(`_trk_${r}`))).map((r) => `solo-${r}` as Stem) : null;
+      const soloStems = solo?.length ? solo.filter((r) => doc.arrangement.some((t) => t.id.endsWith(`_trk_${r}`) || t.id.includes(`_trk_${r}-`))).map((r) => `solo-${r}` as Stem) : null;
       if (!soloStems) await warmDrumHits(doc);
       for (const stem of soloStems ?? stems.filter((s) => !only?.length || only.includes(s))) {
         const r: Row = { cue: p.cueId, stem, status: 'rendering' };
         push(r);
         const t0 = performance.now();
         try {
-          const res = await renderGroove(stemDoc(doc, stem), [], { range: 'song', bitDepth: 24 });
+          const res = await renderGroove(stemDoc(doc, stem, cueId), [], { range: 'song', bitDepth: 24 });
           if (!res) throw new Error('nothing to render');
           const b = res.buffer;
           let pk = 0, ss = 0;

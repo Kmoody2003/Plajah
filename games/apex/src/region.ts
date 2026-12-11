@@ -43,6 +43,7 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { CarProbe, type CarProbeGpuKit } from './carProbe';
 import { TreeOcclusion, grassBlocks } from './treeOcclusion';
 import { MatrixFreezer } from './matrixFreeze';
+import { superiorRangeLap } from './superiorLap';
 import { carvePads, type Pad } from './pads';
 import { groundU, loadGroundArrays } from './groundArrays';
 import { buildYards, type YardData } from './yards';
@@ -114,6 +115,9 @@ import {
 } from './roadGrade';
 import { auditRoadEdges, type EdgeRoad } from './civil/edgeAudit';
 import { planVerges, vergeSection } from './civil/roadVerge';
+import { planCurveSigns, auditCurves, type SharpCurve } from './civil/curveSigns';
+import { joinRoadEnds, type JoinRoad } from './civil/roadJoin';
+import { curveSignMeshes, type PlacedSign } from './curveSignMeshes';
 import { roadLineIndex, layRailRuns, auditRails, type InsideRoad, type RoadLine, type RailPoint } from './civil/guardrail';
 import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
@@ -2339,6 +2343,96 @@ function ensureRoadHash(): Map<number, number[]> {
   roadHash = h;
   return h;
 }
+// ---------- the roads' footprint: carriageway, shoulders and the verges' gravel of every road as built ----------
+// (the centreline points above are 10-20 m apart on the scenic roads, so "6.5 m from the nearest point" let grass and shrubs grow in the middle of the road
+// between two of them; this is each road's segments with its own width.) The final network once it exists (the minimap's and the audit's), with the
+// circuits, the coastal highway and the cliff raceway's engineered line.
+let roadFoot: { grid: Map<number, number[]>; seg: number[] } | null = null;
+/** review switches (dev only): ?footkeep=0 grows and builds as before (no keep-out on the roads' footprint), ?roadjoin=0 leaves the road ends unjoined,
+ *  ?curvesigns=0 puts up no curve signs: the audits then measure the world as it was */
+const DEV_Q = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
+const FOOT_KEEP = DEV_Q?.get('footkeep') !== '0';
+const RF = 32;
+function ensureRoadFoot(): NonNullable<typeof roadFoot> {
+  if (roadFoot) return roadFoot;
+  const grid = new Map<number, number[]>(), seg: number[] = [];
+  const line = (pts: number[][], ext: number, closed = false, drive = false): void => {
+    const n = pts.length;
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const a = pts[i], b = pts[(i + 1) % n], si = seg.length;
+      seg.push(a[0], a[1], b[0], b[1], ext, drive ? 1 : 0);
+      for (let cx = Math.floor((Math.min(a[0], b[0]) - ext) / RF); cx <= Math.floor((Math.max(a[0], b[0]) + ext) / RF); cx++)
+        for (let cz = Math.floor((Math.min(a[1], b[1]) - ext) / RF); cz <= Math.floor((Math.max(a[1], b[1]) + ext) / RF); cz++) { const k = cx * 65536 + cz; const l = grid.get(k); if (l) l.push(si); else grid.set(k, [si]); }
+    }
+  };
+  if (finalRoads) for (const r of finalRoads) { const half = r.half ?? ROAD_HALF[r.cls] ?? 3.6; line(r.pts, r.city ? half + 0.6 : r.cls === 'drive' ? half + 0.3 : half + 2.2, false, r.cls === 'drive'); }
+  else {
+    for (const r of scenicData) line(r.xz, r.half + 2.2);
+    for (const r of hiddenData) line(r.xz, r.half + 2.2);
+    for (const r of countryNet?.roads ?? []) line(r.xz, (r.half ?? (r.kind === 'paved' ? 3.6 : r.kind === 'drive' ? 2 : 2.6)) + 2.2, false, r.kind === 'drive');
+  }
+  for (const [id, c] of Object.entries(meta.circuits)) if (c?.xz?.length > 1) line(c.xz, (id === 'pinewood_rally_stage' ? 4 : id === 'great_lakes_cliff_raceway' ? 7 : 6) + 1.6, CLOSED_CIRCUITS.has(id));
+  if (cliffDesign) line(cliffDesign.pts.map((q) => [q.x, q.z]), TRACK_HALF + 1.6, true);
+  if (meta.coastal_highway?.xz) line(meta.coastal_highway.xz, 6.4 + 2.2);
+  roadFoot = { grid, seg };
+  return roadFoot;
+}
+/** on a road's footprint (carriageway + shoulders, `pad` metres more), or on the verges' gravel: nothing grows or is built there. `noDrives`: a
+ *  driveway doesn't count (it runs up to its own house or barn by design) */
+function onRoadFoot(x: number, z: number, pad = 0, noDrives = false): boolean {
+  const f = ensureRoadFoot(), l = f.grid.get(Math.floor(x / RF) * 65536 + Math.floor(z / RF));
+  if (l) for (const si of l) {
+    if (noDrives && f.seg[si + 5]) continue;
+    const ax = f.seg[si], az = f.seg[si + 1], ex = f.seg[si + 2] - ax, ez = f.seg[si + 3] - az, L2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / L2));
+    if (Math.hypot(ax + ex * t - x, az + ez * t - z) < f.seg[si + 4] + pad) return true;
+  }
+  return !!vergeGravelAt?.(x, z) || !!runoffAt?.(x, z);
+}
+let allTreePts: number[][] = [];
+/**
+ * Nothing grows or is built on a road (carriageway, shoulders, the verges' gravel, a bend's run-off), over the final network:
+ *  - trees: every forest and verge tree on a road's footprint;
+ *  - plants: every streamed grass blade, fern, shrub and rock around the camera on one;
+ *  - grassAllowed: points on every road (every 10 m: the centre, both edges and both shoulders) where the vegetation's own rule would let a plant grow;
+ *  - buildings: buildings (the city's, the towns', the farms', the stations and depots) standing on a road.
+ */
+function footprintAudit(examples = 12): Record<string, unknown> {
+  const ex: unknown[] = [], note = (k: string, x: number, z: number, extra: Record<string, unknown> = {}): void => { if (ex.length < examples) ex.push({ k, x: Math.round(x), z: Math.round(z), ...extra }); };
+  let trees = 0, plants = 0, plantsSeen = 0, grassAllowed = 0, treeAllowed = 0, probes = 0;
+  for (const p of allTreePts) if (onRoadFoot(p[0], p[1], 0)) { trees++; note('tree', p[0], p[1]); }
+  const bySp: Record<string, number> = {};
+  vegetation?.eachPlant((x, z, sp) => { plantsSeen++; if (onRoadFoot(x, z, 0)) { plants++; bySp[sp] = (bySp[sp] ?? 0) + 1; note('plant', x, z, { sp }); } });
+  for (const r of finalRoads ?? []) {
+    if (r.city || r.cls === 'drive') continue;
+    const half = r.half ?? ROAD_HALF[r.cls] ?? 3.6;
+    for (let i = 0; i + 1 < r.pts.length; i++) {
+      const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], L = Math.hypot(bx - ax, bz - az); if (L < 0.5) continue;
+      const tx = (bx - ax) / L, tz = (bz - az) / L;
+      for (let s = 0; s < L; s += 10) for (const d of [0, half - 0.3, -(half - 0.3), half + 1.5, -(half + 1.5)]) {
+        const x = ax + tx * s - tz * d, z = az + tz * s + tx * d; probes++;
+        if (grassOk(x, z)) { grassAllowed++; note('grass-ok', x, z, { road: r.id, d }); }
+        if (vegOk(x, z, 0)) { treeAllowed++; note('tree-ok', x, z, { road: r.id, d }); }
+      }
+    }
+  }
+  // buildings: their footprint, 0.5 m in from the walls, sampled every 2 m
+  let buildings = 0, checked = 0;
+  const box = (kind: string, x: number, z: number, hw: number, hd: number, c: number, s: number): void => {
+    checked++;
+    const iw = Math.max(0, hw - 0.5), id = Math.max(0, hd - 0.5);
+    for (let u = -iw; u <= iw + 1e-6; u += Math.max(1, iw / Math.ceil(iw / 2))) for (let v = -id; v <= id + 1e-6; v += Math.max(1, id / Math.ceil(id / 2))) {
+      const px = x + u * c + v * s, pz = z - u * s + v * c;
+      if (onRoadFoot(px, pz, 0, true)) { buildings++; note(kind, x, z, { hw, hd }); return; }
+    }
+  };
+  worldPhys.eachBox('building', (x, z, hw, hd, c, s) => box('building', x, z, hw, hd, c, s));
+  const seen = new Set<CityItem>();
+  for (const l of colGrid.values()) for (const it of l) { if (seen.has(it)) continue; seen.add(it); box('city', it.bx ?? it.x, it.bz ?? it.z, it.w / 2, it.d / 2, Math.cos(it.rotY), Math.sin(it.rotY)); }
+  const st = simLayer?.rail?.buildings ?? [];
+  return { trees, treesChecked: allTreePts.length, plants, plantsSeen, plantsBySpecies: bySp, probes, grassAllowed, treeAllowed, buildings, buildingsChecked: checked, stations: st.length, stationsMoved: st.filter((b) => b.moved).length, examples: ex };
+}
+/** the road footprint changed (the final network, the verges): rebuild it and let the streamed vegetation grow again under the new rule */
+function resetRoadFoot(): void { roadFoot = null; vegetation?.regrow(); }
 /** distance (m) from x,z to the nearest course centreline or highway, capped at 2*RH */
 function roadDist(x: number, z: number): number {
   const h = ensureRoadHash();
@@ -2363,7 +2457,7 @@ function paintedRoad(x: number, z: number, pad: number, walk = false): boolean {
 }
 /** may a tree or grass stand here? `clear`: metres kept from any course centreline */
 function growable(x: number, z: number, clear: number, pad: number, walk = true): boolean {
-  return hAt(x, z) > 1.2 && roadDist(x, z) > clear && !paintedRoad(x, z, pad, walk);
+  return hAt(x, z) > 1.2 && roadDist(x, z) > clear && !paintedRoad(x, z, pad, walk) && !(FOOT_KEEP && onRoadFoot(x, z, Math.max(0, clear - 6.5)));
 }
 /** may anything grow here: not on or beside any road we draw (the old street mask, the country roads, zone streets, highways, the shoreline highway, the bridges, the industrial circuit) */
 /** inside a built zone drawn in the editor (the satellite's forest there is not ours): the forest point list is ignored, street trees and parks are placed by tools/detail_zones.py */
@@ -2379,6 +2473,7 @@ function inBuiltZone(x: number, z: number): boolean {
 }
 function vegOk(x: number, z: number, extra = 0): boolean {
   if (extra === 0 && !growable(x, z, 6.5, 2.5, true)) return false;
+  if (FOOT_KEEP && onRoadFoot(x, z, 1 + extra)) return false;                                     // a tree's trunk and crown clear of every road as built
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.6 + extra) || countryScenes.dirtNear(x, z, 0.9 + extra))) return false;
   if (bridgeNear && bridgeNear(x, z, 13 + extra)) return false;
   if (indNear && indNear(x, z, 10 + extra)) return false;
@@ -2398,6 +2493,7 @@ function vegOk(x: number, z: number, extra = 0): boolean {
 function grassOk(x: number, z: number): boolean {
   if (hAt(x, z) <= 1.55) return false;
   if (paintedRoad(x, z, 0.45, true)) return false;
+  if (FOOT_KEEP && onRoadFoot(x, z, 0.3)) return false;                                            // no blade, fern or shrub on any road's carriageway, shoulder or verge gravel
   if (venues && venues.surfaceAt(x, z)) return false;                                // nor grass on its track, floor or sand
   if (wild && wild.grassBlocked(x, z, hAt(x, z))) return false;                       // on a motor trail's ruts or under marsh water
   if (air && air.paving(x, z)) return false;
@@ -2478,6 +2574,7 @@ async function buildForest(): Promise<void> {
   // Combine forest + verge into ONE single card set & ONE single EzTreeField (cuts forest draw calls in half with zero visual change!)
   addTreeCards(forestGroup, list.concat(vlist), true);
   const combinedTreePts = pts.concat(verge);
+  allTreePts = combinedTreePts;
   const tf = mkTrees(combinedTreePts, hAt, () => exag, true);
   if (USE_WEBGPU && perfTier !== 'high') tf.setQuality(perfTier === 'low' ? 0.58 : 0.76);
   forestGroup.add(tf.group); treeFields.push(tf);
@@ -5673,7 +5770,8 @@ function buildFurniture(): void {
     if (simLayer) scene.remove(simLayer.group);
     const gcx = meta.circuits.ironport_grand_circuit as { xz?: number[][]; y?: number[] } | undefined;
     const inCircuit = gcx?.xz ? makeCorridor(smoothClosedPath(gcx.xz, gcx.y, 12, 6).xz.map((p) => ({ x: p[0], z: p[1] }))) : null;
-    simLayer = new SimLayer(simPlan, { ground: (x, z) => meshH(x, z), carGround: (x, z) => groundH(x, z), water: (x, z) => hAt(x, z) < 2.5, keepOut: (x, z) => paintedRoad(x, z, 0.5) || !!inCircuit?.(x, z, 7.6) });
+    simLayer = new SimLayer(simPlan, { ground: (x, z) => meshH(x, z), carGround: (x, z) => groundH(x, z), water: (x, z) => hAt(x, z) < 2.5, keepOut: (x, z) => paintedRoad(x, z, 0.5) || !!inCircuit?.(x, z, 7.6), buildingKeepOut: FOOT_KEEP ? (x, z) => onRoadFoot(x, z, 1.5, true) || paintedRoad(x, z, 1) : undefined });
+    for (const b of simLayer.rail?.buildings ?? []) worldPhys.addSolidBox(b.x, b.z, b.hw, b.hd, b.rot, 'building');   // the station and the freight shed are solid
     simLayer.group.userData.dynamicInstanced = true;
     // Add directly to scene (not furnitureGroup) so operating Rail & Halcyon Airport stay live & visible even on 60 FPS Map Overview!
     scene.add(simLayer.group);
@@ -6262,7 +6360,7 @@ let hiddenRails: RailSeg[] = [];
 /** every guardrail the car collides with (scenicRailHit): the scenic and hidden roads', then the verges' */
 let railList: RailSeg[] = [];
 /** the guardrails' runs as laid (scenic and hidden roads, the verges), by road, for the rail audit */
-let scenicRailRuns: { road: string; pts: RailPoint[] }[] = [], vergeRailRuns: { road: string; pts: RailPoint[] }[] = [];
+let scenicRailRuns: { road: string; pts: RailPoint[] }[] = [], vergeRailRuns: { road: string; pts: RailPoint[] }[] = [], curveRailRuns: { road: string; pts: RailPoint[] }[] = [];
 /** every road's carriageway at its own level (scenic, hidden, country roads and driveways, city streets), for "a rail stops at another road" */
 function railRoadIndex(forAudit = false): InsideRoad {
   if (!forAudit && import.meta.env.DEV && new URLSearchParams(location.search).get('railclip') === '0') return () => null;   // review: the rails unclipped, for the audit's baseline
@@ -6280,7 +6378,7 @@ function railRoadIndex(forAudit = false): InsideRoad {
 /** the rail audit (civil/guardrail.ts): rail segments standing inside another road's carriageway, run ends with no terminal */
 function railAudit(examples = 30): Record<string, unknown> {
   const inside = railRoadIndex(true);
-  const sets: Record<string, { road: string; pts: RailPoint[] }[]> = { scenic: scenicRailRuns.filter((r) => r.road[0] === 's'), hidden: scenicRailRuns.filter((r) => r.road[0] === 'h'), country: (countryScenes?.railRuns ?? []).map((r) => ({ road: r.road, pts: r.pts })), verge: vergeRailRuns };
+  const sets: Record<string, { road: string; pts: RailPoint[] }[]> = { scenic: scenicRailRuns.filter((r) => r.road[0] === 's'), hidden: scenicRailRuns.filter((r) => r.road[0] === 'h'), country: (countryScenes?.railRuns ?? []).map((r) => ({ road: r.road, pts: r.pts })), verge: vergeRailRuns, curve: curveRailRuns };
   const out: Record<string, unknown> = {};
   let inRoad = 0, bareEnds = 0, runs = 0, segments = 0;
   for (const [k, v] of Object.entries(sets)) { const r = auditRails(v, inside, { examples }); out[k] = r; inRoad += r.inRoad; bareEnds += r.bareEnds; runs += r.runs; segments += r.segments; }
@@ -6309,7 +6407,7 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
   { const vs = venues?.surfaceAt(x, z); if (vs) return vs; }                         // the venues set their own (oval asphalt, mud, dirt, sand)
   { const ws = wild?.surfaceAt(x, z); if (ws) return ws; }                             // dirt on the motor trails, bog in the marshes
   if (air?.paving(x, z)) return 'asphalt';                                             // the airfield's runway, taxiway and apron
-  if (vergeGravelAt?.(x, z)) return 'gravel';                                           // the verges' gravel shoulders (civil/roadVerge.ts)
+  if (vergeGravelAt?.(x, z) || runoffAt?.(x, z)) return 'gravel';                       // the verges' gravel shoulders (civil/roadVerge.ts), a sharp bend's run-off
   // roads and pavement from the baked street mask, the coastal highway and the city circuit corridor, beach sand near the water, grass elsewhere
   if (roadMask) {
     const u = (x - maskVec.x) / maskVec.z, v = (z - maskVec.y) / maskVec.w;
@@ -6939,6 +7037,128 @@ async function buildVerges(): Promise<void> {
   };
   vergeStats = { ...plan.stats, runs: plan.runs.length, rails: plan.rails.length, railM: Math.round(railSegs.reduce((a, g) => a + Math.hypot(g.bx - g.ax, g.bz - g.az), 0)), planMs: Math.round(busy), ms: Math.round(performance.now() - t0) };
   console.log('road verges', JSON.stringify(vergeStats));
+  if (DEV_Q?.get('curvesigns') !== '0') try { buildCurveSigns(); } catch (e) { console.warn('curve signs failed', e); }
+  resetRoadFoot();                                                                    // the verges' gravel is road too: nothing grows on it
+}
+// ---------- sharp curves signed (civil/curveSigns.ts) ----------
+// Every country, scenic and hidden road (the Superior and Escarpment circuits are scenic roads): a curve under its design speed's radius gets a warning
+// sign with an advisory speed plate ahead of it each way and chevrons on its outside; where the outside drops away and no rail holds it, a guardrail
+// with terminals goes along the shoulder; a tight bend with a flat outside gets its run-off widened with gravel.
+let sharpCurves: SharpCurve[] = [], curveSignStats: Record<string, unknown> | null = null;
+let runoffAt: ((x: number, z: number) => boolean) | null = null;
+const CURVE_DROP = 2;                                                                // metres the land 8 m past the edge lies below the road before a barrier is due
+let curveInside: InsideRoad | null = null;
+function curveDrop(r: { id: string; half: number }, x: number, z: number, nx: number, nz: number): number {
+  const yc = groundH(x, z);
+  // the outside here is another road (a junction's mouth on the bend): a road, not a drop, and no rail can cross it
+  curveInside ??= railRoadIndex(true);
+  for (const d of [1.5, 4]) { const o = curveInside(x + nx * (r.half + d), z + nz * (r.half + d), yc, 0.3); if (o && o !== r.id) return 0; }
+  return yc - meshH(x + nx * (r.half + 8), z + nz * (r.half + 8));
+}
+function curveHeld(r: { half: number }, x: number, z: number, nx: number, nz: number): boolean {
+  for (const d of [0.6, 1.2, 2, 3, 4.5, 6]) { const px = x + nx * (r.half + d), pz = z + nz * (r.half + d); if (railNear(px, pz) || worldPhys.wallNear(px, pz, 0.6)) return true; }
+  return false;
+}
+function buildCurveSigns(): void {
+  if (!finalRoads) return;
+  const t0 = performance.now();
+  const roads = edgeRoads().filter((r) => /^[ksh]\d/.test(r.id));
+  const byId = new Map(roads.map((r) => [r.id, r]));
+  const inside = curveInside = railRoadIndex(true);
+  const clearAt = (id: string) => (x: number, z: number): boolean => { if (hAt(x, z) < 2) return false; const o = inside(x, z, groundH(x, z), 0.4); return !o || o === id; };
+  sharpCurves = [];
+  for (const r of roads) sharpCurves.push(...planCurveSigns([{ id: r.id, pts: r.pts, half: r.half, cls: r.cls }], { clearAt: clearAt(r.id) }));
+  // the barrier: the outside where the land falls away and nothing holds a car yet, a W-beam at the shoulder's edge, laid like every rail
+  const group = new THREE.Group(); group.name = 'curve-works';
+  const railSegs: RailSeg[] = [];
+  curveRailRuns = [];
+  let railed = 0;
+  for (const c of sharpCurves) {
+    const r = byId.get(c.road)!;
+    // the same rule as the audit: a bend whose outside drops away over a fifth of it, held over less than 70% of the drops
+    const drop = c.outside.map((q) => curveDrop(r, q.x, q.z, q.nx, q.nz) > CURVE_DROP), held = c.outside.map((q, k) => drop[k] && curveHeld(r, q.x, q.z, q.nx, q.nz));
+    const nd = drop.filter(Boolean).length;
+    if (nd < Math.max(2, c.outside.length * 0.2) || held.filter(Boolean).length >= nd * 0.7) continue;
+    // the rail along every unheld drop, run on two posts past each end (its terminal) and over gaps of two posts or less (one rail, not a dotted one)
+    const on = c.outside.map((_, k) => { for (let d = -2; d <= 2; d++) { const q = k + d; if (q >= 0 && q < drop.length && drop[q] && !held[q]) return true; } return false; });
+    const line = c.outside.map((q) => { const x = q.x + q.nx * (r.half + 0.9), z = q.z + q.nz * (r.half + 0.9); return { x, y: groundAtHint(x, z, groundH(q.x, q.z)), z, ox: q.nx, oz: q.nz }; });
+    for (const run of layRailRuns(line, on, { inside, self: c.road, minPts: 4 })) {
+      curveRailRuns.push({ road: c.road, pts: run }); railed++;
+      for (let i = 0; i + 1 < run.length; i++) {
+        const a = run[i], b = run[i + 1], hm = Math.min(a.h, b.h), L = Math.hypot(b.x - a.x, b.z - a.z);
+        if (hm < 0.5 || L < 0.05) continue;
+        const y = (a.y + b.y) / 2;
+        worldPhys.addSolidBox((a.x + b.x) / 2, (a.z + b.z) / 2, 0.18, L / 2 + 0.05, Math.atan2(b.x - a.x, b.z - a.z), 'wall', y - 0.6, y + 1.1);
+        railSegs.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, y, ox: a.ox ?? 0, oz: a.oz ?? 0, h: hm });
+      }
+    }
+  }
+  if (curveRailRuns.length) {
+    const m = railMeshes(curveRailRuns.map((r) => r.pts), new THREE.MeshStandardMaterial({ color: 0xb9bdc2, roughness: 0.45, metalness: 0.7 }));
+    if (m) { m[0].name = 'curve-rails'; m[1].name = 'curve-rail-posts'; group.add(...m); }
+  }
+  if (railSegs.length) { railList.push(...railSegs); scenicRails = railIndex(railList); }
+  // the run-off: a tight bend (35 mph or under) whose outside is flat gets 4 m of gravel past the shoulder, graded to the land
+  const runSegs: number[] = [], runIdx = new Map<number, number[]>(), RUN_W = 4;
+  const pos: number[] = [], col: number[] = [], ind: number[] = [];
+  let runoffs = 0;
+  for (const c of sharpCurves) {
+    if (c.advisoryMph > 35) continue;
+    const r = byId.get(c.road)!;
+    if (c.outside.some((q) => Math.abs(curveDrop(r, q.x, q.z, q.nx, q.nz)) > 0.8 || curveHeld(r, q.x, q.z, q.nx, q.nz))) continue;
+    if (c.outside.some((q) => [1, 2.5, 4.2].some((d) => { const o = inside(q.x + q.nx * (r.half + d), q.z + q.nz * (r.half + d), groundH(q.x, q.z), 0.3); return !!o && o !== c.road; }))) continue;   // no gravel over a side road's mouth
+    runoffs++;
+    const base = pos.length / 3;
+    c.outside.forEach((q, k) => {
+      for (const d of [r.half + 0.2, r.half + 0.2 + RUN_W]) { const x = q.x + q.nx * d, z = q.z + q.nz * d; pos.push(x, Math.max(meshH(x, z), groundAtHint(x, z, groundH(q.x, q.z)) - 0.05) + 0.04, z); const v = 0.42 + ((k * 7 + d) % 3) * 0.02; col.push(v * 1.02, v, v * 0.93); }
+      if (k > 0) { const a = base + (k - 1) * 2; ind.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      if (k > 0) {
+        const p0 = c.outside[k - 1], si = runSegs.length;
+        runSegs.push(p0.x, p0.z, q.x, q.z, p0.nx, p0.nz, r.half);
+        for (let cx = Math.floor((Math.min(p0.x, q.x) - 12) / 16); cx <= Math.floor((Math.max(p0.x, q.x) + 12) / 16); cx++) for (let cz = Math.floor((Math.min(p0.z, q.z) - 12) / 16); cz <= Math.floor((Math.max(p0.z, q.z) + 12) / 16); cz++) { const kk = cx * 65536 + cz; const l = runIdx.get(kk); if (l) l.push(si); else runIdx.set(kk, [si]); }
+      }
+    });
+  }
+  if (ind.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(ind); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    m.name = 'curve-runoff'; m.receiveShadow = true; group.add(m);
+  }
+  runoffAt = runSegs.length ? (x, z) => {
+    for (const si of runIdx.get(Math.floor(x / 16) * 65536 + Math.floor(z / 16)) ?? []) {
+      const ax = runSegs[si], az = runSegs[si + 1], ex = runSegs[si + 2] - ax, ez = runSegs[si + 3] - az, L2 = ex * ex + ez * ez || 1, t = ((x - ax) * ex + (z - az) * ez) / L2;
+      if (t < -0.05 || t > 1.05) continue;
+      const lat = (x - ax - ex * t) * runSegs[si + 4] + (z - az - ez * t) * runSegs[si + 5], half = runSegs[si + 6];
+      if (lat >= half + 0.1 && lat <= half + 0.3 + RUN_W) return true;
+    }
+    return false;
+  } : null;
+  // the signs, on the ground where they stand, and knocked down by a car
+  const placed: PlacedSign[] = [];
+  for (const c of sharpCurves) for (const sg of c.signs) placed.push({ ...sg, y: groundH(sg.x, sg.z) });
+  if (placed.length) {
+    const sm = curveSignMeshes(placed);
+    group.add(sm.group);
+    placed.forEach((sg, i) => { if (sg.kind !== 'plate') worldPhys.addBreakable(sg.x, sg.y, sg.z, 'sign', 0.35, () => sm.hide(i)); });
+  }
+  furnitureGroup.add(group);
+  scheduleCullerReindex();
+  const audit = curveAudit(0);
+  curveSignStats = { curves: sharpCurves.length, signs: placed.length, rails: railed, runoffs, ms: Math.round(performance.now() - t0), ...audit };
+  console.log('curve signs', JSON.stringify(curveSignStats));
+}
+function curveAudit(examples = 12): Record<string, unknown> {
+  const byId = new Map(edgeRoads().map((r) => [r.id, r]));
+  const out = { curves: sharpCurves.length, hairpins: 0, missingSigns: 0, needBarrier: 0, missingBarrier: 0, runoff: 0, examples: [] as unknown[] };
+  for (const c of sharpCurves) {
+    const r = byId.get(c.road); if (!r) continue;
+    const one = auditCurves([c], { dropMin: CURVE_DROP, examples, dropAt: (x, z, nx, nz) => curveDrop(r, x, z, nx, nz), heldAt: (x, z, nx, nz) => curveHeld(r, x, z, nx, nz) });
+    out.hairpins += one.hairpins; out.missingSigns += one.missingSigns; out.needBarrier += one.needBarrier; out.missingBarrier += one.missingBarrier;
+    if (c.outside.some((q) => runoffAt?.(q.x + q.nx * (r.half + 2), q.z + q.nz * (r.half + 2)))) out.runoff++;
+    if (out.examples.length < examples) out.examples.push(...one.examples.slice(0, examples - out.examples.length));
+  }
+  return out;
 }
 function scenicRailHit(s: DriveState): boolean {
   if (!scenicRails) return false;
@@ -8465,6 +8685,21 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   lapReset();
   buildRacingLine(id);
   setupRun(id, courier, resolvedPursuitRole);
+  {
+    // a race puts the player in the grid slot the field was built around (the back row): the spawn above is the start line itself, on the
+    // centre line 7 m ahead of the pole car, so at the lights every rival launched straight into a car crawling away in front of it
+    const slot = competition?.racers.find((r) => r.isPlayer);
+    if (slot && driving && !free && !resolvedPursuitRole && !courier) {
+      const sx = slot.state.pos.x, sz = slot.state.pos.z, syaw = slot.state.yaw, sy = groundH(sx, sz) + 0.05;
+      driving.pos.set(sx, sy, sz); driving.startPos.set(sx, sy, sz); driving.yaw = driving.startYaw = syaw;
+      driving.ps = createCarState(sx, sy, sz, syaw);
+      driving.camPos.set(sx - Math.sin(syaw) * 5.8, sy + 1.6, sz - Math.cos(syaw) * 5.8);
+      if (driveIntro) {                                                   // the fly-in ends behind the slot, not the start line
+        const sny = Math.sin(syaw), cny = Math.cos(syaw);
+        driveIntro.p2.set(sx - sny * 34 + cny * 14, Math.max(groundH(sx - sny * 34, sz - cny * 34) + 12, sy + 16), sz - cny * 34 - sny * 14);
+      }
+    }
+  }
   gameAudio.setSirenEnabled(false);
   syncPoliceControlsUi();
   // On WebGPU mid/low iGPUs during closed-circuit races (e.g. Ironport Grand Circuit), hide off-track side-street parked cars,
@@ -8698,6 +8933,8 @@ function stepDrive(dt: number): void {
     const drive = playerDrive();
     if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, [], drive.assists);
     else stepCarPhysics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, []);
+    // on the grid (lights, fly-in) the car stands where it was put: the suspension settles, but a sloped grid no longer rolls it out of its slot
+    if (locked) { ps.pos.x = ox; ps.pos.z = oz; ps.vel.x = 0; ps.vel.z = 0; ps.angularVel = 0; }
     if (trenchHole(ps.pos.x, ps.pos.z) !== trenchHole(ox, oz)) {
       const g = groundH(ps.pos.x, ps.pos.z);
       if (Math.abs(g - oy) > 1.8) {
@@ -9880,7 +10117,13 @@ async function boot(): Promise<void> {
     console.log('graded pads', carvePads(heights, meta.width, meta.height, meta.mpp, pads));
   }
   scenicData = ((await fetch(BASE + 'scenic_roads.json').then((x) => (x.ok ? x.json() : null)).catch(() => null)) as { roads: ScenicRoad[] } | null)?.roads ?? [];
-  roadHash = null;                                                                     // rebuilt with the scenic roads in it (tree and grass clearance)
+  roadHash = null; roadFoot = null;                                                    // rebuilt with the scenic roads in it (tree and grass clearance)
+  {
+    // two designed roads ending on the same spot at a sharp angle (the Superior Coast Highway and Glacier Pass at the circuit's north turn: 118 degrees at
+    // a point, two road ends in a V, nothing to drive round) are joined by a switchback of a real radius before anything is graded (civil/roadJoin.ts)
+    const joins = DEV_Q?.get('roadjoin') === '0' ? [] : joinRoadEnds(scenicData as JoinRoad[], { gap: 8, minTurn: 60, radius: 16 });
+    if (joins.length) console.log('scenic road joins', JSON.stringify(joins.map((j) => ({ a: scenicData[j.a].name, b: scenicData[j.b].name, turn: j.turnDeg, r: j.radius, at: [j.x, j.z] }))));
+  }
   const scenicFlat = carveScenicRoads(heights, meta.width, meta.height, meta.mpp, scenicData);     // the scenic roads are graded to their own banked design
   {
     // the hidden roads: surveyed on the land as graded so far, their ends on the road they join; graded like the scenic roads (their bench is locked too)
@@ -9899,17 +10142,10 @@ async function boot(): Promise<void> {
     setWorldBounds(GRID.ox - hx, GRID.ox + hx, GRID.oz - hz, GRID.oz + hz);
   }
   {
-    // the Superior Range Circuit: a closed lap made of two designed roads. North on the Superior Coast Highway along the cliffs and over the fjord bridges, back
-    // south over Glacier Pass (the saddle between the glaciated peaks, 430 m), down through the giant forest to the junction. The grid sits on the highway 60 m
-    // north of the junction, so the lap ends after the forest descent.
+    // the Superior Range Circuit: the highway north, Glacier Pass back south, the line on the highway ~120 m north of the junction (superiorLap.ts)
     const hw = scenicData.find((r) => r.name === 'Superior Coast Highway'), gp = scenicData.find((r) => r.name === 'Glacier Pass');
     if (hw && gp) {
-      const j0 = gp.xz[0];
-      let j = 0, best = 1e18;
-      hw.xz.forEach((p, i) => { const d = (p[0] - j0[0]) ** 2 + (p[1] - j0[1]) ** 2; if (d < best) { best = d; j = i; } });
-      const g = Math.min(hw.xz.length - 1, j + 15);
-      const xz = [...hw.xz.slice(g), ...gp.xz.slice(0, -1).reverse(), ...hw.xz.slice(j, g + 1)];
-      const y = [...hw.y.slice(g), ...gp.y.slice(0, -1).reverse(), ...hw.y.slice(j, g + 1)];
+      const { xz, y } = superiorRangeLap(hw, gp);
       meta.circuits.superior_range_circuit = { name: 'Superior Range Circuit', kind: 'road', xz, y };
     }
   }
@@ -9998,6 +10234,7 @@ async function boot(): Promise<void> {
     console.log('road grade pass', st);
     // the network as built (graded profiles and all): the minimap draws it and the planning commission's audit checks it (civil/networkAudit.ts)
     finalRoads = finalNetwork({ country: (countryNet?.roads ?? []) as RepairRoad[], city: repairedCity ?? runs ?? [], scenic: scenicData, hidden: hiddenData, coastalXZ: meta.coastal_highway.xz, structures: freewayLinks });
+    resetRoadFoot();                                                                    // nothing grows on the network as built
     {
       const hx = meta.width * meta.mpp / 2 - 60, hz = meta.height * meta.mpp / 2 - 60, bounds = { x0: GRID.ox - hx, x1: GRID.ox + hx, z0: GRID.oz - hz, z1: GRID.oz + hz };
       const audit = (): Record<string, unknown> => { const r = auditNetwork(finalRoads ?? [], { destinations: netDest, bounds, heightAt: (x, z) => hAt(x, z) }); return { ...auditSummary(r), examples: r.examples }; };
@@ -10006,7 +10243,8 @@ async function boot(): Promise<void> {
       (window as unknown as { apexEdgeAudit: unknown }).apexEdgeAudit = (o: { spacing?: number; examples?: number; cls?: string[] } = {}) => edgeAudit(o);
       (window as unknown as { apexVerges: unknown }).apexVerges = () => vergeStats;
       (window as unknown as { apexEdgeRoads: unknown }).apexEdgeRoads = () => edgeRoads();
-      (window as unknown as { apexRailAudit: unknown }).apexRailAudit = (n?: number) => railAudit(n);   // review hook: rails inside another road, rail ends with no terminal   // review hook: road edges a car can't climb back onto
+      (window as unknown as { apexRailAudit: unknown }).apexRailAudit = (n?: number) => railAudit(n);
+      Object.assign(window, { apexCurveAudit: (n?: number) => ({ ...curveSignStats, ...curveAudit(n ?? 12) }), apexSharpCurves: () => sharpCurves, apexFootprintAudit: (n?: number) => footprintAudit(n ?? 12), apexStations: () => simLayer?.rail?.buildings ?? [] });   // review hooks: sharp curves signed and barriered, nothing growing or built on a road   // review hook: rails inside another road, rail ends with no terminal   // review hook: road edges a car can't climb back onto
       (window as unknown as { apexGroundAt: unknown }).apexGroundAt = (x: number, z: number, hint?: number) => { const g = groundYHint; groundYHint = hint ?? null; const y = groundH(x, z); groundYHint = g; return { y, terrain: meshH(x, z), surface: surfaceAtXZ(x, z) }; };
       if (import.meta.env.DEV) { const a = audit(); console.log('network audit', JSON.stringify({ ...a, examples: undefined })); }
     }

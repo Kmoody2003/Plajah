@@ -70,7 +70,63 @@
    "bpm": 72,
    "key": "D in-sen",
    "loopStart": 6.816687,
-   "loopEnd": 113.483375
+   "loopEnd": 113.483375,
+   "layers": {
+    "bed": "music-3d-explore-bed.mp3",
+    "lead": "music-3d-explore-lead.mp3",
+    "drive": "music-3d-explore-drive.mp3",
+    "drums": "music-3d-explore-drums.mp3"
+   },
+   "sections": [
+    {
+     "name": "Road · koto",
+     "t0": 6.716667,
+     "t1": 20.05,
+     "energy": 0.294
+    },
+    {
+     "name": "Road · mirror",
+     "t0": 20.05,
+     "t1": 33.383333,
+     "energy": 0.412
+    },
+    {
+     "name": "Theme",
+     "t0": 33.383333,
+     "t1": 46.716667,
+     "energy": 0.588
+    },
+    {
+     "name": "Answer",
+     "t0": 46.716667,
+     "t1": 60.05,
+     "energy": 0.706
+    },
+    {
+     "name": "Clearing · koto alone",
+     "t0": 60.05,
+     "t1": 73.383333,
+     "energy": 0
+    },
+    {
+     "name": "Koto theme",
+     "t0": 73.383333,
+     "t1": 86.716667,
+     "energy": 0.471
+    },
+    {
+     "name": "Peak",
+     "t0": 86.716667,
+     "t1": 100.05,
+     "energy": 1
+    },
+    {
+     "name": "Settle",
+     "t0": 100.05,
+     "t1": 113.383333,
+     "energy": 0.412
+    }
+   ]
   },
   "3d-combat": {
    "file": "music-3d-combat.mp3",
@@ -78,7 +134,87 @@
    "bpm": 144,
    "key": "D in-sen",
    "loopStart": 6.816687,
-   "loopEnd": 86.816688
+   "loopEnd": 86.816688,
+   "layers": {
+    "bed": "music-3d-combat-bed.mp3",
+    "lead": "music-3d-combat-lead.mp3",
+    "drive": "music-3d-combat-drive.mp3",
+    "drums": "music-3d-combat-drums.mp3"
+   },
+   "sections": [
+    {
+     "name": "Call 1",
+     "t0": 6.716667,
+     "t1": 13.383333,
+     "energy": 0.385
+    },
+    {
+     "name": "Call 2",
+     "t0": 13.383333,
+     "t1": 20.05,
+     "energy": 0.5
+    },
+    {
+     "name": "Theme",
+     "t0": 20.05,
+     "t1": 26.716667,
+     "energy": 0.692
+    },
+    {
+     "name": "Answer",
+     "t0": 26.716667,
+     "t1": 33.383333,
+     "energy": 0.769
+    },
+    {
+     "name": "Theme + strings",
+     "t0": 33.383333,
+     "t1": 40.05,
+     "energy": 0.846
+    },
+    {
+     "name": "Answer + strings",
+     "t0": 40.05,
+     "t1": 46.716667,
+     "energy": 0.923
+    },
+    {
+     "name": "Ma · breakdown",
+     "t0": 46.716667,
+     "t1": 53.383333,
+     "energy": 0
+    },
+    {
+     "name": "Oroshi · rise",
+     "t0": 53.383333,
+     "t1": 60.05,
+     "energy": 0.304
+    },
+    {
+     "name": "Theme (low)",
+     "t0": 60.05,
+     "t1": 66.716667,
+     "energy": 0.769
+    },
+    {
+     "name": "Answer (low)",
+     "t0": 66.716667,
+     "t1": 73.383333,
+     "energy": 0.808
+    },
+    {
+     "name": "Tutti",
+     "t0": 73.383333,
+     "t1": 80.05,
+     "energy": 0.962
+    },
+    {
+     "name": "Tutti · into the call",
+     "t0": 80.05,
+     "t1": 86.716667,
+     "energy": 1
+    }
+   ]
   },
   "3d-boss": {
    "file": "music-3d-boss.mp3",
@@ -86,7 +222,87 @@
    "bpm": 144,
    "key": "D in-sen",
    "loopStart": 6.816687,
-   "loopEnd": 86.816688
+   "loopEnd": 86.816688,
+   "layers": {
+    "bed": "music-3d-boss-bed.mp3",
+    "lead": "music-3d-boss-lead.mp3",
+    "drive": "music-3d-boss-drive.mp3",
+    "drums": "music-3d-boss-drums.mp3"
+   },
+   "sections": [
+    {
+     "name": "Hammer · augmented",
+     "t0": 6.716667,
+     "t1": 13.383333,
+     "energy": 0.708
+    },
+    {
+     "name": "Hammer · 16ths",
+     "t0": 13.383333,
+     "t1": 20.05,
+     "energy": 0.792
+    },
+    {
+     "name": "Theme",
+     "t0": 20.05,
+     "t1": 26.716667,
+     "energy": 0.833
+    },
+    {
+     "name": "Answer",
+     "t0": 26.716667,
+     "t1": 33.383333,
+     "energy": 0.875
+    },
+    {
+     "name": "Fragments",
+     "t0": 33.383333,
+     "t1": 40.05,
+     "energy": 0.958
+    },
+    {
+     "name": "Strike · silence",
+     "t0": 40.05,
+     "t1": 46.716667,
+     "energy": 1
+    },
+    {
+     "name": "Lament · road theme",
+     "t0": 46.716667,
+     "t1": 53.383333,
+     "energy": 0.083
+    },
+    {
+     "name": "Lament · cell",
+     "t0": 53.383333,
+     "t1": 60.05,
+     "energy": 0
+    },
+    {
+     "name": "Rise · the cell breaks",
+     "t0": 60.05,
+     "t1": 66.716667,
+     "energy": 0.292
+    },
+    {
+     "name": "Tutti theme",
+     "t0": 66.716667,
+     "t1": 73.383333,
+     "energy": 0.958
+    },
+    {
+     "name": "Tutti answer",
+     "t0": 73.383333,
+     "t1": 80.05,
+     "energy": 1
+    },
+    {
+     "name": "Into the hammer",
+     "t0": 80.05,
+     "t1": 86.716667,
+     "energy": 1
+    }
+   ]
   },
   "3d-shrine": {
    "file": "music-3d-shrine.mp3",

@@ -168,6 +168,16 @@ export class Vegetation {
   fadeReport(): { name: string; fadeOut: [number, number]; base: [number, number]; drawn: number; cap: number }[] {
     return this.species.map((sp) => { const v = liveFadeVec(sp.fade); return { name: sp.name, fadeOut: [Math.round(v.z), Math.round(v.w)], base: [sp.fade[2], sp.fade[3]], drawn: sp.total, cap: Math.round(sp.cap * this.quality) }; });
   }
+  /** the ground's rules changed (the roads as built are known): drop every streamed cell so each grows again under the new rule */
+  regrow(): void {
+    for (const sp of this.species) { sp.cells.clear(); sp.total = 0; sp.dirty = true; }
+    this.shrubCells.clear();
+    this.dirty = true; this.pending = true;
+  }
+  /** every plant in the streamed cells (x, z, species), for the road-footprint audit */
+  eachPlant(cb: (x: number, z: number, species: string) => void): void {
+    for (const sp of this.species) for (const c of sp.cells.values()) for (let i = 0; i + 7 < c.length + 1; i += 8) cb(c[i], c[i + 2], sp.name);
+  }
   setQuality(q: number, allowGrassShadows = true): void {
     const next = Math.max(0.08, Math.min(1.0, q));
     if (Math.abs(next - this.quality) < 0.03) return;

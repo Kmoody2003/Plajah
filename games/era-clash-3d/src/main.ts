@@ -1580,6 +1580,7 @@ function storyTick(dt: number, engagedN: number) {
   if (shrine.blessed && quietT > 4 && hero.alive) hero.hp = Math.min(hero.maxHp, hero.hp + 3 * dt);
   const pp = player.object.position;
   const bossNear = [...bossMobs].some((m) => m.alive && m.object.position.distanceTo(pp) < 26);
+  music.tension(engagedN, hero.hp / hero.maxHp, dt);
   music.want(bossNear ? 'boss' : fighting ? 'combat' : pp.distanceTo(shrine.centre) < 24 ? 'shrine' : 'explore', dt);
   // stuck a while with nothing to fight: the narrator points the way (and the petals, once granted)
   if (!fighting && !voice.speaking && quests.stall > 75) { say(quests.hint(), 1); quests.stall = -30; if (shrine.blessed) guide.show(quests.target(), 12); }
