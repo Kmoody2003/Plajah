@@ -279,6 +279,11 @@ pub struct ElektraVoice {
     nmodes: usize,
     thunk: ModeOsc,
     thunk_on: bool,
+    /// Key-click noise burst (Key Thump): level, per-sample decay, high-pass memory.
+    click_env: f32,
+    click_dec: f32,
+    click_prev: f32,
+    key_noise: f32,
     // Nonlinear magnetic / electrostatic pickup curvature parameters
     pk_bias: f32,
     pk_drive: f32,
@@ -331,6 +336,10 @@ impl ElektraVoice {
             nmodes: 0,
             thunk: ModeOsc::default(),
             thunk_on: false,
+            click_env: 0.0,
+            click_dec: 0.0,
+            click_prev: 0.0,
+            key_noise: 0.0,
             pk_bias: 0.25,
             pk_drive: 1.0,
             pk_dc_x: 0.0,
@@ -368,6 +377,8 @@ impl ElektraVoice {
         self.nstr = 0;
         self.thunk_on = false;
         self.rel_thunk_on = false;
+        self.click_env = 0.0;
+        self.click_prev = 0.0;
         self.strings[0].clear();
         self.strings[1].clear();
         self.exc_hist = [0.0; 96];
@@ -438,21 +449,20 @@ impl ElektraVoice {
         //   Mode 2: Iconic steel tine cantilever 2nd mode (6.267× — THE unmistakable Rhodes bell!)
         //   Mode 3: Upper glassy chime 3rd mode (17.55×, short ping on hard strike)
         let bell_boost = if pk_mode == 2 { 1.45 } else if pk_mode == 3 { 0.72 } else { 1.0 };
-        let tine_amp = (0.08 + 0.34 * tine) * bell_boost * v.powf(1.45);
+        // Hammer = tip hardness: a hard tip excites more bell and a brighter strike ping.
+        let tine_amp = (0.08 + 0.34 * tine) * bell_boost * v.powf(1.45) * (0.55 + 0.9 * hammer);
 
         self.nmodes = 4;
         self.modes[0].trigger(f, base_t60, 0.54 * v, sr);
         self.modes[1].trigger(f * 2.002, base_t60 * 0.42, 0.14 * v * v * (0.4 + 0.6 * bark), sr);
         self.modes[2].trigger(f * 6.267, (0.14 + 0.28 * tine) * (60.0 / n.clamp(36.0, 88.0)).powf(0.5), tine_amp, sr);
-        self.modes[3].trigger(f * 17.55, 0.025 + 0.025 * hammer, tine_amp * 0.28 * hammer, sr);
+        self.modes[3].trigger(f * 17.55, 0.02 + 0.05 * hammer, (0.015 + 0.2 * hammer) * bell_boost * v.powf(1.3), sr);
 
         // Soft neoprene hammer tip thunk (~2.5 ms rounded attack + wooden action body)
         self.atk_env = 0.0;
-        self.atk_rate = 1.0 / ((0.0028 - 0.0014 * hammer).max(0.0008) * sr);
-        if key_noise > 0.01 {
-            self.thunk.trigger(145.0 + 30.0 * rng.bipolar(), 0.012, 0.08 * key_noise * v, sr);
-            self.thunk_on = true;
-        }
+        // Soft felt ~6.5 ms swell .. hard tip 0.5 ms snap.
+        self.atk_rate = 1.0 / ((0.0065 - 0.006 * hammer).max(0.0005) * sr);
+        self.key_thump(145.0 + 30.0 * rng.bipolar(), key_noise, 1.0, rng);
 
         // Asymmetric ferromagnetic pickup flux proximity -> warm 2nd-harmonic Rhodes bark on ff!
         self.pk_bias = 0.18 + 0.48 * bark;
@@ -488,14 +498,11 @@ impl ElektraVoice {
         self.modes[0].trigger(f, base_t60, 0.56 * v, sr);
         self.modes[1].trigger(f * 2.0, base_t60 * 0.52, 0.22 * v.powf(1.2) * (0.5 + 0.5 * bark), sr);
         self.modes[2].trigger(f * 3.005, base_t60 * 0.28, 0.14 * v.powf(1.4) * (0.4 + 0.6 * tine), sr);
-        self.modes[3].trigger(f * 6.12, 0.065 + 0.08 * hammer, 0.16 * v.powf(1.6) * (0.35 + 0.65 * tine), sr);
+        self.modes[3].trigger(f * 6.12, 0.065 + 0.08 * hammer, 0.16 * v.powf(1.6) * (0.35 + 0.65 * tine) * (0.4 + 1.2 * hammer), sr);
 
         self.atk_env = 0.0;
-        self.atk_rate = 1.0 / ((0.0022 - 0.0010 * hammer).max(0.0007) * sr);
-        if key_noise > 0.01 {
-            self.thunk.trigger(210.0 + 40.0 * rng.bipolar(), 0.010, 0.09 * key_noise * v, sr);
-            self.thunk_on = true;
-        }
+        self.atk_rate = 1.0 / ((0.005 - 0.0045 * hammer).max(0.0005) * sr);
+        self.key_thump(210.0 + 40.0 * rng.bipolar(), key_noise, 1.0, rng);
 
         // Electrostatic capacitive reed pickup: punchy gritty odd+even saturation on hard strikes!
         self.pk_bias = 0.34 + 0.44 * bark;
@@ -536,10 +543,12 @@ impl ElektraVoice {
         self.damper_b = (b_loss + 0.25).min(0.75);
 
         // Crisp tangent-anvil strike + strike-position comb
-        self.exc_len = ((0.00075 * (1.3 - 0.6 * hammer) * sr).round() as usize).clamp(8, 64);
+        // Hammer: a soft, worn tangent (long, gentle strike) .. a hard new one (short, snappy, louder).
+        self.exc_len = ((0.00075 * (1.8 - 1.4 * hammer) * sr).round() as usize).clamp(6, 96);
         self.exc_pos = 0;
         self.exc_comb_lag = ((0.18 * (sr / f)).round() as usize).clamp(2, 92);
-        self.exc_gain = 0.48 * v.powf(1.15);
+        self.exc_gain = 0.48 * v.powf(1.15) * (0.7 + 0.6 * hammer);
+        self.key_thump(330.0 + 40.0 * rng.bipolar(), p01(p, EL_KEY_NOISE), 0.8, rng);
 
         // 4-Switch Clavinet Pickup Matrix (A/B/C/D): comb tap + phase subtraction!
         let (tap_frac, sign, eq_hz, eq_db) = match pk_mode {
@@ -587,10 +596,12 @@ impl ElektraVoice {
         self.damper_g = (self.sustain_g[0] * 0.92).clamp(0.75, 0.975);
         self.damper_b = (b_loss + 0.25).min(0.72);
 
-        self.exc_len = ((0.0018 * (1.35 - 0.6 * hammer) * sr).round() as usize).clamp(12, 192);
+        // Hammer: soft felt (long, round strike) .. hard felt (short, bright, louder).
+        self.exc_len = ((0.0018 * (1.9 - 1.4 * hammer) * sr).round() as usize).clamp(10, 192);
         self.exc_pos = 0;
         self.exc_comb_lag = ((0.24 * (sr / f)).round() as usize).clamp(2, 92);
-        self.exc_gain = 0.36 * v.powf(1.22);
+        self.exc_gain = 0.36 * v.powf(1.22) * (0.75 + 0.5 * hammer);
+        self.key_thump(120.0 + 20.0 * rng.bipolar(), p01(p, EL_KEY_NOISE), 1.0, rng);
 
         // Crisp CP-70 piezo bridge pickup peak around 2.4 kHz
         self.voice_eq = Bq::peak(2400.0, 1.3, 3.0 * (0.4 + 0.6 * tine), sr);
@@ -616,11 +627,27 @@ impl ElektraVoice {
         // Slower sticky-pad pull release (~6 ms smooth onset — zero mechanical thump!)
         self.atk_env = 0.0;
         self.atk_rate = 1.0 / (0.006 * sr);
+        self.key_thump(180.0 + 25.0 * rng.bipolar(), p01(p, EL_KEY_NOISE), 0.45, rng);
         self.pk_bias = 0.15 + 0.25 * bark;
         self.pk_drive = 0.75 + 1.4 * bark * v;
         self.voice_lp = Bq::lowpass(2600.0 + 3600.0 * tine, 0.707, sr);
         self.use_eq = false;
         let _ = rng;
+    }
+
+    /// Key Thump: the action's body thump (a low, damped resonance) plus a short bright key click.
+    fn key_thump(&mut self, hz: f32, key_noise: f32, scale: f32, rng: &mut Rng) {
+        self.key_noise = key_noise;
+        if key_noise <= 0.01 {
+            return;
+        }
+        let v = self.vel;
+        let k = key_noise * scale;
+        self.thunk.trigger(hz, 0.018 + 0.022 * key_noise, 0.38 * k * v, self.sr);
+        self.thunk_on = true;
+        self.click_env = 0.25 * k * v.powf(0.8);
+        self.click_dec = (-1.0 / (0.0035 * self.sr)).exp();
+        self.click_prev = rng.bipolar();
     }
 
     pub fn release(&mut self) {
@@ -647,11 +674,11 @@ impl ElektraVoice {
             self.strings[s].b = self.damper_b;
         }
         // Subtle vintage mechanical felt damper / Clavinet rubber-pad release sound!
-        if self.model == EL_CLAV || self.model == EL_RHODES {
-            let hz = if self.model == EL_CLAV { 420.0 } else { 115.0 };
-            self.rel_thunk.trigger(hz, 0.012, 0.035 * self.vel, self.sr);
-            self.rel_thunk_on = true;
-        }
+        // Damper / key-return thud: always a little, Key Thump makes it a real mechanical knock.
+        let hz = match self.model { EL_CLAV => 420.0, EL_RHODES => 115.0, EL_CP70 => 140.0, _ => 190.0 };
+        let amt = 0.3 + 2.2 * self.key_noise;
+        self.rel_thunk.trigger(hz, 0.014 + 0.01 * self.key_noise, 0.035 * self.vel * amt, self.sr);
+        self.rel_thunk_on = true;
     }
 
     pub fn render_sample(&mut self, p: &Params, rng: &mut Rng) -> (f32, f32) {
@@ -677,6 +704,15 @@ impl ElektraVoice {
             self.tick_modal()
         };
 
+        if self.thunk_on {
+            mono += self.thunk.tick();
+        }
+        if self.click_env > 1e-5 {
+            let n = rng.bipolar();
+            mono += (n - self.click_prev) * 0.5 * self.click_env;
+            self.click_prev = n;
+            self.click_env *= self.click_dec;
+        }
         if self.rel_thunk_on {
             mono += self.rel_thunk.tick();
         }
@@ -717,8 +753,7 @@ impl ElektraVoice {
         self.pk_dc_y = dc;
 
         let norm = dc / self.pk_drive.max(0.65).powf(0.62);
-        let th = if self.thunk_on { self.thunk.tick() } else { 0.0 };
-        norm + th
+        norm
     }
 
     #[inline]
@@ -912,19 +947,26 @@ impl ElektraRack {
 
             // 1. Touch-Sensitive Envelope Auto-Wah (Clavinet / Rhodes funk!)
             if wah > 0.01 {
+                // Envelope: ~2 ms attack, ~140 ms release, so each note "quacks" open and closes.
                 let amp = l.abs().max(r.abs());
-                let coeff = if amp > self.wah_env { 0.004 } else { 0.00018 };
+                let coeff = if amp > self.wah_env { 1.0 - (-1.0 / (0.002 * sr)).exp() } else { 1.0 - (-1.0 / (0.14 * sr)).exp() };
                 self.wah_env += (amp - self.wah_env) * coeff;
                 self.wah_tick = self.wah_tick.wrapping_add(1);
                 if self.wah_tick & 15 == 0 {
-                    let fc = (320.0 + 2800.0 * (self.wah_env * 4.5).min(1.0) * wah).clamp(280.0, 4200.0);
-                    self.wah_bp_l = Bq::bandpass(fc, 2.8, sr);
-                    self.wah_bp_r = Bq::bandpass(fc, 2.8, sr);
+                    // Sensitivity tuned to a keys-level signal; depth widens the sweep from about
+                    // one octave to nearly four (300 Hz up to ~4.5 kHz) and sharpens the peak.
+                    let e = (self.wah_env * 7.0).min(1.0).sqrt();
+                    let octaves = e * (1.0 + 2.9 * wah);
+                    let fc = (300.0 * 2f32.powf(octaves)).clamp(250.0, 5000.0);
+                    let q = 2.2 + 3.0 * wah;
+                    self.wah_bp_l = Bq::bandpass(fc, q, sr);
+                    self.wah_bp_r = Bq::bandpass(fc, q, sr);
                 }
-                let wl = self.wah_bp_l.tick(l) * 2.2;
-                let wr = self.wah_bp_r.tick(r) * 2.2;
-                l = l * (1.0 - 0.65 * wah) + wl * wah;
-                r = r * (1.0 - 0.65 * wah) + wr * wah;
+                // Unity-peak band-pass: make up the level so the wet wah sits as loud as the dry.
+                let wl = self.wah_bp_l.tick(l) * 2.6;
+                let wr = self.wah_bp_r.tick(r) * 2.6;
+                l = l * (1.0 - 0.85 * wah) + wl * wah;
+                r = r * (1.0 - 0.85 * wah) + wr * wah;
             }
 
             // 2. 4-Stage Vintage Optical Phaser (Small Stone / Phase 90 stereo sweep)

@@ -8,8 +8,10 @@
 use crate::bajo::{wob_eval, WobbleFrame};
 use crate::chorus::ChorusVoice;
 use crate::bandstand::BandstandVoice;
+use crate::gravis::GravisVoice;
 use crate::clavis::ClavisVoice;
 use crate::elektra::ElektraVoice;
+use crate::klasma::KlasmaVoice;
 use crate::metallon::MetallonVoice;
 use crate::env::Envelope;
 use crate::exciter::{Exciter, ExciterSpec, ExciterType};
@@ -146,6 +148,9 @@ pub struct Voice {
     clavis_active: bool,
     /// ELEKTRA physically-modeled classic electric keys (Rhodes, Wurlitzer, Clavinet, CP-70, Pianet; lazy-allocated).
     pub(crate) elektra: Option<Box<ElektraVoice>>,
+    /// KLASMA glitch / bass-music synth (allocated when the block is switched on).
+    pub(crate) klasma: Option<Box<KlasmaVoice>>,
+    klasma_active: bool,
     elektra_rng: Rng,
     elektra_active: bool,
     /// METALLON physically-modeled orchestral metallic percussion (Piatti cymbals, Tam-Tam, Triangle, Tambourine; lazy).
@@ -160,6 +165,10 @@ pub struct Voice {
     pub(crate) bandstand: Option<Box<BandstandVoice>>,
     bandstand_rng: Rng,
     bandstand_active: bool,
+    /// GRAVIS physically modeled electric bass (lazy-allocated).
+    pub(crate) gravis: Option<Box<GravisVoice>>,
+    gravis_rng: Rng,
+    gravis_active: bool,
 }
 
 impl Voice {
@@ -200,6 +209,8 @@ impl Voice {
             clavis_rng: Rng((seed ^ 0x434C_4156) | 1),
             clavis_active: false,
             elektra: None,
+            klasma: None,
+            klasma_active: false,
             elektra_rng: Rng((seed ^ 0x454C_454B) | 1),
             elektra_active: false,
             metallon: None,
@@ -211,6 +222,9 @@ impl Voice {
             bandstand: None,
             bandstand_rng: Rng((seed ^ 0x4241_4E44) | 1),
             bandstand_active: false,
+            gravis: None,
+            gravis_rng: Rng((seed ^ 0x4752_4156) | 1),
+            gravis_active: false,
             active: false,
             note: 60.0,
             velocity: 0.8,
@@ -276,7 +290,63 @@ impl Voice {
         if let Some(b) = self.bandstand.as_deref_mut() {
             b.set_sample_rate(sr);
         }
+        if let Some(k) = self.klasma.as_deref_mut() {
+            k.set_sample_rate(sr);
+        }
+        if let Some(g) = self.gravis.as_deref_mut() {
+            g.set_sample_rate(sr);
+        }
     }
+
+    pub fn ensure_gravis(&mut self, sr: f32) {
+        let g = self.gravis.get_or_insert_with(|| Box::new(GravisVoice::new(sr)));
+        g.set_sample_rate(sr);
+    }
+
+    /// GRAVIS: the string this voice's note sounds on, while it sounds.
+    pub fn gravis_string(&self) -> Option<usize> {
+        if !self.active || !self.gravis_active {
+            return None;
+        }
+        self.gravis.as_deref().and_then(|g| g.string())
+    }
+
+    /// GRAVIS: samples this note has been held, if it is held and sounding.
+    pub fn gravis_held(&self) -> Option<u32> {
+        if !self.active || !self.gravis_active || self.released {
+            return None;
+        }
+        self.gravis.as_deref().and_then(|g| g.held())
+    }
+
+    /// GRAVIS: another note landed on this string — stop it.
+    pub fn gravis_choke(&mut self) {
+        if let Some(g) = self.gravis.as_deref_mut() {
+            g.choke();
+        }
+        self.released = true;
+    }
+
+    /// GRAVIS: hammer-on / pull-off / slide to `note` on the sounding string.
+    pub fn gravis_slur(&mut self, note: f32, vel: f32) -> bool {
+        self.gravis.as_deref_mut().map(|g| g.slur(note, vel)).unwrap_or(false)
+    }
+
+    pub fn ensure_klasma(&mut self, sr: f32) {
+        let k = self.klasma.get_or_insert_with(|| Box::new(KlasmaVoice::new(sr)));
+        k.set_sample_rate(sr);
+    }
+
+    /// KLASMA mono legato: slide this voice to `note` (no retrigger). False if it isn't KLASMA.
+    pub fn klasma_slur(&mut self, note: f32, vel: f32) -> bool {
+        if !self.active || self.released || !self.klasma_active { return false; }
+        let Some(k) = self.klasma.as_deref_mut() else { return false };
+        k.slur(note, vel);
+        self.note = note;
+        true
+    }
+
+    pub fn is_klasma(&self) -> bool { self.active && self.klasma_active }
 
     pub fn ensure_bandstand(&mut self, sr: f32) {
         let b = self.bandstand.get_or_insert_with(|| Box::new(BandstandVoice::new(sr)));
@@ -535,6 +605,41 @@ impl Voice {
             bv.set_sample_rate(sr_hint);
             bv.trigger(note, self.velocity, p, &mut self.bandstand_rng);
         }
+        self.klasma_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && !self.metallon_active
+            && !self.chorus_active
+            && !self.bandstand_active
+            && p.get(KLASMA_BASE + KL_ENABLE) > 0.5;
+        if self.klasma_active {
+            let seed = note.to_bits() ^ id.wrapping_mul(0x9E37_79B9) ^ 0x4B4C;
+            let kv = self.klasma.get_or_insert_with(|| Box::new(KlasmaVoice::new(sr_hint)));
+            kv.set_sample_rate(sr_hint);
+            kv.trigger(note, self.velocity, p, glide_from, seed);
+        }
+        self.gravis_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && !self.metallon_active
+            && !self.chorus_active
+            && !self.bandstand_active
+            && !self.klasma_active
+            && p.get(GRAVIS_BASE + GV_ENABLE) > 0.5;
+        if self.gravis_active {
+            let seed = self.gravis_rng.next_u32();
+            let gv = self.gravis.get_or_insert_with(|| Box::new(GravisVoice::new(sr_hint)));
+            gv.set_sample_rate(sr_hint);
+            gv.trigger(note, self.velocity, p, seed);
+        }
 
         if self.modal_active {
             self.modal.reset();
@@ -584,6 +689,16 @@ impl Voice {
                 bv.release();
             }
         }
+        if self.klasma_active {
+            if let Some(kv) = self.klasma.as_deref_mut() {
+                kv.release();
+            }
+        }
+        if self.gravis_active {
+            if let Some(gv) = self.gravis.as_deref_mut() {
+                gv.release();
+            }
+        }
         for e in self.envs.iter_mut() {
             e.note_off();
         }
@@ -625,6 +740,14 @@ impl Voice {
             bv.reset();
         }
         self.bandstand_active = false;
+        if let Some(kv) = self.klasma.as_deref_mut() {
+            kv.reset();
+        }
+        self.klasma_active = false;
+        if let Some(gv) = self.gravis.as_deref_mut() {
+            gv.reset();
+        }
+        self.gravis_active = false;
     }
 
     #[inline]
@@ -658,6 +781,12 @@ impl Voice {
         }
         if self.bandstand_active {
             return self.bandstand.as_deref().map(|b| b.is_quiet()).unwrap_or(true);
+        }
+        if self.klasma_active {
+            return self.klasma.as_deref().map(|k| k.is_quiet()).unwrap_or(true);
+        }
+        if self.gravis_active {
+            return self.gravis.as_deref().map(|g| g.is_quiet()).unwrap_or(true);
         }
 
         if self.modal_active {
@@ -1241,6 +1370,45 @@ impl Voice {
         }
     }
 
+    /// KLASMA glitch / bass-music synth: the voice renders stereo, then pans into the layout.
+    fn render_klasma(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        bps: f32,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(kv) = self.klasma.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        let mut l = [0.0f32; crate::engine::MAX_BLOCK];
+        let mut r = [0.0f32; crate::engine::MAX_BLOCK];
+        kv.render(&mut l, &mut r, frames, p, bps, &mut self.start_delay);
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        for f in 0..frames {
+            let (yl, yr) = (l[f] * level, r[f] * level);
+            if nch >= 2 {
+                out[0][f] += yl * gains[0] * 1.4142;
+                out[1][f] += yr * gains[1] * 1.4142;
+                for c in 2..nch {
+                    out[c][f] += 0.5 * (yl + yr) * gains[c];
+                }
+            } else if nch == 1 {
+                out[0][f] += 0.5 * (yl + yr);
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
     /// METALLON physically-modeled orchestral metallic percussion (Piatti, Suspended Cymbal, Tam-Tam, Triangle, Tambourine).
     #[allow(clippy::too_many_arguments)]
     fn render_metallon(
@@ -1332,6 +1500,49 @@ impl Voice {
                 }
             } else if nch == 1 {
                 out[0][f] += 0.5 * (yl + yr) * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
+    /// GRAVIS electric bass: the pickup's EMF, mono (the rack runs the circuit and the amp).
+    fn render_gravis(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(gv) = self.gravis.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            gv.release();
+        }
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let y = gv.render();
+            if !y.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                for c in 0..nch {
+                    out[c][f] += y * level * gains[c] * if c < 2 { 1.4142 } else { 1.0 };
+                }
+            } else if nch == 1 {
+                out[0][f] += y * level;
             }
         }
         self.age += frames as u64;
@@ -1434,6 +1645,14 @@ impl Voice {
         }
         if self.bandstand_active {
             self.render_bandstand(out, frames, p, layout, base_pos);
+            return;
+        }
+        if self.klasma_active {
+            self.render_klasma(out, frames, p, beats_per_sec, layout, base_pos);
+            return;
+        }
+        if self.gravis_active {
+            self.render_gravis(out, frames, p, layout, base_pos);
             return;
         }
         if self.soma_active {

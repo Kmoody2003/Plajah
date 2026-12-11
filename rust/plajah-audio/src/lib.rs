@@ -40,6 +40,10 @@ mod bodyconv;
 mod arco;
 mod clavis;
 mod elektra;
+mod klasma;
+mod gravis;
+#[cfg(test)]
+mod gravis_demos;
 mod metallon;
 mod bandstand;
 mod chorus;
@@ -96,7 +100,10 @@ use spatial::{IamfRole, Layout, Position};
 /// v21 adds VOLTA circuit-modeled vintage+modern super-synth (`VOLTA_BASE = 2500`) and `pa_volta_probe`.
 /// v22 adds CLAVIS (physically-modeled acoustic pianos, pipe organs & tonewheel/combo organs, `CLAVIS_BASE = 2600`)
 /// and ELEKTRA (physically-modeled classic electric keys: Rhodes, Wurlitzer 200A, Clavinet D6, CP-70, Pianet N, `ELEKTRA_BASE = 2700`).
-pub const ABI_VERSION: u32 = 23; // 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+/// v25 adds GRAVIS (physically modeled electric bass: modal string, frets, magnetic pickups as
+/// flux + RLC circuit, active preamp, amp/cab rack; `GRAVIS_BASE = 3200`), next to KLASMA (v24); MAX_PARAM_ID stays 3400
+/// (3100..3199 FULGUR electric guitar and 3300..3399 are reserved for sibling engines).
+pub const ABI_VERSION: u32 = 25; // 25: GRAVIS electric bass (block 3200) alongside KLASMA; 24: KLASMA glitch/bass synth (block 3300) + MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_abi_version() -> u32 {
