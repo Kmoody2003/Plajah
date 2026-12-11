@@ -40,11 +40,16 @@ export interface RailScenes {
   update: (t: number, dt: number, cam?: THREE.Vector3) => void;
   /** is this point within r metres of the track (for clearing trees and grass)? */
   near: (x: number, z: number, r: number) => boolean;
+  /** the station buildings and freight sheds as placed (world centre, half sizes along the local x and z, the yaw): solid, and checked against the roads */
+  buildings: { x: number; z: number; hw: number; hd: number; rot: number; kind: 'station' | 'depot'; moved: boolean }[];
   /** world-space spots to look at */
   shots: { name: string; cam: [number, number, number]; at: [number, number, number] }[];
 }
 
-export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; ground: (x: number, z: number) => number; /** the drivable surface (road pavement where there is one): the crossing's pavement markings are laid on it */ surface?: (x: number, z: number) => number }): RailScenes {
+export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; ground: (x: number, z: number) => number; /** the drivable surface (road pavement where there is one): the crossing's pavement markings are laid on it */ surface?: (x: number, z: number) => number;
+  /** a road's footprint here (carriageway, shoulders, verges): a station building or freight shed is never stood on one; it goes to the other side of the
+   *  track, further along the platform or further back, the way a real depot faces the line and the road from beside them */
+  keepOut?: (x: number, z: number) => boolean }): RailScenes {
   const { net } = o, group = new THREE.Group(); group.name = 'rail-scenes';
   const ballastTex = canvasTex(128, 128, (g) => {
     const r = rng(3);
@@ -249,7 +254,24 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     if (!rows.length) { g.fillStyle = '#9fb3cc'; g.textAlign = 'left'; g.font = '600 20px Outfit, Arial, sans-serif'; g.fillText('No more departures today', 16, 110); }
     b.tx.needsUpdate = true;
   };
+  // the group's local x maps to world (tz, -tx), local z to (tx, tz) (rotation.y = atan2(tx, tz))
+  const world = (x: number, z: number, tx: number, tz: number, lx: number, lz: number): { x: number; z: number } => ({ x: x + lx * tz + lz * tx, z: z - lx * tx + lz * tz });
+  /** the first spot (side, set-back, slide along the track) where a building hw x hd (local half sizes, 1.5 m more) stands clear of every road */
+  const site = (x: number, z: number, tx: number, tz: number, hw: number, hd: number, sideList: number[], backs: number[], slides: number[]): { lx: number; lz: number; moved: boolean } | null => {
+    if (!o.keepOut) return { lx: sideList[0] * backs[0], lz: 0, moved: false };
+    for (const dz of slides) for (const sd of sideList) for (const b of backs) {
+      const lx = sd * b;
+      let clear = true;
+      for (let u = -1; u <= 1 && clear; u += 0.25) for (let v = -1; v <= 1 && clear; v += 0.125) {
+        const p = world(x, z, tx, tz, lx + u * (hw + 1.5), dz + v * (hd + 1.5));
+        if (o.keepOut(p.x, p.z)) clear = false;
+      }
+      if (clear) return { lx, lz: dz, moved: !(dz === 0 && sd === sideList[0] && b === backs[0]) };
+    }
+    return null;                                                                       // nowhere clear: the platform stands alone (a halt)
+  };
   let boardClock = 0;
+  const buildings: RailScenes['buildings'] = [];
   for (const line of net.lines) {
     const P = line.profile;
     for (const st of line.stops) {
@@ -272,16 +294,26 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
           } else add(new THREE.BoxGeometry(2.6, 2.2, 5), roofMat, px + sd * 0.4, 2.0, 0);
         }
         if (st.kind === 'station') {
-          const bx = sides[sides.length - 1] * ((dbl ? line.trackSpacing / 2 : 0) + 11.5);
-          add(new THREE.BoxGeometry(9, 5.2, 26), brick, bx, 2.1, 0);
-          const roof = add(new THREE.BoxGeometry(11, 0.6, 28), roofMat, bx, 5.1, 0); roof.rotation.z = 0;
-          add(new THREE.BoxGeometry(1.6, 3.4, 1.6), brick, bx, 4.0, 14.5);       // clock tower stub
+          const half = dbl ? line.trackSpacing / 2 : 0, home = sides[sides.length - 1];
+          const at = site(x, z, f.tx, f.tz, 5.5, 15.6, [home, -home], [half + 11.5, half + 15, half + 19], [0, 24, -24, 44, -44]);
+          if (at) {
+            const bx = at.lx, bz = at.lz;
+            add(new THREE.BoxGeometry(9, 5.2, 26), brick, bx, 2.1, bz);
+            const roof = add(new THREE.BoxGeometry(11, 0.6, 28), roofMat, bx, 5.1, bz); roof.rotation.z = 0;
+            add(new THREE.BoxGeometry(1.6, 3.4, 1.6), brick, bx, 4.0, bz + 14.5);       // clock tower stub
+            buildings.push({ ...world(x, z, f.tx, f.tz, bx, bz), hw: 5.5, hd: 14, rot: yaw, kind: 'station', moved: at.moved });
+          }
         }
       } else {
-        // freight depot: a long shed, a loading dock and a few stacked containers
-        add(new THREE.BoxGeometry(14, 7.5, 46), shedMat, 17 * sides[0], 3.0, 0);
-        add(new THREE.BoxGeometry(5, 1.1, 46), concrete, 8.2 * sides[0], -0.4, 0);
-        for (let k = 0; k < 6; k++) for (let h = 0; h < 2; h++) add(new THREE.BoxGeometry(2.6, 2.6, 12), containerMats[(k * 2 + h) % containerMats.length], 30 * sides[0] + (k % 2) * 3, 1.3 + h * 2.7, -22 + k * 8);
+        // freight depot: a long shed, a loading dock and a few stacked containers (the yard, shed to containers, 34 m deep, kept off every road)
+        const at = site(x, z, f.tx, f.tz, 14.5, 24, [sides[0], -sides[0]], [20, 26, 34], [0, 30, -30, 60, -60]);
+        if (at) {
+          const sd = Math.sign(at.lx), o0 = at.lx - sd * 20, dz = at.lz;     // o0: how much further back than usual the yard stands (its middle is 20 m out: dock 5.7 m to containers 34.3 m)
+          add(new THREE.BoxGeometry(14, 7.5, 46), shedMat, o0 + 17 * sd, 3.0, dz);
+          add(new THREE.BoxGeometry(5, 1.1, 46), concrete, o0 + 8.2 * sd, -0.4, dz);
+          for (let k = 0; k < 6; k++) for (let h = 0; h < 2; h++) add(new THREE.BoxGeometry(2.6, 2.6, 12), containerMats[(k * 2 + h) % containerMats.length], o0 + 30 * sd + (k % 2) * 3, 1.3 + h * 2.7, dz - 22 + k * 8);
+          buildings.push({ ...world(x, z, f.tx, f.tz, o0 + 17 * sd, dz), hw: 7, hd: 23, rot: yaw, kind: 'depot', moved: at.moved });
+        }
       }
       void sideSign;
       // the name on a board
@@ -627,7 +659,7 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
   // a shot of each bridge from the side, further out and lower for the big ones (the arch and truss viaducts are the scenic lines' set pieces)
   const NAMES = { girder: 'bridge', city: 'viaduct', arch: 'arch viaduct', truss: 'truss viaduct' } as const;
   for (const br of structPlan.bridges) { const line = net.lines[br.line], P = line.profile, i = Math.round((br.from + br.to) / 2), f = frame(P, i), far = 45 + Math.min(260, br.height * 2.2); shots.push({ name: `${line.name}: ${NAMES[br.type]}`, cam: [P.pts[i][0] + f.nx * far, Math.max(P.g[i], P.y[i] - br.height * 0.6) + 12, P.pts[i][1] + f.nz * far], at: [P.pts[i][0], P.y[i] - br.height * 0.3, P.pts[i][1]] }); }
-  return { group, update, near, shots };
+  return { group, update, near, shots, buildings };
 }
 
 export type { RailLine };
