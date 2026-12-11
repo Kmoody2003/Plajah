@@ -1073,7 +1073,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           {/* ── Left: album proof sheet + master rack ── */}
           <div className="min-w-0">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">
                 Proof Sheet · Running Order
                 <span className="ml-2 normal-case tracking-normal font-mono text-white/25">{saveState === 'local' ? 'in memory' : saveState}</span>
                 {project.tracks.length > 0 && (
@@ -1375,9 +1375,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             )}
 
             {/* ── The master rack ── */}
-            <div className="mt-4 rounded-[14px] border border-white/[0.12] bg-black/25 p-3">
+            <div className="mt-4 rounded-[20px] border border-white/10 bg-[#111116] p-3">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Master Rack</span>
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Master Rack</span>
                 <span className="font-mono text-[9px] text-white/30">
                   IN → EQ → PRESSING{state.glue && state.on ? ' → GLUE' : ''} → FADER{doc.mixer.master.limiterOn ? ' → LIMIT' : ''} → OUT
                 </span>
@@ -1419,9 +1419,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             {/* ── The Suite — the unified Ozone/RX-style FX rack, under the pressing ── */}
-            <div className="mt-3 rounded-[14px] border border-white/[0.12] bg-black/25 p-3">
+            <div className="mt-3 rounded-[20px] border border-white/10 bg-[#111116] p-3">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">The Suite · Album FX</span>
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">The Suite · Album FX</span>
                 <span className="font-mono text-[9px] text-white/25">runs after the pressing, before the limiter</span>
               </div>
               <FxRack
@@ -1439,9 +1439,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           <div className="min-w-0 flex flex-col gap-4">
 
             {/* ── The record at a glance — the full sheet lives in Credits & Metadata. ── */}
-            <div className="rounded-[12px] border border-white/[0.1] bg-white/[0.03] p-3">
+            <div className="rounded-[20px] border border-white/10 bg-[#111116] p-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">The Record</span>
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">The Record</span>
                 <button onClick={() => setBay('credits')} className="text-[9.5px] text-white/45 hover:text-white flex items-center gap-1">Credits & metadata <ArrowRight size={10} /></button>
               </div>
               <div className="mt-1.5 text-[15px] text-white" style={{ fontFamily: SERIF }}>{pub.title || <span className="text-white/30 italic">Untitled</span>}</div>
@@ -1460,8 +1460,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             {/* ── Release format — the authoring budget for CD / vinyl / streaming ── */}
-            <div className="rounded-[12px] border border-white/[0.1] bg-white/[0.03] p-3">
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Release Format</span>
+            <div className="rounded-[20px] border border-white/10 bg-[#111116] p-3.5">
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Release Format</span>
               <select
                 value={project.discFormat ?? 'stream'}
                 onChange={(e) => setDiscFormat(e.target.value)}
@@ -1490,7 +1490,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             <div>
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Your Engineer</span>
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Your Engineer</span>
               <div className="mt-2 grid gap-1.5">
                 {ENGINEERS.map((e) => {
                   const on = state.engineerId === e.id;
@@ -1519,8 +1519,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             {era && (
-              <div className="rounded-[12px] border border-white/[0.1] bg-white/[0.03] p-3">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Pressing Notes — {era.year}</span>
+              <div className="rounded-[20px] border border-white/10 bg-[#111116] p-3.5">
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Pressing Notes — {era.year}</span>
                 <p className="mt-1.5 text-[12px] leading-relaxed text-white/60" style={{ fontFamily: SERIF }}>{era.notes}</p>
                 <div className="flex gap-1.5 mt-2 flex-wrap">
                   <span className="text-[8.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border" style={{ color: era.discColor, borderColor: `${era.discColor}66` }}>DR {era.targetDr}</span>
@@ -1532,7 +1532,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
             {/* ── The meter wall: R128 truth, live off the worklet ── */}
             <div className="rounded-[12px] border border-white/[0.1] bg-black/30 p-3">
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Lathe Meters · EBU R128</span>
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Lathe Meters · EBU R128</span>
               <div className="grid grid-cols-3 gap-1.5 mt-2">
                 {([
                   ['Momentary', fmtLufs(loud?.m), 'LUFS'],

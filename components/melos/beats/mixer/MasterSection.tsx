@@ -15,6 +15,7 @@ import { defaultMastering, type MasteringState } from '../../../../services/melo
 import { ChannelStrip } from '../shared/ChannelStrip';
 import { Knob } from '../shared/Knob';
 import { PLAYHEAD } from '../theme';
+import { PanelTitle } from '../machine/PanelTitle';
 import { useStudioPrefs, setStudioPref } from '../shared/studioPrefs';
 
 interface MasterPreset {
@@ -103,8 +104,9 @@ export const MasterSection: React.FC<Props> = ({ doc, meter, limiterReduction, o
   const offTarget = loud && Number.isFinite(loud.i) && loud.i > -70 ? loud.i - target : null;
 
   return (
-    <div className="w-[176px] flex-none flex flex-col gap-2 rounded-[12px] border p-2.5"
+    <div className="w-[200px] flex-none flex flex-col gap-2 rounded-[20px] border p-3 overflow-y-auto"
       style={{ borderColor: 'rgba(212,0,85,0.45)', background: 'linear-gradient(180deg, rgba(107,0,153,0.14), rgba(212,0,85,0.06))' }}>
+      <PanelTitle n={2}>Master</PanelTitle>
 
       {/* ── meters: compact, hideable, expands to the full bridge ── */}
       <div className="flex items-center gap-1">
@@ -131,7 +133,7 @@ export const MasterSection: React.FC<Props> = ({ doc, meter, limiterReduction, o
 
       {/* ── master channel ── */}
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-bold text-white tracking-wide">MASTER</span>
+        <span className="text-[9px] uppercase tracking-[0.16em] font-semibold text-white/45">Output</span>
         <span className="font-mono text-[9px] text-white/40" title="Limiter gain reduction">GR {limiterReduction.toFixed(1)}</span>
       </div>
       <select
@@ -146,7 +148,7 @@ export const MasterSection: React.FC<Props> = ({ doc, meter, limiterReduction, o
       </select>
 
       <div className="flex gap-2 items-start">
-        <ChannelStrip label="" wide gainDb={master.gainDb} meter={meter} onGain={(db) => onMutate((d) => { d.mixer.master.gainDb = db; })} />
+        <ChannelStrip label="Master" color="#D40055" wide tall gainDb={master.gainDb} meter={meter} onGain={(db) => onMutate((d) => { d.mixer.master.gainDb = db; })} />
         <div className="flex flex-col gap-2 items-center pt-1">
           <Knob label="Tone" value={ms.tiltDb} min={-3} max={3} defaultValue={0} color="#FFD166" size={28}
             format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`} onChange={(v) => setMastering({ tiltDb: v })} />
