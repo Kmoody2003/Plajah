@@ -61,7 +61,9 @@ export function resolveMidiRouting({
   const targetTrack = openTrack ?? padTrack ?? armedTrack ?? firstTimelineTrack;
   const timelineHasInstrument = view === 'timeline' && firstTimelineTrack !== null;
   const instrumentArmed = !!(openTrack ?? padTrack ?? armedTrack) || timelineHasInstrument;
-  const gridPlaysKeys = !inMeka;
+  // MEKA and Glass show the pads (a Glass channel is a MEKA pad), so a pad controller stays on
+  // the pads there; elsewhere its grid plays the focused instrument chromatically.
+  const gridPlaysKeys = !inMeka && view !== 'glass';
   const macroTrack = openTrack ?? (!inMeka ? (armedTrack ?? (view === 'timeline' ? firstTimelineTrack : null)) : null);
 
   return {

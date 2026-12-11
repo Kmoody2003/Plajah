@@ -83,6 +83,7 @@ import { ModulatorHost } from './assist/ModulatorHost';
 import { DiagnosticsReadout } from './shared/DiagnosticsReadout';
 import { MidiLearnPanel } from './shared/MidiLearnPanel';
 import { midiStatus } from '../../../services/melos/midiInput';
+import { padInGroup } from '../../../services/melos/padControllers';
 import { MachineView } from './machine/MachineView';
 import { LibraryMenu, type LibraryAction } from './LibraryMenu';
 import { GlassView } from './glass/GlassView';
@@ -680,6 +681,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const midiNoteTokenRef = React.useRef(0);
   // Keyboard notes that are playing an instrument pad (MEKA focus): MIDI note → pad index.
   const midiPadNotes = React.useRef(new Map<number, { pad: number; semi: number }>());
+  // Held hardware pads → the MEKA pad each one started, so its release ends the same pad.
+  const midiHeldPads = React.useRef(new Map<number, number>());
   useEffect(() => {
     ensureMidi(); // request access now so the device readout populates before you play
     return subscribeMidi((e) => {
@@ -707,15 +710,21 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       noteMidiRouted(e.note);
       switch (action.kind) {
         case 'pad': {
-          const playPad = () => engine.padDown(action.pad, action.velocity);
+          // Hardware pad 1–16 → the same place on the Group you're on.
+          const pad = padInGroup(action.pad, selIdx, doc0.kit.length);
+          midiHeldPads.current.set(action.pad, pad);
+          const playPad = () => engine.padDown(pad, action.velocity);
           if (engine.isInitialized()) playPad();
           else void engine.init().then(playPad);
-          setSelectedPad(action.pad);
+          setSelectedPad(pad);
           break;
         }
-        case 'padOff':
-          engine.padUp(action.pad);
+        case 'padOff': {
+          const pad = midiHeldPads.current.get(action.pad) ?? padInGroup(action.pad, selIdx, doc0.kit.length);
+          midiHeldPads.current.delete(action.pad);
+          engine.padUp(pad);
           break;
+        }
         case 'note': {
           if (routing.padTrack && selPad) {
             const semi = action.note - ((selPad.instrumentNote ?? 60) + (selPad.pitchSemis || 0));
