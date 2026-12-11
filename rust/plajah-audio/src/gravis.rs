@@ -1147,7 +1147,7 @@ impl GravisRack {
         self.sag = 0.0;
     }
 
-    fn all_bq(&mut self) -> [&mut Bq; 15] {
+    fn all_bq(&mut self) -> [&mut Bq; 17] {
         let [c0, c1, c2, c3, c4] = &mut self.cab;
         [
             &mut self.pre_lo,
@@ -1160,6 +1160,8 @@ impl GravisRack {
             &mut self.amp_in,
             &mut self.amp_lo,
             &mut self.amp_mid,
+            &mut self.amp_hi,
+            &mut self.dc,
             c0,
             c1,
             c2,
@@ -1171,9 +1173,12 @@ impl GravisRack {
     fn design(&mut self, p: &Params) {
         let g = |o: u32| p.get(GRAVIS_BASE + o);
         let u = |o: u32| g(o).clamp(0.0, 1.0);
-        let q = |v: f32| (v * 64.0).round() as u64;
-        let key = q(g(GV_PICKUP)) | q(u(GV_PICKUP_BLEND)) << 7 | q(u(GV_TONE)) << 14 | q(g(GV_PREAMP)) << 21 | q(u(GV_EQ_BASS)) << 28
-            | q(u(GV_EQ_MID)) << 35 | q(u(GV_EQ_MID_FREQ)) << 42 | q(u(GV_EQ_TREBLE)) << 49 | (q(u(GV_AMP_TONE)) ^ q(g(GV_CAB)) << 3 ^ q(g(GV_AMP_TYPE)) << 1) << 56;
+        // FNV-1a over every parameter the design reads (quantized to 1/256), so no change is lost
+        // to a packed key running out of bits — the cabinet and amp type used to fall off the end.
+        let mut key: u64 = 0xcbf2_9ce4_8422_2325;
+        for o in [GV_PICKUP, GV_PICKUP_BLEND, GV_TONE, GV_PREAMP, GV_EQ_BASS, GV_EQ_MID, GV_EQ_MID_FREQ, GV_EQ_TREBLE, GV_AMP_TONE, GV_CAB, GV_AMP_TYPE] {
+            key = (key ^ (g(o) * 256.0).round() as i64 as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
         if key == self.key {
             return;
         }
@@ -1368,6 +1373,48 @@ mod tests {
             pos += b;
         }
         out
+    }
+
+    /// Every rack setting must reach the sound when it changes on a running rack — the old packed
+    /// design key dropped the cabinet and amp type, so switching them (or a preset that differed only
+    /// there) did nothing. Same input, state cleared between passes, so the test is deterministic.
+    #[test]
+    fn gravis_rack_redesigns_on_every_setting() {
+        use crate::engine::MAX_BLOCK;
+        use crate::spatial::MAX_CHANNELS;
+        let pass = |rack: &mut GravisRack, p: &Params| -> Vec<f32> {
+            rack.clear();
+            let mut rng = Rng(12345);
+            let mut ph = 0.0f32;
+            let mut out = Vec::new();
+            for _ in 0..40 {
+                let mut buf = [[0.0f32; MAX_BLOCK]; MAX_CHANNELS];
+                for i in 0..128 {
+                    ph = (ph + 55.0 / 48000.0).fract();
+                    let x = 0.05 * (2.0 * ph - 1.0) + 0.01 * rng.bipolar();
+                    buf[0][i] = x;
+                    buf[1][i] = x;
+                }
+                rack.process(&mut buf, 128, 2, p);
+                out.extend_from_slice(&buf[0][..128]);
+            }
+            out
+        };
+        let rel = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>() / a.iter().map(|x| x.abs()).sum::<f32>().max(1e-9);
+        let mut p = Params::new();
+        for (o, v) in [(GV_ENABLE, 1.0f32), (GV_BLEND, 1.0), (GV_CAB, 2.0), (GV_AMP_TYPE, 0.0), (GV_AMP_GAIN, 0.5)] {
+            p.set(GRAVIS_BASE + o, v);
+        }
+        for (o, v) in [(GV_CAB, 0.0f32), (GV_CAB, 1.0), (GV_AMP_TYPE, 1.0), (GV_AMP_TONE, 0.9), (GV_PREAMP, 2.0), (GV_PICKUP, 2.0), (GV_TONE, 0.1)] {
+            let mut rack = GravisRack::new(48000.0);
+            let a = pass(&mut rack, &p);
+            assert_eq!(rel(&a, &pass(&mut rack, &p)), 0.0, "rack is not deterministic");
+            let was = p.get(GRAVIS_BASE + o);
+            p.set(GRAVIS_BASE + o, v);
+            let changed = rel(&a, &pass(&mut rack, &p));
+            p.set(GRAVIS_BASE + o, was);
+            assert!(changed > 0.02, "param {o} -> {v} did not change the rack output ({changed:.4})");
+        }
     }
 
     #[test]

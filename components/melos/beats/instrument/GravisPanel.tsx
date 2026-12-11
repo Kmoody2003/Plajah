@@ -171,6 +171,19 @@ export const GravisPanel: React.FC<Props> = ({ track, onMutate, onClose, embedde
     [track.id],
   );
 
+  // A style chip reads like a sound, so it plays like one: it filters the list and, unless the
+  // current preset already belongs to that style, loads the style's first preset.
+  const chooseStyle = useCallback(
+    (c: GravisCategory) => {
+      setCatFilter(c);
+      const current = GRAVIS_PRESETS.find((x) => x.id === patch.presetId);
+      if (current?.category === c) return;
+      const first = GRAVIS_PRESETS.find((x) => x.category === c);
+      if (first) choosePreset(first.id);
+    },
+    [choosePreset, patch.presetId],
+  );
+
   const visiblePresets = catFilter === 'all' ? GRAVIS_PRESETS : GRAVIS_PRESETS.filter((x) => x.category === catFilter);
   const knob = (label: string, id: number, d: number, color = ACCENT) => (
     <Knob key={label} label={label} value={p(id, d)} min={0} max={1} color={color} onChange={(v) => setParam(id, v)} />
@@ -208,11 +221,12 @@ export const GravisPanel: React.FC<Props> = ({ track, onMutate, onClose, embedde
         {/* Presets */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[9px] uppercase tracking-[0.16em] text-white/40 mr-1">Style</span>
             <button type="button" onClick={() => setCatFilter('all')} className="h-6 px-2.5 rounded-md text-[10px] font-semibold border" style={chip(catFilter === 'all')}>
               All ({GRAVIS_PRESETS.length})
             </button>
             {GRAVIS_CATEGORY_ORDER.map((c) => (
-              <button key={c} type="button" onClick={() => setCatFilter(c)} className="h-6 px-2.5 rounded-md text-[10px] font-semibold border" style={chip(catFilter === c)}>
+              <button key={c} type="button" onClick={() => chooseStyle(c)} className="h-6 px-2.5 rounded-md text-[10px] font-semibold border" style={chip(catFilter === c)}>
                 {GRAVIS_CATEGORY_LABELS[c]}
               </button>
             ))}
