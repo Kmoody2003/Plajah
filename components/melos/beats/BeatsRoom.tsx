@@ -2077,9 +2077,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           playMode={playMode}
           onSelectPad={setSelectedPad}
           onMutate={mutate}
-          onAddInstrument={(dest?: 'meka' | 'track') => { setInstrumentDest(dest || 'meka'); setShowInstrumentPicker(true); }}
+          onAddInstrument={() => { setInstrumentDest('meka'); setShowInstrumentPicker(true); }}
           onOpenInstrument={(id) => setOpenInstrumentId(id)}
-          onOpenPianoRoll={(padIdx) => { setSelectedPad(padIdx); setView('machine'); }}
+          onPickPattern={setActivePatternId}
+          onLoadSampleFile={(padIdx, file) => { void loadSampleFile(padIdx, file); }}
+          melosSamples={melosSamples}
+          onLoadMelosSample={(padIdx, ref) => { void loadMelosSample(padIdx, ref); }}
+          onPickInstrumentForPad={(padIdx) => setPadPickerFor(padIdx)}
+          onEditPadInstrument={(padIdx) => { const id = doc.kit[padIdx]?.instrumentTrackId; if (id) setOpenInstrumentId(id); }}
+          libraryActions={libraryActions}
         />
       )}
 
