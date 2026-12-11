@@ -13,7 +13,7 @@ export default defineConfig({
     react(), tailwindcss(),
     // '/' is the lab too: the app's own index.html would load the whole site (and its PWA import,
     // which this lab doesn't serve) the moment the preview opens on the server root.
-    { name: 'rig-rack-lab-root', configureServer(server) { server.middlewares.use((req, _res, next) => { if (req.url === '/' || req.url === '/index.html') req.url = '/rig-rack-lab.html'; next(); }); } },
+    { name: 'rig-rack-lab-root', configureServer(server) { server.middlewares.use((req, _res, next) => { const [path, q] = (req.url ?? '').split('?'); if (path === '/' || path === '/index.html') req.url = '/rig-rack-lab.html' + (q ? '?' + q : ''); next(); }); } },
   ],
   build: { assetsInlineLimit: (filePath) => (filePath.endsWith('.worklet.js') ? false : undefined) },
   optimizeDeps: { entries: ['rig-rack-lab.html'] },

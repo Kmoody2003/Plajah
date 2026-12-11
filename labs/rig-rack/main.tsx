@@ -17,6 +17,7 @@ import { RigRackEditor } from '../../components/melos/beats/project/RigRackEdito
 import { Instrument } from '../../services/melos/beats/engine/InstrumentHost';
 import { renderStemInWorker } from '../../services/pulse/stemPool';
 import { FG, fulgurDefaults } from '../../services/melos/instruments/fulgur/params';
+import './tour';
 
 const SR = 48000;
 type Source = 'fulgur' | 'guitar' | 'bass' | 'synth';
