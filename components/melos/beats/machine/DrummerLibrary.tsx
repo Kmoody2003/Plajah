@@ -59,7 +59,7 @@ export const DrummerLibrary: React.FC<{ group: string; busy?: string | null; onA
   const chip = (on: boolean) => (on ? { background: `${ACCENT}33`, borderColor: ACCENT, color: '#fff' } : { borderColor: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.55)' });
 
   return (
-    <div className="absolute z-50 top-7 left-0 w-[460px] max-w-[94vw] rounded-xl border border-white/12 bg-[#0c0d12] shadow-2xl p-2.5 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
+    <div className="absolute z-50 top-7 right-0 w-[460px] max-w-[94vw] rounded-xl border border-white/12 bg-[#0c0d12] shadow-2xl p-2.5 flex flex-col gap-2" onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-1.5">
         <Drum size={12} style={{ color: ACCENT }} />
         <span className="text-[11px] font-bold text-white">Drummers</span>

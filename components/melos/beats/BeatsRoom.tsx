@@ -84,6 +84,7 @@ import { DiagnosticsReadout } from './shared/DiagnosticsReadout';
 import { MidiLearnPanel } from './shared/MidiLearnPanel';
 import { midiStatus } from '../../../services/melos/midiInput';
 import { MachineView } from './machine/MachineView';
+import { LibraryMenu, type LibraryAction } from './LibraryMenu';
 import { GlassView } from './glass/GlassView';
 import { TimelineView } from './timeline/TimelineView';
 import { MixerView } from './mixer/MixerView';
@@ -1146,6 +1147,18 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
 
   // 12 Admin-Seeded Classic Book Literary Score & Chora DAW Showcase Template Projects
   const [showLiteraryScores, setShowLiteraryScores] = useState(false);
+  // One Library: every groove, sound and template source, grouped (LibraryMenu.tsx). The
+  // pattern popovers live in the pattern tools, so opening one from the Timeline shows them.
+  const libraryActions: LibraryAction[] = [
+    { id: 'drummers', group: 'Grooves', label: 'Drummers', hint: 'A style played into this Group by a drummer with their own feel', color: '#FFB86B', onOpen: () => { setPatternToolsOpen(true); setShowDrummers(true); } },
+    { id: 'genres', group: 'Grooves', label: 'Genre patterns', hint: 'Ready-made drum patterns by genre', color: '#00DAF3', onOpen: () => { setPatternToolsOpen(true); setShowGenres(true); } },
+    { id: 'hands', group: 'Grooves', label: 'Hand drums', hint: 'Hand-drum patterns for SOMA', color: '#E86A33', onOpen: () => { setPatternToolsOpen(true); setShowHands(true); } },
+    { id: 'bass', group: 'Grooves', label: 'Basslines', hint: 'Drop a BAJO bassline into this pattern', color: '#D0BCFF', onOpen: () => { setPatternToolsOpen(true); setShowBass(true); } },
+    { id: 'gallery', group: 'Sounds', label: 'Sound Gallery', hint: 'Audition every instrument preset, live from your controller', color: '#00DAF3', onOpen: () => setShowSoundGallery(true) },
+    { id: 'universal', group: 'Sounds', label: 'Your assets', hint: 'The Universal Library: your grooves, basslines and files, docked on the right', color: '#8B5CFF', onOpen: () => setUlOpen(true) },
+    { id: 'from-chora', group: 'Songs and templates', label: 'Score from Chora', hint: 'Turn a song’s Breakdown into instrument tracks', color: '#00DAF3', onOpen: () => setShowBreakdownImport(true) },
+    { id: 'showcase', group: 'Songs and templates', label: 'Showcase templates', hint: 'Film-score and showcase projects to open as your own copy', color: '#FBBF24', onOpen: () => setShowLiteraryScores(true) },
+  ];
   const [showcaseScoreMode, setShowcaseScoreMode] = useState<'full-film-score' | 'light-background'>('full-film-score');
   const loadClassicBookTemplate = useCallback((themeId: string, trackIdx = 0, mode: 'full-film-score' | 'light-background' = showcaseScoreMode) => {
     const master = getMasterBookScore(themeId);
@@ -1770,14 +1783,14 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
           {patternTools && <>
           <div className="relative shrink-0">
-            <button onClick={() => setShowGenres(v => !v)} title="Load a ready-made genre drum pattern"
+            <button onClick={() => setShowGenres(v => !v)} style={{ display: 'none' }} title="Load a ready-made genre drum pattern"
               className="h-6 px-2.5 rounded-lg text-[10px] border border-[#00DAF3]/35 text-[#00DAF3] hover:bg-[#00DAF3]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">
               <Sparkles size={10} /> Genres
             </button>
             {showGenres && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowGenres(false)} />
-                <div className="absolute z-50 top-7 left-0 w-60 max-h-80 overflow-y-auto rounded-xl border border-white/12 bg-[#0c0d12] shadow-2xl p-1">
+                <div className="absolute z-50 top-7 right-0 w-60 max-h-80 overflow-y-auto rounded-xl border border-white/12 bg-[#0c0d12] shadow-2xl p-1">
                   <div className="px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.16em] text-white/30">Genre patterns</div>
                   {GENRE_PRESETS.map(g => (
                     <button key={g.id} onClick={() => applyGenre(g)}
@@ -1795,7 +1808,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             )}
           </div>
           <div className="relative shrink-0">
-            <button onClick={() => setShowHands(v => !v)} title="Hand-drum patterns for SOMA, played by Amara"
+            <button onClick={() => setShowHands(v => !v)} style={{ display: 'none' }} title="Hand-drum patterns for SOMA, played by Amara"
               className="h-6 px-2.5 rounded-lg text-[10px] border border-[#E86A33]/40 text-[#E86A33] hover:bg-[#E86A33]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">
               <Sparkles size={10} /> Hand drums
             </button>
@@ -1807,7 +1820,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             )}
           </div>
           <div className="relative shrink-0">
-            <button onClick={() => setShowDrummers(v => !v)} title="Drummers: a style's groove played into this Group by a drummer with their own feel"
+            <button onClick={() => setShowDrummers(v => !v)} style={{ display: 'none' }} title="Drummers: a style's groove played into this Group by a drummer with their own feel"
               className="h-6 px-2.5 rounded-lg text-[10px] border border-[#FFB86B]/40 text-[#FFB86B] hover:bg-[#FFB86B]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">
               <Sparkles size={10} /> Drummers
             </button>
@@ -1819,14 +1832,14 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             )}
           </div>
           <div className="relative shrink-0">
-            <button onClick={() => setShowBass(v => !v)} title="Drop a BAJO bassline into this pattern"
+            <button onClick={() => setShowBass(v => !v)} style={{ display: 'none' }} title="Drop a BAJO bassline into this pattern"
               className="h-6 px-2.5 rounded-lg text-[10px] border border-[#D0BCFF]/35 text-[#D0BCFF] hover:bg-[#D0BCFF]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">
               <Sparkles size={10} /> Bass
             </button>
             {showBass && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowBass(false)} />
-                <div className="absolute z-50 top-7 left-0 w-60 max-h-80 overflow-y-auto rounded-xl border border-white/12 bg-[#0c0d12] shadow-2xl p-1">
+                <div className="absolute z-50 top-7 right-0 w-60 max-h-80 overflow-y-auto rounded-xl border border-white/12 bg-[#0c0d12] shadow-2xl p-1">
                   <div className="px-3 py-1.5 text-[9px] font-black uppercase tracking-[0.16em] text-white/30">MIDI basslines · adds a BAJO</div>
                   {BASSLINES.map(b => (
                     <button key={b.id} onClick={() => applyBass(b)}
@@ -1844,15 +1857,17 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             )}
           </div>
           </>}
-          <button onClick={() => setShowSoundGallery(true)} title="Chora Sound Gallery — browse and audition all 1,013+ instrument presets live with your MIDI controller"
+          <LibraryMenu actions={libraryActions} />
+          <button onClick={() => setShowSoundGallery(true)} style={{ display: 'none' }} title="Chora Sound Gallery — browse and audition all 1,013+ instrument presets live with your MIDI controller"
             className={`h-6 px-2.5 rounded-lg text-[10px] border flex items-center gap-1 shrink-0 whitespace-nowrap font-semibold ${showSoundGallery ? 'border-[#00DAF3] text-white bg-[#00DAF3]/20' : 'border-[#00DAF3]/45 text-[#00DAF3] hover:bg-[#00DAF3]/12'}`}><Sparkles size={10} /> Sound Gallery</button>
-          <button onClick={() => setUlOpen((v) => !v)} title="Universal Library — grooves, basslines and your assets — docks on the right"
+          <button onClick={() => setUlOpen((v) => !v)} style={{ display: 'none' }} title="Universal Library — grooves, basslines and your assets — docks on the right"
             className={`h-6 px-2.5 rounded-lg text-[10px] border flex items-center gap-1 shrink-0 whitespace-nowrap ${ulOpen ? 'border-[#8B5CFF]/70 text-white bg-[#8B5CFF]/15' : 'border-[#8B5CFF]/40 text-[#D0BCFF] hover:bg-[#8B5CFF]/12'}`}>▦ Library</button>
-          <button onClick={() => setShowBreakdownImport(true)} title="Score from Chora — turn a song's Breakdown into instrument tracks"
+          <button onClick={() => setShowBreakdownImport(true)} style={{ display: 'none' }} title="Score from Chora — turn a song's Breakdown into instrument tracks"
             className="h-6 px-2.5 rounded-lg text-[10px] border border-[#00DAF3]/35 text-[#00DAF3] hover:bg-[#00DAF3]/10 flex items-center gap-1 shrink-0 whitespace-nowrap">♪ From Chora</button>
           <div className="relative shrink-0">
             <button
               onClick={() => setShowLiteraryScores(v => !v)}
+              style={{ display: 'none' }}
               title="Load Official Chora DAW Showcase & Film Score Template Projects (Pride & Prejudice, Dracula + 10 Classics)"
               className="h-6 px-2.5 rounded-lg text-[10px] border border-amber-400/45 text-amber-300 hover:bg-amber-400/15 flex items-center gap-1 font-semibold shrink-0 whitespace-nowrap"
             >
@@ -2083,6 +2098,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onEditPadInstrument={(padIdx) => { const id = doc.kit[padIdx]?.instrumentTrackId; if (id) setOpenInstrumentId(id); }}
           choice={{ ...choice, ...(pattern ? { [patternGroup(pattern)]: pattern.id } : {}) }}
           onLaunchScene={launchScene}
+          libraryActions={libraryActions}
+          onOpenView={(v) => setView(v)}
           recQuantize={recQuantize}
           onToggleRecQuantize={() => setRecQuantize((v) => { const n = !v; try { localStorage.setItem('melos:padrec:quantize', n ? '1' : '0'); } catch { /* */ } return n; })}
           renderInstrument={(trackId) => {

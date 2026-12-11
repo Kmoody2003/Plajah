@@ -14,13 +14,15 @@ import { groupLabel, setGroupMeta, snapshotGroup } from '../../../../services/me
 import { saveUserKit } from '../../../../services/melos/beats/kits/kitLibrary';
 import { docKey } from '../../../../services/melos/beats/songKey';
 import { chordLabel, chordSemis, keyLabelFor, keySemi, type ChordKind, type PadMode } from '../../../../services/melos/beats/padModes';
-import { SURFACE } from '../theme';
+import { SURFACE_RAISED, WASH_BG } from '../theme';
 import { PadGrid } from './PadGrid';
 import { StepStrip } from './StepStrip';
 import { ControlArea } from './ControlArea';
 import { BrowserRail } from './BrowserRail';
 import { PitchRoll } from './PitchRoll';
-import { ScenesBar } from './ScenesBar';
+import { SongArranger } from './SongArranger';
+import { PanelTitle } from './PanelTitle';
+import type { LibraryAction } from '../LibraryMenu';
 import type { MelosSampleRef } from '../melosSamples';
 import { KitLens } from '../../../../services/melos/beats/band/live/observations';
 import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
@@ -51,6 +53,10 @@ interface MachineViewProps {
   onToggleRecQuantize: () => void;
   /** The instrument's own panel body, for the control area's inline plug-in view. */
   renderInstrument?: (trackId: string) => React.ReactNode;
+  /** The one Library's groove, sound and template sources (LibraryMenu.tsx). */
+  libraryActions?: LibraryAction[];
+  /** Jump to another workflow on the same song: Glass, Timeline or Mixer. */
+  onOpenView?: (view: 'glass' | 'timeline' | 'mixer') => void;
 }
 
 // Note Repeat rates in beats per hit (triplets = 2/3 of the straight value).
@@ -172,186 +178,236 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKeyUp); };
   }, [p.onSelectPad]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const groupTint = (b: number) => p.doc.groupMeta?.[b]?.color || GROUP_TINTS[b % GROUP_TINTS.length];
+
+  // Laid out in the order you work: the song on top (4 Arrange), then 1 Sounds · 2 Play · the
+  // selected sound side by side, then 3 Edit (steps + piano roll) across the bottom.
   return (
-    <div className="flex-1 min-h-0 grid" style={{ gridTemplateColumns: `${railWide ? 320 : 224}px 1fr`, background: SURFACE }}>
-      <div className="border-r border-white/[0.07] p-3.5 min-h-0" style={{ background: '#0C0C10' }}>
-        <BrowserRail
+    <div className="flex-1 min-h-0 overflow-y-auto" style={{ background: WASH_BG }}>
+      <div className="p-4 flex flex-col gap-3.5 max-w-[1680px] mx-auto">
+        <SongArranger
           doc={p.doc}
-          selectedPad={p.selectedPad}
-          onSelectPad={p.onSelectPad}
+          choice={p.choice}
+          onLaunchScene={p.onLaunchScene}
           onMutate={p.onMutate}
-          onLoadSampleFile={p.onLoadSampleFile}
-          melosSamples={p.melosSamples}
-          onLoadMelosSample={p.onLoadMelosSample}
-          onPickInstrumentForPad={p.onPickInstrumentForPad}
-          onEditPadInstrument={p.onEditPadInstrument}
-          bank={shownBank}
-          onWideChange={setRailWide}
-        />
-      </div>
-
-      <div className="p-5 overflow-y-auto flex flex-col">
-        <ScenesBar doc={p.doc} choice={p.choice} onLaunchScene={p.onLaunchScene} onMutate={p.onMutate} />
-        <ControlArea
-          doc={p.doc}
-          selectedPad={p.selectedPad}
-          groupTint={p.doc.groupMeta?.[shownBank]?.color || GROUP_TINTS[shownBank % GROUP_TINTS.length]}
-          onMutate={p.onMutate}
-          onLoadSampleFile={p.onLoadSampleFile}
-          onPickInstrumentForPad={p.onPickInstrumentForPad}
-          onEditPadInstrument={p.onEditPadInstrument}
-          renderInstrument={p.renderInstrument}
-          patternId={p.pattern.id}
-          onSelectPad={p.onSelectPad}
-        />
-        {/* Group selector — Maschine banks of 16. Adding an instrument fills the next empty pad
-            and spawns a new Group when one fills up. */}
-        <div className="flex items-center justify-center gap-1.5 mb-2.5">
-          <span className="text-[8px] uppercase tracking-[0.18em] text-white/25 font-semibold mr-1">Group</span>
-          {groupMenu.node}
-          {Array.from({ length: banks }, (_, b) => {
-            const tint = p.doc.groupMeta?.[b]?.color || GROUP_TINTS[b % GROUP_TINTS.length];
-            const named = p.doc.groupMeta?.[b]?.name;
-            return (
-              <button
-                key={b}
-                onClick={() => { setBank(b); p.onSelectPad(b * 16); }}
-                {...groupMenu.bind(b)}
-                className="h-7 min-w-7 px-1.5 rounded-lg text-[11px] font-bold border transition-colors flex items-center gap-1 max-w-[110px]"
-                style={b === shownBank ? { color: '#fff', borderColor: tint, background: `${tint}24` } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
-                title={`${groupLabel(p.doc, b)} — right-click to rename, colour, save or clear`}
-              >
-                <span style={{ color: b === shownBank ? tint : undefined }}>{BANK_LETTERS[b]}</span>
-                {named && b === shownBank && <span className="text-[9.5px] font-medium truncate">{named}</span>}
-              </button>
-            );
-          })}
-          <button
-            onClick={() => { p.onMutate((d) => addPadBank(d.kit)); setBank(banks); p.onSelectPad(banks * 16); }}
-            className="w-7 h-7 grid place-items-center rounded-lg border border-white/12 text-white/40 hover:text-white"
-            title="Add a Group (16 more pads)"
-          ><Plus size={13} /></button>
-
-          <span className="w-px h-5 bg-white/10 mx-1.5" />
-
-          {/* Note Repeat + 16 Velocities — the Maschine performance modes. */}
-          <button
-            onClick={() => setNoteRepeat((v) => !v)}
-            className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border transition-colors"
-            style={noteRepeat ? { color: '#FF8C00', borderColor: 'rgba(255,140,0,0.5)', background: 'rgba(255,140,0,0.1)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
-            title="Note Repeat — hold a pad and it retriggers at the rate"
-          >Repeat</button>
-          {noteRepeat && REPEAT_RATES.map((r, i) => (
-            <button
-              key={r.label}
-              onClick={() => setRepeatRate(i)}
-              className="h-7 px-1.5 rounded-lg text-[9px] font-mono border transition-colors"
-              style={i === repeatRate ? { color: '#FF8C00', borderColor: 'rgba(255,140,0,0.5)' } : { color: 'rgba(255,255,255,0.35)', borderColor: 'rgba(255,255,255,0.1)' }}
-            >{r.label}</button>
-          ))}
-          {noteRepeat && (
-            <button
-              onClick={() => setRepeatSwing((i) => (i + 1) % REPEAT_SWINGS.length)}
-              className="h-7 px-1.5 rounded-lg text-[9px] font-mono border transition-colors"
-              style={repeatSwing ? { color: '#FF8C00', borderColor: 'rgba(255,140,0,0.5)' } : { color: 'rgba(255,255,255,0.35)', borderColor: 'rgba(255,255,255,0.1)' }}
-              title="Note Repeat swing — delays every other repeat"
-            >sw {Math.round(REPEAT_SWINGS[repeatSwing] * 100)}%</button>
-          )}
-          <button
-            onClick={p.onToggleRecQuantize}
-            className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border transition-colors"
-            style={p.recQuantize ? { color: '#FF4D8C', borderColor: 'rgba(255,77,140,0.5)', background: 'rgba(255,77,140,0.1)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
-            title={p.recQuantize ? 'Record quantize ON — recorded hits snap to the 16th' : 'Record quantize OFF — recorded hits keep your timing'}
-          >Rec Q</button>
-        </div>
-        {/* Pad modes (Maschine PAD MODE / KEYBOARD / CHORDS / 16 VEL) + FIXED VEL + MUTE / SOLO. */}
-        <div className="flex items-center justify-center gap-1 mb-2.5 flex-wrap">
-          <span className="text-[8px] uppercase tracking-[0.18em] text-white/25 font-semibold mr-1">Pads</span>
-          <div className="flex gap-0.5 bg-white/[0.05] border border-white/10 rounded-lg p-0.5">
-            {PAD_MODES.map((m) => (
-              <button key={m.id} onClick={() => { setPadMode(m.id); setTapMode(null); }} title={m.title}
-                className="h-6 px-2 rounded-md text-[9px] uppercase tracking-wide"
-                style={padMode === m.id ? { color: '#fff', background: 'rgba(0,218,243,0.18)' } : { color: 'rgba(255,255,255,0.4)' }}
-              >{m.label}</button>
-            ))}
-          </div>
-          {padMode === 'keys' && (
-            <button onClick={() => setScaleLock((v) => !v)} title={key ? 'Lock the keyboard to the song key' : 'Lock to a scale (set the song key to choose which)'}
-              className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
-              style={scaleLock ? { color: '#00DAF3', borderColor: 'rgba(0,218,243,0.5)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
-            >{scaleLock ? 'Scale' : 'Chromatic'}</button>
-          )}
-          {padMode === 'chords' && (
-            <button onClick={() => setChordKind((k) => (k === 'triad' ? 'seventh' : 'triad'))} title="Triads or sevenths"
-              className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border border-white/12 text-white/60"
-            >{chordKind === 'triad' ? 'Triads' : '7ths'}</button>
-          )}
-          {(padMode === 'keys' || padMode === 'chords') && (
-            <span className="flex items-center gap-0.5">
-              <button aria-label="Octave down" onClick={() => setOctave((o) => Math.max(-2, o - 1))} className="w-6 h-7 grid place-items-center rounded-lg border border-white/12 text-white/50 hover:text-white"><Minus size={10} /></button>
-              <span className="w-9 text-center text-[9px] font-mono text-white/60">oct {octave > 0 ? `+${octave}` : octave}</span>
-              <button aria-label="Octave up" onClick={() => setOctave((o) => Math.min(2, o + 1))} className="w-6 h-7 grid place-items-center rounded-lg border border-white/12 text-white/50 hover:text-white"><Plus size={10} /></button>
-            </span>
-          )}
-          <span className="w-px h-5 bg-white/10 mx-1" />
-          <button onClick={() => setFixedVelIdx((i) => (i + 1) % FIXED_VELS.length)} title="Fixed Velocity — every hit at one level (click to cycle)"
-            className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
-            style={fixedVel ? { color: '#FFD166', borderColor: 'rgba(255,209,102,0.5)', background: 'rgba(255,209,102,0.08)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
-          >{fixedVel ? `Fixed ${fixedVel}` : 'Fixed Vel'}</button>
-          <button onClick={() => setTapMode((t) => (t === 'mute' ? null : 'mute'))} title="Mute — tap pads to mute / unmute them"
-            className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
-            style={tapMode === 'mute' ? { color: '#FF4D6D', borderColor: 'rgba(255,77,109,0.6)', background: 'rgba(255,77,109,0.12)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
-          >Mute</button>
-          <button onClick={() => setTapMode((t) => (t === 'solo' ? null : 'solo'))} title="Solo — tap pads to solo them"
-            className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
-            style={tapMode === 'solo' ? { color: '#FFD166', borderColor: 'rgba(255,209,102,0.6)', background: 'rgba(255,209,102,0.12)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
-          >Solo</button>
-          {p.doc.kit.some((k) => k.mute || k.solo) && (
-            <button onClick={() => p.onMutate((d) => { for (const k of d.kit) { k.mute = false; k.solo = false; } })} title="Clear every mute and solo"
-              className="h-7 px-1.5 rounded-lg text-[9px] text-white/35 hover:text-white underline decoration-dotted">clear</button>
-          )}
-        </div>
-        <PadGrid
-          doc={p.doc}
-          selectedPad={p.selectedPad}
-          frame={p.frame}
-          bank={shownBank}
-          onSelectPad={p.onSelectPad}
-          onDropSample={p.onLoadSampleFile}
-          onAddToPad={p.onPickInstrumentForPad}
-          onEditPadInstrument={p.onEditPadInstrument}
-          onMutate={p.onMutate}
-          melosSamples={p.melosSamples}
-          velocity16={vel16}
-          pitched={pitched}
-          fixedVel={fixedVel}
-          tapMode={tapMode}
-        />
-        <StepStrip
-          doc={p.doc}
-          pattern={p.pattern}
-          selectedPad={p.selectedPad}
+          groupTint={groupTint}
           beats={p.beats}
           running={p.running}
           playMode={p.playMode}
-          onMutate={p.onMutate}
+          onOpenTimeline={p.onOpenView ? () => p.onOpenView!('timeline') : undefined}
         />
-        {/* Piano roll under the step sequencer — Maschine's pattern editor sits below the pads. */}
-        <div className="mt-3">
-          <PitchRoll
-            doc={p.doc}
-            pattern={p.pattern}
-            selectedPad={p.selectedPad}
-            beats={p.beats}
-            running={p.running}
-            playMode={p.playMode}
-            onMutate={p.onMutate}
-          />
+
+        <div className="flex flex-wrap gap-3.5 items-stretch">
+          <section aria-label="Sounds" className="rounded-[20px] border border-white/10 p-3 flex flex-col gap-2 relative" style={{ background: SURFACE_RAISED, flex: `0 0 ${railWide ? 320 : 248}px`, minHeight: 560 }}>
+            <PanelTitle n={1}>Sounds</PanelTitle>
+            <div className="relative flex-1 min-h-0">
+              <div className="absolute inset-0">
+                <BrowserRail
+                  doc={p.doc}
+                  selectedPad={p.selectedPad}
+                  onSelectPad={p.onSelectPad}
+                  onMutate={p.onMutate}
+                  onLoadSampleFile={p.onLoadSampleFile}
+                  melosSamples={p.melosSamples}
+                  onLoadMelosSample={p.onLoadMelosSample}
+                  onPickInstrumentForPad={p.onPickInstrumentForPad}
+                  onEditPadInstrument={p.onEditPadInstrument}
+                  bank={shownBank}
+                  onWideChange={setRailWide}
+                  libraryActions={p.libraryActions}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section aria-label="Play" className="rounded-[20px] border border-white/10 p-3 flex flex-col gap-2 min-w-0" style={{ background: SURFACE_RAISED, flex: '1 1 440px' }}>
+            <PanelTitle n={2}>Play</PanelTitle>
+            {/* Group selector — Maschine banks of 16. Adding an instrument fills the next empty pad
+                and spawns a new Group when one fills up. */}
+            <div className="flex items-center justify-center gap-1.5 mb-2.5">
+              <span className="text-[8px] uppercase tracking-[0.18em] text-white/25 font-semibold mr-1">Group</span>
+              {groupMenu.node}
+              {Array.from({ length: banks }, (_, b) => {
+                const tint = p.doc.groupMeta?.[b]?.color || GROUP_TINTS[b % GROUP_TINTS.length];
+                const named = p.doc.groupMeta?.[b]?.name;
+                return (
+                  <button
+                    key={b}
+                    onClick={() => { setBank(b); p.onSelectPad(b * 16); }}
+                    {...groupMenu.bind(b)}
+                    className="h-7 min-w-7 px-1.5 rounded-lg text-[11px] font-bold border transition-colors flex items-center gap-1 max-w-[110px]"
+                    style={b === shownBank ? { color: '#fff', borderColor: tint, background: `${tint}24` } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
+                    title={`${groupLabel(p.doc, b)} — right-click to rename, colour, save or clear`}
+                  >
+                    <span style={{ color: b === shownBank ? tint : undefined }}>{BANK_LETTERS[b]}</span>
+                    {named && b === shownBank && <span className="text-[9.5px] font-medium truncate">{named}</span>}
+                  </button>
+                );
+              })}
+              <button
+                onClick={() => { p.onMutate((d) => addPadBank(d.kit)); setBank(banks); p.onSelectPad(banks * 16); }}
+                className="w-7 h-7 grid place-items-center rounded-lg border border-white/12 text-white/40 hover:text-white"
+                title="Add a Group (16 more pads)"
+              ><Plus size={13} /></button>
+
+              <span className="w-px h-5 bg-white/10 mx-1.5" />
+
+              {/* Note Repeat + 16 Velocities — the Maschine performance modes. */}
+              <button
+                onClick={() => setNoteRepeat((v) => !v)}
+                className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border transition-colors"
+                style={noteRepeat ? { color: '#FF8C00', borderColor: 'rgba(255,140,0,0.5)', background: 'rgba(255,140,0,0.1)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
+                title="Note Repeat — hold a pad and it retriggers at the rate"
+              >Repeat</button>
+              {noteRepeat && REPEAT_RATES.map((r, i) => (
+                <button
+                  key={r.label}
+                  onClick={() => setRepeatRate(i)}
+                  className="h-7 px-1.5 rounded-lg text-[9px] font-mono border transition-colors"
+                  style={i === repeatRate ? { color: '#FF8C00', borderColor: 'rgba(255,140,0,0.5)' } : { color: 'rgba(255,255,255,0.35)', borderColor: 'rgba(255,255,255,0.1)' }}
+                >{r.label}</button>
+              ))}
+              {noteRepeat && (
+                <button
+                  onClick={() => setRepeatSwing((i) => (i + 1) % REPEAT_SWINGS.length)}
+                  className="h-7 px-1.5 rounded-lg text-[9px] font-mono border transition-colors"
+                  style={repeatSwing ? { color: '#FF8C00', borderColor: 'rgba(255,140,0,0.5)' } : { color: 'rgba(255,255,255,0.35)', borderColor: 'rgba(255,255,255,0.1)' }}
+                  title="Note Repeat swing — delays every other repeat"
+                >sw {Math.round(REPEAT_SWINGS[repeatSwing] * 100)}%</button>
+              )}
+              <button
+                onClick={p.onToggleRecQuantize}
+                className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border transition-colors"
+                style={p.recQuantize ? { color: '#FF4D8C', borderColor: 'rgba(255,77,140,0.5)', background: 'rgba(255,77,140,0.1)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
+                title={p.recQuantize ? 'Record quantize ON — recorded hits snap to the 16th' : 'Record quantize OFF — recorded hits keep your timing'}
+              >Rec Q</button>
+            </div>
+            {/* Pad modes (Maschine PAD MODE / KEYBOARD / CHORDS / 16 VEL) + FIXED VEL + MUTE / SOLO. */}
+            <div className="flex items-center justify-center gap-1 mb-2.5 flex-wrap">
+              <span className="text-[8px] uppercase tracking-[0.18em] text-white/25 font-semibold mr-1">Pads</span>
+              <div className="flex gap-0.5 bg-white/[0.05] border border-white/10 rounded-lg p-0.5">
+                {PAD_MODES.map((m) => (
+                  <button key={m.id} onClick={() => { setPadMode(m.id); setTapMode(null); }} title={m.title}
+                    className="h-6 px-2 rounded-md text-[9px] uppercase tracking-wide"
+                    style={padMode === m.id ? { color: '#fff', background: 'rgba(0,218,243,0.18)' } : { color: 'rgba(255,255,255,0.4)' }}
+                  >{m.label}</button>
+                ))}
+              </div>
+              {padMode === 'keys' && (
+                <button onClick={() => setScaleLock((v) => !v)} title={key ? 'Lock the keyboard to the song key' : 'Lock to a scale (set the song key to choose which)'}
+                  className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
+                  style={scaleLock ? { color: '#00DAF3', borderColor: 'rgba(0,218,243,0.5)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
+                >{scaleLock ? 'Scale' : 'Chromatic'}</button>
+              )}
+              {padMode === 'chords' && (
+                <button onClick={() => setChordKind((k) => (k === 'triad' ? 'seventh' : 'triad'))} title="Triads or sevenths"
+                  className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border border-white/12 text-white/60"
+                >{chordKind === 'triad' ? 'Triads' : '7ths'}</button>
+              )}
+              {(padMode === 'keys' || padMode === 'chords') && (
+                <span className="flex items-center gap-0.5">
+                  <button aria-label="Octave down" onClick={() => setOctave((o) => Math.max(-2, o - 1))} className="w-6 h-7 grid place-items-center rounded-lg border border-white/12 text-white/50 hover:text-white"><Minus size={10} /></button>
+                  <span className="w-9 text-center text-[9px] font-mono text-white/60">oct {octave > 0 ? `+${octave}` : octave}</span>
+                  <button aria-label="Octave up" onClick={() => setOctave((o) => Math.min(2, o + 1))} className="w-6 h-7 grid place-items-center rounded-lg border border-white/12 text-white/50 hover:text-white"><Plus size={10} /></button>
+                </span>
+              )}
+              <span className="w-px h-5 bg-white/10 mx-1" />
+              <button onClick={() => setFixedVelIdx((i) => (i + 1) % FIXED_VELS.length)} title="Fixed Velocity — every hit at one level (click to cycle)"
+                className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
+                style={fixedVel ? { color: '#FFD166', borderColor: 'rgba(255,209,102,0.5)', background: 'rgba(255,209,102,0.08)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
+              >{fixedVel ? `Fixed ${fixedVel}` : 'Fixed Vel'}</button>
+              <button onClick={() => setTapMode((t) => (t === 'mute' ? null : 'mute'))} title="Mute — tap pads to mute / unmute them"
+                className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
+                style={tapMode === 'mute' ? { color: '#FF4D6D', borderColor: 'rgba(255,77,109,0.6)', background: 'rgba(255,77,109,0.12)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
+              >Mute</button>
+              <button onClick={() => setTapMode((t) => (t === 'solo' ? null : 'solo'))} title="Solo — tap pads to solo them"
+                className="h-7 px-2 rounded-lg text-[9px] uppercase tracking-wide border"
+                style={tapMode === 'solo' ? { color: '#FFD166', borderColor: 'rgba(255,209,102,0.6)', background: 'rgba(255,209,102,0.12)' } : { color: 'rgba(255,255,255,0.4)', borderColor: 'rgba(255,255,255,0.12)' }}
+              >Solo</button>
+              {p.doc.kit.some((k) => k.mute || k.solo) && (
+                <button onClick={() => p.onMutate((d) => { for (const k of d.kit) { k.mute = false; k.solo = false; } })} title="Clear every mute and solo"
+                  className="h-7 px-1.5 rounded-lg text-[9px] text-white/35 hover:text-white underline decoration-dotted">clear</button>
+              )}
+            </div>
+            <PadGrid
+              doc={p.doc}
+              selectedPad={p.selectedPad}
+              frame={p.frame}
+              bank={shownBank}
+              onSelectPad={p.onSelectPad}
+              onDropSample={p.onLoadSampleFile}
+              onAddToPad={p.onPickInstrumentForPad}
+              onEditPadInstrument={p.onEditPadInstrument}
+              onMutate={p.onMutate}
+              melosSamples={p.melosSamples}
+              velocity16={vel16}
+              pitched={pitched}
+              fixedVel={fixedVel}
+              tapMode={tapMode}
+            />
+            <p className="mt-1 text-center text-[9px] text-white/25">
+              keys: z x c v · a s d f · q w e r · 1 2 3 4{pitched ? ` — playing ${selPad?.name ?? 'the selected pad'}` : ''}
+            </p>
+          </section>
+
+          <section aria-label="Sound" className="min-w-0 flex flex-col" style={{ flex: '1 1 420px' }}>
+            <ControlArea
+              doc={p.doc}
+              selectedPad={p.selectedPad}
+              groupTint={groupTint(shownBank)}
+              onMutate={p.onMutate}
+              onLoadSampleFile={p.onLoadSampleFile}
+              onPickInstrumentForPad={p.onPickInstrumentForPad}
+              onEditPadInstrument={p.onEditPadInstrument}
+              renderInstrument={p.renderInstrument}
+              patternId={p.pattern.id}
+              onSelectPad={p.onSelectPad}
+            />
+            {p.onOpenView && (
+              <div className="flex flex-wrap gap-1.5">
+                <button onClick={() => p.onOpenView!('mixer')} className="h-7 px-2.5 rounded-lg text-[11px] border border-white/12 text-white/70 hover:text-white hover:bg-white/10" title="This pad’s channel, inserts and sends">Open in Mixer</button>
+              </div>
+            )}
+          </section>
         </div>
-        <p className="mt-3 text-center text-[9px] text-white/20">
-          keys: z x c v · a s d f · q w e r · 1 2 3 4{pitched ? ` — playing ${selPad?.name ?? 'the selected pad'}` : ''}
-        </p>
-        <div className="mt-3">
+
+        <section aria-label="Edit" className="rounded-[20px] border border-white/10 p-3 flex flex-col gap-2" style={{ background: SURFACE_RAISED }}>
+          <div className="flex flex-wrap items-center gap-2">
+            <PanelTitle n={3}>Edit</PanelTitle>
+            <span className="text-[10.5px] text-white/45">Steps and notes for {selPad?.name ?? 'the selected pad'} in {p.pattern.name}</span>
+            <div className="flex-1" />
+            {p.onOpenView && (
+              <button onClick={() => p.onOpenView!('glass')} className="h-7 px-2.5 rounded-lg text-[11px] border border-white/15 text-white/80 hover:text-white hover:bg-white/10" style={{ background: '#17171C' }}
+                title="Every pad as a rack row, with per-step effects and shaping">Shape in Glass</button>
+            )}
+          </div>
+          <div className="grid gap-x-6 gap-y-2 items-start" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))' }}>
+            <div className="min-w-0">
+              <StepStrip
+                doc={p.doc}
+                pattern={p.pattern}
+                selectedPad={p.selectedPad}
+                beats={p.beats}
+                running={p.running}
+                playMode={p.playMode}
+                onMutate={p.onMutate}
+              />
+            </div>
+            <div className="min-w-0 pt-4">
+              <PitchRoll
+                doc={p.doc}
+                pattern={p.pattern}
+                selectedPad={p.selectedPad}
+                beats={p.beats}
+                running={p.running}
+                playMode={p.playMode}
+                onMutate={p.onMutate}
+              />
+            </div>
+          </div>
+        </section>
+
+        <div>
           <InstrumentBandSeat
             instrument="kit"
             playerId="marcus"
@@ -387,7 +443,6 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
           />
         </div>
       </div>
-
     </div>
   );
 };
