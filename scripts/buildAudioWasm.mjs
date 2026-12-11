@@ -3,11 +3,19 @@
 // only), so the .wasm is committed; run `npm run audio:build` after touching rust/plajah-audio
 // and commit the result, or the app ships a stale engine.
 
-import { copyFileSync, mkdirSync, statSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, statSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// A running dev server can hold the committed .wasm open, and copying over it then fails on
+// Windows (errno -4094 / EPERM). Writing a temp file and renaming it over the target works.
+function place(from, to) {
+  const tmp = `${to}.tmp-build`;
+  copyFileSync(from, tmp);
+  try { renameSync(tmp, to); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const workspaceSrc = join(root, 'rust', 'target', 'wasm32-unknown-unknown', 'release', 'plajah_audio.wasm');
@@ -43,7 +51,7 @@ try {
 }
 
 mkdirSync(destDir, { recursive: true });
-copyFileSync(src, dest);
+place(src, dest);
 
 const bytes = readFileSync(dest);
 const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
@@ -68,7 +76,7 @@ if (run.status !== 0) {
   process.exit(run.status ?? 1);
 }
 const simdDest = join(destDir, 'plajah_audio.simd.wasm');
-copyFileSync(join(simdTarget, 'wasm32-unknown-unknown', 'release', 'plajah_audio.wasm'), simdDest);
+place(join(simdTarget, 'wasm32-unknown-unknown', 'release', 'plajah_audio.wasm'), simdDest);
 const simdBytes = readFileSync(simdDest);
 const simdHash = createHash('sha256').update(simdBytes).digest('hex').slice(0, 12);
 console.log(`[audio:build] plajah_audio.simd.wasm → ${(simdBytes.length / 1024).toFixed(1)} KB  sha256:${simdHash}`);

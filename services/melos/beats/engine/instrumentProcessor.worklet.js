@@ -11,6 +11,16 @@
 /** FULGUR_BASE + FG_LIVE_ONE (rust/plajah-audio/src/params.rs). */
 const FG_LIVE_ONE_ID = 3142;
 
+/** Messages that start a note: they wake a lazy engine. */
+const NOTE_ON_TYPES = new Set(['noteOn', 'noteOnDeep', 'noteOnSampled', 'scheduleOn', 'scheduleOnDeep', 'scheduleOnSampled']);
+
+/**
+ * Every processor of one AudioContext shares this scope and its single real-time thread, so the
+ * load that matters is all of them together, not each one alone: a guitar using 20% of the
+ * thread is not "fine" when six other instruments use the other 90%.
+ */
+const thread = globalThis.__plajahThread || (globalThis.__plajahThread = { frame: -1, busy: 0, frames: 0, load: 0, window: 0 });
+
 class InstrumentProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
@@ -26,37 +36,137 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     this.views = [];
     this.memBytes = 0;
     // Live load watch (real-time contexts only — an offline bounce runs flat out by design and
-    // must always render the full patch). When the engine uses most of each render quantum, a
-    // double-tracked FULGUR guitar drops to one take (FG_LIVE_ONE); it gets the second back after
-    // three calm seconds (the engine itself waits for a rest in the playing before it switches).
+    // must always render the full patch). See checkLoad: the whole thread's load decides when a
+    // double-tracked FULGUR guitar drops to one take (FG_LIVE_ONE).
     this.live = !!opts.live;
     this.now = (globalThis.performance && typeof globalThis.performance.now === 'function')
       ? () => globalThis.performance.now()
       : () => Date.now();
-    this.busyMs = 0;
-    this.winFrames = 0;
+    this.seenWindow = -1;
     this.short = false;
     this.calmWins = 0;
 
+    // Everything needed to rebuild this engine from scratch: the latest value of every parameter
+    // and every setup message (tables, samples, routes, layout...). It lets a lazy engine start
+    // late and a crashed one come back by itself instead of going silent until Panic.
+    this.module = opts.module;
+    this.abi = opts.abi || 1;
+    this.paramState = new Map();
+    this.setupState = new Map();
+    this.sampleBytes = 0;
+    this.replaying = false;
+    this.crashTimes = [];
+    this.badBlocks = 0;
+    // Lazy: tracks whose sequenced notes render on a worker (renderPool.ts) only need this
+    // engine for notes played live. Creating one takes tens of ms on the audio thread, which
+    // stalls every instrument, so it waits for the first note (or a 'wake').
+    this.asleep = !!opts.lazy;
+
+    if (!this.instantiate()) return;
+    if (!this.asleep && !this.startEngine()) return;
+    this.port.postMessage({ type: 'ready', channels: this.channels, lazy: this.asleep });
+    this.port.onmessage = (e) => this.onMessage(e.data);
+  }
+
+  instantiate() {
     try {
-      const instance = new WebAssembly.Instance(opts.module, {});
+      const instance = new WebAssembly.Instance(this.module, {});
       this.x = instance.exports;
-      if (typeof this.x.pa_abi_version === 'function' && this.x.pa_abi_version() !== (opts.abi || 1)) {
+      if (typeof this.x.pa_abi_version === 'function' && this.x.pa_abi_version() !== this.abi) {
         // A committed .wasm that drifted from the host contract — fail loudly, not subtly.
         this.port.postMessage({ type: 'error', message: 'DSP ABI mismatch — run npm run audio:build' });
-        return;
+        return false;
       }
+      return true;
+    } catch (err) {
+      this.port.postMessage({ type: 'error', message: String((err && err.message) || err) });
+      return false;
+    }
+  }
+
+  startEngine() {
+    try {
       this.eng = this.x.pa_create(sampleRate);
       this.channels = this.x.pa_channels(this.eng);
       this.refreshViews();
       this.ready = true;
-      this.port.postMessage({ type: 'ready', channels: this.channels });
+      this.asleep = false;
+      return true;
     } catch (err) {
       this.port.postMessage({ type: 'error', message: String((err && err.message) || err) });
+      return false;
+    }
+  }
+
+  /** Re-apply the recorded patch to a fresh engine. */
+  replay() {
+    this.replaying = true;
+    try {
+      const layout = this.setupState.get('layout');
+      if (layout) this.apply(layout);
+      for (const [k, m] of this.setupState) if (k !== 'layout') this.apply(m);
+      for (const [id, v] of this.paramState) this.x.pa_set_param(this.eng, id, v);
+    } finally {
+      this.replaying = false;
+    }
+  }
+
+  wake() {
+    if (!this.asleep) return;
+    if (this.startEngine()) {
+      this.replay();
+      this.port.postMessage({ type: 'awake' });
+    }
+  }
+
+  /**
+   * The engine trapped (a Rust panic aborts the wasm instance) or rendered garbage. Rebuild it
+   * from the recorded patch; give up only if it keeps happening, so one bad note can't take the
+   * whole track down.
+   */
+  recover(reason, err) {
+    const now = currentTime;
+    this.crashTimes = this.crashTimes.filter((t) => now - t < 10);
+    this.crashTimes.push(now);
+    this.ready = false;
+    this.eng = 0;
+    this.noteOffQ.length = 0;
+    this.paramQ.length = 0;
+    this.exprQ.length = 0;
+    this.exprRetry = null;
+    const message = String((err && err.message) || err || reason);
+    if (this.crashTimes.length > 3) {
+      this.port.postMessage({ type: 'error', message: `engine keeps failing (${message}); stopped` });
       return;
     }
+    if (this.instantiate() && this.startEngine()) {
+      this.replay();
+      this.port.postMessage({ type: 'healed', reason, message });
+    }
+  }
 
-    this.port.onmessage = (e) => this.onMessage(e.data);
+  record(msg) {
+    switch (msg.type) {
+      case 'param': this.paramState.set(msg.id, msg.value); break;
+      case 'params': for (let i = 0; i < msg.ids.length; i++) this.paramState.set(msg.ids[i], msg.values[i]); break;
+      case 'macro': this.setupState.set('macro:' + msg.index, msg); break;
+      case 'route': this.setupState.set('route:' + msg.index, msg); break;
+      case 'lfoCustom': this.setupState.set('lfo:' + msg.index, msg); break;
+      case 'wavetable': this.setupState.set('wt:' + msg.slot, msg); break;
+      case 'loadSample': {
+        // Samples can be big; past a budget a crash recovery simply comes back without them.
+        const bytes = (msg.data && msg.data.byteLength) || 0;
+        if (this.sampleBytes + bytes <= 96 * 1024 * 1024) {
+          this.sampleBytes += bytes;
+          this.setupState.set('smp:' + msg.slot, msg);
+        }
+        break;
+      }
+      case 'modWheel': case 'pitchBend': case 'position': case 'layout': case 'iamfRole': case 'tempo':
+        this.setupState.set(msg.type, msg);
+        break;
+      default: break;
+    }
   }
 
   // Growing wasm memory detaches its ArrayBuffer and silently invalidates every view we hold.
@@ -75,7 +185,25 @@ class InstrumentProcessor extends AudioWorkletProcessor {
   }
 
   onMessage(msg) {
-    if (!this.ready || !msg) return;
+    if (!msg || !this.x) return;
+    if (!this.replaying) this.record(msg);
+    if (msg.type === 'ping') { this.port.postMessage({ type: 'pong', id: msg.id }); return; }
+    if (msg.type === 'dispose') { this.dispose(); return; }
+    if (this.asleep) {
+      if (msg.type === 'wake' || NOTE_ON_TYPES.has(msg.type)) {
+        try { this.wake(); } catch (err) { this.recover('crash', err); }
+      }
+      if (this.asleep || msg.type === 'wake') return;
+    }
+    if (!this.ready) return;
+    try {
+      this.apply(msg);
+    } catch (err) {
+      this.recover('crash', err);
+    }
+  }
+
+  apply(msg) {
     const x = this.x;
     switch (msg.type) {
       case 'noteOn': {
@@ -224,14 +352,8 @@ class InstrumentProcessor extends AudioWorkletProcessor {
         }
         break;
       }
-      case 'ping':
-        this.port.postMessage({ type: 'pong', id: msg.id });
-        break;
       case 'watchProbes':
         this.watchVoltaProbes = !!msg.enabled;
-        break;
-      case 'dispose':
-        this.dispose();
         break;
       default:
         break;
@@ -246,17 +368,17 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     this.ready = false;
   }
 
-  /** Every half second: the share of real time the engine took to render it. */
-  checkLoad() {
-    const load = this.busyMs / ((this.winFrames / sampleRate) * 1000);
-    this.busyMs = 0;
-    this.winFrames = 0;
+  /**
+   * Called when the shared thread window closes (every half second): the share of real time ALL
+   * of this context's instruments took. Above 70% a double-tracked FULGUR guitar drops to one
+   * take; it gets the second back after three calm seconds.
+   */
+  checkLoad(load) {
     if (!this.short && load > 0.7) {
       this.short = true;
       this.calmWins = 0;
     } else if (this.short) {
-      // one take costs about half, so ~0.3 here means two would fit with room to spare
-      this.calmWins = load < 0.3 ? this.calmWins + 1 : 0;
+      this.calmWins = load < 0.45 ? this.calmWins + 1 : 0;
       if (this.calmWins >= 6) this.short = false;
     } else {
       return;
@@ -266,11 +388,20 @@ class InstrumentProcessor extends AudioWorkletProcessor {
   }
 
   process(_inputs, outputs) {
-    if (!this.ready) return true;
     const out = outputs[0];
     if (!out || out.length === 0) return true;
+    if (!this.ready) return true;
     const frames = out[0].length;
+    try {
+      this.renderInto(out, frames);
+    } catch (err) {
+      for (let c = 0; c < out.length; c++) out[c].fill(0);
+      this.recover('crash', err);
+    }
+    return true;
+  }
 
+  renderInto(out, frames) {
     if (this.paramQ.length) {
       const end = currentFrame + frames;
       this.paramQ.sort((a, b) => a.frame - b.frame);
@@ -312,16 +443,47 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     if (this.live) {
       const t0 = this.now();
       this.x.pa_render(this.eng, frames);
-      this.busyMs += this.now() - t0;
-      this.winFrames += frames;
-      if (this.winFrames >= sampleRate * 0.5) this.checkLoad();
+      thread.busy += this.now() - t0;
+      if (thread.frame !== currentFrame) {
+        thread.frame = currentFrame;
+        thread.frames += frames;
+        if (thread.frames >= sampleRate * 0.5) {
+          thread.load = thread.busy / ((thread.frames / sampleRate) * 1000);
+          thread.busy = 0;
+          thread.frames = 0;
+          thread.window += 1;
+        }
+      }
+      if (this.seenWindow !== thread.window) {
+        this.seenWindow = thread.window;
+        this.checkLoad(thread.load);
+      }
     } else {
       this.x.pa_render(this.eng, frames);
     }
 
     if (this.x.memory.buffer.byteLength !== this.memBytes) this.refreshViews();
 
+    // A NaN or runaway sample must never leave this node: downstream biquads, compressors and
+    // reverbs latch it and the whole bus goes silent until Panic flushes them. Drop the block,
+    // hard-stop the voices and racks (that clears the bad state) and carry on.
     const n = Math.min(out.length, this.channels);
+    let bad = false;
+    for (let c = 0; c < n && !bad; c++) {
+      const v = this.views[c];
+      for (let i = 0; i < frames; i++) {
+        if (!(Math.abs(v[i]) < 64)) { bad = true; break; }
+      }
+    }
+    if (bad) {
+      for (let c = 0; c < out.length; c++) out[c].fill(0);
+      this.x.pa_all_notes_off(this.eng, 1);
+      this.badBlocks += 1;
+      if (this.badBlocks === 1 || this.badBlocks % 64 === 0) {
+        this.port.postMessage({ type: 'healed', reason: 'nan', count: this.badBlocks });
+      }
+      return;
+    }
     for (let c = 0; c < n; c++) {
       out[c].set(this.views[c].subarray(0, frames));
     }
@@ -336,7 +498,7 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     // traffic competes with the real-time thread it is supposed to diagnose. Roughly 3 Hz is ample.
     this.tick = (this.tick || 0) + 1;
     if (this.tick % 128 === 0) {
-      this.port.postMessage({ type: 'voices', count: this.x.pa_active_voices(this.eng) });
+      this.port.postMessage({ type: 'voices', count: this.x.pa_active_voices(this.eng), load: thread.load });
     }
     if (this.watchVoltaProbes && this.tick % 16 === 0 && typeof this.x.pa_volta_probe === 'function') {
       const probes = [
@@ -350,7 +512,6 @@ class InstrumentProcessor extends AudioWorkletProcessor {
       ];
       this.port.postMessage({ type: 'voltaProbes', probes });
     }
-    return true;
   }
 }
 

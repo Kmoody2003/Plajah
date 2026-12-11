@@ -128,10 +128,15 @@ impl Engine {
             v.init_sr(sr_real, seed);
             voices.push(v);
         }
+        // Every slot starts as the same placeholder sine. Building its mip pyramid takes an FFT
+        // per level, and doing that sixteen times was most of an engine's 70–100 ms start-up,
+        // which in a worklet stalls the whole audio thread. Build it once and copy it.
         let mut tables = Vec::with_capacity(MAX_TABLES);
-        for _ in 0..MAX_TABLES {
-            tables.push(WaveTable::empty());
+        let blank = WaveTable::empty();
+        for _ in 1..MAX_TABLES {
+            tables.push(blank.clone());
         }
+        tables.push(blank);
         Self {
             sr: sr_real,
             params: Params::new(),

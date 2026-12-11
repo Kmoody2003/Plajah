@@ -11,12 +11,13 @@ import type { ArrangeTrack, GrooveDoc, PadConfig, TimelineClip } from '../groove
 import { newGrooveDoc, evaluateNoteMpeAtProgress } from '../grooveDoc';
 import { buildGraph, type BeatsGraph } from './graph';
 import { VoiceBank, type StepMods } from './voices';
-import { openNativeTrack } from './nativeStream';
+import { openNativeTrack, nativeEngineEnabled } from './nativeStream';
+import { openWorkerTrack, poolFor } from './renderPool';
 import { StepScheduler, type PlayMode, LOOKAHEAD_SEC } from './scheduler';
 import { startAudioClipSource } from './clips';
 import { MeterMap, TempoMap } from '../tempoMap';
 import { AutomationPlayer, applyMessage } from './automationPlayer';
-import { Instrument } from './InstrumentHost';
+import { Instrument, getModule, DSP_ABI_VERSION } from './InstrumentHost';
 import { InstrumentLoader, prepareUnmutedTracks } from './instrumentLoader';
 import type { ArrangeTrack as ATrack, NoteEvent } from '../grooveDoc';
 import { ModulationPlayer } from './modulationPlayer';
@@ -738,8 +739,14 @@ export class BeatsEngine {
       if (track.instrument?.type === 'vox') return null;
       await this.init();
       if (!this.ctx || !this.graph) return null;
+      // AURA may go to the Windows app's native engine; every other instrument renders its
+      // sequenced notes on the render pool (renderPool.ts), off the shared audio thread, and its
+      // worklet engine sleeps until something is played live.
+      const native = track.instrument?.type === 'aura' && nativeEngineEnabled();
+      const pooled = !native && poolFor(this.ctx);
       const inst = await Instrument.create(this.ctx, {
         onError: (m) => console.warn('[beats] instrument error', track.name, m),
+        lazy: pooled,
       });
       if (!this.doc.arrangement.some((t) => t.id === track.id && t.kind === 'instrument') || !this.ctx || !this.graph) {
         inst.dispose();
@@ -747,9 +754,13 @@ export class BeatsEngine {
       }
       inst.output.connect(this.graph.trackDestination(track));
       inst.trackId = track.id;
-      if (track.instrument?.type === 'aura') {
-        const native = await openNativeTrack(this.ctx);
-        if (native) inst.attachNative(native);
+      if (native) {
+        const nt = await openNativeTrack(this.ctx);
+        if (nt) inst.attachNative(nt);
+      } else if (pooled) {
+        const wt = await openWorkerTrack(this.ctx, await getModule(), DSP_ABI_VERSION);
+        if (wt) inst.attachNative(wt);
+        else inst.wake();
       }
       inst.setTempo(this.tempo.bpmAt(this.running ? this.posBeats() : 0) / 60);
       if (track.position) inst.setSpatial({ position: track.position });

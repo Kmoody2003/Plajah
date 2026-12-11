@@ -77,6 +77,7 @@ fn fft(re: &mut [f32], im: &mut [f32], inverse: bool) {
 ///   data[level][frame * (frame_size + GUARD) + sample]
 /// A guard sample (a copy of sample 0) at the end of every frame lets the interpolator read
 /// past the end without a branch or a wrap test in the inner loop.
+#[derive(Clone)]
 pub struct WaveTable {
     pub frames: usize,
     pub frame_size: usize,
