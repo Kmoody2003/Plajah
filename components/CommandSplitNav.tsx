@@ -192,6 +192,9 @@ export interface CommandSplitNavProps {
   /** The person's own Elevate org — shown as an avatar under the P so one click gets them back to it. */
   homeOrg?: { id: string; name: string; logoUrl?: string } | null;
   onOpenHomeOrg?: (orgId: string) => void;
+  /** Fold the section panel to the icon rail on arrival without touching the saved choice
+   *  (shared music links: visitors land on the music, with the rail there to move on). */
+  foldOnArrival?: boolean;
 }
 
 /** Lean-back surfaces where the section panel folds to the icon rail on arrival. */
@@ -202,7 +205,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   view, onNavigate, hasUser, displayName, subtitle, avatarUrl, accountSlot, linkedAccounts = [], playerController,
   notificationCount = 0, onOpenAria, onGoLive, onOpenNotifications, onOpenAccountSwitcher,
   onSignOut, onExitNew, slim, onVisitUser, onSelectItem, onSelectArticle, onSelectGame, onSelectLiveFeed,
-  topSlot, footerSlot, allowedIds, orgKey, orgName, orgPinnedIds, homeOrg, onOpenHomeOrg,
+  topSlot, footerSlot, allowedIds, orgKey, orgName, orgPinnedIds, homeOrg, onOpenHomeOrg, foldOnArrival,
 }) => {
   const [catPicked, setCatPicked] = useState(false);
   // Arriving on an org (or the Elevate directory) always opens the org view, even for the same org as before.
@@ -215,7 +218,7 @@ const CommandSplitNav: React.FC<CommandSplitNavProps> = ({
   const [savedCollapsed, setSavedCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem(CMDSPLIT_COLLAPSED_KEY) !== '0'; } catch { return true; }
   });
-  const leanBack = LEAN_BACK_VIEWS.has(view as string);
+  const leanBack = LEAN_BACK_VIEWS.has(view as string) || !!foldOnArrival;
   const [leanOpen, setLeanOpen] = useState(false);
   useEffect(() => { setLeanOpen(false); }, [view]);
   const collapsed = savedCollapsed || (leanBack && !leanOpen);

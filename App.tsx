@@ -2253,7 +2253,20 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
   const shellNext = useShellNext();
   // Tell org pages whether a left sidebar (classic or Command Split) is on screen; without one they draw
   // the Elevate pillar themselves (top-bar layouts).
-  const shellHasLeftRail = !isPublicView && !getPlatformInfo().isTV && !isMobile && theme !== 'PHONE' && !navLayout.isBar;
+  // A shared music link (album / track / mix) keeps the side pillar, folded to the icon rail, so visitors
+  // can move on through Plajah naturally. Other public views (show mode, articles…) stay chrome-free.
+  const sharedMusicRail = isPublicView && (view === 'PLAYER' || view === 'MIX_PLAYER');
+  const shellHasLeftRail = (!isPublicView || sharedMusicRail) && !getPlatformInfo().isTV && !isMobile && theme !== 'PHONE' && !navLayout.isBar;
+  useEffect(() => { if (sharedMusicRail) setIsSidebarCollapsed(true); }, [sharedMusicRail]);
+  // Leaving the shared music page from the rail (or anywhere) ends public mode and drops the share URL.
+  const wasSharedMusicRef = useRef(false);
+  useEffect(() => {
+    if (wasSharedMusicRef.current && isPublicView && !sharedMusicRail) {
+      setIsPublicView(false);
+      try { window.history.replaceState(window.history.state, '', '/'); } catch { /* ignore */ }
+    }
+    wasSharedMusicRef.current = sharedMusicRail;
+  }, [sharedMusicRail, isPublicView]);
   useEffect(() => { setShellLeftRail(shellHasLeftRail); }, [shellHasLeftRail]);
   const tvLineup = useTvLineup();
   // Lineup rail's live inset (it slides away while you browse) — see useTvSpineInset.
@@ -5887,7 +5900,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           {/* Early Access notice lives on the landing / sign-in pages and in Settings → Early access &
               previews — no longer pinned over the live UI (it sat on top of logos and mastheads). */}
 
-          {(!isPublicView && !getPlatformInfo().isTV && !isMobile && theme !== 'PHONE' && !navLayout.isBar) && (
+          {(shellHasLeftRail) && (
             shellNext.enabled ? (
               <CommandSplitNav
                 view={view}
@@ -5919,6 +5932,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 onSelectGame={handleSelectGame}
                 onSelectLiveFeed={setActiveLiveFeed}
                 slim={navLayout.isSlim || navLayout.isSplit}
+                foldOnArrival={sharedMusicRail}
                 allowedIds={scopeAllowed}
                 orgKey={pillarOrg?.org.id}
                 orgName={pillarOrg?.org.name}
@@ -9495,7 +9509,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           </Suspense>
           )}
 
-        {!isMobile && !getPlatformInfo().isTV && !(!isPublicView && theme !== 'PHONE' && !navLayout.isBar && shellNext.enabled) && (
+        {!isMobile && !getPlatformInfo().isTV && !(shellHasLeftRail && shellNext.enabled) && (
           <button
             type="button"
             aria-label="Open Aria"
