@@ -32,18 +32,23 @@ interface Props {
   running: boolean;
   playMode: 'pattern' | 'song';
   onOpenTimeline?: () => void;
+  /** The selected scene — also where the pad view's pattern picks go (PatternStrip). */
+  selScene?: string | null;
+  onSelScene?: (id: string | null) => void;
 }
 
 const LABEL_W = 112;
 const MIN_BARS = 16; // the ruler always shows at least this much song
 
-export const SongArranger: React.FC<Props> = ({ doc, choice, onLaunchScene, onMutate, groupTint, beats, running, playMode, onOpenTimeline }) => {
+export const SongArranger: React.FC<Props> = ({ doc, choice, onLaunchScene, onMutate, groupTint, beats, running, playMode, onOpenTimeline, selScene: selSceneProp, onSelScene }) => {
   const scenes = doc.scenes ?? [];
   const spans = sectionSpans(doc);
   const songBars = spans.reduce((n, s) => n + s.section.bars, 0);
   const rulerBars = Math.max(MIN_BARS, Math.ceil((songBars + 4) / 4) * 4);
   const songBeats = spans.length ? spans[spans.length - 1].startBeats + spans[spans.length - 1].lengthBeats : 0;
-  const [selScene, setSelScene] = useState<string | null>(null);
+  const [selSceneLocal, setSelSceneLocal] = useState<string | null>(null);
+  const selScene = selSceneProp !== undefined ? selSceneProp : selSceneLocal;
+  const setSelScene = (id: string | null) => { if (onSelScene) onSelScene(id); else setSelSceneLocal(id); };
   const [selSection, setSelSection] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [nameText, setNameText] = useState('');
@@ -52,6 +57,8 @@ export const SongArranger: React.FC<Props> = ({ doc, choice, onLaunchScene, onMu
   const [note, setNote] = useState('');
   const trackRef = useRef<HTMLDivElement>(null);
   const playing = new Set(BeatsEngine.get().playingPatternIds());
+  // A launched scene waits for the next bar line; its chip shows that until it starts.
+  const queued = running ? BeatsEngine.get().queuedPatternId() : null;
 
   // Groups that play in at least one scene get a lane; with no scenes yet, show the first one.
   const lanes = useMemo(() => {
@@ -163,6 +170,7 @@ export const SongArranger: React.FC<Props> = ({ doc, choice, onLaunchScene, onMu
           {scenes.map((sc) => {
             const ids = scenePatternIds(doc, sc);
             const live = ids.length > 0 && ids.every((id) => playing.has(id));
+            const waiting = !live && !!queued && ids.includes(queued);
             const picked = ids.length > 0 && ids.every((id) => {
               const p = doc.patterns.find((x) => x.id === id);
               return p && choice[patternGroup(p)] === id;
@@ -180,15 +188,16 @@ export const SongArranger: React.FC<Props> = ({ doc, choice, onLaunchScene, onMu
                 onClick={() => { setSelScene(sc.id); onLaunchScene(sc); }}
                 onDoubleClick={() => { setNameText(sc.name); setRenaming(sc.id); }}
                 onContextMenu={sceneMenu.bind(sc.id).onContextMenu}
-                title={`${sc.name} — click to launch at the next bar · drag onto the song · double-click to rename · right-click for more`}
+                title={`${sc.name} — ${running ? 'click to launch at the next bar' : 'click to select (plays from the next bar once the transport runs)'} · pattern picks in the pad view go into the selected scene · drag onto the song · double-click to rename · right-click for more`}
                 className="h-7 px-2.5 rounded-lg text-[11px] border shrink-0 whitespace-nowrap transition-colors cursor-grab active:cursor-grabbing"
                 style={{
                   color: live || picked ? '#fff' : 'rgba(255,255,255,0.6)',
                   borderColor: selScene === sc.id ? SELECT : picked ? `${sc.color}aa` : 'rgba(255,255,255,0.12)',
+                  borderStyle: waiting ? 'dashed' : 'solid',
                   background: live ? `${sc.color}38` : selScene === sc.id ? `${SELECT}22` : 'transparent',
                   boxShadow: live ? `0 0 10px ${sc.color}55` : 'none',
                 }}
-              ><span className="inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle" style={{ background: sc.color }} />{sc.name}</button>
+              ><span className="inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle" style={{ background: sc.color }} />{sc.name}{waiting && <span className="ml-1.5 text-[9px] font-mono text-white/55">next bar</span>}</button>
             );
           })}
           <button

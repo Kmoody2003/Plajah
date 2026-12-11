@@ -11,6 +11,10 @@
 // Shift = free) · right edge = resize all selected · ↑↓ transpose (Shift = octave) · ←→ nudge ·
 // Ctrl+C/X/V/D copy/cut/paste/duplicate · Ctrl+A all · Delete · Q quantize (when no track is armed).
 //
+// Painting tools (assist/NoteTools.tsx, one undo step per gesture): V select · P pencil · B brush ·
+// A airbrush · X scissors · G glue · E eraser · K chord painter, plus the Pitch and Velocity menus
+// and line / curve drawing across the velocity lane.
+//
 // Orchestral MPE (per-note pressure / timbre / bend / vibrato, articulations, swell shapes) and the
 // clip's MIDI CC lanes (mod wheel, expression, sustain, pitch bend) share the bottom drawer.
 
@@ -43,6 +47,11 @@ import {
   copyNotes, fitNotesToScale, lockPitch, notesInRect, pasteNotes, quantizeNotes, transposeNotes, type NoteClipboard,
 } from '../../../../services/melos/beats/noteEdit';
 import { useContextMenu } from '../../../ui/ContextMenu';
+import {
+  applyPitch, applyVelocity, NoteToolBar, PaintGhostView, useNotePaint, useNoteToolKeys, useNoteToolState,
+  type PitchAction, type VelAction,
+} from '../assist/NoteTools';
+import { velocityLine, type VelShape } from '../../../../services/melos/beats/noteTools';
 import { guessPartRole, performClipNotes, personaFor, playerForPart } from '../../../../services/melos/beats/patterns/performNotes';
 import { BAND } from '../../../../services/melos/beats/band/roster';
 import { AutomationLaneEditor } from './AutomationLaneEditor';
@@ -130,7 +139,8 @@ interface PianoRollProps {
   beats: number;
   running: boolean;
   playMode: 'pattern' | 'song';
-  onMutate: (fn: (d: GrooveDoc) => void) => void;
+  /** `coalesce`: mutations with the same key are one undo step (one paint stroke or drag). */
+  onMutate: (fn: (d: GrooveDoc) => void, opts?: { coalesce?: string }) => void;
   onClose: () => void;
 }
 
@@ -167,13 +177,19 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
 
   const drag = useRef<{
     ids: string[]; primary: string; mode: 'move' | 'len'; x: number; y: number;
-    orig: Map<string, { start: number; len: number; key: number }>; moved: boolean;
+    orig: Map<string, { start: number; len: number; key: number }>; moved: boolean; gesture: string;
   } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const track = doc.arrangement.find((t) => t.id === trackId);
   const notes = clip.notes || [];
+  // Undo / redo can take selected notes away: drop their ids so tools never act on ghosts.
+  useEffect(() => {
+    if (!sel.length) return;
+    const ids = new Set(notes.map((n) => n.id));
+    if (sel.some((id) => !ids.has(id))) setSel(sel.filter((id) => ids.has(id)));
+  }, [notes, sel]);
   const selectedNote = useMemo(() => notes.find((n) => n.id === selected) || null, [notes, selected]);
   const extent = contentExtent(clip);
   const width = Math.max(640, (extent + 1) * pxPerBeat);
@@ -228,14 +244,14 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
     scrollRef.current.scrollLeft = Math.max(0, offset * pxPerBeat - 40);
   }, [clip.id, notes]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const editClip = useCallback((fn: (c: TimelineClip) => void) => {
+  const editClip = useCallback((fn: (c: TimelineClip) => void, coalesce?: string) => {
     onMutate((d) => {
       const c = d.arrangement.find((x) => x.id === trackId)?.clips.find((x) => x.id === clip.id);
       if (c) fn(c);
-    });
+    }, coalesce ? { coalesce } : undefined);
   }, [onMutate, trackId, clip.id]);
-  const editNotes = useCallback((fn: (list: NoteEvent[]) => void) => {
-    editClip((c) => { if (!c.notes) c.notes = []; fn(c.notes); });
+  const editNotes = useCallback((fn: (list: NoteEvent[]) => void, coalesce?: string) => {
+    editClip((c) => { if (!c.notes) c.notes = []; fn(c.notes); }, coalesce);
   }, [editClip]);
 
   const audition = useCallback((key: number, vel = 100) => {
@@ -349,6 +365,72 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
   const transpose = useCallback((semis: number) => {
     editNotes((list) => transposeNotes(list, selSet, semis));
   }, [editNotes, selSet]);
+
+  // ── note-painting tools (pencil, brush, airbrush, scissors, glue, eraser, chord) ──
+  const tools = useNoteToolState();
+  const [lastVelState, setLastVel] = useState(100);
+  const lastVel = selectedNote?.vel ?? lastVelState;
+  const paint = useNotePaint({
+    tool: tools.tool,
+    opts: tools.opts,
+    at: (e) => {
+      const r = gridRef.current?.getBoundingClientRect();
+      if (!r) return null;
+      const beat = (e.clientX - r.left - KEY_W) / pxPerBeat;
+      const row = Math.floor((e.clientY - r.top - STRIP_H) / ROW_H);
+      if (beat < 0 || row < 0 || row >= ROWS) return null;
+      return { beat, key: HIGH - row };
+    },
+    snap: (b, free) => (free ? Math.max(0, b) : snapBeat(toSong(b), snapGrid, meter, pxPerBeat, { how: 'floor' }) - toSong(0)),
+    snapNearest: (b, free) => snapRel(b, { shiftKey: free }),
+    cell: cellAt,
+    edit: (fn, gesture) => editNotes(fn, gesture),
+    lastLen,
+    lastVel,
+    onLength: setLastLen,
+    lock: (k) => lockPitch(k, lock),
+    songKey,
+    audition: (keys, vel) => { for (const k of keys) audition(k, vel); },
+    selected: selSet,
+    setSelection: setSel,
+    lowKey: LOW,
+    highKey: HIGH,
+    pxPerBeat,
+  });
+  const armedTrack = doc.arrangement.some((t) => t.armed);
+  useNoteToolKeys(() => (mode === 'roll' || mode === 'split') && !armedTrack, tools.setTool);
+  const pitchAction = (a: PitchAction) => editNotes((list) => applyPitch(list, selSet, a, songKey, (k) => lockPitch(k, lock)));
+  const velAction = (a: VelAction) => editNotes((list) => applyVelocity(list, selSet, a));
+  const velLaneRef = useRef<HTMLDivElement>(null);
+  const laneGesture = useRef('');
+  const [velGhost, setVelGhost] = useState<{ b0: number; v0: number; b1: number; v1: number } | null>(null);
+  /** Line / curve drawing across the velocity lane: notes starting under it take its values. */
+  const drawVelocityLine = (e: React.PointerEvent) => {
+    const el = velLaneRef.current;
+    if (!el || tools.velDraw === 'bars' || e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = el.getBoundingClientRect();
+    const pt = (ev: { clientX: number; clientY: number }) => ({
+      b: Math.max(0, (ev.clientX - r.left) / pxPerBeat),
+      v: Math.max(1, Math.min(127, Math.round((1 - (ev.clientY - r.top) / 76) * 127))),
+    });
+    const a = pt(e);
+    let b = a;
+    setVelGhost({ b0: a.b, v0: a.v, b1: a.b, v1: a.v });
+    const move = (ev: PointerEvent) => { b = pt(ev); setVelGhost({ b0: a.b, v0: a.v, b1: b.b, v1: b.v }); };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      setVelGhost(null);
+      const shape = tools.velDraw as VelShape;
+      // Whole grid cells at both ends, so a line started anywhere in a note's cell reaches it.
+      const [p, q] = a.b <= b.b ? [a, b] : [b, a];
+      const lo = snapBeat(toSong(p.b), snapGrid, meter, pxPerBeat, { how: 'floor' }) - toSong(0);
+      const hi = snapBeat(toSong(q.b), snapGrid, meter, pxPerBeat, { how: 'ceil' }) - toSong(0);
+      editNotes((list) => { velocityLine(list, selSet, { beat: lo, vel: p.v }, { beat: hi, vel: q.v }, shape); });
+      setLastVel(b.v);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
 
   // ── keyboard: capture phase so ↑↓ beat the QWERTY keyboard's octave shift while notes are selected
   useEffect(() => {
@@ -879,6 +961,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
         )}
         <button onClick={onClose} className="h-6 px-2.5 rounded-lg border border-white/15 text-white/50 hover:text-white text-[10px]">Close</button>
       </div>
+      {(mode === 'roll' || mode === 'split') && (
+        <div className="flex items-center gap-2 px-3 py-1 border-b border-white/10 flex-none overflow-x-auto">
+          <span className="text-[9px] uppercase tracking-[0.14em] text-white/35 font-semibold whitespace-nowrap">Tools</span>
+          <NoteToolBar
+            tool={tools.tool} setTool={tools.setTool} opts={tools.opts} setOpts={tools.setOpts}
+            velDraw={tools.velDraw} setVelDraw={(v) => { tools.setVelDraw(v); if (v !== 'bars') { setShowExprDrawer(true); setDrawerLane('velocity'); } }}
+            songKey={songKey} scopeLabel={selSet.size ? `${selSet.size} selected` : 'all notes'}
+            onPitch={pitchAction} onVelocity={velAction}
+          />
+        </div>
+      )}
       {quantMenu.node}
       {playMenu.node}
       {midiBrowserOpen && (
@@ -953,8 +1046,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                         ? (tonicRow ? 'rgba(208,188,255,0.07)' : outOfKey ? 'rgba(0,0,0,0.38)' : 'transparent')
                         : (black ? 'rgba(0,0,0,0.30)' : 'transparent'),
                     }}
-                    onPointerDown={startMarquee}
+                    onPointerDown={(e) => { if (!paint.onPointerDown(e)) startMarquee(e); }}
                     onDoubleClick={(e) => {
+                      if (tools.tool !== 'select') return;
                       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                       addNote(key, (e.clientX - rect.left) / pxPerBeat, e.shiftKey);
                     }}
@@ -984,6 +1078,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                 height: (Math.abs(marquee.k1 - marquee.k0) + 1) * ROW_H,
               }} />
             )}
+            <PaintGhostView ghost={paint.ghost} x={(b) => KEY_W + b * pxPerBeat} y={(k) => STRIP_H + (HIGH - k) * ROW_H} rowH={ROW_H} />
             {/* notes with inline MPE swell curve & articulation badge */}
             {notes.map((n) => {
               const r = HIGH - n.key;
@@ -997,6 +1092,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                   key={n.id}
                   onPointerDown={(e) => {
                     e.stopPropagation();
+                    // Painting tools act on notes too (pencil on a note still moves it, like select).
+                    if (tools.tool !== 'select' && tools.tool !== 'pencil' && paint.onPointerDown(e)) return;
                     if (e.ctrlKey || e.metaKey) { setSel((s) => (s.includes(n.id) ? s.filter((x) => x !== n.id) : [...s, n.id])); return; }
                     const nextSel = e.shiftKey ? [...new Set([...sel, n.id])] : isSel ? sel : [n.id];
                     setSel(nextSel.filter((x) => x !== n.id).concat(n.id)); // the grabbed note is primary
@@ -1004,7 +1101,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                     const nearEnd = e.clientX > el.getBoundingClientRect().right - 8;
                     el.setPointerCapture(e.pointerId);
                     const orig = new Map(notes.filter((x) => nextSel.includes(x.id)).map((x) => [x.id, { start: x.startBeats, len: x.lengthBeats, key: x.key }]));
-                    drag.current = { ids: nextSel, primary: n.id, mode: nearEnd ? 'len' : 'move', x: e.clientX, y: e.clientY, orig, moved: false };
+                    drag.current = { ids: nextSel, primary: n.id, mode: nearEnd ? 'len' : 'move', x: e.clientX, y: e.clientY, orig, moved: false, gesture: `drag-${n.id}-${Date.now()}` };
                     if (!nearEnd) audition(n.key, n.vel);
                   }}
                   onPointerMove={(e) => {
@@ -1037,7 +1134,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                           t.lengthBeats = Math.max(e.shiftKey ? 0.02 : Math.min(minCell, o.len), o.len + dLen);
                         }
                       }
-                    });
+                    }, dr.gesture);
                   }}
                   onPointerUp={() => {
                     const dr = drag.current;
@@ -1142,7 +1239,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                   />
                 </div>
               ) : (
-                <div className="relative h-[82px]" style={{ marginLeft: KEY_W, width }}>
+                <div ref={velLaneRef} className="relative h-[82px]" style={{ marginLeft: KEY_W, width }}>
+                  {/* Line / curve drawing (Velocity ▾ → Drawing in the velocity lane) sits over the bars. */}
+                  {drawerLane === 'velocity' && tools.velDraw !== 'bars' && (
+                    <div className="absolute inset-0 z-10 cursor-crosshair" onPointerDown={drawVelocityLine}
+                      title={`Drag a ${tools.velDraw === 'line' ? 'line' : 'curve'} across the lane — notes starting under it take its velocity (${selSet.size ? 'selected notes' : 'all notes'})`} />
+                  )}
+                  {velGhost && (
+                    <svg className="absolute inset-0 z-20 pointer-events-none" width={width} height={82}>
+                      <line x1={velGhost.b0 * pxPerBeat} y1={(1 - velGhost.v0 / 127) * 76} x2={velGhost.b1 * pxPerBeat} y2={(1 - velGhost.v1 / 127) * 76} stroke={PLAYHEAD} strokeWidth={2} strokeDasharray="4 3" />
+                    </svg>
+                  )}
                   {/* Horizontal reference grid lines */}
                   <div className="absolute inset-x-0 top-1/4 border-t border-white/[0.05] pointer-events-none" />
                   <div className="absolute inset-x-0 top-1/2 border-t border-white/[0.08] pointer-events-none" />
@@ -1161,7 +1268,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                     const barH = Math.max(6, Math.round(val01 * 72));
                     const color = MPE_LANES.find((l) => l.id === lane)?.color ?? '#38BDF8';
                     // Drag paints the value; with a selection, every selected note follows.
-                    const paint = (clientY: number, rect: DOMRect) => {
+                    const paintValue = (clientY: number, rect: DOMRect, gesture: string) => {
                       const new01 = Math.max(0.05, Math.min(1, 1 - (clientY - rect.top) / 76));
                       const ids = selSet.has(n.id) ? selSet : new Set([n.id]);
                       editNotes((list) => {
@@ -1174,7 +1281,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                           else if (lane === 'vibrato') target.expr.vibratoDepth = Number((new01 * 0.5).toFixed(2));
                           else if (lane === 'bend') target.expr.bend = Number(((new01 - 0.5) * 2).toFixed(2));
                         }
-                      });
+                      }, gesture);
+                      if (lane === 'velocity') setLastVel(Math.max(1, Math.min(127, Math.round(new01 * 127))));
                     };
                     return (
                       <div
@@ -1183,12 +1291,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                           e.stopPropagation();
                           if (!selSet.has(n.id)) setSel([n.id]);
                           const rect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
-                          paint(e.clientY, rect);
+                          laneGesture.current = `lane-${n.id}-${Date.now()}`;
+                          paintValue(e.clientY, rect, laneGesture.current);
                           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
                         }}
                         onPointerMove={(e) => {
                           if (e.buttons !== 1) return;
-                          paint(e.clientY, (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect());
+                          paintValue(e.clientY, (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(), laneGesture.current);
                         }}
                         className="absolute bottom-1 rounded-t cursor-ns-resize group"
                         style={{

@@ -262,7 +262,7 @@ interface TimelineViewProps {
   /** The stopped/parked song position (the playhead rests here; defaults to bar 1). */
   songStartBeats?: number;
   meters: { groups: number[]; master: number; sends: number[] };
-  onMutate: (fn: (d: GrooveDoc) => void) => void;
+  onMutate: (fn: (d: GrooveDoc) => void, opts?: { coalesce?: string }) => void;
   onPlayFrom: (fromBeats: number) => void;
   /** Room-owned: open a specific instrument's panel (so the add-picker can too). */
   onOpenInstrument?: (id: string) => void;
