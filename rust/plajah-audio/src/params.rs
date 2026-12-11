@@ -721,7 +721,45 @@ pub const BS_WIDTH: u32 = 10;   // 0..1 stereo spread
 pub const BS_BODY: u32 = 11;    // 0..1 upright bass body size
 pub const BS_CLASSIC: u32 = 12; // upright bass: >0.5 = older waveguide bass (cheaper), else physical upright
 
-pub const MAX_PARAM_ID: usize = 3100;
+// ── GRAVIS physically modeled electric bass (3200..3299) ─────────────────────────────────────────
+pub const GRAVIS_BASE: u32 = 3200;
+pub const GV_ENABLE: u32 = 0;        // 0 = off, >0.5 = on
+pub const GV_PICKUP: u32 = 1;        // 0 = split single coil, 1 = two single coils, 2 = humbucker (active)
+pub const GV_PICKUP_BLEND: u32 = 2;  // two single coils: 0 neck … 0.5 both … 1 bridge
+pub const GV_PICKUP_HEIGHT: u32 = 3; // 0 low (clean, quiet) … 1 close to the strings (hot, harmonics)
+pub const GV_APERTURE: u32 = 4;      // 0 narrow … 1 wide magnetic window
+pub const GV_STRINGS: u32 = 5;       // 0 flatwound … 1 roundwound
+pub const GV_STRING_AGE: u32 = 6;    // 0 new … 1 dead strings
+pub const GV_TUNING: u32 = 7;        // 0 EADG, 1 BEADG, 2 drop D, 3 BEAD, 4 drop A 5-string
+pub const GV_TECHNIQUE: u32 = 8;     // 0 fingers, 1 pick, 2 slap (thumb low strings, pop high), 3 thumb
+pub const GV_PLUCK_POS: u32 = 9;     // 0 at the bridge … 1 over the neck
+pub const GV_FINGER: u32 = 10;       // 0 thin, hard attack … 1 broad, soft flesh
+pub const GV_ACTION: u32 = 11;       // 0 low (buzzy) … 1 high (clean)
+pub const GV_FRETLESS: u32 = 12;     // >0.5 fretless board
+pub const GV_SUSTAIN: u32 = 13;      // 0..1 ring time
+pub const GV_MUTE: u32 = 14;         // 0..1 palm mute
+pub const GV_GHOST: u32 = 15;        // 0..1 notes below this velocity (×0.32) are dead ghost notes
+pub const GV_LEGATO: u32 = 16;       // >0.5 overlapping notes hammer, pull or slide on one string
+pub const GV_SLIDE: u32 = 17;        // 0 hammer-on / pull-off … 1 slow slide
+pub const GV_POSITION: u32 = 18;     // 0 first position … 1 up the neck (lowest fret used ≈ 9×)
+pub const GV_TONE: u32 = 19;         // passive tone pot 0 dark … 1 open
+pub const GV_PREAMP: u32 = 20;       // 0 passive, 1 active 2-band, 2 active 3-band
+pub const GV_EQ_BASS: u32 = 21;      // 0.5 flat, ±15 dB
+pub const GV_EQ_MID: u32 = 22;       // 0.5 flat, ±12 dB (3-band)
+pub const GV_EQ_MID_FREQ: u32 = 23;  // 0 220 Hz … 1 2 kHz
+pub const GV_EQ_TREBLE: u32 = 24;    // 0.5 flat, ±15 dB
+pub const GV_COMP: u32 = 25;         // 0..1 compressor
+pub const GV_DRIVE: u32 = 26;        // 0..1 overdrive pedal (lows kept clean)
+pub const GV_AMP_TYPE: u32 = 27;     // 0 tube, 1 solid state
+pub const GV_AMP_GAIN: u32 = 28;     // 0..1 amp preamp gain
+pub const GV_CAB: u32 = 29;          // 0 1×15, 1 4×10, 2 8×10
+pub const GV_BLEND: u32 = 30;        // 0 DI only … 1 amp only
+pub const GV_DEADSPOT: u32 = 31;     // 0..1 neck dead-spot depth
+pub const GV_NOISE: u32 = 32;        // 0..1 finger, fret and slide noise
+pub const GV_VEL_SENS: u32 = 33;     // 0..1 velocity → pluck strength
+pub const GV_AMP_TONE: u32 = 34;     // 0 vintage warm … 1 modern scooped growl
+
+pub const MAX_PARAM_ID: usize = 3400;
 
 /// Flat store. A plain array keeps `set_param` and the mod matrix's destination lookup O(1)
 /// with no hashing on the audio thread.
@@ -1252,6 +1290,18 @@ impl Params {
         self.set(BANDSTAND_BASE + BS_DAMP, 0.0);
         self.set(BANDSTAND_BASE + BS_WIDTH, 0.5);
         self.set(BANDSTAND_BASE + BS_BODY, 0.5);
+        // GRAVIS defaults: a passive split-coil bass, roundwounds, fingers, DI + a little amp
+        for (o, v) in [
+            (GV_ENABLE, 0.0), (GV_PICKUP, 0.0), (GV_PICKUP_BLEND, 0.5), (GV_PICKUP_HEIGHT, 0.5), (GV_APERTURE, 0.5),
+            (GV_STRINGS, 1.0), (GV_STRING_AGE, 0.25), (GV_TUNING, 0.0), (GV_TECHNIQUE, 0.0), (GV_PLUCK_POS, 0.45),
+            (GV_FINGER, 0.5), (GV_ACTION, 0.5), (GV_FRETLESS, 0.0), (GV_SUSTAIN, 0.5), (GV_MUTE, 0.0), (GV_GHOST, 0.3),
+            (GV_LEGATO, 0.0), (GV_SLIDE, 0.0), (GV_POSITION, 0.0), (GV_TONE, 0.8), (GV_PREAMP, 0.0), (GV_EQ_BASS, 0.5),
+            (GV_EQ_MID, 0.5), (GV_EQ_MID_FREQ, 0.4), (GV_EQ_TREBLE, 0.5), (GV_COMP, 0.3), (GV_DRIVE, 0.0), (GV_AMP_TYPE, 0.0),
+            (GV_AMP_GAIN, 0.3), (GV_CAB, 1.0), (GV_BLEND, 0.35), (GV_DEADSPOT, 0.4), (GV_NOISE, 0.4), (GV_VEL_SENS, 0.8),
+            (GV_AMP_TONE, 0.4),
+        ] {
+            self.set(GRAVIS_BASE + o, v);
+        }
     }
 }
 
