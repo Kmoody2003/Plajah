@@ -278,3 +278,50 @@ test('drum synth presets: every engine has some, ids unique, pads own their patc
   assert.equal(presetOfPatch(a)?.id, p.id);
   for (const x of DRUM_SYNTH_PRESETS) assert.ok(!/\b(roland|akai|mpc|linn|emu|e-mu|oberheim|tr-?\d)/i.test(x.name), x.name);
 });
+
+// ── Arrange bridges: variations + fills before changes ───────────────────────────────────────
+import { fillsBeforeChanges, makeVariation } from '../services/melos/beats/arrangeBridges';
+import { addScene, addSection } from '../services/melos/beats/songSections';
+
+test('variation: same Group, keeps the backbone, leaves the source alone', () => {
+  const doc = newGrooveDoc('u', 'Test');
+  const src = doc.patterns[0];
+  const kick = doc.kit.findIndex((k) => /kick/i.test(k.name));
+  const snare = doc.kit.findIndex((k) => /snare/i.test(k.name));
+  const hat = doc.kit.findIndex((k) => /closed hat/i.test(k.name));
+  src.steps = { [kick]: { 0: { v: 120 }, 6: { v: 100 }, 8: { v: 110 } }, [snare]: { 4: { v: 110 }, 12: { v: 110 } }, [hat]: Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i * 2, { v: 90 }])) };
+  const before = JSON.stringify(src.steps);
+  const v = makeVariation(doc, src.id, 'vary')!;
+  assert.ok(v);
+  assert.equal(JSON.stringify(src.steps), before, 'source untouched');
+  assert.equal(doc.patterns[1].id, v.id, 'inserted right after the source');
+  assert.equal(v.groupIdx, src.groupIdx);
+  assert.equal(v.name, `${src.name} · var`);
+  assert.ok(v.steps[kick][0] && v.steps[kick][8], 'downbeat kicks stay');
+  assert.ok(v.steps[snare][4] && v.steps[snare][12], 'backbeats stay');
+  assert.notEqual(JSON.stringify(v.steps), before, 'something changed');
+  const v2 = makeVariation(doc, src.id, 'copy')!;
+  assert.equal(v2.name, `${src.name} · var 2`);
+  assert.equal(JSON.stringify(v2.steps), before, 'copy is exact');
+});
+
+test('fills before changes: one fill bar before each new scene, idempotent, Timeline in step', () => {
+  const doc = newGrooveDoc('u', 'Test');
+  const a = doc.patterns[0];
+  const snare = doc.kit.findIndex((k) => /snare/i.test(k.name));
+  a.steps = { [snare]: { 4: { v: 110 }, 12: { v: 110 } } };
+  const verse = addScene(doc, { 0: a.id }, 'Verse');
+  const hookPat = makeVariation(doc, a.id, 'copy')!;
+  const hook = addScene(doc, { 0: hookPat.id }, 'Hook');
+  addSection(doc, verse.id, 8); addSection(doc, hook.id, 8); addSection(doc, verse.id, 8);
+  const placed = fillsBeforeChanges(doc);
+  assert.equal(placed, 2);
+  const secs = doc.sections!;
+  assert.deepEqual(secs.map((s) => s.bars), [7, 1, 7, 1, 8], 'total length unchanged');
+  const fillScene = doc.scenes!.find((s) => s.id === secs[1].sceneId)!;
+  const fillPat = doc.patterns.find((p) => p.id === fillScene.slots[0])!;
+  assert.ok(Object.keys(fillPat.steps[snare]).some((s) => Number(s) >= 12 && Number(s) !== 12), 'a fill was written');
+  assert.equal(fillsBeforeChanges(doc), 0, 'running again adds nothing');
+  const track = doc.arrangement.find((t) => t.songGroup === 0)!;
+  assert.equal(track.clips.filter((c) => c.sectionId).length, 5, 'one clip per section on the Group track');
+});

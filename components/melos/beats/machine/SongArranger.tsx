@@ -16,6 +16,7 @@ import {
   sectionSpans, slotsFromChoice, syncSongFromSections,
 } from '../../../../services/melos/beats/songSections';
 import { groupLabel } from '../../../../services/melos/beats/kits/applyKit';
+import { fillsBeforeChanges } from '../../../../services/melos/beats/arrangeBridges';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { useContextMenu } from '../../../ui/ContextMenu';
 import { PLAYHEAD, SELECT, SURFACE, SURFACE_CELL } from '../theme';
@@ -48,6 +49,7 @@ export const SongArranger: React.FC<Props> = ({ doc, choice, onLaunchScene, onMu
   const [nameText, setNameText] = useState('');
   const [resize, setResize] = useState<{ id: string; bars: number } | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
+  const [note, setNote] = useState('');
   const trackRef = useRef<HTMLDivElement>(null);
   const playing = new Set(BeatsEngine.get().playingPatternIds());
 
@@ -140,6 +142,14 @@ export const SongArranger: React.FC<Props> = ({ doc, choice, onLaunchScene, onMu
             <button onClick={() => { const id = selSection!; onMutate((d) => removeSection(d, id)); setSelSection(null); }} className="w-6 h-6 grid place-items-center rounded-md text-white/50 hover:text-[#EF4444] hover:bg-white/10" aria-label="Remove section"><X size={11} /></button>
           </div>
         )}
+        {spans.length > 1 && (
+          <button
+            onClick={() => { let n = 0; onMutate((d) => { n = fillsBeforeChanges(d, 0); }); setNote(n ? `Added ${n} fill${n > 1 ? 's' : ''}` : 'Every change already has a fill'); window.setTimeout(() => setNote(''), 2500); }}
+            className="h-7 px-2.5 rounded-lg text-[11px] border border-white/12 text-white/75 hover:text-white hover:bg-white/10"
+            title="A drum fill on Group A's last bar before every change of scene"
+          >Fills before changes</button>
+        )}
+        {note && <span className="text-[10.5px] text-white/60" role="status">{note}</span>}
         {onOpenTimeline && (
           <button onClick={onOpenTimeline} className="h-7 px-2.5 rounded-lg text-[11px] border border-white/15 text-white/80 hover:text-white hover:bg-white/10" style={{ background: SURFACE_CELL }}
             title="The same song, every track, in the Timeline">Open in Timeline</button>

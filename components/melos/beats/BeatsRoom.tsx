@@ -2100,6 +2100,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onLaunchScene={launchScene}
           libraryActions={libraryActions}
           onOpenView={(v) => setView(v)}
+          onPickPattern={setActivePatternId}
           recQuantize={recQuantize}
           onToggleRecQuantize={() => setRecQuantize((v) => { const n = !v; try { localStorage.setItem('melos:padrec:quantize', n ? '1' : '0'); } catch { /* */ } return n; })}
           renderInstrument={(trackId) => {

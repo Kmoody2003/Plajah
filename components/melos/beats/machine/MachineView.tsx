@@ -21,6 +21,8 @@ import { ControlArea } from './ControlArea';
 import { BrowserRail } from './BrowserRail';
 import { PitchRoll } from './PitchRoll';
 import { SongArranger } from './SongArranger';
+import { DrumGrid } from './DrumGrid';
+import { makeVariation } from '../../../../services/melos/beats/arrangeBridges';
 import { PanelTitle } from './PanelTitle';
 import type { LibraryAction } from '../LibraryMenu';
 import type { MelosSampleRef } from '../melosSamples';
@@ -57,6 +59,8 @@ interface MachineViewProps {
   libraryActions?: LibraryAction[];
   /** Jump to another workflow on the same song: Glass, Timeline or Mixer. */
   onOpenView?: (view: 'glass' | 'timeline' | 'mixer') => void;
+  /** Make a pattern the one being edited (a new variation, say). */
+  onPickPattern?: (patternId: string) => void;
 }
 
 // Note Repeat rates in beats per hit (triplets = 2/3 of the straight value).
@@ -96,6 +100,8 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
   const [fixedVelIdx, setFixedVelIdx] = useState(0);
   const [tapMode, setTapMode] = useState<'mute' | 'solo' | null>(null);
   const [railWide, setRailWide] = useState(false);
+  // Edit: every pad of the Group at once (drum machine) or the selected pad's 16 steps.
+  const [stepView, setStepView] = useState<'all' | 'one'>('all');
   // Which Maschine "Group" (bank of 16) is showing. Follows the selected pad across banks.
   const banks = bankCount(p.doc.kit);
   const [bank, setBank] = useState(() => Math.floor(p.selectedPad / 16));
@@ -376,6 +382,11 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
             <PanelTitle n={3}>Edit</PanelTitle>
             <span className="text-[10.5px] text-white/45">Steps and notes for {selPad?.name ?? 'the selected pad'} in {p.pattern.name}</span>
             <div className="flex-1" />
+            <button
+              onClick={() => { let id = ''; p.onMutate((d) => { id = makeVariation(d, p.pattern.id, 'vary')?.id ?? ''; }); if (id) p.onPickPattern?.(id); }}
+              className="h-7 px-2.5 rounded-lg text-[11px] border border-white/12 text-white/75 hover:text-white hover:bg-white/10"
+              title="A new pattern after this one: same groove, new detail (hats, a moved kick, a ghost snare). Use it for the hook or a second verse."
+            >Make variation</button>
             {p.onOpenView && (
               <button onClick={() => p.onOpenView!('glass')} className="h-7 px-2.5 rounded-lg text-[11px] border border-white/15 text-white/80 hover:text-white hover:bg-white/10" style={{ background: '#17171C' }}
                 title="Every pad as a rack row, with per-step effects and shaping">Shape in Glass</button>
@@ -383,6 +394,17 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
           </div>
           <div className="grid gap-x-6 gap-y-2 items-start" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))' }}>
             <div className="min-w-0">
+              <div className="flex gap-0.5 bg-black/30 rounded-lg p-0.5 w-fit mb-2" role="tablist" aria-label="Step view">
+                {(['all', 'one'] as const).map((v) => (
+                  <button key={v} role="tab" aria-selected={stepView === v} onClick={() => setStepView(v)}
+                    className="h-6 px-2.5 rounded-md text-[9.5px] uppercase tracking-wide font-semibold"
+                    style={stepView === v ? { color: '#fff', background: 'rgba(255,255,255,0.12)' } : { color: 'rgba(255,255,255,0.45)' }}
+                  >{v === 'all' ? 'All pads' : 'One pad'}</button>
+                ))}
+              </div>
+              {stepView === 'all' ? (
+                <DrumGrid doc={p.doc} pattern={p.pattern} selectedPad={p.selectedPad} beats={p.beats} running={p.running} playMode={p.playMode} onSelectPad={p.onSelectPad} onMutate={p.onMutate} />
+              ) : (
               <StepStrip
                 doc={p.doc}
                 pattern={p.pattern}
@@ -392,6 +414,7 @@ export const MachineView: React.FC<MachineViewProps> = (p) => {
                 playMode={p.playMode}
                 onMutate={p.onMutate}
               />
+              )}
             </div>
             <div className="min-w-0 pt-4">
               <PitchRoll
