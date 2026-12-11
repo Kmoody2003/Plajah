@@ -42,12 +42,14 @@ interface ChannelRackProps {
   onOpenPianoRoll?: (padIdx: number) => void;
   /** "+ Add channel": a new instrument or sound on the next free pad. */
   onAddChannel?: () => void;
+  /** Phones: finger-sized steps; the rows scroll sideways. */
+  compact?: boolean;
 }
 
 /** A pad's colour on the rack: its own, else its Group's. */
 const channelColor = (doc: GrooveDoc, padIdx: number) => doc.kit[padIdx]?.color || groupColor(doc, padGroup(padIdx));
 
-export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selectedPad, beats, running, playMode, onSelectPad, onMutate, onOpenInstrument, onOpenPianoRoll, onAddChannel }) => {
+export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selectedPad, beats, running, playMode, onSelectPad, onMutate, onOpenInstrument, onOpenPianoRoll, onAddChannel, compact }) => {
   const pages = Math.max(1, Math.ceil(pattern.length / 16));
   const [page, setPage] = useState(0);
   useEffect(() => { if (page >= pages) setPage(0); }, [pages, page]);
@@ -226,7 +228,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
           </div>
         )}
       </div>
-      <div className="flex flex-col gap-[4px] max-h-[46vh] overflow-y-auto pr-1">
+      <div className="flex flex-col gap-[4px] max-h-[46vh] overflow-auto pr-1">
         {doc.kit.map((pad, padIdx) => {
           if (pad.empty) return null; // greyed placeholder — nothing to sequence
           // A Group's pattern sequences that Group's pads (MEKA Groups); legacy patterns show all.
@@ -236,7 +238,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
           const color = channelColor(doc, padIdx);
           const isInstrument = pad.source === 'instrument';
           return (
-            <div key={pad.id} className="grid items-center gap-1.5" style={{ gridTemplateColumns: '14px 20px 20px 112px 16px 1fr' }} {...rowMenu.bind(padIdx)}>
+            <div key={pad.id} className="grid items-center gap-1.5" style={{ gridTemplateColumns: `14px 20px 20px ${compact ? 88 : 112}px 16px 1fr`, minWidth: compact ? 680 : 520 }} {...rowMenu.bind(padIdx)}>
               <button
                 onClick={() => onMutate((d) => { const p = d.kit[padIdx]; if (p) p.mute = !p.mute; })}
                 aria-label={`${pad.mute ? 'Unmute' : 'Mute'} ${pad.name}`}
@@ -297,7 +299,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
                       onClick={() => { toggle(padIdx, stepIdx); if (stepRec && selected) setCursor((stepIdx + 1) % pattern.length); }}
                       aria-label={`${pad.name} step ${stepIdx + 1}${step ? ' on' : ''}`}
                       title={step ? `v${step.v}` : undefined}
-                      className="h-[22px] rounded-md border transition-colors"
+                      className={`${compact ? 'h-[30px]' : 'h-[22px]'} rounded-md border transition-colors`}
                       style={{
                         // MEKA's step tile: lit in the channel's colour (brighter = louder) with a soft glow.
                         background: step ? tint(color, 0.35 + velFrac * 0.65) : Math.floor(stepIdx / 4) % 2 ? '#1D1D24' : SURFACE_CELL,

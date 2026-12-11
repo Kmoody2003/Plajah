@@ -1395,6 +1395,9 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           onLoadMelosSample={(padIdx, ref) => { void loadMelosSample(padIdx, ref); }}
           onOpenInstrument={(id) => setOpenInstrumentId(id)}
           onAddInstrument={(dest?: 'meka' | 'track') => { setInstrumentDest(dest || 'meka'); setShowInstrumentPicker(true); }}
+          onPickInstrumentForPad={(padIdx) => setPadPickerFor(padIdx)}
+          onEditPadInstrument={(padIdx) => { const id = doc.kit[padIdx]?.instrumentTrackId; if (id) setOpenInstrumentId(id); }}
+          libraryActions={libraryActions}
           onOpenSoundGallery={() => setShowSoundGallery(true)}
           onOpenRemote={() => setShowRemote(true)}
           remoteConnectedCount={remote.status?.peers.length ?? 0}

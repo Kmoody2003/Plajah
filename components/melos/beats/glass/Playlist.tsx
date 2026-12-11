@@ -41,6 +41,8 @@ export const Playlist: React.FC<PlaylistProps> = ({ doc, activePattern, beats, r
   const scenes = new Map((doc.scenes ?? []).map((s) => [s.id, s]));
   const patColor = (p?: Pattern) => (p ? groupColor(doc, patternGroup(p)) : '#888');
   const gesture = useRef<string | null>(null);
+  // Touch screens have no right-click: an Erase brush makes a tap on a clip remove it.
+  const [erasing, setErasing] = useState(false);
   // Bars stretch to fill the panel; past that the playlist scrolls sideways.
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -63,7 +65,7 @@ export const Playlist: React.FC<PlaylistProps> = ({ doc, activePattern, beats, r
     onMutate((d) => { paintPatternClip(d, trackId, bar * 4, patternId); }, { coalesce: key });
 
   const onLaneDown = (e: React.PointerEvent<HTMLDivElement>, track: ArrangeTrack) => {
-    if (e.button !== 0 || track.kind !== 'pattern' || track.foreign) return;
+    if (e.button !== 0 || erasing || track.kind !== 'pattern' || track.foreign) return;
     const lane = e.currentTarget;
     const key = `playlist-paint-${Date.now()}`;
     gesture.current = key;
@@ -92,12 +94,22 @@ export const Playlist: React.FC<PlaylistProps> = ({ doc, activePattern, beats, r
         <PanelTitle>Playlist <span className="font-semibold normal-case tracking-normal text-white/40">· arrange patterns</span></PanelTitle>
         <span className="text-[10px] text-white/35">{playMode === 'song' ? 'Song mode plays this' : 'switch to SONG to play it'} · the Timeline shows the same clips</span>
         <span className="flex-1" />
-        <span className="text-[10px] text-white/45">Paint with</span>
+        <div className="flex rounded-md border border-white/10 overflow-hidden" role="group" aria-label="Playlist brush">
+          {([['paint', 'Paint'], ['erase', 'Erase']] as const).map(([k, label]) => {
+            const on = (k === 'erase') === erasing;
+            return (
+              <button key={k} onClick={() => setErasing(k === 'erase')} aria-pressed={on}
+                className="h-6 px-2 text-[10.5px] font-semibold"
+                style={on ? { background: k === 'erase' ? 'rgba(255,77,140,0.18)' : 'rgba(0,218,243,0.14)', color: k === 'erase' ? '#FF4D8C' : '#00DAF3' } : { color: 'rgba(255,255,255,0.45)' }}>{label}</button>
+            );
+          })}
+        </div>
+        <span className="text-[10px] text-white/45">{erasing ? 'tap a clip to erase it' : 'Paint with'}</span>
         {doc.patterns.map((p) => {
           const on = p.id === activePattern.id;
           const col = patColor(p);
           return (
-            <button key={p.id} onClick={() => onPickPattern(p.id)} {...patternDragProps(p.id)}
+            <button key={p.id} onClick={() => { setErasing(false); onPickPattern(p.id); }} {...patternDragProps(p.id)}
               aria-pressed={on} title={`${p.name} — click to paint with it (and edit it in the rack), or drag it onto a track`}
               className="h-6 px-2 rounded-md text-[10.5px] font-semibold border max-w-[120px] truncate"
               style={on ? { background: col, borderColor: col, color: '#0A0A0D' } : { borderColor: `${col}88`, color: col, background: 'transparent' }}>{p.name}</button>
@@ -146,8 +158,8 @@ export const Playlist: React.FC<PlaylistProps> = ({ doc, activePattern, beats, r
                     {auto > 0 && <span className="text-[8.5px] flex-none" style={{ color: '#FCD34D' }} title={`${auto} automation lane${auto > 1 ? 's' : ''} — edit them in the Timeline`}>∿{auto}</span>}
                   </span>
                   <div
-                    className={`relative h-full flex-1 rounded-[5px] ${paintable ? 'cursor-crosshair' : ''}`}
-                    style={{ background: `repeating-linear-gradient(90deg, ${SURFACE_CELL} 0 ${BAR_W * 4}px, #1D1D24 ${BAR_W * 4}px ${BAR_W * 8}px)` }}
+                    className={`relative h-full flex-1 rounded-[5px] ${paintable && !erasing ? 'cursor-crosshair' : ''}`}
+                    style={{ touchAction: 'pan-y', background: `repeating-linear-gradient(90deg, ${SURFACE_CELL} 0 ${BAR_W * 4}px, #1D1D24 ${BAR_W * 4}px ${BAR_W * 8}px)` }}
                     onPointerDown={(e) => onLaneDown(e, track)}
                     onDragOver={(e) => { if (paintable && e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
                     onDrop={(e) => {
@@ -169,7 +181,10 @@ export const Playlist: React.FC<PlaylistProps> = ({ doc, activePattern, beats, r
                       return (
                         <button key={clip.id}
                           onPointerDown={(e) => e.stopPropagation()}
-                          onClick={() => { if (pat) onPickPattern(pat.id); }}
+                          onClick={() => {
+                            if (erasing) { if (!fromScene && pat) onMutate((d) => { erasePlaylistClip(d, track.id, clip.id); }); return; }
+                            if (pat) onPickPattern(pat.id);
+                          }}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             if (!fromScene) onMutate((d) => { erasePlaylistClip(d, track.id, clip.id); });
@@ -195,7 +210,7 @@ export const Playlist: React.FC<PlaylistProps> = ({ doc, activePattern, beats, r
           className="h-6 px-2.5 rounded-md border border-dashed border-white/20 text-[10.5px] text-white/60 hover:text-white hover:border-white/40 flex items-center gap-1">
           <Plus size={12} /> Pattern track
         </button>
-        <span className="text-[10px] text-white/30">click or drag on a bar to paint · right-click a clip to erase · dashed clips come from MEKA scenes</span>
+        <span className="text-[10px] text-white/30">click or drag on a bar to paint · right-click a clip (or use Erase) to erase it · dashed clips come from MEKA scenes</span>
       </div>
     </section>
   );
