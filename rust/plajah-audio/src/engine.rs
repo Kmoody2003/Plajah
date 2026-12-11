@@ -295,8 +295,9 @@ impl Engine {
         voice.trigger(crate::voice::midi_to_hz(note), vel.clamp(0.0, 1.0), &self.params, &mut rng);
         self.excite.clear();
         self.excite.resize(frames * 2, 0.0);
+        voice.prepare_block(&self.params, 1.0, 0.0);
         for i in 0..frames {
-            voice.render_sample(&self.params, 1.0, 0.0, &mut rng);
+            voice.render_sample(&mut rng);
             self.excite[i] = voice.last_exciter_force;
             self.excite[frames + i] = voice.last_cloud;
         }

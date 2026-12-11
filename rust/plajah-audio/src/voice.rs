@@ -910,6 +910,8 @@ impl Voice {
         let mod_wheel = (globals.mod_wheel + self.expr.pressure + self.expr.timbre * 0.5).clamp(0.0, 1.0);
         let level = p.get(P_MASTER_GAIN).max(0.0);
 
+        self.soma.prepare_block(p, pitch_bend_ratio, mod_wheel);
+
         for f in 0..frames {
             if self.start_delay > 0 {
                 self.start_delay -= 1;
@@ -919,7 +921,7 @@ impl Voice {
                 let (dl, dr) = self.sample.next(bank, deep_rate, false);
                 self.soma.deep_in = [dl * self.soma_deep_gain, dr * self.soma_deep_gain];
             }
-            let (yl, yr) = self.soma.render_sample(p, pitch_bend_ratio, mod_wheel, &mut self.soma_rng);
+            let (yl, yr) = self.soma.render_sample(&mut self.soma_rng);
             if !yl.is_finite() || !yr.is_finite() {
                 continue;
             }
