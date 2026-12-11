@@ -265,3 +265,16 @@ test('search and previews', () => {
   assert.ok(findDrummerPreset('jungle')?.groove.family === 'dnb');
   for (const p of DRUMMER_PRESETS) assert.equal(drummerPreviewPattern(p).length, 16);
 });
+
+test('drum synth presets: every engine has some, ids unique, pads own their patch', async () => {
+  const { DRUM_ENGINES, DRUM_SYNTH_PRESETS, drumSynthPresetsFor, presetPatch, presetOfPatch } = await import('../services/melos/beats/drumSynthPresets');
+  for (const e of DRUM_ENGINES) assert.ok(drumSynthPresetsFor(e).length >= 2, `${e} has presets`);
+  assert.equal(new Set(DRUM_SYNTH_PRESETS.map((p) => p.id)).size, DRUM_SYNTH_PRESETS.length);
+  assert.equal(new Set(DRUM_SYNTH_PRESETS.map((p) => p.name)).size, DRUM_SYNTH_PRESETS.length);
+  const p = DRUM_SYNTH_PRESETS[0];
+  const a = presetPatch(p);
+  a.params.tune = 999;
+  assert.notEqual(p.patch.params.tune, 999, 'copy, not shared');
+  assert.equal(presetOfPatch(a)?.id, p.id);
+  for (const x of DRUM_SYNTH_PRESETS) assert.ok(!/\b(roland|akai|mpc|linn|emu|e-mu|oberheim|tr-?\d)/i.test(x.name), x.name);
+});

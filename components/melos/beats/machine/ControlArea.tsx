@@ -21,6 +21,7 @@ import { groupLabel } from '../../../../services/melos/beats/kits/applyKit';
 import { classifySample, CATEGORY_LABEL } from '../../../../services/melos/beats/kits/drumClassify';
 import { loadKitIndex, loadRoots, readLibrarySample } from '../../../../services/melos/beats/kits/kitLibrary';
 import { ENGINE_LABEL, MODELS, drumSynthFromLegacy, drumSynthLength, setPadDrumSynth, type DrumSynthPatch } from '../../../../services/melos/beats/drumSynth';
+import { drumSynthPresetsFor, presetOfPatch, presetPatch } from '../../../../services/melos/beats/drumSynthPresets';
 import { playDrumSynth } from '../../../../services/melos/beats/engine/drumSynthVoice';
 import { Knob } from '../shared/Knob';
 import { SamplerPanel } from './SamplerPanel';
@@ -87,12 +88,16 @@ export const ControlArea: React.FC<Props> = ({ doc, selectedPad, groupTint, onMu
       return;
     }
     if (pad?.source === 'synth') {
-      // Drum Synth: ◀ ▶ steps through the engine's models, keeping the knob settings.
+      // Drum Synth: ◀ ▶ walk this engine's presets (every era kit's voice), and play each one.
       const cur = pad.drumSynth ?? drumSynthFromLegacy(pad.synthVoice);
-      const ms = MODELS[cur.engine];
-      const next = ms[(ms.findIndex((m) => m.id === cur.model) + dir + ms.length) % ms.length];
-      onMutate((d) => { const p = d.kit[selectedPad]; if (p) setPadDrumSynth(p, { ...cur, model: next.id }); });
-      setNote(next.blurb);
+      const list = drumSynthPresetsFor(cur.engine);
+      if (!list.length) return;
+      const at = list.findIndex((x) => x.name === cur.from);
+      const next = list[at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length];
+      onMutate((d) => { const p = d.kit[selectedPad]; if (p) setPadDrumSynth(p, presetPatch(next)); });
+      setNote(`${next.kit} · ${list.indexOf(next) + 1}/${list.length}`);
+      const eng = BeatsEngine.get();
+      window.setTimeout(() => { void eng.init().then(() => { eng.padDown(selectedPad, 108); window.setTimeout(() => eng.padUp(selectedPad), 120); }); }, 40);
       return;
     }
     if (!pad || pad.source !== 'sample') return;
@@ -136,9 +141,9 @@ export const ControlArea: React.FC<Props> = ({ doc, selectedPad, groupTint, onMu
             </span>
             {!pad.empty && (track || synth || pad.source === 'sample') && (
               <>
-                <button aria-label="Previous preset" title={track ? 'Previous preset' : synth ? 'Previous model' : 'Previous sound of this type in your Library'} onClick={() => void stepPreset(-1)} className="w-6 h-6 grid place-items-center rounded-md text-white/45 hover:text-white hover:bg-white/5"><ChevronLeft size={13} /></button>
-                <span className="text-[10.5px] text-white/80 max-w-[230px] truncate" title={synth?.from ?? patchName ?? pad.sample?.name ?? pad.name}>{synth ? `${ENGINE_LABEL[synth.engine]} · ${synthModel}` : patchName ?? pad.name}</span>
-                <button aria-label="Next preset" title={track ? 'Next preset' : synth ? 'Next model' : 'Next sound of this type in your Library'} onClick={() => void stepPreset(1)} className="w-6 h-6 grid place-items-center rounded-md text-white/45 hover:text-white hover:bg-white/5"><ChevronRight size={13} /></button>
+                <button aria-label="Previous preset" title={track ? 'Previous preset' : synth ? 'Previous synth drum preset' : 'Previous sound of this type in your Library'} onClick={() => void stepPreset(-1)} className="w-6 h-6 grid place-items-center rounded-md text-white/45 hover:text-white hover:bg-white/5"><ChevronLeft size={13} /></button>
+                <span className="text-[10.5px] text-white/80 max-w-[230px] truncate" title={synth?.from ?? patchName ?? pad.sample?.name ?? pad.name}>{synth ? (presetOfPatch(synth)?.name ?? `${ENGINE_LABEL[synth.engine]} · ${synthModel}`) : patchName ?? pad.name}</span>
+                <button aria-label="Next preset" title={track ? 'Next preset' : synth ? 'Next synth drum preset' : 'Next sound of this type in your Library'} onClick={() => void stepPreset(1)} className="w-6 h-6 grid place-items-center rounded-md text-white/45 hover:text-white hover:bg-white/5"><ChevronRight size={13} /></button>
               </>
             )}
             {track && renderInstrument && (

@@ -7,6 +7,10 @@
     "services/melos/beats/drummers/*.ts",
     "components/melos/beats/machine/DrummerLibrary.tsx",
     "components/melos/beats/machine/FactoryKitShelf.tsx",
-    "tests/mekaDrummers.test.ts"
+    "tests/mekaDrummers.test.ts",
+    "services/melos/beats/drumSynthPresets.ts",
+    "components/melos/beats/machine/AddSoundMenu.tsx",
+    "components/melos/beats/machine/PadGrid.tsx",
+    "components/melos/beats/machine/ControlArea.tsx"
   ]
 }
