@@ -19,6 +19,7 @@ import {
   ELEKTRA_MACRO_LABELS,
   ELEKTRA_MACRO_ORDER,
   ELEKTRA_PRESETS,
+  syncElektraFxMacro,
   type ElektraCategory,
   type ElektraMacro,
 } from '../../../../services/melos/instruments/elektra/presets';
@@ -119,6 +120,8 @@ export const ElektraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedd
     (id: number, value: number) => {
       updatePatch((next) => {
         next.params[id] = value;
+        // The FX macro overwrites the effect it targets; keep it equal to the knob just moved.
+        if (id === EL.WAH || id === EL.PHASER || id === EL.CHORUS || id === EL.MODEL) syncElektraFxMacro(next.params, next.macros);
       });
     },
     [updatePatch],

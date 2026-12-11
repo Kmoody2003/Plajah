@@ -85,14 +85,24 @@ export function expandElektraMacros(
   out[EL.DRIVE] = clamp(m.drive);
   out[RV.MIX] = clamp(m.space, 0, 0.85);
 
-  if (model === 2) {
-    out[EL.WAH] = clamp(m.fx);
-  } else if ((base[EL.PHASER] ?? 0) >= (base[EL.CHORUS] ?? 0)) {
-    out[EL.PHASER] = clamp(m.fx);
-  } else {
-    out[EL.CHORUS] = clamp(m.fx);
-  }
+  out[elektraFxTarget(base)] = clamp(m.fx);
   return out;
+}
+
+/**
+ * The effect the FX macro drives: Auto-Wah on the Clavinet, else whichever of Phaser / Chorus is
+ * set higher. The macro overwrites that param, so an editor that changes one of the three knobs
+ * must also move the macro (see syncElektraFxMacro) or the knob is ignored.
+ */
+export function elektraFxTarget(base: Record<number, number>): number {
+  if (Math.round(base[EL.MODEL] ?? 0) === 2) return EL.WAH;
+  return (base[EL.PHASER] ?? 0) >= (base[EL.CHORUS] ?? 0) ? EL.PHASER : EL.CHORUS;
+}
+
+/** After a Wah / Phaser / Chorus (or model) edit, point the FX macro at the knob's own value. */
+export function syncElektraFxMacro(params: Record<number, number>, macros: Record<ElektraMacro, number>): void {
+  const target = elektraFxTarget(params);
+  macros.fx = Math.max(0, Math.min(1, params[target] ?? 0));
 }
 
 export const ELEKTRA_PRESETS: ElektraPreset[] = [

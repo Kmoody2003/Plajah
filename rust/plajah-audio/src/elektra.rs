@@ -912,19 +912,26 @@ impl ElektraRack {
 
             // 1. Touch-Sensitive Envelope Auto-Wah (Clavinet / Rhodes funk!)
             if wah > 0.01 {
+                // Envelope: ~2 ms attack, ~140 ms release, so each note "quacks" open and closes.
                 let amp = l.abs().max(r.abs());
-                let coeff = if amp > self.wah_env { 0.004 } else { 0.00018 };
+                let coeff = if amp > self.wah_env { 1.0 - (-1.0 / (0.002 * sr)).exp() } else { 1.0 - (-1.0 / (0.14 * sr)).exp() };
                 self.wah_env += (amp - self.wah_env) * coeff;
                 self.wah_tick = self.wah_tick.wrapping_add(1);
                 if self.wah_tick & 15 == 0 {
-                    let fc = (320.0 + 2800.0 * (self.wah_env * 4.5).min(1.0) * wah).clamp(280.0, 4200.0);
-                    self.wah_bp_l = Bq::bandpass(fc, 2.8, sr);
-                    self.wah_bp_r = Bq::bandpass(fc, 2.8, sr);
+                    // Sensitivity tuned to a keys-level signal; depth widens the sweep from about
+                    // one octave to nearly four (300 Hz up to ~4.5 kHz) and sharpens the peak.
+                    let e = (self.wah_env * 7.0).min(1.0).sqrt();
+                    let octaves = e * (1.0 + 2.9 * wah);
+                    let fc = (300.0 * 2f32.powf(octaves)).clamp(250.0, 5000.0);
+                    let q = 2.2 + 3.0 * wah;
+                    self.wah_bp_l = Bq::bandpass(fc, q, sr);
+                    self.wah_bp_r = Bq::bandpass(fc, q, sr);
                 }
-                let wl = self.wah_bp_l.tick(l) * 2.2;
-                let wr = self.wah_bp_r.tick(r) * 2.2;
-                l = l * (1.0 - 0.65 * wah) + wl * wah;
-                r = r * (1.0 - 0.65 * wah) + wr * wah;
+                // Unity-peak band-pass: make up the level so the wet wah sits as loud as the dry.
+                let wl = self.wah_bp_l.tick(l) * 2.6;
+                let wr = self.wah_bp_r.tick(r) * 2.6;
+                l = l * (1.0 - 0.85 * wah) + wl * wah;
+                r = r * (1.0 - 0.85 * wah) + wr * wah;
             }
 
             // 2. 4-Stage Vintage Optical Phaser (Small Stone / Phase 90 stereo sweep)
