@@ -4,8 +4,7 @@
 // comping in a gospel song is Hez on the tonewheel organ. With no style to go on the council keeps its
 // own default instruments. Pure.
 
-import type { InstrumentType } from '../grooveDoc';
-import type { PartRole } from './composeContext';
+import { COUNCIL_INSTRUMENTS, type CouncilInstrument, type PartRole } from './composeContext';
 import { playerById, resolveSeat } from '../band/roster';
 import { GENRES } from '../band/styles';
 
@@ -15,7 +14,7 @@ export interface CouncilSeat {
   /** Band genre the seat was chosen for (the seat factory resolves the preset from it). */
   genre: string;
   /** The engine that seat plays. */
-  instrument: InstrumentType;
+  instrument: CouncilInstrument;
 }
 
 const GENRE_IDS = GENRES.map((g) => g.id);
@@ -64,5 +63,7 @@ export function councilSeat(role: PartRole, genre: string | null, sung: boolean)
   const seat = player ? resolveSeat(player, genre) : null;
   if (!player || !seat) return null;
   // A LYRA preset reached from another seat type plays on LYRA (same rule as the seat factory).
-  return { player: player.id, genre, instrument: seat.preset.startsWith('lyra-') ? 'lyra' : seat.type };
+  const instrument = seat.preset.startsWith('lyra-') ? 'lyra' : seat.type;
+  if (!(COUNCIL_INSTRUMENTS as readonly string[]).includes(instrument)) return null;
+  return { player: player.id, genre, instrument: instrument as CouncilInstrument };
 }
