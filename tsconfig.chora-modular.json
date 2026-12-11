@@ -15,6 +15,11 @@
     "services/melos/beats/engine/InstrumentHost.ts",
     "services/melos/beats/instrumentFactory.ts",
     "components/melos/beats/project/DeviceBrowser.tsx",
+    "components/melos/beats/instrument/ModularCanvas.tsx",
+    "components/melos/beats/instrument/ModularPanel.tsx",
+    "components/melos/beats/project/ModularFxEditor.tsx",
+    "components/melos/beats/project/FxRack.tsx",
+    "labs/modular/main.tsx",
     "tests/choraModular.test.ts"
   ]
 }

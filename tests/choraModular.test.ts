@@ -162,6 +162,9 @@ for (const e of INSTRUMENT_ENSEMBLES) {
     assert.ok(live.every(Number.isFinite), 'finite');
     const level = rms(live);
     assert.ok(level > 0.005 && level < 1, `level ${level}`);
+    // Gain staging: overlapping notes and a chord stay under clipping.
+    const peak = live.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    assert.ok(peak < 1.1, `${e.name} peaks at ${peak.toFixed(3)}`);
     assert.deepEqual(live, off);
     // The SIMD build is the same engine.
     assert.deepEqual(renderLive(simdMod, e), live);
@@ -270,5 +273,28 @@ for (const e of FX_ENSEMBLES) {
     const diff = live.reduce((s, v, i) => s + Math.abs(v - input[i]), 0) / input.length;
     assert.ok(diff > 0.002, `${e.name} should change the signal (${diff})`);
     assert.ok(rms(live) > 0.01, `${e.name} level ${rms(live)}`);
+    // Gain staging: no starter more than ~6 dB hotter than what goes in.
+    const pk = (a: Float32Array) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    assert.ok(pk(live) < 2 * pk(input), `${e.name} peaks at ${pk(live).toFixed(3)} for ${pk(input).toFixed(3)} in`);
   });
 }
+
+test('FX canvas edits: a starter stays a reference, an edit is stored on the instance', async () => {
+  const { applyFxEnsembleEdit } = await import('../components/melos/beats/project/ModularFxEditor');
+  const { fxEnsembleFor } = await import('../services/melos/instruments/modular/fxDevice');
+  const inst = { id: 'fx1', type: 'modular', on: true, params: { ensemble: 0, mix: 1, output: 0, ...macroParams(FX_ENSEMBLES[0]) } };
+  // picking a starter: a reference plus its macro defaults, no data
+  const picked = applyFxEnsembleEdit(inst, FX_ENSEMBLES[2], 'replace');
+  assert.equal(picked.params.ensemble, 2);
+  assert.equal(picked.data, undefined);
+  assert.equal(fxEnsembleFor(picked.params, picked.data).id, FX_ENSEMBLES[2].id);
+  // a knob move: the whole ensemble is stored, and that is what plays
+  const first = FX_ENSEMBLES[2].modules.find((m) => paramsOf(m).length)!;
+  const edited = setParam(FX_ENSEMBLES[2], first.id, 0, paramsOf(first)[0] * 0.5 + 0.01);
+  const after = applyFxEnsembleEdit(picked, edited, 'param');
+  assert.ok(after.data?.ensemble);
+  const playing = fxEnsembleFor(after.params, after.data);
+  assert.equal(paramsOf(playing.modules.find((m) => m.id === first.id)!)[0], paramsOf(edited.modules.find((m) => m.id === first.id)!)[0]);
+  // and going back to a starter drops the edit
+  assert.equal(applyFxEnsembleEdit(after, FX_ENSEMBLES[0], 'replace').data, undefined);
+});
