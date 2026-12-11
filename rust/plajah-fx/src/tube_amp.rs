@@ -78,6 +78,8 @@ pub struct TubeAmp {
     g_mix: f32,
     quiet: u32,
     out_peak: f32,
+    /// signal has reached the amp since it was made (until then knob moves land at once)
+    heard: bool,
 }
 
 /// Samples of delay (rounded) through a Up2 → Down2 pair at this rate (0 when the rate is high
@@ -121,6 +123,7 @@ impl TubeAmp {
             g_mix: 1.0,
             quiet: 0,
             out_peak: 1.0,
+            heard: false,
         };
         t.configure();
         t.g_in = t.target_in();
@@ -135,7 +138,7 @@ impl TubeAmp {
     fn target_in(&self) -> f32 { 10f32.powf(self.v[1].clamp(-36.0, 36.0) as f32 / 20.0) }
     fn target_out(&self) -> f32 {
         let amp = self.amp();
-        let norm = if amp < NUM_AMPS { AMP_NORM[amp] } else { 1.0 };
+        let norm = if amp < NUM_AMPS { AMP_NORM[amp] * db(LEVEL_TRIM_DB[amp]) } else { 1.0 };
         // FULGUR's output stage: 1.4 × the per-amp normalisation is unity at its default knob
         let line = if amp < NUM_AMPS { 1.4 } else { 1.0 };
         norm * line * 10f32.powf(self.v[20].clamp(-48.0, 24.0) as f32 / 20.0)
@@ -209,6 +212,14 @@ impl TubeAmp {
     pub fn dry_latency(&self) -> usize { if self.amp() < NUM_AMPS || self.idx(3, PEDALS.len() + 1) >= 1 { self.dry_lat } else { 0 } }
 }
 
+/// Level match for an insert: FULGUR's own presets balance its amps with their output knobs, but a
+/// rack amp at its default knobs should come out at the same loudness whichever circuit it is —
+/// about +6 dB RMS over a DI that peaks at −12 dBFS. Measured on FULGUR's own DI riff
+/// (labs/rig-rack, amp at stock knobs into the 4×12 modern): clean +15.4, stack +2.2, chime +4.4,
+/// high gain +9.7, tweed +11.2 dB.
+const LEVEL_TRIM_DB: [f32; NUM_AMPS] = [-9.4, 3.8, 1.6, -3.7, -5.2];
+#[inline] fn db(x: f32) -> f32 { 10f32.powf(x / 20.0) }
+
 /// One-pole glide that lands exactly on its target (so Mix 0 really is the dry signal).
 #[inline]
 fn glide(g: f32, t: f32, k: f32) -> f32 {
@@ -224,6 +235,12 @@ impl Device for TubeAmp {
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len().min(r.len());
         let loud = l[..n].iter().chain(r[..n].iter()).any(|s| s.abs() > 1e-6);
+        // Until the first signal, and after a silent block, knob moves land at once: a glide only
+        // smooths moves under signal. So a render that starts cold (offline) and one that has idled
+        // (live) give the same first notes.
+        let fresh = !self.heard;
+        let snap = fresh || self.quiet as usize >= n;
+        if loud { self.heard = true; }
         self.quiet = if loud { 0 } else { self.quiet.saturating_add(n as u32) };
         if !loud && self.quiet as f32 > 2.0 * self.sr && self.out_peak < 1e-7 {
             // asleep: silent input for 2 s and the rig has rung out — the amp keeps its resting
@@ -239,6 +256,11 @@ impl Device for TubeAmp {
         let thr = { let g = self.p01(2); if g < 0.01 { 0.0 } else { 10f32.powf((-78.0 + 50.0 * g) / 20.0) } };
         let (t_in, t_out, t_mix) = (self.target_in(), self.target_out(), self.target_mix());
         let k = 1.0 - (-1.0 / (0.01 * self.sr)).exp();
+        if snap { self.g_in = t_in; self.g_out = t_out; self.g_mix = t_mix; }
+        if fresh || (snap && !loud) {
+            // the built-in gate, too, starts shut as silence would leave it
+            self.chain.gate_env = 0.0; self.chain.gate_open = false; self.chain.gate_g = 0.0;
+        }
         let sr = self.sr;
         let mut peak = 0.0f32;
         for i in 0..n {

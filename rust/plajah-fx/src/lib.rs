@@ -160,11 +160,17 @@ pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
 
 struct Host {
     devs: Vec<Option<Box<dyn Device>>>,
+    /// Per handle: signal has reached the device since it was made. Until it does, the device
+    /// isn't run (its input is silence and it has no tail, so its output is silence either way).
+    /// So its free-running state — LFO phases, tape wow, a pitch shifter's heads — starts at the
+    /// first note, whether the host idled for seconds first (live) or not at all (an offline
+    /// bounce): the two renders agree.
+    heard: Vec<bool>,
     l: [f32; MAX_BLOCK],
     r: [f32; MAX_BLOCK],
 }
 
-static mut HOST: Host = Host { devs: Vec::new(), l: [0.0; MAX_BLOCK], r: [0.0; MAX_BLOCK] };
+static mut HOST: Host = Host { devs: Vec::new(), heard: Vec::new(), l: [0.0; MAX_BLOCK], r: [0.0; MAX_BLOCK] };
 
 #[inline(always)]
 fn host() -> &'static mut Host {
@@ -191,8 +197,9 @@ pub extern "C" fn fx_param_count(kind: u32) -> u32 { KINDS.iter().find(|k| k.0 =
 pub extern "C" fn fx_create(kind: u32, sample_rate: f32) -> u32 {
     let Some(d) = create(kind, sample_rate.max(8000.0) as f64) else { return 0 };
     let h = host();
-    if let Some(i) = h.devs.iter().position(|d| d.is_none()) { h.devs[i] = Some(d); return i as u32 + 1; }
+    if let Some(i) = h.devs.iter().position(|d| d.is_none()) { h.devs[i] = Some(d); h.heard[i] = false; return i as u32 + 1; }
     h.devs.push(Some(d));
+    h.heard.push(false);
     h.devs.len() as u32
 }
 
@@ -221,7 +228,12 @@ pub extern "C" fn fx_max_block() -> u32 { MAX_BLOCK as u32 }
 pub extern "C" fn fx_process(handle: u32, frames: u32) {
     let h = host();
     let n = (frames as usize).min(MAX_BLOCK);
-    let Some(Some(d)) = h.devs.get_mut((handle as usize).wrapping_sub(1)) else { return };
+    let i = (handle as usize).wrapping_sub(1);
+    let Some(Some(d)) = h.devs.get_mut(i) else { return };
+    if !h.heard[i] {
+        if h.l[..n].iter().chain(h.r[..n].iter()).all(|s| *s == 0.0) { return; }
+        h.heard[i] = true;
+    }
     d.process(&mut h.l[..n], &mut h.r[..n]);
     // Never hand NaN/inf to the graph: one bad sample latches downstream biquads into silence.
     for s in h.l[..n].iter_mut().chain(h.r[..n].iter_mut()) { if !s.is_finite() { *s = 0.0; } }

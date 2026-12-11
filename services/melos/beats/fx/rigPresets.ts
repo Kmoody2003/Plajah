@@ -21,6 +21,27 @@ interface RigSpec { id: string; label: string; category: RigCategory; blurb: str
 // Tube Amp indices (fx/tubeAmp.ts): amps 0 American Clean · 1 British Stack · 2 British Chime ·
 // 3 Modern High Gain · 4 Tweed Combo; cabs 0 4x12 modern · 1 4x12 vintage · 2 2x12 alnico ·
 // 3 1x12 open · 4 4x10 open · 5 1x15 jazz; mics 0 dynamic · 1 ribbon · 2 condenser · 3 dyn+ribbon.
+/**
+ * Rack output trims (dB) that land each rig's peaks near −4 dBFS on a DI peaking at −12 dBFS
+ * (FULGUR's DI riff in labs/rig-rack; measured untrimmed peaks in the comments), so stepping
+ * through rigs doesn't jump 20 dB. A spec's own `output` wins.
+ */
+const LEVEL_DB: Record<string, number> = {
+  'glass-clean': -3, // −1.0
+  'jazz-box': 8, // −12.4
+  'ambient-swell': -13, // +8.8
+  'tweed-breakup': -5, // +0.7
+  'doom-sludge': -6, // +2.5
+  'bass-crossover': -3, // −0.6
+  'bass-grind': -10, // +6.1
+  'bass-synth-octave': -8, // +3.8
+  'vocal-telephone': -6, // +2.1
+  'vocal-harmony': 9, // −13.6
+  'vocal-distorted': -6, // +1.6
+  'synth-ringbox': -4, // −0.1
+  'synth-crushed-gate': 8, // −11.9
+};
+
 const SPECS: RigSpec[] = [
   // ── clean ──
   { id: 'glass-clean', label: 'Glass Clean', category: 'clean', blurb: 'Compressed, chorused American clean through an open 2×12',
@@ -106,7 +127,7 @@ export interface RigPreset { id: string; label: string; category: RigCategory; b
 
 function build(spec: RigSpec): RigDoc {
   const doc = emptyRig();
-  doc.input = spec.input ?? 0; doc.output = spec.output ?? 0; doc.mix = spec.mix ?? 100;
+  doc.input = spec.input ?? 0; doc.output = spec.output ?? LEVEL_DB[spec.id] ?? 0; doc.mix = spec.mix ?? 100;
   spec.mods.forEach(([id, params, lane], i) => {
     const def = rigModuleById(id);
     if (!def) throw new Error(`rig preset ${spec.id}: no module "${id}"`);
