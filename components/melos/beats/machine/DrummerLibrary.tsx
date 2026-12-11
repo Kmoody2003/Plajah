@@ -37,18 +37,23 @@ export const DrummerLibrary: React.FC<{ group: string; busy?: string | null; onA
   const kitChoice: DrummerKitChoice = kit === 'recorded' && !preset?.recorded ? 'era' : kit;
   const tempo = preset ? Math.max(preset.tempo[0], Math.min(preset.tempo[1], bpm ?? preset.bpm)) : 120;
   const phrase = preset ? (bars || Math.max(4, preset.drummer.fills.every)) as 4 | 8 | 16 : 4;
-  // Preview: hear the drummer on its era kit before anything is written. Stops on any change.
-  const audition = useRef<Audition | null>(null);
+  // Preview: the active preset plays on its era kit as soon as it's picked, before anything is
+  // written. Changing tempo or phrase restarts it; switching family, applying or closing stops it.
+  const audition = useRef<{ a: Audition; key: string } | null>(null);
   const [previewing, setPreviewing] = useState(false);
-  const stopPreview = () => { audition.current?.stop(); audition.current = null; };
-  const togglePreview = () => {
-    if (audition.current) { stopPreview(); return; }
-    if (!preset) return;
-    audition.current = startAudition(preset, tempo, phrase, () => setPreviewing(false));
+  const stopPreview = () => { const cur = audition.current; audition.current = null; cur?.a.stop(); setPreviewing(false); };
+  const startPreview = (p: DrummerPreset, bpmNow: number, barsNow: number) => {
+    stopPreview();
+    audition.current = { a: startAudition(p, bpmNow, barsNow), key: `${p.id}|${bpmNow}|${barsNow}` };
     setPreviewing(true);
   };
-  useEffect(() => stopPreview, [presetId, family, tempo, phrase]);
-  useEffect(() => stopPreview, []);
+  const phraseOf = (p: DrummerPreset) => (bars || Math.max(4, p.drummer.fills.every));
+  const togglePreview = () => { if (audition.current) stopPreview(); else if (preset) startPreview(preset, tempo, phrase); };
+  useEffect(() => {
+    const cur = audition.current;
+    if (cur && preset && cur.key !== `${preset.id}|${tempo}|${phrase}`) startPreview(preset, tempo, phrase);
+  }, [tempo, phrase]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { audition.current?.a.stop(); audition.current = null; }, []);
   const apply = () => { stopPreview(); if (preset) onApply({ preset, kit: kitChoice, bars: phrase, bpm: tempo, seed: (Math.random() * 2 ** 31) | 0, setTempo }); };
 
   const chip = (on: boolean) => (on ? { background: `${ACCENT}33`, borderColor: ACCENT, color: '#fff' } : { borderColor: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.55)' });
@@ -64,13 +69,13 @@ export const DrummerLibrary: React.FC<{ group: string; busy?: string | null; onA
 
       <div className="flex flex-wrap gap-1">
         {STYLE_FAMILIES.map((f) => (
-          <button key={f.id} title={f.blurb} onClick={() => { setFamily(f.id); setPresetId(''); setBpm(null); }} className="h-5 px-2 rounded-full text-[9.5px] border" style={chip(family === f.id)}>{f.name}</button>
+          <button key={f.id} title={f.blurb} onClick={() => { stopPreview(); setFamily(f.id); setPresetId(''); setBpm(null); }} className="h-5 px-2 rounded-full text-[9.5px] border" style={chip(family === f.id)}>{f.name}</button>
         ))}
       </div>
 
       <div className="max-h-56 overflow-y-auto flex flex-col gap-0.5 pr-1">
         {list.map((p) => (
-          <button key={p.id} onClick={() => { setPresetId(p.id); setBpm(null); }}
+          <button key={p.id} onClick={() => { setPresetId(p.id); setBpm(null); startPreview(p, p.bpm, phraseOf(p)); }}
             className="text-left rounded-lg px-2 py-1.5 border transition"
             style={p.id === preset?.id ? { background: `${ACCENT}1f`, borderColor: `${ACCENT}aa` } : { borderColor: 'transparent' }}>
             <div className="flex items-center gap-2">
@@ -114,7 +119,7 @@ export const DrummerLibrary: React.FC<{ group: string; busy?: string | null; onA
       )}
 
       <div className="flex items-center gap-1.5">
-        <button onClick={togglePreview} disabled={!preset} title={previewing ? 'Stop the preview' : 'Hear this drummer on the era kit, before writing anything'} className="h-7 px-2.5 rounded-lg text-[10.5px] font-bold border flex items-center gap-1 disabled:opacity-50" style={previewing ? { background: `${ACCENT}33`, borderColor: ACCENT, color: '#fff' } : { borderColor: `${ACCENT}aa`, color: ACCENT }}>
+        <button onClick={togglePreview} disabled={!preset} title={previewing ? 'Stop the preview' : 'Hear this drummer on the era kit, before writing anything (picking a preset plays it too)'} className="h-7 px-2.5 rounded-lg text-[10.5px] font-bold border flex items-center gap-1 disabled:opacity-50" style={previewing ? { background: `${ACCENT}33`, borderColor: ACCENT, color: '#fff' } : { borderColor: `${ACCENT}aa`, color: ACCENT }}>
           {previewing ? <Square size={10} /> : <Play size={10} />} {previewing ? 'Stop' : 'Preview'}
         </button>
         <button onClick={apply} disabled={!!busy} className="h-7 px-3 rounded-lg text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50" style={{ background: ACCENT, color: '#000' }}>
