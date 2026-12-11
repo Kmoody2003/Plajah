@@ -13,6 +13,8 @@
  *   ... buildEraClashAudio.ts score3d [cueId ...]  Chapter I adaptive score (eraClash3dScore.ts: 3d-explore,
  *      3d-combat, 3d-boss, 3d-shrine, 3d-narration): bounce with eraclash-score-lab.html?auto=1&cues=<ids>, the
  *      shrine's VOX stem with scripts/games/eraClash3dVox.ts; mastered to integrated LUFS, bpm + key in the manifest
+ *      add --layers for the cues with adaptive layers: also cuts the lab's bed/lead/drive stems (?stems=bed,lead,drive)
+ *      and the SOMA stem as music-<id>-<layer>.mp3 on the same timeline, plus a `sections` phrase map (music.ts)
  *   ... buildEraClashAudio.ts taiko                  SOMA taiko stingers (lab ?auto=1&cues=taiko), added to
  *      the sfx section as taikoWin / taikoWave without touching the other effects
  *
@@ -29,7 +31,7 @@ import { execFileSync } from 'node:child_process';
 import { CUES, INTRO_BARS, BODY_BARS } from '../../data/gameScores/eraClash';
 import { buildEraClashGrooveDoc } from '../../services/melos/eraClashChoraProjects';
 import { CUES_3D, buildEraClash3dGrooveDoc, ERA_CLASH_3D_STINGERS } from '../../services/melos/eraClash3dChoraProjects';
-import { SCORE_3D, buildScore3dGrooveDoc, score3dBars } from '../../services/melos/eraClash3dScore';
+import { SCORE_3D, SCORE_LAYERS, buildScore3dGrooveDoc, score3dBars, score3dSections } from '../../services/melos/eraClash3dScore';
 import type { GrooveDoc } from '../../services/melos/beats/grooveDoc';
 
 const OUT = path.resolve('public/games/era-clash/audio');
@@ -153,6 +155,9 @@ interface RenderOpts {
   doc?: GrooveDoc; noKit?: boolean; mix?: typeof MIX; rms?: number; airMax?: number;
   /** score3d: form lengths, integrated-loudness target, the optional VOX stem's level, its own MP3 quality */
   introBars?: number; bodyBars?: number; lufs?: number; vox?: number; soma?: boolean;
+  /** score3d adaptive layers: bounce stems (bed/lead/drive) put through the same tone, gain and cut as the
+   *  fixed mix (no limiter), written as music-<id>-<layer>.mp3; with `drums` (the SOMA stem) they sum to it */
+  layers?: string[];
 }
 async function renderCue(c: CueRender, opts: RenderOpts = {}) {
   const sr = BOUNCE_SR;
@@ -179,7 +184,6 @@ async function renderCue(c: CueRender, opts: RenderOpts = {}) {
     L[i] = music.L[i] * MIX_.music * duck[i] + kit.L[i] * MIX_.kit + soma.L[i] * MIX_.soma;
     R[i] = music.R[i] * MIX_.music * duck[i] + kit.R[i] * MIX_.kit + soma.R[i] * MIX_.soma;
   }
-  const hpL = new Biquad(sr, 'hp', 30), hpR = new Biquad(sr, 'hp', 30);
   /* presence and air shelves set by measurement: each cue's instruments print differently (LYRA strings
      are dark, PNEUMA's breath is airy), so the shelves move each mix toward the same tonal target */
   const mono = new Float32Array(n);
@@ -188,59 +192,113 @@ async function renderCue(c: CueRender, opts: RenderOpts = {}) {
   const presence = Math.max(-0.4, Math.min(1, Math.sqrt(TONE.presenceTarget / Math.max(1e-6, s3)) - 1));
   const air = Math.max(-0.6, Math.min(opts.airMax ?? 1.2, Math.sqrt(TONE.airTarget / Math.max(1e-6, s8)) - 1 - presence));
   console.log(`  tone: >3k ${(s3 * 100).toFixed(1)}% >8k ${(s8 * 100).toFixed(1)}% -> presence ${presence.toFixed(2)} air ${air.toFixed(2)}`);
-  const pL = new Biquad(sr, 'hp', TONE.presenceHz), pR = new Biquad(sr, 'hp', TONE.presenceHz);
-  const aL = new Biquad(sr, 'hp', TONE.airHz), aR = new Biquad(sr, 'hp', TONE.airHz);
-  /* the drum bodies (kick, timpani, taiko) pile up around 100–200 Hz: a broad dip there */
-  const mL = new Biquad(sr, 'bp', TONE.mudHz, 0.8), mR = new Biquad(sr, 'bp', TONE.mudHz, 0.8);
-  for (let i = 0; i < n; i++) {
-    const l = hpL.run(L[i]), r = hpR.run(R[i]);
-    L[i] = l + pL.run(l) * presence + aL.run(l) * air - mL.run(l) * TONE.mud;
-    R[i] = r + pR.run(r) * presence + aR.run(r) * air - mR.run(r) * TONE.mud;
-  }
+  /** the mix's tone chain (linear, so layers put through it still sum to the shaped mix) */
+  const shape = (L: Float32Array, R: Float32Array) => {
+    const hL = new Biquad(sr, 'hp', 30), hR = new Biquad(sr, 'hp', 30);
+    const pL = new Biquad(sr, 'hp', TONE.presenceHz), pR = new Biquad(sr, 'hp', TONE.presenceHz);
+    const aL = new Biquad(sr, 'hp', TONE.airHz), aR = new Biquad(sr, 'hp', TONE.airHz);
+    /* the drum bodies (kick, timpani, taiko) pile up around 100–200 Hz: a broad dip there */
+    const mL = new Biquad(sr, 'bp', TONE.mudHz, 0.8), mR = new Biquad(sr, 'bp', TONE.mudHz, 0.8);
+    for (let i = 0; i < L.length; i++) {
+      const l = hL.run(L[i]), r = hR.run(R[i]);
+      L[i] = l + pL.run(l) * presence + aL.run(l) * air - mL.run(l) * TONE.mud;
+      R[i] = r + pR.run(r) * presence + aR.run(r) * air - mR.run(r) * TONE.mud;
+    }
+  };
+  shape(L, R);
   if (process.env.STEMS) writeWav(path.join(TMP, `${c.id}-mix.wav`), [L, R], sr);
-  if (opts.lufs !== undefined) masterLufs(L, R, opts.lufs, sr);
+  let masterDb = 0;
+  if (opts.lufs !== undefined) masterDb = masterLufs(L, R, opts.lufs, sr);
   else master(L, R, opts.rms ?? 0.17, sr);
 
-  // cut: intro, then the second pass of the body (its first moments carry the first pass's tail) as the loop
-  const spb = 60 / c.bpm, bar = 4 * spb;
-  const introEnd = Math.round((ANCHOR + (opts.introBars ?? INTRO_BARS) * bar) * sr);
-  const bodyLen = Math.round((opts.bodyBars ?? BODY_BARS) * bar * sr);
-  const body2 = introEnd + bodyLen;
-  const margin = Math.round(0.1 * sr), keep = bodyLen + margin + Math.round(0.4 * sr);
-  const xf = Math.round(0.03 * sr);
-  const total = introEnd + keep, oL = new Float32Array(total), oR = new Float32Array(total);
-  for (let i = 0; i < introEnd; i++) { oL[i] = L[i]; oR[i] = R[i]; }
-  for (let i = 0; i < keep; i++) {
-    const g = i < xf ? i / xf : 1;
-    oL[introEnd + i] = L[body2 + i] * g + (i < xf ? L[introEnd + i] * (1 - g) : 0);
-    oR[introEnd + i] = R[body2 + i] * g + (i < xf ? R[introEnd + i] * (1 - g) : 0);
-  }
-  /* bake the loop seam: the last 60 ms before loopEnd fade into the 60 ms before loopStart, so at the jump
-     the waveform continues exactly (two passes of physical models are close, not sample-identical) */
-  /* loop points on whole samples of the 32 kHz MP3 too (48 kHz frames in multiples of 3), so the jump lands
-     exactly on the baked copy; the body keeps its exact length to within a third of a millisecond */
-  const lsI = Math.round((introEnd + margin) / 3) * 3, leI = lsI + Math.round(bodyLen / 3) * 3, sx = Math.round(0.06 * sr);
-  for (let i = 0; i < sx; i++) {
-    const w = 0.5 - 0.5 * Math.cos(Math.PI * i / sx), k = leI - sx + i, j = lsI - sx + i;
-    oL[k] = oL[k] * (1 - w) + oL[j] * w; oR[k] = oR[k] * (1 - w) + oR[j] * w;
-  }
-  if (opts.lufs !== undefined) {
-    /* score3d: the loop starts `margin` after the body's downbeat, so its last `margin` would be the TAIL's
-       downbeat (the score ends body 2 with a tail, not a third body). Play the body's own downbeat there
-       instead (output just before loopStart: body 2's start over body 1's tails, i.e. what a third pass
-       would sound like): the jump at loopEnd then lands inside one continuous stretch of audio, and the
-       only switch is on the downbeat itself, with a 5 ms crossfade. */
-    const m0 = leI - (lsI - introEnd), fx5 = Math.round(0.005 * sr);
-    for (let k = 0; k < lsI - introEnd; k++) {
-      const w = k < fx5 ? k / fx5 : 1;
-      oL[m0 + k] = oL[m0 + k] * (1 - w) + oL[introEnd + k] * w; oR[m0 + k] = oR[m0 + k] * (1 - w) + oR[introEnd + k] * w;
+  const cut = (L: Float32Array, R: Float32Array) => {
+    // cut: intro, then the second pass of the body (its first moments carry the first pass's tail) as the loop
+    const spb = 60 / c.bpm, bar = 4 * spb;
+    const introEnd = Math.round((ANCHOR + (opts.introBars ?? INTRO_BARS) * bar) * sr);
+    const bodyLen = Math.round((opts.bodyBars ?? BODY_BARS) * bar * sr);
+    const body2 = introEnd + bodyLen;
+    const margin = Math.round(0.1 * sr), keep = bodyLen + margin + Math.round(0.4 * sr);
+    const xf = Math.round(0.03 * sr);
+    const total = introEnd + keep, oL = new Float32Array(total), oR = new Float32Array(total);
+    for (let i = 0; i < introEnd; i++) { oL[i] = L[i]; oR[i] = R[i]; }
+    for (let i = 0; i < keep; i++) {
+      const g = i < xf ? i / xf : 1;
+      oL[introEnd + i] = L[body2 + i] * g + (i < xf ? L[introEnd + i] * (1 - g) : 0);
+      oR[introEnd + i] = R[body2 + i] * g + (i < xf ? R[introEnd + i] * (1 - g) : 0);
     }
-  }
-  for (let i = 0; leI + i < total && lsI + i < total; i++) { oL[leI + i] = oL[lsI + i]; oR[leI + i] = oR[lsI + i]; }
+    /* bake the loop seam: the last 60 ms before loopEnd fade into the 60 ms before loopStart, so at the jump
+       the waveform continues exactly (two passes of physical models are close, not sample-identical) */
+    /* loop points on whole samples of the 32 kHz MP3 too (48 kHz frames in multiples of 3), so the jump lands
+       exactly on the baked copy; the body keeps its exact length to within a third of a millisecond */
+    const lsI = Math.round((introEnd + margin) / 3) * 3, leI = lsI + Math.round(bodyLen / 3) * 3, sx = Math.round(0.06 * sr);
+    for (let i = 0; i < sx; i++) {
+      const w = 0.5 - 0.5 * Math.cos(Math.PI * i / sx), k = leI - sx + i, j = lsI - sx + i;
+      oL[k] = oL[k] * (1 - w) + oL[j] * w; oR[k] = oR[k] * (1 - w) + oR[j] * w;
+    }
+    if (opts.lufs !== undefined) {
+      /* score3d: the loop starts `margin` after the body's downbeat, so its last `margin` would be the TAIL's
+         downbeat (the score ends body 2 with a tail, not a third body). Play the body's own downbeat there
+         instead (output just before loopStart: body 2's start over body 1's tails, i.e. what a third pass
+         would sound like): the jump at loopEnd then lands inside one continuous stretch of audio, and the
+         only switch is on the downbeat itself, with a 5 ms crossfade. */
+      const m0 = leI - (lsI - introEnd), fx5 = Math.round(0.005 * sr);
+      for (let k = 0; k < lsI - introEnd; k++) {
+        const w = k < fx5 ? k / fx5 : 1;
+        oL[m0 + k] = oL[m0 + k] * (1 - w) + oL[introEnd + k] * w; oR[m0 + k] = oR[m0 + k] * (1 - w) + oR[introEnd + k] * w;
+      }
+    }
+    for (let i = 0; leI + i < total && lsI + i < total; i++) { oL[leI + i] = oL[lsI + i]; oR[leI + i] = oR[lsI + i]; }
+    return { oL, oR, lsI, leI, total, introEnd };
+  };
+  const { oL, oR, lsI, leI, total, introEnd } = cut(L, R);
   const file = `music-${c.id}.mp3`;
   /* the MP3 is 32 kHz (about 1 MB per cue); loop points are in seconds, so they hold through the resample */
   encode(oL, oR, sr, file, 0.6, 32000);
-  return { id: c.id, title: c.title, file, bpm: c.bpm, loopStart: lsI / sr, loopEnd: leI / sr, duration: total / sr };
+  /* adaptive layers: same timeline, tone and gain as the fixed mix, so the game can play the fixed file or the
+     layers (or cross-fade between them) and every phrase lines up to the sample */
+  const layers: Record<string, string> = {};
+  if (opts.layers?.length) {
+    const g = Math.pow(10, masterDb / 20);
+    const stems: [string, { L: Float32Array; R: Float32Array } | null, number][] = [
+      ...opts.layers.map((l): [string, { L: Float32Array; R: Float32Array } | null, number] => [l, readStem(c.id, l, true), MIX_.music]),
+      ['drums', opts.soma === false ? null : readStem(c.id, 'soma', true), MIX_.soma],
+    ];
+    const done: [string, Float32Array, Float32Array][] = [];
+    for (const [name, st, k] of stems) {
+      if (!st) { console.log(`  layer ${name}: no stem, skipped`); continue; }
+      const lL = new Float32Array(n), lR = new Float32Array(n);
+      for (let i = 0; i < n && i < st.L.length; i++) { lL[i] = st.L[i] * k * g; lR[i] = st.R[i] * k * g; }
+      // the VOX voices ride the lead layer (the fixed mix has them inside `music`)
+      if (name === 'lead' && vox) for (let i = 0; i < n && i < vox.L.length; i++) { lL[i] += vox.L[i] * opts.vox! * k * g; lR[i] += vox.R[i] * opts.vox! * k * g; }
+      shape(lL, lR);
+      done.push([name, lL, lR]);
+    }
+    /* the fixed mix went through the limiter, the layers can't each have their own (they would no longer sum to
+       it): limit their SUM to the fixed mix's loudness and apply that one gain envelope to every layer */
+    const SL = new Float32Array(n), SR = new Float32Array(n);
+    for (const [, lL, lR] of done) for (let i = 0; i < n; i++) { SL[i] += lL[i]; SR[i] += lR[i]; }
+    const target = opts.lufs ?? -16;
+    let trimDb = target - integratedLufs(SL, SR, sr), env = new Float32Array(n);
+    for (let pass = 0; pass < 3; pass++) {
+      const tg = Math.pow(10, trimDb / 20);
+      const tL = SL.map((v) => v * tg), tR = SR.map((v) => v * tg);
+      env = limitEnv(tL, tR, sr);
+      for (let i = 0; i < n; i++) { tL[i] *= env[i]; tR[i] *= env[i]; }
+      const got = integratedLufs(tL, tR, sr);
+      if (Math.abs(got - target) < 0.2) break;
+      trimDb += target - got;
+    }
+    console.log(`  layers: sum trimmed ${trimDb.toFixed(2)} dB to ${target} LUFS, one shared limiter envelope`);
+    const tg = Math.pow(10, trimDb / 20);
+    for (const [name, lL, lR] of done) {
+      for (let i = 0; i < n; i++) { lL[i] = Math.max(-0.84, Math.min(0.84, lL[i] * tg * env[i])); lR[i] = Math.max(-0.84, Math.min(0.84, lR[i] * tg * env[i])); }
+      const o = cut(lL, lR);
+      const lf = `music-${c.id}-${name}.mp3`;
+      encode(o.oL, o.oR, sr, lf, 0.55, 32000);
+      layers[name] = lf;
+    }
+  }
+  return { id: c.id, title: c.title, file, bpm: c.bpm, loopStart: lsI / sr, loopEnd: leI / sr, duration: total / sr, bodyStart: introEnd / sr, layers };
 }
 
 
@@ -300,7 +358,7 @@ export function integratedLufs(L: Float32Array, R: Float32Array, sr: number): nu
 }
 
 /** Master to an integrated loudness: gain, the look-ahead limiter, then a correction for what the limiter took. */
-function masterLufs(L: Float32Array, R: Float32Array, target: number, sr: number) {
+function masterLufs(L: Float32Array, R: Float32Array, target: number, sr: number): number {
   const L0 = L.slice(), R0 = R.slice();
   let gainDb = target - integratedLufs(L, R, sr);
   for (let pass = 0; pass < 3; pass++) {
@@ -312,9 +370,16 @@ function masterLufs(L: Float32Array, R: Float32Array, target: number, sr: number
     if (Math.abs(got - target) < 0.2) break;
     gainDb += target - got;
   }
+  return gainDb;
 }
 /** The same 5 ms look-ahead limiter as master() (ceiling 0.8 = -1.9 dBFS), at unity gain. */
 function limit(L: Float32Array, R: Float32Array, sr: number) {
+  const env = limitEnv(L, R, sr), n = L.length;
+  for (let i = 0; i < n; i++) { L[i] *= env[i]; R[i] *= env[i]; }
+  for (let i = 0; i < n; i++) { L[i] = Math.max(-0.84, Math.min(0.84, L[i])); R[i] = Math.max(-0.84, Math.min(0.84, R[i])); }
+}
+/** limit()'s gain envelope alone (so one envelope can be applied to several layers). */
+function limitEnv(L: Float32Array, R: Float32Array, sr: number): Float32Array {
   const n = L.length, ceil = 0.8, look = Math.round(0.005 * sr), relCoef = Math.exp(-1 / (0.09 * sr));
   const need = new Float32Array(n);
   for (let i = 0; i < n; i++) { const p = Math.max(Math.abs(L[i]), Math.abs(R[i])); need[i] = p > ceil ? ceil / p : 1; }
@@ -325,9 +390,10 @@ function limit(L: Float32Array, R: Float32Array, sr: number) {
     while (dq[head] < j - look) head++;
     gain[j] = need[dq[head]];
   }
-  let env = 1;
-  for (let i = 0; i < n; i++) { env = gain[i] < env ? gain[i] : gain[i] + (env - gain[i]) * relCoef; L[i] *= env; R[i] *= env; }
-  for (let i = 0; i < n; i++) { L[i] = Math.max(-0.84, Math.min(0.84, L[i])); R[i] = Math.max(-0.84, Math.min(0.84, R[i])); }
+  const out = new Float32Array(n);
+  let e = 1;
+  for (let i = 0; i < n; i++) { e = gain[i] < e ? gain[i] : gain[i] + (e - gain[i]) * relCoef; out[i] = e; }
+  return out;
 }
 
 function writeWav(file: string, chans: Float32Array[], sr: number) {
@@ -656,9 +722,20 @@ async function main() {
       const r = await renderCue(c, {
         doc: buildScore3dGrooveDoc(c.id), noKit: true, mix: { music: c.mix.music, kit: 0, soma: c.mix.soma, duck: 0 }, airMax: 0.2,
         introBars: b.intro, bodyBars: b.body, lufs: c.mix.lufs, vox: c.mix.vox, soma: c.drums.length > 0,
+        layers: c.layers && process.argv.includes('--layers') ? [...SCORE_LAYERS] : undefined,
       });
       flushEncodes();
+      const prev = man.music[c.id] ?? {};
       man.music[c.id] = { file: r.file, title: r.title, bpm: c.bpm, key: c.key, loopStart: +r.loopStart.toFixed(6), loopEnd: +r.loopEnd.toFixed(6) };
+      if (Object.keys(r.layers).length) {
+        /* the phrase map (seconds in the file) and the layer files: music.ts mixes them over the fixed cue */
+        const bar = 240 / c.bpm;
+        man.music[c.id].layers = r.layers;
+        man.music[c.id].sections = score3dSections(c).map((x) => ({ name: x.name, t0: +(r.bodyStart + x.bar * bar).toFixed(6), t1: +(r.bodyStart + (x.bar + x.bars) * bar).toFixed(6), energy: +x.energy.toFixed(3) }));
+        console.log(`  layers: ${Object.values(r.layers).join(', ')}`);
+      } else if (prev.layers && !process.argv.includes('--no-layers')) {
+        console.log('  (layers not rebuilt: add --layers; the old layer files no longer match this cut and are dropped)');
+      }
       console.log(`  ${r.file}: ${r.duration.toFixed(1)}s, loop ${r.loopStart.toFixed(2)}–${r.loopEnd.toFixed(2)}s (${(r.loopEnd - r.loopStart).toFixed(1)} s), ${(fs.statSync(path.join(OUT, r.file)).size / 1024).toFixed(0)} KB`);
       saveManifest(manPath, man);
     }

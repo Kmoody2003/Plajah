@@ -25,17 +25,63 @@ All physical models from the platform, rendered by Chora's own offline renderer 
 
 | cue | instruments |
 |---|---|
-| explore | TONOS koto, TONOS shamisen (nagauta), PNEUMA shakuhachi (sparse), LYRA harp, ARCO solo cello, SOMA O-Daiko / Chu-Daiko / kotsuzumi role (soft heartbeat) |
-| combat | SOMA taiko ensemble (O-Daiko, Chu-Daiko, Shime, hira and kotsuzumi roles; the 3d-ch1 taiko writing), TONOS tsugaru shamisen, TONOS koto (square pick), ARCO spiccato strings, marcato celli, string ensemble, solo cello, PNEUMA shakuhachi (breakdown only) |
-| boss | everything in combat but heavier: hammer taiko patterns, TONOS biwa (heike, sawari buzz), ARCO double basses, 16th spiccato ostinato |
+| explore | TONOS koto, TONOS lead koto (Fukuyama, the road theme), TONOS shamisen (nagauta), LYRA harp, ARCO solo cello, ARCO full strings (lush swells under the theme, the koto theme and the peak; gone on the road and in the clearing), VOX low men's chorus (basses on D2, baritones an octave up) singing the road theme legato in the koto theme and the peak, SOMA O-Daiko / Chu-Daiko / kotsuzumi role (soft heartbeat) |
+| combat | SOMA taiko ensemble (O-Daiko, Chu-Daiko, Shime, hira and kotsuzumi roles; the 3d-ch1 taiko writing), TONOS tsugaru shamisen, TONOS koto (square pick), ARCO spiccato strings, marcato celli, string ensemble + string chords, double basses, solo cello, TONOS lead koto (breakdown only), LYRA electric guitars kept low (grunge-fuzz djent-cell chugs in a few sections, a post-punk chime line in the rise), AURA gated analog pulse (16ths, short notes, no pad), VOX low men's chorus chanting the combat theme marcato over the theme, the answer and the tutti |
+| boss | everything in combat but heavier (lead koto in the lament): hammer taiko patterns, TONOS biwa (heike, sawari buzz), ARCO double basses, 16th spiccato ostinato, LYRA djent 7-string + grunge fuzz walls + post-punk chime, AURA pulse, VOX low men's war chant (8 basses + 8 baritones) on the theme and the tutti, and a hushed men's lament |
 | shrine | VOX choir (8 low men, 6 women in the third phrase; wordless, sung as melody with breaths), ARCO sul tasto strings + solo viola, TONOS koto, LYRA harp; no drums |
 | narration | TONOS koto (muted), ARCO double basses + sul tasto celli |
 
 Left out on purpose:
 
 - **CORNU brass**: the physical brass still fails its 25 dB dynamics test and the straight/Harmon mute spectra (brass_physical_engine notes); Kenne called the brass "synth/MIDI". Not used.
-- **AULOS woodwinds**: the cone and jet models were not trusted (no shakuhachi model there anyway). The shakuhachi stays the PNEUMA voice Kenne liked in 3d-ch1, used sparsely.
+- **AULOS woodwinds**: the cone and jet models were not trusted (no shakuhachi model there anyway).
+- **PNEUMA shakuhachi** (removed 2026-12-10): Kenne heard a "weird mosquito sound" in the score. Solo bounces of each
+  suspect (lab `?solo=`, stats in the table below) named it: the PNEUMA voice is a VELA-suite resonator synth, not a
+  bore model, and it measured a 12–15 cent median pitch waver (the plucked voices 0.3–5.5), the strongest flutter
+  (envelope modulation 0.46–0.60 vs 0.23–0.33) and almost no fundamental (0.3% of its energy under 300 Hz in explore):
+  a thin, wavering whistle. Its lines (explore's road theme and hints, combat's ma phrase, boss's lament) moved
+  unchanged to a second TONOS koto, the heritage Fukuyama instrument (string physics, no sawari buzz, no waver).
+  A melody koto over an accompanying koto is ordinary sōkyoku practice. 3d-ch1 (the fallback) still has the
+  sparse shakuhachi Kenne liked there; shrine and narration never had it.
+
+  | solo bounce | pitch waver (median cents) | envelope flutter 15–120 Hz | energy under 300 Hz |
+  |---|---|---|---|
+  | explore shakuhachi | 14.7 | 0.46 | 0.3% |
+  | combat shakuhachi | 11.9 | 0.60 | 8.5% |
+  | explore koto | 0.3 | 0.23 | 5.5% |
+  | explore shamisen (nagauta) | 3.6 | 0.33 | 4.6% |
+  | combat shamisen (tsugaru) | 5.5 | 0.33 | 0.1% |
 - **No drones or pads**: no ISON, no CANTUS, no synth pad, no LYRA oboe (Kenne, 2026-11-10: "whiny synth"). Everything sustained is bowed (ARCO) or sung (VOX) and moves bar to bar.
+### Expression, stage, voices (2026-12-11)
+
+Kenne: "more diverse expression and emotions", "the traditional instruments more realistic", "more immersive
+placement in the sound field". All in `eraClash3dScore.ts` for the adaptive cues (explore, combat, boss):
+
+- **Mood per section** (tender, yearning, fierce, grief) drives the rest.
+- **Phrase dynamics**: a breath arc over each 2-bar phrase, high notes lean out, the last note of a phrase is let go.
+- **Left hand on the plucked lines** (lead koto, shamisen, biwa) as pitch-bend lanes, the instruments' own
+  techniques: oshi-de presses (a semitone or whole tone behind the bridge, held, let go), yuri (slow pressed
+  vibrato growing into long notes), suri (slide up into an accent), hiki-iro (the pull down at a phrase end).
+  Grief presses deeper and slower; fierce only slides and drops. Shamisen and biwa also get the humanize drift.
+- **Bow swells** (CC11) on the string chords: swell to full at 60% of the chord, pull back.
+- **Stage**: every voice has a seat (azimuth, distance) in one hall (shared reverb size 0.78): soloists front and
+  dry, koto and harp a step back, violins left / celli and basses right, the chords across the back, guitars out
+  at the sides, the synth at the very back. Reverb send rises with depth; gains are put back for the distance
+  fall-off less a little for depth. The engine's spatial path is amplitude panning + distance, so on stereo the
+  depth comes from level and reverb, not HRTF.
+- **VOX** (`scripts/games/eraClash3dVoxCalls.ts`, about 2 min): a low men's chorus, basses on D2 and baritones an
+  octave up, singing the cue's own themes (Kenne, 2026-12-11: the solo woman and the shouted calls were a weird
+  choice; wanted louder, more powerful, low). Explore: the road theme legato on "o/u" in the koto theme and the
+  peak (5+5). Combat: the theme chanted marcato on "a/o" with an "h" attack on phrase starts (6+6). Boss: the war
+  chant (8+8) plus a hushed lament (4+4). Normalised to -20 dBFS active RMS, written to `<cue>-vox`, mixed at
+  `mix.vox` (explore 0.13, combat 1.9, boss 2.0: about 1-2 dB under the band) and put on the adaptive `lead`
+  layer. Parts land in both passes of the form (the game loops the second).
+- **Guitars** (LYRA, the physical string + circuit amp rack): each guitar part is double-tracked as L/R takes
+  (+2.5 / -2 cents, hard sides at 44 degrees), split into palm-muted and open tracks (DAMP 0.72 / 0.08), with
+  alternate-picking velocity, raked strums and humanize, plus a bend lane (slide-ins, vibrato on long walls, dives
+  at phrase ends). The shipped 12-11 combat/boss stems still carry the earlier single-take guitars; re-bounce
+  combat and boss to hear the takes (boss takes about 40 min in the bounce lab).
+
 - **VOX** is not in `renderGroove` yet (it counts VOX tracks as skipped), so the shrine choir is rendered offline by `scripts/games/eraClash3dVox.ts` on the cue's own timeline and mixed in as a stem. Kenne has not heard this choir yet: if it reads as synthetic, set `SHRINE.mix.vox` to 0 and rebuild (the strings then carry the cue).
 
 ## Composer Council
@@ -46,10 +92,10 @@ Left out on purpose:
 was declined:
 
 **3d-explore** (brief: 72 bpm, koto / shamisen / shakuhachi / soft taiko / harp / cello)
-- Elsbeth Moor: *hint the theme for a long time before stating it.* Taken: the shakuhachi plays two- and four-note fragments of the road theme in the first two phrases; the full theme comes in phrase 3.
-- Tavi Rook: *one signature solo source as the protagonist.* Taken: the shakuhachi owns the theme (kept low and sparse, Kenne's 3d-ch1 note).
+- Elsbeth Moor: *hint the theme for a long time before stating it.* Taken: the lead (now the lead koto) plays two- and four-note fragments of the road theme in the first two phrases; the full theme comes in phrase 3.
+- Tavi Rook: *one signature solo source as the protagonist.* Taken: one lead voice owns the theme (the shakuhachi until 2026-12-10, now the lead koto).
 - Severin Kade: *mirror-image ostinati.* Taken: the koto ostinato, then the same figure upside down.
-- Aldric Vane, Tavi Rook, Brannoch Hale: *more energy contrast.* Taken: a "koto alone" clearing and a peak with shakuhachi + cello in octaves (14 dB between them, measured).
+- Aldric Vane, Tavi Rook, Brannoch Hale: *more energy contrast.* Taken: a "koto alone" clearing and a peak with the lead + cello in octaves (14 dB between them, measured).
 - Iris Calder: *four colours at most.* Mostly taken: no phrase has more than four melodic voices over the soft drums.
 - Declined: Lio Marchetti's major/mixolydian (the chapter is in-sen); brass fanfare (no CORNU).
 
@@ -57,14 +103,14 @@ was declined:
 - Tavi Rook: *record the rhythm section first, score around it.* Taken: the 3d-ch1 taiko writing (call and response, kizami, ma, oroshi) is the spine; everything else fits its gaps.
 - Aldric Vane: *open the theme with a rising fifth, answer stepwise.* Taken: D→A, then A G E♭ D; the same fifth opens the explore theme.
 - Brannoch Hale: *one small motif layered louder every pass.* Taken: the D-E♭-D spiccato ostinato under everything, joined by marcato celli, then the full strings.
-- Elsbeth Moor, Iris Calder: *a section that really drops.* Taken: the ma breakdown (koto, cello, one shakuhachi phrase, single O-Daiko strokes), 10 dB under the battle (measured).
+- Elsbeth Moor, Iris Calder: *a section that really drops.* Taken: the ma breakdown (koto, cello, one lead-koto phrase, single O-Daiko strokes), 10 dB under the battle (measured).
 - Declined: choir in an invented language (no words, no pads in this chapter's fights); tritone brass (no CORNU).
 
 **3d-boss** (144 bpm, heavier)
 - Aldric Vane: *transform the leitmotif.* Taken: the combat motif augmented on the biwa, then fragmented in the shamisen and biwa.
 - Brannoch Hale: *a 16th string ostinato against long low notes.* Taken: 16th spiccato over double-bass quarter pulses.
 - Severin Kade: *minimal cells that lock and then break.* Taken: a koto cell in the lament that breaks off two bars into the rise.
-- Lio Marchetti: *a gentle motif returning as the saddest moment.* Taken: the explore road theme, augmented, on the shakuhachi in the breakdown.
+- Lio Marchetti: *a gentle motif returning as the saddest moment.* Taken: the explore road theme, augmented, on the lead koto (was the shakuhachi) in the breakdown.
 - Declined: Iris Calder's ambient drones (Kenne's no-drone rule).
 
 **3d-shrine** (64 bpm, choir, strings, harp, koto)
@@ -108,14 +154,23 @@ Loudness by section (loop RMS, 4-bar phrases): explore -24 / -22.5 / -17.6 / -18
    `npx vite --config eraclash-score-lab.vite.config.mjs`, then
    `http://127.0.0.1:3243/eraclash-score-lab.html?auto=1&cues=3d-explore,3d-combat,3d-boss,3d-shrine,3d-narration`
    (stems land in `D:/Plajah Runtime/cache/era-clash-audio/bounce`; about 2–6 min per cue).
-2. The shrine choir: `node node_modules/tsx/dist/cli.mjs scripts/games/eraClash3dVox.ts` (about 70 s, CPU).
+2. The shrine choir: `node node_modules/tsx/dist/cli.mjs scripts/games/eraClash3dVox.ts` (about 70 s, CPU);
+   the explore/combat/boss voices: `node node_modules/tsx/dist/cli.mjs scripts/games/eraClash3dVoxCalls.ts` (about 2 min).
 3. Mix, master and cut: `node node_modules/tsx/dist/cli.mjs scripts/games/buildEraClashAudio.ts score3d [cueId ...]`.
    It mixes music + SOMA (+ VOX), shapes the tone, masters to the cue's integrated-loudness target
    (`mix.lufs`, -16 LUFS; the narration bed -17.5) through the 5 ms look-ahead limiter (ceiling -1.9 dBFS),
    cuts intro + the second body as the loop (the loop's last 100 ms are the body's own downbeat, so the jump
    lands inside continuous audio), encodes 32 kHz VBR MP3 and writes the manifest entry.
+   For explore, combat and boss also bounce the adaptive layers (`&stems=bed,lead,drive`) and build with
+   `score3d 3d-explore 3d-combat 3d-boss --layers`; building those cues without `--layers` drops their layers and phrase
+   map from the manifest (music.ts then plays the fixed files only). See `docs/era-clash-3d-live-score-plan.md`.
 4. Council notes again: `node node_modules/tsx/dist/cli.mjs scripts/games/eraClash3dCouncil.ts`.
 
 The score is `services/melos/eraClash3dScore.ts` (one Chora GrooveDoc per cue, built like the 3d-ch1 project).
 `services/melos/beats/render.ts` gained the orchestral branch (ARCO/CORNU/AULOS): before it, an offline
 bounce played those tracks as ONDA.
+
+## Real-time scoring
+
+The plan for a live, phrase-level adaptive score (modelled on how Pulse 8.3 prints phrases ahead) is in
+`docs/era-clash-3d-live-score-plan.md`. The fixed cue files above stay as its fallback.
