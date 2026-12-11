@@ -49,7 +49,10 @@ export type PulseStyleId =
   | 'afrobeats'
   | 'funk-disco';
 
-export type PulseSynthEngine = 'bajo' | 'onda' | 'aura' | 'volta' | 'lyra' | 'vela';
+/** The synth seats, plus the channel basses (services/fast/channelBass.ts): the physical upright,
+ *  GRAVIS electric bass and KLASMA glitch bass. A channel-bass seat keeps the style's own seat as
+ *  `fallback` for renderers that can't load that engine. */
+export type PulseSynthEngine = 'bajo' | 'onda' | 'aura' | 'volta' | 'lyra' | 'vela' | 'upright' | 'gravis' | 'klasma';
 export type PulseFormId = 'club' | 'anthem' | 'roller' | 'hypnotic' | 'halftime';
 export type PulseSceneId = 'tunnel' | 'grid' | 'bloom' | 'shards' | 'waveform' | 'stage';
 
@@ -91,6 +94,9 @@ export interface SeatRecipe {
   sidechain?: number;
   /** Per-seat Plajah FX Rack inserts (native C++ Web Audio — runs on Studio, Hybrid & Smart TV!). */
   fx?: PulseFxInsert[];
+  /** A channel-bass seat (upright/gravis/klasma): the style's own seat, played when that engine
+   *  can't be loaded (TV-native tier, a build without it). */
+  fallback?: SeatRecipe;
 }
 
 export interface PulseMasteringRecipe {

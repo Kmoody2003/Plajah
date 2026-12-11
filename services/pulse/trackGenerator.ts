@@ -9,6 +9,7 @@
 //   • Macro Automation Lanes (filter cutoff, resonance, master DJ HP/LP sweeps) & Festival FX
 //   • Fact-grounded Nova Sinclair & VYRA broadcast captions (never over a drop)
 
+import { pulseBassFor } from '../fast/channelBass';
 import { pcName } from '../melos/theory';
 import {
   EDM_ERA_LINEAGES,
@@ -475,6 +476,12 @@ export function composePulseTrack(
     unique: uniqueMoment?.soloist ?? pickCohesiveSeat(style.seats.uniqueSolo, vault?.uniqueSolo),
     guest: guests.find((g) => g.kind === 'melodic')?.recipe ?? { ...style.seats.lead, credit: '', level: 0 },
   };
+  // The new basses (channelBass.ts): physical upright for jazz, KLASMA for bass music, GRAVIS for
+  // played grooves — when the engine is in this build. The style's seat stays as the fallback.
+  const newBass = pulseBassFor(style.id, plan.seed);
+  if (newBass) {
+    seats.bass = { ...seats.bass, engine: newBass.engine, preset: newBass.preset, credit: newBass.credit, fallback: seats.bass };
+  }
 
   const form = buildTrackForm(style, plan.bars, includeUnique, uniqueMoment?.shape);
   const sections: PulseSectionSpan[] = [];
