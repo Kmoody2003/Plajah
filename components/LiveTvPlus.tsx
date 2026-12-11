@@ -154,12 +154,51 @@ const ChannelPlayer: React.FC<{ channel: TvChannel | null; muted: boolean; onWat
   // so the fade always starts from a fresh element at volume 0 rather than ramping a survivor.
   const fadeRef = useRef<FadeHandle | null>(null);
   useEffect(() => () => { fadeRef.current?.cancel(); }, []);
+  // Live state for callbacks that outlive a render (onPlaying, the gesture listener).
+  const tunedInRef = useRef(false);        // has the tune-in fade run for this element?
+  const mutedRef = useRef(muted);
+  const prevMutedRef = useRef(muted);
+  mutedRef.current = muted;
+  // The browser refused sound before any tap (first page load on the web). The picture plays
+  // silently and the FIRST touch/click/key anywhere brings sound in with the same fade — the
+  // speaker icon keeps meaning "sound on", it just waits for that gesture.
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const unblockRef = useRef<(() => void) | null>(null);
+  const disarm = () => { unblockRef.current?.(); unblockRef.current = null; };
+  useEffect(() => disarm, []);
+  const fadeIn = (v: HTMLVideoElement) => {
+    tunedInRef.current = true;
+    fadeRef.current?.cancel();
+    fadeRef.current = fadeVolume(v, 1, CHANNEL_FADE_MS, { from: 0 });
+  };
+  const startAudible = async (v: HTMLVideoElement) => {
+    if (!v.paused && !v.muted) return;   // already playing with sound (second caller)
+    v.volume = 0;
+    const audible = await playAudible(v);
+    if (audible || mutedRef.current) return;
+    setSoundBlocked(true);
+    disarm();
+    const onGesture = () => {
+      disarm();
+      setSoundBlocked(false);
+      if (mutedRef.current) return;     // the gesture was the mute button itself
+      v.muted = false;
+      fadeIn(v);
+      v.play().catch(() => {});
+    };
+    const opts = { capture: true } as const;
+    for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) window.addEventListener(ev, onGesture, opts);
+    unblockRef.current = () => { for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) window.removeEventListener(ev, onGesture, opts); };
+  };
 
   useEffect(() => {
     const v = videoRef.current;
     if (!channel || channel.kind !== 'hls' || !v) return;
     let cancelled = false;
     startedRef.current = false;
+    // Silence first, synchronously: the element has autoPlay, so without this it can start at
+    // full volume while hls.js is still being imported, then drop to 0 and ramp — a blast.
+    if (!tunedInRef.current) v.volume = 0;
     // Watchdog: a programme that never STARTS within 10s is skipped fast (instead of waiting out the
     // parent's full-duration safety timer). Only fires for FAST channels (onFail defined).
     if (watchdogRef.current) clearTimeout(watchdogRef.current);
@@ -191,7 +230,7 @@ const ChannelPlayer: React.FC<{ channel: TvChannel | null; muted: boolean; onWat
             hlsRef.current = hls;
             hls.loadSource(channel.playUrl);
             hls.attachMedia(v);
-            hls.on(Hls.Events.MANIFEST_PARSED, () => { capLevelsToPanel(hls as any); if (!muted) { v.volume = 0; void playAudible(v); } else { v.play().catch(() => {}); } });
+            hls.on(Hls.Events.MANIFEST_PARSED, () => { capLevelsToPanel(hls as any); if (!mutedRef.current) { void startAudible(v); } else { v.play().catch(() => {}); } });
             // Recover transient faults so a hiccup doesn't leave the channel black; the 30s re-resolve
             // moves past a permanently dead slot.
             let tries = 0;
@@ -213,8 +252,7 @@ const ChannelPlayer: React.FC<{ channel: TvChannel | null; muted: boolean; onWat
         } else {
           // Start silent and let onPlaying ramp it up, so tuning into a channel doesn't
           // arrive as a blast. playAudible keeps the picture if autoplay refuses sound.
-          v.volume = 0;
-          void playAudible(v);
+          void startAudible(v);
         }
       } catch { /* */ }
     })();
@@ -226,9 +264,17 @@ const ChannelPlayer: React.FC<{ channel: TvChannel | null; muted: boolean; onWat
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
+    // Only real presses: on mount this would undo the tune-in silence and start at full volume.
+    if (prevMutedRef.current === muted) return;
+    prevMutedRef.current = muted;
     v.muted = muted;
-    if (!muted && v.volume === 0) { fadeRef.current?.cancel(); v.volume = 1; }
-  }, [muted]);
+    if (!muted) {
+      // Pressing the button is itself a gesture, so sound is always allowed from here.
+      disarm(); setSoundBlocked(false);
+      if (v.volume === 0) { fadeRef.current?.cancel(); v.volume = 1; }
+      if (v.paused) v.play().catch(() => {});
+    }
+  }, [muted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!channel) return <div className="absolute inset-0 grid place-items-center text-white/30"><Tv size={48} /></div>;
 
@@ -256,7 +302,9 @@ const ChannelPlayer: React.FC<{ channel: TvChannel | null; muted: boolean; onWat
             // Ease the sound in over 2s as the channel settles, rather than cutting in at full
             // level the instant the decoder produces a frame.
             const v = videoRef.current;
-            if (v && !muted) { fadeRef.current?.cancel(); fadeRef.current = fadeVolume(v, 1, CHANNEL_FADE_MS, { from: 0 }); }
+            // Only on tune-in: 'playing' fires again after every rebuffer, and re-ramping from 0
+            // then would dip the sound mid-programme.
+            if (v && !tunedInRef.current && !mutedRef.current && !v.muted) fadeIn(v);
           }}
           onLoadedData={() => { startedRef.current = true; }}
           onEnded={onEnded}
@@ -268,6 +316,11 @@ const ChannelPlayer: React.FC<{ channel: TvChannel | null; muted: boolean; onWat
               <div className="w-10 h-10 rounded-full border-2 border-white/15 border-t-[#FF8C00] animate-spin" />
               <span className="text-[10px] font-black uppercase tracking-[0.4em] text-white/45">{channel.name}</span>
             </div>
+          </div>
+        )}
+        {ready && soundBlocked && !muted && (
+          <div className="absolute bottom-24 left-1/2 -translate-x-1/2 pointer-events-none px-4 py-2 rounded-full bg-black/70 backdrop-blur text-white/85 text-xs font-bold flex items-center gap-2">
+            <Volume2 size={14} /> Tap anywhere for sound
           </div>
         )}
       </>

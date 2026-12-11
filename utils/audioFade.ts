@@ -67,7 +67,11 @@ export async function playAudible(el: HTMLMediaElement | null | undefined): Prom
     el.muted = false;
     await el.play();
     return true;
-  } catch {
+  } catch (err: any) {
+    // Only an autoplay refusal (NotAllowedError) means "no sound allowed". An AbortError just
+    // means a newer play()/load() superseded this one (hls.js attaching, a second play call) —
+    // muting on that left the TV silent while its speaker icon still said sound was on.
+    if (err?.name !== 'NotAllowedError') return !el.muted;
     try {
       el.muted = true;
       await el.play();
