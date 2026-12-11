@@ -36,6 +36,7 @@ export function checkCircuit(c: Circuit, sim?: SimResult | null, o: CheckOptions
     for (const pin of def.pins) {
       const n = nl.pinNet[p.id]?.[pin.name]; if (n === undefined) continue;
       if (n !== 0 && nl.members[n].length === 1 && !BOARD_INFO[p.kind] && !MODULES[p.kind]?.model.free?.includes(pin.name)) { // unused board pins are normal
+        if (p.kind === 'transformer' && pin.name === 'CT' && p.params.ct === 'no') continue; // centre tap switched off
         const optional = p.kind === 'ne555' && pin.name === 'CTRL';
         add({ id: `open-${p.ref}-${pin.name}`, level: optional ? 'info' : p.kind === 'ne555' && pin.name === 'RESET' ? 'warn' : 'error', area: 'Wiring', refs: [p.ref],
           title: `${p.ref} pin ${pin.name} is not connected`, detail: optional ? 'The 555 control pin can float, but a 10 nF capacitor to ground makes the timing steadier.' : p.kind === 'ne555' && pin.name === 'RESET' ? 'Tie RESET to the supply, or the 555 may reset at random.' : 'An unconnected pin usually means a missing wire.' });

@@ -38,6 +38,7 @@ const LED_COLORS: Record<string, { vf: number; hex: string }> = { red: { vf: 2.0
 export const ledColor = (c: string) => LED_COLORS[c] ?? LED_COLORS.red;
 
 import { BOARD_COMPONENTS } from './boards';
+import { JFETS, OPAMPS, PENTODES, SPEAKERS, TRIODES } from './audioModels';
 import { MODULE_COMPONENTS } from './modules';
 
 export const COMPONENTS: CompDef[] = [
@@ -63,7 +64,7 @@ export const COMPONENTS: CompDef[] = [
     pins: [{ name: 'A', at: [-2, 0] }, { name: 'K', at: [2, 0] }], params: [{ key: 'type', label: 'Type', default: 'signal', kind: 'choice', choices: ['signal', 'rectifier'] }],
     symbol: [L([-2, 0], [-0.6, 0]), { kind: 'poly', pts: [[-0.6, -0.7], [-0.6, 0.7], [0.6, 0]], closed: true }, L([0.6, -0.7], [0.6, 0.7]), L([0.6, 0], [2, 0])], label: p => p.type === 'rectifier' ? '1N4007' : '1N4148' },
   { kind: 'npn', name: 'NPN transistor', prefix: 'Q', category: 'Semiconductor', about: 'General-purpose NPN (2N3904-class): 200 mA, 40 V, 625 mW.',
-    pins: [{ name: 'C', at: [1, -2] }, { name: 'B', at: [-2, 0] }, { name: 'E', at: [1, 2] }], params: [{ key: 'beta', label: 'Current gain (β)', default: 100 }],
+    pins: [{ name: 'C', at: [1, -2] }, { name: 'B', at: [-2, 0] }, { name: 'E', at: [1, 2] }], params: [{ key: 'beta', label: 'Current gain (β)', default: 100 }, { key: 'material', label: 'Material', default: 'silicon', kind: 'choice', choices: ['silicon', 'germanium'] }],
     symbol: [L([-2, 0], [-0.4, 0]), L([-0.4, -0.8], [-0.4, 0.8]), L([-0.4, -0.35], [1, -1.2]), L([1, -1.2], [1, -2]), L([-0.4, 0.35], [1, 1.2]), L([1, 1.2], [1, 2]), { kind: 'poly', pts: [[0.55, 0.65], [1, 1.2], [0.35, 1.05]], closed: true, fill: true }, { kind: 'circle', c: [0.3, 0], r: 1.25 }], label: () => '' },
   { kind: 'nmos', name: 'N-channel MOSFET', prefix: 'Q', category: 'Semiconductor', about: 'Logic-level N-MOSFET: Vth 2 V, 2 A, 30 V.',
     pins: [{ name: 'D', at: [1, -2] }, { name: 'G', at: [-2, 0] }, { name: 'S', at: [1, 2] }], params: [{ key: 'vth', label: 'Threshold', unit: 'V', default: 2 }],
@@ -101,9 +102,48 @@ export const COMPONENTS: CompDef[] = [
   { kind: 'reg7805', name: '5 V linear regulator', prefix: 'U', category: 'Integrated circuit', about: '7805-class: 5 V out, about 2 V dropout, 1 A, TO-220 (about 65 °C/W without heatsink).',
     pins: [{ name: 'IN', at: [-3, 0] }, { name: 'GND', at: [0, 2] }, { name: 'OUT', at: [3, 0] }], params: [{ key: 'theta', label: 'Thermal resistance', unit: '°C/W', default: 65 }],
     symbol: [{ kind: 'poly', pts: [[-2, -1], [2, -1], [2, 1], [-2, 1]], closed: true }, L([-3, 0], [-2, 0]), L([2, 0], [3, 0]), L([0, 1], [0, 2]), T([0, 0.3], '7805', 0.7)], label: () => '7805' },
+  ...AUDIO_COMPONENTS(),
   ...BOARD_COMPONENTS,
   ...MODULE_COMPONENTS,
 ];
+
+/** Tubes, JFETs, PNP/germanium, op-amps, transformers and guitar speakers (models: audioModels.ts). */
+function AUDIO_COMPONENTS(): CompDef[] {
+  const envelope: Stroke = { kind: 'circle', c: [0, 0], r: 2 };
+  const grid = (y: number): Stroke[] => [-1, -0.4, 0.2, 0.8].map(x => L([x, y], [x + 0.3, y]));
+  return [
+    { kind: 'triode', name: 'Triode (preamp tube)', prefix: 'V', category: 'Semiconductor',
+      about: 'Small-signal triode (Koren model with grid current and inter-electrode capacitance). One half of a dual tube like a 12AX7. Runs at 150 to 350 V: lethal voltages.',
+      pins: [{ name: 'P', at: [0, -3] }, { name: 'G', at: [-3, 0] }, { name: 'K', at: [0, 3] }],
+      params: [{ key: 'tube', label: 'Tube', default: '12AX7', kind: 'choice', choices: Object.keys(TRIODES) }],
+      symbol: [envelope, L([0, -3], [0, -2]), L([-0.9, -1], [0.9, -1]), L([0, -1], [0, -2]), ...grid(0), L([-3, 0], [-1, 0]), L([-0.9, 1], [0.9, 1]), L([0.9, 1], [0.9, 1.4]), L([0, 2], [0, 3]), L([0.9, 1.4], [0, 2])], label: p => String(p.tube) },
+    { kind: 'pentode', name: 'Power pentode / beam tetrode', prefix: 'V', category: 'Semiconductor',
+      about: 'Output tube (Koren pentode model with screen current and grid current). Plate and screen run at 250 to 500 V: lethal voltages.',
+      pins: [{ name: 'P', at: [0, -3] }, { name: 'G1', at: [-3, 0] }, { name: 'G2', at: [3, 0] }, { name: 'K', at: [0, 3] }],
+      params: [{ key: 'tube', label: 'Tube', default: 'EL34', kind: 'choice', choices: Object.keys(PENTODES) }],
+      symbol: [envelope, L([0, -3], [0, -2]), L([-0.9, -1.2], [0.9, -1.2]), L([0, -1.2], [0, -2]), ...grid(0.4), ...grid(-0.4), L([-3, 0], [-1, 0.4]), L([3, 0], [1.1, -0.4]), L([-0.9, 1.2], [0.9, 1.2]), L([0, 1.2], [0, 3])], label: p => String(p.tube) },
+    { kind: 'njfet', name: 'N-channel JFET', prefix: 'Q', category: 'Semiconductor', about: 'Junction FET (Shichman-Hodges): buffers, boosters and tube-like pedal stages.',
+      pins: [{ name: 'D', at: [1, -2] }, { name: 'G', at: [-2, 0] }, { name: 'S', at: [1, 2] }],
+      params: [{ key: 'type', label: 'Type', default: 'J201', kind: 'choice', choices: Object.keys(JFETS) }],
+      symbol: [L([-2, 0], [-0.3, 0]), L([-0.3, -0.9], [-0.3, 0.9]), L([-0.3, -0.6], [1, -0.6]), L([1, -0.6], [1, -2]), L([-0.3, 0.6], [1, 0.6]), L([1, 0.6], [1, 2]), { kind: 'poly', pts: [[-0.8, -0.25], [-0.3, 0], [-0.8, 0.25]], closed: true, fill: true }, { kind: 'circle', c: [0.3, 0], r: 1.25 }], label: p => String(p.type) },
+    { kind: 'pnp', name: 'PNP transistor', prefix: 'Q', category: 'Semiconductor', about: 'PNP bipolar. Silicon (2N3906-class) or germanium (fuzz-era, about 0.2 V base-emitter, leaky).',
+      pins: [{ name: 'C', at: [1, -2] }, { name: 'B', at: [-2, 0] }, { name: 'E', at: [1, 2] }],
+      params: [{ key: 'beta', label: 'Current gain (β)', default: 100 }, { key: 'material', label: 'Material', default: 'silicon', kind: 'choice', choices: ['silicon', 'germanium'] }],
+      symbol: [L([-2, 0], [-0.4, 0]), L([-0.4, -0.8], [-0.4, 0.8]), L([-0.4, -0.35], [1, -1.2]), L([1, -1.2], [1, -2]), L([-0.4, 0.35], [1, 1.2]), L([1, 1.2], [1, 2]), { kind: 'poly', pts: [[-0.05, 0.85], [-0.4, 0.35], [0.2, 0.45]], closed: true, fill: true }, { kind: 'circle', c: [0.3, 0], r: 1.25 }], label: p => p.material === 'germanium' ? 'Ge' : '' },
+    { kind: 'opamp', name: 'Op-amp', prefix: 'U', category: 'Integrated circuit', about: 'Operational amplifier (macro model: open-loop gain, one dominant pole, output clipping inside the rails).',
+      pins: [{ name: '+', at: [-3, 1] }, { name: '-', at: [-3, -1] }, { name: 'OUT', at: [3, 0] }, { name: 'V+', at: [0, -2] }, { name: 'V-', at: [0, 2] }],
+      params: [{ key: 'type', label: 'Type', default: 'TL072', kind: 'choice', choices: Object.keys(OPAMPS) }],
+      symbol: [{ kind: 'poly', pts: [[-2, -2], [-2, 2], [2, 0]], closed: true }, L([-3, 1], [-2, 1]), L([-3, -1], [-2, -1]), L([2, 0], [3, 0]), L([0, -2], [0, -1]), L([0, 2], [0, 1]), T([-1.6, 1.25], '+', 0.7, 'start'), T([-1.6, -0.75], '−', 0.7, 'start')], label: p => String(p.type) },
+    { kind: 'transformer', name: 'Transformer', prefix: 'T', category: 'Electromechanical', about: 'Coupled windings with leakage and winding resistance. Turn on the centre tap for a push-pull output transformer (CT pin).',
+      pins: [{ name: 'P1', at: [-3, -2] }, { name: 'CT', at: [-3, 0] }, { name: 'P2', at: [-3, 2] }, { name: 'S1', at: [3, -2] }, { name: 'S2', at: [3, 2] }],
+      params: [{ key: 'Lp', label: 'Primary inductance', unit: 'H', default: '20' }, { key: 'ratio', label: 'Turns ratio (pri:sec)', default: 20 }, { key: 'k', label: 'Coupling', default: 0.998 }, { key: 'Rp', label: 'Primary resistance', unit: 'Ω', default: 90 }, { key: 'Rs', label: 'Secondary resistance', unit: 'Ω', default: 0.3 }, { key: 'ct', label: 'Centre tap', default: 'yes', kind: 'choice', choices: ['yes', 'no'] }],
+      symbol: [...[-1.5, -0.5, 0.5, 1.5].map(c => ({ kind: 'arc', c: [-1, c], r: 0.5, start: 270, end: 450 }) as Stroke), ...[-1.5, -0.5, 0.5, 1.5].map(c => ({ kind: 'arc', c: [1, c], r: 0.5, start: 90, end: 270 }) as Stroke), L([-0.2, -2], [-0.2, 2]), L([0.2, -2], [0.2, 2]), L([-3, -2], [-1, -2]), L([-3, 2], [-1, 2]), L([-3, 0], [-0.5, 0]), L([3, -2], [1, -2]), L([3, 2], [1, 2])], label: p => `${p.ratio}:1` },
+    { kind: 'gspeaker', name: 'Guitar speaker', prefix: 'LS', category: 'Output', about: 'Guitar/bass speaker as its real electrical impedance: voice coil plus the cone resonance (Thiele-Small), which shapes how a tube amp sounds.',
+      pins: [{ name: '+', at: [-2, -1] }, { name: '-', at: [-2, 1] }],
+      params: [{ key: 'model', label: 'Speaker', default: 'British 12" (greenback style)', kind: 'choice', choices: Object.keys(SPEAKERS) }, { key: 'R', label: 'Impedance', unit: 'Ω', default: 8 }, { key: 'P', label: 'Power rating', unit: 'W', default: '30' }],
+      symbol: [L([-2, -1], [-1, -1]), L([-2, 1], [-1, 1]), { kind: 'poly', pts: [[-1, -1.4], [-0.3, -1.4], [-0.3, 1.4], [-1, 1.4]], closed: true }, { kind: 'poly', pts: [[-0.3, -1.4], [1.4, -2.6], [1.4, 2.6], [-0.3, 1.4]], closed: true }], label: p => `${p.R}Ω` },
+  ];
+}
 
 export const compByKind = (k: string) => COMPONENTS.find(c => c.kind === k);
 export const compDefaults = (d: CompDef) => Object.fromEntries(d.params.map(p => [p.key, p.default])) as Record<string, number | string>;

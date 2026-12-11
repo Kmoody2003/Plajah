@@ -10,6 +10,7 @@ import { compByKind, ledColor, parseSi } from './components';
 import { type Circuit, type CPart, netlist, type Netlist } from './circuit';
 import { BOARD_INFO, PI_MODELS } from './boards';
 import { MODULES, num as mnum } from './modules';
+import { JFETS, OPAMPS, PENTODES, PICKUPS, SPEAKERS, TRIODES, bjtModel, gridCurrent, jfetId, numJacobian, opampOut, pentodeI, speakerElements, triodeIp } from './audioModels';
 
 const VT = 0.025852; // thermal voltage at 27 °C
 const GMIN = 1e-12;
@@ -21,7 +22,13 @@ export interface SimResult {
   /** Measured switching frequency of each 555, Hz (transient only). */
   freq: Record<string, number>;
 }
-export interface SimOptions { mode: 'dc' | 'tran'; tEnd?: number; steps?: number; ambient?: number }
+export interface SimOptions {
+  mode: 'dc' | 'tran'; tEnd?: number; steps?: number; ambient?: number;
+  /** 'rest' (default): power-up with capacitors discharged. 'dc': start from the DC operating point (an amp already warmed up). */
+  init?: 'rest' | 'dc';
+  /** Drive a signal source or pickup (by part ref) with any waveform instead of its test sine: volts at time t. */
+  inputs?: Record<string, (t: number) => number>;
+}
 
 interface Ctx { A: Float64Array; b: Float64Array; n: number; v: Float64Array }
 const idx = (node: number) => node - 1; // ground (0) is not an unknown
@@ -66,7 +73,18 @@ function luSolve(A: Float64Array, b: Float64Array, n: number): Float64Array | nu
   return x;
 }
 
-interface PartState { kind: string; part: CPart; nodes: Record<string, number>; internal: number[]; ctl?: number[]; regMode?: string; vPrev?: number; iPrev?: number; q?: number; vd?: number[]; lastQ?: number; edges?: number[]; lag?: number; on?: number }
+/** Small dense matrix inverse (Gauss-Jordan): transformer inductance matrices. */
+function invert(M: number[][]): number[][] {
+  const n = M.length; const a = M.map((r, i) => [...r, ...r.map((_, j) => (i === j ? 1 : 0))]);
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r; [a[c], a[p]] = [a[p], a[c]];
+    const d = a[c][c]; for (let j = 0; j < 2 * n; j++) a[c][j] /= d;
+    for (let r = 0; r < n; r++) if (r !== c) { const f = a[r][c]; if (f) for (let j = 0; j < 2 * n; j++) a[r][j] -= f * a[c][j]; }
+  }
+  return a.map(r => r.slice(n));
+}
+
+interface PartState { kind: string; part: CPart; nodes: Record<string, number>; internal: number[]; caps?: number[]; inds?: number[]; gam?: number[][]; wind?: Array<[number, number]>; ctl?: number[]; regMode?: string; vPrev?: number; iPrev?: number; q?: number; vd?: number[]; lastQ?: number; edges?: number[]; lag?: number; on?: number }
 
 /** Board current: the parameter, or the Raspberry Pi model's typical draw when 'auto'. */
 export function boardDraw(p: CPart): number {
@@ -96,11 +114,20 @@ export function simulate(c: Circuit, o: SimOptions): SimResult {
     if (p.kind === 'led' || p.kind === 'diode') st.vd = [0];
     if (p.kind === 'npn') st.vd = [0, 0];
     if (p.kind === 'capacitor' || p.kind === 'electrolytic') st.vPrev = 0;
+    if (p.kind === 'pickup') st.caps = [0];
+    if (p.kind === 'triode') st.caps = [0, 0, 0];
+    if (p.kind === 'opamp') { st.internal.push(nodeCount++); st.caps = [0]; }
+    if (p.kind === 'gspeaker') { st.internal.push(nodeCount++, nodeCount++); st.caps = [0]; st.inds = [0, 0]; }
+    if (p.kind === 'transformer') {
+      // Windings with their series resistance on internal nodes: [P1-CT, CT-P2] (centre-tapped) or [P1-P2], then [S1-S2].
+      const ct = p.params.ct !== 'no'; const nw = ct ? 3 : 2; for (let k = 0; k < nw; k++) st.internal.push(nodeCount++);
+      st.inds = new Array(nw).fill(0);
+    }
     if (p.kind === 'inductor' || p.kind === 'speaker') st.iPrev = 0;
     states.push(st);
   }
   const n = Math.max(1, nodeCount - 1);
-  const tran = o.mode === 'tran'; const tEnd = o.tEnd ?? 0.01; const steps = Math.max(1, Math.round(o.steps ?? 2000)); const dt = tran ? tEnd / steps : 0;
+  let tran = o.mode === 'tran'; const tEnd = o.tEnd ?? 0.01; const steps = Math.max(1, Math.round(o.steps ?? 2000)); const dtTran = tEnd / steps; let dt = tran ? dtTran : 0;
   const v = new Float64Array(n);
   const P = (p: CPart, k: string) => parseSi(p.params[k] ?? compByKind(p.kind)!.params.find(x => x.key === k)?.default ?? 0);
   const node = (st: PartState, pin: string) => st.nodes[pin] ?? 0;
@@ -109,6 +136,52 @@ export function simulate(c: Circuit, o: SimOptions): SimResult {
   const diodeParams = (st: PartState) => {
     if (st.kind === 'led') { const vf = ledColor(String(st.part.params.color ?? 'red')).vf; const nn = 2; return { Is: 0.02 / (Math.exp(vf / (nn * VT)) - 1), nn }; }
     const rect = st.part.params.type === 'rectifier'; return rect ? { Is: 1e-9, nn: 1.8 } : { Is: 2.5e-9, nn: 1.75 };
+  };
+
+  // ── Audio-circuit helpers (audioModels.ts) ──
+  /** Backward-Euler capacitor between a and b, with its voltage at the last accepted step. */
+  const capComp = (ctx: Ctx, a: number, b: number, C: number, vPrev: number) => {
+    if (!tran) { stampG(ctx, a, b, 1e-12); return; } const g = C / dt; stampG(ctx, a, b, g); stampI(ctx, b, a, g * vPrev);
+  };
+  /** Backward-Euler inductor from a to b (shorted at DC), with its current at the last accepted step. */
+  const indComp = (ctx: Ctx, a: number, b: number, L: number, iPrev: number) => {
+    if (!tran) { stampG(ctx, a, b, 1e3); return; } stampG(ctx, a, b, dt / L); stampI(ctx, a, b, iPrev);
+  };
+  const srcV = (st: PartState, dflt: number, t: number) => { const f = o.inputs?.[st.part.ref] ?? o.inputs?.[st.part.id]; return f ? f(t) : dflt; };
+  const pickupModel = (p: CPart) => PICKUPS[String(p.params.type ?? 'humbucker')] ?? PICKUPS.humbucker;
+  /** Junction current with the exponential continued as a straight line above 0.8 V (keeps Newton bounded). */
+  const junction = (v: number, Is: number, nn: number) => { const vt = nn * VT, vm = 0.8; if (v <= vm) return Is * (Math.exp(v / vt) - 1); const e = Math.exp(vm / vt); return Is * (e - 1) + Is / vt * e * (v - vm); };
+  /** Ebers-Moll currents into (C, B, E); s = +1 NPN, -1 PNP. Germanium adds collector-base leakage. */
+  const bjtCurrents = (m: ReturnType<typeof bjtModel>, s: number, vc: number, vb: number, ve: number) => {
+    const vbe = s * (vb - ve), vbc = s * (vb - vc);
+    const ef = junction(vbe, m.is, m.n) / m.is, er = junction(vbc, m.is, m.n) / m.is; // e^(v/nVT) - 1, linearised above 0.8 V
+    const ict = m.is * (ef - er); const leak = m.leak * Math.tanh(-vbc / 0.1);
+    const ic = ict - m.is / m.br * er + leak, ib = m.is / m.bf * ef + m.is / m.br * er - leak;
+    return [s * ic, s * ib, -s * (ic + ib)];
+  };
+  const transformerSetup = (st: PartState) => {
+    if (st.gam) return; const p = st.part; const ct = p.params.ct !== 'no'; const [i0, i1, i2] = st.internal;
+    st.wind = ct ? [[i0, node(st, 'CT')], [node(st, 'CT'), i1], [i2, node(st, 'S2')]] : [[i0, node(st, 'P2')], [i1, node(st, 'S2')]];
+    const Lp = P(p, 'Lp'), ratio = Math.max(1e-3, P(p, 'ratio')), k = Math.min(0.99999, Math.max(0.5, P(p, 'k')));
+    const Ls = ct ? [Lp / 4, Lp / 4, Lp / (ratio * ratio)] : [Lp, Lp / (ratio * ratio)];
+    const Lm = Ls.map((a, i) => Ls.map((b, j) => (i === j ? a : k * Math.sqrt(a * b))));
+    st.gam = invert(Lm);
+  };
+  const transformerEnds = (st: PartState) => {
+    const p = st.part; const ct = p.params.ct !== 'no'; const Rp = Math.max(1e-3, P(p, 'Rp')), Rs = Math.max(1e-3, P(p, 'Rs')); const [i0, i1, i2] = st.internal;
+    const res: Array<[number, number, number]> = ct ? [[node(st, 'P1'), i0, Rp / 2], [i1, node(st, 'P2'), Rp / 2], [node(st, 'S1'), i2, Rs]] : [[node(st, 'P1'), i0, Rp], [node(st, 'S1'), i1, Rs]];
+    return { res };
+  };
+  /** Capacitor and inductor element pairs per audio part, in stamping order (for step memory). */
+  const reactive = (st: PartState): { caps: Array<[number, number]>; inds: Array<[number, number, number]> } => {
+    const p = st.part;
+    switch (st.kind) {
+      case 'triode': return { caps: [[node(st, 'G'), node(st, 'K')], [node(st, 'G'), node(st, 'P')], [node(st, 'P'), node(st, 'K')]], inds: [] };
+      case 'opamp': return { caps: [[st.internal[0], 0]], inds: [] };
+      case 'pickup': return { caps: [[node(st, '+'), node(st, '-')]], inds: [] };
+      case 'gspeaker': { const e = speakerElements(SPEAKERS[String(p.params.model)] ?? Object.values(SPEAKERS)[0], P(p, 'R')); const [n1, n2] = st.internal; return { caps: [[n2, node(st, '-')]], inds: [[n1, n2, e.le], [n2, node(st, '-'), e.lces]] }; }
+      default: return { caps: [], inds: [] };
+    }
   };
 
   // Assemble and solve one Newton iteration at time t.
@@ -147,6 +220,7 @@ export function simulate(c: Circuit, o: SimOptions): SimResult {
           break;
         }
         case 'npn': {
+          if (p.params.material === 'germanium') { const C = node(st, 'C'), B = node(st, 'B'), E = node(st, 'E'); const m = bjtModel('germanium', Math.max(1, Number(p.params.beta ?? 100))); const { I, J } = numJacobian(([vc, vb, ve]) => bjtCurrents(m, 1, vc, vb, ve), [V(C), V(B), V(E)]); stampDevice(ctx, [C, B, E], I, J); break; }
           const C = node(st, 'C'), B = node(st, 'B'), E = node(st, 'E'); const Is = 1e-14, bf = Math.max(1, Number(p.params.beta ?? 100)), br = 1;
           const vcrit = VT * Math.log(VT / (Math.SQRT2 * Is));
           const vbe = pnjlim(V(B) - V(E), st.vd![0], VT, vcrit), vbc = pnjlim(V(B) - V(C), st.vd![1], VT, vcrit); st.vd![0] = vbe; st.vd![1] = vbc;
@@ -179,12 +253,81 @@ export function simulate(c: Circuit, o: SimOptions): SimResult {
           stampG(ctx, dis, gnd, st.q ? 1e-9 : 1 / 10);
           break;
         }
-        case 'signal': { const vs = tran ? P(p, 'Vpk') * Math.sin(2 * Math.PI * P(p, 'f') * t) : 0; const g = 1 / Math.max(1, P(p, 'Rout')); stampG(ctx, node(st, '+'), node(st, '-'), g); stampI(ctx, node(st, '-'), node(st, '+'), vs * g); break; }
+        case 'triode': {
+          const m = TRIODES[String(p.params.tube ?? '12AX7')] ?? TRIODES['12AX7']; const Pn = node(st, 'P'), G = node(st, 'G'), K = node(st, 'K');
+          const { I, J } = numJacobian(([vp, vg, vk]) => { const ip = triodeIp(m, vg - vk, vp - vk), ig = gridCurrent(vg - vk, m.gridK) + (vg - vk) * 1e-9; return [ip, ig, -(ip + ig)]; }, [V(Pn), V(G), V(K)]);
+          stampDevice(ctx, [Pn, G, K], I, J);
+          capComp(ctx, G, K, m.cgk, st.caps![0]); capComp(ctx, G, Pn, m.cgp, st.caps![1]); capComp(ctx, Pn, K, m.cpk, st.caps![2]);
+          break;
+        }
+        case 'pentode': {
+          const m = PENTODES[String(p.params.tube ?? 'EL34')] ?? PENTODES.EL34; const Pn = node(st, 'P'), G1 = node(st, 'G1'), G2 = node(st, 'G2'), K = node(st, 'K');
+          const { I, J } = numJacobian(([vp, vg1, vg2, vk]) => { const { ip, ig2 } = pentodeI(m, vg1 - vk, vg2 - vk, vp - vk); const ig1 = gridCurrent(vg1 - vk, m.gridK) + (vg1 - vk) * 1e-9; return [ip, ig1, ig2, -(ip + ig1 + ig2)]; }, [V(Pn), V(G1), V(G2), V(K)]);
+          stampDevice(ctx, [Pn, G1, G2, K], I, J);
+          break;
+        }
+        case 'njfet': {
+          const m = JFETS[String(p.params.type ?? 'J201')] ?? JFETS.J201; const D = node(st, 'D'), G = node(st, 'G'), S = node(st, 'S');
+          const { I, J } = numJacobian(([vd, vg, vs]) => {
+            const fwd = vd >= vs; const id = fwd ? jfetId(m, vg - vs, vd - vs) : -jfetId(m, vg - vd, vs - vd);
+            const igs = junction(vg - vs, 1e-14, 1), igd = junction(vg - vd, 1e-14, 1);
+            return [id - igd, igs + igd, -id - igs];
+          }, [V(D), V(G), V(S)]);
+          stampDevice(ctx, [D, G, S], I, J);
+          break;
+        }
+        case 'pnp': case 'npn-ge': {
+          const C = node(st, 'C'), B = node(st, 'B'), E = node(st, 'E'); const s = st.kind === 'pnp' ? -1 : 1;
+          const m = bjtModel(String(p.params.material ?? 'silicon'), Math.max(1, Number(p.params.beta ?? 100)));
+          const { I, J } = numJacobian(([vc, vb, ve]) => bjtCurrents(m, s, vc, vb, ve), [V(C), V(B), V(E)]);
+          stampDevice(ctx, [C, B, E], I, J);
+          break;
+        }
+        case 'opamp': {
+          const m = OPAMPS[String(p.params.type ?? 'TL072')] ?? OPAMPS.TL072; const nP = node(st, '+'), nM = node(st, '-'), O = node(st, 'OUT'), VP = node(st, 'V+'), VM = node(st, 'V-'), X = st.internal[0];
+          const RX = 1e3, gm = m.a0 / RX, CX = m.a0 / (2 * Math.PI * m.gbw * RX);
+          stampG(ctx, nP, nM, 1 / m.rin);
+          const { I, J } = numJacobian(([vp, vm, vo, vpos, vneg, vx]) => {
+            const ix = vx / RX - gm * (vp - vm);
+            const io = (vo - opampOut(vx, vneg, vpos, m.headroom)) / m.rout; // into the device at OUT
+            const w = 1 / (1 + Math.exp(io / 1e-4)); // sourcing (io < 0) comes from V+, sinking goes to V-
+            const iq = 2e-3 * Math.tanh(Math.max(0, vpos - vneg) / 2);
+            return [0, 0, io, -io * w + iq, -io * (1 - w) - iq, ix];
+          }, [V(nP), V(nM), V(O), V(VP), V(VM), V(X)]);
+          stampDevice(ctx, [nP, nM, O, VP, VM, X], I, J);
+          capComp(ctx, X, 0, CX, st.caps![0]);
+          break;
+        }
+        case 'gspeaker': {
+          const e = speakerElements(SPEAKERS[String(p.params.model)] ?? Object.values(SPEAKERS)[0], P(p, 'R')); const [n1, n2] = st.internal; const plus = node(st, '+'), minus = node(st, '-');
+          stampG(ctx, plus, n1, 1 / e.re); indComp(ctx, n1, n2, e.le, st.inds![0]);
+          stampG(ctx, n2, minus, 1 / e.res); indComp(ctx, n2, minus, e.lces, st.inds![1]); capComp(ctx, n2, minus, e.cmes, st.caps![0]);
+          break;
+        }
+        case 'transformer': {
+          transformerSetup(st);
+          const w = st.wind!; const ends = transformerEnds(st);
+          // winding series resistances: terminal -> internal node
+          ends.res.forEach(([a, b, R]) => stampG(ctx, a, b, 1 / R));
+          if (!tran) { for (const [a, b] of w) stampG(ctx, a, b, 1e3); break; }
+          const gam = st.gam!;
+          for (let j = 0; j < w.length; j++) {
+            for (let k = 0; k < w.length; k++) {
+              const g = dt * gam[j][k]; const [aj, bj] = w[j], [ak, bk] = w[k];
+              if (aj) { if (ak) ctx.A[idx(aj) * n + idx(ak)] += g; if (bk) ctx.A[idx(aj) * n + idx(bk)] -= g; }
+              if (bj) { if (ak) ctx.A[idx(bj) * n + idx(ak)] -= g; if (bk) ctx.A[idx(bj) * n + idx(bk)] += g; }
+            }
+            stampI(ctx, w[j][0], w[j][1], st.inds![j]);
+          }
+          break;
+        }
+        case 'signal': { const vs = tran ? srcV(st, P(p, 'Vpk') * Math.sin(2 * Math.PI * P(p, 'f') * t + (Number(p.params.phase ?? 0) || 0) * Math.PI / 180), t) : 0; const g = 1 / Math.max(1, P(p, 'Rout')); stampG(ctx, node(st, '+'), node(st, '-'), g); stampI(ctx, node(st, '-'), node(st, '+'), vs * g); break; }
         case 'pickup': {
           // EMF behind the coil resistance, then the coil inductance.
-          const hum = p.params.type !== 'single'; const R = hum ? 8000 : 6000, Lh = hum ? 4 : 2.5; const mid = st.internal[0];
-          const vs = tran ? P(p, 'Vpk') * Math.sin(2 * Math.PI * P(p, 'f') * t) : 0; stampG(ctx, node(st, '-'), mid, 1 / R); stampI(ctx, node(st, '-'), mid, vs / R);
-          if (!tran) stampG(ctx, mid, node(st, '+'), 1e3); else { const g = dt / Lh; stampG(ctx, mid, node(st, '+'), g); stampI(ctx, mid, node(st, '+'), st.iPrev ?? 0); }
+          const pm = pickupModel(p); const mid = st.internal[0];
+          const vs = tran ? srcV(st, P(p, 'Vpk') * Math.sin(2 * Math.PI * P(p, 'f') * t), t) : 0; stampG(ctx, node(st, '-'), mid, 1 / pm.r); stampI(ctx, node(st, '-'), mid, vs / pm.r);
+          if (!tran) stampG(ctx, mid, node(st, '+'), 1e3); else { const g = dt / pm.l; stampG(ctx, mid, node(st, '+'), g); stampI(ctx, mid, node(st, '+'), st.iPrev ?? 0); }
+          if (pm.c > 0) capComp(ctx, node(st, '+'), node(st, '-'), pm.c, st.caps![0]);
           break;
         }
         case 'jack': { stampG(ctx, node(st, 'T'), node(st, 'S'), 1 / Math.max(1, P(p, 'Rin'))); if (tran) { const g = P(p, 'Cc') / dt; stampG(ctx, node(st, 'T'), node(st, 'S'), g); stampI(ctx, node(st, 'S'), node(st, 'T'), g * (st.vPrev ?? 0)); } break; }
@@ -379,7 +522,11 @@ export function simulate(c: Circuit, o: SimOptions): SimResult {
       if (st.kind === 'capacitor' || st.kind === 'electrolytic') st.vPrev = V(a) - V(bN);
       if (st.kind === 'inductor') st.iPrev = (st.iPrev ?? 0) + dt / P(p, 'L') * (V(a) - V(bN));
       if (st.kind === 'speaker') { const mid = st.internal[0]; st.iPrev = (st.iPrev ?? 0) + dt / 1e-4 * (V(mid) - V(node(st, '-'))); }
-      if (st.kind === 'pickup') { const mid = st.internal[0]; st.iPrev = (st.iPrev ?? 0) + dt / (p.params.type !== 'single' ? 4 : 2.5) * (V(mid) - V(node(st, '+'))); }
+      if (st.kind === 'pickup') { const mid = st.internal[0]; st.iPrev = (st.iPrev ?? 0) + dt / pickupModel(p).l * (V(mid) - V(node(st, '+'))); }
+      const rx = reactive(st);
+      rx.caps.forEach(([ca, cb], k) => { st.caps![k] = V(ca) - V(cb); });
+      rx.inds.forEach(([ia, ib, L], k) => { st.inds![k] += dt / L * (V(ia) - V(ib)); });
+      if (st.kind === 'transformer' && st.gam) { const w = st.wind!; const vw = w.map(([wa, wb]) => V(wa) - V(wb)); for (let j = 0; j < w.length; j++) st.inds![j] += dt * vw.reduce((acc, vk, k) => acc + st.gam![j][k] * vk, 0); }
       if (st.kind === 'jack') st.vPrev = V(node(st, 'T')) - V(node(st, 'S'));
       if (st.kind === 'ne555') {
         const gnd = V(node(st, 'GND')); const upper = V(node(st, 'CTRL')) - gnd, lower = V(st.internal[0]) - gnd;
@@ -394,10 +541,29 @@ export function simulate(c: Circuit, o: SimOptions): SimResult {
   if (!tran) {
     converged = solveAt(0); record(0);
   } else {
+    if (o.init === 'dc') {
+      // Warm start: solve the operating point (capacitors open, inductors shorted), then load every
+      // reactive element's memory from it, so the transient starts from a settled circuit.
+      tran = false; dt = 0;
+      if (!solveAt(0)) warnings.push('The DC operating point did not converge; the transient starts from the last estimate.');
+      for (const st of states) {
+        const p = st.part; const a = node(st, '1') || node(st, 'A') || node(st, '+'), bN = node(st, '2') || node(st, 'K') || node(st, '-');
+        if (st.kind === 'capacitor' || st.kind === 'electrolytic') st.vPrev = V(a) - V(bN);
+        if (st.kind === 'inductor') st.iPrev = 1e3 * (V(a) - V(bN));
+        if (st.kind === 'pickup') st.iPrev = 1e3 * (V(st.internal[0]) - V(node(st, '+')));
+        if (st.kind === 'jack') st.vPrev = V(node(st, 'T')) - V(node(st, 'S'));
+        const rx = reactive(st);
+        rx.caps.forEach(([ca, cb], k) => { st.caps![k] = V(ca) - V(cb); });
+        rx.inds.forEach(([ia, ib], k) => { st.inds![k] = 1e3 * (V(ia) - V(ib)); });
+        if (st.kind === 'transformer') { transformerSetup(st); st.wind!.forEach(([wa, wb], k) => { st.inds![k] = 1e3 * (V(wa) - V(wb)); }); }
+        void p;
+      }
+      tran = true; dt = dtTran;
+    }
     for (let s = 0; s <= steps; s++) {
       const t = s * dt;
       if (s > 0 && !solveAt(t)) { converged = false; warnings.push(`Did not converge at t = ${t.toPrecision(3)} s; results stop there.`); break; }
-      if (s === 0) solveAt(0);
+      if (s === 0 && o.init !== 'dc') solveAt(0);
       record(t); accept(t);
     }
   }
