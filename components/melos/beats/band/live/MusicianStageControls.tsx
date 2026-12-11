@@ -207,7 +207,7 @@ export const MusicianStageControls: React.FC<MusicianStageControlsProps> = ({
           inst.keraNoteOn(key, vel127);
           window.setTimeout(() => inst.keraNoteOff(key), Math.max(60, durSec * 1000));
         } else {
-          const vid = inst.noteOn(key, vel01, 0, eng.audioNow(), eng.ctx?.sampleRate ?? 48000, true);
+          const vid = inst.noteOn(key, vel01, 0, eng.audioNow(), eng.getContext()?.sampleRate ?? 48000, true);
           window.setTimeout(() => inst.noteOff(vid, true), Math.max(60, durSec * 1000));
         }
       }
@@ -215,7 +215,7 @@ export const MusicianStageControls: React.FC<MusicianStageControlsProps> = ({
         const beatPos = eng.isRunning() ? eng.posBeats() : beatOffset;
         const docNow = eng.getDoc();
         const st = songTime(docNow);
-        const endBeat = st.secToBeat(st.beatToSec(beatPos) + Math.max(0.06, durSec));
+        const endBeat = st.tempo.secToBeat(st.tempo.beatToSec(beatPos) + Math.max(0.06, durSec));
         mutateStudioDoc((d) => {
           commitRecordedNote(targetTrack.id, { key, vel: vel127, startBeats: beatPos }, endBeat, (fn) => fn(d));
         });
@@ -250,7 +250,7 @@ export const MusicianStageControls: React.FC<MusicianStageControlsProps> = ({
       const st = songTime(doc);
       const bpb = st.meter.at(0).lenBeats || 4;
       const cycleBeats = 2 * bpb;
-      const cycleSec = Math.max(0.8, st.beatToSec(cycleBeats) - st.beatToSec(0));
+      const cycleSec = Math.max(0.8, st.tempo.beatToSec(cycleBeats) - st.tempo.beatToSec(0));
       const cycleMs = cycleSec * 1000;
       const startBeatBase = cycleIdx * cycleBeats;
       const secPerBeat = cycleSec / cycleBeats;
@@ -259,7 +259,7 @@ export const MusicianStageControls: React.FC<MusicianStageControlsProps> = ({
         for (const n of res.notes) {
           const beatInCycle = n.bar * bpb + n.at;
           if (beatInCycle < 0 || beatInCycle >= cycleBeats) continue;
-          const ms = Math.max(0, (st.beatToSec(beatInCycle) - st.beatToSec(0)) * 1000);
+          const ms = Math.max(0, (st.tempo.beatToSec(beatInCycle) - st.tempo.beatToSec(0)) * 1000);
           const durSec = Math.max(0.08, n.len * secPerBeat);
           const tid = window.setTimeout(() => {
             if (jamGenRef.current === gen) void soundOneHitOrNote(n.key, n.vel, durSec, startBeatBase + beatInCycle, targetTrack);
@@ -280,7 +280,7 @@ export const MusicianStageControls: React.FC<MusicianStageControlsProps> = ({
         for (const h of res.hits) {
           const beatInCycle = h.bar * bpb + h.at;
           if (beatInCycle < 0 || beatInCycle >= cycleBeats) continue;
-          const ms = Math.max(0, (st.beatToSec(beatInCycle) - st.beatToSec(0)) * 1000);
+          const ms = Math.max(0, (st.tempo.beatToSec(beatInCycle) - st.tempo.beatToSec(0)) * 1000);
           const mapped = zoneNote[h.voice] ?? { semi: 0, stroke: 'tone' };
           const tid = window.setTimeout(() => {
             if (jamGenRef.current !== gen) return;
