@@ -99,6 +99,9 @@ pub struct Engine {
     klasma: Option<Box<KlasmaRack>>,
     /// GRAVIS's pickup circuit, active preamp, compressor, drive, bass amp and cabinet (lazy).
     gravis: Option<Box<GravisRack>>,
+    /// A Chora Modular ensemble (pa_modular_load). While one is loaded it IS the instrument:
+    /// notes, macros, wheel, bend and the transport go to the graph and nothing else renders.
+    modular: Option<Box<plajah_modular::Graph>>,
 
     events: Vec<ScheduledEvent>,
     events_dirty: bool,
@@ -148,6 +151,7 @@ impl Engine {
             fulgur: None,
             klasma: None,
             gravis: None,
+            modular: None,
             voices,
             lfos: [Lfo::default(); NUM_LFO],
             tables,
@@ -176,6 +180,39 @@ impl Engine {
     }
     pub fn upload_capacity(&self) -> usize {
         self.upload.len()
+    }
+
+    /// Load a Chora Modular ensemble blob from `upload[..len]` (0 unloads). On a bad blob the
+    /// previous graph stays and this returns false.
+    pub fn load_modular(&mut self, len: usize) -> bool {
+        if len == 0 {
+            self.modular = None;
+            return true;
+        }
+        if len > self.upload.len() {
+            return false;
+        }
+        match plajah_modular::Graph::from_floats(&self.upload[..len], self.sr, None) {
+            Ok(mut g) => {
+                g.reset_transport(self.frame_counter);
+                g.set_tempo(self.beats_per_sec * 60.0);
+                g.set_mod_wheel(self.mod_wheel);
+                g.set_bend(self.global_bend);
+                for v in self.voices.iter_mut() {
+                    v.kill();
+                }
+                self.modular = Some(Box::new(g));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// One module parameter of the loaded ensemble (the patch canvas turning a knob).
+    pub fn modular_param(&mut self, module: usize, index: usize, value: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_param(module, index, value);
+        }
     }
 
     /// Build mip pyramids for a slot from whatever the host staged in `upload`.
@@ -313,6 +350,9 @@ impl Engine {
     }
 
     pub fn set_macro(&mut self, i: usize, v: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_macro(i, v);
+        }
         if i < 8 {
             self.macros[i] = v.clamp(0.0, 1.0);
             self.params.set(MACRO_BASE + i as u32, self.macros[i]);
@@ -320,9 +360,15 @@ impl Engine {
     }
 
     pub fn set_mod_wheel(&mut self, v: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_mod_wheel(v);
+        }
         self.mod_wheel = v.clamp(0.0, 1.0);
     }
     pub fn set_global_bend(&mut self, v: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_bend(v);
+        }
         self.global_bend = v.clamp(-1.0, 1.0);
     }
 
@@ -496,6 +542,10 @@ impl Engine {
     }
 
     pub fn note_on(&mut self, note: f32, vel: f32, voice_id: u32, frame_offset: u32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.note_on(note, vel, voice_id, frame_offset);
+            return;
+        }
         let mono = self.params.get(P_VOICE_MODE) > 0.5;
         let legato = self.params.get(P_VOICE_MODE) > 1.5;
         self.age_counter += 1;
@@ -721,6 +771,10 @@ impl Engine {
     }
 
     pub fn note_off(&mut self, voice_id: u32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.note_off(voice_id, 0);
+            return;
+        }
         for v in self.voices.iter_mut() {
             if v.active && v.voice_id == voice_id && !v.released {
                 v.note_off();
@@ -728,7 +782,20 @@ impl Engine {
         }
     }
 
+    /// Note-off `offset` frames into the next block: sample-accurate for a modular ensemble
+    /// (whose output must not depend on block size); the voice engine releases at the block start.
+    pub fn note_off_offset(&mut self, voice_id: u32, offset: u32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.note_off(voice_id, offset);
+            return;
+        }
+        self.note_off(voice_id);
+    }
+
     pub fn all_notes_off(&mut self, hard: bool) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.all_notes_off(hard);
+        }
         for v in self.voices.iter_mut() {
             if hard {
                 v.kill();
@@ -766,6 +833,9 @@ impl Engine {
     }
 
     pub fn active_voices(&self) -> u32 {
+        if let Some(g) = self.modular.as_deref() {
+            return g.active_voices();
+        }
         self.voices.iter().filter(|v| v.active).count() as u32
     }
 
@@ -822,6 +892,9 @@ impl Engine {
     /// Rewind the engine's own clock. Called once before an offline render.
     pub fn reset_transport(&mut self, frame: f64) {
         self.frame_counter = frame.max(0.0) as u64;
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.reset_transport(self.frame_counter);
+        }
     }
 
     /// Fire every queued event landing inside this block, converting absolute frames to the
@@ -853,7 +926,7 @@ impl Engine {
             } else if ev.on {
                 self.note_on(ev.note, ev.velocity, ev.voice_id, offset);
             } else {
-                self.note_off(ev.voice_id);
+                self.note_off_offset(ev.voice_id, offset);
             }
             consumed = i + 1;
         }
@@ -873,6 +946,15 @@ impl Engine {
         let nch = self.layout.channels();
         for c in 0..nch {
             self.scratch[c][..frames].fill(0.0);
+        }
+
+        if let Some(g) = self.modular.as_deref_mut() {
+            // A Chora Modular ensemble: the graph is the whole instrument (stereo out).
+            g.set_tempo(self.beats_per_sec * 60.0);
+            let (l, rest) = self.scratch.split_at_mut(1);
+            g.render(&[], &[], &mut l[0][..frames], &mut rest[0][..frames]);
+            self.frame_counter += frames as u64;
+            return;
         }
 
         // Idle skip. With no voice sounding and the output silent for half a second, every tail
@@ -1096,5 +1178,82 @@ mod tonos_deep_tests {
                 assert_eq!(*f, rec[k * 64 + 63], "inst {inst}: bridge force differs at block {k}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod modular_tests {
+    use super::*;
+    use plajah_modular::kinds::*;
+    use plajah_modular::patch::{encode, CableSpec, ModuleSpec, PatchSpec};
+
+    fn blob() -> Vec<f32> {
+        let m = |kind: u32| ModuleSpec { kind, voice_mode: 0, params: plajah_modular::kinds::kind(kind).unwrap().params.iter().map(|p| p.1).collect() };
+        let c = |src, src_port, dst, dst_port| CableSpec { src, src_port, dst, dst_port, amount: 1.0 };
+        encode(&PatchSpec {
+            fx: false,
+            voices: 4,
+            modules: vec![m(NOTE_IN), m(OSC), m(ENV), m(AMP), m(OUT)],
+            cables: vec![c(0, 0, 1, 0), c(0, 1, 2, 0), c(1, 0, 3, 0), c(2, 0, 3, 1), c(3, 0, 4, 0)],
+            bindings: vec![],
+            macros: vec![],
+        })
+    }
+
+    fn engine_with_graph() -> Engine {
+        let mut e = Engine::new(48000.0);
+        let b = blob();
+        e.upload[..b.len()].copy_from_slice(&b);
+        assert!(e.load_modular(b.len()));
+        e
+    }
+
+    /// The live path (note-ons with block offsets, 128-frame blocks) and the offline path
+    /// (absolute-frame schedule, 512-frame blocks) render the same samples.
+    #[test]
+    fn modular_live_and_scheduled_renders_match() {
+        let notes = [(300u64, 1u32, 60.0f32), (5_000, 2, 64.0), (9_100, 3, 67.0)];
+        let total = 24_064usize;
+
+        let mut live = engine_with_graph();
+        let mut a = Vec::new();
+        let mut at = 0u64;
+        while (at as usize) < total {
+            for &(t, id, note) in &notes {
+                if t >= at && t < at + 128 { live.note_on(note, 0.9, id, (t - at) as u32); }
+                if t + 4_000 >= at && t + 4_000 < at + 128 {
+                    // note_off has no offset: schedule it like the worklet's noteOffAt queue does.
+                    live.schedule_note_off(id, (t + 4_000) as f64);
+                }
+            }
+            live.render(128);
+            a.extend_from_slice(&live.scratch[0][..128]);
+            at += 128;
+        }
+
+        let mut off = engine_with_graph();
+        for &(t, id, note) in &notes {
+            off.schedule_note_on(note, 0.9, id, t as f64);
+            off.schedule_note_off(id, (t + 4_000) as f64);
+        }
+        let mut b = Vec::new();
+        while b.len() < total {
+            off.render(512);
+            b.extend_from_slice(&off.scratch[0][..512]);
+        }
+        assert!(a.iter().any(|v| v.abs() > 0.1));
+        assert_eq!(&a[..total], &b[..total]);
+    }
+
+    #[test]
+    fn a_bad_blob_keeps_the_old_instrument() {
+        let mut e = engine_with_graph();
+        e.upload[0] = 1.0;
+        assert!(!e.load_modular(20));
+        e.note_on(60.0, 1.0, 1, 0);
+        e.render(256);
+        assert_eq!(e.active_voices(), 1);
+        assert!(e.load_modular(0));
+        assert_eq!(e.active_voices(), 0);
     }
 }

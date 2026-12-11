@@ -1,5 +1,7 @@
 // Curated factory starting points for every Pressing device. Presets describe musical intent,
 // not arbitrary knob snapshots: each bank spans subtle, assertive, and creative use.
+import { FX_ENSEMBLES, macroParams } from '../../instruments/modular/ensembles';
+
 export interface FxPreset {
   id: string;
   name: string;
@@ -288,5 +290,8 @@ export const FX_PRESETS: Record<string, FxPreset[]> = {
     preset('boost-stadium', 'Stadium Slam', 'Full-spectrum loudness maximizer for anthems and drops.', { punch: 0.80, air: 0.80, drive: 0.75, ceiling: -0.1, mix: 1.0 }),
   ],
 };
+
+// Chora Modular: each starter FX ensemble is a factory preset of the Modular device.
+FX_PRESETS.modular = FX_ENSEMBLES.map((e, i) => preset(`modular-${e.id}`, e.name, e.description ?? '', { ensemble: i, mix: 1, output: 0, ...macroParams(e) }));
 
 export const presetsForFx = (type: string): FxPreset[] => FX_PRESETS[type] ?? [];

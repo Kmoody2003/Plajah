@@ -14,6 +14,7 @@ pub mod devices;
 pub mod dsp;
 pub mod dynamics;
 pub mod master;
+pub mod modular;
 pub mod slicer;
 #[cfg(test)]
 mod slicer_tests;
@@ -23,9 +24,10 @@ use batch3::*;
 use batch4::*;
 use master::*;
 use devices::*;
+use modular::{ModularFx, MODULAR_PARAMS};
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 5; // 5: KLASMA slicer (sl_*)
+pub const ABI_VERSION: u32 = 6; // 6: Chora Modular ensembles (kind 60); 5: KLASMA slicer (sl_*)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.
@@ -78,6 +80,9 @@ pub const KINDS: &[(u32, &str, u32)] = &[
     // Master-bus devices outside the devices.ts catalog (fx/mastering.ts, fx/spectraEq.ts).
     (45, "mastering", MASTERING_PARAMS as u32),
     (46, "spectra", SPECTRA_PARAMS as u32),
+    // Chora Modular (modular.rs): an FX ensemble; its patch arrives through the IR upload path.
+    // 47..59 are left for sibling devices (the amp/cab block).
+    (60, "modular", MODULAR_PARAMS as u32),
 ];
 
 pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
@@ -129,6 +134,7 @@ pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
         44 => Box::new(Boost::new(sr)),
         45 => Box::new(Mastering::new(sr)),
         46 => Box::new(Spectra::new(sr)),
+        60 => Box::new(ModularFx::new(sr)),
         _ => return None,
     })
 }

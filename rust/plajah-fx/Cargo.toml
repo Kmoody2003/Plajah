@@ -8,4 +8,8 @@ license = "UNLICENSED"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# No dependencies, no wasm-bindgen: the host instantiates a bare module (see services/melos/beats/fx/rustFx.ts).
+# No wasm-bindgen (one in-tree dependency, plajah-modular): the host instantiates a bare module (see services/melos/beats/fx/rustFx.ts).
+
+[dependencies]
+# Chora Modular's graph runtime, for the `modular` device (kind 60).
+plajah-modular = { path = "../plajah-modular" }

@@ -22,7 +22,7 @@ function secToNorm(sec: number): number {
 
 /** 11 adds AURA (param block 1700+): 1960s & 1970s analogue synthesis circuitry. Bumping this
  *  is what stops a stale committed .wasm from loading against a host that expects the new parameters. */
-export const DSP_ABI_VERSION = 26; // 26: FULGUR electric guitar (3100..3199) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (3200..3299); 24: KLASMA glitch / bass synth (3300..3399); 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+export const DSP_ABI_VERSION = 28; // 28: Chora Modular ensembles (modularLoad / modularParam); 26: FULGUR electric guitar (3100..3199) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (3200..3299); 24: KLASMA glitch / bass synth (3300..3399); 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 /** Output layouts — must mirror `spatial::Layout` in the Rust crate. */
 export enum SpatialLayout {
@@ -655,6 +655,16 @@ export class Instrument {
       ids: Int32Array.from(entries.map((e) => e[0])),
       values: Float32Array.from(entries.map((e) => e[1])),
     });
+  }
+
+  /** Chora Modular: replace this instrument with a compiled ensemble (modular/patch.ts). */
+  loadModular(blob: Float32Array): void {
+    this.post({ type: 'modularLoad', data: blob });
+  }
+
+  /** Chora Modular: one module parameter of the loaded ensemble, without a recompile. */
+  setModularParam(module: number, index: number, value: number): void {
+    this.post({ type: 'modularParam', module, index, value });
   }
 
   setMacro(index: number, value: number): void {

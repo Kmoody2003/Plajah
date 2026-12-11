@@ -288,6 +288,9 @@ version = "0.1.0"
 [[package]]
 name = "plajah-audio"
 version = "0.1.0"
+dependencies = [
+ "plajah-modular",
+]
 
 [[package]]
 name = "plajah-audio-host"
@@ -316,6 +319,9 @@ dependencies = [
 [[package]]
 name = "plajah-fx"
 version = "0.1.0"
+dependencies = [
+ "plajah-modular",
+]
 
 [[package]]
 name = "plajah-math"
@@ -323,6 +329,10 @@ version = "0.1.0"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "plajah-modular"
+version = "0.1.0"
 
 [[package]]
 name = "plajah-text"

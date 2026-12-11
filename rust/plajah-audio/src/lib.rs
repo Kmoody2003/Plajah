@@ -112,7 +112,9 @@ use spatial::{IamfRole, Layout, Position};
 /// v26 brings FULGUR (electric guitar + amp rig, `FULGUR_BASE = 3100`) alongside them. v25 added GRAVIS (physically modeled electric bass: modal string, frets, magnetic pickups as
 /// flux + RLC circuit, active preamp, amp/cab rack; `GRAVIS_BASE = 3200`), next to KLASMA (v24); MAX_PARAM_ID stays 3400
 /// (3100..3199 FULGUR electric guitar and 3300..3399 are reserved for sibling engines).
-pub const ABI_VERSION: u32 = 26; // 26: FULGUR electric guitar (block 3100) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (block 3200) alongside KLASMA; 24: KLASMA glitch/bass synth (block 3300) + MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+/// v28 adds Chora Modular (`pa_modular_load`, `pa_modular_param`, `pa_note_off_offset`): an ensemble graph that, once
+/// loaded, replaces the voice engine (docs/chora-modular-spec.md).
+pub const ABI_VERSION: u32 = 28; // 28: Chora Modular ensembles (pa_modular_load / pa_modular_param; 27 is the chora integration branch's); 26: FULGUR electric guitar (block 3100) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (block 3200) alongside KLASMA; 24: KLASMA glitch/bass synth (block 3300) + MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_abi_version() -> u32 {
@@ -500,4 +502,37 @@ pub unsafe extern "C" fn pa_reset_transport(p: *mut Engine, frame: f64) {
 pub unsafe extern "C" fn pa_volta_probe(p: *mut Engine, node: u32) -> f32 {
     let e = eng!(p, 0.0);
     e.volta_probe(node)
+}
+
+/// Chora Modular: compile the ensemble blob staged in the upload buffer (`pa_upload_ptr`,
+/// `len` floats) into this engine's instrument. `len` 0 unloads it. Returns 1 on success; on a
+/// bad blob the previous instrument keeps playing and this returns 0.
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_modular_load(p: *mut Engine, len: u32) -> u32 {
+    let e = eng!(p, 0);
+    e.load_modular(len as usize) as u32
+}
+
+/// Chora Modular: set parameter `index` of module `module` in the loaded ensemble.
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_modular_param(p: *mut Engine, module: u32, index: u32, value: f32) {
+    let e = eng!(p);
+    e.modular_param(module as usize, index as usize, value);
+}
+
+/// A note-off `frame_offset` frames into the next render block (sample-accurate for a modular
+/// ensemble; the voice engine releases at the block start, as `pa_note_off` does).
+///
+/// # Safety
+/// `p` must be a live engine pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pa_note_off_offset(p: *mut Engine, voice_id: u32, frame_offset: u32) {
+    let e = eng!(p);
+    e.note_off_offset(voice_id, frame_offset);
 }

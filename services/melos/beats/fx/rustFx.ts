@@ -10,7 +10,7 @@ import type { FxDescriptor, FxNode } from './devices';
 import { irByIndex, getCachedIr, loadIr } from './irLibrary';
 import { trackAsyncInsert } from './airwindows';
 
-export const PRESSING_ABI_VERSION = 5; // 5: KLASMA slicer (sl_*) beside the devices
+export const PRESSING_ABI_VERSION = 6; // 6: Chora Modular ensembles (kind 60); 5: KLASMA slicer (sl_*) beside the devices
 
 /** TS device type → Rust kind (permanent numbers; rust/plajah-fx/src/lib.rs KINDS). */
 export const RUST_KINDS: Readonly<Record<string, number>> = {
@@ -24,6 +24,8 @@ export const RUST_KINDS: Readonly<Record<string, number>> = {
   amprig: 40, lofi: 41, chipmunk: 42, radio: 43, boost: 44,
   // Master-bus devices outside the catalog (fx/mastering.ts, fx/spectraEq.ts).
   mastering: 45, spectra: 46,
+  // Chora Modular (instruments/modular/fxDevice.ts): an FX ensemble, its patch sent as an "IR".
+  modular: 60,
 };
 
 /** Convolution devices that can take a library IR (param `irMode` 1 + `irIndex`). */
@@ -171,6 +173,17 @@ export class RustFxNode implements FxNode {
 
   ready(): Promise<void> { return this.readyPromise; }
 
+  /** Raw channel upload through the IR path (Chora Modular sends its ensemble blob this way). */
+  upload(channels: Float32Array[]): void {
+    this.pendingIr = channels.map((c) => c.slice());
+    this.flushIr();
+  }
+
+  /** One parameter by its Rust index, outside the descriptor's list (Chora Modular's module params). */
+  setRawParam(index: number, value: number): void {
+    this.node?.port.postMessage({ type: 'param', index, value });
+  }
+
   /** True once the Rust device is in the path (false while the Web Audio stand-in plays). */
   get live(): boolean { return this.node !== null; }
 
@@ -248,7 +261,12 @@ export function withRust(desc: FxDescriptor): void {
 }
 
 // ── Offline: whole chains on buffers ─────────────────────────────────────────
-export interface ChainDevice { type: string; params?: Record<string, number> }
+export interface ChainDevice {
+  type: string;
+  params?: Record<string, number>;
+  /** Channel data uploaded through the IR path once the device exists (Chora Modular's blob). */
+  upload?: Float32Array[];
+}
 
 /** A chain of Rust devices in one wasm instance, processing Float32Arrays in place. */
 export class PressingChain {
@@ -256,12 +274,13 @@ export class PressingChain {
   private l!: Float32Array; private r!: Float32Array; private mem = 0;
   /** Total latency (samples) of the chain. process() returns audio delayed by this much. */
   readonly latency: number;
-  constructor(private readonly x: FxExports, sr: number, devices: Array<{ kind: number; values: number[] }>) {
+  constructor(private readonly x: FxExports, sr: number, devices: Array<{ kind: number; values: number[]; upload?: Float32Array[] }>) {
     for (const d of devices) {
       const h = x.fx_create(d.kind, sr);
       if (!h) throw new Error(`Pressing: unknown kind ${d.kind}`);
       d.values.forEach((v, i) => x.fx_set_param(h, i, v));
       this.handles.push(h);
+      if (d.upload?.length) writeIr(x, h, d.upload);
     }
     this.latency = this.handles.reduce((a, h) => a + x.fx_latency(h), 0);
   }
@@ -325,7 +344,7 @@ export function loadPressing(deviceParams: (type: string) => Array<{ key: string
             const kind = RUST_KINDS[d.type];
             const spec = deviceParams(d.type);
             if (kind === undefined || !spec) throw new Error(`Pressing: no Rust device "${d.type}"`);
-            return { kind, values: spec.map((s) => { const v = d.params?.[s.key]; return Number.isFinite(v) ? (v as number) : s.default; }) };
+            return { kind, values: spec.map((s) => { const v = d.params?.[s.key]; return Number.isFinite(v) ? (v as number) : s.default; }), upload: d.upload };
           }));
         },
         paramCount(type: string): number { const k = RUST_KINDS[type]; return k === undefined ? 0 : x.fx_param_count(k); },

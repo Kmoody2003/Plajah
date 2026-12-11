@@ -224,6 +224,22 @@ class InstrumentProcessor extends AudioWorkletProcessor {
         }
         break;
       }
+      // Chora Modular (ABI 28): an ensemble blob replaces the instrument; a bad one keeps the old.
+      case 'modularLoad': {
+        const data = msg.data;
+        const cap = x.pa_upload_capacity(this.eng);
+        let ok = false;
+        if (typeof x.pa_modular_load === 'function' && data && data.length <= cap) {
+          if (data.length) new Float32Array(x.memory.buffer, x.pa_upload_ptr(this.eng), data.length).set(data);
+          ok = x.pa_modular_load(this.eng, data.length) === 1;
+          if (x.memory.buffer.byteLength !== this.memBytes) this.refreshViews();
+        }
+        this.port.postMessage({ type: 'modularLoaded', ok });
+        break;
+      }
+      case 'modularParam':
+        if (typeof x.pa_modular_param === 'function') x.pa_modular_param(this.eng, msg.module, msg.index, msg.value);
+        break;
       case 'ping':
         this.port.postMessage({ type: 'pong', id: msg.id });
         break;
@@ -304,7 +320,11 @@ class InstrumentProcessor extends AudioWorkletProcessor {
       this.noteOffQ.sort((a, b) => a.frame - b.frame);
       let n = 0;
       while (n < this.noteOffQ.length && this.noteOffQ[n].frame < end) {
-        this.x.pa_note_off(this.eng, this.noteOffQ[n++].voiceId);
+        const m = this.noteOffQ[n++];
+        // ABI 28: land the release on its frame inside the block (a modular ensemble renders
+        // the same at any block size; the voice engine still releases at the block start).
+        if (this.x.pa_note_off_offset) this.x.pa_note_off_offset(this.eng, m.voiceId, Math.max(0, m.frame - currentFrame));
+        else this.x.pa_note_off(this.eng, m.voiceId);
       }
       if (n) this.noteOffQ.splice(0, n);
     }

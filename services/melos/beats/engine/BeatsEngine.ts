@@ -755,7 +755,12 @@ export class BeatsEngine {
       if (track.position) inst.setSpatial({ position: track.position });
       // Load the track's saved patch. Imported lazily so the ONDA preset bank and its wavetable
       // generators aren't pulled into the engine chunk for users who never open an instrument.
-      if (isSuiteType(track.instrument?.type) && track.instrument?.patch) {
+      if (track.instrument?.type === 'modular' && track.instrument?.patch) {
+        // Chora Modular: the ensemble compiles to one graph inside this engine.
+        const { deserializeModularPatch, applyModularPatch } = await import('../../instruments/modular/host');
+        const patch = deserializeModularPatch(track.instrument.patch);
+        if (patch) applyModularPatch(inst, patch);
+      } else if (isSuiteType(track.instrument?.type) && track.instrument?.patch) {
         // VELA carries its own patch shape. Its macros expand to several engine parameters
         // each, so the expansion happens on this side rather than being sent as macro values —
         // the engine has no idea what "Air" means and should not have to.
@@ -1045,6 +1050,13 @@ export class BeatsEngine {
   async reloadPatch(track: ATrack): Promise<void> {
     const inst = this.instruments.get(track.id) ?? await this.ensureInstrument(track);
     if (!inst || !track.instrument?.patch) return;
+    if (track.instrument.type === 'modular') {
+      // A knob or macro move is a parameter write; only a rewire recompiles the graph.
+      const { deserializeModularPatch, applyModularPatch } = await import('../../instruments/modular/host');
+      const patch = deserializeModularPatch(track.instrument.patch);
+      if (patch) applyModularPatch(inst, patch);
+      return;
+    }
     if (isSuiteType(track.instrument.type)) {
       const { deserializeVelaPatch, applyVelaPatch } = await import('../../instruments/vela/patch');
       const patch = deserializeVelaPatch(track.instrument.patch);

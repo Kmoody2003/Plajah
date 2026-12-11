@@ -162,7 +162,12 @@ export async function renderGroove(
       if (track.position) inst.setSpatial({ position: track.position });
       if (track.instrument?.patch) {
         const tType = track.instrument.type;
-        if (tType === 'vela' || tType === 'cantus' || tType === 'ison' || tType === 'pneuma') {
+        if (tType === 'modular') {
+          // Chora Modular: the same compiled graph as live, so the bounce matches what was heard.
+          const { deserializeModularPatch, applyModularPatch } = await import('../instruments/modular/host');
+          const p = deserializeModularPatch(track.instrument.patch);
+          if (p) applyModularPatch(inst, p);
+        } else if (tType === 'vela' || tType === 'cantus' || tType === 'ison' || tType === 'pneuma') {
           const { deserializeVelaPatch, applyVelaPatch } = await import('../instruments/vela/patch');
           const p = deserializeVelaPatch(track.instrument.patch);
           if (p) applyVelaPatch(inst, p);
