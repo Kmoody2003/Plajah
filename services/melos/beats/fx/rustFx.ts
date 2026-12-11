@@ -10,7 +10,7 @@ import type { FxDescriptor, FxNode } from './devices';
 import { irByIndex, getCachedIr, loadIr } from './irLibrary';
 import { trackAsyncInsert } from './airwindows';
 
-export const PRESSING_ABI_VERSION = 5; // 5: KLASMA slicer (sl_*) beside the devices
+export const PRESSING_ABI_VERSION = 6; // 6: tubeamp (47, the FULGUR rig as an insert) + pitch (48)
 
 /** TS device type → Rust kind (permanent numbers; rust/plajah-fx/src/lib.rs KINDS). */
 export const RUST_KINDS: Readonly<Record<string, number>> = {
@@ -24,6 +24,10 @@ export const RUST_KINDS: Readonly<Record<string, number>> = {
   amprig: 40, lofi: 41, chipmunk: 42, radio: 43, boost: 44,
   // Master-bus devices outside the catalog (fx/mastering.ts, fx/spectraEq.ts).
   mastering: 45, spectra: 46,
+  // The FULGUR amp rig as an insert (fx/tubeAmp.ts).
+  tubeamp: 47,
+  // The rig rack's harmonizer / octaver (rust/plajah-fx/src/pitch.rs).
+  pitch: 48,
 };
 
 /** Convolution devices that can take a library IR (param `irMode` 1 + `irIndex`). */

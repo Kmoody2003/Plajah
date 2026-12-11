@@ -15,6 +15,23 @@ pub mod dsp;
 pub mod dynamics;
 pub mod master;
 pub mod slicer;
+pub mod tube_amp;
+pub mod pitch;
+
+// The FULGUR amplifier rig, compiled in from the instrument's own sources so the Tube Amp insert
+// and the instrument run the same circuits (see tube_amp.rs). These files name only each other.
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_dk.rs"]
+pub mod fulgur_dk;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_circuits.rs"]
+pub mod fulgur_circuits;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/bodyconv.rs"]
+pub mod bodyconv;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_amp.rs"]
+pub mod fulgur_amp;
 #[cfg(test)]
 mod slicer_tests;
 
@@ -23,9 +40,11 @@ use batch3::*;
 use batch4::*;
 use master::*;
 use devices::*;
+use tube_amp::*;
+use pitch::*;
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 5; // 5: KLASMA slicer (sl_*)
+pub const ABI_VERSION: u32 = 6; // 6: tubeamp (47, the FULGUR rig as an insert), pitch (48)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.
@@ -78,6 +97,10 @@ pub const KINDS: &[(u32, &str, u32)] = &[
     // Master-bus devices outside the devices.ts catalog (fx/mastering.ts, fx/spectraEq.ts).
     (45, "mastering", MASTERING_PARAMS as u32),
     (46, "spectra", SPECTRA_PARAMS as u32),
+    // The FULGUR amp rig as an insert (tube_amp.rs).
+    (47, "tubeamp", TUBEAMP_PARAMS as u32),
+    // Harmonizer pitch shifter for the rig rack (pitch.rs).
+    (48, "pitch", PITCH_PARAMS as u32),
 ];
 
 pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
@@ -129,6 +152,8 @@ pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
         44 => Box::new(Boost::new(sr)),
         45 => Box::new(Mastering::new(sr)),
         46 => Box::new(Spectra::new(sr)),
+        47 => Box::new(TubeAmp::new(sr)),
+        48 => Box::new(Pitch::new(sr)),
         _ => return None,
     })
 }

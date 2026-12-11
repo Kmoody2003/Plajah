@@ -240,3 +240,34 @@ test('amp rack: every amp model sounds and stays bounded', () => {
     assert.ok(rms > 0.02 && rms < 4, `amp ${amp} rms ${rms}`);
   }
 });
+
+test('tube amp: every circuit amp and cabinet sounds, bounded, through the shipped wasm', () => {
+  const spec = tsParams('tubeamp');
+  const at = (k) => spec.findIndex((p) => p.key === k);
+  const inL = sine(196, 24000, 0.3);
+  for (let amp = 0; amp <= 5; amp++) {
+    for (const cab of [0, 2, 5, 6]) {
+      const v = defaults('tubeamp');
+      v[at('amp')] = amp; v[at('cab')] = cab;
+      const { outL, outR } = process(KINDS.tubeamp, v, inL, inL);
+      let e = 0;
+      for (let i = 12000; i < outL.length; i++) {
+        assert.ok(Number.isFinite(outL[i]) && Math.abs(outL[i]) < 8 && Math.abs(outR[i]) < 8, `amp ${amp} cab ${cab} unbounded`);
+        e += outL[i] * outL[i];
+      }
+      const rms = Math.sqrt(e / 12000);
+      assert.ok(rms > 0.01 && rms < 2, `amp ${amp} cab ${cab}: rms ${rms}`);
+    }
+  }
+});
+
+test('pitch shifter moves a tone up an octave and a fifth', () => {
+  const spec = tsParams('pitch');
+  for (const [semis, f] of [[12, 880], [7, 440 * 2 ** (7 / 12)], [-12, 220]]) {
+    const v = defaults('pitch');
+    v[spec.findIndex((p) => p.key === 'semis')] = semis;
+    const x = sine(440, 48000, 0.5);
+    const { outL } = process(KINDS.pitch, v, x, x);
+    assert.ok(tone(outL, f, 9600) > 8 * tone(outL, 440, 9600), `${semis} st: ${tone(outL, f, 9600)} vs ${tone(outL, 440, 9600)}`);
+  }
+});

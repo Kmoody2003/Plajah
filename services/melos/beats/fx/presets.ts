@@ -1,3 +1,5 @@
+import { rigPresets } from './rigPresets';
+
 // Curated factory starting points for every Pressing device. Presets describe musical intent,
 // not arbitrary knob snapshots: each bank spans subtle, assertive, and creative use.
 export interface FxPreset {
@@ -287,6 +289,30 @@ export const FX_PRESETS: Record<string, FxPreset[]> = {
     preset('boost-subslam', 'Sub Slam', 'Heavy low-end boost with tight glue compression.', { punch: 0.90, air: 0.35, drive: 0.55, ceiling: -0.4, mix: 1.0 }),
     preset('boost-stadium', 'Stadium Slam', 'Full-spectrum loudness maximizer for anthems and drops.', { punch: 0.80, air: 0.80, drive: 0.75, ceiling: -0.1, mix: 1.0 }),
   ],
+
+  // ── Tube Amp — FULGUR's circuit-solved rig (amps 0 Am. Clean · 1 Brit. Stack · 2 Chime · 3 High Gain · 4 Tweed · 5 none) ──
+  tubeamp: [
+    preset('tube-glass', 'Glass Clean', 'American clean, open alnico 2×12 on a condenser — sparkle with headroom.', { amp: 0, gain: 0.3, bass: 0.45, mid: 0.42, treble: 0.62, presence: 0.55, cab: 2, mic: 2, micPos: 0.35, room: 0.2 }),
+    preset('tube-crunch', 'Stack Crunch', 'British stack pushed by the mid overdrive into a vintage 4×12.', { amp: 1, gain: 0.6, mid: 0.62, pedal: 1, pedalDrive: 0.3, pedalLevel: 0.72, cab: 1, mic: 0, micPos: 0.3 }),
+    preset('tube-chime', 'Chime Jangle', 'Top-boost chime, cut backed off, open 2×12 on a dynamic.', { amp: 2, gain: 0.5, cut: 0.42, treble: 0.6, cab: 2, mic: 0, micPos: 0.35 }),
+    preset('tube-highgain', 'Modern High Gain', 'Three gain stages, gated, tight modern 4×12 at the cap.', { amp: 3, gain: 0.75, bass: 0.55, mid: 0.42, treble: 0.62, presence: 0.62, gate: 0.45, cab: 0, mic: 0, micPos: 0.22, lowCut: 0.3 }),
+    preset('tube-tweed', 'Tweed Breakup', 'Small cathode-biased combo on the edge, dyn+ribbon on a 1×12.', { amp: 4, gain: 0.55, cab: 3, mic: 3, micPos: 0.4, room: 0.18 }),
+    preset('tube-fuzz', 'Fuzz Stack', 'Germanium fuzz into the British stack, dark ribbon on the edge.', { amp: 1, gain: 0.7, pedal: 2, pedalDrive: 0.85, pedalLevel: 0.55, bass: 0.7, treble: 0.38, cab: 1, mic: 1, micPos: 0.8, room: 0.25 }),
+    preset('tube-cab-only', 'Cab Sim Only', 'No amp: the 4×12 and mic on a DI amp or a synth — a speaker, nothing else.', { amp: 5, pedal: 0, cab: 1, mic: 3, micPos: 0.4, room: 0.1 }),
+    preset('tube-parallel', 'Parallel Grit', 'High-gain stack blended under the dry signal — drums, bass, synths.', { amp: 3, gain: 0.6, cab: 0, mic: 0, mix: 35 }),
+  ],
+  pitch: [
+    preset('pitch-octave-up', 'Octave Up', 'A clean octave above blended with the dry — 12-string shimmer.', { semis: 12, cents: 0, window: 40, mix: 45, octave: 0 }),
+    preset('pitch-fifth', 'Power Fifth', 'A fifth above for instant harmony riffs.', { semis: 7, cents: 0, window: 45, mix: 50, octave: 0 }),
+    preset('pitch-sub', 'Sub Octave', 'An octave below under the dry — bass weight on guitar or synth.', { semis: 0, cents: 0, window: 35, mix: 60, octave: 100 }),
+    preset('pitch-detune', 'Doubler', 'A few cents of detune for a wide double-tracked feel.', { semis: 0, cents: 12, window: 25, mix: 45, octave: 0 }),
+    preset('pitch-chipmunk', 'Way Up', 'Two octaves up, fully wet — mangled and cartoonish.', { semis: 24, cents: 0, window: 20, mix: 100, octave: 0 }),
+  ],
 };
 
-export const presetsForFx = (type: string): FxPreset[] => FX_PRESETS[type] ?? [];
+// The Rig Rack's bank is its named rigs (fx/rigPresets.ts) — whole racks, not knob snapshots,
+// so they live with the rack and are built on demand (they need the device catalog).
+let rigBank: FxPreset[] | null = null;
+const rigRackPresets = (): FxPreset[] => (rigBank ??= rigPresets().map((r) => ({ id: r.id, name: r.label, description: r.blurb, params: r.params })));
+
+export const presetsForFx = (type: string): FxPreset[] => (type === 'rigrack' ? rigRackPresets() : FX_PRESETS[type] ?? []);

@@ -17,6 +17,9 @@ import { IR_LIBRARY, irByIndex, getCachedIr, loadIr } from './irLibrary';
 import { AIRWINDOWS, AIRWINDOWS_COMPILED, AirwindowsNode, airwindowsType, type AirwindowsGroup } from './airwindows';
 import { AW_RUST_GROUPS } from './airwindowsCatalog.generated';
 import { withRust, loadPressing, type Pressing } from './rustFx';
+import { TUBE_AMPS, TUBE_CABS, TUBE_MICS, TUBE_PEDALS, pct, tenths, tubeAmpName, tubeAmpToAmpRig, tubeCabName, tubeMicName, tubePedalName } from './tubeAmp';
+import { RigRackDevice, RIG_MACROS, bindRigCatalog } from './rigRack';
+import { rigPresets, DEFAULT_RIG } from './rigPresets';
 
 export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows';
 
@@ -563,6 +566,26 @@ class DelayDevice extends FxBase {
 class TrimDevice extends FxBase {
   constructor(ctx: BaseAudioContext) { super(ctx); this.input.connect(this.output); }
   setParams(p: Record<string, number>): void { this.output.gain.value = dbToGain(p.gain ?? 0); }
+}
+
+// Web Audio stand-ins for the two Rust-only rig blocks (Tube Amp, Pitch). They play while the
+// Pressing worklet loads (withRust swaps the Rust device in) and where AudioWorklet is missing.
+class TubeAmpFallback extends FxBase {
+  private rig: AmpRigDevice;
+  constructor(ctx: BaseAudioContext) {
+    super(ctx);
+    this.rig = new AmpRigDevice(ctx);
+    this.input.connect(this.rig.input);
+    this.rig.output.connect(this.output);
+  }
+  setParams(p: Record<string, number>): void { this.rig.setParams(tubeAmpToAmpRig(p)); }
+  dispose(): void { this.rig.dispose(); super.dispose(); }
+}
+
+/** No Web Audio pitch shifter: the stand-in passes the dry signal until the Rust device is in. */
+class PitchFallback extends FxBase {
+  constructor(ctx: BaseAudioContext) { super(ctx); this.input.connect(this.output); }
+  setParams(): void { /* dry */ }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3157,6 +3180,65 @@ export const DEVICES: FxDescriptor[] = [
     create: (ctx) => new AmpRigDevice(ctx),
   },
   {
+    // The FULGUR instrument's amp rig as an insert: Electronics Lab schematics solved per sample
+    // (DK method, 2x), synthesised cabinet + mic + room. Rust only (rust/plajah-fx/src/tube_amp.rs);
+    // the param order below is the Rust index order (fx/tubeAmp.ts).
+    type: 'tubeamp', label: 'Tube Amp', category: 'amp', color: C.amp,
+    blurb: 'Circuit-solved tube amps, pedals and a mic’d cabinet — FULGUR’s rig on any track',
+    params: [
+      { key: 'amp', label: 'Amp', min: 0, max: TUBE_AMPS.length - 1, default: 1, step: 1, format: tubeAmpName },
+      { key: 'input', label: 'Input', min: -24, max: 24, default: 0, unit: 'dB' },
+      { key: 'gate', label: 'Gate', min: 0, max: 1, default: 0, format: (v) => (v < 0.01 ? 'Off' : pct(v)) },
+      { key: 'pedal', label: 'Pedal', min: 0, max: TUBE_PEDALS.length - 1, default: 0, step: 1, format: tubePedalName },
+      { key: 'pedalDrive', label: 'Drive', min: 0, max: 1, default: 0.5, format: pct },
+      { key: 'pedalLevel', label: 'Level', min: 0, max: 1, default: 0.5, format: pct },
+      { key: 'gain', label: 'Gain', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'bass', label: 'Bass', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'mid', label: 'Middle', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'treble', label: 'Treble', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'presence', label: 'Presence', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'cut', label: 'Cut', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'master', label: 'Master', min: 0, max: 1, default: 0.75, format: tenths },
+      { key: 'cab', label: 'Cab', min: 0, max: TUBE_CABS.length - 1, default: 1, step: 1, format: tubeCabName },
+      { key: 'mic', label: 'Mic', min: 0, max: TUBE_MICS.length - 1, default: 0, step: 1, format: tubeMicName },
+      { key: 'micPos', label: 'Cap→Edge', min: 0, max: 1, default: 0.3, format: pct },
+      { key: 'room', label: 'Room', min: 0, max: 1, default: 0.15, format: pct },
+      { key: 'width', label: 'Width', min: 0, max: 1, default: 0.5, format: pct },
+      { key: 'lowCut', label: 'Low Cut', min: 0, max: 1, default: 0, format: (v) => `${Math.round(20 + 280 * v * v)}Hz` },
+      { key: 'highCut', label: 'High Cut', min: 0, max: 1, default: 0, format: (v) => `${(20 * Math.pow(0.2, v)).toFixed(1)}k` },
+      { key: 'output', label: 'Output', min: -24, max: 12, default: 0, unit: 'dB' },
+      { key: 'mix', label: 'Mix', min: 0, max: 100, default: 100, unit: '%' },
+    ],
+    create: (ctx) => new TubeAmpFallback(ctx),
+  },
+  {
+    // Harmonizer pitch shifter (two sweeping read heads, sin² crossfade). Rust only (pitch.rs).
+    type: 'pitch', label: 'Pitch Shifter', category: 'mod', color: C.mod,
+    blurb: 'Harmonizer / octaver — shift by semitones and cents, blend an octave below',
+    params: [
+      { key: 'semis', label: 'Semis', min: -24, max: 24, default: 0, step: 1, format: (v) => `${v > 0 ? '+' : ''}${Math.round(v)} st` },
+      { key: 'cents', label: 'Cents', min: -100, max: 100, default: 0, format: (v) => `${v > 0 ? '+' : ''}${Math.round(v)}¢` },
+      { key: 'window', label: 'Window', min: 10, max: 100, default: 50, unit: 'ms' },
+      { key: 'mix', label: 'Mix', min: 0, max: 100, default: 100, unit: '%' },
+      { key: 'octave', label: 'Oct Down', min: 0, max: 100, default: 0, unit: '%' },
+    ],
+    create: (ctx) => new PitchFallback(ctx),
+  },
+  {
+    // The Guitar Rig–style rack: pedals, amps, cabs, rack FX, splits and macros on one visual rack.
+    // The structure lives in extra flat params (fx/rigRack.ts encodes it); these are the rack's
+    // own controls. Every module is a real device from this catalog, so it prints offline.
+    type: 'rigrack', label: 'Rig Rack', category: 'amp', color: '#F2B544',
+    blurb: 'A full rack — drag pedals, amps, cabs, studio FX and splits; 8 macros; 24 named rigs',
+    params: [
+      { key: 'input', label: 'Input', min: -24, max: 24, default: 0, unit: 'dB' },
+      { key: 'output', label: 'Output', min: -24, max: 24, default: 0, unit: 'dB' },
+      { key: 'mix', label: 'Mix', min: 0, max: 100, default: 100, unit: '%' },
+      ...RIG_MACROS.map((k, i) => ({ key: k, label: `Macro ${i + 1}`, min: 0, max: 1, default: 0.5, format: pct })),
+    ],
+    create: (ctx) => new RigRackDevice(ctx, (type) => deviceByType(type)),
+  },
+  {
     type: 'lofi', label: 'Lo-Fi Tape', category: 'dj', color: C.dj,
     blurb: 'Vintage tape wow & flutter, bandwidth rolloff, warmth, vinyl crackle',
     params: [
@@ -3227,6 +3309,7 @@ export const DEVICES: FxDescriptor[] = [
 for (const d of DEVICES) withRust(d);
 
 export const deviceByType = (type: string): FxDescriptor | undefined => DEVICES.find((d) => d.type === type);
+bindRigCatalog(deviceByType);
 
 /** Main-thread Rust engine for offline buffer chains (Pulse, bounces). */
 export const loadPressingEngine = (): Promise<Pressing> => loadPressing((type) => deviceByType(type)?.params);
@@ -3282,6 +3365,8 @@ export function newInstance(type: string): FxInstance | null {
   if (!d) return null;
   const params: Record<string, number> = {};
   for (const p of d.params) params[p.key] = p.default;
+  // A new Rig Rack arrives as a playable rig, not an empty rack.
+  if (type === 'rigrack') Object.assign(params, rigPresets().find((r) => r.id === DEFAULT_RIG)?.params);
   return { id: fxUid(), type, on: true, params };
 }
 
