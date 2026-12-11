@@ -420,3 +420,27 @@ fn fulgur_preset_tails() {
         println!("{id:30} peak {:6.1} dB | 1-2 s {:6.1} | 2-3 s {:6.1} | last s {:6.1} dBFS", 20.0 * take.peak.log10(), tail(sr, 2 * sr), tail(2 * sr, 3 * sr), tail(take.l.len() - sr, take.l.len()));
     }
 }
+
+/// Live one-take mode: a double-tracked high-gain rig told the host is short of time plays one
+/// take at about half the cost and the same loudness, and goes back to two takes after a rest.
+#[test]
+#[ignore]
+fn fulgur_live_one_take() {
+    let f = |k: u32, v: f32| (FULGUR_BASE + k, v);
+    const NONE: &[(u32, f32)] = &[];
+    let base = vec![f(FG_COILS, 3.0), f(FG_PICKUP, 4.0), f(FG_PEDAL, 1.0), f(FG_PEDAL_DRIVE, 0.1), f(FG_AMP, 3.0), f(FG_GAIN, 0.75), f(FG_CAB, 0.0), f(FG_DOUBLE, 1.0), f(FG_WIDTH, 1.0)];
+    let mut notes: Vec<GNote> = Vec::new();
+    for i in 0..16 {
+        notes.push((i as f32 * 0.125, 40.0, 0.9, 0.1, NONE));
+    }
+    let rms = |t: &Take| (t.l.iter().chain(t.r.iter()).map(|x| x * x).sum::<f32>() / (2 * t.l.len()) as f32).sqrt();
+    let two = play_guitar(&base, &notes, None, None, 0.3);
+    let mut set = base.clone();
+    set.push(f(FG_LIVE_ONE, 1.0));
+    let one = play_guitar(&set, &notes, None, None, 0.3);
+    let db = 20.0 * (rms(&one) / rms(&two)).log10();
+    println!("two takes {:.2}x real time, one take {:.2}x, level {db:+.1} dB", two.cost, one.cost);
+    assert!(one.l.iter().chain(one.r.iter()).all(|x| x.is_finite()));
+    assert!(db.abs() < 1.5, "one take should sit near the doubled level ({db:+.1} dB)");
+    assert!(one.cost > 1.5 * two.cost, "one take should be much cheaper");
+}

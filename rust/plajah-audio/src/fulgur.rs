@@ -666,7 +666,7 @@ impl FulgurVoice {
     pub fn trigger(&mut self, midi: f32, vel: f32, p: &Params, seed: u32) {
         let t = Touch::from_params(p);
         self.a.pluck(midi, vel, &t, seed);
-        self.double = p01(p, FG_DOUBLE) > 0.5;
+        self.double = p01(p, FG_DOUBLE) > 0.5 && p01(p, FG_LIVE_ONE) <= 0.5;
         self.vib_ph = (seed % 1000) as f32 * 0.006;
         if self.double {
             // the second take: its own few milliseconds late or early, a few cents off, picked a
@@ -1344,6 +1344,12 @@ pub struct FulgurRack {
     low_cut: [Bq; 2],
     high_cut: [Bq; 2],
     eq_key: u32,
+    /// the rig is running both takes now (see `double_now`)
+    two: bool,
+    /// samples the pickups have been silent
+    quiet: u32,
+    /// down to one take because the live host was short of time
+    dropped: bool,
 }
 
 impl FulgurRack {
@@ -1386,6 +1392,9 @@ impl FulgurRack {
             low_cut: [Bq::default(); 2],
             high_cut: [Bq::default(); 2],
             eq_key: u32::MAX,
+            two: false,
+            quiet: 0,
+            dropped: false,
         }
     }
 
@@ -1521,6 +1530,28 @@ impl FulgurRack {
         }
     }
 
+    /// Whether this block runs both takes. A double-tracked rig drops to one take at once when
+    /// the live host says it is short of time (`FG_LIVE_ONE`: a second amp is half the cost of a
+    /// heavy rig), and takes the second back only once the pickups have gone quiet, so the
+    /// stereo picture never jumps mid-phrase.
+    fn double_now(&mut self, p: &Params, out: &[[f32; crate::engine::MAX_BLOCK]; crate::spatial::MAX_CHANNELS], frames: usize, nch: usize) -> bool {
+        let double = p01(p, FG_DOUBLE) > 0.5;
+        let short = p01(p, FG_LIVE_ONE) > 0.5;
+        let loud = (0..frames).any(|f| out[0][f].abs() > 1e-5 || (nch > 1 && out[1][f].abs() > 1e-5));
+        self.quiet = if loud { 0 } else { self.quiet.saturating_add(frames as u32) };
+        if !double || short {
+            self.dropped = double && short;
+            self.two = false;
+        } else if !self.two && (!self.dropped || self.quiet as f32 > 0.25 * self.sr) {
+            // (back) to two takes: the second amp starts from where it was left, filters empty
+            self.b.reset_io();
+            self.spk_b.conv.reset();
+            self.two = true;
+            self.dropped = false;
+        }
+        self.two
+    }
+
     /// The voices left take A in channel 0 and take B in channel 1 (pickup volts); replace them
     /// with the rig's stereo output.
     pub fn process(&mut self, out: &mut [[f32; crate::engine::MAX_BLOCK]; crate::spatial::MAX_CHANNELS], frames: usize, nch: usize, p: &Params) {
@@ -1528,7 +1559,7 @@ impl FulgurRack {
         if nch == 0 {
             return;
         }
-        let double = p01(p, FG_DOUBLE) > 0.5;
+        let double = self.double_now(p, out, frames, nch);
         self.configure(p, double);
         let amp = pidx(p, FG_AMP, NUM_AMPS + 1);
         // master volume ahead of the power amp: log taper, unity (the stock circuit) at 0.75,
@@ -1536,7 +1567,11 @@ impl FulgurRack {
         let master = 10f32.powf((p01(p, FG_MASTER) - 0.75) * 2.0);
         let norm = if amp < NUM_AMPS { AMP_NORM[amp] } else { 3.0 };
         // 0.7 = unity; the knob spans -28 dB .. +12 dB
-        let level = 1.4 * 10f32.powf((p01(p, FG_OUTPUT) - 0.7) * 2.0) * p.get(P_MASTER_GAIN).max(0.0);
+        let mut level = 1.4 * 10f32.powf((p01(p, FG_OUTPUT) - 0.7) * 2.0) * p.get(P_MASTER_GAIN).max(0.0);
+        if self.dropped {
+            // one take standing in for two (uncorrelated, so they summed +3 dB): same loudness
+            level *= std::f32::consts::SQRT_2;
+        }
         let thr = {
             let g = p01(p, FG_GATE);
             if g < 0.01 { 0.0 } else { 10f32.powf((-78.0 + 50.0 * g) / 20.0) }

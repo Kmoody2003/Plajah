@@ -190,7 +190,8 @@ export class Instrument {
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [opts.channels ?? 2],
-      processorOptions: { module, abi: DSP_ABI_VERSION },
+      // live: a real-time context may trade a doubled guitar's second take for headroom
+      processorOptions: { module, abi: DSP_ABI_VERSION, live: typeof AudioContext !== 'undefined' && ctx instanceof AudioContext },
     });
     return new Instrument(ctx, node, opts);
   }

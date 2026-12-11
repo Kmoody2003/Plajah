@@ -760,6 +760,9 @@ pub const FG_WIDTH: u32 = 38;      // 0..1 stereo width
 pub const FG_OUTPUT: u32 = 39;     // 0..1 output level
 pub const FG_LOW_CUT: u32 = 40;    // 0..1 post low cut (20..300 Hz)
 pub const FG_HIGH_CUT: u32 = 41;   // 0..1 post high cut (20 kHz..4 kHz)
+/// Set by the live host only (never a patch): >0.5 = the audio thread is short of time, so a
+/// double-tracked rig plays one take. Offline renders never set it.
+pub const FG_LIVE_ONE: u32 = 42;
 
 pub const MAX_PARAM_ID: usize = 3400;
 
