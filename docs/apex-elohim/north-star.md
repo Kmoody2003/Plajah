@@ -1,0 +1,283 @@
+# Apex north star: the FH6 "Racers Paradise" reveal trailer
+
+On 2026-12-11 Kenne asked that the Forza Horizon 6 *Racers Paradise* reveal trailer (https://youtu.be/1pM1-WsXtVs) be Apex's visual north star and standard. It is a **quality bar only**: we never copy its cars, places, branding or UI. It sits on top of the existing standards:
+- the 17 reference scenes (`reference-scenes.md`, `src/referenceScenes.ts`)
+- art-fidelity scoring to ≥95%
+- no pop-in
+
+Everything here is judged on the **RTX 4070 laptop GPU at `?tier=high`** (WebGPU), never in the Intel Arc browser pane.
+
+## 1. Reference frames
+
+There are 23 frames at 1080p, each named by its trailer time. They live in `docs/apex-elohim/north-star-ref/`, which is untracked (listed in `.git/info/exclude`). The frame index is `north-star-ref/index.md`.
+
+How they were captured:
+- Muted: headless Chromium with `--mute-audio`, the player seeked, then the `<video>` drawn to a canvas.
+- The video file was never downloaded.
+- The app's browser pane blocks a YouTube page from reaching a local port, so its frames could not be saved from there.
+
+To recapture them on another machine: `scripts/apex-northstar-frames.mjs`.
+
+| Category | Reference frames |
+|---|---|
+| lighting / shadows / GI | t33.5 golden dirt road · t27.5 garage shade · t44.0 dusk car park |
+| sky / atmosphere | t39.5 cumulus over a car at speed · t30.5 coastal aerial · t26.0 haze over forest · t00.5 night |
+| car paint + reflections | t36.5 sunset close-up · t15.5 iridescent wrap · t05.0 night wet-look · t51.5 |
+| car model detail + LOD | t38.0 · t48.5 · t06.5 |
+| tyres + suspension | t08.0 wheel and arch · t38.0 wheel blur |
+| vegetation | t15.5 forest road · t24.5 jungle cliff · t14.0 / t26.0 far canopy |
+| terrain / roads / shoulders | t17.0 · t14.0 · t33.5 dirt |
+| water | t24.5 river and bridge · t30.5 sea · t32.0 splash |
+| post (TAA, motion blur, DOF, bloom, grade) | t41.0 chase · t12.5 zoom blur · t42.5 sun flare · t53.0 |
+
+## 2. Scorecard
+
+### How a category is scored
+
+Each category is matched to Apex shots taken from the same kind of camera, at a matching time of day. Three numbers go in:
+
+- **Tone (0-100).** `scripts/apex-tone.mjs` measures both frames the same way on a 960×540 copy: mean, median, p5 and p95 luma, contrast (luma std), mean saturation, warmth (R−B) and dark clip. The score is 100 minus weighted distances: a 0.10 miss costs about 15 points in mean luma, 20 in contrast, 10 in saturation and 10 in warmth. This is the tone check from `reference-scenes.md`, now a script.
+- **Detail (0-100).** Three ratios against the reference: Sobel gradient (structure), edge share, and fine energy (|luma − 3×3 blur|). Each ratio scores by how close it is to 1, in either direction:
+  - Below 1 is missing detail.
+  - Above 1 is aliasing, grain and shimmer, which the trailer's TAA and motion blur resolve away. Apex often reads 1.5-3× here, and that is noise, not richness.
+- **Eye (0-100).** Five checks per category against the paired frame: pass 1, partial 0.5, fail 0. They catch what statistics can't, such as a reflection that shows the wrong world.
+
+**Category score = 0.25 × tone + 0.15 × detail + 0.60 × eye.** The eye checks carry the most weight, because two frames can share statistics and still look nothing alike.
+
+The shots come from `scripts/apex-northstar.mjs`: headless, muted, RTX 4070 via `--force_high_performance_gpu`, WebGPU, `?tier=high`, 1920×1080. Scenery uses the reference-scene camera spots (`window.refScenes`). Car shots use the player's car in free roam, with the camera in the car's own frame.
+
+### Today's Apex (2026-12-12, master acfd90ca + this branch's tooling, RTX 4070, `?tier=high`)
+
+| # | Category | Apex shot ↔ reference | Tone | Detail | Eye | **Score** |
+|---|---|---|---|---|---|---|
+| 1 | Lighting / shadows / GI | light-barn ↔ t33.5 | 72 | 88 | 40 | **55** |
+| 2 | Sky / atmosphere | sky-farm ↔ t39.5, aerial-cliff ↔ t30.5 | 34 | 63 | 30 | **36** |
+| 3 | Car paint + reflections | car-front34 ↔ t36.5, car-side-day ↔ t15.5 | 43 | 86 | 30 | **42** |
+| 4 | Car model detail + LOD | car-rear34 ↔ t38.0 | 9 | 42 | 50 | **39** |
+| 5 | Tyres + suspension motion | car-wheel ↔ t08.0 | 10 | 89 | 50 | **46** |
+| 6 | Vegetation | veg-bridge ↔ t15.5, veg-dune-circuit ↔ t44.0 | 49 | 71 | 40 | **47** |
+| 7 | Terrain / roads / shoulders | road-dune ↔ t17.0 | 24 | 86 | 50 | **49** |
+| 8 | Water | water-bridge ↔ t24.5 | 26 | 89 | 30 | **38** |
+| 9 | Post (TAA, blur, DOF, bloom, grade) | chase-speed ↔ t41.0 | 16 | 51 | 30 | **30** |
+| 10 | Performance | 16.7 ms budget at 1080p | | | | **33** |
+| | **Overall (mean)** | | | | | **41.5** |
+
+This is the "before" table: headless Chromium on the RTX 4070 (WebGPU adapter "nvidia lovelace", WebGL "GeForce RTX 4070 Laptop GPU"), 1080p.
+After pillar 1 (section 5), category 3 is **54** and the overall mean is **42.7**.
+
+### Eye checks and measured gaps, per category
+
+1. **Lighting.**
+   - Sun-cast shadows readable on the ground ✗: at golden hour the barn throws almost nothing.
+   - Warm bounce matches the sun ½.
+   - Contact AO grounds objects ½: GTAO is on.
+   - Surfaces respond to light ✗: the barn is a flat, untextured red box.
+   - No crushed or blown range ✓.
+   - The image is lit mostly by Playkit GI, which is shared with other games, so sun/hemi multipliers barely change it (see `apex_cine_haze` notes).
+2. **Sky.**
+   - Lit volumetric cumulus ✗: the panoramas are flat.
+   - Aerial perspective in layers ½.
+   - Sky colour true to time of day ✗: `clear` reads pink and overcast in 3 of 5 noon shots, and blue in the other 2.
+   - Sun glow ½.
+   - Clean horizon ½.
+   - Aerial-cliff misses the reference mean luma by 0.20: Apex is dark and brown where the trailer is bright, with sea glare.
+3. **Car paint.**
+   - Reflections show the real surroundings ✗: sky PMREM only while driving.
+   - Crisp clearcoat highlight ½: the textured hero shell has clearcoat 0.3.
+   - Fresnel / horizon line on the flanks ½.
+   - Flake ½.
+   - Paint free of artefacts ✗: yellow-green baked splotches on the hood and front fender (the generated shell's paint map).
+4. **Car model.**
+   - Proportion and silhouette ✓.
+   - Lamp depth ½.
+   - Diffuser and underbody ½.
+   - Shell texture clean ✗.
+   - The 12-10 "dark low-LOD car in replay" was fixed in replay round 2 (forced hero LOD, b5af8b16 in master) but not re-shot here ½.
+5. **Tyres.**
+   - Sidewall detail and lettering ✗.
+   - Rim, disc and caliper ✓.
+   - Clean arch cutout ✗: a dark smear around the front arch at close range.
+   - Spin blur ✓ (`wheelBlur.ts`).
+   - Visible suspension travel ½.
+6. **Vegetation.**
+   - Dense near canopy ✗: single trees with sky between them.
+   - Leaves lit, no black cards ✓: the 12-10 black-slab foliage was fixed in replay round 2 (leaf normal space) and no slabs show in these shots.
+   - Species and understory ½.
+   - Distant forest reads as one canopy ✗: thin dotted lines of trees.
+   - Grass ½: sparse, the blades too neon.
+   - Saturation runs +0.10 to +0.20 over the reference.
+7. **Roads.**
+   - Asphalt wear and skid marks ½.
+   - Shoulder transition ½: `shoulderMaterial.ts` covers scenic roads only; the dune road shoulder is a flat strip, the 12-10 "flat brown shoulders".
+   - Roadside props ½.
+   - Drift / sand decals ✗: the dune drifts are flat beige discs on the asphalt.
+   - Markings ✓.
+8. **Water.**
+   - Sun glint ✗.
+   - Depth colour / transparency ✗.
+   - Bank reflections ✓.
+   - Flow and ripples ½.
+   - Shore foam / wet edge ✗.
+   - Contrast is 0.16 under the reference: the water is a flat mirror.
+9. **Post.**
+   - Temporal stability ✗: FXAA only, no TRAA, and fine energy runs 2.5-3× the trailer at speed.
+   - Per-object motion blur ½: radial speed blur only.
+   - DOF ½.
+   - Bloom / flare ½.
+   - Grade ✗: Apex is more saturated than the trailer in 9 of 12 shots (+0.08 to +0.33). The `era-clash-cinema` LUT and the clarity/vibrance stage push it.
+10. **Performance** (budget: 16.7 ms median at 1080p on the 4070 high tier).
+    - Measured medians: 33 ms (open scenery) to 50-67 ms (car shots), up to 117 ms; p95 50-133 ms. Score = 100 × 16.7 / 50.
+    - The region loop's own split (`window.__seg`): sim 2 ms, mid 5-9 ms, cull 1.5-2 ms, **render submit 49-97 ms**, with the GPU near idle.
+    - **The high tier is CPU-bound on WebGPU command submission in three.js**, not GPU-bound.
+    - Caveat: the machine sat at about 84% CPU from other sessions during these runs, so absolute numbers are pessimistic. Same-page A/B deltas are the reliable comparison.
+
+The four known gaps from the 12-10 play clip:
+
+| Gap | State now |
+|---|---|
+| Foliage cards render as black slabs | Fixed (replay round 2, in master); not seen in any shot |
+| Flat brown shoulders | Still open off the scenic roads (pillar 6) |
+| Dark low-LOD car in replay | Fixed by the forced hero LOD in round 2; not re-shot here |
+| Weak car reflections | Pillar 1, built on this branch (below) |
+
+## 3. Platform ceiling: what WebGPU in a browser can and can't reach
+
+Apex runs on three.js r18x `WebGPURenderer` (Dawn on D3D12 on Windows). On the RTX 4070 laptop GPU, the high tier gets the Playkit post stack (`playkit/render/unifiedPost.ts`): GTAO, half-res SSR, bloom, FXAA, a LUT, and the Apex stylize stage (speed blur, DOF, lens rain, grain).
+
+**Can't reach in the browser, at any tier:**
+- **Hardware ray tracing.** WebGPU has no ray-query or acceleration-structure API: no RT reflections, RT shadows or RT GI. The trailer's car paint, wet-road and window reflections mostly look RT (off-screen objects reflected correctly, no screen-edge fade).
+- **Mesh shaders, sampler feedback, DirectStorage, hardware VRS.** Nanite-style geometry density or streaming at the trailer's scale isn't available. Draw calls are about 0.1 ms CPU each in r184, so batching has to stand in.
+- **DLSS / FSR 2-3 / XeSS upscalers and frame generation.** These are vendor SDKs that aren't exposed to the web. Temporal upscaling has to be our own TSL pass (three's TRAA is the base).
+- **Big VRAM budgets.** A tab is killed well before the 4070's 8 GB is in use, and textures upload through JS. 4K texture sets on every surface are out; 2K hero plus 1K world is the practical ceiling.
+- **Async compute and multi-queue.** WebGPU has one queue, so GI, probes and post can't overlap the main pass.
+
+**Can reach, with the work listed in the roadmap:**
+- **Reflections:**
+  - screen-space reflections (SSR, already on for high)
+  - local cube probes captured in-engine (`carProbe.ts`; live on high after pillar 1)
+  - box-projected baked probes for tunnels and garages
+  - planar reflection for one water plane at a time
+- **GI:**
+  - baked lightmaps / SH probe grids (Playkit SH9 GI exists)
+  - GTAO
+  - screen-space bounce (SSGI) at half res
+  - sky-visibility (bent-normal) AO baked into terrain and vegetation
+- **Shadows:**
+  - cascaded shadow maps, plus contact shadows (screen-space ray march on the depth buffer)
+  - PCSS soft shadows on the near cascade
+- **Anti-aliasing and temporal stability:** TRAA (three's temporal AA, with motion vectors from the velocity MRT). This is the single biggest lever for foliage shimmer.
+- **Paint:** physical clearcoat, flakes, and pearl/iridescence (three has an iridescence lobe). All of these are just shading cost.
+- **Atmosphere:** analytic height fog plus aerial perspective (the cine haze pass) and a Hillaire-style sky LUT.
+- **Motion blur and DOF:** per-object velocity blur, which needs the velocity MRT that TRAA also needs, plus bokeh DOF at half res.
+
+**Needs the native desktop high tier** (the WinUI native GPU engine: D3D12 + DXR):
+- RT reflections on paint, glass, wet roads and water (DXR 1.1 inline ray queries), or a hybrid RT + SSR
+- RTGI or path-traced bounce in tunnels, garages and forest canopies; in the browser, baked probes stand in
+- DLSS 3 / FSR 3 frame generation, and DLSS / XeSS temporal upscaling to 4K
+- Large streaming worlds with mesh shaders or virtualised geometry for dense forests and city detail at distance
+- 4K texture sets and 8K hero car paint / livery maps
+- The trailer's "no visible LOD transition" at the horizon. In the browser the no-pop-in dissolve stays the answer.
+
+Honest bottom line: with the roadmap below, a browser on an RTX 4070 can get to about 80-85 on this scorecard. The last 15 points are reflection accuracy, GI in occluded spaces and geometry density at distance, which need the native tier.
+
+## 4. Roadmap: pillars by visual payoff per effort
+
+Payoff is how much of every frame a pillar changes and how many scorecard points it can move. Effort is S (a session), M (2-3 sessions) or L (a week or more).
+
+| Order | Pillar | Payoff | Effort | Moves | Notes |
+|---|---|---|---|---|---|
+| **gate** | **CPU render submission** | unlocks all | M-L | perf 33 → 70+ | Nothing below fits the 16.7 ms budget while render submit is 50+ ms.<br>Fixes: merge static batches per material in streamed cells; fewer distinct materials; `RenderBundle`s for static districts; cheaper per-object updates.<br>Runs alongside the visual pillars and gates shipping them. |
+| 1 | **Car paint + live reflections** | very high (a car is in every frame) | S | 3, 4 | **Built on this branch**, see section 5. |
+| 2 | Grade + temporal AA | high (whole frame) | S-M | 9, 6, 2 | Pull saturation back to the reference (+0.1-0.3 today: LUT strength, vibrance).<br>Velocity MRT, then TRAA instead of FXAA (kills foliage and fence shimmer), then per-object motion blur from the same velocities. |
+| 3 | Sun, sky and shadow contrast | high | M | 1, 2 | Make `clear` read as clear.<br>Cloud panoramas with lit and shadowed sides per time of day.<br>Rebalance Apex's sun against the Playkit GI (Apex-side multipliers, not the shared default).<br>Longer far shadow cascade at golden hour. |
+| 4 | Vegetation mass | high | L | 6, 2 | Near canopy density and understory shrubs along roads.<br>Forest impostor belts so far hills read as one canopy.<br>Grass colour toward the reference. |
+| 5 | Water | medium | M | 8 | Sun glint lobe, depth absorption colour, shore foam / wet band, flow normals.<br>Planar reflection for the one river in frame. |
+| 6 | Roads and shoulders | medium | M | 7 | Shoulder material on every road edge, not just scenic.<br>Sand and leaf drifts as blended decals, not discs.<br>Skid-mark and patch decals. |
+| 7 | Car shell clean-up + tyres | medium | M | 4, 5 | Clean the generated paint maps (splotches); sidewall normal and lettering; arch cutout. |
+
+## 5. Pillar 1 (built): car paint + live reflections on the high tier
+
+### What changed
+- **The car probe runs while driving on the high tier**, not only in replays.
+  - `region.ts`: on WebGPU with `perfTier === 'high'` (not Intel iGPU, not TV mode) the `CarProbe` cube is warmed at once and re-captured every 3rd frame. Road furniture is hidden from the capture, to keep its cost down.
+  - The paint therefore reflects the road, verge, trees and sky around the car instead of the fixed sky PMREM.
+  - `?liveprobe=0` restores the old sky-only paint. `regionViewer.liveProbe(on)` switches it in a running page, which is how the A/B runs.
+  - Medium and low tiers are unchanged.
+- **Full-gloss clearcoat on the textured hero shell, only under the probe.**
+  - `scancar.ts` tags the paint with `userData.probeLook` = clearcoat 1, coat roughness 0.035. That applies to the gloss finish only; matte, satin and chrome finishes keep their own values.
+  - `carProbe.ts` applies the look when the probe takes the material and puts the sky-safe 0.3 / 0.1 coat back when it lets go. If the finish changed while the probe held the material, the new finish's values stand.
+  - Against the fixed sky, a full coat had whitewashed the grazing haunches. With the probe, the lower half of the reflection is the real road.
+
+### Before / after (RTX 4070, `?tier=high`, 1080p, same page, same frame; left probe off, right probe on)
+
+![front three-quarter, golden hour](north-star-shots/pillar1-front34-off-on.jpg)
+![side, clear day](north-star-shots/pillar1-side-off-on.jpg)
+
+The difference is easiest to see on the front three-quarter shot:
+- the hood, roof and windshield now carry the lilac sky and tree line as a glossy coat over the orange;
+- the flanks get a road-dark lower half, so the body reads as lacquer rather than lit plastic.
+
+From the side at midday the change is smaller: a crisper highlight line along the shoulder and darker sills.
+
+### Score change
+
+| Shot ↔ reference | Tone off → on | Detail off → on |
+|---|---|---|
+| car-side-day ↔ t15.5 | 68 → 71 | 62 → 61 |
+| car-front34 ↔ t36.5 | 41 → 42 | 82 → 81 |
+
+Eye checks for category 3:
+- Reflections show the real surroundings: ✗ → ½. It is a capture of the world around the car, but road furniture is left out and the cube is low resolution.
+- Crisp clearcoat highlight: ½ → ✓.
+- The other three are unchanged: Fresnel ½, flake ½, paint artefacts ✗. The yellow-green splotches are in the generated paint map, which is pillar 7.
+
+Eye moves from 30 to 50.
+
+| Category | Before | After |
+|---|---|---|
+| 3 Car paint + reflections (tone 43→45, detail 86→85, eye 30→50) | 42 | **54** |
+| Overall mean | 41.5 | **42.7** |
+
+Category 4 (model) is not moved by this pillar. The A/B shots were taken without the scorecard's UI-hiding, so the absolute tone numbers differ from section 2. The off→on deltas were applied to section 2's numbers.
+
+### Cost
+
+Interleaved in one page at the side pose, off/on three times each, about 120 frames per sample. The best median per mode is the comparison, because other processes only ever add time.
+
+| | Frame median | Frame p95 | `renderer.render` CPU |
+|---|---|---|---|
+| Probe off | 50.0 ms | 66.7 ms | 44.1 ms |
+| Probe on | 50.0 ms | 66.6 ms | 41.5 ms |
+
+- No measurable cost: the samples on either side spread more (50-83 ms) than any gap between them.
+- An earlier build re-captured every frame with furniture included and cost about +8 ms of render CPU. The every-3rd-frame stride and hidden furniture are what removed it.
+- Adapter check, the same launch flags on a blank page:
+  - WebGPU: "nvidia | lovelace".
+  - WebGL: "ANGLE (NVIDIA GeForce RTX 4070 Laptop GPU, D3D11)".
+  - So these are RTX numbers, not the Arc's.
+- Frame times are quantised to vsync steps (16.7 / 33.3 / 50 ms).
+- **The high tier is still far over the 16.7 ms budget with or without the probe.** The cause is CPU render submission (the "gate" row in section 4), and this pillar does not change that.
+
+### Known gaps
+- The rear three-quarter pose (`car-rear34`) hangs the headless page at screenshot time, at a camera close behind the car. Two runs stalled there, so it has no A/B; worth a look with the gate work.
+- The live probe is high-tier only. Medium keeps the sky-only paint until the CPU budget allows more.
+
+## How to re-run
+
+```
+# dev server from the repo (or a worktree): any free port
+node node_modules/vite/bin/vite.js --config games/apex/vite.config.mjs
+# scorecard shots + tone/detail scores against the reference frames (RTX: the script asks Chromium for the high-performance GPU)
+APEX_URL=http://127.0.0.1:4332 node scripts/apex-northstar.mjs <outDir>
+# car shots only, the live probe off and on at each pose, plus an interleaved frame-time A/B
+APEX_URL=http://127.0.0.1:4332 node scripts/apex-northstar.mjs <outDir> --only car-front34,car-rear34,car-wheel,car-side-day --ab --perf
+# the lean pillar-1 A/B used for section 5 (steady camera, shoots without hiding the UI; the scorecard run above can stall on a loaded machine)
+APEX_URL=http://127.0.0.1:4332 POSES=car-side-day,car-front34 node scripts/apex-northstar-probe-ab.mjs <outDir>
+# rescore a shot folder after changing the scoring
+node scripts/apex-tone.mjs --rescore <outDir>
+```
+
+Notes:
+- The first run with a fresh browser profile spends 5-10 minutes compiling the world's pipelines. `PROFILE_DIR` (default `D:/plajah-tmp/northstar/profile`) keeps Dawn's cache for the runs after.
+- One Apex page needs 2-4 GB of RAM: run one at a time.
+- To recapture the reference frames (muted, headless, no download): `node scripts/apex-northstar-frames.mjs docs/apex-elohim/north-star-ref png 0.5 5.0 ...`

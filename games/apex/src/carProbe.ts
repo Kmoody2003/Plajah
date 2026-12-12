@@ -115,7 +115,17 @@ export class CarProbe {
         if (!node && mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && !mat.userData?.allowCarProbe) continue;
         if (mat.envMap && !this.applied.has(mat)) continue;
         mat.envMap = tex;
-        if (!this.applied.has(mat)) { mat.envMapIntensity *= intensityScale; mat.needsUpdate = true; this.applied.add(mat); }
+        if (!this.applied.has(mat)) {
+          mat.envMapIntensity *= intensityScale; mat.needsUpdate = true; this.applied.add(mat);
+          // a paint that is only safe at full gloss under a local probe (userData.probeLook, e.g. the textured hero shell): against the fixed sky
+          // a full clearcoat whitewashed the grazing haunches; with the probe the lower half of the reflection is the real road
+          const look = mat.userData?.probeLook as { clearcoat: number; clearcoatRoughness: number } | null | undefined;
+          const pm = mat as unknown as THREE.MeshPhysicalMaterial;
+          if (look && pm.isMeshPhysicalMaterial) {
+            mat.userData.probeLookWas = { clearcoat: pm.clearcoat, clearcoatRoughness: pm.clearcoatRoughness };
+            pm.clearcoat = look.clearcoat; pm.clearcoatRoughness = look.clearcoatRoughness;
+          }
+        }
       }
     });
   }
@@ -131,6 +141,12 @@ export class CarProbe {
         mat.envMapIntensity /= intensityScale || 1;
         mat.needsUpdate = true;
         this.applied.delete(mat);
+        const was = mat.userData?.probeLookWas as { clearcoat: number; clearcoatRoughness: number } | undefined;
+        const look = mat.userData?.probeLook as { clearcoat: number; clearcoatRoughness: number } | null | undefined;
+        const pm = mat as unknown as THREE.MeshPhysicalMaterial;
+        // put the sky-safe coat back, unless the finish was changed while the probe was on (then the new finish's values stand)
+        if (was && look && pm.clearcoat === look.clearcoat && pm.clearcoatRoughness === look.clearcoatRoughness) { pm.clearcoat = was.clearcoat; pm.clearcoatRoughness = was.clearcoatRoughness; }
+        delete mat.userData.probeLookWas;
       }
     });
   }
