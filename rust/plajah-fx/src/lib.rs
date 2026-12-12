@@ -25,7 +25,7 @@ use master::*;
 use devices::*;
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 5; // 5: KLASMA slicer (sl_*)
+pub const ABI_VERSION: u32 = 6; // 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.
@@ -239,6 +239,46 @@ pub extern "C" fn fx_ir_end(handle: u32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fx_latency(handle: u32) -> u32 { dev(handle).map(|d| d.latency()).unwrap_or(0) }
+
+// ── External reverb tail (GPU): see conv.rs. Reverb, spaces and cosmos only; 0 / null elsewhere. ──
+
+/// Version of the current (`which` 0) or ringing-out (1) convolver; 0 if none.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_version(handle: u32, which: u32) -> u32 {
+    dev(handle).and_then(|d| d.conv()).map_or(0, |c| c.version(which))
+}
+
+/// The tap/tail buffers: 8 × fx_max_block floats — tap slot 0 L, R, tap slot 1 L, R, then tail
+/// slot 0 L, R, tail slot 1 L, R (slot = version & 1). The device writes taps during fx_process;
+/// the host fills the tails for the frames of the next fx_process.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_io(handle: u32) -> *mut f32 {
+    dev(handle).and_then(|d| d.conv()).map_or(std::ptr::null_mut(), |c| c.io_ptr())
+}
+
+/// Frames per channel of convolver `version`'s tail IR (0 = no tail to move).
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_tail_len(handle: u32, version: u32) -> u32 {
+    dev(handle).and_then(|d| d.conv()).and_then(|c| c.tail_ir(version)).map_or(0, |t| t.1 as u32)
+}
+
+/// Pointer to that tail IR: L then R, gain and reverse applied, starting 4096 frames in.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_tail_ir(handle: u32, version: u32) -> *const f32 {
+    dev(handle).and_then(|d| d.conv()).and_then(|c| c.tail_ir(version)).map_or(std::ptr::null(), |t| t.0)
+}
+
+/// Convolver `version` takes its tail from the host (on = 1) or computes it again (0).
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_ext(handle: u32, version: u32, on: u32) {
+    if let Some(c) = dev(handle).and_then(|d| d.conv()) { c.set_ext(version, on != 0); }
+}
+
+/// How far convolver `version` has moved to the host's tail (0 … 1), −1 if unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_ext_gain(handle: u32, version: u32) -> f32 {
+    dev(handle).and_then(|d| d.conv()).map_or(-1.0, |c| c.ext_gain(version))
+}
 
 #[cfg(test)]
 mod tests {

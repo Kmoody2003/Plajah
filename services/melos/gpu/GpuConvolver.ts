@@ -53,7 +53,7 @@ interface Hub {
 let hub: Hub | null = null;
 const loaded = new WeakMap<BaseAudioContext, Promise<void>>();
 
-function getHub(): Hub {
+export function getHub(): Hub {
   if (hub) return hub;
   const worker = new Worker(new URL('./gpuConv.worker.ts', import.meta.url), { type: 'module' });
   const h: Hub = { worker, ready: null as any, ids: 1, waiters: new Map(), listeners: new Set(), load: 0, loadAt: 0 };
@@ -109,9 +109,28 @@ function convBank(ctx: BaseAudioContext, splitter: ChannelSplitterNode, merger: 
   });
 }
 
-export class GpuConvolver {
-  readonly input: GainNode;
-  readonly output: GainNode;
+/** What the GPU worker needs to run one convolution: the tail IRs, the routing, and the two
+ *  audio-thread ports (input chunks in, tail chunks out). */
+export interface GpuTailSpec {
+  sampleRate: number;
+  irs: Float32Array[];
+  inputs: number[];
+  outputs: number[];
+  nIn: number;
+  /** Frames between a chunk's input and its due time (the CPU's head length). */
+  offset: number;
+  B: number;
+  M: number;
+  tap: MessagePort;
+  ring: MessagePort;
+}
+
+/**
+ * The life of one GPU-convolved tail, whoever plays it: a GpuConvolver (Web Audio nodes) or a
+ * Rust reverb in The Pressing's worklet (PressingGpuTail). The subclass says how its sound moves
+ * between the CPU tail and the GPU tail; this class decides when, and shares the GPU fairly.
+ */
+export abstract class GpuTail {
   path: GpuConvPath = 'cpu';
   /** off: no GPU at all; active: tail from the GPU; paused: on the CPU, GPU idle; warming: coming back. */
   gpuState: 'off' | 'active' | 'paused' | 'warming' = 'off';
@@ -120,6 +139,223 @@ export class GpuConvolver {
   history: Array<Record<string, number>> = [];
   stats = { gpuAvgMs: 0, gpuMaxMs: 0, skipped: 0, late: 0, missed: 0, switches: 0 };
 
+  protected id = 0;
+  /** How long the GPU must keep streaming after a switch to the CPU, while the CPU tail gets
+   *  ready (a Rust reverb needs one 2048-frame period plus its crossfade; nodes need none). */
+  protected handbackMs = 0;
+  protected disposed = false;
+  protected gpuDead = false;
+  private lastBad = 0;
+  private strikes = 0;
+  private started = false;
+  private warmTimer: ReturnType<typeof setTimeout> | null = null;
+  private tailMsValue = 0;
+  private onHub = (m: any) => {
+    if (m.id !== this.id) return;
+    if (m.type === 'stat') { this.stats.gpuAvgMs = m.avgMs; this.stats.gpuMaxMs = m.maxMs; this.stats.skipped = m.skipped; }
+    if (m.type === 'error') this.fail(`gpu error: ${m.reason}`);
+  };
+  private onLost = (m: any) => { if (m.type === 'lost') this.fail(`device lost: ${m.reason}`, true); };
+
+  /** Play the CPU tail (immediately, or crossfaded) / the GPU tail (crossfaded). */
+  protected abstract toCpu(immediate: boolean): void;
+  protected abstract toGpu(): void;
+  /** Drop every tail chunk already sent to the ring (its epoch moves on with the worker's). */
+  protected abstract flushRing(): void;
+  /** Audio time, for the debug history. */
+  protected abstract nowMs(): number;
+
+  /** Registers the convolution with the GPU worker and resolves once it is warm. */
+  protected async attach(spec: GpuTailSpec): Promise<void> {
+    const h = getHub();
+    this.id = h.ids++;
+    this.tailMsValue = (Math.max(0, ...spec.irs.map((t) => t.length)) / spec.sampleRate) * 1000;
+    const created = new Promise<any>((r) => h.waiters.set(this.id, r));
+    h.listeners.add(this.onHub);
+    h.listeners.add(this.onLost);
+    h.worker.postMessage({
+      type: 'create', id: this.id, sampleRate: spec.sampleRate, B: spec.B, M: spec.M, irs: spec.irs, inputs: spec.inputs,
+      outputs: spec.outputs, nIn: spec.nIn, nOut: 2, offset: spec.offset, tap: spec.tap, ring: spec.ring,
+    } satisfies GpuConvMsg, [spec.tap, spec.ring]);
+    const res = await created;
+    if (res.type !== 'created') throw new Error(res.reason);
+  }
+
+  /** The tail now comes from the GPU (the subclass has started streaming). */
+  protected activate() {
+    this.path = 'gpu';
+    this.gpuState = 'active';
+    this.started = true;
+    GpuTail.register(this);
+    if (GpuTail.busy()) {
+      // The GPU is already near capacity: start on the CPU and come over when there is room.
+      this.pauseGpu();
+      this.useCpu(true);
+    }
+  }
+
+  /** Like activate(), for a tail whose sound is already playing on the CPU: the GPU copy starts
+   *  from silence, so it warms up for one IR length (unheard) before taking over. */
+  protected activateWarm() {
+    this.started = true;
+    this.gpuState = 'warming';
+    GpuTail.register(this);
+    if (GpuTail.busy()) { this.pauseGpu(); return; }
+    this.warmThenUse();
+  }
+
+  // ── Sharing the GPU ────────────────────────────────────────────────────────────────────────
+  // All tails share one GPU submit per chunk, so when the GPU can't keep up they would all run
+  // late together. Instead the newest GPU tail moves to the CPU (and stops costing the GPU
+  // anything), one per second until the rest are on time. After a clean spell the oldest one on
+  // the CPU comes back: its GPU history restarts from silence, so it warms up for one IR length
+  // while the CPU keeps playing, then crossfades over.
+
+  private static live: GpuTail[] = [];
+  private static lastLate = 0;
+  private static lastShed = 0;
+  private static cooldownMs = 4000;
+  private static timer: ReturnType<typeof setInterval> | null = null;
+
+  private static register(g: GpuTail) {
+    GpuTail.live.push(g);
+    if (!GpuTail.timer) GpuTail.timer = setInterval(() => GpuTail.tick(), 1000);
+  }
+
+  private static unregister(g: GpuTail) {
+    GpuTail.live = GpuTail.live.filter((x) => x !== g);
+    if (!GpuTail.live.length && GpuTail.timer) { clearInterval(GpuTail.timer); GpuTail.timer = null; }
+  }
+
+  /** A tail on the GPU ran late: the GPU is over capacity, so the newest one moves to the CPU. */
+  private static overloaded() {
+    const now = performance.now();
+    GpuTail.lastLate = now;
+    if (now - GpuTail.lastShed < 1000) return;
+    const victim = [...GpuTail.live].reverse().find((g) => g.gpuState === 'active');
+    if (!victim) return;
+    GpuTail.lastShed = now;
+    GpuTail.cooldownMs = Math.min(120000, GpuTail.cooldownMs * 1.5);
+    victim.shed('GPU over capacity');
+  }
+
+  /** Whether the shared GPU's recent load (round trip / chunk time) is above `limit`. */
+  static busy(limit = 0.85): boolean {
+    const h = hub;
+    return !!h && performance.now() - h.loadAt < 3000 && h.load > limit;
+  }
+
+  private static tick() {
+    const now = performance.now();
+    // Come back only with real room: a tail adds its share to every round trip.
+    if (GpuTail.busy(0.6)) return;
+    if (now - GpuTail.lastLate < GpuTail.cooldownMs) return;
+    if (GpuTail.live.some((g) => g.gpuState === 'warming')) return;
+    const next = GpuTail.live.find((g) => g.gpuState === 'paused' && !g.gpuDead);
+    if (!next) { GpuTail.cooldownMs = Math.max(4000, GpuTail.cooldownMs * 0.8); return; }
+    GpuTail.lastLate = now; // one comeback per cooldown
+    next.resume();
+  }
+
+  /** A ring report: cumulative missed (never arrived) and late (arrived after their time) frames. */
+  protected ringReport(d: { missed: number; late: number }) {
+    if (!this.started) return;
+    this.history.push({ t: Math.round(this.nowMs()), ...d });
+    if (this.history.length > 40) this.history.shift();
+    this.stats.missed = d.missed;
+    this.stats.late = d.late;
+    const bad = d.missed + d.late;
+    if (bad <= this.lastBad) { this.strikes = 0; return; }
+    const jump = bad - this.lastBad;
+    this.lastBad = bad;
+    if (this.gpuState === 'warming') {
+      // Not back yet and already late: stay on the CPU.
+      this.pauseGpu();
+      GpuTail.lastLate = performance.now();
+      GpuTail.cooldownMs = Math.min(120000, GpuTail.cooldownMs * 2);
+      return;
+    }
+    if (this.gpuState !== 'active') return;
+    // One late chunk is a few ms of missing tail ~30 dB under the dry sound; only a GPU that
+    // stays late (two reports running, or a big gap at once) counts as over capacity.
+    this.strikes += 1;
+    if (this.strikes >= 2 || jump > 4096) { this.strikes = 0; GpuTail.overloaded(); }
+  }
+
+  private shed(why: string) {
+    console.warn(`[gpu-audio] tail ${this.id} → CPU (${why})`);
+    this.useCpu(false);
+    this.pauseGpu(this.handbackMs);
+  }
+
+  /** Stop using the GPU. `afterMs` keeps the tail streaming that long first (a handback). */
+  protected pauseGpu(afterMs = 0) {
+    if (this.warmTimer) { clearTimeout(this.warmTimer); this.warmTimer = null; }
+    if (this.gpuState === 'off') return;
+    this.gpuState = 'paused';
+    const stop = () => {
+      if (this.gpuState !== 'paused' || this.disposed) return; // came back meanwhile
+      this.flushRing();
+      getHub().worker.postMessage({ type: 'pause', id: this.id } satisfies GpuConvMsg);
+    };
+    if (afterMs > 0) setTimeout(stop, afterMs); else stop();
+  }
+
+  private resume() {
+    if (this.gpuDead || this.gpuState !== 'paused') return;
+    this.gpuState = 'warming';
+    getHub().worker.postMessage({ type: 'resume', id: this.id } satisfies GpuConvMsg);
+    this.warmThenUse();
+  }
+
+  private warmThenUse() {
+    this.warmTimer = setTimeout(() => {
+      this.warmTimer = null;
+      if (this.gpuState !== 'warming' || this.disposed) return;
+      this.gpuState = 'active';
+      this.useGpu();
+    }, this.tailMsValue + 500);
+  }
+
+  protected fail(why: string, dead = false) {
+    if (dead) this.gpuDead = true;
+    const wasOn = this.gpuState === 'active' || this.gpuState === 'warming';
+    if (this.path === 'gpu') this.useCpu(false);
+    if (wasOn) {
+      console.warn(`[gpu-audio] tail ${this.id} → CPU (${why})`);
+      // A lost device sends nothing more anyway; otherwise let the CPU tail get ready first.
+      this.pauseGpu(dead ? 0 : this.handbackMs);
+    }
+  }
+
+  protected useCpu(immediate: boolean) {
+    if (this.path === 'gpu' && !immediate) this.stats.switches++;
+    this.path = 'cpu';
+    this.toCpu(immediate);
+  }
+
+  private useGpu() {
+    this.path = 'gpu';
+    this.stats.switches++;
+    this.toGpu();
+  }
+
+  /** Leaves the GPU for good (the subclass disconnects its own audio). */
+  protected detach() {
+    if (this.warmTimer) { clearTimeout(this.warmTimer); this.warmTimer = null; }
+    GpuTail.unregister(this);
+    if (this.id && hub) {
+      hub.worker.postMessage({ type: 'remove', id: this.id } satisfies GpuConvMsg);
+      hub.listeners.delete(this.onHub);
+      hub.listeners.delete(this.onLost);
+    }
+  }
+}
+
+export class GpuConvolver extends GpuTail {
+  readonly input: GainNode;
+  readonly output: GainNode;
+
   private splitter: ChannelSplitterNode;
   private headMerger: ChannelMergerNode;
   private gpuGain: GainNode;
@@ -127,25 +363,13 @@ export class GpuConvolver {
   private cpuTail: { merger: ChannelMergerNode; convs: ConvolverNode[] } | null = null;
   private tap: AudioWorkletNode | null = null;
   private ring: AudioWorkletNode | null = null;
-  private id = 0;
   private tailIrs: Float32Array[];
   private inputs: number[];
   private outputs: number[];
   private head: number;
-  private lastBad = 0;
-  private warmTimer: ReturnType<typeof setTimeout> | null = null;
-  private onHub = (m: any) => {
-    if (m.id !== this.id) return;
-    if (m.type === 'stat') { this.stats.gpuAvgMs = m.avgMs; this.stats.gpuMaxMs = m.maxMs; this.stats.skipped = m.skipped; }
-    if (m.type === 'error') this.fail(`gpu error: ${m.reason}`);
-  };
-  private onLost = (m: any) => { if (m.type === 'lost') this.fail(`device lost: ${m.reason}`, true); };
-  private disposed = false;
-  private gpuDead = false;
-  private started = false;
-  private strikes = 0;
 
   private constructor(private ctx: BaseAudioContext, o: GpuConvolverOptions) {
+    super();
     const irs = o.irs;
     this.inputs = o.inputs ?? irs.map((_, c) => c);
     this.outputs = o.outputs ?? irs.map((_, c) => c % 2);
@@ -186,7 +410,6 @@ export class GpuConvolver {
   private async startGpu(B: number, M: number) {
     const ctx = this.ctx;
     await loadModules(ctx);
-    const h = getHub();
     const K = B * M;
     if (this.head < K + 256) throw new Error(`head ${this.head} too short for chunk ${K}`);
     const nIn = this.input.channelCount;
@@ -200,145 +423,19 @@ export class GpuConvolver {
     const ringCh = new MessageChannel();
     this.ring.port.postMessage({ type: 'wire', port: ringCh.port1 }, [ringCh.port1]);
     this.ring.port.onmessage = (e) => this.ringReport(e.data);
-    this.id = h.ids++;
-    const created = new Promise<any>((r) => h.waiters.set(this.id, r));
-    h.listeners.add(this.onHub);
-    h.listeners.add(this.onLost);
-    h.worker.postMessage({
-      type: 'create', id: this.id, sampleRate: ctx.sampleRate, B, M, irs: this.tailIrs, inputs: this.inputs, outputs: this.outputs, nIn, nOut: 2,
-      offset: this.head, tap: tapCh.port2, ring: ringCh.port2,
-    } satisfies GpuConvMsg, [tapCh.port2, ringCh.port2]);
-    const res = await created;
-    if (res.type !== 'created') throw new Error(res.reason);
+    await this.attach({ sampleRate: ctx.sampleRate, irs: this.tailIrs, inputs: this.inputs, outputs: this.outputs, nIn, offset: this.head, B, M, tap: tapCh.port2, ring: ringCh.port2 });
     // Only now start streaming: chunks sent while the worker warmed up would all arrive late.
     this.tap.port.postMessage({ type: 'wire', port: tapCh.port1 }, [tapCh.port1]);
     this.input.connect(this.tap);
     // The tap's (silent) output keeps it on the rendered graph in every browser.
     this.tap.connect(this.output);
     this.ring.connect(this.gpuGain);
-    this.path = 'gpu';
-    this.gpuState = 'active';
-    this.started = true;
-    GpuConvolver.register(this);
-    if (GpuConvolver.busy()) {
-      // The GPU is already near capacity: start on the CPU and come over when there is room.
-      this.pauseGpu();
-      this.useCpu(true);
-    }
+    this.activate();
   }
 
-  // ── Sharing the GPU ────────────────────────────────────────────────────────────────────────
-  // All convolvers share one GPU submit per chunk, so when the GPU can't keep up they would all
-  // run late together. Instead the newest GPU convolver moves to the CPU (and stops costing the
-  // GPU anything), one per second until the rest are on time. After a clean spell the oldest one
-  // on the CPU comes back: its GPU history restarts from silence, so it warms up for one IR
-  // length while the CPU keeps playing, then crossfades over.
+  protected nowMs() { return this.ctx.currentTime * 1000; }
 
-  private static live: GpuConvolver[] = [];
-  private static lastLate = 0;
-  private static lastShed = 0;
-  private static cooldownMs = 4000;
-  private static timer: ReturnType<typeof setInterval> | null = null;
-
-  private static register(g: GpuConvolver) {
-    GpuConvolver.live.push(g);
-    if (!GpuConvolver.timer) GpuConvolver.timer = setInterval(() => GpuConvolver.tick(), 1000);
-  }
-
-  private static unregister(g: GpuConvolver) {
-    GpuConvolver.live = GpuConvolver.live.filter((x) => x !== g);
-    if (!GpuConvolver.live.length && GpuConvolver.timer) { clearInterval(GpuConvolver.timer); GpuConvolver.timer = null; }
-  }
-
-  /** A convolver on the GPU ran late: the GPU is over capacity, so the newest one moves to the CPU. */
-  private static overloaded() {
-    const now = performance.now();
-    GpuConvolver.lastLate = now;
-    if (now - GpuConvolver.lastShed < 1000) return;
-    const victim = [...GpuConvolver.live].reverse().find((g) => g.gpuState === 'active');
-    if (!victim) return;
-    GpuConvolver.lastShed = now;
-    GpuConvolver.cooldownMs = Math.min(120000, GpuConvolver.cooldownMs * 1.5);
-    victim.shed('GPU over capacity');
-  }
-
-  /** Whether the shared GPU's recent load (round trip / chunk time) is above `limit`. */
-  private static busy(limit = 0.85): boolean {
-    const h = hub;
-    return !!h && performance.now() - h.loadAt < 3000 && h.load > limit;
-  }
-
-  private static tick() {
-    const now = performance.now();
-    // Come back only with real room: a convolver adds its share to every round trip.
-    if (GpuConvolver.busy(0.6)) return;
-    if (now - GpuConvolver.lastLate < GpuConvolver.cooldownMs) return;
-    if (GpuConvolver.live.some((g) => g.gpuState === 'warming')) return;
-    const next = GpuConvolver.live.find((g) => g.gpuState === 'paused' && !g.gpuDead);
-    if (!next) { GpuConvolver.cooldownMs = Math.max(4000, GpuConvolver.cooldownMs * 0.8); return; }
-    GpuConvolver.lastLate = now; // one comeback per cooldown
-    next.resume();
-  }
-
-  private ringReport(d: { missed: number; late: number }) {
-    if (!this.started) return;
-    this.history.push({ t: Math.round(this.ctx.currentTime * 1000), ...d });
-    if (this.history.length > 40) this.history.shift();
-    this.stats.missed = d.missed;
-    this.stats.late = d.late;
-    const bad = d.missed + d.late;
-    if (bad <= this.lastBad) { this.strikes = 0; return; }
-    const jump = bad - this.lastBad;
-    this.lastBad = bad;
-    if (this.gpuState === 'warming') {
-      // Not back yet and already late: stay on the CPU.
-      this.pauseGpu();
-      GpuConvolver.lastLate = performance.now();
-      GpuConvolver.cooldownMs = Math.min(120000, GpuConvolver.cooldownMs * 2);
-      return;
-    }
-    if (this.gpuState !== 'active') return;
-    // One late chunk is a few ms of missing tail ~30 dB under the dry sound; only a GPU that
-    // stays late (two reports running, or a big gap at once) counts as over capacity.
-    this.strikes += 1;
-    if (this.strikes >= 2 || jump > 4096) { this.strikes = 0; GpuConvolver.overloaded(); }
-  }
-
-  private shed(why: string) {
-    console.warn(`[gpu-audio] convolver ${this.id} tail → CPU (${why})`);
-    this.pauseGpu();
-    this.useCpu(false);
-  }
-
-  private pauseGpu() {
-    if (this.warmTimer) { clearTimeout(this.warmTimer); this.warmTimer = null; }
-    if (this.gpuState === 'off') return;
-    this.gpuState = 'paused';
-    this.ring?.port.postMessage({ type: 'flush' });
-    getHub().worker.postMessage({ type: 'pause', id: this.id } satisfies GpuConvMsg);
-  }
-
-  private resume() {
-    if (this.gpuDead || this.gpuState !== 'paused') return;
-    this.gpuState = 'warming';
-    getHub().worker.postMessage({ type: 'resume', id: this.id } satisfies GpuConvMsg);
-    const tailMs = (Math.max(...this.tailIrs.map((t) => t.length)) / this.ctx.sampleRate) * 1000;
-    this.warmTimer = setTimeout(() => {
-      this.warmTimer = null;
-      if (this.gpuState !== 'warming' || this.disposed) return;
-      this.gpuState = 'active';
-      this.useGpu();
-    }, tailMs + 500);
-  }
-
-  private fail(why: string, dead = false) {
-    if (dead) this.gpuDead = true;
-    if (this.gpuState === 'active' || this.gpuState === 'warming') {
-      console.warn(`[gpu-audio] convolver ${this.id} tail → CPU (${why})`);
-      this.pauseGpu();
-    }
-    if (this.path === 'gpu') this.useCpu(false);
-  }
+  protected flushRing() { this.ring?.port.postMessage({ type: 'flush' }); }
 
   private fade(g: GainNode, to: number) {
     const t = this.ctx.currentTime;
@@ -347,7 +444,7 @@ export class GpuConvolver {
     g.gain.linearRampToValueAtTime(to, t + 0.03);
   }
 
-  private useCpu(immediate: boolean) {
+  protected toCpu(immediate: boolean) {
     if (!this.cpuTail) {
       const merger = this.ctx.createChannelMerger(2);
       merger.connect(this.cpuGain);
@@ -355,15 +452,11 @@ export class GpuConvolver {
       const delayed = this.tailIrs.map((t) => { const h = new Float32Array(this.head + t.length); h.set(t, this.head); return h; });
       this.cpuTail = { merger, convs: convBank(this.ctx, this.splitter, merger, delayed, this.inputs, this.outputs) };
     }
-    if (this.path === 'gpu' || immediate) this.stats.switches += immediate ? 0 : 1;
-    this.path = 'cpu';
     if (immediate) { this.cpuGain.gain.value = 1; this.gpuGain.gain.value = 0; }
     else { this.fade(this.cpuGain, 1); this.fade(this.gpuGain, 0); }
   }
 
-  private useGpu() {
-    this.path = 'gpu';
-    this.stats.switches++;
+  protected toGpu() {
     this.fade(this.gpuGain, 1);
     this.fade(this.cpuGain, 0);
     const tail = this.cpuTail;
@@ -382,16 +475,10 @@ export class GpuConvolver {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    if (this.warmTimer) clearTimeout(this.warmTimer);
-    GpuConvolver.unregister(this);
+    this.detach();
     this.input.disconnect();
     this.output.disconnect();
     if (this.tap) { this.tap.port.postMessage({ type: 'dispose' }); this.tap.disconnect(); }
     if (this.ring) { this.ring.port.postMessage({ type: 'dispose' }); this.ring.disconnect(); }
-    if (this.id && hub) {
-      hub.worker.postMessage({ type: 'remove', id: this.id } satisfies GpuConvMsg);
-      hub.listeners.delete(this.onHub);
-      hub.listeners.delete(this.onLost);
-    }
   }
 }

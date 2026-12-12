@@ -23,6 +23,8 @@ pub trait Device {
     fn ir_end(&mut self) {}
     /// Device-specific meters (Spectra: per-band dynamic gain offsets, dB).
     fn meter(&self, _i: usize) -> f64 { 0.0 }
+    /// The convolution engine of a reverb (reverb, spaces, cosmos), for an external (GPU) tail.
+    fn conv(&mut self) -> Option<&mut crate::conv::ConvEngine> { None }
 }
 
 /// Detector lookahead of the compressors. Chromium's DynamicsCompressorNode has a fixed 6 ms

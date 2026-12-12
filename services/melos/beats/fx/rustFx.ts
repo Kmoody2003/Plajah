@@ -9,8 +9,10 @@
 import type { FxDescriptor, FxNode } from './devices';
 import { irByIndex, getCachedIr, loadIr } from './irLibrary';
 import { trackAsyncInsert } from './airwindows';
+import { gpuAudioMode } from '../../gpu/policy';
+import type { PressingGpuTail } from '../../gpu/PressingGpuTail';
 
-export const PRESSING_ABI_VERSION = 5; // 5: KLASMA slicer (sl_*) beside the devices
+export const PRESSING_ABI_VERSION = 6; // 5: KLASMA slicer (sl_*) beside the devices; 6: external reverb tail (fx_conv_*)
 
 /** TS device type → Rust kind (permanent numbers; rust/plajah-fx/src/lib.rs KINDS). */
 export const RUST_KINDS: Readonly<Record<string, number>> = {
@@ -28,6 +30,15 @@ export const RUST_KINDS: Readonly<Record<string, number>> = {
 
 /** Convolution devices that can take a library IR (param `irMode` 1 + `irIndex`). */
 const IR_DEVICES = new Set(['spaces', 'cosmos']);
+/** Convolution reverbs whose long tail can run on the GPU (fx_conv_*, PressingGpuTail). */
+const GPU_TAIL_DEVICES = new Set(['reverb', 'spaces', 'cosmos']);
+
+/** Whether this context's Rust reverbs should move their tails to the GPU. */
+function wantsGpuTail(ctx: BaseAudioContext): boolean {
+  if (typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext) return false;
+  if (gpuAudioMode() === 'cpu') return false;
+  return !!(globalThis.navigator as Navigator & { gpu?: unknown })?.gpu;
+}
 
 export type PressingEngine = 'rust' | 'webaudio';
 let engine: PressingEngine = 'rust';
@@ -114,6 +125,8 @@ export class RustFxNode implements FxNode {
   private readonly ctx: BaseAudioContext;
   private disposed = false;
   private readonly readyPromise: Promise<void>;
+  /** GPU copies of this reverb's tail, by convolver version (null while one is being made). */
+  private gpuTails = new Map<number, PressingGpuTail | null>();
   /** Samples of latency the Rust device reports (0 until it is in the path). */
   latency = 0;
 
@@ -151,11 +164,15 @@ export class RustFxNode implements FxNode {
         else if (d?.type === 'error') reject(new Error(d.message));
         else if (d?.type === 'gr') this.grDb = d.db;
         else if (d?.type === 'meters') this.meterValues = d.values;
+        else if (d?.type === 'gpuIr') this.gpuTailFor(d.version, d.l, d.r);
+        else if (d?.type === 'gpuRing') this.gpuTails.get(d.version)?.report(d);
+        else if (d?.type === 'gpuGone') this.dropGpuTail(d.version);
       };
     });
     if (this.disposed) { node.disconnect(); return; }
     node.port.postMessage({ type: 'params', values: this.values });
     if (this.bpm > 0) node.port.postMessage({ type: 'tempo', bpm: this.bpm });
+    if (GPU_TAIL_DEVICES.has(this.desc.type) && wantsGpuTail(ctx)) node.port.postMessage({ type: 'gpuOn' });
     this.node = node;
     this.flushIr();
     // Swap atomically (between render quanta): Rust in, Web Audio out.
@@ -170,6 +187,34 @@ export class RustFxNode implements FxNode {
   }
 
   ready(): Promise<void> { return this.readyPromise; }
+
+  /** A convolver version settled in the worklet: put its tail on the GPU (loaded on first use, so
+   *  pages and tests that never run a reverb live never load the GPU code). */
+  private gpuTailFor(version: number, l: Float32Array, r: Float32Array): void {
+    if (this.disposed || !this.node || this.gpuTails.has(version)) return;
+    this.gpuTails.set(version, null);
+    const port = this.node.port;
+    void import('../../gpu/PressingGpuTail')
+      .then(({ PressingGpuTail }) => PressingGpuTail.create(this.ctx, port, version, l, r))
+      .then((t) => {
+        if (!t) return;
+        // Gone (new IR, or the device disposed) while it was being made.
+        if (this.disposed || !this.gpuTails.has(version)) { t.dispose(); return; }
+        this.gpuTails.set(version, t);
+      })
+      .catch((e) => console.warn('[gpu-audio] reverb tail stays on the CPU', e));
+  }
+
+  private dropGpuTail(version: number): void {
+    const t = this.gpuTails.get(version);
+    this.gpuTails.delete(version);
+    t?.dispose();
+  }
+
+  /** Where this reverb's current tail runs (debug / lab): 'gpu', 'cpu', or null for non-reverbs. */
+  gpuTailState(): Array<{ version: number; path: string; state: string; late: number; missed: number }> {
+    return [...this.gpuTails].map(([version, t]) => ({ version, path: t?.path ?? 'pending', state: t?.gpuState ?? 'pending', late: t?.stats.late ?? 0, missed: t?.stats.missed ?? 0 }));
+  }
 
   /** True once the Rust device is in the path (false while the Web Audio stand-in plays). */
   get live(): boolean { return this.node !== null; }
@@ -219,6 +264,7 @@ export class RustFxNode implements FxNode {
 
   dispose(): void {
     this.disposed = true;
+    for (const v of [...this.gpuTails.keys()]) this.dropGpuTail(v);
     this.fallback?.dispose();
     this.fallback = null;
     // Free the device's slot in the context's shared wasm instance.

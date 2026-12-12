@@ -244,6 +244,7 @@ impl Reverb {
     }
 }
 impl Device for Reverb {
+    fn conv(&mut self) -> Option<&mut ConvEngine> { Some(&mut self.eng) }
     fn set_param(&mut self, i: usize, v: f64) { self.p.set(i, v); }
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         let sr = self.sr;
@@ -290,6 +291,7 @@ fn space_ir(sr: f64, library: bool, up: &Upload, space: f64, size: f64, damp: f6
     (key, Ok(Box::new(SpaceGen::new(sp, sz, dp, wd, reverse, sr))))
 }
 impl Device for Spaces {
+    fn conv(&mut self) -> Option<&mut ConvEngine> { Some(&mut self.eng) }
     fn set_param(&mut self, i: usize, v: f64) { self.p.set(i, v); }
     fn ir_begin(&mut self, frames: usize, channels: usize) { self.up.begin(frames, channels, self.sr); }
     fn ir_write(&mut self, ch: usize, off: usize, data: &[f32]) { self.up.write(ch, off, data); }
@@ -336,6 +338,7 @@ impl Cosmos {
     }
 }
 impl Device for Cosmos {
+    fn conv(&mut self) -> Option<&mut ConvEngine> { Some(&mut self.eng) }
     fn set_param(&mut self, i: usize, v: f64) { self.p.set(i, v); }
     fn ir_begin(&mut self, frames: usize, channels: usize) { self.up.begin(frames, channels, self.sr); }
     fn ir_write(&mut self, ch: usize, off: usize, data: &[f32]) { self.up.write(ch, off, data); }
