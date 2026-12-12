@@ -17,12 +17,13 @@ import { IR_LIBRARY, irByIndex, getCachedIr, loadIr } from './irLibrary';
 import { ConvolverSlot } from '../../gpu/ConvolverSlot';
 import { AIRWINDOWS, AIRWINDOWS_COMPILED, AirwindowsNode, airwindowsType, type AirwindowsGroup } from './airwindows';
 import { AW_RUST_GROUPS } from './airwindowsCatalog.generated';
-import { withRust, loadPressing, type Pressing } from './rustFx';
+import { withRust, loadPressing, RUST_KINDS, type Pressing } from './rustFx';
 import { TUBE_AMPS, TUBE_CABS, TUBE_MICS, TUBE_PEDALS, pct, tenths, tubeAmpName, tubeAmpToAmpRig, tubeCabName, tubeMicName, tubePedalName } from './tubeAmp';
 import { RigRackDevice, RIG_MACROS, bindRigCatalog } from './rigRack';
 import { rigPresets, DEFAULT_RIG } from './rigPresets';
+import { MODULAR_FX, registerPressingModules } from '../../instruments/modular/fxDevice';
 
-export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows';
+export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows' | 'modular';
 
 export interface FxParamSpec {
   key: string;
@@ -62,6 +63,9 @@ export interface FxNode {
   gr?(): number;
   /** Tempo-synced devices (Gater, Beatmasher, synced LFOs) take the transport BPM here. */
   setTempo?(bpm: number): void;
+  /** Chora Modular: the instance's extra data (an edited ensemble). FxChainHost calls it when
+   *  `FxInstance.data` changes. */
+  setData?(data: unknown): void;
   /** Devices that come up asynchronously (worklet-hosted, e.g. Airwindows) resolve this once they
    *  are really in the signal path. An offline render awaits it before startRendering. */
   ready?(): Promise<void>;
@@ -107,6 +111,8 @@ export interface FxInstance {
   type: string;
   on: boolean;
   params: Record<string, number>;
+  /** Device data beyond numbers — a Chora Modular instance keeps its edited ensemble here. */
+  data?: Record<string, unknown>;
 }
 
 const fxUid = () => `fx${Math.random().toString(36).slice(2, 9)}`;
@@ -3312,6 +3318,10 @@ export const DEVICES: FxDescriptor[] = [
 // The Pressing on Rust: batch-1 devices run in rust/plajah-fx when the worklet is available, on the
 // Web Audio classes above otherwise (docs/chora/pressing-rust-port.md).
 for (const d of DEVICES) withRust(d);
+// Chora Modular: after withRust (it builds its own Rust node), and every Pressing device above
+// becomes a module an FX ensemble can patch.
+registerPressingModules(DEVICES, RUST_KINDS);
+DEVICES.push(MODULAR_FX);
 
 export const deviceByType = (type: string): FxDescriptor | undefined => DEVICES.find((d) => d.type === type);
 bindRigCatalog(deviceByType);
@@ -3386,7 +3396,7 @@ export class FxChainHost {
   readonly output: GainNode;
   private ctx: BaseAudioContext;
   // `params` = the last params pushed (serialized), so an unchanged device isn't re-set.
-  private live = new Map<string, { node: FxNode; type: string; params?: string }>();
+  private live = new Map<string, { node: FxNode; type: string; params?: string; data?: string }>();
   private bypass: GainNode;
   private bpm = 120;
   /** The wired order of active devices — a rewire only happens when THIS changes. */
@@ -3410,6 +3420,7 @@ export class FxChainHost {
 
   setChain(instances: FxInstance[]): void {
     this.lastInstances = instances.map((i) => ({ ...i, params: { ...i.params } }));
+    // (data is kept by reference: setData compares its JSON, and the doc replaces, never mutates, it)
     // Drop devices no longer present (or whose type changed at the same id).
     const wanted = new Set(instances.filter((i) => i.on).map((i) => i.id));
     for (const [id, entry] of [...this.live]) {
@@ -3433,6 +3444,10 @@ export class FxChainHost {
       // rebuild on every knob tick, so edits lagged and stuttered instead of following live.
       const sig = JSON.stringify(inst.params);
       if (entry.params !== sig) { entry.node.setParams(inst.params); entry.params = sig; }
+      if (entry.node.setData) {
+        const dsig = inst.data ? JSON.stringify(inst.data) : '';
+        if (entry.data !== dsig) { entry.node.setData(inst.data); entry.data = dsig; }
+      }
     }
     // Rewire only when the active devices or their order changed. Rewiring on every edit
     // disconnected the live chain mid-playback (clicks, and the scopes blinking out).

@@ -20,7 +20,10 @@ const ALL_KINDS = Object.fromEntries([...rustFxTs.match(/RUST_KINDS[^{]*\{([^}]*
 // mastering / spectra are master-bus devices outside the devices.ts catalog (fx/mastering.ts,
 // fx/spectraEq.ts); their parameter lists are checked on their own below.
 const MASTER_BUS = new Set(['mastering', 'spectra']);
-const KINDS = Object.fromEntries(Object.entries(ALL_KINDS).filter(([t]) => !MASTER_BUS.has(t)));
+// modular's descriptor is built from the ensemble library (instruments/modular/fxDevice.ts) and its
+// patch arrives as an upload; tests/choraModular.test.ts runs it through this wasm.
+const OUTSIDE = new Set(['modular']);
+const KINDS = Object.fromEntries(Object.entries(ALL_KINDS).filter(([t]) => !MASTER_BUS.has(t) && !OUTSIDE.has(t)));
 const masteringTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'mastering.ts'), 'utf8');
 const spectraTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'spectraEq.ts'), 'utf8');
 

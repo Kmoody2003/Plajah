@@ -2,11 +2,15 @@ import { rigPresets } from './rigPresets';
 
 // Curated factory starting points for every Pressing device. Presets describe musical intent,
 // not arbitrary knob snapshots: each bank spans subtle, assertive, and creative use.
+import { FX_GROUPS, macroParams } from '../../instruments/modular/ensembles';
+
 export interface FxPreset {
   id: string;
   name: string;
   description: string;
   params: Record<string, number>;
+  /** Shelf in the preset picker (the Modular device has many). */
+  group?: string;
 }
 
 const preset = (id: string, name: string, description: string, params: Record<string, number>): FxPreset => ({ id, name, description, params });
@@ -314,5 +318,13 @@ export const FX_PRESETS: Record<string, FxPreset[]> = {
 // so they live with the rack and are built on demand (they need the device catalog).
 let rigBank: FxPreset[] | null = null;
 const rigRackPresets = (): FxPreset[] => (rigBank ??= rigPresets().map((r) => ({ id: r.id, name: r.label, description: r.blurb, params: r.params })));
+
+// Chora Modular: every FX ensemble (starters + library) is a factory preset of the Modular device.
+// FX_GROUPS flattened is FX_ENSEMBLES, whose index is the device's Ensemble param.
+let ensembleIndex = 0;
+FX_PRESETS.modular = FX_GROUPS.flatMap((g) => g.ensembles.map((e) => ({
+  ...preset(`modular-${e.id}`, e.name, e.description ?? '', { ensemble: ensembleIndex++, mix: 1, output: 0, ...macroParams(e) }),
+  group: g.label,
+})));
 
 export const presetsForFx = (type: string): FxPreset[] => (type === 'rigrack' ? rigRackPresets() : FX_PRESETS[type] ?? []);

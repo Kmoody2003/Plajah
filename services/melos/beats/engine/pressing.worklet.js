@@ -82,6 +82,9 @@ class PressingProcessor extends AudioWorkletProcessor {
       if (!this.ready || !d) return;
       if (d.type === 'params') {
         for (let i = 0; i < d.values.length; i++) this.x.fx_set_param(this.h, i, d.values[i]);
+      } else if (d.type === 'param') {
+        // One parameter by index (Chora Modular's module parameters live past the descriptor's).
+        this.x.fx_set_param(this.h, d.index | 0, d.value);
       } else if (d.type === 'tempo') {
         this.x.fx_set_tempo(this.h, d.bpm);
       } else if (d.type === 'ir') {

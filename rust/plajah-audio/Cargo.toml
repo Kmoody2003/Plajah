@@ -18,3 +18,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[dependencies]
+# Chora Modular's graph runtime: an ensemble loaded with pa_modular_load replaces the voice engine.
+plajah-modular = { path = "../plajah-modular" }

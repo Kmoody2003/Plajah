@@ -14,6 +14,7 @@ pub mod devices;
 pub mod dsp;
 pub mod dynamics;
 pub mod master;
+pub mod modular;
 pub mod slicer;
 pub mod tube_amp;
 pub mod pitch;
@@ -42,9 +43,10 @@ use master::*;
 use devices::*;
 use tube_amp::*;
 use pitch::*;
+use modular::{ModularFx, MODULAR_PARAMS};
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 7; // 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert), pitch (48)
+pub const ABI_VERSION: u32 = 8; // 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert), pitch (48); 8: Chora Modular ensembles (kind 60)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.
@@ -101,6 +103,9 @@ pub const KINDS: &[(u32, &str, u32)] = &[
     (47, "tubeamp", TUBEAMP_PARAMS as u32),
     // Harmonizer pitch shifter for the rig rack (pitch.rs).
     (48, "pitch", PITCH_PARAMS as u32),
+    // Chora Modular (modular.rs): an FX ensemble; its patch arrives through the IR upload path.
+    // 49..59 are left for sibling devices.
+    (60, "modular", MODULAR_PARAMS as u32),
 ];
 
 pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
@@ -154,6 +159,7 @@ pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
         46 => Box::new(Spectra::new(sr)),
         47 => Box::new(TubeAmp::new(sr)),
         48 => Box::new(Pitch::new(sr)),
+        60 => Box::new(ModularFx::new(sr)),
         _ => return None,
     })
 }
