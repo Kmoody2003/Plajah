@@ -242,7 +242,9 @@ import { createPlaythroughKit } from '../../../playkit/playthrough';
 import { APEX_PLAYTHROUGH } from '../../../playkit/playthrough/scripts/apex';
 
 // Playthrough tutorial + telemetry (playkit/playthrough, docs/GAME_TELEMETRY.md). region.html is the shipped page.
-const play = createPlaythroughKit({ game: 'apex-elohim', script: APEX_PLAYTHROUGH, build: 'web', mode: 'free_roam', perf: { tier: () => localStorage.getItem('apex.tier') ?? undefined } });
+// the render backend three actually runs on: WebGPURenderer drops to its WebGL2 backend when the browser has no WebGPU device (set after init)
+let apexBackend: 'webgpu' | 'webgl2-fallback' | 'webgl2' = 'webgl2';
+const play = createPlaythroughKit({ game: 'apex-elohim', script: APEX_PLAYTHROUGH, build: 'web', mode: 'free_roam', perf: { tier: () => localStorage.getItem('apex.tier') ?? undefined, backend: () => apexBackend } });
 let playCoachTried = false, playDriveM = 0, playDriveSec = 0;
 
 const BASE = '/games/apex/region/';
@@ -295,6 +297,38 @@ queueMicrotask(() => { (window as unknown as { setTod: (k: string) => void }).se
 if (!USE_WEBGPU) initKTX2(renderer);
 
 const scene = new THREE.Scene();
+// north-star gate: three's render() walks the whole scene graph (25k objects) for its world matrices on every scene render, and a frame has several:
+// the main pass, the shadow map (rendered inside the main pass) and a car-probe face. Within one main render the matrices are already fresh, so the
+// nested shadow render reuses them; a probe face reuses last frame's (a reflection a frame old). ?matdedupe=0 / regionViewer.matDedupe(on): the A/B.
+let matDedupeOn = !location.search.includes('matdedupe=0');
+let sceneMatrixMode: 'auto' | 'once' | 'skip' = 'auto', sceneMatrixDone = false;
+{
+  const sceneUpdateMatrixWorld = scene.updateMatrixWorld.bind(scene);
+  scene.updateMatrixWorld = (force?: boolean): void => {
+    if (force || sceneMatrixMode === 'auto') { sceneUpdateMatrixWorld(force); return; }
+    if (sceneMatrixMode === 'skip' || sceneMatrixDone) return;
+    sceneUpdateMatrixWorld(); sceneMatrixDone = true;
+  };
+}
+/** run one scene render (or a chain that renders the scene several times) with the matrix walk deduplicated */
+/**
+ * A throw inside renderer.render skips its own clean-up: the call depth stays raised, and the render context, object functions, target and MRT stay those
+ * of the pass that failed. Each later frame then got a render context it had never seen (the depth is part of the key), so every object built a new
+ * render object, every frame, and none were freed: frames of seconds and a heap that only grew. Put the top-level state back.
+ */
+function resetRendererAfterThrow(): void {
+  const r = renderer as unknown as { _callDepth?: number; _currentRenderContext?: unknown; _currentRenderObjectFunction?: unknown; _handleObjectFunction?: unknown; _renderObjectDirect?: unknown; setMRT?: (m: null) => void };
+  r._callDepth = -1;
+  r._currentRenderContext = null;
+  r._currentRenderObjectFunction = null;
+  r._handleObjectFunction = r._renderObjectDirect;
+  try { renderer.setRenderTarget(null); r.setMRT?.(null); } catch { /* the device is gone: nothing to put back */ }
+}
+const withSceneMatrices = <T>(mode: 'once' | 'skip', fn: () => T): T => {
+  if (!matDedupeOn) return fn();
+  sceneMatrixMode = mode; sceneMatrixDone = false;
+  try { return fn(); } finally { sceneMatrixMode = 'auto'; }
+};
 frameProfiler.scene = scene;
 // Mount Plajah Motorsport: Apex onto the unified Playkit engine registry, supercar suspension spec,
 // live L2 SH9 GI probes, district LocalLookVolumes & clustered light manager
@@ -9729,6 +9763,26 @@ async function boot(): Promise<void> {
     try {
       await (renderer as unknown as THREE_GPU.WebGPURenderer).init();
       webgpuReady = true;
+      apexBackend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend ? 'webgpu' : 'webgl2-fallback';
+      // Instanced meshes with few instances get their matrices from a per-mesh uniform buffer whose id three writes into the shader text, so every
+      // InstancedMesh compiled its own program and pipeline (the city's instanced parts alone: hundreds per streamed cell, again for the probe and
+      // shadow passes), which froze the page for seconds at a time and kept the heap growing. With no uniform-buffer room the matrices come in as
+      // instanced vertex attributes, which name themselves by build order: one shader per material and vertex layout. ?instubo=1 puts three's default back.
+      if (apexBackend === 'webgpu' && !location.search.includes('instubo=1')) {
+        const caps = (renderer as unknown as { backend?: { capabilities?: { getUniformBufferLimit?: () => number } } }).backend?.capabilities;
+        if (caps?.getUniformBufferLimit) caps.getUniformBufferLimit = () => 0;
+      }
+      // three r184's NodeMaterialObserver remembers which texture each material slot held and reads `.isTexture` on the slot again each frame: setting a
+      // slot back to null (the live car probe's release when the tier drops off high, any map that is cleared) threw mid-render. A cleared slot is a change.
+      if (apexBackend === 'webgpu') {
+        const obs = (THREE_GPU as unknown as { NodeMaterialObserver?: { prototype: { equals: (...a: unknown[]) => boolean; __apexSafe?: boolean } } }).NodeMaterialObserver?.prototype;
+        if (obs && !obs.__apexSafe) {
+          const equals = obs.equals;
+          obs.equals = function (this: unknown, ...a: unknown[]): boolean { try { return equals.apply(this, a); } catch { return false; } };
+          obs.__apexSafe = true;
+        }
+      }
+      if (apexBackend !== 'webgpu') console.warn('[apex-webgpu] no WebGPU device in this browser: running on WebGL2 (fallback)');
       // Probe real WebGPU GPUDevice.adapterInfo + Snapdragon/Adreno SoC + WebNN/Hexagon NPU + thermal headroom
       const gpuDetect = await detectWebGpuTierAsync(renderer, TV_MODE);
       mobileProfile = gpuDetect.mobileProfile;
@@ -9746,7 +9800,8 @@ async function boot(): Promise<void> {
       installMobileViewportStandard({ governor: thermalGovernor, gameId: 'apex-elohim', lockLandscapeInApp: true });
 
       const resolvedTier = TIER_PINNED ? gpuDetect.tier : mobileProfile.perfTier;
-      applyPerfTier(resolvedTier);
+      // three's WebGL2 fallback costs far more CPU per draw than WebGPU: an unpinned tier does not start on high there
+      applyPerfTier(!TIER_PINNED && apexBackend !== 'webgpu' && resolvedTier === 'high' ? 'mid' : resolvedTier);
       if (perfTier !== 'high' && !explicitScale) {
         renderScale = mobileProfile.gpu.internalScaleStart;
       }
@@ -10434,7 +10489,7 @@ async function boot(): Promise<void> {
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); cineIdx = i % cineShots.length; cineT = 1.2; };
   (window as any).vegStats = () => vegetation?.stats;
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; } };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -11344,7 +11399,7 @@ function frame(now: number): void {
     if (vegetation?.group) hideList.push(vegetation.group);
     if (grassField?.group) hideList.push(grassField.group);
     const probeAt = replay.active ? driving.car.position : driving.pos;               // the replayed car, not where the live one was parked
-    if (carProbe.step(renderer, scene, probePos.set(probeAt.x, driving.car.position.y + 1.1, probeAt.z), hideList)) {
+    if (withSceneMatrices(frameNo > 2 ? 'skip' : 'once', () => carProbe!.step(renderer, scene, probePos.set(probeAt.x, driving!.car.position.y + 1.1, probeAt.z), hideList))) {
       carProbe.apply(driving.car, 0.85);
       carProbe.apply(aiGroup, 0.85);
       carProbe.apply(trafficGroup, 0.78);
@@ -11442,9 +11497,9 @@ function frame(now: number): void {
     const wAny = window as unknown as { __webgpuErrLogged?: boolean; __webgpuPostDisabled?: boolean };
     try {
       if (webgpuPost && fxOn && !mapMode && !wAny.__webgpuPostDisabled) {
-        webgpuPost.render();
+        withSceneMatrices('once', () => webgpuPost!.render());
       } else {
-        renderer.render(scene, camera);
+        withSceneMatrices('once', () => renderer.render(scene, camera));
       }
     } catch (err) {
       if (!wAny.__webgpuErrLogged) {
@@ -11452,10 +11507,11 @@ function frame(now: number): void {
         console.error('[apex-webgpu] frame render error:', err instanceof Error ? (err.stack || err.message) : err);
         sanitizeObjectForWebGPU(scene);
       }
+      resetRendererAfterThrow();
       if (webgpuPost && fxOn && !mapMode && !wAny.__webgpuPostDisabled) {
         wAny.__webgpuPostDisabled = true;
         console.warn('[apex-webgpu] post pipeline failed; falling back to direct WebGPU render');
-        try { renderer.render(scene, camera); } catch { /* ignore */ }
+        try { renderer.render(scene, camera); } catch { resetRendererAfterThrow(); }
       }
     }
   } else if (composer && fxOn) {

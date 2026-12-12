@@ -35,8 +35,10 @@ const CAR = [
 const want = (id) => !only.length || only.includes(id);
 const AB = args.includes('--ab');                                                       // car shots twice per pose: live probe off, then on
 
-// a persistent profile (PROFILE_DIR) keeps Dawn's compiled pipelines between runs: a fresh profile spends minutes compiling the world's shaders
-const ctx = await chromium.launchPersistentContext(path.resolve(process.env.PROFILE_DIR || 'D:/plajah-tmp/northstar/profile'), {viewport: {width: W, height: H}, args: ['--mute-audio', '--enable-unsafe-webgpu', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist',
+// a persistent profile (PROFILE_DIR) keeps Dawn's compiled pipelines between runs: a fresh profile spends minutes compiling the world's shaders.
+// channel 'chromium' = Chromium's new headless mode: Playwright's default headless shell cannot create a WebGPU device on Windows (dxil.dll
+// fails to load), so three silently fell back to its WebGL2 backend there. env.webgpu below reads the live backend, not the renderer class.
+const ctx = await chromium.launchPersistentContext(path.resolve(process.env.PROFILE_DIR || 'D:/plajah-tmp/northstar/profile-wgpu'), {channel: 'chromium', viewport: {width: W, height: H}, args: ['--mute-audio', '--enable-unsafe-webgpu', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist',
   '--force_high_performance_gpu', '--use-webgpu-power-preference=default-high-performance']});
 const page = ctx.pages()[0] || await ctx.newPage();
 const errors = []; page.on('pageerror', (e) => errors.push(String(e).slice(0, 300))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
@@ -44,7 +46,7 @@ await page.goto(`${process.env.APEX_URL || 'http://127.0.0.1:4377'}/region.html?
 await page.waitForFunction(() => window.regionViewer && window.refScenes, null, {timeout: 400000, polling: 1000});
 const env = await page.evaluate(async () => {
   const a = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'});
-  return {tier: window.regionViewer.perfTier(), webgpu: !!window.regionViewer.renderer.isWebGPURenderer, adapter: a?.info ? `${a.info.vendor} ${a.info.architecture}` : 'n/a', dpr: devicePixelRatio, ua: navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0]};
+  return {tier: window.regionViewer.perfTier(), webgpu: !!window.regionViewer.renderer.backend?.isWebGPUBackend, adapter: a?.info ? `${a.info.vendor} ${a.info.architecture}` : 'n/a', dpr: devicePixelRatio, ua: navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0]};
 });
 log('loaded', env);
 await page.waitForTimeout(8000);

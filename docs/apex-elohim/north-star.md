@@ -186,7 +186,7 @@ Payoff is how much of every frame a pillar changes and how many scorecard points
 
 | Order | Pillar | Payoff | Effort | Moves | Notes |
 |---|---|---|---|---|---|
-| **gate** | **CPU render submission** | unlocks all | M-L | perf 33 → 70+ | Nothing below fits the 16.7 ms budget while render submit is 50+ ms.<br>Fixes: merge static batches per material in streamed cells; fewer distinct materials; `RenderBundle`s for static districts; cheaper per-object updates.<br>Runs alongside the visual pillars and gates shipping them. |
+| **gate** | **CPU render submission** | unlocks all | M-L | perf 33 → 70+ | **In progress, see section 6.** Fixed so far: a render error that froze the page and grew the heap after a tier drop; one shader per instanced mesh; the scene's matrix walk ran 3× per frame (−11 ms render CPU).<br>Still over budget: about 730 draws a frame, about 63 ms `renderer.render` CPU on real WebGPU, parked.<br>Next: freeze static matrices (city, terrain, forest), instance traffic-car parts (182 draws), merge sim-layer and furniture batches per cell (346 + 178 draws), `RenderBundle`s for static districts. |
 | 1 | **Car paint + live reflections** | very high (a car is in every frame) | S | 3, 4 | **Built on this branch**, see section 5. |
 | 2 | Grade + temporal AA | high (whole frame) | S-M | 9, 6, 2 | Pull saturation back to the reference (+0.1-0.3 today: LUT strength, vibrance).<br>Velocity MRT, then TRAA instead of FXAA (kills foliage and fence shimmer), then per-object motion blur from the same velocities. |
 | 3 | Sun, sky and shadow contrast | high | M | 1, 2 | Make `clear` read as clear.<br>Cloud panoramas with lit and shadowed sides per time of day.<br>Rebalance Apex's sun against the Playkit GI (Apex-side multipliers, not the shared default).<br>Longer far shadow cascade at golden hour. |
@@ -254,13 +254,79 @@ Interleaved in one page at the side pose, off/on three times each, about 120 fra
 - Adapter check, the same launch flags on a blank page:
   - WebGPU: "nvidia | lovelace".
   - WebGL: "ANGLE (NVIDIA GeForce RTX 4070 Laptop GPU, D3D11)".
-  - So these are RTX numbers, not the Arc's.
+  - So these are RTX numbers, not the Arc's. **Correction:** that check ran on a localhost page, but the A/B ran in Playwright's headless shell, which cannot create a WebGPU device on Windows (`requestDevice` fails loading dxil.dll). Three's WebGPURenderer then falls back to WebGL2 without saying so, so this table is the RTX on the WebGL2 backend. See section 6 for real-WebGPU numbers and the renderer label fix.
 - Frame times are quantised to vsync steps (16.7 / 33.3 / 50 ms).
 - **The high tier is still far over the 16.7 ms budget with or without the probe.** The cause is CPU render submission (the "gate" row in section 4), and this pillar does not change that.
 
 ### Known gaps
+- **Fixed since, in section 6:** on WebGPU, releasing the probe when the tier dropped off high threw inside three's material observer, and that froze the page and grew the heap. The cost table above ran in the WebGL2 fallback, where the bug doesn't occur.
 - The rear three-quarter pose (`car-rear34`) hangs the headless page at screenshot time, at a camera close behind the car. Two runs stalled there, so it has no A/B; worth a look with the gate work.
 - The live probe is high-tier only. Medium keeps the sky-only paint until the CPU budget allows more.
+
+## 6. Gate: CPU render submission (in progress)
+
+All numbers in this section are on real WebGPU on the RTX 4070 (adapter "nvidia lovelace"), `?tier=high`, 1080p, free roam at the golden-hour start, parked unless noted.
+- They come from new headless Chromium (`channel: 'chromium'`). The scripts now use it, and they log `renderer.backend.isWebGPUBackend` so a silent fallback shows up.
+- The machine was shared with other sessions: CPU load 10-45% during the runs, 4-5 GB RAM free.
+
+### Renderer label now tells the truth
+- `performance.ts` read the adapter before `renderer.init()`, so a browser that fell back to WebGL2 still showed "WebGPU · lovelace". It now reads `renderer.backend.isWebGPUBackend` after init and shows **"WebGL2 (fallback)"** when it fell back.
+- `region.ts` sets `apexBackend` from the same check. A fallback no longer auto-picks the high tier (it gets mid unless the tier is pinned with `?tier=`).
+- The 30-second `perf` telemetry event carries `backend` (`webgpu` / `webgl2-fallback` / `webgl2`), rolled up as `backend.*` in the admin dashboard.
+
+### Where a frame goes (before this work)
+- **Draws:** about 730 per frame. Main pass about 690:
+  - sim-layer 346, traffic cars 182 (6 meshes each), furniture 178, city 81, terrain 78, air 58, player car 53, forest 50.
+  - Shadow about 17 (re-rendered on about 1 frame in 5 when parked). Probe about 12.
+- **Scene size:** 25-29k objects, about 14k with `matrixAutoUpdate`; 540-600 visible materials.
+- **CPU profile:** main render 49%, of which shadow 12%.
+  - `updateMatrixWorld` self 12.5%: three walks the whole scene graph inside every `renderer.render`, so the main, shadow and probe passes each walked it.
+  - Bindings `updateGroup` 9%, `_projectObject` 4-6%, vegetation 6%, car probe 6%.
+
+### Fix 1: the page froze and the heap grew after the first tier drop (the "14 MB/s heap")
+- **What players saw:** after 1-2 minutes on the high tier, a run went from about 13 fps to one frame every 5 s and never recovered. Meanwhile `performance.memory` climbed about 14 MB/s.
+- **What the heap actually was:**
+  - Forced-GC live heap, parked: 599 → 671 MB in 3 minutes, so about 0.4 MB/s of real retention.
+  - The rest of the 14 MB/s was garbage waiting for collection (`performance.memory` read 2.7-3.1 GB against about 630 MB live).
+  - The retained part was all three's render state: render objects, bindings and node graphs. Apex had no unbounded buffer of its own.
+- **Cause, in three steps:**
+  1. The frame governor drops the tier from high to mid when frames run long. That turns off pillar 1's live car probe, and `CarProbe.release()` sets the paint's `envMap` back to `null`.
+  2. In three r184, `NodeMaterialObserver` remembers that slot as a texture and reads `.isTexture` on it every frame. On `null` it throws, mid-render.
+  3. A throw inside `renderer.render` skips three's clean-up: the call depth stays raised, and the render target, MRT and render context stay those of the failed pass. Apex then turned the post pipeline off and drew directly, still inside the broken state, so every later frame threw too.
+- **Why that froze the page and leaked:** the call depth is part of three's render-context key. Each frame got a brand-new context (logged: 4 new contexts per 20 s window, depth 5, 6, 7 … 22). Every object then built a new render object for it, about 2,450 per window, and none of the old ones were ever freed.
+- **Fix:**
+  - `NodeMaterialObserver.prototype.equals` is wrapped so that a cleared slot counts as a change instead of a throw. This covers any code that clears a map, not just the probe.
+  - The frame loop's catch calls `resetRendererAfterThrow()`, which puts back the call depth, render context, object functions, render target and MRT. One bad frame can no longer poison the frames after it.
+- **After:** same run, the tier dropped high → mid → low at 100-120 s with 0 render errors, the post pipeline still on and the call depth at rest. The page kept 11-13 fps throughout, against 4 frames per 20 s before.
+- **Heap, 3 minutes driving (W held), forced GC every 30 s:** 631, 632, 632, 633, 632, 633, 633 MB. Flat, within 2 MB.
+
+### Fix 2: one shader per instanced mesh
+- **Cause:** three r184 gives an `InstancedMesh` with few instances its matrices through a per-mesh uniform buffer, and writes that buffer's id into the shader text (`NodeBuffer_926865` vs `NodeBuffer_929245`). So every instanced city part (`city/generic/*`) compiled its own shader program and pipeline, and did it again for the probe and shadow passes.
+- **Measured:** in the window after streaming, 630 new shader programs and 579 pipelines in 20 s, with one shared city material compiling 81 times. The page drew 24 frames in that window.
+- **Fix:** on the WebGPU backend, `getUniformBufferLimit()` returns 0, so instance matrices come in as instanced vertex attributes. Those name themselves by build order, so it's one shader per material and vertex layout. `?instubo=1` restores three's default.
+- **After:** the same window has 53 programs and 52 pipelines (−91%), and steady state 0-12 per window.
+
+### Fix 3: the scene's matrix walk ran once per pass
+- `region.ts` wraps `scene.updateMatrixWorld`: the post/main render walks it once per frame, and the probe pass (whose cube camera updates itself) skips it.
+- **A/B in one page, alternating rounds, parked:** `renderer.render` CPU 74.2 / 74.5 / 72.7 ms off vs 63.5 / 62.1 ms on (**−11 ms, −15%**). Frame median 100 → 83 ms (vsync-quantised).
+- `?matdedupe=0` or `regionViewer.matDedupe(false)` turns it off.
+
+### Before → after so far
+
+| | Before | After |
+|---|---|---|
+| Draws per frame | about 730 | about 730 (no batching yet) |
+| `renderer.render` CPU, parked | 74 ms | 63 ms |
+| Frame median, parked | 100 ms | 83 ms |
+| After the first tier drop | 1 frame per 5 s, never recovers | 11-13 fps, no errors |
+| Live heap over 3 min | +72 MB (parked) | +2 MB (driving) |
+| New pipelines, first window after streaming | 579 | 52 |
+
+**Still far over the 16.7 ms budget.** Next, in order:
+1. Freeze static matrices: extend `MatrixFreezer` from furniture to city, terrain and forest (about 14k auto-updating objects today).
+2. Instance traffic-car parts across cars (182 draws → about 6 per variant).
+3. Merge sim-layer and furniture static batches per cell and material (346 + 178 draws).
+4. `RenderBundle`s for static districts.
 
 ## How to re-run
 
