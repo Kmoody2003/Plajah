@@ -25,7 +25,7 @@
 
 import {
   getAudioCtx, resumeAudioCtx, meterRegistry, EQ_BANDS,
-  getMasterInput, getFxSends, needsCors, makeHeldMeter, getGroupInput, groupIndex,
+  getMasterInput, getFxSends, needsCors, makeHeldMeter, getGroupInput, groupIndex, routeStrip, adoptStripDest,
 } from './audioGraph';
 import { resolveMediaSource } from './mediaSource';
 import { putBytes } from './mediaStore';
@@ -324,6 +324,7 @@ function getTrackBus(trackId: string): TrackBus | null {
   if (fx) { gain.connect(sendR); sendR.connect(fx.reverbSend); gain.connect(sendD); sendD.connect(fx.delaySend); }
   const bus: TrackBus = { input, eq, comp, mk, insertHost, pan, gain, analyser, sendR, sendD, meterBuf: new Float32Array(analyser.fftSize), dest: master };
   trackBuses.set(trackId, bus);
+  adoptStripDest(bus, analyser, pan, master, () => getMasterInput());
   // this bus owns the track's meter from now on (created lazily — register here, not at start)
   meterRegistry.set(trackId, makeHeldMeter(() => {
     try { bus.analyser.getFloatTimeDomainData(bus.meterBuf); let p = 0; for (let i = 0; i < bus.meterBuf.length; i++) { const a = Math.abs(bus.meterBuf[i]); if (a > p) p = a; } return p; } catch { return 0; }
@@ -335,11 +336,9 @@ function applyTrack(bus: TrackBus, ts: any) {
   applyBand(bus.eq, ts?.eq);
   applyComp(bus.comp, bus.mk, ts?.comp);
   bus.insertHost.setChain(Array.isArray(ts?.inserts) ? ts.inserts : []);
-  // Route to a group submix bus (A–D) when assigned, else straight to the master.
+  // Route to a group submix bus (A–D), the 3D field (immersive on) or the master; pan with it.
   const gi = groupIndex(ts?.group);
-  const want = (gi >= 0 ? getGroupInput(gi) : null) || getMasterInput();
-  if (want && want !== bus.dest) { try { bus.analyser.disconnect(bus.dest); } catch { /* */ } try { bus.analyser.connect(want); bus.dest = want; } catch { /* */ } }
-  if (bus.pan) bus.pan.pan.value = clamp(ts?.pan || 0, -1, 1);
+  routeStrip(bus, bus.analyser, bus.pan, ts, () => (gi >= 0 ? getGroupInput(gi) : null) || getMasterInput());
   const muted = !!ts?.mute;
   bus.gain.gain.value = muted ? 0 : Math.max(0, ts?.vol == null ? 1 : ts.vol);
   bus.sendR.gain.value = muted ? 0 : clamp(ts?.sendReverb || 0, 0, 1);

@@ -9,8 +9,9 @@ import {
   meterRegistry, setMasterGain, setMasterLimiter, masterReduction, setMasterInserts, masterMeterTap,
   setMasterEq, setMasterMastering, setGroupInserts,
   audioEngineInfo, listOutputDevices, setOutputDevice, setOutputChannels, resumeAudioCtx,
-  setReverb, setDelay, REVERB_PRESETS,
+  setReverb, setDelay, REVERB_PRESETS, setImmersive, immersiveInfo,
 } from "../../services/fabula/audioGraph";
+import { IMMERSIVE_ROOMS, IMMERSIVE_DEFAULTS, spatialFromTrack } from "../../services/audio/immersive/ImmersiveBus";
 import { ERA_PROFILES, ENGINEERS, defaultMastering, applyEra, eraById, defaultSpectra } from "../../services/fabula/audioFx";
 import MeterBridge from "../shared/MeterBridge";
 import AnalogFX from "./AnalogFX";
@@ -44,7 +45,30 @@ const EQ3 = [{ i: 0, label: "LO" }, { i: 2, label: "MID" }, { i: 4, label: "HI" 
 // Plajah-toned channel tab colors, cycled per strip (Bitwig-style multi-color channels).
 const TAB_COLORS = ["#f97316", "#00A3FF", "#22c55e", "#a855f7", "#ffcf33", "#ff6b9d"];
 
-function ChannelStrip({ tr, ts, onPatch, midiLearnId, onMidiLearn, tab, selected, onSelect }) {
+// 3D placement knobs (immersive mix on): azimuth, height, distance. Double-click resets.
+function SpatialKnobs({ ts, onPatch }) {
+  const sp = spatialFromTrack(ts);
+  const put = (k, v) => onPatch({ spatial: { ...(ts.spatial || {}), [k]: v } });
+  const azLabel = sp.az === 0 ? "front" : Math.abs(sp.az) >= 179 ? "behind" : `${Math.round(Math.abs(sp.az))}° ${sp.az > 0 ? "L" : "R"}`;
+  return (
+    <div className="mctop" style={{ minHeight: 0 }}>
+      <div className="mcknob" title={`Direction ${azLabel} (0 = front, ±180 = behind)`}>
+        <input type="range" min="-180" max="180" step="5" value={-sp.az} onChange={(e) => put("az", -parseFloat(e.target.value))} onDoubleClick={() => put("az", undefined)} />
+        <span>DIR</span>
+      </div>
+      <div className="mcknob" title={`Height ${Math.round(sp.el)}°`}>
+        <input type="range" min="-30" max="90" step="5" value={sp.el} onChange={(e) => put("el", parseFloat(e.target.value))} onDoubleClick={() => put("el", 0)} />
+        <span>HGT</span>
+      </div>
+      <div className="mcknob" title={`Distance ${sp.dist.toFixed(1)} m`}>
+        <input type="range" min="0.5" max="30" step="0.5" value={sp.dist} onChange={(e) => put("dist", parseFloat(e.target.value))} onDoubleClick={() => put("dist", 2)} />
+        <span>DIST</span>
+      </div>
+    </div>
+  );
+}
+
+function ChannelStrip({ tr, ts, onPatch, midiLearnId, onMidiLearn, tab, selected, onSelect, immersive }) {
   const vol = ts.vol == null ? 1 : ts.vol, pan = ts.pan || 0;
   const eq = ts.eq || [0, 0, 0, 0, 0];
   const comp = ts.comp || {};
@@ -74,7 +98,8 @@ function ChannelStrip({ tr, ts, onPatch, midiLearnId, onMidiLearn, tab, selected
           <span>DLY</span>
         </div>
       </div>
-      <div className="mcpan" title={`Pan ${pan === 0 ? "C" : pan < 0 ? "L" + Math.round(-pan * 100) : "R" + Math.round(pan * 100)}`}>
+      {immersive && !ts.group && <SpatialKnobs ts={ts} onPatch={onPatch} />}
+      <div className="mcpan" style={immersive && !ts.group ? { display: "none" } : undefined} title={`Pan ${pan === 0 ? "C" : pan < 0 ? "L" + Math.round(-pan * 100) : "R" + Math.round(pan * 100)}`}>
         <input type="range" min="-1" max="1" step="0.02" value={pan} onChange={(e) => onPatch({ pan: parseFloat(e.target.value) })} onDoubleClick={() => onPatch({ pan: 0 })} />
       </div>
       <div className="mcfaderrow">
@@ -131,6 +156,16 @@ export default function MixConsole({ audioTracks, trackSettings, setTrackSetting
   useEffect(() => { setMasterInserts(trackSettings?.master?.inserts || []); /* eslint-disable-next-line */ }, [masterInsertsKey]);
   // Master "Pressing" (Era × Engineer mastering chain) + surgical Spectra EQ.
   const masterMastering = trackSettings?.master?.mastering || null;
+  // Immersive (3D) mix: headphone binaural from a computed head, room tail on the GPU.
+  const immCfg = trackSettings?.master?.immersive || {};
+  const setImm = (p) => setTrackSetting("master", { immersive: { ...IMMERSIVE_DEFAULTS, ...immCfg, ...p } });
+  useEffect(() => { setImmersive(immCfg); /* eslint-disable-next-line */ }, [JSON.stringify(immCfg)]);
+  const [immPath, setImmPath] = useState("off");
+  useEffect(() => {
+    if (!immCfg.on) { setImmPath("off"); return; }
+    const t = setInterval(() => setImmPath(immersiveInfo().roomPath), 1000);
+    return () => clearInterval(t);
+  }, [immCfg.on]);
   const masterEqState = trackSettings?.master?.eq || null;
   useEffect(() => { if (masterMastering) setMasterMastering(masterMastering); /* eslint-disable-next-line */ }, [JSON.stringify(masterMastering)]);
   useEffect(() => { if (masterEqState) setMasterEq(masterEqState); /* eslint-disable-next-line */ }, [JSON.stringify(masterEqState)]);
@@ -205,7 +240,7 @@ export default function MixConsole({ audioTracks, trackSettings, setTrackSetting
         {audioTracks.map((tr, i) => (
           <ChannelStrip key={tr.id} tr={tr} ts={trackSettings?.[tr.id] || {}} tab={TAB_COLORS[i % TAB_COLORS.length]}
             onPatch={(p) => setTrackSetting(tr.id, p)} midiLearnId={midiLearnId} onMidiLearn={learn}
-            selected={selTrack === tr.id} onSelect={() => setSelTrack(tr.id)} />
+            selected={selTrack === tr.id} onSelect={() => setSelTrack(tr.id)} immersive={!!immCfg.on} />
         ))}
         {!audioTracks.length && <div className="dim small" style={{ padding: 12 }}>No audio tracks. Add one from the timeline (+ AUDIO), or drop music/dialogue on A1/A2.</div>}
         {/* MASTER */}
@@ -237,6 +272,28 @@ export default function MixConsole({ audioTracks, trackSettings, setTrackSetting
           return <button key={g} className={`minibtn ${selTrack === `group:${g}` ? "on" : ""}`} onClick={() => setSelTrack(`group:${g}`)} title={`Edit BUS ${g} insert FX`}>BUS {g}{n ? ` · ${n}` : ""}</button>;
         })}
         <span className="dim small">Add FX to a bus to process every track routed to it.</span>
+      </div>
+      {/* Immersive 3D mix — every track not on a group bus is placed around the listener */}
+      <div className="btnrow" style={{ gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <span className="lbl" title="Immersive mix for headphones: tracks placed in 3D around you">3D MIX</span>
+        <button className={`minibtn ${immCfg.on ? "on" : ""}`} onClick={() => setImm({ on: !immCfg.on })}
+          title="Place every track in a 3D sound field and hear it on headphones (pan becomes direction)">{immCfg.on ? "ON" : "OFF"}</button>
+        {immCfg.on && (
+          <>
+            <select className="sel" value={immCfg.order || IMMERSIVE_DEFAULTS.order} onChange={(e) => setImm({ order: parseInt(e.target.value, 10) })} title="Ambisonic order: higher = sharper placement">
+              <option value={1}>Order 1</option><option value={2}>Order 2</option><option value={3}>Order 3</option>
+            </select>
+            <select className="sel" value={immCfg.room || IMMERSIVE_DEFAULTS.room} onChange={(e) => setImm({ room: e.target.value })} title="3D room around the listener">
+              <option value="off">No room</option>
+              {Object.entries(IMMERSIVE_ROOMS).map(([k, r]) => <option key={k} value={k}>{r.label}</option>)}
+            </select>
+            <div className="mcknob" style={{ width: 90 }} title={`Room level ${Math.round((immCfg.wet ?? IMMERSIVE_DEFAULTS.wet) * 100)}%`}>
+              <input type="range" min="0" max="1" step="0.02" value={immCfg.wet ?? IMMERSIVE_DEFAULTS.wet} onChange={(e) => setImm({ wet: parseFloat(e.target.value) })} />
+            </div>
+            <span className="dim small" title="Where the room's long tail is computed">room on {immPath === "gpu" ? "GPU" : immPath === "cpu" ? "CPU" : "—"}</span>
+          </>
+        )}
+        <span className="dim small">Headphones. Tracks routed to a group bus stay stereo. Bakes into the export.</span>
       </div>
       {/* hardware output routing */}
       <div className="btnrow" style={{ gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
