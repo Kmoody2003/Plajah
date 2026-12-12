@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false,
+    "types": [
+      "node",
+      "vite/client",
+      "@webgpu/types"
+    ]
+  },
+  "include": [
+    "services/melos/beats/fx/tubeAmp.ts",
+    "services/melos/beats/fx/rigRack.ts",
+    "services/melos/beats/fx/rigPresets.ts",
+    "components/melos/beats/project/RigRackEditor.tsx",
+    "components/melos/beats/project/FxRack.tsx",
+    "tests/rigRack.test.ts",
+    "labs/rig-rack/main.tsx"
+  ]
+}

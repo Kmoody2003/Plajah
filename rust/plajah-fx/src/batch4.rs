@@ -56,6 +56,11 @@ impl Ad {
         self.x1 = x; self.f1 = fx;
         y
     }
+    /// The curve changed (a new amp or pedal): re-take the held antiderivative from the new curve,
+    /// or the next difference quotient mixes two curves over one tiny step — a near-full-scale
+    /// click whenever a rig changes on a playing track.
+    #[inline]
+    pub(crate) fn rebase<C: Curve>(&mut self, c: &C) { if self.primed { self.f1 = c.big(self.x1); } }
 }
 
 /// devices.ts clipCurve / mastering.ts makeDriveCurve: normalised, DC-free biased tanh with an
@@ -209,7 +214,7 @@ pub struct AmpRig {
     resonance: Svf, presence: Svf,
     direct: bool, low_cut: Svf, bump: Svf, notch: Svf, cab_presence: Svf, rolloff: Svf,
     m1_tilt: Svf, m1_peak: Svf, m2_tilt: Svf, m2_peak: Svf, blend: f64,
-    master: Smooth,
+    master: Smooth, model: f64, duck: f64, duck_k: f64,
 }
 impl AmpRig {
     pub fn new(sr: f64) -> Self {
@@ -224,7 +229,7 @@ impl AmpRig {
             resonance: Svf::default(), presence: Svf::default(),
             direct: false, low_cut: Svf::default(), bump: Svf::default(), notch: Svf::default(), cab_presence: Svf::default(), rolloff: Svf::default(),
             m1_tilt: Svf::default(), m1_peak: Svf::default(), m2_tilt: Svf::default(), m2_peak: Svf::default(), blend: 0.0,
-            master: Smooth::new(1.0, 20.0, sr),
+            master: Smooth::new(1.0, 20.0, sr), model: f64::NAN, duck: 1.0, duck_k: 1.0 - (-1.0 / (0.012 * sr)).exp(),
         }
     }
     fn update(&mut self) {
@@ -243,7 +248,9 @@ impl AmpRig {
             pd.pre.set(Mode::Hp, clamp_hz(m.pre_hp, sr4), qdb(0.7), 0.0, sr4);
             pd.mid.set(Mode::Bell, clamp_hz(m.mid_hz, sr4), m.mid_q, m.mid_db, sr4);
             pd.drive = 1.0 + drv * 18.0;
-            pd.clip = Some(Clip::amp(m.hardness, m.asym));
+            let clip = Clip::amp(m.hardness, m.asym);
+            for a in pd.ad.iter_mut() { a.rebase(&clip); }
+            pd.clip = Some(clip);
             pd.tone.set(Mode::Lp, clamp_hz(m.tone_hz, sr4), qdb(0.7), 0.0, sr4);
             pd.level = 1.0 / (1.0 + drv * 2.2);
         }
@@ -255,6 +262,8 @@ impl AmpRig {
             let s = &mut self.front.stages[i];
             s.drive = 1.0 + gain * amp.drive_scale * (0.6 + 0.4 * (i as f64 / (n.max(2) - 1) as f64));
             s.clip = Clip::amp(0.3 + i as f64 * 0.06, amp.asym);
+            let clip = s.clip;
+            for a in s.ad.iter_mut() { a.rebase(&clip); }
             s.coupling.set(Mode::Hp, clamp_hz(amp.coupling_hz * (1.0 + i as f64 * 0.15), sr4), qdb(0.7), 0.0, sr4);
         }
         // Tone stack.
@@ -286,6 +295,14 @@ impl AmpRig {
         self.blend = c01(v[13]);
         let comp = 1.0 / (1.0 + gain * amp.drive_scale * 0.32);
         self.master.target = c01(v[8]) * 2.0 * comp * db_to_gain(amp.trim_db);
+        // A new amp or pedal model (not a knob) switches like a real channel switcher: a dip to
+        // silence and a ~50 ms fade back. The new circuit's asymmetric clipping shifts the bias at
+        // once, and without the dip that DC step rings through the coupling and cab filters as a
+        // burst up to 7× the settled level whenever a rig changes on a playing track.
+        let model = v[0].round() * 1e4 + (if self.front.pedals[0].on { 1.0 + v[15].round() } else { 0.0 }) * 1e2
+            + if self.front.pedals[1].on { 1.0 + v[18].round() } else { 0.0 };
+        if !self.model.is_nan() && model != self.model { self.duck = 0.0; }
+        self.model = model;
     }
 }
 impl Device for AmpRig {
@@ -306,7 +323,8 @@ impl Device for AmpRig {
                 y[ch] = self.treble.tick(ch, v);
             }
             let g = db_to_gain(self.sag.tick(peak_db(y[0], y[1]))) * self.sag_makeup;
-            let m = self.master.next();
+            if self.duck < 1.0 { self.duck = (self.duck + self.duck_k * (1.0 - self.duck)).min(1.0); if self.duck > 0.9999 { self.duck = 1.0; } }
+            let m = self.master.next() * self.duck;
             for ch in 0..2 {
                 let v = self.presence.tick(ch, self.resonance.tick(ch, y[ch] * g));
                 let out = if self.direct { v } else {
@@ -594,6 +612,29 @@ mod tests {
                 assert!(level > 0.02, "amp {amp} cab {cab} silent: {level}");
             }
         }
+    }
+
+    #[test]
+    fn amprig_changes_amp_under_signal_without_a_click() {
+        // switching amp and pedal while a note plays: the first blocks after the change must not
+        // jump far above where the new rig settles (the ADAA state is re-taken from the new curves)
+        let sr = 48000.0;
+        let inp = sine(110.0, 0.02, 128 * 40, sr);
+        let mut worst = 0.0f64;
+        for amp in 0..10 {
+            for pedal in [-1i32, 2, 7] {
+                let mut d = AmpRig::new(sr);
+                let mut out = run(&mut d, &inp[..128 * 20]);
+                d.set_param(0, amp as f64); d.set_param(1, 0.8);
+                if pedal >= 0 { d.set_param(14, 1.0); d.set_param(15, pedal as f64); d.set_param(16, 0.7); }
+                out.extend(run(&mut d, &inp[128 * 20..]));
+                let pk = |a: &[(f32, f32)]| a.iter().fold(0.0f64, |m, s| m.max(s.0.abs() as f64));
+                let after = pk(&out[128 * 20..128 * 22]);
+                let steady = pk(&out[128 * 30..]);
+                worst = worst.max(after / steady.max(1e-6));
+            }
+        }
+        assert!(worst < 2.0, "switch transient {worst:.2}x the settled peak");
     }
 
     #[test]

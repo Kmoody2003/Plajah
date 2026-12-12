@@ -62,6 +62,7 @@ mod tables;
 mod voice;
 mod volta;
 mod fulgur;
+mod fulgur_amp;
 mod fulgur_dk;
 mod fulgur_circuits;
 #[cfg(test)]

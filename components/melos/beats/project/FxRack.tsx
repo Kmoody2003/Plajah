@@ -12,6 +12,8 @@ import { deviceByType, newInstance, type FxInstance, type FxNode } from '../../.
 import { DeviceBrowser } from './DeviceBrowser';
 import { FxScope } from './FxScope';
 import { AmpRigEditor } from './AmpRigEditor';
+import { RigRackCard, RigRackEditor } from './RigRackEditor';
+import { createPortal } from 'react-dom';
 import { StutterGrid } from './StutterGrid';
 import { IrPicker } from './IrPicker';
 import { Knob } from '../shared/Knob';
@@ -38,6 +40,8 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
   const [openId, setOpenId] = useState<string | null>(null);
   // Horizontal chains can fold a device to its header (Bitwig's collapsed device).
   const [folded, setFolded] = useState<Set<string>>(new Set());
+  // The Rig Rack opens full-size over the studio (a rack doesn't fit in an insert card).
+  const [rackOpen, setRackOpen] = useState<string | null>(null);
 
   const add = (type: string) => {
     const inst = newInstance(type);
@@ -102,7 +106,7 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
           const gr = reductionOf ? reductionOf(inst.id) : 0; // de-ess reports GR too, not just dynamics
           // In a horizontal chain, a wide card for the amp rack, standard otherwise; the signal
           // flows left-to-right with an arrow between devices.
-          const cardW = horizontal ? (open ? (inst.type === 'amprig' ? 440 : 300) : 168) : undefined;
+          const cardW = horizontal ? (open ? (inst.type === 'amprig' ? 440 : inst.type === 'rigrack' ? 360 : 300) : 168) : undefined;
           return (
             <React.Fragment key={inst.id}>
             {horizontal && i > 0 && (
@@ -168,8 +172,15 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
                     gr={gr}
                     onParamsChange={(params) => patch(inst.id, (x) => ({ ...x, params: { ...x.params, ...params } }))}
                   />
-                  {/* The amp rack gets a backline, not a knob grid. */}
-                  {inst.type === 'amprig' ? (
+                  {/* The amp rack gets a backline, not a knob grid; the Rig Rack a whole rack view. */}
+                  {inst.type === 'rigrack' ? (
+                    <RigRackCard
+                      params={inst.params}
+                      color={d.color}
+                      onReplace={(params) => patch(inst.id, (x) => ({ ...x, params }))}
+                      onOpen={() => setRackOpen(inst.id)}
+                    />
+                  ) : inst.type === 'amprig' ? (
                     <div className="mt-2.5">
                       <AmpRigEditor
                         params={inst.params}
@@ -224,6 +235,23 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
           ><Plus size={18} /> Add device</button>
         )}
       </div>
+      {rackOpen && (() => {
+        const inst = instances.find((i) => i.id === rackOpen && i.type === 'rigrack');
+        if (!inst || typeof document === 'undefined') return null;
+        return createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm p-3 md:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) setRackOpen(null); }}>
+            <div className="w-full h-full rounded-xl overflow-hidden border border-white/15 shadow-2xl">
+              <RigRackEditor
+                params={inst.params}
+                node={nodeOf?.(inst.id)}
+                onReplace={(params) => patch(inst.id, (x) => ({ ...x, params }))}
+                onClose={() => setRackOpen(null)}
+              />
+            </div>
+          </div>,
+          document.body,
+        );
+      })()}
     </div>
   );
 };

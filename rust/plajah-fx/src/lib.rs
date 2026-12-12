@@ -15,6 +15,23 @@ pub mod dsp;
 pub mod dynamics;
 pub mod master;
 pub mod slicer;
+pub mod tube_amp;
+pub mod pitch;
+
+// The FULGUR amplifier rig, compiled in from the instrument's own sources so the Tube Amp insert
+// and the instrument run the same circuits (see tube_amp.rs). These files name only each other.
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_dk.rs"]
+pub mod fulgur_dk;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_circuits.rs"]
+pub mod fulgur_circuits;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/bodyconv.rs"]
+pub mod bodyconv;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_amp.rs"]
+pub mod fulgur_amp;
 #[cfg(test)]
 mod slicer_tests;
 
@@ -23,9 +40,11 @@ use batch3::*;
 use batch4::*;
 use master::*;
 use devices::*;
+use tube_amp::*;
+use pitch::*;
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 6; // 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*)
+pub const ABI_VERSION: u32 = 7; // 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert), pitch (48)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.
@@ -78,6 +97,10 @@ pub const KINDS: &[(u32, &str, u32)] = &[
     // Master-bus devices outside the devices.ts catalog (fx/mastering.ts, fx/spectraEq.ts).
     (45, "mastering", MASTERING_PARAMS as u32),
     (46, "spectra", SPECTRA_PARAMS as u32),
+    // The FULGUR amp rig as an insert (tube_amp.rs).
+    (47, "tubeamp", TUBEAMP_PARAMS as u32),
+    // Harmonizer pitch shifter for the rig rack (pitch.rs).
+    (48, "pitch", PITCH_PARAMS as u32),
 ];
 
 pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
@@ -129,17 +152,25 @@ pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
         44 => Box::new(Boost::new(sr)),
         45 => Box::new(Mastering::new(sr)),
         46 => Box::new(Spectra::new(sr)),
+        47 => Box::new(TubeAmp::new(sr)),
+        48 => Box::new(Pitch::new(sr)),
         _ => return None,
     })
 }
 
 struct Host {
     devs: Vec<Option<Box<dyn Device>>>,
+    /// Per handle: signal has reached the device since it was made. Until it does, the device
+    /// isn't run (its input is silence and it has no tail, so its output is silence either way).
+    /// So its free-running state — LFO phases, tape wow, a pitch shifter's heads — starts at the
+    /// first note, whether the host idled for seconds first (live) or not at all (an offline
+    /// bounce): the two renders agree.
+    heard: Vec<bool>,
     l: [f32; MAX_BLOCK],
     r: [f32; MAX_BLOCK],
 }
 
-static mut HOST: Host = Host { devs: Vec::new(), l: [0.0; MAX_BLOCK], r: [0.0; MAX_BLOCK] };
+static mut HOST: Host = Host { devs: Vec::new(), heard: Vec::new(), l: [0.0; MAX_BLOCK], r: [0.0; MAX_BLOCK] };
 
 #[inline(always)]
 fn host() -> &'static mut Host {
@@ -166,8 +197,9 @@ pub extern "C" fn fx_param_count(kind: u32) -> u32 { KINDS.iter().find(|k| k.0 =
 pub extern "C" fn fx_create(kind: u32, sample_rate: f32) -> u32 {
     let Some(d) = create(kind, sample_rate.max(8000.0) as f64) else { return 0 };
     let h = host();
-    if let Some(i) = h.devs.iter().position(|d| d.is_none()) { h.devs[i] = Some(d); return i as u32 + 1; }
+    if let Some(i) = h.devs.iter().position(|d| d.is_none()) { h.devs[i] = Some(d); h.heard[i] = false; return i as u32 + 1; }
     h.devs.push(Some(d));
+    h.heard.push(false);
     h.devs.len() as u32
 }
 
@@ -196,7 +228,12 @@ pub extern "C" fn fx_max_block() -> u32 { MAX_BLOCK as u32 }
 pub extern "C" fn fx_process(handle: u32, frames: u32) {
     let h = host();
     let n = (frames as usize).min(MAX_BLOCK);
-    let Some(Some(d)) = h.devs.get_mut((handle as usize).wrapping_sub(1)) else { return };
+    let i = (handle as usize).wrapping_sub(1);
+    let Some(Some(d)) = h.devs.get_mut(i) else { return };
+    if !h.heard[i] {
+        if h.l[..n].iter().chain(h.r[..n].iter()).all(|s| *s == 0.0) { return; }
+        h.heard[i] = true;
+    }
     d.process(&mut h.l[..n], &mut h.r[..n]);
     // Never hand NaN/inf to the graph: one bad sample latches downstream biquads into silence.
     for s in h.l[..n].iter_mut().chain(h.r[..n].iter_mut()) { if !s.is_finite() { *s = 0.0; } }
