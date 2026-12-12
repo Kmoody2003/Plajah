@@ -916,14 +916,19 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
   {
     const browY = anatomy.face[9][1];
     const front = anatomy.face[10];
-    const c: Vec3 = [0, browY + 0.045, front[2] - 0.1];
+    // tied behind the hairline as the turnaround draws it: over the scalp in front (under the hair, never across the
+    // forehead), sloping down past the temples to the back of the head above the ears
+    const c: Vec3 = [0, browY + 0.07, front[2] - 0.1];
     const ringAt = (a: number, lift: number): Vec3 => {
-      const y = c[1] + 0.012 * Math.cos(a); // a little higher over the brow than at the nape
+      const y = c[1] + 0.03 * Math.cos(a);
       const o: Vec3 = [0, y, c[2]];
       const dir: Vec3 = [Math.sin(a), 0, Math.cos(a)];
       return add(o, mul(dir, reach(field, o, dir, 0.2) + lift));
     };
-    sheet(A('kosode'), 64, 2, (u, v) => { const p = ringAt(u * Math.PI * 2, 0.006); return [p[0], p[1] - 0.012 + v * 0.024, p[2]]; }, 'Head', [1.5, 0.05]);
+    // a twisted cotton cord, round (a flat ribbon read as a painted stripe), sunk a little into the hair
+    const loop: Vec3[] = [];
+    for (let k = 0; k <= 64; k++) loop.push(ringAt((k / 64) * Math.PI * 2, 0.003));
+    tube(A('kosode'), loop, 0.0045, 8, 'Head');
     const knot = ringAt(Math.PI, 0.016);
     tube(A('kosode'), [add(knot, [-0.015, 0, 0]), add(knot, [0.015, 0, 0])], 0.012, 8, 'Head', 0.7);
     for (const sx of [1, -1]) {

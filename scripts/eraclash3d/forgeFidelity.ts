@@ -59,9 +59,20 @@ const acc = (i: number): Float32Array | Uint32Array | Uint16Array | Uint8Array =
   const a = gltf.accessors[i], v = gltf.bufferViews[a.bufferView];
   const n = a.count * ({ SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 } as Record<string, number>)[a.type];
   const T = a.componentType === 5126 ? Float32Array : a.componentType === 5125 ? Uint32Array : a.componentType === 5123 ? Uint16Array : Uint8Array;
-  if (!v) return new T(n); // no buffer view: all zeros (glTF allows it, e.g. an empty morph target)
-  const off = bin.byteOffset + (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
-  return new T(bin.buffer.slice(off, off + n * T.BYTES_PER_ELEMENT));
+  let out: InstanceType<typeof T>;
+  if (!v) out = new T(n); // no buffer view: zeros underneath (glTF allows it; a sparse accessor fills it in below)
+  else { const off = bin.byteOffset + (v.byteOffset ?? 0) + (a.byteOffset ?? 0); out = new T(bin.buffer.slice(off, off + n * T.BYTES_PER_ELEMENT)); }
+  // sparse values (gltfWriter stores morph targets so: only the vertices a shape moves). Read as plain zeros before
+  // 2026-12-12, which erased every face shape when paint rewrote the file.
+  if (a.sparse) {
+    const k = n / a.count, sp = a.sparse;
+    const iv = gltf.bufferViews[sp.indices.bufferView], vv = gltf.bufferViews[sp.values.bufferView];
+    const IT = sp.indices.componentType === 5125 ? Uint32Array : sp.indices.componentType === 5123 ? Uint16Array : Uint8Array;
+    const io = bin.byteOffset + (iv.byteOffset ?? 0) + (sp.indices.byteOffset ?? 0), vo = bin.byteOffset + (vv.byteOffset ?? 0) + (sp.values.byteOffset ?? 0);
+    const idx = new IT(bin.buffer.slice(io, io + sp.count * IT.BYTES_PER_ELEMENT)), val = new T(bin.buffer.slice(vo, vo + sp.count * k * T.BYTES_PER_ELEMENT));
+    for (let e = 0; e < sp.count; e++) for (let j = 0; j < k; j++) out[idx[e] * k + j] = val[e * k + j];
+  }
+  return out;
 };
 const images = await Promise.all((gltf.images ?? []).map(async (im: { bufferView: number }) => {
   const r = await sharp(view(im.bufferView)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });

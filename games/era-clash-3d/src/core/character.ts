@@ -9,6 +9,10 @@ import { textureTier } from './materials';
 import { bakeMove, MOVES } from './fightClips';
 import { addPonytail, type Ponytail } from './hair';
 import { forgeRig, findForgeExtras, type ForgeRig } from '../../../../playkit/character/forgeRig';
+import { asNodeMaterial } from '../../../../playkit/character/dqSkinning';
+import { addFaceCoords, livingSkinMaterial } from '../../../../playkit/character/livingSkin';
+import { FaceDriver } from '../../../../playkit/avatar/faceDriver';
+import { fromFacs } from '../../../../playkit/head/faceRig';
 
 // Jack: the Tripo/Meshy image-to-3D build (default — the user's pick; its texture's stray
 // back-of-head face is painted out by scripts/ravencrest/fixJackHead.py). Meta Muse's contract
@@ -65,6 +69,8 @@ export interface Character {
   hair?: Ponytail;
   /** Katana markers (trail sampling) and its steel (power glow). */
   blade: { base: THREE.Object3D; tip: THREE.Object3D; steel: THREE.MeshStandardNodeMaterial } | null;
+  /** A Forge head's living face (blinks, expressions, the skin's wrinkles and blood): faceDriver.ts. */
+  face?: FaceDriver;
   /** Character Forge rig (springs, correctives, twist, grips), when the model was built in the Forge. */
   forge?: ForgeRig;
 }
@@ -381,6 +387,19 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       m.castShadow = true;
       m.receiveShadow = true;
       m.frustumCulled = false;
+      // a Forge body's materials become node materials now, before anything keeps a reference to them (the blade's
+      // steel below): its skinning and skin shading are node-built (dqSkinning.ts), and three would otherwise convert
+      // them out of sight at draw time
+      if (forged) m.material = Array.isArray(m.material) ? m.material.map(asNodeMaterial) : asNodeMaterial(m.material);
+      // the face's skin: expression wrinkles, blood, light through the ears (livingSkin.ts), placed by the head's landmarks
+      if (forged && !Array.isArray(m.material) && m.material.name === 'face_painted') {
+        let n: THREE.Object3D | null = m; while (n && !n.userData.face?.landmarks) n = n.parent;
+        const marks = n?.userData.face?.landmarks as number[] | undefined;
+        if (marks) m.material = livingSkinMaterial(m.material, addFaceCoords(m.geometry, marks));
+      }
+      // strand cards: alpha to coverage, so the MSAA resolve fades each strand's edge instead of a hard cut-off
+      // (glTF's MASK can't say so; the forest's cards do the same)
+      for (const hm of [m.material].flat() as THREE.Material[]) if (hm.name === 'hairCards' && hm.alphaTest > 0) { hm.alphaToCoverage = true; hm.needsUpdate = true; }
       if (forged) return;
       const mat = m.material as THREE.MeshStandardMaterial;
       // Generated albedo has some baked light; keep it matte and slightly cooler like the sheet.
@@ -455,6 +474,13 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
 
   const mixer = new THREE.AnimationMixer(model);
   const forge = forged ? forgeRig(model) ?? undefined : undefined;
+  // a living face: blinks, the eyes' small jumps, and the fight in it (faceDriver.ts → the ARKit shapes, livingSkin.ts)
+  const faceMeshes: THREE.Mesh[] = [];
+  if (forged) model.traverse((o) => { const fm = o as THREE.Mesh; if (fm.isMesh && fm.morphTargetDictionary?.eyeBlinkLeft !== undefined) faceMeshes.push(fm); });
+  const face = faceMeshes.length ? new FaceDriver(model as unknown as never, () => faceMeshes as never) : undefined;
+  // set: the grimace of a blow (brows down, lids tight, lips pressed, a hint of sneer); effort from the run
+  const STRIKE = fromFacs({ AU4: 0.85, AU7: 0.7, AU24: 0.6, AU9: 0.25, AU17: 0.3 });
+  let runShare = 0, lastStrike = 0;
   const actions = Object.fromEntries(Object.entries(clips).map(([k, c]) => [k, mixer.clipAction(c)])) as Record<keyof typeof clips, THREE.AnimationAction>;
   const oneShots = Object.fromEntries(Object.entries(moves).map(([k, c]) => {
     const a = mixer.clipAction(c);
@@ -583,6 +609,7 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     if (speed <= walkSpeed) { tw = THREE.MathUtils.smoothstep(speed, 0.05, walkSpeed); ti = 1 - tw; }
     else { tr = THREE.MathUtils.smoothstep(speed, walkSpeed, runSpeed); tw = 1 - tr; }
     const k = 0.2; // weight smoothing per frame
+    runShare = tr;
     w.idle += (ti - w.idle) * k; w.walk += (tw - w.walk) * k; w.run += (tr - w.run) * k;
     // Natural clip speeds (Soldier rig): walk ≈1.45 m/s, run ≈4.3 m/s.
     const walkRate = THREE.MathUtils.clamp(speed / 1.45, 0.7, 1.6);
@@ -643,11 +670,19 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       }
     } else if (!acting) exRef = null;
     hair?.update(dt);
+    if (face) {
+      // the strike's grimace is laid over whatever else the face was asked (only while one runs, and once to let go)
+      const strike = acting ? Math.min(1, ow * 1.4) : 0;
+      if (strike > 0 || lastStrike > 0) for (const [ch, v] of Object.entries(STRIKE)) face.expression[ch] = v * strike;
+      lastStrike = strike;
+      face.exertion = Math.min(1, 0.45 * runShare + 0.5 * strike);
+      face.update(dt);
+    }
     forge?.update(dt);
     return r;
   };
   return {
-    root, mixer, play, setLocomotion, act, cancel, hand, blade, hair, hero, addMove, model, forge,
+    root, mixer, play, setLocomotion, act, cancel, hand, blade, hair, hero, addMove, model, forge, face,
     get acting() { return acting ? { name: acting.name, t: acting.t, dur: acting.dur } : null; },
   };
 }

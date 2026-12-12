@@ -121,11 +121,13 @@ export interface Performance { look?: string; clip?: string; fps: number; n: num
 export interface PerformanceData { fps: number; n: number; channels: string[]; w: Uint8Array; head: Int8Array; gaze: Int8Array }
 export interface FaceSample { channels: Record<string, number>; head: [number, number, number]; gaze: Gaze }
 
+// Node's Buffer where there is no atob/btoa (tools); read off globalThis so a browser-only build types without @types/node
+const NodeBuffer = (globalThis as unknown as { Buffer?: { from(a: unknown, enc?: string): Uint8Array & { toString(enc: string): string } } }).Buffer;
 const b64 = (s: string): Uint8Array => {
   if (typeof atob === 'function') { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
-  return Uint8Array.from(Buffer.from(s, 'base64'));
+  return Uint8Array.from(NodeBuffer!.from(s, 'base64'));
 };
-const toB64 = (u: Uint8Array): string => (typeof btoa === 'function' && typeof Buffer === 'undefined' ? btoa(String.fromCharCode(...u)) : Buffer.from(u).toString('base64'));
+const toB64 = (u: Uint8Array): string => (typeof btoa === 'function' && !NodeBuffer ? btoa(String.fromCharCode(...u)) : NodeBuffer!.from(u).toString('base64'));
 
 export function decodePerformance(p: Performance): PerformanceData {
   const head = b64(p.head), gaze = b64(p.gaze);

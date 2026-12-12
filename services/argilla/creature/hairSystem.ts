@@ -94,20 +94,24 @@ export function strandAtlas(size = 512, columns = 4, seed = 11): Uint8Array {
   const colW = size / columns;
   const alpha = new Float32Array(size * size), shade = new Float32Array(size * size).fill(0.5);
   for (let c = 0; c < columns; c++) {
-    const strands = 70 + Math.floor(rand() * 30);
+    // (70-100 strands per 128 px of column: a bigger atlas draws finer hair, not the same strands larger)
+    const strands = Math.round((70 + Math.floor(rand() * 30)) * Math.max(1, colW / 128));
     for (let k = 0; k < strands; k++) {
       // each strand: a gentle S along v, thinning and ending at a random length
       const x0 = c * colW + colW * (0.08 + 0.84 * rand());
       const amp = colW * 0.04 * rand(), freq = 1 + rand() * 2, phase = rand() * 6.28;
       const end = 0.7 + 0.3 * rand(), bright = 0.35 + 0.65 * rand();
-      for (let y = 0; y < size * end; y++) {
-        const v = y / size;
+      // roots start at staggered heights and fade in, so a card's root edge is a soft fringe, not a straight cut
+      // (rows of cards ending at the nape read as a comb without it)
+      const v0 = 0.1 * rand();
+      for (let y = Math.floor(size * v0); y < size * end; y++) {
+        const v = y / size, rootIn = Math.min(1, (v - v0) / 0.04);
         const x = x0 + Math.sin(v * freq * 6.28 + phase) * amp * (0.3 + v);
         const width = 1.3 * (1 - 0.6 * v / end);
         for (let dx = -2; dx <= 2; dx++) {
           const xi = Math.round(x) + dx;
           if (xi < c * colW || xi >= (c + 1) * colW) continue;
-          const a = Math.max(0, 1 - Math.abs(xi - x) / width) * (1 - Math.pow(v / end, 6));
+          const a = Math.max(0, 1 - Math.abs(xi - x) / width) * (1 - Math.pow(v / end, 6)) * rootIn;
           const i = y * size + xi;
           if (a > alpha[i]) { alpha[i] = a; shade[i] = bright; }
         }
@@ -239,7 +243,8 @@ export function hairlineAt(a: number): number {
  * temples) and up from the nape to a tie high on the back of the crown, bound with navy cord, the tail lifting off the
  * tie and falling to the upper back on a five-bone spring chain; a few loose strands in front of the ears.
  */
-export function ponytail(s: Scalp, opts: { headBone: string; columns: number; snap?: Snap; length?: number }) {
+export function ponytail(s: Scalp, opts: { headBone: string; columns: number; snap?: Snap; length?: number; density?: number }) {
+  const dens = Math.max(0.5, opts.density ?? 1);
   const mb = new MeshBuilder(), cord = new MeshBuilder();
   const guides: Guide[] = [];
   const bones: Chain[] = [];
@@ -253,8 +258,9 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
   // ---- Swept-back layers to the tie ---------------------------------------------------------------------------------
   // pulled tight: the art's hair lies flat to the skull, a few millimetres of it, not a cap
   // (two sparse layers: the scalp carries the art's painted hair; the cards only break its outline and catch light)
-  for (const layer of [0.0015, 0.003]) {
-    const count = layer < 0.0025 ? 80 : 45;
+  // (density > 1, for close-up characters: a third layer and more, narrower cards, so the outline breaks into strands)
+  for (const layer of dens > 1 ? [0.0012, 0.0024, 0.0036] : [0.0015, 0.003]) {
+    const count = Math.round((layer < 0.002 ? 80 : layer < 0.003 ? 45 : 40) * dens);
     for (let k = 0; k < count; k++) {
       const a = (k / count) * Math.PI * 2 + rand() * 0.05;
       // roots on the hairline (outer layers start a little higher, so the edge is soft, not a helmet rim)
@@ -273,7 +279,7 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
         const q = opts.snap ? opts.snap(q0.p, lift) : q0;
         pts.push(q.p); facing.push(q.n);
       }
-      guides.push({ points: pts, facing, width: 0.015 + rand() * 0.007, bones: pts.map(() => H) });
+      guides.push({ points: pts, facing, width: (0.015 + rand() * 0.007) / Math.sqrt(dens), bones: pts.map(() => H) });
     }
   }
 
@@ -295,7 +301,7 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
   // stiff enough to hold the art's arc standing, light enough to swing and trail in motion
   springs.push({ bones: chain, stiffness: 16, drag: 0.12, gravity: 4, radius: 0.016, maxAngle: 55 });
   const boneAt = (t: number) => chain[Math.min(chain.length - 1, Math.floor(t * chain.length))];
-  for (let k = 0; k < 120; k++) {
+  for (let k = 0; k < Math.round(120 * dens); k++) {
     const a = rand() * Math.PI * 2, rr = Math.sqrt(rand());
     const reach = 0.78 + rand() * 0.22, wob = rand() * 6.28;
     const pts: Vec3[] = [], facing: Vec3[] = [], bs: string[] = [];
@@ -309,7 +315,7 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
       const p = add(c, add(mul(sideV, Math.cos(a) * rad * 1.15), mul(outV, Math.sin(a) * rad * 0.8)));
       pts.push(p); facing.push(norm(add(mul(sideV, Math.cos(a)), mul(outV, Math.sin(a))))); bs.push(t < 0.04 ? H : boneAt(t));
     }
-    guides.push({ points: pts, facing, width: 0.018 + rand() * 0.01, bones: bs });
+    guides.push({ points: pts, facing, width: (0.018 + rand() * 0.01) / Math.sqrt(dens), bones: bs });
   }
   // the cord: three tight navy wraps where the tail leaves the tie
   for (let w = 0; w < 3; w++) {

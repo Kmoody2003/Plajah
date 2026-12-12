@@ -20,7 +20,15 @@ import type { KitSpec } from '../../services/argilla/creature/wardrobe';
 
 export interface ForgeSpec {
   id: string; name: string; note?: string;
-  art: { portrait: string; turnaround: string; views: ('front' | 'side' | 'back')[]; flatLay?: string };
+  art: {
+    portrait: string; turnaround: string; views: ('front' | 'side' | 'back')[]; flatLay?: string;
+    /**
+     * The face measured in 3D (a turntable clip solved by scripts/avatar/turntableShape.py: <look>-lm3d.json, 468+
+     * MediaPipe points with real depth). When set, the face is sculpted from it instead of the portrait's guessed
+     * depth; the sheet still sets its size and profile, and the portrait still paints it.
+     */
+    face3d?: string;
+  };
   body: Omit<HumanTune, 'face' | 'head'>;
   head: NonNullable<HumanTune['head']>;
   /** The outfit: a preset name, or { preset, pieces, add, without } over the wardrobe's piece library (wardrobe.ts PIECES). */
@@ -31,7 +39,9 @@ export interface ForgeSpec {
    * Hair style (hairSystem.ts): 'ponytail' (Haru, the default), 'locs' (over an undercut) or 'braids' (swept back, a
    * crown braid and front plaits: `frontPlaits` their length below the ear, `length` the loose hair below the nape).
    */
-  hair?: { style: 'ponytail' | 'locs' | 'braids'; count?: number; length?: number; frontPlaits?: number; crown?: boolean };
+  hair?: { style: 'ponytail' | 'locs' | 'braids'; count?: number; length?: number; frontPlaits?: number; crown?: boolean;
+    /** Cards per area (1 = game default; ~2.5 for a hero seen in close-up) and the strand atlas' size (512 default, 2048 hero). */
+    density?: number; atlas?: number };
   /** The hand poses the game holds (grips(): katana, fist, relaxed); default Right:katana, Left:relaxed. */
   hold?: { Right?: string; Left?: string };
   /** Material colours by name, hex sRGB (forgeLook.ts haruMaterials), over the kit's defaults. */

@@ -7,6 +7,7 @@
  * detail maps, and a manifest says what it is, its era and evidence, its size, the bone it hangs from, and where it sits
  * as worn, so a game can loot it, show it on a stand, or put it on someone else.
  */
+import { writeShipped } from './forgeIo';
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeGlb, type GMaterial, type GMesh, type GNode, type GPrim } from '../../services/argilla/creature/gltfWriter';
@@ -152,7 +153,7 @@ export async function exportKit(opts: {
       nodes.push({ name: fam, mesh: meshes.length - 1 });
     }
     const file = `${id}.glb`;
-    fs.writeFileSync(path.join(outDir, file), writeGlb({ nodes, roots: [0], meshes, materials, images, skins: [], extras: { forgeKit: { id, character: opts.character } } }));
+    writeShipped(path.join(outDir, file), writeGlb({ nodes, roots: [0], meshes, materials, images, skins: [], extras: { forgeKit: { id, character: opts.character } } }));
     assets.push({
       id, label: meta?.label ?? id, era: meta?.era ?? '', refs: meta?.refs ?? [], file, kind, attach, restOrigin: origin.map((v) => +v.toFixed(4)) as Vec3,
       size: [mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]].map((v) => +v.toFixed(3)) as [number, number, number], tris, nodes: [...part.keys()],
@@ -196,6 +197,6 @@ export async function exportKit(opts: {
   }
   for (const [id, part, kind, attach, meta] of todo) write(id, part, kind, attach, meta);
 
-  fs.writeFileSync(path.join(outDir, 'kit.json'), JSON.stringify({ character: opts.character, assets }, null, 2));
+  writeShipped(path.join(outDir, 'kit.json'), JSON.stringify({ character: opts.character, assets }, null, 2));
   return assets;
 }

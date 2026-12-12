@@ -8,6 +8,7 @@
  * Body from the human anatomy plan (Argilla), wardrobe fitted to its field, correctives baked from the anatomy,
  * face shapes from the VTuber rig builder, look from Haru's art. Intermediates go to D:\Plajah Runtime\eraclash3d\forge.
  */
+import { writeShipped } from './forgeIo';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -68,7 +69,16 @@ async function main() {
   const bodyFit = fs.existsSync(BODY_FIT_FILE) ? JSON.parse(fs.readFileSync(BODY_FIT_FILE, 'utf8')) : {};
   let tune: HumanTune = { ...HARU_TUNE, ...spec.body, ...bodyFit };
   if (fs.existsSync(refMarks) && fs.existsSync(HARU_SHEET.path) && process.env.FORGE_FACE_FIT !== '0') {
-    const fit = await fitFaceToArt({ landmarks: refMarks, chinY: CHIN_Y });
+    // the shape from the face measured in 3D when there is one: its points (y up, z out of the face, eye-span units)
+    // turned to the portrait landmarks' convention (image y down, MediaPipe z negative toward the camera)
+    let shapeMarks = refMarks;
+    if (spec.art.face3d && fs.existsSync(spec.art.face3d)) {
+      const m = JSON.parse(fs.readFileSync(spec.art.face3d, 'utf8')) as { points: number[][] };
+      shapeMarks = path.join(WORK, 'face3d.landmarks.json');
+      fs.writeFileSync(shapeMarks, JSON.stringify({ points: m.points.map(([x, y, z]) => [x, -y, -z]) }));
+      log(`face shape: ${m.points.length} points measured in 3D (${path.basename(spec.art.face3d)})`);
+    }
+    const fit = await fitFaceToArt({ landmarks: shapeMarks, chinY: CHIN_Y });
     tune = { ...tune, face: fit.points, head: HARU_HEAD };
     log(`face fitted to the art: ${JSON.stringify(fit.report)}`);
   }
@@ -162,11 +172,13 @@ async function main() {
     return { p: q, n: field.grad(q[0], q[1], q[2]) };
   };
   const hairStyle = spec.hair?.style ?? 'ponytail';
+  // the strand atlas: a hero's is bigger with more clump patterns (finer strands, less repetition up close)
+  const HAIR_ATLAS = spec.hair?.atlas ?? 512, HAIR_COLUMNS = HAIR_ATLAS >= 2048 ? 8 : 4;
   const hair = hairStyle === 'locs'
     ? locs(scalp, { headBone: 'Head', snap, count: spec.hair?.count, length: spec.hair?.length })
     : hairStyle === 'braids'
       ? braids(scalp, { headBone: 'Head', snap, count: spec.hair?.count, frontPlaits: spec.hair?.frontPlaits, backLength: spec.hair?.length, crown: spec.hair?.crown })
-      : ponytail(scalp, { headBone: 'Head', columns: 4, snap });
+      : ponytail(scalp, { headBone: 'Head', columns: HAIR_COLUMNS, snap, density: spec.hair?.density });
   // ears (the canonical face has none): on the side of the head, top at the brow, a little behind the head's middle
   const ears = new MeshBuilder();
   for (const sx of [1, -1]) {
@@ -410,9 +422,15 @@ async function main() {
   // skin elsewhere (hands, neck) in the face's tone
   character.materials[MATERIAL_INDEX.skin] = { ...character.materials[MATERIAL_INDEX.skin], color: [...(fromArt?.skin ?? [0.55, 0.29, 0.16]), 1] as [number, number, number, number] };
   const atlas = character.images.length;
-  character.images.push(rgbaPng(strandAtlas(512, 4), 512));
+  character.images.push(rgbaPng(strandAtlas(HAIR_ATLAS, HAIR_COLUMNS), HAIR_ATLAS));
   const hc = character.materials[MATERIAL_INDEX.hairCards];
-  character.materials[MATERIAL_INDEX.hairCards] = { ...hc, color: [0.016, 0.013, 0.012, 1], baseColorTexture: atlas, roughness: 0.55, specular: { factor: 0.2 }, anisotropy: undefined };
+  // a hero's hair (density > 1, seen in close-up) is glossy with the highlight drawn along the strands
+  // (KHR_materials_anisotropy, rotated a quarter turn onto the cards' v, root to tip): without it, near-black hair
+  // reads as a smooth shell. Checked in game 2026-12-11. The game's own hair stays matte as before.
+  const heroHair = (spec.hair?.density ?? 1) > 1;
+  character.materials[MATERIAL_INDEX.hairCards] = heroHair
+    ? { ...hc, color: [0.014, 0.013, 0.016, 1], baseColorTexture: atlas, roughness: 0.36, specular: { factor: 0.9 }, anisotropy: { strength: 0.75, rotation: Math.PI / 2 } }
+    : { ...hc, color: [0.016, 0.013, 0.012, 1], baseColorTexture: atlas, roughness: 0.55, specular: { factor: 0.2 }, anisotropy: undefined };
   // every armour, garment and weapon piece also as its own asset (forgeKit.ts)
   if (process.env.FORGE_KIT !== '0' && !NAKED) {
     const bodyCut = ([['kote', 'koteCloth'], ['suneate', 'kyahan'], ['tabi', 'tabi'], ['kosode', 'kosode']] as const).filter(([, mat]) => offsetPieces[mat]).map(([piece, mat]) => ({ piece, mat, ...offsetPieces[mat].mesh }));
@@ -424,7 +442,7 @@ async function main() {
   }
   const glb = forgeToGlb(character);
   const out = process.env.FORGE_OUT ?? (NAKED ? spec.out.character.replace(/\.glb$/, '_body.glb') : spec.out.character);
-  fs.writeFileSync(out, glb);
+  writeShipped(out, glb);
   fs.writeFileSync(path.join(WORK, 'build_report.json'), JSON.stringify({
     joints: bones.length, muscles: anatomy.muscles.length, morphs: morphNames, springs: kit.springs.length,
     body: { verts: culled.mesh.positions.length / 3, tris: culled.mesh.indices.length / 3 },

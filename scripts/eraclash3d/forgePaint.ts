@@ -7,9 +7,11 @@
  * - The figure stands in the art's pose with its springs settled. Every texel's surface point is projected into the
  *   views that see it: front, back, and the side view for the left side (the same view mirrored for the right, which
  *   the sheet does not draw). Each view's depth buffer drops what is hidden; views blend by how squarely they see.
- * - Where no view sees a texel (inside folds, under plates) it keeps the piece's own colour.
+ * - Where no view sees a texel (inside folds, under plates) it keeps the piece's own picture if it has one (the face and
+ *   scalp, painted by the build), else its own colour.
  * The art's painted light comes with it: the texture is the painting, not a guess at it.
  */
+import { writeShipped } from './forgeIo';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -65,6 +67,7 @@ export async function paintFromSheet(c: PaintCtx) {
   // ---- paint ----------------------------------------------------------------------------------------------------
   const S = c.sheet;
   const srgb = (v: number) => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+  const BG = [S.data[(5 * S.W + 5) * 4], S.data[(5 * S.W + 5) * 4 + 1], S.data[(5 * S.W + 5) * 4 + 2]];
   const sampleArt = (x: number, y: number, outc: number[]) => {
     const ix = Math.floor(x), iy = Math.floor(y);
     if (ix < 0 || iy < 0 || ix >= S.W - 1 || iy >= S.H - 1 || !S.mask[iy * S.W + ix]) return false;
@@ -74,7 +77,11 @@ export async function paintFromSheet(c: PaintCtx) {
       const i = ((iy + oy) * S.W + ix + ox) * 4;
       for (let k = 0; k < 3; k++) outc[k] += S.data[i + k] * w;
     }
-    return true;
+    // the sheet's background showing between strands of hair (and antialiased into their edges) is not the piece's
+    // colour: near-background samples are dropped (they painted a pale comb onto the collar under the ponytail)
+    // (only when it is also as grey as the background: a pale tinted collar near it in brightness keeps its colour)
+    const nearBg = Math.abs(outc[0] - BG[0]) + Math.abs(outc[1] - BG[1]) + Math.abs(outc[2] - BG[2]) < 75;
+    return !(nearBg && Math.max(outc[0], outc[1], outc[2]) - Math.min(outc[0], outc[1], outc[2]) < 10);
   };
   const DIRS: { view: View; dir: number[]; mirror: boolean; w: number }[] = [];
   for (const v of c.views) {
@@ -92,8 +99,21 @@ export async function paintFromSheet(c: PaintCtx) {
     if (!posed) continue;
     const mat = g.materials[g.meshes[g.nodes[j.node].mesh].primitives[j.prim].material];
     const base = (mat?.pbrMetallicRoughness?.baseColorFactor ?? [0.5, 0.5, 0.5]).slice(0, 3).map(srgb);
+    // a piece that already has its own picture (the face and scalp, painted by the build from the portrait) keeps that
+    // picture where no view sees it, not its colour factor: a textured material's factor is white, and unseen texels
+    // (the nape under the hair, behind the ears) came out white
+    const prim0 = g.meshes[g.nodes[j.node].mesh].primitives[j.prim];
+    const ownTex = mat?.pbrMetallicRoughness?.baseColorTexture, ownUv = prim0.attributes[`TEXCOORD_${ownTex?.texCoord ?? 0}`];
+    let ownPic: { W: number; H: number; px: Buffer; uv: Float32Array } | null = null;
+    if (ownTex && ownUv !== undefined) {
+      const bv = g.bufferViews[g.images[g.textures[ownTex.index].source].bufferView];
+      const r = await sharp(c.bin.subarray(bv.byteOffset ?? 0, (bv.byteOffset ?? 0) + bv.byteLength)).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      ownPic = { W: r.info.width, H: r.info.height, px: r.data, uv: c.acc(ownUv) as Float32Array };
+    }
     const N = j.res;
     const img = new Float32Array(N * N * 3), have = new Uint8Array(N * N);
+    // with its own picture: that picture under every texel, and which texels the art saw, so the two can be blended
+    const ownImg = ownPic ? new Float32Array(N * N * 3) : null, saw = ownPic ? new Uint8Array(N * N) : null;
     const col = [0, 0, 0];
     for (let t = 0; t < idx.length; t += 3) {
       const vs = [idx[t], idx[t + 1], idx[t + 2]];
@@ -129,9 +149,45 @@ export async function paintFromSheet(c: PaintCtx) {
           const w = f * f * d.w;
           r += col[0] * w; gg += col[1] * w; b += col[2] * w; wt += w;
         }
-        if (wt > 0) { img[i * 3] = r / wt; img[i * 3 + 1] = gg / wt; img[i * 3 + 2] = b / wt; seen++; }
+        if (ownPic) {
+          const P = ownPic, u = l0 * P.uv[o[0] * 2] + l1 * P.uv[o[1] * 2] + l2 * P.uv[o[2] * 2], v = l0 * P.uv[o[0] * 2 + 1] + l1 * P.uv[o[1] * 2 + 1] + l2 * P.uv[o[2] * 2 + 1];
+          const k = (Math.min(P.H - 1, Math.max(0, Math.floor(v * P.H))) * P.W + Math.min(P.W - 1, Math.max(0, Math.floor(u * P.W)))) * 3;
+          ownImg![i * 3] = P.px[k]; ownImg![i * 3 + 1] = P.px[k + 1]; ownImg![i * 3 + 2] = P.px[k + 2];
+        }
+        if (wt > 0) { img[i * 3] = r / wt; img[i * 3 + 1] = gg / wt; img[i * 3 + 2] = b / wt; seen++; if (saw) saw[i] = 1; }
+        else if (ownImg) { img[i * 3] = ownImg[i * 3]; img[i * 3 + 1] = ownImg[i * 3 + 1]; img[i * 3 + 2] = ownImg[i * 3 + 2]; }
         else { img[i * 3] = base[0]; img[i * 3 + 1] = base[1]; img[i * 3 + 2] = base[2]; }
         have[i] = 1;
+      }
+    }
+    // where the art saw only scattered bits (the nape between hair strands) its colour and the piece's own picture met
+    // in hard two-tone drips: the own picture is toned to the art's (per-channel median ratio where both exist) and
+    // the art's share is feathered by a blurred seen-mask, so a sparse patch fades into the picture instead
+    if (ownImg && saw) {
+      const ratio = [0, 1, 2].map((ch) => {
+        const rs: number[] = [];
+        for (let i = 0; i < N * N; i += 7) if (saw[i] && ownImg[i * 3 + ch] > 8) rs.push(img[i * 3 + ch] / ownImg[i * 3 + ch]);
+        rs.sort((a, b) => a - b);
+        return rs.length > 50 ? Math.min(1.6, Math.max(0.6, rs[rs.length >> 1])) : 1;
+      });
+      for (let i = 0; i < N * N; i++) for (let ch = 0; ch < 3; ch++) ownImg[i * 3 + ch] *= ratio[ch];
+      let w = new Float32Array(N * N); for (let i = 0; i < N * N; i++) w[i] = saw[i];
+      const R = Math.max(2, Math.round(N / 256));
+      for (let pass = 0; pass < 3; pass++) for (const horiz of [true, false]) {
+        const nw = new Float32Array(N * N);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+          const i = y * N + x; if (!have[i]) continue;
+          let a = 0, n = 0;
+          for (let d = -R; d <= R; d++) { const xx = horiz ? x + d : x, yy = horiz ? y : y + d; if (xx < 0 || yy < 0 || xx >= N || yy >= N) continue; const k = yy * N + xx; if (!have[k]) continue; a += w[k]; n++; }
+          nw[i] = a / n;
+        }
+        w = nw;
+      }
+      for (let i = 0; i < N * N; i++) {
+        if (!have[i]) continue;
+        // a texel the art saw keeps it fully once its neighbourhood is mostly seen; a lone bit fades out
+        const f = Math.min(1, Math.max(0, (w[i] - 0.15) / 0.6)) * (saw[i] ? 1 : w[i]);
+        for (let ch = 0; ch < 3; ch++) { const art = saw[i] ? img[i * 3 + ch] : ownImg[i * 3 + ch]; img[i * 3 + ch] = art * f + ownImg[i * 3 + ch] * (1 - f); }
       }
     }
     // grow past the charts' edges so filtering never pulls in black
@@ -272,5 +328,5 @@ function writeGlb(c: PaintCtx, painted: Map<string, { vmap: Uint32Array; idx: Ui
   const header = Buffer.alloc(12); header.writeUInt32LE(0x46546c67, 0); header.writeUInt32LE(2, 4); header.writeUInt32LE(12 + 8 + json.length + 8 + binPad.length, 8);
   const jh = Buffer.alloc(8); jh.writeUInt32LE(json.length, 0); jh.writeUInt32LE(0x4e4f534a, 4);
   const bh = Buffer.alloc(8); bh.writeUInt32LE(binPad.length, 0); bh.writeUInt32LE(0x004e4942, 4);
-  fs.writeFileSync(c.out, Buffer.concat([header, jh, json, bh, binPad]));
+  writeShipped(c.out, Buffer.concat([header, jh, json, bh, binPad]));
 }
