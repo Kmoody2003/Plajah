@@ -993,8 +993,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
               const noteW = Math.max(6, n.lengthBeats * pxPerBeat - 2);
               const swell = n.expr?.swellShape || (n.lengthBeats >= 2 ? 'hairpin' : 'arch');
               return (
+                <React.Fragment key={n.id}>
                 <div
-                  key={n.id}
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     if (e.ctrlKey || e.metaKey) { setSel((s) => (s.includes(n.id) ? s.filter((x) => x !== n.id) : [...s, n.id])); return; }
@@ -1049,7 +1049,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                   }}
                   onDoubleClick={(e) => { e.stopPropagation(); removeNotes(new Set([n.id])); }}
                   className="absolute rounded-[4px] cursor-grab overflow-hidden"
-                  title={`${noteName(n.key)} · vel ${n.vel} · ${artSpec.label} · MPE ${swell} — drag to move, right edge to resize, double-click to delete`}
+                  title={`${n.lyric ? `“${n.lyric}” · ` : ''}${noteName(n.key)} · vel ${n.vel} · ${artSpec.label} · MPE ${swell} — drag to move, right edge to resize, double-click to delete`}
                   style={{
                     left: KEY_W + n.startBeats * pxPerBeat,
                     top: STRIP_H + r * ROW_H + 1,
@@ -1089,6 +1089,14 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ doc, trackId, clip, beats,
                   )}
                   <span className="absolute right-0 top-0 bottom-0 w-[7px] cursor-ew-resize" style={{ background: 'rgba(255,255,255,0.22)' }} />
                 </div>
+                {/* Sung syllable (AI lyrics) under its note, like words under a score; '_' = held over. */}
+                {n.lyric && n.lyric !== '_' && (
+                  <span className="absolute text-[10px] font-semibold text-white/90 leading-none whitespace-nowrap select-none pointer-events-none"
+                    style={{ left: KEY_W + n.startBeats * pxPerBeat, top: STRIP_H + (r + 1) * ROW_H + 1, zIndex: 8, textShadow: '0 1px 2px rgba(0,0,0,0.9)' }}>
+                    {n.lyric}
+                  </span>
+                )}
+                </React.Fragment>
               );
             })}
           </div>

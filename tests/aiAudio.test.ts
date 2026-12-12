@@ -214,3 +214,44 @@ describe('real models', { skip: !ortNode || !fs.existsSync(BP_FILE) || !fs.exist
     assert.ok(snrOut > snrIn + 3, `SNR ${snrIn.toFixed(1)} → ${snrOut.toFixed(1)} dB`);
   });
 });
+
+// ── Chora take: AI notes, lyrics and the vocal onto the timeline ────────────
+import { TakeClock, AudioTakeBuffer, writeAiNote, applyLyrics } from '../services/melos/aiAudio/choraTake';
+import { newGrooveDoc } from '../services/melos/beats/grooveDoc';
+
+describe('Chora take', () => {
+  test('TakeClock maps context time to beats, through a loop wrap and after the pass', () => {
+    const c = new TakeClock(2);
+    // 120 bpm = 2 beats/s, from beat 4 at t=10; loop wraps 8 → 4 at t=12.
+    for (let t = 10; t < 12; t += 0.04) c.mark(t, 4 + (t - 10) * 2);
+    for (let t = 12; t <= 13; t += 0.04) c.mark(t, 4 + (t - 12) * 2);
+    assert.ok(Math.abs(c.beatAt(10.5)! - 5) < 1e-6);
+    assert.ok(Math.abs(c.beatAt(11.98)! - 7.96) < 0.01);      // just before the wrap
+    assert.ok(Math.abs(c.beatAt(12.5)! - 5) < 0.01);          // after it
+    assert.ok(Math.abs(c.beatAt(14)! - 8) < 0.05);            // past the last mark: same tempo
+    assert.ok(Math.abs(c.beatAt(9.5)! - 3) < 0.01);           // a note that began just before
+  });
+
+  test('AudioTakeBuffer cuts sample-exact and fills gaps with silence', () => {
+    const b = new AudioTakeBuffer();
+    b.push(Float32Array.from([1, 2, 3, 4]), 100);
+    b.push(Float32Array.from([7, 8]), 106);                    // 104–105 never arrived
+    assert.deepEqual([...b.slice(102, 108)], [3, 4, 0, 0, 7, 8]);
+    b.dropBefore(105);
+    assert.deepEqual([...b.slice(100, 108)], [0, 0, 0, 0, 0, 0, 7, 8]);
+  });
+
+  test('writeAiNote lands on the armed track and lyrics follow by id', () => {
+    const d = newGrooveDoc('t');
+    d.arrangement.push({ id: 'vox', kind: 'instrument', name: 'Lead', clips: [] } as any);
+    assert.ok(writeAiNote(d, 'vox', { id: 'n1', startBeats: 5.5, endBeats: 6.5, key: 60, vel: 90 }));
+    assert.ok(writeAiNote(d, 'vox', { id: 'n2', startBeats: 6.5, endBeats: 7, key: 62, vel: 140 }));
+    assert.ok(!writeAiNote(d, 'vox', { id: 'n2', startBeats: 6.5, endBeats: 7, key: 62, vel: 90 })); // no duplicates
+    const clip = (d.arrangement.find((t) => t.id === 'vox') as any).clips[0];
+    assert.equal(clip.startBeats, 4);                          // bar-aligned in 4/4
+    assert.deepEqual(clip.notes.map((n: any) => [n.startBeats, n.key, n.vel]), [[1.5, 60, 90], [2.5, 62, 127]]);
+    assert.equal(applyLyrics(d, 'vox', new Map([['n1', 'Lord'], ['n2', '_']])), 2);
+    assert.deepEqual(clip.notes.map((n: any) => n.lyric), ['Lord', '_']);
+    assert.equal(applyLyrics(d, 'vox', new Map([['n1', 'Lord']])), 0); // unchanged
+  });
+});

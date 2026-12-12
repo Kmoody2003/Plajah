@@ -25,12 +25,15 @@ class PjAiTap extends AudioWorkletProcessor {
     this.buf = new Float32Array(this.block);
     this.n = 0;
     this.pos = 0;   // absolute index of the next block's first sample: every worker's shared clock
+    this.origin = false;
     this.port.onmessage = (e) => { if (e.data && e.data.type === 'ports') this.ports = e.data.ports; };
   }
   process(inputs) {
     const ch = inputs[0];
     if (!ch || !ch.length || !this.ports.length) return true;
     const len = ch[0].length, k = ch.length;
+    // Capture sample 0 is the first frame of this render quantum: tell the host its context time.
+    if (!this.origin) { this.origin = true; this.port.postMessage({ type: 'origin', ctxTime: currentTime }); }
     for (let i = 0; i < len; i++) {
       let s = 0; for (let c = 0; c < k; c++) s += ch[c][i];
       this.buf[this.n++] = s / k;
@@ -122,6 +125,8 @@ export interface AiAudioEvents {
   line: (l: LyricLine) => void;
   lyrics: (aligned: NoteLyric[]) => void;
   clean: (m: CleanMeter) => void;
+  /** Captured audio (cleaned when cleanup runs), `n0` = its first sample on the capture clock. */
+  audio: (data: Float32Array, n0: number, cleaned: boolean) => void;
 }
 
 export interface AiAudioOptions {
@@ -132,11 +137,15 @@ export interface AiAudioOptions {
   lyrics?: Record<string, unknown>;
   /** Notes + lyrics listen to the cleaned signal when cleanup is on (default true). */
   analyzeCleaned?: boolean;
+  /** Also hand the captured audio to the page ('audio' events), e.g. to record a take. */
+  tapAudio?: boolean;
 }
 
 export interface AiAudioSession {
   /** The cleaned signal (silent until the clean model is ready). Connect it to a recorder or monitor. */
   output: GainNode;
+  /** Audio-context time of capture sample 0 (NaN until the first block): capture second s = originCtxTime + s. */
+  originCtxTime: number;
   status: Record<AiRole, RoleStatus>;
   notes: SungNote[];
   words: LyricWord[];
@@ -182,6 +191,14 @@ export async function startAiAudio(ctx: AudioContext, source: AudioNode, opts: A
     audioPortFor.set(role, ch.port2);
     if (viaClean && role !== 'clean') forwardPorts.push(ch.port1); else tapPorts.push(ch.port1);
   }
+  // The page's own copy of the audio: the cleaned stream when cleanup runs, else the raw tap.
+  const cleanedTap = roles.includes('clean');
+  if (opts.tapAudio) {
+    const ch = new MessageChannel();
+    (cleanedTap ? forwardPorts : tapPorts).push(ch.port1);
+    ch.port2.onmessage = (e) => { const d = e.data; if (d?.type === 'audio') emit('audio', d.data, d.n0, cleanedTap); };
+  }
+  tap.port.onmessage = (e) => { if (e.data?.type === 'origin') session.originCtxTime = e.data.ctxTime; };
   for (const role of roles) {
     const w = new Worker(new URL('./aiAudio.worker.ts', import.meta.url), { type: 'module', name: `pj-ai-${role}` });
     workers.set(role, w);
@@ -224,7 +241,7 @@ export async function startAiAudio(ctx: AudioContext, source: AudioNode, opts: A
   source.connect(tap);
 
   const session: AiAudioSession = {
-    output, status, notes, words, aligned,
+    output, originCtxTime: NaN, status, notes, words, aligned,
     on(k, fn) { const s = (subs[k] ||= new Set() as any) as Set<any>; s.add(fn); return () => s.delete(fn); },
     setOptions(role, o) { workers.get(role)?.postMessage({ type: 'options', options: o }); },
     async stop(flushTimeoutMs = 20000) {
@@ -237,6 +254,7 @@ export async function startAiAudio(ctx: AudioContext, source: AudioNode, opts: A
         w.postMessage({ type: 'options', options: { flush: true } });
       })));
       for (const [, w] of workers) { w.postMessage({ type: 'stop' }); w.terminate(); }
+      tap.port.onmessage = null;
       try { outNode.disconnect(); } catch { /* */ }
     },
   };

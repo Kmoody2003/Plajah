@@ -216,6 +216,8 @@ export interface NoteEvent {
   articulation?: OrchestralArticulation;
   /** MPE per-note continuous expression, swell curves, vibrato, and portamento glide. */
   expr?: NoteMpeExpression;
+  /** Sung syllable on this note (AI lyric transcription; '_' = held over from the previous note). */
+  lyric?: string;
 }
 
 /**
