@@ -39,6 +39,7 @@ export const CLIP_AUDIO_DEFAULT: ClipAudio = { vol: 1, eq: [0, 0, 0, 0, 0], comp
 import { platformAudio } from '../mediaEngine/audioRuntime';
 import { isWindowsApp, listWindowsAudioDevices, selectWindowsAudioDevice } from '../windowsBridgeService';
 import { FxChainHost, softClipCurve, SpectraEQ, MasteringChain, type FxInstance, type SpectraState, type MasteringState } from './audioFx';
+import { ConvolverSlot } from '../melos/gpu/ConvolverSlot';
 let _ctx: AudioContext | null = null;
 export function getAudioCtx(): AudioContext | null {
   if (_ctx) return _ctx;
@@ -286,14 +287,15 @@ export function makeIR(ctx: BaseAudioContext, preset: ReverbPreset): AudioBuffer
   }
   return ir;
 }
-let _fx: { reverbSend: GainNode; conv: ConvolverNode; reverbWet: GainNode; delaySend: GainNode; delay: DelayNode; fb: GainNode; delayWet: GainNode; preset: ReverbPreset } | null = null;
+let _fx: { reverbSend: GainNode; conv: ConvolverSlot; reverbWet: GainNode; delaySend: GainNode; delay: DelayNode; fb: GainNode; delayWet: GainNode; preset: ReverbPreset } | null = null;
 function getFxBuses(ctx: AudioContext) {
   if (_fx) return _fx;
   const master = getMasterBus(ctx);
   const reverbSend = ctx.createGain();
-  const conv = ctx.createConvolver(); conv.normalize = true; conv.buffer = makeIR(ctx, 'hall');
+  // The long hall/cathedral tail moves to the GPU when it can (CPU fallback built in).
+  const conv = new ConvolverSlot(ctx); conv.normalize = true; conv.buffer = makeIR(ctx, 'hall');
   const reverbWet = ctx.createGain(); reverbWet.gain.value = 0.9;
-  reverbSend.connect(conv); conv.connect(reverbWet); reverbWet.connect(master.input);
+  reverbSend.connect(conv.input); conv.output.connect(reverbWet); reverbWet.connect(master.input);
   const delaySend = ctx.createGain();
   const delay = ctx.createDelay(2.0); delay.delayTime.value = 0.33;
   const fb = ctx.createGain(); fb.gain.value = 0.35;

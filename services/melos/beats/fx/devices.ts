@@ -14,6 +14,7 @@
 import { AMP_MODELS, CAB_MODELS, MIC_MODELS, PEDAL_MODELS, ampModelAt, cabModelAt, micModelAt, pedalModelAt } from './ampModels';
 import { designHilbertFir } from './firEq';
 import { IR_LIBRARY, irByIndex, getCachedIr, loadIr } from './irLibrary';
+import { ConvolverSlot } from '../../gpu/ConvolverSlot';
 import { AIRWINDOWS, AIRWINDOWS_COMPILED, AirwindowsNode, airwindowsType, type AirwindowsGroup } from './airwindows';
 import { AW_RUST_GROUPS } from './airwindowsCatalog.generated';
 import { withRust, loadPressing, type Pressing } from './rustFx';
@@ -76,6 +77,7 @@ abstract class FxBase implements FxNode {
   readonly post: AnalyserNode;
   protected ctx: BaseAudioContext;
   private extra: AudioNode[] = [];
+  private slots: ConvolverSlot[] = [];
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx;
     this.input = ctx.createGain();
@@ -87,9 +89,12 @@ abstract class FxBase implements FxNode {
   }
   /** Register internal nodes so the base disposer cleans them up. */
   protected own<T extends AudioNode>(n: T): T { this.extra.push(n); return n; }
+  /** A reverb convolver whose long tail runs on the GPU when it can (see gpu/ConvolverSlot.ts). */
+  protected slot(): ConvolverSlot { const s = new ConvolverSlot(this.ctx); this.slots.push(s); return s; }
   abstract setParams(p: Record<string, number>): void;
   dispose(): void {
     for (const n of [this.input, this.output, this.pre, this.post, ...this.extra]) { try { n.disconnect(); } catch { /* */ } }
+    for (const s of this.slots) s.dispose();
   }
 }
 
@@ -473,20 +478,20 @@ class DeessDevice extends FxBase {
 // DEVICE: Reverb — convolution with a procedurally generated impulse (space)
 // ═══════════════════════════════════════════════════════════════════════════
 class ReverbDevice extends FxBase {
-  private conv: ConvolverNode;
+  private conv: ConvolverSlot;
   private dry: GainNode; private wet: GainNode;
   private preDelay: DelayNode; private damp: BiquadFilterNode; private lowCut: BiquadFilterNode;
   private lastKey = '';
   constructor(ctx: BaseAudioContext) {
     super(ctx);
-    this.conv = this.own(ctx.createConvolver());
+    this.conv = this.slot();
     this.dry = this.own(ctx.createGain()); this.wet = this.own(ctx.createGain());
     this.preDelay = this.own(ctx.createDelay(0.5));
     this.lowCut = this.own(ctx.createBiquadFilter()); this.lowCut.type = 'highpass'; this.lowCut.frequency.value = 90;
     this.damp = this.own(ctx.createBiquadFilter()); this.damp.type = 'lowpass'; this.damp.frequency.value = 9000;
     this.input.connect(this.dry); this.dry.connect(this.output);
-    this.input.connect(this.preDelay); this.preDelay.connect(this.lowCut); this.lowCut.connect(this.conv);
-    this.conv.connect(this.damp); this.damp.connect(this.wet); this.wet.connect(this.output);
+    this.input.connect(this.preDelay); this.preDelay.connect(this.lowCut); this.lowCut.connect(this.conv.input);
+    this.conv.output.connect(this.damp); this.damp.connect(this.wet); this.wet.connect(this.output);
   }
   private makeIR(seconds: number, decay: number): AudioBuffer {
     const sr = this.ctx.sampleRate;
@@ -1485,17 +1490,17 @@ function makeSpaceIR(ctx: BaseAudioContext, space: SpaceDef, size: number, damp:
 }
 
 class SpacesDevice extends FxBase {
-  private conv: ConvolverNode;
+  private conv: ConvolverSlot;
   private preDelay: DelayNode;
   private dry: GainNode; private wet: GainNode;
   private lastKey = '';
   constructor(ctx: BaseAudioContext) {
     super(ctx);
-    this.conv = this.own(ctx.createConvolver());
+    this.conv = this.slot();
     this.preDelay = this.own(ctx.createDelay(0.5));
     this.dry = this.own(ctx.createGain()); this.wet = this.own(ctx.createGain());
     this.input.connect(this.dry); this.dry.connect(this.output);
-    this.input.connect(this.preDelay); this.preDelay.connect(this.conv); this.conv.connect(this.wet); this.wet.connect(this.output);
+    this.input.connect(this.preDelay); this.preDelay.connect(this.conv.input); this.conv.output.connect(this.wet); this.wet.connect(this.output);
   }
   setParams(p: Record<string, number>): void {
     // Source 1 = a real recorded IR from the library; 0 = a modelled space (the default, zero-byte).
@@ -1523,7 +1528,7 @@ class SpacesDevice extends FxBase {
 /** Point a ConvolverNode at a library IR: use the decoded buffer if it's cached (deterministic for the
  *  offline render), else drop in a modelled placeholder now and hot-swap the real IR once it decodes.
  *  `stillWanted()` is checked on resolve so a stale load never clobbers a newer selection. */
-function irIntoConvolver(ctx: BaseAudioContext, conv: ConvolverNode, id: string, stillWanted: () => boolean): void {
+function irIntoConvolver(ctx: BaseAudioContext, conv: { buffer: AudioBuffer | null }, id: string, stillWanted: () => boolean): void {
   const cached = getCachedIr(id, ctx.sampleRate);
   if (cached) { conv.buffer = cached; return; }
   conv.buffer = makeSpaceIR(ctx, REVERB_SPACES[0], 1, 0.3, 1); // placeholder until the real IR decodes
@@ -1862,7 +1867,7 @@ class CreativeDelayDevice extends FxBase {
 // filtered band adds an octave-up ghost on every pass, so notes bloom into an ENDLESS ASCENDING SHIMMER.
 // Reverse mode flips the IR for a sucking, backwards swell. Reuses the Spaces IR engine.
 class CosmosDevice extends FxBase {
-  private preDelay: DelayNode; private conv: ConvolverNode;
+  private preDelay: DelayNode; private conv: ConvolverSlot;
   private diff: BiquadFilterNode[] = [];
   private fbDelay: DelayNode; private fb: GainNode; private fbIn: GainNode;
   private shBP: BiquadFilterNode; private shRect: WaveShaperNode; private shGain: GainNode;
@@ -1872,7 +1877,7 @@ class CosmosDevice extends FxBase {
   constructor(ctx: BaseAudioContext) {
     super(ctx);
     this.preDelay = this.own(ctx.createDelay(0.5));
-    this.conv = this.own(ctx.createConvolver());
+    this.conv = this.slot();
     for (let i = 0; i < 3; i++) { const a = this.own(ctx.createBiquadFilter()); a.type = 'allpass'; a.Q.value = 3.5; a.frequency.value = 400 + i * 900; this.diff.push(a); }
     this.fbDelay = this.own(ctx.createDelay(1)); this.fbDelay.delayTime.value = 0.12;
     this.fb = this.own(ctx.createGain()); this.fb.gain.value = 0;
@@ -1888,7 +1893,7 @@ class CosmosDevice extends FxBase {
     this.input.connect(this.fbIn);
     this.fbIn.connect(this.preDelay);
     this.preDelay.connect(this.diff[0]); this.diff[0].connect(this.diff[1]); this.diff[1].connect(this.diff[2]);
-    this.diff[2].connect(this.conv); this.conv.connect(this.tone); this.tone.connect(this.wet); this.wet.connect(this.output);
+    this.diff[2].connect(this.conv.input); this.conv.output.connect(this.tone); this.tone.connect(this.wet); this.wet.connect(this.output);
     // feedback loop with the octave-up shimmer branch
     this.tone.connect(this.fbDelay); this.fbDelay.connect(this.fb); this.fb.connect(this.fbIn);
     this.fbDelay.connect(this.shBP); this.shBP.connect(this.shRect); this.shRect.connect(this.shGain); this.shGain.connect(this.fbIn);

@@ -154,7 +154,8 @@ export class GpuConvolver {
     this.input = ctx.createGain();
     this.input.channelCount = nIn;
     this.input.channelCountMode = 'explicit';
-    this.input.channelInterpretation = 'discrete';
+    // Mono or stereo in: up-mix like a ConvolverNode does (a mono send reaches both sides).
+    this.input.channelInterpretation = nIn <= 2 ? 'speakers' : 'discrete';
     this.output = ctx.createGain();
     this.splitter = ctx.createChannelSplitter(nIn);
     this.input.connect(this.splitter);
