@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import {
   reportFrame, currentRenderTier, heavyFrameDivisor, proceduralScale, isLowFillGpu,
-  __resetRenderBudget, RENDER_TIERS,
+  __resetRenderBudget, RENDER_TIERS, visualizerTier, VISUALIZER_TIERS,
 } from '../services/ambo/renderBudget';
 
 /** Feed `count` frames `dt` ms apart starting at `t0`; returns the end time. */
@@ -31,6 +31,16 @@ describe('renderBudget governor', () => {
     for (let i = 0; i < 900; i++) { t += 16.7; for (let r = 0; r < 6; r++) reportFrame(t); }
     assert.equal(currentRenderTier(), RENDER_TIERS[0], 'a 60 Hz studio with many monitors stays at full quality');
     assert.equal(heavyFrameDivisor('program'), 1);
+  });
+
+  test('visualizers drop resolution before frame rate as the GPU falls behind', () => {
+    assert.deepEqual(visualizerTier(), { scale: 1, every: 1 });
+    let t = feed(1000, 16.7, 120);
+    t = feed(t, 33, 60);
+    assert.ok(visualizerTier().scale < 1, 'first drop is resolution');
+    assert.equal(visualizerTier().every, 1, 'still every frame');
+    const firstHalfRate = VISUALIZER_TIERS.findIndex(v => v.every > 1);
+    assert.ok(VISUALIZER_TIERS.slice(0, firstHalfRate).every(v => v.scale < 1 || v === VISUALIZER_TIERS[0]));
   });
 
   test('drops a tier after ~1 s of slow frames, and keeps dropping while it struggles', () => {

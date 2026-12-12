@@ -38,7 +38,7 @@ export const RENDER_TIERS: readonly RenderTier[] = [
 ];
 
 const MODE_KEY = 'plajah.stage.renderQuality';
-const FIXED: Record<Exclude<RenderQualityMode, 'auto'>, number> = { full: 0, balanced: 2, performance: 4 };
+const FIXED: Record<Exclude<RenderQualityMode, 'auto'>, number> = { full: 0, balanced: 2, performance: 3 };
 
 let gpuName: string | null = null;
 let mode: RenderQualityMode = readMode();
@@ -109,6 +109,21 @@ function setTier(next: number) {
 
 export function currentRenderTier(): RenderTier { return RENDER_TIERS[tier]; }
 
+/**
+ * Visualizers and shaders (GL generators) are fill-bound — their cost is pixels shaded, which is
+ * exactly what entry Quadro / NVS cards lack — so they drop RESOLUTION first and frame rate last.
+ * Program keeps compositing every vsync; only the look's own scene renders smaller / less often,
+ * and the compositor scales it up (soft motion reads fine; the words above it stay full-res).
+ */
+export const VISUALIZER_TIERS: readonly RenderTier[] = [
+  { scale: 1, every: 1 },
+  { scale: 0.75, every: 1 },
+  { scale: 0.6, every: 1 },
+  { scale: 0.5, every: 2 },
+  { scale: 0.5, every: 3 },
+];
+export function visualizerTier(): RenderTier { return VISUALIZER_TIERS[tier]; }
+
 /** Scene resolution scale for split-capable procedural looks (1 = full). */
 export function proceduralScale(): number { return RENDER_TIERS[tier].scale; }
 
@@ -128,6 +143,19 @@ export function setRenderQualityMode(next: RenderQualityMode) {
   try { localStorage.setItem(MODE_KEY, next); } catch { /* */ }
   overSince = underSince = lastClimbAt = 0; climbWaitMs = 8000;
   setTier(initialTier());
+}
+
+// Output windows are separate documents with their own governor: follow the operator's choice live.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  try {
+    window.addEventListener('storage', e => {
+      if (e.key !== MODE_KEY) return;
+      const v = readMode();
+      if (v === mode) return;
+      mode = v; overSince = underSince = lastClimbAt = 0; climbWaitMs = 8000;
+      setTier(initialTier());
+    });
+  } catch { /* */ }
 }
 
 export function subscribeRenderBudget(fn: () => void): () => void {

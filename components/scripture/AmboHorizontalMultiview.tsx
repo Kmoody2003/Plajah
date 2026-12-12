@@ -15,6 +15,7 @@ import {
   Laptop, Tablet, Smartphone, Music, Film, Zap, ExternalLink, Power, RefreshCw, X } from 'lucide-react';
 import { type LiveStack, type Slide } from '../../services/ambo/showModel';
 import { LayerRenderer } from '../../services/ambo/layerRenderer';
+import { AmboRenderMeter } from './AmboRenderMeter';
 import { getProgramBusCanvas, subscribeProgramBusFollower } from '../../services/ambo/programBus';
 import { useContextMenu } from '../ui/ContextMenu';
 import { type AmboOutput, type ProgramTake } from '../../services/ambo/outputRouter';
@@ -351,6 +352,8 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
             )}
             <span className="text-white/30">·</span>
             <MultiviewClock elapsedSec={elapsedSec} getElapsedSec={getElapsedSec} variant="collapsed" />
+            <span className="text-white/30">·</span>
+            <AmboRenderMeter compact />
           </div>
         </div>
 
@@ -421,6 +424,7 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
             <Radio size={12} className="text-[#00DAF3]" />
             Multiview
           </span>
+          <AmboRenderMeter />
 
           {/* View Mode Switcher: Broadcast Busses vs Party Devices */}
           <div className="flex items-center bg-black/40 rounded-lg p-0.5 border border-white/10 text-[9.5px]">

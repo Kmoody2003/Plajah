@@ -17,6 +17,7 @@
 // only valid until the frame is presented, so a picture is never reused across frames.
 
 import type { LayerSource } from './layerSources';
+import { visualizerTier } from './renderBudget';
 
 type VizContent = { kind: 'GENERATOR' | 'SHADER'; [k: string]: any };
 type Make = (content: any, w: number, h: number) => LayerSource;
@@ -30,6 +31,36 @@ interface Inst {
   img: CanvasImageSource | null;
   owner: SharedVisualSource | null;
   lastUsed: number;
+  /** Size the instance renders at right now: the group's size × the render budget's scale. */
+  appliedW: number;
+  appliedH: number;
+  /**
+   * 2D copy of the last render, used when the budget renders the look every Nth frame: a GL
+   * canvas's drawing buffer is gone after the frame it was drawn in, a 2D copy is not.
+   */
+  held: HTMLCanvasElement | null;
+  skip: number;
+}
+
+/** The instance's render size under the current budget (resolution drops before frame rate). */
+function fitInst(g: Group, i: Inst) {
+  const k = visualizerTier().scale;
+  const w = Math.max(2, Math.round(g.w * k)), h = Math.max(2, Math.round(g.h * k));
+  if (w === i.appliedW && h === i.appliedH) return;
+  i.appliedW = w; i.appliedH = h;
+  try { i.src.resize?.(w, h); } catch { /* */ }
+}
+
+function holdCopy(i: Inst, img: CanvasImageSource): CanvasImageSource {
+  if (typeof document === 'undefined') return img;
+  const sz = i.src.size() ?? { w: i.appliedW, h: i.appliedH };
+  const c = i.held ?? (i.held = document.createElement('canvas'));
+  if (c.width !== sz.w || c.height !== sz.h) { c.width = sz.w; c.height = sz.h; }
+  const ctx = c.getContext('2d');
+  if (!ctx) return img;
+  ctx.globalCompositeOperation = 'copy';
+  try { ctx.drawImage(img, 0, 0, c.width, c.height); } catch { return img; }
+  return c;
 }
 
 interface Group {
@@ -122,7 +153,7 @@ export class SharedVisualSource implements LayerSource {
     for (const s of g.wrappers) { w = Math.max(w, s.reqW); h = Math.max(h, s.reqH); }
     if (w === g.w && h === g.h) return;
     g.w = w; g.h = h;
-    for (const i of g.insts) i.src.resize?.(w, h);
+    for (const i of g.insts) fitInst(g, i);
   }
 
   private claim(tick: number, pkey: string, eager = false): Inst {
@@ -135,7 +166,9 @@ export class SharedVisualSource implements LayerSource {
     // Different settings: retune one that is ours, unheld, or gone quiet — never another monitor's live one.
     pick ??= g.insts.find(i => free(i) && (i.owner === this || !i.owner || performance.now() - i.lastUsed > IDLE_MS));
     if (!pick) {
-      pick = { src: g.make(this.content, g.w, g.h), tick: -1, pkey, img: null, owner: this, lastUsed: performance.now() };
+      const k = visualizerTier().scale;
+      const w = Math.max(2, Math.round(g.w * k)), h = Math.max(2, Math.round(g.h * k));
+      pick = { src: g.make(this.content, w, h), tick: -1, pkey, img: null, owner: this, lastUsed: performance.now(), appliedW: w, appliedH: h, held: null, skip: 0 };
       g.insts.push(pick);
     }
     if (pick.pkey !== pkey) {
@@ -157,9 +190,17 @@ export class SharedVisualSource implements LayerSource {
     if (done) { done.lastUsed = performance.now(); return done.img; }
 
     const inst = this.claim(tick, pkey);
-    inst.img = inst.src.frame(timeSec);
+    fitInst(g, inst);
     inst.tick = tick;
     inst.lastUsed = performance.now();
+    const every = visualizerTier().every;
+    if (every > 1 && inst.held && inst.img === inst.held && (++inst.skip % every) !== 0) {
+      // Budget frame skip: Program still composites this vsync, with the look's last picture.
+      return inst.img;
+    }
+    const raw = inst.src.frame(timeSec);
+    if (every > 1 && raw) inst.img = holdCopy(inst, raw);
+    else { inst.img = raw; if (every === 1) inst.held = null; }
     this.reap();
     return inst.img;
   }
