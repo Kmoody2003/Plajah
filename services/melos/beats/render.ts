@@ -76,6 +76,7 @@ export async function renderGroove(
   const automation = new AutomationPlayer();
   automation.refresh(doc);
   graph.applyDoc(doc, automation.automated);
+  await graph.immersiveReady(); // the 3D room (if on) must exist before the first frame renders
   // The Pressing renders too — the bounce must sound like the room did (quality gate #1 again).
   // MasteringChain is context-agnostic (the Rust device, or its Web Audio fallback), so the
   // identical device rebuilds offline; airwindowsSettled below waits for it to come up.

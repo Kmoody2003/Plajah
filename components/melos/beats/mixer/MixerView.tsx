@@ -22,6 +22,24 @@ import { FxRack } from '../project/FxRack';
 import { GROUP_COLORS, PLAYHEAD, SELECT, slabPanel } from '../theme';
 import { MasterSection } from './MasterSection';
 import { useStudioPrefs, setStudioPref } from '../shared/studioPrefs';
+import { Knob } from '../shared/Knob';
+import { spatialFromTrack } from '../../../../services/audio/immersive/ImmersiveBus';
+
+/** 3D placement on a track strip (immersive mix on): direction, height, distance. */
+const SpatialKnobs: React.FC<{ t: ArrangeTrack; onSet: (k: 'az' | 'el' | 'dist', v: number | undefined) => void }> = ({ t, onSet }) => {
+  const sp = spatialFromTrack(t);
+  const dir = (v: number) => (Math.abs(v) < 1 ? 'front' : Math.abs(v) >= 179 ? 'behind' : `${Math.round(Math.abs(v))}° ${v > 0 ? 'R' : 'L'}`);
+  return (
+    <div className="flex flex-col items-center gap-1 pt-0.5" onPointerDown={(e) => e.stopPropagation()}>
+      <Knob label="Dir" value={-(sp.az ?? 0)} min={-180} max={180} defaultValue={0} color="#FFD166" size={18}
+        format={dir} onChange={(v) => onSet('az', -v)} />
+      <Knob label="Hgt" value={sp.el ?? 0} min={-30} max={90} defaultValue={0} color="#FFD166" size={18}
+        format={(v) => `${Math.round(v)}°`} onChange={(v) => onSet('el', v)} />
+      <Knob label="Dist" value={sp.dist ?? 2} min={0.5} max={30} defaultValue={2} color="#FFD166" size={18}
+        format={(v) => `${v.toFixed(1)} m`} onChange={(v) => onSet('dist', v)} />
+    </div>
+  );
+};
 
 const GROUP_LABELS = ['Bus A', 'Bus B', 'Bus C', 'Bus D'];
 const SEND_COLORS = ['#06D6A0', '#00DAF3'];
@@ -266,7 +284,7 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
                   meter={t.kind === 'audio' ? eng.trackMeter(t.id) : t.isFolder ? folderMeter(t.id) : 0} dimmed={!!t.foreign}
                   sends={t.foreign ? undefined : sendsFor(t.sends ?? [], (s, v) => onMutate((d) => { const x = findTrack(d, t.id); if (x) { const arr = [...(x.sends ?? [])]; arr[s] = v; x.sends = arr; } }))}
                   onGain={t.foreign ? undefined : (db) => onMutate((d) => { const x = findTrack(d, t.id); if (!x) return; if (x.isFolder) { const delta = db - x.gainDb; for (const child of d.arrangement) if (child.folderId === x.id) child.gainDb = Math.max(-60, Math.min(12, child.gainDb + delta)); } x.gainDb = db; })}
-                  onPan={t.foreign ? undefined : (v) => onMutate((d) => { const x = findTrack(d, t.id); if (x) x.pan = v; })}
+                  onPan={t.foreign || (doc.mixer.master.immersive?.on && !t.isFolder) ? undefined : (v) => onMutate((d) => { const x = findTrack(d, t.id); if (x) x.pan = v; })}
                   onMute={t.foreign ? undefined : () => onMutate((d) => { const x = findTrack(d, t.id); if (!x) return; const next = !x.mute; x.mute = next; if (x.isFolder) for (const child of d.arrangement) if (child.folderId === x.id) child.mute = next; })}
                   onSolo={t.foreign ? undefined : () => onMutate((d) => { const x = findTrack(d, t.id); if (!x) return; const next = !x.solo; x.solo = next; if (x.isFolder) for (const child of d.arrangement) if (child.folderId === x.id) child.solo = next; })}
                 >
@@ -274,6 +292,9 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
                     <button onClick={(e) => { e.stopPropagation(); onMutate((d) => { const x = findTrack(d, t.id); if (x) x.collapsed = !x.collapsed; }); }}
                       className="text-[7px] font-bold px-1 rounded mx-auto border" style={{ color: t.color, borderColor: `${t.color}66` }}
                     >{t.collapsed ? 'UNFOLD' : 'FOLD'}</button>
+                  )}
+                  {doc.mixer.master.immersive?.on && !t.foreign && !t.isFolder && (
+                    <SpatialKnobs t={t} onSet={(k, v) => onMutate((d) => { const x = findTrack(d, t.id); if (x) x.spatial = { ...(x.spatial ?? {}), [k]: v }; })} />
                   )}
                   {!t.foreign && (t.inserts?.filter((f) => f.on).length ?? 0) > 0 && (
                     <span className="text-[7px] px-1 rounded mx-auto text-[#00DAF3] border border-[#00DAF3]/40">{t.inserts!.filter((f) => f.on).length} FX</span>

@@ -310,6 +310,8 @@ export class BeatsEngine {
   sendMeters(): number[] { return this.graph?.sendMeters() ?? [0, 0]; }
   padMeter(padIdx: number): number { return this.graph?.padMeter(padIdx) ?? 0; }
   trackMeter(trackId: string): number { return this.graph?.trackMeter(trackId) ?? 0; }
+  /** Immersive (3D) mix: on, and whether its room tail runs on the GPU or the CPU. */
+  immersiveInfo(): { on: boolean; roomPath: 'gpu' | 'cpu' | 'off' } { return this.graph?.immersiveInfo() ?? { on: false, roomPath: 'off' }; }
   /** A live insert device on a group bus (for its scope). */
   groupInsertNode(groupIdx: number, id: string) { return this.groupInserts[groupIdx]?.nodeOf(id); }
   groupInsertReduction(groupIdx: number, id: string): number { return this.groupInserts[groupIdx]?.reductionOf(id) ?? 0; }

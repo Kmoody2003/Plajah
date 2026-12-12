@@ -487,6 +487,9 @@ export interface ArrangeTrack {
   armed?: boolean;
   /** Spatial source position — the engine pans from this, stereo is just one rendering. */
   position?: [number, number, number];
+  /** Place in the master's immersive (3D) mix: direction (deg, +90 = left), height (deg),
+   *  distance (m), stereo width (deg), room send. Unset → direction follows `pan`. */
+  spatial?: { az?: number; el?: number; dist?: number; width?: number; room?: number };
   // Created to back a pad's `source:'instrument'` — driven by the pad sequencer, not by clips, so
   // it's hidden from the arranger and skipped by song-mode clip scheduling. `padIndex` is the pad
   // it belongs to (its notes come from that pad's steps).
@@ -582,7 +585,9 @@ export interface MixerState {
     /** The loudness Auto-level aims for (LUFS integrated) — set by the master preset. */
     targetLufs?: number;
     /** Which master preset (Mixer master column) this chain started from. */
-    preset?: string };
+    preset?: string;
+    /** Immersive (3D) headphone mix: arrangement tracks placed around the listener. */
+    immersive?: { on?: boolean; order?: 1 | 2 | 3; room?: 'off' | 'studio' | 'scoring' | 'hall' | 'cathedral'; wet?: number } };
 }
 
 /** The default two send buses — created lazily so old docs upgrade cleanly. */

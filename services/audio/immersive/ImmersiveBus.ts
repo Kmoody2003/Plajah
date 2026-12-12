@@ -144,11 +144,20 @@ export class ImmersiveBus {
     merge.connect(this.output);
   }
 
-  /** Room preset ('off' = dry field only) and its level. Resolves once the new room plays. */
-  async setRoom(name: ImmersiveRoom, wet?: number): Promise<void> {
+  /** Resolves once the current room choice is built and playing. */
+  ready: Promise<void> = Promise.resolve();
+
+  /** Room preset ('off' = dry field only) and its level. Resolves once the room plays; calling
+   *  again with the same room only moves the level and returns the build already in flight. */
+  setRoom(name: ImmersiveRoom, wet?: number): Promise<void> {
     if (wet != null) this.roomWet.gain.setTargetAtTime(Math.max(0, wet), this.ctx.currentTime, 0.02);
-    if (name === this.roomName) return;
+    if (name === this.roomName) return this.ready;
     this.roomName = name;
+    this.ready = this.buildRoom(name);
+    return this.ready;
+  }
+
+  private async buildRoom(name: ImmersiveRoom): Promise<void> {
     const build = ++this.roomBuild;
     const old = this.room;
     this.room = null;

@@ -15,6 +15,51 @@ import { defaultMastering, type MasteringState } from '../../../../services/melo
 import { ChannelStrip } from '../shared/ChannelStrip';
 import { Knob } from '../shared/Knob';
 import { PLAYHEAD } from '../theme';
+import { IMMERSIVE_ROOMS, IMMERSIVE_DEFAULTS } from '../../../../services/audio/immersive/ImmersiveBus';
+
+type Imm = NonNullable<GrooveDoc['mixer']['master']['immersive']>;
+
+/** Immersive 3D headphone mix: tracks placed around the listener, room tail on the GPU. */
+const ImmersiveBlock: React.FC<{ imm: Imm; onPatch: (p: Partial<Imm>) => void }> = ({ imm, onPatch }) => {
+  const [path, setPath] = useState<'gpu' | 'cpu' | 'off'>('off');
+  useEffect(() => {
+    if (!imm.on) { setPath('off'); return; }
+    const t = setInterval(() => setPath(BeatsEngine.get().immersiveInfo().roomPath), 1000);
+    return () => clearInterval(t);
+  }, [imm.on]);
+  const sel = 'h-6 rounded-md bg-black/40 border border-white/15 text-[10px] text-white px-1 outline-none';
+  return (
+    <div className="flex flex-col gap-1">
+      <button onClick={() => onPatch({ on: !imm.on })}
+        className="h-6 rounded-md text-[9.5px] font-semibold border"
+        style={imm.on ? { color: '#FFD166', borderColor: 'rgba(255,209,102,0.5)' } : { color: 'rgba(255,255,255,0.35)', borderColor: 'rgba(255,255,255,0.15)' }}
+        title="Immersive mix for headphones: every arrangement track is placed in 3D around you (pan becomes direction). Pads and buses stay stereo. Bakes into the bounce."
+      >3D MIX {imm.on ? 'ON' : 'OFF'}</button>
+      {imm.on && (
+        <>
+          <div className="grid grid-cols-2 gap-1">
+            <select className={sel} value={imm.order ?? IMMERSIVE_DEFAULTS.order} aria-label="3D order"
+              title="Ambisonic order: higher = sharper placement" onChange={(e) => onPatch({ order: Number(e.target.value) as 1 | 2 | 3 })}>
+              <option value={1}>Order 1</option><option value={2}>Order 2</option><option value={3}>Order 3</option>
+            </select>
+            <select className={sel} value={imm.room ?? IMMERSIVE_DEFAULTS.room} aria-label="3D room"
+              title="The room around the listener" onChange={(e) => onPatch({ room: e.target.value as Imm['room'] })}>
+              <option value="off">No room</option>
+              {Object.entries(IMMERSIVE_ROOMS).map(([k, r]) => <option key={k} value={k}>{r.label}</option>)}
+            </select>
+          </div>
+          <div className="flex items-center gap-2">
+            <Knob label="Room" value={imm.wet ?? IMMERSIVE_DEFAULTS.wet} min={0} max={1} defaultValue={IMMERSIVE_DEFAULTS.wet} color="#FFD166" size={24}
+              format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => onPatch({ wet: v })} />
+            <span className="text-[9px] text-white/45 leading-snug" title="Where the room's long tail is computed">
+              room on {path === 'gpu' ? 'GPU' : path === 'cpu' ? 'CPU' : '—'}<br />headphones
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
 import { useStudioPrefs, setStudioPref } from '../shared/studioPrefs';
 
 interface MasterPreset {
@@ -168,6 +213,10 @@ export const MasterSection: React.FC<Props> = ({ doc, meter, limiterReduction, o
           style={master.limiterOn ? { color: '#06D6A0', borderColor: 'rgba(6,214,160,0.45)' } : { color: 'rgba(255,255,255,0.35)', borderColor: 'rgba(255,255,255,0.15)' }}
         >LIMITER</button>
       </div>
+
+      <ImmersiveBlock imm={master.immersive ?? {}} onPatch={(p) => onMutate((d) => {
+        d.mixer.master.immersive = { order: IMMERSIVE_DEFAULTS.order, room: IMMERSIVE_DEFAULTS.room as Imm['room'], wet: IMMERSIVE_DEFAULTS.wet, ...(d.mixer.master.immersive ?? {}), ...p };
+      })} />
 
       <button onClick={autoLevel}
         className="h-7 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1.5 border"
