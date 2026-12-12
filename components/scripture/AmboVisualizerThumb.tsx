@@ -26,10 +26,63 @@ type Job = { mode: string; done: (url: string | null) => void; cancelled: boolea
 const queue: Job[] = [];
 let running = false;
 
+// Stills persist on disk: building one costs a GL context, a shader compile and up to 90 frames,
+// which stalled Stage every launch while the Visualizers tab filled in. Bump THUMB_VERSION when
+// the looks change enough that old stills would mislead.
+const THUMB_VERSION = 1;
+const IDB_NAME = 'plajah-stage-viz-thumbs';
+const IDB_STORE = 'snaps';
+let dbP: Promise<IDBDatabase | null> | null = null;
+let diskLoaded: Promise<void> | null = null;
+function openThumbDb(): Promise<IDBDatabase | null> {
+  if (dbP) return dbP;
+  dbP = new Promise(resolve => {
+    try {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE); };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return dbP;
+}
+const diskKey = (key: string) => `v${THUMB_VERSION}:${key}`;
+function loadDiskThumbs(): Promise<void> {
+  if (diskLoaded) return diskLoaded;
+  diskLoaded = openThumbDb().then(db => new Promise<void>(resolve => {
+    if (!db) { resolve(); return; }
+    try {
+      const prefix = diskKey('');
+      const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).openCursor();
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) { resolve(); return; }
+        const k = String(cur.key);
+        if (k.startsWith(prefix) && typeof cur.value === 'string' && !snapCache.has(k.slice(prefix.length))) snapCache.set(k.slice(prefix.length), cur.value);
+        cur.continue();
+      };
+      req.onerror = () => resolve();
+    } catch { resolve(); }
+  }));
+  return diskLoaded;
+}
+function saveDiskThumb(key: string, url: string) {
+  void openThumbDb().then(db => {
+    try { db?.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).put(url, diskKey(key)); } catch { /* quota */ }
+  });
+}
+/** Let a frame or two through between stills so building them never stacks into one long stall. */
+const breathe = () => new Promise<void>(r => {
+  const ric = (globalThis as any).requestIdleCallback as undefined | ((cb: () => void, o?: { timeout: number }) => void);
+  if (ric) ric(() => r(), { timeout: 400 }); else setTimeout(r, 60);
+});
+
 async function pump() {
   if (running) return;
   running = true;
   try {
+    await loadDiskThumbs();
     while (queue.length) {
       const job = queue.shift()!;
       if (job.cancelled) continue;
@@ -41,7 +94,9 @@ async function pump() {
         try { url = await snapshotVisualizer({ kind: 'GENERATOR', mode: job.mode }, SQUARE_SNAPSHOT_PX, SQUARE_SNAPSHOT_PX, 6 + attempt * 4, 15000 + attempt * 10000); } catch { url = null; }
       }
       snapCache.set(key, url);
+      if (url) saveDiskThumb(key, url);
       job.done(url);
+      await breathe();
     }
   } finally {
     running = false;

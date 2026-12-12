@@ -38,6 +38,9 @@ interface Entry {
  */
 const HEAVY_KINDS = new Set(['LYRICS', 'SCRIPTURE']);
 
+/** Longest a transition holds the outgoing picture while the incoming sources load. */
+const OUTGOING_HOLD_MAX_MS = 4000;
+
 export interface RendererOptions {
   /** Transparent background for a switcher key. Otherwise the frame is black. */
   alpha?: boolean;
@@ -75,7 +78,7 @@ export function isCutTransition(t: TakeTransition | null | undefined): boolean {
 
 export class LayerRenderer {
   /** Frozen last frame of the outgoing look, faded out over the new stack during a transition. */
-  private outgoing: { canvas: HTMLCanvasElement; start: number; ms: number; kind: string } | null = null;
+  private outgoing: { canvas: HTMLCanvasElement; start: number; ms: number; kind: string; armedAt: number; waitFor: LayerSource[] } | null = null;
   private entries = new Map<LayerSlot, Entry>();
   private raf = 0;
   private startedAt = 0;
@@ -126,7 +129,8 @@ export class LayerRenderer {
     sctx.globalAlpha = 1;
     sctx.clearRect(0, 0, w, h);
     try { sctx.drawImage(this.canvas, 0, 0, w, h); } catch { return; }
-    this.outgoing = { canvas: snap, start: performance.now(), ms: t!.durationSec * 1000, kind: t!.kind };
+    // start = 0: the dissolve begins once the incoming sources have a picture (see drawFrame).
+    this.outgoing = { canvas: snap, start: 0, ms: t!.durationSec * 1000, kind: t!.kind, armedAt: performance.now(), waitFor: [] };
   }
 
   /**
@@ -173,6 +177,11 @@ export class LayerRenderer {
     }
 
     this.stack = stack;
+    // A take that built new sources (a visualizer, a video) dissolves only once they can draw, so
+    // the fade goes old picture → new picture, never through black or a "Loading visual…" card.
+    if (this.outgoing && !this.outgoing.start) {
+      for (const slot of rebuilt) { const e = this.entries.get(slot); if (e) this.outgoing.waitFor.push(e.source); }
+    }
     return rebuilt;
   }
 
@@ -210,11 +219,15 @@ export class LayerRenderer {
     if (this.running) return;
     this.running = true;
     this.startedAt = performance.now();
-    const loop = () => {
+    const loop = (frameTs: number) => {
       if (!this.running) return;
       const epochMs = getProgramEpochMs();
       const timeSec = epochMs > 0 ? (Date.now() - epochMs) / 1000 : (performance.now() - this.startedAt) / 1000;
-      reportFrame();
+      // The rAF timestamp, not performance.now(): it is identical for every renderer's callback in
+      // one frame. With performance.now(), Program + Preview + each multiview tile landing a few ms
+      // apart read as extra "frames", the governor learned a 4–5 ms vsync on a 60 Hz screen, decided
+      // the GPU was drowning and dropped every look to its lowest tier (1/3-rate, half-res).
+      reportFrame(frameTs);
       this.drawFrame(timeSec);
       this.raf = requestAnimationFrame(loop);
     };
@@ -301,8 +314,14 @@ export class LayerRenderer {
     }
     ctx.restore();
 
+    if (this.outgoing && !this.outgoing.start) {
+      const now = performance.now();
+      const waiting = this.outgoing.waitFor.some(src => { try { return !src.ready(); } catch { return false; } });
+      // Never hold Program hostage: after 4 s the dissolve runs regardless.
+      if (!waiting || now - this.outgoing.armedAt > OUTGOING_HOLD_MAX_MS) { this.outgoing.start = now; this.outgoing.waitFor = []; }
+    }
     if (this.outgoing) {
-      const p = (performance.now() - this.outgoing.start) / this.outgoing.ms;
+      const p = this.outgoing.start ? (performance.now() - this.outgoing.start) / this.outgoing.ms : 0;
       if (p >= 1) this.outgoing = null;
       else {
         const eased = p * p * (3 - 2 * p); // smoothstep: no hard edge at either end

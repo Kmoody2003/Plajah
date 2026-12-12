@@ -39,6 +39,7 @@ import {
 } from '../tela/textAutoFit';
 
 import { FabulaGraphicSource, FabulaCgLiveSource } from './fabulaCgSource';
+import { SharedVisualSource } from './sharedVisualSource';
 
 export interface LayerSource {
   readonly kind: string;
@@ -1535,13 +1536,15 @@ export function createSource(
     case 'VIDEO': return new VideoSource(content, audioEnabled);
     case 'LIVE': return new LiveSource(content);
     case 'LOTTIE': return new LottieSource(content, frame.w, frame.h);
+    // One GPU instance per look per window: Program, Preview and every multiview tile share it
+    // (see sharedVisualSource) instead of each rendering the same look again.
     case 'GENERATOR': {
       const viz = scaleVisualizerSize(frame.w, frame.h);
-      return new GeneratorSource(content, viz.w, viz.h);
+      return new SharedVisualSource(content, viz.w, viz.h, (c, w, h) => new GeneratorSource(c, w, h));
     }
     case 'SHADER': {
       const viz = scaleVisualizerSize(frame.w, frame.h);
-      return new ShaderSource(content, viz.w, viz.h);
+      return new SharedVisualSource(content, viz.w, viz.h, (c, w, h) => new ShaderSource(c, w, h));
     }
     case 'FABULA_GRAPHIC': return new FabulaGraphicSource(content, frame.w, frame.h);
     case 'FABULA_CG_LIVE': return new FabulaCgLiveSource(frame.w, frame.h);

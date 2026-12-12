@@ -25,6 +25,14 @@ describe('renderBudget governor', () => {
     assert.equal(heavyFrameDivisor('program'), 1);
   });
 
+  test('several renderers reporting the same rAF timestamp count as ONE frame (multiview)', () => {
+    // Program bus + Preview + four multiview tiles all call reportFrame with the frame's timestamp.
+    let t = 1000;
+    for (let i = 0; i < 900; i++) { t += 16.7; for (let r = 0; r < 6; r++) reportFrame(t); }
+    assert.equal(currentRenderTier(), RENDER_TIERS[0], 'a 60 Hz studio with many monitors stays at full quality');
+    assert.equal(heavyFrameDivisor('program'), 1);
+  });
+
   test('drops a tier after ~1 s of slow frames, and keeps dropping while it struggles', () => {
     let t = feed(1000, 16.7, 120);          // learn vsync
     t = feed(t, 33, 60);                    // ~2 s at 30 fps
