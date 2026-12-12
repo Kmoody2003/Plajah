@@ -36,7 +36,9 @@ import { serializeTonosPatch, tonosPatchFor } from './instruments/tonos/patch';
 import { newOrchestraPatch, serializeOrchestraPatch } from './instruments/orchestra/patch';
 import { orchestraPresetById } from './instruments/orchestra/presets';
 import { AR } from './instruments/orchestra/params';
-import { LY } from './instruments/lyra/params';
+import { newFulgurPatch, serializeFulgurPatch } from './instruments/fulgur/patch';
+import { FG } from './instruments/fulgur/params';
+import { newGravisPatch, serializeGravisPatch } from './instruments/gravis/patch';
 import { COLORS, V, clamp, fx, patchFor, persona, presetName, rng, seedOf, type Voice } from './eraClashChoraProjects';
 import {
   B, DRUMS, TAIKO, VEL, kotsuIdea, midi, rep, shell, finish, somaTracks, stickRow, clipsFor,
@@ -57,7 +59,7 @@ interface SecDef {
   /** crescendo across the section for every melodic part [from, to] × dyn */
   swell?: [number, number];
 }
-interface VoiceDef { v: Voice; tonos?: string; arco?: { preset: string; section?: number; ensemble?: number; artic?: number; params?: Record<number, number> } }
+interface VoiceDef { v: Voice; tonos?: string; fulgur?: string; gravis?: string; arco?: { preset: string; section?: number; ensemble?: number; artic?: number; params?: Record<number, number> } }
 
 export interface Score3dCue {
   id: string; title: string; bpm: number; tonicPc: number; scale: string; key: string; blurb: string;
@@ -95,11 +97,24 @@ const arco = (preset: string, label: string, gainDb: number, pan: number, o: Omi
 // accompaniment, is ordinary sōkyoku practice.
 const lead = (gainDb: number, pan = -0.1): VoiceDef => tonos('tonos-fukuyama-kiri-koto', 'Lead koto (TONOS, Fukuyama)', gainDb, pan);
 const harp = (gainDb: number, pan = 0.3): VoiceDef => ({ v: V('lyra', 'lyra-harp', 'Harp', gainDb, pan) });
-/** LYRA electric guitar (physical string + pickup + amp + cab) and AURA analog synth: the fights' edge, kept low. */
-const gtr = (preset: string, label: string, gainDb: number, pan: number): VoiceDef => ({ v: V('lyra', preset, label, gainDb, pan) });
+/** FULGUR electric guitar (physical string, pickups, pedal, tube amps simulated from their schematics, miked cab;
+ *  it replaced LYRA's electric on 2026-12-11), GRAVIS electric bass (physical string, pickups, amp, cab) and the
+ *  AURA analog synth: the fights' edge, kept low. */
+const gtr = (preset: string, label: string, gainDb: number, pan: number): VoiceDef => ({ v: V('fulgur' as Voice['type'], preset, label, gainDb, pan), fulgur: preset });
+const ebass = (preset: string, label: string, gainDb: number, pan: number): VoiceDef => ({ v: V('gravis' as Voice['type'], preset, label, gainDb, pan), gravis: preset });
 const synth = (preset: string, label: string, gainDb: number, pan: number): VoiceDef => ({ v: V('aura', preset, label, gainDb, pan) });
 
 function patchOf(d: VoiceDef): Record<string, unknown> {
+  if (d.fulgur) {
+    const p = newFulgurPatch(d.fulgur);
+    if (p.presetId !== d.fulgur) throw new Error(`eraClash3dScore: no FULGUR preset ${d.fulgur}`);
+    return serializeFulgurPatch(p);
+  }
+  if (d.gravis) {
+    const p = newGravisPatch(d.gravis);
+    if (p.presetId !== d.gravis) throw new Error(`eraClash3dScore: no GRAVIS preset ${d.gravis}`);
+    return serializeGravisPatch(p);
+  }
   if (d.tonos) return serializeTonosPatch(tonosPatchFor(d.tonos));
   if (d.arco) {
     const p = orchestraPresetById(d.arco.preset);
@@ -225,6 +240,9 @@ const pulseBar = (n: string) => x4(`${n}2:0.25 ${n}3:0.25 ${n}2:0.25 ${n}3:0.25`
 const PULSE = `${pulseBar('D')} ${pulseBar('D')} ${pulseBar('C')} ${pulseBar('D')}`;
 const CHORDS = 'D3+A3+D4:4 C3+G3+C4:4 Eb3+G3+C4:4 D3+A3+D4:4';
 const BASS_LONG = 'D2:4 C2:4 Eb2:4 D2:2 A1:2';
+/** GRAVIS under the long ARCO basses: picked 8ths on the same roots with a push into beat 3 (post-punk drive). */
+const eb8 = (r: string, beats: 2 | 4) => beats === 4 ? `${r}:0.5 ${r}:0.5 ${r}:0.5 ${r}:0.25 ${r}:0.25 ${r}:0.5 ${r}:0.5 ${r}:0.5 ${r}:0.5` : `${r}:0.5 ${r}:0.5 ${r}:0.5 ${r}:0.5`;
+const EB_LONG = `${eb8('D2', 4)} ${eb8('C2', 4)} ${eb8('Eb2', 4)} ${eb8('D2', 2)} ${eb8('A1', 2)}`;
 const BAT_KOTSU: Kotsu = { strokes: 'S...T..S..T.S...', role: 'groove', mood: 'intense' };
 
 export const COMBAT: Score3dCue = {
@@ -241,8 +259,9 @@ export const COMBAT: Score3dCue = {
     lead: lead(-9, -0.32),
     chord: arco('arco-full-strings', 'String chords (ARCO)', -16, -0.05, { section: 3, ensemble: 3 }),
     bass: arco('arco-contrabass-dark', 'Double basses (ARCO)', -11, 0, { section: 2 }),
-    gtr: gtr('lyra-grunge-90s-fuzz', 'Guitar (LYRA, grunge fuzz)', -19, -0.38),
-    pp: gtr('lyra-chime-jangle', 'Guitar (LYRA, post-punk chime)', -18, 0.4),
+    gtr: gtr('alt-fuzz-wall', 'Guitar (FULGUR, grunge fuzz wall)', -8, -0.38),
+    ebass: ebass('rock-classic-tube-stack', 'Electric bass (GRAVIS, tube stack)', -15, 0.1),
+    pp: gtr('classic-chime-jangle', 'Guitar (FULGUR, post-punk chime)', -11, 0.4),
     syn: synth('aura-phaedra-seq-74', 'Synth pulse (AURA)', -15, 0.18),
   },
   intro: { name: 'Intro', bars: 4, dyn: 84, taiko: TAIKO.intro, parts: { low: 'r:12 D3:1 D3:1 D3:1 D3:1', shami: SHAMI_PICK } },
@@ -262,8 +281,8 @@ export const COMBAT: Score3dCue = {
   ],
   tail: { name: 'Tail', bars: 4, dyn: 100, taiko: TAIKO.tail, parts: { low: 'D3:4', shami: 'D4+A4:2', str: 'D5+A5:4' } },
   mix: { music: 0.8, soma: 1.0, vox: 1.9, lufs: -16 }, // low men's war chant
-  layers: { lead: ['shami', 'lead', 'pp'], drive: ['ost', 'low', 'str', 'bass', 'chord', 'gtr', 'syn'] },
-  uses: ['SOMA taiko ensemble (O-Daiko, Chu-Daiko, Shime, hira and kotsuzumi roles)', 'TONOS shamisen (tsugaru)', 'TONOS koto (square pick)', 'ARCO spiccato strings, marcato celli, string ensemble + chords, double basses, solo cello', 'TONOS lead koto (breakdown only)', 'LYRA electric guitars (grunge fuzz chugs, post-punk chime line; low)', 'AURA gated analog pulse (low)'],
+  layers: { lead: ['shami', 'lead', 'pp'], drive: ['ost', 'low', 'str', 'bass', 'ebass', 'chord', 'gtr', 'syn'] },
+  uses: ['SOMA taiko ensemble (O-Daiko, Chu-Daiko, Shime, hira and kotsuzumi roles)', 'TONOS shamisen (tsugaru)', 'TONOS koto (square pick)', 'ARCO spiccato strings, marcato celli, string ensemble + chords, double basses, solo cello', 'TONOS lead koto (breakdown only)', 'FULGUR electric guitars (grunge fuzz chugs, post-punk chime line; low)', 'GRAVIS electric bass (picked 8ths on a tube stack under the long basses)', 'AURA gated analog pulse (low)'],
 };
 
 /* ══ 3d-boss ══════════════════════════════════════════════════════════════════════════════════
@@ -277,6 +296,9 @@ const OST16_BAR = 'D4:0.25 D4:0.25 Eb4:0.25 D4:0.25 D4:0.25 D4:0.25 C4:0.25 D4:0
 const OST16 = x4(OST16_BAR);
 const HAMMER = { o: rep('X---X---X---X---'), chu: rep('--X---X---X-X-X-'), shime: rep('X.x.X.x.X.x.X.x.'), hira: rep('X-------X-------') };
 const BASS_PULSE = 'D2:1 D2:1 D2:1 D2:1  C2:1 C2:1 C2:1 C2:1  Eb2:1 Eb2:1 Eb2:1 Eb2:1  D2:1 D2:1 A1:1 A1:1';
+/** GRAVIS under the boss's pulsing ARCO basses: a gallop that locks with the hammer taiko. */
+const ebG = (r: string, beats: 2 | 4) => beats === 4 ? `${r}:0.75 ${r}:0.25 ${r}:0.5 ${r}:0.5 ${r}:0.75 ${r}:0.25 ${r}:1` : `${r}:0.75 ${r}:0.25 ${r}:1`;
+const EB_PULSE = `${ebG('D2', 4)} ${ebG('C2', 4)} ${ebG('Eb2', 4)} ${ebG('D2', 2)} ${ebG('A1', 2)}`;
 const CT1_FRAG = 'D4:1 A4:1.5 G4:0.5 r:1  D4:1 A4:1.5 G4:0.5 r:1  Eb5:1 D5:1 C5:1 A4:1  D4:1 A4:1.5 G4:0.5 r:1';
 const KOTO_CELL = x4('D5:0.5 A4:0.5 Eb5:0.5 A4:0.5 D5:0.5 A4:0.5 C5:0.5 A4:0.5');
 
@@ -294,9 +316,10 @@ export const BOSS: Score3dCue = {
     koto: tonos('tonos-koto-ikuta-tremolo', 'Koto (TONOS, square pick)', -13, 0.35),
     lead: lead(-6, -0.32),
     chord: arco('arco-full-strings', 'String chords (ARCO)', -15, -0.05, { section: 3, ensemble: 3 }),
-    gtr: gtr('lyra-djent-7string-tight', 'Guitar (LYRA, djent 7-string)', -18, -0.4),
-    fuzz: gtr('lyra-grunge-90s-fuzz', 'Guitar (LYRA, grunge fuzz)', -19, 0.4),
-    pp: gtr('lyra-chime-jangle', 'Guitar (LYRA, post-punk chime)', -17, 0.35),
+    gtr: gtr('metal-modern-tight', 'Guitar (FULGUR, tight modern rhythm)', -8, -0.4),
+    ebass: ebass('metal-drop-d-grind', 'Electric bass (GRAVIS, drop-D grind)', -14, 0.08),
+    fuzz: gtr('alt-fuzz-wall', 'Guitar (FULGUR, grunge fuzz wall)', -7, 0.4),
+    pp: gtr('classic-chime-jangle', 'Guitar (FULGUR, post-punk chime)', -10, 0.35),
     syn: synth('aura-phaedra-seq-74', 'Synth pulse (AURA)', -14, 0.15),
   },
   intro: { name: 'Intro', bars: 4, dyn: 96, taiko: { o: tk('X---------------|X---------------|X-------X-------|X---X---X-X-XXXX', 4), hira: tk('X---------------|X---------------|X-------X-------|X---X---X-X-XXXX', 4), shime: tk('----------------|----------------|----------------|x.x.x.x.xxxxXXXX', 4) }, parts: { bass: 'D2:4 D2:4 D2:4 D2:2 A1:2', biwa: 'D3:8 A3:8' } },
@@ -316,9 +339,14 @@ export const BOSS: Score3dCue = {
   ],
   tail: { name: 'Tail', bars: 4, dyn: 110, taiko: TAIKO.tail, parts: { bass: 'D2:4', low: 'D3:4', biwa: 'D3+A3:4', str: 'D5+A5:4' } },
   mix: { music: 0.85, soma: 1.0, vox: 2.0, lufs: -16 }, // low men's war chant, hushed in the lament
-  layers: { lead: ['shami', 'biwa', 'lead', 'pp'], drive: ['ost', 'low', 'bass', 'str', 'chord', 'gtr', 'fuzz', 'syn'] },
-  uses: ['SOMA taiko ensemble (all five roles, hammer patterns)', 'TONOS biwa (heike, sawari buzz)', 'TONOS shamisen (tsugaru)', 'TONOS koto (square pick)', 'ARCO double basses, marcato celli, 16th spiccato strings, string ensemble + chords', 'TONOS lead koto (lament only)', 'LYRA electric guitars (djent 7-string chugs, grunge fuzz walls, post-punk chime line; low)', 'AURA gated analog pulse (low)'],
+  layers: { lead: ['shami', 'biwa', 'lead', 'pp'], drive: ['ost', 'low', 'bass', 'ebass', 'str', 'chord', 'gtr', 'fuzz', 'syn'] },
+  uses: ['SOMA taiko ensemble (all five roles, hammer patterns)', 'TONOS biwa (heike, sawari buzz)', 'TONOS shamisen (tsugaru)', 'TONOS koto (square pick)', 'ARCO double basses, marcato celli, 16th spiccato strings, string ensemble + chords', 'TONOS lead koto (lament only)', 'FULGUR electric guitars (tight modern chugs, grunge fuzz walls, post-punk chime line; low)', 'GRAVIS electric bass (drop-D gallop under the pulsing basses)', 'AURA gated analog pulse (low)'],
 };
+
+/** The electric bass doubles the ARCO basses' roots wherever they drive: picked 8ths in combat, a gallop in the boss. */
+for (const [cue, from, line] of [[COMBAT, BASS_LONG, EB_LONG], [BOSS, BASS_PULSE, EB_PULSE]] as const) {
+  for (const sec of cue.body) if (sec.parts.bass === from) sec.parts.ebass = line;
+}
 
 /* ══ 3d-shrine ════════════════════════════════════════════════════════════════════════════════
    D yo (D E G A B: no semitones), 64 bpm, 16-bar loop = 60 s. Reverent, still, warm; not a church
@@ -506,7 +534,7 @@ const STAGE: Record<string, Seat> = {
   koto: { az: -30, dist: 1.25, wet: 0.2 }, harp: { az: 30, dist: 1.35, wet: 0.24 },
   ost: { az: -26, dist: 1.6, wet: 0.26 }, str: { az: -16, dist: 1.7, wet: 0.28 }, chord: { az: 2, dist: 1.85, wet: 0.32 }, lush: { az: -4, dist: 1.8, wet: 0.34 },
   cello: { az: 20, dist: 1.45, wet: 0.24 }, low: { az: 26, dist: 1.7, wet: 0.26 }, bass: { az: 30, dist: 1.95, wet: 0.28 },
-  gtr: { az: -40, dist: 1.35, wet: 0.14 }, fuzz: { az: 40, dist: 1.4, wet: 0.14 }, pp: { az: 28, dist: 1.5, wet: 0.22 }, syn: { az: 6, dist: 2.1, wet: 0.3 },
+  gtr: { az: -40, dist: 1.35, wet: 0.14 }, fuzz: { az: 40, dist: 1.4, wet: 0.14 }, pp: { az: 28, dist: 1.5, wet: 0.22 }, ebass: { az: 8, dist: 1.6, wet: 0.12 }, syn: { az: 6, dist: 2.1, wet: 0.3 },
 };
 const HALL_SIZE = 0.78;
 function seatTrack(t: ArrangeTrack, role: string): void {
@@ -533,7 +561,7 @@ function seatTrack(t: ArrangeTrack, role: string): void {
 const GUITAR_ROLES = new Set(['gtr', 'fuzz']);
 const MUTE_MAX_BEATS = 0.75;
 function guitarLane(c: Score3dCue, notes: NoteEvent[], form: FormSpan[], base: number, id: string, open: boolean): TrackAutomationLane {
-  const v = (st: number) => clamp(st / 2, -1, 1); // LYRA bend range: 2 semitones
+  const v = (st: number) => clamp(st / 2, -1, 1); // FULGUR bend range: 2 semitones
   const pts: AutomationPoint[] = [{ beat: 0, value: v(base) }];
   if (!open) return { id, target: { kind: 'pitch-bend' }, points: pts };
   const r = rng(seedOf(id));
@@ -675,9 +703,9 @@ export function buildScore3dGrooveDoc(cueOrProjectId: string, ownerId = 'eraclas
         const trackId = `${tag}_trk_${role}-${suffix}`;
         const patch = patchOf(d) as { params?: Record<string, number> };
         const t: ArrangeTrack = {
-          id: trackId, kind: 'instrument', name: `${d.v.label} · ${suffix} · LYRA`, color, mute: false, solo: false,
+          id: trackId, kind: 'instrument', name: `${d.v.label} · ${suffix}`, color, mute: false, solo: false,
           gainDb: d.v.gainDb - 3, pan: 0, clips: clipsFor(trackId, takeNotes, form, color), armed: false,
-          instrument: { type: 'lyra', patch, presetName: voiceName(d) },
+          instrument: { type: d.v.type, patch, presetName: voiceName(d) },
         };
         seatTrack(t, role);
         // the takes sit hard left and right
@@ -686,9 +714,9 @@ export function buildScore3dGrooveDoc(cueOrProjectId: string, ownerId = 'eraclas
         t.position = [st.dist * Math.sin(a), 0.1, -st.dist * Math.cos(a)];
         t.pan = side * 0.85;
         if (patch.params) {
-          patch.params[String(LY.DAMP)] = open ? 0.08 : 0.72;            // palm on the bridge for the chugs
-          patch.params[String(LY.DECAY)] = open ? 0.85 : 0.45;
-          if (side > 0) patch.params[String(LY.TONE)] = (patch.params[String(LY.TONE)] ?? 0.7) - 0.06; // the other guitar
+          patch.params[String(FG.PALM)] = open ? 0 : 0.7;                // palm on the bridge for the chugs
+          patch.params[String(FG.DOUBLE)] = 0;                            // the takes are played, not FULGUR's doubler
+          if (side > 0) patch.params[String(FG.TONE)] = (patch.params[String(FG.TONE)] ?? 0.5) - 0.06; // the other guitar
         }
         t.instrument!.noteFx = [
           fx('strum', `${tag}_strum_${role}${suffix}`, { spread: side < 0 ? 0.021 : 0.027, dir: 'alt' }),
