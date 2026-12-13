@@ -111,6 +111,7 @@ import {
   softenTrackBermApron,
   type GradeRoad,
   type GradeClass,
+  type GradeFix,
   type SanitizeStats,
 } from './roadGrade';
 import { auditRoadEdges, type EdgeRoad } from './civil/edgeAudit';
@@ -1755,7 +1756,10 @@ function buildHarbor(): void {
   // The library builds along local z (bow, cab, boom forward); the plan's x runs along the quay (ex), so a piece turned phi + Q faces along the quay
   const h = harbor, ex = [Math.cos(h.heading), Math.sin(h.heading)], ey = [-ex[1], ex[0]], phi = -h.heading, Q = Math.PI / 2;
   const gy = (x: number, z: number): number => Math.max(hAt(x, z), 1.6) * exag;
-  const land = (x: number, z: number): boolean => hAt(x, z) >= 1.3;
+  // the new circuits run through the old harbour plan (the Ironworks across its container port): nothing of it stands on a course, and nothing solid
+  // to a car (a crane's legs, a tank) is left across the track while the AI, which follows the line, drives through it
+  const offC = (x: number, z: number, r: number): boolean => !onCourse(x, z, r, [IND, HARB, CIV]);
+  const land = (x: number, z: number): boolean => hAt(x, z) >= 1.3 && offC(x, z, 2);
   const at = (cx: number, cz: number, lx: number, lz: number): [number, number] => [cx + ex[0] * lx + ey[0] * lz, cz + ex[1] * lx + ey[1] * lz];
   const put = (g: THREE.Group, x: number, y: number, z: number, rot = 0): THREE.Group => { g.position.set(x, y, z); g.rotation.y = rot; harborGroup.add(g); return g; };
   let seed = 1;
@@ -1783,8 +1787,8 @@ function buildHarbor(): void {
     wg.computeVertexNormals();
     harborGroup.add(new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ color: 0x8e9093, roughness: 0.95, side: THREE.DoubleSide })));
   }
-  for (const b of bol) { put(mooringBollard(), b[0], b[1], b[2], phi); worldPhys.addBreakable(b[0], b[1], b[2], 'bollard', 0.65); }
-  for (const b of poles) put(floodMast(24), b[0], b[1], b[2]);
+  for (const b of bol) { if (!offC(b[0], b[2], 1)) continue; put(mooringBollard(), b[0], b[1], b[2], phi); worldPhys.addBreakable(b[0], b[1], b[2], 'bollard', 0.65); }
+  for (const b of poles) if (offC(b[0], b[2], 1.5)) put(floodMast(24), b[0], b[1], b[2]);
 
   // container yards: library container blocks (10 bays by 6 rows) on a grid square to the quay with lanes between, kept on land; a rubber-tyred gantry
   // over some blocks, a reach stacker at the end of others, a straddle carrier in the lanes
@@ -1797,7 +1801,7 @@ function buildHarbor(): void {
       if (![[-64, -9], [64, -9], [-64, 9], [64, 9], [0, 0]].every(([dx, dz]) => { const [px, pz] = at(t.c[0], t.c[1], lx + dx, lz + dz); return land(px, pz); })) continue;
       const y = gy(x, z), k = seed++;
       put(containerBlock(k, 10, 6, 4), x, y, z, phi);
-      if (k % 4 === 1) { const [rx, rz] = at(t.c[0], t.c[1], lx + ((k * 37) % 80) - 40, lz); put(rtgCrane(k, 21.6), rx, y, rz, phi + Q); }
+      if (k % 4 === 1) { const [rx, rz] = at(t.c[0], t.c[1], lx + ((k * 37) % 80) - 40, lz); if (offC(rx, rz, 14)) put(rtgCrane(k, 21.6), rx, y, rz, phi + Q); }
       if (k % 4 === 3) { const [sx, sz] = at(t.c[0], t.c[1], lx + 72, lz); if (land(sx, sz)) put(reachStacker(k), sx, gy(sx, sz), sz, phi - Q); }
       if (k % 6 === 2) { const [sx, sz] = at(t.c[0], t.c[1], lx - 72, lz); if (land(sx, sz)) put(straddleCarrier(k), sx, gy(sx, sz), sz, phi + Q); }
     }
@@ -1806,13 +1810,15 @@ function buildHarbor(): void {
   // transit sheds (library bulk warehouses, long ones end-on to the quay) and warehouses (library logistics centres)
   for (const s of h.sheds) {
     const x = s.c[0], z = s.c[1], y = gy(x, z), long = Math.max(s.w, s.d), short = Math.min(s.w, s.d);
+    if (!offC(x, z, Math.hypot(long, short) / 2)) continue;
     if (long / short >= 2.5) put(bulkWarehouse(seed++, short, long, 11), x, y, z, s.w >= s.d ? phi + Q : phi);
     else put(logisticsCentre(seed++, long, short, 12), x, y, z, s.w >= s.d ? phi : phi + Q);
   }
   // tank farm: library domed storage tanks in their bunds
-  for (const t of h.tanks) { put(storageTank(seed++, 9, 16, true), t[0], gy(t[0], t[1]), t[1]); worldPhys.addSolidCylinder(t[0], t[1], 9.2, 'pillar'); }
+  for (const t of h.tanks) { if (!offC(t[0], t[1], 10)) continue; put(storageTank(seed++, 9, 16, true), t[0], gy(t[0], t[1]), t[1]); worldPhys.addSolidCylinder(t[0], t[1], 9.2, 'pillar'); }
   // ship-to-shore cranes, each with a terminal tractor and a loaded chassis under it
   for (const c of h.cranes) {
+    if (!offC(c.c[0], c.c[1], 16)) continue;
     const g = put(quayCrane(seed++), c.c[0], gy(c.c[0], c.c[1]), c.c[1], phi + (c.dir < 0 ? Math.PI : 0));
     if (seed % 2) { const tr = yardTractor(seed); tr.position.set(0, 0, -3); tr.rotation.y = Q; g.add(tr); }
     worldPhys.addSolidBox(c.c[0], c.c[1], 8.5, 14, g.rotation.y, 'pillar');
@@ -2261,6 +2267,18 @@ let harborYs: number[] | undefined;
 let industrialPath: { x: number; z: number }[] = [];
 let industrialGrade: GradeFeature[] = [];
 let industrialRaw: { xz: number[][]; sectors: Record<string, number[]> } | null = null;   // the planned points and the map's sectors (dressing)             // where the new Ironworks leaves the ground (bridge, underpass)
+/** where a road crosses the Ironworks course (graded flush with it): the course's barriers open there in free roam and close for the race */
+let indCrossings: { x: number; z: number; ax: number; az: number; along: number }[] = [];
+let indJerseyFill: THREE.Object3D[] = [];
+/** the industrial districts' lots (each building with its yard, on its pad): nothing grows on them. 32 m cells */
+const districtLots = new Map<number, { x: number; z: number; hw: number; hd: number; c: number; s: number }[]>();
+function addDistrictLots(lots: { x: number; z: number; hw: number; hd: number; c: number; s: number }[]): void {
+  for (const l of lots) { const r = Math.hypot(l.hw, l.hd); for (let i = Math.floor((l.x - r) / 32); i <= Math.floor((l.x + r) / 32); i++) for (let j = Math.floor((l.z - r) / 32); j <= Math.floor((l.z + r) / 32); j++) { const k = i * 65536 + j; let a = districtLots.get(k); if (!a) districtLots.set(k, a = []); a.push(l); } }
+}
+function onDistrictLot(x: number, z: number, m: number): boolean {
+  const a = districtLots.get(Math.floor(x / 32) * 65536 + Math.floor(z / 32)); if (!a) return false;
+  return a.some((l) => { const dx = x - l.x, dz = z - l.z; return Math.abs(dx * l.c - dz * l.s) < l.hw + m && Math.abs(dx * l.s + dz * l.c) < l.hd + m; });
+}
 let industrialYs: number[] | undefined;               // its design heights along the path (industrialProfile)
 let indNear: ((x: number, z: number, r: number) => boolean) | null = null;
 let simPlan: SimPlan | null = null;                 // road graph, rails and airfield from the map editor (src/simLayer.ts)
@@ -2478,6 +2496,7 @@ function vegOk(x: number, z: number, extra = 0): boolean {
   if (bridgeNear && bridgeNear(x, z, 13 + extra)) return false;
   if (indNear && indNear(x, z, 10 + extra)) return false;
   if (harborNear && harborNear(x, z, 10 + extra)) return false;
+  if (onDistrictLot(x, z, 2 + extra)) return false;                                     // nor on an industrial lot's pad
   if (civicNear && civicNear(x, z, 10 + extra)) return false;
   if (portData && inPort(portData, x, z, 14 + extra)) return false;
   if (utilData && inPort({ platform: utilData.platform } as PortData, x, z, 14 + extra)) return false;
@@ -2503,6 +2522,7 @@ function grassOk(x: number, z: number): boolean {
   if (bridgeNear && bridgeNear(x, z, 8.5)) return false;
   if (indNear && indNear(x, z, 6.5)) return false;
   if (harborNear && harborNear(x, z, 6.5)) return false;
+  if (onDistrictLot(x, z, 0.5)) return false;
   if (civicNear && civicNear(x, z, 6.5)) return false;
   if (portData && inPort(portData, x, z, 10)) return false;
   if (utilData && inPort({ platform: utilData.platform } as PortData, x, z, 10)) return false;
@@ -3094,6 +3114,8 @@ async function buildCity(): Promise<void> {
   if (!cityData) return;
   // the new Ironworks runs through the old yards: a building whose footprint (w x d, the world footprint) touches its course is left out (downtown and the
   // other circuits are not touched)
+  const indLine = (meta.circuits[IND] as { xz?: number[][] } | undefined)?.xz ?? [];
+  const nearInd = (x: number, z: number, r: number): boolean => indLine.some((q) => (q[0] - x) ** 2 + (q[1] - z) ** 2 < r * r);   // onCourse only sees ~24 m round a point
   cityItems = cityData.items.filter((it) => {
     if (venues?.data.arena.replacesSlug && it.slug === venues.data.arena.replacesSlug) return false;   // Ironport Arena is now the enterable venue (venues/arena.ts)
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z, c = Math.cos(it.rotY), sn = Math.sin(it.rotY);
@@ -3102,6 +3124,15 @@ async function buildCity(): Promise<void> {
       const lx = u * it.w, lz = v * it.d;
       if (railBlocked(cx + lx * c + lz * sn, cz - lx * sn + lz * c)) return false;      // nor across the railway (its bed, a viaduct's piers, a cut-and-cover box's trench)
       if (onCourse(cx + lx * c + lz * sn, cz - lx * sn + lz * c, 1, [IND, CIV])) return false;
+    }
+    // round the Ironworks the land was re-cut and filled for the course (its formation, the cutting under the railway): an old yard building now standing
+    // across a bank (more than 3 m of fall under it, one side set into the slope) goes, and so does a farm building left in the industrial district; the
+    // district's own lots (src/ironworksDistrict.ts) are laid out on level pads
+    if (nearInd(cx, cz, 220)) {
+      if (/barn|silo|farm|stable|coop/i.test(it.slug ?? '')) return false;
+      let lo = Infinity, hi = -Infinity;
+      for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) { const lx = u * it.w, lz = v * it.d, px = cx + lx * c + lz * sn, pz = cz - lx * sn + lz * c, g = Math.max(hAt(px, pz) * exag, meshH(px, pz)); lo = Math.min(lo, g); hi = Math.max(hi, g); }
+      if (hi - lo > 3) return false;
     }
     return true;
   });
@@ -5461,7 +5492,7 @@ function buildFurniture(): void {
     if (hWall) furnitureGroup.add(hWall);
     const fWall = fillRuns.length ? buildJerseyBarrierRibbon(fillRuns, concreteBarrierMaterial('grey'), 'city-jersey-race-fill') : null;
     cityJerseyFill = fWall ? [fWall] : [];
-    if (fWall) { fWall.visible = false; furnitureGroup.add(fWall); }
+    if (fWall) { fWall.visible = false; fWall.traverse((q) => { q.userData.noCull = true; }); furnitureGroup.add(fWall); }   // its visibility is the race's, not the culler's
   }
   // Crisp uniform-width FIA corner apex kerbs (0.95 m constant width tucked strictly along the inside corner curb;
   // anchored +4.5 cm above the exact road centerline+edge height with strong polygonOffset so they NEVER z-fight, widen, or chase the car!)
@@ -5689,8 +5720,11 @@ function buildFurniture(): void {
       if (!r.xz.some((p) => onCourse(p[0], p[1], 40, TARMAC_CIRCUITS))) return [r];                // far from every tarmac circuit: as it is
       const dense: number[][] = [];
       r.xz.forEach((p, i) => { if (i) { const q = r.xz[i - 1], L = Math.hypot(p[0] - q[0], p[1] - q[1]), k = Math.max(1, Math.ceil(L / 3)); for (let j = 1; j < k; j++) dense.push([q[0] + (p[0] - q[0]) * j / k, q[1] + (p[1] - q[1]) * j / k]); } dense.push(p); });
-      if (!dense.some((p) => onCourse(p[0], p[1], 1, TARMAC_CIRCUITS))) return [r];
-      for (const p of dense) { if (onCourse(p[0], p[1], 1, TARMAC_CIRCUITS)) { if (cur.length > 1) pieces.push(cur); cur = []; } else cur.push(p); }
+      // the Ironworks' crossings are graded flush (indCrossings): there the road runs on to the course's asphalt edge (6.4 m), its barrier open in free roam
+      const OTHER = TARMAC_CIRCUITS.filter((id) => id !== IND);
+      const onTarmac = (x: number, z: number): boolean => onCourse(x, z, 1, OTHER) || onCourse(x, z, indCrossings.some((q) => Math.hypot(q.x - x, q.z - z) < q.along + 14) ? -1.6 : 1, [IND]);
+      if (!dense.some((p) => onTarmac(p[0], p[1]))) return [r];
+      for (const p of dense) { if (onTarmac(p[0], p[1])) { if (cur.length > 1) pieces.push(cur); cur = []; } else cur.push(p); }
       if (cur.length > 1) pieces.push(cur);
       return pieces.map((xz) => ({ ...r, xz }));
     }) } : undefined;
@@ -5713,7 +5747,8 @@ function buildFurniture(): void {
   }
 
   if (meta.circuits[IND]) {
-    const ic = buildIndustrialCircuit({ path: meta.circuits[IND].xz.map((q) => ({ x: q[0], z: q[1] })), ground: (x, z) => meshH(x, z), roadMaterial: cityRoadMat ?? undefined, ys: industrialYs, grade: industrialGrade });
+    const ic = buildIndustrialCircuit({ path: meta.circuits[IND].xz.map((q) => ({ x: q[0], z: q[1] })), ground: (x, z) => meshH(x, z), roadMaterial: cityRoadMat ?? undefined, ys: industrialYs, grade: industrialGrade, crossings: indCrossings });
+    indJerseyFill = ic.raceFill ? [ic.raceFill] : [];
     furnitureGroup.add(ic.group);
     driveSurfaces.push(ic.road);
     surfGrid = null;
@@ -5736,6 +5771,8 @@ function buildFurniture(): void {
         route: industrialRaw.xz, sectors: industrialRaw.sectors, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, rail,
         blocked: (x, z, r) => (onCourse(x, z, r) && !elevated(x, z)) || paintedRoad(x, z, r) || insideBuilding(x, z, r),
       });
+      for (const sol of d.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind);   // the halls, tanks and stacks are solid (cars drove through them)
+      addDistrictLots(d.lots);
       mergeByMaterial(d.group, 400);
       furnitureGroup.add(d.group);
       console.log('ironworks district', JSON.stringify(d.counts)); (window as unknown as { districtAt: unknown }).districtAt = { ...((window as unknown as { districtAt?: object }).districtAt ?? {}), ironworks: d.at };
@@ -5751,7 +5788,7 @@ function buildFurniture(): void {
     harborNear = makeCorridor(hc.path);
     if (harborRaw) {
       const d = buildIronworksDistrict({ route: harborRaw.xz, sectors: harborRaw.sectors, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, blocked: (x, z, r) => onCourse(x, z, r) || paintedRoad(x, z, r) || insideBuilding(x, z, r) });
-      d.group.name = 'harbor-district'; mergeByMaterial(d.group, 400); furnitureGroup.add(d.group);
+      d.group.name = 'harbor-district'; addDistrictLots(d.lots); for (const sol of d.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind); mergeByMaterial(d.group, 400); furnitureGroup.add(d.group);
       console.log('harbor district', JSON.stringify(d.counts)); (window as unknown as { districtAt: unknown }).districtAt = { ...((window as unknown as { districtAt?: object }).districtAt ?? {}), harbor: d.at };
     }
   }
@@ -5818,7 +5855,7 @@ function buildFurniture(): void {
     const portOff: PortData = { ...pd, cranes: pd.cranes.filter((c) => !onC(c.x, c.z, 18)), containers: pd.containers.filter((b) => !blockOn(b)), tanks: pd.tanks.filter((t) => !onC(t.x, t.z, t.r + 9)),
       pipeRack: pipeOnCourse(pd.pipeRack) ? [] : pd.pipeRack, flare: pd.flare.length >= 2 && onC(pd.flare[0], pd.flare[1], 12) ? [] : pd.flare,
       fence: pd.fence.some((q, i) => { const r = pd.fence[(i + 1) % pd.fence.length]; for (let t = 0; t <= 1; t += 0.1) if (onC(q[0] + (r[0] - q[0]) * t, q[1] + (r[1] - q[1]) * t, 1)) return true; return false; }) ? [] : pd.fence };
-    const portBuilt = buildPortDistrict(portOff, { waterY: wy });
+    const portBuilt = buildPortDistrict(portOff, { waterY: wy, keepOff: (x, z, r) => onC(x, z, r) });
     const portGrp = portBuilt.group;
     for (const sol of portBuilt.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind);
     for (const t of portOff.tanks) worldPhys.addSolidCylinder(t.x, t.z, t.r + 0.5, 'pillar');
@@ -6878,7 +6915,7 @@ function freeRoamBarrierHit(s: DriveState): boolean {
         if (cityBarrierY && Math.abs(s.ps.pos.y - cityBarrierY[bi]) > 3) continue;
       }
       // a gap Ironworks left (another leg of the course within 7.6 m of where the block would stand)
-      if (id === IND) { const bx = x - ox * (c.d - B), bz = z - oz * (c.d - B); let gap = false; for (let j = 0; j < n && !gap; j += 2) { const di = Math.min(Math.abs(j - bi), n - Math.abs(j - bi)); if (di >= 8 && Math.hypot(P[j].x - bx, P[j].z - bz) < 7.6) gap = true; } if (gap) continue; }
+      if (id === IND) { const bx = x - ox * (c.d - B), bz = z - oz * (c.d - B); let gap = indCrossings.some((q) => { const dx = bx - q.x, dz = bz - q.z; return Math.abs(dx * q.ax + dz * q.az) < q.along && Math.abs(-dx * q.az + dz * q.ax) < 12; }); for (let j = 0; j < n && !gap; j += 2) { const di = Math.min(Math.abs(j - bi), n - Math.abs(j - bi)); if (di >= 8 && Math.hypot(P[j].x - bx, P[j].z - bz) < 7.6) gap = true; } if (gap) continue; }
       const over = inside ? c.d - (B - T) : (B + T) - c.d;
       if (over > 0 && over < 2 * T + 1.2 && over > worst) { worst = over; ux = inside ? ox : -ox; uz = inside ? oz : -oz; }
     }
@@ -7003,6 +7040,9 @@ async function buildVerges(): Promise<void> {
   const railSegs: RailSeg[] = [], rInside = railRoadIndex();
   vergeRailRuns = [];
   for (const R of plan.rails) {
+    // the street circuits stand behind their own concrete barriers (6.9 m out, held by the course's corridor physics, so the planner can't see them): a
+    // W-beam inside them is a second wall, and it ran straight across every road that crosses the course
+    if (R.road === 'circuit:' + IND || R.road === 'circuit:' + HARB || R.road === 'circuit:' + CIV) continue;
     const line = R.pts.map(([x, y, z], i) => ({ x: x + R.out[i][0] * 0.45, y, z: z + R.out[i][1] * 0.45, ox: R.out[i][0], oz: R.out[i][1] }));
     for (const run of layRailRuns(line, line.map(() => true), { inside: rInside, self: R.road, minPts: 4 })) {
       vergeRailRuns.push({ road: R.road, pts: run });
@@ -9283,6 +9323,7 @@ function stepDrive(dt: number): void {
     bumped = true;
   }
   for (const f of cityJerseyFill) f.visible = s.circuitId === 'ironport_grand_circuit';      // the barrier's openings at the cross streets close for the race
+  for (const f of indJerseyFill) f.visible = s.circuitId === IND;                                // and the Ironworks' at its road crossings
   if ((s.circuitId === 'ironport_grand_circuit' || s.circuitId === IND || s.circuitId === HARB || s.circuitId === CIV || s.circuitId === 'great_lakes_cliff_raceway') && barrierCollide(s)) { s.hit = 0.4; bumped = true; }
   else if (s.circuitId !== 'ironport_grand_circuit' && s.circuitId !== IND && s.circuitId !== HARB && s.circuitId !== CIV && s.circuitId !== 'great_lakes_cliff_raceway' && freeRoamBarrierHit(s)) { s.hit = 0.4; bumped = true; }
   else if (scenicRailHit(s)) { s.hit = 0.4; bumped = true; }
@@ -10192,6 +10233,7 @@ async function boot(): Promise<void> {
     // into the cutting (a 0.76 m dip at 33 % where it crossed the paved road at -1117, -3571) and takes the steepest pitches off the hillsides it runs over
     const gr = meta.circuits.pinewood_rally_stage as { xz?: number[][] } | undefined;
     if (gr?.xz && gr.xz.length > 3) roads.push({ xz: gr.xz, half: 4, cls: 'lane' });
+    const circuitRoadCount = roads.length;                                            // the courses above; every road after this is one that may cross them
     const W8 = { street: 8.5, arterial: 14, freeway: 12.5, ramp: 5.5 } as Record<string, number>;
     const runs = await fetch(BASE + 'city_streets.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as { c: string; p: number[][] }[] | null;
     for (const r of runs ?? []) {
@@ -10213,15 +10255,47 @@ async function boot(): Promise<void> {
     // and where they cross on different levels: road bridges over the railway (the cutting under them left open), streets over cut-and-cover boxes, roads dipping under rail bridges
     const overs = simPlan?.net ? overpassPatches(simPlan.net) : [];
     console.log('rail grade separations', overs.length, simPlan?.net ? JSON.stringify(simPlan.net.crossings.reduce((a, c) => ({ ...a, [c.kind]: (a[c.kind] ?? 0) + 1 }), {} as Record<string, number>)) : '');
-    const st = gradeRoads(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat, [...xings, ...overs]);   // no later road reshapes the ground under a scenic road
+    // the new Ironworks' design heights (its elevation: the bridge over the Port Branch, the dive under it) are worked out BEFORE the roads are graded, and
+    // every road that crosses the course meets it there flush: a fixed patch of the course's own surface at each crossing, which the crossing road's
+    // profile is held to (the way a road meets the rails at a level crossing). Worked out after, a highway crossing the course stood up to 0.7 m proud of
+    // it with its guardrail across the track (the player stopped dead; the AI, which follows the line, drove through), and the course ran into the
+    // underpass ramp with the highway left at the old ground level
+    const indFix: GradeFix[] = [];
+    indCrossings = [];
+    if (gi?.xz && industrialGrade.length) {
+      const pts = gi.xz.map((q) => ({ x: q[0], z: q[1] }));
+      industrialYs = industrialProfile(pts, industrialGrade, (x, z) => hAt(x, z));
+      const ys = industrialYs, n = pts.length;
+      for (const r of roads.slice(circuitRoadCount)) {
+        for (let k = 0; k + 1 < r.xz.length; k++) {
+          const c0 = r.xz[k], c1 = r.xz[k + 1];
+          for (let i = 0; i < n; i++) {
+            const a = pts[i], b = pts[(i + 1) % n];
+            const den = (b.x - a.x) * (c1[1] - c0[1]) - (b.z - a.z) * (c1[0] - c0[0]); if (Math.abs(den) < 1e-9) continue;
+            const t = ((c0[0] - a.x) * (c1[1] - c0[1]) - (c0[1] - a.z) * (c1[0] - c0[0])) / den, u = ((c0[0] - a.x) * (b.z - a.z) - (c0[1] - a.z) * (b.x - a.x)) / den;
+            if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+            const L = Math.hypot(b.x - a.x, b.z - a.z) || 1, ax = (b.x - a.x) / L, az = (b.z - a.z) / L;
+            const sl = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]) || 1, sin = Math.abs(ax * (c1[1] - c0[1]) - az * (c1[0] - c0[0])) / sl;
+            const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t, y = ys[i] + (ys[(i + 1) % n] - ys[i]) * t + 0.42;   // the course's finished surface (buildIndustrialCircuit LIFT)
+            // along the course: the crossing road's width as it lies across it (a shallow crossing covers more of it), and a car length either side
+            const along = Math.min(60, (r.half + 1.5) / Math.max(0.25, sin) + 7.8 * Math.sqrt(Math.max(0, 1 - sin * sin)) / Math.max(0.25, sin) + 6);
+            indFix.push({ x, z, ax, az, along, across: 7.8, y, slope: (ys[(i + 1) % n] - ys[i]) / L });
+            // the barriers stand 6.9 m off the course's centre: on a skewed crossing the road meets them that much further along (6.9 cot of the angle)
+            const cot = Math.sqrt(Math.max(0, 1 - sin * sin)) / Math.max(0.25, sin);
+            indCrossings.push({ x, z, ax, az, along: Math.min(60, (r.half + 1.0) / Math.max(0.25, sin) + 7.2 * cot + 1.5) });
+          }
+        }
+      }
+    }
+    const st = gradeRoads(heights, meta.width, meta.height, meta.mpp, roads, locked, scenicFlat, [...xings, ...overs, ...indFix]);
+    console.log('ironworks road crossings graded flush', indFix.length);   // no later road reshapes the ground under a scenic road
     console.log('level crossings graded flush', xings.length, 'of', simPlan?.net?.crossings.filter((c) => c.level).length ?? 0);
     apexBridge.setCivilStats(apronStats, sanStats, st);
     console.log('civil road sanitizer', sanStats);
     // the new Ironworks leaves the ground twice: over the Port Branch on a bridge, under it in a cutting. Its design heights come from the graded ground, then
     // the cutting is dug (the rail keeps the height it was planned at and crosses on its own bridge)
-    if (gi?.xz && industrialGrade.length) {
+    if (gi?.xz && industrialGrade.length && industrialYs) {
       const pts = gi.xz.map((q) => ({ x: q[0], z: q[1] }));
-      industrialYs = industrialProfile(pts, industrialGrade, (x, z) => hAt(x, z));
       console.log('ironworks cutting cells', carveIndustrialCutting(heights, meta.width, meta.height, meta.mpp, GRID.ox, GRID.oz, pts, industrialYs, (x, z) => hAt(x, z)));
     }
     // the harbour circuit's piers and wharf stand out over the water: its road never goes below 3.6 m (a deck on piers there) and no grade passes 10 %
@@ -10431,6 +10505,7 @@ async function boot(): Promise<void> {
   (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); cineIdx = i % cineShots.length; cineT = 1.2; };
   (window as any).vegStats = () => vegetation?.stats;
+  if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
   (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier };
 }

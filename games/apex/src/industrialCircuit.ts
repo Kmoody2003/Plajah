@@ -240,7 +240,11 @@ export function buildJerseyBarrierRibbon(
  * Asphalt with white edge lines and a chequered start line, concrete barriers 6.9 m from the centre line (the same distance the city circuit's physics uses),
  * and tyre walls on the outside of the tight corners.
  */
-export interface IndustrialCircuit { group: THREE.Group; road: THREE.Mesh; path: { x: number; z: number }[] }
+export interface IndustrialCircuit { group: THREE.Group; road: THREE.Mesh; path: { x: number; z: number }[];
+  /** the barrier across each road crossing: shown only while the circuit is raced (in free roam the crossing road runs through) */
+  raceFill: THREE.Object3D | null }
+/** where a road crosses the course (graded flush with it): the point, the course's direction there and how far along it the road's width reaches */
+export interface CourseCrossing { x: number; z: number; ax: number; az: number; along: number }
 
 /** where the road leaves the ground (region/industrial_circuit.json `grade`): over the railway on a bridge, or under it in a cutting */
 export interface GradeFeature { kind: 'bridge' | 'underpass'; at: number[]; clear: number; ramp: number }
@@ -350,7 +354,7 @@ export function carveCourseFormation(heights: Float32Array, W: number, H: number
   return { cut, filled };
 }
 
-export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[] }): IndustrialCircuit {
+export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[] }): IndustrialCircuit {
   const P = o.path, n = P.length;
   const group = new THREE.Group(); group.name = 'industrial-circuit';
   const LIFT = 0.42;                                              // over the yard pads (0.3 m above the ground)
@@ -405,16 +409,26 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of hash.get((cx + a) * 100003 + cz + b) ?? []) if (Math.hypot(P[j].x - x, P[j].z - z) < 6.3) return true;
     return false;
   };
+  /** in a road crossing's mouth (the barrier opens there in free roam) */
+  const inCrossing = (x: number, z: number): boolean => (o.crossings ?? []).some((c) => { const dx = x - c.x, dz = z - c.z, al = dx * c.ax + dz * c.az, ac = -dx * c.az + dz * c.ax; return Math.abs(al) < c.along && Math.abs(ac) < 12; });
+  let raceFill: THREE.Object3D | null = null;
   // Continuous, strictly vertical F-shape concrete Jersey barrier walls on both sides (realistic weathered concrete + tire-scuff PBR, zero staggering or tilted blocks!)
   {
     const greyRuns: [number, number, number][][] = [];
     const redRuns: [number, number, number][][] = [];
+    const fillRuns: [number, number, number][][] = [];
     for (const side of [-1, 1]) {
       // Precompute smooth offset edge points at 6.9 m from centreline following exact road deck elevation
       const edge: ({ p: [number, number, number]; corner: boolean } | null)[] = [];
+      let fill: [number, number, number][] = [];
       for (let i = 0; i < n; i++) {
         const { tx, tz } = tan(i), nx = -tz, nz = tx;
         const x = P[i].x + nx * side * 6.9, z = P[i].z + nz * side * 6.9;
+        if (inCrossing(x, z)) {
+          if (!fill.length && i > 0) { const q = tan(i - 1); fill.push([P[i - 1].x - q.tz * side * 6.9, yAt(i - 1) - 0.04, P[i - 1].z + q.tx * side * 6.9]); }
+          fill.push([x, yAt(i) - 0.04, z]); edge.push(null); continue;
+        }
+        if (fill.length) { fill.push([x, yAt(i) - 0.04, z]); fillRuns.push(fill); fill = []; }
         if (onOtherLeg(x, z, i) || inRoad(x, z)) { edge.push(null); continue; }
         const aT = tan((i - 2 + n) % n), bT = tan((i + 2) % n);
         const turn = Math.atan2(aT.tx * bT.tz - aT.tz * bT.tx, aT.tx * bT.tx + aT.tz * bT.tz);
@@ -423,6 +437,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         const yb = yAt(i) - 0.04;
         edge.push({ p: [x, yb, z], corner: outsideTight });
       }
+      if (fill.length >= 2) fillRuns.push(fill);
       // Split into contiguous valid runs (skipping inside-hairpin folds where consecutive edge points double back)
       let curGrey: [number, number, number][] = [];
       let curRed: [number, number, number][] = [];
@@ -452,6 +467,9 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     const redWall = buildJerseyBarrierRibbon(redRuns, concreteBarrierMaterial('red'), 'industrial-jersey-red');
     if (greyWall) group.add(greyWall);
     if (redWall) group.add(redWall);
+    raceFill = fillRuns.length ? buildJerseyBarrierRibbon(fillRuns, concreteBarrierMaterial('grey'), 'industrial-jersey-race-fill') : null;
+    // shown only in a race: the spatial culler sets every furniture mesh's visibility from the camera each frame, which drew it in free roam too
+    if (raceFill) { raceFill.visible = false; raceFill.traverse((q) => { q.userData.noCull = true; }); group.add(raceFill); }
   }
 
   // tyre walls on the outside of the tight corners
@@ -467,7 +485,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       for (let row = 0; row < 3; row++) for (let h = 0; h < 3; h++) {
         if (k >= 3000) break;
         const off = 8.0 + row * 0.75, x = P[i].x + nx * side * off, z = P[i].z + nz * side * off;
-        if (onOtherLeg(x, z, i)) continue;
+        if (onOtherLeg(x, z, i) || inCrossing(x, z)) continue;
         tp.set(x, (o.ys ? o.ys[i] : o.ground(x, z)) + 0.2 + h * 0.34, z); im.setMatrixAt(k++, m4.compose(tp, q, sc));
       }
     }
@@ -503,6 +521,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         const off = 8.4, ax = p.x + nx * side * off, az = p.z + nz * side * off, bx = q.x + nx2 * side * off, bz = q.z + nz2 * side * off;
         const ga = o.ground(ax, az), gb = o.ground(bx, bz);
         if (ga - y < 0.8 && gb - y2 < 0.8) continue;
+        if (inCrossing(ax, az) || inCrossing(bx, bz)) continue;                                   // a road crossing the course runs through here
         const b = wallPos.length / 3;
         wallPos.push(ax, y - 0.3, az, ax, Math.max(y, ga) + 0.9, az, bx, y2 - 0.3, bz, bx, Math.max(y2, gb) + 0.9, bz);
         wallIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
@@ -535,5 +554,5 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       span.updateMatrixWorld(); group.add(span);
     }
   }
-  return { group, road, path: P };
+  return { group, road, path: P, raceFill };
 }

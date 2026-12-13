@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { bulkWarehouse, containerBlock, controlTower, customsBuilding, distillationTower, flareStack, hortonSphere, locomotive, logisticsCentre, manufacturingHall, pipeRack, quayCrane, railTrack, relayHut, signalGantry, storageTank, wagon, type WagonKind } from './library/industrial';
-import { seeded } from './library/kit';
+import { mat, PAL, seeded } from './library/kit';
 import { piece } from './library/modelled';
 
 /**
@@ -20,58 +20,102 @@ export interface DistrictOpts {
   rail?: { x: number; z: number; dx: number; dz: number };
 }
 
-export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; counts: Record<string, number>; at: Record<string, [number, number][]> } {
+export interface DistrictSolid { x: number; z: number; hw: number; hd: number; rot: number; kind: 'building' | 'pillar' }
+
+export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; counts: Record<string, number>; at: Record<string, [number, number][]>; solids: DistrictSolid[]; lots: { x: number; z: number; hw: number; hd: number; c: number; s: number }[] } {
   const group = new THREE.Group(); group.name = 'ironworks-district';
   const R = o.route, n = R.length, rnd = seeded(9137), counts: Record<string, number> = {};
   const cx = R.reduce((a, p) => a + p[0], 0) / n, cz = R.reduce((a, p) => a + p[1], 0) / n;
-  const placed: { x: number; z: number; r: number }[] = [];
-  const free = (x: number, z: number, r: number): boolean => {
-    if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + r)) return false;
-    // Dense interior + perimeter clearance grid (<= 6 m step, 6 m course margin) so curved track apices never clip large tanks or halls
-    const step = Math.max(5, r / Math.max(2, Math.ceil(r / 6)));
-    for (let a = -r; a <= r + 0.01; a += step) for (let b = -r; b <= r + 0.01; b += step) {
-      if (a * a + b * b > (r + 1) * (r + 1)) continue;
-      if (o.water(x + a, z + b) || o.blocked(x + a, z + b, 6)) return false;
+  /** every placed lot as a turned rectangle (centre, half sizes with the yard round it, turn) */
+  const placed: { x: number; z: number; hw: number; hd: number; c: number; s: number }[] = [];
+  const solids: DistrictSolid[] = [];
+  const padMat = mat(PAL.darkConcrete, 0.92);
+  /** a piece's own footprint, unturned (its box at the origin) */
+  const footprint = (obj: THREE.Object3D): THREE.Box3 => { obj.rotation.set(0, 0, 0); obj.position.set(0, 0, 0); obj.updateMatrixWorld(true); return new THREE.Box3().setFromObject(obj); };
+  /** the lot's corners and edge points in world space, every ~6 m over the rectangle grown by `m` (the yard round the building) */
+  const lotPts = (b: THREE.Box3, x: number, z: number, ry: number, m: number): [number, number][] => {
+    const c = Math.cos(ry), sn = Math.sin(ry), x0 = b.min.x - m, x1 = b.max.x + m, z0 = b.min.z - m, z1 = b.max.z + m;
+    const nx = Math.max(2, Math.ceil((x1 - x0) / 6)), nz = Math.max(2, Math.ceil((z1 - z0) / 6)), out: [number, number][] = [];
+    for (let a = 0; a <= nx; a++) for (let e = 0; e <= nz; e++) { const lx = x0 + (x1 - x0) * a / nx, lz = z0 + (z1 - z0) * e / nz; out.push([x + lx * c + lz * sn, z - lx * sn + lz * c]); }
+    return out;
+  };
+  /** two turned rectangles overlap (separating axis) */
+  const overlap = (A: { x: number; z: number; hw: number; hd: number; c: number; s: number }, B: typeof A): boolean => {
+    const ax = [[A.c, -A.s], [A.s, A.c]], bx = [[B.c, -B.s], [B.s, B.c]], dx = B.x - A.x, dz = B.z - A.z;
+    for (const [ux, uz] of [...ax, ...bx]) {
+      const ra = A.hw * Math.abs(ax[0][0] * ux + ax[0][1] * uz) + A.hd * Math.abs(ax[1][0] * ux + ax[1][1] * uz);
+      const rb = B.hw * Math.abs(bx[0][0] * ux + bx[0][1] * uz) + B.hd * Math.abs(bx[1][0] * ux + bx[1][1] * uz);
+      if (Math.abs(dx * ux + dz * uz) > ra + rb) return false;
     }
     return true;
   };
-  /** the height a piece stands at: the lowest ground under its whole footprint (a 5 x 5 grid over its turned bounding box), so on a slope it sits on the
-   *  ground all round with its downhill side at grade and its uphill footing set into the bank, never hanging in the air (the centre's height alone
-   *  left the downhill side of a 120 m hall metres up) */
-  const footing = (obj: THREE.Object3D, x: number, z: number, ry: number): number => {
-    obj.rotation.y = 0; obj.position.set(0, 0, 0); obj.updateMatrixWorld(true);
-    const b = new THREE.Box3().setFromObject(obj); obj.rotation.y = ry; obj.position.set(x, 0, z);
-    const c = Math.cos(ry), sn = Math.sin(ry); let lo = Infinity;
-    for (let a = 0; a <= 4; a++) for (let e = 0; e <= 4; e++) {
-      const lx = b.min.x + (b.max.x - b.min.x) * a / 4, lz = b.min.z + (b.max.z - b.min.z) * e / 4;
-      lo = Math.min(lo, o.ground(x + lx * c + lz * sn, z - lx * sn + lz * c));
+  /** the lot as a rectangle centred where the box's centre lands */
+  const lotRect = (b: THREE.Box3, x: number, z: number, ry: number, m: number): { x: number; z: number; hw: number; hd: number; c: number; s: number } => {
+    const c = Math.cos(ry), sn = Math.sin(ry), lx = (b.min.x + b.max.x) / 2, lz = (b.min.z + b.max.z) / 2;
+    return { x: x + lx * c + lz * sn, z: z - lx * sn + lz * c, hw: (b.max.x - b.min.x) / 2 + m, hd: (b.max.z - b.min.z) / 2 + m, c, s: sn };
+  };
+  /** may a piece with this footprint stand here: its whole lot (the building and a 4 m yard) is clear of the water, the courses (6 m), the streets and the
+   *  city's buildings and of every other lot, and the land under it is near enough level that a pad can carry it (an industrial lot is graded flat; a
+   *  hall on a hillside was half buried on its uphill side) */
+  const MAX_FALL = 3.2;
+  const site = (b: THREE.Box3, x: number, z: number, ry: number, yard = 4): { lo: number; hi: number } | null => {
+    const r = lotRect(b, x, z, ry, yard);
+    if (placed.some((p) => overlap(p, r))) return null;
+    let lo = Infinity, hi = -Infinity;
+    for (const [px, pz] of lotPts(b, x, z, ry, yard)) {
+      if (o.water(px, pz) || o.blocked(px, pz, 6)) return null;
+      const g = o.ground(px, pz); lo = Math.min(lo, g); hi = Math.max(hi, g);
     }
-    return (Number.isFinite(lo) ? lo : o.ground(x, z)) - 0.05;
+    if (!Number.isFinite(lo) || hi - lo > MAX_FALL) return null;
+    return { lo, hi };
   };
   /** where each kind of piece stands (x, z), for hero spots and review shots */
   const at: Record<string, [number, number][]> = {};
-  const put = (obj: THREE.Object3D, x: number, z: number, ry: number, r: number, kind: string): void => {
-    obj.position.set(x, 0, z); obj.rotation.y = ry; group.add(obj);
-    obj.position.y = footing(obj, x, z, ry);
-    placed.push({ x, z, r }); counts[kind] = (counts[kind] ?? 0) + 1; (at[kind] ??= []).push([Math.round(x), Math.round(z)]);
+  /** stand a piece on its lot: a concrete pad, level at the highest ground under the lot, carries it (its edges go down into the ground on the low side, so
+   *  nothing is buried and nothing hangs); the building is solid to cars */
+  const put = (obj: THREE.Object3D, b: THREE.Box3, x: number, z: number, ry: number, g: { lo: number; hi: number }, kind: string, solid: DistrictSolid['kind'] | null = 'building', yard = 4): void => {
+    const y = g.hi + 0.15, r = lotRect(b, x, z, ry, yard);
+    obj.position.set(x, y, z); obj.rotation.set(0, ry, 0); group.add(obj);
+    const depth = y - g.lo + 0.6, pad = new THREE.Mesh(new THREE.BoxGeometry(r.hw * 2, depth, r.hd * 2), padMat);
+    pad.position.set(r.x, y - depth / 2, r.z); pad.rotation.y = ry; pad.receiveShadow = true; pad.name = 'ironworks-lot-pad'; group.add(pad);
+    placed.push(r);
+    if (solid) { const s = lotRect(b, x, z, ry, 0); solids.push({ x: s.x, z: s.z, hw: s.hw, hd: s.hd, rot: ry, kind: solid }); }
+    counts[kind] = (counts[kind] ?? 0) + 1; (at[kind] ??= []).push([Math.round(x), Math.round(z)]);
   };
-  /** along a sector, on the outside of the loop (and the inside where `inside`), find spots `r` clear and stand pieces there facing the track */
-  const line = (sector: string, r: number, make: (k: number) => THREE.Object3D, kind: string, every = 1, inside = false, extraOff = 0): void => {
+  /** the track's direction at route segment i, averaged over its neighbours (a building lines up with the road it fronts, not with one short chord) */
+  const dirAt = (i: number): [number, number] => {
+    let dx = 0, dz = 0;
+    for (const k of [-1, 0, 1]) { const a = R[((i + k) % n + n) % n], b = R[((i + k + 1) % n + n) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; dx += (b[0] - a[0]) / L; dz += (b[1] - a[1]) / L; }
+    const L = Math.hypot(dx, dz) || 1; return [dx / L, dz / L];
+  };
+  /** along a sector, on the outside of the loop (and the inside where `inside`), stand pieces in a row facing the track: square to it, set back the same
+   *  distance along the row (the first setback that is clear, kept for the next piece when it is clear there too), on level lots */
+  const line = (sector: string, _r: number, make: (k: number) => THREE.Object3D, kind: string, every = 1, inside = false, extraOff = 0): void => {
     const s = o.sectors[sector]; if (!s) return;
     let k = 0;
+    const setback: Record<number, number> = {};
     for (let i = s[0]; i < s[1]; i += every) {
-      const a = R[i % n], b = R[(i + 1) % n], mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      let nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+      const a = R[i % n], b = R[(i + 1) % n], mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, [tx, tz] = dirAt(i);
+      let nx = -tz, nz = tx;
       if ((mx - cx) * nx + (mz - cz) * nz < 0) { nx = -nx; nz = -nz; }                                    // outward
       for (const side of inside ? [1, -1] : [1]) {
-        for (let d = 12 + r + extraOff; d < 12 + r + extraOff + 70; d += 6) {
-          const x = mx + nx * side * d, z = mz + nz * side * d;
-          if (!free(x, z, r)) continue;
-          put(make(k++), x, z, Math.atan2(-nx * side, -nz * side), r, kind);                                 // the front (+z) toward the track
+        const obj = make(k), bb = footprint(obj);                                                         // the piece's front (+z) toward the track: its near face is bb.max.z from its origin
+        const ry = Math.atan2(-nx * side, -nz * side), near = Math.max(0, bb.max.z);
+        const start = 14 + extraOff + near, tries = [setback[side], ...Array.from({ length: 16 }, (_, q) => start + q * 5)].filter((d): d is number => d !== undefined && d >= start);
+        for (const d of tries) {
+          const x = mx + nx * side * d, z = mz + nz * side * d, g = site(bb, x, z, ry);
+          if (!g) continue;
+          put(obj, bb, x, z, ry, g, kind); k++; setback[side] = d;
           break;
         }
       }
     }
+  };
+  /** stand one piece at x, z turned ry if its lot is clear and level (`foot`: the footprint to test instead of the whole piece, e.g. a crane without its boom) */
+  const place = (obj: THREE.Object3D, x: number, z: number, ry: number, kind: string, solid: DistrictSolid['kind'] | null = 'building', yard = 4, foot?: THREE.Box3): boolean => {
+    const bb = foot ?? footprint(obj), g = site(bb, x, z, ry, yard);
+    if (!g) return false;
+    put(obj, bb, x, z, ry, g, kind, solid, yard); return true;
   };
 
   // ---- warehouse district (start straight and the esses): logistics centres and bulk warehouses ----
@@ -92,14 +136,14 @@ export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; c
         const x = mx + nx * sd * d, z = mz + nz * sd * d;
         if (!o.water(x, z)) continue;
         const qx = x - nx * sd * 14, qz = z - nz * sd * 14;
-        if (free(qx, qz, 14)) put(quayCrane(500 + i), qx, qz, Math.atan2(nx * sd, nz * sd), 14, 'quay crane');
+        place(quayCrane(500 + i), qx, qz, Math.atan2(nx * sd, nz * sd), 'quay crane', null, 1, new THREE.Box3(new THREE.Vector3(-9, 0, -7), new THREE.Vector3(9, 1, 7)));
         break;
       }
     }
     const h = o.sectors.harbour;
-    if (h) { const p = R[Math.floor((h[0] + h[1]) / 2) % n]; for (let d = 30; d < 140; d += 8) { const x = p[0] + (p[0] - cx) / Math.hypot(p[0] - cx, p[1] - cz) * d, z = p[1] + (p[1] - cz) / Math.hypot(p[0] - cx, p[1] - cz) * d; if (free(x, z, 12)) { put(piece('control_tower', () => controlTower(7)), x, z, Math.atan2(cx - x, cz - z), 12, 'control tower'); break; } } }
+    if (h) { const p = R[Math.floor((h[0] + h[1]) / 2) % n]; for (let d = 30; d < 140; d += 8) { const x = p[0] + (p[0] - cx) / Math.hypot(p[0] - cx, p[1] - cz) * d, z = p[1] + (p[1] - cz) / Math.hypot(p[0] - cx, p[1] - cz) * d; if (place(piece('control_tower', () => controlTower(7)), x, z, Math.atan2(cx - x, cz - z), 'control tower')) break; } }
     const c = o.sectors.container_port;
-    if (c) { const p = R[c[0] % n], q = R[(c[0] + 1) % n]; for (let d = 30; d < 120; d += 6) { const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, x = p[0] - (q[1] - p[1]) / L * d, z = p[1] + (q[0] - p[0]) / L * d; if (free(x, z, 26)) { put(customsBuilding(3), x, z, Math.atan2(p[0] - x, p[1] - z), 26, 'customs'); break; } } }
+    if (c) { const p = R[c[0] % n], q = R[(c[0] + 1) % n]; for (let d = 30; d < 120; d += 6) { const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, x = p[0] - (q[1] - p[1]) / L * d, z = p[1] + (q[0] - p[0]) / L * d; if (place(customsBuilding(3), x, z, Math.atan2(p[0] - x, p[1] - z), 'customs')) break; } }
   }
   // ---- the oil refinery: storage tanks, Horton spheres, distillation towers, a pipe rack along the track and the flare ----
   line('refinery', 24, (k) => (k % 3 === 0 ? storageTank(600 + k, 14, 15, k % 2 === 0) : k % 3 === 1 ? hortonSphere(600 + k, 8) : distillationTower(600 + k, 34 + (k % 4) * 4)), 'refinery unit', 1, true, 6);
@@ -108,18 +152,12 @@ export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; c
     if (s) {
       const i = Math.floor((s[0] + s[1]) / 2), a = R[i % n], b = R[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L, nx = -uz, nz = ux;
-      const rackClear = (x: number, z: number): boolean => {
-        for (let t = -32; t <= 32; t += 6) {
-          const px = x + ux * t, pz = z + uz * t;
-          if (o.water(px, pz) || o.blocked(px, pz, 9)) return false;
-        }
-        return free(x, z, 10);
-      };
+      // the pipe rack runs alongside the track (its length along the road), behind the barriers
       for (const d of [22, 28, 36, 44]) {
         const x = (a[0] + b[0]) / 2 + nx * d, z = (a[1] + b[1]) / 2 + nz * d;
-        if (rackClear(x, z)) { put(pipeRack(60), x, z, Math.atan2(b[1] - a[1], -(b[0] - a[0])) + Math.PI / 2, 10, 'pipe rack'); break; }
+        if (place(pipeRack(60), x, z, Math.atan2(b[1] - a[1], -(b[0] - a[0])) + Math.PI / 2, 'pipe rack', 'building', 2)) break;
       }
-      for (let d = 60; d < 200; d += 10) { const p = R[s[1] % n], x = p[0] + (p[0] - cx) / Math.hypot(p[0] - cx, p[1] - cz) * d, z = p[1] + (p[1] - cz) / Math.hypot(p[0] - cx, p[1] - cz) * d; if (free(x, z, 8)) { put(flareStack(46), x, z, 0, 8, 'flare'); break; } }
+      for (let d = 60; d < 200; d += 10) { const p = R[s[1] % n], x = p[0] + (p[0] - cx) / Math.hypot(p[0] - cx, p[1] - cz) * d, z = p[1] + (p[1] - cz) / Math.hypot(p[0] - cx, p[1] - cz) * d; if (place(flareStack(46), x, z, 0, 'flare', 'pillar')) break; }
     }
   }
   // ---- the freight rail yard on the Port Branch, under the bridge: sidings either side of the main line, wagon strings, a locomotive, a gantry, relay huts ----
@@ -143,5 +181,5 @@ export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; c
     for (const s of [-170, 150]) { const x = rx + ux * s, z = rz + uz * s; if (!o.blocked(x, z, 4)) { const g = signalGantry(7); g.position.set(x, o.ground(x, z), z); g.rotation.y = yaw + Math.PI / 2; group.add(g); counts.gantry = (counts.gantry ?? 0) + 1; } }
     for (const s of [-120, -40, 60]) { const x = rx + ux * s + vx * 19, z = rz + uz * s + vz * 19; if (!o.blocked(x, z, 3) && !o.water(x, z)) { const h = relayHut(); h.position.set(x, o.ground(x, z), z); h.rotation.y = yaw; group.add(h); counts.relayHut = (counts.relayHut ?? 0) + 1; } }
   }
-  return { group, counts, at };
+  return { group, counts, at, solids, lots: placed };
 }
