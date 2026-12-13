@@ -35,6 +35,8 @@ import {
 } from '../../../../services/melos/instruments/fulgur/patch';
 import { Knob } from '../shared/Knob';
 import { SURFACE, SURFACE_RAISED } from '../theme';
+import { InstrumentBandSeat } from './InstrumentBandSeat';
+import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 
 interface Props {
   doc: GrooveDoc;
@@ -407,6 +409,18 @@ export const FulgurPanel: React.FC<Props> = ({ track, onMutate, onClose, embedde
           </div>
         </div>
       </div>
+      <InstrumentBandSeat
+        instrument="fulgur"
+        playerId="rosa"
+        loreId="guitar"
+        role="Session Band electric guitar · live"
+        intro={PANEL_SEAT_INTROS.fulgur}
+        screenText={`FULGUR · ${patch.name}`}
+        accent={ACCENT}
+        track={track}
+        presetName={patch.name}
+        defaultNote={52}
+      />
     </div>
   );
 };

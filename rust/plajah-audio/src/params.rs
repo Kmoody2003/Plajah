@@ -442,6 +442,7 @@ pub const LY_ECHO_TIME: u32 = 35;   // 80 ms … 900 ms
 pub const LY_HERITAGE_AGE: u32 = 36;    // 0..1 aged tonewood specific modulus, felt conditioning & Alnico relaxation
 pub const LY_CRAFT_CHARACTER: u32 = 37; // 0..1 handmade plate graduation asymmetry & coupled unison polarization
 pub const LY_SYMPATHETIC: u32 = 38;     // 0..1 open-string / duplex / sustain-pedal sympathetic resonance
+pub const LY_PHYS: u32 = 39;           // trumpet/brass: >0.5 = physical brass engine (brass.rs), else the older LYRA brass
 
 // ── TONOS (instrument 08): world strings as physical strings ───
 // Block 2000 upward (tonos.rs). Defaults to TN_ENABLE = 0 (bypass). INSTRUMENT, MATERIAL,

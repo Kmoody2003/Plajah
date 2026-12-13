@@ -11,6 +11,8 @@ import { X, Sparkles, Loader2, Plus, Trash2, Check, ChevronDown, ChevronRight, F
 import type { GrooveDoc, ArrangeTrack } from '../../../../services/melos/beats/grooveDoc';
 import { grooveUid } from '../../../../services/melos/beats/grooveDoc';
 import { addInstrument } from '../../../../services/melos/beats/instrumentFactory';
+import { playerById } from '../../../../services/melos/beats/band/roster';
+import { createSeatTrack } from '../band/bandSeats';
 import { songTime } from '../../../../services/melos/beats/tempoMap';
 import { noteOccurrences } from '../../../../services/melos/beats/clipContent';
 import {
@@ -133,7 +135,10 @@ export const CouncilComposerPanel: React.FC<Props> = ({ doc, onMutate, startBeat
         uid: grooveUid,
         takeLabel: take.label,
         engineTag: take.engineTag,
-        createTrack: (doc2, instrument, name, after) => {
+        createTrack: (doc2, instrument, name, after, part) => {
+          // A part the Session Band plays: that player's seat, preset and colour for the style.
+          const player = part?.seat ? playerById(part.seat.player) : undefined;
+          if (player && part?.seat) return createSeatTrack(doc2, player, part.seat.genre, name, after);
           const id = addInstrument(doc2, instrument);
           const idx = doc2.arrangement.findIndex((t) => t.id === id);
           const track = doc2.arrangement[idx];

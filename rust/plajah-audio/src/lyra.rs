@@ -29,6 +29,36 @@ pub const MODEL_SAX: u32 = 3;
 /// The physical sax's output matched to the older waveguide's loudness (measured over each
 /// horn's range at velocity 0.7 by `sax_lyra_level_match`): alto, tenor, baritone, soprano.
 const SAX_LEVEL: [f32; 4] = [10.1, 15.6, 13.8, 7.1];
+/// The physical brass's output matched to LYRA's older trumpet/brass loudness (measured by
+/// `brass_lyra_level_match`), per brass.rs instrument: trumpet, cornet, flugelhorn, trombone,
+/// bass trombone, French horn, tuba, euphonium.
+/// (gain at the range centre, ln-gain per semitone, centre midi): the physical horns get much
+/// louder toward the top of their range, LYRA's mix expects an even level.
+const BRASS_LEVEL: [(f32, f32, f32); 8] = [
+    (0.104, -0.037, 69.0), (0.138, -0.012, 68.0), (0.126, -0.076, 67.0), (0.293, -0.022, 58.5),
+    (0.501, -0.053, 53.0), (0.460, -0.083, 55.5), (0.641, -0.031, 46.5), (0.547, -0.059, 56.0),
+];
+
+/// LYRA's trumpet and brass variants on the physical brass engine: (instrument, mute).
+/// Trumpet: 0 open, 1 cup, 2 Harmon (stem out), 3 straight, 4 cornet, 5 Harmon with stem,
+/// 6 plunger. Brass: 0 flugelhorn, 1 French horn, 2 trombone, 3 bass trombone, 4 tuba,
+/// 5 euphonium.
+fn brass_map(model: u32, variant: u32) -> (usize, usize) {
+    use crate::brass::*;
+    if model == MODEL_TRUMPET {
+        match variant {
+            1 => (0, MUTE_CUP),
+            2 => (0, MUTE_HARMON),
+            3 => (0, MUTE_STRAIGHT),
+            4 => (1, MUTE_OPEN),
+            5 => (0, MUTE_HARMON_STEM),
+            6 => (0, MUTE_PLUNGER),
+            _ => (0, MUTE_OPEN),
+        }
+    } else {
+        ([2usize, 5, 3, 4, 6, 7][variant.min(5) as usize], MUTE_OPEN)
+    }
+}
 
 /// Per-saxophone constants (see `LyraVoice::sax_voice`).
 struct SaxVoice {
@@ -510,6 +540,16 @@ pub struct LyraVoice {
     sax: Option<Box<crate::sax::SaxCore>>,
     sax_live: bool,
     pub(crate) sax_classic: bool,
+    /// The physical brass (bore modes + lips + player) for MODEL_TRUMPET and MODEL_BRASS, made on
+    /// first use; `brass_classic` keeps LYRA's older brass.
+    brass: Option<Box<crate::brass::BrassCore>>,
+    brass_live: bool,
+    pub(crate) brass_classic: bool,
+    brass_gain: f32,
+    /// Brightness on the physical brass: a gentle one-pole roll-off (live).
+    brass_lp: f32,
+    brass_lp2: f32,
+    brass_lp_k: f32,
 }
 
 impl LyraVoice {
@@ -626,6 +666,13 @@ impl LyraVoice {
             sax: None,
             sax_live: false,
             sax_classic: false,
+            brass: None,
+            brass_live: false,
+            brass_classic: false,
+            brass_gain: 1.0,
+            brass_lp: 0.0,
+            brass_lp2: 0.0,
+            brass_lp_k: 1.0,
         };
         v.set_sample_rate(sr);
         v
@@ -649,6 +696,9 @@ impl LyraVoice {
         match self.sax.as_mut() {
             Some(s) => s.set_sample_rate(sr),
             None => self.sax = Some(Box::new(crate::sax::SaxCore::new(sr))),
+        }
+        if let Some(b) = self.brass.as_mut() {
+            b.set_sample_rate(sr);
         }
     }
 
@@ -884,8 +934,15 @@ impl LyraVoice {
             MODEL_PIANO => self.trigger_piano(p, rng),
             MODEL_VIOLIN => self.trigger_violin(p),
             MODEL_SAX => self.trigger_sax(p),
-            MODEL_TRUMPET => self.trigger_trumpet(p),
-            MODEL_BRASS => self.trigger_brass(p),
+            MODEL_TRUMPET | MODEL_BRASS => {
+                if !self.trigger_phys_brass(p) {
+                    if self.model == MODEL_TRUMPET {
+                        self.trigger_trumpet(p)
+                    } else {
+                        self.trigger_brass(p)
+                    }
+                }
+            }
             MODEL_PLUCK => self.trigger_pluck(p, rng),
             MODEL_FLUTE => self.trigger_flute(p),
             MODEL_CLARINET => self.trigger_clarinet(p),
@@ -961,6 +1018,15 @@ impl LyraVoice {
             if let Some(s) = self.sax.as_mut() {
                 s.trigger(self.note, ctl, true, seed);
             }
+            return;
+        }
+        if (self.model == MODEL_TRUMPET || self.model == MODEL_BRASS) && self.brass_live {
+            let ctl = self.brass_controls(p);
+            let seed = (self.note * 7919.0) as u32;
+            if let Some(b) = self.brass.as_mut() {
+                b.trigger(self.note, ctl, true, seed);
+            }
+            self.brass_tone(p);
             return;
         }
         self.base_target = self.bore_len(self.f0);
@@ -1438,6 +1504,62 @@ impl LyraVoice {
         }
     }
 
+    /// LYRA's knobs as the brass player's controls.
+    fn brass_controls(&self, p: &Params) -> crate::brass::BrassControls {
+        let (inst, mute) = brass_map(self.model, self.variant);
+        crate::brass::BrassControls {
+            inst,
+            mute,
+            dynamic: self.vel,
+            lip: p01(p, LY_EXCITE_HARD),
+            breath: p01(p, LY_NOISE),
+            attack: p01(p, LY_ATTACK),
+            release: p01(p, LY_DECAY),
+            vib_depth: p01(p, LY_VIB_DEPTH),
+            vib_rate_hz: lerp(3.0, 8.0, p01(p, LY_VIB_RATE)),
+            vib_delay_s: p01(p, LY_VIB_DELAY),
+            ..Default::default()
+        }
+    }
+
+    /// The physical brass's tone, as heard from the chair: soft notes stay close to a pure tone and
+    /// open up as the player leans in; Brightness moves the whole curve. Two gentle poles whose
+    /// corner follows the dynamic (≈3 → 24 × f0) and the Brightness knob (live).
+    fn brass_tone(&mut self, p: &Params) {
+        let bright = p01(p, LY_BRIGHTNESS);
+        let d = self.vel.clamp(0.0, 1.0);
+        let fc = (self.f0 * lerp(1.5, 20.0, d * d) * lerp(0.3, 1.6, bright)).clamp(250.0, 0.45 * self.sr);
+        self.brass_lp_k = 1.0 - (-TAU * fc / self.sr).exp();
+    }
+
+    /// Start the note on the physical brass; false = play LYRA's older brass instead.
+    fn trigger_phys_brass(&mut self, p: &Params) -> bool {
+        self.brass_live = false;
+        if self.brass_classic || p01(p, LY_PHYS) < 0.5 {
+            return false;
+        }
+        let ctl = self.brass_controls(p);
+        // Outside the horn's real range (LYRA lets any key play), keep the older model.
+        let notes = crate::brass_tables::BRASS_INSTS[ctl.inst].notes;
+        if self.note < notes[0].midi - 1.0 || self.note > notes[notes.len() - 1].midi + 1.0 {
+            return false;
+        }
+        let seed = (self.note * 7919.0) as u32 ^ (self.vel * 65535.0) as u32;
+        let sr = self.sr;
+        let b = self.brass.get_or_insert_with(|| Box::new(crate::brass::BrassCore::new(sr)));
+        b.trigger(self.note, ctl, false, seed);
+        self.brass_live = true;
+        let (inst, _) = brass_map(self.model, self.variant);
+        let (g, tilt, centre) = BRASS_LEVEL[inst];
+        self.brass_gain = 0.85 * g * (tilt * (self.note - centre)).exp().clamp(0.25, 4.0);
+        self.brass_lp = 0.0;
+        self.brass_lp2 = 0.0;
+        self.brass_tone(p);
+        self.gain = 1.0;
+        self.env = 1.0;
+        true
+    }
+
     fn trigger_sax(&mut self, p: &Params) {
         self.sax_live = false;
         if !self.sax_classic {
@@ -1696,6 +1818,9 @@ impl LyraVoice {
             MODEL_REED => p01(p, LY_NOISE) * 0.18,
             _ => self.noise_gain,
         };
+        if self.brass_live && (self.model == MODEL_TRUMPET || self.model == MODEL_BRASS) {
+            self.brass_tone(p);
+        }
         let bright = p01(p, LY_BRIGHTNESS);
         let age = self.heritage_age;
         let sr = self.sr;
@@ -1800,6 +1925,12 @@ impl LyraVoice {
         if self.model == MODEL_SAX && self.sax_live {
             if let Some(s) = self.sax.as_mut() {
                 s.release();
+            }
+            return;
+        }
+        if (self.model == MODEL_TRUMPET || self.model == MODEL_BRASS) && self.brass_live {
+            if let Some(b) = self.brass.as_mut() {
+                b.release();
             }
             return;
         }
@@ -2059,6 +2190,18 @@ impl LyraVoice {
                 }
                 y
             }
+            MODEL_TRUMPET | MODEL_BRASS if self.brass_live => match self.brass.as_mut() {
+                Some(b) => {
+                    b.set_bend(bend);
+                    let y = b.render(mod_wheel) * self.brass_gain;
+                    self.brass_lp += self.brass_lp_k * (y - self.brass_lp);
+                    self.brass_lp2 += self.brass_lp_k * (self.brass_lp - self.brass_lp2);
+                    let y = self.brass_lp2;
+                    self.env = if b.is_quiet() { 0.0 } else { 1.0 };
+                    y
+                }
+                None => 0.0,
+            },
             MODEL_SAX if self.sax_live => match self.sax.as_mut() {
                 Some(s) => {
                     s.set_bend(bend);

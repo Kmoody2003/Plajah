@@ -20,9 +20,9 @@ export interface BayProps {
 }
 
 export const Panel: React.FC<{ title: string; hint?: React.ReactNode; right?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, hint, right, children, className = '' }) => (
-  <section className={`rounded-[12px] border border-white/[0.1] bg-white/[0.03] p-3 ${className}`}>
+  <section className={`rounded-[20px] border border-white/10 bg-[#111116] p-3.5 ${className}`}>
     <div className="flex items-center justify-between gap-2 mb-2">
-      <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/40">{title}</span>
+      <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">{title}</span>
       {right}
     </div>
     {children}

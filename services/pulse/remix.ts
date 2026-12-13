@@ -157,6 +157,10 @@ export function buildPulseRemixProject(
     playedAtMs: ticket.hourMs + Math.round(plan.startSec * 1000),
     claimedAtMs,
   };
+  // The project keeps who made it (council, guests) and which airing it was claimed from.
+  if (doc.channelOrigin) {
+    doc.channelOrigin = { ...doc.channelOrigin, hourMs: origin.hourMs, index: origin.index, playedAtMs: origin.playedAtMs, claimedAtMs };
+  }
   return { doc, origin, track };
 }
 

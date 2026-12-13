@@ -1063,7 +1063,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     const mine = scene.slots[currentGroup];
     if (mine) setActivePatternIdRaw(mine);
     setPlayMode('pattern');
-    BeatsEngine.get().queuePatternSet(ids);
+    // Running: every Group switches on the next bar line. Stopped: the scene is just selected,
+    // and it is what plays when the transport starts (the choice above) — no sudden playback.
+    const engine = BeatsEngine.get();
+    if (engine.isRunning()) engine.queuePatternSet(ids);
   }, [doc, currentGroup]);
 
   // Live pad recording: armed record + a running transport → pad hits land in the playing
@@ -2093,9 +2096,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           playMode={playMode}
           onSelectPad={setSelectedPad}
           onMutate={mutate}
-          onAddInstrument={(dest?: 'meka' | 'track') => { setInstrumentDest(dest || 'meka'); setShowInstrumentPicker(true); }}
+          onAddInstrument={() => { setInstrumentDest('meka'); setShowInstrumentPicker(true); }}
           onOpenInstrument={(id) => setOpenInstrumentId(id)}
-          onOpenPianoRoll={(padIdx) => { setSelectedPad(padIdx); setView('machine'); }}
+          onPickPattern={setActivePatternId}
+          onLoadSampleFile={(padIdx, file) => { void loadSampleFile(padIdx, file); }}
+          melosSamples={melosSamples}
+          onLoadMelosSample={(padIdx, ref) => { void loadMelosSample(padIdx, ref); }}
+          onPickInstrumentForPad={(padIdx) => setPadPickerFor(padIdx)}
+          onEditPadInstrument={(padIdx) => { const id = doc.kit[padIdx]?.instrumentTrackId; if (id) setOpenInstrumentId(id); }}
+          libraryActions={libraryActions}
         />
       )}
 

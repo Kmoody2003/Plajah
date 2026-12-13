@@ -23,7 +23,7 @@ function secToNorm(sec: number): number {
 
 /** 11 adds AURA (param block 1700+): 1960s & 1970s analogue synthesis circuitry. Bumping this
  *  is what stops a stale committed .wasm from loading against a host that expects the new parameters. */
-export const DSP_ABI_VERSION = 29; // 29: in-model microphones (3400..3499); 28: Chora Modular ensembles (modularLoad / modularParam); 26: FULGUR electric guitar (3100..3199) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (3200..3299); 24: KLASMA glitch / bass synth (3300..3399); 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+export const DSP_ABI_VERSION = 30; // 30: physical brass in LYRA (LY_PHYS 1939) merged in; 29: in-model microphones (3400..3499); 28: Chora Modular ensembles (modularLoad / modularParam); 26: FULGUR electric guitar (3100..3199) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (3200..3299); 24: KLASMA glitch / bass synth (3300..3399); 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 /** Output layouts — must mirror `spatial::Layout` in the Rust crate. */
 export enum SpatialLayout {

@@ -73,6 +73,24 @@ export type SeatSound =
       /** A doubler's range on the instrument a genre puts in their hands (bassoon goes far lower than flute). */
       rangeByGenre?: Record<string, [number, number]> };
 
+/** Every engine a player can sit at. A seat id written `engine:preset` (e.g. `gravis:funk-slap-active`)
+ *  puts the player at that engine for that genre — Dwayne plays BAJO's upright for jazz, the GRAVIS
+ *  electric for funk and KLASMA for dubstep. */
+export const SEAT_ENGINES: InstrumentType[] = ['onda', 'kera', 'vela', 'cantus', 'ison', 'pneuma', 'bajo', 'aura', 'volta', 'clavis', 'elektra', 'fulgur', 'gravis', 'soma', 'lyra', 'tonos', 'arco', 'cornu', 'aulos', 'vox', 'klasma'];
+
+/** Split an `engine:preset` seat id; a plain id stays on the seat's own engine. */
+export function parseSeatId(id: string, fallback: InstrumentType): { type: InstrumentType; preset: string } {
+  const m = /^([a-z]+):(.+)$/.exec(id);
+  if (m && (SEAT_ENGINES as string[]).includes(m[1])) return { type: m[1] as InstrumentType, preset: m[2] };
+  return { type: fallback, preset: id };
+}
+
+/** The engine + preset a player's seat resolves to for a genre (null for the kit). */
+export function resolveSeat(player: BandPlayer, genre: string): { type: InstrumentType; preset: string } | null {
+  if (player.seat.kind !== 'instrument') return null;
+  return parseSeatId(player.seat.byGenre?.[genre] ?? player.seat.preset, player.seat.type);
+}
+
 export interface BandPlayer {
   id: string;
   name: string;
@@ -183,7 +201,9 @@ export const BAND: BandPlayer[] = [
     bio: 'Played electric bass in his uncle\'s Detroit soul band at twelve, upright in jazz clubs at twenty. Believes the bass is the bridge between the drums and the harmony — and that the best note is often the one you leave out.',
     influences: ['James Jamerson', 'Ron Carter', 'Jimmy Blanton', 'Larry Graham', 'Jaco Pastorius', 'Bootsy Collins', 'Pino Palladino'],
     genres: ['soul', 'funk', 'jazz', 'gospel', 'hiphop', 'reggae'], color: '#FF4B1C',
-    seat: { kind: 'instrument', type: 'bajo', preset: 'fingered-electric', byGenre: { jazz: 'upright-jazz', blues: 'upright-jazz', bossa: 'upright-jazz', trap: '808-cathedral', hiphop: 'memphis-sine', house: 'deep-round', rock: 'picked-p-bass', metal: 'picked-p-bass', classical: 'bowed-contrabass', cinematic: 'bowed-contrabass', neosoul: 'fretless-glass' } },
+    seat: { kind: 'instrument', type: 'bajo', preset: 'fingered-electric', byGenre: { jazz: 'upright-jazz', blues: 'upright-jazz', bossa: 'upright-jazz', trap: '808-cathedral', hiphop: 'memphis-sine', house: 'deep-round', classical: 'bowed-contrabass', cinematic: 'bowed-contrabass',
+      // The physical electric bass (GRAVIS) wherever the part wants a real electric, KLASMA for the bass-music genres.
+      soul: 'gravis:soul-sixties-flats', funk: 'gravis:funk-slap-active', gospel: 'gravis:studio-five-string-active', pop: 'gravis:studio-split-coil-di', rock: 'gravis:rock-classic-tube-stack', metal: 'gravis:metal-drop-d-grind', neosoul: 'gravis:neosoul-neck-pocket', reggae: 'gravis:reggae-one-drop', afrobeat: 'gravis:funk-thumb-seventies', salsa: 'gravis:fusion-fretless-flats', country: 'gravis:punk-pick-clean', dubstep: 'klasma:wob-classic-18', dnb: 'klasma:reese-classic', edm: 'klasma:growl-fm-classic' } },
     range: [28, 55],
     personas: [
       { id: 'sunday', name: 'Sunday Morning', tagline: 'Melodic, walk-ups into every change', mode: 'melodic',
@@ -224,7 +244,9 @@ export const BAND: BandPlayer[] = [
     bio: 'Started on her grandfather\'s nylon-string playing conjunto and boleros, fell for the blues on a borrowed Telecaster, and now gets called for everything from country sessions to ambient film cues.',
     influences: ['Charlie Christian', 'Robert Johnson', 'B.B. King', 'Jimi Hendrix', 'Nile Rodgers', 'Wes Montgomery', 'Sister Rosetta Tharpe'],
     genres: ['blues', 'rock', 'country', 'funk', 'bossa', 'pop'], color: '#F2C14E',
-    seat: { kind: 'instrument', type: 'lyra', preset: 'lyra-dreadnought', byGenre: { rock: 'lyra-rock-crunch', metal: 'lyra-rock-crunch', blues: 'lyra-blues-drive', funk: 'lyra-funk-chop', house: 'lyra-funk-chop', jazz: 'lyra-jazz-box', neosoul: 'lyra-jazz-box', bossa: 'lyra-nylon', classical: 'lyra-nylon', salsa: 'lyra-nylon', pop: 'lyra-tele-clean', soul: 'lyra-tele-clean', gospel: 'lyra-tele-clean', reggae: 'lyra-tele-clean', afrobeat: 'lyra-tele-clean' } },
+    seat: { kind: 'instrument', type: 'lyra', preset: 'lyra-dreadnought', byGenre: { bossa: 'lyra-nylon', classical: 'lyra-nylon', salsa: 'lyra-nylon',
+      // Electric parts play FULGUR — the guitar into simulated tube amps; acoustic and nylon stay on LYRA.
+      rock: 'fulgur:classic-crunch-stack', metal: 'fulgur:metal-modern-tight', blues: 'fulgur:blues-tweed-breakup', funk: 'fulgur:funk-scratch', house: 'fulgur:funk-chicken-pick', jazz: 'fulgur:jazz-archtop', neosoul: 'fulgur:funk-neosoul-neck', pop: 'fulgur:clean-glass-single', soul: 'fulgur:clean-glass-single', gospel: 'fulgur:clean-glass-single', afrobeat: 'fulgur:clean-arpeggio-shimmer', reggae: 'fulgur:clean-alt-verse', cinematic: 'fulgur:clean-arpeggio-shimmer' } },
     range: [40, 86],
     personas: [
       { id: 'porch', name: 'Front Porch', tagline: 'Blues and country: bends, double stops, open chords', mode: 'porch',
@@ -261,7 +283,10 @@ export const BAND: BandPlayer[] = [
     bio: 'Conservatory-trained in Paris, raised on New Orleans barrelhouse. Can go from a Chopin nocturne to a stride chorus without changing chairs.',
     influences: ['Jelly Roll Morton', 'Art Tatum', 'Thelonious Monk', 'Bill Evans', 'Herbie Hancock', 'Professor Longhair', 'Frédéric Chopin'],
     genres: ['jazz', 'classical', 'gospel', 'ballad', 'soul', 'salsa'], color: '#6FA8FF',
-    seat: { kind: 'instrument', type: 'lyra', preset: 'lyra-concert-grand', byGenre: { jazz: 'lyra-jazz-grand', bossa: 'lyra-jazz-grand', blues: 'lyra-upright', pop: 'lyra-studio-grand', rock: 'lyra-studio-grand', gospel: 'lyra-studio-grand', soul: 'lyra-tine-suitcase', neosoul: 'lyra-tine-stage', funk: 'lyra-tine-bark', house: 'lyra-tine-stage', hiphop: 'lyra-tine-mellow' } },
+    seat: { kind: 'instrument', type: 'lyra', preset: 'lyra-concert-grand', byGenre: { bossa: 'lyra-jazz-grand', blues: 'lyra-upright', pop: 'lyra-studio-grand', rock: 'lyra-studio-grand', gospel: 'lyra-studio-grand',
+      // Physical keyboards: CLAVIS grands for jazz & classical, ELEKTRA for the electric pianos.
+      jazz: 'clavis:jazz-club-grand', classical: 'clavis:concert-grand-d', ballad: 'clavis:nordic-felt-upright', cinematic: 'clavis:nordic-felt-upright',
+      soul: 'elektra:wurli-200a-soul', neosoul: 'elektra:rhodes-dyno-neosoul', funk: 'elektra:clavinet-d6-superstition', house: 'elektra:rhodes-stage-mk1', hiphop: 'elektra:rhodes-velvet-lofi', reggae: 'elektra:clavinet-d6-muted-reggae' } },
     range: [36, 96],
     personas: [
       { id: 'professor', name: 'The Professor', tagline: 'Rich voicings, voice leading, tasteful fills', mode: 'professor',
@@ -298,7 +323,7 @@ export const BAND: BandPlayer[] = [
     bio: 'Third-generation church organist. Plays Sunday mornings, soul-jazz trios on Friday nights and the occasional cathedral recital. Says the organ breathes — you just have to let it.',
     influences: ['Jimmy Smith', 'Billy Preston', 'Booker T. Jones', 'Shirley Scott', 'J.S. Bach', 'Larry Young'],
     genres: ['gospel', 'soul', 'jazz', 'blues', 'reggae', 'classical'], color: '#B84DFF',
-    seat: { kind: 'instrument', type: 'aura', preset: 'aura-vox-continental-66', byGenre: { reggae: 'aura-farfisa-compact-67', rock: 'aura-farfisa-compact-67' }, standIn: 'Chora has no tonewheel (Hammond) engine yet — Hez plays the Vox Continental combo organ.' },
+    seat: { kind: 'instrument', type: 'clavis', preset: 'b3-gospel-full', byGenre: { gospel: 'b3-gospel-full', soul: 'b3-soul-rnb-c3', neosoul: 'b3-soul-rnb-c3', jazz: 'b3-jazz-888', blues: 'b3-jazz-888', rock: 'b3-rock-overdrive', reggae: 'farfisa-compact-66', pop: 'vox-continental-65', classical: 'cathedral-grand-tutti', cinematic: 'cathedral-grand-tutti', ballad: 'cavaille-coll-celeste' } },
     range: [36, 91],
     personas: [
       { id: 'sanctuary', name: 'Sanctuary', tagline: 'Gospel: swells, glissandos and shout stabs', mode: 'sanctuary',
@@ -370,7 +395,7 @@ export const BAND: BandPlayer[] = [
     bio: 'Principal cellist turned session player. Plays Bach suites at dawn, Hardanger folk tunes with her family and rhythmic cello ostinatos for film. Thinks of the cello as the closest instrument to a human voice.',
     influences: ['Pablo Casals', 'Jacqueline du Pré', 'Mstislav Rostropovich', 'Yo-Yo Ma', 'Apocalyptica', 'Zoë Keating'],
     genres: ['classical', 'cinematic', 'ballad', 'soul', 'pop', 'metal'], color: '#C0392B',
-    seat: { kind: 'instrument', type: 'bajo', preset: 'cello-menace' }, range: [36, 76],
+    seat: { kind: 'instrument', type: 'arco', preset: 'arco-solo-cello-expressive', byGenre: { metal: 'bajo:cello-menace', trap: 'bajo:cello-menace', hiphop: 'bajo:cello-menace' } }, range: [36, 76],
     personas: [
       { id: 'soloist', name: 'The Soloist', tagline: 'Singing counter-melodies with deep vibrato', mode: 'soloist',
         traits: t({ pocket: 0.012, tightness: 0.55, density: -0.25, dynamics: 0.8, complexity: 0.55, fills: 0.4, space: 0.35, ornaments: ['vibrato', 'slide'], articulation: 'legato' }),
@@ -405,7 +430,7 @@ export const BAND: BandPlayer[] = [
     bio: 'Trained in Carnatic violin as a child in Chennai, then fell into bluegrass jams in Nashville and finished a classical degree. Equally at home on a fiddle tune, a concerto and a string section for an R&B record.',
     influences: ['Niccolò Paganini', 'Stéphane Grappelli', 'Lalgudi Jayaraman', 'L. Subramaniam', 'Itzhak Perlman', 'Alison Krauss', 'Hilary Hahn'],
     genres: ['classical', 'country', 'soul', 'cinematic', 'ballad', 'pop'], color: '#E84A8A',
-    seat: { kind: 'instrument', type: 'lyra', preset: 'lyra-concert-violin', byGenre: { country: 'lyra-fiddle', soul: 'lyra-silk-strings', neosoul: 'lyra-silk-strings', ballad: 'lyra-silk-strings', pop: 'lyra-silk-strings' } },
+    seat: { kind: 'instrument', type: 'lyra', preset: 'lyra-concert-violin', byGenre: { country: 'lyra-fiddle', soul: 'lyra-silk-strings', neosoul: 'lyra-silk-strings', ballad: 'lyra-silk-strings', pop: 'lyra-silk-strings', classical: 'arco:arco-solo-violin', cinematic: 'arco:arco-solo-violin' } },
     range: [55, 100],
     personas: [
       { id: 'fiddle', name: 'Fiddle', tagline: 'Bluegrass and Celtic: double stops, chops, drones', mode: 'fiddle',
@@ -551,7 +576,7 @@ export const BAND: BandPlayer[] = [
     bio: 'Conducts the Meridian Section — strings, brass and winds — for film, games and records. Orchestrator first: knows which instrument should play each note and why.',
     influences: ['Ludwig van Beethoven', 'Maurice Ravel', 'Bernard Herrmann', 'John Williams', 'Silvestre Revueltas', 'Hans Zimmer', 'Hildur Guðnadóttir'],
     genres: ['cinematic', 'classical', 'ballad', 'pop', 'soul', 'gospel'], color: '#FFD166',
-    seat: { kind: 'instrument', type: 'aura', preset: 'aura-solina-74', byGenre: { cinematic: 'lyra-string-quartet', classical: 'lyra-string-quartet', ballad: 'lyra-string-quartet' }, standIn: 'For pop, soul and gospel the section plays the AURA Solina string ensemble; classical, film and ballads get the LYRA bowed quartet. A full orchestra (many players per part) is still a SoundFont in KERA.' },
+    seat: { kind: 'instrument', type: 'aura', preset: 'aura-solina-74', byGenre: { cinematic: 'arco:arco-full-strings', classical: 'arco:arco-string-quartet', ballad: 'arco:arco-string-quartet' }, standIn: 'For pop, soul and gospel the section plays the AURA string ensemble; film scores get the full ARCO string orchestra (bowed physical models, many players per part) and classical and ballads the ARCO string quartet.' },
     range: [36, 96],
     personas: [
       { id: 'golden', name: 'Golden Age', tagline: 'Lush film score: big pads and soaring top lines', mode: 'golden',

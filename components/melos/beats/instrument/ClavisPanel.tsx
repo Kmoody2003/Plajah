@@ -32,6 +32,8 @@ import {
 } from '../../../../services/melos/instruments/clavis/patch';
 import { Knob } from '../shared/Knob';
 import { SURFACE, SURFACE_RAISED } from '../theme';
+import { InstrumentBandSeat } from './InstrumentBandSeat';
+import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 
 interface Props {
   doc: GrooveDoc;
@@ -77,6 +79,7 @@ export const ClavisPanel: React.FC<Props> = ({ track, onMutate, onClose, embedde
   const [heldNote, setHeldNote] = useState<number | null>(null);
 
   const patch = deserializeClavisPatch(track.instrument?.patch);
+  const clavisOrgan = ['organ', 'pipe', 'combo'].includes(CLAVIS_PRESETS.find((x) => x.id === patch.presetId)?.category ?? '');
   const engineIdx = Math.round(patch.params[CL.ENGINE] ?? 0);
   const modelIdx = Math.round(patch.params[CL.MODEL] ?? 0);
   const models = clavisModelsForEngine(engineIdx);
@@ -482,6 +485,18 @@ export const ClavisPanel: React.FC<Props> = ({ track, onMutate, onClose, embedde
           </div>
         </div>
       </div>
+      <InstrumentBandSeat
+        instrument="clavis"
+        playerId={clavisOrgan ? 'hez' : 'theo'}
+        loreId={clavisOrgan ? 'organ' : 'piano'}
+        role={clavisOrgan ? 'Session Band organ · live' : 'Session Band piano · live'}
+        intro={PANEL_SEAT_INTROS.clavis}
+        screenText={`CLAVIS · ${patch.name}`}
+        accent={ACCENT}
+        track={track}
+        presetName={patch.name}
+        defaultNote={60}
+      />
     </div>
   );
 };

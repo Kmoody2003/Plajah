@@ -7,7 +7,7 @@
 // critic checks the council's draft against it. Times are BEATS (quarter notes) from the region start,
 // so negative = before the region; bars are shown 1-based like the ruler.
 
-import type { GrooveDoc, ArrangeTrack, InstrumentType, LyricLine } from '../grooveDoc';
+import type { ChannelOrigin, GrooveDoc, ArrangeTrack, InstrumentType, LyricLine } from '../grooveDoc';
 import { songTime } from '../tempoMap';
 import { noteOccurrences } from '../clipContent';
 import { docKey, keyLabel } from '../songKey';
@@ -16,8 +16,9 @@ import { identifyChord, midiToName, nameToPc, pcName, scalePitchClasses } from '
 export const PART_ROLES = ['melody', 'counter-melody', 'harmony', 'bass', 'pad', 'arp', 'fill'] as const;
 export type PartRole = typeof PART_ROLES[number];
 
-/** Instruments the council may ask for (KERA is a sampler with no content of its own — not offered). */
-export const COUNCIL_INSTRUMENTS = ['onda', 'aura', 'bajo', 'vela', 'cantus', 'ison', 'pneuma', 'soma'] as const satisfies readonly InstrumentType[];
+/** Instruments the council may ask for — every Chora engine but KERA, a sampler with no content of
+ *  its own. The Session Band's seats (councilSeats.ts) reach the physical engines by style. */
+export const COUNCIL_INSTRUMENTS = ['onda', 'aura', 'bajo', 'vela', 'cantus', 'ison', 'pneuma', 'soma', 'lyra', 'volta', 'tonos', 'vox', 'clavis', 'elektra', 'fulgur', 'gravis', 'klasma', 'arco', 'cornu', 'aulos'] as const satisfies readonly InstrumentType[];
 export type CouncilInstrument = typeof COUNCIL_INSTRUMENTS[number];
 
 /** One thing the council is asked to write: a new part in a role, or a rewrite of an existing track. */
@@ -81,6 +82,10 @@ export interface ComposeContext {
     meter: string;
     sections: string[];
     totalBars: number;
+    /** The style the Session Band last played this song in (band genre id), when it has. */
+    genre?: string;
+    /** A channel song handed to Chora: where it aired and who produced it, in a line. */
+    origin?: string;
   };
   region: { startBar: number; endBar: number; beats: number; seconds: number };
   bars: ContextBar[];
@@ -138,6 +143,17 @@ function barRanges(bars: number[]): string {
 /** Tracks the council can write into — real instrument tracks, not pad-owned or foreign ones. */
 export function composableTracks(doc: GrooveDoc): ArrangeTrack[] {
   return doc.arrangement.filter((t) => t.kind === 'instrument' && !t.padOwned && !t.foreign && !t.isFolder);
+}
+
+/** "A remix of 'Neon Tide' from Pulse 8.3, produced by … with … sitting in; the room pushed: …". */
+export function originLine(o: ChannelOrigin | undefined): string | undefined {
+  if (!o) return undefined;
+  const parts = [`a remix of "${o.title}" from ${o.channelName}`];
+  if (o.producer) parts.push(`produced by ${o.producer.name} (${o.producer.title})`);
+  if (o.guests?.length) parts.push(`with ${o.guests.map((g) => `${g.name} on ${g.instrument}`).join(' and ')} sitting in`);
+  const pushed = (o.changes ?? []).slice(0, 4).map((c) => c.what);
+  const line = parts.join(', ');
+  return `${line[0].toUpperCase()}${line.slice(1)}${pushed.length ? `; the room pushed: ${pushed.join('; ')}` : ''}. Keep what made it, make it the listener's own.`;
 }
 
 export function buildComposeContext(doc: GrooveDoc, req: ComposeRequest): ComposeContext {
@@ -291,6 +307,8 @@ export function buildComposeContext(doc: GrooveDoc, req: ComposeRequest): Compos
       meter: meter.isConstant ? '4/4' : [...new Set(bars.map((b) => b.sig))].join(', '),
       sections,
       totalBars,
+      genre: doc.band?.genre || undefined,
+      origin: originLine(doc.channelOrigin),
     },
     region: {
       startBar: firstBar + 1, endBar: lastBar + 1, beats: r3(regionBeats),

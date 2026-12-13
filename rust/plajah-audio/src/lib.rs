@@ -70,6 +70,13 @@ mod fulgur_circuits;
 mod fulgur_golden;
 #[cfg(test)]
 mod fulgur_tests;
+mod brass;
+mod brass_tables;
+mod brass_habits;
+#[cfg(test)]
+mod brass_tests;
+#[cfg(test)]
+mod brass_design;
 
 use engine::Engine;
 use spatial::{IamfRole, Layout, Position};
@@ -118,7 +125,8 @@ use spatial::{IamfRole, Layout, Position};
 /// loaded, replaces the voice engine (docs/chora-modular-spec.md).
 /// v29 adds in-model microphones (`MIC_BASE = 3400`, micfield.rs): LYRA's acoustic models publish
 /// their radiating parts and the mics hear each at its own distance, angle and arrival time.
-pub const ABI_VERSION: u32 = 29; // 29: in-model microphones (param block 3400, MAX_PARAM_ID 3500, micfield.rs); 28: Chora Modular ensembles (pa_modular_load / pa_modular_param; 27 is the chora integration branch's); 26: FULGUR electric guitar (block 3100) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (block 3200) alongside KLASMA; 24: KLASMA glitch/bass synth (block 3300) + MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+/// v30 brings in the physical brass engine from the chora integration branch (LYRA LY_PHYS 1939, brass.rs).
+pub const ABI_VERSION: u32 = 30; // 30: physical brass in LYRA (LY_PHYS 1939) merged with in-model mics + Chora Modular; 29: in-model microphones (param block 3400, MAX_PARAM_ID 3500, micfield.rs); 28: Chora Modular ensembles (pa_modular_load / pa_modular_param; 27 is the chora integration branch's); 26: FULGUR electric guitar (block 3100) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (block 3200) alongside KLASMA; 24: KLASMA glitch/bass synth (block 3300) + MAX_PARAM_ID 3400; 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pa_abi_version() -> u32 {

@@ -7,7 +7,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Sparkles, Check, AlertTriangle, Info, Lightbulb, Users, Feather, Music, Wand2 } from 'lucide-react';
+import { X, Sparkles, Check, AlertTriangle, Info, Lightbulb, Users, Feather, Music, Wand2, Loader2, MessagesSquare } from 'lucide-react';
 import type { GrooveDoc } from '../../../../services/melos/beats/grooveDoc';
 import { parseSongPrompt } from '../../../../services/melos/direct/songPrompt';
 import {
@@ -17,7 +17,8 @@ import {
   type SongBrief,
 } from '../../../../services/melos/direct/songBrief';
 import { applyBriefToDoc, buildBriefStudioHandoffs } from '../../../../services/melos/direct/applyBriefToDoc';
-import { SIGNATURE_COUNCILS, reviewWithCouncil, type SignatureCouncilId } from '../../../../services/melos/council/signatureCouncils';
+import { SIGNATURE_COUNCILS, reviewWithCouncil, seatById, type SignatureCouncilId } from '../../../../services/melos/council/signatureCouncils';
+import { deliberateSignature, type SignatureDeliberation } from '../../../../services/melos/council/signatureCouncilAi';
 
 interface Props {
   doc: GrooveDoc;
@@ -74,6 +75,9 @@ export const ChoraDirectPanel: React.FC<Props> = ({
   );
   const [appliedMsg, setAppliedMsg] = useState('');
   const [councils, setCouncils] = useState<SignatureCouncilId[]>([]);
+  // The councils talking it through (model when available, their own rules otherwise).
+  const [debate, setDebate] = useState<Partial<Record<SignatureCouncilId, SignatureDeliberation | 'busy'>>>({});
+  const [ask, setAsk] = useState('What would make this song unmistakable — and what should we cut?');
 
   const { brief, notes, handoffs } = useMemo(() => {
     const parsed = splitBoxes
@@ -87,6 +91,18 @@ export const ChoraDirectPanel: React.FC<Props> = ({
 
   const councilReviews = useMemo(() => councils.map((c) => reviewWithCouncil(c, brief)), [councils, brief]);
   const toggleCouncil = (c: SignatureCouncilId) => setCouncils((cur) => (cur.includes(c) ? cur.filter((x) => x !== c) : [...cur, c]));
+  const deliberate = async (c: SignatureCouncilId) => {
+    setDebate((d) => ({ ...d, [c]: 'busy' }));
+    const r = await deliberateSignature(c, ask.trim() || 'What should this song do next?', brief);
+    setDebate((d) => ({ ...d, [c]: r }));
+  };
+  /** The agreed plan, handed to the composer council as part of its brief. */
+  const sendPlan = (r: SignatureDeliberation) => {
+    applyToProject();
+    const plan = r.plan.length ? r.plan : r.proposals.flatMap((p) => p.moves.slice(0, 1));
+    onOpenCouncil?.(`${handoffs.councilDescription}\n\nThe ${SIGNATURE_COUNCILS[r.council].name} agreed: ${plan.slice(0, 5).join(' · ')}`);
+    onClose();
+  };
 
   const applyToProject = () => {
     onMutate((d) => {
@@ -303,6 +319,14 @@ export const ChoraDirectPanel: React.FC<Props> = ({
                   {r.tensions.map((t, i) => <p key={i}>{t.text}</p>)}
                 </div>
               )}
+              <CouncilDebate
+                council={r.council}
+                ask={ask}
+                setAsk={setAsk}
+                result={debate[r.council]}
+                onDeliberate={() => deliberate(r.council)}
+                onSendPlan={onOpenCouncil ? sendPlan : undefined}
+              />
             </div>
           ))}
         </div>
@@ -375,3 +399,68 @@ export const ChoraDirectPanel: React.FC<Props> = ({
 };
 
 export default ChoraDirectPanel;
+
+/** One council talking the brief through: each seat's proposal, where they split, the plan they
+ *  agree — and the plan sent on to the composer council, who writes it with the Session Band. */
+const CouncilDebate: React.FC<{
+  council: SignatureCouncilId;
+  ask: string;
+  setAsk: (v: string) => void;
+  result?: SignatureDeliberation | 'busy';
+  onDeliberate: () => void;
+  onSendPlan?: (r: SignatureDeliberation) => void;
+}> = ({ council, ask, setAsk, result, onDeliberate, onSendPlan }) => {
+  const busy = result === 'busy';
+  const r = result && result !== 'busy' ? result : null;
+  return (
+    <div className="rounded-lg border border-[#8B5CFF]/25 bg-[#8B5CFF]/[0.05] px-2.5 py-2 space-y-1.5" data-testid={`council-debate-${council}`}>
+      <div className="flex items-center gap-1.5">
+        <input
+          value={ask}
+          onChange={(e) => setAsk(e.target.value)}
+          aria-label="Question for the council"
+          className="flex-1 min-w-0 h-7 rounded-md border border-white/10 bg-black/30 px-2 text-[11px] text-white placeholder:text-white/30"
+        />
+        <button
+          type="button"
+          onClick={onDeliberate}
+          disabled={busy}
+          className="h-7 px-2.5 rounded-md bg-[#8B5CFF] hover:bg-[#7A49F5] disabled:opacity-60 text-white text-[10px] font-semibold flex items-center gap-1"
+        >
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <MessagesSquare size={12} />} Talk it through
+        </button>
+      </div>
+      {r && (
+        <div className="space-y-1.5 text-[11px] text-white/75">
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-white/40">{r.source === 'ai' ? 'The room, live' : 'The room, from its own rules'}</div>
+          {r.proposals.map((p) => (
+            <div key={p.seatId}>
+              <span className="font-semibold text-white">{seatById(p.seatId)?.name ?? p.seatId}</span>
+              {p.headline ? <span className="text-white/45"> · {p.headline}</span> : null}
+              {p.moves.length > 0 && <ul className="list-disc pl-4 text-white/65">{p.moves.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+            </div>
+          ))}
+          {r.tensions.length > 0 && (
+            <div className="text-amber-200/80">{r.tensions.map((t, i) => <p key={i}>{t}</p>)}</div>
+          )}
+          {r.plan.length > 0 && (
+            <div>
+              <div className="text-[9px] font-semibold uppercase tracking-wider text-emerald-300/80">The plan</div>
+              <ol className="list-decimal pl-4">{r.plan.map((m, i) => <li key={i}>{m}</li>)}</ol>
+            </div>
+          )}
+          {r.summary && <p className="text-white/55 italic">{r.summary}</p>}
+          {onSendPlan && (
+            <button
+              type="button"
+              onClick={() => onSendPlan(r)}
+              className="h-7 px-2.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-100 text-[10px] font-semibold flex items-center gap-1"
+            >
+              <Feather size={12} /> Write this plan with the composer council
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

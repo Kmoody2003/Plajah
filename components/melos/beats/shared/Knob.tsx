@@ -38,11 +38,13 @@ interface KnobProps {
   dropActive?: boolean;
   /** Called when a Motion handle is dropped here — creates the route. */
   onModDrop?: () => void;
+  /** Just the ring: no label or value text under it (for dense rows like Glass's channel rack). */
+  bare?: boolean;
 }
 
 export const Knob: React.FC<KnobProps> = ({
   label, value, min, max, step, defaultValue, color = '#00DAF3', size = 40, format, onChange,
-  focusId, trackId, mod, dropActive, onModDrop,
+  focusId, trackId, mod, dropActive, onModDrop, bare,
 }) => {
   const autoId = useId();
   const resolvedFocusId = focusId ?? `knob:${trackId ?? 'global'}:${label}:${autoId}`;
@@ -134,7 +136,7 @@ export const Knob: React.FC<KnobProps> = ({
       onPointerLeave={() => setHoveredParam(null)}
       onFocus={() => setSelectedParam(resolvedFocusId)}
       tabIndex={0}
-      className="relative flex flex-col items-center gap-1 select-none outline-none"
+      className={`relative flex flex-col items-center ${bare ? '' : 'gap-1'} select-none outline-none`}
       title={`${label}: ${format ? format(value) : value.toFixed(1)}${isK1Target ? ' · Knob 1 (active)' : ''}`}
     >
       {isK1Target && (
@@ -216,8 +218,8 @@ export const Knob: React.FC<KnobProps> = ({
         }}
       />
       </div>
-      <span className="text-[9px] uppercase tracking-[0.08em]" style={{ color: isK1Target ? color : 'rgba(255,255,255,0.4)' }}>{label}</span>
-      <span className="text-[9px] font-mono text-white/60 -mt-1">{format ? format(value) : value.toFixed(1)}</span>
+      {!bare && <span className="text-[9px] uppercase tracking-[0.08em]" style={{ color: isK1Target ? color : 'rgba(255,255,255,0.4)' }}>{label}</span>}
+      {!bare && <span className="text-[9px] font-mono text-white/60 -mt-1">{format ? format(value) : value.toFixed(1)}</span>}
     </div>
   );
 };

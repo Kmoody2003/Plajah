@@ -19,7 +19,9 @@ import type { ApplyAction } from '../../../../services/melos/council/musicCounci
 import type { FxInstance, FxNode } from '../../../../services/melos/beats/fx/devices';
 import { ChannelStrip } from '../shared/ChannelStrip';
 import { FxRack } from '../project/FxRack';
-import { GROUP_COLORS, PLAYHEAD, SELECT, slabPanel } from '../theme';
+import { GROUP_COLORS, PLAYHEAD, SELECT, SURFACE, SURFACE_RAISED, slabPanel } from '../theme';
+import { PanelTitle } from '../machine/PanelTitle';
+import { deviceByType } from '../../../../services/melos/beats/fx/devices';
 import { MasterSection } from './MasterSection';
 import { useStudioPrefs, setStudioPref } from '../shared/studioPrefs';
 import { Knob } from '../shared/Knob';
@@ -81,7 +83,7 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
 
   const prefs = useStudioPrefs();
   /** A Timeline folder's meter: the loudest of its child tracks. */
-  const folderMeter = (folderId: string) => doc.arrangement.reduce((m, t) => (t.folderId === folderId && t.kind === 'audio' ? Math.max(m, eng.trackMeter(t.id)) : m), 0);
+  const folderMeter = (folderId: string) => doc.arrangement.reduce((m, t) => (t.folderId === folderId ? Math.max(m, eng.trackMeter(t.id)) : m), 0);
   const selKey = `${sel.kind}:${sel.id}`;
   const isSel = (kind: Sel['kind'], id: number | string) => sel.kind === kind && sel.id === id;
 
@@ -147,6 +149,8 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
   const mekaAllMuted = livePads.length > 0 && livePads.every(({ pad }) => pad.mute);
   const mekaAnySolo = livePads.some(({ pad }) => pad.solo);
   const mekaMeter = livePads.reduce((m, { i }) => Math.max(m, eng.padMeter(i)), 0);
+  /** Insert slots as the strip lists them (device label, on/off). */
+  const slotsOf = (list?: FxInstance[]) => (list ?? []).map((f) => ({ name: deviceByType(f.type)?.label ?? f.type, on: f.on }));
   const sectionRule = <div className="w-px bg-white/[0.16] flex-none" />;
   const showBtn = (on: boolean) => on ? { color: '#D0BCFF', background: 'rgba(208,188,255,0.15)' } : { color: 'rgba(255,255,255,0.4)' };
 
@@ -210,13 +214,16 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
 
       <div className="flex-1 min-h-0 flex gap-3 p-3">
       <div className="flex-1 min-w-0 overflow-auto">
-        <div className={`${slabPanel} p-3 inline-flex gap-2 items-stretch min-w-full min-h-full`}>
+        <div className="rounded-[20px] border border-white/10 p-3 inline-flex flex-col gap-2.5 min-w-full min-h-full" style={{ background: SURFACE }}>
+        <PanelTitle n={1}>Console</PanelTitle>
+        <div className="inline-flex gap-2 items-stretch">
 
           {/* MEKA — every pad a channel, or one folder strip */}
           {prefs.meka === 'folded' && livePads.length > 0 && (
             <>
               <div className="rounded-[10px] cursor-pointer" onDoubleClick={() => setStudioPref('meka', 'open')} title="MEKA folder — double-click to unfold every pad">
                 <ChannelStrip
+                  tall
                   label="MEKA" color="#D0BCFF" routeTag={`${livePads.length} pads`}
                   gainDb={Math.round(mekaMean * 10) / 10} mute={mekaAllMuted} solo={mekaAnySolo}
                   meter={mekaMeter} meterColor="#D0BCFF"
@@ -251,6 +258,7 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
                 style={isSel('pad', i) ? { outline: `1px solid ${SELECT}`, outlineOffset: 1 } : i === selectedPad ? { outline: '1px solid rgba(212,0,85,0.35)', outlineOffset: 1 } : undefined}
               >
                 <ChannelStrip
+                  tall
                   label={pad.name}
                   color={pad.color !== '#F5F0FA' ? pad.color : undefined}
                   routeTag={GROUP_NAMES[pad.group]}
@@ -258,14 +266,12 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
                   pan={pad.pan}
                   mute={!!pad.mute}
                   meter={eng.padMeter(i)}
+                  inserts={slotsOf(pad.inserts)} onInsertsClick={() => { onSelectPad(i); setSel({ kind: 'pad', id: i }); setTab('inserts'); }}
                   sends={sendsFor(pad.sends ?? [], (s, v) => onMutate((d) => { const p = d.kit[i]; if (p) { const arr = [...(p.sends ?? [])]; arr[s] = v; p.sends = arr; } }))}
                   onGain={(db) => onMutate((d) => { const p = d.kit[i]; if (p) p.gainDb = db; })}
                   onPan={(v) => onMutate((d) => { const p = d.kit[i]; if (p) p.pan = v; })}
                   onMute={() => onMutate((d) => { const p = d.kit[i]; if (p) p.mute = !p.mute; })}
                 >
-                  {(pad.inserts?.filter((f) => f.on).length ?? 0) > 0 && (
-                    <span className="text-[7px] px-1 rounded mx-auto text-[#00DAF3] border border-[#00DAF3]/40">{pad.inserts!.filter((f) => f.on).length} FX</span>
-                  )}
                   {/* Step-FX switch — mirrors Glass; the master bypass for this pad's step effects. */}
                   {(pad.stepFx?.length ?? 0) > 0 && (
                     <button
@@ -304,8 +310,10 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
                 style={isSel('track', t.id) ? { outline: `1px solid ${SELECT}`, outlineOffset: 1 } : undefined}
               >
                 <ChannelStrip
+                  tall
                   label={t.name} color={t.isFolder ? t.color : t.kind === 'audio' ? PLAYHEAD : '#B84DFF'} routeTag={t.isFolder ? (t.collapsed ? 'FOLDED' : 'GROUP') : undefined} gainDb={t.gainDb} pan={t.pan} mute={t.mute} solo={t.solo}
-                  meter={t.kind === 'audio' ? eng.trackMeter(t.id) : t.isFolder ? folderMeter(t.id) : 0} dimmed={!!t.foreign}
+                  meter={t.isFolder ? folderMeter(t.id) : eng.trackMeter(t.id)} dimmed={!!t.foreign}
+                  inserts={t.foreign ? undefined : slotsOf(t.inserts)} onInsertsClick={() => { setSel({ kind: 'track', id: t.id }); setTab('inserts'); }}
                   sends={t.foreign ? undefined : sendsFor(t.sends ?? [], (s, v) => onMutate((d) => { const x = findTrack(d, t.id); if (x) { const arr = [...(x.sends ?? [])]; arr[s] = v; x.sends = arr; } }))}
                   onGain={t.foreign ? undefined : (db) => onMutate((d) => { const x = findTrack(d, t.id); if (!x) return; if (x.isFolder) { const delta = db - x.gainDb; for (const child of d.arrangement) if (child.folderId === x.id) child.gainDb = Math.max(-60, Math.min(12, child.gainDb + delta)); } x.gainDb = db; })}
                   onPan={t.foreign || (doc.mixer.master.immersive?.on && !t.isFolder) ? undefined : (v) => onMutate((d) => { const x = findTrack(d, t.id); if (x) x.pan = v; })}
@@ -338,16 +346,15 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
             {doc.mixer.groups.map((g, i) => (
               <div key={GROUP_LABELS[i]} onPointerDown={() => setSel({ kind: 'group', id: i })} className="rounded-[10px]" style={isSel('group', i) ? { outline: `1px solid ${SELECT}`, outlineOffset: 1 } : undefined}>
                 <ChannelStrip
+                  tall
                   label={GROUP_LABELS[i]} color={GROUP_COLORS[i]} gainDb={g.gainDb} mute={g.mute} solo={g.solo}
                   meter={meters.groups[i] || 0} meterColor={GROUP_COLORS[i]}
+                  inserts={slotsOf(g.inserts)} onInsertsClick={() => { setSel({ kind: 'group', id: i }); setTab('inserts'); }}
                   sends={sendsFor(g.sends ?? [], (s, v) => onMutate((d) => { const arr = [...(d.mixer.groups[i].sends ?? [])]; arr[s] = v; d.mixer.groups[i].sends = arr; }))}
                   onGain={(db) => onMutate((d) => { d.mixer.groups[i].gainDb = db; })}
                   onMute={() => onMutate((d) => { d.mixer.groups[i].mute = !d.mixer.groups[i].mute; })}
                   onSolo={() => onMutate((d) => { d.mixer.groups[i].solo = !d.mixer.groups[i].solo; })}
                 >
-                  {(g.inserts?.filter((f) => f.on).length ?? 0) > 0 && (
-                    <span className="text-[7px] px-1 rounded mx-auto text-[#00DAF3] border border-[#00DAF3]/40">{g.inserts!.filter((f) => f.on).length} FX</span>
-                  )}
                 </ChannelStrip>
               </div>
             ))}
@@ -362,18 +369,18 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
             {sendBuses.map((b, i) => (
               <div key={i} onPointerDown={() => setSel({ kind: 'send', id: i })} className="rounded-[10px]" style={isSel('send', i) ? { outline: `1px solid ${SELECT}`, outlineOffset: 1 } : undefined}>
                 <ChannelStrip
+                  tall
                   label={b.name} color={SEND_COLORS[i]} routeTag="return" gainDb={b.gainDb}
                   meter={meters.sends?.[i] || 0} meterColor={SEND_COLORS[i]}
+                  inserts={slotsOf(b.inserts)} onInsertsClick={() => { setSel({ kind: 'send', id: i }); setTab('inserts'); }}
                   onGain={(db) => onMutate((d) => { if (!d.mixer.sendBuses) d.mixer.sendBuses = defaultSendBuses(); d.mixer.sendBuses[i] = { ...d.mixer.sendBuses[i], gainDb: db }; })}
                 >
-                  {(b.inserts?.filter((f) => f.on).length ?? 0) > 0 && (
-                    <span className="text-[7px] px-1 rounded mx-auto" style={{ color: SEND_COLORS[i], border: `1px solid ${SEND_COLORS[i]}66` }}>{b.inserts!.filter((f) => f.on).length} FX</span>
-                  )}
                 </ChannelStrip>
               </div>
             ))}
           </div>
           )}
+        </div>
         </div>
       </div>
 
@@ -388,14 +395,15 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
       </div>
 
       {/* ── Resizable channel editor — inserts + sends for the selected channel ── */}
-      <div className="flex-none border-t border-white/10 bg-[#0b0710]" style={{ height: panelH }}>
+      <div className="flex-none mx-3 mb-3 rounded-[20px] border border-white/10 overflow-hidden" style={{ height: panelH, background: SURFACE_RAISED }}>
         <div
           className="h-4 flex items-center justify-center cursor-ns-resize touch-none"
           onPointerDown={onResizeDown} onPointerMove={onResizeMove} onPointerUp={() => { resize.current = null; }}
         ><GripHorizontal size={13} className="text-white/25" /></div>
         <div className="px-4 pb-4 h-[calc(100%-16px)] overflow-auto">
           <div className="flex items-center gap-2 mb-2">
-            <span className="w-2.5 h-2.5 rounded-full" style={{ background: selColor }} />
+            <PanelTitle n={3}>Channel</PanelTitle>
+            <span className="w-2.5 h-2.5 rounded-full ml-1" style={{ background: selColor }} />
             <span className="text-[12px] font-bold text-white">{selName}</span>
             <div className="flex gap-1 ml-2">
               <button onClick={() => setTab('inserts')} className="h-6 px-2.5 rounded-lg text-[10px] font-bold border"

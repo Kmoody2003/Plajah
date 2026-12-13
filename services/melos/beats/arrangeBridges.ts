@@ -5,7 +5,7 @@
 import type { GrooveDoc, Pattern, Scene } from './grooveDoc';
 import { grooveUid } from './grooveDoc';
 import { autoFill } from './grooveTools';
-import { patternGroup, syncSongFromSections } from './songSections';
+import { patternGroup, SCENE_COLORS, syncSongFromSections } from './songSections';
 
 const FILL_MARK = ' · fill';
 
@@ -130,4 +130,47 @@ export function fillsBeforeChanges(doc: GrooveDoc, group = 0): number {
   }
   if (placed) syncSongFromSections(doc);
   return placed;
+}
+
+// ── pattern → scene, in one move (MEKA's pad view) ───────────────────────────
+
+/** Put a pattern in a scene's slot for its Group (null = that Group is silent in the scene). */
+export function assignToScene(doc: GrooveDoc, sceneId: string, group: number, patternId: string | null): void {
+  const sc = doc.scenes?.find((s) => s.id === sceneId);
+  if (!sc) return;
+  if (patternId) {
+    const p = doc.patterns.find((x) => x.id === patternId);
+    if (!p || patternGroup(p) !== group) return;
+  }
+  sc.slots = { ...sc.slots, [group]: patternId };
+  syncSongFromSections(doc);
+}
+
+/** An exact copy of a pattern, right after it in its Group, named "<name> copy". */
+export function duplicatePattern(doc: GrooveDoc, patternId: string): Pattern | null {
+  const p = makeVariation(doc, patternId, 'copy');
+  const src = doc.patterns.find((x) => x.id === patternId);
+  if (p && src) {
+    const taken = new Set(doc.patterns.map((x) => x.name));
+    let name = `${src.name} copy`;
+    for (let i = 2; taken.has(name); i++) name = `${src.name} copy ${i}`;
+    p.name = name;
+  }
+  return p;
+}
+
+/** A new empty scene, named "Scene N", that plays `slots` (default: nothing yet). */
+export function newEmptyScene(doc: GrooveDoc, slots: Record<number, string | null> = {}): Scene {
+  const scenes = (doc.scenes ??= []);
+  const taken = new Set(scenes.map((s) => s.name));
+  let n = scenes.length + 1;
+  while (taken.has(`Scene ${n}`)) n++;
+  const sc: Scene = { id: grooveUid() + grooveUid(), name: `Scene ${n}`, color: SCENE_COLORS[scenes.length % SCENE_COLORS.length], slots: { ...slots } };
+  scenes.push(sc);
+  return sc;
+}
+
+/** Scenes that play a pattern (for the little scene dots on a pattern chip). */
+export function scenesUsing(doc: GrooveDoc, patternId: string): Scene[] {
+  return (doc.scenes ?? []).filter((s) => Object.values(s.slots).includes(patternId));
 }
