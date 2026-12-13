@@ -37,6 +37,22 @@ function tex(url: string, srgb: boolean, repeat: boolean) {
   return t;
 }
 
+/**
+ * Hand the tree materials a texture made in code (playkit/materials: generated bark and leaf atlases) under a URL-like
+ * key, so a species can name `gen:leaf` / `gen:bark` instead of a file. Call before treeMaterials() for that species.
+ */
+export function provideTexture(key: string, t: THREE.Texture) {
+  for (const srgb of [true, false]) for (const repeat of [true, false]) {
+    const k = key + srgb + repeat;
+    if (cache.has(k)) continue;
+    const c = t.clone();
+    c.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    c.wrapS = c.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    c.needsUpdate = true;
+    cache.set(k, c);
+  }
+}
+
 /** The swayed local position (shared by wood and leaves). */
 function swayed(sp: TreeSpecies, height: number, leaves: boolean): N {
   const inst: N = attribute('aInst', 'vec4'), sw: N = attribute('aSway', 'vec4');

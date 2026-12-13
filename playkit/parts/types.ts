@@ -8,9 +8,9 @@ export type V2 = [number, number];
 /** Unit quaternion x, y, z, w. */
 export type Quat = [number, number, number, number];
 
-export type PartCategory = 'weapon' | 'cosmetic' | 'prop';
+export type PartCategory = 'weapon' | 'cosmetic' | 'prop' | 'building';
 /** Budget class: what the part is for decides how much it may cost to draw. */
-export type BudgetClass = 'hand' | 'large' | 'cosmetic' | 'prop';
+export type BudgetClass = 'hand' | 'large' | 'cosmetic' | 'prop' | 'building' | 'tower';
 /** GPU tier. `low` is the baseline: Intel Arc iGPU in a browser at 60 fps. */
 export type GpuTier = 'low' | 'high';
 
@@ -41,7 +41,15 @@ export interface Piece {
   asym?: boolean;
   /** A moving part (chest lid, lantern hoop). It gets its own node, pivoting at the socket of the same name. */
   group?: string;
+  /** Planar UVs into a rectangle of an atlas (a shop sign, a poster) instead of the box-projected metre UVs. */
+  uvMap?: UvMap;
 }
+
+/**
+ * A planar projection: a point p maps to s = (p - o)·u / |u|², t = (p - o)·v / |v|² (0..1 across the panel), then
+ * into `rect` = [u0, v0, u1, v1] of the texture. u and v are the panel's full width and height as vectors.
+ */
+export interface UvMap { o: V3; u: V3; v: V3; rect: [number, number, number, number] }
 
 export type SocketKind = 'grip' | 'grip_off' | 'sheath' | 'back' | 'hip' | 'tip' | 'shoulder' | 'neck' | 'chest' | 'ground' | 'handle' | 'light' | 'lid';
 

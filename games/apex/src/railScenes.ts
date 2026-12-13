@@ -205,15 +205,31 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
     const boardTex = (word: string): THREE.CanvasTexture => canvasTex(256, 48, (g) => { g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, 256, 48); g.strokeStyle = '#111'; g.lineWidth = 4; g.strokeRect(2, 2, 252, 44); g.fillStyle = '#111'; g.font = '800 30px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(word, 128, 26); });
     const mats2 = [new THREE.MeshStandardMaterial({ map: boardTex('RAILROAD'), roughness: 0.6 }), new THREE.MeshStandardMaterial({ map: boardTex('CROSSING'), roughness: 0.6 })];
     const board = new THREE.PlaneGeometry(1.25, 0.23);
+    // Every crossing had 8 board meshes (2 posts x 2 words x 2 faces), about 360 draws a frame over the main, shadow and probe passes. They never move, so
+    // they are drawn as 4 instanced meshes (word x front/back; only the fronts cast shadows, as before). The loose boards are kept, hidden, for
+    // ?railsigns=0 and the A/B switch group.userData.batchSigns(on).
+    const loose = new THREE.Group(); loose.name = 'rail-crossbucks-loose'; group.add(loose);
+    const batched = new THREE.Group(); batched.name = 'rail-crossbucks'; group.add(batched);
+    const boardM: THREE.Matrix4[][] = [[], [], [], []];
     for (const L of lv) for (const s of [0, 1]) {
       const sign = s ? 1 : -1, px = L.c.x + L.rx * L.d * sign + L.rgx * (L.hw + 1.6) * -sign, pz = L.c.z + L.rz * L.d * sign + L.rgz * (L.hw + 1.6) * -sign;
       const face = Math.atan2(L.rx * -sign, L.rz * -sign);                         // facing the traffic coming toward the tracks
       // each board is two faces back to back, so the words read the right way round from both directions (a double-sided plane mirrors them)
       for (const k of [0, 1]) for (const back of [0, 1]) {
         const b = new THREE.Mesh(board, mats2[k]); b.position.set(px - Math.sin(face) * 0.01 * (back ? 1 : -1), L.y + 3.25, pz - Math.cos(face) * 0.01 * (back ? 1 : -1));
-        b.rotation.set(0, face + (back ? Math.PI : 0), (k ? Math.PI / 4 : -Math.PI / 4) * (back ? -1 : 1), 'YXZ'); b.castShadow = !back; group.add(b);
+        b.rotation.set(0, face + (back ? Math.PI : 0), (k ? Math.PI / 4 : -Math.PI / 4) * (back ? -1 : 1), 'YXZ'); b.castShadow = !back; loose.add(b);
+        b.updateMatrix(); boardM[k * 2 + back].push(b.matrix.clone());
       }
     }
+    boardM.forEach((list, j) => {
+      const im = new THREE.InstancedMesh(board, mats2[j >> 1], list.length);
+      list.forEach((m, i) => im.setMatrixAt(i, m));
+      im.instanceMatrix.needsUpdate = true; im.castShadow = (j & 1) === 0; im.receiveShadow = false;
+      im.computeBoundingSphere(); batched.add(im);
+    });
+    const setBatched = (on: boolean): void => { batched.visible = on; loose.visible = !on; };
+    setBatched(!(typeof location !== 'undefined' && location.search.includes('railsigns=0')));
+    group.userData.batchSigns = setBatched;
   }
   const m4 = new THREE.Matrix4(), q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), tp = new THREE.Vector3(), sc = new THREE.Vector3(), colr = new THREE.Color();
   lv.forEach((L, i) => {

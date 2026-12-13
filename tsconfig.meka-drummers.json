@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "services/melos/beats/drummers/*.ts",
+    "components/melos/beats/machine/DrummerLibrary.tsx",
+    "components/melos/beats/machine/FactoryKitShelf.tsx",
+    "tests/mekaDrummers.test.ts",
+    "services/melos/beats/drumSynthPresets.ts",
+    "components/melos/beats/machine/AddSoundMenu.tsx",
+    "components/melos/beats/machine/PadGrid.tsx",
+    "components/melos/beats/machine/ControlArea.tsx", "components/melos/beats/machine/MachineView.tsx", "components/melos/beats/machine/SongArranger.tsx", "components/melos/beats/LibraryMenu.tsx", "components/melos/beats/machine/DrumGrid.tsx", "services/melos/beats/arrangeBridges.ts"
+  ]
+}

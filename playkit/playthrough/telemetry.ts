@@ -19,7 +19,7 @@ export interface TelemetryOptions {
   endpoint?: string;
   flushMs?: number;
   /** Frame-rate sampling (default on). `tier` names the quality tier the game picked (low|mid|high|ultra). */
-  perf?: false | { sampleMs?: number; tier?: () => string | undefined; scale?: () => number | undefined };
+  perf?: false | { sampleMs?: number; tier?: () => string | undefined; scale?: () => number | undefined; /** the live render backend, e.g. 'webgpu' / 'webgl2-fallback' */ backend?: () => string | undefined };
   /** Mode the session starts in (story, race, free_roam…), reported on session_start. */
   mode?: string;
 }
@@ -156,7 +156,7 @@ export function createTelemetry(opts: TelemetryOptions): Telemetry {
       const q = (f: number) => s[Math.min(s.length - 1, Math.floor(s.length * f))];
       track('perf', {
         fps50: Math.round(1000 / q(0.5)), fps5: Math.round(1000 / q(0.95)), ms95: Math.round(q(0.95) * 10) / 10,
-        tier: opts.perf ? opts.perf.tier?.() : undefined, scale: opts.perf ? opts.perf.scale?.() : undefined,
+        tier: opts.perf ? opts.perf.tier?.() : undefined, scale: opts.perf ? opts.perf.scale?.() : undefined, backend: opts.perf ? opts.perf.backend?.() : undefined,
       });
     }, opts.perf?.sampleMs ?? 30_000);
   }

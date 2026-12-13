@@ -26,8 +26,8 @@ export interface ShelfSource {
   load(id: string): Promise<ShelfEntry | null>;
 }
 
-export const CATEGORY_LABEL: Record<PartCategory, string> = { weapon: 'Weapons', cosmetic: 'Cosmetics', prop: 'Props' };
-const ORDER: PartCategory[] = ['weapon', 'cosmetic', 'prop'];
+export const CATEGORY_LABEL: Record<PartCategory, string> = { weapon: 'Weapons', cosmetic: 'Cosmetics', prop: 'Props', building: 'Buildings' };
+const ORDER: PartCategory[] = ['weapon', 'cosmetic', 'prop', 'building'];
 
 export function familyOfId(id: string): string { return id.includes('-') ? id.slice(0, id.lastIndexOf('-')) : id; }
 

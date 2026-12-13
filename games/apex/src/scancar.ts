@@ -1526,6 +1526,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   // rear haunches in the driving scene (0 there gave solid paint)
   const paintMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.36, clearcoat: 0.3, clearcoatRoughness: 0.1, envMapIntensity: 1.0, side });
   paintMat.name = `${spec.id}-paint`;
+  // under a local reflection probe (the live high-tier probe, replays) the gloss paint gets an automotive coat: full clearcoat, near-mirror
+  // (carProbe.ts applies it with the probe and puts the light coat back on release). Satin, matte and chrome finishes keep their own values.
+  const GLOSS_PROBE_LOOK = { clearcoat: 1, clearcoatRoughness: 0.035 };
+  paintMat.userData.probeLook = GLOSS_PROBE_LOOK;
   const setPaintColor = (hex: number): void => { paintMat.color.setHex(hex).multiplyScalar(2); };
   setPaintColor(Number(spec.paint));
   // glTF UVs put v = 0 at the top of the image. KTX2 textures cannot be flipped on upload, so every map keeps
@@ -1789,6 +1793,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
           // 0 gloss, 1 satin, 2 matte, 3 chrome
           const f = [[0.3, 0.55, 0.045], [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][Math.max(0, Math.min(3, Math.round(o.finish)))];
           paintMat.roughness = f[0]; paintMat.clearcoat = f[1]; paintMat.clearcoatRoughness = f[2];
+          paintMat.userData.probeLook = Math.round(o.finish) === 0 ? GLOSS_PROBE_LOOK : null;
           if (o.finish === 3) paintMat.metalness = 1;
         }
         if (o.pearl !== undefined && (o.pearlAmount ?? 0) > 0) {                // a pearl shift reads as a sheen of the second colour

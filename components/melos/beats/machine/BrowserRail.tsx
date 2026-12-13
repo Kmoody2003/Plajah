@@ -11,11 +11,12 @@ import { NksBrowser } from './NksBrowser';
 import { KitLibrary } from './KitLibrary';
 import type { MelosSampleRef } from '../melosSamples';
 import { PLAYHEAD, SELECT, SURFACE_RAISED } from '../theme';
+import { LibraryActionList, type LibraryAction } from '../LibraryMenu';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const noteLabel = (n: number) => `${NOTE_NAMES[((n % 12) + 12) % 12]}${Math.floor(n / 12) - 1}`;
 
-type RailTab = 'kit' | 'library' | 'samples' | 'nks';
+type RailTab = 'kit' | 'library' | 'samples' | 'nks' | 'more';
 
 // The Drum Synth engines (drumSynth.ts) — pick one, shape it on the control area's Synth page.
 const SYNTH_ENGINES: DrumEngine[] = ['kick', 'snare', 'hat', 'tom', 'perc', 'clap'];
@@ -36,9 +37,11 @@ interface BrowserRailProps {
   bank?: number;
   /** The rail widens while the Library is open (Maschine's browser takes the room it needs). */
   onWideChange?: (wide: boolean) => void;
+  /** Grooves, sounds and templates — the rest of the one Library (LibraryMenu.tsx). */
+  libraryActions?: LibraryAction[];
 }
 
-export const BrowserRail: React.FC<BrowserRailProps> = ({ doc, selectedPad, onSelectPad, onMutate, onLoadSampleFile, melosSamples, onLoadMelosSample, onPickInstrumentForPad, onEditPadInstrument, bank = 0, onWideChange }) => {
+export const BrowserRail: React.FC<BrowserRailProps> = ({ doc, selectedPad, onSelectPad, onMutate, onLoadSampleFile, melosSamples, onLoadMelosSample, onPickInstrumentForPad, onEditPadInstrument, bank = 0, onWideChange, libraryActions }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const [tab, setTabState] = useState<RailTab>('kit');
   const setTab = (t: RailTab) => { setTabState(t); onWideChange?.(t === 'library'); };
@@ -67,14 +70,20 @@ export const BrowserRail: React.FC<BrowserRailProps> = ({ doc, selectedPad, onSe
   return (
     <div className="flex flex-col gap-3 h-full min-h-0">
       <div className="flex gap-0.5 bg-white/[0.06] border border-white/10 rounded-lg p-0.5 flex-none">
-        {(melosSamples ? (['kit', 'library', 'samples', 'nks'] as RailTab[]) : (['kit', 'library', 'nks'] as RailTab[])).map((t) => (
+        {([...(melosSamples ? (['kit', 'library', 'samples', 'nks'] as RailTab[]) : (['kit', 'library', 'nks'] as RailTab[])), ...(libraryActions?.length ? (['more'] as RailTab[]) : [])]).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
             className={`flex-1 h-6 rounded-md text-[10px] uppercase tracking-wide ${tab === t ? 'bg-white/15 text-white font-semibold' : 'text-white/40 hover:text-white'}`}
-          >{t === 'kit' ? 'Kit' : t === 'library' ? 'Library' : t === 'samples' ? 'Samples' : 'NKS'}</button>
+          >{t === 'kit' ? 'Pads' : t === 'library' ? 'Kits' : t === 'samples' ? 'Samples' : t === 'nks' ? 'NKS' : 'More'}</button>
         ))}
       </div>
+
+      {tab === 'more' && libraryActions && (
+        <div className="flex-1 min-h-0 overflow-y-auto -mx-1">
+          <LibraryActionList actions={libraryActions} />
+        </div>
+      )}
 
       {tab === 'samples' && (
         <div className="flex-1 min-h-0 flex flex-col gap-1.5">

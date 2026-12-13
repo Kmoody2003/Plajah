@@ -2,7 +2,7 @@
 // (higher on the pad = harder) plus pointer pressure where the hardware reports it. The
 // pointerdown path calls engine.trigger DIRECTLY — no state updates before sound.
 
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { GrooveDoc } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { GROUP_NAMES } from '../../../../services/melos/beats/grooveDoc';
@@ -10,6 +10,9 @@ import { clearPad } from '../../../../services/melos/beats/instrumentFactory';
 import { useContextMenu, type MenuNode } from '../../../ui/ContextMenu';
 import { ARMED, SELECT, SURFACE_CELL } from '../theme';
 import { liveClearance, type MelosSampleRef } from '../melosSamples';
+import { setPadDrumSynth } from '../../../../services/melos/beats/drumSynth';
+import { presetPatch, type DrumSynthPreset } from '../../../../services/melos/beats/drumSynthPresets';
+import { AddSoundMenu } from './AddSoundMenu';
 
 interface PadGridProps {
   doc: GrooveDoc;
@@ -44,6 +47,14 @@ const HIT_GLOW_MS = 160;
 export const PadGrid: React.FC<PadGridProps> = ({ doc, selectedPad, onSelectPad, onDropSample, melosSamples, bank = 0, onAddToPad, onEditPadInstrument, onMutate, velocity16, pitched, fixedVel, tapMode }) => {
   const engine = BeatsEngine.get();
   const base = bank * 16;
+  // Empty pad tapped → the Add sound picker (synth drums from the era kits, a sample, an instrument).
+  const [adding, setAdding] = useState<number | null>(null);
+  const putPreset = useCallback((padIdx: number, p: DrumSynthPreset) => {
+    onMutate?.((d) => { const x = d.kit[padIdx]; if (x) { setPadDrumSynth(x, presetPatch(p)); x.name = p.padName; x.instrumentTrackId = undefined; x.sample = undefined; } });
+    onSelectPad(padIdx);
+    // Let the doc reach the engine, then play it so the list can be walked by ear.
+    window.setTimeout(() => { void engine.init().then(() => { engine.padDown(padIdx, 108); window.setTimeout(() => engine.padUp(padIdx), 120); }); }, 40);
+  }, [onMutate, onSelectPad, engine]);
 
   // The sound each PHYSICAL pad is holding (16-vel mode plays the selected pad from every cell),
   // so the lift releases the right voice / note repeat.
@@ -67,6 +78,7 @@ export const PadGrid: React.FC<PadGridProps> = ({ doc, selectedPad, onSelectPad,
     const items: MenuNode<number>[] = [
       { kind: 'header', label: pad.empty ? `Empty pad ${padIdx + 1}` : pad.name },
     ];
+    if (onMutate) items.push({ id: 'add', label: pad.empty ? 'Add sound…' : 'Replace with synth drum…', onSelect: () => setAdding(padIdx) });
     if (isInstrument && onEditPadInstrument) {
       items.push({ id: 'open', label: 'Open instrument', onSelect: () => onEditPadInstrument(padIdx) });
     }
@@ -91,7 +103,7 @@ export const PadGrid: React.FC<PadGridProps> = ({ doc, selectedPad, onSelectPad,
       if (!pad?.empty) onMutate?.((d) => { const x = d.kit[padIdx]; if (x) { if (tapMode === 'mute') x.mute = !x.mute; else x.solo = !x.solo; } });
       return;
     }
-    if (pad?.empty && !velocity16 && !pitched) { onAddToPad?.(padIdx); onSelectPad(padIdx); return; } // empty pad → add an instrument
+    if (pad?.empty && !velocity16 && !pitched) { onSelectPad(padIdx); if (onMutate) setAdding(padIdx); else onAddToPad?.(padIdx); return; } // empty pad → Add sound
     const el = e.currentTarget as HTMLElement;
     const rect = el.getBoundingClientRect();
     const yRel = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
@@ -132,8 +144,17 @@ export const PadGrid: React.FC<PadGridProps> = ({ doc, selectedPad, onSelectPad,
   const now = performance.now();
 
   return (
-    <div className="grid grid-cols-4 gap-2.5 w-full max-w-[520px] mx-auto select-none" role="group" aria-label="Pads">
+    <div className="relative grid grid-cols-4 gap-2.5 w-full max-w-[520px] mx-auto select-none" role="group" aria-label="Pads">
       {padMenu.node}
+      {adding !== null && (
+        <AddSoundMenu
+          padLabel={`Pad ${(adding % 16) + 1}`}
+          onPick={(p) => putPreset(adding, p)}
+          onSample={onDropSample ? () => pickSampleFor(adding) : undefined}
+          onInstrument={onAddToPad ? () => onAddToPad(adding) : undefined}
+          onClose={() => setAdding(null)}
+        />
+      )}
       <input
         ref={sampleInputRef}
         type="file"
@@ -180,7 +201,7 @@ export const PadGrid: React.FC<PadGridProps> = ({ doc, selectedPad, onSelectPad,
               opacity: empty ? 0.5 : off && !pitchLabel ? 0.35 : 1,
               touchAction: 'none',
             }}
-            aria-label={empty ? `Empty pad ${padIdx + 1} — add an instrument` : `Pad ${padIdx + 1}: ${pad.name}`}
+            aria-label={empty ? `Empty pad ${padIdx + 1} — add a sound` : `Pad ${padIdx + 1}: ${pad.name}`}
           >
             {pitchLabel ? (
               <span className="absolute inset-0 grid place-items-center text-[13px] font-semibold" style={{ color: lit ? ARMED : cellIdx % 12 === 0 || /^[IVX]+$|^root$/.test(pitchLabel) ? '#fff' : 'rgba(255,255,255,0.55)' }}>{pitchLabel}</span>

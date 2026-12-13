@@ -149,6 +149,7 @@ export function rollupBumps(batch: TelemetryBatch, cat: GameCatalog = catalogFor
         const fps = Number(p.fps50);
         if (Number.isFinite(fps)) { add(`fps.${fpsBucket(fps)}`); add('fps_n'); add('fps_sum', Math.round(fps)); }
         if (p.tier) add(`tier.${slot(p.tier, ['low', 'mid', 'high', 'ultra', 'intel', 'discrete'])}`);
+        if (p.backend) add(`backend.${slot(p.backend, ['webgpu', 'webgl2_fallback', 'webgl2'])}`);   // how many sessions run on three's WebGL2 fallback
         break;
       }
       case 'error': add(`err.e${(fnv(String(p.msg ?? '') + '|' + String(p.src ?? '')) % 0xffffff).toString(16)}`); break;

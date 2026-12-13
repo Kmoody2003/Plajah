@@ -2,7 +2,7 @@
 // bevelled box, extruded profile, and placement helpers. Every primitive returns a watertight, outward-facing
 // shell; `piece()` wraps one with a material. The builder (build.ts) checks that promise on every build.
 import { add, area2, circle, cross, dot, len, norm, rotAxis, roundRect, scale, sub } from './math';
-import type { Piece, V2, V3 } from './types';
+import type { Piece, UvMap, V2, V3 } from './types';
 
 export interface Shell { positions: number[]; indices: number[] }
 
@@ -195,6 +195,6 @@ export function place(sh: Shell, p: Place): Shell {
 /** Mirror across x = 0 (winding fixed). */
 export const mirrorX = (sh: Shell): Shell => place(sh, { s: [-1, 1, 1] });
 
-export function piece(name: string, mat: string, sh: Shell, flags: { minor?: boolean; asym?: boolean; group?: string } = {}): Piece {
+export function piece(name: string, mat: string, sh: Shell, flags: { minor?: boolean; asym?: boolean; group?: string; uvMap?: UvMap } = {}): Piece {
   return { name, mat, positions: sh.positions, indices: sh.indices, ...flags };
 }

@@ -273,6 +273,21 @@ export function growTree(sp: TreeSpecies, seed: number, opt: GrowOptions = {}): 
       leaves.push({ x: lx, y: ly, z: lz, nx, ny, nz, node: i, size, cell: Math.floor(R() * cellsX * cellsY), phase: R(), roll: R() * Math.PI * 2, ao });
     }
   }
+  // inner fill: clusters along the crown's inner branches too, so a dense crown is not a hollow shell of tip cards with
+  // bare limbs showing through. Its own random stream, so species without it grow exactly as before.
+  if (sp.leaves.inner) {
+    const R2 = rng(seed * 104729 + 31), cb = sp.trunk.crownBase * H;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.root || n.order === 0 || n.children.length === 0 || n.y < cb) continue;
+      if (n.radius > sp.branches.tipRadius * 7 || R2() > sp.leaves.inner) continue;
+      const c = trunkAt(Math.min(1, n.y / H));
+      const size = sp.leaves.size * 1.15 * (1 + (R2() - 0.5) * 2 * sp.leaves.sizeJitter) * (H / sp.height);
+      const jx = (R2() - 0.5) * size, jy = (R2() - 0.5) * size * 0.5, jz = (R2() - 0.5) * size;
+      const [nx, ny, nz] = norm(n.x - c.x + jx, (n.y - H * 0.55) * 0.4 + size * 0.5, n.z - c.z + jz);
+      leaves.push({ x: n.x + jx, y: n.y + jy, z: n.z + jz, nx, ny, nz, node: i, size, cell: Math.floor(R2() * cellsX * cellsY), phase: R2(), roll: R2() * Math.PI * 2 });
+    }
+  }
 
   let maxY = 0; for (const n of nodes) maxY = Math.max(maxY, n.y);
   return { species: sp.id, seed, nodes, leaves, height: maxY, crownCenter: { x: top.x, z: top.z } };

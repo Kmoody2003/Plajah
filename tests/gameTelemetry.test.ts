@@ -48,7 +48,7 @@ test('rollupBumps: sessions, tutorial funnel, deaths, perf buckets, dims, bounde
     { n: 'tutorial_step', t: 4, p: { step: 'hacker_step', phase: 'done' } },
     { n: 'death', t: 5, p: { cause: 'lava' } },
     { n: 'death', t: 6, p: { cause: 'weird new thing' } },
-    { n: 'perf', t: 7, p: { fps50: 58, tier: 'intel' } },
+    { n: 'perf', t: 7, p: { fps50: 58, tier: 'intel', backend: 'webgl2-fallback' } },
     { n: 'enemy_killed', t: 8, p: { by: 'melee', boss: true } },
     { n: 'session_end', t: 9, p: { sec: 600 } },
   ]), NOW);
@@ -65,6 +65,7 @@ test('rollupBumps: sessions, tutorial funnel, deaths, perf buckets, dims, bounde
   assert.equal(b['death.other'], 1);
   assert.equal(b['fps.f55_up'], 1);
   assert.equal(b['tier.intel'], 1);
+  assert.equal(b['backend.webgl2_fallback'], 1);
   assert.equal(b['dim.enemy_killed.boss.true'], 1);
   assert.equal(b.playSec, 600);
   for (const k of Object.keys(b)) for (const seg of k.split('.')) assert.match(seg, /^[a-zA-Z][a-zA-Z0-9_]*$/, `field path segment ${seg} in ${k}`);
