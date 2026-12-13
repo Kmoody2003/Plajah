@@ -13,7 +13,8 @@
 // 0.25 is the core box with glass panes laid on it and a box cornice. The baked facade impostor (playkit/parts/
 // facadeImpostor.ts) takes over past that.
 import { lathe, loft, piece, place, type Shell } from '../mesh';
-import type { CollisionShape, GenContext, PartFamily, Piece, Socket, V2, V3 } from '../types';
+import type { CollisionShape, GenContext, PartFamily, Piece, Socket, UvMap, V2, V3 } from '../types';
+import { SIGN_ASPECT, signRect } from '../../materials/signage';
 import { num, str } from './common';
 
 const WALLS = ['brick_red', 'brick_buff', 'brick_brown', 'limestone', 'stucco', 'concrete', 'metal_panel', 'curtain'] as const;
@@ -152,7 +153,7 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
   const glassMat = 'b_glass', shopMat = 'b_shopfront', roofMat = 'b_roof';
   const detail = ctx.detail, full = detail >= 1, mid = detail >= 0.5;
   const pieces: Piece[] = [];
-  const add = (name: string, mat: string, sh: Shell | Shell[], minor = false, asym = false) => { for (const s of Array.isArray(sh) ? sh : [sh]) pieces.push(piece(name, mat, s, { minor, asym })); };
+  const add = (name: string, mat: string, sh: Shell | Shell[], minor = false, asym = false, uvMap?: UvMap) => { for (const s of Array.isArray(sh) ? sh : [sh]) pieces.push(piece(name, mat, s, { minor, asym, uvMap })); };
 
   const corniceKind = str(p, 'cornice');
   const corH = CORNICE_H[corniceKind] ?? 0;
@@ -458,7 +459,7 @@ function openings(f: Face, p: Record<string, number | string | boolean>, _ctx: G
   return out;
 }
 
-type Add = (name: string, mat: string, sh: Shell | Shell[], minor?: boolean, asym?: boolean) => void;
+type Add = (name: string, mat: string, sh: Shell | Shell[], minor?: boolean, asym?: boolean, uvMap?: UvMap) => void;
 
 /** Punched openings in masonry/stucco: tall piers per gap, spandrels per floor gap, glass, frames, sills, lintels. */
 function punched(f: Face, ws: [number, number][], p: Record<string, number | string | boolean>, ctx: GenContext, add: Add, dw: number, recess: number, frameMat: string, trimMat: string, wallMat: string) {
@@ -603,15 +604,12 @@ function base(f: Face, p: Record<string, number | string | boolean>, ctx: GenCon
     add('bulkhead', shopMat, fbox(f, s0, s1, 0, bulk, -dw, -setback + 0.06));
     add('shop-glass', glassMat, fbox(f, s0, s1, bulk, glassTop, -setback - 0.02, -setback));
     add('shop-back', 'b_shop_interior', fbox(f, s0, s1, bulk, signBot, -dw, -setback - 0.02));
-    // the shop's sign: block lettering on the fascia, a different length and spacing for every shop
+    // the shop's sign: a painted board on the fascia, its name from the signage atlas (a different shop each time)
     if (ctx.detail >= 0.5 && s1 - s0 > 1.6) {
-      const n = 3 + Math.floor(ctx.rand() * Math.min(7, (s1 - s0) / 0.5)), lw = 0.2 + ctx.rand() * 0.1, gap = lw * 0.35;
-      const span = n * lw + (n - 1) * gap, c = (s0 + s1) / 2 + (ctx.rand() - 0.5) * Math.max(0, s1 - s0 - span - 0.6) * 0.5;
-      const y0 = signBot + fascia * 0.24, y1 = signTop - fascia * 0.24;
-      for (let k = 0; k < n; k++) {
-        const x0 = c - span / 2 + k * (lw + gap), tall = ctx.rand() < 0.2 ? 0.08 : 0;
-        add('sign-letter', 'b_sash_white', fbox(f, x0, x0 + lw * (0.75 + ctx.rand() * 0.25), y0 - tall, y1 + tall, 0.02, 0.06), true, true);
-      }
+      const bh = fascia * 0.78, bw = Math.min(s1 - s0 - 0.3, bh * SIGN_ASPECT), c = (s0 + s1) / 2;
+      const yb = signBot + (fascia - bh) / 2, x0 = c - bw / 2;
+      const uvMap = { o: at(f, x0, yb, 0.07), u: [f.u[0] * bw, 0, f.u[2] * bw] as V3, v: [0, bh, 0] as V3, rect: signRect(Math.floor(ctx.rand() * 4096)) };
+      add('sign', 'b_sign', fbox(f, x0, x0 + bw, yb, yb + bh, 0.02, 0.07), true, true, uvMap);
     }
     add('transom-head', shopMat, fbox(f, s0, s1, glassTop, signBot, -dw, -setback + 0.05));
     if (ctx.detail >= 0.5) {

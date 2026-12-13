@@ -62,11 +62,11 @@ export function layStreetFurniture(lines: SidewalkLine[], o: FurnitureOpts): Lot
     // items face the street: their +Z front points back along -n
     const yawTo = (nx: number, nz: number) => Math.atan2(-nx, -nz);
     const phase = ((o.seed ?? 0) * 7 + li * 13) % 11;
-    // a bus shelter first (it needs the most room), then the spaced rules
+    // a bus shelter first (it needs the most room; four seed variants, so neighbouring shelters carry different posters), then the spaced rules
     if (o.busEvery && total > 40) for (let s = Math.min(total - 8, o.busEvery / 2 + phase); s < total - 6; s += o.busEvery) {
       const q = at(s), d = Math.min(line.walk - 0.9, 2.4);
       const x = q.x + q.nx * d, z = q.z + q.nz * d;
-      if (line.walk >= 3 && free(x, z, 2.2)) put(R('bus_shelter', { length: 3.6 }), x, z, yawTo(q.nx, q.nz), 2.2);
+      if (line.walk >= 3 && free(x, z, 2.2)) put({ ...R('bus_shelter', { length: 3.6 }), seed: 1 + (lots.length % 4) }, x, z, yawTo(q.nx, q.nz), 2.2);
     }
     for (const rule of RULES) {
       for (let s = rule.at + phase * 0.5; s < total - 1; s += rule.every) {

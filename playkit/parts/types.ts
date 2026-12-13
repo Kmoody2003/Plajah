@@ -41,7 +41,15 @@ export interface Piece {
   asym?: boolean;
   /** A moving part (chest lid, lantern hoop). It gets its own node, pivoting at the socket of the same name. */
   group?: string;
+  /** Planar UVs into a rectangle of an atlas (a shop sign, a poster) instead of the box-projected metre UVs. */
+  uvMap?: UvMap;
 }
+
+/**
+ * A planar projection: a point p maps to s = (p - o)·u / |u|², t = (p - o)·v / |v|² (0..1 across the panel), then
+ * into `rect` = [u0, v0, u1, v1] of the texture. u and v are the panel's full width and height as vectors.
+ */
+export interface UvMap { o: V3; u: V3; v: V3; rect: [number, number, number, number] }
 
 export type SocketKind = 'grip' | 'grip_off' | 'sheath' | 'back' | 'hip' | 'tip' | 'shoulder' | 'neck' | 'chest' | 'ground' | 'handle' | 'light' | 'lid';
 

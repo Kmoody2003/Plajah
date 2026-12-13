@@ -20,6 +20,8 @@ export interface PartMaterial {
   look?: Look;
   /** A tiled PBR set from playkit/materials (texgen MaterialId) and its edge size in px. `color` tints it. */
   texture?: { set: string; size: number };
+  /** Its UVs pick a cell of an atlas (signs, posters): never folded into, since other pieces' metre UVs would read the atlas. */
+  atlas?: boolean;
 }
 
 const M = (id: string, label: string, color: number, roughness: number, metalness: number, extra: Partial<PartMaterial> = {}): PartMaterial =>
@@ -67,7 +69,9 @@ function ARCH(): PartMaterial[] {
     T('b_tank_wood', 'Water-tank staves', 0x6e5038, 0.8, 0, 'wood_paint', 512),
     T('b_slate', 'Slate roof', 0x42464d, 0.7, 0, 'slate', 1024),
     // a backlit advertising panel (bus shelters): an even cool-white glow behind the poster film
-    M('b_ad_panel', 'Backlit ad panel', 0xd9dde0, 0.3, 0, { emissive: 0xeef4ff, emissiveIntensity: 0.55 }),
+    M('b_ad_panel', 'Backlit ad panel', 0xd9dde0, 0.3, 0, { emissive: 0xeef4ff, emissiveIntensity: 0.55, atlas: true }),
+    // a painted shop sign: the lettering comes from the signage atlas (playkit/materials/signage.ts) by UvMap
+    M('b_sign', 'Shop sign board', 0x3a2a22, 0.55, 0, { atlas: true }),
     T('b_paint_red', 'Red enamel (hydrants, news boxes)', 0xa8231c, 0.42, 0, 'wood_paint', 512),
     // a lit shop seen through its window: warm ceiling light, shelves and goods (architecture.ts draws the pattern)
     M('b_shop_interior', 'Shop interior (lit)', 0x4a4038, 0.9, 0, { emissive: 0xffd9a8, emissiveIntensity: 0.9 }),

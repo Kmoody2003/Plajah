@@ -13,6 +13,7 @@ import { partObject } from './three';
 import { materialSet, type MaterialTier } from '../materials/library';
 import { tiledMaterial } from '../materials/tsl';
 import type { MaterialId, MaterialMaps } from '../materials/texgen';
+import { drawSignageAtlas } from '../materials/signage';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -39,6 +40,7 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
     const ov = o.override?.(m);
     if (ov) return ov;
     if (m.id === 'b_shop_interior') return shopInterior(m);
+    if (m.id === 'b_sign' || m.id === 'b_ad_panel') return signage(m);
     const set = m.texture?.set as MaterialId | undefined, mm = set ? maps.get(set) : undefined;
     if (!mm) {
       const mat = new THREE.MeshStandardNodeMaterial({ color: m.color, roughness: m.roughness, metalness: m.metalness });
@@ -71,6 +73,27 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
     mat.name = m.id;
     return mat;
   };
+}
+
+/** The signage atlas (shop signs, posters), drawn once per page and shared by every block. */
+let signageTex: THREE.Texture | null = null;
+function signageTexture(): THREE.Texture {
+  if (signageTex) return signageTex;
+  const t = new THREE.CanvasTexture(drawSignageAtlas() as HTMLCanvasElement);
+  t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.anisotropy = 8;
+  t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.needsUpdate = true;
+  return (signageTex = t);
+}
+/** A shop's painted sign board (a little self-lit, as a lit fascia is) or a backlit poster: both read the atlas cell their UvMap picks. */
+function signage(m: PartMaterial): THREE.Material {
+  const map = signageTexture(), poster = m.id === 'b_ad_panel';
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: poster ? 0.25 : 0.55, metalness: 0 });
+  const tex = texture(map, uv());
+  mat.colorNode = tex.rgb;
+  mat.emissiveNode = tex.rgb.mul(poster ? 0.65 : 0.12);
+  mat.name = m.id;
+  return mat;
 }
 
 /**

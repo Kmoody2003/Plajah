@@ -6,6 +6,7 @@ import { circle } from '../math';
 import { bevelBox, lathe, piece, place, sweep } from '../mesh';
 import type { CollisionShape, PartFamily, Piece, Socket, V2, V3 } from '../types';
 import { num, str } from './common';
+import { posterRect } from '../../materials/signage';
 
 export const STREET_KINDS = ['bench', 'bin', 'hydrant', 'bollard', 'news_box', 'parking_meter', 'bus_shelter', 'bike_rack'] as const;
 
@@ -99,7 +100,12 @@ export const STREET_FURNITURE: PartFamily = {
       add('roof', 'b_metal_dark', bx(hl + 0.12, 0.06, d / 2 + 0.2, [0, H + 0.06, 0.05], 0.02));
       add('back-glass', 'b_glass', bx(hl - 0.08, (H - 0.3) / 2, 0.008, [0, 0.15 + (H - 0.3) / 2, -d / 2 + 0.04], 0.003));
       for (const sx of [-1, 1]) {
-        add('ad-panel', 'b_ad_panel', bx(0.06, (H - 0.5) / 2, d / 2 - 0.12, [sx * (hl - 0.04), 0.3 + (H - 0.5) / 2, -0.04], 0.01));
+        // backlit poster from the signage atlas (each shelter its own), reading the right way round from outside the shelter
+        // the poster is the outer half of the panel; the inner half is its metal back (no mirror-image poster inside)
+        const ph = H - 0.5, pd = d - 0.24, px = sx * (hl - 0.04);
+        const uvMap = { o: [px, 0.3, -0.04 + pd / 2 * sx] as V3, u: [0, 0, -pd * sx] as V3, v: [0, ph, 0] as V3, rect: posterRect(ctx.rand() * 64 + (sx > 0 ? 3 : 0)) };
+        pieces.push(piece('ad-panel', 'b_ad_panel', bx(0.03, ph / 2, pd / 2, [px + sx * 0.03, 0.3 + ph / 2, -0.04], 0.006), { asym: true, uvMap }));
+        add('ad-back', 'b_metal_dark', bx(0.03, ph / 2, pd / 2, [px - sx * 0.03, 0.3 + ph / 2, -0.04], 0.006));
         if (mid) add('ad-frame', 'b_alu', bx(0.07, 0.04, d / 2 - 0.1, [sx * (hl - 0.04), H - 0.18, -0.04], 0.01), true);
       }
       add('perch', 'b_alu', bx(hl * 0.7, 0.03, 0.16, [0, 0.62, -d / 2 + 0.24], 0.01));

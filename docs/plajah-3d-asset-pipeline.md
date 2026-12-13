@@ -137,6 +137,23 @@ than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near,
   - **Bollards** guard the line's ends.
   - A blocked spot (a tree pit, the course, a building front) slides along the kerb before it is skipped.
 - **Lab street:** 73 pieces, +1 draw and +27k triangles.
+- **Apex:** about 460 pieces at LOD1. The block's near triangles went 639,912 → 547,020 with LOD1; still 15 draws.
+
+### 3.9 Signs and posters — `playkit/materials/signage.ts`
+
+- **The atlas:** one 2048² canvas drawn in code, made once per page and shared by every block.
+  - **48 shop signs** (512 × 128 cells): original names, a few Plajah's own (Chora Music, Reello Video, Plajah Store).
+    Six sign-writer styles: gilt serif on oxblood, cream on bottle green, block capitals, neon, enamel, deco.
+  - **8 posters** (256 × 512): the Ironport Night GP, Apex, Chora, Pulse 8.3, Vigor 8.8 and civic events.
+- **Atlas UVs:** a piece can carry a `UvMap` (origin, width and height vectors, and a cell rect).
+  `finish()` projects that piece's vertices into the cell instead of the box-projected metre UVs.
+- **Draw fitting:** materials marked `atlas` (`b_sign`, `b_ad_panel`) are never folded into, since another piece's
+  metre UVs would read the atlas. A test covers it.
+- **Shop fascias:** each shop gets a painted board sized to the sign's 4:1 aspect, with a seeded shop name. The board
+  replaces the old block letters. It is a little self-lit, as a lit fascia is.
+- **Bus shelters:** the panel is split into a backlit poster on the outer face (reading the right way round) and a
+  metal back inside. Four shelter seeds give neighbouring shelters different posters.
+- **Cost:** +1 draw in the lab (25), triangles flat.
 
 ## 4. Apex drop-in — `?assetblock=1` (WebGPU)
 `games/apex/src/proceduralBlock.ts`; region.ts only skips the replaced items when drawing and calls
@@ -175,7 +192,7 @@ side-session notes (`asset-pipeline-shots/`).
 - **Test:** every roof × corner combination at three sizes on both tiers validates closed and in budget.
 
 **Still short of the reference stills (SamG f005/f065, FH6 trailer):**
-- Real shop names and lettering (the signs are blocks for now).
+- Shop names per district or business data (the atlas is a fixed list of 48 for now); signs on tower lobbies.
 - Interior parallax.
 - Traffic signals and parked cars stay Apex's own (sim/signals.ts, the car library); the furniture above is the sidewalk.
 - The Apex grade and exposure, which belong to the look session.

@@ -61,6 +61,14 @@ test('every street furniture kind, short and long, both paints, validates on bot
   }
 });
 
+test('draw fitting never folds a material into an atlas one (signs, posters keep their own UVs)', () => {
+  for (const s of ['b35-woodward-row', 'g07-mixed-use', 'g02-brick-office', 'g10-corner-office']) for (const tier of ['low', 'high'] as GpuTier[]) for (const roof of ['flat', 'mansard', 'gable']) {
+    const base = defaultRecipe('building', 1);
+    const part = buildPart({ ...base, params: { ...base.params, roof, base: 'storefront', awning: 'red', rooftop: 'water_tank', wall: s.startsWith('g02') ? 'brick_red' : 'limestone' } }, { tier });
+    for (const [from, to] of Object.entries(part.remaps)) assert.ok(!['b_sign', 'b_ad_panel'].includes(to), `${s}/${tier}/${roof}: ${from} folded into atlas ${to}`);
+  }
+});
+
 test('random recipes stay closed, in budget, socketed and symmetric (seeded fuzz)', () => {
   const rnd = seeded(2026);
   for (const f of FAMILIES) for (let i = 0; i < 18; i++) {
