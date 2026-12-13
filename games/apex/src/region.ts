@@ -66,7 +66,7 @@ import { medalFor } from './garage/progress';
 import { smoothClosedPath } from './circuitSmooth';
 import { PhotoMode } from './photo';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
-import { hasScanCar, loadScanCarById, loadScanOpponentCar, RACE_OPPONENT_SCAN_IDS, TRAFFIC_SCAN_IDS } from './scancar';
+import { hasScanCar, loadScanCarById, loadScanOpponentCar, prebuildRaceOpponents, RACE_OPPONENT_SCAN_IDS, TRAFFIC_SCAN_IDS } from './scancar';
 import { createDebris, type CarKit, type Debris } from './carKit';
 import {
   Replay,
@@ -8408,7 +8408,10 @@ function focusCircuitLoad(id: string): void {
     cityNearReady = false;
     cityFocusChanged?.();
   }
-  if (!driving) void warmDriveView(id);
+  if (driving) return;
+  void warmDriveView(id);
+  // refill the rivals' pool for the next race (the last one used it up); their pipelines compiled with the first warm-up, so this is only the build
+  if (driveWarmed.has(id)) void prebuildRaceOpponents(gridOpponentIds(id)).catch(() => undefined);
 }
 // ---------- drive-view pipeline warm-up ----------
 // The map screen draws straight to the canvas with the forest, traffic, scape, wildlife, vegetation and the car hidden; a race draws through the post pipeline's
@@ -8551,6 +8554,13 @@ async function warmDriveView(id: string): Promise<void> {
     job = (critical ?? Promise.resolve()).catch((e) => console.warn('[apex] drive view compile failed', e));
     driveWarmJob = job;                                                // START waits for this one
     await job;
+/** the rival cars a race on `id` will field, in grid order (setupRun picks them the same way); none for a bike field */
+function gridOpponentIds(id: string): string[] {
+  const k = meta.circuits[id]?.kind;
+  if (k === 'motocross' || k === 'supercross' || !RACE_OPPONENT_SCAN_IDS.length) return [];
+  const ai = (USE_WEBGPU && perfTier !== 'high' ? 6 : 12) - 1;
+  return Array.from({ length: ai }, (_, i) => RACE_OPPONENT_SCAN_IDS[i % RACE_OPPONENT_SCAN_IDS.length]);
+}
     console.log('[apex] drive view of', id, 'ready:', drivePipelineCount() - n0, 'pipelines in', Math.round(performance.now() - t0), 'ms');
     driveCriticalDone.add(id);
     if (driveWarmJob === job) driveWarmJob = null;
@@ -8568,6 +8578,13 @@ async function warmDriveView(id: string): Promise<void> {
  * START from a briefing: if the drive view's shaders are still compiling (a player who pressed START straight away), stay on the briefing until they are,
  * capped at 20 s, so the first race frame never compiles them all at once. The map keeps rendering meanwhile; the button says what it is waiting for.
  */
+    // the rivals' textured shells, built now (into scancar's pool) instead of during the swoop, and stood on the road ahead of the grid camera
+    // for the critical pass, so their pipelines exist before START (capped: a slow build never holds the briefing)
+    const rivals = await Promise.race([prebuildRaceOpponents(gridOpponentIds(id)), new Promise<THREE.Group[]>((r) => setTimeout(() => r([]), 9000))]);
+    if (driving || cityFocus?.id !== id || !mapMode) return;
+    const rivalStage = new THREE.Group();
+    rivals.forEach((g, i) => { g.position.set(s.p[0] + sy * (12 + i * 6), gy, s.p[1] + cy * (12 + i * 6)); g.rotation.set(0, yaw, 0); rivalStage.add(g); });
+    scene.add(rivalStage); rivalStage.updateMatrixWorld(true);
 async function startDriveWhenCompiled(id: string, btn: HTMLButtonElement | null): Promise<void> {
   if (btn?.disabled) return;
   if (USE_WEBGPU && !driving && !driveWarmed.has(id)) {
@@ -8580,6 +8597,8 @@ async function startDriveWhenCompiled(id: string, btn: HTMLButtonElement | null)
     if (btn) { btn.disabled = false; btn.textContent = 'START'; btn.style.opacity = ''; }
     if (driving || !mapMode || briefEl.style.display === 'none') return;          // the player left the briefing meanwhile
   }
+    for (const g of [...rivalStage.children]) { rivalStage.remove(g); g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); }   // compileAsync took its list synchronously
+    scene.remove(rivalStage);
   hideBrief();
   const fromPos = camera.position.clone(), fromQuat = camera.quaternion.clone();
   startDrive(id);

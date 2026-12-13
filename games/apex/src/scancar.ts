@@ -2162,6 +2162,34 @@ oppGlassMat.userData.allowCarProbe = true;
  * brake rotors, active HDR brake/headlights + wet ground light pools, and aerodynamic body shadows)
  * or lightweight free-roam traffic (`quality = 'traffic'`).
  */
+// Race rivals built ahead (12-13): the drone swoop into a race stuttered while each rival's textured shell loaded, sorted its glass
+// and compiled its shaders mid-flight. Every race draws its rivals from the same fixed list, so the briefing builds them in the
+// background (one car at a time, so the map stays smooth) and the race takes them from this pool instead.
+const _oppPool = new Map<string, CarRig[]>();
+let _oppBuild: Promise<unknown> = Promise.resolve();
+/** Build the textured rivals `ids` names (a repeat = another copy) into the pool; resolves with every pooled group, to compile. */
+export function prebuildRaceOpponents(ids: string[]): Promise<THREE.Group[]> {
+  const run = _oppBuild.then(async () => {
+    const need = new Map<string, number>();
+    for (const id of ids) need.set(id, (need.get(id) ?? 0) + 1);
+    const out: THREE.Group[] = [];
+    for (const [id, n] of need) {
+      const spec = SCAN_SPECS[id];
+      if (!spec?.textured || location.search.includes('scanshell=1')) continue;
+      const pool = _oppPool.get(id) ?? [];
+      _oppPool.set(id, pool);
+      while (pool.length < n) {
+        try { pool.push(await loadTexturedScanCar(spec)); } catch { break; }
+        await new Promise((r) => setTimeout(r, 0));                               // a frame between cars
+      }
+      for (const r of pool) out.push(r.group);
+    }
+    return out;
+  });
+  _oppBuild = run.catch(() => undefined);
+  return run;
+}
+
 export async function loadScanOpponentCar(
   id: string,
   paintHex: number | string,
@@ -2174,7 +2202,8 @@ export async function loadScanOpponentCar(
   const texSpec = SCAN_SPECS[id];
   if (texSpec?.textured && typeof location !== 'undefined' && !location.search.includes('scanshell=1')) {
     try {
-      const rig = await loadTexturedScanCar(texSpec);
+      const rig = _oppPool.get(id)?.shift() ?? await loadTexturedScanCar(texSpec);
+      rig.group.position.set(0, 0, 0); rig.group.rotation.set(0, 0, 0); rig.group.removeFromParent();
       rig.paint?.set({ color: new THREE.Color(paintHex).getHex() });
       rig.group.userData.update = rig.update;
       return rig.group;
