@@ -1,0 +1,12 @@
+{
+  "_doc": "Photo-scanned CC0 sets that replace a code-made material (playkit/materials/scans.ts). Source: Poly Haven (polyhaven.com, CC0). Ingest with: node scripts/materials-ingest-scans.mjs",
+  "brick_red": "large_red_bricks",
+  "brick_buff": "brown_brick_02",
+  "brick_brown": "brick_wall_10",
+  "limestone": "concrete_wall_008",
+  "stucco": "beige_wall_001",
+  "concrete": "concrete_floor_worn_001",
+  "concrete_sidewalk": "concrete_pavement",
+  "asphalt": "asphalt_02",
+  "slate": "roof_slates_03"
+}

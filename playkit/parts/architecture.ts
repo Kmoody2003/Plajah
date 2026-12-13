@@ -6,7 +6,7 @@
 // box with a standard PBR material. Unlike a camera-facing card it stays correct from every side, keeps its depth
 // cues in the normal map, and is relit by the scene's own sun (no lighting baked in).
 import * as THREE from 'three/webgpu';
-import { color, dot, float, floor, fract, mix, normalMap, normalView, positionWorld, pow, sin, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { abs, color, dot, float, floor, fract, mix, normalMap, normalView, normalWorld, positionWorld, pow, sin, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { BuiltPart } from './build';
 import type { PartMaterial } from './materials';
 import { partObject } from './three';
@@ -54,6 +54,7 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
       roughness: glassy ? 1 : m.roughness / 0.85,
       envMapIntensity: glassy ? 1.6 : o.envMapIntensity,
     });
+    if (WEATHERED.has(set!) && WEATHER) weather(mat);
     if (glassy) {
       // what is behind the glass: each window cell (about a bay by a storey) gets its own room — dark office, lit
       // room, pale blinds — so a facade in daylight reads as many windows, not one black sheet. The sky and street
@@ -73,6 +74,33 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
     mat.name = m.id;
     return mat;
   };
+}
+
+/** Walls that collect city grime. */
+const WEATHERED = new Set(['brick_red', 'brick_buff', 'brick_brown', 'limestone', 'stucco', 'concrete', 'cast_stone']);
+const WEATHER = !(typeof location !== 'undefined' && /[?&]weather=0/.test(location.search));
+/**
+ * Weathering over any wall material (scanned or code-made), in world space so it never repeats with the tile:
+ * - rain streaks: narrow vertical runs of darker, slightly rougher wall, each column its own length and strength;
+ * - soot and damp: large soft patches (10–30 m) a few percent darker.
+ * Walls only (fades out on horizontal faces).
+ */
+function weather(mat: THREE.MeshStandardNodeMaterial) {
+  const p: N = positionWorld;
+  const wall: N = float(1).sub(abs(normalWorld.y)).clamp(0, 1);
+  // columns ~0.35 m wide along the wall (x + z covers walls facing either axis; diagonal walls still get columns)
+  const col: N = floor(p.x.add(p.z).mul(2.9));
+  const h1: N = fract(sin(col.mul(12.9898)).mul(43758.5453));
+  const h2: N = fract(h1.mul(7.13).add(0.37));
+  // each streak runs down from a ledge-ish height and fades: a sawtooth in y with a per-column period and phase
+  const run: N = fract(p.y.div(float(3.2).add(h2.mul(4))).add(h1));
+  const streak: N = smoothstep(float(0.72), float(0.95), h1).mul(pow(run, float(1.6))).mul(wall);
+  // big soft soot/damp patches
+  const q: N = p.mul(0.045);
+  const patch: N = sin(q.x.mul(1.7).add(sin(q.z.mul(1.3)))).mul(sin(q.z.mul(1.9).add(q.y.mul(0.6)))).mul(0.5).add(0.5);
+  const dark: N = float(1).sub(streak.mul(0.22)).sub(smoothstep(float(0.55), float(1), patch).mul(0.07));
+  mat.colorNode = (mat.colorNode as N).mul(dark);
+  if (mat.roughnessNode) mat.roughnessNode = (mat.roughnessNode as N).add(streak.mul(0.06)).clamp(0.02, 1);
 }
 
 /** The signage atlas (shop signs, posters), drawn once per page and shared by every block. */

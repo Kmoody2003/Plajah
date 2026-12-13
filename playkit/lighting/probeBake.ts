@@ -1,12 +1,13 @@
 // Irradiance probe bake for a city block (docs/plajah-3d-asset-pipeline.md §3.10). CPU ray casting against the
 // block's building boxes and the terrain, no GPU: a grid of light probes, each two SH L2 RGB sets:
 //   sky       — sky light reaching the probe, directly or after one bounce off a wall or the street;
-//   sunBounce — light from a unit white sun (irradiance 1 at normal incidence) after one bounce. No direct sun:
-//               the sun stays a live light, and the runtime scales this set by the live sun colour × intensity.
+//   sunBounce — light from a white sun of intensity π after one bounce. No direct sun: the sun stays a live light,
+//               and the runtime scales this set by the live sun colour × intensity / π.
 // File format agreed with the Apex look session (games/apex/src/probeGrid.ts loads it): see writeProbeFiles().
 //
-// Radiance units: the sky model below, whose zenith radiance is 1. The sky's colour is fixed (clear noon); the
-// runtime can tint it.
+// Units and basis match services/gamestudio/compiler/lightBaker.ts (bakeIrradianceProbes, sh9Basis): SH of incoming
+// radiance, coefficient-major with RGB interleaved, a bounce surface reflecting albedo × light colour × intensity ×
+// N·L. The sky model's zenith (≈ 0.19, 0.29, 0.58) is lightBaker's default sky; it brightens toward the horizon.
 
 export interface ProbeBox {
   /** Footprint centre on the ground (world), half sizes, yaw about +Y (radians), height above `y`. */
@@ -53,7 +54,8 @@ function sky(dx: number, dy: number, dz: number, sun: [number, number, number]):
   const horizon = Math.pow(1 - up, 3);
   const cosSun = Math.max(0, dx * sun[0] + dy * sun[1] + dz * sun[2]);
   const glow = 0.35 * Math.pow(cosSun, 8);
-  return [0.32 + 0.55 * horizon + glow, 0.5 + 0.45 * horizon + glow * 0.9, 1.0 + 0.1 * horizon + glow * 0.7];
+  const k = 0.58;
+  return [k * (0.32 + 0.55 * horizon + glow), k * (0.5 + 0.45 * horizon + glow * 0.9), k * (1.0 + 0.1 * horizon + glow * 0.7)];
 }
 
 // ── SH L2 ───────────────────────────────────────────────────────────────────────────────────────
@@ -187,12 +189,12 @@ export async function bakeProbes(o: ProbeBakeInput): Promise<ProbeBake> {
         const alb = hit.ground ? gA : o.boxes[hit.box].albedo;
         const E = skyE(hit.ny), vis = hit.ground ? SKYVIS_GROUND : SKYVIS_WALL;
         sr = (alb[0] / Math.PI) * E[0] * vis; sg = (alb[1] / Math.PI) * E[1] * vis; sb = (alb[2] / Math.PI) * E[2] * vis;
-        // sun bounce: the hit surface lit by a unit white sun, if it can see the sun
+        // sun bounce: the hit surface lit by a white sun of intensity π (lightBaker's albedo × colour × intensity × N·L)
         const ndl = hit.nx * sun[0] + hit.ny * sun[1] + hit.nz * sun[2];
         if (ndl > 0) {
           const hx = px + dx * hit.t + hit.nx * 0.02, hy = py + dy * hit.t + hit.ny * 0.02, hz = pz + dz * hit.t + hit.nz * 0.02;
           const shadow = cast(near(hx, hz, REACH), hx, hy, hz, sun[0], sun[1], sun[2], REACH, -1e9);
-          if (!shadow) { ur = (alb[0] / Math.PI) * ndl; ug = (alb[1] / Math.PI) * ndl; ub = (alb[2] / Math.PI) * ndl; }
+          if (!shadow) { ur = alb[0] * Math.PI * ndl; ug = alb[1] * Math.PI * ndl; ub = alb[2] * Math.PI * ndl; }
         }
       }
       for (let c = 0; c < 9; c++) {

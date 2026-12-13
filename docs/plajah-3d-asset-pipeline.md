@@ -159,6 +159,38 @@ than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near,
   none. On the Grand Circuit stretch: 48 storefronts and 3 lobbies; block draws 15 → 19 (sign, shop interior, shopfront
   trim, canvas), near triangles 547k → 570k.
 
+### 3.10 Photo-scanned materials, weathering, baked bounce light
+
+**Scans** (`playkit/materials/scans.ts`, `scans.json`, `scripts/materials-ingest-scans.mjs`):
+- **Sets:** nine CC0 photo scans from Poly Haven replace the code-made sets.
+  - Bricks: large_red_bricks, brown_brick_02, brick_wall_10.
+  - Stone and render: concrete_wall_008 (limestone), beige_wall_001 (stucco), concrete_floor_worn_001.
+  - Ground and roof: concrete_pavement (sidewalk), asphalt_02, roof_slates_03.
+- **Ingest:** the script downloads each set's 2K colour, OpenGL normal and ARM maps, then repacks them into our own
+  format. It writes albedo, normal and ORM WebP files; the ORM alpha holds a tileable macro-variation channel.
+  - Size: ~500 px/m (1K for tiles up to 2.2 m, 2K above), 13 MB for all nine.
+  - `scans/index.json` records each set's real-world tile size, authors, licence and source page.
+- **Runtime:** `materialMaps()` loads a scan when there is one and falls back to the generator. Everything
+  downstream is unchanged.
+  - `?scans=0` compares against the code-made sets.
+  - Scans are decoded from the HTTP-cached WebPs rather than kept in IndexedDB.
+
+**Weathering** (`weather()` in `playkit/parts/architecture.ts`):
+- Applies to walls only, in world space, so it never repeats with the tile.
+- Rain streaks: narrow vertical runs, each column its own length.
+- Soot and damp: large soft patches.
+- `?weather=0` turns it off.
+
+**Probe bake** (`playkit/lighting/probeBake.ts`):
+- CPU ray casting against the block's building boxes and the terrain.
+- SH L2 RGB ×2: sky plus its bounce, and sun bounce. The basis and units match
+  `services/gamestudio/compiler/lightBaker.ts`.
+- Grid: 8 m, terrain-relative layers at 0.5/3/8/20 m.
+- Output: `games/apex/probes/<block>.probes.{json,bin}` + `index.json`. The Apex look session's
+  `games/apex/src/probeGrid.ts` loads it.
+- Grand Circuit block: 97×4×91 probes, 3.8 MB, about 4–7 min.
+- Rebake: `node scripts/apex-bake-probes.mjs`.
+
 ## 4. Apex drop-in — `?assetblock=1` (WebGPU)
 `games/apex/src/proceduralBlock.ts`; region.ts only skips the replaced items when drawing and calls
 `buildProceduralBlock()` and `update()`. Every **generic** building whose footprint is within 45 m of Grand Circuit path

@@ -18,5 +18,9 @@ await page.waitForFunction(() => !!window.__apexProbeBake, null, { timeout: 1500
 const r = await page.evaluate(() => window.__apexProbeBake);
 fs.writeFileSync(path.join(outDir, `${r.name}.probes.json`), JSON.stringify(r.json, null, 2) + '\n');
 fs.writeFileSync(path.join(outDir, `${r.name}.probes.bin`), Buffer.from(r.b64, 'base64'));
+// the block list the loader reads (games/apex/src/probeGrid.ts)
+const idx = path.join(outDir, 'index.json'), list = fs.existsSync(idx) ? JSON.parse(fs.readFileSync(idx, 'utf8')) : { blocks: [] };
+if (!list.blocks.includes(r.name)) list.blocks.push(r.name);
+fs.writeFileSync(idx, JSON.stringify(list, null, 2) + '\n');
 L('saved', r.name, JSON.stringify(r.stats), JSON.stringify(r.json.dims));
 await ctx.close();

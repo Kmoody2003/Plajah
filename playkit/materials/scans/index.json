@@ -1,0 +1,131 @@
+{
+  "brick_red": {
+    "asset": "large_red_bricks",
+    "name": "Large Red Bricks",
+    "tile": [
+      2,
+      2
+    ],
+    "size": 1024,
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/large_red_bricks"
+  },
+  "brick_buff": {
+    "asset": "brown_brick_02",
+    "name": "Brown Brick 02",
+    "tile": [
+      1,
+      1
+    ],
+    "size": 1024,
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/brown_brick_02"
+  },
+  "brick_brown": {
+    "asset": "brick_wall_10",
+    "name": "Brick Wall 10",
+    "tile": [
+      1.9,
+      1.9
+    ],
+    "size": 1024,
+    "authors": [
+      "Dimitrios Savva"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/brick_wall_10"
+  },
+  "limestone": {
+    "asset": "concrete_wall_008",
+    "name": "Concrete Wall 008",
+    "tile": [
+      2.71,
+      2.71
+    ],
+    "size": 2048,
+    "authors": [
+      "Dario Barresi",
+      "Charlotte Baglioni"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/concrete_wall_008"
+  },
+  "stucco": {
+    "asset": "beige_wall_001",
+    "name": "Beige Wall 001",
+    "tile": [
+      3,
+      3
+    ],
+    "size": 2048,
+    "authors": [
+      "Dimitrios Savva",
+      "Rico Cilliers"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/beige_wall_001"
+  },
+  "concrete": {
+    "asset": "concrete_floor_worn_001",
+    "name": "Concrete Floor Worn 001",
+    "tile": [
+      3,
+      3
+    ],
+    "size": 2048,
+    "authors": [
+      "Dimitrios Savva",
+      "Rico Cilliers"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+  },
+  "concrete_sidewalk": {
+    "asset": "concrete_pavement",
+    "name": "Concrete Pavement",
+    "tile": [
+      1.8,
+      1.8
+    ],
+    "size": 1024,
+    "authors": [
+      "Charlotte Baglioni"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/concrete_pavement"
+  },
+  "asphalt": {
+    "asset": "asphalt_02",
+    "name": "Asphalt 02",
+    "tile": [
+      3,
+      3
+    ],
+    "size": 2048,
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/asphalt_02"
+  },
+  "slate": {
+    "asset": "roof_slates_03",
+    "name": "Roof Slates 03",
+    "tile": [
+      3,
+      3
+    ],
+    "size": 2048,
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/roof_slates_03"
+  }
+}

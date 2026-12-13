@@ -2,6 +2,7 @@
 // once per id. Games ask `materialMaps('brick_red', 'high')`; the first visit on a device pays ~1–4 s of worker time
 // per set (in parallel), every later visit reads the cache (~10 ms).
 import { MATERIAL_DEFS, generateMaterial, type MaterialId, type MaterialMaps } from './texgen';
+import { hasScan, scanMaterial, scanRes } from './scans';
 
 export type MaterialTier = 'low' | 'high';
 export const tierRes = (id: MaterialId, tier: MaterialTier) => (tier === 'high' ? MATERIAL_DEFS[id].res : Math.max(256, MATERIAL_DEFS[id].res >> 1));
@@ -70,9 +71,17 @@ function pump() {
 const inflight = new Map<string, Promise<MaterialMaps>>();
 /** One material's maps at a tier: cache → worker → (no workers) main thread. */
 export function materialMaps(id: MaterialId, tier: MaterialTier = 'high'): Promise<MaterialMaps> {
-  const res = tierRes(id, tier), k = keyOf(id, res);
+  // a photo-scanned set (scans.ts) wins when there is one; it is decoded from the (HTTP-cached) WebP files each visit
+  // rather than kept in IndexedDB, where raw 2K maps would take tens of MB per set. `?scans=0` keeps the generator.
+  const useScan = hasScan(id) && !(typeof location !== 'undefined' && /[?&]scans=0/.test(location.search));
+  const res = useScan ? scanRes(id, tier) : tierRes(id, tier), k = useScan ? `scan:${id}:${res}` : keyOf(id, res);
   let p = inflight.get(k);
   if (p) return p;
+  if (useScan) {
+    p = scanMaterial(id, res).catch((e) => { console.warn('[materials] scan failed, using the generator', id, e); return generateMaterial(id, tierRes(id, tier)); });
+    inflight.set(k, p);
+    return p;
+  }
   p = (async () => {
     const hit = await cacheGet(k);
     if (hit) return hit;
