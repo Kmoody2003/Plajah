@@ -165,7 +165,8 @@ export class Naval {
   private get seated() { return this.c.allies.some((a) => a.scripted); }
 
   /** What G does here (and the hint shown for it), or null. */
-  private action(): { label: string; act: () => void } | null {
+  /** What G does here now (interact.ts offers it). */
+  action(): { label: string; act: () => void } | null {
     const { rafts, player } = this.c, p = player.object.position;
     const riding = rafts.riding === this.boat;
     // in the boat, alongside a ship or a held fishing boat: board her

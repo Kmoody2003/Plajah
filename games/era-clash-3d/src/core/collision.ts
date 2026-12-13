@@ -90,6 +90,35 @@ export class CollisionWorld {
     return best;
   }
 
+  /**
+   * First hit along a ray, with the surface's world normal (facing back along the ray): what traversal reads to
+   * know a wall from a ledge. Static world and moving decks both. null when nothing is hit within `max`.
+   */
+  rayHit(origin: THREE.Vector3, dir: THREE.Vector3, max: number): { distance: number; point: THREE.Vector3; normal: THREE.Vector3 } | null {
+    let best: { distance: number; point: THREE.Vector3; normal: THREE.Vector3 } | null = null;
+    if (this.bvh) {
+      const hit = this.bvh.raycastFirst(new THREE.Ray(origin, dir), THREE.DoubleSide);
+      if (hit && hit.distance <= max && hit.face) {
+        const n = hit.face.normal.clone();
+        if (n.dot(dir) > 0) n.negate();
+        best = { distance: hit.distance, point: hit.point.clone(), normal: n };
+      }
+    }
+    for (const m of this.movers) {
+      if (!m.enabled || !this.near(m, origin.x, origin.z, max)) continue;
+      this._ray.origin.copy(origin).applyMatrix4(m.inv);
+      this._ray.direction.copy(dir).transformDirection(m.inv);
+      const hit = m.bvh.raycastFirst(this._ray, THREE.DoubleSide);
+      if (!hit || !hit.face) continue;
+      const pt = hit.point.clone().applyMatrix4(m.object.matrixWorld), d = pt.distanceTo(origin);
+      if (d > max || (best && d >= best.distance)) continue;
+      const n = hit.face.normal.clone().transformDirection(m.object.matrixWorld);
+      if (n.dot(dir) > 0) n.negate();
+      best = { distance: d, point: pt, normal: n };
+    }
+    return best;
+  }
+
   /** First hit distance along a ray (camera boom collision). */
   rayDistance(origin: THREE.Vector3, dir: THREE.Vector3, max: number): number {
     let best = max;

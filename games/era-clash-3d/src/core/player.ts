@@ -49,6 +49,12 @@ export class PlayerController {
   private swimLift = 0;
   /** Riding something (a raft): it takes the move intent and says where the feet are; collision is skipped. */
   carrier: ((want: THREE.Vector3, dt: number) => THREE.Vector3) | null = null;
+  /** While a carrier drives: face this way instead of turning to the stick (a wall being climbed: traverse.ts). */
+  carrierYaw: number | null = null;
+  /** This frame's move input, raw: x right, y forward (keys ±1, the stick analog). What a climber reads as up/down/along. */
+  readonly input = new THREE.Vector2();
+  /** Ground velocity (read-only use). */
+  get velocity(): Readonly<THREE.Vector3> { return this.vel; }
   character: Character | null = null;
   enabled = true;
   /** Combat hooks: movement scale while swinging, timed burst (dash/lunge), body snap. */
@@ -360,6 +366,7 @@ export class PlayerController {
     const running = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintLatch || this.stickRun;
     // The camera logic wants clean intent (straight / diagonal / sidestep), not stick noise.
     this.lastIx = Math.abs(ix) < 0.3 ? 0 : Math.sign(ix); this.lastIz = Math.abs(iz) < 0.3 ? 0 : Math.sign(iz);
+    this.input.set(this.enabled ? ix : 0, this.enabled ? iz : 0);
 
     // Desired horizontal velocity, relative to where the camera looks.
     const want = new THREE.Vector3();
@@ -422,7 +429,8 @@ export class PlayerController {
     if (this.carrier) {
       // riding: the raft moves; the hero turns to the way it is steered
       p.copy(this.carrier(want, dt));
-      if (want.lengthSq() > 0.01 && (!this.followCam || stickCamera)) {
+      if (this.carrierYaw !== null) this.yaw = this.carrierYaw;
+      else if (want.lengthSq() > 0.01 && (!this.followCam || stickCamera)) {
         const d = Math.atan2(Math.sin(Math.atan2(want.x, want.z) - this.yaw), Math.cos(Math.atan2(want.x, want.z) - this.yaw));
         this.yaw += THREE.MathUtils.clamp(d, -3 * dt, 3 * dt);
       }

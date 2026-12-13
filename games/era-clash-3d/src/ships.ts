@@ -17,7 +17,7 @@ import { Floater } from './core/buoyancy';
 import { Mover } from './core/collision';
 import type { Ocean } from './core/ocean';
 import type { Wake } from './core/wake';
-import { uvMaterial } from './core/materials';
+import { uvMaterial, sheetMaterial } from './core/materials';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -218,7 +218,8 @@ export class Ship {
       m.emissiveNode = vec3(1.0, 0.32, 0.06).mul(smoothstep(0.08, 0.0, c.sub(0.55).abs()).mul(charU.mul(6)).mul(sin(time.mul(3).add(n.mul(20))).mul(0.3).add(0.7)));
       return m;
     };
-    const hullMat = charred(big ? uvMaterial('black_painted_planks', [0.9, 0.9], { tint: 0x5a524c }) : uvMaterial('japanese_cedar_planks', [0.9, 0.9], { tint: 0x9a8670 }));
+    // the wakō junks' tarred, salt-crusted planking: the game's own sheet (core/materials.ts sheetMaterial)
+    const hullMat = charred(big ? sheetMaterial('hull_planks', [0.45, 0.6], { tint: 0xb0a49a }) : uvMaterial('japanese_cedar_planks', [0.9, 0.9], { tint: 0x9a8670 }));
     hullMat.side = THREE.DoubleSide;
     const deckMat = charred(uvMaterial('japanese_cedar_planks', [0.8, 0.8], { tint: big ? 0x7a6a58 : 0x9a8a72 }));
     const darkMat = charred(uvMaterial('black_painted_planks', [1, 1], { tint: 0x6a6460 }));

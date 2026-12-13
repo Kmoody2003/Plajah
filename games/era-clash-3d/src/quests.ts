@@ -328,6 +328,18 @@ export class Quests {
   }
   cycle() { const n = this.list.filter((q) => q.state === 'active').length; if (n) this.tracked = (this.tracked + 1) % n; }
 
+  /** Quest actions in reach (interact.ts shows the best one's hint; pressing Action does it). */
+  offers(): { label: string; at: THREE.Vector3; reach: number; act: () => void }[] {
+    const out: { label: string; at: THREE.Vector3; reach: number; act: () => void }[] = [];
+    for (const q of this.list) {
+      if (q.state !== 'active') continue;
+      const st = q.def.steps[q.i], u = st.use, p = u?.at(q); if (!u || !p) continue;
+      out.push({ label: u.label, at: p, reach: u.r ?? 2.4, act: () => u.act(q) });
+    }
+    return out;
+  }
+  /** Set by interact.ts: the hint to show (it replaces the quest-step hint, which is one of its offers). */
+  actionHint: string | null = null;
   /** G pressed: if a quest action is in reach, do it (and the grab doesn't happen). */
   interact(): boolean {
     const h = this.c.hero();
@@ -381,11 +393,13 @@ export class Quests {
       const mk = this.marker(n++);
       mk.ring.position.set(p.x, p.y + 0.06, p.z); mk.beam.position.set(p.x, p.y + 3, p.z);
       mk.ring.scale.setScalar(1 + 0.08 * Math.sin(this.t * 4));
-      if (h.distanceTo(p) < (st.use!.r ?? 2.4)) hint = `[G] ${st.use!.label}`;
+      if (this.actionHint === null && h.distanceTo(p) < (st.use!.r ?? 2.4)) hint = `[G] ${st.use!.label}`;
     }
     this.pool.forEach((m, i) => { m.ring.visible = m.beam.visible = i < n; });
-    if (!hint && this.note) hint = this.note.text;
-    this.el.hint.textContent = hint; this.el.hint.style.opacity = hint ? '1' : '0';
+    // the Action button's hint (interact.ts: our own markup, a key chip and a verb) wins over the plain notes
+    if (!hint && this.actionHint) this.el.hint.innerHTML = this.actionHint;
+    else { if (!hint && this.note) hint = this.note.text; this.el.hint.textContent = hint; }
+    this.el.hint.style.opacity = hint || this.actionHint ? '1' : '0';
     if (!cur) { this.el.obj.innerHTML = ''; this.el.way.style.opacity = '0'; return; }
     const { q, st } = cur;
     const others = this.list.filter((o) => o.state === 'active' && o !== q).length;

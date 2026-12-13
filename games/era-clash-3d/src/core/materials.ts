@@ -169,6 +169,24 @@ export function uvMaterial(id: string, repeat: [number, number], o: StoneOpts = 
   return m;
 }
 
+/**
+ * The game's own material sheets (public/games/era-clash/3d/assets/textures/sheets/<name>/: albedo, normal,
+ * roughness, height; made in Magnific, PBR maps by Patina): hull_planks, junk_sail, dock_stones, kawara_roof,
+ * plaster_timber, hemp_rope, tent_canvas. UV-mapped like uvMaterial; a new material each call (callers
+ * like ships.ts char their own), the textures shared.
+ */
+export const SHEET_MATERIALS = ['hull_planks', 'junk_sail', 'dock_stones', 'kawara_roof', 'plaster_timber', 'hemp_rope', 'tent_canvas'] as const;
+export function sheetMaterial(name: typeof SHEET_MATERIALS[number], repeat: [number, number], o: StoneOpts = {}): THREE.MeshStandardNodeMaterial {
+  const dir = `/games/era-clash/3d/assets/textures/sheets/${name}`;
+  const m = new THREE.MeshStandardNodeMaterial();
+  const u = uv().mul(vec2(...repeat));
+  m.colorNode = texture(tex(`${dir}/albedo.jpg`, true), u).rgb.mul(color(new THREE.Color(o.tint ?? 0xffffff)));
+  m.roughnessNode = texture(tex(`${dir}/roughness.jpg`, false), u).r.mul(o.roughnessScale ?? 1);
+  m.normalNode = normalMap(texture(tex(`${dir}/normal.jpg`, false), u));
+  m.metalness = 0;
+  return m;
+}
+
 /** Rain on the world (0…1): weather.ts sets it; puddles ripple while it falls. */
 export const rainAmount = uniform(0);
 

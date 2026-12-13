@@ -18,7 +18,7 @@ import { loadJack, prefetchHero, type Character, type CombatMove } from './core/
 import { Mob, preloadMobs, type MobKind } from './core/mobs';
 import { buildChapter1, roadX } from './chapter1';
 import { FALLING_PETAL, type Foe } from './tale';
-import { cutMove, captureMoves, HARU_MOVES, type CutMove } from './moves';
+import { cutMove, captureMoves, HARU_MOVES, PARKOUR_MOVES, cutParkour, type CutMove } from './moves';
 import { goldenHour } from './look';
 import { Townsfolk } from './townsfolk';
 import { Quests } from './quests';
@@ -33,7 +33,7 @@ import { CharacterLod, EmptyInstanceSkip, GpuDynamicResolution } from './core/pe
 import { cityPlaces, PLANNED } from './places';
 import { uvMaterial } from './core/materials';
 import { Forest } from './core/forest';
-import { Binds, openBindEditor, type Action } from './binds';
+import { Binds, openBindEditor, inputName, type Action } from './binds';
 import { Props, type Body } from './props';
 import { Villagers } from './villagers';
 import { Climate, rollDay, loadDay, saveDay, SEASONS, SKIES, type DayState, type Season, type Sky } from './core/climate';
@@ -50,6 +50,8 @@ import { Voice } from './voice';
 import { INTRO_IDS } from './narration';
 import { Opening } from './opening';
 import { Naval } from './naval';
+import { Interactions, type Offer, type OfferKind } from './core/interact';
+import { Traverse } from './core/traverse';
 import type { OceanTier } from './core/ocean';
 import { MusicDirector } from './music';
 import { Shrine, GuidePetals } from './shrine';
@@ -355,6 +357,7 @@ player.teleport(world.spawn.position, world.spawn.yaw);
 scene.add(player.object);
 setLoad(64, 'Haru draws his sword');
 let haru: Character | null = null;
+const parkourClips = new Set<string>();
 /** Put a camera capture's strikes on Haru (see captureMoves). Returns the slots it filled. */
 async function useCapture(name: string): Promise<string[]> {
   if (!haru) return [];
@@ -389,6 +392,11 @@ const heroReady = (HARU_V3
     try { const m = await cutMove(c.model, k, d); if (m) { c.addMove(k, m.clip); mocapMoves.set(k, m); } } catch (e) { console.warn('[eraclash3d] move', k, e); }
   }));
   console.info(`[eraclash3d] ${mocapMoves.size}/${Object.keys(HARU_MOVES).length} motion-capture strikes`);
+  // climbing, hanging, pulling up, leaping, vaulting (core/traverse.ts), from the CMU parkour takes
+  await Promise.all(Object.keys(PARKOUR_MOVES).map(async (k) => {
+    try { const clip = await cutParkour(c.model, k); if (clip) { c.addMove(k, clip); parkourClips.add(k); } } catch (e) { console.warn('[eraclash3d] parkour', k, e); }
+  }));
+  console.info(`[eraclash3d] ${parkourClips.size}/${Object.keys(PARKOUR_MOVES).length} parkour moves`);
   // ?capture=<name>: strikes recorded in the Motion Capture room (public/…/mocap/captures/<name>.bvh) replace the
   // CMU ones slot by slot, so a performance from a webcam plays on Haru.
   const cap = params.get('capture');
@@ -866,15 +874,14 @@ function strike(kind: Kind) {
 }
 // ── Grab and throw (pots, jars, crates): lift it over your head, then throw it at the raider you're locked on ──
 let held: Body | null = null, throwT = -1;
+/** The Action button (G / RB): whatever the hint shows: core/interact.ts ranks what's in reach. */
 function grabOrThrow() {
   if (!haru || mode !== 'play' || !hero.alive || throwT >= 0) return;
-  if (!held && campAction()) return;
-  if (!held && quests?.interact()) return;
-  if (!held && raftAction()) return;
   if (held) { throwHeld(); return; }
-  const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
-  const b = props.nearestGrab(player.object.position, fwd);
-  if (!b) return;
+  scanActions();
+  if (actions.press()) hintPulse();
+}
+function liftProp(b: Body) {
   props.grab(b); held = b;
   player.object.attach(b.mesh);
   b.mesh.position.set(0, 1.9, 0.1); b.mesh.quaternion.identity();
@@ -1275,7 +1282,7 @@ function press(a: Action) {
     case 'punch': case 'kick': case 'blade': strike(a); play.emit(a); break;
     case 'block': if (!hero.block) blockAt = performance.now(); hero.block = true; play.emit('block'); break;
     case 'roll': roll(); play.emit('roll'); break;
-    case 'jump': player.jump(); sfx('jump', 0.5); break;
+    case 'jump': if (traverse.jump()) break; player.jump(); sfx('jump', 0.5); break;
     case 'super': superMove(); break;
     case 'spirit': spiritBurst(); break;
     case 'sight': if (spirit.awakened) { spirit.sight = !spirit.sight; floatText(player.object.position, spirit.sight ? 'Spirit sight' : 'Spirit sight rests', '#bfe0ff'); } break;
@@ -1478,6 +1485,8 @@ function tick(rawDt: number) {
   }
   rafts.update(dt);
   naval.update(dt);
+  traverse.enabled = mode === 'play' && hero.alive && rafts.riding < 0 && !held && !player.cinematic;
+  traverse.update(dt);
   player.update(dt, camera);
   // roll: tumble the body one full turn about a pivot at hip height, tucked mid-roll
   if (haru && rollT >= 0) {
@@ -1826,6 +1835,54 @@ function campsTick(dt: number) {
   camps.update(dt, camera, leftHand ? _lh : null, pp);
   fireAudio.update(dt, camps.loudness);
 }
+// ── The Action button: everything Haru can use, recognised as he comes near, one button, one hint ──────────
+// Each system offers what it has in reach (core/interact.ts); the best offer's hint is always on screen and the
+// button does exactly that. Walls, ledges and anything solid are read from the collision world (core/traverse.ts).
+const actions = new Interactions();
+const traverse = new Traverse({
+  world: () => collision, player,
+  anim: () => haru ? { act: (n: string, sp?: number) => haru!.act(n, sp), has: (n: string) => parkourClips.has(n), busy: () => !!haru!.acting } : null,
+  sfx: (n, g = 0.6) => sfx(n as Parameters<typeof sfx>[0], g),
+});
+const PROP_NAME: Record<string, string> = { pot: 'pot', jar: 'jar', crate: 'crate', barrel: 'barrel', table: 'table' };
+actions.add({ name: 'held', offers: () => held ? { label: `Throw the ${PROP_NAME[held.kind] ?? 'load'}`, kind: 'throw', at: null, priority: 9, act: () => throwHeld() } : null });
+actions.add({ name: 'climb', offers: (p, f) => traverse.offer(p, f) });
+actions.add({ name: 'naval', offers: () => {
+  const a = naval.action(); if (!a) return null;
+  const kind: OfferKind = /alight/.test(a.label) ? 'fire' : /free/.test(a.label) ? 'free' : 'board';
+  return { label: a.label, kind, at: null, priority: 6, act: () => a.act() };
+} });
+actions.add({ name: 'quests', offers: () => quests ? quests.offers().map((o): Offer => ({ label: o.label, kind: 'use', at: o.at, reach: o.reach, priority: 5, facing: false, act: o.act })) : null });
+actions.add({ name: 'raft', offers: (p) => {
+  if (rafts.riding >= 0) return landOk ? { label: 'Step ashore', kind: 'board', at: null, priority: 4, act: () => raftAction() } : null;
+  return rafts.near(p) >= 0 ? { label: 'Board the raft', kind: 'board', at: null, priority: 4, act: () => raftAction() } : null;
+} });
+actions.add({ name: 'camps', offers: (p, f) => {
+  const o = camps.offer(p, f); if (!o) return null;
+  return { label: o.label, kind: o.kind, at: o.at, reach: o.kind === 'throw' ? 12 : 3.4, priority: 3, facing: o.kind === 'throw', act: () => campAction() };
+} });
+actions.add({ name: 'props', offers: (p, f) => {
+  if (held || player.swimming || rafts.riding >= 0) return null;
+  const b = props.nearestGrab(p, f); if (!b) return null;
+  return { label: `Lift the ${PROP_NAME[b.kind] ?? 'load'}`, kind: 'lift', at: b.mesh.position, reach: 1.9, priority: 3, act: () => liftProp(b) };   // a pot in front of him beats the wall behind it
+} });
+const ACT_ICON: Record<OfferKind, string> = { lift: '⇧', throw: '➶', fire: '🔥', torch: '🔥', free: '✂', board: '⚓', climb: '▲', use: '◆', talk: '❝', drink: '◆', open: '◆' };
+const _fwd = new THREE.Vector3();
+let lastLabel = '';
+function actionKey() {
+  return document.documentElement.classList.contains('pad') ? `<span class="ak gp gp-RB">RB</span>` : `<span class="ak">${inputName(binds.map.grab[0] ?? 'KeyG')}</span>`;
+}
+/** Find what Action would do now and put its hint on screen (every frame from questTick, and on the press). */
+function scanActions() {
+  if (!quests) return;
+  actions.enabled = mode === 'play' && hero.alive && !paused && !opening.active;
+  const o = actions.scan(player.object.position, _fwd.set(Math.sin(player.yaw), 0, Math.cos(player.yaw)));
+  const extra = traverse.note ? `<span class="ai">· ${traverse.note}</span>` : '';
+  quests.actionHint = o ? `<span class="act">${actionKey()}<span class="ai">${ACT_ICON[o.kind] ?? '◆'}</span><span>${o.label}</span>${extra}</span>` : null;
+  if (o && o.label !== lastLabel) hintPulse();
+  lastLabel = o?.label ?? '';
+}
+function hintPulse() { const el = $('qHint'); el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
 // ── The story's pulse: the shrine and camp, the Guiding Petals, Haru's calls, the adaptive score, the narrator's help ──
 let quietT = 0, wasFighting = false;
 function callGuide() {
@@ -1872,14 +1929,13 @@ function questTick(dt: number) {
   quests.note = !gateOpen && p.distanceTo(g) < 10
     ? { text: quests.get('main')?.vars.seal === 1 ? "The castle gate — show the magistrate's seal" : "The castle gate is barred — Magistrate Kuroda's seal opens it", at: world.otsu.spots.magistrate.yard }
     : null;
-  if (!quests.note) { const n = naval.prompt(); if (n) quests.note = { text: n, at: null }; }
+  // what the Action button can do is the hint (scanActions); these notes are for what it can't
+  if ((landCheckT -= dt) <= 0) { landCheckT = 0.3; landOk = rafts.riding >= 0 && !!rafts.landing(); }
   if (!quests.note) {
-    const near = rafts.riding < 0 ? rafts.near(p) : -1;
-    if ((landCheckT -= dt) <= 0) { landCheckT = 0.3; landOk = rafts.riding >= 0 && !!rafts.landing(); }
-    quests.note = rafts.riding >= 0 ? { text: landOk ? '[G] Step ashore' : 'Steer to a bank or a landing to step ashore', at: null }
-      : near >= 0 ? { text: '[G] Board the raft', at: null }
+    quests.note = rafts.riding >= 0 && !landOk ? { text: 'Steer to a bank or a landing to step ashore', at: null }
       : player.swimming ? { text: 'Swim to a landing or a low bank to climb out', at: null } : null;
   }
+  scanActions();
   if (kannuki) kannuki.visible = !gateOpen;
   if (gateOpen && gateT < 1) { gateT = Math.min(1, gateT + dt / 1.5); const k = gateT * gateT * (3 - 2 * gateT); for (const l of gateLeaves) l.rotation.y = l.userData.side * k * Math.PI * 0.46; }
 }
@@ -1909,7 +1965,7 @@ let camHold: (() => void) | null = null;
   pause(p: boolean) { setPaused(p); },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { ($('stGo') as HTMLButtonElement).disabled = false; $('stGo').click(); },
-  opening, get naval() { return naval; },
+  opening, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
   useCapture, mocapMoves,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
