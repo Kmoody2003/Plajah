@@ -72,7 +72,8 @@ export interface CoachOptions {
 }
 
 export interface Coach {
-  /** Start if this player hasn't finished/skipped this script version (or force). Returns whether it started. */
+  /** Start if this player has never finished or dismissed this game's tips (or force). Returns whether it started.
+   *  Games offer the replay in their settings (reset() + start({ force: true })) and call reset() when the player starts a new game from scratch. */
   start(opts?: { force?: boolean }): boolean;
   signal(name: string, n?: number): void;
   skip(): void;
@@ -86,6 +87,9 @@ export interface Coach {
 }
 
 const keyFor = (s: PlaythroughScript) => `plajah.pt.${s.game}.${s.version}`;
+/** Once a player finishes or dismisses a game's tips they stay gone, whatever later version of the script ships: only the game's settings
+ *  (replay) or a new game from scratch (coach.reset()) bring them back. One flag per game, not per version. */
+const gameKeyFor = (s: PlaythroughScript) => `plajah.pt.${s.game}`;
 const store = {
   get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
@@ -317,6 +321,7 @@ export function createCoach(opts: CoachOptions): Coach {
     if (skipped && idx >= 0 && idx < steps().length) track('tutorial_step', { step: steps()[idx].id, phase: 'skip', ms: Math.round(performance.now() - stepT0) });
     track('tutorial_done', { skipped, ms, at: idx >= 0 && idx < steps().length ? steps()[idx].id : 'end' });
     store.set(keyFor(script), skipped ? 'skipped' : 'done');
+    store.set(gameKeyFor(script), skipped ? 'skipped' : 'done');
     active = false; idx = -1;
     card?.classList.add('pt-hide');
     window.setTimeout(unmount, 300);
@@ -326,7 +331,7 @@ export function createCoach(opts: CoachOptions): Coach {
   return {
     start({ force = false } = {}) {
       const forced = force || (typeof location !== 'undefined' && /[?&]tutorial=1\b/.test(location.search));
-      if (active || (!forced && store.get(keyFor(script)))) return false;
+      if (active || (!forced && (store.get(keyFor(script)) || store.get(gameKeyFor(script))))) return false;
       active = true; hidden = false; mount(); poke();
       if (script.intro) {
         renderCenter(script.intro.title, script.intro.body, [
@@ -350,8 +355,8 @@ export function createCoach(opts: CoachOptions): Coach {
     setHidden(h: boolean) { hidden = h; card?.classList.toggle('pt-hide', h); },
     get active() { return active; },
     get stepId() { return active && idx >= 0 && idx < steps().length ? steps()[idx].id : null; },
-    isDone() { return !!store.get(keyFor(script)); },
-    reset() { store.del(keyFor(script)); },
+    isDone() { return !!(store.get(keyFor(script)) || store.get(gameKeyFor(script))); },
+    reset() { store.del(keyFor(script)); store.del(gameKeyFor(script)); },
     destroy() { active = false; unmount(); },
   };
 }

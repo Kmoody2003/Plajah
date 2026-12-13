@@ -214,6 +214,8 @@ import { AoPass } from './ao';
 import { RacingLine, ChevronLine } from './racingline';
 import { CSM } from 'three/addons/csm/CSM.js';
 import { PlaykitSunShadowController } from '../../../playkit/render/csmShadows';
+import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import { ProbeGrid, ProbeGridSet } from './probeGrid';
 import { GradePass, GAME_LENSES, GAME_LUTS, type GameLens } from './grade';
 import { WeatherRig, WEATHERS, worstOf, forecastText } from './weather';
 import { LensRain, LENS_RAIN_GLSL } from './lensRain';
@@ -275,6 +277,7 @@ const renderer: THREE.WebGLRenderer = (USE_WEBGPU
   ? new THREE_GPU.WebGPURenderer({
       antialias: false,
       powerPreference: requestedGpu === 'default' ? 'high-performance' : requestedGpu,
+      trackTimestamp: location.search.includes('gputime=1'),        // GPU pass timing for cost A/Bs (renderer.resolveTimestampsAsync); off for players
     })
   : new THREE.WebGLRenderer({ antialias: false, powerPreference: requestedGpu })) as unknown as THREE.WebGLRenderer;
 renderer.setPixelRatio(Math.min(devicePixelRatio, USE_WEBGPU ? 1.0 : 1.5));
@@ -296,7 +299,92 @@ const carProbe: CarProbe | null = USE_WEBGPU
   : new CarProbe(renderer);
 if (carProbe && USE_WEBGPU) carProbe.active = false;
 // north-star pillar 1 (docs/apex-elohim/north-star.md): on the high tier the probe also runs while driving. ?liveprobe=0 = the old sky-only paint (the A/B)
-let liveProbeOn = !location.search.includes('liveprobe=0');                   // regionViewer.liveProbe(on) switches it in a running page
+let liveProbeOn = !location.search.includes('liveprobe=0');
+// north-star "hero block" (docs/apex-elohim/north-star.md section 7): the high tier's daylight look, each part behind its own ?flag=0 switch.
+// light: sun-dominant (less hemi, sky IBL and SH9 GI fill); shadow: 4096 map fitted ahead of the camera; grade: neutral (no LUT, vibrance or warm curve);
+// aa: TRAA in place of FXAA; tex: world-scale PBR on city facades, sidewalks and streets.
+const HERO = {
+  light: !location.search.includes('herolight=0'), shadow: !location.search.includes('heroshadow=0'), grade: !location.search.includes('herograde=0'),
+  aa: !location.search.includes('heroaa=0'), tex: !location.search.includes('herotex=0'),
+  // lighting round (FH6 bar): cascaded sun shadows on WebGPU. Opt-in (?herocsm=1): three cascades cost ~+270 ms render CPU on the gate's
+  // CPU-bound frame and the cascades didn't draw at the hero spot yet (north-star.md section 8)
+  csm: location.search.includes('herocsm=1'),
+  // full-res sun-aware GTAO + screen-space contact shadows (under cars, kerbs, wall feet)
+  ao: !location.search.includes('heroao=0'),
+  // height fog + aerial perspective in the WebGPU post (the WebGL atmosphere pass's twin)
+  fog: !location.search.includes('herofog=0'),
+  // baked district probe grids (asset pipeline) override the live GI colours inside their blocks
+  probes: !location.search.includes('heroprobes=0'),
+  // tone map: ACES stays the default (it scored best against the SamG stills); ?herotone=agx or ?herotone=neutral to compare
+  tone: ((): 'agx' | 'neutral' | 'aces' => { const v = new URLSearchParams(location.search).get('herotone'); return v === 'agx' ? 'agx' : v === 'neutral' ? 'neutral' : 'aces'; })(),
+};
+/** WebGPU cascaded sun shadows (high tier): three cascades of 2048 over 0-420 m, the near one a few metres deep and razor sharp */
+let csmNode: CSMShadowNode | null = null;
+/** exposure trim for the hero tone map (AgX rolls off brighter values harder than ACES, so it wants a little more exposure for the same mid-grey) */
+let heroToneExp = 1;
+const _apFogCol = new THREE.Color(), _apSunCol = new THREE.Color();
+/** district probe grids: games/apex/probes/index.json lists block base names ({ "blocks": ["oldtown-455", ...] }); a missing manifest is fine */
+const probeGrids = new ProbeGridSet();
+let probeGridOn = HERO.probes;
+if (HERO.probes) {
+  const base = new URL('./probes/', location.href).href;
+  fetch(base + 'index.json').then((r) => (r.ok ? r.json() : { blocks: [] })).then((m: { blocks?: string[] }) => Promise.all((m.blocks ?? []).map((b) => ProbeGrid.load(base + b).then((g) => probeGrids.add(g)).catch((e) => console.warn('[apex] probe grid', b, e)))))
+    .catch(() => { /* no grids baked yet */ });
+}
+const _pgOne: [number, number, number] = [1, 1, 1];
+const PG_HORIZON: [number, number, number][] = [[1, 0.15, 0], [-1, 0.15, 0], [0, 0.15, 1], [0, 0.15, -1]];
+/** per GI colour: the controller's own value (base), what we last wrote, and the smoothed grid ratio */
+const pgState = ['up', 'down', 'horizon'].map(() => ({ base: new THREE.Color(), wrote: new THREE.Color(), ratio: new THREE.Color(1, 1, 1), has: false }));
+const _pgT = new THREE.Color();
+/**
+ * Inside a baked block, scale the GI controller's hemisphere colours (up, down, horizon) by grid / open-sky reference: canyons darken,
+ * sunlit streets bounce warm, the open stays as tuned. The controller doesn't rewrite these colours every frame (only while its own probe
+ * volume has probes), so keep the base we scaled from: if the uniform still holds what we wrote, the base is unchanged.
+ */
+function stepProbeGrids(dt: number, focus: THREE.Vector3): void {
+  if (!probeGrids.count) return;
+  const hit = mapMode || !probeGridOn ? null : probeGrids.at(focus.x, focus.z);
+  const u = apexLighting.uniforms, k = Math.min(1, dt * 2.5), y = focus.y + 1.8;
+  const dirs: [number, number, number][] = [[0, 1, 0], [0, -1, 0]];
+  const unis = [u.uPkGiUpper.value, u.uPkGiLower.value, u.uPkGiHorizon.value];
+  for (let i = 0; i < 3; i++) {
+    const st = pgState[i], uni = unis[i];
+    if (!st.has || !uni.equals(st.wrote)) st.base.copy(uni);         // the controller (or a tod/weather change) moved it: new base
+    if (hit) {
+      // horizon: the mean of the four horizontal compass directions (a fixed set, so the open-sky references cache)
+      const ds = i === 2 ? PG_HORIZON : [dirs[i]];
+      const e = [0, 0, 0], ref = [0, 0, 0];
+      for (const d of ds) {
+        const a = hit.grid.irradiance(focus.x, y, focus.z, d, _pgOne, _pgOne), r = hit.grid.reference(d);
+        for (let c = 0; c < 3; c++) { e[c] += a[c]; ref[c] += r[c]; }
+      }
+      const w = hit.weight;
+      _pgT.setRGB(1 + (Math.min(2, Math.max(0.2, e[0] / ref[0])) - 1) * w, 1 + (Math.min(2, Math.max(0.2, e[1] / ref[1])) - 1) * w, 1 + (Math.min(2, Math.max(0.2, e[2] / ref[2])) - 1) * w);
+    } else _pgT.setRGB(1, 1, 1);
+    st.ratio.lerp(_pgT, k);
+    uni.copy(st.base).multiply(st.ratio);
+    st.wrote.copy(uni); st.has = true;
+  }
+}
+let csmNodeTick = 0, csmNodeFov = 0, csmNodeNear = 0, csmNodeAspect = 0;
+/** the cascades redraw on the sun map's own schedule (spatialCuller): the near cascade every time, the middle one every 2nd, the far one every 4th */
+function stepCsmNode(): void {
+  if (!csmNode || !csmNode.lights.length) return;
+  if (camera.fov !== csmNodeFov || camera.near !== csmNodeNear || camera.aspect !== csmNodeAspect) {
+    csmNodeFov = camera.fov; csmNodeNear = camera.near; csmNodeAspect = camera.aspect;
+    csmNode.updateFrustums();
+  }
+  if (!sun.shadow.needsUpdate) return;
+  sun.shadow.needsUpdate = false;                     // the sun's own map is never drawn with a custom shadow node: the flag would stay up for good
+  const t = csmNodeTick++;
+  csmNode.lights.forEach((l, i) => { const sh = (l as unknown as THREE.DirectionalLight).shadow; if (i === 0 || t % (i === 1 ? 2 : 4) === 0) sh.needsUpdate = true; });
+}
+let heroGiOn = false;
+/** hero tex: metres per texture repeat for the shared facade sets, measured off the 2048 images (red brick: 11.5 courses of 75 mm in one tile) */
+const HERO_TILE_M: Record<string, number> = {
+  'red-brick': 0.9, 'weathered-brick': 0.9, 'orange-brick': 0.9, 'limestone': 1.6, 'white-marble': 1.8, 'granite': 1.6, 'terracotta': 1.2,
+  'concrete-boardformed': 2.4, 'concrete-weathered': 3.0, 'white-stucco': 2.4, 'stone-rubble': 1.6,
+};                   // regionViewer.liveProbe(on) switches it in a running page
 const PROBE_WARM = !location.search.includes('probewarm=0');                     // ?probewarm=0: no background compile (the A/B for scripts/apex-replay-look.mjs)
 if (carProbe) (window as unknown as { carProbe: CarProbe }).carProbe = carProbe;
 queueMicrotask(() => { (window as unknown as { setTod: (k: string) => void }).setTod = (k: string) => setTimeOfDay(k); });   // review hook: daylight for looking at materials
@@ -727,7 +815,7 @@ const curTod = {
   fogCol: new THREE.Color(0xc8b4a8),
   sunInt: 4.25, hemiInt: 0.88, fogNear: 8400, fogFar: 40000, exposure: 1.00, env: 0.92, nightK: 0, mistBoost: 0.24,
 };
-const _cA = new THREE.Color(), _cB = new THREE.Color(), _moonV = new THREE.Vector3();
+const _cA = new THREE.Color(), _cB = new THREE.Color(), _moonV = new THREE.Vector3(), _heroDir = new THREE.Vector3();
 
 function applyCachedPmrem(skyName: string, tx: THREE.Texture, allowGenerateNow: boolean): void {
   tx.mapping = THREE.EquirectangularReflectionMapping;
@@ -1670,6 +1758,11 @@ function buildTerrain(): void {
       shared: tslRegionCtx.shared,
       gi: tslRegionCtx.gi,
       leanMode: perfTier !== 'high',
+      // hero tex: streets and sidewalks at real-world scale with their own normal + roughness maps (the high tier's full shader only)
+      heroGround: perfTier === 'high' && HERO.tex ? {
+        asphaltNormal: loadPbr1K('ground_asphalt_dry_normal.png', false, 0x8080ff, 1024), asphaltRough: loadPbr1K('ground_asphalt_dry_roughness.png', false, 0xb8b8b8, 512),
+        paveNormal: loadPbr1K('ground_concrete_sidewalk_normal.png', false, 0x8080ff, 1024), paveRough: loadPbr1K('ground_concrete_sidewalk_roughness.png', false, 0xc8c8c8, 512),
+      } : undefined,
     });
     terrainMat = webgpuTerrainHandle.material as unknown as THREE.MeshStandardMaterial;
   } else {
@@ -3407,6 +3500,9 @@ async function buildCity(): Promise<void> {
         // on ALL tiers, deduplicated into ~18 shared canonical materials (skipping only heavy 2-tap height parallax & per-pixel GI micro-noise on mid/low iGPUs)!
         const useHeight = perfTier === 'high' ? (v4Maps?.heightMap ?? null) : null;
         const tintHex = (isHero || perfTier === 'high') ? (mat.color?.getHex() ?? 0xffffff) : 0xffffff;
+        // hero tex: shared masonry/render sets at their real-world size on the high tier (glass, metal and hero facades keep their own UVs)
+        const setName = /tex-shared-\d+-([a-z-]+)/.exec(`${mat.map.userData?.srcKey ?? ''} ${mat.map.name ?? ''} ${mat.name}`)?.[1] ?? '';
+        const worldTileM = !isHero && HERO.tex && perfTier === 'high' ? HERO_TILE_M[setName] : undefined;
         const mKey = [
           mat.map.userData?.srcKey ?? mat.map.uuid,
           mat.normalMap?.userData?.srcKey ?? '-',
@@ -3416,6 +3512,7 @@ async function buildCity(): Promise<void> {
           vtx ? 1 : 0,
           tintHex.toString(16),
           perfTier === 'high' ? 'H' : 'L',
+          worldTileM ?? '-',
         ].join('|');
         let fm = webgpuFacadeCache.get(mKey);
         if (!fm) {
@@ -3427,6 +3524,7 @@ async function buildCity(): Promise<void> {
             isHero,
             vertexColors: vtx,
             tintHex,
+            worldTileM,
             leanGi: perfTier !== 'high',
             shared: tslRegionCtx.shared,
             gi: tslRegionCtx.gi,
@@ -4277,10 +4375,14 @@ function stepWeather(dt: number): void {
   }
   w.wet = mapMode ? 0 : roadWater.wetness;
   const f = wx.flash;
+  // hero light: in daylight on the high tier the sun carries the image; the sky fill (hemi, IBL) and the SH9 GI bounce drop so shadows read
+  const heroDay = HERO.light && perfTier === 'high' && !mapMode && curTod.nightK < 0.5;
+  const hemiK = heroDay ? 0.55 : 1, envK = heroDay ? 0.62 : 1;
+  if (heroDay !== heroGiOn) { heroGiOn = heroDay; apexLighting.controller.setGiStrength(heroDay ? 0.1 : 0.22); }
   sun.intensity = curTod.sunInt * w.sun * (1 + f * 2.5) * lookTune.sun;
-  hemi.intensity = curTod.hemiInt * w.hemi * (1 + f * 1.6) * lookTune.fill;
-  renderer.toneMappingExposure = curTod.exposure + w.exposure + f * 0.45 + refLookExposure + lookTune.exposure;
-  scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * (1 + f) * lookTune.env;
+  hemi.intensity = curTod.hemiInt * w.hemi * hemiK * (1 + f * 1.6) * lookTune.fill;
+  renderer.toneMappingExposure = (curTod.exposure + w.exposure + f * 0.45 + refLookExposure + lookTune.exposure) * heroToneExp;
+  scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * envK * (1 + f) * lookTune.env;
   wetU.value = w.wet;
   const nkCloud = curTod.nightK;
   for (const l of cloudLayers) {
@@ -10003,7 +10105,7 @@ async function boot(): Promise<void> {
         bloomThreshold: 1.18,
         contrast: 1.03,
         toe: 0.015,
-        warm: 0.04,
+        warm: perfTier === 'high' && HERO.grade ? 0 : 0.04,     // hero grade: no warm curve (clean whites)
       };
       // Rebuild Apex post stage with confirmed mobile TBDR flag (1-tap fused grade + 3D LUT on Adreno 7xx/8xx; full CAS on discrete)
       const useTbdrPost = mobileProfile.gpu.tbdrPostMode === 'single-pass-lut' && !location.search.includes('post=0');
@@ -10011,6 +10113,10 @@ async function boot(): Promise<void> {
       const forcePost = location.search.includes('post=1') || location.search.includes('ssr=1');
       const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && (perfTier === 'high' || location.search.includes('ssr=1'));
       const wantPostPipeline = !location.search.includes('post=0') && (perfTier === 'high' || forcePost || useTbdrPost);
+      if (perfTier === 'high' && HERO.tone !== 'aces') {
+        renderer.toneMapping = HERO.tone === 'agx' ? THREE.AgXToneMapping : THREE.NeutralToneMapping;
+        heroToneExp = HERO.tone === 'agx' ? 1.15 : 0.92;
+      }
       webgpuPost = wantPostPipeline
         ? createPlaykitPostPipeline(
             renderer as unknown as THREE_GPU.WebGPURenderer,
@@ -10018,15 +10124,23 @@ async function boot(): Promise<void> {
             camera,
             {
               ao: perfTier === 'high' && !mobileProfile.isMobile,
+              // lighting round: full-res, sun-aware GTAO and contact shadows toward the sun; ?heroao=0 is the half-res AO over the whole frame
+              aoResolution: perfTier === 'high' && HERO.ao ? 1 : 0.5,
+              aoSunAware: perfTier === 'high' && HERO.ao,
+              contactShadow: perfTier === 'high' && !mobileProfile.isMobile && HERO.ao ? { dir: sunDir, length: 0.9, strength: 0.55 } : undefined,
+              aerial: perfTier === 'high' && HERO.fog,
               ssr: useSsr,
               ssrScale: 0.45,
-              fxaa: perfTier === 'high' && !mobileProfile.isMobile,
+              // hero aa: TRAA on the high tier (stable edges on cables, rails and foliage); ?heroaa=0 is the old FXAA
+              traa: perfTier === 'high' && !mobileProfile.isMobile && HERO.aa,
+              fxaa: perfTier === 'high' && !mobileProfile.isMobile && !HERO.aa,
               fsr1: false,
               internalScale: perfTier === 'high' ? 1.0 : renderScale,
               bloom: perfTier === 'high' && !mobileProfile.isMobile ? 'full' : false,
               lut: true,
-              lutPreset: 'era-clash-cinema',
-              lutStrength: 0.22,
+              // hero grade: neutral on the high tier (no LUT tint); ?herograde=0 is the era-clash-cinema LUT at 0.22
+              lutPreset: perfTier === 'high' && HERO.grade ? 'neutral' : 'era-clash-cinema',
+              lutStrength: perfTier === 'high' && HERO.grade ? 0 : 0.22,
               stylize: apexPostStage.stylize,
             },
           )
@@ -10718,7 +10832,7 @@ async function boot(): Promise<void> {
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -10904,6 +11018,8 @@ if (dofCbEl) {
   const save = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
   lutSel.addEventListener('change', () => { webgpuActiveLut = lutSel.value; if (gradePass) gradePass.lut = lutSel.value; syncWebGpuGrade(); save('apex.lut', lutSel.value); });
   lutAmt.addEventListener('input', () => { webgpuLutAmt = parseFloat(lutAmt.value); if (gradePass) gradePass.lutAmount = webgpuLutAmt; syncWebGpuGrade(); save('apex.lutAmt', lutAmt.value); });
+  // the first-drive tips stay off once dismissed (playkit coach); settings is the one place to bring them back
+  document.getElementById('tipsAgainBtn')?.addEventListener('click', () => { play.coach.reset(); if (driving) play.coach.start({ force: true }); else playCoachTried = false; });
   lensSel.addEventListener('change', () => { webgpuActiveLens = lensSel.value as GameLens; if (gradePass) gradePass.lens = webgpuActiveLens; save('apex.lens', lensSel.value); });
   (window as unknown as { apexGrade: unknown }).apexGrade = { set: (lut: string, lens: string, amt = 1) => { webgpuActiveLut = lut; webgpuActiveLens = lens as GameLens; webgpuLutAmt = amt; if (gradePass) { gradePass.lut = lut; gradePass.lens = lens as GameLens; gradePass.lutAmount = amt; } syncWebGpuGrade(); } };
 }
@@ -11467,6 +11583,7 @@ function frame(now: number): void {
     const wDim = Math.min(1, wx.cur.cloudDark * 0.68 + wx.cur.rain * 0.42);
     const focus = driving ? driving.pos : controls.target;
     apexLighting.update(dt, camera, focus, nk, wDim, sunDir, mapMode);
+    stepProbeGrids(dt, focus);
     const duskK = Math.max(0, Math.min(1, (0.24 - sunDir.y) * 2.6));
     const hlStrength = Math.min(1, Math.max(nk * 1.15, duskK * 0.85, wx.cur.wet * 0.72, apexLighting.controller.fogMod.interiorMix));
     const hlOn = !!driving && !mapMode && !replay.active && hlStrength > 0.12;
@@ -11523,6 +11640,14 @@ function frame(now: number): void {
     }
   }
   if (bloomPass) bloomPass.enabled = !mapMode;
+  if (webgpuPost && perfTier === 'high' && HERO.fog) {
+    // WebGPU height fog: the same density, falloff and colour as the WebGL atmosphere pass above, so both renderers haze alike
+    const w = wx.cur, fm = apexLighting.controller.fogMod;
+    _apFogCol.copy(scene.fog instanceof THREE.Fog ? scene.fog.color : skyFog);
+    if (fm.tintWeight > 0.002) _apFogCol.lerp(fm.tintColor, fm.tintWeight);
+    _apSunCol.copy(sun.color).multiplyScalar(Math.min(1.75, 0.38 + sun.intensity * 0.5) * 0.6);
+    webgpuPost.setAerial({ density: mapMode ? 0 : 0.000165 * (1 + w.fogGrey * 4.5 + w.rain * 1.4) * fm.densityMul * (cineOn ? 0.48 : 1.0), falloff: 1 / 410, color: _apFogCol, sunColor: _apSunCol, sunDir });
+  }
   {
     // water on the glass, every view: the chase / hood lens, the windscreen from the Dash and Driver seats, and the replay cameras.
     // The wind is taken across the view (it drives drops sideways) and into it (a head wind drives more rain at the glass).
@@ -11580,6 +11705,7 @@ function frame(now: number): void {
       invWidth: 1 / Math.max(1, Math.round(renderer.domElement.width * (perfTier === 'high' ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
       invHeight: 1 / Math.max(1, Math.round(renderer.domElement.height * (perfTier === 'high' ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
       sharpness: mapMode ? 0.20 : 0.46,
+      vibrance: perfTier === 'high' && HERO.grade ? 0 : 0.12,     // hero grade: no vibrance push (the reference is low-saturation)
     });
   }
   postCut = false;
@@ -11734,6 +11860,7 @@ function frame(now: number): void {
   if (USE_WEBGPU) {
     const wAny = window as unknown as { __webgpuErrLogged?: boolean; __webgpuPostDisabled?: boolean };
     try {
+      stepCsmNode();
       if (webgpuPost && fxOn && !mapMode && !wAny.__webgpuPostDisabled) {
         withSceneMatrices('once', () => webgpuPost!.render());
       } else {
