@@ -290,7 +290,20 @@ const carProbe: CarProbe | null = USE_WEBGPU
   : new CarProbe(renderer);
 if (carProbe && USE_WEBGPU) carProbe.active = false;
 // north-star pillar 1 (docs/apex-elohim/north-star.md): on the high tier the probe also runs while driving. ?liveprobe=0 = the old sky-only paint (the A/B)
-let liveProbeOn = !location.search.includes('liveprobe=0');                   // regionViewer.liveProbe(on) switches it in a running page
+let liveProbeOn = !location.search.includes('liveprobe=0');
+// north-star "hero block" (docs/apex-elohim/north-star.md section 7): the high tier's daylight look, each part behind its own ?flag=0 switch.
+// light: sun-dominant (less hemi, sky IBL and SH9 GI fill); shadow: 4096 map fitted ahead of the camera; grade: neutral (no LUT, vibrance or warm curve);
+// aa: TRAA in place of FXAA; tex: world-scale PBR on city facades, sidewalks and streets.
+const HERO = {
+  light: !location.search.includes('herolight=0'), shadow: !location.search.includes('heroshadow=0'), grade: !location.search.includes('herograde=0'),
+  aa: !location.search.includes('heroaa=0'), tex: !location.search.includes('herotex=0'),
+};
+let heroGiOn = false;
+/** hero tex: metres per texture repeat for the shared facade sets, measured off the 2048 images (red brick: 11.5 courses of 75 mm in one tile) */
+const HERO_TILE_M: Record<string, number> = {
+  'red-brick': 0.9, 'weathered-brick': 0.9, 'orange-brick': 0.9, 'limestone': 1.6, 'white-marble': 1.8, 'granite': 1.6, 'terracotta': 1.2,
+  'concrete-boardformed': 2.4, 'concrete-weathered': 3.0, 'white-stucco': 2.4, 'stone-rubble': 1.6,
+};                   // regionViewer.liveProbe(on) switches it in a running page
 const PROBE_WARM = !location.search.includes('probewarm=0');                     // ?probewarm=0: no background compile (the A/B for scripts/apex-replay-look.mjs)
 if (carProbe) (window as unknown as { carProbe: CarProbe }).carProbe = carProbe;
 queueMicrotask(() => { (window as unknown as { setTod: (k: string) => void }).setTod = (k: string) => setTimeOfDay(k); });   // review hook: daylight for looking at materials
@@ -714,7 +727,7 @@ const curTod = {
   fogCol: new THREE.Color(0xc8b4a8),
   sunInt: 4.25, hemiInt: 0.88, fogNear: 8400, fogFar: 40000, exposure: 1.00, env: 0.92, nightK: 0, mistBoost: 0.24,
 };
-const _cA = new THREE.Color(), _cB = new THREE.Color(), _moonV = new THREE.Vector3();
+const _cA = new THREE.Color(), _cB = new THREE.Color(), _moonV = new THREE.Vector3(), _heroDir = new THREE.Vector3();
 
 function applyCachedPmrem(skyName: string, tx: THREE.Texture, allowGenerateNow: boolean): void {
   tx.mapping = THREE.EquirectangularReflectionMapping;
@@ -1638,6 +1651,11 @@ function buildTerrain(): void {
       shared: tslRegionCtx.shared,
       gi: tslRegionCtx.gi,
       leanMode: perfTier !== 'high',
+      // hero tex: streets and sidewalks at real-world scale with their own normal + roughness maps (the high tier's full shader only)
+      heroGround: perfTier === 'high' && HERO.tex ? {
+        asphaltNormal: loadPbr1K('ground_asphalt_dry_normal.png', false, 0x8080ff, 1024), asphaltRough: loadPbr1K('ground_asphalt_dry_roughness.png', false, 0xb8b8b8, 512),
+        paveNormal: loadPbr1K('ground_concrete_sidewalk_normal.png', false, 0x8080ff, 1024), paveRough: loadPbr1K('ground_concrete_sidewalk_roughness.png', false, 0xc8c8c8, 512),
+      } : undefined,
     });
     terrainMat = webgpuTerrainHandle.material as unknown as THREE.MeshStandardMaterial;
   } else {
@@ -3328,6 +3346,9 @@ async function buildCity(): Promise<void> {
         // on ALL tiers, deduplicated into ~18 shared canonical materials (skipping only heavy 2-tap height parallax & per-pixel GI micro-noise on mid/low iGPUs)!
         const useHeight = perfTier === 'high' ? (v4Maps?.heightMap ?? null) : null;
         const tintHex = (isHero || perfTier === 'high') ? (mat.color?.getHex() ?? 0xffffff) : 0xffffff;
+        // hero tex: shared masonry/render sets at their real-world size on the high tier (glass, metal and hero facades keep their own UVs)
+        const setName = /tex-shared-\d+-([a-z-]+)/.exec(`${mat.map.userData?.srcKey ?? ''} ${mat.map.name ?? ''} ${mat.name}`)?.[1] ?? '';
+        const worldTileM = !isHero && HERO.tex && perfTier === 'high' ? HERO_TILE_M[setName] : undefined;
         const mKey = [
           mat.map.userData?.srcKey ?? mat.map.uuid,
           mat.normalMap?.userData?.srcKey ?? '-',
@@ -3337,6 +3358,7 @@ async function buildCity(): Promise<void> {
           vtx ? 1 : 0,
           tintHex.toString(16),
           perfTier === 'high' ? 'H' : 'L',
+          worldTileM ?? '-',
         ].join('|');
         let fm = webgpuFacadeCache.get(mKey);
         if (!fm) {
@@ -3348,6 +3370,7 @@ async function buildCity(): Promise<void> {
             isHero,
             vertexColors: vtx,
             tintHex,
+            worldTileM,
             leanGi: perfTier !== 'high',
             shared: tslRegionCtx.shared,
             gi: tslRegionCtx.gi,
@@ -4194,10 +4217,14 @@ function stepWeather(dt: number): void {
   }
   w.wet = mapMode ? 0 : roadWater.wetness;
   const f = wx.flash;
+  // hero light: in daylight on the high tier the sun carries the image; the sky fill (hemi, IBL) and the SH9 GI bounce drop so shadows read
+  const heroDay = HERO.light && perfTier === 'high' && !mapMode && curTod.nightK < 0.5;
+  const hemiK = heroDay ? 0.55 : 1, envK = heroDay ? 0.62 : 1;
+  if (heroDay !== heroGiOn) { heroGiOn = heroDay; apexLighting.controller.setGiStrength(heroDay ? 0.1 : 0.22); }
   sun.intensity = curTod.sunInt * w.sun * (1 + f * 2.5);
-  hemi.intensity = curTod.hemiInt * w.hemi * (1 + f * 1.6);
+  hemi.intensity = curTod.hemiInt * w.hemi * hemiK * (1 + f * 1.6);
   renderer.toneMappingExposure = curTod.exposure + w.exposure + f * 0.45 + refLookExposure;
-  scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * (1 + f);
+  scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * envK * (1 + f);
   wetU.value = w.wet;
   const nkCloud = curTod.nightK;
   for (const l of cloudLayers) {
@@ -9826,6 +9853,12 @@ async function boot(): Promise<void> {
         sun.shadow.map?.dispose();
         sun.shadow.map = null;
       }
+      // hero shadow: the high tier draws the sun's map at 4096 (crisp, readable shadows; the box is fitted ahead of the camera below)
+      if (perfTier === 'high' && HERO.shadow && sun.shadow.mapSize.x < 4096) {
+        sun.shadow.mapSize.set(4096, 4096);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null;
+      }
       // Throttle directional shadow map redraws via spatialCuller (every shadowStride frames) — set BOTH renderer.shadowMap AND sun.shadow.autoUpdate
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;
@@ -9842,7 +9875,7 @@ async function boot(): Promise<void> {
         bloomThreshold: 1.18,
         contrast: 1.03,
         toe: 0.015,
-        warm: 0.04,
+        warm: perfTier === 'high' && HERO.grade ? 0 : 0.04,     // hero grade: no warm curve (clean whites)
       };
       // Rebuild Apex post stage with confirmed mobile TBDR flag (1-tap fused grade + 3D LUT on Adreno 7xx/8xx; full CAS on discrete)
       const useTbdrPost = mobileProfile.gpu.tbdrPostMode === 'single-pass-lut' && !location.search.includes('post=0');
@@ -9859,13 +9892,16 @@ async function boot(): Promise<void> {
               ao: perfTier === 'high' && !mobileProfile.isMobile,
               ssr: useSsr,
               ssrScale: 0.45,
-              fxaa: perfTier === 'high' && !mobileProfile.isMobile,
+              // hero aa: TRAA on the high tier (stable edges on cables, rails and foliage); ?heroaa=0 is the old FXAA
+              traa: perfTier === 'high' && !mobileProfile.isMobile && HERO.aa,
+              fxaa: perfTier === 'high' && !mobileProfile.isMobile && !HERO.aa,
               fsr1: false,
               internalScale: perfTier === 'high' ? 1.0 : renderScale,
               bloom: perfTier === 'high' && !mobileProfile.isMobile ? 'full' : false,
               lut: true,
-              lutPreset: 'era-clash-cinema',
-              lutStrength: 0.22,
+              // hero grade: neutral on the high tier (no LUT tint); ?herograde=0 is the era-clash-cinema LUT at 0.22
+              lutPreset: perfTier === 'high' && HERO.grade ? 'neutral' : 'era-clash-cinema',
+              lutStrength: perfTier === 'high' && HERO.grade ? 0 : 0.22,
               stylize: apexPostStage.stylize,
             },
           )
@@ -10503,7 +10539,7 @@ async function boot(): Promise<void> {
   (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); cineIdx = i % cineShots.length; cineT = 1.2; };
   (window as any).vegStats = () => vegetation?.stats;
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -11170,8 +11206,12 @@ function frame(now: number): void {
   {
     const ft = driving ? driving.pos : controls.target;
     const drvSh = !csm && !!driving && !mapMode;
-    const sb = drvSh ? (USE_WEBGPU && perfTier !== 'high' ? 130 : 170) : 380;
-    let sx = ft.x, sy = ft.y, sz = ft.z;
+    const heroSh = drvSh && HERO.shadow && perfTier === 'high';
+    const sb = drvSh ? (USE_WEBGPU && perfTier !== 'high' ? 130 : heroSh ? 120 : 170) : 380;
+    // hero shadow fit: centre the box 0.45 of its half-size ahead of the camera along its view, so the 240 m box covers what is on screen, not what is behind
+    let fx = ft.x, fz = ft.z;
+    if (heroSh) { camera.getWorldDirection(_heroDir); const k = Math.hypot(_heroDir.x, _heroDir.z) || 1; fx += (_heroDir.x / k) * sb * 0.45; fz += (_heroDir.z / k) * sb * 0.45; }
+    let sx = fx, sy = ft.y, sz = fz;
     if (drvSh) {
       // Lock directional shadow frustum center to the shadow-map texel grid in sun-light space so building shadows glide silky-smooth with zero stepping or crawling!
       const mapRes = sun.shadow.mapSize.x || 2048;
@@ -11185,9 +11225,9 @@ function frame(now: number): void {
       const ux = sunDir.y * rz - sunDir.z * ry;
       const uy = sunDir.z * rx - sunDir.x * rz;
       const uz = sunDir.x * ry - sunDir.y * rx;
-      const pR = Math.round((ft.x * rx + ft.y * ry + ft.z * rz) / texelWorld) * texelWorld;
-      const pU = Math.round((ft.x * ux + ft.y * uy + ft.z * uz) / texelWorld) * texelWorld;
-      const pD = ft.x * sunDir.x + ft.y * sunDir.y + ft.z * sunDir.z;
+      const pR = Math.round((fx * rx + ft.y * ry + fz * rz) / texelWorld) * texelWorld;
+      const pU = Math.round((fx * ux + ft.y * uy + fz * uz) / texelWorld) * texelWorld;
+      const pD = fx * sunDir.x + ft.y * sunDir.y + fz * sunDir.z;
       sx = rx * pR + ux * pU + sunDir.x * pD;
       sy = ry * pR + uy * pU + sunDir.y * pD;
       sz = rz * pR + uz * pU + sunDir.z * pD;
@@ -11365,6 +11405,7 @@ function frame(now: number): void {
       invWidth: 1 / Math.max(1, Math.round(renderer.domElement.width * (perfTier === 'high' ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
       invHeight: 1 / Math.max(1, Math.round(renderer.domElement.height * (perfTier === 'high' ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
       sharpness: mapMode ? 0.20 : 0.46,
+      vibrance: perfTier === 'high' && HERO.grade ? 0 : 0.12,     // hero grade: no vibrance push (the reference is low-saturation)
     });
   }
   postCut = false;

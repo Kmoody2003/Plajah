@@ -40,6 +40,8 @@ export function autumnLeaf(x: number, z: number, r: number): number | undefined 
   return AUTUMN_LEAF[Math.floor(r * 97) % AUTUMN_LEAF.length];
 }
 
+/** the hero block's car: where it stands and a point it faces (regionViewer.freeAt(p, q)) */
+export const HERO_BLOCK_CAR = { p: [7016.7, -7.6], q: [7009.1, 10.9] };
 export const REF_SCENES: RefScene[] = [
   // the reference framing: downstream on the right bank, 7 m up, back up the creek at the bridge with the road leaving it to the right
   { n: 1, id: 'covered-bridge', name: 'Covered bridge, misty river', cam: [BRIDGE.at.x + 29, 10, BRIDGE.at.z - 41], at: [BRIDGE.at.x, 3, BRIDGE.at.z], rel: true, look: { tod: 'morning', weather: 'overcast', exposure: 0.6 } },
@@ -53,6 +55,11 @@ export const REF_SCENES: RefScene[] = [
   { n: 9, id: 'cliff-road', name: 'Coast cliff road', cam: [-5396, 30, 1549], at: [-5068, 3, 1524], rel: true },
   { n: 10, id: 'industrial-circuit', name: 'Industrial street circuit', cam: [3700, 3, 215], at: [4050, 2, 215], rel: true },
   { n: 11, id: 'tunnel-exit', name: 'Tunnel exit', cam: [-5430, 2.5, 735], at: [-5367, 3, 941], rel: true },
+  // the hero block (north-star.md section 7): Leverette St x Trumbull St, the Ironport main-street 4-way stop with brick storefronts on its corners,
+  // judged at clear noon against SamG's city clip. The car waits in the right lane of Leverette's south approach (HERO_BLOCK_CAR, for
+  // regionViewer.freeAt) and the camera sits 9 m behind and 4.8 m above it, as in a chase view, looking north-north-west: the noon sun is
+  // front-left, so shadows fall back toward the camera and the street faces are lit (from the north approach the facades faced away from it).
+  { n: 12, id: 'hero-block', name: 'Hero block: Leverette x Trumbull 4-way stop', cam: [7020.1, 4.8, -15.9], at: [7007.2, 1.2, 15.6], rel: true, look: { tod: 'clear', weather: 'clear' } },
 ];
 
 export interface RefDressing { group: THREE.Group; update: (t: number) => void; counts: Record<string, number> }

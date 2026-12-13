@@ -390,6 +390,64 @@ All numbers in this section are on real WebGPU on the RTX 4070 (adapter "nvidia 
   4. **Curve-sign atlas:** −25 draws.
   5. **`RenderBundle`s** for static districts.
 
+## 7. Hero block: one intersection held to SamG's city clip (2026-12-12)
+
+The bar: SamG's three.js/WebGPU city clip, a sunny intersection with brick and stone faces, crisp sun shadows, soft sky fill and a neutral grade.
+It's a quality bar only, so no assets were taken from it. Reference stills are f005, f065 and f095 (city) in the untracked `north-star-ref/samg/`.
+
+**Spot:** refScenes #12 `hero-block`, Leverette x Trumbull 4-way stop (centre 7010.8, 11.6).
+- The car waits on the south approach (`HERO_BLOCK_CAR`, use `regionViewer.freeAt(p, q)`) with a chase camera looking NNW.
+- At noon the sun is front-left, so shadows fall toward the camera and the facades are lit.
+- The first spot (north approach) had the sun behind the camera, so every shadow fell out of view. That looked like "no shadows"; shadows were rendering all along.
+
+### What changed (high tier only; each switch `=0` brings back the old path)
+
+| Switch | Change |
+|---|---|
+| `?herolight=0` | Sun-dominant clear day: hemi ×0.55, environment ×0.62, Playkit SH9 GI 0.22 → 0.10, so the sun and sky multipliers drive the image. |
+| `?heroshadow=0` | Sun shadow map 4096 (was 2048). The fit box shrinks to ±120 m (was 170) and leans 0.45·box ahead of the camera along the view, so the texels land where you look. Texel snapping is kept. |
+| `?herograde=0` | Neutral grade: the era-clash-cinema LUT (0.22) becomes neutral at 0; `look.warm` 0.04 → 0; vibrance 0.12 → 0. |
+| `?heroaa=0` | TRAA replaces FXAA. |
+| `?herotex=0` | World-space tiled PBR at real scale, from our own library. Facade sets (brick 0.9 m, limestone 1.6 m, concrete 2.4–3 m, …) use world UVs and a world-space normal frame (no tangents needed). Ground: asphalt 2 m and sidewalk 6.8 m tiles with our asphalt/sidewalk normal and roughness maps, faded out past 60–220 m. |
+
+### Score (apex-tone vs f005 / f065 / f095, same spot, 1080p)
+
+| | f005 | f065 | f095 | Saturation | 
+|---|---|---|---|---|
+| Before (all five `=0`) | 53 | 81 | 59 | 0.202 |
+| After (all on) | **64** | **85** | **72** | 0.202 |
+
+- The reference sits at saturation 0.24–0.25 and Apex at about 0.20 either way. So "neutral grade" here meant clean whites and no warm cast, not lower saturation; the score moves on contrast and black/white points.
+- Side by side: `north-star-ref/hero/before-after.jpg` (local and untracked, like the refs; top before, bottom after).
+
+### Eye checks
+
+- **Better:** the asphalt cracks are finer, the sidewalk slabs read at real size, the shadow edges under the awning are crisp, and whites are cleaner.
+- **Still short of the bar:**
+  - Shadow fill is too blue (the reference is neutral grey).
+  - There's no contact AO under cars and kerbs.
+  - Traffic cars at this distance are blobby low LODs.
+  - The dark commercial block on the right has thin, synthetic facades.
+- Facade texel density was already close to real on the brick houses, so `herotex` mostly shows on the ground and the commercial walls.
+
+### Cost
+
+Not measured yet: the machine was loaded during these runs, with frame medians of 300–2,900 ms per page.
+- The draw count barely moves (5,123 → 5,299; the extra draws are TRAA's velocity pass).
+- Expected costs from the passes:
+  - TRAA: one full-screen resolve plus a velocity target.
+  - 4096 shadows: 4× the shadow-map memory; shadow-pass fill rises, its draw count doesn't.
+  - `herotex`: 2–4 extra texture taps per facade and ground pixel.
+- Measure with alternating in-page A/B on an idle machine before turning these on for everyone.
+
+### Scaling the look across the map: impostors
+
+The hero look holds within about 200 m. Past that, the draw budget can't hold full-detail buildings and trees, so:
+- **Buildings:** an octahedral impostor per city building class (8×8 views, albedo + normal + depth atlas) baked in the Playkit pipeline. Past ~350 m, swap in one instanced quad per building. That's one draw per atlas for the whole skyline instead of ~1 draw per building.
+- **Trees:** the same for each species in services/vegetation, past ~150 m. Cross-fade with dithered alpha so nothing pops.
+- **Lighting:** the impostors take the same sun and sky (normal atlas), so the grade and shadows still match up close. Far shadows come from a low-res cascade or the baked AO only.
+- **Asset session's procedural block:** `?assetblock=1` on `claude/great-goldberg-bc46ac` (51 buildings in 10 draws) is the source for those impostor bakes. It's also the way to give this corner real brick storefronts.
+
 ## How to re-run
 
 ```

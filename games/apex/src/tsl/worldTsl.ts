@@ -21,7 +21,7 @@ import * as THREE from 'three/webgpu';
 import {
   abs, asin, atan, attribute, cameraPosition, cameraViewMatrix, clamp, color as tslColor, cos, directionToFaceDirection, dot, exp, float, floor, fract,
   instanceIndex, length, luminance, max, min, mix, modelWorldMatrix, mx_fractal_noise_float,
-  normalLocal, normalView, normalViewGeometry, normalWorld, normalize, positionGeometry, positionLocal, positionView,
+  normalLocal, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, normalize, positionGeometry, positionLocal, positionView,
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, sqrt, step,
   texture as tslTexture, transformNormalToView, uniform, uniformArray, uv, vec2, vec3, vec4, vertexColor,
 } from 'three/tsl';
@@ -1114,6 +1114,9 @@ export interface ApexIronportTerrainTslOptions {
   gi?: PlaykitGiUniforms;
   /** Lean iGPU shader: cuts 23 procedural noise calls -> 4 while sampling real tiled grass/forest/asphalt/pave textures! */
   leanMode?: boolean;
+  /** hero tex (north-star.md section 7, full shader only): streets and sidewalks at real-world scale (asphalt 2 m, 4 slabs of 1.7 m)
+   *  with their own normal and roughness maps. Omit for the old colour-only tiling. */
+  heroGround?: { asphaltNormal: THREE.Texture; asphaltRough: THREE.Texture; paveNormal: THREE.Texture; paveRough: THREE.Texture };
 }
 
 export interface ApexIronportTerrainTslHandle {
@@ -1354,7 +1357,10 @@ export function createApexIronportTerrainTslMaterial(
   const slabF = fract(wp.xz.div(1.7));
   const joint = float(1.0).sub(smoothstep(float(0.0), float(0.045), min(min(slabF.x, float(1.0).sub(slabF.x)), min(slabF.y, float(1.0).sub(slabF.y)))));
   const stain = float(0.84).add(tslNoise2(wp.xz.div(9.5)).mul(0.24));
-  const paveTile = tslTexture(opts.paveMap, wp.xz.div(1.7)).rgb
+  const HG = opts.heroGround;
+  // hero tex: one sidewalk texture (4 x 4 slabs) per 6.8 m so its joints fall on the 1.7 m joint grid; asphalt aggregate at 2 m, its crack layer at 9 m
+  const paveUv = wp.xz.div(HG ? 6.8 : 1.7), asphUv = wp.xz.div(HG ? 2.0 : 3.2);
+  const paveTile = tslTexture(opts.paveMap, paveUv).rgb
     .mul(float(0.84).add(tslHash21(floor(wp.xz.div(1.7))).mul(0.20)))
     .mul(stain)
     .mul(float(1.0).sub(joint.mul(0.28).mul(float(1.0).sub(smoothstep(float(25.0), float(85.0), camD)))));
@@ -1365,8 +1371,8 @@ export function createApexIronportTerrainTslMaterial(
     .mul(float(0.88).add(tslNoise2(wp.xz.div(3.1)).mul(0.20)));
   col = mix(col, kerbCol, kerb);
 
-  const a1 = tslTexture(opts.asphaltMap, wp.xz.div(3.2)).rgb;
-  const a2 = tslTexture(opts.asphaltMap, wp.xz.div(12.5).add(0.37)).rgb;
+  const a1 = tslTexture(opts.asphaltMap, asphUv).rgb;
+  const a2 = tslTexture(opts.asphaltMap, wp.xz.div(HG ? 9.0 : 12.5).add(0.37)).rgb;
   const cellN = tslHash21(floor(wp.xz.div(6.0)));
   const cellM = tslHash21(floor(wp.xz.div(23.0)));
   const asph = mix(a1, a1.mul(float(0.55).add(a2.mul(0.9))), 0.55)
@@ -1384,7 +1390,20 @@ export function createApexIronportTerrainTslMaterial(
   const rockR = mix(float(0.94), float(0.56), fissure.mul(float(0.35).add(blot.mul(0.65)))).mul(float(1.0).sub(uWet.mul(0.52)));
   let rough = mix(float(0.94), rockR, rockAmt);
   rough = mix(rough, float(0.45), snowMask);
-  rough = mix(rough, float(0.84), road);
+  if (HG) {
+    // hero tex: roughness from the maps (asphalt 0.72-0.95, concrete 0.8-0.95) and a world-frame normal on streets and sidewalks (flat ground: u = x, v = z)
+    rough = mix(rough, mix(float(0.70), float(0.96), tslTexture(HG.paveRough, paveUv).r), walk);
+    rough = mix(rough, mix(float(0.70), float(0.97), tslTexture(HG.asphaltRough, asphUv).r), road);
+    const nA = tslTexture(HG.asphaltNormal, asphUv).rgb.mul(2.0).sub(1.0), nP = tslTexture(HG.paveNormal, paveUv).rgb.mul(2.0).sub(1.0);
+    const tn = mix(mix(vec3(0.0, 0.0, 1.0), nP, walk), nA, road);
+    // only streets and sidewalks, only near (the maps alias far away); everywhere else the geometry normal, untouched
+    const k = clamp(road.add(walk), 0.0, 1.0).mul(float(1.0).sub(smoothstep(float(60.0), float(220.0), camD)));
+    const nG = normalWorldGeometry;
+    const nW = normalize(nG.add(vec3(tn.x, float(0.0), tn.y).mul(k)));
+    mat.normalNode = nW.transformDirection(cameraViewMatrix);
+  } else {
+    rough = mix(rough, float(0.84), road);
+  }
   rough = mix(rough, float(0.42), gWet);
   rough = mix(rough, float(0.05), gPud);
 
