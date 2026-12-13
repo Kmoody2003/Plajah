@@ -20,7 +20,7 @@ import {
   meshField, bodyField, settleOnField, relaxMesh, compact, humanSkinWeights, bakeCorrective, nearestOnBody, neighbours,
   type BodyMesh, type CorrectiveSpec,
 } from '../../services/argilla/creature/humanFinish';
-import { buildKit, kitPieces, quatFromBasis, unitBox, tube, MeshBuilder, type Wardrobe } from '../../services/argilla/creature/wardrobe';
+import { buildKit, kitPieces, quatFromBasis, unitBox, tube, plate, MeshBuilder, PIECES, type Wardrobe, type Covers } from '../../services/argilla/creature/wardrobe';
 import { PNG } from 'pngjs';
 import { ear } from '../../services/argilla/creature/ears';
 import { hiltInSaya, merged, mirroredZ } from '../../services/argilla/creature/koshirae';
@@ -33,7 +33,7 @@ import { spec, WORK_DIR, dataFile, portraitLandmarks, flatLayPieceDir } from './
 import { flatLayPaint } from './forgeKitPaint';
 import { fitFaceToArt, paintHeadFromSheet, HARU_SHEET, loadHeadWarp, headWarpMap, warpField, HEAD_WARP_FILE } from './forgeFaceFit';
 import { CANONICAL_INDICES } from '../../services/vtuber/rigBuilder/canonicalFace';
-import { fitScalp, ponytail, locs, braids, strandAtlas, hairlineAt } from '../../services/argilla/creature/hairSystem';
+import { fitScalp, ponytail, locs, braids, cropped, shaved, beard, strandAtlas, hairlineAt } from '../../services/argilla/creature/hairSystem';
 import * as THREE from 'three';
 import { buildArkitShapes, ARKIT_SHAPES } from '../../services/vtuber/rigBuilder/arkitShapes';
 import { transferFace } from '../../services/vtuber/rigBuilder/transferFace';
@@ -178,7 +178,16 @@ async function main() {
     ? locs(scalp, { headBone: 'Head', snap, count: spec.hair?.count, length: spec.hair?.length })
     : hairStyle === 'braids'
       ? braids(scalp, { headBone: 'Head', snap, count: spec.hair?.count, frontPlaits: spec.hair?.frontPlaits, backLength: spec.hair?.length, crown: spec.hair?.crown })
-      : ponytail(scalp, { headBone: 'Head', columns: HAIR_COLUMNS, snap, density: spec.hair?.density });
+      : hairStyle === 'cropped'
+        ? cropped(scalp, { headBone: 'Head', columns: HAIR_COLUMNS, snap, length: spec.hair?.length, density: spec.hair?.density, sweep: spec.hair?.sweep, hairline: spec.hair?.hairline })
+        : hairStyle === 'shaved'
+          ? shaved()
+          : ponytail(scalp, { headBone: 'Head', columns: HAIR_COLUMNS, snap, density: spec.hair?.density });
+  // strand-card styles share the hairCards material and its atlas; locs and braids are solid geometry
+  const cardHair = hairStyle === 'ponytail' || hairStyle === 'cropped';
+  // facial hair (spec.beard): cards rooted on the face's landmarks, sharing the strand atlas
+  const facial = spec.beard ? beard(anatomy.face, { headBone: 'Head', columns: HAIR_COLUMNS, snap, style: spec.beard.style, length: spec.beard.length, density: spec.beard.density, moustache: spec.beard.moustache }) : null;
+  if (facial) { kit.bones.push(...facial.bones); kit.springs.push(...facial.springs); log(`beard: ${spec.beard!.style}, ${facial.guides} cards`); }
   // ears (the canonical face has none): on the side of the head, top at the brow, a little behind the head's middle
   const ears = new MeshBuilder();
   for (const sx of [1, -1]) {
@@ -210,11 +219,12 @@ async function main() {
     kit.bones.push(...sayaRig.bones);
     kit.springs.push(...sayaRig.springs);
   }
-  log(`arms: ${sword ? `${sword.label} (${sword.why}), nagasa ${sword.dims.nagasa} m, tsuka ${sword.dims.tsuka} m, ${sword.features.bohi ? 'bo-hi, ' : ''}${sword.features.hamon} hamon` : 'no context: the codex typical uchigatana'}${armsNotes.length ? `; ${armsNotes.join('; ')}` : ''}`);
+  log(`arms: ${!wears('katana') ? 'no katana worn (the arms are hand-socket pieces)' : sword ? `${sword.label} (${sword.why}), nagasa ${sword.dims.nagasa} m, tsuka ${sword.dims.tsuka} m, ${sword.features.bohi ? 'bo-hi, ' : ''}${sword.features.hamon} hamon` : 'no context: the codex typical uchigatana'}${armsNotes.length ? `; ${armsNotes.join('; ')}` : ''}`);
   const boneNames = [...HUMAN_JOINTS, ...kit.bones.map((b) => b.name)];
   const boneIndex = new Map(boneNames.map((n, i) => [n, i] as const));
 
   // garments cut from the body itself: they inherit its weights and correctives exactly
+  const KH = (spec.body.height ?? 1.74) / 1.74;
   const dominant = (v: number) => HUMAN_JOINTS[skin.skinIndex[v * 4]] as string;
   const P = (v: number): Vec3 => [body.positions[v * 3], body.positions[v * 3 + 1], body.positions[v * 3 + 2]];
   // the kosode's V-neck shows the chest in front; a jerkin over a stand-collar shirt covers it to the neck
@@ -231,20 +241,45 @@ async function main() {
     trousers: (v) => { const b = dominant(v); return /UpLeg$/.test(b) || (/^(Left|Right)Leg$/.test(b) && P(v)[1] >= 0.5) || (b === 'Hips' && P(v)[1] < 1.0); },
     boots: (v) => /^(Left|Right)(Foot|ToeBase)$/.test(dominant(v)) || (/^(Left|Right)Leg$/.test(dominant(v)) && P(v)[1] < 0.5),
     gloves: (v) => /^(Left|Right)Hand/.test(dominant(v)) || /^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)/.test(dominant(v)),
+    // warrior kits: wraps on the shins, cloth shoes, steel gauntlets and sabatons, mail sleeves to the elbow
+    wraps: (v) => /^(Left|Right)Leg$/.test(dominant(v)) && P(v)[1] < 0.47 * KH && P(v)[1] > 0.1 * KH,
+    shoes: (v) => /^(Left|Right)(Foot|ToeBase)$/.test(dominant(v)) || (/^(Left|Right)Leg$/.test(dominant(v)) && P(v)[1] <= 0.1 * KH),
+    gauntlet: (v) => /^(Left|Right)Hand/.test(dominant(v)),
+    sabaton: (v) => /^(Left|Right)(Foot|ToeBase)$/.test(dominant(v)) || (/^(Left|Right)Leg$/.test(dominant(v)) && P(v)[1] < 0.1 * KH),
+    mailSleeve: (v) => /^(Left|Right)(Arm|ArmTwist)$/.test(dominant(v)),
   };
   /** Which piece each body-cut garment belongs to: cut only if the character wears it. */
-  const CUT_BY: Record<string, string> = { kosode: 'kosode', koteCloth: 'kote', kyahan: 'suneate', tabi: 'tabi', shirt: 'shirt', trousers: 'trousers', boots: 'boots', gloves: 'gloves' };
+  const CUT_BY: Record<string, string> = { kosode: 'kosode', koteCloth: 'kote', kyahan: 'suneate', tabi: 'tabi', shirt: 'shirt', trousers: 'trousers', boots: 'boots', gloves: 'gloves',
+    wraps: 'legWraps', shoes: 'clothShoes', gauntlet: 'gauntlets', sabaton: 'sabatons', mailSleeve: 'mailShirt' };
   const regions = Object.fromEntries(Object.entries(allRegions).filter(([k]) => wears(CUT_BY[k])));
-  const OFFSET: Record<string, number> = { kosode: 0.009, koteCloth: 0.0075, kyahan: 0.03, tabi: 0.0035, shirt: 0.007, trousers: 0.009, boots: 0.016, gloves: 0.003 };
-  const offsetPieces = Object.fromEntries(Object.entries(regions).map(([name, sel]) => [name, cutOffset(body, skin, correctives, sel, OFFSET[name])]));
+  const OFFSET: Record<string, number> = { kosode: 0.009, koteCloth: 0.0075, kyahan: 0.03, tabi: 0.0035, shirt: 0.007, trousers: 0.009, boots: 0.016, gloves: 0.003,
+    wraps: 0.016, shoes: 0.006, gauntlet: 0.007, sabaton: 0.012, mailSleeve: 0.012 };
+  // footwear is a shell over the foot, not over each toe: closed shoes get a toe box (the toes smoothed into one cap)
+  const TOE_BOX: Record<string, number> = { boots: 1, shoes: 1, sabaton: 1 };
+  const toeAt = (['Left', 'Right'] as const).map((sd) => anatomy.byName[`${sd}ToeBase`]);
+  const toeWeight = (q: Vec3) => {
+    let w = 0;
+    for (const t of toeAt) {
+      const d = Math.hypot(q[0] - t.at[0], q[1] - t.at[1], q[2] - t.at[2]);
+      w = Math.max(w, Math.min(1, Math.max(0, (0.11 * KH - d) / (0.04 * KH))));
+    }
+    return w;
+  };
+  const offsetPieces = Object.fromEntries(Object.entries(regions).map(([name, sel]) => [name, cutOffset(body, skin, correctives, sel, OFFSET[name], TOE_BOX[name] ? toeWeight : undefined)]));
   log(`body-cut garments: ${Object.entries(offsetPieces).map(([k, p]) => `${k} ${p.mesh.positions.length / 3}`).join(', ')}`);
 
   // the body under the clothes is never seen: drop it (fewer triangles, nothing to poke through); what nothing covers
   // (a bare forearm, a shin with no greave) stays
+  /** Whether any worn piece declares it hides this part of the body (wardrobe PIECES[..].covers). */
+  const covers = (part: Covers) => pieces.some((pc) => PIECES[pc]?.covers?.includes(part));
   const covered = (v: number) => {
     const p = P(v), b = dominant(v);
     if (Object.values(regions).some((sel) => sel(v))) return true;
-    if (/^(Hips|Spine|Spine1|Spine2)$/.test(b) && (wears('kosode') || wears('do') || wears('jerkin'))) return true;
+    if (/^(Hips|Spine|Spine1|Spine2)$/.test(b) && (wears('kosode') || wears('do') || wears('jerkin') || covers('torso'))) return true;
+    if (/^(Left|Right)(Arm|ArmTwist|ForeArm|ForeArmTwist)$/.test(b) && covers('arms')) return true;
+    if (/^(Left|Right)(Arm|ArmTwist)$/.test(b) && covers('upperArms')) return true;
+    if (/UpLeg$/.test(b) && covers('thighs')) return true;
+    if (/(Left|Right)Leg$/.test(b) && covers('shins') && p[1] > 0.08 * KH) return true;
     if (/UpLeg$/.test(b) && wears('hakama')) return true;
     if (/(Left|Right)Leg$/.test(b) && wears('hakama') && p[1] > (armourFit.hakGather ?? 0.47) - 0.02) return true;
     if (/(Arm|ArmTwist)$/.test(b) && /^(Left|Right)Arm/.test(b) && (wears('kosode') || wears('kote'))) return true;
@@ -277,7 +312,8 @@ async function main() {
   const armourPrims: GPrim[] = [];
   for (const [mat, mb] of kit.armour) armourPrims.push(rigidPrim(mb, boneIndex, mat, 0));
   // ponytail: strand cards + a silk cord; locs: solid locs + gold cuffs
-  armourPrims.push(rigidPrim(hair.mesh, boneIndex, hairStyle === 'ponytail' ? 'hairCards' : 'hair', 0), rigidPrim(hair.cord, boneIndex, hairStyle === 'ponytail' ? 'silk' : 'gold', 0), rigidPrim(ears, boneIndex, 'skin', 0));
+  armourPrims.push(rigidPrim(hair.mesh, boneIndex, cardHair ? 'hairCards' : 'hair', 0), rigidPrim(hair.cord, boneIndex, hairStyle === 'ponytail' ? 'silk' : 'gold', 0), rigidPrim(ears, boneIndex, 'skin', 0));
+  if (facial) armourPrims.push(rigidPrim(facial.mesh, boneIndex, 'hairCards', 0));
   if (sayaRig) armourPrims.push(rigidPrim(sayaRig.cord, boneIndex, 'sageo', 0));
   log(`armour: ${armourPrims.reduce((n, p) => n + p.positions.length / 3, 0)} verts in ${armourPrims.length} primitives`);
 
@@ -295,6 +331,8 @@ async function main() {
   const sockets: ForgeSocket[] = kit.sockets.filter((s) => s.name !== 'socket_obi_wakizashi' || process.env.FORGE_WAKIZASHI === '1').map((s) => {
     const z = cross(s.x, s.y);
     const meshes: ForgeSocket['meshes'] = [];
+    if (s.name === 'socket_hand_R' && wears('axe')) meshes.push({ name: 'axe', prims: localPrims(beardedAxe()), markers: [{ name: 'blade_base', at: [0, 0, 0] }, { name: 'blade_tip', at: [0, AXE.length - 0.1, 0.09] }] });
+    if (s.name === 'socket_hand_R' && wears('longsword')) meshes.push({ name: 'longsword', prims: localPrims(longsword()), markers: [{ name: 'blade_base', at: [0, LONGSWORD.grip, 0] }, { name: 'blade_tip', at: [0, LONGSWORD.grip + LONGSWORD.blade, 0] }] });
     if (s.name === 'socket_hand_R' && wears('quillStaff')) meshes.push({ name: 'quill_staff', prims: localPrims(quillStaff()), markers: [{ name: 'staff_base', at: [0, 0, 0] }, { name: 'staff_tip', at: [0, STAFF.length, 0] }] });
     if (s.name === 'socket_hand_R' && wears('katana')) meshes.push({ name: 'katana', at: [0, 0.05, 0], prims: localPrims(merged(koshirae.blade, koshirae.hilt)), markers: [{ name: 'katana_base', at: koshirae.base }, { name: 'katana_tip', at: koshirae.tip }] });
     if (s.name === 'socket_obi_katana' && worn) {
@@ -666,7 +704,7 @@ function boxUv(p: Float32Array, n: Float32Array) {
 }
 
 /** A garment cut from the body's own surface and pushed out along its normals. */
-function cutOffset(body: BodyMesh, skin: Skin, morphs: Float32Array[], select: (v: number) => boolean, offset: number) {
+function cutOffset(body: BodyMesh, skin: Skin, morphs: Float32Array[], select: (v: number) => boolean, offset: number, smoothBy?: (p: Vec3) => number) {
   const tris: number[] = [];
   for (let i = 0; i < body.indices.length; i += 3) {
     const a = body.indices[i], b = body.indices[i + 1], c = body.indices[i + 2];
@@ -675,7 +713,40 @@ function cutOffset(body: BodyMesh, skin: Skin, morphs: Float32Array[], select: (
   const cut = compact({ ...body, indices: new Uint32Array(tris) }, [skinToFloat(skin), ...morphs]);
   const m = cut.mesh;
   for (let v = 0; v < m.positions.length; v += 3) for (let k = 0; k < 3; k++) m.positions[v + k] += m.normals[v + k] * offset;
+  if (smoothBy) smoothShell(m, smoothBy);
   return { mesh: m, skin: floatToSkin(cut.extra[0]), morphs: cut.extra.slice(1) };
+}
+
+/** Taubin-smooth a cut shell where `by` says (0..1), e.g. the toes under a shoe's toe box, then refresh its normals. */
+function smoothShell(m: BodyMesh, by: (p: Vec3) => number, passes = 24) {
+  const n = m.positions.length / 3, nb = neighbours(m.indices, n);
+  const w = Float32Array.from({ length: n }, (_, v) => by([m.positions[v * 3], m.positions[v * 3 + 1], m.positions[v * 3 + 2]]));
+  const step = (f: number) => {
+    const next = m.positions.slice();
+    for (let v = 0; v < n; v++) {
+      if (!w[v] || !nb[v].length) continue;
+      for (let k = 0; k < 3; k++) {
+        let a = 0; for (const o of nb[v]) a += m.positions[o * 3 + k];
+        next[v * 3 + k] += f * w[v] * (a / nb[v].length - m.positions[v * 3 + k]);
+      }
+    }
+    m.positions.set(next);
+  };
+  for (let i = 0; i < passes; i++) { step(0.6); step(-0.63); }
+  const nor = new Float32Array(n * 3), P = m.positions;
+  for (let i = 0; i < m.indices.length; i += 3) {
+    const a = m.indices[i] * 3, b = m.indices[i + 1] * 3, c = m.indices[i + 2] * 3;
+    const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+    const f = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    for (const x of [a, b, c]) for (let k = 0; k < 3; k++) nor[x + k] += f[k];
+  }
+  for (let v = 0; v < n; v++) {
+    if (!w[v]) continue;   // only where it moved: the rest keeps the body's own (seam-matched) normals
+    const l = Math.hypot(nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]) || 1;
+    // the same side as the body's normal there, whatever the winding
+    const sgn = nor[v * 3] * m.normals[v * 3] + nor[v * 3 + 1] * m.normals[v * 3 + 1] + nor[v * 3 + 2] * m.normals[v * 3 + 2] < 0 ? -1 : 1;
+    for (let k = 0; k < 3; k++) m.normals[v * 3 + k] = (sgn * nor[v * 3 + k]) / l;
+  }
 }
 
 /** Skin a cloth piece: nearest body vertex's weights and correctives, smoothed over the cloth, then the chains. */
@@ -772,6 +843,47 @@ function quillStaff(): Map<string, MeshBuilder> {
   };
   vane(quill, 0.06, 0); vane(glow, 0.024, 0.002); vane(glow, 0.024, -0.002);
   return new Map([['staffWood', wood], ['brass', brass], ['quill', quill], ['quillGlow', glow]]);
+}
+
+/**
+ * A bearded axe (the raider sheet's: a long-bearded iron head on an ash haft), built from the grip (local y = 0, the
+ * hand's socket) up the haft: 0.12 m of haft below the hand, the head at the top, its edge forward (+z).
+ */
+export const AXE = { length: 0.78, below: 0.12 };
+function beardedAxe(): Map<string, MeshBuilder> {
+  const wood = new MeshBuilder(), iron = new MeshBuilder(), B = 'socket', top = AXE.length - AXE.below;
+  tube(wood, [[0, -AXE.below, 0], [0, top + 0.03, 0]], (t) => 0.0155 - 0.003 * t, 8, B);
+  // the head: an eye round the haft, a neck, and a blade that sweeps down into a long beard
+  tube(iron, [[0, top - 0.06, 0], [0, top + 0.02, 0]], 0.022, 10, B);
+  const blade = (u: number, v: number): [number, number, number] => {
+    // u across the blade (0 at the neck, 1 at the edge), v down it (0 at the top corner, 1 at the beard's tip)
+    const z = 0.02 + u * 0.13, yTop = top + 0.015 + u * 0.03, yBot = top - 0.07 - u * u * 0.13;
+    return [0, yTop + (yBot - yTop) * v, z];
+  };
+  plate(iron, 6, 6, blade, 0.008, B);
+  tube(iron, Array.from({ length: 9 }, (_, i) => { const v = i / 8; const p = blade(1, v); return [p[0], p[1], p[2] + 0.004] as [number, number, number]; }), 0.0035, 4, B, 0.3);
+  return new Map([['staffWood', wood], ['iron', iron]]);
+}
+/** A longsword (Oakeshott XVa, c. 1450): grip from the socket (local y = 0) up, the blade above the cross. */
+export const LONGSWORD = { grip: 0.2, blade: 0.92 };
+function longsword(): Map<string, MeshBuilder> {
+  const steel = new MeshBuilder(), grip = new MeshBuilder(), B = 'socket', G = LONGSWORD.grip, L = LONGSWORD.blade;
+  // wheel pommel, the leather grip, the straight cross
+  tube(steel, [[0, -0.11, 0], [0, -0.085, 0]], (t) => 0.026 * Math.sin(Math.PI * (0.15 + 0.7 * t)), 12, B);
+  tube(grip, [[0, -0.085, 0], [0, G - 0.04, 0]], (t) => 0.0145 + 0.002 * Math.sin(Math.PI * t), 8, B);
+  tube(steel, [[-0.11, G - 0.025, 0], [0, G - 0.03, 0], [0.11, G - 0.025, 0]], 0.0075, 6, B);
+  // the blade: a flattened diamond, tapering to a strong point, a short ricasso
+  const n = 16, base = steel.count;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, y = G + t * L, half = (0.026 - 0.02 * t ** 1.4) * (t > 0.96 ? (1 - t) / 0.04 : 1), ridge = 0.0045 * (1 - 0.6 * t);
+    steel.vert([-half, y, 0], [-1, 0, 0], 0, t, B); steel.vert([0, y, ridge], [0, 0, 1], 0.5, t, B);
+    steel.vert([half, y, 0], [1, 0, 0], 1, t, B); steel.vert([0, y, -ridge], [0, 0, -1], 0.5, t, B);
+  }
+  for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) {
+    const a = base + i * 4 + k, b = base + i * 4 + ((k + 1) % 4);
+    steel.quad(a, b, b + 4, a + 4);
+  }
+  return new Map([['katana_steel', steel], ['leather', grip]]);
 }
 
 function localPrims(meshes: Map<string, MeshBuilder>): GPrim[] {

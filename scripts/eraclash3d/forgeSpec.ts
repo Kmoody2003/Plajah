@@ -28,6 +28,8 @@ export interface ForgeSpec {
      * depth; the sheet still sets its size and profile, and the portrait still paints it.
      */
     face3d?: string;
+    /** A sharper front portrait for the face stage (forgeFace.py), e.g. a 4K upscale of `portrait`; default `portrait`. */
+    facePortrait?: string;
   };
   body: Omit<HumanTune, 'face' | 'head'>;
   head: NonNullable<HumanTune['head']>;
@@ -39,9 +41,13 @@ export interface ForgeSpec {
    * Hair style (hairSystem.ts): 'ponytail' (Haru, the default), 'locs' (over an undercut) or 'braids' (swept back, a
    * crown braid and front plaits: `frontPlaits` their length below the ear, `length` the loose hair below the nape).
    */
-  hair?: { style: 'ponytail' | 'locs' | 'braids'; count?: number; length?: number; frontPlaits?: number; crown?: boolean;
+  hair?: { style: 'ponytail' | 'locs' | 'braids' | 'cropped' | 'shaved'; count?: number; length?: number; frontPlaits?: number; crown?: boolean;
+    /** 'cropped': combed back to the nape (default) or forward to a short fringe; the hairline raised (+) or lowered (-), m. */
+    sweep?: 'back' | 'forward'; hairline?: number;
     /** Cards per area (1 = game default; ~2.5 for a hero seen in close-up) and the strand atlas' size (512 default, 2048 hero). */
     density?: number; atlas?: number };
+  /** Facial hair (hairSystem.beard): strand cards on the face's landmarks; `length` overrides the style's, metres. */
+  beard?: { style: 'stubble' | 'short' | 'full' | 'long'; length?: number; density?: number; moustache?: boolean };
   /** The hand poses the game holds (grips(): katana, fist, relaxed); default Right:katana, Left:relaxed. */
   hold?: { Right?: string; Left?: string };
   /** Material colours by name, hex sRGB (forgeLook.ts haruMaterials), over the kit's defaults. */

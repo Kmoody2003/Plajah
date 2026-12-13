@@ -12,7 +12,8 @@ import * as THREE from 'three/webgpu';
 import { strikeCutsByExtension } from '../moves';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { loadGLB, retarget, GRIND_TO_RIG17, GRINDHOUSE_URL, CMU_TO_CONTRACT } from './character';
+import { loadGLB, retarget, GRIND_TO_RIG17, GRINDHOUSE_URL, CMU_TO_CONTRACT, type RigSpec } from './character';
+import { textureTier } from './materials';
 import type { CollisionWorld } from './collision';
 
 const MUSE = '/games/ravencrest/assets/characters/muse/';
@@ -120,7 +121,15 @@ interface KindSpec {
    *  feint (the coil pulled back), a heavy blow (can't be blocked, only rolled), taking up a guard while it waits its
    *  turn, and turning a blow on that guard into a parry. */
   fight?: { wind: number; feint: number; heavy: number; guard: number; parry: number };
+  /** Character Forge looks (scripts/eraclash3d/forge.ts): each mob wears one, picked at spawn. A look with no clips of
+   *  its own borrows the kind's `url` contract clips (idle, hit, death…) retargeted by joint name onto its skeleton;
+   *  `url` itself may be listed as one look. `crowd`: a .crowd.glb twin (scripts/games/crowdGlb.mjs) worn past LOD_FAR. */
+  looks?: { url: string; crowd?: boolean }[];
 }
+/** Forge looks swap to their crowd twin past this distance (metres; nearer on the 1k texture tier). */
+const LOD_FAR = () => (textureTier() === '1k' ? 7 : 11);
+/** The contract skeleton onto itself: a Forge look borrows a contract model's baked clips, joint for joint. */
+const CONTRACT_SAME: RigSpec = { ...CMU_TO_CONTRACT, map: Object.fromEntries(Object.keys(CMU_TO_CONTRACT.map).map((n) => [n, n])), srcLegs: CMU_TO_CONTRACT.dstLegs };
 const RAIDER_FIGHT = { wind: 0.34, feint: 0.2, heavy: 0.14, guard: 0.35, parry: 0.3 };
 export const KINDS: Record<MobKind, KindSpec> = {
   // Era Clash's warriors, built from their paintings (scripts/eraclash3d/buildWarriors.py) onto the contract
@@ -134,21 +143,38 @@ export const KINDS: Record<MobKind, KindSpec> = {
   chieftain: { url: `${CHARS}chieftain.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Chieftain', death: 'sink', fx: 0x7a3a1a, hp: 190, walk: 1.2, run: 4.2, dmg: 18, reach: 2.0, xp: 60, aggro: 24, height: 1.94, guard: { deflect: 0.3, evade: 0.05 }, mocap: { walk: '104_41', run: '02_03' }, strikes: '144_20', matte: { rough: 0.9, tint: 0xc4b8b0 }, fight: { wind: 0.42, feint: 0.3, heavy: 0.3, guard: 0.5, parry: 0.45 } },
   gladiator: { url: `${CHARS}gladiator.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Gladiator', death: 'sink', fx: 0xa87f2e, hp: 140, walk: 1.3, run: 4.4, dmg: 15, reach: 1.9, xp: 35, aggro: 18, height: 1.8, guard: { deflect: 0.2, evade: 0.15 }, mocap: { walk: '02_01', run: '02_03' }, strikes: '141_14' },
 };
+// Character Forge looks (scripts/eraclash3d/characters/<id>/forge.json): Chen and Roland built from their
+// turnarounds; the wakō crews wear four historical looks, the Norse-looking raider kept as a fifth.
+// ?looks=0 brings back the old contract models alone.
+const forgeLook = (name: string) => ({ url: `${CHARS}${name}.glb`, crowd: true });
+if (new URLSearchParams(globalThis.location?.search ?? '').get('looks') !== '0') {
+  KINDS.monk.looks = [forgeLook('chen')];
+  KINDS.knight.looks = [forgeLook('roland')];
+  // the chieftain keeps chieftain.glb until his Forge head is right (no face measured on his war-painted art)
+  KINDS.raider.looks = [{ url: KINDS.raider.url }, ...['wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand'].map(forgeLook)];
+}
 
 type ClipName = 'idle' | 'walk' | 'run' | 'chase' | 'attack' | 'attack2' | 'attack3' | 'hit' | 'death' | 'guard' | 'fall';
 /** A blow's clip, as fractions: the coil ends (the blow commits) and the contact frame. */
 const COMMIT = 0.2, CONTACT = 0.45;
-interface Prototype { node: THREE.Object3D; clips: Partial<Record<ClipName, THREE.AnimationClip>>; scale: number }
-const protos = new Map<MobKind, Promise<Prototype>>();
+interface Prototype { node: THREE.Object3D; clips: Partial<Record<ClipName, THREE.AnimationClip>>; scale: number; forge?: boolean }
+const protos = new Map<string, Promise<Prototype>>();
 
-function prototype(kind: MobKind): Promise<Prototype> {
-  if (!protos.has(kind)) protos.set(kind, (async () => {
+function prototype(kind: MobKind, url = KINDS[kind].url): Promise<Prototype> {
+  const key = `${kind}|${url}`;
+  if (!protos.has(key)) protos.set(key, (async () => {
     const k = KINDS[kind];
     if (k.baked) {
       // Start every capture downloading alongside the model (each awaited in turn below).
       for (const f of [...Object.values(k.mocap ?? {}), k.strikes]) if (f) loadFBX(`${MOCAP}${f}.fbx`).catch(() => {});
-      const file = await loadGLB(k.url);
-      const by = (n: string) => file.animations.find((a) => a.name === n);
+      const file = await loadGLB(url);
+      // a Forge look carries no clips: it borrows the kind's contract model's, retargeted joint for joint
+      const lend = !file.animations.length && url !== k.url ? await loadGLB(k.url) : null;
+      const by = (n: string) => {
+        if (!lend) return file.animations.find((a) => a.name === n);
+        const c = lend.animations.find((a) => a.name === n);
+        return c && retarget(file.scene, lend.scene, c, n, CONTRACT_SAME);
+      };
       const clips: Partial<Record<ClipName, THREE.AnimationClip>> = {
         idle: by('idle'), walk: by('walk'), run: by('run'), chase: by('chase'),
         attack: by('attack_1'), attack2: by('attack_2'), attack3: by('attack_3'), hit: by('hit'), death: by('death'),
@@ -174,7 +200,15 @@ function prototype(kind: MobKind): Promise<Prototype> {
           });
         } catch (e) { console.warn(`[ravencrest] strikes ${k.strikes} → ${kind}`, e); }
       }
-      return { node: file.scene, clips, scale: k.height / Math.max(0.3, box.max.y - box.min.y) };
+      // nothing drives a mob's face shapes or pose correctives (Haru's forgeRig does): drop them, every vertex would
+      // still pay for each zero-weight target
+      if (lend) file.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.morphTargetInfluences) return;
+        m.geometry.morphAttributes = {}; m.morphTargetInfluences = undefined; m.morphTargetDictionary = undefined;
+      });
+      // the Forge builds at the character's own height (its spec), sword and all: no rescale
+      return { node: file.scene, clips, scale: lend ? 1 : k.height / Math.max(0.3, box.max.y - box.min.y), forge: !!lend };
     }
     const [file, grind] = await Promise.all([loadGLB(k.url), loadGLB(GRINDHOUSE_URL)]);
     const node = file.scene.getObjectByName(k.rig)!;
@@ -190,11 +224,17 @@ function prototype(kind: MobKind): Promise<Prototype> {
     const box = new THREE.Box3().setFromObject(node);
     return { node, clips, scale: k.height / Math.max(0.5, box.max.y - box.min.y) };
   })());
-  return protos.get(kind)!;
+  return protos.get(key)!;
 }
+const crowdUrl = (url: string) => url.replace(/\.glb$/, '.crowd.glb');
 
-/** Warm the shared files + retargets so the first spawn doesn't hitch. */
-export const preloadMobs = (kinds: MobKind[]) => Promise.all(kinds.map(prototype));
+/** Warm the shared files + retargets (every look, and each look's crowd twin) so the first spawn doesn't hitch. */
+export const preloadMobs = (kinds: MobKind[]) => Promise.all(kinds.flatMap((kind) => (KINDS[kind].looks ?? [{ url: KINDS[kind].url }])
+  .flatMap((l) => [prototype(kind, l.url).catch(() => {
+    // a look not shipped yet: dropped from the kind's list (nobody spawns in it), the kind's own model warmed instead
+    const ls = KINDS[kind].looks; if (ls) { const i = ls.indexOf(l); if (i >= 0) ls.splice(i, 1); if (!ls.length) KINDS[kind].looks = undefined; }
+    return prototype(kind).catch(() => null);
+  }), ...(l.crowd ? [loadGLB(crowdUrl(l.url)).catch(() => null)] : [])])));
 
 type State = 'idle' | 'wander' | 'chase' | 'attack' | 'hurt' | 'dead' | 'follow' | 'block' | 'down';
 
@@ -356,8 +396,33 @@ export class Mob {
     this.object.position.copy(home);
     this.object.name = `mob:${kind}`;
     this.object.userData.dynamic = true;
-    prototype(kind).then((p) => {
+    let look = k.looks?.[Math.floor(Math.random() * k.looks.length)];
+    // a look that won't load (a file not shipped yet) falls back to the kind's own model
+    prototype(kind, look?.url).catch((e) => { console.warn(`[eraclash3d] look ${look?.url} → ${kind}`, e); look = undefined; return prototype(kind); }).then(async (p) => {
       const body = cloneSkinned(p.node);
+      // the crowd twin: its meshes bound to this body's own bones, shown past LOD_FAR in place of the full look
+      const crowd = look?.crowd ? await loadGLB(crowdUrl(look.url)).then((g) => g.scene, () => null) : null;
+      if (crowd) {
+        const bones = new Map<string, THREE.Bone>();
+        body.traverse((o) => { if ((o as THREE.Bone).isBone) bones.set(o.name, o as THREE.Bone); });
+        const far: THREE.Object3D[] = [];
+        crowd.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) far.push(o); });
+        this.lodNear = []; this.lodFar = [];
+        // the twin carries the skinned body only: rigid props (a sword in its socket) stay up at every distance
+        body.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) this.lodNear!.push(o); });
+        for (const src of far as THREE.SkinnedMesh[]) {
+          const sk = src.skeleton, mine = sk.bones.map((b) => bones.get(b.name));
+          if (mine.some((b) => !b)) continue;
+          const m = new THREE.SkinnedMesh(src.geometry, src.material);
+          m.name = src.name; m.position.copy(src.position); m.quaternion.copy(src.quaternion); m.scale.copy(src.scale);
+          body.add(m);
+          m.bind(new THREE.Skeleton(mine as THREE.Bone[], sk.boneInverses), src.bindMatrix);
+          m.visible = false;
+          this.lodFar.push(m);
+        }
+        this.lod.addLevel(new THREE.Object3D(), 0).addLevel(new THREE.Object3D(), LOD_FAR());
+        this.object.add(this.lod);
+      }
       body.position.set(0, 0, 0);
       body.scale.setScalar(p.scale);
       this.baseScale = p.scale;
@@ -368,7 +433,7 @@ export class Mob {
         m.castShadow = true;
         // Own materials so hit flashes and death fades stay per-mob.
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
-        if (k.matte) { mat.roughnessMap = null; mat.roughness = k.matte.rough; mat.color.setHex(k.matte.tint); }
+        if (k.matte && !p.forge) { mat.roughnessMap = null; mat.roughness = k.matte.rough; mat.color.setHex(k.matte.tint); }
         // close-ups: the paint stays crisp at the fight camera's glancing angles
         for (const t of [mat.map, mat.normalMap]) if (t && t.anisotropy < 8) { t.anisotropy = 8; t.needsUpdate = true; }
         if (k.ghostly) { mat.transparent = true; mat.opacity = 0.72; mat.depthWrite = false; mat.emissive = new THREE.Color(0x4a7a8a); mat.emissiveIntensity = 0.6; }
@@ -696,7 +761,17 @@ export class Mob {
     this.animate(dt);
   }
 
+  /** Forge looks with a crowd twin: the renderer's LOD pass picks near (0) or far (1); the meshes follow it here. */
+  private readonly lod = new THREE.LOD();
+  private lodNear: THREE.Object3D[] | null = null;
+  private lodFar: THREE.Object3D[] | null = null;
+  private lodLevel = 0;
   /** Off screen (game.ts culls by frustum), poses are only advanced 4× a second: nobody sees them,
+    if (this.lodFar && this.lod.getCurrentLevel() !== this.lodLevel) {
+      this.lodLevel = this.lod.getCurrentLevel();
+      for (const o of this.lodNear!) o.visible = this.lodLevel === 0;
+      for (const o of this.lodFar) o.visible = this.lodLevel === 1;
+    }
    *  and 30 retargeted mocap mixers every frame is real CPU on the iGPU baseline. */
   private animLag = 0;
   private animate(dt: number) {

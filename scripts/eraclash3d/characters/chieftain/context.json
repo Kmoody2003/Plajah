@@ -1,0 +1,321 @@
+{
+  "note": "Written by forge context (forgeContext.ts) from the Heritage Codex, the flat-lay, Plajah's museum layer and the Combat Atlas. Confirm or override with a \"context\" block in forge.json.",
+  "recognised": {
+    "archetype": {
+      "id": "warrior",
+      "label": "Warrior / fighter",
+      "confidence": 0,
+      "cues": [],
+      "runnerUp": {
+        "id": "civilian",
+        "confidence": 0
+      }
+    },
+    "tradition": {
+      "id": "norse-viking-age",
+      "culture": "Norse (Scandinavian)",
+      "era": "Viking Age",
+      "years": [
+        793,
+        1066
+      ],
+      "confidence": 0.736,
+      "cues": [
+        "raider-chieftain",
+        "axe"
+      ],
+      "runnerUp": {
+        "id": "eu-late-medieval",
+        "confidence": 0.393
+      }
+    }
+  },
+  "body": {
+    "bounds": {
+      "build": [
+        1,
+        1.06,
+        1.18
+      ],
+      "musculature": [
+        0.62,
+        0.8,
+        0.96
+      ],
+      "weight": [
+        0.04,
+        0.14,
+        0.32
+      ]
+    },
+    "why": "Warrior / fighter: the anatomy's sliders are searched inside these"
+  },
+  "bearing": {
+    "label": "commanding",
+    "chest": 4,
+    "chin": 0,
+    "shoulders": -3,
+    "stanceWidth": 1.12,
+    "knees": 4,
+    "notes": [
+      "Chest open and the shoulders settled down and back: armour is carried from the hips, not hunched under.",
+      "Weight low and centred over the hips (koshi), knees soft, so the body can move off either foot.",
+      "Chin level, gaze to the horizon: enzan no metsuke, \"looking at the far mountain\", as kendo teaches it."
+    ]
+  },
+  "studies": [
+    "kendo",
+    "judo",
+    "sumo",
+    "armizare",
+    "kunstdesfechtens",
+    "eskrima",
+    "silat"
+  ],
+  "arms": [],
+  "companions": [],
+  "wear": [
+    "The round shield (linden boards, an iron boss) is carried on the left arm or slung on the back by its strap on the march.",
+    "A bearded axe or a sword in the right hand; a seax across the belly; mail for those who could afford it, padded or leather coats for the rest."
+  ],
+  "museum": {
+    "searched": "2026-12-13",
+    "objects": [
+      {
+        "q": "Viking shield boss",
+        "title": "Shield Boss",
+        "date": "16th–17th century",
+        "culture": "probably Turkish",
+        "medium": "Steel",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/27336",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/DP153418.jpg"
+      },
+      {
+        "q": "Viking shield boss",
+        "title": "Amphora (Storage Jar)",
+        "date": "340-330 BCE",
+        "culture": "Attributed to the Ixion Painter",
+        "medium": "terracotta, red-figure",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/181",
+        "image": "https://www.artic.edu/iiif/2/d8fab7c6-8cc9-1c02-18db-0f198775ccc9/full/500,/0/default.jpg"
+      },
+      {
+        "q": "Viking shield boss",
+        "title": "Fifty years of art, 1849-1899, being articles and illustrations selected from \"The Art journal.\"",
+        "date": "1900",
+        "culture": "thomson, david croal",
+        "medium": "book",
+        "museum": "Library of Congress",
+        "url": "https://www.loc.gov/item/01010935/",
+        "image": "https://tile.loc.gov/image-services/iiif/public:gdc:00538951900:0008/full/pct:100.0/0/default.jpg"
+      },
+      {
+        "q": "Viking shield boss",
+        "title": "十二間星兜鉢",
+        "date": "平安時代・11世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/tnm/F-16027",
+        "image": "https://colbase.nich.go.jp/media/tnm/F-16027/image/slideshow_s/F-16027_E0119158.jpg"
+      },
+      {
+        "q": "Viking shield boss",
+        "title": "Shield Boss",
+        "date": "late 4th century",
+        "culture": "Western European, Gallo-Roman (found in Vermand, France)",
+        "medium": "Iron, silver, gold, glass",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/22635",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/DT257906.jpg"
+      },
+      {
+        "q": "Viking shield boss",
+        "title": "The Engraver and the Etcher",
+        "date": "1643",
+        "culture": "Abraham Bosse",
+        "medium": "Etching on ivory laid paper",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/72665",
+        "image": "https://www.artic.edu/iiif/2/6380e810-8e37-81ba-f7f4-80833c702ba1/full/500,/0/default.jpg"
+      },
+      {
+        "q": "Viking axe head",
+        "title": "Ax Head",
+        "date": "11th–12th century",
+        "culture": "Scandinavian",
+        "medium": "Steel, silver",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/810926",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/DP-24455-001.jpg"
+      },
+      {
+        "q": "Viking axe head",
+        "title": "Magnolias on Light Blue Velvet Cloth",
+        "date": "1885–95",
+        "culture": "Martin Johnson Heade (American, 1819–1904)",
+        "medium": "Oil on canvas",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/100829",
+        "image": "https://www.artic.edu/iiif/2/0729fbba-51e3-a2d7-6d4d-61c2be62af3f/full/500,/0/default.jpg"
+      },
+      {
+        "q": "Viking axe head",
+        "title": "The poetical works of Henry Wadsworth Longfellow.",
+        "date": "1875",
+        "culture": "longfellow, henry wadsworth",
+        "medium": "photo, print, drawing",
+        "museum": "Library of Congress",
+        "url": "https://www.loc.gov/item/38024572/",
+        "image": "https://tile.loc.gov/image-services/iiif/public:gdcmassbookdig:poeticalworksofh00long10:poeticalworksofh00long10_0007/full/pct:100.0/0/default.jpg"
+      },
+      {
+        "q": "Viking axe head",
+        "title": "入峰斧",
+        "date": "14世紀",
+        "culture": "細見亮市氏寄贈",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/narahaku/659-0",
+        "image": "https://colbase.nich.go.jp/media/narahaku/659-0/image/slideshow_s/D004157.jpg"
+      },
+      {
+        "q": "Viking axe head",
+        "title": "Axe Head",
+        "date": "possibly 16th–17th century",
+        "culture": "possibly Tartar-Circassian, Crimean Khanate",
+        "medium": "Steel, silver (?), copper alloy",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/694438",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/DP701250.jpg"
+      },
+      {
+        "q": "Viking axe head",
+        "title": "York Harbor, Coast of Maine",
+        "date": "1877",
+        "culture": "Martin Johnson Heade (American, 1819–1904)",
+        "medium": "Oil on canvas",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/152747",
+        "image": "https://www.artic.edu/iiif/2/3192ae4d-ffca-fe91-af12-2ca681f43e13/full/500,/0/default.jpg"
+      },
+      {
+        "q": "Viking sword",
+        "title": "Viking Sword",
+        "date": "10th century",
+        "culture": "European, probably Scandinavia",
+        "medium": "Steel, copper, silver, niello",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/24832",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/DT758.jpg"
+      },
+      {
+        "q": "Viking sword",
+        "title": "Basket-Hilted Broadsword",
+        "date": "about 1750",
+        "culture": "Walter Allan (Scottish, active 1732-1761)",
+        "medium": "Steel, iron, copper, textile, and leather",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/106247",
+        "image": "https://www.artic.edu/iiif/2/b8ad912c-6e71-249d-18e0-b342c60f8adf/full/500,/0/default.jpg"
+      },
+      {
+        "q": "Viking sword",
+        "title": "Sword",
+        "date": "1400s",
+        "culture": "European (unassigned), 15th century",
+        "medium": "steel",
+        "museum": "Cleveland Museum of Art",
+        "url": "https://clevelandart.org/art/1919.69",
+        "image": "https://openaccess-cdn.clevelandart.org/1919.69/1919.69_web.jpg"
+      },
+      {
+        "q": "Viking sword",
+        "title": "刀 銘山城国西陣住人埋忠明寿／慶長三年八月日他江不可渡之",
+        "date": "桃山時代・16世紀",
+        "culture": "埋忠明寿（花押）",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/kyohaku/E%E7%94%B2187",
+        "image": "https://colbase.nich.go.jp/media/kyohaku/E%E7%94%B2187/image/slideshow_s/411862_difile2-L.jpg"
+      },
+      {
+        "q": "Viking sword",
+        "title": "Civil War Regalia of Major Levi Gheen McCauley",
+        "date": "1887",
+        "culture": "George Cope",
+        "medium": "Oil on canvas",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/154495",
+        "image": "https://www.artic.edu/iiif/2/5bfd7409-b07d-dd6d-8f11-1ebb3ca034e5/full/500,/0/default.jpg"
+      },
+      {
+        "q": "Viking mail shirt",
+        "title": "Mail Shirt",
+        "date": "probably early 16th century",
+        "culture": "Syrian or Turkish",
+        "medium": "Steel, copper alloy",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/22415",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/DP147153.jpg"
+      },
+      {
+        "q": "Viking mail shirt",
+        "title": "Mail Shirt",
+        "date": "1550/75",
+        "culture": "Western European; probably German",
+        "medium": "Steel, iron, and brass",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/106382",
+        "image": "https://www.artic.edu/iiif/2/100269f7-d9e3-a8d3-4386-5f18ca89536c/full/500,/0/default.jpg"
+      },
+      {
+        "q": "Viking mail shirt",
+        "title": "かかあ天下－ぐんまの絹物語－　ストーリー動画",
+        "date": "",
+        "culture": "Japan Search",
+        "medium": "cultural, regional",
+        "museum": "Japan Search",
+        "url": "https://cb.bunka.go.jp/ja/contents/7eec14e5-3bca-4bd2-986b-634cb5072629",
+        "image": "https://players.streaks.jp/fourmix/ce3425b1b3594dc196665f4190b2c011/index.html?m=2dde72bed04c4bc18b08494657d59471"
+      },
+      {
+        "q": "Viking mail shirt",
+        "title": "Mail Shirt",
+        "date": "16th century or later",
+        "culture": "possibly Iranian",
+        "medium": "Iron",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/27635",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/DP147172.jpg"
+      },
+      {
+        "q": "Viking mail shirt",
+        "title": "Mail Shirt",
+        "date": "first half of 16th century",
+        "culture": "European",
+        "medium": "Steel",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/116812",
+        "image": "https://www.artic.edu/iiif/2/14be2a51-6e7b-3c5c-91d1-2a83654ce22e/full/500,/0/default.jpg"
+      }
+    ],
+    "materials": {
+      "steel": 9,
+      "iron": 4,
+      "silver": 4,
+      "copper": 4,
+      "gold": 1,
+      "paper": 1,
+      "leather": 1,
+      "brass": 1
+    }
+  },
+  "atlas": [],
+  "sources": [
+    "Ian Heath, The Vikings (Osprey Elite 3, 1985)",
+    "Kim Hjardar and Vegard Vike, Vikings at War (Casemate, 2016)"
+  ]
+}

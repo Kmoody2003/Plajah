@@ -46,10 +46,22 @@ glb = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(out)) + stru
 # temp + rename: a game server that served the GLB may hold it open, and a plain write onto it then fails on Windows
 import os, time
 open(dst + ".tmp-forge", "wb").write(glb)
-for attempt in range(21):
+for attempt in range(121):
     try:
         os.replace(dst + ".tmp-forge", dst); break
     except PermissionError:
-        if attempt == 20: raise
-        time.sleep(0.25)
+        if attempt == 6 and os.path.exists(dst):
+            # Windows won't replace an open file but lets it be renamed away (forgeIo.ts writeShipped does the same)
+            aside = f"{dst}.old-forge-{os.getpid()}"
+            try:
+                os.rename(dst, aside); os.replace(dst + ".tmp-forge", dst)
+                try:
+                    os.remove(aside)
+                except OSError:
+                    pass
+                break
+            except OSError:
+                pass
+        if attempt == 120: raise
+        time.sleep(0.5)
 print(f"{mat_name}: image {img_i} -> {len(new)} bytes; {dst} {len(glb) / 1e6:.1f} MB")

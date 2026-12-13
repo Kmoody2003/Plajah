@@ -33,15 +33,27 @@ export interface Scalp { centre: Vec3; radii: Vec3 }
  * so elevation 0 runs round the head at brow height and the nape lies below it.
  */
 export function fitScalp(positions: Float32Array, crownY: number, browY: number): Scalp {
-  let rx = 0, zmin = Infinity, zmax = -Infinity, top = -Infinity;
-  for (let v = 0; v < positions.length / 3; v++) {
-    const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
-    if (y < browY + 0.02 || y > crownY) continue;
-    if (y > browY + 0.04) rx = Math.max(rx, Math.abs(x));
-    if (Math.abs(x) < 0.04) { zmin = Math.min(zmin, z); zmax = Math.max(zmax, z); }
-    top = Math.max(top, y);
-  }
-  return { centre: [0, browY, (zmin + zmax) / 2], radii: [rx, top - browY, (zmax - zmin) / 2] };
+  const fit = (lo: number, hi: number) => {
+    let rx = 0, zmin = Infinity, zmax = -Infinity, top = -Infinity;
+    for (let v = 0; v < positions.length / 3; v++) {
+      const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+      if (y < lo + 0.02 || y > hi) continue;
+      if (y > lo + 0.04) rx = Math.max(rx, Math.abs(x));
+      if (Math.abs(x) < 0.04) { zmin = Math.min(zmin, z); zmax = Math.max(zmax, z); }
+      top = Math.max(top, y);
+    }
+    return { centre: [0, lo, (zmin + zmax) / 2] as Vec3, radii: [rx, top - lo, (zmax - zmin) / 2] as Vec3 };
+  };
+  const ok = (s: Scalp) => [...s.centre, ...s.radii].every(Number.isFinite) && s.radii.every((r) => r > 0.02);
+  let s = fit(browY, crownY);
+  if (ok(s)) return s;
+  // an estimated brow (no face measured on the art) can sit at or above the crown: then the brow is put where an adult
+  // cranium puts it, 10.5 cm under the vertex (the head mesh runs down the neck, so a share of its height would not do)
+  let top = -Infinity;
+  for (let v = 1; v < positions.length; v += 3) top = Math.max(top, positions[v]);
+  s = fit(Math.min(top, crownY) - 0.105, top + 1);
+  if (ok(s)) return s;
+  throw new Error(`fitScalp: no cranium between brow ${browY.toFixed(3)} and crown ${crownY.toFixed(3)}`);
 }
 
 /** A point on the scalp at azimuth a (0 = front, + toward the subject's left) and elevation e, lifted by `lift`. */
@@ -500,6 +512,131 @@ export function braids(s: Scalp, opts: { headBone: string; snap?: Snap; count?: 
     }
   }
   return { mesh: mb, cord, bones: [] as Chain[], springs: [] as { bones: string[]; stiffness: number; drag: number; gravity: number; radius: number; maxAngle: number }[], guides: count, tie: s.centre };
+}
+
+type SpringOut = { bones: string[]; stiffness: number; drag: number; gravity: number; radius: number; maxAngle: number };
+
+/**
+ * Short hair, cropped close (a knight's or a sailor's crop): cards rooted over the whole scalp above the hairline,
+ * each lying along the skull a few centimetres in the direction it is combed: back and down toward the nape, or,
+ * with `sweep: 'forward'`, from the crown forward to a short fringe. Rigid on the head (too short to swing).
+ * `hairline` raises (+) or lowers (-) the line the roots start on, in metres, against the default hairline.
+ * Returns the ponytail's shape: `mesh` (cards, material 'hairCards'), `cord` (empty).
+ */
+export function cropped(s: Scalp, opts: { headBone: string; columns: number; snap?: Snap; length?: number; density?: number; sweep?: 'back' | 'forward'; hairline?: number }) {
+  const dens = Math.max(0.5, opts.density ?? 1), L = opts.length ?? 0.045, H = opts.headBone;
+  const mb = new MeshBuilder(), cord = new MeshBuilder(), guides: Guide[] = [];
+  let r = 13;
+  const rand = () => { r = (r * 16807) % 2147483647; return r / 2147483647; };
+  // where every strand is combed toward: the nape, or the brow for a forward crop
+  const goal = opts.sweep === 'forward' ? dirOf(0, -0.35) : dirOf(Math.PI, -0.9);
+  const lineAt = (a: number) => Math.max(-0.09, Math.min(0.11, (hairlineAt(a) < 0.03 && Math.abs(a) < 1 ? 0.075 : hairlineAt(a)) + (opts.hairline ?? 0)));
+  for (const layer of [0.0012, 0.0026, 0.0042]) {
+    const count = Math.round(260 * dens * (layer < 0.002 ? 1 : 0.7));
+    for (let k = 0; k < count; k++) {
+      const a = rand() * Math.PI * 2 - Math.PI;
+      const eLo = Math.asin(Math.max(-1, Math.min(1, lineAt(a) / s.radii[1])));
+      const e = eLo + (Math.PI / 2 - eLo) * Math.sqrt(rand()) * 0.98;
+      const d0 = dirOf(a, e);
+      // step along the skull toward the goal, never past it: the strand's own length, a little random
+      const len = L * (0.7 + 0.5 * rand()) * (e < eLo + 0.12 ? 0.6 : 1);
+      const om = Math.acos(Math.max(-1, Math.min(1, dot(d0, goal)))) || 1e-3;
+      const sweep = Math.min(om, len / Math.max(0.06, s.radii[1]));
+      const pts: Vec3[] = [], facing: Vec3[] = [];
+      const steps = 6;
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * (sweep / om);
+        const d = norm(add(mul(d0, Math.sin((1 - t) * om)), mul(goal, Math.sin(t * om))));
+        const el = Math.asin(Math.max(-1, Math.min(1, d[1]))), az = Math.atan2(d[0], d[2]);
+        const lift = layer + 0.0025 * Math.sin(Math.PI * (i / steps));
+        const q0 = scalpPoint(s, az, el, lift), q = opts.snap ? opts.snap(q0.p, lift) : q0;
+        pts.push(q.p); facing.push(q.n);
+      }
+      guides.push({ points: pts, facing, width: (0.012 + rand() * 0.006) / Math.sqrt(dens), bones: pts.map(() => H) });
+    }
+  }
+  cards(mb, guides, opts.columns, 23);
+  return { mesh: mb, cord, bones: [] as Chain[], springs: [] as SpringOut[], guides: guides.length, tie: s.centre };
+}
+
+/** No hair (a shaved head: a monk's, or a sailor's under a headcloth). The scalp paint carries any stubble. */
+export function shaved() {
+  return { mesh: new MeshBuilder(), cord: new MeshBuilder(), bones: [] as Chain[], springs: [] as SpringOut[], guides: 0, tie: [0, 0, 0] as Vec3 };
+}
+
+/**
+ * Facial hair as strand cards rooted on the face's own landmarks (MediaPipe's 468, placed on the fitted head), so any
+ * face the Forge makes can wear it. Styles:
+ * - 'stubble' / 'short': close to the skin over the jaw, chin and upper lip (L about 8 / 20 mm);
+ * - 'full': a full beard, falling from the jaw and chin, with a moustache (L about 60 mm by default);
+ * - 'long': a long beard to the chest on a two-bone spring chain (L about 150 mm), the chieftain's.
+ * `moustache: false` leaves the lip bare. Cards hang along the face then down (gravity), fuller under the chin.
+ */
+export const BEARD_LENGTH = { stubble: 0.008, short: 0.02, full: 0.06, long: 0.15 } as const;
+export function beard(face: Vec3[], opts: { headBone: string; columns: number; snap?: Snap; style: keyof typeof BEARD_LENGTH; length?: number; density?: number; moustache?: boolean }) {
+  const dens = Math.max(0.5, opts.density ?? 1), L = opts.length ?? BEARD_LENGTH[opts.style], H = opts.headBone;
+  const mb = new MeshBuilder(), guides: Guide[] = [], bones: Chain[] = [], springs: SpringOut[] = [];
+  let r = 29;
+  const rand = () => { r = (r * 16807) % 2147483647; return r / 2147483647; };
+  // the beard's upper edge (cheek line, ear to ear through the cheeks) and lower edge (the jaw's contour), paired
+  const CHEEK = [127, 234, 93, 137, 123, 116, 117, 118, 101, 36, 206, 216, 212, 202, 204, 194, 201, 200, 421, 418, 424, 422, 432, 436, 426, 266, 330, 347, 346, 345, 352, 366, 323, 454, 356];
+  const JAW = [127, 234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288, 361, 323, 454, 356];
+  const LIP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291];
+  const NOSE_BASE = [98, 97, 2, 326, 327];
+  const at = (arr: number[], t: number): Vec3 => { const f = t * (arr.length - 1), i = Math.min(arr.length - 2, Math.floor(f)); return lerp(face[arr[i]], face[arr[i + 1]], f - i); };
+  const chin = face[152], mouth = face[13];
+  // stubble is too short for cards (they read as specks): it belongs to the skin, painted from the portrait
+  if (opts.style === 'stubble') return { mesh: mb, bones, springs, guides: 0 };
+  const long = opts.style === 'long';
+  const chain = long ? ['Beard_0', 'Beard_1'] : [];
+  if (long) {
+    chain.forEach((name, i) => bones.push({ name, parent: i ? chain[0] : H, at: add(chin, [0, -L * 0.45 * i, 0.012]) }));
+    springs.push({ bones: chain, stiffness: 18, drag: 0.15, gravity: 6, radius: 0.03, maxAngle: 35 });
+  }
+  const strand = (root: Vec3, n0: Vec3, down: Vec3, len: number, width: number) => {
+    const pts: Vec3[] = [], facing: Vec3[] = [], bs: string[] = [];
+    const steps = len > 0.04 ? 10 : 4;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      // lies on the skin near the root, then falls: out along the normal a little, down by the rest
+      const lift = 0.0015 + Math.min(0.012, len * 0.25) * Math.sin(Math.min(1, t * 1.6) * Math.PI / 2);
+      let p = add(add(root, mul(down, len * t)), mul(n0, lift));
+      if (opts.snap && t < 0.5) { const q = opts.snap(p, lift); p = lerp(q.p, p, t * 2); }
+      pts.push(p); facing.push(n0);
+      const y = chin[1] - p[1];
+      bs.push(long && y > L * 0.2 ? (y > L * 0.55 ? chain[1] : chain[0]) : H);
+    }
+    guides.push({ points: pts, facing, width: width / Math.sqrt(dens), bones: bs });
+  };
+  const centreZ = (face[234][2] + face[454][2]) / 2;
+  const count = Math.round((opts.style === 'stubble' ? 420 : 300) * dens);
+  for (let k = 0; k < count; k++) {
+    // a point between the cheek line and the jaw, and just under the jaw (the throat side of the beard)
+    const u = rand(), v = rand() * 1.25;
+    const top = at(CHEEK, u), jaw = at(JAW, u);
+    let root = v <= 1 ? lerp(top, jaw, v) : add(jaw, [0, -(v - 1) * 0.12, -(v - 1) * 0.16]);
+    const side = Math.abs(u - 0.5) * 2;
+    if (side > 0.85 && v < 0.5) continue; // sideburns: only the lower half, in front of the ear
+    const out = norm([root[0], 0.0, root[2] - centreZ]);
+    const n0 = opts.snap ? opts.snap(root, 0).n : out;
+    if (opts.snap) root = opts.snap(root, 0.001).p;
+    // falls down, and toward the chin's line under it
+    const towardChin: Vec3 = [(chin[0] - root[0]) * 0.25, -1, (chin[2] - root[2]) * 0.15 + 0.08];
+    const fuller = 0.55 + 0.45 * (1 - side) * Math.min(1, v + 0.3);
+    strand(root, n0, norm(towardChin), L * fuller * (0.75 + 0.5 * rand()), long || opts.style === 'full' ? 0.012 : 0.007);
+  }
+  if (opts.moustache ?? opts.style !== 'stubble') {
+    for (let k = 0; k < Math.round(70 * dens); k++) {
+      const u = rand(), top = at(NOSE_BASE, Math.min(1, Math.max(0, (u - 0.1) / 0.8))), lip = at(LIP, u);
+      const root = lerp(top, lip, 0.2 + 0.4 * rand());
+      const sx = Math.sign(root[0] - mouth[0]) || 1;
+      const down = norm([sx * 0.55 * Math.abs(u - 0.5) * 2 + sx * 0.1, -1, 0.15]);
+      const n0 = opts.snap ? opts.snap(root, 0).n : [0, 0, 1] as Vec3;
+      strand(root, n0, down, Math.min(0.04, L * 0.6 + 0.008) * (0.8 + 0.4 * rand()), 0.006);
+    }
+  }
+  cards(mb, guides, opts.columns, 41);
+  return { mesh: mb, bones, springs, guides: guides.length };
 }
 
 export { lerp, dot };

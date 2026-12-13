@@ -1,0 +1,24 @@
+{
+  "sheet": {
+    "front": {
+      "x0": 121,
+      "x1": 776
+    },
+    "side": {
+      "x0": 1063,
+      "x1": 1489
+    },
+    "back": {
+      "x0": 1724,
+      "x1": 2368
+    },
+    "sole": 1618,
+    "chin": 309.1,
+    "faceLength": 161.6
+  },
+  "flatLay": null,
+  "checks": [
+    "no face found on the front figure's head: chin and face length estimated from its height (9.4 faces tall)"
+  ],
+  "ms": 14969
+}

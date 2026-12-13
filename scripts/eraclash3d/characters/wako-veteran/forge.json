@@ -1,0 +1,78 @@
+{
+  "id": "wako-veteran",
+  "name": "Wako veteran",
+  "note": "A grizzled Japanese wako veteran in old haramaki armour, 1550s. Art: Magnific Nano Banana 3 turnaround and 4K portrait (2026-12-13, Kenne approved), prepared by forgePrepArt.py.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/wako-veteran-ref/front.png",
+    "facePortrait": "D:/Plajah Runtime/forge/wako-veteran-ref/hires/front_4x.jpg",
+    "turnaround": "D:/Plajah Runtime/forge/wako-veteran-ref/sheet.png",
+    "views": [
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  "body": {
+    "height": 1.7,
+    "build": 1.1,
+    "musculature": 0.65,
+    "weight": 0.35,
+    "age": 50
+  },
+  "head": {
+    "forward": 0.01,
+    "up": 0.006,
+    "scale": 1.06,
+    "width": 0.95,
+    "neck": 1.05
+  },
+  "kit": {
+    "preset": "kosode-hakama",
+    "add": [
+      "do",
+      "watagami",
+      "sode",
+      "headcloth",
+      "legWraps"
+    ],
+    "without": [
+      "hachimaki",
+      "tabi"
+    ]
+  },
+  "hair": {
+    "style": "shaved"
+  },
+  "beard": {
+    "style": "short",
+    "length": 0.025
+  },
+  "hold": {
+    "Right": "Right:katana",
+    "Left": "Left:relaxed"
+  },
+  "out": {
+    "character": "public/games/era-clash/3d/assets/characters/wako_veteran.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/wako-veteran/kit"
+  },
+  "gates": {
+    "overall": 0.95,
+    "part": 0.8,
+    "head": 0.85
+  },
+  "look": {
+    "palette": {
+      "kosode": "#4a3626",
+      "hakama": "#2e2622",
+      "headcloth": "#a03028",
+      "wraps": "#3a4058"
+    }
+  },
+  "paint": {
+    "headSides": true
+  },
+  "context": {
+    "archetype": "warrior",
+    "tradition": "jp-sengoku"
+  }
+}

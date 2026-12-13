@@ -363,7 +363,9 @@ export const ARMOUR_FIT_DEFAULT: ArmourFit = {
  * only the parameters of the pieces worn. `body` pieces are cut from the body's own skin (they inherit its weights and
  * correctives); the rest are built over its field.
  */
-export const PIECES: Record<string, { params: (keyof ArmourFit)[]; body?: boolean; note: string }> = {
+/** What a piece hides of the body (the build drops the skin under it): the torso, whole arms, upper arms, thighs, shins. */
+export type Covers = 'torso' | 'arms' | 'upperArms' | 'thighs' | 'shins';
+export const PIECES: Record<string, { params: (keyof ArmourFit)[]; body?: boolean; covers?: Covers[]; note: string }> = {
   do: { params: ['doBottom', 'doTop', 'doClear', 'odoshiW', 'odoshiT'], note: 'cuirass of laced kozane rows' },
   watagami: { params: ['wataRise', 'wataW', 'kohire'], note: 'shoulder straps with kohire flaps (wants do)' },
   kusazuri: { params: ['kusaLameH', 'kusaFlare', 'kusaClear', 'kusaCount'], note: 'tassets on spring chains (hang from do)' },
@@ -403,6 +405,29 @@ export const PIECES: Record<string, { params: (keyof ArmourFit)[]; body?: boolea
   keys: { params: [], note: 'two iron keys on a ring at the belt' },
   tome: { params: [], note: 'a leather-bound chronicle with brass corners hanging at the left hip' },
   spectacles: { params: [], note: 'round wire-rimmed spectacles' },
+  // ---- warrior kits (Era Clash: the warrior-monk, the knight, the sea raiders) ----
+  sengyi: { params: [], covers: ['torso', 'arms'], note: "monk's cross-collared robe with wide sleeves, split at the sides to the calf (cloth)" },
+  kasaya: { params: [], note: 'patched mantle over the left shoulder to the right hip (cloth)' },
+  mala: { params: [], note: '108 prayer beads to the belly, a silk tassel' },
+  legWraps: { params: [], body: true, note: 'cloth wrapped round the shins (cut from the body)' },
+  clothShoes: { params: [], body: true, note: 'black cloth shoes (cut from the body)' },
+  staffBack: { params: [], note: 'a waxwood staff slung across the back' },
+  gorget: { params: [], note: 'three steel lames round the neck' },
+  breastplate: { params: [], covers: ['torso'], note: 'breastplate, plackart, backplate and fauld (steel)' },
+  spaulders: { params: [], covers: ['upperArms'], note: 'five-lame steel shoulder defences' },
+  armHarness: { params: [], covers: ['upperArms'], note: 'rerebraces, couters, vambraces (steel)' },
+  gauntlets: { params: [], body: true, note: 'hourglass gauntlets (cut from the body, with steel cuffs)' },
+  legHarness: { params: [], covers: ['thighs', 'shins'], note: 'cuisses, poleyns, greaves (steel)' },
+  sabatons: { params: [], body: true, note: 'laminated steel over the feet (cut from the body)' },
+  tabard: { params: [], covers: ['torso'], note: 'heraldic tabard over the harness, skirts to mid-thigh (cloth)' },
+  brigandine: { params: [], covers: ['torso'], note: 'leather over riveted plates, hips to collar' },
+  mailShirt: { params: [], body: true, note: 'mail sleeves to the elbow (cut from the body) and a mail skirt to mid-thigh' },
+  furMantle: { params: [], note: 'heavy pelt round the shoulders and down the upper back (cloth)' },
+  quiltedSkirt: { params: [], note: 'padded panels from the waist to the knee (cloth)' },
+  roundShield: { params: [], note: 'round shield on the back: planks, boss, rim, guige strap' },
+  headcloth: { params: [], note: 'cotton cloth bound round the brow, knotted behind' },
+  axe: { params: [], note: 'bearded axe in the right hand (its mesh is built by the Forge build)' },
+  longsword: { params: [], note: 'longsword in the right hand (its mesh is built by the Forge build)' },
 };
 /** Kits as piece lists. A spec names one ("kit": "tosei-gusoku") or composes its own ({ preset, pieces, add, without }). */
 export const KIT_PRESETS: Record<string, string[]> = {
@@ -413,6 +438,16 @@ export const KIT_PRESETS: Record<string, string[]> = {
   'scholar-adventurer': ['jerkin', 'shirt', 'trousers', 'boots', 'gloves', 'belt', 'bracers', 'pauldrons', 'cloak', 'backpack', 'compass', 'quillStaff'],
   // Lexicon's Elder Mira (town matriarch & chronicler): plum gown, blue over-robe, purple hooded capelet, woven sash
   'elder-chronicler': ['gown', 'overrobe', 'capelet', 'wideSash', 'beltPouch', 'keys', 'tome', 'spectacles', 'boots'],
+  // Era Clash's Chen: a Ming warrior-monk (sengbing) in robe, kasaya and mala, his staff on his back
+  'shaolin-monk': ['sengyi', 'kasaya', 'mala', 'trousers', 'legWraps', 'clothShoes', 'staffBack'],
+  // Era Clash's Roland: a full white harness of c. 1450 under his house's tabard, a cloak and the longsword
+  'plate-harness': ['gorget', 'breastplate', 'spaulders', 'armHarness', 'gauntlets', 'legHarness', 'sabatons', 'tabard', 'cloak', 'shirt', 'trousers', 'longsword'],
+  // the raider concept sheet's Heavy Sea Raider: brigandine over mail, wrapped legs, axe and round shield
+  'sea-raider': ['brigandine', 'mailShirt', 'trousers', 'legWraps', 'boots', 'belt', 'bracers', 'axe', 'roundShield'],
+  // its Invader Chieftain: the raider's harness under a fur mantle, quilted skirts, shoulder guards
+  'raider-chieftain': ['brigandine', 'mailShirt', 'trousers', 'legWraps', 'boots', 'belt', 'bracers', 'pauldrons', 'furMantle', 'quiltedSkirt', 'axe', 'roundShield'],
+  // a wako swordsman: a kosode and trousers, leg wraps and straw sandals, a headcloth, the katana
+  'wako-ronin': ['kosode', 'eri', 'obi', 'trousers', 'legWraps', 'waraji', 'headcloth', 'katana'],
 };
 export type KitSpec = string | { preset?: string; pieces?: string[]; add?: string[]; without?: string[] };
 /** A kit spec resolved to its pieces, in build order. */
@@ -1370,6 +1405,311 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
     const mid = lerp(lens[0], lens[1], 0.5);
     tube(A('brass'), [add(lens[0], [-R, 0.004, 0]), add(mid, [0, 0.008, 0.004]), add(lens[1], [R, 0.004, 0])], 0.0014, 4, 'Head');
   }
+
+  // ==== Warrior kits (Era Clash's cast: a Ming warrior-monk, a European knight, the wakō sea raiders) ================
+  // Built from the body's joints and field like the village kits (kH scales every height), so a short monk or a tall
+  // chieftain wears the same pieces. Plates are rigid (one bone each); cloth is skinned from the body.
+  const ERA_MING = 'Ming China, 16th century';
+  const ERA_PLATE = 'Western Europe, c. 1400–1450 (white harness)';
+  const ERA_RAIDER = 'East China Sea, 1550s (wakō raiders and their allies)';
+  const REF_MONK = ['Shaolin warrior-monks (sengbing) of the Jiajing wakō campaigns, 1553–1555; Ming kasaya and zhiduo robes, Palace Museum Beijing'];
+  const REF_PLATE = ['Italian armour c. 1450 (the Met 29.150.3 Avant harness; Churburg S13); surcoats and tabards after the Beauchamp Pageant'];
+  const REF_RAIDER = ['Era Clash raider concept sheet (Nov 11 pack: Invader Chieftain, Heavy Sea Raider); Ming accounts of wakō dress (Chouhai tubian, 1562)'];
+  const pieceW = (id: string, label: string, era: string, refs: string[]) => { current = id; if (wanted.has(id)) w.pieces.push({ id, label, era, refs }); };
+  const spineBone = (y: number): HumanJoint => trunkBone(y / kH);
+  /** A shell round a limb from joint a to joint b (t0..t1 along it), `off(v)` off the skin; `arc` limits it to
+   *  [from, to] radians round the limb, 0 = toward `front`. Sections are measured on the body and blended. */
+  const limbShell = (mb: MeshBuilder, a: Vec3, b: Vec3, t0: number, t1: number, off: (v: number) => number, bone: string, thick: number, front: Vec3 = [0, 0, 1], arc: [number, number] = [-Math.PI, Math.PI], nu = 24, nv = 6) => {
+    const axis = norm(sub(b, a));
+    const e1 = norm(sub(front, mul(axis, dot(front, axis)))), e2 = cross(axis, e1);
+    const K = 6, secs: ((x: number) => number)[] = [];
+    for (let k = 0; k <= K; k++) { const raw = limbSection(field, lerp(a, b, t0 + (t1 - t0) * (k / K)), e1, e2, 32, 0.14); secs.push((x: number) => Math.max(raw(x), 0.028 * kH)); }
+    const f = (u: number, v: number): Vec3 => {
+      const t = t0 + (t1 - t0) * v, c = lerp(a, b, t), ang = arc[0] + (arc[1] - arc[0]) * u;
+      const kf = v * K, k0 = Math.min(K - 1, Math.floor(kf)), s = secs[k0](ang) * (1 - (kf - k0)) + secs[k0 + 1](ang) * (kf - k0);
+      return add(c, mul(norm(add(mul(e1, Math.cos(ang)), mul(e2, Math.sin(ang)))), s + off(v)));
+    };
+    if (thick > 0) plate(mb, nu, nv, f, thick, bone, [1, 0.5]); else sheet(mb, nu, nv, f, bone, [1, 0.5]);
+    return f;
+  };
+  const ball = (mb: MeshBuilder, c: Vec3, r: number, bone: string, sides = 6) =>
+    tube(mb, [add(c, [0, -r, 0]), add(c, [0, -r * 0.6, 0]), c, add(c, [0, r * 0.6, 0]), add(c, [0, r, 0])], (t) => r * Math.max(0.12, Math.sin(Math.PI * t)), sides, bone);
+  /** A dome-headed rivet on a surface point (c) facing out (n). */
+  const rivet = (mb: MeshBuilder, c: Vec3, n: Vec3, r: number, bone: string) => tube(mb, [c, add(c, mul(n, r * 0.55)), add(c, mul(n, r * 0.8))], (t) => r * Math.sqrt(Math.max(0.05, 1 - t * t)), 5, bone);
+  /** A ring of the trunk at height y, `out` off the skin (θ from a0 to a1). */
+  const trunkRing = (y: number, out: (a: number) => number, a0 = 0, a1 = Math.PI * 2, n = 48) => ringAt(y, (a) => trunkR(a, y).r + out(a), (a) => trunkR(a, y).cz, a0, a1, n);
+  /** A closed shell round the trunk from y0 up to y1, `out(a, v)` off the skin (rigid on `bone` when it has thickness). */
+  const trunkShell = (mb: MeshBuilder, y0: number, y1: number, out: (a: number, v: number) => number, thick: number, nu = 64, nv = 12, bone?: string) => {
+    const f = (u: number, v: number): Vec3 => { const a = u * Math.PI * 2, y = y0 + (y1 - y0) * v, t = trunkR(a, y), r = t.r + out(a, v); return [Math.cos(a) * r, y, t.cz + Math.sin(a) * r]; };
+    if (thick > 0) plate(mb, nu, nv, f, thick, bone ?? spineBone((y0 + y1) / 2), [2, 0.6]);
+    else sheet(mb, nu, nv, f, bone ?? ((u: number, v: number) => spineBone(y0 + (y1 - y0) * v)), [2, 0.6]);
+    return f;
+  };
+  /** Skirt panels from yTop to a hem, one per θ range, flaring by `flare(a, v)`; cloth, each on its own sim. */
+  const skirt = (mat: string, name: string, yTop: number, yHem: number, panels: [number, number][], flare: (a: number, v: number) => number, swing = 0.08) => {
+    panels.forEach(([a0, a1], i) => {
+      const f = (u: number, v: number): Vec3 => {
+        const a = a0 + (a1 - a0) * u, y = yTop - (yTop - yHem) * v, t = trunkR(a, Math.max(hipY - 0.05 * kH, y));
+        const legs = y < hipY - 0.05 * kH ? 0.03 * kH * smooth01((hipY - y) / (0.3 * kH)) : 0;
+        const r = t.r + 0.02 + legs + flare(a, v);
+        return [Math.cos(a) * r, y, t.cz + Math.sin(a) * r];
+      };
+      sheet(Cl(mat), 14, 12, f, 'Hips', [0.6, 0.8]);
+      const sim = clothGrid(`${name}${i}`, mat, 8, 8, f, (v) => ({ pin: v < 0.1 ? 1 : 0, maxDist: v < 0.1 ? 0 : swing * v * kH }), { drive: 2.5, damping: 1.3, radius: 0.014 });
+      sim.wrapU = false;
+      w.clothSims.push(sim);
+    });
+  };
+  const SIDES = (gap: number): [number, number][] => [[gap, Math.PI - gap], [Math.PI + gap, 2 * Math.PI - gap]]; // front, back
+  const FOUR = (gap: number): [number, number][] => [[Math.PI / 2 + gap, Math.PI - gap], [gap, Math.PI / 2 - gap], [Math.PI + gap, 1.5 * Math.PI - gap], [1.5 * Math.PI + gap, 2 * Math.PI - gap]];
+  /** Bell sleeves over both arms (cloth), radius growing from r0 at the shoulder to r1 at the cuff; returns each cuff ring. */
+  const sleeves = (mat: string, r0: number, r1: number, reach = 0.86) => (['Left', 'Right'] as const).map((sd) => {
+    const sh = J(`${sd}Arm` as HumanJoint), el = J(`${sd}ForeArm` as HumanJoint), wr = J(`${sd}Hand` as HumanJoint);
+    const along = (t: number): Vec3 => (t < 0.5 ? lerp(sh, el, t * 2) : lerp(el, wr, (t - 0.5) * 2 * reach));
+    const dir = (t: number): Vec3 => norm(t < 0.5 ? sub(el, sh) : sub(wr, el));
+    const sf = (u: number, v: number): Vec3 => {
+      const c = along(v), d = dir(v), ref: Vec3 = Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+      const e1 = norm(cross(d, ref)), e2 = cross(e1, d), a = u * Math.PI * 2;
+      const sag = 0.03 * kH * smooth01((v - 0.5) / 0.5) * Math.max(0, -Math.sin(a));
+      return add(add(c, mul(norm(add(mul(e1, Math.cos(a)), mul(e2, Math.sin(a)))), (r0 + (r1 - r0) * smooth01(v)) * kH)), [0, -sag, 0]);
+    };
+    sheet(Cl(mat), 28, 14, sf, (u, v) => (v < 0.5 ? `${sd}Arm` : `${sd}ForeArm`), [0.8, 0.8]);
+    const cuff: Vec3[] = []; for (let k = 0; k <= 28; k++) cuff.push(sf(k / 28, 0.995));
+    return { sd, cuff };
+  });
+
+  // ---- The warrior-monk ------------------------------------------------------------------------------------------
+  pieceW('sengyi', 'Sengyi: the monk\'s cross-collared robe (jiaoling), right over left, wide sleeves, split at the sides to the calf', ERA_MING, REF_MONK);
+  {
+    const yHi = neckY - 0.012 * kH, yHem = kneeY - 0.12 * kH;
+    trunkShell(Cl('monkRobe'), waistY, yHi, (a, v) => 0.012 + (v > 0.9 ? (v - 0.9) * 0.12 : 0) + 0.012 * Math.max(0, Math.sin(a)) * (1 - v), 0);
+    skirt('monkRobe', 'sengyiSkirt', waistY + 0.01 * kH, yHem, SIDES(0.1), (a, v) => (0.012 + 0.045 * v * v) * kH, 0.1);
+    // practice sleeves: wide, turned back at mid-forearm
+    for (const { sd, cuff } of sleeves('monkRobe', 0.064, 0.088, 0.55)) tube(Cl('monkTrim'), cuff, 0.012, 4, `${sd}ForeArm`, 0.35);
+    // the crossed collar: a broad band from the side of the neck down the front, the right panel over the left to the waist
+    for (const sx of [1, -1]) {
+      const band: Vec3[] = [];
+      for (let k = 0; k <= 20; k++) {
+        const t = k / 20, y = yHi + 0.01 * kH - t * (yHi - waistY - 0.02 * kH);
+        const a = Math.PI / 2 + sx * (1.15 - 1.55 * smooth01(t * 1.25));
+        const tr = trunkR(a, y), lift = 0.024 + (sx < 0 ? 0.004 : 0);
+        band.push([Math.cos(a) * (tr.r + lift), y, tr.cz + Math.sin(a) * (tr.r + lift)]);
+      }
+      tube(Cl('monkTrim'), band, 0.018 * kH, 4, (t) => spineBone(yHi - t * (yHi - waistY)), 0.25);
+    }
+    tube(Cl('monkTrim'), trunkRing(yHi + 0.012 * kH, (a) => 0.022 + 0.01 * Math.max(0, -Math.sin(a)), Math.PI / 2 + 1.15, Math.PI / 2 + 2 * Math.PI - 1.15, 20), 0.018 * kH, 4, 'Spine2', 0.3);
+  }
+
+  pieceW('kasaya', 'Kasaya: the patched mantle worn over the left shoulder, across the chest and back to the right hip', ERA_MING, REF_MONK);
+  {
+    // a band round the trunk on a tilted ring: highest over the left shoulder (θ = 0), lowest at the right hip (θ = π)
+    const half = 0.09 * kH, yMid = (shY + hipY) / 2 - 0.02 * kH, tilt = shY - 0.01 * kH - half - yMid;
+    const f = (u: number, v: number): Vec3 => {
+      const a = u * Math.PI * 2, yc = yMid + tilt * Math.cos(a), y = yc + (v - 0.5) * 2 * half;
+      const tr = trunkR(a, y), r = tr.r + 0.026 + 0.008 * Math.sin(Math.PI * v);
+      return [Math.cos(a) * r, y, tr.cz + Math.sin(a) * r];
+    };
+    sheet(Cl('kasaya'), 64, 6, f, (u) => spineBone(Math.min(yMid + tilt * Math.cos(u * Math.PI * 2), shY)), [3, 0.3]);
+    // where it hangs at the right hip: a fall of cloth on its own sim
+    const hang = (u: number, v: number): Vec3 => {
+      const a = Math.PI + (u - 0.5) * 0.9, tr = trunkR(a, hipY), y = yMid - tilt - half * 0.6 - v * 0.24 * kH;
+      const r = tr.r + 0.04 + 0.02 * v;
+      return [Math.cos(a) * r, y, tr.cz + Math.sin(a) * r];
+    };
+    sheet(Cl('kasaya'), 8, 6, hang, 'Hips', [0.6, 0.5]);
+    const sim = clothGrid('kasayaFall', 'kasaya', 6, 6, hang, (v) => ({ pin: v < 0.15 ? 1 : 0, maxDist: v < 0.15 ? 0 : 0.08 * v }), { drive: 2.5, damping: 1.3, radius: 0.014 });
+    sim.wrapU = false;
+    w.clothSims.push(sim);
+    // the ring that fastens it at the left breast
+    const c = f(0.08, 0.3), n = norm([c[0], 0, c[2] - trunkR(0.5, c[1]).cz]);
+    const side = norm(cross([0, 1, 0], n));
+    const loop: Vec3[] = []; for (let k = 0; k <= 16; k++) { const t = (k / 16) * Math.PI * 2; loop.push(add(add(c, mul(n, 0.012)), add(mul(side, Math.cos(t) * 0.024 * kH), [0, Math.sin(t) * 0.024 * kH, 0]))); }
+    tube(A('brass'), loop, 0.004, 5, 'Spine2');
+  }
+
+  pieceW('mala', 'Mala: 108 wooden prayer beads round the neck, hanging to the belly, a silk tassel', ERA_MING, REF_MONK);
+  {
+    const lowY = waistY + 0.06 * kH, topY = neckY - 0.015 * kH, N = 54;
+    const pt = (s: number): Vec3 => {
+      // s round the loop: 0 behind the neck, 0.5 the lowest bead in front
+      const a = -Math.PI / 2 + s * Math.PI * 2, front = Math.max(0, Math.sin(a));
+      const y = topY - (topY - lowY) * Math.pow(Math.max(0, 1 - Math.abs(s - 0.5) * 2), 0.7) * (0.25 + 0.75 * front);
+      const tr = trunkR(a, Math.max(y, waistY)), r = tr.r + 0.045 + 0.015 * front;
+      return [Math.cos(a) * r, y, tr.cz + Math.sin(a) * r];
+    };
+    for (let k = 0; k < N; k++) { const p = pt(k / N); ball(A('beads'), p, 0.0125 * kH, spineBone(Math.max(p[1], waistY))); }
+    const low = pt(0.5);
+    ball(A('beads'), add(low, [0, -0.03 * kH, 0.004]), 0.018 * kH, 'Spine');
+    tube(A('silkRed'), [add(low, [0, -0.045 * kH, 0.004]), add(low, [0, -0.11 * kH, 0.008])], (t) => 0.004 + 0.012 * t, 6, 'Spine');
+  }
+
+  pieceW('legWraps', 'Leg wraps: cloth bound round the shins from the ankle to under the knee, over the trousers', ERA_MING, REF_MONK);
+  pieceW('clothShoes', 'Cloth shoes: black cotton uppers on layered soles', ERA_MING, REF_MONK);
+
+  pieceW('staffBack', 'Gun: the waxwood staff, slung across the back by a cord', ERA_MING, REF_MONK);
+  {
+    const sc = sec(1.32 * kH), back = sc.cz - sc.radius(-Math.PI / 2) - 0.055;
+    const a: Vec3 = [-0.5 * kH, 0.92 * kH, back + 0.01], b: Vec3 = [0.55 * kH, 1.72 * kH, back - 0.05];
+    tube(A('staffWood'), [a, b], (t) => 0.016 - 0.003 * t, 10, 'Spine2');
+    for (const t of [0.3, 0.62]) {
+      const c = lerp(a, b, t), loop: Vec3[] = [];
+      for (let k = 0; k <= 10; k++) { const q = (k / 10) * Math.PI * 2; loop.push(add(c, [Math.cos(q) * 0.012, Math.sin(q) * 0.019, Math.sin(q) * 0.012 + 0.002])); }
+      tube(A('rope'), loop, 0.004, 4, 'Spine2');
+    }
+    // the cord over the left shoulder and round under the right arm that carries it
+    const sh = J('LeftShoulder'), f0 = sec(1.25 * kH);
+    tube(A('rope'), [lerp(a, b, 0.62), [sh[0] + 0.02, sh[1] + 0.06 * kH, sh[2] - 0.06], [sh[0] - 0.02, sh[1] + 0.04 * kH, sh[2] + 0.08], [-0.08 * kH, 1.15 * kH, f0.cz + f0.radius(Math.PI / 2) + 0.05], lerp(a, b, 0.3)], 0.005, 4, 'Spine2', 0.6);
+  }
+
+  // ---- The knight's harness ---------------------------------------------------------------------------------------
+  pieceW('gorget', 'Gorget: three lames round the neck and over the collarbones', ERA_PLATE, REF_PLATE);
+  for (let lame = 0; lame < 3; lame++) {
+    const y0 = neckY - (0.07 - lame * 0.03) * kH, y1 = y0 + 0.038 * kH;
+    trunkShell(A('steel'), y0, y1, (a, v) => 0.012 + (2 - lame) * 0.012 + 0.012 * (1 - v), 0.0025, 48, 3, lame === 2 ? 'Neck' : 'Spine2');
+  }
+
+  pieceW('breastplate', 'Breastplate with a plackart, backplate, and a fauld of three hooped lames', ERA_PLATE, REF_PLATE);
+  {
+    const yHi = neckY - 0.06 * kH, yMid = (waistY + shY) / 2 - 0.02 * kH;
+    // the breast: a medial ridge down the front, flaring at the bottom edge; the plackart lapped over it from the waist
+    const ridge = (a: number) => 0.016 * Math.exp(-((a - Math.PI / 2) ** 2) / 0.12);
+    trunkShell(A('steel'), yMid - 0.04 * kH, yHi, (a, v) => 0.036 + ridge(a) + 0.01 * (1 - v) * (1 - v), 0.003, 64, 12, 'Spine2');
+    trunkShell(A('steel'), waistY - 0.03 * kH, yMid + 0.02 * kH, (a, v) => 0.044 + ridge(a) * 0.8 + 0.012 * (1 - v), 0.003, 64, 6, 'Spine');
+    tube(A('steel'), trunkRing(yHi, (a) => 0.036 + ridge(a) + 0.003, 0, Math.PI * 2, 48), 0.005, 5, 'Spine2');
+    for (let lame = 0; lame < 3; lame++) {
+      const y1 = waistY - (0.02 + lame * 0.045) * kH, y0 = y1 - 0.055 * kH;
+      trunkShell(A('steel'), y0, y1, (a, v) => 0.05 + lame * 0.01 + 0.01 * (1 - v) + (lame + 1) * 0.004 * Math.abs(Math.cos(a)), 0.0025, 56, 3, 'Hips');
+    }
+    // rivets along the plackart's lower edge
+    for (let k = 0; k < 7; k++) { const a = Math.PI / 2 + (k - 3) * 0.32, y = waistY - 0.012 * kH, t = trunkR(a, y); rivet(A('steel'), [Math.cos(a) * (t.r + 0.05), y, t.cz + Math.sin(a) * (t.r + 0.05)], [Math.cos(a), 0, Math.sin(a)], 0.006, 'Hips'); }
+  }
+
+  pieceW('spaulders', 'Spaulders: five lames each, cupping the shoulder and down the upper arm', ERA_PLATE, REF_PLATE);
+  for (const sd of ['Left', 'Right'] as const) {
+    const sh = J(`${sd}Arm` as HumanJoint), el = J(`${sd}ForeArm` as HumanJoint), sx = sd === 'Left' ? 1 : -1;
+    // the cop over the shoulder, then lames down the arm, each lapping the one below
+    limbShell(A('steel'), add(sh, [-sx * 0.05 * kH, 0.03 * kH, 0]), el, 0.0, 0.22, (v) => 0.028 + 0.012 * Math.sin(Math.PI * v), `${sd}Arm`, 0.0028, [0, 1, 0], [-1.9, 1.9], 20, 5);
+    for (let lame = 0; lame < 4; lame++) {
+      const t0 = 0.12 + lame * 0.085;
+      limbShell(A('steel'), sh, el, t0, t0 + 0.11, () => 0.024 + (3 - lame) * 0.004, `${sd}Arm`, 0.0024, [0, 0, 1], [-Math.PI * 0.95, Math.PI * 0.95], 20, 2);
+    }
+  }
+
+  pieceW('armHarness', 'Arm harness: rerebraces, couters with fan plates, closed vambraces', ERA_PLATE, REF_PLATE);
+  for (const sd of ['Left', 'Right'] as const) {
+    const sh = J(`${sd}Arm` as HumanJoint), el = J(`${sd}ForeArm` as HumanJoint), wr = J(`${sd}Hand` as HumanJoint);
+    limbShell(A('steel'), sh, el, 0.5, 0.86, () => 0.016, `${sd}Arm`, 0.0025, [0, 0, 1], [-Math.PI, Math.PI], 20, 4);
+    // the couter: a cup over the point of the elbow (behind)
+    const fa = norm(sub(wr, el)), back = norm(sub([0, 0, -1], mul(fa, dot([0, 0, -1], fa))));
+    limbShell(A('steel'), lerp(sh, el, 0.85), lerp(el, wr, 0.18), 0, 1, (v) => 0.02 + 0.018 * Math.sin(Math.PI * v), `${sd}ForeArm`, 0.0025, back, [-1.5, 1.5], 14, 5);
+    limbShell(A('steel'), el, wr, 0.14, 0.9, (v) => 0.014 + 0.006 * v, `${sd}ForeArm`, 0.0025, [0, 0, 1], [-Math.PI, Math.PI], 20, 5);
+  }
+
+  pieceW('gauntlets', 'Hourglass gauntlets: steel over the back of the hand and fingers, flared cuffs', ERA_PLATE, REF_PLATE);
+  for (const sd of ['Left', 'Right'] as const) {
+    const el = J(`${sd}ForeArm` as HumanJoint), wr = J(`${sd}Hand` as HumanJoint);
+    limbShell(A('steel'), el, wr, 0.84, 1.02, (v) => 0.02 + 0.012 * v, `${sd}Hand`, 0.0022, [0, 0, 1], [-Math.PI, Math.PI], 18, 2);
+  }
+
+  pieceW('legHarness', 'Leg harness: cuisses, poleyns with side wings, closed greaves', ERA_PLATE, REF_PLATE);
+  for (const sd of ['Left', 'Right'] as const) {
+    const hip = J(`${sd}UpLeg` as HumanJoint), knee = J(`${sd}Leg` as HumanJoint), ank = J(`${sd}Foot` as HumanJoint), sx = sd === 'Left' ? 1 : -1;
+    // the cuisse over the front and outside of the thigh, open behind and inside
+    const cArc: [number, number] = sx > 0 ? [-1.2, 1.7] : [-1.7, 1.2];
+    limbShell(A('steel'), hip, knee, 0.16, 0.88, (v) => 0.016 + 0.004 * v, `${sd}UpLeg`, 0.003, [0, 0, 1], cArc, 20, 6);
+    // the poleyn's cup over the knee, and its wing on the outside
+    limbShell(A('steel'), lerp(hip, knee, 0.86), lerp(knee, ank, 0.14), 0, 1, (v) => 0.022 + 0.02 * Math.sin(Math.PI * v), `${sd}Leg`, 0.003, [0, 0, 1], [-1.3, 1.3], 16, 6);
+    plate(A('steel'), 4, 4, (u, v) => { const c = lerp(knee, hip, 0.02); return [c[0] + sx * (0.065 * kH + 0.012 * Math.sin(Math.PI * v)), c[1] + (v - 0.5) * 0.11 * kH, c[2] + (u - 0.55) * 0.09 * kH]; }, 0.0025, `${sd}Leg`);
+    limbShell(A('steel'), knee, ank, 0.12, 0.95, (v) => 0.012 + 0.008 * Math.sin(Math.PI * v * 0.8), `${sd}Leg`, 0.003, [0, 0, 1], [-Math.PI, Math.PI], 22, 7);
+  }
+
+  pieceW('sabatons', 'Sabatons: laminated steel over the feet (cut from the body)', ERA_PLATE, REF_PLATE);
+
+  pieceW('tabard', 'Tabard: the arms of the house front and back, over the breastplate, its skirts to mid-thigh', ERA_PLATE, REF_PLATE);
+  {
+    const yHi = shY - 0.015 * kH, yHem = (hipY + kneeY) / 2 - 0.02 * kH;
+    // a body standing off the plate, and a skirt split at the sides
+    // it stands clear of the plate under it: the breast's ridge above, the fauld's flaring lames at the waist
+    trunkShell(Cl('tabard'), waistY - 0.04 * kH, yHi, (a, v) => 0.06 + 0.019 * Math.exp(-((a - Math.PI / 2) ** 2) / 0.12) + 0.022 * (1 - v) * (1 - v), 0);
+    skirt('tabard', 'tabardSkirt', waistY - 0.04 * kH, yHem, SIDES(0.22), (a, v) => (0.068 + 0.05 * v * v) * kH, 0.1);
+    tube(Cl('trim'), trunkRing(waistY - 0.035 * kH, () => 0.084, 0, Math.PI * 2, 56), 0.011 * kH, 4, 'Hips', 0.45);
+  }
+
+  // ---- Raiders: brigandine, mail, fur, the round shield ---------------------------------------------------------
+  pieceW('brigandine', 'Brigandine: leather over riveted iron plates, from the hips to the collar', ERA_RAIDER, REF_RAIDER);
+  {
+    const y0 = hipY - 0.03 * kH, y1 = neckY - 0.045 * kH;
+    trunkShell(Cl('brigandine'), y0, y1, (a, v) => 0.03 + 0.006 * Math.sin(Math.PI * v) + (v > 0.92 ? (v - 0.92) * 0.15 : 0), 0, 64, 14);
+    // rivets: staggered rows round the body, none under the arms
+    for (let row = 0; row < 11; row++) {
+      const y = y0 + 0.035 * kH + row * ((y1 - y0 - 0.06 * kH) / 10);
+      const n = 28;
+      for (let k = 0; k < n; k++) {
+        const a = ((k + (row % 2) * 0.5) / n) * Math.PI * 2;
+        if (y > shY - 0.12 * kH && Math.abs(Math.cos(a)) > 0.8) continue;
+        const t = trunkR(a, y), rr = t.r + 0.034 + 0.006 * Math.sin(Math.PI * ((y - y0) / (y1 - y0)));
+        rivet(A('iron'), [Math.cos(a) * rr, y, t.cz + Math.sin(a) * rr], [Math.cos(a), 0, Math.sin(a)], 0.0055, spineBone(y));
+      }
+    }
+    tube(Cl('brigandine'), trunkRing(y1, () => 0.04, 0, Math.PI * 2, 48), 0.012 * kH, 6, 'Spine2', 0.7);
+  }
+
+  pieceW('mailShirt', 'Mail shirt: sleeves to the elbow (cut from the body) and a mail skirt to mid-thigh', ERA_RAIDER, REF_RAIDER);
+  {
+    const yHem = (hipY + kneeY) / 2 + 0.02 * kH;
+    trunkShell(Cl('mail'), yHem, hipY + 0.02 * kH, (a, v) => 0.026 + 0.035 * (1 - v) + 0.01 * Math.abs(Math.cos(a)), 0, 64, 6, 'Hips');
+  }
+
+  pieceW('furMantle', 'Fur mantle: a heavy pelt round the shoulders and down the upper back', ERA_RAIDER, REF_RAIDER);
+  {
+    const yTop = neckY + 0.005 * kH;
+    const f = (u: number, v: number): Vec3 => {
+      const a = Math.PI / 2 + 0.75 + u * (2 * Math.PI - 1.5), back = Math.max(0, -Math.sin(a)), side = Math.abs(Math.cos(a));
+      const y = yTop - (0.13 * kH + 0.08 * kH * side + 0.2 * kH * back) * v;
+      const t = trunkR(a, Math.max(y, shY - 0.1 * kH));
+      const overArm = side ** 1.2 * Math.max(0, (shY + 0.03 * kH - y) * 0.9 + 0.04 * kH);
+      const r = t.r + 0.06 * kH + overArm + 0.02 * v;
+      return [Math.cos(a) * r, y, t.cz + Math.sin(a) * r];
+    };
+    sheet(Cl('fur'), 48, 10, f, 'Spine2', [2, 0.5]);
+    // the pelt's thick edge round the neck, and its ragged lower edge
+    const roll: Vec3[] = []; for (let k = 0; k <= 40; k++) roll.push(add(f(k / 40, 0), [0, 0.01 * kH, 0]));
+    tube(Cl('fur'), roll, (t) => (0.035 + 0.025 * Math.sin(Math.PI * t)) * kH, 10, 'Spine2', 0.8);
+    const hem: Vec3[] = []; for (let k = 0; k <= 48; k++) hem.push(add(f(k / 48, 1), [0, -0.006 * Math.sin(k * 1.7), 0]));
+    tube(Cl('fur'), hem, 0.018 * kH, 6, 'Spine2', 0.6);
+  }
+
+  pieceW('quiltedSkirt', 'Quilted skirts: padded panels from under the brigandine to the knee, split front and sides', ERA_RAIDER, REF_RAIDER);
+  skirt('quilt', 'quiltSkirt', hipY - 0.01 * kH, kneeY - 0.02 * kH, FOUR(0.06), (a, v) => (0.03 + 0.03 * v) * kH, 0.07);
+
+  pieceW('roundShield', 'Round shield: planks faced with hide, an iron boss and rim, slung on the back', ERA_RAIDER, REF_RAIDER);
+  {
+    const sc = sec(1.28 * kH), back = sc.cz - sc.radius(-Math.PI / 2) - 0.07, R = 0.4 * kH, c: Vec3 = [0, 1.22 * kH, back];
+    // dished a little: the centre stands proud
+    plate(A('shieldWood'), 24, 6, (u, v) => { const t = u * Math.PI * 2, r = R * v; return [c[0] + Math.cos(t) * r, c[1] + Math.sin(t) * r, c[2] - 0.025 * (1 - v * v)]; }, 0.012, 'Spine2', [1, 1]);
+    const rim: Vec3[] = []; for (let k = 0; k <= 48; k++) { const t = (k / 48) * Math.PI * 2; rim.push([c[0] + Math.cos(t) * R, c[1] + Math.sin(t) * R, c[2] - 0.004]); }
+    tube(A('iron'), rim, 0.008, 5, 'Spine2', 0.6);
+    tube(A('iron'), [add(c, [0, 0, -0.025]), add(c, [0, 0, -0.06]), add(c, [0, 0, -0.08])], (t) => 0.085 * kH * Math.sqrt(Math.max(0.04, 1 - t * t)), 12, 'Spine2');
+    for (let k = 0; k < 8; k++) { const t = (k / 8) * Math.PI * 2; rivet(A('iron'), [c[0] + Math.cos(t) * R * 0.92, c[1] + Math.sin(t) * R * 0.92, c[2] - 0.016], [0, 0, -1], 0.006, 'Spine2'); }
+    // the guige strap over the right shoulder
+    const sh = J('RightShoulder'), s1 = sec(1.0 * kH);
+    tube(A('belt'), [add(c, [-0.18 * kH, 0.3 * kH, 0.03]), [sh[0] - 0.02, sh[1] + 0.06 * kH, sh[2] - 0.05], [sh[0] + 0.02, sh[1] + 0.04 * kH, sh[2] + 0.08], [0.12 * kH, 1.0 * kH, s1.cz + s1.radius(Math.PI / 2) + 0.05]], 0.011, 4, 'Spine2', 0.3);
+  }
+
+  pieceW('headcloth', 'Headcloth: a cotton cloth bound round the brow, knotted behind', ERA_RAIDER, REF_RAIDER);
+  {
+    const head = J('Head'), brow = anatomy.face[9];
+    const c: Vec3 = [0, brow[1] + 0.035 * kH, head[2] - 0.005];
+    const rx = 0.088 * kH, rz = 0.105 * kH;
+    const band = (lift: number, dy: number): Vec3[] => { const out: Vec3[] = []; for (let k = 0; k <= 40; k++) { const t = (k / 40) * Math.PI * 2; out.push([c[0] + Math.sin(t) * (rx + lift), c[1] + (dy + 0.012 * Math.cos(t)) * kH, c[2] + Math.cos(t) * (rz + lift)]); } return out; };
+    for (const [dy, lift] of [[-0.012, 0.004], [0.006, 0.006], [0.022, 0.003]] as [number, number][]) tube(A('headcloth'), band(lift, dy), 0.011 * kH, 6, 'Head', 0.7);
+    const knot: Vec3 = [0, c[1], c[2] - rz - 0.012];
+    ball(A('headcloth'), knot, 0.02 * kH, 'Head');
+    for (const sx of [1, -1]) tube(A('headcloth'), [knot, add(knot, [sx * 0.03 * kH, -0.05 * kH, -0.02]), add(knot, [sx * 0.045 * kH, -0.1 * kH, -0.015])], (t) => (0.016 - 0.006 * t) * kH, 5, 'Head', 0.35);
+  }
+
+  pieceW('axe', 'Bearded axe: an iron head on an ash haft, in the right hand', ERA_RAIDER, REF_RAIDER);
+  pieceW('longsword', 'Longsword: a hand-and-a-half blade with a straight cross and a wheel pommel, in the right hand', ERA_PLATE, REF_PLATE);
 
   // ---- Hair: the chonmage topknot (a piece now, so a character without it has none) ----------------------------------
   current = 'chonmage';

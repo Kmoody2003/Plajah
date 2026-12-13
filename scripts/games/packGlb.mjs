@@ -14,6 +14,10 @@ const [,, src, dst] = process.argv;
 await MeshoptEncoder.ready; await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
 const doc = await io.read(src);
+// empty primitives (a builder's piece with nothing in it) carry no POSITION and stop quantize: drop them first
+for (const m of doc.getRoot().listMeshes()) for (const p of m.listPrimitives()) if (!p.getAttribute('POSITION')?.getCount() || p.getIndices()?.getCount() === 0) { m.removePrimitive(p); p.dispose(); }
+for (const n of doc.getRoot().listNodes()) if (n.getMesh() && !n.getMesh().listPrimitives().length) { const m = n.getMesh(); n.setMesh(null); if (!m.listParents().some((x) => x.propertyType === 'Node')) m.dispose(); }
+for (const m of doc.getRoot().listMeshes()) if (!m.listPrimitives().length) m.dispose();
 const colorSlots = /baseColor|emissive|sheenColor|specularColor/;
 await doc.transform(
   dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.TEXTURE] }),

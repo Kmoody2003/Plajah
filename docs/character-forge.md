@@ -34,7 +34,7 @@ A rough box per flat-lay piece goes in `flatlay_pieces.json`; intake snaps each 
 FORGE_SPEC=scripts/eraclash3d/characters/<id>/forge.json npx tsx scripts/eraclash3d/forge.ts
 ```
 
-Nine stages run in order. A stage whose inputs haven't changed since it last ran is skipped. Name stages to run only those (`forge.ts parts score`), and add `--force` to rerun.
+Ten stages run in order. A stage whose inputs haven't changed since it last ran is skipped. Name stages to run only those (`forge.ts parts score`), and add `--force` to rerun.
 
 | Stage | What it does | Writes |
 |---|---|---|
@@ -46,6 +46,7 @@ Nine stages run in order. A stage whose inputs haven't changed since it last ran
 | fit-body | Searches the body's build, musculature and weight against the art; the anatomy grows skeleton, muscle, fat and skin from them. | `body_fit.json` |
 | fit-armour | Searches the kit's shape parameters (dō, watagami, collar, kusazuri, sode, hakama, greaves, scabbard) against the whole silhouette and each part's overlap with the art. It's a parallel pattern search: every parameter is stepped both ways, and the candidates are built and scored four at a time. The improving moves are then combined, and the best combination is kept. | `armour_fit.json` |
 | paint | Paints everything the turnaround draws from it, each texel from the views that see it: clothes, armour, skin, scalp and face. Instanced pieces (the lacing cords) get one colour per instance. | the painted character |
+| face | Paints the face and neck again from the sharp front portrait (`art.facePortrait`, else `art.portrait`), in one go (`forgeFace.py`): `forgeFaceProject` (camera solved from the head's landmarks) on the face and the body skin, `forgeFaceClean --no-mirror --protect`, `forgeSkinSeam`, then `glbSetImage`. Reruns after every paint. Pictures stay in the work folder's `face/`. | the character's face and skin pictures |
 | score | Scores every view and every part, checks the gates, and writes the report. | `report.md` |
 
 ### 3. Quality, measured
@@ -381,3 +382,40 @@ misses the art's crest); the staff part is 12%, a thin pole a few cm off.
 
 Not done yet: a belt pouch shows through the cloak's side; the
 strike and roll are procedural over the locomotion (CMU 02_05 is a strike capture to try); the GLB is 8.5 MB (KTX2 next).
+
+## Era Clash cast: Chen, Roland, the chieftain and the wakō crews (2026-12-13)
+
+Seven characters from new Magnific turnarounds and 4K portraits (Kenne approved 1,470 credits), each a spec folder:
+`chen`, `roland`, `chieftain` (out `chieftain_v3`, his look kept), `wako-ronin`, `wako-fujian`, `wako-veteran`,
+`wako-deckhand`. Everything they needed went into the process:
+- **Art prep:** `scripts/eraclash3d/forgePrepArt.py` finds the sheet's three figures, flattens the ground and mirrors
+  the side figure when it faces the wrong way (`--side-faces`; the default `left`, the guess fooled by a cape).
+- **Pieces** (wardrobe `PIECES`, presets `shaolin-monk`, `plate-harness`, `sea-raider`, `raider-chieftain`,
+  `wako-ronin`): the monk's sengyi robe, kasaya, mala, leg wraps, cloth shoes, staff; a white harness of c. 1450
+  (gorget, breastplate with fauld, spaulders, arm harness, gauntlets, leg harness, sabatons, tabard) and the longsword;
+  the raiders' brigandine, mail shirt, fur mantle, quilted skirt, round shield, headcloth and bearded axe. A piece's
+  `covers` (torso, arms, upperArms, thighs, shins) drops the body under it.
+- **Hair and beards** (`hairSystem.ts`): `cropped` (combed back or forward, a hairline) and `shaved` heads; spec `beard`
+  (stubble, short, full, long with a spring chain, a moustache), cards rooted between the cheek and jaw landmarks.
+- **Footwear cut from the foot** (shoes, boots, sabatons) gets a toe box: the toes Taubin-smoothed into one cap.
+- **Intake** retries the face on tighter, contrast-stretched crops and at lower detection confidence; a face it still
+  cannot find (the chieftain's war paint) is measured from the figure's proportions, and the check says so.
+- **Heritage Codex:** `ming-china` (the Shaolin staff monks of the 1550s wakō campaigns) and `norse-viking-age`.
+- **Crowds:** `scripts/games/crowdGlb.mjs` makes a `.crowd.glb` twin: one skinned primitive, one material (colour and
+  roughness/metal atlases, normals and morphs dropped, hair cards thinned), about 25k triangles and well under 1 MB.
+  Era Clash's mobs (`core/mobs.ts`, `KindSpec.looks`) pick a look per mob, borrow the kind's contract clips (idle,
+  hit, death) retargeted joint for joint, and swap to the crowd twin past 11 m (7 m on the 1k texture tier) through a
+  `THREE.LOD` on one skeleton. The Norse-looking `raider.glb` stays one of the raider looks.
+
+- **Face stage** (`forge.ts face`, `forgeFace.py`): after paint, the face and the body skin are painted from the 4K
+  portrait (spec `art.facePortrait`, else `art.portrait`), cleaned without mirroring, seamed at the neck, written back.
+  The body-skin pass is optional: a fur mantle or a collar can leave the portrait no neck, and the face still ships.
+- **No face on the sheet** (the chieftain): fit-head keeps the portrait's head shape instead of warping it to an
+  outline that is a beard, and the scalp fit puts the brow 10.5 cm under the vertex when the estimated brow misses the
+  cranium (it had sat above the crown and turned every braid vertex into NaN).
+- **Never ship a broken part:** `forgeToGlb` drops any part with no triangles or a non-finite vertex and logs it; one NaN
+  vertex poisoned the hip-height bounds the game retargets from, and the chieftain vanished once a clip played.
+  `packGlb.mjs` likewise drops empty primitives and meshes before quantising.
+- **Stubble** builds no cards (at a few millimetres they read as specks); it comes from the portrait's own paint.
+- **Web twins:** every Forge look has a `.web.glb` (`packGlb.mjs`, 3.8–6.2 MB from 26–38 MB) listed in `WEB_PACKED`
+  (`core/character.ts`). Crowd LOD hides only the skinned body; rigid props in sockets stay up at every distance.

@@ -285,7 +285,8 @@ const glbCache = new Map<string, Promise<{ scene: THREE.Group; animations: THREE
 /** Shared GLB loads (Jack, the monsters and the cast all draw clips from the grindhouse file). */
 const GPU_PACKED = /^\/games\/ravencrest\/assets\/(characters\/(?!muse\/)|vehicles\/|creatures\/)[^?]*\.glb$/;
 /** Models with a `.web.glb` twin, made by scripts/games/packGlb.mjs (meshopt + WebP; nodes, names and extras kept). */
-const WEB_PACKED = new Set(['/games/era-clash/3d/assets/characters/samurai_v3.glb']);
+const WEB_PACKED = new Set(['samurai_v3', 'chen', 'roland', 'wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand']
+  .map((n) => `/games/era-clash/3d/assets/characters/${n}.glb`));
 /** The model in use as the hero keeps its full-size maps on every tier (the camera lives at Haru's shoulder);
  *  prefetchHero/loadJack register it before its parse. Sota's samurai.glb is the old Haru and an NPC now. */
 const HERO_URLS = new Set<string>();

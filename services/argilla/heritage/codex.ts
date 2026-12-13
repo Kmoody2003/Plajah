@@ -148,6 +148,48 @@ export const TRADITIONS: Tradition[] = [
     atlas: ['armizare', 'kunstdesfechtens'],
     sources: ['Ewart Oakeshott, The Sword in the Age of Chivalry (1964)', 'Fiore dei Liberi, Il Fior di Battaglia (c. 1410)'],
   },
+  {
+    // Era Clash's Chen: a Shaolin warrior-monk of the Ming, when the monastery's staff fighters were raised against the
+    // wakō on the coast (the 1550s campaigns)
+    id: 'ming-china',
+    culture: 'Chinese (Ming, Buddhist monastic)',
+    era: 'Mid Ming',
+    years: [1500, 1600],
+    cues: { 'shaolin-monk': 5, sengyi: 4, kasaya: 4, mala: 3, legWraps: 2, clothShoes: 2, staffBack: 3, shaolin: 5, monk: 3 },
+    arms: [],
+    companions: [],
+    wear: [
+      'The kasaya, a patched mantle of sewn strips, goes over the left shoulder and under the right arm, leaving the right shoulder bare or the robe showing.',
+      'Shin wraps bind the trouser legs close below the knee for walking and fighting; cloth shoes, not boots.',
+      'The staff (gun) is carried in the hand or slung across the back; Shaolin staff fighters, not swordsmen, were the monastery\'s fame.',
+    ],
+    museum: ['Buddhist monk robe Ming', 'kasaya patchwork mantle', 'Buddhist rosary beads', 'Ming dynasty staff'],
+    atlas: [],
+    sources: [
+      'Meir Shahar, The Shaolin Monastery: History, Religion, and the Chinese Martial Arts (University of Hawai\'i Press, 2008)',
+      'John Kieschnick, The Impact of Buddhism on Chinese Material Culture (Princeton, 2003)',
+    ],
+  },
+  {
+    // Era Clash's Norse-looking raiders and their chieftain: Viking-age sea raiders, kept as a look beside the wakō
+    id: 'norse-viking-age',
+    culture: 'Norse (Scandinavian)',
+    era: 'Viking Age',
+    years: [793, 1066],
+    cues: { 'raider-chieftain': 5, 'sea-raider': 4, furMantle: 3, roundShield: 4, axe: 3, mailShirt: 2, quiltedSkirt: 1, viking: 5, norse: 5 },
+    arms: [],
+    companions: [],
+    wear: [
+      'The round shield (linden boards, an iron boss) is carried on the left arm or slung on the back by its strap on the march.',
+      'A bearded axe or a sword in the right hand; a seax across the belly; mail for those who could afford it, padded or leather coats for the rest.',
+    ],
+    museum: ['Viking shield boss', 'Viking axe head', 'Viking sword', 'Viking mail shirt'],
+    atlas: [],
+    sources: [
+      'Ian Heath, The Vikings (Osprey Elite 3, 1985)',
+      'Kim Hjardar and Vegard Vike, Vikings at War (Casemate, 2016)',
+    ],
+  },
 ];
 
 // ---- Arms ----------------------------------------------------------------------------------------------------------

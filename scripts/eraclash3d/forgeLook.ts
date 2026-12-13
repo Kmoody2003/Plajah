@@ -15,7 +15,10 @@ const NAMES = ['skin', 'lacquer', 'lacquerBlack', 'gold', 'iron', 'leather', 'si
   // scholar-adventurer kit (Lexicon's Scribe): the wardrobe's pieces and the body-cut garments
   'jerkin', 'sash', 'belt', 'pack', 'brass', 'linen', 'glass', 'cloak', 'shirt', 'trousers', 'boots', 'gloves', 'staffWood', 'quill', 'quillGlow',
   // village kits (Lexicon's villagers): long gown, open over-robe, hooded capelet, embroidered trim, book pages
-  'gown', 'robe', 'capelet', 'trim', 'parchment'] as const;
+  'gown', 'robe', 'capelet', 'trim', 'parchment',
+  // warrior kits (Era Clash): the monk's robe and kasaya, plate steel, the raiders' leather, mail, fur and shield
+  'monkRobe', 'monkTrim', 'kasaya', 'beads', 'wraps', 'shoes', 'rope', 'steel', 'gauntlet', 'sabaton', 'tabard',
+  'brigandine', 'mail', 'mailSleeve', 'fur', 'quilt', 'shieldWood', 'headcloth'] as const;
 /** The arms' materials follow (forgeArmsLook.ts paints them from the codex and the flat-lay's colours). */
 export const MATERIAL_INDEX = Object.fromEntries([...NAMES, ...ARMS_MATERIALS].map((n, i) => [n, i])) as Record<string, number>;
 
@@ -69,6 +72,10 @@ const SCHOLAR: Record<string, string> = {
   jerkin: '#674836', sash: '#343c51', belt: '#4a3222', pack: '#7a5232', brass: '#e6c983', linen: '#ebdbc1', glass: '#bcd8e0',
   cloak: '#343c51', shirt: '#8a7d6a', trousers: '#3a3328', boots: '#3e2a1c', gloves: '#4a3222', staffWood: '#6b4a2f', quill: '#d8c8a0', quillGlow: '#b1f9f6',
   gown: '#5a2f45', robe: '#3c3f6e', capelet: '#4a2e52', trim: '#c9a24e', parchment: '#e8dcc0',
+  // warrior kits: saffron robe, rust kasaya, sandalwood beads; bright steel; oiled leather, grey mail, brown fur
+  monkRobe: '#d88a2e', monkTrim: '#8a4a1c', kasaya: '#a8461e', beads: '#5a3a22', wraps: '#cdbb98', shoes: '#1c1a18', rope: '#8a7656',
+  steel: '#b8bcc2', gauntlet: '#b8bcc2', sabaton: '#b8bcc2', tabard: '#8e1f1c',
+  brigandine: '#4e3424', mail: '#6c6e70', mailSleeve: '#6c6e70', fur: '#5e4a38', quilt: '#3e4652', shieldWood: '#6a5038', headcloth: '#cfc6b2',
 };
 const hexLin = (h: string): RGB => { const n = parseInt(h.replace('#', ''), 16); return [toLinear(((n >> 16) & 255) / 255), toLinear(((n >> 8) & 255) / 255), toLinear((n & 255) / 255)]; };
 
@@ -122,6 +129,26 @@ export function haruMaterials(palette: Record<string, string> = {}): GMaterial[]
     capelet: { name: 'capelet', color: [...sc('capelet'), 1], metallic: 0, roughness: 0.88, sheen: { color: [0.35, 0.25, 0.4], roughness: 0.65 } },
     trim: { name: 'trim', color: [...sc('trim'), 1], metallic: 0.3, roughness: 0.5, sheen: { color: [0.8, 0.65, 0.3], roughness: 0.35 } },
     parchment: { name: 'parchment', color: [...sc('parchment'), 1], metallic: 0, roughness: 0.9 },
+    // ---- warrior kits ----
+    monkRobe: { name: 'monkRobe', color: [...sc('monkRobe'), 1], metallic: 0, roughness: 0.86, sheen: { color: [0.5, 0.35, 0.2], roughness: 0.6 } },
+    monkTrim: { name: 'monkTrim', color: [...sc('monkTrim'), 1], metallic: 0, roughness: 0.82, sheen: { color: [0.4, 0.25, 0.15], roughness: 0.6 } },
+    kasaya: { name: 'kasaya', color: [...sc('kasaya'), 1], metallic: 0, roughness: 0.88, sheen: { color: [0.45, 0.25, 0.15], roughness: 0.65 } },
+    beads: { name: 'beads', color: [...sc('beads'), 1], metallic: 0, roughness: 0.38, clearcoat: { factor: 0.5, roughness: 0.25 } },
+    wraps: { name: 'wraps', color: [...sc('wraps'), 1], metallic: 0, roughness: 0.92, sheen: { color: [0.4, 0.38, 0.32], roughness: 0.7 } },
+    shoes: { name: 'shoes', color: [...sc('shoes'), 1], metallic: 0, roughness: 0.85, sheen: { color: [0.2, 0.2, 0.22], roughness: 0.6 } },
+    rope: { name: 'rope', color: [...sc('rope'), 1], metallic: 0, roughness: 0.95 },
+    // polished white harness: the colour is the steel's own; the room it reflects comes from the scene
+    steel: { name: 'steel', color: [...sc('steel'), 1], metallic: 1, roughness: 0.26, clearcoat: { factor: 0.3, roughness: 0.2 } },
+    gauntlet: { name: 'gauntlet', color: [...sc('gauntlet'), 1], metallic: 1, roughness: 0.3 },
+    sabaton: { name: 'sabaton', color: [...sc('sabaton'), 1], metallic: 1, roughness: 0.3 },
+    tabard: { name: 'tabard', color: [...sc('tabard'), 1], metallic: 0, roughness: 0.82, sheen: { color: [0.6, 0.2, 0.18], roughness: 0.5 } },
+    brigandine: { name: 'brigandine', color: [...sc('brigandine'), 1], metallic: 0, roughness: 0.62, clearcoat: { factor: 0.2, roughness: 0.45 } },
+    mail: { name: 'mail', color: [...sc('mail'), 1], metallic: 0.9, roughness: 0.5 },
+    mailSleeve: { name: 'mailSleeve', color: [...sc('mailSleeve'), 1], metallic: 0.9, roughness: 0.5 },
+    fur: { name: 'fur', color: [...sc('fur'), 1], metallic: 0, roughness: 0.95, sheen: { color: [0.6, 0.5, 0.4], roughness: 0.35 } },
+    quilt: { name: 'quilt', color: [...sc('quilt'), 1], metallic: 0, roughness: 0.9, sheen: { color: [0.3, 0.32, 0.38], roughness: 0.65 } },
+    shieldWood: { name: 'shieldWood', color: [...sc('shieldWood'), 1], metallic: 0, roughness: 0.8 },
+    headcloth: { name: 'headcloth', color: [...sc('headcloth'), 1], metallic: 0, roughness: 0.9, sheen: { color: [0.45, 0.43, 0.4], roughness: 0.7 } },
   };
   // a spec's palette recolours any material by name (e.g. the Scribe's locs: dark brown, not Haru's black)
   for (const [n, hex] of Object.entries(palette)) { const m = (byName as Record<string, GMaterial>)[n]; if (m && !SCHOLAR[n]) m.color = [...hexLin(hex), 1]; }
@@ -130,7 +157,7 @@ export function haruMaterials(palette: Record<string, string> = {}): GMaterial[]
     m.sheen = { color: [Math.min(1, m.color[0] * k + 0.015), Math.min(1, m.color[1] * k + 0.015), Math.min(1, m.color[2] * k + 0.02)], roughness: m.sheen.roughness };
   }
   return [
-    ...NAMES.map((n) => ({ ...byName[n], doubleSided: n === 'gold' || n === 'katana_steel' || n === 'obi' || n === 'hairCards' || n === 'cloak' || n === 'jerkin' || n === 'sash' || n === 'belt' || n === 'quill' || n === 'quillGlow' || n === 'gown' || n === 'robe' || n === 'capelet' })),
+    ...NAMES.map((n) => ({ ...byName[n], doubleSided: n === 'gold' || n === 'katana_steel' || n === 'obi' || n === 'hairCards' || n === 'cloak' || n === 'jerkin' || n === 'sash' || n === 'belt' || n === 'quill' || n === 'quillGlow' || n === 'gown' || n === 'robe' || n === 'capelet' || n === 'monkRobe' || n === 'kasaya' || n === 'tabard' || n === 'brigandine' || n === 'mail' || n === 'fur' || n === 'quilt' })),
     // placeholders until the arms are painted (forgeArmsLook.ts)
     ...ARMS_MATERIALS.map((n) => ({ name: n, color: [0.3, 0.3, 0.3, 1] as [number, number, number, number], metallic: 0, roughness: 0.5 })),
   ];

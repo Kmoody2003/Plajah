@@ -1,0 +1,58 @@
+{
+  "id": "chen",
+  "name": "Chen",
+  "note": "Era Clash's Shaolin warrior-monk, Haru's ally; also the sohei. Art: Magnific Nano Banana 3 turnaround and 4K portrait (2026-12-13, Kenne approved), prepared by forgePrepArt.py.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/chen-ref/front.png",
+    "facePortrait": "D:/Plajah Runtime/forge/chen-ref/hires/front_4x.jpg",
+    "turnaround": "D:/Plajah Runtime/forge/chen-ref/sheet.png",
+    "views": [
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  "body": {
+    "height": 1.72,
+    "build": 1.0,
+    "musculature": 0.65,
+    "weight": 0.12,
+    "age": 45
+  },
+  "head": {
+    "forward": 0.01,
+    "up": 0.006,
+    "scale": 1.06,
+    "width": 0.95,
+    "neck": 1.05
+  },
+  "kit": "shaolin-monk",
+  "hair": {
+    "style": "shaved"
+  },
+  "hold": {
+    "Right": "Right:fist",
+    "Left": "Left:fist"
+  },
+  "out": {
+    "character": "public/games/era-clash/3d/assets/characters/chen.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/chen/kit"
+  },
+  "gates": {
+    "overall": 0.95,
+    "part": 0.8,
+    "head": 0.85
+  },
+  "look": {
+    "palette": {
+      "monkRobe": "#e0962c",
+      "kasaya": "#a4442a",
+      "wraps": "#d8ccb0",
+      "trousers": "#2c3046",
+      "shoes": "#18171a"
+    }
+  },
+  "paint": {
+    "headSides": true
+  }
+}

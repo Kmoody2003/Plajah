@@ -13,6 +13,7 @@
  *   fit-body    the body's build, musculature and weight searched against the art (the anatomy grows from them)
  *   fit-armour  the kit's shape searched against those parts and the whole silhouette (a parallel pattern search)
  *   paint       everything the turnaround draws painted from it: clothes, armour, lacing, skin, scalp and face
+ *   face        the face and neck painted again from the sharp front portrait (art.facePortrait), placed by landmarks
  *   score       every view and every part against the art, checked against the spec's gates -> report.md
  * Each stage's log is in the work folder; the report says what passed, what did not, and by how much.
  */
@@ -21,8 +22,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { spec, SPEC_FILE, DATA_DIR, WORK_DIR, dataFile } from './forgeSpec';
+import { sweepAside } from './forgeIo';
 
-const STAGES = ['intake', 'context', 'build', 'fit-head', 'parts', 'fit-body', 'fit-armour', 'paint', 'score'] as const;
+const STAGES = ['intake', 'context', 'build', 'fit-head', 'parts', 'fit-body', 'fit-armour', 'paint', 'face', 'score'] as const;
 type Stage = (typeof STAGES)[number];
 const args = process.argv.slice(2);
 const only = args.filter((a) => (STAGES as readonly string[]).includes(a)) as Stage[];
@@ -36,6 +38,7 @@ if (fs.existsSync(LOCK)) {
   if (held && held !== process.pid && alive(held)) { console.error(`[forge] ${spec.id} is already running (pid ${held}); wait for it, or end it first`); process.exit(1); }
 }
 fs.writeFileSync(LOCK, String(process.pid));
+sweepAside(path.dirname(spec.out.character));   // copies an earlier run moved aside while a game held them
 process.on('exit', () => { try { if (Number(fs.readFileSync(LOCK, 'utf8')) === process.pid) fs.unlinkSync(LOCK); } catch { /* gone */ } });
 const env = { ...process.env, FORGE_SPEC: SPEC_FILE };
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
@@ -60,6 +63,8 @@ const DEPS: Record<Stage, () => string[]> = {
   'fit-body': () => [fileSig(SPEC_FILE), fileSig(dataFile('head_warp.json')), fileSig(dataFile('context.json')), ...SRC(['forgeArmourFit.ts'])],
   'fit-armour': () => [fileSig(spec.out.character), fileSig(dataFile('body_fit.json')), ...SRC(['forgeArmourFit.ts'])],
   paint: () => [fileSig(spec.out.character), ...SRC(['forgePaint.ts'])],
+  // after each paint (its stamp), or a new portrait or face step; it rewrites the character, so not keyed on that file
+  face: () => [stamps.paint ?? '-', fileSig(facePortrait()), ...SRC(['forgeFace.py', 'forgeFaceProject.py', 'forgeFaceClean.py', 'forgeSkinSeam.py', 'glbSetImage.py'])],
   score: () => [fileSig(spec.out.character), fileSig(dataFile('armour_fit.json')), fileSig(dataFile('head_warp.json'))],
 };
 const stampFile = path.join(WORK_DIR, 'stages.json');
@@ -67,6 +72,8 @@ const stamps: Record<string, string> = fs.existsSync(stampFile) ? JSON.parse(fs.
 const sig = (s: Stage) => createHash('sha1').update(DEPS[s]().join('|')).digest('hex').slice(0, 16);
 const stale = (s: Stage) => force || stamps[s] !== sig(s);
 const done = (s: Stage) => { stamps[s] = sig(s); fs.writeFileSync(stampFile, JSON.stringify(stamps, null, 2)); };
+/** The face stage's portrait: the sharp one when the spec names it, else the portrait the build used. */
+const facePortrait = () => spec.art.facePortrait ?? spec.art.portrait;
 const fidelity = () => JSON.parse(fs.readFileSync(path.join(WORK_DIR, 'fidelity', 'fidelity.json'), 'utf8'));
 
 // ---- the stages ---------------------------------------------------------------------------------------------------
@@ -75,6 +82,15 @@ const RUN: Record<Stage, () => void> = {
   context() { const out = tsx('context', 'forgeContext.ts'); for (const l of out.split(/\r?\n/).filter((x) => /archetype|tradition|arm |museum:|atlas:/.test(x))) say(l.replace('[context] ', 'context: ')); },
   build() { const out = tsx('build', 'forgeBuild.ts'); say(`build: ${(out.match(/kit: (\d+) assets/) ?? [])[1] ?? '?'} kit assets, ${(out.match(/wrote .* \(([\d.]+ MB)\)/) ?? [])[1] ?? '?'}`); },
   'fit-head'() {
+    // no face on the sheet (intake estimated the chin): the head's outline there is a beard or a collar, not a head, so
+    // the head keeps the portrait's own shape (no warp)
+    const intake = JSON.parse(fs.readFileSync(dataFile('intake.json'), 'utf8'));
+    if ((intake.checks ?? []).some((c: string) => /no face found/.test(c))) {
+      fs.rmSync(dataFile('head_warp.json'), { force: true });
+      say('fit-head: no face measured on the sheet (intake); the head keeps the portrait\'s shape, no warp');
+      tsx('fit-head', 'forgeBuild.ts');
+      return;
+    }
     // build, measure the outline, fold 80% of the gap into the warp; again until the head stops improving
     let best = -1;
     for (let pass = 1; pass <= Number(process.env.FORGE_HEAD_PASSES ?? 4); pass++) {
@@ -90,6 +106,11 @@ const RUN: Record<Stage, () => void> = {
   parts() { const out = tsx('parts', 'forgeFidelity.ts', '--parts'); say(`parts: ${out.split('\n').filter((l) => /^\w+\s+[\d.]+%/.test(l)).length} parts cut from the art`); },
   'fit-body'() { const out = tsx('fit-body', 'forgeArmourFit.ts', String(Number(process.env.FORGE_BODY_ROUNDS ?? 3)), '--body'); say(`fit-body: ${(out.match(/best ([\d.]+%)/) ?? [])[1] ?? '?'}`); },
   'fit-armour'() { const out = tsx('fit-armour', 'forgeArmourFit.ts', String(Number(process.env.FORGE_ARMOUR_ROUNDS ?? 3))); say(`fit-armour: ${(out.match(/best ([\d.]+%)/) ?? [])[1] ?? '?'}`); },
+  face() {
+    const out = execFileSync(process.env.FORGE_FACE_PY ?? 'python', [path.join('scripts/eraclash3d', 'forgeFace.py'), spec.out.character, facePortrait(), WORK_DIR], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] });
+    fs.appendFileSync(path.join(WORK_DIR, 'face.log'), out);
+    say((out.match(/^face: .*$/m) ?? ['face: done'])[0]);
+  },
   paint() { tsx('paint', 'forgeBuild.ts'); tsx('paint', 'forgeFidelity.ts', '--paint', spec.out.character); say('paint: everything the turnaround draws painted from it'); },
   score() {
     tsx('score', 'forgeFidelity.ts');
