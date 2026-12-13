@@ -138,8 +138,20 @@ side-session notes (`asset-pipeline-shots/`).
   the glass, with block-letter signs on each fascia.
 - **Glass:** window rooms were lifted, and about one office in twenty is lit.
 
+**Round 3 (2026-12-12), roofs and corners:**
+- **Roofs:** the building family's `roof` choice adds `gable` (ridge along the frontage, gable-end walls, barge boards,
+  dormers on the street slope), `gable_front` (gable to the street with an attic window) and `mansard` (a steep slate
+  slope to a flat top, a curb at the break and a dormer over every window column). Pitch is 20–55°. Chimneys rise
+  through a gable near its ridge, and a mansard's flat top still takes a water tank or plant.
+- **Street corners:** `corner` can be `chamfer` or `round` (`cornerSize`, `cornerSide`). The footprint becomes a convex
+  polygon. A chamfer is a real face with its own windows and shopfront. A rounded corner is 2–6 segments of ribbon glass
+  between spandrel bands, with curved shop glass below. Cornices and copings mitre on each corner's bisector.
+- **New material:** `slate` (texgen: 250 mm courses, half bond, thick butts, a few rust-stained slates).
+- **Apex:** the assetblock picks gables or mansards for low rows (a street gable on narrow lots), sometimes a mansard
+  on mid-rises, and a chamfered or rounded corner on about a third of wide mid- and high-rises.
+- **Test:** every roof × corner combination at three sizes on both tiers validates closed and in budget.
+
 **Still short of the reference stills (SamG f005/f065, FH6 trailer):**
-- Gables, mansards and rounded or chamfered corners.
 - Real shop names and lettering (the signs are blocks for now).
 - Interior parallax.
 - Street furniture: signals, benches, parked cars.
@@ -159,9 +171,9 @@ block merger, urban trees, the lab, the Apex block behind `?assetblock=1`.
 **Phase 2:**
 1. Read sheets automatically: Argilla `findSheetViews` to find the elevation, then fit the recipe (floors, bays, opening
    sizes, colours) to it by maximising the fidelity score, instead of reading it by hand.
-2. Grammar: stepped setbacks (G10 levels 8–10), rounded and chamfered corners, gables and mansards, entrance marquees,
-   fire escapes, bronze spandrels, vertical Art Deco piers proud of the wall (water tanks, chimneys, penthouses and
-   sign blocks are done).
+2. Grammar: stepped setbacks (G10 levels 8–10), hipped roofs, entrance marquees, fire escapes, bronze spandrels,
+   vertical Art Deco piers proud of the wall (water tanks, chimneys, penthouses, sign blocks, gables, mansards and
+   chamfered/rounded corners are done).
 3. Trim sheets / decals at ~512 px/m for hero-unique ornament (terracotta, clocks, marquee lettering), generated or
    painted in Tela, mapped by the family's UVs.
 4. Interior-mapped glass (cube-room parallax) in place of the per-cell room colours.

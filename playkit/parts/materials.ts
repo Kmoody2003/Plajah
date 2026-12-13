@@ -65,6 +65,7 @@ function ARCH(): PartMaterial[] {
     T('b_sash_dark', 'Steel sash, dark', 0x2c2f33, 0.45, 0.6, 'metal_dark', 512),
     T('b_shopfront', 'Shopfront paint', 0x24332b, 0.5, 0, 'wood_paint', 512),
     T('b_tank_wood', 'Water-tank staves', 0x6e5038, 0.8, 0, 'wood_paint', 512),
+    T('b_slate', 'Slate roof', 0x42464d, 0.7, 0, 'slate', 1024),
     // a lit shop seen through its window: warm ceiling light, shelves and goods (architecture.ts draws the pattern)
     M('b_shop_interior', 'Shop interior (lit)', 0x4a4038, 0.9, 0, { emissive: 0xffd9a8, emissiveIntensity: 0.9 }),
     T('b_roof', 'Roof membrane', 0x8a8a86, 0.9, 0, 'roof_membrane', 1024),

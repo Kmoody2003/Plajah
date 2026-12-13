@@ -68,6 +68,12 @@ function recipeFor(width: number, depth: number, h: number, seed: number): PartR
   }
   over.rooftop = floors <= 5 ? pick(['water_tank', 'chimneys', 'flat', 'water_tank', 'chimneys'], 11)
     : floors <= 12 ? pick(['water_tank', 'penthouse', 'flat'], 12) : pick(['penthouse', 'flat', 'water_tank'], 13);
+  // roofs: low rows get gables (street gable on narrow lots) and mansards; mid-rises sometimes a mansard
+  over.roof = floors <= 5 ? pick(['flat', 'mansard', width <= 14 ? 'gable_front' : 'gable', 'flat', 'gable'], 14)
+    : floors <= 9 ? pick(['flat', 'mansard', 'flat'], 15) : 'flat';
+  if (over.roof === 'gable' || over.roof === 'gable_front') { over.pitch = 30 + Math.floor(r(16) * 4) * 4; if (over.rooftop !== 'chimneys') over.rooftop = 'chimneys'; }
+  // wide mid- and high-rises sometimes turn the corner with a chamfer or a rounded (Moderne) corner
+  if (floors >= 6 && width >= 16 && r(17) < 0.35) { over.corner = pick(['chamfer', 'round'], 18); over.cornerSize = pick([3, 4, 5], 19); }
   // sizes snap to whole metres and floors so buildings of the same size share one build
   return { family: base.family, seed: Math.floor(r(10) * 4) + 1, params: { ...base.params, ...over, width: Math.max(8, Math.round(width)), depth: Math.max(8, Math.round(depth)), floors, party: 'none' } as PartRecipe['params'] };
 }

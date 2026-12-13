@@ -23,6 +23,11 @@ for (const w of what) {
     await page.evaluate(() => window.assetLab.cam(-12, 2.2, -4.5, -2, 5, -12)); await shot('block-shopfronts-south');
     await page.evaluate(() => window.assetLab.cam(-40, 2.2, 3.8, -30, 6, 14)); await shot('block-shopfronts-north');
     await page.evaluate(() => window.assetLab.cam(-160, 55, -120, -20, 10, 0)); await shot('block-aerial');
+    // rooflines and street corners from across the street (gables, mansards, chamfered and rounded corners)
+    await page.evaluate(() => window.assetLab.cam(-80, 12, -16, -40, 15, 14)); await shot('block-roofs-north');
+    await page.evaluate(() => window.assetLab.cam(-80, 12, 16, -40, 15, -14)); await shot('block-roofs-south');
+    await page.evaluate(() => window.assetLab.cam(-92, 6, 4, -68, 10, -12)); await shot('block-corner-west');
+    await page.evaluate(() => window.assetLab.cam(70, 6, -4, 40, 12, 12)); await shot('block-corner-east');
     await page.evaluate(() => window.assetLab.cam(-520, 60, -300, -20, 10, 0)); await shot('block-far-impostors');
   }
   if (w === 'materials') { await page.evaluate(() => window.assetLab.mode('materials')); await settle(3000); L('stats', await page.evaluate(() => window.assetLab.stats().text)); await shot('materials', true); }

@@ -272,16 +272,16 @@ async function showBlock() {
   const S = Object.fromEntries(IRONPORT_SHEETS.map((s) => [s.id, s.recipe]));
   // north side faces the street (-Z), south side faces +Z; widths pack lot by lot with party walls between
   const northSide: PartRecipe[] = [
-    variant(S['b35-woodward-row'], 1, { rooftop: 'water_tank' }),
-    variant(S['b35-woodward-row'], 41, { wall: 'brick_buff', width: 22, floors: 5, awning: 'navy', cornice: 'classic', party: 'both', rooftop: 'chimneys' }),
+    variant(S['b35-woodward-row'], 1, { rooftop: 'water_tank', roof: 'mansard' }),
+    variant(S['b35-woodward-row'], 41, { wall: 'brick_buff', width: 22, floors: 5, awning: 'navy', cornice: 'classic', party: 'both', rooftop: 'chimneys', roof: 'gable', pitch: 34 }),
     variant(S['g07-mixed-use'], 2, { rooftop: 'penthouse' }),
-    variant(S['g02-brick-office'], 3, { width: 36, floors: 8, party: 'left', rooftop: 'water_tank' }),
+    variant(S['g02-brick-office'], 3, { width: 36, floors: 8, party: 'left', rooftop: 'water_tank', corner: 'round', cornerSide: 'right', cornerSize: 5 }),
   ];
   const southSide: PartRecipe[] = [
-    S['g10-corner-office'],
-    variant(S['b35-woodward-row'], 42, { wall: 'stucco', width: 18, floors: 3, awning: 'red', cornice: 'simple', window: 'single', party: 'both', piers: false, rooftop: 'chimneys' }),
+    variant(S['g10-corner-office'], 4, { corner: 'chamfer', cornerSize: 3.5, cornerSide: 'both' }),
+    variant(S['b35-woodward-row'], 42, { wall: 'stucco', width: 12, floors: 3, awning: 'red', cornice: 'simple', window: 'single', party: 'both', piers: false, rooftop: 'chimneys', roof: 'gable_front', pitch: 40 }),
     variant(S['g07-mixed-use'], 8, { wall: 'curtain', floors: 9, base: 'lobby', balconies: 'none', width: 30, party: 'both' }),
-    variant(S['b35-woodward-row'], 43, { wall: 'brick_brown', width: 26, floors: 4, awning: 'charcoal', party: 'right' }),
+    variant(S['b35-woodward-row'], 43, { wall: 'brick_brown', width: 26, floors: 4, awning: 'charcoal', party: 'right', roof: 'mansard' }),
   ];
   const STREET = 7, CURB = 0.3, WALK = 5;
   const lots: Lot[] = [];

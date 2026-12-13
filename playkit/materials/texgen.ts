@@ -11,7 +11,7 @@
 
 export type MaterialId =
   | 'asphalt' | 'concrete_sidewalk' | 'concrete' | 'brick_red' | 'brick_buff' | 'brick_brown' | 'limestone'
-  | 'stucco' | 'glass' | 'metal_alu' | 'metal_dark' | 'roof_membrane' | 'cast_stone' | 'wood_paint' | 'canvas'
+  | 'stucco' | 'glass' | 'metal_alu' | 'metal_dark' | 'roof_membrane' | 'slate' | 'cast_stone' | 'wood_paint' | 'canvas'
   | 'bark' | 'leaf';
 
 export interface MaterialDef {
@@ -65,6 +65,7 @@ export const MATERIAL_DEFS: Record<MaterialId, MaterialDef> = {
   metal_alu: D('metal_alu', 'Anodised aluminium', [2, 2], 512, 0.0005, { metal: 1 }),
   metal_dark: D('metal_dark', 'Painted steel, dark', [2, 2], 512, 0.0008, { metal: 0.6 }),
   roof_membrane: D('roof_membrane', 'Roof membrane', [4, 4], 1024, 0.004),
+  slate: D('slate', 'Slate roof, 250 mm courses', [2, 2], 1024, 0.012),
   wood_paint: D('wood_paint', 'Painted timber', [2, 2], 512, 0.002),
   canvas: D('canvas', 'Awning canvas', [1, 1], 512, 0.0015),
   bark: D('bark', 'Deciduous bark, furrowed', [1, 2], 1024, 0.02),
@@ -154,6 +155,29 @@ function brick(palette: RGB[], mortar: RGB, seed: number, burnt: number): Shader
     o.c = mixRGB(m, bc, inBrick);
     o.r = lerp(0.93, 0.78 + 0.1 * bid - chip * 0.05, inBrick);
     o.ao = lerp(0.62, 1, inBrick) * (1 - smoothstep(0.002, 0, edge) * 0.15 * inBrick);
+  };
+}
+
+/** Natural slate: 250 mm wide slates in 250 mm exposed courses, half-bond, each slate thicker at its butt (the lower
+ *  edge casts a line of shadow on the course below), blue-grey to purple-grey with the odd rust-stained or chipped one. */
+function slate(seed: number): Shader {
+  const cols = 8, rows = 8, gap = 0.004 / 2;
+  const pal = [0x3d4248, 0x454a52, 0x383c43, 0x4a4650, 0x41464a].map(hex);
+  return (u, v, o) => {
+    const row = Math.floor(v * rows), off = row % 2 ? 0.5 : 0;
+    const bu = u * cols + off, col = Math.floor(bu), fu = bu - col, fv = v * rows - row;
+    const cw = mod(col, cols), id = hash(cw, row, seed);
+    const side = Math.min(fu, 1 - fu) / cols;
+    const inSlate = smoothstep(-0.0003, 0.0008, side - gap + (vnoise(u, v, 200, 200, seed + 3) - 0.5) * 0.0008);
+    // thickness rises toward the butt (fv = 0 is the exposed lower edge, overlapped above)
+    const butt = smoothstep(0, 0.06, fv);
+    o.h = lerp(0.1, 0.35 + (1 - fv) * 0.55 + (fbm(u, v, 120, 3, seed + 5) - 0.5) * 0.12, inSlate) * lerp(0.4, 1, butt);
+    let c = mulRGB(pal[Math.floor(hash(cw, row, seed + 1) * pal.length)], 0.85 + 0.3 * id);
+    if (hash(cw, row, seed + 2) < 0.05) c = mixRGB(c, hex(0x6a4a34), 0.35);
+    c = mulRGB(c, 0.92 + 0.16 * fbm(u, v, 60, 2, seed + 7));
+    o.c = mixRGB(hex(0x1c1e21), c, inSlate);
+    o.r = lerp(0.9, 0.62 + 0.15 * id, inSlate);
+    o.ao = lerp(0.5, 1, inSlate) * lerp(0.55, 1, butt);
   };
 }
 
@@ -382,6 +406,7 @@ function shaderFor(id: MaterialId): Shader {
     case 'metal_alu': return plain(0xb9bcc0, 0.32, 61, 300, 0.06, 1);
     case 'metal_dark': return plain(0x2c2f33, 0.45, 67, 200, 0.08, 0.6);
     case 'roof_membrane': return plain(0x8a8a86, 0.9, 71, 60, 0.2);
+    case 'slate': return slate(79);
     case 'wood_paint': return plain(0xe9e5da, 0.55, 73, 40, 0.06);
     case 'canvas': return plain(0xe8e2d0, 0.9, 79, 64, 0.08, 0, 64);
     case 'bark': return bark(83);

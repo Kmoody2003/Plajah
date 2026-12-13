@@ -39,6 +39,20 @@ test('4 weapon families, 2 cosmetic, 2 prop', () => {
   assert.deepEqual(by('prop'), ['chest', 'lantern']);
 });
 
+test('building roofs and street corners: every combination stays closed and in budget', () => {
+  const fam = getFamily('building')!;
+  const base = defaultRecipe('building', 7).params;
+  for (const roof of ['flat', 'gable', 'gable_front', 'mansard']) for (const corner of ['square', 'chamfer', 'round']) for (const [width, depth, floors] of [[24, 16, 4], [9, 14, 3], [40, 30, 9]]) {
+    for (const tier of ['low', 'high'] as GpuTier[]) {
+      const params = { ...base, roof, corner, width, depth, floors, rooftop: roof === 'flat' ? 'water_tank' : 'chimneys', cornerSide: corner === 'round' ? 'left' : 'both' };
+      const part = buildPart({ family: fam.id, params, seed: 11 }, { tier });
+      const r = validatePart(part, { determinism: false });
+      assert.ok(r.ok, `${roof}/${corner}/${width}x${depth}x${floors}/${tier}: ${r.checks.filter(c => !c.ok).map(c => `${c.id}: ${c.detail}`).join(' | ')}`);
+      if (roof !== 'flat') assert.ok(part.bounds.max[1] > (part.recipe.params.groundH as number) + (floors - 1) * (part.recipe.params.floorH as number) + 1, `${roof} rises above the walls`);
+    }
+  }
+});
+
 test('random recipes stay closed, in budget, socketed and symmetric (seeded fuzz)', () => {
   const rnd = seeded(2026);
   for (const f of FAMILIES) for (let i = 0; i < 18; i++) {

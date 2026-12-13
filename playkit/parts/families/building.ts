@@ -28,14 +28,63 @@ export function box(a: V3, b: V3): Shell {
 }
 
 /** One side of the building: s runs along it (0 … len), t points out of the wall, y up. */
-interface Face { o: V3; u: V3; n: V3; len: number; role: 'front' | 'side' | 'back'; windows: boolean }
+/**
+ * k0 / k1: mitre factor at the face's start / end, tan(turn / 2) for the turn between this face and its neighbour
+ * (1 at a square corner, ~0.41 at a chamfer, small on a rounded corner's segments). arc: a segment of a rounded corner.
+ */
+interface Face { o: V3; u: V3; n: V3; len: number; role: 'front' | 'side' | 'back'; windows: boolean; k0?: number; k1?: number; arc?: boolean }
 const at = (f: Face, s: number, y: number, t: number): V3 => [f.o[0] + f.u[0] * s + f.n[0] * t, y, f.o[2] + f.u[2] * s + f.n[2] * t];
-const fbox = (f: Face, s0: number, s1: number, y0: number, y1: number, t0: number, t1: number) => box(at(f, s0, y0, t0), at(f, s1, y1, t1));
-/** A profile (t, y) swept along the whole face with mitred ends (the end ring sits on the 45° plane s = len + t). */
+const axisFace = (f: Face) => Math.abs(f.u[0]) > 0.9999 || Math.abs(f.u[2]) > 0.9999;
+/** A box in the face's frame: axis-aligned on square faces, oriented along a chamfer or a rounded corner's segment. */
+function fbox(f: Face, s0: number, s1: number, y0: number, y1: number, t0: number, t1: number): Shell {
+  if (axisFace(f)) return box(at(f, s0, y0, t0), at(f, s1, y1, t1));
+  const ring = (y: number): V3[] => [at(f, s0, y, t0), at(f, s1, y, t0), at(f, s1, y, t1), at(f, s0, y, t1)];
+  return loft([ring(Math.min(y0, y1)), ring(Math.max(y0, y1))]);
+}
+/** A profile (t, y) swept along the whole face with mitred ends (the end ring sits on the corner's bisector). */
 function mitred(f: Face, prof: V2[], y0: number, mitreStart = true, mitreEnd = true): Shell {
-  const ring = (end: boolean) => prof.map(([t, y]) => at(f, end ? f.len + (mitreEnd ? t : 0) : -(mitreStart ? t : 0), y0 + y, t));
+  const k0 = f.k0 ?? 1, k1 = f.k1 ?? 1;
+  const ring = (end: boolean) => prof.map(([t, y]) => at(f, end ? f.len + (mitreEnd ? t * k1 : 0) : -(mitreStart ? t * k0 : 0), y0 + y, t));
   return loft([ring(false), ring(true)]);
 }
+
+// ── footprint: a rectangle whose two street corners may be chamfered or rounded ─────────────────────────────────
+/** Footprint corners (x, z), in face order: front (left → right), right corner, right side, back, left side, left corner. */
+function footprint(hw: number, hd: number, cutL: number, cutR: number, round: boolean, segs: number): V2[] {
+  const pts: V2[] = [[-hw + cutL, hd], [hw - cutR, hd]];
+  const n = round ? segs : 1;
+  if (cutR > 0) for (let i = 1; i <= n; i++) { const a = (i / n) * Math.PI / 2; pts.push(round ? [hw - cutR + cutR * Math.sin(a), hd - cutR + cutR * Math.cos(a)] : [hw, hd - cutR]); }
+  pts.push([hw, -hd], [-hw, -hd]);
+  if (cutL > 0) for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI / 2; pts.push(round ? [-hw + cutL - cutL * Math.cos(a), hd - cutL + cutL * Math.sin(a)] : [-hw, hd - cutL]); }
+  else pts.push([-hw, hd]);
+  // drop the duplicate the left corner adds when it is cut (its last point is the front's first)
+  return pts.filter((q, i) => { const r = pts[(i + 1) % pts.length]; return Math.hypot(q[0] - r[0], q[1] - r[1]) > 1e-6; });
+}
+/** The faces of a convex footprint, with outward normals, roles and the mitre factors at each corner. */
+function facesOf(poly: V2[], party: string, round: boolean): Face[] {
+  const n = poly.length;
+  const dirs = poly.map((a, i) => { const b = poly[(i + 1) % n]; const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l, l]; });
+  const kAt = (i: number) => { const a = dirs[(i - 1 + n) % n], b = dirs[i]; const c = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1])); return Math.tan(Math.acos(c) / 2); };
+  return poly.map((a, i) => {
+    const [ux, uz, len] = dirs[i];
+    const nrm: V3 = [-uz, 0, ux];
+    const axis = Math.abs(ux) > 0.9999 || Math.abs(uz) > 0.9999;
+    const role: Face['role'] = nrm[2] > 0.9 ? 'front' : nrm[2] < -0.9 ? 'back' : 'side';
+    const windows = !axis ? len >= 2.4 || round : nrm[0] > 0.9 ? party !== 'right' && party !== 'both' : nrm[0] < -0.9 ? party !== 'left' && party !== 'both' : true;
+    return { o: [a[0], 0, a[1]], u: [ux, 0, uz], n: nrm, len, role, windows, k0: kAt(i), k1: kAt((i + 1) % n), arc: !axis && round };
+  });
+}
+/** A convex polygon moved in (d > 0) or out (d < 0) by d, each corner on its bisector. */
+function insetPoly(poly: V2[], d: number): V2[] {
+  const n = poly.length;
+  // outward normal of each edge (the footprint runs front left → right, so outward is (-dz, dx))
+  const nrm = poly.map((a, i) => { const b = poly[(i + 1) % n]; const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; });
+  return poly.map((v, i) => {
+    const a = nrm[(i - 1 + n) % n], b = nrm[i], k = d / (1 + a[0] * b[0] + a[1] * b[1]);
+    return [v[0] - (a[0] + b[0]) * k, v[1] - (a[1] + b[1]) * k] as V2;
+  });
+}
+const prism = (poly: V2[], y0: number, y1: number): Shell => loft([poly.map(([x, z]) => [x, y0, z] as V3), poly.map(([x, z]) => [x, y1, z] as V3)]);
 /** A rectangular frame (window/door surround) as one closed ring: outer rect minus inner, depth t0..t1. */
 function frameRing(f: Face, s0: number, s1: number, y0: number, y1: number, w: number, t0: number, t1: number): Shell[] {
   // four boxes that meet at the corners without overlapping (watertight each, 48 tris; cheap enough, and robust)
@@ -84,6 +133,11 @@ export const BUILDING: PartFamily = {
     { key: 'balconies', label: 'Balconies', kind: 'choice', options: ['none', 'bays', 'continuous'], def: 'none' },
     { key: 'plant', label: 'Rooftop plant', kind: 'bool', def: true },
     { key: 'rooftop', label: 'Roofline', kind: 'choice', options: ['flat', 'water_tank', 'chimneys', 'penthouse'], def: 'flat' },
+    { key: 'roof', label: 'Roof', kind: 'choice', options: ['flat', 'gable', 'gable_front', 'mansard'], def: 'flat' },
+    { key: 'pitch', label: 'Roof pitch', kind: 'number', min: 20, max: 55, step: 1, def: 38, unit: '°' },
+    { key: 'corner', label: 'Street corners', kind: 'choice', options: ['square', 'chamfer', 'round'], def: 'square' },
+    { key: 'cornerSize', label: 'Corner cut / radius', kind: 'number', min: 1.5, max: 10, step: 0.1, def: 3.5, unit: 'm' },
+    { key: 'cornerSide', label: 'Which corners', kind: 'choice', options: ['both', 'left', 'right'], def: 'both' },
   ],
   name: (p) => `${{ brick_red: 'Red brick', brick_buff: 'Buff brick', brick_brown: 'Brown brick', limestone: 'Limestone', stucco: 'Stucco', concrete: 'Concrete', metal_panel: 'Metal-clad', curtain: 'Glass' }[str(p, 'wall')] ?? 'Building'} ${str(p, 'base') === 'storefront' ? 'retail block' : 'building'}, ${num(p, 'floors')} floors`,
   generate: generateBuilding,
@@ -103,49 +157,55 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
   const corniceKind = str(p, 'cornice');
   const corH = CORNICE_H[corniceKind] ?? 0;
   const top = gh + (floors - 1) * fh;                   // top of the last floor = foot of the cornice
-  const parapet = num(p, 'parapet');
+  const roofKind = str(p, 'roof'), flatRoof = roofKind !== 'gable' && roofKind !== 'gable_front' && roofKind !== 'mansard';
+  const parapet = flatRoof ? num(p, 'parapet') : 0;   // a pitched or mansard roof sits on the cornice instead
   const H = top + corH + parapet;
   const depthWall = 0.34;                               // cladding thickness: core sits this far in
   const recess = curtain ? 0.06 : 0.2;                  // glass this far behind the wall face
   const party = str(p, 'party');
 
-  // faces, counter-clockwise seen from above, starting with the street front (+Z)
+  // footprint and its faces, starting with the street front (+Z); the street corners may be chamfered or rounded
+  // (a gabled roof needs a square plan, so it keeps square corners)
   const hw = W / 2, hd = D / 2;
-  const faces: Face[] = [
-    { o: [-hw, 0, hd], u: [1, 0, 0], n: [0, 0, 1], len: W, role: 'front', windows: true },
-    { o: [hw, 0, hd], u: [0, 0, -1], n: [1, 0, 0], len: D, role: 'side', windows: party !== 'right' && party !== 'both' },
-    { o: [hw, 0, -hd], u: [-1, 0, 0], n: [0, 0, -1], len: W, role: 'back', windows: true },
-    { o: [-hw, 0, -hd], u: [0, 0, 1], n: [-1, 0, 0], len: D, role: 'side', windows: party !== 'left' && party !== 'both' },
-  ];
+  const cornerKind = str(p, 'corner'), round = cornerKind === 'round';
+  const cut = cornerKind === 'square' || roofKind === 'gable' || roofKind === 'gable_front' ? 0 : Math.min(num(p, 'cornerSize'), W * 0.3, D * 0.45);
+  const side = str(p, 'cornerSide');
+  const poly = footprint(hw, hd, side !== 'right' ? cut : 0, side !== 'left' ? cut : 0, round, full ? 6 : mid ? 4 : 2);
+  const faces = facesOf(poly, party, round);
+  const roofArgs = { poly, W, D, eave: top + corH, wallMat, trimMat, glassMat, frameMat, detail, faces };
 
   // ── far LOD: one box and panes laid on it ──────────────────────────────────────────────
   if (!mid) {
-    add('core', wallMat, box([-hw, 0, -hd], [hw, top + corH * 0.5, hd]));
-    if (parapet > 0 || corH > 0) add('parapet', wallMat, box([-hw, top + corH * 0.5, -hd], [hw, H, hd]));
+    add('core', wallMat, prism(poly, 0, top + corH * 0.5));
+    if (parapet > 0 || corH > 0) add('parapet', wallMat, prism(poly, top + corH * 0.5, H));
     for (const f of faces) {
       if (corH) add('cornice', trimMat, fbox(f, -0.2, f.len + 0.2, top, top + corH * 0.6, -0.1, 0.25));
       if (!f.windows) continue;
+      if (f.arc) { for (const row of floorRows(p)) add('glass', glassMat, fbox(f, 0, f.len, row[0] + (row[1] - row[0]) * 0.18, row[0] + (row[1] - row[0]) * 0.82, -0.02, 0.03)); continue; }
       const ws = openings(f, p, ctx);
       // one pane per bay column per floor merged into a strip per floor: cheap and reads the same at range
       for (const row of floorRows(p)) {
         if (!ws.length) continue;
         add('glass', glassMat, fbox(f, ws[0][0], ws[ws.length - 1][1], row[0] + (row[1] - row[0]) * 0.18, row[0] + (row[1] - row[0]) * 0.82, -0.02, 0.03));
       }
-      if (f.role === 'front' || f.role === 'side') add('shop', glassMat, fbox(f, 0.6, f.len - 0.6, 0.6, gh - 0.9, -0.02, 0.03));
+      if ((f.role === 'front' || f.role === 'side') && f.len > 1.4) add('shop', glassMat, fbox(f, 0.6, f.len - 0.6, 0.6, gh - 0.9, -0.02, 0.03));
     }
-    add('roof', roofMat, box([-hw + 0.3, H - parapet - 0.01, -hd + 0.3], [hw - 0.3, H - parapet + 0.04, hd - 0.3]));
+    if (!flatRoof) return finishOut(pieces, W, D, Math.max(H, roof(p, ctx, add, roofArgs).top));
+    add('roof', roofMat, prism(insetPoly(poly, 0.3), H - parapet - 0.01, H - parapet + 0.04));
     return finishOut(pieces, W, D, H);
   }
 
   // ── core ────────────────────────────────────────────────────────────────────────────
   const ci = depthWall;
-  add('core', curtain ? 'b_spandrel' : wallMat, box([-hw + ci, 0, -hd + ci], [hw - ci, top, hd - ci]));
+  add('core', curtain ? 'b_spandrel' : wallMat, prism(insetPoly(poly, ci), 0, top));
 
   for (const f of faces) {
     const L = f.len;
-    const ws = f.windows ? openings(f, p, ctx) : [];
+    const ws = f.windows && !f.arc ? openings(f, p, ctx) : [];
     // ── upper floors ──
-    if (top - gh < 0.05) {
+    if (f.arc) {
+      arcFace(f, p, add, depthWall, recess, wallMat, trimMat, shopMat, glassMat);
+    } else if (top - gh < 0.05) {
       // one storey: the base is the whole facade, nothing above it
     } else if (!f.windows) {
       add('wall', wallMat, fbox(f, 0, L, gh, top, -depthWall, 0));
@@ -155,12 +215,12 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
       punched(f, ws, p, ctx, add, depthWall, recess, frameMat, trimMat, wallMat);
     }
     // ── base ──
-    base(f, p, ctx, add, ws, depthWall, wallMat, trimMat, shopMat, glassMat, frameMat);
+    if (!f.arc) base(f, p, ctx, add, ws, depthWall, wallMat, trimMat, shopMat, glassMat, frameMat);
     // ── cornice + parapet ──
     if (corH > 0) {
       const prof = corniceKind === 'bracketed' ? CORNICE.classic : (full ? CORNICE[corniceKind] : CORNICE.simple) ?? CORNICE.simple;
       add('cornice', trimMat, mitred(f, prof, top));
-      if (corniceKind === 'bracketed' && full) {
+      if (corniceKind === 'bracketed' && full && !f.arc) {
         // console brackets under the corona, one per ~0.9 m
         const n = Math.max(2, Math.round(L / 0.9));
         for (let i = 0; i <= n; i++) {
@@ -176,13 +236,19 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
       add('coping', trimMat, mitred(f, [[-depthWall - 0.04, 0], [0.05, 0], [0.05, 0.08], [-depthWall - 0.04, 0.08]], H - 0.08));
     }
   }
-  // corner piers close the cladding where two faces meet (their reveals would otherwise show the core)
-  if (top - gh >= 0.05) for (const [x, z] of [[hw, hd], [hw, -hd], [-hw, -hd], [-hw, hd]] as [number, number][]) {
+  // corner piers close the cladding where two faces meet at a square corner (their reveals would otherwise show the core)
+  if (top - gh >= 0.05) for (const [x, z] of poly) {
+    if (Math.abs(Math.abs(x) - hw) > 1e-6 || Math.abs(Math.abs(z) - hd) > 1e-6) continue;
     const sx = Math.sign(x), sz = Math.sign(z);
     add('corner', wallMat, box([x - sx * depthWall, gh, z - sz * depthWall], [x, top, z]));
   }
+  if (!flatRoof) {
+    const r = roof(p, ctx, add, roofArgs);
+    const roofTop = rooftop(p, ctx, add, { W, D, top, corH, depthWall, wallMat, trimMat, glassMat, frameMat, full, roof: r });
+    return finishOut(pieces, W, D, Math.max(H, r.top, roofTop));
+  }
   // roof inside the parapet, and plant on it
-  add('roof', roofMat, box([-hw + depthWall, top + corH - 0.02, -hd + depthWall], [hw - depthWall, top + corH + 0.05, hd - depthWall]));
+  add('roof', roofMat, prism(insetPoly(poly, depthWall), top + corH - 0.02, top + corH + 0.05));
   if (full && num(p, 'floors') > 1 && p.plant) {
     const n = 1 + Math.floor(ctx.rand() * 3);
     for (let i = 0; i < n; i++) {
@@ -203,9 +269,12 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
  * look), brick chimney stacks with caps, or a set-back penthouse storey. Returns the highest point built.
  */
 function rooftop(p: Record<string, number | string | boolean>, ctx: GenContext, add: (name: string, mat: string, sh: Shell | Shell[], minor?: boolean, asym?: boolean) => void,
-  g: { W: number; D: number; top: number; corH: number; depthWall: number; wallMat: string; trimMat: string; glassMat: string; frameMat: string; full: boolean }): number {
-  const kind = str(p, 'rooftop'), y0 = g.top + g.corH + 0.05;
-  const iw = g.W / 2 - g.depthWall - 0.6, id = g.D / 2 - g.depthWall - 0.6;
+  g: { W: number; D: number; top: number; corH: number; depthWall: number; wallMat: string; trimMat: string; glassMat: string; frameMat: string; full: boolean; roof?: RoofOut }): number {
+  const kind = str(p, 'rooftop'), r0 = g.roof;
+  // a gabled roof only takes chimneys (rising through it near the ridge); a mansard's flat top takes any of them
+  if (r0?.ridge && kind !== 'chimneys') return 0;
+  const y0 = r0 ? r0.flatY + 0.01 : g.top + g.corH + 0.05;
+  const iw = g.W / 2 - g.depthWall - 0.6 - (r0?.inset ?? 0), id = g.D / 2 - g.depthWall - 0.6 - (r0?.inset ?? 0);
   if (kind === 'water_tank' && iw > 2.5 && id > 2.5) {
     const r = Math.min(2.4, iw * 0.4, id * 0.4), x = (ctx.rand() - 0.5) * (iw - r) * 1.2, z = -(id - r) * (0.3 + ctx.rand() * 0.5);
     const legH = 3.2, tankH = r * 2.1, segs = g.full ? 20 : 10;
@@ -225,8 +294,10 @@ function rooftop(p: Record<string, number | string | boolean>, ctx: GenContext, 
     const n = 2 + Math.floor(ctx.rand() * 3);
     let hi = y0;
     for (let i = 0; i < n; i++) {
-      const w = 0.7 + ctx.rand() * 0.5, d = 0.6 + ctx.rand() * 0.4, h = 1.6 + ctx.rand() * 1.6;
-      const x = (ctx.rand() < 0.5 ? -1 : 1) * (iw - w) * (0.4 + ctx.rand() * 0.6), z = (ctx.rand() - 0.5) * (id - d) * 1.8;
+      const w = 0.7 + ctx.rand() * 0.5, d = 0.6 + ctx.rand() * 0.4, h = 1.6 + ctx.rand() * 1.6 + (r0?.rise ?? 0);
+      let x = (ctx.rand() < 0.5 ? -1 : 1) * (iw - w) * (0.4 + ctx.rand() * 0.6), z = (ctx.rand() - 0.5) * (id - d) * 1.8;
+      if (r0?.ridge === 'x') z *= 0.15;          // near the ridge, where a stack clears the slates
+      if (r0?.ridge === 'z') { x = z * (iw / Math.max(1, id)); z = (ctx.rand() - 0.5) * (id - d) * 1.8; x *= 0.15; }
       add('chimney', g.wallMat === 'b_spandrel' ? 'b_brick_brown' : g.wallMat, box([x - w / 2, y0 - 0.6, z - d / 2], [x + w / 2, y0 + h, z + d / 2]), true, true);
       add('chimney-cap', g.trimMat, box([x - w / 2 - 0.08, y0 + h, z - d / 2 - 0.08], [x + w / 2 + 0.08, y0 + h + 0.14, z + d / 2 + 0.08]), true, true);
       hi = Math.max(hi, y0 + h + 0.14);
@@ -244,6 +315,103 @@ function rooftop(p: Record<string, number | string | boolean>, ctx: GenContext, 
     return y0 + ph + 0.2;
   }
   return 0;
+}
+
+interface RoofOut { top: number; flatY: number; inset: number; rise: number; ridge?: 'x' | 'z' }
+
+/**
+ * Pitched and mansard roofs, on the cornice. gable: ridge along the frontage, slopes to the street and the back,
+ * gable-end walls on the sides, dormers on the street slope. gable_front: ridge running back from the street, so the
+ * gable (with an attic window) faces it, as on narrow warehouses and shophouses. mansard: a steep slate slope ~one
+ * storey high to a flat top, a dormer over every window column, a curb at the break: the Second Empire roof.
+ */
+function roof(p: Record<string, number | string | boolean>, ctx: GenContext, add: Add,
+  g: { poly: V2[]; W: number; D: number; eave: number; wallMat: string; trimMat: string; glassMat: string; frameMat: string; detail: number; faces: Face[] }): RoofOut {
+  const kind = str(p, 'roof'), y0 = g.eave, mid = g.detail >= 0.5, full = g.detail >= 1, fh = num(p, 'floorH');
+  if (kind === 'mansard') {
+    const m = Math.min(1.1, g.W * 0.1, g.D * 0.1), mh = Math.min(fh * 0.95, 3.4);
+    const lower = insetPoly(g.poly, -0.08), upper = insetPoly(g.poly, m);
+    add('mansard', 'b_slate', loft([lower.map(([x, z]) => [x, y0, z] as V3), upper.map(([x, z]) => [x, y0 + mh, z] as V3)]));
+    add('roof', 'b_roof', prism(insetPoly(g.poly, m + 0.05), y0 + mh - 0.02, y0 + mh + 0.05));
+    if (mid) add('curb', g.trimMat, loft([insetPoly(g.poly, m - 0.12).map(([x, z]) => [x, y0 + mh - 0.1, z] as V3), insetPoly(g.poly, m - 0.12).map(([x, z]) => [x, y0 + mh + 0.12, z] as V3)]));
+    if (mid) for (const f of g.faces) {
+      if (!f.windows || f.arc || f.len < 2.4) continue;
+      const tf = -m * 0.25, yb = y0 + mh * 0.18, yt = y0 + mh * 0.8;
+      for (const [s0, s1] of openings(f, p, ctx)) {
+        if (s1 - s0 < 0.5) continue;
+        add('dormer', g.trimMat, fbox(f, s0 - 0.1, s1 + 0.1, yb, yt, -m - 0.4, tf));
+        add('dormer-glass', g.glassMat, fbox(f, s0 + 0.06, s1 - 0.06, yb + 0.15, yt - 0.12, tf, tf + 0.02));
+        if (full) add('dormer-frame', g.frameMat, frameRing(f, s0 + 0.06, s1 - 0.06, yb + 0.15, yt - 0.12, 0.06, tf, tf + 0.06), true);
+        add('dormer-hood', g.trimMat, fbox(f, s0 - 0.2, s1 + 0.2, yt, yt + 0.14, -m - 0.4, tf + 0.12), true);
+      }
+    }
+    return { top: y0 + mh + 0.12, flatY: y0 + mh + 0.05, inset: m, rise: 0 };
+  }
+  // gables: a = along the ridge, b = across it; P maps (a, y, b) into the building's frame
+  const front = kind === 'gable_front';
+  const P = (a: number, y: number, b: number): V3 => front ? [b, y, a] : [a, y, b];
+  const A = front ? g.D / 2 : g.W / 2, S = front ? g.W / 2 : g.D / 2;
+  const tanp = Math.tan((num(p, 'pitch') * Math.PI) / 180);
+  const rise = Math.min(S * tanp, 8), R = y0 + rise, o = 0.35, th = 0.16, ye = y0 - o * (rise / S);
+  // the attic: a triangular prism of wall, its ends flush with the gable walls
+  const tri = (a: number): V3[] => [P(a, y0, -S), P(a, y0, S), P(a, R - 0.05, 0)];
+  add('gable', g.wallMat, loft([tri(-A), tri(A)]));
+  // the two slopes, overhanging the walls, and a ridge cap
+  for (const sg of [-1, 1]) {
+    const q = (dy: number): V3[] => [P(-A - o, ye + dy, sg * (S + o)), P(A + o, ye + dy, sg * (S + o)), P(A + o, R + dy, 0), P(-A - o, R + dy, 0)];
+    add('roof-slope', 'b_slate', loft([q(0), q(th)]));
+  }
+  if (mid) add('ridge', 'b_metal_dark', box(P(-A - o, R + th - 0.06, -0.14), P(A + o, R + th + 0.1, 0.14)));
+  // barge boards along the rakes at the gable ends
+  if (full) for (const ea of [-A - o, A + o]) for (const sg of [-1, 1]) {
+    const e0 = ea + (ea < 0 ? 0 : -0.06);
+    const q = (a: number): V3[] => [P(a, ye - 0.22, sg * (S + o)), P(a, ye + th, sg * (S + o)), P(a, R + th, 0), P(a, R - 0.22, 0)];
+    add('barge', g.trimMat, loft([q(e0), q(e0 + 0.06)]), true);
+  }
+  if (front && mid && rise > 2.2) {
+    // attic window in the street gable
+    const wy0 = y0 + rise * 0.22, wy1 = wy0 + Math.min(1.5, rise * 0.42), ww = Math.min(1.4, S * 0.4);
+    add('attic-surround', g.trimMat, box([-ww / 2 - 0.12, wy0 - 0.12, A - 0.02], [ww / 2 + 0.12, wy1 + 0.12, A + 0.05]));
+    add('attic-glass', g.glassMat, box([-ww / 2, wy0, A + 0.05], [ww / 2, wy1, A + 0.07]));
+  }
+  if (!front && mid && rise > 2.6) {
+    // dormers on the street slope, one over every other window column of the front
+    const f = g.faces.find((x) => x.role === 'front');
+    const ws = f ? openings(f, p, ctx) : [];
+    const dh = Math.min(1.9, rise * 0.5);
+    ws.forEach(([s0, s1], i) => {
+      if (i % 2 || ws.length < 2) return;
+      const c = -A + (s0 + s1) / 2, w = Math.max(0.9, Math.min(1.6, s1 - s0 + 0.3)), bf = S - 0.7;
+      const yb = y0 + 0.7 * (rise / S) - 0.1, yt = yb + dh;
+      const bb = Math.max(0.3, S - (yt + 0.3 - y0) / (rise / S));
+      add('dormer', g.wallMat, box(P(c - w / 2, yb - 0.3, bb), P(c + w / 2, yt, bf)));
+      add('dormer-glass', g.glassMat, box(P(c - w / 2 + 0.16, yb + 0.15, bf), P(c + w / 2 - 0.16, yt - 0.15, bf + 0.02)));
+      const cap = (b: number): V3[] => [P(c - w / 2 - 0.12, yt, b), P(c + w / 2 + 0.12, yt, b), P(c, yt + w * 0.42, b)];
+      add('dormer-roof', 'b_slate', loft([cap(bb), cap(bf + 0.12)]));
+    });
+  }
+  return { top: R + th + 0.1, flatY: R, inset: 0, rise, ridge: front ? 'z' : 'x' };
+}
+
+/** One segment of a rounded corner: ribbon glass per floor between spandrel bands, and curved shop glass below. */
+function arcFace(f: Face, p: Record<string, number | string | boolean>, add: Add, dw: number, recess: number, wallMat: string, trimMat: string, shopMat: string, glassMat: string) {
+  const L = f.len, gh = num(p, 'groundH'), fh = num(p, 'floorH'), curtain = str(p, 'wall') === 'curtain';
+  const e0 = -(f.k0 ?? 1) * (recess + 0.02), e1 = L + (f.k1 ?? 1) * (recess + 0.02);
+  const wh = fh * Math.min(0.7, Math.max(0.45, num(p, 'winH'))), sillY = (fh - wh) * 0.42;
+  for (const [y0, y1] of floorRows(p)) {
+    const a = curtain ? y0 + Math.min(0.9, fh * 0.26) : y0 + sillY, b = curtain ? y1 : a + wh;
+    add('spandrel', wallMat, fbox(f, 0, L, y0, a, -dw, 0));
+    add('glass', 'b_glass', fbox(f, e0, e1, a, b, -recess - 0.02, -recess));
+    if (y1 - b > 1e-3) add('spandrel', wallMat, fbox(f, 0, L, b, y1, -dw, 0));
+  }
+  const bandsBase = str(p, 'bands') !== 'none', corniceY = gh - (bandsBase ? 0.32 : 0);
+  if (bandsBase) add('base-cornice', trimMat, mitred(f, [[-dw, 0], [0.1, 0], [0.1, 0.1], [0.18, 0.2], [0.18, 0.32], [-dw, 0.32]], corniceY));
+  const shop = str(p, 'base') === 'storefront', fb = corniceY - 0.75;
+  add('fascia', shop ? shopMat : trimMat, fbox(f, 0, L, fb, corniceY, -dw, 0.02));
+  add('bulkhead', shop ? shopMat : trimMat, fbox(f, 0, L, 0, 0.55, -dw, -0.24));
+  add('shop-glass', glassMat, fbox(f, -(f.k0 ?? 1) * 0.32, L + (f.k1 ?? 1) * 0.32, 0.55, fb, -0.32, -0.3));
+  add('shop-back', shop ? 'b_shop_interior' : 'b_shopfront', fbox(f, 0, L, 0.55, fb, -dw, -0.32));
+  add('plinth', trimMat, fbox(f, -0.02, L + 0.02, 0, 0.12, -dw, 0.07));
 }
 
 function finishOut(pieces: Piece[], W: number, D: number, H: number) {
