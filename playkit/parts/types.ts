@@ -8,9 +8,9 @@ export type V2 = [number, number];
 /** Unit quaternion x, y, z, w. */
 export type Quat = [number, number, number, number];
 
-export type PartCategory = 'weapon' | 'cosmetic' | 'prop';
+export type PartCategory = 'weapon' | 'cosmetic' | 'prop' | 'building';
 /** Budget class: what the part is for decides how much it may cost to draw. */
-export type BudgetClass = 'hand' | 'large' | 'cosmetic' | 'prop';
+export type BudgetClass = 'hand' | 'large' | 'cosmetic' | 'prop' | 'building';
 /** GPU tier. `low` is the baseline: Intel Arc iGPU in a browser at 60 fps. */
 export type GpuTier = 'low' | 'high';
 

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Plajah 3D Asset Lab · buildings, trees, materials</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0e1013; color: #e8e6e1; font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+      #view { position: absolute; inset: 0; }
+      #ui { position: absolute; top: 10px; left: 10px; width: 300px; max-height: calc(100% - 20px); overflow: auto; background: rgba(14,16,19,.86); border: 1px solid #2a2e35; border-radius: 10px; padding: 10px 12px; }
+      #ui h1 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+      #ui .tabs button { background: #1b1f25; color: inherit; border: 1px solid #2f343c; border-radius: 6px; padding: 4px 8px; margin: 0 4px 6px 0; cursor: pointer; }
+      #ui .tabs button.on { background: #3a5a8a; border-color: #4c74b0; }
+      #ui label { display: block; margin: 6px 0 2px; color: #a9adb5; }
+      #ui select, #ui input[type=range] { width: 100%; }
+      #stats { white-space: pre; font: 11px/1.45 ui-monospace, monospace; color: #b9c0ca; margin-top: 8px; }
+      #compare { position: absolute; right: 10px; bottom: 10px; display: none; background: rgba(14,16,19,.9); border: 1px solid #2a2e35; border-radius: 10px; padding: 8px; }
+      #compare canvas { display: inline-block; margin: 2px; height: 260px; background: #ddd; }
+      #compare .score { font-size: 15px; font-weight: 600; margin: 4px 2px; }
+      body.shot #ui, body.shot #compare { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="view"></div>
+    <div id="ui"></div>
+    <div id="compare"><div class="score"></div><canvas id="cmpSheet"></canvas><canvas id="cmpBuild"></canvas></div>
+    <script type="module" src="/labs/assets/main.ts"></script>
+  </body>
+</html>

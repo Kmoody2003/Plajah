@@ -49,6 +49,7 @@ import { groundU, loadGroundArrays } from './groundArrays';
 import { buildYards, type YardData } from './yards';
 import { buildTrench, type TrenchLine } from './trench';
 import { CityBatches, CityCellBatches, type CityPart } from './cityBatch';
+import { ASSET_BLOCK, buildProceduralBlock, pickProceduralItems, type ProceduralBlock } from './proceduralBlock';
 import { CityBroadcastLights, type BroadcastLeaderEntry } from './cityBroadcastLights';
 import { IronportSignatureTowers } from './ironportSignatureTowers';
 import { patchFacadeMasonry, patchGlassInterior, patchPunchedInterior, type FacadeV4Maps } from './buildingShaders';
@@ -3087,6 +3088,15 @@ function buildMapSkyline(items: CityItem[]): void {
   buildInst(cyls, new THREE.CylinderGeometry(0.5, 0.5, 1, 16));
 }
 let cityItems: CityItem[] = [];
+let proceduralBlock: ProceduralBlock | null = null;
+function startProceduralBlock(items: Set<CityItem>): void {
+  proceduralBlock?.dispose(); proceduralBlock = null;
+  buildProceduralBlock({
+    renderer: renderer as unknown as THREE_GPU.WebGPURenderer, scene: scene as unknown as THREE_GPU.Scene, items, path: cityPath,
+    groundAt: (it) => groundMin(it as CityItem) - 0.35, heightAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
+    onCourse: (x, z, pad) => onCourse(x, z, pad),
+  }).then((b) => { proceduralBlock = b; }).catch((e) => console.error('[assetblock] failed', e));
+}
 const IRON_BASE = (kind: string, slug: string, v4Set: Set<string>): string => {
   if (MODELSET === 'v4' && v4Set.has(`${kind}/${slug}`)) return '/games/apex/ironport/models-v4/';
   if (MODELSET === 'v3' || MODELSET === 'v4') return '/games/apex/ironport/models-v3/';
@@ -3532,7 +3542,11 @@ async function buildCity(): Promise<void> {
   };
   // One InstancedMesh per mesh node of each model: thousands of buildings in a few hundred draw calls.
   const groups = new Map<string, CityItem[]>();
+  // ?assetblock=1: a stretch of the Grand Circuit is drawn by the home-grown asset pipeline instead (proceduralBlock.ts)
+  const procItems = USE_WEBGPU ? pickProceduralItems(cityItems, cityPath) : new Set<CityItem>();
+  if (procItems.size) startProceduralBlock(procItems);
   for (const it of cityItems) {
+    if (procItems.has(it)) continue;
     const key = it.kind + '/' + it.slug + '#' + variantOf(it);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(it);
@@ -11073,6 +11087,7 @@ function frame(now: number): void {
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
   const __t0 = performance.now();
+  if (ASSET_BLOCK) proceduralBlock?.update(camera, dt, sun as unknown as THREE_GPU.DirectionalLight);
   driveInput.tick();
   if (simLayer) {
     if (mapMode) {

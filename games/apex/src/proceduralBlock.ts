@@ -1,0 +1,141 @@
+// ?assetblock=1 (WebGPU): one stretch of the Ironport Grand Circuit rebuilt with the home-grown asset pipeline
+// (docs/plajah-3d-asset-pipeline.md §6) — the generic textured-box buildings along it become building-family parts
+// read off the Ironport design sheets (playkit/parts/sheets/ironport.ts), with tiled PBR materials at real scale
+// (~400–500 px/m instead of the old whole-facade images at ~10–13 px/m), a baked facade impostor for distance, and
+// street trees grown by services/vegetation (urban species, generated bark + leaves).
+//
+// Same footprints as the buildings it replaces (so collision, the map skyline and the city layout are unchanged): each
+// generic item near the stretch keeps its x/z/w/d/h, turns its front to the circuit, and is drawn from a recipe picked
+// by its size. Region.ts only calls pickProceduralItems() (to skip drawing those items) and buildProceduralBlock().
+import * as THREE from 'three/webgpu';
+import { buildCityBlock, type CityBlock, type Lot } from '../../../playkit/parts/block';
+import { IRONPORT_SHEETS } from '../../../playkit/parts/sheets/ironport';
+import type { PartRecipe } from '../../../playkit/parts/types';
+import { Forest, type TreeSpot } from '../../../services/vegetation/trees/forest';
+import { syncLeafLight } from '../../../services/vegetation/trees/material';
+import { URBAN_TREES, prepareUrbanTrees } from '../../../services/vegetation/catalog/urban';
+
+export interface BlockItem { kind: 'hero' | 'generic'; slug: string; x: number; z: number; rotY: number; w: number; d: number; h: number; bx?: number; bz?: number }
+type P = { x: number; y: number; z: number };
+
+export const ASSET_BLOCK = typeof location !== 'undefined' && /[?&]assetblock=1/.test(location.search);
+/** The stretch of the Grand Circuit path (indices into the ~6 m dense path) that is rebuilt; `assetblockfrom/to` override. */
+const range = (): [number, number] => {
+  const q = new URLSearchParams(location.search);
+  return [Number(q.get('assetblockfrom') ?? 410), Number(q.get('assetblockto') ?? 600)];
+};
+const REACH = 55; // metres from the centreline a footprint's centre may be
+
+function nearest(path: P[], a: number, b: number, x: number, z: number): { i: number; d: number } {
+  let bi = a, bd = Infinity;
+  for (let i = a; i <= b && i < path.length; i++) { const d = (path[i].x - x) ** 2 + (path[i].z - z) ** 2; if (d < bd) { bd = d; bi = i; } }
+  return { i: bi, d: Math.sqrt(bd) };
+}
+
+/** The generic buildings this stretch replaces (heroes stay). */
+export function pickProceduralItems<T extends BlockItem>(items: T[], path: P[]): Set<T> {
+  const out = new Set<T>();
+  if (!ASSET_BLOCK || path.length < 20) return out;
+  const [a, b] = range();
+  for (const it of items) {
+    if (it.kind !== 'generic' || it.h < 6 || it.h > 120) continue;
+    const { d } = nearest(path, a, b, it.bx ?? it.x, it.bz ?? it.z);
+    if (d < REACH + Math.max(it.w, it.d) / 2 && d > 6) out.add(it);
+  }
+  return out;
+}
+
+/** A sheet recipe sized to a footprint: low-rise rows, mid-rise mixed use, offices, glass towers. */
+function recipeFor(width: number, depth: number, h: number, seed: number): PartRecipe {
+  const S = Object.fromEntries(IRONPORT_SHEETS.map((s) => [s.id, s.recipe]));
+  const r = (n: number) => { const x = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453; return x - Math.floor(x); };
+  const pick = <V>(list: V[], n: number) => list[Math.floor(r(n) * list.length) % list.length];
+  let base: PartRecipe, over: Record<string, unknown>;
+  const groundH = 4.8, floorH = 3.6;
+  const floors = Math.max(2, Math.min(28, Math.round((h - groundH) / floorH) + 1));
+  if (floors <= 5) {
+    base = S['b35-woodward-row'];
+    over = { wall: pick(['brick_red', 'brick_buff', 'brick_brown', 'brick_red', 'stucco'], 1), awning: pick(['stripe_green', 'navy', 'red', 'charcoal', 'tan', 'green'], 2), cornice: pick(['bracketed', 'classic', 'simple'], 3) };
+  } else if (floors <= 9) {
+    base = r(4) < 0.5 ? S['g07-mixed-use'] : S['g10-corner-office'];
+    over = r(5) < 0.5 ? {} : { wall: pick(['brick_buff', 'limestone', 'brick_red'], 6) };
+  } else if (r(7) < 0.35) {
+    base = S['g07-mixed-use'];
+    over = { wall: 'curtain', balconies: 'none', base: 'lobby' };
+  } else {
+    base = S['g02-brick-office'];
+    over = { wall: pick(['brick_red', 'brick_brown', 'limestone', 'brick_buff'], 8), window: pick(['paired', 'triple', 'tall'], 9) };
+  }
+  // sizes snap to whole metres and floors so buildings of the same size share one build
+  return { family: base.family, seed: Math.floor(r(10) * 4) + 1, params: { ...base.params, ...over, width: Math.max(8, Math.round(width)), depth: Math.max(8, Math.round(depth)), floors, party: 'none' } as PartRecipe['params'] };
+}
+
+export interface ProceduralBlock { block: CityBlock; forest: Forest | null; update(camera: THREE.Camera, dt: number, sun?: THREE.DirectionalLight): void; dispose(): void }
+
+export async function buildProceduralBlock(o: {
+  renderer: THREE.WebGPURenderer; scene: THREE.Scene; items: Iterable<BlockItem>; path: P[];
+  groundAt: (it: BlockItem) => number; heightAt: (x: number, z: number) => number;
+  /** Street-tree spots are kept off the course and out of buildings. */
+  onCourse: (x: number, z: number, pad: number) => boolean;
+  envIntensity?: number;
+}): Promise<ProceduralBlock> {
+  const t0 = performance.now();
+  const lots: Lot[] = [];
+  const [a, b] = range();
+  for (const it of o.items) {
+    const cx = it.bx ?? it.x, cz = it.bz ?? it.z;
+    const { i } = nearest(o.path, a, b, cx, cz);
+    const toPath = Math.atan2(o.path[i].x - cx, o.path[i].z - cz);     // yaw that faces the circuit
+    // which of the footprint's four sides faces the circuit: 0 = +z (local front), 1 = +x, 2 = -z, 3 = -x
+    let rel = toPath - it.rotY; rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+    const side = ((Math.round(rel / (Math.PI / 2)) % 4) + 4) % 4;
+    const yaw = it.rotY + side * (Math.PI / 2);
+    const sideways = side % 2 === 1;
+    const width = sideways ? it.d : it.w, depth = sideways ? it.w : it.d;
+    const recipe = recipeFor(width * 0.98, depth * 0.98, it.h, Math.round(cx * 7 + cz * 13));
+    // lot point = middle of the front face
+    const fx = cx + Math.sin(yaw) * depth / 2, fz = cz + Math.cos(yaw) * depth / 2;
+    lots.push({ recipe, x: fx, y: o.groundAt(it), z: fz, yaw });
+  }
+  const block = await buildCityBlock(o.renderer, lots, { tier: 'high', farFrom: 900, materials: { envMapIntensity: o.envIntensity ?? 1 } });
+  block.group.name = 'apex-asset-block';
+  o.scene.add(block.group);
+  block.near.traverse((m) => { m.matrixWorldAutoUpdate = true; });
+
+  // street trees: every ~11 m along both kerbs of the stretch, off the course and clear of the new buildings
+  await prepareUrbanTrees('high');
+  const spots: TreeSpot[] = [];
+  const fronts = lots.map((l) => ({ x: l.x, z: l.z }));
+  for (let i = a; i < b && i + 1 < o.path.length; i += 2) {
+    const p = o.path[i], q = o.path[i + 1];
+    const dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz) || 1, nx = -dz / len, nz = dx / len;
+    if (i % 4 !== 0) continue;
+    for (const s of [1, -1]) {
+      for (const off of [10.5, 12, 13.5]) {
+        const x = p.x + nx * off * s, z = p.z + nz * off * s;
+        if (o.onCourse(x, z, 2.2)) continue;
+        if (fronts.some((f) => Math.hypot(f.x - x, f.z - z) < 2.5)) break;
+        const k = spots.length;
+        spots.push({ x, y: o.heightAt(x, z), z, yaw: k * 2.39, species: k % 5 === 4 ? 2 : 0, scale: 0.85 + (k % 4) * 0.06 });
+        break;
+      }
+    }
+  }
+  let forest: Forest | null = null;
+  if (spots.length) {
+    forest = new Forest(URBAN_TREES, spots, { shadows: true, variants: 3, nearRange: 70, midRange: 160 });
+    forest.group.name = 'apex-asset-block-trees';
+    o.scene.add(forest.group);
+    await forest.bake(o.renderer, { environment: o.scene.environment, envIntensity: o.envIntensity ?? 1 });
+  }
+  console.log('[assetblock]', lots.length, 'buildings', block.stats, spots.length, 'street trees', Math.round(performance.now() - t0), 'ms');
+  return {
+    block, forest,
+    update(camera, dt, sun) {
+      block.update(camera.position);
+      forest?.update(camera, dt);
+      if (sun) syncLeafLight(sun);
+    },
+    dispose() { block.dispose(); forest?.group.removeFromParent(); },
+  };
+}

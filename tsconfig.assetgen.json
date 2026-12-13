@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "allowJs": false, "noEmit": true, "strict": true, "skipLibCheck": true, "types": ["vite/client", "node", "@webgpu/types"] },
+  "include": ["playkit/materials/**/*.ts", "playkit/parts/**/*.ts", "services/vegetation/catalog/urban.ts", "labs/assets/*.ts", "services/make/partShelf.ts"]
+}

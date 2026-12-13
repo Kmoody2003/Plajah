@@ -1,0 +1,150 @@
+# Plajah 3D asset pipeline: AAA city assets without Blender, Unreal or Unity
+
+Kenne, 2026-12-12: get the Ironport Grand Circuit looking like Forza Horizon 6 (the FH6 trailer is the bar). Plajah's
+own tools build the assets, so users never need Blender, Unreal or Unity. Upgrade what we already have (procedural
+terrain, vegetation, the parts system) rather than replacing it. The Ironport design sheets are the reference.
+
+Companion docs: [plajah-parts.md](plajah-parts.md) (the parts system this builds on), [plajah-vegetation.md](plajah-vegetation.md),
+[plajah-3d-game-assets.md](plajah-3d-game-assets.md) (sheet → model for creatures and props). The renderer side
+(lighting, grade, TAA, draw submission) belongs to the Apex look work, not this doc.
+
+## 1. What we already had (survey)
+
+| Tool | Where | What it gives the city |
+|---|---|---|
+| Parts system | `playkit/parts` | recipe → closed shells → weld + creased normals + metre UVs (1 unit = 1 m) → LODs at detail 1 / 0.5 / 0.25 → validation (watertight, budget, LODs lighter, sockets, collision, determinism) → GLB → Make `part` step → Parts Shelf |
+| Vegetation | `services/vegetation` | space-colonisation `growTree`, `buildTreeGeometry`, `treeMaterials` (crown-depth shading, translucency, wind), `Forest` (near / coarse / impostor LODs, instanced), hemi-octahedral `bakeImpostor` |
+| Argilla | `services/argilla` | SDF clay; `understand/sheetBuild.ts` finds the views on a design sheet (`findSheetViews`, `cutFigure`, `buildFromSheet`) |
+| tela-3d | `engines/tela-3d` | image → mesh, paint from several views |
+| Game Studio | `compiler/mapBaker.ts`, `retopoLod.ts` | de-lighting albedo, surface-map bakes, retopo LODs |
+| Apex kit | `games/apex/src/library/kit.ts`, `botanicalTextures.ts` | shared PBR texture sets, metre UVs, leaf PBR from art |
+| Noise | `services/anima/procedural.ts` | noise helpers |
+
+Missing before this pass: any brick, stone or other surface texture made in code; any building generator; any way to
+turn a design sheet into a building; a far LOD for buildings that stays right from every side.
+
+## 2. Why Ironport looked soft (the gap)
+
+The baseline shots (`scripts/apex-block-shots.mjs`, high tier, RTX 4070) show flat textured boxes, almost no street
+trees and bare sidewalks. The root cause is **texel density**: each building wears one whole-facade image. Ironport
+Towers is 152 m × 220 m on one 2048 map, about **10–13 px/m**. From a car at street level you need **≥ 400 px/m**. No
+amount of lighting fixes that; the sheets look sharp because they are drawings, and the models threw that detail away
+by baking a drawing into one image.
+
+The fix is the way AAA studios build cities: **geometry from the sheet + tiled materials at real scale**. Windows,
+piers, sills, cornices and awnings are modelled; brick, stone, glass and metal are small tiling materials at 400–570 px/m
+shared by every building. New "high-quality texture sheets" are only needed as **trim sheets / decals at ~512 px/m** for
+ornament that is unique to a hero building (terracotta, clocks, marquees, signage). That is phase 2.
+
+## 3. Architecture (phase 1, built)
+
+```
+design sheet ──(read by hand now, by Argilla later)──▶ SheetRecipe (playkit/parts/sheets/ironport.ts)
+                                                          │
+playkit/materials (texgen → library → tsl)                ▼
+  tiled PBR maps made in code  ─────────────▶  BUILDING family (playkit/parts/families/building.ts)
+                                                          │  buildPart → LOD0/1/2, validate, hash
+                                                          ▼
+                                   architecture.ts: tiled materials + baked facade impostor
+                                                          │
+                                   block.ts: lots → merged per material + impostors (one draw per material)
+                                                          │
+                     services/vegetation: urban species (generated bark + leaf atlas) → Forest
+                                                          │
+                     games/apex/src/proceduralBlock.ts (?assetblock=1)   labs/assets (asset-lab.html)
+```
+
+### 3.1 Material library — `playkit/materials`
+- `texgen.ts`: pure TypeScript, no DOM, no copyrighted input. Periodic value noise, fBm and Worley make seamless tiles.
+  Each set has a real-world tile size, so density is known: asphalt (4 m, 2048 px), concrete sidewalk (1.5 m slabs),
+  concrete, three bricks (240 × 80 mm module, running bond, mortar recess), limestone (600 mm courses), cast stone,
+  stucco, glass, aluminium, dark metal, roof membrane, painted wood, canvas, bark (1 × 2 m ridged furrows) and a 4 × 4
+  leaf-spray atlas with alpha. Output per set: sRGB albedo, normal from height (`relief` in metres), and ORM with the
+  alpha channel holding a macro-variation field for anti-tiling.
+- `library.ts`: `materialMaps(id, tier)` / `materialSet(ids, tier)`; IndexedDB cache keyed by id, version and
+  resolution; a worker pool (up to 4) with a main-thread fallback. Generation is about 35 s single-threaded for all 17
+  sets at full size, then cached (the lab reloads them in 4 ms).
+- `tsl.ts`: `mapTextures` (repeat, mipmaps, right colour spaces) and `tiledMaterial` → `MeshStandardNodeMaterial` with
+  two decorrelated macro samples against visible tiling, and `uv` or `worldXZ` projection (ground).
+
+### 3.2 Building family — `playkit/parts/families/building.ts`
+A part family like any other: it shows on the Parts Shelf under **Buildings** and passes the same validation. Params:
+wall (three bricks, limestone, stucco, concrete, metal panel, curtain wall), trim, width / depth / floors / storey
+heights / bay, window type (single, paired, triple, tall, ribbon), opening size, sash colour, pane grid, ground floor
+(storefront with awnings, plinth, lobby), cornice (simple / classic / bracketed), string courses, lintels, piers,
+parapet, party walls, balconies and roof plant. Construction is real geometry: piers between openings, spandrels whose
+sides are the window reveals, glass recessed 0.2 m, frame rings, mullions and rails, sills, lintels, mitred cornice
+lofts with brackets, coping, storefront bays with awnings and valances. LOD2 is a core box with one glass band per
+floor. Budget class `building`: 240k triangles / 12 draws high, 140k / 10 low (the fuzz test found 14-floor paired-window towers near 170k).
+
+Measured (node): the four Ironport sheet recipes build in 130–440 ms each, 23–70k triangles at LOD0, 5–10 draws, all
+checks pass.
+
+### 3.3 Sheet → recipe — `playkit/parts/sheets/ironport.ts`
+Each `SheetRecipe` names the sheet file, the elevation crop on it, the recipe read off it, and what the grammar cannot
+draw yet (`missing`). Four sheets so far: G02 brick office (1920s Chicago school), B35 Woodward Row (1910s brick
+retail), G07 mixed use, G10 corner office (1930s Art Deco).
+
+### 3.4 Art-fidelity score
+The lab renders the building's front elevation orthographically at the crop's size and scores it against the sheet:
+aspect (25) + structure (50: the floor and bay rhythm, profiles of horizontal and vertical edges compared with a 4 %
+shift allowed) + facade colour (25: mean Lab ΔE). First pass: G02 47, B35 55, G07 53, G10 39. The ≥ 95 bar from the
+art-fidelity rule needs the phase-2 grammar (setbacks, marquees, ornament trims); the score shows where each sheet falls
+short.
+
+### 3.5 Facade impostor — `playkit/parts/architecture.ts`
+The building's far LOD. LOD0 is rendered once, orthographically, face by face (four sides and the roof) into albedo,
+normal and ORM atlases (three passes with basic-material swaps; tone mapping off), and drawn as a 10-triangle box with
+a standard PBR material, so the scene's sun relights it. Unlike camera-facing cards it is right from every side. Bakes
+take 50–100 ms per building at up to 24 px/m (2048 atlas cap).
+
+Glass gets a room behind it: each window cell (about a bay by a storey, hashed from world position) is a dark office, a
+lit room or pale blinds, so a facade in daylight reads as many windows rather than one black sheet. The sky still
+reflects on top. (Proper interior mapping is phase 2; Apex can also hand in its own glass through `override`.)
+
+### 3.6 City block — `playkit/parts/block.ts`
+`buildCityBlock(renderer, lots)`: identical recipes build once, every building's LOD0 is merged **per material** (one
+draw per material for the whole block, whatever its building count), each distinct recipe's impostor is baked once and
+merged, and the block swaps between the two by distance. Apex is CPU-bound in draw submission, so merging matters more
+than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near, 80 triangles far.
+
+### 3.7 Trees — `services/vegetation` (upgraded, not replaced)
+`catalog/urban.ts` adds three city species on the existing grower, mesher, materials, LODs and impostors: street linden
+(tall ovate), park shade tree (broad rounded) and a columnar street tree. Bark and leaves are generated
+(`playkit/materials` `bark` and `leaf`) and handed to the tree materials through the new `provideTexture()` hook in
+`trees/material.ts`, so these trees need no files and no licences. `prepareUrbanTrees()` must run before building a
+`Forest` of them.
+
+## 4. Apex drop-in — `?assetblock=1` (WebGPU)
+`games/apex/src/proceduralBlock.ts`; region.ts only skips the replaced items when drawing and calls
+`buildProceduralBlock()` and `update()`. Every **generic** building whose footprint is within 55 m of Grand Circuit path
+indices 410–600 (override with `assetblockfrom` / `assetblockto`) keeps its footprint, height and position (so
+collision, the map skyline and the layout do not change), turns its front to the circuit, and is drawn from a sheet
+recipe picked by its size (≤ 5 floors: Woodward Row variants; 6–9: mixed use / corner office; taller: brick office or
+glass tower). Heroes are untouched. Street trees go every ~12 m along both kerbs, off the course. Shots:
+`APEX_URL=… IDX=430,455,500,540,580 Q="&assetblock=1" node scripts/apex-block-shots.mjs outDir`.
+
+## 5. The lab — `asset-lab.html`
+`npx vite --config parts-lab.vite.config.mjs` → `http://127.0.0.1:4394/asset-lab.html` (the sheets are served from
+Kenne's Ironport folder at `/ironport-assets/`). Tabs: **Materials** (every set with px/m and generation time),
+**Building** (pick a sheet, LOD0/1/2/impostor, sheet-vs-build score), **Trees** (urban species near and far), **Block** (a
+street with sidewalks, kerbs, lane paint and street trees). Headless hooks on `window.assetLab`;
+`scripts/asset-lab-shots.mjs` shoots it on the RTX.
+
+## 6. Phases
+**Phase 1 (this pass, built):** material library, building family, four sheet recipes with scores, facade impostor,
+block merger, urban trees, the lab, the Apex block behind `?assetblock=1`.
+
+**Phase 2:**
+1. Read sheets automatically: Argilla `findSheetViews` to find the elevation, then fit the recipe (floors, bays, opening
+   sizes, colours) to it by maximising the fidelity score, instead of reading it by hand.
+2. Grammar: stepped setbacks (G10 levels 8–10), rounded and chamfered corners, entrance marquees, fire escapes, water
+   tanks, bronze spandrels, vertical Art Deco piers proud of the wall, signage bands.
+3. Trim sheets / decals at ~512 px/m for hero-unique ornament (terracotta, clocks, marquee lettering), generated or
+   painted in Tela, mapped by the family's UVs.
+4. Interior-mapped glass (cube-room parallax) in place of the per-cell room colours.
+5. KTX2 (BC7/ASTC) export of the generated sets for shipping; generation stays the authoring path.
+6. Make `part` step and the Parts Shelf for buildings (the family is registered; the shelf preview needs tiled
+   materials).
+7. Roll out beyond one stretch: every generic Ironport building through the same recipe picker, impostors streamed per
+   city cell.

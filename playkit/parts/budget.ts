@@ -18,6 +18,11 @@ export const BUDGETS: Record<BudgetClass, Record<GpuTier, Budget>> = {
   large: { low: { triangles: 4000, draws: 4, texture: 512 }, high: { triangles: 9000, draws: 5, texture: 2048 } },
   cosmetic: { low: { triangles: 1500, draws: 3, texture: 512 }, high: { triangles: 4000, draws: 4, texture: 1024 } },
   prop: { low: { triangles: 2500, draws: 4, texture: 512 }, high: { triangles: 6000, draws: 5, texture: 1024 } },
+  // a whole building (docs/plajah-3d-asset-pipeline.md §3.2): triangles are cheap next to draws on r184 (CPU-bound
+  // submission), so a building spends geometry on real reveals and frames and holds its materials to one draw each;
+  // a city block merges buildings per material, so these draws are shared across the block. Textures are the shared
+  // tiled sets (playkit/materials), declared at full size; the library loads them at half size on the low tier.
+  building: { low: { triangles: 140000, draws: 10, texture: 2048 }, high: { triangles: 240000, draws: 12, texture: 2048 } },
 };
 
 /** Detail per LOD and the share of the LOD0 triangle budget each may use. */
