@@ -244,7 +244,7 @@ export function encode608(input: CaptionCue[], opts: EncodeOptions = {}): Encode
       return at;
     };
 
-    const all = [...input].sort((a, b) => a.startSec - b.startSec);
+    const all = mergeRepeats(input.filter((c) => !isBlankAudio(c.text)).sort((a, b) => a.startSec - b.startSec));
     all.forEach((src, idx) => {
       const mode = src.mode || 'popon';
       const text = withSpeaker(src);
@@ -268,8 +268,9 @@ export function encode608(input: CaptionCue[], opts: EncodeOptions = {}): Encode
           lead.push(cmd(CMD.CR), cmd(CMD.CR), ...placePairs(base, 0));
           const wanted = secToSlot(t);
           const at = scheduleLive(lead, textPairs(line, warn), wanted);
-          if (at > wanted) late.push({ id: src.id, text: line, lateSlots: at - wanted });
-          encoded.push({ ...src, id: li === 0 ? src.id : newCueId(), text: line, startSec: t, endSec: lineEnd, mode: 'rollup', rollRows: depth });
+          const lineId = li === 0 ? src.id : newCueId();
+          if (at > wanted) late.push({ id: lineId, text: line, lateSlots: at - wanted });
+          encoded.push({ ...src, id: lineId, text: line, startSec: t, endSec: lineEnd, mode: 'rollup', rollRows: depth });
           lastMode = 'rollup'; lastRollRows = depth;
           t = lineEnd;
         });
@@ -284,7 +285,9 @@ export function encode608(input: CaptionCue[], opts: EncodeOptions = {}): Encode
         const lines = wrapLines(cue.text);
         const placed = (line: string, li: number) => placePairs(bottom - (lines.length - 1 - li), colFor(src.align, cellWidth(line)));
         const isLastPiece = fi === fitted.length - 1;
-        const followStart = isLastPiece ? nextStartSlot : secToSlot(fitted[fi + 1].startSec);
+        const followSec = isLastPiece ? (next ? next.startSec : cue.endSec) : fitted[fi + 1].startSec;
+        const followStart = isLastPiece ? nextStartSlot : secToSlot(followSec);
+        const pieceId = fi === 0 ? src.id : cue.id;
 
         if (mode === 'painton') {
           const lead: Pair[] = [cmd(CMD.EDM), cmd(CMD.EDM), cmd(CMD.RDC), cmd(CMD.RDC)];
@@ -292,10 +295,11 @@ export function encode608(input: CaptionCue[], opts: EncodeOptions = {}): Encode
           lines.forEach((line, li) => { if (li === 0) lead.push(...placed(line, li)); else body.push(...placed(line, li)); body.push(...textPairs(line, warn)); });
           const wanted = secToSlot(cue.startSec);
           const at = scheduleLive(lead, body, wanted);
-          if (at > wanted) late.push({ id: cue.id, text: cue.text, lateSlots: at - wanted });
-          encoded.push({ ...src, id: fi === 0 ? src.id : cue.id, text: lines.join('\n'), startSec: cue.startSec, endSec: cue.endSec, mode: 'painton' });
+          if (at > wanted) late.push({ id: pieceId, text: cue.text, lateSlots: at - wanted });
           const end = Math.max(secToSlot(cue.endSec), floor);
-          if (followStart > end + 2) { putTwice(end, cmd(CMD.EDM)); floor = Math.max(floor, end + 2); }
+          const clears = followStart > end + 2;
+          encoded.push({ ...src, id: pieceId, text: lines.join('\n'), startSec: cue.startSec, endSec: clears ? cue.endSec : followSec, mode: 'painton' });
+          if (clears) { putTwice(end, cmd(CMD.EDM)); floor = Math.max(floor, end + 2); }
           lastMode = 'painton';
           return;
         }
@@ -322,14 +326,16 @@ export function encode608(input: CaptionCue[], opts: EncodeOptions = {}): Encode
         }
         slots.set(eoc, cmd(CMD.EOC));
         slots.set(eoc + 1, cmd(CMD.EOC));
-        if (eoc > wanted) late.push({ id: cue.id, text: cue.text, lateSlots: eoc - wanted });
+        if (eoc > wanted) late.push({ id: pieceId, text: cue.text, lateSlots: eoc - wanted });
         floor = eoc + 2;
-        encoded.push({ ...src, id: fi === 0 ? src.id : cue.id, text: lines.join('\n'), startSec: cue.startSec, endSec: cue.endSec, mode: 'popon' });
 
         // Clear the screen at the end, unless the next caption's swap replaces it within a couple of
-        // frames. A following roll-up/paint-on run clears with its own lead-in.
+        // frames. A following roll-up/paint-on run clears with its own lead-in. With no clear the
+        // caption stays up until the next one replaces it, so that is its real end.
         const end = Math.max(secToSlot(cue.endSec), eoc + 2);
-        if (followStart > end + 2) putTwice(end, cmd(CMD.EDM));
+        const clears = followStart > end + 2;
+        encoded.push({ ...src, id: pieceId, text: lines.join('\n'), startSec: cue.startSec, endSec: clears ? cue.endSec : followSec, mode: 'popon' });
+        if (clears) putTwice(end, cmd(CMD.EDM));
         lastMode = 'popon';
       });
     });
@@ -338,6 +344,30 @@ export function encode608(input: CaptionCue[], opts: EncodeOptions = {}): Encode
   } finally {
     chBit = 0;
   }
+}
+
+/**
+ * A transcript's silence marker ("[BLANK_AUDIO]", "(blank audio)"). It isn't something a viewer
+ * should read, and on the 608 channel it costs load time the next real caption needs. Dropping it
+ * leaves every other caption on its own time; the screen is simply clear for that stretch.
+ */
+export const isBlankAudio = (text: string) => /^[[(]\s*blank[\s_-]*audio\s*[\])]$/i.test(stripMarkup(text).trim());
+
+/**
+ * Join a caption to the one before it when it repeats the same text with no real gap. On air the
+ * second one is invisible (the screen swaps to identical text), so every decoder reads them as one;
+ * sending them as one also frees the channel for the next caption.
+ */
+function mergeRepeats(cues: CaptionCue[]): CaptionCue[] {
+  const out: CaptionCue[] = [];
+  for (const c of cues) {
+    const prev = out[out.length - 1];
+    if (prev && (prev.mode || 'popon') === (c.mode || 'popon') && prev.mode !== 'rollup'
+      && withSpeaker(prev).trim() === withSpeaker(c).trim() && c.startSec - prev.endSec <= 0.1) {
+      out[out.length - 1] = { ...prev, endSec: Math.max(prev.endSec, c.endSec) };
+    } else out.push(c);
+  }
+  return out;
 }
 
 /** Pop-on only (the original entry point). */

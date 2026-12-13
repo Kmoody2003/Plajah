@@ -18,7 +18,7 @@ export * from './timecode';
 export * from './profiles';
 export * from './embed';
 export { writeMcc, parseMcc, writeScc, parseScc };
-export type { McDoc, MccDiagnostics };
+export type { McDoc, MccDiagnostics, LateCue };
 
 export interface CaptionFormatInfo { id: CaptionFormat; ext: string; label: string; note: string; broadcast?: boolean; canRead: boolean }
 
@@ -169,17 +169,28 @@ const FRAME_TOLERANCE = 1;
 function compareLayer(layer: LayerResult['layer'], expected: CaptionCue[], actual: CaptionCue[], rate: FrameRate): LayerResult {
   const toFrames = (sec: number) => secToFrame(sec, rate);
   const used = new Set<number>();
-  const checks: CueCheck[] = expected.map(e => {
+  const actualText = actual.map(a => normalizeForCompare(a.text));
+  // Pair each expected cue with the nearest unused read-back cue: first the ones whose words match
+  // (within 10 s), then what's left with whatever is on screen within a second. Pairing a mismatch
+  // from far away would shift every later pair and report one fault as hundreds.
+  const pick = (e: CaptionCue, sameText: boolean, window: number) => {
     const want = normalizeForCompare(e.text);
     let best = -1;
     let bestDist = Infinity;
     actual.forEach((a, i) => {
-      if (used.has(i)) return;
-      const dist = Math.abs(a.startSec - e.startSec) + (normalizeForCompare(a.text) === want ? 0 : 1000);
-      if (dist < bestDist) { bestDist = dist; best = i; }
+      if (used.has(i) || (actualText[i] === want) !== sameText) return;
+      const dist = Math.abs(a.startSec - e.startSec);
+      if (dist <= window && dist < bestDist) { bestDist = dist; best = i; }
     });
-    if (best < 0 || bestDist > 1010) return { id: e.id, expected: e.text, actual: null, textMatch: false, startDeltaFrames: null, endDeltaFrames: null };
-    used.add(best);
+    if (best >= 0) used.add(best);
+    return best;
+  };
+  const exact = expected.map(e => pick(e, true, 10));
+  const paired = expected.map((e, k) => (exact[k] >= 0 ? exact[k] : pick(e, false, 1)));
+  const checks: CueCheck[] = expected.map((e, k) => {
+    const want = normalizeForCompare(e.text);
+    const best = paired[k];
+    if (best < 0) return { id: e.id, expected: e.text, actual: null, textMatch: false, startDeltaFrames: null, endDeltaFrames: null };
     const a = actual[best];
     return {
       id: e.id,
@@ -203,6 +214,22 @@ function compareLayer(layer: LayerResult['layer'], expected: CaptionCue[], actua
     layer, checks, missing, extra, textErrors, worstStartFrames, worstEndFrames,
     pass: !missing && !extra && !textErrors && worstStartFrames <= FRAME_TOLERANCE && worstEndFrames <= FRAME_TOLERANCE,
   };
+}
+
+/**
+ * Compare captions another reader (FFmpeg) got out of a file with what was meant. That reader may
+ * count time from the file's start timecode, so the offset is taken as the median gap across the
+ * first captions. Captions the encoder already reported late are not counted as timing faults.
+ */
+export function crossCheckCues(expected: CaptionCue[], actual: CaptionCue[], rate: FrameRate, late: LateCue[] = []) {
+  const n = Math.min(expected.length, actual.length, 25);
+  const gaps = Array.from({ length: n }, (_, i) => actual[i].startSec - expected[i].startSec).sort((a, b) => a - b);
+  const offset = n ? gaps[Math.floor(n / 2)] : 0;
+  const shifted = actual.map(c => ({ ...c, startSec: c.startSec - offset, endSec: c.endSec - offset }));
+  const r = compareLayer('CEA-608', expected, shifted, rate);
+  const lateIds = new Set(late.map(l => l.id));
+  const offTime = r.checks.filter(c => c.startDeltaFrames !== null && !lateIds.has(c.id) && Math.abs(c.startDeltaFrames) > FRAME_TOLERANCE).length;
+  return { read: actual.length, missing: r.missing, extra: r.extra, textErrors: r.textErrors, offTime };
 }
 
 /** Read the bytes of a written file back through the decoders and compare with the cues. */

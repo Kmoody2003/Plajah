@@ -74,12 +74,10 @@ function packet(seq: number, service: number, payload: number[]): number[] {
  */
 export function encode708(cues: CaptionCue[], frameOf: (sec: number) => number, bytesPerFrame: number): Dtvcc708 {
   const frames = new Map<number, number[]>();
-  let seq = 0;
   const room = (f: number) => bytesPerFrame - (frames.get(f)?.length ?? 0);
-  // Commands that must land on their frame go in first, so a later load can't push them.
   const queueAt = (frame: number, payload: number[]) => {
-    const p = packet(seq++, 1, payload);
-    let f = frame;
+    const p = packet(0, 1, payload);
+    let f = Math.max(0, frame);
     while (room(f) < p.length) f++;
     frames.set(f, [...(frames.get(f) ?? []), ...p]);
     return f;
@@ -87,6 +85,9 @@ export function encode708(cues: CaptionCue[], frameOf: (sec: number) => number, 
 
   const blockLimit = Math.max(4, Math.min(BLOCK_MAX, bytesPerFrame - 2));
   const sorted = [...cues].sort((a, b) => a.startSec - b.startSec);
+  // Frame the previous caption's swap actually went out on. This cue's window was the one on
+  // screen before that, so its build can't start until then.
+  let prevShown = -1;
 
   sorted.forEach((cue, i) => {
     const start = frameOf(cue.startSec);
@@ -94,23 +95,14 @@ export function encode708(cues: CaptionCue[], frameOf: (sec: number) => number, 
     const win = i % 2;
     const showBits = 1 << win;
     const otherBits = 1 << (1 - win);
-    queueAt(start, [C1.HDW, otherBits, C1.DSW, showBits]);
-    const end = frameOf(cue.endSec);
-    if (!next || frameOf(next.startSec) > end + 2) queueAt(end, [C1.HDW, showBits, C1.CLW, showBits]);
-  });
 
-  // Now the hidden builds, in the free space just before each swap.
-  sorted.forEach((cue, i) => {
-    const start = frameOf(cue.startSec);
-    const win = i % 2;
     const lines = wrapLines(cue.text);
     const cols = Math.max(1, ...lines.map(l => stripMarkup(l).length));
-    const tokens: number[][] = [[C1.DLW, 1 << win], defineWindow(win, lines.length, cols), [C1.CW0 + win]];
+    const tokens: number[][] = [[C1.DLW, showBits], defineWindow(win, lines.length, cols), [C1.CW0 + win]];
     lines.forEach((line, li) => {
       if (li > 0) tokens.push([0x0d]);
       tokens.push(...textTokens(line));
     });
-
     const blocks: number[][] = [];
     let cur: number[] = [];
     for (const t of tokens) {
@@ -119,15 +111,37 @@ export function encode708(cues: CaptionCue[], frameOf: (sec: number) => number, 
     }
     if (cur.length) blocks.push(cur);
 
-    // Latest frames that still fit before the swap, in order, without overtaking the previous cue.
-    const prevStart = i > 0 ? frameOf(sorted[i - 1].startSec) : -1;
-    let f = Math.max(prevStart + 1, start - blocks.length);
-    for (const block of blocks) {
-      f = Math.max(0, f);
-      const used = queueAt(f, block);
-      f = used + 1;
+    // Build in the latest frames with room before the swap, walking back from it. If there isn't
+    // room (a caption at 0:00, or right after a very short one), build as early as allowed and hold
+    // the swap until the whole caption is in: a block sent after its swap would paint into a visible
+    // window, and the caption would go to air without its last words.
+    const sizes = blocks.map(b => packet(0, 1, b).length);
+    const at: number[] = [];
+    let f = start - 1;
+    for (let b = sizes.length - 1; b >= 0; b--) {
+      while (f > prevShown && room(f) < sizes[b]) f--;
+      if (f <= prevShown) break;
+      at[b] = f--;
     }
+    let swapAt = start;
+    if (at.length === sizes.length && at[0] !== undefined) blocks.forEach((block, b) => queueAt(at[b], block));
+    else {
+      let g = prevShown + 1;
+      for (const block of blocks) g = queueAt(g, block) + 1;
+      swapAt = Math.max(start, g - 1);
+    }
+    prevShown = queueAt(swapAt, [C1.HDW, otherBits, C1.DSW, showBits]);
+
+    const end = Math.max(frameOf(cue.endSec), prevShown + 1);
+    if (!next || frameOf(next.startSec) > end + 2) queueAt(end, [C1.HDW, showBits, C1.CLW, showBits]);
   });
+
+  // Number the packets in the order they go out.
+  let n = 0;
+  for (const fr of [...frames.keys()].sort((a, b) => a - b)) {
+    const bytes = frames.get(fr)!;
+    for (let i = 0; i < bytes.length; i += packetLength(bytes[i])) bytes[i] = ((n++ & 3) << 6) | (bytes[i] & 0x3f);
+  }
 
   return { frames };
 }

@@ -145,3 +145,33 @@ test('decoding keeps presentation: roll-up depth and paint-on survive a round tr
   const back = parseScc(writeCaptions(cues, 'scc').text).cues;
   assert.deepEqual(back.map((c) => [c.text, c.mode ?? 'popon', c.rollRows ?? null]), [['ROLLING', 'rollup', 2], ['PAINTED', 'painton', null], ['Popped.', 'popon', null]]);
 });
+
+test('MCC 59.94: a repeated caption is sent once and every word of every caption reads back', () => {
+  // A sermon SRT: a line said twice back to back, then a tight run of two-line captions with short
+  // gaps, at 0:00 and after a very short cue, where 708 has the least room to build.
+  const lines = ['He opposed everything that God\nwants to do in your life.', 'Luke chapter 16 verse 10, 13.', 'Let me tell you how he\'s so\nloud.', 'You go do suffering.'];
+  const cues: CaptionCue[] = [cue('m', 0, 1.5, '[MUSIC]'), cue('d1', 4, 5, "You don't have no money."), cue('d2', 5, 6, "You don't have no money."), cue('x', 9, 9.04, '[BLANK_AUDIO]')];
+  for (let i = 0; i < 40; i++) cues.push(cue(`c${i}`, 9.05 + i * 3.2, 9.05 + i * 3.2 + 3.1, lines[i % lines.length]));
+  const w = writeCaptions(cues, 'mcc', { rateId: '59.94df', startTc: '00:00:00:00' });
+  assert.equal(w.encodedCues!.filter((c) => c.text === "You don't have no money.").length, 1, 'repeat merged');
+  const report = verifyBroadcast(w, 'mcc', { startTc: '00:00:00:00' });
+  for (const layer of report.layers) {
+    assert.equal(layer.missing, 0, `${layer.layer} missing`);
+    assert.equal(layer.extra, 0, `${layer.layer} extra`);
+    assert.equal(layer.textErrors, 0, `${layer.layer}: ${JSON.stringify(layer.checks.filter((c) => !c.textMatch).slice(0, 3))}`);
+  }
+});
+
+test('broadcast exports drop [BLANK_AUDIO] and leave every other caption and the timecode alone', () => {
+  const real = [cue('a', 2, 4, 'First line.'), cue('c', 4.1, 6, 'Second line.'), cue('e', 8, 10, 'Third line.')];
+  const withBlanks = [...real, cue('b', 4.0, 4.1, '<b>[BLANK_AUDIO]</b>'), cue('d', 6, 8, '(blank audio)')];
+  const opts = { rateId: '59.94df', startTc: '01:00:00:00', durationSec: 12 };
+  const a = writeCaptions(withBlanks, 'mcc', opts);
+  const b = writeCaptions(real, 'mcc', opts);
+  assert.deepEqual(a.encodedCues!.map((c) => [c.text, c.startSec]), real.map((c) => [c.text, c.startSec]));
+  const tc = (t: string) => t.split('\n').filter((l) => /^\d\d:/.test(l)).map((l) => l.split('\t')[0]);
+  assert.deepEqual(tc(a.text), tc(b.text));
+  assert.ok(!/BLANK/i.test(parseScc(writeCaptions(withBlanks, 'scc').text).cues.map((c) => c.text).join(' ')));
+  const report = verifyBroadcast(a, 'mcc', { startTc: '01:00:00:00' });
+  assert.equal(report.pass, true, JSON.stringify(report.layers.map((l) => [l.layer, l.textErrors, l.worstStartFrames])));
+});
