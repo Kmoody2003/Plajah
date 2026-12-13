@@ -456,7 +456,6 @@ export class Mob {
       if (p.clips.death) { const c = p.clips.death.clone(); c.name = 'fall'; const a = this.mixer.clipAction(c); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; this.actions.fall = a; }
       this.actions.idle!.play();
       this.mixer.setTime(Math.random() * 2);
-
       this.ready = true;
     });
   }
@@ -497,7 +496,6 @@ export class Mob {
     this.anim('guard', 0.12, 0);
     const a = this.actions.guard; if (a) a.time = a.getClip().duration * COMMIT * 0.9;
   }
-
   /** Turn a scripted actor into a fighter. */
   makeEnemy(foe: THREE.Vector3) { this.team = 'enemy'; this.home.copy(foe); this.go('chase'); }
   /** Swing now (teleport strikes): straight into an attack, cooldown cleared. */
@@ -723,7 +721,6 @@ export class Mob {
     const desired = want.lengthSq() > 1e-6 && !still ? want.clone().setY(0).normalize().multiplyScalar(speed) : new THREE.Vector3();
     // a thrown body skids to a stop over the ground (slower than a man stopping on his feet)
     this.vel.lerp(desired, 1 - Math.exp(-dt * (this.state === 'down' ? 3.2 : 6)));
-
     const next = p.clone().addScaledVector(this.vel, dt).add(this.push);
     this.push.set(0, 0, 0);
     if (world) {
@@ -761,20 +758,20 @@ export class Mob {
     this.animate(dt);
   }
 
+  /** Off screen (game.ts culls by frustum), poses are only advanced 4× a second: nobody sees them,
+   *  and 30 retargeted mocap mixers every frame is real CPU on the iGPU baseline. */
+  private animLag = 0;
   /** Forge looks with a crowd twin: the renderer's LOD pass picks near (0) or far (1); the meshes follow it here. */
   private readonly lod = new THREE.LOD();
   private lodNear: THREE.Object3D[] | null = null;
   private lodFar: THREE.Object3D[] | null = null;
   private lodLevel = 0;
-  /** Off screen (game.ts culls by frustum), poses are only advanced 4× a second: nobody sees them,
+  private animate(dt: number) {
     if (this.lodFar && this.lod.getCurrentLevel() !== this.lodLevel) {
       this.lodLevel = this.lod.getCurrentLevel();
       for (const o of this.lodNear!) o.visible = this.lodLevel === 0;
       for (const o of this.lodFar) o.visible = this.lodLevel === 1;
     }
-   *  and 30 retargeted mocap mixers every frame is real CPU on the iGPU baseline. */
-  private animLag = 0;
-  private animate(dt: number) {
     this.animLag += dt;
     if (!this.object.visible && this.animLag < 0.25) return;
     const step = this.animLag;
