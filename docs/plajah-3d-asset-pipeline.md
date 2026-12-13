@@ -129,13 +129,21 @@ triangles near (set-back second-row lots use LOD1) and 510 far, plus 86 street t
 the page, sliced into ~30 ms pieces so the game keeps running. Before/after shots at path idx 455 and 540–560 are in the
 side-session notes (`asset-pipeline-shots/`).
 
-**Honest gap to the reference stills (SamG f005/f065, FH6 trailer):**
-- Crowns read as a shell: the leaves sit on the outside with bare branches showing inside. They need inner fill cards
-  and more leaves per tip.
-- Storefronts need lit interiors and signage.
-- Rooflines need more variety: gables, chimneys, water tanks, setbacks.
-- Glass towers stay dark under Apex's current environment.
-- Street furniture is missing: signals, benches, parked cars.
+**Round 2 (2026-12-12), closing the first gaps:**
+- **Crowns:** `leaves.inner` (vegetation) puts clusters on inner crown branches, and the urban species use 4 cards per
+  tip. Street trees now read as full crowns rather than shells.
+- **Rooflines:** the building family's `rooftop` choice adds a timber water tank on a steel stand, brick chimney stacks
+  or a set-back penthouse. Apex picks one by height.
+- **Storefronts:** a lit interior (`b_shop_interior`: ceiling light, shelves, goods, a light level per shop) sits behind
+  the glass, with block-letter signs on each fascia.
+- **Glass:** window rooms were lifted, and about one office in twenty is lit.
+
+**Still short of the reference stills (SamG f005/f065, FH6 trailer):**
+- Gables, mansards and rounded or chamfered corners.
+- Real shop names and lettering (the signs are blocks for now).
+- Interior parallax.
+- Street furniture: signals, benches, parked cars.
+- The Apex grade and exposure, which belong to the look session.
 
 ## 5. The lab — `asset-lab.html`
 `npx vite --config parts-lab.vite.config.mjs` → `http://127.0.0.1:4394/asset-lab.html` (the sheets are served from
@@ -151,8 +159,9 @@ block merger, urban trees, the lab, the Apex block behind `?assetblock=1`.
 **Phase 2:**
 1. Read sheets automatically: Argilla `findSheetViews` to find the elevation, then fit the recipe (floors, bays, opening
    sizes, colours) to it by maximising the fidelity score, instead of reading it by hand.
-2. Grammar: stepped setbacks (G10 levels 8–10), rounded and chamfered corners, entrance marquees, fire escapes, water
-   tanks, bronze spandrels, vertical Art Deco piers proud of the wall, signage bands.
+2. Grammar: stepped setbacks (G10 levels 8–10), rounded and chamfered corners, gables and mansards, entrance marquees,
+   fire escapes, bronze spandrels, vertical Art Deco piers proud of the wall (water tanks, chimneys, penthouses and
+   sign blocks are done).
 3. Trim sheets / decals at ~512 px/m for hero-unique ornament (terracotta, clocks, marquee lettering), generated or
    painted in Tela, mapped by the family's UVs.
 4. Interior-mapped glass (cube-room parallax) in place of the per-cell room colours.

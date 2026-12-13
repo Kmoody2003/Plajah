@@ -59,12 +59,12 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
       const cell: N = floor(positionWorld.div(vec3(1.7, 3.6, 1.7)));
       const h: N = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
       const h2: N = fract(h.mul(7.31));
-      const room: N = mix(color(0x1a2329), color(0x4a463f), pow(h, float(2.2)));
-      const blinds: N = mix(room, color(0x9c968a), smoothstep(float(0.82), float(0.9), h2).mul(smoothstep(float(0.35), float(0.55), fract(positionWorld.y.div(3.6)))));
+      const room: N = mix(color(0x1a2329), color(0x34322d), pow(h, float(2.6)));
+      const blinds: N = mix(room, color(0x7d786e), smoothstep(float(0.93), float(0.97), h2).mul(smoothstep(float(0.35), float(0.55), fract(positionWorld.y.div(3.6)))));
       mat.colorNode = blinds.mul((mat.colorNode as N).mul(6).clamp(0.6, 1.2));
-      // about one office in eight has its lights on (reads by day through the reflection, and at night)
-      const lit: N = smoothstep(float(0.86), float(0.9), fract(h.mul(3.71)));
-      mat.emissiveNode = color(0xfff1d6).mul(lit.mul(0.35));
+      // about one office in twenty has its lights on (reads by day through the reflection, and at night)
+      const lit: N = smoothstep(float(0.93), float(0.95), fract(h.mul(3.71)));
+      mat.emissiveNode = color(0xfff1d6).mul(lit.mul(0.12));
       mat.roughnessNode = float(0.06);
       mat.metalnessNode = float(0);
     }
