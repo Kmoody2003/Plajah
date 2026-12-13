@@ -76,6 +76,14 @@ function recipeFor(width: number, depth: number, h: number, seed: number): PartR
   // wide mid- and high-rises sometimes turn the corner with a chamfer or a rounded (Moderne) corner
   // (one seed variant in three: the seed has only six values, so a random roll could miss a whole stretch)
   if (floors >= 6 && width >= 16 && ((seed % 3) + 3) % 3 === 1) { over.corner = pick(['chamfer', 'round'], 18); over.cornerSize = pick([3, 4, 5], 19); }
+  // downtown towers sit on shops: most mid- and high-rises get a storefront ground floor (signs from the signage
+  // atlas, awnings), the rest keep a stone plinth or a glass lobby so the street still varies
+  if (floors >= 6 && r(20) < (over.wall === 'curtain' ? 0.5 : 0.75)) {
+    over.base = 'storefront';
+    over.shopBays = pick([1, 2, 2, 3], 21);
+    // two dark awning colours (or none): every colour is its own draw across the whole block
+    over.awning = pick(['none', 'navy', 'charcoal', 'charcoal'], 22);
+  }
   // sizes snap to whole metres and floors so buildings of the same size share one build
   return { family: base.family, seed: Math.floor(r(10) * 4) + 1, params: { ...base.params, ...over, width: Math.max(8, Math.round(width)), depth: Math.max(8, Math.round(depth)), floors, party: 'none' } as PartRecipe['params'] };
 }
@@ -163,7 +171,7 @@ export async function buildProceduralBlock(o: {
     await forest.bake(o.renderer, { environment: o.scene.environment, envIntensity: o.envIntensity ?? 1 });
   }
   const mix: Record<string, number> = {};
-  for (const l of lots) { if (l.impostor === false) continue; const k = `${l.recipe.params.floors}f/${l.recipe.params.width}w/${l.recipe.params.roof ?? 'flat'}/${l.recipe.params.corner ?? 'square'}`; mix[k] = (mix[k] ?? 0) + 1; }
+  for (const l of lots) { if (l.impostor === false) continue; const k = `${l.recipe.params.floors}f/${l.recipe.params.width}w/${l.recipe.params.roof ?? 'flat'}/${l.recipe.params.corner ?? 'square'}/${l.recipe.params.base}`; mix[k] = (mix[k] ?? 0) + 1; }
   console.log('[assetblock] mix', JSON.stringify(mix));
   console.log('[assetblock]', lots.length - furniture.length, 'buildings +', furniture.length, 'street furniture', block.stats, spots.length, 'street trees', Math.round(performance.now() - t0), 'ms');
   return {

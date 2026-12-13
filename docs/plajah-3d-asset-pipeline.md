@@ -154,6 +154,10 @@ than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near,
 - **Bus shelters:** the panel is split into a backlit poster on the outer face (reading the right way round) and a
   metal back inside. Four shelter seeds give neighbouring shelters different posters.
 - **Cost:** +1 draw in the lab (25), triangles flat.
+- **Apex towers on shops:** most mid- and high-rises now get a storefront ground floor, so the signs show along the
+  circuit (75% of masonry towers, 50% of glass ones; the rest keep a plinth or lobby). Awnings are charcoal, navy or
+  none. On the Grand Circuit stretch: 48 storefronts and 3 lobbies; block draws 15 → 19 (sign, shop interior, shopfront
+  trim, canvas), near triangles 547k → 570k.
 
 ## 4. Apex drop-in — `?assetblock=1` (WebGPU)
 `games/apex/src/proceduralBlock.ts`; region.ts only skips the replaced items when drawing and calls
