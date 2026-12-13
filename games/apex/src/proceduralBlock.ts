@@ -27,6 +27,22 @@ const range = (): [number, number] => {
 };
 const REACH = 45; // metres from the centreline a footprint's centre may be
 
+/**
+ * Districts along the stretch, so the circuit runs from an old town into downtown instead of one wall of towers:
+ * - old town (first 40%): rows of narrow 2–5-floor brick and stucco shops with shared walls, gables and mansards;
+ * - midtown (next 15%): 5–9-floor mixed use;
+ * - downtown (the rest): the towers, on shops.
+ * `?assetdistrict=downtown|midtown|oldtown` makes the whole stretch one district.
+ */
+type District = 'oldtown' | 'midtown' | 'downtown';
+function districtAt(i: number, a: number, b: number): District {
+  const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('assetdistrict') : null;
+  if (q === 'oldtown' || q === 'midtown' || q === 'downtown') return q;
+  const t = (i - a) / Math.max(1, b - a);
+  return t < 0.4 ? 'oldtown' : t < 0.55 ? 'midtown' : 'downtown';
+}
+const FLOOR_CAP: Record<District, [number, number]> = { oldtown: [2, 5], midtown: [5, 9], downtown: [2, 28] };
+
 function nearest(path: P[], a: number, b: number, x: number, z: number): { i: number; d: number } {
   let bi = a, bd = Infinity;
   for (let i = a; i <= b && i < path.length; i++) { const d = (path[i].x - x) ** 2 + (path[i].z - z) ** 2; if (d < bd) { bd = d; bi = i; } }
@@ -47,13 +63,13 @@ export function pickProceduralItems<T extends BlockItem>(items: T[], path: P[]):
 }
 
 /** A sheet recipe sized to a footprint: low-rise rows, mid-rise mixed use, offices, glass towers. */
-function recipeFor(width: number, depth: number, h: number, seed: number): PartRecipe {
+function recipeFor(width: number, depth: number, h: number, seed: number, cap: [number, number] = [2, 28]): PartRecipe {
   const S = Object.fromEntries(IRONPORT_SHEETS.map((s) => [s.id, s.recipe]));
   const r = (n: number) => { const x = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453; return x - Math.floor(x); };
   const pick = <V>(list: V[], n: number) => list[Math.floor(r(n) * list.length) % list.length];
   let base: PartRecipe, over: Record<string, unknown>;
   const groundH = 4.8, floorH = 3.6;
-  const floors = Math.max(2, Math.min(28, Math.round((h - groundH) / floorH) + 1));
+  const floors = Math.max(cap[0], Math.min(cap[1], Math.round((h - groundH) / floorH) + 1));
   if (floors <= 5) {
     base = S['b35-woodward-row'];
     over = { wall: pick(['brick_red', 'brick_buff', 'brick_brown', 'brick_red', 'stucco'], 1), awning: pick(['stripe_green', 'navy', 'red', 'charcoal', 'tan', 'green'], 2), cornice: pick(['bracketed', 'classic', 'simple'], 3) };
@@ -112,12 +128,30 @@ export async function buildProceduralBlock(o: {
     const width = sideways ? it.d : it.w, depth = sideways ? it.w : it.d;
     // sizes snap down to 2 m (width) and 4 m (depth) so neighbours of a similar size share one build and stay inside
     // the footprint the collision was made for
-    const recipe = recipeFor(Math.floor(width * 0.98 / 2) * 2, Math.max(8, Math.floor(depth * 0.98 / 4) * 4), it.h, Math.round(cx * 7 + cz * 13) % 6);
+    const district = districtAt(i, a, b), cap = FLOOR_CAP[district];
+    const seed = Math.round(cx * 7 + cz * 13) % 6;
     // lot point = middle of the front face
     const fx = cx + Math.sin(yaw) * depth / 2, fz = cz + Math.cos(yaw) * depth / 2;
     // set back from the course (a second row): LOD1 is enough from the car
     const front = nearest(o.path, a, b, fx, fz).d;
-    lots.push({ recipe, x: fx, y: o.groundAt(it), z: fz, yaw, lod: front > 30 ? 1 : 0 });
+    const lod = front > 30 ? 1 : 0;
+    const w = Math.floor(width * 0.98 / 2) * 2, dep = Math.max(8, Math.floor(depth * 0.98 / 4) * 4);
+    if (district === 'oldtown' && w >= 18) {
+      // an old-town frontage is a row of narrow buildings sharing party walls, each its own height and facade
+      const n = Math.max(2, Math.round(w / 11)), each = Math.floor(w / n / 2) * 2;
+      const ux = Math.cos(yaw), uz = -Math.sin(yaw);                      // the part's local +x in the world
+      for (let k = 0; k < n; k++) {
+        const off = (k - (n - 1) / 2) * each;
+        // per-unit height: the footprint's height is a tower's, so each unit draws its own 2–5 floors
+        const unitH = 4.8 + 3.6 * (1 + ((seed + k * 3 + Math.round(cx)) % 4));
+        const r = recipeFor(each, dep - (k % 2) * 4, unitH, (seed + k * 5) % 6 + k * 7, cap);
+        r.params.party = n === 1 ? 'none' : k === 0 ? 'right' : k === n - 1 ? 'left' : 'both';
+        lots.push({ recipe: r, x: fx + ux * off, y: o.groundAt(it), z: fz + uz * off, yaw, lod });
+      }
+      continue;
+    }
+    const unitH = district === 'oldtown' ? 4.8 + 3.6 * (1 + (seed % 4)) : it.h;
+    lots.push({ recipe: recipeFor(w, dep, unitH, seed, cap), x: fx, y: o.groundAt(it), z: fz, yaw, lod });
   }
   // street trees: every ~11 m along both kerbs of the stretch, off the course and clear of the new buildings
   const spots: TreeSpot[] = [];
@@ -171,7 +205,7 @@ export async function buildProceduralBlock(o: {
     await forest.bake(o.renderer, { environment: o.scene.environment, envIntensity: o.envIntensity ?? 1 });
   }
   const mix: Record<string, number> = {};
-  for (const l of lots) { if (l.impostor === false) continue; const k = `${l.recipe.params.floors}f/${l.recipe.params.width}w/${l.recipe.params.roof ?? 'flat'}/${l.recipe.params.corner ?? 'square'}/${l.recipe.params.base}`; mix[k] = (mix[k] ?? 0) + 1; }
+  for (const l of lots) { if (l.impostor === false) continue; const k = `${l.recipe.params.floors}f/${l.recipe.params.party}/${l.recipe.params.width}w/${l.recipe.params.roof ?? 'flat'}/${l.recipe.params.corner ?? 'square'}/${l.recipe.params.base}`; mix[k] = (mix[k] ?? 0) + 1; }
   console.log('[assetblock] mix', JSON.stringify(mix));
   console.log('[assetblock]', lots.length - furniture.length, 'buildings +', furniture.length, 'street furniture', block.stats, spots.length, 'street trees', Math.round(performance.now() - t0), 'ms');
   return {

@@ -201,6 +201,17 @@ side-session notes (`asset-pipeline-shots/`).
 - Traffic signals and parked cars stay Apex's own (sim/signals.ts, the car library); the furniture above is the sidewalk.
 - The Apex grade and exposure, which belong to the look session.
 
+
+### Districts along the stretch (`districtAt` in proceduralBlock.ts)
+- **Old town (first 40% of the stretch):** 2–5 floors. A frontage 18 m or wider is split into a row of ~11 m buildings
+  with party walls, each with its own height, depth and facade. These are where the gables, mansards, chimneys,
+  coloured awnings and shop signs show.
+- **Midtown (next 15%):** 5–9-floor mixed use.
+- **Downtown (the rest):** the towers, on shops.
+- **Footprints:** the same as before, so Apex's collision and layout are unchanged. Old-town buildings are just
+  shorter than the boxes they replace.
+- **Override:** `?assetdistrict=oldtown|midtown|downtown` makes the whole stretch one district.
+- **Numbers:** 18 low-rise, 11 mid-rise and 23 towers; 27 draws (awning colours, slate, stucco); 533k near triangles.
 ## 5. The lab — `asset-lab.html`
 `npx vite --config parts-lab.vite.config.mjs` → `http://127.0.0.1:4394/asset-lab.html` (the sheets are served from
 Kenne's Ironport folder at `/ironport-assets/`). Tabs: **Materials** (every set with px/m and generation time),
