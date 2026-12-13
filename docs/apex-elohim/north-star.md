@@ -186,7 +186,7 @@ Payoff is how much of every frame a pillar changes and how many scorecard points
 
 | Order | Pillar | Payoff | Effort | Moves | Notes |
 |---|---|---|---|---|---|
-| **gate** | **CPU render submission** | unlocks all | M-L | perf 33 → 70+ | **In progress, see section 6.** Fixed so far: a render error that froze the page and grew the heap after a tier drop; one shader per instanced mesh; the scene's matrix walk ran 3× per frame (−11 ms render CPU).<br>Still over budget: about 730 draws a frame, about 63 ms `renderer.render` CPU on real WebGPU, parked.<br>Next: freeze static matrices (city, terrain, forest), instance traffic-car parts (182 draws), merge sim-layer and furniture batches per cell (346 + 178 draws), `RenderBundle`s for static districts. |
+| **gate** | **CPU render submission** | unlocks all | M-L | perf 33 → 70+ | **In progress, see section 6.** Fixed so far: a render error that froze the page and grew the heap after a tier drop; one shader per instanced mesh; the scene's matrix walk ran 3× per frame (−11 ms render CPU).<br>Round 2: froze about 8.6k static city transforms (small win); crossing signs instanced, all-pass draws 1,657 → 1,321 (−20%). Traffic-car batching needs a decision: every car on the road is a different model.<br>Still over budget, CPU-bound in `renderer.render`.<br>Next: traffic far LOD, take static districts out of the per-frame matrix walk, shadow-caster culling, `RenderBundle`s. |
 | 1 | **Car paint + live reflections** | very high (a car is in every frame) | S | 3, 4 | **Built on this branch**, see section 5. |
 | 2 | Grade + temporal AA | high (whole frame) | S-M | 9, 6, 2 | Pull saturation back to the reference (+0.1-0.3 today: LUT strength, vibrance).<br>Velocity MRT, then TRAA instead of FXAA (kills foliage and fence shimmer), then per-object motion blur from the same velocities. |
 | 3 | Sun, sky and shadow contrast | high | M | 1, 2 | Make `clear` read as clear.<br>Cloud panoramas with lit and shadowed sides per time of day.<br>Rebalance Apex's sun against the Playkit GI (Apex-side multipliers, not the shared default).<br>Longer far shadow cascade at golden hour. |
@@ -322,11 +322,73 @@ All numbers in this section are on real WebGPU on the RTX 4070 (adapter "nvidia 
 | Live heap over 3 min | +72 MB (parked) | +2 MB (driving) |
 | New pipelines, first window after streaming | 579 | 52 |
 
-**Still far over the 16.7 ms budget.** Next, in order:
-1. Freeze static matrices: extend `MatrixFreezer` from furniture to city, terrain and forest (about 14k auto-updating objects today).
-2. Instance traffic-car parts across cars (182 draws → about 6 per variant).
-3. Merge sim-layer and furniture static batches per cell and material (346 + 178 draws).
-4. `RenderBundle`s for static districts.
+### Gate round 2: the three batching steps (2026-12-12)
+
+**How these were measured.** Each step has a switch in a running page, and `gate-ab.mjs` flips it in alternating rounds (off, on, off, on…) with the frame governor pinned (`window.govOff`), so the tier and render scale don't move between rounds.
+- **Draw counts here are `renderer.info.render.drawCalls` for the whole frame: main, shadow, probe and post passes together.** That is about 1,660 a frame. The "about 730" above was a hand tally of the main pass only, so the two numbers aren't comparable.
+- Absolute frame times swing with the other sessions on the machine: step 1 ran at 21-56% CPU load, step 3 on a quiet machine. **Compare off with on inside one step, not across steps.**
+
+**Where the ~1,660 draws go** (all passes, parked at the start, `drawtally.mjs`):
+
+| Owner | Draws |
+|---|---|
+| rail-scenes direct meshes (crossing boards) | 361 |
+| traffic cars | 314 |
+| city | 280 |
+| player car | 128 |
+| terrain tiles | 96 |
+| forest | 86 |
+| air | 58 |
+| furniture: rural detail, curve signs, yards, cliff raceway (instanced chunks) | 126 |
+| rail departure boards (canvas faces) | 47 |
+| verges, gravel shoulders, airport statics, airport life | about 45 |
+
+#### Step 1: freeze static transforms (city, terrain, forest)
+- The same `MatrixFreezer` the furniture uses now also runs on the city, forest and terrain groups. It stops recomposing an object's matrix once it has been still for 3 s, and wakes again if the object moves. Traffic, trains, aircraft, wildlife, the player car and anything animated are left alone (they live in other groups).
+- **Frozen:** the city went from 9,529 to 890 objects composing their matrix every frame (about 8.6k frozen).
+- `?freezestatic=0` or `regionViewer.freezeStatic(false)` turns it off.
+
+| 8 rounds, parked | Off | On |
+|---|---|---|
+| Draws per frame | 1,655-1,670 | 1,655-1,670 (unchanged, as expected) |
+| `renderer.render` CPU, median | 87.5 ms | 87.8 ms |
+| `renderer.render` CPU, best round | 86.9 ms | 83.9 ms |
+| Frame median | 133 ms | 117 ms (one vsync step) |
+
+- **Result: small.** three r184 still recurses into every child in `updateMatrixWorld` even when the matrix itself is skipped, so the walk is still paid. The win is the matrix compose on about 8.6k objects: a few ms in the best rounds, lost in the noise of a loaded machine. The real fix is to take static districts out of the per-frame walk (see "Next").
+
+#### Step 2: batch the traffic cars: not done, a decision for Kenne
+- **Finding:** every traffic car is a different model. The 18 cars on the road are 18 of the 58 `traffic: true` fleet models: 21 meshes each, 378 geometries for 378 meshes, 165 materials.
+- So `InstancedMesh` or `BatchedMesh` per model/LOD gives batches of one car, and saves nothing. The 314 draws (all passes) don't come down without changing what's on the road.
+- **Options:**
+  1. **A smaller pool on screen:** draw the traffic from 4-6 models at a time, instanced per model with per-instance paint colour. 314 → about 40 draws, at the cost of seeing repeats.
+  2. **A cheap far LOD:** past about 60 m, swap the scan car for the procedural 6-mesh car (`makeRivalCar`), batched across all far cars. Near cars keep their variety. 314 → roughly 60-120, depending on how many are close.
+  3. **One `BatchedMesh` per material class** (paint, glass, tyre, trim, lights), with every model's geometry in it and per-instance colour. This keeps all 58 models at about 5-8 draws per pass, but it's the biggest job: the paint shader's `onBeforeCompile` patch has to move to a per-instance colour, and the car probe's envMap has to be shared.
+- **My recommendation is option 2 now and option 3 later.** I didn't build it here because it changes what players see on the road.
+
+#### Step 3: static sim-layer merge
+- **The biggest single owner was the level-crossing signs.** Each crossing had 8 separate board meshes (2 posts × 2 words × 2 faces, so the words read the right way from both sides). Across all passes that was about 360 draws.
+- They are now 4 instanced meshes (word × front/back; only the fronts cast shadows, as before). Same positions, same textures, so no visual change and no pop-in. Each instanced mesh has its bounding sphere, so it still frustum-culls.
+- `?railsigns=0` or `regionViewer.batchStatic(false)` switches back to the loose boards.
+
+| 4 + 4 alternating rounds, parked | Off | On |
+|---|---|---|
+| Draws per frame | 1,657 | **1,321 (−336, −20%)** |
+| `renderer.render` CPU, median | 38.5 ms | 37.2 ms |
+| `renderer.render` CPU, best round | 33.4 ms | 33.4 ms |
+| Frame median | 50.1 ms | 50.1 ms (same vsync step) |
+
+- **The rest of the sim-layer and the furniture were already batched.** Furniture is split into per-cell instanced chunks with distance and shadow culling (`chunkInstanced` / `cullPlaces`), and the airport statics and stations already go through `mergeStaticScenery` per 500 m cell. A further 600 m merge there gains a few draws, not hundreds.
+- What's left in those groups: the 30 curve-sign kinds, each with its own canvas texture (an atlas would make them 2-3 draws), and the departure boards (47 draws, live canvas text).
+
+#### Where the gate stands after round 2
+- **Draws per frame (all passes): about 1,660 → about 1,320.** The renderer is still CPU-bound: about 33-38 ms `renderer.render` CPU on a quiet machine, about 85 ms under load.
+- **Next, in order of payoff:**
+  1. **Traffic far LOD** (step 2, option 2), once Kenne picks an option: about −200 draws.
+  2. **Take static districts out of the per-frame walk:** parent them under a group whose `updateMatrixWorld` is a no-op after the first frame (`matrixWorldAutoUpdate = false`). This is what step 1 couldn't do through `MatrixFreezer`.
+  3. **Shadow pass:** cull the shadow casters to the sun's cascade, and keep small props (signs, bollards) out of the shadow map.
+  4. **Curve-sign atlas:** −25 draws.
+  5. **`RenderBundle`s** for static districts.
 
 ## How to re-run
 
