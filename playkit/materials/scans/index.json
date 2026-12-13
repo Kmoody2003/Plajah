@@ -127,5 +127,81 @@
     ],
     "license": "CC0",
     "source": "https://polyhaven.com/a/roof_slates_03"
+  },
+  "roof_membrane": {
+    "asset": "bitumen",
+    "name": "Bitumen",
+    "tile": [
+      20,
+      20
+    ],
+    "size": 2048,
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/bitumen"
+  },
+  "cast_stone": {
+    "asset": "brushed_concrete",
+    "name": "Brushed Concrete ",
+    "tile": [
+      2.5,
+      2.5
+    ],
+    "size": 2048,
+    "authors": [
+      "Dario Barresi",
+      "Dimitrios Savva"
+    ],
+    "license": "CC0",
+    "level": 200,
+    "source": "https://polyhaven.com/a/brushed_concrete"
+  },
+  "wood_paint": {
+    "asset": "white_planks_clean",
+    "name": "White Planks Clean",
+    "tile": [
+      1.8,
+      1.8
+    ],
+    "size": 1024,
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "license": "CC0",
+    "neutral": true,
+    "level": 205,
+    "source": "https://polyhaven.com/a/white_planks_clean"
+  },
+  "canvas": {
+    "asset": "denim_fabric_05",
+    "name": "Denim Fabric 05",
+    "tile": [
+      0.27,
+      0.271
+    ],
+    "size": 512,
+    "authors": [
+      "colormass",
+      "Rico Cilliers"
+    ],
+    "license": "CC0",
+    "neutral": true,
+    "source": "https://polyhaven.com/a/denim_fabric_05"
+  },
+  "bark": {
+    "asset": "bark_brown_02",
+    "name": "Bark Brown 02",
+    "tile": [
+      1,
+      1
+    ],
+    "size": 1024,
+    "authors": [
+      "Rob Tuytel"
+    ],
+    "license": "CC0",
+    "source": "https://polyhaven.com/a/bark_brown_02"
   }
 }

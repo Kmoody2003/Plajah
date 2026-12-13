@@ -166,9 +166,15 @@ than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near,
   - Bricks: large_red_bricks, brown_brick_02, brick_wall_10.
   - Stone and render: concrete_wall_008 (limestone), beige_wall_001 (stucco), concrete_floor_worn_001.
   - Ground and roof: concrete_pavement (sidewalk), asphalt_02, roof_slates_03.
+  - Round two: bitumen (flat roofs), brushed_concrete (cast stone trim, levelled pale), white_planks_clean (painted
+    wood) and denim_fabric_05 (awning canvas), both stored neutral grey because the parts tint them, plus bark_brown_02
+    (street-tree bark).
+  - Left code-made on purpose: glass, leaf cards, and the metals (every CC0 metal scan is rusted or riveted plate).
+  - Manifest options: `{ asset, neutral: true }` stores grey for tinted sets; `{ asset, level: n }` scales to a mean
+    sRGB brightness. Fabric-size tiles are stored at 512.
 - **Ingest:** the script downloads each set's 2K colour, OpenGL normal and ARM maps, then repacks them into our own
   format. It writes albedo, normal and ORM WebP files; the ORM alpha holds a tileable macro-variation channel.
-  - Size: ~500 px/m (1K for tiles up to 2.2 m, 2K above), 13 MB for all nine.
+  - Size: ~500 px/m (1K for tiles up to 2.2 m, 2K above), 19 MB for all fourteen.
   - `scans/index.json` records each set's real-world tile size, authors, licence and source page.
 - **Runtime:** `materialMaps()` loads a scan when there is one and falls back to the generator. Everything
   downstream is unchanged.

@@ -1,8 +1,9 @@
 // Urban and park trees for city worlds (Apex's Ironport first) — docs/plajah-3d-asset-pipeline.md §5.
 //
 // Same grower, mesher, materials, LODs and impostors as every other Plajah species; what's new is that the bark and the
-// leaf-cluster atlas are generated in code (playkit/materials: `bark`, `leaf`) rather than cut from art, so these trees
-// need no files and no licences. Crowns are the classic street-tree forms: a tall ovate linden for sidewalk pits, a
+// leaf-cluster atlas come from the material library (playkit/materials: `bark`, `leaf`) rather than cut from art. The leaf
+// atlas is generated in code; the bark is a CC0 photo scan (Poly Haven bark_brown_02, playkit/materials/scans) with the
+// code-made bark as fallback. Crowns are the classic street-tree forms: a tall ovate linden for sidewalk pits, a
 // broad rounded park tree, and a narrow columnar one for tight streets. Shapes are generic (no reference art yet), so
 // provenance.scores stays empty until a species sheet exists to fit them to.
 import type { TreeSpecies } from '../species';
@@ -15,7 +16,7 @@ const LEAF = 'gen:leaf', BARK = 'gen:bark', BARK_N = 'gen:bark-n';
 const common = {
   branches: { pipe: 2.35, tipRadius: 0.012 },
   wind: { trunk: 0.14, branch: 0.5, flutter: 0.75 },
-  provenance: { art: [], textures: [{ file: 'gen:leaf / gen:bark', source: 'playkit/materials/texgen.ts', licence: 'Plajah (generated)' }] },
+  provenance: { art: [], textures: [{ file: 'gen:leaf', source: 'playkit/materials/texgen.ts', licence: 'Plajah (generated)' }, { file: 'gen:bark', source: 'https://polyhaven.com/a/bark_brown_02 (texgen.ts fallback)', licence: 'CC0' }] },
 };
 
 export const URBAN_LINDEN: TreeSpecies = {

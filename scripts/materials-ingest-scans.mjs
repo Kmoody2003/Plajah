@@ -38,21 +38,31 @@ function macro(size, seed) {
   return out;
 }
 
-for (const [id, asset] of Object.entries(manifest)) {
+for (const [id, entry] of Object.entries(manifest)) {
   if (id.startsWith('_') || (only.length && !only.includes(id))) continue;
-  const t0 = Date.now();
+  const t0 = Date.now(), asset = typeof entry === 'string' ? entry : entry.asset, neutral = typeof entry === 'object' && !!entry.neutral,
+    level = typeof entry === 'object' ? entry.level ?? (neutral ? 205 : 0) : 0;
   const [files, info] = await Promise.all([getJson(`https://api.polyhaven.com/files/${asset}`), getJson(`https://api.polyhaven.com/info/${asset}`)]);
-  // stored at ~500 px/m like the code-made sets: 1K for tiles up to 2.2 m, 2K above
-  const dims = (info.dimensions ?? [2000, 2000]).map((d) => Math.round(d) / 1000), SIZE = dims[0] <= 2.2 ? 1024 : 2048;
+  // stored at ~500 px/m like the code-made sets: 1K for tiles up to 2.2 m, 2K above, 512 for small tiles (fabric)
+  const dims = (info.dimensions ?? [2000, 2000]).map((d) => Math.round(d) / 1000), SIZE = dims[0] < 0.9 ? 512 : dims[0] <= 2.2 ? 1024 : 2048;
   const pick = (k) => files[k][SRC_RES].jpg ?? files[k][SRC_RES].png;
   const [diff, nor, arm] = await Promise.all(['Diffuse', 'nor_gl', 'arm'].map((k) => download(pick(k).url, path.join(CACHE, `${asset}_${k}_${SRC_RES}.${pick(k).url.split('.').pop()}`))));
-  await sharp(diff).resize(SIZE, SIZE).webp({ quality: 84 }).toFile(path.join(OUT, `${id}.albedo.webp`));
+  if (level) {
+    // neutral: grey, for sets the parts tint. level: scale to this mean sRGB brightness, keeping the scan's colour and
+    // its relative light and dark (a pale trim stone from a darker scan)
+    let img = sharp(diff).resize(SIZE, SIZE).removeAlpha(); if (neutral) img = img.greyscale();
+    const { data: g, info: gi } = await img.raw().toBuffer({ resolveWithObject: true });
+    let sum = 0; for (let i = 0; i < g.length; i++) sum += g[i];
+    const k = level / (sum / g.length), out = Buffer.alloc(g.length);
+    for (let i = 0; i < g.length; i++) out[i] = Math.min(255, Math.round(g[i] * k));
+    await sharp(out, { raw: { width: SIZE, height: SIZE, channels: gi.channels } }).toColourspace('srgb').webp({ quality: 84 }).toFile(path.join(OUT, `${id}.albedo.webp`));
+  } else await sharp(diff).resize(SIZE, SIZE).webp({ quality: 84 }).toFile(path.join(OUT, `${id}.albedo.webp`));
   await sharp(nor).resize(SIZE, SIZE).webp({ quality: 85 }).toFile(path.join(OUT, `${id}.normal.webp`));
   const { data } = await sharp(arm).resize(SIZE, SIZE).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const m = macro(SIZE, id.length * 7919), orm = Buffer.alloc(SIZE * SIZE * 4);
   for (let i = 0; i < SIZE * SIZE; i++) { orm[i * 4] = data[i * 3]; orm[i * 4 + 1] = data[i * 3 + 1]; orm[i * 4 + 2] = data[i * 3 + 2]; orm[i * 4 + 3] = m[i]; }
   await sharp(orm, { raw: { width: SIZE, height: SIZE, channels: 4 } }).webp({ quality: 85, alphaQuality: 80 }).toFile(path.join(OUT, `${id}.orm.webp`));
-  index[id] = { asset, name: info.name, tile: dims, size: SIZE, authors: Object.keys(info.authors ?? {}), license: 'CC0', source: `https://polyhaven.com/a/${asset}` };
+  index[id] = { asset, name: info.name, tile: dims, size: SIZE, authors: Object.keys(info.authors ?? {}), license: 'CC0', ...(neutral ? { neutral: true } : {}), ...(level ? { level } : {}), source: `https://polyhaven.com/a/${asset}` };
   const kb = ['albedo', 'normal', 'orm'].map((k) => Math.round(fs.statSync(path.join(OUT, `${id}.${k}.webp`)).size / 1024));
   console.log(`${id} ← ${asset} tile ${dims.join('×')} m · ${kb.join('+')} KB · ${Date.now() - t0} ms`);
 }
