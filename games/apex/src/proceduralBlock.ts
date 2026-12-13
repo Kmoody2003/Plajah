@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu';
 import { buildCityBlock, type CityBlock, type Lot } from '../../../playkit/parts/block';
 import { IRONPORT_SHEETS } from '../../../playkit/parts/sheets/ironport';
 import { layStreetFurniture, type SidewalkLine } from '../../../playkit/parts/street';
+import { bakeProbes, type ProbeBox } from '../../../playkit/lighting/probeBake';
 import type { PartRecipe } from '../../../playkit/parts/types';
 import { Forest, type TreeSpot } from '../../../services/vegetation/trees/forest';
 import { syncLeafLight } from '../../../services/vegetation/trees/material';
@@ -196,6 +197,12 @@ export async function buildProceduralBlock(o: {
   o.scene.add(block.group);
   block.near.traverse((m) => { m.matrixWorldAutoUpdate = true; });
 
+  // ?bakeprobes=1: bake the block's irradiance probes (playkit/lighting/probeBake.ts) for the look session's probe
+  // grid; scripts/apex-bake-probes.mjs saves the result to games/apex/probes/
+  if (typeof location !== 'undefined' && /[?&]bakeprobes=1/.test(location.search)) {
+    void bakeBlockProbes(o.scene, lots.filter((l) => l.impostor !== false), o.heightAt, `gc-${a}-${b}`);
+  }
+
   await prepareUrbanTrees('high');
   let forest: Forest | null = null;
   if (spots.length) {
@@ -217,4 +224,37 @@ export async function buildProceduralBlock(o: {
     },
     dispose() { block.dispose(); forest?.group.removeFromParent(); },
   };
+}
+
+/** Linear wall albedo per facade material, for the probe bake's bounce light. */
+const WALL_ALBEDO: Record<string, [number, number, number]> = {
+  brick_red: [0.28, 0.12, 0.08], brick_buff: [0.45, 0.38, 0.28], brick_brown: [0.22, 0.13, 0.09], limestone: [0.55, 0.52, 0.46],
+  stucco: [0.6, 0.56, 0.5], concrete: [0.4, 0.4, 0.38], curtain: [0.12, 0.14, 0.16], metal_panel: [0.35, 0.36, 0.38],
+};
+
+/** The buildings as boxes (footprint × height from their recipes), the live sun, then the probe bake. */
+async function bakeBlockProbes(scene: THREE.Scene, lots: Lot[], heightAt: (x: number, z: number) => number, name: string) {
+  const boxes: ProbeBox[] = lots.map((l) => {
+    const p = l.recipe.params as Record<string, number | string>;
+    const w = Number(p.width), d = Number(p.depth), h = Number(p.groundH ?? 4.6) + (Number(p.floors) - 1) * Number(p.floorH ?? 3.5) + 1;
+    return { x: l.x - Math.sin(l.yaw) * d / 2, y: l.y, z: l.z - Math.cos(l.yaw) * d / 2, hw: w / 2, hd: d / 2, h, yaw: l.yaw, albedo: WALL_ALBEDO[String(p.wall)] ?? [0.35, 0.3, 0.26] };
+  });
+  let sun: [number, number, number] = [-0.5, 0.7, -0.4];
+  scene.traverse((o) => {
+    const dl = o as THREE.DirectionalLight;
+    if (dl.isDirectionalLight && dl.castShadow) {
+      const v = dl.getWorldPosition(new THREE.Vector3()).sub(dl.target.getWorldPosition(new THREE.Vector3())).normalize();
+      sun = [v.x, v.y, v.z];
+    }
+  });
+  const xs = boxes.map((b) => b.x), zs = boxes.map((b) => b.z);
+  const min: [number, number] = [Math.floor(Math.min(...xs) - 24), Math.floor(Math.min(...zs) - 24)];
+  const max: [number, number] = [Math.ceil(Math.max(...xs) + 24), Math.ceil(Math.max(...zs) + 24)];
+  const n = Math.hypot(sun[0], sun[1], sun[2]) || 1;
+  const res = await bakeProbes({ boxes, ground: heightAt, sunDir: [sun[0] / n, sun[1] / n, sun[2] / n], min, max, yieldFn: () => new Promise((r) => setTimeout(r, 0)) });
+  const bytes = new Uint8Array(res.bin);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  (window as unknown as { __apexProbeBake?: unknown }).__apexProbeBake = { name, json: res.json, b64: btoa(bin), stats: res.stats };
+  console.log('[assetblock] probes baked', name, JSON.stringify(res.stats), JSON.stringify(res.json.dims));
 }
