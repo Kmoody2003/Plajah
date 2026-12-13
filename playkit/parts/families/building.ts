@@ -105,6 +105,8 @@ const CORNICE_H: Record<string, number> = { simple: 0.36, classic: 0.74, bracket
 
 export const BUILDING: PartFamily = {
   id: 'building', version: 1, label: 'Building', category: 'building', budget: 'building',
+  // over 30 floors a building is a skyscraper: one per city block at most, so it gets the tower budget
+  budgetFor: (p) => (Number(p.floors) > 30 ? 'tower' : 'building'),
   blurb: 'A city building on a rectangular footprint: brick, stone, stucco or curtain-wall facades, storefronts with awnings, punched or ribbon windows, string courses, cornice and parapet. Built to match an architectural design sheet.',
   words: ['building', 'facade', 'office block', 'apartment', 'storefront', 'shop', 'retail block', 'tower', 'loft', 'hotel', 'brownstone', 'mixed use'],
   requiredSockets: ['ground'],
@@ -113,7 +115,7 @@ export const BUILDING: PartFamily = {
     { key: 'trim', label: 'Trim', kind: 'choice', options: ['limestone', 'cast_stone', 'concrete', 'brick_brown', 'metal_dark'], def: 'cast_stone' },
     { key: 'width', label: 'Frontage', kind: 'number', min: 6, max: 80, step: 0.1, def: 24, unit: 'm' },
     { key: 'depth', label: 'Depth', kind: 'number', min: 6, max: 60, step: 0.1, def: 16, unit: 'm' },
-    { key: 'floors', label: 'Floors', kind: 'number', min: 1, max: 30, step: 1, def: 4 },
+    { key: 'floors', label: 'Floors', kind: 'number', min: 1, max: 80, step: 1, def: 4 },
     { key: 'floorH', label: 'Floor height', kind: 'number', min: 2.8, max: 5, step: 0.05, def: 3.4, unit: 'm' },
     { key: 'groundH', label: 'Ground floor height', kind: 'number', min: 3, max: 7, step: 0.05, def: 4.6, unit: 'm' },
     { key: 'bay', label: 'Bay width', kind: 'number', min: 1.6, max: 8, step: 0.05, def: 3.2, unit: 'm' },

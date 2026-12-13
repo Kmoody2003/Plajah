@@ -23,6 +23,8 @@ export const BUDGETS: Record<BudgetClass, Record<GpuTier, Budget>> = {
   // a city block merges buildings per material, so these draws are shared across the block. Textures are the shared
   // tiled sets (playkit/materials), declared at full size; the library loads them at half size on the low tier.
   building: { low: { triangles: 140000, draws: 10, texture: 2048 }, high: { triangles: 240000, draws: 12, texture: 2048 } },
+  // a skyscraper (31–80 floors): repeated storeys, few per block, seen mostly at LOD1/LOD2 or as an impostor
+  tower: { low: { triangles: 600000, draws: 10, texture: 2048 }, high: { triangles: 640000, draws: 12, texture: 2048 } },
 };
 
 /** Detail per LOD and the share of the LOD0 triangle budget each may use. */

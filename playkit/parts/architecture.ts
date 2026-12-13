@@ -52,7 +52,7 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
       tint: NEUTRAL.has(set!) ? m.color : 0xffffff,
       macro: glassy || set!.startsWith('metal') ? 0 : 0.3,
       roughness: glassy ? 1 : m.roughness / 0.85,
-      envMapIntensity: glassy ? 1.6 : o.envMapIntensity,
+      envMapIntensity: glassy ? 3.2 : o.envMapIntensity,      // coated office glass reflects ~15% of the sky head-on, not bare glass's 4%
     });
     if (WEATHERED.has(set!) && WEATHER) weather(mat);
     if (glassy) {

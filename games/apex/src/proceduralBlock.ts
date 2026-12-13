@@ -26,7 +26,10 @@ const range = (): [number, number] => {
   const q = new URLSearchParams(location.search);
   return [Number(q.get('assetblockfrom') ?? 420), Number(q.get('assetblockto') ?? 590)];
 };
-const REACH = 45; // metres from the centreline a footprint's centre may be
+/** Metres from the centreline a footprint's centre may be: the street front and the rows behind it (`?assetreach=` overrides). */
+const REACH = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('assetreach') ?? 110) : 110;
+/** Tallest generic building rebuilt; landmarks (`hero` items) always keep their own models. */
+const MAX_H = 300;
 
 /**
  * Districts along the stretch, so the circuit runs from an old town into downtown instead of one wall of towers:
@@ -42,7 +45,7 @@ function districtAt(i: number, a: number, b: number): District {
   const t = (i - a) / Math.max(1, b - a);
   return t < 0.4 ? 'oldtown' : t < 0.55 ? 'midtown' : 'downtown';
 }
-const FLOOR_CAP: Record<District, [number, number]> = { oldtown: [2, 5], midtown: [5, 9], downtown: [2, 28] };
+const FLOOR_CAP: Record<District, [number, number]> = { oldtown: [2, 5], midtown: [5, 9], downtown: [2, 72] };
 
 function nearest(path: P[], a: number, b: number, x: number, z: number): { i: number; d: number } {
   let bi = a, bd = Infinity;
@@ -55,11 +58,14 @@ export function pickProceduralItems<T extends BlockItem>(items: T[], path: P[]):
   const out = new Set<T>();
   if (!ASSET_BLOCK || path.length < 20) return out;
   const [a, b] = range();
+  const kept: Record<string, number> = {};
   for (const it of items) {
-    if (it.kind !== 'generic' || it.h < 6 || it.h > 120) continue;
     const { d } = nearest(path, a, b, it.bx ?? it.x, it.bz ?? it.z);
-    if (d < REACH + Math.max(it.w, it.d) / 2 && d > 6) out.add(it);
+    if (!(d < REACH + Math.max(it.w, it.d) / 2 && d > 6)) continue;
+    const why = it.kind !== 'generic' ? 'landmark' : it.h < 6 ? 'under 6 m' : it.h > MAX_H ? `over ${MAX_H} m` : '';
+    if (why) kept[why] = (kept[why] ?? 0) + 1; else out.add(it);
   }
+  console.log('[assetblock] rebuilding', out.size, 'buildings within', REACH, 'm; kept original:', JSON.stringify(kept));
   return out;
 }
 
@@ -77,6 +83,10 @@ function recipeFor(width: number, depth: number, h: number, seed: number, cap: [
   } else if (floors <= 9) {
     base = r(4) < 0.5 ? S['g07-mixed-use'] : S['g10-corner-office'];
     over = r(5) < 0.5 ? {} : { wall: pick(['brick_buff', 'limestone', 'brick_red'], 6) };
+  } else if (floors > 30) {
+    // skyscrapers: glass curtain wall or art-deco setbacks (a 70-floor brick office is twice the building triangle budget)
+    base = r(7) < 0.55 ? S['g07-mixed-use'] : S['g10-corner-office'];
+    over = base === S['g07-mixed-use'] ? { wall: 'curtain', balconies: 'none', base: 'lobby' } : { wall: pick(['limestone', 'brick_buff', 'concrete'], 6) };
   } else if (r(7) < 0.35) {
     base = S['g07-mixed-use'];
     over = { wall: 'curtain', balconies: 'none', base: 'lobby' };

@@ -203,5 +203,20 @@
     ],
     "license": "CC0",
     "source": "https://polyhaven.com/a/bark_brown_02"
+  },
+  "leaf": {
+    "asset": "LeafSet024+LeafSet001",
+    "name": "Leaf spray atlas from ambientCG LeafSet024, LeafSet001",
+    "tile": [
+      1,
+      1
+    ],
+    "size": 2048,
+    "alpha": true,
+    "authors": [
+      "ambientCG (Lennart Demes)"
+    ],
+    "license": "CC0",
+    "source": "https://ambientcg.com/view?id=LeafSet024 https://ambientcg.com/view?id=LeafSet001"
   }
 }
