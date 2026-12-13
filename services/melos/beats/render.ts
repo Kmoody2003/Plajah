@@ -224,6 +224,9 @@ export async function renderGroove(
           const patch = deserializePatch(track.instrument.patch);
           if (patch) applyPatch(inst, patch);
         }
+        // In-model mics print in the bounce exactly as they play live.
+        const { inModelMicEntries } = await import('./fx/inModelMic');
+        inst.setParams(inModelMicEntries(track.inserts, track.instrument));
       }
       if (track.instrument?.type === 'kera') {
         // The program's PCM comes back from the owner's OPFS/locker, exactly as the live engine

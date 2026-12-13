@@ -416,6 +416,14 @@ pub struct LyraVoice {
     body_g: [f32; MAX_BODY],
     nbody: usize,
     direct: f32,
+    /// In-model mics: which body modes are the air port (soundhole / f-holes), the radiator
+    /// signals of the last sample (micfield.rs taps), and the tone-hole crossover.
+    body_air: [bool; MAX_BODY],
+    mic_on: bool,
+    pub taps: [f32; crate::micfield::NTAP],
+    th_lp: f32,
+    th_a: f32,
+    parts: (f32, f32, f32),
     hist: Delay,
     /// Electric pickups: where each coil hears the string (delay, samples) and its share.
     pk_taps: [f32; 4],
@@ -540,6 +548,12 @@ impl LyraVoice {
             body_g: [0.0; MAX_BODY],
             nbody: 0,
             direct: 1.0,
+            body_air: [false; MAX_BODY],
+            mic_on: false,
+            taps: [0.0; crate::micfield::NTAP],
+            th_lp: 0.0,
+            th_a: 0.0,
+            parts: (0.0, 0.0, 0.0),
             hist: Delay::new(16),
             pk_taps: [1.0; 4],
             pk_w: [0.0; 4],
@@ -725,6 +739,10 @@ impl LyraVoice {
             };
             self.body[i] = Biquad::bandpass(f * scale * f_age * craft_skew, q * q_age, self.sr);
             self.body_g[i] = g * amount * g_age;
+            // The low cavity modes radiate from the port (A0 ~ 100 Hz guitar, ~280 Hz violin);
+            // the plate modes above radiate from the wood.
+            let air_split = match self.model { MODEL_GUITAR | MODEL_PLUCK => 230.0, MODEL_VIOLIN => 330.0, _ => 0.0 };
+            self.body_air[i] = f * scale * f_age * craft_skew < air_split;
         }
     }
 
@@ -770,11 +788,63 @@ impl LyraVoice {
 
     #[inline]
     fn body_tick(&mut self, x: f32) -> f32 {
+        if self.mic_on {
+            // Same sum, kept in parts: (string/bridge, plate, air port).
+            let d = x * self.direct;
+            let (mut plate, mut air) = (0.0, 0.0);
+            for i in 0..self.nbody {
+                let v = self.body[i].tick(x) * self.body_g[i];
+                if self.body_air[i] { air += v } else { plate += v }
+            }
+            self.parts = (d, plate, air);
+            return d + plate + air;
+        }
         let mut y = x * self.direct;
         for i in 0..self.nbody {
             y += self.body[i].tick(x) * self.body_g[i];
         }
         y
+    }
+
+    /// Which mic geometry this voice's instrument has (micfield.rs bodies).
+    pub fn mic_body(p: &Params) -> u8 {
+        use crate::micfield::*;
+        let model = (p.get(LYRA_BASE + LY_MODEL).round() as i32).clamp(0, 10) as u32;
+        let variant = p.get(LYRA_BASE + LY_VARIANT).round().max(0.0) as u32;
+        match model {
+            MODEL_GUITAR if variant < 2 => BODY_GUITAR,
+            MODEL_PLUCK => BODY_GUITAR,
+            MODEL_PIANO => BODY_PIANO,
+            MODEL_VIOLIN => BODY_VIOLIN,
+            MODEL_SAX => BODY_SAX,
+            MODEL_FLUTE => BODY_FLUTE,
+            MODEL_CLARINET | MODEL_REED => BODY_CLARINET,
+            MODEL_TRUMPET => BODY_TRUMPET,
+            MODEL_BRASS => BODY_BRASS,
+            _ => BODY_NONE,
+        }
+    }
+
+    pub fn mic_on(&self) -> bool { self.mic_on }
+
+    fn set_mic(&mut self, p: &Params) {
+        self.mic_on = crate::micfield::MicField::on(p) && Self::mic_body(p) != crate::micfield::BODY_NONE;
+        // Tone-hole cutoff: below it the sound leaves through the first open holes, above it
+        // it travels on to the bell (sax ~1.1 kHz, clarinet/oboe ~1.5 kHz, flute ~2 kHz).
+        let fc = match self.model { MODEL_SAX => 1100.0, MODEL_FLUTE => 2000.0, _ => 1500.0 };
+        self.th_a = 1.0 - (-TAU * fc / self.sr).exp();
+    }
+
+    /// Split a wind's output into tone holes (taps 0/1) and bell (tap 1/2) — sums to `y`.
+    #[inline]
+    fn wind_taps(&mut self, y: f32) {
+        self.th_lp += self.th_a * (y - self.th_lp);
+        let lp = self.th_lp;
+        self.taps = if self.model == MODEL_FLUTE {
+            [0.45 * y, 0.45 * lp, 0.1 * lp + 0.55 * (y - lp), 0.0]
+        } else {
+            [lp, y - lp, 0.0, 0.0]
+        };
     }
 
     pub fn trigger(&mut self, note_hz: f32, velocity: f32, p: &Params, rng: &mut Rng) {
@@ -804,6 +874,10 @@ impl LyraVoice {
         self.nbody = 0;
         self.nmute = 0;
         self.pan = 0.0;
+        self.body_air = [false; MAX_BODY];
+        self.th_lp = 0.0;
+        self.taps = [0.0; crate::micfield::NTAP];
+        self.set_mic(p);
 
         match self.model {
             MODEL_GUITAR => self.trigger_guitar(p, rng),
@@ -1608,6 +1682,7 @@ impl LyraVoice {
     /// Update held-voice continuous parameters (~1x per audio block) so live knob sweeps
     /// affect sustained voices immediately without re-triggering.
     pub fn update_live(&mut self, p: &Params) {
+        self.set_mic(p);
         self.heritage_age = p01(p, LY_HERITAGE_AGE);
         self.craft = p01(p, LY_CRAFT_CHARACTER);
         self.vib_depth = p01(p, LY_VIB_DEPTH);
@@ -1939,7 +2014,22 @@ impl LyraVoice {
                     sym_out *= self.symp_env;
                 }
                 let knock = if self.model == MODEL_PIANO && self.exc_pos < self.exc_len { x * 0.25 } else { 0.0 };
-                self.body_tick(s + sym_out) + knock
+                let y = self.body_tick(s + sym_out) + knock;
+                if self.mic_on {
+                    let (d, plate, air) = self.parts;
+                    self.taps = if self.model == MODEL_PIANO {
+                        // Hammers and soundboard: bass end left, treble end right, by the note.
+                        let w = ((self.note - 21.0) / 87.0).clamp(0.0, 1.0);
+                        let (h, b) = (d + knock, plate + air);
+                        [h * (1.0 - w), b * (1.0 - w), b * w, h * w]
+                    } else {
+                        // The model's broadband "direct" path is the top's radiation driven at
+                        // the bridge; a real string radiates very little itself (a thin dipole
+                        // short-circuits), so it gets only a small share at the neck.
+                        [0.12 * d, 0.88 * d + plate, air, 0.0]
+                    };
+                }
+                y
             }
             MODEL_VIOLIN => {
                 let (_, drift) = self.breath(rng);
@@ -1960,13 +2050,21 @@ impl LyraVoice {
                 let new_vel = if self.env > 0.0 { dv * ((dv * slope_eff + 0.001).abs() + 0.75).powi(-4).min(1.0) } else { 0.0 };
                 self.last1 = self.d1.process(bridge_refl + new_vel, neck_len);
                 self.last2 = self.d2.process(nut_refl + new_vel, bridge_len);
-                self.body_tick(self.last2) * Self::loudness(self.dynv).sqrt()
+                let k = Self::loudness(self.dynv).sqrt();
+                let y = self.body_tick(self.last2) * k;
+                if self.mic_on {
+                    // Bridge, top plate (front 65 %, back 35 %), f-holes.
+                    let (d, plate, air) = self.parts;
+                    self.taps = [d * k, plate * k * 0.65, air * k, plate * k * 0.35];
+                }
+                y
             }
             MODEL_SAX if self.sax_live => match self.sax.as_mut() {
                 Some(s) => {
                     s.set_bend(bend);
                     let y = s.render(mod_wheel) * SAX_LEVEL[self.variant.min(3) as usize];
                     self.env = if s.is_quiet() { 0.0 } else { 1.0 };
+                    if self.mic_on { self.wind_taps(y); }
                     y
                 }
                 None => 0.0,
@@ -2009,7 +2107,9 @@ impl LyraVoice {
                 }
                 let d = self.dynv * self.env;
                 let y = self.bell(y, d) * Self::loudness(d);
-                self.body_tick(y)
+                let y = self.body_tick(y);
+                if self.mic_on { self.wind_taps(y); }
+                y
             }
             MODEL_TRUMPET | MODEL_BRASS => {
                 let (breath, drift) = self.breath(rng);
@@ -2053,7 +2153,9 @@ impl LyraVoice {
                     o = self.mute[i].tick(o);
                 }
                 let o = self.bell(o, dynamic) * Self::loudness(dynamic);
-                self.body_tick(o)
+                let o = self.body_tick(o);
+                if self.mic_on { self.taps = [o, 0.0, 0.0, 0.0]; }
+                o
             }
             MODEL_FLUTE => {
                 let (breath, drift) = self.breath(rng);
@@ -2072,7 +2174,9 @@ impl LyraVoice {
                 self.last1 = self.d1.process(jt + 0.5 * dc, base.max(1.0));
                 let d = self.dynv * self.env;
                 let y = self.bell(0.3 * self.last1, d * d) * Self::loudness(d);
-                self.body_tick(y)
+                let y = self.body_tick(y);
+                if self.mic_on { self.wind_taps(y); }
+                y
             }
             MODEL_CLARINET => {
                 let (mut breath, drift) = self.breath(rng);
@@ -2095,7 +2199,9 @@ impl LyraVoice {
                 self.last1 = self.d1.process(breath + pd * reed, base.max(1.0));
                 let d = self.dynv * self.env;
                 let y = self.bell(self.last1 * 0.5, d) * Self::loudness(d);
-                self.body_tick(y)
+                let y = self.body_tick(y);
+                if self.mic_on { self.wind_taps(y); }
+                y
             }
             _ => {
                 let mut x = 0.0;
@@ -2114,6 +2220,9 @@ impl LyraVoice {
         };
         self.t = self.t.saturating_add(1);
         let y = y * self.gain;
+        if self.mic_on {
+            for t in self.taps.iter_mut() { *t *= self.gain; }
+        }
         let a = y.abs();
         self.level = if a > self.level { a } else { self.level * 0.9995 };
         if self.pan == 0.0 {

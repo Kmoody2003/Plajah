@@ -144,7 +144,8 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
         break;
       case 'ratchet':
         hits = hits.filter((h) => !(VOICE_LAYER[h.voice] === 'hats' && h.step >= 14));
-        for (let k = 0; k < 4; k++) hits.push({ step: 14, exact: 3.5 + k * 0.125, voice: 'hatC', vel: 0.5 + k * 0.1, semis: k === 0 ? 1 : -2 * k });
+        // An even 32nd ratchet that rises into the downbeat (a falling pitch per stroke read as a glitch).
+        for (let k = 0; k < 4; k++) hits.push({ step: 14, exact: 3.5 + k * 0.125, voice: 'hatC', vel: 0.48 + k * 0.1, semis: k * 0.5 });
         break;
       case 'snareFlam':
         clear(14, ['backbeat']);

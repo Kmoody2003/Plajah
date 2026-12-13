@@ -118,6 +118,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { getMusicEngines, unavailableMusicEngines, type EngineStatus } from '../../../services/melos/generation/client';
 import { insertGeneratedAudio, insertGeneratedNotes } from '../../../services/melos/generation/insert';
 import GenerationPanel, { type GenerationInsertion } from './composer/GenerationPanel';
+import AceFlashModal from './composer/AceFlashModal';
 import { encodeWav } from '../../../services/audio/wavEncode';
 import { applyPresetToDoc, pushTrackPatch } from '../../../services/melos/beats/presetHub';
 import { focusedPage, fromUnit, setControlFocus, stepControlPage, writeInstrumentMacro } from '../../../services/melos/beats/controlPages';
@@ -282,6 +283,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const [showBreakdownImport, setShowBreakdownImport] = useState(false);
   const [musicEngines, setMusicEngines] = useState<EngineStatus[] | null>(() => musicLabAdmin ? unavailableMusicEngines() : null);
   const [showGeneration, setShowGeneration] = useState(false);
+  // ACE Music v1 Flash runs on the user's own machine, so it isn't gated like the server music lab.
+  const [showAceFlash, setShowAceFlash] = useState(false);
   const [directBrief, setDirectBrief] = useState<SongBrief | null>(null);
   const currentDocRef = React.useRef(doc);
   currentDocRef.current = doc;
@@ -1480,6 +1483,12 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         { id: 'library', label: 'Muse Library…', onSelect: () => setShowLibrary(true) },
       ],
     },
+    {
+      label: 'Create',
+      items: [
+        { id: 'ace-flash', label: 'ACE Music Flash…', hint: 'on this computer', onSelect: () => setShowAceFlash(true) },
+      ],
+    },
   ];
 
   return (
@@ -1928,6 +1937,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             )}
           </div>
           {/* On the Timeline the generator side panel opens from the Create bar's Details. */}
+          <button data-testid="ace-flash-open" onClick={() => setShowAceFlash(true)} title="Generate a song with ACE Music v1 Flash on your own computer"
+            className="h-6 px-2.5 rounded-lg text-[10px] border border-[#D0BCFF]/40 text-[#D0BCFF] hover:bg-[#8B5CFF]/10 flex items-center gap-1 shrink-0 whitespace-nowrap"><Sparkles size={10} /> ACE Flash</button>
           {musicEngines && view !== 'timeline' && <button data-testid="music-lab-generate" onClick={() => setShowGeneration(value => !value)} title="Generate audio, MIDI notes or a sample (private music lab)"
             className={`h-6 px-2.5 rounded-lg text-[10px] border text-[#D0BCFF] flex items-center gap-1 shrink-0 whitespace-nowrap ${showGeneration ? 'border-[#D0BCFF] bg-[#8B5CFF]/20' : 'border-[#D0BCFF]/40 hover:bg-[#8B5CFF]/10'}`}><Sparkles size={10} /> AI Generate</button>}
           {patternTools && <>
@@ -2062,6 +2073,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       </div>
       {showGeneration && musicEngines && <GenerationPanel key={doc.id} doc={doc} engines={musicEngines} startBeats={songStartBeats}
         initialDestination={view === 'machine' ? 'meka' : view === 'glass' ? 'glass' : 'timeline'} initialBrief={directBrief} onClose={() => setShowGeneration(false)} onInsert={insertGeneration} />}
+      {showAceFlash && <AceFlashModal key={doc.id} doc={doc} startBeats={songStartBeats} onClose={() => setShowAceFlash(false)} onInsert={insertGeneration} />}
       {showLibrary && <MuseLibrary docked doc={doc} onMutate={mutate} onClose={() => setShowLibrary(false)} />}
       {showJam && co.isShared && <JamPanel jam={jam} doc={doc} onClose={() => setShowJam(false)} />}
       {ulOpen && (

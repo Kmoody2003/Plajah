@@ -31,8 +31,25 @@ const keyOf = (t: PulseRemixTicket) => `${t.hourMs}:${t.index}`;
 /** TVs can't run Chora Studio: the project is opened on a phone, tablet or computer. */
 const onTv = (): boolean => { try { return getPlatformInfo().isTV; } catch { return false; } };
 
+/** Phones and narrow windows get the small card: a pill that opens, with a close button. */
+function useCompact(): boolean {
+  const query = '(max-width: 640px)';
+  const [narrow, setNarrow] = useState(() => {
+    try { return getPlatformInfo().isMobile || window.matchMedia(query).matches; } catch { return false; }
+  });
+  useEffect(() => {
+    let mq: MediaQueryList;
+    try { mq = window.matchMedia(query); } catch { return; }
+    const on = () => { try { setNarrow(getPlatformInfo().isMobile || mq.matches); } catch { setNarrow(mq.matches); } };
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  return narrow;
+}
+
 /** One claimable song: its button, its plain-language deadline and its countdown. */
-const RemixRow: React.FC<{ song: PulseRemixSong; now: number; user: User | null; onAir: boolean }> = ({ song, now, user, onAir }) => {
+const RemixRow: React.FC<{ song: PulseRemixSong; now: number; user: User | null; onAir: boolean; compact: boolean; onDismiss: () => void }> = ({ song, now, user, onAir, compact, onDismiss }) => {
+  const [expanded, setExpanded] = useState(false);
   const win = useMemo(() => songWindow(song.ticket.hourMs, song.ticket.index), [song.ticket.hourMs, song.ticket.index]);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
@@ -75,10 +92,26 @@ const RemixRow: React.FC<{ song: PulseRemixSong; now: number; user: User | null;
     window.dispatchEvent(new CustomEvent('OPEN_MELOS_BEATS', { detail: { grooveId: sent.grooveId, productionId: sent.prodId } }));
   };
 
+  const closeBtn = (
+    <button type="button" onClick={onDismiss} aria-label="Hide the save card for this song"
+      className="shrink-0 w-6 h-6 rounded-full grid place-items-center text-white/70 hover:text-white hover:bg-white/10 text-[14px] leading-none">
+      ×
+    </button>
+  );
+
   if (sent) {
     const tv = onTv();
+    if (compact && !expanded) {
+      return (
+        <div className="flex items-center gap-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 pl-3 pr-1 py-1" role="status">
+          <button type="button" onClick={() => setExpanded(true)} className="text-[11px] text-white/85 truncate">Saved to Chora ✓</button>
+          {closeBtn}
+        </div>
+      );
+    }
     return (
-      <div className="rounded-xl bg-black/55 backdrop-blur-md border border-white/10 p-3" role="status">
+      <div className="relative rounded-xl bg-black/55 backdrop-blur-md border border-white/10 p-3 pr-8" role="status">
+        <div className="absolute top-1.5 right-1.5">{closeBtn}</div>
         <p className="text-[12px] text-white/85">“{song.title}” is {sent.alreadyClaimed ? 'already ' : ''}saved to Chora: every part, note and sound. It’s yours to keep.</p>
         <p className="text-[11px] text-white/65 mt-1">{sent.inPlaylist
           ? 'Play it at full quality from your “Saved from Pulse 8.3” playlist in Chora. To make a WAV or MP3, open it in Chora Studio and bounce it.'
@@ -97,8 +130,27 @@ const RemixRow: React.FC<{ song: PulseRemixSong; now: number; user: User | null;
   }
   if (closed) return null;
 
+  // Phones: a small pill (save + countdown) that opens to the full card, and a close button.
+  if (compact && !expanded && !askSignIn && !err) {
+    return (
+      <div className="flex items-center gap-1 rounded-full bg-black/55 backdrop-blur-md border border-white/10 pl-1 pr-1 py-1">
+        <button type="button" onClick={() => { void claim(); }} disabled={busy}
+          className="rounded-full px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60 whitespace-nowrap"
+          style={{ background: 'linear-gradient(90deg, #8B5CF6, #FF2BD6)' }}>
+          {busy ? 'Saving…' : 'Save to Chora'}
+        </button>
+        <button type="button" onClick={() => setExpanded(true)} aria-label="More about saving this song"
+          className="text-[11px] tabular-nums px-1.5" style={{ color: left < 120_000 ? '#FFD166' : 'rgba(255,255,255,0.8)' }}>
+          {formatRemixCountdown(left)}
+        </button>
+        {closeBtn}
+      </div>
+    );
+  }
+
   return (
-    <div className="rounded-xl bg-black/55 backdrop-blur-md border border-white/10 p-3">
+    <div className="relative rounded-xl bg-black/55 backdrop-blur-md border border-white/10 p-3 pr-8">
+      <div className="absolute top-1.5 right-1.5">{closeBtn}</div>
       {!onAir && <p className="text-[10px] uppercase tracking-[0.14em] text-white/45 mb-1">The song that just ended</p>}
       <button type="button" onClick={() => { void claim(); }} disabled={busy}
         className="w-full rounded-lg px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-60"
@@ -112,7 +164,7 @@ const RemixRow: React.FC<{ song: PulseRemixSong; now: number; user: User | null;
       <p className="text-[11px] mt-1 font-semibold tabular-nums" style={{ color: left < 120_000 ? '#FFD166' : 'rgba(255,255,255,0.85)' }} aria-live="off">
         {formatRemixCountdown(left)} left to save it
       </p>
-      <p className="text-[10px] text-white/45 mt-1">Some songs play at a lighter quality live, so every screen keeps up. Like this one? Save it and hear the full-quality version from your Chora playlist, or remix it in Chora Studio, with every part as its own track.</p>
+      {!compact && <p className="text-[10px] text-white/45 mt-1">Some songs play at a lighter quality live, so every screen keeps up. Like this one? Save it and hear the full-quality version from your Chora playlist, or remix it in Chora Studio, with every part as its own track.</p>}
       {askSignIn && !signedIn && <p className="text-[11px] text-white/80 mt-2" role="alert">Sign in to Plajah on this screen to save this song to Chora before the timer runs out.</p>}
       {err && <p className="text-[11px] mt-2" style={{ color: '#ff8fb8' }} role="alert">{err}</p>}
     </div>
@@ -126,6 +178,9 @@ export const PulseRemixCard: React.FC<{ current: PulseRemixSong | null }> = ({ c
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
   const [previous, setPrevious] = useState<PulseRemixSong | null>(null);
   const [last, setLast] = useState<PulseRemixSong | null>(null);
+  // Songs the viewer closed the card for (this screen, this session). A new song shows it again.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const compact = useCompact();
 
   useEffect(() => onAuthStateChanged(auth, setUser), []);
   useEffect(() => {
@@ -143,12 +198,16 @@ export const PulseRemixCard: React.FC<{ current: PulseRemixSong | null }> = ({ c
   const prevWin = useMemo(() => (previous ? songWindow(previous.ticket.hourMs, previous.ticket.index) : null), [previous]);
   const showPrev = previous && prevWin && now <= prevWin.closesAtMs;
 
-  if (!current && !showPrev) return null;
+  const rows = [current, showPrev ? previous : null].filter((s, i): s is PulseRemixSong => Boolean(s) && !hidden.has(keyOf(s!.ticket)) && (i === 0 || !compact));
+  if (!rows.length) return null;
   return (
-    <div className="absolute top-6 right-6 w-[290px] max-w-[calc(100%-3rem)] flex flex-col gap-2 pointer-events-auto z-10">
+    <div className={compact
+      ? 'absolute top-3 right-3 max-w-[calc(100%-1.5rem)] flex flex-col items-end gap-1.5 pointer-events-auto z-10'
+      : 'absolute top-6 right-6 w-[290px] max-w-[calc(100%-3rem)] flex flex-col gap-2 pointer-events-auto z-10'}>
       {/* One keyed list, so a song keeps its "sent" state when it moves from on air to just ended. */}
-      {[current, showPrev ? previous : null].map((s, i) => s && (
-        <RemixRow key={keyOf(s.ticket)} song={s} now={now} user={user} onAir={i === 0} />
+      {rows.map((s) => (
+        <RemixRow key={keyOf(s.ticket)} song={s} now={now} user={user} onAir={current ? keyOf(s.ticket) === keyOf(current.ticket) : false}
+          compact={compact} onDismiss={() => setHidden((h) => new Set(h).add(keyOf(s.ticket)))} />
       ))}
     </div>
   );

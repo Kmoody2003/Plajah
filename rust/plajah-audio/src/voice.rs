@@ -140,6 +140,8 @@ pub struct Voice {
     /// ARCO / CORNU / AULOS / KITHARA (allocated only when a patch enables one).
     pub(crate) orch: OrchVoice,
     orch_active: bool,
+    /// In-model mics: crossover state splitting a family voice into its radiators.
+    mic_lp: f32,
     /// VOLTA circuit-modeled vintage+modern super synth.
     pub(crate) volta: VoltaVoice,
     volta_active: bool,
@@ -207,6 +209,7 @@ impl Voice {
             tonos_active: false,
             orch: OrchVoice::new(seed),
             orch_active: false,
+            mic_lp: 0.0,
             volta: VoltaVoice::new(48000.0, seed),
             volta_active: false,
             clavis: None,
@@ -894,10 +897,12 @@ impl Voice {
         base_pos: Position,
         bank: &SampleBank,
         sr: f32,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         let nch = layout.channels();
         let mut gains = [0.0f32; MAX_CHANNELS];
         pan_gains(base_pos, layout, 0.0, &mut gains);
+        self.soma.mic_on = mic_taps.is_some();
         let deep_rate = if self.sample.slot >= 0 {
             bank.get(self.sample.slot as usize).map(|s| s.sample_rate as f64 / sr as f64).unwrap_or(1.0)
         } else {
@@ -923,6 +928,12 @@ impl Voice {
             }
             let (yl, yr) = self.soma.render_sample(&mut self.soma_rng);
             if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if let Some(bus) = mic_taps.as_deref_mut() {
+                for (t, x) in self.soma.taps.iter().enumerate() {
+                    if x.is_finite() { bus[t][f] += x * level; }
+                }
                 continue;
             }
             if nch >= 2 {
@@ -1133,8 +1144,12 @@ impl Voice {
         layout: Layout,
         base_pos: Position,
         mut bus: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::arco::NBUS]>,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
+        sr: f32,
     ) {
         let nch = layout.channels();
+        let (split, fc) = crate::orch::mic_split(p);
+        let split_a = 1.0 - (-std::f32::consts::TAU * fc / sr.max(8000.0)).exp();
         let mut gains = [0.0f32; MAX_CHANNELS];
         pan_gains(base_pos, layout, 0.0, &mut gains);
         if self.released {
@@ -1154,6 +1169,22 @@ impl Voice {
             if let Some(b) = bus.as_deref_mut() {
                 b[bi][f] += force * level;
             }
+            if let Some(t) = mic_taps.as_deref_mut() {
+                // In-model mics: split the instrument's radiation by where it leaves the body.
+                let y = 0.5 * (yl + yr) * level;
+                if !y.is_finite() { continue; }
+                self.mic_lp += split_a * (y - self.mic_lp);
+                let (lp, hp) = (self.mic_lp, y - self.mic_lp);
+                let parts = match split {
+                    // bridge, top plate, f-hole air, back plate
+                    crate::orch::MIC_SPLIT_STRINGS => [0.1 * hp, 0.6 * hp, lp, 0.3 * hp],
+                    crate::orch::MIC_SPLIT_WIND => [lp, hp, 0.0, 0.0],
+                    crate::orch::MIC_SPLIT_FLUTE => [0.45 * y, 0.45 * lp, 0.1 * lp + 0.55 * hp, 0.0],
+                    _ => [y, 0.0, 0.0, 0.0],
+                };
+                for (k, x) in parts.iter().enumerate() { t[k][f] += x; }
+                continue;
+            }
             if nch >= 2 {
                 out[0][f] += yl * level * gains[0] * 1.4142;
                 out[1][f] += yr * level * gains[1] * 1.4142;
@@ -1171,6 +1202,7 @@ impl Voice {
     }
 
     /// The LYRA render path: like SOMA, the model's own physics is the envelope.
+    #[allow(clippy::too_many_arguments)]
     fn render_lyra(
         &mut self,
         out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
@@ -1179,6 +1211,7 @@ impl Voice {
         globals: &ModValues,
         layout: Layout,
         base_pos: Position,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         let nch = layout.channels();
         let mut gains = [0.0f32; MAX_CHANNELS];
@@ -1200,6 +1233,15 @@ impl Voice {
             let (yl, yr) = self.lyra.render_sample(bend, mod_wheel, &mut self.lyra_rng);
             if !yl.is_finite() || !yr.is_finite() {
                 continue;
+            }
+            // In-model mics: the radiating parts go to the mic stage, which makes the stereo.
+            if self.lyra.mic_on() {
+                if let Some(bus) = mic_taps.as_deref_mut() {
+                    for (t, x) in self.lyra.taps.iter().enumerate() {
+                        bus[t][f] += x * level;
+                    }
+                    continue;
+                }
             }
             if nch >= 2 {
                 out[0][f] += yl * level * gains[0] * 1.4142;
@@ -1321,6 +1363,7 @@ impl Voice {
         layout: Layout,
         base_pos: Position,
         mut clavis_bus: Option<&mut [f32]>,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         let Some(cv) = self.clavis.as_deref_mut() else {
             self.active = false;
@@ -1332,6 +1375,7 @@ impl Voice {
         if self.released {
             cv.release();
         }
+        cv.mic_on = mic_taps.is_some();
         let bend_range = (p.get(P_BEND_RANGE) * 24.0).max(2.0);
         let total_bend = (globals.pitch_bend + self.expr.pitch_bend).clamp(-1.0, 1.0);
         let bend = (2.0f32).powf((total_bend * bend_range) / 12.0);
@@ -1350,6 +1394,10 @@ impl Voice {
                 }
             }
             if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if let Some(t) = mic_taps.as_deref_mut() {
+                for (k, x) in cv.taps.iter().enumerate() { t[k][f] += x * level; }
                 continue;
             }
             if nch >= 2 {
@@ -1699,12 +1747,13 @@ impl Voice {
         wf: &WobbleFrame,
         bus: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::arco::NBUS]>,
         clavis_bus: Option<&mut [f32]>,
+        mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         if !self.active {
             return;
         }
         if self.orch_active {
-            self.render_orch(out, frames, p, globals, layout, base_pos, bus);
+            self.render_orch(out, frames, p, globals, layout, base_pos, bus, mic_taps, sr);
             return;
         }
         if self.volta_active {
@@ -1712,7 +1761,7 @@ impl Voice {
             return;
         }
         if self.clavis_active {
-            self.render_clavis(out, frames, p, globals, layout, base_pos, clavis_bus);
+            self.render_clavis(out, frames, p, globals, layout, base_pos, clavis_bus, mic_taps);
             return;
         }
         if self.elektra_active {
@@ -1744,11 +1793,11 @@ impl Voice {
             return;
         }
         if self.soma_active {
-            self.render_soma(out, frames, p, globals, layout, base_pos, bank, sr);
+            self.render_soma(out, frames, p, globals, layout, base_pos, bank, sr, mic_taps);
             return;
         }
         if self.lyra_active {
-            self.render_lyra(out, frames, p, globals, layout, base_pos);
+            self.render_lyra(out, frames, p, globals, layout, base_pos, mic_taps);
             return;
         }
         if self.tonos_active {

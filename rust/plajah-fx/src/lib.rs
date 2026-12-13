@@ -16,6 +16,7 @@ pub mod dynamics;
 pub mod master;
 pub mod modular;
 pub mod slicer;
+pub mod studio;
 pub mod tube_amp;
 pub mod pitch;
 
@@ -46,7 +47,7 @@ use pitch::*;
 use modular::{ModularFx, MODULAR_PARAMS};
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 8; // 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert), pitch (48); 8: Chora Modular ensembles (kind 60)
+pub const ABI_VERSION: u32 = 10; // 10: micsim In model (param 17) for instruments that place their own mics; 9: Studio Collection (kinds 61–68: console, bus comp, tape, mic sim, FET, opto, program EQ, class-A pre); 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert), pitch (48); 8: Chora Modular ensembles (kind 60)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.
@@ -106,6 +107,15 @@ pub const KINDS: &[(u32, &str, u32)] = &[
     // Chora Modular (modular.rs): an FX ensemble; its patch arrives through the IR upload path.
     // 49..59 are left for sibling devices.
     (60, "modular", MODULAR_PARAMS as u32),
+    // The Studio Collection (studio.rs): vintage console, tape, outboard and the mic simulator.
+    (61, "ferrostrip", 11),
+    (62, "ferrobus", 10),
+    (63, "tapedeck", 10),
+    (64, "micsim", crate::studio::MICSIM_PARAMS as u32),
+    (65, "fetcomp", 6),
+    (66, "optocomp", 5),
+    (67, "programeq", 10),
+    (68, "wexford", 8),
 ];
 
 pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
@@ -160,6 +170,14 @@ pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
         47 => Box::new(TubeAmp::new(sr)),
         48 => Box::new(Pitch::new(sr)),
         60 => Box::new(ModularFx::new(sr)),
+        61 => Box::new(crate::studio::FerroStrip::new(sr)),
+        62 => Box::new(crate::studio::FerroBus::new(sr)),
+        63 => Box::new(crate::studio::TapeDeck::new(sr)),
+        64 => Box::new(crate::studio::MicSim::new(sr)),
+        65 => Box::new(crate::studio::FetComp::new(sr)),
+        66 => Box::new(crate::studio::OptoComp::new(sr)),
+        67 => Box::new(crate::studio::ProgramEq::new(sr)),
+        68 => Box::new(crate::studio::Wexford::new(sr)),
         _ => return None,
     })
 }

@@ -19,6 +19,8 @@ import { IrPicker } from './IrPicker';
 import { ModularFxEditor } from './ModularFxEditor';
 import { Knob } from '../shared/Knob';
 import { presetsForFx } from '../../../../services/melos/beats/fx/presets';
+import { micPlaceName } from '../../../../services/melos/beats/fx/micModels';
+import { RecordingBar } from './RecordingBar';
 
 interface FxRackProps {
   instances: FxInstance[];
@@ -33,9 +35,14 @@ interface FxRackProps {
   emptyHint?: string;
   /** Chain devices left-to-right as cards (Bitwig device row) instead of a vertical stack. */
   horizontal?: boolean;
+  /** A channel that can be "recorded": shows the mic / signal-chain stage at its head. The value
+   *  is the source guessed from the instrument (fx/recordingChains.ts sourceForInstrument). */
+  recordingSource?: number;
+  /** The channel's instrument places its own mics (fx/inModelMic.ts). */
+  recordingInModel?: boolean;
 }
 
-export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#D0BCFF', reductionOf, nodeOf, title, emptyHint, horizontal }) => {
+export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#D0BCFF', reductionOf, nodeOf, title, emptyHint, horizontal, recordingSource, recordingInModel }) => {
   // null = browser closed; a number = the chain slot the device will be inserted at.
   const [addAt, setAddAt] = useState<number | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -79,6 +86,7 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
           ><Plus size={11} /> Add device</button>
         </div>
       )}
+      {recordingSource !== undefined && <RecordingBar instances={instances} onChange={onChange} source={recordingSource} inModel={recordingInModel} />}
       <DeviceBrowser
         open={addAt !== null}
         onClose={() => setAddAt(null)}
@@ -224,7 +232,7 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
                         defaultValue={sp.default}
                         color={d.color}
                         size={34}
-                        format={(v) => (sp.format ? sp.format(v) : `${v.toFixed(sp.step === 1 ? 0 : 1)}${sp.unit ? ` ${sp.unit}` : ''}`)}
+                        format={(v) => (inst.type === 'micsim' && sp.key === 'place' ? micPlaceName(inst.params.source ?? 0, v) : sp.format ? sp.format(v) : `${v.toFixed(sp.step === 1 ? 0 : 1)}${sp.unit ? ` ${sp.unit}` : ''}`)}
                         onChange={(v) => patch(inst.id, (x) => ({ ...x, params: { ...x.params, [sp.key]: sp.step === 1 ? Math.round(v) : v } }))}
                       />
                     ))}

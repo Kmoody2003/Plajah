@@ -21,6 +21,55 @@ pub const KIND_CORNU: u8 = 2;
 pub const KIND_AULOS: u8 = 3;
 
 /// Which family model a patch enables (the first one switched on).
+/// In-model mics: the family's mic geometry and size for the patch's instrument.
+pub fn mic_body(p: &Params) -> (u8, f32) {
+    use crate::micfield::*;
+    let inst = |base: u32, id: u32| p.get(base + id).round().max(0.0) as u32;
+    match kind_for(p) {
+        KIND_ARCO => match inst(ARCO_BASE, AR_INSTRUMENT) {
+            0 => (BODY_VIOLIN, 1.0),
+            1 => (BODY_VIOLIN, 1.15),
+            2 => (BODY_CELLO, 1.0),
+            _ => (BODY_CELLO, 1.55),
+        },
+        KIND_CORNU => match inst(CORNU_BASE, CN_INSTRUMENT) {
+            0..=3 => (BODY_TRUMPET, 1.0),
+            4 => (BODY_TRUMPET, 1.35), // flugelhorn: wider bell
+            5 => (BODY_HORN, 1.0),
+            6 | 7 => (BODY_BRASS, 1.0),
+            _ => (BODY_TUBA, 1.0),
+        },
+        KIND_AULOS => match inst(AULOS_BASE, AU_INSTRUMENT) {
+            0 | 1 | 2 | 13 => (BODY_FLUTE, 1.0),
+            9..=12 => (BODY_SAX, 1.0),
+            _ => (BODY_CLARINET, 1.0),
+        },
+        _ => (BODY_NONE, 1.0),
+    }
+}
+
+/// How a family voice's output splits into radiators: (mode, crossover Hz). Strings split at the
+/// f-hole air band (the f-holes radiate the lows, the plates the rest); winds at the tone-hole
+/// cutoff (holes below, bell above); brass is all bell.
+pub const MIC_SPLIT_STRINGS: u8 = 0;
+pub const MIC_SPLIT_BELL: u8 = 1;
+pub const MIC_SPLIT_WIND: u8 = 2;
+pub const MIC_SPLIT_FLUTE: u8 = 3;
+pub fn mic_split(p: &Params) -> (u8, f32) {
+    let inst = |base: u32, id: u32| p.get(base + id).round().max(0.0) as u32;
+    match kind_for(p) {
+        KIND_ARCO => (MIC_SPLIT_STRINGS, [450.0, 380.0, 200.0, 120.0][(inst(ARCO_BASE, AR_INSTRUMENT) as usize).min(3)]),
+        KIND_CORNU => (MIC_SPLIT_BELL, 1000.0),
+        KIND_AULOS => match inst(AULOS_BASE, AU_INSTRUMENT) {
+            0 | 1 | 2 | 13 => (MIC_SPLIT_FLUTE, 2000.0),
+            9..=12 => (MIC_SPLIT_WIND, 1100.0),
+            7 | 8 => (MIC_SPLIT_WIND, 700.0), // bassoons: big bore, low cutoff
+            _ => (MIC_SPLIT_WIND, 1500.0),
+        },
+        _ => (MIC_SPLIT_BELL, 1000.0),
+    }
+}
+
 pub fn kind_for(p: &Params) -> u8 {
     if p.get(ARCO_BASE + AR_ENABLE) > 0.5 {
         return KIND_ARCO;
@@ -430,6 +479,14 @@ impl OrchRack {
     /// Deep-body bus the voices sum their bridge forces into.
     pub fn bus(&mut self) -> Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::arco::NBUS]> {
         self.arco.as_mut().map(|r| &mut r.bus)
+    }
+    /// In-model mics: the deep string body into the taps (see ArcoRack::process_taps).
+    pub fn process_taps(&mut self, taps: &mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP], frames: usize, p: &Params, sr: f32) {
+        if ArcoRack::active(p) {
+            if let Some(r) = self.arco.as_mut() {
+                r.process_taps(taps, frames, p, sr);
+            }
+        }
     }
     pub fn process(&mut self, out: &mut [[f32; crate::engine::MAX_BLOCK]; crate::spatial::MAX_CHANNELS], frames: usize, nch: usize, p: &Params, sr: f32) {
         if ArcoRack::active(p) {

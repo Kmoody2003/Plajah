@@ -46,6 +46,10 @@ import { velaPreset, DEFAULT_VELA_PRESET } from '../melos/instruments/vela/prese
 import { applyVelaPatch, newVelaPatch } from '../melos/instruments/vela/patch';
 import { VOLTA_PRESETS, DEFAULT_VOLTA_PRESET, expandVoltaMacros } from '../melos/instruments/volta/presets';
 import { VOLTA, voltaDefaults } from '../melos/instruments/volta/params';
+import { applyModularPatch, newModularPatch } from '../melos/instruments/modular/host';
+import { scheduleSamples } from './samplePlayback';
+import { applyClavisPatch, newClavisPatch } from '../melos/instruments/clavis/patch';
+import { applyElektraPatch, newElektraPatch } from '../melos/instruments/elektra/patch';
 import type { PulseFxEvent, PulseSeatId } from './algorithms';
 import { AUDIO_TIER_SPECS, type PulseAudioTier } from './audioBudget';
 import { renderClubDrumOneShot } from './clubDrums';
@@ -58,8 +62,11 @@ import { PressingKit } from './pressingKit';
 import { getPressingEngine, setPressingEngine } from '../melos/beats/fx/rustFx';
 import type { SeatRecipe, PulseStyleId } from './styles';
 import { tuneInstrumentForGenre } from './synthSoundDesigner';
+import { EXPRESSION_BEND_SEMIS, bendAt, planSeatMotion } from './playerExpression';
+import { LY } from '../melos/instruments/lyra/params';
 import { laneLevelLoss, scheduleInstrumentLanes } from './instrumentLanes';
 import { autoValueAt, type PulseTrack } from './trackGenerator';
+import { channelBassPlayable, configureChannelBass } from './channelBassEngines';
 import { scheduleNativeTvSeat } from './tvSynth';
 
 /** Phase 4 mix parts (each switchable back to the Phase 3 behaviour for A/B). */
@@ -101,7 +108,7 @@ export interface RenderedPhrase {
 
 // ── Patch Application Across All 6 Plajah Instruments ────────────────────────
 
-function configureInstrumentSeat(
+export function configureInstrumentSeat(
   inst: Instrument,
   recipe: SeatRecipe,
   styleId: PulseStyleId,
@@ -110,7 +117,25 @@ function configureInstrumentSeat(
 ): void {
   inst.setTempo(bpm / 60);
 
+  // The channel basses (physical upright, GRAVIS, KLASMA) are played instruments, voiced by their
+  // own presets: no synth sound-designer pass on top.
+  if (configureChannelBass(inst, recipe)) return;
+
   switch (recipe.engine) {
+    // The keys chair: CLAVIS (grands, uprights, organs) and ELEKTRA (Rhodes, Wurlitzer, Clavinet, CP).
+    // Both are played instruments, voiced by their own presets (no synth sound-designer pass).
+    case 'clavis':
+      applyClavisPatch(inst, newClavisPatch(recipe.preset));
+      if (recipe.engineParams?.length) inst.setParams(recipe.engineParams);
+      return;
+    case 'elektra':
+      applyElektraPatch(inst, newElektraPatch(recipe.preset));
+      if (recipe.engineParams?.length) inst.setParams(recipe.engineParams);
+      return;
+    case 'modular':
+      // A Chora Modular ensemble: the compiled graph replaces the engine (instruments/modular/host.ts).
+      applyModularPatch(inst, newModularPatch(recipe.preset));
+      return;
     case 'bajo': {
       const preset = findBajoPreset(recipe.preset) ?? findBajoPreset('deep-round');
       const patch = newBajoPatch(preset);
@@ -156,6 +181,8 @@ function configureInstrumentSeat(
   // Apply genre-calibrated Chora Synth Sound-Designer DSP tuning (zero-hiss hygiene, Small Stone
   // phasers, Juno/Solina BBD chorus, 303 diode ladder, piano/guitar resonance, mono-sub discipline!)
   tuneInstrumentForGenre(inst, recipe, styleId, seatId, bpm);
+  // A designed voice (moments/discoveries.ts): its own parameters over the preset and the genre tune.
+  if (recipe.engineParams?.length) inst.setParams(recipe.engineParams);
 }
 
 /**
@@ -194,7 +221,9 @@ function computeStemAutoTrim(buf: AudioBuffer, activeFrames: number, seatId: Pul
       : seatId === 'unique' ? -17.8
         : seatId === 'lead' ? -21.6
           : seatId === 'harmony' ? -22.6
-            : -26.2;
+            // The piano: under the lead when it comps, carrying the breakdown when it is alone.
+            : seatId === 'keys' ? -21.0
+              : -26.2;
   const targetLin = Math.pow(10, targetDb / 20);
   return Math.max(0.12, Math.min(1.75, targetLin / rms));
 }
@@ -359,11 +388,18 @@ export async function renderPulsePhrase(
 ): Promise<RenderedPhrase> {
   const t0 = performance.now();
   const timings: Record<string, number> = {};
+  // A channel-bass seat this build can't play (no GRAVIS/KLASMA here) falls back to the style's seat.
+  // Same for a FULGUR guitar seat in a build without FULGUR.
+  for (const [seatId, seat] of Object.entries(track.seats) as Array<[PulseSeatId, SeatRecipe]>) {
+    if (seat?.fallback && !(await channelBassPlayable(seat))) {
+      track = { ...track, seats: { ...track.seats, [seatId]: seat.fallback } };
+    }
+  }
   const fullDepth = (opts.instrumentDepth ?? 'full') === 'full';
   const modernMix = fullDepth && opts.mix !== 'legacy';
   const mp = (k: MixPart) => modernMix && opts.mixParts?.[k] !== false;
   const byp = (k: keyof NonNullable<typeof opts.bypass>) => !!opts.bypass?.[k];
-  const part = (k: 'lanes' | 'meka' | 'fx' | 'wobble') => fullDepth && opts.depthParts?.[k] !== false;
+  const part = (k: 'lanes' | 'meka' | 'fx' | 'wobble' | 'motion') => fullDepth && opts.depthParts?.[k] !== false;
   const tier: PulseAudioTier = opts.tier ?? 'tv-hybrid';
   const tierSpec = AUDIO_TIER_SPECS[tier];
   const osMode: OverSampleType = mp('saturation') && tier !== 'tv-fast' ? '4x' : 'none';
@@ -422,6 +458,8 @@ export async function renderPulsePhrase(
         // On tv-hybrid, keep fast SIMD rhythmic FX (gater/bitcrush) and skip short-feedback/multi-comp
         // racks (comb/multiband/ensemble/chorus/phaser) — Comb's <128-sample feedback loop drops Blink
         // into 1-sample scalar processing! Our native SIMD Stereo Chorus & Feed-Forward Flanger replace them!
+        // The Rig Rack and modular FX ensembles are studio-tier colour: lighter tiers play the chair dry.
+        if ((ins.type === 'rigrack' || ins.type === 'modular') && tier !== 'studio') continue;
         if (
           tier === 'tv-hybrid' &&
           (ins.type === 'comb' ||
@@ -1133,7 +1171,7 @@ export async function renderPulsePhrase(
 
   // Schedule Native C++ EDM seats (instant — used on TV Native / Smart TV tier!)
   for (const seatId of nativeSeats) {
-    const recipe = track.seats[seatId];
+    const recipe = track.seats[seatId].fallback ?? track.seats[seatId];
     const seatNotes = phraseNotes.filter((n) => n.seat === seatId);
     const seatIn = createSeatInputBus(seatId, recipe);
     scheduleNativeTvSeat({ ctx: off, dest: seatIn, track, seatId, recipe, notes: seatNotes, b0, b1, spb });
@@ -1144,7 +1182,9 @@ export async function renderPulsePhrase(
   // Render base `semis: 0` buffers once per drum & velocity layer, then pitch-shift rolls/toms/hats
   // via `BufferSourceNode.playbackRate` at 0 ms cost (cuts drum warmup contexts by 70%+!).
   const kitVariant = ((track.seed >>> 4) % 6 + 6) % 6;
-  const snareCharacter = mp('snares') ? snareCharacterFor(track.style.kit.snare, track.seed) : undefined;
+  // The song's own kit (composer/songIdentity.ts borrows hats/snare/clap from the genre's neighbours).
+  const kitSpec = track.kitSpec ?? track.style.kit;
+  const snareCharacter = mp('snares') ? snareCharacterFor(kitSpec.snare, track.seed) : undefined;
   const phraseHits = track.hits.filter((h) => h.beat >= b0 && h.beat < b1);
   const drumT0 = performance.now();
   const uniqueDrumSpecs = new Map<string, Parameters<typeof renderClubDrumOneShot>[0]>();
@@ -1155,11 +1195,11 @@ export async function renderPulsePhrase(
       uniqueDrumSpecs.set(uk, {
         drum: h.drum,
         kickHz: track.kickHz,
-        kickArchetype: track.style.kit.kick,
-        snareArchetype: track.style.kit.snare,
-        clapArchetype: track.style.kit.clap,
-        hatStyle: track.style.kit.hatStyle,
-        percStyle: track.style.kit.percStyle,
+        kickArchetype: kitSpec.kick,
+        snareArchetype: kitSpec.snare,
+        clapArchetype: kitSpec.clap,
+        hatStyle: kitSpec.hatStyle,
+        percStyle: kitSpec.percStyle,
         vel: h.vel,
         semis: 0,
         kitVariant,
@@ -1176,11 +1216,11 @@ export async function renderPulsePhrase(
       renderClubDrumOneShot({
         drum: h.drum,
         kickHz: track.kickHz,
-        kickArchetype: track.style.kit.kick,
-        snareArchetype: track.style.kit.snare,
-        clapArchetype: track.style.kit.clap,
-        hatStyle: track.style.kit.hatStyle,
-        percStyle: track.style.kit.percStyle,
+        kickArchetype: kitSpec.kick,
+        snareArchetype: kitSpec.snare,
+        clapArchetype: kitSpec.clap,
+        hatStyle: kitSpec.hatStyle,
+        percStyle: kitSpec.percStyle,
         vel: h.vel,
         semis: 0,
         kitVariant,
@@ -1247,6 +1287,14 @@ export async function renderPulsePhrase(
           const wob = { phase: 0, hz: 0.05 * Math.pow(800, 0.35), frame: 0 };
           if (isWobbleBass) inst.paramsAt(0, [[BAJO_W.FREE, 1], [BAJO_W.RATE, 0.35], [BAJO_W.PHASE, 0]]);
 
+          // Session players: each melodic note moves like a player's (playerExpression.ts) — scoops,
+          // a late vibrato, falls — through the engine's per-voice bend, planned across the song.
+          const motion = part('motion') ? planSeatMotion(track.notes, seatId, recipe, track.style.id, track.bpm, track.seed) : null;
+          if (motion?.size) {
+            inst.setParams([[3, EXPRESSION_BEND_SEMIS / 24]]);
+            if (recipe.engine === 'lyra') inst.setParams([[LY.VIB_DEPTH, 0]]);
+          }
+          const MOTION_STEP = Math.round(0.01 * SR);
           for (const n of seatNotes) {
             const onFrame = Math.round(at(n.beat) * SR);
             // Overlap legato slides slightly (+24 ms) so analog/FM portamento pitch glides smoothly!
@@ -1314,6 +1362,16 @@ export async function renderPulsePhrase(
             }
             const voiceId = inst.scheduleNoteOn(n.midi, n.vel, onFrame);
             inst.scheduleNoteOff(voiceId, onFrame + durFrames);
+            const shape = motion?.get(n);
+            if (shape) {
+              // Song time of the note's onset; the bend is evaluated every ~10 ms while it sounds
+              // (and through a short release, so a fall finishes).
+              const songSec0 = n.beat * spb;
+              const endFrame = Math.min(totalFrames - 1, onFrame + durFrames + Math.round(0.12 * SR));
+              for (let f = onFrame; f <= endFrame; f += MOTION_STEP) {
+                inst.expressionAt(voiceId, f, bendAt(shape, songSec0 + (f - onFrame) / SR), 0, 0);
+              }
+            }
           }
 
           await inst.flush();
@@ -1368,7 +1426,7 @@ export async function renderPulsePhrase(
         engineNote = 'Native C++ EDM fallback (WASM unavailable)';
         const seatIn = createSeatInputBus(res.seatId, res.recipe);
         const seatNotes = phraseNotes.filter((n) => n.seat === res.seatId);
-        scheduleNativeTvSeat({ ctx: off, dest: seatIn, track, seatId: res.seatId, recipe: res.recipe, notes: seatNotes, b0, b1, spb });
+        scheduleNativeTvSeat({ ctx: off, dest: seatIn, track, seatId: res.seatId, recipe: res.recipe.fallback ?? res.recipe, notes: seatNotes, b0, b1, spb });
         enginesUsed.push(`${res.recipe.engine.toUpperCase()}·TV`);
       }
     }
@@ -1467,6 +1525,15 @@ export async function renderPulsePhrase(
   }
 
   // ── 6. Festival & Club Ear-Candy FX (Polished Silk Sweeps — ZERO white-noise wash over synths!) ──
+  // The song's samples (sung phrases, designed FX from the library): buffers, nearly free to render.
+  if (track.samples?.length && part('fx')) {
+    const kinds = await scheduleSamples({
+      off, events: track.samples, b0, b1, spb, at,
+      voxBus: leadDuck, fxBus: mixBus, verbIn, delayIn, send,
+      endSec: audioSec + TAIL_SEC - 0.02,
+    });
+    if (kinds.length) enginesUsed.push('KERA·SAMPLES');
+  }
   const noiseBuf = getNoiseBuffer(off);
   // Phase 3: risers, sub drops and downlifters from Chora's designed ONDA FX patches (designedFx.ts).
   const useDesignedFx = part('fx') && tier !== 'tv-fast';

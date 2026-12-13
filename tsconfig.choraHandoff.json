@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "incremental": false
+  },
+  "include": [
+    "services/fast/choraHandoff.ts",
+    "services/fast/channelBass.ts",
+    "services/pulse/channelBassEngines.ts",
+    "services/pulse/toGrooveDoc.ts",
+    "services/pulse/remix.ts",
+    "services/pulse/phraseRenderer.ts",
+    "services/pulse/trackGenerator.ts",
+    "services/pulse/designedFx.ts",
+    "services/fast/pulseBroadcast.ts",
+    "tests/choraHandoff.test.ts",
+    "tests/pulseRemix.test.ts"
+  ]
+}

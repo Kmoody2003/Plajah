@@ -16,6 +16,8 @@ import * as edit from '../../../../services/melos/beats/audio/audioEdit';
 import { audioClipBpm, audioLengthBeats, audioSourceSecToBeat, splitClipAt } from '../../../../services/melos/beats/clipEdit';
 import { timeStretchBuffer, type StretchAlgo } from '../../../../services/melos/beats/audio/timeStretch';
 import { FxRack } from '../project/FxRack';
+import { sourceForInstrument } from '../../../../services/melos/beats/fx/recordingChains';
+import { inModelMicSource } from '../../../../services/melos/beats/fx/inModelMic';
 import { PLAYHEAD } from '../theme';
 
 type Tab = 'device' | 'note' | 'audio';
@@ -111,6 +113,7 @@ const DeviceTab: React.FC<{ doc: GrooveDoc; track: ArrangeTrack; onMutate: Props
           reductionOf={(id) => eng.padInsertReduction(padIdx, id)}
           nodeOf={(id) => eng.padInsertNode(padIdx, id)}
           title={`MEKA · ${pad?.name ?? 'Pad'} · Devices`}
+          recordingSource={sourceForInstrument(undefined, pad?.name)}
           emptyHint="Add this pad channel's devices — EQ, comp, amp rack…"
         />
       </div>
@@ -125,6 +128,8 @@ const DeviceTab: React.FC<{ doc: GrooveDoc; track: ArrangeTrack; onMutate: Props
       reductionOf={(id) => eng.trackInsertReduction(track.id, id)}
       nodeOf={(id) => eng.trackInsertNode(track.id, id)}
       title={`${track.name} · Devices`}
+      recordingSource={inModelMicSource(track.instrument) ?? sourceForInstrument(track.instrument?.type, `${track.instrument?.presetName ?? ''} ${track.name}`)}
+      recordingInModel={inModelMicSource(track.instrument) !== null}
       emptyHint="Add the track's insert devices — EQ, comp, amp rack…"
     />
   );

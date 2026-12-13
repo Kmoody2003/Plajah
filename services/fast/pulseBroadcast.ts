@@ -23,6 +23,7 @@ import { generatePulseTrack, type PulseTrack } from '../pulse/trackGenerator';
 import { mintEphemeralSalt } from '../pulse/uniqueMoment';
 import type { PulseRemixTicket } from '../pulse/remix';
 import { primePulseTaste, pulseTasteForHour } from '../pulse/tasteClient';
+import { primePulseSamples } from '../pulse/samples';
 import { dayStartMs, type PulseTaste } from '../pulse/taste';
 
 const HOUR_MS = 3_600_000;
@@ -238,25 +239,36 @@ export class PulseBroadcast {
 
   private build(plan: TrackPlan, hourMs: number): PulseTrack {
     const ephemeralSalt = mintEphemeralSalt();
+    const recentMoments = { forms: [...this.recent.forms], voices: [...this.recent.voices] };
     const track = generatePulseTrack(plan, {
       taste: pulseTasteForHour(hourMs),
       deviceSeed: this.seed,
       enableUniqueSection: true,
       ephemeralSalt,
       unrepeatable: true,
+      recentMoments,
     });
-    this.salts.set(track, ephemeralSalt);
+    this.salts.set(track, { ephemeralSalt, recentMoments });
+    const m = track.uniqueMoment;
+    if (m) {
+      this.recent.forms = [m.form, ...this.recent.forms].slice(0, RECENT_KEEP);
+      this.recent.voices = [m.soloist.credit, ...this.recent.voices].slice(0, RECENT_KEEP);
+      saveRecentMoments(this.recent);
+    }
     return track;
   }
 
   /** Salts live only in memory, beside the song they made, so "Remix this song yourself" can
    *  rebuild this exact song (services/pulse/remix.ts). Gone when the song is. */
-  private readonly salts = new WeakMap<PulseTrack, number>();
+  private readonly salts = new WeakMap<PulseTrack, { ephemeralSalt: number; recentMoments: { forms: string[]; voices: string[] } }>();
+  /** The moments this screen heard lately, so the next one is something else (device only). */
+  private readonly recent = loadRecentMoments();
 
   /** Which song is on air, for "Remix this song yourself". */
   remixTicket(): PulseRemixTicket {
     return {
-      hourMs: this.setHourMs, index: this.plan.index, deviceSeed: this.seed, ephemeralSalt: this.salts.get(this.track),
+      hourMs: this.setHourMs, index: this.plan.index, deviceSeed: this.seed, ephemeralSalt: this.salts.get(this.track)?.ephemeralSalt,
+      ...(this.salts.get(this.track) ? { recentMoments: this.salts.get(this.track)!.recentMoments } : {}),
       ...(this.track.tasteDay ? { tasteDay: this.track.tasteDay } : {}),
     };
   }
@@ -273,6 +285,7 @@ export class PulseBroadcast {
       plan = set.tracks[0];
     }
     if (hourMs !== this.setHourMs) void primePulseTaste(hourMs);
+    void primePulseSamples();
     this.next = { plan, track: this.build(plan, hourMs), set, hourMs };
     return this.next;
   }
@@ -490,4 +503,20 @@ export class PulseBroadcast {
       if (postAt - ctx.currentTime < 1.6) this.renderFallback(m.track, postK);
     }
   }
+}
+
+// ── the moments this screen heard lately (device only, never sent anywhere but a remix claim) ──
+const RECENT_KEEP = 6;
+const RECENT_KEY = 'plajah:pulse:recentMoments';
+function loadRecentMoments(): { forms: string[]; voices: string[] } {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(RECENT_KEY) : null;
+    const v = raw ? JSON.parse(raw) : null;
+    const ok = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === 'string');
+    if (v && ok(v.forms) && ok(v.voices)) return { forms: v.forms.slice(0, RECENT_KEEP), voices: v.voices.slice(0, RECENT_KEEP) };
+  } catch { /* private mode / no storage */ }
+  return { forms: [], voices: [] };
+}
+function saveRecentMoments(v: { forms: string[]; voices: string[] }): void {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(RECENT_KEY, JSON.stringify(v)); } catch { /* full or blocked */ }
 }

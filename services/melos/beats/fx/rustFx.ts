@@ -12,7 +12,7 @@ import { trackAsyncInsert } from './airwindows';
 import { gpuAudioMode } from '../../gpu/policy';
 import type { PressingGpuTail } from '../../gpu/PressingGpuTail';
 
-export const PRESSING_ABI_VERSION = 8; // 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert) + pitch (48); 8: Chora Modular ensembles (kind 60)
+export const PRESSING_ABI_VERSION = 10; // 10: micsim In model (param 17); 9: Studio Collection (61–68: console, bus comp, tape, mic sim, FET, opto, program EQ, class-A pre); 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert) + pitch (48); 8: Chora Modular ensembles (kind 60)
 
 /** TS device type → Rust kind (permanent numbers; rust/plajah-fx/src/lib.rs KINDS). */
 export const RUST_KINDS: Readonly<Record<string, number>> = {
@@ -32,6 +32,8 @@ export const RUST_KINDS: Readonly<Record<string, number>> = {
   pitch: 48,
   // Chora Modular (instruments/modular/fxDevice.ts): an FX ensemble, its patch sent as an "IR".
   modular: 60,
+  // The Studio Collection (fx/studioGear.ts): vintage console, tape, outboard, mic simulator.
+  ferrostrip: 61, ferrobus: 62, tapedeck: 63, micsim: 64, fetcomp: 65, optocomp: 66, programeq: 67, wexford: 68,
 };
 
 /** Convolution devices that can take a library IR (param `irMode` 1 + `irIndex`). */

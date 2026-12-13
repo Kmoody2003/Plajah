@@ -24,6 +24,9 @@ import { MasterSection } from './MasterSection';
 import { useStudioPrefs, setStudioPref } from '../shared/studioPrefs';
 import { Knob } from '../shared/Knob';
 import { spatialFromTrack } from '../../../../services/audio/immersive/ImmersiveBus';
+import { sourceForInstrument } from '../../../../services/melos/beats/fx/recordingChains';
+import { inModelMicSource } from '../../../../services/melos/beats/fx/inModelMic';
+import { RECORDING_TEMPLATES, applyRecordingTemplate, recordingSource } from '../../../../services/melos/beats/fx/presetRecording';
 
 /** 3D placement on a track strip (immersive mix on): direction, height, distance. */
 const SpatialKnobs: React.FC<{ t: ArrangeTrack; onSet: (k: 'az' | 'el' | 'dist', v: number | undefined) => void }> = ({ t, onSet }) => {
@@ -70,6 +73,7 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
   const [sel, setSel] = useState<Sel>({ kind: 'group', id: 0 });
   const [tab, setTab] = useState<'inserts' | 'sends'>('inserts');
   const [panelH, setPanelH] = useState(240);
+  const [recNote, setRecNote] = useState<string | null>(null);
   const resize = useRef<{ y: number; h: number } | null>(null);
   const sendBuses = doc.mixer.sendBuses ?? defaultSendBuses();
   const eng = BeatsEngine.get();
@@ -162,6 +166,26 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
           <button onClick={() => setStudioPref('mixerBuses', !prefs.mixerBuses)} className="h-6 px-2 rounded-md" style={showBtn(prefs.mixerBuses)}>Buses</button>
           <button onClick={() => setStudioPref('mixerReturns', !prefs.mixerReturns)} className="h-6 px-2 rounded-md" style={showBtn(prefs.mixerReturns)}>Returns</button>
         </div>
+        {sectionRule}
+        <label className="flex items-center gap-1.5 shrink-0" title="Set up the mics on every recorded instrument at once. Your own devices stay; synths are left alone.">
+          <span className="text-[8.5px] uppercase tracking-[0.18em] text-white/30 font-semibold">Recording</span>
+          <select
+            value=""
+            disabled={!doc.arrangement.some((t) => t.kind === 'instrument' && recordingSource(t) !== null)}
+            onChange={(e) => {
+              const tpl = RECORDING_TEMPLATES.find((t) => t.id === e.target.value);
+              if (!tpl) return;
+              let n = 0;
+              onMutate((d) => { n = applyRecordingTemplate(d.arrangement, tpl.id); });
+              setRecNote(`${tpl.name}: ${n} track${n === 1 ? '' : 's'}. ${tpl.note}`);
+            }}
+            className="h-6 rounded-md border border-white/10 bg-white/[0.04] px-1.5 text-white/70 disabled:opacity-40"
+          >
+            <option value="" disabled>Template…</option>
+            {RECORDING_TEMPLATES.map((t) => <option key={t.id} value={t.id} title={t.note}>{t.name}</option>)}
+          </select>
+        </label>
+        {recNote && <span className="text-white/45 shrink-0 max-w-[420px] truncate" title={recNote}>{recNote}</span>}
         <span className="flex-1" />
         <span className="text-white/25 shrink-0 hidden lg:inline">click a strip to open its devices below · double-click to open its sound</span>
       </div>
@@ -397,6 +421,8 @@ export const MixerView: React.FC<MixerViewProps> = ({ doc, meters, limiterReduct
               accent={selColor}
               reductionOf={insertReductionOf}
               nodeOf={insertNodeOf}
+              recordingSource={sel.kind === 'track' ? (() => { const t = findTrack(doc, sel.id); return inModelMicSource(t?.instrument) ?? sourceForInstrument(t?.instrument?.type, `${t?.instrument?.presetName ?? ''} ${t?.name ?? ''}`); })() : sel.kind === 'pad' ? sourceForInstrument(undefined, doc.kit[sel.id]?.name) : undefined}
+              recordingInModel={sel.kind === 'track' && inModelMicSource(findTrack(doc, sel.id)?.instrument) !== null}
               emptyHint={sel.kind === 'send' ? 'Add a Reverb or Delay — this is what the sends land in.' : 'Add inserts to this channel — EQ, comp, saturation, amp rack, Pristine…'}
             />
           ) : (

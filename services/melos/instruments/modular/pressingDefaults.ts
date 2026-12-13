@@ -51,4 +51,12 @@ export const PRESSING_DEFAULTS: Readonly<Record<string, PressingDefaults>> = {
   "chipmunk": { kind: 42, keys: ["shift","formant","resonance","mix"], defaults: [460,3200,2.4,1] },
   "radio": { kind: 43, keys: ["bandwidth","grit","static","whistle","mix"], defaults: [3100,0.35,0.3,0.15,1] },
   "boost": { kind: 44, keys: ["punch","air","drive","ceiling","mix"], defaults: [0.6,0.5,0.5,-0.3,1] },
+  "ferrostrip": { kind: 61, keys: ["input","hpf","lfFreq","lfGain","lfShelf","mfFreq","mfGain","hfFreq","hfGain","hfShelf","output"], defaults: [0,16,100,0,1,1500,0,10000,0,1,0] },
+  "ferrobus": { kind: 62, keys: ["threshold","ratio","attack","release","knee","thrust","feedback","link","makeup","mix"], defaults: [-12,4,3,300,0.5,0,0,1,0,100] },
+  "tapedeck": { kind: 63, keys: ["speed","formula","eq","input","bias","bump","flutter","hiss","output","mix"], defaults: [1,0,0,0,0,0.5,0.3,0.15,0,100] },
+  "micsim": { kind: 64, keys: ["source","place","dist","micA","pattern","angle","micB","distB","patternB","blend","room","align","pre","preGain","lowCut","width","output","inModel"], defaults: [0,0,20,2,2,0,-1,3,0,0,0.35,0,0,0.2,20,0.35,0,0] },
+  "fetcomp": { kind: 65, keys: ["input","output","attack","release","ratio","mix"], defaults: [18,-10,4,4,0,100] },
+  "optocomp": { kind: 66, keys: ["peak","gain","mode","emphasis","mix"], defaults: [40,6,0,0,100] },
+  "programeq": { kind: 67, keys: ["lowFreq","lowBoost","lowAtten","highFreq","highBoost","bandwidth","highAttenFreq","highAtten","output","drive"], defaults: [2,0,0,4,0,5,1,0,0,0.2] },
+  "wexford": { kind: 68, keys: ["gain","hpf","lowFreq","lowGain","midFreq","midGain","highGain","output"], defaults: [10,0,2,0,3,0,0,0] },
 };

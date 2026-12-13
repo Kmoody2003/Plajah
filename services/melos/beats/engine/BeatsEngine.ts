@@ -33,6 +33,7 @@ import { deserializeKeraProgram, type SerializedKeraProgram } from '../../instru
 import { SpectraEQ, defaultSpectra, type SpectraState } from '../fx/spectraEq';
 import { MasteringChain, defaultMastering, type MasteringState } from '../fx/mastering';
 import { FxChainHost, type FxInstance } from '../fx/devices';
+import { inModelMicEntries } from '../fx/inModelMic';
 
 /** BS.1770 snapshot from the loudness worklet. LUFS fields are -Infinity until signal flows. */
 export interface LoudnessSnapshot {
@@ -263,6 +264,11 @@ export class BeatsEngine {
       }
       const sends = t.sends ?? [];
       for (let s = 0; s < 2; s++) g.setTrackSend(t.id, s, sends[s] ?? 0);
+      // In-model mics follow the strip's Mic & Placement (fx/inModelMic.ts).
+      if (t.kind === 'instrument') {
+        const live = this.instruments.get(t.id);
+        if (live) live.setParams(inModelMicEntries(inserts, t.instrument));
+      }
     }
 
     this.syncStepFx();
@@ -862,6 +868,7 @@ export class BeatsEngine {
         inst.dispose();
         return null;
       }
+      inst.setParams(inModelMicEntries(track.inserts, track.instrument));
       this.instruments.set(track.id, inst);
       // If a Step-FX pad owns this instrument, route its output through the slot chain now that the
       // node exists (at connect time above it didn't, so the first sync skipped it).

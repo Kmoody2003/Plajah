@@ -14,6 +14,8 @@ const root = join(here, '..', '..', '..');
 const module = new WebAssembly.Module(readFileSync(join(root, 'services', 'melos', 'beats', 'engine', 'dsp', 'plajah_fx.wasm')));
 const rustFxTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'rustFx.ts'), 'utf8');
 const devicesTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'devices.ts'), 'utf8');
+// The Studio Collection's descriptors live in their own file (no create: — devices.ts adds it).
+const studioTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'studioGear.ts'), 'utf8');
 
 const ALL_KINDS = Object.fromEntries([...rustFxTs.match(/RUST_KINDS[^{]*\{([^}]*)\}/)[1].matchAll(/(\w+):\s*(\d+)/g)].map((m) => [m[1], +m[2]]));
 
@@ -29,9 +31,11 @@ const spectraTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 's
 
 /** Param keys of a TS descriptor, in order (parsed from DEVICES). */
 function tsParams(type) {
-  const start = devicesTs.indexOf(`type: '${type}', label:`);
+  const inStudio = studioTs.includes(`type: '${type}', label:`);
+  const src = inStudio ? studioTs : devicesTs;
+  const start = src.indexOf(`type: '${type}', label:`);
   assert.ok(start > 0, `no descriptor for ${type}`);
-  const block = devicesTs.slice(start, devicesTs.indexOf('create:', start));
+  const block = src.slice(start, src.indexOf(inStudio ? '\n  },' : 'create:', start));
   return [...block.matchAll(/\{ key: '(\w+)'.*?default: (-?[\d.]+)/g)].map((m) => ({ key: m[1], def: +m[2] }));
 }
 

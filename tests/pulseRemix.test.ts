@@ -10,8 +10,23 @@ import {
 } from '../services/pulse/remix';
 import { planSet } from '../services/pulse/schedule';
 import { generatePulseTrack } from '../services/pulse/trackGenerator';
-import { deserializeGroove, serializeGroove } from '../services/melos/beats/grooveDoc';
+import { deserializeGroove, serializeGroove, type GrooveDoc } from '../services/melos/beats/grooveDoc';
 import { createPulseRemixRouter } from '../routes/pulseRemix';
+
+/** Notes in a project: instrument clips plus the pad instruments' pitch-roll notes, section by section. */
+function projectNoteCount(doc: GrooveDoc): number {
+  let n = doc.arrangement.filter((t) => t.kind === 'instrument').flatMap((t) => t.clips.flatMap((c) => c.notes ?? [])).length;
+  const scenes = new Map((doc.scenes ?? []).map((s) => [s.id, s]));
+  for (const sec of doc.sections ?? []) {
+    for (const pid of Object.values(scenes.get(sec.sceneId)?.slots ?? {})) {
+      const pat = doc.patterns.find((p) => p.id === pid);
+      if (!pat?.melo) continue;
+      const reps = Math.round((sec.bars * 16) / pat.length);
+      for (const row of Object.values(pat.melo)) for (const notes of Object.values(row)) n += notes.length * reps;
+    }
+  }
+  return n;
+}
 
 const HOUR = Date.UTC(2026, 11, 4, 20); // Peak Time
 const SET = planSet(HOUR);
@@ -98,11 +113,14 @@ test('the project carries tempo, key, every part as its own track, arrangement a
   assert.equal(doc.bpm, Math.round(track.bpm * 100) / 100);
   assert.deepEqual(doc.key, { tonic: PLAN.keyPc, scale: PLAN.scaleId });
 
-  const drums = doc.arrangement.filter((t) => t.kind === 'pattern');
-  assert.equal(drums.length, 1, 'one drum track');
-  assert.ok(drums[0].clips.length > 4, 'drum arrangement spans the song');
-  const lastClip = drums[0].clips.at(-1)!;
+  // MEKA: drums in Group A (and percussion in B, the club bass in C), one track per Group from the sections.
+  const groups = doc.arrangement.filter((t) => t.songGroup !== undefined);
+  assert.ok(groups.some((t) => t.songGroup === 0), 'drums play from MEKA Group A');
+  const groupA = groups.find((t) => t.songGroup === 0)!;
+  assert.ok(groupA.clips.length > 4, 'drum sections span the song');
+  const lastClip = groupA.clips.at(-1)!;
   assert.ok(lastClip.startBeats + lastClip.lengthBeats <= track.bars * 4);
+  assert.equal((doc.sections ?? []).reduce((n, s) => n + s.bars, 0), track.bars, 'the sections are the whole song');
 
   const inst = doc.arrangement.filter((t) => t.kind === 'instrument');
   const names = inst.map((t) => t.name).join(' | ');
@@ -111,11 +129,11 @@ test('the project carries tempo, key, every part as its own track, arrangement a
   }
   for (const t of inst) {
     assert.ok(t.instrument?.type, `${t.name} has a synth seat`);
+    if (t.padOwned) continue; // the club bass plays from its pad (Group C patterns)
     const notes = t.clips.flatMap((c) => c.notes ?? []);
     assert.ok(notes.length > 0, `${t.name} has notes`);
   }
-  const totalNotes = inst.flatMap((t) => t.clips.flatMap((c) => c.notes ?? [])).length;
-  assert.equal(totalNotes, track.notes.length, 'every note of the song is in the project');
+  assert.equal(projectNoteCount(doc), track.notes.length, 'every note of the song is in the project');
   if (track.automation.some((a) => a.target === 'cutoff')) {
     assert.ok(inst.some((t) => (t.automationLanes ?? []).length > 0), 'filter automation lanes');
   }
@@ -201,7 +219,7 @@ test('route: signed-in claim inside the window writes the project to the user’
     // The TV sent only which song; the server-written record alone holds the whole song.
     const song = rebuildPulseSong(TICKET, PLAN);
     const inst = groove.arrangement.filter((t: any) => t.kind === 'instrument');
-    assert.equal(inst.flatMap((t: any) => t.clips.flatMap((c: any) => c.notes ?? [])).length, song.notes.length, 'every note');
+    assert.equal(projectNoteCount(groove), song.notes.length, 'every note');
     assert.ok(inst.every((t: any) => t.instrument?.type && t.instrument?.presetName), 'every instrument named');
     assert.ok(groove.patterns.length > 0 && groove.kit.some((p: any) => p.drumSynth), 'drum patterns and kit sounds');
     assert.equal(groove.bpm, Math.round(song.bpm * 100) / 100);

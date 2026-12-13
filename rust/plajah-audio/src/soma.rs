@@ -274,6 +274,11 @@ impl SomaBlock {
 pub struct SomaVoice {
     sample_rate: f32,
     inv_sr: f32,
+    /// In-model mics (micfield.rs): when on, each sample also leaves its radiating parts in
+    /// `taps` — struck head, port / resonant head, shell, rattles or snare wires.
+    pub mic_on: bool,
+    pub taps: [f32; crate::micfield::NTAP],
+    tap_dc: [[f32; 2]; crate::micfield::NTAP],
 
     // ── Domain I: Biomechanical Striker / Hand Contact & 2D Traveling Wavefront ──
     striker_active: bool,
@@ -473,6 +478,9 @@ impl SomaVoice {
             dc_y1_l: 0.0,
             dc_x1_r: 0.0,
             dc_y1_r: 0.0,
+            mic_on: false,
+            taps: [0.0; crate::micfield::NTAP],
+            tap_dc: [[0.0; 2]; crate::micfield::NTAP],
             deep_in: [0.0; 2],
             last_exciter_force: 0.0,
             last_cloud: 0.0,
@@ -1078,6 +1086,13 @@ impl SomaVoice {
     }
 
     /// One output sample. Call `prepare_block` first in every block.
+    /// Which mic geometry this drum has, and its head radius (m) to size it.
+    pub fn mic_body(p: &Params) -> (u8, f32) {
+        let cavity = p.get(SOMA_BASE + SM_CAVITY_TYPE).round() as i32;
+        let radius = 0.075 + 0.38 * p.get(SOMA_BASE + SM_HEAD_DIAMETER).clamp(0.0, 1.0);
+        (if cavity == 5 { crate::micfield::BODY_FRAME_DRUM } else { crate::micfield::BODY_DRUM }, radius)
+    }
+
     pub fn render_sample(&mut self, rng: &mut Rng) -> (f32, f32) {
         self.pedal_ratio_smooth += (self.blk.target_pedal_ratio - self.pedal_ratio_smooth) * 0.008;
         self.aperture_smooth += (self.blk.target_aperture - self.aperture_smooth) * 0.006;
@@ -1463,6 +1478,30 @@ impl SomaVoice {
             + bottom_port_radiation * port_gain * 0.55
             + shell_rad_r * shell_gain * 0.65
             + buzz_sig * 0.45;
+
+        if self.mic_on {
+            // The same radiation, kept as parts (mono each: the mics make the stereo). The room
+            // here is skipped — the strip's room stands in for it. The chamber's warmth is one
+            // saturation on the sum, so the parts share its gain.
+            let dm = 0.5 * (self.blk.dir_gl + self.blk.dir_gr);
+            let mut t = [
+                direct_transient * dm * top_gain + 0.5 * (top_skin_l + top_skin_r) * top_gain * 0.52,
+                bottom_port_radiation * port_gain * 0.55,
+                0.5 * (shell_rad_l + shell_rad_r) * shell_gain * 0.65,
+                buzz_sig * 0.45,
+            ];
+            if self.blk.shell_warmth > 0.01 {
+                let m = t[0] + t[1] + t[2] + t[3];
+                let g = if m.abs() > 1e-9 { soft_clip(m * self.blk.w_drive) / self.blk.w_norm / m } else { self.blk.w_drive / self.blk.w_norm };
+                for x in t.iter_mut() { *x *= g; }
+            }
+            for (i, x) in t.iter().enumerate() {
+                let [x1, y1] = self.tap_dc[i];
+                let y = x - x1 + 0.996 * y1;
+                self.tap_dc[i] = [*x, flush_denormal(y)];
+                self.taps[i] = y * 1.45;
+            }
+        }
 
         let room_early = self.blk.room_early;
         if room_early > 0.005 {

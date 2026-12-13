@@ -880,7 +880,8 @@ pub const GV_NOISE: u32 = 32;        // 0..1 finger, fret and slide noise
 pub const GV_VEL_SENS: u32 = 33;     // 0..1 velocity → pluck strength
 pub const GV_AMP_TONE: u32 = 34;     // 0 vintage warm … 1 modern scooped growl
 
-pub const MAX_PARAM_ID: usize = 3400;
+/// 3400..3499: in-model microphones (micfield.rs, MIC_BASE).
+pub const MAX_PARAM_ID: usize = 3500;
 
 /// Flat store. A plain array keeps `set_param` and the mod matrix's destination lookup O(1)
 /// with no hashing on the audio thread.
@@ -911,6 +912,18 @@ impl Params {
 
     fn defaults(&mut self) {
         self.set(P_MASTER_GAIN, 0.7);
+        // In-model mics (off): 20 cm, FET LDC cardioid, no far pair, 3 m, 60 cm spacing, floor 0.5.
+        {
+            use crate::micfield::*;
+            self.set(MIC_BASE + MF_DIST_A, 20.0);
+            self.set(MIC_BASE + MF_MIC_A, 2.0);
+            self.set(MIC_BASE + MF_PATTERN_A, 2.0);
+            self.set(MIC_BASE + MF_MIC_B, -1.0);
+            self.set(MIC_BASE + MF_DIST_B, 3.0);
+            self.set(MIC_BASE + MF_PATTERN_B, 0.0);
+            self.set(MIC_BASE + MF_SPACING_B, 0.6);
+            self.set(MIC_BASE + MF_FLOOR, 0.5);
+        }
         self.set(P_GLIDE, 0.0);
         self.set(P_BEND_RANGE, 2.0 / 24.0);
         self.set(P_ANALOG_DRIFT, 0.25);

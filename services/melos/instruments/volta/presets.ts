@@ -306,7 +306,9 @@ export const VOLTA_PRESETS: VoltaPreset[] = [
       [VOLTA.CHORUS]: 0.45,
       [VOLTA.WIDTH]: 0.78,
     },
-    { morph: 0.88, fold: 0.62, sag: 0.08, ensemble: 0.45 },
+    // fold 0.62 folded the thru-zero FM into broadband aliasing (spectral flatness 0.26, heard as
+    // pink noise on Pulse 8.3); 0.22 keeps the bell's bite and measures clean (0.012).
+    { morph: 0.88, fold: 0.22, sag: 0.08, ensemble: 0.45 },
   ),
   mk(
     'volta-serge-wave-bass',

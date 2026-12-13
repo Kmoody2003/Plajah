@@ -34,6 +34,10 @@ pub const MAX_EVENTS: usize = 16384;
 /// milliseconds early and let the block-relative offset place it; an OfflineAudioContext renders
 /// faster than messages arrive, so every note has to be queued *before* `startRendering()` and
 /// then fired by the engine's own frame counter.
+/// The engine whose voices feed the in-model mics.
+#[derive(Clone, Copy, PartialEq)]
+enum MicEngine { None, Soma, Lyra, Orch, Clavis }
+
 #[derive(Clone, Copy)]
 struct ScheduledEvent {
     frame: u64,
@@ -64,7 +68,7 @@ pub struct Engine {
 
     /// Scratch the voices sum into, then the ABI copies out. Channel-major so each channel is
     /// contiguous — that is the layout the worklet's `output[ch]` arrays want.
-    scratch: Box<[[f32; MAX_BLOCK]; MAX_CHANNELS]>,
+    pub(crate) scratch: Box<[[f32; MAX_BLOCK]; MAX_CHANNELS]>,
 
     /// Staging buffer the host writes raw wavetable data into before `commit_table`.
     upload: Vec<f32>,
@@ -84,6 +88,8 @@ pub struct Engine {
 
     /// LYRA's amp stages: electric guitar amp + cab, tine piano preamp + stereo tremolo.
     lyra: LyraRack,
+    /// In-model microphones (micfield.rs, param block 3400).
+    mic: Box<crate::micfield::MicField>,
     /// TONOS sympathetic strings (sitar tarafs, sarangi, nyckelharpa…).
     tonos: TonosRack,
     /// ARCO's deep bodies (and the rest of the orchestra & guitar family's racks).
@@ -148,6 +154,7 @@ impl Engine {
             bajo: BajoRack::new(sr_real),
             aura: AuraRack::new(sr_real),
             lyra: LyraRack::new(sr_real),
+            mic: Box::new(crate::micfield::MicField::new(sr_real)),
             tonos: TonosRack::new(sr_real),
             orch: OrchRack::new(),
             volta: VoltaRack::new(sr_real),
@@ -946,6 +953,31 @@ impl Engine {
         self.scratch[c].as_mut_ptr()
     }
 
+    /// In-model mics: which engine is playing, its mic geometry and size. Off, or an engine
+    /// without a geometry, is BODY_NONE. Order follows the voices (SOMA, LYRA, family, CLAVIS).
+    fn mic_body(p: &crate::params::Params) -> (u8, f32, MicEngine) {
+        use crate::params::*;
+        if !crate::micfield::MicField::on(p) {
+            return (crate::micfield::BODY_NONE, 1.0, MicEngine::None);
+        }
+        if p.get(SOMA_BASE + SM_ENABLE) > 0.5 {
+            let (b, k) = crate::soma::SomaVoice::mic_body(p);
+            return (b, k, MicEngine::Soma);
+        }
+        if p.get(LYRA_BASE + LY_ENABLE) > 0.5 {
+            return (crate::lyra::LyraVoice::mic_body(p), 1.0, MicEngine::Lyra);
+        }
+        if crate::orch::kind_for(p) != crate::orch::KIND_NONE {
+            let (b, k) = crate::orch::mic_body(p);
+            return (b, k, MicEngine::Orch);
+        }
+        if ClavisRack::active(p) {
+            let (b, k) = ClavisRack::mic_body(p);
+            return (b, k, MicEngine::Clavis);
+        }
+        (crate::micfield::BODY_NONE, 1.0, MicEngine::None)
+    }
+
     pub fn render(&mut self, frames: usize) {
         let frames = frames.min(MAX_BLOCK);
         self.drain_events(frames);
@@ -1022,7 +1054,13 @@ impl Engine {
         if GravisRack::active(&self.params) && self.gravis.is_none() {
             self.gravis = Some(Box::new(GravisRack::new(self.sr)));
         }
-        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, fulgur, klasma, gravis, .. } = self;
+        // In-model mics: the active engine's body and size (same priority as the voices take).
+        let (mic_body, mic_scale, mic_engine) = Self::mic_body(&self.params);
+        let mic_live = crate::micfield::supported(mic_body);
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, fulgur, klasma, gravis, mic, .. } = self;
+        if mic_live {
+            mic.clear(frames);
+        }
         let mut active_cnt = 0u32;
         orch.clear_bus(frames);
         let mut clavis_bus = clavis.as_deref_mut().map(|r| {
@@ -1035,10 +1073,26 @@ impl Engine {
                 if let Some(k) = v.klasma.as_deref_mut() {
                     k.song_beats = beats;
                 }
-                v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus(), clavis_bus.as_deref_mut());
+                let taps = if mic_live { Some(&mut mic.taps) } else { None };
+                v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus(), clavis_bus.as_deref_mut(), taps);
             }
         }
-        orch.process(scratch, frames, nch, params, *sr);
+        if mic_live {
+            // The racks that add a body after the voices put it in the taps instead.
+            match mic_engine {
+                MicEngine::Clavis => {
+                    if let Some(cr) = clavis.as_deref_mut() {
+                        cr.process_taps(&mut mic.taps, frames, params);
+                    }
+                }
+                MicEngine::Orch => orch.process_taps(&mut mic.taps, frames, params, *sr),
+                _ => {}
+            }
+            mic.process(scratch, frames, nch, mic_body, mic_scale, params);
+        }
+        if !(mic_live && mic_engine == MicEngine::Orch) {
+            orch.process(scratch, frames, nch, params, *sr);
+        }
 
         let mut vp_cnt = 0.0f32;
         let mut vp_acc = [0.0f32; VOLTA_PROBE_COUNT];
@@ -1065,7 +1119,7 @@ impl Engine {
             volta.process(scratch, frames, nch, params, active_cnt);
         }
 
-        if ClavisRack::active(params) {
+        if ClavisRack::active(params) && !(mic_live && mic_engine == MicEngine::Clavis) {
             if let Some(cr) = clavis.as_deref_mut() {
                 cr.process(scratch, frames, nch, params);
             }

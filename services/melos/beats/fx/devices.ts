@@ -18,12 +18,13 @@ import { ConvolverSlot } from '../../gpu/ConvolverSlot';
 import { AIRWINDOWS, AIRWINDOWS_COMPILED, AirwindowsNode, airwindowsType, type AirwindowsGroup } from './airwindows';
 import { AW_RUST_GROUPS } from './airwindowsCatalog.generated';
 import { withRust, loadPressing, RUST_KINDS, type Pressing } from './rustFx';
+import { STUDIO_DEVICES } from './studioGear';
 import { TUBE_AMPS, TUBE_CABS, TUBE_MICS, TUBE_PEDALS, pct, tenths, tubeAmpName, tubeAmpToAmpRig, tubeCabName, tubeMicName, tubePedalName } from './tubeAmp';
 import { RigRackDevice, RIG_MACROS, bindRigCatalog } from './rigRack';
 import { rigPresets, DEFAULT_RIG } from './rigPresets';
 import { MODULAR_FX, registerPressingModules } from '../../instruments/modular/fxDevice';
 
-export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows' | 'modular';
+export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows' | 'modular' | 'studio';
 
 export interface FxParamSpec {
   key: string;
@@ -591,6 +592,12 @@ class TubeAmpFallback extends FxBase {
   }
   setParams(p: Record<string, number>): void { this.rig.setParams(tubeAmpToAmpRig(p)); }
   dispose(): void { this.rig.dispose(); super.dispose(); }
+}
+
+/** The Studio Collection runs on Rust only: until the worklet is in, the stand-in passes dry. */
+class StudioFallback extends FxBase {
+  constructor(ctx: BaseAudioContext) { super(ctx); this.input.connect(this.output); }
+  setParams(): void { /* dry */ }
 }
 
 /** No Web Audio pitch shifter: the stand-in passes the dry signal until the Rust device is in. */
@@ -2676,7 +2683,7 @@ class BoostDevice extends FxBase {
 const AW_GROUP_LABEL: Record<AirwindowsGroup, string> = {
   saturation: 'Saturation', tape: 'Tape', console: 'Console', dynamics: 'Dynamics', eq: 'Tone', space: 'Space', lofi: 'Lo-Fi',
 };
-const C = { eq: '#00DAF3', dynamics: '#FF8C00', saturation: '#D40055', stereo: '#D0BCFF', space: '#06D6A0', mod: '#B84DFF', dj: '#FF4B1C', repair: '#F59E0B', utility: '#8899aa', amp: '#E8A33D', airwindows: '#7FD1AE' };
+const C = { studio: '#C9A66B', eq: '#00DAF3', dynamics: '#FF8C00', saturation: '#D40055', stereo: '#D0BCFF', space: '#06D6A0', mod: '#B84DFF', dj: '#FF4B1C', repair: '#F59E0B', utility: '#8899aa', amp: '#E8A33D', airwindows: '#7FD1AE' };
 
 export const DEVICES: FxDescriptor[] = [
   {
@@ -3297,6 +3304,11 @@ export const DEVICES: FxDescriptor[] = [
     ],
     create: (ctx) => new BoostDevice(ctx),
   },
+  // The Studio Collection: vintage console, tape, outboard and the mic simulator (fx/studioGear.ts).
+  ...STUDIO_DEVICES.map((d): FxDescriptor => ({
+    type: d.type, label: d.label, category: 'studio', color: C.studio, blurb: d.blurb, params: d.params,
+    create: (ctx) => new StudioFallback(ctx),
+  })),
   // Airwindows (Chris Johnson, MIT) — in their own worklet; see fx/airwindows.ts.
   ...AIRWINDOWS.map((e): FxDescriptor => ({
     type: airwindowsType(e), label: e.name, category: 'airwindows', color: C.airwindows,

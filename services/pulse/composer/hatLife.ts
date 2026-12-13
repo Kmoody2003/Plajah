@@ -3,10 +3,11 @@
 // The groove templates write one hat pattern per genre, and played bar after bar it turns into a
 // metronome. This pass keeps the written pattern (the genre's identity) and plays it like a person:
 //
-//   • every 4-bar phrase gets its own accent shape (off-beat lift, driving, gallop, soft)
+//   • every 8-bar phrase gets its own accent shape (off-beat lift, driving, gallop, soft)
 //   • the level drifts slowly across 16 bars, the way a hand relaxes and digs back in
-//   • phrase ends vary: a skipped bar end, a 32nd roll, an open-hat release, or a push on the last 16th
-//   • inside long drops a bar sometimes thins to 8ths for air
+//   • 8-bar phrase ends get the song's own habit: an open-hat release, a push on the last 16th,
+//     or (at 16 bars) an even 32nd roll into the downbeat
+//   • inside long drops a bar now and then thins to 8ths for air
 //
 // Deterministic per track (bar + seed, never the device), and it never adds a hit in the last beat
 // before a section change, so the breath before a drop stays clean.
@@ -54,6 +55,9 @@ export function hatLife(
     list.push(h);
     byBar.set(bar, list);
   }
+  // This song's drummer habits: the 8-bar ending and the bigger 16-bar one.
+  const habits: Array<[Ending, Ending]> = [['open', 'roll'], ['push', 'open'], ['open', 'open'], ['push', 'roll']];
+  const [songSmall, songBig] = habits[Math.floor(hash(seed, 0, 9) * habits.length)];
   const remove = new Set<PulseDrumHit>();
   const add: PulseDrumHit[] = [];
 
@@ -61,7 +65,7 @@ export function hatLife(
     const sec = sectionOf(bar);
     if (!sec) continue;
     const barInSec = bar - sec.startBar;
-    const phrase = Math.floor(barInSec / 4);
+    const phrase = Math.floor(barInSec / 8); // one accent feel per 8-bar phrase
     const posInPhrase = barInSec % 4;
     if (posInPhrase === 0) report.phrases++;
     const shape = SHAPES[SHAPE_IDS[Math.floor(hash(seed, sec.startBar * 64 + phrase, 1) * SHAPE_IDS.length)]];
@@ -74,32 +78,31 @@ export function hatLife(
       h.vel = Math.max(0.06, Math.min(1, h.vel * shape[st % 4] * drift * lift * (0.94 + hash(seed, bar * 16 + st, 3) * 0.12)));
     }
 
-    // Air inside long drops: now and then a bar of 8ths only (the 16ths drop out).
-    const longDrop = (sec.section === 'drop' || sec.section === 'groove') && sec.bars >= 8;
-    if (longDrop && posInPhrase === 1 && hash(seed, bar, 4) < 0.16) {
+    // Air inside long drops: once in a while (bar 6 of a 16-bar run) the 16ths drop out for a bar.
+    const longDrop = (sec.section === 'drop' || sec.section === 'groove') && sec.bars >= 16;
+    if (longDrop && barInSec % 16 === 5 && hash(seed, bar, 4) < 0.25) {
       for (const h of list) if (h.drum === 'hatC' && stepOf(h) % 2 === 1) remove.add(h);
       report.thinned++;
     }
 
-    // Phrase endings.
-    if (posInPhrase !== 3 || sec.section === 'breakdown') continue;
-    const eightBar = barInSec % 8 === 7;
-    if (hash(seed, bar, 5) > (eightBar ? 0.85 : 0.5)) { report.endings.none++; continue; }
-    const pick = hash(seed, bar, 6);
-    const ending: Ending = pick < 0.28 ? 'skip' : pick < 0.55 ? 'roll' : pick < 0.8 ? 'open' : 'push';
+    // Phrase endings: only on the 8-bar line, the way a drummer marks a phrase. Each song has its
+    // own habit (one ending it plays at 8 bars, a bigger one at 16), so the endings sound like a
+    // player's choices, not dice. No "skip": a hole in the hats on beat 4 reads as a dropout.
+    if (barInSec % 8 !== 7 || sec.section === 'breakdown') continue;
+    const sixteen = barInSec % 16 === 15;
+    if (hash(seed, bar, 5) > (sixteen ? 0.8 : 0.45)) { report.endings.none++; continue; }
+    const ending: Ending = sixteen ? songBig : songSmall;
     const closed = list.filter((h) => h.drum === 'hatC');
     const t0 = bar * 4;
-    if (ending === 'skip') {
-      // Leave beat 4 nearly empty: one hat on the "and", the rest falls away.
-      for (const h of closed) { const st = stepOf(h); if (st >= 12 && st !== 14) remove.add(h); }
-    } else if (ending === 'roll') {
-      const base = closed.find((h) => stepOf(h) === 13) ?? closed.find((h) => stepOf(h) === 12);
-      if (base) {
-        for (let k = 1; k <= 5; k++) {
-          const beat = base.beat + k * 0.125;
-          if (beat >= t0 + 4 - 0.02 || nearEdge(beat)) break;
-          add.push({ beat, drum: 'hatC', vel: Math.min(1, base.vel * (0.6 + k * 0.09)) });
-        }
+    if (ending === 'roll') {
+      // An even 32nd roll over the last half beat, climbing into the downbeat.
+      for (const h of closed) if (stepOf(h) >= 14) remove.add(h);
+      const base = closed.find((h) => stepOf(h) === 12) ?? closed[closed.length - 1];
+      const v0 = base ? base.vel : 0.55;
+      for (let k = 0; k < 4; k++) {
+        const beat = t0 + 3.5 + k * 0.125;
+        if (nearEdge(beat)) break;
+        add.push({ beat, drum: 'hatC', vel: Math.min(1, v0 * (0.7 + k * 0.1)) });
       }
     } else if (ending === 'open') {
       const last = closed.find((h) => stepOf(h) === 14);
@@ -110,7 +113,7 @@ export function hatLife(
       }
     } else {
       const beat = t0 + 15 * 0.25;
-      if (!nearEdge(beat) && !closed.some((h) => stepOf(h) === 15)) add.push({ beat, drum: 'hatC', vel: 0.78 });
+      if (!nearEdge(beat) && !closed.some((h) => stepOf(h) === 15)) add.push({ beat, drum: 'hatC', vel: 0.72 });
     }
     report.endings[ending]++;
   }

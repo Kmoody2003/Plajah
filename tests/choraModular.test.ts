@@ -156,7 +156,7 @@ test('library levels: every instrument and effect sounds, nothing clips', () => 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function audioEngine(mod: WebAssembly.Module, e: Ensemble): { x: any; eng: number } {
   const x: any = new WebAssembly.Instance(mod, {}).exports;
-  assert.equal(x.pa_abi_version(), 28);
+  assert.equal(x.pa_abi_version(), 29);
   const eng = x.pa_create(SR);
   const blob = compileEnsemble(e);
   new Float32Array(x.memory.buffer, x.pa_upload_ptr(eng), blob.length).set(blob);
@@ -237,7 +237,7 @@ test('instrumentProcessor.worklet.js: modularLoad + ctxTime notes = scheduled no
   const e = INSTRUMENT_ENSEMBLES[1];
   const blob = compileEnsemble(e);
   const mk = () => {
-    const p = new Proc({ processorOptions: { module: audioMod, abi: 28 } });
+    const p = new Proc({ processorOptions: { module: audioMod, abi: 29 } });
     const posted: any[] = [];
     p.port.postMessage = (m: unknown) => posted.push(m);
     p.port.onmessage({ data: { type: 'modularLoad', data: blob } });
@@ -275,7 +275,7 @@ test('instrumentProcessor.worklet.js: modularLoad + ctxTime notes = scheduled no
 
 function fxRun(e: Ensemble, block: number, input: Float32Array): Float32Array {
   const x: any = new WebAssembly.Instance(fxMod, {}).exports;
-  assert.equal(x.fx_abi_version(), 8); // 7: rig rack tubeamp + pitch, 8: modular
+  assert.equal(x.fx_abi_version(), 10); // 7: rig rack tubeamp + pitch, 8: modular, 9: studio collection, 10: micsim In model
   assert.equal(x.fx_param_count(60), 11);
   const h = x.fx_create(60, SR);
   assert.ok(h);
