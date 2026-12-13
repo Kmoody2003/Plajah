@@ -133,6 +133,7 @@
     "lab:opus": "vite --config opus-lab.vite.config.mjs",
     "lab:jazz": "vite --config jazz-lab.vite.config.mjs",
     "test:jazz": "npx tsx --test tests/jazzChannel.test.ts",
+    "test:chora-handoff": "npx tsx --test tests/choraHandoff.test.ts tests/pulseRemix.test.ts",
     "test:academia-games": "npx tsx --test tests/academiaGames.test.ts",
     "typecheck:academia-games": "tsc -p tsconfig.academia-games.json --noEmit",
     "lab:academia-games": "vite --config academia-games-lab.vite.config.mjs",

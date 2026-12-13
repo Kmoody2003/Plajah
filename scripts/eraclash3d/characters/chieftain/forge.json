@@ -1,0 +1,70 @@
+{
+  "id": "chieftain",
+  "name": "Invader Chieftain",
+  "note": "The raiders' chieftain from the raider concept sheet (his look kept). Art: Magnific Nano Banana 3 turnaround and 4K portrait (2026-12-13, Kenne approved), prepared by forgePrepArt.py.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/chieftain-ref/front.png",
+    "facePortrait": "D:/Plajah Runtime/forge/chieftain-ref/hires/front_4x.jpg",
+    "turnaround": "D:/Plajah Runtime/forge/chieftain-ref/sheet.png",
+    "views": [
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  "body": {
+    "height": 1.94,
+    "build": 1.15,
+    "musculature": 0.75,
+    "weight": 0.35,
+    "age": 55
+  },
+  "head": {
+    "forward": 0.01,
+    "up": 0.006,
+    "scale": 1.06,
+    "width": 0.95,
+    "neck": 1.05
+  },
+  "kit": "raider-chieftain",
+  "hair": {
+    "style": "braids",
+    "count": 90,
+    "length": 0.12,
+    "frontPlaits": 0,
+    "crown": true
+  },
+  "beard": {
+    "style": "long",
+    "length": 0.2
+  },
+  "hold": {
+    "Right": "Right:fist",
+    "Left": "Left:relaxed"
+  },
+  "out": {
+    "character": "public/games/era-clash/3d/assets/characters/chieftain_v3.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/chieftain/kit"
+  },
+  "gates": {
+    "overall": 0.95,
+    "part": 0.8,
+    "head": 0.85
+  },
+  "look": {
+    "palette": {
+      "hair": "#8a8178",
+      "hairCards": "#9a9088",
+      "brigandine": "#3a2a22",
+      "quilt": "#38414e",
+      "fur": "#6a5a48",
+      "trousers": "#34352c",
+      "boots": "#3e2a1c",
+      "belt": "#3a2618",
+      "jerkin": "#4a3426"
+    }
+  },
+  "paint": {
+    "headSides": true
+  }
+}

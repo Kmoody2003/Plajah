@@ -13,18 +13,12 @@
 //     bar grid, BPM, and key — then swells and BEATMATCHES straight back into the shared drop
 //     on the exact downbeat!
 
-import { SCALES, snapToScale } from '../melos/theory';
+import { parseDirectProgression, type PulseProgression } from './harmony';
+import { castMomentVoice, type MomentRole } from './moments/casting';
+import { composeMomentForm, type HookNote, type MomentBand, type MomentFormId } from './moments/forms';
 import {
-  createUniqueMomentProgression,
-  placePcInRange,
-  voiceSmoothClubChord,
-  type PulseProgression,
-} from './harmony';
-import {
-  euclidean,
   fnv1a,
   mulberry32,
-  swungStepBeat,
   type PulseDrumHit,
   type PulseNoteEvent,
 } from './algorithms';
@@ -72,11 +66,21 @@ export interface UniqueMomentSpec {
   momentSeed: number;
   /** True when ephemeral entropy was mixed in (strictly unrepeatable, like Endless Hour Sola). */
   unrepeatable: boolean;
+  /** The musical idea of the moment (moments/forms.ts). */
+  form: MomentFormId;
+  /** What the band does under it (moments/bandTreatment.ts). */
+  band: MomentBand;
+  /** Semitones above the song's key the moment is written in (key-lift), else 0. */
+  keyLift: number;
   /** Which Plajah instrument performs the listener-only section. */
   soloist: SeatRecipe;
-  /** Borrowed modal-interchange harmony used exclusively during this section. */
+  /** The soloist's sounding range (MIDI). */
+  range: [number, number];
+  /** A new sound designed for the channel (moments/discoveries.ts). */
+  discovery: boolean;
+  /** Borrowed harmony used exclusively during this section (already in the lifted key). */
   progression: PulseProgression;
-  /** Phrase style for the soloist. */
+  /** Legacy phrase family, kept for the lab readout. */
   phraseStyle: DevicePulseImprint['phraseStyle'];
   /** Opening / closing copy following `sola.ts` `SOLA_COPY` restraint rules. */
   openLine: string;
@@ -164,10 +168,101 @@ export function mintEphemeralSalt(): number {
   return ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
 }
 
+/** What this screen heard in its last few moments (kept on the device only). */
+export interface RecentMoments {
+  forms: string[];
+  voices: string[];
+}
+
+const FORM_ROLES: Record<MomentFormId, MomentRole[]> = {
+  'solo-story': ['lyrical'],
+  'key-lift': ['lyrical', 'brass'],
+  'hook-echo': ['keys', 'mallet', 'pluck', 'lyrical'],
+  'call-response': ['lyrical'],
+  phase: ['mallet', 'pluck'],
+  hemiola: ['pluck', 'mallet', 'keys'],
+  'air-pocket': ['pad', 'choir'],
+  chorale: ['brass', 'choir'],
+  'glitch-edit': ['glitch'],
+  'bass-lead': ['bassLead'],
+};
+
+const FORM_WEIGHT: Record<MomentFormId, number> = {
+  'solo-story': 1, 'call-response': 1, 'hook-echo': 1, phase: 0.8, hemiola: 0.8,
+  'air-pocket': 0.8, chorale: 0.6, 'glitch-edit': 0.7, 'bass-lead': 0.7, 'key-lift': 0.7,
+};
+
+/** A whole last drop wants a moment with energy; the quiet ideas belong in a breakdown. */
+const CHORUS_FORMS: MomentFormId[] = ['solo-story', 'key-lift', 'call-response', 'hook-echo', 'glitch-edit', 'hemiola'];
+
+function bandFor(form: MomentFormId, shape: UniqueShape): MomentBand {
+  if (shape === 'chorus') return 'full';
+  const byForm: Record<MomentFormId, MomentBand> = {
+    'solo-story': 'groove-light', 'key-lift': 'groove-light', 'call-response': 'groove-light',
+    'hook-echo': 'air-half', phase: 'pulse', hemiola: 'pulse', 'air-pocket': 'air', chorale: 'air-half',
+    'glitch-edit': 'stutter', 'bass-lead': 'halftime',
+  };
+  const b = byForm[form];
+  // A verse keeps a beat under it.
+  if (shape === 'verse' && (b === 'air' || b === 'air-half')) return 'pulse';
+  return b;
+}
+
+const FORM_COPY: Record<MomentFormId, string> = {
+  'solo-story': 'A solo written for this screen',
+  'key-lift': 'A step up, just here',
+  'hook-echo': 'The hook, heard another way',
+  'call-response': 'The hook calls, a new voice answers',
+  phase: 'Two voices drifting apart',
+  hemiola: 'Three against four',
+  'air-pocket': 'The room breathes',
+  chorale: 'A chorale for one',
+  'glitch-edit': 'Cut up live, for you',
+  'bass-lead': 'The bass takes the solo',
+};
+
+const LEGACY_PHRASE: Record<MomentFormId, DevicePulseImprint['phraseStyle']> = {
+  'solo-story': 'lyrical-solo', 'key-lift': 'lyrical-solo', 'call-response': 'lyrical-solo', 'hook-echo': 'lyrical-solo',
+  phase: 'cascading-arp', hemiola: 'cascading-arp', 'air-pocket': 'choral-cloud', chorale: 'choral-cloud',
+  'glitch-edit': 'hypnotic-acid', 'bass-lead': 'hypnotic-acid',
+};
+
+// Borrowed and re-coloured harmony for the moment. Minor and major songs get their own sets.
+const MINOR_CHARTS = [
+  ['Private Lift', 'bVImaj9 | bVII9 | i9 | iv9'],
+  ['Lydian Mirror', 'bVImaj7 | bIIImaj9 | iv9 | v7'],
+  ['Velvet Turnaround', 'iv9 | bVII13 | bIIImaj9 | bVImaj7'],
+  ['Suspended Horizon', 'i9 | isus4 | bVImaj9 | bVII'],
+  ['Dorian Float', 'i9 | IV9 | i9 | IV9'],
+  ['Phrygian Edge', 'i9 | bIImaj7 | i9 | bVII'],
+  ['Andalusian Fall', 'i | bVII | bVImaj7 | V7'],
+  ['Relative Sun', 'bIIImaj9 | bVIImaj9 | bVImaj7 | bIIImaj9'],
+  ['Pedal Glow', 'i9 | bVImaj7/i | iv9/i | i9'],
+  ['Minor Plagal Rise', 'iv9 | i9 | bVImaj9 | bVII'],
+] as const;
+const MAJOR_CHARTS = [
+  ['Open Sky', 'Imaj9 | iii7 | vi9 | IVmaj9'],
+  ['Minor Plagal', 'IVmaj9 | iv9 | Imaj9 | Imaj9'],
+  ['Mixolydian Road', 'I | bVII | IV | I'],
+  ['Relative Shade', 'vi9 | IVmaj7 | Imaj9 | V'],
+  ['Lydian Lift', 'Imaj9 | II | Imaj9 | II'],
+  ['Borrowed Gold', 'Imaj9 | bVImaj7 | bVII9 | Imaj9'],
+  ['Soul Walk', 'ii9 | V13 | Imaj9 | vi9'],
+  ['Pedal Shine', 'Imaj9 | IV/I | ii9/I | Imaj9'],
+] as const;
+
+function momentProgression(keyPc: number, major: boolean, seed: number, stretch: number, base: PulseProgression): PulseProgression {
+  const charts = major ? MAJOR_CHARTS : MINOR_CHARTS;
+  const [name, chart] = charts[seed % charts.length];
+  const parsed = parseDirectProgression(chart, keyPc, 3, `unique-${seed >>> 0}`, name);
+  const prog = parsed ? { ...parsed, source: 'pulse-club' as const } : base;
+  if (stretch <= 1) return prog;
+  return { ...prog, chords: prog.chords.flatMap((c) => Array.from({ length: stretch }, () => c)) };
+}
+
 /**
- * Plan a Listener-Unique section inside a track.
- * Mixes the device imprint with the track seed (and optional ephemeral entropy) while staying
- * harmonically compatible with the track's key and style.
+ * Plan a Listener-Unique section inside a track: the form (an idea this screen has not just heard),
+ * the voice (cast from the ranked repertoire, never a recent one), its harmony and the band under it.
  */
 export function planUniqueMoment(opts: {
   deviceSeed: number;
@@ -175,50 +270,74 @@ export function planUniqueMoment(opts: {
   style: PulseStyleDef;
   baseProgression: PulseProgression;
   keyPc: number;
+  /** The song's scale id (major-family scales get the major chord set). */
+  scaleId?: string;
   /** Pass a fixed salt for deterministic tests, or omit / pass `mintEphemeralSalt()` for one-time-only live moments. */
   ephemeralSalt?: number;
   unrepeatable?: boolean;
+  /** What this screen heard lately; the moment avoids repeating it. */
+  recent?: RecentMoments;
 }): UniqueMomentSpec {
   const salt = opts.ephemeralSalt ?? 0;
   const momentSeed = fnv1a(`pulse:unique:${opts.deviceSeed >>> 0}:${opts.trackSeed >>> 0}:${salt >>> 0}`);
-  const imprint = buildDevicePulseImprint(opts.deviceSeed);
   const r = mulberry32(momentSeed);
+  const shape = uniqueShapeFor(momentSeed);
+  const band = (opts.style.mix ?? 'club') === 'band';
+  const recentForms = (opts.recent?.forms ?? []).slice(0, 3);
 
-  // 55% chance to use the device's signature soloist, 45% chance to feature the genre's custom uniqueSolo
-  const useDeviceVoice = r() < 0.55;
-  const soloist = useDeviceVoice ? imprint.signatureVoice : opts.style.seats.uniqueSolo;
-  const phraseStyle: DevicePulseImprint['phraseStyle'] = useDeviceVoice
-    ? imprint.phraseStyle
-    : soloist.engine === 'vela'
-      ? 'choral-cloud'
-      : soloist.engine === 'bajo'
-        ? 'hypnotic-acid'
-        : soloist.preset.includes('flute')
-          ? 'lyrical-solo'
-          : soloist.engine === 'volta' || soloist.engine === 'aura'
-            ? (opts.style.id === 'peak-techno' || opts.style.id === 'tech-house' ? 'hypnotic-acid' : 'lyrical-solo')
-            : 'cascading-arp';
+  const forms = (Object.keys(FORM_WEIGHT) as MomentFormId[]).filter((f) =>
+    (shape !== 'chorus' || CHORUS_FORMS.includes(f)) && !(band && f === 'glitch-edit') && !recentForms.includes(f));
+  const pool = forms.length ? forms : CHORUS_FORMS;
+  const total = pool.reduce((a, f) => a + FORM_WEIGHT[f], 0);
+  let x = r() * total;
+  let form = pool[pool.length - 1];
+  for (const f of pool) { x -= FORM_WEIGHT[f]; if (x <= 0) { form = f; break; } }
 
-  const progression = createUniqueMomentProgression(opts.baseProgression, opts.keyPc, momentSeed);
+  const keyLift = form === 'key-lift' ? [2, 2, 1, 5][Math.floor(r() * 4)] : 0;
+  const major = /major|ionian|lydian|mixolydian/.test(opts.scaleId ?? '');
+  const stretch = form === 'air-pocket' || form === 'chorale' ? 2 : 1;
+  const progression = momentProgression((opts.keyPc + keyLift) % 12, major, momentSeed, stretch, opts.baseProgression);
+
+  const inUse = Object.values(opts.style.seats).map((s) => s.preset);
+  const voice = castMomentVoice({ roles: FORM_ROLES[form], band, recent: opts.recent?.voices ?? [], rnd: r, inUse });
   const copy = PULSE_UNIQUE_COPY[momentSeed % PULSE_UNIQUE_COPY.length];
 
   return {
-    shape: uniqueShapeFor(momentSeed),
+    shape,
     momentSeed,
     unrepeatable: opts.unrepeatable ?? salt !== 0,
-    soloist,
+    form,
+    band: bandFor(form, shape),
+    keyLift,
+    soloist: voice.recipe,
+    range: voice.range,
+    discovery: Boolean(voice.discovery),
     progression,
-    phraseStyle,
+    phraseStyle: LEGACY_PHRASE[form],
     openLine: copy.open,
-    subLine: `${copy.sub} · ${soloist.credit}`,
+    subLine: `${FORM_COPY[form]} · ${voice.recipe.credit}`,
     closeLine: copy.close,
   };
 }
 
+/** The song's hook as heard before the moment: the busiest 8 bars of lead in the 16 before it. */
+export function hookBefore(notes: readonly PulseNoteEvent[], beforeBeat: number): HookNote[] {
+  const lead = notes.filter((n) => n.seat === 'lead' && n.beat < beforeBeat && n.beat >= beforeBeat - 64);
+  if (!lead.length) return [];
+  let best = beforeBeat - 32, bestN = -1;
+  for (let w = beforeBeat - 64; w <= beforeBeat - 32; w += 16) {
+    const n = lead.filter((x) => x.beat >= w && x.beat < w + 32).length;
+    if (n > bestN) { bestN = n; best = w; }
+  }
+  return lead.filter((x) => x.beat >= best && x.beat < best + 32)
+    .map((x) => ({ beat: x.beat - best, midi: x.midi, len: x.len, vel: x.vel }))
+    .sort((a, b) => a.beat - b.beat);
+}
+
 /**
- * Compose the bespoke MIDI solo + shimmering counter-percussion for a Listener-Unique section.
- * Runs inside `[startBar, startBar + bars)`, locked strictly to the shared track's BPM & key,
- * ending with a soaring resolution note that launches straight into the shared Build / Drop 2!
+ * Write the moment: the form's music for the soloist, in the moment's (possibly lifted) key, locked
+ * to the shared bar grid. `callback` = drop 2's closing bars, where the moment returns over the song.
+ * The band treatment is applied by the generator once the whole song is written.
  */
 export function composeUniqueMomentSection(opts: {
   spec: UniqueMomentSpec;
@@ -227,163 +346,30 @@ export function composeUniqueMomentSection(opts: {
   bars: number;
   keyPc: number;
   scaleId: string;
+  /** The song's hook before the moment (hookBefore). */
+  hook?: HookNote[];
+  callback?: boolean;
 }): { notes: PulseNoteEvent[]; hits: PulseDrumHit[] } {
-  const { spec, style, startBar, bars, keyPc, scaleId } = opts;
-  const notes: PulseNoteEvent[] = [];
-  const hits: PulseDrumHit[] = [];
-  const r = mulberry32(spec.momentSeed ^ 0x9e3779b9);
-  const sw = style.swing;
-
-  let prevChord: number[] | undefined;
-  const keyRootMidi = placePcInRange(keyPc, 60, 71);
-  const scaleIv =
-    (SCALES.find((s) => s.id === scaleId) ?? SCALES.find((s) => s.id === 'minor'))?.intervals ??
-    [0, 2, 3, 5, 7, 8, 10];
-  const iv7 = scaleIv.length >= 7 ? scaleIv : [0, 2, 3, 5, 7, 8, 10];
-  const degMidi = (base: number, deg: number): number => {
-    const oct = Math.floor(deg / iv7.length);
-    const idx = ((deg % iv7.length) + iv7.length) % iv7.length;
-    return base + oct * 12 + iv7[idx];
-  };
-
-  // Spacious, deeply emotional 4-bar soloist phrases (long singing notes & breath — ZERO cheesy busy scales!)
-  const LYRICAL_PHRASES: Array<Array<Array<[number, number, number]>>> = [
-    [
-      [[0, 4, 1.45], [8, 2, 1.35]],
-      [[0, 1, 1.95]],
-      [[0, 6, 1.45], [8, 4, 1.35]],
-      [[0, 2, 1.15], [8, 0, 1.75]],
-    ],
-    [
-      [[0, 0, 1.15], [6, 4, 1.55]],
-      [[2, 2, 1.85]],
-      [[0, 4, 1.15], [6, 7, 1.55]],
-      [[2, 4, 1.05], [8, 0, 1.65]],
-    ],
-  ];
-  const shape = spec.shape ?? 'breakdown';
-  // Inside a chorus the soloist is the lead of a full drop: it sits higher and louder.
-  const shapeVel = shape === 'chorus' ? 0.06 : 0;
-  const sparkleFrom = shape === 'breakdown' ? Math.floor(bars / 2) : shape === 'verse' ? 4 : 0;
-
-  for (let b = 0; b < bars; b++) {
-    const bar = startBar + b;
-    const t = bar * 4;
-    const chord = spec.progression.chords[b % spec.progression.chords.length];
-    const voicing = voiceSmoothClubChord(chord, 64, prevChord, { voices: 4, spread: true });
-    prevChord = voicing;
-    const progress = b / Math.max(1, bars - 1);
-    const barIn4 = b % 4;
-
-    if (spec.phraseStyle === 'choral-cloud') {
-      // Lush wide modal-interchange choir / resonant swells + singing soprano motif
-      for (const n of voicing) {
-        notes.push({
-          beat: t,
-          seat: 'unique',
-          midi: n,
-          vel: Math.min(0.92, 0.56 + 0.28 * progress),
-          len: 3.9,
-        });
-      }
-      const sopranoDeg = [4, 5, 7, 4][barIn4];
-      const topNote = Math.min(90, degMidi(keyRootMidi + 12, sopranoDeg));
-      notes.push({
-        beat: t + (barIn4 % 2 === 0 ? 1.0 : 0.5),
-        seat: 'unique',
-        midi: topNote,
-        vel: 0.62 + 0.22 * progress,
-        len: 2.4,
-      });
-    } else if (spec.phraseStyle === 'cascading-arp') {
-      // Smooth, structured 8th-note harmonic harp/bell arpeggio (NEVER random jumps!)
-      const arpSeq = [
-        voicing[0], voicing[1] ?? voicing[0] + 3, voicing[2] ?? voicing[0] + 7,
-        voicing[3] ?? voicing[0] + 10, voicing[0] + 12, voicing[2] ?? voicing[0] + 7,
-        voicing[1] ?? voicing[0] + 3, voicing[0] + 12,
-      ];
-      for (let e = 0; e < 8; e++) {
-        if (barIn4 === 3 && e >= 6) continue; // breathe cleanly before next 4-bar phrase
-        const midi = Math.min(92, arpSeq[e % arpSeq.length]);
-        notes.push({
-          beat: t + e * 0.5,
-          seat: 'unique',
-          midi,
-          vel: Math.min(0.92, 0.52 + 0.28 * progress + (e % 4 === 0 ? 0.10 : 0)),
-          len: 0.62,
-        });
-      }
-    } else if (spec.phraseStyle === 'hypnotic-acid') {
-      // Structured hypnotic acid / Buchla riff or Riddim Wobble solo (locked motif, NOT random jumps!)
-      const isWobbleSolo = spec.soloist.engine === 'bajo';
-      const root = placePcInRange(chord.rootPc, isWobbleSolo ? 36 : 52, isWobbleSolo ? 47 : 63);
-      const wobRates = [1.0, 0.5, 1 / 3, 0.25];
-      if (isWobbleSolo) {
-        for (const [s, len, rateIdx] of [[0, 1.4, 0], [6, 0.48, 2], [8, 1.0, 1], [12, 0.92, 3]] as const) {
-          const jump = s === 12 ? 12 : s === 6 ? 7 : 0;
-          const midi = snapToScale(root + jump, keyPc, scaleId);
-          notes.push({
-            beat: t + s * 0.25,
-            seat: 'unique',
-            midi: Math.max(33, Math.min(60, midi)),
-            vel: Math.min(0.98, 0.80 + progress * 0.16),
-            len,
-            accent: s === 0 || s === 12,
-            wobbleRate: wobRates[(rateIdx + b) % wobRates.length],
-          });
-        }
-      } else {
-        const acidBars: Array<Array<[number, number, boolean?]>> = [
-          [[0, 0], [3, 7, true], [6, 0], [8, 2], [12, 4, true], [14, 2]],
-          [[0, 0], [3, 7, true], [6, 3], [8, 2], [12, 0]],
-          [[0, 0], [3, 7, true], [6, 5], [8, 4], [12, 7, true], [14, 5]],
-          [[0, 4], [3, 2], [6, 1, true], [8, 0], [12, 4, true], [14, 2]],
-        ];
-        for (const [s, deg, slide] of acidBars[barIn4]) {
-          const midi = Math.max(48, Math.min(84, degMidi(root, deg)));
-          notes.push({
-            beat: t + swungStepBeat(s, sw),
-            seat: 'unique',
-            midi,
-            vel: Math.min(0.94, (s === 0 || slide ? 0.86 : 0.68) + progress * 0.08),
-            len: slide ? 0.34 : 0.22,
-            ...(slide ? { slide: true } : {}),
-            accent: s === 0 || Boolean(slide),
-          });
-        }
-      }
-    } else {
-      // 'lyrical-solo' — expressive, singing 4-bar sax / flute / CS-80 brass solo anchored to the key!
-      // Each 8-bar block alternates phrase and lifts its second half; a chorus peaks in its last 8.
-      const block = Math.floor(b / 8);
-      const chosenPhrase = LYRICAL_PHRASES[(spec.momentSeed + block) % LYRICAL_PHRASES.length];
-      const secondHalfLift = (b % 8) >= 4 || (shape === 'chorus' && b >= bars - 8) ? 12 : 0;
-      for (const [s, deg, len] of chosenPhrase[barIn4]) {
-        const midi = Math.max(60, Math.min(90, degMidi(keyRootMidi, deg) + secondHalfLift));
-        notes.push({
-          beat: t + swungStepBeat(s, sw),
-          seat: 'unique',
-          midi,
-          vel: Math.min(0.96, 0.64 + shapeVel + 0.24 * Math.sin(progress * Math.PI) + (s === 0 ? 0.08 : 0)),
-          len,
-        });
-      }
-    }
-
-    // Subtle bespoke percussive sparkle unique to this listener's break
-    if (b >= sparkleFrom) {
-      const sparkle = euclidean(3 + (spec.momentSeed % 3), 16, b % 4);
-      for (let s = 0; s < 16; s++) {
-        if (sparkle[s]) {
-          hits.push({
-            beat: t + swungStepBeat(s, sw),
-            drum: 'perc',
-            vel: 0.28 + 0.18 * progress,
-          });
-        }
-      }
-    }
-  }
-
-  return { notes, hits };
+  const { spec, style, startBar, bars, scaleId } = opts;
+  const callback = Boolean(opts.callback);
+  const lift = callback ? 0 : spec.keyLift ?? 0;
+  const chords = spec.progression.chords;
+  // A bass solo has no business over a full drop; it does not come back in the callback.
+  if (callback && spec.form === 'bass-lead') return { notes: [], hits: [] };
+  const range: [number, number] = spec.range ?? [60, 86];
+  const notes = composeMomentForm(spec.form ?? 'solo-story', {
+    startBar,
+    bars,
+    // The band reads the moment's chords by the song's absolute bar; the callback's are aligned from 0.
+    chordAt: (b) => { const i = callback ? b : startBar + b; return chords[((i % chords.length) + chords.length) % chords.length]; },
+    keyPc: (opts.keyPc + lift) % 12,
+    scaleId,
+    lo: range[0],
+    hi: range[1],
+    swing: style.swing,
+    seed: spec.momentSeed,
+    hook: opts.hook ?? [],
+    callback,
+  });
+  return { notes, hits: [] };
 }

@@ -10,7 +10,7 @@ import { PRO_PACK_MB, packCanMake, proPackConvert, proPackInstalled } from '../s
 import { sendTo, subscribeHandoffs, type MediaHandoff } from '../services/crossover/handoff';
 import { generateCaptions, type GenerateProgress } from '../services/crossover/generateCaptions';
 import { saveBlob, saveText } from '../services/crossover/save';
-import { frameToTc, normalizeForCompare, rateById, rateFromFps, readCaptions, type CaptionCue, type FrameRate } from '../services/crossover/captions';
+import { crossCheckCues, frameToTc, rateById, rateFromFps, readCaptions, type CaptionCue, type FrameRate, type LateCue } from '../services/crossover/captions';
 import PlayerStage, { type PlayerHandle } from './crossover/PlayerStage';
 import CaptionTimeline from './crossover/CaptionTimeline';
 import CaptionsPanel from './crossover/CaptionsPanel';
@@ -482,7 +482,7 @@ const CrossoverView: React.FC<Props> = ({ onBack, enabled = true }) => {
   // FFmpeg 8 has its own MCC reader and 608 decoder, unrelated to ours: a second opinion on the file.
   const independentCheck = useMemo(() => {
     if (!useNative) return undefined;
-    return async (name: string, text: string, cues: CaptionCue[], fileRate: FrameRate, _start: string) => {
+    return async (name: string, text: string, cues: CaptionCue[], fileRate: FrameRate, _start: string, late: LateCue[] = []) => {
       const invoke = (window as any).__plajahMediaEngine.invoke;
       const { path: inPath } = await invoke('crossover_temp_path', { name });
       await invoke('crossover_write_text', { path: inPath, text });
@@ -494,14 +494,18 @@ const CrossoverView: React.FC<Props> = ({ onBack, enabled = true }) => {
       }
       const cleaned = (await nativeReadText(outPath)).replace(/\{\\an\d\}/g, '').replace(/\\h/g, '');
       const back = readCaptions('check.srt', cleaned).cues;
-      const frame = fileRate.den / fileRate.num;
-      const bad = cues.filter((c, i) => {
-        const b = back[i];
-        return !b || normalizeForCompare(b.text) !== normalizeForCompare(c.text) || Math.abs(b.startSec - c.startSec - (back[0].startSec - cues[0].startSec)) > frame * 1.5;
-      });
-      return bad.length || back.length !== cues.length
-        ? { ok: false, message: `FFmpeg read ${back.length} of ${cues.length} captions, and ${bad.length} differ.` }
-        : { ok: true, message: `FFmpeg also reads all ${cues.length} captions, words and timing, within a frame.` };
+      // Pair by time, not by position: one merged or missing caption must not shift every later pair.
+      const r = crossCheckCues(cues, back, fileRate, late);
+      if (!r.missing && !r.extra && !r.textErrors && !r.offTime) {
+        return { ok: true, message: `FFmpeg also reads all ${cues.length} captions, words and timing, within a frame${late.length ? ' (late captions aside)' : ''}.` };
+      }
+      const parts = [
+        r.missing && `${r.missing} missing`,
+        r.extra && `${r.extra} extra`,
+        r.textErrors && `${r.textErrors} with different words`,
+        r.offTime && `${r.offTime} off by more than a frame`,
+      ].filter(Boolean);
+      return { ok: false, message: `FFmpeg read ${r.read} of ${cues.length} captions: ${parts.join(', ')}.` };
     };
   }, [useNative]);
 

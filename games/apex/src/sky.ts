@@ -396,5 +396,7 @@ export class Sky {
       this.birds.instanceMatrix.needsUpdate = true;
     }
   }
+  /** review hook: the WebGPU dome's uniforms and the cirrus layer */
+  debug(): { dome: Record<string, { value: unknown }> | null; cirrus: THREE.Mesh } { return { dome: this.tslSky?.debug ?? null, cirrus: this.cirrus }; }
   setVisible(v: boolean): void { this.dome.visible = v; this.cirrus.visible = v; if (!v) this.birds.visible = false; }
 }

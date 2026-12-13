@@ -30,6 +30,8 @@ export function envNorm(sec: number): number {
 
 const cache = new Map<string, Promise<AudioBuffer | null>>();
 const MAX = 24;
+/** The longest climb ONDA's envelopes can draw, less a margin. */
+const CLIMB_MAX = 11.5;
 
 function eventKey(track: PulseTrack, ev: PulseFxEvent, sr: number): string {
   return `${track.seed}|${track.style.id}|${ev.kind}|${ev.beat}|${ev.len}|${ev.intensity}|${sr}`;
@@ -51,15 +53,22 @@ async function renderEvent(track: PulseTrack, ev: PulseFxEvent, sr: number): Pro
     await inst.whenReady();
     inst.setTempo(track.bpm / 60);
     applyOndaPatch(inst, structuredClone(preset));
+    // ONDA's envelopes top out at 12 s (0.001 + 12·n³). A longer riser (a 31-beat build at 120 BPM is
+    // 15.5 s) used to peak at 12 s and then sit at full pitch, cutoff and noise until the drop, the
+    // "white-noise feedback build, like something ran away" Kenne heard (2026-12-11). So a long riser
+    // starts late: the note begins CLIMB_MAX before the drop and the climb still lands on it.
+    let onsetSec = 0;
     if (ev.kind === 'riser') {
-      // Climb lands on the drop: Env 2 (pitch/cutoff/morph) over the whole riser, amp a little faster.
-      inst.setParams([[env(1, E.ATTACK), envNorm(holdSec)], [env(0, E.ATTACK), envNorm(holdSec * 0.55)]]);
+      const climb = Math.min(holdSec, CLIMB_MAX);
+      onsetSec = holdSec - climb;
+      // Climb lands on the drop: Env 2 (pitch/cutoff/morph) over the whole climb, amp a little faster.
+      inst.setParams([[env(1, E.ATTACK), envNorm(climb)], [env(0, E.ATTACK), envNorm(climb * 0.55)]]);
     } else if (ev.kind === 'downlifter') {
-      inst.setParams([[env(1, E.DECAY), envNorm(holdSec)], [env(0, E.DECAY), envNorm(holdSec * 1.1)]]);
+      inst.setParams([[env(1, E.DECAY), envNorm(Math.min(holdSec, CLIMB_MAX))], [env(0, E.DECAY), envNorm(Math.min(holdSec * 1.1, CLIMB_MAX))]]);
     }
     inst.output.connect(off.destination);
     const midi = 12 * spec.octave + ((track.keyPc % 12) + 12) % 12;
-    const v = inst.scheduleNoteOn(midi, Math.max(0.4, Math.min(1, ev.intensity)), 0);
+    const v = inst.scheduleNoteOn(midi, Math.max(0.4, Math.min(1, ev.intensity)), Math.round(onsetSec * sr));
     inst.scheduleNoteOff(v, Math.round(holdSec * sr));
     await inst.flush();
     const buf = await off.startRendering();

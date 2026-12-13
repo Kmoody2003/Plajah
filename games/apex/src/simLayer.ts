@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { type GeneratedRoads, type SimData, type UserMapData, featuresToSim } from './sim/data';
-import { buildRoadGraph } from './sim/network';
+import { buildRoadGraph, type RoadInput } from './sim/network';
 import { type RailNetwork, layoutRail } from './sim/rail';
 import { type AirportLayout, layoutAirport, layoutHalcyon } from './sim/airport';
 import { CENTRE } from './sim/halcyon';
@@ -19,11 +19,11 @@ import { createTrafficLibraryMaterial, loadCarLibraryModels, type LibraryVehicle
  */
 export interface SimPlan { data: SimData; net: RailNetwork | null; L: AirportLayout | null; /** tall buildings (x, z): where they cluster is downtown */ tall?: [number, number][] }
 
-export function planSim(map: UserMapData | null, gen: GeneratedRoads, ground: (x: number, z: number) => number, tall?: [number, number][]): SimPlan {
+export function planSim(map: UserMapData | null, gen: GeneratedRoads, ground: (x: number, z: number) => number, tall?: [number, number][], /** designed roads the railway must bridge (the scenic highways): not driven by the sim */ fixedRoads?: RoadInput[]): SimPlan {
   const data = featuresToSim(map, gen);
   let net: RailNetwork | null = null, L: AirportLayout | null = null;
   try {
-    if (data.rails.length) net = layoutRail(data.rails, data.stations, ground, buildRoadGraph(data.roads));
+    if (data.rails.length) net = layoutRail(data.rails, data.stations, ground, buildRoadGraph(data.roads), fixedRoads?.length ? buildRoadGraph(fixedRoads) : null);
     // an airport drawn in the map editor, else Halcyon International (sim/halcyon.ts)
     const rw = data.airport.find((a) => a.kind === 'runway');
     if (rw) L = layoutAirport(data.airport, Math.max(ground((rw.pts[0][0] + rw.pts[1][0]) / 2, (rw.pts[0][1] + rw.pts[1][1]) / 2), 4));
@@ -60,13 +60,13 @@ export class SimLayer {
   private _col = new THREE.Color();
   private groundCache = new Float32Array(320 * 3); // [lastX, lastZ, cachedY] per slot
 
-  constructor(private plan: SimPlan, private o: { ground: (x: number, z: number) => number; carGround?: (x: number, z: number) => number; water: (x: number, z: number) => boolean; keepOut?: (x: number, z: number) => boolean; /** a road's footprint as built: no station building or freight shed on it */ buildingKeepOut?: (x: number, z: number) => boolean }) {
+  constructor(private plan: SimPlan, private o: { ground: (x: number, z: number) => number; carGround?: (x: number, z: number) => number; water: (x: number, z: number) => boolean; keepOut?: (x: number, z: number) => boolean; /** a road's footprint as built: no station building or freight shed on it */ buildingKeepOut?: (x: number, z: number) => boolean; roadDist?: (x: number, z: number) => number }) {
     this.group.name = 'sim-layer';
     const isMidGpuInit = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
     this.world = new SimWorld({ roads: plan.data.roads, zones: plan.data.zones, services: plan.data.services, rail: plan.net, airport: plan.L, water: o.water, maxCars: isMidGpuInit ? 72 : 240, downtown: plan.tall?.length ? denseArea(plan.tall) : undefined });
     this.junctions = buildIntersections(this.world.signals, this.world.graph, o.carGround ?? o.ground, o.keepOut);
     this.group.add(this.junctions.group);
-    this.rail = plan.net ? buildRailScenes({ net: plan.net, sim: this.world.trains, ground: o.ground, surface: o.carGround, keepOut: o.buildingKeepOut }) : null;
+    this.rail = plan.net ? buildRailScenes({ net: plan.net, sim: this.world.trains, ground: o.ground, surface: o.carGround, keepOut: o.buildingKeepOut, roadDist: o.roadDist }) : null;
     this.airport = plan.L ? buildAirportScenes({ L: plan.L, sim: this.world.air, ga: this.world.ga, ground: o.ground }) : null;
     if (typeof window !== 'undefined') (window as unknown as { apexAirport?: unknown }).apexAirport = { scenes: this.airport, sim: this.world.air, ga: this.world.ga };   // the dev console's handle on the airport
     if (this.rail) this.group.add(this.rail.group);

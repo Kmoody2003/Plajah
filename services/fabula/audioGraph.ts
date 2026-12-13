@@ -39,6 +39,8 @@ export const CLIP_AUDIO_DEFAULT: ClipAudio = { vol: 1, eq: [0, 0, 0, 0, 0], comp
 import { platformAudio } from '../mediaEngine/audioRuntime';
 import { isWindowsApp, listWindowsAudioDevices, selectWindowsAudioDevice } from '../windowsBridgeService';
 import { FxChainHost, softClipCurve, SpectraEQ, MasteringChain, type FxInstance, type SpectraState, type MasteringState } from './audioFx';
+import { ConvolverSlot } from '../melos/gpu/ConvolverSlot';
+import { ImmersiveBus, SpatialSource, spatialFromTrack, IMMERSIVE_DEFAULTS, type ImmersiveSettings } from '../audio/immersive/ImmersiveBus';
 let _ctx: AudioContext | null = null;
 export function getAudioCtx(): AudioContext | null {
   if (_ctx) return _ctx;
@@ -286,14 +288,15 @@ export function makeIR(ctx: BaseAudioContext, preset: ReverbPreset): AudioBuffer
   }
   return ir;
 }
-let _fx: { reverbSend: GainNode; conv: ConvolverNode; reverbWet: GainNode; delaySend: GainNode; delay: DelayNode; fb: GainNode; delayWet: GainNode; preset: ReverbPreset } | null = null;
+let _fx: { reverbSend: GainNode; conv: ConvolverSlot; reverbWet: GainNode; delaySend: GainNode; delay: DelayNode; fb: GainNode; delayWet: GainNode; preset: ReverbPreset } | null = null;
 function getFxBuses(ctx: AudioContext) {
   if (_fx) return _fx;
   const master = getMasterBus(ctx);
   const reverbSend = ctx.createGain();
-  const conv = ctx.createConvolver(); conv.normalize = true; conv.buffer = makeIR(ctx, 'hall');
+  // The long hall/cathedral tail moves to the GPU when it can (CPU fallback built in).
+  const conv = new ConvolverSlot(ctx); conv.normalize = true; conv.buffer = makeIR(ctx, 'hall');
   const reverbWet = ctx.createGain(); reverbWet.gain.value = 0.9;
-  reverbSend.connect(conv); conv.connect(reverbWet); reverbWet.connect(master.input);
+  reverbSend.connect(conv.input); conv.output.connect(reverbWet); reverbWet.connect(master.input);
   const delaySend = ctx.createGain();
   const delay = ctx.createDelay(2.0); delay.delayTime.value = 0.33;
   const fb = ctx.createGain(); fb.gain.value = 0.35;
@@ -375,6 +378,77 @@ export function getFxSends(): { reverbSend: GainNode; delaySend: GainNode } | nu
   return { reverbSend: fx.reverbSend, delaySend: fx.delaySend };
 }
 
+// ---- immersive (3D) mix: strips feed a SpatialSource → ImmersiveBus → master.input ----
+// When the master's immersive switch is on, every strip that would go straight to the master
+// goes into the sound field instead (its stereo pan becomes the azimuth); strips routed to a
+// group bus stay stereo. The bus decodes to headphones with a computed head and runs its room
+// tail on the GPU. Toggling or changing the order re-routes every live strip at once.
+let _imm: { bus: ImmersiveBus; gen: number; order: number } | null = null;
+let _immGen = 0;
+interface StripRoute { out: AudioNode; pan: StereoPannerNode | null; ts: any; stereo: () => AudioNode | null; dest: AudioNode | null; spatial: SpatialSource | null; gen: number }
+const _strips = new Map<object, StripRoute>();
+
+function reroute(r: StripRoute) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const grouped = groupIndex(r.ts?.group) >= 0;
+  let want: AudioNode | null;
+  if (_imm && !grouped) {
+    if (!r.spatial || r.gen !== _imm.gen) { r.spatial = new SpatialSource(ctx, _imm.bus, spatialFromTrack(r.ts)); r.gen = _imm.gen; }
+    else r.spatial.set(spatialFromTrack(r.ts));
+    want = r.spatial.input;
+    if (r.pan) r.pan.pan.value = 0;
+  } else {
+    want = r.stereo();
+    if (r.pan) r.pan.pan.value = clamp(r.ts?.pan || 0, -1, 1);
+  }
+  if (want && want !== r.dest) {
+    const old = r.dest;
+    try { r.out.connect(want); } catch { return; }
+    if (old) { try { r.out.disconnect(old); } catch { /* */ } }
+    r.dest = want;
+  }
+  if (r.spatial && r.dest !== r.spatial.input) { r.spatial.dispose(); r.spatial = null; }
+}
+
+/** Connect a strip's post-fader output to the stereo master/group or the 3D field, per `ts`. */
+export function routeStrip(owner: object, out: AudioNode, pan: StereoPannerNode | null, ts: any, stereo: () => AudioNode | null) {
+  let r = _strips.get(owner);
+  if (!r) { r = { out, pan, ts, stereo, dest: null, spatial: null, gen: -1 }; _strips.set(owner, r); }
+  r.ts = ts; r.stereo = stereo;
+  reroute(r);
+}
+/** Tell the router a strip already feeds `dest` (its initial wiring). */
+export function adoptStripDest(owner: object, out: AudioNode, pan: StereoPannerNode | null, dest: AudioNode, stereo: () => AudioNode | null) {
+  if (!_strips.has(owner)) _strips.set(owner, { out, pan, ts: {}, stereo, dest, spatial: null, gen: -1 });
+}
+
+/** Master immersive switch, order and room. Live strips move in or out of the field at once. */
+export function setImmersive(s: ImmersiveSettings | null | undefined) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const on = !!s?.on;
+  const order = s?.order || IMMERSIVE_DEFAULTS.order;
+  if (_imm && (!on || _imm.order !== order)) {
+    const old = _imm.bus;
+    _imm = null;
+    _strips.forEach(reroute);
+    try { old.output.disconnect(); } catch { /* */ }
+    old.dispose();
+  }
+  if (on && !_imm) {
+    const bus = new ImmersiveBus(ctx, order);
+    bus.output.connect(getMasterBus(ctx).input);
+    _imm = { bus, gen: ++_immGen, order };
+    _strips.forEach(reroute);
+  }
+  if (_imm) void _imm.bus.setRoom(s?.room || IMMERSIVE_DEFAULTS.room, s?.wet ?? IMMERSIVE_DEFAULTS.wet);
+}
+/** Where the 3D room tail runs, for the console readout. */
+export function immersiveInfo(): { on: boolean; roomPath: 'gpu' | 'cpu' | 'off' } {
+  return { on: !!_imm, roomPath: _imm ? _imm.bus.roomPath : 'off' };
+}
+
 export function attachAudioGraph(el: HTMLMediaElement): Graph | null {
   if (graphs.has(el)) return graphs.get(el) || null;
   const ctx = getAudioCtx();
@@ -403,6 +477,7 @@ export function attachAudioGraph(el: HTMLMediaElement): Graph | null {
   const tail: AudioNode[] = [insertHost.output, ...(pan ? [pan] : []), gain, analyser, master.input];
   try { for (let i = 0; i < chain.length - 1; i++) chain[i].connect(chain[i + 1]); for (let i = 0; i < tail.length - 1; i++) tail[i].connect(tail[i + 1]); }
   catch { try { source.connect(master.input); } catch { /* last resort — still audible */ } }
+  adoptStripDest(el, analyser, pan, master.input, () => master.input);
   // Post-fader aux sends (tapped after the fader `gain`, before the analyser) → shared FX buses.
   const sendR = ctx.createGain(); sendR.gain.value = 0; gain.connect(sendR); sendR.connect(fx.reverbSend);
   const sendD = ctx.createGain(); sendD.gain.value = 0; gain.connect(sendD); sendD.connect(fx.delaySend);
@@ -416,7 +491,8 @@ export function attachAudioGraph(el: HTMLMediaElement): Graph | null {
       applyBand(clipEq, clip?.eq); applyComp(clipComp, clipMk, clip?.comp);
       applyBand(trackEq, track?.eq); applyComp(trackComp, trackMk, track?.comp);
       insertHost.setChain(Array.isArray(track?.inserts) ? track.inserts : []);
-      if (pan) pan.pan.value = clamp(track?.pan || 0, -1, 1);
+      // Media strips always went to the master (no group routing): keep that, minus the group.
+      routeStrip(el, analyser, pan, { ...(track || {}), group: undefined }, () => master.input);
       const cv = clip?.vol == null ? 1 : clip.vol;
       const tv = track?.vol == null ? 1 : track.vol;
       const muted = !!track?.mute;

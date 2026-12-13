@@ -3,6 +3,9 @@
 use crate::aura::AuraRack;
 use crate::clavis::ClavisRack;
 use crate::elektra::ElektraRack;
+use crate::fulgur::FulgurRack;
+use crate::klasma::KlasmaRack;
+use crate::gravis::GravisRack;
 use crate::diffuser::{Diffuser, VeilSpec};
 use crate::bajo::BajoRack;
 use crate::lyra::LyraRack;
@@ -31,6 +34,10 @@ pub const MAX_EVENTS: usize = 16384;
 /// milliseconds early and let the block-relative offset place it; an OfflineAudioContext renders
 /// faster than messages arrive, so every note has to be queued *before* `startRendering()` and
 /// then fired by the engine's own frame counter.
+/// The engine whose voices feed the in-model mics.
+#[derive(Clone, Copy, PartialEq)]
+enum MicEngine { None, Soma, Lyra, Orch, Clavis }
+
 #[derive(Clone, Copy)]
 struct ScheduledEvent {
     frame: u64,
@@ -52,7 +59,7 @@ pub struct Engine {
     pub sr: f32,
     pub params: Params,
     pub matrix: ModMatrix,
-    voices: Vec<Voice>,
+    pub(crate) voices: Vec<Voice>,
     lfos: [Lfo; NUM_LFO],
     tables: Vec<WaveTable>,
     samples: SampleBank,
@@ -61,7 +68,7 @@ pub struct Engine {
 
     /// Scratch the voices sum into, then the ABI copies out. Channel-major so each channel is
     /// contiguous — that is the layout the worklet's `output[ch]` arrays want.
-    scratch: Box<[[f32; MAX_BLOCK]; MAX_CHANNELS]>,
+    pub(crate) scratch: Box<[[f32; MAX_BLOCK]; MAX_CHANNELS]>,
 
     /// Staging buffer the host writes raw wavetable data into before `commit_table`.
     upload: Vec<f32>,
@@ -81,6 +88,8 @@ pub struct Engine {
 
     /// LYRA's amp stages: electric guitar amp + cab, tine piano preamp + stereo tremolo.
     lyra: LyraRack,
+    /// In-model microphones (micfield.rs, param block 3400).
+    mic: Box<crate::micfield::MicField>,
     /// TONOS sympathetic strings (sitar tarafs, sarangi, nyckelharpa…).
     tonos: TonosRack,
     /// ARCO's deep bodies (and the rest of the orchestra & guitar family's racks).
@@ -91,6 +100,14 @@ pub struct Engine {
     clavis: Option<Box<ClavisRack>>,
     /// ELEKTRA's Baxandall EQ, envelope Auto-Wah, 4-stage optical phaser, BBD chorus, amp/cab & Suitcase autopan (lazy).
     elektra: Option<Box<ElektraRack>>,
+    pub(crate) fulgur: Option<Box<FulgurRack>>,
+    /// KLASMA's bus rack (multiband up/down compression, width, bass mono, clipper).
+    klasma: Option<Box<KlasmaRack>>,
+    /// GRAVIS's pickup circuit, active preamp, compressor, drive, bass amp and cabinet (lazy).
+    gravis: Option<Box<GravisRack>>,
+    /// A Chora Modular ensemble (pa_modular_load). While one is loaded it IS the instrument:
+    /// notes, macros, wheel, bend and the transport go to the graph and nothing else renders.
+    modular: Option<Box<plajah_modular::Graph>>,
 
     events: Vec<ScheduledEvent>,
     events_dirty: bool,
@@ -120,10 +137,15 @@ impl Engine {
             v.init_sr(sr_real, seed);
             voices.push(v);
         }
+        // Every slot starts as the same placeholder sine. Building its mip pyramid takes an FFT
+        // per level, and doing that sixteen times was most of an engine's 70–100 ms start-up,
+        // which in a worklet stalls the whole audio thread. Build it once and copy it.
         let mut tables = Vec::with_capacity(MAX_TABLES);
-        for _ in 0..MAX_TABLES {
-            tables.push(WaveTable::empty());
+        let blank = WaveTable::empty();
+        for _ in 1..MAX_TABLES {
+            tables.push(blank.clone());
         }
+        tables.push(blank);
         Self {
             sr: sr_real,
             params: Params::new(),
@@ -132,11 +154,16 @@ impl Engine {
             bajo: BajoRack::new(sr_real),
             aura: AuraRack::new(sr_real),
             lyra: LyraRack::new(sr_real),
+            mic: Box::new(crate::micfield::MicField::new(sr_real)),
             tonos: TonosRack::new(sr_real),
             orch: OrchRack::new(),
             volta: VoltaRack::new(sr_real),
             clavis: None,
             elektra: None,
+            fulgur: None,
+            klasma: None,
+            gravis: None,
+            modular: None,
             voices,
             lfos: [Lfo::default(); NUM_LFO],
             tables,
@@ -165,6 +192,39 @@ impl Engine {
     }
     pub fn upload_capacity(&self) -> usize {
         self.upload.len()
+    }
+
+    /// Load a Chora Modular ensemble blob from `upload[..len]` (0 unloads). On a bad blob the
+    /// previous graph stays and this returns false.
+    pub fn load_modular(&mut self, len: usize) -> bool {
+        if len == 0 {
+            self.modular = None;
+            return true;
+        }
+        if len > self.upload.len() {
+            return false;
+        }
+        match plajah_modular::Graph::from_floats(&self.upload[..len], self.sr, None) {
+            Ok(mut g) => {
+                g.reset_transport(self.frame_counter);
+                g.set_tempo(self.beats_per_sec * 60.0);
+                g.set_mod_wheel(self.mod_wheel);
+                g.set_bend(self.global_bend);
+                for v in self.voices.iter_mut() {
+                    v.kill();
+                }
+                self.modular = Some(Box::new(g));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// One module parameter of the loaded ensemble (the patch canvas turning a knob).
+    pub fn modular_param(&mut self, module: usize, index: usize, value: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_param(module, index, value);
+        }
     }
 
     /// Build mip pyramids for a slot from whatever the host staged in `upload`.
@@ -279,8 +339,9 @@ impl Engine {
         voice.trigger(crate::voice::midi_to_hz(note), vel.clamp(0.0, 1.0), &self.params, &mut rng);
         self.excite.clear();
         self.excite.resize(frames * 2, 0.0);
+        voice.prepare_block(&self.params, 1.0, 0.0);
         for i in 0..frames {
-            voice.render_sample(&self.params, 1.0, 0.0, &mut rng);
+            voice.render_sample(&mut rng);
             self.excite[i] = voice.last_exciter_force;
             self.excite[frames + i] = voice.last_cloud;
         }
@@ -302,6 +363,9 @@ impl Engine {
     }
 
     pub fn set_macro(&mut self, i: usize, v: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_macro(i, v);
+        }
         if i < 8 {
             self.macros[i] = v.clamp(0.0, 1.0);
             self.params.set(MACRO_BASE + i as u32, self.macros[i]);
@@ -309,9 +373,15 @@ impl Engine {
     }
 
     pub fn set_mod_wheel(&mut self, v: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_mod_wheel(v);
+        }
         self.mod_wheel = v.clamp(0.0, 1.0);
     }
     pub fn set_global_bend(&mut self, v: f32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.set_bend(v);
+        }
         self.global_bend = v.clamp(-1.0, 1.0);
     }
 
@@ -346,6 +416,18 @@ impl Engine {
             self.ensure_chorus();
         } else if id == ELEKTRA_BASE + EL_ENABLE && value > 0.5 {
             self.ensure_elektra();
+        } else if id == FULGUR_BASE + FG_ENABLE && value > 0.5 {
+            self.ensure_fulgur();
+        } else if id == KLASMA_BASE + KL_ENABLE && value > 0.5 {
+            self.ensure_klasma();
+        } else if id == GRAVIS_BASE + GV_ENABLE && value > 0.5 {
+            let sr = self.sr;
+            for v in self.voices.iter_mut() {
+                v.ensure_gravis(sr);
+            }
+            if self.gravis.is_none() {
+                self.gravis = Some(Box::new(GravisRack::new(sr)));
+            }
         }
     }
 
@@ -382,6 +464,26 @@ impl Engine {
         let sr = self.sr;
         for v in self.voices.iter_mut() {
             v.ensure_chorus(sr);
+        }
+    }
+
+    fn ensure_fulgur(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_fulgur(sr);
+        }
+        if self.fulgur.is_none() {
+            self.fulgur = Some(Box::new(FulgurRack::new(sr)));
+        }
+    }
+
+    fn ensure_klasma(&mut self) {
+        let sr = self.sr;
+        for v in self.voices.iter_mut() {
+            v.ensure_klasma(sr);
+        }
+        if self.klasma.is_none() {
+            self.klasma = Some(Box::new(KlasmaRack::new(sr)));
         }
     }
 
@@ -453,6 +555,10 @@ impl Engine {
     }
 
     pub fn note_on(&mut self, note: f32, vel: f32, voice_id: u32, frame_offset: u32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.note_on(note, vel, voice_id, frame_offset);
+            return;
+        }
         let mono = self.params.get(P_VOICE_MODE) > 0.5;
         let legato = self.params.get(P_VOICE_MODE) > 1.5;
         self.age_counter += 1;
@@ -543,6 +649,45 @@ impl Engine {
             }
         }
 
+        if self.params.get(KLASMA_BASE + KL_ENABLE) > 0.5 && self.params.get(KLASMA_BASE + KL_MONO) > 0.5 {
+            if let Some(v) = self.voices.iter_mut().find(|v| v.is_klasma() && !v.released) {
+                v.velocity = vel.clamp(0.0, 1.0);
+                v.voice_id = voice_id;
+                v.klasma_slur(note, vel);
+                return;
+            }
+            for v in self.voices.iter_mut() {
+                if v.is_klasma() {
+                    v.note_off();
+                }
+            }
+        }
+        // GRAVIS: one note per string. A note into the string already sounding is a hammer-on,
+        // pull-off or slide when legato is on and that note is held; otherwise the new pluck stops
+        // the old note (notes on other strings ring on until released).
+        if self.params.get(GRAVIS_BASE + GV_ENABLE) > 0.5 {
+            let s = crate::gravis::string_for(note, &self.params);
+            let legato = self.params.get(GRAVIS_BASE + GV_LEGATO) > 0.5;
+            let min_age = (self.sr * 0.04) as u32;
+            if legato {
+                let mut held = self.voices.iter_mut().filter_map(|v| v.gravis_held().map(|t| (t, v)));
+                if let (Some((t, v)), None) = (held.next(), held.next()) {
+                    let same = v.gravis_string() == Some(s);
+                    if t > min_age && (same || (note - v.note).abs() <= 7.0) && v.gravis_slur(note, vel) {
+                        v.note = note;
+                        v.velocity = vel.clamp(0.0, 1.0);
+                        v.voice_id = voice_id;
+                        return;
+                    }
+                }
+            }
+            for v in self.voices.iter_mut() {
+                if v.gravis_string() == Some(s) {
+                    v.gravis_choke();
+                }
+            }
+        }
+
         if self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 {
             let vmode = self.params.get(VOLTA_BASE + VL_VOICE_MODE).round() as u32;
             if vmode == 2 {
@@ -561,7 +706,10 @@ impl Engine {
                 }
             }
         }
-        let glide_from = if self.params.get(P_GLIDE) > 0.0005 || (self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 && self.params.get(VOLTA_BASE + VL_GLIDE) > 0.0005) {
+        let glide_from = if self.params.get(P_GLIDE) > 0.0005
+            || (self.params.get(VOLTA_BASE + VL_ENABLE) > 0.5 && self.params.get(VOLTA_BASE + VL_GLIDE) > 0.0005)
+            || (self.params.get(KLASMA_BASE + KL_ENABLE) > 0.5 && self.params.get(KLASMA_BASE + KL_GLIDE) > 0.0005)
+        {
             self.voices.iter().find(|v| v.active).map(|v| v.note)
         } else {
             None
@@ -636,6 +784,10 @@ impl Engine {
     }
 
     pub fn note_off(&mut self, voice_id: u32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.note_off(voice_id, 0);
+            return;
+        }
         for v in self.voices.iter_mut() {
             if v.active && v.voice_id == voice_id && !v.released {
                 v.note_off();
@@ -643,7 +795,20 @@ impl Engine {
         }
     }
 
+    /// Note-off `offset` frames into the next block: sample-accurate for a modular ensemble
+    /// (whose output must not depend on block size); the voice engine releases at the block start.
+    pub fn note_off_offset(&mut self, voice_id: u32, offset: u32) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.note_off(voice_id, offset);
+            return;
+        }
+        self.note_off(voice_id);
+    }
+
     pub fn all_notes_off(&mut self, hard: bool) {
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.all_notes_off(hard);
+        }
         for v in self.voices.iter_mut() {
             if hard {
                 v.kill();
@@ -668,10 +833,22 @@ impl Engine {
             if let Some(e) = self.elektra.as_deref_mut() {
                 e.clear();
             }
+            if let Some(g) = self.fulgur.as_deref_mut() {
+                g.clear();
+            }
+            if let Some(k) = self.klasma.as_deref_mut() {
+                k.clear();
+            }
+            if let Some(g) = self.gravis.as_deref_mut() {
+                g.clear();
+            }
         }
     }
 
     pub fn active_voices(&self) -> u32 {
+        if let Some(g) = self.modular.as_deref() {
+            return g.active_voices();
+        }
         self.voices.iter().filter(|v| v.active).count() as u32
     }
 
@@ -728,6 +905,9 @@ impl Engine {
     /// Rewind the engine's own clock. Called once before an offline render.
     pub fn reset_transport(&mut self, frame: f64) {
         self.frame_counter = frame.max(0.0) as u64;
+        if let Some(g) = self.modular.as_deref_mut() {
+            g.reset_transport(self.frame_counter);
+        }
     }
 
     /// Fire every queued event landing inside this block, converting absolute frames to the
@@ -759,7 +939,7 @@ impl Engine {
             } else if ev.on {
                 self.note_on(ev.note, ev.velocity, ev.voice_id, offset);
             } else {
-                self.note_off(ev.voice_id);
+                self.note_off_offset(ev.voice_id, offset);
             }
             consumed = i + 1;
         }
@@ -773,12 +953,46 @@ impl Engine {
         self.scratch[c].as_mut_ptr()
     }
 
+    /// In-model mics: which engine is playing, its mic geometry and size. Off, or an engine
+    /// without a geometry, is BODY_NONE. Order follows the voices (SOMA, LYRA, family, CLAVIS).
+    fn mic_body(p: &crate::params::Params) -> (u8, f32, MicEngine) {
+        use crate::params::*;
+        if !crate::micfield::MicField::on(p) {
+            return (crate::micfield::BODY_NONE, 1.0, MicEngine::None);
+        }
+        if p.get(SOMA_BASE + SM_ENABLE) > 0.5 {
+            let (b, k) = crate::soma::SomaVoice::mic_body(p);
+            return (b, k, MicEngine::Soma);
+        }
+        if p.get(LYRA_BASE + LY_ENABLE) > 0.5 {
+            return (crate::lyra::LyraVoice::mic_body(p), 1.0, MicEngine::Lyra);
+        }
+        if crate::orch::kind_for(p) != crate::orch::KIND_NONE {
+            let (b, k) = crate::orch::mic_body(p);
+            return (b, k, MicEngine::Orch);
+        }
+        if ClavisRack::active(p) {
+            let (b, k) = ClavisRack::mic_body(p);
+            return (b, k, MicEngine::Clavis);
+        }
+        (crate::micfield::BODY_NONE, 1.0, MicEngine::None)
+    }
+
     pub fn render(&mut self, frames: usize) {
         let frames = frames.min(MAX_BLOCK);
         self.drain_events(frames);
         let nch = self.layout.channels();
         for c in 0..nch {
             self.scratch[c][..frames].fill(0.0);
+        }
+
+        if let Some(g) = self.modular.as_deref_mut() {
+            // A Chora Modular ensemble: the graph is the whole instrument (stereo out).
+            g.set_tempo(self.beats_per_sec * 60.0);
+            let (l, rest) = self.scratch.split_at_mut(1);
+            g.render(&[], &[], &mut l[0][..frames], &mut rest[0][..frames]);
+            self.frame_counter += frames as u64;
+            return;
         }
 
         // Idle skip. With no voice sounding and the output silent for half a second, every tail
@@ -831,7 +1045,22 @@ impl Engine {
         if ElektraRack::active(&self.params) && self.elektra.is_none() {
             self.elektra = Some(Box::new(ElektraRack::new(self.sr)));
         }
-        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, .. } = self;
+        if FulgurRack::active(&self.params) && self.fulgur.is_none() {
+            self.fulgur = Some(Box::new(FulgurRack::new(self.sr)));
+        }
+        if KlasmaRack::active(&self.params) && self.klasma.is_none() {
+            self.ensure_klasma();
+        }
+        if GravisRack::active(&self.params) && self.gravis.is_none() {
+            self.gravis = Some(Box::new(GravisRack::new(self.sr)));
+        }
+        // In-model mics: the active engine's body and size (same priority as the voices take).
+        let (mic_body, mic_scale, mic_engine) = Self::mic_body(&self.params);
+        let mic_live = crate::micfield::supported(mic_body);
+        let Engine { voices, lfos, scratch, params, matrix, tables, samples, sr, layout, position, veil, bajo, aura, lyra, tonos, orch, volta, clavis, elektra, fulgur, klasma, gravis, mic, .. } = self;
+        if mic_live {
+            mic.clear(frames);
+        }
         let mut active_cnt = 0u32;
         orch.clear_bus(frames);
         let mut clavis_bus = clavis.as_deref_mut().map(|r| {
@@ -841,10 +1070,29 @@ impl Engine {
         for v in voices.iter_mut() {
             if v.active {
                 active_cnt += 1;
-                v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus(), clavis_bus.as_deref_mut());
+                if let Some(k) = v.klasma.as_deref_mut() {
+                    k.song_beats = beats;
+                }
+                let taps = if mic_live { Some(&mut mic.taps) } else { None };
+                v.render(scratch, frames, params, matrix, &globals, lfos, bps, tables, samples, *sr, *layout, *position, &wf, orch.bus(), clavis_bus.as_deref_mut(), taps);
             }
         }
-        orch.process(scratch, frames, nch, params, *sr);
+        if mic_live {
+            // The racks that add a body after the voices put it in the taps instead.
+            match mic_engine {
+                MicEngine::Clavis => {
+                    if let Some(cr) = clavis.as_deref_mut() {
+                        cr.process_taps(&mut mic.taps, frames, params);
+                    }
+                }
+                MicEngine::Orch => orch.process_taps(&mut mic.taps, frames, params, *sr),
+                _ => {}
+            }
+            mic.process(scratch, frames, nch, mic_body, mic_scale, params);
+        }
+        if !(mic_live && mic_engine == MicEngine::Orch) {
+            orch.process(scratch, frames, nch, params, *sr);
+        }
 
         let mut vp_cnt = 0.0f32;
         let mut vp_acc = [0.0f32; VOLTA_PROBE_COUNT];
@@ -871,7 +1119,7 @@ impl Engine {
             volta.process(scratch, frames, nch, params, active_cnt);
         }
 
-        if ClavisRack::active(params) {
+        if ClavisRack::active(params) && !(mic_live && mic_engine == MicEngine::Clavis) {
             if let Some(cr) = clavis.as_deref_mut() {
                 cr.process(scratch, frames, nch, params);
             }
@@ -879,6 +1127,21 @@ impl Engine {
         if ElektraRack::active(params) {
             if let Some(er) = elektra.as_deref_mut() {
                 er.process(scratch, frames, nch, params);
+            }
+        }
+        if FulgurRack::active(params) {
+            if let Some(fr) = fulgur.as_deref_mut() {
+                fr.process(scratch, frames, nch, params);
+            }
+        }
+        if KlasmaRack::active(params) {
+            if let Some(kr) = klasma.as_deref_mut() {
+                kr.process(scratch, frames, nch, params, bps, beats);
+            }
+        }
+        if GravisRack::active(params) {
+            if let Some(gr) = gravis.as_deref_mut() {
+                gr.process(scratch, frames, nch, params);
             }
         }
         if LyraRack::active(params) {
@@ -922,7 +1185,13 @@ impl Engine {
 
         // Soft clip on the way out: a synth stacking 32 voices × 16 unison will hit the rails,
         // and a gentle saturation is far kinder than a hard digital clip.
+        // (A FULGUR take rendered alone for render-ahead skips it: the two halves are summed
+        // first and the same curve applied once — `tanhFast` in fulgurClips.ts.)
+        let split_take = FulgurRack::active(params) && params.get(FULGUR_BASE + FG_TAKE) > 0.5;
         for c in 0..nch {
+            if split_take {
+                break;
+            }
             for s in 0..frames {
                 let x = scratch[c][s];
                 scratch[c][s] = crate::filter::tanh_fast(x * 0.85);
@@ -969,5 +1238,82 @@ mod tonos_deep_tests {
                 assert_eq!(*f, rec[k * 64 + 63], "inst {inst}: bridge force differs at block {k}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod modular_tests {
+    use super::*;
+    use plajah_modular::kinds::*;
+    use plajah_modular::patch::{encode, CableSpec, ModuleSpec, PatchSpec};
+
+    fn blob() -> Vec<f32> {
+        let m = |kind: u32| ModuleSpec { kind, voice_mode: 0, params: plajah_modular::kinds::kind(kind).unwrap().params.iter().map(|p| p.1).collect() };
+        let c = |src, src_port, dst, dst_port| CableSpec { src, src_port, dst, dst_port, amount: 1.0 };
+        encode(&PatchSpec {
+            fx: false,
+            voices: 4,
+            modules: vec![m(NOTE_IN), m(OSC), m(ENV), m(AMP), m(OUT)],
+            cables: vec![c(0, 0, 1, 0), c(0, 1, 2, 0), c(1, 0, 3, 0), c(2, 0, 3, 1), c(3, 0, 4, 0)],
+            bindings: vec![],
+            macros: vec![],
+        })
+    }
+
+    fn engine_with_graph() -> Engine {
+        let mut e = Engine::new(48000.0);
+        let b = blob();
+        e.upload[..b.len()].copy_from_slice(&b);
+        assert!(e.load_modular(b.len()));
+        e
+    }
+
+    /// The live path (note-ons with block offsets, 128-frame blocks) and the offline path
+    /// (absolute-frame schedule, 512-frame blocks) render the same samples.
+    #[test]
+    fn modular_live_and_scheduled_renders_match() {
+        let notes = [(300u64, 1u32, 60.0f32), (5_000, 2, 64.0), (9_100, 3, 67.0)];
+        let total = 24_064usize;
+
+        let mut live = engine_with_graph();
+        let mut a = Vec::new();
+        let mut at = 0u64;
+        while (at as usize) < total {
+            for &(t, id, note) in &notes {
+                if t >= at && t < at + 128 { live.note_on(note, 0.9, id, (t - at) as u32); }
+                if t + 4_000 >= at && t + 4_000 < at + 128 {
+                    // note_off has no offset: schedule it like the worklet's noteOffAt queue does.
+                    live.schedule_note_off(id, (t + 4_000) as f64);
+                }
+            }
+            live.render(128);
+            a.extend_from_slice(&live.scratch[0][..128]);
+            at += 128;
+        }
+
+        let mut off = engine_with_graph();
+        for &(t, id, note) in &notes {
+            off.schedule_note_on(note, 0.9, id, t as f64);
+            off.schedule_note_off(id, (t + 4_000) as f64);
+        }
+        let mut b = Vec::new();
+        while b.len() < total {
+            off.render(512);
+            b.extend_from_slice(&off.scratch[0][..512]);
+        }
+        assert!(a.iter().any(|v| v.abs() > 0.1));
+        assert_eq!(&a[..total], &b[..total]);
+    }
+
+    #[test]
+    fn a_bad_blob_keeps_the_old_instrument() {
+        let mut e = engine_with_graph();
+        e.upload[0] = 1.0;
+        assert!(!e.load_modular(20));
+        e.note_on(60.0, 1.0, 1, 0);
+        e.render(256);
+        assert_eq!(e.active_voices(), 1);
+        assert!(e.load_modular(0));
+        assert_eq!(e.active_voices(), 0);
     }
 }

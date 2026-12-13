@@ -2,7 +2,7 @@
 // uses (rust/plajah-gpu-dsp/src/shaders), checks them against a JS port of the CPU reference, and
 // benchmarks render-ahead blocks. Results land in the page and on window.gpuDspLab.
 import modalWgsl from '../../rust/plajah-gpu-dsp/src/shaders/modal.wgsl?raw';
-import convWgsl from '../../rust/plajah-gpu-dsp/src/shaders/conv.wgsl?raw';
+import { ConvCpu, ConvGpu, irSpectra } from '../../services/melos/gpu/convCore';
 
 const SR = 48000;
 const GROUP = 64;
@@ -139,146 +139,7 @@ class ModalGpu {
 
 // ---------------------------------------------------------------- FFT + convolution
 
-/** Mirrors fft.rs / fft_in_place in conv.wgsl. Interleaved re/im. */
-class Fft {
-  log2n: number; tw: Float32Array; rev: Uint32Array;
-  constructor(public n: number) {
-    this.log2n = Math.log2(n);
-    this.tw = new Float32Array(n);
-    for (let j = 0; j < n / 2; j++) { const a = (-2 * Math.PI * j) / n; this.tw[2 * j] = Math.cos(a); this.tw[2 * j + 1] = Math.sin(a); }
-    this.rev = new Uint32Array(n);
-    for (let i = 0; i < n; i++) { let r = 0; for (let b = 0; b < this.log2n; b++) r |= ((i >> b) & 1) << (this.log2n - 1 - b); this.rev[i] = r; }
-  }
-  inPlace(buf: Float32Array) {
-    const { n, tw } = this;
-    for (let s = 1; s <= this.log2n; s++) {
-      const half = 1 << (s - 1), stride = n >> s;
-      for (let b = 0; b < n / 2; b++) {
-        const j = b & (half - 1), i0 = ((b >> (s - 1)) << s) + j, i1 = i0 + half;
-        const wr = tw[2 * j * stride], wi = tw[2 * j * stride + 1];
-        const xr = buf[2 * i1], xi = buf[2 * i1 + 1];
-        const vr = xr * wr - xi * wi, vi = xr * wi + xi * wr;
-        const ar = buf[2 * i0], ai = buf[2 * i0 + 1];
-        buf[2 * i0] = ar + vr; buf[2 * i0 + 1] = ai + vi;
-        buf[2 * i1] = ar - vr; buf[2 * i1 + 1] = ai - vi;
-      }
-    }
-  }
-  forwardReal(win: Float32Array, buf: Float32Array, bins: Float32Array, off: number) {
-    for (let i = 0; i < this.n; i++) { buf[2 * i] = win[this.rev[i]]; buf[2 * i + 1] = 0; }
-    this.inPlace(buf);
-    bins.set(buf.subarray(0, this.n + 2), off);
-  }
-  inverseTail(bins: Float32Array, off: number, buf: Float32Array, out: Float32Array, outOff: number) {
-    const n = this.n, nb = n / 2 + 1;
-    for (let i = 0; i < n; i++) {
-      const j = this.rev[i];
-      if (j < nb) { buf[2 * i] = bins[off + 2 * j]; buf[2 * i + 1] = -bins[off + 2 * j + 1]; }
-      else { buf[2 * i] = bins[off + 2 * (n - j)]; buf[2 * i + 1] = bins[off + 2 * (n - j) + 1]; }
-    }
-    this.inPlace(buf);
-    const scale = 1 / n;
-    for (let i = 0; i < n / 2; i++) out[outOff + i] = buf[2 * (n / 2 + i)] * scale;
-  }
-}
-
-function convShader(fftN: number): string {
-  return `const FFT_N: u32 = ${fftN}u;\nconst LOG2_N: u32 = ${Math.log2(fftN)}u;\nconst WG: u32 = ${Math.min(256, fftN / 2)}u;\nconst BINS: u32 = ${fftN / 2 + 1}u;\n${convWgsl}`;
-}
-
-/** IR spectra [ch][P][bins] (interleaved), as ConvIr::new. */
-function irSpectra(B: number, irs: Float32Array[]) {
-  const fft = new Fft(2 * B), bins = B + 1;
-  const P = Math.max(1, ...irs.map((h) => Math.ceil(h.length / B)));
-  const spec = new Float32Array(irs.length * P * bins * 2);
-  const win = new Float32Array(2 * B), buf = new Float32Array(4 * B);
-  irs.forEach((h, ch) => {
-    for (let p = 0; p < P; p++) {
-      win.fill(0);
-      win.set(h.subarray(p * B, Math.min(h.length, (p + 1) * B)));
-      fft.forwardReal(win, buf, spec, (ch * P + p) * bins * 2);
-    }
-  });
-  return { P, spec, fft };
-}
-
-/** JS port of ConvCpu (block-by-block UPOLS). */
-class ConvCpu {
-  fdl: Float32Array; head = 0; prev: Float32Array; buf: Float32Array; win: Float32Array; acc: Float32Array;
-  constructor(public B: number, public chs: number, public P: number, public H: Float32Array, public fft: Fft) {
-    const bins = B + 1;
-    this.fdl = new Float32Array(chs * P * bins * 2);
-    this.prev = new Float32Array(chs * B);
-    this.buf = new Float32Array(4 * B); this.win = new Float32Array(2 * B); this.acc = new Float32Array(bins * 2);
-  }
-  process(x: Float32Array, M: number): Float32Array {
-    const { B, P } = this, bins = B + 1, total = M * B, out = new Float32Array(this.chs * total);
-    for (let m = 0; m < M; m++) {
-      this.head = (this.head + 1) % P;
-      for (let ch = 0; ch < this.chs; ch++) {
-        this.win.set(this.prev.subarray(ch * B, ch * B + B), 0);
-        const xs = x.subarray(ch * total + m * B, ch * total + m * B + B);
-        this.win.set(xs, B);
-        this.prev.set(xs, ch * B);
-        this.fft.forwardReal(this.win, this.buf, this.fdl, (ch * P + this.head) * bins * 2);
-        const acc = this.acc; acc.fill(0);
-        for (let p = 0; p < P; p++) {
-          const xo = (ch * P + ((this.head + P - p) % P)) * bins * 2, ho = (ch * P + p) * bins * 2;
-          for (let k = 0; k < 2 * bins; k += 2) {
-            const a = this.fdl[xo + k], b = this.fdl[xo + k + 1], c = this.H[ho + k], d = this.H[ho + k + 1];
-            acc[k] += a * c - b * d; acc[k + 1] += a * d + b * c;
-          }
-        }
-        this.fft.inverseTail(acc, 0, this.buf, out, ch * total + m * B);
-      }
-    }
-    return out;
-  }
-}
-
-class ConvGpu {
-  params = uniform(32); input: GPUBuffer; out: GPUBuffer; staging: GPUBuffer;
-  pipes: GPUComputePipeline[]; binds: GPUBindGroup[]; ring: number; next = 0; prev: Float32Array; primed = false;
-  constructor(public B: number, public chs: number, public P: number, H: Float32Array, fft: Fft, public maxM: number) {
-    const bins = B + 1;
-    this.ring = P - 1 + maxM;
-    const tw = storage(fft.tw.byteLength);
-    device.queue.writeBuffer(tw, 0, fft.tw);
-    this.input = storage(chs * (P + maxM) * B * 4);
-    const spectra = storage(chs * this.ring * bins * 8), ir = storage(H.byteLength), yspec = storage(chs * maxM * bins * 8);
-    this.out = storage(chs * maxM * B * 4, GPUBufferUsage.COPY_SRC);
-    this.staging = device.createBuffer({ size: chs * maxM * B * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(ir, 0, H);
-    const module = device.createShaderModule({ code: convShader(2 * B) });
-    this.pipes = ['fwd', 'mac', 'inv'].map((e) => pipe(module, e));
-    const all: [number, GPUBuffer][] = [[0, this.params], [1, tw], [2, this.input], [3, spectra], [4, ir], [5, yspec], [6, this.out]];
-    this.binds = [bind(this.pipes[0], all, [0, 1, 2, 3]), bind(this.pipes[1], all, [0, 3, 4, 5]), bind(this.pipes[2], all, [0, 1, 5, 6])];
-    this.prev = new Float32Array(chs * B);
-  }
-  process(x: Float32Array, M: number): Promise<Float32Array> {
-    const { B, P, chs } = this, total = M * B;
-    // First call: the ring is empty, so transform P - 1 segments of (silent) history too.
-    const lead = this.primed ? B : P * B, segs = M + (this.primed ? 0 : P - 1);
-    const slot0 = (this.next + this.ring - (segs - M)) % this.ring;
-    const staged = new Float32Array(chs * (lead + total));
-    for (let ch = 0; ch < chs; ch++) {
-      staged.set(this.prev.subarray(ch * B, ch * B + B), ch * (lead + total) + lead - B);
-      staged.set(x.subarray(ch * total, ch * total + total), ch * (lead + total) + lead);
-      this.prev.set(x.subarray(ch * total + total - B, ch * total + total), ch * B);
-    }
-    device.queue.writeBuffer(this.params, 0, new Uint32Array([B, P, this.ring, segs, slot0, M, this.next, chs]));
-    device.queue.writeBuffer(this.input, 0, staged);
-    const enc = device.createCommandEncoder();
-    const pass = enc.beginComputePass();
-    pass.setPipeline(this.pipes[0]); pass.setBindGroup(0, this.binds[0]); pass.dispatchWorkgroups(segs, chs);
-    pass.setPipeline(this.pipes[1]); pass.setBindGroup(0, this.binds[1]); pass.dispatchWorkgroups(Math.ceil((B + 1) / 64), M, chs);
-    pass.setPipeline(this.pipes[2]); pass.setBindGroup(0, this.binds[2]); pass.dispatchWorkgroups(M, chs);
-    pass.end();
-    this.next = (this.next + M) % this.ring;
-    this.primed = true;
-    return readback(this.out, chs * total * 4, enc, this.staging);
-  }
-}
+// The convolution host and its CPU reference live in services/melos/gpu/convCore.ts.
 
 // ---------------------------------------------------------------- Runs
 
@@ -304,7 +165,7 @@ async function matchChecks() {
   results.match.modal = worst;
   // Convolution: B = 256, stereo, ~9.1 partitions, uneven calls.
   const B = 256, chs = 2, irs = decayingIrs(chs, 256 * 9 + 17), { P, spec, fft } = irSpectra(B, irs);
-  const cpu = new ConvCpu(B, chs, P, spec, fft), cg = new ConvGpu(B, chs, P, spec, fft, 8);
+  const cpu = new ConvCpu(B, chs, P, spec, fft), cg = new ConvGpu(device, B, chs, P, spec, fft, 8);
   worst = 0;
   for (const [call, M] of [3, 8, 1, 5].entries()) {
     const x = noise(call + 50, chs * M * B);
@@ -349,7 +210,7 @@ async function bench() {
     const irs = decayingIrs(chs, secs * SR), { P, spec, fft } = irSpectra(B, irs), x = noise(2, chs * M * B);
     const cpu = new ConvCpu(B, chs, P, spec, fft);
     const t0 = performance.now(); cpu.process(x, M); const cpuMs = performance.now() - t0;
-    const g = new ConvGpu(B, chs, P, spec, fft, M);
+    const g = new ConvGpu(device, B, chs, P, spec, fft, M);
     row(`conv ${label} (P=${P})`, audioMs, cpuMs, await timeGpu(() => g.process(x, M)));
     await new Promise((r) => setTimeout(r, 0));
   }

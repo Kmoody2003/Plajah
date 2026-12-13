@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (apex_taxi_base.glb, L=4.92m W=1.94m H=1.53m).",
   "wheels": {
-    "frontZ": 1.457,
-    "rearZ": -1.371,
-    "frontX": 0.688,
-    "rearX": 0.695,
-    "scale": 1.036,
-    "discardR": 0.383,
-    "centreY": 0.368,
-    "tyreR": 0.368,
-    "rimR": 0.236,
+    "frontZ": 1.554,
+    "rearZ": -1.209,
+    "frontX": 0.711,
+    "rearX": 0.711,
+    "scale": 0.93,
+    "discardR": 0.36,
+    "centreY": 0.33,
+    "tyreR": 0.33,
+    "rimR": 0.228,
     "style": "street"
   },
   "panels": {
@@ -232,5 +232,36 @@
     "grilleLoY": 0.351,
     "grilleHiY": 0.641,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.457,
+    "rearZ": -1.371,
+    "frontX": 0.688,
+    "rearX": 0.695,
+    "scale": 1.036,
+    "discardR": 0.383,
+    "centreY": 0.368,
+    "tyreR": 0.368,
+    "rimR": 0.236,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/apex_taxi_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.033 profile error)"
 }

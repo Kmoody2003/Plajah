@@ -2,21 +2,21 @@
   "id": "legacy_gtr",
   "name": "Legacy GT-R 1975",
   "glb": "/games/apex/car/legacy_gtr_base.glb",
-  "paint": "0x6caad0",
+  "paint": "0x2b627a",
   "accent": "0xe86c1c",
   "cuts": true,
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (legacy_gtr_base.glb, L=4.46m W=2.01m H=1.32m).",
   "wheels": {
-    "frontZ": 1.384,
-    "rearZ": -1.091,
-    "frontX": 0.789,
-    "rearX": 0.809,
-    "scale": 1.004,
-    "discardR": 0.37,
-    "centreY": 0.356,
-    "tyreR": 0.356,
-    "rimR": 0.249,
+    "frontZ": 1.5,
+    "rearZ": -1.09,
+    "frontX": 0.656,
+    "rearX": 0.677,
+    "scale": 0.901,
+    "discardR": 0.35,
+    "centreY": 0.32,
+    "tyreR": 0.32,
+    "rimR": 0.221,
     "style": "classic"
   },
   "panels": {
@@ -234,5 +234,36 @@
     "grilleLoY": 0.373,
     "grilleHiY": 0.653,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.384,
+    "rearZ": -1.091,
+    "frontX": 0.789,
+    "rearX": 0.809,
+    "scale": 1.004,
+    "discardR": 0.37,
+    "centreY": 0.356,
+    "tyreR": 0.356,
+    "rimR": 0.249,
+    "style": "classic"
+  },
+  "textured": {
+    "dir": "/games/apex/car/legacy_gtr_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.033 profile error)"
 }

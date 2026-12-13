@@ -23,7 +23,7 @@ import type { GpuTier, PartRecipe } from '../playkit/parts/types';
 const REQUEST = 'rune-etched bone dagger, 40 cm, Void Stalker tier';
 
 test('every family builds and passes every check at its defaults, on both GPU tiers', () => {
-  assert.equal(FAMILIES.length, 8);
+  assert.equal(FAMILIES.length, 10);
   for (const f of FAMILIES) for (const tier of ['low', 'high'] as GpuTier[]) {
     const part = buildPart(defaultRecipe(f.id, 3), { tier });
     const r = validatePart(part);
@@ -32,11 +32,41 @@ test('every family builds and passes every check at its defaults, on both GPU ti
   }
 });
 
-test('4 weapon families, 2 cosmetic, 2 prop', () => {
+test('4 weapon families, 2 cosmetic, 3 prop', () => {
   const by = (c: string) => FAMILIES.filter(f => f.category === c).map(f => f.id);
   assert.deepEqual(by('weapon'), ['blade', 'haft', 'bow', 'focus']);
   assert.deepEqual(by('cosmetic'), ['pauldron', 'clasp']);
-  assert.deepEqual(by('prop'), ['chest', 'lantern']);
+  assert.deepEqual(by('prop'), ['chest', 'lantern', 'street_furniture']);
+});
+
+test('building roofs and street corners: every combination stays closed and in budget', () => {
+  const fam = getFamily('building')!;
+  const base = defaultRecipe('building', 7).params;
+  for (const roof of ['flat', 'gable', 'gable_front', 'mansard']) for (const corner of ['square', 'chamfer', 'round']) for (const [width, depth, floors] of [[24, 16, 4], [9, 14, 3], [40, 30, 9]]) {
+    for (const tier of ['low', 'high'] as GpuTier[]) {
+      const params = { ...base, roof, corner, width, depth, floors, rooftop: roof === 'flat' ? 'water_tank' : 'chimneys', cornerSide: corner === 'round' ? 'left' : 'both' };
+      const part = buildPart({ family: fam.id, params, seed: 11 }, { tier });
+      const r = validatePart(part, { determinism: false });
+      assert.ok(r.ok, `${roof}/${corner}/${width}x${depth}x${floors}/${tier}: ${r.checks.filter(c => !c.ok).map(c => `${c.id}: ${c.detail}`).join(' | ')}`);
+      if (roof !== 'flat') assert.ok(part.bounds.max[1] > (part.recipe.params.groundH as number) + (floors - 1) * (part.recipe.params.floorH as number) + 1, `${roof} rises above the walls`);
+    }
+  }
+});
+
+test('every street furniture kind, short and long, both paints, validates on both tiers', () => {
+  for (const kind of ['bench', 'bin', 'hydrant', 'bollard', 'news_box', 'parking_meter', 'bus_shelter', 'bike_rack']) for (const length of [0.6, 1.8, 6]) for (const backrest of [true, false]) for (const tier of ['low', 'high'] as GpuTier[]) {
+    const part = buildPart({ family: 'street_furniture', params: { kind, length, paint: backrest ? 'green' : 'red', backrest }, seed: 3 }, { tier });
+    const r = validatePart(part, { determinism: false });
+    assert.ok(r.ok, `${kind}/${length}/${backrest}/${tier}: ${r.checks.filter(c => !c.ok).map(c => `${c.id}: ${c.detail}`).join(' | ')}`);
+  }
+});
+
+test('draw fitting never folds a material into an atlas one (signs, posters keep their own UVs)', () => {
+  for (const s of ['b35-woodward-row', 'g07-mixed-use', 'g02-brick-office', 'g10-corner-office']) for (const tier of ['low', 'high'] as GpuTier[]) for (const roof of ['flat', 'mansard', 'gable']) {
+    const base = defaultRecipe('building', 1);
+    const part = buildPart({ ...base, params: { ...base.params, roof, base: 'storefront', awning: 'red', rooftop: 'water_tank', wall: s.startsWith('g02') ? 'brick_red' : 'limestone' } }, { tier });
+    for (const [from, to] of Object.entries(part.remaps)) assert.ok(!['b_sign', 'b_ad_panel'].includes(to), `${s}/${tier}/${roof}: ${from} folded into atlas ${to}`);
+  }
 });
 
 test('random recipes stay closed, in budget, socketed and symmetric (seeded fuzz)', () => {

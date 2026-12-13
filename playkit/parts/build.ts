@@ -4,9 +4,9 @@ import { BUDGETS, LOD_DETAIL, LOD_SHARE } from './budget';
 import { Hasher, frameQuat, seeded } from './math';
 import { PALETTES, linear, resolveMaterial, type PartMaterial } from './materials';
 import { getFamily } from './registry';
-import type { Bounds, BudgetClass, CollisionShape, GpuTier, LodLevel, MeshPrim, ParamValues, PartFamily, PartRecipe, Piece, Quat, Socket, V3 } from './types';
+import type { Bounds, BudgetClass, CollisionShape, GpuTier, LodLevel, MeshPrim, ParamValues, PartFamily, PartRecipe, Piece, Quat, Socket, UvMap, V3 } from './types';
 
-export interface Shell { name: string; mat: string; minor?: boolean; asym?: boolean; group?: string; positions: Float64Array; indices: Uint32Array }
+export interface Shell { name: string; mat: string; minor?: boolean; asym?: boolean; group?: string; uvMap?: UvMap; positions: Float64Array; indices: Uint32Array }
 
 export interface BuiltPart {
   recipe: PartRecipe;
@@ -72,7 +72,7 @@ export function weld(p: Piece): Shell {
     const a = remap[p.indices[i]], b = remap[p.indices[i + 1]], c = remap[p.indices[i + 2]];
     idx.push(a, b, c); // collapsed triangles are kept so the degenerate check can see them
   }
-  return { name: p.name, mat: p.mat, minor: p.minor, asym: p.asym, group: p.group, positions: Float64Array.from(pos), indices: Uint32Array.from(idx) };
+  return { name: p.name, mat: p.mat, minor: p.minor, asym: p.asym, group: p.group, uvMap: p.uvMap, positions: Float64Array.from(pos), indices: Uint32Array.from(idx) };
 }
 
 const CREASE = Math.cos((40 * Math.PI) / 180);
@@ -110,7 +110,12 @@ function finish(s: Shell): { positions: number[]; normals: number[]; uvs: number
         j = out.positions.length / 3; keyOf.set(key, j);
         const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2];
         out.positions.push(x, y, z); out.normals.push(nx, ny, nz);
-        out.uvs.push(...(ax === 0 ? [z, y] : ax === 1 ? [x, z] : [x, y]));
+        if (s.uvMap) {
+          const { o, u, v: w, rect } = s.uvMap, d = [x - o[0], y - o[1], z - o[2]];
+          const ss = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / (u[0] * u[0] + u[1] * u[1] + u[2] * u[2] || 1);
+          const tt = (d[0] * w[0] + d[1] * w[1] + d[2] * w[2]) / (w[0] * w[0] + w[1] * w[1] + w[2] * w[2] || 1);
+          out.uvs.push(rect[0] + Math.min(1, Math.max(0, ss)) * (rect[2] - rect[0]), rect[1] + Math.min(1, Math.max(0, tt)) * (rect[3] - rect[1]));
+        } else out.uvs.push(...(ax === 0 ? [z, y] : ax === 1 ? [x, z] : [x, y]));
       }
       out.indices.push(j);
     }
@@ -143,7 +148,7 @@ export function fitDraws(triCount: Map<string, number>, limit: number): Record<s
     let best: { from: string; to: string; cost: number } | undefined;
     const ids = [...live.keys()].sort();
     for (const from of ids) for (const to of ids) {
-      if (from === to) continue;
+      if (from === to || mat(to).atlas) continue;
       const cost = distance(from, to) * Math.sqrt(live.get(from)!) - (live.get(to)! > live.get(from)! ? 1e-6 : 0);
       if (!best || cost < best.cost) best = { from, to, cost };
     }

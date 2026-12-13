@@ -20,7 +20,8 @@
 
 import type { PulseTaste } from '../taste';
 import { playBar, type BandShared, type BarFrame, type Performance } from '../../melos/beats/band/performer';
-import { playerById, type BandPlayer, type Persona } from '../../melos/beats/band/roster';
+import { parseSeatId, playerById, resolveSeat, type BandPlayer, type Persona } from '../../melos/beats/band/roster';
+import type { InstrumentType } from '../../melos/beats/grooveDoc';
 import { neutralDirection } from '../../melos/beats/band/direction';
 import { genreById, type GenreStyle } from '../../melos/beats/band/styles';
 import { scalePitchClasses } from '../../melos/theory';
@@ -318,11 +319,30 @@ function bandGenreFor(id: string, swing16: number, swing8: number): GenreStyle {
     : { ...base, swing: Math.min(1, (swing16 * 0.16) / (1 / 3 - 0.25)), swingGrid: 16 };
 }
 
+const PULSE_ENGINES: InstrumentType[] = ['lyra', 'onda', 'aura', 'bajo', 'vela', 'volta'];
+
+/** Where a player sat before the band moved onto CLAVIS, ELEKTRA, FULGUR, GRAVIS and ARCO. Pulse
+ *  renders on air with its own six engines, so a guest whose studio seat is on an engine Pulse doesn't
+ *  render yet plays the seat they always had here — the channel's sound doesn't change underneath it. */
+const PULSE_SEATS: Record<string, { type: InstrumentType; preset: string; byGenre?: Record<string, string> }> = {
+  dwayne: { type: 'bajo', preset: 'fingered-electric', byGenre: { jazz: 'upright-jazz', blues: 'upright-jazz', bossa: 'upright-jazz', trap: '808-cathedral', hiphop: 'memphis-sine', house: 'deep-round', rock: 'picked-p-bass', metal: 'picked-p-bass', classical: 'bowed-contrabass', cinematic: 'bowed-contrabass', neosoul: 'fretless-glass' } },
+  rosa: { type: 'lyra', preset: 'lyra-dreadnought', byGenre: { rock: 'lyra-rock-crunch', metal: 'lyra-rock-crunch', blues: 'lyra-blues-drive', funk: 'lyra-funk-chop', house: 'lyra-funk-chop', jazz: 'lyra-jazz-box', neosoul: 'lyra-jazz-box', bossa: 'lyra-nylon', classical: 'lyra-nylon', salsa: 'lyra-nylon', pop: 'lyra-tele-clean', soul: 'lyra-tele-clean', gospel: 'lyra-tele-clean', reggae: 'lyra-tele-clean', afrobeat: 'lyra-tele-clean' } },
+  theo: { type: 'lyra', preset: 'lyra-concert-grand', byGenre: { jazz: 'lyra-jazz-grand', bossa: 'lyra-jazz-grand', blues: 'lyra-upright', pop: 'lyra-studio-grand', rock: 'lyra-studio-grand', gospel: 'lyra-studio-grand', soul: 'lyra-tine-suitcase', neosoul: 'lyra-tine-stage', funk: 'lyra-tine-bark', house: 'lyra-tine-stage', hiphop: 'lyra-tine-mellow' } },
+  hez: { type: 'aura', preset: 'aura-vox-continental-66', byGenre: { reggae: 'aura-farfisa-compact-67', rock: 'aura-farfisa-compact-67' } },
+  ingrid: { type: 'bajo', preset: 'cello-menace' },
+  priya: { type: 'lyra', preset: 'lyra-concert-violin', byGenre: { country: 'lyra-fiddle', soul: 'lyra-silk-strings', neosoul: 'lyra-silk-strings', ballad: 'lyra-silk-strings', pop: 'lyra-silk-strings' } },
+  elena: { type: 'aura', preset: 'aura-solina-74', byGenre: { cinematic: 'lyra-string-quartet', classical: 'lyra-string-quartet', ballad: 'lyra-string-quartet' } },
+};
+
 function seatFor(player: BandPlayer, opt: GuestOption): SeatRecipe | undefined {
   if (player.seat.kind !== 'instrument') return undefined;
-  const engine = player.seat.type;
-  if (!['lyra', 'onda', 'aura', 'bajo', 'vela', 'volta'].includes(engine)) return undefined;
-  const preset = opt.preset ?? player.seat.byGenre?.[opt.genre] ?? player.seat.preset;
+  const legacy = PULSE_SEATS[player.id] ?? player.seat;
+  // A guest option's own preset was written for the seat Pulse knows.
+  let seat = opt.preset ? parseSeatId(opt.preset, legacy.type) : resolveSeat(player, opt.genre)!;
+  if (!PULSE_ENGINES.includes(seat.type)) seat = parseSeatId(legacy.byGenre?.[opt.genre] ?? legacy.preset, legacy.type);
+  if (!PULSE_ENGINES.includes(seat.type)) return undefined;
+  const engine = seat.type;
+  const preset = seat.preset;
   return {
     engine: engine as SeatRecipe['engine'],
     preset,

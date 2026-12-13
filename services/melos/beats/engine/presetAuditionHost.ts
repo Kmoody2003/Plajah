@@ -47,10 +47,27 @@ async function pushPatchToInstrument(inst: Instrument, track: ArrangeTrack): Pro
     if (p) applyClavisPatch(inst, p);
     return;
   }
+  if (type === 'klasma') {
+    const { deserializeKlasmaPatch, applyKlasmaPatch } = await import('../../instruments/klasma/patch');
+    applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
+    return;
+  }
   if (type === 'elektra') {
     const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
     const p = deserializeElektraPatch(track.instrument.patch);
     if (p) applyElektraPatch(inst, p);
+    return;
+  }
+  if (type === 'fulgur') {
+    const { deserializeFulgurPatch, applyFulgurPatch } = await import('../../instruments/fulgur/patch');
+    const p = deserializeFulgurPatch(track.instrument.patch);
+    if (p) applyFulgurPatch(inst, p);
+    return;
+  }
+  if (type === 'gravis') {
+    const { deserializeGravisPatch, applyGravisPatch } = await import('../../instruments/gravis/patch');
+    const p = deserializeGravisPatch(track.instrument.patch);
+    if (p) applyGravisPatch(inst, p);
     return;
   }
   if (type === 'soma') {

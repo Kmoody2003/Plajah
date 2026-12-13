@@ -216,6 +216,8 @@ export interface NoteEvent {
   articulation?: OrchestralArticulation;
   /** MPE per-note continuous expression, swell curves, vibrato, and portamento glide. */
   expr?: NoteMpeExpression;
+  /** Sung syllable on this note (AI lyric transcription; '_' = held over from the previous note). */
+  lyric?: string;
 }
 
 /**
@@ -453,7 +455,7 @@ export interface TimelineClip {
 /** The meditation suite (vela/cantus/ison/pneuma) shares one engine and one editor; they are
  *  separate types because they are separate instruments — different purpose, different preset
  *  bank, different thing you reach for. See instruments/vela/suite.ts. */
-export type InstrumentType = 'onda' | 'kera' | 'vela' | 'cantus' | 'ison' | 'pneuma' | 'bajo' | 'aura' | 'volta' | 'clavis' | 'elektra' | 'soma' | 'lyra' | 'tonos' | 'arco' | 'cornu' | 'aulos' | 'vox';
+export type InstrumentType = 'onda' | 'kera' | 'vela' | 'cantus' | 'ison' | 'pneuma' | 'bajo' | 'aura' | 'volta' | 'clavis' | 'elektra' | 'fulgur' | 'gravis' | 'soma' | 'lyra' | 'tonos' | 'arco' | 'cornu' | 'aulos' | 'vox' | 'klasma' | 'modular';
 
 export interface TrackInstrument {
   type: InstrumentType;
@@ -485,6 +487,9 @@ export interface ArrangeTrack {
   armed?: boolean;
   /** Spatial source position — the engine pans from this, stereo is just one rendering. */
   position?: [number, number, number];
+  /** Place in the master's immersive (3D) mix: direction (deg, +90 = left), height (deg),
+   *  distance (m), stereo width (deg), room send. Unset → direction follows `pan`. */
+  spatial?: { az?: number; el?: number; dist?: number; width?: number; room?: number };
   // Created to back a pad's `source:'instrument'` — driven by the pad sequencer, not by clips, so
   // it's hidden from the arranger and skipped by song-mode clip scheduling. `padIndex` is the pad
   // it belongs to (its notes come from that pad's steps).
@@ -580,7 +585,9 @@ export interface MixerState {
     /** The loudness Auto-level aims for (LUFS integrated) — set by the master preset. */
     targetLufs?: number;
     /** Which master preset (Mixer master column) this chain started from. */
-    preset?: string };
+    preset?: string;
+    /** Immersive (3D) headphone mix: arrangement tracks placed around the listener. */
+    immersive?: { on?: boolean; order?: 1 | 2 | 3; room?: 'off' | 'studio' | 'scoring' | 'hall' | 'cathedral'; wet?: number } };
 }
 
 /** The default two send buses — created lazily so old docs upgrade cleanly. */
@@ -596,6 +603,31 @@ export interface GroupMeta {
   source?: { format: string; kit: string };
   /** Group macro knobs (controlPages.ts) — relative offsets already applied to the Group's pads. */
   offsets?: { tune?: number; level?: number; decay?: number; cutoff?: number };
+}
+
+/** Where a project handed off from a Plajah channel came from: the channel, the song, the council
+ *  room that produced it and the Session Band players who sat in. Read by the Project view and the
+ *  composer council, so a remix keeps the people who made the original. */
+export interface ChannelOrigin {
+  /** "8.3" */
+  channel: string;
+  channelName: string;
+  title: string;
+  styleId?: string;
+  /** Remix ticket (services/pulse/remix.ts), when claimed from the air. */
+  hourMs?: number;
+  index?: number;
+  playedAtMs?: number;
+  claimedAtMs?: number;
+  /** The council's lead producer. */
+  producer?: { name: string; title: string } | null;
+  /** The council room, heaviest vote first. */
+  council?: Array<{ name: string; title: string; council: 'producer' | 'composer' | 'band'; weight: number; stance: string }>;
+  /** What the council changed, and who pushed for it. */
+  changes?: Array<{ what: string; by: string[] }>;
+  /** Session Band players who sat in (ids from band/roster.ts). */
+  guests?: Array<{ id: string; name: string; instrument: string }>;
+  credits?: string;
 }
 
 export interface GrooveDoc {
@@ -633,6 +665,8 @@ export interface GrooveDoc {
   mixerLink?: MixerLinkSession;
   /** Session band (band/): the genre it last played, the chart, and each player's seat track. */
   band?: { genre: string; chart?: string; seats: Record<string, string>; takes?: number };
+  /** A channel song handed to Chora (services/fast/choraHandoff.ts): where it aired and who made it. */
+  channelOrigin?: ChannelOrigin;
   /** Film cue section markers across the arrangement timeline (Overture, Theme A, Theme B, Development, Climax, Coda) */
   sectionMarkers?: FilmScoreSectionMarker[];
   /** The song's words, line by line, each on the (0-based) bar where it is sung. Read by the

@@ -19,7 +19,7 @@
 import * as THREE from 'three/webgpu';
 import {
   abs, cameraPosition, clamp, color, dot, float, floor, fract, length, luminance,
-  max, min, mix, mx_fractal_noise_float, normalMap, normalWorld, normalize, positionLocal, positionView,
+  cameraViewMatrix, max, min, mix, mx_fractal_noise_float, normalMap, normalWorld, normalWorldGeometry, normalize, positionLocal, positionView,
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
   uniform, uv, vec2, vec3, vertexColor,
 } from 'three/tsl';
@@ -223,6 +223,9 @@ export interface ApexFacadeTslOptions {
   leanGi?: boolean;
   shared: ApexTslSharedUniforms;
   gi?: PlaykitGiUniforms;
+  /** hero tex (north-star.md section 7): sample in world metres, one texture repeat per `worldTileM` along each wall (and x/z on roofs),
+   *  so every building shows the material at its real-world scale whatever its UVs. Skips the height relief. */
+  worldTileM?: number;
 }
 
 /**
@@ -239,13 +242,26 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     vertexColors: !!opts.vertexColors,
   });
 
-  const baseUv = uv();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let baseUv: any = uv();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let worldT: any = null, worldB: any = null;
+  if (opts.worldTileM) {
+    // world-metre UVs: walls run along their horizontal tangent (right-handed with up and the face normal), roofs on x / -z
+    const nG = normalWorldGeometry, tile = float(opts.worldTileM);
+    const nA = abs(nG), isRoof = step(max(nA.x, nA.z), nA.y);
+    const nH = normalize(vec3(nG.x, float(0.0), nG.z).add(vec3(1e-5, 0.0, 0.0)));
+    const tH = vec3(nH.z, float(0.0), nH.x.negate());
+    baseUv = mix(vec2(dot(positionWorld, tH), positionWorld.y), vec2(positionWorld.x, positionWorld.z.negate()), isRoof).div(tile);
+    worldT = mix(tH, vec3(1.0, 0.0, 0.0), isRoof);
+    worldB = mix(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), isRoof);
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let sampleUv: any = baseUv;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let heightRel: any = float(0.5);
 
-  if (opts.heightMap) {
+  if (opts.heightMap && !opts.worldTileM) {
     const camDist = positionView.length();
     const pFade = float(1.0).sub(smoothstep(float(isHero ? 45.0 : 24.0), float(isHero ? 120.0 : 72.0), camDist));
     const viewDirW = normalize(cameraPosition.sub(positionWorld));
@@ -271,7 +287,13 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   if (opts.normalMap) {
     const ns = opts.ormMap ? (isHero ? 1.55 : 1.75) : (isHero ? 2.1 : 2.4);
     nrmNode = tslTexture(opts.normalMap, sampleUv);
-    mat.normalNode = normalMap(nrmNode, vec2(ns, ns));
+    if (worldT) {
+      // the mesh's UV derivatives no longer match the sampling, so the tangent frame is the world one built above
+      const tn = nrmNode.rgb.mul(2.0).sub(1.0);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const nW: any = normalize(worldT.mul(tn.x.mul(ns)).add(worldB.mul(tn.y.mul(ns))).add(normalWorldGeometry.mul(tn.z)));
+      mat.normalNode = nW.transformDirection(cameraViewMatrix);
+    } else mat.normalNode = normalMap(nrmNode, vec2(ns, ns));
   }
   mat.userData.__setStreamedAlbedo = (tx: THREE.Texture) => {
     albedoNode.value = tx;

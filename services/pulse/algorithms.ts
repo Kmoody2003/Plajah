@@ -19,7 +19,7 @@ import type { PulseStyleDef } from './styles';
 import { fitToChord, type WrittenHook } from './composer/hookWriter';
 
 /** 'guest' = a Chora Session Band player sitting in (services/pulse/composer/influences.ts). */
-export type PulseSeatId = 'bass' | 'harmony' | 'lead' | 'pad' | 'unique' | 'guest';
+export type PulseSeatId = 'bass' | 'harmony' | 'lead' | 'pad' | 'unique' | 'guest' | 'keys';
 
 export type PulseSectionKind =
   | 'intro'

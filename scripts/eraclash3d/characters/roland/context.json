@@ -1,0 +1,374 @@
+{
+  "note": "Written by forge context (forgeContext.ts) from the Heritage Codex, the flat-lay, Plajah's museum layer and the Combat Atlas. Confirm or override with a \"context\" block in forge.json.",
+  "recognised": {
+    "archetype": {
+      "id": "warrior",
+      "label": "Warrior / fighter",
+      "confidence": 1,
+      "cues": [
+        "spec context"
+      ],
+      "runnerUp": {
+        "id": "civilian",
+        "confidence": 0
+      }
+    },
+    "tradition": {
+      "id": "eu-late-medieval",
+      "culture": "Western European",
+      "era": "Late Middle Ages",
+      "years": [
+        1350,
+        1500
+      ],
+      "confidence": 1,
+      "cues": [
+        "spec context"
+      ],
+      "runnerUp": {
+        "id": "fantasy-village",
+        "confidence": 0.154
+      }
+    }
+  },
+  "body": {
+    "bounds": {
+      "build": [
+        1,
+        1.06,
+        1.18
+      ],
+      "musculature": [
+        0.62,
+        0.8,
+        0.96
+      ],
+      "weight": [
+        0.04,
+        0.14,
+        0.32
+      ]
+    },
+    "why": "Warrior / fighter: the anatomy's sliders are searched inside these"
+  },
+  "bearing": {
+    "label": "commanding",
+    "chest": 4,
+    "chin": 0,
+    "shoulders": -3,
+    "stanceWidth": 1.12,
+    "knees": 4,
+    "notes": [
+      "Chest open and the shoulders settled down and back: armour is carried from the hips, not hunched under.",
+      "Weight low and centred over the hips (koshi), knees soft, so the body can move off either foot.",
+      "Chin level, gaze to the horizon: enzan no metsuke, \"looking at the far mountain\", as kendo teaches it."
+    ]
+  },
+  "studies": [
+    "kendo",
+    "judo",
+    "sumo",
+    "armizare",
+    "kunstdesfechtens",
+    "eskrima",
+    "silat"
+  ],
+  "arms": [
+    {
+      "id": "longsword",
+      "missing": true,
+      "note": "longsword belongs to eu-late-medieval but the codex has no entry for it yet"
+    }
+  ],
+  "companions": [
+    {
+      "with": "longsword",
+      "adds": "rondel-dagger",
+      "note": "A dagger at the right hip went with the sword on the left: the fight-books teach both.",
+      "present": false
+    }
+  ],
+  "wear": [
+    "The sword hangs in its scabbard from a sword belt at the left hip, slung so the hilt sits forward of the hip and the chape trails behind."
+  ],
+  "museum": {
+    "searched": "2026-12-13",
+    "objects": [
+      {
+        "q": "longsword 15th century",
+        "title": "Christ on the Cross, with the Virgin and Saint John",
+        "date": "ca. 1460–70",
+        "culture": "Anonymous, 15th century",
+        "medium": "Woodcut",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/382395",
+        "image": "https://images.metmuseum.org/CRDImages/dp/web-large/DP813493.jpg"
+      },
+      {
+        "q": "longsword 15th century",
+        "title": "Man of Sorrows",
+        "date": "1465/70",
+        "culture": "Artist unknown",
+        "medium": "Woodcut hand-colored with brush and watercolor on cream laid paper, edge-mounted to vellum, laid down on wooden book cover covered in hand-tooled leather with tooled metal hinges",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/105719",
+        "image": "https://www.artic.edu/iiif/2/c9fafce8-b78a-1522-f973-94ab72417560/full/500,/0/default.jpg"
+      },
+      {
+        "q": "longsword 15th century",
+        "title": "Spiš Museum in Levoča - Levoča Town Hall permanent exhibit - Longsword, second half of the 14th century and 15th century",
+        "date": "2006-08-18 15:11:52",
+        "culture": "ZemplinTemplar",
+        "medium": "Longsword, 14th to 15th century, Levoča. Permanent exhibit of the Spiš Museum in Levoča, in the historic Renaissance tow",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Spi%C5%A1_Museum_in_Levo%C4%8Da_-_Levo%C4%8Da_Town_Hall_permanent_exhibit_-_Longsword,_second_half_of_the_14th_century_and_15th_century.jpg",
+        "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/67/Spi%C5%A1_Museum_in_Levo%C4%8Da_-_Levo%C4%8Da_Town_Hall_permanent_exhibit_-_Longsword%2C_second_half_of_the_14th_century_and_15th_century.jpg/960px-Spi%C5%A1_Museum_in_Levo%C4%8Da_-_Levo%C4%8Da_Town_Hall_permanent_exhibit_-_Longsword%2C_second_half_of_the_14th_century_and_15th_century.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+      },
+      {
+        "q": "longsword 15th century",
+        "title": "一休宗純像",
+        "date": "15世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/narahaku/505-0",
+        "image": "https://colbase.nich.go.jp/media/narahaku/505-0/image/slideshow_s/D017424.jpg"
+      },
+      {
+        "q": "longsword 15th century",
+        "title": "Christ on the Cross with the Virgin and Saint John",
+        "date": "15th century",
+        "culture": "Anonymous, 15th century",
+        "medium": "Woodcut; later state with third borderline removed",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/382398",
+        "image": "https://images.metmuseum.org/CRDImages/dp/web-large/DP813495.jpg"
+      },
+      {
+        "q": "longsword 15th century",
+        "title": "Saint Peter Martyr",
+        "date": "c. 1450–60",
+        "culture": "Unknown artist",
+        "medium": "Metal cut printed on paper",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/3675",
+        "image": "https://www.artic.edu/iiif/2/994cdb6d-34c6-ca43-880e-61af81792e3f/full/500,/0/default.jpg"
+      },
+      {
+        "q": "sword European 14th century",
+        "title": "Hunting Sword and Scabbard",
+        "date": "hilt, ca. 1700; blade, ca. 1700–1725",
+        "culture": "hilt, Japanese, made for the European market",
+        "medium": "Steel, copper-gold alloy (<i>shakudō</i>), gold, wood, ray skin",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/22922",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/LC-26_145_260a-015-2.jpg"
+      },
+      {
+        "q": "sword European 14th century",
+        "title": "Legends of the Yūzū Nembutsu Sect",
+        "date": "Kamakura period (1185–1333), 14th century",
+        "culture": "Artist unknown",
+        "medium": "Handscroll; ink, colors, and gold on paper",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/56731",
+        "image": "https://www.artic.edu/iiif/2/d74be21b-d385-f064-2813-cc0cad848204/full/500,/0/default.jpg"
+      },
+      {
+        "q": "sword European 14th century",
+        "title": "Sword Boeheim schiavonesca",
+        "date": "1890",
+        "culture": "Wendelin Boeheim",
+        "medium": "Рис. 277. Итальянский кавалерийский меч (т.н. скявонеска), с «лапчатым» навершием и S-образной крестовиной. Кон. XV в.",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Sword_Boeheim_schiavonesca.jpg",
+        "image": "https://upload.wikimedia.org/wikipedia/commons/7/72/Sword_Boeheim_schiavonesca.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail_unscaled"
+      },
+      {
+        "q": "sword European 14th century",
+        "title": "Ye kingdome of Accawmacke, or, The Eastern Shore of Virginia in the seventeenth century /",
+        "date": "1911",
+        "culture": "wise, jennings c. (jennings cropper)",
+        "medium": "photo, print, drawing",
+        "museum": "Library of Congress",
+        "url": "https://www.loc.gov/item/11005252/",
+        "image": "https://tile.loc.gov/image-services/iiif/public:gdcmassbookdig:yekingdomeofacca00wise:yekingdomeofacca00wise_0005/full/pct:100.0/0/default.jpg"
+      },
+      {
+        "q": "sword European 14th century",
+        "title": "束帯天神像",
+        "date": "鎌倉～南北朝時代 14世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/kyuhaku/A71",
+        "image": "https://colbase.nich.go.jp/media/kyuhaku/A71/image/slideshow_s/107922.LL.jpg"
+      },
+      {
+        "q": "sword European 14th century",
+        "title": "Sword and scabbard (Sinhalese: kasthane)",
+        "date": "18th century",
+        "culture": "Sri Lanka",
+        "medium": "Silver, gold, iron, wood, and gemstones",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/702209",
+        "image": "https://images.metmuseum.org/CRDImages/as/web-large/DP-16375-001.jpg"
+      },
+      {
+        "q": "rondel dagger",
+        "title": "Roundel Dagger",
+        "date": "14th century",
+        "culture": "possibly British",
+        "medium": "Steel",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/32672",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/63973.jpg"
+      },
+      {
+        "q": "rondel dagger",
+        "title": "Rondel Dagger",
+        "date": "19th century in early 15th century style",
+        "culture": "German",
+        "medium": "Steel",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/106226",
+        "image": "https://www.artic.edu/iiif/2/c09b3287-9487-7458-ba62-41c7b791ea4f/full/500,/0/default.jpg"
+      },
+      {
+        "q": "rondel dagger",
+        "title": "Rondel dagger damascened",
+        "date": "2009-10-14",
+        "culture": "Alþykkr",
+        "medium": "A rondel dagger made in damascened steel.",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Rondel_dagger_damascened.jpg",
+        "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/83/Rondel_dagger_damascened.jpg/960px-Rondel_dagger_damascened.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+      },
+      {
+        "q": "rondel dagger",
+        "title": "銅剣",
+        "date": "初期鉄器時代・前2世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/tnm/TJ-4401",
+        "image": "https://colbase.nich.go.jp/media/tnm/TJ-4401/image/slideshow_s/TJ-4401_C0051251.jpg"
+      },
+      {
+        "q": "rondel dagger",
+        "title": "Sheath for a Roundel Dagger",
+        "date": "ca. 1500",
+        "culture": "Italian",
+        "medium": "Leather, wood",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/32751",
+        "image": "https://images.metmuseum.org/CRDImages/aa/web-large/61606.jpg"
+      },
+      {
+        "q": "rondel dagger",
+        "title": "St. George Killing the Dragon",
+        "date": "15th century",
+        "culture": "Master B with Two Crossed Daggers",
+        "medium": "Engraving on ivory laid paper",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/3687",
+        "image": "https://www.artic.edu/iiif/2/754066c0-cda2-d591-5dc7-a8c6ed97f0e5/full/500,/0/default.jpg"
+      },
+      {
+        "q": "scabbard medieval",
+        "title": "The Courtesan Emi of the Kyōki Brothel as Shizuka Gozen (Shizuka Kyōki Emi), from the series Costume Parade of the Shimanouchi District in Osaka (Naniwa Shimanouchi nerimono)",
+        "date": "probably 1836",
+        "culture": "Japan",
+        "medium": "Woodblock print (nishiki-e); ink and color on paper; vertical ōban",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/843998",
+        "image": "https://images.metmuseum.org/CRDImages/as/web-large/DP-24924-001.jpg"
+      },
+      {
+        "q": "scabbard medieval",
+        "title": "E29: English Roman Catholic Church in the Gothic Style, 1275–1300",
+        "date": "c. 1937",
+        "culture": "Designed by Narcissa Niblack Thorne",
+        "medium": "Miniature room, mixed media",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/43784",
+        "image": "https://www.artic.edu/iiif/2/8e29271d-e364-1a31-79f6-957c68097496/full/500,/0/default.jpg"
+      },
+      {
+        "q": "scabbard medieval",
+        "title": "Dagger (Khanjali) with Scabbard",
+        "date": "1700s–1800s",
+        "culture": "Transcaucasian, Georgian",
+        "medium": "carnelian?, steel, wood handle, copper alloy, and silver gilt",
+        "museum": "Cleveland Museum of Art",
+        "url": "https://clevelandart.org/art/1916.736",
+        "image": "https://openaccess-cdn.clevelandart.org/1916.736/1916.736_web.jpg"
+      },
+      {
+        "q": "scabbard medieval",
+        "title": "Scabbard Tod Sovereign Medieval Sword 5 (6242797777)",
+        "date": "2011-10-14 12:01",
+        "culture": "Søren Niedziella from Denmark",
+        "medium": "Scabbard_Tod_Sovereign_Medieval_Sword_5",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Scabbard_Tod_Sovereign_Medieval_Sword_5_(6242797777).jpg",
+        "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4a/Scabbard_Tod_Sovereign_Medieval_Sword_5_%286242797777%29.jpg/960px-Scabbard_Tod_Sovereign_Medieval_Sword_5_%286242797777%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+      },
+      {
+        "q": "scabbard medieval",
+        "title": "The poetical works of Henry Wadsworth Longfellow.",
+        "date": "1875",
+        "culture": "longfellow, henry wadsworth",
+        "medium": "photo, print, drawing",
+        "museum": "Library of Congress",
+        "url": "https://www.loc.gov/item/38024572/",
+        "image": "https://tile.loc.gov/image-services/iiif/public:gdcmassbookdig:poeticalworksofh00long10:poeticalworksofh00long10_0007/full/pct:100.0/0/default.jpg"
+      },
+      {
+        "q": "scabbard medieval",
+        "title": "墓誌断片（奈良県行基墓出土）",
+        "date": "8世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/narahaku/490-0",
+        "image": "https://colbase.nich.go.jp/media/narahaku/490-0/image/slideshow_s/H047629.jpg"
+      }
+    ],
+    "materials": {
+      "wood": 8,
+      "paper": 5,
+      "steel": 5,
+      "gold": 3,
+      "leather": 2,
+      "copper": 2,
+      "silver": 2,
+      "ray skin": 1,
+      "iron": 1
+    }
+  },
+  "atlas": [
+    {
+      "id": "armizare",
+      "code": "EUR-002",
+      "name": "Armizare",
+      "era": "c. 1380s–1420s",
+      "form": "Weapon",
+      "lede": "In the gold-leafed pages of the Fior di Battaglia, a crowned master teaches wrestling, dagger, sword and lance as one seamless art of the duel.",
+      "technique": "Fiore builds everything from abrazare, wrestling: grips, breaks and throws flow into dagger defence, then to sword in one and two hands, poleaxe, spear, and mounted combat, in and out of armour."
+    },
+    {
+      "id": "kunstdesfechtens",
+      "code": "EUR-003",
+      "name": "Kunst des Fechtens",
+      "era": "c. 1320s–1600s",
+      "form": "Weapon",
+      "lede": "From a priest teaching sword-and-buckler in Europe’s oldest fight-book to Liechtenauer’s cryptic verses, the German ‘Art of Fighting’ turned swordplay into scholarship.",
+      "technique": "Liechtenauer’s longsword art is built on the initiative pair Vor and Nach, judging pressure at the bind (fühlen), and winding the blade (winden) to keep the point threatening."
+    }
+  ],
+  "sources": [
+    "Ewart Oakeshott, The Sword in the Age of Chivalry (1964)",
+    "Fiore dei Liberi, Il Fior di Battaglia (c. 1410)"
+  ]
+}

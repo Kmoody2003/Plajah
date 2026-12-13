@@ -49,11 +49,17 @@ export class PlayerController {
   private swimLift = 0;
   /** Riding something (a raft): it takes the move intent and says where the feet are; collision is skipped. */
   carrier: ((want: THREE.Vector3, dt: number) => THREE.Vector3) | null = null;
+  /** While a carrier drives: face this way instead of turning to the stick (a wall being climbed: traverse.ts). */
+  carrierYaw: number | null = null;
+  /** This frame's move input, raw: x right, y forward (keys ±1, the stick analog). What a climber reads as up/down/along. */
+  readonly input = new THREE.Vector2();
+  /** Ground velocity (read-only use). */
+  get velocity(): Readonly<THREE.Vector3> { return this.vel; }
   character: Character | null = null;
   enabled = true;
   /** Combat hooks: movement scale while swinging, timed burst (dash/lunge), body snap. */
   speedScale = 1;
-  private burst: { v: THREE.Vector3; t: number; turn: boolean } | null = null;
+  private burst: { v: THREE.Vector3; t: number; turn: boolean; dur: number; bell: boolean } | null = null;
   /** Hold the body's facing (mid-swing: Jack keeps facing his target whatever pushes him). */
   faceLock = false;
   /** Analog move (touch joystick / gamepad left stick): x = right, y = forward, magnitude 0…1. */
@@ -184,8 +190,16 @@ export class PlayerController {
 
   /** Drive the body at `speed` along `dir` for `dur` seconds (dash, lunge, knockback). */
   impulse(dir: THREE.Vector3, speed: number, dur: number, turn = true) {
-    this.burst = { v: dir.clone().setY(0).normalize().multiplyScalar(speed), t: dur, turn };
+    this.burst = { v: dir.clone().setY(0).normalize().multiplyScalar(speed), t: dur, turn, dur, bell: false };
   }
+  /** A stepping lunge (root motion for a blow): covers `dist` metres in `dur`, speeding up into the step and
+   *  planting at its end (a half-sine), instead of gliding at one speed. */
+  lunge(dir: THREE.Vector3, dist: number, dur: number) {
+    if (dist <= 0.01 || dur <= 0) return;
+    this.burst = { v: dir.clone().setY(0).normalize().multiplyScalar((dist * Math.PI) / (2 * dur)), t: dur, turn: false, dur, bell: true };
+  }
+  /** Feet on the ground (not jumping, falling or swimming): the foot plant can lock. */
+  get grounded() { return this.onGround && !this.swimming && !this.carrier && this.vy <= 0.01; }
   get dashing() { return !!this.burst && this.burst.v.length() > 6; }
   /** Jump (Space): from the ground, or a moment after stepping off an edge. */
   jump() {
@@ -352,6 +366,7 @@ export class PlayerController {
     const running = k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintLatch || this.stickRun;
     // The camera logic wants clean intent (straight / diagonal / sidestep), not stick noise.
     this.lastIx = Math.abs(ix) < 0.3 ? 0 : Math.sign(ix); this.lastIz = Math.abs(iz) < 0.3 ? 0 : Math.sign(iz);
+    this.input.set(this.enabled ? ix : 0, this.enabled ? iz : 0);
 
     // Desired horizontal velocity, relative to where the camera looks.
     const want = new THREE.Vector3();
@@ -371,9 +386,11 @@ export class PlayerController {
     if (dv.length() > rate) dv.setLength(rate);
     this.vel.add(dv);
     if (this.burst) {
-      this.vel.copy(this.burst.v);
-      this.burst.t -= dt;
-      if (this.burst.t <= 0) { this.vel.multiplyScalar(0.35); this.burst = null; }
+      const b = this.burst;
+      this.vel.copy(b.v);
+      if (b.bell) this.vel.multiplyScalar(Math.sin(Math.PI * THREE.MathUtils.clamp(1 - (b.t - dt * 0.5) / b.dur, 0, 1)));
+      b.t -= dt;
+      if (b.t <= 0) { this.vel.multiplyScalar(b.bell ? 0 : 0.35); this.burst = null; }
     }
     const speed = this.vel.length();
 
@@ -412,12 +429,14 @@ export class PlayerController {
     if (this.carrier) {
       // riding: the raft moves; the hero turns to the way it is steered
       p.copy(this.carrier(want, dt));
-      if (want.lengthSq() > 0.01 && (!this.followCam || stickCamera)) {
+      if (this.carrierYaw !== null) this.yaw = this.carrierYaw;
+      else if (want.lengthSq() > 0.01 && (!this.followCam || stickCamera)) {
         const d = Math.atan2(Math.sin(Math.atan2(want.x, want.z) - this.yaw), Math.cos(Math.atan2(want.x, want.z) - this.yaw));
         this.yaw += THREE.MathUtils.clamp(d, -3 * dt, 3 * dt);
       }
       this.vel.set(0, 0, 0); this.vy = 0; this.onGround = true; this.swimming = false; this.push.set(0, 0, 0); this.lastSafe.copy(p);
     } else {
+      this.carrierYaw = null;   // whatever carried him set it; on his own feet he turns as he likes
       this.vy -= GRAVITY * dt;
       const travel = this.vel.length() * dt + this.push.length();
       const steps = Math.min(8, Math.max(1, Math.ceil(travel / 0.12)));

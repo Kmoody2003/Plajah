@@ -8,15 +8,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (dunerunner_base.glb, L=4.17m W=2.20m H=1.86m).",
   "wheels": {
-    "frontZ": 1.544,
-    "rearZ": -1.373,
-    "frontX": 0.888,
-    "rearX": 0.867,
-    "scale": 1.24,
-    "discardR": 0.458,
-    "centreY": 0.44,
-    "tyreR": 0.44,
-    "rimR": 0.308,
+    "frontZ": 1.5,
+    "rearZ": -1.5,
+    "frontX": 0.817,
+    "rearX": 0.872,
+    "scale": 0.966,
+    "discardR": 0.373,
+    "centreY": 0.343,
+    "tyreR": 0.343,
+    "rimR": 0.237,
     "style": "offroad"
   },
   "panels": {
@@ -208,5 +208,36 @@
     "grilleLoY": 0.516,
     "grilleHiY": 0.796,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.544,
+    "rearZ": -1.373,
+    "frontX": 0.888,
+    "rearX": 0.867,
+    "scale": 1.24,
+    "discardR": 0.458,
+    "centreY": 0.44,
+    "tyreR": 0.44,
+    "rimR": 0.308,
+    "style": "offroad"
+  },
+  "textured": {
+    "dir": "/games/apex/car/dunerunner_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.118 profile error)"
 }

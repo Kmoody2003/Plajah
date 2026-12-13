@@ -75,6 +75,7 @@ test('the band sits at real LYRA presets — no stand-ins left for guitar, piano
     if (p.seat.kind !== 'instrument') continue;
     assert.equal(p.seat.type, 'lyra', id);
     assert.ok(!p.seat.standIn, `${id} still a stand-in`);
-    for (const pid of [p.seat.preset, ...Object.values(p.seat.byGenre ?? {})]) assert.ok(lyraPresetById(pid), `${id}: ${pid}`);
+    // Genres that move a player to another engine say so (`fulgur:…`, `clavis:…`) — tests/bandSeatsAllEngines.
+    for (const pid of [p.seat.preset, ...Object.values(p.seat.byGenre ?? {})].filter((x) => !x.includes(':'))) assert.ok(lyraPresetById(pid), `${id}: ${pid}`);
   }
 });

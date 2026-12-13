@@ -1,0 +1,70 @@
+{
+  "id": "wako-ronin",
+  "name": "Wako swordsman",
+  "note": "A Japanese wako of the 1550s, a masterless swordsman. Art: Magnific Nano Banana 3 turnaround and 4K portrait (2026-12-13, Kenne approved), prepared by forgePrepArt.py.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/wako-ronin-ref/front.png",
+    "facePortrait": "D:/Plajah Runtime/forge/wako-ronin-ref/hires/front_4x.jpg",
+    "turnaround": "D:/Plajah Runtime/forge/wako-ronin-ref/sheet.png",
+    "views": [
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  "body": {
+    "height": 1.68,
+    "build": 0.97,
+    "musculature": 0.6,
+    "weight": 0.08,
+    "age": 30
+  },
+  "head": {
+    "forward": 0.01,
+    "up": 0.006,
+    "scale": 1.06,
+    "width": 0.95,
+    "neck": 1.05
+  },
+  "kit": {
+    "preset": "wako-ronin",
+    "add": [
+      "chonmage"
+    ]
+  },
+  "hair": {
+    "style": "shaved"
+  },
+  "beard": {
+    "style": "stubble"
+  },
+  "hold": {
+    "Right": "Right:katana",
+    "Left": "Left:relaxed"
+  },
+  "out": {
+    "character": "public/games/era-clash/3d/assets/characters/wako_ronin.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/wako-ronin/kit"
+  },
+  "gates": {
+    "overall": 0.95,
+    "part": 0.8,
+    "head": 0.85
+  },
+  "look": {
+    "palette": {
+      "kosode": "#3e5274",
+      "obi": "#b8a678",
+      "trousers": "#6a6a66",
+      "wraps": "#d0c6aa",
+      "headcloth": "#4a6088"
+    }
+  },
+  "paint": {
+    "headSides": true
+  },
+  "context": {
+    "archetype": "warrior",
+    "tradition": "jp-sengoku"
+  }
+}

@@ -148,10 +148,21 @@ def sample(points, normals, weight_scale, acc, wsum):
         im = bgr.astype(np.float64)
         col = (im[y0, x0] * (1 - ax) + im[y0, x0 + 1] * ax) * (1 - ay) + (im[y0 + 1, x0] * (1 - ax) + im[y0 + 1, x0 + 1] * ax) * ay
         acc += col * w[:, None]; wsum += w
+        if sharp is not None:                                # the squarest view all but wins: no ghosted eyes
+            wp = w ** VIEW_POW; sharp[0][:] += col * wp[:, None]; sharp[1][:] += wp
 
 
+# TT_VIEW_POW > 1: each texel's colour comes (almost) from the frame that saw it most squarely, instead of an average
+# of every frame that saw it. Generated turntables don't register to the pixel, and averaging them ghosts the eyes and
+# softens the stubble; coverage still follows the plain weights.
+VIEW_POW = float(os.environ.get("TT_VIEW_POW", "1"))
 acc, wsum = np.zeros((len(X), 3)), np.zeros(len(X))
+sharp = (np.zeros((len(X), 3)), np.zeros(len(X))) if VIEW_POW > 1 else None
 sample(X, Nn, 1.0, acc, wsum)
+if sharp is not None:
+    keep = sharp[1] > 1e-12
+    acc[keep] = sharp[0][keep] / sharp[1][keep][:, None] * wsum[keep][:, None]
+sharp = None
 seen = wsum > 0.02
 # the side never shown: its mirror point's colour (the head stands on x = 0)
 acc2, wsum2 = np.zeros((len(X), 3)), np.zeros(len(X))
@@ -223,6 +234,15 @@ if unk.any():
     wf = (wf * wf * (3 - 2 * wf))[:, :, None]
     filled = filled * (1 - wf) + soft * wf
 alpha = np.zeros((SIZE, SIZE), np.float32); alpha[ys, xs] = alpha_t
+if os.environ.get("TT_SEEN_ALPHA") == "1":
+    # for a head that already has a picture (a Forge character): alpha = how well the frames saw each texel, so the
+    # caller lays the photograph over its own paint only where it was seen (mirrored side at 0.8, filled texels 0)
+    sw = np.where(seen_skin, np.clip(wsum / 0.15, 0, 1), np.where(mirrored, 0.8 * np.clip(wsum2 / 0.15, 0, 1), 0))
+    # loose hair hanging past the temples in the clip is not skin: hair-dark texels on the head's sides keep the
+    # character's own paint (its hair cards cover them anyway); brows, beard and stubble face forward and stay
+    side_hair = (np.abs(Nn[:, 0]) > 0.5) & (cl[:, 0] < sl[0] - 35)
+    sw = np.where(side_hair, 0, sw)
+    alpha[:] = 0; alpha[ys, xs] = sw
 alpha = np.maximum(alpha, cv2.dilate(alpha, np.ones((5, 5), np.uint8)) * (tid == 0))       # a little past each island's edge
 rgba = np.dstack([np.clip(filled, 0, 255).astype(np.uint8), np.clip(alpha * 255, 0, 255).astype(np.uint8)])
 cv2.imwrite(os.path.join(HEADS, f"{look}-albedo.png"), rgba)

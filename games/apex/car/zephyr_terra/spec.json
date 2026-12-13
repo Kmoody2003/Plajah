@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (zephyr_terra_base.glb, L=4.78m W=2.08m H=1.90m).",
   "wheels": {
-    "frontZ": 1.418,
-    "rearZ": -1.312,
-    "frontX": 0.699,
-    "rearX": 0.69,
-    "scale": 1.131,
-    "discardR": 0.417,
-    "centreY": 0.401,
-    "tyreR": 0.401,
-    "rimR": 0.258,
+    "frontZ": 1.475,
+    "rearZ": -1.43,
+    "frontX": 0.78,
+    "rearX": 0.78,
+    "scale": 1.042,
+    "discardR": 0.4,
+    "centreY": 0.37,
+    "tyreR": 0.37,
+    "rimR": 0.255,
     "style": "street"
   },
   "panels": {
@@ -220,5 +220,36 @@
     "grilleLoY": 0.588,
     "grilleHiY": 0.878,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.418,
+    "rearZ": -1.312,
+    "frontX": 0.699,
+    "rearX": 0.69,
+    "scale": 1.131,
+    "discardR": 0.417,
+    "centreY": 0.401,
+    "tyreR": 0.401,
+    "rimR": 0.258,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/zephyr_terra_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.046 profile error)"
 }

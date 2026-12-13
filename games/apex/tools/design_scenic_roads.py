@@ -23,15 +23,18 @@ STEP = 4.0
 
 # name, surface, half width, design speed (km/h), grade limit, max bank, control points (x, z); the first and last points sit on the roads they join
 ROADS = [
-    # located with tools/route_pass.py (grade-limited search): giant forest -> valley between the two glaciated peaks -> saddle 431 m -> north shore,
-    # where it meets the coast highway's end; with the highway it closes the Superior Range circuit
-    {"name": "Glacier Pass", "surface": "paved", "half": 3.4, "speed": 50, "minR": 20.0, "grade": 0.09, "bank": 0.07, "cut": 20.0,
-     "cp": [(-4850, -7872), (-5133, -8165), (-5361, -8629), (-5356, -8687), (-5283, -8816), (-5274, -8930), (-5202, -9014), (-5161, -9099), (-5160, -9243), (-5108, -9319), (-5052, -9339), (-4927, -9338), (-4831, -9304), (-4778, -9318), (-4618, -9451), (-4497, -9687), (-4463, -9727), (-4416, -9745), (-4312, -9746), (-4228, -9787), (-4187, -9831), (-4129, -9957), (-4070, -10015), (-3924, -10032), (-3481, -10219), (-3346, -10348), (-3184, -10432), (-3128, -10507), (-3065, -10655), (-3081, -10732), (-3154, -10787), (-3213, -10785), (-3149, -10674), (-3187, -10601), (-3288, -10569), (-3356, -10584), (-3432, -10667), (-3427, -10794), (-3493, -10933), (-3381, -10848), (-3329, -10874), (-3342, -11029), (-3269, -11111), (-3219, -11358), (-3056, -11592), (-3043, -11850), (-3076, -11908), (-3125, -11842), (-3265, -11779), (-3317, -11788), (-3387, -11824), (-3426, -11860), (-3439, -12000), (-3368, -12083), (-3460, -12089), (-3401, -12220), (-3376, -12331), (-3302, -12459), (-3280, -12555), (-3328, -12625), (-3414, -12644), (-3303, -12682), (-3392, -12845), (-3420, -13037), (-3484, -13106), (-3577, -13138), (-3677, -13141), (-3891, -13111), (-4007, -13050), (-3864, -13276), (-3688, -13221), (-3559, -13256), (-3433, -13189), (-3346, -13198), (-3269, -13188), (-3168, -13299), (-3095, -13361), (-3166, -13443), (-3228, -13521), (-3282, -13544), (-3333, -13537), (-3430, -13490), (-3532, -13483), (-3649, -13440), (-3732, -13446), (-3816, -13490), (-3908, -13584), (-4022, -13653), (-4170, -13664), (-4298, -13720), (-4415, -13752), (-4478, -13888), (-4530, -13916), (-4595, -13869), (-4653, -13628), (-4706, -13531), (-4764, -13481), (-4930, -13403), (-5083, -13442), (-5186, -13416), (-5329, -13402), (-5342, -13469), (-5203, -13567), (-5145, -13657), (-5148, -13712), (-5215, -13810), (-5170, -13873), (-5260, -13854), (-5285, -13736), (-5320, -13688), (-5379, -13651), (-5437, -13644), (-5505, -13684), (-5515, -13742), (-5387, -13814), (-5366, -13866), (-5407, -13931), (-5467, -13935), (-5566, -13812), (-5629, -13755), (-5644, -13684), (-5708, -13731), (-5732, -13857), (-5845, -13973), (-5902, -13928), (-5886, -13808), (-5967, -13767), (-6067, -13799), (-6094, -13842), (-6053, -13946), (-6059, -14054), (-6110, -14118), (-6183, -14133), (-6218, -14066), (-6154, -14050)]},
-    {"name": "Superior Coast Highway", "surface": "paved", "half": 4.2, "speed": 90, "grade": 0.065, "bank": 0.06, "cut": 16.0, "endFrom": "Glacier Pass",
+    {"name": "Superior Coast Highway", "surface": "paved", "half": 4.2, "speed": 90, "grade": 0.065, "bank": 0.06, "cut": 16.0,
      "cp": [(624, -4488), (430, -4760), (-250, -5100), (-1150, -5480), (-2150, -5980), (-3150, -6580), (-4150, -7180), (-4850, -7880), (-5300, -8400),
             (-5700, -8800), (-6000, -9000), (-6150, -9200), (-6250, -9400), (-6360, -9600), (-6370, -9800), (-6410, -10000), (-6480, -10200), (-6560, -10420),
             (-6600, -10600), (-6620, -10800), (-6630, -11000), (-6660, -11200), (-6730, -11400), (-6730, -11600), (-6630, -11800), (-6510, -12000), (-6520, -12200),
             (-6520, -12400), (-6530, -12600), (-6530, -12800), (-6500, -13000), (-6380, -13200), (-6300, -13450), (-6280, -13700), (-6260, -13900), (-6150, -14050)]},
+    # 2026-12-10: the pass used to leave the highway at a 4 deg merge and run beside it for 400 m, so the Superior Range Circuit closed through a
+    # 180 deg U-turn on an 8 m road just behind its grid. It now leaves the highway square on, on the north-east side it climbs on (a T, pinned to the
+    # highway's line and height; it used to cross the highway 600 m up), swings round a 20 m switchback and climbs to its old line; the highway is designed first and no longer takes its end height from the pass.
+    # located with tools/route_pass.py (grade-limited search): giant forest -> valley between the two glaciated peaks -> saddle 431 m -> north shore,
+    # where it meets the coast highway's end; with the highway it closes the Superior Range circuit
+    {"name": "Glacier Pass", "surface": "paved", "half": 3.4, "speed": 50, "minR": 20.0, "grade": 0.09, "bank": 0.07, "cut": 20.0, "startOn": "Superior Coast Highway", "endOn": "Superior Coast Highway",
+     "cp": [(-5087, -8153), (-5045, -8188), (-5150, -8330), (-5230, -8420), (-5361, -8629), (-5356, -8687), (-5283, -8816), (-5274, -8930), (-5202, -9014), (-5161, -9099), (-5160, -9243), (-5108, -9319), (-5052, -9339), (-4927, -9338), (-4831, -9304), (-4778, -9318), (-4618, -9451), (-4497, -9687), (-4463, -9727), (-4416, -9745), (-4312, -9746), (-4228, -9787), (-4187, -9831), (-4129, -9957), (-4070, -10015), (-3924, -10032), (-3481, -10219), (-3346, -10348), (-3184, -10432), (-3128, -10507), (-3065, -10655), (-3081, -10732), (-3154, -10787), (-3213, -10785), (-3149, -10674), (-3187, -10601), (-3288, -10569), (-3356, -10584), (-3432, -10667), (-3427, -10794), (-3493, -10933), (-3381, -10848), (-3329, -10874), (-3342, -11029), (-3269, -11111), (-3219, -11358), (-3056, -11592), (-3043, -11850), (-3076, -11908), (-3125, -11842), (-3265, -11779), (-3317, -11788), (-3387, -11824), (-3426, -11860), (-3439, -12000), (-3368, -12083), (-3460, -12089), (-3401, -12220), (-3376, -12331), (-3302, -12459), (-3280, -12555), (-3328, -12625), (-3414, -12644), (-3303, -12682), (-3392, -12845), (-3420, -13037), (-3484, -13106), (-3577, -13138), (-3677, -13141), (-3891, -13111), (-4007, -13050), (-3864, -13276), (-3688, -13221), (-3559, -13256), (-3433, -13189), (-3346, -13198), (-3269, -13188), (-3168, -13299), (-3095, -13361), (-3166, -13443), (-3228, -13521), (-3282, -13544), (-3333, -13537), (-3430, -13490), (-3532, -13483), (-3649, -13440), (-3732, -13446), (-3816, -13490), (-3908, -13584), (-4022, -13653), (-4170, -13664), (-4298, -13720), (-4415, -13752), (-4478, -13888), (-4530, -13916), (-4595, -13869), (-4653, -13628), (-4706, -13531), (-4764, -13481), (-4930, -13403), (-5083, -13442), (-5186, -13416), (-5329, -13402), (-5342, -13469), (-5203, -13567), (-5145, -13657), (-5148, -13712), (-5215, -13810), (-5170, -13873), (-5260, -13854), (-5285, -13736), (-5320, -13688), (-5379, -13651), (-5437, -13644), (-5505, -13684), (-5515, -13742), (-5387, -13814), (-5366, -13866), (-5407, -13931), (-5467, -13935), (-5566, -13812), (-5629, -13755), (-5644, -13684), (-5708, -13731), (-5732, -13857), (-5845, -13973), (-5902, -13928), (-5886, -13808), (-5967, -13767), (-6067, -13799), (-6094, -13842), (-6053, -13946), (-6059, -14054), (-6110, -14118), (-6183, -14133), (-6218, -14066), (-6154, -14050)]},
     # Mill Road used to run alongside the coast highway for its last ~80 m and end 2.5 m above it (a merge nobody pinned); it now turns north and meets the
     # highway in a square T (~80 deg), pinned to its line and height. Listed after the highway so it can join it.
     {"name": "Mill Road", "surface": "paved", "half": 3.4, "speed": 70, "grade": 0.08, "bank": 0.05, "endOn": "Superior Coast Highway",
@@ -115,7 +118,7 @@ def relax_radius(xz, min_r, iters=1500, m=4):
     return np.c_[np.interp(si, s, P[:, 0]), np.interp(si, s, P[:, 1])]
 
 
-def main():
+def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic"):
     hm = json.load(open(os.path.join(R, "height2.json"))); W, H, mpp = hm["w"], hm["h"], hm["mpp"]; OX, OZ = hm.get("ox", 0), hm.get("oz", 0)
     hi = np.fromfile(os.path.join(R, "height2.u16"), dtype="<u2").reshape(H, W).astype(np.float32) * (hm["max"] - hm["min"]) / 65535.0 + hm["min"]
     def gnd(x, z):
@@ -219,12 +222,12 @@ def main():
         out.append({"name": rd["name"], "surface": rd["surface"], "half": rd["half"], "speed": rd["speed"],
                     "xz": [[round(float(a), 2), round(float(b), 2)] for a, b in xz], "y": [round(float(a), 2) for a in y], "bank": [round(float(a), 4) for a in bank]})
         done[rd["name"]] = (xz, y)
-        draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ)
-    json.dump({"roads": out}, open(os.path.join(R, "scenic_roads.json"), "w"), separators=(",", ":"))
+        draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag)
+    json.dump({"roads": out}, open(os.path.join(R, out_name), "w"), separators=(",", ":"))
     for r in report: print(json.dumps(r))
 
 
-def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ):
+def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag="scenic"):
     pad = 250
     X0, X1 = xz[:, 0].min() - pad, xz[:, 0].max() + pad; Z0, Z1 = xz[:, 1].min() - pad, xz[:, 1].max() + pad
     i0, i1, j0, j1 = int((X0 - OX) / mpp + W / 2), int((X1 - OX) / mpp + W / 2), int((Z0 - OZ) / mpp + H / 2), int((Z1 - OZ) / mpp + H / 2)
@@ -244,8 +247,14 @@ def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ):
     for i in range(len(y) - 1):
         cv2.line(prof, (xs[i], Y(g[i])), (xs[i + 1], Y(g[i + 1])), (90, 140, 90), 1); cv2.line(prof, (xs[i], Y(y[i])), (xs[i + 1], Y(y[i + 1])), (0, 0, 0), 2)
     cv2.putText(prof, f"{rd['name']}: road (black) vs ground (green), {lo:.0f}-{hi_:.0f} m", (8, 18), 0, 0.5, (0, 0, 0), 1)
-    cv2.imwrite(os.path.join(REPO, "docs", "apex-elohim", "scenic-" + rd["name"].lower().replace(" ", "-") + ".png"), np.vstack([img, prof]))
+    cv2.imwrite(os.path.join(REPO, "docs", "apex-elohim", tag + "-" + rd["name"].lower().replace(" ", "-") + ".png"), np.vstack([img, prof]))
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if "--lumina" in sys.argv:                      # the Lumina city roads (tools/plan_lumina_roads.py) -> region/lumina_roads.json
+        sys.path.insert(0, HERE)
+        from plan_lumina_roads import ROADS as LUMINA_ROADS
+        main(LUMINA_ROADS, "lumina_roads.json", "lumina")
+    else:
+        main()

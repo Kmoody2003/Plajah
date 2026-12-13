@@ -2,21 +2,21 @@
   "id": "solstice_r",
   "name": "Solstice Aero R",
   "glb": "/games/apex/car/solstice_r_base.glb",
-  "paint": "0x2b3038",
+  "paint": "0x0a5a4b",
   "accent": "0x00e5ff",
   "cuts": true,
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (solstice_r_base.glb, L=4.74m W=2.04m H=1.40m).",
   "wheels": {
-    "frontZ": 1.402,
-    "rearZ": -1.508,
-    "frontX": 0.771,
-    "rearX": 0.761,
-    "scale": 1.057,
-    "discardR": 0.39,
-    "centreY": 0.375,
-    "tyreR": 0.375,
-    "rimR": 0.262,
+    "frontZ": 1.295,
+    "rearZ": -1.43,
+    "frontX": 0.761,
+    "rearX": 0.757,
+    "scale": 1.042,
+    "discardR": 0.4,
+    "centreY": 0.37,
+    "tyreR": 0.37,
+    "rimR": 0.255,
     "style": "forged"
   },
   "panels": {
@@ -229,5 +229,36 @@
     "grilleLoY": 0.285,
     "grilleHiY": 0.565,
     "grilleStyle": "ev"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.402,
+    "rearZ": -1.508,
+    "frontX": 0.771,
+    "rearX": 0.761,
+    "scale": 1.057,
+    "discardR": 0.39,
+    "centreY": 0.375,
+    "tyreR": 0.375,
+    "rimR": 0.262,
+    "style": "forged"
+  },
+  "textured": {
+    "dir": "/games/apex/car/solstice_r_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.049 profile error)"
 }

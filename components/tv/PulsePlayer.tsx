@@ -21,6 +21,8 @@ import { packFrame, type NoteFieldFrame } from '../../services/visual/notefield/
 import { noteFieldFromPulse } from '../../services/visual/notefield/fromPulse';
 import { LibraryRenderer, loadLibrary, workFor, type LibraryWork } from '../../services/visual/notefield/library';
 import { scoreSpectrum, type ScoreSpectrum } from '../../services/visual/notefield/scoreSpectrum';
+import { PulseMusicReader } from '../../services/pulse/musicFeatures';
+import { PulseGlow } from '../../services/visual/pulseGlow';
 
 /** The lab's colours for the song structure bar; gold marks the section made for this screen. */
 const SEG: Record<string, string> = {
@@ -30,7 +32,30 @@ const SEG: Record<string, string> = {
 };
 const SEG_YOURS = 'linear-gradient(90deg, rgba(255,209,102,0.34), rgba(60,231,255,0.28))';
 
-const UNIFORMS = ['res', 'time', 'beat', 'energy', 'kickM', 'kickL', 'drop', 'riser', 'uniqueAmt', 'variant', 'sceneA', 'sceneB', 'sceneMix', 'colA', 'colB', 'colDeep', 'colU'] as const;
+const UNIFORMS = [
+  'res', 'time', 'beat', 'energy', 'kickM', 'kickL', 'drop', 'riser', 'uniqueAmt', 'variant', 'sceneA', 'sceneB', 'sceneMix', 'colA', 'colB', 'colDeep', 'colU',
+  // music layers (services/pulse/musicFeatures.ts)
+  'bassE', 'leadE', 'leadY', 'snareAge', 'snareVel', 'hatsE', 'build', 'impactAge', 'calm', 'density', 'hq', 'colC', 'psy',
+] as const;
+
+type Vec3 = [number, number, number];
+
+/** The chord's colour: the song palette turned a little around the hue wheel by the chord's place on
+ *  the circle of fifths, so harmony changes read as light changes without leaving the palette. */
+function chordColour(a: readonly number[], b: readonly number[], hue: number): Vec3 {
+  const t = 0.5 + 0.5 * Math.sin(hue * Math.PI * 2);
+  const base: Vec3 = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  // Rotate hue in YIQ by up to ±50°.
+  const ang = (hue - 0.5) * 1.75;
+  const [r, g, bl] = base;
+  const y = 0.299 * r + 0.587 * g + 0.114 * bl;
+  const i = 0.596 * r - 0.274 * g - 0.322 * bl;
+  const q = 0.211 * r - 0.523 * g + 0.312 * bl;
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  const i2 = i * c - q * sn, q2 = i * sn + q * c;
+  const clamp = (v: number) => Math.max(0, Math.min(1, v));
+  return [clamp(y + 0.956 * i2 + 0.621 * q2), clamp(y - 0.272 * i2 - 0.647 * q2), clamp(y - 1.106 * i2 + 1.703 * q2)];
+}
 
 function createProgram(gl: WebGLRenderingContext) {
   const compile = (type: number, src: string) => {
@@ -109,6 +134,12 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
 
     const calmMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const governor = new FlashGovernor({ calm: calmMotion });
+    // What the music is doing (bass, lead, harmony, snare, hats, build, impact), read from each song's score.
+    const readers = new WeakMap<PulseTrack, PulseMusicReader>();
+    const readerFor = (t: PulseTrack) => { let r = readers.get(t); if (!r) { r = new PulseMusicReader(t); readers.set(t, r); } return r; };
+    // Smoothed music state. Attack fast, release slower: the light follows the notes without flicker.
+    const sm = { bass: 0, lead: 0, leadY: 0.5, hats: 0, build: 0, calm: 0, density: 0, glow: 0.5, fringe: 0, col: [0.5, 0.5, 0.5] as Vec3 };
+    let lastMs = 0;
     // Initialize WebGL before wiring `showFor` / `station.start()` — `station.start()` fires
     // `onTrack` synchronously, which reads `gl2` inside `showFor`. Declaring `gl2` below
     // `station.start()` threw a TDZ ReferenceError ("Cannot access 'Z' before initialization").
@@ -117,6 +148,9 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     // WebGL2 runs every WebGL1 call, so the scenes and NoteField treat either as WebGL1.
     const gl = (gl2 ?? canvas.getContext('webgl', glOpts)) as WebGLRenderingContext | null;
     const pulseProg = gl ? createProgram(gl) : null;
+    // The glow pass (real bloom + filmic finish) over every source. Not on the low-power picture.
+    let glow: PulseGlow | null = null;
+    try { glow = gl && station.audioTier !== 'tv-fast' ? new PulseGlow(gl) : null; } catch (e) { console.warn('[pulse] glow unavailable here:', e); }
     const U = pulseProg?.U ?? null;
     let field: NoteFieldRenderer | null = null;
     try { field = gl ? new NoteFieldRenderer(gl) : null; } catch (e) { console.warn('[pulse] NoteField unavailable here:', e); }
@@ -189,6 +223,27 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         riser: riserAt(track, beat),
         uniqueAmt: unique ? 1 : 0,
       });
+      // Music → light. dt-based smoothing so it behaves the same at 30 and 60 fps.
+      const dt = Math.min(0.1, lastMs ? (ms - lastMs) / 1000 : 1 / 60);
+      lastMs = ms;
+      const m = readerFor(track).at(beat);
+      const follow = (cur: number, target: number, atk: number, rel: number) =>
+        cur + (target - cur) * (1 - Math.exp(-dt / (target > cur ? atk : rel)));
+      sm.bass = follow(sm.bass, m.bass, 0.03, 0.25);
+      sm.lead = follow(sm.lead, m.lead, 0.04, 0.4);
+      sm.leadY = follow(sm.leadY, m.leadPitch, 0.12, 0.12);
+      sm.hats = follow(sm.hats, m.hats, 0.15, 0.4);
+      sm.build = follow(sm.build, m.build, 0.2, 0.35);
+      sm.calm = follow(sm.calm, m.calm, 1.2, 0.8);
+      sm.density = follow(sm.density, m.density, 0.5, 1.0);
+      const chord = chordColour(palette.primary, palette.secondary, m.chordHue);
+      for (let i = 0; i < 3; i++) sm.col[i] = follow(sm.col[i], chord[i], 0.35, 0.35);
+      const impactEnv = Number.isFinite(m.impactAge) ? Math.exp(-m.impactAge * 0.22) : 0;
+      // Glow never follows the kick: it swells with energy, builds and drops over half a second or more.
+      const glowTarget = (0.42 + 0.32 * energy + 0.32 * sm.build + 0.5 * impactEnv + 0.14 * sm.lead) * (1 - 0.3 * sm.calm) * (calmMotion ? 0.6 : 1);
+      sm.glow = follow(sm.glow, glowTarget, 0.5, 1.2);
+      sm.fringe = follow(sm.fringe, calmMotion ? 0 : impactEnv, 0.25, 0.8);
+
       if (span.scene !== sceneB) { sceneA = sceneB; sceneB = span.scene; blend = 0; }
       blend = Math.min(1, blend + 0.032);
 
@@ -198,8 +253,12 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
-        gl.viewport(0, 0, w, h);
       }
+      // Draw the show off screen when the glow pass runs, straight to the screen otherwise.
+      // `window.__pulseGlow = false` in devtools compares with the glow pass off.
+      const glowOn = glow && (window as unknown as { __pulseGlow?: boolean }).__pulseGlow !== false;
+      if (glowOn) glow!.begin(w, h);
+      else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); }
 
       // The show: which source this section plays, and how it arrives.
       const cue = clock.inMix ? cueNow : cueAt(showFor(track), beat);
@@ -229,6 +288,20 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         gl.uniform3fv(U.colB, palette.secondary);
         gl.uniform3fv(U.colDeep, palette.deep);
         gl.uniform3fv(U.colU, palette.uniqueAccent);
+        gl.uniform1f(U.bassE, sm.bass);
+        gl.uniform1f(U.leadE, sm.lead);
+        gl.uniform1f(U.leadY, sm.leadY);
+        gl.uniform1f(U.snareAge, calmMotion ? 99 : m.snareAge);
+        gl.uniform1f(U.snareVel, m.snareVel);
+        gl.uniform1f(U.hatsE, sm.hats);
+        gl.uniform1f(U.build, sm.build);
+        gl.uniform1f(U.impactAge, Number.isFinite(m.impactAge) ? m.impactAge : 1e4);
+        gl.uniform1f(U.calm, sm.calm);
+        gl.uniform1f(U.density, sm.density);
+        gl.uniform1f(U.hq, calmMotion ? 0.5 : 1);
+        gl.uniform3fv(U.colC, sm.col);
+        // Psychedelic warp + sacred-geometry overlay: always a little, deep in breakdowns and the listener's own section.
+        gl.uniform1f(U.psy, (calmMotion ? 0.35 : 1) * Math.min(1, 0.4 + 0.45 * sm.calm + 0.3 * safe.uniqueAura + 0.15 * sm.build));
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       };
       const drawField = (c: VjCue) => {
@@ -264,6 +337,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         drawCue(cueNow);
         gl.disable(gl.BLEND);
       }
+      if (glowOn) glow!.end({ strength: sm.glow, fringe: sm.fringe, tint: sm.col, timeSec: ms / 1000, lumaCap: calmMotion ? 0.7 : 0.88 });
     };
     raf = requestAnimationFrame(frame);
     };

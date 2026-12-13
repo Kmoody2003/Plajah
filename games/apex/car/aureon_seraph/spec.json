@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (aureon_seraph_base.glb, L=5.02m W=1.94m H=1.52m).",
   "wheels": {
-    "frontZ": 1.614,
-    "rearZ": -1.278,
-    "frontX": 0.666,
-    "rearX": 0.658,
-    "scale": 1.027,
-    "discardR": 0.38,
-    "centreY": 0.365,
-    "tyreR": 0.365,
-    "rimR": 0.234,
+    "frontZ": 1.5,
+    "rearZ": -1.42,
+    "frontX": 0.711,
+    "rearX": 0.711,
+    "scale": 0.958,
+    "discardR": 0.37,
+    "centreY": 0.34,
+    "tyreR": 0.34,
+    "rimR": 0.235,
     "style": "street"
   },
   "panels": {
@@ -232,5 +232,36 @@
     "grilleLoY": 0.419,
     "grilleHiY": 0.709,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.614,
+    "rearZ": -1.278,
+    "frontX": 0.666,
+    "rearX": 0.658,
+    "scale": 1.027,
+    "discardR": 0.38,
+    "centreY": 0.365,
+    "tyreR": 0.365,
+    "rimR": 0.234,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/aureon_seraph_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.034 profile error)"
 }

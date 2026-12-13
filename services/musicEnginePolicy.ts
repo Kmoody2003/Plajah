@@ -1,5 +1,8 @@
 // Shared metadata; authorization decisions are made again on the server.
 // Do NOT register MuLaCover or MuScriptor: their weights are CC BY-NC 4.0.
+// ACE Music v1 Flash is not listed here: it runs only on the user's own machine through its own app
+// (services/melos/generation/aceMusicFlash.ts). Hosting it on Plajah's servers as a generation
+// service needs a separate written licence from TimeDomain (Flash Community License §4.3).
 export const MUSIC_ENGINES = [
   { id: 'ace-step-2.5', name: 'ACE-Step local quality preset', purpose: 'ACE-Step runtime with additional sampling steps; not a separate model version', license: 'MIT', permissionRequired: false },
   { id: 'ace-step', name: 'ACE-Step 1.5', purpose: 'Song, instrumental and audio edit generation (text2music, repaint, cover; lego/extract/complete on base checkpoint)', license: 'MIT', permissionRequired: false },

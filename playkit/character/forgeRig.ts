@@ -53,9 +53,11 @@ export function findForgeExtras(root: THREE.Object3D): ForgeExtras | null {
 export function forgeRig(model: THREE.Object3D, opts: { dqs?: boolean } = {}): ForgeRig | null {
   const extras = findForgeExtras(model);
   if (!extras) return null;
-  // Dual-quaternion skinning is opt-in (?dqs=1) until it is fixed: it misplaces the skinned meshes once the character's
-  // root has travelled away from the origin (found 2026-11-11). Linear skinning plus the corrective shapes is the default.
-  const dqsOn = opts.dqs ?? (typeof location !== 'undefined' && new URLSearchParams(location.search).get('dqs') === '1');
+  // Dual-quaternion skinning is the default: the Forge bakes its corrective shapes against it (humanFinish.ts,
+  // bakeCorrective), so on linear skinning they corrected the wrong deformation. It was held back on 2026-11-11 for
+  // misplacing the skinned meshes once the root travelled from the origin; re-tested 2026-12-12 at 0/90/180° headings,
+  // 400 m down the road and walking, all 21 of Haru's skinned meshes in place. ?dqs=0 puts linear skinning back.
+  const dqsOn = opts.dqs ?? !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('dqs') === '0');
   if (dqsOn) model.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) enableDualQuaternionSkinning(o as THREE.SkinnedMesh); });
   const springs = new SpringBones(model, extras.springs, extras.capsules);
   const drivers = new MorphDrivers(model, extras.drivers, extras.twists);

@@ -210,9 +210,21 @@ impl Diffuser {
         let mut spread = [[0.0f32; MAX_CHANNELS]; LINES];
         for (l, row) in spread.iter_mut().enumerate() {
             for (c, g) in row.iter_mut().enumerate() {
-                // Alternating sign per line/channel pair gives a wide, phase-varied field
-                // without any line dominating a channel.
-                let s = if (l + c) % 2 == 0 { 1.0 } else { -1.0 };
+                // Each channel taps its own pair of lines, all in phase (the classic stereo FDN
+                // tap: odd lines left, even lines right; a third and fourth channel pair them the
+                // other way). The lines are already decorrelated by the Householder mix, so the
+                // field is wide, and with no sign flips it never cancels in mono.
+                // The old alternating `(l + c) % 2` sign made right exactly minus left: the wet
+                // measured L/R corr -0.98 on a VP-330 choir and nearly vanished on a mono TV or
+                // phone speaker. A Hadamard pattern was better on noise but still went negative
+                // on 8 of 24 sustained pitches; this tap went negative on none (worst +0.15).
+                const TAPS: [[f32; LINES]; LINES] = [
+                    [1.0, 0.0, 1.0, 0.0],
+                    [0.0, 1.0, 0.0, 1.0],
+                    [1.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 1.0],
+                ];
+                let s = TAPS[c % LINES][l];
                 *g = s * (0.55 + 0.45 * rng.next_f32());
             }
         }
@@ -411,3 +423,52 @@ impl Diffuser {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::MAX_BLOCK;
+
+    /// The Veil's wet field is wide but never a polarity flip: summed to mono (a TV or phone
+    /// speaker) it keeps its level. Checked on sustained tones across three octaves, where an FDN
+    /// is least forgiving (the old alternating-sign spread went negative on 15 of 24 pitches,
+    /// down to corr -0.87, and to -0.98 on a VP-330 choir in the channel render).
+    #[test]
+    fn veil_wet_survives_mono() {
+        let sr = 48_000.0;
+        let spec = VeilSpec { size: 0.84, decay: 0.78, diffusion: 0.65, shimmer: 0.18, shimmer_ivl: 12, blur: 0.1, freeze: false, mix: 1.0 };
+        let mut corrs = Vec::new();
+        for k in 0..24 {
+            let hz = 110.0 * 2f32.powf(k as f32 / 8.0);
+            let mut d = Diffuser::new(sr);
+            let (mut lr, mut ll, mut rr) = (0.0f64, 0.0f64, 0.0f64);
+            let (mut ph, mut ph2) = (0.0f32, 0.0f32);
+            for block in 0..500 {
+                let mut buf = [[0.0f32; MAX_BLOCK]; MAX_CHANNELS];
+                let frames = MAX_BLOCK.min(128);
+                for f in 0..frames {
+                    let x = if block < 350 { ((ph * core::f32::consts::TAU).sin() + 0.5 * (ph2 * core::f32::consts::TAU).sin()) * 0.2 } else { 0.0 };
+                    ph = (ph + hz / sr).fract();
+                    ph2 = (ph2 + 2.0 * hz / sr).fract();
+                    buf[0][f] = x;
+                    buf[1][f] = x;
+                }
+                d.process(&mut buf, frames, 2, &spec, None);
+                for f in 0..frames {
+                    let (l, r) = (buf[0][f] as f64, buf[1][f] as f64);
+                    lr += l * r; ll += l * l; rr += r * r;
+                }
+            }
+            corrs.push(lr / (ll * rr).sqrt());
+        }
+        // On one pure tone any stereo reverb's two sides are the same sinusoid at some phase
+        // offset, so single pitches land anywhere, as in a real room. What must not happen is the
+        // old spread's systematic flip (right = minus left at every pitch: mean about -0.9).
+        let mean = corrs.iter().sum::<f64>() / corrs.len() as f64;
+        let deep = corrs.iter().filter(|c| **c < -0.5).count();
+        assert!(mean > 0.0, "veil wet mean L/R corr {mean:.2} across pitches: it cancels in mono");
+        assert!(deep <= 3, "{deep}/24 pitches below corr -0.5: {corrs:.2?}");
+        assert!(mean < 0.9, "veil wet mean corr {mean:.2}: no longer a stereo field");
+    }
+}
+

@@ -13,6 +13,7 @@ import { DEEP_VARIANTS, deepVelBucket, lookupDeep, requestDeep, somaDeepSupporte
 import { lookupTonosDeep, requestTonosDeep, TONOS_DEEP_VARIANTS, tonosDeepCapable, tonosDeepSupported, tonosParamsKey, tonosVelBucket, type TonosDeepHit } from '../../instruments/tonos/deep/tonosDeep';
 import { modCapture } from '../modulators';
 import type { NativeTrack } from './nativeStream';
+import type { WorkerTrack } from './renderPool';
 
 /** Envelope seconds → the engine's normalised 0..1 (inverse of env_time in params.rs: 0.001 + 12·n³). */
 function secToNorm(sec: number): number {
@@ -22,7 +23,7 @@ function secToNorm(sec: number): number {
 
 /** 11 adds AURA (param block 1700+): 1960s & 1970s analogue synthesis circuitry. Bumping this
  *  is what stops a stale committed .wasm from loading against a host that expects the new parameters. */
-export const DSP_ABI_VERSION = 23; // 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
+export const DSP_ABI_VERSION = 30; // 30: physical brass in LYRA (LY_PHYS 1939) merged in; 29: in-model microphones (3400..3499); 28: Chora Modular ensembles (modularLoad / modularParam); 26: FULGUR electric guitar (3100..3199) merged with GRAVIS + KLASMA; 25: GRAVIS electric bass (3200..3299); 24: KLASMA glitch / bass synth (3300..3399); 23: METALLON orchestral metals & CHORUS SATB choir; 22: CLAVIS & ELEKTRA physical keyboard engines; 21: VOLTA; 20: Heritage acoustics; 19: orchestral ARCO/CORNU/AULOS
 
 /** Output layouts — must mirror `spatial::Layout` in the Rust crate. */
 export enum SpatialLayout {
@@ -95,6 +96,8 @@ export type NoteMapper = (key: number, velocity01: number, modWheel: number, liv
 export interface InstrumentOptions {
   channels?: number;
   onError?: (message: string) => void;
+  /** The worklet engine waits for its first note (or a wake): used when a render-pool worker plays the sequenced notes. */
+  lazy?: boolean;
 }
 
 /**
@@ -119,6 +122,12 @@ export class Instrument {
   lastNoteOnPerf = 0;
   modWheelValue = 0;
   pitchBendValue = 0;
+  /** Share of the audio thread's real time all of this context's instruments used (last half second). */
+  threadLoad = 0;
+  /** Times the engine rebuilt itself after a crash or bad output. */
+  heals = 0;
+  /** The worklet engine sleeps until a live note; see InstrumentOptions.lazy. */
+  lazy = false;
 
   private readyPromise: Promise<void>;
 
@@ -155,11 +164,12 @@ export class Instrument {
     node.port.onmessage = (e) => {
       const d = e.data;
       if (!d) return;
-      if (d.type === 'voices') this.activeVoices = d.count;
+      if (d.type === 'voices') { this.activeVoices = d.count; if (typeof d.load === 'number') this.threadLoad = d.load; }
       else if (d.type === 'voltaProbes' && Array.isArray(d.probes)) this.voltaProbes = d.probes;
       else if (d.type === 'ready') resolveReady();
       else if (d.type === 'pong') { const r = this.pendingPings.get(d.id); if (r) { this.pendingPings.delete(d.id); r(); } }
       else if (d.type === 'error') { opts.onError?.(d.message); resolveReady(); }
+      else if (d.type === 'healed') { this.heals += 1; console.warn('[beats] instrument engine recovered', d.reason, d.message ?? d.count ?? ''); }
     };
   }
 
@@ -190,9 +200,12 @@ export class Instrument {
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [opts.channels ?? 2],
-      processorOptions: { module, abi: DSP_ABI_VERSION },
+      // live: a real-time context may trade a doubled guitar's second take for headroom
+      processorOptions: { module, abi: DSP_ABI_VERSION, live: typeof AudioContext !== 'undefined' && ctx instanceof AudioContext, lazy: !!opts.lazy },
     });
-    return new Instrument(ctx, node, opts);
+    const inst = new Instrument(ctx, node, opts);
+    inst.lazy = !!opts.lazy;
+    return inst;
   }
 
   /**
@@ -401,11 +414,10 @@ export class Instrument {
       slot = oldSlot;
     }
     this.deepSlots.set(hit, slot);
-    const data = hit.data.slice();
-    this.node.port.postMessage({
-      type: 'loadSample', slot, data, frames: hit.frames, channels: 2,
+    this.upload({
+      type: 'loadSample', slot, frames: hit.frames, channels: 2,
       sampleRate: this.sampleRate, rootNote: 60, loopStart: 0, loopEnd: 0, loopMode: 0,
-    }, [data.buffer]);
+    }, hit.data.slice());
     return slot;
   }
 
@@ -429,18 +441,37 @@ export class Instrument {
   // While attached, sequenced notes render on the native engine and stream back into this
   // instrument's output, so meters, FX and mixer see them as usual. Live notes stay in the worklet.
 
-  private native: NativeTrack | null = null;
+  private native: NativeTrack | WorkerTrack | null = null;
 
-  attachNative(track: NativeTrack): void {
+  /** The render-pool or native mirror playing this instrument's sequenced notes, if any. */
+  get remote(): NativeTrack | WorkerTrack | null { return this.native; }
+
+  attachNative(track: NativeTrack | WorkerTrack): void {
     this.native = track;
-    track.connect(this.outGain ?? this.node.context.destination, this.analyser, () => { this.native = null; });
+    track.connect(this.outGain ?? this.node.context.destination, this.analyser, () => { this.native = null; this.wake(); });
     for (const [id, value] of this.params) track.mirror({ type: 'param', id, value });
   }
 
-  /** The native side has no samples or wavetables: an instrument that needs them plays in the worklet. */
-  private detachNative(): void {
-    this.native?.dispose();
+  /** Start a lazy worklet engine now (before live playing), so the first live note isn't the one that pays for it. */
+  wake(): void {
+    if (this.lazy && !this.disposed) this.node.port.postMessage({ type: 'wake' });
+  }
+
+  /**
+   * The native side has no samples or wavetables: an instrument that needs them plays in the
+   * worklet. A render-pool track takes everything, so it stays unless `force`d (KERA, dispose).
+   */
+  private detachNative(force = false): void {
+    if (!this.native || (!force && 'full' in this.native && this.native.full)) return;
+    this.native.dispose();
     this.native = null;
+    this.wake();
+  }
+
+  /** Post an upload to the worklet (transferring `data`), mirroring a copy to a render-pool track. */
+  private upload(msg: Record<string, unknown>, data: Float32Array): void {
+    if (this.native && 'upload' in this.native) this.native.upload(msg, data);
+    this.node.port.postMessage({ ...msg, data }, [data.buffer]);
   }
 
   noteOff(noteOrVoiceId: number, byVoiceId = false): void {
@@ -474,7 +505,7 @@ export class Instrument {
 
   /** Upload a KERA program's samples into engine slots. Idempotent per program id. */
   loadKeraProgram(program: KeraProgram): void {
-    this.detachNative();
+    this.detachNative(true);
     this.keraProgram = program;
     this.keraSlotOf.clear();
     this.keraRr.clear();
@@ -656,6 +687,16 @@ export class Instrument {
     });
   }
 
+  /** Chora Modular: replace this instrument with a compiled ensemble (modular/patch.ts). */
+  loadModular(blob: Float32Array): void {
+    this.post({ type: 'modularLoad', data: blob });
+  }
+
+  /** Chora Modular: one module parameter of the loaded ensemble, without a recompile. */
+  setModularParam(module: number, index: number, value: number): void {
+    this.post({ type: 'modularParam', module, index, value });
+  }
+
   setMacro(index: number, value: number): void {
     if (modCapture.active) modCapture.messages.push({ trackId: this.trackId, target: { kind: 'macro', index } });
     this.post({ type: 'macro', index, value });
@@ -674,6 +715,11 @@ export class Instrument {
   /** MPE per-note expression. Wired from day one so MPE is additive, not a rewrite. */
   setExpression(voiceId: number, bend: number, pressure: number, timbre: number): void {
     this.post({ type: 'expression', voiceId, bend, pressure, timbre });
+  }
+
+  /** Expression for a scheduled voice at an absolute frame (render-ahead replays of the live ticks). */
+  expressionAt(voiceId: number, frame: number, bend: number, pressure: number, timbre: number): void {
+    this.post({ type: 'expressionAt', voiceId, frame, bend, pressure, timbre });
   }
 
   setModWheel(v: number): void {
@@ -701,15 +747,14 @@ export class Instrument {
   loadWavetable(slot: number, data: Float32Array, frames: number, frameSize: number): void {
     this.detachNative();
     // Transfer a copy so the caller keeps ownership of its bank.
-    const copy = new Float32Array(data);
-    this.node.port.postMessage({ type: 'wavetable', slot, data: copy, frames, frameSize }, [copy.buffer]);
+    this.upload({ type: 'wavetable', slot, frames, frameSize }, new Float32Array(data));
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.post({ type: 'dispose' });
-    this.detachNative();
+    this.detachNative(true);
     try { this.node.disconnect(); } catch { /* already detached */ }
     try { this.outGain?.disconnect(); } catch { /* already detached */ }
     try { this.analyser?.disconnect(); } catch { /* already detached */ }

@@ -14,6 +14,7 @@ import type { ArrangeTrack, InstrumentType } from '../../../../../services/melos
 import { BeatsEngine } from '../../../../../services/melos/beats/engine/BeatsEngine';
 import { recordPadHit } from '../../../../../services/melos/beats/padRecord';
 import { applyPresetToDoc, pushTrackPatch } from '../../../../../services/melos/beats/presetHub';
+import { SEAT_ENGINES } from '../../../../../services/melos/beats/band/roster';
 import { songTime } from '../../../../../services/melos/beats/tempoMap';
 import { playerById, playerRange } from '../../../../../services/melos/beats/band/roster';
 import { cloudConsent, setCloudConsent } from '../../../../../services/melos/beats/band/bandMind';
@@ -59,14 +60,16 @@ export interface MusicianStageControlsProps {
   onReferenceUpdate?: (summary: string) => void;
 }
 
-const INSTRUMENT_TYPES = new Set<string>([
-  'onda', 'kera', 'vela', 'cantus', 'ison', 'pneuma', 'bajo', 'aura', 'soma', 'lyra', 'tonos', 'volta', 'vox',
-]);
+const INSTRUMENT_TYPES = new Set<string>(SEAT_ENGINES);
+
+/** The engines a player comps chords on, and the ones that hold the low end. */
+const COMP_ENGINES = new Set<string>(['clavis', 'elektra', 'aura', 'volta']);
+const BASS_ENGINES = new Set<string>(['bajo', 'gravis']);
 
 function roleForPlayer(playerId: string, instrument: string): FreshTakeRole {
   if (instrument === 'soma' || instrument === 'kit' || playerId === 'amara' || playerId === 'marcus') return 'percussion';
-  if (instrument === 'bajo' || playerId === 'dwayne') return 'bass';
-  if (playerId === 'theo' || playerId === 'hez' || playerId === 'nova') return 'comp';
+  if (BASS_ENGINES.has(instrument) || playerId === 'dwayne') return 'bass';
+  if (playerId === 'theo' || playerId === 'hez' || playerId === 'nova' || COMP_ENGINES.has(instrument)) return 'comp';
   return 'melody';
 }
 

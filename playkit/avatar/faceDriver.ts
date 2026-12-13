@@ -46,7 +46,7 @@ export class FaceDriver {
     let skinned: THREE.SkinnedMesh | null = null; const eyeMeshes: THREE.Mesh[] = [];
     root.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
-      if (m.isSkinnedMesh && !skinned && m.skeleton.bones.some((b) => b.name === 'head')) skinned = m;
+      if (m.isSkinnedMesh && !skinned && m.skeleton.bones.some((b) => b.name.toLowerCase() === 'head')) skinned = m;
       if ((o as THREE.Mesh).isMesh && /^Eye/.test(o.name + (o.parent?.name ?? ''))) eyeMeshes.push(o as THREE.Mesh);
     });
     if (!skinned) return;
@@ -59,12 +59,12 @@ export class FaceDriver {
       return { q, p, inv: sk.boneInverses[i].clone() };
     };
     for (const [name, side] of [['leftEye', 'Left'], ['rightEye', 'Right']] as const) {
-      const bone = sk.bones.find((b) => b.name === name), bind = bindOf(bone ?? null);
+      const bone = sk.bones.find((b) => b.name.toLowerCase() === name.toLowerCase()), bind = bindOf(bone ?? null);
       if (!bone || !bind) continue;
       this.eyes.push({ bone, rest: bone.quaternion.clone(), bind: bind.q, parentBind: bindOf(bone.parent)?.q ?? new THREE.Quaternion(), pivot: bind.p,
         mesh: eyeMeshes.find((m) => new RegExp(side).test(m.name + (m.parent?.name ?? ''))) ?? null, moved: new THREE.Vector3(), expect: new THREE.Vector3(NaN, 0, 0) });
     }
-    const hb = sk.bones.find((b) => b.name === 'head'), hbind = bindOf(hb ?? null);
+    const hb = sk.bones.find((b) => b.name.toLowerCase() === 'head'), hbind = bindOf(hb ?? null);
     if (hb && hbind) this.head = { bone: hb, bind: hbind.q, inverse: hbind.inv, base: hb.quaternion.clone(), set: new THREE.Quaternion(NaN, 0, 0, 1) };
   }
 

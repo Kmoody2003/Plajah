@@ -14,15 +14,40 @@ pub mod devices;
 pub mod dsp;
 pub mod dynamics;
 pub mod master;
+pub mod modular;
+pub mod slicer;
+pub mod studio;
+pub mod tube_amp;
+pub mod pitch;
+
+// The FULGUR amplifier rig, compiled in from the instrument's own sources so the Tube Amp insert
+// and the instrument run the same circuits (see tube_amp.rs). These files name only each other.
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_dk.rs"]
+pub mod fulgur_dk;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_circuits.rs"]
+pub mod fulgur_circuits;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/bodyconv.rs"]
+pub mod bodyconv;
+#[allow(dead_code, unused_imports, clippy::all)]
+#[path = "../../plajah-audio/src/fulgur_amp.rs"]
+pub mod fulgur_amp;
+#[cfg(test)]
+mod slicer_tests;
 
 use batch2::*;
 use batch3::*;
 use batch4::*;
 use master::*;
 use devices::*;
+use tube_amp::*;
+use pitch::*;
+use modular::{ModularFx, MODULAR_PARAMS};
 
 /// Bump when exported functions, the kind table or any device's parameter order change.
-pub const ABI_VERSION: u32 = 4;
+pub const ABI_VERSION: u32 = 10; // 10: micsim In model (param 17) for instruments that place their own mics; 9: Studio Collection (kinds 61–68: console, bus comp, tape, mic sim, FET, opto, program EQ, class-A pre); 5: KLASMA slicer (sl_*); 6: external reverb tail (fx_conv_*); 7: tubeamp (47, the FULGUR rig as an insert), pitch (48); 8: Chora Modular ensembles (kind 60)
 pub const MAX_BLOCK: usize = 1024;
 
 /// (kind, TS type, param count). Kind numbers are permanent; append only.
@@ -75,6 +100,22 @@ pub const KINDS: &[(u32, &str, u32)] = &[
     // Master-bus devices outside the devices.ts catalog (fx/mastering.ts, fx/spectraEq.ts).
     (45, "mastering", MASTERING_PARAMS as u32),
     (46, "spectra", SPECTRA_PARAMS as u32),
+    // The FULGUR amp rig as an insert (tube_amp.rs).
+    (47, "tubeamp", TUBEAMP_PARAMS as u32),
+    // Harmonizer pitch shifter for the rig rack (pitch.rs).
+    (48, "pitch", PITCH_PARAMS as u32),
+    // Chora Modular (modular.rs): an FX ensemble; its patch arrives through the IR upload path.
+    // 49..59 are left for sibling devices.
+    (60, "modular", MODULAR_PARAMS as u32),
+    // The Studio Collection (studio.rs): vintage console, tape, outboard and the mic simulator.
+    (61, "ferrostrip", 11),
+    (62, "ferrobus", 10),
+    (63, "tapedeck", 10),
+    (64, "micsim", crate::studio::MICSIM_PARAMS as u32),
+    (65, "fetcomp", 6),
+    (66, "optocomp", 5),
+    (67, "programeq", 10),
+    (68, "wexford", 8),
 ];
 
 pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
@@ -126,17 +167,34 @@ pub fn create(kind: u32, sr: f64) -> Option<Box<dyn Device>> {
         44 => Box::new(Boost::new(sr)),
         45 => Box::new(Mastering::new(sr)),
         46 => Box::new(Spectra::new(sr)),
+        47 => Box::new(TubeAmp::new(sr)),
+        48 => Box::new(Pitch::new(sr)),
+        60 => Box::new(ModularFx::new(sr)),
+        61 => Box::new(crate::studio::FerroStrip::new(sr)),
+        62 => Box::new(crate::studio::FerroBus::new(sr)),
+        63 => Box::new(crate::studio::TapeDeck::new(sr)),
+        64 => Box::new(crate::studio::MicSim::new(sr)),
+        65 => Box::new(crate::studio::FetComp::new(sr)),
+        66 => Box::new(crate::studio::OptoComp::new(sr)),
+        67 => Box::new(crate::studio::ProgramEq::new(sr)),
+        68 => Box::new(crate::studio::Wexford::new(sr)),
         _ => return None,
     })
 }
 
 struct Host {
     devs: Vec<Option<Box<dyn Device>>>,
+    /// Per handle: signal has reached the device since it was made. Until it does, the device
+    /// isn't run (its input is silence and it has no tail, so its output is silence either way).
+    /// So its free-running state — LFO phases, tape wow, a pitch shifter's heads — starts at the
+    /// first note, whether the host idled for seconds first (live) or not at all (an offline
+    /// bounce): the two renders agree.
+    heard: Vec<bool>,
     l: [f32; MAX_BLOCK],
     r: [f32; MAX_BLOCK],
 }
 
-static mut HOST: Host = Host { devs: Vec::new(), l: [0.0; MAX_BLOCK], r: [0.0; MAX_BLOCK] };
+static mut HOST: Host = Host { devs: Vec::new(), heard: Vec::new(), l: [0.0; MAX_BLOCK], r: [0.0; MAX_BLOCK] };
 
 #[inline(always)]
 fn host() -> &'static mut Host {
@@ -163,8 +221,9 @@ pub extern "C" fn fx_param_count(kind: u32) -> u32 { KINDS.iter().find(|k| k.0 =
 pub extern "C" fn fx_create(kind: u32, sample_rate: f32) -> u32 {
     let Some(d) = create(kind, sample_rate.max(8000.0) as f64) else { return 0 };
     let h = host();
-    if let Some(i) = h.devs.iter().position(|d| d.is_none()) { h.devs[i] = Some(d); return i as u32 + 1; }
+    if let Some(i) = h.devs.iter().position(|d| d.is_none()) { h.devs[i] = Some(d); h.heard[i] = false; return i as u32 + 1; }
     h.devs.push(Some(d));
+    h.heard.push(false);
     h.devs.len() as u32
 }
 
@@ -193,7 +252,12 @@ pub extern "C" fn fx_max_block() -> u32 { MAX_BLOCK as u32 }
 pub extern "C" fn fx_process(handle: u32, frames: u32) {
     let h = host();
     let n = (frames as usize).min(MAX_BLOCK);
-    let Some(Some(d)) = h.devs.get_mut((handle as usize).wrapping_sub(1)) else { return };
+    let i = (handle as usize).wrapping_sub(1);
+    let Some(Some(d)) = h.devs.get_mut(i) else { return };
+    if !h.heard[i] {
+        if h.l[..n].iter().chain(h.r[..n].iter()).all(|s| *s == 0.0) { return; }
+        h.heard[i] = true;
+    }
     d.process(&mut h.l[..n], &mut h.r[..n]);
     // Never hand NaN/inf to the graph: one bad sample latches downstream biquads into silence.
     for s in h.l[..n].iter_mut().chain(h.r[..n].iter_mut()) { if !s.is_finite() { *s = 0.0; } }
@@ -236,6 +300,46 @@ pub extern "C" fn fx_ir_end(handle: u32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fx_latency(handle: u32) -> u32 { dev(handle).map(|d| d.latency()).unwrap_or(0) }
+
+// ── External reverb tail (GPU): see conv.rs. Reverb, spaces and cosmos only; 0 / null elsewhere. ──
+
+/// Version of the current (`which` 0) or ringing-out (1) convolver; 0 if none.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_version(handle: u32, which: u32) -> u32 {
+    dev(handle).and_then(|d| d.conv()).map_or(0, |c| c.version(which))
+}
+
+/// The tap/tail buffers: 8 × fx_max_block floats — tap slot 0 L, R, tap slot 1 L, R, then tail
+/// slot 0 L, R, tail slot 1 L, R (slot = version & 1). The device writes taps during fx_process;
+/// the host fills the tails for the frames of the next fx_process.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_io(handle: u32) -> *mut f32 {
+    dev(handle).and_then(|d| d.conv()).map_or(std::ptr::null_mut(), |c| c.io_ptr())
+}
+
+/// Frames per channel of convolver `version`'s tail IR (0 = no tail to move).
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_tail_len(handle: u32, version: u32) -> u32 {
+    dev(handle).and_then(|d| d.conv()).and_then(|c| c.tail_ir(version)).map_or(0, |t| t.1 as u32)
+}
+
+/// Pointer to that tail IR: L then R, gain and reverse applied, starting 4096 frames in.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_tail_ir(handle: u32, version: u32) -> *const f32 {
+    dev(handle).and_then(|d| d.conv()).and_then(|c| c.tail_ir(version)).map_or(std::ptr::null(), |t| t.0)
+}
+
+/// Convolver `version` takes its tail from the host (on = 1) or computes it again (0).
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_ext(handle: u32, version: u32, on: u32) {
+    if let Some(c) = dev(handle).and_then(|d| d.conv()) { c.set_ext(version, on != 0); }
+}
+
+/// How far convolver `version` has moved to the host's tail (0 … 1), −1 if unknown.
+#[unsafe(no_mangle)]
+pub extern "C" fn fx_conv_ext_gain(handle: u32, version: u32) -> f32 {
+    dev(handle).and_then(|d| d.conv()).map_or(-1.0, |c| c.ext_gain(version))
+}
 
 #[cfg(test)]
 mod tests {

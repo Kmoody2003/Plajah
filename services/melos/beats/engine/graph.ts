@@ -10,6 +10,7 @@
 // WeakMap-per-media-element design doesn't transplant, the recipes do.
 
 import type { GrooveDoc, PadConfig, ArrangeTrack } from '../grooveDoc';
+import { ImmersiveBus, SpatialSource, spatialFromTrack, IMMERSIVE_DEFAULTS, type ImmersiveSettings } from '../../../audio/immersive/ImmersiveBus';
 
 export const dbToGain = (db: number) => Math.pow(10, (db || 0) / 20);
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -63,6 +64,8 @@ export interface TrackStrip extends ChannelFx {
   /** Where the strip lands: the master bus, or — for a MEKA pad's own instrument track — that pad's
    *  channel, so the pad's fader, inserts, sends, Group bus and meter all carry the instrument. */
   out?: AudioNode;
+  /** Immersive mix on: the strip's place in the 3D field (it lands here instead of the master). */
+  spatial?: SpatialSource;
 }
 
 /** A send/return bus (FX 1, FX 2): channels send into it, it carries its own insert FX. */
@@ -143,6 +146,10 @@ export interface BeatsGraph {
   /** Live peak of each send bus, for the mixer meters. */
   sendMeters(): number[];
   meters(): { groups: number[]; master: number; sends: number[] };
+  /** Immersive (3D) mix state: on, and where its room tail runs. */
+  immersiveInfo(): { on: boolean; roomPath: 'gpu' | 'cpu' | 'off' };
+  /** Resolves once the 3D room is built (the offline bounce waits on it). */
+  immersiveReady(): Promise<void>;
   limiterReduction(): number;
   dispose(): void;
 }
@@ -306,7 +313,7 @@ export function buildGraph(ctx: BaseAudioContext, padCount = 16, output: AudioNo
     let node: AudioNode = strip.pan;
     if (strip.insIn && strip.insOut) { node.connect(strip.insIn); node = strip.insOut; }
     node.connect(strip.tap);
-    strip.tap.connect(strip.analyser); strip.tap.connect(strip.out ?? input);
+    strip.tap.connect(strip.analyser); strip.tap.connect(strip.out ?? strip.spatial?.input ?? input);
     for (const sg of strip.sends) strip.tap.connect(sg);
   };
   const makeTrackStrip = (): TrackStrip => {
@@ -317,6 +324,34 @@ export function buildGraph(ctx: BaseAudioContext, padCount = 16, output: AudioNo
     const strip: TrackStrip = { input: inp, gain: g, pan: p, analyser, ...fx };
     repatchTrackOut(strip);
     return strip;
+  };
+
+  // ---- immersive (3D) mix ----
+  // Arrangement tracks (not pad-owned ones, and not the pad/bus channels) are placed in an
+  // Ambisonic field and decoded to headphones; the bus output joins the master sum. Same code
+  // live and in the offline bounce, so the print matches what was heard.
+  let imm: { bus: ImmersiveBus; order: number } | null = null;
+  const dropSpatial = (strip: TrackStrip) => {
+    if (!strip.spatial) return;
+    const sp = strip.spatial;
+    strip.spatial = undefined;
+    repatchTrackOut(strip);
+    sp.dispose();
+  };
+  const setImmersive = (cfg: ImmersiveSettings | undefined) => {
+    const on = !!cfg?.on;
+    const order = cfg?.order || IMMERSIVE_DEFAULTS.order;
+    if (imm && (!on || imm.order !== order)) {
+      tracks.forEach(dropSpatial);
+      try { imm.bus.output.disconnect(); } catch { /* */ }
+      imm.bus.dispose();
+      imm = null;
+    }
+    if (on && !imm) {
+      imm = { bus: new ImmersiveBus(ctx, order), order };
+      imm.bus.output.connect(input);
+    }
+    if (imm) imm.bus.setRoom(cfg?.room || IMMERSIVE_DEFAULTS.room, cfg?.wet ?? IMMERSIVE_DEFAULTS.wet).catch(() => {});
   };
 
   const gbuf = new Float32Array(256);
@@ -350,6 +385,7 @@ export function buildGraph(ctx: BaseAudioContext, padCount = 16, output: AudioNo
         groups[i].gain.value = audible ? dbToGain(g.gainDb) : 0;
       });
       fader.gain.value = dbToGain(doc.mixer.master.gainDb);
+      setImmersive(doc.mixer.master.immersive);
       if (master.limiterOn !== doc.mixer.master.limiterOn) {
         master.limiterOn = doc.mixer.master.limiterOn;
         repatchMaster();
@@ -366,10 +402,17 @@ export function buildGraph(ctx: BaseAudioContext, padCount = 16, output: AudioNo
         const ownerPad = t.padOwned ? doc.kit.findIndex((pd) => pd.source === 'instrument' && pd.instrumentTrackId === t.id) : -1;
         const out = ownerPad >= 0 ? pads[ownerPad]?.input : undefined;
         if (strip.out !== out) { strip.out = out; repatchTrackOut(strip); }
+        // In the 3D field, the pan becomes direction (unless an automation lane owns the pan).
+        const inField = !!imm && ownerPad < 0;
+        if (inField && imm) {
+          const place = spatialFromTrack(t);
+          if (!strip.spatial) { strip.spatial = new SpatialSource(ctx, imm.bus, place); repatchTrackOut(strip); }
+          else strip.spatial.set(place);
+        } else dropSpatial(strip);
         const audible = trackAudible(doc, t);
         if (!audible) strip.gain.gain.value = 0;
         else if (!automated?.(t.id, 'volume')) strip.gain.gain.value = dbToGain(t.gainDb);
-        if (!automated?.(t.id, 'pan')) strip.pan.pan.value = clamp(t.pan, -1, 1);
+        if (!automated?.(t.id, 'pan')) strip.pan.pan.value = inField ? 0 : clamp(t.pan, -1, 1);
         const sends = t.sends ?? [];
         strip.sends.forEach((sg, s) => {
           if (!automated?.(t.id, s === 0 ? 'send0' : 'send1')) sg.gain.value = Math.max(0, Math.min(2, sends[s] ?? 0));
@@ -483,6 +526,9 @@ export function buildGraph(ctx: BaseAudioContext, padCount = 16, output: AudioNo
       };
     },
 
+    immersiveInfo() { return { on: !!imm, roomPath: imm ? imm.bus.roomPath : 'off' }; },
+    immersiveReady() { return imm ? imm.bus.ready.catch(() => {}) : Promise.resolve(); },
+
     // A soft-clipper has no time-varying gain reduction to report; it shapes only peaks.
     limiterReduction() { return 0; },
 
@@ -490,7 +536,8 @@ export function buildGraph(ctx: BaseAudioContext, padCount = 16, output: AudioNo
       try { input.disconnect(); analyser.disconnect(); } catch { /* */ }
       pads.forEach((p) => { try { p.input.disconnect(); p.pan.disconnect(); p.tap.disconnect(); p.sends.forEach((s) => s.disconnect()); } catch { /* */ } });
       groups.forEach((g) => { try { g.disconnect(); } catch { /* */ } });
-      tracks.forEach((t) => { try { t.gain.disconnect(); t.pan.disconnect(); t.tap.disconnect(); t.sends.forEach((s) => s.disconnect()); } catch { /* */ } });
+      tracks.forEach((t) => { try { t.gain.disconnect(); t.pan.disconnect(); t.tap.disconnect(); t.sends.forEach((s) => s.disconnect()); } catch { /* */ } t.spatial?.dispose(); });
+      imm?.bus.dispose(); imm = null;
       tracks.clear();
     },
   };

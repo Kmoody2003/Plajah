@@ -27,7 +27,7 @@ import {
 } from '../algorithms';
 import { placePcInRange, voiceSmoothClubChord, type PulseProgression } from '../harmony';
 import type { PulseStyleDef } from '../styles';
-import { composeUniqueMomentSection, UNIQUE_MIN_BARS, type UniqueMomentSpec, type UniqueShape } from '../uniqueMoment';
+import { composeUniqueMomentSection, hookBefore, UNIQUE_MIN_BARS, type UniqueMomentSpec, type UniqueShape } from '../uniqueMoment';
 import { fitForm, formBars, type GenreGrammar, type Layer, type LayerMode, type MusicLayer, type PhraseSpec, type SectionSpec } from './grammar';
 import { composeGrooveBar } from './grooveEngine';
 import type { ThemeTreatment } from './hookWriter';
@@ -122,7 +122,7 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
 
     const isUnique = Boolean(sec.unique && uniqueMoment);
     if (isUnique) {
-      const perf = composeUniqueMomentSection({ spec: uniqueMoment!, style, startBar: bar, bars: secBars, keyPc, scaleId });
+      const perf = composeUniqueMomentSection({ spec: uniqueMoment!, style, startBar: bar, bars: secBars, keyPc, scaleId, hook: hookBefore(notes, bar * 4) });
       notes.push(...perf.notes);
       hits.push(...perf.hits);
     }
@@ -140,6 +140,7 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
         bars: 8,
         keyPc,
         scaleId,
+        callback: true,
       });
       notes.push(...perf.notes.map((n) => ({ ...n, vel: Math.min(0.88, n.vel * 0.9) })));
     }
@@ -158,6 +159,7 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
         const rnd = mulberry32((inp.seed ^ Math.imul(bar + 1, 0x9e3779b1)) >>> 0);
         const frac = barInSection / Math.max(1, secBars - 1);
         const energy = sec.energy[0] + (sec.energy[1] - sec.energy[0]) * frac;
+        const keyPc = isUnique ? (inp.keyPc + (uniqueMoment!.keyLift ?? 0)) % 12 : inp.keyPc;
         const chordStep = Math.floor(bar / activeBpc);
         const chord = activeProg.chords[chordStep % activeProg.chords.length];
         const nextChord = activeProg.chords[(chordStep + 1) % activeProg.chords.length];

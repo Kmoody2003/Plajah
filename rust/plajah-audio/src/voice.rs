@@ -8,8 +8,11 @@
 use crate::bajo::{wob_eval, WobbleFrame};
 use crate::chorus::ChorusVoice;
 use crate::bandstand::BandstandVoice;
+use crate::gravis::GravisVoice;
 use crate::clavis::ClavisVoice;
 use crate::elektra::ElektraVoice;
+use crate::fulgur::FulgurVoice;
+use crate::klasma::KlasmaVoice;
 use crate::metallon::MetallonVoice;
 use crate::env::Envelope;
 use crate::exciter::{Exciter, ExciterSpec, ExciterType};
@@ -137,6 +140,8 @@ pub struct Voice {
     /// ARCO / CORNU / AULOS / KITHARA (allocated only when a patch enables one).
     pub(crate) orch: OrchVoice,
     orch_active: bool,
+    /// In-model mics: crossover state splitting a family voice into its radiators.
+    mic_lp: f32,
     /// VOLTA circuit-modeled vintage+modern super synth.
     pub(crate) volta: VoltaVoice,
     volta_active: bool,
@@ -146,6 +151,12 @@ pub struct Voice {
     clavis_active: bool,
     /// ELEKTRA physically-modeled classic electric keys (Rhodes, Wurlitzer, Clavinet, CP-70, Pianet; lazy-allocated).
     pub(crate) elektra: Option<Box<ElektraVoice>>,
+    pub(crate) fulgur: Option<Box<FulgurVoice>>,
+    fulgur_active: bool,
+    fulgur_seed: u32,
+    /// KLASMA glitch / bass-music synth (allocated when the block is switched on).
+    pub(crate) klasma: Option<Box<KlasmaVoice>>,
+    klasma_active: bool,
     elektra_rng: Rng,
     elektra_active: bool,
     /// METALLON physically-modeled orchestral metallic percussion (Piatti cymbals, Tam-Tam, Triangle, Tambourine; lazy).
@@ -160,6 +171,10 @@ pub struct Voice {
     pub(crate) bandstand: Option<Box<BandstandVoice>>,
     bandstand_rng: Rng,
     bandstand_active: bool,
+    /// GRAVIS physically modeled electric bass (lazy-allocated).
+    pub(crate) gravis: Option<Box<GravisVoice>>,
+    gravis_rng: Rng,
+    gravis_active: bool,
 }
 
 impl Voice {
@@ -194,12 +209,18 @@ impl Voice {
             tonos_active: false,
             orch: OrchVoice::new(seed),
             orch_active: false,
+            mic_lp: 0.0,
             volta: VoltaVoice::new(48000.0, seed),
             volta_active: false,
             clavis: None,
             clavis_rng: Rng((seed ^ 0x434C_4156) | 1),
             clavis_active: false,
             elektra: None,
+            fulgur: None,
+            fulgur_active: false,
+            fulgur_seed: seed ^ 0x4655_4c47,
+            klasma: None,
+            klasma_active: false,
             elektra_rng: Rng((seed ^ 0x454C_454B) | 1),
             elektra_active: false,
             metallon: None,
@@ -211,6 +232,9 @@ impl Voice {
             bandstand: None,
             bandstand_rng: Rng((seed ^ 0x4241_4E44) | 1),
             bandstand_active: false,
+            gravis: None,
+            gravis_rng: Rng((seed ^ 0x4752_4156) | 1),
+            gravis_active: false,
             active: false,
             note: 60.0,
             velocity: 0.8,
@@ -276,7 +300,63 @@ impl Voice {
         if let Some(b) = self.bandstand.as_deref_mut() {
             b.set_sample_rate(sr);
         }
+        if let Some(k) = self.klasma.as_deref_mut() {
+            k.set_sample_rate(sr);
+        }
+        if let Some(g) = self.gravis.as_deref_mut() {
+            g.set_sample_rate(sr);
+        }
     }
+
+    pub fn ensure_gravis(&mut self, sr: f32) {
+        let g = self.gravis.get_or_insert_with(|| Box::new(GravisVoice::new(sr)));
+        g.set_sample_rate(sr);
+    }
+
+    /// GRAVIS: the string this voice's note sounds on, while it sounds.
+    pub fn gravis_string(&self) -> Option<usize> {
+        if !self.active || !self.gravis_active {
+            return None;
+        }
+        self.gravis.as_deref().and_then(|g| g.string())
+    }
+
+    /// GRAVIS: samples this note has been held, if it is held and sounding.
+    pub fn gravis_held(&self) -> Option<u32> {
+        if !self.active || !self.gravis_active || self.released {
+            return None;
+        }
+        self.gravis.as_deref().and_then(|g| g.held())
+    }
+
+    /// GRAVIS: another note landed on this string — stop it.
+    pub fn gravis_choke(&mut self) {
+        if let Some(g) = self.gravis.as_deref_mut() {
+            g.choke();
+        }
+        self.released = true;
+    }
+
+    /// GRAVIS: hammer-on / pull-off / slide to `note` on the sounding string.
+    pub fn gravis_slur(&mut self, note: f32, vel: f32) -> bool {
+        self.gravis.as_deref_mut().map(|g| g.slur(note, vel)).unwrap_or(false)
+    }
+
+    pub fn ensure_klasma(&mut self, sr: f32) {
+        let k = self.klasma.get_or_insert_with(|| Box::new(KlasmaVoice::new(sr)));
+        k.set_sample_rate(sr);
+    }
+
+    /// KLASMA mono legato: slide this voice to `note` (no retrigger). False if it isn't KLASMA.
+    pub fn klasma_slur(&mut self, note: f32, vel: f32) -> bool {
+        if !self.active || self.released || !self.klasma_active { return false; }
+        let Some(k) = self.klasma.as_deref_mut() else { return false };
+        k.slur(note, vel);
+        self.note = note;
+        true
+    }
+
+    pub fn is_klasma(&self) -> bool { self.active && self.klasma_active }
 
     pub fn ensure_bandstand(&mut self, sr: f32) {
         let b = self.bandstand.get_or_insert_with(|| Box::new(BandstandVoice::new(sr)));
@@ -286,6 +366,11 @@ impl Voice {
     pub fn ensure_clavis(&mut self, sr: f32) {
         let c = self.clavis.get_or_insert_with(|| Box::new(ClavisVoice::new(sr)));
         c.set_sample_rate(sr);
+    }
+
+    pub fn ensure_fulgur(&mut self, sr: f32) {
+        let f = self.fulgur.get_or_insert_with(|| Box::new(FulgurVoice::new(sr)));
+        f.set_sample_rate(sr);
     }
 
     pub fn ensure_elektra(&mut self, sr: f32) {
@@ -493,6 +578,20 @@ impl Voice {
             ev.set_sample_rate(sr_hint);
             ev.trigger(midi_to_hz(note), self.velocity, p, &mut self.elektra_rng);
         }
+        self.fulgur_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && p.get(FULGUR_BASE + FG_ENABLE) > 0.5;
+        if self.fulgur_active {
+            let fv = self.fulgur.get_or_insert_with(|| Box::new(FulgurVoice::new(sr_hint)));
+            fv.set_sample_rate(sr_hint);
+            self.fulgur_seed = self.fulgur_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            fv.trigger(note, self.velocity, p, self.fulgur_seed);
+        }
         self.metallon_active = !self.soma_active
             && !self.lyra_active
             && !self.tonos_active
@@ -500,6 +599,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && p.get(METALLON_BASE + MT_ENABLE) > 0.5;
         if self.metallon_active {
             let mv = self.metallon.get_or_insert_with(|| Box::new(MetallonVoice::new(sr_hint)));
@@ -513,6 +613,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && !self.metallon_active
             && p.get(CHORUS_BASE + CH_ENABLE) > 0.5;
         if self.chorus_active {
@@ -527,6 +628,7 @@ impl Voice {
             && !self.volta_active
             && !self.clavis_active
             && !self.elektra_active
+            && !self.fulgur_active
             && !self.metallon_active
             && !self.chorus_active
             && p.get(BANDSTAND_BASE + BS_ENABLE) > 0.5;
@@ -534,6 +636,43 @@ impl Voice {
             let bv = self.bandstand.get_or_insert_with(|| Box::new(BandstandVoice::new(sr_hint)));
             bv.set_sample_rate(sr_hint);
             bv.trigger(note, self.velocity, p, &mut self.bandstand_rng);
+        }
+        self.klasma_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && !self.fulgur_active
+            && !self.metallon_active
+            && !self.chorus_active
+            && !self.bandstand_active
+            && p.get(KLASMA_BASE + KL_ENABLE) > 0.5;
+        if self.klasma_active {
+            let seed = note.to_bits() ^ id.wrapping_mul(0x9E37_79B9) ^ 0x4B4C;
+            let kv = self.klasma.get_or_insert_with(|| Box::new(KlasmaVoice::new(sr_hint)));
+            kv.set_sample_rate(sr_hint);
+            kv.trigger(note, self.velocity, p, glide_from, seed);
+        }
+        self.gravis_active = !self.soma_active
+            && !self.lyra_active
+            && !self.tonos_active
+            && !self.orch_active
+            && !self.volta_active
+            && !self.clavis_active
+            && !self.elektra_active
+            && !self.fulgur_active
+            && !self.metallon_active
+            && !self.chorus_active
+            && !self.bandstand_active
+            && !self.klasma_active
+            && p.get(GRAVIS_BASE + GV_ENABLE) > 0.5;
+        if self.gravis_active {
+            let seed = self.gravis_rng.next_u32();
+            let gv = self.gravis.get_or_insert_with(|| Box::new(GravisVoice::new(sr_hint)));
+            gv.set_sample_rate(sr_hint);
+            gv.trigger(note, self.velocity, p, seed);
         }
 
         if self.modal_active {
@@ -569,6 +708,11 @@ impl Voice {
                 ev.release();
             }
         }
+        if self.fulgur_active {
+            if let Some(fv) = self.fulgur.as_deref_mut() {
+                fv.release();
+            }
+        }
         if self.metallon_active {
             if let Some(mv) = self.metallon.as_deref_mut() {
                 mv.release();
@@ -582,6 +726,16 @@ impl Voice {
         if self.bandstand_active {
             if let Some(bv) = self.bandstand.as_deref_mut() {
                 bv.release();
+            }
+        }
+        if self.klasma_active {
+            if let Some(kv) = self.klasma.as_deref_mut() {
+                kv.release();
+            }
+        }
+        if self.gravis_active {
+            if let Some(gv) = self.gravis.as_deref_mut() {
+                gv.release();
             }
         }
         for e in self.envs.iter_mut() {
@@ -613,6 +767,10 @@ impl Voice {
             ev.reset();
         }
         self.elektra_active = false;
+        if let Some(fv) = self.fulgur.as_deref_mut() {
+            fv.reset();
+        }
+        self.fulgur_active = false;
         if let Some(mv) = self.metallon.as_deref_mut() {
             mv.reset();
         }
@@ -625,6 +783,14 @@ impl Voice {
             bv.reset();
         }
         self.bandstand_active = false;
+        if let Some(kv) = self.klasma.as_deref_mut() {
+            kv.reset();
+        }
+        self.klasma_active = false;
+        if let Some(gv) = self.gravis.as_deref_mut() {
+            gv.reset();
+        }
+        self.gravis_active = false;
     }
 
     #[inline]
@@ -650,6 +816,9 @@ impl Voice {
         if self.elektra_active {
             return self.elektra.as_deref().map(|e| e.is_quiet()).unwrap_or(true);
         }
+        if self.fulgur_active {
+            return self.fulgur.as_deref().map(|f| f.is_quiet()).unwrap_or(true);
+        }
         if self.metallon_active {
             return self.metallon.as_deref().map(|m| m.is_quiet()).unwrap_or(true);
         }
@@ -658,6 +827,12 @@ impl Voice {
         }
         if self.bandstand_active {
             return self.bandstand.as_deref().map(|b| b.is_quiet()).unwrap_or(true);
+        }
+        if self.klasma_active {
+            return self.klasma.as_deref().map(|k| k.is_quiet()).unwrap_or(true);
+        }
+        if self.gravis_active {
+            return self.gravis.as_deref().map(|g| g.is_quiet()).unwrap_or(true);
         }
 
         if self.modal_active {
@@ -722,10 +897,12 @@ impl Voice {
         base_pos: Position,
         bank: &SampleBank,
         sr: f32,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         let nch = layout.channels();
         let mut gains = [0.0f32; MAX_CHANNELS];
         pan_gains(base_pos, layout, 0.0, &mut gains);
+        self.soma.mic_on = mic_taps.is_some();
         let deep_rate = if self.sample.slot >= 0 {
             bank.get(self.sample.slot as usize).map(|s| s.sample_rate as f64 / sr as f64).unwrap_or(1.0)
         } else {
@@ -738,6 +915,8 @@ impl Voice {
         let mod_wheel = (globals.mod_wheel + self.expr.pressure + self.expr.timbre * 0.5).clamp(0.0, 1.0);
         let level = p.get(P_MASTER_GAIN).max(0.0);
 
+        self.soma.prepare_block(p, pitch_bend_ratio, mod_wheel);
+
         for f in 0..frames {
             if self.start_delay > 0 {
                 self.start_delay -= 1;
@@ -747,8 +926,14 @@ impl Voice {
                 let (dl, dr) = self.sample.next(bank, deep_rate, false);
                 self.soma.deep_in = [dl * self.soma_deep_gain, dr * self.soma_deep_gain];
             }
-            let (yl, yr) = self.soma.render_sample(p, pitch_bend_ratio, mod_wheel, &mut self.soma_rng);
+            let (yl, yr) = self.soma.render_sample(&mut self.soma_rng);
             if !yl.is_finite() || !yr.is_finite() {
+                continue;
+            }
+            if let Some(bus) = mic_taps.as_deref_mut() {
+                for (t, x) in self.soma.taps.iter().enumerate() {
+                    if x.is_finite() { bus[t][f] += x * level; }
+                }
                 continue;
             }
             if nch >= 2 {
@@ -959,8 +1144,12 @@ impl Voice {
         layout: Layout,
         base_pos: Position,
         mut bus: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::arco::NBUS]>,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
+        sr: f32,
     ) {
         let nch = layout.channels();
+        let (split, fc) = crate::orch::mic_split(p);
+        let split_a = 1.0 - (-std::f32::consts::TAU * fc / sr.max(8000.0)).exp();
         let mut gains = [0.0f32; MAX_CHANNELS];
         pan_gains(base_pos, layout, 0.0, &mut gains);
         if self.released {
@@ -980,6 +1169,22 @@ impl Voice {
             if let Some(b) = bus.as_deref_mut() {
                 b[bi][f] += force * level;
             }
+            if let Some(t) = mic_taps.as_deref_mut() {
+                // In-model mics: split the instrument's radiation by where it leaves the body.
+                let y = 0.5 * (yl + yr) * level;
+                if !y.is_finite() { continue; }
+                self.mic_lp += split_a * (y - self.mic_lp);
+                let (lp, hp) = (self.mic_lp, y - self.mic_lp);
+                let parts = match split {
+                    // bridge, top plate, f-hole air, back plate
+                    crate::orch::MIC_SPLIT_STRINGS => [0.1 * hp, 0.6 * hp, lp, 0.3 * hp],
+                    crate::orch::MIC_SPLIT_WIND => [lp, hp, 0.0, 0.0],
+                    crate::orch::MIC_SPLIT_FLUTE => [0.45 * y, 0.45 * lp, 0.1 * lp + 0.55 * hp, 0.0],
+                    _ => [y, 0.0, 0.0, 0.0],
+                };
+                for (k, x) in parts.iter().enumerate() { t[k][f] += x; }
+                continue;
+            }
             if nch >= 2 {
                 out[0][f] += yl * level * gains[0] * 1.4142;
                 out[1][f] += yr * level * gains[1] * 1.4142;
@@ -997,6 +1202,7 @@ impl Voice {
     }
 
     /// The LYRA render path: like SOMA, the model's own physics is the envelope.
+    #[allow(clippy::too_many_arguments)]
     fn render_lyra(
         &mut self,
         out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
@@ -1005,6 +1211,7 @@ impl Voice {
         globals: &ModValues,
         layout: Layout,
         base_pos: Position,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         let nch = layout.channels();
         let mut gains = [0.0f32; MAX_CHANNELS];
@@ -1026,6 +1233,15 @@ impl Voice {
             let (yl, yr) = self.lyra.render_sample(bend, mod_wheel, &mut self.lyra_rng);
             if !yl.is_finite() || !yr.is_finite() {
                 continue;
+            }
+            // In-model mics: the radiating parts go to the mic stage, which makes the stereo.
+            if self.lyra.mic_on() {
+                if let Some(bus) = mic_taps.as_deref_mut() {
+                    for (t, x) in self.lyra.taps.iter().enumerate() {
+                        bus[t][f] += x * level;
+                    }
+                    continue;
+                }
             }
             if nch >= 2 {
                 out[0][f] += yl * level * gains[0] * 1.4142;
@@ -1147,6 +1363,7 @@ impl Voice {
         layout: Layout,
         base_pos: Position,
         mut clavis_bus: Option<&mut [f32]>,
+        mut mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         let Some(cv) = self.clavis.as_deref_mut() else {
             self.active = false;
@@ -1158,6 +1375,7 @@ impl Voice {
         if self.released {
             cv.release();
         }
+        cv.mic_on = mic_taps.is_some();
         let bend_range = (p.get(P_BEND_RANGE) * 24.0).max(2.0);
         let total_bend = (globals.pitch_bend + self.expr.pitch_bend).clamp(-1.0, 1.0);
         let bend = (2.0f32).powf((total_bend * bend_range) / 12.0);
@@ -1178,6 +1396,10 @@ impl Voice {
             if !yl.is_finite() || !yr.is_finite() {
                 continue;
             }
+            if let Some(t) = mic_taps.as_deref_mut() {
+                for (k, x) in cv.taps.iter().enumerate() { t[k][f] += x * level; }
+                continue;
+            }
             if nch >= 2 {
                 out[0][f] += yl * level * gains[0] * 1.4142;
                 out[1][f] += yr * level * gains[1] * 1.4142;
@@ -1196,6 +1418,45 @@ impl Voice {
 
     /// ELEKTRA classic electric keys (Rhodes, Wurlitzer 200A, Clavinet D6, CP-70, Pianet N).
     #[allow(clippy::too_many_arguments)]
+    /// FULGUR: the pickup voltage of take A into channel 0 and take B into channel 1, unpanned and
+    /// unscaled — the rig (`FulgurRack`) turns the pair into the amplified stereo output.
+    fn render_fulgur(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        globals: &ModValues,
+    ) {
+        let Some(fv) = self.fulgur.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        if self.released {
+            fv.release();
+        }
+        let bend_range = (p.get(P_BEND_RANGE) * 24.0).max(2.0);
+        let total_bend = (globals.pitch_bend + self.expr.pitch_bend).clamp(-1.0, 1.0);
+        let bend = (2.0f32).powf((total_bend * bend_range) / 12.0);
+        let mod_wheel = (globals.mod_wheel + self.expr.pressure).clamp(0.0, 1.0);
+        let vib = mod_wheel * p.get(FULGUR_BASE + FG_VIBRATO).clamp(0.0, 1.0);
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let (a, b) = fv.render_sample(bend, vib);
+            if !a.is_finite() || !b.is_finite() {
+                continue;
+            }
+            out[0][f] += a;
+            out[1][f] += b;
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
     fn render_elektra(
         &mut self,
         out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
@@ -1233,6 +1494,45 @@ impl Voice {
                 }
             } else if nch == 1 {
                 out[0][f] += 0.5 * (yl + yr) * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
+    /// KLASMA glitch / bass-music synth: the voice renders stereo, then pans into the layout.
+    fn render_klasma(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        bps: f32,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(kv) = self.klasma.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        let mut l = [0.0f32; crate::engine::MAX_BLOCK];
+        let mut r = [0.0f32; crate::engine::MAX_BLOCK];
+        kv.render(&mut l, &mut r, frames, p, bps, &mut self.start_delay);
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        for f in 0..frames {
+            let (yl, yr) = (l[f] * level, r[f] * level);
+            if nch >= 2 {
+                out[0][f] += yl * gains[0] * 1.4142;
+                out[1][f] += yr * gains[1] * 1.4142;
+                for c in 2..nch {
+                    out[c][f] += 0.5 * (yl + yr) * gains[c];
+                }
+            } else if nch == 1 {
+                out[0][f] += 0.5 * (yl + yr);
             }
         }
         self.age += frames as u64;
@@ -1340,6 +1640,49 @@ impl Voice {
         }
     }
 
+    /// GRAVIS electric bass: the pickup's EMF, mono (the rack runs the circuit and the amp).
+    fn render_gravis(
+        &mut self,
+        out: &mut [[f32; crate::engine::MAX_BLOCK]; MAX_CHANNELS],
+        frames: usize,
+        p: &Params,
+        layout: Layout,
+        base_pos: Position,
+    ) {
+        let Some(gv) = self.gravis.as_deref_mut() else {
+            self.active = false;
+            return;
+        };
+        let nch = layout.channels();
+        let mut gains = [0.0f32; MAX_CHANNELS];
+        pan_gains(base_pos, layout, 0.0, &mut gains);
+        if self.released {
+            gv.release();
+        }
+        let level = p.get(P_MASTER_GAIN).max(0.0);
+        for f in 0..frames {
+            if self.start_delay > 0 {
+                self.start_delay -= 1;
+                continue;
+            }
+            let y = gv.render();
+            if !y.is_finite() {
+                continue;
+            }
+            if nch >= 2 {
+                for c in 0..nch {
+                    out[c][f] += y * level * gains[c] * if c < 2 { 1.4142 } else { 1.0 };
+                }
+            } else if nch == 1 {
+                out[0][f] += y * level;
+            }
+        }
+        self.age += frames as u64;
+        if self.is_finished() {
+            self.active = false;
+        }
+    }
+
     /// BANDSTAND jazz kit pieces, upright bass and vibraphone.
     fn render_bandstand(
         &mut self,
@@ -1404,12 +1747,13 @@ impl Voice {
         wf: &WobbleFrame,
         bus: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::arco::NBUS]>,
         clavis_bus: Option<&mut [f32]>,
+        mic_taps: Option<&mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP]>,
     ) {
         if !self.active {
             return;
         }
         if self.orch_active {
-            self.render_orch(out, frames, p, globals, layout, base_pos, bus);
+            self.render_orch(out, frames, p, globals, layout, base_pos, bus, mic_taps, sr);
             return;
         }
         if self.volta_active {
@@ -1417,11 +1761,15 @@ impl Voice {
             return;
         }
         if self.clavis_active {
-            self.render_clavis(out, frames, p, globals, layout, base_pos, clavis_bus);
+            self.render_clavis(out, frames, p, globals, layout, base_pos, clavis_bus, mic_taps);
             return;
         }
         if self.elektra_active {
             self.render_elektra(out, frames, p, layout, base_pos);
+            return;
+        }
+        if self.fulgur_active {
+            self.render_fulgur(out, frames, p, globals);
             return;
         }
         if self.metallon_active {
@@ -1436,12 +1784,20 @@ impl Voice {
             self.render_bandstand(out, frames, p, layout, base_pos);
             return;
         }
+        if self.klasma_active {
+            self.render_klasma(out, frames, p, beats_per_sec, layout, base_pos);
+            return;
+        }
+        if self.gravis_active {
+            self.render_gravis(out, frames, p, layout, base_pos);
+            return;
+        }
         if self.soma_active {
-            self.render_soma(out, frames, p, globals, layout, base_pos, bank, sr);
+            self.render_soma(out, frames, p, globals, layout, base_pos, bank, sr, mic_taps);
             return;
         }
         if self.lyra_active {
-            self.render_lyra(out, frames, p, globals, layout, base_pos);
+            self.render_lyra(out, frames, p, globals, layout, base_pos, mic_taps);
             return;
         }
         if self.tonos_active {

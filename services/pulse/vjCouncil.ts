@@ -152,9 +152,16 @@ export function designShow(track: PulseTrack, opts: { role?: TrackRole; lowPower
         break;
       case 'breakdown':
         look.density = 0.7; look.follow = vj.follow * 0.7; look.motion = artist.motion * 0.5;
-        if (libRoll < vj.library * 0.6) fromLibrary('calm');
+        // Breakdowns go hypnotic: half the time the sacred mandala (the section's scene) holds the room.
+        if (libRoll < 0.5) { source = 'pulse-scene'; scene = s.scene; }
+        else if (libRoll < 0.5 + vj.library * 0.3) fromLibrary('calm');
         break;
-      case 'unique': look.form = 2; look.follow = 1; look.density = 1.05; if (s.section === 'drop') arrive = 'cut'; break;
+      case 'unique':
+        look.form = 2; look.follow = 1; look.density = 1.05;
+        if (s.section === 'drop') arrive = 'cut';
+        // The listener's own section: their mandala most of the time, NoteField otherwise.
+        if (libRoll < 0.6) { source = 'pulse-scene'; scene = s.scene; }
+        break;
       case 'outro': look.density = 0.7; look.motion = artist.motion * 0.7; break;
     }
     look.density = clamp(look.density, 0.4, 1.4);

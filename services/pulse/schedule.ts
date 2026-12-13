@@ -7,6 +7,7 @@
 import { fnv1a, mulberry32 } from './algorithms';
 import { camelotCompatibility, pcName, toCamelot, type CamelotKey } from './harmony';
 import { pulseStyleById, type PulseStyleId } from './styles';
+import { bookProducer } from './composer/producers';
 import { boothEnergyAt, chapterAt, conveneBooth, energyFit, keyMoveBonus, roleFor, type DjSession, type TrackRole } from './djCouncil';
 
 export type PulseTransitionType =
@@ -261,6 +262,8 @@ export interface TrackPlan {
   role?: TrackRole;
   /** The chapter of the hour the track opens in. */
   chapter?: string;
+  /** The artist whose record this is (composer/producers.ts), booked by the booth for the role. */
+  producer?: string;
 }
 
 export interface PlannedSet {
@@ -452,6 +455,7 @@ export function planSet(ms: number): PlannedSet {
 
     const trackSeed = fnv1a(`pulse:track:${slotSeed}:${idx}:${chosenStyleId}:${pickedKey.pc}`);
     const transitionIn = chooseTransition(prev, bpm, pickedKey.cam);
+    const role = roleFor(booth, cursorSec / 3600, (cursorSec + durSec) / 3600, idx === 0, closing);
 
     tracks.push({
       index: idx,
@@ -467,8 +471,10 @@ export function planSet(ms: number): PlannedSet {
       targetEnergy,
       transitionIn,
       isVyraSet: Boolean(daypart.isVyra),
-      role: roleFor(booth, cursorSec / 3600, (cursorSec + durSec) / 3600, idx === 0, closing),
+      role,
       chapter: chapterAt(booth, cursorSec / 3600).name,
+      // Many artists, one journey: booked for the song's job, never one of the last three.
+      producer: bookProducer(role, tracks.map((t) => t.producer ?? ''), trackSeed, chosenStyleId).id,
     });
 
     cursorSec += durSec;

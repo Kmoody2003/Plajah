@@ -227,6 +227,20 @@ async function mixAudio(clips: any[], mediaPool: any[], durationSec: number, tra
   const delayWet = offline.createGain(); delayWet.gain.value = dly.wet == null ? 0.8 : dly.wet;
   delaySend.connect(delayNode); delayNode.connect(fbNode); fbNode.connect(delayNode); delayNode.connect(delayWet); delayWet.connect(masterIn);
 
+  // Immersive (3D) mix — same bus as live: tracks not on a group bus are placed in the sound field
+  // and decoded to headphones; the room tail renders on the CPU here (offline has no GPU path).
+  const immCfg = masterCfg.immersive;
+  let imm: import('./audio/immersive/ImmersiveBus').ImmersiveBus | null = null;
+  let immMod: typeof import('./audio/immersive/ImmersiveBus') | null = null;
+  if (immCfg?.on) {
+    try {
+      immMod = await import('./audio/immersive/ImmersiveBus');
+      imm = new immMod.ImmersiveBus(offline, immCfg.order || immMod.IMMERSIVE_DEFAULTS.order);
+      imm.output.connect(masterIn);
+      await imm.setRoom(immCfg.room || immMod.IMMERSIVE_DEFAULTS.room, immCfg.wet ?? immMod.IMMERSIVE_DEFAULTS.wet);
+    } catch { imm = null; }
+  }
+
   // One bus per audio track: input → track EQ/comp → pan → fader(mute/solo) → master (+ aux sends).
   const buses = new Map<string, GainNode>();
   const trackBus = (tid: string): GainNode => {
@@ -234,7 +248,8 @@ async function mixAudio(clips: any[], mediaPool: any[], durationSec: number, tra
     const ts: any = (trackSettings || {})[tid] || {};
     const input = offline.createGain();
     let node: AudioNode = applyEqComp(offline, input, ts.eq, ts.comp);
-    if (typeof (offline as any).createStereoPanner === 'function' && (ts.pan || 0) !== 0) {
+    const spatial = imm && immMod && !ts.group ? new immMod.SpatialSource(offline, imm, immMod.spatialFromTrack(ts)) : null;
+    if (!spatial && typeof (offline as any).createStereoPanner === 'function' && (ts.pan || 0) !== 0) {
       const p = (offline as any).createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, ts.pan || 0));
       node.connect(p); node = p;
@@ -242,7 +257,7 @@ async function mixAudio(clips: any[], mediaPool: any[], durationSec: number, tra
     const fader = offline.createGain();
     const muted = ts.mute || (anySolo && !ts.solo);
     fader.gain.value = muted ? 0 : Math.max(0, ts.vol == null ? 1 : ts.vol);
-    node.connect(fader); fader.connect(masterIn);
+    node.connect(fader); fader.connect(spatial ? spatial.input : masterIn);
     if (!muted && (ts.sendReverb || 0) > 0) { const s = offline.createGain(); s.gain.value = ts.sendReverb; fader.connect(s); s.connect(reverbSend); }
     if (!muted && (ts.sendDelay || 0) > 0) { const s = offline.createGain(); s.gain.value = ts.sendDelay; fader.connect(s); s.connect(delaySend); }
     buses.set(tid, input);

@@ -325,3 +325,39 @@ test('fills before changes: one fill bar before each new scene, idempotent, Time
   const track = doc.arrangement.find((t) => t.songGroup === 0)!;
   assert.equal(track.clips.filter((c) => c.sectionId).length, 5, 'one clip per section on the Group track');
 });
+
+// ── Pattern → scene in one move ──────────────────────────────────────────────────────────────
+import { assignToScene, duplicatePattern, newEmptyScene, scenesUsing } from '../services/melos/beats/arrangeBridges';
+import { newGroupPattern } from '../services/melos/beats/songSections';
+
+test('pattern to scene: new scene, assign per Group, duplicate, song follows', () => {
+  const doc = newGrooveDoc('u', 'Test');
+  const a1 = doc.patterns[0];
+  const sc = newEmptyScene(doc);
+  assert.equal(sc.name, 'Scene 1');
+  assert.deepEqual(sc.slots, {});
+  assignToScene(doc, sc.id, 0, a1.id);
+  assert.equal(sc.slots[0], a1.id);
+  // A pattern from another Group can't take Group A's slot.
+  const b1 = newGroupPattern(doc, 1);
+  assignToScene(doc, sc.id, 0, b1.id);
+  assert.equal(sc.slots[0], a1.id);
+  assignToScene(doc, sc.id, 1, b1.id);
+  assert.deepEqual(scenesUsing(doc, b1.id).map((s) => s.id), [sc.id]);
+  // Duplicate: right after, same Group, "copy" names, steps deep-copied.
+  a1.steps = { 0: { 0: { v: 100 } } };
+  const c = duplicatePattern(doc, a1.id)!;
+  assert.equal(c.name, `${a1.name} copy`);
+  assert.equal(doc.patterns[1].id, c.id);
+  assert.equal(c.groupIdx ?? 0, a1.groupIdx ?? 0);
+  c.steps[0][0].v = 50;
+  assert.equal(a1.steps[0][0].v, 100);
+  assert.equal(duplicatePattern(doc, a1.id)!.name, `${a1.name} copy 2`);
+  // Silence a Group in the scene; the song's section clips follow the scene.
+  addSection(doc, sc.id, 2);
+  assignToScene(doc, sc.id, 1, null);
+  assert.equal(sc.slots[1], null);
+  const groupB = doc.arrangement.find((t) => t.songGroup === 1);
+  assert.ok(!groupB || !groupB.clips.length, 'Group B has no clips once silent');
+  assert.equal(newEmptyScene(doc).name, 'Scene 2');
+});

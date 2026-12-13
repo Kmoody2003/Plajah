@@ -13,6 +13,25 @@ export interface TreeSpecies {
   name: string;
   /** Mature height in metres (instances scale ±20% around it). */
   height: number;
+  /** Growth architecture: 'colonize' (broadleaf/organic space colonization, default) or 'conifer' (tiered horizontal bough whorls). */
+  growth?: 'colonize' | 'conifer';
+  /** Conifer whorl architecture (used when `growth === 'conifer'`). */
+  conifer?: {
+    /** Number of horizontal bough tiers from `crownBase` to the leader spire (typically 12..24). */
+    whorls: number;
+    /** Primary boughs radiating per whorl (typically 4..7). */
+    branchesPerWhorl: number;
+    /** Mid-bough gravity droop (0 horizontal … 0.55 heavy spruce sweep). */
+    droop: number;
+    /** Upward curl at the outer needle tips (0 flat … 0.45 upturned fir tips). */
+    tipTilt: number;
+    /** Lateral 2nd-order shoot pairs fanning left/right off each primary bough (1..4). */
+    subBranches: number;
+    /** Vertical tier irregularity / open sky-gap jitter (0 uniform … 0.6 airy tiered shelves). */
+    boughGap: number;
+    /** Optional short bare lower dead-branch stubs below the live crown (0..8). */
+    deadLowerStubs?: number;
+  };
   trunk: {
     /** Where the crown starts, as a fraction of the height (below it: bare trunk). */
     crownBase: number;
@@ -54,18 +73,36 @@ export interface TreeSpecies {
     tipRadius: number;
   };
   leaves: {
-    /** Leaf-cluster card texture (cut from the art) with alpha; cells across × down in the atlas. */
+    /** Leaf-cluster card texture (cut from the art or scanned botanical frond) with alpha; cells across × down in the atlas. */
     atlas: string; cells: [number, number];
     /** Cards per twig tip, card size (metres) and ±jitter. */
     perTip: number; size: number; sizeJitter: number;
+    /** 0–1: share of inner crown branches that also carry a cluster (dense street and park crowns); default none. */
+    inner?: number;
     /** Hanging strands (willow): cards hang down from the tips instead of facing out. */
     hang?: boolean;
+    /** Card 3D silhouette shape: 'flat' (legacy quad), 'arch' (gently V-creased arched 3D frond), 'cross-arch' (paired intersecting arched sprays). */
+    cardShape?: 'flat' | 'arch' | 'cross-arch';
+    /** Arch/cup bend depth for 'arch'/'cross-arch' cards (fraction of card size, default 0.16). */
+    archBend?: number;
+    /** Optional explicit leaf tangent-space normal map URL. */
+    normalMap?: string;
+    /** Optional explicit leaf waxy-cuticle roughness map URL. */
+    roughnessMap?: string;
+    /** Auto-derive tangent normal + waxy roughness + alpha-dilated RGB from scanned albedo when explicit maps aren't set. */
+    derivePbr?: boolean;
+    /** Base foliage roughness (default 0.62 for botanical waxy leaves, 0.8 for matte stylized). */
+    roughness?: number;
+    /** Alpha cutout threshold (default 0.42). */
+    alphaTest?: number;
+    /** Per-instance subtle natural foliage tint variation across neighboring trees (0..0.35). */
+    hueJitter?: number;
     /** Colour multiplier, light-through colour, and the glow from the art (bioluminescent species). */
     tint: number; transmission: number;
     glow?: { color: number; strength: number; beat: number };
   };
   bark: {
-    map: string; normal?: string; tint: number;
+    map: string; normal?: string; roughnessMap?: string; tint: number;
     /** Glowing conduit veins in the bark (Cyber Forest). */
     veins?: { map: string; color: number; strength: number };
     /** Moss on the bark: up-facing limbs and the lower trunk, patchy in the crevices. */
@@ -109,6 +146,10 @@ export function validateSpecies(s: Species): string[] {
   if (p.some((q) => q.r < 0)) e.push('crown.profile radii must be ≥ 0');
   if (s.crown.kill >= s.crown.influence) e.push('crown.kill must be smaller than crown.influence');
   if (s.crown.step <= 0) e.push('crown.step must be > 0');
+  if (s.growth === 'conifer' && s.conifer) {
+    if (!(s.conifer.whorls >= 3)) e.push('conifer.whorls must be ≥ 3');
+    if (!(s.conifer.branchesPerWhorl >= 2)) e.push('conifer.branchesPerWhorl must be ≥ 2');
+  }
   return e;
 }
 

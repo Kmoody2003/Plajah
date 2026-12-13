@@ -125,8 +125,16 @@
       background: linear-gradient(90deg, transparent, #120c0788 20%, #120c0788 80%, transparent); font-family: Cinzel, serif; }
     #qCompass b, #qCompass i { position: absolute; top: 2px; transform: translateX(-50%); font-style: normal; }
     #qCompass b { color: #e8dcc0; font-size: 13px; } #qCompass i { color: #f0c46a; font-size: 14px; }
-    #qHint { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); color: #f4e6c8; font: 15px Georgia, serif; background: #120c07cc;
+    #qHint { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); color: #f4e6c8; font: 15px Georgia, serif; background: #120c07cc;
       border: 1px solid #6b4d2a; padding: 6px 14px; pointer-events: none; opacity: 0; transition: opacity .2s; }
+    /* the Action button's hint (core/interact.ts): a key chip, the verb, and a small mark for what kind of thing it is */
+    #qHint .act { display: inline-flex; align-items: center; gap: .55em; }
+    #qHint .ak { display: inline-grid; place-items: center; min-width: 1.6em; height: 1.6em; padding: 0 .35em; box-sizing: border-box; border-radius: .3em;
+      font: 700 12px/1 system-ui, sans-serif; color: #1a1208; background: #f0d9a8; border: 1px solid #fff6; box-shadow: 0 1px 0 #0008; }
+    #qHint .ak.gp { font-size: 12px; color: #fff; }
+    #qHint .ai { font-size: 15px; opacity: .85; }
+    #qHint.pulse { animation: qpulse .35s ease-out; }
+    @keyframes qpulse { from { transform: translateX(-50%) scale(1.08); } to { transform: translateX(-50%) scale(1); } }
     #qLog { text-align: left; max-height: 46vh; overflow: auto; margin: 6px 0; font: 13px Georgia, serif; color: #e8dcc0; }
     #qLog .qlt { font-family: Cinzel, serif; color: #f0c46a; margin-top: 8px; }
     #qLog ul { margin: 4px 0 0 18px; padding: 0; } #qLog li.dn { color: #8a7a62; text-decoration: line-through; }
@@ -172,7 +180,7 @@
     html.tv #keys, html.tv #fps, html.tv #gear { display: none; }
     html.tv .bd-row { font-size: 24px; } html.tv .bd-chip, html.tv .bd-add { font-size: 16px; padding: 10px 14px; }
   </style>
-  <script type="module" crossorigin src="/games/era-clash/3d/play/assets/index-DqEZWweZ.js"></script>
+  <script type="module" crossorigin src="/games/era-clash/3d/play/assets/index-w6n4yLGT.js"></script>
 </head>
 <body>
   <div id="view"></div>

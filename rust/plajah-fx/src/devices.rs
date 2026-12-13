@@ -23,6 +23,8 @@ pub trait Device {
     fn ir_end(&mut self) {}
     /// Device-specific meters (Spectra: per-band dynamic gain offsets, dB).
     fn meter(&self, _i: usize) -> f64 { 0.0 }
+    /// The convolution engine of a reverb (reverb, spaces, cosmos), for an external (GPU) tail.
+    fn conv(&mut self) -> Option<&mut crate::conv::ConvEngine> { None }
 }
 
 /// Detector lookahead of the compressors. Chromium's DynamicsCompressorNode has a fixed 6 ms
@@ -153,11 +155,11 @@ impl Device for Comp {
 }
 
 // ═══ gate — threshold, range, attack, release ═════════════════════════════════
-pub struct Gate { sr: f64, p: P<4>, ms: f64, det_coef: f64, g: f64, att: f64, rel: f64, upward: bool }
+pub struct Gate { sr: f64, p: P<4>, ms: f64, det_coef: f64, g: f64, att: f64, rel: f64, upward: bool, fresh: bool }
 impl Gate {
     pub fn new(sr: f64, upward: bool) -> Self {
         let d = if upward { [-40.0, 6.0, 10.0, 150.0] } else { [-50.0, 40.0, 1.0, 120.0] };
-        Self { sr, p: P::new(d), ms: 0.0, det_coef: tc_coef(0.0027, sr), g: 1.0, att: 0.0, rel: 0.0, upward }
+        Self { sr, p: P::new(d), ms: 0.0, det_coef: tc_coef(0.0027, sr), g: 1.0, att: 0.0, rel: 0.0, upward, fresh: true }
     }
 }
 impl Device for Gate {
@@ -171,6 +173,12 @@ impl Device for Gate {
             self.rel = tc_coef((v[3] / 1000.0).max(rmin), self.sr);
         }
         let v = self.p.v;
+        if self.fresh {
+            // Start where silence would have left it (a downward gate shut), so a render that
+            // starts cold (offline) and one that idled first (live) open on the same first note.
+            self.fresh = false;
+            if !self.upward { self.g = db_to_gain(-v[1].clamp(0.0, 80.0)); }
+        }
         for i in 0..l.len() {
             let (xl, xr) = (l[i] as f64, r[i] as f64);
             self.ms = self.det_coef * self.ms + (1.0 - self.det_coef) * 0.5 * (xl * xl + xr * xr);

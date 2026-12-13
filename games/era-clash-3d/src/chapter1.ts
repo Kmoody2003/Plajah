@@ -5,19 +5,22 @@
 import { SHRINE, SHRINE_TRAIL } from './shrine';
 import { CAMP_SPOTS } from './camps';
 import * as THREE from 'three/webgpu';
-import { bellyCloth } from './core/wind';
+import { wind } from './core/wind';
 import { color, positionWorld, normalize, mix, smoothstep, vertexColor, texture, uv, vec2, vec3, time, sin, float, instancedBufferAttribute, uniform, attribute, normalMap } from 'three/tsl';
 import { collide } from './core/collision';
 import { uvMaterial, pbr, HIRES } from './core/materials';
 import { Forest, type TreeSpot, type Species } from './core/forest';
 import { rng } from './core/kit';
-import { buildTerrain, buildSea, type Splat } from './ground';
+import { buildTerrain, rippleNormals, type Splat } from './ground';
+import { Ocean, type OceanTier } from './core/ocean';
+import { Wake } from './core/wake';
+import { FloatingDebris } from './core/buoyancy';
 import { buildGrassField, type GrassField } from './grassField';
 import { buildVillage, boxGeo, type Village } from './village';
 import { buildLandmarks } from './landmarks';
 import { buildOtsu, OTSU, type Otsu } from './otsu';
 import { buildCanal } from './canal';
-import { buildChannel, makeWater, SEA_Y, type ChannelSpec, type Water, type Channel } from './waterways';
+import { buildChannel, makeWater, SEA_Y, setSeaSurface, type ChannelSpec, type Water, type Channel } from './waterways';
 import { buildHillside, type Hillside } from './hillside';
 import { buildCastleHill, castleHillCut, castleRoadAt, TEMPLE, type CastleHill } from './castleHill';
 import { buildUndergrowth, type Undergrowth } from './undergrowth';
@@ -47,7 +50,7 @@ export interface Chapter1World {
   /** Where the water is (swimming, rafts), the channel, and the places the rafts start from. */
   water: Water; channel: Channel;
   waterPosts: { x: number; z: number; r: number }[];
-  rafts: { p: THREE.Vector3; yaw: number }[];
+  rafts: { p: THREE.Vector3; yaw: number; kind?: 'raft' | 'tenma' }[];
   /** The river through the forest and its road bridge (river.ts). */
   river: River;
   /** The castle on its hill and Hōrin-ji (castleHill.ts): the end of Act I. */
@@ -63,6 +66,14 @@ export interface Chapter1World {
   /** The village's loose props and the villagers' huddles (village.ts). */
   village: Village;
   heightAt(x: number, z: number): number;
+  /** The open sea (core/ocean.ts), the foam and spray on it (core/wake.ts), and what floats on it (core/buoyancy.ts). */
+  ocean: Ocean; wake: Wake; debris: FloatingDebris;
+  /** Decks that move (ships: ships.ts): registered here, heightAt stands on them too. */
+  decks: ((x: number, z: number) => number)[];
+  /** Light a fire that the caller moves about (a burning ship carries its fires): drawn and lit with the town's. */
+  addFire(size: number): Fire;
+  /** How much of a fire at a world point shows through the sea mist (0…1), set by naval.ts; null = all of it. */
+  fireSeen: ((p: THREE.Vector3) => number) | null;
   update(dt: number, t: number, camera: THREE.Camera): void;
   /** The raid at dusk (look.ts): 0 golden hour → 1 the town burning. Raid fires, embers, lantern glow. */
   setRaid(k: number): void;
@@ -215,7 +226,7 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   return t;
 }
 
-export async function buildChapter1(): Promise<Chapter1World> {
+export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promise<Chapter1World> {
   const group = new THREE.Group();
   group.name = 'chapter1';
   const R = rng(1570);
@@ -273,7 +284,14 @@ export async function buildChapter1(): Promise<Chapter1World> {
   group.add(collide(forestGround));
   const northGround = buildTerrain({ xMin: X_MIN, xMax: X_MAX, zMin: Z_MAX, zMax: NORTH_Z1, segX: X_MAX - X_MIN, segZ: 236, heightAt, splatAt });
   group.add(collide(northGround));
-  group.add(buildSea());
+  // the open sea: a Gerstner swell that builds from the still harbour out into the fog (core/ocean.ts), with the
+  // jade shallows and the surf line along the beach
+  const ocean = new Ocean({ tier: opts.oceanTier ?? 'medium', level: SEA_Y, shoreZ: -78 + COAST_DZ, openZ: -205 + COAST_DZ, calm: 0.1,
+    ripples: rippleNormals(), shallow: { z0: -545, z1: -468, surf0: -479, surf1: -467 } });
+  group.add(ocean.mesh);
+  setSeaSurface((x, z) => ocean.heightAt(x, z));
+  const wake = new Wake(ocean);
+  group.add(wake.group);
 
   // The town's surfaces (CC0 scans): sugi (Japanese cedar) boarding on the shopfronts, charred-black planks for
   // posts, beams and the kura's base boarding, white lime plaster above. Each is weathered by a large-scale
@@ -312,18 +330,7 @@ export async function buildChapter1(): Promise<Chapter1World> {
     const r = new THREE.Mesh(g, m); r.castShadow = true; return r;
   };
 
-  // ── The wakō boats, run up on the beach ─────────────────────────────────────────────────────────
-  for (const [x, z, yaw] of [[-5, -79 + COAST_DZ, 0.35], [10, -82 + COAST_DZ, -0.25], [20, -90 + COAST_DZ, 0.1]] as const) {
-    const b = new THREE.Group();
-    const hull = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.0, 11, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2), darkWood);
-    hull.rotation.z = Math.PI; hull.position.y = 1.3; hull.castShadow = true;
-    const mast = box(0.22, 7, 0.22, darkWood, 4.2);
-    const sailMat = new THREE.MeshStandardNodeMaterial({ color: 0xc8b48a, roughness: 1, side: THREE.DoubleSide }); sailMat.positionNode = bellyCloth(0.5);
-    const sail = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.6, 8, 8), sailMat);
-    sail.position.set(0, 5, 0.3); sail.rotation.y = Math.PI / 2;
-    b.add(hull, mast, sail);
-    at(collide(b), x, z, yaw, -0.6);
-  }
+  // (the wakō boats no longer lie on the beach: three are met at sea, one is moored at the west pier — naval.ts)
 
   // ── The village: houses either side of the road ────────────────────────────────────────────────
   const house = (w: number, d: number, burnt = false) => {
@@ -386,7 +393,13 @@ export async function buildChapter1(): Promise<Chapter1World> {
   group.add(river.group);
   const water = makeWater({ canal: CANAL, channel: CHANNEL, heightAt });
   /** The ground anything walks on: the terrain, or a bridge deck over the canal. */
-  const groundAt = (x: number, z: number) => Math.max(heightAt(x, z), canal.deckAt(x, z), channel.deckAt(x, z), river.deckAt(x, z));
+  // ships' decks (ships.ts) register here once they're afloat: anything placed by height stands on them
+  const decks: ((x: number, z: number) => number)[] = [];
+  const groundAt = (x: number, z: number) => {
+    let y = Math.max(heightAt(x, z), canal.deckAt(x, z), channel.deckAt(x, z), river.deckAt(x, z));
+    for (let i = 0; i < decks.length; i++) y = Math.max(y, decks[i](x, z));
+    return y;
+  };
   // the landmarks of the reference shots: the volcano, the castle on its hill, forested hills between
   const landmarks = buildLandmarks({ inner: { xMin: X_MIN, xMax: X_MAX, zMin: FOREST_Z0, zMax: NORTH_Z1 }, heightAt });
   group.add(landmarks.group);
@@ -499,8 +512,8 @@ export async function buildChapter1(): Promise<Chapter1World> {
       g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
   });
-  const flameBoard = billboards(flameTex, 160, { additive: true });
-  const smokeBoard = billboards(puff('rgba(40,32,34,0.55)', 'rgba(40,32,34,0)'), 180);
+  const flameBoard = billboards(flameTex, 300, { additive: true });
+  const smokeBoard = billboards(puff('rgba(40,32,34,0.55)', 'rgba(40,32,34,0)'), 320);
   group.add(smokeBoard.mesh, flameBoard.mesh);
   const flameItems: THREE.Object3D[] = [], smokeItems: THREE.Object3D[] = [];
   const fire = (x: number, z: number, size: number, raid = false, lift = 0) => {
@@ -529,7 +542,7 @@ export async function buildChapter1(): Promise<Chapter1World> {
   const RAID_FIRES: [number, number, number, number][] = [   // x, z, size, lift (a roof fire sits up on the roof)
     [roadX(2) + 7.6, 2, 1.2, 4.2], [roadX(13) - 7.6, 13, 1.0, 4.2], [roadX(24) + 7.6, 24, 1.3, 4.4], [roadX(38) - 7.6, 38, 1.1, 4.2],
     [PLAZA.x + 6, PLAZA.z + 3, 0.8, 0], [PLAZA.x - 5.5, PLAZA.z - 4, 0.75, 0],
-    [-31.5, -56.5 + COAST_DZ, 1.5, 6.2], [10, -82 + COAST_DZ, 1.0, 0.4], [roadX(-40) - 8, -40, 0.8, 0], [roadX(-10) + 1.5, -10, 0.55, 0],
+    [-31.5, -56.5 + COAST_DZ, 1.5, 6.2], [roadX(-40) - 8, -40, 0.8, 0], [roadX(-10) + 1.5, -10, 0.55, 0],
     [roadX(70) + 6.4, 70, 0.9, 1.2], [roadX(91) - 6.4, 91, 0.8, 1.0],
   ];
   for (const [x, z, s, lift] of RAID_FIRES) fire(x, z, s, true, lift);
@@ -641,12 +654,13 @@ export async function buildChapter1(): Promise<Chapter1World> {
 
   // ── Sections: the warband fights its way shore → village → hilltop ─────────────────────────────
   const sections: Section[] = [
-    { name: "Fisherman's Harbour", zMin: -100 + COAST_DZ, zMax: OTSU.wallZ, spawn: [new THREE.Vector3(2, 0, -76 + COAST_DZ), new THREE.Vector3(10, 0, -78 + COAST_DZ), new THREE.Vector3(-28, 0, -64 + COAST_DZ)] },
+    // the dock fight: raiders come off the quay, out of the warehouses and up the beach
+    { name: "Fisherman's Harbour", zMin: -100 + COAST_DZ, zMax: OTSU.wallZ, spawn: [new THREE.Vector3(-26, 0, -64 + COAST_DZ), new THREE.Vector3(-38, 0, -65 + COAST_DZ), new THREE.Vector3(-6, 0, -66 + COAST_DZ), new THREE.Vector3(-17, 0, -60 + COAST_DZ)] },
     // on the road and in the square: the rows either side are solid
     { name: 'The Grand Marketplace', zMin: OTSU.wallZ, zMax: OTSU.otemonZ, spawn: [new THREE.Vector3(roadX(-2) + 1, 0, -2), new THREE.Vector3(roadX(30) + 1.2, 0, 30), new THREE.Vector3(roadX(41) - 1.2, 0, 41)] },
     { name: 'The Castle Forecourt', zMin: OTSU.otemonZ + 6, zMax: 166, spawn: [otsu.spots.forecourt.clone().add(new THREE.Vector3(0, 0, 4)), otsu.spots.forecourt.clone().add(new THREE.Vector3(8, 0, 9)), otsu.spots.forecourt.clone().add(new THREE.Vector3(-8, 0, 8))] },
   ];
-  for (const s of sections) for (const p of s.spawn) p.y = heightAt(p.x, p.z);
+  for (const s of sections) for (const p of s.spawn) p.y = Math.max(heightAt(p.x, p.z), p.z < -60 + COAST_DZ && p.z > -72 + COAST_DZ && p.x < -12 && p.x > -48 ? 1.45 : -Infinity);
 
   // ── Grass blades (grassField.ts): everywhere the meadow is, but never under a building, on a road or a cliff ─
   const blocked: THREE.Box3[] = [...village.footprints, ...otsu.footprints, ...canal.footprints, ...hill.footprints, ...channel.footprints, ...river.footprints, ...castleHill.footprints];
@@ -706,6 +720,11 @@ export async function buildChapter1(): Promise<Chapter1World> {
   const grass: GrassField | null = params0.has('nograss') ? null : buildGrassField(heightAt, grassAt, Number(params0.get('grass')) || 2200);
   if (grass) group.add(grass.group);
 
+  // flotsam: what the raid has already broken drifts in the harbour; burning ships add to it (naval.ts)
+  const debris = new FloatingDebris(ocean, { wood: uvMaterial('japanese_cedar_planks', [1, 1], { tint: 0x8a7a64 }), dark: uvMaterial('black_painted_planks', [1, 1], { tint: 0x5a544e }) });
+  group.add(debris.group);
+  for (const [x, z, k] of [[-8, -505, 0], [-4, -509, 2], [-52, -500, 4], [12, -515, 0], [-12, -526, 3], [-36, -512, 1], [26, -540, 5]] as const) debris.place(new THREE.Vector3(x, SEA_Y, z), k);
+  let fireSeen: ((p: THREE.Vector3) => number) | null = null;
   const SZ = -66 + COAST_DZ, spawn = { position: new THREE.Vector3(roadX(SZ), heightAt(roadX(SZ), SZ), SZ), yaw: 0 };
 
   return {
@@ -715,7 +734,10 @@ export async function buildChapter1(): Promise<Chapter1World> {
       return sp.sand > 0.5 ? 'sand' as const : sp.dirt + sp.gravel > 0.5 ? 'dirt' as const : 'grass' as const;
     },
     group, grass, spawn, sections, fires, bell, petals, heightAt: groundAt, village, forest, otsu, boatFires, hill, signalFire, water, channel,
-    waterPosts: [...canal.posts, ...channel.posts, ...river.posts], river, treeSpots, castleHill,
+    ocean, wake, debris, decks,
+    addFire(size: number) { fire(0, 0, size); const f = fires[fires.length - 1]; f.group.position.set(0, -50, 0); return f; },
+    get fireSeen() { return fireSeen; }, set fireSeen(f) { fireSeen = f; },
+    waterPosts: [...canal.posts, ...channel.posts, ...river.posts, ...otsu.posts], river, treeSpots, castleHill,
     // for the map (worldMap.ts / places.ts)
     footprints: blocked, landings: { canal: canal.landings, channel: channel.landings },
     bridges: { canal: [roadX(CANAL.z), -52, -86, -120], channel: [-12, 12, CANAL.z - CANAL.half - 4.6] },
@@ -724,6 +746,8 @@ export async function buildChapter1(): Promise<Chapter1World> {
       { p: canal.landings[1].p.clone().add(new THREE.Vector3(1.6, 0, 1.4)), yaw: Math.PI / 2 },
       { p: channel.landings[1].p.clone().add(new THREE.Vector3(1.6, 0, 1.2)), yaw: 0 },
       { p: new THREE.Vector3(-58, SEA_Y, -88 + COAST_DZ), yaw: Math.PI },
+      // the tenma Haru's company sets out in, off the pier heads (naval.ts: it is the chapter's first ride)
+      { p: new THREE.Vector3(-24, SEA_Y, -108 + COAST_DZ), yaw: Math.PI, kind: 'tenma' },
     ],
     setRaid(k) {
       raidK = THREE.MathUtils.clamp(k, 0, 1);
@@ -732,6 +756,9 @@ export async function buildChapter1(): Promise<Chapter1World> {
       for (const gl of village.glow) gl.mat.emissiveIntensity = gl.base * (1 + raidK * 2.4);
     },
     update(dt, t, camera) {
+      ocean.update(dt, camera);
+      wake.update(dt, camera);
+      debris.update(dt, wind.dir.value as THREE.Vector2, camera.position);
       grass?.update(camera.position);
       undergrowth?.update(camera.position);
       stones?.update(camera.position);
@@ -747,7 +774,9 @@ export async function buildChapter1(): Promise<Chapter1World> {
         const grow = f.raid ? Math.min(1, raidK * 1.4) : 1, s = f.size * grow;
         // raid fires send their smoke up in tall columns (the battle shots)
         const rise = f.raid ? 16 + 26 * raidK : 16, puff = f.raid ? 1 + raidK * 0.9 : 1;
-        f.flames.forEach((m, i) => { const k = 0.8 + 0.3 * Math.sin(t * (9 + i) + f.seed + i * 1.7); m.scale.set(1.8 * s * (0.9 + 0.2 * Math.sin(t * 7 + i)), 3.4 * s * k, 1); });
+        // through the sea mist a fire is a dull glow that grows as you close on it (naval.ts sets fireSeen)
+        const seen = fireSeen ? fireSeen(f.group.position) : 1;
+        f.flames.forEach((m, i) => { const k = 0.8 + 0.3 * Math.sin(t * (9 + i) + f.seed + i * 1.7); m.scale.set(1.8 * s * (0.9 + 0.2 * Math.sin(t * 7 + i)), 3.4 * s * k, 1); m.userData.fade = seen; });
         f.smoke.forEach((m, i) => { const ph = ((t * 0.12 + i / f.smoke.length) % 1); m.userData.fade = Math.min(1, ph * 8) * (1 - ph * ph); m.position.set(Math.sin(i * 2.1 + t * 0.3) * 1.2 + ph * 2 * puff, 3 + ph * rise, ph * 3 * puff); m.scale.setScalar((2.5 + ph * 7) * puff * Math.max(0.3, grow)); });
       }
       steamShade.value = 1 - raidK * 0.72;

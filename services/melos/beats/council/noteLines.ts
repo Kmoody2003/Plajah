@@ -43,6 +43,7 @@ export function partPrompt(ctx: ComposeContext, role: PartRole, opts: { melody?:
 
   const L: string[] = [];
   L.push(`Song: ${ctx.song.title}. Key: ${ctx.song.key ?? 'C major'}${ctx.song.scaleTones ? ` (notes in the key: ${ctx.song.scaleTones})` : ''}. Tempo: ${ctx.song.tempo}.`);
+  if (ctx.song.origin) L.push(`Origin: ${ctx.song.origin}`);
   L.push(`How it should feel: ${ctx.request.description.trim() || 'whatever this moment of the song needs'}`);
   L.push(`Write ${ROLE_BRIEF[role]}. Stay between ${midiToName(lo)} and ${midiToName(hi)}.`);
   L.push('');

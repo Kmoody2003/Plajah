@@ -1,0 +1,317 @@
+{
+  "note": "Written by forge context (forgeContext.ts) from the Heritage Codex, the flat-lay, Plajah's museum layer and the Combat Atlas. Confirm or override with a \"context\" block in forge.json.",
+  "recognised": {
+    "archetype": {
+      "id": "warrior",
+      "label": "Warrior / fighter",
+      "confidence": 0,
+      "cues": [],
+      "runnerUp": {
+        "id": "civilian",
+        "confidence": 0
+      }
+    },
+    "tradition": {
+      "id": "fantasy-village",
+      "culture": "Fantasy village (Lexicon, Glossa Hollow)",
+      "era": "Invented; late-medieval European dress",
+      "years": [
+        1300,
+        1500
+      ],
+      "confidence": 0,
+      "cues": [],
+      "runnerUp": {
+        "id": "jp-sengoku",
+        "confidence": 0
+      }
+    }
+  },
+  "body": {
+    "bounds": {
+      "build": [
+        1,
+        1.06,
+        1.18
+      ],
+      "musculature": [
+        0.62,
+        0.8,
+        0.96
+      ],
+      "weight": [
+        0.04,
+        0.14,
+        0.32
+      ]
+    },
+    "why": "Warrior / fighter: the anatomy's sliders are searched inside these"
+  },
+  "bearing": {
+    "label": "commanding",
+    "chest": 4,
+    "chin": 0,
+    "shoulders": -3,
+    "stanceWidth": 1.12,
+    "knees": 4,
+    "notes": [
+      "Chest open and the shoulders settled down and back: armour is carried from the hips, not hunched under.",
+      "Weight low and centred over the hips (koshi), knees soft, so the body can move off either foot.",
+      "Chin level, gaze to the horizon: enzan no metsuke, \"looking at the far mountain\", as kendo teaches it."
+    ]
+  },
+  "studies": [
+    "kendo",
+    "judo",
+    "sumo",
+    "armizare",
+    "kunstdesfechtens",
+    "eskrima",
+    "silat"
+  ],
+  "arms": [],
+  "companions": [],
+  "wear": [
+    "Keys, purses and books hang from a girdle or belt at the hip, as medieval householders and scholars carried them."
+  ],
+  "museum": {
+    "searched": "2026-12-13",
+    "objects": [
+      {
+        "q": "medieval gown",
+        "title": "Tea gown",
+        "date": "ca. 1885",
+        "culture": "British",
+        "medium": "silk",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/158314",
+        "image": "https://images.metmuseum.org/CRDImages/ci/web-large/86.172_front_CP4.jpg"
+      },
+      {
+        "q": "medieval gown",
+        "title": "E29: English Roman Catholic Church in the Gothic Style, 1275–1300",
+        "date": "c. 1937",
+        "culture": "Designed by Narcissa Niblack Thorne",
+        "medium": "Miniature room, mixed media",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/43784",
+        "image": "https://www.artic.edu/iiif/2/8e29271d-e364-1a31-79f6-957c68097496/full/500,/0/default.jpg"
+      },
+      {
+        "q": "medieval gown",
+        "title": "Enthroned Virgin and Child",
+        "date": "c. 1480",
+        "culture": "Spain, Burgos, 15th century",
+        "medium": "alabaster with traces of gilding and polychromy",
+        "museum": "Cleveland Museum of Art",
+        "url": "https://clevelandart.org/art/2008.145",
+        "image": "https://openaccess-cdn.clevelandart.org/2008.145/2008.145_web.jpg"
+      },
+      {
+        "q": "medieval gown",
+        "title": "Pier Gonella live 2026",
+        "date": "2026-07-04",
+        "culture": "Demetrio99",
+        "medium": "Pier Gonella live in 2026",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Pier_Gonella_live_2026.jpg",
+        "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/45/Pier_Gonella_live_2026.jpg/960px-Pier_Gonella_live_2026.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+      },
+      {
+        "q": "medieval gown",
+        "title": "兜跋毘沙門天立像",
+        "date": "12世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/narahaku/754-0",
+        "image": "https://colbase.nich.go.jp/media/narahaku/754-0/image/slideshow_s/D018342.jpg"
+      },
+      {
+        "q": "medieval gown",
+        "title": "Martyrdom of Saint Barbara",
+        "date": "1480/1490",
+        "culture": "German 15th Century",
+        "medium": "woodcut in brown, hand-colored in red lake, green, blue, yellow, gold, and orange",
+        "museum": "National Gallery of Art",
+        "url": "https://www.nga.gov/artworks/3799",
+        "image": "https://api.nga.gov/iiif/cce56715-ae8b-493c-a78e-66b6aa37d1a5/full/!600,600/0/default.jpg"
+      },
+      {
+        "q": "girdle book",
+        "title": "Girdle",
+        "date": "late 16th or early 17th century",
+        "culture": "Unknown",
+        "medium": "Silver gilt",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/198822",
+        "image": "https://images.metmuseum.org/CRDImages/es/web-large/125040.jpg"
+      },
+      {
+        "q": "girdle book",
+        "title": "Neues Bild-und Musterbuch (New Picture and Sample Book)",
+        "date": "1771",
+        "culture": "Johann Michael Kirschbaum (German, active c. 1771)",
+        "medium": "Paper; printed",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/6618",
+        "image": "https://www.artic.edu/iiif/2/a550f2e1-d5d1-856f-74f0-41b7b9aba875/full/500,/0/default.jpg"
+      },
+      {
+        "q": "girdle book",
+        "title": "Girdlebook-Nuremberg-GN-Hs17231",
+        "date": "1471",
+        "culture": "Unknown authorUnknown author",
+        "medium": "",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Girdlebook-Nuremberg-GN-Hs17231.png",
+        "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Girdlebook-Nuremberg-GN-Hs17231.png/960px-Girdlebook-Nuremberg-GN-Hs17231.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+      },
+      {
+        "q": "girdle book",
+        "title": "[\"Girdle Ridge Estate of Wm. Fahnestock Esq., Katonah, New York\"]",
+        "date": "1915",
+        "culture": "johnston, frances benjamin",
+        "medium": "photo, print, drawing",
+        "museum": "Library of Congress",
+        "url": "https://www.loc.gov/item/2008675611/",
+        "image": "https://tile.loc.gov/storage-services/service/pnp/ppmsca/16400/16453_150px.jpg"
+      },
+      {
+        "q": "girdle book",
+        "title": "Fotoreproductie van een prent van de omslag van The Girdle Book, een gebedenboek uit 1540-1576",
+        "date": "c. 1866 - in or before 1876",
+        "culture": "Rijksmuseum",
+        "medium": "",
+        "museum": "Rijksmuseum",
+        "url": "https://www.rijksmuseum.nl/en/collection/RP-F-2001-7-63-1",
+        "image": "https://iiif.micr.io/IlKGY/full/600,/0/default.jpg"
+      },
+      {
+        "q": "girdle book",
+        "title": "七大寺日記",
+        "date": "13世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/narahaku/792-0",
+        "image": "https://colbase.nich.go.jp/media/narahaku/792-0/image/slideshow_s/H029882.jpg"
+      },
+      {
+        "q": "medieval spectacles",
+        "title": "Bookcase (one of a pair)",
+        "date": "ca. 1715",
+        "culture": "Niccolo Michetti",
+        "medium": "Walnut and poplar; iron hinges and locks, metal wire; antique silk and linen brocatelle door curtains (not original)",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/236757",
+        "image": "https://images.metmuseum.org/CRDImages/es/web-large/DP106709.jpg"
+      },
+      {
+        "q": "medieval spectacles",
+        "title": "Table Fountain",
+        "date": "c. 1320–40",
+        "culture": "France, Paris",
+        "medium": "gilt-silver and translucent enamels",
+        "museum": "Cleveland Museum of Art",
+        "url": "https://clevelandart.org/art/1924.859",
+        "image": "https://openaccess-cdn.clevelandart.org/1924.859/1924.859_web.jpg"
+      },
+      {
+        "q": "medieval spectacles",
+        "title": "Post-medieval spectacles, Spectacles case (FindID 468635)",
+        "date": "between 1600 and 1650date QS:P571,+1650-00-00T00:00:00Z/7,P1319,+1600-00-00T00:00:00Z/9,P1326,+1650-00-00T00:00:00Z/9",
+        "culture": "Oxfordshire County Council, Anni Byard, 2011-11-08 10:50:29",
+        "medium": "A pair of folding silver spectacles and their copper alloy carry case. The spectacles have thin round lens' frames each ",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Post-medieval_spectacles,_Spectacles_case_(FindID_468635).jpg",
+        "image": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Post-medieval_spectacles%2C_Spectacles_case_%28FindID_468635%29.jpg/960px-Post-medieval_spectacles%2C_Spectacles_case_%28FindID_468635%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+      },
+      {
+        "q": "medieval spectacles",
+        "title": "日本書紀巻第十残巻（紙背　性霊集）",
+        "date": "9世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/narahaku/1190-0",
+        "image": "https://colbase.nich.go.jp/media/narahaku/1190-0/image/slideshow_s/H031228.jpg"
+      },
+      {
+        "q": "medieval spectacles",
+        "title": "Turkish men riding on horseback in a tournament watched by people on a balcony. Engraving by J.B. Liénard after J.B. Hilaire.",
+        "date": "1782",
+        "culture": "Jean Baptiste Hilaire",
+        "medium": "Pictures",
+        "museum": "Wellcome Collection",
+        "url": "https://wellcomecollection.org/works/wwu9zqk2",
+        "image": "https://iiif.wellcomecollection.org/image/V0040449/full/!600,600/0/default.jpg"
+      },
+      {
+        "q": "chatelaine keys medieval",
+        "title": "Chatelaine",
+        "date": "fourth quarter 19th century",
+        "culture": "probably French",
+        "medium": "metal, enamel, paper",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/156786",
+        "image": "https://images.metmuseum.org/CRDImages/ci/web-large/61.148.14a-b_CP4.jpg"
+      },
+      {
+        "q": "chatelaine keys medieval",
+        "title": "Medieval key chatelaine (FindID 82771)",
+        "date": "between 1200 and 1300date QS:P571,+1500-00-00T00:00:00Z/6,P1319,+1200-00-00T00:00:00Z/9,P1326,+1300-00-00T00:00:00Z/9",
+        "culture": "Northamptonshire County Council, Tom Brindle, 2004-12-09 18:09:23",
+        "medium": "Unidentified object that may possibly have had a function as a chatelaine. The object is trapezoidal in shape with a row",
+        "museum": "Wikimedia Commons",
+        "url": "https://commons.wikimedia.org/wiki/File:Medieval_key_chatelaine_(FindID_82771).jpg",
+        "image": "https://upload.wikimedia.org/wikipedia/commons/e/e0/Medieval_key_chatelaine_%28FindID_82771%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail_unscaled"
+      },
+      {
+        "q": "chatelaine keys medieval",
+        "title": "多聞天立像",
+        "date": "11～12世紀",
+        "culture": "Japan Search",
+        "medium": "cultural, art",
+        "museum": "Japan Search",
+        "url": "https://colbase.nich.go.jp/collection_items/narahaku/755-0",
+        "image": "https://colbase.nich.go.jp/media/narahaku/755-0/image/slideshow_s/H063468.jpg"
+      },
+      {
+        "q": "chatelaine keys medieval",
+        "title": "Chatelaine with calendar",
+        "date": "probably late 18th century",
+        "culture": "Unknown",
+        "medium": "Steel, enameled gold",
+        "museum": "The Metropolitan Museum of Art",
+        "url": "https://www.metmuseum.org/art/collection/search/238870",
+        "image": "https://images.metmuseum.org/CRDImages/es/web-large/DP-17550-025.jpg"
+      },
+      {
+        "q": "chatelaine keys medieval",
+        "title": "Saint Benedict Presenting his Rule to Benedictine and Cistercian Monks in a Historiated Initial \"O\" from a Choirbook",
+        "date": "1394/95",
+        "culture": "Italian (Siena)",
+        "medium": "Manuscript cutting with tempera and gold leaf, with rounded gothica textualis inscriptions in black ink, ruled in red, on parchment",
+        "museum": "Art Institute of Chicago",
+        "url": "https://www.artic.edu/artworks/10927",
+        "image": "https://www.artic.edu/iiif/2/54f0b704-7108-5b91-1d0f-585758267fb4/full/500,/0/default.jpg"
+      }
+    ],
+    "materials": {
+      "gold": 3,
+      "silver": 3,
+      "silk": 2,
+      "paper": 2,
+      "wood": 1,
+      "iron": 1,
+      "copper": 1,
+      "steel": 1
+    }
+  },
+  "atlas": [],
+  "sources": [
+    "Kenne, Lexicon villager design sheets (Word gaem, 2026)",
+    "Margaret Scott, Medieval Dress and Fashion (British Library, 2007)"
+  ]
+}

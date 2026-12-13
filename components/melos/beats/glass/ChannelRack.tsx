@@ -1,13 +1,15 @@
-// The FL-style channel rack — every pad as a row, all patterns' steps visible at once. The
-// Glass view's document-editing heart: mute dot, name (click selects the pad everywhere,
-// double-click renames), velocity-tinted step cells, cyan playhead column. Patterns longer
+// The channel rack — every pad of the pattern's Group as a row (a MEKA pad and a Glass channel
+// are one sound). Glass's document-editing heart, in MEKA's look: mute dot, pan and volume on
+// MEKA's own Knob, name (click selects the pad everywhere, double-click renames), step tiles lit
+// in the channel's colour with a soft glow, cyan playhead column. Instrument channels show a
+// mini note preview instead of steps; clicking it opens the piano roll beside the rack. Patterns longer
 // than 16 steps page with the bar chips on the header row. Instrument tracks that are NOT
 // pad-backed (imported .dawproject synth tracks) list below the rack so nothing you add is
 // ever invisible here.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { GrooveDoc, Pattern } from '../../../../services/melos/beats/grooveDoc';
-import { padGroup } from '../../../../services/melos/beats/songSections';
+import { groupColor, padGroup } from '../../../../services/melos/beats/songSections';
 import {
   cloneChannel, deleteChannel, fillEvery, invertRow, moveChannel, randomizeRow, rotateRow, sendRowToPitchRoll,
 } from '../../../../services/melos/beats/channelOps';
@@ -19,34 +21,10 @@ const STEP_KEYS: Record<string, number> = {
   q: 12, '2': 13, w: 14, '3': 15, e: 16, r: 17, '5': 18, t: 19, '6': 20, y: 21, '7': 22, u: 23, i: 24,
 };
 
-/** A rack-sized knob: drag up/down (Shift = fine), wheel, double-click resets. */
-const RackKnob: React.FC<{ value: number; min: number; max: number; def: number; color: string; label: string; format: (v: number) => string; onChange: (v: number) => void }> =
-  ({ value, min, max, def, color, label, format, onChange }) => {
-    const drag = useRef<{ y: number; v: number } | null>(null);
-    const frac = Math.max(0, Math.min(1, (value - min) / (max - min)));
-    return (
-      <div
-        role="slider" aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} tabIndex={0}
-        title={`${label}: ${format(value)} — drag (Shift = fine) · double-click resets`}
-        className="w-[18px] h-[18px] rounded-full cursor-ns-resize touch-none"
-        style={{
-          background: `conic-gradient(${color} ${Math.round(frac * 100)}%, rgba(255,255,255,0.12) 0)`,
-          WebkitMask: 'radial-gradient(circle, transparent 0 4px, #000 4.5px)',
-          mask: 'radial-gradient(circle, transparent 0 4px, #000 4.5px)',
-        }}
-        onPointerDown={(e) => { e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); drag.current = { y: e.clientY, v: value }; }}
-        onPointerMove={(e) => {
-          const d = drag.current; if (!d) return;
-          const span = (max - min) * ((d.y - e.clientY) / (e.shiftKey ? 600 : 120));
-          onChange(Math.max(min, Math.min(max, d.v + span)));
-        }}
-        onPointerUp={() => { drag.current = null; }}
-        onDoubleClick={() => onChange(def)}
-        onWheel={(e) => { e.preventDefault(); onChange(Math.max(min, Math.min(max, value + ((max - min) / 40) * (e.deltaY < 0 ? 1 : -1)))); }}
-      />
-    );
-  };
-import { PLAYHEAD, SELECT } from '../theme';
+import { ARMED, ACCENT_DEFAULT, PLAYHEAD, SELECT, SURFACE_CELL, SURFACE_RAISED } from '../theme';
+import { Knob } from '../shared/Knob';
+import { PanelTitle } from '../machine/PanelTitle';
+import { Plus } from 'lucide-react';
 import { useContextMenu, type MenuNode } from '../../../ui/ContextMenu';
 
 interface ChannelRackProps {
@@ -60,11 +38,16 @@ interface ChannelRackProps {
   onMutate: (fn: (d: GrooveDoc) => void) => void;
   /** Open an instrument's window (pad instruments and track instruments alike). */
   onOpenInstrument?: (trackId: string) => void;
-  /** FL "Send to piano roll": the row became pitch-roll notes — show them in MEKA's pitch roll. */
+  /** Show this channel in the piano roll (Glass has one beside the rack). */
   onOpenPianoRoll?: (padIdx: number) => void;
+  /** "+ Add channel": a new instrument or sound on the next free pad. */
+  onAddChannel?: () => void;
 }
 
-export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selectedPad, beats, running, playMode, onSelectPad, onMutate, onOpenInstrument, onOpenPianoRoll }) => {
+/** A pad's colour on the rack: its own, else its Group's. */
+const channelColor = (doc: GrooveDoc, padIdx: number) => doc.kit[padIdx]?.color || groupColor(doc, padGroup(padIdx));
+
+export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selectedPad, beats, running, playMode, onSelectPad, onMutate, onOpenInstrument, onOpenPianoRoll, onAddChannel }) => {
   const pages = Math.max(1, Math.ceil(pattern.length / 16));
   const [page, setPage] = useState(0);
   useEffect(() => { if (page >= pages) setPage(0); }, [pages, page]);
@@ -214,10 +197,12 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
   const trackRows = doc.arrangement.filter((t) => t.kind === 'instrument' && !t.padOwned);
 
   return (
-    <div className="bg-white/[0.055] border border-white/10 rounded-[18px] backdrop-blur-xl p-4">
+    <section aria-label="Channel rack" className="rounded-[20px] border border-white/10 p-3 flex flex-col gap-2 min-w-0" style={{ background: SURFACE_RAISED }}>
       {rowMenu.node}
-      <div className="flex items-center gap-2 mb-2.5">
-        <p className="text-[9px] uppercase tracking-[0.18em] text-white/30 font-semibold">Channel rack · {pattern.name}</p>
+      <div className="flex items-center gap-2 flex-wrap">
+        <PanelTitle>Channel rack <span className="font-semibold normal-case tracking-normal" style={{ color: groupColor(doc, pattern.groupIdx ?? 0) }}>· {pattern.name}</span></PanelTitle>
+        <span className="text-[10px] text-white/35">edits the pattern picked in the playlist</span>
+        <span className="flex-1" />
         <button
           onClick={() => setStepRec((v) => !v)}
           aria-pressed={stepRec}
@@ -241,24 +226,33 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
           </div>
         )}
       </div>
-      <div className="flex flex-col gap-[3px] max-h-[46vh] overflow-y-auto pr-1">
+      <div className="flex flex-col gap-[4px] max-h-[46vh] overflow-y-auto pr-1">
         {doc.kit.map((pad, padIdx) => {
           if (pad.empty) return null; // greyed placeholder — nothing to sequence
           // A Group's pattern sequences that Group's pads (MEKA Groups); legacy patterns show all.
           if (pattern.groupIdx !== undefined && padGroup(padIdx) !== pattern.groupIdx) return null;
           const row = pattern.steps[padIdx] || {};
           const selected = padIdx === selectedPad;
+          const color = channelColor(doc, padIdx);
+          const isInstrument = pad.source === 'instrument';
           return (
-            <div key={pad.id} className="grid items-center gap-2" style={{ gridTemplateColumns: '18px 108px 18px 18px 18px 1fr' }} {...rowMenu.bind(padIdx)}>
+            <div key={pad.id} className="grid items-center gap-1.5" style={{ gridTemplateColumns: '14px 20px 20px 112px 16px 1fr' }} {...rowMenu.bind(padIdx)}>
               <button
                 onClick={() => onMutate((d) => { const p = d.kit[padIdx]; if (p) p.mute = !p.mute; })}
                 aria-label={`${pad.mute ? 'Unmute' : 'Mute'} ${pad.name}`}
                 title={pad.mute ? 'Unmute' : 'Mute'}
-                className="w-[18px] h-[18px] rounded-full border transition-colors"
+                className="w-[13px] h-[13px] rounded-full border-2 transition-colors"
                 style={pad.mute
-                  ? { borderColor: 'rgba(255,255,255,0.2)', background: 'transparent' }
-                  : { borderColor: '#06D6A0', background: 'rgba(6,214,160,0.2)' }}
+                  ? { borderColor: 'rgba(255,255,255,0.25)', background: 'transparent' }
+                  : { borderColor: '#06D6A0', background: '#06D6A0' }}
               />
+              {/* Pan + volume on MEKA's own Knob (the same channel the mixer drives). */}
+              <Knob bare size={20} label={`${pad.name} pan`} value={pad.pan} min={-1} max={1} defaultValue={0} color={ACCENT_DEFAULT}
+                format={(v) => (Math.abs(v) < 0.01 ? 'C' : v < 0 ? `L${Math.round(-v * 100)}` : `R${Math.round(v * 100)}`)}
+                onChange={(v) => onMutate((d) => { const x = d.kit[padIdx]; if (x) x.pan = Math.round(v * 100) / 100; })} />
+              <Knob bare size={20} label={`${pad.name} volume`} value={pad.gainDb} min={-40} max={6} defaultValue={0} color={ARMED}
+                format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`}
+                onChange={(v) => onMutate((d) => { const x = d.kit[padIdx]; if (x) x.gainDb = Math.round(v * 10) / 10; })} />
               {renamingPad === padIdx ? (
                 <input
                   autoFocus
@@ -274,24 +268,23 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
                   onClick={() => onSelectPad(padIdx)}
                   onDoubleClick={() => { setNameText(pad.name); setRenamingPad(padIdx); }}
                   title="Click to select · double-click to rename · right-click for menu"
-                  className="text-left text-[11px] truncate h-6 px-1.5 rounded-md transition-colors"
-                  style={selected ? { color: '#fff', background: `${SELECT}26`, fontWeight: 600 } : { color: pad.mute ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.6)' }}
-                >{pad.name}</button>
+                  className="text-left text-[11px] h-6 px-1.5 rounded-md border transition-colors flex items-center gap-1.5 min-w-0"
+                  style={selected
+                    ? { color: '#fff', background: '#2A1A25', borderColor: SELECT, fontWeight: 600 }
+                    : { color: pad.mute ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.78)', background: SURFACE_CELL, borderColor: 'rgba(255,255,255,0.06)' }}
+                ><span className="w-[3px] h-3 rounded-[2px] flex-none" style={{ background: color }} /><span className="truncate">{pad.name}</span></button>
               )}
-              {/* In-rack volume + pan (the same channel the mixer drives) and solo. */}
-              <RackKnob label={`${pad.name} volume`} value={pad.gainDb} min={-40} max={6} def={0} color="#06D6A0"
-                format={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`}
-                onChange={(v) => onMutate((d) => { const x = d.kit[padIdx]; if (x) x.gainDb = Math.round(v * 10) / 10; })} />
-              <RackKnob label={`${pad.name} pan`} value={pad.pan} min={-1} max={1} def={0} color="#D0BCFF"
-                format={(v) => (Math.abs(v) < 0.01 ? 'C' : v < 0 ? `L${Math.round(-v * 100)}` : `R${Math.round(v * 100)}`)}
-                onChange={(v) => onMutate((d) => { const x = d.kit[padIdx]; if (x) x.pan = Math.round(v * 100) / 100; })} />
               <button
                 onClick={() => onMutate((d) => { const x = d.kit[padIdx]; if (x) x.solo = !x.solo; })}
                 aria-label={`Solo ${pad.name}`}
                 title={pad.solo ? 'Soloed — only soloed channels play' : 'Solo'}
-                className="w-[18px] h-[18px] rounded-[5px] border text-[8px] grid place-items-center"
+                className="w-[16px] h-[16px] rounded-[4px] border text-[8px] grid place-items-center"
                 style={pad.solo ? { background: 'rgba(0,218,243,0.2)', borderColor: PLAYHEAD, color: PLAYHEAD } : { borderColor: 'rgba(255,255,255,0.16)', color: 'rgba(255,255,255,0.35)' }}
               >S</button>
+              {isInstrument ? (
+                <NotePreview pattern={pattern} padIdx={padIdx} colBase={colBase} cols={cols} color={color} playStep={playStep} muted={!!pad.mute}
+                  label={pad.name} onOpen={() => { onSelectPad(padIdx); onOpenPianoRoll?.(padIdx); }} />
+              ) : (
               <div className="grid gap-[3px]" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
                 {Array.from({ length: cols }, (_, c) => {
                   const stepIdx = colBase + c;
@@ -303,12 +296,14 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
                       key={c}
                       onClick={() => { toggle(padIdx, stepIdx); if (stepRec && selected) setCursor((stepIdx + 1) % pattern.length); }}
                       aria-label={`${pad.name} step ${stepIdx + 1}${step ? ' on' : ''}`}
-                      className="h-[22px] rounded-[7px] border-0 transition-colors"
+                      title={step ? `v${step.v}` : undefined}
+                      className="h-[22px] rounded-md border transition-colors"
                       style={{
-                        background: step
-                          ? `rgba(212,0,85,${0.35 + velFrac * 0.6})`
-                          : c % 8 < 4 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.045)',
-                        outline: playStep === c ? `1.5px solid ${PLAYHEAD}` : stepRec && selected && stepIdx === cursor ? '1.5px solid #FF4D8C' : 'none',
+                        // MEKA's step tile: lit in the channel's colour (brighter = louder) with a soft glow.
+                        background: step ? tint(color, 0.35 + velFrac * 0.65) : Math.floor(stepIdx / 4) % 2 ? '#1D1D24' : SURFACE_CELL,
+                        borderColor: playStep === c ? PLAYHEAD : 'rgba(255,255,255,0.06)',
+                        boxShadow: playStep === c ? `0 0 10px ${PLAYHEAD}66, inset 0 0 0 1px ${PLAYHEAD}` : step ? `0 0 8px ${tint(color, 0.33)}` : 'none',
+                        outline: stepRec && selected && stepIdx === cursor ? '1.5px solid #FF4D8C' : 'none',
                         outlineOffset: 1,
                         opacity: pad.mute ? 0.35 : 1,
                       }}
@@ -316,10 +311,17 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
                   );
                 })}
               </div>
+              )}
             </div>
           );
         })}
       </div>
+      {onAddChannel && (
+        <button onClick={onAddChannel}
+          className="h-7 rounded-lg border border-dashed border-white/20 text-[11px] text-white/60 hover:text-white hover:border-white/40 flex items-center justify-center gap-1.5">
+          <Plus size={13} /> Add channel
+        </button>
+      )}
 
       {/* Instrument tracks that aren't pad channels — visible here so nothing ever "disappears"
           from Glass; their notes live in Timeline clips, so the step area points there. */}
@@ -365,6 +367,33 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({ doc, pattern, selected
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 };
+
+/** A colour at an alpha: '#rrggbb' gains an alpha byte; anything else is returned as is. */
+function tint(color: string, a: number): string {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) return color;
+  return color + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, '0');
+}
+
+/** An instrument channel's row: its notes for this page of the pattern, drawn small. Click opens the roll. */
+const NotePreview: React.FC<{ pattern: Pattern; padIdx: number; colBase: number; cols: number; color: string; playStep: number; muted: boolean; label: string; onOpen: () => void }> =
+  ({ pattern, padIdx, colBase, cols, color, playStep, muted, label, onOpen }) => {
+    const notes: { step: number; semi: number; len: number }[] = [];
+    for (const [k, st] of Object.entries(pattern.steps[padIdx] ?? {})) if (st) notes.push({ step: Number(k), semi: (st as { pitch?: number }).pitch ?? 0, len: 1 });
+    for (const [k, chord] of Object.entries(pattern.melo?.[padIdx] ?? {})) for (const n of chord ?? []) notes.push({ step: Number(k) + (n.micro ?? 0), semi: n.semi, len: n.len });
+    const shown = notes.filter((n) => n.step + n.len > colBase && n.step < colBase + cols);
+    const lo = Math.min(0, ...shown.map((n) => n.semi)), hi = Math.max(lo + 6, ...shown.map((n) => n.semi));
+    return (
+      <button onClick={onOpen} aria-label={`${label}: ${notes.length} notes — open in the piano roll`} title="Open in the piano roll"
+        className="relative h-[22px] rounded-md border border-white/[0.06] hover:border-white/25 overflow-hidden" style={{ background: SURFACE_CELL, opacity: muted ? 0.35 : 1 }}>
+        {playStep >= 0 && <span className="absolute top-0 bottom-0 w-px" style={{ left: `${((playStep + 0.5) / cols) * 100}%`, background: PLAYHEAD }} />}
+        {shown.map((n, i) => (
+          <span key={i} className="absolute h-[3px] rounded-[2px]"
+            style={{ left: `${((n.step - colBase) / cols) * 100}%`, width: `max(3px, ${(n.len / cols) * 100}% - 1px)`, top: `${3 + (1 - (n.semi - lo) / (hi - lo)) * 13}px`, background: color }} />
+        ))}
+        {!shown.length && <span className="absolute inset-0 grid place-items-center text-[9.5px] text-white/30">no notes yet · open the piano roll</span>}
+      </button>
+    );
+  };

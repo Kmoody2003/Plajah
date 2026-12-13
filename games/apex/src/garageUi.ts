@@ -1,7 +1,7 @@
 // The showroom and garage screens: buy cars, switch cars, fit and compare parts, tune, and follow objectives. DOM only; the 3D stage is in showroom.ts.
 import { DRIVE_MODEL_LABEL, currentDriveModel } from './vehicleDynamics';
 import { buildCar, ratings, type OwnedCar, type Ratings } from './garage/build';
-import { CAR_DEFS, CAR_BY_ID, CLASS_COLORS, classFor, stockSpec, type CarDef } from './garage/catalog';
+import { CAR_DEFS, CAR_BY_ID, CLASS_COLORS, classFor, raceSignature, stockSpec, type CarDef } from './garage/catalog';
 import { ACHIEVEMENTS, EVENT_IDS, EVENT_NAMES, OBJECTIVE_BY_ID } from './garage/objectives';
 import { ACH_NAMES, PART_BY_ID, SLOTS, slotAvailable, slotLabel, TIER_NAMES, unlockText, type PartDef, type SlotId } from './garage/parts';
 import { esc, cr } from './garage/outcomeHtml';
@@ -274,7 +274,7 @@ export class GarageUi {
     }
     const body = def.body === 'pending' ? `<div class="note">3D model in production. This car drives with the Sovereign's body for now; its physics, power and handling are its own.</div>` : '';
     this.els.info.innerHTML = `<div class="ih"><div class="make">${esc(def.make)}</div><div class="name">${esc(useOwned?.nickname ?? def.name)}</div><div class="pi">${piBadge}</div></div>
-      <p class="sum">${esc(def.summary)}</p>${body}
+      <p class="sum">${esc(def.summary)}</p>${raceSignature(def.id) ? `<p class="sum" style="opacity:.8;font-style:italic">${esc(raceSignature(def.id)!.character)}</p>` : ''}${body}
       <div class="bars">${BARS.map((b) => bar(b.k, b.label)).join('')}</div>
       <div class="specs">${spec}</div>
       <div class="btnrow" style="margin-top:8px"><button class="btn" data-act="rev-engine" type="button">🔊 Rev Engine</button></div>

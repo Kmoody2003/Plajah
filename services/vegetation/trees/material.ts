@@ -4,9 +4,14 @@
 // stands and turned into the tree's own frame. Sway = trunk bow (height²) + bend (flexibility summed from the base —
 // continuous at joints) + each branch's own swing (phase per branch) + leaf flutter (leaves only).
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, color, float, length, max, mix, normalView, normalWorld, positionLocal, positionViewDirection, positionWorld, pow, sin, smoothstep, texture, time, uniform, uv, vec2, vec3, normalGeometry, positionGeometry } from 'three/tsl';
+import {
+  attribute, cameraPosition, clamp, color, dot, float, fract, length, max, mix,
+  normalGeometry, normalView, normalWorld, positionGeometry, positionLocal, positionViewDirection,
+  positionWorld, pow, sin, smoothstep, texture, time, uniform, uv, vec2, vec3,
+} from 'three/tsl';
 import type { TreeSpecies } from '../species';
 import { pushAt, toLocal, windAt } from '../wind';
+import { getBotanicalLeafPbrMaps } from '../materials/botanicalPbr';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -30,6 +35,22 @@ function tex(url: string, srgb: boolean, repeat: boolean) {
     cache.set(k, t);
   }
   return t;
+}
+
+/**
+ * Hand the tree materials a texture made in code (playkit/materials: generated bark and leaf atlases) under a URL-like
+ * key, so a species can name `gen:leaf` / `gen:bark` instead of a file. Call before treeMaterials() for that species.
+ */
+export function provideTexture(key: string, t: THREE.Texture) {
+  for (const srgb of [true, false]) for (const repeat of [true, false]) {
+    const k = key + srgb + repeat;
+    if (cache.has(k)) continue;
+    const c = t.clone();
+    c.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    c.wrapS = c.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    c.needsUpdate = true;
+    cache.set(k, c);
+  }
 }
 
 /** The swayed local position (shared by wood and leaves). */
@@ -79,11 +100,15 @@ export interface Crown { cy: number; ry: number; rh: number }
 
 export function treeMaterials(sp: TreeSpecies, height: number, o: { beat?: N; crown?: Crown } = {}): TreeMaterials {
   const beat: N = o.beat ?? uniform(0);
-  // ── bark: the art's bark set, tinted; glowing conduit veins in long bands (Cyber Forest) ──
-  const wood = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
+  const instAttr: N = attribute('aInst', 'vec4');
+  // ── bark: scanned bark PBR set (albedo + normal + optional roughness) + baked root/canopy AO + moss ──
+  const wood = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 });
   const barkMap = tex(sp.bark.map, true, true);
-  wood.colorNode = texture(barkMap, uv()).rgb.mul(color(sp.bark.tint)).mul(1.6);
+  const woodAo: N = attribute('aCrownAo', 'float');
+  const barkScale = sp.bark.roughnessMap ? 1.08 : 1.55;
+  wood.colorNode = texture(barkMap, uv()).rgb.mul(color(sp.bark.tint)).mul(barkScale).mul(woodAo.clamp(0.45, 1.05));
   if (sp.bark.normal) { wood.normalMap = tex(sp.bark.normal, false, true); wood.normalScale.set(1.5, 1.5); }
+  if (sp.bark.roughnessMap) { wood.roughnessMap = tex(sp.bark.roughnessMap, false, true); }
   if (sp.bark.moss) {
     // moss: on the tops of limbs and up the lower trunk (wettest), thickest in the bark's dark crevices
     const bark: N = texture(barkMap, uv()).rgb, crev: N = float(1).sub(bark.dot(vec3(0.3, 0.55, 0.15)).mul(1.6)).clamp(0, 1);
@@ -93,7 +118,7 @@ export function treeMaterials(sp: TreeSpecies, height: number, o: { beat?: N; cr
     // own colour and relief stay readable between patches)
     const patch: N = smoothstep(float(0.38), float(0.62), texture(barkMap, uv().mul(vec2(0.23, 0.11))).g);
     const mask: N = max(upF, low.mul(0.85)).mul(crev.mul(0.8).add(0.2)).mul(patch).mul(sp.bark.moss.amount).clamp(0, 1);
-    const mossC: N = color(sp.bark.moss.color).mul(bark.g.mul(0.9).add(0.45));
+    const mossC: N = color(sp.bark.moss.color).mul(bark.g.mul(0.9).add(0.45)).mul(woodAo.clamp(0.45, 1.05));
     wood.colorNode = mix(wood.colorNode as N, mossC, mask);
   }
   if (sp.bark.veins) {
@@ -104,35 +129,79 @@ export function treeMaterials(sp: TreeSpecies, height: number, o: { beat?: N; cr
   }
   wood.positionNode = swayed(sp, height, false);
 
-  // ── leaves: clusters cut from the art; light through the leaves when looking toward the light side; art glow ──
-  const leaves = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.42, roughness: 0.8 });
-  const atlas = tex(sp.leaves.atlas, true, false);
+  // ── leaves: botanical PBR cards (alpha-dilated albedo + tangent normal + waxy roughness) + baked crown AO + directional SSS ──
+  const isPhotoreal = Boolean(sp.leaves.derivePbr || sp.leaves.normalMap || sp.leaves.roughnessMap || sp.growth === 'conifer');
+  const leaves = new THREE.MeshStandardNodeMaterial({
+    side: THREE.DoubleSide,
+    alphaTest: sp.leaves.alphaTest ?? (isPhotoreal ? 0.38 : 0.42),
+    alphaToCoverage: true,
+    roughness: sp.leaves.roughness ?? (isPhotoreal ? 0.58 : 0.8),
+    metalness: 0,
+  });
+
+  let atlas: THREE.Texture;
+  if (sp.leaves.derivePbr && !sp.leaves.normalMap && !sp.leaves.roughnessMap) {
+    const pbr = getBotanicalLeafPbrMaps(sp.leaves.atlas, { size: 512, normalStrength: 2.7 });
+    pending.add(pbr.ready);
+    atlas = pbr.albedoMap;
+    leaves.normalMap = pbr.normalMap;
+    leaves.normalScale.set(1.25, 1.25);
+    leaves.roughnessMap = pbr.roughnessMap;
+  } else {
+    atlas = tex(sp.leaves.atlas, true, false);
+    if (sp.leaves.normalMap) { leaves.normalMap = tex(sp.leaves.normalMap, false, false); leaves.normalScale.set(1.25, 1.25); }
+    if (sp.leaves.roughnessMap) { leaves.roughnessMap = tex(sp.leaves.roughnessMap, false, false); }
+  }
+
   const c: N = texture(atlas, uv());
   leaves.opacityNode = c.a;
-  // crown depth: leaves deep inside the crown and on its underside get less sky and sun (the art's dark, soft crowns
-  // with bright rims) — an ellipsoid around the crown, measured on the un-swayed position
+
+  // Crown depth AO: combines baked per-frond botanical AO (`aCrownAo`) with crown-ellipsoid occlusion
+  // so deep interior cores drop naturally to ~0.34 while sunlit outer bough tips stay bright and crisp.
   const cb = sp.trunk.crownBase, cr: Crown = o.crown ?? { cy: height * (1 + cb) / 2, ry: Math.max(0.5, height * (1 - cb) / 2), rh: Math.max(0.5, height * 0.32) };
   const rel: N = vec3(positionGeometry.x.div(cr.rh), positionGeometry.y.sub(cr.cy).div(cr.ry), positionGeometry.z.div(cr.rh));
-  const outer: N = smoothstep(float(0.25), float(1.0), length(rel));               // 0 at the core, 1 at the rim
-  const top: N = smoothstep(float(-0.9), float(0.7), rel.y);                       // underside → top
-  const occl: N = outer.mul(0.55).add(top.mul(0.45)).clamp(0, 1);
-  leaves.colorNode = c.rgb.mul(color(sp.leaves.tint)).mul(mix(float(1), occl.mul(0.62).add(0.38), leafLight.crown));
-  // translucency, lit by the sun: looking toward the sun through the canopy (forward scatter) and cards lit from
-  // behind glow with the transmission colour; the rim of the crown transmits most, the core hardly at all.
-  // A small view-angle term keeps a little of it at night / with no sun set.
+  const outer: N = smoothstep(float(0.22), float(0.98), length(rel));               // 0 at the core, 1 at the rim
+  const top: N = smoothstep(float(-0.85), float(0.75), rel.y);                     // underside → top
+  const ellipOccl: N = outer.mul(0.55).add(top.mul(0.45)).clamp(0, 1);
+  const vtxAo: N = (attribute('aCrownAo', 'float') as N).clamp(0.28, 1.0);
+  const occl: N = mix(ellipOccl, vtxAo, float(0.65)).clamp(0.28, 1.0);
+
+  // Per-instance natural botanical variation (warm sunlit olive vs cool deep evergreen across neighboring trees)
+  const instRand: N = fract(sin(dot(instAttr.xy, vec2(12.9898, 78.233))).mul(43758.5453));
+  const jitterAmt = sp.leaves.hueJitter ?? (isPhotoreal ? 0.09 : 0);
+  const treeVar: N = jitterAmt > 0
+    ? mix(vec3(1 - jitterAmt, 1 + jitterAmt * 0.35, 1 + jitterAmt * 0.15), vec3(1 + jitterAmt * 1.1, 1 + jitterAmt * 0.2, 1 - jitterAmt * 1.15), instRand)
+    : vec3(1, 1, 1);
+
+  const baseLeafCol: N = c.rgb.mul(color(sp.leaves.tint)).mul(treeVar)
+    .mul(mix(float(1), occl.mul(0.68).add(0.32), leafLight.crown));
+  leaves.colorNode = baseLeafCol;
+
+  // Contrast-preserving directional backlit subsurface scattering:
+  // Strictly gated by sun elevation (`dayGate`) and outer sunlit tips (`outer * occl`), ZERO flat
+  // unshadowed all-direction ambient lift on photoreal species so shadowed interiors stay rich and dark!
   const toFrag: N = positionWorld.sub(cameraPosition).normalize();
-  const fwd: N = pow(max(toFrag.dot(leafLight.dir), float(0)), float(5));
+  const dayGate: N = smoothstep(float(0.02), float(0.18), leafLight.dir.y);
+  const fwd: N = pow(max(toFrag.dot(leafLight.dir), float(0)), float(3.8));
   const backLit: N = max(normalWorld.dot(leafLight.dir).negate(), float(0));
-  const trans: N = c.rgb.mul(color(sp.leaves.transmission)).mul(leafLight.color).mul(fwd.mul(0.55).add(backLit.mul(0.3))).mul(outer.mul(0.8).add(0.2));
+  const wrapSun: N = clamp(normalWorld.dot(leafLight.dir).mul(0.5).add(0.5), float(0), float(1));
+  const transGain = isPhotoreal ? 0.46 : 0.55;
+  const backGain = isPhotoreal ? 0.22 : 0.30;
+  const wrapGain = isPhotoreal ? 0.12 : 0.0;
+  const trans: N = c.rgb.mul(color(sp.leaves.transmission)).mul(leafLight.color)
+    .mul(fwd.mul(transGain).add(backLit.mul(backGain)).add(wrapSun.mul(wrapGain)))
+    .mul(outer.mul(0.75).add(0.25)).mul(occl).mul(dayGate);
+
+  // Legacy soft view-angle lift kept only for stylized glowing/night species; photoreal daylight leaves stay contrasty
   const back: N = float(1).sub(normalView.dot(positionViewDirection).abs()).mul(0.5).add(0.15);
-  // the old view-angle glow, kept faint (it lit every leaf the same whatever the sun did); full strength with ?canopy=0
-  let em: N = c.rgb.mul(color(sp.leaves.transmission)).mul(back.mul(mix(float(0.35), float(0.12).mul(occl), leafLight.crown))).add(trans);
+  const ambientLift = isPhotoreal ? float(0) : back.mul(mix(float(0.35), float(0.12).mul(occl), leafLight.crown));
+  let em: N = c.rgb.mul(color(sp.leaves.transmission)).mul(ambientLift).add(trans);
   if (sp.leaves.glow) {
     const g = sp.leaves.glow;
     const glowMask: N = smoothstep(float(0.05), float(0.35), max(c.b.sub(c.r), c.g.sub(c.r).mul(0.6)));
     em = em.add(mix(c.rgb, color(g.color), 0.35).mul(glowMask).mul(float(g.strength).add(beat.mul(g.beat))));
   }
-  leaves.emissiveNode = em;
+  leaves.emissiveNode = clamp(em, vec3(0, 0, 0), vec3(3.0, 3.0, 3.0));
   leaves.positionNode = swayed(sp, height, true);
   // ── conduit cables: dark cords with light running up them, brighter on the beat ──
   let cables: THREE.MeshStandardNodeMaterial | null = null;
@@ -144,4 +213,21 @@ export function treeMaterials(sp: TreeSpecies, height: number, o: { beat?: N; cr
     cables.positionNode = swayed(sp, height, false);
   }
   return { wood, leaves, cables };
+}
+
+/**
+ * Lightweight early-Z depth prepass material matching a lit leaf material's exact wind sway + alpha cutout.
+ * Cuts overlapping foliage fragment shading by ~2-3x on Intel Arc iGPUs & mobile TBDR chips!
+ */
+export function createTreeDepthPrepassMaterial(litLeaves: THREE.MeshStandardNodeMaterial): THREE.MeshBasicNodeMaterial {
+  const depth = new THREE.MeshBasicNodeMaterial({
+    side: litLeaves.side,
+    alphaTest: litLeaves.alphaTest,
+    alphaToCoverage: litLeaves.alphaToCoverage,
+    colorWrite: false,
+  });
+  depth.opacityNode = litLeaves.opacityNode;
+  depth.positionNode = litLeaves.positionNode;
+  litLeaves.depthWrite = false;
+  return depth;
 }

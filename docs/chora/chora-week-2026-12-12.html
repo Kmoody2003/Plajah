@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chora this week</title>
+<meta name="claude:search" content="A one-page tour of a week of work on Chora, a music studio and DAW: new physically modelled instruments, the groovebox, pattern and timeline views, virtual session musicians, studio gear, audio-engine fixes and a teach-me-to-play mode. Dark glass cards in purple, magenta and orange, grouped by area, each with what it does, key numbers and where the work stands.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800;900&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f4f8,#020202);--ink:light-dark(#14101a,#f4f1f7);--mute:light-dark(#5c5466,#a49cae);
+--g1:light-dark(rgba(20,10,30,.035),rgba(255,255,255,.04));--g2:light-dark(rgba(20,10,30,.06),rgba(255,255,255,.07));
+--bd:light-dark(rgba(20,10,30,.10),rgba(255,255,255,.09));--bd2:light-dark(rgba(20,10,30,.16),rgba(255,255,255,.15));
+--pur:#6B0099;--mag:#D40055;--org:light-dark(#d36f00,#FF8C00);--cy:light-dark(#00839a,#00DAF3);--lil:light-dark(#6B0099,#D0BCFF);--ok:light-dark(#008a66,#06D6A0);
+--grad:linear-gradient(135deg,#6B0099,#D40055)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.fig b{font-family:Outfit,Inter,sans-serif;letter-spacing:-.02em}
+a{color:var(--lil)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.eyebrow{font:700 11px/1 Outfit,sans-serif;letter-spacing:.42em;text-transform:uppercase;color:var(--org)}
+header{position:relative;overflow:hidden;padding:48px 0 40px;
+background:radial-gradient(900px 480px at 85% 0%,rgba(212,0,85,.28),transparent 60%),radial-gradient(800px 500px at 0% 100%,rgba(107,0,153,.32),transparent 60%)}
+h1{font-weight:900;font-size:clamp(36px,6vw,58px);line-height:1.02;margin:14px 0 12px}
+.lede{font-size:18px;max-width:640px;color:var(--mute);margin:0}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:32px;align-items:center}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+.flow{display:grid;gap:10px}
+.stage{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;align-items:center;background:var(--g1);border:1px solid var(--bd);border-radius:20px;padding:12px 14px;backdrop-filter:blur(16px) saturate(180%)}
+.stage>span{font:800 15px/1.1 Outfit,sans-serif}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:600 12.5px/1 Inter,sans-serif;padding:7px 11px;border-radius:9999px;background:var(--g2);border:1px solid var(--bd)}
+.chip.new{border-color:transparent;background:var(--grad);color:#fff}
+.stage.teach{border-color:var(--org)}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:28px}
+@media(max-width:700px){.figs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fig{background:var(--g1);border:1px solid var(--bd);border-radius:24px;padding:16px 18px}
+.fig b{display:block;font-weight:900;font-size:34px;line-height:1}
+.fig span{font-size:13.5px;color:var(--mute)}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(16px) saturate(180%);border-block:1px solid var(--bd)}
+nav .scroll{display:flex;gap:6px;padding:10px 20px;max-width:1240px;margin:0 auto;overflow-x:auto}
+nav a{flex:none;text-decoration:none;color:var(--ink);font:700 13.5px/1 Outfit,sans-serif;padding:10px 14px;border-radius:9999px;border:1px solid var(--bd)}
+nav a:hover,nav a:focus-visible{border-color:var(--mag);outline:none}
+@media(max-width:900px){nav{position:static}}
+section{padding:44px 0 8px}
+h2{font-weight:800;font-size:clamp(28px,4vw,40px);line-height:1.05;margin:10px 0 8px}
+.sub{color:var(--mute);max-width:760px;margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px}
+.card{background:var(--g1);border:1px solid var(--bd);border-radius:24px;padding:20px;display:flex;flex-direction:column;gap:10px}
+.card h3{margin:0;font-weight:800;font-size:22px;line-height:1.1}
+.card .kind{font:600 13px/1.3 Inter,sans-serif;color:var(--lil)}
+.card p{margin:0}
+.card ul{margin:0;padding-left:18px;color:var(--mute);font-size:14.5px}
+.card li{margin:3px 0}
+.nums{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:6px}
+.nums span{font:700 12.5px/1 Outfit,sans-serif;padding:7px 10px;border-radius:9999px;background:var(--g2);border:1px solid var(--bd2)}
+.state{font-size:13px;color:var(--mute);border-top:1px solid var(--bd);padding-top:10px}
+.state i{font-style:normal;font-weight:700}
+.st-c{color:var(--cy)}.st-u{color:var(--org)}.st-p{color:var(--ok)}
+.teach{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px}
+@media(max-width:900px){.teach{grid-template-columns:minmax(0,1fr)}}
+.keys{background:#0b0710;border:1px solid var(--bd2);border-radius:24px;padding:16px;overflow:hidden}
+.keys svg{width:100%;height:auto;display:block}
+.steps{display:grid;gap:8px}
+.step{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;align-items:start;background:var(--g1);border:1px solid var(--bd);border-radius:18px;padding:12px 14px}
+.step b{display:grid;place-items:center;width:34px;height:34px;border-radius:9999px;background:var(--g2);font:800 15px Outfit,sans-serif}
+.step.done b{background:var(--grad);color:#fff}
+.step div{font-size:14.5px}.step strong{font-family:Outfit,sans-serif}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--bd);vertical-align:top}
+th{font:700 13px Outfit,sans-serif;color:var(--mute)}
+code{font-size:13px;overflow-wrap:anywhere}
+.cta{display:inline-block;margin-top:20px;padding:14px 22px;border-radius:9999px;background:var(--grad);color:#fff;text-decoration:none;font:700 15px Outfit,sans-serif;box-shadow:0 6px 22px rgba(212,0,85,.34)}
+footer{padding:40px 0 60px;color:var(--mute);font-size:13.5px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header>
+ <div class="wrap hero">
+  <div>
+   <div class="eyebrow">Chora · week of Dec 6–12, 2026</div>
+   <h1>Chora grew a full studio, its own instruments and a teaching staff</h1>
+   <p class="lede">New physical instruments, one studio with three ways to make music, session players and councils at every engine, vintage gear and mics, an audio engine that stops dropping out, and the first teach-me-to-play lesson.</p>
+  </div>
+  <div class="flow" aria-label="How the week's work fits together">
+   <div class="stage"><span>Play</span><div class="chips"><b class="chip new">FULGUR guitar</b><b class="chip new">GRAVIS bass</b><b class="chip new">KLASMA</b><b class="chip new">Brass</b><b class="chip">Sax · upright · cello</b><b class="chip new">Rig Rack</b><b class="chip new">Modular</b></div></div>
+   <div class="stage"><span>Make</span><div class="chips"><b class="chip new">MEKA drummers</b><b class="chip new">Song arranger</b><b class="chip new">Glass</b><b class="chip">Timeline</b><b class="chip new">Note painting</b></div></div>
+   <div class="stage"><span>Players</span><div class="chips"><b class="chip new">Band at every engine</b><b class="chip new">Councils</b><b class="chip new">Pulse → Chora</b></div></div>
+   <div class="stage"><span>Mix</span><div class="chips"><b class="chip new">Studio Collection</b><b class="chip new">Mics in the models</b><b class="chip new">GPU reverb</b><b class="chip new">3D mix</b><b class="chip new">AI ears</b></div></div>
+   <div class="stage teach"><span>Learn</span><div class="chips"><b class="chip new">Guide Play</b><b class="chip">Teachers</b><b class="chip">Learner model</b></div></div>
+  </div>
+ </div>
+ <div class="wrap figs" id="figs"></div>
+</header>
+
+<nav><div class="scroll">
+ <a href="#instruments">Instruments</a><a href="#studio">Studio</a><a href="#players">Band and councils</a><a href="#sound">Engine and sound</a><a href="#teach">Teach me to play</a><a href="#status">Where it lives</a>
+</div></nav>
+
+<main class="wrap">
+ <section id="instruments">
+  <div class="eyebrow">Play</div>
+  <h2>Instruments built from physics, not samples</h2>
+  <p class="sub">Each one models the real thing (strings, pickups, tubes, bores) so it responds the way the instrument does. No brand or artist names in any preset.</p>
+  <div class="grid" id="g-inst"></div>
+ </section>
+
+ <section id="studio">
+  <div class="eyebrow">Make</div>
+  <h2>One studio, three ways to work, one look</h2>
+  <p class="sub">MEKA (groovebox), Glass (pattern and channel rack) and Timeline share one pattern and scene model. Every view now wears MEKA's look but keeps its own layout.</p>
+  <div class="grid" id="g-studio"></div>
+ </section>
+
+ <section id="players">
+  <div class="eyebrow">Players</div>
+  <h2>Session players and councils sit at every engine</h2>
+  <p class="sub">The 13-player Session Band and the Composer and Producer Councils now play, plan and talk inside Chora, and channel songs open as real projects.</p>
+  <div class="grid" id="g-players"></div>
+ </section>
+
+ <section id="sound">
+  <div class="eyebrow">Mix</div>
+  <h2>A steadier engine and a real studio around it</h2>
+  <p class="sub">The dropouts came from every instrument sharing one audio thread. That's fixed, long reverbs moved to the GPU, and the mix gained vintage gear, modelled mics and a 3D bus.</p>
+  <div class="grid" id="g-sound"></div>
+ </section>
+
+ <section id="teach">
+  <div class="eyebrow">Learn</div>
+  <h2>Teach me to play: the Session Band becomes the teaching staff</h2>
+  <p class="sub">Step 1, Guide Play, is built as a lab. Notes fall onto the keys you own, the next one glows, and Theo, Hez, Dwayne and Marcus coach you between phrases.</p>
+  <div class="teach">
+   <div class="keys"><svg id="kb" viewBox="0 0 600 280" role="img" aria-label="Guide Play: falling notes over a 25-key keyboard, the next key glowing"></svg></div>
+   <div class="steps" id="steps"></div>
+  </div>
+  <div class="grid" style="margin-top:14px" id="g-teach"></div>
+ </section>
+
+ <section id="status">
+  <div class="eyebrow">Status</div>
+  <h2>Nothing here is on master yet</h2>
+  <p class="sub">All of it is on local branches waiting for your demo. Here's where each piece sits.</p>
+  <div class="scroll"><table class="stack">
+   <thead><tr><th>Work</th><th>Where</th><th>State</th></tr></thead>
+   <tbody id="tb"></tbody>
+  </table></div>
+ </section>
+</main>
+
+<footer class="wrap">Chora weekly summary · built from the week's commits and notes · Dec 12, 2026</footer>
+
+<script>
+{
+const C='c',U='u',P='p';
+const stLabel={c:'Committed, not pushed',u:'Uncommitted',p:'Built'};
+const card=x=>`<article class="card"><div class="kind">${x.k}</div><h3>${x.t}</h3><p>${x.d}</p>${x.l?`<ul>${x.l.map(i=>`<li>${i}</li>`).join('')}</ul>`:''}${x.n?`<div class="nums">${x.n.map(i=>`<span>${i}</span>`).join('')}</div>`:''}<div class="state"><i class="st-${x.s}">${stLabel[x.s]}</i>${x.w?' · '+x.w:''}</div></article>`;
+const fill=(id,a)=>document.getElementById(id).innerHTML=a.map(card).join('');
+
+document.getElementById('figs').innerHTML=[
+ ['7','new or rebuilt instrument engines'],['24','guitar and bass rigs in the Rig Rack'],['219','modular presets: 97 instruments, 122 effects'],['6','first Guide Play lessons']
+].map(([b,s])=>`<div class="fig"><b>${b}</b><span>${s}</span></div>`).join('');
+
+fill('g-inst',[
+ {k:'Electric guitar',t:'FULGUR',d:'A physical electric guitar whose amps and pedals are real circuit schematics from the Electronics Lab, solved live.',l:['String and pickup voice, tube preamp and power stage, cabinet, room and doubling','The engine is tested against the lab circuit, so the amp sounds like its schematic','Plays live in one take when the audio thread is busy; written parts render ahead on workers','Presets calibrated to one loudness'],n:['~2× faster amp solver','Clean 6–8× real time'],s:C,w:'feat/apex-elohim'},
+ {k:'Electric bass',t:'GRAVIS',d:'A modelled electric bass: steel string, frets, pickups and the whole rack behind it.',l:['Pickup coil, cable and tone pot circuit, active preamp, compressor, drive','Tube or solid-state amp into 1×15, 4×10 or 8×10 cabinets','Editing panel in the Beats Room; style chips load a preset'],n:['15 presets','~0.04 s per second of audio'],s:C,w:'merged with KLASMA and FULGUR'},
+ {k:'Glitch and bass instrument',t:'KLASMA',d:'A slicer and a growl and wobble synth for bass music, with ear-candy effects built in.',l:['Rust slicer with programs for stutters, rolls and chops','Arpeggiator, air and shimmer, lasers, chirps, data bleeps, glitter','Cleaner oversampled drive; tight reverb by default, Space macro lengthens it'],n:['155 presets','76 slicer programs'],s:C,w:'feat/apex-elohim'},
+ {k:'Physical brass',t:'Brass engine',d:'Eight horns modelled from their bores, with every mute and articulation, to replace the horns that sounded "midi" on the jazz channel.',l:['Trumpet, cornet, flugelhorn, trombone, bass trombone, horn, tuba, euphonium','286 of 288 notes within 5 cents of pitch','About 2–3% of one core per horn'],n:['8 horns','All mutes'],s:C,w:'merged on claude/chora-integration; straight and Harmon mutes still need work'},
+ {k:'Realism pass',t:'Sax, upright bass, cello',d:'The sax plays a new physical bore, the upright bass has a modal string and body, and the cello bows like a player.',l:['Sax: tone holes, learned lip habits and alternate fingerings','Upright: two string polarizations, fingerboard contact, sympathetic strings, slap','Cello: bow onset, bow-arm tremor, darker body'],n:['Big band 1.6× real time in the browser'],s:C,w:'feat/apex-elohim'},
+ {k:'Amp and effects rigs',t:'Rig Rack',d:'Complete rigs you drop on any track: FULGUR\'s tube amp as an insert, pitch shifter and pedals in a ready chain.',l:['A demo tour plays FULGUR through every rig','Amp rigs switch without a burst','Live and offline renders now match'],n:['24 rigs'],s:C,w:'merged into feat/apex-elohim'},
+ {k:'Patch your own',t:'Chora Modular',d:'A modular patch graph running in Rust. Build an instrument or an effect on a canvas, or open any effect as a patch.',l:['Patch canvas and MODULAR panel','Instrument and effect hosts','Vocal suite of patches'],n:['97 instruments','122 effects'],s:C,w:'merged into feat/apex-elohim'}
+]);
+
+fill('g-studio',[
+ {k:'Groovebox',t:'MEKA drummers and song arranger',d:'Pick a drummer and a style and MEKA plays the kit like that drummer, era kit included.',l:['86 style presets with era kits; presets preview on your kit and never overwrite it','All-pads drum grid, pattern variations, fills before changes','Song arranger, one Library, work-order layout','Add sound on empty pads, synth drum presets','Pad controllers hit MEKA pads with no setup'],n:['86 drummer styles'],s:C,w:'feat/apex-elohim'},
+ {k:'Pattern workflow',t:'Glass rework',d:'An FL-style pattern workflow in MEKA\'s look: browser, playlist where patterns are painted as clips, channel rack and piano roll.',l:['Channel rack with mute, pan, volume and 16 steps','Works on phones, foldables and phone landscape'],s:C,w:'merged on claude/chora-integration'},
+ {k:'Piano roll',t:'Note painting tools',d:'Paint notes instead of placing them, in both piano rolls.',l:['Brush, airbrush, scissors, glue, eraser, chord painter','Pitch and velocity tools','Pattern-to-scene strip'],s:C,w:'merged on claude/chora-integration'},
+ {k:'Whole studio',t:'MEKA look everywhere',d:'Mixer, Timeline and Project take MEKA\'s colours, panels and knobs while keeping their own layouts (Bitwig-style timeline, Studio One–style mixer).',l:['dB meters with peak hold'],s:C,w:'merged on claude/chora-integration'},
+ {k:'Keys and organ',t:'ELEKTRA and CLAVIS fixes',d:'Audition keys play again; Phaser, Chorus and Auto-Wah change the sound; new Hammer and Key Thump knobs you can hear.',s:C,w:'feat/apex-elohim'},
+ {k:'AI generation',t:'ACE Music Flash',d:'A local music-generation model in a Chora modal. It installs from ACE\'s official release and runs on your machine.',l:['Licence allows commercial outputs; hosting it as a service needs a separate licence'],s:U,w:'local only'}
+]);
+
+fill('g-players',[
+ {k:'Session Band',t:'The band sits at every engine',d:'Any of the 13 session players can take a seat on any Chora instrument, using engine and preset seats.',l:['Live jam and record with a musician fixed'],s:C,w:'claude/chora-integration'},
+ {k:'Composer Council',t:'Council parts, played by the band',d:'The Composer Council writes parts and the Session Band plays them, assigned by style.',s:C,w:'claude/chora-integration'},
+ {k:'Chora Direct',t:'Talk the brief through',d:'The Composer and Producer Councils discuss your brief in Chora Direct, then hand the plan to the studio.',s:C,w:'claude/chora-integration'},
+ {k:'Channels',t:'Pulse and FAST songs open in Chora',d:'Claim a song while it airs and it opens like a project built in Chora: drum groups, patterns per section, scenes, markers and real instrument tracks.',l:['Band seats and the council room come with it','Channel basses switch to upright, GRAVIS or KLASMA by genre','Pulse casts Rig Rack and Modular on its chairs'],s:C,w:'claude/chora-integration'}
+]);
+
+fill('g-sound',[
+ {k:'Audio engine',t:'Dropouts fixed with a render pool',d:'Every instrument ran on the single audio thread. Now sequenced tracks render ahead on their own workers and only live-played tracks stay on the audio thread.',l:['Loading an instrument no longer stalls playback (setup 70–100 ms → 13–21 ms)','Self-healing after a crash or a bad block','Thread-wide load governor'],n:['Before: 280% of one thread','After: 7 of 8 tracks with 0 missed frames'],s:C,w:'2b6f9247f, feat/apex-elohim'},
+ {k:'GPU',t:'Long reverbs on the GPU',d:'Reverb tails move to the GPU with a seamless CPU fallback, on every device, phones included.',l:['Rust Reverb, Spaces and Cosmos hand their tail to the GPU','Matches the CPU version to −125 dB'],n:['Spaces 8.0% → 3.1%','Cosmos 8.2% → 2.9%'],s:C,w:'feat/apex-elohim'},
+ {k:'Immersive',t:'3D mix in Chora Studio',d:'The same binaural bus as Fabula: place each track by direction, height and distance, with a GPU room.',l:['Computed head model, no licence needed','Direction, Height and Distance knobs on the mixer'],s:C,w:'97a15c0d3'},
+ {k:'Vintage studio',t:'Studio Collection',d:'Original vintage gear modelled in Rust, chains reorderable anywhere, plus an Engineer Council with ten genre engineers.',l:['Console strip and bus, 2-inch tape, FET and opto compressors, program EQ, mic simulator','Recording bar with per-instrument chains and mic placement'],n:['8 devices','14 mics','22 sources × 4 placements'],s:U,w:'feat/apex-elohim checkout'},
+ {k:'Mics in the models',t:'In-model mics',d:'Inside LYRA\'s acoustic models the mic hears each radiating part separately: strings, top and soundhole on guitar; hammers and soundboard on piano; bell on brass.',l:['Time of flight, distance, directivity, proximity and a floor bounce per part','Optional spaced pair for the pianist\'s view'],s:U,w:'feat/apex-elohim checkout'},
+ {k:'AI ears',t:'Sing it, see it',d:'In the Voice panel, sung notes, lyrics and a cleaned vocal land on the timeline as you record, running on NPU, GPU or CPU.',l:['Lyrics show under the notes in the piano roll'],s:C,w:'72f848a01'}
+]);
+
+fill('g-teach',[
+ {k:'Modes',t:'Wait and Flow',d:'Wait stops until you play the right note or chord. Flow keeps time and grades each note perfect, good, ok or miss.',l:['Practise one hand while the other plays itself','Loop bars with +5% tempo per clean pass','Listen first, click track, note names'],s:C,w:'2ac40745d'},
+ {k:'Lessons',t:'Six starter lessons',d:'All fit a 25-key board like your Komplete Kontrol S25.',l:['Theo: five fingers, Ode to Joy, C major scale','Hez: C, F and G chords','Dwayne: bass on keys, root and fifth','Marcus: backbeat on pads'],s:C,w:'2ac40745d'},
+ {k:'Feel',t:'Streaks, stars and your timing',d:'XP, streaks, days in a row and 1–3 stars, plus a meter showing whether you play early or late and the keys you keep missing.',s:C,w:'progress saved in the browser for now'}
+]);
+
+document.getElementById('steps').innerHTML=[
+ [1,'Guide Play','on-screen guide, scoring, six lessons',1],
+ [2,'Controller profiles','learn your controller; map expression to macros, mod wheel and strips'],
+ [3,'Light Guide','light the S25 MK1 keys over USB'],
+ [4,'Learner model','your strengths, weak spots and review schedule, synced'],
+ [5,'Any instrument on any input','bass, guitar and violin taught on keys; ear and reading'],
+ [6,'Classroom projects','lessons inside the DAW, for every age']
+].map(([n,t,d,done])=>`<div class="step${done?' done':''}"><b>${n}</b><div><strong>${t}</strong> — ${d}${done?' <span class="st-p">· built</span>':''}</div></div>`).join('');
+
+document.getElementById('tb').innerHTML=[
+ ['FULGUR, KLASMA, GRAVIS, Rig Rack, Modular, MEKA drummers, render pool, GPU reverb, AI ears, 3D mix, Guide Play','feat/apex-elohim','Committed, not pushed'],
+ ['Brass, Glass rework, note tools, MEKA look, band at every engine, councils, Pulse/FAST hand-off','claude/chora-integration','Committed, not pushed; waiting for your demo'],
+ ['Studio Collection, in-model mics, ACE Music Flash','feat/apex-elohim checkout','Uncommitted'],
+ ['Known gaps','—','Brass straight/Harmon mutes; some CLAVIS/ELEKTRA preset names still carry brand names; dense SOMA/AURA can still need a core each']
+].map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('');
+
+// Guide Play picture
+const kb=document.getElementById('kb');
+const W=600,top=40,lane=170,kh=70,lo=48,hi=72;
+const white=[];for(let k=lo;k<=hi;k++)if(![1,3,6,8,10].includes(k%12))white.push(k);
+const ww=W/white.length;
+const xOf=k=>{const i=white.indexOf(k);if(i>=0)return i*ww;const j=white.indexOf(k-1);return (j+1)*ww-ww*.3};
+const isB=k=>[1,3,6,8,10].includes(k%12);
+let s='<defs><linearGradient id="gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#D40055"/><stop offset="1" stop-color="#6B0099"/></linearGradient><filter id="gl"><feGaussianBlur stdDeviation="5"/></filter></defs>';
+for(let i=0;i<=white.length;i++)s+=`<line x1="${i*ww}" y1="${top-30}" x2="${i*ww}" y2="${top+lane}" stroke="rgba(255,255,255,.05)"/>`;
+const notes=[[60,150,30,'R'],[62,108,30,'R'],[64,66,30,'R'],[65,24,30,'R'],[48,120,60,'L'],[55,40,60,'L']];
+notes.forEach(([k,y,h,hand],i)=>{const x=xOf(k)+3,w=(isB(k)?ww*.6:ww)-6,c=hand==='R'?'#38bdf8':'#f59e0b';const next=i===0||i===4;
+ if(next)s+=`<rect x="${x-3}" y="${top+y-3}" width="${w+6}" height="${h+6}" rx="9" fill="${c}" opacity=".55" filter="url(#gl)"/>`;
+ s+=`<rect x="${x}" y="${top+y}" width="${w}" height="${h}" rx="7" fill="${c}" opacity="${next?1:.55}"/>`;
+ s+=`<text x="${x+w/2}" y="${top+y+h/2+5}" text-anchor="middle" font-family="Outfit" font-weight="800" font-size="14" fill="#0b0710">${hand==='R'?[1,2,3,4][i]||'':(i===4?5:1)}</text>`});
+s+=`<rect x="0" y="${top+lane}" width="${W}" height="3" fill="url(#gr)"/>`;
+white.forEach((k,i)=>{const lit=k===60||k===48;s+=`<rect x="${i*ww+1}" y="${top+lane+4}" width="${ww-2}" height="${kh}" rx="4" fill="${lit?(k===60?'#38bdf8':'#f59e0b'):'#ece8f0'}"/>`});
+for(let k=lo;k<=hi;k++)if(isB(k))s+=`<rect x="${xOf(k)}" y="${top+lane+4}" width="${ww*.6}" height="${kh*.6}" rx="3" fill="#1a1420"/>`;
+s+=`<text x="10" y="22" font-family="Outfit" font-weight="700" font-size="13" fill="#FF8C00">Theo · Five fingers on middle C</text><text x="${W-10}" y="22" text-anchor="end" font-family="Inter" font-size="12" fill="#a49cae">Wait mode · 70 bpm</text>`;
+kb.innerHTML=s;
+}
+</script>
+</body>
+</html>

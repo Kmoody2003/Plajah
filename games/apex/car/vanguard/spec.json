@@ -8,19 +8,43 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Oriented 60k-face Hunyuan3D shell from tightly cropped car/vanguard/views/frame0.png (0.00 deg symmetry, Taubin-smoothed). Positions measured from vanguard_base.glb.",
   "wheels": {
-    "frontZ": 1.42,
-    "rearZ": -1.50,
-    "frontX": 0.90,
-    "rearX": 0.90,
-    "scale": 1.04,
-    "discardR": 0.382,
-    "centreY": 0.368,
-    "tyreR": 0.368,
-    "rimR": 0.258
+    "frontZ": 1.18,
+    "rearZ": -1.56,
+    "frontX": 0.729,
+    "rearX": 0.829,
+    "scale": 1.014,
+    "discardR": 0.39,
+    "centreY": 0.36,
+    "tyreR": 0.36,
+    "rimR": 0.248
   },
   "panels": {
-    "doorL": { "hinge": [0.96, 0.0, 0.82], "axis": [0.22, 0.975, 0], "open": -1.05 },
-    "doorR": { "hinge": [-0.96, 0.0, 0.82], "axis": [-0.22, 0.975, 0], "open": 1.05 }
+    "doorL": {
+      "hinge": [
+        0.96,
+        0.0,
+        0.82
+      ],
+      "axis": [
+        0.22,
+        0.975,
+        0
+      ],
+      "open": -1.05
+    },
+    "doorR": {
+      "hinge": [
+        -0.96,
+        0.0,
+        0.82
+      ],
+      "axis": [
+        -0.22,
+        0.975,
+        0
+      ],
+      "open": 1.05
+    }
   },
   "panelBoxes": {
     "preserveRoof": true
@@ -36,31 +60,135 @@
     "windTop": 0.22,
     "rearTop": -0.82,
     "rearBase": -1.42,
-    "rearBase2": -1.40,
-    "windHalfW": 0.60,
+    "rearBase2": -1.4,
+    "windHalfW": 0.6,
     "rearHalfW": 0.42,
     "sideWindow": [
-      [-0.50, 0.94],
-      [0.76, 0.88],
-      [0.64, 1.02],
-      [0.34, 1.14],
-      [0.00, 1.18],
-      [-0.40, 1.14],
-      [-0.72, 1.02]
+      [
+        -0.5,
+        0.94
+      ],
+      [
+        0.76,
+        0.88
+      ],
+      [
+        0.64,
+        1.02
+      ],
+      [
+        0.34,
+        1.14
+      ],
+      [
+        0.0,
+        1.18
+      ],
+      [
+        -0.4,
+        1.14
+      ],
+      [
+        -0.72,
+        1.02
+      ]
     ],
-    "handle": [-0.22, 0.78]
+    "handle": [
+      -0.22,
+      0.78
+    ]
   },
   "front": {
     "openings": [
-      { "name": "lowerCentre", "mesh": "hex", "poly": [[-0.44, 0.12], [0.44, 0.12], [0.50, 0.34], [-0.50, 0.34]] },
-      { "name": "cornerR", "mesh": "hex", "poly": [[0.58, 0.14], [0.94, 0.16], [0.96, 0.38], [0.56, 0.40]] },
-      { "name": "cornerL", "mesh": "hex", "poly": [[-0.56, 0.40], [-0.96, 0.38], [-0.94, 0.16], [-0.58, 0.14]] }
+      {
+        "name": "lowerCentre",
+        "mesh": "hex",
+        "poly": [
+          [
+            -0.44,
+            0.12
+          ],
+          [
+            0.44,
+            0.12
+          ],
+          [
+            0.5,
+            0.34
+          ],
+          [
+            -0.5,
+            0.34
+          ]
+        ]
+      },
+      {
+        "name": "cornerR",
+        "mesh": "hex",
+        "poly": [
+          [
+            0.58,
+            0.14
+          ],
+          [
+            0.94,
+            0.16
+          ],
+          [
+            0.96,
+            0.38
+          ],
+          [
+            0.56,
+            0.4
+          ]
+        ]
+      },
+      {
+        "name": "cornerL",
+        "mesh": "hex",
+        "poly": [
+          [
+            -0.56,
+            0.4
+          ],
+          [
+            -0.96,
+            0.38
+          ],
+          [
+            -0.94,
+            0.16
+          ],
+          [
+            -0.58,
+            0.14
+          ]
+        ]
+      }
     ]
   },
-  "engine": { "z": -1.05, "layout": "mid-v8", "arch": "tt-v8", "texUrl": "/games/apex/tex/engines/hypercar_tt_v8.jpg" },
+  "engine": {
+    "z": -1.05,
+    "layout": "mid-v8",
+    "arch": "tt-v8",
+    "texUrl": "/games/apex/tex/engines/hypercar_tt_v8.jpg"
+  },
   "trunk": false,
-  "cabin": { "yOffset": -0.17, "zOffset": 0.14, "cowlZ": 1.08, "cowlY": 0 },
-  "exhaust": { "z": -2.20, "y": 0.48, "xs": [-0.22, 0.22] },
+  "cabin": {
+    "yOffset": -0.17,
+    "zOffset": 0.14,
+    "cowlZ": 1.08,
+    "cowlY": 0
+  },
+  "exhaust": {
+    "z": -2.2,
+    "y": 0.48,
+    "xs": [
+      -0.22,
+      0.22
+    ]
+  },
   "aero": {
     "splitterZ": 1.98,
     "splitterW": 0,
@@ -69,11 +197,28 @@
     "canards": false,
     "diffuserW": 1.72,
     "diffuserFins": 4,
-    "wing": { "type": "none", "width": 0, "y": 0, "z": 0 }
+    "wing": {
+      "type": "none",
+      "width": 0,
+      "y": 0,
+      "z": 0
+    }
   },
   "lamps": {
-    "head": { "x": 0.57, "y": 0.50, "w": 0.35, "h": 0.078, "tilt": 0.078, "style": "blade" },
-    "tail": { "x": 0.58, "y": 0.72, "len": 0.38, "style": "full-blade" }
+    "head": {
+      "x": 0.57,
+      "y": 0.5,
+      "w": 0.35,
+      "h": 0.078,
+      "tilt": 0.078,
+      "style": "blade"
+    },
+    "tail": {
+      "x": 0.58,
+      "y": 0.72,
+      "len": 0.38,
+      "style": "full-blade"
+    }
   },
   "shader": {
     "bumperFrontY": 0.42,
@@ -82,5 +227,35 @@
     "archLipAdd": 0.04,
     "wingCarbonZ": -1.78,
     "wingCarbonY": 0.92
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.42,
+    "rearZ": -1.5,
+    "frontX": 0.9,
+    "rearX": 0.9,
+    "scale": 1.04,
+    "discardR": 0.382,
+    "centreY": 0.368,
+    "tyreR": 0.368,
+    "rimR": 0.258
+  },
+  "textured": {
+    "dir": "/games/apex/car/vanguard_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.033 profile error)"
 }

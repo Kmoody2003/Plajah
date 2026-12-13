@@ -380,6 +380,50 @@ const _cache = {
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 const isFresh = (key: keyof typeof _cache) => _cache[key].data && (Date.now() - _cache[key].ts) < CACHE_TTL;
 
+/**
+ * How a library item goes to Program (double-click / Take): Cut, or a fade of the chosen length.
+ * Shown on every library tab, so the operator sets it where they take from.
+ */
+const TAKE_DURATIONS = [0.3, 0.5, 0.8, 1, 1.5, 2, 3];
+function LibraryTakeTransition({ transition, durationSec, onSelect, onDuration }: {
+  transition?: string; durationSec?: number;
+  onSelect: (name: string) => void; onDuration?: (sec: number) => void;
+}) {
+  const isCut = /^cut$/i.test((transition || '').trim());
+  const dur = durationSec ?? 0.8;
+  const durations = TAKE_DURATIONS.includes(dur) ? TAKE_DURATIONS : [...TAKE_DURATIONS, dur].sort((a, b) => a - b);
+  const pill = 'px-2 py-1 text-[10px] font-bold transition-colors';
+  return (
+    <div className="flex items-center gap-1 flex-none" title="How a library item goes to Program when you double-click or Take it">
+      <span className="text-[9px] font-extrabold uppercase tracking-wider text-white/40">To Program</span>
+      <div className="flex items-center rounded-md border border-white/15 overflow-hidden bg-black/30">
+        <button
+          onClick={() => onSelect('Cross Dissolve')}
+          className={pill}
+          style={{ background: !isCut ? 'rgba(0,218,243,0.22)' : 'transparent', color: !isCut ? '#7FEFFF' : 'rgba(255,255,255,0.5)' }}
+          title="Fade the new source in over what is on Program"
+        >Fade</button>
+        <button
+          onClick={() => onSelect('Cut')}
+          className={pill}
+          style={{ background: isCut ? 'rgba(255,140,0,0.22)' : 'transparent', color: isCut ? '#FFB866' : 'rgba(255,255,255,0.5)' }}
+          title="Switch instantly"
+        >Cut</button>
+      </div>
+      {!isCut && onDuration && (
+        <select
+          value={dur}
+          onChange={e => onDuration(Number(e.target.value))}
+          className="bg-black/40 border border-white/15 rounded-md text-[10px] font-mono text-white/80 px-1 py-1 outline-none"
+          title="Fade length"
+        >
+          {durations.map(d => <option key={d} value={d}>{d}s</option>)}
+        </select>
+      )}
+    </div>
+  );
+}
+
 // ── Complete 16 Fabula Native Transitions from transitionRenderer.ts ──
 export const FABULA_TRANSITIONS = [
   { id: 'cut', name: 'Cut', sub: 'Instantaneous 0-frame switch', duration: 0 },
@@ -1948,6 +1992,14 @@ export const AmboTabbedLibrary: React.FC<AmboTabbedLibraryProps> = ({
 
         {/* Look picker, live badge and collapse — right side */}
         <div className="flex items-center justify-end gap-2 min-w-0">
+          {activeTab !== 'scripture' && onSelectTransition && (
+            <LibraryTakeTransition
+              transition={activeTransition}
+              durationSec={transitionDurationSec}
+              onSelect={onSelectTransition}
+              onDuration={onChangeTransitionDuration}
+            />
+          )}
           {activeTab === 'scripture' && <AmboScriptureLook />}
           {activeTab === 'scripture' && isScriptureLive && (
             <span className="text-[9px] font-bold px-2 py-0.5 rounded bg-[#E3C57E]/20 text-[#E3C57E] border border-[#E3C57E]/40 flex items-center gap-1 flex-none">

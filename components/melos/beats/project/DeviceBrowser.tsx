@@ -13,9 +13,9 @@ import { DEVICES, type FxCategory, type FxDescriptor } from '../../../../service
 import { presetsForFx } from '../../../../services/melos/beats/fx/presets';
 
 export const CAT_LABEL: Record<FxCategory, string> = {
-  eq: 'EQ', dynamics: 'Dynamics', saturation: 'Saturation', stereo: 'Stereo', space: 'Space', mod: 'Modulation', dj: 'DJ / Performance', repair: 'Repair', utility: 'Utility', amp: 'Amps & Rigs', airwindows: 'Airwindows',
+  eq: 'EQ', dynamics: 'Dynamics', saturation: 'Saturation', stereo: 'Stereo', space: 'Space', mod: 'Modulation', dj: 'DJ / Performance', repair: 'Repair', utility: 'Utility', amp: 'Amps & Rigs', airwindows: 'Airwindows', modular: 'Modular', studio: 'Studio · Vintage',
 };
-export const CAT_ORDER: FxCategory[] = ['eq', 'dynamics', 'saturation', 'space', 'mod', 'stereo', 'dj', 'amp', 'repair', 'utility', 'airwindows'];
+export const CAT_ORDER: FxCategory[] = ['studio', 'eq', 'dynamics', 'saturation', 'space', 'mod', 'stereo', 'dj', 'amp', 'modular', 'repair', 'utility', 'airwindows'];
 
 type Cat = FxCategory | 'all' | 'recent';
 

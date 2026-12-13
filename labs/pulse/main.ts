@@ -10,6 +10,7 @@
 //   • Zero-dropout Adaptive Audio Budget Ladder (`studio` → `tv-hybrid` → `tv-fast`) & Android Smart TV
 //     D-pad remote / GPU optimizations
 
+import './momentProbe';
 import { deviceSeed } from '../../services/fast/deviceSignature';
 import { getPerfTier, measurePerfTier, subscribePerfTier } from '../../services/tvPerformance';
 import { getModule } from '../../services/melos/beats/engine/InstrumentHost';
@@ -69,6 +70,9 @@ import {
   mintEphemeralSalt,
 } from '../../services/pulse/uniqueMoment';
 import { FRAG_SRC, SCENE_INDEX, SCENE_LABELS, VERT_SRC } from './shaders';
+import { loadSampleLibrary } from '../../services/pulse/samples';
+// The local sample library (pulse-lab.vite.config.mjs serves it): songs pick up vocals and FX once it loads.
+void loadSampleLibrary('/pulse-samples/v1/manifest.json', '/pulse-samples/v1');
 
 // ───────────────────────── Device Imprint & Smart TV Budget ─────────────────────────
 const DEV_SEED = deviceSeed();

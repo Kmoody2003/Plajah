@@ -313,6 +313,23 @@ export class Camps {
     return best;
   }
 
+  /** What Action would do at a camp here, without doing it (the hint: interact.ts). */
+  offer(p: THREE.Vector3, fwd: THREE.Vector3): { label: string; kind: 'torch' | 'fire' | 'throw'; at: THREE.Vector3 } | null {
+    if (this.torch?.flying) return null;
+    if (!this.torch) {
+      const c = this.list.find((k) => !k.burnt && k.fireAt.distanceTo(p) < 3.2);
+      return c ? { label: 'Take a torch from the fire', kind: 'torch', at: c.fireAt } : null;
+    }
+    const close = this.nearestTent(p, 1.6);
+    if (close) return { label: 'Set the tent alight', kind: 'fire', at: close.at };
+    for (const c of this.list) for (const t of c.tents) {
+      if (t.state !== 'whole') continue;
+      const to = t.at.clone().sub(p).setY(0), d = to.length();
+      if (d < 12 && to.normalize().dot(fwd) > 0.6) return { label: 'Throw the torch at the tent', kind: 'throw', at: t.at };
+    }
+    return null;
+  }
+
   /**
    * Interact at a camp. Returns what happened, or null when there's nothing to do here:
    * 'torch' took a torch from the fire, 'lit' set a tent alight, 'thrown' threw the torch at a tent further off.

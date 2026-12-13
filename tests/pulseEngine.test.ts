@@ -317,11 +317,14 @@ describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI 
     assert.ok(wobRates.size >= 4, `dubstep-wobble must cycle >=4 distinct wobble rates (1/2, 1/4, 1/8, 1/8T, 1/16), got ${wobRates.size}`);
     assert.ok(dubstep.notes.some((n) => n.seat === 'bass' && n.gateRate !== undefined), 'dubstep-wobble must fire Ghost-Gate chopped hits');
     assert.ok(dubstep.notes.some((n) => n.seat === 'bass' && n.vowel !== undefined), 'dubstep-wobble must sweep Throat vocal formants');
+    // With KLASMA in the build the channel bass plays KLASMA, and the vault seat stays as its fallback.
+    const vaultBass = dubstep.seats.bass.engine === 'klasma' ? dubstep.seats.bass.fallback! : dubstep.seats.bass;
+    assert.ok(vaultBass, 'a KLASMA bass seat keeps the vault seat as its fallback');
     assert.ok(
-      EDM_PRESET_VAULT['dubstep-wobble'].bass.some((p) => p.preset === dubstep.seats.bass.preset),
-      `dubstep bass preset ${dubstep.seats.bass.preset} must come from Dubstep Pro Vault`,
+      EDM_PRESET_VAULT['dubstep-wobble'].bass.some((p) => p.preset === vaultBass.preset),
+      `dubstep bass preset ${vaultBass.preset} must come from Dubstep Pro Vault`,
     );
-    assert.ok(dubstep.seats.bass.fx?.some((f) => f.type === 'saturator'), 'dubstep bass must drive Plajah Saturator FX');
+    assert.ok(vaultBass.fx?.some((f) => f.type === 'saturator'), 'dubstep bass must drive Plajah Saturator FX');
     assert.ok(dubstep.seats.pad.fx?.some((f) => f.type === 'gater'), 'dubstep pad must drive Plajah Gater FX');
     assert.ok(dubstep.fx.some((f) => f.kind === 'tapeStop'), 'dubstep-wobble intense builds must emit tapeStop fakeout');
     assert.equal(dubstep.seats.harmony.engine, 'lyra');
@@ -639,7 +642,8 @@ describe('Pulse 8.3 — Composer: chord-aware hooks, genre grammars & arrangemen
       for (const s of t.sections) {
         const b0 = s.startBar * 4;
         const b1 = (s.startBar + s.bars) * 4;
-        if (s.section === 'breakdown') {
+        // The half-time and percussion-break breakdowns (composer/breakdownBeds.ts) play a kick on purpose.
+        if (s.section === 'breakdown' && !['halftime', 'perc-break'].includes(t.identity?.bed ?? '')) {
           assert.equal(t.hits.filter((h) => h.drum === 'kick' && h.beat >= b0 && h.beat < b1).length, 0, `${styleId}: kick in breakdown`);
         }
         if (s.section === 'build') {
@@ -698,7 +702,8 @@ describe('Pulse 8.3 — Instrument depth: lanes ride the engines\' own filters',
   it('gives back the level a closed filter takes (open drop = no loss, filtered intro = quieter)', async () => {
     const lanes = await import('../services/pulse/instrumentLanes');
     const plan = makeStandalonePlan({ seed: 11, styleId: 'melodic-techno' });
-    const track = generatePulseTrack(plan);
+    // The lane mechanics on the genre's plain form (an artist may filter a drop in or skip the builds).
+    const track = generatePulseTrack(plan, { producers: false });
     const drop = track.sections.find((s) => s.section === 'drop')!;
     const build = track.sections.find((s) => s.section === 'build')!;
     const dropLoss = lanes.laneLevelLoss(track, 'harmony', drop.startBar * 4, drop.startBar * 4 + 16);
@@ -995,5 +1000,184 @@ describe('Pulse 8.3 — Dares: bite, rule-breaking and odd moves', () => {
         assert.equal(late.length, 0, `seed ${t.seed}: kick in the half beat before a drop (${t.character.dares.map((x) => x.id)})`);
       }
     }
+  });
+});
+
+describe('Pulse 8.3 — Groove lock: a loop through the phrase, changes on the 8-bar line', () => {
+  it('older genres keep their 2-bar beat inside each 8-bar phrase (was a new beat in up to 76 % of bars)', async () => {
+    const { makeStandalonePlan, generatePulseTrack } = await import('../services/pulse/trackGenerator');
+    const DR = ['kick', 'snare', 'clap', 'tom', 'ghostSnare', 'rim', 'perc', 'cowbell'];
+    for (const styleId of ['liquid-dnb', 'future-bass', 'uk-garage', 'booty-bass', 'trap-festival', 'hardstyle', 'amapiano', 'vyra-melodic', 'tech-house'] as const) {
+      let changed = 0, bars = 0;
+      for (const seed of [3, 17, 41]) {
+        const t = generatePulseTrack(makeStandalonePlan({ seed, styleId }), { dares: false });
+        const sig = (bar: number) => t.hits
+          .filter((x) => x.beat >= bar * 4 - 0.05 && x.beat < bar * 4 + 3.95 && DR.includes(x.drum))
+          .map((x) => x.drum + Math.round((x.beat - bar * 4) * 4)).sort().join(',');
+        for (const sec of t.sections.filter((x) => x.section === 'drop' || x.section === 'groove')) {
+          for (let b = 2; b < sec.bars; b++) {
+            // Phrase start, the fill bar and the half-phrase pickup (a 4-bar turnaround fill) may change.
+            if (b % 8 === 7 || b % 8 < 2 || b % 8 === 3) continue;
+            bars++;
+            if (sig(sec.startBar + b) !== sig(sec.startBar + b - 2)) changed++;
+          }
+        }
+      }
+      assert.ok(changed / bars <= 0.15, `${styleId}: beat changed mid-phrase in ${(100 * changed / bars).toFixed(0)} % of bars`);
+    }
+  });
+
+  it('keeps sidechain kicks in step with the kick hits', async () => {
+    const { makeStandalonePlan, generatePulseTrack } = await import('../services/pulse/trackGenerator');
+    const t = generatePulseTrack(makeStandalonePlan({ seed: 9, styleId: 'liquid-dnb' }), { dares: false });
+    const kickBeats = new Set(t.hits.filter((h) => h.drum === 'kick').map((h) => h.beat.toFixed(3)));
+    const orphan = t.kicks.filter((k) => !kickBeats.has(k.toFixed(3)));
+    assert.ok(orphan.length <= t.kicks.length * 0.05, `${orphan.length}/${t.kicks.length} sidechain kicks with no kick hit`);
+  });
+});
+
+describe('Pulse 8.3 — New instruments on the channel: FULGUR guitar, channel basses', () => {
+  it('puts FULGUR on the guitar seats with the old LYRA guitar kept as the fallback', async () => {
+    const { makeStandalonePlan, generatePulseTrack } = await import('../services/pulse/trackGenerator');
+    const { FULGUR_PRESETS } = await import('../services/melos/instruments/fulgur/presets');
+    const { PULSE_GUITAR } = await import('../services/fast/channelGuitar');
+    for (const c of Object.values(PULSE_GUITAR).flat()) {
+      for (const p of c.presets) assert.ok(FULGUR_PRESETS.some((f) => f.id === p), `unknown FULGUR preset ${p}`);
+    }
+    for (const styleId of ['funk-disco', 'rock-drive', 'neo-soul', 'afrobeats'] as const) {
+      const t = generatePulseTrack(makeStandalonePlan({ seed: 5, styleId }));
+      const g = Object.values(t.seats).find((s) => s.engine === 'fulgur');
+      assert.ok(g, `${styleId}: no FULGUR seat`);
+      assert.equal(g!.fallback?.engine, 'lyra', `${styleId}: FULGUR seat has no LYRA fallback`);
+    }
+  });
+
+  it('the Thru-Zero bell no longer folds into noise (fold macro tamed)', () => {
+    const p = VOLTA_PRESETS.find((x) => x.id === 'volta-tzfm-bell')!;
+    assert.ok(p.macros.fold <= 0.3, `volta-tzfm-bell fold ${p.macros.fold}: measured as broadband noise above ~0.35`);
+  });
+});
+
+describe('Pulse 8.3 — Only yours: a different idea every time, cast from the best patches', () => {
+  it('every moment voice and fallback is a real preset, and every discovery waits for the probe', async () => {
+    const { MOMENT_VOICES } = await import('../services/pulse/moments/casting');
+    const { DISCOVERIES } = await import('../services/pulse/moments/discoveries');
+    const { KLASMA_PRESETS } = await import('../services/melos/instruments/klasma/presets');
+    const { FULGUR_PRESETS } = await import('../services/melos/instruments/fulgur/presets');
+    const { GRAVIS_PRESETS } = await import('../services/melos/instruments/gravis/presets');
+    const ids: Record<string, Set<string>> = {
+      lyra: new Set(LYRA_PRESETS.map((p) => p.id)), vela: new Set(VELA_PRESETS.map((p) => p.id)),
+      volta: new Set(VOLTA_PRESETS.map((p) => p.id)), aura: new Set(AURA_PRESETS.map((p) => p.id)),
+      bajo: new Set(BAJO_PRESETS.map((p) => p.id)),
+      klasma: new Set((KLASMA_PRESETS as Array<{ id: string }>).map((p) => p.id)),
+      fulgur: new Set((FULGUR_PRESETS as Array<{ id: string }>).map((p) => p.id)),
+      gravis: new Set((GRAVIS_PRESETS as Array<{ id: string }>).map((p) => p.id)),
+    };
+    const check = (r: { engine: string; preset: string; credit: string }) =>
+      assert.ok(ids[r.engine]?.has(r.preset), `${r.credit}: no ${r.engine} preset "${r.preset}"`);
+    const all = [...MOMENT_VOICES, ...DISCOVERIES.map((d) => d.voice)];
+    for (const v of all) {
+      check(v.recipe);
+      if (['klasma', 'fulgur', 'gravis'].includes(v.recipe.engine)) {
+        assert.ok(v.recipe.fallback, `${v.recipe.credit}: a new-engine voice needs a fallback`);
+        check(v.recipe.fallback!);
+      }
+      assert.ok(v.range[0] < v.range[1] && v.range[1] - v.range[0] >= 18, `${v.recipe.credit}: range`);
+    }
+    assert.equal(new Set(MOMENT_VOICES.map((v) => v.recipe.credit)).size, MOMENT_VOICES.length, 'credits are unique');
+    // Nothing airs until the render probe has passed it.
+    for (const d of DISCOVERIES) if (d.status === 'candidate') assert.ok(!MOMENT_VOICES.includes(d.voice), `${d.name} aired before the probe`);
+  });
+
+  it('a screen hears a different idea and voice from song to song', async () => {
+    const { makeStandalonePlan, generatePulseTrack } = await import('../services/pulse/trackGenerator');
+    const { PULSE_STYLES: styles } = await import('../services/pulse/styles');
+    const forms = new Set<string>();
+    for (const dev of [0x1234, 0xbeef]) {
+      let recent = { forms: [] as string[], voices: [] as string[] };
+      for (let i = 0; i < 16; i++) {
+        const styleId = styles[(i * 7) % styles.length].id;
+        const t = generatePulseTrack(makeStandalonePlan({ seed: 1000 + i * 31, styleId }), { deviceSeed: dev, ephemeralSalt: i + 1, recentMoments: recent });
+        const m = t.uniqueMoment!;
+        forms.add(m.form);
+        assert.ok(!recent.forms.slice(0, 3).includes(m.form), `${dev}/${i}: ${m.form} again`);
+        assert.ok(!recent.voices.includes(m.soloist.credit), `${dev}/${i}: ${m.soloist.credit} again`);
+        recent = { forms: [m.form, ...recent.forms].slice(0, 6), voices: [m.soloist.credit, ...recent.voices].slice(0, 6) };
+      }
+    }
+    assert.ok(forms.size >= 8, `only ${forms.size} forms`);
+  });
+
+  it('the band under a moment keeps the sidechain on its kicks, and a bass solo has the bass to itself', async () => {
+    const { makeStandalonePlan, generatePulseTrack } = await import('../services/pulse/trackGenerator');
+    let bassLead = 0;
+    for (const styleId of ['deep-house', 'melodic-techno', 'liquid-dnb', 'neo-soul'] as const) {
+      for (let d = 0; d < 20; d++) {
+        const t = generatePulseTrack(makeStandalonePlan({ seed: 777, styleId }), { deviceSeed: 9000 + d * 101, ephemeralSalt: 3 });
+        const y = t.sections.find((s) => s.isUnique)!;
+        const y0 = y.startBar * 4, y1 = (y.startBar + y.bars) * 4;
+        const inY = (b: number) => b >= y0 && b < y1;
+        const kickHits = t.hits.filter((h) => h.drum === 'kick' && inY(h.beat)).map((h) => h.beat).sort((a, b) => a - b);
+        const side = t.kicks.filter(inY).sort((a, b) => a - b);
+        assert.deepEqual(side, kickHits, `${styleId}/${d} ${t.uniqueMoment!.band}: sidechain follows the kicks`);
+        if (t.uniqueMoment!.band === 'air') assert.ok(!t.hits.some((h) => inY(h.beat) && h.drum === 'kick'), 'air has no kick');
+        if (t.uniqueMoment!.form === 'bass-lead') {
+          bassLead++;
+          assert.ok(!t.notes.some((n) => n.seat === 'bass' && inY(n.beat)), `${styleId}/${d}: bass seat out`);
+          assert.ok(t.notes.some((n) => n.seat === 'unique' && inY(n.beat) && n.midi < 64), 'the solo is in the bass register');
+        }
+      }
+    }
+    assert.ok(bassLead >= 1, 'no bass solo drawn in 80 songs');
+  });
+});
+
+describe('Pulse 8.3 — Artists: every song is someone\'s record, the hour is one journey', () => {
+  it('fits every artist to every length on the 8-bar line, with a full final drop and a room for the listener', async () => {
+    const { PRODUCERS, planForm } = await import('../services/pulse/composer/producers');
+    const { UNIQUE_MIN_BARS } = await import('../services/pulse/uniqueMoment');
+    for (const p of PRODUCERS) for (const song of [false, true]) for (let bars = 80; bars <= 160; bars += 8) {
+      const f = planForm(p, bars, bars * 13 + 1, song);
+      if (!f) continue; // too short or long for this artist: the next one takes the song
+      assert.equal(f.reduce((a, s) => a + s.bars, 0), bars, `${p.id}/${bars}`);
+      let cum = 0;
+      for (const s of f) {
+        if (s.kind === 'drop' || s.kind === 'breakdown' || s.kind === 'outro') assert.equal(cum % 8, 0, `${p.id}/${bars}: ${s.label} off the phrase line`);
+        cum += s.bars;
+      }
+      assert.ok(f[f.map((s) => s.kind).lastIndexOf('drop')].bars >= UNIQUE_MIN_BARS, `${p.id}/${bars}: short final drop`);
+      assert.ok((f.find((s) => s.mid)?.bars ?? 0) >= UNIQUE_MIN_BARS, `${p.id}/${bars}: no room for the listener`);
+    }
+  });
+
+  it('books a fitting artist for every song, never the same one within three songs', async () => {
+    const { planSet } = await import('../services/pulse/schedule');
+    const { castSongForm } = await import('../services/pulse/composer/producers');
+    const { pulseStyleById } = await import('../services/pulse/styles');
+    const seen = new Set<string>();
+    for (let h = 0; h < 24; h++) {
+      const set = planSet(Date.UTC(2026, 11, 1) + h * 3_600_000);
+      set.tracks.forEach((t, i) => {
+        assert.ok(t.producer, 'booked');
+        seen.add(t.producer!);
+        for (let k = 1; k <= 3 && i - k >= 0; k++) assert.notEqual(set.tracks[i - k].producer, t.producer, `hour ${h} track ${i}`);
+        assert.ok(castSongForm(t, (pulseStyleById(t.styleId).mix ?? 'club') !== 'club'), `hour ${h} track ${i}: no form`);
+      });
+    }
+    assert.ok(seen.size >= 10, `only ${seen.size} artists in a day`);
+  });
+
+  it('gives one genre many shapes: deep house by different artists is built differently', async () => {
+    const { makeStandalonePlan, generatePulseTrack } = await import('../services/pulse/trackGenerator');
+    const shapes = new Set<string>();
+    const artists = new Set<string>();
+    for (let s = 1; s <= 12; s++) {
+      const t = generatePulseTrack(makeStandalonePlan({ seed: s * 4099, styleId: 'deep-house', bars: 88 }), { review: false });
+      shapes.add(t.sections.map((x) => `${x.section}${x.bars}`).join(' '));
+      artists.add(t.artist!.name);
+      assert.ok(t.creditsLine.includes(`Artist: ${t.artist!.name}`));
+    }
+    assert.ok(shapes.size >= 7, `only ${shapes.size} shapes`);
+    assert.ok(artists.size >= 6, `only ${artists.size} artists`);
   });
 });

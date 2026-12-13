@@ -65,10 +65,33 @@ async function turnaround(): Promise<Omit<SheetIntake, 'path'>> {
   const cx = midCols[midCols.length >> 1], hh = Math.round((sole - top) * 0.22);
   const crop = { left: Math.max(0, cx - Math.round(hh * 0.6)), top: Math.max(0, top), width: Math.round(hh * 1.2), height: hh };
   const cropFile = path.join(WORK_DIR, 'intake_front_head.png');
-  await sharp(spec.art.turnaround).extract(crop).resize(crop.width * 3, crop.height * 3, { kernel: 'lanczos3' }).toFile(cropFile);
-  const lm = landmarks(cropFile, path.join(WORK_DIR, 'intake_front_head.landmarks.json'));
-  const at = (i: number) => [crop.left + lm.points[i][0] / 3, crop.top + lm.points[i][1] / 3];
-  const chin = at(152)[1], faceLength = Math.hypot(at(152)[0] - at(10)[0], at(152)[1] - at(10)[1]);
+  // the head crop, then tighter and contrast-stretched ones if the detector finds no face there (war paint, a beard
+  // to the chest and a fur collar can hide it on the wide crop); last, the tight crop grey and blurred, since painted
+  // brushwork and war paint read to the detector as anything but skin (the chieftain's face was found only so)
+  const tries = [[0, 0, 1, 1, 3, false, 0], [0.18, 0.04, 0.64, 0.8, 4, true, 0], [0.25, 0.1, 0.5, 0.62, 5, true, 0], [0.25, 0.1, 0.5, 0.62, 5, false, 4]] as const;
+  let lm: ReturnType<typeof landmarks> | null = null, used = crop, S = 3;
+  for (const [fx, fy, fw, fh, scale, norm, blur] of tries) {
+    const c = { left: crop.left + Math.round(crop.width * fx), top: crop.top + Math.round(crop.height * fy), width: Math.round(crop.width * fw), height: Math.round(crop.height * fh) };
+    let img = sharp(spec.art.turnaround).extract(c).resize(c.width * scale, c.height * scale, { kernel: 'lanczos3' });
+    if (norm) img = img.normalise();
+    if (blur) img = sharp(await img.png().toBuffer()).greyscale().blur(blur).toColourspace('srgb');
+    await img.toFile(cropFile);
+    try { lm = landmarks(cropFile, path.join(WORK_DIR, 'intake_front_head.landmarks.json')); used = c; S = scale; break; } catch { /* the next, tighter crop */ }
+    log(`turnaround: no face on the ${fx ? 'tighter ' : ''}${blur ? 'blurred grey ' : ''}head crop ${c.width}x${c.height}${fx ? '' : ', trying tighter'}`);
+  }
+  // no face at all (a heavily stylised or painted one): the figure's own proportions stand in, measured from the art
+  // sets that did land (9.4 faces tall, the chin 1.3 faces under the crown), and the check says so
+  const FACES_TALL = 9.4, CROWN_TO_CHIN = 1.3;
+  const at = (i: number) => [used.left + lm!.points[i][0] / S, used.top + lm!.points[i][1] / S];
+  // a face that makes the figure under 7.5 or over 11.5 faces tall is the detector's guess on a hidden face (a blurred
+  // war-painted one landed 13.9): the proportions are the better measure then
+  if (lm) {
+    const tall = (sole - top) / Math.hypot(at(152)[0] - at(10)[0], at(152)[1] - at(10)[1]);
+    if (tall < 7.5 || tall > 11.5) { log(`turnaround: the face found makes the figure ${tall.toFixed(1)} faces tall; not used`); lm = null; }
+  }
+  const faceLength = lm ? Math.hypot(at(152)[0] - at(10)[0], at(152)[1] - at(10)[1]) : (sole - top) / FACES_TALL;
+  const chin = lm ? at(152)[1] : top + CROWN_TO_CHIN * faceLength;
+  if (!lm) checks.push(`no face found on the front figure's head: chin and face length estimated from its height (${FACES_TALL} faces tall)`);
   if (chin <= top || chin >= top + (sole - top) * 0.3) checks.push(`chin row ${chin.toFixed(0)} is not in the figure's head`);
   const res = { ...(out as unknown as Pick<SheetIntake, 'front' | 'side' | 'back'>), sole, chin: +chin.toFixed(1), faceLength: +faceLength.toFixed(1) };
   log(`turnaround: views ${spec.art.views.map((v) => `${v} ${out[v].x0}-${out[v].x1}`).join(', ')}; sole ${sole}, chin ${res.chin}, face ${res.faceLength} px (${((sole - top) / res.faceLength).toFixed(1)} faces tall)`);

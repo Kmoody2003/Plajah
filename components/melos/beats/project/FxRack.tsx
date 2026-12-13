@@ -12,10 +12,15 @@ import { deviceByType, newInstance, type FxInstance, type FxNode } from '../../.
 import { DeviceBrowser } from './DeviceBrowser';
 import { FxScope } from './FxScope';
 import { AmpRigEditor } from './AmpRigEditor';
+import { RigRackCard, RigRackEditor } from './RigRackEditor';
+import { createPortal } from 'react-dom';
 import { StutterGrid } from './StutterGrid';
 import { IrPicker } from './IrPicker';
+import { ModularFxEditor } from './ModularFxEditor';
 import { Knob } from '../shared/Knob';
 import { presetsForFx } from '../../../../services/melos/beats/fx/presets';
+import { micPlaceName } from '../../../../services/melos/beats/fx/micModels';
+import { RecordingBar } from './RecordingBar';
 
 interface FxRackProps {
   instances: FxInstance[];
@@ -30,14 +35,21 @@ interface FxRackProps {
   emptyHint?: string;
   /** Chain devices left-to-right as cards (Bitwig device row) instead of a vertical stack. */
   horizontal?: boolean;
+  /** A channel that can be "recorded": shows the mic / signal-chain stage at its head. The value
+   *  is the source guessed from the instrument (fx/recordingChains.ts sourceForInstrument). */
+  recordingSource?: number;
+  /** The channel's instrument places its own mics (fx/inModelMic.ts). */
+  recordingInModel?: boolean;
 }
 
-export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#D0BCFF', reductionOf, nodeOf, title, emptyHint, horizontal }) => {
+export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#D0BCFF', reductionOf, nodeOf, title, emptyHint, horizontal, recordingSource, recordingInModel }) => {
   // null = browser closed; a number = the chain slot the device will be inserted at.
   const [addAt, setAddAt] = useState<number | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   // Horizontal chains can fold a device to its header (Bitwig's collapsed device).
   const [folded, setFolded] = useState<Set<string>>(new Set());
+  // The Rig Rack opens full-size over the studio (a rack doesn't fit in an insert card).
+  const [rackOpen, setRackOpen] = useState<string | null>(null);
 
   const add = (type: string) => {
     const inst = newInstance(type);
@@ -74,6 +86,7 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
           ><Plus size={11} /> Add device</button>
         </div>
       )}
+      {recordingSource !== undefined && <RecordingBar instances={instances} onChange={onChange} source={recordingSource} inModel={recordingInModel} />}
       <DeviceBrowser
         open={addAt !== null}
         onClose={() => setAddAt(null)}
@@ -102,7 +115,7 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
           const gr = reductionOf ? reductionOf(inst.id) : 0; // de-ess reports GR too, not just dynamics
           // In a horizontal chain, a wide card for the amp rack, standard otherwise; the signal
           // flows left-to-right with an arrow between devices.
-          const cardW = horizontal ? (open ? (inst.type === 'amprig' ? 440 : 300) : 168) : undefined;
+          const cardW = horizontal ? (open ? (inst.type === 'amprig' ? 440 : inst.type === 'rigrack' ? 360 : 300) : 168) : undefined;
           return (
             <React.Fragment key={inst.id}>
             {horizontal && i > 0 && (
@@ -150,7 +163,13 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
                         title="Load a factory preset"
                       >
                         <option value="" disabled>Factory presets</option>
-                        {presets.map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.name}</option>)}
+                        {presets.some((p) => p.group)
+                          ? [...new Set(presets.map((p) => p.group ?? ''))].map((group) => (
+                            <optgroup key={group} label={group}>
+                              {presets.filter((p) => (p.group ?? '') === group).map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.name}</option>)}
+                            </optgroup>
+                          ))
+                          : presets.map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.name}</option>)}
                       </select>
                     )}
                     <span className="flex items-center gap-2 text-[7.5px] uppercase tracking-[0.14em]">
@@ -168,8 +187,15 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
                     gr={gr}
                     onParamsChange={(params) => patch(inst.id, (x) => ({ ...x, params: { ...x.params, ...params } }))}
                   />
-                  {/* The amp rack gets a backline, not a knob grid. */}
-                  {inst.type === 'amprig' ? (
+                  {/* The amp rack gets a backline, not a knob grid; the Rig Rack a whole rack view. */}
+                  {inst.type === 'rigrack' ? (
+                    <RigRackCard
+                      params={inst.params}
+                      color={d.color}
+                      onReplace={(params) => patch(inst.id, (x) => ({ ...x, params }))}
+                      onOpen={() => setRackOpen(inst.id)}
+                    />
+                  ) : inst.type === 'amprig' ? (
                     <div className="mt-2.5">
                       <AmpRigEditor
                         params={inst.params}
@@ -185,6 +211,9 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
                       are hidden, and the modelled-only knobs drop out once a library IR is chosen. */}
                   {(inst.type === 'spaces' || inst.type === 'cosmos') && (
                     <IrPicker params={inst.params} color={d.color} onChange={(patch) => patch2(inst.id, patch)} />
+                  )}
+                  {inst.type === 'modular' && (
+                    <ModularFxEditor inst={inst} color={d.color} onChange={(next) => patch(inst.id, () => next)} />
                   )}
                   <div className="flex flex-wrap gap-x-4 gap-y-3 mt-2.5">
                     {d.params.filter((sp) => {
@@ -203,7 +232,7 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
                         defaultValue={sp.default}
                         color={d.color}
                         size={34}
-                        format={(v) => (sp.format ? sp.format(v) : `${v.toFixed(sp.step === 1 ? 0 : 1)}${sp.unit ? ` ${sp.unit}` : ''}`)}
+                        format={(v) => (inst.type === 'micsim' && sp.key === 'place' ? micPlaceName(inst.params.source ?? 0, v) : sp.format ? sp.format(v) : `${v.toFixed(sp.step === 1 ? 0 : 1)}${sp.unit ? ` ${sp.unit}` : ''}`)}
                         onChange={(v) => patch(inst.id, (x) => ({ ...x, params: { ...x.params, [sp.key]: sp.step === 1 ? Math.round(v) : v } }))}
                       />
                     ))}
@@ -224,6 +253,23 @@ export const FxRack: React.FC<FxRackProps> = ({ instances, onChange, accent = '#
           ><Plus size={18} /> Add device</button>
         )}
       </div>
+      {rackOpen && (() => {
+        const inst = instances.find((i) => i.id === rackOpen && i.type === 'rigrack');
+        if (!inst || typeof document === 'undefined') return null;
+        return createPortal(
+          <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm p-3 md:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) setRackOpen(null); }}>
+            <div className="w-full h-full rounded-xl overflow-hidden border border-white/15 shadow-2xl">
+              <RigRackEditor
+                params={inst.params}
+                node={nodeOf?.(inst.id)}
+                onReplace={(params) => patch(inst.id, (x) => ({ ...x, params }))}
+                onClose={() => setRackOpen(null)}
+              />
+            </div>
+          </div>,
+          document.body,
+        );
+      })()}
     </div>
   );
 };

@@ -12,7 +12,8 @@ import * as THREE from 'three/webgpu';
 import { strikeCutsByExtension } from '../moves';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { loadGLB, retarget, GRIND_TO_RIG17, GRINDHOUSE_URL, CMU_TO_CONTRACT } from './character';
+import { loadGLB, retarget, GRIND_TO_RIG17, GRINDHOUSE_URL, CMU_TO_CONTRACT, type RigSpec } from './character';
+import { textureTier } from './materials';
 import type { CollisionWorld } from './collision';
 
 const MUSE = '/games/ravencrest/assets/characters/muse/';
@@ -116,32 +117,64 @@ interface KindSpec {
   guard?: { deflect: number; evade: number };
   /** Painted-from-sheet look: drop the baked gloss for a flat roughness, and tint the paint (leather and wool, not bronze). */
   matte?: { rough: number; tint: number };
+  /** How it fights as a foe (Era Clash): wind-up seconds before a blow commits (the readable coil), and the odds of a
+   *  feint (the coil pulled back), a heavy blow (can't be blocked, only rolled), taking up a guard while it waits its
+   *  turn, and turning a blow on that guard into a parry. */
+  fight?: { wind: number; feint: number; heavy: number; guard: number; parry: number };
+  /** Character Forge looks (scripts/eraclash3d/forge.ts): each mob wears one, picked at spawn. A look with no clips of
+   *  its own borrows the kind's `url` contract clips (idle, hit, death…) retargeted by joint name onto its skeleton;
+   *  `url` itself may be listed as one look. `crowd`: a .crowd.glb twin (scripts/games/crowdGlb.mjs) worn past LOD_FAR. */
+  looks?: { url: string; crowd?: boolean }[];
 }
+/** Forge looks swap to their crowd twin past this distance (metres; nearer on the 1k texture tier). */
+const LOD_FAR = () => (textureTier() === '1k' ? 7 : 11);
+/** The contract skeleton onto itself: a Forge look borrows a contract model's baked clips, joint for joint. */
+const CONTRACT_SAME: RigSpec = { ...CMU_TO_CONTRACT, map: Object.fromEntries(Object.keys(CMU_TO_CONTRACT.map).map((n) => [n, n])), srcLegs: CMU_TO_CONTRACT.dstLegs };
+const RAIDER_FIGHT = { wind: 0.34, feint: 0.2, heavy: 0.14, guard: 0.35, parry: 0.3 };
 export const KINDS: Record<MobKind, KindSpec> = {
   // Era Clash's warriors, built from their paintings (scripts/eraclash3d/buildWarriors.py) onto the contract
   // skeleton; CMU motion capture walks, runs and fists (the same captures Ravencrest's cast uses).
   samurai:   { url: `${CHARS}samurai.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Samurai', death: 'sink', fx: 0x8a1a14, hp: 120, walk: 1.4, run: 4.6, dmg: 13, reach: 1.9, xp: 30, aggro: 18, height: 1.74, guard: { deflect: 0.25, evade: 0.15 }, mocap: { walk: '02_01', run: '02_03' }, strikes: '02_07', matte: { rough: 0.82, tint: 0xd8d0c8 } },
   monk:      { url: `${CHARS}monk.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Monk', death: 'sink', fx: 0xd97a26, hp: 110, walk: 1.4, run: 4.9, dmg: 11, reach: 1.8, xp: 25, aggro: 18, height: 1.72, guard: { deflect: 0.2, evade: 0.3 }, mocap: { walk: '02_01', run: '02_03' }, strikes: '14_01', matte: { rough: 0.82, tint: 0xd8d0c8 } },
   knight:    { url: `${CHARS}knight.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Knight', death: 'sink', fx: 0x9aa0a8, hp: 150, walk: 1.2, run: 4.0, dmg: 15, reach: 2.0, xp: 35, aggro: 16, height: 1.82, guard: { deflect: 0.35, evade: 0.05 }, mocap: { walk: '02_01', run: '02_03' }, strikes: '02_08', matte: { rough: 0.82, tint: 0xd8d0c8 } },
-  viking:    { url: `${CHARS}viking.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Raider', death: 'sink', fx: 0x7a3a1a, hp: 130, walk: 1.3, run: 4.4, dmg: 14, reach: 1.9, xp: 30, aggro: 22, height: 1.86, guard: { deflect: 0.12, evade: 0.1 }, mocap: { walk: '104_41', run: '02_03' }, strikes: '144_20', matte: { rough: 0.82, tint: 0xd8d0c8 } },
+  viking:    { url: `${CHARS}viking.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Raider', death: 'sink', fx: 0x7a3a1a, hp: 130, walk: 1.3, run: 4.4, dmg: 14, reach: 1.9, xp: 30, aggro: 22, height: 1.86, guard: { deflect: 0.12, evade: 0.1 }, mocap: { walk: '104_41', run: '02_03' }, strikes: '144_20', matte: { rough: 0.82, tint: 0xd8d0c8 }, fight: RAIDER_FIGHT },
   // The wakō from the reference pack's turnaround sheet (scripts/eraclash3d/buildSheetCast.py): real front and back.
-  raider:    { url: `${CHARS}raider.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Raider', death: 'sink', fx: 0x7a3a1a, hp: 130, walk: 1.3, run: 4.4, dmg: 14, reach: 1.9, xp: 30, aggro: 22, height: 1.86, guard: { deflect: 0.12, evade: 0.1 }, mocap: { walk: '104_41', run: '02_03' }, strikes: '144_20', matte: { rough: 0.9, tint: 0xc4b8b0 } },
-  chieftain: { url: `${CHARS}chieftain.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Chieftain', death: 'sink', fx: 0x7a3a1a, hp: 190, walk: 1.2, run: 4.2, dmg: 18, reach: 2.0, xp: 60, aggro: 24, height: 1.94, guard: { deflect: 0.3, evade: 0.05 }, mocap: { walk: '104_41', run: '02_03' }, strikes: '144_20', matte: { rough: 0.9, tint: 0xc4b8b0 } },
+  raider:    { url: `${CHARS}raider.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Raider', death: 'sink', fx: 0x7a3a1a, hp: 130, walk: 1.3, run: 4.4, dmg: 14, reach: 1.9, xp: 30, aggro: 22, height: 1.86, guard: { deflect: 0.12, evade: 0.1 }, mocap: { walk: '104_41', run: '02_03' }, strikes: '144_20', matte: { rough: 0.9, tint: 0xc4b8b0 }, fight: RAIDER_FIGHT },
+  chieftain: { url: `${CHARS}chieftain.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Chieftain', death: 'sink', fx: 0x7a3a1a, hp: 190, walk: 1.2, run: 4.2, dmg: 18, reach: 2.0, xp: 60, aggro: 24, height: 1.94, guard: { deflect: 0.3, evade: 0.05 }, mocap: { walk: '104_41', run: '02_03' }, strikes: '144_20', matte: { rough: 0.9, tint: 0xc4b8b0 }, fight: { wind: 0.42, feint: 0.3, heavy: 0.3, guard: 0.5, parry: 0.45 } },
   gladiator: { url: `${CHARS}gladiator.glb`, rig: '', src: '', baked: true, skel: 'mixamo', label: 'Gladiator', death: 'sink', fx: 0xa87f2e, hp: 140, walk: 1.3, run: 4.4, dmg: 15, reach: 1.9, xp: 35, aggro: 18, height: 1.8, guard: { deflect: 0.2, evade: 0.15 }, mocap: { walk: '02_01', run: '02_03' }, strikes: '141_14' },
 };
+// Character Forge looks (scripts/eraclash3d/characters/<id>/forge.json): Chen and Roland built from their
+// turnarounds; the wakō crews wear four historical looks, the Norse-looking raider kept as a fifth.
+// ?looks=0 brings back the old contract models alone.
+const forgeLook = (name: string) => ({ url: `${CHARS}${name}.glb`, crowd: true });
+if (new URLSearchParams(globalThis.location?.search ?? '').get('looks') !== '0') {
+  KINDS.monk.looks = [forgeLook('chen')];
+  KINDS.knight.looks = [forgeLook('roland')];
+  // the chieftain keeps chieftain.glb until his Forge head is right (no face measured on his war-painted art)
+  KINDS.raider.looks = [{ url: KINDS.raider.url }, ...['wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand'].map(forgeLook)];
+}
 
-type ClipName = 'idle' | 'walk' | 'run' | 'chase' | 'attack' | 'attack2' | 'attack3' | 'hit' | 'death';
-interface Prototype { node: THREE.Object3D; clips: Partial<Record<ClipName, THREE.AnimationClip>>; scale: number }
-const protos = new Map<MobKind, Promise<Prototype>>();
+type ClipName = 'idle' | 'walk' | 'run' | 'chase' | 'attack' | 'attack2' | 'attack3' | 'hit' | 'death' | 'guard' | 'fall';
+/** A blow's clip, as fractions: the coil ends (the blow commits) and the contact frame. */
+const COMMIT = 0.2, CONTACT = 0.45;
+interface Prototype { node: THREE.Object3D; clips: Partial<Record<ClipName, THREE.AnimationClip>>; scale: number; forge?: boolean }
+const protos = new Map<string, Promise<Prototype>>();
 
-function prototype(kind: MobKind): Promise<Prototype> {
-  if (!protos.has(kind)) protos.set(kind, (async () => {
+function prototype(kind: MobKind, url = KINDS[kind].url): Promise<Prototype> {
+  const key = `${kind}|${url}`;
+  if (!protos.has(key)) protos.set(key, (async () => {
     const k = KINDS[kind];
     if (k.baked) {
       // Start every capture downloading alongside the model (each awaited in turn below).
       for (const f of [...Object.values(k.mocap ?? {}), k.strikes]) if (f) loadFBX(`${MOCAP}${f}.fbx`).catch(() => {});
-      const file = await loadGLB(k.url);
-      const by = (n: string) => file.animations.find((a) => a.name === n);
+      const file = await loadGLB(url);
+      // a Forge look carries no clips: it borrows the kind's contract model's, retargeted joint for joint
+      const lend = !file.animations.length && url !== k.url ? await loadGLB(k.url) : null;
+      const by = (n: string) => {
+        if (!lend) return file.animations.find((a) => a.name === n);
+        const c = lend.animations.find((a) => a.name === n);
+        return c && retarget(file.scene, lend.scene, c, n, CONTRACT_SAME);
+      };
       const clips: Partial<Record<ClipName, THREE.AnimationClip>> = {
         idle: by('idle'), walk: by('walk'), run: by('run'), chase: by('chase'),
         attack: by('attack_1'), attack2: by('attack_2'), attack3: by('attack_3'), hit: by('hit'), death: by('death'),
@@ -167,7 +200,15 @@ function prototype(kind: MobKind): Promise<Prototype> {
           });
         } catch (e) { console.warn(`[ravencrest] strikes ${k.strikes} → ${kind}`, e); }
       }
-      return { node: file.scene, clips, scale: k.height / Math.max(0.3, box.max.y - box.min.y) };
+      // nothing drives a mob's face shapes or pose correctives (Haru's forgeRig does): drop them, every vertex would
+      // still pay for each zero-weight target
+      if (lend) file.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || !m.morphTargetInfluences) return;
+        m.geometry.morphAttributes = {}; m.morphTargetInfluences = undefined; m.morphTargetDictionary = undefined;
+      });
+      // the Forge builds at the character's own height (its spec), sword and all: no rescale
+      return { node: file.scene, clips, scale: lend ? 1 : k.height / Math.max(0.3, box.max.y - box.min.y), forge: !!lend };
     }
     const [file, grind] = await Promise.all([loadGLB(k.url), loadGLB(GRINDHOUSE_URL)]);
     const node = file.scene.getObjectByName(k.rig)!;
@@ -183,13 +224,19 @@ function prototype(kind: MobKind): Promise<Prototype> {
     const box = new THREE.Box3().setFromObject(node);
     return { node, clips, scale: k.height / Math.max(0.5, box.max.y - box.min.y) };
   })());
-  return protos.get(kind)!;
+  return protos.get(key)!;
 }
+const crowdUrl = (url: string) => url.replace(/\.glb$/, '.crowd.glb');
 
-/** Warm the shared files + retargets so the first spawn doesn't hitch. */
-export const preloadMobs = (kinds: MobKind[]) => Promise.all(kinds.map(prototype));
+/** Warm the shared files + retargets (every look, and each look's crowd twin) so the first spawn doesn't hitch. */
+export const preloadMobs = (kinds: MobKind[]) => Promise.all(kinds.flatMap((kind) => (KINDS[kind].looks ?? [{ url: KINDS[kind].url }])
+  .flatMap((l) => [prototype(kind, l.url).catch(() => {
+    // a look not shipped yet: dropped from the kind's list (nobody spawns in it), the kind's own model warmed instead
+    const ls = KINDS[kind].looks; if (ls) { const i = ls.indexOf(l); if (i >= 0) ls.splice(i, 1); if (!ls.length) KINDS[kind].looks = undefined; }
+    return prototype(kind).catch(() => null);
+  }), ...(l.crowd ? [loadGLB(crowdUrl(l.url)).catch(() => null)] : [])])));
 
-type State = 'idle' | 'wander' | 'chase' | 'attack' | 'hurt' | 'dead' | 'follow';
+type State = 'idle' | 'wander' | 'chase' | 'attack' | 'hurt' | 'dead' | 'follow' | 'block' | 'down';
 
 export class Mob {
   /** Ground the raiders won't step onto (deep water: waterways.ts). */
@@ -271,6 +318,75 @@ export class Mob {
     this.go('chase');
   }
 
+  // ── Era Clash's foes: telegraphs, feints, a guard, staggers and falls ─────────────────────────────────────────
+  /** The director runs this one: `mayAttack` is the whole rule (being struck no longer jumps the queue). */
+  directed = false;
+  /** Wind-up stretch (the director lengthens a blow coming from off screen so it can still be read). */
+  tellMul = 1;
+  /** A blow commits: the glint. `heavy` can't be blocked, only rolled. */
+  static onCommit: ((m: Mob, heavy: boolean) => void) | null = null;
+  /** A wind-up pulled back (a feint). */
+  static onFeint: ((m: Mob) => void) | null = null;
+  private atk = { phase: 'go' as 'wind' | 'go' | 'after', wind: 0, feint: false, heavy: false, len: 0.8, rate: 1 };
+  /** The blow in flight can't be blocked (main reads it on contact). */
+  get heavyBlow() { return this.state === 'attack' && this.atk.heavy; }
+  /** Winding up (not yet committed): a feint or a blow still to come. */
+  get winding() { return this.state === 'attack' && this.atk.phase === 'wind'; }
+  private age = 0;
+  private feintedAt = -99;
+  private guardCd = 1 + Math.random() * 2;
+  private blockAge = 0;
+  private blockFor = 0;
+  /** Blows taken on the current guard (the third breaks it). */
+  guardHits = 0;
+  private hurtFor = 0.35;
+  private downAge = 0;
+  private downHold = 0.9;
+  /** Guard up (the raised-weapon pose): blows are blocked, and one may be parried. */
+  get blocking() { return this.state === 'block'; }
+  /** Guard up long enough to be set for a parry. */
+  get parryReady() { return this.state === 'block' && this.blockAge > 0.25; }
+  /** On the ground or reeling: can't swing, can't guard. */
+  get reeling() { return this.state === 'hurt' || this.state === 'down'; }
+  /** Take up a guard while waiting a turn (the director asks; the kind's odds decide). */
+  takeGuard(sec = 1.2 + Math.random()) {
+    const f = this.fightSpec();
+    if (!f || !this.ready || this.guardCd > 0 || this.state !== 'chase') return false;
+    this.guardCd = 2.5 + Math.random() * 2;
+    if (Math.random() > f.guard) return false;
+    this.go('block'); this.blockAge = 0; this.blockFor = sec; this.guardHits = 0;
+    this.pose('guard');
+    return true;
+  }
+  /** A blow taken on the guard (no damage beyond the chip main deals): it holds until the third. */
+  blockHit(from: THREE.Vector3) {
+    this.guardHits++; this.blockFor = Math.max(this.blockFor, this.blockAge + 0.5);
+    const away = this.object.position.clone().sub(from).setY(0);
+    if (away.lengthSq() > 1e-4) { this.vel.addScaledVector(away.normalize(), 1.6); this.flinch.axis.set(0, 1, 0).cross(away); this.flinch.v += 5; }
+  }
+  /** Reel: the hit clip, the body thrown back off the blow, no swing until it recovers. */
+  stagger(sec: number, from: THREE.Vector3) {
+    if (!this.alive || this.state === 'down') return;
+    this.go('hurt'); this.hurtFor = sec; this.exposed = sec; this.poise = sec + 0.4;
+    this.cooldown = Math.max(this.cooldown, 0.25);
+    this.anim('hit', 0.05, sec > 0.6 ? 0.8 : 1);
+    const away = this.object.position.clone().sub(from).setY(0);
+    if (away.lengthSq() > 1e-4) { this.flinch.axis.set(0, 1, 0).cross(away.normalize()); this.flinch.v += 6 + sec * 8; }
+  }
+  /** Off the feet: thrown along `dir`, down on the ground a moment, then back up. */
+  knockdown(dir: THREE.Vector3, speed: number) {
+    if (!this.alive) return;
+    this.go('down'); this.downAge = 0; this.downHold = 0.7 + Math.random() * 0.4;
+    this.exposed = 1.6; this.poise = 2.4; this.cooldown = Math.max(this.cooldown, 0.6);
+    this.vel.copy(dir).setY(0).normalize().multiplyScalar(speed);
+    const to = dir.clone().negate(); this.yaw = Math.atan2(to.x, to.z);   // falls away from the blow, facing it
+    this.anim(this.actions?.fall ? 'fall' : 'hit', 0.08, 1.5);
+  }
+  private fightSpec() { return this.team === 'enemy' ? this.spec.fight : undefined; }
+  /** Seconds a riposte is owed (a parry): he swings at once, short coil, no feint, whoever holds the turn. */
+  private riposteT = 0;
+  riposte() { if (!this.alive) return; this.go('chase'); this.anim('idle', 0.1); this.cooldown = 0; this.riposteT = 1.2; }
+
   constructor(readonly kind: MobKind, public team: Team, home: THREE.Vector3, level: string, yaw = 0) {
     const k = KINDS[kind];
     this.hp = this.maxHp = Math.round(k.hp * (k.xp > 0 ? Difficulty.mul : 1));
@@ -280,8 +396,33 @@ export class Mob {
     this.object.position.copy(home);
     this.object.name = `mob:${kind}`;
     this.object.userData.dynamic = true;
-    prototype(kind).then((p) => {
+    let look = k.looks?.[Math.floor(Math.random() * k.looks.length)];
+    // a look that won't load (a file not shipped yet) falls back to the kind's own model
+    prototype(kind, look?.url).catch((e) => { console.warn(`[eraclash3d] look ${look?.url} → ${kind}`, e); look = undefined; return prototype(kind); }).then(async (p) => {
       const body = cloneSkinned(p.node);
+      // the crowd twin: its meshes bound to this body's own bones, shown past LOD_FAR in place of the full look
+      const crowd = look?.crowd ? await loadGLB(crowdUrl(look.url)).then((g) => g.scene, () => null) : null;
+      if (crowd) {
+        const bones = new Map<string, THREE.Bone>();
+        body.traverse((o) => { if ((o as THREE.Bone).isBone) bones.set(o.name, o as THREE.Bone); });
+        const far: THREE.Object3D[] = [];
+        crowd.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) far.push(o); });
+        this.lodNear = []; this.lodFar = [];
+        // the twin carries the skinned body only: rigid props (a sword in its socket) stay up at every distance
+        body.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) this.lodNear!.push(o); });
+        for (const src of far as THREE.SkinnedMesh[]) {
+          const sk = src.skeleton, mine = sk.bones.map((b) => bones.get(b.name));
+          if (mine.some((b) => !b)) continue;
+          const m = new THREE.SkinnedMesh(src.geometry, src.material);
+          m.name = src.name; m.position.copy(src.position); m.quaternion.copy(src.quaternion); m.scale.copy(src.scale);
+          body.add(m);
+          m.bind(new THREE.Skeleton(mine as THREE.Bone[], sk.boneInverses), src.bindMatrix);
+          m.visible = false;
+          this.lodFar.push(m);
+        }
+        this.lod.addLevel(new THREE.Object3D(), 0).addLevel(new THREE.Object3D(), LOD_FAR());
+        this.object.add(this.lod);
+      }
       body.position.set(0, 0, 0);
       body.scale.setScalar(p.scale);
       this.baseScale = p.scale;
@@ -292,7 +433,7 @@ export class Mob {
         m.castShadow = true;
         // Own materials so hit flashes and death fades stay per-mob.
         const mat = (m.material as THREE.MeshStandardMaterial).clone();
-        if (k.matte) { mat.roughnessMap = null; mat.roughness = k.matte.rough; mat.color.setHex(k.matte.tint); }
+        if (k.matte && !p.forge) { mat.roughnessMap = null; mat.roughness = k.matte.rough; mat.color.setHex(k.matte.tint); }
         // close-ups: the paint stays crisp at the fight camera's glancing angles
         for (const t of [mat.map, mat.normalMap]) if (t && t.anisotropy < 8) { t.anisotropy = 8; t.needsUpdate = true; }
         if (k.ghostly) { mat.transparent = true; mat.opacity = 0.72; mat.depthWrite = false; mat.emissive = new THREE.Color(0x4a7a8a); mat.emissiveIntensity = 0.6; }
@@ -309,6 +450,10 @@ export class Mob {
         if (n.startsWith('attack') || n === 'hit' || n === 'death') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
         return [n, a];
       })) as Partial<Record<ClipName, THREE.AnimationAction>>;
+      // the guard: a blow's clip held at its coil (weapon up); the knockdown: the death clip's fall, its own action
+      const gc = p.clips.attack2 ?? p.clips.attack;
+      if (gc) { const c = gc.clone(); c.name = 'guard'; const a = this.mixer.clipAction(c); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; this.actions.guard = a; }
+      if (p.clips.death) { const c = p.clips.death.clone(); c.name = 'fall'; const a = this.mixer.clipAction(c); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; this.actions.fall = a; }
       this.actions.idle!.play();
       this.mixer.setTime(Math.random() * 2);
       this.ready = true;
@@ -338,7 +483,7 @@ export class Mob {
     if (!name) return;
     const a = this.actions[name]!;
     a.setEffectiveTimeScale(speed);
-    const oneShot = name.startsWith('attack') || name === 'hit';
+    const oneShot = name.startsWith('attack') || name === 'hit' || name === 'fall';
     if (this.current === name && !oneShot) return;
     const prev = this.actions[this.current];
     a.reset().play();
@@ -346,7 +491,11 @@ export class Mob {
     this.current = name;
   }
   /** Scripted pose (cutscene actors driven from outside). */
-  pose(name: ClipName) { this.anim(name, 0.15); }
+  pose(name: ClipName) {
+    if (name !== 'guard') { this.anim(name, 0.15); return; }
+    this.anim('guard', 0.12, 0);
+    const a = this.actions.guard; if (a) a.time = a.getClip().duration * COMMIT * 0.9;
+  }
   /** Turn a scripted actor into a fighter. */
   makeEnemy(foe: THREE.Vector3) { this.team = 'enemy'; this.home.copy(foe); this.go('chase'); }
   /** Swing now (teleport strikes): straight into an attack, cooldown cleared. */
@@ -380,7 +529,9 @@ export class Mob {
     // Poise: the big ones shrug off ordinary blows; the rest flinch at most once a second, so a
     // flurry can't stun-lock them — they swing back through it.
     const heavy = (this.kind as string) === 'werewolf' || (this.kind as string) === 'unknown' || (this.kind as string) === 'stitch' || (this.kind as string) === 'troll' || (this.kind as string) === 'dracula';
-    if (this.state !== 'attack' && this.poise <= 0 && (!heavy || n >= 30)) { this.go('hurt'); this.anim('hit', 0.05); this.poise = heavy ? 2.2 : 1.0; }
+    if (this.state === 'down') return false;
+    if (this.state === 'block' && this.guardHits < 3) this.go('chase');   // a blow through the guard drops it
+    if (this.state !== 'attack' && this.poise <= 0 && (!heavy || n >= 30)) { this.go('hurt'); this.hurtFor = 0.35; this.anim('hit', 0.05); this.poise = heavy ? 2.2 : 1.0; }
     return false;
   }
 
@@ -391,7 +542,7 @@ export class Mob {
   update(dt: number, world: CollisionWorld | null, foe: { pos: THREE.Vector3; alive: boolean } | null, leader: THREE.Vector3 | null, strike: (m: Mob) => void) {
     if (!this.ready) return;
     if (this.scripted) { this.mixer.update(dt); return; }
-    this.sinceHit += dt; this.poise -= dt; this.provoked -= dt; this.exposed -= dt;
+    this.sinceHit += dt; this.poise -= dt; this.provoked -= dt; this.exposed -= dt; this.age += dt; this.guardCd -= dt; this.riposteT -= dt;
     this.st += dt;
     this.cooldown -= dt;
     this.ttl -= dt;
@@ -469,7 +620,8 @@ export class Mob {
           const radial = toFoe.clone().normalize().multiplyScalar(dFoe - k.reach * 0.75);
           want = side.add(radial.multiplyScalar(0.9));
           speed = k.walk * 1.15 * this.haste;
-          this.faceTo = toFoe.clone();
+          // face the foe, turned a little into the step (a sidestep, not a crab-slide on a forward walk)
+          this.faceTo = toFoe.clone().normalize().addScaledVector(want.clone().normalize(), 0.45);
           if (Math.random() < dt * 0.5) this.orbit *= -1;
         }
         // Fast hunters close the last few metres in one leap when their swing is ready.
@@ -477,7 +629,7 @@ export class Mob {
         if (quick && (this.mayAttack || this.provoked > 0) && this.cooldown <= 0 && dFoe > k.reach * 1.2 && dFoe < 6 && Math.random() < dt * 1.5) {
           this.vel.copy(toFoe.clone().normalize().multiplyScalar((this.kind as string) === 'wolf' ? 10 : 8.5));
         }
-        if (!this.mayAttack && this.provoked <= 0 && dFoe < 6) {
+        if (!this.mayAttack && this.riposteT <= 0 && (this.directed || this.provoked <= 0) && dFoe < 6) {
           // No attack token: take up a post around the foe (the director spreads them behind and
           // to the sides), ~3 m off, and keep circling, waiting for an opening.
           const post = this.flank ? foe!.pos.clone().addScaledVector(this.flank, 3.2).sub(p).setY(0) : null;
@@ -486,25 +638,63 @@ export class Mob {
           want = post && post.length() > 0.8 ? post.add(side.multiplyScalar(0.3)) : side.add(radial.multiplyScalar(0.8));
           speed = (post && post.length() > 2 ? k.run * 0.8 : k.walk * 1.2) * this.haste;
           if (Math.random() < dt * 0.3) this.orbit *= -1;
-          // Keep facing the foe while strafing.
-          this.faceTo = toFoe.clone();
+          // Keep facing the foe while strafing (turned a little into the step).
+          this.faceTo = toFoe.clone().normalize().addScaledVector(want.clone().normalize(), 0.35);
+          if (want.lengthSq() < 0.04) this.faceTo = toFoe.clone();
         } else if (dFoe < k.reach && this.cooldown <= 0) {
-          this.go('attack');
-          this.hitThisSwing = false;
-          if (this.comboLeft <= 0) this.comboLeft = (this.kind as string) === 'werewolf' ? 2 + (Math.random() < 0.5 ? 1 : 0) : (this.kind as string) === 'unknown' || (this.kind as string) === 'vampire' ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1;
-          this.comboLeft--;
-          const r = Math.random();
-          this.anim(r < 0.45 ? 'attack' : r < 0.8 ? 'attack2' : 'attack3', 0.12, ((this.kind as string) === 'werewolf' || (this.kind as string) === 'wolf' ? 1.2 : 1) * this.haste);
+          // square up first: a blow thrown while still turning lands on air
+          const off = Math.abs(Math.atan2(Math.sin(Math.atan2(toFoe.x, toFoe.z) - this.yaw), Math.cos(Math.atan2(toFoe.x, toFoe.z) - this.yaw)));
+          if (off < 0.55) this.startAttack(dFoe);
+          else { want = toFoe.clone().multiplyScalar(0.001); speed = 0; }
         }
         break;
+      case 'block': {
+        // guard up: square to the foe, shuffle, hold it a while (or until it breaks)
+        this.blockAge += dt;
+        if (toFoe) { want = toFoe.clone().multiplyScalar(0.001); this.faceTo = toFoe.clone(); }
+        if (this.blockAge > this.blockFor || !toFoe || dFoe > 6) { this.go('chase'); this.anim('idle', 0.2); }
+        break;
+      }
+      case 'down': {
+        // thrown down: the fall plays to the ground, holds, then runs backwards to stand him up again
+        this.downAge += dt;
+        const a = this.actions.fall;
+        if (a) {
+          const len = a.getClip().duration, low = len * 0.62;
+          if (this.downAge < this.downHold) { if (a.time >= low) { a.time = low; a.setEffectiveTimeScale(0); } }
+          else if (a.getEffectiveTimeScale() >= 0) a.setEffectiveTimeScale(-1.6);
+          if (this.downAge > this.downHold + low / 1.6 + 0.05) { this.go('chase'); this.anim('idle', 0.25); this.cooldown = Math.max(this.cooldown, 0.4); }
+        } else if (this.downAge > this.downHold + 0.3) this.go('chase');
+        break;
+      }
       case 'attack': {
         if (toFoe) want = toFoe.clone().multiplyScalar(0.001); // keep facing the foe
         const cur = this.actions[this.current];
-        // The swing's length from its *set* speed: a one-shot that has clamped on its last frame
-        // reports an effective speed of 0, and dividing by that froze monsters mid-attack forever.
-        const dur = cur ? cur.getClip().duration / Math.max(0.05, Math.abs(cur.timeScale)) : 0.8;
-        if (!this.hitThisSwing && this.st > dur * 0.45) { this.hitThisSwing = true; strike(this); }
-        if (this.st >= dur || this.st > 3 || (cur && !cur.isRunning() && this.st > 0.25)) {
+        const len = this.atk.len, frac = cur ? cur.time / Math.max(0.05, len) : this.st / 0.8;
+        if (this.atk.phase === 'wind' && (frac >= COMMIT || this.st > this.atk.wind + 0.15)) {
+          if (this.atk.feint) {
+            // the feint: the coil is pulled back and he skips off; the real blow comes quicker next time
+            this.anim('idle', 0.16);
+            if (toFoe) this.vel.addScaledVector(toFoe.clone().normalize(), -3.2);
+            this.cooldown = 0.35 + Math.random() * 0.35; this.feintedAt = this.age;
+            Mob.onFeint?.(this);
+            this.go('chase');
+            break;
+          }
+          // committed: the glint, then the blow in a fixed beat a player can learn (a heavy one a beat longer)
+          this.atk.phase = 'go';
+          const react = this.atk.heavy ? 0.42 : 0.3;
+          cur?.setEffectiveTimeScale(((CONTACT - COMMIT) * len) / react);
+          if (toFoe && dFoe > k.reach * 0.6) this.vel.addScaledVector(toFoe.clone().normalize(), Math.min(3.5, (dFoe - k.reach * 0.5) / react));
+          Mob.onCommit?.(this, this.atk.heavy);
+        }
+        if (!this.hitThisSwing && this.atk.phase === 'go' && frac >= CONTACT) {
+          this.hitThisSwing = true; this.atk.phase = 'after';
+          cur?.setEffectiveTimeScale(this.atk.rate);   // the follow-through at the blow's own pace
+          strike(this);
+        }
+        if (frac >= 0.985 || this.st > 3 || (cur && !cur.isRunning() && this.st > 0.25)) {
+          if (!this.hitThisSwing) { this.hitThisSwing = true; if (this.atk.phase !== 'wind') strike(this); }
           this.cooldown = ((this.kind as string) === 'zombie' ? 1.1 : (this.kind as string) === 'troll' ? 0.55 : (this.kind as string) === 'werewolf' ? 0.45 : 0.7) * (0.6 + Math.random() * 0.7);
           // Mid-combo: straight into the next blow.
           if (this.comboLeft > 0 && toFoe && toFoe.length() < k.reach * 1.3) this.cooldown = 0.04;
@@ -515,20 +705,22 @@ export class Mob {
         break;
       }
       case 'hurt':
-        if (this.st > 0.35) this.go(dFoe < k.aggro ? 'chase' : 'idle');
+        if (this.st > this.hurtFor) { this.go(dFoe < k.aggro ? 'chase' : 'idle'); this.hurtFor = 0.35; }
         break;
     }
 
     // Steering + collision.
     const look = this.faceTo ?? want;
     this.faceTo = null;
-    if (look.lengthSq() > 1e-6) {
+    if (look.lengthSq() > 1e-6 && this.state !== 'down') {
       const target = Math.atan2(look.x, look.z);
       const diff = Math.atan2(Math.sin(target - this.yaw), Math.cos(target - this.yaw));
       this.yaw += THREE.MathUtils.clamp(diff, -6 * dt, 6 * dt);
     }
-    const desired = want.lengthSq() > 1e-6 && this.state !== 'attack' && this.state !== 'hurt' ? want.clone().setY(0).normalize().multiplyScalar(speed) : new THREE.Vector3();
-    this.vel.lerp(desired, 1 - Math.exp(-dt * 6));
+    const still = this.state === 'attack' || this.state === 'hurt' || this.state === 'down' || this.state === 'block';
+    const desired = want.lengthSq() > 1e-6 && !still ? want.clone().setY(0).normalize().multiplyScalar(speed) : new THREE.Vector3();
+    // a thrown body skids to a stop over the ground (slower than a man stopping on his feet)
+    this.vel.lerp(desired, 1 - Math.exp(-dt * (this.state === 'down' ? 3.2 : 6)));
     const next = p.clone().addScaledVector(this.vel, dt).add(this.push);
     this.push.set(0, 0, 0);
     if (world) {
@@ -548,10 +740,14 @@ export class Mob {
     p.copy(next);
     this.object.rotation.y = this.yaw;
 
-    if (this.state !== 'attack') {
+    if (this.state !== 'attack' && this.state !== 'hurt' && this.state !== 'down' && this.state !== 'block') {
+      // the clip follows the feet: forward runs and walks at the ground speed, a backward step walks the clip in
+      // reverse (a backpedal), and a fast hop sideways or back (a dodge, a skip off a feint) keeps the stance
       const v = Math.hypot(this.vel.x, this.vel.z);
-      if (v > 2.6) this.anim(this.state === 'chase' ? 'chase' : 'run', 0.2, THREE.MathUtils.clamp(v / 4.4, 0.7, 1.3));
-      else if (v > 0.25) this.anim('walk', 0.2, THREE.MathUtils.clamp(v / 1.2, 0.6, 1.6));
+      const fwd = v > 1e-3 ? (this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw)) / v : 1;
+      if (v > 2.6 && fwd > 0.55) this.anim(this.state === 'chase' ? 'chase' : 'run', 0.2, THREE.MathUtils.clamp(v / 4.4, 0.7, 1.3));
+      else if (v > 2.6) this.anim('idle', 0.12);
+      else if (v > 0.25) this.anim('walk', 0.22, THREE.MathUtils.clamp(v / 1.2, 0.6, 1.6) * (fwd < -0.35 ? -0.85 : 1));
       else this.anim('idle', 0.3);
     }
     // Hit flash.
@@ -565,7 +761,17 @@ export class Mob {
   /** Off screen (game.ts culls by frustum), poses are only advanced 4× a second: nobody sees them,
    *  and 30 retargeted mocap mixers every frame is real CPU on the iGPU baseline. */
   private animLag = 0;
+  /** Forge looks with a crowd twin: the renderer's LOD pass picks near (0) or far (1); the meshes follow it here. */
+  private readonly lod = new THREE.LOD();
+  private lodNear: THREE.Object3D[] | null = null;
+  private lodFar: THREE.Object3D[] | null = null;
+  private lodLevel = 0;
   private animate(dt: number) {
+    if (this.lodFar && this.lod.getCurrentLevel() !== this.lodLevel) {
+      this.lodLevel = this.lod.getCurrentLevel();
+      for (const o of this.lodNear!) o.visible = this.lodLevel === 0;
+      for (const o of this.lodFar) o.visible = this.lodLevel === 1;
+    }
     this.animLag += dt;
     if (!this.object.visible && this.animLag < 0.25) return;
     const step = this.animLag;
@@ -599,6 +805,32 @@ export class Mob {
   }
   private static _pw = new THREE.Quaternion();
   private static _d = new THREE.Quaternion();
+
+  /** Into a blow: the clip, its wind-up (slowed so the coil reads), whether it's a feint or a heavy. */
+  private startAttack(dFoe: number) {
+    this.go('attack');
+    this.hitThisSwing = false;
+    if (this.comboLeft <= 0) this.comboLeft = (this.kind as string) === 'werewolf' ? 2 + (Math.random() < 0.5 ? 1 : 0) : (this.kind as string) === 'unknown' || (this.kind as string) === 'vampire' ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1;
+    this.comboLeft--;
+    const r = Math.random(), clip: ClipName = r < 0.45 ? 'attack' : r < 0.8 ? 'attack2' : 'attack3';
+    const rate = ((this.kind as string) === 'werewolf' || (this.kind as string) === 'wolf' ? 1.2 : 1) * this.haste;
+    const f = this.fightSpec();
+    const afterFeint = this.age - this.feintedAt < 1.8 || this.riposteT > 0;
+    this.riposteT = 0;
+    this.atk.feint = !!f && !afterFeint && Math.random() < f.feint;
+    this.atk.heavy = !!f && !this.atk.feint && Math.random() < f.heavy;
+    this.atk.wind = f ? (f.wind * this.tellMul * (afterFeint ? 0.6 : 1) * (this.atk.heavy ? 1.3 : 1)) / this.haste : 0;
+    this.atk.rate = rate;
+    this.anim(clip, 0.12, rate);
+    const a = this.actions[this.current];
+    this.atk.len = a ? a.getClip().duration : 0.8;
+    if (this.atk.wind > 0 && a) { this.atk.phase = 'wind'; a.setEffectiveTimeScale((COMMIT * this.atk.len) / this.atk.wind); }
+    else {
+      this.atk.phase = 'go';
+      // allies have no tell; they step in on the blow so it doesn't land on air
+      if (this.team !== 'enemy' && dFoe > this.spec.reach * 0.55) this.vel.addScaledVector(new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), 2.4);
+    }
+  }
 
   respawn() {
     this.hp = this.maxHp;

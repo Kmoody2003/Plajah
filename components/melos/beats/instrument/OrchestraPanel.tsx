@@ -41,6 +41,8 @@ import {
 } from '../../../../services/melos/instruments/orchestra/patch';
 import { Knob } from '../shared/Knob';
 import { SURFACE, SURFACE_RAISED } from '../theme';
+import { InstrumentBandSeat } from './InstrumentBandSeat';
+import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 
 interface Props {
   doc: GrooveDoc;
@@ -114,6 +116,13 @@ function resolveFamily(rawType: string | undefined): OrchestraFamily {
   if (rawType === 'cornu' || rawType === 'aulos') return rawType;
   return 'arco';
 }
+
+/** Who sits at each orchestral family in the Session Band. */
+const ORCH_SEAT: Record<'arco' | 'cornu' | 'aulos', { player: string; lore: string; role: string }> = {
+  arco: { player: 'elena', lore: 'orchestra', role: 'Session Band strings · live' },
+  cornu: { player: 'corny', lore: 'trumpet', role: 'Session Band brass · live' },
+  aulos: { player: 'felix', lore: 'flute', role: 'Session Band woodwinds · live' },
+};
 
 export const OrchestraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded }) => {
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -440,6 +449,20 @@ export const OrchestraPanel: React.FC<Props> = ({ track, onMutate, onClose, embe
           </span>
         </div>
       </div>
+      {patch && (
+        <InstrumentBandSeat
+          instrument={family}
+          playerId={ORCH_SEAT[family].player}
+          loreId={ORCH_SEAT[family].lore}
+          role={ORCH_SEAT[family].role}
+          intro={PANEL_SEAT_INTROS[family]}
+          screenText={`${family.toUpperCase()} · ${patch.name}`}
+          accent={identity.accent}
+          track={track}
+          presetName={patch.name}
+          defaultNote={family === 'cornu' ? 60 : 55}
+        />
+      )}
     </div>
   );
 };

@@ -26,8 +26,8 @@ All physical models from the platform, rendered by Chora's own offline renderer 
 | cue | instruments |
 |---|---|
 | explore | TONOS koto, TONOS lead koto (Fukuyama, the road theme), TONOS shamisen (nagauta), LYRA harp, ARCO solo cello, ARCO full strings (lush swells under the theme, the koto theme and the peak; gone on the road and in the clearing), VOX low men's chorus (basses on D2, baritones an octave up) singing the road theme legato in the koto theme and the peak, SOMA O-Daiko / Chu-Daiko / kotsuzumi role (soft heartbeat) |
-| combat | SOMA taiko ensemble (O-Daiko, Chu-Daiko, Shime, hira and kotsuzumi roles; the 3d-ch1 taiko writing), TONOS tsugaru shamisen, TONOS koto (square pick), ARCO spiccato strings, marcato celli, string ensemble + string chords, double basses, solo cello, TONOS lead koto (breakdown only), LYRA electric guitars kept low (grunge-fuzz djent-cell chugs in a few sections, a post-punk chime line in the rise), AURA gated analog pulse (16ths, short notes, no pad), VOX low men's chorus chanting the combat theme marcato over the theme, the answer and the tutti |
-| boss | everything in combat but heavier (lead koto in the lament): hammer taiko patterns, TONOS biwa (heike, sawari buzz), ARCO double basses, 16th spiccato ostinato, LYRA djent 7-string + grunge fuzz walls + post-punk chime, AURA pulse, VOX low men's war chant (8 basses + 8 baritones) on the theme and the tutti, and a hushed men's lament |
+| combat | SOMA taiko ensemble (O-Daiko, Chu-Daiko, Shime, hira and kotsuzumi roles; the 3d-ch1 taiko writing), TONOS tsugaru shamisen, TONOS koto (square pick), ARCO spiccato strings, marcato celli, string ensemble + string chords, double basses, solo cello, TONOS lead koto (breakdown only), FULGUR electric guitars kept low (grunge-fuzz chugs in a few sections, a post-punk chime line in the rise), GRAVIS picked electric bass, AURA gated analog pulse (16ths, short notes, no pad), VOX low men's chorus chanting the combat theme marcato over the theme, the answer and the tutti |
+| boss | everything in combat but heavier (lead koto in the lament): hammer taiko patterns, TONOS biwa (heike, sawari buzz), ARCO double basses, 16th spiccato ostinato, FULGUR tight modern chugs + grunge fuzz walls + post-punk chime, GRAVIS drop-D bass, AURA pulse, VOX low men's war chant (8 basses + 8 baritones) on the theme and the tutti, and a hushed men's lament |
 | shrine | VOX choir (8 low men, 6 women in the third phrase; wordless, sung as melody with breaths), ARCO sul tasto strings + solo viola, TONOS koto, LYRA harp; no drums |
 | narration | TONOS koto (muted), ARCO double basses + sul tasto celli |
 
@@ -76,11 +76,15 @@ placement in the sound field". All in `eraClash3dScore.ts` for the adaptive cues
   chant (8+8) plus a hushed lament (4+4). Normalised to -20 dBFS active RMS, written to `<cue>-vox`, mixed at
   `mix.vox` (explore 0.13, combat 1.9, boss 2.0: about 1-2 dB under the band) and put on the adaptive `lead`
   layer. Parts land in both passes of the form (the game loops the second).
-- **Guitars** (LYRA, the physical string + circuit amp rack): each guitar part is double-tracked as L/R takes
-  (+2.5 / -2 cents, hard sides at 44 degrees), split into palm-muted and open tracks (DAMP 0.72 / 0.08), with
-  alternate-picking velocity, raked strums and humanize, plus a bend lane (slide-ins, vibrato on long walls, dives
-  at phrase ends). The shipped 12-11 combat/boss stems still carry the earlier single-take guitars; re-bounce
-  combat and boss to hear the takes (boss takes about 40 min in the bounce lab).
+- **Guitars** (FULGUR since 12-11: physical strings and pickups into pedals and tube amps simulated from their
+  schematics, miked cabs; it replaced LYRA's electric). Presets: combat grunge fuzz wall; boss tight modern rhythm +
+  grunge fuzz wall; the post-punk chime line on the chime-jangle combo. Each rhythm part is double-tracked as L/R
+  takes (+2.5 / -2 cents, hard sides at 44 degrees, FULGUR's own doubler off), split into palm-muted and open
+  tracks (PALM 0.7 / 0), with alternate-picking velocity, raked strums and humanize, plus a bend lane (slide-ins,
+  vibrato on long walls, dives at phrase ends).
+- **Electric bass** (GRAVIS, 12-11): doubles the ARCO basses' roots wherever they drive, in the drive layer.
+  Combat: picked 8ths on a tube-stack bass under the long basses. Boss: a drop-D gallop under the pulsing basses.
+  Explore stays acoustic.
 
 - **VOX** is not in `renderGroove` yet (it counts VOX tracks as skipped), so the shrine choir is rendered offline by `scripts/games/eraClash3dVox.ts` on the cue's own timeline and mixed in as a stem. Kenne has not heard this choir yet: if it reads as synthetic, set `SHRINE.mix.vox` to 0 and rebuild (the strings then carry the cue).
 

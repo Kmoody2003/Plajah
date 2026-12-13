@@ -7,6 +7,8 @@
 import * as THREE from 'three/webgpu';
 import type { FungusSpecies, GrassSpecies, PlantSpecies, TreeSpecies } from './species';
 import { Forest, type TreeSpot } from './trees/forest';
+import { syncLeafLight } from './trees/material';
+import { syncImpostorLight } from './lod/impostor';
 import { GrassField } from './grass/field';
 import { bakeGround, type Ground, type GroundBounds } from './grass/ground';
 import { PlantField, type PlantSpot } from './plants/field';
@@ -32,6 +34,10 @@ export interface VegetationSceneOptions {
   /** A uniform the glow pulses with (the music's beat). */
   beat?: N;
   shadows?: boolean;
+  /** Enable early-Z leaf depth prepass to reduce alpha overdraw (default true on non-low). */
+  depthPrepass?: boolean;
+  /** Bake relightable delit albedo + normal impostors for live 24h sun relighting. */
+  relightableImpostors?: boolean;
   /** Wind strength 0…1 (a forest floor ≈ 0.55). */
   wind?: number;
 }
@@ -51,7 +57,15 @@ export class VegetationScene {
     this.group.name = 'vegetation';
     this.group.userData.vegetation = this; // lets a level's editor reach the ground (e.g. Game Studio paths clear the grass)
     const lo = !!o.lowTier, beat = o.beat;
-    this.forest = o.trees ? new Forest(o.trees.species, o.trees.spots, { lowTier: lo, beat, shadows: o.shadows ?? !lo }) : null;
+    this.forest = o.trees
+      ? new Forest(o.trees.species, o.trees.spots, {
+          lowTier: lo,
+          beat,
+          shadows: o.shadows ?? !lo,
+          depthPrepass: o.depthPrepass,
+          relightableImpostors: o.relightableImpostors,
+        })
+      : null;
     if (o.grass) {
       this.ground = bakeGround(o.grass.bounds, o.grass.heightAt, o.grass.coverAt);
       this.grass = new GrassField(o.grass.species, this.ground, { lowTier: lo, beat, shadows: false });
@@ -68,6 +82,12 @@ export class VegetationScene {
   async prepare(renderer: THREE.WebGPURenderer, camera: THREE.Camera, light: { environment?: THREE.Texture | null; envIntensity?: number } = {}) {
     this.camera = camera;
     if (this.forest) await this.forest.bake(renderer, light);
+  }
+
+  /** Sync live directional sun & sky hemisphere onto canopy translucency and relightable distant impostors. */
+  syncLight(sun: THREE.DirectionalLight | null | undefined, hemi?: THREE.HemisphereLight | null) {
+    syncLeafLight(sun);
+    syncImpostorLight(sun, hemi);
   }
 
   /** Every frame. `walkers` (on the ground) lay the grass flat; the first one also pushes the vegetation as it runs. */

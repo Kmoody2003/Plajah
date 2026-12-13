@@ -19,7 +19,9 @@ test('param ids mirror rust/plajah-audio/src/params.rs; host and crate ABI agree
   for (const m of prs.matchAll(/pub const TN_([A-Z_]+): u32 = (\d+);/g)) rust[m[1]] = base + Number(m[2]);
   assert.deepEqual(Object.keys(rust).sort(), Object.keys(TN).sort());
   for (const [k, v] of Object.entries(TN)) assert.equal(v, rust[k], k);
-  assert.match(prs, /MAX_PARAM_ID: usize = 2[1-9]\d\d/);
+  // The param table must reach past TONOS's block (later engines only raise it).
+  const maxId = Number(prs.match(/MAX_PARAM_ID: usize = (\d+)/)![1]);
+  assert.ok(maxId > Math.max(...Object.values(rust)), `MAX_PARAM_ID ${maxId} below TONOS`);
   // Host and crate agree on the ABI (17 brought TONOS; later bumps keep it).
   const hostAbi = Number(fs.readFileSync('services/melos/beats/engine/InstrumentHost.ts', 'utf8').match(/DSP_ABI_VERSION = (\d+)/)![1]);
   const crateAbi = Number(fs.readFileSync('rust/plajah-audio/src/lib.rs', 'utf8').match(/ABI_VERSION: u32 = (\d+)/)![1]);

@@ -1,0 +1,442 @@
+{
+ "about": "Round 2 (2026-12-11): more female/male vocal characters, minor-key hooks, oohs in new keys, DJ drops (ElevenLabs v3 TTS via Magnific), and FX with new characters (tonal risers stretched to 4/8/16 bars at 124 BPM, reverse vocal swells, tape stops, filtered impacts, organic ear candy). No long white-noise risers. Keys are estimated from the audio (pyin + Krumhansl-Schmuckler), not taken from the prompts. 'skip' drops non-vocal regions (stray kick/bass hits).",
+ "license": "Generated for Plajah on the Magnific Plus plan (2026-12-11); commercial use under Magnific/Freepik AI generation terms. No third-party samples.",
+ "vocals": [
+  {
+   "file": "female-adlibs-soul.mp3",
+   "creation": "SyFNFDtUb8",
+   "source": "magnific-lyria3",
+   "voice": "female",
+   "kind": "adlib",
+   "prefix": "female-adlib-soul",
+   "split": {
+    "db": -30,
+    "gap": 0.12
+   },
+   "lyrics": [
+    "yeah",
+    "oh-oh",
+    null,
+    "hey",
+    "mm-hmm",
+    "whoa",
+    "ooh baby",
+    "alright"
+   ],
+   "lyricNote": "lyric = prompted word in prompt order (not transcribed); phrase 03 is a 9.5 s passage (likely several ad-libs or a run), lyric left null"
+  },
+  {
+   "file": "female-adlibs-breathy.mp3",
+   "creation": "3zlclfoREY",
+   "source": "magnific-lyria3",
+   "voice": "female",
+   "kind": "adlib",
+   "prefix": "female-adlib-breathy",
+   "split": {
+    "db": -40,
+    "gap": 0.25,
+    "minLen": 0.5
+   },
+   "lyrics": [
+    "hey",
+    "ooh",
+    "ah-ah",
+    "yeah-yeah",
+    "uh-oh",
+    "la-la",
+    "oh",
+    "woo"
+   ]
+  },
+  {
+   "file": "female-gospel-shouts.mp3",
+   "creation": "SyFNFpfUb8",
+   "source": "magnific-lyria3",
+   "voice": "female",
+   "kind": "adlib",
+   "prefix": "female-gospel",
+   "split": {
+    "db": -28,
+    "gap": 0.12
+   },
+   "kinds": [
+    "adlib",
+    "adlib",
+    "adlib",
+    "adlib",
+    "adlib",
+    "adlib",
+    "run",
+    "adlib"
+   ],
+   "lyrics": [
+    "oh yes!",
+    "hallelujah",
+    "come on!",
+    "yeah-eh!",
+    "oh-oh-oh",
+    "lift it up",
+    "oh (run)",
+    "hey!"
+   ]
+  },
+  {
+   "file": "female-hooks-minor-a.mp3",
+   "creation": "s7EPEIxl8e",
+   "source": "magnific-lyria3",
+   "voice": "female",
+   "kind": "hook",
+   "prefix": "female-hook-a",
+   "split": {
+    "db": -40,
+    "gap": 0.25
+   },
+   "skip": [
+    5
+   ],
+   "lyrics": [
+    "into the night",
+    "hold me close",
+    "we don't stop",
+    "lose control",
+    "set me free"
+   ]
+  },
+  {
+   "file": "female-hooks-minor-b.mp3",
+   "creation": "tCWFWZimZJ",
+   "source": "magnific-lyria3",
+   "voice": "female",
+   "kind": "hook",
+   "prefix": "female-hook-b",
+   "split": {
+    "db": -40,
+    "gap": 0.25
+   },
+   "lyrics": [
+    "feel the fire",
+    "don't fade away",
+    "call my name",
+    "all I need",
+    "running back to you"
+   ]
+  },
+  {
+   "file": "male-hooks-minor.mp3",
+   "creation": "mEcHcP1hJQ",
+   "source": "magnific-lyria3",
+   "voice": "male",
+   "kind": "hook",
+   "prefix": "male-hook-minor",
+   "split": {
+    "db": -40,
+    "gap": 0.25
+   },
+   "lyrics": [
+    "into the night",
+    "hold me close",
+    "we don't stop",
+    "lose control",
+    "say my name"
+   ]
+  },
+  {
+   "file": "male-oohs-d.mp3",
+   "creation": "79b35WUJAL",
+   "source": "magnific-lyria3",
+   "voice": "male",
+   "kind": "ooh",
+   "prefix": "male-ooh-a",
+   "split": {
+    "db": -22,
+    "gap": 0.1
+   },
+   "kinds": [
+    "ooh",
+    "aah",
+    "ooh",
+    "aah",
+    "hum",
+    "ooh"
+   ],
+   "lyrics": [
+    "ooh",
+    "aah",
+    "ooh",
+    "aah",
+    "mm",
+    "ooh"
+   ]
+  },
+  {
+   "file": "male-oohs-gm.mp3",
+   "creation": "O6KZkTuynm",
+   "source": "magnific-lyria3",
+   "voice": "male",
+   "kind": "ooh",
+   "prefix": "male-ooh-b",
+   "split": {
+    "db": -20,
+    "gap": 0.08
+   },
+   "lyricNote": "lyric is ooh or aah (prompt asked for both; not transcribed)",
+   "lyrics": [
+    "ooh / aah",
+    "ooh / aah",
+    "ooh / aah",
+    "ooh / aah"
+   ]
+  },
+  {
+   "file": "male-adlibs3.mp3",
+   "creation": "gOQ9FnGSXO",
+   "source": "magnific-lyria3",
+   "voice": "male",
+   "kind": "adlib",
+   "prefix": "male-adlib-c",
+   "split": {
+    "db": -40,
+    "gap": 0.25
+   },
+   "skip": [
+    8,
+    9,
+    10
+   ],
+   "lyrics": [
+    "yeah",
+    "uh",
+    "let's go",
+    "okay",
+    "woo",
+    "come on",
+    "oh yeah",
+    "hey"
+   ]
+  },
+  {
+   "file": "drops-male.mp3",
+   "creation": "lJu4QJPgv9",
+   "source": "magnific-elevenlabs-tts",
+   "voice": "male",
+   "kind": "adlib",
+   "prefix": "male-drop",
+   "split": {
+    "db": -40,
+    "gap": 0.22
+   },
+   "unpitched": true,
+   "unpitchedNote": "spoken DJ drop (ElevenLabs v3 catalog voice 'Jack Rawlins'), generic, no station name",
+   "lyricNote": "lyric = scripted line",
+   "lyrics": [
+    "Turn it up!",
+    "Here we go!",
+    "Make some noise!",
+    "One more time!",
+    "Are you ready?",
+    "Hands in the air!",
+    "Drop it!",
+    "Let's ride!"
+   ]
+  },
+  {
+   "file": "drops-female.mp3",
+   "creation": "5jIgtjYKxe",
+   "source": "magnific-elevenlabs-tts",
+   "voice": "female",
+   "kind": "adlib",
+   "prefix": "female-drop",
+   "split": {
+    "db": -40,
+    "gap": 0.3
+   },
+   "unpitched": true,
+   "unpitchedNote": "spoken DJ drop (ElevenLabs v3 catalog voice 'Avery Grant'), generic, no station name",
+   "lyricNote": "lyric = scripted line",
+   "lyrics": [
+    "Turn it up!",
+    "Here we go!",
+    "Feel that?",
+    "One more time!",
+    "Are you ready?",
+    "Bring it back!",
+    "Let's go!",
+    "Don't stop!"
+   ]
+  },
+  {
+   "file": "drops-whisper.mp3",
+   "creation": "aFV5MF8fSh",
+   "source": "magnific-elevenlabs-tts",
+   "voice": "female",
+   "kind": "adlib",
+   "prefix": "female-whisper",
+   "split": {
+    "db": -40,
+    "gap": 0.3
+   },
+   "unpitched": true,
+   "unpitchedNote": "whispered drop (ElevenLabs v3 catalog voice 'Serene Harper'), generic",
+   "lyricNote": "lyric = scripted line",
+   "lyrics": [
+    "Listen...",
+    "Can you feel it?",
+    "Here it comes...",
+    "Close your eyes...",
+    "Drop.",
+    "Higher..."
+   ]
+  },
+  {
+   "file": "male-hooks-minor-d.mp3",
+   "creation": "w4qiry87EI",
+   "source": "magnific-lyria3",
+   "voice": "male",
+   "kind": "hook",
+   "prefix": "male-hook-minor-d",
+   "split": {
+    "db": -40,
+    "gap": 0.25
+   },
+   "lyrics": [
+    "stay with me tonight",
+    "in the dark",
+    "never let me go",
+    "fading out",
+    "you and I"
+   ]
+  },
+  {
+   "file": "male-hooks-minor-cs.mp3",
+   "creation": "SyFNkO4Ub8",
+   "source": "magnific-lyria3",
+   "voice": "male",
+   "kind": "hook",
+   "prefix": "male-hook-minor-cs",
+   "split": {
+    "db": -40,
+    "gap": 0.25
+   },
+   "lyrics": [
+    "we are the night",
+    "burning slow",
+    "rise again",
+    "hold the line",
+    "follow me"
+   ]
+  }
+ ],
+ "fx": [
+  [
+   "fx2-riser-tonal-4bar",
+   "riser",
+   "nVOeyaLYQD",
+   "tonal sine/pad riser, no noise",
+   4
+  ],
+  [
+   "fx2-riser-tonal-8bar",
+   "riser",
+   "3zlcgE8REY",
+   "slow tonal pad riser, no noise",
+   8
+  ],
+  [
+   "fx2-riser-tonal-16bar",
+   "riser",
+   "lJu4QpXgv9",
+   "long tonal synth/string riser, no white noise",
+   16
+  ],
+  [
+   "fx2-reverse-vocal-aah",
+   "reverse",
+   "xSaJfTQjfW",
+   "reversed wordless female 'aah', peak at the end"
+  ],
+  [
+   "fx2-reverse-vocal-ooh",
+   "reverse",
+   "jUfOCM4LD0",
+   "reversed wordless soul 'ooh' + verb, peak at the end"
+  ],
+  [
+   "fx2-tape-stop-track",
+   "candy",
+   "xSaJfXMjfW",
+   "tape stop on a kick/bass bed (has a low thump; use on the last beat)"
+  ],
+  [
+   "fx2-tape-slowdown",
+   "candy",
+   "6ALYsqLiJO",
+   "slow cassette sag on a drone"
+  ],
+  [
+   "fx2-impact-lowpass",
+   "impact",
+   "ksmUhel16B",
+   "low-passed underwater boom"
+  ],
+  [
+   "fx2-impact-highpass",
+   "impact",
+   "3zlcgKCREY",
+   "thin bright crack with airy tail, no low end"
+  ],
+  [
+   "fx2-downlifter-tonal",
+   "downlifter",
+   "nVOeyAoYQD",
+   "pitched synth + sub dive, no noise"
+  ],
+  [
+   "fx2-stutter-vocal",
+   "stutter",
+   "P31ArJt42C",
+   "wordless sung vowel buffer stutter"
+  ],
+  [
+   "fx2-candy-droplet-a",
+   "candy",
+   "mEcH0cPhJQ",
+   "water droplet plip (organic)"
+  ],
+  [
+   "fx2-candy-droplet-b",
+   "candy",
+   "4RrGxru9Aa",
+   "water droplet plip (variation)"
+  ],
+  [
+   "fx2-candy-snap-verb",
+   "candy",
+   "SyFNHFsUb8",
+   "finger snap with long room verb"
+  ],
+  [
+   "fx2-candy-breath",
+   "candy",
+   "ksmUhhS16B",
+   "singer's inhale before a phrase"
+  ],
+  [
+   "fx2-candy-shaker-swell",
+   "candy",
+   "mEcH004hJQ",
+   "seed shaker / rain-stick swell (organic)"
+  ],
+  [
+   "fx2-texture-vinyl",
+   "texture",
+   "1lhwvbfr4r",
+   "vinyl crackle bed, generated as a loop"
+  ],
+  [
+   "fx2-texture-rain",
+   "texture",
+   "9ZxzjOPNYZ",
+   "night rain + distant city bed, generated as a loop"
+  ]
+ ]
+}

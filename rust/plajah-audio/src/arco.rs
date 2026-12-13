@@ -1438,6 +1438,42 @@ impl ArcoRack {
         }
     }
 
+    /// In-model mics: delay the voices' taps by the convolver's latency (as `process` does for
+    /// the stereo) and add the deep body — its two convolver channels are the top (tap 1) and
+    /// back (tap 3) plates. The section diffusion is a spread of desks, not one instrument's
+    /// radiation, so it stays out of the mic path.
+    pub fn process_taps(&mut self, taps: &mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP], frames: usize, p: &Params, sr: f32) {
+        let key = (pidx(p, AR_ENSEMBLE, 5) as u32) | ((pidx(p, AR_INSTRUMENT, 4) as u32) << 4) | (((p01(p, AR_MUTE) * 16.0) as u32) << 8) | (((p01(p, AR_BODY) * 16.0) as u32) << 16) | ((sr as u32) << 1 & 0xFF00_0000);
+        if key != self.key {
+            self.rebuild(p, sr);
+            self.key = key;
+        }
+        let deep = p01(p, AR_DEEP) * 2.0;
+        let lat = crate::bodyconv::B;
+        let ens = pidx(p, AR_ENSEMBLE, ENSEMBLE_NAMES.len());
+        let nbus = if ens == 0 { 2 } else { NBUS };
+        for f in 0..frames {
+            let (mut dl, mut dr) = (0.0f32, 0.0f32);
+            for b in 0..nbus {
+                let x = self.bus[b][f];
+                if self.conv[b].active {
+                    let (l, r) = self.conv[b].tick(x);
+                    dl += l * self.pan[b].0;
+                    dr += r * self.pan[b].1;
+                }
+            }
+            let i = self.dpos;
+            let j = (self.dpos + 2 * lat - lat) % (2 * lat);
+            for (c, t) in taps.iter_mut().enumerate() {
+                self.delay[c][i] = t[f];
+                let delayed = self.delay[c][j];
+                let add = match c { 1 => dl + dr * 0.4, 3 => dr * 0.6, _ => 0.0 };
+                t[f] = delayed + add * deep;
+            }
+            self.dpos = (self.dpos + 1) % (2 * lat);
+        }
+    }
+
     /// After the voices: delay their low-mode radiation by the convolver's latency and add the deep body.
     pub fn process(&mut self, out: &mut [[f32; crate::engine::MAX_BLOCK]; crate::spatial::MAX_CHANNELS], frames: usize, nch: usize, p: &Params, sr: f32) {
         let key = (pidx(p, AR_ENSEMBLE, 5) as u32) | ((pidx(p, AR_INSTRUMENT, 4) as u32) << 4) | (((p01(p, AR_MUTE) * 16.0) as u32) << 8) | (((p01(p, AR_BODY) * 16.0) as u32) << 16) | ((sr as u32) << 1 & 0xFF00_0000);

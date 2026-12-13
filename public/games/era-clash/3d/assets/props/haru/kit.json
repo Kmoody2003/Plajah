@@ -127,14 +127,14 @@
       "restOrigin": [
         0,
         0.9098,
-        0.0096
+        0.0094
       ],
       "size": [
         1.241,
-        0.537,
+        0.536,
         0.238
       ],
-      "tris": 16694,
+      "tris": 16744,
       "nodes": [
         "LeftForeArm",
         "RightForeArm",
@@ -165,7 +165,7 @@
         0.571,
         0.251
       ],
-      "tris": 8125,
+      "tris": 8114,
       "nodes": [
         "LeftLeg",
         "RightLeg",
@@ -215,15 +215,15 @@
       "attach": "Head",
       "restOrigin": [
         0,
-        1.6566,
-        -0.0004
+        1.6659,
+        -0.0102
       ],
       "size": [
-        0.201,
-        0.103,
-        0.271
+        0.187,
+        0.131,
+        0.242
       ],
-      "tris": 392,
+      "tris": 1160,
       "nodes": [
         "Head"
       ]
@@ -292,20 +292,20 @@
       "attach": "Spine1",
       "restOrigin": [
         0,
-        0.9294,
-        -0.0039
+        0.9293,
+        -0.0041
       ],
       "size": [
         0.749,
         0.553,
         0.32
       ],
-      "tris": 11979,
+      "tris": 12045,
       "nodes": [
         "LeftArm",
         "RightArm",
-        "kosode_Left",
-        "kosode_Right"
+        "kosode_Right",
+        "kosode_Left"
       ]
     },
     {
@@ -372,14 +372,14 @@
       "restOrigin": [
         0,
         -0.0049,
-        0.0815
+        0.0832
       ],
       "size": [
         0.369,
-        0.105,
-        0.239
+        0.106,
+        0.235
       ],
-      "tris": 3399,
+      "tris": 3398,
       "nodes": [
         "tabi_Right",
         "tabi_Left"

@@ -20,7 +20,7 @@ const hash = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return
 
 export function buildTreeGeometry(sk: TreeSkeleton, sp: TreeSpecies, o: { radial?: number; barkTile?: number } = {}): TreeGeometry {
   const H = Math.max(1, sk.height), nodes = sk.nodes, tile = o.barkTile ?? 1.6;
-  const pos: number[] = [], nor: number[] = [], uv: number[] = [], piv: number[] = [], sway: number[] = [], idx: number[] = [];
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], piv: number[] = [], sway: number[] = [], wAo: number[] = [], idx: number[] = [];
   const up = new THREE.Vector3(0, 1, 0), a = new THREE.Vector3(), b = new THREE.Vector3(), dir = new THREE.Vector3();
   const side = new THREE.Vector3(), side2 = new THREE.Vector3(), tmp = new THREE.Vector3();
   const flexOf = (order: number) => [0.08, 0.5, 0.85, 1.0, 1.0][Math.min(4, order)];
@@ -36,7 +36,16 @@ export function buildTreeGeometry(sk: TreeSkeleton, sp: TreeSpecies, o: { radial
     const n = nodes[i], p = nodes[n.parent];
     a.set(p.x, p.y, p.z); b.set(n.x, n.y, n.z);
     dir.subVectors(b, a); const len = dir.length(); if (len < 1e-4) continue; dir.divideScalar(len);
-    const r0 = n.root ? Math.max(n.radius, nodes[n.parent].radius * 0.6) : p.radius, r1 = n.radius;
+    const isBranchStart = !n.root && n.order > p.order;
+    const isRootStart = Boolean(n.root && n.parent === 0);
+    const r0 = isBranchStart
+      ? Math.min(p.radius * 0.92, n.radius * 1.28)
+      : isRootStart
+        ? Math.min(p.radius * 0.58, n.radius * 1.32)
+        : n.root
+          ? Math.max(n.radius, p.radius * 0.72)
+          : p.radius;
+    const r1 = n.radius;
     const fur = sp.trunk.furrow ?? 0, gn = sp.trunk.gnarl ?? 0, plank = sp.trunk.buttress ?? 0, big = (fur > 0 || gn > 0) && p.radius > 0.5;
     const radial = Math.max(4, Math.min(big ? Math.max(o.radial ?? 14, Math.round(14 + p.radius * 10)) : (o.radial ?? 14), Math.round(5 + p.radius * 18)));
     // a frame for the ring (stable-ish: project "up", or x when the segment is vertical)
@@ -80,6 +89,11 @@ export function buildTreeGeometry(sk: TreeSkeleton, sp: TreeSpecies, o: { radial
         const tw2 = Math.pow(Math.max(0, c.y) / H, 2), ni = e ? i : n.parent;
         const ownW = e ? own[i] : (n.parent === n.branchRoot && n.order > p.order ? 0 : own[n.parent]);
         sway.push(tw2, cum[ni], phase, ownW);
+        // Wood contact & canopy-core AO: dark root collar near soil, shaded under inner crown, brighter on sunlit trunk/outer limbs
+        const yFrac = Math.max(0, Math.min(1, c.y / H));
+        const rootDark = 0.56 + 0.44 * Math.min(1, yFrac / 0.12);
+        const underCrown = yFrac > sp.trunk.crownBase * 0.85 && yFrac < 0.82 && nd.order === 0 ? 0.78 : 1.0;
+        wAo.push(Math.max(0.45, Math.min(1, rootDark * underCrown)));
       }
     }
     for (let k = 0; k < radial; k++) {
@@ -93,42 +107,117 @@ export function buildTreeGeometry(sk: TreeSkeleton, sp: TreeSpecies, o: { radial
   wood.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   wood.setAttribute('aPivot', new THREE.Float32BufferAttribute(piv, 3));
   wood.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 4));
+  wood.setAttribute('aCrownAo', new THREE.Float32BufferAttribute(wAo, 1));
   wood.setIndex(idx);
 
-  // leaves: one card each, centred on the leaf, facing n, rolled; hanging species hang from the top edge
-  const lp: number[] = [], ln: number[] = [], lu: number[] = [], lpv: number[] = [], lsw: number[] = [], li: number[] = [];
+  // leaves: arched 3D botanical fronds ('arch' / 'cross-arch') or legacy flat cards ('flat' / hanging willow strands)
+  const lp: number[] = [], ln: number[] = [], lu: number[] = [], lpv: number[] = [], lsw: number[] = [], lAo: number[] = [], li: number[] = [];
   const [cx, cy] = sp.leaves.cells;
-  const c = new THREE.Vector3(sk.crownCenter.x, H * 0.6, sk.crownCenter.z);
+  const c = new THREE.Vector3(sk.crownCenter.x, H * (0.5 + sp.trunk.crownBase * 0.25), sk.crownCenter.z);
+  const cardShape = sp.leaves.hang ? 'flat' : (sp.leaves.cardShape ?? (sp.growth === 'conifer' ? 'arch' : 'flat'));
+  const archBend = sp.leaves.archBend ?? 0.16;
+
   for (const L of sk.leaves) {
-    const nrm = new THREE.Vector3(L.nx, L.ny, L.nz);
+    const nrm = new THREE.Vector3(L.nx, L.ny, L.nz).normalize();
     const half = L.size / 2, tall = sp.leaves.hang ? 2 : 1;
-    // card axes: for hanging cards, a vertical card facing out of the crown; else a card facing nrm, rolled
-    let ax: THREE.Vector3, ay: THREE.Vector3;
+    // card axes: conifer fronds align along their shoot axis (`dirX/Y/Z`) so bough shelves radiate horizontally;
+    // hanging species hang vertically; broadleaves orient outward from crown normal, rolled.
+    let ax: THREE.Vector3, ay: THREE.Vector3, az: THREE.Vector3;
     if (sp.leaves.hang) {
-      const out = new THREE.Vector3(L.x - c.x, 0, L.z - c.z).normalize();
-      ax = new THREE.Vector3(-out.z, 0, out.x).applyAxisAngle(up, (L.roll - Math.PI) * 0.4); ay = new THREE.Vector3(0, 1, 0);
+      const out = new THREE.Vector3(L.x - c.x, 0, L.z - c.z);
+      if (out.lengthSq() < 1e-6) out.set(1, 0, 0); else out.normalize();
+      ax = new THREE.Vector3(-out.z, 0, out.x).applyAxisAngle(up, (L.roll - Math.PI) * 0.4);
+      ay = new THREE.Vector3(0, 1, 0);
+      az = new THREE.Vector3().crossVectors(ax, ay).normalize();
+    } else if (L.dirX !== undefined && L.dirY !== undefined && L.dirZ !== undefined) {
+      // Bough-aligned conifer frond: ay runs base → tip along the shoot; ax lies horizontal across the bough; az points skyward
+      ay = new THREE.Vector3(L.dirX, L.dirY, L.dirZ).normalize();
+      const ref = Math.abs(ay.y) > 0.92 ? new THREE.Vector3(1, 0, 0) : up;
+      ax = new THREE.Vector3().crossVectors(ref, ay).normalize();
+      az = new THREE.Vector3().crossVectors(ay, ax).normalize();
+      if (az.y < 0) { az.negate(); ax.negate(); }
+      if (Math.abs(L.roll) > 1e-4) {
+        ax.applyAxisAngle(ay, L.roll);
+        az.applyAxisAngle(ay, L.roll);
+      }
     } else {
       const ref = Math.abs(nrm.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : up;
       ax = new THREE.Vector3().crossVectors(ref, nrm).normalize().applyAxisAngle(nrm, L.roll);
       ay = new THREE.Vector3().crossVectors(nrm, ax).normalize();
+      az = nrm.clone();
     }
     const cell = L.cell % (cx * cy), u0 = (cell % cx) / cx, v0 = 1 - (Math.floor(cell / cx) + 1) / cy;
-    const base = lp.length / 3;
-    // soft "crown normal" (from the crown centre) lights the cards as one volume instead of flat planes
-    const cn = new THREE.Vector3(L.x - c.x, (L.y - c.y) * 0.6, L.z - c.z).normalize().lerp(nrm, 0.3).normalize();
+    // Soft crown-normal transfer blended with card's true surface orientation (cohesive 3D canopy + directional sun relief)
+    const crownOut = new THREE.Vector3(L.x - c.x, (L.y - c.y) * 0.65, L.z - c.z);
+    if (crownOut.lengthSq() < 1e-6) crownOut.set(0, 1, 0); else crownOut.normalize();
+    const cn = crownOut.clone().lerp(az, sp.growth === 'conifer' ? 0.58 : 0.36).normalize();
     const n = nodes[L.node], pv = nodes[n.branchRoot];
-    const top = sp.leaves.hang ? 0 : -half * tall; // hanging: the card hangs below its twig
-    for (const [sx, sy] of [[-1, 1], [1, 1], [1, -1], [-1, -1]] as const) {
-      const yy = sp.leaves.hang ? (sy > 0 ? 0 : -L.size * tall) : sy * half;
-      const p = new THREE.Vector3(L.x, L.y, L.z).addScaledVector(ax, sx * half).addScaledVector(ay, yy + (sp.leaves.hang ? 0 : top * 0));
-      lp.push(p.x, p.y, p.z); ln.push(cn.x, cn.y, cn.z);
-      lu.push(u0 + (sx > 0 ? 1 : 0) / cx, v0 + (sy > 0 ? 1 : 0) / cy);
-      lpv.push(pv.x, pv.y, pv.z);
-      // leaves: the twig's bend + own swing; x carries the hang factor for strands (bottom edge swings most)
-      const hangK = sp.leaves.hang ? (sy > 0 ? 0 : 1) : 0.5;
-      lsw.push(Math.pow(Math.max(0, p.y) / H, 2), cum[L.node] + hangK * 0.4, L.phase, own[L.node] + hangK);
+    const baseAo = L.ao ?? Math.max(0.38, Math.min(1, 0.45 + 0.55 * Math.max(0, (L.y - H * sp.trunk.crownBase) / Math.max(1, H * (1 - sp.trunk.crownBase)))));
+
+    if (cardShape === 'flat') {
+      const base = lp.length / 3;
+      for (const [sx, sy] of [[-1, 1], [1, 1], [1, -1], [-1, -1]] as const) {
+        const yy = sp.leaves.hang ? (sy > 0 ? 0 : -L.size * tall) : sy * half;
+        const p = new THREE.Vector3(L.x, L.y, L.z).addScaledVector(ax, sx * half).addScaledVector(ay, yy);
+        lp.push(p.x, p.y, p.z); ln.push(cn.x, cn.y, cn.z);
+        lu.push(u0 + (sx > 0 ? 1 : 0) / cx, v0 + (sy > 0 ? 1 : 0) / cy);
+        lpv.push(pv.x, pv.y, pv.z);
+        const hangK = sp.leaves.hang ? (sy > 0 ? 0 : 1) : 0.5;
+        lsw.push(Math.pow(Math.max(0, p.y) / H, 2), cum[L.node] + hangK * 0.4, L.phase, own[L.node] + hangK);
+        lAo.push(baseAo);
+      }
+      li.push(base, base + 3, base + 1, base + 1, base + 3, base + 2);
+    } else {
+      // 3D Arched / V-Cupped Botanical Frond (6 verts, 4 tris) — crossed/dihedral pair for lush 3D volume
+      const planes = cardShape === 'cross-arch' ? 2 : 1;
+      const isConiferShoot = L.dirX !== undefined;
+      const bend = L.size * archBend;
+      for (let pi = 0; pi < planes; pi++) {
+        let pAx: THREE.Vector3, pAz: THREE.Vector3;
+        if (isConiferShoot && planes === 2) {
+          // Dihedral V-tented conifer bough pair (±38° around shoot axis) so boughs look lush from eye-level, below & above!
+          const rollAng = pi === 0 ? 0.66 : -0.66;
+          pAx = ax.clone().applyAxisAngle(ay, rollAng);
+          pAz = az.clone().applyAxisAngle(ay, rollAng);
+        } else {
+          pAx = pi === 0 ? ax : az;
+          pAz = pi === 0 ? az : ax.clone().negate();
+        }
+        const base = lp.length / 3;
+        // 2 rows (v=0 base, v=1 tip) × 3 cols (u=0 left, u=0.5 midrib, u=1 right)
+        for (let row = 0; row < 2; row++) {
+          const vFrac = row;
+          const along = isConiferShoot ? (row === 0 ? -half * 0.25 : half * 1.75) : (row === 0 ? -half : half);
+          for (let col = 0; col < 3; col++) {
+            const uFrac = col * 0.5;
+            const sx = col - 1; // -1, 0, +1
+            // Center midrib arched slightly skyward (+bend*0.55), outer edges & tips gently droop (-bend)
+            const ridge = (sx === 0 ? 0.55 : -0.45) * bend;
+            const tipBow = row === 1 ? -0.35 * bend : 0;
+            const p = new THREE.Vector3(L.x, L.y, L.z)
+              .addScaledVector(pAx, sx * half * (isConiferShoot ? 0.92 : 1.0))
+              .addScaledVector(ay, along)
+              .addScaledVector(pAz, ridge + tipBow);
+            // Tilt vertex normal gently outward across the V-arch so left/right sides catch sun separately
+            const vn = cn.clone().addScaledVector(pAx, sx * 0.28).addScaledVector(pAz, 0.22).normalize();
+            lp.push(p.x, p.y, p.z);
+            ln.push(vn.x, vn.y, vn.z);
+            lu.push(u0 + uFrac / cx, v0 + vFrac / cy);
+            lpv.push(pv.x, pv.y, pv.z);
+            const tipW = 0.25 + 0.75 * vFrac;
+            lsw.push(Math.pow(Math.max(0, p.y) / H, 2), cum[L.node] + tipW * 0.35, L.phase, own[L.node] + tipW * 0.5);
+            // Petiole/base slightly darker than sunlit outer tip
+            lAo.push(Math.max(0.28, Math.min(1, baseAo * (0.86 + 0.18 * vFrac))));
+          }
+        }
+        li.push(
+          base + 0, base + 3, base + 1,
+          base + 1, base + 3, base + 4,
+          base + 1, base + 4, base + 2,
+          base + 2, base + 4, base + 5,
+        );
+      }
     }
-    li.push(base, base + 3, base + 1, base + 1, base + 3, base + 2);
   }
   const leaves = new THREE.BufferGeometry();
   leaves.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
@@ -136,6 +225,7 @@ export function buildTreeGeometry(sk: TreeSkeleton, sp: TreeSpecies, o: { radial
   leaves.setAttribute('uv', new THREE.Float32BufferAttribute(lu, 2));
   leaves.setAttribute('aPivot', new THREE.Float32BufferAttribute(lpv, 3));
   leaves.setAttribute('aSway', new THREE.Float32BufferAttribute(lsw, 4));
+  leaves.setAttribute('aCrownAo', new THREE.Float32BufferAttribute(lAo, 1));
   leaves.setIndex(li);
   wood.computeBoundingSphere(); leaves.computeBoundingSphere();
 

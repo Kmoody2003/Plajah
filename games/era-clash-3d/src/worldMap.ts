@@ -20,7 +20,7 @@ export interface Place {
 }
 
 /** The map's extent in world metres. */
-export const MAP_BOUNDS = { x0: -190, x1: 125, z0: -520, z1: 470 };   // the built city; widen as it grows (the castle keep: z ≈ 260)
+export const MAP_BOUNDS = { x0: -190, x1: 125, z0: -660, z1: 470 };   // the built city; widen as it grows (the castle keep: z ≈ 260)
 
 const KIND_STYLE: Record<PlaceKind, { color: string; icon: string }> = {
   district: { color: '#f4e6c8', icon: '' },

@@ -191,8 +191,14 @@ export function forgeToGlb(c: ForgeCharacter): Uint8Array {
   });
   const meshes: GScene['meshes'] = [];
   const rootChildren: number[] = [index.get(c.bones.find((b) => !b.parent)!.name)!];
+  // a part with no triangles, or with a vertex that is not a number (a generator's 0/0), never ships: one NaN vertex
+  // poisons the bounds the game's retarget measures hip height from, and the whole figure vanishes once a clip plays
+  const sound = (p: GPrim) => p.indices.length > 0 && p.positions.every(Number.isFinite);
   for (const s of c.skinned) {
-    meshes.push({ name: s.name, primitives: s.prims, targetNames: s.targetNames });
+    const prims = s.prims.filter(sound);
+    for (const p of s.prims) if (!sound(p)) console.warn(`[forgeToGlb] ${s.name}: dropped a ${c.materials[p.material]?.name ?? p.material} part (${p.indices.length ? 'non-finite vertices' : 'no triangles'})`);
+    if (!prims.length) continue;
+    meshes.push({ name: s.name, primitives: prims, targetNames: s.targetNames });
     nodes.push({ name: s.name, mesh: meshes.length - 1, skin: 0, extras: s.extras });
     rootChildren.push(nodes.length - 1);
   }

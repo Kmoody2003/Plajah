@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu';
 import type { TreeSpecies } from '../species';
 import { growTree, rng, type TreeSkeleton } from './grow';
 import { buildTreeGeometry, type TreeGeometry } from './mesh';
-import { texturesReady, treeMaterials, type TreeMaterials } from './material';
+import { createTreeDepthPrepassMaterial, texturesReady, treeMaterials, type TreeMaterials } from './material';
 import { bakeImpostor, impostorMaterial, impostorMesh, setImpostor, type ImpostorAtlas } from '../lod/impostor';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -18,8 +18,8 @@ export interface TreeSpot { x: number; y: number; z: number; yaw: number; specie
 
 interface Bucket {
   species: number;
-  near: { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; cables: THREE.InstancedMesh | null };
-  mid: { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; cables: THREE.InstancedMesh | null };
+  near: { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; leavesDepth: THREE.InstancedMesh | null; cables: THREE.InstancedMesh | null };
+  mid: { wood: THREE.InstancedMesh; leaves: THREE.InstancedMesh; leavesDepth: THREE.InstancedMesh | null; cables: THREE.InstancedMesh | null };
   far: THREE.InstancedMesh | null;
   spots: TreeSpot[];
   full: TreeGeometry; mats: TreeMaterials; radius: number;
@@ -34,6 +34,10 @@ export interface ForestOptions {
   lowTier?: boolean;
   beat?: N;
   shadows?: boolean;
+  /** Enable early-Z alpha-test depth prepass on leaf cards to cut overdraw on iGPUs/mobile (default true on non-low). */
+  depthPrepass?: boolean;
+  /** Bake relightable delit albedo + tree-local normal impostors for live 24h sun tracking (default false unless opted in). */
+  relightableImpostors?: boolean;
 }
 
 export interface ForestStats { near: number; mid: number; far: number; culled: number; triangles: number }
@@ -51,6 +55,8 @@ export class Forest {
     this.near = o.nearRange ?? (lo ? 30 : 55);
     this.mid = o.midRange ?? (lo ? 70 : 130);
     const matCache = new Map<number, TreeMaterials>();
+    const depthMatCache = new Map<number, THREE.MeshBasicNodeMaterial>();
+    const useDepthPrepass = o.depthPrepass ?? !lo;
     species.forEach((sp, si) => {
       for (let vi = 0; vi < variants; vi++) {
         const mine = spots.filter((p, k) => p.species === si && (k * 7 + Math.floor(Math.abs(p.x * 13 + p.z * 7))) % variants === vi);
@@ -65,6 +71,9 @@ export class Forest {
         full.leaves.computeBoundingBox();
         const lb = full.leaves.boundingBox!, crown = { cy: (lb.min.y + lb.max.y) / 2, ry: Math.max(0.5, (lb.max.y - lb.min.y) / 2), rh: Math.max(0.5, Math.max(lb.max.x - lb.min.x, lb.max.z - lb.min.z) / 2) };
         const mats = matCache.get(si) ?? matCache.set(si, treeMaterials(sp, full.height, { beat: o.beat, crown })).get(si)!;
+        const depthMat = useDepthPrepass
+          ? (depthMatCache.get(si) ?? depthMatCache.set(si, createTreeDepthPrepassMaterial(mats.leaves)).get(si)!)
+          : null;
         const make = (geo: THREE.BufferGeometry, mat: THREE.Material, castShadow: boolean, lod: 'near' | 'mid' = 'near') => {
           const g = geo.clone();
           g.setAttribute('aInst', new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 4), 4));
@@ -74,12 +83,36 @@ export class Forest {
           this.group.add(im);
           return im;
         };
+        const makeDepthClone = (litIm: THREE.InstancedMesh) => {
+          if (!depthMat) return null;
+          const pre = new THREE.InstancedMesh(litIm.geometry, depthMat, mine.length);
+          pre.instanceMatrix = litIm.instanceMatrix;
+          pre.castShadow = false;
+          pre.receiveShadow = false;
+          pre.frustumCulled = false;
+          pre.count = 0;
+          pre.renderOrder = -1;
+          this.group.add(pre);
+          return pre;
+        };
         full.wood.computeBoundingSphere(); full.leaves.computeBoundingSphere();
+        const nearLeaves = make(full.leaves, mats.leaves, true);
+        const midLeaves = make(full.leaves, mats.leaves, true, 'mid');
         this.buckets.push({
           species: si,
-          near: { wood: make(full.wood, mats.wood, true), leaves: make(full.leaves, mats.leaves, true), cables: full.cables && mats.cables ? make(full.cables, mats.cables, false) : null },
+          near: {
+            wood: make(full.wood, mats.wood, true),
+            leaves: nearLeaves,
+            leavesDepth: makeDepthClone(nearLeaves),
+            cables: full.cables && mats.cables ? make(full.cables, mats.cables, false) : null,
+          },
           // mid range: coarse wood, but the full leaf set (cards are cheap; a thin crown reads as a dead tree)
-          mid: { wood: make(low.wood, mats.wood, false, 'mid'), leaves: make(full.leaves, mats.leaves, true, 'mid'), cables: full.cables && mats.cables ? make(full.cables, mats.cables, false, 'mid') : null },
+          mid: {
+            wood: make(low.wood, mats.wood, false, 'mid'),
+            leaves: midLeaves,
+            leavesDepth: makeDepthClone(midLeaves),
+            cables: full.cables && mats.cables ? make(full.cables, mats.cables, false, 'mid') : null,
+          },
           far: null, spots: mine, full, mats, sk, crownBase: sp.trunk.crownBase,
           radius: Math.max(full.wood.boundingSphere!.radius, full.leaves.boundingSphere!.radius),
         });
@@ -124,8 +157,13 @@ export class Forest {
         };
         const parts = [one(b.full.wood, b.mats.wood), one(b.full.leaves, b.mats.leaves)];
         if (b.full.cables && b.mats.cables) parts.push(one(b.full.cables, b.mats.cables));
-        const atlas = await bakeImpostor(renderer, parts, { frames: 4, size: this.o.lowTier ? 384 : 512, ...light });
-        const mat = impostorMaterial(atlas, { brightness: light.environment ? 1.0 : 1.3, flipV: true });
+        const atlas = await bakeImpostor(renderer, parts, {
+          frames: 4,
+          size: this.o.lowTier ? 384 : 512,
+          relightable: this.o.relightableImpostors ?? false,
+          ...light,
+        });
+        const mat = impostorMaterial(atlas, { brightness: atlas.normalTexture ? 1.0 : (light.environment ? 1.0 : 1.3), flipV: true });
         shared = { atlas, mat };
         speciesAtlas.set(b.species, shared);
         await new Promise<void>((r) => setTimeout(r, 0));
@@ -163,7 +201,10 @@ export class Forest {
           a.setXYZW(i, p.x, p.z, p.yaw, p.scale); a.needsUpdate = true;
         }
       }
-      for (const [set, n] of [[b.near, nn], [b.mid, nm]] as const) for (const im of [set.wood, set.leaves, set.cables]) { if (!im) continue; im.count = n; im.instanceMatrix.needsUpdate = true; }
+      for (const [set, n] of [[b.near, nn], [b.mid, nm]] as const) {
+        for (const im of [set.wood, set.leaves, set.cables]) { if (!im) continue; im.count = n; im.instanceMatrix.needsUpdate = true; }
+        if (set.leavesDepth) set.leavesDepth.count = n;
+      }
       if (b.far) b.far.count = nf;
       st.near += nn; st.mid += nm; st.far += nf;
       const tri = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute('position').count) / 3;

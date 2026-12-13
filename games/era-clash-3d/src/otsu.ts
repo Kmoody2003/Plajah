@@ -24,6 +24,8 @@ export interface Otsu {
   yardTrees: { x: number; z: number; h: number; blossom: boolean }[];
   /** Where the houses must keep clear (the wall's line, the gates). */
   avoid: Avoid[];
+  /** Round obstacles in the water (the breakwater), for the boats. */
+  posts: { x: number; z: number; r: number }[];
   /** Places the quests use (quests.ts): the burning boats, the magistrate's compound, the castle's gates. */
   spots: {
     boats: { boat: THREE.Vector3; pier: THREE.Vector3 }[];
@@ -67,6 +69,8 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
   const boatSpots: Otsu['spots']['boats'] = [];
   let magistrate: Otsu['spots']['magistrate'] | null = null;
   const avoid: Avoid[] = [];
+  /** Round obstacles in the water for the boats (raft.ts): the breakwater. */
+  const posts: { x: number; z: number; r: number }[] = [];
 
   /** A tiled gable roof with fascia, a ridge cap and onigawara at the ends (ridge along local X). */
   const roof = (F: THREE.Matrix4, w: number, d: number, h: number, y: number, over = 0.8, solid = false) => {
@@ -156,7 +160,8 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     const zb = z1 + 6 + R() * 4;
     boat(px + 3.1, zb, 0.04, len > 20);
     boatSpots.push({ boat: new THREE.Vector3(px + 3.1, 0.6, zb), pier: new THREE.Vector3(px + 0.9, 1.15, zb) });
-    boat(px - 3.0, z1 + 9 + R() * 6, -0.05, false);
+    const zw = z1 + 9 + R() * 6;
+    if (px !== -41) boat(px - 3.0, zw, -0.05, false);   // west of the long pier lies the raiders' moored ship (naval.ts)
     foot(px, (z0 + z1) / 2, 3, len);
   }
   // fishing nets drying on racks on the quay, cargo stacked along it (loose: throw it)
@@ -189,6 +194,105 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     roof(F, w, d, 1.9, 5.2, 0.7, true);
     put(boxGeo(3.2, 0.12, 1.3), mats.tile, F, { y: 3.1, z: -d / 2 - 0.55, rx: -0.3 }, false);
     foot(x, z, w + 1, d + 1);
+  }
+
+  // ═══ The working harbour around the quay (the naval opening lands here): the breakwater and its beacon, the fish
+  //     market, drying racks, the boatyard, quay lanterns and the fire watchtower with its bell ═══
+  {
+    const H = rng(4417);   // its own stream, so the rest of the town's layout keeps its draw
+    // lit paper (emissive only: no lights, so the shaders never recompile); additive glow off the fog like the fires
+    const paper = new THREE.MeshStandardNodeMaterial({ color: 0xf2d9a8, emissive: 0xffa548, emissiveIntensity: 2.2, roughness: 1 });
+    /** Ground under a piece, or null in the water (the channel's cut, the shallows). */
+    const dry = (x: number, z: number, min = 0.55) => { const y = lowest(x, z, 1.2); return y >= min ? y : null; };
+    const lantern = (x: number, y: number, z: number) => {
+      const F = frame(x, y, z);
+      put(boxGeo(0.7, 0.25, 0.7), mats.stone, F, { y: 0.12 });
+      put(new THREE.CylinderGeometry(0.13, 0.17, 1.0, 8), mats.stone, F, { y: 0.75 }, false);
+      put(boxGeo(0.62, 0.12, 0.62), mats.stone, F, { y: 1.3 }, false);
+      put(boxGeo(0.42, 0.44, 0.42), paper, F, { y: 1.58 }, false);
+      put(new THREE.ConeGeometry(0.55, 0.38, 4).rotateY(Math.PI / 4), mats.stone, F, { y: 2.0 }, false);
+    };
+    // the breakwater (a rubble-stone mole) west of the piers, out past the moored raider, a beacon at its head
+    const MOLE = { x: -60, z0: -68 + COAST_DZ, z1: -108 + COAST_DZ, w: 4.2, top: 1.6 };
+    {
+      const cz = (MOLE.z0 + MOLE.z1) / 2, len = MOLE.z0 - MOLE.z1;
+      put(boxGeo(MOLE.w, MOLE.top + 3.5, len), mats.quay, frame(MOLE.x, 0, cz), { y: (MOLE.top - 3.5) / 2 });
+      for (let k = 0; k < 26; k++) {   // tumbled armour stones along both faces
+        const sx = H() < 0.5 ? -1 : 1, z = MOLE.z1 + H() * len, s = 0.7 + H() * 0.8;
+        put(new THREE.DodecahedronGeometry(s, 0), mats.stone, frame(MOLE.x + sx * (MOLE.w / 2 + 0.3), -0.2 + H() * 0.5, z, H() * 6), { rx: H() * 3, rz: H() * 3 }, false);
+      }
+      for (let z = MOLE.z0 - 4; z > MOLE.z1 + 2; z -= 9) lantern(MOLE.x - 1.4, MOLE.top, z);
+      // the beacon at the head: a stone tower with a lit lantern house
+      const F = frame(MOLE.x, MOLE.top, MOLE.z1 + 2.2);
+      put(boxGeo(2.4, 3.2, 2.4), mats.stone, F, { y: 1.6 });
+      put(boxGeo(1.5, 1.1, 1.5), paper, F, { y: 3.75 }, false);
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(boxGeo(0.14, 1.2, 0.14), mats.darkWood, F, { x: dx * 0.8, y: 3.8, z: dz * 0.8 }, false);
+      put(new THREE.ConeGeometry(1.6, 0.9, 4).rotateY(Math.PI / 4), mats.tile, F, { y: 4.8 }, false);
+      foot(MOLE.x, cz, MOLE.w, len);
+      for (let z = MOLE.z0; z >= MOLE.z1; z -= 3) posts.push({ x: MOLE.x, z, r: MOLE.w / 2 + 0.6 });
+    }
+    // quay lanterns along the front, between the pier heads
+    for (const x of [-35.5, -24.5, -14.5]) lantern(x, QUAY.top, QUAY.z0 + 1.0);
+    // the fish market on the beach east of the quay: plank stalls under reed awnings, trays and baskets of the catch
+    const awning = uvMaterial('black_painted_planks', [0.6, 0.6], { tint: 0x9a8a68 });
+    const catchMat = new THREE.MeshStandardNodeMaterial({ color: 0x8a96a0, roughness: 0.35, metalness: 0.1 });
+    for (let k = 0; k < 5; k++) {
+      const x = -9 + k * 4.2, z = -56 + COAST_DZ + (k % 2) * 1.2, y = dry(x, z); if (y === null) continue;
+      const F = frame(x, y, z, (H() - 0.5) * 0.12);
+      for (const [dx, dz] of [[-1.5, -0.8], [1.5, -0.8], [-1.5, 0.8], [1.5, 0.8]]) put(boxGeo(0.12, dz < 0 ? 2.1 : 2.5, 0.12), mats.darkWood, F, { x: dx, y: dz < 0 ? 1.05 : 1.25, z: dz }, false);
+      put(boxGeo(3.3, 0.08, 2.0), awning, F, { y: 2.32, rx: 0.2 }, false);
+      put(boxGeo(3.0, 0.1, 1.2), mats.wood, F, { y: 0.85, z: -0.2 });
+      for (let j = 0; j < 3; j++) {
+        put(boxGeo(0.8, 0.1, 0.6), mats.darkWood, F, { x: -1 + j, y: 0.95, z: -0.3 }, false);
+        for (let f = 0; f < 3; f++) put(new THREE.SphereGeometry(0.08, 6, 4).scale(3, 0.6, 1), catchMat, F, { x: -1.2 + j + f * 0.2, y: 1.03, z: -0.3 + (f - 1) * 0.14, ry: (H() - 0.5) * 0.6 }, false);
+      }
+      foot(x, z, 3.4, 2.2);
+    }
+    // drying racks: fish and squid hung on lines between posts
+    for (let k = 0; k < 3; k++) {
+      const x = -6 + k * 6.5, z = -51 + COAST_DZ, y = dry(x, z); if (y === null) continue;
+      const F = frame(x, y, z, 0.08);
+      for (const sx of [-1, 1]) put(boxGeo(0.12, 2.0, 0.12), mats.darkWood, F, { x: sx * 2.0, y: 1.0 }, false);
+      for (const h of [1.45, 1.9]) {
+        put(boxGeo(4.0, 0.03, 0.03), mats.darkWood, F, { y: h }, false);
+        for (let f = 0; f < 11; f++) put(new THREE.ConeGeometry(0.07, 0.42, 5).rotateX(Math.PI), catchMat, F, { x: -1.8 + f * 0.36, y: h - 0.22, rz: (H() - 0.5) * 0.2 }, false);
+      }
+    }
+    // the boatyard on the east beach: a hull on keel blocks, ribs standing, a stack of planks, a steaming trestle
+    {
+      const x = 18, z = -64 + COAST_DZ, y = dry(x, z, 0.3);
+      if (y !== null) {
+        const F = frame(x, y, z, 0.35);
+        for (const dz of [-2.4, 0, 2.4]) put(boxGeo(1.4, 0.5, 0.5), mats.darkWood, F, { y: 0.25, z: dz });
+        put(new THREE.CylinderGeometry(1.0, 0.55, 7, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).rotateZ(Math.PI), mats.darkWood, F, { y: 1.35 }, false);
+        for (let r = 0; r < 6; r++) put(new THREE.TorusGeometry(1.05, 0.06, 4, 12, Math.PI), mats.wood, F, { y: 1.4, z: -3.2 + r * 0.55, rz: Math.PI }, false);
+        put(boxGeo(1.6, 0.6, 5.5), mats.wood, F, { x: 3.2, y: 0.3 });
+        put(boxGeo(1.4, 0.3, 5.2), mats.wood, F, { x: 3.2, y: 0.75 }, false);
+        for (const sx of [-1, 1]) put(boxGeo(0.14, 1.4, 0.14), mats.darkWood, F, { x: -3.2, y: 0.7, z: sx * 1.6 }, false);
+        put(boxGeo(0.12, 0.12, 3.4), mats.darkWood, F, { x: -3.2, y: 1.4 }, false);
+        foot(x, z, 9, 8);
+      }
+    }
+    // the harbour's fire watchtower (hinomi yagura) behind the west end of the quay, its alarm bell under the roof
+    {
+      let x = -53, z = -60 + COAST_DZ, y = dry(x, z);
+      if (y === null) { x = -10; z = -46 + COAST_DZ; y = heightAt(x, z); }
+      const F = frame(x, y, z, 0.1), H = 7.5;
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(boxGeo(0.24, H + 0.4, 0.24), mats.darkWood, F, { x: dx * 1.2, y: (H + 0.4) / 2, z: dz * 1.2, rx: -dz * 0.03, rz: dx * 0.03 });
+      for (const h of [2.2, 4.6]) for (const sx of [-1, 1]) {
+        put(boxGeo(2.6, 0.1, 0.1), mats.darkWood, F, { y: h, z: sx * 1.2 }, false);
+        put(boxGeo(0.1, 0.1, 2.6), mats.darkWood, F, { x: sx * 1.2, y: h }, false);
+      }
+      for (let k = 0; k < 14; k++) put(boxGeo(0.5, 0.06, 0.12), mats.wood, F, { x: 1.55, y: 0.3 + k * 0.52, z: 0, rz: 0 }, false);   // the ladder
+      put(boxGeo(3.0, 0.14, 3.0), mats.wood, F, { y: H });
+      for (const sx of [-1, 1]) { put(boxGeo(3.0, 0.7, 0.08), mats.darkWood, F, { y: H + 0.45, z: sx * 1.45 }, false); put(boxGeo(0.08, 0.7, 3.0), mats.darkWood, F, { x: sx * 1.45, y: H + 0.45 }, false); }
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(boxGeo(0.12, 1.9, 0.12), mats.darkWood, F, { x: dx * 1.3, y: H + 0.95, z: dz * 1.3 }, false);
+      put(new THREE.ConeGeometry(2.4, 1.1, 4).rotateY(Math.PI / 4), mats.tile, F, { y: H + 2.4 }, false);
+      put(new THREE.CylinderGeometry(0.22, 0.34, 0.6, 12, 1, true), mats.stone, F, { y: H + 1.35 }, false);   // the hanshō bell
+      put(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 4), mats.darkWood, F, { y: H + 1.75 }, false);
+      foot(x, z, 3.2, 3.2);
+      avoid.push({ x, z, r: 3 });
+    }
   }
 
   // ═══ The Outer Wall across the valley, with the gatehouse on the road ═══
@@ -336,5 +440,5 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     innerGate: new THREE.Vector3(gx0 + OTSU.masugata.innerGateDx, heightAt(gx0 + OTSU.masugata.innerGateDx, OTSU.masugata.z1), OTSU.masugata.z1),
     forecourt: new THREE.Vector3(gx0, heightAt(gx0, 150), 150),
   };
-  return { group, footprints, yardTrees, avoid, spots };
+  return { group, footprints, yardTrees, avoid, spots, posts };
 }

@@ -15,6 +15,8 @@ import {
   type ComposeContext, type ComposeRequest, type CouncilInstrument, type CtxNote, type PartRole,
 } from './composeContext';
 import { midiToName, nameToPc } from '../../theory';
+import { playerById } from '../band/roster';
+import type { CouncilSeat } from './councilSeats';
 
 export interface ComposedNote { start: number; length: number; pitch: number; velocity: number }
 export interface ComposedPart {
@@ -25,6 +27,8 @@ export interface ComposedPart {
   instrument: CouncilInstrument;
   intent: string;
   notes: ComposedNote[];
+  /** The Session Band player who plays this part, at their seat for the style. */
+  seat?: CouncilSeat;
 }
 export interface Composition {
   /** The Producer's reading of the request — what this take is going for. */
@@ -89,9 +93,11 @@ export function validateComposition(raw: unknown, ctx: ComposeContext): Composit
     }
     if (!clean.length) continue;
     seen.add(p.target);
+    const seat = p.seat && typeof p.seat.player === 'string' && playerById(p.seat.player) && typeof p.seat.genre === 'string' ? p.seat : undefined;
     parts.push({
       target: p.target, name: String(p.name || role).slice(0, 60), role: role as PartRole,
-      instrument: instrument as CouncilInstrument, intent: String(p.intent ?? '').slice(0, 400), notes: clean.slice(0, MAX_NOTES),
+      instrument: (seat?.instrument ?? instrument) as CouncilInstrument, intent: String(p.intent ?? '').slice(0, 400), notes: clean.slice(0, MAX_NOTES),
+      ...(seat ? { seat } : {}),
     });
   }
   if (!parts.length) throw new Error('The council returned no usable notes for the requested parts');
@@ -207,7 +213,7 @@ export function critiqueComposition(comp: Composition, ctx: ComposeContext): Cou
 export interface ApplyOptions {
   uid: () => string;
   /** Make a new instrument track (the caller owns instrument factories). Returns it, already pushed. */
-  createTrack: (doc: GrooveDoc, instrument: CouncilInstrument, name: string, after?: ArrangeTrack) => ArrangeTrack;
+  createTrack: (doc: GrooveDoc, instrument: CouncilInstrument, name: string, after?: ArrangeTrack, part?: ComposedPart) => ArrangeTrack;
   /** "A", "B", … — names the clips and any take tracks. */
   takeLabel: string;
   /** Provenance badge on the clips (which writer made the take). */
@@ -235,13 +241,13 @@ export function applyComposition(doc: GrooveDoc, ctx: ComposeContext, comp: Comp
         track.color = existing.color;
       }
     } else {
-      track = opts.createTrack(doc, part.instrument, `${part.name} · ${opts.takeLabel}`);
+      track = opts.createTrack(doc, part.instrument, `${part.name} · ${opts.takeLabel}`, undefined, part);
     }
     const raw: NoteEvent[] = part.notes.map((n) => ({ id: opts.uid(), startBeats: n.start, lengthBeats: n.length, key: n.pitch, vel: n.velocity }));
     // A composed part comes out on the grid; the band member who plays that instrument plays it.
     const who = `${part.name} ${part.instrument}`;
     const role = guessPartRole(raw, who);
-    const notes = isOnGrid(raw) ? performClipNotes(raw, { role, traits: personaFor(playerForPart(who, role)).traits, seed: seedOf(`${part.name}${start}`) }) : raw;
+    const notes = isOnGrid(raw) ? performClipNotes(raw, { role, traits: personaFor(part.seat?.player ?? playerForPart(who, role)).traits, seed: seedOf(`${part.name}${start}`) }) : raw;
     const clip: TimelineClip = { id: opts.uid(), startBeats: start, lengthBeats: len, name: `Council ${opts.takeLabel} · ${part.name}`, notes, generativeEngine: opts.engineTag ?? 'local-council' };
     track.clips.push(clip);
     written.push(track.id);

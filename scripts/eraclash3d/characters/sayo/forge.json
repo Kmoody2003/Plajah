@@ -1,0 +1,24 @@
+{
+  "id": "sayo",
+  "name": "Lady Sayo",
+  "note": "Era Clash 3D's narrator, made a character (proposed, docs/era-clash-3d-narration.md): Lord Takamine's daughter, 17, Sengoku c. 1570. Indigo kosode to the ankle with a small white wave-and-pine crest, pale rose and ivory under-collars, a wine-red obi, long straight black hair tied low at the nape with a white paper cord, white tabi and straw sandals. Art: Magnific Nano Banana 3 portrait and turnaround and a Creative 4x portrait (2026-12-13, Kenne approved), the sheet prepared by forgePrepArt.py. First build (2026-12-13) scored 46.4% (head 23.7%): head crushed below the art's head line, the sleeves blocky, the arms black; not shipped, kept at D:/Plajah Runtime/eraclash3d/forge/sayo/rejected/.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/sayo-ref/front.png",
+    "facePortrait": "D:/Plajah Runtime/forge/sayo-ref/hires/front_4x.jpg",
+    "turnaround": "D:/Plajah Runtime/forge/sayo-ref/sheet.png",
+    "views": ["front", "side", "back"]
+  },
+  "body": { "height": 1.52, "build": 0.88, "musculature": 0.12, "weight": 0.22, "age": 17, "sex": 1 },
+  "head": { "forward": 0, "up": 0, "scale": 1.0, "width": 0.93, "neck": 0.95 },
+  "kit": "sengoku-lady",
+  "hair": { "style": "ponytail", "tie": "nape", "length": 0.45, "density": 2.0, "atlas": 2048 },
+  "hold": { "Right": "Right:relaxed", "Left": "Left:relaxed" },
+  "out": {
+    "character": "public/games/era-clash/3d/assets/characters/sayo.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/sayo/kit"
+  },
+  "gates": { "overall": 0.95, "part": 0.8, "head": 0.85 },
+  "look": { "palette": { "kosode": "#2b4a72", "obi": "#6e1f2e", "tabi": "#ecebe6", "silk": "#e6e1d6", "hair": "#121114" } },
+  "paint": { "headSides": true },
+  "context": { "archetype": "civilian", "tradition": "jp-sengoku" }
+}

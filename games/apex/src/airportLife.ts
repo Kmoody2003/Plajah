@@ -3,7 +3,7 @@ import type { AirportLayout, AirportSim, Plane, AircraftType } from './sim/airpo
 import { turnPhase, PHASES } from './sim/airport';
 import type { GaTraffic, GaCraft } from './sim/gaTraffic';
 import { AIRLINER, type AirlinerKind, type GroundKind, airlinerGeometry, groundGeometry, carGeometry, personGeometry, bagGeometry } from './airportModels';
-import { CONCOURSE_A, DEPARTURES_DECK, EAST_TERMINAL, HANGAR_SPOTS, HEADHOUSE, KERBS, LOTS, ROADS, SHUTTLE_EAST, SHUTTLE_LOOP, BUILDINGS, LIVE_RADIUS, distToAirport, type GaSpot } from './sim/halcyon';
+import { CONCOURSE_A, DEPARTURES_DECK, EAST_TERMINAL, HANGAR_SPOTS, HEADHOUSE, KERBS, LOTS, ROADS, SHUTTLE_EAST, SHUTTLE_LOOP, BUILDINGS, RAIL_STATION, LIVE_RADIUS, distToAirport, type GaSpot } from './sim/halcyon';
 import { buildParkingGarage, buildSurfaceLot, type Stall } from './parkingGarage';
 import { makeHeliRig, makePlaneRig, type AircraftRig } from './air/models';
 import { cumLen, sampleAt, type P2 } from './sim/geom';
@@ -280,7 +280,8 @@ export function buildAirportLife(o: { L: AirportLayout; sim: AirportSim | null; 
       for (let i = 0; i < Math.round(16 * crowd); i++) person(rcc.x1 + 4 + (i % 2) * 0.8, rcc.z0 + 10 + i * 1.1, Math.PI / 2, SHIRTS[i % SHIRTS.length], Y, 0, true);
       for (const [sx, sz] of [[-5300, 4068], [-4728, 4068], [-2700, 4300], [-2700, 4068]] as P2[]) for (let i = 0; i < Math.round(10 * crowd); i++) person(sx + Math.sin(i * 2.3) * 3, sz + 4 + Math.cos(i * 1.7) * 1.5, i * 1.3, SHIRTS[(i * 7) % SHIRTS.length], Y, 0, i % 2 === 0);
       // the station walkway to the headhouse
-      for (let i = 0; i < Math.round(12 * crowd); i++) { const t = (now * 0.03 + i / 12) % 1, back = i % 2; person(-4556 + (HEADHOUSE.x0 + 40 + 4556) * (back ? 1 - t : t), 3860 + (HEADHOUSE.z0 - 3860) * (back ? 1 - t : t) + (back ? 1.5 : 0), back ? Math.PI * 0.8 : 0.2, SHIRTS[i % SHIRTS.length], Y, now * 6 + i, true); }
+      const [[wx, wz], [wx1, wz1]] = RAIL_STATION.walk, wl = Math.hypot(wx1 - wx, wz1 - wz);
+      for (let i = 0; i < Math.round(24 * crowd); i++) { const t = (now * 1.4 / wl + i / 24) % 1, back = i % 2; person(wx + (wx1 - wx) * (back ? 1 - t : t), wz + (wz1 - wz) * (back ? 1 - t : t) + (back ? 1.5 : 0), back ? Math.PI * 0.8 : 0.2, SHIRTS[i % SHIRTS.length], Y, now * 6 + i, true); }
       // the tram
       for (const tr of trams) {
         if (tr.wait > 0) { tr.wait -= dt; tr.v = 0; }

@@ -207,9 +207,78 @@ pub fn bessel_j(m: u8, x: f32) -> f32 {
     sum
 }
 
+/// What a SOMA voice derives from its parameters, its note and the sample rate. Parameters are
+/// fixed for a block, so `prepare_block` works this out once per block instead of per sample:
+/// the same expressions on the same inputs, so the output is bit-identical, for a fraction of the
+/// transcendental math (exp/sin/sqrt/powf are software routines in wasm).
+#[derive(Clone)]
+struct SomaBlock {
+    target_pedal_ratio: f32,
+    target_aperture: f32,
+    heritage_age: f32,
+    craft_asym: f32,
+    syahi_load: f32,
+    whip_decay: f32,
+    slap_decay: f32,
+    brush_decay: f32,
+    f_svf: f32,
+    nonlin_amt: f32,
+    burst_decay: f32,
+    cavity_coupling: f32,
+    buzz_amt: f32,
+    cavity_type_i: i32,
+    cavity_vol_air: f32,
+    port_tuning: f32,
+    shell_warmth: f32,
+    delay_samples: usize,
+    half_delay: usize,
+    waist_refl_coeff: f32,
+    res_damp: f32,
+    shell_res: f32,
+    shell_omega: [f32; NUM_SHELL_MODES],
+    shell_d: [f32; NUM_SHELL_MODES],
+    top_gain: f32,
+    port_gain: f32,
+    shell_gain: f32,
+    dir_gl: f32,
+    dir_gr: f32,
+    mode_gl: [f32; NUM_MEMBRANE_MODES],
+    mode_gr: [f32; NUM_MEMBRANE_MODES],
+    doub_gl: [f32; NUM_MEMBRANE_MODES],
+    doub_gr: [f32; NUM_MEMBRANE_MODES],
+    room_early: f32,
+    taps: [usize; 4],
+    w_drive: f32,
+    w_norm: f32,
+    /// Keyed on the hand-occlusion value: it glides per sample while the hand moves, then holds.
+    hand_bits: u32,
+    aperture_pitch_scale: f32,
+    base_cav_damp: f32,
+}
+
+impl SomaBlock {
+    fn new() -> Self {
+        SomaBlock {
+            target_pedal_ratio: 1.0, target_aperture: 0.0, heritage_age: 0.0, craft_asym: 0.0, syahi_load: 0.0,
+            whip_decay: 0.0, slap_decay: 0.0, brush_decay: 0.0, f_svf: 0.0, nonlin_amt: 0.0, burst_decay: 0.0,
+            cavity_coupling: 0.0, buzz_amt: 0.0, cavity_type_i: 0, cavity_vol_air: 0.05, port_tuning: 0.0,
+            shell_warmth: 0.0, delay_samples: 6, half_delay: 3, waist_refl_coeff: 0.0, res_damp: 0.0, shell_res: 0.0,
+            shell_omega: [0.0; NUM_SHELL_MODES], shell_d: [0.0; NUM_SHELL_MODES], top_gain: 0.0, port_gain: 0.0,
+            shell_gain: 0.0, dir_gl: 0.0, dir_gr: 0.0, mode_gl: [0.0; NUM_MEMBRANE_MODES], mode_gr: [0.0; NUM_MEMBRANE_MODES],
+            doub_gl: [0.0; NUM_MEMBRANE_MODES], doub_gr: [0.0; NUM_MEMBRANE_MODES], room_early: 0.0, taps: [16; 4],
+            w_drive: 1.0, w_norm: 1.0, hand_bits: u32::MAX, aperture_pitch_scale: 1.0, base_cav_damp: 0.0,
+        }
+    }
+}
+
 pub struct SomaVoice {
     sample_rate: f32,
     inv_sr: f32,
+    /// In-model mics (micfield.rs): when on, each sample also leaves its radiating parts in
+    /// `taps` — struck head, port / resonant head, shell, rattles or snare wires.
+    pub mic_on: bool,
+    pub taps: [f32; crate::micfield::NTAP],
+    tap_dc: [[f32; 2]; crate::micfield::NTAP],
 
     // ── Domain I: Biomechanical Striker / Hand Contact & 2D Traveling Wavefront ──
     striker_active: bool,
@@ -315,6 +384,8 @@ pub struct SomaVoice {
     pub deep_in: [f32; 2],
     pub last_exciter_force: f32,
     pub last_cloud: f32,
+
+    blk: SomaBlock,
 }
 
 impl SomaVoice {
@@ -407,9 +478,13 @@ impl SomaVoice {
             dc_y1_l: 0.0,
             dc_x1_r: 0.0,
             dc_y1_r: 0.0,
+            mic_on: false,
+            taps: [0.0; crate::micfield::NTAP],
+            tap_dc: [[0.0; 2]; crate::micfield::NTAP],
             deep_in: [0.0; 2],
             last_exciter_force: 0.0,
             last_cloud: 0.0,
+            blk: SomaBlock::new(),
         }
     }
 
@@ -838,20 +913,12 @@ impl SomaVoice {
     }
 
     #[inline]
-    pub fn render_sample(
-        &mut self,
-        params: &Params,
-        pitch_bend_ratio: f32,
-        mod_wheel: f32,
-        rng: &mut Rng,
-    ) -> (f32, f32) {
+    pub fn prepare_block(&mut self, params: &Params, pitch_bend_ratio: f32, mod_wheel: f32) {
         let pedal_norm = params.get(SOMA_BASE + SM_TENSION_PEDAL).clamp(0.0, 1.0);
         let pedal_semis = (pedal_norm - 0.5) * 24.0 + mod_wheel * 7.0;
         let target_pedal_ratio = (2.0f32).powf(pedal_semis / 12.0) * pitch_bend_ratio;
-        self.pedal_ratio_smooth += (target_pedal_ratio - self.pedal_ratio_smooth) * 0.008;
 
         let target_aperture = params.get(SOMA_BASE + SM_APERTURE_HAND).clamp(0.0, 1.0);
-        self.aperture_smooth += (target_aperture - self.aperture_smooth) * 0.006;
 
         let decay_norm = params.get(SOMA_BASE + SM_MEMBRANE_DECAY).clamp(0.0, 1.0);
         let damp_hf = params.get(SOMA_BASE + SM_MEMBRANE_DAMP_HF).clamp(0.0, 1.0);
@@ -875,6 +942,163 @@ impl SomaVoice {
         {
             self.recompute_modal_structure(params);
         }
+
+        let sr = self.sample_rate;
+        let inv_sr = self.inv_sr;
+        let nyquist_guard = sr * 0.44;
+
+        let base_slap_fc = match self.striker_type {
+            2 => 2350.0,
+            4 | 5 => 1950.0,
+            _ => 980.0,
+        };
+        let pitch_bias = (180.0 / self.base_freq_hz.max(40.0)).sqrt().clamp(0.72, 1.32);
+        let chamber_slap = match self.cached_cavity_type as i32 {
+            1 | 5 => 1.18,
+            4 => 0.72,
+            0 => 0.80,
+            _ => 1.00,
+        };
+        let hide_slap = if self.cached_skin_mat >= 4.5 { 1.16 } else if self.cached_skin_mat >= 3.5 { 0.78 } else { 1.0 };
+        let slap_fc = (base_slap_fc * chamber_slap * hide_slap / pitch_bias).clamp(480.0, 5200.0);
+        let f_svf = (TAU * slap_fc * inv_sr).min(0.78);
+
+        let cavity_type_i = (params.get(SOMA_BASE + SM_CAVITY_TYPE).round() as i32).clamp(0, 5);
+        let cavity_vol_air = params.get(SOMA_BASE + SM_CAVITY_VOLUME).clamp(0.05, 1.0);
+        let port_tuning = params.get(SOMA_BASE + SM_PORT_TUNING).clamp(0.0, 1.0);
+        let shell_warmth = params.get(SOMA_BASE + SM_SHELL_WARMTH).clamp(0.0, 1.0);
+        let cavity_coupling = params.get(SOMA_BASE + SM_CAVITY_COUPLING).clamp(0.0, 1.0);
+        let delay_samples = ((8.0 + 96.0 * cavity_vol_air) * (sr / 48000.0))
+            .clamp(6.0, (AIR_WAVEGUIDE_LEN - 2) as f32) as usize;
+        let half_delay = (delay_samples / 2).max(3);
+        let waist_refl_coeff = match cavity_type_i {
+            0 => 0.18,
+            1 => 0.46,
+            2 => -0.22,
+            3 => 0.52,
+            4 => -0.18,
+            _ => 0.0,
+        };
+        let res_t60 = if cavity_type_i == 4 { 0.68 } else { 0.42 };
+        let res_damp = (-(6.907_755 / res_t60) * inv_sr).exp();
+
+        let shell_mat = (params.get(SOMA_BASE + SM_SHELL_MATERIAL).round() as i32).clamp(0, 4);
+        let shell_res = params.get(SOMA_BASE + SM_SHELL_RESONANCE).clamp(0.0, 1.0);
+        let (shell_freqs, base_shell_t60): ([f32; NUM_SHELL_MODES], f32) = match shell_mat {
+            0 => ([285.0, 640.0, 1380.0, 2650.0], 0.075),
+            1 => ([390.0, 980.0, 2240.0, 4200.0], 0.165),
+            2 => ([225.0, 520.0, 1140.0, 2280.0], 0.082),
+            3 => ([350.0, 890.0, 2120.0, 3950.0], 0.115),
+            _ => ([205.0, 480.0, 1060.0, 2380.0], 0.065),
+        };
+        // Seasoned aged hardwood/stave shells lose bound moisture (higher E_L/rho -> +4.5% modal pitch, +18% Q)
+        let wood_age_scale = if shell_mat == 0 || shell_mat == 2 || shell_mat == 4 {
+            1.0 + 0.045 * heritage_age
+        } else {
+            1.0
+        };
+        let shell_t60 = base_shell_t60 * (1.0 + 0.18 * heritage_age);
+        let size_scale = (1.35 - 0.65 * params.get(SOMA_BASE + SM_HEAD_DIAMETER).clamp(0.0, 1.0)) * wood_age_scale;
+        let mut shell_omega = [0.0f32; NUM_SHELL_MODES];
+        let mut shell_d = [0.0f32; NUM_SHELL_MODES];
+        for s in 0..NUM_SHELL_MODES {
+            let craft_shell_det = 1.0 + craft_asym * 0.025 * ((s as f32) * 1.7 - 2.1).sin();
+            let f_s = (shell_freqs[s] * size_scale * craft_shell_det).min(nyquist_guard);
+            shell_omega[s] = (TAU * f_s * inv_sr).min(1.75);
+            let mode_t60 = (shell_t60 / (1.0 + 0.55 * (s as f32))).max(0.012);
+            shell_d[s] = (-(6.907_755 / mode_t60) * inv_sr).exp();
+        }
+
+        let mic_persp = params.get(SOMA_BASE + SM_MIC_PERSPECTIVE).clamp(0.0, 1.0);
+        let top_gain = 1.15 - 0.38 * mic_persp;
+        let port_gain = if cavity_type_i == 0 {
+            0.12 * mic_persp * cavity_coupling
+        } else {
+            (0.45 + 0.95 * mic_persp) * (0.45 + 0.55 * cavity_coupling)
+        };
+        let shell_gain = (0.45 + 0.65 * mic_persp) * shell_res;
+        let strike_pan = ((self.strike_angle - 0.5) * 2.0 * self.strike_pos * 0.55).clamp(-0.75, 0.75);
+
+        let mut mode_gl = [0.0f32; NUM_MEMBRANE_MODES];
+        let mut mode_gr = [0.0f32; NUM_MEMBRANE_MODES];
+        let mut doub_gl = [0.0f32; NUM_MEMBRANE_MODES];
+        let mut doub_gr = [0.0f32; NUM_MEMBRANE_MODES];
+        for k in 0..NUM_MEMBRANE_MODES {
+            let pan = self.mode_pan[k];
+            mode_gl[k] = (0.5 * (1.0 - pan)).sqrt();
+            mode_gr[k] = (0.5 * (1.0 + pan)).sqrt();
+            let d_pan = -pan;
+            doub_gl[k] = (0.5 * (1.0 - d_pan)).sqrt();
+            doub_gr[k] = (0.5 * (1.0 + d_pan)).sqrt();
+        }
+
+        let sr_s = (sr / 48000.0).clamp(0.25, 1.05);
+        let taps = [
+            ((421.0 * sr_s) as usize).clamp(16, EARLY_ROOM_LEN - 2),
+            ((751.0 * sr_s) as usize).clamp(32, EARLY_ROOM_LEN - 2),
+            ((509.0 * sr_s) as usize).clamp(16, EARLY_ROOM_LEN - 2),
+            ((887.0 * sr_s) as usize).clamp(32, EARLY_ROOM_LEN - 2),
+        ];
+        let w_drive = 1.0 + 1.35 * shell_warmth;
+
+        self.blk = SomaBlock {
+            target_pedal_ratio,
+            target_aperture,
+            heritage_age,
+            craft_asym,
+            syahi_load,
+            whip_decay: (-1.0 / (0.0018 * sr)).exp(),
+            slap_decay: (-1.0 / (0.0022 * sr)).exp(),
+            brush_decay: (-1.0 / (0.0045 * sr)).exp(),
+            f_svf,
+            nonlin_amt: params.get(SOMA_BASE + SM_TENSION_NONLIN).clamp(0.0, 1.0),
+            burst_decay: (-inv_sr / 0.038).exp(),
+            cavity_coupling,
+            buzz_amt: params.get(SOMA_BASE + SM_BUZZ_AMOUNT).clamp(0.0, 1.0),
+            cavity_type_i,
+            cavity_vol_air,
+            port_tuning,
+            shell_warmth,
+            delay_samples,
+            half_delay,
+            waist_refl_coeff,
+            res_damp,
+            shell_res,
+            shell_omega,
+            shell_d,
+            top_gain,
+            port_gain,
+            shell_gain,
+            dir_gl: (0.5 * (1.0 - strike_pan)).sqrt(),
+            dir_gr: (0.5 * (1.0 + strike_pan)).sqrt(),
+            mode_gl,
+            mode_gr,
+            doub_gl,
+            doub_gr,
+            room_early: params.get(SOMA_BASE + SM_ROOM_EARLY).clamp(0.0, 1.0),
+            taps,
+            w_drive,
+            w_norm: w_drive.sqrt(),
+            hand_bits: u32::MAX,
+            aperture_pitch_scale: 1.0,
+            base_cav_damp: 0.0,
+        };
+    }
+
+    /// One output sample. Call `prepare_block` first in every block.
+    /// Which mic geometry this drum has, and its head radius (m) to size it.
+    pub fn mic_body(p: &Params) -> (u8, f32) {
+        let cavity = p.get(SOMA_BASE + SM_CAVITY_TYPE).round() as i32;
+        let radius = 0.075 + 0.38 * p.get(SOMA_BASE + SM_HEAD_DIAMETER).clamp(0.0, 1.0);
+        (if cavity == 5 { crate::micfield::BODY_FRAME_DRUM } else { crate::micfield::BODY_DRUM }, radius)
+    }
+
+    pub fn render_sample(&mut self, rng: &mut Rng) -> (f32, f32) {
+        self.pedal_ratio_smooth += (self.blk.target_pedal_ratio - self.pedal_ratio_smooth) * 0.008;
+        self.aperture_smooth += (self.blk.target_aperture - self.aperture_smooth) * 0.006;
+        let heritage_age = self.blk.heritage_age;
+        let craft_asym = self.blk.craft_asym;
+        let syahi_load = self.blk.syahi_load;
 
         // 2. Instantaneous membrane displacement & velocity under the striker footprint
         let mut head_disp_at_strike = 0.0f32;
@@ -919,27 +1143,13 @@ impl SomaVoice {
             self.whip_bp_z1 = flush_denormal(self.whip_bp_z1 + f_whip * hp);
             self.whip_bp_z2 = flush_denormal(self.whip_bp_z2 + f_whip * self.whip_bp_z1);
             whip_wave = (self.whip_bp_z1 * 0.85 + hp * 0.35) * self.whip_env * 0.45;
-            self.whip_env = flush_denormal(self.whip_env * (-1.0 / (0.0018 * self.sample_rate)).exp());
+            self.whip_env = flush_denormal(self.whip_env * self.blk.whip_decay);
         }
 
         let mut transient_force = 0.0f32;
         if self.slap_pop_env > 1e-5 || self.brush_env > 1e-5 {
             let white = rng.bipolar();
-            let base_slap_fc = match self.striker_type {
-                2 => 2350.0,
-                4 | 5 => 1950.0,
-                _ => 980.0,
-            };
-            let pitch_bias = (180.0 / self.base_freq_hz.max(40.0)).sqrt().clamp(0.72, 1.32);
-            let chamber_slap = match self.cached_cavity_type as i32 {
-                1 | 5 => 1.18,
-                4 => 0.72,
-                0 => 0.80,
-                _ => 1.00,
-            };
-            let hide_slap = if self.cached_skin_mat >= 4.5 { 1.16 } else if self.cached_skin_mat >= 3.5 { 0.78 } else { 1.0 };
-            let slap_fc = (base_slap_fc * chamber_slap * hide_slap / pitch_bias).clamp(480.0, 5200.0);
-            let f_svf = (TAU * slap_fc * self.inv_sr).min(0.78);
+            let f_svf = self.blk.f_svf;
             let hp = white - self.slap_bp_z2 - 0.42 * self.slap_bp_z1;
             self.slap_bp_z1 = flush_denormal(self.slap_bp_z1 + f_svf * hp);
             self.slap_bp_z2 = flush_denormal(self.slap_bp_z2 + f_svf * self.slap_bp_z1);
@@ -947,8 +1157,8 @@ impl SomaVoice {
             transient_force = self.slap_bp_z1 * self.slap_pop_env * 0.35
                 + white * self.brush_env * 0.12
                 + whip_wave * 0.65;
-            self.slap_pop_env = flush_denormal(self.slap_pop_env * (-1.0 / (0.0022 * self.sample_rate)).exp());
-            self.brush_env = flush_denormal(self.brush_env * (-1.0 / (0.0045 * self.sample_rate)).exp());
+            self.slap_pop_env = flush_denormal(self.slap_pop_env * self.blk.slap_decay);
+            self.brush_env = flush_denormal(self.brush_env * self.blk.brush_decay);
         }
 
         // 4. 2D Membrane Traveling-Wave Rim Reflection Waveguide
@@ -969,15 +1179,15 @@ impl SomaVoice {
         self.last_exciter_force = total_exciter_force;
 
         // 5. Physical Nonlinear Tension Pitch Glide
-        let nonlin_amt = params.get(SOMA_BASE + SM_TENSION_NONLIN).clamp(0.0, 1.0);
+        let nonlin_amt = self.blk.nonlin_amt;
         self.impact_tension_env = flush_denormal(self.impact_tension_env * self.impact_tension_decay);
-        self.radiation_burst_env = flush_denormal(self.radiation_burst_env * (-self.inv_sr / 0.038).exp());
+        self.radiation_burst_env = flush_denormal(self.radiation_burst_env * self.blk.burst_decay);
 
         let strain_stretch = (self.deflection_energy * 6.5).tanh() * 0.18 * nonlin_amt * (1.0 - 0.45 * syahi_load);
         let tension_stretch = 1.0 + self.impact_tension_env * 0.42 + strain_stretch;
 
         // 6. Coupled Cavity Adiabatic Air-Spring Stiffness
-        let cavity_coupling = params.get(SOMA_BASE + SM_CAVITY_COUPLING).clamp(0.0, 1.0);
+        let cavity_coupling = self.blk.cavity_coupling;
         let adiabatic_stiff = (1.0 + self.cavity_w * cavity_coupling * 0.035).clamp(0.88, 1.14);
 
         // 7. Domain II: Step all 16 2D Bessel Circular Membrane Eigenmodes + Full m >= 1 Dorsal-Spine Doublets
@@ -1035,9 +1245,8 @@ impl SomaVoice {
             rim_shear_force += v * mode_gain * 0.28;
 
             let rad = v * mode_gain;
-            let pan = self.mode_pan[k];
-            top_skin_l += rad * (0.5 * (1.0 - pan)).sqrt();
-            top_skin_r += rad * (0.5 * (1.0 + pan)).sqrt();
+            top_skin_l += rad * self.blk.mode_gl[k];
+            top_skin_r += rad * self.blk.mode_gr[k];
 
             // Orthogonal sin(m*theta) doublet for every non-axisymmetric mode (m >= 1)
             if MODE_M[k] >= 1 {
@@ -1052,9 +1261,8 @@ impl SomaVoice {
                 self.doublet_w[k] = dw;
 
                 let d_rad = dv * mode_gain * 0.45;
-                let d_pan = -pan;
-                top_skin_l += d_rad * (0.5 * (1.0 - d_pan)).sqrt();
-                top_skin_r += d_rad * (0.5 * (1.0 + d_pan)).sqrt();
+                top_skin_l += d_rad * self.blk.doub_gl[k];
+                top_skin_r += d_rad * self.blk.doub_gr[k];
             }
         }
 
@@ -1097,7 +1305,7 @@ impl SomaVoice {
         );
 
         // 8. Hunt-Crossley Unilateral Gut-Snare / Birimintingo Sega-Ring Chatter + High Sizzle
-        let buzz_amt = params.get(SOMA_BASE + SM_BUZZ_AMOUNT).clamp(0.0, 1.0);
+        let buzz_amt = self.blk.buzz_amt;
         let mut buzz_sig = 0.0f32;
         if buzz_amt > 0.005 {
             let skin_disp = self.mode_w[0] + 0.72 * self.mode_w[1] + 0.45 * self.mode_w[2];
@@ -1128,25 +1336,15 @@ impl SomaVoice {
         }
 
         // 9. Domain III: Bidirectional Air Column Waveguide + Chisel Allpass Diffusion + Dual-Aperture Udu Hand
-        let cavity_type_i = (params.get(SOMA_BASE + SM_CAVITY_TYPE).round() as i32).clamp(0, 5);
-        let cavity_vol = params.get(SOMA_BASE + SM_CAVITY_VOLUME).clamp(0.05, 1.0);
-        let port_tuning = params.get(SOMA_BASE + SM_PORT_TUNING).clamp(0.0, 1.0);
-        let shell_warmth = params.get(SOMA_BASE + SM_SHELL_WARMTH).clamp(0.0, 1.0);
-
-        let delay_samples = ((8.0 + 96.0 * cavity_vol) * (self.sample_rate / 48000.0))
-            .clamp(6.0, (AIR_WAVEGUIDE_LEN - 2) as f32) as usize;
-        let half_delay = (delay_samples / 2).max(3);
+        let cavity_type_i = self.blk.cavity_type_i;
+        let cavity_vol = self.blk.cavity_vol_air;
+        let port_tuning = self.blk.port_tuning;
+        let shell_warmth = self.blk.shell_warmth;
+        let delay_samples = self.blk.delay_samples;
+        let half_delay = self.blk.half_delay;
         let bot_idx = (self.air_write_idx + AIR_WAVEGUIDE_LEN - delay_samples) % AIR_WAVEGUIDE_LEN;
         let mid_idx = (self.air_write_idx + AIR_WAVEGUIDE_LEN - half_delay) % AIR_WAVEGUIDE_LEN;
-
-        let waist_refl_coeff = match cavity_type_i {
-            0 => 0.18,
-            1 => 0.46,
-            2 => -0.22,
-            3 => 0.52,
-            4 => -0.18,
-            _ => 0.0,
-        };
+        let waist_refl_coeff = self.blk.waist_refl_coeff;
 
         let down_at_mid = self.air_down[mid_idx];
         let down_at_bot = self.air_down[bot_idx];
@@ -1154,7 +1352,20 @@ impl SomaVoice {
 
         // Dual-aperture Udu / Ghatam / Goblet hand-occlusion lowers Helmholtz frequency f_H ~ sqrt(S_eff)
         let hand_occ = self.aperture_smooth;
-        let aperture_pitch_scale = (1.0 - 0.76 * hand_occ).max(0.24).sqrt();
+        if hand_occ.to_bits() != self.blk.hand_bits {
+            self.blk.hand_bits = hand_occ.to_bits();
+            self.blk.aperture_pitch_scale = (1.0 - 0.76 * hand_occ).max(0.24).sqrt();
+            let cav_t60 = match cavity_type_i {
+                0 => 0.55,
+                1 => 0.34 + 0.22 * hand_occ, // Partially cupped clay/goblet aperture blooms sub-bass sustain!
+                2 => 0.30 + 0.14 * hand_occ,
+                3 => 0.38,
+                4 => 0.62,
+                _ => 0.12,
+            };
+            self.blk.base_cav_damp = (-(6.907_755 / cav_t60) * self.inv_sr).exp();
+        }
+        let aperture_pitch_scale = self.blk.aperture_pitch_scale;
 
         let p_track = self.base_freq_hz * self.pedal_ratio_smooth;
         let cavity_res_hz = match cavity_type_i {
@@ -1167,15 +1378,7 @@ impl SomaVoice {
         } * aperture_pitch_scale;
 
         let omega_cav = (TAU * cavity_res_hz.min(nyquist_guard) * self.inv_sr).min(1.4);
-        let cav_t60 = match cavity_type_i {
-            0 => 0.55,
-            1 => 0.34 + 0.22 * hand_occ, // Partially cupped clay/goblet aperture blooms sub-bass sustain!
-            2 => 0.30 + 0.14 * hand_occ,
-            3 => 0.38,
-            4 => 0.62,
-            _ => 0.12,
-        };
-        let base_cav_damp = (-(6.907_755 / cav_t60) * self.inv_sr).exp();
+        let base_cav_damp = self.blk.base_cav_damp;
         let vortex_loss = (self.cavity_v.abs() * (0.0025 + 0.002 * craft_asym)).min(0.0045);
         let eff_cav_damp = (base_cav_damp - vortex_loss).max(0.985);
 
@@ -1188,8 +1391,7 @@ impl SomaVoice {
             let res_ratio = 0.82 + 0.36 * port_tuning;
             let res_hz = (inst_base_hz * res_ratio).clamp(30.0, nyquist_guard);
             let omega_res = (TAU * res_hz * self.inv_sr).min(1.5);
-            let res_t60 = if cavity_type_i == 4 { 0.68 } else { 0.42 };
-            let res_damp = (-(6.907_755 / res_t60) * self.inv_sr).exp();
+            let res_damp = self.blk.res_damp;
             self.res_head_v = flush_denormal(
                 (self.res_head_v - omega_res * self.res_head_w) * res_damp + down_at_bot * omega_res * 0.38,
             );
@@ -1228,35 +1430,15 @@ impl SomaVoice {
         self.air_write_idx = (self.air_write_idx + 1) % AIR_WAVEGUIDE_LEN;
 
         // 10. Domain IV: Seasoned Wood / Hammered Copper / Fired Clay Shell Wall Structural Modes
-        let shell_mat = (params.get(SOMA_BASE + SM_SHELL_MATERIAL).round() as i32).clamp(0, 4);
-        let shell_res = params.get(SOMA_BASE + SM_SHELL_RESONANCE).clamp(0.0, 1.0);
-        let (shell_freqs, base_shell_t60): ([f32; NUM_SHELL_MODES], f32) = match shell_mat {
-            0 => ([285.0, 640.0, 1380.0, 2650.0], 0.075),
-            1 => ([390.0, 980.0, 2240.0, 4200.0], 0.165),
-            2 => ([225.0, 520.0, 1140.0, 2280.0], 0.082),
-            3 => ([350.0, 890.0, 2120.0, 3950.0], 0.115),
-            _ => ([205.0, 480.0, 1060.0, 2380.0], 0.065),
-        };
-        // Seasoned aged hardwood/stave shells lose bound moisture (higher E_L/rho -> +4.5% modal pitch, +18% Q)
-        let wood_age_scale = if shell_mat == 0 || shell_mat == 2 || shell_mat == 4 {
-            1.0 + 0.045 * heritage_age
-        } else {
-            1.0
-        };
-        let shell_t60 = base_shell_t60 * (1.0 + 0.18 * heritage_age);
-
-        let size_scale = (1.35 - 0.65 * params.get(SOMA_BASE + SM_HEAD_DIAMETER).clamp(0.0, 1.0)) * wood_age_scale;
+        let shell_res = self.blk.shell_res;
         let shell_drive = (rim_shear_force * 0.55 + direct_piston_wave * 0.45 + self.cavity_v * 0.25) * shell_res;
         let mut shell_rad_l = 0.0f32;
         let mut shell_rad_r = 0.0f32;
 
         if shell_res > 0.005 {
             for s in 0..NUM_SHELL_MODES {
-                let craft_shell_det = 1.0 + craft_asym * 0.025 * ((s as f32) * 1.7 - 2.1).sin();
-                let f_s = (shell_freqs[s] * size_scale * craft_shell_det).min(nyquist_guard);
-                let omega_s = (TAU * f_s * self.inv_sr).min(1.75);
-                let mode_t60 = (shell_t60 / (1.0 + 0.55 * (s as f32))).max(0.012);
-                let mode_d = (-(6.907_755 / mode_t60) * self.inv_sr).exp();
+                let omega_s = self.blk.shell_omega[s];
+                let mode_d = self.blk.shell_d[s];
                 let mut sv = (self.shell_v[s] - omega_s * self.shell_w[s]) * mode_d + shell_drive * omega_s * 0.12;
                 let mut sw = self.shell_w[s] * mode_d + omega_s * sv;
                 sv = flush_denormal(sv);
@@ -1275,22 +1457,16 @@ impl SomaVoice {
         }
 
         // 11. Acoustic Radiation Field
-        let mic_persp = params.get(SOMA_BASE + SM_MIC_PERSPECTIVE).clamp(0.0, 1.0);
-        let top_gain = 1.15 - 0.38 * mic_persp;
-        let port_gain = if cavity_type_i == 0 {
-            0.12 * mic_persp * cavity_coupling
-        } else {
-            (0.45 + 0.95 * mic_persp) * (0.45 + 0.55 * cavity_coupling)
-        };
-        let shell_gain = (0.45 + 0.65 * mic_persp) * shell_res;
+        let top_gain = self.blk.top_gain;
+        let port_gain = self.blk.port_gain;
+        let shell_gain = self.blk.shell_gain;
 
         let direct_transient = direct_piston_wave * 0.65
             + whip_wave * 0.85
             + transient_force * 0.55
             + (near_rim_hit * 0.32 + far_rim_hit * 0.20);
-        let strike_pan = ((self.strike_angle - 0.5) * 2.0 * self.strike_pos * 0.55).clamp(-0.75, 0.75);
-        let dir_l = direct_transient * (0.5 * (1.0 - strike_pan)).sqrt();
-        let dir_r = direct_transient * (0.5 * (1.0 + strike_pan)).sqrt();
+        let dir_l = direct_transient * self.blk.dir_gl;
+        let dir_r = direct_transient * self.blk.dir_gr;
 
         let mut out_l = dir_l * top_gain
             + top_skin_l * top_gain * 0.52
@@ -1303,14 +1479,34 @@ impl SomaVoice {
             + shell_rad_r * shell_gain * 0.65
             + buzz_sig * 0.45;
 
-        let room_early = params.get(SOMA_BASE + SM_ROOM_EARLY).clamp(0.0, 1.0);
+        if self.mic_on {
+            // The same radiation, kept as parts (mono each: the mics make the stereo). The room
+            // here is skipped — the strip's room stands in for it. The chamber's warmth is one
+            // saturation on the sum, so the parts share its gain.
+            let dm = 0.5 * (self.blk.dir_gl + self.blk.dir_gr);
+            let mut t = [
+                direct_transient * dm * top_gain + 0.5 * (top_skin_l + top_skin_r) * top_gain * 0.52,
+                bottom_port_radiation * port_gain * 0.55,
+                0.5 * (shell_rad_l + shell_rad_r) * shell_gain * 0.65,
+                buzz_sig * 0.45,
+            ];
+            if self.blk.shell_warmth > 0.01 {
+                let m = t[0] + t[1] + t[2] + t[3];
+                let g = if m.abs() > 1e-9 { soft_clip(m * self.blk.w_drive) / self.blk.w_norm / m } else { self.blk.w_drive / self.blk.w_norm };
+                for x in t.iter_mut() { *x *= g; }
+            }
+            for (i, x) in t.iter().enumerate() {
+                let [x1, y1] = self.tap_dc[i];
+                let y = x - x1 + 0.996 * y1;
+                self.tap_dc[i] = [*x, flush_denormal(y)];
+                self.taps[i] = y * 1.45;
+            }
+        }
+
+        let room_early = self.blk.room_early;
         if room_early > 0.005 {
             // Decorrelated stereo early reflections (8.8 - 18.5 ms at 48 kHz) replacing 1 ms metallic comb.
-            let sr_s = (self.sample_rate / 48000.0).clamp(0.25, 1.05);
-            let t1_l = ((421.0 * sr_s) as usize).clamp(16, EARLY_ROOM_LEN - 2);
-            let t2_l = ((751.0 * sr_s) as usize).clamp(32, EARLY_ROOM_LEN - 2);
-            let t1_r = ((509.0 * sr_s) as usize).clamp(16, EARLY_ROOM_LEN - 2);
-            let t2_r = ((887.0 * sr_s) as usize).clamp(32, EARLY_ROOM_LEN - 2);
+            let [t1_l, t2_l, t1_r, t2_r] = self.blk.taps;
             let tap1_l = self.early_buf_l[(self.early_idx + EARLY_ROOM_LEN - t1_l) % EARLY_ROOM_LEN];
             let tap2_l = self.early_buf_r[(self.early_idx + EARLY_ROOM_LEN - t2_l) % EARLY_ROOM_LEN];
             let tap1_r = self.early_buf_r[(self.early_idx + EARLY_ROOM_LEN - t1_r) % EARLY_ROOM_LEN];
@@ -1326,9 +1522,9 @@ impl SomaVoice {
         }
 
         if shell_warmth > 0.01 {
-            let w_drive = 1.0 + 1.35 * shell_warmth;
-            out_l = soft_clip(out_l * w_drive) / w_drive.sqrt();
-            out_r = soft_clip(out_r * w_drive) / w_drive.sqrt();
+            let w_drive = self.blk.w_drive;
+            out_l = soft_clip(out_l * w_drive) / self.blk.w_norm;
+            out_r = soft_clip(out_r * w_drive) / self.blk.w_norm;
         }
 
         let dc_l = out_l - self.dc_x1_l + 0.996 * self.dc_y1_l;

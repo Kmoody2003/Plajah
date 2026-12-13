@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (vernon_police_base.glb, L=5.04m W=1.94m H=1.47m).",
   "wheels": {
-    "frontZ": 1.41,
-    "rearZ": -1.52,
-    "frontX": 0.708,
-    "rearX": 0.706,
-    "scale": 0.994,
-    "discardR": 0.367,
-    "centreY": 0.353,
-    "tyreR": 0.353,
-    "rimR": 0.227,
+    "frontZ": 1.35,
+    "rearZ": -1.38,
+    "frontX": 0.71,
+    "rearX": 0.72,
+    "scale": 1.042,
+    "discardR": 0.4,
+    "centreY": 0.37,
+    "tyreR": 0.37,
+    "rimR": 0.255,
     "style": "street"
   },
   "panels": {
@@ -232,5 +232,36 @@
     "grilleLoY": 0.312,
     "grilleHiY": 0.602,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.41,
+    "rearZ": -1.52,
+    "frontX": 0.708,
+    "rearX": 0.706,
+    "scale": 0.994,
+    "discardR": 0.367,
+    "centreY": 0.353,
+    "tyreR": 0.353,
+    "rimR": 0.227,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/vernon_police_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.046 profile error)"
 }

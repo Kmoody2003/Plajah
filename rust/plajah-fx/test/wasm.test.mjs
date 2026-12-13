@@ -14,21 +14,28 @@ const root = join(here, '..', '..', '..');
 const module = new WebAssembly.Module(readFileSync(join(root, 'services', 'melos', 'beats', 'engine', 'dsp', 'plajah_fx.wasm')));
 const rustFxTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'rustFx.ts'), 'utf8');
 const devicesTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'devices.ts'), 'utf8');
+// The Studio Collection's descriptors live in their own file (no create: — devices.ts adds it).
+const studioTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'studioGear.ts'), 'utf8');
 
 const ALL_KINDS = Object.fromEntries([...rustFxTs.match(/RUST_KINDS[^{]*\{([^}]*)\}/)[1].matchAll(/(\w+):\s*(\d+)/g)].map((m) => [m[1], +m[2]]));
 
 // mastering / spectra are master-bus devices outside the devices.ts catalog (fx/mastering.ts,
 // fx/spectraEq.ts); their parameter lists are checked on their own below.
 const MASTER_BUS = new Set(['mastering', 'spectra']);
-const KINDS = Object.fromEntries(Object.entries(ALL_KINDS).filter(([t]) => !MASTER_BUS.has(t)));
+// modular's descriptor is built from the ensemble library (instruments/modular/fxDevice.ts) and its
+// patch arrives as an upload; tests/choraModular.test.ts runs it through this wasm.
+const OUTSIDE = new Set(['modular']);
+const KINDS = Object.fromEntries(Object.entries(ALL_KINDS).filter(([t]) => !MASTER_BUS.has(t) && !OUTSIDE.has(t)));
 const masteringTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'mastering.ts'), 'utf8');
 const spectraTs = readFileSync(join(root, 'services', 'melos', 'beats', 'fx', 'spectraEq.ts'), 'utf8');
 
 /** Param keys of a TS descriptor, in order (parsed from DEVICES). */
 function tsParams(type) {
-  const start = devicesTs.indexOf(`type: '${type}', label:`);
+  const inStudio = studioTs.includes(`type: '${type}', label:`);
+  const src = inStudio ? studioTs : devicesTs;
+  const start = src.indexOf(`type: '${type}', label:`);
   assert.ok(start > 0, `no descriptor for ${type}`);
-  const block = devicesTs.slice(start, devicesTs.indexOf('create:', start));
+  const block = src.slice(start, src.indexOf(inStudio ? '\n  },' : 'create:', start));
   return [...block.matchAll(/\{ key: '(\w+)'.*?default: (-?[\d.]+)/g)].map((m) => ({ key: m[1], def: +m[2] }));
 }
 
@@ -238,5 +245,36 @@ test('amp rack: every amp model sounds and stays bounded', () => {
     let e = 0; for (let i = 12000; i < 24000; i++) e += outL[i] * outL[i];
     const rms = Math.sqrt(e / 12000);
     assert.ok(rms > 0.02 && rms < 4, `amp ${amp} rms ${rms}`);
+  }
+});
+
+test('tube amp: every circuit amp and cabinet sounds, bounded, through the shipped wasm', () => {
+  const spec = tsParams('tubeamp');
+  const at = (k) => spec.findIndex((p) => p.key === k);
+  const inL = sine(196, 24000, 0.3);
+  for (let amp = 0; amp <= 5; amp++) {
+    for (const cab of [0, 2, 5, 6]) {
+      const v = defaults('tubeamp');
+      v[at('amp')] = amp; v[at('cab')] = cab;
+      const { outL, outR } = process(KINDS.tubeamp, v, inL, inL);
+      let e = 0;
+      for (let i = 12000; i < outL.length; i++) {
+        assert.ok(Number.isFinite(outL[i]) && Math.abs(outL[i]) < 8 && Math.abs(outR[i]) < 8, `amp ${amp} cab ${cab} unbounded`);
+        e += outL[i] * outL[i];
+      }
+      const rms = Math.sqrt(e / 12000);
+      assert.ok(rms > 0.01 && rms < 2, `amp ${amp} cab ${cab}: rms ${rms}`);
+    }
+  }
+});
+
+test('pitch shifter moves a tone up an octave and a fifth', () => {
+  const spec = tsParams('pitch');
+  for (const [semis, f] of [[12, 880], [7, 440 * 2 ** (7 / 12)], [-12, 220]]) {
+    const v = defaults('pitch');
+    v[spec.findIndex((p) => p.key === 'semis')] = semis;
+    const x = sine(440, 48000, 0.5);
+    const { outL } = process(KINDS.pitch, v, x, x);
+    assert.ok(tone(outL, f, 9600) > 8 * tone(outL, 440, 9600), `${semis} st: ${tone(outL, f, 9600)} vs ${tone(outL, 440, 9600)}`);
   }
 });

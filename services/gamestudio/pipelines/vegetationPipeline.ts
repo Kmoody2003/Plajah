@@ -19,6 +19,14 @@ import {
   CF_WILLOW,
 } from '../../vegetation/catalog/cyberForest';
 import {
+  FOREST_ASH,
+  GREAT_LAKES_OAK,
+  NORDIC_SPRUCE,
+  PNW_DOUGLAS_FIR,
+  SILVER_BIRCH,
+  WESTERN_CEDAR,
+} from '../../vegetation/catalog/photorealForest';
+import {
   PREFAB_MANIFEST_KIND,
   PREFAB_MANIFEST_VERSION,
   validatePrefabBudget,
@@ -105,16 +113,23 @@ export const VEGETATION_SPECIES_CATALOG: Record<string, BiomeSpeciesEntry> = {
   'cf-great-oak': { biome: 'fable-forest', species: CF_GREAT_OAK, leafSssTintHex: 0x2f8a78, barkMaterial: 'bark', normalBlend: 0.85, impostorDistanceM: 220 },
   'cf-platform-oak': { biome: 'fable-forest', species: CF_PLATFORM_OAK, leafSssTintHex: 0x2f8a78, barkMaterial: 'bark', normalBlend: 0.82, impostorDistanceM: 180 },
 
+  // ── Photoreal Botanical Pacific-NW & Great-Lakes species (`services/vegetation/catalog/photorealForest.ts`) ──
+  'pnw-douglas-fir': { biome: 'fable-forest', species: PNW_DOUGLAS_FIR, leafSssTintHex: 0x6f8d3c, barkMaterial: 'bark', normalBlend: 0.55, impostorDistanceM: 185 },
+  'western-cedar': { biome: 'coastal', species: WESTERN_CEDAR, leafSssTintHex: 0x769040, barkMaterial: 'bark', normalBlend: 0.58, impostorDistanceM: 175 },
+  'great-lakes-oak': { biome: 'fable-forest', species: GREAT_LAKES_OAK, leafSssTintHex: 0x8ea442, barkMaterial: 'bark', normalBlend: 0.72, impostorDistanceM: 160 },
+  'silver-birch': { biome: 'fable-forest', species: SILVER_BIRCH, leafSssTintHex: 0xaab446, barkMaterial: 'bark', normalBlend: 0.72, impostorDistanceM: 150 },
+  'forest-ash': { biome: 'fable-forest', species: FOREST_ASH, leafSssTintHex: 0x8ca244, barkMaterial: 'bark', normalBlend: 0.74, impostorDistanceM: 165 },
+
   // ── Multi-biome expansion for Fable, Ravencrest, Era Clash, Apex, Kith & Creators ──
   'fable-ancient-oak': {
     biome: 'fable-forest',
     species: mkSpecies('fable-ancient-oak', 'Fable Ancient Oak', 14.5, 0.34, 0.68, 2.3, 0.2, 0.35, 0.25, 0x3b2f26, 0x2f5e2e),
-    leafSssTintHex: 0x7cb342, barkMaterial: 'bark', normalBlend: 0.82, impostorDistanceM: 140,
+    leafSssTintHex: 0x7cb342, barkMaterial: 'bark', normalBlend: 0.76, impostorDistanceM: 140,
   },
   'nordic-spruce': {
     biome: 'glacial',
-    species: mkSpecies('nordic-spruce', 'Nordic Glacial Spruce', 18.0, 0.18, 0.42, 1.7, 0.05, 0.1, -0.35, 0x2b2826, 0x1e463b),
-    leafSssTintHex: 0x4db6ac, barkMaterial: 'bark', normalBlend: 0.75, impostorDistanceM: 155,
+    species: NORDIC_SPRUCE,
+    leafSssTintHex: 0x5c8044, barkMaterial: 'bark', normalBlend: 0.55, impostorDistanceM: 175,
   },
   'marsh-cypress': {
     biome: 'marsh',
@@ -138,8 +153,8 @@ export const VEGETATION_SPECIES_CATALOG: Record<string, BiomeSpeciesEntry> = {
   },
   'coastal-windswept-cedar': {
     biome: 'coastal',
-    species: mkSpecies('coastal-windswept-cedar', 'Coastal Windswept Cedar', 10.5, 0.32, 0.48, 2.2, 0.3, 0.62, -0.1, 0x4a3529, 0x2b5842),
-    leafSssTintHex: 0x66bb6a, barkMaterial: 'bark', normalBlend: 0.78, impostorDistanceM: 125,
+    species: WESTERN_CEDAR,
+    leafSssTintHex: 0x769040, barkMaterial: 'bark', normalBlend: 0.58, impostorDistanceM: 165,
   },
   'autumn-maple': {
     biome: 'autumn',

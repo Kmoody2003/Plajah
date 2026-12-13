@@ -37,6 +37,8 @@ export interface PulseRemixTicket {
   ephemeralSalt?: number;
   /** The taste snapshot day the player composed with (services/pulse/taste.ts), if any. */
   tasteDay?: string;
+  /** What the screen had heard in its recent moments when it composed the song (steers the moment). */
+  recentMoments?: { forms: string[]; voices: string[] };
 }
 
 export interface PulseSongWindow {
@@ -75,6 +77,14 @@ export function parseRemixTicket(raw: unknown): PulseRemixTicket | null {
     if (!isTasteDay(r.tasteDay) || r.tasteDay !== tasteDayOf(hourMs + Math.round((planSet(hourMs).tracks[index]?.startSec ?? 0) * 1000))) return null;
     t.tasteDay = r.tasteDay;
   }
+  if (r.recentMoments !== undefined && r.recentMoments !== null) {
+    const m = r.recentMoments as Record<string, unknown>;
+    const list = (x: unknown): string[] | null =>
+      Array.isArray(x) && x.length <= 8 && x.every((v) => typeof v === 'string' && v.length <= 80) ? (x as string[]) : null;
+    const forms = list(m?.forms), voices = list(m?.voices);
+    if (!forms || !voices) return null;
+    t.recentMoments = { forms: [...forms], voices: [...voices] };
+  }
   return t;
 }
 
@@ -101,7 +111,7 @@ export function checkRemixWindow(ticket: Pick<PulseRemixTicket, 'hourMs' | 'inde
 export function rebuildPulseSong(ticket: PulseRemixTicket, plan: TrackPlan, taste?: PulseTaste | null): PulseTrack {
   const personal = ticket.deviceSeed !== undefined;
   return generatePulseTrack(plan, personal
-    ? { deviceSeed: ticket.deviceSeed, enableUniqueSection: true, ephemeralSalt: ticket.ephemeralSalt, unrepeatable: true, taste }
+    ? { deviceSeed: ticket.deviceSeed, enableUniqueSection: true, ephemeralSalt: ticket.ephemeralSalt, unrepeatable: true, taste, recentMoments: ticket.recentMoments }
     : { taste });
 }
 
@@ -147,6 +157,10 @@ export function buildPulseRemixProject(
     playedAtMs: ticket.hourMs + Math.round(plan.startSec * 1000),
     claimedAtMs,
   };
+  // The project keeps who made it (council, guests) and which airing it was claimed from.
+  if (doc.channelOrigin) {
+    doc.channelOrigin = { ...doc.channelOrigin, hourMs: origin.hourMs, index: origin.index, playedAtMs: origin.playedAtMs, claimedAtMs };
+  }
   return { doc, origin, track };
 }
 

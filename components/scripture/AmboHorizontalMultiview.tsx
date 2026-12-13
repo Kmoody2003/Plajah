@@ -12,9 +12,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown, ChevronUp, MonitorPlay, Radio, Clock, Play, Eye,
   Volume2, VolumeX, Wifi, Tv, Layers, Maximize2, Sparkles, Check,
-  Laptop, Tablet, Smartphone, Music, Film, Zap, ExternalLink, Power, RefreshCw } from 'lucide-react';
+  Laptop, Tablet, Smartphone, Music, Film, Zap, ExternalLink, Power, RefreshCw, X } from 'lucide-react';
 import { type LiveStack, type Slide } from '../../services/ambo/showModel';
 import { LayerRenderer } from '../../services/ambo/layerRenderer';
+import { AmboRenderMeter } from './AmboRenderMeter';
 import { getProgramBusCanvas, subscribeProgramBusFollower } from '../../services/ambo/programBus';
 import { useContextMenu } from '../ui/ContextMenu';
 import { type AmboOutput, type ProgramTake } from '../../services/ambo/outputRouter';
@@ -267,7 +268,7 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
   // in the multiview whether it's expanded or collapsed (they used to live in
   // their own side panel).
   const outputToggles = outputs.length > 0 && onToggleOutput ? (
-            <div className="flex items-center gap-1 pr-2 mr-1 border-r border-white/10">
+            <div className="flex items-center gap-1 pr-2 mr-1 border-r border-white/10 w-max">
               <span className="text-[8.5px] font-extrabold uppercase tracking-wider text-white/35">Outputs</span>
               {outputs.map(out => (
                 <button
@@ -351,10 +352,12 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
             )}
             <span className="text-white/30">·</span>
             <MultiviewClock elapsedSec={elapsedSec} getElapsedSec={getElapsedSec} variant="collapsed" />
+            <span className="text-white/30">·</span>
+            <AmboRenderMeter compact />
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           {isPartyActive && (
             <button
               onClick={onToggleMasterSync}
@@ -369,15 +372,22 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
             </button>
           )}
 
-          {outputToggles}
-          <span className="font-mono text-[9px] text-white/40">
+          {outputToggles && (
+            <div
+              className="min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]"
+              onWheel={e => { if (e.deltaY && !e.shiftKey) e.currentTarget.scrollLeft += e.deltaY; }}
+            >
+              {outputToggles}
+            </div>
+          )}
+          <span className="font-mono text-[9px] text-white/40 flex-none whitespace-nowrap">
             {activeScreensCount > 0 ? `${activeScreensCount} Output(s) Live` : 'Multiview Ready'}
           </span>
           <button
             onClick={onToggleCollapse}
-            className="px-2 py-0.5 rounded text-[10px] font-medium text-white/60 hover:text-white hover:bg-white/10 transition-colors"
+            className="px-2 py-0.5 rounded text-[10px] font-medium text-white/60 hover:text-white hover:bg-white/10 transition-colors flex-none whitespace-nowrap"
           >
-            Show Tiles
+            Open Multiview
           </button>
         </div>
       </div>
@@ -395,14 +405,26 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
     >
       {/* Multiview Bar Header */}
       <div
-        className="flex items-center justify-between px-3 py-1 border-b flex-none"
+        className="flex items-center justify-between gap-2 px-3 py-1 border-b flex-none min-w-0"
         style={{ borderColor: 'rgba(255,255,255,0.06)' }}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-none">
+          {/* Close sits FIRST so no number of output chips can push it off-screen. Closing brings
+              back the side Program + Preview viewers. */}
+          <button
+            onClick={onToggleCollapse}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] font-extrabold uppercase tracking-wide text-[#04222a] bg-[#00DAF3] hover:brightness-110 active:scale-95 transition-all shadow-md shadow-[#00DAF3]/25"
+            title="Close the multiview and bring back the side Program and Preview viewers"
+            aria-label="Close multiview"
+          >
+            <X size={12} strokeWidth={3} />
+            <span>Close Multiview</span>
+          </button>
           <span className="text-[10.5px] font-extrabold tracking-wider uppercase flex items-center gap-1.5 text-white/80">
             <Radio size={12} className="text-[#00DAF3]" />
             Multiview
           </span>
+          <AmboRenderMeter />
 
           {/* View Mode Switcher: Broadcast Busses vs Party Devices */}
           <div className="flex items-center bg-black/40 rounded-lg p-0.5 border border-white/10 text-[9.5px]">
@@ -468,12 +490,21 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          {outputToggles}
+        <div className="flex items-center gap-2 min-w-0">
+          {/* Many outputs: the chips scroll sideways (wheel or drag the thin bar) instead of
+              pushing the buttons after them out of view. */}
+          {outputToggles && (
+            <div
+              className="min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]"
+              onWheel={e => { if (e.deltaY && !e.shiftKey) e.currentTarget.scrollLeft += e.deltaY; }}
+            >
+              {outputToggles}
+            </div>
+          )}
           {onOpenPartyModal && (
             <button
               onClick={onOpenPartyModal}
-              className="px-2 py-0.5 rounded text-[10px] font-bold text-white/80 bg-white/5 hover:bg-white/10 border border-white/10 transition-all flex items-center gap-1"
+              className="px-2 py-0.5 rounded text-[10px] font-bold text-white/80 bg-white/5 hover:bg-white/10 border border-white/10 transition-all flex items-center gap-1 flex-none whitespace-nowrap"
             >
               <Tv size={11} />
               <span>Event Mesh</span>
@@ -483,7 +514,7 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
           {onTakePreview && (
             <button
               onClick={onTakePreview}
-              className="px-2.5 py-0.5 rounded text-[10px] font-bold text-[#04222a] bg-[#00DAF3] hover:brightness-110 active:scale-95 transition-all flex items-center gap-1"
+              className="px-2.5 py-0.5 rounded text-[10px] font-bold text-[#04222a] bg-[#00DAF3] hover:brightness-110 active:scale-95 transition-all flex items-center gap-1 flex-none whitespace-nowrap"
               title="Cut Preview to Program Out"
             >
               <Play size={10} fill="#04222a" />
@@ -492,8 +523,8 @@ export const AmboHorizontalMultiview: React.FC<AmboHorizontalMultiviewProps> = (
           )}
           <button
             onClick={onToggleCollapse}
-            className="p-1 rounded text-white/50 hover:text-white hover:bg-white/10 transition-colors"
-            title="Collapse Multiview"
+            className="p-1 rounded text-white/50 hover:text-white hover:bg-white/10 transition-colors flex-none"
+            title="Close Multiview (bring back the side Program and Preview)"
           >
             <ChevronDown size={14} />
           </button>

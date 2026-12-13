@@ -9,6 +9,10 @@ import { textureTier } from './materials';
 import { bakeMove, MOVES } from './fightClips';
 import { addPonytail, type Ponytail } from './hair';
 import { forgeRig, findForgeExtras, type ForgeRig } from '../../../../playkit/character/forgeRig';
+import { asNodeMaterial } from '../../../../playkit/character/dqSkinning';
+import { addFaceCoords, livingSkinMaterial } from '../../../../playkit/character/livingSkin';
+import { FaceDriver } from '../../../../playkit/avatar/faceDriver';
+import { fromFacs } from '../../../../playkit/head/faceRig';
 
 // Jack: the Tripo/Meshy image-to-3D build (default — the user's pick; its texture's stray
 // back-of-head face is painted out by scripts/ravencrest/fixJackHead.py). Meta Muse's contract
@@ -65,8 +69,15 @@ export interface Character {
   hair?: Ponytail;
   /** Katana markers (trail sampling) and its steel (power glow). */
   blade: { base: THREE.Object3D; tip: THREE.Object3D; steel: THREE.MeshStandardNodeMaterial } | null;
+  /** A Forge head's living face (blinks, expressions, the skin's wrinkles and blood): faceDriver.ts. */
+  face?: FaceDriver;
   /** Character Forge rig (springs, correctives, twist, grips), when the model was built in the Forge. */
   forge?: ForgeRig;
+  /** Foot plant: while `on` (on the ground, not rolling), a foot the motion sets down stays where it landed
+   *  in the world (two-bone leg IK) until the body moves off it, then steps; `ground` is the floor height. */
+  footLock?: { on: boolean; ground: number };
+  /** A blow taken: the chest and neck snap away from `from` (world point) and spring back; 0…1. */
+  hurt?(from: THREE.Vector3, amount: number): void;
 }
 
 /** Bone-name match, ignoring Mixamo prefixes and GLTFLoader's de-duplication suffix (_1, _2…). */
@@ -274,7 +285,8 @@ const glbCache = new Map<string, Promise<{ scene: THREE.Group; animations: THREE
 /** Shared GLB loads (Jack, the monsters and the cast all draw clips from the grindhouse file). */
 const GPU_PACKED = /^\/games\/ravencrest\/assets\/(characters\/(?!muse\/)|vehicles\/|creatures\/)[^?]*\.glb$/;
 /** Models with a `.web.glb` twin, made by scripts/games/packGlb.mjs (meshopt + WebP; nodes, names and extras kept). */
-const WEB_PACKED = new Set(['/games/era-clash/3d/assets/characters/samurai_v3.glb']);
+const WEB_PACKED = new Set(['samurai_v3', 'chen', 'roland', 'wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand']
+  .map((n) => `/games/era-clash/3d/assets/characters/${n}.glb`));
 /** The model in use as the hero keeps its full-size maps on every tier (the camera lives at Haru's shoulder);
  *  prefetchHero/loadJack register it before its parse. Sota's samurai.glb is the old Haru and an NPC now. */
 const HERO_URLS = new Set<string>();
@@ -381,6 +393,19 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       m.castShadow = true;
       m.receiveShadow = true;
       m.frustumCulled = false;
+      // a Forge body's materials become node materials now, before anything keeps a reference to them (the blade's
+      // steel below): its skinning and skin shading are node-built (dqSkinning.ts), and three would otherwise convert
+      // them out of sight at draw time
+      if (forged) m.material = Array.isArray(m.material) ? m.material.map(asNodeMaterial) : asNodeMaterial(m.material);
+      // the face's skin: expression wrinkles, blood, light through the ears (livingSkin.ts), placed by the head's landmarks
+      if (forged && !Array.isArray(m.material) && m.material.name === 'face_painted') {
+        let n: THREE.Object3D | null = m; while (n && !n.userData.face?.landmarks) n = n.parent;
+        const marks = n?.userData.face?.landmarks as number[] | undefined;
+        if (marks) m.material = livingSkinMaterial(m.material, addFaceCoords(m.geometry, marks));
+      }
+      // strand cards: alpha to coverage, so the MSAA resolve fades each strand's edge instead of a hard cut-off
+      // (glTF's MASK can't say so; the forest's cards do the same)
+      for (const hm of [m.material].flat() as THREE.Material[]) if (hm.name === 'hairCards' && hm.alphaTest > 0) { hm.alphaToCoverage = true; hm.needsUpdate = true; }
       if (forged) return;
       const mat = m.material as THREE.MeshStandardMaterial;
       // Generated albedo has some baked light; keep it matte and slightly cooler like the sheet.
@@ -455,6 +480,13 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
 
   const mixer = new THREE.AnimationMixer(model);
   const forge = forged ? forgeRig(model) ?? undefined : undefined;
+  // a living face: blinks, the eyes' small jumps, and the fight in it (faceDriver.ts → the ARKit shapes, livingSkin.ts)
+  const faceMeshes: THREE.Mesh[] = [];
+  if (forged) model.traverse((o) => { const fm = o as THREE.Mesh; if (fm.isMesh && fm.morphTargetDictionary?.eyeBlinkLeft !== undefined) faceMeshes.push(fm); });
+  const face = faceMeshes.length ? new FaceDriver(model as unknown as never, () => faceMeshes as never) : undefined;
+  // set: the grimace of a blow (brows down, lids tight, lips pressed, a hint of sneer); effort from the run
+  const STRIKE = fromFacs({ AU4: 0.85, AU7: 0.7, AU24: 0.6, AU9: 0.25, AU17: 0.3 });
+  let runShare = 0, lastStrike = 0;
   const actions = Object.fromEntries(Object.entries(clips).map(([k, c]) => [k, mixer.clipAction(c)])) as Record<keyof typeof clips, THREE.AnimationAction>;
   const oneShots = Object.fromEntries(Object.entries(moves).map(([k, c]) => {
     const a = mixer.clipAction(c);
@@ -468,7 +500,7 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
   actions.idle.setEffectiveWeight(1);
   const w = { idle: 1, walk: 0, run: 0 };
   let manual: keyof typeof clips | null = null;
-  let acting: { name: CombatMove | string; t: number; dur: number; a: THREE.AnimationAction; fadeIn: number; hitT: number; post: number } | null = null;
+  let acting: { name: CombatMove | string; t: number; dur: number; a: THREE.AnimationAction; fadeIn: number; hitT: number; post: number; cut?: { t: number; w: number } } | null = null;
   /** The blow being cut away from when a new one starts: it fades out over a few frames instead of popping. */
   let leaving: { a: THREE.AnimationAction; w: number } | null = null;
   /**
@@ -573,16 +605,19 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     if (!chained || !exRef) exRef = exPlain.map((q) => q.clone());
     const kind = String(name).split('_')[0];
     exGain = EX_GAIN[kind] ?? 1.3; exLegs = kind === 'kick';
-    acting = { name, t: 0, dur, a, fadeIn: chained ? 0.035 : 0.06, hitT, post: speed };
+    // a chained blow cross-fades out of the last one over ~70 ms (it used to pop in over 35 ms)
+    acting = { name, t: 0, dur, a, fadeIn: chained ? 0.07 : 0.08, hitT, post: speed };
     return acting.dur;
   };
-  const cancel = () => { if (acting) { acting.dur = Math.min(acting.dur, acting.t + 0.1); } };
+  // a cut blow lets go from the weight it has, over 160 ms (it used to drop to half in one frame)
+  const cancel = () => { if (acting && !acting.cut) { acting.cut = { t: acting.t, w: acting.a.getEffectiveWeight() }; acting.dur = Math.min(acting.dur, acting.t + 0.16); } };
   const setLocomotion = (speed: number, walkSpeed: number, runSpeed: number) => {
     manual = null;
     let ti = 0, tw = 0, tr = 0;
     if (speed <= walkSpeed) { tw = THREE.MathUtils.smoothstep(speed, 0.05, walkSpeed); ti = 1 - tw; }
     else { tr = THREE.MathUtils.smoothstep(speed, walkSpeed, runSpeed); tw = 1 - tr; }
     const k = 0.2; // weight smoothing per frame
+    runShare = tr;
     w.idle += (ti - w.idle) * k; w.walk += (tw - w.walk) * k; w.run += (tr - w.run) * k;
     // Natural clip speeds (Soldier rig): walk ≈1.45 m/s, run ≈4.3 m/s.
     const walkRate = THREE.MathUtils.clamp(speed / 1.45, 0.7, 1.6);
@@ -594,6 +629,90 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       actions.run.time = ph * clips.run.duration;
     }
   };
+  // ── Foot plant (two-bone leg IK, after every other layer): a foot the motion sets down near the floor is pinned at
+  //    the spot it landed while the body lunges, turns and sways over it; past 0.3 m of stretch, or once the motion
+  //    lifts it, it lets go and glides back onto the clip (a step). Haru only, two solves a frame. ──
+  const legs = (['Left', 'Right'] as const).map((sd) => ({ up: findBone(model, `${sd}UpLeg`), knee: findBone(model, `${sd}Leg`), foot: findBone(model, `${sd}Foot`), lock: new THREE.Vector3(), locked: false, w: 0, yaw: 0 }))
+    .filter((l) => l.up && l.knee && l.foot) as { up: THREE.Bone; knee: THREE.Bone; foot: THREE.Bone; lock: THREE.Vector3; locked: boolean; w: number; yaw: number }[];
+  const footLock = { on: false, ground: 0 };
+  let plantH = -1;
+  const _iA = new THREE.Vector3(), _iB = new THREE.Vector3(), _iC = new THREE.Vector3(), _iT = new THREE.Vector3(), _iU = new THREE.Vector3(), _iP = new THREE.Vector3();
+  const _iQf = new THREE.Quaternion(), _iQ = new THREE.Quaternion(), _iQp = new THREE.Quaternion(), _iQw = new THREE.Quaternion(), _iE = new THREE.Euler();
+  const turnBone = (b: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) => {
+    if (from.lengthSq() < 1e-8 || to.lengthSq() < 1e-8) return;
+    _iQ.setFromUnitVectors(from.normalize(), to.normalize());
+    b.getWorldQuaternion(_iQw); b.parent!.getWorldQuaternion(_iQp);
+    b.quaternion.copy(_iQp.invert().multiply(_iQ.multiply(_iQw)));
+    b.updateMatrixWorld(true);
+  };
+  const plant = (dt: number) => {
+    if (legs.length !== 2) return;
+    root.getWorldQuaternion(_iQw); _iE.setFromQuaternion(_iQw, 'YXZ');
+    const yaw = _iE.y;
+    model.updateMatrixWorld(true);
+    // the floor-contact height of a foot bone, learnt standing still
+    if (footLock.on && !acting && w.idle > 0.9) {
+      const h = Math.min(legs[0].foot.getWorldPosition(_iC).y, legs[1].foot.getWorldPosition(_iA).y) - footLock.ground;
+      if (h > 0.01 && h < 0.25) plantH = plantH < 0 ? h : plantH + (h - plantH) * 0.1;
+    }
+    if (plantH < 0) return;
+    for (const l of legs) {
+      l.foot.getWorldPosition(_iC);
+      const planted = footLock.on && _iC.y - footLock.ground < plantH + 0.07;
+      if (planted && !l.locked && l.w < 0.02) { l.locked = true; l.lock.copy(_iC); l.yaw = yaw; }
+      if (l.locked) {
+        const dy = Math.abs(Math.atan2(Math.sin(yaw - l.yaw), Math.cos(yaw - l.yaw)));
+        if (!planted || Math.hypot(_iC.x - l.lock.x, _iC.z - l.lock.z) > 0.3 || dy > 0.7) l.locked = false;
+      }
+      l.w = THREE.MathUtils.clamp(l.w + (l.locked ? dt / 0.05 : -dt / 0.12), 0, 1);
+      if (l.w <= 0.001) continue;
+      exDirty = true;   // undone before the next mixer pass like the other layers
+      _iT.set(l.lock.x, _iC.y, l.lock.z).lerp(_iC, 1 - l.w);
+      l.foot.getWorldQuaternion(_iQf);
+      l.up.getWorldPosition(_iA); l.knee.getWorldPosition(_iB);
+      const a = _iA.distanceTo(_iB), b = _iB.distanceTo(_iC);
+      _iU.copy(_iT).sub(_iA);
+      const d = THREE.MathUtils.clamp(_iU.length(), Math.abs(a - b) + 1e-3, (a + b) * 0.999);
+      _iU.normalize();
+      // the knee keeps the way the motion bent it
+      _iP.copy(_iB).sub(_iA); _iP.addScaledVector(_iU, -_iP.dot(_iU));
+      if (_iP.lengthSq() < 1e-6) _iP.set(Math.sin(yaw), 0, Math.cos(yaw)); _iP.normalize();
+      const cosA = THREE.MathUtils.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+      const J = _iP.multiplyScalar(a * Math.sqrt(1 - cosA * cosA)).addScaledVector(_iU, a * cosA).add(_iA);
+      turnBone(l.up, _iB.clone().sub(_iA), J.clone().sub(_iA));
+      l.knee.getWorldPosition(_iB); l.foot.getWorldPosition(_iC);
+      turnBone(l.knee, _iC.clone().sub(_iB), _iU.multiplyScalar(d).add(_iA).sub(_iB));
+      // the foot keeps its own world turn (no ankle twist off the IK)
+      l.foot.parent!.getWorldQuaternion(_iQp);
+      l.foot.quaternion.copy(_iQp.invert().multiply(_iQf));
+      l.foot.updateMatrixWorld(true);
+    }
+  };
+  // ── A blow taken: a damped spring tips the chest and neck away from it (the clip underneath carries on) ──
+  const hurtBones = ['Spine', 'Spine1', 'Spine2', 'Neck'].map((n) => findBone(model, n)).filter(Boolean) as THREE.Bone[];
+  const HURT_W = [0.25, 0.3, 0.3, 0.15];
+  const hurtS = { a: 0, v: 0, axis: new THREE.Vector3(1, 0, 0) };
+  const hurt = (from: THREE.Vector3, amount: number) => {
+    root.getWorldPosition(_iA);
+    const away = _iA.sub(from).setY(0);
+    if (away.lengthSq() < 1e-6) return;
+    hurtS.axis.set(0, 1, 0).cross(away.normalize());
+    hurtS.v += 9 + 9 * THREE.MathUtils.clamp(amount, 0, 1);
+  };
+  const applyHurt = (dt: number) => {
+    const f = hurtS;
+    if (Math.abs(f.a) < 1e-3 && Math.abs(f.v) < 1e-2) { f.a = 0; f.v = 0; return; }
+    const h = Math.min(dt, 1 / 60);
+    for (let t = 0; t < dt; t += h) { const s2 = Math.min(h, dt - t); f.v += (-170 * f.a - 14 * f.v) * s2; f.a += f.v * s2; }
+    f.a = THREE.MathUtils.clamp(f.a, -0.55, 0.55);
+    exDirty = true;
+    for (let i = 0; i < hurtBones.length; i++) {
+      const b = hurtBones[i]; if (!b.parent) continue;
+      b.parent.getWorldQuaternion(_iQp);
+      _iQ.setFromAxisAngle(f.axis, f.a * HURT_W[i]);
+      b.quaternion.premultiply(_iQp.clone().invert().multiply(_iQ).multiply(_iQp));
+    }
+  };
   const origUpdate = mixer.update.bind(mixer);
   mixer.update = (dt: number) => {
     // A one-shot fades in over 80 ms and out over its last 180 ms; locomotion fills the rest.
@@ -602,13 +721,14 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       acting.t += dt;
       if (acting.hitT && acting.t >= acting.hitT) { acting.a.setEffectiveTimeScale(acting.post); acting.hitT = 0; }
       // the tail blends back over 220 ms: the follow-through finishes before the stance returns
-      ow = THREE.MathUtils.clamp(Math.min(acting.t / acting.fadeIn, (acting.dur - acting.t) / 0.22), 0, 1);
+      ow = acting.cut ? acting.cut.w * THREE.MathUtils.clamp(1 - (acting.t - acting.cut.t) / 0.16, 0, 1)
+        : THREE.MathUtils.clamp(Math.min(acting.t / acting.fadeIn, (acting.dur - acting.t) / 0.22), 0, 1);
       acting.a.setEffectiveWeight(ow);
       if (acting.t >= acting.dur) { acting.a.stop(); acting = null; ow = 0; }
     }
     let lw = 0;
     if (leaving) {
-      leaving.w -= dt / 0.07;
+      leaving.w -= dt / 0.1;
       if (leaving.w <= 0 || (acting && leaving.a === acting.a)) { if (!acting || leaving.a !== acting.a) leaving.a.stop(); leaving = null; }
       else { lw = Math.min(leaving.w, 1 - ow); leaving.a.setEffectiveWeight(lw); }
     }
@@ -642,12 +762,21 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
         q.copy(ref).multiply(_exD);
       }
     } else if (!acting) exRef = null;
+    if (!manual) { applyHurt(dt); plant(dt); }
     hair?.update(dt);
+    if (face) {
+      // the strike's grimace is laid over whatever else the face was asked (only while one runs, and once to let go)
+      const strike = acting ? Math.min(1, ow * 1.4) : 0;
+      if (strike > 0 || lastStrike > 0) for (const [ch, v] of Object.entries(STRIKE)) face.expression[ch] = v * strike;
+      lastStrike = strike;
+      face.exertion = Math.min(1, 0.45 * runShare + 0.5 * strike);
+      face.update(dt);
+    }
     forge?.update(dt);
     return r;
   };
   return {
-    root, mixer, play, setLocomotion, act, cancel, hand, blade, hair, hero, addMove, model, forge,
+    root, mixer, play, setLocomotion, act, cancel, hand, blade, hair, hero, addMove, model, forge, face, footLock, hurt,
     get acting() { return acting ? { name: acting.name, t: acting.t, dur: acting.dur } : null; },
   };
 }

@@ -1,0 +1,9 @@
+[package]
+name = "plajah-modular"
+version = "0.1.0"
+edition = "2024"
+description = "Chora Modular: the patch-graph runtime behind ensembles (docs/chora-modular-spec.md). One compiled graph per instrument or FX insert, run inside plajah-audio (instruments) and plajah-fx (inserts, sends, master). No dependencies; the hosts own the ABI."
+license = "UNLICENSED"
+
+[lib]
+crate-type = ["rlib"]

@@ -11,12 +11,13 @@ import type { ArrangeTrack, GrooveDoc, PadConfig, TimelineClip } from '../groove
 import { newGrooveDoc, evaluateNoteMpeAtProgress } from '../grooveDoc';
 import { buildGraph, type BeatsGraph } from './graph';
 import { VoiceBank, type StepMods } from './voices';
-import { openNativeTrack } from './nativeStream';
+import { openNativeTrack, nativeEngineEnabled } from './nativeStream';
+import { openWorkerTrack, poolFor } from './renderPool';
 import { StepScheduler, type PlayMode, LOOKAHEAD_SEC } from './scheduler';
 import { startAudioClipSource } from './clips';
 import { MeterMap, TempoMap } from '../tempoMap';
 import { AutomationPlayer, applyMessage } from './automationPlayer';
-import { Instrument } from './InstrumentHost';
+import { Instrument, getModule, DSP_ABI_VERSION } from './InstrumentHost';
 import { InstrumentLoader, prepareUnmutedTracks } from './instrumentLoader';
 import type { ArrangeTrack as ATrack, NoteEvent } from '../grooveDoc';
 import { ModulationPlayer } from './modulationPlayer';
@@ -32,6 +33,7 @@ import { deserializeKeraProgram, type SerializedKeraProgram } from '../../instru
 import { SpectraEQ, defaultSpectra, type SpectraState } from '../fx/spectraEq';
 import { MasteringChain, defaultMastering, type MasteringState } from '../fx/mastering';
 import { FxChainHost, type FxInstance } from '../fx/devices';
+import { inModelMicEntries } from '../fx/inModelMic';
 
 /** BS.1770 snapshot from the loudness worklet. LUFS fields are -Infinity until signal flows. */
 export interface LoudnessSnapshot {
@@ -89,6 +91,9 @@ export class BeatsEngine {
   private voxClips: import('../../instruments/voice/voxClips').VoxClipCache | null = null;
   private voxClipsLoading: Promise<typeof import('../../instruments/voice/voxClips')> | null = null;
   private voxPrepTimer: ReturnType<typeof setTimeout> | null = null;
+  private fulgurClips: import('../../instruments/fulgur/fulgurClips').FulgurClipCache | null = null;
+  private fulgurClipsMod: typeof import('../../instruments/fulgur/fulgurClips') | null = null;
+  private fulgurClipsLoading: Promise<typeof import('../../instruments/fulgur/fulgurClips')> | null = null;
 
   // One Instrument (worklet node + Rust engine) per instrument track, connected into the same
   // track strips audio clips use — the bus architecture doesn't change for instruments.
@@ -199,6 +204,7 @@ export class BeatsEngine {
       trigger: (padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods) => this.trigger(padIdx, vel, when, gateSec, semiOffset, pan, stepFx, skipChoke, mods),
       startAudioClip: (track, clip, when, offset) => (track.kind === 'instrument' ? this.startVoxClip(track, clip, when, offset) : this.startAudioClip(track, clip, when, offset)),
       startInstrumentNote: (track, note, when, durSec) => this.startInstrumentNote(track, note, when, durSec),
+      playRenderedClip: (track, clip, when, offset) => this.startFulgurClip(track, clip, when, offset),
       paramLocks: (trackId, when, until, locks) => this.lockParams(trackId, when, until, locks),
       loop: () => this.doc.loop ?? null,
       metronome: () => this.metronomeOn,
@@ -258,6 +264,11 @@ export class BeatsEngine {
       }
       const sends = t.sends ?? [];
       for (let s = 0; s < 2; s++) g.setTrackSend(t.id, s, sends[s] ?? 0);
+      // In-model mics follow the strip's Mic & Placement (fx/inModelMic.ts).
+      if (t.kind === 'instrument') {
+        const live = this.instruments.get(t.id);
+        if (live) live.setParams(inModelMicEntries(inserts, t.instrument));
+      }
     }
 
     this.syncStepFx();
@@ -305,6 +316,8 @@ export class BeatsEngine {
   sendMeters(): number[] { return this.graph?.sendMeters() ?? [0, 0]; }
   padMeter(padIdx: number): number { return this.graph?.padMeter(padIdx) ?? 0; }
   trackMeter(trackId: string): number { return this.graph?.trackMeter(trackId) ?? 0; }
+  /** Immersive (3D) mix: on, and whether its room tail runs on the GPU or the CPU. */
+  immersiveInfo(): { on: boolean; roomPath: 'gpu' | 'cpu' | 'off' } { return this.graph?.immersiveInfo() ?? { on: false, roomPath: 'off' }; }
   /** A live insert device on a group bus (for its scope). */
   groupInsertNode(groupIdx: number, id: string) { return this.groupInserts[groupIdx]?.nodeOf(id); }
   groupInsertReduction(groupIdx: number, id: string): number { return this.groupInserts[groupIdx]?.reductionOf(id) ?? 0; }
@@ -328,6 +341,7 @@ export class BeatsEngine {
     if (this.graph && this.ctx) this.automation.parkParams(doc, this.graph, this.anchorBeats, this.ctx.currentTime);
     if (this.ctx) { this.syncInstruments(); this.syncMasterEq(); this.syncMastering(); }
     this.prepareVoxClips();
+    this.prepareFulgurClips();
   }
 
   /**
@@ -339,7 +353,7 @@ export class BeatsEngine {
     Object.assign(this.doc, patch);
     // an edited VOX clip re-renders in the background shortly after the edit settles
     if (this.voxPrepTimer) clearTimeout(this.voxPrepTimer);
-    this.voxPrepTimer = setTimeout(() => { this.voxPrepTimer = null; this.prepareVoxClips(); }, 600);
+    this.voxPrepTimer = setTimeout(() => { this.voxPrepTimer = null; this.prepareVoxClips(); this.prepareFulgurClips(); }, 600);
     const next = TempoMap.fromDoc(this.doc);
     if (next.signature !== this.tempo.signature) {
       // Re-anchor at the current position (read through the OLD map) so the playhead is
@@ -733,8 +747,14 @@ export class BeatsEngine {
       if (track.instrument?.type === 'vox') return null;
       await this.init();
       if (!this.ctx || !this.graph) return null;
+      // AURA may go to the Windows app's native engine; every other instrument renders its
+      // sequenced notes on the render pool (renderPool.ts), off the shared audio thread, and its
+      // worklet engine sleeps until something is played live.
+      const native = track.instrument?.type === 'aura' && nativeEngineEnabled();
+      const pooled = !native && poolFor(this.ctx);
       const inst = await Instrument.create(this.ctx, {
         onError: (m) => console.warn('[beats] instrument error', track.name, m),
+        lazy: pooled,
       });
       if (!this.doc.arrangement.some((t) => t.id === track.id && t.kind === 'instrument') || !this.ctx || !this.graph) {
         inst.dispose();
@@ -742,15 +762,24 @@ export class BeatsEngine {
       }
       inst.output.connect(this.graph.trackDestination(track));
       inst.trackId = track.id;
-      if (track.instrument?.type === 'aura') {
-        const native = await openNativeTrack(this.ctx);
-        if (native) inst.attachNative(native);
+      if (native) {
+        const nt = await openNativeTrack(this.ctx);
+        if (nt) inst.attachNative(nt);
+      } else if (pooled) {
+        const wt = await openWorkerTrack(this.ctx, await getModule(), DSP_ABI_VERSION);
+        if (wt) inst.attachNative(wt);
+        else inst.wake();
       }
       inst.setTempo(this.tempo.bpmAt(this.running ? this.posBeats() : 0) / 60);
       if (track.position) inst.setSpatial({ position: track.position });
       // Load the track's saved patch. Imported lazily so the ONDA preset bank and its wavetable
       // generators aren't pulled into the engine chunk for users who never open an instrument.
-      if (isSuiteType(track.instrument?.type) && track.instrument?.patch) {
+      if (track.instrument?.type === 'modular' && track.instrument?.patch) {
+        // Chora Modular: the ensemble compiles to one graph inside this engine.
+        const { deserializeModularPatch, applyModularPatch } = await import('../../instruments/modular/host');
+        const patch = deserializeModularPatch(track.instrument.patch);
+        if (patch) applyModularPatch(inst, patch);
+      } else if (isSuiteType(track.instrument?.type) && track.instrument?.patch) {
         // VELA carries its own patch shape. Its macros expand to several engine parameters
         // each, so the expansion happens on this side rather than being sent as macro values —
         // the engine has no idea what "Air" means and should not have to.
@@ -783,11 +812,25 @@ export class BeatsEngine {
           await import('../../instruments/clavis/patch');
         const patch = deserializeClavisPatch(track.instrument.patch);
         if (patch) applyClavisPatch(inst, patch);
+      } else if (track.instrument?.type === 'klasma' && track.instrument?.patch) {
+        const { deserializeKlasmaPatch, applyKlasmaPatch } =
+          await import('../../instruments/klasma/patch');
+        applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
       } else if (track.instrument?.type === 'elektra' && track.instrument?.patch) {
         const { deserializeElektraPatch, applyElektraPatch } =
           await import('../../instruments/elektra/patch');
         const patch = deserializeElektraPatch(track.instrument.patch);
         if (patch) applyElektraPatch(inst, patch);
+      } else if (track.instrument?.type === 'fulgur' && track.instrument?.patch) {
+        const { deserializeFulgurPatch, applyFulgurPatch } =
+          await import('../../instruments/fulgur/patch');
+        const patch = deserializeFulgurPatch(track.instrument.patch);
+        if (patch) applyFulgurPatch(inst, patch);
+      } else if (track.instrument?.type === 'gravis' && track.instrument?.patch) {
+        const { deserializeGravisPatch, applyGravisPatch } =
+          await import('../../instruments/gravis/patch');
+        const patch = deserializeGravisPatch(track.instrument.patch);
+        if (patch) applyGravisPatch(inst, patch);
       } else if (track.instrument?.type === 'soma' && track.instrument?.patch) {
         const { deserializeSomaPatch, applySomaPatch } =
           await import('../../instruments/soma/patch');
@@ -825,6 +868,7 @@ export class BeatsEngine {
         inst.dispose();
         return null;
       }
+      inst.setParams(inModelMicEntries(track.inserts, track.instrument));
       this.instruments.set(track.id, inst);
       // If a Step-FX pad owns this instrument, route its output through the slot chain now that the
       // node exists (at connect time above it didn't, so the first sync skipped it).
@@ -1026,6 +1070,13 @@ export class BeatsEngine {
   async reloadPatch(track: ATrack): Promise<void> {
     const inst = this.instruments.get(track.id) ?? await this.ensureInstrument(track);
     if (!inst || !track.instrument?.patch) return;
+    if (track.instrument.type === 'modular') {
+      // A knob or macro move is a parameter write; only a rewire recompiles the graph.
+      const { deserializeModularPatch, applyModularPatch } = await import('../../instruments/modular/host');
+      const patch = deserializeModularPatch(track.instrument.patch);
+      if (patch) applyModularPatch(inst, patch);
+      return;
+    }
     if (isSuiteType(track.instrument.type)) {
       const { deserializeVelaPatch, applyVelaPatch } = await import('../../instruments/vela/patch');
       const patch = deserializeVelaPatch(track.instrument.patch);
@@ -1056,10 +1107,27 @@ export class BeatsEngine {
       if (patch) applyClavisPatch(inst, patch);
       return;
     }
+    if (track.instrument.type === 'klasma') {
+      const { deserializeKlasmaPatch, applyKlasmaPatch } = await import('../../instruments/klasma/patch');
+      applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
+      return;
+    }
     if (track.instrument.type === 'elektra') {
       const { deserializeElektraPatch, applyElektraPatch } = await import('../../instruments/elektra/patch');
       const patch = deserializeElektraPatch(track.instrument.patch);
       if (patch) applyElektraPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'fulgur') {
+      const { deserializeFulgurPatch, applyFulgurPatch } = await import('../../instruments/fulgur/patch');
+      const patch = deserializeFulgurPatch(track.instrument.patch);
+      if (patch) applyFulgurPatch(inst, patch);
+      return;
+    }
+    if (track.instrument.type === 'gravis') {
+      const { deserializeGravisPatch, applyGravisPatch } = await import('../../instruments/gravis/patch');
+      const patch = deserializeGravisPatch(track.instrument.patch);
+      if (patch) applyGravisPatch(inst, patch);
       return;
     }
     if (track.instrument.type === 'soma') {
@@ -1526,6 +1594,7 @@ export class BeatsEngine {
     this.resetLoudness(); // integrated/LRA/TP measure THIS pass, not everything since page load
     this.currentPatternIds = opts.patternIds ?? (opts.patternId ? [opts.patternId] : []);
     this.prepareVoxClips();
+    this.prepareFulgurClips();
     this.scheduler.start(mode, from, this.currentPatternIds);
     this.automation.resetMessages();
     this.rescheduleAutomation();
@@ -1596,6 +1665,7 @@ export class BeatsEngine {
     this.instruments.clear();
     this.liveNotes.clear();
     this.voxClips?.dispose(); this.voxClips = null;
+    this.fulgurClips?.dispose(); this.fulgurClips = null;
     try { this.clock?.disconnect(); } catch { /* */ }
     try { this.loudnessNode?.disconnect(); } catch { /* */ }
     this.loudnessNode = null; this.loudnessSnap = null;
@@ -1798,6 +1868,37 @@ export class BeatsEngine {
         if (into > 0 && into < clipSec) play(a, at, into);
       });
     });
+  }
+
+  // ── FULGUR clips: a written guitar part is rendered ahead on the stem workers, then played like
+  // audio — the heavy tube-amp solve stays off the real-time thread (fulgurClips.ts) ──
+  private loadFulgurClips() {
+    return (this.fulgurClipsLoading ??= import('../../instruments/fulgur/fulgurClips').then((m) => (this.fulgurClipsMod = m)));
+  }
+
+  /** Render the song's FULGUR clips ahead of playback (only what changed since the last render). */
+  prepareFulgurClips(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.doc.arrangement.some((t) => t.kind === 'instrument' && t.instrument?.type === 'fulgur' && t.clips.some((c) => c.notes?.length))) return;
+    void this.loadFulgurClips().then((m) => {
+      this.fulgurClips ??= new m.FulgurClipCache();
+      return this.fulgurClips.prepare(ctx, this.doc, (b) => this.tempo.beatToSec(b));
+    }).catch((e) => console.warn('[beats] FULGUR clips unavailable', e));
+  }
+
+  /** The scheduler's per-pass choice: start this clip's rendered buffer if it is ready. */
+  private startFulgurClip(track: ArrangeTrack, clip: TimelineClip, when: number, offsetIntoClipSec: number): boolean {
+    const ctx = this.ctx, graph = this.graph, m = this.fulgurClipsMod;
+    if (!ctx || !graph || track.instrument?.type !== 'fulgur') return false;
+    if (!m) { this.prepareFulgurClips(); return false; }
+    const cache = (this.fulgurClips ??= new m.FulgurClipCache());
+    const a = cache.get(ctx, this.doc, track, clip, (b) => this.tempo.beatToSec(b));
+    if (!a) return false;
+    const clipSec = this.tempo.secBetween(clip.startBeats, clip.startBeats + clip.lengthBeats);
+    const started = m.startFulgurClipSource(ctx, graph.trackDestination(track), a, when, offsetIntoClipSec, clipSec);
+    if (!started) return false;
+    this.liveClipSources.push(started);
+    return true;
   }
 
   /** The song beat sounding at an absolute context time (follows the current anchor). */

@@ -172,6 +172,64 @@ function computePeaks(buffer: AudioBuffer, buckets = 600): Float32Array {
   return out;
 }
 
+/** A song handed off from a Plajah channel: where it aired, the council room that made it and the
+ *  Session Band players who sat in (their tracks are their band seats). Folds open for what the
+ *  room changed. */
+const ChannelOriginStrip: React.FC<{ origin: NonNullable<GrooveDoc['channelOrigin']> }> = ({ origin }) => {
+  const [open, setOpen] = useState(false);
+  const room = origin.council ?? [];
+  const changes = origin.changes ?? [];
+  const aired = origin.playedAtMs ? new Date(origin.playedAtMs).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+  return (
+    <div className="px-4 py-1.5 border-b border-[#FF8C00]/20 bg-[#FF8C00]/[0.05] text-[11px] text-white/70 shrink-0" data-testid="channel-origin">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="font-bold uppercase tracking-wider text-[#FF8C00] shrink-0">From {origin.channelName}</span>
+        <span className="truncate">
+          <i className="text-white/85">{origin.title}</i>
+          {aired && <> · aired {aired}</>}
+          {origin.producer && <> · produced by {origin.producer.name}</>}
+          {origin.guests?.length ? <> · sat in: {origin.guests.map((g) => `${g.name} (${g.instrument})`).join(', ')}</> : null}
+        </span>
+        <span className="flex-1" />
+        {(room.length > 0 || changes.length > 0) && (
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+            className="h-6 px-2 rounded-md border border-white/15 text-white/70 hover:text-white hover:bg-white/10 shrink-0">
+            {open ? 'Hide the room' : 'Who made it'}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-2 mb-1 grid gap-3 md:grid-cols-2">
+          {room.length > 0 && (
+            <div>
+              <div className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-white/40 mb-1">The council room</div>
+              <ul className="space-y-0.5">
+                {room.map((s) => (
+                  <li key={s.name} className="flex items-center gap-2">
+                    <span className="h-1.5 rounded-full bg-[#FF8C00]/70" style={{ width: `${Math.max(6, Math.round(s.weight * 40))}px` }} />
+                    <span className="text-white/85">{s.name}</span>
+                    <span className="text-white/40 truncate">{s.council === 'band' ? 'Session Band' : s.title} · {s.stance}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {changes.length > 0 && (
+            <div>
+              <div className="text-[9px] font-extrabold uppercase tracking-[0.2em] text-white/40 mb-1">What the room changed</div>
+              <ul className="space-y-0.5">
+                {changes.map((c, i) => (
+                  <li key={i} className="truncate">{c.what}{c.by.length ? <span className="text-white/40"> — {c.by.join(', ')}</span> : null}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const ProjectView: React.FC<ProjectViewProps> = ({
   doc,
   snap,
@@ -879,6 +937,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           )}
         </div>
       )}
+      {doc.channelOrigin && <ChannelOriginStrip origin={doc.channelOrigin} />}
       <div className="flex-1 min-h-0 overflow-auto p-4">
       <div className={`${slabPanel} p-5`}>
 
@@ -1073,7 +1132,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           {/* ── Left: album proof sheet + master rack ── */}
           <div className="min-w-0">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">
                 Proof Sheet · Running Order
                 <span className="ml-2 normal-case tracking-normal font-mono text-white/25">{saveState === 'local' ? 'in memory' : saveState}</span>
                 {project.tracks.length > 0 && (
@@ -1375,9 +1434,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             )}
 
             {/* ── The master rack ── */}
-            <div className="mt-4 rounded-[14px] border border-white/[0.12] bg-black/25 p-3">
+            <div className="mt-4 rounded-[20px] border border-white/10 bg-[#111116] p-3">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Master Rack</span>
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Master Rack</span>
                 <span className="font-mono text-[9px] text-white/30">
                   IN → EQ → PRESSING{state.glue && state.on ? ' → GLUE' : ''} → FADER{doc.mixer.master.limiterOn ? ' → LIMIT' : ''} → OUT
                 </span>
@@ -1419,9 +1478,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             {/* ── The Suite — the unified Ozone/RX-style FX rack, under the pressing ── */}
-            <div className="mt-3 rounded-[14px] border border-white/[0.12] bg-black/25 p-3">
+            <div className="mt-3 rounded-[20px] border border-white/10 bg-[#111116] p-3">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">The Suite · Album FX</span>
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">The Suite · Album FX</span>
                 <span className="font-mono text-[9px] text-white/25">runs after the pressing, before the limiter</span>
               </div>
               <FxRack
@@ -1439,9 +1498,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           <div className="min-w-0 flex flex-col gap-4">
 
             {/* ── The record at a glance — the full sheet lives in Credits & Metadata. ── */}
-            <div className="rounded-[12px] border border-white/[0.1] bg-white/[0.03] p-3">
+            <div className="rounded-[20px] border border-white/10 bg-[#111116] p-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">The Record</span>
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">The Record</span>
                 <button onClick={() => setBay('credits')} className="text-[9.5px] text-white/45 hover:text-white flex items-center gap-1">Credits & metadata <ArrowRight size={10} /></button>
               </div>
               <div className="mt-1.5 text-[15px] text-white" style={{ fontFamily: SERIF }}>{pub.title || <span className="text-white/30 italic">Untitled</span>}</div>
@@ -1460,8 +1519,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             {/* ── Release format — the authoring budget for CD / vinyl / streaming ── */}
-            <div className="rounded-[12px] border border-white/[0.1] bg-white/[0.03] p-3">
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Release Format</span>
+            <div className="rounded-[20px] border border-white/10 bg-[#111116] p-3.5">
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Release Format</span>
               <select
                 value={project.discFormat ?? 'stream'}
                 onChange={(e) => setDiscFormat(e.target.value)}
@@ -1490,7 +1549,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             <div>
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Your Engineer</span>
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Your Engineer</span>
               <div className="mt-2 grid gap-1.5">
                 {ENGINEERS.map((e) => {
                   const on = state.engineerId === e.id;
@@ -1519,8 +1578,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             </div>
 
             {era && (
-              <div className="rounded-[12px] border border-white/[0.1] bg-white/[0.03] p-3">
-                <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Pressing Notes — {era.year}</span>
+              <div className="rounded-[20px] border border-white/10 bg-[#111116] p-3.5">
+                <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Pressing Notes — {era.year}</span>
                 <p className="mt-1.5 text-[12px] leading-relaxed text-white/60" style={{ fontFamily: SERIF }}>{era.notes}</p>
                 <div className="flex gap-1.5 mt-2 flex-wrap">
                   <span className="text-[8.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border" style={{ color: era.discColor, borderColor: `${era.discColor}66` }}>DR {era.targetDr}</span>
@@ -1532,7 +1591,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
             {/* ── The meter wall: R128 truth, live off the worklet ── */}
             <div className="rounded-[12px] border border-white/[0.1] bg-black/30 p-3">
-              <span className="text-[10px] font-extrabold tracking-[0.18em] uppercase text-white/35">Lathe Meters · EBU R128</span>
+              <span className="text-[11px] font-black tracking-[0.14em] uppercase text-white">Lathe Meters · EBU R128</span>
               <div className="grid grid-cols-3 gap-1.5 mt-2">
                 {([
                   ['Momentary', fmtLufs(loud?.m), 'LUFS'],

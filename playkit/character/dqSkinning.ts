@@ -89,8 +89,30 @@ export class DQSkinningNode extends THREE.SkinningNode {
   }
 }
 
+/**
+ * A loaded glTF's materials are three's classic ones (MeshPhysicalMaterial…); the WebGPU renderer turns each into a
+ * node material behind the scenes when it draws, so a change made to the classic material's position step never
+ * reaches the GPU. They are turned into node materials here first, exactly as three's NodeLibrary.fromMaterial does
+ * (every property copied over), once per material so meshes that shared one still share one.
+ */
+const NODE_CLASS: Record<string, new () => THREE.NodeMaterial> = {
+  MeshPhysicalMaterial: THREE.MeshPhysicalNodeMaterial, MeshStandardMaterial: THREE.MeshStandardNodeMaterial,
+  MeshBasicMaterial: THREE.MeshBasicNodeMaterial, MeshLambertMaterial: THREE.MeshLambertNodeMaterial, MeshPhongMaterial: THREE.MeshPhongNodeMaterial,
+};
+const converted = new WeakMap<THREE.Material, THREE.Material>();
+export function asNodeMaterial(m: THREE.Material): THREE.Material {
+  if ((m as THREE.NodeMaterial).isNodeMaterial) return m;
+  const done = converted.get(m); if (done) return done;
+  const C = NODE_CLASS[m.type]; if (!C) return m;
+  const nm = new C() as unknown as Record<string, unknown>;
+  for (const key in m) nm[key] = (m as unknown as Record<string, unknown>)[key];
+  converted.set(m, nm as unknown as THREE.Material);
+  return nm as unknown as THREE.Material;
+}
+
 /** Switch a skinned mesh's materials to dual-quaternion skinning. Safe on materials shared with other meshes. */
 export function enableDualQuaternionSkinning(mesh: THREE.SkinnedMesh) {
+  mesh.material = Array.isArray(mesh.material) ? mesh.material.map(asNodeMaterial) : asNodeMaterial(mesh.material);
   mesh.userData.dqSkinning = true;
   const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.NodeMaterial[];
   for (const mat of mats) {

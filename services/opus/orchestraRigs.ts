@@ -191,6 +191,12 @@ function jzHorn(preset: string, o: Record<number, number>): Array<[number, numbe
   return lyraWithOverrides(preset, { [LY.HERITAGE_AGE]: 0.72, ...o });
 }
 
+/** A brass chair on the physical brass engine (brass.rs: bore modes, lips, mutes, player) rather than
+ *  LYRA's older brass. LYRA's knobs stay the player's controls; VARIANT picks the horn and mute. */
+function jzBrass(preset: string, o: Record<number, number>): Array<[number, number]> {
+  return jzHorn(preset, { [LY.PHYS]: 1, ...o });
+}
+
 function jzKitPiece(preset: string, o: Record<number, number>): Array<[number, number]> {
   return somaWithOverrides(preset, { [SM.HERITAGE_AGE]: 0.78, ...o });
 }
@@ -232,24 +238,24 @@ function jzBand(piece: number, t: Partial<Record<'era' | 'size' | 'tune' | 'deca
 
 const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   jzCornet: {
-    id: 'jzCornet', name: 'New Orleans Cornet (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    id: 'jzCornet', name: 'New Orleans Cornet (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
     stageX: -0.05, stageDepth: 0.18, floor: 54, ceiling: 84, gain: 0.5, tailSec: 1.6,
-    buildParams: () => jzHorn('lyra-trumpet-open', { [LY.BRIGHTNESS]: 0.56, [LY.BODY]: 0.78, [LY.ATTACK]: 0.12, [LY.VIB_DEPTH]: 0.3, [LY.VIB_DELAY]: 0.2, [LY.NOISE]: 0.26, [LY.LEGATO]: 1 }),
+    buildParams: () => jzBrass('lyra-trumpet-open', { [LY.VARIANT]: 4, [LY.BRIGHTNESS]: 0.56, [LY.BODY]: 0.78, [LY.ATTACK]: 0.12, [LY.VIB_DEPTH]: 0.3, [LY.VIB_DELAY]: 0.2, [LY.NOISE]: 0.26, [LY.LEGATO]: 1 }),
   },
   jzTrumpet: {
-    id: 'jzTrumpet', name: 'Swing Trumpet, open bell (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    id: 'jzTrumpet', name: 'Swing Trumpet, open bell (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
     stageX: 0.1, stageDepth: 0.2, floor: 54, ceiling: 86, gain: 0.48, tailSec: 1.6,
-    buildParams: () => jzHorn('lyra-trumpet-open', { [LY.BRIGHTNESS]: 0.66, [LY.ATTACK]: 0.08, [LY.VIB_DEPTH]: 0.2, [LY.LEGATO]: 1 }),
+    buildParams: () => jzBrass('lyra-trumpet-open', { [LY.BRIGHTNESS]: 0.66, [LY.ATTACK]: 0.08, [LY.VIB_DEPTH]: 0.2, [LY.LEGATO]: 1 }),
   },
   jzHarmon: {
-    id: 'jzHarmon', name: 'Harmon-Mute Trumpet (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    id: 'jzHarmon', name: 'Harmon-Mute Trumpet (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
     stageX: 0.08, stageDepth: 0.16, floor: 54, ceiling: 84, gain: 0.56, tailSec: 1.6,
-    buildParams: () => jzHorn('lyra-miles-59-harmon', { [LY.LEGATO]: 1 }),
+    buildParams: () => jzBrass('lyra-miles-59-harmon', { [LY.LEGATO]: 1 }),
   },
   jzTrumpets: {
-    id: 'jzTrumpets', name: 'Trumpet Section, 4 (LYRA cup/open)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
+    id: 'jzTrumpets', name: 'Trumpet Section, 4 (physical brass, cup)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
     stageX: 0.18, stageDepth: 0.62, floor: 56, ceiling: 86, gain: 0.34, tailSec: 1.8,
-    buildParams: () => jzHorn('lyra-trumpet-cup-section', { [LY.LEGATO]: 0, [LY.BRIGHTNESS]: 0.6 }),
+    buildParams: () => jzBrass('lyra-trumpet-cup-section', { [LY.LEGATO]: 0, [LY.BRIGHTNESS]: 0.6 }),
   },
   jzClarinet: {
     id: 'jzClarinet', name: 'Albert-System Clarinet (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'clarinet',
@@ -287,19 +293,19 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
     buildParams: () => jzHorn('lyra-alto-smooth-jazz', { [LY.LEGATO]: 0, [LY.VIB_DEPTH]: 0.3 }),
   },
   jzTrombone: {
-    id: 'jzTrombone', name: 'Tailgate Trombone (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trombone',
+    id: 'jzTrombone', name: 'Tailgate Trombone (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trombone',
     stageX: 0.3, stageDepth: 0.22, floor: 40, ceiling: 72, gain: 0.5, tailSec: 1.8,
-    buildParams: () => jzHorn('lyra-trombone-big-band', { [LY.LEGATO]: 1, [LY.BRIGHTNESS]: 0.6 }),
+    buildParams: () => jzBrass('lyra-trombone-big-band', { [LY.LEGATO]: 1, [LY.BRIGHTNESS]: 0.6 }),
   },
   jzTrombones: {
-    id: 'jzTrombones', name: 'Trombone Section, 3 (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'trombone',
+    id: 'jzTrombones', name: 'Trombone Section, 3 (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trombone',
     stageX: 0.28, stageDepth: 0.68, floor: 40, ceiling: 72, gain: 0.34, tailSec: 1.8,
-    buildParams: () => jzHorn('lyra-trombone-big-band', { [LY.LEGATO]: 0 }),
+    buildParams: () => jzBrass('lyra-trombone-big-band', { [LY.LEGATO]: 0 }),
   },
   jzTuba: {
-    id: 'jzTuba', name: 'Sousaphone (LYRA)', section: 'Brass', engine: 'lyra', primerId: 'tuba',
+    id: 'jzTuba', name: 'Sousaphone (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'tuba',
     stageX: 0.46, stageDepth: 0.7, floor: 28, ceiling: 55, gain: 0.6, tailSec: 1.4,
-    buildParams: () => jzHorn('lyra-tuba-sousaphone-brass', { [LY.LEGATO]: 0, [LY.ATTACK]: 0.1 }),
+    buildParams: () => jzBrass('lyra-tuba-sousaphone-brass', { [LY.LEGATO]: 0, [LY.ATTACK]: 0.1 }),
   },
   jzBanjo: {
     id: 'jzBanjo', name: 'Tenor Banjo (LYRA)', section: 'Keyboards & Plucked', engine: 'lyra', primerId: 'banjo', plucked: true,

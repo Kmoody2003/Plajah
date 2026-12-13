@@ -17,6 +17,23 @@ import { setLut } from './core/post';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
 
+/**
+ * The sea mist (Chapter I's opening at sea): a bank of fog lying on the water beyond the harbour. Thick where z is
+ * below `full`, gone by `clear` (the shore), hugging the water (thins upward over `lift` m). `density` per metre at
+ * full strength: ~3/density is how far you see inside it. naval.ts drives its strength (setMist) and uses
+ * `mistTransmit` to dim the fires behind it.
+ */
+export const SEA_MIST = { full: -545, clear: -488, lift: 16, density: 0.034 };
+const ssJS = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const mistRho = (y: number, z: number) => SEA_MIST.density * ssJS(SEA_MIST.clear, SEA_MIST.full, z) * Math.exp(-Math.max(y - 1, 0) / SEA_MIST.lift);
+/** How much light gets through the mist from p to the eye (CPU twin of the shader's mist). */
+export function mistTransmit(eye: THREE.Vector3, p: THREE.Vector3, strength: number) {
+  if (strength <= 0) return 1;
+  const d = eye.distanceTo(p), my = (eye.y + p.y) / 2, mz = (eye.z + p.z) / 2;
+  const tau = d * (mistRho(eye.y, eye.z) + 4 * mistRho(my, mz) + mistRho(p.y, p.z)) / 6;
+  return Math.exp(-tau * strength);
+}
+
 /** Where the sun should sit: up the valley (+Z, toward the castle), a little right of the road, low. */
 export const SUN_AZ = new THREE.Vector3(-0.27, 0, 0.96).normalize();
 
@@ -53,6 +70,8 @@ export function goldenHour(o: {
   const cloudU = uniform(0), precipU = uniform(0);
   /** The photograph's turn (it follows the sun round the sky through the day). */
   const rotU = uniform(rot0);
+  /** The sea mist's strength (0 none … 1 the fog bank as designed): SEA_MIST. */
+  const mistU = uniform(0);
 
   // ── Haze (aerial perspective): warm toward the sun, cool away; whiter and thinner at midday, deep blue at
   //    night, flat grey under cloud, grey-brown smoke in the raid ─────────────────────────────────────────
@@ -79,7 +98,17 @@ export function goldenHour(o: {
   // how far the air carries: clear at midday, thick in rain and snow and the raid's smoke
   const reach: N = float(-210).add(dayU.mul(-140)).add(precipU.mul(110)).add(cloudU.mul(25)).add(raidU.mul(60));
   const factor: N = clamp(float(1).sub(exp(d.div(reach))).mul(0.82).mul(altitude.mul(0.55).add(0.45)), 0, mix(float(0.86), float(0.94), max(raidU, precipU)));
-  (scene as unknown as { fogNode: N }).fogNode = fog(hazeAt(normalize(toP)), factor);
+  // the sea mist: optical depth along the view ray through a bank of fog lying on the water (Simpson over the
+  // eye, the midpoint and the surface), so from the shore it stands as a wall, and inside it closes in all round
+  const rho = (y: N, z: N): N => float(SEA_MIST.density).mul(smoothstep(float(SEA_MIST.clear), float(SEA_MIST.full), z)).mul(exp(max(y.sub(1), 0).div(-SEA_MIST.lift)));
+  const midP: N = positionWorld.add(cameraPosition).mul(0.5);
+  const tau: N = d.mul(rho(cameraPosition.y, cameraPosition.z).add(rho(midP.y, midP.z).mul(4)).add(rho(positionWorld.y, positionWorld.z))).div(6).mul(mistU);
+  const fm: N = float(1).sub(exp(tau.negate())).min(0.995);
+  // the mist's colour: the haze's, cooled and greyed toward a cold sea-green, darker at dusk and by night
+  const hz: N = hazeAt(normalize(toP));
+  const mistC: N = mix(hz.mul(0.82), color3(0x7d8a86), 0.55).mul(float(1).sub(raidU.mul(0.35)).sub(nightU.mul(0.55)));
+  const total: N = float(1).sub(float(1).sub(factor).mul(float(1).sub(fm)));
+  (scene as unknown as { fogNode: N }).fogNode = fog(mix(hz, mistC, fm.div(max(total, 0.001))), total);
   void output;
 
   // ── The sky ────────────────────────────────────────────────────────────────────────────────────────
@@ -111,7 +140,11 @@ export function goldenHour(o: {
   const band: N = smoothstep(0.22, 0.0, v.y).mul(sunward.mul(0.7).add(0.3));
   const slate: N = mix(color3(0x56607a), color3(0x1a2032), smoothstep(0.0, 0.6, v.y)).mul(float(1).sub(nightU.mul(0.6)));
   const dusk: N = slate.mul(lum.mul(0.5).add(0.75)).add(color3(0xb0583a).mul(band.mul(0.55)));
-  scene.backgroundNode = mix(skyC, mix(dusk, hazeAt(normalize(v)).mul(1.05), smoothstep(0.1, -0.02, v.y)), raidU.mul(0.8));
+  const skyAll: N = mix(skyC, mix(dusk, hazeAt(normalize(v)).mul(1.05), smoothstep(0.1, -0.02, v.y)), raidU.mul(0.8));
+  // inside the sea mist the sky is gone too: a grey lid, brightest overhead where the sun comes through
+  const mistCam: N = mistU.mul(smoothstep(float(SEA_MIST.clear), float(SEA_MIST.full), cameraPosition.z));
+  const mistSky: N = mix(color3(0x7d8a86), hazeAt(normalize(v)).mul(0.9), 0.4).mul(float(1).sub(raidU.mul(0.35)).sub(nightU.mul(0.55))).mul(smoothstep(-0.1, 0.8, v.y).mul(0.25).add(0.85));
+  scene.backgroundNode = mix(skyAll, mistSky, mistCam.mul(smoothstep(0.75, 0.0, v.y).mul(0.35).add(0.62)).min(0.97));
 
   // ── Grade (display space, after tone mapping): warm highlights, teal shadows, contrast ────────────
   setLut(gradeLut(), 1);
@@ -171,6 +204,9 @@ export function goldenHour(o: {
     setRaid(k: number) { st.raid = THREE.MathUtils.clamp(k, 0, 1); apply(); },
     /** The hour's sun (elevation, degrees off the evening azimuth), cloud cover and precipitation (core/climate.ts). */
     setClimate(c: { elevDeg: number; azDeg: number; cloud: number; precip: number }) { Object.assign(st, c); apply(); },
+    /** The sea mist's strength, 0…1 (SEA_MIST). */
+    setMist(k: number) { mistU.value = THREE.MathUtils.clamp(k, 0, 1.5); },
+    get mist() { return mistU.value as number; },
     /** 0 the sun up … 1 full night (for lights that only work at night). */
     get night() { return nightU.value as number; },
     /** 0 clear … 1 overcast. */

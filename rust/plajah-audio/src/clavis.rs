@@ -359,6 +359,14 @@ pub struct ClavisVoice {
     pan_r: f32,
     /// Mono bridge-force feed into `ClavisRack`'s Sitka spruce soundboard convolver & sympathetic harp.
     pub board_out: f32,
+    /// In-model mics. The voiced tone is mostly the board's own radiation, so its lows leave
+    /// from the board's two ends (taps 1 bass, 2 treble, by the note); the highs — hammer knock
+    /// and string brightness — leave from the hammer line (taps 0 bass end, 3 treble end).
+    /// Keeping the coherent lows where the soundboard convolution also radiates stops the two
+    /// copies of the tone from comb-filtering against each other as the mic moves.
+    pub mic_on: bool,
+    mic_lp: f32,
+    pub taps: [f32; crate::micfield::NTAP],
 
     // ── Piano / Clavier state ──
     strings: [PianoString; MAX_STR],
@@ -447,6 +455,9 @@ impl ClavisVoice {
             pan_l: 0.707,
             pan_r: 0.707,
             board_out: 0.0,
+            mic_on: false,
+            mic_lp: 0.0,
+            taps: [0.0; crate::micfield::NTAP],
             strings: [PianoString::new(), PianoString::new(), PianoString::new()],
             nstr: 3,
             exc_len: 0,
@@ -1079,6 +1090,14 @@ impl ClavisVoice {
             _ => self.tick_organ(mod_wheel, rng),
         };
 
+        if self.mic_on {
+            let w = ((self.note - 21.0) / 87.0).clamp(0.0, 1.0);
+            let m = if mono.is_finite() { mono.clamp(-3.5, 3.5) } else { 0.0 };
+            let a = 1.0 - (-std::f32::consts::TAU * 1500.0 / self.sr.max(8000.0)).exp();
+            self.mic_lp += a * (m - self.mic_lp);
+            let (lo, hi) = (self.mic_lp, m - self.mic_lp);
+            self.taps = [hi * (1.0 - w), lo * (1.0 - w), lo * w, hi * w];
+        }
         let l = mono * self.pan_l;
         let r = mono * self.pan_r;
         let a = l.abs().max(r.abs());
@@ -1479,6 +1498,122 @@ impl ClavisRack {
         self.conv.reset();
     }
 
+    /// The piano rack's per-block setup: pedal mechanics, soundboard rebuild. Returns
+    /// (wet gain, body, sympathetic gain).
+    fn piano_setup(&mut self, p: &Params) -> (f32, f32, f32) {
+        let model = pidx(p, CL_MODEL, NUM_PIANO_MODELS);
+        let lid = p01(p, CL_LID);
+        let age = p01(p, CL_AGE);
+        let body = p01(p, CL_BODY);
+        let symp_amt = p01(p, CL_SYMPATHETIC);
+        let key_noise = p01(p, CL_KEY_NOISE);
+        let pedal = p01(p, CL_PEDAL) > 0.5;
+        if !self.pedal_init {
+            self.prev_pedal = pedal;
+            self.pedal_init = true;
+        } else if pedal != self.prev_pedal && model != 7 && model != 8 {
+            // Real Steinway Damper Pedal Rail Mechanics!
+            //   Press (0 -> 1): heavy wooden pedal-lyre thump (~74 Hz) + 68 felt dampers lifting off
+            //                   all strings at once (warm 260 Hz felt/harp whoosh & sympathetic bloom!).
+            //   Release (1 -> 0): softer muted felt-damper rail drop back onto strings (~128 Hz).
+            let mech = key_noise.max(0.22);
+            let sr = self.sr;
+            if pedal {
+                self.pedal_wood.trigger(74.0 + 9.0 * self.pedal_rng.bipolar(), 0.095, 0.068 * mech, sr);
+                self.pedal_whoosh_bp = Bq::bandpass(255.0 + 35.0 * self.pedal_rng.bipolar(), 1.25, sr);
+                self.pedal_env = 1.0;
+                self.pedal_decay = (-1.0 / (0.058 * sr)).exp();
+                self.pedal_gain = 0.042 * mech;
+            } else {
+                self.pedal_wood.trigger(128.0 + 14.0 * self.pedal_rng.bipolar(), 0.048, 0.044 * mech, sr);
+                self.pedal_whoosh_bp = Bq::bandpass(360.0 + 40.0 * self.pedal_rng.bipolar(), 1.6, sr);
+                self.pedal_env = 1.0;
+                self.pedal_decay = (-1.0 / (0.026 * sr)).exp();
+                self.pedal_gain = 0.028 * mech;
+            }
+            self.prev_pedal = pedal;
+        }
+        let key = (model as u32) | (((lid * 8.0) as u32) << 6) | (((age * 4.0) as u32) << 12);
+        if key != self.board_key {
+            self.rebuild_soundboard(model, lid, age);
+            self.board_key = key;
+        }
+        let wet_gain = 0.68 * body;
+        let symp_gain = symp_amt * if pedal { 0.125 } else { 0.028 };
+        (wet_gain, body, symp_gain)
+    }
+
+    /// One sample of the soundboard: (conv L, conv R, belly, sympathetic L, R, pedal mechanics).
+    #[inline]
+    fn piano_board(&mut self, f: usize, body: f32, symp_gain: f32) -> (f32, f32, f32, f32, f32, f32) {
+        let mut pedal_mech = 0.0f32;
+        if self.pedal_env > 1e-4 {
+            let whoosh = self.pedal_whoosh_bp.tick(self.pedal_rng.bipolar()) * self.pedal_env * self.pedal_gain;
+            pedal_mech = self.pedal_wood.tick() + whoosh;
+            self.pedal_env *= self.pedal_decay;
+        }
+        // Feed subtle pedal-lift impulse into the Sitka spruce soundboard & open-string harp!
+        let x = self.piano_bus[f] + pedal_mech * 0.45;
+        let (cl, cr) = if self.conv.active { self.conv.tick(x) } else { (0.0, 0.0) };
+        // Warm Sitka spruce rim & bridge-belly acoustic foundation (84 + 195 + 340 Hz)
+        let belly = (self.belly_lo.tick(x) * 0.48 + self.belly_mid.tick(x) * 0.34 + self.belly_hi.tick(x) * 0.22) * body;
+
+        // 12-pitch-class sympathetic open-string harp resonance!
+        let mut symp_l = 0.0f32;
+        let mut symp_r = 0.0f32;
+        if symp_gain > 0.001 {
+            for k in 0..12 {
+                let s = self.symp[k].tick(x) + 0.45 * self.symp_oct[k].tick(x);
+                if (k & 1) == 0 { symp_l += s; } else { symp_r += s; }
+            }
+            symp_l *= symp_gain;
+            symp_r *= symp_gain;
+        }
+
+        (cl, cr, belly, symp_l, symp_r, pedal_mech)
+    }
+
+    /// In-model mics: the voices put their hammers/strings in taps 0 (bass end) and 3 (treble
+    /// end); this delays them to meet the soundboard (same latency alignment as `process`) and
+    /// adds the board's two ends to taps 1 (bass side) and 2 (treble side).
+    /// Which mic geometry: the piano engine only (organs have their own speakers and pipes).
+    /// The felt upright and the celesta stand upright; the rest are grand-shaped.
+    pub fn mic_body(p: &Params) -> (u8, f32) {
+        if pidx(p, CL_ENGINE, 3) != ENGINE_PIANO {
+            return (crate::micfield::BODY_NONE, 1.0);
+        }
+        match pidx(p, CL_MODEL, NUM_PIANO_MODELS) {
+            6 | 8 => (crate::micfield::BODY_UPRIGHT_PIANO, 1.0),
+            4 | 7 => (crate::micfield::BODY_PIANO, 0.8), // fortepiano, harpsichord: smaller cases
+            _ => (crate::micfield::BODY_PIANO, 1.0),
+        }
+    }
+
+    pub fn process_taps(&mut self, taps: &mut [[f32; crate::engine::MAX_BLOCK]; crate::micfield::NTAP], frames: usize, p: &Params) {
+        if pidx(p, CL_ENGINE, 3) != ENGINE_PIANO {
+            return;
+        }
+        let (wet_gain, body, symp_gain) = self.piano_setup(p);
+        let lat = crate::bodyconv::B;
+        for f in 0..frames {
+            let (cl, cr, belly, symp_l, symp_r, pedal_mech) = self.piano_board(f, body, symp_gain);
+            let i = self.dpos;
+            let j = (self.dpos + 2 * lat - lat) % (2 * lat);
+            for (c, t) in taps.iter_mut().enumerate() {
+                let dry = t[f];
+                self.dry_delay[c][i] = dry;
+                let delayed = self.dry_delay[c][j];
+                let add = match c {
+                    1 => cl * wet_gain + belly * 0.44 + symp_l + pedal_mech * 0.65,
+                    2 => cr * wet_gain + belly * 0.44 + symp_r + pedal_mech * 0.65,
+                    _ => 0.0,
+                };
+                t[f] = delayed + add;
+            }
+            self.dpos = (self.dpos + 1) % (2 * lat);
+        }
+    }
+
     pub fn process(&mut self, out: &mut [[f32; crate::engine::MAX_BLOCK]; crate::spatial::MAX_CHANNELS], frames: usize, nch: usize, p: &Params) {
         let engine = pidx(p, CL_ENGINE, 3);
         let nch = nch.min(crate::spatial::MAX_CHANNELS);
@@ -1487,72 +1622,10 @@ impl ClavisRack {
         }
 
         if engine == ENGINE_PIANO {
-            let model = pidx(p, CL_MODEL, NUM_PIANO_MODELS);
-            let lid = p01(p, CL_LID);
-            let age = p01(p, CL_AGE);
-            let body = p01(p, CL_BODY);
-            let symp_amt = p01(p, CL_SYMPATHETIC);
-            let key_noise = p01(p, CL_KEY_NOISE);
-            let pedal = p01(p, CL_PEDAL) > 0.5;
-            if !self.pedal_init {
-                self.prev_pedal = pedal;
-                self.pedal_init = true;
-            } else if pedal != self.prev_pedal && model != 7 && model != 8 {
-                // Real Steinway Damper Pedal Rail Mechanics!
-                //   Press (0 -> 1): heavy wooden pedal-lyre thump (~74 Hz) + 68 felt dampers lifting off
-                //                   all strings at once (warm 260 Hz felt/harp whoosh & sympathetic bloom!).
-                //   Release (1 -> 0): softer muted felt-damper rail drop back onto strings (~128 Hz).
-                let mech = key_noise.max(0.22);
-                let sr = self.sr;
-                if pedal {
-                    self.pedal_wood.trigger(74.0 + 9.0 * self.pedal_rng.bipolar(), 0.095, 0.068 * mech, sr);
-                    self.pedal_whoosh_bp = Bq::bandpass(255.0 + 35.0 * self.pedal_rng.bipolar(), 1.25, sr);
-                    self.pedal_env = 1.0;
-                    self.pedal_decay = (-1.0 / (0.058 * sr)).exp();
-                    self.pedal_gain = 0.042 * mech;
-                } else {
-                    self.pedal_wood.trigger(128.0 + 14.0 * self.pedal_rng.bipolar(), 0.048, 0.044 * mech, sr);
-                    self.pedal_whoosh_bp = Bq::bandpass(360.0 + 40.0 * self.pedal_rng.bipolar(), 1.6, sr);
-                    self.pedal_env = 1.0;
-                    self.pedal_decay = (-1.0 / (0.026 * sr)).exp();
-                    self.pedal_gain = 0.028 * mech;
-                }
-                self.prev_pedal = pedal;
-            }
-            let key = (model as u32) | (((lid * 8.0) as u32) << 6) | (((age * 4.0) as u32) << 12);
-            if key != self.board_key {
-                self.rebuild_soundboard(model, lid, age);
-                self.board_key = key;
-            }
+            let (wet_gain, body, symp_gain) = self.piano_setup(p);
             let lat = crate::bodyconv::B;
-            let wet_gain = 0.68 * body;
-            let symp_gain = symp_amt * if pedal { 0.125 } else { 0.028 };
-
             for f in 0..frames {
-                let mut pedal_mech = 0.0f32;
-                if self.pedal_env > 1e-4 {
-                    let whoosh = self.pedal_whoosh_bp.tick(self.pedal_rng.bipolar()) * self.pedal_env * self.pedal_gain;
-                    pedal_mech = self.pedal_wood.tick() + whoosh;
-                    self.pedal_env *= self.pedal_decay;
-                }
-                // Feed subtle pedal-lift impulse into the Sitka spruce soundboard & open-string harp!
-                let x = self.piano_bus[f] + pedal_mech * 0.45;
-                let (cl, cr) = if self.conv.active { self.conv.tick(x) } else { (0.0, 0.0) };
-                // Warm Sitka spruce rim & bridge-belly acoustic foundation (84 + 195 + 340 Hz)
-                let belly = (self.belly_lo.tick(x) * 0.48 + self.belly_mid.tick(x) * 0.34 + self.belly_hi.tick(x) * 0.22) * body;
-
-                // 12-pitch-class sympathetic open-string harp resonance!
-                let mut symp_l = 0.0f32;
-                let mut symp_r = 0.0f32;
-                if symp_gain > 0.001 {
-                    for k in 0..12 {
-                        let s = self.symp[k].tick(x) + 0.45 * self.symp_oct[k].tick(x);
-                        if (k & 1) == 0 { symp_l += s; } else { symp_r += s; }
-                    }
-                    symp_l *= symp_gain;
-                    symp_r *= symp_gain;
-                }
-
+                let (cl, cr, belly, symp_l, symp_r, pedal_mech) = self.piano_board(f, body, symp_gain);
                 // Latency-align dry strings to BodyConv's B-sample partition latency
                 let i = self.dpos;
                 let j = (self.dpos + 2 * lat - lat) % (2 * lat);

@@ -1669,6 +1669,11 @@ useEffect(() => {
   };
 
   const handleProgramSource = (item: AmboMediaSourceItem) => {
+    // A library take is a Program take like any other: it runs the operator's chosen transition
+    // (Cross Dissolve by default) instead of cutting the new source in.
+    if (item.kind === 'LIVE' || item.kind === 'GENERATOR' || item.kind === 'SHADER' || item.kind === 'IMAGE' || item.kind === 'VIDEO') {
+      setProgramTake(prev => ({ seq: (prev?.seq ?? 0) + 1, kind: activeTransition || 'Cross Dissolve', durationSec: transitionDurationSec }));
+    }
     if (item.kind === 'LIVE') {
       setLiveBackgroundInput(item.inputId || item.id, item.name);
     } else if (item.kind === 'GENERATOR') {

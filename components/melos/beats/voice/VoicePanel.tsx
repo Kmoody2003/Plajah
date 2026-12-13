@@ -4,6 +4,9 @@
 //              as you sing ("sing the synth"), "Glide" bends it with your pitch, "Snap to key" keeps
 //              notes in the project key. With record armed and the transport running (count-in +
 //              click), the notes you sing are written into the armed track where you sang them.
+//   AI ears    — (Sing) the recording is done by the AI audio layer instead (useAiVoice): Basic Pitch
+//              notes, Whisper lyrics on those notes, and the vocal itself — cleaned by GTCRN — as an
+//              audio clip on a "Vocal take" track. Each model runs on the NPU, GPU or CPU, best first.
 //   Beatbox  — boom / psh / ts play MEKA pads; with record armed the hits land in the playing
 //              pattern (the same pad recorder as the pads). "Teach" learns YOUR sounds: make each
 //              one five times and the classifier matches your mouth instead of the default rules.
@@ -19,6 +22,9 @@ import {
 import { commitRecordedNote } from '../instrument/useInstrumentKeyboard';
 import { docKey, keyLabel } from '../../../../services/melos/beats/songKey';
 import { snapToScale } from '../../../../services/melos/theory';
+import { DEVICE_LABEL } from '../../../../services/melos/aiAudio/device';
+import type { AiRole } from '../../../../services/melos/aiAudio/aiAudioHost';
+import { useAiVoice, type AiVoiceRoles } from './useAiVoice';
 
 const NOTE = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 const noteName = (m: number) => `${NOTE[((Math.round(m) % 12) + 12) % 12]}${Math.floor(Math.round(m) / 12) - 1}`;
@@ -29,6 +35,10 @@ const CLASS_LABEL: Record<DrumClass, { label: string; say: string; color: string
   perc: { label: 'Perc', say: 'a click, “k” or “tk”', color: '#D0BCFF' },
 };
 const TEACH_COUNT = 5;
+const AI_KEY = 'melos:voice:ai';
+const AI_DEFAULT: AiVoiceRoles & { on: boolean } = { on: false, notes: true, lyrics: true, clean: true, recordAudio: true };
+const ROLE_LABEL: Record<AiRole, string> = { notes: 'Notes', lyrics: 'Lyrics', clean: 'Cleanup' };
+const shortDevice = (d?: string) => (d ? (DEVICE_LABEL as Record<string, string>)[d]?.replace(/ \(.*\)/, '') ?? d : '');
 
 interface Props {
   doc: GrooveDoc;
@@ -52,6 +62,10 @@ export const VoicePanel: React.FC<Props> = ({ doc, mutate, isRecording, onClose 
   const [teach, setTeach] = useState<{ cls: DrumClass; got: number } | null>(null);
   const [lastHit, setLastHit] = useState<{ cls: DrumClass; at: number } | null>(null);
   const [recCount, setRecCount] = useState(0);
+  const [ai, setAi] = useState<AiVoiceRoles & { on: boolean }>(() => {
+    try { return { ...AI_DEFAULT, ...JSON.parse(localStorage.getItem(AI_KEY) || '{}') }; } catch { return AI_DEFAULT; }
+  });
+  useEffect(() => { try { localStorage.setItem(AI_KEY, JSON.stringify(ai)); } catch { /* */ } }, [ai]);
 
   // Latest options for the capture callbacks (they're registered once per mic session).
   const live = useRef({ hear, glide, snap, padMap, model, teach, doc });
@@ -66,6 +80,9 @@ export const VoicePanel: React.FC<Props> = ({ doc, mutate, isRecording, onClose 
     const k = docKey(live.current.doc);
     return live.current.snap && k ? snapToScale(midi, k.tonic, k.scale, 'nearest') : midi;
   };
+  const aiVoice = useAiVoice({ roles: ai, doc, mutate, isRecording, toKey });
+  const aiNotes = useRef(false); // AI is writing the notes: the quick tracker only plays the synth
+  aiNotes.current = aiVoice.active && ai.notes;
 
   useEffect(() => { cap.setMode(mode); try { localStorage.setItem('melos:voice:mode', mode); } catch { /* */ } }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { cap.setSensitivity(sens); }, [sens]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -92,7 +109,7 @@ export const VoicePanel: React.FC<Props> = ({ doc, mutate, isRecording, onClose 
         }
       },
       onNote: (n) => {
-        if (!isRecording() || !engine.isRunning()) return;
+        if (aiNotes.current || !isRecording() || !engine.isRunning()) return;
         const track = engine.armedTrack();
         if (!track) return;
         if (!pass.current) pass.current = `voice-rec:${Date.now()}`;
@@ -139,9 +156,13 @@ export const VoicePanel: React.FC<Props> = ({ doc, mutate, isRecording, onClose 
 
   const toggleMic = async () => {
     setError('');
-    if (cap.isRunning()) { cap.stop(); return; }
-    try { cap.setSensitivity(sens); cap.setModel(model); cap.setMode(mode); await cap.start(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not open the microphone'); }
+    if (cap.isRunning()) { cap.stop(); await aiVoice.stop(); return; }
+    try {
+      cap.setSensitivity(sens); cap.setModel(model); cap.setMode(mode);
+      // AI ears share one mic with the quick tracker.
+      const src = ai.on && mode === 'sing' ? await aiVoice.start() : undefined;
+      await cap.start(src);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not open the microphone'); void aiVoice.stop(); }
   };
 
   const armed = engine.armedTrack();
@@ -218,6 +239,7 @@ export const VoicePanel: React.FC<Props> = ({ doc, mutate, isRecording, onClose 
               ? <>Plays and records <b className="text-white/75">{armed.name || 'the armed track'}</b>. Arm record (●) and press play — the count-in and click keep you in time; what you sing lands on the track.{recCount ? ` ${recCount} note${recCount > 1 ? 's' : ''} recorded.` : ''}</>
               : <span className="text-[#FFD166]">Arm an instrument track (● on its header) to play and record your voice.</span>}
           </p>
+          <AiEars ai={ai} setAi={setAi} running={status.running} v={aiVoice} />
         </div>
       ) : (
         <div className="px-4 pb-4 flex flex-col gap-1.5">
@@ -253,3 +275,62 @@ export const VoicePanel: React.FC<Props> = ({ doc, mutate, isRecording, onClose 
     </div>
   );
 };
+
+/** The AI ears box: what records, which device runs each model, and what it heard. */
+function AiEars({ ai, setAi, running, v }: {
+  ai: AiVoiceRoles & { on: boolean };
+  setAi: React.Dispatch<React.SetStateAction<AiVoiceRoles & { on: boolean }>>;
+  running: boolean;
+  v: ReturnType<typeof useAiVoice>;
+}) {
+  const locked = running; // the models load when the mic opens: stop listening to change them
+  const chip = (id: keyof AiVoiceRoles, label: string, tip: string) => (
+    <button key={id} disabled={locked || !ai.on} onClick={() => setAi((a) => ({ ...a, [id]: !a[id] }))} title={tip} aria-pressed={ai[id]}
+      className={`h-6 px-2 rounded-md border text-[10px] disabled:opacity-40 ${ai[id] ? 'border-[#00DAF3]/50 text-[#00DAF3] bg-[#00DAF3]/10' : 'border-white/12 text-white/45'}`}>{label}</button>
+  );
+  return (
+    <div className="mt-1 rounded-xl border border-white/10 bg-white/[0.03] p-2.5 flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <button disabled={locked} onClick={() => setAi((a) => ({ ...a, on: !a.on }))} aria-pressed={ai.on}
+          title={locked ? 'Stop listening to switch' : 'Record with on-device AI: accurate notes, lyrics and a clean vocal take'}
+          className={`h-6 px-2.5 rounded-md border text-[10.5px] font-semibold disabled:opacity-60 ${ai.on ? 'border-[#00DAF3]/60 text-[#00DAF3] bg-[#00DAF3]/12' : 'border-white/15 text-white/55'}`}>
+          AI ears {ai.on ? 'on' : 'off'}
+        </button>
+        <span className="text-[9.5px] text-white/35 leading-tight">On this device — nothing is uploaded</span>
+      </div>
+      {ai.on && (<>
+        <div className="flex flex-wrap gap-1">
+          {chip('notes', 'Notes', 'Write the notes you sing (Basic Pitch)')}
+          {chip('lyrics', 'Lyrics', 'Put the words you sing on the notes (Whisper)')}
+          {chip('clean', 'Clean vocal', 'Take out background noise (GTCRN)')}
+          {chip('recordAudio', 'Record vocal', 'Also record your voice as an audio clip on a “Vocal take” track')}
+        </div>
+        {v.status && (
+          <div className="flex flex-col gap-0.5">
+            {(['notes', 'lyrics', 'clean'] as AiRole[]).filter((r) => v.status![r].state !== 'off').map((r) => {
+              const st = v.status![r];
+              const fell = st.tried?.length ? ` · ${st.tried.map((t) => shortDevice(t.device)).join(', ')} failed` : '';
+              return (
+                <div key={r} className="flex items-center gap-1.5 text-[10px]">
+                  <span className="w-[5px] h-[5px] rounded-full shrink-0" style={{ background: st.state === 'ready' ? '#06D6A0' : st.state === 'error' ? '#EF4444' : '#FFD166' }} />
+                  <span className="w-12 text-white/60">{ROLE_LABEL[r]}</span>
+                  <span className="text-white/80 truncate" title={st.error || st.model}>
+                    {st.state === 'ready' ? `${shortDevice(st.device)}${st.avgMs ? ` · ${Math.round(st.avgMs)} ms` : ''}${r === 'clean' && v.cleanDb != null ? ` · ${Math.round(v.cleanDb)} dB` : ''}${fell}`
+                      : st.state === 'error' ? `failed: ${st.error}`
+                      : `loading${st.progress && st.progress < 1 ? ` ${Math.round(st.progress * 100)}%` : '…'}`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {v.lastLine && <p className="text-[11px] text-white/80 italic truncate" title={v.lastLine}>“{v.lastLine}”</p>}
+        {(v.taken.notes > 0 || v.taken.clips > 0) && (
+          <p className="text-[10px] text-white/45">{v.taken.notes} note{v.taken.notes === 1 ? '' : 's'}{v.taken.words ? ` · ${v.taken.words} words` : ''}{v.taken.clips ? ` · ${v.taken.clips} vocal clip${v.taken.clips === 1 ? '' : 's'}` : ''} recorded</p>
+        )}
+        {v.error && <p className="text-[10px] text-[#FF8B8B]">{v.error}</p>}
+        {!running && <p className="text-[9.5px] text-white/35 leading-snug">Models load when you start listening (first time: a few MB, then cached). Notes land a moment after you sing; lyrics after each phrase.</p>}
+      </>)}
+    </div>
+  );
+}

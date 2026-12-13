@@ -181,3 +181,67 @@ export function strikeCutsByExtension(root: THREE.Object3D, clip: THREE.Animatio
   const picks = [...hands.slice(0, n), ...feet.slice(0, 1)].slice(0, n);
   return picks.map((p, i) => THREE.AnimationUtils.subclip(clip, `strike_${i}`, Math.max(0, p.f - 11), p.f + 12, fps));
 }
+
+// ── Parkour: climb, hang, pull-up, leap and vault, found in the CMU parkour takes by what the body does ──────────
+// (the strike finder above looks for a straight limb; these look for the hips rising, the hands held overhead
+// while the hips stay still, both feet off the floor). Root motion is taken out: traverse.ts moves the body.
+type ParkourFind = 'rise' | 'hang' | 'air';
+export const PARKOUR_MOVES: Record<string, { take: string; find: ParkourFind; len: number }> = {
+  climb: { take: '01_02', find: 'rise', len: 1.1 },
+  pullup: { take: '01_12', find: 'rise', len: 1.3 },
+  hang: { take: '01_03', find: 'hang', len: 1.0 },
+  leap: { take: '141_04', find: 'air', len: 0.8 },
+  vault: { take: '141_07', find: 'rise', len: 0.9 },
+};
+/** The best `len`-second window of a take for `find`, as [startFrame, endFrame]. */
+export function parkourWindow(root: THREE.Object3D, clip: THREE.AnimationClip, find: ParkourFind, len: number, fps = 30): [number, number] | null {
+  const g = (n: string) => root.getObjectByName(n) as THREE.Object3D | undefined;
+  const hip = g('hip'), head = g('head') ?? g('neck'), lh = g('lHand'), rh = g('rHand'), lf = g('lFoot'), rf = g('rFoot');
+  if (!hip || !head || !lh || !rh || !lf || !rf) return null;
+  const W = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+  const mixer = new THREE.AnimationMixer(root); mixer.clipAction(clip).play();
+  const n = Math.floor(clip.duration * fps), L = Math.max(4, Math.round(len * fps));
+  if (n <= L + 2) { mixer.uncacheRoot(root); return [0, n]; }
+  const hy: number[] = [], hands: number[] = [], feet: number[] = [];
+  let floor = Infinity;
+  for (let f = 0; f <= n; f++) {
+    mixer.setTime(f / fps); root.updateMatrixWorld(true);
+    const hp = W(hip), hd = W(head), a = W(lh), b = W(rh), c = W(lf), d = W(rf);
+    hy.push(hp.y); hands.push(Math.min(a.y, b.y) - hd.y); feet.push(Math.min(c.y, d.y));
+    floor = Math.min(floor, c.y, d.y);
+  }
+  mixer.stopAllAction(); mixer.uncacheRoot(root);
+  const scale = Math.max(1e-3, Math.max(...hy) - floor);   // the take's units (CMU FBX: cm or inches)
+  let best = -Infinity, at = 0;
+  for (let s = 0; s + L <= n; s++) {
+    let v = 0;
+    if (find === 'rise') v = (hy[s + L] - hy[s]) / scale;
+    else if (find === 'hang') {
+      let up = 0, still = 0;
+      for (let f = s; f < s + L; f++) { up += Math.min(hands[f], scale * 0.4); if (f > s) still += Math.abs(hy[f] - hy[f - 1]); }
+      v = up / L / scale - still / scale * 2;
+    } else {
+      let air = 0;
+      for (let f = s; f < s + L; f++) air += Math.min(feet[f] - floor, scale * 0.5);
+      v = air / L / scale;
+    }
+    if (v > best) { best = v; at = s; }
+  }
+  return [at, at + L];
+}
+/** Cut a parkour move and retarget it onto `model`; the hips' rise and travel are taken out (in place). */
+export async function cutParkour(model: THREE.Object3D, name: string): Promise<THREE.AnimationClip | null> {
+  const d = PARKOUR_MOVES[name]; if (!d) return null;
+  const fbx = await loadTake(d.take);
+  const src = fbx.animations[0]; if (!src) return null;
+  const w = parkourWindow(fbx, src, d.find, d.len); if (!w) return null;
+  const sub = THREE.AnimationUtils.subclip(src, `${name}_src`, w[0], w[1], 30);
+  const clip = retarget(model, fbx, sub, name, CMU_TO_CONTRACT);
+  // in place: the hips keep their first frame's height (the body's climb is traverse.ts's to make)
+  for (const t of clip.tracks) {
+    if (!(t instanceof THREE.VectorKeyframeTrack) || !t.name.endsWith('.position')) continue;
+    const v = t.values, y0 = v[1];
+    for (let k = 0; k < v.length; k += 3) v[k + 1] = y0 + (v[k + 1] - y0) * 0.15;
+  }
+  return clip;
+}

@@ -2,6 +2,31 @@ import * as THREE from 'three';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { createApexBarrierTslMaterial } from './tsl/apexMaterialsTsl';
 
+type BarrierScan = { albedo: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement; tile: number };
+let _barrierScan: Promise<BarrierScan | null> | null = null;
+/** The scanned concrete (playkit/materials, ?scans=0 keeps the code-made one) as canvases, levelled to precast grey. */
+function barrierScan(): Promise<BarrierScan | null> {
+  if (/[?&]scans=0/.test(location.search)) return Promise.resolve(null);
+  return (_barrierScan ??= import('../../../playkit/materials/library').then(async ({ materialMaps }) => {
+    const m = await materialMaps('concrete', 'high');
+    if (!m.albedo) return null;
+    const n = m.size, toCanvas = (px: Uint8ClampedArray, f?: (o: Uint8ClampedArray) => void): HTMLCanvasElement => {
+      const cv = document.createElement('canvas'); cv.width = cv.height = n;
+      const out = new Uint8ClampedArray(px); f?.(out);
+      cv.getContext('2d')!.putImageData(new ImageData(out, n, n), 0, 0);
+      return cv;
+    };
+    let sum = 0; for (let i = 0; i < m.albedo.length; i += 4) sum += (m.albedo[i] + m.albedo[i + 1] + m.albedo[i + 2]) / 3;
+    const k = 168 / (sum / (m.albedo.length / 4));
+    return {
+      albedo: toCanvas(m.albedo, (o) => { for (let i = 0; i < o.length; i += 4) { o[i] *= k; o[i + 1] *= k; o[i + 2] *= k; o[i + 3] = 255; } }),
+      normal: toCanvas(m.normal, (o) => { for (let i = 3; i < o.length; i += 4) o[i] = 255; }),
+      rough: toCanvas(m.orm, (o) => { for (let i = 0; i < o.length; i += 4) { const r = o[i + 1]; o[i] = o[i + 1] = o[i + 2] = r; o[i + 3] = 255; } }),
+      tile: m.tile[0],
+    };
+  }).catch((e) => { console.warn('[barrier] scan failed', e); return null; }));
+}
+
 let _barrierMats: Record<'grey' | 'hazard' | 'red', THREE.MeshStandardMaterial> | null = null;
 
 /**
@@ -11,120 +36,100 @@ let _barrierMats: Record<'grey' | 'hazard' | 'red', THREE.MeshStandardMaterial> 
  */
 export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'grey'): THREE.MeshStandardMaterial {
   if (_barrierMats) return _barrierMats[variant];
+  // One texture repeat = one 3.05 m precast section (u) × the whole profile (v: 0 and 1 at the buried footings, 0.5 the top
+  // ridge, ~2.6 m of surface). Was 8 sections per repeat at 1024 px (42 px/m, smeared at driving distance); now ~335 px/m
+  // along the wall and ~390 px/m up it, over a CC0 photo-scanned concrete (playkit/materials scans) once it loads.
   const make = (v: 'grey' | 'hazard' | 'red'): THREE.MeshStandardMaterial => {
-    const W = 1024, H = 512;
+    const W = 1024, H = 1024, SEC = 3.05, PERIM = 2.62;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const ctx = c.getContext('2d')!;
     const nC = document.createElement('canvas'); nC.width = W; nC.height = H;
     const nCtx = nC.getContext('2d')!;
     const rC = document.createElement('canvas'); rC.width = W; rC.height = H;
     const rCtx = rC.getContext('2d')!;
+    const mx = (m: number) => (m / SEC) * W;      // metres along the wall -> px
+    const my = (m: number) => (m / PERIM) * H;    // metres up the profile -> px
 
-    // Base weathered precast concrete tone
-    ctx.fillStyle = '#aba8a0';
-    ctx.fillRect(0, 0, W, H);
-    nCtx.fillStyle = 'rgb(128,128,255)';
-    nCtx.fillRect(0, 0, W, H);
-    rCtx.fillStyle = 'rgb(228,228,228)';
-    rCtx.fillRect(0, 0, W, H);
+    const draw = (scan?: { albedo: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement; tile: number }): void => {
+      // base: the scanned concrete tiled at its real size, else a flat precast tone
+      const tileBase = (g: CanvasRenderingContext2D, src: HTMLCanvasElement | null, fill: string): void => {
+        g.globalAlpha = 1; g.filter = 'none';
+        g.fillStyle = fill; g.fillRect(0, 0, W, H);
+        if (!src || !scan) return;
+        const tw = mx(scan.tile), th = my(scan.tile);
+        for (let y = 0; y < H; y += th) for (let x = 0; x < W; x += tw) g.drawImage(src, x, y, tw, th);
+      };
+      tileBase(ctx, scan?.albedo ?? null, '#aba8a0');
+      tileBase(nCtx, scan?.normal ?? null, 'rgb(128,128,255)');
+      tileBase(rCtx, scan?.rough ?? null, 'rgb(228,228,228)');
 
-    // Deterministic speckle / aggregate / weathered blotches
-    let s = v === 'grey' ? 1031 : v === 'hazard' ? 2053 : 3079;
-    const rnd = (): number => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
-    for (let i = 0; i < 4200; i++) {
-      const x = rnd() * W, y = rnd() * H, sz = 1 + rnd() * 5;
-      const g = Math.floor(136 + rnd() * 62);
-      ctx.fillStyle = `rgba(${g},${g - 2},${g - 6},0.28)`;
-      ctx.fillRect(x, y, sz, sz);
-      const nx = Math.floor(116 + rnd() * 24), ny = Math.floor(116 + rnd() * 24);
-      nCtx.fillStyle = `rgba(${nx},${ny},250,0.35)`;
-      nCtx.fillRect(x, y, sz, sz);
-      const rg = Math.floor(200 + rnd() * 52);
-      rCtx.fillStyle = `rgba(${rg},${rg},${rg},0.3)`;
-      rCtx.fillRect(x, y, sz * 1.4, sz * 1.4);
-    }
-
-    // Subtle rain runoff streaks from the top lip downward (v = 0.5 is top ridge, v = 0..0.5 and 0.5..1 are the two sloped sides)
-    for (let i = 0; i < 110; i++) {
-      const x = rnd() * W, w = 2 + rnd() * 9, len = 45 + rnd() * 140;
-      ctx.fillStyle = `rgba(68,66,60,${0.06 + rnd() * 0.11})`;
-      ctx.fillRect(x, H * 0.5 - len, w, len * 2);
-    }
-
-    // Footing grime & road-contact AO band reaching cleanly above the -0.32 m buried apron (v = 0..0.30 & 0.70..1.0)
-    const grdBot = ctx.createLinearGradient(0, 0, 0, H * 0.31);
-    grdBot.addColorStop(0, 'rgba(26,25,23,0.82)');
-    grdBot.addColorStop(0.55, 'rgba(42,40,37,0.48)');
-    grdBot.addColorStop(1, 'rgba(42,40,37,0)');
-    ctx.fillStyle = grdBot; ctx.fillRect(0, 0, W, H * 0.31);
-    const grdTop = ctx.createLinearGradient(0, H, 0, H * 0.69);
-    grdTop.addColorStop(0, 'rgba(26,25,23,0.82)');
-    grdTop.addColorStop(0.55, 'rgba(42,40,37,0.48)');
-    grdTop.addColorStop(1, 'rgba(42,40,37,0)');
-    ctx.fillStyle = grdTop; ctx.fillRect(0, H * 0.69, W, H * 0.31);
-
-    // Realistic rubber tire-scuff marks along wheel-contact height on both faces
-    for (let i = 0; i < 75; i++) {
-      const x = rnd() * W, len = 24 + rnd() * 115, h = 4 + rnd() * 11;
-      const side = rnd() < 0.5 ? 0.24 + rnd() * 0.14 : 0.62 + rnd() * 0.14;
-      const a = 0.08 + rnd() * 0.22;
-      ctx.fillStyle = `rgba(26,25,24,${a})`;
-      ctx.fillRect(x, side * H, len, h);
-      rCtx.fillStyle = `rgba(150,150,150,${a * 1.4})`;
-      rCtx.fillRect(x, side * H, len, h);
-    }
-
-    // Cast-concrete chamfered expansion joint seams (every 128 px -> 1/8 of 24.4 m repeat = 3.05 m precast segments)
-    for (let x = 0; x < W; x += 128) {
-      ctx.fillStyle = 'rgba(38,37,34,0.68)';
-      ctx.fillRect(x, 0, 3, H);
-      ctx.fillStyle = 'rgba(220,218,210,0.28)';
-      ctx.fillRect(x + 3, 0, 2, H);
-      nCtx.fillStyle = 'rgb(70,128,225)';
-      nCtx.fillRect(x, 0, 2, H);
-      nCtx.fillStyle = 'rgb(185,128,225)';
-      nCtx.fillRect(x + 2, 0, 2, H);
-      // Forklift / lifting slot recesses near the base of every 3.05 m Jersey block
+      let s = v === 'grey' ? 1031 : v === 'hazard' ? 2053 : 3079;
+      const rnd = (): number => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+      if (!scan) {
+        // code-made aggregate speckle until the scan arrives
+        for (let i = 0; i < 1400; i++) {
+          const x = rnd() * W, y = rnd() * H, sz = 1 + rnd() * 4;
+          const g = Math.floor(136 + rnd() * 62);
+          ctx.fillStyle = `rgba(${g},${g - 2},${g - 6},0.28)`; ctx.fillRect(x, y, sz, sz);
+          const nx = Math.floor(116 + rnd() * 24), ny = Math.floor(116 + rnd() * 24);
+          nCtx.fillStyle = `rgba(${nx},${ny},250,0.35)`; nCtx.fillRect(x, y, sz, sz);
+        }
+      }
+      // rain runoff from the top ridge down both faces
+      for (let i = 0; i < 26; i++) {
+        const x = rnd() * W, w = 3 + rnd() * 14, len = my(0.15 + rnd() * 0.6);
+        ctx.fillStyle = `rgba(68,66,60,${0.05 + rnd() * 0.1})`;
+        ctx.fillRect(x, H * 0.5 - len, w, len * 2);
+      }
+      // footing grime / road-contact band above the buried apron (both faces)
+      for (const [y0, y1] of [[0, H * 0.31], [H, H * 0.69]] as const) {
+        const gr = ctx.createLinearGradient(0, y0, 0, y1);
+        gr.addColorStop(0, 'rgba(26,25,23,0.82)'); gr.addColorStop(0.55, 'rgba(42,40,37,0.45)'); gr.addColorStop(1, 'rgba(42,40,37,0)');
+        ctx.fillStyle = gr; ctx.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
+      }
+      // tyre scuffs at wheel height
+      for (let i = 0; i < 14; i++) {
+        const x = rnd() * W, len = mx(0.3 + rnd() * 1.2), h = my(0.015 + rnd() * 0.04);
+        const side = rnd() < 0.5 ? 0.24 + rnd() * 0.14 : 0.62 + rnd() * 0.14, a = 0.08 + rnd() * 0.22;
+        ctx.fillStyle = `rgba(26,25,24,${a})`; ctx.fillRect(x, side * H, len, h);
+        rCtx.fillStyle = `rgba(150,150,150,${a * 1.4})`; rCtx.fillRect(x, side * H, len, h);
+      }
+      // the chamfered joint between precast sections (at u = 0) and the two lifting slots near each footing
+      ctx.fillStyle = 'rgba(38,37,34,0.7)'; ctx.fillRect(0, 0, 8, H);
+      ctx.fillStyle = 'rgba(220,218,210,0.3)'; ctx.fillRect(8, 0, 5, H);
+      nCtx.fillStyle = 'rgb(70,128,225)'; nCtx.fillRect(0, 0, 6, H);
+      nCtx.fillStyle = 'rgb(185,128,225)'; nCtx.fillRect(6, 0, 6, H);
       for (const fy of [H * 0.05, H * 0.91]) {
-        ctx.fillStyle = 'rgba(30,29,27,0.72)';
-        ctx.fillRect(x + 34, fy, 16, 12);
-        ctx.fillRect(x + 78, fy, 16, 12);
+        ctx.fillStyle = 'rgba(30,29,27,0.75)';
+        ctx.fillRect(mx(0.8), fy, mx(0.38), my(0.06)); ctx.fillRect(mx(1.87), fy, mx(0.38), my(0.06));
       }
-    }
-
-    // Upper motorsport paint accents & reflective road markers
-    if (v === 'red') {
-      const band = (y0: number, bh: number): void => {
-        for (let i = 0; i < 16; i++) {
-          ctx.fillStyle = i % 2 === 0 ? 'rgba(196,38,32,0.88)' : 'rgba(235,233,225,0.86)';
-          ctx.fillRect(i * 64, y0, 64, bh);
+      if (v === 'red') {
+        // red/white kerb paint, 1.52 m blocks: two per section
+        for (const y0 of [H * 0.34, H * 0.55]) for (let i = 0; i < 2; i++) {
+          ctx.fillStyle = i === 0 ? 'rgba(196,38,32,0.88)' : 'rgba(235,233,225,0.86)';
+          ctx.fillRect(i * W / 2, y0, W / 2, H * 0.11);
         }
-      };
-      band(H * 0.34, H * 0.11);
-      band(H * 0.55, H * 0.11);
-    } else if (v === 'hazard') {
-      const stripe = (y0: number, bh: number): void => {
-        ctx.save(); ctx.beginPath(); ctx.rect(0, y0, W, bh); ctx.clip();
-        ctx.fillStyle = 'rgba(226,166,24,0.92)'; ctx.fillRect(0, y0, W, bh);
-        ctx.fillStyle = 'rgba(26,26,28,0.88)';
-        for (let x = -64; x < W + 64; x += 48) {
-          ctx.beginPath(); ctx.moveTo(x, y0 + bh); ctx.lineTo(x + 22, y0 + bh); ctx.lineTo(x + 42, y0); ctx.lineTo(x + 20, y0); ctx.closePath(); ctx.fill();
+      } else if (v === 'hazard') {
+        for (const y0 of [H * 0.36, H * 0.55]) {
+          const bh = H * 0.09;
+          ctx.save(); ctx.beginPath(); ctx.rect(0, y0, W, bh); ctx.clip();
+          ctx.fillStyle = 'rgba(226,166,24,0.92)'; ctx.fillRect(0, y0, W, bh);
+          ctx.fillStyle = 'rgba(26,26,28,0.88)';
+          const step = W / 3;           // three chevrons per section (~1 m)
+          for (let x = -step; x < W + step; x += step) {
+            ctx.beginPath(); ctx.moveTo(x, y0 + bh); ctx.lineTo(x + step * 0.45, y0 + bh); ctx.lineTo(x + step * 0.88, y0); ctx.lineTo(x + step * 0.42, y0); ctx.closePath(); ctx.fill();
+          }
+          ctx.restore();
         }
-        ctx.restore();
-      };
-      stripe(H * 0.36, H * 0.09);
-      stripe(H * 0.55, H * 0.09);
-    } else {
-      // Subtle amber / white cat's-eye reflectors mounted along the upper shoulder of standard concrete barriers
-      for (let x = 64; x < W; x += 128) {
+      } else {
+        // amber cat's-eye reflector mid-section on each face
         ctx.fillStyle = '#e8a82e';
-        ctx.fillRect(x - 6, H * 0.39, 12, 8);
-        ctx.fillRect(x - 6, H * 0.59, 12, 8);
+        ctx.fillRect(W / 2 - 24, H * 0.39, 48, 16); ctx.fillRect(W / 2 - 24, H * 0.59, 48, 16);
         rCtx.fillStyle = 'rgb(75,75,75)';
-        rCtx.fillRect(x - 6, H * 0.39, 12, 8);
-        rCtx.fillRect(x - 6, H * 0.59, 12, 8);
+        rCtx.fillRect(W / 2 - 24, H * 0.39, 48, 16); rCtx.fillRect(W / 2 - 24, H * 0.59, 48, 16);
       }
-    }
+    };
+    draw();
 
     const mkT = (el: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture => {
       const t = new THREE.CanvasTexture(el);
@@ -137,6 +142,12 @@ export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'gr
     const albedoTex = mkT(c, true);
     const normalTex = mkT(nC, false);
     const roughTex = mkT(rC, false);
+    // swap in the photo-scanned concrete when it loads (same canvases, so both material paths pick it up)
+    void barrierScan().then((scan) => {
+      if (!scan) return;
+      draw(scan);
+      albedoTex.needsUpdate = normalTex.needsUpdate = roughTex.needsUpdate = true;
+    });
     const tslCtx = getRegionTslContext();
     if (tslCtx) {
       return createApexBarrierTslMaterial({
@@ -182,7 +193,7 @@ export function buildJerseyBarrierRibbon(
     cum.push(perim);
   }
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
-  const REPEAT_M = 24.4; // 8 × 3.05 m precast sections per texture repeat
+  const REPEAT_M = 3.05; // one precast section per texture repeat (concreteBarrierMaterial)
 
   for (const run of runs) {
     if (run.length < 2) continue;
@@ -240,7 +251,11 @@ export function buildJerseyBarrierRibbon(
  * Asphalt with white edge lines and a chequered start line, concrete barriers 6.9 m from the centre line (the same distance the city circuit's physics uses),
  * and tyre walls on the outside of the tight corners.
  */
-export interface IndustrialCircuit { group: THREE.Group; road: THREE.Mesh; path: { x: number; z: number }[] }
+export interface IndustrialCircuit { group: THREE.Group; road: THREE.Mesh; path: { x: number; z: number }[];
+  /** the barrier across each road crossing: shown only while the circuit is raced (in free roam the crossing road runs through) */
+  raceFill: THREE.Object3D | null }
+/** where a road crosses the course (graded flush with it): the point, the course's direction there and how far along it the road's width reaches */
+export interface CourseCrossing { x: number; z: number; ax: number; az: number; along: number }
 
 /** where the road leaves the ground (region/industrial_circuit.json `grade`): over the railway on a bridge, or under it in a cutting */
 export interface GradeFeature { kind: 'bridge' | 'underpass'; at: number[]; clear: number; ramp: number }
@@ -350,7 +365,7 @@ export function carveCourseFormation(heights: Float32Array, W: number, H: number
   return { cut, filled };
 }
 
-export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[] }): IndustrialCircuit {
+export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[] }): IndustrialCircuit {
   const P = o.path, n = P.length;
   const group = new THREE.Group(); group.name = 'industrial-circuit';
   const LIFT = 0.42;                                              // over the yard pads (0.3 m above the ground)
@@ -405,16 +420,26 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of hash.get((cx + a) * 100003 + cz + b) ?? []) if (Math.hypot(P[j].x - x, P[j].z - z) < 6.3) return true;
     return false;
   };
+  /** in a road crossing's mouth (the barrier opens there in free roam) */
+  const inCrossing = (x: number, z: number): boolean => (o.crossings ?? []).some((c) => { const dx = x - c.x, dz = z - c.z, al = dx * c.ax + dz * c.az, ac = -dx * c.az + dz * c.ax; return Math.abs(al) < c.along && Math.abs(ac) < 12; });
+  let raceFill: THREE.Object3D | null = null;
   // Continuous, strictly vertical F-shape concrete Jersey barrier walls on both sides (realistic weathered concrete + tire-scuff PBR, zero staggering or tilted blocks!)
   {
     const greyRuns: [number, number, number][][] = [];
     const redRuns: [number, number, number][][] = [];
+    const fillRuns: [number, number, number][][] = [];
     for (const side of [-1, 1]) {
       // Precompute smooth offset edge points at 6.9 m from centreline following exact road deck elevation
       const edge: ({ p: [number, number, number]; corner: boolean } | null)[] = [];
+      let fill: [number, number, number][] = [];
       for (let i = 0; i < n; i++) {
         const { tx, tz } = tan(i), nx = -tz, nz = tx;
         const x = P[i].x + nx * side * 6.9, z = P[i].z + nz * side * 6.9;
+        if (inCrossing(x, z)) {
+          if (!fill.length && i > 0) { const q = tan(i - 1); fill.push([P[i - 1].x - q.tz * side * 6.9, yAt(i - 1) - 0.04, P[i - 1].z + q.tx * side * 6.9]); }
+          fill.push([x, yAt(i) - 0.04, z]); edge.push(null); continue;
+        }
+        if (fill.length) { fill.push([x, yAt(i) - 0.04, z]); fillRuns.push(fill); fill = []; }
         if (onOtherLeg(x, z, i) || inRoad(x, z)) { edge.push(null); continue; }
         const aT = tan((i - 2 + n) % n), bT = tan((i + 2) % n);
         const turn = Math.atan2(aT.tx * bT.tz - aT.tz * bT.tx, aT.tx * bT.tx + aT.tz * bT.tz);
@@ -423,6 +448,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         const yb = yAt(i) - 0.04;
         edge.push({ p: [x, yb, z], corner: outsideTight });
       }
+      if (fill.length >= 2) fillRuns.push(fill);
       // Split into contiguous valid runs (skipping inside-hairpin folds where consecutive edge points double back)
       let curGrey: [number, number, number][] = [];
       let curRed: [number, number, number][] = [];
@@ -452,6 +478,9 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     const redWall = buildJerseyBarrierRibbon(redRuns, concreteBarrierMaterial('red'), 'industrial-jersey-red');
     if (greyWall) group.add(greyWall);
     if (redWall) group.add(redWall);
+    raceFill = fillRuns.length ? buildJerseyBarrierRibbon(fillRuns, concreteBarrierMaterial('grey'), 'industrial-jersey-race-fill') : null;
+    // shown only in a race: the spatial culler sets every furniture mesh's visibility from the camera each frame, which drew it in free roam too
+    if (raceFill) { raceFill.visible = false; raceFill.traverse((q) => { q.userData.noCull = true; }); group.add(raceFill); }
   }
 
   // tyre walls on the outside of the tight corners
@@ -467,7 +496,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       for (let row = 0; row < 3; row++) for (let h = 0; h < 3; h++) {
         if (k >= 3000) break;
         const off = 8.0 + row * 0.75, x = P[i].x + nx * side * off, z = P[i].z + nz * side * off;
-        if (onOtherLeg(x, z, i)) continue;
+        if (onOtherLeg(x, z, i) || inCrossing(x, z)) continue;
         tp.set(x, (o.ys ? o.ys[i] : o.ground(x, z)) + 0.2 + h * 0.34, z); im.setMatrixAt(k++, m4.compose(tp, q, sc));
       }
     }
@@ -503,6 +532,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         const off = 8.4, ax = p.x + nx * side * off, az = p.z + nz * side * off, bx = q.x + nx2 * side * off, bz = q.z + nz2 * side * off;
         const ga = o.ground(ax, az), gb = o.ground(bx, bz);
         if (ga - y < 0.8 && gb - y2 < 0.8) continue;
+        if (inCrossing(ax, az) || inCrossing(bx, bz)) continue;                                   // a road crossing the course runs through here
         const b = wallPos.length / 3;
         wallPos.push(ax, y - 0.3, az, ax, Math.max(y, ga) + 0.9, az, bx, y2 - 0.3, bz, bx, Math.max(y2, gb) + 0.9, bz);
         wallIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
@@ -535,5 +565,5 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       span.updateMatrixWorld(); group.add(span);
     }
   }
-  return { group, road, path: P };
+  return { group, road, path: P, raceFill };
 }

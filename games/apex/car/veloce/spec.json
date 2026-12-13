@@ -8,15 +8,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (veloce_base.glb, L=4.60m W=2.04m H=1.18m).",
   "wheels": {
-    "frontZ": 1.223,
-    "rearZ": -1.441,
-    "frontX": 0.81,
-    "rearX": 0.841,
-    "scale": 0.96,
-    "discardR": 0.355,
-    "centreY": 0.341,
-    "tyreR": 0.341,
-    "rimR": 0.238,
+    "frontZ": 1.205,
+    "rearZ": -1.55,
+    "frontX": 0.8,
+    "rearX": 0.813,
+    "scale": 1.065,
+    "discardR": 0.408,
+    "centreY": 0.378,
+    "tyreR": 0.378,
+    "rimR": 0.261,
     "style": "forged"
   },
   "panels": {
@@ -208,5 +208,36 @@
     "grilleLoY": 0.24,
     "grilleHiY": 0.52,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.223,
+    "rearZ": -1.441,
+    "frontX": 0.81,
+    "rearX": 0.841,
+    "scale": 0.96,
+    "discardR": 0.355,
+    "centreY": 0.341,
+    "tyreR": 0.341,
+    "rimR": 0.238,
+    "style": "forged"
+  },
+  "textured": {
+    "dir": "/games/apex/car/veloce_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.041 profile error)"
 }

@@ -59,7 +59,7 @@ test('the gallery writes one cue per section, on purpose, and low power is all N
     assert.equal(c.startBeat, s.startBar * 4);
     assert.ok(c.intent.length > 10);
     if (s.section === 'drop') assert.equal(c.arrive, 'cut', 'drops cut on the downbeat');
-    if (s.isUnique) assert.equal(c.source, 'notefield', 'the only-yours section is drawn from its notes');
+    if (s.isUnique) assert.ok(c.source === 'notefield' || (c.source === 'pulse-scene' && c.scene === s.scene), 'the only-yours section is its notes or its own (hypnotic) scene');
     if (s.section === 'build' && i > 0) assert.equal(c.source, show.cues[i - 1].source, 'builds stay on one source');
   });
   const low = designShow(track, { lowPower: true });

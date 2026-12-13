@@ -64,7 +64,8 @@ export function carvePlatform(heights: Float32Array, W: number, H: number, mpp: 
 export interface PortSolid { x: number; z: number; hw: number; hd: number; rot: number; kind: 'container' | 'pillar' }
 export interface Port { group: THREE.Group; solids: PortSolid[] }
 
-export function buildPortDistrict(p: PortData, o: { waterY: number }): Port {
+export function buildPortDistrict(p: PortData, o: { waterY: number; /** something runs here (a race course): no machinery stands within r */ keepOff?: (x: number, z: number, r: number) => boolean }): Port {
+  const off = (x: number, z: number, r: number): boolean => !o.keepOff?.(x, z, r);
   const group = new THREE.Group(); group.name = 'port-district';
   const solids: PortSolid[] = [];
   const y0 = p.platform.y;
@@ -95,17 +96,21 @@ export function buildPortDistrict(p: PortData, o: { waterY: number }): Port {
     const [bx, bz, cols, rows] = p.containers[bi];
     const spanW = rows * 2.6 + 5.0;
     const cx = bx + cols * 6.3 + (bi % 2 === 0 ? -4 : 4), cz = bz + rows * 1.3 - 1.3;
-    put(rtgCrane(bi + 1, spanW), cx, y0, cz, Q);                                       // its legs either side of the rows (across z)
-    solids.push({ x: cx, z: cz - spanW * 0.5, hw: 7, hd: 1.5, rot: 0, kind: 'pillar' });
-    solids.push({ x: cx, z: cz + spanW * 0.5, hw: 7, hd: 1.5, rot: 0, kind: 'pillar' });
+    if (off(cx, cz - spanW * 0.5, 7.5) && off(cx, cz + spanW * 0.5, 7.5)) {
+      put(rtgCrane(bi + 1, spanW), cx, y0, cz, Q);                                     // its legs either side of the rows (across z)
+      solids.push({ x: cx, z: cz - spanW * 0.5, hw: 7, hd: 1.5, rot: 0, kind: 'pillar' });
+      solids.push({ x: cx, z: cz + spanW * 0.5, hw: 7, hd: 1.5, rot: 0, kind: 'pillar' });
+    }
     const rx = bx - 12, rz = cz + (bi % 2 === 0 ? -4 : 4), rr = bi % 2 === 0 ? 0.25 : -0.35;
-    put(reachStacker(bi + 1), rx, y0, rz, rr + Q);
-    solids.push({ x: rx, z: rz, hw: 4.0, hd: 2.2, rot: rr, kind: 'pillar' });
+    if (off(rx, rz, 5)) {
+      put(reachStacker(bi + 1), rx, y0, rz, rr + Q);
+      solids.push({ x: rx, z: rz, hw: 4.0, hd: 2.2, rot: rr, kind: 'pillar' });
+    }
   }
   // terminal tractors with loaded chassis under the ship-to-shore cranes, and a high-mast floodlight behind each crane
   p.cranes.forEach((c, ci) => {
-    put(yardTractor(ci + 1, true), c.x - 16, y0, c.z + (ci % 2 === 0 ? 8 : -8) + 1.5, Math.PI);
-    put(floodMast(30), c.x - 42, y0, c.z);
+    if (off(c.x - 16, c.z + (ci % 2 === 0 ? 8 : -8) + 1.5, 4)) put(yardTractor(ci + 1, true), c.x - 16, y0, c.z + (ci % 2 === 0 ? 8 : -8) + 1.5, Math.PI);
+    if (off(c.x - 42, c.z, 1.5)) put(floodMast(30), c.x - 42, y0, c.z);
   });
 
   // ---- the library's ship-to-shore quay cranes ----

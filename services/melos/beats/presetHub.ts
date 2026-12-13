@@ -4,6 +4,8 @@
 // the shared instrument window needs a single dropdown that works for all of them.
 
 import type { GrooveDoc, InstrumentType, ArrangeTrack } from './grooveDoc';
+import { applyPresetRecording, chainToSave, restoreSavedChain } from './fx/presetRecording';
+import type { FxInstance } from './fx/devices';
 import { isOrchestra, isSuite, syncPadWithTrack } from './instrumentFactory';
 import { defaultArpPatch, type ArpPatch } from '../arp';
 import type { NoteFxDevice } from './noteFx';
@@ -42,6 +44,12 @@ import {
   newClavisPatch, deserializeClavisPatch, applyClavisPreset, serializeClavisPatch,
 } from '../instruments/clavis/patch';
 import { ELEKTRA_PRESETS, ELEKTRA_CATEGORY_LABELS } from '../instruments/elektra/presets';
+import { FULGUR_PRESETS, FULGUR_CATEGORY_LABELS } from '../instruments/fulgur/presets';
+import { newFulgurPatch, deserializeFulgurPatch, applyFulgurPreset, serializeFulgurPatch } from '../instruments/fulgur/patch';
+import { KLASMA_PRESETS, KLASMA_CATEGORY_LABELS } from '../instruments/klasma/presets';
+import { newKlasmaPatch, deserializeKlasmaPatch, applyKlasmaPreset, serializeKlasmaPatch } from '../instruments/klasma/patch';
+import { GRAVIS_PRESETS, GRAVIS_CATEGORY_LABELS } from '../instruments/gravis/presets';
+import { newGravisPatch, deserializeGravisPatch, applyGravisPreset, serializeGravisPatch } from '../instruments/gravis/patch';
 import {
   newElektraPatch, deserializeElektraPatch, applyElektraPreset, serializeElektraPatch,
 } from '../instruments/elektra/patch';
@@ -114,6 +122,8 @@ interface UserPreset {
   arp?: Record<string, unknown>;
   /** KERA: the serialized program (zones + sample refs) — the actual sound. */
   kera?: Record<string, unknown>;
+  /** The strip's recording chain when the preset was saved (fx/presetRecording.ts). */
+  chain?: FxInstance[];
 }
 type UserStore = Partial<Record<InstrumentType, UserPreset[]>>;
 
@@ -139,6 +149,7 @@ export function saveUserPreset(type: InstrumentType, name: string, track: Arrang
     patch: JSON.parse(JSON.stringify(track.instrument.patch)) as Record<string, unknown>,
     arp: track.instrument.arp ? JSON.parse(JSON.stringify(track.instrument.arp)) as Record<string, unknown> : undefined,
     kera: track.instrument.kera ? JSON.parse(JSON.stringify(track.instrument.kera)) as Record<string, unknown> : undefined,
+    chain: chainToSave(track),
   };
   list.push(entry);
   store[type] = list;
@@ -200,11 +211,32 @@ export function listPresets(type: InstrumentType): PresetEntry[] {
       category: CLAVIS_CATEGORY_LABELS[p.category],
       description: p.description,
     }));
+  } else if (type === 'klasma') {
+    factory = KLASMA_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: KLASMA_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
   } else if (type === 'elektra') {
     factory = ELEKTRA_PRESETS.map((p) => ({
       id: `f_${p.id}`,
       name: p.name,
       category: ELEKTRA_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
+  } else if (type === 'fulgur') {
+    factory = FULGUR_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: FULGUR_CATEGORY_LABELS[p.category],
+      description: p.description,
+    }));
+  } else if (type === 'gravis') {
+    factory = GRAVIS_PRESETS.map((p) => ({
+      id: `f_${p.id}`,
+      name: p.name,
+      category: GRAVIS_CATEGORY_LABELS[p.category],
       description: p.description,
     }));
   } else if (isSuite(type)) {
@@ -251,6 +283,7 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     if (stored.kera) t.instrument.kera = JSON.parse(JSON.stringify(stored.kera)) as Record<string, unknown>;
     t.instrument.presetName = stored.name;
     t.name = stored.name;
+    restoreSavedChain(t, stored.chain);
     syncPadWithTrack(d, trackId);
     return true;
   }
@@ -296,12 +329,35 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
     t.instrument.patch = serializeClavisPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
+  } else if (type === 'klasma') {
+    const preset = KLASMA_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const next = t.instrument.patch ? applyKlasmaPreset(deserializeKlasmaPatch(t.instrument.patch), preset) : newKlasmaPatch(preset);
+    t.instrument.patch = serializeKlasmaPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
   } else if (type === 'elektra') {
     const preset = ELEKTRA_PRESETS.find((p) => p.id === fid);
     if (!preset) return false;
     const current = deserializeElektraPatch(t.instrument.patch);
     const next = current ? applyElektraPreset(current, preset) : newElektraPatch(preset);
     t.instrument.patch = serializeElektraPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'fulgur') {
+    const preset = FULGUR_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeFulgurPatch(t.instrument.patch);
+    const next = current ? applyFulgurPreset(current, preset) : newFulgurPatch(preset);
+    t.instrument.patch = serializeFulgurPatch(next) as Record<string, unknown>;
+    t.instrument.presetName = preset.name;
+    t.name = preset.name;
+  } else if (type === 'gravis') {
+    const preset = GRAVIS_PRESETS.find((p) => p.id === fid);
+    if (!preset) return false;
+    const current = deserializeGravisPatch(t.instrument.patch);
+    const next = current ? applyGravisPreset(current, preset) : newGravisPatch(preset);
+    t.instrument.patch = serializeGravisPatch(next) as Record<string, unknown>;
     t.instrument.presetName = preset.name;
     t.name = preset.name;
   } else if (type === 'soma') {
@@ -356,8 +412,19 @@ export function applyPresetToDoc(d: GrooveDoc, trackId: string, presetId: string
   } else {
     return false; // KERA factory presets don't exist
   }
+  // The preset's recording chain (an acoustic instrument gets the mic setup that suits it).
+  applyPresetRecording(t, presetWords(t.instrument.type, fid, t.instrument.presetName));
   syncPadWithTrack(d, trackId);
   return true;
+}
+
+/** A factory preset's own words (name, category, description), to pick its recording chain from. */
+function presetWords(type: InstrumentType, fid: string, name?: string): (string | undefined)[] {
+  const bank: ReadonlyArray<{ id?: string; name?: string; category?: string; description?: string; tags?: readonly string[] }> =
+    type === 'clavis' ? CLAVIS_PRESETS : type === 'soma' ? SOMA_PRESETS : type === 'lyra' ? LYRA_PRESETS : type === 'tonos' ? TONOS_PRESETS
+      : type === 'fulgur' ? FULGUR_PRESETS : isOrchestra(type) ? presetsForOrchestra(type) : [];
+  const p = bank.find((x) => x.id === fid);
+  return [name, p?.category, p?.tags?.join(' '), p?.description];
 }
 
 /**

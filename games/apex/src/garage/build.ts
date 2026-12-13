@@ -2,9 +2,9 @@
 import { measurePerformance, type DriveModelId } from '../vehicleDynamics';
 import type { CarSpec } from '../manufacturers';
 import { resolveUpgradedSoundBank } from '../engineAudio';
-import { CAR_BY_ID, classFor, classLabel, stockSpec, type ClassLetter } from './catalog';
+import { CAR_BY_ID, classFor, classLabel, factoryTune, stockSpec, type ClassLetter } from './catalog';
 import { PART_BY_ID, SLOTS, slotAvailable, stockPart, type Fx, type PartDef, type SlotId } from './parts';
-import { applyTune, defaultTune, type Tune } from './tuning';
+import { applyTune, type Tune } from './tuning';
 
 export interface OwnedCar {
   uid: string;
@@ -20,7 +20,7 @@ export interface OwnedCar {
 
 export function newOwnedCar(carId: string, uid: string, now = Date.now()): OwnedCar {
   const def = CAR_BY_ID[carId], spec = stockSpec(def);
-  return { uid, carId, parts: {}, tune: defaultTune(spec.massKg, spec.drivetrain), odometerKm: 0, wins: 0, acquired: now };
+  return { uid, carId, parts: {}, tune: factoryTune(carId, spec.massKg, spec.drivetrain), odometerKm: 0, wins: 0, acquired: now };
 }
 
 /** every slot's fitted part, stock included, for slots this car's powertrain has */

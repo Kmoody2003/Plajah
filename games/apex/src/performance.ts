@@ -61,11 +61,15 @@ export class FrameProfiler {
         backend: isGpuBackend ? 'webgpu' : 'webgl2',
       };
       // Populate exact hardware adapter name once renderer.init() finishes
-      queueMicrotask(() => {
+      // read the backend only after init(): when WebGPU has no device (e.g. Chromium's headless shell, no dxil.dll) three swaps in its WebGL2 backend
+      // during init, and a label read before that said "WebGPU" for a WebGL2 frame
+      const initDone: Promise<unknown> = typeof renderer?.init === 'function' ? Promise.resolve(renderer.init()).catch(() => null) : Promise.resolve();
+      void initDone.then(() => {
         const navGpu = (navigator as Navigator & { gpu?: { requestAdapter?: () => Promise<{ info?: { description?: string; vendor?: string; architecture?: string } } | null> } }).gpu;
+        const liveGpu = Boolean(renderer?.backend?.isWebGPUBackend);
+        if (!liveGpu) { this.adapter.renderer = 'WebGL2 (fallback)'; this.adapter.backend = 'webgl2'; this.output.dataset.adapter = JSON.stringify(this.adapter); return; }
         void navGpu?.requestAdapter?.().then((ad) => {
           const adInfo = (ad as { info?: { description?: string; vendor?: string; architecture?: string } } | null)?.info ?? renderer?.backend?.adapter?.info;
-          const liveGpu = Boolean(renderer?.backend?.isWebGPUBackend);
           if (adInfo) {
             const desc = adInfo.description || adInfo.architecture || adInfo.vendor || 'WebGPU Adapter';
             this.adapter.renderer = `${liveGpu ? 'WebGPU' : 'WebGPU-Compat'} · ${desc}`;

@@ -3,13 +3,14 @@
 // exist. A line without a clip still shows its subtitle for as long as it would take to say, so the story reads
 // the same before every clip is recorded. There is no device speech fallback: system voices change from
 // machine to machine (the Opus rule).
-import { LINES, type Line } from './narration';
+import { LINES, NARRATOR, type Line } from './narration';
 
 const BASE = '/games/era-clash/3d/assets/voice/';
 
 export class Voice {
   private have = new Set<string>();
   private bufs = new Map<string, Promise<AudioBuffer | null>>();
+  private listed: Promise<void>;
   private queue: { line: Line; resolve: () => void; prio: number }[] = [];
   private cur: { src: AudioBufferSourceNode | null; timer: number; line: Line; prio: number; resolve: () => void } | null = null;
   private said = new Set<string>();
@@ -17,6 +18,8 @@ export class Voice {
   private bus: GainNode;
   /** Called with 1 while someone speaks, 0 after: the music ducks under the voice. */
   onSpeaking: ((on: boolean) => void) | null = null;
+  /** When each line last began to sound (performance.now), for scenes that measure their pacing. */
+  readonly startedAt = new Map<string, number>();
   subtitles = true;
   private lastBark = 0;
   /** true from the moment a line is taken off the queue (even while its clip loads) until it ends */
@@ -27,7 +30,7 @@ export class Voice {
     this.bus = actx.createGain(); this.bus.gain.value = 1.15; this.bus.connect(out);
     this.sub = document.createElement('div'); this.sub.id = 'sub';
     document.body.appendChild(this.sub);
-    void fetch(BASE + 'voice.json').then((r) => (r.ok ? r.json() : { lines: [] })).then((m: { lines?: string[] }) => { for (const id of m.lines ?? []) this.have.add(id); }).catch(() => {});
+    this.listed = fetch(BASE + 'voice.json').then((r) => (r.ok ? r.json() : { lines: [] })).then((m: { lines?: string[] }) => { for (const id of m.lines ?? []) this.have.add(id); }).catch(() => {});
   }
   get speaking() { return this.busy; }
   hasClip(id: string) { return this.have.has(id); }
@@ -39,6 +42,12 @@ export class Voice {
   }
   /** Warm the clips a scene is about to need. */
   preload(ids: string[]) { for (const id of ids) void this.load(id); }
+  /** A clip's length in seconds once decoded (null when the line has none), for scenes timed to their lines. */
+  async clipSec(id: string): Promise<number | null> {
+    // voice.json may still be in flight when a scene asks
+    await this.listed;
+    return (await this.load(id))?.duration ?? null;
+  }
 
   /**
    * Say a line. `once`: never again this run. Priority: 2 story (queued, never cut), 1 guidance (queued behind
@@ -75,6 +84,7 @@ export class Voice {
     const buf = await this.load(q.line.id);
     if (gen !== this.gen) { q.resolve(); return; }   // hushed while the clip loaded
     if (this.actx.state === 'suspended') void this.actx.resume();
+    this.startedAt.set(q.line.id, performance.now());
     this.onSpeaking?.(true);
     this.showSub(q.line);
     const done = () => { if (this.cur?.line !== q.line) return; clearTimeout(this.cur.timer); this.cur = null; q.resolve(); window.setTimeout(() => { this.busy = false; if (gen === this.gen) void this.next(); }, 260); };
@@ -88,7 +98,7 @@ export class Voice {
   }
   private showSub(l: Line | null) {
     if (!l || !this.subtitles) { this.sub.classList.remove('on'); return; }
-    this.sub.innerHTML = `<b class="${l.who === 'Haru' ? 'h' : 'n'}">${l.who === 'Haru' ? 'HARU' : 'NARRATOR'}</b>${l.text}`;
+    this.sub.innerHTML = `<b class="${l.who === 'Haru' ? 'h' : 'n'}">${l.who === 'Haru' ? 'HARU' : NARRATOR.name.toUpperCase()}</b>${l.text}`;
     this.sub.classList.add('on');
   }
 }

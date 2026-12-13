@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (zephyr_ecrossover_base.glb, L=4.68m W=2.08m H=1.71m).",
   "wheels": {
-    "frontZ": 1.411,
-    "rearZ": -1.394,
-    "frontX": 0.738,
-    "rearX": 0.73,
-    "scale": 1.02,
-    "discardR": 0.376,
-    "centreY": 0.362,
-    "tyreR": 0.362,
-    "rimR": 0.233,
+    "frontZ": 1.495,
+    "rearZ": -1.465,
+    "frontX": 0.78,
+    "rearX": 0.78,
+    "scale": 1.014,
+    "discardR": 0.39,
+    "centreY": 0.36,
+    "tyreR": 0.36,
+    "rimR": 0.248,
     "style": "street"
   },
   "panels": {
@@ -217,5 +217,36 @@
     "grilleLoY": 0.472,
     "grilleHiY": 0.762,
     "grilleStyle": "ev"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.411,
+    "rearZ": -1.394,
+    "frontX": 0.738,
+    "rearX": 0.73,
+    "scale": 1.02,
+    "discardR": 0.376,
+    "centreY": 0.362,
+    "tyreR": 0.362,
+    "rimR": 0.233,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/zephyr_ecrossover_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.066 profile error)"
 }

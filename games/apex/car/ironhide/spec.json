@@ -8,15 +8,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (ironhide_base.glb, L=4.84m W=2.04m H=1.32m).",
   "wheels": {
-    "frontZ": 1.429,
-    "rearZ": -1.162,
-    "frontX": 0.811,
-    "rearX": 0.831,
-    "scale": 0.999,
-    "discardR": 0.368,
-    "centreY": 0.354,
-    "tyreR": 0.354,
-    "rimR": 0.248,
+    "frontZ": 1.405,
+    "rearZ": -1.27,
+    "frontX": 0.727,
+    "rearX": 0.709,
+    "scale": 0.851,
+    "discardR": 0.332,
+    "centreY": 0.302,
+    "tyreR": 0.302,
+    "rimR": 0.208,
     "style": "forged"
   },
   "panels": {
@@ -234,5 +234,36 @@
     "grilleLoY": 0.502,
     "grilleHiY": 0.782,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.429,
+    "rearZ": -1.162,
+    "frontX": 0.811,
+    "rearX": 0.831,
+    "scale": 0.999,
+    "discardR": 0.368,
+    "centreY": 0.354,
+    "tyreR": 0.354,
+    "rimR": 0.248,
+    "style": "forged"
+  },
+  "textured": {
+    "dir": "/games/apex/car/ironhide_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.034 profile error)"
 }

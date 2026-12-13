@@ -51,7 +51,8 @@ import { vocalNotesToMidiClipNotes } from '../../../../services/melos/direct/voc
 import { syncSongFromSections } from '../../../../services/melos/beats/songSections';
 import { downloadMidi, exportClipMidi, exportTrackMidi } from '../../../../services/melos/beats/midiExport';
 
-import { PLAYHEAD, SELECT, glassPanel } from '../theme';
+import { PLAYHEAD, SELECT, SURFACE_RAISED } from '../theme';
+import { LevelMeter } from '../shared/ChannelStrip';
 import {
   playRealtimeSympMovement,
   stopRealtimeSympPlayback,
@@ -262,7 +263,7 @@ interface TimelineViewProps {
   /** The stopped/parked song position (the playhead rests here; defaults to bar 1). */
   songStartBeats?: number;
   meters: { groups: number[]; master: number; sends: number[] };
-  onMutate: (fn: (d: GrooveDoc) => void) => void;
+  onMutate: (fn: (d: GrooveDoc) => void, opts?: { coalesce?: string }) => void;
   onPlayFrom: (fromBeats: number) => void;
   /** Room-owned: open a specific instrument's panel (so the add-picker can too). */
   onOpenInstrument?: (id: string) => void;
@@ -1260,7 +1261,7 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
           )}
         </div>
       )}
-      <div className={`${glassPanel} flex-1 min-h-0 overflow-hidden flex flex-col`}>
+      <div className="rounded-[20px] border border-white/10 flex-1 min-h-0 overflow-hidden flex flex-col" style={{ background: SURFACE_RAISED }}>
         {/* ── CREATE: the prompt-first generator, above the timeline. Prompt → mode → region →
             assistants. Collapses to the prompt row; the Details button opens the full generator
             side panel (engines, lyrics, kinds). ── */}
@@ -1654,6 +1655,7 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
                       )}
                       <span className="text-[7px] font-mono text-white/25 flex-none" title="Bus group">{'ABCD'[pad.group]}</span>
                       <button onClick={() => p.onMutate((d) => { const x = d.kit[padIdx]; if (x) x.mute = !x.mute; })} className="w-[15px] h-[15px] rounded-[4px] border text-[7px] grid place-items-center flex-none" style={mstyle(!!pad.mute, '#fff')} aria-label={`Mute ${pad.name}`}>M</button>
+                      <LevelMeter level={BeatsEngine.get().padMeter(padIdx)} width={6} height={15} />
                     </div>
                     <div className="relative flex-1">
                       <PadLane
@@ -1774,12 +1776,13 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
                         )}
                         <button onClick={() => p.onMutate((d) => { const t = d.arrangement.find((x) => x.id === track.id); if (t) t.mute = !t.mute; })}
                           className="w-[17px] h-[17px] rounded-[5px] border text-[8px] grid place-items-center flex-none"
-                          style={track.mute ? { background: 'rgba(255,255,255,0.14)', borderColor: 'rgba(255,255,255,0.3)', color: '#fff' } : { borderColor: 'rgba(255,255,255,0.16)', color: 'rgba(255,255,255,0.35)' }}
+                          style={track.mute ? { background: 'rgba(255,140,0,0.22)', borderColor: '#FF8C00', color: '#FFB020' } : { borderColor: 'rgba(255,255,255,0.16)', color: 'rgba(255,255,255,0.35)' }}
                           aria-label={`Mute ${track.name}`}>M</button>
                         <button onClick={() => p.onMutate((d) => { const t = d.arrangement.find((x) => x.id === track.id); if (t) t.solo = !t.solo; })}
                           className="w-[17px] h-[17px] rounded-[5px] border text-[8px] grid place-items-center flex-none"
                           style={track.solo ? { background: 'rgba(0,218,243,0.2)', borderColor: PLAYHEAD, color: PLAYHEAD } : { borderColor: 'rgba(255,255,255,0.16)', color: 'rgba(255,255,255,0.35)' }}
                           aria-label={`Solo ${track.name}`}>S</button>
+                        <LevelMeter level={BeatsEngine.get().trackMeter(track.id)} width={6} height={17} />
                       </>
                     )}
                   </div>

@@ -8,7 +8,7 @@ import React from 'react';
 import type { GrooveDoc } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { ChannelStrip } from './ChannelStrip';
-import { GROUP_COLORS, PLAYHEAD } from '../theme';
+import { GROUP_COLORS, PLAYHEAD, SURFACE } from '../theme';
 
 interface MixerPanelProps {
   doc: GrooveDoc;
@@ -19,7 +19,7 @@ interface MixerPanelProps {
 export const MixerPanel: React.FC<MixerPanelProps> = ({ doc, meters, onMutate }) => {
   const eng = BeatsEngine.get();
   return (
-    <div className="flex gap-1.5 overflow-x-auto px-3 py-2.5 bg-[#0E0E12] border-t border-white/[0.14]">
+    <div className="flex gap-1.5 overflow-x-auto px-3 py-2.5 border-t border-white/10" style={{ background: SURFACE }}>
       {doc.kit.map((pad, i) => pad.empty ? null : (
         <ChannelStrip
           key={pad.id}
@@ -45,7 +45,7 @@ export const MixerPanel: React.FC<MixerPanelProps> = ({ doc, meters, onMutate })
           gainDb={t.gainDb}
           mute={t.mute}
           solo={t.solo}
-          meter={t.kind === 'audio' ? eng.trackMeter(t.id) : 0}
+          meter={t.isFolder ? doc.arrangement.reduce((m, c) => (c.folderId === t.id ? Math.max(m, eng.trackMeter(c.id)) : m), 0) : eng.trackMeter(t.id)}
           dimmed={!!t.foreign}
           onGain={t.foreign ? undefined : (db) => onMutate((d) => { const x = d.arrangement.find((a) => a.id === t.id); if (x) x.gainDb = db; })}
           onMute={t.foreign ? undefined : () => onMutate((d) => { const x = d.arrangement.find((a) => a.id === t.id); if (x) x.mute = !x.mute; })}

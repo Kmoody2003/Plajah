@@ -1,0 +1,17 @@
+{
+  "_doc": "Photo-scanned CC0 sets that replace a code-made material (playkit/materials/scans.ts). Source: Poly Haven (polyhaven.com, CC0). An entry is an asset name, or { asset, neutral: true } for sets the parts tint (painted wood, awning canvas): those are stored as grey at a fixed brightness so the tint gives the colour; { asset, level: n } scales a set to mean sRGB brightness n, keeping its colour. Not scanned on purpose: glass, leaf (code-made cut-out cards) and the metals (every CC0 metal scan is rusted or riveted plate; shop frames and street poles are smooth painted metal). Ingest with: node scripts/materials-ingest-scans.mjs",
+  "brick_red": "large_red_bricks",
+  "brick_buff": "brown_brick_02",
+  "brick_brown": "brick_wall_10",
+  "limestone": "concrete_wall_008",
+  "stucco": "beige_wall_001",
+  "concrete": "concrete_floor_worn_001",
+  "concrete_sidewalk": "concrete_pavement",
+  "asphalt": "asphalt_02",
+  "slate": "roof_slates_03",
+  "roof_membrane": "bitumen",
+  "cast_stone": { "asset": "brushed_concrete", "level": 200 },
+  "wood_paint": { "asset": "white_planks_clean", "neutral": true },
+  "canvas": { "asset": "denim_fabric_05", "neutral": true },
+  "bark": "bark_brown_02"
+}

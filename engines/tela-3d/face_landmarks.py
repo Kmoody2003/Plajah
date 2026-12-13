@@ -19,12 +19,19 @@ from mediapipe.tasks.python import vision
 
 
 def main(image_path: str, model_path: str, out_path: str) -> None:
-    options = vision.FaceLandmarkerOptions(base_options=mp_python.BaseOptions(model_asset_path=model_path), num_faces=1)
-    with vision.FaceLandmarker.create_from_options(options) as landmarker:
-        pil = Image.open(image_path).convert("RGB")
-        rgb = np.ascontiguousarray(np.asarray(pil))
-        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        result = landmarker.detect(image)
+    pil = Image.open(image_path).convert("RGB")
+    rgb = np.ascontiguousarray(np.asarray(pil))
+    image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+    # painted art (war paint, heavy beards, an illustrated style) can fall under the default confidence: then lower it
+    for conf in (0.5, 0.25, 0.1):
+        options = vision.FaceLandmarkerOptions(base_options=mp_python.BaseOptions(model_asset_path=model_path), num_faces=1,
+                                               min_face_detection_confidence=conf, min_face_presence_confidence=conf)
+        with vision.FaceLandmarker.create_from_options(options) as landmarker:
+            result = landmarker.detect(image)
+        if result.face_landmarks:
+            if conf < 0.5:
+                print(f"face found at detection confidence {conf}")
+            break
     if not result.face_landmarks:
         sys.exit(f"no face found in {image_path}")
     w, h = image.width, image.height

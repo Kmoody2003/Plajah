@@ -50,6 +50,8 @@ export const LY = {
   HERITAGE_AGE: 1936,
   CRAFT_CHARACTER: 1937,
   SYMPATHETIC: 1938,
+  // Trumpet/brass: >0.5 plays the physical brass engine (brass.rs) instead of the older LYRA brass.
+  PHYS: 1939,
 } as const;
 
 export type LyraModel = 'guitar' | 'piano' | 'violin' | 'sax' | 'trumpet' | 'tine' | 'flute' | 'clarinet' | 'reed' | 'brass' | 'pluck';

@@ -1,6 +1,6 @@
 """Make a generated, textured car shell game-ready (car pipeline, after the bake-off and its review).
 
-  python -I game_ready.py <car folder> <winner.glb> <out dir> [--dims 4.78,1.98,1.37] [--lods 150000,40000,12000] [--wheel-scale 1 --wheel-margin m --wheel-inner x | --wheels-from-fit --wheel-halfwidth h]
+  python -I game_ready.py <car folder> <winner.glb> <out dir> [--dims 4.78,1.98,1.37] [--lods 150000,40000,12000] [--wheel-scale 1 --wheel-margin m --wheel-inner x | --wheels-from-fit --wheel-halfwidth h] [--paint rrggbb [--no-match]] [--auto-yaw] [--flip]
 
 1. Orient and size: nose +Z, y up, wheels on y = 0, centred, scaled to the design's length/width/height
    (finish_shell.py's nose finder; no mirroring: the textures carry lettering).
@@ -118,6 +118,8 @@ def find_wheels(v, dims, ws=1.0):
         for side in (1, -1):
             col = v[(np.abs(v[:, 2] - zc) < 0.02) & (v[:, 0] * side > 0.6 * ws) & (v[:, 1] > 0.2 * ws) & (v[:, 1] < 0.5 * ws)]
             hb = np.floor(col[:, 1] / 0.01).astype(int)
+            if len(np.unique(hb)) < 6:                                                # too few vertices at the axle (a narrow car): keep the circle fit's radius
+                hubs.append(per_side[(end, side)][1]); continue
             prof = {h: (col[hb == h, 0] * side).max() for h in np.unique(hb)}
             hs = np.array(sorted(prof))
             xs = np.convolve([prof[h] for h in hs], np.ones(5) / 5, mode='same')
@@ -253,11 +255,16 @@ def split_paint(out, paint_hex, report, panels=None, keep=None):
     hue = (np.degrees(np.arctan2(np.sqrt(3) * (g - b), 2 * r - g - b)) + 360) % 360
     from scipy import ndimage
     # paint sits at hue 20-34 (orange copper); red lamps are 0-12, so they stay trim. Shadowed paint drops to sat ~0.25
-    paint = (hue > 14) & (hue < 46) & (sat > 0.25) & (mx > 0.10)
+    # other paints (12-13): a window centred on the design paint's own hue (blue, green, ...); copper keeps its tuned 14-46
+    pr, pg, pb = ((paint_hex >> 16) & 255) / 255, ((paint_hex >> 8) & 255) / 255, (paint_hex & 255) / 255
+    ph = (np.degrees(np.arctan2(np.sqrt(3) * (pg - pb), 2 * pr - pg - pb)) + 360) % 360
+    lo_h, hi_h = (14, 46) if 10 <= ph <= 40 else (ph - 20, ph + 20)
+    in_hue = lambda h: ((h - lo_h) % 360) < (hi_h - lo_h)
+    paint = in_hue(hue) & (sat > 0.25) & (mx > 0.10)
     paint = ndimage.binary_closing(ndimage.binary_opening(paint, iterations=1), iterations=2)
     # paint in deep shadow (low on the rear arches) keeps the hue but drops under mx 0.10: grow the paint into darker
     # same-hue texels that touch it, so those slivers recolour too (black liner has no copper hue and stays trim)
-    dark = (hue > 14) & (hue < 46) & (sat > 0.3) & (mx > 0.035)
+    dark = in_hue(hue) & (sat > 0.3) & (mx > 0.035)
     paint = ndimage.binary_propagation(paint, mask=paint | dark)
     target = srgb_to_lin(np.array([(paint_hex >> 16) & 255, (paint_hex >> 8) & 255, paint_hex & 255]) / 255.0)
     lw = np.array([0.2126, 0.7152, 0.0722])
@@ -323,11 +330,21 @@ def main():
 
     # 1. orient and size
     fit = json.loads((folder / 'fit.json').read_text())
+    if '--auto-yaw' in sys.argv:                                                  # a three-quarter main view comes back yawed: turn the long axis onto z
+        c = pos[:, [0, 2]] - pos[:, [0, 2]].mean(0)
+        angs = np.radians(np.arange(0, 180, 0.5))
+        widths = [np.ptp(c @ np.array([np.cos(t), np.sin(t)])) for t in angs]
+        t = angs[int(np.argmin(widths))]                                          # the direction of least extent becomes x
+        R = np.array([[np.cos(t), 0, np.sin(t)], [0, 1, 0], [-np.sin(t), 0, np.cos(t)]])
+        pos = pos @ R.T
+        report['autoYawDeg'] = round(float(np.degrees(t)), 1)
     err, ax, sign = nose_axis(pos, fit)
     if ax == 0:
         R = trimesh.transformations.rotation_matrix(-np.pi / 2 * sign, [0, 1, 0])[:3, :3]
         pos = pos @ R.T
     elif sign < 0:
+        pos = pos * [-1, 1, -1]
+    if '--flip' in sys.argv:                                                      # the nose finder chose the tail (a short-deck coupe): turn it round
         pos = pos * [-1, 1, -1]
     lo, hi = pos.min(0), pos.max(0)
     pos = pos - [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]
@@ -396,7 +413,7 @@ def main():
     # 4. textures. Paint match first: de-lighting leaves the body colour dark (Sovereign: red channel 2.2x under the
     # design paint in linear light), so the paint pixels (by hue and saturation) are gained toward spec.json's paint,
     # per channel in linear light, with a soft mask so the edges of the islands do not band. Detail is kept: it is a gain.
-    if '--paint' in sys.argv and tex.get('base') is not None:
+    if '--paint' in sys.argv and '--no-match' not in sys.argv and tex.get('base') is not None:   # --no-match: the generated colour is already right
         hexv = int(sys.argv[sys.argv.index('--paint') + 1], 16)
         target = np.array([(hexv >> 16) & 255, (hexv >> 8) & 255, hexv & 255]) / 255.0
         a = np.asarray(tex['base']).astype(np.float64) / 255.0

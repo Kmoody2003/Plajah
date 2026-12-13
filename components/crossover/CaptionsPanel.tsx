@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, FileUp, Mic, Trash2, Undo2, X
 import { Button, Chip, Input, Textarea } from '../ui';
 import {
   CAPTION_FORMATS, FRAME_RATES, frameToTc, newCueId, qcCaptions, readCaptions, retimeCues, secToFrame, sortCues, tcToFrame, verifyBroadcast, writeCaptions,
-  frameToSec, type CaptionCue, type CaptionFormat, type FrameRate, type QcIssue, type ReadbackReport,
+  frameToSec, type CaptionCue, type CaptionFormat, type FrameRate, type LateCue, type QcIssue, type ReadbackReport,
 } from '../../services/crossover/captions';
 import type { GenerateProgress } from '../../services/crossover/generateCaptions';
 import { CaptionTrack, Field, Select, humanDuration, mono } from './shared';
@@ -41,7 +41,7 @@ interface Props {
   onSave: (name: string, text: string, mime: string) => Promise<string>;
   onSendToFabula?: () => void;
   /** Check a written file with a second, unrelated decoder, where one is installed. */
-  onIndependentCheck?: (name: string, text: string, cues: CaptionCue[], rate: FrameRate, startTc: string) => Promise<{ ok: boolean; message: string }>;
+  onIndependentCheck?: (name: string, text: string, cues: CaptionCue[], rate: FrameRate, startTc: string, late?: LateCue[]) => Promise<{ ok: boolean; message: string }>;
   /** The open video, for embedding captions into it. */
   source?: SourceFile | null;
   /** True when the desktop app's ffmpeg runs the job (reads the file in place, writes next to it). */
@@ -174,7 +174,7 @@ const CaptionsPanel: React.FC<Props> = ({
       const res: ExportResult = { message, report, text: written.text, name };
       setExportResult(res);
       if (report && onIndependentCheck && written.rate) {
-        const independent = await onIndependentCheck(name, written.text, written.encodedCues ?? cues, written.rate, startFrame ? startTc : '');
+        const independent = await onIndependentCheck(name, written.text, written.encodedCues ?? cues, written.rate, startFrame ? startTc : '', written.late ?? []);
         setExportResult({ ...res, independent });
       }
     } catch (e: any) {

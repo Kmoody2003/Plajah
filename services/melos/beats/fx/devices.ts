@@ -14,11 +14,17 @@
 import { AMP_MODELS, CAB_MODELS, MIC_MODELS, PEDAL_MODELS, ampModelAt, cabModelAt, micModelAt, pedalModelAt } from './ampModels';
 import { designHilbertFir } from './firEq';
 import { IR_LIBRARY, irByIndex, getCachedIr, loadIr } from './irLibrary';
+import { ConvolverSlot } from '../../gpu/ConvolverSlot';
 import { AIRWINDOWS, AIRWINDOWS_COMPILED, AirwindowsNode, airwindowsType, type AirwindowsGroup } from './airwindows';
 import { AW_RUST_GROUPS } from './airwindowsCatalog.generated';
-import { withRust, loadPressing, type Pressing } from './rustFx';
+import { withRust, loadPressing, RUST_KINDS, type Pressing } from './rustFx';
+import { STUDIO_DEVICES } from './studioGear';
+import { TUBE_AMPS, TUBE_CABS, TUBE_MICS, TUBE_PEDALS, pct, tenths, tubeAmpName, tubeAmpToAmpRig, tubeCabName, tubeMicName, tubePedalName } from './tubeAmp';
+import { RigRackDevice, RIG_MACROS, bindRigCatalog } from './rigRack';
+import { rigPresets, DEFAULT_RIG } from './rigPresets';
+import { MODULAR_FX, registerPressingModules } from '../../instruments/modular/fxDevice';
 
-export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows';
+export type FxCategory = 'eq' | 'dynamics' | 'saturation' | 'stereo' | 'space' | 'mod' | 'dj' | 'repair' | 'utility' | 'amp' | 'airwindows' | 'modular' | 'studio';
 
 export interface FxParamSpec {
   key: string;
@@ -58,6 +64,9 @@ export interface FxNode {
   gr?(): number;
   /** Tempo-synced devices (Gater, Beatmasher, synced LFOs) take the transport BPM here. */
   setTempo?(bpm: number): void;
+  /** Chora Modular: the instance's extra data (an edited ensemble). FxChainHost calls it when
+   *  `FxInstance.data` changes. */
+  setData?(data: unknown): void;
   /** Devices that come up asynchronously (worklet-hosted, e.g. Airwindows) resolve this once they
    *  are really in the signal path. An offline render awaits it before startRendering. */
   ready?(): Promise<void>;
@@ -76,6 +85,7 @@ abstract class FxBase implements FxNode {
   readonly post: AnalyserNode;
   protected ctx: BaseAudioContext;
   private extra: AudioNode[] = [];
+  private slots: ConvolverSlot[] = [];
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx;
     this.input = ctx.createGain();
@@ -87,9 +97,12 @@ abstract class FxBase implements FxNode {
   }
   /** Register internal nodes so the base disposer cleans them up. */
   protected own<T extends AudioNode>(n: T): T { this.extra.push(n); return n; }
+  /** A reverb convolver whose long tail runs on the GPU when it can (see gpu/ConvolverSlot.ts). */
+  protected slot(): ConvolverSlot { const s = new ConvolverSlot(this.ctx); this.slots.push(s); return s; }
   abstract setParams(p: Record<string, number>): void;
   dispose(): void {
     for (const n of [this.input, this.output, this.pre, this.post, ...this.extra]) { try { n.disconnect(); } catch { /* */ } }
+    for (const s of this.slots) s.dispose();
   }
 }
 
@@ -99,6 +112,8 @@ export interface FxInstance {
   type: string;
   on: boolean;
   params: Record<string, number>;
+  /** Device data beyond numbers — a Chora Modular instance keeps its edited ensemble here. */
+  data?: Record<string, unknown>;
 }
 
 const fxUid = () => `fx${Math.random().toString(36).slice(2, 9)}`;
@@ -473,20 +488,20 @@ class DeessDevice extends FxBase {
 // DEVICE: Reverb — convolution with a procedurally generated impulse (space)
 // ═══════════════════════════════════════════════════════════════════════════
 class ReverbDevice extends FxBase {
-  private conv: ConvolverNode;
+  private conv: ConvolverSlot;
   private dry: GainNode; private wet: GainNode;
   private preDelay: DelayNode; private damp: BiquadFilterNode; private lowCut: BiquadFilterNode;
   private lastKey = '';
   constructor(ctx: BaseAudioContext) {
     super(ctx);
-    this.conv = this.own(ctx.createConvolver());
+    this.conv = this.slot();
     this.dry = this.own(ctx.createGain()); this.wet = this.own(ctx.createGain());
     this.preDelay = this.own(ctx.createDelay(0.5));
     this.lowCut = this.own(ctx.createBiquadFilter()); this.lowCut.type = 'highpass'; this.lowCut.frequency.value = 90;
     this.damp = this.own(ctx.createBiquadFilter()); this.damp.type = 'lowpass'; this.damp.frequency.value = 9000;
     this.input.connect(this.dry); this.dry.connect(this.output);
-    this.input.connect(this.preDelay); this.preDelay.connect(this.lowCut); this.lowCut.connect(this.conv);
-    this.conv.connect(this.damp); this.damp.connect(this.wet); this.wet.connect(this.output);
+    this.input.connect(this.preDelay); this.preDelay.connect(this.lowCut); this.lowCut.connect(this.conv.input);
+    this.conv.output.connect(this.damp); this.damp.connect(this.wet); this.wet.connect(this.output);
   }
   private makeIR(seconds: number, decay: number): AudioBuffer {
     const sr = this.ctx.sampleRate;
@@ -563,6 +578,32 @@ class DelayDevice extends FxBase {
 class TrimDevice extends FxBase {
   constructor(ctx: BaseAudioContext) { super(ctx); this.input.connect(this.output); }
   setParams(p: Record<string, number>): void { this.output.gain.value = dbToGain(p.gain ?? 0); }
+}
+
+// Web Audio stand-ins for the two Rust-only rig blocks (Tube Amp, Pitch). They play while the
+// Pressing worklet loads (withRust swaps the Rust device in) and where AudioWorklet is missing.
+class TubeAmpFallback extends FxBase {
+  private rig: AmpRigDevice;
+  constructor(ctx: BaseAudioContext) {
+    super(ctx);
+    this.rig = new AmpRigDevice(ctx);
+    this.input.connect(this.rig.input);
+    this.rig.output.connect(this.output);
+  }
+  setParams(p: Record<string, number>): void { this.rig.setParams(tubeAmpToAmpRig(p)); }
+  dispose(): void { this.rig.dispose(); super.dispose(); }
+}
+
+/** The Studio Collection runs on Rust only: until the worklet is in, the stand-in passes dry. */
+class StudioFallback extends FxBase {
+  constructor(ctx: BaseAudioContext) { super(ctx); this.input.connect(this.output); }
+  setParams(): void { /* dry */ }
+}
+
+/** No Web Audio pitch shifter: the stand-in passes the dry signal until the Rust device is in. */
+class PitchFallback extends FxBase {
+  constructor(ctx: BaseAudioContext) { super(ctx); this.input.connect(this.output); }
+  setParams(): void { /* dry */ }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1485,17 +1526,17 @@ function makeSpaceIR(ctx: BaseAudioContext, space: SpaceDef, size: number, damp:
 }
 
 class SpacesDevice extends FxBase {
-  private conv: ConvolverNode;
+  private conv: ConvolverSlot;
   private preDelay: DelayNode;
   private dry: GainNode; private wet: GainNode;
   private lastKey = '';
   constructor(ctx: BaseAudioContext) {
     super(ctx);
-    this.conv = this.own(ctx.createConvolver());
+    this.conv = this.slot();
     this.preDelay = this.own(ctx.createDelay(0.5));
     this.dry = this.own(ctx.createGain()); this.wet = this.own(ctx.createGain());
     this.input.connect(this.dry); this.dry.connect(this.output);
-    this.input.connect(this.preDelay); this.preDelay.connect(this.conv); this.conv.connect(this.wet); this.wet.connect(this.output);
+    this.input.connect(this.preDelay); this.preDelay.connect(this.conv.input); this.conv.output.connect(this.wet); this.wet.connect(this.output);
   }
   setParams(p: Record<string, number>): void {
     // Source 1 = a real recorded IR from the library; 0 = a modelled space (the default, zero-byte).
@@ -1523,7 +1564,7 @@ class SpacesDevice extends FxBase {
 /** Point a ConvolverNode at a library IR: use the decoded buffer if it's cached (deterministic for the
  *  offline render), else drop in a modelled placeholder now and hot-swap the real IR once it decodes.
  *  `stillWanted()` is checked on resolve so a stale load never clobbers a newer selection. */
-function irIntoConvolver(ctx: BaseAudioContext, conv: ConvolverNode, id: string, stillWanted: () => boolean): void {
+function irIntoConvolver(ctx: BaseAudioContext, conv: { buffer: AudioBuffer | null }, id: string, stillWanted: () => boolean): void {
   const cached = getCachedIr(id, ctx.sampleRate);
   if (cached) { conv.buffer = cached; return; }
   conv.buffer = makeSpaceIR(ctx, REVERB_SPACES[0], 1, 0.3, 1); // placeholder until the real IR decodes
@@ -1862,7 +1903,7 @@ class CreativeDelayDevice extends FxBase {
 // filtered band adds an octave-up ghost on every pass, so notes bloom into an ENDLESS ASCENDING SHIMMER.
 // Reverse mode flips the IR for a sucking, backwards swell. Reuses the Spaces IR engine.
 class CosmosDevice extends FxBase {
-  private preDelay: DelayNode; private conv: ConvolverNode;
+  private preDelay: DelayNode; private conv: ConvolverSlot;
   private diff: BiquadFilterNode[] = [];
   private fbDelay: DelayNode; private fb: GainNode; private fbIn: GainNode;
   private shBP: BiquadFilterNode; private shRect: WaveShaperNode; private shGain: GainNode;
@@ -1872,7 +1913,7 @@ class CosmosDevice extends FxBase {
   constructor(ctx: BaseAudioContext) {
     super(ctx);
     this.preDelay = this.own(ctx.createDelay(0.5));
-    this.conv = this.own(ctx.createConvolver());
+    this.conv = this.slot();
     for (let i = 0; i < 3; i++) { const a = this.own(ctx.createBiquadFilter()); a.type = 'allpass'; a.Q.value = 3.5; a.frequency.value = 400 + i * 900; this.diff.push(a); }
     this.fbDelay = this.own(ctx.createDelay(1)); this.fbDelay.delayTime.value = 0.12;
     this.fb = this.own(ctx.createGain()); this.fb.gain.value = 0;
@@ -1888,7 +1929,7 @@ class CosmosDevice extends FxBase {
     this.input.connect(this.fbIn);
     this.fbIn.connect(this.preDelay);
     this.preDelay.connect(this.diff[0]); this.diff[0].connect(this.diff[1]); this.diff[1].connect(this.diff[2]);
-    this.diff[2].connect(this.conv); this.conv.connect(this.tone); this.tone.connect(this.wet); this.wet.connect(this.output);
+    this.diff[2].connect(this.conv.input); this.conv.output.connect(this.tone); this.tone.connect(this.wet); this.wet.connect(this.output);
     // feedback loop with the octave-up shimmer branch
     this.tone.connect(this.fbDelay); this.fbDelay.connect(this.fb); this.fb.connect(this.fbIn);
     this.fbDelay.connect(this.shBP); this.shBP.connect(this.shRect); this.shRect.connect(this.shGain); this.shGain.connect(this.fbIn);
@@ -2642,7 +2683,7 @@ class BoostDevice extends FxBase {
 const AW_GROUP_LABEL: Record<AirwindowsGroup, string> = {
   saturation: 'Saturation', tape: 'Tape', console: 'Console', dynamics: 'Dynamics', eq: 'Tone', space: 'Space', lofi: 'Lo-Fi',
 };
-const C = { eq: '#00DAF3', dynamics: '#FF8C00', saturation: '#D40055', stereo: '#D0BCFF', space: '#06D6A0', mod: '#B84DFF', dj: '#FF4B1C', repair: '#F59E0B', utility: '#8899aa', amp: '#E8A33D', airwindows: '#7FD1AE' };
+const C = { studio: '#C9A66B', eq: '#00DAF3', dynamics: '#FF8C00', saturation: '#D40055', stereo: '#D0BCFF', space: '#06D6A0', mod: '#B84DFF', dj: '#FF4B1C', repair: '#F59E0B', utility: '#8899aa', amp: '#E8A33D', airwindows: '#7FD1AE' };
 
 export const DEVICES: FxDescriptor[] = [
   {
@@ -3157,6 +3198,65 @@ export const DEVICES: FxDescriptor[] = [
     create: (ctx) => new AmpRigDevice(ctx),
   },
   {
+    // The FULGUR instrument's amp rig as an insert: Electronics Lab schematics solved per sample
+    // (DK method, 2x), synthesised cabinet + mic + room. Rust only (rust/plajah-fx/src/tube_amp.rs);
+    // the param order below is the Rust index order (fx/tubeAmp.ts).
+    type: 'tubeamp', label: 'Tube Amp', category: 'amp', color: C.amp,
+    blurb: 'Circuit-solved tube amps, pedals and a mic’d cabinet — FULGUR’s rig on any track',
+    params: [
+      { key: 'amp', label: 'Amp', min: 0, max: TUBE_AMPS.length - 1, default: 1, step: 1, format: tubeAmpName },
+      { key: 'input', label: 'Input', min: -24, max: 24, default: 0, unit: 'dB' },
+      { key: 'gate', label: 'Gate', min: 0, max: 1, default: 0, format: (v) => (v < 0.01 ? 'Off' : pct(v)) },
+      { key: 'pedal', label: 'Pedal', min: 0, max: TUBE_PEDALS.length - 1, default: 0, step: 1, format: tubePedalName },
+      { key: 'pedalDrive', label: 'Drive', min: 0, max: 1, default: 0.5, format: pct },
+      { key: 'pedalLevel', label: 'Level', min: 0, max: 1, default: 0.5, format: pct },
+      { key: 'gain', label: 'Gain', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'bass', label: 'Bass', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'mid', label: 'Middle', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'treble', label: 'Treble', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'presence', label: 'Presence', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'cut', label: 'Cut', min: 0, max: 1, default: 0.5, format: tenths },
+      { key: 'master', label: 'Master', min: 0, max: 1, default: 0.75, format: tenths },
+      { key: 'cab', label: 'Cab', min: 0, max: TUBE_CABS.length - 1, default: 1, step: 1, format: tubeCabName },
+      { key: 'mic', label: 'Mic', min: 0, max: TUBE_MICS.length - 1, default: 0, step: 1, format: tubeMicName },
+      { key: 'micPos', label: 'Cap→Edge', min: 0, max: 1, default: 0.3, format: pct },
+      { key: 'room', label: 'Room', min: 0, max: 1, default: 0.15, format: pct },
+      { key: 'width', label: 'Width', min: 0, max: 1, default: 0.5, format: pct },
+      { key: 'lowCut', label: 'Low Cut', min: 0, max: 1, default: 0, format: (v) => `${Math.round(20 + 280 * v * v)}Hz` },
+      { key: 'highCut', label: 'High Cut', min: 0, max: 1, default: 0, format: (v) => `${(20 * Math.pow(0.2, v)).toFixed(1)}k` },
+      { key: 'output', label: 'Output', min: -24, max: 12, default: 0, unit: 'dB' },
+      { key: 'mix', label: 'Mix', min: 0, max: 100, default: 100, unit: '%' },
+    ],
+    create: (ctx) => new TubeAmpFallback(ctx),
+  },
+  {
+    // Harmonizer pitch shifter (two sweeping read heads, sin² crossfade). Rust only (pitch.rs).
+    type: 'pitch', label: 'Pitch Shifter', category: 'mod', color: C.mod,
+    blurb: 'Harmonizer / octaver — shift by semitones and cents, blend an octave below',
+    params: [
+      { key: 'semis', label: 'Semis', min: -24, max: 24, default: 0, step: 1, format: (v) => `${v > 0 ? '+' : ''}${Math.round(v)} st` },
+      { key: 'cents', label: 'Cents', min: -100, max: 100, default: 0, format: (v) => `${v > 0 ? '+' : ''}${Math.round(v)}¢` },
+      { key: 'window', label: 'Window', min: 10, max: 100, default: 50, unit: 'ms' },
+      { key: 'mix', label: 'Mix', min: 0, max: 100, default: 100, unit: '%' },
+      { key: 'octave', label: 'Oct Down', min: 0, max: 100, default: 0, unit: '%' },
+    ],
+    create: (ctx) => new PitchFallback(ctx),
+  },
+  {
+    // The Guitar Rig–style rack: pedals, amps, cabs, rack FX, splits and macros on one visual rack.
+    // The structure lives in extra flat params (fx/rigRack.ts encodes it); these are the rack's
+    // own controls. Every module is a real device from this catalog, so it prints offline.
+    type: 'rigrack', label: 'Rig Rack', category: 'amp', color: '#F2B544',
+    blurb: 'A full rack — drag pedals, amps, cabs, studio FX and splits; 8 macros; 24 named rigs',
+    params: [
+      { key: 'input', label: 'Input', min: -24, max: 24, default: 0, unit: 'dB' },
+      { key: 'output', label: 'Output', min: -24, max: 24, default: 0, unit: 'dB' },
+      { key: 'mix', label: 'Mix', min: 0, max: 100, default: 100, unit: '%' },
+      ...RIG_MACROS.map((k, i) => ({ key: k, label: `Macro ${i + 1}`, min: 0, max: 1, default: 0.5, format: pct })),
+    ],
+    create: (ctx) => new RigRackDevice(ctx, (type) => deviceByType(type)),
+  },
+  {
     type: 'lofi', label: 'Lo-Fi Tape', category: 'dj', color: C.dj,
     blurb: 'Vintage tape wow & flutter, bandwidth rolloff, warmth, vinyl crackle',
     params: [
@@ -3204,6 +3304,11 @@ export const DEVICES: FxDescriptor[] = [
     ],
     create: (ctx) => new BoostDevice(ctx),
   },
+  // The Studio Collection: vintage console, tape, outboard and the mic simulator (fx/studioGear.ts).
+  ...STUDIO_DEVICES.map((d): FxDescriptor => ({
+    type: d.type, label: d.label, category: 'studio', color: C.studio, blurb: d.blurb, params: d.params,
+    create: (ctx) => new StudioFallback(ctx),
+  })),
   // Airwindows (Chris Johnson, MIT) — in their own worklet; see fx/airwindows.ts.
   ...AIRWINDOWS.map((e): FxDescriptor => ({
     type: airwindowsType(e), label: e.name, category: 'airwindows', color: C.airwindows,
@@ -3225,8 +3330,13 @@ export const DEVICES: FxDescriptor[] = [
 // The Pressing on Rust: batch-1 devices run in rust/plajah-fx when the worklet is available, on the
 // Web Audio classes above otherwise (docs/chora/pressing-rust-port.md).
 for (const d of DEVICES) withRust(d);
+// Chora Modular: after withRust (it builds its own Rust node), and every Pressing device above
+// becomes a module an FX ensemble can patch.
+registerPressingModules(DEVICES, RUST_KINDS);
+DEVICES.push(MODULAR_FX);
 
 export const deviceByType = (type: string): FxDescriptor | undefined => DEVICES.find((d) => d.type === type);
+bindRigCatalog(deviceByType);
 
 /** Main-thread Rust engine for offline buffer chains (Pulse, bounces). */
 export const loadPressingEngine = (): Promise<Pressing> => loadPressing((type) => deviceByType(type)?.params);
@@ -3282,6 +3392,8 @@ export function newInstance(type: string): FxInstance | null {
   if (!d) return null;
   const params: Record<string, number> = {};
   for (const p of d.params) params[p.key] = p.default;
+  // A new Rig Rack arrives as a playable rig, not an empty rack.
+  if (type === 'rigrack') Object.assign(params, rigPresets().find((r) => r.id === DEFAULT_RIG)?.params);
   return { id: fxUid(), type, on: true, params };
 }
 
@@ -3296,7 +3408,7 @@ export class FxChainHost {
   readonly output: GainNode;
   private ctx: BaseAudioContext;
   // `params` = the last params pushed (serialized), so an unchanged device isn't re-set.
-  private live = new Map<string, { node: FxNode; type: string; params?: string }>();
+  private live = new Map<string, { node: FxNode; type: string; params?: string; data?: string }>();
   private bypass: GainNode;
   private bpm = 120;
   /** The wired order of active devices — a rewire only happens when THIS changes. */
@@ -3320,6 +3432,7 @@ export class FxChainHost {
 
   setChain(instances: FxInstance[]): void {
     this.lastInstances = instances.map((i) => ({ ...i, params: { ...i.params } }));
+    // (data is kept by reference: setData compares its JSON, and the doc replaces, never mutates, it)
     // Drop devices no longer present (or whose type changed at the same id).
     const wanted = new Set(instances.filter((i) => i.on).map((i) => i.id));
     for (const [id, entry] of [...this.live]) {
@@ -3343,6 +3456,10 @@ export class FxChainHost {
       // rebuild on every knob tick, so edits lagged and stuttered instead of following live.
       const sig = JSON.stringify(inst.params);
       if (entry.params !== sig) { entry.node.setParams(inst.params); entry.params = sig; }
+      if (entry.node.setData) {
+        const dsig = inst.data ? JSON.stringify(inst.data) : '';
+        if (entry.data !== dsig) { entry.node.setData(inst.data); entry.data = dsig; }
+      }
     }
     // Rewire only when the active devices or their order changed. Rewiring on every edit
     // disconnected the live chain mid-playback (clicks, and the scopes blinking out).

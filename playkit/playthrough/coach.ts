@@ -46,6 +46,12 @@ export interface PlaythroughScript {
   /** Shrink a step card to its title and keys after this long, so it stops covering play (it grows again on the
    *  next step or a hover). Off when omitted. */
   compactAfterMs?: number;
+  /** Fade the whole tutorial out when the player ignores it this long: no step done, no button pressed (default 25 s).
+   *  It counts as dismissed, so it never comes back on its own (settings "Show tips again" still can). */
+  idleFadeMs?: number;
+  /** Gamepad button the player holds to put the tips away (standard mapping; default 11 = R3, the right stick click:
+   *  a tap only recenters the camera / guards in our games, so holding it costs nothing) and its label. */
+  padDismiss?: { button: number; label: string };
   intro?: { title: string; body: string };
   steps: PlaythroughStep[];
   outro?: { title: string; body: string };
@@ -66,7 +72,8 @@ export interface CoachOptions {
 }
 
 export interface Coach {
-  /** Start if this player hasn't finished/skipped this script version (or force). Returns whether it started. */
+  /** Start if this player has never finished or dismissed this game's tips (or force). Returns whether it started.
+   *  Games offer the replay in their settings (reset() + start({ force: true })) and call reset() when the player starts a new game from scratch. */
   start(opts?: { force?: boolean }): boolean;
   signal(name: string, n?: number): void;
   skip(): void;
@@ -80,6 +87,9 @@ export interface Coach {
 }
 
 const keyFor = (s: PlaythroughScript) => `plajah.pt.${s.game}.${s.version}`;
+/** Once a player finishes or dismisses a game's tips they stay gone, whatever later version of the script ships: only the game's settings
+ *  (replay) or a new game from scratch (coach.reset()) bring them back. One flag per game, not per version. */
+const gameKeyFor = (s: PlaythroughScript) => `plajah.pt.${s.game}`;
 const store = {
   get(k: string) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
@@ -90,7 +100,7 @@ const CSS = `
 .pt-root{position:fixed;inset:0;pointer-events:none;z-index:2147483000;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#f5f3ff}
 .pt-card{position:absolute;left:50%;top:max(14px,env(safe-area-inset-top));transform:translateX(-50%);width:min(440px,calc(100vw - 24px));
   background:rgba(10,8,20,.82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.14);
-  border-left:4px solid var(--pt-accent,#a78bfa);border-radius:14px;padding:12px 14px 12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:auto;
+  border-left:4px solid var(--pt-accent,#a78bfa);border-radius:14px;padding:12px 14px 12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:none;
   transition:opacity .25s,transform .25s}
 .pt-root.pt-below-hud .pt-card.pt-step{top:max(96px,14vh)}
 .pt-root.pt-bottom .pt-card.pt-step{top:auto;bottom:max(96px,env(safe-area-inset-bottom))}
@@ -99,6 +109,7 @@ const CSS = `
 .pt-card.pt-compact .pt-body,.pt-card.pt-compact .pt-hint,.pt-card.pt-compact .pt-dots{display:none}
 .pt-card.pt-compact{opacity:.72;padding:8px 12px}
 .pt-card.pt-compact:hover{opacity:1}
+.pt-card.pt-fade{opacity:0;transition:opacity 1.2s}
 .pt-card.pt-hide{opacity:0;transform:translate(-50%,-8px);pointer-events:none}
 .pt-card.pt-center{top:50%;transform:translate(-50%,-50%);width:min(480px,calc(100vw - 24px));padding:20px}
 .pt-top{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:rgba(245,243,255,.7)}
@@ -119,12 +130,15 @@ const CSS = `
 .pt-btn:hover{background:rgba(255,255,255,.16)}
 .pt-btn:focus-visible{outline:2px solid var(--pt-accent,#a78bfa);outline-offset:2px}
 .pt-btn.pt-primary{background:var(--pt-accent,#a78bfa);border-color:transparent;color:#120a24}
-.pt-skip{position:absolute;top:6px;right:8px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:7px;color:rgba(245,243,255,.8);font:600 11px Inter,system-ui,sans-serif;cursor:pointer;padding:4px 6px;letter-spacing:.06em;text-transform:uppercase}
+.pt-skip{pointer-events:auto;position:absolute;top:6px;right:8px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:7px;color:rgba(245,243,255,.8);font:600 11px Inter,system-ui,sans-serif;cursor:pointer;padding:4px 6px;letter-spacing:.06em;text-transform:uppercase}
 .pt-skip:hover{color:#fff}
 .pt-card.pt-step .pt-top{padding-right:92px}
+.pt-card.pt-intro .pt-top{padding-right:0}
 .pt-check{display:inline-block;margin-left:6px;color:#86efac;animation:pt-pop .35s ease-out}
 @keyframes pt-pop{0%{transform:scale(.4);opacity:0}100%{transform:scale(1);opacity:1}}
 @media (prefers-reduced-motion:reduce){.pt-card,.pt-check{transition:none;animation:none}}
+.pt-skip .pt-ring{display:inline-block;width:10px;height:10px;margin-left:6px;border-radius:50%;vertical-align:-1px;background:conic-gradient(var(--pt-accent,#a78bfa) calc(var(--pt-hold,0)*1turn),rgba(255,255,255,.2) 0)}
+.pt-padhint{margin-top:8px;font-size:12px;color:rgba(245,243,255,.7)}
 .pt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 `;
 
@@ -134,7 +148,7 @@ export function createCoach(opts: CoachOptions): Coach {
   const host = opts.container ?? document.body;
   let root: HTMLDivElement | null = null, card: HTMLDivElement | null = null, live: HTMLDivElement | null = null;
   let active = false, hidden = false, idx = -1, got = 0, t0 = 0, stepT0 = 0, completing = false;
-  let hintTimer = 0, timeoutTimer = 0, advanceTimer = 0, compactTimer = 0;
+  let hintTimer = 0, timeoutTimer = 0, advanceTimer = 0, compactTimer = 0, idleTimer = 0;
   let lastInput: InputKind = matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'kbm';
   const steps = () => script.steps;
 
@@ -143,9 +157,24 @@ export function createCoach(opts: CoachOptions): Coach {
   const onPointer = (e: PointerEvent) => { const k: InputKind = e.pointerType === 'touch' ? 'touch' : 'kbm'; if (k !== lastInput) { lastInput = k; rerender(); } };
   const onPad = () => { if (lastInput !== 'pad') { lastInput = 'pad'; rerender(); } };
   let padPoll = 0;
+  const dismissBtn = script.padDismiss?.button ?? 11, dismissLabel = script.padDismiss?.label ?? 'R3';
+  const HOLD_MS = 900;
+  let holdT0 = 0;
+  const setHold = (k: number) => { card?.style.setProperty('--pt-hold', String(k)); };
   const pollPad = () => {
     const pads = navigator.getGamepads?.() ?? [];
-    for (const p of pads) if (p && (p.buttons.some(b => b.pressed) || p.axes.some(a => Math.abs(a) > 0.5))) { onPad(); break; }
+    let held = false;
+    for (const p of pads) {
+      if (!p) continue;
+      if (p.buttons.some(b => b.pressed) || p.axes.some(a => Math.abs(a) > 0.5)) onPad();
+      if (p.buttons[dismissBtn]?.pressed) held = true;
+    }
+    // hold the dismiss button to put the tips away (a controller player has no mouse for the Skip button)
+    if (!active || hidden || !held) { if (holdT0) { holdT0 = 0; setHold(0); } return; }
+    if (!holdT0) holdT0 = performance.now();
+    const k = (performance.now() - holdT0) / HOLD_MS;
+    setHold(Math.min(1, k));
+    if (k >= 1) { holdT0 = 0; finish(true); }
   };
   const inputKind = (): InputKind => opts.input?.() ?? lastInput;
 
@@ -164,10 +193,10 @@ export function createCoach(opts: CoachOptions): Coach {
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('pointerdown', onPointer, true);
     window.addEventListener('gamepadconnected', onPad);
-    padPoll = window.setInterval(pollPad, 500);
+    padPoll = window.setInterval(pollPad, 50);
   }
   function unmount() {
-    clearTimers(); clearInterval(padPoll);
+    clearTimers(); clearTimeout(idleTimer); clearInterval(padPoll);
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('pointerdown', onPointer, true);
     window.removeEventListener('gamepadconnected', onPad);
@@ -178,20 +207,22 @@ export function createCoach(opts: CoachOptions): Coach {
 
   function button(label: string, primary: boolean, fn: () => void) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'pt-btn' + (primary ? ' pt-primary' : ''); b.textContent = label;
-    b.addEventListener('click', e => { e.stopPropagation(); fn(); });
-    // Buttons must never feed the game: keep their key/pointer events here.
+    b.addEventListener('click', e => { e.stopPropagation(); b.blur(); poke(); fn(); });
+    // A click on a button must not feed the game. Keys are different: the card never takes focus, and a key on a
+    // button (one the player tabbed to) still reaches the game, or a focused button would hold the car at the line.
     b.addEventListener('pointerdown', e => e.stopPropagation());
-    b.addEventListener('keydown', e => e.stopPropagation());
     return b;
   }
 
+  let center: [string, string, HTMLButtonElement[]] | null = null;
   function renderCenter(title: string, body: string, actions: HTMLButtonElement[]) {
     if (!card) return;
-    card.className = 'pt-card pt-center';
+    center = [title, body, actions];
+    card.className = 'pt-card pt-step pt-intro';                                 // out of the way like a step: never a modal over play
     card.innerHTML = `<div class="pt-top"><b>${esc(script.title)}</b> · Playthrough</div><div class="pt-title">${esc(title)}</div><div class="pt-body">${esc(body)}</div>`;
     const row = document.createElement('div'); row.className = 'pt-row'; row.append(...actions); card.appendChild(row);
+    if (inputKind() === 'pad') card.insertAdjacentHTML('beforeend', `<div class="pt-padhint">Hold ${esc(dismissLabel)} to hide tips <span class="pt-ring" style="display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;background:conic-gradient(var(--pt-accent,#a78bfa) calc(var(--pt-hold,0)*1turn),rgba(255,255,255,.2) 0)"></span></div>`);
     if (hidden) card.classList.add('pt-hide');
-    actions[actions.length - 1]?.focus({ preventScroll: true });
     announce(`${title}. ${body}`);
   }
 
@@ -211,13 +242,30 @@ export function createCoach(opts: CoachOptions): Coach {
       (keys.length ? `<div class="pt-keys">${keys.map(k => `<span>${esc(k)}</span>`).join('')}</div>` : '') +
       (need > 1 ? `<div class="pt-count">${Math.min(got, need)} / ${need}</div>` : '') +
       `<div class="pt-hint">${esc(s.hint ?? '')}</div>`;
-    const skip = document.createElement('button'); skip.type = 'button'; skip.className = 'pt-skip'; skip.textContent = '✕ Skip tips'; skip.title = 'Turn the tutorial off';
-    skip.addEventListener('click', e => { e.stopPropagation(); finish(true); });
+    const skip = document.createElement('button'); skip.type = 'button'; skip.className = 'pt-skip'; skip.title = 'Turn the tutorial off';
+    if (kind === 'pad') { skip.textContent = `Hold ${dismissLabel} · hide tips`; skip.appendChild(Object.assign(document.createElement('span'), { className: 'pt-ring' })); }
+    else skip.textContent = '✕ Skip tips';
+    skip.addEventListener('click', e => { e.stopPropagation(); skip.blur(); finish(true); });
     skip.addEventListener('pointerdown', e => e.stopPropagation());
     card.appendChild(skip);
     if (!s.until) { const row = document.createElement('div'); row.className = 'pt-row'; row.append(button('Got it', true, () => complete())); card.appendChild(row); }
   }
-  function rerender() { if (active && idx >= 0 && idx < steps().length) renderStep(); }
+  /** the player engaged (a step done, a button): the idle fade starts over */
+  function poke() {
+    clearTimeout(idleTimer);
+    if (!active) return;
+    idleTimer = window.setTimeout(() => {
+      if (!active || hidden) { poke(); return; }                                  // a paused game is not the player ignoring it
+      card?.classList.add('pt-fade');
+      // recorded as a skip by finish(): the telemetry catalog has no separate idle event
+      window.setTimeout(() => finish(true), 1200);
+    }, script.idleFadeMs ?? 25_000);
+  }
+  function rerender() {
+    if (!active) return;
+    if (idx >= 0 && idx < steps().length) renderStep();
+    else if (center) renderCenter(...center);                                     // the intro / outro: its controller hint follows the live input too
+  }
 
   function begin() {
     t0 = performance.now();
@@ -229,7 +277,7 @@ export function createCoach(opts: CoachOptions): Coach {
     clearTimers();
     while (i < steps().length && steps()[i].when && !steps()[i].when!()) i++;
     if (i >= steps().length) return outro();
-    idx = i; got = 0; stepT0 = performance.now(); completing = false;
+    center = null; idx = i; got = 0; stepT0 = performance.now(); completing = false;
     const s = steps()[idx];
     track('tutorial_step', { step: s.id, phase: 'shown', i: idx });
     card?.classList.remove('pt-compact');   // a new step shows in full
@@ -273,6 +321,7 @@ export function createCoach(opts: CoachOptions): Coach {
     if (skipped && idx >= 0 && idx < steps().length) track('tutorial_step', { step: steps()[idx].id, phase: 'skip', ms: Math.round(performance.now() - stepT0) });
     track('tutorial_done', { skipped, ms, at: idx >= 0 && idx < steps().length ? steps()[idx].id : 'end' });
     store.set(keyFor(script), skipped ? 'skipped' : 'done');
+    store.set(gameKeyFor(script), skipped ? 'skipped' : 'done');
     active = false; idx = -1;
     card?.classList.add('pt-hide');
     window.setTimeout(unmount, 300);
@@ -282,8 +331,8 @@ export function createCoach(opts: CoachOptions): Coach {
   return {
     start({ force = false } = {}) {
       const forced = force || (typeof location !== 'undefined' && /[?&]tutorial=1\b/.test(location.search));
-      if (active || (!forced && store.get(keyFor(script)))) return false;
-      active = true; hidden = false; mount();
+      if (active || (!forced && (store.get(keyFor(script)) || store.get(gameKeyFor(script))))) return false;
+      active = true; hidden = false; mount(); poke();
       if (script.intro) {
         renderCenter(script.intro.title, script.intro.body, [
           button('Skip', false, () => { t0 = performance.now(); track('tutorial_start', { version: script.version }); finish(true); }),
@@ -298,6 +347,7 @@ export function createCoach(opts: CoachOptions): Coach {
       const until = s.until == null ? [] : Array.isArray(s.until) ? s.until : [s.until];
       if (!until.includes(name) || performance.now() - stepT0 < 250) return;   // ignore the press that dismissed the previous step
       got += n;
+      poke();
       if (got >= (s.count ?? 1)) complete();
       else renderStep();
     },
@@ -305,8 +355,8 @@ export function createCoach(opts: CoachOptions): Coach {
     setHidden(h: boolean) { hidden = h; card?.classList.toggle('pt-hide', h); },
     get active() { return active; },
     get stepId() { return active && idx >= 0 && idx < steps().length ? steps()[idx].id : null; },
-    isDone() { return !!store.get(keyFor(script)); },
-    reset() { store.del(keyFor(script)); },
+    isDone() { return !!(store.get(keyFor(script)) || store.get(gameKeyFor(script))); },
+    reset() { store.del(keyFor(script)); store.del(gameKeyFor(script)); },
     destroy() { active = false; unmount(); },
   };
 }

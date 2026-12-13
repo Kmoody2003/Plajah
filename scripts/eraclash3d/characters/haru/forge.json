@@ -4,6 +4,7 @@
   "note": "Era Clash's samurai. The first Forge character: everything the Forge knows about him is here or measured from his art (forge intake).",
   "art": {
     "portrait": "D:/Plajah Runtime/forge/haru-ref/front.png",
+    "face3d": "D:/Plajah Runtime/avatar/bases/heads/haru-lm3d.json",
     "turnaround": "D:/Plajah Runtime/forge/haru-ref/sheet.png",
     "views": ["front", "side", "back"],
     "flatLay": "D:/Plajah Runtime/forge/haru-ref/outfit-props.png"
@@ -11,6 +12,7 @@
   "body": { "height": 1.74, "build": 1.04, "musculature": 0.72, "weight": 0.18, "age": 31 },
   "head": { "forward": 0.022, "up": 0.012, "scale": 1.07, "width": 0.95, "neck": 1.18 },
   "kit": "tosei-gusoku",
+  "hair": { "style": "ponytail", "density": 2.5, "atlas": 2048 },
   "out": {
     "character": "public/games/era-clash/3d/assets/characters/samurai_v3.glb",
     "kit": "public/games/era-clash/3d/assets/props/haru"

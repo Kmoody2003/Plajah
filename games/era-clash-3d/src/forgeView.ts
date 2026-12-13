@@ -4,6 +4,7 @@
 // Dev hooks: window.forge.{play(name), at(t), pause(b), capture(name), stats()}.
 import * as THREE from 'three/webgpu';
 import { initKTX2 } from './core/ktx2';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadJack, restPose, type Character } from './core/character';
 import { cutMove, HARU_MOVES } from './moves';
 
@@ -21,6 +22,8 @@ document.getElementById('view')!.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2a221c);
 scene.add(new THREE.HemisphereLight(0xd8c8e8, 0x5a4030, 1.6));
+// polished steel shows the room it reflects (the game lights it from its HDRI sky); ?env=0 for lights only
+if (new URLSearchParams(location.search).get('env') !== '0') { scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.45; }
 const sun = new THREE.DirectionalLight(0xffd0a0, 3.2);
 sun.position.set(-3, 5, 6); sun.castShadow = true; sun.shadow.mapSize.setScalar(2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -2, far: 30 });
@@ -61,6 +64,8 @@ const [oldHaru, newHaru] = await Promise.all([
   loadJack('haru', { url: `/games/era-clash/3d/assets/characters/${params.get('model') ?? 'samurai_v3'}.glb?v=${Date.now()}` }),
 ]);
 oldHaru.root.position.x = -0.9; newHaru.root.position.x = 0.9;
+// ?solo=1: the model alone (review captures), the current Haru hidden
+if (params.get('solo') === '1') { oldHaru.root.visible = false; newHaru.root.position.x = 0; }
 scene.add(oldHaru.root, newHaru.root);
 cast.push(oldHaru, newHaru);
 // the strikes the game cuts from CMU, on both skeletons

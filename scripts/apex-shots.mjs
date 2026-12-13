@@ -59,8 +59,8 @@ await page.waitForTimeout(+flag('--settle', 0) * 1000);                         
 const report = [];
 for (const [name, pos, at, rel] of SHOTS) {
   // a fourth entry 'rel': both heights are above the ground there
-  await page.evaluate(([p, a, rel]) => { const R = window.regionViewer, g = (x, z) => (rel ? R.groundH(x, z) : 0); R.cam(p[0], p[1] + g(p[0], p[2]), p[2], a[0], a[1] + g(a[0], a[2]), a[2]); }, [pos, at, rel === 'rel']);
-  await page.waitForTimeout(6000);                                                        // streaming (vegetation cells, city batches) settles
+  await page.evaluate(([p, a, rel, tod]) => { const R = window.regionViewer, g = (x, z) => (rel ? R.groundH(x, z) : 0); R.cam(p[0], p[1] + g(p[0], p[2]), p[2], a[0], a[1] + g(a[0], a[2]), a[2]); if (tod) window.setTod?.(tod); }, [pos, at, rel === 'rel', tod]);
+  await page.waitForTimeout(+(process.env.APEX_SHOT_WAIT || 6000));                     // streaming (vegetation cells, city batches) settles
   const ms = await page.evaluate(() => new Promise((res) => { const t = []; let last = performance.now(); const f = (now) => { t.push(now - last); last = now; if (t.length < 90) requestAnimationFrame(f); else { t.sort((a, b) => a - b); res(+t[t.length >> 1].toFixed(1)); } }; requestAnimationFrame(f); }));
   await page.screenshot({path: path.join(out, name + '.png'), timeout: 60000});
   report.push({name, frameMs: ms});

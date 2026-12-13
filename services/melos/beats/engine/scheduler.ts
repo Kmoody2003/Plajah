@@ -45,6 +45,9 @@ export interface SchedulerDeps {
   startAudioClip(track: ArrangeTrack, clip: TimelineClip, when: number, offsetIntoClipSec: number): void;
   /** Instrument tracks: one MIDI note, at an absolute context time, for `durSec`. */
   startInstrumentNote(track: ArrangeTrack, note: NoteEvent, when: number, durSec: number): void;
+  /** Instrument tracks rendered ahead (FULGUR): play this clip as its rendered buffer from
+   *  `offsetIntoClipSec`, if it is ready. True = started; its notes are then not played live. */
+  playRenderedClip?(track: ArrangeTrack, clip: TimelineClip, when: number, offsetIntoClipSec: number): boolean;
   /** A note-FX step lock: hold these engine parameters from `when` to `until`. */
   paramLocks?(trackId: string, when: number, until: number, locks: ParamLock[]): void;
   /** Song-mode loop region. When on, scheduling stops at endBeats and the engine re-seeks to
@@ -88,6 +91,8 @@ export class StepScheduler {
   private running = false;
   // One pass of a pad's lane through its note FX, kept while that pass plays (noteFx.ts).
   private padPasses = new Map<string, { pass: number; v: number; notes: FxNote[] }>();
+  // Rendered-ahead instrument clips: decided once per clip per pass (true = its buffer plays).
+  private renderedClips = new Map<string, boolean>();
 
   constructor(private deps: SchedulerDeps) {}
 
@@ -98,6 +103,7 @@ export class StepScheduler {
     this.nextStep = Math.ceil(fromBeats / STEP_BEATS - 1e-9);
     this.startedAudioClips.clear();
     this.padPasses.clear();
+    this.renderedClips.clear();
     this.running = true;
     if (mode === 'song') this.startMidClips(fromBeats);
   }
@@ -352,6 +358,16 @@ export class StepScheduler {
       for (const clip of track.clips) {
         if (!clip.notes?.length) continue;
         if (beat < clip.startBeats - 1e-9 || beat >= clip.startBeats + clip.lengthBeats - 1e-9) continue;
+        if (d.playRenderedClip) {
+          let rendered = this.renderedClips.get(clip.id);
+          if (rendered === undefined) {
+            // first step of this clip in this pass: its buffer if ready, else live notes throughout
+            const from = Math.max(beat, clip.startBeats);
+            rendered = d.playRenderedClip(track, clip, d.toTime(from), d.secBetween(clip.startBeats, from));
+            this.renderedClips.set(clip.id, rendered);
+          }
+          if (rendered) continue;
+        }
         // Through the clip's window (slip offset + loop): notes starting in this 16th, clipped to
         // their pass and the clip end; the sustain pedal (CC64 lane) holds note-offs.
         for (const occ of noteOccurrences(clip, beat, beat + STEP_BEATS)) {
@@ -390,6 +406,9 @@ export class StepScheduler {
     const doc = d.doc();
     const scheduledTo = this.nextStep * STEP_BEATS;
     this.startedAudioClips.clear();
+    // rendered instrument clips were stopped with the other buffers: decide afresh from here (a
+    // re-timed clip has no render yet, so the rest of it plays live)
+    this.renderedClips.clear();
     const anySolo = doc.arrangement.some((t) => t.solo);
     for (const track of doc.arrangement) {
       if (!playsBuffers(track) || track.mute || (anySolo && !track.solo)) continue;

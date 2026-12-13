@@ -76,6 +76,7 @@ export async function renderGroove(
   const automation = new AutomationPlayer();
   automation.refresh(doc);
   graph.applyDoc(doc, automation.automated);
+  await graph.immersiveReady(); // the 3D room (if on) must exist before the first frame renders
   // The Pressing renders too — the bounce must sound like the room did (quality gate #1 again).
   // MasteringChain is context-agnostic (the Rust device, or its Web Audio fallback), so the
   // identical device rebuilds offline; airwindowsSettled below waits for it to come up.
@@ -162,7 +163,12 @@ export async function renderGroove(
       if (track.position) inst.setSpatial({ position: track.position });
       if (track.instrument?.patch) {
         const tType = track.instrument.type;
-        if (tType === 'vela' || tType === 'cantus' || tType === 'ison' || tType === 'pneuma') {
+        if (tType === 'modular') {
+          // Chora Modular: the same compiled graph as live, so the bounce matches what was heard.
+          const { deserializeModularPatch, applyModularPatch } = await import('../instruments/modular/host');
+          const p = deserializeModularPatch(track.instrument.patch);
+          if (p) applyModularPatch(inst, p);
+        } else if (tType === 'vela' || tType === 'cantus' || tType === 'ison' || tType === 'pneuma') {
           const { deserializeVelaPatch, applyVelaPatch } = await import('../instruments/vela/patch');
           const p = deserializeVelaPatch(track.instrument.patch);
           if (p) applyVelaPatch(inst, p);
@@ -178,10 +184,21 @@ export async function renderGroove(
           const { deserializeClavisPatch, applyClavisPatch } = await import('../instruments/clavis/patch');
           const p = deserializeClavisPatch(track.instrument.patch);
           if (p) applyClavisPatch(inst, p);
+        } else if (tType === 'klasma') {
+          const { deserializeKlasmaPatch, applyKlasmaPatch } = await import('../instruments/klasma/patch');
+          applyKlasmaPatch(inst, deserializeKlasmaPatch(track.instrument.patch));
         } else if (tType === 'elektra') {
           const { deserializeElektraPatch, applyElektraPatch } = await import('../instruments/elektra/patch');
           const p = deserializeElektraPatch(track.instrument.patch);
           if (p) applyElektraPatch(inst, p);
+        } else if (tType === 'fulgur') {
+          const { deserializeFulgurPatch, applyFulgurPatch } = await import('../instruments/fulgur/patch');
+          const p = deserializeFulgurPatch(track.instrument.patch);
+          if (p) applyFulgurPatch(inst, p);
+        } else if (tType === 'gravis') {
+          const { deserializeGravisPatch, applyGravisPatch } = await import('../instruments/gravis/patch');
+          const p = deserializeGravisPatch(track.instrument.patch);
+          if (p) applyGravisPatch(inst, p);
         } else if (tType === 'soma') {
           const { deserializeSomaPatch, applySomaPatch } = await import('../instruments/soma/patch');
           const p = deserializeSomaPatch(track.instrument.patch);
@@ -207,6 +224,9 @@ export async function renderGroove(
           const patch = deserializePatch(track.instrument.patch);
           if (patch) applyPatch(inst, patch);
         }
+        // In-model mics print in the bounce exactly as they play live.
+        const { inModelMicEntries } = await import('./fx/inModelMic');
+        inst.setParams(inModelMicEntries(track.inserts, track.instrument));
       }
       if (track.instrument?.type === 'kera') {
         // The program's PCM comes back from the owner's OPFS/locker, exactly as the live engine

@@ -103,8 +103,12 @@ import { BajoPanel } from './instrument/BajoPanel';
 import { VoxPanel } from './instrument/VoxPanel';
 import { AuraPanel } from './instrument/AuraPanel';
 import { VoltaPanel } from './instrument/VoltaPanel';
+import { ModularPanel } from './instrument/ModularPanel';
 import { ClavisPanel } from './instrument/ClavisPanel';
 import { ElektraPanel } from './instrument/ElektraPanel';
+import { FulgurPanel } from './instrument/FulgurPanel';
+import { KlasmaPanel } from './instrument/KlasmaPanel';
+import { GravisPanel } from './instrument/GravisPanel';
 import { SomaPanel } from './instrument/SomaPanel';
 import { LyraPanel } from './instrument/LyraPanel';
 import { TonosPanel } from './instrument/TonosPanel';
@@ -120,6 +124,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { getMusicEngines, unavailableMusicEngines, type EngineStatus } from '../../../services/melos/generation/client';
 import { insertGeneratedAudio, insertGeneratedNotes } from '../../../services/melos/generation/insert';
 import GenerationPanel, { type GenerationInsertion } from './composer/GenerationPanel';
+import AceFlashModal from './composer/AceFlashModal';
 import { encodeWav } from '../../../services/audio/wavEncode';
 import { applyPresetToDoc, pushTrackPatch } from '../../../services/melos/beats/presetHub';
 import { focusedPage, fromUnit, setControlFocus, stepControlPage, writeInstrumentMacro } from '../../../services/melos/beats/controlPages';
@@ -284,6 +289,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
   const [showBreakdownImport, setShowBreakdownImport] = useState(false);
   const [musicEngines, setMusicEngines] = useState<EngineStatus[] | null>(() => musicLabAdmin ? unavailableMusicEngines() : null);
   const [showGeneration, setShowGeneration] = useState(false);
+  // ACE Music v1 Flash runs on the user's own machine, so it isn't gated like the server music lab.
+  const [showAceFlash, setShowAceFlash] = useState(false);
   const [directBrief, setDirectBrief] = useState<SongBrief | null>(null);
   const currentDocRef = React.useRef(doc);
   currentDocRef.current = doc;
@@ -1056,7 +1063,10 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
     const mine = scene.slots[currentGroup];
     if (mine) setActivePatternIdRaw(mine);
     setPlayMode('pattern');
-    BeatsEngine.get().queuePatternSet(ids);
+    // Running: every Group switches on the next bar line. Stopped: the scene is just selected,
+    // and it is what plays when the transport starts (the choice above) — no sudden playback.
+    const engine = BeatsEngine.get();
+    if (engine.isRunning()) engine.queuePatternSet(ids);
   }, [doc, currentGroup]);
 
   // Live pad recording: armed record + a running transport → pad hits land in the playing
@@ -1424,9 +1434,13 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           if (t.instrument?.type === 'bajo') return <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'vox') return <VoxPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'aura') return <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'modular') return <ModularPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'volta') return <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'clavis') return <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'elektra') return <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'fulgur') return <FulgurPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'klasma') return <KlasmaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
+          if (t.instrument?.type === 'gravis') return <GravisPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'soma') return <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'lyra') return <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
           if (t.instrument?.type === 'tonos') return <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} />;
@@ -1530,6 +1544,12 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
         { id: 'midi', label: 'MIDI controllers…', onSelect: () => setShowMidi(true) },
         { id: 'eq', label: 'Mix-bus EQ…', onSelect: () => { void BeatsEngine.get().init().then(() => setShowEq(true)); } },
         { id: 'library', label: 'Muse Library…', onSelect: () => setShowLibrary(true) },
+      ],
+    },
+    {
+      label: 'Create',
+      items: [
+        { id: 'ace-flash', label: 'ACE Music Flash…', hint: 'on this computer', onSelect: () => setShowAceFlash(true) },
       ],
     },
   ];
@@ -1994,6 +2014,8 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
             )}
           </div>
           {/* On the Timeline the generator side panel opens from the Create bar's Details. */}
+          <button data-testid="ace-flash-open" onClick={() => setShowAceFlash(true)} title="Generate a song with ACE Music v1 Flash on your own computer"
+            className="h-6 px-2.5 rounded-lg text-[10px] border border-[#D0BCFF]/40 text-[#D0BCFF] hover:bg-[#8B5CFF]/10 flex items-center gap-1 shrink-0 whitespace-nowrap"><Sparkles size={10} /> ACE Flash</button>
           {musicEngines && view !== 'timeline' && <button data-testid="music-lab-generate" onClick={() => setShowGeneration(value => !value)} title="Generate audio, MIDI notes or a sample (private music lab)"
             className={`h-6 px-2.5 rounded-lg text-[10px] border text-[#D0BCFF] flex items-center gap-1 shrink-0 whitespace-nowrap ${showGeneration ? 'border-[#D0BCFF] bg-[#8B5CFF]/20' : 'border-[#D0BCFF]/40 hover:bg-[#8B5CFF]/10'}`}><Sparkles size={10} /> AI Generate</button>}
           {patternTools && <>
@@ -2074,9 +2096,15 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           playMode={playMode}
           onSelectPad={setSelectedPad}
           onMutate={mutate}
-          onAddInstrument={(dest?: 'meka' | 'track') => { setInstrumentDest(dest || 'meka'); setShowInstrumentPicker(true); }}
+          onAddInstrument={() => { setInstrumentDest('meka'); setShowInstrumentPicker(true); }}
           onOpenInstrument={(id) => setOpenInstrumentId(id)}
-          onOpenPianoRoll={(padIdx) => { setSelectedPad(padIdx); setView('machine'); }}
+          onPickPattern={setActivePatternId}
+          onLoadSampleFile={(padIdx, file) => { void loadSampleFile(padIdx, file); }}
+          melosSamples={melosSamples}
+          onLoadMelosSample={(padIdx, ref) => { void loadMelosSample(padIdx, ref); }}
+          onPickInstrumentForPad={(padIdx) => setPadPickerFor(padIdx)}
+          onEditPadInstrument={(padIdx) => { const id = doc.kit[padIdx]?.instrumentTrackId; if (id) setOpenInstrumentId(id); }}
+          libraryActions={libraryActions}
         />
       )}
 
@@ -2112,11 +2140,13 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
               : t.instrument?.type === 'bajo' ? <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'vox' ? <VoxPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'aura' ? <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+              : t.instrument?.type === 'modular' ? <ModularPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'elektra' ? <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
-              : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
-              : t.instrument?.type === 'elektra' ? <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'fulgur' ? <FulgurPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'klasma' ? <KlasmaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'gravis' ? <GravisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'soma' ? <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'lyra' ? <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'tonos' ? <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
@@ -2129,6 +2159,7 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
       </div>
       {showGeneration && musicEngines && <GenerationPanel key={doc.id} doc={doc} engines={musicEngines} startBeats={songStartBeats}
         initialDestination={view === 'machine' ? 'meka' : view === 'glass' ? 'glass' : 'timeline'} initialBrief={directBrief} onClose={() => setShowGeneration(false)} onInsert={insertGeneration} />}
+      {showAceFlash && <AceFlashModal key={doc.id} doc={doc} startBeats={songStartBeats} onClose={() => setShowAceFlash(false)} onInsert={insertGeneration} />}
       {showLibrary && <MuseLibrary docked doc={doc} onMutate={mutate} onClose={() => setShowLibrary(false)} />}
       {showJam && co.isShared && <JamPanel jam={jam} doc={doc} onClose={() => setShowJam(false)} />}
       {ulOpen && (
@@ -2257,9 +2288,13 @@ const BeatsRoom: React.FC<BeatsRoomProps> = ({ onClose, payload, production, emb
           : t.instrument?.type === 'bajo' ? <BajoPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'vox' ? <VoxPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'aura' ? <AuraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'modular' ? <ModularPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'volta' ? <VoltaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'clavis' ? <ClavisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'elektra' ? <ElektraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'fulgur' ? <FulgurPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'klasma' ? <KlasmaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
+          : t.instrument?.type === 'gravis' ? <GravisPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
           : t.instrument?.type === 'soma' ? <SomaPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'lyra' ? <LyraPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />
               : t.instrument?.type === 'tonos' ? <TonosPanel doc={doc} track={t} onMutate={mutate} onClose={close} embedded />

@@ -18,7 +18,7 @@ import { loadJack, prefetchHero, type Character, type CombatMove } from './core/
 import { Mob, preloadMobs, type MobKind } from './core/mobs';
 import { buildChapter1, roadX } from './chapter1';
 import { FALLING_PETAL, type Foe } from './tale';
-import { cutMove, captureMoves, HARU_MOVES, type CutMove } from './moves';
+import { cutMove, captureMoves, HARU_MOVES, PARKOUR_MOVES, cutParkour, type CutMove } from './moves';
 import { goldenHour } from './look';
 import { Townsfolk } from './townsfolk';
 import { Quests } from './quests';
@@ -33,7 +33,7 @@ import { CharacterLod, EmptyInstanceSkip, GpuDynamicResolution } from './core/pe
 import { cityPlaces, PLANNED } from './places';
 import { uvMaterial } from './core/materials';
 import { Forest } from './core/forest';
-import { Binds, openBindEditor, type Action } from './binds';
+import { Binds, openBindEditor, inputName, type Action } from './binds';
 import { Props, type Body } from './props';
 import { Villagers } from './villagers';
 import { Climate, rollDay, loadDay, saveDay, SEASONS, SKIES, type DayState, type Season, type Sky } from './core/climate';
@@ -48,6 +48,11 @@ import { mountMenuNav } from './menuNav';
 import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { INTRO_IDS } from './narration';
+import { Opening } from './opening';
+import { Naval } from './naval';
+import { Interactions, type Offer, type OfferKind } from './core/interact';
+import { Traverse } from './core/traverse';
+import type { OceanTier } from './core/ocean';
 import { MusicDirector } from './music';
 import { Shrine, GuidePetals } from './shrine';
 import { Camps, FireAudio, campCount } from './camps';
@@ -174,7 +179,7 @@ if (useCSM) {
 const useSSR = (quality === 'high' || quality === 'ultra') && !params.has('nossr');
 setReflectEnabled(useSSR);
 setLoad(20, 'Painting the valley');
-const world = await buildChapter1();
+const world = await buildChapter1({ oceanTier: quality as OceanTier });
 scene.add(world.group);
 setLoad(52, 'Lighting the sky');
 // the archangel's glade and the raiders' forest camp (shrine.ts), placed before the collision world is built
@@ -334,9 +339,11 @@ player.water = (x, z) => { const s = world.water.surfaceAt(x, z); return s !== n
 Mob.blocked = (x, z) => world.water.depthAt(x, z) > 0.6;
 const rafts = new Rafts({ scene, water: world.water, posts: world.waterPosts, world: () => collision,
   mats: { wood: uvMaterial('japanese_cedar_planks', [0.6, 0.6], { tint: 0x8a7a64 }), darkWood: uvMaterial('black_painted_planks', [1, 1], { tint: 0x6a6460 }) } }, world.rafts);
+rafts.rider = player;   // a boat is rowed boat-relative: forward/back rows, left/right steers (raft.ts pilot)
 /** G on the water: step aboard a raft within reach, or step ashore from one. */
 let landCheckT = 0, landOk = false;
 function raftAction(): boolean {
+  if (naval.interact()) return true;
   if (rafts.riding >= 0) {
     const at = rafts.landing(); if (!at) { card('No landing here', 'Steer to a bank, a landing stage or the beach'); return true; }
     rafts.riding = -1; player.carrier = null; player.teleport(at, player.yaw); player.camYaw = player.yaw + Math.PI; sfx('thud', 0.5); return true;
@@ -351,6 +358,7 @@ player.teleport(world.spawn.position, world.spawn.yaw);
 scene.add(player.object);
 setLoad(64, 'Haru draws his sword');
 let haru: Character | null = null;
+const parkourClips = new Set<string>();
 /** Put a camera capture's strikes on Haru (see captureMoves). Returns the slots it filled. */
 async function useCapture(name: string): Promise<string[]> {
   if (!haru) return [];
@@ -385,6 +393,11 @@ const heroReady = (HARU_V3
     try { const m = await cutMove(c.model, k, d); if (m) { c.addMove(k, m.clip); mocapMoves.set(k, m); } } catch (e) { console.warn('[eraclash3d] move', k, e); }
   }));
   console.info(`[eraclash3d] ${mocapMoves.size}/${Object.keys(HARU_MOVES).length} motion-capture strikes`);
+  // climbing, hanging, pulling up, leaping, vaulting (core/traverse.ts), from the CMU parkour takes
+  await Promise.all(Object.keys(PARKOUR_MOVES).map(async (k) => {
+    try { const clip = await cutParkour(c.model, k); if (clip) { c.addMove(k, clip); parkourClips.add(k); } } catch (e) { console.warn('[eraclash3d] parkour', k, e); }
+  }));
+  console.info(`[eraclash3d] ${parkourClips.size}/${Object.keys(PARKOUR_MOVES).length} parkour moves`);
   // ?capture=<name>: strikes recorded in the Motion Capture room (public/…/mocap/captures/<name>.bvh) replace the
   // CMU ones slot by slot, so a performance from a webcam plays on Haru.
   const cap = params.get('capture');
@@ -495,26 +508,87 @@ stListen.addEventListener('click', () => {
   ($('stGo') as HTMLButtonElement).focus();
 });
 stSkip.addEventListener('click', () => { listening = false; voice.hush(); $('stBody').classList.remove('reading'); stSkip.style.display = 'none'; stListen.style.display = ''; });
+// ── The opening (opening.ts): Chapter I begins with Sayo's tale under in-engine shots, then hands off to
+//    beginChapter(). ?opening=0 skips it; Continue (a saved day) goes straight in.
+let sunFocus: THREE.Vector3 | null = null;
+let mistBefore = 0;
+let openingWarm: THREE.RenderTarget | null = null;
+const opening = new Opening({
+  scene, camera, voice, world: world as unknown as ConstructorParameters<typeof Opening>[0]['world'],
+  hero: player.object, allies: allies.map((a) => a.object),
+  look: {
+    setRaid: (k) => { lookCtl?.setRaid(k); world.setRaid(k); },
+    setMist: (k) => { (lookCtl as { setMist?: (k: number) => void } | null)?.setMist?.(k); },
+    restore: () => { raidShown = -1; (lookCtl as { setMist?: (k: number) => void } | null)?.setMist?.(mistBefore); },
+  },
+  lights: { hemi, amb },
+  focus: (p) => { sunFocus = p.clone(); },
+  // compile the pipelines, then draw the view once offscreen: the shadow pass, skinning and first uploads happen here,
+  // behind the story card, instead of freezing the shot's first frame
+  compile: async () => {
+    await renderer.compileAsync(scene, camera);
+    openingWarm ??= new THREE.RenderTarget(320, 180, { type: THREE.HalfFloatType });
+    const was = renderer.getRenderTarget();
+    renderer.setRenderTarget(openingWarm); renderer.render(scene, camera); renderer.setRenderTarget(was);
+  },
+  // the naval mission's ships and boat (declared below; read only while the opening plays)
+  harbour: params.has('nosea') ? undefined : {
+    ships: () => naval.raiders.map((r) => r.ship.pos),
+    boat: () => { const r = rafts.list[naval.boat]; return r ? { pos: r.pos, yaw: r.yaw, seats: rafts.seats(naval.boat) } : null; },
+  },
+});
+// ── The naval mission (naval.ts): the boat in the fog, the three ships, the fishermen, the landing, the port ship.
+//    ?nosea starts on the beach as before.
+const naval = new Naval({
+  scene, camera, world, collision, rafts, player, allies,
+  spawn: (n, at, o = {}) => spawnFoe({ c: 'viking', n, hp: o.hp ?? 0.55, dm: o.dm ?? 0.75, boss: o.boss }, at, o.aggro ?? 1.6),
+  say: (id) => say(id), card: (t, sub) => card(t, sub), sfx: (n, g = 0.8) => sfx(n, g),
+  heal: (f) => { hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * f); },
+  get look() { const l = lookCtl as { setMist?: (k: number) => void } | null; return l?.setMist ? { setMist: (k: number) => l.setMist!(k) } : null; },
+  onLanded: () => startSection(0),
+  hud: (t) => { $('hudWave').textContent = t; },
+  audio: { actx, out: sfxBus },
+});
+let continuing = false;
 $('stGo').addEventListener('click', () => {
   $('story').classList.remove('on');
   listening = false; voice.hush(); quests.stall = 0;
-  void actx.resume(); void music.go('explore').then(() => music.warm());
+  void actx.resume();
+  if (CH === 0 && !continuing && params.get('opening') !== '0') {
+    mistBefore = (lookCtl as { mist?: number } | null)?.mist ?? 0;
+    void music.go('narration');
+    void opening.play().then(() => {
+      sunFocus = null;
+      player.teleport(world.spawn.position, world.spawn.yaw);
+      allies.forEach((a, i) => a.object.position.copy(world.spawn.position).add(new THREE.Vector3(i ? 2.2 : -2.2, 0, -2)));
+      beginChapter();
+    });
+    return;
+  }
+  opening.release();
+  beginChapter();
+});
+/** The chapter's first beat, after the story card (and the opening). The naval mission takes over from here. */
+function beginChapter() {
+  void music.go('explore').then(() => music.warm());
   mode = 'play';
-  window.setTimeout(() => { say('n-beach'); say('h-beach'); }, 3400);
   card(chapter.title, `${chapter.place} · ${dayLabel()}`);
-  startSection(0);
+  if (CH === 0 && !continuing && !params.has('nosea')) naval.begin();
+  else { window.setTimeout(() => { say('n-beach'); say('h-beach'); }, 3400); startSection(0); }
   play.emit('level_start', { level: `ch${CH}` });
   window.setTimeout(() => play.coach.start(), 2600);   // first-timers, after the chapter card
   try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the pane refuses it; drag-to-look still works */ }
-});
+}
 showStory();
+// the opening's sets, Sayo, her clips and its shaders load while the story card is read, so "To Battle" starts the film at once
+if (CH === 0 && params.get('opening') !== '0') void opening.prepare();
 {
   // a saved day: Continue keeps it (season, hour, weather as they stood); To Battle rolls a new one
   const saved = loadDay(), cont = document.getElementById('stCont') as HTMLButtonElement | null;
   if (saved && cont) {
     cont.style.display = '';
     cont.title = `${saved.season} · ${hourName(saved.hour)} · ${DAY_NAMES[saved.sky]}`;
-    cont.addEventListener('click', () => { climate = new Climate(pinnedDay(saved)); pinClimate(); $('stGo').click(); });
+    cont.addEventListener('click', () => { climate = new Climate(pinnedDay(saved)); pinClimate(); continuing = true; $('stGo').click(); });
   }
 }
 // The GPU can drop the device (driver reset, an integrated chip out of shared memory: seen 12-10 in Chrome); the canvas
@@ -636,6 +710,10 @@ let rollT = -1, rollCd = 0, evadeCd = 0, blockAt = 0;
 const bossMobs = new Set<Mob>();
 const stuck = new Map<Mob, { at: THREE.Vector3; t: number; detour: number }>();
 let slowmo = 0, hitstop = 0, flashT = 0;
+/** Haru reeling (parried, or a heavy blow through): no strikes until it passes (a roll still gets out). */
+let heroStun = 0;
+/** Hit-stop that scales with the blow: a jab barely catches, a heavy cut or a closer bites. */
+const stopFor = (dmg: number, kind: Kind, finisher: boolean) => Math.min(0.11, 0.028 + dmg * 0.0017 + (kind === 'blade' ? 0.014 : kind === 'kick' ? 0.008 : 0) + (finisher ? 0.035 : 0));
 // ── Kill-cam: a finishing blow, a super or the wave's last foe — time slows, the camera swings round the two
 //    fighters, the bars close in and the colour drains (core/post.ts fightLook). ?nokillcam turns it off.
 const KILLCAM = 1.15;
@@ -712,7 +790,7 @@ function finisherTick(dt: number) {
       spirit.gain(0.2);
     } else {
       v.hp = Math.max(v.hp, 3); v.damage(1, p); v.hp = Math.max(v.hp, 2);
-      v.vel.addScaledVector(to, 1.6);
+      v.vel.addScaledVector(to, 1.6); v.stagger(0.6, p);
       hitstop = Math.max(hitstop, 0.07); player.shake = Math.max(player.shake, 0.16);
       fightLook.impact.value = Math.max(fightLook.impact.value, 0.6); pad.rumble(0.4, 90);
       spirit.gain(0.06);
@@ -748,7 +826,8 @@ function spiritBurst(auto = false) {
     if (d > 7) continue;
     to.normalize();
     const killed = m.damage(14 * shrine.damageMul * (1 - d / 10), p);
-    if (!killed && !bossMobs.has(m)) m.vel.addScaledVector(to, 30 * (1 - d / 9) + 12);   // mobs bleed velocity at ~6/s: this throws a man 5–6 m
+    if (!killed && !bossMobs.has(m)) m.knockdown(to, 9 + 7 * (1 - d / 9));   // off his feet, skidding 3–5 m (a fallen man bleeds speed at ~3/s)
+    else if (!killed) m.stagger(0.6, p);
     spark(m.object.position, 0xcfe6ff); n++;
     if (killed) { play.emit('enemy_ko', { by: 'spirit' }); hero.meter = Math.min(100, hero.meter + 12); }
   }
@@ -763,7 +842,7 @@ function strike(kind: Kind) {
   if (!haru || mode !== 'play' || !hero.alive || fin) return;
   if (held) { throwHeld(); return; }
   // mid-roll or mid-blow: hold the press and fire it the instant it can go (roll-out strikes, seamless strings)
-  if ((rollT >= 0 && rollT < ROLL_TIME * 0.55) || !canChain()) { buffered = { kind, t: 0.45 }; return; }
+  if ((rollT >= 0 && rollT < ROLL_TIME * 0.55) || !canChain() || heroStun > 0) { buffered = { kind, t: 0.45 }; return; }
   buffered = null;
   const chaining = chainT > 0;
   // one string across all three buttons: mixing punch, kick and blade keeps the flow and walks every string
@@ -774,18 +853,22 @@ function strike(kind: Kind) {
   const tempo = st.tempo * (1 + heat * 0.05);
   // Lock (Ravencrest): keep him while he lives and stays near, unless you steer toward someone else.
   const p = player.object.position, input = player.inputDir();
-  const toLock = lock ? lock.object.position.clone().sub(p).setY(0) : null;
-  if (!lock || !lock.alive || !toLock || toLock.length() > 8 || (input.lengthSq() > 0 && toLock.lengthSq() > 0.01 && toLock.angleTo(input) > 1.0)) lock = pickTarget(8);
   const dash = heroSpeed > 3.6 && !chaining;
+  const toLock = lock ? lock.object.position.clone().sub(p).setY(0) : null;
+  if (!lock || !lock.alive || !toLock || toLock.length() > 6 || (input.lengthSq() > 0 && toLock.lengthSq() > 0.01 && toLock.angleTo(input) > 1.0)) lock = pickTarget(dash ? 7 : 5);
+  const toHit = TO_HIT[kind] / tempo;
   if (lock) {
     const to = lock.object.position.clone().sub(p).setY(0), d = to.length();
-    player.faceYaw(Math.atan2(to.x, to.z), 1);
-    // close the gap in one stride: a master never swings at air
-    if (d > s.reach * 0.7) player.impulse(to.normalize(), Math.min(22, (d - s.reach * 0.55) / 0.12), 0.12, false);
-    else if (d > 1.1) player.impulse(to.normalize(), 2.6, 0.08, false);
-  } else player.impulse(new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw)), 3, 0.1, false);
+    // turn onto him: a pivot of up to ~45° at once, the rest tracked over the wind-up (tick) — no 180° whip in a frame
+    const want = Math.atan2(to.x, to.z), off = Math.abs(Math.atan2(Math.sin(want - player.yaw), Math.cos(want - player.yaw)));
+    player.faceYaw(want, Math.min(1, 0.8 / Math.max(0.01, off)));
+    // root motion: one stepping lunge over the wind-up that ends at striking distance (at most a long stride; a rush
+    // carries further), so the feet travel with the body instead of the body gliding 6 m on planted feet
+    // (a step, not a blink: at most ~9 m/s on average, so a long step runs on a beat past the contact)
+    const gap = Math.min(d - s.reach * 0.62, dash ? 3.2 : 1.7);
+    if (gap > 0.05) player.lunge(to.normalize(), gap, Math.max(0.1, toHit, gap / 9));
+  } else player.lunge(new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw)), 0.35, Math.max(0.1, toHit));
   const key = `${kind}_${idx}`, cap = mocapMoves.get(key);
-  const toHit = TO_HIT[kind] / tempo;
   const dur = cap ? haru.act(key, POST[kind] * tempo, { hit: cap.hitAt, toHit }) : haru.act(s.move, s.speed * 1.5 * tempo);
   curHitT = cap ? toHit : dur * 0.3;
   chainT = dur + 0.3;
@@ -804,15 +887,14 @@ function strike(kind: Kind) {
 }
 // ── Grab and throw (pots, jars, crates): lift it over your head, then throw it at the raider you're locked on ──
 let held: Body | null = null, throwT = -1;
+/** The Action button (G / RB): whatever the hint shows: core/interact.ts ranks what's in reach. */
 function grabOrThrow() {
   if (!haru || mode !== 'play' || !hero.alive || throwT >= 0) return;
-  if (!held && campAction()) return;
-  if (!held && quests?.interact()) return;
-  if (!held && raftAction()) return;
   if (held) { throwHeld(); return; }
-  const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
-  const b = props.nearestGrab(player.object.position, fwd);
-  if (!b) return;
+  scanActions();
+  if (actions.press()) hintPulse();
+}
+function liftProp(b: Body) {
   props.grab(b); held = b;
   player.object.attach(b.mesh);
   b.mesh.position.set(0, 1.9, 0.1); b.mesh.quaternion.identity();
@@ -881,7 +963,14 @@ function pickTarget(range: number) {
     to.setY(0);
     const d = to.length();
     if (d > range) continue;
-    const score = d + to.normalize().angleTo(want) * 1.6;
+    // fair: what's in front of you (where you steer, or the camera looks), never a man well behind unless he's on
+    // top of you; the current lock is sticky, a blow already coming at you comes first, a man on the ground last
+    const ang = to.normalize().angleTo(want);
+    if (ang > 2.0 && d > 1.6) continue;
+    let score = d + ang * 2.2;
+    if (m === lock) score -= 1.2;
+    if (m.state === 'attack' && !m.winding) score -= 0.8;
+    if (m.state === 'down') score += 1.5;
     if (score < bs) { bs = score; best = m; }
   }
   return best;
@@ -896,6 +985,19 @@ function roll() {
   hero.inv = ROLL_TIME; rollCd = 0.55;
   sfx('dash', 0.6);
 }
+/** Haru's blow turned on a set guard: the blade rings off, Haru reels back open, and the raider answers at once. */
+function parried(m: Mob) {
+  const p = player.object.position, back = p.clone().sub(m.object.position).setY(0).normalize();
+  haru?.cancel(); pendingHit = null; buffered = null; chainT = 0; heat = 0;
+  heroStun = 0.5;
+  player.impulse(back, 4.2, 0.16, false); player.shake = Math.max(player.shake, 0.3);
+  haru?.hurt?.(m.object.position, 0.7);
+  hitstop = Math.max(hitstop, 0.11); slowmo = Math.max(slowmo, 0.22);
+  sfx('parry', 1, [1.1, 1.2]); spark(p.clone().addScaledVector(back, -0.6), 0xfff0c0);
+  floatText(p, 'PARRIED — roll!', '#ff9d8a'); pad.rumble(0.6, 140);
+  m.guardHits = 0; m.riposte();
+  play.emit('parried');
+}
 function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
   const p = player.object.position, fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
   let landed = 0;
@@ -905,14 +1007,32 @@ function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
     const locked = m === lock && d < h.reach + 0.8;
     if (!locked && (d > h.reach || (d > 0.6 && Math.acos(THREE.MathUtils.clamp(to.clone().normalize().dot(fwd), -1, 1)) > h.arc / 2 + 0.15))) continue;
     to.normalize();
-    // Guard: a fighter on guard turns or slips a blow (a string's closer and supers can't be read).
-    const g = m.spec.guard;
-    if (!h.finisher && g && m.guarding) {
-      const r = Math.random() / Math.max(0.05, h.guard);
-      if (r < g.deflect) { m.deflect(p); sfx('parry', 0.8); spark(m.object.position, 0xfff0c0); player.impulse(fwd.clone().negate(), 3.5, 0.14, false); hitstop = Math.max(hitstop, 0.06); floatText(m.object.position, 'Deflected', '#c8d6ff'); continue; }
-      if (r < g.deflect + g.evade) { m.dodge(p); continue; }
+    // Guard (the raised-weapon pose, shown on his label): a jōdan cut, a driving kick, a rush, a counter or a string's
+    // closer breaks it, and so does the third blow on it; anything else is blocked for a chip, and a hand blow into a
+    // guard that's set can be parried — Haru's blow turned, Haru reeling, the raider answering at once.
+    let broke = false;
+    if (!h.super && m.blocking) {
+      if (h.guard <= 0.5 || h.knock >= 4 || h.finisher || m.guardHits >= 2) {
+        broke = true; m.stagger(0.85, p);
+        sfx('parry', 1, [0.8, 0.9]); spark(m.object.position, 0xfff0c0); floatText(m.object.position, 'GUARD BROKEN', '#ffd27a');
+        hitstop = Math.max(hitstop, 0.09); player.shake = Math.max(player.shake, 0.2);
+      } else if (m.parryReady && lastKind !== 'kick' && Math.random() < (m.spec.fight?.parry ?? 0)) {
+        parried(m); return;
+      } else {
+        m.blockHit(p);
+        m.hp = Math.max(1, m.hp - h.dmg * 0.12);   // the chip through the guard
+        sfx('block', 0.9); spark(m.object.position, 0xdfe6ff);
+        player.impulse(fwd.clone().negate(), 2.6, 0.1, false); hitstop = Math.max(hitstop, 0.045);
+        if (m.guardHits === 1) floatText(m.object.position, 'Blocked — break it: Jōdan or a kick', '#c8d6ff');
+        continue;
+      }
     }
-    const dmgNow = h.dmg * (1 + hero.combo * 0.04) * (h.finisher ? 1.3 : 1) * shrine.damageMul;
+    // a quick man slips an ordinary blow (a visible hop) when rested and not already committed
+    const g = m.spec.guard;
+    if (!broke && !h.finisher && g && m.guarding && !m.blocking && Math.random() < g.evade * 0.6 * h.guard) { m.dodge(p); continue; }
+    // caught winding up: the blow beats his to it, and his is gone
+    const interrupted = m.winding && !bossMobs.has(m);
+    const dmgNow = h.dmg * (1 + hero.combo * 0.04) * (h.finisher ? 1.3 : 1) * (broke ? 1.2 : 1) * shrine.damageMul;
     if (!fin && !h.super && finCd <= 0 && killCamT <= 0 && haru && !params.has('nokillcam') && !bossMobs.has(m) && m.hp - dmgNow <= 0
       && (h.finisher || heat >= 2 || !enemies.some((e) => e !== m && e.alive && e.team === 'enemy'))) {
       m.hp = Math.max(m.hp, 4); m.damage(1, p);
@@ -921,7 +1041,14 @@ function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
       continue;
     }
     const killed = m.damage(dmgNow, p);
-    if (!killed && h.knock && !bossMobs.has(m)) m.vel.addScaledVector(to, h.knock);
+    // the hit shows: a driving blow throws a man off his feet, a lesser one staggers him back, a closer rocks him
+    if (!killed && !broke) {
+      if (bossMobs.has(m)) { if (h.knock >= 6 || h.super) m.stagger(0.4, p); }
+      else if (h.knock >= 6 || (h.super && h.knock)) m.knockdown(to, Math.min(14, h.knock * 0.95));
+      else if (h.knock > 0) { m.vel.addScaledVector(to, h.knock); m.stagger(0.3 + h.knock * 0.06, p); }
+      else if (interrupted || h.finisher) m.stagger(interrupted ? 0.55 : 0.4, p);
+      if (interrupted) floatText(m.object.position, 'INTERRUPTED', '#ffe08a');
+    }
     landed++;
     spark(m.object.position, 0xffd27a);
     sfx(lastKind === 'blade' ? 'slash' : h.dmg >= 15 ? 'hitHard' : 'hit', 0.9);
@@ -938,7 +1065,7 @@ function resolveHeroHit(h: NonNullable<typeof pendingHit>) {
     if (comboWas < 3 && hero.combo >= 3) play.emit('combo3');
     if (comboWas < 5 && hero.combo >= 5) play.emit('combo', { hits: hero.combo });
     hero.meter = Math.min(100, hero.meter + 7 * landed);
-    hitstop = Math.max(hitstop, h.super ? 0.16 : h.finisher ? 0.08 : 0.032);
+    hitstop = Math.max(hitstop, h.super ? 0.16 : stopFor(h.dmg, lastKind, h.finisher));
     player.kick = Math.min(1.5, player.kick + (h.finisher ? 1 : 0.6));
     player.shake = Math.max(player.shake, h.super ? 0.5 : h.finisher ? 0.22 : 0.1);
     if (h.super) flashT = 0.25;
@@ -969,23 +1096,31 @@ function onMobStrike(m: Mob) {
         if (evadeCd <= 0) { evadeCd = 1; hero.hp = Math.min(hero.maxHp, hero.hp + 4); floatText(pp, 'Evaded +4', '#9fe8b0'); counterT = 0.9; }
       } else if (hero.inv > 0) {
         // still shaking off the last blow
-      } else if (hero.block && back.dot(hfwd) > 0.1) {
-        // guard up and facing it: a block soaks most of it; raised just in time it soaks all, heals, and staggers him
+      } else if (hero.block && back.dot(hfwd) > 0.1 && !m.heavyBlow) {
+        // guard up and facing it: a block soaks most of it; raised just in time (after his glint) it soaks all, heals,
+        // and throws him off balance: he reels, open to the counter
         const perfect = performance.now() - blockAt < STANCE[stance].perfect;
         hero.inv = 0.35; player.shake = Math.max(player.shake, 0.15);
         sfx(perfect ? 'parry' : 'block', 0.9); spark(pp, 0xfff0c0);
         if (perfect) play.emit('perfect_block');
         pad.rumble(perfect ? 0.5 : 0.3, perfect ? 120 : 80);
-        if (perfect) { hero.hp = Math.min(hero.maxHp, hero.hp + 6); m.damage(1, pp); hero.meter = Math.min(100, hero.meter + 10); floatText(pp, 'Perfect block +6', '#ffe08a'); counterT = 0.9; }
+        hitstop = Math.max(hitstop, perfect ? 0.09 : 0.04);
+        haru?.hurt?.(p, perfect ? 0.1 : 0.3);
+        if (perfect) { hero.hp = Math.min(hero.maxHp, hero.hp + 6); m.damage(1, pp); m.stagger(0.9, pp); hero.meter = Math.min(100, hero.meter + 10); floatText(pp, 'Perfect block — COUNTER', '#ffe08a'); counterT = 1.1; lock = m; }
         else hero.hp = Math.max(1, hero.hp - m.spec.dmg * m.power * 0.25);
       } else {
-        // hit: he flinches and is knocked back still facing his man; no stun, so he can answer at once
-        hero.hp = Math.max(0, hero.hp - m.spec.dmg * m.power);
+        // hit: he flinches and is knocked back still facing his man; an ordinary blow doesn't stun (answer at once),
+        // a heavy one (the red glint: roll it, it can't be blocked) cuts his blow and leaves him reeling a moment
+        const heavy = m.heavyBlow;
+        hero.hp = Math.max(0, hero.hp - m.spec.dmg * m.power * (heavy ? 1.5 : 1));
         hero.inv = 0.5;
-        sfx('hitHard', 0.8); player.flinch(); player.shake = Math.max(player.shake, 0.35);
-        pad.rumble(0.75, 180, 0.9);
+        sfx('hitHard', heavy ? 1 : 0.8); player.flinch(); player.shake = Math.max(player.shake, heavy ? 0.5 : 0.35);
+        pad.rumble(heavy ? 1 : 0.75, heavy ? 260 : 180, 0.9);
+        hitstop = Math.max(hitstop, heavy ? 0.1 : 0.06);
+        haru?.hurt?.(p, heavy ? 1 : 0.65);
+        if (heavy) { heroStun = 0.4; haru?.cancel(); pendingHit = null; buffered = null; if (hero.block) floatText(pp, 'Guard crushed — roll the red ones', '#ff8a7a'); }
         if (hero.hp < hero.maxHp * 0.3) say('h-low', 0);
-        player.impulse(back.clone().negate(), 5, 0.12, false);
+        player.impulse(back.clone().negate(), heavy ? 7 : 5, 0.12, false);
         // struck from the side or behind: turn to face him and lock on
         if (back.dot(hfwd) < 0.75) { player.faceThreat(Math.atan2(back.x, back.z)); lock = m; }
         if (hero.hp <= 0) { hero.alive = false; play.emit('death', { cause: bossMobs.has(m) ? 'boss' : 'enemy' }); lose(); }
@@ -999,7 +1134,13 @@ function onMobStrike(m: Mob) {
       a.damage(m.spec.dmg * m.power * 0.6, p); sfx('hit', 0.5); return;
     }
   } else {
-    for (const e of enemies) if (e.alive && facing(e.object.position)) { e.damage(m.spec.dmg * 0.8, p); spark(e.object.position, 0xffd27a); sfx('hit', 0.5); return; }
+    for (const e of enemies) if (e.alive && facing(e.object.position)) {
+      if (e.blocking) { e.blockHit(p); sfx('block', 0.4); spark(e.object.position, 0xdfe6ff); return; }
+      e.damage(m.spec.dmg * 0.8, p); spark(e.object.position, 0xffd27a); sfx('hit', 0.5);
+      // a companion's blow holds a raider off Haru: he reels a beat, his own blow lost
+      if (e.alive && !bossMobs.has(e) && (e.winding || Math.random() < 0.4)) e.stagger(0.35, p);
+      return;
+    }
   }
 }
 
@@ -1011,6 +1152,17 @@ const STYLE: Record<string, { haste: number; power: number; guard: { deflect: nu
   knight: { haste: 0.85, power: 1.35, guard: { deflect: 0.55, evade: 0.05 }, special: 'bash', every: 8, radius: 3.0, dmg: 26, shove: 13, name: 'SHIELD BASH' },
 };
 const special = new Map<Mob, number>();
+/** The director's turns on Haru (who may swing now), when each raider last had one, and the breath between turns. */
+const turns: { m: Mob; t: number; swung: boolean }[] = [];
+const lastTurn = new Map<Mob, number>();
+let turnGap = 0;
+/** Each companion's man, and when he last called it ("covers your back"). */
+const allyTarget = new Map<Mob, Mob | null>();
+const allyCall = new Map<Mob, number>();
+const tgtOf = new Map<Mob, { pos: THREE.Vector3; alive: boolean }>();
+const onHero = new Set<Mob>();
+/** Posts round Haru for the raiders waiting a turn (radians off his facing): the front quarters first, then the sides, then behind. */
+const POSTS = [0.75, -0.75, 1.5, -1.5, 2.3, -2.3, Math.PI, 0.25, -0.25, 1.1, -1.1, 1.9, -1.9];
 allies.forEach((a, i) => {
   const st = STYLE[chapter.allies[i]]; if (!st) return;
   a.haste = st.haste; a.power = st.power; special.set(a, st.every * 0.5);
@@ -1018,14 +1170,22 @@ allies.forEach((a, i) => {
 function updateCompanions(dt: number) {
   allies.forEach((a, i) => {
     const st = STYLE[chapter.allies[i]]; if (!st || !a.alive || mode !== 'play') return;
-    const left = (special.get(a) ?? st.every) - dt; special.set(a, left);
+    // Haru swarmed (three or more on him) and the companion close: the special comes round twice as fast
+    const hp0 = player.object.position;
+    const swarmed = a.object.position.distanceTo(hp0) < 6 && enemies.filter((e) => e.alive && e.object.position.distanceTo(hp0) < 3.5).length >= 3;
+    const left = (special.get(a) ?? st.every) - dt * (swarmed ? 2 : 1); special.set(a, left);
     if (left > 0) return;
     const near = enemies.filter((e) => e.alive && e.object.position.distanceTo(a.object.position) < st.radius);
     if (near.length < (st.special === 'bash' ? 1 : 2)) { special.set(a, 0.5); return; }
     special.set(a, st.every);
     for (const e of near) {
-      e.damage(st.dmg, a.object.position);
-      e.vel.add(e.object.position.clone().sub(a.object.position).setY(0).normalize().multiplyScalar(st.shove));
+      const killed = e.damage(st.dmg, a.object.position), dir = e.object.position.clone().sub(a.object.position).setY(0).normalize();
+      // Roland's bash puts men on the ground; Chen's whirl spins them back reeling
+      if (!killed) {
+        if (bossMobs.has(e)) e.stagger(0.4, a.object.position);
+        else if (st.special === 'bash') e.knockdown(dir, st.shove * 0.75);
+        else { e.vel.addScaledVector(dir, st.shove); e.stagger(0.6, a.object.position); }
+      }
       spark(e.object.position, st.special === 'whirl' ? 0xffc46a : 0xdfe6ff);
     }
     sfx(st.special === 'whirl' ? 'swingHeavy' : 'hitHard', 1);
@@ -1042,12 +1202,67 @@ function floatText(at: THREE.Vector3, text: string, col: string) {
 // ── Hit sparks ──────────────────────────────────────────────────────────────────────────────────────
 const sparkGeo = new THREE.SphereGeometry(0.06, 6, 4);
 const sparks: { m: THREE.Mesh; v: THREE.Vector3; t: number }[] = [];
+const sparkMats = new Map<number, THREE.MeshBasicNodeMaterial>();
+function sparkMat(col: number) {
+  let m = sparkMats.get(col);
+  if (!m) { m = new THREE.MeshBasicNodeMaterial({ color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }); sparkMats.set(col, m); }
+  return m;
+}
 function spark(at: THREE.Vector3, col: number) {
-  const mat = new THREE.MeshBasicNodeMaterial({ color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+  const mat = sparkMat(col);
   for (let i = 0; i < 14; i++) {
     const m = new THREE.Mesh(sparkGeo, mat); m.position.copy(at).add(new THREE.Vector3(0, 1.3, 0));
     scene.add(m); sparks.push({ m, v: new THREE.Vector3((Math.random() - 0.5) * 7, Math.random() * 5, (Math.random() - 0.5) * 7), t: 0.35 });
   }
+}
+
+// ── Tells: a raider's blow commits with a glint at his weapon hand (gold: block it, red: heavy, roll it) and a ring of
+//    steel; a feint coils without one. A blow on Haru from off screen also shows a chevron at the screen's edge. ──
+const glintGeo = new THREE.SphereGeometry(0.1, 10, 8);
+const glints: { mesh: THREE.Mesh; m: Mob | null; t: number; hand: THREE.Object3D | null }[] = [];
+const handOf = new WeakMap<Mob, THREE.Object3D | null>();
+const tells: { m: Mob; t: number; heavy: boolean }[] = [];
+Mob.onCommit = (m, heavy) => {
+  if (mode !== 'play' || m.team !== 'enemy') return;
+  let hand = handOf.get(m);
+  if (hand === undefined) { hand = null; m.object.traverse((o) => { if (!hand && (o as THREE.Bone).isBone && /RightHand$/.test(o.name)) hand = o; }); handOf.set(m, hand); }
+  let g = glints.find((x) => x.t <= 0);
+  if (!g) { g = { mesh: new THREE.Mesh(glintGeo, sparkMat(0xfff0b0)), m: null, t: 0, hand: null }; g.mesh.renderOrder = 5; scene.add(g.mesh); glints.push(g); }
+  g.mesh.material = sparkMat(heavy ? 0xff3a2a : 0xfff0b0); g.mesh.visible = true; g.m = m; g.t = 0.3; g.hand = hand;
+  const d = m.object.position.distanceTo(player.object.position);
+  if (d < 14) sfx('parry', (heavy ? 0.4 : 0.22) * (1 - d / 16), heavy ? [0.55, 0.62] : [1.75, 1.95]);
+  if (d < 5) tells.push({ m, t: 0.5, heavy });
+};
+const _gp = new THREE.Vector3();
+function updateTells(dt: number) {
+  for (const g of glints) {
+    if (g.t <= 0) continue;
+    g.t -= dt;
+    if (g.t <= 0 || !g.m?.alive) { g.t = 0; g.mesh.visible = false; continue; }
+    if (g.hand) g.hand.getWorldPosition(_gp); else _gp.copy(g.m.object.position).setY(g.m.object.position.y + 1.45);
+    g.mesh.position.copy(_gp);
+    g.mesh.scale.setScalar(0.6 + 3.2 * Math.sin(Math.PI * (1 - g.t / 0.3)));
+  }
+  for (let i = tells.length - 1; i >= 0; i--) { tells[i].t -= dt; if (tells[i].t <= 0 || !tells[i].m.alive) tells.splice(i, 1); }
+}
+const chevrons: HTMLDivElement[] = [];
+function drawTells() {
+  const v = new THREE.Vector3();
+  let n = 0;
+  for (const t of tells) {
+    v.copy(t.m.object.position).setY(t.m.object.position.y + 1.2).project(camera);
+    const behind = v.z > 1, off = behind || Math.abs(v.x) > 0.92 || Math.abs(v.y) > 0.92;
+    if (!off) continue;
+    let x = behind ? -v.x : v.x, y = behind ? -v.y : v.y;
+    if (behind && Math.hypot(x, y) < 0.2) y = -1;   // dead behind: the foot of the screen
+    const a = Math.atan2(y, x), k = 1 / Math.max(Math.abs(Math.cos(a)) / 0.9, Math.abs(Math.sin(a)) / 0.85);
+    let el = chevrons[n];
+    if (!el) { el = document.createElement('div'); el.className = 'lab'; el.style.fontSize = '34px'; el.style.fontWeight = '700'; el.textContent = '❯'; $('labels').appendChild(el); chevrons.push(el); }
+    el.style.display = 'block'; el.style.color = t.heavy ? '#ff4a3a' : '#ffe6a0'; el.style.opacity = String(Math.min(1, t.t * 4));
+    el.style.transform = `translate(${(Math.cos(a) * k * 0.5 + 0.5) * innerWidth}px, ${(-Math.sin(a) * k * 0.5 + 0.5) * innerHeight}px) translate(-50%, -50%) rotate(${-a}rad)`;
+    n++;
+  }
+  for (let i = n; i < chevrons.length; i++) chevrons[i].style.display = 'none';
 }
 
 // ── Input ───────────────────────────────────────────────────────────────────────────────────────────
@@ -1080,7 +1295,7 @@ function press(a: Action) {
     case 'punch': case 'kick': case 'blade': strike(a); play.emit(a); break;
     case 'block': if (!hero.block) blockAt = performance.now(); hero.block = true; play.emit('block'); break;
     case 'roll': roll(); play.emit('roll'); break;
-    case 'jump': player.jump(); sfx('jump', 0.5); break;
+    case 'jump': if (traverse.jump()) break; player.jump(); sfx('jump', 0.5); break;
     case 'super': superMove(); break;
     case 'spirit': spiritBurst(); break;
     case 'sight': if (spirit.awakened) { spirit.sight = !spirit.sight; floatText(player.object.position, spirit.sight ? 'Spirit sight' : 'Spirit sight rests', '#bfe0ff'); } break;
@@ -1094,7 +1309,7 @@ function release(a: Action) { if (a === 'block') hero.block = false; }
 // Phones and tablets: on-screen joystick, look-drag and buttons (touch.ts). Menus answer to the D-pad, arrows or a pad (menuNav.ts).
 const touch = mountTouch({
   stick: player.stick, setRun: (on) => { player.stickRun = on; }, look: (y, p) => player.look(y, p),
-  press, release, pause: () => { if (mode === 'play') setPaused(true); },
+  press, release, pause: () => { if (opening.active) opening.skip(); else if (mode === 'play') setPaused(true); },
 });
 mountMenuNav();
 const inUi = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.('#story, #end, #pause, #binds, #gear');
@@ -1126,11 +1341,11 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 const pad: Pad = new Pad({
   // the right stick orbits the camera (it no longer turns Haru); 2 s after letting go it settles back behind him
   stick: player.stick, look: (y, p) => player.look(y * (player.invertX ? -1 : 1) * player.mouseSens, p * (player.invertY ? -1 : 1) * player.mouseSens, true), setRun: (on) => { player.stickRun = on; }, recenter: () => player.recenter(),
-  press, release, pause: () => { if (mode === 'play') setPaused(true); },
+  press, release, pause: () => { if (opening.active) opening.skip(); else if (mode === 'play') setPaused(true); },
   map: () => { worldMap.toggle(); if (worldMap.open) document.exitPointerLock?.(); },
   guide: () => callGuide(),
   playing: () => mode === 'play' && !paused,
-  telling: () => !!telling, tellNext: () => tellNext(),
+  telling: () => !!telling || opening.active, tellNext: () => (opening.active ? opening.skip() : tellNext()),
   mapOpen: () => mapOpen(),
 });
 pad.onDevice = (d) => { document.documentElement.classList.toggle('pad', d === 'pad'); refreshHint(); };
@@ -1155,6 +1370,7 @@ function hud() {
 const labelLayer = $('labels');
 const labelEls = new Map<Mob, HTMLDivElement>();
 function labels() {
+  drawTells();
   const v = new THREE.Vector3();
   for (let i = floats.length - 1; i >= 0; i--) {
     const f = floats[i]; f.t -= 1 / 60; f.p.y += 0.02;
@@ -1165,7 +1381,15 @@ function labels() {
   }
   for (const m of enemies) {
     let el = labelEls.get(m);
-    if (!el) { el = document.createElement('div'); el.className = 'lab'; el.innerHTML = `<b>${names.get(m)}</b><i><u></u></i>`; labelLayer.appendChild(el); labelEls.set(m, el); }
+    if (!el) { el = document.createElement('div'); el.className = 'lab'; el.innerHTML = `<b>${names.get(m)}</b><i><u></u></i><s style="display:block;text-decoration:none;font-size:10px;letter-spacing:.12em"></s>`; labelLayer.appendChild(el); labelEls.set(m, el); }
+    // the lock (gold, a marker over his name) and what he's doing that matters: guard up, on the ground
+    const tag = m === lock ? 'lock' : '', st = m.blocking ? 'GUARD' : m.state === 'down' ? 'DOWN' : '';
+    if (el.dataset.tag !== tag + st) {
+      el.dataset.tag = tag + st;
+      (el.querySelector('b') as HTMLElement).textContent = (tag ? '▼ ' : '') + names.get(m);
+      el.style.color = tag ? '#ffe08a' : '';
+      const s2 = el.querySelector('s') as HTMLElement; s2.textContent = st; s2.style.color = st === 'GUARD' ? '#a8c8ff' : '#d8d0c0';
+    }
     v.copy(m.object.position).add(new THREE.Vector3(0, 2.25, 0)).project(camera);
     const vis = m.alive && v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 && m.object.position.distanceTo(camera.position) < 40;
     el.style.display = vis ? 'block' : 'none';
@@ -1263,16 +1487,19 @@ function tick(rawDt: number) {
   if (hero.inv > 0) hero.inv -= dt;
   if (hero.comboT > 0) hero.comboT -= dt; else hero.combo = 0;
   if (chainT > 0) chainT -= dt; else heat = 0;
-  rollCd -= dt; evadeCd = Math.max(0, evadeCd - dt);
+  rollCd -= dt; evadeCd = Math.max(0, evadeCd - dt); heroStun = Math.max(0, heroStun - dt);
   player.enabled = mode === 'play' && hero.alive;
   player.speedScale = hero.block ? 0.4 : haru?.acting ? 0.55 : 1;
   player.faceLock = !!haru?.acting;
   // until the blow lands, keep turning onto the locked raider (he moves; the strike follows him)
   if (pendingHit && lock?.alive) {
     _vTo.copy(lock.object.position).sub(player.object.position).setY(0);
-    if (_vTo.lengthSq() > 0.01) player.faceYaw(Math.atan2(_vTo.x, _vTo.z), Math.min(1, dt * 14));
+    if (_vTo.lengthSq() > 0.01) player.faceYaw(Math.atan2(_vTo.x, _vTo.z), Math.min(1, dt * 16));
   }
   rafts.update(dt);
+  naval.update(dt);
+  traverse.enabled = mode === 'play' && hero.alive && rafts.riding < 0 && !held && !player.cinematic;
+  traverse.update(dt);
   player.update(dt, camera);
   // roll: tumble the body one full turn about a pivot at hip height, tucked mid-roll
   if (haru && rollT >= 0) {
@@ -1287,7 +1514,11 @@ function tick(rawDt: number) {
   playerVel.copy(player.object.position).sub(lastPos).divideScalar(Math.max(dt, 1e-4));
   lastPos.copy(player.object.position);
   heroSpeed = sp;
-  if (haru) { haru.setLocomotion(sp, 1.6, 4.8); haru.mixer.update(dt); }
+  if (haru) {
+    // feet planted on the ground (not mid-roll, mid-jump, swimming or riding): the foot plant may pin them
+    if (haru.footLock) { haru.footLock.on = player.grounded && rollT < 0; haru.footLock.ground = player.object.position.y; }
+    haru.setLocomotion(sp, 1.6, 4.8); haru.mixer.update(dt);
+  }
   if (pendingHit) { pendingHit.t += dt; if (pendingHit.t >= pendingHit.at) { const h = pendingHit; pendingHit = null; resolveHeroHit(h); } }
   finisherTick(dt);
   // the spirit: auras on everyone in sight, the blade's flow in a chain
@@ -1298,7 +1529,7 @@ function tick(rawDt: number) {
   for (const f of townsfolk.list) _people.push({ obj: f.group, kind: 'folk', alive: f.group.visible, height: 1.65 });
   for (const v of villagers.list) _people.push({ obj: v.group, kind: 'folk', alive: v.group.visible, height: 1.6 });
   spirit.update(dt, camera, { blade: haru?.blade ?? null, flowing: !!haru?.acting && (heat >= 1 || !!fin) && rollT < 0, people: _people, heroPos: player.object.position, fighting: !!fin || hero.comboT > 0 });
-  if (buffered) { buffered.t -= dt; if (buffered.t <= 0) buffered = null; else if (canChain() && !(rollT >= 0 && rollT < ROLL_TIME * 0.55)) { const k = buffered.kind; buffered = null; strike(k); } }
+  if (buffered) { buffered.t -= dt; if (buffered.t <= 0) buffered = null; else if (canChain() && heroStun <= 0 && !(rollT >= 0 && rollT < ROLL_TIME * 0.55)) { const k = buffered.kind; buffered = null; strike(k); } }
   // after the blow lands, steering cuts the follow-through: you are never stuck finishing a move
   { const a = haru?.acting; if (a && !pendingHit && !buffered && a.t > curHitT + 0.1 && a.t < a.dur - 0.12 && player.inputDir().lengthSq() > 0) haru!.cancel(); }
   if (counterT > 0) counterT -= dt;
@@ -1318,28 +1549,92 @@ function tick(rawDt: number) {
     questTick(dt);
     villagers.update(dt, simTime, pp0, (at) => enemies.some((m) => m.alive && m.object.position.distanceTo(at) < 6), world.heightAt, SAFETY, roadX);
   }
-  // the warband
+  // the warband: each companion picks his own man — whoever is at Haru's back, or about to swing at him, before the one
+  // Haru has locked; not the one the other companion has; closest to Haru once he's hurt; never chasing off the field
   const heroTarget = { pos: player.object.position, alive: hero.alive };
+  const hp1 = player.object.position, hfwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+  const hurtHero = hero.hp < hero.maxHp * 0.35;
   for (let ai = 0; ai < allies.length; ai++) {
-    const a = allies[ai];
-    let foe: Mob | null = null, bd = 24;
-    for (let i = 0; i < enemies.length; i++) { const e = enemies[i]; if (e.alive) { const d = e.object.position.distanceTo(a.object.position); if (d < bd) { bd = d; foe = e; } } }
+    const a = allies[ai], prev = allyTarget.get(a) ?? null;
+    const far = a.object.position.distanceTo(hp1) > 14;
+    let foe: Mob | null = null, bs = Infinity, backOf = false, foeDh = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]; if (!e.alive || !e.ready) continue;
+      const d = e.object.position.distanceTo(a.object.position); if (d > 24) continue;
+      const dh = e.object.position.distanceTo(hp1);
+      const behind = dh < 4.5 && _vTo.copy(e.object.position).sub(hp1).setY(0).normalize().dot(hfwd) < -0.2;
+      let sc = d;
+      if (e === lock && dh < 4) sc += 3.5;
+      if (allies.some((o) => o !== a && o.alive && allyTarget.get(o) === e)) sc += 3;
+      if (behind) sc -= 4;
+      if (turns.some((t) => t.m === e)) sc -= 2;
+      if (hurtHero) sc += dh * 0.8 - 2;
+      if (e === prev) sc -= 1.5;
+      if (sc < bs) { bs = sc; foe = e; backOf = behind; foeDh = dh; }
+    }
+    if (foe && far && foeDh > 10) foe = null;   // regroup on Haru first
+    if (foe && foe !== prev && backOf && simTime - (allyCall.get(a) ?? -99) > 14) { allyCall.set(a, simTime); floatText(a.object.position, `${ALLY_NAMES[chapter.allies[ai]] ?? 'Ally'} covers your back`, '#a8e6a1'); }
+    allyTarget.set(a, foe);
     _vSide.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw)).multiplyScalar(ai ? 2.6 : -2.6);
     _vLead.set(Math.sin(player.yaw), 0, Math.cos(player.yaw)).multiplyScalar(1.5).add(_vSide).add(player.object.position);
     a.update(dt, collision, foe ? { pos: foe.object.position, alive: true } : null, _vLead, onMobStrike);
   }
   for (let i = 0; i < allies.length; i++) allies[i].object.visible = allies[i].object.position.distanceToSquared(camera.position) >= 2.56;
-  // Ravencrest's director: the two closest raiders on Haru may swing (his companions draw the rest); the
-  // others take posts behind him and to his sides, so turning to fight one leaves your back open, and wait.
+  // each raider takes the nearest of Haru and his companions (Haru counts 1.5 m nearer); no pathfinding: one pinned
+  // against a house a while detours back to the road, then rejoins
+  tgtOf.clear(); onHero.clear();
+  for (const e of enemies) {
+    let tgt: { pos: THREE.Vector3; alive: boolean } = heroTarget, bd = e.object.position.distanceTo(player.object.position) - 1.5;
+    for (const a of allies) if (a.alive) { const d = e.object.position.distanceTo(a.object.position); if (d < bd) { bd = d; tgt = { pos: a.object.position, alive: true }; } }
+    const sk = stuck.get(e) ?? { at: e.object.position.clone(), t: 0, detour: 0 };
+    if (e.alive && e.state === 'chase' && bd > 3) { sk.t += dt; if (sk.t > 1.6) { if (sk.at.distanceTo(e.object.position) < 0.8) sk.detour = 2.2; sk.t = 0; sk.at.copy(e.object.position); } }
+    else { sk.t = 0; sk.at.copy(e.object.position); }
+    if (tgt === heroTarget) onHero.add(e);
+    if (sk.detour > 0) { sk.detour -= dt; const z = e.object.position.z + Math.sign(tgt.pos.z - e.object.position.z) * 3; tgt = { pos: new THREE.Vector3(roadX(z), world.heightAt(roadX(z), z), z), alive: true }; }
+    stuck.set(e, sk);
+    tgtOf.set(e, tgt);
+  }
+  // The director (Ravencrest's, sharpened): the raiders on Haru take turns — one blow in the air at a time (two once
+  // five or more are on him), a breath between turns. The next turn goes to a man Haru can see before one at his back
+  // (one from off screen winds up longer and shows a chevron at the screen's edge), a man just struck answering first,
+  // a man who hasn't swung in a while before one who just did. The rest hold posts round him — the front quarters,
+  // then the sides, then behind — circling, some with a guard up. Raiders on a companion fight him freely.
   const pp = player.object.position;
-  const engaged = enemies.filter((m) => m.alive && m.ready && m.object.position.distanceToSquared(pp) < 81)
+  const engaged = enemies.filter((m) => m.alive && m.ready && onHero.has(m) && m.object.position.distanceToSquared(pp) < 81)
     .sort((a, b) => a.object.position.distanceToSquared(pp) - b.object.position.distanceToSquared(pp));
-  const TOKENS = 3, behind = player.yaw + Math.PI;
+  const inView = (m: Mob) => { _vDp.copy(m.object.position).setY(m.object.position.y + 1).project(camera); return _vDp.z < 1 && Math.abs(_vDp.x) < 0.9 && Math.abs(_vDp.y) < 0.95; };
+  turnGap -= dt;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i]; t.t += dt;
+    if (t.m.state === 'attack') t.swung = true;
+    else if (t.swung || t.t > 3 || !t.m.alive || t.m.reeling || !engaged.includes(t.m)) { turns.splice(i, 1); lastTurn.set(t.m, simTime); turnGap = Math.max(turnGap, 0.3 + Math.random() * 0.45); }
+  }
+  const slots = engaged.length >= 5 ? 2 : 1;
+  if (turns.length < slots && turnGap <= 0 && hero.alive && !fin) {
+    let best: Mob | null = null, bs = Infinity;
+    for (const m of engaged) {
+      if (bossMobs.has(m) || m.reeling || m.blocking || turns.some((t) => t.m === m)) continue;
+      const sc = m.object.position.distanceTo(pp) + (inView(m) ? 0 : 2.5) - (m.provoked > 0 ? 1.5 : 0) - Math.min(3, (simTime - (lastTurn.get(m) ?? simTime - 10)) * 0.3);
+      if (sc < bs) { bs = sc; best = m; }
+    }
+    if (best) { turns.push({ m: best, t: 0, swung: false }); turnGap = 0.25; }
+  }
+  const waiting = engaged.filter((m) => !bossMobs.has(m) && !turns.some((t) => t.m === m));
+  const posted = new Set<Mob>();
+  for (let k = 0; k < waiting.length && k < POSTS.length; k++) {
+    const ang = player.yaw + POSTS[k];
+    _vSide.set(pp.x + Math.sin(ang) * 3.2, 0, pp.z + Math.cos(ang) * 3.2);
+    let near: Mob | null = null, nd = Infinity;
+    for (const m of waiting) { if (posted.has(m)) continue; const d = Math.hypot(m.object.position.x - _vSide.x, m.object.position.z - _vSide.z); if (d < nd) { nd = d; near = m; } }
+    if (near) { posted.add(near); near.flank = (near.flank ?? new THREE.Vector3()).set(Math.sin(ang), 0, Math.cos(ang)); }
+  }
   for (const m of enemies) {
-    const i = engaged.indexOf(m);
-    m.mayAttack = i < TOKENS || bossMobs.has(m);
-    if (i >= TOKENS) { const a = behind + (((i - TOKENS) % 2 ? 1 : -1) * (0.5 + 0.55 * Math.floor((i - TOKENS) / 2))); m.flank = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)); }
-    else m.flank = null;
+    m.directed = true;
+    m.mayAttack = bossMobs.has(m) || !onHero.has(m) || turns.some((t) => t.m === m);
+    if (!posted.has(m)) m.flank = null;
+    m.tellMul = onHero.has(m) && !inView(m) ? 1.5 : 1;
+    // waiting close by, a man may take up his guard (his odds; the label says GUARD)
+    if (posted.has(m) && m.object.position.distanceToSquared(pp) < 20 && Math.random() < dt * 0.6) m.takeGuard();
   }
   // bodies push apart (Haru vs everyone, everyone vs each other): no clipping through a crowd
   _crowdBodies.length = 0;
@@ -1359,18 +1654,8 @@ function tick(rawDt: number) {
   // camera framing: keep the nearest raider in view and pull back with the crowd (player.ts eases it)
   player.combatFocus = engaged[0] && hero.alive ? engaged[0].object.position : null;
   player.combatCount = engaged.length;
-  for (const e of enemies) {
-    // each raider takes the nearest of Haru and his companions
-    let tgt: { pos: THREE.Vector3; alive: boolean } = heroTarget, bd = e.object.position.distanceTo(player.object.position) - 1.5;
-    for (const a of allies) if (a.alive) { const d = e.object.position.distanceTo(a.object.position); if (d < bd) { bd = d; tgt = { pos: a.object.position, alive: true }; } }
-    // no pathfinding: a raider pinned against a house for a while detours back to the road, then rejoins
-    const sk = stuck.get(e) ?? { at: e.object.position.clone(), t: 0, detour: 0 };
-    if (e.alive && e.state === 'chase' && bd > 3) { sk.t += dt; if (sk.t > 1.6) { if (sk.at.distanceTo(e.object.position) < 0.8) sk.detour = 2.2; sk.t = 0; sk.at.copy(e.object.position); } }
-    else { sk.t = 0; sk.at.copy(e.object.position); }
-    if (sk.detour > 0) { sk.detour -= dt; const z = e.object.position.z + Math.sign(tgt.pos.z - e.object.position.z) * 3; tgt = { pos: new THREE.Vector3(roadX(z), world.heightAt(roadX(z), z), z), alive: true }; }
-    stuck.set(e, sk);
-    e.update(dt, collision, tgt, null, onMobStrike);
-  }
+  for (const e of enemies) e.update(dt, collision, tgtOf.get(e) ?? heroTarget, null, onMobStrike);
+  updateTells(dt);
   // the fallen leave the field
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i] as Mob & { goneT?: number };
@@ -1426,6 +1711,12 @@ renderer.setAnimationLoop(() => {
   if (!paused) applyClimate(Math.min(raw, 0.05));
   kick.update(Math.min(raw, 0.05), camera);
   tick(Math.min(raw, 0.05));
+  if (opening.active) {
+    // real time, not the game's 50 ms-capped step: under load a capped clock slowed the whole film (0.25 s only
+    // guards a tab coming back from the background)
+    opening.frame(Math.min(raw, 0.25));
+    if (sunFocus) { sun.target.position.copy(sunFocus); sun.position.copy(sunFocus).addScaledVector(sunDir, 280); }
+  }
   if (mode !== 'story') { hud(); labels(); }
   // tutorial tips stay out of the way of the map, spoken scenes, menus and the story card
   const coachHide = paused || mapOpen() || !!telling || mode !== 'play';
@@ -1514,6 +1805,7 @@ const quests: Quests = new Quests({
     window.setTimeout(() => card('The Blade’s Flow', 'Chained blows gather spirit · full, R or LB lets it burst'), 10400);
     window.setTimeout(() => guide.show(quests.target(), 14), 9000);
   },
+  naval: () => naval,
   camps: () => ({ burnt: camps.burntCount, total: camps.total, standing: camps.nearestStanding(player.object.position)?.centre ?? null, near: (r) => camps.list.some((c) => c.centre.distanceTo(player.object.position) < r) }),
 }, qSpots);
 // ── The raider camps: guards rouse as Haru comes near; a torch from the fire burns the tents ──
@@ -1558,6 +1850,66 @@ function campsTick(dt: number) {
   camps.update(dt, camera, leftHand ? _lh : null, pp);
   fireAudio.update(dt, camps.loudness);
 }
+// ── The Action button: everything Haru can use, recognised as he comes near, one button, one hint ──────────
+// Each system offers what it has in reach (core/interact.ts); the best offer's hint is always on screen and the
+// button does exactly that. Walls, ledges and anything solid are read from the collision world (core/traverse.ts).
+const actions = new Interactions();
+const traverse = new Traverse({
+  world: () => collision, player,
+  anim: () => haru ? { act: (n: string, sp?: number) => haru!.act(n, sp), has: (n: string) => parkourClips.has(n), busy: () => !!haru!.acting } : null,
+  sfx: (n, g = 0.6) => sfx(n as Parameters<typeof sfx>[0], g),
+});
+const PROP_NAME: Record<string, string> = { pot: 'pot', jar: 'jar', crate: 'crate', barrel: 'barrel', table: 'table' };
+actions.add({ name: 'held', offers: () => held ? { label: `Throw the ${PROP_NAME[held.kind] ?? 'load'}`, kind: 'throw', at: null, priority: 9, act: () => throwHeld() } : null });
+actions.add({ name: 'climb', offers: (p, f) => traverse.offer(p, f) });
+actions.add({ name: 'naval', offers: () => {
+  const a = naval.action(); if (!a) return null;
+  const kind: OfferKind = /alight/.test(a.label) ? 'fire' : /free/.test(a.label) ? 'free' : 'board';
+  return { label: a.label, kind, at: null, priority: 6, act: () => a.act() };
+} });
+actions.add({ name: 'quests', offers: () => quests ? quests.offers().map((o): Offer => ({ label: o.label, kind: 'use', at: o.at, reach: o.reach, priority: 5, facing: false, act: o.act })) : null });
+actions.add({ name: 'raft', offers: (p) => {
+  if (rafts.riding >= 0) return landOk ? { label: 'Step ashore', kind: 'board', at: null, priority: 4, act: () => raftAction() } : null;
+  return rafts.near(p) >= 0 ? { label: 'Board the raft', kind: 'board', at: null, priority: 4, act: () => raftAction() } : null;
+} });
+actions.add({ name: 'camps', offers: (p, f) => {
+  const o = camps.offer(p, f); if (!o) return null;
+  return { label: o.label, kind: o.kind, at: o.at, reach: o.kind === 'throw' ? 12 : 3.4, priority: 3, facing: o.kind === 'throw', act: () => campAction() };
+} });
+actions.add({ name: 'props', offers: (p, f) => {
+  if (held || player.swimming || rafts.riding >= 0) return null;
+  const b = props.nearestGrab(p, f); if (!b) return null;
+  return { label: `Lift the ${PROP_NAME[b.kind] ?? 'load'}`, kind: 'lift', at: b.mesh.position, reach: 1.9, priority: 3, act: () => liftProp(b) };   // a pot in front of him beats the wall behind it
+} });
+const ACT_ICON: Record<OfferKind, string> = { lift: '⇧', throw: '➶', fire: '🔥', torch: '🔥', free: '✂', board: '⚓', climb: '▲', use: '◆', talk: '❝', drink: '◆', open: '◆' };
+const _fwd = new THREE.Vector3();
+let lastLabel = '';
+function actionKey() {
+  return document.documentElement.classList.contains('pad') ? `<span class="ak gp gp-RB">RB</span>` : `<span class="ak">${inputName(binds.map.grab[0] ?? 'KeyG')}</span>`;
+}
+/** Find what Action would do now and put its hint on screen (every frame from questTick, and on the press). */
+function scanActions() {
+  if (!quests) return;
+  actions.enabled = mode === 'play' && hero.alive && !paused && !opening.active;
+  const o = actions.scan(player.object.position, _fwd.set(Math.sin(player.yaw), 0, Math.cos(player.yaw)));
+  const extra = traverse.note ? `<span class="ai">· ${traverse.note}</span>` : '';
+  quests.actionHint = o ? `<span class="act">${actionKey()}<span class="ai">${ACT_ICON[o.kind] ?? '◆'}</span><span>${o.label}</span>${extra}</span>` : null;
+  if (o && o.label !== lastLabel) hintPulse();
+  lastLabel = o?.label ?? '';
+}
+/** At the oar: what rows and steers, on the keys or the pad in use (the hint line while riding, the first-time card). */
+function boatControls() {
+  const pad = document.documentElement.classList.contains('pad');
+  return pad ? 'LS ↑ row · LS ↓ back water · LS ← → steer · L3 pull hard · RB step ashore at a landing'
+    : `W row · S back water · A / D steer · Shift pull hard · ${inputName(binds.map.grab[0] ?? 'KeyG')} step ashore at a landing`;
+}
+let oarTold = false;
+function oarTip() {
+  if (oarTold || rafts.riding < 0 || mode !== 'play') return;
+  oarTold = true;
+  card('At the oar', boatControls());
+}
+function hintPulse() { const el = $('qHint'); el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
 // ── The story's pulse: the shrine and camp, the Guiding Petals, Haru's calls, the adaptive score, the narrator's help ──
 let quietT = 0, wasFighting = false;
 function callGuide() {
@@ -1604,13 +1956,14 @@ function questTick(dt: number) {
   quests.note = !gateOpen && p.distanceTo(g) < 10
     ? { text: quests.get('main')?.vars.seal === 1 ? "The castle gate — show the magistrate's seal" : "The castle gate is barred — Magistrate Kuroda's seal opens it", at: world.otsu.spots.magistrate.yard }
     : null;
+  // what the Action button can do is the hint (scanActions); these notes are for what it can't
+  if ((landCheckT -= dt) <= 0) { landCheckT = 0.3; landOk = rafts.riding >= 0 && !!rafts.landing(); }
   if (!quests.note) {
-    const near = rafts.riding < 0 ? rafts.near(p) : -1;
-    if ((landCheckT -= dt) <= 0) { landCheckT = 0.3; landOk = rafts.riding >= 0 && !!rafts.landing(); }
-    quests.note = rafts.riding >= 0 ? { text: landOk ? '[G] Step ashore' : 'Steer to a bank or a landing to step ashore', at: null }
-      : near >= 0 ? { text: '[G] Board the raft', at: null }
+    quests.note = rafts.riding >= 0 && !landOk ? { text: boatControls(), at: null }
       : player.swimming ? { text: 'Swim to a landing or a low bank to climb out', at: null } : null;
   }
+  scanActions();
+  oarTip();
   if (kannuki) kannuki.visible = !gateOpen;
   if (gateOpen && gateT < 1) { gateT = Math.min(1, gateT + dt / 1.5); const k = gateT * gateT * (3 - 2 * gateT); for (const l of gateLeaves) l.rotation.y = l.userData.side * k * Math.PI * 0.46; }
 }
@@ -1640,6 +1993,7 @@ let camHold: (() => void) | null = null;
   pause(p: boolean) { setPaused(p); },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { ($('stGo') as HTMLButtonElement).disabled = false; $('stGo').click(); },
+  opening, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
   useCapture, mocapMoves,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,
