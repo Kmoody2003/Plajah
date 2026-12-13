@@ -29,6 +29,8 @@ import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
 import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
+import { contactShadow, type ContactShadowOptions } from './contactShadow';
+import { aerialPerspective, type AerialPerspectiveParams } from './aerialPerspective';
 
 export type PlaykitLutPreset = 'elderwood-still' | 'fable-warm' | 'era-clash-cinema' | 'cyber-neon' | 'neutral';
 
@@ -52,6 +54,14 @@ export interface PlaykitPostLook {
 export interface PlaykitPostOptions {
   /** Enable GTAO ambient occlusion (default true). */
   ao?: boolean;
+  /** GTAO render scale (default 0.5). 1 keeps the occlusion as sharp as the geometry: kerbs, sills, the gap under a car. */
+  aoResolution?: number;
+  /** Let GTAO darken the ambient-lit (darker) pixels more than the sunlit ones: occlusion belongs to the sky and bounce light, not the sun. */
+  aoSunAware?: boolean;
+  /** Screen-space contact shadows toward this world direction (unit, pointing at the sun; the caller keeps it current). */
+  contactShadow?: ContactShadowOptions & { dir: THREE.Vector3 };
+  /** Height fog + aerial perspective from the depth buffer (WebGPU); drive it each frame with handle.setAerial(). */
+  aerial?: boolean;
   /** Enable additive Screen-Space Reflections on rivers, puddles & wet stone (default false unless high/opt-in). */
   ssr?: boolean;
   ssrScale?: number;
@@ -92,6 +102,8 @@ export interface PlaykitPostHandle {
    */
   warm(scene: THREE.Object3D, camera: THREE.Camera): Promise<void>;
   readonly activePasses: ReadonlyArray<string>;
+  /** Update the height fog (only when built with aerial: true). */
+  setAerial(p: AerialPerspectiveParams): void;
 }
 
 const LUT_SIZE = 33;
@@ -253,15 +265,26 @@ export function createPlaykitPostPipeline(
     let lit: any = colorTex.rgb;
     if (useAo && sceneNormal) {
       const aoPass = ao(depthTex, sceneNormal, camera);
-      aoPass.resolutionScale = 0.5;
+      aoPass.resolutionScale = opts.aoResolution ?? 0.5;
       aoPass.radius.value = look.aoRadius ?? 1.25;
       aoPass.thickness.value = Math.max(1, (look.aoRadius ?? 1.25) * 2);
       aoPass.scale.value = look.aoScale ?? 1.2;
       aoPass.distanceFallOff.value = 0.6;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const occl = (gaussianBlur((aoPass as any).getTextureNode(), float(1) as never, 2) as any).r;
-      lit = colorTex.rgb.mul(mix(float(1), occl, look.aoMix ?? 0.85));
-      activePasses.push('gtao');
+      // sun-aware: full strength in shade, a third of it where the pixel is bright (mostly direct sun), so AO stops greying sunlit walls
+      const aoW = opts.aoSunAware ? float(1).sub(smoothstep(float(0.25), float(0.9), luminance(colorTex.rgb)).mul(0.65)) : float(1);
+      lit = colorTex.rgb.mul(mix(float(1), occl, aoW.mul(look.aoMix ?? 0.85)));
+      activePasses.push(opts.aoSunAware ? 'gtao:sun-aware' : 'gtao');
+    }
+    if (opts.contactShadow && !dbg.includes('nocontact')) {
+      lit = lit.mul(contactShadow(depthTex, camera, opts.contactShadow.dir, opts.contactShadow));
+      activePasses.push('contact-shadow');
+    }
+    const ap = opts.aerial && !dbg.includes('noaerial') ? aerialPerspective(depthTex, camera) : null;
+    if (ap) {
+      lit = ap.apply(lit);
+      activePasses.push('aerial');
     }
 
     // 2. Optional Additive Screen-Space Reflections (era-clash-3d rule: additive so reflections never punch dark blobs!)
@@ -391,6 +414,7 @@ export function createPlaykitPostPipeline(
     pipeline.outputNode = composed;
     return {
       render: () => pipeline.render(),
+      setAerial: (p: AerialPerspectiveParams) => { ap?.set(p); },
       setBloom: (s: number) => {
         if (bloomStrengthControl) bloomStrengthControl.value = s;
       },

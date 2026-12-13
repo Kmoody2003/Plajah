@@ -448,6 +448,43 @@ The hero look holds within about 200 m. Past that, the draw budget can't hold fu
 - **Lighting:** the impostors take the same sun and sky (normal atlas), so the grade and shadows still match up close. Far shadows come from a low-res cascade or the baked AO only.
 - **Asset session's procedural block:** `?assetblock=1` on `claude/great-goldberg-bc46ac` (51 buildings in 10 draws) is the source for those impostor bakes. It's also the way to give this corner real brick storefronts.
 
+## 8. Lighting round: Forza Horizon bar (2026-12-13)
+
+Kenne's ask (relayed by the asset session, approved by the coordinator): "prioritize the texture and lighting, get in Forza Horizon territory".
+- The asset session owns materials; this round is lighting.
+- Every step is on the high tier only and has a `?…` switch.
+- Scored with apex-tone against SamG f005/f065/f095 at refScenes #12 `hero-block`.
+- GPU time is the median of 90 frames of WebGPU timestamp queries (`?gputime=1`, `renderer.resolveTimestampsAsync`). The CPU was 90% busy with other work, so CPU frame times are noise; GPU time isn't affected by CPU load.
+
+### Steps and what each did
+
+| Step | Switch | Default | Result |
+|---|---|---|---|
+| 1. Cascaded sun shadows (three's `CSMShadowNode`, 3 × 2048, 0–420 m, fade) | `?herocsm=1` | **off** | The cascades didn't draw at the hero spot: −9 tone points from lost shadows, and +270 ms render CPU (three shadow passes on the gate's CPU-bound frame). Off per the budget rule; the 4096 fitted single map from section 7 stays. |
+| 2. Full-res, sun-aware GTAO + screen-space contact shadows (`playkit/render/contactShadow.ts`: 12-step march toward the sun, 0.9 m, TRAA-resolved) | `?heroao=0` | on | Contact darkening under cars, at pole bases and kerbs. AO now mostly hits shaded pixels rather than greying sunlit walls. +6 tone points versus without it in the all-on set. |
+| 3. Height fog + aerial perspective in the WebGPU post (`playkit/render/aerialPerspective.ts`: analytic exp-height optical depth, blue-first extinction, sun forward lobe; same density/colour as the WebGL atmosphere pass; sky pixels untouched) | `?herofog=0` | on | The skyline hazes blue-grey with depth. It costs about 4 tone points against SamG's clear-air stills: the first version hazed the sky too (−15); with the sky left out it's −4. |
+| 4. Tone map: AgX / Khronos PBR Neutral | `?herotone=agx` / `neutral` | **ACES stays** | AgX scored −31 (saturation 0.135, flat). Neutral scored 54/65/64 and oversaturated (0.32 vs the reference's 0.25). ACES matches the reference best, so it stays. |
+| 5. District probe grids from the asset pipeline (`games/apex/src/probeGrid.ts`; format sh2-rgb-f16-x2, terrain layers) | `?heroprobes=0`, live `regionViewer.probeGrids(on)` | on | Inside a baked block the GI hemisphere colours are scaled by grid ÷ open-sky reference (a ratio, so the tuned exposure holds), with the bake's sun bounce following the live sun. In the Grand Circuit block: sky-facing GI red +16%, blue −5%, i.e. warm street bounce. Loads `games/apex/probes/index.json`; nothing ships until the asset branch lands its files. |
+
+### Before / after (all new steps off vs the new defaults, two alternating rounds)
+
+| | apex-tone f005 / f065 / f095 | Saturation | GPU median | GPU p90 | Draws |
+|---|---|---|---|---|---|
+| Off (`?heroao=0&herofog=0&heroprobes=0`) | 61 / 83 / 68 (both rounds) | 0.197 | 45.1 / 44.0 ms | 73.0 / 72.8 ms | 5,467 / 4,585 |
+| On (defaults) | 61 / 82 / 70 (both rounds) | 0.184 | 48.8 / 48.5 ms | 79.3 / 73.3 ms | 5,491 / 5,232 |
+| On without fog | **65 / 85 / 73** | 0.201 | 46.2 ms | 73.7 ms | 2,707 (streaming differed) |
+
+- **Cost:** +4.1 ms GPU (about 9%) for AO + contact shadows + fog + probes. Render CPU was about +45 ms, but noisy.
+- **Score:** flat overall. The fog's −4 cancels the AO's gain against these clear-air references. It still reads as depth, which the FH6 trailer has. If Kenne prefers the crisper SamG look, `?herofog=0` gives 65/85/73.
+- Side by side (local and untracked): `north-star-ref/lighting/before-after.jpg`, top off, bottom on.
+
+### Still open
+
+- **Cascades:** find out why the cascades don't draw (each cascade's shadow update and fit vs the chase camera). Then cut their CPU cost: far cascades every 4th update already; the next step is static-caster caching. Only then turn them on.
+- **AO on sunlit pixels:** GTAO still multiplies the whole lit colour (sun-aware weighting only approximates it). The right fix is an MRT split of direct and indirect light so AO touches only the indirect.
+- **Fog colour:** the fog doesn't yet pick up the sky's horizon colour per view direction, which would remove its −4.
+- **Probe grids:** more blocks from the asset pipeline. The GI strength (0.10 on the high tier) limits how much the bounce shows.
+
 ## How to re-run
 
 ```
