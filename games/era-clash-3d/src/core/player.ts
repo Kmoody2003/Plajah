@@ -53,7 +53,7 @@ export class PlayerController {
   enabled = true;
   /** Combat hooks: movement scale while swinging, timed burst (dash/lunge), body snap. */
   speedScale = 1;
-  private burst: { v: THREE.Vector3; t: number; turn: boolean } | null = null;
+  private burst: { v: THREE.Vector3; t: number; turn: boolean; dur: number; bell: boolean } | null = null;
   /** Hold the body's facing (mid-swing: Jack keeps facing his target whatever pushes him). */
   faceLock = false;
   /** Analog move (touch joystick / gamepad left stick): x = right, y = forward, magnitude 0…1. */
@@ -184,8 +184,16 @@ export class PlayerController {
 
   /** Drive the body at `speed` along `dir` for `dur` seconds (dash, lunge, knockback). */
   impulse(dir: THREE.Vector3, speed: number, dur: number, turn = true) {
-    this.burst = { v: dir.clone().setY(0).normalize().multiplyScalar(speed), t: dur, turn };
+    this.burst = { v: dir.clone().setY(0).normalize().multiplyScalar(speed), t: dur, turn, dur, bell: false };
   }
+  /** A stepping lunge (root motion for a blow): covers `dist` metres in `dur`, speeding up into the step and
+   *  planting at its end (a half-sine), instead of gliding at one speed. */
+  lunge(dir: THREE.Vector3, dist: number, dur: number) {
+    if (dist <= 0.01 || dur <= 0) return;
+    this.burst = { v: dir.clone().setY(0).normalize().multiplyScalar((dist * Math.PI) / (2 * dur)), t: dur, turn: false, dur, bell: true };
+  }
+  /** Feet on the ground (not jumping, falling or swimming): the foot plant can lock. */
+  get grounded() { return this.onGround && !this.swimming && !this.carrier && this.vy <= 0.01; }
   get dashing() { return !!this.burst && this.burst.v.length() > 6; }
   /** Jump (Space): from the ground, or a moment after stepping off an edge. */
   jump() {
@@ -371,9 +379,11 @@ export class PlayerController {
     if (dv.length() > rate) dv.setLength(rate);
     this.vel.add(dv);
     if (this.burst) {
-      this.vel.copy(this.burst.v);
-      this.burst.t -= dt;
-      if (this.burst.t <= 0) { this.vel.multiplyScalar(0.35); this.burst = null; }
+      const b = this.burst;
+      this.vel.copy(b.v);
+      if (b.bell) this.vel.multiplyScalar(Math.sin(Math.PI * THREE.MathUtils.clamp(1 - (b.t - dt * 0.5) / b.dur, 0, 1)));
+      b.t -= dt;
+      if (b.t <= 0) { this.vel.multiplyScalar(b.bell ? 0 : 0.35); this.burst = null; }
     }
     const speed = this.vel.length();
 
