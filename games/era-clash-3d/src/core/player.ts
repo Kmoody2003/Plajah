@@ -436,6 +436,7 @@ export class PlayerController {
       }
       this.vel.set(0, 0, 0); this.vy = 0; this.onGround = true; this.swimming = false; this.push.set(0, 0, 0); this.lastSafe.copy(p);
     } else {
+      this.carrierYaw = null;   // whatever carried him set it; on his own feet he turns as he likes
       this.vy -= GRAVITY * dt;
       const travel = this.vel.length() * dt + this.push.length();
       const steps = Math.min(8, Math.max(1, Math.ceil(travel / 0.12)));

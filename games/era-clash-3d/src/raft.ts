@@ -21,9 +21,11 @@ const DIMS: Record<BoatKind, Dims> = {
   raft: { len: 3.3, beam: 1.5, deck: 0.2, fast: 3.4, slow: 1.5, turn: 1.4, reach: 2.6 },
   tenma: { len: 7.4, beam: 1.9, deck: 0.42, fast: 5.6, slow: 2.4, turn: 0.75, reach: 4.2 },
 };
-const TENMA: HullSpec = { len: 7.4, beam: 1.9, depth: 0.85, draft: 0.3, sheerBow: 0.5, sheerStern: 0.22, transom: 0.6, rake: 0.8, rocker: 0.25 };
+// freeboard for the open sea: the floorboards ride ~0.3 m above the waterline, the gunwale ~0.8 m (it was 0.55 m and
+// the swell came over the floor); the sea is cut out inside the hull too (Ocean.setHulls)
+const TENMA: HullSpec = { len: 7.4, beam: 1.9, depth: 1.12, draft: 0.3, sheerBow: 0.5, sheerStern: 0.22, transom: 0.6, rake: 0.8, rocker: 0.25 };
 
-interface Raft { group: THREE.Group; pos: THREE.Vector3; yaw: number; vel: THREE.Vector3; seed: number; kind: BoatKind; d: Dims; floater: Floater; ro?: THREE.Object3D; stroke: number }
+interface Raft { group: THREE.Group; pos: THREE.Vector3; yaw: number; vel: THREE.Vector3; seed: number; kind: BoatKind; d: Dims; floater: Floater; ro?: THREE.Object3D; stroke: number; /** How hard the rower pulls (the stick / keys, 0…1): the ro sweeps with it. */ pull: number }
 
 export class Rafts {
   readonly list: Raft[] = [];
@@ -37,6 +39,12 @@ export class Rafts {
   wake: Wake | null = null;
   /** Moving things to steer round (ships): circles in world x/z. */
   obstacles: (() => { x: number; z: number; r: number }[]) | null = null;
+  /**
+   * Who rows (the player controller): a boat is piloted boat-relative from its raw input: forward/back rows and
+   * backs water, left/right turns her, whatever the camera does, and the rower faces the bow (carrierYaw).
+   * Without it (or on the bamboo raft) the old way: the hero's move intent, the raft turns to follow it.
+   */
+  rider: { input: THREE.Vector2; carrierYaw: number | null } | null = null;
   /** A stroke of the ro (each pull), for its sound. */
   onStroke: ((r: Raft, k: number) => void) | null = null;
 
@@ -71,7 +79,7 @@ export class Rafts {
       } else ro = this.buildTenma(group, rope);
       o.scene.add(group);
       this.list.push({ group, pos: s.p.clone(), yaw: s.yaw, vel: new THREE.Vector3(), seed: this.list.length * 1.7, kind, d,
-        floater: new Floater(d.len, d.beam, kind === 'raft' ? 10 : 8, kind === 'raft' ? 4 : 3.4), ro, stroke: 0 });
+        floater: new Floater(d.len, d.beam, kind === 'raft' ? 10 : 8, kind === 'raft' ? 4 : 3.4), ro, stroke: 0, pull: 0 });
     }
     for (const r of this.list) this.place(r, 0, 0);
   }
@@ -162,7 +170,7 @@ export class Rafts {
     }
     // the ro sways side to side with each stroke
     if (r.ro) {
-      const k = Math.min(1, sp / r.d.fast);
+      const k = Math.min(1, Math.max(sp / r.d.fast, r.pull));
       r.stroke += dt * (1.2 + k * 2.2);
       const sw = Math.sin(r.stroke) * (0.1 + 0.42 * k);
       r.ro.rotation.set(-0.42 + Math.abs(sw) * 0.08, sw, -sw * 0.6, 'YXZ');
@@ -182,27 +190,17 @@ export class Rafts {
   drive(want: THREE.Vector3, dt: number) {
     const r = this.list[this.riding];
     this._obs = this.obstacles?.() ?? [];
-    const sp = want.length(), target = sp > 0.05 ? want.clone().setLength(sp > 3 ? r.d.fast : r.d.slow) : new THREE.Vector3();
+    if (r.kind !== 'raft' && this.rider) return this.pilot(r, want.length() > 3, dt);
+    const sp = want.length();
+    r.pull += ((sp > 0.05 ? (sp > 3 ? 1 : 0.6) : 0) - r.pull) * Math.min(1, dt * 4);
+    // a boat backs water when the stick pulls behind her (she doesn't spin round to face it)
+    const bowF = new THREE.Vector3(Math.sin(r.yaw), 0, Math.cos(r.yaw));
+    const astern = r.kind !== 'raft' && sp > 0.05 && want.dot(bowF) < -0.35 * sp;
+    const target = sp > 0.05 ? (astern ? bowF.clone().multiplyScalar(-r.d.slow * 0.55) : want.clone().setLength(sp > 3 ? r.d.fast : r.d.slow)) : new THREE.Vector3();
     // a raft carries way: slow to gather speed, slower still to lose it (a boat holds it longer)
     r.vel.lerp(target, 1 - Math.exp(-dt * (sp > 0.05 ? (r.kind === 'raft' ? 1.3 : 0.9) : (r.kind === 'raft' ? 0.6 : 0.35))));
-    // fend off: piers and banks ease the raft away (a pole push), so it lines up to pass under a bridge
-    if (r.vel.lengthSq() > 0.01) {
-      for (const p of this.o.posts) {
-        const dx = r.pos.x - p.x, dz = r.pos.z - p.z, d = Math.hypot(dx, dz), reach = p.r + 2.2;
-        if (d < reach && d > 1e-3) { const k = ((reach - d) / reach) * 4 * dt; r.vel.x += (dx / d) * k * 2; r.vel.z += (dz / d) * k * 2; }
-      }
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2, rr = r.kind === 'raft' ? 1.5 : 2.6, x = r.pos.x + Math.sin(a) * rr, z = r.pos.z + Math.cos(a) * rr;
-        if (this.o.water.surfaceAt(x, z) === null || this.o.water.depthAt(x, z) < 0.35) { r.vel.x -= Math.sin(a) * 1.6 * dt; r.vel.z -= Math.cos(a) * 1.6 * dt; }
-      }
-      // a ship alongside: ease off its side rather than grind into it
-      for (const p of this._obs) {
-        const dx = r.pos.x - p.x, dz = r.pos.z - p.z, d = Math.hypot(dx, dz), reach = p.r + r.d.beam;
-        if (d < reach && d > 1e-3) { const k = ((reach - d) / reach) * 3 * dt; r.vel.x += (dx / d) * k; r.vel.z += (dz / d) * k; }
-      }
-    }
-    const next = r.pos.clone().addScaledVector(r.vel, dt);
-    if (r.vel.lengthSq() > 0.04) {
+    this.fendOff(r, dt);
+    if (r.vel.lengthSq() > 0.04 && !astern) {
       const ty = Math.atan2(r.vel.x, r.vel.z);
       // it turns end-on to its way (either end leads)
       let d = Math.atan2(Math.sin(ty - r.yaw), Math.cos(ty - r.yaw));
@@ -219,6 +217,30 @@ export class Rafts {
         r.vel.copy(f.multiplyScalar(along)).addScaledVector(side, Math.exp(-dt * 2.5));
       }
     }
+    return this.settleMove(r, dt);
+  }
+
+  /** Fend off: piers, banks and ships alongside ease her away (a pole push), so she lines up to pass under a bridge. */
+  private fendOff(r: Raft, dt: number) {
+    if (r.vel.lengthSq() > 0.01) {
+      for (const p of this.o.posts) {
+        const dx = r.pos.x - p.x, dz = r.pos.z - p.z, d = Math.hypot(dx, dz), reach = p.r + 2.2;
+        if (d < reach && d > 1e-3) { const k = ((reach - d) / reach) * 4 * dt; r.vel.x += (dx / d) * k * 2; r.vel.z += (dz / d) * k * 2; }
+      }
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2, rr = r.kind === 'raft' ? 1.5 : 2.6, x = r.pos.x + Math.sin(a) * rr, z = r.pos.z + Math.cos(a) * rr;
+        if (this.o.water.surfaceAt(x, z) === null || this.o.water.depthAt(x, z) < 0.35) { r.vel.x -= Math.sin(a) * 1.6 * dt; r.vel.z -= Math.cos(a) * 1.6 * dt; }
+      }
+      // a ship alongside: ease off its side rather than grind into it
+      for (const p of this._obs) {
+        const dx = r.pos.x - p.x, dz = r.pos.z - p.z, d = Math.hypot(dx, dz), reach = p.r + r.d.beam;
+        if (d < reach && d > 1e-3) { const k = ((reach - d) / reach) * 3 * dt; r.vel.x += (dx / d) * k; r.vel.z += (dz / d) * k; }
+      }
+    }
+  }
+  /** Move her along her way (glancing off banks), set her on the water; returns where the rower's feet go. */
+  private settleMove(r: Raft, dt: number) {
+    const next = r.pos.clone().addScaledVector(r.vel, dt);
     const now = this.bad(r, r.pos, r.yaw);
     // a raft already wedged (turned against a bank) may move anywhere that frees it a little
     if (this.ok(r, next, r.yaw) || (now > 0 && this.bad(r, next, r.yaw) < now)) r.pos.copy(next);
@@ -235,6 +257,25 @@ export class Rafts {
     r.group.updateMatrixWorld(true);
     const st = hullStation(TENMA, 0.14);
     return new THREE.Vector3(0.1, st.sheer - 0.5, st.z).applyMatrix4(r.group.matrixWorld);
+  }
+  private move(r: Raft, dt: number) { this.fendOff(r, dt); return this.settleMove(r, dt); }
+
+  /** The boat at the oar: `row` (input y) forward / astern, `steer` (input x) turns her; `hard` the sprint. */
+  private pilot(r: Raft, hard: boolean, dt: number) {
+    const inp = this.rider!.input, row = THREE.MathUtils.clamp(inp.y, -1, 1), steer = THREE.MathUtils.clamp(inp.x, -1, 1);
+    const sp = Math.hypot(r.vel.x, r.vel.z);
+    r.pull += ((Math.abs(row) > 0.1 ? (hard ? 1 : 0.65) : Math.abs(steer) > 0.1 ? 0.4 : 0) - r.pull) * Math.min(1, dt * 5);
+    // turning: the ro sculls her round even from a standstill, quicker with way on
+    const y0 = r.yaw, b0 = this.bad(r, r.pos, y0);
+    r.yaw -= steer * r.d.turn * (0.55 + 0.6 * Math.min(1, sp / 2)) * dt;
+    if (this.bad(r, r.pos, r.yaw) > b0) r.yaw = y0;
+    const f = new THREE.Vector3(Math.sin(r.yaw), 0, Math.cos(r.yaw));
+    const tgt = row > 0.1 ? row * (hard ? r.d.fast : r.d.slow * 1.25) : row < -0.1 ? row * r.d.slow * 0.6 : 0;
+    const along = r.vel.dot(f), side = r.vel.clone().addScaledVector(f, -along);
+    const nAlong = along + (tgt - along) * (1 - Math.exp(-dt * (Math.abs(row) > 0.1 ? 1.6 : 0.4)));
+    r.vel.copy(f.multiplyScalar(nAlong)).addScaledVector(side, Math.exp(-dt * 2.5));
+    this.rider!.carrierYaw = r.yaw;
+    return this.move(r, dt);
   }
 
   /** Somewhere to step ashore from the ridden raft (a bank, a landing stage, the beach), or null. */

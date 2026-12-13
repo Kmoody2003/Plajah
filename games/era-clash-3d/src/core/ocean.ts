@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, positionLocal, positionWorld, cameraPosition, vec2, vec3, float, sin, cos, mix, smoothstep, normalize, dot, max, pow, clamp,
-  texture, length, varying, transformNormalToView, abs, exp,
+  texture, length, varying, transformNormalToView, abs, exp, step,
 } from 'three/tsl';
 import { setReflect } from './materials';
 
@@ -82,6 +82,23 @@ export class Ocean {
   private swellU = uniform(1);
   private originU = uniform(new THREE.Vector3());
   private shoreZ: number; private openZ: number; private calm: number;
+  /** Hulls afloat near the camera (setHulls): the sea is cut out inside them, so it never shows through a floor. */
+  static readonly HULL_SLOTS = 8;
+  private hullA = Array.from({ length: Ocean.HULL_SLOTS }, () => uniform(new THREE.Vector4(0, 0, 1, 0)));   // x, z, cos yaw, sin yaw
+  private hullB = Array.from({ length: Ocean.HULL_SLOTS }, () => uniform(new THREE.Vector4(0, 0, 0.6, 0))); // half length, half beam, transom
+  /**
+   * The boats and ships floating now (bow along +z at `yaw`); the nearest HULL_SLOTS to (cx, cz) get a dry hold.
+   * The cut is a little inside the hull line, so from outside the waterline still meets the planking.
+   */
+  setHulls(list: { x: number; z: number; yaw: number; len: number; beam: number; transom: number }[], cx: number, cz: number) {
+    const near = list.slice().sort((a, b) => Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz)).slice(0, Ocean.HULL_SLOTS);
+    for (let i = 0; i < Ocean.HULL_SLOTS; i++) {
+      const h = near[i], A = this.hullA[i].value, B = this.hullB[i].value;
+      if (!h) { B.set(0, 0, 0.6, 0); continue; }
+      A.set(h.x, h.z, Math.cos(h.yaw), Math.sin(h.yaw));
+      B.set(h.len * 0.5 * 0.97, h.beam * 0.5 * 0.9, h.transom, 0);
+    }
+  }
 
   constructor(o: OceanOpts) {
     this.level = o.level ?? 0.02;
@@ -245,6 +262,19 @@ export class Ocean {
       body = mix(body, foamC, foam);
     }
     m.colorNode = body;
+    // dry holds: no sea inside a hull (the shape of ships.ts hullStation: a fine bow, a transom stern)
+    let inside: N = float(0);
+    for (let i = 0; i < Ocean.HULL_SLOTS; i++) {
+      const a = this.hullA[i], b = this.hullB[i];
+      const d: N = positionWorld.xz.sub(vec2(a.x, a.y));
+      const lz: N = d.x.mul(a.w).add(d.y.mul(a.z)), lx: N = d.x.mul(a.z).sub(d.y.mul(a.w));
+      const u: N = lz.div(max(b.x, float(0.01)));
+      const bow: N = float(1).sub(pow(clamp(u, 0, 1), 2.1));
+      const stern: N = b.z.add(float(1).sub(b.z).mul(float(1).sub(pow(clamp(u.negate(), 0, 1), 2.6))));
+      const hw: N = mix(stern, bow, step(float(0), u)).mul(b.y);
+      inside = max(inside, step(abs(u), float(0.999)).mul(step(abs(lx), hw)));
+    }
+    m.maskNode = inside.lessThan(0.5);
     m.roughnessNode = mix(float(0.05), float(0.5), foam).add(smoothstep(float(300), float(2400), fragD).mul(0.08));
     m.metalnessNode = float(0);
     setReflect(m, mix(float(0.9), float(0.2), foam), m.roughnessNode);

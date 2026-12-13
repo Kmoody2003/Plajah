@@ -149,7 +149,7 @@ export type ShipState = 'sail' | 'heave' | 'moored' | 'burning' | 'sinking' | 's
 
 export const HULLS: Record<ShipKind, HullSpec> = {
   wako: { len: 21, beam: 5.4, depth: 2.9, draft: 1.05, sheerBow: 1.5, sheerStern: 1.0, transom: 0.62, rake: 2.2, rocker: 0.9 },
-  kobune: { len: 8.6, beam: 2.1, depth: 1.05, draft: 0.38, sheerBow: 0.55, sheerStern: 0.25, transom: 0.55, rake: 0.9, rocker: 0.3 },
+  kobune: { len: 8.6, beam: 2.1, depth: 1.25, draft: 0.38, sheerBow: 0.55, sheerStern: 0.25, transom: 0.55, rake: 0.9, rocker: 0.3 },
 };
 /** How far below the sheer the deck lies (the bulwark's height above it comes from the shields or rails). */
 const DECK_BELOW: Record<ShipKind, number> = { wako: 0.35, kobune: 0.32 };

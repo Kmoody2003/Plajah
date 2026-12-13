@@ -298,6 +298,12 @@ export class Naval {
     for (const h of this.hostages) { h.ship.update(dt); (h.fisher?.userData.mixer as THREE.AnimationMixer | undefined)?.update(dt); }
     // everyone standing on a deck rides with the hull (her way through the water, her heave and roll)
     const ships = [...this.raiders.map((r) => r.ship), this.port, ...this.hostages.map((h) => h.ship)];
+    // dry holds: the sea cut out inside every hull afloat near the camera (a sinking ship fills, so she's left out)
+    const cam = this.c.camera.position;
+    world.ocean.setHulls([
+      ...ships.filter((s) => s.state !== 'sinking' && s.state !== 'sunk').map((s) => ({ x: s.pos.x, z: s.pos.z, yaw: s.yaw, len: s.hull.len, beam: s.hull.beam, transom: s.hull.transom })),
+      ...rafts.list.map((r) => ({ x: r.pos.x, z: r.pos.z, yaw: r.yaw, len: r.d.len, beam: r.d.beam, transom: r.kind === 'raft' ? 1 : 0.6 })),
+    ], cam.x, cam.z);
     const ride = (o: THREE.Object3D, turn?: (d: number) => void) => {
       for (const s of ships) { const d = s.carry(o.position); if (d !== null) { if (turn) turn(d); else o.rotation.y += d; return; } }
     };

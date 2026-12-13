@@ -339,6 +339,7 @@ player.water = (x, z) => { const s = world.water.surfaceAt(x, z); return s !== n
 Mob.blocked = (x, z) => world.water.depthAt(x, z) > 0.6;
 const rafts = new Rafts({ scene, water: world.water, posts: world.waterPosts, world: () => collision,
   mats: { wood: uvMaterial('japanese_cedar_planks', [0.6, 0.6], { tint: 0x8a7a64 }), darkWood: uvMaterial('black_painted_planks', [1, 1], { tint: 0x6a6460 }) } }, world.rafts);
+rafts.rider = player;   // a boat is rowed boat-relative: forward/back rows, left/right steers (raft.ts pilot)
 /** G on the water: step aboard a raft within reach, or step ashore from one. */
 let landCheckT = 0, landOk = false;
 function raftAction(): boolean {
@@ -1882,6 +1883,18 @@ function scanActions() {
   if (o && o.label !== lastLabel) hintPulse();
   lastLabel = o?.label ?? '';
 }
+/** At the oar: what rows and steers, on the keys or the pad in use (the hint line while riding, the first-time card). */
+function boatControls() {
+  const pad = document.documentElement.classList.contains('pad');
+  return pad ? 'LS ↑ row · LS ↓ back water · LS ← → steer · L3 pull hard · RB step ashore at a landing'
+    : `W row · S back water · A / D steer · Shift pull hard · ${inputName(binds.map.grab[0] ?? 'KeyG')} step ashore at a landing`;
+}
+let oarTold = false;
+function oarTip() {
+  if (oarTold || rafts.riding < 0 || mode !== 'play') return;
+  oarTold = true;
+  card('At the oar', boatControls());
+}
 function hintPulse() { const el = $('qHint'); el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse'); }
 // ── The story's pulse: the shrine and camp, the Guiding Petals, Haru's calls, the adaptive score, the narrator's help ──
 let quietT = 0, wasFighting = false;
@@ -1932,10 +1945,11 @@ function questTick(dt: number) {
   // what the Action button can do is the hint (scanActions); these notes are for what it can't
   if ((landCheckT -= dt) <= 0) { landCheckT = 0.3; landOk = rafts.riding >= 0 && !!rafts.landing(); }
   if (!quests.note) {
-    quests.note = rafts.riding >= 0 && !landOk ? { text: 'Steer to a bank or a landing to step ashore', at: null }
+    quests.note = rafts.riding >= 0 && !landOk ? { text: boatControls(), at: null }
       : player.swimming ? { text: 'Swim to a landing or a low bank to climb out', at: null } : null;
   }
   scanActions();
+  oarTip();
   if (kannuki) kannuki.visible = !gateOpen;
   if (gateOpen && gateT < 1) { gateT = Math.min(1, gateT + dt / 1.5); const k = gateT * gateT * (3 - 2 * gateT); for (const l of gateLeaves) l.rotation.y = l.userData.side * k * Math.PI * 0.46; }
 }
