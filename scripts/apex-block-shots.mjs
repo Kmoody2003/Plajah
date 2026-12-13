@@ -9,7 +9,7 @@ const ctx = await chromium.launchPersistentContext(process.env.PROFILE_DIR || 'D
 const page = ctx.pages()[0] || await ctx.newPage();
 let blockBuilt; const built = new Promise((r) => { blockBuilt = r; });
 page.on('console', (m) => { const t = m.text(); if (/assetblock\] \d+ buildings|assetblock\] failed/.test(t)) blockBuilt(); if (/assetblock|error/i.test(t) && t.length < 4000) L('console', t); });
-await page.goto((process.env.APEX_URL || 'http://127.0.0.1:4391') + '/region.html?renderer=webgpu&tier=high&telemetry=off' + (process.env.Q || ''), {timeout: 120000});
+await page.goto((process.env.APEX_URL || 'http://127.0.0.1:4391') + '/region.html?renderer=webgpu&tier=high&telemetry=off' + (process.env.Q || ''), {timeout: 600000, waitUntil: 'commit'});
 await page.waitForFunction(() => window.regionViewer && window.regionViewer.debug().cityPath?.length > 0, null, {timeout: 900000, polling: 1000});
 L('loaded', await page.evaluate(() => ({webgpu: !!window.regionViewer.renderer.backend?.isWebGPUBackend, path: window.regionViewer.debug().cityPath.length})));
 await page.evaluate(() => window.setTod('clear'));
