@@ -88,6 +88,8 @@ export interface ApexSkyTslHandle {
   setNightStormTexture(t: THREE.Texture): void;
   setMoonDir(v: THREE.Vector3): void;
   update(dt: number, st: SkyState): void;
+  /** review hook: the dome's live uniforms (detail noise, physical sky mix) for A/B in scripts */
+  debug: Record<string, { value: unknown }>;
 }
 
 export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTslHandle {
@@ -113,7 +115,9 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
   const uFogAmt = uniform(0);
   const uDark = uniform(0);
   const uFlash = uniform(0);
-  const uDetail = uniform(0.9);
+  // 0: the procedural cloud 'detail' on top of the panorama drew faceted diagonal streaks across clear skies (tslHash21 is correlated
+  // on integer cells, and at this scale its value-noise cells read as flat planes). The photographic panorama already holds the clouds.
+  const uDetail = uniform(0);
   const uSunDir = uniform(new THREE.Vector3(0, 1, 0));
   const uSunCol = uniform(new THREE.Color(1, 0.9, 0.7));
   const uFog = uniform(new THREE.Color(0.7, 0.8, 0.9));
@@ -239,6 +243,7 @@ export function createApexSkyTslMaterial(placeholder?: THREE.Texture): ApexSkyTs
     setNightOvercastTexture(t: THREE.Texture) { nightOverTexNode.value = t; },
     setNightStormTexture(t: THREE.Texture) { nightStormTexNode.value = t; },
     setMoonDir(v: THREE.Vector3) { uMoonDir.value.copy(v).normalize(); },
+    debug: { uDetail, uSunAmt, uFogAmt, uMixOver } as unknown as Record<string, { value: unknown }>,
     update(dt: number, st: SkyState) {
       elapsed += dt;
       uTime.value = elapsed;

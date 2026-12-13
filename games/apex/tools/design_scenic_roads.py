@@ -115,7 +115,7 @@ def relax_radius(xz, min_r, iters=1500, m=4):
     return np.c_[np.interp(si, s, P[:, 0]), np.interp(si, s, P[:, 1])]
 
 
-def main():
+def main(ROADS=ROADS, out_name="scenic_roads.json", tag="scenic"):
     hm = json.load(open(os.path.join(R, "height2.json"))); W, H, mpp = hm["w"], hm["h"], hm["mpp"]; OX, OZ = hm.get("ox", 0), hm.get("oz", 0)
     hi = np.fromfile(os.path.join(R, "height2.u16"), dtype="<u2").reshape(H, W).astype(np.float32) * (hm["max"] - hm["min"]) / 65535.0 + hm["min"]
     def gnd(x, z):
@@ -219,12 +219,12 @@ def main():
         out.append({"name": rd["name"], "surface": rd["surface"], "half": rd["half"], "speed": rd["speed"],
                     "xz": [[round(float(a), 2), round(float(b), 2)] for a, b in xz], "y": [round(float(a), 2) for a in y], "bank": [round(float(a), 4) for a in bank]})
         done[rd["name"]] = (xz, y)
-        draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ)
-    json.dump({"roads": out}, open(os.path.join(R, "scenic_roads.json"), "w"), separators=(",", ":"))
+        draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag)
+    json.dump({"roads": out}, open(os.path.join(R, out_name), "w"), separators=(",", ":"))
     for r in report: print(json.dumps(r))
 
 
-def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ):
+def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ, tag="scenic"):
     pad = 250
     X0, X1 = xz[:, 0].min() - pad, xz[:, 0].max() + pad; Z0, Z1 = xz[:, 1].min() - pad, xz[:, 1].max() + pad
     i0, i1, j0, j1 = int((X0 - OX) / mpp + W / 2), int((X1 - OX) / mpp + W / 2), int((Z0 - OZ) / mpp + H / 2), int((Z1 - OZ) / mpp + H / 2)
@@ -244,8 +244,14 @@ def draw(rd, xz, y, g, bank, hi, W, H, mpp, OX, OZ):
     for i in range(len(y) - 1):
         cv2.line(prof, (xs[i], Y(g[i])), (xs[i + 1], Y(g[i + 1])), (90, 140, 90), 1); cv2.line(prof, (xs[i], Y(y[i])), (xs[i + 1], Y(y[i + 1])), (0, 0, 0), 2)
     cv2.putText(prof, f"{rd['name']}: road (black) vs ground (green), {lo:.0f}-{hi_:.0f} m", (8, 18), 0, 0.5, (0, 0, 0), 1)
-    cv2.imwrite(os.path.join(REPO, "docs", "apex-elohim", "scenic-" + rd["name"].lower().replace(" ", "-") + ".png"), np.vstack([img, prof]))
+    cv2.imwrite(os.path.join(REPO, "docs", "apex-elohim", tag + "-" + rd["name"].lower().replace(" ", "-") + ".png"), np.vstack([img, prof]))
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if "--lumina" in sys.argv:                      # the Lumina city roads (tools/plan_lumina_roads.py) -> region/lumina_roads.json
+        sys.path.insert(0, HERE)
+        from plan_lumina_roads import ROADS as LUMINA_ROADS
+        main(LUMINA_ROADS, "lumina_roads.json", "lumina")
+    else:
+        main()

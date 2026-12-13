@@ -178,6 +178,9 @@ import { buildIronworksDistrict } from './ironworksDistrict';
 import { preloadModelledPieces } from './library/modelled';
 import { sharedPbrTex } from './library/kit';
 import { buildCivicRiverfront, type CivicPlan } from './civicDistrict';
+import { buildLuminaBridge, type LuminaBridge } from './lumina/bridge';
+import { buildLuminaCity, type LuminaCity } from './lumina/skyline';
+import { PLACES as LUMINA_PLACES } from './lumina/plan';
 import { HERO_SCENES } from './heroScenes';
 import { glassSelects } from './glassSelect';
 import { buildParkingLots } from './parkingLots';
@@ -673,6 +676,12 @@ let lastIblSkyName = '';
 let lastClockUiMs = 0;
 let lastCycleApplyMs = 0;
 let dofEnabled = true;
+// Aerial perspective strength: 'cine' (default) hazes the far world the way broadcast racing footage does, so distant hills and towns
+// read as depth instead of a flat cut-out; 'classic' is the old near-invisible haze (A/B: ?haze=classic, or localStorage apex.haze).
+let hazeLook: 'cine' | 'classic' = 'cine';
+// light balance multipliers on the time-of-day key (sun), fill (hemisphere), image-based light and exposure; review hook regionViewer.look()
+const lookTune = { sun: 1, fill: 1, env: 1, exposure: 0 };
+try { hazeLook = (new URLSearchParams(location.search).get('haze') ?? localStorage.getItem('apex.haze')) === 'classic' ? 'classic' : 'cine'; } catch { /* ok */ }
 try { dofEnabled = localStorage.getItem('apex.dof') !== '0'; } catch { /* ok */ }
 const curTod = {
   sunCol: new THREE.Color(0xffb258),
@@ -1715,6 +1724,7 @@ function buildOverlays(): void {
 const NORTH_PLACES: [string, number, number][] = [
   ['Wine Country', 3200, -6000], ['Tulip Flats', -300, -5900], ['Finger Lake', 1450, -6900], ['The Giant Forest', -5000, -8300], ['The Escarpment', 2600, -9250],
   ['Superior Range', -3300, -12500], ['Glacier', -4400, -12100], ['Fjord Coast', -6700, -11400], ['Dry Canyons', 1000, -11300], ['North Shore', -2500, -14100],
+  ...LUMINA_PLACES,                                                                                // the grown south (tools/grow_south.py): Lumina and its bay
 ];
 
 // ---------- harbor ----------
@@ -2543,7 +2553,8 @@ async function buildForest(): Promise<void> {
   if (!res.ok) return;
   for (let i = 0; i < 40 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));    // the road mask decides where trees may stand
   const north = await fetch(BASE + 'north_trees.json').then((x) => (x.ok ? x.json() : [])).catch(() => []) as number[][];   // the grown north (tools/grow_north.py): woodlots, conifers, the giant forest
-  const pts = ((await res.json()) as number[][]).concat(north).filter((p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
+  const south = await fetch(BASE + 'south_trees.json').then((x) => (x.ok ? x.json() : [])).catch(() => []) as number[][];   // the grown south (tools/grow_south.py): farm woods, Mont Lumen's pines
+  const pts = ((await res.json()) as number[][]).concat(north, south).filter((p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
   const sp = await loadSprites();
   forestGroup.clear();
   const list: { x: number; z: number; def: SpriteDef; h: number }[] = [];
@@ -4191,10 +4202,10 @@ function stepWeather(dt: number): void {
   }
   w.wet = mapMode ? 0 : roadWater.wetness;
   const f = wx.flash;
-  sun.intensity = curTod.sunInt * w.sun * (1 + f * 2.5);
-  hemi.intensity = curTod.hemiInt * w.hemi * (1 + f * 1.6);
-  renderer.toneMappingExposure = curTod.exposure + w.exposure + f * 0.45 + refLookExposure;
-  scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * (1 + f);
+  sun.intensity = curTod.sunInt * w.sun * (1 + f * 2.5) * lookTune.sun;
+  hemi.intensity = curTod.hemiInt * w.hemi * (1 + f * 1.6) * lookTune.fill;
+  renderer.toneMappingExposure = curTod.exposure + w.exposure + f * 0.45 + refLookExposure + lookTune.exposure;
+  scene.environmentIntensity = curTod.env * (0.45 + 0.55 * w.sun) * (1 + f) * lookTune.env;
   wetU.value = w.wet;
   const nkCloud = curTod.nightK;
   for (const l of cloudLayers) {
@@ -6057,6 +6068,19 @@ function buildFurniture(): void {
       addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !festMap?.isOpen() && !replay.active && !photo.active && !(e.target instanceof HTMLInputElement)) { keys.clear(); festMap?.open(); play.emit('map'); play.emit('map_open'); } });
     }
     heroBridgeUpdate = rb.updateLed;
+    // Lumina (the grown south): the double-deck bay bridge and the city's buildings and lights
+    try {
+      luminaBridge = buildLuminaBridge({ ground: (x, z) => hAt(x, z) });
+      scene.add(luminaBridge.group);
+      driveSurfaces.push(...luminaBridge.decks); surfGrid = null;
+      railList.push(...luminaBridge.rails); scenicRails = railIndex(railList);
+      luminaCity = buildLuminaCity({ ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 1.0, roads: luminaRoads, bridge: luminaBridge.path });
+      scene.add(luminaCity.group);                       // a skyline: seen from across the bay and from the air, like the river bridges
+      for (const f of luminaCity.footprints) extraColliders.push({ kind: 'generic', slug: 'lumina', x: f.x, z: f.z, rotY: f.rotY, w: f.w, d: f.d, h: f.h });
+      buildCollision();
+      if (import.meta.env.DEV) Object.assign(window, { __lumina: { bridge: luminaBridge, city: luminaCity, tod: () => ({ todKey, todMode, cycleHour, sunY: sunDir.y }), go: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, gh: (x: number, z: number, hint: number | null) => { const o = groundYHint; groundYHint = hint; const y = groundH(x, z); const sf = surfaceAtXZ(x, z); groundYHint = o; return [y, sf]; }, railsAt: (x: number, z: number) => scenicRails?.get((Math.floor(x / 10) + 4096) * 8192 + (Math.floor(z / 10) + 4096)) ?? [] } });
+      console.log('lumina', luminaBridge.decks.length, 'decks', luminaBridge.rails.length, 'rail segs', luminaCity.footprints.length, 'buildings');
+    } catch (e) { console.error('lumina failed', e); }
   }
   scheduleCullerReindex(true);
 }
@@ -6137,6 +6161,8 @@ function lapStep(x: number, z: number, now: number): string {
 
 // ---------- driving ----------
 const keys = new Set<string>();
+/** chase rigs [distance behind, height]: 0 near (raised from 1.6 m so the road ahead shows over the roof), 1 far */
+const CHASE_VIEWS: [number, number][] = [[6.0, 2.0], [8.8, 2.9]];
 interface DriveState { lock: number; readyHold: number; readyStartedAt: number; gridCompiled: boolean; camDist: number; camH: number; camView: number; circuitId: string; pos: THREE.Vector3; yaw: number; sp: number; lat: number; steer: number; car: THREE.Group; startPos: THREE.Vector3; startYaw: number; camPos: THREE.Vector3; hit: number; ps: CarState }
 let driving: DriveState | null = null;
 if (import.meta.env.DEV) (window as unknown as { apexDrive: unknown }).apexDrive = (): DriveState | null => driving;   // review hook on the dev server: the drive in progress
@@ -6163,8 +6189,6 @@ function buildRacingLine(id: string): void {
   racingLine = null;
   if (id === 'free') return;
   const city = id === 'ironport_grand_circuit';
-/** chase rigs [distance behind, height]: 0 near (raised from 1.6 m so the road ahead shows over the roof), 1 far */
-const CHASE_VIEWS: [number, number][] = [[6.0, 2.0], [8.8, 2.9]];
   const pts = city ? cityPath : meta.circuits[id] ? densify(meta.circuits[id], 6) : [];
   if (pts.length < 8) return;
   const cg = SOV_SPEC.corneringGrip * 1.18 * 9.81;
@@ -6386,6 +6410,11 @@ let finalRoads: NetRoad[] | null = null;                                        
 let hiddenData: HiddenRoad[] = [];                                                    // the hidden back roads and secret tunnels (src/secrets): off the map until found
 let hiddenInst: HiddenRoads | null = null;
 const hiddenMapQueue: MapRoad[] = [];                                                 // found since the festival map collected its roads
+let luminaRoads: ScenicRoad[] = [];                                                    // Lumina's streets (also in scenicData)
+let luminaBridge: LuminaBridge | null = null;
+let luminaCity: LuminaCity | null = null;
+/** building footprints outside cityItems (Lumina): solid like the city's */
+const extraColliders: CityItem[] = [];
 let scenicData: ScenicRoad[] = [];                                                    // the festival's designed roads (Kettle Pass, ...)
 let shoreHw: Shoreline | null = null;                                                  // the shoreline highway and its open gallery
 let countryScenesBarriersAdded = false;
@@ -6444,6 +6473,7 @@ let venues: Venues | null = null;                                               
 let air: Air | null = null;                                                            // Meadowbrook Airfield: prop planes, a helicopter, skydiving (region/airfield.json)
 let wild: Wild | null = null;                                                          // off-road trails (4x4, enduro, walking), marsh boardwalks and marshes (region/trails.json)
 function surfaceAtXZ(x: number, z: number): SurfaceType {
+  if (luminaBridge?.onDeck(x, z) && (groundYHint ?? -1e9) > hAt(x, z) + 4) return 'asphalt';   // up on the Lumina Bay Bridge decks: not the marsh, shore or bay below
   if (saltMineRt?.underground && saltMineRt.covers(x, z)) return saltMineRt.surface(x, z);
   { const vs = venues?.surfaceAt(x, z); if (vs) return vs; }                         // the venues set their own (oval asphalt, mud, dirt, sand)
   { const ws = wild?.surfaceAt(x, z); if (ws) return ws; }                             // dirt on the motor trails, bog in the marshes
@@ -6808,7 +6838,7 @@ const CELL = 60;
 const colGrid = new Map<string, CityItem[]>();
 function buildCollision(): void {
   colGrid.clear();
-  for (const it of cityItems) {
+  for (const it of [...cityItems, ...extraColliders]) {
     const cx = it.bx ?? it.x, cz = it.bz ?? it.z;
     const r = Math.hypot(it.w, it.d) / 2;
     for (let gx = Math.floor((cx - r) / CELL); gx <= Math.floor((cx + r) / CELL); gx++)
@@ -8524,6 +8554,13 @@ function compileDriveView(cam: THREE.Camera, pass: 'critical' | 'rest' | 'start'
   }
   return jobs.length ? Promise.all(jobs).then(() => undefined) : null;
 }
+/** the rival cars a race on `id` will field, in grid order (setupRun picks them the same way); none for a bike field */
+function gridOpponentIds(id: string): string[] {
+  const k = meta.circuits[id]?.kind;
+  if (k === 'motocross' || k === 'supercross' || !RACE_OPPONENT_SCAN_IDS.length) return [];
+  const ai = (USE_WEBGPU && perfTier !== 'high' ? 6 : 12) - 1;
+  return Array.from({ length: ai }, (_, i) => RACE_OPPONENT_SCAN_IDS[i % RACE_OPPONENT_SCAN_IDS.length]);
+}
 async function warmDriveView(id: string): Promise<void> {
   if (driveWarmBusy || driveWarmed.has(id) || !USE_WEBGPU || !webgpuReady || DRIVE_WARM_OFF) return;
   driveWarmBusy = true;
@@ -8541,6 +8578,13 @@ async function warmDriveView(id: string): Promise<void> {
     grid.position.set(s.p[0] - sy * 5.8, gy + 1.6, s.p[1] - cy * 5.8);
     grid.lookAt(s.p[0] + sy * 9, gy + 0.95, s.p[1] + cy * 9);
     grid.updateMatrixWorld();
+    // the rivals' textured shells, built now (into scancar's pool) instead of during the swoop, and stood on the road ahead of the grid camera
+    // for the critical pass, so their pipelines exist before START (capped: a slow build never holds the briefing)
+    const rivals = await Promise.race([prebuildRaceOpponents(gridOpponentIds(id)), new Promise<THREE.Group[]>((r) => setTimeout(() => r([]), 9000))]);
+    if (driving || cityFocus?.id !== id || !mapMode) return;
+    const rivalStage = new THREE.Group();
+    rivals.forEach((g, i) => { g.position.set(s.p[0] + sy * (12 + i * 6), gy, s.p[1] + cy * (12 + i * 6)); g.rotation.set(0, yaw, 0); rivalStage.add(g); });
+    scene.add(rivalStage); rivalStage.updateMatrixWorld(true);
     // the player's car on the grid, if its model is in (the race reuses this prewarmed car)
     const car = prewarmCar && prewarmCar.userData.scanReady ? prewarmCar : null;
     const carParent = car?.parent ?? null, carPos = car?.position.clone();
@@ -8553,16 +8597,11 @@ async function warmDriveView(id: string): Promise<void> {
     aerial.updateProjectionMatrix();
     const critical = compileDriveView(grid, 'critical', undefined, [grid, aerial], { x: s.p[0], z: s.p[1] });
     if (car && carPos) { car.position.copy(carPos); if (!carParent) scene.remove(car); car.updateMatrixWorld(true); }
+    for (const g of [...rivalStage.children]) { rivalStage.remove(g); g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); }   // compileAsync took its list synchronously
+    scene.remove(rivalStage);
     job = (critical ?? Promise.resolve()).catch((e) => console.warn('[apex] drive view compile failed', e));
     driveWarmJob = job;                                                // START waits for this one
     await job;
-/** the rival cars a race on `id` will field, in grid order (setupRun picks them the same way); none for a bike field */
-function gridOpponentIds(id: string): string[] {
-  const k = meta.circuits[id]?.kind;
-  if (k === 'motocross' || k === 'supercross' || !RACE_OPPONENT_SCAN_IDS.length) return [];
-  const ai = (USE_WEBGPU && perfTier !== 'high' ? 6 : 12) - 1;
-  return Array.from({ length: ai }, (_, i) => RACE_OPPONENT_SCAN_IDS[i % RACE_OPPONENT_SCAN_IDS.length]);
-}
     console.log('[apex] drive view of', id, 'ready:', drivePipelineCount() - n0, 'pipelines in', Math.round(performance.now() - t0), 'ms');
     driveCriticalDone.add(id);
     if (driveWarmJob === job) driveWarmJob = null;
@@ -8580,13 +8619,6 @@ function gridOpponentIds(id: string): string[] {
  * START from a briefing: if the drive view's shaders are still compiling (a player who pressed START straight away), stay on the briefing until they are,
  * capped at 20 s, so the first race frame never compiles them all at once. The map keeps rendering meanwhile; the button says what it is waiting for.
  */
-    // the rivals' textured shells, built now (into scancar's pool) instead of during the swoop, and stood on the road ahead of the grid camera
-    // for the critical pass, so their pipelines exist before START (capped: a slow build never holds the briefing)
-    const rivals = await Promise.race([prebuildRaceOpponents(gridOpponentIds(id)), new Promise<THREE.Group[]>((r) => setTimeout(() => r([]), 9000))]);
-    if (driving || cityFocus?.id !== id || !mapMode) return;
-    const rivalStage = new THREE.Group();
-    rivals.forEach((g, i) => { g.position.set(s.p[0] + sy * (12 + i * 6), gy, s.p[1] + cy * (12 + i * 6)); g.rotation.set(0, yaw, 0); rivalStage.add(g); });
-    scene.add(rivalStage); rivalStage.updateMatrixWorld(true);
 async function startDriveWhenCompiled(id: string, btn: HTMLButtonElement | null): Promise<void> {
   if (btn?.disabled) return;
   if (USE_WEBGPU && !driving && !driveWarmed.has(id)) {
@@ -8599,8 +8631,6 @@ async function startDriveWhenCompiled(id: string, btn: HTMLButtonElement | null)
     if (btn) { btn.disabled = false; btn.textContent = 'START'; btn.style.opacity = ''; }
     if (driving || !mapMode || briefEl.style.display === 'none') return;          // the player left the briefing meanwhile
   }
-    for (const g of [...rivalStage.children]) { rivalStage.remove(g); g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); }   // compileAsync took its list synchronously
-    scene.remove(rivalStage);
   hideBrief();
   const fromPos = camera.position.clone(), fromQuat = camera.quaternion.clone();
   startDrive(id);
@@ -9021,10 +9051,12 @@ function stepDrive(dt: number): void {
   // Universal steep-bank & road-lip gravity pushback (runs on ALL surfaces including banked curve edges & shoulders!):
   // prevents a car on a >19 deg steep cut-bank wall or embankment lip from sticking or driving sideways on its door!
   if (!ps.isAirborne && !locked) {
-    const gx = (groundH(ps.pos.x + 1.2, ps.pos.z) - groundH(ps.pos.x - 1.2, ps.pos.z)) / 2.4;
+    groundYHint = ps.pos.y;                                                          // the level the car is on: under a deck above (a stacked bridge, an overpass) the samples
+    const gx = (groundH(ps.pos.x + 1.2, ps.pos.z) - groundH(ps.pos.x - 1.2, ps.pos.z)) / 2.4;   // must not reach up to it, or its 9 m step reads as a wall and slides the car
     const gz = (groundH(ps.pos.x, ps.pos.z + 1.2) - groundH(ps.pos.x, ps.pos.z - 1.2)) / 2.4;
     const gMag = Math.hypot(gx, gz);
     const onAsph = surfaceAtXZ(ps.pos.x, ps.pos.z) === 'asphalt';
+    groundYHint = null;
     const bankThresh = onAsph ? 0.36 : 0.32;
     if (gMag > bankThresh && vBank === 0) {                                        // never on the speedway's banking: it is built to be driven
       const ux = gx / gMag, uz = gz / gMag;
@@ -10206,6 +10238,9 @@ async function boot(): Promise<void> {
     console.log('graded pads', carvePads(heights, meta.width, meta.height, meta.mpp, pads));
   }
   scenicData = ((await fetch(BASE + 'scenic_roads.json').then((x) => (x.ok ? x.json() : null)).catch(() => null)) as { roads: ScenicRoad[] } | null)?.roads ?? [];
+  // Lumina's streets (tools/plan_lumina_roads.py): designed and graded the same way as the scenic roads
+  luminaRoads = ((await fetch(BASE + 'lumina_roads.json').then((x) => (x.ok ? x.json() : null)).catch(() => null)) as { roads: ScenicRoad[] } | null)?.roads ?? [];
+  scenicData = scenicData.concat(luminaRoads);
   roadHash = null; roadFoot = null;                                                    // rebuilt with the scenic roads in it (tree and grass clearance)
   {
     // two designed roads ending on the same spot at a sharp angle (the Superior Coast Highway and Glacier Pass at the circuit's north turn: 118 degrees at
@@ -10555,7 +10590,7 @@ async function boot(): Promise<void> {
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -11171,6 +11206,7 @@ function frame(now: number): void {
   refDress?.update(now * 0.001);
   if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null);
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
+  { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaCity?.update(now * 0.001, nf); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
   if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); }      // photo mode pauses the drive
   if (trackKit && !mapMode && (!(USE_WEBGPU && perfTier !== 'high') || (frameNo & 1) === 0)) {
@@ -11401,7 +11437,11 @@ function frame(now: number): void {
       lensRain: !mapMode ? lensRain : null,
       lensDirt: !mapMode && sfxRig ? sfxRig.lens : null,
       hazeOn: !mapMode,
-      hazeDensity: 0.000135 * (1 + w.fogGrey * 2.0 + w.rain * 0.65) * fm.densityMul * (cineOn ? 0.48 : 1.0),
+      hazeDensity: 0.000135 * (1 + w.fogGrey * 2.0 + w.rain * 0.65) * fm.densityMul * (cineOn ? 0.48 : 1.0) * (hazeLook === 'cine' ? 7 : 1),
+      // cine: haze from 140 m (the racing corridor stays crisp), about 38% at 2 km and 65% at 5 km on a clear day, warmed toward the sun colour
+      hazeStart: hazeLook === 'cine' ? 140 : 380,
+      hazeCap: hazeLook === 'cine' ? 0.80 * (1 - curTod.nightK * 0.35) : 0.38,
+      hazeSun: hazeLook === 'cine' ? 0.10 * (1 - curTod.nightK) * (1 - w.cloudDark) : 0,
       mistBoost: Math.min(1, curTod.mistBoost + w.rain * 0.45 + w.fogGrey * 0.70),
       fogColor: fogC,
       sunColor: sun.color,

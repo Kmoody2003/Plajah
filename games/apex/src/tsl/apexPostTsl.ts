@@ -80,6 +80,10 @@ export interface ApexPostStageHandle {
     grain?: number;
     hazeOn?: boolean;
     hazeDensity?: number;
+    /** where the aerial perspective starts (m), how much of the colour it may take at most, and how far it leans to the sun colour */
+    hazeStart?: number;
+    hazeCap?: number;
+    hazeSun?: number;
     mistBoost?: number;
     fogColor?: THREE.Color;
     sunColor?: THREE.Color;
@@ -129,6 +133,9 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
   const uHazeOn = uniform(1);
   const uHazeDensity = uniform(0.00018);
   const uMistBoost = uniform(0.28);
+  const uHazeStart = uniform(380);
+  const uHazeCap = uniform(0.38);
+  const uHazeSun = uniform(0);
   const uFogCol = uniform(new THREE.Color(0xbcd0e2));
   const uSunCol = uniform(new THREE.Color(1.0, 0.92, 0.78));
   const uDofStrength = uniform(0.14);
@@ -193,11 +200,11 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
           const linDist = max(float(0.0), perspectiveDepthToViewZ(rawZ, uCamNear, uCamFar).negate());
           const isSky = step(float(0.99992), rawZ);
           // Keep 0..380 m foreground racing corridor & buildings razor-crisp on dry days; start Rayleigh perspective smoothly beyond 380 m
-          const distEff = max(float(0.0), linDist.sub(380.0));
+          const distEff = max(float(0.0), linDist.sub(uHazeStart));
           const hazeOpt = float(1.0).sub(exp(distEff.negate().mul(uHazeDensity).mul(float(0.36).add(uMistBoost.mul(0.24)))));
           const horizonBand = float(1.0).sub(smoothstep(float(0.20), float(0.86), uv0.y));
-          const mistCol = mix(uFogCol, uSunCol.mul(0.96), clamp(uMistBoost.mul(0.30).mul(horizonBand), 0.0, 0.38));
-          const hazeAmt = clamp(hazeOpt.mul(0.34), 0.0, 0.36).mul(float(1.0).sub(isSky)).mul(uHazeOn);
+          const mistCol = mix(uFogCol, uSunCol.mul(0.96), clamp(uMistBoost.mul(0.30).add(uHazeSun).mul(horizonBand), 0.0, 0.38));
+          const hazeAmt = clamp(hazeOpt.mul(uHazeCap.mul(0.895)), 0.0, uHazeCap.mul(0.947)).mul(float(1.0).sub(isSky)).mul(uHazeOn);
           col = mix(col, mistCol, hazeAmt);
         }
         // Subtle speed peripheral vignette boost + gentle optical framing & clarity vibrance at zero extra texture taps
@@ -291,11 +298,11 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       col = mix(col, dAcc.div(6.0), smoothstep(float(0.04), float(0.45), coc));
 
       // 1c. Subtle Far-Horizon Rayleigh Aerial Perspective (starts beyond 380 m so 0..380 m stays rich & contrasty, never double-fogging scene.fog!)
-      const distEff = max(float(0.0), linDist.sub(380.0));
+      const distEff = max(float(0.0), linDist.sub(uHazeStart));
       const hazeOpt = float(1.0).sub(exp(distEff.negate().mul(uHazeDensity).mul(float(0.36).add(uMistBoost.mul(0.24)))));
       const horizonBand = float(1.0).sub(smoothstep(float(0.20), float(0.86), uv0.y));
-      const mistCol = mix(uFogCol, uSunCol.mul(0.96), clamp(uMistBoost.mul(0.30).mul(horizonBand), 0.0, 0.38));
-      const hazeAmt = clamp(hazeOpt.mul(0.36), 0.0, 0.38).mul(float(1.0).sub(isSky)).mul(uHazeOn);
+      const mistCol = mix(uFogCol, uSunCol.mul(0.96), clamp(uMistBoost.mul(0.30).add(uHazeSun).mul(horizonBand), 0.0, 0.38));
+      const hazeAmt = clamp(hazeOpt.mul(uHazeCap.mul(0.947)), 0.0, uHazeCap).mul(float(1.0).sub(isSky)).mul(uHazeOn);
       col = mix(col, mistCol, hazeAmt);
 
       // 2. Water on the lens / windscreen (lensRain.ts): one tap of the water layer; where there is water the scene is refracted through the
@@ -385,6 +392,9 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       if (opts.lens !== undefined) uLensMode.value = LENS_MODE_INDEX[opts.lens] ?? 0;
       if (opts.hazeOn !== undefined) uHazeOn.value = opts.hazeOn ? 1 : 0;
       if (opts.hazeDensity !== undefined) uHazeDensity.value = opts.hazeDensity;
+      if (opts.hazeStart !== undefined) uHazeStart.value = opts.hazeStart;
+      if (opts.hazeCap !== undefined) uHazeCap.value = opts.hazeCap;
+      if (opts.hazeSun !== undefined) uHazeSun.value = opts.hazeSun;
       if (opts.mistBoost !== undefined) uMistBoost.value = opts.mistBoost;
       if (opts.fogColor) uFogCol.value.copy(opts.fogColor);
       if (opts.sunColor) uSunCol.value.copy(opts.sunColor);
