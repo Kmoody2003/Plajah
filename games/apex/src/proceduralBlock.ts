@@ -22,9 +22,9 @@ export const ASSET_BLOCK = typeof location !== 'undefined' && /[?&]assetblock=1/
 /** The stretch of the Grand Circuit path (indices into the ~6 m dense path) that is rebuilt; `assetblockfrom/to` override. */
 const range = (): [number, number] => {
   const q = new URLSearchParams(location.search);
-  return [Number(q.get('assetblockfrom') ?? 410), Number(q.get('assetblockto') ?? 600)];
+  return [Number(q.get('assetblockfrom') ?? 420), Number(q.get('assetblockto') ?? 590)];
 };
-const REACH = 55; // metres from the centreline a footprint's centre may be
+const REACH = 45; // metres from the centreline a footprint's centre may be
 
 function nearest(path: P[], a: number, b: number, x: number, z: number): { i: number; d: number } {
   let bi = a, bd = Infinity;
@@ -92,10 +92,14 @@ export async function buildProceduralBlock(o: {
     const yaw = it.rotY + side * (Math.PI / 2);
     const sideways = side % 2 === 1;
     const width = sideways ? it.d : it.w, depth = sideways ? it.w : it.d;
-    const recipe = recipeFor(width * 0.98, depth * 0.98, it.h, Math.round(cx * 7 + cz * 13));
+    // sizes snap down to 2 m (width) and 4 m (depth) so neighbours of a similar size share one build and stay inside
+    // the footprint the collision was made for
+    const recipe = recipeFor(Math.floor(width * 0.98 / 2) * 2, Math.max(8, Math.floor(depth * 0.98 / 4) * 4), it.h, Math.round(cx * 7 + cz * 13) % 6);
     // lot point = middle of the front face
     const fx = cx + Math.sin(yaw) * depth / 2, fz = cz + Math.cos(yaw) * depth / 2;
-    lots.push({ recipe, x: fx, y: o.groundAt(it), z: fz, yaw });
+    // set back from the course (a second row): LOD1 is enough from the car
+    const front = nearest(o.path, a, b, fx, fz).d;
+    lots.push({ recipe, x: fx, y: o.groundAt(it), z: fz, yaw, lod: front > 30 ? 1 : 0 });
   }
   const block = await buildCityBlock(o.renderer, lots, { tier: 'high', farFrom: 900, materials: { envMapIntensity: o.envIntensity ?? 1 } });
   block.group.name = 'apex-asset-block';

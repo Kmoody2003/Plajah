@@ -16,6 +16,8 @@ export interface Lot {
   recipe: PartRecipe;
   /** Front-centre of the footprint on the ground (world), and the direction the front faces (radians about +Y; 0 = +Z). */
   x: number; y: number; z: number; yaw: number;
+  /** Which LOD the near block draws for this lot (0 default; 1 for buildings set back from where the camera goes). */
+  lod?: number;
 }
 
 export interface BlockStats { buildings: number; unique: number; draws: number; trianglesNear: number; trianglesFar: number; buildMs: number; bakeMs: number }
@@ -46,11 +48,14 @@ export async function buildCityBlock(renderer: THREE.WebGPURenderer, lots: Lot[]
   const built: { lot: Lot; part: BuiltPart }[] = [];
   const recipeKey = (r: PartRecipe) => JSON.stringify(r);
   const byRecipe = new Map<string, BuiltPart>();
+  let slice = performance.now();
   for (const lot of lots) {
     const k = recipeKey(lot.recipe);
     let part = byRecipe.get(k);
     if (!part) { part = buildPart(lot.recipe, { tier: o.tier === 'low' ? 'low' : 'high' }); byRecipe.set(k, part); byHash.set(part.hash, part); }
     built.push({ lot, part });
+    // a game builds blocks while it runs: hand the frame back every ~30 ms
+    if (performance.now() - slice > 30) { await new Promise((r) => setTimeout(r, 0)); slice = performance.now(); }
   }
   const parts = [...byHash.values()];
   const maps = await materialSet(partTextureSets(parts), o.tier ?? 'high');
@@ -62,8 +67,9 @@ export async function buildCityBlock(renderer: THREE.WebGPURenderer, lots: Lot[]
   const geoms = new Map<string, THREE.BufferGeometry[]>();
   for (const { lot, part } of built) {
     const M = lotMatrix(lot, part);
-    for (const prim of part.lods[0].prims) {
-      const g = primGeometry(prim, THREE) as THREE.BufferGeometry;
+    for (const prim of part.lods[Math.min(lot.lod ?? 0, part.lods.length - 1)].prims) {
+      // clone: primGeometry wraps the part's own arrays, and a recipe shared by several lots must not move twice
+      const g = (primGeometry(prim, THREE) as THREE.BufferGeometry).clone();
       g.applyMatrix4(M);
       (geoms.get(prim.mat) ?? geoms.set(prim.mat, []).get(prim.mat)!).push(g);
     }
@@ -92,6 +98,7 @@ export async function buildCityBlock(renderer: THREE.WebGPURenderer, lots: Lot[]
       const tmp = new THREE.Group();
       for (const prim of part.lods[0].prims) tmp.add(new THREE.Mesh(primGeometry(prim, THREE), matFor(prim.mat)));
       bakes.set(part.hash, await bakeFacadeImpostor(renderer, tmp, part.bounds));
+      await new Promise((r) => setTimeout(r, 0));
       tmp.traverse((ob) => (ob as THREE.Mesh).geometry?.dispose());
     }
     for (const part of parts) {

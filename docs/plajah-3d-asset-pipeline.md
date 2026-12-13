@@ -117,12 +117,25 @@ than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near,
 
 ## 4. Apex drop-in — `?assetblock=1` (WebGPU)
 `games/apex/src/proceduralBlock.ts`; region.ts only skips the replaced items when drawing and calls
-`buildProceduralBlock()` and `update()`. Every **generic** building whose footprint is within 55 m of Grand Circuit path
-indices 410–600 (override with `assetblockfrom` / `assetblockto`) keeps its footprint, height and position (so
+`buildProceduralBlock()` and `update()`. Every **generic** building whose footprint is within 45 m of Grand Circuit path
+indices 420–590 (override with `assetblockfrom` / `assetblockto`) keeps its footprint, height and position (so
 collision, the map skyline and the layout do not change), turns its front to the circuit, and is drawn from a sheet
 recipe picked by its size (≤ 5 floors: Woodward Row variants; 6–9: mixed use / corner office; taller: brick office or
 glass tower). Heroes are untouched. Street trees go every ~12 m along both kerbs, off the course. Shots:
 `APEX_URL=… IDX=430,455,500,540,580 Q="&assetblock=1" node scripts/apex-block-shots.mjs outDir`.
+
+Measured on the RTX 4070 (WebGPU, high tier): the stretch is **51 buildings from 43 recipes in 10 draws**, 465k
+triangles near (set-back second-row lots use LOD1) and 510 far, plus 86 street trees. Building takes about 12–18 s in
+the page, sliced into ~30 ms pieces so the game keeps running. Before/after shots at path idx 455 and 540–560 are in the
+side-session notes (`asset-pipeline-shots/`).
+
+**Honest gap to the reference stills (SamG f005/f065, FH6 trailer):**
+- Crowns read as a shell: the leaves sit on the outside with bare branches showing inside. They need inner fill cards
+  and more leaves per tip.
+- Storefronts need lit interiors and signage.
+- Rooflines need more variety: gables, chimneys, water tanks, setbacks.
+- Glass towers stay dark under Apex's current environment.
+- Street furniture is missing: signals, benches, parked cars.
 
 ## 5. The lab — `asset-lab.html`
 `npx vite --config parts-lab.vite.config.mjs` → `http://127.0.0.1:4394/asset-lab.html` (the sheets are served from
