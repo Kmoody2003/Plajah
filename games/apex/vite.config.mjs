@@ -98,7 +98,7 @@ export default defineConfig(({ command }) => ({
   cacheDir: path.resolve(here, '../../node_modules/.vite-apex'),
   optimizeDeps: {
     entries: [path.resolve(here, 'index.html')],
-    include: ['three', 'three/webgpu', 'three/tsl'],
+    include: ['three', 'three/webgpu', 'three/tsl', 'three/addons/csm/CSMShadowNode.js'],
   },
   server: {
     host: '127.0.0.1',

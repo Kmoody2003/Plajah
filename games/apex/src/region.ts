@@ -209,6 +209,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { AoPass } from './ao';
 import { RacingLine, ChevronLine } from './racingline';
 import { CSM } from 'three/addons/csm/CSM.js';
+import { PlaykitSunShadowController } from '../../../playkit/render/csmShadows';
 import { GradePass, GAME_LENSES, GAME_LUTS, type GameLens } from './grade';
 import { WeatherRig, WEATHERS, worstOf, forecastText } from './weather';
 import { LensRain, LENS_RAIN_GLSL } from './lensRain';
@@ -479,6 +480,7 @@ if (csm) {
   sun.shadow.camera.near = 50; sun.shadow.camera.far = 6000;
   sun.shadow.bias = -0.0012; sun.shadow.normalBias = 1.1;
 }
+let sunShadows: PlaykitSunShadowController | null = null;
 const csmCast = [true, true, true];                 // which cascades draw a shadow map (debug / quality switch)
 (window as unknown as { csmCast: boolean[] }).csmCast = csmCast;
 const csmDone = new WeakSet<THREE.Material>();
@@ -5066,7 +5068,7 @@ function setMapMode(on: boolean): void {
   // Never turn autoUpdate back on in WebGPU/WebGL driving mode — spatialCuller throttles shadow redraws every shadowStride frames!
   renderer.shadowMap.autoUpdate = false;
   sun.shadow.autoUpdate = false;
-  if (!on) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; }
+  if (!on) { renderer.shadowMap.needsUpdate = true; sun.shadow.needsUpdate = true; sunShadows?.requestUpdate(true); }
   if (on) {
     mapBackdrop = mapBackdrop ?? makeMapBackdrop();
     scene.background = mapBackdrop;
@@ -9815,18 +9817,38 @@ async function boot(): Promise<void> {
       if (perfTier !== 'high' && !explicitScale) {
         renderScale = mobileProfile.gpu.internalScaleStart;
       }
-      // Keep crisp 1024x1024 shadows on flagship Adreno 7xx/8xx & mid iGPUs (768x768 on Adreno 6xx/low)
-      const wantShadowSz = mobileProfile.gpu.shadowMapSize || (perfTier === 'low' ? 768 : 1024);
-      if (perfTier !== 'high' && sun.shadow.mapSize.x > wantShadowSz) {
+      // Keep crisp 1536x1536 shadows on desktop Intel Arc iGPUs, 1024x1024 on flagship mobile (768x768 on low mobile)
+      const baseShadowSz = mobileProfile.gpu.shadowMapSize || (perfTier === 'low' ? 768 : 1024);
+      const wantShadowSz = !mobileProfile.isMobile && perfTier === 'mid' ? Math.max(1536, baseShadowSz) : baseShadowSz;
+      if (perfTier !== 'high' && sun.shadow.mapSize.x !== wantShadowSz) {
         sun.shadow.mapSize.set(wantShadowSz, wantShadowSz);
         sun.shadow.map?.dispose();
         sun.shadow.map = null;
       }
+      // Attach unified Plajah Sun Shadow Controller BEFORE warmShaders() so WebGPU high tier compiles once with
+      // NaN-safe 2-cascade CSM (~3.5 cm/texel dappled forest road shadows!) and iGPU/mobile use forward-biased tight shadows.
+      const wantWebGpuCsm =
+        !csm &&
+        !location.search.includes('csm=0') &&
+        (perfTier === 'high' || location.search.includes('csm=2'));
+      sunShadows = new PlaykitSunShadowController(
+        sun as unknown as THREE_GPU.DirectionalLight,
+        camera as unknown as THREE_GPU.PerspectiveCamera,
+        {
+          tier: perfTier,
+          useWebGpu: true,
+          enableWebGpuCsm: wantWebGpuCsm,
+          csmMaxFar: perfTier === 'high' ? 260 : 185,
+          tightHalfExtent: { high: 96, mid: 78, low: 54 },
+          forwardBias: 0.42,
+          singleMapSize: perfTier === 'high' ? 2048 : wantShadowSz,
+        },
+      );
       // Throttle directional shadow map redraws via spatialCuller (every shadowStride frames) — set BOTH renderer.shadowMap AND sun.shadow.autoUpdate
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = true;
       sun.shadow.autoUpdate = false;
-      sun.shadow.needsUpdate = true;
+      sunShadows.requestUpdate(true);
       initKTX2(renderer, { workerLimit: mobileProfile.cpu.ktxWorkers });
       pmrem = new THREE_GPU.PMREMGenerator(renderer as unknown as THREE_GPU.WebGPURenderer) as unknown as THREE.PMREMGenerator;
       scene.userData.look = {
@@ -10533,7 +10555,7 @@ async function boot(): Promise<void> {
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, audio: gameAudio, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -11196,37 +11218,20 @@ function frame(now: number): void {
       camera.near = wantNear; camera.far = wantFar; camera.updateProjectionMatrix();
     }
   }
+  // Keep main camera world position synced into foliage TSL uniforms every frame so shadow passes
+  // never misread the sun shadow camera as the LOD viewer position!
+  if (tslRegionCtx) {
+    (tslRegionCtx.foliage.uCam.value as THREE.Vector3).copy(camera.position);
+  }
   let shadowStride = mapMode ? 6 : sun.intensity < 0.08 ? 90 : tierCfg.shadowStride;
   {
-    const ft = driving ? driving.pos : controls.target;
-    const drvSh = !csm && !!driving && !mapMode;
-    const sb = drvSh ? (USE_WEBGPU && perfTier !== 'high' ? 130 : 170) : 380;
-    let sx = ft.x, sy = ft.y, sz = ft.z;
-    if (drvSh) {
-      // Lock directional shadow frustum center to the shadow-map texel grid in sun-light space so building shadows glide silky-smooth with zero stepping or crawling!
-      const mapRes = sun.shadow.mapSize.x || 2048;
-      const texelWorld = (2 * sb) / mapRes;
-      const upX = Math.abs(sunDir.y) > 0.98 ? 1 : 0, upY = Math.abs(sunDir.y) > 0.98 ? 0 : 1, upZ = 0;
-      let rx = upY * sunDir.z - upZ * sunDir.y;
-      let ry = upZ * sunDir.x - upX * sunDir.z;
-      let rz = upX * sunDir.y - upY * sunDir.x;
-      const rLen = Math.hypot(rx, ry, rz) || 1;
-      rx /= rLen; ry /= rLen; rz /= rLen;
-      const ux = sunDir.y * rz - sunDir.z * ry;
-      const uy = sunDir.z * rx - sunDir.x * rz;
-      const uz = sunDir.x * ry - sunDir.y * rx;
-      const pR = Math.round((ft.x * rx + ft.y * ry + ft.z * rz) / texelWorld) * texelWorld;
-      const pU = Math.round((ft.x * ux + ft.y * uy + ft.z * uz) / texelWorld) * texelWorld;
-      const pD = ft.x * sunDir.x + ft.y * sunDir.y + ft.z * sunDir.z;
-      sx = rx * pR + ux * pU + sunDir.x * pD;
-      sy = ry * pR + uy * pU + sunDir.y * pD;
-      sz = rz * pR + uz * pU + sunDir.z * pD;
-    }
-    sun.target.position.set(sx, sy, sz);
-    sun.position.set(sx + sunDir.x * 3000, sy + sunDir.y * 3000, sz + sunDir.z * 3000);
-    sun.target.updateMatrixWorld();
+    const ft = driving ? driving.pos : (dbgCam ? dbgCam.pos : controls.target);
+    const groundCam = !mapMode && (!!driving || !!dbgCam || camera.position.distanceToSquared(ft) < 320 * 320);
     if (camera.position.distanceToSquared(ft) >= 900 * 900) shadowStride = 4;
     if (csm) {
+      sun.target.position.copy(ft);
+      sun.position.set(ft.x + sunDir.x * 3000, ft.y + sunDir.y * 3000, ft.z + sunDir.z * 3000);
+      sun.target.updateMatrixWorld();
       if (!mapMode) {
         camera.updateMatrixWorld();
         if (
@@ -11242,18 +11247,29 @@ function frame(now: number): void {
         for (let i = 0; i < csm.lights.length; i++) { const l = csm.lights[i]; l.intensity = sun.intensity; l.color.copy(sun.color); l.castShadow = csmCast[i]; }        // constant: flipping it recompiles every shader
         csmSweep();
       }
+    } else if (sunShadows) {
+      sunShadows.update({
+        focus: ft,
+        sunDir,
+        tightMode: groundCam,
+        overviewHalfExtent: 380,
+      });
+      sun.castShadow = true;
     } else {
-      {
-        const sc = sun.shadow.camera;
-        if (sc.right !== sb) {
-          sc.left = -sb; sc.right = sb; sc.top = sb; sc.bottom = -sb;
-          sc.updateProjectionMatrix();
-          // Tight normalBias (0.36m) in drive mode anchors shadows flush against building bases, barriers & tires instead of floating 2.5m off the wall
-          sun.shadow.normalBias = drvSh ? 0.36 : 1.1;
-          sun.shadow.bias = drvSh ? -0.0005 : -0.0012;
-        }
-      }
-      sun.castShadow = true;           // constant: toggling it with camera distance flickered the sun and recompiled shaders; shadow throttling stays in spatialCuller
+      // Legacy WebGL single-shadow fallback (forward-biased tight frustum via Playkit helper when initialized lazily)
+      sunShadows = new PlaykitSunShadowController(
+        sun as unknown as THREE_GPU.DirectionalLight,
+        camera as unknown as THREE_GPU.PerspectiveCamera,
+        {
+          tier: perfTier,
+          useWebGpu: false,
+          enableWebGpuCsm: false,
+          tightHalfExtent: { high: 96, mid: 78, low: 56 },
+          forwardBias: 0.42,
+        },
+      );
+      sunShadows.update({ focus: ft, sunDir, tightMode: groundCam, overviewHalfExtent: 380 });
+      sun.castShadow = true;
     }
   }
   const sh = terrainMat?.userData.shader;
@@ -11448,10 +11464,18 @@ function frame(now: number): void {
     const baseCullView = tierCfg.cullViewDist;
     cityVisibility.viewDist = cineOn ? Math.max(baseCityView, 1850) : baseCityView;
     cityVisibility.shadowDist = tierCfg.cityShadowDist;
-    cityVisibility.update(camera, csm ? csm.lights : [sun], firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3);
+    const activeShadowLights = csm
+      ? csm.lights
+      : sunShadows
+        ? (sunShadows.shadowLights as unknown as THREE.DirectionalLight[])
+        : [sun];
+    cityVisibility.update(camera, activeShadowLights, firstDriveFrame ? 0 : frameNo % 3, firstDriveFrame ? 1 : 3);
     if (cityBatches) { cityBatches.viewDist = cityVisibility.viewDist; cityBatches.shadowDist = cityVisibility.shadowDist; cityBatches.update(camera.position, frameNo % 3, 3); }
     if (cityCellBatches) { cityCellBatches.update(camera, cityVisibility.viewDist, cityVisibility.shadowDist); }
     spatialCuller.update(camera, renderer, false, baseCullView, tierCfg.cullShadowDist, shadowStride, sun);
+    if (sunShadows?.csmNode && sun.shadow.needsUpdate) {
+      sunShadows.requestUpdate(firstDriveFrame);
+    }
   }
   furnitureFreeze?.step(now);
   const __t3 = performance.now();

@@ -10,12 +10,17 @@ import { uniform as tslUniform } from 'three/tsl';
 import { createApexEzTreeTslMaterial } from './tsl/worldTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
 import { getDerivedLeafPbrMaps } from './botanicalTextures';
+import { getBotanicalLeafPbrMaps } from '../../../services/vegetation/materials/botanicalPbr';
 
 function triMeshToWebGLGeo(m: IndexedTriMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(m.positions), 3));
   if (m.normals) g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(m.normals), 3));
   if (m.uvs) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(m.uvs), 2));
+  if (m.colors) {
+    const stride = m.colors.length === (m.positions.length / 3) * 4 ? 4 : 3;
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(m.colors), stride));
+  }
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(m.indices), 1));
   if (!m.normals) g.computeVertexNormals();
   return g;
@@ -42,9 +47,8 @@ function copyGeo(src: Src): THREE.BufferGeometry {
   return g;
 }
 
-interface Variant { conifer: boolean; bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry | null; barkType: string; leafType: string; width: number }
+interface Variant { conifer: boolean; bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry | null; barkType: string; leafType: string; width: number; hasVertexAo?: boolean }
 const PRESETS: [boolean, string, number][] = [
-  [true, 'Pine Large', 11], [true, 'Pine Medium', 37],
   [false, 'Oak Medium', 61], [false, 'Ash Medium', 71], [false, 'Aspen Medium', 83],
 ];
 let VARIANTS: Variant[] | null = null;
@@ -52,8 +56,46 @@ function makeVariants(): Variant[] {
   if (VARIANTS) return VARIANTS;
   VARIANTS = [];
   const isMidGpu = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
+
+  // 1) Primary photoreal botanical pool from Plajah's unified `services/vegetation/` platform:
+  //    Tiered Conifer Whorl Grower (Douglas Fir, Nordic Spruce, Western Cedar) + Space-Colonization
+  //    Broadleaves (Great Lakes Oak, Silver Birch, Forest Ash) with 3D arched fronds & baked Crown AO!
+  const PLAYKIT_APEX_SPECIES: Array<[string, number, number]> = isMidGpu
+    ? [
+        ['pnw-douglas-fir', 107, 130],
+        ['nordic-spruce', 211, 118],
+        ['western-cedar', 313, 124],
+        ['great-lakes-oak', 409, 120],
+        ['silver-birch', 521, 110],
+      ]
+    : [
+        ['pnw-douglas-fir', 107, 195],
+        ['pnw-douglas-fir', 193, 185],
+        ['nordic-spruce', 211, 175],
+        ['western-cedar', 313, 185],
+        ['great-lakes-oak', 409, 170],
+        ['forest-ash', 463, 165],
+        ['silver-birch', 521, 150],
+      ];
+  for (const [speciesId, seed, maxCards] of PLAYKIT_APEX_SPECIES) {
+    try {
+      const grown = buildPlaykitGrownTreeVariantMeshes(speciesId, seed, maxCards);
+      if (!grown) continue;
+      VARIANTS.push({
+        conifer: grown.conifer,
+        bark: triMeshToWebGLGeo(grown.bark),
+        leaves: triMeshToWebGLGeo(grown.leaves),
+        barkType: grown.barkType,
+        leafType: grown.leafType,
+        width: grown.widthRatio,
+        hasVertexAo: Boolean(grown.leaves.colors),
+      });
+    } catch (e) { console.warn('[trees] playkit species failed', speciesId, e); }
+  }
+
+  // 2) Secondary deciduous variety from ez-tree (preserving full branching detail without 1.92x blobby leaf inflation)
   const activePresets: [boolean, string, number][] = isMidGpu
-    ? [[true, 'Pine Large', 11], [false, 'Oak Medium', 61], [false, 'Ash Medium', 71]]
+    ? [[false, 'Oak Medium', 61]]
     : PRESETS;
   for (const [conifer, preset, seed] of activePresets) {
     try {
@@ -61,22 +103,16 @@ function makeVariants(): Variant[] {
       t.loadPreset(preset);
       t.options.seed = seed;
       const o = t.options as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-      // Keep bark trunk/boughs lean (low tube segments) while preserving FULL lush leafy canopies:
-      // ez-tree spawns leaves ONLY on the terminal branch level, so when clamping levels 3->2 we boost leaf count & size to keep crowns thick!
-      const origLevels = typeof o.branch.levels === 'number' ? o.branch.levels : 2;
-      const clampedLevels = Math.min(origLevels, 2);
-      if (typeof o.branch.levels === 'number') o.branch.levels = clampedLevels;
-      if (o.branch.children) {
-        for (const k of Object.keys(o.branch.children)) {
-          o.branch.children[k] = Math.max(3, Math.round(o.branch.children[k] * (origLevels > clampedLevels ? 0.82 : 0.72)));
-        }
+      // Keep natural 3-level branch structure & crisp normal-sized leaf sprays (no blobby 2-level 1.92x inflation!)
+      if (o.branch.sections) {
+        for (const k of Object.keys(o.branch.sections)) o.branch.sections[k] = Math.max(3, Math.round(o.branch.sections[k] * 0.65));
       }
-      for (const k of Object.keys(o.branch.sections)) o.branch.sections[k] = Math.max(2, Math.round(o.branch.sections[k] * 0.48));
-      for (const k of Object.keys(o.branch.segments)) o.branch.segments[k] = Math.max(3, Math.round(o.branch.segments[k] * 0.42));
+      if (o.branch.segments) {
+        for (const k of Object.keys(o.branch.segments)) o.branch.segments[k] = Math.max(4, Math.round(o.branch.segments[k] * 0.58));
+      }
       if (o.leaves) {
-        const levelBoost = origLevels > clampedLevels ? 1.85 : 1.05;
-        o.leaves.count = Math.max(22, Math.round(o.leaves.count * levelBoost));
-        if (typeof o.leaves.size === 'number') o.leaves.size *= origLevels > clampedLevels ? 1.92 : 1.38;
+        o.leaves.count = Math.max(24, Math.round(o.leaves.count * 1.12));
+        if (typeof o.leaves.size === 'number') o.leaves.size *= 1.12;
       }
       t.generate();
       const bark = copyGeo(t.branchesMesh.geometry as unknown as Src);
@@ -87,37 +123,15 @@ function makeVariants(): Variant[] {
       const h = box.max.y - box.min.y;
       for (const g of [bark, leaves]) { if (!g) continue; g.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2); g.scale(1 / h, 1 / h, 1 / h); }
       t.branchesMesh.geometry.dispose(); t.leavesMesh.geometry.dispose();
-      VARIANTS.push({ conifer, bark, leaves, barkType: o.bark.type === 'oak' || o.bark.type === 'willow' ? 'oak' : o.bark.type === 'birch' ? 'birch' : 'pine', leafType: o.leaves?.type ?? 'oak', width: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / h });
+      VARIANTS.push({ conifer, bark, leaves, barkType: o.bark.type === 'oak' || o.bark.type === 'willow' ? 'oak' : o.bark.type === 'birch' ? 'birch' : 'pine', leafType: o.leaves?.type ?? 'oak', width: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / h, hasVertexAo: false });
     } catch (e) { console.warn('[trees] variant failed', preset, e); }
-  }
-  // Fold in Plajah's own Space-Colonization botanical species (with 3D crown normal transfer!)
-  // so Apex's Great Lakes forests share the unified Plajah vegetation catalog alongside ez-tree!
-  const PLAYKIT_APEX_SPECIES: Array<[string, number]> = isMidGpu
-    ? [['nordic-spruce', 107], ['fable-ancient-oak', 307], ['autumn-maple', 409]]
-    : [
-        ['nordic-spruce', 107],
-        ['coastal-windswept-cedar', 211],
-        ['fable-ancient-oak', 307],
-        ['autumn-maple', 409],
-      ];
-  for (const [speciesId, seed] of PLAYKIT_APEX_SPECIES) {
-    try {
-      const grown = buildPlaykitGrownTreeVariantMeshes(speciesId, seed, 78);
-      if (!grown) continue;
-      VARIANTS.push({
-        conifer: grown.conifer,
-        bark: triMeshToWebGLGeo(grown.bark),
-        leaves: triMeshToWebGLGeo(grown.leaves),
-        barkType: grown.barkType,
-        leafType: grown.leafType,
-        width: grown.widthRatio,
-      });
-    } catch (e) { console.warn('[trees] playkit species failed', speciesId, e); }
   }
   return VARIANTS;
 }
 
-const LEAF_GREEN: Record<string, number> = { pine: 0x265c28, oak: 0x347222, ash: 0x3c7d26, aspen: 0x4e892a };
+// Bright photographic color calibration for pre-colored scanned botanical sheets (pine/oak/ash/aspen_color.png).
+// Multiplying an already-green scan by a dark hex crushes reflectance to charcoal-black; keep tints near-white subtle!
+const LEAF_GREEN: Record<string, number> = { pine: 0xd0e2be, oak: 0xd8e4bc, ash: 0xd2e0b8, aspen: 0xe6ecc2 };
 
 // One card/3D hand-over ring shared by EVERY tree field. The sprite cards (forest and street trees share card materials and one uNearR) dissolve inside
 // the ring, so the ring must never reach past what ANY field has actually drawn in 3D: it is the smallest drawn envelope of all fields, minus a lag buffer
@@ -148,24 +162,30 @@ export class EzTreeField {
   count = 0;
   private grid = new Map<number, Pt[]>();
   private cell = 80;
-  private sets: { v: Variant; meshes: THREE.InstancedMesh[] }[] = [];
+  /** Near-corridor trees cast crisp alpha-tested dappled shadows (`shadowMeshes`); outer 3D trees skip shadow pass (`meshes`). */
+  private sets: { v: Variant; shadowMeshes: THREE.InstancedMesh[]; meshes: THREE.InstancedMesh[] }[] = [];
   private last = new THREE.Vector2(1e9, 1e9);
   private accT = 0;
   private uTime = { value: 0 };
   private uWind = { value: 0.3 };
+  private uCam = { value: new THREE.Vector3() };
   private uFadeStart = { value: NEAR_R - 26 };
   private uFadeEnd = { value: NEAR_R };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private tslU: { uTime: any; uWind: any; uFadeStart: any; uFadeEnd: any } | null = null;
   private cap = 360;
+  private shadowCap = 96;
   private effRadius = NEAR_R;
   private effCap = 360;
   private effTotalCap = 720;
+  private effShadowRadius = 86;
+  private effShadowTotalCap = 140;
   /** radius inside which this field is guaranteed to have every tree drawn in 3D (minus the lag buffer); read by syncEnvelope */
   coverR = NEAR_R - ENV_LAG;
   private conIndices: number[] = [];
   private broIndices: number[] = [];
   private _fill: number[] = [];
+  private _sFill: number[] = [];
   private _cands: { t: Pt; d2: number; si: number }[] = [];
   private _m4 = new THREE.Matrix4();
   private _q = new THREE.Quaternion();
@@ -187,10 +207,10 @@ export class EzTreeField {
     }
     const sway = (m: THREE.Material, key: string): void => {
       m.onBeforeCompile = (sh) => {
-        sh.uniforms.uTime = this.uTime; sh.uniforms.uWind = this.uWind;
+        sh.uniforms.uTime = this.uTime; sh.uniforms.uWind = this.uWind; sh.uniforms.uCam = this.uCam;
         sh.uniforms.uFadeStart = this.uFadeStart; sh.uniforms.uFadeEnd = this.uFadeEnd;
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform float uTime, uWind, uFadeStart, uFadeEnd;\nvarying float vTreeH;\nvarying float vCrownAO;\nvarying float vTreeRand;\nvarying float vTreeFade;')
+          .replace('#include <common>', '#include <common>\nuniform float uTime, uWind, uFadeStart, uFadeEnd;\nuniform vec3 uCam;\nvarying float vTreeH;\nvarying float vCrownAO;\nvarying float vTreeRand;\nvarying float vTreeFade;')
           .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
           ${key === 'leaf'
             ? `// SpeedTree-style volumetric spherical crown normal smoothing: turns crossed leaf cards into lush sunlit 3D canopies
@@ -205,7 +225,7 @@ export class EzTreeField {
           vTreeFade = 1.0;
           #ifdef USE_INSTANCING
           vec3 ib = vec3(instanceMatrix[3].x, 0.0, instanceMatrix[3].z);
-          float camD = distance(cameraPosition.xz, ib.xz);
+          float camD = distance(uCam.xz, ib.xz);
           // Trees NEVER shrink or grow out of the ground: stay 100% full height and cross-fade via screen-door IGN dither at far LOD band!
           vTreeFade = smoothstep(uFadeEnd, uFadeStart, camD);
           vTreeRand = fract(sin(dot(ib.xz, vec2(12.9898, 78.233))) * 43758.5453);
@@ -289,7 +309,7 @@ export class EzTreeField {
             map: tex(`${v.barkType}_color_1k.jpg`, true),
             normalMap: tex(`${v.barkType}_normal_1k.jpg`, false),
             roughnessMap: tex(`${v.barkType}_roughness_1k.jpg`, false),
-            colorHex: 0xa69e94,
+            colorHex: 0xd2c4b4,
             roughness: 0.92,
             uTime: this.tslU.uTime,
             uWind: this.tslU.uWind,
@@ -299,28 +319,41 @@ export class EzTreeField {
             gi: tslCtx.gi,
           }) as unknown as THREE.Material;
         } else {
-          const wbm = new THREE.MeshStandardMaterial({ map: tex(`${v.barkType}_color_1k.jpg`, true), normalMap: tex(`${v.barkType}_normal_1k.jpg`, false), normalScale: new THREE.Vector2(1.45, 1.45), roughnessMap: tex(`${v.barkType}_roughness_1k.jpg`, false), roughness: 0.92, metalness: 0, color: 0xa69e94 });
+          const wbm = new THREE.MeshStandardMaterial({ map: tex(`${v.barkType}_color_1k.jpg`, true), normalMap: tex(`${v.barkType}_normal_1k.jpg`, false), normalScale: new THREE.Vector2(1.45, 1.45), roughnessMap: tex(`${v.barkType}_roughness_1k.jpg`, false), roughness: 0.92, metalness: 0, color: 0xd2c4b4 });
           sway(wbm, 'bark');
           bm = wbm;
         }
         barkMatByType.set(v.barkType, bm);
       }
+      const shadowMeshes: THREE.InstancedMesh[] = [];
       const meshes: THREE.InstancedMesh[] = [];
-      const mkim = (g: THREE.BufferGeometry, m: THREE.Material): THREE.InstancedMesh => { const im = new THREE.InstancedMesh(g, m, this.cap); im.count = 0; im.visible = false; im.frustumCulled = false; im.castShadow = false; im.userData.dynamicInstanced = true; this.group.add(im); meshes.push(im); return im; };
-      mkim(v.bark, bm);
+      const mkim = (g: THREE.BufferGeometry, m: THREE.Material, castShadow: boolean, maxCount: number, out: THREE.InstancedMesh[]): THREE.InstancedMesh => {
+        const im = new THREE.InstancedMesh(g, m, maxCount);
+        im.count = 0; im.visible = false; im.frustumCulled = false;
+        im.castShadow = castShadow; im.receiveShadow = true;
+        im.userData.dynamicInstanced = true;
+        this.group.add(im);
+        out.push(im);
+        return im;
+      };
+      mkim(v.bark, bm, true, this.shadowCap, shadowMeshes);
+      mkim(v.bark, bm, false, this.cap, meshes);
       if (v.leaves) {
-        let lm = leafMatByType.get(v.leafType);
+        const leafKey = `${v.leafType}|${v.hasVertexAo ? 'ao' : 'noao'}`;
+        let lm = leafMatByType.get(leafKey);
         if (!lm) {
           const leafUrl = TEX + `${v.leafType}_color.png`;
-          const leafPbr = getDerivedLeafPbrMaps(leafUrl, 2.8);
           if (tslCtx && this.tslU) {
+            const botPbr = getBotanicalLeafPbrMaps(leafUrl, { size: 512, normalStrength: 2.7 });
             lm = createApexEzTreeTslMaterial({
               kind: 'leaf',
-              map: tex(`${v.leafType}_color.png`, true),
-              roughnessMap: leafPbr.roughnessMap,
-              colorHex: LEAF_GREEN[v.leafType] ?? 0x3d722a,
-              roughness: 0.52,
-              alphaTest: 0.36,
+              map: botPbr.albedoMap as unknown as THREE.Texture,
+              normalMap: botPbr.normalMap as unknown as THREE.Texture,
+              roughnessMap: botPbr.roughnessMap as unknown as THREE.Texture,
+              colorHex: LEAF_GREEN[v.leafType] ?? 0xd2e0bc,
+              roughness: 0.58,
+              alphaTest: 0.35,
+              hasVertexAo: !!v.hasVertexAo,
               uTime: this.tslU.uTime,
               uWind: this.tslU.uWind,
               uFadeStart: this.tslU.uFadeStart,
@@ -329,29 +362,32 @@ export class EzTreeField {
               gi: tslCtx.gi,
             }) as unknown as THREE.Material;
           } else {
+            const leafPbr = getDerivedLeafPbrMaps(leafUrl, 2.8);
             const wlm = new THREE.MeshStandardMaterial({
               map: tex(`${v.leafType}_color.png`, true),
               normalMap: leafPbr.normalMap,
-              normalScale: new THREE.Vector2(1.3, 1.3),
+              normalScale: new THREE.Vector2(1.25, 1.25),
               roughnessMap: leafPbr.roughnessMap,
-              alphaTest: 0.36,
+              alphaTest: 0.38,
               side: THREE.DoubleSide,
-              roughness: 0.56,
+              roughness: 0.58,
               metalness: 0,
-              color: new THREE.Color(LEAF_GREEN[v.leafType] ?? 0x3d722a).multiplyScalar(1.85),
+              color: new THREE.Color(LEAF_GREEN[v.leafType] ?? 0x426234).multiplyScalar(1.45),
             });
             sway(wlm, 'leaf');
             lm = wlm;
           }
-          leafMatByType.set(v.leafType, lm);
+          leafMatByType.set(leafKey, lm);
         }
-        mkim(v.leaves, lm);
+        mkim(v.leaves, lm, true, this.shadowCap, shadowMeshes);
+        mkim(v.leaves, lm, false, this.cap, meshes);
       }
       const si = this.sets.length;
       if (v.conifer) this.conIndices.push(si); else this.broIndices.push(si);
-      this.sets.push({ v, meshes });
+      this.sets.push({ v, shadowMeshes, meshes });
     }
     this._fill = this.sets.map(() => 0);
+    this._sFill = this.sets.map(() => 0);
     this.group.frustumCulled = false;
     liveFields.add(this);
   }
@@ -371,12 +407,22 @@ export class EzTreeField {
     const s = Math.max(0.25, Math.min(1, scale));
     const nr = NEAR_R * (0.48 + 0.52 * s);
     // Global 3D tree budget across active variants (cards seamlessly fill beyond nr): lush nearby groves & street trees under iGPU triangle budget!
-    const totalCap = s >= 0.90 ? 640 : Math.max(105, Math.round(70 + 220 * s));
-    const nc = Math.min(this.cap, Math.max(24, Math.ceil(totalCap * 0.36)));
-    if (Math.abs(nr - this.effRadius) > 4 || Math.abs(nc - this.effCap) > 12 || Math.abs(totalCap - this.effTotalCap) > 20) {
+    const totalCap = s >= 0.90 ? 640 : Math.max(120, Math.round(80 + 240 * s));
+    const nc = Math.min(this.cap, Math.max(28, Math.ceil(totalCap * 0.36)));
+    // Near-corridor shadow-casting radius & budget (delivers crisp dappled highway shadows within GPU tier limits)
+    const shR = s >= 0.90 ? 86 : s >= 0.55 ? 64 : 44;
+    const shCap = s >= 0.90 ? 140 : s >= 0.55 ? 72 : 36;
+    if (
+      Math.abs(nr - this.effRadius) > 4 ||
+      Math.abs(nc - this.effCap) > 12 ||
+      Math.abs(totalCap - this.effTotalCap) > 20 ||
+      Math.abs(shR - this.effShadowRadius) > 4
+    ) {
       this.effRadius = nr;
       this.effCap = nc;
       this.effTotalCap = totalCap;
+      this.effShadowRadius = shR;
+      this.effShadowTotalCap = shCap;
       this.last.set(1e9, 1e9);
       // the next update() measures the real drawn envelope; until then never claim more than the new radius
       this.coverR = Math.min(this.coverR, nr - ENV_LAG);
@@ -386,6 +432,7 @@ export class EzTreeField {
 
   update(dt: number, cam: THREE.Vector3): void {
     this.uTime.value += dt;
+    this.uCam.value.copy(cam);
     if (this.tslU) this.tslU.uTime.value = this.uTime.value;
     this.accT += dt;
     const moved = Math.hypot(cam.x - this.last.x, cam.z - this.last.y);
@@ -393,9 +440,11 @@ export class EzTreeField {
     // the instance set never lags the hand-over ring by more than ENV_LAG at speed
     if (this.last.x < 1e8 && moved < 10.0 && (this.accT < 0.28 || moved < 6.0)) return;
     this.accT = 0; this.last.set(cam.x, cam.z);
-    const R = this.effRadius, R2 = R * R, c0 = Math.floor((cam.x - R) / this.cell), c1 = Math.floor((cam.x + R) / this.cell), d0 = Math.floor((cam.z - R) / this.cell), d1 = Math.floor((cam.z + R) / this.cell);
+    const R = this.effRadius, R2 = R * R, shR2 = this.effShadowRadius * this.effShadowRadius;
+    const c0 = Math.floor((cam.x - R) / this.cell), c1 = Math.floor((cam.x + R) / this.cell), d0 = Math.floor((cam.z - R) / this.cell), d1 = Math.floor((cam.z + R) / this.cell);
     const con = this.conIndices, bro = this.broIndices;
     const fill = this._fill; fill.fill(0);
+    const sFill = this._sFill; sFill.fill(0);
     const maxCap = this.effCap;
     const m4 = this._m4, q = this._q, up = this._up, col = this._col, pos = this._pos, sc = this._sc;
     const ex = this.exag();
@@ -418,6 +467,7 @@ export class EzTreeField {
     }
     cands.sort((a, b) => a.d2 - b.d2);
     let total = 0;
+    let totalShadow = 0;
     let farthestDrawnD2 = R2;
     let cappedOut = false;
     for (let ci = 0; ci < cands.length; ci++) {
@@ -426,18 +476,33 @@ export class EzTreeField {
         if (!cappedOut) { cappedOut = true; farthestDrawnD2 = d2; }
         break;
       }
-      if (fill[si] >= maxCap) {
-        if (!cappedOut) { cappedOut = true; farthestDrawnD2 = d2; }
-        continue;
-      }
-      const h = (t.conifer ? 14 + t.k * 8 : 10 + t.k * 6) * t.s;
+      // Tall, majestic Pacific NW / Great Lakes conifer heights (20-34 m conifers, 12-20 m broadleaves)
+      const h = (t.conifer ? 19 + t.k * 13 : 12 + t.k * 7) * t.s;
       q.setFromAxisAngle(up, (t.x * 7.3 + t.z * 3.1) % 6.283);
-      pos.set(t.x, this.hAt(t.x, t.z) * ex - 0.1, t.z); sc.set(h, h, h);
+      pos.set(t.x, this.hAt(t.x, t.z) * ex - 0.15, t.z); sc.set(h, h, h);
       m4.compose(pos, q, sc);
-      const tint = 0.8 + (((t.x * 13.1 + t.z * 5.7) % 1 + 1) % 1) * 0.35;
-      const idx = fill[si];
-      this.sets[si].meshes.forEach((im, mi) => { im.setMatrixAt(idx, m4); im.setColorAt(idx, mi > 0 && t.leaf !== undefined ? col.setHex(t.leaf).multiplyScalar(tint) : col.setScalar(tint)); });
-      fill[si]++; total++;
+      const tint = 0.82 + (((t.x * 13.1 + t.z * 5.7) % 1 + 1) % 1) * 0.30;
+
+      // Route near-corridor trees into shadow-casting instanced meshes; distant trees into non-shadow meshes!
+      if (d2 <= shR2 && totalShadow < this.effShadowTotalCap && sFill[si] < this.shadowCap) {
+        const idx = sFill[si];
+        this.sets[si].shadowMeshes.forEach((im, mi) => {
+          im.setMatrixAt(idx, m4);
+          im.setColorAt(idx, mi > 0 && t.leaf !== undefined ? col.setHex(t.leaf).multiplyScalar(tint) : col.setScalar(tint));
+        });
+        sFill[si]++; totalShadow++; total++;
+      } else {
+        if (fill[si] >= maxCap) {
+          if (!cappedOut) { cappedOut = true; farthestDrawnD2 = d2; }
+          continue;
+        }
+        const idx = fill[si];
+        this.sets[si].meshes.forEach((im, mi) => {
+          im.setMatrixAt(idx, m4);
+          im.setColorAt(idx, mi > 0 && t.leaf !== undefined ? col.setHex(t.leaf).multiplyScalar(tint) : col.setScalar(tint));
+        });
+        fill[si]++; total++;
+      }
     }
     // The true drawn envelope: every tree closer than the first one the caps skipped is in 3D. No 120 m floor (that claimed coverage the caps never drew,
     // leaving card-less, tree-less holes). The shared ring (syncEnvelope) takes the smallest envelope of all fields and drives cards + 3D fades together.
@@ -445,6 +510,15 @@ export class EzTreeField {
     this.coverR = actualR - ENV_LAG;
     syncEnvelope();
     for (let i = 0; i < this.sets.length; i++) {
+      const scCount = sFill[i];
+      for (const im of this.sets[i].shadowMeshes) {
+        im.count = scCount;
+        im.visible = scCount > 0;
+        if (scCount > 0) {
+          im.instanceMatrix.needsUpdate = true;
+          if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        }
+      }
       const c = fill[i];
       for (const im of this.sets[i].meshes) {
         im.count = c;

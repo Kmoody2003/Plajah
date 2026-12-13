@@ -24,7 +24,6 @@ import { computeSmoothNormals } from '../../services/gamestudio/compiler/retopoL
 import { compileBuildingWithInteriors } from '../../services/gamestudio/pipelines/architecturePipeline';
 import {
   VEGETATION_SPECIES_CATALOG,
-  applyCrownNormalTransfer,
   growTree,
 } from '../../services/gamestudio/pipelines/vegetationPipeline';
 
@@ -373,12 +372,28 @@ export function buildPlaykitGrownTreeVariantMeshes(
     const tx = uy * sz - uz * sy, ty = uz * sx - ux * sz, tz = ux * sy - uy * sx;
 
     const base = bPos.length / 3;
-    const r0 = Math.max(0.015, p.radius);
-    const r1 = Math.max(0.01, n.radius);
+    const isBranchStart = !n.root && n.order > p.order;
+    const isRootStart = Boolean(n.root && n.parent === 0);
+    const rawR0 = isBranchStart
+      ? Math.min(p.radius * 0.9, n.radius * 1.26)
+      : isRootStart
+        ? Math.min(p.radius * 0.56, n.radius * 1.28)
+        : p.radius;
+    // Smooth organic root flare on lower trunk rings
+    const flareP = p.order === 0 && p.y < sp.trunk.radius * 2.5
+      ? 1 + (sp.trunk.flare - 1) * Math.max(0, 1 - p.y / (sp.trunk.radius * 2.5)) * 0.55
+      : 1;
+    const flareN = n.order === 0 && n.y < sp.trunk.radius * 2.5
+      ? 1 + (sp.trunk.flare - 1) * Math.max(0, 1 - n.y / (sp.trunk.radius * 2.5)) * 0.55
+      : 1;
+    const r0 = Math.max(0.014, rawR0 * flareP);
+    const r1 = Math.max(0.01, n.radius * flareN);
+    const uWrap = n.order === 0 ? Math.max(2, Math.round((2 * Math.PI * r0) / 1.35)) : 1;
     for (let ring = 0; ring < 2; ring++) {
       const cx = ring ? n.x : p.x, cy = ring ? n.y : p.y, cz = ring ? n.z : p.z;
       const r = ring ? r1 : r0;
-      for (let k = 0; k < segs; k++) {
+      const ndDist = ring ? n.dist : p.dist;
+      for (let k = 0; k <= segs; k++) {
         const ang = (k / segs) * Math.PI * 2;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         const vx = (cx + (sx * ca + tx * sa) * r) / H;
@@ -386,12 +401,12 @@ export function buildPlaykitGrownTreeVariantMeshes(
         const vz = (cz + (sz * ca + tz * sa) * r) / H;
         maxHoriz = Math.max(maxHoriz, Math.hypot(vx, vz));
         bPos.push(vx, vy, vz);
-        bUv.push((k / segs) * 2, vy * H * 0.4);
+        bUv.push((k / segs) * uWrap, ndDist * 0.72);
       }
     }
+    const stride = segs + 1;
     for (let k = 0; k < segs; k++) {
-      const k2 = (k + 1) % segs;
-      const a = base + k, b = base + k2, c = base + segs + k, d = base + segs + k2;
+      const a = base + k, b = base + k + 1, c = base + stride + k, d = base + stride + k + 1;
       bIdx.push(a, c, b, b, c, d);
     }
   }
@@ -403,47 +418,130 @@ export function buildPlaykitGrownTreeVariantMeshes(
   };
   bark.normals = computeSmoothNormals(bark);
 
-  // 2) Build oriented crossed foliage clusters from grown `sk.leaves` with spherical crown normal transfer
+  // 2) Build bough-aligned 3D arched botanical fronds (conifers) or crossed arched leaf sprays (broadleaves)
+  //    with per-vertex baked Crown AO stored in `leaves.colors` (R=G=B=ao) + smooth crown normal transfer!
   const lPos: number[] = [];
+  const lNor: number[] = [];
   const lUv: number[] = [];
+  const lCol: number[] = [];
   const lIdx: number[] = [];
-  const step = Math.max(1, Math.floor(sk.leaves.length / maxLeafCards));
+  const step = Math.max(1, Math.floor(sk.leaves.length / Math.max(32, maxLeafCards)));
+  const isConifer = sp.growth === 'conifer' || /spruce|pine|redwood|cypress|cedar|fir/i.test(sp.id + ' ' + sp.name);
+  const archBend = sp.leaves.archBend ?? 0.17;
+  const crownCy = 0.5 + sp.trunk.crownBase * 0.28;
 
   for (let i = 0; i < sk.leaves.length; i += step) {
     const lf = sk.leaves[i];
-    const half = (lf.size * 0.65) / H;
+    const half = (lf.size * (isConifer ? 0.68 : 0.64)) / H;
     const cx = lf.x / H, cy = lf.y / H, cz = lf.z / H;
     maxHoriz = Math.max(maxHoriz, Math.hypot(cx, cz) + half);
+    const baseAo = lf.ao ?? Math.max(0.36, Math.min(1, 0.4 + 0.6 * Math.max(0, (cy - sp.trunk.crownBase) / Math.max(0.15, 1 - sp.trunk.crownBase))));
 
-    // Emit two crossed quads per cluster so canopies look volumetric from every camera angle
-    for (let q = 0; q < 2; q++) {
-      const ang = lf.roll + q * (Math.PI * 0.5);
-      const ca = Math.cos(ang) * half, sa = Math.sin(ang) * half;
-      const bV = lPos.length / 3;
-      lPos.push(
-        cx - ca, cy - half, cz - sa,
-        cx + ca, cy - half, cz + sa,
-        cx + ca, cy + half, cz + sa,
-        cx - ca, cy + half, cz - sa,
-      );
-      lUv.push(0, 0, 1, 0, 1, 1, 0, 1);
-      lIdx.push(bV, bV + 1, bV + 2, bV, bV + 2, bV + 3);
+    // Crown outward reference normal for soft volumetric canopy lighting
+    const crx = cx, cry = (cy - crownCy) * 0.65, crz = cz;
+    const crL = Math.hypot(crx, cry, crz) || 1;
+    const cnx = crx / crL, cny = cry / crL, cnz = crz / crL;
+
+    if (lf.dirX !== undefined && lf.dirY !== undefined && lf.dirZ !== undefined) {
+      // Bough-aligned 3D conifer needle spray: dihedral V-crossed arched pair when `cross-arch` so
+      // evergreen boughs read lush, feathery & full from eye-level, below, and above (never edge-on slits!)
+      const dl = Math.hypot(lf.dirX, lf.dirY, lf.dirZ) || 1;
+      const ayx = lf.dirX / dl, ayy = lf.dirY / dl, ayz = lf.dirZ / dl;
+      const rx0 = Math.abs(ayy) > 0.92 ? 1 : 0, ry0 = Math.abs(ayy) > 0.92 ? 0 : 1, rz0 = 0;
+      let axx = ry0 * ayz - rz0 * ayy, axy = rz0 * ayx - rx0 * ayz, axz = rx0 * ayy - ry0 * ayx;
+      const axL = Math.hypot(axx, axy, axz) || 1;
+      axx /= axL; axy /= axL; axz /= axL;
+      let azx = ayy * axz - ayz * axy, azy = ayz * axx - ayx * axz, azz = ayx * axy - ayy * axx;
+      if (azy < 0) { azx = -azx; azy = -azy; azz = -azz; axx = -axx; axy = -axy; axz = -axz; }
+      const bend = half * 2 * archBend;
+      const planes = sp.leaves.cardShape === 'cross-arch' ? 2 : 1;
+      for (let pi = 0; pi < planes; pi++) {
+        // Roll plane around shoot axis `ay` by ±38° when paired for full 3D bough thickness
+        const roll = planes === 2 ? (pi === 0 ? 0.66 : -0.66) : 0;
+        const cr = Math.cos(roll), sr = Math.sin(roll);
+        const pax = axx * cr + azx * sr, pay = axy * cr + azy * sr, paz = axz * cr + azz * sr;
+        const pzx = azx * cr - axx * sr, pzy = azy * cr - axy * sr, pzz = azz * cr - axz * sr;
+        const bV = lPos.length / 3;
+        for (let row = 0; row < 2; row++) {
+          const along = row === 0 ? -half * 0.25 : half * 1.75;
+          for (let col = 0; col < 3; col++) {
+            const sx = col - 1;
+            const ridge = (sx === 0 ? 0.52 : -0.42) * bend;
+            const tipBow = row === 1 ? -0.34 * bend : 0;
+            const vx = cx + pax * (sx * half * 0.92) + ayx * along + pzx * (ridge + tipBow);
+            const vy = Math.max(0.02, cy + pay * (sx * half * 0.92) + ayy * along + pzy * (ridge + tipBow));
+            const vz = cz + paz * (sx * half * 0.92) + ayz * along + pzz * (ridge + tipBow);
+            lPos.push(vx, vy, vz);
+            // Blend crown outward normal + upward sky-biased normal so undersides receive warm translucent fill
+            const nx = cnx * 0.45 + azx * 0.55 + pax * sx * 0.20;
+            const ny = cny * 0.45 + Math.max(0.35, azy) * 0.55 + pay * sx * 0.20;
+            const nz = cnz * 0.45 + azz * 0.55 + paz * sx * 0.20;
+            const nL = Math.hypot(nx, ny, nz) || 1;
+            lNor.push(nx / nL, ny / nL, nz / nL);
+            lUv.push(col * 0.5, row);
+            const ao = Math.max(0.36, Math.min(1, baseAo * (0.86 + 0.18 * row)));
+            lCol.push(ao, ao, ao);
+          }
+        }
+        lIdx.push(
+          bV + 0, bV + 3, bV + 1,
+          bV + 1, bV + 3, bV + 4,
+          bV + 1, bV + 4, bV + 2,
+          bV + 2, bV + 4, bV + 5,
+        );
+      }
+    } else {
+      // Crossed gently arched 3D broadleaf sprays (2 intersecting arched 6-vert fronds)
+      const bend = half * 1.8 * archBend;
+      for (let q = 0; q < 2; q++) {
+        const ang = lf.roll + q * (Math.PI * 0.5);
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        // Perpendicular outward arch axis
+        const px = -sa, pz = ca;
+        const bV = lPos.length / 3;
+        for (let row = 0; row < 2; row++) {
+          const yy = row === 0 ? -half : half;
+          for (let col = 0; col < 3; col++) {
+            const sx = col - 1;
+            const cup = (sx === 0 ? 0.5 : -0.4) * bend;
+            lPos.push(
+              cx + ca * (sx * half) + px * cup,
+              Math.max(0.02, cy + yy + (row === 1 ? -0.18 * bend : 0)),
+              cz + sa * (sx * half) + pz * cup,
+            );
+            const nx = cnx * entry.normalBlend + px * (1 - entry.normalBlend) + ca * sx * 0.2;
+            const ny = cny * entry.normalBlend + 0.35 * (1 - entry.normalBlend);
+            const nz = cnz * entry.normalBlend + pz * (1 - entry.normalBlend) + sa * sx * 0.2;
+            const nL = Math.hypot(nx, ny, nz) || 1;
+            lNor.push(nx / nL, ny / nL, nz / nL);
+            lUv.push(col * 0.5, row);
+            const ao = Math.max(0.32, Math.min(1, baseAo * (0.88 + 0.16 * row)));
+            lCol.push(ao, ao, ao);
+          }
+        }
+        lIdx.push(
+          bV + 0, bV + 3, bV + 1,
+          bV + 1, bV + 3, bV + 4,
+          bV + 1, bV + 4, bV + 2,
+          bV + 2, bV + 4, bV + 5,
+        );
+      }
     }
   }
 
   const leaves: IndexedTriMesh = {
     positions: new Float32Array(lPos),
+    normals: new Float32Array(lNor),
     uvs: new Float32Array(lUv),
+    colors: new Float32Array(lCol),
     indices: new Uint32Array(lIdx),
   };
-  leaves.normals = computeSmoothNormals(leaves);
-  applyCrownNormalTransfer(leaves, [0, 0.68, 0], 0, entry.normalBlend);
 
-  const conifer = /spruce|pine|redwood|cypress|cedar/i.test(sp.id + ' ' + sp.name);
+  const conifer = isConifer;
   const barkType: 'pine' | 'oak' | 'birch' =
     conifer ? 'pine' : /birch|aspen/i.test(sp.id + ' ' + sp.name) ? 'birch' : 'oak';
   const leafType: 'pine' | 'oak' | 'ash' | 'aspen' =
-    conifer ? 'pine' : /birch|aspen|maple/i.test(sp.id + ' ' + sp.name) ? 'aspen' : 'oak';
+    conifer ? 'pine' : /birch|aspen|maple/i.test(sp.id + ' ' + sp.name) ? 'aspen' : /ash/i.test(sp.id + ' ' + sp.name) ? 'ash' : 'oak';
 
   return {
     speciesId: sp.id,

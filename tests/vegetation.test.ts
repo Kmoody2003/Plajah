@@ -103,3 +103,65 @@ test('fungi species are valid and grow deterministically with caps, gills and sa
   const bulb = CYBER_FOREST_FUNGI.find((s) => s.cap.bulb > 0)!;
   assert.ok(capProfile(bulb, 1)[1] < 0 && capProfile(bulb, 1)[0] < capProfile(bulb, 0.75)[0]);
 });
+
+test('photoreal botanical forest catalog validates and conifer whorl grower produces tiered boughs with baked AO', async () => {
+  const { validateGrass, validatePlant } = await import('../services/vegetation/species');
+  const {
+    PHOTOREAL_FOREST_TREES,
+    PHOTOREAL_CONIFERS,
+    PHOTOREAL_UNDERSTORY_GRASS,
+    PHOTOREAL_UNDERSTORY_PLANTS,
+    PNW_DOUGLAS_FIR,
+  } = await import('../services/vegetation/catalog/photorealForest');
+  const { buildPlaykitGrownTreeVariantMeshes } = await import('../playkit/world/architecturalForms');
+
+  for (const sp of PHOTOREAL_FOREST_TREES) assert.deepEqual(validateSpecies(sp), [], sp.id);
+  for (const gr of PHOTOREAL_UNDERSTORY_GRASS) assert.deepEqual(validateGrass(gr), [], gr.id);
+  for (const pl of PHOTOREAL_UNDERSTORY_PLANTS) assert.deepEqual(validatePlant(pl), [], pl.id);
+
+  // Conifer whorl determinism, pipe-model monotonicity, bough-aligned fronds & baked crown AO
+  for (const sp of PHOTOREAL_CONIFERS) {
+    const a = growTree(sp, 42, { scale: 1 });
+    const b = growTree(sp, 42, { scale: 1 });
+    assert.equal(a.nodes.length, b.nodes.length, `${sp.id} node count deterministic`);
+    assert.equal(a.leaves.length, b.leaves.length, `${sp.id} leaf count deterministic`);
+    assert.ok(a.nodes.length > 180, `${sp.id} grew ${a.nodes.length} nodes`);
+    assert.ok(a.leaves.length > 180, `${sp.id} grew ${a.leaves.length} fronds`);
+    assert.ok(Math.abs(a.nodes[0].radius - sp.trunk.radius) < 1e-6, `${sp.id} base trunk radius`);
+    for (const n of a.nodes) {
+      if (n.parent >= 0 && !n.root) assert.ok(n.radius <= a.nodes[n.parent].radius + 1e-9, `${sp.id} monotonic radius`);
+    }
+    // Conifer fronds carry bough alignment vectors and baked crown AO in [0.28, 1]
+    assert.ok(a.leaves.every((lf) => lf.dirX !== undefined && lf.ao !== undefined && lf.ao >= 0.28 && lf.ao <= 1.0), `${sp.id} frond dir & AO`);
+  }
+
+  // Arched 3D botanical frond geometry emitted by renderer-agnostic Playkit builder
+  const firMesh = buildPlaykitGrownTreeVariantMeshes(PNW_DOUGLAS_FIR.id, 107, 200);
+  assert.ok(firMesh && firMesh.conifer);
+  assert.ok(firMesh.bark.positions.every(Number.isFinite) && firMesh.leaves.positions.every(Number.isFinite));
+  assert.ok(firMesh.leaves.colors && firMesh.leaves.colors.length === firMesh.leaves.positions.length, 'baked vertex crown AO colors');
+  // 6 vertices / 4 triangles per arched conifer frond
+  assert.equal(firMesh.leaves.positions.length % 18, 0, '6 vertices per arched conifer frond');
+  assert.equal(firMesh.leaves.indices.length % 12, 0, '4 triangles (12 indices) per arched conifer frond');
+});
+
+test('Playkit tight directional shadow frustum biases forward and snaps stably onto sun-space texels', async () => {
+  const { computeTightDirectionalShadowFrustum } = await import('../playkit/render/csmShadows');
+  const base = {
+    focusX: 100, focusY: 12, focusZ: -200,
+    sunDirX: -0.48, sunDirY: 0.74, sunDirZ: -0.46,
+    camFwdX: 0, camFwdZ: -1,
+    halfExtent: 78, mapRes: 1536, forwardBias: 0.42,
+  };
+  const fr = computeTightDirectionalShadowFrustum(base);
+  // Forward coverage exceeds halfExtent by forwardBias (~110 m ahead of camera!)
+  assert.ok(fr.forwardCoverageM > 108 && fr.forwardCoverageM < 114, `forwardCoverageM=${fr.forwardCoverageM}`);
+  assert.ok(fr.targetZ < base.focusZ - 25, 'target shifted forward along -Z camera heading');
+  assert.ok(fr.texelSizeM > 0.09 && fr.texelSizeM < 0.11, `texelSizeM=${fr.texelSizeM}`);
+  assert.ok(fr.normalBias >= 0.14 && fr.normalBias <= 0.35, `normalBias=${fr.normalBias}`);
+  assert.ok(fr.bias < 0 && fr.bias > -0.001, `bias=${fr.bias}`);
+
+  // Sub-texel jitter perpendicular to sun should snap to the exact same light-space target (zero shadow crawl)
+  const fr2 = computeTightDirectionalShadowFrustum({ ...base, focusX: 100.01, focusZ: -200.01 });
+  assert.ok(Math.hypot(fr2.targetX - fr.targetX, fr2.targetY - fr.targetY, fr2.targetZ - fr.targetZ) < 0.05);
+});

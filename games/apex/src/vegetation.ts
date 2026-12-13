@@ -449,14 +449,16 @@ export class Vegetation {
     const tallVergeGeo = buildCurvedBladeClusterGeo(5, 3);
     const cropStalkGeo = buildCurvedBladeClusterGeo(5, 3);
     const grassCol = (x: number, z: number, s: Sample, dry: number): [number, number, number] => {
-      // Rich living Michigan chlorophyll palette (deep woodland emerald -> warm sunlit meadow olive -> sandy dune fescue)
-      const m1 = vnoise(x / 85, z / 85, 41);
-      const m2 = vnoise(x / 23, z / 23, 42);
+      // Photographic Pacific-NW / Great-Lakes ground cover palette: muted woodland olive + sunlit dry straw/ochre patches + sandy dune fescue
+      const m1 = vnoise(x / 68, z / 68, 41);
+      const m2 = vnoise(x / 19, z / 19, 42);
+      const dryPatch = Math.max(0, Math.min(1, (vnoise(x / 34, z / 34, 43) - 0.42) * 1.9));
       const coastSand = Math.min(1, s.sand * 1.4);
-      const k = 0.74 + m2 * 0.26;
-      const r = (0.14 + m1 * 0.11 + dry * 0.22 + coastSand * 0.22) * k;
-      const g = (0.34 + m1 * 0.14 + dry * 0.08 + coastSand * 0.07) * k;
-      const b = (0.07 + m2 * 0.05 + coastSand * 0.04) * k;
+      const dTot = Math.min(1, dry + dryPatch * 0.42);
+      const k = 0.72 + m2 * 0.28;
+      const r = (0.15 + m1 * 0.10 + dTot * 0.26 + coastSand * 0.20) * k;
+      const g = (0.27 + m1 * 0.11 + dTot * 0.14 + coastSand * 0.08) * k;
+      const b = (0.07 + m2 * 0.04 + dTot * 0.04 + coastSand * 0.04) * k;
       return [Math.min(1, r), Math.min(1, g), Math.min(1, b)];
     };
     const isPopulatedZone = (x: number, z: number): boolean => {

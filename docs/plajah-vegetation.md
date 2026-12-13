@@ -215,6 +215,22 @@ with our wind and impostors, and variants come from the seed. Scans can also sta
   `trees/foliageCards.ts`, with the kit's LCG inlined so trees grow exactly as before (both games build; not yet
   checked in a browser). Still to migrate: Era Clash forest/grass/undergrowth (needs realistic species + seasons),
   Ravencrest forest + cloth wind, Plajah Motorsport Apex scatter/grass (other lanes active there), Museion's TreeGrower, Kith.
+- **2026-12-13 photoreal botanical upgrade & platform sun shadows** — `playkit/render/csmShadows.ts`: unified
+  `PlaykitSunShadowController` with NaN-safe WebGPU 2-cascade `PlaykitCSMShadowNode` (guards Cascade-0 zero-margin divide,
+  `2048²` hero + `1024²` mid, far-cascade stagger) and forward-biased texel-snapped tight directional frustums for Intel Arc
+  iGPUs & mobile TBDR (`~70%` ahead of camera). `services/vegetation/`: added `growth: 'conifer'` tiered horizontal/drooping
+  whorl grower + baked per-leaf crown AO (`trees/grow.ts`), bough-aligned 6-vert 3D arched & cross-arched botanical fronds
+  (`trees/mesh.ts`, `playkit/world/architecturalForms.ts`), alpha-dilated Botanical PBR synthesizer (`materials/botanicalPbr.ts`:
+  RGB edge bleed + tangent normal + waxy cuticle roughness), contrast-calibrated foliage TSL shader + early-Z depth prepass
+  (`trees/material.ts`, `trees/forest.ts`), dynamic 24h relightable albedo+normal hemi-octahedral impostors (`lod/impostor.ts`),
+  and `catalog/photorealForest.ts` (`PNW_DOUGLAS_FIR`, `NORDIC_SPRUCE`, `WESTERN_CEDAR`, `GREAT_LAKES_OAK`, `SILVER_BIRCH`,
+  `FOREST_ASH` + dry-fescue/olive understory). Wired into **Apex** (`region.ts`, `ezforest.ts`, `tsl/worldTsl.ts`,
+  `vegetation.ts`) on top of Claude's lookdev/haze/Lumina work: near-corridor trees now cast alpha-tested shadows using
+  player-camera `fU.uCam` LOD fade (never discarded in shadow pass), WebGPU leaves receive derived normal + roughness +
+  alpha-dilated maps, conifers use dihedral V-crossed 3D arched bough sprays with clean branch-start collars (no trunk
+  flanges) and calibrated pre-colored scan tints, and unshadowed emissive wash is stripped so shaded canopies hold deep
+  daylight contrast. Verified in headless Intel Xe-LPG WebGPU Chrome (`10.16 cm/texel`, `111 m` forward shadow coverage,
+  steady-state `50.1 ms` golden-hour forest road frame with zero WebGPU/JS errors).
 
 ## Stopgap in the meantime
 Superseded 2026-11-20: Elderwood's forest is grown by the service; the image-to-3D tree GLBs are no longer loaded.
