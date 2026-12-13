@@ -38,6 +38,7 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
   return (m: PartMaterial): THREE.Material => {
     const ov = o.override?.(m);
     if (ov) return ov;
+    if (m.id === 'b_shop_interior') return shopInterior(m);
     const set = m.texture?.set as MaterialId | undefined, mm = set ? maps.get(set) : undefined;
     if (!mm) {
       const mat = new THREE.MeshStandardNodeMaterial({ color: m.color, roughness: m.roughness, metalness: m.metalness });
@@ -58,15 +59,42 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
       const cell: N = floor(positionWorld.div(vec3(1.7, 3.6, 1.7)));
       const h: N = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))).mul(43758.5453));
       const h2: N = fract(h.mul(7.31));
-      const room: N = mix(color(0x0f1418), color(0x3a3833), pow(h, float(2.2)));
+      const room: N = mix(color(0x1a2329), color(0x4a463f), pow(h, float(2.2)));
       const blinds: N = mix(room, color(0x9c968a), smoothstep(float(0.82), float(0.9), h2).mul(smoothstep(float(0.35), float(0.55), fract(positionWorld.y.div(3.6)))));
       mat.colorNode = blinds.mul((mat.colorNode as N).mul(6).clamp(0.6, 1.2));
+      // about one office in eight has its lights on (reads by day through the reflection, and at night)
+      const lit: N = smoothstep(float(0.86), float(0.9), fract(h.mul(3.71)));
+      mat.emissiveNode = color(0xfff1d6).mul(lit.mul(0.35));
       mat.roughnessNode = float(0.06);
       mat.metalnessNode = float(0);
     }
     mat.name = m.id;
     return mat;
   };
+}
+
+/**
+ * A lit shop behind its window, drawn on the back panel: a bright ceiling band (strip lights), shelving rows with goods
+ * of varied colour, a darker floor, and a different light level and tint for each shop (hashed from its position).
+ * Emissive, so it reads in daylight through the glass and glows at night.
+ */
+function shopInterior(m: PartMaterial): THREE.Material {
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.9, metalness: 0 });
+  const pw: N = positionWorld;
+  const cell: N = floor(pw.xz.div(4.5));
+  const h: N = fract(sin(dot(cell, vec2(12.9898, 78.233))).mul(43758.5453));
+  const y: N = fract(pw.y.div(4.2));                       // height within the shop storey (ground floors ~4–5 m)
+  const along: N = pw.x.add(pw.z);
+  const ceiling: N = smoothstep(float(0.62), float(0.7), y);
+  const shelf: N = smoothstep(float(0.45), float(0.5), fract(y.mul(5))).mul(smoothstep(float(0.1), float(0.25), y)).mul(float(1).sub(ceiling));
+  const goods: N = fract(sin(floor(along.mul(3.1)).add(floor(y.mul(5))).mul(91.7).add(h.mul(13))).mul(43758.5453));
+  const goodsC: N = mix(color(0x6b4f3a), mix(color(0x3f5a6e), color(0xa8893f), goods), goods.mul(1.3).clamp(0, 1));
+  const base: N = mix(color(m.color), goodsC, shelf.mul(0.8));
+  const lightLevel: N = mix(float(0.35), float(1.1), h);
+  mat.colorNode = base;
+  mat.emissiveNode = mix(base.mul(0.9), color(m.emissive ?? 0xffd9a8).mul(1.4), ceiling).mul(lightLevel).mul(m.emissiveIntensity ?? 0.9);
+  mat.name = m.id;
+  return mat;
 }
 
 /** Load the sets and build the THREE.LOD for a part with tiled materials (shared across parts). */

@@ -58,6 +58,8 @@ export interface TreeSpecies {
     atlas: string; cells: [number, number];
     /** Cards per twig tip, card size (metres) and ±jitter. */
     perTip: number; size: number; sizeJitter: number;
+    /** 0–1: share of inner crown branches that also carry a cluster (dense street and park crowns); default none. */
+    inner?: number;
     /** Hanging strands (willow): cards hang down from the tips instead of facing out. */
     hang?: boolean;
     /** Colour multiplier, light-through colour, and the glow from the art (bioluminescent species). */

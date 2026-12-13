@@ -272,14 +272,14 @@ async function showBlock() {
   const S = Object.fromEntries(IRONPORT_SHEETS.map((s) => [s.id, s.recipe]));
   // north side faces the street (-Z), south side faces +Z; widths pack lot by lot with party walls between
   const northSide: PartRecipe[] = [
-    S['b35-woodward-row'],
-    variant(S['b35-woodward-row'], 41, { wall: 'brick_buff', width: 22, floors: 5, awning: 'navy', cornice: 'classic', party: 'both' }),
-    S['g07-mixed-use'],
-    variant(S['g02-brick-office'], 3, { width: 36, floors: 8, party: 'left' }),
+    variant(S['b35-woodward-row'], 1, { rooftop: 'water_tank' }),
+    variant(S['b35-woodward-row'], 41, { wall: 'brick_buff', width: 22, floors: 5, awning: 'navy', cornice: 'classic', party: 'both', rooftop: 'chimneys' }),
+    variant(S['g07-mixed-use'], 2, { rooftop: 'penthouse' }),
+    variant(S['g02-brick-office'], 3, { width: 36, floors: 8, party: 'left', rooftop: 'water_tank' }),
   ];
   const southSide: PartRecipe[] = [
     S['g10-corner-office'],
-    variant(S['b35-woodward-row'], 42, { wall: 'stucco', width: 18, floors: 3, awning: 'red', cornice: 'simple', window: 'single', party: 'both', piers: false }),
+    variant(S['b35-woodward-row'], 42, { wall: 'stucco', width: 18, floors: 3, awning: 'red', cornice: 'simple', window: 'single', party: 'both', piers: false, rooftop: 'chimneys' }),
     variant(S['g07-mixed-use'], 8, { wall: 'curtain', floors: 9, base: 'lobby', balconies: 'none', width: 30, party: 'both' }),
     variant(S['b35-woodward-row'], 43, { wall: 'brick_brown', width: 26, floors: 4, awning: 'charcoal', party: 'right' }),
   ];

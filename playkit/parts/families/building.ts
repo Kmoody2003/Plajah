@@ -12,7 +12,7 @@
 // LODs (the generator runs again at detail 1 / 0.5 / 0.25): 0.5 drops frames, rails, lintels, brackets and plant;
 // 0.25 is the core box with glass panes laid on it and a box cornice. The baked facade impostor (playkit/parts/
 // facadeImpostor.ts) takes over past that.
-import { loft, piece, type Shell } from '../mesh';
+import { lathe, loft, piece, place, type Shell } from '../mesh';
 import type { CollisionShape, GenContext, PartFamily, Piece, Socket, V2, V3 } from '../types';
 import { num, str } from './common';
 
@@ -83,6 +83,7 @@ export const BUILDING: PartFamily = {
     { key: 'party', label: 'Party walls (no windows)', kind: 'choice', options: ['none', 'left', 'right', 'both'], def: 'none' },
     { key: 'balconies', label: 'Balconies', kind: 'choice', options: ['none', 'bays', 'continuous'], def: 'none' },
     { key: 'plant', label: 'Rooftop plant', kind: 'bool', def: true },
+    { key: 'rooftop', label: 'Roofline', kind: 'choice', options: ['flat', 'water_tank', 'chimneys', 'penthouse'], def: 'flat' },
   ],
   name: (p) => `${{ brick_red: 'Red brick', brick_buff: 'Buff brick', brick_brown: 'Brown brick', limestone: 'Limestone', stucco: 'Stucco', concrete: 'Concrete', metal_panel: 'Metal-clad', curtain: 'Glass' }[str(p, 'wall')] ?? 'Building'} ${str(p, 'base') === 'storefront' ? 'retail block' : 'building'}, ${num(p, 'floors')} floors`,
   generate: generateBuilding,
@@ -97,7 +98,7 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
   const glassMat = 'b_glass', shopMat = 'b_shopfront', roofMat = 'b_roof';
   const detail = ctx.detail, full = detail >= 1, mid = detail >= 0.5;
   const pieces: Piece[] = [];
-  const add = (name: string, mat: string, sh: Shell | Shell[], minor = false) => { for (const s of Array.isArray(sh) ? sh : [sh]) pieces.push(piece(name, mat, s, { minor })); };
+  const add = (name: string, mat: string, sh: Shell | Shell[], minor = false, asym = false) => { for (const s of Array.isArray(sh) ? sh : [sh]) pieces.push(piece(name, mat, s, { minor, asym })); };
 
   const corniceKind = str(p, 'cornice');
   const corH = CORNICE_H[corniceKind] ?? 0;
@@ -144,7 +145,9 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
     const L = f.len;
     const ws = f.windows ? openings(f, p, ctx) : [];
     // ── upper floors ──
-    if (!f.windows) {
+    if (top - gh < 0.05) {
+      // one storey: the base is the whole facade, nothing above it
+    } else if (!f.windows) {
       add('wall', wallMat, fbox(f, 0, L, gh, top, -depthWall, 0));
     } else if (curtain) {
       curtainWall(f, ws, p, ctx, add, depthWall, recess);
@@ -174,7 +177,7 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
     }
   }
   // corner piers close the cladding where two faces meet (their reveals would otherwise show the core)
-  for (const [x, z] of [[hw, hd], [hw, -hd], [-hw, -hd], [-hw, hd]] as [number, number][]) {
+  if (top - gh >= 0.05) for (const [x, z] of [[hw, hd], [hw, -hd], [-hw, -hd], [-hw, hd]] as [number, number][]) {
     const sx = Math.sign(x), sz = Math.sign(z);
     add('corner', wallMat, box([x - sx * depthWall, gh, z - sz * depthWall], [x, top, z]));
   }
@@ -191,7 +194,56 @@ function generateBuilding(p: Record<string, number | string | boolean>, ctx: Gen
     const bx = -hw + depthWall + 1 + ctx.rand() * Math.max(0.1, W - 2 * depthWall - 5), bz = -hd + depthWall + 0.8;
     add('bulkhead', wallMat, box([bx, top + corH + 0.05, bz], [bx + 3, top + corH + 2.6, bz + 2.4]), true);
   }
-  return finishOut(pieces, W, D, H);
+  const roofTop = rooftop(p, ctx, add, { W, D, top, corH, depthWall, wallMat, trimMat, glassMat, frameMat, full });
+  return finishOut(pieces, W, D, Math.max(H, roofTop));
+}
+
+/**
+ * The roofline that makes a skyline read as a city: a timber water tank on a steel stand (the Ironport / Detroit
+ * look), brick chimney stacks with caps, or a set-back penthouse storey. Returns the highest point built.
+ */
+function rooftop(p: Record<string, number | string | boolean>, ctx: GenContext, add: (name: string, mat: string, sh: Shell | Shell[], minor?: boolean, asym?: boolean) => void,
+  g: { W: number; D: number; top: number; corH: number; depthWall: number; wallMat: string; trimMat: string; glassMat: string; frameMat: string; full: boolean }): number {
+  const kind = str(p, 'rooftop'), y0 = g.top + g.corH + 0.05;
+  const iw = g.W / 2 - g.depthWall - 0.6, id = g.D / 2 - g.depthWall - 0.6;
+  if (kind === 'water_tank' && iw > 2.5 && id > 2.5) {
+    const r = Math.min(2.4, iw * 0.4, id * 0.4), x = (ctx.rand() - 0.5) * (iw - r) * 1.2, z = -(id - r) * (0.3 + ctx.rand() * 0.5);
+    const legH = 3.2, tankH = r * 2.1, segs = g.full ? 20 : 10;
+    for (const [lx, lz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const ox = x + lx * r * 0.72, oz = z + lz * r * 0.72;
+      add('tank-leg', 'b_metal_dark', box([ox - 0.12, y0, oz - 0.12], [ox + 0.12, y0 + legH, oz + 0.12]), true, true);
+    }
+    add('tank-deck', 'b_metal_dark', box([x - r * 0.95, y0 + legH - 0.18, z - r * 0.95], [x + r * 0.95, y0 + legH, z + r * 0.95]), true, true);
+    // staves slightly bellied, iron hoops proud of them, a conical cap with a finial
+    const prof: V2[] = [[0, 0], [r * 0.96, 0], [r, tankH * 0.5], [r * 0.96, tankH], [0, tankH]];
+    add('tank', 'b_tank_wood', place(lathe(prof, segs), { t: [x, y0 + legH, z] }), true, true);
+    if (g.full) for (const h of [0.18, 0.45, 0.72]) add('tank-hoop', 'b_metal_dark', place(lathe([[0, 0], [r + 0.04, 0], [r + 0.04, 0.08], [0, 0.08]], segs), { t: [x, y0 + legH + tankH * h, z] }), true, true);
+    add('tank-cap', 'b_metal_dark', place(lathe([[0, 0], [r * 1.06, 0], [0.08, r * 0.75], [0, r * 0.8]], segs), { t: [x, y0 + legH + tankH, z] }), true, true);
+    return y0 + legH + tankH + r * 0.8;
+  }
+  if (kind === 'chimneys') {
+    const n = 2 + Math.floor(ctx.rand() * 3);
+    let hi = y0;
+    for (let i = 0; i < n; i++) {
+      const w = 0.7 + ctx.rand() * 0.5, d = 0.6 + ctx.rand() * 0.4, h = 1.6 + ctx.rand() * 1.6;
+      const x = (ctx.rand() < 0.5 ? -1 : 1) * (iw - w) * (0.4 + ctx.rand() * 0.6), z = (ctx.rand() - 0.5) * (id - d) * 1.8;
+      add('chimney', g.wallMat === 'b_spandrel' ? 'b_brick_brown' : g.wallMat, box([x - w / 2, y0 - 0.6, z - d / 2], [x + w / 2, y0 + h, z + d / 2]), true, true);
+      add('chimney-cap', g.trimMat, box([x - w / 2 - 0.08, y0 + h, z - d / 2 - 0.08], [x + w / 2 + 0.08, y0 + h + 0.14, z + d / 2 + 0.08]), true, true);
+      hi = Math.max(hi, y0 + h + 0.14);
+    }
+    return hi;
+  }
+  if (kind === 'penthouse' && iw > 4 && id > 4) {
+    // one storey set back ~3 m from the street, glazed to the front, with its own coping
+    const set = Math.min(3, id * 0.35), pw = iw * 0.8, ph = 3.3, zf = id - set, zb = -id + 0.4;
+    add('penthouse', g.wallMat === 'b_spandrel' ? 'b_metal_panel' : g.wallMat, box([-pw, y0, zb], [pw, y0 + ph, zf - 0.12]));
+    add('penthouse-glass', g.glassMat, box([-pw + 0.3, y0 + 0.4, zf - 0.16], [pw - 0.3, y0 + ph - 0.4, zf]));
+    const n = Math.max(2, Math.round((pw * 2) / 1.6));
+    if (g.full) for (let i = 0; i <= n; i++) { const xx = -pw + 0.3 + (2 * pw - 0.6) * (i / n); add('penthouse-mullion', g.frameMat, box([xx - 0.04, y0 + 0.4, zf - 0.05], [xx + 0.04, y0 + ph - 0.4, zf + 0.04]), true); }
+    add('penthouse-coping', g.trimMat, box([-pw - 0.15, y0 + ph, zb - 0.15], [pw + 0.15, y0 + ph + 0.2, zf + 0.15]));
+    return y0 + ph + 0.2;
+  }
+  return 0;
 }
 
 function finishOut(pieces: Piece[], W: number, D: number, H: number) {
@@ -238,7 +290,7 @@ function openings(f: Face, p: Record<string, number | string | boolean>, _ctx: G
   return out;
 }
 
-type Add = (name: string, mat: string, sh: Shell | Shell[], minor?: boolean) => void;
+type Add = (name: string, mat: string, sh: Shell | Shell[], minor?: boolean, asym?: boolean) => void;
 
 /** Punched openings in masonry/stucco: tall piers per gap, spandrels per floor gap, glass, frames, sills, lintels. */
 function punched(f: Face, ws: [number, number][], p: Record<string, number | string | boolean>, ctx: GenContext, add: Add, dw: number, recess: number, frameMat: string, trimMat: string, wallMat: string) {
@@ -382,7 +434,17 @@ function base(f: Face, p: Record<string, number | string | boolean>, ctx: GenCon
     add('fascia', shopMat, fbox(f, s0, s1, signBot, signTop, -dw, 0.02));
     add('bulkhead', shopMat, fbox(f, s0, s1, 0, bulk, -dw, -setback + 0.06));
     add('shop-glass', glassMat, fbox(f, s0, s1, bulk, glassTop, -setback - 0.02, -setback));
-    add('shop-back', shopMat, fbox(f, s0, s1, bulk, signBot, -dw, -setback - 0.02));
+    add('shop-back', 'b_shop_interior', fbox(f, s0, s1, bulk, signBot, -dw, -setback - 0.02));
+    // the shop's sign: block lettering on the fascia, a different length and spacing for every shop
+    if (ctx.detail >= 0.5 && s1 - s0 > 1.6) {
+      const n = 3 + Math.floor(ctx.rand() * Math.min(7, (s1 - s0) / 0.5)), lw = 0.2 + ctx.rand() * 0.1, gap = lw * 0.35;
+      const span = n * lw + (n - 1) * gap, c = (s0 + s1) / 2 + (ctx.rand() - 0.5) * Math.max(0, s1 - s0 - span - 0.6) * 0.5;
+      const y0 = signBot + fascia * 0.24, y1 = signTop - fascia * 0.24;
+      for (let k = 0; k < n; k++) {
+        const x0 = c - span / 2 + k * (lw + gap), tall = ctx.rand() < 0.2 ? 0.08 : 0;
+        add('sign-letter', 'b_sash_white', fbox(f, x0, x0 + lw * (0.75 + ctx.rand() * 0.25), y0 - tall, y1 + tall, 0.02, 0.06), true, true);
+      }
+    }
     add('transom-head', shopMat, fbox(f, s0, s1, glassTop, signBot, -dw, -setback + 0.05));
     if (ctx.detail >= 0.5) {
       // frame, transom bar, and a door at one end (alternating) with its own frame

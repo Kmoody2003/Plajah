@@ -66,6 +66,8 @@ function recipeFor(width: number, depth: number, h: number, seed: number): PartR
     base = S['g02-brick-office'];
     over = { wall: pick(['brick_red', 'brick_brown', 'limestone', 'brick_buff'], 8), window: pick(['paired', 'triple', 'tall'], 9) };
   }
+  over.rooftop = floors <= 5 ? pick(['water_tank', 'chimneys', 'flat', 'water_tank', 'chimneys'], 11)
+    : floors <= 12 ? pick(['water_tank', 'penthouse', 'flat'], 12) : pick(['penthouse', 'flat', 'water_tank'], 13);
   // sizes snap to whole metres and floors so buildings of the same size share one build
   return { family: base.family, seed: Math.floor(r(10) * 4) + 1, params: { ...base.params, ...over, width: Math.max(8, Math.round(width)), depth: Math.max(8, Math.round(depth)), floors, party: 'none' } as PartRecipe['params'] };
 }

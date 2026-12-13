@@ -25,7 +25,7 @@ export const URBAN_LINDEN: TreeSpecies = {
     profile: [{ y: 0.28, r: 0.08 }, { y: 0.38, r: 0.22 }, { y: 0.5, r: 0.3 }, { y: 0.62, r: 0.32 }, { y: 0.74, r: 0.29 }, { y: 0.85, r: 0.22 }, { y: 0.94, r: 0.12 }, { y: 1, r: 0.03 }],
     depthScale: 1, attractors: 1300, kill: 0.55, influence: 2.8, step: 0.42, gravitropism: 0.18, limbs: 4,
   },
-  leaves: { atlas: LEAF, cells: [4, 4], perTip: 3, size: 0.95, sizeJitter: 0.3, tint: 0xffffff, transmission: 0xa8c84a },
+  leaves: { atlas: LEAF, cells: [4, 4], perTip: 4, inner: 0.55, size: 1.0, sizeJitter: 0.3, tint: 0xffffff, transmission: 0xa8c84a },
   bark: { map: BARK, normal: BARK_N, tint: 0xf2ece2 },
   ...common,
 };
@@ -37,7 +37,7 @@ export const PARK_ROUND: TreeSpecies = {
     profile: [{ y: 0.24, r: 0.1 }, { y: 0.34, r: 0.3 }, { y: 0.46, r: 0.4 }, { y: 0.6, r: 0.43 }, { y: 0.74, r: 0.39 }, { y: 0.86, r: 0.29 }, { y: 0.95, r: 0.15 }, { y: 1, r: 0.04 }],
     depthScale: 0.95, attractors: 1700, kill: 0.6, influence: 3.1, step: 0.48, gravitropism: 0.12, limbs: 5,
   },
-  leaves: { atlas: LEAF, cells: [4, 4], perTip: 3, size: 1.05, sizeJitter: 0.32, tint: 0xf2f6ea, transmission: 0x9cc040 },
+  leaves: { atlas: LEAF, cells: [4, 4], perTip: 4, inner: 0.6, size: 1.1, sizeJitter: 0.32, tint: 0xf2f6ea, transmission: 0x9cc040 },
   bark: { map: BARK, normal: BARK_N, tint: 0xf2ece2 },
   ...common,
 };
@@ -49,7 +49,7 @@ export const STREET_COLUMNAR: TreeSpecies = {
     profile: [{ y: 0.2, r: 0.06 }, { y: 0.3, r: 0.15 }, { y: 0.45, r: 0.19 }, { y: 0.62, r: 0.2 }, { y: 0.78, r: 0.17 }, { y: 0.9, r: 0.11 }, { y: 1, r: 0.03 }],
     depthScale: 1, attractors: 900, kill: 0.5, influence: 2.4, step: 0.38, gravitropism: 0.35, limbs: 3,
   },
-  leaves: { atlas: LEAF, cells: [4, 4], perTip: 3, size: 0.85, sizeJitter: 0.25, tint: 0xe8f0dc, transmission: 0xa0c050 },
+  leaves: { atlas: LEAF, cells: [4, 4], perTip: 4, inner: 0.5, size: 0.9, sizeJitter: 0.25, tint: 0xe8f0dc, transmission: 0xa0c050 },
   bark: { map: BARK, normal: BARK_N, tint: 0xf2ece2 },
   ...common,
 };
