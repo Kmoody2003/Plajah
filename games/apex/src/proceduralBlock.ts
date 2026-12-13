@@ -15,6 +15,7 @@ import { bakeProbes, type ProbeBox } from '../../../playkit/lighting/probeBake';
 import type { PartRecipe } from '../../../playkit/parts/types';
 import { Forest, type TreeSpot } from '../../../services/vegetation/trees/forest';
 import { syncLeafLight } from '../../../services/vegetation/trees/material';
+import { setGlassSky } from '../../../playkit/parts/architecture';
 import { URBAN_TREES, prepareUrbanTrees } from '../../../services/vegetation/catalog/urban';
 
 export interface BlockItem { kind: 'hero' | 'generic'; slug: string; x: number; z: number; rotY: number; w: number; d: number; h: number; bx?: number; bz?: number }
@@ -230,7 +231,7 @@ export async function buildProceduralBlock(o: {
     update(camera, dt, sun) {
       block.update(camera.position);
       forest?.update(camera, dt);
-      if (sun) syncLeafLight(sun);
+      if (sun) { syncLeafLight(sun); setGlassSky(0.65 * Math.min(1, Math.max(0.04, sun.intensity / 4.25))); }      // glass stops mirroring a noon sky at dusk
     },
     dispose() { block.dispose(); forest?.group.removeFromParent(); },
   };

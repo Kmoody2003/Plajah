@@ -181,6 +181,30 @@ than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near,
   - `?scans=0` compares against the code-made sets.
   - Scans are decoded from the HTTP-cached WebPs rather than kept in IndexedDB.
 
+**Photo leaves** (`scripts/materials-ingest-leaves.mjs`):
+- The `leaf` atlas keeps its 4×4 twig-spray layout but is now built from real leaves: ambientCG CC0 LeafSet024
+  (ovate) and LeafSet001 (heart-shaped).
+- Each leaf is cut out of the set's mask and placed alternately along a twig, with its normal turned with it.
+- The cut-out is its own `leaf.mask.webp`, so the transparent areas keep the leaf colour and mipmaps don't get
+  dark halos.
+- An atlas loads at its full size (2048 px; 1024 on low).
+
+**Glass:**
+- Office glass mirrors the sky in the shader: the view ray is reflected off the pane, then picks a sky gradient
+  above the horizon or a street colour below, weighted by the viewing angle.
+- This works in any game, with or without a scene environment (three's `envMapIntensity` does not scale
+  `scene.environment`).
+- Games with a day cycle call `setGlassSky(v)` (Apex scales it with the sun).
+
+**Apex barriers:**
+- The Jersey barrier texture is one 3.05 m precast section per repeat (was 8 sections, 42 px/m), drawn over the
+  scanned concrete once it loads.
+
+**Wider rebuild:**
+- `?assetblock=1` now rebuilds every generic building within 110 m of the stretch (`?assetreach=`), up to 300 m tall:
+  153 buildings, 1.07 M near triangles in 27 draws, built in ~100 s on a loaded machine.
+- Over 30 floors a building is curtain wall or art deco and uses the new `tower` budget class.
+
 **Weathering** (`weather()` in `playkit/parts/architecture.ts`):
 - Applies to walls only, in world space, so it never repeats with the tile.
 - Rain streaks: narrow vertical runs, each column its own length.

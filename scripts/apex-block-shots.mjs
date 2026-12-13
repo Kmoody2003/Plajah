@@ -16,7 +16,7 @@ await page.evaluate(() => window.setTod('clear'));
 await page.evaluate(() => window.regionViewer.startDrive('free'));
 await page.waitForTimeout(25000);
 // with ?assetblock=1, shoot only once the block is built (it can take a minute on a busy machine)
-if (/assetblock=1/.test(process.env.Q || '')) await Promise.race([built, page.waitForTimeout(300000)]);
+if (/assetblock=1/.test(process.env.Q || '')) { await Promise.race([built, page.waitForTimeout(300000)]); await page.waitForTimeout(25000); }      // + time for its shaders to compile
 await page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/skip/i.test(b.textContent || '')) b.click(); window.setTod('clear'); window.regionViewer.wx?.setWeather?.('clear', false, true); });
 await page.addStyleTag({content: 'body > *:not(canvas):not(#app):not(#root) {visibility:hidden !important} canvas{visibility:visible !important} [class*="hud"],[class*="pt-"],[id*="hud"]{visibility:hidden !important}'}).catch(() => {});
 const n = await page.evaluate(() => window.regionViewer.debug().cityPath.length);

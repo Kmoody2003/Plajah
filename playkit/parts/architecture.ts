@@ -6,7 +6,7 @@
 // box with a standard PBR material. Unlike a camera-facing card it stays correct from every side, keeps its depth
 // cues in the normal map, and is relit by the scene's own sun (no lighting baked in).
 import * as THREE from 'three/webgpu';
-import { abs, color, dot, float, floor, fract, mix, normalMap, normalView, normalWorld, positionWorld, pow, sin, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { abs, cameraPosition, color, uniform, dot, float, floor, fract, mix, normalMap, normalView, normalWorld, positionWorld, pow, sin, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { BuiltPart } from './build';
 import type { PartMaterial } from './materials';
 import { partObject } from './three';
@@ -52,7 +52,7 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
       tint: NEUTRAL.has(set!) ? m.color : 0xffffff,
       macro: glassy || set!.startsWith('metal') ? 0 : 0.3,
       roughness: glassy ? 1 : m.roughness / 0.85,
-      envMapIntensity: glassy ? 3.2 : o.envMapIntensity,      // coated office glass reflects ~15% of the sky head-on, not bare glass's 4%
+      envMapIntensity: o.envMapIntensity,
     });
     if (WEATHERED.has(set!) && WEATHER) weather(mat);
     if (glassy) {
@@ -67,7 +67,16 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
       mat.colorNode = blinds.mul((mat.colorNode as N).mul(6).clamp(0.6, 1.2));
       // about one office in twenty has its lights on (reads by day through the reflection, and at night)
       const lit: N = smoothstep(float(0.93), float(0.95), fract(h.mul(3.71)));
-      mat.emissiveNode = color(0xfff1d6).mul(lit.mul(0.12));
+      // coated office glass mirrors the sky: ~20% head-on rising to most of it at grazing angles. Done in the shader
+      // (view ray reflected off the pane, sky gradient above the horizon, street below) so it holds in any scene, with
+      // or without an environment map (three's envMapIntensity does not scale the scene environment).
+      const V: N = positionWorld.sub(cameraPosition).normalize();
+      const Rv: N = V.sub(normalWorld.mul(V.dot(normalWorld).mul(2)));
+      const ndv: N = float(1).sub(V.dot(normalWorld).abs()).clamp(0, 1);
+      const fres: N = float(0.2).add(pow(ndv, float(4)).mul(0.7));
+      const sky: N = mix(color(0xc4d2dc), color(0x5f88c4), smoothstep(float(0), float(0.6), Rv.y));
+      const refl: N = mix(color(0x4b4842), sky, smoothstep(float(-0.08), float(0.04), Rv.y));
+      mat.emissiveNode = color(0xfff1d6).mul(lit.mul(0.12)).add(refl.mul(fres).mul(GLASS_SKY));
       mat.roughnessNode = float(0.06);
       mat.metalnessNode = float(0);
     }
@@ -76,6 +85,10 @@ export function archMaterialMaker(maps: Map<MaterialId, MaterialMaps>, o: ArchMa
   };
 }
 
+/** Brightness of the sky the glass mirrors (scene-linear; a daylight sky sits around 0.6–0.9). Games with a day
+ * cycle turn it down toward night with setGlassSky, or the glass keeps mirroring a noon sky. */
+const GLASS_SKY = uniform(0.65);
+export const setGlassSky = (v: number): void => { GLASS_SKY.value = v; };
 /** Walls that collect city grime. */
 const WEATHERED = new Set(['brick_red', 'brick_buff', 'brick_brown', 'limestone', 'stucco', 'concrete', 'cast_stone']);
 const WEATHER = !(typeof location !== 'undefined' && /[?&]weather=0/.test(location.search));
