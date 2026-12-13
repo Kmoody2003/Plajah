@@ -160,6 +160,12 @@ export const HANGAR_SPOTS: GaSpot[] = [{ id: 'HG1', kind: 'pelican', x: -2015, z
 
 // ---- where things are, for the HUD, the camera, the satnav and the labels ----
 export const LABEL_AT: P2 = [-4200, 4040];
+/** Halcyon Airport station (the rail features in region/user_map.json are drawn to it): a through station on the Lakeshore Main Line, whose last
+ * platform is here, with the Coastal Branch's platform 30 m north of it, side by side, both running west-south-west (u) towards the beach towns.
+ * `walk` is the covered walkway from the station building (south side) to the headhouse's north face. */
+export const RAIL_STATION = { x: -4750, z: 3565, u: [-0.9285, 0.3714] as P2, walk: [[-4743, 3584], [HEADHOUSE.x0 + 40, HEADHOUSE.z0]] as [P2, P2] };
+/** the airport's substation: landside between the west economy lot and the terminal ring; both feeders reach it underground (overhead lines can't cross the approaches) */
+export const SUBSTATION: P2 = [-4850, 3880];
 export const DRIVE_SPAWN = { p: [-5440, 3990] as P2, q: [-5200, 3950] as P2 };
 export const CAMERA = {
   overview: { cam: [-5300, 260, 3420] as [number, number, number], at: [-4000, 15, 4060] as [number, number, number] },

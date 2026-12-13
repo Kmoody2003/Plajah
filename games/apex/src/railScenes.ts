@@ -49,7 +49,9 @@ export interface RailScenes {
 export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; ground: (x: number, z: number) => number; /** the drivable surface (road pavement where there is one): the crossing's pavement markings are laid on it */ surface?: (x: number, z: number) => number;
   /** a road's footprint here (carriageway, shoulders, verges): a station building or freight shed is never stood on one; it goes to the other side of the
    *  track, further along the platform or further back, the way a real depot faces the line and the road from beside them */
-  keepOut?: (x: number, z: number) => boolean }): RailScenes {
+  keepOut?: (x: number, z: number) => boolean;
+  /** distance to the nearest road centreline: a station's building and single platform go on the side away from it */
+  roadDist?: (x: number, z: number) => number }): RailScenes {
   const { net } = o, group = new THREE.Group(); group.name = 'rail-scenes';
   const ballastTex = canvasTex(128, 128, (g) => {
     const r = rng(3);
@@ -280,10 +282,14 @@ export function buildRailScenes(o: { net: RailNetwork; sim: TrainSim | null; gro
       if (profileModeAt(P, st.s) === 'tunnel') continue;
       const G = new THREE.Group(); G.position.set(x, y, z); G.rotation.y = yaw; stationsGroup.add(G);   // local +z along the track, +x to the right of travel (north-west of ... mirrors the normal)
       const dbl = line.tracks === 2, len = st.kind === 'station' ? 120 : st.kind === 'halt' ? 56 : 0;
+      // the building (and a single line's platform) goes on whichever side has room: never out on a road that runs beside the line
+      const rx = Math.cos(yaw), rz = -Math.sin(yaw), bOff = (dbl ? line.trackSpacing / 2 : 0) + 11.5;
+      const roomAt = (sd: number): number => { if (!o.roadDist) return 1e9; let m = 1e9; for (let k = -16; k <= 16; k += 8) m = Math.min(m, o.roadDist(x + rx * bOff * sd + f.tx * k, z + rz * bOff * sd + f.tz * k)); return m; };
+      const side = roomAt(1) < 14 && roomAt(-1) > roomAt(1) ? -1 : 1;
       const add = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number): THREE.Mesh => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; G.add(m); return m; };
       // local x of the group (after rotation.y = yaw) points to the right of the tangent: the same side as frame normal's negative; sample it:
       const sideSign = -1;     // frame.n is -z,x of the tangent; the group's +x is (tz, -tx)·… so the platform side is -n
-      const sides = dbl ? [-1, 1] : [1];
+      const sides = dbl ? [-side, side] : [side];
       if (len) {
         for (const sd of sides) {
           const px = sd * ((dbl ? line.trackSpacing / 2 : 0) + 1.7 + 2.1);

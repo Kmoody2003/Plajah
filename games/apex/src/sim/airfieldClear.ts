@@ -16,7 +16,8 @@ export interface KeepOut {
   /** runway thresholds and direction, for the approach surfaces */
   runway?: { a: [number, number]; b: [number, number]; ux: number; uz: number };
   /** every runway (more than one at Halcyon); `runway` is the first */
-  runways?: { a: [number, number]; b: [number, number]; ux: number; uz: number }[];
+  /** `slope`: the approach surface's gradient (2 % for the airline runways; a light-aircraft runway's visual approach is 5 %) */
+  runways?: { a: [number, number]; b: [number, number]; ux: number; uz: number; slope?: number }[];
 }
 
 export function sdBox(b: KeepBox, x: number, z: number): number {
@@ -110,7 +111,7 @@ export function halcyonKeepOut(): KeepOut {
   for (const a of APRONS) { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const p of a.poly) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); } boxes.push(axisBox(x0 - 10, z0, x1 + 10, z1)); }
   for (const b of BUILDINGS) if (b.kind === 'hangar' || b.kind === 'thangar') boxes.push(axisBox(b.x0 - 8, b.z0 - 10, b.x1 + 8, b.z1 + 5));
   for (let i = 0; i < TAXI.ga.length - 1; i++) boxes.push(segBox(TAXI.ga[i], TAXI.ga[i + 1], 30, 10));
-  const rw = RUNWAYS.map((r) => { const l = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]); return { a: [r.a[0], r.a[1]] as [number, number], b: [r.b[0], r.b[1]] as [number, number], ux: (r.b[0] - r.a[0]) / l, uz: (r.b[1] - r.a[1]) / l }; });
+  const rw = RUNWAYS.map((r) => { const l = Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]); return { a: [r.a[0], r.a[1]] as [number, number], b: [r.b[0], r.b[1]] as [number, number], ux: (r.b[0] - r.a[0]) / l, uz: (r.b[1] - r.a[1]) / l, slope: r.use === 'ga' ? 0.05 : 0.02 }; });
   return keepOut(boxes, rw[0], rw);
 }
 
@@ -122,7 +123,7 @@ export function blocksAirfield(K: KeepOut, x: number, z: number, radius: number,
     const dx = x - t[0], dz = z - t[1], along = (dx * R.ux + dz * R.uz) * dir, across = Math.abs(-dx * R.uz + dz * R.ux);
     if (along < 60 || along > 3000) continue;
     const d = along - 60;
-    if (across - radius < 150 + d * 0.15 && height > d * 0.02 + 4) return true;
+    if (across - radius < 150 + d * 0.15 && height > d * ((R as { slope?: number }).slope ?? 0.02) + 4) return true;
   }
   return false;
 }

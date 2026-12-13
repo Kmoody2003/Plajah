@@ -408,3 +408,12 @@ test('data + world: a one-way city street (a service drive) runs one way only, i
   assert.equal(wrongWay, 0);
   for (const o of offs) assert.ok(Math.abs(o) > 1 && Math.abs(o) < 4.25, 'a lane inside the 8.5 m carriageway: ' + o);
 });
+
+test('rail: a designed road (a scenic highway) is always bridged with full headroom and never listed as a crossing', () => {
+  const scenic = buildRoadGraph([{ id: 'scenic0', cls: 'collector', pts: [[0, 0], [3000, 0]], half: 3.4 }]);
+  const net = layoutRail([{ id: 'L', kind: 'single', pts: [[1500, -2000], [1500, 2000]], service: 'passenger' }], [], () => 10, null, scenic);
+  assert.equal(net.crossings.length, 0, 'no level crossing on a scenic road');
+  const P = net.lines[0].profile;
+  let i = 0; while (i < P.pts.length - 1 && P.pts[i][1] < 0) i++;
+  assert.ok(P.y[i] >= 10 + 7.1, `the rail is lifted over the road (${P.y[i].toFixed(1)} m over ground 10 m)`);
+});

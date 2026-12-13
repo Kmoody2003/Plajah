@@ -342,6 +342,10 @@ export function buildPlaykitGrownTreeVariantMeshes(
   speciesId: string,
   seed: number,
   maxLeafCards = 260,
+  /** when the leaves are thinned to `maxLeafCards`, grow the kept clusters so the crown still covers the same area (a thinned crown otherwise reads as a bare tree) */
+  keepCover = false,
+  /** grows every leaf cluster by this factor (linear), for a game whose other trees carry denser crowns than this species grows */
+  leafScale = 1,
 ): GrownTreeVariantMeshes | null {
   const entry = VEGETATION_SPECIES_CATALOG[speciesId];
   if (!entry) return null;
@@ -432,7 +436,7 @@ export function buildPlaykitGrownTreeVariantMeshes(
 
   for (let i = 0; i < sk.leaves.length; i += step) {
     const lf = sk.leaves[i];
-    const half = (lf.size * (isConifer ? 0.68 : 0.64)) / H;
+    const half = (lf.size * (isConifer ? 0.68 : 0.64) * leafScale * (keepCover ? Math.min(2.4, Math.sqrt(step)) : 1)) / H;
     const cx = lf.x / H, cy = lf.y / H, cz = lf.z / H;
     maxHoriz = Math.max(maxHoriz, Math.hypot(cx, cz) + half);
     const baseAo = lf.ao ?? Math.max(0.36, Math.min(1, 0.4 + 0.6 * Math.max(0, (cy - sp.trunk.crownBase) / Math.max(0.15, 1 - sp.trunk.crownBase))));
