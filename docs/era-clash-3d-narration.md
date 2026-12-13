@@ -62,6 +62,32 @@ Each line is spoken under its own shot, all in-engine. Skip with Esc, Enter, the
 
 None of the six has a clip yet: they show as subtitles. They should be recorded in the same voice as the others (Chihiro Fujimoto, eleven_v4), and need Kenne's go-ahead for the credits (about 38 each).
 
+### At sea and in the harbour (`naval.ts`): the naval opening (proposed, for Kenne to approve or rewrite)
+
+The opening hands off to Haru, Chen and Roland in the small boat (a tenma, sculled with one oar at the stern). Sayo speaks as the lord's daughter who sent the hawk. In order of play:
+
+| Line id | When it plays | Text |
+|---|---|---|
+| `n-sea-open` | The boat in the fog, once the opening ends | You came. My hawk found you, and you came. But the fog has come in with them: three wakō ships are feeling their way toward the harbour. Stop them on the water, Haru, before they reach the town. |
+| `h-sea-open` | Haru, three seconds later | Chen. Roland. Quiet oars. We find them in the fog, we board them, and we burn them. |
+| `n-hint-sea` | Hint, if the player drifts | Look for lanterns in the fog. Bring the boat alongside a hull, and board her. |
+| `n-ship-sighted` | The first hull comes out of the mist | There. A hull in the mist, and lanterns at her stern. They have not seen you yet. |
+| `n-captain` | The captain's ship is sighted | The largest of them. Their captain's ship. He will not give her up lightly. |
+| `h-board` | Bark: boarding a ship | Up. Over the side. |
+| `h-fire` | Bark: setting a ship alight at the mast | Let her burn. |
+| `n-ship-burn-1` | The first ship burns | One ship burns. Two more are somewhere in the grey. |
+| `n-ship-burn-2` | The second ship burns | Two burn. The last will be the captain's. |
+| `n-ships-done` | All three burn | Three fires on the water. Now row for the harbour. Some of them were already ashore before the fog came in. |
+| `n-fishers` | Side quest opens, after some time at sea | Fishing boats in the fog, taken with their crews still aboard. The raiders mean to use them. Free them, if you can. |
+| `h-freed-fisher` | Bark: cutting a fisherman free | Take your boat home. Keep close to the shore. |
+| `n-fishers-done` | All three fishing boats freed | Every fishing boat is free. The harbour will remember who brought them home. |
+| `n-mist-lift` | Near the shore, where the mist thins | The mist thins. The quay, the warehouses, and raiders on the piers. |
+| `h-land` | Haru, bringing the boat in | Bring us in. Chen, take the steps. Roland, the pier. |
+| `n-port-ship` | Ashore: the raiders' ship moored at the west pier | One of their ships is already in, moored at the west pier. Burn her where she lies, and they have no way home. |
+| `n-port-burnt` | The port ship burns: the forest road opens | Their last ship burns at her mooring. The road runs north through the old forest to the Outer Wall, and the raiders have gone before you. |
+
+Also proposed: the side quest "The Fishermen's Boats". Two fishing boats are held at sea and one at the dock. Each fisherman is tied to his mast. Kill the captors and cut him free. None of these lines has a clip yet: they show as subtitles until recorded in the same voices.
+
 ## Re-recording a line
 
 1. Edit the text in `narration.ts`.

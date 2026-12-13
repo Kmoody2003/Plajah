@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB } from './core/character';
+import type { Naval } from './naval';
 
 export interface QuestCtx {
   hero(): THREE.Vector3;
@@ -36,6 +37,8 @@ export interface QuestCtx {
   bless(): void;
   /** The raiders' forest camps (camps.ts): how many burnt, how many there are, the nearest still standing. */
   camps(): { burnt: number; total: number; standing: THREE.Vector3 | null; near(r: number): boolean };
+  /** The opening at sea and the harbour (naval.ts): the ships, the landing, the moored ship, the fishermen. */
+  naval(): Naval;
 }
 
 interface Step {
@@ -57,7 +60,7 @@ export interface QuestState { def: QuestDef; i: number; state: 'hidden' | 'activ
 const MAGISTRATE = 'Magistrate Kuroda', BROKER = 'Sōbei the broker', MOTHER = 'Oyone';   // (proposed names; so are Ishida the merchant and his wife on the river bridge)
 // Act I's end and Act II (docs/era-clash-3d-act2-volcano.md) — all proposed names
 const LORD = 'Lord Kageyama', ABBOT = 'Abbot Ennen', SOTA = 'Sōta', WITCH = 'Kurenai, the Ash Witch', DISCIPLE = 'Gōzan', TEMPLE_NAME = 'Hōrin-ji';
-const DEEDS = ['captives', 'boats', 'strongbox', 'children', 'signal', 'camp'];
+const DEEDS = ['captives', 'boats', 'fishers', 'strongbox', 'children', 'signal', 'camp'];
 
 export class Quests {
   readonly list: QuestState[] = [];
@@ -92,10 +95,18 @@ export class Quests {
     const near = (p: THREE.Vector3, r: number) => c.hero().distanceTo(p) < r;
     const F = spots.forest;
 
-    // ── The main road: from the beach to the castle ─────────────────────────────────────────────────
+    // ── The main road: out into the fog after the wakō ships, then the harbour, then to the castle ───────
+    const N = () => c.naval();
+    const QUAY = new THREE.Vector3(-24.5, 1.45, -72 - 400);
     this.add({ id: 'main', title: 'Smoke Over Otsu-no-ura', main: true, steps: [
-      { text: () => 'Drive the raiders off the beach', at: () => S.beach, hint: 'n-hint-block',
+      // at sea (docs/era-clash-3d-narration.md, proposed): three ships in the fog, boarded and burnt one by one
+      { text: () => N().seaObjective().text, at: () => N().seaObjective().at, hint: 'n-hint-sea',
+        done: () => N().burnt >= 3 || N().landed || c.section() >= 1 },
+      { text: () => 'Row for the harbour through the thinning mist, and land at the quay', at: () => QUAY, done: () => N().landed || c.section() >= 1 },
+      { text: () => 'Drive the raiders off the dock', at: () => QUAY, hint: 'n-hint-block',
         done: (q) => { if (!c.waveClear()) q.vars.seen = 1; return c.section() >= 1 || (q.vars.seen === 1 && c.waveClear()); } },
+      { text: () => N().portSpawned && N().portCrew.some((m) => m.alive) ? `Cut down the ship's guard (${N().portCrew.filter((m) => !m.alive).length}/${N().portCrew.length}), then fire her` : 'Burn the wakō ship moored at the west pier: board her by the gangplank, set her alight at the mast',
+        at: () => N().portAt(), done: () => N().portBurnt || c.section() >= 1 },
       // ── the forest road (docs/era-clash-3d-forest-road.md): an ambush, the bridge rescue, the scouts ──
       { text: (q) => `Raiders hold the forest road: cut through them (${4 - (q.count?.() ?? 4)}/4)`, at: () => F.ambush, voice: ['n-road', 'h-road'],
         enter: (q) => { q.count = c.band(F.ambush, 4, 'Wakō Rearguard', 4); }, done: (q) => (q.count?.() ?? 1) === 0 || c.section() >= 1 },
@@ -166,7 +177,7 @@ export class Quests {
       { text: () => { const k = c.captives(); return `Free the captives the raiders hold (${k.saved}/${k.total})`; }, done: () => { const k = c.captives(); return k.total > 0 && k.saved >= k.total; } },
     ], reward: () => { c.heal(0.25); c.card('The Held', 'Every captive is free.'); } });
 
-    this.add({ id: 'boats', title: 'The Burning Boats', opens: () => true, steps: [
+    this.add({ id: 'boats', title: 'The Burning Boats', opens: () => c.naval().landed || c.section() >= 1, steps: [
       { text: (q) => `Save the fishing fleet: douse the burning boats (${q.vars.doused ?? 0}/${S.boats.length})`,
         at: (q) => this.nearestOf(S.boats.filter((_, i) => !(q.vars['b' + i])).map((b) => b.pier)),
         enter: (q) => { if (!q.vars.band) { q.vars.band = 1; c.band(S.boats[1]?.pier.clone().add(new THREE.Vector3(0, 0, 10)) ?? S.beach, 2, 'Wakō Firebrand', 3); } },
@@ -186,6 +197,13 @@ export class Quests {
       { text: () => `Return the strongbox to ${BROKER}`, at: () => S.broker,
         use: { at: () => S.broker, label: 'Return the strongbox', act: (q) => { q.vars.back = 1; } }, done: (q) => q.vars.back === 1 },
     ], reward: () => { c.heal(0.2); c.card("The Broker's Strongbox", 'Sōbei will tell the magistrate what you did.'); } });
+
+    // ── The fishermen's boats the raiders took with their crews aboard (naval.ts): board them at sea, or fight
+    //    for the one by the beach on the dock ─────────────────────────────────────────────────────────────
+    this.add({ id: 'fishers', title: "The Fishermen's Boats", opens: () => c.naval().fishersKnown, steps: [
+      { text: () => { const n = c.naval(); return `Free the fishing boats the raiders hold, and their crews (${n.freed}/${n.hostages.length})`; },
+        at: () => c.naval().fisherObjective(), done: () => { const n = c.naval(); return n.freed >= n.hostages.length; } },
+    ], reward: () => { c.heal(0.25); c.voice('h-deed'); c.card("The Fishermen's Boats", 'Every boat is home. The fishermen will tell the magistrate.'); } });
 
     // ── The hill: the children hiding from the raiders, and the raiders' signal fire on the lookout ──────
     const H = S.hill;
@@ -211,7 +229,7 @@ export class Quests {
     ], reward: () => { c.heal(0.2); c.card('Fire from the Roofs', 'The signal is dark. No more ships will find the harbour.'); } });
 
     // ── The forest: the raiders' hidden camp (a deed) and the archangel's glade (a secret the merchant's wife tells of) ──
-    this.add({ id: 'camp', title: 'Smoke in the Trees', opens: () => (this.get('main')?.i ?? 0) >= 1 && c.section() === 0, steps: [
+    this.add({ id: 'camp', title: 'Smoke in the Trees', opens: () => (this.get('main')?.i ?? 0) >= 4 && c.section() === 0, steps: [
       { text: () => 'Smoke rises west of the road, in the lower forest: find the raiders’ camp', at: () => c.camps().standing ?? F.camp, voice: ['n-camp'], done: () => c.camps().near(18) },
       // every camp: cut down its guards, take a torch from its fire, put the tents to the flame
       { text: () => { const k = c.camps(); return `Raid the camps: take a torch from their fire and burn the tents (${k.burnt}/${k.total} burnt)`; },
@@ -245,7 +263,7 @@ export class Quests {
   private add(def: QuestDef) { this.list.push({ def, i: 0, state: 'hidden', vars: {} }); }
   private nearestOf(ps: THREE.Vector3[]) { const h = this.c.hero(); let b: THREE.Vector3 | null = null; for (const p of ps) if (!b || p.distanceTo(h) < b.distanceTo(h)) b = p; return b; }
   private nextDeed() {
-    for (const id of ['boats', 'strongbox', 'children', 'signal', 'captives']) { const q = this.get(id); if (q && q.state === 'active') { const st = q.def.steps[q.i]; const p = st.at?.(q) ?? st.use?.at(q); if (p) return p; } }
+    for (const id of ['boats', 'fishers', 'strongbox', 'children', 'signal', 'captives']) { const q = this.get(id); if (q && q.state === 'active') { const st = q.def.steps[q.i]; const p = st.at?.(q) ?? st.use?.at(q); if (p) return p; } }
     return null;
   }
   private kids: (THREE.Object3D | null)[] = [];

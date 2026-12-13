@@ -11,9 +11,38 @@ export function collide<T extends THREE.Object3D>(o: T): T {
   return o;
 }
 
+/**
+ * A collider that moves (a ship's deck and bulwarks): its own BVH in the object's local space, queried through the
+ * object's current world matrix. Call `sync()` after the object moves each frame. Small tilts (a ship's roll) are
+ * fine: capsules resolve in the deck's frame, which is what standing on a rolling deck should feel like.
+ */
+export class Mover {
+  readonly bvh: MeshBVH;
+  readonly inv = new THREE.Matrix4();
+  readonly centre = new THREE.Vector3();
+  /** Reach of the collider from its origin (for the cheap distance test). */
+  readonly radius: number;
+  enabled = true;
+  constructor(geo: THREE.BufferGeometry, readonly object: THREE.Object3D) {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
+    this.bvh = new MeshBVH(g);
+    g.computeBoundingSphere();
+    this.radius = (g.boundingSphere?.radius ?? 10) + (g.boundingSphere?.center.length() ?? 0);
+    this.sync();
+  }
+  sync() { this.object.updateMatrixWorld(true); this.inv.copy(this.object.matrixWorld).invert(); this.centre.setFromMatrixPosition(this.object.matrixWorld); }
+}
+
 export class CollisionWorld {
   private bvh: MeshBVH | null = null;
   readonly debugMesh: THREE.Mesh;
+  /** Moving colliders (ships' decks): consulted with the static world by every query. */
+  readonly movers: Mover[] = [];
+  addMover(m: Mover) { if (!this.movers.includes(m)) this.movers.push(m); return m; }
+  removeMover(m: Mover) { const i = this.movers.indexOf(m); if (i >= 0) this.movers.splice(i, 1); }
+  private near(m: Mover, x: number, z: number, pad: number) { return m.enabled && Math.hypot(m.centre.x - x, m.centre.z - z) < m.radius + pad; }
+  private _o = new THREE.Vector3(); private _d = new THREE.Vector3(); private _ray = new THREE.Ray();
 
   constructor(private root: THREE.Object3D) {
     this.debugMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicNodeMaterial({ wireframe: true, color: 0x33ff88 }));
@@ -43,17 +72,41 @@ export class CollisionWorld {
 
   /** Down-ray for ground height under a point (null if nothing within range). */
   groundAt(x: number, z: number, fromY: number, maxDrop = 50): number | null {
-    if (!this.bvh) return null;
-    const ray = new THREE.Ray(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0));
-    const hit = this.bvh.raycastFirst(ray, THREE.DoubleSide);
-    return hit && hit.distance <= maxDrop ? hit.point.y : null;
+    let best: number | null = null;
+    if (this.bvh) {
+      const ray = new THREE.Ray(new THREE.Vector3(x, fromY, z), new THREE.Vector3(0, -1, 0));
+      const hit = this.bvh.raycastFirst(ray, THREE.DoubleSide);
+      if (hit && hit.distance <= maxDrop) best = hit.point.y;
+    }
+    for (const m of this.movers) {
+      if (!this.near(m, x, z, 1)) continue;
+      this._ray.origin.set(x, fromY, z).applyMatrix4(m.inv);
+      this._ray.direction.set(0, -1, 0).transformDirection(m.inv);
+      const hit = m.bvh.raycastFirst(this._ray, THREE.DoubleSide);
+      if (!hit) continue;
+      const y = hit.point.applyMatrix4(m.object.matrixWorld).y;
+      if (fromY - y <= maxDrop && fromY - y >= -1e-3 && (best === null || y > best)) best = y;
+    }
+    return best;
   }
 
   /** First hit distance along a ray (camera boom collision). */
   rayDistance(origin: THREE.Vector3, dir: THREE.Vector3, max: number): number {
-    if (!this.bvh) return max;
-    const hit = this.bvh.raycastFirst(new THREE.Ray(origin, dir), THREE.DoubleSide);
-    return hit && hit.distance < max ? hit.distance : max;
+    let best = max;
+    if (this.bvh) {
+      const hit = this.bvh.raycastFirst(new THREE.Ray(origin, dir), THREE.DoubleSide);
+      if (hit && hit.distance < best) best = hit.distance;
+    }
+    for (const m of this.movers) {
+      if (!this.near(m, origin.x, origin.z, max)) continue;
+      this._ray.origin.copy(origin).applyMatrix4(m.inv);
+      this._ray.direction.copy(dir).transformDirection(m.inv);
+      const hit = m.bvh.raycastFirst(this._ray, THREE.DoubleSide);
+      if (!hit) continue;
+      const d = this._o.copy(hit.point).applyMatrix4(m.object.matrixWorld).distanceTo(origin);
+      if (d < best) best = d;
+    }
+    return best;
   }
 
   private seg = new THREE.Line3();
@@ -66,7 +119,17 @@ export class CollisionWorld {
    * Returns the corrected position and whether it is standing on ground.
    */
   resolve(pos: THREE.Vector3, radius: number, height: number): { pos: THREE.Vector3; onGround: boolean } {
-    if (!this.bvh) return { pos, onGround: true };
+    let out = this.bvh ? this.resolveIn(this.bvh, pos, radius, height) : { pos, onGround: true };
+    for (const m of this.movers) {
+      if (!this.near(m, out.pos.x, out.pos.z, radius + 1)) continue;
+      const local = this._d.copy(out.pos).applyMatrix4(m.inv);
+      const r = this.resolveIn(m.bvh, local, radius, height);
+      out = { pos: r.pos.applyMatrix4(m.object.matrixWorld), onGround: out.onGround || r.onGround };
+    }
+    return out;
+  }
+
+  private resolveIn(bvh: MeshBVH, pos: THREE.Vector3, radius: number, height: number): { pos: THREE.Vector3; onGround: boolean } {
     const seg = this.seg;
     seg.start.set(pos.x, pos.y + radius, pos.z);
     seg.end.set(pos.x, pos.y + height - radius, pos.z);
@@ -74,7 +137,7 @@ export class CollisionWorld {
     for (let iter = 0; iter < 3; iter++) {
       this.box.makeEmpty().expandByPoint(seg.start).expandByPoint(seg.end).expandByScalar(radius);
       let moved = false;
-      this.bvh.shapecast({
+      bvh.shapecast({
         intersectsBounds: (b) => b.intersectsBox(this.box),
         intersectsTriangle: (tri) => {
           const d = tri.closestPointToSegment(seg, this.triPt, this.capPt);

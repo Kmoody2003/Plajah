@@ -130,7 +130,7 @@ let _ripples: THREE.DataTexture | null = null;
 const RIPPLES = (() => { _ripples = _ripples ?? rippleNormals(); return _ripples; })();
 
 /** A tileable ripple normal map, built once from integer-frequency sine waves (no seam). */
-function rippleNormals(size = 256) {
+export function rippleNormals(size = 256) {
   const waves = Array.from({ length: 9 }, (_, i) => ({ kx: ((i * 7) % 5) + 1 + (i % 3), ky: ((i * 3) % 4) + 1, a: 1 / (1 + i * 0.6), p: i * 1.37 }));
   const hgt = new Float32Array(size * size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {

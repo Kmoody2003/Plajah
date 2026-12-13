@@ -6,6 +6,7 @@ import type { Place } from './worldMap';
 import { CANAL, CHANNEL, HILL, roadX } from './chapter1';
 import { OTSU } from './otsu';
 import { COAST_DZ, type River } from './river';
+import { NAVAL_SPOTS } from './naval';
 
 type V = THREE.Vector3;
 export interface PlaceSources {
@@ -27,7 +28,8 @@ export function cityPlaces(s: PlaceSources): Place[] {
   const hx = (HILL.x0 + HILL.x1) / 2;
   return [
     // districts (big labels)
-    P('harbour', "Fisherman's Harbour", 'district', -12, -98 + COAST_DZ, 'The beach landing, three piers with moored boats, fish racks. The chapter starts here.', [6, 7, 9, 15, 29]),
+    P('bay', 'The bay in the fog', 'district', -40, -230 + COAST_DZ, 'The sea beyond the harbour mouth, under a fog that thins only near the shore. Chapter I begins here, in a small boat: three wakō ships to find, board and burn.'),
+    P('harbour', "Fisherman's Harbour", 'district', -12, -98 + COAST_DZ, 'The stone quay, three piers, the fish market, the boatyard and the breakwater. The boat lands here after the fight at sea.', [6, 7, 9, 15, 29]),
     P('forest', 'The Forest Road', 'district', -95, -300, 'A quarter mile of dense mixed forest between the harbour and the Outer Wall, the road through it, the river across it.'),
     P('fields', 'Fields before the wall', 'district', -110, -58, 'Open ground between the forest and the Outer Wall.', undefined, true),
     P('merchant', 'Merchant Quarter', 'district', -105, -8, 'Shop streets and the Maze of Alleyways west of the road, between the Outer Wall and the canal.', [3, 5, 12, 17]),
@@ -58,6 +60,13 @@ export function cityPlaces(s: PlaceSources): Place[] {
     P('horinji', 'Hōrin-ji (proposed)', 'landmark', s.castle.temple.x, s.castle.temple.z, 'Temple on a terrace by the castle road: main hall, bell house, stable. Abbot Ennen and Sōta (proposed).'),
     P('bellhouse', 'Bell house', 'landmark', s.castle.bellHouse.x, s.castle.bellHouse.z, 'Where Sōta is bound.', undefined, false),
     P('stable', 'Temple stable', 'landmark', s.castle.stable.x, s.castle.stable.z, 'The horses for the ride to the mountain (Act II).', [23], false),
+    ...NAVAL_SPOTS.raiders.map(([, , wx, wz, , cap], i) => P(`wako${i}`, cap ? "The captain's ship" : `Wakō ship ${i + 1}`, 'landmark', wx, wz + COAST_DZ, 'Heaves to off the harbour mouth to wait out the fog. Board her, kill her crew, set her alight at the mast.', undefined, false)),
+    P('portShip', 'The moored ship', 'landmark', NAVAL_SPOTS.port.x, NAVAL_SPOTS.port.z + COAST_DZ, 'The raiders’ ship already in, moored west of the long pier with a gangplank down. Burning her opens the forest road.', undefined, false),
+    ...NAVAL_SPOTS.hostages.map(([x, z, , dock], i) => P(`fishers${i}`, `Fishing boat ${i + 1}`, 'landmark', x, z + COAST_DZ, dock ? 'Held at the dock by the quay: The Fishermen’s Boats.' : 'Held out in the fog, the fisherman tied to his mast: The Fishermen’s Boats.', undefined, false)),
+    P('mole', 'The breakwater and beacon', 'landmark', -60, -100 + COAST_DZ, 'A rubble-stone mole west of the piers, lanterns along it and a beacon at its head.', undefined, false),
+    P('fishMarket', 'Fish market', 'landmark', -1, -56 + COAST_DZ, 'Plank stalls under reed awnings on the beach east of the quay, drying racks behind.', undefined, false),
+    P('boatyard', 'Boatyard', 'landmark', 18, -64 + COAST_DZ, 'A hull on keel blocks, ribs standing, planks stacked.', undefined, false),
+    P('fireTower', 'Harbour watchtower', 'landmark', -53, -60 + COAST_DZ, 'A fire watchtower with its alarm bell behind the west end of the quay.', undefined, false),
     // gates and walls
     P('outerGate', 'Outer Wall gatehouse', 'gate', s.gate.x, s.gate.z, 'The town gate on the forest road (z −36).', [14]),
     P('waterGate', 'Water gate (mizumon)', 'gate', CHANNEL.x, OTSU.wallZ, 'The channel passes under the Outer Wall: a raft or a swim into town that skips the gatehouse.'),
@@ -83,7 +92,7 @@ export const PLANNED = [
   'The castle keep on its moated stone base, the ramparts over the harbour (still 8).',
   'Shop interiors you can step into in the merchant streets.',
   'Canal boats moving on the water; the Petals on the Water escort.',
-  'The forest road: the open fish market on the new quay, watchtowers, more hidden camps, wildlife (docs/era-clash-3d-forest-road.md). Built: the ambush, the bridge rescue, the scouts, three to five raiders’ camps and the shrine of Michael.',
+  'The forest road: watchtowers, more hidden camps, wildlife (docs/era-clash-3d-forest-road.md). Built: the ambush, the bridge rescue, the scouts, three to five raiders’ camps and the shrine of Michael.',
   'Horses at the temple stable (they wait now; riding comes with the horse rig).',
   'Act II (its own area): the valley ride, the mine and Gōzan (proposed), the ascent, the crystal cave, the lava caverns, the crater oasis and Kurenai the Ash Witch (proposed).',
 ];

@@ -49,6 +49,8 @@ import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { INTRO_IDS } from './narration';
 import { Opening } from './opening';
+import { Naval } from './naval';
+import type { OceanTier } from './core/ocean';
 import { MusicDirector } from './music';
 import { Shrine, GuidePetals } from './shrine';
 import { Camps, FireAudio, campCount } from './camps';
@@ -175,7 +177,7 @@ if (useCSM) {
 const useSSR = (quality === 'high' || quality === 'ultra') && !params.has('nossr');
 setReflectEnabled(useSSR);
 setLoad(20, 'Painting the valley');
-const world = await buildChapter1();
+const world = await buildChapter1({ oceanTier: quality as OceanTier });
 scene.add(world.group);
 setLoad(52, 'Lighting the sky');
 // the archangel's glade and the raiders' forest camp (shrine.ts), placed before the collision world is built
@@ -338,6 +340,7 @@ const rafts = new Rafts({ scene, water: world.water, posts: world.waterPosts, wo
 /** G on the water: step aboard a raft within reach, or step ashore from one. */
 let landCheckT = 0, landOk = false;
 function raftAction(): boolean {
+  if (naval.interact()) return true;
   if (rafts.riding >= 0) {
     const at = rafts.landing(); if (!at) { card('No landing here', 'Steer to a bank, a landing stage or the beach'); return true; }
     rafts.riding = -1; player.carrier = null; player.teleport(at, player.yaw); player.camYaw = player.yaw + Math.PI; sfx('thud', 0.5); return true;
@@ -510,6 +513,23 @@ const opening = new Opening({
   },
   lights: { hemi, amb },
   focus: (p) => { sunFocus = p.clone(); },
+  // the naval mission's ships and boat (declared below; read only while the opening plays)
+  harbour: params.has('nosea') ? undefined : {
+    ships: () => naval.raiders.map((r) => r.ship.pos),
+    boat: () => { const r = rafts.list[naval.boat]; return r ? { pos: r.pos, yaw: r.yaw, seats: rafts.seats(naval.boat) } : null; },
+  },
+});
+// ── The naval mission (naval.ts): the boat in the fog, the three ships, the fishermen, the landing, the port ship.
+//    ?nosea starts on the beach as before.
+const naval = new Naval({
+  scene, camera, world, collision, rafts, player, allies,
+  spawn: (n, at, o = {}) => spawnFoe({ c: 'viking', n, hp: o.hp ?? 0.55, dm: o.dm ?? 0.75, boss: o.boss }, at, o.aggro ?? 1.6),
+  say: (id) => say(id), card: (t, sub) => card(t, sub), sfx: (n, g = 0.8) => sfx(n, g),
+  heal: (f) => { hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * f); },
+  get look() { const l = lookCtl as { setMist?: (k: number) => void } | null; return l?.setMist ? { setMist: (k: number) => l.setMist!(k) } : null; },
+  onLanded: () => startSection(0),
+  hud: (t) => { $('hudWave').textContent = t; },
+  audio: { actx, out: sfxBus },
 });
 let continuing = false;
 $('stGo').addEventListener('click', () => {
@@ -533,9 +553,9 @@ $('stGo').addEventListener('click', () => {
 function beginChapter() {
   void music.go('explore').then(() => music.warm());
   mode = 'play';
-  window.setTimeout(() => { say('n-beach'); say('h-beach'); }, 3400);
   card(chapter.title, `${chapter.place} · ${dayLabel()}`);
-  startSection(0);
+  if (CH === 0 && !continuing && !params.has('nosea')) naval.begin();
+  else { window.setTimeout(() => { say('n-beach'); say('h-beach'); }, 3400); startSection(0); }
   play.emit('level_start', { level: `ch${CH}` });
   window.setTimeout(() => play.coach.start(), 2600);   // first-timers, after the chapter card
   try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the pane refuses it; drag-to-look still works */ }
@@ -1457,6 +1477,7 @@ function tick(rawDt: number) {
     if (_vTo.lengthSq() > 0.01) player.faceYaw(Math.atan2(_vTo.x, _vTo.z), Math.min(1, dt * 16));
   }
   rafts.update(dt);
+  naval.update(dt);
   player.update(dt, camera);
   // roll: tumble the body one full turn about a pivot at hip height, tucked mid-roll
   if (haru && rollT >= 0) {
@@ -1760,6 +1781,7 @@ const quests: Quests = new Quests({
     window.setTimeout(() => card('The Blade’s Flow', 'Chained blows gather spirit · full, R or LB lets it burst'), 10400);
     window.setTimeout(() => guide.show(quests.target(), 14), 9000);
   },
+  naval: () => naval,
   camps: () => ({ burnt: camps.burntCount, total: camps.total, standing: camps.nearestStanding(player.object.position)?.centre ?? null, near: (r) => camps.list.some((c) => c.centre.distanceTo(player.object.position) < r) }),
 }, qSpots);
 // ── The raider camps: guards rouse as Haru comes near; a torch from the fire burns the tents ──
@@ -1850,6 +1872,7 @@ function questTick(dt: number) {
   quests.note = !gateOpen && p.distanceTo(g) < 10
     ? { text: quests.get('main')?.vars.seal === 1 ? "The castle gate — show the magistrate's seal" : "The castle gate is barred — Magistrate Kuroda's seal opens it", at: world.otsu.spots.magistrate.yard }
     : null;
+  if (!quests.note) { const n = naval.prompt(); if (n) quests.note = { text: n, at: null }; }
   if (!quests.note) {
     const near = rafts.riding < 0 ? rafts.near(p) : -1;
     if ((landCheckT -= dt) <= 0) { landCheckT = 0.3; landOk = rafts.riding >= 0 && !!rafts.landing(); }
@@ -1886,7 +1909,7 @@ let camHold: (() => void) | null = null;
   pause(p: boolean) { setPaused(p); },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { ($('stGo') as HTMLButtonElement).disabled = false; $('stGo').click(); },
-  opening,
+  opening, get naval() { return naval; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
   useCapture, mocapMoves,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,

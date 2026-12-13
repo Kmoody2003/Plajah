@@ -38,6 +38,25 @@ const ALL: Line[] = [
   N('n-open-ships', 'Under the fog, more were coming. Long hulls, striped sails, men in fur and iron at the oars. They had been told our city was theirs.'),
   N('n-open-boat', 'My father could not turn an army. He sent three men in one small boat: his sword-arm, Haru, and the two strangers the sea had already given us. The war would be fought on the water first.'),
 
+  // ── at sea: the fog, the three ships, the harbour (PROPOSED — docs/era-clash-3d-narration.md) ──
+  N('n-sea-open', 'You came. My hawk found you, and you came. But the fog has come in with them: three wakō ships are feeling their way toward the harbour. Stop them on the water, Haru, before they reach the town.'),
+  H('h-sea-open', 'Chen. Roland. Quiet oars. We find them in the fog, we board them, and we burn them.'),
+  N('n-ship-sighted', 'There. A hull in the mist, and lanterns at her stern. They have not seen you yet.'),
+  N('n-captain', 'The largest of them. Their captain’s ship. He will not give her up lightly.'),
+  H('h-board', 'Up. Over the side.', true),
+  H('h-fire', 'Let her burn.', true),
+  N('n-ship-burn-1', 'One ship burns. Two more are somewhere in the grey.'),
+  N('n-ship-burn-2', 'Two burn. The last will be the captain’s.'),
+  N('n-ships-done', 'Three fires on the water. Now row for the harbour. Some of them were already ashore before the fog came in.'),
+  N('n-fishers', 'Fishing boats in the fog, taken with their crews still aboard. The raiders mean to use them. Free them, if you can.'),
+  H('h-freed-fisher', 'Take your boat home. Keep close to the shore.', true),
+  N('n-fishers-done', 'Every fishing boat is free. The harbour will remember who brought them home.'),
+  N('n-mist-lift', 'The mist thins. The quay, the warehouses, and raiders on the piers.'),
+  H('h-land', 'Bring us in. Chen, take the steps. Roland, the pier.'),
+  N('n-port-ship', 'One of their ships is already in, moored at the west pier. Burn her where she lies, and they have no way home.'),
+  N('n-port-burnt', 'Their last ship burns at her mooring. The road runs north through the old forest to the Outer Wall, and the raiders have gone before you.'),
+  N('n-hint-sea', 'Look for lanterns in the fog. Bring the boat alongside a hull, and board her.'),
+
   // ── the beach and the forest road ──
   N('n-beach', 'The tide brought them, and the tide will not take them back. First, the beach. Drive them into the sea, Haru.'),
   H('h-beach', 'Chen. Roland. With me. Not one of them reaches the road.'),
