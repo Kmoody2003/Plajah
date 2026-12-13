@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu';
 import { buildCityBlock, type CityBlock, type Lot } from '../../../playkit/parts/block';
 import { IRONPORT_SHEETS } from '../../../playkit/parts/sheets/ironport';
+import { layStreetFurniture, type SidewalkLine } from '../../../playkit/parts/street';
 import type { PartRecipe } from '../../../playkit/parts/types';
 import { Forest, type TreeSpot } from '../../../services/vegetation/trees/forest';
 import { syncLeafLight } from '../../../services/vegetation/trees/material';
@@ -110,13 +111,7 @@ export async function buildProceduralBlock(o: {
     const front = nearest(o.path, a, b, fx, fz).d;
     lots.push({ recipe, x: fx, y: o.groundAt(it), z: fz, yaw, lod: front > 30 ? 1 : 0 });
   }
-  const block = await buildCityBlock(o.renderer, lots, { tier: 'high', farFrom: 900, materials: { envMapIntensity: o.envIntensity ?? 1 } });
-  block.group.name = 'apex-asset-block';
-  o.scene.add(block.group);
-  block.near.traverse((m) => { m.matrixWorldAutoUpdate = true; });
-
   // street trees: every ~11 m along both kerbs of the stretch, off the course and clear of the new buildings
-  await prepareUrbanTrees('high');
   const spots: TreeSpot[] = [];
   const fronts = lots.map((l) => ({ x: l.x, z: l.z }));
   for (let i = a; i < b && i + 1 < o.path.length; i += 2) {
@@ -134,6 +129,32 @@ export async function buildProceduralBlock(o: {
       }
     }
   }
+  // street furniture along both sides of the stretch: meters, hydrants, bins, news boxes, benches, bike racks, bus
+  // shelters (playkit/parts/street.ts), kept off the course, out of tree pits and clear of the building fronts
+  const sides: SidewalkLine[] = [];
+  for (const s of [1, -1] as const) {
+    const pts: [number, number][] = [];
+    for (let i = a; i < b && i + 1 < o.path.length; i++) {
+      const p = o.path[i], q = o.path[i + 1];
+      const dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz) || 1;
+      pts.push([p.x + (-dz / len) * 9.6 * s, p.z + (dx / len) * 9.6 * s]);
+    }
+    sides.push({ pts, side: s, walk: 4.2 });
+  }
+  const furniture = layStreetFurniture(sides, {
+    y: (x, z) => o.heightAt(x, z),
+    clear: (x, z, r) => !o.onCourse(x, z, r + 0.6) && spots.every((t) => Math.hypot(t.x - x, t.z - z) > 1 + r) && fronts.every((f) => Math.hypot(f.x - x, f.z - z) > 3 + r),
+    busEvery: 160,
+  });
+  // seen from the car behind the fences: LOD1 (fewer segments, no minor pieces) is plenty
+  for (const f of furniture) f.lod = 1;
+  lots.push(...furniture);
+  const block = await buildCityBlock(o.renderer, lots, { tier: 'high', farFrom: 900, materials: { envMapIntensity: o.envIntensity ?? 1 } });
+  block.group.name = 'apex-asset-block';
+  o.scene.add(block.group);
+  block.near.traverse((m) => { m.matrixWorldAutoUpdate = true; });
+
+  await prepareUrbanTrees('high');
   let forest: Forest | null = null;
   if (spots.length) {
     forest = new Forest(URBAN_TREES, spots, { shadows: true, variants: 3, nearRange: 70, midRange: 160 });
@@ -142,9 +163,9 @@ export async function buildProceduralBlock(o: {
     await forest.bake(o.renderer, { environment: o.scene.environment, envIntensity: o.envIntensity ?? 1 });
   }
   const mix: Record<string, number> = {};
-  for (const l of lots) { const k = `${l.recipe.params.floors}f/${l.recipe.params.width}w/${l.recipe.params.roof ?? 'flat'}/${l.recipe.params.corner ?? 'square'}`; mix[k] = (mix[k] ?? 0) + 1; }
+  for (const l of lots) { if (l.impostor === false) continue; const k = `${l.recipe.params.floors}f/${l.recipe.params.width}w/${l.recipe.params.roof ?? 'flat'}/${l.recipe.params.corner ?? 'square'}`; mix[k] = (mix[k] ?? 0) + 1; }
   console.log('[assetblock] mix', JSON.stringify(mix));
-  console.log('[assetblock]', lots.length, 'buildings', block.stats, spots.length, 'street trees', Math.round(performance.now() - t0), 'ms');
+  console.log('[assetblock]', lots.length - furniture.length, 'buildings +', furniture.length, 'street furniture', block.stats, spots.length, 'street trees', Math.round(performance.now() - t0), 'ms');
   return {
     block, forest,
     update(camera, dt, sun) {

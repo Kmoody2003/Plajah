@@ -115,6 +115,29 @@ than triangles: the lab street (8 buildings) is 150k triangles in 19 draws near,
 `trees/material.ts`, so these trees need no files and no licences. `prepareUrbanTrees()` must run before building a
 `Forest` of them.
 
+### 3.8 Street furniture — `playkit/parts/families/street.ts` + `playkit/parts/street.ts`
+- **The `street_furniture` family:**
+  - Eight kinds:
+    - a bench (cast-iron ends, timber slats, optional back);
+    - a round litter bin;
+    - a dry-barrel fire hydrant (outlets, pumper nozzle, operating nut);
+    - a bollard;
+    - a coin-operated news box;
+    - a parking meter;
+    - a bus shelter (glazed back, backlit ad panels, perch);
+    - a bike rack of inverted-U hoops.
+  - Every kind is built from the building library's materials, so the block merges it into draws it already makes.
+    New materials: red enamel, plus one backlit ad-panel material where there are shelters.
+- **`layStreetFurniture(lines, opts)`** turns kerb lines into block lots, centre-anchored with no impostor. It uses
+  streetscape spacing in two zones:
+  - **Kerb (0.55 m behind the kerb):** a meter every 7.5 m, a bin every 36 m, a hydrant every 90 m, a news box every
+    70 m.
+  - **Frontage side of the clear walk:** a bench every 44 m facing the street, a bike rack every 60 m, an optional bus
+    shelter every `busEvery` m.
+  - **Bollards** guard the line's ends.
+  - A blocked spot (a tree pit, the course, a building front) slides along the kerb before it is skipped.
+- **Lab street:** 73 pieces, +1 draw and +27k triangles.
+
 ## 4. Apex drop-in — `?assetblock=1` (WebGPU)
 `games/apex/src/proceduralBlock.ts`; region.ts only skips the replaced items when drawing and calls
 `buildProceduralBlock()` and `update()`. Every **generic** building whose footprint is within 45 m of Grand Circuit path
@@ -154,7 +177,7 @@ side-session notes (`asset-pipeline-shots/`).
 **Still short of the reference stills (SamG f005/f065, FH6 trailer):**
 - Real shop names and lettering (the signs are blocks for now).
 - Interior parallax.
-- Street furniture: signals, benches, parked cars.
+- Traffic signals and parked cars stay Apex's own (sim/signals.ts, the car library); the furniture above is the sidewalk.
 - The Apex grade and exposure, which belong to the look session.
 
 ## 5. The lab — `asset-lab.html`

@@ -16,6 +16,7 @@ import { validatePart } from '../../playkit/parts/validate';
 import { partObject } from '../../playkit/parts/three';
 import { archMaterialMaker, bakeFacadeImpostor, partTextureSets } from '../../playkit/parts/architecture';
 import { buildCityBlock, type CityBlock, type Lot } from '../../playkit/parts/block';
+import { layStreetFurniture } from '../../playkit/parts/street';
 import { IRONPORT_SHEETS, type SheetRecipe } from '../../playkit/parts/sheets/ironport';
 import type { PartRecipe } from '../../playkit/parts/types';
 import { Forest, type TreeSpot } from '../../services/vegetation/trees/forest';
@@ -290,6 +291,15 @@ async function showBlock() {
     for (const r of list) { const w = Number(r.params.width); lots.push({ recipe: r, x: x + w / 2, y: 0.15, z: side * (STREET + CURB + WALK), yaw: side > 0 ? Math.PI : 0 }); x += w + 0.05; }
   };
   lay(northSide, 1); lay(southSide, -1);
+  // street trees in pits along both sidewalks (planned first: the furniture keeps clear of the pits)
+  const spots: TreeSpot[] = [];
+  for (let x = -64, i = 0; x < 60; x += 10, i++) for (const s of [1, -1]) spots.push({ x: x + (s > 0 ? 0 : 5), y: 0.15, z: s * (STREET + CURB + 1.4), yaw: i * 1.3 + s, species: i % 4 === 3 ? 2 : 0, scale: 0.85 + ((i * 7) % 5) * 0.05 });
+  // street furniture along both kerbs, merged into the block with the buildings
+  const furniture = layStreetFurniture([
+    { pts: [[-70, STREET + CURB], [60, STREET + CURB]], side: 1, walk: WALK },
+    { pts: [[-70, -(STREET + CURB)], [60, -(STREET + CURB)]], side: -1, walk: WALK },
+  ], { y: () => 0.15, clear: (x, z, r) => spots.every((t) => Math.hypot(t.x - x, t.z - z) > 0.9 + r), busEvery: 90 });
+  lots.push(...furniture);
   const t0 = performance.now();
   block = await buildCityBlock(renderer, lots, { tier: TIER });
   content.add(block.group);
@@ -307,8 +317,6 @@ async function showBlock() {
   }
   // street trees in pits along both sidewalks
   await prepareUrbanTrees(TIER);
-  const spots: TreeSpot[] = [];
-  for (let x = -64, i = 0; x < 60; x += 10, i++) for (const s of [1, -1]) spots.push({ x: x + (s > 0 ? 0 : 5), y: 0.15, z: s * (STREET + CURB + 1.4), yaw: i * 1.3 + s, species: i % 4 === 3 ? 2 : 0, scale: 0.85 + ((i * 7) % 5) * 0.05 });
   for (let i = 0; i < 60; i++) spots.push({ x: 90 + (i % 6) * 16, y: 0, z: -60 + Math.floor(i / 6) * 15, yaw: i, species: 1, scale: 1 });
   forest = new Forest(URBAN_TREES, spots, { shadows: true, variants: 3 });
   content.add(forest.group);
@@ -317,7 +325,7 @@ async function showBlock() {
   for (const sp of spots) if (sp.y > 0) { const pit = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.02, 1.4), pitMat); pit.position.set(sp.x, 0.155, sp.z); content.add(pit); }
   camera.position.set(-52, 2.2, -2.6); controls.target.set(-10, 3.5, 0.6);
   const st = block.stats;
-  setStats(`block: ${st.buildings} buildings (${st.unique} recipes)\nnear ${st.trianglesNear} tris in ${st.draws} draws · far ${st.trianglesFar} tris\nbuild ${st.buildMs} ms · impostors ${st.bakeMs} ms · total ${Math.round(performance.now() - t0)} ms\n${spots.length} trees (urban species)`);
+  setStats(`block: ${st.buildings} buildings (${st.unique} recipes)\nnear ${st.trianglesNear} tris in ${st.draws} draws · far ${st.trianglesFar} tris\nbuild ${st.buildMs} ms · impostors ${st.bakeMs} ms · total ${Math.round(performance.now() - t0)} ms\n${spots.length} trees (urban species) · ${furniture.length} pieces of street furniture`);
 }
 
 // ── loop + hooks ─────────────────────────────────────────────────────────────────────────────

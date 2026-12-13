@@ -23,7 +23,7 @@ import type { GpuTier, PartRecipe } from '../playkit/parts/types';
 const REQUEST = 'rune-etched bone dagger, 40 cm, Void Stalker tier';
 
 test('every family builds and passes every check at its defaults, on both GPU tiers', () => {
-  assert.equal(FAMILIES.length, 9);
+  assert.equal(FAMILIES.length, 10);
   for (const f of FAMILIES) for (const tier of ['low', 'high'] as GpuTier[]) {
     const part = buildPart(defaultRecipe(f.id, 3), { tier });
     const r = validatePart(part);
@@ -32,11 +32,11 @@ test('every family builds and passes every check at its defaults, on both GPU ti
   }
 });
 
-test('4 weapon families, 2 cosmetic, 2 prop', () => {
+test('4 weapon families, 2 cosmetic, 3 prop', () => {
   const by = (c: string) => FAMILIES.filter(f => f.category === c).map(f => f.id);
   assert.deepEqual(by('weapon'), ['blade', 'haft', 'bow', 'focus']);
   assert.deepEqual(by('cosmetic'), ['pauldron', 'clasp']);
-  assert.deepEqual(by('prop'), ['chest', 'lantern']);
+  assert.deepEqual(by('prop'), ['chest', 'lantern', 'street_furniture']);
 });
 
 test('building roofs and street corners: every combination stays closed and in budget', () => {
@@ -50,6 +50,14 @@ test('building roofs and street corners: every combination stays closed and in b
       assert.ok(r.ok, `${roof}/${corner}/${width}x${depth}x${floors}/${tier}: ${r.checks.filter(c => !c.ok).map(c => `${c.id}: ${c.detail}`).join(' | ')}`);
       if (roof !== 'flat') assert.ok(part.bounds.max[1] > (part.recipe.params.groundH as number) + (floors - 1) * (part.recipe.params.floorH as number) + 1, `${roof} rises above the walls`);
     }
+  }
+});
+
+test('every street furniture kind, short and long, both paints, validates on both tiers', () => {
+  for (const kind of ['bench', 'bin', 'hydrant', 'bollard', 'news_box', 'parking_meter', 'bus_shelter', 'bike_rack']) for (const length of [0.6, 1.8, 6]) for (const backrest of [true, false]) for (const tier of ['low', 'high'] as GpuTier[]) {
+    const part = buildPart({ family: 'street_furniture', params: { kind, length, paint: backrest ? 'green' : 'red', backrest }, seed: 3 }, { tier });
+    const r = validatePart(part, { determinism: false });
+    assert.ok(r.ok, `${kind}/${length}/${backrest}/${tier}: ${r.checks.filter(c => !c.ok).map(c => `${c.id}: ${c.detail}`).join(' | ')}`);
   }
 });
 

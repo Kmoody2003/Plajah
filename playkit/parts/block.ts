@@ -18,6 +18,10 @@ export interface Lot {
   x: number; y: number; z: number; yaw: number;
   /** Which LOD the near block draws for this lot (0 default; 1 for buildings set back from where the camera goes). */
   lod?: number;
+  /** 'centre': (x, z) is the part's own origin (street furniture); default 'front', the building's street front. */
+  anchor?: 'front' | 'centre';
+  /** false: near only, no facade impostor (street furniture just drops out at range). */
+  impostor?: boolean;
 }
 
 export interface BlockStats { buildings: number; unique: number; draws: number; trianglesNear: number; trianglesFar: number; buildMs: number; bakeMs: number }
@@ -35,7 +39,7 @@ export interface CityBlock {
 
 /** Place a building so its street front sits on (x, z) facing `yaw`. */
 function lotMatrix(l: Lot, part: BuiltPart): THREE.Matrix4 {
-  const hd = part.bounds.max[2]; // front face z in part space
+  const hd = l.anchor === 'centre' ? 0 : part.bounds.max[2]; // front face z in part space
   const m = new THREE.Matrix4().makeRotationY(l.yaw);
   const off = new THREE.Vector3(0, 0, -hd).applyMatrix4(m);
   m.setPosition(l.x + off.x, l.y, l.z + off.z);
@@ -94,15 +98,16 @@ export async function buildCityBlock(renderer: THREE.WebGPURenderer, lots: Lot[]
   let trianglesFar = 0;
   if (o.impostors !== false) {
     const bakes = new Map<string, Awaited<ReturnType<typeof bakeFacadeImpostor>>>();
-    for (const part of parts) {
+    const baked = parts.filter((part) => built.some((b) => b.part === part && b.lot.impostor !== false));
+    for (const part of baked) {
       const tmp = new THREE.Group();
       for (const prim of part.lods[0].prims) tmp.add(new THREE.Mesh(primGeometry(prim, THREE), matFor(prim.mat)));
       bakes.set(part.hash, await bakeFacadeImpostor(renderer, tmp, part.bounds));
       await new Promise((r) => setTimeout(r, 0));
       tmp.traverse((ob) => (ob as THREE.Mesh).geometry?.dispose());
     }
-    for (const part of parts) {
-      const list = built.filter((b) => b.part === part).map(({ lot }) => bakes.get(part.hash)!.geometry.clone().applyMatrix4(lotMatrix(lot, part)));
+    for (const part of baked) {
+      const list = built.filter((b) => b.part === part && b.lot.impostor !== false).map(({ lot }) => bakes.get(part.hash)!.geometry.clone().applyMatrix4(lotMatrix(lot, part)));
       const g = mergeGeometries(list, false)!;
       const mesh = new THREE.Mesh(g, bakes.get(part.hash)!.material);
       mesh.castShadow = o.shadows !== false; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;

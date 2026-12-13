@@ -66,6 +66,9 @@ function ARCH(): PartMaterial[] {
     T('b_shopfront', 'Shopfront paint', 0x24332b, 0.5, 0, 'wood_paint', 512),
     T('b_tank_wood', 'Water-tank staves', 0x6e5038, 0.8, 0, 'wood_paint', 512),
     T('b_slate', 'Slate roof', 0x42464d, 0.7, 0, 'slate', 1024),
+    // a backlit advertising panel (bus shelters): an even cool-white glow behind the poster film
+    M('b_ad_panel', 'Backlit ad panel', 0xd9dde0, 0.3, 0, { emissive: 0xeef4ff, emissiveIntensity: 0.55 }),
+    T('b_paint_red', 'Red enamel (hydrants, news boxes)', 0xa8231c, 0.42, 0, 'wood_paint', 512),
     // a lit shop seen through its window: warm ceiling light, shelves and goods (architecture.ts draws the pattern)
     M('b_shop_interior', 'Shop interior (lit)', 0x4a4038, 0.9, 0, { emissive: 0xffd9a8, emissiveIntensity: 0.9 }),
     T('b_roof', 'Roof membrane', 0x8a8a86, 0.9, 0, 'roof_membrane', 1024),

@@ -6,8 +6,9 @@ import { FOCUS } from './families/focus';
 import { PAULDRON, CLASP } from './families/cosmetic';
 import { CHEST, LANTERN } from './families/props';
 import { BUILDING } from './families/building';
+import { STREET_FURNITURE } from './families/street';
 import type { PartFamily } from './types';
 
-export const FAMILIES: PartFamily[] = [BLADE, HAFT, BOW, FOCUS, PAULDRON, CLASP, CHEST, LANTERN, BUILDING];
+export const FAMILIES: PartFamily[] = [BLADE, HAFT, BOW, FOCUS, PAULDRON, CLASP, CHEST, LANTERN, BUILDING, STREET_FURNITURE];
 
 export const getFamily = (id: string): PartFamily | undefined => FAMILIES.find(f => f.id === id);

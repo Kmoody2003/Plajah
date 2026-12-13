@@ -28,6 +28,9 @@ for (const w of what) {
     await page.evaluate(() => window.assetLab.cam(-80, 12, 16, -40, 15, -14)); await shot('block-roofs-south');
     await page.evaluate(() => window.assetLab.cam(-92, 6, 4, -68, 10, -12)); await shot('block-corner-west');
     await page.evaluate(() => window.assetLab.cam(70, 6, -4, 40, 12, 12)); await shot('block-corner-east');
+    // street furniture on the sidewalks: kerb zone (meters, bins, hydrants) and frontage (benches, racks, shelters)
+    await page.evaluate(() => window.assetLab.cam(-30, 1.6, -4.5, -10, 0.8, -9)); await shot('block-furniture-south');
+    await page.evaluate(() => window.assetLab.cam(-5, 1.6, 4.5, 15, 0.8, 9)); await shot('block-furniture-north');
     await page.evaluate(() => window.assetLab.cam(-520, 60, -300, -20, 10, 0)); await shot('block-far-impostors');
   }
   if (w === 'materials') { await page.evaluate(() => window.assetLab.mode('materials')); await settle(3000); L('stats', await page.evaluate(() => window.assetLab.stats().text)); await shot('materials', true); }
