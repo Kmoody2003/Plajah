@@ -1,0 +1,391 @@
+// The opening of Chapter I (docs/era-clash-3d-narration.md, proposed): Lady Sayo, the narrator, tells how the war
+// came. Each of her lines plays under its own in-engine shots, in the game's own world and light: the castle at
+// dusk, her room and the letter, the goshawk Hayate leaving the castle, the hawk's flight over the burning harbour
+// and the fog, the wakō ships coming out of it, and last Haru, Chen and Roland in one small boat in the harbour,
+// where the naval mission begins. Skippable at any moment (Esc / Enter / Space, the Skip button, the pad's B).
+//
+// The hand-off is one call: play() resolves when the last shot ends (or on skip), and main.ts then starts the
+// chapter (beginChapter → naval.begin()). Nothing here owns the sea or the ships: the last two beats film the naval
+// mission's own wakō ships and the tenma it starts in (naval.ts, raft.ts), so the film ends where the play begins.
+import * as THREE from 'three/webgpu';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { loadGLB } from './core/character';
+import { Bird, SPECIES } from './core/bird';
+import { OPENING_IDS, NARRATOR, LINES } from './narration';
+import type { Voice } from './voice';
+
+export interface OpeningCtx {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  voice: Voice;
+  world: {
+    heightAt(x: number, z: number): number;
+    castleHill: { spots: { yard: THREE.Vector3; keepDoor: THREE.Vector3; castleGate: THREE.Vector3 } };
+  };
+  /** The naval mission's sea: its wakō ships and the boat the company starts in (absent with ?nosea). */
+  harbour?: { ships(): THREE.Vector3[]; boat(): { pos: THREE.Vector3; yaw: number; seats: THREE.Vector3[] } | null };
+  /** Haru (the player's object) and his two companions: placed in the boat for the last shot. */
+  hero: THREE.Object3D; allies: THREE.Object3D[];
+  /** The look (look.ts via main.ts): the raid's smoke and fire, the sea mist; restore() hands it back to the game. */
+  look: { setRaid(k: number): void; setMist(k: number): void; restore(): void };
+  /** The world's fill lights and sky light, dimmed for the room by lamplight. */
+  lights: { hemi: THREE.HemisphereLight; amb: THREE.AmbientLight };
+  /** Where the shadow-casting sun is centred (it follows this point). */
+  focus(p: THREE.Vector3): void;
+}
+
+/** Narrator's figure: Sayo's Forge model when it is built; until then the sheet-cast peasant woman stands in. */
+const SAYO_URLS = ['/games/era-clash/3d/assets/characters/sayo.glb', '/games/era-clash/3d/assets/characters/peasant.glb'];
+
+const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const ease = (t: number) => t * t * (3 - 2 * t);
+const lerpV = (a: THREE.Vector3, b: THREE.Vector3, t: number, out = new THREE.Vector3()) => out.copy(a).lerp(b, t);
+
+interface Shot {
+  /** Share of its line's time (the shots of one line add up to 1). */
+  share: number;
+  /** Camera position and target over the shot (t 0…1, eased); either may follow something that moves. */
+  cam: (t: number, out: THREE.Vector3) => void;
+  look: (t: number, out: THREE.Vector3) => void;
+  fov?: number;
+  enter?: () => void;
+  tick?: (t: number, dt: number) => void;
+}
+interface Beat { line: string; minSec: number; shots: Shot[]; enter?: () => void }
+
+export class Opening {
+  active = false;
+  private done: (() => void) | null = null;
+  private skipBtn: HTMLButtonElement;
+  private card: HTMLDivElement;
+  private beats: Beat[] = [];
+  private bi = -1; private si = 0;
+  private bt = 0; private st = 0; private beatDur = 10;
+  private lineDone = false;
+  private bird: Bird;
+  private sayo: THREE.Object3D | null = null;
+  private sayoMixer: THREE.AnimationMixer | null = null;
+  private room = new THREE.Group();
+  private letter: { tex: THREE.CanvasTexture; draw(k: number): void } | null = null;
+  private brush = new THREE.Group();
+  private perch = new THREE.Group();
+  private lamp: THREE.PointLight;
+  private keep: THREE.Object3D[] = [];
+  private saved: { hemi: number; amb: number; env: number; fov: number; vis: boolean[] } | null = null;
+  private _a = new THREE.Vector3(); private _b = new THREE.Vector3();
+  private onKey = (e: KeyboardEvent) => {
+    if (!this.active || e.repeat) return;
+    if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); e.stopImmediatePropagation(); this.skip(); }
+  };
+
+  constructor(private c: OpeningCtx) {
+    this.bird = new Bird(SPECIES.goshawk, { letter: true });
+    this.lamp = new THREE.PointLight(0xffb468, 0, 7, 1.6);
+    this.skipBtn = document.createElement('button');
+    this.skipBtn.id = 'openSkip'; this.skipBtn.textContent = 'Skip ›';
+    this.skipBtn.style.cssText = 'position:fixed;right:22px;bottom:22px;z-index:40;display:none;padding:8px 16px;border:1px solid #f0c46a66;border-radius:4px;background:#0008;color:#f0e6d2;font:13px/1 system-ui,sans-serif;letter-spacing:.08em;cursor:pointer';
+    this.skipBtn.addEventListener('click', () => this.skip());
+    document.body.appendChild(this.skipBtn);
+    // letterbox: the opening is a film, not the game yet
+    this.card = document.createElement('div');
+    this.card.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:30;display:none;box-shadow:inset 0 11vh 0 0 #000, inset 0 -11vh 0 0 #000;transition:opacity .6s';
+    document.body.appendChild(this.card);
+  }
+
+  /** Dev (captures): stop the clock on beat `bi`, shot `si`, at `t` (0…1); the world keeps moving under it. */
+  private frozen = false;
+  async still(bi: number, si: number, t: number) {
+    if (!this.active) { await this.start(); this.c.voice.hush(); }
+    this.frozen = true;
+    const b = this.beats[bi];
+    if (bi !== this.bi) { this.bi = bi; b.enter?.(); }
+    this.si = si; b.shots[si].enter?.();
+    this.beatDur = 10; this.st = t * Math.max(0.5, b.shots[si].share * this.beatDur);
+    this.frame(0);   // the camera is on the shot now, not at the next frame (headless frames can be seconds apart)
+    return b.shots.length;
+  }
+  get shotCounts() { return this.beats.map((b) => b.shots.length); }
+
+  /** Pad B / Back (main.ts forwards it). */
+  skip() { if (this.active) this.finish(); }
+
+  async play(): Promise<void> {
+    if (this.active) return;
+    await this.start();
+    return new Promise((r) => { this.done = r; });
+  }
+  private async start() {
+    await this.build();
+    this.active = true;
+    this.skipBtn.style.display = ''; this.card.style.display = '';
+    addEventListener('keydown', this.onKey, true);
+    const { lights, scene, camera, hero, allies } = this.c;
+    this.saved = { hemi: lights.hemi.intensity, amb: lights.amb.intensity, env: (scene as unknown as { environmentIntensity?: number }).environmentIntensity ?? 1, fov: camera.fov,
+      vis: [hero.visible, ...allies.map((a) => a.visible)] };
+    hero.visible = false; allies.forEach((a) => (a.visible = false));
+    this.c.voice.preload(OPENING_IDS);
+    this.c.look.setRaid(0.55);   // the third night: the harbour already burning
+    this.next();
+  }
+
+  /** Called every frame after the game's own tick (it owns the camera while active). */
+  frame(dt: number) {
+    if (!this.active) return;
+    const b = this.beats[this.bi]; if (!b) return;
+    if (!this.frozen) { this.bt += dt; this.st += dt; }
+    const shot = b.shots[this.si];
+    const sDur = Math.max(0.5, shot.share * this.beatDur);
+    const t = Math.min(1, this.st / sDur);
+    shot.tick?.(t, dt);
+    shot.cam(ease(t), this._a); shot.look(ease(t), this._b);
+    const cam = this.c.camera;
+    cam.position.copy(this._a); cam.lookAt(this._b);
+    const fov = shot.fov ?? 40; if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
+    this.bird.update(dt);
+    this.sayoMixer?.update(dt);
+    if (this.crewOn) this.seatCrew();
+    if (this.frozen) return;
+    if (t >= 1 && this.si < b.shots.length - 1) { this.si++; this.st = 0; b.shots[this.si].enter?.(); }
+    else if (t >= 1 && this.lineDone && this.bt >= this.beatDur) this.next();
+  }
+
+  private next() {
+    this.bi++;
+    const b = this.beats[this.bi];
+    if (!b) { this.finish(); return; }
+    this.si = 0; this.bt = 0; this.st = 0; this.lineDone = false;
+    // the beat lasts as long as her line (its clip, or the subtitle's reading time), never less than the shots need
+    const words = LINES[b.line]?.text.split(/\s+/).length ?? 20;
+    this.beatDur = Math.max(b.minSec, this.c.voice.hasClip(b.line) ? b.minSec : words * 0.33 + 0.6);
+    b.enter?.(); b.shots[0].enter?.();
+    const at = this.bi;
+    void this.c.voice.say(b.line, { prio: 2 }).then(() => { if (this.bi === at) this.lineDone = true; });
+  }
+
+  private finish() {
+    if (!this.active) return;
+    this.active = false;
+    removeEventListener('keydown', this.onKey, true);
+    this.c.voice.hush();
+    this.skipBtn.style.display = 'none'; this.card.style.display = 'none';
+    const { scene, lights, camera, hero, allies } = this.c;
+    if (this.saved) {
+      lights.hemi.intensity = this.saved.hemi; lights.amb.intensity = this.saved.amb;
+      (scene as unknown as { environmentIntensity?: number }).environmentIntensity = this.saved.env;
+      camera.fov = this.saved.fov; camera.updateProjectionMatrix();
+      hero.visible = this.saved.vis[0]; allies.forEach((a, i) => (a.visible = this.saved!.vis[i + 1]));
+    }
+    this.c.look.restore();
+    for (const o of this.keep) o.removeFromParent();
+    this.crewOn = false;
+    const d = this.done; this.done = null; d?.();
+  }
+
+  // ── The sets ──────────────────────────────────────────────────────────────────────────────────────────
+  private async build() {
+    const { scene, world } = this.c;
+    const yard = world.castleHill.spots.yard.clone();
+    // Sayo stands at the yard's parapet, looking south over the town to the bay
+    let sayoAt = yard.clone();
+    for (const url of SAYO_URLS) {
+      try {
+        const g = await loadGLB(url);
+        const fig = cloneSkinned(g.scene); fig.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
+        // the stand-in is a 1.56 m figure already; Sayo's own model will be measured by the Forge
+        const idle = g.animations.find((a) => a.name === 'idle');
+        if (idle) { this.sayoMixer = new THREE.AnimationMixer(fig); this.sayoMixer.clipAction(idle).play(); }
+        fig.name = `narrator:${NARRATOR.name}`;
+        this.sayo = fig; break;
+      } catch { /* try the next */ }
+    }
+    sayoAt = yard.clone().add(V(0, 0, -3.5)); sayoAt.y = world.heightAt(sayoAt.x, sayoAt.z);
+    if (this.sayo) { this.sayo.position.copy(sayoAt); this.sayo.rotation.y = Math.PI; scene.add(this.sayo); this.keep.push(this.sayo); }
+    // the hawk's perch: a lacquered block on a post beside her (falconers' perch, hoko)
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.05, 10), new THREE.MeshStandardNodeMaterial({ color: 0x2b1d16, roughness: 0.6 }));
+    post.position.y = 0.52; post.castShadow = true;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.12), new THREE.MeshStandardNodeMaterial({ color: 0x6a1a14, roughness: 0.4 }));
+    top.position.y = 1.07; top.castShadow = true;
+    this.perch.add(post, top);
+    const perchAt = sayoAt.clone().add(V(0.85, 0, 0.1)); this.perch.position.copy(perchAt); this.perch.rotation.y = Math.PI;
+    scene.add(this.perch); this.keep.push(this.perch);
+    const birdPerch = perchAt.clone().add(V(0, 1.1 + 0.155, 0));
+    this.bird.group.position.copy(birdPerch); this.bird.group.rotation.y = Math.PI; this.bird.group.scale.setScalar(1);
+    scene.add(this.bird.group); this.keep.push(this.bird.group);
+    this.buildRoom();
+
+    // ── the beats ────────────────────────────────────────────────────────────────────────────────────
+    const C = V(62, 46, 400);   // CASTLE_HILL's top: the keep (landmarks.ts)
+    const hAt = (x: number, z: number, up: number) => V(x, world.heightAt(x, z) + up, z);
+    const fixed = (p: THREE.Vector3) => (_t: number, o: THREE.Vector3) => o.copy(p);
+    const path = (a: THREE.Vector3, b: THREE.Vector3) => (t: number, o: THREE.Vector3) => lerpV(a, b, t, o);
+    const birdLook = (dy = 0) => (_t: number, o: THREE.Vector3) => o.copy(this.bird.group.position).setY(this.bird.group.position.y + dy);
+    const focus = (p: THREE.Vector3) => () => this.c.focus(p);
+    const setLights = (room: boolean) => {
+      const s = this.saved!; const { hemi, amb } = this.c.lights;
+      hemi.intensity = room ? s.hemi * 0.03 : s.hemi; amb.intensity = room ? s.amb * 0.05 : s.amb;
+      (this.c.scene as unknown as { environmentIntensity?: number }).environmentIntensity = room ? 0.03 : s.env;
+      this.lamp.intensity = room ? 2.6 : 0;
+    };
+    const bird = this.bird;
+    const flyTo = (from: THREE.Vector3, to: THREE.Vector3, bank: number) => (t: number) => {
+      bird.group.position.lerpVectors(from, to, t);
+      bird.group.rotation.set(0, Math.atan2(to.x - from.x, to.z - from.z), 0);
+      Object.assign(bird.pose, { fold: 0, beat: 0.25 + 0.5 * Math.abs(Math.sin(t * 7)), bank: bank * Math.sin(t * Math.PI), fan: 0.35, legs: 0 });
+    };
+    const view = sayoAt.clone().add(V(-20, 0, -420)); view.y = 14;   // over the wall and the town, toward the bay
+    const room = this.room.position;
+    const desk = room.clone().add(V(0, 0.36, 0));
+
+    const ships = () => this.c.harbour?.ships() ?? [];
+    const ship = (i: number) => ships()[i] ?? ships()[0] ?? V(-104, 0, -725);
+    const beats: Beat[] = [
+      { line: 'n-open-castle', minSec: 9, enter: () => setLights(false), shots: [
+        // the castle on its hill at dusk, the smoke of the harbour behind the camera: a slow crane up the keep
+        { share: 0.55, enter: focus(C), fov: 38, cam: path(hAt(C.x - 52, C.z - 92, 10), hAt(C.x - 40, C.z - 72, 22)), look: path(V(C.x, C.y + 14, C.z), V(C.x, C.y + 22, C.z)) },
+        // Sayo at the parapet; past her shoulder, the town and the bay
+        { share: 0.45, enter: focus(sayoAt), fov: 34, cam: path(sayoAt.clone().add(V(1.1, 2.3, 3.0)), sayoAt.clone().add(V(0.8, 2.0, 2.2))), look: path(sayoAt.clone().add(V(0, 1.3, -4)), view) },
+      ] },
+      { line: 'n-open-letter', minSec: 11, enter: () => { setLights(true); this.c.focus(room); }, shots: [
+        // the lamp, the desk, the brush moving down the paper
+        { share: 0.6, fov: 32, cam: path(desk.clone().add(V(0.55, 0.62, 0.62)), desk.clone().add(V(0.32, 0.5, 0.42))), look: fixed(desk.clone().add(V(0, 0.02, 0))),
+          tick: (t) => this.writeAt(t * 0.85) },
+        // closer: the last column, the name
+        { share: 0.4, fov: 26, cam: path(desk.clone().add(V(-0.12, 0.42, 0.3)), desk.clone().add(V(-0.08, 0.34, 0.22))), look: fixed(desk.clone().add(V(-0.06, 0.02, -0.02))),
+          tick: (t) => this.writeAt(0.85 + t * 0.15) },
+      ] },
+      { line: 'n-open-hawk', minSec: 7, enter: () => { setLights(false); this.c.focus(sayoAt); Object.assign(bird.pose, { fold: 1, beat: 0, bank: 0, fan: 0.15, legs: 1 }); bird.group.position.copy(birdPerch); bird.group.rotation.set(0, Math.PI, 0); }, shots: [
+        // Hayate on the perch, the letter on her leg; she rouses, opens and is gone over the parapet
+        { share: 0.5, fov: 30, cam: fixed(birdPerch.clone().add(V(-0.8, 0.12, 1.0))), look: fixed(birdPerch.clone().add(V(0, 0.05, 0))),
+          tick: (t) => { Object.assign(bird.pose, { fold: t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3, beat: t > 0.85 ? 0.6 : 0, fan: 0.15 + t * 0.5 }); } },
+        { share: 0.5, fov: 40, cam: fixed(sayoAt.clone().add(V(-1.6, 1.4, 2.2))), look: birdLook(),
+          enter: () => { bird.pose.legs = 0.4; },
+          tick: (t) => { const k = t * t; bird.group.position.copy(birdPerch).add(V(0, 0.6 * t + 4 * k, -22 * k)); Object.assign(bird.pose, { fold: 0, beat: 1, bank: 0, fan: 0.7, legs: Math.max(0, 0.4 - t) }); } },
+      ] },
+      { line: 'n-open-coast', minSec: 9, shots: (() => {
+        // down the valley over the town; over the harbour and the burning boats on the beach; out into the fog
+        const a0 = sayoAt.clone().add(V(0, 12, -30)), a1 = hAt(30, 120, 40);
+        const b0 = hAt(-30, -380, 26), b1 = hAt(-78, -500, 14);
+        const c0 = V(-86, 12, -520), c1 = V(-20, 10, -590);
+        return [
+          { share: 0.34, fov: 50, enter: () => this.c.focus(a1), tick: flyTo(a0, a1, 0.25), cam: (t: number, o: THREE.Vector3) => o.copy(bird.group.position).add(V(3 - t * 2, 2.2, 7)), look: birdLook(-1.5) },
+          { share: 0.33, fov: 46, enter: () => { this.c.focus(b1); this.c.look.setMist(0.6); }, tick: flyTo(b0, b1, -0.3), cam: (t: number, o: THREE.Vector3) => o.copy(bird.group.position).add(V(6, 1.5 + t, 5)), look: birdLook(-2) },
+          { share: 0.33, fov: 44, enter: () => { this.c.focus(c0); this.c.look.setMist(1); }, tick: flyTo(c0, c1, 0.4), cam: fixed(V(-92, 9, -500)), look: birdLook() },
+        ];
+      })() },
+      // (no sea: the shots still frame where the ships would come from)
+      { line: 'n-open-ships', minSec: 9, enter: () => { this.c.look.setMist(1.15); bird.group.visible = false; }, shots: [
+        // low on the swell: the first hull comes out of the fog, then the other two behind it
+        { share: 0.55, fov: 34, enter: () => this.c.focus(ship(0)), cam: (t, o) => o.copy(ship(0)).add(V(16 - 3 * t, 1.7, 46 - 6 * t)), look: (_t, o) => o.copy(ship(0)).setY(4.5) },
+        { share: 0.45, fov: 28, enter: () => this.c.focus(ship(2)), cam: (t, o) => o.copy(ship(1)).add(V(-14 + 2 * t, 2.2, 34)), look: (_t, o) => o.copy(ship(2)).setY(5) },
+      ] },
+      { line: 'n-open-boat', minSec: 11, enter: () => { this.c.look.setMist(1); this.c.look.setRaid(0.65); this.crewOn = true; this.seatCrew(true); }, shots: (() => {
+        const B = () => this.c.harbour?.boat()?.pos ?? V(-24, 0, -508);
+        return [
+          // across the water, the small boat in the harbour's fog, the three of them aboard
+          { share: 0.5, fov: 34, enter: () => this.c.focus(B()), cam: (t: number, o: THREE.Vector3) => o.copy(B()).add(V(9 - t * 2, 1.6, -7 + t)), look: (_t: number, o: THREE.Vector3) => o.copy(B()).setY(1.6) },
+          // closer on Haru at the bow, looking out to where the ships are coming
+          { share: 0.5, fov: 32, cam: (t: number, o: THREE.Vector3) => {
+            // inside the boat, forward of him and a little to the side, at his eye height: he looks past us to the sea
+            const y = this.c.harbour?.boat()?.yaw ?? Math.PI, h = this.c.hero.position;
+            return o.set(h.x + Math.sin(y) * (4.4 - 0.5 * t) + Math.cos(y) * 0.9, this.headY() + 0.15, h.z + Math.cos(y) * (4.4 - 0.5 * t) - Math.sin(y) * 0.9);
+          }, look: (_t: number, o: THREE.Vector3) => o.copy(this.c.hero.position).setY(this.headY() - 0.45) },
+        ];
+      })() },
+    ];
+    this.beats = beats;
+  }
+
+  private crewOn = false;
+  private _box = new THREE.Box3();
+  /** Haru's eye height, from his drawn bounds (the player's origin isn't at his feet on a boat). */
+  private headY() { this._box.setFromObject(this.c.hero); return this._box.isEmpty() ? this.c.hero.position.y + 1.6 : this._box.max.y - 0.12; }
+  /** Haru standing at the stern oar, Chen and Roland on the thwarts (the naval mission's own seats). */
+  private seatCrew(show = false) {
+    const { hero, allies } = this.c;
+    const b = this.c.harbour?.boat();
+    if (b) {
+      // Haru aft of the thwarts, where he'll take the ro
+      hero.position.copy(b.pos).add(V(-Math.sin(b.yaw) * 2.1, 0.3, -Math.cos(b.yaw) * 2.1));
+      allies.forEach((a, i) => { const s = b.seats[i % Math.max(1, b.seats.length)]; if (s) a.position.copy(s); });
+    } else {
+      hero.position.set(-24, this.c.world.heightAt(-24, -470), -470);
+      allies.forEach((a, i) => a.position.set(-24 + (i ? 1.4 : -1.4), this.c.world.heightAt(-24, -471), -471));
+    }
+    const yaw = b?.yaw ?? Math.PI;
+    hero.rotation.y = yaw; allies.forEach((a) => (a.rotation.y = yaw));
+    if (show) { hero.visible = true; allies.forEach((a) => (a.visible = true)); }
+  }
+
+  /** Her room by one lamp: tatami, shoji, the low desk, the inkstone, the letter being written. Off the map, underground. */
+  private buildRoom() {
+    const R = this.room; R.position.set(-260, -80, 220);
+    const m = (col: number, rough = 0.85) => new THREE.MeshStandardNodeMaterial({ color: col, roughness: rough });
+    const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); b.position.set(x, y, z); b.castShadow = b.receiveShadow = true; R.add(b); return b; };
+    // tatami floor (two mats), dark heri borders
+    box(3.6, 0.05, 3.6, m(0xb6a06a, 0.95), 0, -0.025, 0);
+    for (const x of [-0.9, 0.9]) box(0.04, 0.052, 3.6, m(0x1f2a24), x, -0.02, 0);
+    // walls: shoji (paper on a lattice), pale and lit by the lamp; a dark beam above
+    const paper = m(0xe9e1cf, 0.95); const lat = m(0x4a3524, 0.6);
+    for (const [x, z, ry] of [[0, -1.8, 0], [-1.8, 0, Math.PI / 2], [1.8, 0, Math.PI / 2], [0, 1.8, 0]] as [number, number, number][]) {
+      const w = new THREE.Group(); w.position.set(x, 0, z); w.rotation.y = ry; R.add(w);
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.2), paper); p.position.y = 1.1; p.material.side = THREE.DoubleSide; p.receiveShadow = p.castShadow = true; w.add(p);
+      for (let i = 0; i <= 12; i++) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.025, 2.2, 0.03), lat); s.position.set(-1.8 + i * 0.3, 1.1, 0.02); w.add(s); }
+      for (let j = 0; j <= 6; j++) { const s = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.025, 0.03), lat); s.position.set(0, j * 0.36 + 0.02, 0.02); w.add(s); }
+    }
+    box(3.7, 0.18, 3.7, m(0x2a1d14), 0, 2.29, 0);   // the ceiling
+    // the low desk (tsukue), the inkstone, the brush rest
+    const wood = m(0x3a2418, 0.45);
+    box(0.9, 0.035, 0.45, wood, 0, 0.34, 0);
+    for (const x of [-0.4, 0.4]) box(0.05, 0.32, 0.4, wood, x, 0.16, 0);
+    box(0.12, 0.025, 0.18, m(0x15161a, 0.2), 0.33, 0.37, 0.02);   // suzuri
+    box(0.08, 0.008, 0.05, m(0x050505, 0.05), 0.33, 0.384, -0.03);   // the ink pool
+    // the letter: a canvas the brush writes onto, column by column (right to left, top to bottom)
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 384;
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.315), new THREE.MeshStandardNodeMaterial({ map: tex, roughness: 0.95 }));
+    sheet.rotation.x = -Math.PI / 2; sheet.position.set(-0.08, 0.359, 0.02); sheet.receiveShadow = true; R.add(sheet);
+    // 父上へ 霧の夜 浦に見知らぬ船 浜に上がり 舟と蔵を焼く 鐘は鳴り止まず 佐代
+    const cols = ['父上へ', '霧の夜　浦に見知らぬ船', '浜に上がり　舟と蔵を焼く', '鐘は鳴り止まず', 'お早く', '佐代'];
+    const total = cols.reduce((n, c) => n + c.length, 0);
+    const g = cv.getContext('2d')!;
+    let drawn = -1;
+    const tip = new THREE.Vector3();
+    const draw = (k: number) => {
+      const n = Math.floor(k * total); if (n === drawn) return; drawn = n;
+      g.fillStyle = '#efe7d4'; g.fillRect(0, 0, 512, 384);
+      g.fillStyle = 'rgba(120,100,70,0.08)'; for (let i = 0; i < 260; i++) g.fillRect(Math.random() * 512, Math.random() * 384, 2, 1);   // washi fibre
+      g.fillStyle = '#16120e'; g.textBaseline = 'top'; g.font = '30px "Yu Mincho","MS Mincho","Hiragino Mincho ProN",serif';
+      let left = n, x = 470;
+      for (let ci = 0; ci < cols.length && left > 0; ci++) {
+        const col = cols[ci], show = Math.min(col.length, left); left -= show;
+        const name = ci === cols.length - 1; const y0 = name ? 220 : 24;
+        for (let j = 0; j < show; j++) g.fillText(col[j], x, y0 + j * 34);
+        tip.set(x / 512 - 0.5, 0, (y0 + show * 34) / 384 - 0.5);
+        x -= ci === 0 ? 70 : 62;
+      }
+      tex.needsUpdate = true;
+    };
+    draw(0);
+    this.letter = { tex, draw };
+    // the brush: a bamboo handle, a black tip; it follows the writing
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.007, 0.2, 8), m(0xb59a5c, 0.5)); handle.position.y = 0.1;
+    const bt = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.03, 8), m(0x0a0a0a, 0.3)); bt.rotation.x = Math.PI;
+    this.brush.add(handle, bt); this.brush.rotation.set(0.25, 0, -0.2); R.add(this.brush);
+    (this.brush.userData as { tip: THREE.Vector3 }).tip = tip;
+    // the lamp: an andon, paper round a flame
+    const andon = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 4, 1, true), new THREE.MeshStandardNodeMaterial({ color: 0xfff0d0, emissive: 0xffa040, emissiveIntensity: 1.4, side: THREE.DoubleSide, roughness: 1 }));
+    andon.position.set(0.62, 0.5, -0.35); R.add(andon);
+    this.lamp.position.set(0.62, 0.55, -0.35); R.add(this.lamp);
+    // her silhouette's sleeve at the frame's edge: a dark indigo fold (the figure itself waits for her Forge model)
+    const sleeve = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), m(0x1b2140, 0.8)); sleeve.scale.set(0.16, 0.1, 0.3); sleeve.position.set(-0.55, 0.42, 0.35); R.add(sleeve);
+    this.c.scene.add(R); this.keep.push(R);
+  }
+
+  private writeAt(k: number) {
+    this.letter?.draw(Math.min(1, k));
+    const tip = (this.brush.userData as { tip: THREE.Vector3 }).tip;
+    const flick = Math.sin(performance.now() * 0.02) * 0.004;
+    this.brush.position.set(-0.08 + tip.x * 0.42, 0.37 + Math.abs(flick), 0.02 + tip.z * 0.315);
+    this.lamp.intensity = 2.6 + Math.sin(performance.now() * 0.013) * 0.25 + Math.sin(performance.now() * 0.031) * 0.15;
+  }
+}

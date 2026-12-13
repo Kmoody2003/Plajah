@@ -3,7 +3,7 @@
 // exist. A line without a clip still shows its subtitle for as long as it would take to say, so the story reads
 // the same before every clip is recorded. There is no device speech fallback: system voices change from
 // machine to machine (the Opus rule).
-import { LINES, type Line } from './narration';
+import { LINES, NARRATOR, type Line } from './narration';
 
 const BASE = '/games/era-clash/3d/assets/voice/';
 
@@ -88,7 +88,7 @@ export class Voice {
   }
   private showSub(l: Line | null) {
     if (!l || !this.subtitles) { this.sub.classList.remove('on'); return; }
-    this.sub.innerHTML = `<b class="${l.who === 'Haru' ? 'h' : 'n'}">${l.who === 'Haru' ? 'HARU' : 'NARRATOR'}</b>${l.text}`;
+    this.sub.innerHTML = `<b class="${l.who === 'Haru' ? 'h' : 'n'}">${l.who === 'Haru' ? 'HARU' : NARRATOR.name.toUpperCase()}</b>${l.text}`;
     this.sub.classList.add('on');
   }
 }

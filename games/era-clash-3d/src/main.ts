@@ -48,6 +48,7 @@ import { mountMenuNav } from './menuNav';
 import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { INTRO_IDS } from './narration';
+import { Opening } from './opening';
 import { MusicDirector } from './music';
 import { Shrine, GuidePetals } from './shrine';
 import { Camps, FireAudio, campCount } from './camps';
@@ -495,10 +496,42 @@ stListen.addEventListener('click', () => {
   ($('stGo') as HTMLButtonElement).focus();
 });
 stSkip.addEventListener('click', () => { listening = false; voice.hush(); $('stBody').classList.remove('reading'); stSkip.style.display = 'none'; stListen.style.display = ''; });
+// ── The opening (opening.ts): Chapter I begins with Sayo's tale under in-engine shots, then hands off to
+//    beginChapter(). ?opening=0 skips it; Continue (a saved day) goes straight in.
+let sunFocus: THREE.Vector3 | null = null;
+let mistBefore = 0;
+const opening = new Opening({
+  scene, camera, voice, world: world as unknown as ConstructorParameters<typeof Opening>[0]['world'],
+  hero: player.object, allies: allies.map((a) => a.object),
+  look: {
+    setRaid: (k) => { lookCtl?.setRaid(k); world.setRaid(k); },
+    setMist: (k) => { (lookCtl as { setMist?: (k: number) => void } | null)?.setMist?.(k); },
+    restore: () => { raidShown = -1; (lookCtl as { setMist?: (k: number) => void } | null)?.setMist?.(mistBefore); },
+  },
+  lights: { hemi, amb },
+  focus: (p) => { sunFocus = p.clone(); },
+});
+let continuing = false;
 $('stGo').addEventListener('click', () => {
   $('story').classList.remove('on');
   listening = false; voice.hush(); quests.stall = 0;
-  void actx.resume(); void music.go('explore').then(() => music.warm());
+  void actx.resume();
+  if (CH === 0 && !continuing && params.get('opening') !== '0') {
+    mistBefore = (lookCtl as { mist?: number } | null)?.mist ?? 0;
+    void music.go('narration');
+    void opening.play().then(() => {
+      sunFocus = null;
+      player.teleport(world.spawn.position, world.spawn.yaw);
+      allies.forEach((a, i) => a.object.position.copy(world.spawn.position).add(new THREE.Vector3(i ? 2.2 : -2.2, 0, -2)));
+      beginChapter();
+    });
+    return;
+  }
+  beginChapter();
+});
+/** The chapter's first beat, after the story card (and the opening). The naval mission takes over from here. */
+function beginChapter() {
+  void music.go('explore').then(() => music.warm());
   mode = 'play';
   window.setTimeout(() => { say('n-beach'); say('h-beach'); }, 3400);
   card(chapter.title, `${chapter.place} · ${dayLabel()}`);
@@ -506,7 +539,7 @@ $('stGo').addEventListener('click', () => {
   play.emit('level_start', { level: `ch${CH}` });
   window.setTimeout(() => play.coach.start(), 2600);   // first-timers, after the chapter card
   try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the pane refuses it; drag-to-look still works */ }
-});
+}
 showStory();
 {
   // a saved day: Continue keeps it (season, hour, weather as they stood); To Battle rolls a new one
@@ -514,7 +547,7 @@ showStory();
   if (saved && cont) {
     cont.style.display = '';
     cont.title = `${saved.season} · ${hourName(saved.hour)} · ${DAY_NAMES[saved.sky]}`;
-    cont.addEventListener('click', () => { climate = new Climate(pinnedDay(saved)); pinClimate(); $('stGo').click(); });
+    cont.addEventListener('click', () => { climate = new Climate(pinnedDay(saved)); pinClimate(); continuing = true; $('stGo').click(); });
   }
 }
 // The GPU can drop the device (driver reset, an integrated chip out of shared memory: seen 12-10 in Chrome); the canvas
@@ -1236,7 +1269,7 @@ function release(a: Action) { if (a === 'block') hero.block = false; }
 // Phones and tablets: on-screen joystick, look-drag and buttons (touch.ts). Menus answer to the D-pad, arrows or a pad (menuNav.ts).
 const touch = mountTouch({
   stick: player.stick, setRun: (on) => { player.stickRun = on; }, look: (y, p) => player.look(y, p),
-  press, release, pause: () => { if (mode === 'play') setPaused(true); },
+  press, release, pause: () => { if (opening.active) opening.skip(); else if (mode === 'play') setPaused(true); },
 });
 mountMenuNav();
 const inUi = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.('#story, #end, #pause, #binds, #gear');
@@ -1268,11 +1301,11 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 const pad: Pad = new Pad({
   // the right stick orbits the camera (it no longer turns Haru); 2 s after letting go it settles back behind him
   stick: player.stick, look: (y, p) => player.look(y * (player.invertX ? -1 : 1) * player.mouseSens, p * (player.invertY ? -1 : 1) * player.mouseSens, true), setRun: (on) => { player.stickRun = on; }, recenter: () => player.recenter(),
-  press, release, pause: () => { if (mode === 'play') setPaused(true); },
+  press, release, pause: () => { if (opening.active) opening.skip(); else if (mode === 'play') setPaused(true); },
   map: () => { worldMap.toggle(); if (worldMap.open) document.exitPointerLock?.(); },
   guide: () => callGuide(),
   playing: () => mode === 'play' && !paused,
-  telling: () => !!telling, tellNext: () => tellNext(),
+  telling: () => !!telling || opening.active, tellNext: () => (opening.active ? opening.skip() : tellNext()),
   mapOpen: () => mapOpen(),
 });
 pad.onDevice = (d) => { document.documentElement.classList.toggle('pad', d === 'pad'); refreshHint(); };
@@ -1635,6 +1668,10 @@ renderer.setAnimationLoop(() => {
   if (!paused) applyClimate(Math.min(raw, 0.05));
   kick.update(Math.min(raw, 0.05), camera);
   tick(Math.min(raw, 0.05));
+  if (opening.active) {
+    opening.frame(Math.min(raw, 0.05));
+    if (sunFocus) { sun.target.position.copy(sunFocus); sun.position.copy(sunFocus).addScaledVector(sunDir, 280); }
+  }
   if (mode !== 'story') { hud(); labels(); }
   // tutorial tips stay out of the way of the map, spoken scenes, menus and the story card
   const coachHide = paused || mapOpen() || !!telling || mode !== 'play';
@@ -1849,6 +1886,7 @@ let camHold: (() => void) | null = null;
   pause(p: boolean) { setPaused(p); },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { ($('stGo') as HTMLButtonElement).disabled = false; $('stGo').click(); },
+  opening,
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
   useCapture, mocapMoves,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,

@@ -35,6 +35,33 @@ These are not in the tale. I wrote them to carry the new forest content. Change 
 - **The raiders' camp:** a hidden camp in the lower forest ("Smoke in the Trees"). Burning it counts as one of the magistrate's deeds.
 - **Every narrator and Haru line after the intro:** written for this build in the tale's tone.
 
+## The narrator as a character: Lady Sayo (proposed, for Kenne to approve or rewrite)
+
+The narrator stops being a voice from nowhere: she is a person in the tale, telling it years later.
+
+- **Sayo**, Lady Sayo of Takamine, 17 that spring. Lord Takamine's daughter. She keeps his castle above the bay while he is away.
+- **Her father, Lord Takamine.** He is inland with his army at the war, the Sengoku of the tale's first line. He left the harbour with only its watch.
+- **The hawk, Hayate** ("gale"). A northern goshawk (ōtaka), her father's hunting hawk. Goshawks were the hawks of lords in Japanese falconry (takagari), which is why it is his bird, not hers. It knows the way to him.
+- **The letter.** One sheet of washi, folded small, sealed with the Takamine crest and tied to the hawk's jess. She writes what she saw: how many ships, where they beached, what they burned. Not that she was afraid.
+- **Why Haru comes.** Her father can't turn an army, so he sends three men in one small boat: Haru, his sword-arm, and Chen and Roland, the strangers the seam had already thrown at his gate. That is where the naval mission begins.
+- **Later:** she can stand in the castle forecourt when Haru reaches it, and be the one who receives the companions in the finale (the tale's "raised a cup at the gate").
+- **Subtitles** now name her: "SAYO", where they used to say "NARRATOR". To undo, change `NARRATOR.name` in `narration.ts`.
+
+### The opening (`opening.ts`), played after "To Battle" in Chapter I
+
+Each line is spoken under its own shot, all in-engine. Skip with Esc, Enter, the Skip button or the pad's B button.
+
+| Line id | Shot | Text |
+|---|---|---|
+| `n-open-castle` | The castle on its hill at dusk, in fog; then Sayo at the keep's rail | My name is Sayo. I was seventeen the spring the sea opened. My father, Lord Takamine, had taken his spears inland to the war, and left me his castle above the bay. |
+| `n-open-letter` | Her room: one lamp, the low desk, the brush, the letter | On the third night the fog came in, and the watch bell rang and did not stop. I wrote to him by one lamp. I did not write that I was afraid. I wrote how many ships, and where they beached, and what they burned. |
+| `n-open-hawk` | The keep's rail: Hayate on her arm, then gone | Hayate was his hawk, not mine. But she knew the way to him, and she would not wait for the dawn. |
+| `n-open-coast` | Following the hawk down the valley, over the town and the harbour, out over the fog | She flew the coast north, over the burning boats, over a fog that lay on the sea like a held breath. |
+| `n-open-ships` | Low on the water: three wakō ships come out of the fog | Under the fog, more were coming. Long hulls, striped sails, men in fur and iron at the oars. They had been told our city was theirs. |
+| `n-open-boat` | Haru, Chen and Roland in one small boat in the foggy harbour: the naval mission starts here | My father could not turn an army. He sent three men in one small boat: his sword-arm, Haru, and the two strangers the sea had already given us. The war would be fought on the water first. |
+
+None of the six has a clip yet: they show as subtitles. They should be recorded in the same voice as the others (Chihiro Fujimoto, eleven_v4), and need Kenne's go-ahead for the credits (about 38 each).
+
 ## Re-recording a line
 
 1. Edit the text in `narration.ts`.

@@ -1,0 +1,23 @@
+{
+  "id": "sayo",
+  "name": "Lady Sayo",
+  "note": "Era Clash 3D's narrator, made a character (proposed, docs/era-clash-3d-narration.md): Lord Takamine's daughter, 17, Sengoku c. 1570. Indigo outer kosode with a small white wave-and-pine crest over pale rose and ivory under-collars, long straight black hair tied low at the nape with a white paper cord. ART NOT MADE YET: portrait + front/side/back turnaround + a 4x portrait for the face steps wait on Kenne's go-ahead for the Magnific credits (about 640). Until then opening.ts stands the peasant woman in for her.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/sayo-ref/front.png",
+    "turnaround": "D:/Plajah Runtime/forge/sayo-ref/sheet.png",
+    "views": ["front", "side", "back"]
+  },
+  "body": { "height": 1.52, "build": 0.88, "musculature": 0.12, "weight": 0.22, "age": 17, "sex": 1 },
+  "head": { "forward": 0, "up": 0, "scale": 1.0, "width": 0.93, "neck": 0.95 },
+  "kit": { "pieces": ["kosode", "eri", "obi", "tabi"] },
+  "hair": { "style": "ponytail", "density": 2.0, "atlas": 2048 },
+  "hold": { "Right": "Right:relaxed", "Left": "Left:relaxed" },
+  "out": {
+    "character": "public/games/era-clash/3d/assets/characters/sayo.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/sayo/kit"
+  },
+  "gates": { "overall": 0.95, "part": 0.8, "head": 0.85 },
+  "look": { "palette": { "kosode": "#1f2a4a", "eri": "#e8d6d2", "obi": "#6a2a2a", "hair": "#141316" } },
+  "paint": { "headSides": true },
+  "context": { "archetype": "noblewoman", "tradition": "sengoku-japan" }
+}

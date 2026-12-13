@@ -8,6 +8,17 @@ import { FALLING_PETAL } from './tale';
 
 export interface Line { id: string; who: 'Narrator' | 'Haru'; text: string; /** a short fight call (may be dropped) */ bark?: boolean }
 
+/**
+ * The narrator is a person in the tale (proposed, docs/era-clash-3d-narration.md): Lord Takamine's daughter, who
+ * kept his castle while he was at the war inland, and who sent for help by his hawk. She tells it years later.
+ */
+export const NARRATOR = {
+  name: 'Sayo', full: 'Lady Sayo of Takamine', age: 17,
+  father: 'Lord Takamine, lord of Otsu-no-ura, away inland with his army',
+  hawk: { name: 'Hayate', kind: 'northern goshawk (ōtaka), her father\'s hunting hawk' },
+  letter: 'one sheet of washi, folded small, sealed with the Takamine crest and tied to the hawk\'s jess',
+} as const;
+
 const N = (id: string, text: string): Line => ({ id, who: 'Narrator', text });
 const H = (id: string, text: string, bark = false): Line => ({ id, who: 'Haru', text, bark });
 const ch1 = FALLING_PETAL.chapters[0];
@@ -18,6 +29,14 @@ const ALL: Line[] = [
   N('n-intro-1', FALLING_PETAL.intro[1]),
   N('n-ch1-0', ch1.story[0]),
   N('n-ch1-1', ch1.story[1]),
+
+  // ── the opening (opening.ts): Sayo at the castle, the letter, the hawk, the coast, the ships, the boat ──
+  N('n-open-castle', 'My name is Sayo. I was seventeen the spring the sea opened. My father, Lord Takamine, had taken his spears inland to the war, and left me his castle above the bay.'),
+  N('n-open-letter', 'On the third night the fog came in, and the watch bell rang and did not stop. I wrote to him by one lamp. I did not write that I was afraid. I wrote how many ships, and where they beached, and what they burned.'),
+  N('n-open-hawk', 'Hayate was his hawk, not mine. But she knew the way to him, and she would not wait for the dawn.'),
+  N('n-open-coast', 'She flew the coast north, over the burning boats, over a fog that lay on the sea like a held breath.'),
+  N('n-open-ships', 'Under the fog, more were coming. Long hulls, striped sails, men in fur and iron at the oars. They had been told our city was theirs.'),
+  N('n-open-boat', 'My father could not turn an army. He sent three men in one small boat: his sword-arm, Haru, and the two strangers the sea had already given us. The war would be fought on the water first.'),
 
   // ── the beach and the forest road ──
   N('n-beach', 'The tide brought them, and the tide will not take them back. First, the beach. Drive them into the sea, Haru.'),
@@ -68,3 +87,5 @@ export const LINES: Record<string, Line> = Object.fromEntries(ALL.map((l) => [l.
 export const LINE_LIST = ALL;
 /** The story card, in reading order. */
 export const INTRO_IDS = ['n-intro-0', 'n-intro-1', 'n-ch1-0', 'n-ch1-1'];
+/** The opening's lines, one per shot group, in order (opening.ts). */
+export const OPENING_IDS = ['n-open-castle', 'n-open-letter', 'n-open-hawk', 'n-open-coast', 'n-open-ships', 'n-open-boat'];
