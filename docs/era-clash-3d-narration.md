@@ -8,7 +8,7 @@ The campaign is spoken by two voices:
 | **Haru**, the Crimson Blade | Japanese man about thirty. Low, calm, few words, steel under courtesy. | Magnific TTS (eleven_v4), voice "Kenji Nakagawa" |
 
 - **The script:** `games/era-clash-3d/src/narration.ts`. Each line's id is its clip name.
-- **The clips:** `public/games/era-clash/3d/assets/voice/<id>.mp3` (40 clips, normalized mono MP3, about 2.8 MB in total).
+- **The clips:** `public/games/era-clash/3d/assets/voice/<id>.mp3` (46 clips, normalized mono MP3, about 3.2 MB in total).
 - **The list of clips:** `voice.json` in the same folder. The game plays only the ids it lists.
 - **Without a clip:** a line shows as a subtitle for about the time it would take to speak. There is no robot-voice fallback.
 - **The originals** (before normalizing) are in `D:/plajah-tmp/eraclash-voice/orig`.
@@ -44,6 +44,11 @@ The narrator stops being a voice from nowhere: she is a person in the tale, tell
 - **The hawk, Hayate** ("gale"). A northern goshawk (ōtaka), her father's hunting hawk. Goshawks were the hawks of lords in Japanese falconry (takagari), which is why it is his bird, not hers. It knows the way to him.
 - **The letter.** One sheet of washi, folded small, sealed with the Takamine crest and tied to the hawk's jess. She writes what she saw: how many ships, where they beached, what they burned. Not that she was afraid.
 - **Why Haru comes.** Her father can't turn an army, so he sends three men in one small boat: Haru, his sword-arm, and Chen and Roland, the strangers the seam had already thrown at his gate. That is where the naval mission begins.
+- **Her brother and the succession (Kenne, 2026-12-13).** Her brother was killed in the raiders' first wave. Sayo is now her father's only blood heir.
+- **What her father taught them (Kenne).** Lord Takamine raised both his children to lead, and to think tactically in politics and in warfare. The tale may say this openly.
+- **Hidden until later in the campaign (Kenne).** Sayo is a skilled fighter, trained by her father. No line, shot or model detail reveals it yet; her look stays a lord's daughter at home. The reveal is for later in the campaign.
+- **Open (Kenne is weighing it).** A side mission for the player with Sayo, or one she gives. To be worked out as the story develops.
+- **The recorded opening lines are unchanged.** None of them mentions her brother yet. A one-line hint could go in `n-open-castle` or `n-open-boat` (about 50 credits to re-record a line) if Kenne wants it in the opening.
 - **Later:** she can stand in the castle forecourt when Haru reaches it, and be the one who receives the companions in the finale (the tale's "raised a cup at the gate").
 - **Subtitles** now name her: "SAYO", where they used to say "NARRATOR". To undo, change `NARRATOR.name` in `narration.ts`.
 
@@ -60,7 +65,7 @@ Each line is spoken under its own shot, all in-engine. Skip with Esc, Enter, the
 | `n-open-ships` | Low on the water: three wakō ships come out of the fog | Under the fog, more were coming. Long hulls, striped sails, men in fur and iron at the oars. They had been told our city was theirs. |
 | `n-open-boat` | Haru, Chen and Roland in one small boat in the foggy harbour: the naval mission starts here | My father could not turn an army. He sent three men in one small boat: his sword-arm, Haru, and the two strangers the sea had already given us. The war would be fought on the water first. |
 
-None of the six has a clip yet: they show as subtitles. They should be recorded in the same voice as the others (Chihiro Fujimoto, eleven_v4), and need Kenne's go-ahead for the credits (about 38 each).
+All six are recorded (2026-12-13, Kenne approved) in the narrator's own voice and direction (Chihiro Fujimoto, eleven_v4, stability 0.55; the `n-open-ships` line adds "low and ominous"), normalized to −23 LUFS mono like the rest. Kenne kept her design (portrait and turnaround in `D:/Plajah Runtime/forge/sayo-ref/`). Her first Forge build scored 46% against the 95% gate (the head crushed below the art's head line, the arms black), so it was not shipped. The peasant woman stands in for her until the Forge builds her properly (`scripts/eraclash3d/characters/sayo/report.md`).
 
 ### At sea and in the harbour (`naval.ts`): the naval opening (proposed, for Kenne to approve or rewrite)
 

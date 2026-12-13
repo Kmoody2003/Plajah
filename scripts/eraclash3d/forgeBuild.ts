@@ -114,13 +114,16 @@ async function main() {
     await MeshoptSimplifier.ready;
     // the head keeps far more of its detail than the body (the face is what the camera looks at); the two are simplified
     // apart with their shared border locked, so the seam stays closed
+    // (the split was 1.47 m for everyone: on a 1.52 m figure it cut through the brow and left the head too few triangles
+    // for its target; it scales with the body's height now, unchanged at 1.74 m, and a target never exceeds its part)
+    const headCut = 1.47 * ((tune.height ?? 1.74) / 1.74);
     const headTris: number[] = [], restTris: number[] = [];
     for (let i = 0; i < raw.indices.length; i += 3) {
       const y = (raw.positions[raw.indices[i] * 3 + 1] + raw.positions[raw.indices[i + 1] * 3 + 1] + raw.positions[raw.indices[i + 2] * 3 + 1]) / 3;
-      (y > 1.47 ? headTris : restTris).push(raw.indices[i], raw.indices[i + 1], raw.indices[i + 2]);
+      (y > headCut ? headTris : restTris).push(raw.indices[i], raw.indices[i + 1], raw.indices[i + 2]);
     }
-    const [simpleHead] = MeshoptSimplifier.simplify(new Uint32Array(headTris), raw.positions, 3, Number(process.env.FORGE_HEAD_TRIS ?? 22000) * 3, 0.0008, ['LockBorder']);
-    const [simpleRest] = MeshoptSimplifier.simplify(new Uint32Array(restTris), raw.positions, 3, Number(process.env.FORGE_TRIS ?? 50000) * 3, 0.002, ['LockBorder']);
+    const [simpleHead] = MeshoptSimplifier.simplify(new Uint32Array(headTris), raw.positions, 3, Math.min(headTris.length, Number(process.env.FORGE_HEAD_TRIS ?? 22000) * 3), 0.0008, ['LockBorder']);
+    const [simpleRest] = MeshoptSimplifier.simplify(new Uint32Array(restTris), raw.positions, 3, Math.min(restTris.length, Number(process.env.FORGE_TRIS ?? 50000) * 3), 0.002, ['LockBorder']);
     const simple = new Uint32Array(simpleHead.length + simpleRest.length); simple.set(simpleHead); simple.set(simpleRest, simpleHead.length);
     const body = compact({ positions: raw.positions, normals: raw.normals, indices: simple }).mesh;
     settleOnField(body, field, 2);
@@ -182,7 +185,7 @@ async function main() {
         ? cropped(scalp, { headBone: 'Head', columns: HAIR_COLUMNS, snap, length: spec.hair?.length, density: spec.hair?.density, sweep: spec.hair?.sweep, hairline: spec.hair?.hairline })
         : hairStyle === 'shaved'
           ? shaved()
-          : ponytail(scalp, { headBone: 'Head', columns: HAIR_COLUMNS, snap, density: spec.hair?.density });
+          : ponytail(scalp, { headBone: 'Head', columns: HAIR_COLUMNS, snap, density: spec.hair?.density, tie: spec.hair?.tie, length: spec.hair?.length });
   // strand-card styles share the hairCards material and its atlas; locs and braids are solid geometry
   const cardHair = hairStyle === 'ponytail' || hairStyle === 'cropped';
   // facial hair (spec.beard): cards rooted on the face's landmarks, sharing the strand atlas
@@ -355,7 +358,7 @@ async function main() {
   const extras = {
     forge: {
       version: 3,
-      height: hairStyle === 'ponytail' ? 1.8 : (spec.body.height ?? 1.74) + 0.07, // crown (with the topknot or locs) to the sole
+      height: hairStyle === 'ponytail' && spec.hair?.tie !== 'nape' ? 1.8 : (spec.body.height ?? 1.74) + 0.07, // crown (with the topknot or locs) to the sole
       springs: kit.springs,
       cloth: kit.clothSims,
       capsules: anatomy.capsules.map((c) => ({ bone: c.bone, a: sub(c.a, anatomy.byName[c.bone].at), b: sub(c.b, anatomy.byName[c.bone].at), r: c.r })),

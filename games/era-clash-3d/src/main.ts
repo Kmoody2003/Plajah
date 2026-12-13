@@ -512,6 +512,7 @@ stSkip.addEventListener('click', () => { listening = false; voice.hush(); $('stB
 //    beginChapter(). ?opening=0 skips it; Continue (a saved day) goes straight in.
 let sunFocus: THREE.Vector3 | null = null;
 let mistBefore = 0;
+let openingWarm: THREE.RenderTarget | null = null;
 const opening = new Opening({
   scene, camera, voice, world: world as unknown as ConstructorParameters<typeof Opening>[0]['world'],
   hero: player.object, allies: allies.map((a) => a.object),
@@ -522,6 +523,14 @@ const opening = new Opening({
   },
   lights: { hemi, amb },
   focus: (p) => { sunFocus = p.clone(); },
+  // compile the pipelines, then draw the view once offscreen: the shadow pass, skinning and first uploads happen here,
+  // behind the story card, instead of freezing the shot's first frame
+  compile: async () => {
+    await renderer.compileAsync(scene, camera);
+    openingWarm ??= new THREE.RenderTarget(320, 180, { type: THREE.HalfFloatType });
+    const was = renderer.getRenderTarget();
+    renderer.setRenderTarget(openingWarm); renderer.render(scene, camera); renderer.setRenderTarget(was);
+  },
   // the naval mission's ships and boat (declared below; read only while the opening plays)
   harbour: params.has('nosea') ? undefined : {
     ships: () => naval.raiders.map((r) => r.ship.pos),
@@ -556,6 +565,7 @@ $('stGo').addEventListener('click', () => {
     });
     return;
   }
+  opening.release();
   beginChapter();
 });
 /** The chapter's first beat, after the story card (and the opening). The naval mission takes over from here. */
@@ -570,6 +580,8 @@ function beginChapter() {
   try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* the pane refuses it; drag-to-look still works */ }
 }
 showStory();
+// the opening's sets, Sayo, her clips and its shaders load while the story card is read, so "To Battle" starts the film at once
+if (CH === 0 && params.get('opening') !== '0') void opening.prepare();
 {
   // a saved day: Continue keeps it (season, hour, weather as they stood); To Battle rolls a new one
   const saved = loadDay(), cont = document.getElementById('stCont') as HTMLButtonElement | null;
@@ -1700,7 +1712,9 @@ renderer.setAnimationLoop(() => {
   kick.update(Math.min(raw, 0.05), camera);
   tick(Math.min(raw, 0.05));
   if (opening.active) {
-    opening.frame(Math.min(raw, 0.05));
+    // real time, not the game's 50 ms-capped step: under load a capped clock slowed the whole film (0.25 s only
+    // guards a tab coming back from the background)
+    opening.frame(Math.min(raw, 0.25));
     if (sunFocus) { sun.target.position.copy(sunFocus); sun.position.copy(sunFocus).addScaledVector(sunDir, 280); }
   }
   if (mode !== 'story') { hud(); labels(); }

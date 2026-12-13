@@ -398,6 +398,7 @@ export const PIECES: Record<string, { params: (keyof ArmourFit)[]; body?: boolea
   quillStaff: { params: [], note: 'the quill-staff in the right hand (its mesh is built by the Forge build)' },
   // village kits (Lexicon's villagers, Kenne's design sheets + turnarounds): built from the body's joints, any height
   gown: { params: [], note: 'long gown: fitted bodice to the neck, the skirt to the ankle (cloth)' },
+  kosodeLong: { params: [], note: "a woman's kosode below the obi, to the ankle, wrapped left over right (cloth); wear with kosode, eri, obi" },
   overrobe: { params: [], note: 'open over-robe from the shoulders to mid-calf, bell sleeves, embroidered borders (cloth)' },
   capelet: { params: [], note: 'hooded shoulder capelet closed at the throat with a brooch, the hood down (cloth)' },
   wideSash: { params: [], note: 'wide woven sash wrapped at the waist, its two ends hanging in front' },
@@ -448,6 +449,8 @@ export const KIT_PRESETS: Record<string, string[]> = {
   'raider-chieftain': ['brigandine', 'mailShirt', 'trousers', 'legWraps', 'boots', 'belt', 'bracers', 'pauldrons', 'furMantle', 'quiltedSkirt', 'axe', 'roundShield'],
   // a wako swordsman: a kosode and trousers, leg wraps and straw sandals, a headcloth, the katana
   'wako-ronin': ['kosode', 'eri', 'obi', 'trousers', 'legWraps', 'waraji', 'headcloth', 'katana'],
+  // a lord's daughter at home, Sengoku (Lady Sayo): an ankle-length kosode, its collars, a wide obi, tabi and sandals
+  'sengoku-lady': ['kosode', 'kosodeLong', 'eri', 'obi', 'tabi', 'waraji'],
 };
 export type KitSpec = string | { preset?: string; pieces?: string[]; add?: string[]; without?: string[] };
 /** A kit spec resolved to its pieces, in build order. */
@@ -1257,6 +1260,33 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
     w.clothSims.push(clothGrid('gown', 'gown', 28, 14, f, (v) => ({ pin: v < 0.07 ? 1 : 0, maxDist: v < 0.07 ? 0 : 0.14 * v * kH }), { drive: 2, damping: 1.2, radius: 0.02 }));
     // the embroidered hem
     tube(Cl('trim'), ringAt(ankleY + 0.02 * kH, (a) => gownR(a, ankleY + 0.02 * kH).r + 0.004, (a) => gownR(a, ankleY).cz, 0, Math.PI * 2, 72), 0.008, 4, 'Hips', 0.4);
+  }
+
+  // ---- A woman's kosode to the ankle (Lady Sayo, Era Clash): the kosode's own sleeves and collar dress the top; this
+  //      is its long body below the obi. Kosode of the 1570s hang nearly straight, wrapped left over right, with no
+  //      gown's flare: the hem a little narrower than the hips, the front panel's edge running down the wearer's right.
+  piece('kosodeLong', "Kosode to the ankle: a woman's robe below the obi, wrapped left over right, hanging straight", ['Kosode, Momoyama period, the Met']);
+  {
+    const top = waistY + 0.01 * kH;
+    const kosodeR = (a: number, y: number) => {
+      const v = Math.max(0, Math.min(1, (top - y) / (top - ankleY)));
+      const t = trunkR(a, Math.max(y, hipY - 0.04 * kH));
+      // eased over the hips, then falling straight and drawing in a touch toward the hem, as a wrapped robe does
+      return { r: t.r + 0.016 + (0.022 * smooth01(v * 2.5) - 0.008 * v * v) * kH, cz: t.cz };
+    };
+    const f = (u: number, v: number): Vec3 => {
+      const a = u * Math.PI * 2, y = top - (top - ankleY) * v, g = kosodeR(a, y);
+      return [Math.cos(a) * g.r, y, g.cz + Math.sin(a) * g.r];
+    };
+    sheet(Cl('kosode'), 72, 22, f, 'Hips', [2.6, 1.2]);
+    // wrapped cloth swings less than a gown's skirt: pinned at the obi, held close round the legs
+    w.clothSims.push(clothGrid('kosodeLong', 'kosode', 28, 14, f, (v) => ({ pin: v < 0.07 ? 1 : 0, maxDist: v < 0.07 ? 0 : 0.09 * v * kH }), { drive: 2, damping: 1.4, radius: 0.02 }));
+    // the outer panel's edge (left over right: it runs down the wearer's right front) and the hem, a fold of the same cloth
+    const aEdge = Math.PI / 2 - 0.32;
+    const edge: Vec3[] = [];
+    for (let k = 0; k <= 12; k++) { const y = top - (top - ankleY) * (k / 12), g = kosodeR(aEdge, y); edge.push([Math.cos(aEdge) * (g.r + 0.003), y, g.cz + Math.sin(aEdge) * (g.r + 0.003)]); }
+    tube(Cl('kosode'), edge, 0.004, 4, 'Hips', 0.4);
+    tube(Cl('kosode'), ringAt(ankleY + 0.012 * kH, (a) => kosodeR(a, ankleY + 0.012 * kH).r + 0.003, (a) => kosodeR(a, ankleY).cz, 0, Math.PI * 2, 72), 0.006, 4, 'Hips', 0.4);
   }
 
   pieceV('overrobe', 'Open over-robe: from the shoulders to mid-calf, open down the front, bell sleeves, embroidered borders');

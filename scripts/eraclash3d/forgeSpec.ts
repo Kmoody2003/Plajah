@@ -44,6 +44,8 @@ export interface ForgeSpec {
   hair?: { style: 'ponytail' | 'locs' | 'braids' | 'cropped' | 'shaved'; count?: number; length?: number; frontPlaits?: number; crown?: boolean;
     /** 'cropped': combed back to the nape (default) or forward to a short fringe; the hairline raised (+) or lowered (-), m. */
     sweep?: 'back' | 'forward'; hairline?: number;
+    /** 'ponytail': tied high on the crown (Haru, default) or low at the nape (Sayo), `length` the tail below the tie, m. */
+    tie?: 'crown' | 'nape';
     /** Cards per area (1 = game default; ~2.5 for a hero seen in close-up) and the strand atlas' size (512 default, 2048 hero). */
     density?: number; atlas?: number };
   /** Facial hair (hairSystem.beard): strand cards on the face's landmarks; `length` overrides the style's, metres. */

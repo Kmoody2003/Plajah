@@ -254,8 +254,11 @@ export function hairlineAt(a: number): number {
  * Haru's hair as his Muse turnaround shows it: everything drawn tight back from a high forehead (receding at the
  * temples) and up from the nape to a tie high on the back of the crown, bound with navy cord, the tail lifting off the
  * tie and falling to the upper back on a five-bone spring chain; a few loose strands in front of the ears.
+ * `tie: 'nape'` (Lady Sayo): the hair drawn back to a tie low at the nape instead, the tail hanging straight down the
+ * back, `length` metres of it below the tie (default 0.3 for the crown, 0.5 for the nape).
  */
-export function ponytail(s: Scalp, opts: { headBone: string; columns: number; snap?: Snap; length?: number; density?: number }) {
+export function ponytail(s: Scalp, opts: { headBone: string; columns: number; snap?: Snap; length?: number; density?: number; tie?: 'crown' | 'nape' }) {
+  const nape = opts.tie === 'nape';
   const dens = Math.max(0.5, opts.density ?? 1);
   const mb = new MeshBuilder(), cord = new MeshBuilder();
   const guides: Guide[] = [];
@@ -264,7 +267,8 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
   const H = opts.headBone;
   let r = 5;
   const rand = () => { r = (r * 16807) % 2147483647; return r / 2147483647; };
-  const tieA = Math.PI, tieE = 0.92;
+  // (the nape tie sits under the occiput, where a tied-back sweep of long hair gathers)
+  const tieA = Math.PI, tieE = nape ? -0.42 : 0.92;
   const tie = scalpPoint(s, tieA, tieE, 0.008);
 
   // ---- Swept-back layers to the tie ---------------------------------------------------------------------------------
@@ -296,12 +300,13 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
   }
 
   // ---- The tail: lifts back off the tie, arcs over and falls down the back of the head to the upper back ----------
-  const L = opts.length ?? 0.3;
-  const back = s.centre[2] - s.radii[2];
-  // the arc measured on the turnaround's side view (2026-11-12), relative to the tie: up and back to a crest, then
-  // sweeping back as it falls, ending well behind the shoulders' line (a Catmull-Rom through the four)
-  const K: Vec3[] = [[0, 0, 0], [0, 0.034, -0.051], [0, -0.082, -0.123], [0, -0.227, -0.186]].map((d) => add(tie.p, d as Vec3)) as Vec3[];
-  void L; void back;
+  const L = opts.length ?? (nape ? 0.5 : 0.3);
+  // crown: the arc measured on Haru's turnaround side view (2026-11-12), relative to the tie: up and back to a crest,
+  // then sweeping back as it falls, ending well behind the shoulders' line (a Catmull-Rom through the four).
+  // nape: off the tie a little back over the neck, then straight down the spine, standing just off the shoulder blades.
+  const K: Vec3[] = (nape
+    ? [[0, 0, 0], [0, -0.07, -0.028], [0, -0.45 * L, -0.06], [0, -L, -0.07]]
+    : [[0, 0, 0], [0, 0.034, -0.051], [0, -0.082, -0.123], [0, -0.227, -0.186]]).map((d) => add(tie.p, d as Vec3)) as Vec3[];
   const curve = (t: number): Vec3 => {
     const f = Math.max(0, Math.min(1, t)) * (K.length - 1), i = Math.min(K.length - 2, Math.floor(f)), u = f - i;
     const p0 = K[Math.max(0, i - 1)], p1 = K[i], p2 = K[i + 1], p3 = K[Math.min(K.length - 1, i + 2)];
@@ -311,7 +316,10 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
   const chain = [0, 1, 2, 3, 4].map((i) => `Tail_${i}`);
   chain.forEach((name, i) => bones.push({ name, parent: i ? chain[i - 1] : H, at: curve(i / chain.length) }));
   // stiff enough to hold the art's arc standing, light enough to swing and trail in motion
-  springs.push({ bones: chain, stiffness: 16, drag: 0.12, gravity: 4, radius: 0.016, maxAngle: 55 });
+  // (a long nape tail hangs: softer, full gravity, a wider collision radius so it lies on the back, not in it)
+  springs.push(nape
+    ? { bones: chain, stiffness: 9, drag: 0.16, gravity: 9.8, radius: 0.024, maxAngle: 40 }
+    : { bones: chain, stiffness: 16, drag: 0.12, gravity: 4, radius: 0.016, maxAngle: 55 });
   const boneAt = (t: number) => chain[Math.min(chain.length - 1, Math.floor(t * chain.length))];
   for (let k = 0; k < Math.round(120 * dens); k++) {
     const a = rand() * Math.PI * 2, rr = Math.sqrt(rand());
@@ -323,7 +331,10 @@ export function ponytail(s: Scalp, opts: { headBone: string; columns: number; sn
       const c = curve(t), along = norm(sub(curve(Math.min(1, t + 0.02)), curve(Math.max(0, t - 0.02))));
       const sideV = norm(cross(along, [0, 0, -1])), outV = norm(cross(sideV, along));
       // tight in the cord, full below it, thinning and spreading into strands at the ends
-      const rad = (0.011 + 0.03 * Math.min(1, t * 5) + 0.03 * t * t) * rr + 0.006 * t * Math.sin(wob + t * 9); // spreading into strands
+      // (a nape tail stays a narrow fall of straight hair, only fanning a little at its ends)
+      const rad = nape
+        ? (0.012 + 0.02 * Math.min(1, t * 4) + 0.012 * t * t) * rr + 0.003 * t * Math.sin(wob + t * 9)
+        : (0.011 + 0.03 * Math.min(1, t * 5) + 0.03 * t * t) * rr + 0.006 * t * Math.sin(wob + t * 9); // spreading into strands
       const p = add(c, add(mul(sideV, Math.cos(a) * rad * 1.15), mul(outV, Math.sin(a) * rad * 0.8)));
       pts.push(p); facing.push(norm(add(mul(sideV, Math.cos(a)), mul(outV, Math.sin(a))))); bs.push(t < 0.04 ? H : boneAt(t));
     }

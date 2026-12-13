@@ -17,6 +17,13 @@ export const NARRATOR = {
   father: 'Lord Takamine, lord of Otsu-no-ura, away inland with his army',
   hawk: { name: 'Hayate', kind: 'northern goshawk (ōtaka), her father\'s hunting hawk' },
   letter: 'one sheet of washi, folded small, sealed with the Takamine crest and tied to the hawk\'s jess',
+  /** Kenne's canon (2026-12-13). Her brother fell in the raiders' first wave; she is now her father's only blood heir. */
+  brother: 'her brother, killed in the first wave of the attack',
+  heir: 'her father\'s only blood heir since her brother\'s death',
+  /** Said in the tale: her father taught both his children to lead, and to think tactically in politics and in war. */
+  schooling: 'leadership, politics and warfare, taught by her father to both his children',
+  /** HIDDEN until later in the campaign: she is a skilled fighter, trained by her father. No line hints at it yet. */
+  hidden: 'a skilled fighter, trained by her father (revealed later in the campaign)',
 } as const;
 
 const N = (id: string, text: string): Line => ({ id, who: 'Narrator', text });

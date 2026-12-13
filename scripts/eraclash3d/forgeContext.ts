@@ -45,7 +45,10 @@ const words = [
 const archetypes = recognise(ARCHETYPES, words);
 const traditions = recognise(TRADITIONS, words);
 const pick = <T extends { id: string }>(ranked: { id: string; confidence: number; matched: string[] }[], forced: string | undefined, all: T[]) => {
-  const r = forced ? { id: forced, confidence: 1, matched: ['spec context'] } : ranked[0];
+  // a spec naming an id the codex doesn't have falls back to recognition, and says so (it used to crash on undefined)
+  const known = forced && all.some((x) => x.id === forced);
+  if (forced && !known) log(`spec context "${forced}" is not in the codex (have ${all.map((x) => x.id).join(', ')}); recognising instead`);
+  const r = known ? { id: forced!, confidence: 1, matched: ['spec context'] } : ranked[0];
   return { item: all.find((x) => x.id === r.id)!, confidence: r.confidence, matched: r.matched, runnerUp: ranked[1] && { id: ranked[1].id, confidence: ranked[1].confidence } };
 };
 const arch = pick(archetypes, hints.archetype, ARCHETYPES);

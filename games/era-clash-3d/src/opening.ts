@@ -9,7 +9,7 @@
 // mission's own wakō ships and the tenma it starts in (naval.ts, raft.ts), so the film ends where the play begins.
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { loadGLB } from './core/character';
+import { loadGLB, retarget, CMU_TO_CONTRACT, type RigSpec } from './core/character';
 import { Bird, SPECIES } from './core/bird';
 import { OPENING_IDS, NARRATOR, LINES } from './narration';
 import type { Voice } from './voice';
@@ -32,10 +32,15 @@ export interface OpeningCtx {
   lights: { hemi: THREE.HemisphereLight; amb: THREE.AmbientLight };
   /** Where the shadow-casting sun is centred (it follows this point). */
   focus(p: THREE.Vector3): void;
+  /** Compile the scene's pipelines for this camera ahead of time (renderer.compileAsync), so no shot stalls on a shader. */
+  compile?(): Promise<void>;
 }
 
 /** Narrator's figure: Sayo's Forge model when it is built; until then the sheet-cast peasant woman stands in. */
 const SAYO_URLS = ['/games/era-clash/3d/assets/characters/sayo.glb', '/games/era-clash/3d/assets/characters/peasant.glb'];
+/** A Forge model carries no clips: Sayo borrows the peasant woman's contract idle, joint for joint (as mobs.ts does). */
+const LEND_URL = SAYO_URLS[1];
+const CONTRACT_SAME: RigSpec = { ...CMU_TO_CONTRACT, map: Object.fromEntries(Object.keys(CMU_TO_CONTRACT.map).map((n) => [n, n])), srcLegs: CMU_TO_CONTRACT.dstLegs };
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -51,7 +56,7 @@ interface Shot {
   enter?: () => void;
   tick?: (t: number, dt: number) => void;
 }
-interface Beat { line: string; minSec: number; shots: Shot[]; enter?: () => void }
+interface Beat { line: string; shots: Shot[]; enter?: () => void }
 
 export class Opening {
   active = false;
@@ -62,6 +67,9 @@ export class Opening {
   private bi = -1; private si = 0;
   private bt = 0; private st = 0; private beatDur = 10;
   private lineDone = false;
+  private beatAt = 0;
+  /** Pacing record (openingShots/openingTime.mjs read it): when each beat began, frames drawn, how it ended. */
+  timing = { clicked: 0, started: 0, beats: [] as { line: string; at: number; dur: number; spoke?: number; said?: number }[], frames: 0, ended: 0, skipped: false };
   private bird: Bird;
   private sayo: THREE.Object3D | null = null;
   private sayoMixer: THREE.AnimationMixer | null = null;
@@ -82,14 +90,20 @@ export class Opening {
     this.bird = new Bird(SPECIES.goshawk, { letter: true });
     this.lamp = new THREE.PointLight(0xffb468, 0, 7, 1.6);
     this.skipBtn = document.createElement('button');
-    this.skipBtn.id = 'openSkip'; this.skipBtn.textContent = 'Skip ›';
-    this.skipBtn.style.cssText = 'position:fixed;right:22px;bottom:22px;z-index:40;display:none;padding:8px 16px;border:1px solid #f0c46a66;border-radius:4px;background:#0008;color:#f0e6d2;font:13px/1 system-ui,sans-serif;letter-spacing:.08em;cursor:pointer';
+    // plain to see from the first frame: in the lower letterbox bar, with the key and the pad button that also skip
+    this.skipBtn.id = 'openSkip';
+    this.skipBtn.innerHTML = 'Skip to the boat&nbsp;›<span style="margin-left:12px;opacity:.6;font-size:12px">Esc · Ⓑ</span>';
+    this.skipBtn.style.cssText = 'position:fixed;right:3vw;bottom:calc(5.5vh - 22px);z-index:40;display:none;min-height:44px;padding:12px 22px;border:1px solid #f0c46aaa;border-radius:6px;background:#000c;color:#f6ecd8;font:600 16px/1 system-ui,sans-serif;letter-spacing:.06em;cursor:pointer';
     this.skipBtn.addEventListener('click', () => this.skip());
     document.body.appendChild(this.skipBtn);
     // letterbox: the opening is a film, not the game yet
     this.card = document.createElement('div');
     this.card.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:30;display:none;box-shadow:inset 0 11vh 0 0 #000, inset 0 -11vh 0 0 #000;transition:opacity .6s';
     document.body.appendChild(this.card);
+    // the quest tracker, waypoint and compass belong to the game, not the film: hidden while it plays
+    const css = document.createElement('style');
+    css.textContent = 'body.filming #qObj, body.filming #qWay, body.filming #qCompass, body.filming #qHint, body.filming #qLog { visibility: hidden !important; }';
+    document.head.appendChild(css);
   }
 
   /** Dev (captures): stop the clock on beat `bi`, shot `si`, at `t` (0…1); the world keeps moving under it. */
@@ -107,23 +121,60 @@ export class Opening {
   get shotCounts() { return this.beats.map((b) => b.shots.length); }
 
   /** Pad B / Back (main.ts forwards it). */
-  skip() { if (this.active) this.finish(); }
+  skip() { if (this.active) { this.timing.skipped = true; this.finish(); } }
 
   async play(): Promise<void> {
     if (this.active) return;
     await this.start();
     return new Promise((r) => { this.done = r; });
   }
+  /**
+   * Everything the film needs before its first frame, started while the story card is up (main.ts): the sets and
+   * Sayo's model, her six clips decoded (their lengths time the beats), and the pipelines compiled from each beat's
+   * first camera, so no shot waits on a download or a shader. play() awaits whatever is still in flight.
+   */
+  private prepared: Promise<void> | null = null;
+  /** How long each warm-up step took, ms (openingTime.mjs reports it). */
+  prep = { build: 0, clips: 0, compile: [] as number[] };
+  private clipSec = new Map<string, number>();
+  prepare(): Promise<void> {
+    this.prepared ??= (async () => {
+      const t0 = performance.now(), prep = this.prep = { build: 0, clips: 0, compile: [] as number[] };
+      await this.build();
+      prep.build = performance.now() - t0;
+      await Promise.all(OPENING_IDS.map((id) => this.c.voice.clipSec(id).then((d) => { if (d) this.clipSec.set(id, d); })));
+      prep.clips = performance.now() - t0 - prep.build;
+      if (!this.c.compile) return;
+      const cam = this.c.camera, was = { p: cam.position.clone(), q: cam.quaternion.clone() };
+      for (const b of this.beats) {
+        const sh = b.shots[0]; sh.cam(0, this._a); sh.look(0, this._b);
+        cam.position.copy(this._a); cam.lookAt(this._b);
+        const c0 = performance.now();
+        await this.c.compile().catch(() => {});
+        prep.compile.push(Math.round(performance.now() - c0));
+      }
+      cam.position.copy(was.p); cam.quaternion.copy(was.q);
+    })();
+    return this.prepared;
+  }
+  /** The story card's Continue (no opening this run): take the prepared sets out of the world again. */
+  release() {
+    if (this.active) return;
+    for (const o of this.keep) o.removeFromParent();
+    this.keep.length = 0; this.prepared = null;
+  }
   private async start() {
-    await this.build();
+    this.timing = { clicked: performance.now(), started: 0, beats: [], frames: 0, ended: 0, skipped: false };
+    await this.prepare();
+    this.prepared = null;   // a later run builds afresh (finish() takes the sets down)
     this.active = true;
-    this.skipBtn.style.display = ''; this.card.style.display = '';
+    this.timing.started = performance.now();
+    this.skipBtn.style.display = ''; this.card.style.display = ''; document.body.classList.add('filming');
     addEventListener('keydown', this.onKey, true);
     const { lights, scene, camera, hero, allies } = this.c;
     this.saved = { hemi: lights.hemi.intensity, amb: lights.amb.intensity, env: (scene as unknown as { environmentIntensity?: number }).environmentIntensity ?? 1, fov: camera.fov,
       vis: [hero.visible, ...allies.map((a) => a.visible)] };
     hero.visible = false; allies.forEach((a) => (a.visible = false));
-    this.c.voice.preload(OPENING_IDS);
     this.c.look.setRaid(0.55);   // the third night: the harbour already burning
     this.next();
   }
@@ -132,7 +183,10 @@ export class Opening {
   frame(dt: number) {
     if (!this.active) return;
     const b = this.beats[this.bi]; if (!b) return;
-    if (!this.frozen) { this.bt += dt; this.st += dt; }
+    // a stalled frame (a first draw compiling its shadow pass) leaves the camera behind her voice: once the line has
+    // ended, what is left of the shots plays at 4x, so the next beat follows the line by a moment, not by the stall
+    const k = this.lineDone ? 4 : 1;
+    if (!this.frozen) { this.bt += dt * k; this.st += dt * k; this.timing.frames++; }
     const shot = b.shots[this.si];
     const sDur = Math.max(0.5, shot.share * this.beatDur);
     const t = Math.min(1, this.st / sDur);
@@ -146,28 +200,35 @@ export class Opening {
     if (this.crewOn) this.seatCrew();
     if (this.frozen) return;
     if (t >= 1 && this.si < b.shots.length - 1) { this.si++; this.st = 0; b.shots[this.si].enter?.(); }
-    else if (t >= 1 && this.lineDone && this.bt >= this.beatDur) this.next();
+    // her line and its shots end together (the shots are timed to the clip): the next beat starts the moment both have,
+    // and never later than 0.6 s (real time) past the beat's planned end, however far stalled frames left the camera
+    else if (this.lineDone && (t >= 1 || performance.now() - this.beatAt > (this.beatDur + 0.6) * 1000)) this.next();
   }
 
   private next() {
     this.bi++;
     const b = this.beats[this.bi];
     if (!b) { this.finish(); return; }
-    this.si = 0; this.bt = 0; this.st = 0; this.lineDone = false;
-    // the beat lasts as long as her line (its clip, or the subtitle's reading time), never less than the shots need
+    this.si = 0; this.bt = 0; this.st = 0; this.lineDone = false; this.beatAt = performance.now();
+    // the beat lasts exactly as long as her line (its decoded clip, else the subtitle's reading time), with no hold
+    // after it; only a line too short for its shots is stretched, to 1.6 s a shot
     const words = LINES[b.line]?.text.split(/\s+/).length ?? 20;
-    this.beatDur = Math.max(b.minSec, this.c.voice.hasClip(b.line) ? b.minSec : words * 0.33 + 0.6);
+    const clip = this.clipSec.get(b.line);
+    this.beatDur = Math.max(b.shots.length * 1.6, clip ? clip + 0.3 : words * 0.3 + 0.5);
     b.enter?.(); b.shots[0].enter?.();
+    this.timing.beats.push({ line: b.line, at: performance.now(), dur: this.beatDur });
     const at = this.bi;
-    void this.c.voice.say(b.line, { prio: 2 }).then(() => { if (this.bi === at) this.lineDone = true; });
+    const rec = this.timing.beats[this.timing.beats.length - 1];
+    void this.c.voice.say(b.line, { prio: 2 }).then(() => { rec.said = performance.now(); rec.spoke = this.c.voice.startedAt.get(b.line); if (this.bi === at) this.lineDone = true; });
   }
 
   private finish() {
     if (!this.active) return;
     this.active = false;
+    this.timing.ended = performance.now();
     removeEventListener('keydown', this.onKey, true);
     this.c.voice.hush();
-    this.skipBtn.style.display = 'none'; this.card.style.display = 'none';
+    this.skipBtn.style.display = 'none'; this.card.style.display = 'none'; document.body.classList.remove('filming');
     const { scene, lights, camera, hero, allies } = this.c;
     if (this.saved) {
       lights.hemi.intensity = this.saved.hemi; lights.amb.intensity = this.saved.amb;
@@ -177,6 +238,7 @@ export class Opening {
     }
     this.c.look.restore();
     for (const o of this.keep) o.removeFromParent();
+    this.keep.length = 0;
     this.crewOn = false;
     const d = this.done; this.done = null; d?.();
   }
@@ -191,8 +253,13 @@ export class Opening {
       try {
         const g = await loadGLB(url);
         const fig = cloneSkinned(g.scene); fig.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
-        // the stand-in is a 1.56 m figure already; Sayo's own model will be measured by the Forge
-        const idle = g.animations.find((a) => a.name === 'idle');
+        // the Forge builds Sayo at her own 1.52 m; the stand-in is a 1.56 m figure already
+        let idle = g.animations.find((a) => a.name === 'idle');
+        if (!idle && url !== LEND_URL) {
+          const lend = await loadGLB(LEND_URL).catch(() => null);
+          const c = lend?.animations.find((a) => a.name === 'idle');
+          if (lend && c) idle = retarget(g.scene, lend.scene, c, 'idle', CONTRACT_SAME);
+        }
         if (idle) { this.sayoMixer = new THREE.AnimationMixer(fig); this.sayoMixer.clipAction(idle).play(); }
         fig.name = `narrator:${NARRATOR.name}`;
         this.sayo = fig; break;
@@ -210,6 +277,7 @@ export class Opening {
     scene.add(this.perch); this.keep.push(this.perch);
     const birdPerch = perchAt.clone().add(V(0, 1.1 + 0.155, 0));
     this.bird.group.position.copy(birdPerch); this.bird.group.rotation.y = Math.PI; this.bird.group.scale.setScalar(1);
+    this.bird.group.visible = true;   // (the ships beat hides her; a second run starts with her back)
     scene.add(this.bird.group); this.keep.push(this.bird.group);
     this.buildRoom();
 
@@ -239,13 +307,13 @@ export class Opening {
     const ships = () => this.c.harbour?.ships() ?? [];
     const ship = (i: number) => ships()[i] ?? ships()[0] ?? V(-104, 0, -725);
     const beats: Beat[] = [
-      { line: 'n-open-castle', minSec: 9, enter: () => setLights(false), shots: [
+      { line: 'n-open-castle', enter: () => setLights(false), shots: [
         // the castle on its hill at dusk, the smoke of the harbour behind the camera: a slow crane up the keep
         { share: 0.55, enter: focus(C), fov: 38, cam: path(hAt(C.x - 52, C.z - 92, 10), hAt(C.x - 40, C.z - 72, 22)), look: path(V(C.x, C.y + 14, C.z), V(C.x, C.y + 22, C.z)) },
         // Sayo at the parapet; past her shoulder, the town and the bay
         { share: 0.45, enter: focus(sayoAt), fov: 34, cam: path(sayoAt.clone().add(V(1.1, 2.3, 3.0)), sayoAt.clone().add(V(0.8, 2.0, 2.2))), look: path(sayoAt.clone().add(V(0, 1.3, -4)), view) },
       ] },
-      { line: 'n-open-letter', minSec: 11, enter: () => { setLights(true); this.c.focus(room); }, shots: [
+      { line: 'n-open-letter', enter: () => { setLights(true); this.c.focus(room); }, shots: [
         // the lamp, the desk, the brush moving down the paper
         { share: 0.6, fov: 32, cam: path(desk.clone().add(V(0.55, 0.62, 0.62)), desk.clone().add(V(0.32, 0.5, 0.42))), look: fixed(desk.clone().add(V(0, 0.02, 0))),
           tick: (t) => this.writeAt(t * 0.85) },
@@ -253,7 +321,7 @@ export class Opening {
         { share: 0.4, fov: 26, cam: path(desk.clone().add(V(-0.12, 0.42, 0.3)), desk.clone().add(V(-0.08, 0.34, 0.22))), look: fixed(desk.clone().add(V(-0.06, 0.02, -0.02))),
           tick: (t) => this.writeAt(0.85 + t * 0.15) },
       ] },
-      { line: 'n-open-hawk', minSec: 7, enter: () => { setLights(false); this.c.focus(sayoAt); Object.assign(bird.pose, { fold: 1, beat: 0, bank: 0, fan: 0.15, legs: 1 }); bird.group.position.copy(birdPerch); bird.group.rotation.set(0, Math.PI, 0); }, shots: [
+      { line: 'n-open-hawk', enter: () => { setLights(false); this.c.focus(sayoAt); Object.assign(bird.pose, { fold: 1, beat: 0, bank: 0, fan: 0.15, legs: 1 }); bird.group.position.copy(birdPerch); bird.group.rotation.set(0, Math.PI, 0); }, shots: [
         // Hayate on the perch, the letter on her leg; she rouses, opens and is gone over the parapet
         { share: 0.5, fov: 30, cam: fixed(birdPerch.clone().add(V(-0.8, 0.12, 1.0))), look: fixed(birdPerch.clone().add(V(0, 0.05, 0))),
           tick: (t) => { Object.assign(bird.pose, { fold: t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3, beat: t > 0.85 ? 0.6 : 0, fan: 0.15 + t * 0.5 }); } },
@@ -261,7 +329,7 @@ export class Opening {
           enter: () => { bird.pose.legs = 0.4; },
           tick: (t) => { const k = t * t; bird.group.position.copy(birdPerch).add(V(0, 0.6 * t + 4 * k, -22 * k)); Object.assign(bird.pose, { fold: 0, beat: 1, bank: 0, fan: 0.7, legs: Math.max(0, 0.4 - t) }); } },
       ] },
-      { line: 'n-open-coast', minSec: 9, shots: (() => {
+      { line: 'n-open-coast', shots: (() => {
         // down the valley over the town; over the harbour and the burning boats on the beach; out into the fog
         const a0 = sayoAt.clone().add(V(0, 12, -30)), a1 = hAt(30, 120, 40);
         const b0 = hAt(-30, -380, 26), b1 = hAt(-78, -500, 14);
@@ -273,12 +341,12 @@ export class Opening {
         ];
       })() },
       // (no sea: the shots still frame where the ships would come from)
-      { line: 'n-open-ships', minSec: 9, enter: () => { this.c.look.setMist(1.15); bird.group.visible = false; }, shots: [
+      { line: 'n-open-ships', enter: () => { this.c.look.setMist(1.15); bird.group.visible = false; }, shots: [
         // low on the swell: the first hull comes out of the fog, then the other two behind it
         { share: 0.55, fov: 34, enter: () => this.c.focus(ship(0)), cam: (t, o) => o.copy(ship(0)).add(V(16 - 3 * t, 1.7, 46 - 6 * t)), look: (_t, o) => o.copy(ship(0)).setY(4.5) },
         { share: 0.45, fov: 28, enter: () => this.c.focus(ship(2)), cam: (t, o) => o.copy(ship(1)).add(V(-14 + 2 * t, 2.2, 34)), look: (_t, o) => o.copy(ship(2)).setY(5) },
       ] },
-      { line: 'n-open-boat', minSec: 11, enter: () => { this.c.look.setMist(1); this.c.look.setRaid(0.65); this.crewOn = true; this.seatCrew(true); }, shots: (() => {
+      { line: 'n-open-boat', enter: () => { this.c.look.setMist(1); this.c.look.setRaid(0.65); this.crewOn = true; this.seatCrew(true); }, shots: (() => {
         const B = () => this.c.harbour?.boat()?.pos ?? V(-24, 0, -508);
         return [
           // across the water, the small boat in the harbour's fog, the three of them aboard
