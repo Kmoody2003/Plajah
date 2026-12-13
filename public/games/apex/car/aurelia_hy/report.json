@@ -1,0 +1,60 @@
+{
+ "source": "hunyuan31pro_r1.glb",
+ "rawFaces": 799824,
+ "profileErr": 0.059,
+ "wheels": {
+  "front": {
+   "z": 1.21,
+   "r": 0.39,
+   "x": 0.939,
+   "sideDisagreeM": 0.02
+  },
+  "rear": {
+   "z": -1.45,
+   "r": 0.34,
+   "x": 0.94,
+   "sideDisagreeM": 0.0
+  }
+ },
+ "wheelFacesCut": 185395,
+ "lod0": {
+  "faces": 149999,
+  "vertices": 115292,
+  "kb": 5362
+ },
+ "lod1": {
+  "faces": 39999,
+  "vertices": 37930,
+  "kb": 1656
+ },
+ "lod2": {
+  "faces": 11999,
+  "vertices": 14181,
+  "kb": 585
+ },
+ "ktx2": {
+  "base_2048.ktx2": "ok",
+  "base_1024.ktx2": "ok",
+  "nrm_2048.ktx2": "ok",
+  "nrm_1024.ktx2": "ok",
+  "mr_2048.ktx2": "ok",
+  "mr_1024.ktx2": "ok",
+  "paint_2048.ktx2": "ok",
+  "paint_1024.ktx2": "ok"
+ },
+ "paintSplit": {
+  "paintTexels": 0.538,
+  "lod0": {
+   "paint": 0.499,
+   "cutFaces": 0
+  },
+  "lod1": {
+   "paint": 0.489,
+   "cutFaces": 0
+  },
+  "lod2": {
+   "paint": 0.457,
+   "cutFaces": 0
+  }
+ }
+}

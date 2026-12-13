@@ -8,15 +8,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (solstice_base.glb, L=4.84m W=2.04m H=1.35m).",
   "wheels": {
-    "frontZ": 1.443,
-    "rearZ": -1.473,
-    "frontX": 0.817,
-    "rearX": 0.809,
-    "scale": 1.021,
-    "discardR": 0.378,
-    "centreY": 0.363,
-    "tyreR": 0.363,
-    "rimR": 0.253,
+    "frontZ": 1.63,
+    "rearZ": -1.415,
+    "frontX": 0.789,
+    "rearX": 0.802,
+    "scale": 1.028,
+    "discardR": 0.395,
+    "centreY": 0.365,
+    "tyreR": 0.365,
+    "rimR": 0.252,
     "style": "forged"
   },
   "panels": {
@@ -229,5 +229,36 @@
     "grilleLoY": 0.341,
     "grilleHiY": 0.621,
     "grilleStyle": "ev"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.443,
+    "rearZ": -1.473,
+    "frontX": 0.817,
+    "rearX": 0.809,
+    "scale": 1.021,
+    "discardR": 0.378,
+    "centreY": 0.363,
+    "tyreR": 0.363,
+    "rimR": 0.253,
+    "style": "forged"
+  },
+  "textured": {
+    "dir": "/games/apex/car/solstice_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.03 profile error)"
 }

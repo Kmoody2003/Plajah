@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (vectra_atlas_base.glb, L=5.06m W=2.08m H=1.90m).",
   "wheels": {
-    "frontZ": 1.599,
-    "rearZ": -1.465,
-    "frontX": 0.716,
-    "rearX": 0.705,
-    "scale": 1.129,
-    "discardR": 0.417,
-    "centreY": 0.401,
-    "tyreR": 0.401,
-    "rimR": 0.257,
+    "frontZ": 1.716,
+    "rearZ": -1.486,
+    "frontX": 0.78,
+    "rearX": 0.78,
+    "scale": 1.07,
+    "discardR": 0.41,
+    "centreY": 0.38,
+    "tyreR": 0.38,
+    "rimR": 0.262,
     "style": "street"
   },
   "panels": {
@@ -220,5 +220,36 @@
     "grilleLoY": 0.573,
     "grilleHiY": 0.863,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.599,
+    "rearZ": -1.465,
+    "frontX": 0.716,
+    "rearX": 0.705,
+    "scale": 1.129,
+    "discardR": 0.417,
+    "centreY": 0.401,
+    "tyreR": 0.401,
+    "rimR": 0.257,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/vectra_atlas_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.056 profile error)"
 }

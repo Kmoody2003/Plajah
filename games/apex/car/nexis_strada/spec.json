@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (nexis_strada_base.glb, L=4.72m W=1.94m H=1.52m).",
   "wheels": {
-    "frontZ": 1.489,
-    "rearZ": -1.241,
-    "frontX": 0.64,
-    "rearX": 0.64,
-    "scale": 1.027,
-    "discardR": 0.38,
-    "centreY": 0.365,
-    "tyreR": 0.365,
-    "rimR": 0.234,
+    "frontZ": 1.553,
+    "rearZ": -1.344,
+    "frontX": 0.711,
+    "rearX": 0.711,
+    "scale": 0.93,
+    "discardR": 0.36,
+    "centreY": 0.33,
+    "tyreR": 0.33,
+    "rimR": 0.228,
     "style": "street"
   },
   "panels": {
@@ -232,5 +232,36 @@
     "grilleLoY": 0.395,
     "grilleHiY": 0.685,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.489,
+    "rearZ": -1.241,
+    "frontX": 0.64,
+    "rearX": 0.64,
+    "scale": 1.027,
+    "discardR": 0.38,
+    "centreY": 0.365,
+    "tyreR": 0.365,
+    "rimR": 0.234,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/nexis_strada_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.04 profile error)"
 }

@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (metropost_truck_base.glb, L=4.96m W=2.14m H=2.48m).",
   "wheels": {
-    "frontZ": 1.533,
-    "rearZ": -1.09,
-    "frontX": 0.67,
-    "rearX": 0.649,
-    "scale": 1.22,
-    "discardR": 0.45,
-    "centreY": 0.433,
-    "tyreR": 0.433,
-    "rimR": 0.278,
+    "frontZ": 1.689,
+    "rearZ": -1.21,
+    "frontX": 0.808,
+    "rearX": 0.808,
+    "scale": 1.042,
+    "discardR": 0.4,
+    "centreY": 0.37,
+    "tyreR": 0.37,
+    "rimR": 0.255,
     "style": "heavy"
   },
   "panels": {},
@@ -179,5 +179,36 @@
     "grilleLoY": 0.582,
     "grilleHiY": 0.872,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.533,
+    "rearZ": -1.09,
+    "frontX": 0.67,
+    "rearX": 0.649,
+    "scale": 1.22,
+    "discardR": 0.45,
+    "centreY": 0.433,
+    "tyreR": 0.433,
+    "rimR": 0.278,
+    "style": "heavy"
+  },
+  "textured": {
+    "dir": "/games/apex/car/metropost_truck_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.089 profile error)"
 }

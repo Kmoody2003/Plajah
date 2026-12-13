@@ -1,0 +1,43 @@
+{
+ "source": "hunyuan31pro_r1.glb",
+ "rawFaces": 797942,
+ "profileErr": 0.033,
+ "wheels": {
+  "front": {
+   "z": 1.18,
+   "r": 0.395,
+   "x": 0.869,
+   "sideDisagreeM": 0.0
+  },
+  "rear": {
+   "z": -1.56,
+   "r": 0.3,
+   "x": 0.969,
+   "sideDisagreeM": 0.0
+  }
+ },
+ "wheelFacesCut": 164854,
+ "lod0": {
+  "faces": 150000,
+  "vertices": 114636,
+  "kb": 5342
+ },
+ "lod1": {
+  "faces": 40000,
+  "vertices": 37616,
+  "kb": 1646
+ },
+ "lod2": {
+  "faces": 12000,
+  "vertices": 14096,
+  "kb": 583
+ },
+ "ktx2": {
+  "base_2048.ktx2": "ok",
+  "base_1024.ktx2": "ok",
+  "nrm_2048.ktx2": "ok",
+  "nrm_1024.ktx2": "ok",
+  "mr_2048.ktx2": "ok",
+  "mr_1024.ktx2": "ok"
+ }
+}

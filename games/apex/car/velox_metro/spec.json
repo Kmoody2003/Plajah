@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (velox_metro_base.glb, L=4.12m W=1.84m H=1.56m).",
   "wheels": {
-    "frontZ": 1.125,
-    "rearZ": -1.29,
-    "frontX": 0.664,
-    "rearX": 0.655,
-    "scale": 0.96,
-    "discardR": 0.355,
-    "centreY": 0.341,
-    "tyreR": 0.341,
-    "rimR": 0.219,
+    "frontZ": 1.259,
+    "rearZ": -1.441,
+    "frontX": 0.661,
+    "rearX": 0.661,
+    "scale": 0.901,
+    "discardR": 0.35,
+    "centreY": 0.32,
+    "tyreR": 0.32,
+    "rimR": 0.221,
     "style": "street"
   },
   "panels": {
@@ -219,5 +219,36 @@
     "grilleLoY": 0.348,
     "grilleHiY": 0.638,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.125,
+    "rearZ": -1.29,
+    "frontX": 0.664,
+    "rearX": 0.655,
+    "scale": 0.96,
+    "discardR": 0.355,
+    "centreY": 0.341,
+    "tyreR": 0.341,
+    "rimR": 0.219,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/velox_metro_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.06 profile error)"
 }

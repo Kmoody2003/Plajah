@@ -6,6 +6,7 @@ import { designDyn } from '../vehicleDynamics';
 import { stockSoundBankFor } from '../engineAudio';
 import type { Powertrain, Unlock } from './parts';
 import { GENERAL_CAR_DEFS } from './generalFleet';
+import { defaultTune, type Tune } from './tuning';
 
 export type Archetype = 'gt' | 'track' | 'muscle' | 'touring' | 'classic' | 'rally' | 'buggy' | 'truck' | 'suv' | 'ev' | 'sedan' | 'compact' | 'van' | 'commercial';
 export type Aspiration = CarSpec['engine']['aspiration'];
@@ -83,6 +84,76 @@ export function classFor(pi: number): ClassLetter {
   return pi < 500 ? 'D' : pi < 600 ? 'C' : pi < 700 ? 'B' : pi < 800 ? 'A' : pi < 900 ? 'S1' : pi < 990 ? 'S2' : 'X';
 }
 export const classLabel = (pi: number): string => `${classFor(pi)} · ${Math.round(pi)}`;
+
+// Race signatures (2026-12-13): the performance and racing cars each get the hardware of what they ARE, on top of their kind's numbers, so no two
+// drive alike. A touring car runs a close-ratio sequential and a stiff, nose-heavy chassis; a WRC hatch a short dog box, a locked diff and long
+// travel; a drift coupe a big-angle steering kit and a welded-feel diff; a circuit GT semi-slicks, real downforce and a race damper; a vintage
+// racer a five-speed dogleg on period rubber. `tune` is the factory setup the car leaves the showroom with (it seeds a new car's Tune).
+export interface RaceSignature {
+  /** one line on how it drives, for the garage card */
+  character: string;
+  tyre?: TyreCompound; fw?: number; ratios?: number[]; steer?: number; lsd?: number;
+  ride?: Partial<{ hz: number; rear: number; zeta: number; rebound: number; roll: number; front: number }>;
+  /** multipliers on the kind's grip and downforce; offroad replaces the kind's loose-surface bonus */
+  grip?: number; aero?: number; offroad?: number;
+  redline?: number; cg?: number;
+  tune?: Partial<Tune>;
+}
+const SEQ6_CLOSE = [2.92, 2.12, 1.68, 1.39, 1.18, 1.02];
+export const RACE_SIGNATURES: Record<string, RaceSignature> = {
+  apex_tcr: { character: 'Touring-car racer: close-ratio sequential, nose-heavy and pointy, brakes late and carries speed through the apex.',
+    tyre: 'semiSlick', fw: 0.63, ratios: SEQ6_CLOSE, steer: 0.47, lsd: 0.35, grip: 1.04, aero: 1.25, redline: 7200,
+    ride: { hz: 2.55, zeta: 0.55, roll: 1.5, front: 0.64 }, tune: { camber: -2.8, rideMm: -12, brakeBias: 64, diffLock: 40, spring: 1.1, damper: 1.1 } },
+  vanguard: { character: 'Flagship circuit GT: semi-slicks, active diffuser downforce and a race damper. Stable at 150 mph, needs heat and commitment.',
+    tyre: 'semiSlick', fw: 0.45, ratios: [3.05, 2.25, 1.76, 1.44, 1.2, 1.03, 0.89], steer: 0.45, lsd: 0.72, grip: 1.03, aero: 1.12, cg: 0.42,
+    ride: { hz: 2.8, zeta: 0.58, roll: 1.25, front: 0.56 }, tune: { camber: -2.6, rideMm: -15, downforce: 85, brakeBias: 58, diffLock: 62 } },
+  aurelia: { character: 'Carbon-tub track weapon: mid V10, swan-neck wing. The sharpest turn-in in the garage; lift mid-corner and the rear comes round.',
+    tune: { camber: -2.8, rideMm: -18, downforce: 90, brakeBias: 57, diffLock: 58 } },
+  solstice_r: { character: 'Track-spec EV: torque-vectored all-wheel drive and full aero. Brutal out of slow corners, heavy on its tyres.',
+    tyre: 'semiSlick', fw: 0.47, steer: 0.46, lsd: 0.6, aero: 1.25, ride: { hz: 2.45, zeta: 0.55, roll: 1.5, front: 0.58 },
+    tune: { camber: -2.4, rideMm: -10, downforce: 85, brakeBias: 60 } },
+  helios: { character: 'Experimental hyper EV: axial-flux motors, ground-effect floor. Absurd traction, very little drag; it will out-brake you before it breaks away.',
+    tyre: 'semiSlick', fw: 0.46, steer: 0.45, lsd: 0.65, aero: 1.6, grip: 1.03, ride: { hz: 2.6, zeta: 0.56, roll: 1.3, front: 0.57 },
+    tune: { camber: -2.5, rideMm: -12, downforce: 80, brakeBias: 59 } },
+  solstice: { character: 'Active-aero electric grand tourer: planted and quick, softer than the Aero R, best on fast sweepers.',
+    fw: 0.49, lsd: 0.5, aero: 1.1, ride: { hz: 1.75, roll: 2.6 } },
+  voltstrike: { character: 'Tri-motor performance sedan: rear-biased torque, instant shove. Heavy, so trail the brakes in.',
+    fw: 0.49, lsd: 0.55, ride: { hz: 1.7, roll: 2.9 }, tune: { brakeBias: 60 } },
+  zephyr_emotion: { character: 'Slippery electric fastback: low drag, gentle limit, the efficient long-distance pick.',
+    tyre: 'touring', fw: 0.5, aero: 0.6, ride: { hz: 1.45, roll: 3.4 } },
+  stratos_wrc: { character: 'WRC hatch: short sequential dog box, locked diffs and long travel. Flick it, lean on the handbrake, it lands anything.',
+    tyre: 'allTerrain', fw: 0.58, ratios: [3.42, 2.46, 1.94, 1.58, 1.33, 1.15], steer: 0.64, lsd: 0.82, offroad: 0.09, redline: 7500,
+    ride: { hz: 1.65, zeta: 0.42, roll: 2.7, front: 0.55 }, tune: { rideMm: 25, spring: 0.9, damper: 0.95, antiRoll: 0.8, camber: -0.8, brakeBias: 58, diffLock: 75 } },
+  terracorsa: { character: 'Rally supercar: flat-six behind the rear axle, rear-biased AWD. Pendulum turn-in on gravel, tail-happy on tarmac.',
+    tyre: 'allTerrain', fw: 0.41, ratios: [3.3, 2.32, 1.8, 1.47, 1.22, 1.04], steer: 0.6, lsd: 0.72, offroad: 0.08,
+    ride: { hz: 1.6, roll: 2.9, front: 0.6 }, tune: { rideMm: 20, spring: 0.92, antiRoll: 0.85, brakeBias: 56, diffLock: 70 } },
+  badlands: { character: 'Rally-raid runner: long-travel dampers soak up jumps and ruts. Heavy and calm; flat out where others lift.',
+    fw: 0.55, lsd: 0.75, offroad: 0.09, ride: { hz: 1.3, zeta: 0.42, roll: 3.8 }, tune: { rideMm: 35, spring: 0.85, damper: 0.95, diffLock: 70 } },
+  dunerunner: { character: 'Tube-frame dune buggy: rear V8, huge travel, light nose. Floats over whoops, nervous on tarmac.',
+    lsd: 0.85, offroad: 0.1, tune: { rideMm: 40, spring: 0.8, damper: 0.9, antiRoll: 0.6 } },
+  kuronuma: { character: 'Drift-built twin-turbo coupe: angle kit, near-locked diff and a turbo that hits hard mid-range. Lives sideways.',
+    tyre: 'sport', fw: 0.53, ratios: [3.0, 2.06, 1.55, 1.24, 1.0, 0.84], steer: 0.68, lsd: 0.9, grip: 0.97,
+    ride: { hz: 1.9, zeta: 0.44, roll: 2.2, front: 0.64 }, tune: { camber: -3.0, antiRoll: 0.85, brakeBias: 56, diffLock: 90, tirePsi: 34 } },
+  sidewinder: { character: 'Lightweight V8 coupe for drift and street circuits: big lock, tight diff, rewards a smooth right foot.',
+    tyre: 'sport', fw: 0.51, steer: 0.62, lsd: 0.8, ride: { hz: 1.85, roll: 2.4, front: 0.63 }, tune: { camber: -2.4, brakeBias: 57, diffLock: 75 } },
+  corsair: { character: 'Supercharged widebody muscle: tall gears, endless torque. Squeeze the throttle or it lights the rears.',
+    fw: 0.56, ratios: [2.97, 2.07, 1.43, 1.0, 0.84, 0.56], lsd: 0.6, ride: { hz: 1.55, roll: 3.2 }, tune: { brakeBias: 63, diffLock: 55 } },
+  ironhide: { character: 'Heavy retro brawler: big-block V8, soft springs, body roll. Point it, wait, then hammer it down the straight.',
+    fw: 0.57, ratios: [2.66, 1.78, 1.3, 1.0, 0.8, 0.63], lsd: 0.45, grip: 0.98, ride: { hz: 1.4, roll: 3.9 }, tune: { brakeBias: 64 } },
+  veloce: { character: 'Open-top mid-engined V8 spyder: light, balanced, and a scream to 8,500 rpm. Neutral until it isn\'t.',
+    tyre: 'sport', fw: 0.42, steer: 0.5, lsd: 0.6, redline: 8500, ride: { hz: 1.95, roll: 2.3, front: 0.58 }, tune: { camber: -2.0, brakeBias: 58 } },
+  legacy_gtr: { character: '1975 touring racer: five-speed dogleg, period rubber and no aero. Light, honest, slides early and catches easy.',
+    tyre: 'touring', fw: 0.53, ratios: [2.92, 1.98, 1.47, 1.17, 0.96], steer: 0.52, lsd: 0.55, aero: 1.5, redline: 7800,
+    ride: { hz: 1.75, zeta: 0.38, roll: 3.0, front: 0.6 }, tune: { camber: -2.2, rideMm: -10, brakeBias: 60, diffLock: 55 } },
+  continental: { character: '1967 fastback cruiser: open diff, soft springs, slow steering. Forgiving and happiest sideways at low speed.',
+    lsd: 0.12 },
+};
+export const raceSignature = (id: string): RaceSignature | undefined => RACE_SIGNATURES[id];
+
+/** the setup a car leaves the showroom with: the balanced base plus its factory race setup */
+export function factoryTune(carId: string, massKg: number, drivetrain: CarSpec['drivetrain']): Tune {
+  return { ...defaultTune(massKg, drivetrain), ...(RACE_SIGNATURES[carId]?.tune ?? {}) };
+}
 
 interface Arche { grip: number; aero: number; wheelbase: number; trackWidth: number; wheelRadius: number; length: number; width: number; height: number; topScale: number; vehicleClass: NonNullable<CarSpec['vehicleClass']>;
   susp?: { springRateNm: number; damperNsM: number; antiRollFactor: number; travelM: number; rideHeightM: number }; steer?: number; offroadGrip?: number; cg?: number }
@@ -169,12 +240,14 @@ const RIDE: Record<Archetype, { hz: number; rear: number; zeta: number; rebound:
 };
 
 /** a car's own ride: its kind's numbers, moved by how hard it is built (performance index and power per tonne stiffen it, drivetrain sets the roll split) */
-export function rideFor(def: Pick<CarDef, 'archetype' | 'pi' | 'hp' | 'kg' | 'drivetrain'>, spec: CarSpec): RideIdentity {
-  const k = RIDE[def.archetype];
+export function rideFor(def: Pick<CarDef, 'archetype' | 'pi' | 'hp' | 'kg' | 'drivetrain'> & { id?: string }, spec: CarSpec): RideIdentity {
+  const sgr = def.id ? RACE_SIGNATURES[def.id]?.ride : undefined;
+  const k = { ...RIDE[def.archetype], ...(sgr ?? {}) };
   const pw = (def.hp / def.kg) * 1000;
   const stiff = Math.min(1.14, Math.max(0.9, 1 + (def.pi - 700) / 2200 + (pw - 300) / 4000));
   let front = k.front;
-  if (def.drivetrain === 'FWD') front = Math.max(front, 0.66);                 // nose-heavy: more front roll stiffness keeps it from tucking in
+  if (sgr?.front != null) front = sgr.front;                                   // the car's own roll split
+  else if (def.drivetrain === 'FWD') front = Math.max(front, 0.66);                 // nose-heavy: more front roll stiffness keeps it from tucking in
   else if (def.drivetrain === 'RWD' && pw > 350) front = Math.min(front + 0.03, 0.66); // a lot of power at the rear: a stiffer front settles the rear on exit
   const r2 = (x: number) => Math.round(x * 100) / 100;
   return {
@@ -191,12 +264,15 @@ function identityFor(def: CarDef, spec: CarSpec): CarSpec['dyn'] {
     ride: { hzF: 1.8, hzR: 1.95, zeta: 0.4, rebound: 1.5, rollGrad: 2.4, rollFront: 0.62, ...refs } });
   if (def.id === 'aurelia') return designDyn(spec, { tyre: 'semiSlick', frontWeight: 0.43, ratios: spec.gearRatios, steerMax: 0.46, lsd: 0.7, widthF: 265, widthR: 325, keepFinal: true,
     ride: { hzF: 2.7, hzR: 2.8, zeta: 0.58, rebound: 1.4, rollGrad: 1.3, rollFront: 0.56, ...refs } });
-  const k = IDENTITY[def.archetype], ev = def.powertrain === 'ev';
+  const k = IDENTITY[def.archetype], ev = def.powertrain === 'ev', sg = RACE_SIGNATURES[def.id];
   // front-drive cars carry their engine over the front wheels; a big engine in a heavy body adds a little more nose weight
   let fw = def.drivetrain === 'FWD' ? Math.max(0.6, k.fw) : def.drivetrain === 'AWD' && k.fw < 0.5 ? k.fw + 0.03 : k.fw;
   if (!ev) fw += Math.max(-0.02, Math.min(0.03, (def.hp / def.kg * 1000 - 220) * 0.00012));
   if (ev) fw = Math.min(fw, 0.5);                                            // battery in the floor
-  return designDyn(spec, { tyre: k.tyre, frontWeight: Math.round(fw * 1000) / 1000, ratios: ev ? [1] : k.ratios, steerMax: k.steer, lsd: def.drivetrain === 'FWD' ? Math.min(k.lsd, 0.35) : k.lsd, widthF: w.f, widthR: w.r, ride: rideFor(def, spec) });
+  if (sg?.fw != null) fw = sg.fw;
+  const lsd = sg?.lsd ?? k.lsd;
+  return designDyn(spec, { tyre: sg?.tyre ?? k.tyre, frontWeight: Math.round(fw * 1000) / 1000, ratios: ev ? [1] : sg?.ratios ?? k.ratios, steerMax: sg?.steer ?? k.steer,
+    lsd: def.drivetrain === 'FWD' ? Math.min(lsd, 0.35) : lsd, widthF: w.f, widthR: w.r, ride: rideFor(def, spec) });
 }
 
 /** the stock physics spec of a car */
@@ -218,7 +294,8 @@ function stockSpecBase(def: CarDef): CarSpec {
   const top = Math.min(94.5, Math.max(50.5, (81.5 + 30 * Math.log(Math.max(0.06, pw) / 0.513)) * a.topScale));
   const brakeTierMult = def.pi >= 900 ? 1.42 : def.pi >= 800 ? 1.24 : def.pi >= 700 ? 1.10 : def.pi >= 600 ? 0.96 : 0.84;
   const ev = def.powertrain === 'ev';
-  const redline = ev ? 8000 : def.aspiration === 'Twin-Turbo' ? 7000 : def.hp / def.kg > 0.55 ? 8200 : 7000;
+  const sg = RACE_SIGNATURES[def.id];
+  const redline = sg?.redline ?? (ev ? 8000 : def.aspiration === 'Twin-Turbo' ? 7000 : def.hp / def.kg > 0.55 ? 8200 : 7000);
   const awdBonus = def.drivetrain === 'AWD' ? 0.03 : 0;
   return {
     ...structuredClone(base),
@@ -226,9 +303,9 @@ function stockSpecBase(def: CarDef): CarSpec {
     manufacturer: def.make, model: def.name, origin: 'Forth America', tagline: def.summary,
     classLabel: classLabel(def.pi),
     length: a.length, width: a.width, height: a.height, wheelbase: a.wheelbase, trackWidth: a.trackWidth, wheelRadius: a.wheelRadius,
-    massKg: def.kg, cgHeightM: a.cg, vehicleClass: a.vehicleClass, drivetrain: def.drivetrain,
-    topSpeedMps: top, corneringGrip: a.grip + awdBonus, aeroDownforce: a.aero, steerMaxRad: a.steer ? base.steerMaxRad : base.steerMaxRad,
-    offroadGrip: a.offroadGrip ?? 0, wetSensitivity: 1,
+    massKg: def.kg, cgHeightM: sg?.cg ?? a.cg, vehicleClass: a.vehicleClass, drivetrain: def.drivetrain,
+    topSpeedMps: top, corneringGrip: Math.round((a.grip + awdBonus) * (sg?.grip ?? 1) * 1000) / 1000, aeroDownforce: Math.round(a.aero * (sg?.aero ?? 1) * 100) / 100, steerMaxRad: a.steer ? base.steerMaxRad : base.steerMaxRad,
+    offroadGrip: sg?.offroad ?? a.offroadGrip ?? 0, wetSensitivity: 1,
     engine: {
       code: def.id.toUpperCase().slice(0, 8), name: def.engineText, layout: def.engineText, displacementL: 0, aspiration: def.aspiration,
       peakHp: def.hp, peakTorqueNm: estimateNm(def), idleRpm: ev ? 1000 : 900, redlineRpm: redline,

@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (vertix_terrahatch_base.glb, L=4.24m W=1.84m H=1.56m).",
   "wheels": {
-    "frontZ": 1.286,
-    "rearZ": -1.285,
-    "frontX": 0.663,
-    "rearX": 0.655,
-    "scale": 0.96,
-    "discardR": 0.355,
-    "centreY": 0.341,
-    "tyreR": 0.341,
-    "rimR": 0.219,
+    "frontZ": 1.288,
+    "rearZ": -1.406,
+    "frontX": 0.661,
+    "rearX": 0.661,
+    "scale": 0.986,
+    "discardR": 0.38,
+    "centreY": 0.35,
+    "tyreR": 0.35,
+    "rimR": 0.241,
     "style": "street"
   },
   "panels": {
@@ -219,5 +219,36 @@
     "grilleLoY": 0.432,
     "grilleHiY": 0.722,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.286,
+    "rearZ": -1.285,
+    "frontX": 0.663,
+    "rearX": 0.655,
+    "scale": 0.96,
+    "discardR": 0.355,
+    "centreY": 0.341,
+    "tyreR": 0.341,
+    "rimR": 0.219,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/vertix_terrahatch_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.047 profile error)"
 }

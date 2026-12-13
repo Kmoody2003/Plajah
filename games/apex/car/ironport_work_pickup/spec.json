@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (ironport_work_pickup_base.glb, L=5.52m W=2.14m H=2.07m).",
   "wheels": {
-    "frontZ": 1.717,
-    "rearZ": -1.561,
-    "frontX": 0.723,
-    "rearX": 0.709,
-    "scale": 1.22,
+    "frontZ": 1.879,
+    "rearZ": -1.637,
+    "frontX": 0.809,
+    "rearX": 0.809,
+    "scale": 1.183,
     "discardR": 0.45,
-    "centreY": 0.433,
-    "tyreR": 0.433,
-    "rimR": 0.278,
+    "centreY": 0.42,
+    "tyreR": 0.42,
+    "rimR": 0.29,
     "style": "offroad"
   },
   "panels": {
@@ -220,5 +220,36 @@
     "grilleLoY": 0.687,
     "grilleHiY": 0.977,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.717,
+    "rearZ": -1.561,
+    "frontX": 0.723,
+    "rearX": 0.709,
+    "scale": 1.22,
+    "discardR": 0.45,
+    "centreY": 0.433,
+    "tyreR": 0.433,
+    "rimR": 0.278,
+    "style": "offroad"
+  },
+  "textured": {
+    "dir": "/games/apex/car/ironport_work_pickup_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.044 profile error)"
 }

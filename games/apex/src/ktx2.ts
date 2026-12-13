@@ -149,8 +149,8 @@ export class GpuTextureLoader {
 }
 
 /** Loads `<url minus extension>.ktx2` (block-compressed, mipmapped) and falls back to `url` itself; `done` gets the texture either way. */
-export function loadKtxOrPlain(url: string, done: (t: THREE.Texture) => void): void {
-  const plain = (): void => { new THREE.TextureLoader().load(url, done); };
+export function loadKtxOrPlain(url: string, done: (t: THREE.Texture) => void, fail?: () => void): void {
+  const plain = (): void => { new THREE.TextureLoader().load(url, done, undefined, fail); };
   if (!ktx) { plain(); return; }
   ktx.load(url.replace(/\.(jpe?g|png)$/i, '.ktx2'), done, undefined, plain);
 }

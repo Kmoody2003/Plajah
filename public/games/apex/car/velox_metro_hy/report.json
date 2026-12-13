@@ -1,0 +1,36 @@
+{
+ "source": "hunyuan31pro_r1.glb",
+ "rawFaces": 799532,
+ "autoYawDeg": 153.0,
+ "profileErr": 0.06,
+ "wheels": {
+  "rear": {
+   "z": -1.441,
+   "r": 0.32,
+   "x": 0.801,
+   "sideDisagreeM": 0.0
+  },
+  "front": {
+   "z": 1.259,
+   "r": 0.32,
+   "x": 0.801,
+   "sideDisagreeM": 0.0
+  }
+ },
+ "wheelFacesCut": 133801,
+ "lod0": {
+  "faces": 149999,
+  "vertices": 118715,
+  "kb": 5469
+ },
+ "lod1": {
+  "faces": 39999,
+  "vertices": 38553,
+  "kb": 1675
+ },
+ "lod2": {
+  "faces": 11999,
+  "vertices": 14130,
+  "kb": 584
+ }
+}

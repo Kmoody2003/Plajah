@@ -1503,6 +1503,11 @@ function loadPixels(url: string): Promise<{ d: Uint8ClampedArray; w: number; h: 
     img.src = url;
   });
 }
+// 12-13: every race rival, free-roam car and cop drives a textured shell, so the same car can be on the road a dozen times. Its maps, model
+// files and glass-sort pixels load once and are shared; each car still clones its own geometry (dents bend one car, not every copy).
+const _texShared = new Map<string, Promise<THREE.Texture>>();
+const _glbShared = new Map<string, Promise<{ scene: THREE.Object3D }>>();
+const _pxShared = new Map<string, ReturnType<typeof loadPixels>>();
 async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const T = spec.textured!;
   const W = spec.wheels;
@@ -1529,12 +1534,22 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.repeat.set(1, -1); t.offset.set(0, 1);
     t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = T.maxAnisotropy ?? 8; t.needsUpdate = true; return t;
   };
-  const load = (name: string, color: boolean): Promise<THREE.Texture> => new Promise((res) => loadKtxOrPlain(`${T.dir}${name}_${texSize}.jpg`, (t) => res(prep(t, color))));
+  // a missing map resolves to a 1x1 mid-grey stand-in (a shell without a paint split has no paint_<size>): a hung promise left the car unbuilt
+  const grey = (): THREE.Texture => { const d = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); d.needsUpdate = true; return d; };
+  const load = (name: string, color: boolean): Promise<THREE.Texture> => {
+    const url = `${T.dir}${name}_${texSize}.jpg`;
+    let p = _texShared.get(url);
+    if (!p) { p = new Promise((res) => loadKtxOrPlain(url, (t) => res(prep(t, color)), () => res(grey()))); _texShared.set(url, p); }
+    return p;
+  };
   const loader = new GLTFLoader();
   const levels = lean ? T.lods.filter((_, i) => i > 0 || T.lods.length === 1) : T.lods;
   // per LOD file: geometry by primitive name, in the car frame
   const loadParts = async (file: string): Promise<Record<string, THREE.BufferGeometry>> => {
-    const gl = await loader.loadAsync(`${T.dir}${file}.glb`);
+    const url = `${T.dir}${file}.glb`;
+    let glp = _glbShared.get(url);
+    if (!glp) { glp = loader.loadAsync(url); _glbShared.set(url, glp); glp.catch(() => _glbShared.delete(url)); }
+    const gl = await glp;
     const parts: Record<string, THREE.BufferGeometry> = {};
     gl.scene.updateMatrixWorld(true);
     gl.scene.traverse((o) => {
@@ -1559,7 +1574,9 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   glassMat.userData.allowCarProbe = true;
   const tailMat = new THREE.MeshPhysicalMaterial({ color: 0x5a0306, map, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, emissive: 0xff1a12, emissiveMap: map, emissiveIntensity: 0.15, envMapIntensity: 1.1, side });
   tailMat.name = `${spec.id}-taillamp`;
-  const basePx = await loadPixels(`${T.dir}base_1024.jpg`);
+  const pxUrl = `${T.dir}base_1024.jpg`;
+  if (!_pxShared.has(pxUrl)) _pxShared.set(pxUrl, loadPixels(pxUrl));
+  const basePx = await _pxShared.get(pxUrl)!;
   const triClass = (geo: THREE.BufferGeometry): Uint8Array | null => {
     const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined, uvA = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
     if (!basePx || !pos || !uvA) return null;
@@ -1596,6 +1613,12 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     return sub;
   };
   paintMat.map = pmap; paintMat.normalMap = nrm;
+  // hero polish (12-13): the generated normal map carries the generator's surface noise, which at full strength read as blotchy, hammered
+  // panels. Paint is Class-A: the base keeps a third of that relief (panel creases still show), and the clearcoat rides the smooth geometry
+  // normal above it, so reflections run clean along the body. A deeper, tighter coat than before (0.3/0.1) gives the wet-look depth; it
+  // stays under 0.6 because a full coat whitewashed the rear haunches at grazing sky angles in the driving scene.
+  paintMat.normalScale.set(0.35, 0.35);
+  paintMat.clearcoat = 0.55; paintMat.clearcoatRoughness = 0.045; paintMat.roughness = 0.3; paintMat.specularIntensity = 0.85;
   trimMat.needsUpdate = paintMat.needsUpdate = true;
   // which part a primitive belongs to: 'paint' / 'trim' are the body, '<panel>_paint' a panel (folded into the body when it has no hinge)
   const partOf = (key: string): { part: string; paint: boolean } => {
@@ -1683,7 +1706,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
           swap(m, 'map', map, bMap); swap(m, 'map', pmap, bPaint); swap(m, 'emissiveMap', map, bMap);
           swap(m, 'normalMap', nrm, bNrm); swap(m, 'roughnessMap', mr, bMr); swap(m, 'metalnessMap', mr, bMr);
         }
-        map.dispose(); nrm.dispose(); mr.dispose(); pmap.dispose();
+        // the lean maps are shared with every other copy of this car on the road: they stay loaded
       }
     })().catch(() => { /* keep the lean levels */ });
     return heroLoad;
@@ -1764,7 +1787,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
         if (o.flake !== undefined) paintMat.metalness = 0.12 + Math.max(0, Math.min(1, o.flake)) * 0.8;
         if (o.finish !== undefined) {
           // 0 gloss, 1 satin, 2 matte, 3 chrome
-          const f = [[0.34, 0.3, 0.1], [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][Math.max(0, Math.min(3, Math.round(o.finish)))];
+          const f = [[0.3, 0.55, 0.045], [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][Math.max(0, Math.min(3, Math.round(o.finish)))];
           paintMat.roughness = f[0]; paintMat.clearcoat = f[1]; paintMat.clearcoatRoughness = f[2];
           if (o.finish === 3) paintMat.metalness = 1;
         }
@@ -1843,6 +1866,7 @@ export const RACE_OPPONENT_SCAN_IDS: string[] = CIRCUIT_OPP_CANDIDATES.filter((i
 /** Built everyday street & commercial scan vehicles automatically spawned in Ironport free-roam traffic */
 export const TRAFFIC_SCAN_IDS: string[] = Object.entries(SCAN_SPECS)
   .filter(([id, spec]) => id !== 'sovereign' && spec.traffic === true)
+  .sort(([, a], [, b]) => Number(!!b.textured) - Number(!!a.textured))   // cars with a textured shell fill the streets first (stable: the rest keep their order)
   .map(([id]) => id);
 
 export function hasScanCar(id: string): boolean {
@@ -2143,6 +2167,19 @@ export async function loadScanOpponentCar(
   paintHex: number | string,
   quality: 'hero' | 'traffic' = 'hero',
 ): Promise<THREE.Group> {
+  // 12-13: a race opponent whose car has a textured, game-ready shell races in that body (the same build the player drives, so rivals
+  // look as good as the hero car), at every quality and in free roam and cops-and-robbers too: cars always look their best. The shell is
+  // ~10 draws against the lean scan build's ~12 and loads 1024 maps off the high tier. Its own paint stays when the shell has no paint split;
+  // ?scanshell=1 keeps the scan shell.
+  const texSpec = SCAN_SPECS[id];
+  if (texSpec?.textured && typeof location !== 'undefined' && !location.search.includes('scanshell=1')) {
+    try {
+      const rig = await loadTexturedScanCar(texSpec);
+      rig.paint?.set({ color: new THREE.Color(paintHex).getHex() });
+      rig.group.userData.update = rig.update;
+      return rig.group;
+    } catch { /* fall back to the scan shell below */ }
+  }
   const tpl = await getOpponentTemplate(id, quality);
   const { spec, origin, bsz, cuts, bodyGeos, glassGeo, bakedMap, staticExtras, lampSource, wheelTemplates } = tpl;
   const W = spec.wheels;

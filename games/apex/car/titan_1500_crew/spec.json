@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (titan_1500_crew_base.glb, L=5.59m W=2.14m H=1.97m).",
   "wheels": {
-    "frontZ": 1.854,
-    "rearZ": -1.5,
-    "frontX": 0.64,
-    "rearX": 0.68,
-    "scale": 1.172,
-    "discardR": 0.433,
-    "centreY": 0.416,
-    "tyreR": 0.416,
-    "rimR": 0.267,
+    "frontZ": 1.978,
+    "rearZ": -1.742,
+    "frontX": 0.81,
+    "rearX": 0.81,
+    "scale": 1.183,
+    "discardR": 0.45,
+    "centreY": 0.42,
+    "tyreR": 0.42,
+    "rimR": 0.29,
     "style": "offroad"
   },
   "panels": {
@@ -220,5 +220,36 @@
     "grilleLoY": 0.706,
     "grilleHiY": 0.996,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.854,
+    "rearZ": -1.5,
+    "frontX": 0.64,
+    "rearX": 0.68,
+    "scale": 1.172,
+    "discardR": 0.433,
+    "centreY": 0.416,
+    "tyreR": 0.416,
+    "rimR": 0.267,
+    "style": "offroad"
+  },
+  "textured": {
+    "dir": "/games/apex/car/titan_1500_crew_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.048 profile error)"
 }

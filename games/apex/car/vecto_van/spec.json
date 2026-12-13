@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (vecto_van_base.glb, L=5.48m W=2.14m H=2.48m).",
   "wheels": {
-    "frontZ": 1.765,
-    "rearZ": -1.736,
-    "frontX": 0.706,
-    "rearX": 0.695,
-    "scale": 1.22,
-    "discardR": 0.45,
-    "centreY": 0.433,
-    "tyreR": 0.433,
-    "rimR": 0.278,
+    "frontZ": 1.794,
+    "rearZ": -1.533,
+    "frontX": 0.811,
+    "rearX": 0.811,
+    "scale": 1.042,
+    "discardR": 0.4,
+    "centreY": 0.37,
+    "tyreR": 0.37,
+    "rimR": 0.255,
     "style": "street"
   },
   "panels": {},
@@ -179,5 +179,36 @@
     "grilleLoY": 0.644,
     "grilleHiY": 0.934,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.765,
+    "rearZ": -1.736,
+    "frontX": 0.706,
+    "rearX": 0.695,
+    "scale": 1.22,
+    "discardR": 0.45,
+    "centreY": 0.433,
+    "tyreR": 0.433,
+    "rimR": 0.278,
+    "style": "street"
+  },
+  "textured": {
+    "dir": "/games/apex/car/vecto_van_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.114 profile error)"
 }

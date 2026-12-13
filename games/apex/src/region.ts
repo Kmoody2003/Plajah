@@ -6161,6 +6161,8 @@ function buildRacingLine(id: string): void {
   racingLine = null;
   if (id === 'free') return;
   const city = id === 'ironport_grand_circuit';
+/** chase rigs [distance behind, height]: 0 near (raised from 1.6 m so the road ahead shows over the roof), 1 far */
+const CHASE_VIEWS: [number, number][] = [[6.0, 2.0], [8.8, 2.9]];
   const pts = city ? cityPath : meta.circuits[id] ? densify(meta.circuits[id], 6) : [];
   if (pts.length < 8) return;
   const cg = SOV_SPEC.corneringGrip * 1.18 * 9.81;
@@ -8696,7 +8698,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
     readyHold: (!scanReadyNow || (needCityAtGrid && !cityGridReady(id))) ? (needCityAtGrid ? 8.0 : 3.0) : 0,
     readyStartedAt: performance.now(),
     gridCompiled: false,
-    camDist: 5.8, camH: 1.6, camView: 0, circuitId: id,
+    camDist: CHASE_VIEWS[0][0], camH: CHASE_VIEWS[0][1], camView: 0, circuitId: id,
     pos: new THREE.Vector3(p[0], y, p[1]), yaw, sp: 0, lat: 0, steer: 0, car,
     startPos: new THREE.Vector3(p[0], y, p[1]), startYaw: yaw,
     camPos: new THREE.Vector3(p[0] - Math.sin(yaw) * 5.8, y + 1.6, p[1] - Math.cos(yaw) * 5.8),
@@ -9561,8 +9563,13 @@ function stepDrive(dt: number): void {
       camera.position.x += sf.shake * (Math.sin(t * 37.1) * 0.6 + (Math.random() - 0.5) * 0.8);
       camera.position.y += sf.shake * (Math.sin(t * 29.3 + 1.7) * 0.7 + (Math.random() - 0.5) * 0.6);
     }
-    const ahead = 9 * Math.max(0, 1 - Math.abs(camYawOff) / 0.5);
-    camera.lookAt(s.pos.x + nfx * ahead, s.car.position.y + 0.95, s.pos.z + nfz * ahead);
+    // aim well down the road, not at the bumper: the look point runs 15 m ahead standing and reaches out to ~27 m at speed, and sits above the
+    // roof line, so the camera tilts up just enough that the car fills the lower third and the road ahead stays in view (12-13: "hard to see
+    // down the road"). The far view's taller rig aims a little higher still.
+    const aheadFree = Math.max(0, 1 - Math.abs(camYawOff) / 0.5);
+    const ahead = (15 + 12 * sf.fx) * aheadFree;
+    const aimH = view === 0 ? 1.3 : 1.45;
+    camera.lookAt(s.pos.x + nfx * ahead, s.car.position.y + aimH, s.pos.z + nfz * ahead);
   } else {
     const LOC: [number, number, number][] = [[0, 1.16, 0.95], [0.4, 1.03, 0.14], [0.4, 1.1, -0.36]];     // hood, dash, driver's eyes in the car frame
     const FOV = [66, 74, 78];
@@ -9687,7 +9694,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
   if (e.code === 'KeyR') { (driving.car.userData.kit as CarKit | undefined)?.damage.repair(); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-5]$/.test(e.code)) {
-    const V = [[5.8, 1.6], [8.6, 2.6]];
+    const V = CHASE_VIEWS;
     driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % 5 : Number(e.code.slice(5)) - 1;
     if (driving.camView < 2) { driving.camDist = V[driving.camView][0]; driving.camH = V[driving.camView][1]; }
     camYawOff = 0; camPitchOff = 0; driveViewShown = performance.now();

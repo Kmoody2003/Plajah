@@ -8,15 +8,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (sidewinder_base.glb, L=4.64m W=2.04m H=1.44m).",
   "wheels": {
-    "frontZ": 1.419,
-    "rearZ": -1.43,
-    "frontX": 0.826,
-    "rearX": 0.816,
-    "scale": 1.08,
-    "discardR": 0.398,
-    "centreY": 0.383,
-    "tyreR": 0.383,
-    "rimR": 0.268,
+    "frontZ": 1.29,
+    "rearZ": -1.32,
+    "frontX": 0.681,
+    "rearX": 0.779,
+    "scale": 0.944,
+    "discardR": 0.365,
+    "centreY": 0.335,
+    "tyreR": 0.335,
+    "rimR": 0.231,
     "style": "forged"
   },
   "panels": {
@@ -234,5 +234,36 @@
     "grilleLoY": 0.289,
     "grilleHiY": 0.569,
     "grilleStyle": "sport"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.419,
+    "rearZ": -1.43,
+    "frontX": 0.826,
+    "rearX": 0.816,
+    "scale": 1.08,
+    "discardR": 0.398,
+    "centreY": 0.383,
+    "tyreR": 0.383,
+    "rimR": 0.268,
+    "style": "forged"
+  },
+  "textured": {
+    "dir": "/games/apex/car/sidewinder_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.038 profile error)"
 }

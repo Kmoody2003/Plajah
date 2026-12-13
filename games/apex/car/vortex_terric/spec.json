@@ -9,15 +9,15 @@
   "frame": "car frame: x across (+left), y up from ground, z along (+nose), metres, origin centred on x/z",
   "measuredFrom": "Multi-view matched 60k-face Class-A symmetric Hunyuan3D shell (vortex_terric_base.glb, L=5.18m W=2.14m H=1.98m).",
   "wheels": {
-    "frontZ": 1.678,
-    "rearZ": -1.513,
-    "frontX": 0.756,
-    "rearX": 0.744,
-    "scale": 1.177,
-    "discardR": 0.435,
-    "centreY": 0.418,
-    "tyreR": 0.418,
-    "rimR": 0.268,
+    "frontZ": 1.793,
+    "rearZ": -1.462,
+    "frontX": 0.811,
+    "rearX": 0.811,
+    "scale": 1.127,
+    "discardR": 0.43,
+    "centreY": 0.4,
+    "tyreR": 0.4,
+    "rimR": 0.276,
     "style": "offroad"
   },
   "panels": {
@@ -220,5 +220,36 @@
     "grilleLoY": 0.627,
     "grilleHiY": 0.917,
     "grilleStyle": "truck"
-  }
+  },
+  "wheelsScan": {
+    "frontZ": 1.678,
+    "rearZ": -1.513,
+    "frontX": 0.756,
+    "rearX": 0.744,
+    "scale": 1.177,
+    "discardR": 0.435,
+    "centreY": 0.418,
+    "tyreR": 0.418,
+    "rimR": 0.268,
+    "style": "offroad"
+  },
+  "textured": {
+    "dir": "/games/apex/car/vortex_terric_hy/",
+    "lods": [
+      [
+        0,
+        "lod0"
+      ],
+      [
+        14,
+        "lod1"
+      ],
+      [
+        45,
+        "lod2"
+      ]
+    ],
+    "roughnessScale": 2.2
+  },
+  "texturedFrom": "2026-12-13: Hunyuan3D v3.1 Pro (fal) from the turntable/sheet views in views/tt, car/game_ready.py; wheels measured on that shell (0.058 profile error)"
 }

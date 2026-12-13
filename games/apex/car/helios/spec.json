@@ -179,7 +179,7 @@
   "trunk": false,
   "cabin": {
     "yOffset": -0.22,
-    "zOffset": -0.10,
+    "zOffset": -0.1,
     "cowlZ": 0.927,
     "cowlY": 0.82
   },
@@ -229,5 +229,6 @@
     "grilleLoY": 0.24,
     "grilleHiY": 0.52,
     "grilleStyle": "ev"
-  }
+  },
+  "texturedFrom": "generated shell rejected on review (12-13): skewed body and wheels from two sheet views"
 }

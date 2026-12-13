@@ -4,7 +4,8 @@ import type { PlaythroughScript } from '../coach';
 
 export const APEX_PLAYTHROUGH: PlaythroughScript = {
   game: 'apex-elohim', version: 'v1', title: 'Plajah Motorsport Apex', accent: '#f97316',
-  intro: { title: 'Your first drive', body: 'Eight quick things while you roll through the city. Skip whenever you like.' },
+  placement: 'side', compactAfterMs: 6000, idleFadeMs: 20_000,
+  intro: { title: 'Your first drive', body: 'Eight quick tips while you drive. Press Show me, or just drive: this fades on its own.' },
   steps: [
     { id: 'throttle', title: 'Throttle', body: 'Get rolling.', kbm: ['W', '↑'], pad: ['RT'], touch: ['GAS'], until: 'throttle', hint: 'The countdown has to finish before the car moves.' },
     { id: 'steer', title: 'Steer', body: 'Smooth inputs keep the tyres gripping.', kbm: ['A', 'D'], pad: ['Left stick'], touch: ['Steer pad'], until: 'steer' },
