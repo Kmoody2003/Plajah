@@ -10725,6 +10725,8 @@ if (dofCbEl) {
   const save = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
   lutSel.addEventListener('change', () => { webgpuActiveLut = lutSel.value; if (gradePass) gradePass.lut = lutSel.value; syncWebGpuGrade(); save('apex.lut', lutSel.value); });
   lutAmt.addEventListener('input', () => { webgpuLutAmt = parseFloat(lutAmt.value); if (gradePass) gradePass.lutAmount = webgpuLutAmt; syncWebGpuGrade(); save('apex.lutAmt', lutAmt.value); });
+  // the first-drive tips stay off once dismissed (playkit coach); settings is the one place to bring them back
+  document.getElementById('tipsAgainBtn')?.addEventListener('click', () => { play.coach.reset(); if (driving) play.coach.start({ force: true }); else playCoachTried = false; });
   lensSel.addEventListener('change', () => { webgpuActiveLens = lensSel.value as GameLens; if (gradePass) gradePass.lens = webgpuActiveLens; save('apex.lens', lensSel.value); });
   (window as unknown as { apexGrade: unknown }).apexGrade = { set: (lut: string, lens: string, amt = 1) => { webgpuActiveLut = lut; webgpuActiveLens = lens as GameLens; webgpuLutAmt = amt; if (gradePass) { gradePass.lut = lut; gradePass.lens = lens as GameLens; gradePass.lutAmount = amt; } syncWebGpuGrade(); } };
 }
