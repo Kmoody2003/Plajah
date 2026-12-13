@@ -7,7 +7,7 @@ const out = process.argv[2]; fs.mkdirSync(out, {recursive: true});
 const L = (...a) => { const s = new Date().toISOString().slice(11, 19) + ' ' + a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' '); console.log(s); fs.appendFileSync(out + '/run.log', s + '\n'); };
 const ctx = await chromium.launchPersistentContext(process.env.PROFILE_DIR || 'D:/plajah-tmp/assetgen/profile-wgpu', {channel: 'chromium', viewport: {width: 1920, height: 1080}, args: ['--mute-audio', '--enable-unsafe-webgpu', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--force_high_performance_gpu', '--use-webgpu-power-preference=default-high-performance']});
 const page = ctx.pages()[0] || await ctx.newPage();
-page.on('console', (m) => { const t = m.text(); if (/assetblock|error/i.test(t) && t.length < 400) L('console', t); });
+page.on('console', (m) => { const t = m.text(); if (/assetblock|error/i.test(t) && t.length < 4000) L('console', t); });
 await page.goto((process.env.APEX_URL || 'http://127.0.0.1:4391') + '/region.html?renderer=webgpu&tier=high&telemetry=off' + (process.env.Q || ''), {timeout: 120000});
 await page.waitForFunction(() => window.regionViewer && window.regionViewer.debug().cityPath?.length > 0, null, {timeout: 900000, polling: 1000});
 L('loaded', await page.evaluate(() => ({webgpu: !!window.regionViewer.renderer.backend?.isWebGPUBackend, path: window.regionViewer.debug().cityPath.length})));

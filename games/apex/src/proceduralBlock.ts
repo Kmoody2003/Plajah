@@ -73,7 +73,8 @@ function recipeFor(width: number, depth: number, h: number, seed: number): PartR
     : floors <= 9 ? pick(['flat', 'mansard', 'flat'], 15) : 'flat';
   if (over.roof === 'gable' || over.roof === 'gable_front') { over.pitch = 30 + Math.floor(r(16) * 4) * 4; if (over.rooftop !== 'chimneys') over.rooftop = 'chimneys'; }
   // wide mid- and high-rises sometimes turn the corner with a chamfer or a rounded (Moderne) corner
-  if (floors >= 6 && width >= 16 && r(17) < 0.35) { over.corner = pick(['chamfer', 'round'], 18); over.cornerSize = pick([3, 4, 5], 19); }
+  // (one seed variant in three: the seed has only six values, so a random roll could miss a whole stretch)
+  if (floors >= 6 && width >= 16 && ((seed % 3) + 3) % 3 === 1) { over.corner = pick(['chamfer', 'round'], 18); over.cornerSize = pick([3, 4, 5], 19); }
   // sizes snap to whole metres and floors so buildings of the same size share one build
   return { family: base.family, seed: Math.floor(r(10) * 4) + 1, params: { ...base.params, ...over, width: Math.max(8, Math.round(width)), depth: Math.max(8, Math.round(depth)), floors, party: 'none' } as PartRecipe['params'] };
 }
@@ -140,6 +141,9 @@ export async function buildProceduralBlock(o: {
     o.scene.add(forest.group);
     await forest.bake(o.renderer, { environment: o.scene.environment, envIntensity: o.envIntensity ?? 1 });
   }
+  const mix: Record<string, number> = {};
+  for (const l of lots) { const k = `${l.recipe.params.floors}f/${l.recipe.params.width}w/${l.recipe.params.roof ?? 'flat'}/${l.recipe.params.corner ?? 'square'}`; mix[k] = (mix[k] ?? 0) + 1; }
+  console.log('[assetblock] mix', JSON.stringify(mix));
   console.log('[assetblock]', lots.length, 'buildings', block.stats, spots.length, 'street trees', Math.round(performance.now() - t0), 'ms');
   return {
     block, forest,
