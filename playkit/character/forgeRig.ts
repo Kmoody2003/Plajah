@@ -10,6 +10,7 @@ import { SpringBones, type CapsuleSpec, type SpringChainSpec } from './springBon
 import { MorphDrivers, type MorphDriverSpec, type TwistDriverSpec } from './morphDrivers';
 import { enableDualQuaternionSkinning } from './dqSkinning';
 import { ClothSim, type ClothSimSpec } from './clothSim';
+import { findContractAwareBone } from '../avatar/rigMaps';
 
 export interface ForgeExtras {
   version: number;
@@ -77,7 +78,7 @@ export function forgeRig(model: THREE.Object3D, opts: { dqs?: boolean } = {}): F
     for (const pose of Object.values(held)) {
       const g = extras.grips[pose];
       if (!g) continue;
-      for (const [bone, q] of Object.entries(g)) bones.get(bone)?.quaternion.set(q[0], q[1], q[2], q[3]);
+      for (const [bone, q] of Object.entries(g)) findContractAwareBone(bones, bone)?.quaternion.set(q[0], q[1], q[2], q[3]);
     }
   };
   // the bearing: laid over whatever the animation does, about the figure's own left-right axis (a warrior's chest
@@ -87,7 +88,7 @@ export function forgeRig(model: THREE.Object3D, opts: { dqs?: boolean } = {}): F
   const _ax = new THREE.Vector3(), _wq = new THREE.Quaternion();
   const leant = new Map<string, { delta: THREE.Quaternion; after: THREE.Quaternion }>();
   const lean = (name: string, deg: number) => {
-    const b = bones.get(name); if (!b || !deg || !b.parent) return;
+    const b = findContractAwareBone(bones, name); if (!b || !deg || !b.parent) return;
     // the axis in the bone's parent frame: rotating the bone about it turns it about the figure's left-right axis
     model.getWorldQuaternion(_wq); _ax.set(1, 0, 0).applyQuaternion(_wq);
     b.parent.getWorldQuaternion(_wq); _ax.applyQuaternion(_wq.invert()).normalize();

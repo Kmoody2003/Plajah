@@ -3,6 +3,7 @@
 // 3D's core/character.ts (the version the game ships), on plain `three` so the capture room, the benchmark and
 // any tool can use it. Works for CMU/DAZ-named sources: CMU mocap and Plajah camera captures alike.
 import * as THREE from 'three';
+import { isBodyContractSkeleton } from '../../playkit/avatar/rigMaps';
 
 /** Bone-name match, ignoring Mixamo prefixes and GLTFLoader's de-duplication suffix (_1, _2…). */
 export const findBone = (root: THREE.Object3D, name: string): THREE.Bone | undefined => {
@@ -57,6 +58,51 @@ export const CMU_TO_CONTRACT: RigSpec = {
   dstLegs: ['LeftUpLeg', 'RightUpLeg'], srcLegs: ['lThigh', 'rThigh'],
 };
 
+/** CMU / DAZ names (CMU mocap FBX, Plajah capture BVH) → Plajah VRM 1.0 bodyContract skeleton (Avatar Designer / Apex / Unified Rigger). */
+export const CMU_TO_BODY_CONTRACT: RigSpec = {
+  map: {
+    hips: 'hip', spine: 'abdomen', upperChest: 'chest', neck: 'neck', head: 'head',
+    leftShoulder: 'lCollar', leftUpperArm: 'lShldr', leftLowerArm: 'lForeArm', leftHand: 'lHand',
+    rightShoulder: 'rCollar', rightUpperArm: 'rShldr', rightLowerArm: 'rForeArm', rightHand: 'rHand',
+    leftUpperLeg: 'lThigh', leftLowerLeg: 'lShin', leftFoot: 'lFoot',
+    rightUpperLeg: 'rThigh', rightLowerLeg: 'rShin', rightFoot: 'rFoot',
+  },
+  dirChild: {
+    spine: 'upperChest', upperChest: 'neck', neck: 'head',
+    leftShoulder: 'leftUpperArm', leftUpperArm: 'leftLowerArm', leftLowerArm: 'leftHand',
+    rightShoulder: 'rightUpperArm', rightUpperArm: 'rightLowerArm', rightLowerArm: 'rightHand',
+    leftUpperLeg: 'leftLowerLeg', leftLowerLeg: 'leftFoot', rightUpperLeg: 'rightLowerLeg', rightLowerLeg: 'rightFoot',
+  },
+  dstLegs: ['leftUpperLeg', 'rightUpperLeg'], srcLegs: ['lThigh', 'rThigh'],
+};
+
+/** Character Forge (`forge58`) clips → Plajah VRM 1.0 `bodyContract` skeleton. */
+export const FORGE58_TO_BODY_CONTRACT: RigSpec = {
+  map: {
+    hips: 'Hips', spine: 'Spine', chest: 'Spine1', upperChest: 'Spine2', neck: 'Neck', head: 'Head',
+    leftShoulder: 'LeftShoulder', leftUpperArm: 'LeftArm', leftLowerArm: 'LeftForeArm', leftHand: 'LeftHand',
+    rightShoulder: 'RightShoulder', rightUpperArm: 'RightArm', rightLowerArm: 'RightForeArm', rightHand: 'RightHand',
+    leftUpperLeg: 'LeftUpLeg', leftLowerLeg: 'LeftLeg', leftFoot: 'LeftFoot', leftToes: 'LeftToeBase',
+    rightUpperLeg: 'RightUpLeg', rightLowerLeg: 'RightLeg', rightFoot: 'RightFoot', rightToes: 'RightToeBase',
+  },
+  dirChild: CMU_TO_BODY_CONTRACT.dirChild,
+  dstLegs: ['leftUpperLeg', 'rightUpperLeg'], srcLegs: ['LeftUpLeg', 'RightUpLeg'],
+};
+
+/** Plajah VRM 1.0 `bodyContract` clips → Character Forge (`forge58`) skeleton. */
+export const BODY_CONTRACT_TO_FORGE58: RigSpec = {
+  map: Object.fromEntries(Object.entries(FORGE58_TO_BODY_CONTRACT.map).map(([k, v]) => [v, k])),
+  dirChild: CMU_TO_CONTRACT.dirChild,
+  dstLegs: ['LeftUpLeg', 'RightUpLeg'], srcLegs: ['leftUpperLeg', 'rightUpperLeg'],
+};
+
+/** Inspect `dst` bones and choose the matching CMU/BVH retarget spec (`bodyContract` vs `forge58`/Mixamo). */
+export function autoRetargetSpec(dst: THREE.Object3D): RigSpec {
+  const names: string[] = [];
+  dst.traverse((o) => { if ((o as THREE.Bone).isBone) names.push(o.name); });
+  return isBodyContractSkeleton(names) ? CMU_TO_BODY_CONTRACT : CMU_TO_CONTRACT;
+}
+
 export interface RetargetOptions {
   fps?: number;
   /** Keep the source's travel across the floor (default false: in place, as games want). */
@@ -91,7 +137,10 @@ export function retarget(dst: THREE.Object3D, src: THREE.Object3D, clip: THREE.A
       align.set(tName, new THREE.Quaternion().setFromUnitVectors(dt, ds));
     } else align.set(tName, new THREE.Quaternion());
   }
-  const tHips = findBone(dst, 'Hips')!, sHips = findBone(src, map.Hips ?? 'Hips')!;
+  const hipsKey = Object.keys(map).find((k) => k.toLowerCase() === 'hips') ?? 'Hips';
+  const tHips = findBone(dst, hipsKey)!;
+  const sHips = findBone(src, map[hipsKey] ?? 'Hips')!;
+  if (!tHips || !sHips || !pairs.length) return new THREE.AnimationClip(name, clip.duration, []);
   const sHip0 = worldPos(sHips), tHip0Local = tHips.position.clone();
   tHips.parent!.updateWorldMatrix(true, false);
   const parentQInv = worldQuat(tHips.parent!).invert();

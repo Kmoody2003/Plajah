@@ -24,10 +24,14 @@ import openvino as ov
 MODELS_ROOT = os.environ.get("PLAJAH_MODELS_ROOT", r"D:\Plajah Models")
 RUNTIME_ROOT = os.environ.get("TELA_RUNTIME_ROOT", r"D:\Plajah Runtime")
 MODELS = {
-    "cutout": {"path": os.path.join(MODELS_ROOT, "u2net", "u2net.onnx"), "size": 320},
-    "depth": {"path": os.path.join(MODELS_ROOT, "depth-anything-v2-small", "model.onnx"), "size": 518},
+    "cutout": {"path": os.path.join(MODELS_ROOT, "u2net", "u2net.onnx"), "size": 320, "devices": ("NPU", "GPU", "CPU")},
+    "matting": {"path": os.path.join(MODELS_ROOT, "birefnet", "birefnet_fp16.onnx"), "size": 1024, "devices": ("GPU", "NPU", "CPU")},
+    "depth": {"path": os.path.join(MODELS_ROOT, "depth-anything-v2-small", "model.onnx"), "size": 518, "devices": ("GPU", "NPU", "CPU")},
+    "moge": {"path": os.path.join(MODELS_ROOT, "moge-2", "model_fp16.onnx"), "size": 518, "devices": ("GPU", "CPU")},
+    "sam2_encoder": {"path": os.path.join(MODELS_ROOT, "sam2-ov", "sam2_hiera_small_encoder.xml"), "size": 1024, "devices": ("GPU", "CPU")},
     "recognize": {"path": os.path.join(MODELS_ROOT, "clip-vit-base-patch32", "onnx", "vision_model.onnx"), "size": 224,
-                  "output": "image_embeds", "mean": (0.48145466, 0.4578275, 0.40821073), "std": (0.26862954, 0.26130258, 0.27577711)},
+                  "output": "image_embeds", "mean": (0.48145466, 0.4578275, 0.40821073), "std": (0.26862954, 0.26130258, 0.27577711),
+                  "devices": ("NPU", "GPU", "CPU")},
 }
 HERE = os.path.dirname(os.path.abspath(__file__))
 PHRASES = os.path.join(HERE, "codex_phrases.json")
@@ -42,8 +46,10 @@ def table(path):
             rows = json.load(handle)
         _tables[path] = ([r.get("id") or r["label"] for r in rows], np.array([r["embedding"] for r in rows], dtype=np.float32))
     return _tables[path]
-# The Arc is left out on purpose: it is the viewport's GPU on these laptops.
-DEVICE_ORDER = ("NPU", "CPU")
+# Default order prefers NPU for always-on scalar/small models; heavy spatial vision models (BiRefNet, MoGe-2, SAM 2.1)
+# override with ("GPU", ...) to leverage Intel Arc Meteor Lake XMX cores without touching RTX 4070 VRAM.
+DEVICE_ORDER = ("NPU", "GPU", "CPU")
+ALLOW_ARC_GPU = os.environ.get("PLAJAH_OV_USE_ARC", "1") != "0"
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
 ALLOWED_ORIGIN = re.compile(r"^(https://plajah\.com|https://app\.plajah|https?://(127\.0\.0\.1|localhost)(:\d+)?)$")
@@ -62,14 +68,18 @@ def load(name):
             return loaded[name]
         spec = MODELS[name]
         errors = []
-        for device in DEVICE_ORDER:
+        order = tuple(d for d in spec.get("devices", DEVICE_ORDER) if ALLOW_ARC_GPU or d != "GPU")
+        for device in order:
             if device not in core.available_devices:
                 continue
             try:
                 model = core.read_model(spec["path"])
                 model.reshape({model.inputs[0].any_name: [1, 3, spec["size"], spec["size"]]})
                 started = time.perf_counter()
-                compiled = core.compile_model(model, device, {"PERFORMANCE_HINT": "LATENCY"})
+                hints = {"PERFORMANCE_HINT": "LATENCY"}
+                if device == "GPU":
+                    hints["INFERENCE_PRECISION_HINT"] = "f16"
+                compiled = core.compile_model(model, device, hints)
                 loaded[name] = {
                     "request": compiled.create_infer_request(),
                     "output": compiled.output(spec["output"]) if "output" in spec else compiled.outputs[0],
@@ -177,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(404, "not found")
         self.reply(200, json.dumps({
             "devices": core.available_devices,
+            "arcEnabled": ALLOW_ARC_GPU and any(d.startswith("GPU") for d in core.available_devices),
+            "npuEnabled": "NPU" in core.available_devices,
             "models": {k: os.path.exists(v["path"]) for k, v in MODELS.items()},
             "loaded": {k: v["device"] for k, v in loaded.items()},
         }).encode())
@@ -184,7 +196,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.refused():
             return self.fail(403, "origin not allowed")
-        name = {"/cutout": "cutout", "/depth": "depth", "/recognize": "recognize", "/read-part": "recognize", "/read-kind": "recognize"}.get(self.path)
+        name = {
+            "/cutout": "cutout",
+            "/matting": "matting" if os.path.exists(MODELS["matting"]["path"]) else "cutout",
+            "/depth": "depth",
+            "/moge": "moge" if os.path.exists(MODELS["moge"]["path"]) else "depth",
+            "/recognize": "recognize",
+            "/read-part": "recognize",
+            "/read-kind": "recognize",
+        }.get(self.path)
         if not name:
             return self.fail(404, "not found")
         size = MODELS[name]["size"]
@@ -202,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/read-kind":
                 return self.reply(200, json.dumps({"kinds": score_table(out, "kind_phrases.json")}).encode(), extra=extra)
             return self.reply(200, json.dumps({"scores": recognize(out), "objects": name_objects(out)}).encode(), extra=extra)
-        if name == "cutout":
+        if name in ("cutout", "matting"):
             low, high = float(out.min()), float(out.max())
             data = (np.clip((out - low) / max(high - low, 1e-6), 0, 1) * 255).astype(np.uint8).tobytes()
         else:

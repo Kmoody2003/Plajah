@@ -1,0 +1,38 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node", "vite/client", "@webgpu/types"]
+  },
+  "include": [
+    "playkit/avatar/rigMaps.ts",
+    "playkit/character/holisticRig.ts",
+    "playkit/character/forgeRig.ts",
+    "playkit/character/morphDrivers.ts",
+    "playkit/character/springBones.ts",
+    "playkit/character/clothSim.ts",
+    "services/mocap/retarget.ts",
+    "services/soft/drape/fabrics.ts",
+    "services/soft/drape/characterBridge.ts",
+    "services/characterRigger/pipelineClient.ts",
+    "services/characterRigger/extractCharacter.ts",
+    "services/characterRigger/voiceSession.ts",
+    "services/characterRigger/foleyRig.ts",
+    "services/characterRigger/exportCharacter.ts",
+    "components/avatar/designer/context.ts",
+    "components/avatar/designer/buildClothMount.ts",
+    "components/avatar/designer/exportGlb.ts",
+    "components/avatar/designer/splatPreview.ts",
+    "components/avatar/designer/holisticTabs.ts",
+    "components/avatar/designer/avatarDesigner.ts",
+    "components/avatar/designer/CharacterRiggerWorkspace.tsx",
+    "components/gamestudio/CharactersRoom.tsx",
+    "components/AvatarStudio.tsx",
+    "components/Fabula/anima/AnimaStudio.tsx",
+    "components/taleo/StoryIntelVTuberVoiceStudio.tsx",
+    "components/melos/beats/band/SessionBandConsole.tsx",
+    "tests/holisticCharacterRigger.test.ts",
+    "tests/avatarBodyContract.test.ts"
+  ]
+}

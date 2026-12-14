@@ -64,7 +64,56 @@ def fetch_sam2():
                                os.path.join(dst, "sam2.1_hiera_small.pt"))
 
 
-FETCHERS = {"sf3d": fetch_sf3d, "triposr": fetch_triposr, "hunyuan_mini": fetch_hunyuan_mini, "hunyuan_mv": fetch_hunyuan_mv, "rembg": fetch_rembg, "sam2": fetch_sam2}
+def fetch_birefnet():
+    """BiRefNet-General-Lite / High-Res Matting (MIT). Intended for OpenVINO Arc iGPU / NPU (:51125 /matting)."""
+    dst = os.path.join(MODELS_ROOT, "birefnet")
+    snapshot_download("ZhengPeng7/BiRefNet_lite", local_dir=dst)
+
+
+def fetch_moge2():
+    """MoGe-2 Metric Depth & Normals (MIT). Intended for OpenVINO Arc iGPU (:51125 /moge)."""
+    dst = os.path.join(MODELS_ROOT, "moge-2")
+    snapshot_download("Ruicheng/moge-2-vitl-normal", local_dir=dst)
+
+
+def fetch_sam3d_body():
+    """Meta SAM 3D Body (MHR) weights (Meta SAM 3D License — verify gating on Hugging Face before downloading)."""
+    dst = os.path.join(MODELS_ROOT, "sam-3d-body")
+    snapshot_download("facebook/sam-3d-body-dinov3", local_dir=dst)
+
+
+def fetch_lhm_pp():
+    """LHM++ Feed-Forward 3DGS Human Avatar (Apache-2.0 — ~7.3 GB FP16, single-slot on 8 GB RTX 4070)."""
+    dst = os.path.join(MODELS_ROOT, "lhm-plusplus")
+    snapshot_download("3DAIGC/LHM-1B", local_dir=dst)
+
+
+def fetch_unirig():
+    """UniRig Auto-Rigging Skeleton & Skinning Weights (MIT)."""
+    dst = os.path.join(MODELS_ROOT, "unirig")
+    snapshot_download("VAST-AI/UniRig", local_dir=dst)
+
+
+def fetch_seethrough_2d():
+    """See-through 2D Layer Decomposition for Live2D/2D Mesh Rigs (Apache-2.0)."""
+    dst = os.path.join(MODELS_ROOT, "see-through")
+    snapshot_download("Bytedance/See-through", local_dir=dst)
+
+
+FETCHERS = {
+    "sf3d": fetch_sf3d,
+    "triposr": fetch_triposr,
+    "hunyuan_mini": fetch_hunyuan_mini,
+    "hunyuan_mv": fetch_hunyuan_mv,
+    "rembg": fetch_rembg,
+    "sam2": fetch_sam2,
+    "birefnet": fetch_birefnet,
+    "moge2": fetch_moge2,
+    "sam3d_body": fetch_sam3d_body,
+    "lhm_pp": fetch_lhm_pp,
+    "unirig": fetch_unirig,
+    "seethrough_2d": fetch_seethrough_2d,
+}
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in FETCHERS:

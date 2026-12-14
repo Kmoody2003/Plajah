@@ -10,6 +10,7 @@
  * Arc iGPU machine's CPU (bench: `SpringBones.bench`).
  */
 import * as THREE from 'three/webgpu';
+import { findContractAwareBone } from '../avatar/rigMaps';
 
 export interface SpringChainSpec {
   /** Bone names, root first. The root's parent drives the chain. */
@@ -66,7 +67,7 @@ export class SpringBones {
     root.traverse((o) => { const k = o.name.replace(/_\d+$/, ''); if ((o as THREE.Bone).isBone && !byName.has(k)) byName.set(k, o as THREE.Bone); });
     root.updateMatrixWorld(true);
     for (const spec of chains) {
-      const bones = spec.bones.map((n) => byName.get(n)).filter((b): b is THREE.Bone => !!b);
+      const bones = spec.bones.map((n) => findContractAwareBone(byName, n)).filter((b): b is THREE.Bone => !!b);
       if (!bones.length || !bones[0].parent) continue;
       const joints: Joint[] = bones.map((bone, i) => {
         const tailLocal = i + 1 < bones.length ? bones[i + 1].position.clone() : bones[i].position.clone().normalize().multiplyScalar(Math.max(0.03, Math.min(0.06, bone.position.length())));
@@ -76,7 +77,7 @@ export class SpringBones {
       this.chains.push({ joints, spec, parent: bones[0].parent, capsules: [] });
     }
     for (const c of capsules) {
-      const bone = byName.get(c.bone);
+      const bone = findContractAwareBone(byName, c.bone);
       if (!bone) continue;
       const cap: Capsule = { bone, a: new THREE.Vector3(...c.a), b: new THREE.Vector3(...c.b), r: c.r, wa: new THREE.Vector3(), wb: new THREE.Vector3() };
       this.capsules.push(cap);

@@ -2,8 +2,10 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ArrowLeft, Upload, User, Sparkles, Check, Loader2, X, Camera, ShoppingBag, ExternalLink } from 'lucide-react';
 import SafeAvatarViewer from './SafeAvatarViewer';
+import { CharacterRiggerWorkspace } from './avatar/designer/CharacterRiggerWorkspace';
 import { uploadFile, updateUserProfile } from '../services/backendService';
 import type { AvatarConfig, AvatarStyle, UserProfile } from '../types';
+import type { PlajahCharacterDoc } from '../playkit/character/holisticRig';
 import { setCachedUserAvatar } from './avatar/UserAvatar';
 import { STORY_INTEL_VTUBER_CHARACTERS } from '../services/halloween/storyIntelCharacterRigAndVoiceEngine';
 
@@ -13,7 +15,7 @@ interface AvatarStudioProps {
   onSave: (config: AvatarConfig) => void;
 }
 
-type Tab = 'CHARACTER' | 'RPM' | 'VRM' | 'NONE' | 'WARDROBE';
+type Tab = 'HOLISTIC' | 'CHARACTER' | 'RPM' | 'VRM' | 'NONE' | 'WARDROBE';
 
 const WARDROBE_ITEMS: { id: string; name: string; category: string; emoji: string; desc: string; source: string; sourceUrl?: string }[] = [
   { id: 'hat_cap',      name: 'Baseball Cap',    category: 'Hats',    emoji: '🧢', desc: 'Classic flat-brim cap',       source: 'Built-in Procedural' },
@@ -43,7 +45,8 @@ const RPM_SUBDOMAIN = 'plajah'; // change to your RPM subdomain if you sign up
 
 const AvatarStudio: React.FC<AvatarStudioProps> = ({ userProfile, onBack, onSave }) => {
   const existing = userProfile.avatar;
-  const [tab, setTab] = useState<Tab>(existing?.type ?? 'NONE');
+  const [tab, setTab] = useState<Tab>(existing?.isActive ? existing.type : 'HOLISTIC');
+  const [holisticDoc, setHolisticDoc] = useState<PlajahCharacterDoc | null>(null);
   const [style, setStyle] = useState<AvatarStyle>(existing?.style ?? 'ANIME');
   const [config, setConfig] = useState<AvatarConfig>(
     existing ?? { type: 'NONE', style: 'ANIME', isActive: false }
@@ -55,9 +58,9 @@ const AvatarStudio: React.FC<AvatarStudioProps> = ({ userProfile, onBack, onSave
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Live-update config when style or tab changes (WARDROBE is UI-only, not a model type)
+  // Live-update config when style or tab changes (WARDROBE and HOLISTIC manage their own payloads)
   useEffect(() => {
-    if (tab === 'WARDROBE') {
+    if (tab === 'WARDROBE' || tab === 'HOLISTIC') {
       setConfig(prev => ({ ...prev, style }));
     } else {
       setConfig(prev => ({ ...prev, style, type: tab as AvatarConfig['type'] }));
@@ -172,48 +175,87 @@ const AvatarStudio: React.FC<AvatarStudioProps> = ({ userProfile, onBack, onSave
       </div>
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left: 3D Preview */}
+        {/* Left: 3D Preview or Unified Holistic Character Rigger */}
         <div className="flex-1 relative flex flex-col">
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent to-black/30 pointer-events-none z-10" />
-          <div className="flex-1" style={{ minHeight: 400 }}>
-            <SafeAvatarViewer
-              key={`${config.type}-${config.style}-${config.characterId ?? ''}`}
-              config={config}
-              autoRotate={false}
-              fallback={
-                <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-white/30">
-                  <User size={48} />
-                  <p className="text-[10px] font-black uppercase tracking-widest">3D Preview Unavailable</p>
-                  <p className="text-[9px] opacity-60">Select a style to configure your avatar</p>
-                </div>
-              }
+          {tab === 'HOLISTIC' ? (
+            <CharacterRiggerWorkspace
+              context="platform"
+              role="player"
+              initialTab="capture"
+              onSaved={(doc) => {
+                setHolisticDoc(doc);
+                setConfig((prev) => ({
+                  ...prev,
+                  type: 'CHARACTER',
+                  characterId: doc.id,
+                  characterName: doc.name,
+                  isActive: true,
+                }));
+              }}
+              className="flex-1 rounded-none border-0 min-h-[600px]"
             />
-          </div>
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 text-[10px] text-white/40 tracking-widest uppercase">
-            Drag to rotate · Scroll to zoom
-          </div>
+          ) : (
+            <>
+              <div className="absolute inset-0 bg-gradient-to-b from-transparent to-black/30 pointer-events-none z-10" />
+              <div className="flex-1" style={{ minHeight: 400 }}>
+                <SafeAvatarViewer
+                  key={`${config.type}-${config.style}-${config.characterId ?? ''}`}
+                  config={config}
+                  autoRotate={false}
+                  fallback={
+                    <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-white/30">
+                      <User size={48} />
+                      <p className="text-[10px] font-black uppercase tracking-widest">3D Preview Unavailable</p>
+                      <p className="text-[9px] opacity-60">Select a style to configure your avatar</p>
+                    </div>
+                  }
+                />
+              </div>
+              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 text-[10px] text-white/40 tracking-widest uppercase">
+                Drag to rotate · Scroll to zoom
+              </div>
+            </>
+          )}
         </div>
 
         {/* Right: Controls */}
         <div className="w-80 border-l border-white/10 flex flex-col overflow-y-auto">
           {/* Source tabs */}
           <div className="flex border-b border-white/10 overflow-x-auto no-scrollbar">
-            {(['CHARACTER', 'RPM', 'VRM', 'NONE', 'WARDROBE'] as Tab[]).map((t) => (
+            {(['HOLISTIC', 'CHARACTER', 'RPM', 'VRM', 'NONE', 'WARDROBE'] as Tab[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={`flex-1 py-3 text-[9px] font-black uppercase tracking-widest transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex-1 py-3 px-2 text-[9px] font-black uppercase tracking-widest transition-colors whitespace-nowrap shrink-0 ${
                   tab === t
                     ? 'text-[var(--text-secondary)] border-b-2 border-[var(--text-secondary)]'
                     : 'text-white/40 hover:text-white/70'
                 }`}
               >
-                {t === 'CHARACTER' ? 'Movie Characters' : t === 'RPM' ? 'Ready Player Me' : t === 'VRM' ? 'VRM / VRoid' : t === 'WARDROBE' ? 'Wardrobe' : 'Procedural'}
+                {t === 'HOLISTIC' ? 'Holistic Rigger' : t === 'CHARACTER' ? 'Movie Characters' : t === 'RPM' ? 'Ready Player Me' : t === 'VRM' ? 'VRM / VRoid' : t === 'WARDROBE' ? 'Wardrobe' : 'Procedural'}
               </button>
             ))}
           </div>
 
           <div className="flex-1 p-5 flex flex-col gap-6">
+            {tab === 'HOLISTIC' && (
+              <div className="space-y-3">
+                <p className="text-[9px] font-black uppercase tracking-widest text-[var(--text-secondary)]">Unified Plajah Character Rigger</p>
+                <p className="text-[11px] text-white/60 leading-relaxed">
+                  One character works across Apex, Era Clash 3D, Ravencrest, Fabula 2D/3D, Chora, and your profile—with Plajah Build XPBD cloth, hair springs, voice, and persona.
+                </p>
+                {holisticDoc ? (
+                  <div className="p-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 text-[11px] text-emerald-200 space-y-1">
+                    <div className="font-bold">Synced: {holisticDoc.name}</div>
+                    <div className="opacity-80">{holisticDoc.wardrobe.garments.length} Plajah Build cloth pcs · {holisticDoc.voice.ttsProvider} voice · {holisticDoc.rig2d.layers.length} 2D layers</div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl border border-white/10 bg-white/[0.03] text-[10.5px] text-white/50">
+                    Press <b>Save rig</b> inside the rigger to sync your character to your profile, then click <b>Activate Avatar</b> above.
+                  </div>
+                )}
+              </div>
+            )}
             {/* Movie characters: the Ravencrest / Pumpkin Patch cast as your avatar */}
             {tab === 'CHARACTER' && (
               <div>

@@ -72,6 +72,52 @@ BACKENDS = {
         "textured": False, "license": "Tencent Hunyuan Community License (not licensed in the EU, UK or South Korea)",
     },
 }
+
+# Holistic Character Rigger burst registry (strictly 1-slot sequential on 8 GB RTX 4070; never auto-fetched).
+CHARACTER_PIPELINES = {
+    "sam3d_body": {
+        "label": "Meta SAM 3D Body (MHR INT8/FP16)", "stage": "body_mhr", "peakVramMb": 2400,
+        "path": os.path.join(MODELS_ROOT, "sam-3d-body", "model_int8_fp16.onnx"),
+        "license": "Meta SAM 3D License",
+    },
+    "lhm_pp": {
+        "label": "LHM++ Feed-Forward 3DGS Avatar", "stage": "splat_oracle", "peakVramMb": 7400,
+        "path": os.path.join(MODELS_ROOT, "lhm-plusplus", "model.safetensors"),
+        "license": "Apache-2.0 / Check Checkpoint",
+    },
+    "sewformer": {
+        "label": "SewFormer 2D Pattern Inference -> Plajah Build XPBD", "stage": "garment_pattern", "peakVramMb": 2500,
+        "path": os.path.join(MODELS_ROOT, "sewformer", "sewformer.pt"),
+        "license": "Apache-2.0",
+    },
+    "hairstep": {
+        "label": "HairStep Strand Orientation & Guides", "stage": "hair_strands", "peakVramMb": 2200,
+        "path": os.path.join(MODELS_ROOT, "hairstep", "strand_net.pt"),
+        "license": "MIT / Research",
+    },
+    "unirig": {
+        "label": "UniRig / SkinTokens Auto-Rigger", "stage": "auto_rig", "peakVramMb": 6400,
+        "path": os.path.join(MODELS_ROOT, "unirig", "skeleton.safetensors"),
+        "license": "MIT",
+    },
+    "seethrough_2d": {
+        "label": "See-through 2D Layer Decomposition", "stage": "rig2d_layers", "peakVramMb": 6200,
+        "path": os.path.join(MODELS_ROOT, "see-through", "layerdiff.safetensors"),
+        "license": "Apache-2.0",
+    },
+    "audio2face_3d": {
+        "label": "NVIDIA Audio2Face-3D v3.0 (TRT ARKit)", "stage": "face_voice", "peakVramMb": 4000,
+        "path": os.path.join(MODELS_ROOT, "audio2face-3d", "a2f_v3.engine"),
+        "license": "NVIDIA Open Model License (SDK MIT)",
+    },
+}
+
+
+def character_pipelines_report():
+    return [{
+        "id": cid, "label": spec["label"], "stage": spec["stage"], "peakVramMb": spec["peakVramMb"],
+        "installed": os.path.isfile(spec["path"]), "license": spec["license"],
+    } for cid, spec in CHARACTER_PIPELINES.items()]
 AUTO_ORDER = {"fast": ["sf3d", "triposr", "hunyuan_mini"], "detail": ["hunyuan_mini", "sf3d", "triposr"]}
 
 
@@ -524,6 +570,87 @@ def release(task):
     return {"success": True, "released": True, "exiting": bool(task.get("exit"))}
 
 
+def character_extract(task):
+    """Strict 1-slot sequential Holistic Character Rigger burst runner (8 GB RTX 4070 safe).
+    Checks GPU temperature (< MAX_GPU_TEMP_C = 86 °C) and calls _free() between every stage so
+    no two multi-GB checkpoints ever share VRAM. Stages without local weights installed are cleanly
+    reported as skipped so the frontend falls back to Arc/NPU + Plajah Build parametric fitting."""
+    requested = task.get("stages") or ["sam3d_body", "lhm_pp", "sewformer", "hairstep", "seethrough_2d"]
+    img = decode_image(task.get("image")).convert("RGBA") if task.get("image") else None
+    temp = gpu_temp()
+    if temp and temp >= MAX_GPU_TEMP_C:
+        return {
+            "success": False,
+            "thermalPaused": True,
+            "gpuTempC": temp,
+            "stages": [],
+            "error": f"GPU temperature {temp}°C >= {MAX_GPU_TEMP_C}°C thermal guard",
+        }
+
+    repo_adapters_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "character_adapters")
+    ext_adapters_dir = os.path.join(SRC_ROOT, "character_adapters")
+    for adir in (ext_adapters_dir, repo_adapters_dir):
+        if os.path.isdir(adir) and adir not in sys.path:
+            sys.path.insert(0, adir)
+
+    reports = []
+    for cid in requested:
+        spec = CHARACTER_PIPELINES.get(cid)
+        if not spec:
+            reports.append({"id": cid, "stage": "unknown", "installed": False, "executed": False, "skippedReason": "unknown pipeline id"})
+            continue
+
+        cur_temp = gpu_temp()
+        if cur_temp and cur_temp >= MAX_GPU_TEMP_C:
+            reports.append({
+                "id": cid, "stage": spec["stage"], "installed": os.path.isfile(spec["path"]),
+                "executed": False, "skippedReason": f"thermal guard paused at {cur_temp}°C",
+            })
+            break
+
+        installed = os.path.isfile(spec["path"])
+        if not installed:
+            reports.append({
+                "id": cid, "stage": spec["stage"], "installed": False, "executed": False,
+                "skippedReason": f"weights not installed at {spec['path']} (opt-in via engines/tela-3d/fetch_weights.py {cid})",
+            })
+            continue
+
+        # Enforce strict 1-slot VRAM hygiene before loading the next stage.
+        _free()
+        t0 = time.time()
+        try:
+            adapter_file = next(
+                (p for p in (os.path.join(ext_adapters_dir, f"{cid}.py"), os.path.join(repo_adapters_dir, f"{cid}.py")) if os.path.isfile(p)),
+                None,
+            )
+            if adapter_file and img is not None:
+                import importlib.util
+                mod_spec = importlib.util.spec_from_file_location(f"plajah_char_adapter_{cid}", adapter_file)
+                mod = importlib.util.module_from_spec(mod_spec)
+                mod_spec.loader.exec_module(mod)
+                with torch.inference_mode():
+                    out = mod.run(img, spec["path"], device=DEVICE, options=task.get("options") or {})
+                reports.append({
+                    "id": cid, "stage": spec["stage"], "installed": True, "executed": True,
+                    "seconds": round(time.time() - t0, 2), "output": out if isinstance(out, dict) else {},
+                })
+            else:
+                reports.append({
+                    "id": cid, "stage": spec["stage"], "installed": True, "executed": False,
+                    "skippedReason": f"checkpoint present; install adapter at {os.path.join(repo_adapters_dir, f'{cid}.py')} to execute {cid}",
+                })
+        except Exception as exc:
+            reports.append({
+                "id": cid, "stage": spec["stage"], "installed": True, "executed": False,
+                "skippedReason": f"{type(exc).__name__}: {exc}",
+            })
+        finally:
+            _free()
+
+    return {"success": True, "thermalPaused": False, "gpuTempC": gpu_temp(), "stages": reports}
+
+
 SAM_CHECKPOINT = os.path.join(MODELS_ROOT, "sam2", "sam2.1_hiera_small.pt")
 SAM_SRC = os.path.join(SRC_ROOT, "sam2")
 PART_MASK_SIDE = 512
@@ -614,9 +741,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "engine": "tela-3d", "comfyui": False, "device": DEVICE,
                              "vramFreeMb": free // 2 ** 20, "vramTotalMb": total // 2 ** 20, "gpuTempC": gpu_temp(),
                              "maxGpuTempC": MAX_GPU_TEMP_C, "resident": _RESIDENT["id"], "busy": _GPU_LOCK.locked(),
-                             "backgroundRemoval": rembg_available(), "parts": sam_available(), "backends": backends_report()})
+                             "backgroundRemoval": rembg_available(), "parts": sam_available(), "backends": backends_report(),
+                             "characterPipelines": character_pipelines_report()})
         elif self.path in ("/backends", "/api/backends"):
-            self._send(200, {"backends": backends_report()})
+            self._send(200, {"backends": backends_report(), "characterPipelines": character_pipelines_report()})
+        elif self.path in ("/tela3d/character-plan", "/api/tela3d/character-plan"):
+            free = total = 0
+            if DEVICE == "cuda":
+                free, total = torch.cuda.mem_get_info()
+            temp = gpu_temp()
+            self._send(200, {
+                "ok": True, "device": DEVICE, "vramFreeMb": free // 2 ** 20, "vramTotalMb": total // 2 ** 20,
+                "gpuTempC": temp, "thermalPaused": bool(temp and temp >= MAX_GPU_TEMP_C),
+                "strictSingleSlot": (total // 2 ** 20) <= 9000,
+                "characterPipelines": character_pipelines_report(),
+            })
         else:
             self._send(404, {"error": "not found"})
 
@@ -625,7 +764,8 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(length) or b"{}")
             routes = {"/tela3d/image-to-mesh": image_to_mesh, "/api/tela3d/image-to-mesh": image_to_mesh, "/tela3d/parts": find_parts,
-                      "/tela3d/paint-views": paint_views, "/tela3d/multiview-to-mesh": multiview_to_mesh, "/tela3d/reshape-views": reshape_views, "/tela3d/release": release}
+                      "/tela3d/paint-views": paint_views, "/tela3d/multiview-to-mesh": multiview_to_mesh, "/tela3d/reshape-views": reshape_views,
+                      "/tela3d/character-extract": character_extract, "/api/tela3d/character-extract": character_extract, "/tela3d/release": release}
             if self.path not in routes:
                 return self._send(404, {"error": "not found"})
             # One job at a time: a queue of GPU jobs is what overheated the laptop before.

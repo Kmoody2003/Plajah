@@ -3,18 +3,22 @@
 // see how close it is to the art (the 95% bar), turn it on a turntable, and it lands in the library.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Hammer, ImagePlus, Loader2, Plus, RotateCcw, Square, UserRound } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Hammer, ImagePlus, Loader2, Plus, RotateCcw, Sparkles, Square, UserRound } from 'lucide-react';
 import { applyJobEvent, cancelJob, startJob, watchJob, type GetToken } from '../../services/gamestudio/jobs/client';
 import type { JobRecord } from '../../services/gamestudio/jobs/queue';
 import { authedObjectUrl, createForge, fileToDataUrl, forgeArtUrl, forgeCharacter, forgeKits, listForge } from '../../services/gamestudio/library/client';
 import type { ForgeCharacterState } from '../../services/gamestudio/forge/state';
 import { FORGE_STEPS } from '../../services/gamestudio/forge/steps';
 import { ModelPreview } from './ModelPreview';
+import { CharacterRiggerWorkspace } from '../avatar/designer/CharacterRiggerWorkspace';
+import type { PlajahCharacterDoc } from '../../playkit/character/holisticRig';
 
 type Level = 'simple' | 'pro';
 const C = { panel: '#15131d', panel2: '#1a1724', line: 'rgba(255,255,255,.08)', text: 'rgba(255,255,255,.88)', dim: 'rgba(255,255,255,.52)', accent: '#38bdf8', ok: '#4ade80', warn: '#fcd34d', bad: '#f87171' };
 
 export function CharactersRoom({ getToken, level }: { getToken: GetToken; level: Level }) {
+  const [mode, setMode] = useState<'rigger' | 'forge'>('forge');
+  const [savedHolistic, setSavedHolistic] = useState<PlajahCharacterDoc | null>(null);
   const [chars, setChars] = useState<ForgeCharacterState[] | null>(null);
   const [selId, setSelId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -23,8 +27,57 @@ export function CharactersRoom({ getToken, level }: { getToken: GetToken; level:
   useEffect(() => { reload(); }, []);
   const sel = chars?.find(c => c.id === selId) ?? null;
 
-  return <div className="flex-1 min-h-0 flex" data-testid="gs-characters">
-    <aside className="w-[248px] shrink-0 flex flex-col min-h-0" style={{ background: C.panel, borderRight: `1px solid ${C.line}` }}>
+  return <div className="flex-1 min-h-0 flex flex-col" data-testid="gs-characters">
+    <div className="px-4 py-2 flex items-center gap-2 shrink-0" style={{ background: C.panel, borderBottom: `1px solid ${C.line}` }}>
+      <div className="inline-flex p-0.5 rounded-xl gap-1" style={{ background: 'rgba(255,255,255,.04)', border: `1px solid ${C.line}` }} role="tablist" aria-label="Character workspace mode">
+        <button
+          role="tab"
+          aria-selected={mode === 'rigger'}
+          onClick={() => setMode('rigger')}
+          className="h-8 px-3 rounded-lg text-[12px] font-bold flex items-center gap-1.5"
+          style={{
+            background: mode === 'rigger' ? 'linear-gradient(95deg,#0ea5e9,#6366f1)' : 'transparent',
+            color: mode === 'rigger' ? '#fff' : C.dim,
+          }}
+          data-testid="gs-char-mode-rigger"
+        >
+          <Sparkles size={13}/>Holistic Character Rigger (3D/2D · Cloth · Voice)
+        </button>
+        <button
+          role="tab"
+          aria-selected={mode === 'forge'}
+          onClick={() => setMode('forge')}
+          className="h-8 px-3 rounded-lg text-[12px] font-bold flex items-center gap-1.5"
+          style={{
+            background: mode === 'forge' ? 'rgba(56,189,248,.16)' : 'transparent',
+            color: mode === 'forge' ? C.text : C.dim,
+          }}
+          data-testid="gs-char-mode-forge"
+        >
+          <Hammer size={13}/>Forge Batch Pipeline (95% Art Gate)
+        </button>
+      </div>
+      <div className="flex-1"/>
+      {savedHolistic && (
+        <span className="text-[11.5px] px-2.5 py-1 rounded-full" style={{ background: 'rgba(74,222,128,.12)', color: C.ok, border: '1px solid rgba(74,222,128,.28)' }}>
+          Saved rig: {savedHolistic.name} ({savedHolistic.wardrobe.garments.length} cloth · {savedHolistic.voice.ttsProvider})
+        </span>
+      )}
+    </div>
+
+    {mode === 'rigger' ? (
+      <div className="flex-1 min-h-0 p-3 flex">
+        <CharacterRiggerWorkspace
+          context="forge"
+          role={level === 'pro' ? 'creator' : 'player'}
+          initialTab="capture"
+          onSaved={(doc) => setSavedHolistic(doc)}
+          className="flex-1 h-full"
+        />
+      </div>
+    ) : (
+      <div className="flex-1 min-h-0 flex">
+        <aside className="w-[248px] shrink-0 flex flex-col min-h-0" style={{ background: C.panel, borderRight: `1px solid ${C.line}` }}>
       <div className="p-3 flex items-center gap-2">
         <h2 className="text-[13px] font-bold flex-1">Characters</h2>
         <button onClick={() => { setCreating(true); setSelId(null); }} className="h-8 px-2.5 rounded-lg flex items-center gap-1 text-[12px] font-semibold" style={{ background: 'rgba(56,189,248,.14)', border: `1px solid ${C.accent}` }} data-testid="gs-char-new"><Plus size={13}/>New</button>
@@ -43,9 +96,11 @@ export function CharactersRoom({ getToken, level }: { getToken: GetToken; level:
     <main className="flex-1 min-w-0 overflow-auto">
       {error && <p className="m-4 text-[12.5px] p-3 rounded-lg" style={{ background: 'rgba(248,113,113,.08)', border: `1px solid ${C.bad}`, color: '#fecaca' }} role="alert" data-testid="gs-char-error">{error}</p>}
       {creating ? <NewCharacter getToken={getToken} existing={chars?.map(c => c.id) ?? []} onCancel={() => setCreating(false)} onCreated={c => { setCreating(false); setChars(cs => [...(cs ?? []), c]); setSelId(c.id); }}/>
-        : sel ? <ForgeCharacter key={sel.id} c={sel} getToken={getToken} level={level} onChanged={c => setChars(cs => cs?.map(x => x.id === c.id ? c : x) ?? null)}/>
-        : chars && <div className="h-full grid place-items-center p-8 text-center" style={{ color: C.dim }}><div><UserRound size={28} className="mx-auto mb-3"/>Pick a character, or start a new one from a portrait and a turnaround.</div></div>}
+        : sel ? <ForgeCharacter key={sel.id} c={sel} getToken={getToken} level={level} onOpenRigger={() => setMode('rigger')} onChanged={c => setChars(cs => cs?.map(x => x.id === c.id ? c : x) ?? null)}/>
+        : chars && <div className="h-full grid place-items-center p-8 text-center" style={{ color: C.dim }}><div><UserRound size={28} className="mx-auto mb-3"/>Pick a character, start a new one from art, or switch to the <b>Holistic Character Rigger</b> above for 1-shot 3D/2D + Plajah Build cloth + voice rigging.</div></div>}
     </main>
+    </div>
+    )}
   </div>;
 }
 
@@ -58,7 +113,7 @@ function ArtThumb({ getToken, url, size, label }: { getToken: GetToken; url: str
   </div>;
 }
 
-function ForgeCharacter({ c, getToken, level, onChanged }: { c: ForgeCharacterState; getToken: GetToken; level: Level; onChanged: (c: ForgeCharacterState) => void }) {
+function ForgeCharacter({ c, getToken, level, onOpenRigger, onChanged }: { c: ForgeCharacterState; getToken: GetToken; level: Level; onOpenRigger: () => void; onChanged: (c: ForgeCharacterState) => void }) {
   const [job, setJob] = useState<JobRecord | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -93,6 +148,7 @@ function ForgeCharacter({ c, getToken, level, onChanged }: { c: ForgeCharacterSt
         <p className="text-[13px]" style={{ color: C.dim }}>Outfit: {c.kit}{c.note ? ` · ${c.note}` : ''}</p>
       </div>
       <div className="flex gap-2">
+        <button onClick={onOpenRigger} className="h-10 px-3.5 rounded-xl flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: 'rgba(56,189,248,.12)', border: `1px solid ${C.accent}`, color: C.text }} data-testid="gs-forge-open-rigger"><Sparkles size={13}/>Edit in Holistic Rigger</button>
         {active ? <button onClick={() => job && cancelJob(getToken, job.id)} className="h-10 px-4 rounded-xl flex items-center gap-2 text-[13px] font-semibold" style={{ border: `1px solid ${C.line}` }} data-testid="gs-forge-stop"><Square size={13}/>Stop</button>
           : <button onClick={() => run()} disabled={!c.artReady.portrait || !c.artReady.turnaround} className="h-10 px-5 rounded-xl flex items-center gap-2 text-[14px] font-bold disabled:opacity-40" style={{ background: 'linear-gradient(95deg,#0ea5e9,#6366f1)', color: '#fff' }} data-testid="gs-forge-build"><Hammer size={15}/>{c.stagesDone.length ? 'Update the character' : 'Build the character'}</button>}
         {pro && !active && <button onClick={() => run({ force: true })} className="h-10 px-3 rounded-xl flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ border: `1px solid ${C.line}` }} title="Run every stage again, even ones whose inputs haven't changed" data-testid="gs-forge-force"><RotateCcw size={13}/>Rebuild all</button>}

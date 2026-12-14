@@ -26,14 +26,30 @@ import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
 import { SCULPT } from '../../../playkit/avatar/sculpt';
-import { contextFromUrl, applyContextTheme } from './context';
+import { contextFromUrl, applyContextTheme, tabsForRole, type DesignerTab, type Role } from './context';
 import { FaceTools } from './faceTab';
+import { HolisticTabsController } from './holisticTabs';
+import { mountCharacterBuildCloth, type MountedBuildCloth } from './buildClothMount';
+import { exportSceneToHolisticGlb } from './exportGlb';
+import { SplatPreviewStage } from './splatPreview';
+import { buildPuppet2DRig, Puppet2DDriver } from '../../../services/vtuber/puppet2D';
+import { CharacterFoleyRig } from '../../../services/characterRigger/foleyRig';
+import {
+  HOLISTIC_STORAGE_KEY,
+  createDefaultHolisticCharacter,
+  fromAvatarConfig,
+  slidersToHumanTune,
+  toAvatarConfig,
+  type ActiveMediumPreview,
+  type PlajahCharacterDoc,
+} from '../../../playkit/character/holisticRig';
 import { GARMENTS, ACCESSORIES, LOOKS, GARMENT_BY_ID, ACCESSORY_BY_ID, LOOK_BY_ID, DEFAULT_OUTFIT, type Look, type OutfitSelection } from '../../../playkit/avatar/wardrobe/catalog';
 
 // ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-type Tab = 'looks' | 'body' | 'face' | 'skin' | 'hair' | 'outfit' | 'gear';
+type Tab = DesignerTab;
 const state = {
   tab: 'looks' as Tab,
+  role: 'player' as Role,
   look: 'race-day' as string,
   outfit: { ...DEFAULT_OUTFIT, gear: [...DEFAULT_OUTFIT.gear] } as OutfitSelection,
   sculpt: {} as Record<string, number>,
@@ -47,6 +63,13 @@ const state = {
   expression: 'neutral',
   view: 'full' as 'full' | 'face' | 'driver',
 };
+let holisticDoc: PlajahCharacterDoc = createDefaultHolisticCharacter('plajah-character', 'Driver');
+let speakingUntil = 0;
+let liveFaceChannels: Record<string, number> = {};
+let mountedBuildCloth: MountedBuildCloth | null = null;
+let puppet2D: Puppet2DDriver | null = null;
+const foleyRig = new CharacterFoleyRig();
+let splatStage: SplatPreviewStage | null = null;
 
 const SKIN_TONES = ['#f6dccb', '#eac3a6', '#dba987', '#c68a64', '#a86d4a', '#8d5638', '#6e3f27', '#55301e', '#3f2316', '#2c1810'];
 const IRIS = ['#5a3a22', '#3b2414', '#6b5a2e', '#3d6b3a', '#3a5f7d', '#6f8fa8', '#4a4a4a', '#7a4b2a'];
@@ -66,6 +89,7 @@ const EXPRESSIONS: Record<string, Record<string, number>> = {
 
 // ── layout ────────────────────────────────────────────────────────────────────────────────────────────────────────
 const ICONS: Record<Tab, string> = {
+  capture: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="12" cy="12" r="3.2"/><path d="M8 5l1.4-2h5.2L16 5"/>',
   looks: '<path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 18.5 12 15.6 7 18.5l1.4-5.7L4 9l5.8-.7z"/>',
   body: '<circle cx="12" cy="4.5" r="2.2"/><path d="M8 9.5h8l-1 6h-2l-.6 6h-.8l-.6-6H9z"/>',
   face: '<circle cx="12" cy="12" r="8.5"/><path d="M8.6 14.2c1.8 2 5 2 6.8 0"/><path d="M9 9.6h.01M15 9.6h.01"/>',
@@ -73,27 +97,46 @@ const ICONS: Record<Tab, string> = {
   hair: '<path d="M5 14c0-6 3.2-9.5 7-9.5s7 3.5 7 9.5"/><path d="M5 14c0 3 1 5.5 2.5 6.5M19 14c0 3-1 5.5-2.5 6.5"/><path d="M8 8.5c2 1.6 6 1.6 8 0"/>',
   outfit: '<path d="M8.5 3.5 12 6l3.5-2.5L20 7l-2.2 3.6L16 9.6V20.5H8V9.6l-1.8 1L4 7z"/>',
   gear: '<circle cx="7.5" cy="14" r="3.2"/><circle cx="16.5" cy="14" r="3.2"/><path d="M10.7 14h2.6M4.3 13l1.5-4h12.4l1.5 4"/>',
+  voice: '<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M8.5 21h7"/>',
+  rig: '<circle cx="12" cy="5" r="2"/><path d="M12 7v6M7 10l5 1 5-1M12 13l-3.5 7M12 13l3.5 7"/>',
+  export: '<path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
 };
-const TAB_LABEL: Record<Tab, string> = { looks: 'Looks', body: 'Body', face: 'Face', skin: 'Skin', hair: 'Hair', outfit: 'Outfit', gear: 'Gear' };
+const TAB_LABEL: Record<Tab, string> = {
+  capture: 'Capture', looks: 'Looks', body: 'Body', face: 'Face', skin: 'Skin', hair: 'Hair',
+  outfit: 'Cloth', gear: 'Gear', voice: 'Voice', rig: 'Rig', export: 'Export',
+};
 const FIGURE = '<svg viewBox="0 0 40 80"><circle cx="20" cy="9" r="7"/><path d="M9 20h22l-3 26h-4l-1.5 30h-5L16 46h-4z"/></svg>';
 
 const ctx = contextFromUrl();
+state.role = ctx.role;
+const reqTab = new URLSearchParams(location.search).get('tab') as Tab | null;
+if (reqTab && ctx.tabs.includes(reqTab)) state.tab = reqTab;
+else if (!ctx.tabs.includes(state.tab)) state.tab = ctx.tabs[0];
 applyContextTheme(ctx);
 const app = document.getElementById('app')!;
+const renderRailButtons = () => tabsForRole(state.role).map((t) =>
+  `<button class="ad-tab" role="tab" data-tab="${t}" aria-selected="${t === state.tab}"><svg viewBox="0 0 24 24">${ICONS[t]}</svg>${TAB_LABEL[t]}</button>`).join('');
+
 app.innerHTML = `
 <svg width="0" height="0" style="position:absolute"><defs><linearGradient id="ad-brand" x1="0" y1="0" x2="1" y2="1">
   <stop offset="0" stop-color="${ctx.accent[0]}"/><stop offset="1" stop-color="${ctx.accent[1]}"/></linearGradient></defs></svg>
 <div class="ad">
-  <div class="ad-viewport" id="vp"><div class="ad-glow"></div><div class="ad-loading" id="loading">Building your body…</div></div>
+  <div class="ad-viewport" id="vp"><div class="ad-glow"></div><div class="ad-stage-2d" id="stage2d"><canvas id="cv2d" width="420" height="580"></canvas></div><div class="ad-loading" id="loading">Building your body…</div></div>
   <div class="ad-top">
     <div class="ad-mark"></div>
     <div class="ad-title"><small>${ctx.product}</small><strong>${ctx.title}</strong></div>
+    <div class="ad-pill-group" role="group" aria-label="Medium">
+      <button class="ad-pill" data-medium-mode="3d_layered" aria-pressed="true">3D</button>
+      <button class="ad-pill" data-medium-mode="2d_rig" aria-pressed="false">2D</button>
+    </div>
+    <div class="ad-pill-group" role="group" aria-label="Mode">
+      <button class="ad-pill" data-role-mode="player" aria-pressed="${state.role === 'player'}">Simple</button>
+      <button class="ad-pill" data-role-mode="creator" aria-pressed="${state.role !== 'player'}">Pro Forge</button>
+    </div>
     <div class="ad-spacer"></div>
     <input class="ad-name" id="name" value="Driver" maxlength="24" aria-label="Character name" />
   </div>
-  <nav class="ad-rail" role="tablist">${(Object.keys(ICONS) as Tab[]).filter((t) => ctx.tabs.includes(t)).map((t) =>
-    `<button class="ad-tab" role="tab" data-tab="${t}" aria-selected="${t === state.tab}"><svg viewBox="0 0 24 24">${ICONS[t]}</svg>${TAB_LABEL[t]}</button>`).join('')}
-  </nav>
+  <nav class="ad-rail" id="rail" role="tablist">${renderRailButtons()}</nav>
   <section class="ad-panel"><header id="ph"></header><div class="ad-scroll" id="pb"></div></section>
   <div class="ad-bottom">
     <div class="ad-views">${[['full', 'Full body'], ['face', 'Face'], ['driver', 'Driver']].map(([v, l]) =>
@@ -103,8 +146,8 @@ app.innerHTML = `
     <div class="ad-spacer"></div><span class="ad-stat" id="stat"></span>
   </div>
   <div class="ad-cta">
-    <button class="ad-btn" id="save">Save avatar</button>
-    <button class="ad-btn ad-btn--brand" id="drive">Drive in Apex</button>
+    <button class="ad-btn" id="save">Save rig</button>
+    <button class="ad-btn ad-btn--brand" id="drive">${ctx.id === 'apex' ? 'Drive in Apex' : 'Use Character'}</button>
   </div>
 </div>
 <div class="ad-toast" id="toast"></div>`;
@@ -142,6 +185,7 @@ key.shadow.bias = -0.0004; key.shadow.radius = 4;
 scene.add(key);
 const rimL = new THREE.DirectionalLight(0xb44ad9, 0.55); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
 const rimR = new THREE.DirectionalLight(0xff2f7d, 0.35); rimR.position.set(2.6, 1.4, -2.4); scene.add(rimR);
+splatStage = new SplatPreviewStage(scene);
 
 // floor: a soft spotlit disc and a thin brand ring
 const floorTex = (() => {
@@ -239,6 +283,8 @@ let motion: 'still' | 'walk' | 'run' | 'jump' = 'still';
 let mPhase = 0, mClock = 0, mAir = 0, mVy = 0;
 function setMotion(m: typeof motion) {
   motion = m;
+  if (m !== 'still') foleyRig.unlockAudio();
+  else foleyRig.reset();
   document.querySelectorAll<HTMLButtonElement>('[data-motion]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.motion === m)));
   if (m === 'still' && poser && sceneRoot) { poser.begin(); sceneRoot.position.y = 0; }
 }
@@ -247,13 +293,15 @@ function stepMotion(dt: number) {
   mClock += dt;
   const run = motion === 'run', speed = motion === 'walk' ? 1.6 : motion === 'run' ? 5.5 : 0;
   mPhase += dt * (speed > 0.05 ? (run ? 1.55 : 1.9) * Math.sqrt(speed) * Math.PI : 0);
+  let landed = false;
   if (motion === 'jump') {                 // hop every 1.4 s
     if (mAir === 0 && mClock % 1.4 < dt) { mVy = 3.6; mAir = 1; }
-    if (mAir) { mVy -= 9.81 * dt; sceneRoot.position.y += mVy * dt; if (sceneRoot.position.y <= 0) { sceneRoot.position.y = 0; mAir = 0; dresser?.soft?.impulse(new THREE.Vector3(0, 0.25, 0)); } }
+    if (mAir) { mVy -= 9.81 * dt; sceneRoot.position.y += mVy * dt; if (sceneRoot.position.y <= 0) { sceneRoot.position.y = 0; mAir = 0; landed = true; dresser?.soft?.impulse(new THREE.Vector3(0, 0.25, 0)); } }
   }
   const amp = Math.min(1, speed / 2) * (run ? 0.95 : 0.55);
   poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
   if (motion !== 'jump') sceneRoot.position.y = Math.abs(Math.cos(mPhase)) * 0.04 * Math.min(1, speed);
+  foleyRig.step(dt, { phase: mPhase, speed, landed }, holisticDoc.voice.foley);
 }
 
 function redress() {
@@ -266,6 +314,11 @@ function redress() {
   dresser.apply(state.outfit, state.skin, state.sliders);
   void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
+  if (holisticDoc.mediums.activePreview === '3d_splat' && splatStage && sceneRoot && !holisticDoc.mediums.splatRef) {
+    sceneRoot.visible = true;
+    splatStage.showFromScene(sceneRoot);
+    sceneRoot.visible = false;
+  }
   updateStat();
 }
 
@@ -288,7 +341,10 @@ function applyIris() { applyEyeLook(eyeMeshes, { iris: state.iris, sclera: headS
 function updateStat() {
   const meshes = morphMeshes();
   const verts = meshes.reduce((a, m) => a + m.geometry.getAttribute('position').count, 0);
-  $('stat').textContent = `${verts.toLocaleString()} vertices · ${GARMENTS.length} garments · ${HAIR_STYLES.length} hairstyles · ${ACCESSORIES.length} gear · ${LOOKS.length} looks`;
+  const clothStat = mountedBuildCloth
+    ? ` · Build Cloth: ${mountedBuildCloth.garmentCount} pcs (${mountedBuildCloth.verts.toLocaleString()} pts, ${mountedBuildCloth.backend.toUpperCase()})`
+    : '';
+  $('stat').textContent = `${verts.toLocaleString()} vertices${clothStat} · ${GARMENTS.length} garments · ${HAIR_STYLES.length} hairstyles · ${ACCESSORIES.length} gear · ${LOOKS.length} looks`;
 }
 
 async function loadBody() {
@@ -361,10 +417,77 @@ function lookSwatches(l: Look) {
   return [l.skin, l.outfit.hairColor, ...ids.map((id) => GARMENT_BY_ID.get(id)?.fabric.color ?? '#333')].map((c) => `<i style="background:${c}"></i>`).join('');
 }
 
+function syncHolisticDoc() {
+  holisticDoc.name = ($('name') as HTMLInputElement | null)?.value || holisticDoc.name;
+  holisticDoc.anatomy.sliders = { ...state.sliders };
+  holisticDoc.anatomy.tune = slidersToHumanTune(state.sliders);
+  holisticDoc.anatomy.sculpt = { ...state.sculpt };
+  holisticDoc.anatomy.skin = state.skin;
+  holisticDoc.anatomy.iris = state.iris;
+  holisticDoc.face.faceLook = state.faceLook || undefined;
+  holisticDoc.face.likeness = state.faceShape ?? undefined;
+  holisticDoc.hair.styleId = state.outfit.hair;
+  holisticDoc.hair.color = state.outfit.hairColor;
+  holisticDoc.hair.beardId = state.outfit.beard;
+  holisticDoc.hair.browsId = state.outfit.brows;
+  holisticDoc.wardrobe.avatarOutfit = { ...state.outfit, gear: [...state.outfit.gear] };
+}
+
+function setActivePreview(mode: ActiveMediumPreview) {
+  holisticDoc.mediums.activePreview = mode;
+  $('stage2d')?.classList.toggle('active', mode === '2d_rig');
+  if (mode === '3d_splat') {
+    if (sceneRoot) {
+      if (splatStage && splatStage.count === 0) {
+        splatStage.showFromScene(sceneRoot);
+      } else {
+        splatStage?.setVisible(true);
+      }
+      sceneRoot.visible = false;
+    }
+  } else {
+    splatStage?.setVisible(false);
+    if (sceneRoot) sceneRoot.visible = true;
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-medium-mode]').forEach((b) =>
+    b.setAttribute('aria-pressed', String(b.dataset.mediumMode === (mode === '2d_rig' ? '2d_rig' : '3d_layered'))),
+  );
+  renderPanel();
+}
+
+function setRoleMode(role: Role) {
+  state.role = role;
+  const rail = $('rail');
+  if (rail) rail.innerHTML = renderRailButtons();
+  const allowed = tabsForRole(role);
+  if (!allowed.includes(state.tab)) state.tab = allowed[0];
+  document.querySelectorAll<HTMLButtonElement>('[data-role-mode]').forEach((b) =>
+    b.setAttribute('aria-pressed', String((b.dataset.roleMode === 'player') === (role === 'player'))),
+  );
+  renderPanel();
+}
+
 function renderPanel() {
+  syncHolisticDoc();
   const ph = $('ph'), pb = $('pb');
   const t = state.tab;
-  if (t === 'looks') {
+  if (t === 'capture') {
+    const c = holisticTabs.captureHtml();
+    ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
+    pb.innerHTML = c.body;
+  } else if (t === 'voice') {
+    const c = holisticTabs.voiceHtml();
+    ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
+    pb.innerHTML = c.body;
+  } else if (t === 'rig') {
+    const c = holisticTabs.rigHtml();
+    ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
+    pb.innerHTML = c.body;
+  } else if (t === 'export') {
+    const c = holisticTabs.exportHtml();
+    ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
+    pb.innerHTML = c.body;
+  } else if (t === 'looks') {
     ph.innerHTML = `<h2>Looks</h2><p>${LOOKS.length} complete characters from the reference sheets. Pick one, then make it yours.</p>`;
     pb.innerHTML = `<div class="ad-looks">${LOOKS.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
       <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>
@@ -416,14 +539,15 @@ function renderPanel() {
       <div class="ad-eyebrow">Facial hair</div><div class="ad-chips">${BEARD_STYLES.map((b) => chip(`data-beard="${b.id}"`, b.name, state.outfit.beard === b.id)).join('')}</div>
       ${sources('hair')}`;
   } else if (t === 'outfit') {
-    ph.innerHTML = `<h2>Outfit</h2><p>${GARMENTS.length} pieces from your wardrobe sheets — every one fits every body.</p>`;
+    ph.innerHTML = `<h2>Cloth & Wardrobe</h2><p>Plajah Build sewing patterns & XPBD fabrics + ${GARMENTS.length} wardrobe pieces and Forge period kits.</p>`;
     const slots: Slot[] = ['full', 'top', 'outer', 'bottom', 'feet', 'hands'];
-    pb.innerHTML = slots.map((slot) => {
-      const items = GARMENTS.filter((it) => TEMPLATES[it.template]?.slot === slot);
-      const cur = state.outfit[slot];
-      return `<div class="ad-eyebrow">${SLOT_LABEL[slot]}</div><div class="ad-chips">${chip(`data-garment="" data-slot="${slot}"`, 'None', !cur)}${items.map((it) =>
-        chip(`data-garment="${it.id}" data-slot="${slot}"`, it.name, cur === it.id, it.fabric.color)).join('')}</div>`;
-    }).join('') + sources('outfit');
+    pb.innerHTML = holisticTabs.buildFashionSectionHtml()
+      + slots.map((slot) => {
+        const items = GARMENTS.filter((it) => TEMPLATES[it.template]?.slot === slot);
+        const cur = state.outfit[slot];
+        return `<div class="ad-eyebrow">${SLOT_LABEL[slot]}</div><div class="ad-chips">${chip(`data-garment="" data-slot="${slot}"`, 'None', !cur)}${items.map((it) =>
+          chip(`data-garment="${it.id}" data-slot="${slot}"`, it.name, cur === it.id, it.fabric.color)).join('')}</div>`;
+      }).join('') + sources('outfit');
   } else {
     ph.innerHTML = `<h2>Gear</h2><p>${ACCESSORIES.length} pieces: eyewear, hats, helmets, watches, jewellery, belts and bags.</p>`;
     const slots = [...new Set(ACCESSORIES.map((a) => a.slot))];
@@ -449,6 +573,9 @@ app.addEventListener('click', (e) => {
   const el = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
   if (!el) return;
   const d = el.dataset;
+  if (d.mediumMode) { setActivePreview(d.mediumMode as ActiveMediumPreview); return; }
+  if (d.roleMode) { setRoleMode(d.roleMode as Role); return; }
+  if (holisticTabs.click(el)) return;
   if (faceTools.click(el)) return;
   const outfitChanged = () => { state.look = ''; redress(); renderPanel(); };
   if (d.tab) { state.tab = d.tab as Tab; document.querySelectorAll('.ad-tab').forEach((b) => b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === d.tab))); renderPanel(); }
@@ -486,8 +613,10 @@ app.addEventListener('click', (e) => {
   else if (el.id === 'drive') void save().then(() => { location.href = `http://${location.hostname}:4332/region.html`; });
 });
 app.addEventListener('input', (e) => {
-  const el = e.target as HTMLInputElement;
-  if (faceTools.input(el)) return;
+  const el = e.target as HTMLInputElement | HTMLTextAreaElement;
+  if (holisticTabs.input(el)) return;
+  if (el instanceof HTMLInputElement && faceTools.input(el)) return;
+  if (!(el instanceof HTMLInputElement)) return;
   const id = el.dataset.slider;
   if (!id) return;
   const v = parseFloat(el.value);
@@ -511,16 +640,99 @@ function currentConfig(): AvatarConfig {
   return normaliseAvatar({ version: 1, name: ($('name') as HTMLInputElement).value, sliders: state.sliders, skin: state.skin, iris: state.iris,
     preset: state.preset || undefined, look: state.look || undefined, outfit: state.outfit, sculpt: state.sculpt, faceLook: state.faceLook || undefined, faceShape: state.faceShape ?? undefined });
 }
+async function mountBuildCloth() {
+  if (!sceneRoot) return null;
+  syncHolisticDoc();
+  // Clear overlapping AvatarDresser cut slots so Plajah Build XPBD garments drape over the bare/modesty body cleanly.
+  const buildSlots = new Set(holisticDoc.wardrobe.garments.filter((g) => g.buildTemplateId).map((g) => g.slot));
+  let clearedAny = false;
+  for (const s of ['full', 'top', 'outer', 'bottom'] as const) {
+    if ((buildSlots.has(s) || buildSlots.has('full')) && state.outfit[s]) {
+      state.outfit[s] = undefined;
+      clearedAny = true;
+    }
+  }
+  if (clearedAny) {
+    state.look = '';
+    redress();
+  }
+  if (poser) poser.begin();
+  mountedBuildCloth?.dispose();
+  mountedBuildCloth = null;
+  const mounted = await mountCharacterBuildCloth(holisticDoc, sceneRoot, dresser?.body ?? null, {
+    seconds: 0.85,
+    spacingMm: 26,
+    preferWebGpu: true,
+  });
+  mountedBuildCloth = mounted;
+  updateStat();
+  return mounted
+    ? {
+        backend: mounted.backend,
+        simMs: mounted.simMs,
+        verts: mounted.verts,
+        tris: mounted.tris,
+        size: mounted.size,
+        garmentCount: mounted.garmentCount,
+      }
+    : null;
+}
+
+function clearBuildCloth() {
+  mountedBuildCloth?.dispose();
+  mountedBuildCloth = null;
+  updateStat();
+}
+
+function applyHolisticDoc(next: PlajahCharacterDoc) {
+  holisticDoc = next;
+  const cfg = toAvatarConfig(next);
+  Object.assign(state.sliders, cfg.sliders);
+  state.skin = cfg.skin;
+  state.iris = cfg.iris;
+  state.sculpt = { ...(cfg.sculpt ?? {}) };
+  state.outfit = { ...cfg.outfit, gear: [...cfg.outfit.gear] };
+  state.faceLook = cfg.faceLook ?? '';
+  state.faceShape = cfg.faceShape ?? null;
+  state.look = '';
+  const nameEl = $('name') as HTMLInputElement | null;
+  if (nameEl) nameEl.value = next.name || cfg.name;
+  applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
+  redress();
+  applyIris();
+  renderPanel();
+}
+
 async function save(): Promise<boolean> {
+  syncHolisticDoc();
+  holisticDoc.updatedAt = Date.now();
   const cfg = currentConfig();
   localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(cfg));
+  localStorage.setItem(HOLISTIC_STORAGE_KEY, JSON.stringify(holisticDoc));
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'PLAJAH_CHARACTER_SAVED', doc: holisticDoc, config: cfg }, '*');
+  }
   try { return (await fetch('/__player', { method: 'POST', body: JSON.stringify(cfg) })).ok; } catch { return false; }
 }
+
+window.addEventListener('message', (ev) => {
+  const msg = ev.data;
+  if (msg && msg.type === 'PLAJAH_CHARACTER_LOAD' && msg.doc?.schema === 'plajah.character/2') {
+    applyHolisticDoc(msg.doc as PlajahCharacterDoc);
+    toast(`Loaded ${msg.doc.name || 'character'} into Holistic Rigger.`);
+  }
+});
 function restore() {
   try {
+    const rawHolistic = localStorage.getItem(HOLISTIC_STORAGE_KEY);
+    if (rawHolistic) {
+      const parsed = JSON.parse(rawHolistic) as PlajahCharacterDoc;
+      if (parsed?.schema === 'plajah.character/2') holisticDoc = parsed;
+    }
     const raw = localStorage.getItem(AVATAR_STORAGE_KEY);
     if (!raw) return false;
     const cfg = normaliseAvatar(JSON.parse(raw));
+    if (!rawHolistic) holisticDoc = fromAvatarConfig(cfg);
     Object.assign(state.sliders, cfg.sliders); state.skin = cfg.skin; state.iris = cfg.iris; state.preset = cfg.preset ?? '';
     state.look = cfg.look ?? ''; state.outfit = cfg.outfit; state.sculpt = { ...(cfg.sculpt ?? {}) }; state.faceLook = cfg.faceLook ?? ''; state.faceShape = cfg.faceShape ?? null;
     ($('name') as HTMLInputElement).value = cfg.name;
@@ -528,26 +740,101 @@ function restore() {
   } catch { return false; }
 }
 
+/** Live 2D layered mesh rig preview driven by the exact same motion, breathing, and speaking state as 3D. */
+function render2DStage(nowSec: number, talkOpen: number) {
+  const cv = document.getElementById('cv2d') as HTMLCanvasElement | null;
+  if (!cv || holisticDoc.mediums.activePreview !== '2d_rig') return;
+  const g = cv.getContext('2d');
+  if (!g) return;
+  const W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+
+  if (puppet2D) {
+    const blinkCycle = nowSec % 3.8;
+    const blink = blinkCycle > 3.66 ? Math.sin(((blinkCycle - 3.66) / 0.14) * Math.PI) : 0;
+    const sway = motion === 'still' ? Math.sin(nowSec * 1.1) * 0.08 : Math.sin(mPhase) * (motion === 'run' ? 0.28 : 0.16);
+    const happy = state.expression === 'smile' || state.expression === 'grin' ? 0.75 : (liveFaceChannels.mouthSmileLeft ?? 0);
+    puppet2D.render(g, W, H, {
+      expressions: {
+        aa: Math.max(talkOpen, liveFaceChannels.jawOpen ?? 0),
+        oh: liveFaceChannels.mouthFunnel ?? 0,
+        ou: liveFaceChannels.mouthPucker ?? 0,
+        happy,
+        blink: Math.max(blink, liveFaceChannels.eyeBlinkLeft ?? 0),
+      },
+      head: { x: Math.sin(nowSec * 0.8) * 0.06, y: sway, z: sway * 0.35 },
+    });
+    g.fillStyle = 'rgba(10,8,16,0.72)';
+    g.fillRect(10, H - 34, W - 20, 24);
+    g.fillStyle = 'rgba(243,238,248,0.85)';
+    g.font = '600 11.5px Outfit, sans-serif';
+    g.fillText(`2D Live Puppet · ${holisticDoc.rig2d.layers.length} layers · ${holisticDoc.voice.ttsProvider} · ${holisticDoc.anatomy.contract}`, 18, H - 18);
+    return;
+  }
+
+  const breathe = Math.sin(nowSec * 2.1) * 3;
+  const sway = motion === 'still' ? Math.sin(nowSec * 1.4) * 3 : Math.sin(mPhase) * (motion === 'run' ? 18 : 10);
+  const sorted = [...holisticDoc.rig2d.layers].sort((a, b) => a.zOrder - b.zOrder);
+  const clothColor = holisticDoc.wardrobe.garments[0]?.colour ?? '#7c9cbf';
+  for (const layer of sorted) {
+    const [bx, by, bw, bh] = layer.bbox;
+    const x = bx * W, y = by * H + (layer.role === 'legs' ? 0 : breathe * (0.4 + layer.pseudoDepth * 0.6));
+    const w = bw * W, h = bh * H;
+    const ox = layer.spring ? sway * (layer.spring.maxDeg / 18) : layer.role.includes('arm') ? sway * 0.6 : 0;
+    g.save();
+    g.translate(x + w / 2 + ox, y + h / 2);
+    if (layer.role.includes('arm')) g.rotate((layer.role === 'front_arm' ? 1 : -1) * sway * 0.015);
+    g.fillStyle =
+      layer.role.includes('hair') ? holisticDoc.hair.color
+        : layer.role === 'head' ? holisticDoc.anatomy.skin
+          : layer.role === 'torso' ? clothColor
+            : layer.role === 'legs' ? '#2c3648'
+              : 'rgba(210,180,165,0.85)';
+    g.strokeStyle = 'rgba(255,255,255,0.22)';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.roundRect(-w / 2, -h / 2, w, h, layer.role === 'head' ? w * 0.45 : 18);
+    g.fill();
+    g.stroke();
+    if (layer.role === 'head') {
+      g.fillStyle = '#141118';
+      g.beginPath(); g.arc(-w * 0.16, -h * 0.06, 5, 0, Math.PI * 2); g.arc(w * 0.16, -h * 0.06, 5, 0, Math.PI * 2); g.fill();
+      g.fillStyle = talkOpen > 0.06 ? '#2a0f12' : 'rgba(60,25,25,0.7)';
+      g.beginPath(); g.ellipse(0, h * 0.16, w * 0.14, Math.max(2.5, talkOpen * 18), 0, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+  }
+  g.fillStyle = 'rgba(243,238,248,0.65)';
+  g.font = '600 12px Outfit, sans-serif';
+  g.fillText(`2D Layered Mesh Rig · ${sorted.length} layers · ${holisticDoc.voice.ttsProvider} · ${holisticDoc.anatomy.contract}`, 16, H - 16);
+}
+
 // ── loop ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(0.05, clock.getDelta());
+  const nowSec = performance.now() * 0.001;
+  const talkOpen = nowSec < speakingUntil ? 0.18 + Math.abs(Math.sin(nowSec * 14.5)) * 0.52 : 0;
   if (camGoal) {
     controls.target.lerp(camGoal.target, 1 - Math.exp(-dt * 6));
     camera.position.lerp(camGoal.pos, 1 - Math.exp(-dt * 6));
     if (camera.position.distanceTo(camGoal.pos) < 0.002) camGoal = null;
   }
   stepMotion(dt);
-  // the face: the chosen expression or the look's own performance, with blinks and eyes that hold the camera
+  // the face: the chosen expression or the look's own performance, with blinks, voice jaw pulse, and eyes that hold the camera
   if (face) {
     if (perfLook && perfLook !== state.faceLook) { perfLook = ''; face.play(null); }
-    face.expression = EXPRESSIONS[state.expression] ?? {};
+    const baseExpr = EXPRESSIONS[state.expression] ?? {};
+    const merged: Record<string, number> = { ...baseExpr, ...liveFaceChannels };
+    if (talkOpen > 0) merged.jawOpen = Math.max(merged.jawOpen ?? 0, talkOpen);
+    face.expression = merged;
     face.life = !noBlink; face.lookAt = noBlink ? null : camera.position;
     face.update(dt, noBlink);
   }
   dresser?.update(dt);                       // spring-bone hair, cloth skirts, soft body
   controls.update();
   renderer.render(scene, camera);
+  render2DStage(nowSec, talkOpen);
   requestAnimationFrame(frame);
 }
 
@@ -574,6 +861,49 @@ const faceTools = new FaceTools({
   holdCamera: () => { camGoal = null; },
   helpers: (on) => scene.traverse((o: any) => { if (o.isMesh && /^(hair|beard|brow|lashes|gear|skirt|collar)/.test(o.name)) o.visible = on; if (o.isGroup && /^(hair:|beard:|brows|gear:)/.test(o.name)) o.visible = on; }),
 }, vp, ctx.role, () => { if (state.tab === 'face') renderPanel(); });
+const holisticTabs = new HolisticTabsController({
+  doc: () => holisticDoc,
+  syncFromSliders: () => syncHolisticDoc(),
+  setActivePreview: (m) => setActivePreview(m),
+  loadPhotoToFace: (file) => faceTools.loadPhoto(file),
+  loadPhotoTo2DPuppet: async (file) => {
+    try {
+      const rig = await buildPuppet2DRig(file);
+      puppet2D?.dispose();
+      puppet2D = new Puppet2DDriver(rig);
+    } catch (err) {
+      console.warn('[puppet2D]', err);
+    }
+  },
+  applyExtractedDoc: (doc) => applyHolisticDoc(doc),
+  setLiveFaceChannels: (ch) => { liveFaceChannels = ch; },
+  drapeAndMountBuildCloth: () => mountBuildCloth(),
+  clearBuildCloth: () => clearBuildCloth(),
+  foleyEnabled: () => foleyRig.enabled,
+  setFoleyEnabled: (on) => { foleyRig.enabled = on; if (on) foleyRig.unlockAudio(); },
+  mountedClothSpecs: () => mountedBuildCloth?.clothSpecs ?? [],
+  exportGlb: async (ext) => {
+    if (!sceneRoot) return null;
+    syncHolisticDoc();
+    const res = await exportSceneToHolisticGlb(sceneRoot, holisticDoc, mountedBuildCloth?.clothSpecs ?? [], ext);
+    const url = URL.createObjectURL(res.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = res.filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return { filename: res.filename, byteLength: res.byteLength };
+  },
+  loadSplatPly: async (file) => {
+    if (!splatStage) return 0;
+    const count = await splatStage.loadPlyFile(file);
+    setActivePreview('3d_splat');
+    return count;
+  },
+  toast,
+  onChange: () => renderPanel(),
+  triggerSpeakingPulse: (seconds) => { speakingUntil = performance.now() * 0.001 + seconds; },
+});
 setView('full', true);
 renderPanel();
 fetch('/__refs/').then((r) => r.json()).then((list: string[]) => { refs = list; if (['hair', 'outfit', 'gear'].includes(state.tab)) renderPanel(); }).catch(() => {});
@@ -593,4 +923,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

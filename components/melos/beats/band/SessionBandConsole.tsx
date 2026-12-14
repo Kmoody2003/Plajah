@@ -29,6 +29,7 @@ import { researchCreativeReference, type ResearchBrief } from '../../../../servi
 import { applyPresetToDoc, pushTrackPatch } from '../../../../services/melos/beats/presetHub';
 import { createRecognizer, listeningAvailable, type Recognizer, type RecState } from '../../../../services/voca/vocaSpeech';
 import { ariaVoice } from '../../../../services/voice/aria/ariaVoice';
+import { CharacterRiggerWorkspace } from '../../../avatar/designer/CharacterRiggerWorkspace';
 
 interface Props {
   doc: GrooveDoc;
@@ -68,6 +69,7 @@ export const SessionBandConsole: React.FC<Props> = ({ doc, onMutate, running, on
   const [micNote, setMicNote] = useState<string>('');
   const [liveHeard, setLiveHeard] = useState<string>('');
   const [voiceSpeak, setVoiceSpeak] = useState(false);
+  const [showRigger, setShowRigger] = useState(false);
   const recRef = useRef<Recognizer | null>(null);
   const heardBufRef = useRef('');
   const heardTimerRef = useRef<number | null>(null);
@@ -344,6 +346,7 @@ export const SessionBandConsole: React.FC<Props> = ({ doc, onMutate, running, on
         {jamming && !running && <button onClick={() => onPlayFrom(doc.loop?.on ? doc.loop.startBeats : startBeats)} className="h-8 px-2.5 rounded-lg border border-white/20 text-[11px] flex items-center gap-1"><Play size={12} /> Play</button>}
         <button onClick={() => print()} className="h-8 px-2.5 rounded-lg border border-white/20 text-[11px] flex items-center gap-1.5" title="Print the bars the band just played to the timeline"><Printer size={13} /> Print take {takeLabel()}</button>
         <button onClick={writeRegion} className="h-8 px-2.5 rounded-lg border border-white/20 text-[11px] flex items-center gap-1.5" title="Compose the whole region without playing it"><PenLine size={13} /> Write region</button>
+        <button onClick={() => setShowRigger(true)} className="h-8 px-2.5 rounded-lg border border-[#8B5CFF]/50 bg-[#8B5CFF]/15 text-[11px] font-semibold flex items-center gap-1.5 text-violet-200 hover:bg-[#8B5CFF]/25" title="Rig performer appearance, cloth, and voice in Holistic Character Rigger"><Wand2 size={13} /> Character Rigger</button>
         <div className="flex-1" />
         <select value={session.dir.genre} onChange={(e) => setGenre(e.target.value)} className={`${field} h-8 px-2`} aria-label="Genre">
           {GENRES.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
@@ -479,6 +482,29 @@ export const SessionBandConsole: React.FC<Props> = ({ doc, onMutate, running, on
           <button type="submit" className="h-9 w-9 rounded-lg flex items-center justify-center" style={{ background: ACCENT }} aria-label="Send"><Send size={14} /></button>
         </form>
       </div>
+      {showRigger && (
+        <div className="fixed inset-0 z-[120] flex flex-col p-4 bg-black/85 backdrop-blur-md">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-bold text-white flex items-center gap-2">
+              <Wand2 size={15} className="text-[#8B5CFF]" /> Chora Band · Holistic Character &amp; Voice Rigger
+            </span>
+            <button onClick={() => setShowRigger(false)} className="h-8 px-3 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10">Close</button>
+          </div>
+          <CharacterRiggerWorkspace
+            context="chora"
+            role="creator"
+            initialTab="voice"
+            onSaved={(saved) => {
+              setFeed((f) => [
+                ...f.slice(-120),
+                { id: Date.now(), kind: 'band', text: `✨ Saved performer rig "${saved.name}" (${saved.voice.ttsProvider} · ${saved.wardrobe.garments.length} cloth pcs).`, bar: session.currentBar() },
+              ]);
+              setShowRigger(false);
+            }}
+            className="flex-1"
+          />
+        </div>
+      )}
     </div>,
     document.body,
   );

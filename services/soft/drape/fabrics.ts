@@ -5,7 +5,7 @@
 // the cloth class, not a lab measurement of a given bolt: measure yours with the home tests and
 // the fit room uses those instead.
 
-export type Finish = 'plain' | 'twill' | 'knit' | 'rib' | 'satin' | 'pile' | 'fleece' | 'felt';
+export type Finish = 'plain' | 'twill' | 'knit' | 'rib' | 'satin' | 'pile' | 'fleece' | 'felt' | 'linen' | 'leather';
 export interface Fabric {
   id: string; name: string; knit: boolean;
   /** Weight, grams per square metre. */
@@ -53,6 +53,14 @@ export const FABRICS: Fabric[] = ([
     source: `Weight: plush minky is listed at 280-350 g/m². Stretch: a knit base, mostly crosswise. Thickness includes the 2-3 mm pile. Bending: c ≈ 17 mm. ${TYPICAL}` },
   { id: 'felt', name: 'Wool-blend felt', knit: false, finish: 'felt', gsm: 280, stretchWarp: 4, stretchWeft: 4, bendingLength: 28, thickness: 1.5, friction: 0.55, pricePerMetre: 20, colour: '#b5654a',
     source: `Weight: 1-1.5 mm craft felt is roughly 200-350 g/m². Stretch: non-woven, the same every way. Bending: c ≈ 28 mm (stiff, used for bases). ${TYPICAL}` },
+  { id: 'linen', name: 'Apparel linen (medium)', knit: false, finish: 'linen', gsm: 175, stretchWarp: 1.2, stretchWeft: 2.0, bendingLength: 24, thickness: 0.42, friction: 0.38, pricePerMetre: 22, colour: '#e6dfd3',
+    source: `Weight: midweight dress/shirting linen runs 150-200 g/m²; 175 is typical. Stretch: bast-fibre plain weave with minimal yarn elongation. Bending: c ≈ 24 mm (crisp, architectural drape that breaks into sharp natural creases). ${TYPICAL}` },
+  { id: 'silk', name: 'Silk crepe de chine', knit: false, finish: 'satin', gsm: 75, stretchWarp: 1.5, stretchWeft: 2.5, bendingLength: 11.5, thickness: 0.16, friction: 0.18, pricePerMetre: 34, colour: '#d9c5b2',
+    source: `Weight: 16-momme silk crepe de chine is ~69-78 g/m². Bending: c ≈ 11.5 mm (ultra-fluid ripple drape). Friction: low, slides freely over skin and base layers. ${TYPICAL}` },
+  { id: 'wool', name: 'Worsted wool suiting', knit: false, finish: 'twill', gsm: 290, stretchWarp: 2.0, stretchWeft: 3.5, bendingLength: 22, thickness: 0.72, friction: 0.48, pricePerMetre: 36, colour: '#3c4048',
+    source: `Weight: four-season worsted suiting/coat twill runs 260-320 g/m². Bending: c ≈ 22 mm (structured tailoring with smooth recovery). ${TYPICAL}` },
+  { id: 'leather', name: 'Supple garment leather', knit: false, finish: 'leather', gsm: 750, stretchWarp: 2.5, stretchWeft: 4.0, bendingLength: 38, thickness: 1.1, friction: 0.65, pricePerMetre: 68, colour: '#4a3525',
+    source: `Weight: 1.0-1.2 mm lamb/calf garment hide is ~700-820 g/m². Bending: c ≈ 38 mm (holds bold crease structure for jackets, belts, boots). ${TYPICAL}` },
 ] as Swatch[]).map(fromSwatch);
 
 export const fabricById = (id: string) => FABRICS.find(f => f.id === id);

@@ -38,6 +38,7 @@ import { AnimaInspector } from './AnimaInspector';
 import { AnimaTimeline } from './AnimaTimeline';
 import { btn, iconBtn, lbl, panelBg } from './ui';
 import { AnimaExportDialog, type SendToFabulaPayload } from './AnimaExportDialog';
+import { CharacterRiggerWorkspace } from '../../avatar/designer/CharacterRiggerWorkspace';
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -85,6 +86,7 @@ export const AnimaStudio: React.FC<{ onBackToEdit?: () => void; fabula?: AnimaFa
   const [menu, setMenu] = useState<'project' | 'history' | null>(null);
   const [startScreen, setStartScreen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [showRigger, setShowRigger] = useState(false);
   const fabulaProdId = fabula?.project.id;
   const newOpts: NewAnimaOptions = fabula ? { fps: fabula.project.fps, fabulaProdId } : {};
   const [recent, setRecent] = useState<AnimaProjectSummary[]>([]);
@@ -389,6 +391,9 @@ export const AnimaStudio: React.FC<{ onBackToEdit?: () => void; fabula?: AnimaFa
           </span>
         )}
         <div className="relative ml-auto flex items-center gap-2">
+          <button className={btn} onClick={() => setShowRigger(true)} title="Open Plajah Holistic Character Rigger (2D Layered Mesh + 3D + Voice)">
+            <Sparkles size={14} /> Character Rigger
+          </button>
           <button className={btn} onClick={() => setExporting(true)} title={fabula ? 'Export a file, or send to the Fabula timeline' : 'Export video or PNG sequence'}>
             <Share size={14} /> {fabula ? 'Export / Send' : 'Export'}
           </button>
@@ -539,6 +544,27 @@ export const AnimaStudio: React.FC<{ onBackToEdit?: () => void; fabula?: AnimaFa
               : undefined
           }
         />
+      )}
+
+      {showRigger && (
+        <div className="fixed inset-0 z-[70] flex flex-col p-4" style={{ background: 'rgba(5,4,8,0.84)', backdropFilter: 'blur(8px)' }}>
+          <div className="flex items-center justify-between mb-2">
+            <div className="text-[14px] font-bold flex items-center gap-2">
+              <Sparkles size={15} className="text-[#00DAF3]" /> Plajah Holistic Character Rigger · Fabula 2D/3D
+            </div>
+            <button className={btn} onClick={() => setShowRigger(false)}>Close</button>
+          </div>
+          <CharacterRiggerWorkspace
+            context="fabula"
+            role="creator"
+            initialTab="capture"
+            onSaved={(doc) => {
+              say(`Saved holistic rig "${doc.name}" (${doc.rig2d.layers.length} 2D layers · ${doc.wardrobe.garments.length} cloth pcs).`);
+              setShowRigger(false);
+            }}
+            className="flex-1"
+          />
+        </div>
       )}
 
       {/* ── Start screen (no project yet) ── */}
