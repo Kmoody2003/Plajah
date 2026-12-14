@@ -90,10 +90,29 @@ export async function probeHolisticRuntimes(
 }
 
 /**
+ * Notify the Plajah WinUI desktop host (when running inside WebView2) to ensure both local AI lanes
+ * (OpenVINO Arc/NPU `:51125` + Tela 3D RTX `:51124`) are awake. No-op in plain browser tabs.
+ */
+export function ensureDesktopCharacterRigger(): boolean {
+  const wv = (globalThis as any)?.chrome?.webview;
+  if (!wv || typeof wv.postMessage !== 'function') return false;
+  try {
+    wv.postMessage(JSON.stringify({ type: 'CHARACTER_RIGGER_ENSURE' }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Release the currently resident model on Tela 3D (:51124) before starting a live full-duplex voice
  * or Local LLM session so an 8 GB RTX 4070 never holds two multi-GB models at once.
  */
 export async function releaseRtxSlot(tela3dUrl = TELA3D_LANE_URL): Promise<boolean> {
+  const wv = (globalThis as any)?.chrome?.webview;
+  if (wv && typeof wv.postMessage === 'function') {
+    try { wv.postMessage(JSON.stringify({ type: 'TELA3D_RELEASE', exit: false })); } catch { /* ignore */ }
+  }
   try {
     const res = await fetch(`${tela3dUrl}/tela3d/release`, {
       method: 'POST',

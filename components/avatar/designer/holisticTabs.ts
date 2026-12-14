@@ -26,6 +26,7 @@ import {
 } from '../../../services/soft/drape/characterBridge';
 import { KOKORO_VOICES } from '../../../services/voice/onDeviceVoiceEngine';
 import { extractHolisticCharacterFromPhoto } from '../../../services/characterRigger/extractCharacter';
+import { ensureDesktopCharacterRigger } from '../../../services/characterRigger/pipelineClient';
 import {
   HolisticVoiceSession,
   type DuplexSessionState,
@@ -143,6 +144,7 @@ export class HolisticTabsController {
 
   /** Non-blocking local health probe for OpenVINO Arc/NPU (:51125) and Tela 3D RTX (:51124). */
   async probeLocalRuntimes(): Promise<void> {
+    ensureDesktopCharacterRigger();
     const fetchJson = async (url: string) => {
       const ac = new AbortController();
       const t = window.setTimeout(() => ac.abort(), 900);

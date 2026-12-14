@@ -64,6 +64,11 @@ import {
   parseGaussianPlyBuffer,
   sampleSceneToGaussianSplats,
 } from '../components/avatar/designer/splatPreview';
+import { holisticDocToAnimaImport } from '../services/anima/importHolisticRig';
+import {
+  extractHolisticGlbMetadata,
+  hydrateHolisticCharacter,
+} from '../playkit/character/loadHolisticGlb';
 
 // ── 1. Unified Skeleton Contract & Retargeting ────────────────────────────────────────────────────────────────
 
@@ -526,4 +531,55 @@ test('parseGaussianPlyBuffer parses ASCII SH-DC and binary_little_endian 3DGS PL
   assert.ok(sampled.count > 20, `sampled ${sampled.count} splats from mesh`);
   assert.equal(sampled.positions.length, sampled.count * 3);
   assert.equal(sampled.colors.length, sampled.count * 3);
+});
+
+// ── 10. Fabula Anima Direct 2D Rig Importer & Game-Runtime GLB Hydration ──────────────────────────────────────
+
+test('holisticDocToAnimaImport converts PlajahCharacterDoc into hierarchical Anima bones, cel drawings, and spring channels', () => {
+  const doc = createDefaultHolisticCharacter('anima-1', 'Nyx');
+  const imp = holisticDocToAnimaImport(doc, { width: 1920, height: 1080 }, { idPrefix: 'test_nyx' });
+
+  assert.equal(imp.bundle.schema, 'plajah.rig2d/1');
+  assert.equal(imp.layers[0].id, imp.rootLayerId);
+  assert.equal(imp.layers[0].type, 'group');
+
+  const boneLayer = imp.layers.find((l) => l.id === imp.boneLayerId);
+  assert.ok(boneLayer && boneLayer.type === 'bone' && boneLayer.bones);
+  assert.equal(boneLayer!.bones!.length, 5, '5 canonical 2D FK/IK bones generated');
+  const boneIds = new Set(boneLayer!.bones!.map((b) => b.id));
+  for (const b of boneLayer!.bones!) {
+    if (b.parentId) assert.ok(boneIds.has(b.parentId), `bone ${b.name} parent exists`);
+  }
+
+  const celLayers = imp.layers.filter((l) => l.type === 'cel');
+  assert.equal(celLayers.length, doc.rig2d.layers.length);
+  assert.equal(Object.keys(imp.drawings).length, doc.rig2d.layers.length);
+
+  // Hair layers carry spring physics secondary-motion channels automatically
+  const springLayers = celLayers.filter((l) => l.channels['transform.rotationZ']?.behavior?.kind === 'spring');
+  assert.ok(springLayers.length >= 2, 'front/back hair layers carry spring physics behaviors');
+});
+
+test('hydrateHolisticCharacter recovers embedded GLB metadata, detects skeleton, and drives per-frame foley', () => {
+  const doc = createDefaultHolisticCharacter('game-1', 'Kaito');
+  const vrmRoot = buildMinimalSkeleton({
+    hips: 'hips', spine: 'spine', chest: 'upperChest',
+    lLeg: 'leftUpperLeg', rLeg: 'rightUpperLeg', lShin: 'leftLowerLeg', rShin: 'rightLowerLeg',
+  });
+  vrmRoot.userData.plajahCharacter = doc;
+  vrmRoot.userData.forge = buildForgeExtrasPayload(doc, []);
+  vrmRoot.userData.vrmHumanoid = buildVrmHumanoidExtension(doc);
+
+  const meta = extractHolisticGlbMetadata(vrmRoot);
+  assert.equal(meta.doc?.name, 'Kaito');
+  assert.equal(meta.forgeExtras?.version, 2);
+  assert.ok(Array.isArray(meta.forgeExtras?.springs), 'compatible with ForgeRig findForgeExtras');
+  assert.equal(meta.vrmHumanoid?.specVersion, '1.0');
+  assert.equal(meta.rigFamily, 'bodyContract');
+
+  const runtime = hydrateHolisticCharacter(vrmRoot, { enableCloth: false, enableFoleyAudio: false });
+  assert.ok(runtime.personaPrompt.includes('Kaito'));
+  const events = runtime.update(0.05, { phase: Math.PI + 0.15, speed: 2.0 });
+  assert.ok(events.some((e) => e.kind === 'footstep'));
+  assert.ok(events.some((e) => e.kind === 'cloth_rustle' && e.material === 'linen_light'));
 });

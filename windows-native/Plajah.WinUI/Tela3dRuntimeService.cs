@@ -28,6 +28,7 @@ public static class Tela3dRuntimeService
         var candidates = new List<string>();
         var env = Environment.GetEnvironmentVariable("PLAJAH_TELA3D_SCRIPT");
         if (!string.IsNullOrWhiteSpace(env)) candidates.Add(env);
+        candidates.Add(Path.Combine(AppContext.BaseDirectory, "engines", "tela-3d", "tela3d_runtime.py"));
         candidates.Add(Path.Combine(RuntimeRoot, "engines", "tela-3d", "tela3d_runtime.py"));
         foreach (var c in candidates) if (File.Exists(c)) return c;
         return null;
@@ -59,10 +60,37 @@ public static class Tela3dRuntimeService
         psi.Environment["HF_HOME"] = Path.Combine(RuntimeRoot, "cache", "hf");
         psi.Environment["TMP"] = psi.Environment["TEMP"] = Path.Combine(RuntimeRoot, "tmp");
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
+        psi.Environment["TELA3D_MAX_GPU_TEMP"] = "86";
         try
         {
             _process = Process.Start(psi);
             return new { success = _process != null, port = Port, started = true, booting = true };
+        }
+        catch (Exception ex)
+        {
+            return new { success = false, port = Port, error = ex.Message };
+        }
+    }
+
+    /// <summary>Reads /tela3d/character-plan (8 GB single-slot pipeline & thermal status), or null when offline.</summary>
+    public static async Task<string?> CharacterPlanJsonAsync()
+    {
+        try
+        {
+            var res = await Http.GetAsync($"http://127.0.0.1:{Port}/tela3d/character-plan");
+            return res.IsSuccessStatusCode ? await res.Content.ReadAsStringAsync() : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Releases any resident 3D model from VRAM before launching a Local LLM or full-duplex voice stage.</summary>
+    public static async Task<object> ReleaseSlotAsync(bool exit = false)
+    {
+        try
+        {
+            var body = new StringContent(exit ? "{\"exit\":true}" : "{\"exit\":false}", System.Text.Encoding.UTF8, "application/json");
+            var res = await Http.PostAsync($"http://127.0.0.1:{Port}/tela3d/release", body);
+            return new { success = res.IsSuccessStatusCode, port = Port, exited = exit };
         }
         catch (Exception ex)
         {

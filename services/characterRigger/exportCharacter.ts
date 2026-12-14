@@ -47,6 +47,15 @@ export interface VrmHumanoidMetadata {
 
 export interface ForgeExtrasPayload {
   schema: 'plajah.forge.extras/2';
+  /** Compatible with `playkit/character/forgeRig.ts` (`ForgeExtras`). */
+  version: number;
+  height: number;
+  springs: Array<{ bones: string[]; stiffness: number; drag: number; gravity: number; radius: number; maxAngle?: number }>;
+  capsules: Array<{ bone: string; a: [number, number, number]; b: [number, number, number]; r: number }>;
+  drivers: Array<Record<string, unknown>>;
+  twists: Array<Record<string, unknown>>;
+  grips: Record<string, Record<string, [number, number, number, number]>>;
+  hold: Record<string, string>;
   contract: PlajahCharacterDoc['anatomy']['contract'];
   tune: PlajahCharacterDoc['anatomy']['tune'];
   bearing?: PlajahCharacterDoc['anatomy']['bearing'];
@@ -234,6 +243,14 @@ export function buildForgeExtrasPayload(
 ): ForgeExtrasPayload {
   return {
     schema: 'plajah.forge.extras/2',
+    version: 2,
+    height: doc.anatomy.tune.height,
+    springs: [],
+    capsules: [],
+    drivers: [],
+    twists: [],
+    grips: {},
+    hold: {},
     contract: doc.anatomy.contract,
     tune: { ...doc.anatomy.tune },
     bearing: doc.anatomy.bearing ? { ...doc.anatomy.bearing } : undefined,

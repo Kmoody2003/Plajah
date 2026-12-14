@@ -8,10 +8,12 @@
   "include": [
     "playkit/avatar/rigMaps.ts",
     "playkit/character/holisticRig.ts",
+    "playkit/character/loadHolisticGlb.ts",
     "playkit/character/forgeRig.ts",
     "playkit/character/morphDrivers.ts",
     "playkit/character/springBones.ts",
     "playkit/character/clothSim.ts",
+    "services/anima/importHolisticRig.ts",
     "services/mocap/retarget.ts",
     "services/soft/drape/fabrics.ts",
     "services/soft/drape/characterBridge.ts",

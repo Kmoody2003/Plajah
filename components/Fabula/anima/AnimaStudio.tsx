@@ -39,6 +39,7 @@ import { AnimaTimeline } from './AnimaTimeline';
 import { btn, iconBtn, lbl, panelBg } from './ui';
 import { AnimaExportDialog, type SendToFabulaPayload } from './AnimaExportDialog';
 import { CharacterRiggerWorkspace } from '../../avatar/designer/CharacterRiggerWorkspace';
+import { holisticDocToAnimaImport } from '../../../services/anima/importHolisticRig';
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -559,7 +560,16 @@ export const AnimaStudio: React.FC<{ onBackToEdit?: () => void; fabula?: AnimaFa
             role="creator"
             initialTab="capture"
             onSaved={(doc) => {
-              say(`Saved holistic rig "${doc.name}" (${doc.rig2d.layers.length} 2D layers · ${doc.wardrobe.garments.length} cloth pcs).`);
+              const imp = holisticDocToAnimaImport(doc, { width: projectRef.current.width, height: projectRef.current.height });
+              for (let i = 0; i < imp.layers.length; i++) {
+                dispatch({
+                  type: 'addLayer',
+                  layer: imp.layers[i],
+                  drawings: i === 0 ? imp.drawings : undefined,
+                });
+              }
+              setSelectedLayerId(imp.rootLayerId);
+              say(`Imported "${doc.name}" (${imp.layers.length - 2} rigged 2D layers + ${imp.bundle.skeleton2d.length} bones) onto the Anima timeline.`);
               setShowRigger(false);
             }}
             className="flex-1"
