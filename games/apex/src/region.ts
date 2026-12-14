@@ -785,6 +785,7 @@ let skyTex: THREE.Texture | null = null;
 const mapFadeU = { value: 0 };
 const wetU = { value: 0 };
 const poolU = { value: 0 };                 // how much standing water has collected (0 dry .. 1 flooded)
+let showcaseKeepsIbl = false;                                                            // the hero showcase is on: time-of-day changes keep scene.environment (setTimeOfDay)
 let poolLevel = 0, hydro = 0;
 const edgeU = { value: new THREE.Vector2(8256, 4608) };
 let waterMesh: THREE.Mesh | null = null;
@@ -1011,6 +1012,9 @@ function setTimeOfDay(key: string): void {
   syncTodClockUi(true);
 }
 
+    // the showcase changes the time of day at every cut. On WebGPU a different scene.environment texture is a new environment node, so every material in view
+    // rebuilt its shader on the cut's first frame (seconds of black behind the fade): the film keeps the resident IBL, as a drive does
+    if (showcaseKeepsIbl && USE_WEBGPU && scene.environment) { tx.mapping = THREE.EquirectangularReflectionMapping; skyTex = tx; return; }
 const maskVec = new THREE.Vector4(0, 0, 1, 1);
 let roadMask: { data: Uint8ClampedArray; w: number; h: number } | null = null;
 const maskTex = new THREE.Texture();
@@ -5050,6 +5054,7 @@ function buildCineShots(): CineHeroShot[] {
     to: THREE.Vector3,
     atFrom: THREE.Vector3,
     atTo: THREE.Vector3,
+let cineSavedTod: string | null = null;
     tag: string,
     title: string,
     opts?: { dur?: number; fov?: number; tod?: string; wet?: number },
@@ -5177,7 +5182,11 @@ function startCine(): void {
   if (cineOn || driving) return;
   cineShots = buildCineShots();
   if (!cineShots.length) return;
-  cineOn = true; cineT = 0; cineIdx = 0; cineStartedAt = performance.now();
+  void warmCine(cineShots);
+  cineSavedTod = todKey;
+  cineOn = true; showcaseKeepsIbl = true; cineT = 0; cineIdx = 0; cineStartedAt = performance.now();
+  cinePhase = 'in'; cinePhaseAt = cineStartedAt; cineCutFrames = 0; cineHoldAt = 0; cineLastNow = cineStartedAt;
+  cineFade.style.opacity = '1';
   cineBaseFov = camera.fov;
   setMapMode(false);                                                   // full photoreal world: shadows, SSAO, skyline, trees, wet sheen
   // Apply Plajah AgX warm cinema LUT during idle showcase, restoring user's choice cleanly on exit
@@ -5185,6 +5194,87 @@ function startCine(): void {
     cineSavedLut = { lut: gradePass.lut, amt: gradePass.lutAmount };
     if (gradePass.lut === 'none') { gradePass.lut = DEFAULT_LUT; gradePass.lutAmount = DEFAULT_LUT_AMT; }   // (it asked for 'fable-warm', which is not in the library)
   }
+// The shots fade through black, and each cut jumps across the map. Every jump used to land on shaders, textures and city cells that had never been drawn, so
+// the first frames of a shot took seconds each; the fade ran on frame-clamped shot time (0.1 s a frame at most) and stayed opaque all that while: on a slow
+// GPU some shots came in as seconds of black. Now each shot's view is compiled ahead (warmCine), the fade runs on the wall clock, and a shot fades in once its
+// view has been drawn (2.5 s at most behind the black); a shot whose successor isn't compiled yet glides on a little longer instead of cutting into a stall.
+type CinePhase = 'in' | 'play' | 'out';
+let cinePhase: CinePhase = 'in', cinePhaseAt = 0, cineCutFrames = 0, cineHoldAt = 0, cineLastNow = 0;
+const cineWarmed = new Set<string>();                                  // shot titles whose view is compiled (kept across showcases: the pipelines stay)
+let cineWarmJob: Promise<void> | null = null;
+function cineShotCam(s: CineHeroShot, end: boolean): THREE.PerspectiveCamera {
+  const c = new THREE.PerspectiveCamera(s.fov, camera.aspect, 1, 18000);
+  c.position.copy(end ? s.to : s.from);
+  c.lookAt(end ? s.atTo : s.atFrom);
+  c.updateMatrixWorld(); c.updateProjectionMatrix();
+  return c;
+}
+// the textures a shot sees, uploaded one a frame ahead of its cut (a first upload is a copyExternalImageToTexture of seconds at the new place otherwise)
+const cineTexQueue: THREE.Texture[] = [];
+const cineTexSeen = new WeakSet<THREE.Texture>();
+let cineTexPushed = 0, cineTexDone = 0;                                 // a shot's textures are in once cineTexDone reaches its mark
+const cineTexMark = new Map<string, number>();
+function queueCineTextures(views: THREE.PerspectiveCamera[], at: THREE.Vector3, r: number): void {
+  const frusta = views.map((v) => new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(v.projectionMatrix, v.matrixWorldInverse)));
+  const sph = new THREE.Sphere();
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.material) return;
+    const g = m.geometry, im = o as THREE.InstancedMesh;
+    const bs = im.isInstancedMesh ? im.boundingSphere : g?.boundingSphere;   // only bounds already there: computing them for the whole world would stall
+    if (!bs) return;
+    sph.copy(bs).applyMatrix4(o.matrixWorld);
+    if (sph.center.distanceTo(at) > r + sph.radius || !frusta.some((f) => f.intersectsSphere(sph))) return;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+      for (const k in mat) {
+        const t = (mat as unknown as Record<string, unknown>)[k] as THREE.Texture | null;
+        if (t && t.isTexture && !cineTexSeen.has(t)) { cineTexSeen.add(t); cineTexQueue.push(t); cineTexPushed++; }
+      }
+    }
+  });
+}
+function drainCineTextures(): void {
+  const r = renderer as unknown as { initTexture?: (t: THREE.Texture) => void };
+  for (let n = 0; n < 2 && cineTexQueue.length; n++) {
+    const t = cineTexQueue.shift()!;
+    cineTexDone++;
+    const img = t.image as { width?: number; complete?: boolean } | undefined;
+    if (!img || (img.complete === false) || !img.width) continue;     // not loaded yet: its loader uploads it when it lands
+    try { r.initTexture?.(t); } catch { /* backend not ready */ }
+  }
+}
+/** compile every shot's view (start and end of the dolly) one after another, in the background; the first shot first */
+function warmCine(shots: CineHeroShot[]): Promise<void> {
+  if (cineWarmJob) return cineWarmJob;
+  sky.preloadCycleSkies();                                             // the shots' times of day: the panoramas are in before their cut
+  const t0 = performance.now();
+  cineWarmJob = (async () => {
+    for (const s of shots) {
+      if (driving) break;                                              // a race needs the GPU for its own warm-up
+      if (cineWarmed.has(s.title)) continue;
+      const a = cineShotCam(s, false), b = cineShotCam(s, true);
+      const mid = { x: (s.atFrom.x + s.from.x) / 2, z: (s.atFrom.z + s.from.z) / 2 };
+      try {
+        await (compileDriveView(a, 'critical', undefined, [a, b], mid) ?? Promise.resolve());
+        await (compileDriveView(a, 'rest', { ...mid, r: 1200 }, [a, b]) ?? Promise.resolve());   // the dressing (furniture, harbor, zones, parked cars) near the shot
+        queueCineTextures([a, b], new THREE.Vector3(mid.x, s.from.y, mid.z), 1500);
+        cineTexMark.set(s.title, cineTexPushed);
+      } catch (e) { console.warn('[apex] showcase warm failed', s.title, e); }
+      cineWarmed.add(s.title);
+      await new Promise((r) => requestAnimationFrame(r));             // a frame between shots: the menu keeps drawing
+    }
+    console.log('[apex] showcase views compiled in', Math.round(performance.now() - t0), 'ms');
+  })().finally(() => { cineWarmJob = null; });
+  return cineWarmJob;
+}
+/** a shot is ready to cut to: its view compiled and its textures uploaded */
+const cineShotReady = (s: CineHeroShot): boolean => cineWarmed.has(s.title) && cineTexDone >= (cineTexMark.get(s.title) ?? 0);
+function cineCutTo(i: number, now: number): void {
+  cineIdx = i; cineT = 0;
+  cinePhase = 'in'; cinePhaseAt = now; cineCutFrames = 0; cineHoldAt = 0;
+  cineFade.style.opacity = '1';
+  applyCineShotMood(cineShots[cineIdx]);
+}
   applyCineShotMood(cineShots[0]);
   menuEl.style.display = 'none'; backBtn.style.display = 'none';
   cineOverlay.style.display = 'block';
@@ -5196,7 +5286,9 @@ function startCine(): void {
 
 function endCine(quiet = false): void {                              // quiet: a drive is starting, so don't fall back to the overview
   if (!cineOn) return;
-  cineOn = false; cineFade.style.opacity = '0';
+  cineOn = false; showcaseKeepsIbl = false; cineFade.style.opacity = '0';
+  if (cineSavedTod && todKey !== cineSavedTod) setTimeOfDay(cineSavedTod);   // the player's time of day (and its IBL) back: the shots each set their own
+  cineSavedTod = null;
   cineOverlay.style.display = 'none';
   if (gradePass && cineSavedLut) { gradePass.lut = cineSavedLut.lut; gradePass.lutAmount = cineSavedLut.amt; cineSavedLut = null; }
   camera.fov = cineBaseFov; camera.updateProjectionMatrix();
@@ -5208,21 +5300,32 @@ function endCine(quiet = false): void {                              // quiet: a
 function stepCine(dt: number, now: number): void {
   if (!cineOn) {
     const cityReady = ((window as unknown as { cityCount?: number }).cityCount ?? 0) > 0;
-    if (cityReady && bootDismissed && mapMode && menuEl.style.display === 'block' && briefEl.style.display === 'none' && settingsEl.style.display !== 'block' && !mapEditor?.isOpen() && !driving && now - lastInput > 25000) startCine();
+    const idleOnMenu = cityReady && bootDismissed && mapMode && menuEl.style.display === 'block' && briefEl.style.display === 'none' && settingsEl.style.display !== 'block' && !mapEditor?.isOpen() && !driving;
+    // 12 s idle on the menu: compile the showcase's views while the map turns, so the film that starts at 25 s cuts without stalls
+    if (idleOnMenu && now - lastInput > 12000 && !cineWarmJob && cineWarmed.size === 0) void warmCine(buildCineShots());
+    if (idleOnMenu && now - lastInput > 25000) startCine();
     return;
   }
   const s = cineShots[cineIdx];
-  cineT += dt;
-  const k = Math.min(1, cineT / s.dur);
-  const e = k * k * (3 - 2 * k) * 0.45 + k * 0.55;      // motorized cinema dolly glide
+  const frameMs = now - cineLastNow;                                   // the real frame time (dt is clamped to 0.1 s)
+  cineLastNow = now;
+  if (cinePhase === 'in') {
+    // behind the black: hold the shot's first pose until its view is compiled and has been drawn a few times at a sane frame time, 2.5 s at most
+    cineCutFrames++;
+    const ready = cineShotReady(s) && cineCutFrames >= 3 && frameMs < 120;
+    if ((ready && now - cinePhaseAt > 200) || now - cinePhaseAt > 2500) { cinePhase = 'play'; cinePhaseAt = now; cineFade.style.opacity = '0'; }
+  } else cineT += dt;
+  // motorized cinema dolly glide; past the end it carries on along the same line at the end speed (a shot held while the next one compiles)
+  const k = Math.min(1.25, cineT / s.dur);
+  const e = k <= 1 ? k * k * (3 - 2 * k) * 0.45 + k * 0.55 : 1 + (k - 1) * 0.55;
   camera.position.lerpVectors(s.from, s.to, e);
   controls.target.lerpVectors(s.atFrom, s.atTo, e);
   camera.lookAt(controls.target);
-  cineFade.style.opacity = cineT < 0.85 || cineT > s.dur - 0.85 ? '1' : '0';
-  if (cineT >= s.dur) {
-    cineIdx = (cineIdx + 1) % cineShots.length;
-    cineT = 0;
-    applyCineShotMood(cineShots[cineIdx]);
+  if (cineTexQueue.length) drainCineTextures();
+  const next = (cineIdx + 1) % cineShots.length;
+  if (cinePhase === 'play' && cineT >= s.dur - 0.95) {
+    if (!cineHoldAt) cineHoldAt = now;
+    if (cineShotReady(cineShots[next]) || now - cineHoldAt > 3000) { cinePhase = 'out'; cinePhaseAt = now; cineFade.style.opacity = '1'; }
   }
 }
 for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'] as const) {
@@ -5236,6 +5339,7 @@ for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'
 
 function setMapMode(on: boolean): void {
   if (mapMode === on) return;
+  if (cinePhase === 'out' && now - cinePhaseAt >= 950) cineCutTo(next, now);   // the fade's CSS transition is .95 s: cut once it is fully black
   mapMode = on;
   vignette.style.display = on ? 'block' : 'none';
   menuEl.style.display = on ? 'block' : 'none';
@@ -11145,7 +11249,8 @@ async function boot(): Promise<void> {
     return { id: h.id, files: h.files, what: h.what, cam: [cx, Math.max(groundH(cx, cz), 1.5) + sp.h, cz], at: [L[0], L[1] + 8, L[2]] };
   });
   (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
-  (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); cineIdx = i % cineShots.length; cineT = 1.2; };
+  (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); if (cineOn) cineCutTo(i % cineShots.length, performance.now()); };
+  (window as any).apexCine = () => ({ on: cineOn, idx: cineIdx, title: cineShots[cineIdx]?.title ?? '', phase: cinePhase, t: +cineT.toFixed(2), warmed: [...cineWarmed], warming: !!cineWarmJob });   // capture scripts / console
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
