@@ -13,7 +13,7 @@ try {
   page.on('pageerror', (e) => console.log('[page error]', String(e).slice(0, 500)));
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning' || /anchor|avatar/.test(m.text())) console.log('[page]', m.type(), m.text().slice(0, 300)); });
   page.on('response', (r) => { if (r.status() >= 400) console.log('[404]', r.status(), r.url()); });
-  await page.goto(`http://127.0.0.1:${port}/anchor-lab.html`, {timeout: 240000});
+  await page.goto(`http://127.0.0.1:${port}/anchor-lab.html${process.env.LABQ ?? ""}`, {timeout: 240000});
   await page.waitForFunction(() => window.anchorLab?.anchor.ready || window.anchorLab?.anchor.failed, null, {timeout: 300000, polling: 500});
   await page.waitForTimeout(2500);
   if (process.env.PROBE) { console.log(await page.evaluate(process.env.PROBE)); if (process.env.SHOTS === '') throw new Error('probe only'); }

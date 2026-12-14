@@ -10,6 +10,8 @@ import { createAvatarFrom, type PlayerAvatar } from '../avatar/playerAvatar';
 import { DEFAULT_AVATAR, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
 import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 import { REGION } from '../../../../playkit/avatar/wardrobe/bodyMap';
+import { livingSkinOnBody } from '../../../../playkit/character/livingSkin';
+import { isRegionWebGpuRequested } from '../tsl/webgpuRuntime';
 
 // ---------- the recorded lines ----------
 
@@ -262,6 +264,8 @@ interface Flutter { mesh: THREE.Mesh; base: Float32Array; w: Float32Array; phase
 interface Piping { mesh: THREE.SkinnedMesh; src: Uint32Array; off: Float32Array; on: THREE.BufferAttribute }
 
 export class RaceDayAnchor {
+  /** her skin as a living skin (wrinkles, blood, pores, drawn teeth): node materials, so only on the WebGPU renderer */
+  static nodeSkin = isRegionWebGpuRequested();
   readonly group = new THREE.Group();
   avatar: PlayerAvatar | null = null;
   /** her avatar is built and dressed (until then the director keeps the camera off her) */
@@ -305,6 +309,11 @@ export class RaceDayAnchor {
       this.avatar = av;
       av.setFace({ mouthSmileLeft: 0.3, mouthSmileRight: 0.3, cheekSquintLeft: 0.12, cheekSquintRight: 0.12 });   // her head is fitted at rest (head sheet front); the on-air smile is ours
       this.prepareCloth(av);
+      if (RaceDayAnchor.nodeSkin && av.dresser) {                               // the face's skin once its picture is on
+        await av.skinReady;
+        const live = livingSkinOnBody(av.dresser.body as unknown as THREE.Mesh);
+        if (live) this.ownMats.push(live);
+      }
       this.pose(0);
       this.group.updateMatrixWorld(true);
       av.dresser?.springs?.reset();
@@ -438,6 +447,7 @@ export class RaceDayAnchor {
       mouthFunnel: open * 0.18 * (0.5 + 0.5 * Math.sin(this.t * 11.3)),
       mouthPucker: open * 0.08 * (0.5 + 0.5 * Math.sin(this.t * 7.1 + 1)),
       mouthStretchLeft: open * 0.1, mouthStretchRight: open * 0.1,
+      mouthUpperUpLeft: 0.1 + open * 0.3, mouthUpperUpRight: 0.1 + open * 0.3,   // speech lifts the upper lip off her teeth (the sheet's smile shows them)
       mouthSmileLeft: 0.28 + 0.08 * this.talk, mouthSmileRight: 0.28 + 0.08 * this.talk,
       cheekSquintLeft: 0.12, cheekSquintRight: 0.12, eyeSquintLeft: 0.12, eyeSquintRight: 0.12,   // her smile narrows her eyes a little (portrait)
       browInnerUp: 0.08 + 0.22 * Math.max(0, j - 0.55),

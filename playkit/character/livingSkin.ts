@@ -16,12 +16,17 @@
  * playkit/avatar/faceDriver.ts drives it unchanged: every frame it writes the six wrinkle amounts to the material's
  * `userData.wrinkle.value` and the flush (−1 pale … +1 flushed) to `userData.blood.value`.
  *
+ *  - Teeth (`opts.teeth`, contract bodies): the kit's two plain tooth bands drawn as teeth from the `tooth` attribute
+ *    playkit/avatar/skinMaterial.ts writes (mm round the arch, root→edge, which arch): each tooth at its own width,
+ *    the dark between them opening toward the edge, the gum's scalloped margin, enamel warmer at the neck, the arch
+ *    falling into the mouth's dark at the molars, wet; the tongue in the mouth's shade.
+ *
  * Where a point is on the face comes from the head's own 468 landmarks (the Forge stores them on the head node,
  * extras.face.landmarks, in the mesh's bind space): x in half eye-distances from the midline (the subject's left eye
  * at +1), y in eye-to-mouth heights from the eye line (the mouth at −1), z = 1 on the face's front, 0 elsewhere.
  */
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, atan, length, max, min, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, materialColor, normalView, positionView, positionGeometry, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
+import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, materialColor, normalView, positionView, positionGeometry, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
 
 type N = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -47,12 +52,29 @@ export function addFaceCoords(geometry: THREE.BufferGeometry, landmarks: ArrayLi
 }
 
 const wrLine = (d: N, w: number | N): N => { const q = d.div(w); return exp(q.mul(q).negate()); };
+/** each tooth's width round the arch from the midline, mm (as playkit/avatar/skinMaterial.ts) */
+const TOOTH_MM = { upper: [8.6, 6.6, 7.6, 7.0, 6.8, 10.2, 9.6], lower: [5.4, 5.9, 6.9, 7.0, 7.2, 11.0, 10.4] };
+const col = (hex: string): N => { const c = new THREE.Color(hex); return vec3(c.r, c.g, c.b); };
+
+/**
+ * A contract-body avatar (playkit/avatar: skinMaterial.ts has laid its skin) on the WebGPU renderer: its skin becomes
+ * a living skin with teeth. The body's `face` attribute is the same face frame as `faceCoord`. Returns the new material.
+ */
+export function livingSkinOnBody(body: THREE.Mesh): THREE.MeshSSSNodeMaterial | null {
+  const g = body.geometry, src = body.material as THREE.Material;
+  if (!g.getAttribute('face') || (src.userData as { livingSkin?: boolean }).livingSkin) return null;
+  g.setAttribute('faceCoord', g.getAttribute('face'));
+  const mm = (src.userData.faceMm?.value as THREE.Vector2 | undefined) ?? new THREE.Vector2(32, 65);
+  const mat = livingSkinMaterial(src, [mm.x, mm.y], { teeth: !!g.getAttribute('tooth') });
+  body.material = mat;
+  return mat;
+}
 
 /**
  * A node material for a face: the given material's look (every property copied, as three's own conversion does)
  * as a MeshSSSNodeMaterial, with the wrinkles, blood and thin flesh added. The geometry must carry `faceCoord`.
  */
-export function livingSkinMaterial(source: THREE.Material, faceMm: [number, number]): THREE.MeshSSSNodeMaterial {
+export function livingSkinMaterial(source: THREE.Material, faceMm: [number, number], opts: { teeth?: boolean } = {}): THREE.MeshSSSNodeMaterial {
   const mat = new THREE.MeshSSSNodeMaterial();
   for (const key in source) (mat as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
   (mat as unknown as { type: string }).type = 'MeshSSSNodeMaterial';
@@ -115,12 +137,39 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     return pore.add(grain).mul(show);
   })().toVar();
 
-  mat.roughnessNode = clamp(region.y.add(float(1).sub(show).mul(0.06)).add(micro.mul(1500.0)), 0.25, 0.85);
+  // teeth and tongue (a contract body's mouth pieces): 0 elsewhere
+  const tz: N = opts.teeth ? attribute('tooth', 'vec3') : vec3(0, 0, 0);
+  const isTooth: N = step(0.5, tz.z), isTongue: N = step(2.5, tz.z);
+  const teethRgb: N = opts.teeth ? Fn(() => {
+    const ts: N = abs(tz.x), tv: N = clamp(tz.y, 0.0, 1.0), upper: N = float(1).sub(step(1.5, tz.z));
+    let acc: N = float(0), lo: N = float(0), hi: N = float(TOOTH_MM.upper[0]).mul(upper).add(float(TOOTH_MM.lower[0]).mul(float(1).sub(upper)));
+    for (let i = 0; i < 7; i++) {
+      const w: N = float(TOOTH_MM.lower[i]).add(float(TOOTH_MM.upper[i] - TOOTH_MM.lower[i]).mul(upper));
+      const past: N = step(acc, ts);
+      lo = mix(lo, acc, past); hi = mix(hi, acc.add(w), past); acc = acc.add(w);
+    }
+    const tt: N = clamp(ts.sub(lo).div(max(hi.sub(lo), 0.001)), 0.0, 1.0);
+    const edge: N = max(0.0, min(ts.sub(lo), hi.sub(ts)));                       // mm to the nearest gap
+    const round: N = float(0.5).sub(float(0.5).mul(cos(tt.mul(6.2832))));       // 0 at a tooth's sides, 1 down its middle
+    const gumLine: N = float(0.52).sub(round.mul(0.07));                       // the gum comes down between the teeth
+    const gum: N = float(1).sub(smoothstep(gumLine.sub(0.025), gumLine.add(0.025), tv));
+    const gap: N = float(1).sub(smoothstep(0.0, float(0.22).add(tv.mul(tv).mul(tv).mul(1.1)), edge));
+    let c: N = mix(col('#d9c9a6'), col('#ece6d8'), smoothstep(gumLine, gumLine.add(0.3), tv));
+    c = mix(c, col('#cfd6dc'), smoothstep(0.86, 1.0, tv).mul(0.45));
+    c = c.mul(float(1).sub(gap.mul(0.6))).mul(float(0.88).add(round.mul(0.12)));
+    c = mix(c, col('#b25a63').mul(float(0.8).add(round.mul(0.2))), gum);
+    c = c.mul(mix(float(1), float(0.35), smoothstep(12.0, 42.0, ts)));        // the arch runs back into the mouth's dark
+    return mix(c, col('#8a3f48').mul(0.3), isTongue);                          // the tongue, in the mouth's shade
+  })().toVar() : vec3(0, 0, 0);
+
+  // enamel lets light in and the lower lip throws some back: teeth in the upper lip's shadow are not the sky's grey
+  if (opts.teeth) mat.emissiveNode = teethRgb.mul(isTooth.mul(float(1).sub(isTongue)).mul(0.22));
+  mat.roughnessNode = mix(clamp(region.y.add(float(1).sub(show).mul(0.06)).add(micro.mul(1500.0)), 0.25, 0.85), mix(float(0.2), float(0.34), isTongue), isTooth);
 
   // colour: a crease holds a little shade; the blood under the skin
   mat.colorNode = Fn(() => {
     const base: N = materialColor;
-    let rgb: N = base.rgb.mul(float(1).sub(min(0.3, depth.mul(420.0).add(micro.mul(2500.0)))));
+    let rgb: N = base.rgb.mul(float(1).sub(min(0.3, depth.add(micro.mul(float(1).sub(isTooth)).mul(6.0)).mul(420.0))));
     const bx: N = abs(fc.x), by: N = fc.y, on: N = smoothstep(0.9, 1.0, fc.z), side: N = step(0.0, fc.x);
     const g = (u: N, s: number): N => u.div(s).mul(u.div(s));
     const cheek: N = exp(g(bx.sub(1.25), 0.7).add(g(by.add(0.5), 0.45)).negate());
@@ -131,6 +180,7 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     rgb = rgb.mul(mix(vec3(1.0), vec3(1.04, 0.76, 0.76), clamp(b, 0.0, 1.0)));
     const pale: N = clamp(b.negate(), 0.0, 1.0), lum: N = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     rgb = mix(rgb, vec3(1.1, 1.05, 0.93).mul(lum), pale.mul(0.45));
+    rgb = mix(rgb, teethRgb, isTooth);
     return vec4(rgb, base.a);
   })();
 
@@ -138,7 +188,7 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
   mat.normalNode = Fn(() => {
     const n: N = normalView;
     const sx: N = positionView.dFdx(), sy: N = positionView.dFdy();
-    const h: N = depth.add(micro).negate(), bx: N = h.dFdx(), by: N = h.dFdy();
+    const h: N = depth.add(micro.mul(float(1).sub(isTooth))).negate(), bx: N = h.dFdx(), by: N = h.dFdy();
     const r1: N = cross(sy, n), r2: N = cross(n, sx);
     const det: N = dot(sx, r1).mul(faceDirection as N);
     return normalize(abs(det).mul(n).sub(sign(det).mul(r1.mul(bx).add(r2.mul(by)))));

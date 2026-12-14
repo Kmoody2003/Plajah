@@ -44,6 +44,51 @@ export class AvatarDresser {
   /** the hairstyle that is already in the head's own picture (a turntable head): worn without growing hair on the scalp */
   paintedHair: string | null = null;
 
+  /**
+   * The teeth and tongue are seated against the fitted lips. The likeness moves the lips (a fit is made of the face's
+   * surface) but not the kit's teeth inside them, and the kit itself keeps them deep (15 mm behind the lip's front,
+   * the upper edge above the lip line), so an open mouth showed no upper teeth at all. Measured on the fitted mouth's
+   * midline: the upper incisors' edge 1.5 mm below the upper lip's edge, the lower teeth's top 1 mm under the lower
+   * lip's, their fronts 11 mm behind the lips' front (a real lip's thickness). The tongue moves with the lower arch.
+   */
+  private teethFollowMouth(d: Float32Array): void {
+    const g = this.body.geometry, reg = (g.getAttribute('_region') ?? g.getAttribute('_REGION')) as THREE.BufferAttribute | undefined;
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    if (!reg) return;
+    const at = (i: number, c: number) => (c === 0 ? pos.getX(i) : c === 1 ? pos.getY(i) : pos.getZ(i)) + d[i * 3 + c];
+    const teeth: number[] = [], tongue: number[] = [];
+    for (let i = 0; i < pos.count; i++) { const r = reg.getX(i); if (r === REGION.teeth) teeth.push(i); else if (r === REGION.tongue) tongue.push(i); }
+    if (teeth.length < 16) return;
+    // the two arches are separate pieces of the mesh (they overlap in height in a closed bite)
+    const par = new Map<number, number>(teeth.map((i) => [i, i]));
+    const find = (a: number): number => { let r = a; while (par.get(r) !== r) r = par.get(r)!; par.set(a, r); return r; };
+    const index = g.getIndex();
+    if (!index) return;
+    for (let t = 0; t + 2 < index.count; t += 3) {
+      const a = index.getX(t), b = index.getX(t + 1), c = index.getX(t + 2);
+      if (par.has(a) && par.has(b) && par.has(c)) { par.set(find(a), find(b)); par.set(find(b), find(c)); }
+    }
+    const pieces = new Map<number, number[]>();
+    for (const i of teeth) { const r = find(i); if (!pieces.has(r)) pieces.set(r, []); pieces.get(r)!.push(i); }
+    const arches = [...pieces.values()].filter((m) => m.length > 8).sort((a, b) => b.reduce((s, i) => s + pos.getY(i), 0) / b.length - a.reduce((s, i) => s + pos.getY(i), 0) / a.length);
+    if (arches.length < 2) return;
+    const upper = arches[0], cx = upper.reduce((s, i) => s + pos.getX(i), 0) / upper.length;
+    const uEdge = upper.reduce((m, i) => Math.min(m, at(i, 1)), Infinity), front = teeth.reduce((m, i) => Math.max(m, at(i, 2)), -Infinity);
+    // the lip line on the fitted midline: where the lips meet, the mouth's seam holds the most vertices
+    const lip: number[] = [];
+    for (let i = 0; i < pos.count; i++) if (reg.getX(i) === REGION.lips && Math.abs(pos.getX(i) - cx) < 0.004) lip.push(i);
+    if (lip.length < 6) return;
+    const bins = new Map<number, number[]>();
+    for (const i of lip) { const k = Math.round(at(i, 1) / 0.0005); if (!bins.has(k)) bins.set(k, []); bins.get(k)!.push(i); }
+    let best = 0, yLine = 0;
+    for (const [k, ids] of bins) if (ids.length > best) { best = ids.length; yLine = k * 0.0005; }
+    const lipFront = lip.reduce((m, i) => Math.max(m, at(i, 2)), -Infinity);
+    const dy = yLine - 0.0015 - uEdge, dz = lipFront - 0.011 - front;
+    this.body.userData.teethSeat = { dy, dz, yLine, uEdge, front, lipFront };   // what was measured (debug)
+    if (Math.abs(dy) > 0.012 || Math.abs(dz) > 0.012) return;                  // a mouth this far off is not a lip line: leave it
+    for (const i of [...teeth, ...tongue]) { d[i * 3 + 1] += dy; d[i * 3 + 2] += dz; }
+  }
+
   /** Wear a fitted face (lookFitter Likeness: body vertex ids + deltas in 0.25 mm units), or none. Call before apply(). */
   setLikeness(l: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null | undefined): void {
     const attr = this.body.geometry.morphAttributes.position![this.likenessIndex] as THREE.BufferAttribute;
@@ -58,6 +103,7 @@ export class AvatarDresser {
     // made on the refined head itself (the face brushes) already names the appended vertices
     const plan = headRefineOf(this.body.geometry);
     if (l && plan && !l.v.some((vi) => vi >= plan.bodyCount)) upsampleOnBody(plan, attr.array as Float32Array, 3);
+    if (l) this.teethFollowMouth(attr.array as Float32Array);
     this.body.morphTargetInfluences![this.likenessIndex] = l ? 1 : 0;
     // eyeballs: the mean move of the socket around each (body vertices within 1.6 cm of the eyeball's centre)
     const bp = this.body.geometry.getAttribute('position') as THREE.BufferAttribute;

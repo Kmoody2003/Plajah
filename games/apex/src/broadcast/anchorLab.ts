@@ -36,6 +36,7 @@ for (let i = 0; i < 10; i++) {                                              // t
 const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 2000);
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
+RaceDayAnchor.nodeSkin = !new URLSearchParams(location.search).has('plainskin');   // the lab renders on WebGPU (?plainskin: the WebGL-style skin)
 const anchor = new RaceDayAnchor(scene, new THREE.Vector3(0, 0, 0), 0);
 anchor.windDir.set(1, 0, 0.35).normalize();
 let ctx: AudioContext | null = null;

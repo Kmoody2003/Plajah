@@ -35,6 +35,8 @@ export interface PlayerAvatar {
   sit: (t: SeatTargets) => void;
   /** its wardrobe: the clothes, the hair and their simulations (null if it could not be dressed) */
   dresser: AvatarDresser | null;
+  /** settles once the skin's picture is on the body (its material and face attributes are then final) */
+  skinReady: Promise<void>;
   /** the face's life (blinks, eyes) and the hair and cloth; call once a frame, after posing */
   tick: (dt: number) => void;
 }
@@ -116,13 +118,14 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
   // the skeleton follows the shape, then the outfit is built for this exact body
   fitSkeleton(scene, config.sliders, bones);
   let dresser: AvatarDresser | null = null;
+  let skinReady: Promise<void> = Promise.resolve();
   try {
     dresser = new AvatarDresser(scene);
     dresser.setLikeness(config.faceShape ?? look?.likeness);
     dresser.hairShape = look?.hairShape ?? null;
     dresser.paintedHair = look?.head ? look.outfit.hair : null;
     dresser.apply(config.outfit, config.skin, config.sliders);
-    if (dresser.map) void applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, look?.head).catch((e) => console.warn('[avatar] skin texture:', e));
+    if (dresser.map) skinReady = applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, look?.head).then(() => undefined, (e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   // a photo-placed eyeball is worn at a real eye's size: the eye picture is laid on again to match (and an own copy gets its first one)
@@ -135,7 +138,7 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
   const face = new FaceDriver(scene, () => meshes);
   const setFace = (w: Record<string, number>) => { face.expression = w; };
   return {
-    root, config, poser, setFace, face, dresser,
+    root, config, poser, setFace, face, dresser, skinReady,
     walk: (w) => poser.walk(w),
     sit: (s) => { const p = new THREE.Vector3(); poser.sit(s, p); scene.position.copy(p); },
     tick: (dt) => {
