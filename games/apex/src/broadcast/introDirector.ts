@@ -7,6 +7,7 @@ import { buildGarage, type GarageBuilding } from '../garageBuilding';
 import { GARAGE_D, type Home } from '../garage/sites';
 import { DEFAULT_TIMING, IntroTimeline, introSeen, lineupSec, markIntroSeen, type IntroState } from './introPlan';
 import { introLines, type IntroBeat, type IntroFacts, type IntroHost, type IntroLine } from './introScript';
+import { ANCHOR_CLIPS, AnchorVoice, RaceDayAnchor, clipCaption, type AnchorClipId } from './anchor';
 
 export interface IntroGridCar { name: string; car: string; isPlayer: boolean; pos: THREE.Vector3; yaw: number }
 
@@ -34,12 +35,20 @@ export interface IntroDeps {
   pitBay?: { door: THREE.Vector3; yaw: number } | null;
   seed?: number;
   store?: Pick<Storage, 'getItem' | 'setItem'> | null;
+  /** the circuit's id: the recorded anchor lines that name a circuit play only there */
+  circuitId?: string;
+  /** the game's audio graph (context and the bus the anchor's recorded voice plays into); without it the show stays on captions */
+  audio?(): { ctx: AudioContext; dest: AudioNode } | null;
 }
 
 /** where the drone fly-in starts: up in the clouds behind the grid */
 export interface IntroHandoff { from: THREE.Vector3; look: THREE.Vector3; fov: number; near: number }
 
 const ease = (u: number): number => u * u * (3 - 2 * u);
+/** the open: the briefing camera's orbit runs this long, then the show cuts to the anchor for her welcome */
+const OPEN_CUT = 1.4;
+/** her pit-lane link: the pause before she speaks, and the tail before the camera cranes up to the sky */
+const PIT_LEAD = 0.25, PIT_TAIL = 0.35, CRANE_SEC = 2.6;
 const ease5 = (u: number): number => u * u * u * (u * (u * 6 - 15) + 10);
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 const escHtml = (t: string): string => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -119,12 +128,22 @@ export class BroadcastIntro {
   private onKey: (e: KeyboardEvent) => void;
   private spokenFor = '';
   private seed: number;
+  /** the anchor on camera (circuit races): her avatar at the media spot, her recorded clips, and which clip each beat plays */
+  private anchor: RaceDayAnchor | null = null;
+  private voice: AnchorVoice | null = null;
+  private clips: Partial<Record<IntroBeat, AnchorClipId>> = {};
+  private fillerClips: AnchorClipId[] = [];
+  private anchorOpen = false;
+  /** the camera's focus distance while it is on the anchor (region.ts softens the background with it); null on the other shots */
+  focus: number | null = null;
 
   constructor(private d: IntroDeps) {
     this.seed = d.seed ?? Math.floor(Math.random() * 1000);
     const skippable = introSeen(d.facts.format, d.store ?? null);
-    this.timeline = new IntroTimeline({ ...DEFAULT_TIMING, lineup: lineupSec(d.grid.length) }, skippable);
     this.lines = introLines(d.facts, d.host, this.seed);
+    const timing = { ...DEFAULT_TIMING, lineup: lineupSec(d.grid.length) };
+    if (d.facts.format === 'circuit' && d.audio) this.planAnchor(timing);
+    this.timeline = new IntroTimeline(timing, skippable);
     this.route = new RouteLine(d.route.length >= 2 ? d.route : [{ x: 0, z: 0 }, { x: 0, z: 1 }]);
     this.player = d.grid.find((g) => g.isPlayer) ?? d.grid[d.grid.length - 1];
     this.sStart = this.route.nearestS(this.player.pos.x, this.player.pos.z);
@@ -135,6 +154,7 @@ export class BroadcastIntro {
     this.center.y = d.groundH(this.center.x, this.center.z);
     this.extent = d.route.reduce((m, p) => Math.max(m, Math.hypot(p.x - this.center.x, p.z - this.center.z)), 200);
     this.placeGarage();
+    if (this.voice) this.placeAnchor();
     // ---- the graphics ----
     this.root = document.createElement('div');
     this.root.id = 'apexBroadcastIntro';
@@ -177,6 +197,83 @@ export class BroadcastIntro {
     };
     addEventListener('keydown', this.onKey, true);
     d.duck?.(true);
+    // capture scripts / console: what the anchor is doing
+    (window as unknown as { __apexAnchor?: () => unknown }).__apexAnchor = () => ({
+      ready: !!this.anchor?.ready, failed: !!this.anchor?.failed, onCamera: this.focus !== null, focus: this.focus,
+      clip: this.voice?.current ?? null, clipT: this.voice?.position() ?? null, level: this.voice?.level(0) ?? 0,
+      audio: this.d.audio?.()?.ctx.state ?? null,
+    });
+  }
+
+  // ---------- the anchor: who says what, where she stands, how she is framed ----------
+  /** which recorded clip each beat plays, the captions to match, and beats stretched so every clip finishes on its shot */
+  private planAnchor(tm: typeof DEFAULT_TIMING): void {
+    const f = this.d.facts, cliff = this.d.circuitId === 'great_lakes_cliff_raceway', s = this.seed;
+    const name = f.player.name, num = f.player.carNumber;
+    const pick = <T>(xs: T[], k: number): T => xs[(((s + k) % xs.length) + xs.length) % xs.length];
+    const c = this.clips;
+    if (cliff) { c.open = pick<AnchorClipId>(['open-a', 'open-b'], 0); c.track = pick<AnchorClipId>(['track-a', 'track-b'], 1); }
+    c.lineup = f.player.slot > 1 ? pick<AnchorClipId>(['lineup-a', 'lineup-b'], 2) : 'lineup-a';
+    c.hero = f.player.slot <= 2 ? 'hero-c' : f.player.slot > Math.ceil(f.grid.length / 2) ? 'hero-b' : 'hero-a';
+    c.garage = 'pitlane';
+    c.sky = 'signoff';
+    const wet = /rain|storm|wet|snow|fog/i.test(f.weather ?? '');
+    // one per filler shot (introDirector.filler: 0 crane over the grid, 1 the anchor to camera, 2 trackside)
+    this.fillerClips = ['filler-a', 'filler-c', wet ? 'filler-a' : 'filler-b'];
+    for (const b of ['open', 'track', 'lineup', 'hero', 'garage'] as const) {
+      const id = c[b];
+      if (id) this.lines[b] = [{ beat: b, caption: clipCaption(id, name, num), spoken: ANCHOR_CLIPS[id].text }];
+    }
+    this.lines.filler = this.fillerClips.map((id) => ({ beat: 'filler' as const, caption: clipCaption(id, name, num), spoken: ANCHOR_CLIPS[id].text }));
+    // every clip plays to its end on its own shot
+    const sec = (id?: AnchorClipId): number => (id ? ANCHOR_CLIPS[id].sec : 0);
+    this.anchorOpen = !!c.open;
+    if (c.open) tm.open = Math.max(tm.open, OPEN_CUT + 0.15 + sec(c.open) + 0.45);
+    if (c.track) tm.track = Math.max(tm.track, sec(c.track) + 0.7);
+    tm.lineup = Math.max(tm.lineup, sec(c.lineup) + 0.8);
+    tm.hero = Math.max(tm.hero, sec(c.hero) + 0.6);
+    tm.filler = Math.max(tm.filler, ...this.fillerClips.map((id) => sec(id) + 0.7));
+    tm.garageSec = PIT_LEAD + sec(c.garage) + PIT_TAIL + CRANE_SEC;
+    tm.capSec = Math.max(tm.capSec, tm.open + tm.track + tm.lineup + tm.hero + 2);
+    this.voice = new AnchorVoice(() => this.d.audio?.() ?? null);
+    void this.voice.load([...Object.values(c), ...this.fillerClips] as AnchorClipId[]);
+  }
+
+  /**
+   * Her media spot: in the pit lane in front of the player's bay, a few metres in from the pit wall, facing the garages, so the
+   * camera looks past her over the wall to the track and the grid. Without a pit road: between the intro's garage and the grid.
+   */
+  private placeAnchor(): void {
+    if ((window as unknown as { __apexAnchorOff?: boolean }).__apexAnchorOff) return;   // debug: the show without her on set (her lines still play)
+    const front = this.atPit ? 0 : GARAGE_D / 2, along = this.atPit ? 8.6 : 7;
+    const at = this.garageWorld(4, 0, front + along);
+    at.y = this.atPit ? this.garageAt.y : this.d.groundH(at.x, at.z);
+    try {
+      this.anchor = new RaceDayAnchor(this.d.scene, at, this.garageAt.yaw + Math.PI, this.d.compile);
+      // a cross-wind along the straight: her hair and the flag stream across the shot
+      const a = this.player.yaw + 0.35;
+      this.anchor.windDir.set(Math.sin(a), 0, Math.cos(a));
+    } catch (e) { console.warn('[apex intro] anchor', e); this.anchor = null; }
+  }
+
+  /** a piece to camera: medium or medium-close, at her eye line, a little off her axis, with a handheld operator's drift */
+  private anchorShot(kind: 'open' | 'filler' | 'pit', u: number, cut: boolean, t: number): boolean {
+    const a = this.anchor;
+    if (!a?.ready) return false;
+    const head = a.head(new THREE.Vector3()), f = a.facing(new THREE.Vector3());
+    const [dist, fov, ang, drop] = kind === 'filler' ? [2.75, 30, -0.3, 0.3] : kind === 'pit' ? [1.6, 30, 0.14, 0.13] : [1.85, 30, 0.26, 0.15];
+    const c = Math.cos(ang), s = Math.sin(ang), dx = f.x * c + f.z * s, dz = f.z * c - f.x * s;
+    const push = 1 - 0.06 * ease(u);                                       // the operator eases in a touch over the piece
+    const right = new THREE.Vector3(dz, 0, -dx);
+    const hx = 0.011 * Math.sin(t * 1.27) + 0.006 * Math.sin(t * 2.93 + 1.1) + 0.003 * Math.sin(t * 6.1);
+    const hy = 0.009 * Math.sin(t * 1.07 + 2) + 0.005 * Math.sin(t * 3.71) + 0.002 * Math.sin(t * 7.3 + 0.5);
+    const pos = new THREE.Vector3(head.x + dx * dist * push, head.y - 0.05, head.z + dz * dist * push).addScaledVector(right, hx);
+    pos.y += hy;
+    const look = new THREE.Vector3(head.x, head.y - drop, head.z).addScaledVector(right, hx * 0.35 + 0.004 * Math.sin(t * 0.9));
+    look.y += hy * 0.3;
+    this.shoot(pos, look, fov, 0.1, 18000, cut);
+    this.focus = pos.distanceTo(head);
+    return true;
   }
 
   // ---------- the driver's garage, beside the grid ----------
@@ -307,7 +404,8 @@ export class BroadcastIntro {
       const pos = new THREE.Vector3(p.x - this.fwd.x * 22 + this.right.x * 6, p.y + 10 + ease(u) * 16, p.z - this.fwd.z * 22 + this.right.z * 6);
       const front = this.d.grid[0].pos;
       this.shoot(pos, new THREE.Vector3(front.x + this.fwd.x * 40, front.y, front.z + this.fwd.z * 40), 46, 1, 20000, cut);
-    } else if (k === 1) {                                                 // back up to the briefing's view, from a little further round
+    } else if (k === 1) {                                                 // the anchor to camera; else back up to the briefing's view, from a little further round
+      if (this.anchorShot('filler', u, cut, this.timeline.state.elapsed)) return;
       const e = this.d.entry;
       if (e) this.opening(u, cut, -0.45); else this.aerial(u, cut, this.player.yaw + Math.PI * 0.75, 0.62);
     }
@@ -349,6 +447,18 @@ export class BroadcastIntro {
     return ls[st.beat === 'filler' ? st.fillerIndex % ls.length : 0];
   }
 
+  /** the beat's recorded clip, at its moment in the shot; device speech (the Settings switch) for lines without a recording */
+  private speak(st: IntroState): void {
+    const key = `${st.beat}:${st.fillerIndex}`;
+    const clip = st.beat === 'filler' ? (this.voice ? this.fillerClips[st.fillerIndex % 3] : undefined) : this.clips[st.beat];
+    if (!clip || !this.voice) { this.say(this.lineFor(st), key); return; }
+    if (this.spokenFor === key) return;
+    const at = st.beat === 'open' ? OPEN_CUT + 0.15 : st.beat === 'garage' ? PIT_LEAD : st.beat === 'sky' ? 0.1 : 0.3;
+    if (st.beatT < at) return;
+    if (this.voice.play(clip)) { this.spokenFor = key; try { speechSynthesis?.cancel(); } catch { /* none */ } return; }
+    if (st.beatT > at + 1.2) { this.spokenFor = ''; this.say(this.lineFor(st), key); }   // not decoded in time: the device voice, if it is on
+  }
+
   private say(line: IntroLine | null, key: string): void {
     if (!line || this.spokenFor === key) return;
     this.spokenFor = key;
@@ -386,6 +496,7 @@ export class BroadcastIntro {
 
   private onSkip(): void {
     try { speechSynthesis?.cancel(); } catch { /* none */ }
+    this.voice?.stop();
     this.spokenFor = '';
   }
 
@@ -405,13 +516,26 @@ export class BroadcastIntro {
     this.garage?.update(dt);
     if (cut && st.beat === 'garage') this.garage?.setDoor(true);
     let current = '';
+    this.focus = null;
     switch (st.beat) {
-      case 'open': this.opening(st.beatU, cut); break;
+      case 'open':
+        // the welcome is to camera: the briefing camera's orbit, then a cut to the anchor (once she is built)
+        if (!(this.anchorOpen && st.beatT >= OPEN_CUT && this.anchorShot('open', (st.beatT - OPEN_CUT) / Math.max(0.1, st.beatDur - OPEN_CUT), this.anchorCut('open', st), st.elapsed)))
+          this.opening(st.beatU, cut);
+        break;
       case 'track': this.trackDolly(st.beatU, cut, 60, 260, 1, 4.5); break;
       case 'lineup': current = this.lineup(st.beatU, cut); break;
       case 'hero': this.hero(st.beatU, cut); break;
       case 'filler': this.filler(st.beatU, cut, st.fillerIndex); break;
-      case 'garage': case 'sky': this.garageShot(st.beat, st.beatU, cut); break;
+      case 'garage': {
+        // her last link, from pit lane, then the crane up past the garage to the sky
+        const link = this.voice && this.anchor?.ready ? st.beatDur - CRANE_SEC : 0;   // no anchor on camera: the crane takes the whole beat
+        if (link > 0 && st.beatT < link && this.anchorShot('pit', st.beatT / link, this.anchorCut('garage', st), st.elapsed)) break;
+        const u = link > 0 ? clamp((st.beatT - link) / CRANE_SEC, 0, 1) : st.beatU;
+        this.garageShot('garage', u, cut || this.cutTo('crane'));
+        break;
+      }
+      case 'sky': this.garageShot(st.beat, st.beatU, cut); break;
       case 'clouds': this.high = true; break;
     }
     // the clouds close in as the camera tilts to the sky, and stay closed until the race is ready
@@ -419,7 +543,8 @@ export class BroadcastIntro {
     this.setClouds(cloud, st.elapsed);
     if (st.beat === 'sky' && cut) { this.ui.top.style.transform = 'translateY(-100%)'; this.ui.bottom.style.transform = 'translateY(100%)'; }
     this.graphics(st, current);
-    this.say(this.lineFor(st), `${st.beat}:${st.fillerIndex}`);
+    this.speak(st);
+    this.tickAnchor(dt);
     if (st.phase !== 'done') return null;
     // ---- hand-off: up in the clouds behind the grid ----
     this.active = false;
@@ -428,6 +553,8 @@ export class BroadcastIntro {
     this.d.duck?.(false);
     this.cloudFade = 0;
     if (this.garage) { this.garage.group.removeFromParent(); }
+    if (this.anchor) this.anchor.group.visible = false;                   // her sign-off plays on over the clouds; she stays off the race
+    this.focus = null;
     const p = this.player.pos;
     const from = new THREE.Vector3(p.x - this.fwd.x * 430 + this.right.x * 120, p.y + 640, p.z - this.fwd.z * 430 + this.right.z * 120);
     return { from, look: new THREE.Vector3(p.x + this.fwd.x * 60, p.y, p.z + this.fwd.z * 60), fov: 50, near: 1 };
@@ -450,8 +577,23 @@ export class BroadcastIntro {
     return true;
   }
 
+  /** a cut to the anchor's camera happens once per beat (the shot after it is a new set-up, so it's a cut too) */
+  private shotKey = '';
+  private cutTo(k: string): boolean { if (this.shotKey === k) return false; this.shotKey = k; return true; }
+  private anchorCut(beat: string, st: IntroState): boolean { return this.cutTo(`anchor:${beat}:${st.fillerIndex}`); }
+
+  /** her pose, face, voice-driven lips and the wind, while the camera is near enough to see it */
+  private tickAnchor(dt: number): void {
+    const a = this.anchor;
+    if (!a || !a.group.visible) return;
+    const near = this.d.camera.position.distanceToSquared(a.group.position) < 90 * 90;
+    if (near || !a.ready) a.update(Math.min(dt, 0.1), this.voice?.level() ?? 0, this.d.camera.position);
+  }
+
   dispose(): void {
     this.active = false;
+    this.voice?.dispose(); this.voice = null;
+    this.anchor?.dispose(); this.anchor = null;
     removeEventListener('keydown', this.onKey, true);
     try { speechSynthesis?.cancel(); } catch { /* none */ }
     this.root.remove(); this.clouds.remove();

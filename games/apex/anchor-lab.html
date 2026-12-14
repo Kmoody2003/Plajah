@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Apex · race-day anchor lab</title>
+  <style>
+    html, body { margin:0; height:100%; background:#020202; overflow:hidden; font-family:Outfit,'Segoe UI',system-ui,sans-serif; color:#eef3fa; }
+    canvas { display:block; width:100%; height:100%; }
+    #panel { position:fixed; top:12px; left:12px; padding:10px 12px; background:rgba(12,10,18,.78); backdrop-filter:blur(10px); border:1px solid rgba(255,255,255,.12); border-radius:12px; font-size:12px; }
+    button { background:#16131f; color:#eef3fa; border:1px solid rgba(255,255,255,.14); border-radius:8px; padding:4px 9px; cursor:pointer; font:inherit; margin:2px; }
+    button.on { border-color:#e8283c; }
+    #stat { margin-top:6px; color:#b8b2c8; }
+  </style>
+</head>
+<body>
+  <div id="panel"><b>APEX RACE DAY · ANCHOR</b><br />
+    <button data-s="open" class="on">Open (MCU)</button><button data-s="filler">Filler (medium)</button><button data-s="pit">Pit lane (MCU)</button><button data-s="wide">Wide</button><button data-s="side">Side</button><br />
+    <button id="say">Play a line</button>
+    <div id="stat">loading…</div></div>
+  <script type="module" src="/src/broadcast/anchorLab.ts"></script>
+</body>
+</html>

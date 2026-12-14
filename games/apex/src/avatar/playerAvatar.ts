@@ -33,6 +33,8 @@ export interface PlayerAvatar {
   face: FaceDriver;
   walk: (w: WalkState) => void;
   sit: (t: SeatTargets) => void;
+  /** its wardrobe: the clothes, the hair and their simulations (null if it could not be dressed) */
+  dresser: AvatarDresser | null;
   /** the face's life (blinks, eyes) and the hair and cloth; call once a frame, after posing */
   tick: (dt: number) => void;
 }
@@ -51,18 +53,24 @@ async function loadConfig(): Promise<AvatarConfig> {
   return DEFAULT_AVATAR;
 }
 
+const isEye = (o: THREE.Object3D): boolean => /^Eye/.test(o.name) || /^Eye/.test(o.parent?.name ?? '');
+function skinFor(config: AvatarConfig): THREE.MeshPhysicalMaterial {
+  const skin = new THREE.MeshPhysicalMaterial({ color: config.skin, roughness: 0.5, sheen: 0.35, sheenRoughness: 0.6, specularIntensity: 0.45 });
+  skin.sheenColor.set(config.skin).offsetHSL(0, 0.1, 0.12);
+  return skin;
+}
+
 function loadTemplate() {
   template ??= (async () => {
     const [config, gltf, kit] = await Promise.all([loadConfig(), new GLTFLoader().loadAsync(BODY_URL),
       fetch(KIT_URL).then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
-    const skin = new THREE.MeshPhysicalMaterial({ color: config.skin, roughness: 0.5, sheen: 0.35, sheenRoughness: 0.6, specularIntensity: 0.45 });
-    skin.sheenColor.set(config.skin).offsetHSL(0, 0.1, 0.12);
+    const skin = skinFor(config);
     const eyes: THREE.Mesh[] = [];
     gltf.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
-      if (/^Eye/.test(m.name) || /^Eye/.test(m.parent?.name ?? '')) {
+      if (isEye(m)) {
         eyes.push(m);
       } else m.material = skin;
       if (m.morphTargetInfluences) m.morphTargetInfluences.fill(0);
@@ -78,39 +86,56 @@ function loadTemplate() {
 export async function createPlayerAvatar(): Promise<PlayerAvatar | null> {
   const t = await loadTemplate();
   if (!t) return null;
-  const scene = cloneSkinned(t.scene) as THREE.Group;
+  return build(t.scene, t.config, t.bones, false);
+}
+
+/**
+ * Any character on the same body kit, from its own AvatarConfig (a cast member, an NPC: the broadcast intro's anchor).
+ * It gets its own skin and eye materials, so it never changes how the player's avatar looks.
+ */
+export async function createAvatarFrom(config: AvatarConfig): Promise<PlayerAvatar | null> {
+  const t = await loadTemplate();
+  if (!t) return null;
+  return build(t.scene, config, t.bones, true);
+}
+
+function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | null, own: boolean): PlayerAvatar {
+  const scene = cloneSkinned(template) as THREE.Group;
   const meshes: THREE.Mesh[] = [];
+  const skin = own ? skinFor(config) : null;
   scene.traverse((o) => {
     const m = o as THREE.Mesh;
+    if (own && m.isMesh) m.material = isEye(m) ? new THREE.MeshPhysicalMaterial() : skin!;   // not the template's: applySkinTexture / applyEyeLook write into them
     if (m.isMesh && m.morphTargetDictionary) {
       m.morphTargetInfluences = new Array(Object.keys(m.morphTargetDictionary).length).fill(0);
       meshes.push(m);
     }
   });
-  applyBodyShape(meshes, t.config.sliders, t.config.sculpt);
+  const look = config.faceLook ? LOOK_BY_ID.get(config.faceLook) : undefined;
+  applyBodyShape(meshes, config.sliders, config.sculpt);
   // the skeleton follows the shape, then the outfit is built for this exact body
-  fitSkeleton(scene, t.config.sliders, t.bones);
+  fitSkeleton(scene, config.sliders, bones);
   let dresser: AvatarDresser | null = null;
   try {
     dresser = new AvatarDresser(scene);
-    dresser.setLikeness(t.config.faceShape ?? (t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.likeness : null));
-    dresser.hairShape = t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.hairShape ?? null : null;
-    { const fl = t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook) : null; dresser.paintedHair = fl?.head ? fl.outfit.hair : null; }
-    dresser.apply(t.config.outfit, t.config.skin, t.config.sliders);
-    if (dresser.map) void applySkinTexture(dresser.map, t.config.sliders, t.config.skin, undefined, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.faceTint : null, t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.head : null).catch((e) => console.warn('[avatar] skin texture:', e));
+    dresser.setLikeness(config.faceShape ?? look?.likeness);
+    dresser.hairShape = look?.hairShape ?? null;
+    dresser.paintedHair = look?.head ? look.outfit.hair : null;
+    dresser.apply(config.outfit, config.skin, config.sliders);
+    if (dresser.map) void applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, look?.head).catch((e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
-    // a photo-placed eyeball is worn at a real eye's size: the eye picture is laid on again to match
-    { const eyes: THREE.Mesh[] = []; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && /^Eye/.test(o.name + (o.parent?.name ?? ''))) eyes.push(o as THREE.Mesh); });
-      applyEyeLook(eyes, { iris: t.config.iris, sclera: t.config.faceLook ? LOOK_BY_ID.get(t.config.faceLook)?.head?.sclera : null }); }
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
+  // a photo-placed eyeball is worn at a real eye's size: the eye picture is laid on again to match (and an own copy gets its first one)
+  { const eyes: THREE.Mesh[] = []; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && isEye(o)) eyes.push(o as THREE.Mesh); });
+    applyEyeLook(eyes, { iris: config.iris, sclera: look?.head?.sclera }); }
   const root = new THREE.Group();
-  root.name = 'playerAvatar';
+  root.name = own ? `avatar:${config.name}` : 'playerAvatar';
   root.add(scene);
   const poser = new ContractPoser(scene);
   const face = new FaceDriver(scene, () => meshes);
   const setFace = (w: Record<string, number>) => { face.expression = w; };
   return {
-    root, config: t.config, poser, setFace, face,
+    root, config, poser, setFace, face, dresser,
     walk: (w) => poser.walk(w),
     sit: (s) => { const p = new THREE.Vector3(); poser.sit(s, p); scene.position.copy(p); },
     tick: (dt) => {

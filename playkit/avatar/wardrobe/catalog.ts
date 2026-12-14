@@ -143,6 +143,10 @@ export const GARMENTS: GarmentItem[] = [
   g('cargo-black', 'Black cargo pants', 'cargo', '#1d1e20', 'canvas', 'Male character turnaround'),
   g('jk-tactical', 'Olive tactical jacket', 'jacket', '#3b4230', 'canvas', 'Male character turnaround'),
   g('softshell-charcoal', 'Charcoal softshell jacket', 'zipJacket', '#2c2e32', 'plain', 'Female character turnaround'),
+  // Rhea Castellanos, the Apex Race Day anchor (docs/apex-elohim/anchor/rhea-turnaround-sheet.jpg): the anchor-desk look
+  g('blazer-anchor', 'Apex Race Day blazer', 'blazer', '#3a3e48', 'plain', 'Rhea Castellanos turnaround', { roughness: 0.78 }),
+  g('shell-cream', 'Cream knit shell', 'tank', '#e4d8bf', 'knit', 'Rhea Castellanos turnaround'),
+  g('trousers-anchor', 'Charcoal suit trousers', 'trousers', '#2b2f38', 'tweed', 'Rhea Castellanos turnaround', { color2: '#24272e' }),
   g('blouse-rust', 'Rust linen blouse', 'blouse', '#a9532f', 'canvas', 'Female character turnaround'),
   g('trousers-charcoal', 'Charcoal tapered trousers', 'trousers', '#3a3b3f', 'tweed', 'Female character turnaround', { color2: '#2a2b2e' }),
   g('trousers-black', 'Black suit trousers', 'trousers', '#1b1b1e', 'plain', 'Female architect turnaround'),
@@ -296,6 +300,8 @@ export const LOOKS: Look[] = [
   L('weekend-dad', 'Cargo shorts', 'Male character turnaround views (NPC male 05)', 'Coach', { blendA: 0.02, blendB: 0.03, blendC: 0.95, sex: 1, age: 38, mass: 0.8 }, '#e0b195', { top: 'polo-navy', bottom: 'shorts-cargo', feet: 'trainer-grey', hair: 'crew', hairColor: '#4a3322', beard: 'boxed', gear: ['watch-black'] }),
   L('suit', 'Suit', 'Turnaround views of man in suit', 'Lawyer', { blendA: 0.9, blendB: 0.05, blendC: 0.05, sex: 1, age: 33, muscle: 0.6 }, '#6b4028', { top: 'shirt-white', outer: 'blazer-black', bottom: 'trousers-black', feet: 'loafer-black', hair: 'buzz', hairColor: '#15110e', beard: 'boxed', gear: ['watch-steel'] }),
   L('counsel', 'Grey suit', 'Woman in business attire turnaround', 'Executive', { blendA: 0.02, blendB: 0.03, blendC: 0.95, sex: 0, age: 45 }, '#e3b79a', { top: 'blouse-linen', outer: 'blazer-grey', bottom: 'trousers-charcoal', feet: 'heel-black', hair: 'lowbun', hairColor: '#5a3b24' }, '#4a6a52'),
+  // the Apex Race Day anchor (a virtual presenter; docs/apex-elohim/broadcast-intro-anchor.md): head fitted + textured from her sheet + portrait (lookHeads.json)
+  L('rhea', 'Race-day anchor', 'Rhea Castellanos turnaround', 'TV anchor', { blendA: 0.15, blendB: 0.1, blendC: 0.75, sex: 0, age: 35, muscle: 0.55, mass: 0.45, height: 0.55 }, '#b47a58', { top: 'shell-cream', outer: 'blazer-anchor', bottom: 'trousers-anchor', feet: 'heel-black', hair: 'halfUpWaves', hairColor: '#3a281c', brows: 'thin', gear: ['earrings-gold'] }, '#2e1c12'),
 ];
 
 export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));

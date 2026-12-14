@@ -4290,6 +4290,7 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
   if (wantDof) {
     if (replay.active) o = { dofStrength: 0.3, dofFarStart: Math.max(14, camToCar * 1.9 + 6), dofNear: Math.max(0, camToCar * 0.35), dofNearStrength: 0.5, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };
     else if (cineOn) o = { dofStrength: 0.3, dofFarStart: 140, dofNear: 0, dofNearStrength: 0, dofMaxPx: 4 };
+    else if (bIntro?.focus) o = { dofStrength: 0.42, dofFarStart: bIntro.focus * 2.2 + 2, dofNear: 0, dofNearStrength: 0, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };   // broadcast intro: the anchor sharp, the track soft behind her
     else if (driving && (view === 3 || view === 4)) o = { dofStrength: 0.08, dofFarStart: 260, dofNear: 1.35, dofNearStrength: 0.5, dofMaxPx: 3 };
     else if (driving) o = { dofStrength: 0.16 + 0.06 * fx, dofFarStart: 75 - 20 * fx, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
     else o = { dofStrength: 0.12, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
@@ -9380,6 +9381,8 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
           duck: (on) => { if (driving) setMusicDuck(on ? 0.35 : 1.0); },
           compile: (o) => { if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(o, camera, scene)?.catch(() => undefined); },
           store,
+          circuitId: id,                                                  // the anchor's circuit-specific recorded lines
+          audio: () => { const ctx = gameAudio.context, dest = gameAudio.sfxOut; return ctx && dest ? { ctx, dest } : null; },   // her recorded voice, through the game's mix
         });
         driveIntro = null;                                                // the fly-in waits for the show's hand-off
       } catch (e) { console.warn('[apex] broadcast intro failed; using the fly-in', e); bIntro = null; }

@@ -298,7 +298,7 @@ export class AvatarDresser {
       // the real hair system (Argilla strand cards, locs, braids, spring ponytails) where it covers the style, over a
       // short scalp shell; the shell-only styles (crops, fades, afros) come from hair.ts
       const painted = this.paintedHair === style.id;                       // the scalp's hair is in the head's own picture
-      const argilla = !painted && argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
+      const argilla = (!painted || style.overPhoto) && argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
       const shape = this.hairShape && this.hairShape.hair === style.id ? decodeHairShape(this.hairShape) : null;
       const plan = headRefineOf(this.body.geometry);
       if (shape && plan) spreadToAppended(plan, (v) => shape.get(v), (x, y) => (x + y) / 2, (v, x) => { if (!shape.has(v)) shape.set(v, x); });

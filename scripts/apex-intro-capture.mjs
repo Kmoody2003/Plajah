@@ -36,11 +36,24 @@ const startRace = async (intro) => {
   await page.evaluate((q) => { const u = new URL(location.href); u.searchParams.set('intro', q); history.replaceState(null, '', u); }, intro);
   await page.evaluate((b) => { window.regionViewer.wx.setWeather('partly', true, true); window.apexOpenBrief(b); }, BRIEF);
   await page.waitForTimeout(20000);
+  if (process.env.ANCHOR_OFF) await page.evaluate(() => { window.__apexAnchorOff = true; });   // the show without the anchor on set (a bisect)
   log('pressing START, intro =', intro);
   await page.evaluate(() => document.getElementById('briefGo').click());
   await page.waitForFunction(() => !!window.regionViewer.drive(), null, {timeout: 600000, polling: 500});
   log('race started');
+  if (process.env.PROFILE) void profileStall(+process.env.PROFILE || 60);
 };
+// PROFILE=<s>: a CPU profile of the main thread from race start, its top self-time functions logged (where a stall after START comes from)
+async function profileStall(sec) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 2000}); await cdp.send('Profiler.start');
+  await new Promise((r) => setTimeout(r, sec * 1000));
+  const {profile} = await cdp.send('Profiler.stop');
+  fs.writeFileSync(path.join(out, 'stall.cpuprofile'), JSON.stringify(profile));
+  const self = new Map(), dt = profile.timeDeltas, byId = new Map(profile.nodes.map((n) => [n.id, n]));
+  profile.samples.forEach((id, i) => { const f = byId.get(id).callFrame; const k = `${f.functionName || '(anon)'} ${f.url.split('/').pop()}:${f.lineNumber + 1}:${f.columnNumber + 1}`; self.set(k, (self.get(k) ?? 0) + (dt[i] ?? 0)); });
+  for (const [k, us] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 25)) log('profile', (us / 1000).toFixed(0), 'ms', k);
+}
 // the player's path: open the circuit's briefing (it starts compiling the drive view), wait as a player would, press START
 const BRIEFS = {ironport_grand_circuit: 'city', great_lakes_cliff_raceway: 'cliff', pinewood_rally_stage: 'rally', ironworks_industrial_circuit: 'ind', civic_riverfront_circuit: 'civ', harbor_district_circuit: 'harb', superior_range_circuit: 'superior', escarpment_circuit: 'escarpment'};
 let BRIEF = BRIEFS[CIRCUIT];
@@ -61,7 +74,7 @@ await page.evaluate(() => { window.postMessage({type: 'plajah.tutorial.skip'}, '
 await page.getByRole('button', {name: 'Skip'}).click({timeout: 1500}).catch(() => {});
 
 const shots = [], timeline = [];
-let last = '', n = 0, shotFor = '';
+let last = '', n = 0, shotFor = ''; let lastClip = null, lastBurst = 0, burstN = 0;
 const out = path.join(OUT, `${circuit}-${fmt}`); fs.mkdirSync(out, {recursive: true});
 const t0 = Date.now();
 while (Date.now() - t0 < 180000) {
@@ -69,6 +82,16 @@ while (Date.now() - t0 < 180000) {
   if (!st) { log('intro not running'); break; }
   if (st.phase === 'flyin') break;
   const key = `${st.beat}:${st.fillerIndex}`;
+  // the anchor (ANCHOR=1): her clip starts against the beats, and a burst of frames while she is on camera (the wind, the lips)
+  if (process.env.ANCHOR) {
+    const an = await page.evaluate(() => window.__apexAnchor?.() ?? null);
+    if (an && an.clip && an.clip !== lastClip) { lastClip = an.clip; timeline.push({at: +((Date.now() - t0) / 1000).toFixed(1), clip: an.clip, clipT: an.clipT, beat: st.beat, beatT: +st.beatT.toFixed(2), audio: an.audio}); log('clip', an.clip, 'at beat', st.beat, st.beatT.toFixed(2), 'audio', an.audio); }
+    if (an?.onCamera && Date.now() - lastBurst > 450 && burstN < 40) {
+      lastBurst = Date.now(); burstN++;
+      const f = path.join(out, `anchor-${String(burstN).padStart(2, '0')}-${st.beat}-${an.clip ?? 'quiet'}-L${(an.level * 100).toFixed(0)}.png`);
+      await page.screenshot({path: f, timeout: 150000}); shots.push(path.basename(f));
+    }
+  }
   if (key !== last) { last = key; timeline.push({at: +((Date.now() - t0) / 1000).toFixed(1), beat: st.beat, ready: st.ready}); log('beat', key, 'ready', st.ready); }
   if (shotFor !== key && (st.beatU >= 0.45 || (st.beat === 'clouds' && st.beatT > 0.3))) {
     shotFor = key;
