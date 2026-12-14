@@ -28,6 +28,8 @@ export interface IntroDeps {
   duck?(on: boolean): void;
   /** compile an object's shaders in the background before it is first drawn */
   compile?(o: THREE.Object3D): void;
+  /** the camera the race was started from (the briefing's view): the show opens there, on a view whose shaders the briefing already compiled */
+  entry?: { pos: THREE.Vector3; look: THREE.Vector3; fov: number };
   seed?: number;
   store?: Pick<Storage, 'getItem' | 'setItem'> | null;
 }
@@ -242,6 +244,16 @@ export class BroadcastIntro {
     if (cam.fov !== fov || cam.near !== near || cam.far !== far) { cam.fov = fov; cam.near = near; cam.far = far; cam.updateProjectionMatrix(); }
   }
 
+  /** the opening: from the briefing camera, a slow orbit and push-in around what it was looking at (no cut from the briefing) */
+  private opening(u: number, cut: boolean, offset = 0): void {
+    const e = this.d.entry;
+    if (!e || e.pos.distanceTo(e.look) < 60) { this.aerial(u, cut, this.player.yaw + Math.PI * 1.15, 1); return; }
+    const dx = e.pos.x - e.look.x, dz = e.pos.z - e.look.z, R0 = Math.hypot(dx, dz), H0 = e.pos.y - e.look.y, a0 = Math.atan2(dx, dz);
+    const k = ease(u), a = a0 + offset + k * 0.26, R = R0 * (1 - 0.14 * k), H = H0 * (1 - 0.16 * k);
+    const pos = new THREE.Vector3(e.look.x + Math.sin(a) * R, e.look.y + H, e.look.z + Math.cos(a) * R);
+    this.shoot(pos, e.look.clone(), e.fov + (44 - e.fov) * k, 2, 40000, cut);
+  }
+
   private aerial(u: number, cut: boolean, angle0: number, rScale: number): void {
     const R = clamp(this.extent * 0.95 * rScale, 320, 2600), H = clamp(this.extent * 0.42 * rScale, 150, 1100);
     const a = angle0 + u * 0.32;
@@ -287,7 +299,10 @@ export class BroadcastIntro {
       const pos = new THREE.Vector3(p.x - this.fwd.x * 22 + this.right.x * 6, p.y + 10 + ease(u) * 16, p.z - this.fwd.z * 22 + this.right.z * 6);
       const front = this.d.grid[0].pos;
       this.shoot(pos, new THREE.Vector3(front.x + this.fwd.x * 40, front.y, front.z + this.fwd.z * 40), 46, 1, 20000, cut);
-    } else if (k === 1) this.aerial(u, cut, this.player.yaw + Math.PI * 0.75, 0.62);
+    } else if (k === 1) {                                                 // back up to the briefing's view, from a little further round
+      const e = this.d.entry;
+      if (e) this.opening(u, cut, -0.45); else this.aerial(u, cut, this.player.yaw + Math.PI * 0.75, 0.62);
+    }
     else this.trackDolly(u, cut, 380, 300, -1, 2.2);                        // trackside on the run to turn one, looking up the road
   }
 
@@ -383,7 +398,7 @@ export class BroadcastIntro {
     if (cut && st.beat === 'garage') this.garage?.setDoor(true);
     let current = '';
     switch (st.beat) {
-      case 'open': this.aerial(st.beatU, cut, this.player.yaw + Math.PI * 1.15, 1); break;
+      case 'open': this.opening(st.beatU, cut); break;
       case 'track': this.trackDolly(st.beatU, cut, 60, 260, 1, 4.5); break;
       case 'lineup': current = this.lineup(st.beatU, cut); break;
       case 'hero': this.hero(st.beatU, cut); break;

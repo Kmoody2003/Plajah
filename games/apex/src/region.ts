@@ -8638,7 +8638,8 @@ interface DriveIntroDrone {
 }
 let driveIntro: DriveIntroDrone | null = null;
 // ---------- broadcast intro (src/broadcast/): a race opens on a news or radio show that runs while the race loads, then drops out of the clouds into the fly-in ----------
-const INTRO_Q = new URLSearchParams(location.search).get('intro');        // ?intro=off | festival | circuit (forces the format) | skip (seen: skippable)
+/** ?intro=off | festival | circuit (forces the format) | skip (marks it seen: skippable); read at each race start */
+const introQ = (): string | null => new URLSearchParams(location.search).get('intro');
 let bIntro: BroadcastIntro | null = null;                                 // on air: owns the camera
 let bIntroOut: BroadcastIntro | null = null;                              // handed off: its clouds part over the fly-in
 let introFormatNext: IntroFormat | null = null;                           // set by festival / venue events before startDrive
@@ -8668,6 +8669,7 @@ function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near:
   s.lock = Math.max(s.lock, dur + 1.8);
 }
 function endBroadcastIntro(): void { bIntro?.dispose(); bIntro = null; bIntroOut?.dispose(); bIntroOut = null; }
+(window as unknown as { apexOpenBrief: (id: string) => void }).apexOpenBrief = (id) => openBrief(id);   // capture scripts: the player's START path (briefing, warm-up, START)
 (window as unknown as { apexIntro: () => unknown }).apexIntro = () => (bIntro ? { ...bIntro.timeline.state, ready: introRaceReady() } : bIntroOut ? { phase: 'flyin' } : null);   // capture scripts / console
 /** a car number that stays with the driver's name */
 function carNumberFor(name: string): number { let h = 7; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 2 + (h % 98); }
@@ -9144,6 +9146,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   // broadcast intro: a race with a field opens on the show instead of the fly-in; the fly-in starts from the show's clouds when the race is ready
   endBroadcastIntro();
   {
+    const INTRO_Q = introQ();
     const fmt: IntroFormat = INTRO_Q === 'festival' || INTRO_Q === 'circuit' ? INTRO_Q : introFormatNext ?? 'circuit';
     introFormatNext = null;
     const evBrief = introEventNext;
@@ -9175,6 +9178,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
             player: { name: me, car: myCar, slot, carNumber: carNumberFor(me) }, weather: wxNow ? wxNow.label.toLowerCase() : null,
           },
           ready: introRaceReady,
+          entry: { pos: entryFromPos.clone(), look: entryFromLook.clone(), fov: entryFromFov },
           voice: () => (document.getElementById('tHostVoice') as HTMLInputElement | null)?.checked ?? false,
           duck: (on) => { if (driving) setMusicDuck(on ? 0.35 : 1.0); },
           compile: (o) => { if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(o, camera, scene)?.catch(() => undefined); },

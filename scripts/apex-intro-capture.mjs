@@ -5,7 +5,8 @@ import {chromium} from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const out = path.resolve(process.argv[2] || 'D:/plajah-tmp/apex-intro/run'); fs.mkdirSync(out, {recursive: true});
+const OUT = path.resolve(process.argv[2] || 'D:/plajah-tmp/apex-intro/run'); fs.mkdirSync(OUT, {recursive: true});
+const out = OUT;
 const CIRCUIT = process.argv[3] || 'ironport_grand_circuit', FORMAT = process.argv[4] || 'circuit', TIER = process.argv[5] || 'high';
 const BASE = process.env.APEX_URL || 'http://127.0.0.1:4342/games/apex/play';
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -14,9 +15,11 @@ const browser = await chromium.launch({
   args: ['--enable-unsafe-webgpu', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--force_high_performance_gpu', '--use-webgpu-power-preference=default-high-performance',
     '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
 });
-const page = await browser.newPage({viewport: {width: 1600, height: 900}});
+const [VW, VH] = (process.env.VIEW || '1600x900').split('x').map(Number);
+const page = await browser.newPage({viewport: {width: VW, height: VH}});
 const errors = []; page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
 page.on('console', (m) => { const t = m.text(); if (m.type() === 'error' || t.includes('[apex intro]') || t.includes('broadcast intro')) errors.push(t.slice(0, 300)); });
+page.on('console', (m) => { const t = m.text(); if (/\[apex|compiled|warm|intro/i.test(t)) log('console', t.slice(0, 200)); });
 await page.goto(`${BASE}/region.html?renderer=webgpu&telemetry=off&tier=${TIER}&intro=${FORMAT}`, {timeout: 180000});
 await page.waitForFunction(() => window.regionViewer, null, {timeout: 600000, polling: 1000});
 await page.evaluate(() => { window.govOff = true; });
@@ -26,13 +29,40 @@ log('splash lifted');
 await page.waitForTimeout(6000);
 const renderer = await page.evaluate(() => (window.regionViewer.renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgl2'));
 log('renderer', renderer, 'circuit', CIRCUIT, 'format', FORMAT);
-await page.evaluate((id) => { window.regionViewer.wx.setWeather('partly', true, true); window.regionViewer.startDrive(id); }, CIRCUIT);
+// heartbeat: is the page's main thread answering? (a blocked page is a hang, not a slow frame)
+let hbOn = true;
+void (async () => { while (hbOn) { const t = Date.now(); const ok = await Promise.race([page.evaluate(() => 1).then(() => true).catch(() => false), new Promise((r) => setTimeout(() => r(false), 4000))]); if (!ok) log('heartbeat BLOCKED >4 s'); await new Promise((r) => setTimeout(r, 5000)); } })();
+const startRace = async (intro) => {
+  await page.evaluate((q) => { const u = new URL(location.href); u.searchParams.set('intro', q); history.replaceState(null, '', u); }, intro);
+  await page.evaluate((b) => { window.regionViewer.wx.setWeather('partly', true, true); window.apexOpenBrief(b); }, BRIEF);
+  await page.waitForTimeout(20000);
+  log('pressing START, intro =', intro);
+  await page.evaluate(() => document.getElementById('briefGo').click());
+  await page.waitForFunction(() => !!window.regionViewer.drive(), null, {timeout: 600000, polling: 500});
+  log('race started');
+};
+// the player's path: open the circuit's briefing (it starts compiling the drive view), wait as a player would, press START
+const BRIEFS = {ironport_grand_circuit: 'city', great_lakes_cliff_raceway: 'cliff', pinewood_rally_stage: 'rally', ironworks_industrial_circuit: 'ind', civic_riverfront_circuit: 'civ', harbor_district_circuit: 'harb', superior_range_circuit: 'superior', escarpment_circuit: 'escarpment'};
+let BRIEF = BRIEFS[CIRCUIT];
+if (process.env.AB) {                                                   // baseline on the same boot: the race with no show, START to GO
+  const ta = Date.now();
+  await startRace('off');
+  await page.waitForFunction(() => { const d = window.regionViewer.drive(); return d && d.lock <= 0; }, null, {timeout: 900000, polling: 250}).catch(() => log('A: never reached GO'));
+  log('A (intro off): START to GO', ((Date.now() - ta) / 1000 - 20).toFixed(1), 's');
+  await page.screenshot({path: path.join(out, '00-baseline-go.png'), timeout: 150000}).catch(() => {});
+  await page.evaluate(() => window.regionViewer.stopDrive()); await page.waitForTimeout(5000);
+}
+async function captureRace(circuit, fmt) {
+BRIEF = BRIEFS[circuit];
+const tb = Date.now();
+await startRace(fmt);
 await page.waitForTimeout(600);
 await page.evaluate(() => { window.postMessage({type: 'plajah.tutorial.skip'}, '*'); window.plajahPlaythrough?.skip?.(); });
 await page.getByRole('button', {name: 'Skip'}).click({timeout: 1500}).catch(() => {});
 
 const shots = [], timeline = [];
 let last = '', n = 0, shotFor = '';
+const out = path.join(OUT, `${circuit}-${fmt}`); fs.mkdirSync(out, {recursive: true});
 const t0 = Date.now();
 while (Date.now() - t0 < 180000) {
   const st = await page.evaluate(() => window.apexIntro?.());
@@ -54,7 +84,13 @@ for (const [ms, name] of [[350, 'flyin-clouds'], [1500, 'flyin-mid'], [2600, 'fl
 }
 await page.waitForFunction(() => { const el = document.getElementById('raceCount'); return el && el.style.display !== 'none' && /^[123]$/.test(el.textContent || ''); }, null, {timeout: 30000, polling: 50}).catch(() => log('no countdown seen'));
 { const f = path.join(out, `${String(++n).padStart(2, '0')}-countdown.png`); { const ts = Date.now(); await page.screenshot({path: f, timeout: 150000}); log("shot", path.basename(f), Date.now() - ts, "ms"); } shots.push(path.basename(f)); }
+log('B (intro on): START to countdown', ((Date.now() - tb) / 1000 - 20).toFixed(1), 's');
 const total = +((Date.now() - t0) / 1000).toFixed(1);
-fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify({circuit: CIRCUIT, format: FORMAT, tier: TIER, renderer, totalSec: total, timeline, shots, errors: errors.slice(0, 30)}, null, 2));
+fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify({circuit, format: fmt, tier: TIER, renderer, totalSec: total, timeline, shots, errors: errors.slice(0, 30)}, null, 2));
 log('done', total, 's', shots.length, 'shots', errors.length, 'errors');
+await page.evaluate(() => window.regionViewer.stopDrive()); await page.waitForTimeout(8000);
+}
+const RACES = (process.env.RACES || `${CIRCUIT}:${FORMAT}`).split(',').map((r) => r.split(':'));
+for (const [c, f] of RACES) await captureRace(c, f);
+hbOn = false;
 await browser.close();
