@@ -102,9 +102,9 @@ function kindOf(rig: OpusRigId): { kind: SeatKind; role: PlaykitMusicianRole } |
     case 'jzCornet': case 'jzTrumpet': case 'jzHarmon': case 'jzTrumpets': return { kind: 'trumpet', role: 'trumpet' };
     case 'jzTrombone': case 'jzTrombones': return { kind: 'trombone', role: 'trombone' };
     case 'jzTuba': return { kind: 'tuba', role: 'tuba' };
-    case 'jzBass': return { kind: 'bass', role: 'bass' };
+    case 'jzBass': case 'jzElecBass': return { kind: 'bass', role: 'bass' };
     case 'jzPiano': return { kind: 'grand', role: 'piano' };
-    case 'jzUpright': return { kind: 'upright', role: 'piano' };
+    case 'jzUpright': case 'jzOrgan': case 'jzRhodes': case 'jzFeltPiano': return { kind: 'upright', role: 'piano' };
     case 'jzVibes': return { kind: 'vibes', role: 'percussion' };
     case 'jzGuitar': return { kind: 'guitar', role: 'harp' };
     case 'jzElecGuitar': return { kind: 'elecGuitar', role: 'harp' };
@@ -270,8 +270,10 @@ export class ClubCast {
   private shadowSeat: Seat | null = null;
   private shadowsOn = false;
   private sheetTex: THREE.CanvasTexture;
-  private nextSlot = 1;
+  private nextSlot = 0;
   private readonly slotOf = new Map<string, number>();
+  /** Photographic turntable-head hero look indices first (skipping slot 2 = Vesper), then remaining looks. */
+  private readonly lookOrder = [0, 1, 3, 4, 5, 6, 7, 8, 9, ...Array.from({ length: 24 }, (_, i) => i + 10)];
 
   constructor(private readonly mats: ClubMats) {
     this.group.name = 'ClubCast';
@@ -434,14 +436,16 @@ export class ClubCast {
       if (seat.av) continue;
       let slot = this.slotOf.get(seat.key);
       if (slot === undefined) {
-        slot = this.nextSlot++;
-        if (this.nextSlot === SINGER_LOOK_SLOT) this.nextSlot++;   // that face is the singer's: never in the band too
-        if (this.nextSlot > 33) this.nextSlot = 1;
+        slot = this.lookOrder[this.nextSlot % this.lookOrder.length];
+        this.nextSlot++;
         this.slotOf.set(seat.key, slot);
       }
       try {
+        // Give front-line & combo players the full hero Character Rig + Head Rig (spring hair & shadows);
+        // keep multi-player big-band back-row sections lean.
+        const isHero = seat.frontLine || !seat.section;
         const av = await createPlaykitMusicianAvatar({
-          rigId: seat.rig, role: seat.role, seated: seat.seated, slotIndex: slot, isHero: false,
+          rigId: seat.rig, role: seat.role, seated: seat.seated, slotIndex: slot, isHero,
           mats: this.mats, instrGeos: this.instrGeos,
         });
         if (!av) return; // the body kit could not load: the stand stays dressed with instruments
@@ -561,13 +565,23 @@ export class ClubCast {
     };
     posePlaykitMusician(av, frame);
 
-    // jazz overrides on top of the Opus poses (re-IK the arms onto the jazz instruments)
+    // jazz overrides on top of the Opus poses (re-IK the arms with clavicle engagement onto jazz instruments)
     const poser = av.poser;
     const rootPos = av.avatarScene.position;
     const ik = (side: 'left' | 'right', target: THREE.Vector3, pole: THREE.Vector3) => {
       tmpC.copy(target).sub(rootPos);
+      poser.engageClavicle(side, tmpC);
       poser.ik(`${side}UpperArm`, `${side}LowerArm`, `${side}Hand`, tmpC, pole);
     };
+    // Live Head Rig gaze: musicians glance toward the active soloist or out toward the club room
+    const focusHead = f?.focusRig && f.focusRig !== seat.rig ? this.headOf(f.focusRig) : null;
+    if (focusHead) {
+      av.gazeTarget.copy(focusHead);
+      av.face.lookAt = av.gazeTarget;
+    } else {
+      av.gazeTarget.set(seat.x * 0.4, seat.y + 1.35, seat.z + 3.2);
+      av.face.lookAt = av.gazeTarget;
+    }
     const headLocal = poser.pos('head', tmpA).add(rootPos);
     const mouthY = headLocal.y + 0.025, mouthZ = headLocal.z + 0.13;
 

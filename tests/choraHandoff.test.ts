@@ -184,12 +184,16 @@ test('KLASMA growls air with their stereo stage on (sub kept mono); 808 subs sta
   assert.equal(params['3369'], 140);
 });
 
-test('Blue Lantern 8.9: every stop’s bassist is the physical upright (BANDSTAND piece 7)', () => {
+test('Blue Lantern 8.9: every acoustic stop’s bassist is the physical upright (BANDSTAND piece 7) and electric stops use GRAVIS', () => {
   assert.equal(BLUE_LANTERN_BASS.engine, 'upright');
   const rig = OPUS_RIGS.jzBass;
   assert.equal(rig.engine, 'bandstand');
   const params = new Map(rig.buildParams());
   assert.equal(params.get(BS.ENABLE), 1);
   assert.equal(params.get(BS.PIECE), 7, 'piece 7 = upright.rs modal string');
-  for (const st of Object.values(JAZZ_STYLES)) assert.ok(['jzBass', 'jzTuba'].includes(st.bass.rig), `${st.id} bass is ${st.bass.rig}`);
+  assert.equal(OPUS_RIGS.jzElecBass.engine, 'gravis');
+  for (const st of Object.values(JAZZ_STYLES)) {
+    const allowed = st.id === 'fusion' || st.id === 'modern-jazz' ? ['jzElecBass', 'jzBass'] : ['jzBass', 'jzTuba'];
+    assert.ok(allowed.includes(st.bass.rig), `${st.id} bass is ${st.bass.rig}`);
+  }
 });

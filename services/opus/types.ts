@@ -106,7 +106,11 @@ export type JazzRigId =
   | 'jzTom'
   | 'jzVibes'
   | 'jzSoprano'
-  | 'jzElecGuitar';
+  | 'jzElecGuitar'
+  | 'jzOrgan'
+  | 'jzRhodes'
+  | 'jzFeltPiano'
+  | 'jzElecBass';
 
 export type OpusArticulation =
   | 'legato'

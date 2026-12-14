@@ -14,17 +14,19 @@ import type { PulseSnareArchetype } from './pulseKit';
 
 export type SnareCharacter =
   | 'tight-909' | 'fat-808' | 'acoustic-crack' | 'garage-rim' | 'trap-snap'
-  | 'dubstep-stomp' | 'breakbeat-dusty' | 'techno-metal' | 'anthem-big' | 'house-soft';
+  | 'dubstep-stomp' | 'breakbeat-dusty' | 'techno-metal' | 'anthem-big' | 'house-soft'
+  | 'gated-80s';
 
 export const SNARE_CHARACTERS: readonly SnareCharacter[] = [
   'tight-909', 'fat-808', 'acoustic-crack', 'garage-rim', 'trap-snap',
   'dubstep-stomp', 'breakbeat-dusty', 'techno-metal', 'anthem-big', 'house-soft',
+  'gated-80s',
 ];
 
 const ALLOWED: Record<PulseSnareArchetype, SnareCharacter[]> = {
-  crack: ['tight-909', 'acoustic-crack', 'breakbeat-dusty', 'techno-metal', 'house-soft'],
+  crack: ['tight-909', 'acoustic-crack', 'breakbeat-dusty', 'techno-metal', 'house-soft', 'gated-80s'],
   tight: ['tight-909', 'garage-rim', 'techno-metal', 'breakbeat-dusty', 'house-soft'],
-  anthem: ['anthem-big', 'acoustic-crack', 'fat-808', 'tight-909'],
+  anthem: ['anthem-big', 'acoustic-crack', 'fat-808', 'tight-909', 'gated-80s'],
   garage: ['garage-rim', 'breakbeat-dusty', 'tight-909', 'house-soft'],
   dubstep: ['dubstep-stomp', 'acoustic-crack', 'anthem-big', 'trap-snap'],
   '808-snap': ['fat-808', 'trap-snap', 'garage-rim'],
@@ -48,7 +50,7 @@ interface Design {
   wireLo: number; wireHi: number; wirePeak: number; wireDecay: number; wireLevel: number;
   rim?: { hz: number; level: number };
   clap?: { bursts: number; spacing: number; level: number };
-  room?: { decay: number; level: number; hz: number };
+  room?: { decay: number; level: number; hz: number; gateSec?: number };
   ring?: { hz: number; level: number; decay: number };
   /** 0 = no clip, 1 = hard. */
   clip: number;
@@ -84,6 +86,11 @@ const DESIGNS: Record<SnareCharacter, Design> = {
   'house-soft': { shellHz: 220, modes: [[1, 1], [1.59, 0.45]], shellDecay: 0.09, shellLevel: 0.65, pitchDrop: 1.2, pitchSec: 0.01,
     wireLo: 1500, wireHi: 11000, wirePeak: 5200, wireDecay: 0.16, wireLevel: 0.6, rim: { hz: 1050, level: 0.25 },
     room: { decay: 0.3, level: 0.24, hz: 2400 }, clip: 0.08, width: 0.4 },
+  // Phil Collins / Prince / AMS RMX16 Nonlin2 1980s Gated Reverb Snare: punchy Linn shell + bright dense
+  // stereo room that sustains full-level for 250 ms, then slams shut via a hard noise gate!
+  'gated-80s': { shellHz: 184, modes: [[1, 1], [1.59, 0.62], [2.14, 0.36]], shellDecay: 0.15, shellLevel: 0.96, pitchDrop: 1.45, pitchSec: 0.014,
+    wireLo: 1400, wireHi: 12500, wirePeak: 4600, wireDecay: 0.23, wireLevel: 0.84, clap: { bursts: 2, spacing: 0.010, level: 0.32 },
+    room: { decay: 1.25, level: 0.58, hz: 2600, gateSec: 0.25 }, clip: 0.22, width: 0.85 },
 };
 
 /** Seeded white noise (deterministic: the same snare renders the same on every device). */
@@ -205,15 +212,28 @@ export function renderSnareCharacter(
     }
   }
   if (d.room && !small) {
-    // A short diffuse tail: two decorrelated noise takes, darker than the wires, behind the hit.
+    // A short diffuse tail (or a hard-gated 1980s AMS RMX16 nonlinear plate when `gateSec` is set!).
+    const gate = d.room.gateSec;
+    const dur = gate ? gate + 0.04 : d.room.decay + 0.1;
     for (const [pan, seed, delay] of [[-d.width, 0x900d, 0.006], [d.width, 0x0dd5, 0.011]] as const) {
-      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, seed, d.room.decay + 0.1);
-      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = d.room.hz; bp.Q.value = 0.6;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 6500;
-      const g = env(ctx, t0 + delay, d.room.level * lvl * 0.5, d.room.decay, 0.004);
+      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, seed, dur);
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = d.room.hz; bp.Q.value = gate ? 0.5 : 0.6;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = gate ? 8200 : 6500;
+      const g = ctx.createGain();
+      const lvlR = d.room.level * lvl * 0.5;
+      if (gate) {
+        g.gain.setValueAtTime(0, t0 + delay);
+        g.gain.linearRampToValueAtTime(lvlR, t0 + delay + 0.006);
+        g.gain.setValueAtTime(lvlR * 0.92, t0 + delay + gate - 0.014);
+        g.gain.linearRampToValueAtTime(0, t0 + delay + gate);
+      } else {
+        g.gain.setValueAtTime(0, t0 + delay);
+        g.gain.linearRampToValueAtTime(lvlR, t0 + delay + 0.004);
+        g.gain.setTargetAtTime(0, t0 + delay + 0.004, d.room.decay / 4.6);
+      }
       const p = ctx.createStereoPanner(); p.pan.value = pan;
       src.connect(bp).connect(lp).connect(g).connect(p).connect(out);
-      src.start(t0 + delay); src.stop(t0 + delay + d.room.decay + 0.08);
+      src.start(t0 + delay); src.stop(t0 + delay + dur);
     }
   }
 }

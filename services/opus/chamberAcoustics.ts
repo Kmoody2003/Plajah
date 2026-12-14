@@ -385,6 +385,8 @@ export interface ChamberAcousticsOptions {
   hallMix?: number;
   /** Enable subtle -78 dBFS hall room-air presence floor (default true). */
   roomAir?: boolean;
+  /** Gentle stereo-linked broadcast glue + TV loudness ceiling (8.9 Blue Lantern; off for 8.4 Opus). */
+  broadcastGlue?: boolean;
 }
 
 export class ChamberAcousticsEngine {
@@ -393,6 +395,7 @@ export class ChamberAcousticsEngine {
   private masterGain: number;
   private hallMix: number;
   private roomAirEnabled: boolean;
+  private broadcastGlue: boolean;
 
   // Reverb input conditioning
   private revHpL = new Biquad(); private revHpR = new Biquad();
@@ -436,6 +439,10 @@ export class ChamberAcousticsEngine {
   private limGain = 1.0;
   private limAttack: number;
   private limRelease: number;
+  // Optional warm analog-style stereo glue compressor for jazz broadcast matching (8.9 Blue Lantern)
+  private glueEnv = 0;
+  private glueAtk: number;
+  private glueRel: number;
 
   // Deterministic living concert hall air + respectful quiet audience presence state
   private noiseState = 0x51a7c93d;
@@ -462,6 +469,7 @@ export class ChamberAcousticsEngine {
     this.masterGain = opts.masterGain ?? 1.15;
     this.hallMix = opts.hallMix ?? 1.0;
     this.roomAirEnabled = opts.roomAir ?? true;
+    this.broadcastGlue = opts.broadcastGlue ?? false;
 
     let erPow2 = 1024;
     const erMin = Math.ceil(sr * 0.16) + 16;
@@ -493,6 +501,8 @@ export class ChamberAcousticsEngine {
     this.limPkBuf = new Float32Array(look);
     this.limAttack = 1 - Math.exp(-1 / (sr * 0.0014));
     this.limRelease = 1 - Math.exp(-1 / (sr * 0.20));
+    this.glueAtk = 1 - Math.exp(-1 / (sr * 0.018));
+    this.glueRel = 1 - Math.exp(-1 / (sr * 0.145));
     this.rustleNext = Math.round(sr * 2.2);
 
     this.applyVenueParameters();
@@ -510,7 +520,7 @@ export class ChamberAcousticsEngine {
   }
 
   setOptions(opts: { masterGain?: number; hallMix?: number; roomAir?: boolean }): void {
-    if (opts.masterGain !== undefined) this.masterGain = Math.max(0.2, Math.min(2.2, opts.masterGain));
+    if (opts.masterGain !== undefined) this.masterGain = Math.max(0.2, Math.min(6.0, opts.masterGain));
     if (opts.hallMix !== undefined) this.hallMix = Math.max(0.0, Math.min(1.6, opts.hallMix));
     if (opts.roomAir !== undefined) this.roomAirEnabled = opts.roomAir;
   }
@@ -608,7 +618,8 @@ export class ChamberAcousticsEngine {
     const damp = this.dampCoeff;
     const keep = 1 - damp;
     const modDepth = this.fdnModDepth;
-    const roomAir = this.roomAirEnabled ? this.venue.roomAirLevel : 0;
+    // Keep room-air noise floor calibrated regardless of master makeup gain
+    const roomAir = this.roomAirEnabled ? this.venue.roomAirLevel / Math.max(1, mGain / 1.15) : 0;
     const v = this.v;
     const h = this.h;
     const norm16 = 0.25; // 1 / sqrt(16) — exact orthogonal Walsh-Hadamard norm!
@@ -635,6 +646,8 @@ export class ChamberAcousticsEngine {
     for (let k = 0; k < limSize; k++) {
       if (limPkBuf[k] > winPeak) winPeak = limPkBuf[k];
     }
+
+    const useGlue = this.broadcastGlue;
 
     for (let n = 0; n < frames; n++) {
       if ((n & 15) === 0) {
@@ -783,7 +796,13 @@ export class ChamberAcousticsEngine {
       sL = this.airL.process(this.woodL.process(this.dcHpL.process(sL)));
       sR = this.airR.process(this.woodR.process(this.dcHpR.process(sR)));
 
-      // 6. C1-Continuous Zero-Overshoot 6 ms Lookahead True-Peak Limiter
+      if (useGlue) {
+        outL[n] = sL;
+        outR[n] = sR;
+        continue;
+      }
+
+      // 6. C1-Continuous Zero-Overshoot 6 ms Lookahead True-Peak Limiter (Opus 8.4 classical path)
       //    (ZERO discontinuous tanh cliff — slope = 1.000 across SOFT_KNEE, strictly <= -1.72 dBFS!)
       const delL = limBufL[li];
       const delR = limBufR[li];
@@ -826,6 +845,59 @@ export class ChamberAcousticsEngine {
       }
       outL[n] = fL;
       outR[n] = fR;
+    }
+
+    // Separate broadcast-glue + lookahead limiter pass for 8.9 Blue Lantern so the classical hot
+    // loop keeps zero extra branches or register pressure!
+    if (useGlue) {
+      const glueAtk = this.glueAtk;
+      const glueRel = this.glueRel;
+      let glueEnv = this.glueEnv;
+      const gCeil = 0.88;
+      const gSoft = 0.84;
+      const gSpan = 0.07; // max 0.91 (-0.82 dBFS)
+      for (let n = 0; n < frames; n++) {
+        let sL = outL[n];
+        let sR = outR[n];
+        const det = Math.sqrt(0.5 * (sL * sL + sR * sR));
+        glueEnv += (det - glueEnv) * (det > glueEnv ? glueAtk : glueRel);
+        let glueG = 1.48;
+        if (glueEnv > 0.16) glueG *= Math.pow(glueEnv / 0.16, -0.60);
+        sL *= glueG;
+        sR *= glueG;
+
+        const delL = limBufL[li];
+        const delR = limBufR[li];
+        const inPk = Math.abs(sL) > Math.abs(sR) ? Math.abs(sL) : Math.abs(sR);
+        const oldPk = limPkBuf[li];
+        limBufL[li] = sL;
+        limBufR[li] = sR;
+        limPkBuf[li] = inPk;
+        li++;
+        if (li >= limSize) li = 0;
+
+        if (inPk >= winPeak) {
+          winPeak = inPk;
+        } else if (oldPk >= winPeak && (n & 7) === 0) {
+          winPeak = 0;
+          for (let k = 0; k < limSize; k++) {
+            if (limPkBuf[k] > winPeak) winPeak = limPkBuf[k];
+          }
+        }
+
+        const targetG = winPeak > gCeil ? gCeil / winPeak : 1.0;
+        limGain += (targetG - limGain) * (targetG < limGain ? limAttack : limRelease);
+
+        let fL = delL * limGain;
+        let fR = delR * limGain;
+        if (fL > gSoft) fL = gSoft + gSpan * Math.tanh((fL - gSoft) / gSpan);
+        else if (fL < -gSoft) fL = -(gSoft + gSpan * Math.tanh((-fL - gSoft) / gSpan));
+        if (fR > gSoft) fR = gSoft + gSpan * Math.tanh((fR - gSoft) / gSpan);
+        else if (fR < -gSoft) fR = -(gSoft + gSpan * Math.tanh((-fR - gSoft) / gSpan));
+        outL[n] = fL;
+        outR[n] = fR;
+      }
+      this.glueEnv = glueEnv;
     }
 
     this.erIdx = eri;

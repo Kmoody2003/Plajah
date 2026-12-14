@@ -116,22 +116,15 @@ const CONCERT_ALLOWED_GEAR = new Set([
   'watch-black',
 ]);
 
-/** Live FACS/ARKit morph targets preserved on the body mesh after baking static body/likeness shapes. */
-const LIVE_FACE_MORPHS = new Set([
-  'eyeBlinkLeft', 'eyeBlinkRight',
-  'eyeWideLeft', 'eyeWideRight',
-  'eyeSquintLeft', 'eyeSquintRight',
-  'browInnerUp', 'browDownLeft', 'browDownRight',
-  'browOuterUpLeft', 'browOuterUpRight',
-  'cheekSquintLeft', 'cheekSquintRight',
-  'noseSneerLeft', 'noseSneerRight',
-  'mouthSmileLeft', 'mouthSmileRight',
-  'mouthFrownLeft', 'mouthFrownRight',
-  'mouthPressLeft', 'mouthPressRight',
-  'mouthPucker', 'mouthFunnel',
-  'mouthUpperUpLeft', 'mouthUpperUpRight',
-  'jawOpen',
-]);
+/**
+ * Static body/sculpt/likeness/soft morph prefixes baked into vertex positions on cast musicians.
+ * Every remaining channel (all 37 ARKit/FACS face channels + rigCorrectives) stays LIVE on the
+ * body mesh so every Blue Lantern and Opus musician wears the complete Plajah Head Rig!
+ */
+const STATIC_MORPH_PREFIX = /^(body_|sculpt_|soft_)/;
+function isStaticMorph(name: string): boolean {
+  return name === 'likeness' || STATIC_MORPH_PREFIX.test(name);
+}
 
 interface AvatarTemplate {
   scene: THREE.Group;
@@ -259,13 +252,14 @@ function bakeStaticMorphsAndSlimFace(mesh: THREE.Mesh, keepLiveFace: boolean): v
   const nextPosAttrs: THREE.BufferAttribute[] = [];
   const nextDict: Record<string, number> = {};
   const nextInf: number[] = [];
+  let bakedAny = false;
 
   for (const [name, idx] of Object.entries(dict)) {
     const attr = morphPos[idx];
     if (!attr) continue;
     const w = inf[idx] ?? 0;
 
-    if (keepLiveFace && LIVE_FACE_MORPHS.has(name)) {
+    if (keepLiveFace && !isStaticMorph(name)) {
       nextDict[name] = nextPosAttrs.length;
       nextPosAttrs.push(attr);
       nextInf.push(w);
@@ -275,20 +269,29 @@ function bakeStaticMorphsAndSlimFace(mesh: THREE.Mesh, keepLiveFace: boolean): v
       for (let i = 0; i < lim; i++) {
         posArr[i] += mArr[i] * w;
       }
+      bakedAny = true;
     }
   }
 
   posAttr.needsUpdate = true;
+  // Recompute smooth normals on baked garments so shaped jackets/trousers shade cleanly without T-pose facet seams
+  if (bakedAny && !keepLiveFace) {
+    g.computeVertexNormals();
+  }
   if (nextPosAttrs.length > 0) {
     g.morphAttributes.position = nextPosAttrs;
+    delete g.morphAttributes.normal;
     mesh.morphTargetDictionary = nextDict;
     mesh.morphTargetInfluences = nextInf;
   } else {
     delete g.morphAttributes.position;
+    delete g.morphAttributes.normal;
     mesh.morphTargetDictionary = undefined;
     mesh.morphTargetInfluences = undefined;
   }
   g.morphTargetsRelative = true;
+  g.boundingSphere = null;
+  g.boundingBox = null;
 }
 
 export interface PlaykitMusicianInstance {
@@ -434,11 +437,10 @@ export async function createPlaykitMusicianAvatar(opts: {
   dresser.hairShape = look.hairShape ?? null;
   dresser.paintedHair = look.head ? look.outfit.hair : null;
   dresser.staticShape = true;          // the shape is baked below (bakeStaticMorphsAndSlimFace)
+  dresser.enableSoftBody = false;      // skip unused soft-body jiggle morphs on seated/playing musicians
 
   const concertOutfit = opts.outfit ?? buildSymphonyConcertOutfit(look, opts.role, opts.slotIndex);
   dresser.apply(concertOutfit, look.skin, sliders);
-  // Seated orchestral players don't need soft-body jiggle morphs (frees 5+ morph channels per player!)
-  dresser.soft = null;
   if (!opts.isHero) {
     dresser.springs = null;
     dresser.cloth = null;
@@ -710,7 +712,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
   const mouthY = headP.y + 0.025;
   const mouthZ = headP.z + 0.13;
 
-  // 2. Role-Specific Instrument Mounting + Two-Bone Arm IK!
+  // 2. Role-Specific Instrument Mounting + Clavicle-Engaged Two-Bone Arm IK!
+  const solveArm = (side: 'left' | 'right', target: THREE.Vector3, pole: THREE.Vector3) => {
+    poser.engageClavicle(side, target);
+    poser.ik(`${side}UpperArm`, `${side}LowerArm`, `${side}Hand`, target, pole);
+  };
   let fingerCurlL = 0.55;
   let fingerCurlR = 0.55;
   const expr: Record<string, number> = {};
@@ -746,8 +752,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
 
     _poleL.set(0.35, -0.95, 0.15);
     _poleR.set(-0.72, -0.68, -0.10);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     poser.turn('head', Y_AXIS, 0.22);
     poser.turn('head', Z_AXIS, 0.14);
 
@@ -800,8 +806,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     }
     _poleL.set(0.75, -0.45, -0.15);
     _poleR.set(-0.78, -0.55, -0.15);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (f.active) {
       expr.browInnerUp = Math.min(0.42, f.energy * 0.42);
       expr.mouthPressLeft = expr.mouthPressRight = Math.min(0.25, f.energy * 0.22);
@@ -818,8 +824,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(rx, 0.815 - f.rightPress * 0.022, 0.34).sub(_rootPos);
     _poleL.set(0.55, -0.82, -0.25);
     _poleR.set(-0.55, -0.82, -0.25);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     fingerCurlL = 0.48 + f.leftPress * 0.32;
     fingerCurlR = 0.48 + f.rightPress * 0.32;
     if (f.active) {
@@ -841,8 +847,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     ).sub(_rootPos);
     _poleL.set(0.65, -0.70, -0.25);
     _poleR.set(-0.65, -0.70, -0.25);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
 
     if (av.rightHandProp) {
       const rh = poser.pos('rightHand', _tmpA).add(_rootPos);
@@ -869,12 +875,13 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.32, mouthY - 0.05 + breath, mouthZ + 0.03).sub(_rootPos);
     _poleL.set(0.45, -0.85, 0.10);
     _poleR.set(-0.70, -0.70, -0.10);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     poser.turn('head', Z_AXIS, -0.08);
     if (f.active) {
       expr.mouthPucker = 0.55;
       expr.mouthFunnel = 0.25;
+      expr.mouthRollLower = 0.28;
     }
   } else if (role === 'woodwind') {
     const isBassoon = av.rigId === 'bassoon' || av.rigId === 'contrabassoon';
@@ -887,11 +894,13 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(isBassoon ? -0.15 : -0.04, mouthY - 0.34 + breath, mouthZ + 0.22).sub(_rootPos);
     _poleL.set(0.65, -0.75, -0.10);
     _poleR.set(-0.65, -0.75, -0.10);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (f.active) {
       expr.mouthPucker = 0.48;
       expr.mouthPressLeft = expr.mouthPressRight = 0.38;
+      expr.mouthRollUpper = 0.22;
+      expr.mouthRollLower = 0.30;
     }
   } else if (role === 'trumpet') {
     const lift = f.active ? 0.03 + f.energy * 0.06 : 0;
@@ -903,11 +912,13 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.05, mouthY - 0.02 + lift * 0.5, mouthZ + 0.21).sub(_rootPos);
     _poleL.set(0.65, -0.70, -0.15);
     _poleR.set(-0.65, -0.70, -0.15);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (f.active) {
       expr.mouthPressLeft = expr.mouthPressRight = 0.65;
       expr.mouthPucker = 0.35;
+      expr.mouthRollUpper = 0.25;
+      expr.mouthRollLower = 0.25;
       face.exertion = Math.min(0.65, f.energy * 0.65);
     }
   } else if (role === 'horn') {
@@ -920,10 +931,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.20, mouthY - 0.24 + lift, mouthZ + 0.10).sub(_rootPos);
     _poleL.set(0.65, -0.70, -0.15);
     _poleR.set(-0.65, -0.75, -0.15);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (f.active) {
       expr.mouthPressLeft = expr.mouthPressRight = 0.55;
+      expr.mouthRollLower = 0.24;
       face.exertion = Math.min(0.5, f.energy * 0.5);
     }
   } else if (role === 'trombone') {
@@ -939,10 +951,11 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.04, mouthY - 0.04 + lift * 0.3, mouthZ + 0.24 + slideZ).sub(_rootPos);
     _poleL.set(0.65, -0.72, -0.15);
     _poleR.set(-0.65, -0.72, -0.15);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (f.active) {
       expr.mouthPressLeft = expr.mouthPressRight = 0.58;
+      expr.mouthRollUpper = 0.22;
       face.exertion = Math.min(0.55, f.energy * 0.55);
     }
   } else if (role === 'tuba') {
@@ -953,8 +966,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.12, chestP.y - 0.04, chestP.z + 0.30).sub(_rootPos);
     _poleL.set(0.70, -0.65, -0.15);
     _poleR.set(-0.70, -0.65, -0.15);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (f.active) {
       expr.mouthPucker = 0.42;
       face.exertion = Math.min(0.6, f.energy * 0.6);
@@ -967,8 +980,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.14, sweepY + 0.04, sweepZ).sub(_rootPos);
     _poleL.set(0.72, -0.58, -0.15);
     _poleR.set(-0.72, -0.58, -0.15);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     fingerCurlL = 0.35;
     fingerCurlR = 0.35;
   } else if (role === 'timpani' || role === 'percussion') {
@@ -976,8 +989,8 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.18, 1.06 + (1 - f.rightStrike) * 0.20, 0.42).sub(_rootPos);
     _poleL.set(0.65, -0.70, -0.20);
     _poleR.set(-0.65, -0.70, -0.20);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (av.leftHandProp) {
       av.leftHandProp.position.copy(poser.pos('leftHand', _tmpA).add(_rootPos));
       av.leftHandProp.rotation.set(0.28 + f.leftStrike * 0.55, 0.08, 0);
@@ -995,12 +1008,13 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     _handR.set(-0.14, 1.08 + lift, 0.30).sub(_rootPos);
     _poleL.set(0.65, -0.72, -0.15);
     _poleR.set(-0.65, -0.72, -0.15);
-    poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', _handL, _poleL);
-    poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', _handR, _poleR);
+    solveArm('left', _handL, _poleL);
+    solveArm('right', _handR, _poleR);
     if (f.active) {
       const sing = 0.25 + f.energy * 0.55;
       expr.jawOpen = sing * 0.72;
       expr.mouthFunnel = sing * 0.45;
+      expr.mouthLowerDownLeft = expr.mouthLowerDownRight = sing * 0.32;
       expr.browInnerUp = sing * 0.35;
     }
   }

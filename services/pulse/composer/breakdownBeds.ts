@@ -14,9 +14,18 @@
 // breakdown only. The listener's own section takes the beds that support a soloist.
 
 import { mulberry32, swungStepBeat, type PulseAutoPoint, type PulseDrumHit, type PulseNoteEvent, type PulseSectionKind } from '../algorithms';
-import { parseRomanToken, placePcInRange, voiceSmoothClubChord, type ResolvedChord } from '../harmony';
+import {
+  gospelBlueGrace,
+  gospelPassingChord,
+  parseRomanToken,
+  placePcInRange,
+  voiceGospelChoirSAT,
+  voiceSmoothClubChord,
+  type ResolvedChord,
+} from '../harmony';
 import { improvise, type Dialect } from '../../jazz/vocab';
 import type { Chord, ChordQuality } from '../../jazz/harmony';
+import { fitToChord } from './hookWriter';
 import type { BreakdownBed, SongIdentity } from './songIdentity';
 
 export interface BedSection {
@@ -84,6 +93,13 @@ export function applyBreakdownBeds(inp: BedInput): { bed: BreakdownBed; bars: nu
         const c = parseRomanToken(set[k % set.length], (inp.keyPc + 0) % 12, 2);
         if (c) chords[k] = c;
       }
+      // Keep held lead tones singing cleanly over the borrowed reharm chords.
+      for (const n of notes) {
+        if (n.seat !== 'lead' || !inSpan(n)) continue;
+        const barIdx = Math.floor(n.beat / 4) - sec.startBar;
+        const ch = chords[Math.max(0, Math.min(chords.length - 1, barIdx))];
+        if (ch) n.midi = fitToChord(n.midi, ch, n.len >= 0.5);
+      }
     }
 
     const out: PulseNoteEvent[] = [];
@@ -91,6 +107,7 @@ export function applyBreakdownBeds(inp: BedInput): { bed: BreakdownBed; bars: nu
     let prevKeys: number[] | undefined;
     let prevPad: number[] | undefined;
     let prevHarm: number[] | undefined;
+    let prevChoirTop: number | undefined;
     const units = Math.ceil(sec.bars / 4);
 
     for (let k = 0; k < sec.bars; k++) {
@@ -102,7 +119,10 @@ export function applyBreakdownBeds(inp: BedInput): { bed: BreakdownBed; bars: nu
       const u = Math.floor(k / 4);
       const lastUnit = u === units - 1 && units > 1;
       const grow = units <= 1 ? k / Math.max(1, sec.bars - 1) : u / (units - 1);
-      const keysV = voiceSmoothClubChord(ch, 60, prevKeys, { voices: 4, spread: true });
+      const keysV = voiceSmoothClubChord(ch, 60, prevKeys, {
+        voices: 4,
+        voicingStyle: bed === 'gospel' ? 'gospel-drop2' : bed === 'underwater-40' ? 'rootless-A' : 'spread',
+      });
       prevKeys = keysV;
       const padV = voiceSmoothClubChord(ch, 56, prevPad, { voices: 4, spread: true });
       prevPad = padV;
@@ -189,14 +209,90 @@ export function applyBreakdownBeds(inp: BedInput): { bed: BreakdownBed; bars: nu
           break;
         }
         case 'gospel': {
-          // Church chords: the chord on 1, pumps on the &s, a passing dominant into the next chord on 4.
-          const v = keysV;
-          rolled(keysSeat, v, 0.62, 0, 1.4);
-          for (const s of [6, 10]) v.slice(-3).forEach((m) => out.push({ beat: t + swungStepBeat(s, inp.swing), seat: keysSeat, midi: m, vel: clampVel(0.42 * soloVel), len: 0.36 }));
-          const dom = voiceSmoothClubChord({ ...nextCh, rootPc: (nextCh.rootPc + 7) % 12, bassPc: (nextCh.rootPc + 7) % 12, pcs: [0, 4, 7, 10].map((i) => (nextCh.rootPc + 7 + i) % 12) }, 60, v, { voices: 4 });
-          dom.forEach((m) => out.push({ beat: t + 3, seat: keysSeat, midi: m, vel: clampVel(0.5 * soloVel), len: 0.9 }));
-          pad(0.36);
-          out.push({ beat: t, seat: 'bass', midi: root, vel: 0.56, len: 2.6 }, { beat: t + 3, seat: 'bass', midi: placePcInRange((nextCh.rootPc + 7) % 12, 33, 44), vel: 0.48, len: 0.9 });
+          // 4-Stage Church Arc (Volume 2 Gospel Deep Dive):
+          //   Unit 0 (Talk Music): warm rolled Gospel Drop-2 chords + blue-3rd grace flick + soft B3 cushion
+          //   Unit 1 (Sanctuary Walk-Up): chromatic passing dim7 (#iv°7) / tritone sub on beat 4 + bass walk
+          //   Unit 2 (Choir Bloom & Leslie Fast): 3-part close-harmony SAT choir pad + rhythmic 8th pump
+          //   Unit 3 (Stairway Modulation Climax): +1 semitone lift into the build/drop (except final 2 bars returning home)
+          const liftSemi = !withSolo && units >= 3 && lastUnit && k < sec.bars - 2 ? 1 : 0;
+          if (liftSemi > 0) {
+            // Transpose the lead alongside the choir & B3 so the entire church ascends the stairway together!
+            for (const n of notes) {
+              if (n.seat === 'lead' && n.beat >= t - 0.01 && n.beat < t + 4 - 0.01) n.midi += liftSemi;
+            }
+          }
+          const v = keysV.map((m) => m + liftSemi);
+          const curBass = root + liftSemi;
+          // Blue-3rd grace note flick (b3 -> 3) right before beat 1 on major/dominant chords!
+          const grace = gospelBlueGrace(ch, keysV);
+          if (grace !== null && k % 2 === 0) {
+            out.push({ beat: Math.max(b0, t - 0.08), seat: keysSeat, midi: grace + liftSemi, vel: clampVel(0.42 * soloVel), len: 0.08 });
+          }
+          rolled(keysSeat, v, 0.56 + 0.16 * grow, 0, u === 0 ? 3.5 : 1.5);
+          if (u >= 1) {
+            // Rhythmic Gospel 8th pump & syncopated church stabs on & of 2 and & of 3
+            const pumpSteps = u >= 2 ? [4, 6, 8, 10] : [6, 10];
+            for (const s of pumpSteps) {
+              v.slice(-3).forEach((m) => out.push({ beat: t + swungStepBeat(s, inp.swing), seat: keysSeat, midi: m, vel: clampVel((0.40 + 0.14 * grow) * soloVel), len: 0.34 }));
+            }
+            // Authentic Gospel passing chord (dim7 / tritone sub / Gospel 5 13sus4) on Beat 4!
+            const passCh = gospelPassingChord(ch, nextCh, inp.keyPc);
+            const passV = voiceSmoothClubChord(passCh, 61, v, { voices: 4, voicingStyle: 'gospel-drop2' }).map((m) => m + liftSemi);
+            passV.forEach((m) => out.push({ beat: t + 3, seat: keysSeat, midi: m, vel: clampVel((0.52 + 0.12 * grow) * soloVel), len: 0.92 }));
+            out.push(
+              { beat: t, seat: 'bass', midi: curBass, vel: 0.58 + 0.1 * grow, len: 2.75 },
+              { beat: t + 3, seat: 'bass', midi: placePcInRange((passCh.bassPc + liftSemi) % 12, 33, 44), vel: 0.54 + 0.08 * grow, len: 0.92 },
+            );
+          } else {
+            out.push({ beat: t, seat: 'bass', midi: curBass, vel: 0.50, len: 3.7 });
+          }
+          // 3-part SAT close-harmony Choir bloom on the pad seat (parallel upper-structure triads!)
+          const sat = voiceGospelChoirSAT(ch, 69, prevChoirTop);
+          prevChoirTop = sat[sat.length - 1];
+          const choirVel = u === 0 ? 0.30 : u === 1 ? 0.44 : 0.62;
+          sat.forEach((m) => out.push({ beat: t, seat: 'pad', midi: m + liftSemi, vel: clampVel(choirVel * soloVel), len: 3.85 }));
+          break;
+        }
+        case 'trip-hop-noir': {
+          // Bristol Sound (Massive Attack / Portishead): sparse moody piano/harpsichord chords on 1
+          // with cavernous dub space + deep low-register sliding sub-bass ostinato.
+          if (k % 2 === 0) rolled(keysSeat, keysV.slice(0, 4), 0.56 * soloVel, 0, 2.8);
+          else keysV.slice(-3).forEach((m) => out.push({ beat: t + 2.5, seat: keysSeat, midi: m, vel: clampVel(0.42 * soloVel), len: 1.2 }));
+          pad(0.34 + 0.16 * grow);
+          out.push(
+            { beat: t, seat: 'bass', midi: root, vel: 0.68, len: 1.85 },
+            { beat: t + 2.5, seat: 'bass', midi: placePcInRange((ch.rootPc + 7) % 12, 33, 44), vel: 0.56, len: 1.35, slide: true },
+          );
+          break;
+        }
+        case 'underwater-40': {
+          // Noah "40" Shebib / Frank Ocean: lush warm rootless chords filtered deep underwater while
+          // the lead / soloist gleams full-spectrum on top!
+          rolled(keysSeat, keysV, 0.54 + 0.1 * grow, 0, 3.75);
+          pad(0.48 + 0.16 * grow);
+          pedal(0.56, 3.8);
+          break;
+        }
+        case 'philly-strings': {
+          // Salsoul / Philly Disco: warm chord bed on beats 1–2, then soaring unison/octave high-register
+          // violin call-and-response runs & 16th-note scalar falls sweeping into the next bar's beat 1!
+          rolled(keysSeat, keysV, 0.52 + 0.1 * grow, 0, 1.85);
+          pad(0.42 + 0.18 * grow);
+          pedal(0.52, 3.75);
+          // High-register unison/octave violin run answering on odd bars (beats 2.5..4)
+          if (k % 2 === 1 && !withSolo) {
+            const top = Math.min(84, (keysV[keysV.length - 1] ?? 72) + 12);
+            const runPcs = [top, top - 2, top - 4, top - 5, top - 7, top - 9];
+            runPcs.forEach((m, idx) => {
+              const bt = t + 2.5 + idx * 0.25;
+              if (bt >= t + 3.95) return;
+              const vRun = clampVel((0.52 + 0.18 * grow - idx * 0.03) * soloVel);
+              out.push({ beat: bt, seat: 'harmony', midi: m, vel: vRun, len: 0.24 });
+              if (u >= 1) out.push({ beat: bt, seat: 'harmony', midi: m - 12, vel: clampVel(vRun * 0.72), len: 0.24 });
+            });
+          } else {
+            harmV.forEach((m) => out.push({ beat: t + 2, seat: 'harmony', midi: m + 12, vel: clampVel(0.46 * soloVel), len: 1.6 }));
+          }
           break;
         }
         case 'pulse-chords':
@@ -228,7 +324,31 @@ export function applyBreakdownBeds(inp: BedInput): { bed: BreakdownBed; bars: nu
     if (bed === 'pulse-chords' || bed === 'arp-cascade') {
       inp.automation.push({ beat: b0, seat: 'harmony', target: 'cutoff', value: 0.3 }, { beat: b1 - 0.05, seat: 'harmony', target: 'cutoff', value: 0.86 });
     }
-    if (bed === 'perc-break' || bed === 'halftime') inp.hits.push(...bedDrums(bed, sec.startBar, sec.bars, inp.swing, r));
+    if (bed === 'underwater-40') {
+      // Noah "40" underwater low-pass: harmony & pad submerged at 0.24 while lead stays wide open!
+      inp.automation.push(
+        { beat: b0, seat: 'harmony', target: 'cutoff', value: 0.24 },
+        { beat: b1 - 2, seat: 'harmony', target: 'cutoff', value: 0.28 },
+        { beat: b1, seat: 'harmony', target: 'cutoff', value: 0.85 },
+        { beat: b0, seat: 'pad', target: 'cutoff', value: 0.22 },
+        { beat: b1 - 2, seat: 'pad', target: 'cutoff', value: 0.26 },
+        { beat: b1, seat: 'pad', target: 'cutoff', value: 0.85 },
+      );
+    }
+    if (bed === 'gospel') {
+      // Swell the Gospel B3 / choir pad energy into Unit 2 & 3, and finish with a linear Gospel Chops fill!
+      const midB = b0 + Math.floor(sec.bars / 2) * 4;
+      inp.automation.push(
+        { beat: b0, seat: 'keys', target: 'drive', value: 0.15 },
+        { beat: midB, seat: 'keys', target: 'drive', value: 0.88 },
+        { beat: b1 - 0.05, seat: 'keys', target: 'drive', value: 0.98 },
+        { beat: b1, seat: 'keys', target: 'drive', value: 0.35 },
+      );
+      inp.hits.push(...bedDrums('gospel', sec.startBar, sec.bars, inp.swing, r));
+    }
+    if (bed === 'perc-break' || bed === 'halftime' || bed === 'trip-hop-noir') {
+      inp.hits.push(...bedDrums(bed, sec.startBar, sec.bars, inp.swing, r));
+    }
     notes.push(...out);
     done = { bed, bars: sec.bars };
   }
@@ -241,7 +361,28 @@ function bedDrums(bed: BreakdownBed, startBar: number, bars: number, swing: numb
   for (let k = 0; k < bars; k++) {
     const t = (startBar + k) * 4;
     const grow = k / Math.max(1, bars - 1);
-    if (bed === 'halftime') {
+    if (bed === 'gospel') {
+      // Church tambourine enters in the second half; final bar fires a linear Gospel Chops fill!
+      if (k >= Math.floor(bars / 2)) {
+        for (const s of [4, 12]) out.push({ beat: t + swungStepBeat(s, swing), drum: 'shaker', vel: 0.42 + 0.18 * grow });
+        if (k >= bars - 2) for (const s of [2, 6, 10, 14]) out.push({ beat: t + swungStepBeat(s, swing), drum: 'shaker', vel: 0.32 });
+      }
+      if (k === bars - 1) {
+        // Linear Gospel Chops cascade (snare + pitched rack/floor toms — zero kick in breakdowns!)
+        const chops: Array<[number, 'snare' | 'tom' | 'rim', number, number | undefined]> = [
+          [2.0, 'snare', 0.72, undefined], [2.167, 'tom', 0.78, 7], [2.333, 'tom', 0.84, -8],
+          [2.5, 'snare', 0.80, undefined], [2.667, 'tom', 0.84, 3], [2.833, 'tom', 0.86, -1],
+          [3.0, 'tom', 0.90, -7], [3.167, 'tom', 0.90, -5], [3.333, 'snare', 0.94, undefined],
+        ];
+        for (const [off, drum, vel, semis] of chops) out.push({ beat: t + off, drum, vel, ...(semis !== undefined ? { semis } : {}) });
+      }
+    } else if (bed === 'trip-hop-noir') {
+      // Slow dusty Bristol break: deep floor-tom pulse + lagged snare + sparse vinyl hats (kick stays out!)
+      if (k >= 2 || bars <= 4) {
+        out.push({ beat: t, drum: 'tom', vel: 0.70, semis: -9 }, { beat: t + 2.04, drum: 'snare', vel: 0.68 }, { beat: t + 1.5, drum: 'rim', vel: 0.48 });
+        for (const s of [0, 4, 8, 12]) out.push({ beat: t + swungStepBeat(s, swing), drum: 'hatC', vel: 0.24 });
+      }
+    } else if (bed === 'halftime') {
       if (k < 2 && bars > 4) continue;
       out.push({ beat: t, drum: 'kick', vel: 0.82 }, { beat: t + 2, drum: 'snare', vel: 0.78 });
       if (k % 2 === 1) out.push({ beat: t + swungStepBeat(10, swing), drum: 'kick', vel: 0.6 });

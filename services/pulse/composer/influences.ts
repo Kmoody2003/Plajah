@@ -33,7 +33,8 @@ import { seatBandPlayer, type CouncilSession, type LeverId } from './councilRoom
 
 export type InfluenceId =
   | 'funk' | 'jazz' | 'reggae' | 'reggaeton' | 'latin' | 'south-american'
-  | 'middle-eastern' | 'east-asian' | 'native-american' | 'country' | 'gospel' | 'afrobeat';
+  | 'middle-eastern' | 'east-asian' | 'native-american' | 'country' | 'gospel' | 'afrobeat'
+  | 'disco' | 'city-pop' | 'trip-hop' | 'drill-trap';
 
 /** A Session Band player this influence can bring in. */
 interface GuestOption {
@@ -177,13 +178,13 @@ export const INFLUENCES: Record<InfluenceId, Influence> = {
     ],
   },
   gospel: {
-    id: 'gospel', label: 'Gospel', brings: 'tambourine, church organ swells or gospel piano, rich chords',
-    drums: { shaker: 'x.6.x.6.x.6.x.6.' },
+    id: 'gospel', label: 'Gospel', brings: 'tambourine & clap lifts, Hammond B3 swells, passing dim7 church piano & soaring choir colour',
+    drums: { shaker: 'x.6.x.6.x.6.x.6.', clap: '....6.......7...' },
     swing16: 0.1, scale: { minor: 'dorian', major: 'major' },
-    votes: { colour: 0.9, contrast: 0.85, hookReturn: 0.9 },
+    votes: { colour: 0.94, contrast: 0.88, hookReturn: 0.92, humanize: 0.68 },
     guests: [
       { player: 'hez', persona: 'sanctuary', genre: 'gospel' },
-      { player: 'theo', persona: 'professor', genre: 'gospel' },
+      { player: 'theo', persona: 'professor', genre: 'gospel', preset: 'lyra-gospel-bright-grand' },
     ],
   },
   afrobeat: {
@@ -196,6 +197,47 @@ export const INFLUENCES: Record<InfluenceId, Influence> = {
       { player: 'corny', persona: 'fanfare', genre: 'afrobeat' },
     ],
     percussion: { persona: 'griot', genre: 'afrobeat' },
+  },
+  disco: {
+    id: 'disco', label: 'Philly Disco', brings: 'Earl Young hi-hat bark, Nile Rodgers funk guitar chucking and soaring Philly string runs',
+    drums: { hatO: '..7...7...7...7.', shaker: '4262426242624262' },
+    swing16: 0.06, scale: { minor: 'dorian', major: 'mixolydian' },
+    votes: { colour: 0.78, contrast: 0.74, hookReturn: 0.86, riff: 0.82 },
+    guests: [
+      { player: 'priya', persona: 'prima', genre: 'soul', preset: 'lyra-silk-strings' },
+      { player: 'rosa', persona: 'porch', genre: 'funk', preset: 'lyra-funk-chop' },
+      { player: 'corny', persona: 'fanfare', genre: 'funk' },
+    ],
+  },
+  'city-pop': {
+    id: 'city-pop', label: '80s City Pop', brings: 'Tokyo Royal-Road extended chords, shimmering Dyno bell EP and 80s sunset sax lifts',
+    drums: { rim: '....5.......5.4.', hatO: '..............6.' },
+    swing16: 0.05, scale: { minor: 'dorian', major: 'major' },
+    votes: { colour: 0.92, lyric: 0.84, hookReturn: 0.88, earlyHook: 0.72 },
+    guests: [
+      { player: 'theo', persona: 'professor', genre: 'pop', preset: 'lyra-tine-dyno-80s' },
+      { player: 'lena', persona: 'smoke', genre: 'jazz' },
+    ],
+  },
+  'trip-hop': {
+    id: 'trip-hop', label: 'Bristol Trip-Hop', brings: 'heavy behind-the-beat dusty groove, noir bass clarinet or tape strings and dub delay throws',
+    drums: { ghostSnare: '.......4......3.', rim: '........6.......' },
+    swing16: 0.14, scale: { minor: 'harmonic-minor', major: 'dorian' },
+    votes: { darkness: 0.86, space: 0.9, reduce: 0.76, humanize: 0.78 },
+    guests: [
+      { player: 'felix', persona: 'pastoral', genre: 'jazz', preset: 'lyra-bass-clarinet-noir' },
+      { player: 'priya', persona: 'prima', genre: 'soul', preset: 'lyra-silk-strings' },
+    ],
+    dubThrows: true,
+  },
+  'drill-trap': {
+    id: 'drill-trap', label: 'UK Drill & Trap', brings: 'syncopated 3-3-2 drill percussion, dark sliding 808 energy and icy bell stabs',
+    drums: { rim: '...6..5.....6...', perc: 'x..5..5.x..5..5.' },
+    scale: { minor: 'phrygian', major: 'minor' },
+    votes: { darkness: 0.9, syncopation: 0.88, space: 0.78, riff: 0.82 },
+    guests: [
+      { player: 'nova', persona: 'club', genre: 'house', preset: 'Atlanta Dark Trap Bell' },
+    ],
   },
 };
 
@@ -210,32 +252,38 @@ const CUSTOM_IDIOMS: Record<string, Partial<GenreStyle>> = {
 
 /** How much each genre leans toward each influence (unlisted = 0.6: anything can happen). */
 const STYLE_AFFINITY: Record<string, Partial<Record<InfluenceId, number>>> = {
-  'deep-house': { jazz: 4, funk: 3, gospel: 3, latin: 1.2 },
-  'afro-house': { afrobeat: 5, 'south-american': 2, gospel: 1.2 },
-  'french-house': { funk: 5, jazz: 2 },
-  'piano-house': { gospel: 5, funk: 2, jazz: 2 },
-  'latin-house': { latin: 5, reggaeton: 3, 'south-american': 3 },
+  'deep-house': { jazz: 4, funk: 3, gospel: 4, disco: 3, latin: 1.2 },
+  'afro-house': { afrobeat: 5, 'south-american': 2, gospel: 1.5 },
+  'french-house': { disco: 5, funk: 5, 'city-pop': 2, jazz: 2 },
+  'piano-house': { gospel: 5, disco: 4, funk: 2, jazz: 2 },
+  'latin-house': { latin: 5, reggaeton: 3, 'south-american': 3, disco: 2 },
   'brazilian-bass': { 'south-american': 5, reggaeton: 2, funk: 2 },
-  'organic-house': { 'middle-eastern': 4, 'native-american': 3, 'east-asian': 2, 'south-american': 2 },
-  'chicago-acid': { funk: 3, jazz: 2, gospel: 2 },
-  'tokyo-deep': { 'east-asian': 5, jazz: 3 },
-  'sa-3step': { afrobeat: 5, gospel: 1.2 },
-  'tech-house': { funk: 3, latin: 3, reggaeton: 1.2 },
-  'melodic-techno': { 'middle-eastern': 4, 'east-asian': 2, 'native-american': 2 },
+  'organic-house': { 'middle-eastern': 4, 'native-american': 3, 'trip-hop': 2.5, 'east-asian': 2, 'south-american': 2 },
+  'chicago-acid': { funk: 3, disco: 2, jazz: 2, gospel: 2 },
+  'tokyo-deep': { 'city-pop': 5, 'east-asian': 5, jazz: 3 },
+  'sa-3step': { afrobeat: 5, gospel: 1.5 },
+  'tech-house': { funk: 3, disco: 2.5, latin: 3, reggaeton: 1.2 },
+  'melodic-techno': { 'middle-eastern': 4, 'trip-hop': 2, 'east-asian': 2, 'native-american': 2 },
   'peak-techno': { 'middle-eastern': 2, 'native-american': 2, afrobeat: 1.2 },
-  trance: { 'middle-eastern': 3, 'east-asian': 2, 'native-american': 1.2, country: 1 },
-  'liquid-dnb': { jazz: 4, reggae: 3, gospel: 2 },
-  'future-bass': { 'east-asian': 4, gospel: 1.2, country: 1 },
-  'uk-garage': { gospel: 3, jazz: 2, funk: 2, reggae: 1.2 },
-  amapiano: { jazz: 4, afrobeat: 3, gospel: 2 },
-  'booty-bass': { funk: 3, reggaeton: 2, latin: 2 },
-  'dubstep-wobble': { reggae: 5, 'middle-eastern': 2 },
-  riddim: { reggae: 4, reggaeton: 2 },
-  'uk-grime': { reggae: 3, 'east-asian': 2, funk: 1.2 },
-  glitchcore: { 'east-asian': 3, country: 2 },
-  'trap-festival': { reggaeton: 3, latin: 2, 'middle-eastern': 2 },
+  trance: { 'middle-eastern': 3, gospel: 1.8, 'east-asian': 2, 'native-american': 1.2, country: 1 },
+  'liquid-dnb': { jazz: 4, gospel: 3, reggae: 3, 'trip-hop': 2.5, 'city-pop': 1.8 },
+  'future-bass': { 'city-pop': 3.5, 'east-asian': 4, gospel: 2, country: 1 },
+  'uk-garage': { gospel: 3.5, jazz: 2.5, funk: 2, 'drill-trap': 2, reggae: 1.5 },
+  amapiano: { jazz: 4, afrobeat: 3.5, gospel: 3 },
+  'booty-bass': { 'drill-trap': 3, funk: 3, reggaeton: 2, latin: 2 },
+  'dubstep-wobble': { reggae: 5, 'drill-trap': 3, 'trip-hop': 2, 'middle-eastern': 2 },
+  riddim: { reggae: 4, 'drill-trap': 3, reggaeton: 2 },
+  'uk-grime': { 'drill-trap': 5, reggae: 3, 'east-asian': 2, funk: 1.2 },
+  glitchcore: { 'east-asian': 3, 'drill-trap': 2.5, country: 2 },
+  'trap-festival': { 'drill-trap': 5, reggaeton: 3, latin: 2, 'middle-eastern': 2 },
   hardstyle: { 'middle-eastern': 3, 'native-american': 2, 'east-asian': 1.2 },
-  'vyra-melodic': { 'east-asian': 2, 'middle-eastern': 2, gospel: 2, country: 1 },
+  'vyra-melodic': { 'city-pop': 3, 'east-asian': 2, 'middle-eastern': 2, gospel: 2.5, country: 1 },
+  'stutter-house': { gospel: 4, 'city-pop': 3, 'trip-hop': 2.5, jazz: 2.5 },
+  'hard-techno': { 'middle-eastern': 2.5, 'drill-trap': 2, 'native-american': 2 },
+  psytrance: { 'middle-eastern': 5, 'east-asian': 2, 'native-american': 2 },
+  neurofunk: { 'drill-trap': 3.5, 'trip-hop': 2.5, reggae: 2 },
+  jungle: { reggae: 5, jazz: 3.5, gospel: 2.5, 'trip-hop': 2 },
+  'jersey-club': { 'drill-trap': 4, funk: 3, gospel: 2.5, disco: 2 },
 };
 
 /** What the council seats like to bring in (0 … 1; unlisted = 0.3). */
@@ -614,8 +662,10 @@ export function performGuests(opts: {
         const answers = ANSWER_ROLES.has(g.player.role) && (s.section === 'drop' || s.section === 'groove') && b % 4 === 3;
         const band: BandShared = { kicks: kicksByBar.get(bar) ?? [], padding: true, ...(answers ? { soloist: g.player.id } : {}) };
         const played = playBar(perf, frame, band);
+        const secStart = s.startBar * 4;
         for (const nt of played.notes) {
-          const beat = bar * 4 + nt.at;
+          // Never let negative humanize push a section's downbeat back into the preceding section.
+          const beat = Math.max(secStart, bar * 4 + nt.at);
           if (beat < 0) continue;
           if (g.kind === 'percussion') {
             const d = DRUM_FOR_KEY(nt.key);

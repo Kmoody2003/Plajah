@@ -6,11 +6,20 @@
 import type { AcousticVenueId, JazzRigId, OpusRigId } from '../opus/types';
 import type { FormKind } from './harmony';
 
-export type JazzStyleId = 'nola' | 'classic-blues' | 'kc' | 'big-band' | 'broadway' | 'bebop' | 'cool' | 'after-hours';
+export type JazzStyleId =
+  | 'nola' | 'classic-blues' | 'kc' | 'big-band' | 'broadway' | 'bebop' | 'cool'
+  | 'hard-bop' | 'modal' | 'bossa' | 'spiritual' | 'fusion' | 'modern-jazz'
+  | 'after-hours';
 
-export type DrumFeel = 'twenties' | 'brushes' | 'shuffle' | 'swing' | 'bebop' | 'show' | 'straight';
-export type BassFeel = 'two-beat' | 'walk' | 'ballad' | 'straight';
-export type CompFeel = 'stride' | 'blues-triplets' | 'basie' | 'charleston' | 'bebop' | 'ballad' | 'straight';
+export type DrumFeel =
+  | 'twenties' | 'brushes' | 'shuffle' | 'swing' | 'bebop' | 'show' | 'straight'
+  | 'hard-bop' | 'elvin' | 'bossa' | 'funk-fusion' | 'dilla-modern';
+export type BassFeel =
+  | 'two-beat' | 'walk' | 'ballad' | 'straight'
+  | 'modal-pedal' | 'tumbao-bossa' | 'funk-fusion' | 'dilla-sub';
+export type CompFeel =
+  | 'stride' | 'blues-triplets' | 'basie' | 'charleston' | 'bebop' | 'ballad' | 'straight'
+  | 'organ-soul' | 'quartal-tyner' | 'bossa-comp' | 'fusion-rhodes' | 'modern-neo';
 
 export interface JazzStyle {
   id: JazzStyleId;
@@ -130,40 +139,114 @@ export const JAZZ_STYLES: Record<JazzStyleId, JazzStyle> = {
     keys: [F, Bb, Eb, C, Db],
     blurb: 'Harmon-mute trumpet, baritone sax underneath, brushes, and all the space in the world.',
   },
+  'hard-bop': {
+    id: 'hard-bop', stop: 'Hard Bop & Organ Trio', place: 'A brick-walled room on the avenue', years: [1958, 1965],
+    bpm: [118, 204], swing: [0.62, 0.66], forms: ['jazzBlues', 'minorBlues', 'aaba', 'modal'], soloChoruses: [2, 3],
+    lead: 'jzTenor', soloists: ['jzTenor', 'jzTrumpet', 'jzOrgan', 'jzElecGuitar'],
+    counter: { high: 'jzTrumpet' },
+    bass: { rig: 'jzBass', feel: 'walk' }, comp: { rig: 'jzOrgan', feel: 'organ-soul' },
+    drums: 'hard-bop', modernHarmony: true, blues: true, venue: 'blue-cellar',
+    look: { bg: '#130b08', glow: '#f0943a', accent: '#9e3e1c', ink: '#faead4', grain: 0.14, motif: 'lantern' },
+    keys: [F, Bb, Eb, C, G],
+    blurb: 'Hammond B3 growl, tenor and trumpet in gospel-blues harmony, and Art-Blakey press-roll heat.',
+  },
+  modal: {
+    id: 'modal', stop: 'Modal & Post-Bop', place: 'A late-night studio in midtown', years: [1959, 1968],
+    bpm: [112, 188], swing: [0.6, 0.65], forms: ['modal', 'modal', 'coltrane'], soloChoruses: [2, 3],
+    lead: 'jzTenor', soloists: ['jzTenor', 'jzHarmon', 'jzSoprano', 'jzPiano'],
+    counter: { high: 'jzHarmon' },
+    bass: { rig: 'jzBass', feel: 'modal-pedal' }, comp: { rig: 'jzPiano', feel: 'quartal-tyner' },
+    drums: 'elvin', modernHarmony: true, blues: false, venue: 'blue-cellar',
+    look: { bg: '#070b14', glow: '#5ca9e6', accent: '#234a8a', ink: '#e2effc', grain: 0.12, motif: 'smoke' },
+    keys: [2, 5, 10, 3, 0], // D Dorian, F, Bb, Eb, C
+    blurb: 'Stacked quartal chords over open Dorian and sus4 skies, rolling triplets and wide breath.',
+  },
+  bossa: {
+    id: 'bossa', stop: 'Bossa Nova & Latin', place: 'A seaside terrace above the bay', years: [1962, 1978],
+    bpm: [118, 144], swing: [0.5, 0.51], forms: ['bossa'], soloChoruses: [1, 2],
+    lead: 'jzTenor', soloists: ['jzTenor', 'jzVibes', 'jzPiano', 'jzGuitar'],
+    bass: { rig: 'jzBass', feel: 'tumbao-bossa' }, comp: { rig: 'jzPiano', feel: 'bossa-comp' }, rhythmGuitar: 'jzGuitar',
+    drums: 'bossa', modernHarmony: true, blues: false, venue: 'blue-cellar',
+    look: { bg: '#091414', glow: '#4fd1b5', accent: '#1e786c', ink: '#e6faf5', grain: 0.08, motif: 'sunburst' },
+    keys: [F, C, Db, Eb, Bb],
+    blurb: 'Whispered tenor sax, cross-stick bossa clave, chromatic major-ninths and swaying bass.',
+  },
+  spiritual: {
+    id: 'spiritual', stop: 'Spiritual Jazz', place: 'A candlelit loft in the East Village', years: [1965, 1976],
+    bpm: [88, 142], swing: [0.58, 0.64], forms: ['modal', 'coltrane'], soloChoruses: [2, 3],
+    lead: 'jzSoprano', soloists: ['jzSoprano', 'jzTenor', 'jzPiano', 'jzVibes'],
+    counter: { low: 'jzTenor' },
+    bass: { rig: 'jzBass', feel: 'modal-pedal' }, comp: { rig: 'jzPiano', feel: 'quartal-tyner' },
+    drums: 'elvin', modernHarmony: true, blues: false, venue: 'blue-cellar',
+    look: { bg: '#120a18', glow: '#d99b52', accent: '#6d3182', ink: '#f5e8d8', grain: 0.14, motif: 'lantern' },
+    keys: [5, 2, 0, 10, 8],
+    blurb: 'Soprano and tenor soaring over open-fifth piano thunder, Coltrane cycles and cascading waves.',
+  },
+  fusion: {
+    id: 'fusion', stop: 'Jazz-Funk & Fusion', place: 'An electric loft with warm tape reels', years: [1971, 1984],
+    bpm: [98, 130], swing: [0.5, 0.52], forms: ['fusionVamp'], soloChoruses: [2, 3],
+    lead: 'jzTrumpet', soloists: ['jzTrumpet', 'jzRhodes', 'jzElecGuitar', 'jzTenor', 'jzSoprano'],
+    counter: { low: 'jzTenor' },
+    bass: { rig: 'jzElecBass', feel: 'funk-fusion' }, comp: { rig: 'jzRhodes', feel: 'fusion-rhodes' },
+    drums: 'funk-fusion', modernHarmony: true, blues: true, venue: 'blue-cellar',
+    look: { bg: '#100a14', glow: '#ff8a3d', accent: '#b8326a', ink: '#fff0e0', grain: 0.09, motif: 'neon' },
+    keys: [Bb, F, Eb, G, 2],
+    blurb: 'Suitcase Rhodes bark, singing fretless electric bass, linear funk drums and unison electric horns.',
+  },
+  'modern-jazz': {
+    id: 'modern-jazz', stop: 'Modern Jazz', place: 'A South London & Brooklyn late session', years: [2012, 2026],
+    bpm: [80, 114], swing: [0.56, 0.62], forms: ['modernCycle'], soloChoruses: [2, 3],
+    lead: 'jzTenor', soloists: ['jzTenor', 'jzRhodes', 'jzHarmon', 'jzFeltPiano', 'jzVibes'],
+    counter: { high: 'jzHarmon' },
+    bass: { rig: 'jzElecBass', feel: 'dilla-sub' }, comp: { rig: 'jzRhodes', feel: 'modern-neo' },
+    drums: 'dilla-modern', modernHarmony: true, blues: true, venue: 'blue-cellar',
+    look: { bg: '#080a12', glow: '#64d2ff', accent: '#4d48c4', ink: '#eaf2ff', grain: 0.06, motif: 'neon' },
+    keys: [Eb, F, Db, Ab, C],
+    blurb: 'Unquantized Dilla pocket, gospel-soul m11 Rhodes & felt piano, deep electric bass and luminous horns.',
+  },
   'after-hours': {
-    id: 'after-hours', stop: 'After Hours', place: 'The lounge, last call', years: [1957, 1959],
+    id: 'after-hours', stop: 'After Hours', place: 'The lounge, last call', years: [1990, 2026],
     bpm: [76, 98], swing: [0.5, 0.52], forms: ['aaba', 'ballad'], soloChoruses: [1, 1],
-    lead: 'jzVelvet', soloists: ['jzVelvet', 'jzVibes', 'jzPiano'],
-    bass: { rig: 'jzBass', feel: 'straight' }, comp: { rig: 'jzPiano', feel: 'straight' },
+    lead: 'jzVelvet', soloists: ['jzVelvet', 'jzVibes', 'jzFeltPiano'],
+    bass: { rig: 'jzBass', feel: 'straight' }, comp: { rig: 'jzFeltPiano', feel: 'straight' },
     drums: 'straight', modernHarmony: true, blues: false, venue: 'blue-cellar',
     look: { bg: '#0c0812', glow: '#ff7ab8', accent: '#8a3d9e', ink: '#f7e6f4', grain: 0.06, motif: 'neon' },
     keys: [F, Bb, Eb, Ab, Db],
-    blurb: 'A velvet alto over soft straight-eighths: smooth jazz for the last hour of the night.',
+    blurb: 'A velvet alto over felt piano and soft straight-eighths: smooth jazz for the last hour of the night.',
   },
 };
 
 export const JAZZ_STYLE_IDS = Object.keys(JAZZ_STYLES) as JazzStyleId[];
 
-/** The stops of every hour, by minute of the hour (docs/jazz §2). */
+/** The stops of every hour, travelling chronologically from 1920 New Orleans to 2026 Modern Jazz. */
 export const HOUR_STOPS: Array<{ fromMin: number; style: JazzStyleId }> = [
   { fromMin: 0, style: 'nola' },
-  { fromMin: 9, style: 'classic-blues' },
-  { fromMin: 16, style: 'kc' },
-  { fromMin: 23, style: 'big-band' },
-  { fromMin: 32, style: 'broadway' },
-  { fromMin: 40, style: 'bebop' },
-  { fromMin: 47, style: 'cool' },
+  { fromMin: 4, style: 'classic-blues' },
+  { fromMin: 8, style: 'kc' },
+  { fromMin: 12, style: 'big-band' },
+  { fromMin: 16, style: 'broadway' },
+  { fromMin: 20, style: 'bebop' },
+  { fromMin: 24, style: 'cool' },
+  { fromMin: 28, style: 'hard-bop' },
+  { fromMin: 32, style: 'modal' },
+  { fromMin: 36, style: 'bossa' },
+  { fromMin: 40, style: 'spiritual' },
+  { fromMin: 44, style: 'fusion' },
+  { fromMin: 49, style: 'modern-jazz' },
   { fromMin: 54, style: 'after-hours' },
 ];
 
-/** Overnight (00:00–06:00 UTC) the trip slows: more ballads, cool and after hours. */
+/** Overnight (00:00–06:00 UTC) the trip slows: ballads, cool, modal, bossa, spiritual, modern & after hours. */
 export const NIGHT_STOPS: Array<{ fromMin: number; style: JazzStyleId }> = [
   { fromMin: 0, style: 'nola' },
-  { fromMin: 7, style: 'classic-blues' },
-  { fromMin: 15, style: 'big-band' },
-  { fromMin: 22, style: 'broadway' },
-  { fromMin: 30, style: 'cool' },
-  { fromMin: 44, style: 'after-hours' },
+  { fromMin: 5, style: 'classic-blues' },
+  { fromMin: 11, style: 'broadway' },
+  { fromMin: 17, style: 'cool' },
+  { fromMin: 24, style: 'modal' },
+  { fromMin: 31, style: 'bossa' },
+  { fromMin: 38, style: 'spiritual' },
+  { fromMin: 45, style: 'modern-jazz' },
+  { fromMin: 53, style: 'after-hours' },
 ];
 
 export function stopAt(minuteOfHour: number, hourUtc: number): JazzStyleId {
@@ -178,7 +261,8 @@ export const RIG_LABEL: Partial<Record<OpusRigId, string>> = {
   jzCornet: 'cornet', jzTrumpet: 'trumpet', jzHarmon: 'muted trumpet', jzTrumpets: 'trumpets',
   jzClarinet: 'clarinet', jzAlto: 'alto sax', jzTenor: 'tenor sax', jzVelvet: 'alto sax', jzBari: 'baritone sax', jzSoprano: 'soprano sax', jzElecGuitar: 'guitar',
   jzSaxes: 'saxophones', jzTrombone: 'trombone', jzTrombones: 'trombones', jzTuba: 'sousaphone',
-  jzBanjo: 'banjo', jzGuitar: 'guitar', jzBass: 'bass', jzPiano: 'piano', jzUpright: 'piano',
+  jzBanjo: 'banjo', jzGuitar: 'guitar', jzBass: 'bass', jzElecBass: 'electric bass',
+  jzPiano: 'piano', jzUpright: 'piano', jzOrgan: 'organ', jzRhodes: 'electric piano', jzFeltPiano: 'felt piano',
   jzKick: 'drums', jzSnare: 'drums', jzBlock: 'drums', jzRide: 'drums', jzHat: 'drums', jzCrash: 'drums', jzTom: 'drums', jzVibes: 'vibraphone',
   stringOrchestra: 'strings', violin1: 'strings', violin2: 'strings', viola: 'strings', cello: 'strings', flute: 'flute', frenchHorn: 'horns',
 };

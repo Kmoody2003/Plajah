@@ -18,6 +18,10 @@ import { lyraEngineParams, lyraPatchFor } from '../melos/instruments/lyra/patch'
 import { LY, RV as LYRA_RV } from '../melos/instruments/lyra/params';
 import { clavisEngineParams, newClavisPatch } from '../melos/instruments/clavis/patch';
 import { CL, RV as CLAVIS_RV } from '../melos/instruments/clavis/params';
+import { elektraEngineParams, newElektraPatch } from '../melos/instruments/elektra/patch';
+import { RV as ELEKTRA_RV } from '../melos/instruments/elektra/params';
+import { gravisEngineParams, newGravisPatch } from '../melos/instruments/gravis/patch';
+import { RV as GRAVIS_RV } from '../melos/instruments/gravis/params';
 import { orchestraEngineParams, newOrchestraPatch } from '../melos/instruments/orchestra/patch';
 import { presetsForOrchestra } from '../melos/instruments/orchestra/presets';
 import { AR, AU, CN, MT, CH, BS, RV as ORC_RV, type OrchestraFamily } from '../melos/instruments/orchestra/params';
@@ -33,7 +37,7 @@ export interface OpusRigSpec {
   id: OpusRigId;
   name: string;
   section: 'Strings' | 'Woodwinds' | 'Brass' | 'Keyboards & Plucked' | 'Percussion' | 'Chorus';
-  engine: 'arco' | 'aulos' | 'cornu' | 'clavis' | 'lyra' | 'tonos' | 'soma' | 'metallon' | 'chorus' | 'bandstand';
+  engine: 'arco' | 'aulos' | 'cornu' | 'clavis' | 'elektra' | 'gravis' | 'lyra' | 'tonos' | 'soma' | 'metallon' | 'chorus' | 'bandstand';
   /** Matching instrument id in `data/instrumentPrimers.ts` for live Conservatory cards. */
   primerId: string;
   /** Physical stage lateral position (-1 = stage left / audience left, +1 = stage right). */
@@ -63,6 +67,28 @@ function clavisWithOverrides(
   const base = clavisEngineParams(newClavisPatch(presetId));
   const map = new Map<number, number>(base);
   map.set(CLAVIS_RV.MIX, 0);
+  for (const [k, v] of Object.entries(overrides)) map.set(Number(k), v);
+  return [...map.entries()];
+}
+
+function elektraWithOverrides(
+  presetId: string,
+  overrides: Record<number, number> = {},
+): Array<[number, number]> {
+  const base = elektraEngineParams(newElektraPatch(presetId));
+  const map = new Map<number, number>(base);
+  map.set(ELEKTRA_RV.MIX, 0);
+  for (const [k, v] of Object.entries(overrides)) map.set(Number(k), v);
+  return [...map.entries()];
+}
+
+function gravisWithOverrides(
+  presetId: string,
+  overrides: Record<number, number> = {},
+): Array<[number, number]> {
+  const base = gravisEngineParams(newGravisPatch(presetId));
+  const map = new Map<number, number>(base);
+  map.set(GRAVIS_RV.MIX, 0);
   for (const [k, v] of Object.entries(overrides)) map.set(Number(k), v);
   return [...map.entries()];
 }
@@ -143,14 +169,14 @@ function lyraWind(model: number, variant: number, preset: string, t: { vib: numb
 }
 
 /** Players per ARCO string section in a symphony (chamber works always play one per part). */
-export const ARCO_SECTION_PLAYERS = { violin1: 3, violin2: 2, viola: 2, cello: 2 } as const;
+export const ARCO_SECTION_PLAYERS = { violin1: 4, violin2: 3, viola: 3, cello: 3 } as const;
 const ARCO_SECTION_INDEX: Record<number, number> = { 1: 0, 2: 1, 3: 2, 4: 3, 6: 4, 8: 5, 10: 6, 12: 7, 14: 8, 16: 9 };
 
 /** One orchestral string section on ARCO: `instrument` 0 violin, 1 viola, 2 cello. */
 function arcoSection(
   instrument: 0 | 1 | 2,
   opts: { chamber?: boolean; articulation?: OpusArticulation } | undefined,
-  t: { players: number; bowPos: number; bowForce: number; vib: number; width: number },
+  t: { players: number; bowPos: number; bowForce: number; vib: number; vibRate?: number; width: number; gut?: boolean },
 ): Array<[number, number]> {
   const preset = instrument === 2 ? 'arco-solo-cello-expressive' : instrument === 1 ? 'arco-viola-melancholy' : 'arco-solo-violin';
   const art = opts?.articulation;
@@ -161,23 +187,29 @@ function arcoSection(
     [AR.SECTION]: chamber ? 0 : ARCO_SECTION_INDEX[t.players] ?? 2,
     [AR.ARTIC]: art === 'pizzicato' ? 3 : art === 'spiccato' || art === 'staccato' ? 2 : art === 'tremolo' ? 5 : art === 'sul-tasto' ? 8 : 0,
     [AR.DEEP]: 0.90,
-    [AR.BODY]: 0.78,
-    [AR.DYNAMICS]: 0.70,
+    [AR.BODY]: 0.74,
+    [AR.DYNAMICS]: 0.68,
     [AR.MOD_DYN]: 1,
-    [AR.VEL_SENS]: 0.92,
-    [AR.BOW_POS]: art === 'sul-tasto' ? 0.70 : t.bowPos,
+    [AR.VEL_SENS]: 0.90,
+    // In arco.rs, lower BOW_POS = warmer over fingerboard (sul tasto), higher = brighter near bridge!
+    [AR.BOW_POS]: art === 'sul-tasto' ? 0.16 : t.bowPos,
     [AR.BOW_FORCE]: t.bowForce,
-    [AR.ROSIN]: 0.30,
-    [AR.VIB_DEPTH]: chamber ? t.vib * 0.9 : t.vib,
-    [AR.VIB_SPREAD]: chamber ? 0.2 : 0.62,
-    [AR.INTONATION]: chamber ? 0.05 : 0.12,
-    [AR.TIGHTNESS]: chamber ? 0.06 : 0.14,
-    [AR.STRING_SET]: 0,
-    [AR.PORTAMENTO]: 0.14,
+    [AR.BOW_SPEED]: 0.54,
+    [AR.BOW_LENGTH]: 0.58,
+    [AR.ROSIN]: 0.22,
+    [AR.TORSION]: 0.52,
+    [AR.VIB_DEPTH]: chamber ? t.vib * 0.92 : t.vib,
+    [AR.VIB_RATE]: t.vibRate ?? (instrument === 2 ? 0.44 : instrument === 1 ? 0.47 : 0.52),
+    [AR.VIB_SPREAD]: chamber ? 0.24 : 0.74,
+    [AR.INTONATION]: chamber ? 0.06 : 0.22,
+    [AR.TIGHTNESS]: chamber ? 0.08 : 0.24,
+    // Gut strings on viola/cello lend singing velvety warmth; synthetic core on violins keeps bright projection
+    [AR.STRING_SET]: t.gut ? 1 : 0,
+    [AR.PORTAMENTO]: instrument === 2 ? 0.40 : 0.32,
     [AR.LEGATO]: 1,
-    [AR.RELEASE]: 0.26,
-    [AR.QUALITY]: 0.40,
-    [AR.WIDTH]: chamber ? t.width * 0.6 : t.width,
+    [AR.RELEASE]: 0.40,
+    [AR.QUALITY]: 0.45,
+    [AR.WIDTH]: chamber ? t.width * 0.62 : t.width,
   });
 }
 
@@ -239,17 +271,17 @@ function jzBand(piece: number, t: Partial<Record<'era' | 'size' | 'tune' | 'deca
 const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   jzCornet: {
     id: 'jzCornet', name: 'New Orleans Cornet (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
-    stageX: -0.05, stageDepth: 0.18, floor: 54, ceiling: 84, gain: 0.5, tailSec: 1.6,
+    stageX: -0.05, stageDepth: 0.18, floor: 54, ceiling: 84, gain: 0.64, tailSec: 1.6,
     buildParams: () => jzBrass('lyra-trumpet-open', { [LY.VARIANT]: 4, [LY.BRIGHTNESS]: 0.56, [LY.BODY]: 0.78, [LY.ATTACK]: 0.12, [LY.VIB_DEPTH]: 0.3, [LY.VIB_DELAY]: 0.2, [LY.NOISE]: 0.26, [LY.LEGATO]: 1 }),
   },
   jzTrumpet: {
     id: 'jzTrumpet', name: 'Swing Trumpet, open bell (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
-    stageX: 0.1, stageDepth: 0.2, floor: 54, ceiling: 86, gain: 0.48, tailSec: 1.6,
+    stageX: 0.1, stageDepth: 0.2, floor: 54, ceiling: 86, gain: 0.64, tailSec: 1.6,
     buildParams: () => jzBrass('lyra-trumpet-open', { [LY.BRIGHTNESS]: 0.66, [LY.ATTACK]: 0.08, [LY.VIB_DEPTH]: 0.2, [LY.LEGATO]: 1 }),
   },
   jzHarmon: {
     id: 'jzHarmon', name: 'Harmon-Mute Trumpet (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trumpet',
-    stageX: 0.08, stageDepth: 0.16, floor: 54, ceiling: 84, gain: 0.56, tailSec: 1.6,
+    stageX: 0.08, stageDepth: 0.16, floor: 54, ceiling: 84, gain: 1.12, tailSec: 1.6,
     buildParams: () => jzBrass('lyra-miles-59-harmon', { [LY.LEGATO]: 1 }),
   },
   jzTrumpets: {
@@ -259,17 +291,17 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   },
   jzClarinet: {
     id: 'jzClarinet', name: 'Albert-System Clarinet (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'clarinet',
-    stageX: -0.3, stageDepth: 0.2, floor: 52, ceiling: 91, gain: 0.5, tailSec: 1.4,
+    stageX: -0.3, stageDepth: 0.2, floor: 52, ceiling: 91, gain: 0.64, tailSec: 1.4,
     buildParams: () => jzHorn('lyra-klezmer-clarinet', { [LY.VIB_DEPTH]: 0.3, [LY.BRIGHTNESS]: 0.62, [LY.LEGATO]: 1 }),
   },
   jzAlto: {
     id: 'jzAlto', name: 'Alto Saxophone (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
-    stageX: -0.2, stageDepth: 0.18, floor: 49, ceiling: 81, gain: 0.5, tailSec: 1.5,
+    stageX: -0.2, stageDepth: 0.18, floor: 49, ceiling: 81, gain: 0.64, tailSec: 1.5,
     buildParams: () => jzHorn('lyra-alto-bebop-edge', { [LY.LEGATO]: 1 }),
   },
   jzTenor: {
     id: 'jzTenor', name: 'Tenor Saxophone (LYRA)', section: 'Woodwinds', engine: 'lyra', primerId: 'saxophone',
-    stageX: -0.12, stageDepth: 0.2, floor: 44, ceiling: 75, gain: 0.52, tailSec: 1.6,
+    stageX: -0.12, stageDepth: 0.2, floor: 44, ceiling: 75, gain: 0.68, tailSec: 1.6,
     buildParams: () => jzHorn('lyra-mark-vi-jazz-tenor', { [LY.LEGATO]: 1 }),
   },
   jzVelvet: {
@@ -294,7 +326,7 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   },
   jzTrombone: {
     id: 'jzTrombone', name: 'Tailgate Trombone (physical brass)', section: 'Brass', engine: 'lyra', primerId: 'trombone',
-    stageX: 0.3, stageDepth: 0.22, floor: 40, ceiling: 72, gain: 0.5, tailSec: 1.8,
+    stageX: 0.3, stageDepth: 0.22, floor: 40, ceiling: 72, gain: 0.62, tailSec: 1.8,
     buildParams: () => jzBrass('lyra-trombone-big-band', { [LY.LEGATO]: 1, [LY.BRIGHTNESS]: 0.6 }),
   },
   jzTrombones: {
@@ -376,7 +408,7 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
   },
   jzHat: {
     id: 'jzHat', name: '14" Hi-Hat (BANDSTAND)', section: 'Percussion', engine: 'bandstand', primerId: 'cymbals', plucked: true,
-    stageX: -0.2, stageDepth: 0.84, floor: 78, ceiling: 82, gain: 1.1, tailSec: 0.6,
+    stageX: -0.2, stageDepth: 0.84, floor: 78, ceiling: 82, gain: 1.5, tailSec: 0.6,
     buildParams: () => jzBand(3, { bright: 0.5, decay: 0.4 }),
   },
   jzCrash: {
@@ -389,6 +421,31 @@ const JAZZ_RIGS: Record<JazzRigId, OpusRigSpec> = {
     stageX: 0.38, stageDepth: 0.6, floor: 53, ceiling: 89, gain: 1.05, tailSec: 3.0,
     // damper pedal up: each bar is stopped when its note ends, so lines articulate
     buildParams: () => jzBand(8, { snares: 0.55, decay: 0.55, bright: 0.45, strike: 0.25, damp: 1 }),
+  },
+  jzOrgan: {
+    id: 'jzOrgan', name: 'Hammond B3 Jazz Organ (CLAVIS)', section: 'Keyboards & Plucked', engine: 'clavis', primerId: 'piano',
+    stageX: -0.48, stageDepth: 0.5, floor: 36, ceiling: 96, gain: 0.72, tailSec: 1.8,
+    buildParams: () => clavisWithOverrides('b3-jazz-888', {
+      [CL.ROTARY_ON]: 1, [CL.ROTARY_FAST]: 0, [CL.SWELL]: 0.76, [CL.DRIVE]: 0.24, [CL.WIDTH]: 0.58,
+    }),
+  },
+  jzRhodes: {
+    id: 'jzRhodes', name: "'73 Suitcase Rhodes EP (ELEKTRA)", section: 'Keyboards & Plucked', engine: 'elektra', primerId: 'piano', plucked: true,
+    stageX: -0.46, stageDepth: 0.5, floor: 28, ceiling: 96, gain: 0.66, tailSec: 2.6,
+    buildParams: () => elektraWithOverrides('rhodes-73-suitcase'),
+  },
+  jzFeltPiano: {
+    id: 'jzFeltPiano', name: 'Modern Felt Studio Piano (CLAVIS)', section: 'Keyboards & Plucked', engine: 'clavis', primerId: 'piano',
+    stageX: -0.46, stageDepth: 0.48, floor: 21, ceiling: 108, gain: 0.80, tailSec: 2.8,
+    buildParams: () => clavisWithOverrides('nordic-felt-upright', {
+      [CL.ENGINE]: 0, [CL.MODEL]: 6, [CL.HAMMER]: 0.24, [CL.BRIGHTNESS]: 0.36, [CL.DECAY]: 0.68, [CL.BODY]: 0.78,
+      [CL.LID]: 0.34, [CL.UNISON]: 0.32, [CL.SYMPATHETIC]: 0.65, [CL.KEY_NOISE]: 0.46, [CL.AGE]: 0.28, [CL.WIDTH]: 0.54,
+    }),
+  },
+  jzElecBass: {
+    id: 'jzElecBass', name: 'Fretless / Fusion Electric Bass (GRAVIS)', section: 'Strings', engine: 'gravis', primerId: 'double-bass', plucked: true,
+    stageX: 0.34, stageDepth: 0.62, floor: 28, ceiling: 67, gain: 0.68, tailSec: 1.5,
+    buildParams: () => gravisWithOverrides('fusion-fretless-singing'),
   },
 };
 
@@ -412,9 +469,9 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     stageDepth: 0.22,
     floor: 55, // G3
     ceiling: 100, // E7
-    gain: 12.50, // level-matched to the chair it replaced (2026-12-04)
-    tailSec: 2.4,
-    buildParams: (opts) => arcoSection(0, opts, { players: ARCO_SECTION_PLAYERS.violin1, bowPos: 0.48, bowForce: 0.50, vib: 0.50, width: 0.62 }),
+    gain: 9.60,
+    tailSec: 2.6,
+    buildParams: (opts) => arcoSection(0, opts, { players: ARCO_SECTION_PLAYERS.violin1, bowPos: 0.41, bowForce: 0.46, vib: 0.62, vibRate: 0.52, width: 0.66 }),
   },
   violin2: {
     id: 'violin2',
@@ -426,9 +483,9 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     stageDepth: 0.32,
     floor: 55, // G3
     ceiling: 96, // C7
-    gain: 7.50, // level-matched to the chair it replaced (2026-12-04)
-    tailSec: 2.4,
-    buildParams: (opts) => arcoSection(0, opts, { players: ARCO_SECTION_PLAYERS.violin2, bowPos: 0.46, bowForce: 0.48, vib: 0.46, width: 0.58 }),
+    gain: 6.40,
+    tailSec: 2.6,
+    buildParams: (opts) => arcoSection(0, opts, { players: ARCO_SECTION_PLAYERS.violin2, bowPos: 0.39, bowForce: 0.44, vib: 0.58, vibRate: 0.49, width: 0.62 }),
   },
   viola: {
     id: 'viola',
@@ -440,9 +497,9 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     stageDepth: 0.34,
     floor: 48, // C3
     ceiling: 88, // E6
-    gain: 9.00, // level-matched to the chair it replaced (2026-12-04)
-    tailSec: 2.4,
-    buildParams: (opts) => arcoSection(1, opts, { players: ARCO_SECTION_PLAYERS.viola, bowPos: 0.46, bowForce: 0.52, vib: 0.46, width: 0.52 }),
+    gain: 7.40,
+    tailSec: 2.6,
+    buildParams: (opts) => arcoSection(1, opts, { players: ARCO_SECTION_PLAYERS.viola, bowPos: 0.38, bowForce: 0.48, vib: 0.58, vibRate: 0.46, width: 0.58, gut: true }),
   },
   cello: {
     id: 'cello',
@@ -454,9 +511,9 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     stageDepth: 0.26,
     floor: 36, // C2
     ceiling: 81, // A5
-    gain: 11.50, // level-matched to the chair it replaced (2026-12-04)
-    tailSec: 2.6,
-    buildParams: (opts) => arcoSection(2, opts, { players: ARCO_SECTION_PLAYERS.cello, bowPos: 0.46, bowForce: 0.56, vib: 0.52, width: 0.58 }),
+    gain: 9.20,
+    tailSec: 2.8,
+    buildParams: (opts) => arcoSection(2, opts, { players: ARCO_SECTION_PLAYERS.cello, bowPos: 0.38, bowForce: 0.52, vib: 0.64, vibRate: 0.43, width: 0.64, gut: true }),
   },
   contrabass: {
     id: 'contrabass',
@@ -468,7 +525,7 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     stageDepth: 0.58,
     floor: 28, // E1
     ceiling: 55, // G3
-    gain: 2.65,
+    gain: 2.60,
     tailSec: 2.5,
     buildParams: (opts) => orchestraWithOverrides('arco', 'arco-contrabass-dark', {
       [AR.INSTRUMENT]: 3,
@@ -476,19 +533,23 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
       [AR.SECTION]: opts?.chamber ? 0 : 1, // 2 real independent physical basses (zero ArcoRack LFO chorus + >=2x RTF!)
       [AR.ARTIC]: opts?.articulation === 'pizzicato' ? 3 : 0,
       [AR.DEEP]: 0.90,
-      [AR.BODY]: 0.76,
-      [AR.DYNAMICS]: 0.62,
+      [AR.BODY]: 0.74,
+      [AR.DYNAMICS]: 0.64,
       [AR.MOD_DYN]: 1,
-      [AR.VEL_SENS]: 0.84,
-      [AR.BOW_POS]: 0.42,
-      [AR.BOW_FORCE]: 0.46,
-      [AR.ROSIN]: 0.26,
-      [AR.INTONATION]: opts?.chamber ? 0.04 : 0.09,
-      [AR.TIGHTNESS]: opts?.chamber ? 0.06 : 0.10,
+      [AR.VEL_SENS]: 0.86,
+      [AR.BOW_POS]: 0.38,
+      [AR.BOW_FORCE]: 0.48,
+      [AR.BOW_SPEED]: 0.52,
+      [AR.BOW_LENGTH]: 0.56,
+      [AR.ROSIN]: 0.22,
+      [AR.TORSION]: 0.48,
+      [AR.INTONATION]: opts?.chamber ? 0.05 : 0.16,
+      [AR.TIGHTNESS]: opts?.chamber ? 0.07 : 0.18,
+      [AR.PORTAMENTO]: 0.30,
       [AR.LEGATO]: 1,
-      [AR.RELEASE]: 0.28,
+      [AR.RELEASE]: 0.36,
       [AR.QUALITY]: 0.24,
-      [AR.WIDTH]: 0.48,
+      [AR.WIDTH]: 0.52,
     }),
   },
   stringQuartet: {
@@ -501,26 +562,30 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     stageDepth: 0.26,
     floor: 36,
     ceiling: 88,
-    gain: 2.35,
+    gain: 2.30,
     tailSec: 2.5,
     buildParams: () => orchestraWithOverrides('arco', 'arco-string-quartet', {
       [AR.ENSEMBLE]: 1, // Pure physical String Quartet (zero LFO chorus!)
       [AR.SECTION]: 1,
       [AR.DEEP]: 0.90,
       [AR.BODY]: 0.74,
-      [AR.DYNAMICS]: 0.62,
+      [AR.DYNAMICS]: 0.64,
       [AR.MOD_DYN]: 1,
-      [AR.VEL_SENS]: 0.86,
-      [AR.BOW_POS]: 0.44,
+      [AR.VEL_SENS]: 0.88,
+      [AR.BOW_POS]: 0.38,
       [AR.BOW_FORCE]: 0.46,
-      [AR.ROSIN]: 0.26,
-      [AR.VIB_DEPTH]: 0.36,
-      [AR.VIB_SPREAD]: 0.52,
-      [AR.INTONATION]: 0.06,
-      [AR.TIGHTNESS]: 0.08,
+      [AR.BOW_SPEED]: 0.54,
+      [AR.BOW_LENGTH]: 0.58,
+      [AR.ROSIN]: 0.21,
+      [AR.TORSION]: 0.50,
+      [AR.VIB_DEPTH]: 0.50,
+      [AR.VIB_SPREAD]: 0.62,
+      [AR.INTONATION]: 0.10,
+      [AR.TIGHTNESS]: 0.12,
+      [AR.PORTAMENTO]: 0.30,
       [AR.STRING_SET]: 1,
       [AR.BASS_OCTAVE]: 0,
-      [AR.RELEASE]: 0.24,
+      [AR.RELEASE]: 0.38,
       [AR.QUALITY]: 0.40,
       [AR.WIDTH]: 0.76,
     }),
@@ -535,26 +600,30 @@ export const OPUS_RIGS: Record<OpusRigId, OpusRigSpec> = {
     stageDepth: 0.36,
     floor: 28,
     ceiling: 90,
-    gain: 2.15,
+    gain: 2.05,
     tailSec: 2.5,
     buildParams: () => orchestraWithOverrides('arco', 'arco-full-strings', {
       [AR.ENSEMBLE]: 2,     // String Quintet (5-part Cremonese deep bodies, zero ArcoRack LFO synth chorus!)
       [AR.SECTION]: 2,
-      [AR.DEEP]: 0.92,
-      [AR.BODY]: 0.76,
-      [AR.DYNAMICS]: 0.64,
+      [AR.DEEP]: 0.90,
+      [AR.BODY]: 0.74,
+      [AR.DYNAMICS]: 0.66,
       [AR.MOD_DYN]: 1,
-      [AR.VEL_SENS]: 0.86,
-      [AR.BOW_POS]: 0.44,
+      [AR.VEL_SENS]: 0.88,
+      [AR.BOW_POS]: 0.38,
       [AR.BOW_FORCE]: 0.46,
-      [AR.ROSIN]: 0.26,
-      [AR.VIB_DEPTH]: 0.40,
-      [AR.VIB_SPREAD]: 0.62,
-      [AR.INTONATION]: 0.11,
-      [AR.TIGHTNESS]: 0.12,
+      [AR.BOW_SPEED]: 0.54,
+      [AR.BOW_LENGTH]: 0.58,
+      [AR.ROSIN]: 0.21,
+      [AR.TORSION]: 0.50,
+      [AR.VIB_DEPTH]: 0.56,
+      [AR.VIB_SPREAD]: 0.74,
+      [AR.INTONATION]: 0.20,
+      [AR.TIGHTNESS]: 0.22,
+      [AR.PORTAMENTO]: 0.32,
       [AR.STRING_SET]: 1,
       [AR.BASS_OCTAVE]: 0,
-      [AR.RELEASE]: 0.24,
+      [AR.RELEASE]: 0.38,
       [AR.QUALITY]: 0.36,   // Independent physical bowed players (zero LFO ensemble swirl + >=2x RTF!)
       [AR.WIDTH]: 0.84,
     }),

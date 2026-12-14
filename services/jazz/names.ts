@@ -26,6 +26,12 @@ const BAND: Record<JazzStyleId, (r: Rng, leader: string) => string> = {
   broadway: (r) => `The ${pick(r, ['Marquee', 'Gaslight', 'Footlight', 'Curtain Call', 'Opening Night'])} Pit Orchestra`,
   bebop: (r, l) => `The ${l.split(' ').slice(-1)[0]} ${pick(r, ['Quintet', 'Five', 'Group', 'Messengers of Tempo'])}`,
   cool: (r, l) => `${l.split(' ').slice(-1)[0]} ${pick(r, ['Octet', 'Tentet', 'Quartet', 'Pacific Six'])}`,
+  'hard-bop': (r, l) => `The ${l.split(' ').slice(-1)[0]} ${pick(r, ['Organ Trio', 'Messengers', 'Soul Quintet', 'Avenue Four'])}`,
+  modal: (r, l) => `The ${l.split(' ').slice(-1)[0]} ${pick(r, ['Quartet', 'Sextet', 'Modal Five', 'Midtown Unit'])}`,
+  bossa: (r, l) => `${l.split(' ').slice(-1)[0]} & ${pick(r, ['Bossa Quatro', 'Conjunto do Mar', 'Rio Quartet', 'Copacabana Trio'])}`,
+  spiritual: (r, l) => `${l.split(' ').slice(-1)[0]} ${pick(r, ['Cosmic Ensemble', 'Arkestra', 'Astral Quartet', 'Dawn Collective'])}`,
+  fusion: (r) => `${pick(r, ['Magnetic', 'Solar', 'Electric', 'Copper', 'Volt'])} ${pick(r, ['Circuit', 'Headwind', 'Syndicate', 'Pulse', 'Horizon'])}`,
+  'modern-jazz': (r, l) => `${pick(r, [l.split(' ').slice(-1)[0], 'Southbank', 'Crown Heights', 'Velvet', 'Kinfolk'])} ${pick(r, ['Collective', 'Experiment', 'Trio', 'Ensemble', 'Project'])}`,
   'after-hours': (r) => `The ${pick(r, ['Velvet Room', 'Last Call', 'Midnight Lounge', 'Lantern Light'])} ${pick(r, ['Trio', 'Quartet', 'Players'])}`,
 };
 
@@ -68,6 +74,36 @@ const T: Record<JazzStyleId, { a: string[]; b: string[]; shapes: Array<(a: strin
     a: ['Pacific', 'Seabreeze', 'Gray Morning', 'Harbor', 'Driftwood', 'Low Tide', 'Fog', 'Palm', 'Twilight', 'Coastline'],
     b: ['Mood', 'Walk', 'Nocturne', 'Waltz for Nobody', 'Line', 'Light', 'Drift', 'Song'],
     shapes: [(a, b) => `${a} ${b}`, (a) => `Something About ${a}`, (a, b) => `${b} in ${a}`],
+  },
+  'hard-bop': {
+    a: ['Blue Note', 'Sunday', 'Preacher', 'Sidewalk', 'Backbeat', 'Hammond', 'Midnight', 'Cornerstone', 'Avenue', 'Gravy'],
+    b: ['Sermon', 'Strut', 'Groove', 'Message', 'Bounce', 'Shout', 'Shuffle', 'Cooker'],
+    shapes: [(a, b) => `${a} ${b}`, (a) => `Song for the ${a}`, (a, b) => `The ${a} ${b}`],
+  },
+  modal: {
+    a: ['Dorian', 'Maiden', 'Silver', 'Indigo', 'Quiet', 'Miles Away', 'Open Sky', 'Drift', 'Mirror', 'Horizon'],
+    b: ['Sketches', 'Voyage', 'Impressions', 'Mode', 'Steps', 'Horizon', 'Meditation', 'Prelude'],
+    shapes: [(a, b) => `${a} ${b}`, (a, b) => `${b} in ${a}`, (a) => `All ${a}`],
+  },
+  bossa: {
+    a: ['Ipanema', 'Saudade', 'Corcovado', 'Verão', 'Brisa', 'Lagoa', 'Maré', 'Sol', 'Copacabana', 'Bossa'],
+    b: ['Nova', 'Samba', 'Onda', 'Tarde', 'Vento', 'Serenata', 'Noite', 'Caminho'],
+    shapes: [(a, b) => `${a} ${b}`, (a) => `Manhã de ${a}`, (a, b) => `${b} de ${a}`],
+  },
+  spiritual: {
+    a: ['Astral', 'Sacred', 'Solar', 'A Love', 'Lotus', 'Equinox', 'Solstice', 'Pilgrimage', 'Ascension', 'Dawn'],
+    b: ['Offering', 'Chant', 'Psalm', 'Hymn', 'Invocation', 'Radiance', 'Awakening', 'Suite'],
+    shapes: [(a, b) => `${a} ${b}`, (a, b) => `Part I: ${a} ${b}`, (a) => `The ${a} Path`],
+  },
+  fusion: {
+    a: ['Headhunter', 'Bitches', 'Chameleon', 'Electric', 'Thermometer', 'Turbine', 'Fretless', 'Skyway', 'Stratus', 'Ozone'],
+    b: ['Funk', 'Circuit', 'Express', 'Weather', 'Glide', 'Drive', 'Vamp', 'Velocity'],
+    shapes: [(a, b) => `${a} ${b}`, (a) => `${a} 74`, (a, b) => `${a} on the ${b}`],
+  },
+  'modern-jazz': {
+    a: ['Black Radio', 'Southbank', 'Brooklyn', 'Kinfolk', 'Velvet', 'Amber', 'Rainy', 'Glass', 'Golden Hour', 'Still'],
+    b: ['Session', 'Tape', 'Cipher', 'Vignette', 'Interlude', 'Movement', 'Groove', 'Reflection'],
+    shapes: [(a, b) => `${a} ${b}`, (a) => `${a} (Live)`, (a, b) => `${b} for ${a}`],
   },
   'after-hours': {
     a: ['Last Call', 'Velvet', 'Two A.M.', 'Neon', 'Slow Dance', 'Candlelight', 'Lantern', 'Rain on the Glass', 'Satin Night', 'Closing Time'],

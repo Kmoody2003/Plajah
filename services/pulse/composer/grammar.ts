@@ -32,7 +32,18 @@ export type LayerMode =
   | 'rising' | 'swell'
   | 'soft' | 'answer' | 'octave';
 
-export type FillId = 'none' | 'snare16' | 'tom' | 'kickDrop' | 'openHat' | 'ratchet' | 'snareFlam';
+export type FillId =
+  | 'none'
+  | 'snare16'
+  | 'tom'
+  | 'kickDrop'
+  | 'openHat'
+  | 'ratchet'
+  | 'snareFlam'
+  | 'gospelChops'
+  | 'simmons80s'
+  | 'prydaSnare'
+  | 'djentPoly';
 
 export interface PhraseSpec {
   bars: number;
@@ -74,6 +85,12 @@ export interface GenreGrammar {
   swing8?: number;
   /** Per-voice pocket in beats (+ = late / laid back). */
   pocket: Partial<Record<PulseDrumVoice, number>>;
+  /** J Dilla / Soulquarian asymmetric human pocket: straight/early hats rubbing against a heavy
+   *  relaxed snare lag and breathing off-grid kicks across a 2-bar cycle. */
+  dillaPocket?: boolean;
+  /** UK / NY Drill snare displacement: shifts the backbeat snare on odd bars from Beat 3 (step 8)
+   *  to Beat 4 (step 12) for authentic syncopated tension. */
+  drillSnare?: boolean;
   grooves: GrooveTemplate[];
   /** Thin groove for intros/outros when a phrase asks for thin layers without naming a template. */
   thinGroove?: string;

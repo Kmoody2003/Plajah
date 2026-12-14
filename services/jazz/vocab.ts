@@ -17,7 +17,7 @@
 import { chordPcs, guideTones, pc, type Chord } from './harmony';
 import { eighthAccent } from './feel';
 
-export type Dialect = 'trad' | 'blues' | 'swing' | 'bop' | 'ballad' | 'cool';
+export type Dialect = 'trad' | 'blues' | 'swing' | 'bop' | 'ballad' | 'cool' | 'modal' | 'fusion' | 'modern';
 
 export interface LineContext {
   /** Chord sounding at an absolute beat (bar × 4 + beat). */
@@ -53,23 +53,23 @@ export interface LineMemory {
 /** Semitones above the chord root for a degree token, read through the chord's quality. */
 export function degree(c: Chord, tok: string): number {
   const q = c.quality;
-  const minor = q === 'min' || q === 'm7' || q === 'm6' || q === 'm9' || q === 'm7b5' || q === 'o7';
+  const minor = q === 'min' || q === 'm7' || q === 'm6' || q === 'm9' || q === 'm11' || q === 'mMaj7' || q === 'm7b5' || q === 'o7';
   switch (tok) {
     case '1': return 0;
     case 'b9': return 1;
-    case '2': case '9': return q === '7b9' ? 1 : q === 'm7b5' ? 1 : 2;
+    case '2': case '9': return q === '7b9' || q === '7alt' || q === 'm7b5' ? 1 : 2;
     case '#9': return 3;
     case 'b3': return 3;
-    case '3': return minor ? 3 : 4;
-    case '4': case '11': return 5;
+    case '3': return q === '7sus4' || q === '13sus4' ? 5 : minor ? 3 : 4;
+    case '4': case '11': return q === 'maj7#11' ? 6 : 5;
     case 'b5': case '#11': return 6;
-    case '5': return q === 'm7b5' || q === 'o7' ? 6 : q === '+7' ? 8 : 7;
+    case '5': return q === 'm7b5' || q === 'o7' ? 6 : q === '+7' || q === '7alt' ? 8 : 7;
     case 'b6': case '#5': return 8;
-    case '6': case '13': return q === 'm7b5' ? 8 : 9;
+    case '6': case '13': return q === 'm7b5' || q === '7alt' ? 8 : 9;
     case 'b7': return q === 'o7' ? 9 : 10;
     case 'maj7': return 11;
     case '7':
-      if (q === 'maj7') return 11;
+      if (q === 'maj7' || q === 'maj9' || q === 'maj7#11' || q === 'mMaj7') return 11;
       if (q === '6' || q === 'm6' || q === 'maj' || q === 'o7') return 9;
       return 10;
     default: throw new Error(`bad degree ${tok}`);
@@ -82,8 +82,8 @@ const BLUES_DEG: Record<string, number> = { '1': 0, '2': 2, b3: 3, '3': 4, '4': 
 type Family = 'dom' | 'min' | 'maj' | 'half' | 'dim';
 function family(c: Chord): Family {
   switch (c.quality) {
-    case '7': case '9': case '7b9': case '13': case '+7': return 'dom';
-    case 'min': case 'm7': case 'm6': case 'm9': return 'min';
+    case '7': case '9': case '7b9': case '7#9': case '7alt': case '13': case '7sus4': case '13sus4': case '+7': return 'dom';
+    case 'min': case 'm7': case 'm6': case 'm9': case 'm11': case 'mMaj7': return 'min';
     case 'm7b5': return 'half';
     case 'o7': return 'dim';
     default: return 'maj';
@@ -108,6 +108,9 @@ const CELLS: Record<Family, CellDef[]> = {
     { toks: ['1', 'b7', '6', '5'], dir: -1 },
     { toks: ['3', '4', '5', '6'], dir: 1 },
     { toks: ['9', '1', 'b7', '6', '5'], dir: -1 },
+    // Post-bop / Altered / Quartal cells
+    { toks: ['b9', '#9', '3', 'b6'], dir: 1 },
+    { toks: ['1', '4', 'b7', '9'], dir: 1 },
   ],
   min: [
     { toks: ['1', 'b3', '5', '7'], dir: 1 },
@@ -120,6 +123,11 @@ const CELLS: Record<Family, CellDef[]> = {
     { toks: ['b3', '4', '5', '6'], dir: 1 },
     { toks: ['1', 'b7', '6', '5'], dir: -1 },
     { toks: ['9', 'b3', '4', '5'], dir: 1 },
+    // McCoy Tyner / Coltrane pentatonic & quartal 4th-stack cells!
+    { toks: ['1', '4', 'b7', '9'], dir: 1 },
+    { toks: ['9', 'b7', '4', '1'], dir: -1 },
+    { toks: ['b3', '4', '5', 'b7'], dir: 1 },
+    { toks: ['1', '2', '4', '5'], dir: 1 },
   ],
   maj: [
     { toks: ['1', '3', '5', '7'], dir: 1 },
@@ -134,6 +142,9 @@ const CELLS: Record<Family, CellDef[]> = {
     { toks: ['1', '7', '6', '5'], dir: -1 },
     { toks: ['9', '1', '7', '6', '5'], dir: -1 },
     { toks: ['3', '4', '5', '6'], dir: 1 },
+    // Lydian & Modern Jazz upper-structure cells
+    { toks: ['#11', '5', '7', '9'], dir: 1 },
+    { toks: ['9', '7', '5', '#11'], dir: -1 },
   ],
   half: [
     { toks: ['1', 'b3', 'b5', 'b7'], dir: 1 },
@@ -196,6 +207,9 @@ const DIALECTS: Record<Dialect, DialectSpec> = {
   bop: { eighth: 0.84, quarter: 0.08, triplet: 0.12, double: 0, phrase: [3.9, 11.1], rest: [0.9, 2.4], onStart: 0, enclose: 0.45, sequence: 0.15, offEnd: 0.51, endLong: 0.15, blues: 0.12, chroma: 0.45, strict: 0.65 },
   cool: { eighth: 0.62, quarter: 0.27, triplet: 0.08, double: 0, phrase: [2.9, 11.0], rest: [1.0, 2.7], onStart: 0.05, enclose: 0.3, sequence: 0.35, offEnd: 0.56, endLong: 0.25, blues: 0.08, chroma: 0.32, strict: 0.65 },
   ballad: { eighth: 0.36, quarter: 0.36, triplet: 0.14, double: 0.12, phrase: [3.0, 8.5], rest: [1.0, 2.7], onStart: 0.1, enclose: 0.2, sequence: 0.3, offEnd: 0.45, endLong: 0.45, blues: 0.08, chroma: 0.25, strict: 0.7 },
+  modal: { eighth: 0.68, quarter: 0.2, triplet: 0.18, double: 0.08, phrase: [3.5, 10.5], rest: [1.4, 3.2], onStart: 0.1, enclose: 0.28, sequence: 0.48, offEnd: 0.52, endLong: 0.36, blues: 0.18, chroma: 0.24, strict: 0.6 },
+  fusion: { eighth: 0.64, quarter: 0.16, triplet: 0.1, double: 0.28, phrase: [3.2, 8.8], rest: [1.0, 2.6], onStart: 0.15, enclose: 0.22, sequence: 0.42, offEnd: 0.58, endLong: 0.26, blues: 0.38, chroma: 0.28, strict: 0.68 },
+  modern: { eighth: 0.52, quarter: 0.26, triplet: 0.16, double: 0.2, phrase: [2.8, 7.6], rest: [1.6, 3.6], onStart: 0.12, enclose: 0.25, sequence: 0.46, offEnd: 0.54, endLong: 0.42, blues: 0.32, chroma: 0.24, strict: 0.64 },
 };
 
 // ── the line ──────────────────────────────────────────────────────────────────────────────────
@@ -471,6 +485,11 @@ export function dialectFor(style: string, rig: string, ballad: boolean): Dialect
     case 'big-band': return 'swing';
     case 'broadway': return 'swing';
     case 'bebop': return 'bop';
+    case 'hard-bop': return rig === 'jzOrgan' ? 'blues' : 'bop';
+    case 'modal': case 'spiritual': return 'modal';
+    case 'bossa': return 'cool';
+    case 'fusion': return 'fusion';
+    case 'modern-jazz': return 'modern';
     case 'cool': return 'cool';
     case 'after-hours': return 'ballad';
     default: return 'swing';

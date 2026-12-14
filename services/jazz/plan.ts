@@ -9,7 +9,9 @@
 
 import {
   A_FINAL, A_SECTIONS, ABAC, BLUES_BASIC, BLUES_INTROS, BLUES_JAZZ, BLUES_MINOR, BRIDGES, INTROS, RHYTHM_A,
-  STANDARDS, STRAINS, VERSES, BLUES_BIRD, parseChart, type ChordBar, type FormKind,
+  STANDARDS, STRAINS, VERSES, BLUES_BIRD,
+  MODAL_CHARTS, COLTRANE_CHARTS, HARD_BOP_CHARTS, BOSSA_CHARTS, FUSION_CHARTS, MODERN_JAZZ_CHARTS,
+  parseChart, type ChordBar, type FormKind,
 } from './harmony';
 import { bandName, playerName, tuneTitle } from './names';
 import { swingAt } from './feel';
@@ -78,6 +80,12 @@ function arrangeTune(seed: number, styleId: JazzStyleId, slow: boolean, blues: b
     broadway: { piano: 0.15 },
     bebop: { rhythm: 0.25, piano: 0.08, horn: 0.06 },
     cool: { piano: 0.25, duo: 0.15, rhythm: 0.12 },
+    'hard-bop': { piano: 0.24, rhythm: 0.18, horn: 0.06 },
+    modal: { rhythm: 0.28, piano: 0.24, duo: 0.14 },
+    bossa: { piano: 0.28, duo: 0.18, rhythm: 0.12 },
+    spiritual: { piano: 0.30, duo: 0.20, horn: 0.12 },
+    fusion: { rhythm: 0.32, piano: 0.22 },
+    'modern-jazz': { piano: 0.34, rhythm: 0.24, duo: 0.14 },
     'after-hours': { piano: 0.38, rhythm: 0.12 },
   };
   const w = { ...introW[styleId] };
@@ -85,7 +93,7 @@ function arrangeTune(seed: number, styleId: JazzStyleId, slow: boolean, blues: b
   const introKind = choose<IntroKind>(r, w, 'band');
   const intro: Arrangement['intro'] =
     introKind === 'piano' ? { keep: ['lead'], lead: st.comp.rig, line: true }
-    : introKind === 'rhythm' ? { keep: ['bass', 'drums'], lead: 'jzBass' }
+    : introKind === 'rhythm' ? { keep: ['bass', 'drums'], lead: st.bass.rig }
     : introKind === 'horn' ? { keep: ['lead'], lead: 'lead', line: true }
     : introKind === 'duo' ? { keep: ['lead', 'bass'], lead: st.comp.rig, line: true }
     : undefined;
@@ -100,7 +108,10 @@ function arrangeTune(seed: number, styleId: JazzStyleId, slow: boolean, blues: b
   }
 
   // only some tunes thin out a solo at all (bebop and cool most, the dance bands least)
-  const gate: Record<JazzStyleId, number> = { nola: 0.3, 'classic-blues': 0.35, kc: 0.38, 'big-band': 0.25, broadway: 0.15, bebop: 0.5, cool: 0.45, 'after-hours': 0.25 };
+  const gate: Record<JazzStyleId, number> = {
+    nola: 0.3, 'classic-blues': 0.35, kc: 0.38, 'big-band': 0.25, broadway: 0.15, bebop: 0.5, cool: 0.45,
+    'hard-bop': 0.4, modal: 0.45, bossa: 0.3, spiritual: 0.48, fusion: 0.32, 'modern-jazz': 0.42, 'after-hours': 0.25,
+  };
   const thinSolos = r() < gate[styleId];
   const soloDraw = Array.from({ length: 8 }, () => (thinSolos ? r() : 1));
   const drumBreak = (st.sections ? r() < 0.35 : styleId === 'kc' ? r() < 0.22 : styleId === 'nola' ? r() < 0.25 : styleId === 'bebop' ? r() < 0.1 : false) && !blues;
@@ -116,9 +127,10 @@ function arrangeTune(seed: number, styleId: JazzStyleId, slow: boolean, blues: b
 function soloTexture(arr: Arrangement, who: OpusRigId, i: number, L: number, styleId: JazzStyleId): { texture: SectionTexture; label: string } | null {
   const x = arr.soloDraw[i % arr.soloDraw.length];
   const span = Math.min(L, L >= 32 ? 16 : L);
-  const comping = who === 'jzPiano' || who === 'jzUpright' || who === 'jzGuitar' || who === 'jzElecGuitar' || who === 'jzVibes' || who === 'jzBanjo';
-  if (who === 'jzPiano' || who === 'jzUpright') {
-    const odds = styleId === 'nola' || styleId === 'classic-blues' || styleId === 'kc' ? 0.25 : styleId === 'after-hours' || styleId === 'cool' ? 0.18 : 0.08;
+  const isKeyChair = (w: OpusRigId) => w === 'jzPiano' || w === 'jzUpright' || w === 'jzOrgan' || w === 'jzRhodes' || w === 'jzFeltPiano';
+  const comping = isKeyChair(who) || who === 'jzGuitar' || who === 'jzElecGuitar' || who === 'jzVibes' || who === 'jzBanjo';
+  if (isKeyChair(who)) {
+    const odds = styleId === 'nola' || styleId === 'classic-blues' || styleId === 'kc' ? 0.25 : styleId === 'after-hours' || styleId === 'cool' || styleId === 'modern-jazz' ? 0.18 : 0.08;
     if (x < odds) return { texture: { keep: ['lead'], lead: who, bars: span }, label: 'alone' };
     if (x < odds + 0.15) return { texture: { keep: ['lead', 'bass'], lead: who, bars: span }, label: 'with bass' };
     return null;
@@ -230,6 +242,11 @@ function chorusFor(form: FormKind, keyPc: number, r: () => number, style: JazzSt
       return parseChart(`${STRAINS[i]} | ${STRAINS[j]}`, keyPc);
     }
     case 'abac': return standardFor(style, ['abac'], false, keyPc, r) ?? parseChart(pick(r, ABAC), keyPc);
+    case 'modal': return parseChart(style === 'hard-bop' ? pick(r, HARD_BOP_CHARTS) : pick(r, MODAL_CHARTS), keyPc);
+    case 'coltrane': return parseChart(pick(r, COLTRANE_CHARTS), keyPc);
+    case 'bossa': return parseChart(pick(r, BOSSA_CHARTS), keyPc);
+    case 'fusionVamp': return parseChart(pick(r, FUSION_CHARTS), keyPc);
+    case 'modernCycle': return parseChart(pick(r, MODERN_JAZZ_CHARTS), keyPc);
     case 'aaba':
     case 'ballad': {
       const std = standardFor(style, form === 'ballad' ? ['aaba', 'abac'] : ['aaba', 'abac'], form === 'ballad', keyPc, r);
@@ -260,7 +277,10 @@ export function planTune(seed: number, styleId: JazzStyleId, opts: PlanOptions =
   const chorus = chorusFor(form, keyPc, r, styleId);
   const shape = lastShape ?? (form === 'abac' ? 'abac' : form === 'strain' ? 'strain' : isBluesFormKind(form) ? 'blues' : 'aaba');
   const isBlues = form === 'blues12' || form === 'jazzBlues' || form === 'minorBlues';
-  const intro = parseChart(isBlues ? pick(r, BLUES_INTROS).replace(/I7/g, form === 'minorBlues' ? 'i7' : 'I7') : pick(r, INTROS), keyPc);
+  const isModernForm = form === 'modal' || form === 'coltrane' || form === 'fusionVamp' || form === 'modernCycle';
+  const intro = isModernForm
+    ? chorus.slice(0, Math.min(4, chorus.length))
+    : parseChart(isBlues ? pick(r, BLUES_INTROS).replace(/I7/g, form === 'minorBlues' ? 'i7' : 'I7') : pick(r, INTROS), keyPc);
   const verse = styleId === 'broadway' ? parseChart(pick(r, VERSES), keyPc) : [];
 
   const leader = playerName(r);
@@ -304,7 +324,7 @@ export function planTune(seed: number, styleId: JazzStyleId, opts: PlanOptions =
       add('solo', L * n, { soloist: who, label: `${players[who] ?? 'Solo'}, ${RIG_LABEL[who] ?? 'solo'}${tex ? ` (${tex.label})` : ''}`, texture: tex?.texture });
       if (st.sections && i === 0 && withExtras) add('soli', L, { label: 'Saxophone soli' });
     });
-    if ((styleId === 'bebop' || styleId === 'kc') && withExtras) {
+    if ((styleId === 'bebop' || styleId === 'kc' || styleId === 'hard-bop' || styleId === 'modal') && withExtras) {
       add('trade', L, { soloist: order[0], label: 'Trading fours with the drums' });
     }
     if (arr.drumBreak && withExtras) {
@@ -413,8 +433,8 @@ export function planHour(hour: number): ScheduledTune[] {
   let inStop = 0; // tunes already played in it
   while (t < HOUR_SEC - 1) {
     const left = HOUR_SEC - t;
-    // move on once the clock has reached the next stop (one stop per tune, so none is skipped)
-    if (inStop > 0 && k + 1 < stops.length && t >= stops[k + 1].fromMin * 60) {
+    // move on once the clock is within ~75 s of the next stop (so a second tune never crowds a slow ballad stop)
+    if (inStop > 0 && k + 1 < stops.length && t >= stops[k + 1].fromMin * 60 - 75) {
       k++;
       inStop = 0;
     }
@@ -422,9 +442,12 @@ export function planHour(hour: number): ScheduledTune[] {
     const stopStart = stops[k].fromMin * 60;
     const stopEnd = (stops[k + 1]?.fromMin ?? 60) * 60;
     const stopProgress = Math.max(0, Math.min(1, (t - stopStart) / Math.max(60, stopEnd - stopStart)));
-    // stops still to come need room too
-    const reserve = (stops.length - 1 - k) * MIN_TUNE_SEC;
-    const budget = Math.max(MIN_TUNE_SEC, Math.min(left - GAP_SEC - reserve, Math.max(stopEnd - t, 150) + 45));
+    // stops still to come need room too (including the 3 s applause gap after each tune!)
+    const stopsLeft = stops.length - k;
+    const reserve = (stopsLeft - 1) * (MIN_TUNE_SEC + GAP_SEC);
+    const fairShare = Math.floor((left - GAP_SEC * stopsLeft) / Math.max(1, stopsLeft));
+    const slotRoom = Math.max(MIN_TUNE_SEC, Math.min(Math.max(stopEnd - t, 150) + 30, fairShare + 40));
+    const budget = Math.max(MIN_TUNE_SEC, Math.min(left - GAP_SEC - reserve, slotRoom));
     let plan: TunePlan;
     if (left < MIN_TUNE_SEC) {
       plan = planIntermission(hashSeed('jazz-int', hour, i), left);

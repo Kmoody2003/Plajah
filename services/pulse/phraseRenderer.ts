@@ -210,22 +210,24 @@ function computeStemAutoTrim(buf: AudioBuffer, activeFrames: number, seatId: Pul
   const rms = Math.sqrt(sumSq / activeCount);
   if (rms < 1e-4) return 1.0;
 
-  // Modern Commercial Club EDM Mix Hierarchy Targets (Warm, cohesive record glue — ZERO "arcade lead" poke-out!):
-  //   • bass    (-14.6 dBFS RMS): deep warm sub weight locked tightly under the kick punch!
-  //   • unique  (-17.8 dBFS RMS): clear emotional Private Room soloist floating over lush breaks!
-  //   • lead    (-21.6 dBFS RMS): tucked naturally INSIDE the mix like a real record (never karaoke-loud!)
-  //   • harmony (-22.6 dBFS RMS): wide chorused micro-strummed chord bed carrying the song's soul!
-  //   • pad     (-26.2 dBFS RMS): lush glue underneath with zero masking!
+  // Commercial Record Mix Hierarchy Targets (Music & melodies front-and-center, drums/bass locked tight!):
+  //   • bass    (-15.2 dBFS RMS): deep clean sub foundation leaving room for chords & melodies
+  //   • unique  (-15.0 dBFS RMS): commanding Private Room soloist right up front
+  //   • lead    (-16.0 dBFS RMS): bold, singing hook riding cleanly on top of the beat
+  //   • keys    (-16.4 dBFS RMS): CLAVIS Grand / Hammond B3 / Rhodes with real presence
+  //   • guest   (-16.8 dBFS RMS): Session Band horns, strings & guitars clearly audible
+  //   • harmony (-17.4 dBFS RMS): full-bodied chord bed carrying the song's emotion
+  //   • pad     (-21.2 dBFS RMS): warm enveloping glue underneath without vanishing
   const targetDb =
-    seatId === 'bass' ? -14.6
-      : seatId === 'unique' ? -17.8
-        : seatId === 'lead' ? -21.6
-          : seatId === 'harmony' ? -22.6
-            // The piano: under the lead when it comps, carrying the breakdown when it is alone.
-            : seatId === 'keys' ? -21.0
-              : -26.2;
+    seatId === 'bass' ? -15.2
+      : seatId === 'unique' ? -15.0
+        : seatId === 'lead' ? -16.0
+          : seatId === 'keys' ? -16.4
+            : seatId === 'guest' ? -16.8
+              : seatId === 'harmony' ? -17.4
+                : -21.2;
   const targetLin = Math.pow(10, targetDb / 20);
-  return Math.max(0.12, Math.min(1.75, targetLin / rms));
+  return Math.max(0.14, Math.min(3.6, targetLin / rms));
 }
 
 // ── Band-Limited Native Analog Saturator / Silk Presence / Tape Helpers ──────
@@ -491,11 +493,21 @@ export async function renderPulsePhrase(
   // Breathable commercial headroom (~-10 dBFS RMS / -1.2 dBFS peak — ZERO limiter crunch!)
   mixBus.gain.value = 0.43;
 
-  // Clean sub-rumble Master High-Pass locked at 24 Hz (NO master filter sweeps thinning out the mix!)
+  // Master High-Pass with Pre-Drop Build Physics (Volume 1 §4.5):
+  // Drops, grooves, and breakdowns sit rock-solid at 24 Hz (ZERO low-end thinning!).
+  // ONLY during club builds/outros where `masterHp > 0.06` does it creep smoothly up to ~200 Hz,
+  // then snap cleanly back to 24 Hz on Drop Beat 1 so the sub hits with +6 dB perceived impact!
   const djHp = off.createBiquadFilter();
   djHp.type = 'highpass';
-  djHp.Q.value = 0.7;
-  djHp.frequency.value = 24;
+  djHp.Q.value = 0.72;
+  djHp.frequency.setValueAtTime(24, 0);
+  if ((track.style.mix ?? 'club') !== 'band') {
+    for (let b = b0; b <= b1; b += 0.5) {
+      const hpNorm = autoValueAt(track, 'master', 'masterHp', b, 0);
+      const hz = hpNorm > 0.06 ? 24 * Math.pow(8.5, Math.min(1, hpNorm)) : 24;
+      djHp.frequency.linearRampToValueAtTime(Math.min(210, hz), at(b));
+    }
+  }
   mixBus.connect(djHp);
 
   // Phase-Coherent 3D M/S Stereo Imager with Automated Width Morphing!
@@ -513,10 +525,10 @@ export async function renderPulsePhrase(
     const sideGain = off.createGain();
     const baseGain = Math.max(0.85, Math.min(1.65, baseWidthPct / 100));
     sideGain.gain.setValueAtTime(baseGain, 0);
-    // Morph stereo width dynamically across sections (intimate builds -> EXPLOSIVE wide drops!)
-    for (let b = b0; b <= b1; b += 1.0) {
+    // Morph stereo width dynamically across sections (tight focused pre-drop build -> EXPLOSIVE panoramic drop!)
+    for (let b = b0; b <= b1; b += 0.5) {
       const wNorm = autoValueAt(track, 'master', 'width', b, 0.72);
-      const scale = 0.78 + wNorm * 0.48; // 0.78x (tight build/intro) -> 1.26x (panoramic drop!)
+      const scale = 0.60 + wNorm * 0.66; // 0.60x (tight pre-drop build) -> 1.26x (panoramic drop!)
       sideGain.gain.linearRampToValueAtTime(Math.min(1.75, baseGain * scale), at(b));
     }
     const sideInv = off.createGain(); sideInv.gain.value = -1;
@@ -687,7 +699,7 @@ export async function renderPulsePhrase(
   // ── 2. Mix Buses: Aggressive Club Drum Bus + Parallel Punch + SSL Synth Group + FX Arsenal ──
   // Modern EDM Mixing Law: Kick, Snare & Hats are the uncontested physical anchors of the mix!
   const drumBus = off.createGain();
-  drumBus.gain.value = 1.60;
+  drumBus.gain.value = 1.24;
   const drumSnap = off.createBiquadFilter();
   drumSnap.type = 'peaking';
   drumSnap.frequency.value = 3400;
@@ -750,7 +762,7 @@ export async function renderPulsePhrase(
 
   // Dedicated SSL Synth Group Bus + Slick Stutter-Fade Gate + Zero-Cycle SIMD Stereo Jet Flanger!
   const synthGroup = off.createGain();
-  synthGroup.gain.value = 0.80;
+  synthGroup.gain.value = 1.12;
 
   // Tempo-synced Stutter-Fade Gate & Stereo Bouncing Panner (transparent 1.0 / 0.0 during normal bars!)
   const stutterGate = off.createGain();
@@ -971,10 +983,12 @@ export async function renderPulsePhrase(
     const seatGain = off.createGain();
     const nativeScale =
       seatId === 'bass' ? 0.78
-        : seatId === 'unique' ? 0.62
-          : seatId === 'lead' ? 0.50
-            : seatId === 'harmony' ? 0.38
-              : 0.30;
+        : seatId === 'unique' ? 0.86
+          : seatId === 'lead' ? 0.82
+            : seatId === 'keys' ? 0.80
+              : seatId === 'guest' ? 0.78
+                : seatId === 'harmony' ? 0.72
+                  : 0.56;
     seatGain.gain.value = gainOverride ?? (recipe.level * nativeScale);
     const seatPan = off.createStereoPanner();
     const defaultPan =
@@ -1054,22 +1068,22 @@ export async function renderPulsePhrase(
         snarePocket.type = 'peaking';
         snarePocket.frequency.value = 2600;
         snarePocket.Q.value = 0.9;
-        snarePocket.gain.value = seatId === 'pad' ? -2.6 : -2.0;
+        snarePocket.gain.value = seatId === 'pad' ? -1.4 : -1.1;
 
         const dynLp = off.createBiquadFilter();
         dynLp.type = 'lowpass';
         dynLp.Q.value = isFrenchFilter ? 2.1 : isAcidRes ? 1.8 : 0.72;
-        const minHz = isFrenchFilter ? 340 : isWarmDeep ? 460 : 620;
+        const minHz = isFrenchFilter ? 380 : isWarmDeep ? 560 : 720;
         const maxHz =
           seatId === 'pad'
-            ? (isWarmDeep ? 3600 : 6200)
+            ? (isWarmDeep ? 4800 : 7400)
             : isWarmDeep
-              ? 4600
+              ? 6600
               : isFrenchFilter
-                ? 5400
+                ? 6800
                 : isAcidRes
-                  ? 5800
-                  : 8600;
+                  ? 7200
+                  : 10200;
         const mapCut = (v: number) => minHz * Math.pow(maxHz / minHz, Math.max(0, Math.min(1, v)));
         // When the engine's own filter rides the lane, this stays a fixed tone ceiling.
         const laneAt = (b: number) => (engineSwept ? 0.86 : autoValueAt(track, seatId, 'cutoff', b, 0.72));
@@ -1087,15 +1101,15 @@ export async function renderPulsePhrase(
         const dynLp = off.createBiquadFilter();
         dynLp.type = 'lowpass';
         dynLp.Q.value = seatId === 'unique' ? 0.65 : isAcidRes ? 2.4 : isFrenchFilter ? 1.9 : 0.78;
-        const minHz = seatId === 'unique' ? 1800 : isFrenchFilter ? 420 : isWarmDeep ? 680 : 950;
+        const minHz = seatId === 'unique' ? 2200 : isFrenchFilter ? 480 : isWarmDeep ? 820 : 1100;
         const maxHz =
           seatId === 'unique'
-            ? 11800
+            ? 12800
             : isWarmDeep
-              ? 5600
+              ? 8200
               : isFrenchFilter
-                ? 6800
-                : 9600;
+                ? 8400
+                : 11200;
         const mapCut = (v: number) => minHz * Math.pow(maxHz / minHz, Math.max(0, Math.min(1, v)));
         const laneAt = (b: number) => (engineSwept ? 0.88 : autoValueAt(track, seatId, 'cutoff', b, 0.78));
         dynLp.frequency.setValueAtTime(mapCut(laneAt(b0)), 0);
@@ -1504,9 +1518,9 @@ export async function renderPulsePhrase(
 
     // Sample-accurate kick-locked sidechain pumping across Synth, Bass, Lead & Techno Rumble!
     if (h.drum === 'kick') {
-      const synthMin = Math.max(0.12, 1 - 0.80 * pumpScale);
-      const bassMin = Math.max(0.16, 1 - 0.72 * (track.seats.bass.sidechain ?? 0.68));
-      const leadMin = mixKind === 'band' ? 1 : Math.max(0.42, 1 - 0.44 * pumpScale);
+      const synthMin = Math.max(0.32, 1 - 0.58 * pumpScale);
+      const bassMin = Math.max(0.18, 1 - 0.68 * (track.seats.bass.sidechain ?? 0.68));
+      const leadMin = mixKind === 'band' ? 1 : Math.max(0.62, 1 - 0.28 * pumpScale);
 
       const duckCurve = (param: AudioParam, minVal: number) => {
         param.setValueAtTime(1.0, t);

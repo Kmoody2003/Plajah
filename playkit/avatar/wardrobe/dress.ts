@@ -106,6 +106,8 @@ export class AvatarDresser {
   /** the body's shape is set before apply() and never changes after (a cast avatar that bakes its shape): garments
    *  then carry one summed body shape (body_static), which makes dressing several times faster */
   staticShape = false;
+  /** set false for cast/musician avatars that don't run per-frame soft-body jiggle morphs */
+  enableSoftBody = true;
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
   map: BodyMap | null = null;
@@ -179,9 +181,14 @@ export class AvatarDresser {
     const map = this.map = buildBodyMap(this.body);
     const parent = this.body.parent ?? this.scene;
     const hide = new Uint8Array(map.count);
+    const wornBySlot: Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> = {};
+    const recordSlot = (slot: import('./garments').Slot, mesh: THREE.SkinnedMesh) => {
+      (wornBySlot[slot] ??= []).push(mesh);
+    };
     const wearItem = (item: { fabric: import('./fabrics').FabricSpec }, t: import('./garments').GarmentTemplate) => {
       const mesh = buildGarment(map, t, item.fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
+      recordSlot(t.slot, mesh);
       const m = mesh.userData.mask as Uint8Array;
       for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
     };
@@ -192,6 +199,7 @@ export class AvatarDresser {
       if (!item || !t) return;
       const mesh = t.slot === 'feet' ? buildShoes(map, t, item.fabric) : buildGarment(map, t, item.fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
+      if (mesh instanceof THREE.SkinnedMesh) recordSlot(t.slot, mesh);
       if (t.id !== 'sandal' && t.id !== 'sportsBra') {
         const m = (mesh.userData.mask as Uint8Array | undefined) ?? coverMask(map, t.cut);
         for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
@@ -202,6 +210,66 @@ export class AvatarDresser {
     if (!sel.full && !sel.top && (sliders.sex ?? 0.5) < 0.5) wearItem({ fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.bra);
     if (sel.full) wear(sel.full); else { wear(sel.top); wear(sel.bottom); }
     wear(sel.outer); wear(sel.feet); wear(sel.hands);
+
+    // Cull inner garment triangles completely hidden underneath outer layers (e.g. dress shirt
+    // sleeves/torso under a blazer, or tucked shirt hem inside trousers) so tight arm/torso IK
+    // poses never let inner fabric poke or tear through outer garments!
+    const erodeCover = (cover: Uint8Array): Uint8Array => {
+      const interior = Uint8Array.from(cover);
+      const bIdx = map.index;
+      for (let k = 0; k < bIdx.length; k += 3) {
+        const a = bIdx[k], b = bIdx[k + 1], c = bIdx[k + 2];
+        if (!(cover[a] && cover[b] && cover[c])) {
+          interior[a] = 0; interior[b] = 0; interior[c] = 0;
+        }
+      }
+      return interior;
+    };
+    const cullGarmentUnder = (inner: THREE.SkinnedMesh, interiorMask: Uint8Array): void => {
+      const src = inner.userData.src as Int32Array | undefined;
+      const gIdx = inner.geometry.getIndex();
+      if (!src || !gIdx) return;
+      const arr = gIdx.array;
+      const kept: number[] = [];
+      for (let k = 0; k < arr.length; k += 3) {
+        const a = arr[k], b = arr[k + 1], c = arr[k + 2];
+        if (interiorMask[src[a]] && interiorMask[src[b]] && interiorMask[src[c]]) continue;
+        kept.push(a, b, c);
+      }
+      if (kept.length !== arr.length) inner.geometry.setIndex(kept);
+    };
+    const outerMeshes = wornBySlot.outer ?? [];
+    const bottomMeshes = wornBySlot.bottom ?? [];
+    const topMeshes = wornBySlot.top ?? [];
+    if (topMeshes.length && (outerMeshes.length || bottomMeshes.length)) {
+      const coverTop = new Uint8Array(map.count);
+      for (const om of outerMeshes) {
+        const m = om.userData.mask as Uint8Array | undefined;
+        if (m) {
+          const inner = erodeCover(m);
+          for (let i = 0; i < map.count; i++) if (inner[i]) coverTop[i] = 1;
+        }
+      }
+      for (const bm of bottomMeshes) {
+        const m = bm.userData.mask as Uint8Array | undefined;
+        if (m) {
+          const inner = erodeCover(m);
+          for (let i = 0; i < map.count; i++) if (inner[i]) coverTop[i] = 1;
+        }
+      }
+      for (const tm of topMeshes) cullGarmentUnder(tm, coverTop);
+    }
+    if (bottomMeshes.length && outerMeshes.length) {
+      const coverBot = new Uint8Array(map.count);
+      for (const om of outerMeshes) {
+        const m = om.userData.mask as Uint8Array | undefined;
+        if (m) {
+          const inner = erodeCover(m);
+          for (let i = 0; i < map.count; i++) if (inner[i]) coverBot[i] = 1;
+        }
+      }
+      for (const bm of bottomMeshes) cullGarmentUnder(bm, coverBot);
+    }
 
     // skin under opaque clothes is not drawn (keeps it from poking through when posed)
     const idx = this.fullIndex.array;
@@ -249,10 +317,12 @@ export class AvatarDresser {
     for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
 
     this.paintSkin(map, skin);
-    // soft body over the skin and whatever was cut from it
-    const softMeshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
-    for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) softMeshes.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
-    try { this.soft = new SoftBody(map, softMeshes, sliders); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
+    // soft body over the skin and whatever was cut from it (skipped when disabled on cast musicians)
+    if (this.enableSoftBody) {
+      const softMeshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
+      for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) softMeshes.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
+      try { this.soft = new SoftBody(map, softMeshes, sliders); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
+    }
     const caps = this.capsules(map);
     if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);
     const cloth: ClothSimSpec[] = [];
