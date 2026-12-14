@@ -6874,7 +6874,9 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
 
 // ---------- replay + free-look camera ----------
 let driveClock = 0;
-// the replay's clock: the time the car physics actually stepped (both models cap a step at 0.05 s), so a slow frame records no time the car did not move
+// the replay's clock: the time the car physics actually stepped. Both models now step the whole frame (in 0.05 s pieces, up to the 0.1 s frame cap), and the
+// rivals do too (racingAI.ts), so the clock takes the whole frame. It used to add at most 0.05 s: every slow frame then went into the recording
+// at double speed, and the replayed cars surged and jumped wherever the race had dipped under 20 fps. (SPEED_FEEL_CLASSIC still steps once, capped.)
 let replayClock = 0;
 let driveViewShown = 0;
 const driveInput = new DriveInput();
@@ -10103,7 +10105,7 @@ function stepDrive(dt: number): void {
     if (wetNightAmt > 0.25) rFlags |= REPLAY_FLAG_HEADLIGHTS;
     const hitImpact = bumped ? Math.min(1, Math.hypot(s.sp, s.lat) / 26) : 0;
     replay.record({
-      t: (driveClock += dt, replayClock += Math.min(dt, 0.05)),            // the race clock runs on frame time; the replay on the physics step
+      t: (driveClock += dt, replayClock += SPEED_FEEL_CLASSIC ? Math.min(dt, 0.05) : dt),   // the replay runs on the time the player's car was stepped
       x: s.car.position.x,
       y: s.car.position.y,
       z: s.car.position.z,

@@ -127,6 +127,7 @@ export class Replay {
   private t = 0;
   private baseFov = 55;
   private world: DirectorWorld;
+  private uiLast = { fill: '', style: '', tower: '', cam: '', reason: '' };
 
   private el: {
     root: HTMLElement;
@@ -170,7 +171,7 @@ export class Replay {
         <div data-r="cam" style="padding:6px 14px;background:rgba(14,10,24,.82);backdrop-filter:blur(8px);border-left:4px solid #00DAF3;font:700 14px Outfit,sans-serif;letter-spacing:.13em"></div>
         <div data-r="reason" style="padding:5px 10px;background:rgba(14,10,24,.64);font:600 11px JetBrains Mono,monospace;letter-spacing:.08em;color:#ffd166;border-radius:3px"></div>
       </div>
-      <div data-r="bar" style="position:absolute;left:26px;right:26px;bottom:calc(8vh + 24px);height:5px;background:rgba(255,255,255,.18);border-radius:3px"><div data-r="fill" style="height:100%;width:0;background:linear-gradient(90deg,#FF8C00,#00DAF3);border-radius:3px"></div></div>
+      <div data-r="bar" style="position:absolute;left:26px;right:26px;bottom:calc(8vh + 24px);height:5px;background:rgba(255,255,255,.18);border-radius:3px"><div data-r="fill" style="height:100%;width:100%;transform:scaleX(0);transform-origin:0 50%;background:linear-gradient(90deg,#FF8C00,#00DAF3);border-radius:3px"></div></div>
       <div data-r="hint" style="position:absolute;left:26px;bottom:calc(8vh + 5px);font:500 11px Inter,sans-serif;opacity:.78;letter-spacing:.05em">Space pause · ← → seek 5s · [ ] speed · G director style · C next cut · 1-8 pick camera · Esc return</div>`;
     document.body.appendChild(root);
     const q = (k: string): HTMLElement => root.querySelector(`[data-r="${k}"]`) as HTMLElement;
@@ -679,7 +680,9 @@ export class Replay {
   private updateUi(type: ReplayShotType, shot: DirectedShot, s: ReplaySample): void {
     const e = this.el;
     const styleMeta = DIRECTOR_STYLES[this.style];
-    e.fill.style.width = `${(this.pt / Math.max(0.01, this.length)) * 100}%`;
+    // the overlay is written only when its text changes (it was re-parsed and laid out every frame)
+    const fill = `scaleX(${(this.pt / Math.max(0.01, this.length)).toFixed(4)})`;     // a transform: no layout
+    if (fill !== this.uiLast.fill) { this.uiLast.fill = fill; e.fill.style.transform = fill; }
     const mm = Math.floor(this.pt / 60);
     const ss = (this.pt % 60).toFixed(1).padStart(4, '0');
     const kmh = Math.round(Math.abs(s.speed) * 3.6);
@@ -690,8 +693,9 @@ export class Replay {
     if (this.rate !== 1) badges.push(`${this.rate}x`);
     if (this.slow < 0.8) badges.push('SLOW-MO');
 
-    e.styleBtn.textContent = `DIRECTOR · ${styleMeta.label}`;
-    e.tower.innerHTML =
+    const styleTxt = `DIRECTOR · ${styleMeta.label}`;
+    if (styleTxt !== this.uiLast.style) { this.uiLast.style = styleTxt; e.styleBtn.textContent = styleTxt; }
+    const tower =
       `<div style="opacity:.72;font-size:11px;letter-spacing:.12em">${this.d.lapInfo() || 'FREE ROAM'}</div>` +
       `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:14px;margin-top:2px">` +
       `<span style="font-size:18px;font-weight:800">${kmh} <span style="font-size:11px;opacity:.75">km/h</span></span>` +
@@ -699,8 +703,11 @@ export class Replay {
       `<span style="opacity:.85">${mm}:${ss}</span></div>` +
       `<div style="opacity:.72;font-size:10px;letter-spacing:.08em;margin-top:3px">${styleMeta.council}${badges.length ? ' · ' + badges.join(' · ') : ''}${this.paused ? ' · PAUSED' : ''}</div>`;
 
+    if (tower !== this.uiLast.tower) { this.uiLast.tower = tower; e.tower.innerHTML = tower; }
     const focalEq = Math.round(24 / Math.max(0.15, Math.tan((this.fov * Math.PI) / 360)));
-    e.cam.textContent = `CAM ${this.shotIdx + 1} · ${SHOT_LABEL[type]} · ${focalEq}mm`;
-    e.reason.textContent = this.overrideReason || (this.manualCam !== null ? 'MANUAL LOCK' : shot.reason);
+    const camTxt = `CAM ${this.shotIdx + 1} · ${SHOT_LABEL[type]} · ${focalEq}mm`;
+    if (camTxt !== this.uiLast.cam) { this.uiLast.cam = camTxt; e.cam.textContent = camTxt; }
+    const reason = this.overrideReason || (this.manualCam !== null ? 'MANUAL LOCK' : shot.reason);
+    if (reason !== this.uiLast.reason) { this.uiLast.reason = reason; e.reason.textContent = reason; }
   }
 }

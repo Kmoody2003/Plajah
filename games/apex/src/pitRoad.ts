@@ -192,8 +192,13 @@ export function pitFootprint(plan: PitPlan): (x: number, z: number, pad: number)
   for (let i = plan.g0 - 1; i <= Math.min(plan.pts.length - 1, plan.g0 + plan.bays * bayStep + 1); i++) for (let d = O.laneOut; d <= O.back + 3; d += 1.5) at(i, d);
   const C = 8, h = new Map<number, number[]>();
   for (const q of out) { const k = Math.floor(q.x / C) * 65536 + Math.floor(q.z / C); let a = h.get(k); if (!a) { a = []; h.set(k, a); } a.push(q.x, q.z); }
+  // the footprint's bounds: grass, plants and wildlife ask this for every point they test, almost all of them nowhere near a pit lane
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const q of out) { if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.z < z0) z0 = q.z; if (q.z > z1) z1 = q.z; }
   return (x, z, pad) => {
-    const r = 1.2 + pad, n = Math.ceil(r / C), cx = Math.floor(x / C), cz = Math.floor(z / C);
+    const r = 1.2 + pad;
+    if (x < x0 - r || x > x1 + r || z < z0 - r || z > z1 + r) return false;
+    const n = Math.ceil(r / C), cx = Math.floor(x / C), cz = Math.floor(z / C);
     for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
       const a = h.get((cx + i) * 65536 + cz + j); if (!a) continue;
       for (let k = 0; k < a.length; k += 2) if (Math.hypot(a[k] - x, a[k + 1] - z) < r) return true;
