@@ -303,7 +303,7 @@ export class RaceDayAnchor {
       av.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       this.group.add(av.root);
       this.avatar = av;
-      av.setFace({ mouthSmileLeft: 0.32, mouthSmileRight: 0.32, cheekSquintLeft: 0.15, cheekSquintRight: 0.15 });
+      av.setFace({ mouthSmileLeft: 0.06, mouthSmileRight: 0.06 });   // her head is fitted to an on-air smile already
       this.prepareCloth(av);
       this.pose(0);
       this.group.updateMatrixWorld(true);
@@ -433,12 +433,13 @@ export class RaceDayAnchor {
     const j = this.jaw, open = Math.min(1, j * 1.05);
     av.face.lookAt = camera;
     av.setFace({
-      jawOpen: 0.04 + open * 0.42,
+      // the fitted face already wears her photo's open smile: speech adds to it, the rest of the time it is left as it is
+      jawOpen: open * 0.3,
       mouthFunnel: open * 0.18 * (0.5 + 0.5 * Math.sin(this.t * 11.3)),
       mouthPucker: open * 0.08 * (0.5 + 0.5 * Math.sin(this.t * 7.1 + 1)),
-      mouthStretchLeft: open * 0.12, mouthStretchRight: open * 0.12,
-      mouthSmileLeft: 0.3 + 0.1 * this.talk, mouthSmileRight: 0.3 + 0.1 * this.talk,
-      cheekSquintLeft: 0.14, cheekSquintRight: 0.14,
+      mouthStretchLeft: open * 0.05, mouthStretchRight: open * 0.05,
+      mouthSmileLeft: 0.06 + 0.06 * this.talk, mouthSmileRight: 0.06 + 0.06 * this.talk,
+      cheekSquintLeft: 0.04, cheekSquintRight: 0.04, eyeSquintLeft: 0.28, eyeSquintRight: 0.28,   // her smile narrows her eyes (portrait)
       browInnerUp: 0.08 + 0.22 * Math.max(0, j - 0.55),
       browOuterUpLeft: 0.12 * this.talk * (0.5 + 0.5 * Math.sin(this.t * 1.7)), browOuterUpRight: 0.12 * this.talk * (0.5 + 0.5 * Math.sin(this.t * 1.7)),
     });

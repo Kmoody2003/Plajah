@@ -6,8 +6,8 @@ no turntable video (headFromTurntable.ts then runs on it like any clip).
 
 The sheet is a 2x2 turnaround (front, 3/4, profile, back; one camera, one scale). The portrait is warped onto the sheet
 front's scale (eye/mouth/chin landmarks) and stands in for the front: it carries the face's detail. The turn runs
-portrait -> 3/4 -> profile -> back -> mirrored profile -> mirrored 3/4 -> mirrored portrait (a face is near enough
-symmetric; the pipeline mirrors one-sided clips anyway). Left half of each frame = the head (the pipeline tracks the
+portrait -> 3/4 -> profile -> back -> mirrored profile -> mirrored 3/4 (no mirrored portrait: averaged
+with the real one it doubles the eyes and mouth). Bake with TT_VIEW_POW=8 so each texel takes the squarest frame. Left half of each frame = the head (the pipeline tracks the
 left half). First used for Rhea (docs/apex-elohim/anchor/), 2026-12-14.
 """
 import os
@@ -37,7 +37,7 @@ sheet = cv2.imread(SHEET)
 H, W = sheet.shape[:2]
 mx, my = W // 2, H // 2
 panels = {"front": sheet[:my, :mx], "q": sheet[:my, mx:], "prof": sheet[my:, :mx], "back": sheet[my:, mx:]}
-UP, BOX = 2.5, 440                       # crop box (sheet px) around the head, scaled up 2.5x
+BOX = 440                                # crop box (sheet px) around the head
 
 # the head's place in each panel: face landmarks where there is a face; profile/back by the dark (hair+skin) mass
 def head_center(p, name):
@@ -57,6 +57,11 @@ def head_center(p, name):
 
 
 cf = head_center(panels["front"], "front")
+port = cv2.imread(PORTRAIT)
+mp_ = marks(port)
+span = lambda m: float(np.linalg.norm(m[[33, 133]].mean(0) - m[[362, 263]].mean(0)))
+UP = min(5.0, span(mp_) / span(cf[2]))                 # the sheet's crops come up to the portrait's own detail
+print("sheet scale-up", round(UP, 2))
 cy = cf[1]                                           # same camera, same person: the head sits at the same height in every panel
 crops = {}
 for k, p in panels.items():
@@ -72,8 +77,6 @@ for k, p in panels.items():
 
 S = crops["front"].shape[0]
 # the portrait onto the front crop's scale and place: similarity from eye corners + mouth corners + chin
-port = cv2.imread(PORTRAIT)
-mp_ = marks(port)
 mf = marks(crops["front"])
 ids = [33, 133, 362, 263, 61, 291, 1, 152, 10]
 A, _ = cv2.estimateAffinePartial2D(mp_[ids].astype(np.float32), mf[ids].astype(np.float32))
@@ -82,7 +85,7 @@ pw = cv2.warpAffine(port, A, (S, S), flags=cv2.INTER_AREA, borderMode=cv2.BORDER
 print("portrait scale", round(float(np.hypot(A[0, 0], A[0, 1])), 3))
 crops["portrait"] = pw
 
-seq = [("portrait", 0, 4), ("front", 0, 2), ("q", 0, 5), ("prof", 0, 9), ("back", 0, 9), ("prof", 1, 9), ("q", 1, 5), ("front", 1, 2), ("portrait", 1, 4)]
+seq = [("portrait", 0, 5), ("q", 0, 5), ("prof", 0, 9), ("back", 0, 9), ("prof", 1, 9), ("q", 1, 5)]   # never the mirrored portrait: a face is not symmetric, its mirror ghosts a second set of features onto the front   # no sheet front: blurry, it would smear the portrait's face
 vw = cv2.VideoWriter(OUT, cv2.VideoWriter_fourcc(*"mp4v"), 12, (2 * S, S))
 os.makedirs(os.path.splitext(OUT)[0] + "-frames", exist_ok=True)
 n = 0

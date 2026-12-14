@@ -53,7 +53,7 @@ function frame(): void {
   const dt = 1 / 60;                                                       // fixed: headless frames come slowly
   t += dt;
   const head = anchor.head(new THREE.Vector3()), f = anchor.facing(new THREE.Vector3());
-  const [dist, ang, drop, fov] = shot === 'filler' ? [2.75, -0.3, 0.3, 30] : shot === 'pit' ? [1.6, 0.14, 0.13, 30] : shot === 'wide' ? [6, 0.4, 0.7, 34] : shot === 'side' ? [2.2, 1.45, 0.25, 30] : [1.85, 0.26, 0.15, 30];
+  const [dist, ang, drop, fov] = shot === 'filler' ? [2.75, -0.3, 0.3, 30] : shot === 'pit' ? [1.6, 0.14, 0.13, 30] : shot === 'wide' ? [6, 0.4, 0.7, 34] : shot === 'side' ? [2.2, 1.45, 0.25, 30] : shot === 'face' ? [0.9, 0, 0.02, 24] : [1.85, 0.26, 0.15, 30];   // face: a straight-on close-up for likeness scoring
   const c = Math.cos(ang), s = Math.sin(ang), dx = f.x * c + f.z * s, dz = f.z * c - f.x * s;
   const hx = 0.011 * Math.sin(t * 1.27) + 0.006 * Math.sin(t * 2.93 + 1.1), hy = 0.009 * Math.sin(t * 1.07 + 2) + 0.005 * Math.sin(t * 3.71);
   camera.position.set(head.x + dx * dist + dz * hx, head.y - 0.05 + hy, head.z + dz * dist - dx * hx);
