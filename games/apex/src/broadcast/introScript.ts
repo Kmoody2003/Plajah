@@ -127,7 +127,7 @@ const NEWS: Record<Exclude<IntroBeat, 'sky' | 'clouds'>, string[]> = {
   ],
   garage: [
     'We will be right back with the start. This is Apex Race Day.',
-    'Final word from the garage of {driver}: it is time. Stay with us.',
+    'Down in pit lane, the crew of car {num} have done their work. Now it is up to {driver}. Stay with us.',
   ],
 };
 

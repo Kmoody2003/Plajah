@@ -30,6 +30,8 @@ export interface IntroDeps {
   compile?(o: THREE.Object3D): void;
   /** the camera the race was started from (the briefing's view): the show opens there, on a view whose shaders the briefing already compiled */
   entry?: { pos: THREE.Vector3; look: THREE.Vector3; fov: number };
+  /** the player's bay on the circuit's pit road (its door, and the way the door faces): the garage shot is there; without one a garage is built beside the grid */
+  pitBay?: { door: THREE.Vector3; yaw: number } | null;
   seed?: number;
   store?: Pick<Storage, 'getItem' | 'setItem'> | null;
 }
@@ -105,6 +107,7 @@ export class BroadcastIntro {
   private right = new THREE.Vector3();
   private garage: GarageBuilding | null = null;
   private garageAt = { x: 0, y: 0, z: 0, yaw: 0 };
+  private atPit = false;
   private root: HTMLDivElement;
   private ui: Record<'bug' | 'strap' | 'caption' | 'card' | 'board' | 'skip' | 'top' | 'bottom', HTMLDivElement>;
   private clouds: HTMLDivElement;
@@ -179,6 +182,11 @@ export class BroadcastIntro {
   // ---------- the driver's garage, beside the grid ----------
   private placeGarage(): void {
     const d = this.d, p = this.player.pos, gh = d.groundH;
+    if (d.pitBay) {                                                        // the circuit's pit road: the player's own bay, door facing the lane
+      this.garageAt = { x: d.pitBay.door.x, y: d.pitBay.door.y, z: d.pitBay.door.z, yaw: d.pitBay.yaw };
+      this.atPit = true;
+      return;
+    }
     let best: { x: number; z: number; y: number; score: number } | null = null;
     for (const side of [1, -1]) for (const dist of [26, 34, 44]) for (const k of [0, -16, 16]) {
       const cx = p.x + this.right.x * dist * side + this.fwd.x * k, cz = p.z + this.right.z * dist * side + this.fwd.z * k;
@@ -308,21 +316,21 @@ export class BroadcastIntro {
 
   private garageShot(beat: 'garage' | 'sky', u: number, cut: boolean): void {
     const g = this.garage;
-    if (!g) {                                                              // no garage (build failed): tilt up from the grid instead
+    if (!g && !this.atPit) {                                               // no garage (build failed): tilt up from the grid instead
       const p = this.player.pos, pos = new THREE.Vector3(p.x - this.fwd.x * 18, p.y + 3 + (beat === 'sky' ? 6 + u * 8 : u * 6), p.z - this.fwd.z * 18);
       const up = beat === 'sky' ? 140 + u * 400 : ease(u) * 140;
       this.shoot(pos, new THREE.Vector3(p.x + this.fwd.x * 30, p.y + up, p.z + this.fwd.z * 30), 48, 0.5, 40000, cut);
       return;
     }
-    const front = GARAGE_D / 2;
+    const front = this.atPit ? 0 : GARAGE_D / 2, back = this.atPit ? 11 : 15;   // in the pit lane the camera stays inside the pit wall
     if (beat === 'garage') {
       const e = ease(u), e2 = ease(clamp((u - 0.35) / 0.65, 0, 1));
-      const pos = this.garageWorld(-1.5 + e * 1.5, 1.6 + e * 5.4, front + 15 - e * 4);
+      const pos = this.garageWorld(-1.5 + e * 1.5, 1.6 + e * 5.4, front + back - e * 4);
       const look = this.garageWorld(0, 2.6 + e2 * 70, front - e2 * 6);
       this.shoot(pos, look, 46, 0.3, 40000, cut);
     } else {
       const e = ease(u);
-      const pos = this.garageWorld(0, 7 + e * 9, front + 11 - e * 2);
+      const pos = this.garageWorld(0, 7 + e * 9, front + back - 4 - e * 2);
       const look = this.garageWorld(0, 72.6 + e * 420, front - 6 - e * 4);
       this.shoot(pos, look, 46 + e * 6, 0.3, 40000, cut);
     }

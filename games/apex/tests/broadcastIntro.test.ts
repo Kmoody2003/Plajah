@@ -20,9 +20,12 @@ function run(tl: IntroTimeline, readyAt: number, maxSec = 120): { beats: string[
   return { beats, doneAt: -1, handoffAt };
 }
 
-test('a race that is ready at once still gets the minimum show, then the full hand-off', () => {
+const STORY = DEFAULT_TIMING.open + DEFAULT_TIMING.track + DEFAULT_TIMING.lineup + DEFAULT_TIMING.hero;
+
+test('a race that is ready at once still gets the whole story (circuit, field, player car), then the full hand-off', () => {
   const r = run(new IntroTimeline(), 0);
-  assert.ok(r.handoffAt >= DEFAULT_TIMING.minSec - 0.05, `hand-off at ${r.handoffAt}`);
+  assert.deepEqual(r.beats.slice(0, 4), ['track', 'lineup', 'hero', 'garage']);   // 'open' is on air from the start
+  assert.ok(Math.abs(r.handoffAt - STORY) < 0.1, `hand-off at ${r.handoffAt}`);
   assert.deepEqual(r.beats.slice(-3), ['garage', 'sky', 'clouds']);
   const handoff = DEFAULT_TIMING.garageSec + DEFAULT_TIMING.skySec + DEFAULT_TIMING.cloudMinSec;
   assert.ok(Math.abs(r.doneAt - r.handoffAt - handoff) < 0.1, 'garage, sky and clouds play in full');
@@ -39,9 +42,10 @@ test('a slow load stretches the show with filler shots, up to the cap', () => {
   assert.ok(Math.abs(c - DEFAULT_TIMING.cloudHoldCapSec) < 0.1, `clouds held ${c}`);
 });
 
-test('ready mid-shot: cuts once the shot has been on air long enough', () => {
-  const r = run(new IntroTimeline(), 10.5);
-  assert.ok(r.handoffAt >= 10.5 && r.handoffAt < 10.5 + 0.05 + DEFAULT_TIMING.minShotSec, `hand-off at ${r.handoffAt}`);
+test('ready mid-filler: cuts once the filler shot has been on air long enough', () => {
+  const at = STORY + 0.4;
+  const r = run(new IntroTimeline(), at);
+  assert.ok(r.handoffAt >= at && r.handoffAt < STORY + 0.1 + DEFAULT_TIMING.minShotSec, `hand-off at ${r.handoffAt}`);
 });
 
 test('skip only after the first viewing, and never skips the hand-off', () => {

@@ -2,8 +2,9 @@
 //
 // The show has two halves:
 //  - the FLEXIBLE half (open, track, lineup, hero, then filler shots): it runs while the race loads. It is at least `minSec` long, and it ends at
-//    `capSec` whatever happens. Once the race is ready (and minSec has passed), it cuts to the hand-off at the end of the current shot, or straight
-//    away when the current shot has already been on air for `minShotSec`.
+//    `capSec` whatever happens. The story shots (open, track, lineup, hero: the circuit, the field and the player's car) always play in full, however
+//    early the race is ready; once they are done and the race is ready (and minSec has passed), a filler shot cuts to the hand-off at its end, or
+//    straight away when it has already been on air for `minShotSec`.
 //  - the HAND-OFF (garage -> sky -> clouds): always played in full. The clouds beat holds, fully clouded over, until the race is ready
 //    (at most `cloudHoldCapSec`), so a slow load never shows half-built scenery. Then the timeline is done and the drone fly-in drops out of the clouds.
 // Skipping (only after the player has seen the intro once) jumps to the hand-off; the hand-off itself is never skipped.
@@ -88,7 +89,8 @@ export class IntroTimeline {
     if (s.phase === 'flex') {
       const shotOver = s.beatT >= s.beatDur;
       if (s.elapsed >= tm.capSec) { this.go('garage', 'handoff'); return s; }
-      if (ready && s.elapsed >= tm.minSec && (shotOver || s.beatT >= tm.minShotSec)) { this.go('garage', 'handoff'); return s; }
+      const storyDone = this.flexI >= FLEX.length - 1 && (this.flexI >= FLEX.length || shotOver);   // past the hero shot, or at its end
+      if (ready && s.elapsed >= tm.minSec && storyDone && (shotOver || s.beatT >= tm.minShotSec)) { this.go('garage', 'handoff'); return s; }
       if (shotOver) {
         this.flexI++;
         this.go(this.flexI < FLEX.length ? FLEX[this.flexI] : 'filler');

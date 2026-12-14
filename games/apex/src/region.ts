@@ -131,6 +131,7 @@ import { createFestProgress, type FestProgress } from './festProgress';
 import { createFestMap, type MapRoad } from './festMap';
 import { HOSTS } from '../../../services/onair/hosts';
 import { BroadcastIntro, type IntroGridCar } from './broadcast/introDirector';   // broadcast intro
+import { buildPitRoad, pitSideScore, type PitRoad } from './pitRoad';   // circuit pit road (the intro's garage shot)
 import { RACE_DAY_ANCHOR, radioHost, type IntroFormat } from './broadcast/introScript';   // broadcast intro
 import { cleanDriverName, requestPlajahName, resolveDriverName } from './broadcast/driverName';   // broadcast intro
 import { onAirNow } from '../../../services/onair/station';
@@ -8684,6 +8685,53 @@ function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near:
   s.lock = Math.max(s.lock, dur + 1.8);
 }
 function endBroadcastIntro(): void { bIntro?.dispose(); bIntro = null; bIntroOut?.dispose(); bIntroOut = null; }
+let pitRoad: PitRoad | null = null;
+/** a circuit race's pit road: pit lane, pit wall and one team garage per car on the grid, beside the start straight on the flatter side clear of the track */
+function placePitRoad(racers: { driverName: string; paintHex: number; isPlayer: boolean; position: number; state: { pos: { x: number; z: number } } }[], me: string, route: { x: number; z: number }[], trackHalf: number): void {
+  pitRoad?.dispose(); pitRoad = null;
+  if (racers.length < 2 || route.length < 8) return;
+  const grid = [...racers].sort((a, b) => a.position - b.position);
+  let gx = 0, gz = 0;
+  for (const r of grid) { gx += r.state.pos.x; gz += r.state.pos.z; }
+  gx /= grid.length; gz /= grid.length;
+  let bi = 0, bd = Infinity;
+  for (let i = 0; i < route.length; i++) { const d = Math.hypot(route[i].x - gx, route[i].z - gz); if (d < bd) { bd = d; bi = i; } }
+  const routeDist = (x: number, z: number): number => {
+    let m = Infinity;
+    for (let i = 1; i < route.length; i++) {
+      const p = route[i - 1], q = route[i], dx = q.x - p.x, dz = q.z - p.z, l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / l2));
+      m = Math.min(m, Math.hypot(p.x + dx * t - x, p.z + dz * t - z));
+    }
+    return m;
+  };
+  const wet = (x: number, z: number): boolean => walkerWater(x, z) !== null;
+  // candidate sites: beside the grid, and up or down the straight from it; each side of the track
+  let best: { origin: THREE.Vector3; yaw: number; side: 1 | -1; score: number } | null = null;
+  const rowLen = grid.length * 12;
+  for (const shift of [0, -rowLen * 0.5, rowLen * 0.5, -rowLen, rowLen]) {
+    let i = bi, run = 0;
+    const dir = Math.sign(shift);
+    while (dir && run < Math.abs(shift) && i + dir >= 0 && i + dir < route.length) { run += Math.hypot(route[i + dir].x - route[i].x, route[i + dir].z - route[i].z); i += dir; }
+    const a = route[Math.max(0, i - 2)], b = route[Math.min(route.length - 1, i + 2)];
+    const yaw = Math.atan2(b.x - a.x, b.z - a.z), origin = new THREE.Vector3(route[i].x, 0, route[i].z);
+    for (const side of [1, -1] as const) {
+      const score = pitSideScore(origin, yaw, side, grid.length, groundH, routeDist, trackHalf, wet) + Math.abs(shift) * 0.004;
+      if (!best || score < best.score) best = { origin, yaw, side, score };
+    }
+  }
+  if (!best || best.score > 4) { console.info('[apex] pit road: no level dry ground clear of the track near the grid', best?.score.toFixed(1)); return; }
+  const { origin, yaw, side } = best;
+  console.info('[apex] pit road placed', { side, score: +best.score.toFixed(2) });
+  try {
+    pitRoad = buildPitRoad({
+      origin, yaw, side, groundH, trackHalf,
+      teams: grid.map((r) => ({ name: r.isPlayer ? me : r.driverName, number: carNumberFor(r.isPlayer ? me : r.driverName), color: r.paintHex, isPlayer: r.isPlayer })),
+    });
+    scene.add(pitRoad.group);
+    if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(pitRoad.group, camera, scene)?.catch(() => undefined);
+  } catch (e) { console.warn('[apex] pit road', e); pitRoad = null; }
+}
 (window as unknown as { apexOpenBrief: (id: string) => void }).apexOpenBrief = (id) => openBrief(id);   // capture scripts: the player's START path (briefing, warm-up, START)
 (window as unknown as { apexIntro: () => unknown }).apexIntro = () => (bIntro ? { ...bIntro.timeline.state, ready: introRaceReady() } : bIntroOut ? { phase: 'flyin' } : null);   // capture scripts / console
 /** a car number that stays with the driver's name */
@@ -9185,8 +9233,9 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
         const host = fmt === 'festival' ? radioHost(station.persona ?? onAirNow() ?? HOSTS[0], station.name.split(' · ')[0] || 'Plajah FM') : RACE_DAY_ANCHOR;
         let store: Storage | null = null; try { store = localStorage; } catch { /* storage blocked */ }
         if (INTRO_Q === 'skip' && store) { try { store.setItem('apex.intro.seen', JSON.stringify({ festival: 1, circuit: 1 })); } catch { /* blocked */ } }
+        if (fmt === 'circuit' && brief?.tag !== 'RALLY STAGE') placePitRoad(racers, me, routePts, city ? 7 : 6);   // a rally stage has a service park, not a pit lane
         bIntro = new BroadcastIntro({
-          camera, scene, groundH, route: routePts, grid, host, home: garage.home,
+          camera, scene, groundH, route: routePts, grid, host, home: garage.home, pitBay: pitRoad?.playerBay ?? null,
           facts: {
             format: fmt, circuit: brief?.name ?? c?.name ?? 'the circuit', tag: brief?.tag ?? (fmt === 'festival' ? 'CHORA FEST' : 'RACE'), facts: brief?.lines.slice(0, 2) ?? [],
             laps: competition?.totalLaps ?? 3, grid: grid.map((g) => ({ name: g.name, car: g.car, isPlayer: g.isPlayer })),
@@ -9263,6 +9312,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
 function stopDrive(): void {
   quickMenu.close();
   endBroadcastIntro();
+  pitRoad?.dispose(); pitRoad = null;
   if (!driving) return;
   clearVictoryCine();
   if (lineMesh) { scene.remove(lineMesh); lineMesh.geometry.dispose(); lineMesh = null; }
@@ -11725,6 +11775,7 @@ function frame(now: number): void {
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaCity?.update(now * 0.001, nf); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
+  if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
   if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); else countClock = null; }      // photo mode pauses the drive (and the countdown's clock)
   if (trackKit && !mapMode && (!(USE_WEBGPU && perfTier !== 'high') || (frameNo & 1) === 0)) {
     trackKit.update(dt * ((USE_WEBGPU && perfTier !== 'high') ? 2 : 1), camera.position, wx.cur.wind + wx.cur.rain * 0.35, driving ? driving.pos : null, driving ? driving.ps.vel : null);
@@ -12116,6 +12167,7 @@ function frame(now: number): void {
             vegetation?.group, grassField?.group, forestGroup, wildlifeWorld?.group, trackKit?.group,
             spray.points, dust.points, scapeGroup, roofGroup, harborGroup, zoneGroup,
             simLayer?.group, parked?.group, parkingLots?.group, townWalks?.group, refDress?.group,
+            lineMesh,                                                         // the racing-line arrows are the player's HUD, not part of the world: never on the TV feed
           ],
           false,
         );
