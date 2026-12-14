@@ -6521,7 +6521,7 @@ interface DriveState { lock: number; readyHold: number; readyStartedAt: number; 
 let driving: DriveState | null = null;
 if (import.meta.env.DEV) (window as unknown as { apexDrive: unknown }).apexDrive = (): DriveState | null => driving;   // review hook on the dev server: the drive in progress
 // racing line and assists (Settings > Driving)
-const assist = { ai: 'medium' as AiLevel, line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
+const assist = { ai: 'medium' as AiLevel, line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation', steerSens: 1.0, deadzone: 0.08 };
 let driveAssistsKey = '', driveAssistsMemo: DynAssists = NO_ASSISTS;
 /** the player's driving model and the help it gets: the preset, then the ABS / TCS / STM / steering toggles on top */
 function playerDrive(): { model: DriveModel; assists: DynAssists } {
@@ -6537,6 +6537,8 @@ function playerDrive(): { model: DriveModel; assists: DynAssists } {
 }
 (window as unknown as { apexPhysics: unknown }).apexPhysics = playerDrive;
 try { const a = JSON.parse(localStorage.getItem('apex.assist') ?? 'null'); if (a) Object.assign(assist, a); } catch { /* storage blocked */ }
+assist.steerSens = Math.max(0.5, Math.min(1.5, Number.isFinite(assist.steerSens) ? assist.steerSens : 1.0));
+assist.deadzone = Math.max(0.04, Math.min(0.20, Number.isFinite(assist.deadzone) ? assist.deadzone : 0.08));
 let racingLine: RacingLine | null = null, chevrons: ChevronLine | null = null, lineMesh: THREE.Mesh | null = null, assistBrakeShown = 0;
 function buildRacingLine(id: string): void {
   if (lineMesh) { scene.remove(lineMesh); lineMesh.geometry.dispose(); lineMesh = null; }
@@ -6881,6 +6883,7 @@ let driveClock = 0;
 let replayClock = 0;
 let driveViewShown = 0;
 const driveInput = new DriveInput();
+driveInput.stickDeadzone = assist.deadzone;
 driveInput.drivingOn = () => !!driving;
 driveInput.replayOn = () => replay.active;
 driveInput.photoOn = () => photo.active;
@@ -9593,11 +9596,31 @@ function stepDrive(dt: number): void {
   }
   assistBrakeShown = assistBrake;
   if (racingLine && chevrons && lineMesh?.visible) chevrons.update(racingLine.nearest(s.pos.x, s.pos.z), Math.max(0, s.ps.forwardSpeed), Math.max(0.3, (1 - 0.24 * roadWater.wetness) * (1 - 0.82 * hydro)));
-  const thrWant = (locked || inVictory) ? 0 : Math.max(kUp ? kf('KeyW', 'ArrowUp') : 0, pad.throttle) * (1 - assistBrake);
-  const brkWant = locked ? 1 : inVictory ? (ps.speedMps > 4.5 ? 0.32 : 0.85) : Math.max(kDown ? kf('KeyS', 'ArrowDown') : 0, pad.brake, assistBrake);
-  pedalT += (thrWant - pedalT) * Math.min(1, dt * (thrWant > pedalT ? 3.4 : 8));
-  pedalB += (brkWant - pedalB) * Math.min(1, dt * (brkWant > pedalB ? (assistBrake > 0 && brkWant === assistBrake ? 2.6 : 14) : 10));
-  const input: CarInput = { throttle: (locked || inVictory) ? 0 : pedalT, brake: locked ? 1 : pedalB, steer: inVictory ? 0 : (() => { const p = Math.abs(pad.steer) > Math.abs(kSteer) ? pad.steer : kSteer; return Math.max(-1, Math.min(1, p + assistSteer * (1 - Math.abs(p)))); })(), handbrake: hand };
+  const kThr = kUp ? kf('KeyW', 'ArrowUp') : 0;
+  const kBrk = kDown ? kf('KeyS', 'ArrowDown') : 0;
+  const thrWant = (locked || inVictory) ? 0 : Math.max(kThr, pad.throttle) * (1 - assistBrake);
+  const brkWant = locked ? 1 : inVictory ? (ps.speedMps > 4.5 ? 0.32 : 0.85) : Math.max(kBrk, pad.brake, assistBrake);
+  // Analog gamepad triggers track the player's finger tightly with minimal lag; binary keyboard/touch pedals ramp progressively for smooth modulation
+  const analogThr = pad.analogPedals && pad.throttle >= kThr && pad.throttle > 0;
+  const analogBrk = pad.analogPedals && pad.brake >= kBrk && pad.brake >= assistBrake && pad.brake > 0;
+  const thrRate = thrWant > pedalT ? (analogThr ? 18 : 5.2) : (analogThr ? 24 : 10);
+  const brkRate = brkWant > pedalB
+    ? (assistBrake > 0 && brkWant === assistBrake ? 2.6 : analogBrk ? 20 : 10.5)
+    : (analogBrk ? 24 : 14);
+  pedalT += (thrWant - pedalT) * Math.min(1, dt * thrRate);
+  pedalB += (brkWant - pedalB) * Math.min(1, dt * brkRate);
+  const usePadSteer = Math.abs(pad.steer) >= Math.abs(kSteer) && (Math.abs(pad.steer) > 0 || pad.analogSteer);
+  const rawSteer = usePadSteer ? pad.steer : kSteer;
+  // Fade racing-line steering assist out swiftly once the player actively steers so stick/touch/keys always stay in command
+  const steerAssistWeight = Math.max(0, 1 - Math.abs(rawSteer) * 1.85);
+  const input: CarInput = {
+    throttle: (locked || inVictory) ? 0 : pedalT,
+    brake: locked ? 1 : pedalB,
+    steer: inVictory ? 0 : Math.max(-1, Math.min(1, rawSteer + assistSteer * steerAssistWeight)),
+    handbrake: hand,
+    analogSteer: usePadSteer && pad.analogSteer,
+    steerSens: assist.steerSens,
+  };
   if (walker.active || air?.flying || air?.diving) { input.throttle = 0; input.brake = 1; input.steer = 0; input.handbrake = true; }   // parked while the player walks or flies
   if (!locked && !inVictory) {
     if (!playCoachTried) { playCoachTried = true; play.coach.start(); }            // first-timers: after the first GO
@@ -9706,8 +9729,8 @@ function stepDrive(dt: number): void {
     ps.vel.multiplyScalar(Math.exp(-waterDrag * dt));
     ps.angularVel += Math.max(-0.2, Math.min(0.2, splitDrag * ps.forwardSpeed * 0.1)) * dt;
   }
-  // reverse: hold brake at a standstill and the car backs out right away (Forza style), with a sensible top speed in reverse
-  if (down && !up && !locked && !inVictory && !walker.active && !air?.flying && !air?.diving) {
+  // reverse: Classic uses a direct standstill pushback; Arcade & Simulation engage their real reverse gear cleanly inside stepCarDynamics
+  if (playerDrive().model === 'classic' && down && !up && !locked && !inVictory && !walker.active && !air?.flying && !air?.diving) {
     if (ps.forwardSpeed < 1.5 && ps.forwardSpeed > -13) { const a = 5.2 * dt; ps.vel.x -= Math.sin(ps.yaw) * a; ps.vel.z -= Math.cos(ps.yaw) * a; }
     if (ps.forwardSpeed < -13) { const k = 13 / -ps.forwardSpeed; ps.vel.multiplyScalar(k); }
   }
@@ -11411,6 +11434,29 @@ if (dofCbEl) {
   const aiSel = document.getElementById('aiLevel') as HTMLSelectElement | null;    // rival difficulty: read by the next race's grid (racingAI.currentAiLevel)
   if (aiSel) { aiSel.value = currentAiLevel(); aiSel.disabled = new URLSearchParams(location.search).has('ai'); aiSel.addEventListener('change', () => { assist.ai = aiSel.value as AiLevel; saveAssist(); }); }
   if (steerSel) { steerSel.value = assist.steering; steerSel.addEventListener('change', () => { assist.steering = steerSel.value as 'assisted' | 'simulation'; saveAssist(); }); }
+  const steerSensEl = document.getElementById('steerSens') as HTMLInputElement | null, steerSensLbl = document.getElementById('steerSensVal');
+  if (steerSensEl) {
+    const syncSens = (): void => { if (steerSensLbl) steerSensLbl.textContent = Math.round(assist.steerSens * 100) + '%'; };
+    steerSensEl.value = String(assist.steerSens);
+    syncSens();
+    steerSensEl.addEventListener('input', () => {
+      assist.steerSens = Math.max(0.5, Math.min(1.5, parseFloat(steerSensEl.value) || 1.0));
+      syncSens();
+      saveAssist();
+    });
+  }
+  const stickDeadEl = document.getElementById('stickDead') as HTMLInputElement | null, stickDeadLbl = document.getElementById('stickDeadVal');
+  if (stickDeadEl) {
+    const syncDead = (): void => { if (stickDeadLbl) stickDeadLbl.textContent = Math.round(assist.deadzone * 100) + '%'; };
+    stickDeadEl.value = String(assist.deadzone);
+    syncDead();
+    stickDeadEl.addEventListener('input', () => {
+      assist.deadzone = Math.max(0.04, Math.min(0.20, parseFloat(stickDeadEl.value) || 0.08));
+      driveInput.stickDeadzone = assist.deadzone;
+      syncDead();
+      saveAssist();
+    });
+  }
   for (const [id, key] of [['tAbs', 'abs'], ['tTcs', 'tcs'], ['tStm', 'stm']] as const) {
     const cb = document.getElementById(id) as HTMLInputElement | null;
     if (!cb) continue;

@@ -45,6 +45,10 @@ export interface DriveAxes {
   brake: number;
   steer: number;
   handbrake: boolean;
+  /** true when active steering comes from an analog gamepad stick or touch slider (already shaped; avoids double-curving) */
+  analogSteer: boolean;
+  /** true when throttle/brake come from analog gamepad triggers (RT/LT), vs binary touch/keyboard buttons */
+  analogPedals: boolean;
   lookX: number;
   lookY: number;
   /** left stick Y, + pushed forward (live driving only): the flight stick's pitch, the helicopter's cyclic, a skydiver's track */
@@ -64,11 +68,35 @@ export interface DriveAxes {
 }
 
 const DEAD = 0.10;
+const TRIG_DEAD = 0.04;
+const TRIG_MAX = 0.97;
 const shape = (v: number): number => {
   const a = Math.abs(v);
   if (a < DEAD) return 0;
   const t = (a - DEAD) / (1 - DEAD);
   return Math.sign(v) * (t * 0.58 + t * t * t * 0.42);
+};
+/** Calibrated driving steering curve for analog sticks (responsive off-center without squashing mid-stick travel). */
+export const shapeSteerPad = (v: number, dead = 0.08): number => {
+  const d = Math.max(0.02, Math.min(0.25, dead));
+  const a = Math.abs(v);
+  if (a <= d) return 0;
+  const t = Math.min(1, (a - d) / (1 - d));
+  return Math.sign(v) * (t * 0.78 + t * t * 0.22);
+};
+/** Calibrated driving steering curve for touch slider (minimal center deadzone, smooth progressive response). */
+export const shapeSteerTouch = (v: number): number => {
+  const d = 0.04;
+  const a = Math.abs(v);
+  if (a <= d) return 0;
+  const t = Math.min(1, (a - d) / (1 - d));
+  return Math.sign(v) * (t * 0.80 + t * t * 0.20);
+};
+/** Calibrated analog trigger curve (removes resting drift, reaches 100% reliably, smooth trail-braking modulation on brake). */
+export const shapeTrigger = (v: number, progressive: number): number => {
+  if (v <= TRIG_DEAD) return 0;
+  const t = Math.min(1, (v - TRIG_DEAD) / (TRIG_MAX - TRIG_DEAD));
+  return t * (1 - progressive) + t * t * progressive;
 };
 
 function press(code: string, key?: string): void {
@@ -89,10 +117,12 @@ function isElementVisible(el: HTMLElement): boolean {
 
 export class DriveInput {
   readonly axes: DriveAxes = {
-    throttle: 0, brake: 0, steer: 0, handbrake: false,
+    throttle: 0, brake: 0, steer: 0, handbrake: false, analogSteer: false, analogPedals: false,
     lookX: 0, lookY: 0, stickY: 0, moveX: 0, moveY: 0, sprint: false, mapOrbitX: 0, mapOrbitY: 0, mapZoom: 0,
     recenterCam: false, active: false, connected: false, padName: '',
   };
+  /** Configurable gamepad left-stick steering deadzone (0.04..0.20, default 0.08; persisted in Settings > Driving). */
+  stickDeadzone = 0.08;
   private prev: boolean[] = [];
   /** the poller's own last sample (pollPad, every few ms) and the presses it caught since the last tick, with when they happened */
   private polled: boolean[] = [];
@@ -426,7 +456,7 @@ export class DriveInput {
     const isSettings = this.settingsOpen();
     const live = (isDriving || isReplay) && !isSettings;
 
-    let t = 0, b = 0, s = 0, hand = false, lx = 0, ly = 0, sy = 0, mvx = 0, mvy = 0, sprint = false;
+    let t = 0, b = 0, s = 0, hand = false, analogSteer = false, analogPedals = false, lx = 0, ly = 0, sy = 0, mvx = 0, mvy = 0, sprint = false;
     let mapOrbitX = 0, mapOrbitY = 0, mapZoom = 0, recenterCam = false, active = false;
 
     const pad = this.pickActiveGamepad();
@@ -450,19 +480,22 @@ export class DriveInput {
       };
       const tapped = (i: number): boolean => this.latched.has(i) && !down(i);
 
-      // Standard RT/LT triggers + DirectInput axis[4]/axis[5] fallback
-      t = bt(7);
-      b = bt(6);
+      // Standard RT/LT triggers + DirectInput axis[4]/axis[5] fallback, calibrated with deadzone & progressive modulation
+      let rawT = bt(7);
+      let rawB = bt(6);
       if (pad.mapping !== 'standard' && pad.axes.length >= 6) {
-        if (t < 0.02 && pad.axes[5] !== undefined) t = Math.max(0, (pad.axes[5] + 1) * 0.5);
-        if (b < 0.02 && pad.axes[4] !== undefined) b = Math.max(0, (pad.axes[4] + 1) * 0.5);
+        if (rawT < 0.02 && pad.axes[5] !== undefined) rawT = Math.max(0, (pad.axes[5] + 1) * 0.5);
+        if (rawB < 0.02 && pad.axes[4] !== undefined) rawB = Math.max(0, (pad.axes[4] + 1) * 0.5);
       }
+      t = shapeTrigger(rawT, 0.15);
+      b = shapeTrigger(rawB, 0.35);
       const lsX = shape(pad.axes[0] ?? 0);
+      const lsSteer = shapeSteerPad(pad.axes[0] ?? 0, this.stickDeadzone);
       const lsY = shape(pad.axes[1] ?? 0);
       lx = shape(pad.axes[2] ?? 0);
       ly = shape(pad.axes[3] ?? 0);
 
-      if (Math.abs(t) + Math.abs(b) + Math.abs(lsX) + Math.abs(lsY) + Math.abs(lx) + Math.abs(ly) > 0.02 || pad.buttons.some((x) => x.pressed)) {
+      if (Math.abs(t) + Math.abs(b) + Math.abs(lsSteer) + Math.abs(lsY) + Math.abs(lx) + Math.abs(ly) > 0.02 || pad.buttons.some((x) => x.pressed)) {
         active = true;
       }
 
@@ -574,7 +607,9 @@ export class DriveInput {
       } else {
         // ── LIVE DRIVING & COP PURSUIT MODE ──
         this.clearFocus();
-        s = -lsX;
+        s = -lsSteer;
+        if (Math.abs(s) > 0) analogSteer = true;
+        if (t > 0 || b > 0) analogPedals = true;
         sy = -lsY;
         hand = down(0);
 
@@ -615,9 +650,9 @@ export class DriveInput {
 
     if (this.touchMode) {
       const tt = this.touch;
-      if (tt.gas > t) t = tt.gas;
-      if (tt.brake > b) b = tt.brake;
-      if (Math.abs(tt.steer) > Math.abs(s)) s = tt.steer;
+      if (tt.gas > t) { t = tt.gas; analogPedals = false; }
+      if (tt.brake > b) { b = tt.brake; analogPedals = false; }
+      if (Math.abs(tt.steer) > Math.abs(s)) { s = tt.steer; analogSteer = true; }
       if (tt.hand) hand = true;
       if (this.footOn() && !mvx && !mvy) { mvy = tt.gas - tt.brake; mvx = -tt.steer; if (tt.hand) sprint = true; }   // on foot the touch pedals and wheel walk
       if (this.root) {
@@ -633,6 +668,8 @@ export class DriveInput {
     ax.brake = b;
     ax.steer = s;
     ax.handbrake = hand;
+    ax.analogSteer = analogSteer;
+    ax.analogPedals = analogPedals;
     ax.lookX = lx;
     ax.lookY = ly;
     ax.stickY = sy;
@@ -659,7 +696,7 @@ export class DriveInput {
     const wheel = mk('left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));width:min(42vw,300px);height:min(34vh,170px);border-radius:90px', 'STEER', drv);
     const knob = document.createElement('div'); knob.style.cssText = 'position:absolute;left:50%;top:50%;width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;background:rgba(0,218,243,.5);border:2px solid rgba(0,218,243,.9);pointer-events:none'; wheel.appendChild(knob);
     let wid = -1;
-    const setSteer = (x: number): void => { const r = wheel.getBoundingClientRect(); const k = Math.max(-1, Math.min(1, (x - (r.left + r.width / 2)) / (r.width * 0.36))); this.touch.steer = -shape(k * 1.0); knob.style.transform = `translateX(${k * r.width * 0.34}px)`; };
+    const setSteer = (x: number): void => { const r = wheel.getBoundingClientRect(); const k = Math.max(-1, Math.min(1, (x - (r.left + r.width / 2)) / (r.width * 0.34))); this.touch.steer = -shapeSteerTouch(k); knob.style.transform = `translateX(${k * r.width * 0.34}px)`; };
     wheel.addEventListener('pointerdown', (e) => { wid = e.pointerId; try { wheel.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } setSteer(e.clientX); e.preventDefault(); });
     wheel.addEventListener('pointermove', (e) => { if (e.pointerId === wid) setSteer(e.clientX); });
     const endW = (e: PointerEvent): void => { if (e.pointerId === wid) { wid = -1; this.touch.steer = 0; knob.style.transform = ''; } };

@@ -7,6 +7,10 @@ export interface CarInput {
   brake: number;     // 0..1
   steer: number;     // -1 (right) .. +1 (left)
   handbrake: boolean;
+  /** True when steering came from an analog gamepad stick or touch slider (already shaped; avoids double-curving and reduces filter lag). */
+  analogSteer?: boolean;
+  /** User steering sensitivity multiplier (0.5..1.5, default 1.0) from Settings > Driving. */
+  steerSens?: number;
 }
 
 export interface CarState {
@@ -145,15 +149,19 @@ export function stepCarPhysics(
 
   // ── 1. Precision Speed-Sensitive Steering + Instant Self-Centering & Counter-Steer Authority ──
   const speedRatio = THREE.MathUtils.clamp(state.speedMps / spec.topSpeedMps, 0, 1);
+  const sens = THREE.MathUtils.clamp(input.steerSens ?? 1, 0.5, 1.5);
   const isReturning = Math.abs(input.steer) < 0.05 || Math.sign(input.steer) !== Math.sign(state.steerInputSmoothed);
-  const steerRate = isReturning ? 18.5 : THREE.MathUtils.lerp(15.0, 10.2, speedRatio);
+  const steerRate = input.analogSteer
+    ? (isReturning ? 26.0 : THREE.MathUtils.lerp(22.0, 15.5, speedRatio))
+    : (isReturning ? 18.5 : THREE.MathUtils.lerp(15.0, 10.2, speedRatio));
   state.steerInputSmoothed = THREE.MathUtils.lerp(
     state.steerInputSmoothed,
     input.steer,
     1 - Math.exp(-steerRate * safeDt)
   );
-  // Subtle non-linear center precision curve (fine micro-corrections around center, decisive lock into corners)
-  const steerShaped = Math.sign(state.steerInputSmoothed) * Math.pow(Math.abs(state.steerInputSmoothed), 1.12);
+  // Subtle non-linear center precision curve (fine micro-corrections around center, decisive lock into corners; analog inputs avoid double-curving)
+  const steerExp = (input.analogSteer ? 1.0 : 1.12) / sens;
+  const steerShaped = Math.sign(state.steerInputSmoothed) * Math.pow(Math.abs(state.steerInputSmoothed), THREE.MathUtils.clamp(steerExp, 0.65, 1.65));
   const maxWheelLock = THREE.MathUtils.lerp(spec.steerMaxRad, 0.135, Math.pow(speedRatio, 0.82));
   state.steerAngle = steerShaped * maxWheelLock;
 
