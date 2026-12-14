@@ -20,6 +20,7 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 
 SHEET, PORTRAIT, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+HEADSHEET = sys.argv[4] if len(sys.argv) > 4 else None   # optional: a 3x2 head sheet, top row front | 3/4 | profile (one camera)
 DEV = r"D:\Plajah Models\dev-only"
 lm = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
     base_options=mp_python.BaseOptions(model_asset_path=os.path.join(DEV, "face_landmarker.task")), num_faces=1))
@@ -69,7 +70,11 @@ for k, p in panels.items():
     yy = cy if y is None else y
     x0, y0 = int(cx - BOX / 2), int(yy - BOX / 2 - 20)
     p = p.copy(); bgc = np.median(p[40:120, 20:120].reshape(-1, 3), 0)
-    dark = p.mean(2) < 40; p[dark] = bgc                 # the sheet's black dividers -> backdrop grey
+    dark = p.mean(2) < 40                                 # the sheet's black dividers -> backdrop grey: only lines that run (nearly)
+    rows, cols = dark.mean(1) > 0.6, dark.mean(0) > 0.6   # the whole panel, at its edges; dark hair is not a divider
+    edge = lambda n: (np.arange(n) < 25) | (np.arange(n) >= n - 25)
+    rows &= edge(len(rows)); cols &= edge(len(cols))
+    p[np.ix_(rows, np.ones(p.shape[1], bool))] = bgc; p[:, cols] = bgc
     pad = cv2.copyMakeBorder(p, BOX, BOX, BOX, BOX, cv2.BORDER_CONSTANT, value=[int(v) for v in bgc])
     c = pad[y0 + BOX: y0 + 2 * BOX, x0 + BOX: x0 + 2 * BOX]
     crops[k] = cv2.resize(c, None, fx=UP, fy=UP, interpolation=cv2.INTER_LANCZOS4)
@@ -85,7 +90,22 @@ pw = cv2.warpAffine(port, A, (S, S), flags=cv2.INTER_AREA, borderMode=cv2.BORDER
 print("portrait scale", round(float(np.hypot(A[0, 0], A[0, 1])), 3))
 crops["portrait"] = pw
 
-seq = [("portrait", 0, 5), ("q", 0, 5), ("prof", 0, 9), ("back", 0, 9), ("prof", 1, 9), ("q", 1, 5)]   # never the mirrored portrait: a face is not symmetric, its mirror ghosts a second set of features onto the front   # no sheet front: blurry, it would smear the portrait's face
+seq = [("portrait", 0, 5), ("q", 0, 5), ("prof", 0, 9), ("back", 0, 9), ("prof", 1, 9), ("q", 1, 5)]
+if HEADSHEET:
+    # a head-only sheet: its front, 3/4 and profile carry the face at full detail. One similarity (its front's landmarks onto the
+    # body sheet's front crop) places all three, so they keep their common scale, and the body sheet's back fits between them.
+    hs = cv2.imread(HEADSHEET); hh, hw = hs.shape[:2]; pw3, ph2 = hw // 3, hh // 2
+    m_ = 30                                              # inside the panel's border and divider lines
+    top = [hs[m_:ph2 - m_, i * pw3 + m_:(i + 1) * pw3 - m_] for i in range(3)]
+    mh = marks(top[0])
+    B, _ = cv2.estimateAffinePartial2D(mh[ids].astype(np.float32), mf[ids].astype(np.float32))
+    hbg = np.median(top[0][20:200, 20:200].reshape(-1, 3), 0)
+    for k, im in zip(("hfront", "hq", "hprof"), top):
+        crops[k] = cv2.warpAffine(im, B, (S, S), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
+    print("head sheet scale", round(float(np.hypot(B[0, 0], B[0, 1])), 3))
+    seq = [("hfront", 0, 5), ("hq", 0, 5), ("hprof", 0, 9), ("back", 0, 9), ("hprof", 1, 9), ("hq", 1, 5)]
+
+# never the mirrored portrait: a face is not symmetric, its mirror ghosts a second set of features onto the front   # no sheet front: blurry, it would smear the portrait's face
 vw = cv2.VideoWriter(OUT, cv2.VideoWriter_fourcc(*"mp4v"), 12, (2 * S, S))
 os.makedirs(os.path.splitext(OUT)[0] + "-frames", exist_ok=True)
 n = 0
