@@ -20,6 +20,16 @@
 //   View / Back (8)     Reset Car on Track (R)
 //   Menu / Start (9)    Open / Close In-Race Settings Mixer (adjust Music/Engine/SFX live!)
 //
+// On foot (footOn(): out of the car, walking about) the pad changes to the third-person layout of Era Clash / Vesselbound:
+//   Left Stick          Move, camera-relative and analog (a light push walks)   → moveX / moveY
+//   Right Stick         Turn the camera (R3 swings it in behind)                → lookX / lookY, recenterCam
+//   A                   Jump (again in the air: double jump; hold: glide)
+//   L3 (click) or RT    Sprint (L3 latches until the stick is let go)           → sprint
+//   X                   Use / talk / fish / climb (E)     Y   First / third person (V)
+//   D-Pad Left          Back into the vehicle (G)         D-Pad Down   Photo Mode (K)
+//   View / Back         Fishing Journal (J)
+// The car's buttons (handbrake, look back, replay, camera cycle, reset, horn, racing line) are off while on foot.
+//
 // Menu / Settings / Map Overview / Results:
 //   Left Stick / D-Pad  Navigate cards, buttons, sliders & dropdowns (glowing .gp-focus ring)
 //   Left / Right        Adjust focused range slider (Music, Engine, SFX, Solar clock) or cycle dropdown
@@ -39,6 +49,11 @@ export interface DriveAxes {
   lookY: number;
   /** left stick Y, + pushed forward (live driving only): the flight stick's pitch, the helicopter's cyclic, a skydiver's track */
   stickY: number;
+  /** on foot: the left stick, x right / y forward (shaped, 0 in a dead zone) */
+  moveX: number;
+  moveY: number;
+  /** on foot: sprint (L3 latched, or RT held) */
+  sprint: boolean;
   mapOrbitX: number;
   mapOrbitY: number;
   mapZoom: number;
@@ -75,7 +90,7 @@ function isElementVisible(el: HTMLElement): boolean {
 export class DriveInput {
   readonly axes: DriveAxes = {
     throttle: 0, brake: 0, steer: 0, handbrake: false,
-    lookX: 0, lookY: 0, stickY: 0, mapOrbitX: 0, mapOrbitY: 0, mapZoom: 0,
+    lookX: 0, lookY: 0, stickY: 0, moveX: 0, moveY: 0, sprint: false, mapOrbitX: 0, mapOrbitY: 0, mapZoom: 0,
     recenterCam: false, active: false, connected: false, padName: '',
   };
   private prev: boolean[] = [];
@@ -104,6 +119,9 @@ export class DriveInput {
   toggleSettings: () => void = () => {
     const btn = document.getElementById('settingsBtn') ?? document.querySelector<HTMLElement>('[aria-label="Settings"]');
     btn?.click();
+  /** the player is out of the car on foot: the pad switches to the on-foot layout (see the header) */
+  footOn: () => boolean = () => false;
+  private sprintLatch = false;
   };
 
   constructor() {
@@ -347,7 +365,7 @@ export class DriveInput {
     const isSettings = this.settingsOpen();
     const live = (isDriving || isReplay) && !isSettings;
 
-    let t = 0, b = 0, s = 0, hand = false, lx = 0, ly = 0, sy = 0;
+    let t = 0, b = 0, s = 0, hand = false, lx = 0, ly = 0, sy = 0, mvx = 0, mvy = 0, sprint = false;
     let mapOrbitX = 0, mapOrbitY = 0, mapZoom = 0, recenterCam = false, active = false;
 
     const pad = this.pickActiveGamepad();
@@ -529,6 +547,30 @@ export class DriveInput {
     ax.active = active;
     return ax;
   }
+      } else if (this.footOn()) {
+        // ── ON FOOT ── (third-person layout; the car's buttons are off)
+        this.clearFocus();
+        // the left stick moves: a round dead zone (a diagonal is not cut to an axis), the shape eased like the car's steering
+        const r = Math.hypot(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
+        if (r > DEAD) { const k = shape(Math.min(1, r)) / r; mvx = (pad.axes[0] ?? 0) * k; mvy = -(pad.axes[1] ?? 0) * k; }
+        if (edgeDown(10)) this.sprintLatch = !this.sprintLatch;                      // L3: sprint, until the stick is let go
+        if (Math.hypot(mvx, mvy) < 0.2) this.sprintLatch = false;
+        sprint = this.sprintLatch || bt(7) > 0.5;                                    // or RT held, as a driver reaches for it
+        // the older activities (hunting, hoops, fishing, the mountain) read the car's axes: the same stick, the same way
+        t = Math.max(0, mvy); b = Math.max(0, -mvy); s = -mvx; hand = false;
+        const sendEdge = (i: number, code: string, key: string): void => {
+          const d = down(i);
+          if (d !== !!this.prev[i]) { if (d) press(code, key); else release(code, key); }
+        };
+        sendEdge(0, 'Space', ' ');           // A = Jump (held: glide)
+        sendEdge(2, 'KeyE', 'e');            // X = Use
+        sendEdge(3, 'KeyV', 'v');            // Y = First / third person
+        sendEdge(8, 'KeyJ', 'j');            // View = Journal
+        sendEdge(13, 'KeyK', 'k');           // D-Pad Down = Photo Mode
+        sendEdge(14, 'KeyG', 'g');           // D-Pad Left = Back in
+        sendEdge(4, 'BracketLeft', '[');     // LB / RB = the radio, as in the car
+        sendEdge(5, 'BracketRight', ']');
+        if (edgeDown(11)) recenterCam = true; // R3 = camera behind
 
   private build(): void {
     const root = document.createElement('div');
@@ -571,3 +613,7 @@ export class DriveInput {
     this.root = root;
   }
 }
+      if (this.footOn() && !mvx && !mvy) { mvy = tt.gas - tt.brake; mvx = -tt.steer; if (tt.hand) sprint = true; }   // on foot the touch pedals and wheel walk
+    ax.moveX = mvx;
+    ax.moveY = mvy;
+    ax.sprint = sprint;

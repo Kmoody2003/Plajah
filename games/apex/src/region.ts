@@ -6995,6 +6995,7 @@ function makeCar(carId?: string): THREE.Group {
     if (holder.userData.cancelled) return;
     {
       const activeDefId = garage.active ? garage.def(garage.active.uid)?.id : undefined;
+  if (walker.active && walker.vessel) { walker.zoom(e.deltaY > 0 ? 1 : -1); e.preventDefault(); return; }   // on foot: the follow camera's boom
       const pc = !qOverride && activeDefId === id ? garage.active?.paint : undefined;
       if (USE_WEBGPU && tslRegionCtx) {
         const initHex = pc ? new THREE.Color(pc).getHex() : (id === 'vernon_police' ? 0x121824 : undefined);
@@ -7894,7 +7895,8 @@ function venueWallHit(s: DriveState): boolean {
 // ---------- on foot, and the trails ----------
 // F in free roam (stopped): get out and walk; F beside the vehicle: back in. The vehicle stays where it was left. The trails card fast-travels to a trailhead
 // with the vehicle the trail is for (a motorbike to the enduro single-track, your car to the 4x4 trails, on foot for the walks and boardwalks).
-const walker = new Walker();
+const walker = new Walker(undefined, { dq: USE_WEBGPU });                         // the avatar skins with dual quaternions on the WebGPU renderer
+driveInput.footOn = () => walker.active;                                                          // the pad's on-foot layout (inputs.ts) while out of the car
 // ---------- the life layer: fishing (src/fishing) ----------
 // every waterway is a fishing spot: the lake and the river (the height map under water level), the marsh pools, Millbrook Creek. The harbour and the dune
 // surf are named places; everything else is told apart by the shape of the water (fishing/habitat.ts).
@@ -8119,7 +8121,12 @@ function toggleWalker(): void {
   if (walker.active && mountainsInst?.busy) { showBanner('FINISH UP ON THE MOUNTAIN FIRST', 'bad', 1500); return; }
   if (walker.active && skateInst?.active) { skateInst.stop(); walker.mesh.scale.y = 1; }
   if (walker.active) {
-    if (walker.pos.distanceTo(driving.car.position) < 4.5) { fishing.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); showBanner('BACK IN', '', 900); }
+    if (walker.pos.distanceTo(driving.car.position) < 4.5) {
+      // walk to the driver's door, then in (the camera blends back to the chase camera as he sits)
+      fishing.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1;
+      const d = driving, yaw = d.ps.yaw;
+      walker.beginEnter(new THREE.Vector3(d.ps.pos.x + Math.cos(yaw) * 1.15, d.ps.pos.y, d.ps.pos.z - Math.sin(yaw) * 1.15), () => { if (driving === d) { walker.leave(); showBanner('BACK IN', '', 900); } });
+    }
     else showBanner('WALK BACK TO YOUR VEHICLE TO GET IN', 'bad', 1600);
     return;
   }
@@ -8154,6 +8161,29 @@ function stepWalker(dt: number): void {
       fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
       turn: Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)),
       run: keys.has('ShiftLeft') || keys.has('ShiftRight'), jump: false,
+  walker.beginExit({ x: driving.ps.pos.x, z: driving.ps.pos.z, yaw: driving.ps.yaw });     // out of the door, the camera blending over
+  // the mouse turns the camera on foot: lock it now (F is a user gesture), not on a click later; a pad press can't, and needn't
+  if (!driveInput.touchMode && document.pointerLockElement !== renderer.domElement) (renderer.domElement.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => { /* refused: drag-look still works */ });
+}
+/** what the on-foot camera's boom stops short of: buildings, venue walls, the parked vehicle */
+const carLocalBox = new WeakMap<THREE.Object3D, THREE.Box3>();
+function footSolid(x: number, y: number, z: number): boolean {
+  if (insideBuilding(x, z, 0)) return true;
+  if (venues && venues.wallHit(x, y, z).d > 0) return true;
+  const car = driving?.car;
+  if (car && car.visible) {
+    let b = carLocalBox.get(car);
+    if (!b) {                                                                            // its box in its own frame, measured once
+      const p = car.position.clone(), q = car.quaternion.clone();
+      car.position.set(0, 0, 0); car.quaternion.identity(); car.updateMatrixWorld(true);
+      b = new THREE.Box3().setFromObject(car, true); car.position.copy(p); car.quaternion.copy(q); car.updateMatrixWorld(true);
+      carLocalBox.set(car, b);
+    }
+    const dx = x - car.position.x, dz = z - car.position.z, c = Math.cos(-car.rotation.y), sn = Math.sin(-car.rotation.y);
+    const lx = dx * c + dz * sn, lz = -dx * sn + dz * c, ly = y - car.position.y;
+    if (lx > b.min.x - 0.1 && lx < b.max.x + 0.1 && lz > b.min.z - 0.1 && lz < b.max.z + 0.1 && ly > b.min.y && ly < b.max.y + 0.1) return true;
+  }
+  return false;
     }, { ground: () => hoops!.floor, water: () => null });
     const up = hoops.step(dt, { x: walker.pos.x, z: walker.pos.z, yaw: walker.yaw }, { shoot: jump || pad.handbrake, pass: keys.has('KeyQ') });
     walker.mesh.position.y += up;
@@ -8211,13 +8241,18 @@ function stepWalker(dt: number): void {
     return;
   }
   fishing.step(dt, { space: false, reel: 0 });                                         // the rod is away: watch for the first sight of water (discovery)
-  // walking about: Vesselbound's scheme (camera-relative moves, the mouse / right stick turn the camera, V first/third person)
-  if (Math.abs(pad.lookX) > 0.08 || Math.abs(pad.lookY) > 0.08) walker.look(-pad.lookX * dt * 2.6, pad.lookY * dt * 1.8);
+  // walking about: Vesselbound's scheme (camera-relative moves, the mouse / right stick turn the camera, V first/third person).
+  // The pad has its own on-foot layout (inputs.ts footOn): left stick moves (analog: a light push walks), right stick
+  // looks, A jumps, L3 or RT sprints, R3 swings the camera behind; the keyboard is WASD / Shift / Space.
+  walker.padLook(pad.lookX, pad.lookY, dt);
+  if (pad.recenterCam) walker.recenter();
+  const kx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0), kz = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+  const stick = !kx && !kz && Math.hypot(pad.moveX, pad.moveY) > 0.08;
   walker.step(dt, {
     vessel: true,
-    fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
-    strafe: Math.abs(pad.steer) > 0.08 ? -pad.steer : ((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)),
-    turn: 0, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: jump && !walkerJumpHeld, jumpHeld: jump,
+    fwd: stick ? Math.max(0, pad.moveY) : Math.max(0, kz), back: stick ? Math.max(0, -pad.moveY) : Math.max(0, -kz),
+    strafe: stick ? pad.moveX : kx,
+    turn: 0, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.sprint, jump: jump && !walkerJumpHeld, jumpHeld: jump,
   }, { ground: (x, z) => skateInst?.surface(x, z) ?? groundH(x, z), water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
   walkerJumpHeld = jump;
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
@@ -9849,7 +9884,10 @@ function stepDrive(dt: number): void {
   if (footOrAir !== otherCamMode) { otherCam.copy(camera.position); otherCamMode = footOrAir; }
   if (footOrAir === 'foot' && hunt.active && hunt.aiming) { hunt.aimCamera(camera, new THREE.Vector3(walker.pos.x, walker.pos.y + (hunt.crouch ? 1.1 : 1.55), walker.pos.z), walker.yaw, huntFovBase || 60); }   // through the scope
   else if (footOrAir === 'foot' && interiors?.active) { const at = interiors.camera(walker.pos, camYawOff, otherCam, dt, interiorSnap); interiorSnap = false; camera.position.copy(otherCam); camera.lookAt(at); }   // the dollhouse view inside
-  else if (footOrAir === 'foot') { const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff); camera.position.copy(otherCam); camera.lookAt(at); }   // over the walker's shoulder
+  else if (footOrAir === 'foot') {                                                     // over the walker's shoulder
+    const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff, { solid: footSolid }); camera.position.copy(otherCam); camera.lookAt(at);
+    if (camera.near !== 0.1) { camera.near = 0.1; camera.updateProjectionMatrix(); }   // the boom can come in close (walls): the chase camera's 1 m near plane would cut the body
+  }
   else if (footOrAir === 'air') { const at = air!.camera(dt, otherCam, groundH, camYawOff, camPitchOff); if (at) { camera.position.copy(otherCam); camera.lookAt(at); } }   // behind the aircraft or the skydiver
   // Keep downtown lap tracker synced on ironport_grand_circuit, and build rich live POS + LAP/PROGRESS + TIMER HUD on EVERY race!
   if (s.circuitId === 'ironport_grand_circuit') lapStep(s.pos.x, s.pos.z, performance.now() / 1000);
@@ -10038,6 +10076,8 @@ async function boot(): Promise<void> {
     }
   } catch { /* fall back seamlessly to web/APK-intercepted delivery */ }
   void PlajahAndroidRuntimeBridge.setLoadingState(true, false);
+  else if (camera.near === 0.1) { camera.near = 1.0; camera.updateProjectionMatrix(); }   // back in the car: the chase camera's 1 m near plane (depth precision)
+  walker.blend.apply(camera, dt);                                                    // getting out / in: the camera eases between the car's rig and the walker's (onFoot.ts CamBlend)
 
   if (USE_WEBGPU) {
     setBootProgress(8, 'INITIALIZING WEBGPU & SNAPDRAGON PIPELINE');
@@ -10130,6 +10170,8 @@ async function boot(): Promise<void> {
       pmrem = new THREE_GPU.PMREMGenerator(renderer as unknown as THREE_GPU.WebGPURenderer) as unknown as THREE.PMREMGenerator;
       scene.userData.look = {
         aoRadius: 1.15,
+  // on foot the car's own keys do nothing (they used to cycle the parked car's camera, reset it to the start, start a replay)
+  if (walker.active && (['KeyP', 'KeyR', 'KeyB', 'KeyL', 'KeyC'].includes(e.code) || /^Digit[1-6]$/.test(e.code))) return;
         aoScale: 0.92,
         aoMix: 0.62,      // GTAO multiplies the whole lit frame (sun included): at 0.85 forest floors and canopy interiors went near-black
         bloomStrength: perfTier === 'high' ? 0.30 : 0.24,

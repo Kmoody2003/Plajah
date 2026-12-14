@@ -5,7 +5,11 @@
 //
 // Motion comes from what each game already has: Elise's own clips; Jack takes the Soldier rig's mocap through
 // Ravencrest's bone map; the Character Forge bodies (Void Stalker, the Scribe) take the CMU walk and run as Lexicon
-// does; the kaiju hop (their own clips); the Plajah avatar keeps its procedural poser.
+// does; the kaiju hop (their own clips). The Plajah avatar (12-13 on-foot pass) takes the same CMU captures baked onto
+// its own humanoid skeleton: a walk, a jog, a standing wait and a mid-air pose from a jump, each walk / run cut to its
+// cleanest loop, its stride measured so the blend plays it at the speed the feet really cover (no sliding), feet
+// planted by playkit/character/footPlant.ts, dual-quaternion skinned on the WebGPU renderer (Character Forge standard).
+// The procedural poser stays as its fallback (a capture that fails to load) and for the seat.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -15,6 +19,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { createPlayerAvatar } from './playerAvatar';
 import { FOOT, footLocomotion, type FootGait } from '../../../../playkit/character/footMotor';
 import { unlocks, onUnlocks, unlocksReady } from './unlocks';
+import { FootPlant, bestLoop } from '../../../../playkit/character/footPlant';
 export { unlocksReady };
 
 export type AvatarId = 'plajah' | 'chora' | 'reello' | 'tutto' | 'void_stalker' | 'jack' | 'elise' | 'scribe';
@@ -82,8 +87,11 @@ export interface RosterAvatar {
   id: AvatarId;
   root: THREE.Group;
   height: number;
-  /** speed: ground speed in m/s; air: airborne (jumping, falling, gliding) */
-  update(dt: number, speed: number, air?: boolean): void;
+  /** speed: ground speed in m/s; air: airborne (jumping, falling, gliding); turn: the body's turn rate (rad/s), for
+   *  stepping round on the spot */
+  update(dt: number, speed: number, air?: boolean, turn?: number): void;
+  /** clip-driven bodies: the foot plant / ground fit to run after update (the walker gives it the floor) */
+  feet?: FootPlant | null;
   /** walk / run speeds for this body (the foot motor's gait) */
   gait: FootGait;
   /** the head bone, for the first-person camera (null: use the height) */
@@ -129,17 +137,20 @@ function standUp(model: THREE.Object3D, height: number): { root: THREE.Group; sc
 }
 
 /** idle / walk / run weighted as Ravencrest and Era Clash weigh them (playkit footLocomotion), with an air clip faded over them */
-function locomotion(mixer: THREE.AnimationMixer, clips: { idle: THREE.AnimationClip; walk: THREE.AnimationClip; run: THREE.AnimationClip; air?: THREE.AnimationClip }, gait: FootGait, natural?: { walk: number; run: number }) {
+function locomotion(mixer: THREE.AnimationMixer, clips: { idle: THREE.AnimationClip; walk: THREE.AnimationClip; run: THREE.AnimationClip; air?: THREE.AnimationClip }, gait: FootGait, natural?: { walk: number; run: number }, maxRun?: number) {
   const act = {
     idle: mixer.clipAction(clips.idle), walk: mixer.clipAction(clips.walk), run: mixer.clipAction(clips.run),
     air: clips.air ? mixer.clipAction(clips.air) : null,
   };
   for (const a of Object.values(act)) if (a) { a.play(); a.setEffectiveWeight(0); }
   act.idle.setEffectiveWeight(1);
-  const blend = footLocomotion(act, natural);
-  let airW = 0;
-  return (dt: number, speed: number, air = false): void => {
-    const w = blend(dt, Math.abs(speed), gait);
+  const blend = footLocomotion(act, natural, maxRun);
+  let airW = 0, turnW = 0;
+  return (dt: number, speed: number, air = false, turn = 0): void => {
+    // turning on the spot steps round: a slow walk under the stand, as the body turns (no gliding pivot on planted feet)
+    const s = Math.abs(speed), tw = s < 0.6 && !air ? THREE.MathUtils.smoothstep(Math.abs(turn), 0.8, 3.5) : 0;
+    turnW += (tw - turnW) * (1 - Math.exp(-dt * 8));
+    const w = blend(dt, Math.max(s, turnW * gait.walk * 0.45), gait);
     airW += ((air && act.air ? 1 : 0) - airW) * (1 - Math.exp(-dt * 10));
     act.idle.setEffectiveWeight(w.idle * (1 - airW));
     if (act.walk === act.run) act.walk.setEffectiveWeight((w.walk + w.run) * (1 - airW));
@@ -155,17 +166,113 @@ const headOf = (o: THREE.Object3D): THREE.Object3D | null => {
   return found;
 };
 
+// the CMU captures on the Plajah body's humanoid skeleton (leftUpperLeg… / spine, chest, upperChest): the contract map
+// of Era Clash's retarget with the Plajah names (its 'Hips' key is the bone it reads the bob from: see bakeCmu)
+const CMU_TO_PLAJAH = {
+  map: {
+    Hips: 'hip', spine: 'abdomen', upperChest: 'chest', neck: 'neck', head: 'head',
+    leftShoulder: 'lCollar', leftUpperArm: 'lShldr', leftLowerArm: 'lForeArm', leftHand: 'lHand',
+    rightShoulder: 'rCollar', rightUpperArm: 'rShldr', rightLowerArm: 'rForeArm', rightHand: 'rHand',
+    leftUpperLeg: 'lThigh', leftLowerLeg: 'lShin', leftFoot: 'lFoot',
+    rightUpperLeg: 'rThigh', rightLowerLeg: 'rShin', rightFoot: 'rFoot',
+  },
+  dirChild: {
+    spine: 'upperChest', upperChest: 'neck', neck: 'head',
+    leftShoulder: 'leftUpperArm', leftUpperArm: 'leftLowerArm', leftLowerArm: 'leftHand',
+    rightShoulder: 'rightUpperArm', rightUpperArm: 'rightLowerArm', rightLowerArm: 'rightHand',
+    leftUpperLeg: 'leftLowerLeg', leftLowerLeg: 'leftFoot', rightUpperLeg: 'rightLowerLeg', rightLowerLeg: 'rightFoot',
+  },
+  dstLegs: ['leftUpperLeg', 'rightUpperLeg'] as [string, string], srcLegs: ['lThigh', 'rThigh'] as [string, string],
+};
+const fbxCache = new Map<string, Promise<THREE.Group>>();
+const loadFbx = (url: string) => { let p = fbxCache.get(url); if (!p) { p = new FBXLoader().loadAsync(url); p.catch(() => fbxCache.delete(url)); fbxCache.set(url, p); } return p; };
+
+/** A CMU capture baked onto the Plajah body, and the metres a second its feet cover over [t0, t1] at this body's size. */
+async function bakeCmu(model: THREE.Object3D, url: string, name: string): Promise<{ clip: THREE.AnimationClip; stride: (t0: number, t1: number) => number }> {
+  const [{ retarget }, fbx] = await Promise.all([import('../../../era-clash-3d/src/core/character'), loadFbx(url)]);
+  // the retarget reads the hips as 'Hips': name the Plajah hips so for the bake, and the clip's track back after
+  let hips: THREE.Object3D | null = null;
+  model.traverse((o) => { if (!hips && (o as THREE.Bone).isBone && o.name === 'hips') hips = o; });
+  if (!hips) throw new Error('no hips bone');
+  const h = hips as THREE.Object3D;
+  h.name = 'Hips';
+  let clip: THREE.AnimationClip;
+  try { clip = retarget(model, fbx, fbx.animations[0], name, CMU_TO_PLAJAH as never); }
+  finally { h.name = 'hips'; }
+  for (const t of clip.tracks) if (t.name.startsWith('Hips.')) t.name = 'hips' + t.name.slice(4);
+  // the stride: the capture's hips travel over the span, scaled by leg length (hip height over the lowest bone)
+  const bonesY = (r: THREE.Object3D) => { let lo = Infinity, hip = 0; r.updateMatrixWorld(true); r.traverse((o) => { if ((o as THREE.Bone).isBone) { const y = o.getWorldPosition(_w).y; lo = Math.min(lo, y); if (o.name === 'hips' || o.name === 'hip') hip = y; } }); return hip - lo; };
+  const srcHip = (() => { let b: THREE.Object3D | null = null; fbx.traverse((o) => { if (!b && o.name === 'hip') b = o; }); return b as THREE.Object3D | null; })();
+  const mixer = new THREE.AnimationMixer(fbx), act = mixer.clipAction(fbx.animations[0]); act.play();
+  mixer.setTime(0); const k = bonesY(model) / Math.max(1e-4, bonesY(fbx));
+  const stride = (t0: number, t1: number) => {
+    if (!srcHip || t1 <= t0) return 0;
+    mixer.setTime(t0); fbx.updateMatrixWorld(true); const a = srcHip.getWorldPosition(new THREE.Vector3());
+    mixer.setTime(t1); fbx.updateMatrixWorld(true); const b = srcHip.getWorldPosition(new THREE.Vector3());
+    return (Math.hypot(b.x - a.x, b.z - a.z) / (t1 - t0)) * k;
+  };
+  return { clip, stride };
+}
+const _w = new THREE.Vector3();
+const ERA_MOCAP = (id: string) => `/games/era-clash/3d/assets/mocap/${id}.fbx`;
+
+export interface AvatarLoadOpts {
+  /** the renderer is three's WebGPURenderer (either backend): skin with dual quaternions */
+  dq?: boolean;
+}
+
 /** Load one roster avatar (null if its model can't be loaded). Each call makes an independent copy. */
-export async function loadRosterAvatar(id: AvatarId): Promise<RosterAvatar | null> {
+export async function loadRosterAvatar(id: AvatarId, opts: AvatarLoadOpts = {}): Promise<RosterAvatar | null> {
   const entry = ROSTER_BY_ID.get(id);
   if (!entry?.url) return null;
   try {
     if (id === 'plajah') {
       const av = await createPlayerAvatar();
       if (!av) return null;
+      let gait = entry.gait ?? { walk: FOOT.walk, run: FOOT.run };
+      const model = av.root.children[0] ?? av.root;
+      if (opts.dq) {
+        try {
+          const { enableDualQuaternionSkinning } = await import('../../../../playkit/character/dqSkinning');
+          model.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) enableDualQuaternionSkinning(o as THREE.SkinnedMesh); });
+        } catch (e) { console.warn('[avatar] dual-quaternion skinning:', e); }
+      }
+      // the captures: walk 02_01, jog 02_03, the strong man's wait 137_41 (standing), the jump 141_04 (its top: mid-air)
+      try {
+        const [walkB, runB, idleB, jumpB] = await Promise.all([
+          bakeCmu(model, MOCAP('02_01'), 'walk'), bakeCmu(model, MOCAP('02_03'), 'run'),
+          bakeCmu(model, MOCAP('137_41'), 'idle').catch(() => null), bakeCmu(model, ERA_MOCAP('141_04'), 'air').catch(() => null),
+        ]);
+        const walkL = bestLoop(walkB.clip), runL = bestLoop(runB.clip, 30, 0.5, 1.2);
+        const natural = { walk: walkB.stride(walkL.t0, walkL.t1) || 1.45, run: runB.stride(runL.t0, runL.t1) || 4.3 };
+        const idle = idleB ? bestLoop(idleB.clip, 30, 2.0, 4.5).clip : THREE.AnimationUtils.subclip(walkB.clip, 'idle', 0, 8, 30);
+        let air: THREE.AnimationClip | undefined;
+        if (jumpB) {
+          // the top of the leap: the hips' highest frame, held a short breath either side
+          const hipT = jumpB.clip.tracks.find((t) => t.name === 'hips.position');
+          if (hipT) {
+            let top = 0; for (let f = 1; f < hipT.times.length; f++) if (hipT.values[f * 3 + 1] > hipT.values[top * 3 + 1]) top = f;
+            air = THREE.AnimationUtils.subclip(jumpB.clip, 'air', Math.max(0, top - 4), Math.min(hipT.times.length - 1, top + 4), 30);
+          }
+        }
+        // the jog capture sprints by stepping quicker (to 1.7x: a sprinter's ~4.7 steps a second) and the top speed is
+        // what that cadence covers, so the feet never out-run the ground: about 5.2 m/s for this body
+        const MAX_RUN = 1.7;
+        gait = { walk: gait.walk, run: Math.min(gait.run, natural.run * MAX_RUN) };
+        const mixer = new THREE.AnimationMixer(model);
+        const step = locomotion(mixer, { idle, walk: walkL.clip, run: runL.clip, air }, gait, natural, MAX_RUN);
+        const feet = new FootPlant(model);
+        console.info('[avatar] plajah captures', JSON.stringify({ natural: { walk: +natural.walk.toFixed(2), run: +natural.run.toFixed(2) }, walk: +walkL.clip.duration.toFixed(2), run: +runL.clip.duration.toFixed(2), air: !!air, feet: feet.ok }));
+        return {
+          id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser, gait, feet: feet.ok ? feet : null,
+          update: (dt, speed, isAir = false, turn = 0) => { feet.restore(); step(dt, speed, isAir, turn); av.tick(dt); },
+        };
+      } catch (e) {
+        console.warn('[avatar] the captures did not load, the procedural walk stands in:', e);
+      }
       let phase = 0, t = 0;
       return {
-        id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser, gait: entry.gait ?? { walk: FOOT.walk, run: FOOT.run },
+        id, root: av.root, height: 1.75, head: headOf(av.root), poser: av.poser, gait,
         update: (dt, speed, air = false) => {
           t += dt;
           const s = Math.abs(speed), run = s > (FOOT.walk + FOOT.run) / 2;

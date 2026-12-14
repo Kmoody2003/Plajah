@@ -75,8 +75,8 @@ export function createMenuAvatar(opts: {
     if (!av) return;
     av.update(dt, 0);                                                            // standing: its idle
     av.root.rotation.y = -0.3 + Math.sin(t * (Math.PI * 2 / 14)) * 0.42;          // a slow turntable sway, ±24° about three-quarter, 14 s a cycle
-    if (av.poser) {                                                              // the Plajah avatar's idle is procedural: arms in, the head lags the turn
-      av.poser.turn('leftUpperArm', Z, -0.16); av.poser.turn('rightUpperArm', Z, 0.16);
+    if (av.poser) {                                                              // the Plajah avatar: the head lags the turn (arms in only on the procedural idle; the captured wait has its own)
+      if (!av.feet) { av.poser.turn('leftUpperArm', Z, -0.16); av.poser.turn('rightUpperArm', Z, 0.16); }
       av.poser.turn('head', Y, -Math.sin(t * (Math.PI * 2 / 14)) * 0.18 + Math.sin(t * 0.27) * 0.05);
     }
   }
