@@ -996,6 +996,35 @@ export function composePulseTrack(
   if (vocalPlacements.length) {
     const sung = (beat: number) => vocalPlacements.some((p) => beat >= p.bar * 4 - 0.01 && beat < (p.bar + p.bars) * 4);
     for (let i = notes.length - 1; i >= 0; i--) if ((notes[i].seat === 'lead' || notes[i].seat === 'unique') && sung(notes[i].beat)) notes.splice(i, 1);
+    // Make room for her (and her stacks, which sit G3–C5): a producer clears the vocal's lane.
+    //  • guest soloists lay out while she sings (they answer between sections instead)
+    //  • fast stabs/arps in her register thin to the quarter notes; held chords there drop an octave
+    //  • pads under her come down an octave and a little in level
+    //  • percussion off the grid (odd 16ths) softens, and thins by half under verses and the bridge
+    const VOX_LO = 58, VOX_HI = 77;
+    const quietSung = (beat: number) => vocalPlacements.some((p) => p.section !== 'chorus' && beat >= p.bar * 4 && beat < (p.bar + p.bars) * 4);
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      if (!sung(n.beat)) continue;
+      if (n.seat === 'guest') { notes.splice(i, 1); continue; }
+      if (n.seat !== 'harmony' && n.seat !== 'keys' && n.seat !== 'pad') continue;
+      const inLane = n.midi >= VOX_LO && n.midi <= VOX_HI;
+      if (!inLane) continue;
+      const onQuarter = Math.abs(n.beat - Math.round(n.beat)) < 0.02;
+      if (n.seat !== 'pad' && n.len < 0.5 && !onQuarter) { notes.splice(i, 1); continue; }
+      if (n.midi - 12 >= 45) n.midi -= 12;
+      n.vel *= n.seat === 'pad' ? 0.82 : 0.88;
+    }
+    const COLOUR = new Set(['perc', 'rim', 'cowbell', 'shaker', 'tom', 'ghostSnare']);
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i];
+      if (!COLOUR.has(h.drum) || !sung(h.beat)) continue;
+      const step = Math.round(h.beat * 4);
+      if (step % 2 === 1) {
+        if (quietSung(h.beat) && step % 4 === 3) { hits.splice(i, 1); continue; }
+        h.vel *= 0.72;
+      }
+    }
   }
 
   return {

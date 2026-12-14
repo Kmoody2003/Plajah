@@ -19,6 +19,8 @@ export interface SoulxSegment {
 }
 
 const PAD = 0.25;
+/** Shortest note the model can fit a syllable into (seconds). */
+const MIN_NOTE = 0.07;
 
 export function toSoulxSegments(notes: SungNote[], opts: { maxSec?: number; breathSec?: number } = {}): SoulxSegment[] {
   const maxSec = opts.maxSec ?? 12;
@@ -52,7 +54,9 @@ export function toSoulxSegments(notes: SungNote[], opts: { maxSec?: number; brea
       rest(n.t);
       const next = g[i + 1];
       // close tiny gaps: notes in a phrase run legato into each other
-      const stop = next && next.t - (n.t + n.dur) < 0.08 ? next.t : n.t + n.dur;
+      let stop = next && next.t - (n.t + n.dur) < 0.08 ? next.t : n.t + n.dur;
+      // a held note that runs into an early pickup is trimmed; every note keeps room for its sounds
+      stop = Math.max(stop, cursor + MIN_NOTE);
       dur.push(stop - cursor); text.push(n.word); pitch.push(n.midi); type.push(n.onset ? 2 : 3);
       cursor = stop;
     });

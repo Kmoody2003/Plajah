@@ -26,6 +26,10 @@ export interface FormSpec {
 /** A 32-bar ballad sung a line per two bars: AABA, four lines a section, ABCB rhyme. */
 export const AABA_BALLAD: FormSpec = { shape: ['A', 'A', 'B', 'A'], linesPerSection: 4, syllables: [5, 10], rhymePairs: [[1, 3]] };
 
+/** A dance-floor song (Pulse 8.3): verse, chorus, verse, bridge, each sung once and placed by the
+ *  arranger (the chorus returns over the drops). Shorter lines than a ballad; the chorus carries the title. */
+export const DANCE_SONG: FormSpec = { shape: ['verse', 'chorus', 'verse', 'bridge'], linesPerSection: 4, syllables: [4, 10], rhymePairs: [[1, 3]] };
+
 const CLICHES = [
   'heart of gold', 'end of time', 'take my hand', 'set me free', 'fire in my soul', 'tears like rain', 'broken heart',
   'love is blind', 'meant to be', 'end of the day', 'deep inside', 'touch the sky', 'till the end', 'forever and ever',
@@ -57,10 +61,14 @@ export function checkLyrics(song: SongLyrics, form: FormSpec, pron: Pronouncer, 
     const n = syl[si][li];
     if (n < form.syllables[0] || n > form.syllables[1]) add('meter', `"${l}" has ${n} syllables (fits ${form.syllables[0]}–${form.syllables[1]})`, 6);
   }));
-  const aIdx = song.sections.map((s, i) => (s.label === 'A' ? i : -1)).filter((i) => i >= 0);
-  for (let li = 0; li < form.linesPerSection; li++) {
-    const ns = aIdx.map((si) => syl[si]?.[li]).filter((n) => n != null) as number[];
-    if (ns.length > 1 && Math.max(...ns) - Math.min(...ns) > 2) add('meter', `line ${li + 1} of the A sections runs ${ns.join('/')} syllables: too uneven to sing to one tune`, 5);
+  // sections with the same label sing the same tune (A of a ballad, the verses of a dance song)
+  for (const label of new Set(song.sections.map((x) => x.label))) {
+    const idx = song.sections.map((s, i) => (s.label === label ? i : -1)).filter((i) => i >= 0);
+    if (idx.length < 2) continue;
+    for (let li = 0; li < form.linesPerSection; li++) {
+      const ns = idx.map((si) => syl[si]?.[li]).filter((n) => n != null) as number[];
+      if (ns.length > 1 && Math.max(...ns) - Math.min(...ns) > 2) add('meter', `line ${li + 1} of the ${label} sections runs ${ns.join('/')} syllables: too uneven to sing to one tune`, 5);
+    }
   }
 
   // rhyme
