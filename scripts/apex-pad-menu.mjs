@@ -86,10 +86,10 @@ async function suite(slow) {
   r.section = {moved: secMs !== null, from: s0, to: await page.evaluate(() => window.__focusKey())};
   // toggle: walk to a checkbox
   for (let k = 0; k < 40; k++) {
-    if (await page.evaluate(() => window.__focus()?.matches?.('input[type=checkbox]'))) break;
+    if (await page.evaluate(() => window.__focus()?.matches?.('input[type=checkbox]:not(#tHar)'))) break;   // the harbor toggle draws (compiles) a district: a scene cost, not input
     await page.evaluate(() => window.__tapUntil(13, () => false, 60));
   }
-  r.toggle = await page.evaluate(async () => { const f = window.__focus(); if (!f?.matches?.('input[type=checkbox]')) return {onCheckbox: false}; const c0 = f.checked; const ms = await window.__tapUntil(0, () => f.checked !== c0); const flipped = f.checked !== c0; if (flipped) { f.checked = c0; f.dispatchEvent(new Event('change', {bubbles: true})); } return {onCheckbox: true, id: f.id, flipped, ms: ms === null ? null : Math.round(ms)}; });
+  r.toggle = await page.evaluate(async () => { const f = window.__focus(); if (!f?.matches?.('input[type=checkbox]')) return {onCheckbox: false}; const c0 = f.checked; let at = null; const t0 = performance.now(); f.addEventListener('change', () => { at ??= performance.now() - t0; }, {once: true}); const ms0 = await window.__tapUntil(0, () => f.checked !== c0); const ms = at ?? ms0; const flipped = f.checked !== c0; if (flipped) { f.checked = c0; f.dispatchEvent(new Event('change', {bubbles: true})); } return {onCheckbox: true, id: f.id, flipped, ms: ms === null ? null : Math.round(ms)}; });
   // back
   const backMs = await page.evaluate(() => window.__tapUntil(1, () => !window.__panelOpen(), 1500, 60));
   r.back = {closed: backMs !== null, ms: backMs === null ? null : Math.round(backMs)};

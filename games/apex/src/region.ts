@@ -5573,6 +5573,7 @@ let trackKit: TrackKit | null = null;
 let goClock = 99;
 /** the countdown's wall clock: the drive it belongs to and when it last advanced (null while paused, preparing or not counting) */
 let countClock: { s: DriveState; at: number } | null = null;
+let wxWarmAtGo = false;                                                  // the weather warm-up waits for GO when no intro covered it
 const furnitureGroup = new THREE.Group();
 furnitureGroup.name = 'furniture';
 scene.add(furnitureGroup);
@@ -9337,7 +9338,9 @@ function stepDrive(dt: number): void {
     s.readyHold = 0;
     // "ready to race": the car and the grid are in and compiled; the pre-race broadcast intro can hand over now (also regionViewer.readyToRace())
     dispatchEvent(new CustomEvent('apex:ready-to-race', { detail: { circuit: s.circuitId } }));
-    void warmWeather();                                                // no-op when the briefing already did it; else async (no first-rain stall)
+    // no-op when the briefing already did it. Else: now under the broadcast intro (a show, not the lights); otherwise just after GO,
+    // never during 3-2-1 (98 pipelines compiling there stretched the countdown).
+    if (bIntro?.active) void warmWeather(); else wxWarmAtGo = true;
     csmSweep(true);
     // Never call blocking full-scene renderer.compile() on WebGPU (compiles all 150 km² districts synchronously for 20-30s!)
     if (!USE_WEBGPU) {
@@ -9356,9 +9359,10 @@ function stepDrive(dt: number): void {
   if (preparing || inVictory || s.lock <= 0 || bIntro || (rtHold && 'lobby' in rtHold)) countClock = null;
   if (!preparing && !inVictory && s.lock > 0 && !bIntro) {
     // the lights run on the wall clock, not on frames: the frame dt is capped (0.1 s), so slow or stalled frames used to stretch 3-2-1 well past 3 s.
-    // A stall now uses up countdown time instead of adding to it; a pause (photo mode, the quick menu, the map, a compile hold) stops the clock.
+    // A slow frame now uses up countdown time instead of adding to it; a pause (photo mode, the quick menu, the map, a compile hold) stops the clock.
+    // One frame takes at most 0.4 s off, so a single long hitch (a first-draw compile) can't swallow 3-2-1 whole.
     const nowMs = performance.now();
-    if (!rtHold && countClock?.s === s) s.lock = Math.max(0, s.lock - (nowMs - countClock.at) * 0.001);
+    if (!rtHold && countClock?.s === s) s.lock = Math.max(0, s.lock - Math.min(0.4, (nowMs - countClock.at) * 0.001));
     countClock = { s, at: nowMs };
     const droneDiving = !!(driveIntro?.active && driveIntro.t < driveIntro.dur * 0.65);
     if (droneDiving && !(rtHold && 'lobby' in rtHold)) {
@@ -9371,6 +9375,7 @@ function stepDrive(dt: number): void {
       if (rtHold && 'lobby' in rtHold) countEl.textContent = 'LOBBY';
     }
   }
+  if (wxWarmAtGo && !preparing && s.lock <= 0) { wxWarmAtGo = false; void warmWeather(); }
   const pad = driveInput.axes;                                  // controller + touch, analog
   const now0 = performance.now();
   const rawGas = inVictory ? 0 : Math.max((keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0, pad.throttle);

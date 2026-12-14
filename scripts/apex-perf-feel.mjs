@@ -72,7 +72,7 @@ async function countdownRun(stalls) {
     if (st) W.__cdStall = setInterval(() => { if (W.__cd.three !== null && W.__cd.go === null) void W.__stall(400); }, 1000);
   }, stalls);
   await startRace();
-  await page.waitForFunction(() => window.__cd.go !== null || window.__cd.go2 !== undefined, null, {timeout: 240000, polling: 100}).catch(() => log('countdown never reached GO'));
+  await page.waitForFunction(() => window.__cd.go !== null || window.__cd.go2 !== undefined, null, {timeout: 480000, polling: 100}).catch(() => log("countdown never reached GO"));
   const r = await page.evaluate(() => { const W = window; W.__cdObs.disconnect(); clearInterval(W.__cdPoll); clearInterval(W.__cdStall); const f = W.__cdFrames; W.__cdFrames = null; return {...W.__cd, frames: f}; });
   await stopRace();
   const span = r.lock35 !== undefined && r.go2 !== undefined ? [r.lock35, r.go2] : null;
@@ -163,32 +163,33 @@ if (ONLY.includes('audio')) {
 if (ONLY.includes('input')) {
   await startRace(); await waitGo();
   await page.waitForTimeout(1500);
+  // the drive reads keys through has() (old builds) or frac() (held share of the frame, new builds); count frames by endFrame (new) or rAF (old)
   await page.evaluate(() => {
-    const K = window.regionViewer.keys, orig = K.has.bind(K);
-    window.__seen = false; K.has = (k) => { const r = orig(k); if (r && k === 'KeyW') window.__seen = true; return r; };
+    const W = window, K = W.regionViewer.keys; W.__seen = false; W.__lift = false; W.__liftArm = false; W.__frames = 0;
+    const oh = K.has.bind(K); K.has = (k) => { const r = oh(k); if (k === 'KeyW') { if (r) W.__seen = true; else if (W.__liftArm) W.__lift = true; } return r; };
+    if (K.frac) { const of = K.frac.bind(K); K.frac = (k, n) => { const r = of(k, n); if (k === 'KeyW') { if (r > 0) W.__seen = true; if (W.__liftArm && r < 0.999) W.__lift = true; } return r; }; }
+    const tick = () => { W.__frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
   });
+  const twoFrames = async () => { const f0 = await page.evaluate(() => window.__frames); await page.waitForFunction((f) => window.__frames >= f + 2, f0, {timeout: 20000, polling: 20}).catch(() => {}); };
   let seen = 0, n = 20; const cdp = await page.context().newCDPSession(page);
   const key = (type) => cdp.send('Input.dispatchKeyEvent', {type, code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87, nativeVirtualKeyCode: 87});
   for (let i = 0; i < n; i++) {
-    await page.evaluate(() => { window.__seen = false; });
-    await page.evaluate(() => { window.__stallP = window.__stall(250); });
+    await page.evaluate(() => { window.__seen = false; window.__stallP = window.__stall(250); });
     await page.waitForTimeout(40);                                       // inside the stall: press and release (the events queue behind it)
-    const a = key('keyDown'), b = key('keyUp');
-    await Promise.all([a, b]);
-    await page.waitForTimeout(300);
+    await Promise.all([key('keyDown'), key('keyUp')]);
+    await twoFrames();                                                   // judged after two real frames, not a fixed wait (headless frames run 0.1-10 s)
     if (await page.evaluate(() => window.__seen)) seen++;
   }
-  // and the release side: hold W, then in one stall release and press again (a brief lift); seen if any frame read W as up
-  await page.evaluate(() => { const K = window.regionViewer.keys; window.__lift = false; const prev = K.has; K.has = (k) => { const r = prev(k); if (k === 'KeyW' && !r && window.__liftArm) window.__lift = true; return r; }; });
+  // the release side: hold W, then in one stall release and press again (a brief lift); seen if a frame read W as up or only partly held
   let lifts = 0; const nl = 10;
   for (let i = 0; i < nl; i++) {
-    await key('keyDown'); await page.waitForTimeout(200);
+    await key('keyDown'); await twoFrames();
     await page.evaluate(() => { window.__lift = false; window.__liftArm = true; window.__stallP = window.__stall(250); });
     await page.waitForTimeout(40);
-    await Promise.all([key('keyUp'), key('keyDown')]);
-    await page.waitForTimeout(300);
+    await key('keyUp'); await page.waitForTimeout(60); await key('keyDown');   // a 60 ms lift, all inside the stall
+    await twoFrames();
     if (await page.evaluate(() => window.__lift)) lifts++;
-    await page.evaluate(() => { window.__liftArm = false; }); await key('keyUp'); await page.waitForTimeout(150);
+    await page.evaluate(() => { window.__liftArm = false; }); await key('keyUp'); await twoFrames();
   }
   result.input = {tapsInStalls: `${seen}/${n}`, liftsInStalls: `${lifts}/${nl}`};
   log('input', JSON.stringify(result.input));
