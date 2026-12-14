@@ -5320,13 +5320,13 @@ function stepCine(dt: number, now: number): void {
     return;
   }
   const s = cineShots[cineIdx];
-  const frameMs = now - cineLastNow;                                   // the real frame time (dt is clamped to 0.1 s)
   cineLastNow = now;
   if (cinePhase === 'in') {
-    // behind the black: hold the shot's first pose until its view is compiled and has been drawn a few times at a sane frame time, 2.5 s at most
+    // behind the black: hold the shot's first pose until the new view is on screen (drawn twice, its shaders and textures in), 1.2 s at most. A heavy
+    // place can still draw slowly at first: a picture that stutters beats a black screen, so the fade never waits on the frame rate
     cineCutFrames++;
-    const ready = cineShotReady(s) && cineCutFrames >= 3 && frameMs < 120;
-    if ((ready && now - cinePhaseAt > 200) || now - cinePhaseAt > 2500) { cinePhase = 'play'; cinePhaseAt = now; cineFade.style.opacity = '0'; }
+    const ready = cineShotReady(s) && cineCutFrames >= 2;
+    if ((ready && now - cinePhaseAt > 150) || (cineCutFrames >= 2 && now - cinePhaseAt > 1200)) { cinePhase = 'play'; cinePhaseAt = now; cineFade.style.opacity = '0'; }
   } else cineT += dt;
   // motorized cinema dolly glide; past the end it carries on along the same line at the end speed (a shot held while the next one compiles)
   const k = Math.min(1.25, cineT / s.dur);
