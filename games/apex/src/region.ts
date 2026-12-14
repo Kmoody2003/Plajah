@@ -86,6 +86,7 @@ import { CARS, type CarSpec } from './manufacturers';
 import { GameAudio, type NearbyVehicleAudioSample } from './audio';
 import { Sky } from './sky';
 import { WaterSurface } from './water';
+import { ApexWater } from './waterPhysics';
 import { DriveInput } from './inputs';
 import { TrackKit } from './trackkit';
 import { buildPinewoodRallyCircuit } from './circuits/pinewoodRally';
@@ -790,6 +791,8 @@ let poolLevel = 0, hydro = 0;
 const edgeU = { value: new THREE.Vector2(8256, 4608) };
 let waterMesh: THREE.Mesh | null = null;
 let waterSurface: WaterSurface | null = null;
+// Era Clash's water physics (waterPhysics.ts, playkit/water): waves on the lake and river, cars that float and sink, swimming, splash and wake
+let apexWater: ApexWater | null = null;
 let mapMode = false;
 let refLookExposure = 0;                                                                // a reference scene's locked exposure (applyRefLook); 0 in normal play
 let todKey = 'golden';
@@ -1792,7 +1795,10 @@ function buildTerrain(): void {
   // water: region footprint, extended far to the west so the Great Lake runs to the horizon
   const rw = meta.width * meta.mpp, rh = meta.height * meta.mpp, ext = 60000;
   edgeU.value.set(rw / 2, rh / 2);                                               // half extents of the map, for the soft edge fade
-  waterSurface = new WaterSurface(scene, rw, rh, ext, edgeU.value, GRID.ox - rw / 2, GRID.oz - rh / 2, atmosphere, (x, z) => hAt(x, z));
+  apexWater = new ApexWater({ terrain: (x, z) => hAt(x, z), ground: (x, z) => groundH(x, z), creek: (x, z) => creekWater(x, z), marsh: (x, z, g) => wild?.waterAt(x, z, g) ?? null });
+  if (apexWater.wake) scene.add(apexWater.wake.group);
+  (window as unknown as { apexWater?: unknown }).apexWater = apexWater;                // review hook (scripts/apex-water-capture.mjs)
+  waterSurface = new WaterSurface(scene, rw, rh, ext, edgeU.value, GRID.ox - rw / 2, GRID.oz - rh / 2, atmosphere, (x, z) => hAt(x, z), apexWater.swell);
   waterMesh = waterSurface.mesh;
 }
 
@@ -4452,6 +4458,8 @@ function stepWeather(dt: number): void {
       fogNear: scene.fog instanceof THREE.Fog ? scene.fog.near : 1e6, fogFar: scene.fog instanceof THREE.Fog ? scene.fog.far : 2e6,
       skyDim: (1 - w.cloudDark * 0.5) * (1 - night * 0.85) + f * 0.6, mapFade: mapFadeU.value,
     });
+    waterSurface.follow(camera.position.x, camera.position.z);
+    apexWater?.update(dt, camera, Math.min(1, w.wind + w.rain * 0.3), Math.min(1, Math.max(0, (w.cloudDark - 0.6) / 0.3)));
   }
   // water collects while it rains and drains away slowly after
   poolLevel = roadWater.pooling;
@@ -8310,6 +8318,8 @@ function footSolid(x: number, y: number, z: number): boolean {
   }
   return false;
 }
+/** the water the walker feels: the lake and river with their waves, the marsh pools, the creek (waterPhysics.ts); wades and swims in it */
+function footWater(x: number, z: number): number | null { return apexWater ? apexWater.surfaceAt(x, z) : walkerWater(x, z); }
 function walkerWater(x: number, z: number): number | null {
   const g = groundH(x, z), m = wild?.waterAt(x, z, g);
   if (m !== null && m !== undefined) return m;
@@ -8373,9 +8383,9 @@ function stepWalker(dt: number): void {
     hunt.setAiming(jump, camera, huntFovBase || camera.fov);
     if (hunt.aiming) {
       walker.yaw += turnIn * 0.45 * dt; hunt.pitch = Math.max(-0.5, Math.min(0.6, hunt.pitch + (fwdIn - backIn) * 0.3 * dt));
-      walker.step(dt, { fwd: 0, back: 0, turn: 0, run: false, jump: false }, { ground: groundH, water: walkerWater });
+      walker.step(dt, { fwd: 0, back: 0, turn: 0, run: false, jump: false }, { ground: groundH, water: footWater });
     } else {
-      walker.step(dt, { fwd: fwdIn * (hunt.crouch ? 0.45 : 1), back: backIn, turn: turnIn, run: !hunt.crouch && (keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake), jump: false }, { ground: groundH, water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
+      walker.step(dt, { fwd: fwdIn * (hunt.crouch ? 0.45 : 1), back: backIn, turn: turnIn, run: !hunt.crouch && (keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake), jump: false }, { ground: groundH, water: footWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
     }
     walker.mesh.scale.y = hunt.crouch ? 0.7 : 1;
     msg.textContent = hunt.step(dt, walker.pos, walker.yaw, walker.speed, walker.yaw + camYawOff);
@@ -8387,7 +8397,7 @@ function stepWalker(dt: number): void {
   const px = walker.pos.x, pz = walker.pos.z;
   if (fishing.active) {                                                                // rod out: stand at the water, turn to aim, the session runs
     const turn = !fishing.canAim ? 0 : Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0));
-    walker.step(dt, { fwd: 0, back: 0, turn: turn * 0.5, run: false, jump: false }, { ground: groundH, water: walkerWater });
+    walker.step(dt, { fwd: 0, back: 0, turn: turn * 0.5, run: false, jump: false }, { ground: groundH, water: footWater });
     const line = fishing.step(dt, { space: jump || pad.handbrake, reel: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle) });
     if (line) msg.textContent = line;
     walkerJumpHeld = jump;
@@ -8406,14 +8416,15 @@ function stepWalker(dt: number): void {
     fwd: stick ? Math.max(0, pad.moveY) : Math.max(0, kz), back: stick ? Math.max(0, -pad.moveY) : Math.max(0, -kz),
     strafe: stick ? pad.moveX : kx,
     turn: 0, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.sprint, jump: jump && !walkerJumpHeld, jumpHeld: jump,
-  }, { ground: (x, z) => skateInst?.surface(x, z) ?? groundH(x, z), water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
+  }, { ground: (x, z) => skateInst?.surface(x, z) ?? groundH(x, z), water: footWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
   walkerJumpHeld = jump;
+  apexWater?.footStep(dt, walker);                                                     // a splash going in, a wake swimming
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
   const d = Math.round(walker.pos.distanceTo(driving.car.position));
   const who = lifeUi?.nearestName(walker.pos);
   const craft = air?.nearest(walker.pos);
   if (!who && craft && craft.dist < 160) { msg.textContent = craft.dist < 7 ? `${craft.name.toUpperCase()} · F (D-pad ←) get in` : `AIRFIELD · ${craft.name} ${Math.round(craft.dist)} m · walk to it, F (D-pad ←) to get in · W walk · Shift run`; return; }
-  msg.textContent = who ? who : `ON FOOT · WASD move · mouse look (click to lock) · Shift sprint · Space jump, again to double jump${walker.gliding ? ' · GLIDING' : ''} · V ${walker.firstPerson ? 'third' : 'first'} person · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
+  msg.textContent = who ? who : `ON FOOT · WASD move · mouse look (click to lock) · Shift sprint · Space jump, again to double jump${walker.gliding ? ' · GLIDING' : ''} · V ${walker.firstPerson ? 'third' : 'first'} person · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.swimming ? ' · swimming' : walker.wade > 0.2 ? ' · wading' : ''}`;
 }
 function airReady(): void {
   if (!air) return;
@@ -9980,8 +9991,11 @@ function stepDrive(dt: number): void {
   const lim = meta.width * meta.mpp / 2 - 80, limz = meta.height * meta.mpp / 2 - 80;
   s.pos.x = Math.max(GRID.ox - lim, Math.min(GRID.ox + lim, s.pos.x));
   s.pos.z = Math.max(GRID.oz - limz, Math.min(GRID.oz + limz, s.pos.z));
-  // in the water (not on a bridge deck over it): back to the start (mark replay discontinuity so car snaps instead of warping through buildings)
-  if (hAt(s.pos.x, s.pos.z) < -1.5 && ps.pos.y < 1) { s.pos.copy(s.startPos); s.yaw = s.startYaw; s.sp = 0; s.lat = 0; bumped = true; replay.markDiscontinuity(); }
+  // the water (waterPhysics.ts, Era Clash's): it drags, splashes, floats the car on the waves and sinks it; under: back to the start
+  // (mark replay discontinuity so car snaps instead of warping through buildings). Without it, deep water sends the car back at once (not on a bridge deck over it)
+  const wst = apexWater && !locked ? apexWater.carStep(dt, { x: ps.pos.x, y: ps.pos.y, z: ps.pos.z, yaw: ps.yaw, vel: ps.vel, throttle: input.throttle, brake: input.brake, airborne: ps.isAirborne }) : null;
+  if (wst && wst.float > 0.5) ps.angularVel *= Math.exp(-dt * 3);                     // afloat: the wheels barely steer
+  if (wst ? wst.sunk : hAt(s.pos.x, s.pos.z) < -1.5 && ps.pos.y < 1) { s.pos.copy(s.startPos); s.yaw = s.startYaw; s.sp = 0; s.lat = 0; bumped = true; replay.markDiscontinuity(); apexWater?.reset(); }
   if (bumped) {                                  // hand the corrected position and speeds back to the physics state
     ps.pos.x = s.pos.x; ps.pos.z = s.pos.z; ps.yaw = s.yaw;
     const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
@@ -10019,6 +10033,11 @@ function stepDrive(dt: number): void {
   carPitch += (ps.pitch * 1.0 - carPitch) * Math.min(1, dt * 11); carRoll += (ps.roll * 0.85 - carRoll) * Math.min(1, dt * 11);
   s.car.rotation.x = Math.max(-0.38, Math.min(0.38, -Math.atan(slopePS) + carPitch));
   s.car.rotation.z = Math.max(-maxBankRoll, Math.min(maxBankRoll, Math.atan(slopeRS) + carRoll));
+  if (wst && wst.float > 0.001) {                                                     // afloat: on the waves (Era Clash's Floater), easing off the bed
+    const k = wst.float;
+    s.car.position.y = carY + (Math.max(wst.y, carY) - carY) * k;
+    s.car.rotation.x += (-wst.pitch - s.car.rotation.x) * k; s.car.rotation.z += (wst.roll - s.car.rotation.z) * k;
+  }
   const brakeAmt = Math.max(input.brake, hand ? 0.85 : 0);
   const duskAmt = Math.max(0, Math.min(1, (0.24 - sunDir.y) * 2.6));
   const wetNightAmt = Math.min(1, Math.max(curTod.nightK * 1.15, duskAmt * 0.85, wx.cur.wet * 0.85, wx.cur.cloudDark * 0.45));

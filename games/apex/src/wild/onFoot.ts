@@ -55,6 +55,10 @@ export const FOOT_CAM = {
 };
 /** stepping over: the slope test looks this far ahead, and the most a riser may be */
 const PROBE = 0.6, STEP_UP = 0.42;
+/** swimming (Era Clash's): past this depth the feet hang this far under the surface, head and shoulders out, riding the waves */
+const SWIM_DEPTH = 1.15;
+/** where the body floats over water deeper than SWIM_DEPTH, or -Infinity */
+function swimLevel(water: number | null, ground: number): number { return water !== null && water - ground > SWIM_DEPTH ? water - SWIM_DEPTH : -Infinity; }
 export interface WalkWorld {
   ground: (x: number, z: number) => number;
   /** the water surface over a point, if there is any (sea, river, a marsh pool) */
@@ -109,6 +113,9 @@ export class Walker {
   active = false;
   readonly pos = new THREE.Vector3();
   yaw = 0; speed = 0; vy = 0; grounded = true; stamina = 1; wade = 0;
+  /** in water too deep to stand: floating, head and shoulders out (Era Clash's swimming) */
+  swimming = false;
+  private swimTilt = 0; private swimLift = 0;
   readonly mesh = new THREE.Group();
   private hips = new THREE.Group(); private torso = new THREE.Group();
   private legs: Limb[]; private arms: Limb[];
@@ -252,20 +259,19 @@ export class Walker {
     this.wade = water !== null ? Math.max(0, water - g0) : 0;
     const wadeK = 1 - 0.65 * Math.min(1, this.wade / 0.9);
     const want = (inp.fwd > 0 ? (canRun ? 6.2 : 1.9) : 0) - (inp.back > 0 ? 1.4 : 0);
-    this.speed += (want * wadeK - this.speed) * Math.min(1, dt * (Math.abs(want) > Math.abs(this.speed) ? 6 : 9));
+    this.speed += (want * (this.swimming ? (canRun ? 0.3 : 0.55) : wadeK) - this.speed) * Math.min(1, dt * (Math.abs(want) > Math.abs(this.speed) ? 6 : 9));
     this.stamina = Math.max(0, Math.min(1, this.stamina + (canRun && Math.abs(this.speed) > 3 ? -dt / 14 : dt / 6)));
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     let nx = this.pos.x + fx * this.speed * dt, nz = this.pos.z + fz * this.speed * dt;
-    // too steep (over about 45 degrees) or too deep (swimming depth) to go on: stay put
+    // too steep (over about 45 degrees) to go on: stay put (deep water is swum)
     const g1 = w.ground(nx, nz), step = Math.hypot(nx - this.pos.x, nz - this.pos.z);
-    const wat1 = w.water(nx, nz), deep = wat1 !== null && wat1 - g1 > 1.25;
-    if ((step > 1e-4 && (g1 - g0) / step > 1.0 && this.grounded) || deep) { nx = this.pos.x; nz = this.pos.z; this.speed *= 0.3; }
+    if (step > 1e-4 && (g1 - g0) / step > 1.0 && this.grounded && !this.swimming) { nx = this.pos.x; nz = this.pos.z; this.speed *= 0.3; }
     this.pos.x = nx; this.pos.z = nz;
     if (w.wall) {
       const h = w.wall(this.pos.x, this.pos.y + 0.9, this.pos.z);
       if (h.d > 0) { this.pos.x -= h.ux * h.d; this.pos.z -= h.uz * h.d; }
     }
-    const g = w.ground(this.pos.x, this.pos.z);
+    const gG = w.ground(this.pos.x, this.pos.z), sw = swimLevel(w.water(this.pos.x, this.pos.z), gG), g = Math.max(gG, sw);
     if (inp.jump && this.grounded && this.wade < 0.5) { this.vy = 4.4; this.grounded = false; }
     if (!this.grounded) {
       this.vy -= 9.81 * dt; this.pos.y += this.vy * dt;
@@ -273,6 +279,7 @@ export class Walker {
     } else if (g < this.pos.y - 0.6) {                                              // walked off a ledge
       this.grounded = false; this.vy = 0;
     } else this.pos.y = g;
+    this.swimming = this.grounded && sw > gG;
     this.pose(dt, w);
   }
 
@@ -321,33 +328,35 @@ export class Walker {
       run, jumpPressed: jump, jumpHeld: !autoMove && !!inp.jumpHeld,         // no stamina gate: Ravencrest and Vesselbound run as long as Shift is held
       backing: mz < -0.1 && Math.abs(mx) < 0.3,
       face: this.firstPerson ? this.camYaw : null,
-      speedK: 1 - 0.65 * Math.min(1, this.wade / 0.9), noJump: this.wade > 0.5,
+      speedK: this.swimming ? (run ? 0.3 : 0.55) : 1 - 0.65 * Math.min(1, this.wade / 0.9), noJump: this.wade > 0.5,
     }, this.pos, this.pos.y - g0);
     this.stamina = Math.min(1, this.stamina + dt / 6);
 
     // move: too steep (over about 45 degrees, read over the next 0.6 m so a flight of steps is not a cliff), a single
-    // riser over STEP_UP, or too deep to go on stops the feet; walls push back
+    // riser over STEP_UP stops the feet (deep water is swum: Era Clash's swimming); walls push back
     let nx = this.pos.x + M.vel.x * dt, nz = this.pos.z + M.vel.z * dt;
     const g1 = w.ground(nx, nz), stepLen = Math.hypot(nx - this.pos.x, nz - this.pos.z);
-    const wat1 = w.water(nx, nz), deep = wat1 !== null && wat1 - g1 > 1.25;
     let steep = false;
-    if (stepLen > 1e-4 && M.onGround && g1 - g0 > 0.02) {
+    // swimming to a bank: one up to ~1.2 m over the water climbs out (Era Clash's hoist); a wall or a pier face stops the stroke
+    if (this.swimming && g1 - this.pos.y > SWIM_DEPTH + 1.2) steep = true;
+    else if (stepLen > 1e-4 && M.onGround && !this.swimming && g1 - g0 > 0.02) {
       const ux = (nx - this.pos.x) / stepLen, uz = (nz - this.pos.z) / stepLen;
       const gp = w.ground(this.pos.x + ux * PROBE, this.pos.z + uz * PROBE);
       steep = g1 - g0 > STEP_UP || (gp - g0) / PROBE > 1.0;
     }
-    if (steep || (deep && !M.gliding)) { nx = this.pos.x; nz = this.pos.z; M.vel.multiplyScalar(0.3); }
+    if (steep) { nx = this.pos.x; nz = this.pos.z; M.vel.multiplyScalar(0.3); }
     this.pos.x = nx; this.pos.z = nz;
     if (w.wall) {
       const h = w.wall(this.pos.x, this.pos.y + 0.9, this.pos.z);
       if (h.d > 0) { this.pos.x -= h.ux * h.d; this.pos.z -= h.uz * h.d; }
     }
-    const g = w.ground(this.pos.x, this.pos.z);
+    const gG = w.ground(this.pos.x, this.pos.z), sw = swimLevel(w.water(this.pos.x, this.pos.z), gG), g = Math.max(gG, sw);
     if (!M.onGround) {
       this.pos.y += M.vy * dt;
       if (this.pos.y <= g && M.vy <= 0) { this.pos.y = g; M.land(); }
     } else if (g < this.pos.y - 0.6) M.leaveGround();                               // walked off a ledge
     else this.pos.y = g;
+    this.swimming = M.onGround && sw > gG;
 
     // the camera settles in behind when the mouse rests (Ravencrest / Era Clash): fast running straight, nearly as fast
     // on diagonals, slowly on a sidestep, never backing up toward it; standing still, after a moment. The stick's frame
@@ -412,8 +421,12 @@ export class Walker {
       this.glidePitch += (pitchT - this.glidePitch) * (1 - Math.exp(-dt * 6));
       // prone about the body's middle, so gliding lays him level without dropping him through the ground
       const c = (av.height || 1.75) * 0.55, p = this.glidePitch;
-      av.root.rotation.set(p + (this.vessel ? this.accelLean : 0), 0, this.bank);
-      av.root.position.set(0, (av.poser && !av.feet ? bob - 0.02 : 0) + c - c * Math.cos(p), -c * Math.sin(p));   // clip-driven bodies bob in their own clips
+      // swimming (Era Clash's): tread water upright; stroking, lie forward along the surface
+      const stroking = this.swimming && Math.abs(this.speed) > 0.4, se = 1 - Math.exp(-dt * 5);
+      this.swimTilt += ((stroking ? 1.25 : this.swimming ? 0.12 : 0) - this.swimTilt) * se;
+      this.swimLift += ((stroking ? 0.78 : 0) - this.swimLift) * se;
+      av.root.rotation.set(p + (this.vessel ? this.accelLean : 0) + this.swimTilt, 0, this.bank);
+      av.root.position.set(0, (av.poser && !av.feet ? bob - 0.02 : 0) + c - c * Math.cos(p) + this.swimLift, -c * Math.sin(p));   // clip-driven bodies bob in their own clips
       av.root.visible = !fp && !(this.vessel && this.camClose);                     // first person, or backed against a wall: no body in front of the lens
     }
     this.mesh.position.set(this.pos.x, this.visY, this.pos.z);
