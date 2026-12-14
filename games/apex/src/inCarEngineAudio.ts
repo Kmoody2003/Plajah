@@ -844,6 +844,11 @@ export class InCarEngineSynth {
     return p;
   }
 
+  /** fetch and decode a bank's recordings ahead of time (the grid / pre-race intro), so the engine never waits on a load mid-race */
+  public preloadBank(bankId: string): Promise<void> {
+    return this.fetchClipBank(bankId).then(() => undefined);
+  }
+
   private stopClipSources(): void {
     for (const arr of [this.clipIdleSrcs, this.clipMidSrcs, this.clipHighSrcs, this.clipDecelSrcs]) {
       for (const s of arr) {
@@ -1141,8 +1146,14 @@ export class InCarEngineSynth {
 
     // Master engine bus gain (respects quiet stock everyday cars vs aggressive supercars + upgrades)
     const upgVol = 1 + upgLvl * 0.09;
-    const totalVol = prof.baseGain * upgVol * (0.42 + load * 0.36 + rpmFrac * 0.34) * shiftCut * limiterCut;
+    const fullVol = prof.baseGain * upgVol * (0.42 + load * 0.36 + rpmFrac * 0.34);
+    const totalVol = fullVol * shiftCut * limiterCut;
+    // the ignition cut and the limiter are short dips this frame asks for and the next frame lifts. When the next frame is late (a stall: a shader
+    // compile, a texture upload) nothing lifted them, and the engine sat at 16-26 % for the whole stall: it dropped out. Every frame now clears what
+    // is still queued and, for a dip, queues its own release ~90 ms on, so a dip ends on the audio clock even if the main thread does not come back.
+    this.out.gain.cancelScheduledValues(now);
     this.out.gain.setTargetAtTime(totalVol, now, 0.022);
+    if (totalVol < fullVol * 0.98) this.out.gain.setTargetAtTime(fullVol, now + 0.09, 0.03);
   }
 
   public setMuted(silent: boolean): void {

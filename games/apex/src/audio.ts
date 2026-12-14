@@ -99,6 +99,27 @@ export class GameAudio {
     return p;
   }
 
+  /** the game's one AudioContext (null until ensureStarted), for the other in-game sounds (rain, thunder) so they do not start a second audio thread */
+  get context(): AudioContext | null { return this.ctx; }
+  /** the SFX bus (world sounds: rain, thunder, impacts), under the SFX slider and the master pause/mute */
+  get sfxOut(): AudioNode | null { return this.sfxBus; }
+  /** fetch and decode the car's engine recordings now (the grid, the pre-race intro), not on the first frame the engine plays */
+  preloadEngine(spec: CarSpec): Promise<void> {
+    this.ensureStarted();
+    const bankId = this.engineBankFor(spec);
+    return this.inCarEngine && bankId ? this.inCarEngine.preloadBank(bankId) : Promise.resolve();
+  }
+  private engineBankFor(spec: CarSpec): string | undefined {
+    if (spec.engine.aspiration === 'Electric') return undefined;
+    return spec.engine.soundBank
+      ?? (spec.vehicleClass === 'truck' ? 'pickup_v8'
+        : spec.engine.aspiration === 'Supercharged' ? 'sc_v8_blower'
+        : spec.vehicleClass === 'muscle' ? 'muscle_v8'
+        : spec.vehicleClass === 'rally' ? 'turbo_i5'
+        : spec.vehicleClass === 'track' ? 'hypercar_tt_v8'
+        : 'sports_car_gt');
+  }
+
   get isMuted(): boolean {
     return this.muted;
   }
@@ -114,7 +135,11 @@ export class GameAudio {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
 
-    const ctx = new AudioCtx();
+    // 'balanced' (≈20-40 ms of output buffer) rather than the default 'interactive' (≈10 ms): with the bare minimum buffer, a busy CPU (shader compiles when
+    // the weather turns, the city streaming in) made the audio thread miss its deadline and the engine and SFX dropped out, while the music, which plays
+    // through its own <audio> element with a deep buffer, never did. The weather's rain and thunder share this context (one audio thread, not two).
+    let ctx: AudioContext;
+    try { ctx = new AudioCtx({ latencyHint: 'balanced' }); } catch { ctx = new AudioCtx(); }
     this.ctx = ctx;
 
     const master = ctx.createGain();
@@ -271,6 +296,22 @@ export class GameAudio {
     windGain.connect(sfxBus);
     windSrc.start();
     this.windGain = windGain; this.windFilter = windFilter;
+    // tyre and road roar: a low rumble that comes up with speed before the wind does (speedFeel roar), the hum under a car at 50-80 mph
+    const roarSrc = ctx.createBufferSource();
+    roarSrc.buffer = noiseBuf;
+    roarSrc.loop = true;
+    roarSrc.playbackRate.value = 0.61;
+    const roarFilter = ctx.createBiquadFilter();
+    roarFilter.type = 'lowpass';
+    roarFilter.frequency.value = 160;
+    roarFilter.Q.value = 1.1;
+    const roarGain = ctx.createGain();
+    roarGain.gain.value = 0;
+    roarSrc.connect(roarFilter);
+    roarFilter.connect(roarGain);
+    roarGain.connect(sfxBus);
+    roarSrc.start();
+    this.roarGain = roarGain; this.roarFilter = roarFilter;
 
     // Music bus
     const musicGain = ctx.createGain();
@@ -296,22 +337,6 @@ export class GameAudio {
     sirenOscA.type = 'sawtooth';
     sirenOscA.frequency.value = 720;
     const sirenOscB = ctx.createOscillator();
-    // tyre and road roar: a low rumble that comes up with speed before the wind does (speedFeel roar), the hum under a car at 50-80 mph
-    const roarSrc = ctx.createBufferSource();
-    roarSrc.buffer = noiseBuf;
-    roarSrc.loop = true;
-    roarSrc.playbackRate.value = 0.61;
-    const roarFilter = ctx.createBiquadFilter();
-    roarFilter.type = 'lowpass';
-    roarFilter.frequency.value = 160;
-    roarFilter.Q.value = 1.1;
-    const roarGain = ctx.createGain();
-    roarGain.gain.value = 0;
-    roarSrc.connect(roarFilter);
-    roarFilter.connect(roarGain);
-    roarGain.connect(sfxBus);
-    roarSrc.start();
-    this.roarGain = roarGain; this.roarFilter = roarFilter;
     sirenOscB.type = 'triangle';
     sirenOscB.frequency.value = 1440;
     const sirenMixB = ctx.createGain();
@@ -512,20 +537,7 @@ export class GameAudio {
     this.engOsc2.frequency.setTargetAtTime(baseHz * 2.01, now, 0.025);
     this.engSub?.frequency.setTargetAtTime(baseHz * 0.5, now, 0.025);
 
-    const bankId = isEv
-      ? undefined
-      : (spec.engine.soundBank
-        ?? (spec.vehicleClass === 'truck'
-          ? 'pickup_v8'
-          : spec.engine.aspiration === 'Supercharged'
-          ? 'sc_v8_blower'
-          : spec.vehicleClass === 'muscle'
-          ? 'muscle_v8'
-          : spec.vehicleClass === 'rally'
-          ? 'turbo_i5'
-          : spec.vehicleClass === 'track'
-          ? 'hypercar_tt_v8'
-          : 'sports_car_gt'));
+    const bankId = this.engineBankFor(spec);
 
     // Primary in-car RPM-locked physical-modeling + real video-clip hybrid engine (all 81 cars + multi-harmonic EVs!)
     if (this.inCarEngine && isEv) {

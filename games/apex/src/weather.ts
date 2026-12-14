@@ -53,11 +53,14 @@ export class WeatherRig {
   private rainPos: Float32Array;
   private off: Float32Array;
   private N = 9000;
+  /** drops actually simulated and drawn at full rain (setBudget, per graphics tier): the streaks are rebuilt on the CPU every frame */
+  private budget = 9000;
   private overlay: HTMLCanvasElement;
   private octx: CanvasRenderingContext2D;
   private streaks: { x: number; y: number; l: number; v: number }[] = [];
   private actx: AudioContext | null = null;
   private rainGain: GainNode | null = null;
+  private out: AudioNode | null = null;
   private noise: AudioBuffer | null = null;
   private level = 0.5;
   private lastCamera = new THREE.Vector3();
@@ -137,14 +140,37 @@ export class WeatherRig {
     if (instant) this.cur = copyP(d.p);
   }
   setAudioLevel(v: number): void { this.level = v; }
+  /** how many rain drops to simulate at full rain (the graphics tier's budget): 9000 high, fewer on the lower tiers */
+  setBudget(n: number): void { this.budget = Math.max(500, Math.min(this.N, Math.floor(n))); }
 
-  /** call after a user gesture: starts the rain bed */
-  ensureAudio(): void {
+  /**
+   * Build the rain's GPU pipeline now (the menu / the pre-race intro), not the first frame it rains: returns the rain mesh made visible around the
+   * camera with its streaks filled in, for the caller to compile; call the returned restore() after.
+   */
+  prepareWarm(cam: THREE.Vector3): { obj: THREE.Object3D; restore: () => void } {
+    const was = this.rain.visible, n = Math.min(64, this.N);
+    for (let i = 0; i < n; i++) {
+      const j = i * 6, x = cam.x + (i % 8) - 4, z = cam.z + Math.floor(i / 8) - 4 + 10, y = cam.y + 2;
+      this.rainPos[j] = x; this.rainPos[j + 1] = y; this.rainPos[j + 2] = z; this.rainPos[j + 3] = x; this.rainPos[j + 4] = y + 0.3; this.rainPos[j + 5] = z;
+    }
+    this.rain.geometry.setDrawRange(0, n * 2);
+    (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.rain.geometry.computeBoundingSphere();
+    this.rain.visible = true;
+    return { obj: this.rain, restore: () => { this.rain.visible = was; this.rainInitialized = false; } };
+  }
+
+  /**
+   * call after a user gesture: starts the rain bed. Pass the game's own context and SFX bus so the rain and thunder run on the same audio thread as the
+   * engine (a second AudioContext is a second real-time thread competing for the same CPU) and follow the SFX slider and the pause.
+   */
+  ensureAudio(shared?: AudioContext | null, out?: AudioNode | null): void {
     if (this.actx) { if (this.actx.state === 'suspended') void this.actx.resume(); return; }
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    const ctx = new AC();
+    if (!shared && !AC) return;
+    const ctx = shared ?? new AC({ latencyHint: 'balanced' });
     this.actx = ctx;
+    this.out = out ?? ctx.destination;
     const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -153,7 +179,7 @@ export class WeatherRig {
     const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3400; bp.Q.value = 0.5;
     const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
     const g = ctx.createGain(); g.gain.value = 0;
-    src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(ctx.destination);
+    src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(this.out);
     src.start();
     this.rainGain = g;
   }
@@ -164,7 +190,7 @@ export class WeatherRig {
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(420, t); lp.frequency.exponentialRampToValueAtTime(70, t + 2.6);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.55 * power * this.level, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0005, t + 2.8);
-    src.connect(lp); lp.connect(g); g.connect(ctx.destination);
+    src.connect(lp); lp.connect(g); g.connect(this.out ?? ctx.destination);
     src.start(t); src.stop(t + 3);
   }
   setPaused(p: boolean): void { if (this.rainGain && this.actx) this.rainGain.gain.setTargetAtTime(p ? 0 : this.cur.rain * 0.07 * this.level, this.actx.currentTime, 0.2); }
@@ -196,16 +222,17 @@ export class WeatherRig {
     else this.cameraVelocity.set(0, 0, 0);
     this.lastCamera.copy(cam);
     if (this.rain.visible) {
+      const opK = Math.min(1.5, Math.sqrt(this.N / this.budget));      // fewer drops on a lower tier: each a little brighter, so the rain reads as heavy
       if (this.tslRainU) {
-        this.tslRainU.uOp.value = 0.10 + rain * 0.17;
+        this.tslRainU.uOp.value = (0.10 + rain * 0.17) * opK;
         (this.tslRainU.uCol.value as THREE.Color).setScalar(0.48 + this.flash * 1.5);
       } else {
         const material = this.rain.material as THREE.ShaderMaterial;
-        material.uniforms.uOp.value = 0.10 + rain * 0.17;
+        material.uniforms.uOp.value = (0.10 + rain * 0.17) * opK;
         (material.uniforms.uCol.value as THREE.Color).setScalar(0.48 + this.flash * 1.5);
       }
       const wx = this.windVec.x, wz = this.windVec.y;
-      const count = Math.floor(this.N * rain);
+      const count = Math.floor(this.budget * rain);
       this.rain.geometry.setDrawRange(0, count * 2);
       const cvx = this.cameraVelocity.x, cvy = this.cameraVelocity.y, cvz = this.cameraVelocity.z;
       for (let i = 0; i < count; i++) {
