@@ -9,8 +9,8 @@ import { vocalFor, vocalUrl, type VocalAssignment } from './jazzVocals';
 
 /** LAME's encoder delay at 24 kHz (1105 samples + decoder 529), which decodeAudioData keeps. */
 const MP3_DELAY_SEC = 0.048;
-/** Her level against the band (vocal mastered to -19 LUFS). */
-const VOCAL_GAIN = 1.0;
+/** Her level against the broadcast-levelled band (vocal mastered to -19 LUFS). */
+const VOCAL_GAIN = 1.55;
 
 const cache = new Map<string, Promise<AudioBuffer | null>>();
 let decoder: BaseAudioContext | null = null;

@@ -44,6 +44,51 @@ export class AvatarDresser {
   /** the hairstyle that is already in the head's own picture (a turntable head): worn without growing hair on the scalp */
   paintedHair: string | null = null;
 
+  /**
+   * The teeth and tongue are seated against the fitted lips. The likeness moves the lips (a fit is made of the face's
+   * surface) but not the kit's teeth inside them, and the kit itself keeps them deep (15 mm behind the lip's front,
+   * the upper edge above the lip line), so an open mouth showed no upper teeth at all. Measured on the fitted mouth's
+   * midline: the upper incisors' edge 1.5 mm below the upper lip's edge, the lower teeth's top 1 mm under the lower
+   * lip's, their fronts 11 mm behind the lips' front (a real lip's thickness). The tongue moves with the lower arch.
+   */
+  private teethFollowMouth(d: Float32Array): void {
+    const g = this.body.geometry, reg = (g.getAttribute('_region') ?? g.getAttribute('_REGION')) as THREE.BufferAttribute | undefined;
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    if (!reg) return;
+    const at = (i: number, c: number) => (c === 0 ? pos.getX(i) : c === 1 ? pos.getY(i) : pos.getZ(i)) + d[i * 3 + c];
+    const teeth: number[] = [], tongue: number[] = [];
+    for (let i = 0; i < pos.count; i++) { const r = reg.getX(i); if (r === REGION.teeth) teeth.push(i); else if (r === REGION.tongue) tongue.push(i); }
+    if (teeth.length < 16) return;
+    // the two arches are separate pieces of the mesh (they overlap in height in a closed bite)
+    const par = new Map<number, number>(teeth.map((i) => [i, i]));
+    const find = (a: number): number => { let r = a; while (par.get(r) !== r) r = par.get(r)!; par.set(a, r); return r; };
+    const index = g.getIndex();
+    if (!index) return;
+    for (let t = 0; t + 2 < index.count; t += 3) {
+      const a = index.getX(t), b = index.getX(t + 1), c = index.getX(t + 2);
+      if (par.has(a) && par.has(b) && par.has(c)) { par.set(find(a), find(b)); par.set(find(b), find(c)); }
+    }
+    const pieces = new Map<number, number[]>();
+    for (const i of teeth) { const r = find(i); if (!pieces.has(r)) pieces.set(r, []); pieces.get(r)!.push(i); }
+    const arches = [...pieces.values()].filter((m) => m.length > 8).sort((a, b) => b.reduce((s, i) => s + pos.getY(i), 0) / b.length - a.reduce((s, i) => s + pos.getY(i), 0) / a.length);
+    if (arches.length < 2) return;
+    const upper = arches[0], cx = upper.reduce((s, i) => s + pos.getX(i), 0) / upper.length;
+    const uEdge = upper.reduce((m, i) => Math.min(m, at(i, 1)), Infinity), front = teeth.reduce((m, i) => Math.max(m, at(i, 2)), -Infinity);
+    // the lip line on the fitted midline: where the lips meet, the mouth's seam holds the most vertices
+    const lip: number[] = [];
+    for (let i = 0; i < pos.count; i++) if (reg.getX(i) === REGION.lips && Math.abs(pos.getX(i) - cx) < 0.004) lip.push(i);
+    if (lip.length < 6) return;
+    const bins = new Map<number, number[]>();
+    for (const i of lip) { const k = Math.round(at(i, 1) / 0.0005); if (!bins.has(k)) bins.set(k, []); bins.get(k)!.push(i); }
+    let best = 0, yLine = 0;
+    for (const [k, ids] of bins) if (ids.length > best) { best = ids.length; yLine = k * 0.0005; }
+    const lipFront = lip.reduce((m, i) => Math.max(m, at(i, 2)), -Infinity);
+    const dy = yLine - 0.0015 - uEdge, dz = lipFront - 0.011 - front;
+    this.body.userData.teethSeat = { dy, dz, yLine, uEdge, front, lipFront };   // what was measured (debug)
+    if (Math.abs(dy) > 0.012 || Math.abs(dz) > 0.012) return;                  // a mouth this far off is not a lip line: leave it
+    for (const i of [...teeth, ...tongue]) { d[i * 3 + 1] += dy; d[i * 3 + 2] += dz; }
+  }
+
   /** Wear a fitted face (lookFitter Likeness: body vertex ids + deltas in 0.25 mm units), or none. Call before apply(). */
   setLikeness(l: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null | undefined): void {
     const attr = this.body.geometry.morphAttributes.position![this.likenessIndex] as THREE.BufferAttribute;
@@ -58,6 +103,7 @@ export class AvatarDresser {
     // made on the refined head itself (the face brushes) already names the appended vertices
     const plan = headRefineOf(this.body.geometry);
     if (l && plan && !l.v.some((vi) => vi >= plan.bodyCount)) upsampleOnBody(plan, attr.array as Float32Array, 3);
+    if (l) this.teethFollowMouth(attr.array as Float32Array);
     this.body.morphTargetInfluences![this.likenessIndex] = l ? 1 : 0;
     // eyeballs: the mean move of the socket around each (body vertices within 1.6 cm of the eyeball's centre)
     const bp = this.body.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -106,6 +152,8 @@ export class AvatarDresser {
   /** the body's shape is set before apply() and never changes after (a cast avatar that bakes its shape): garments
    *  then carry one summed body shape (body_static), which makes dressing several times faster */
   staticShape = false;
+  /** set false for cast/musician avatars that don't run per-frame soft-body jiggle morphs */
+  enableSoftBody = true;
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
   map: BodyMap | null = null;
@@ -179,9 +227,14 @@ export class AvatarDresser {
     const map = this.map = buildBodyMap(this.body);
     const parent = this.body.parent ?? this.scene;
     const hide = new Uint8Array(map.count);
+    const wornBySlot: Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> = {};
+    const recordSlot = (slot: import('./garments').Slot, mesh: THREE.SkinnedMesh) => {
+      (wornBySlot[slot] ??= []).push(mesh);
+    };
     const wearItem = (item: { fabric: import('./fabrics').FabricSpec }, t: import('./garments').GarmentTemplate) => {
       const mesh = buildGarment(map, t, item.fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
+      recordSlot(t.slot, mesh);
       const m = mesh.userData.mask as Uint8Array;
       for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
     };
@@ -192,6 +245,7 @@ export class AvatarDresser {
       if (!item || !t) return;
       const mesh = t.slot === 'feet' ? buildShoes(map, t, item.fabric) : buildGarment(map, t, item.fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
+      if (mesh instanceof THREE.SkinnedMesh) recordSlot(t.slot, mesh);
       if (t.id !== 'sandal' && t.id !== 'sportsBra') {
         const m = (mesh.userData.mask as Uint8Array | undefined) ?? coverMask(map, t.cut);
         for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
@@ -203,6 +257,74 @@ export class AvatarDresser {
     if (sel.full) wear(sel.full); else { wear(sel.top); wear(sel.bottom); }
     wear(sel.outer); wear(sel.feet); wear(sel.hands);
 
+    // Cull inner garment triangles completely hidden underneath outer layers (e.g. dress shirt
+    // sleeves/torso under a blazer, or tucked shirt hem inside trousers) so tight arm/torso IK
+    // poses never let inner fabric poke or tear through outer garments!
+    const erodeCover = (cover: Uint8Array): Uint8Array => {
+      const interior = Uint8Array.from(cover);
+      const bIdx = map.index;
+      for (let k = 0; k < bIdx.length; k += 3) {
+        const a = bIdx[k], b = bIdx[k + 1], c = bIdx[k + 2];
+        if (!(cover[a] && cover[b] && cover[c])) {
+          interior[a] = 0; interior[b] = 0; interior[c] = 0;
+        }
+      }
+      return interior;
+    };
+    const cullGarmentUnder = (inner: THREE.SkinnedMesh, interiorMask: Uint8Array): void => {
+      const src = inner.userData.src as Int32Array | undefined;
+      const gIdx = inner.geometry.getIndex();
+      if (!src || !gIdx) return;
+      const arr = gIdx.array;
+      const kept: number[] = [];
+      for (let k = 0; k < arr.length; k += 3) {
+        const a = arr[k], b = arr[k + 1], c = arr[k + 2];
+        if (interiorMask[src[a]] && interiorMask[src[b]] && interiorMask[src[c]]) continue;
+        kept.push(a, b, c);
+      }
+      if (kept.length !== arr.length) inner.geometry.setIndex(kept);
+    };
+    const outerMeshes = wornBySlot.outer ?? [];
+    const bottomMeshes = wornBySlot.bottom ?? [];
+    const topMeshes = wornBySlot.top ?? [];
+    if (topMeshes.length && (outerMeshes.length || bottomMeshes.length)) {
+      const coverTop = new Uint8Array(map.count);
+      for (const om of outerMeshes) {
+        const m = om.userData.mask as Uint8Array | undefined;
+        if (m) {
+          const inner = erodeCover(m);
+          for (let i = 0; i < map.count; i++) if (inner[i]) coverTop[i] = 1;
+        }
+      }
+      for (const bm of bottomMeshes) {
+        const m = bm.userData.mask as Uint8Array | undefined;
+        if (m) {
+          const inner = erodeCover(m);
+          for (let i = 0; i < map.count; i++) if (inner[i]) coverTop[i] = 1;
+        }
+      }
+      for (const tm of topMeshes) cullGarmentUnder(tm, coverTop);
+    }
+    if (bottomMeshes.length && outerMeshes.length) {
+      const coverBot = new Uint8Array(map.count);
+      for (const om of outerMeshes) {
+        const m = om.userData.mask as Uint8Array | undefined;
+        if (m) {
+          const inner = erodeCover(m);
+          for (let i = 0; i < map.count; i++) if (inner[i]) coverBot[i] = 1;
+        }
+      }
+      for (const bm of bottomMeshes) cullGarmentUnder(bm, coverBot);
+    }
+
+    // Never hide face/neck/upper-collarbone skin vertices under shirt collars so extreme
+    // shoulder/clavicle poses never open a hollow gap at the base of the neck!
+    for (let i = 0; i < map.count; i++) {
+      const r = map.region[i];
+      if (r === REGION.neck || r === REGION.skin || r === REGION.scalp || (r === REGION.torso && map.torsoH[i] >= 0.92)) {
+        hide[i] = 0;
+      }
+    }
     // skin under opaque clothes is not drawn (keeps it from poking through when posed)
     const idx = this.fullIndex.array;
     const keep: number[] = [];
@@ -222,7 +344,7 @@ export class AvatarDresser {
       // the real hair system (Argilla strand cards, locs, braids, spring ponytails) where it covers the style, over a
       // short scalp shell; the shell-only styles (crops, fades, afros) come from hair.ts
       const painted = this.paintedHair === style.id;                       // the scalp's hair is in the head's own picture
-      const argilla = !painted && argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
+      const argilla = (!painted || style.overPhoto) && argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
       const shape = this.hairShape && this.hairShape.hair === style.id ? decodeHairShape(this.hairShape) : null;
       const plan = headRefineOf(this.body.geometry);
       if (shape && plan) spreadToAppended(plan, (v) => shape.get(v), (x, y) => (x + y) / 2, (v, x) => { if (!shape.has(v)) shape.set(v, x); });
@@ -249,10 +371,12 @@ export class AvatarDresser {
     for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
 
     this.paintSkin(map, skin);
-    // soft body over the skin and whatever was cut from it
-    const softMeshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
-    for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) softMeshes.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
-    try { this.soft = new SoftBody(map, softMeshes, sliders); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
+    // soft body over the skin and whatever was cut from it (skipped when disabled on cast musicians)
+    if (this.enableSoftBody) {
+      const softMeshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
+      for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) softMeshes.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
+      try { this.soft = new SoftBody(map, softMeshes, sliders); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
+    }
     const caps = this.capsules(map);
     if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);
     const cloth: ClothSimSpec[] = [];

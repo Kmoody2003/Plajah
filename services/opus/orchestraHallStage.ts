@@ -64,8 +64,10 @@ import {
   resolveStageRigNotes,
   pianoMidiToKeyX,
   stringMidiToFingerPos,
+  stringMidiToStringAndPos,
   timpaniMidiToKettleIndex,
   tromboneMidiToSlideExtension,
+  trumpetMidiToValves,
   type LiveNotesByRig,
   type LivePlayedNote,
 } from './liveNoteTracker';
@@ -1760,21 +1762,22 @@ export class OrchestraHallStage3D {
     enqueue(pick('frenchHorn', 0), true);   // slot 8: biker (Principal Horn!)
     enqueue(pick('trumpet', 0), true);      // slot 9: weekend-dad (Principal Trumpet!)
 
-    // 2. Remaining Front Strings, Soloists, Woodwinds, Brass & Percussion (slots 10..33 unique looks!)
+    // 2. ALL remaining orchestra musicians (strings, harp, woodwinds, brass, percussion) plus choir —
+    //    every player on stage receives a full Playkit Character Designer rig & Head Rig (audience stays simple!).
     const sectionOrder: OpusRigId[] = [
       'violin1', 'violin2', 'cello', 'viola', 'pedalHarp', 'contrabass',
       'flute', 'oboe', 'clarinet', 'bassoon', 'piccolo', 'englishHorn',
       'frenchHorn', 'trumpet', 'trombone', 'tuba', 'timpani', 'cymbals', 'granCassa',
+      'symphonicChoir',
     ];
     for (const rigId of sectionOrder) {
       const list = this.clusters.get(rigId)?.musicians ?? [];
       for (const m of list) enqueue(m, false);
     }
 
-    const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 4) : 4;
-    const tierCap = this.gpuTier === 'high' ? 20 : this.gpuTier === 'mid' ? 14 : 8;
-    const budget = Math.min(tierCap, cores >= 8 ? 20 : cores >= 4 ? 14 : 8);
-    const targets = queue.slice(0, budget);
+    // Hydrate the entire stage orchestra (and choir when visible) cleanly in staggered ticks so no
+    // stage musician remains a geometric proxy mannequin; the 240+ instanced audience stays simple.
+    const targets = queue;
 
     // Let the first rendered frames and opening audio chunk settle before hydrating heavy skinned avatars.
     await new Promise<void>((r) => setTimeout(r, 450));
@@ -1787,6 +1790,10 @@ export class OrchestraHallStage3D {
     for (let slot = 0; slot < targets.length; slot++) {
       if (this.disposed) return;
       const { m, isHero } = targets[slot];
+      // Skip hidden choir singers until a choral work brings the choir loft onstage
+      if (m.role === 'choir' && !this.choirGroup.visible) {
+        continue;
+      }
       try {
         const av = await createPlaykitMusicianAvatar({
           rigId: m.rigId,
@@ -1841,7 +1848,35 @@ export class OrchestraHallStage3D {
         // Keep fast proxy body intact if a single hydration fails
         console.warn(`[opus-stage] avatar hydration failed for ${m.rigId}:`, err);
       }
-      await pauseBetween(slot < 4 ? 120 : 180);
+      await pauseBetween(slot < 6 ? 90 : 120);
+    }
+  }
+
+  private choirHydrated = false;
+
+  private async hydrateChoirPlaykitCast(): Promise<void> {
+    const list = this.clusters.get('symphonicChoir')?.musicians ?? [];
+    for (let i = 0; i < list.length; i++) {
+      if (this.disposed) return;
+      const m = list[i];
+      if (m.playkit) continue;
+      try {
+        const slot = (i + 10) % 34;
+        const av = await createPlaykitMusicianAvatar({
+          rigId: m.rigId, role: m.role, seated: m.seated, slotIndex: slot, isHero: false,
+          mats: this.mats, instrGeos: this.instrGeos,
+        });
+        if (this.disposed) { av?.dispose(); return; }
+        if (!av) return;
+        m.playkit = av;
+        m.playkitSlot = slot;
+        m.root.add(av.container);
+        this.pendingBatchRoots.push(av.container);
+        m.proxyBody.visible = false;
+      } catch (err) {
+        console.warn('[opus-stage] choir avatar hydration failed:', err);
+      }
+      await new Promise<void>((r) => setTimeout(r, 110));
     }
   }
 
@@ -2017,6 +2052,10 @@ export class OrchestraHallStage3D {
       cgCluster.haloMesh.visible = hasPiano;
     }
     this.choirGroup.visible = hasChoir;
+    if (hasChoir && !this.choirHydrated) {
+      this.choirHydrated = true;
+      void this.hydrateChoirPlaykitCast();
+    }
   }
 
   getDebugSnapshot(): Record<string, unknown> {
@@ -2602,19 +2641,29 @@ export class OrchestraHallStage3D {
       m.smoothTimpaniYaw += (targetYaw - m.smoothTimpaniYaw) * Math.min(1, dt * 12);
     }
 
-    // If this seat is hydrated with a real Plajah Character Designer avatar, drive its ContractPoser IK + FACS face!
+    // If this seat is hydrated with a real Plajah Character Designer avatar, drive its ContractPoser IK + full Head Rig!
     if (m.playkit) {
-      const fullRate = m.playkit.isHero || isFocused || m.role === 'piano';
-      if (fullRate || ((this.frameCounter + m.playkitSlot) & 1) === 0) {
+      const fullRate = m.playkit.isHero || isFocused || m.role === 'piano' || m.role === 'conductor';
+      const stride = fullRate ? 1 : 3;
+      if (fullRate || ((this.frameCounter + m.playkitSlot) % stride) === 0) {
+        // Live Head Rig gaze: orchestra players glance toward the Maestro podium / music stand
+        if (m.role !== 'conductor') {
+          m.playkit.gazeTarget.set(0, 1.85, -1.1);
+          m.playkit.face.lookAt = m.playkit.gazeTarget;
+        }
+        const strInfo = lead && m.rigId !== 'conductor' && (m.role === 'violin' || m.role === 'cello' || m.role === 'bass')
+          ? stringMidiToStringAndPos(lead.note, m.rigId)
+          : null;
+        const activeValves = lead && m.role === 'trumpet' ? trumpetMidiToValves(lead.note) : undefined;
         posePlaykitMusician(m.playkit, {
           t,
-          dt: fullRate ? dt : dt * 2,
+          dt: dt * stride,
           beatPh,
           energy,
           active,
           applauding,
           phase: m.phase,
-          smoothFingerPos: m.smoothFingerPos,
+          smoothFingerPos: strInfo ? strInfo.fingerPos : m.smoothFingerPos,
           smoothBowPos: m.smoothBowPos,
           smoothSlideExt: m.smoothSlideExt,
           smoothLeftPianoX: m.smoothLeftPianoX,
@@ -2629,6 +2678,14 @@ export class OrchestraHallStage3D {
           rightStrike,
           conductorFocusYaw: 0,
           leadNoteMidi: lead ? lead.note : null,
+          isFeatured: isFocused,
+          isMd: m.role === 'conductor' || m.playkitSlot === 2,
+          mdCueKind: energy > 0.72 ? 'open-up' : energy < 0.28 ? 'bring-it-down' : 'stretch-phrase',
+          mdCueIntensity: energy,
+          emotionalStyle: m.playkit.isHero ? 'soulful-sway' : 'cool-focused',
+          activeValves,
+          activeStringIndex: strInfo?.stringIndex,
+          stringPluckAmp: active ? Math.max(pizzPluck, energy * 0.75) : 0,
         });
       }
       return;

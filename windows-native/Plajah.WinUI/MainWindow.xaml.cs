@@ -1110,6 +1110,24 @@ public sealed partial class MainWindow : Window
             {
                 PostNativeMessage("TELA3D_ENSURE_RESULT", await Tela3dRuntimeService.EnsureAsync());
             }
+            else if (type == "TELA3D_RELEASE")
+            {
+                var exitFlag = root.TryGetProperty("exit", out var exVal) && exVal.ValueKind == System.Text.Json.JsonValueKind.True;
+                PostNativeMessage("TELA3D_RELEASE_RESULT", await Tela3dRuntimeService.ReleaseSlotAsync(exitFlag));
+            }
+            else if (type == "CHARACTER_RIGGER_ENSURE")
+            {
+                var npuTask = ArgillaNpuService.EnsureAsync();
+                var t3dTask = Tela3dRuntimeService.EnsureAsync();
+                await System.Threading.Tasks.Task.WhenAll(npuTask, t3dTask);
+                var planJson = await Tela3dRuntimeService.CharacterPlanJsonAsync();
+                PostNativeMessage("CHARACTER_RIGGER_ENSURE_RESULT", new
+                {
+                    openVino = npuTask.Result,
+                    tela3d = t3dTask.Result,
+                    characterPlanJson = planJson,
+                });
+            }
             else if (type == "CAD_DWG_TO_DXF")
             {
                 var dwgId = root.TryGetProperty("id", out var dwgIdValue) ? dwgIdValue.GetString() ?? "" : "";

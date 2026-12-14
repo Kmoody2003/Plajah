@@ -1,11 +1,24 @@
 /**
- * context.ts — one Character Designer, many homes. Where it's opened (?context=apex | eraclash | ravencrest | riftrealm
- * | platform | forge) sets the accent, the title and the product line; who opens it (?role=player | creator | dev)
- * sets how much of the workflow shows. Players see the avatar tabs; creators and developers (Character Forge) get the
- * production tabs as they're added (rig, springs, cloth, fidelity, export) — never shown to players.
+ * context.ts — one Holistic Character Rigger, many homes.
+ *
+ * Where it's opened (`?context=apex | eraclash | ravencrest | riftrealm | platform | forge | fabula | chora`)
+ * sets the accent, title, and product line; who opens it (`?role=player | creator | dev`) sets Simple vs. Pro
+ * progressive disclosure. Players see the streamlined creator tabs (including Capture & Voice); creators and
+ * developers unlock the full Character Forge, Plajah Build Cloth/XPBD, 2D/3D Rig, Physics, and Export tabs.
  */
 export type Role = 'player' | 'creator' | 'dev';
-export type DesignerTab = 'looks' | 'body' | 'face' | 'skin' | 'hair' | 'outfit' | 'gear';
+export type DesignerTab =
+  | 'capture'
+  | 'looks'
+  | 'body'
+  | 'face'
+  | 'skin'
+  | 'hair'
+  | 'outfit'
+  | 'gear'
+  | 'voice'
+  | 'rig'
+  | 'export';
 
 export interface DesignerContext {
   id: string;
@@ -17,22 +30,30 @@ export interface DesignerContext {
   tabs: DesignerTab[];
 }
 
-const PLAYER_TABS: DesignerTab[] = ['looks', 'body', 'face', 'skin', 'hair', 'outfit', 'gear'];
+export const PLAYER_TABS: DesignerTab[] = ['looks', 'capture', 'body', 'face', 'skin', 'hair', 'outfit', 'gear', 'voice'];
+export const CREATOR_TABS: DesignerTab[] = ['capture', 'looks', 'body', 'face', 'skin', 'hair', 'outfit', 'gear', 'voice', 'rig', 'export'];
 
 const CONTEXTS: Record<string, Omit<DesignerContext, 'role' | 'tabs'>> = {
   apex: { id: 'apex', product: 'Plajah Motorsport Apex', title: 'Character Designer', accent: ['#6B0099', '#D40055'] },
-  eraclash: { id: 'eraclash', product: 'Era Clash', title: 'Fighter Designer', accent: ['#8a5a00', '#e0a526'] },
-  ravencrest: { id: 'ravencrest', product: 'Ravencrest', title: 'Character Designer', accent: ['#1d4d2b', '#5fbf4a'] },
-  riftrealm: { id: 'riftrealm', product: 'Rift Realm', title: 'Vessel Designer', accent: ['#0b3a66', '#00DAF3'] },
-  platform: { id: 'platform', product: 'Plajah', title: 'Avatar', accent: ['#6B0099', '#D40055'] },
-  forge: { id: 'forge', product: 'Plajah Game Studio', title: 'Character Forge', accent: ['#6B0099', '#FF8C00'] },
+  eraclash: { id: 'eraclash', product: 'Era Clash 3D', title: 'Fighter Rigger', accent: ['#8a5a00', '#e0a526'] },
+  ravencrest: { id: 'ravencrest', product: 'Ravencrest', title: 'Character Rigger', accent: ['#1d4d2b', '#5fbf4a'] },
+  riftrealm: { id: 'riftrealm', product: 'Vesselbound · Rift Realm', title: 'Vessel Rigger', accent: ['#0b3a66', '#00DAF3'] },
+  platform: { id: 'platform', product: 'Plajah Platform', title: 'Character Rigger', accent: ['#6B0099', '#D40055'] },
+  forge: { id: 'forge', product: 'Plajah Game Studio', title: 'Character Rigger & Forge', accent: ['#6B0099', '#FF8C00'] },
+  fabula: { id: 'fabula', product: 'Plajah Fabula', title: '2D & 3D Character Rigger', accent: ['#6B0099', '#00DAF3'] },
+  chora: { id: 'chora', product: 'Plajah Chora', title: 'Band & Voice Rigger', accent: ['#7C3AED', '#F43F5E'] },
 };
+
+export function tabsForRole(role: Role): DesignerTab[] {
+  return role === 'player' ? [...PLAYER_TABS] : [...CREATOR_TABS];
+}
 
 export function contextFromUrl(search = typeof location !== 'undefined' ? location.search : ''): DesignerContext {
   const q = new URLSearchParams(search);
-  const base = CONTEXTS[q.get('context') ?? ''] ?? CONTEXTS.apex;
-  const role = (['player', 'creator', 'dev'] as Role[]).find((r) => r === q.get('role')) ?? (base.id === 'forge' ? 'creator' : 'player');
-  return { ...base, role, tabs: PLAYER_TABS };
+  const base = CONTEXTS[q.get('context') ?? ''] ?? CONTEXTS.platform;
+  const defaultRole: Role = base.id === 'forge' || base.id === 'fabula' || base.id === 'eraclash' || base.id === 'chora' ? 'creator' : 'player';
+  const role = (['player', 'creator', 'dev'] as Role[]).find((r) => r === q.get('role')) ?? defaultRole;
+  return { ...base, role, tabs: tabsForRole(role) };
 }
 
 /** Accent everything the designer paints with the brand gradient. */

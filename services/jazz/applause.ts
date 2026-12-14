@@ -21,14 +21,14 @@ export const APPLAUSE_TAKES = {
 
 type Pool = keyof typeof APPLAUSE_TAKES;
 
-/** How each room applauds: which takes, and how loud against the band. */
+/** How each room applauds: which takes, and how loud against the broadcast-levelled band. */
 const ROOM: Record<string, { pool: Pool; level: number }> = {
-  'blue-cellar': { pool: 'polite', level: 0.32 },
-  'crescent-dance-hall': { pool: 'club', level: 0.4 },
-  'marquee-theatre': { pool: 'hall', level: 0.42 },
-  'starlight-ballroom': { pool: 'hall', level: 0.42 },
+  'blue-cellar': { pool: 'polite', level: 0.62 },
+  'crescent-dance-hall': { pool: 'club', level: 0.72 },
+  'marquee-theatre': { pool: 'hall', level: 0.76 },
+  'starlight-ballroom': { pool: 'hall', level: 0.78 },
 };
-const DEFAULT_ROOM = { pool: 'club' as Pool, level: 0.38 };
+const DEFAULT_ROOM = { pool: 'club' as Pool, level: 0.70 };
 
 export function applauseUrl(id: string): string {
   return `https://firebasestorage.googleapis.com/v0/b/${BUCKET}/o/${encodeURIComponent(`jazz/applause/v1/${id}.mp3`)}?alt=media&token=${TOKEN}`;

@@ -7,6 +7,7 @@
  * a neighbour's roll about the limb (swing–twist split).
  */
 import * as THREE from 'three/webgpu';
+import { findContractAwareBone } from '../avatar/rigMaps';
 
 export interface MorphDriverSpec {
   bone: string;
@@ -37,7 +38,7 @@ export class MorphDrivers {
       if ((o as THREE.Mesh).isMesh && (o as THREE.Mesh).morphTargetDictionary) meshes.push(o as THREE.Mesh);
     });
     for (const spec of drivers) {
-      const bone = byName.get(spec.bone), space = byName.get(spec.space);
+      const bone = findContractAwareBone(byName, spec.bone), space = findContractAwareBone(byName, spec.space);
       if (!bone || !space) continue;
       const rest = new THREE.Vector3(...spec.rest).normalize();
       const keys = spec.keys.map((k) => {
@@ -48,7 +49,7 @@ export class MorphDrivers {
       if (keys.length) this.drivers.push({ spec, bone, space, rest, keys });
     }
     for (const t of twists) {
-      const bone = byName.get(t.bone), driver = byName.get(t.driver);
+      const bone = findContractAwareBone(byName, t.bone), driver = findContractAwareBone(byName, t.driver);
       if (bone && driver) this.twists.push({ bone, driver, share: t.share, axis: new THREE.Vector3(...t.axis).normalize(), rest: bone.quaternion.clone() });
     }
   }

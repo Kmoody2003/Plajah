@@ -18,7 +18,8 @@
 import type { OpusMovement, OpusNoteEvent, OpusEventRole, OpusRigId, OpusScore, OpusSectionMarker } from '../opus/types';
 import { OPUS_RIGS } from '../opus/orchestraRigs';
 import {
-  TAGS, atOrAbove, chordAt, chordName, parseChart, chordPcs, chordScale, guideTones, nearest, pc, rootlessVoicing, sectionVoicing, shellVoicing,
+  TAGS, atOrAbove, chordAt, chordName, parseChart, chordPcs, chordScale, gospelJazzVoicing, guideTones, nearest, pc,
+  quartalVoicing, rootlessVoicing, sectionVoicing, shellVoicing, tynerFifths,
   type Chord, type ChordBar,
 } from './harmony';
 import { BEATS_PER_BAR, ENDING_RING_SEC, hashSeed, rng, type SectionKind, type TunePlan, type TuneSection, type SectionTexture, type TextureMember } from './plan';
@@ -27,6 +28,7 @@ import { HORN_CHARACTER, POCKET_MS, eraFor, feelClass, hornLagMs, soloOffbeat } 
 import { shoutRiff, writeHead, type MelodyNote } from './heads';
 import { dialectFor, improvise, type Dialect, type LineContext, type LineMemory, type LineNote } from './vocab';
 import { JAZZ_HORN_FEEL } from '../opus/hornExpression';
+import { buildVirtualBandPerformance } from './virtualBandDirector';
 import { STRING_CHAIRS, voiceStrings } from './strings';
 
 // ── the bar timeline ──────────────────────────────────────────────────────────────────────────
@@ -79,8 +81,9 @@ function buildTimeline(plan: TunePlan): Bar[] {
       else if (sec.kind === 'ending') {
         const prevShift = plan.sections[si - 1]?.keyShift ?? 0;
         const home = { root: pc(plan.keyPc + prevShift), quality: plan.style === 'intermission' || JAZZ_STYLES[plan.style as keyof typeof JAZZ_STYLES]?.modernHarmony ? '6' as const : 'maj' as const };
-        const minorHome = plan.form === 'minorBlues';
-        chart = [{ chords: [{ beat: 0, beats: 4, chord: minorHome ? { root: home.root, quality: 'm6' } : home }] }];
+        const firstCh = plan.chorus[0]?.chords[0]?.chord;
+        const minorHome = plan.form === 'minorBlues' || (firstCh && ['min', 'm7', 'm9', 'm11', 'm6', 'mMaj7'].includes(firstCh.quality));
+        chart = [{ chords: [{ beat: 0, beats: 4, chord: minorHome ? { root: home.root, quality: 'm9' } : home }] }];
         at = 0;
         void tonic;
       } else {
@@ -108,10 +111,11 @@ function buildTimeline(plan: TunePlan): Bar[] {
 // ── the session ───────────────────────────────────────────────────────────────────────────────
 
 const ROLE: Partial<Record<OpusRigId, OpusEventRole>> = {
-  jzBass: 'bass', jzTuba: 'bass', jzKick: 'percussion', jzSnare: 'percussion', jzBlock: 'percussion', jzRide: 'percussion',
-  jzHat: 'percussion', jzCrash: 'percussion', jzTom: 'percussion', jzVibes: 'melody', jzPiano: 'accompaniment', jzUpright: 'accompaniment', jzGuitar: 'accompaniment',
-  jzBanjo: 'accompaniment', jzTrumpets: 'brass', jzTrombones: 'brass', jzSaxes: 'harmony', frenchHorn: 'harmony', stringOrchestra: 'melody',
-  violin1: 'melody', violin2: 'harmony', viola: 'harmony', cello: 'harmony',
+  jzBass: 'bass', jzElecBass: 'bass', jzTuba: 'bass', jzKick: 'percussion', jzSnare: 'percussion', jzBlock: 'percussion', jzRide: 'percussion',
+  jzHat: 'percussion', jzCrash: 'percussion', jzTom: 'percussion', jzVibes: 'melody',
+  jzPiano: 'accompaniment', jzUpright: 'accompaniment', jzOrgan: 'accompaniment', jzRhodes: 'accompaniment', jzFeltPiano: 'accompaniment',
+  jzGuitar: 'accompaniment', jzBanjo: 'accompaniment', jzTrumpets: 'brass', jzTrombones: 'brass', jzSaxes: 'harmony', frenchHorn: 'harmony',
+  stringOrchestra: 'melody', violin1: 'melody', violin2: 'harmony', viola: 'harmony', cello: 'harmony',
 };
 
 class Session {
@@ -195,11 +199,15 @@ class Session {
         continue;
       }
       // the inner parts sit a touch under the outer ones; the cellos carry the bass. Sections
-      // never move as one: each lands a little early or late, and leans in by its own amount.
-      const lvl = (k === 3 ? 1.04 : k === 0 ? 1.02 : 0.94) * (0.9 + this.r() * 0.2);
+      // never move as one: each lands a little early or late, breathes across a 4-bar phrase arch,
+      // and overlaps slightly so ARCO fires true single-bow legato finger shifts (`slur()`).
+      const phraseArch = [0.92, 1.06, 1.14, 0.96][bar & 3];
+      const lvl = (k === 3 ? 1.04 : k === 0 ? 1.02 : 0.94) * phraseArch * (0.92 + this.r() * 0.16);
       const late = (this.r() - 0.35) * 0.09;
-      // written legato: the renderer would otherwise turn soft held notes into sul tasto (glassy)
-      this.note(STRING_CHAIRS[k], v[k], bar, beat + late, len - late, vel * lvl, { straight: true, fit: false, artic: 'legato' });
+      // Keep velocity in ARCO's expressive vibrato & wood-resonance singing zone (>= 0.30)
+      const dynVel = Math.max(0.30, Math.min(0.84, vel * 1.18 * lvl));
+      // written legato with slight overlap so ARCO slurs smoothly across chord changes
+      this.note(STRING_CHAIRS[k], v[k], bar, beat + late, len - late + 0.06, dynVel, { straight: true, fit: false, artic: 'legato' });
       this.strHeld[k] = this.events[this.events.length - 1];
     }
   }
@@ -388,6 +396,99 @@ function drums(s: Session, st: JazzStyle | null, b: Bar, bars: Bar[], hits: Map<
       if (fill) s.note('jzCrash', 66, i, 3.5, 1, 0.2, { straight: true });
       break;
     }
+    case 'hard-bop': {
+      // Art Blakey / Blue Note drive: authoritative ride + heavy 2 & 4 chick + gospel backbeat accents + press-roll turnarounds!
+      ride([0.46, 0.56, 0.32, 0.46, 0.58, 0.34]);
+      s.note('jzHat', 78, i, 1, 0.4, 0.40);
+      s.note('jzHat', 78, i, 3, 0.4, 0.42);
+      for (let q = 0; q < 4; q++) s.note('jzKick', 36, i, q, 0.4, q % 2 === 0 ? 0.22 : 0.14);
+      // Heavy soulful backbeat snare/rim lean on 2 & 4 during heads and shout energy
+      if (e >= 0.6) {
+        s.note('jzSnare', 62, i, 1, 0.35, 0.24 + 0.16 * e);
+        s.note('jzSnare', 62, i, 3, 0.35, 0.28 + 0.18 * e);
+      }
+      if (r() < 0.35) s.note('jzSnare', 62, i, [0.5, 2.5, 3.5][Math.floor(r() * 3)], 0.3, 0.2 + 0.18 * e);
+      // Signature Art Blakey press-roll swell into phrase boundaries!
+      if (fill) {
+        s.note('jzSnare', 63, i, 2.5, 1.4, 0.44 + 0.18 * e, { straight: true });
+        s.note('jzKick', 36, i, 3.5, 0.4, 0.54);
+      }
+      break;
+    }
+    case 'elvin': {
+      // Elvin Jones / Tony Williams polyrhythmic 3-against-4 cascading ride & rolling triplet snare/tom waves!
+      const ridePos = b.inSec % 2 === 0 ? [0, 1, 1.5, 2.5, 3, 3.5] : [0, 0.5, 1.5, 2, 3, 3.5];
+      ridePos.forEach((p, k) => s.note('jzRide', e > 0.78 ? 74 : 72, i, p, 0.55, (0.36 + (k % 2 ? 0.12 : 0)) * (0.8 + 0.4 * e)));
+      s.note('jzHat', 78, i, 1, 0.4, 0.32);
+      s.note('jzHat', 78, i, 3, 0.4, 0.34);
+      // Polyrhythmic 3-against-4 kick/snare/tom waves (dotted-quarter / triplet dialogue)
+      if (r() < 0.65) s.note('jzKick', 36, i, b.inSec % 2 === 0 ? 0 : 1.5, 0.45, 0.34 + 0.16 * e);
+      if (r() < 0.5) s.note('jzKick', 36, i, 2.667, 0.4, 0.30 + 0.14 * e, { straight: true });
+      for (let t3 = 0; t3 < 3; t3++) {
+        if (r() < 0.34 + 0.22 * e) {
+          const voice = t3 === 2 ? 'jzTom' : 'jzSnare';
+          s.note(voice, voice === 'jzTom' ? 45 : 62, i, 1 + t3 * 0.667, 0.32, 0.22 + 0.18 * e, { straight: true });
+        }
+      }
+      if (fill) tomFill(0.24 * e);
+      break;
+    }
+    case 'bossa': {
+      // Authentic Brazilian Bossa Nova 2-bar cross-stick clave (1, &2, 4 | 2, &3) + soft surdo kick + straight 8th hat!
+      for (let k = 0; k < 8; k++) s.note('jzHat', 80, i, k * 0.5, 0.26, k % 2 === 0 ? 0.22 : 0.14, { straight: true });
+      // Surdo kick pattern: beat 1, & of 2, beat 3, & of 4 (dotted-quarter heartbeat!)
+      s.note('jzKick', 36, i, 0, 0.5, 0.34, { straight: true });
+      s.note('jzKick', 36, i, 1.5, 0.4, 0.22, { straight: true });
+      s.note('jzKick', 36, i, 2, 0.5, 0.30, { straight: true });
+      s.note('jzKick', 36, i, 3.5, 0.4, 0.24, { straight: true });
+      // 2-bar Bossa Nova cross-stick clave
+      const clave = b.chartBar % 2 === 0 ? [0, 1.5, 3] : [0.5, 2];
+      for (const p of clave) s.note('jzSnare', 61, i, p, 0.32, 0.34 + 0.08 * e, { straight: true });
+      if (fill) s.note('jzRide', 72, i, 3.5, 0.6, 0.26, { straight: true });
+      break;
+    }
+    case 'funk-fusion': {
+      // Harvey Mason / Mike Clark 1970s Jazz-Funk linear 16th hi-hat + crisp backbeat + ghosted funk snare!
+      for (let k = 0; k < 16; k++) {
+        const open = k === 14 && b.inSec % 2 === 1;
+        const velH = k % 4 === 0 ? 0.28 : k % 2 === 0 ? 0.20 : 0.12;
+        s.note('jzHat', open ? 82 : 80, i, k * 0.25, open ? 0.42 : 0.18, velH * (0.85 + 0.3 * e), { straight: true });
+      }
+      // Syncopated funk kick (1, a of 1, & of 2, & of 3)
+      for (const p of b.inSec % 2 === 0 ? [0, 0.75, 2.5] : [0, 1.5, 2.5, 3.25]) {
+        s.note('jzKick', 36, i, p, 0.38, p === 0 ? 0.52 : 0.38 + 0.1 * e, { straight: true });
+      }
+      // Crack snare on 2 & 4 + ghosted 16th chatter on e of 2 / a of 3
+      s.note('jzSnare', 62, i, 1, 0.32, 0.46 + 0.16 * e, { straight: true });
+      s.note('jzSnare', 62, i, 3, 0.32, 0.48 + 0.16 * e, { straight: true });
+      s.note('jzSnare', 62, i, 1.75, 0.18, 0.16, { straight: true });
+      if (r() < 0.7) s.note('jzSnare', 62, i, 3.75, 0.18, 0.18, { straight: true });
+      if (fill) tomFill(0.18 * e);
+      break;
+    }
+    case 'dilla-modern': {
+      // J Dilla / Chris Dave / Yussef Dayes unquantized modern jazz pocket:
+      // Slightly early swung hats, HEAVY lagged snare/rim (+0.055 beats!), double-flam breathing kick!
+      for (let k = 0; k < 8; k++) {
+        const hatOff = k % 2 === 1 ? 0.05 : -0.014;
+        const open = k === 7 && b.inSec % 2 === 1;
+        s.note('jzHat', open ? 82 : 80, i, Math.max(0, k * 0.5 + hatOff), open ? 0.4 : 0.24, k % 2 === 0 ? 0.24 : 0.15, { straight: true });
+      }
+      // Breathing unquantized kick + occasional double-kick pickup before beat 3
+      s.note('jzKick', 36, i, 0, 0.45, 0.46, { straight: true });
+      if (b.inSec % 2 === 1) s.note('jzKick', 36, i, 1.72, 0.3, 0.28, { straight: true });
+      s.note('jzKick', 36, i, 2.54, 0.42, 0.38, { straight: true });
+      // Signature late lagged snare / cross-stick (+0.055 beats = ~33 ms behind at 100 BPM!)
+      const snareStroke = e > 0.65 ? 62 : 61;
+      s.note('jzSnare', snareStroke, i, 1.055, 0.35, 0.36 + 0.14 * e, { straight: true });
+      s.note('jzSnare', snareStroke, i, 3.058, 0.35, 0.38 + 0.14 * e, { straight: true });
+      if (r() < 0.45) s.note('jzSnare', 62, i, 2.28, 0.2, 0.16, { straight: true });
+      if (fill) {
+        s.note('jzTom', 48, i, 3.25, 0.25, 0.34, { straight: true });
+        s.note('jzSnare', 62, i, 3.55, 0.3, 0.42, { straight: true });
+      }
+      break;
+    }
   }
   void bars;
 }
@@ -498,6 +599,73 @@ function bass(s: Session, st: JazzStyle | null, b: Bar, mem: { last: number }): 
       mem.last = r2;
       break;
     }
+    case 'modal-pedal': {
+      // Modal / Spiritual bass: hypnotic pedal root & 5th in heads/low energy, surging into walking lines on solo peaks!
+      const c1 = chords[0].chord;
+      const root = near(c1.root, mem.last || 36);
+      if (b.sec.kind === 'solo' && b.energy > 0.68) {
+        // Surge into an energized modal walking line
+        const scale = chordScale(c1, plan.keyPc, false);
+        const fifth = near(pc(c1.root + 7), root + 5);
+        const step3 = near(scale[Math.floor(r() * scale.length)], fifth);
+        const app = near(pc(b.next.root + (r() < 0.5 ? -1 : 1)), root);
+        [root, fifth, step3, app].forEach((n, q) => s.note(rig, n, i, q, 0.92, vel + (q === 0 ? 0.06 : 0)));
+        mem.last = app;
+      } else {
+        // Hypnotic McCoy/Jimmy Garrison pedal bounce: beat 1, & of 2, beat 4!
+        const fifth = near(pc(c1.root + 7), root + 4);
+        s.note(rig, root, i, 0, 1.45, vel + 0.06);
+        s.note(rig, fifth, i, 1.5, 0.95, vel - 0.04);
+        s.note(rig, root, i, 2.5, 1.0, vel);
+        if (b.next.root !== c1.root) s.note(rig, near(pc(b.next.root - 1), root), i, 3.5, 0.45, vel - 0.06);
+        mem.last = root;
+      }
+      break;
+    }
+    case 'tumbao-bossa': {
+      // Brazilian Bossa Nova / Afro-Cuban bass: root on 1, anticipatory 5th on & of 2, 5th on 3, anticipation into next chord on & of 4!
+      const c1 = chords[0].chord;
+      const c2 = chordAt(b.chords, 2);
+      const root = near(c1.root, mem.last || 38);
+      const fifth = near(pc(c1.root + 7), root - 5);
+      const r2 = c2 !== c1 ? near(c2.root, root) : fifth;
+      s.note(rig, root, i, 0, 1.4, vel + 0.04, { straight: true });
+      s.note(rig, r2, i, 1.5, 0.42, vel - 0.1, { straight: true });
+      s.note(rig, r2, i, 2, 1.4, vel, { straight: true });
+      s.note(rig, near(b.next.root, r2), i, 3.5, 0.45, vel - 0.08, { straight: true });
+      mem.last = r2;
+      break;
+    }
+    case 'funk-fusion': {
+      // Jaco Pastorius / Paul Jackson 1970s Jazz-Funk syncopated 16th electric bass with octave pops & chromatic pickups!
+      const c1 = chords[0].chord;
+      const root = near(c1.root, 36);
+      const oct = Math.min(hi, root + 12);
+      const b7 = near(pc(c1.root + 10), root + 10);
+      const fifth = near(pc(c1.root + 7), root + 7);
+      s.note(rig, root, i, 0, 0.42, vel + 0.08, { straight: true });
+      s.note(rig, oct, i, 0.75, 0.24, vel, { straight: true });
+      s.note(rig, b7, i, 1.5, 0.36, vel - 0.04, { straight: true });
+      s.note(rig, root, i, 2.0, 0.42, vel + 0.04, { straight: true });
+      s.note(rig, fifth, i, 2.75, 0.28, vel - 0.02, { straight: true });
+      s.note(rig, b.inSec % 2 === 1 ? near(pc(b.next.root - 1), root) : b7, i, 3.5, 0.42, vel, { straight: true });
+      mem.last = root;
+      break;
+    }
+    case 'dilla-sub': {
+      // Derrick Hodge / Robert Glasper / Pino Palladino deep Neo-Soul modern jazz electric bass pocket!
+      const c1 = chords[0].chord;
+      const c2 = chordAt(b.chords, 2);
+      const root = near(c1.root, mem.last || 34);
+      const fifth = near(pc(c1.root + 7), root + 5);
+      const r2 = c2 !== c1 ? near(c2.root, root) : root;
+      s.note(rig, root, i, 0.02, 1.65, vel + 0.08, { straight: true });
+      if (b.inSec % 2 === 1) s.note(rig, fifth, i, 1.74, 0.45, vel - 0.08, { straight: true });
+      s.note(rig, r2, i, 2.54, 0.95, vel + 0.02, { straight: true });
+      if (r() < 0.6) s.note(rig, near(pc(b.next.root + (r() < 0.5 ? -1 : 7)), r2), i, 3.6, 0.38, vel - 0.08, { straight: true });
+      mem.last = r2;
+      break;
+    }
   }
 }
 
@@ -510,7 +678,8 @@ function comp(s: Session, st: JazzStyle | null, b: Bar, hits: Map<number, number
   const rig = st?.comp.rig ?? 'jzPiano';
   const feel = st?.comp.feel ?? 'ballad';
   const modern = st?.modernHarmony ?? true;
-  const pianoSolo = b.sec.kind === 'solo' && (b.sec.soloist === 'jzPiano' || b.sec.soloist === 'jzUpright');
+  const isKeyRig = (x?: OpusRigId) => x === 'jzPiano' || x === 'jzUpright' || x === 'jzOrgan' || x === 'jzRhodes' || x === 'jzFeltPiano';
+  const pianoSolo = b.sec.kind === 'solo' && isKeyRig(b.sec.soloist);
   const vel = 0.34 + 0.18 * b.energy;
   if (b.sec.kind === 'ending') {
     if (b.inSec === 0) {
@@ -608,6 +777,56 @@ function comp(s: Session, st: JazzStyle | null, b: Bar, hits: Map<number, number
         if (slot.beats >= 4) s.chord(rig, v, i, t0 + 2.5, 1.2, vel - 0.12);
         break;
       }
+      case 'organ-soul': {
+        // Jimmy Smith / Hard Bop Hammond B3 comping: warm held chord cushion + gospel-blues rhythmic stabs!
+        s.chord(rig, v, i, t0, Math.min(1.8, slot.beats * 0.85), vel * (under ? 0.82 : 0.96));
+        if (slot.beats >= 4) {
+          s.chord(rig, v, i, t0 + 1.5, 0.55, vel * 0.86);
+          if (r() < 0.65) s.chord(rig, rootlessVoicing(b.next, 62, true, 4), i, t0 + 3.5, 0.45, vel * 0.82);
+        }
+        break;
+      }
+      case 'quartal-tyner': {
+        // Bill Evans "So What" / McCoy Tyner Modal & Spiritual piano: open-5th left hand + stacked quartal right hand!
+        const qv = quartalVoicing(c, 62);
+        const lh = tynerFifths(c, 36);
+        s.chord(rig, lh, i, t0, Math.min(1.6, slot.beats * 0.7), vel + 0.02);
+        s.chord(rig, qv, i, t0, Math.min(1.2, slot.beats * 0.6), vel * (under ? 0.82 : 0.96), 0.015);
+        if (slot.beats >= 4) {
+          const hitAt = b.inSec % 2 === 0 ? 1.5 : 2.5;
+          s.chord(rig, qv, i, t0 + hitAt, 0.85, vel * (under ? 0.78 : 0.92), 0.012);
+          if (r() < 0.45) s.chord(rig, lh, i, t0 + 2.5, 1.1, vel - 0.04);
+        }
+        break;
+      }
+      case 'bossa-comp': {
+        // João Gilberto / Jobim syncopated 2-bar bossa piano/guitar chord pattern!
+        const pat = b.chartBar % 2 === 0 ? [0, 1.5, 3] : [0.5, 2, 3.5];
+        for (const p of pat) {
+          if (p >= slot.beats) continue;
+          s.chord(rig, v, i, t0 + p, 0.65, vel * (p === 0 ? 0.95 : 0.82), 0.018);
+        }
+        break;
+      }
+      case 'fusion-rhodes': {
+        // Herbie Hancock / Chick Corea 1970s Suitcase Rhodes: crisp 16th-funk stabs + lush barking sustain!
+        const qv = quartalVoicing(c, 63);
+        s.chord(rig, qv, i, t0, 0.85, vel * (under ? 0.84 : 0.98), 0.012);
+        if (slot.beats >= 4) {
+          s.chord(rig, v, i, t0 + 1.75, 0.45, vel * 0.86);
+          s.chord(rig, qv, i, t0 + 2.5, 1.1, vel * 0.88, 0.015);
+        }
+        break;
+      }
+      case 'modern-neo': {
+        // Robert Glasper / Brad Mehldau / Soulquarian modern Rhodes & Felt Piano: lush rolled m11/maj9 voicings!
+        const gv = gospelJazzVoicing(c, 62);
+        s.chord(rig, gv, i, t0 + 0.02, Math.min(2.2, slot.beats * 0.92), vel * (under ? 0.82 : 0.94), 0.036);
+        if (slot.beats >= 4 && r() < 0.7) {
+          s.chord(rig, v, i, t0 + 2.55, 1.25, vel * 0.78, 0.028);
+        }
+        break;
+      }
     }
   }
   strum();
@@ -661,8 +880,10 @@ function densityFor(st: JazzStyle | null): number {
   if (!st) return 0.8;
   switch (st.id) {
     case 'bebop': return 1.2;
-    case 'kc': case 'big-band': return 1;
-    case 'nola': case 'cool': return 0.9;
+    case 'hard-bop': return 1.08;
+    case 'kc': case 'big-band': case 'fusion': return 1;
+    case 'nola': case 'cool': case 'modal': case 'spiritual': return 0.9;
+    case 'bossa': case 'modern-jazz': return 0.82;
     case 'after-hours': return 0.7;
     default: return 0.8;
   }
@@ -805,7 +1026,15 @@ export function composeTune(plan: TunePlan): ComposedTune {
           playMelody(s, st.pit.winds, head, off, L, from, to, { ...opts, octave: 0, vel: 0.62 });
         } else {
           playMelody(s, leadRig, head, off, L, from, to, opts);
-          if (st?.counter?.high === 'jzTrumpet' && plan.style === 'bebop') playMelody(s, 'jzTrumpet', head, off, L, from, to, { ...opts, vel: 0.9 });
+          if (st?.counter?.high === 'jzTrumpet' && (plan.style === 'bebop' || plan.style === 'hard-bop')) {
+            playMelody(s, 'jzTrumpet', head, off, L, from, to, { ...opts, vel: 0.9 });
+          }
+          if (st?.counter?.high === 'jzHarmon' && (plan.style === 'modal' || plan.style === 'modern-jazz')) {
+            playMelody(s, 'jzHarmon', head, off, L, from, to, { ...opts, vel: 0.82 });
+          }
+          if (st?.counter?.low === 'jzTenor' && (plan.style === 'fusion' || plan.style === 'spiritual')) {
+            playMelody(s, 'jzTenor', head, off, L, from, to, { ...opts, octave: -12, vel: 0.84 });
+          }
         }
       }
     }
@@ -928,9 +1157,9 @@ export function composeTune(plan: TunePlan): ComposedTune {
         hits.set(b.index, [2.5]);
       }
     }
-    // after hours: a soft string pad underneath everything
-    if (plan.style === 'after-hours' && k !== 'intro') {
-      for (const slot of b.chords.chords) s.strings(slot.chord, b.index, slot.beat, slot.beats * 0.98, 0.22, 72, true);
+    // after hours & spiritual climax: a warm string cushion underneath
+    if ((plan.style === 'after-hours' && k !== 'intro') || (plan.style === 'spiritual' && (k === 'headOut' || (k === 'solo' && b.energy > 0.72)))) {
+      for (const slot of b.chords.chords) s.strings(slot.chord, b.index, slot.beat, slot.beats * 0.98, plan.style === 'spiritual' ? 0.18 : 0.22, 72, true);
     }
     // trades: the drummer's four bars answer the soloist's
     if (k === 'trade' && Math.floor(b.inSec / 4) % 2 === 1) {
@@ -957,10 +1186,11 @@ export function composeTune(plan: TunePlan): ComposedTune {
     }
   }
 
-  // solo piano without a bassist: the left hand takes the roots (stride already has them)
+  // solo piano / organ / Rhodes without a bassist: the left hand takes the roots (stride already has them)
   for (const b of bars) {
     const tex = textureAt(b);
-    if (!tex || tex.keep.includes('bass') || !(tex.lead === 'jzPiano' || tex.lead === 'jzUpright') || st?.comp.feel === 'stride') continue;
+    const soloKey = tex && (tex.lead === 'jzPiano' || tex.lead === 'jzUpright' || tex.lead === 'jzOrgan' || tex.lead === 'jzRhodes' || tex.lead === 'jzFeltPiano');
+    if (!tex || tex.keep.includes('bass') || !soloKey || st?.comp.feel === 'stride') continue;
     if (b.sec.kind === 'cadenza') continue;
     b.chords.chords.forEach((slot, k) => {
       s.note(tex.lead, atOrAbove(slot.chord.root, 36), b.index, slot.beat, Math.min(slot.beats, 2) * 0.95, 0.46 + (k === 0 ? 0.04 : 0));
@@ -1001,14 +1231,14 @@ function textureAt(b: Bar): SectionTexture | undefined {
   return inside ? tex : undefined;
 }
 
-const COMP_RIGS = new Set<OpusRigId>(['jzPiano', 'jzUpright', 'jzGuitar', 'jzBanjo', 'jzVibes', 'jzElecGuitar', 'stringOrchestra', 'violin1']);
+const COMP_RIGS = new Set<OpusRigId>(['jzPiano', 'jzUpright', 'jzOrgan', 'jzRhodes', 'jzFeltPiano', 'jzGuitar', 'jzBanjo', 'jzVibes', 'jzElecGuitar', 'stringOrchestra', 'violin1']);
 
 function memberPlays(m: TextureMember, rig: OpusRigId, lead: OpusRigId, st: JazzStyle | null): boolean {
   switch (m) {
     case 'lead': return rig === lead;
-    case 'bass': return rig === (st?.bass.rig ?? 'jzBass') || rig === 'jzBass' || rig === 'jzTuba';
+    case 'bass': return rig === (st?.bass.rig ?? 'jzBass') || rig === 'jzBass' || rig === 'jzElecBass' || rig === 'jzTuba';
     case 'drums': return ROLE[rig] === 'percussion';
-    case 'piano': return rig === 'jzPiano' || rig === 'jzUpright';
+    case 'piano': return rig === 'jzPiano' || rig === 'jzUpright' || rig === 'jzOrgan' || rig === 'jzRhodes' || rig === 'jzFeltPiano';
     case 'comp': return COMP_RIGS.has(rig);
   }
 }
@@ -1026,7 +1256,7 @@ function centreFor(rig: OpusRigId): number {
     case 'jzSoprano': return 74;
     case 'jzVibes': return 72;
     case 'jzElecGuitar': return 64;
-    case 'jzPiano': case 'jzUpright': return 74;
+    case 'jzPiano': case 'jzUpright': case 'jzOrgan': case 'jzRhodes': case 'jzFeltPiano': return 74;
     case 'jzAlto': case 'jzVelvet': return 68;
     default: return 70;
   }
@@ -1034,9 +1264,22 @@ function centreFor(rig: OpusRigId): number {
 
 // ── the score for the Opus engine ─────────────────────────────────────────────────────────────
 
-export function tuneToOpusScore(plan: TunePlan, composed: ComposedTune = composeTune(plan)): OpusScore {
+export function tuneToOpusScore(
+  plan: TunePlan,
+  composed: ComposedTune = composeTune(plan),
+  performanceSalt = 0,
+): OpusScore {
   const st = plan.style === 'intermission' ? null : JAZZ_STYLES[plan.style];
   const rigs = [...new Set(composed.events.map((e) => e.rig))];
+  const performance = buildVirtualBandPerformance({
+    tuneSeed: plan.seed,
+    durationSec: plan.durationSec,
+    rigs,
+    markers: composed.markers.map((m) => ({ at: m.at, label: m.label, leadRig: m.soloist, kind: m.kind })),
+    styleId: plan.style,
+    isClassical: false,
+    performanceSalt,
+  });
   const sections: OpusSectionMarker[] = composed.markers.map((m) => ({
     at: m.at, end: m.end, label: m.label,
     insight: m.soloist ? `${RIG_LABEL[m.soloist] ?? 'solo'} solo` : m.kind,
@@ -1081,5 +1324,6 @@ export function tuneToOpusScore(plan: TunePlan, composed: ComposedTune = compose
     events: composed.events,
     groove: true,
     hornFeel: plan.style === 'intermission' ? undefined : JAZZ_HORN_FEEL[plan.style],
+    performance,
   };
 }

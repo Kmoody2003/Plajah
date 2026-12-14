@@ -49,6 +49,9 @@ import { buildPulseKit, kickTuneHzForPc, type PulseKit } from './pulseKit';
 import { hookFamilyFor, writeHook, type CriticReport } from './composer/hookWriter';
 import { arrangeTrack, type ArrangedTrack } from './composer/arranger';
 import { poolForScale } from './composer/progressionWriter';
+import { planSongHarmony, planVocalSong, type VocalPlacement, type VocalSongInput } from './composer/songHarmony';
+import { developLeads } from './composer/leadDevelopment';
+import { phraseDrums } from './composer/drumPhrasing';
 import type { PulseTaste } from './taste';
 import { applyDares, chooseDares, type Character } from './composer/dares';
 import { applyBoothRole } from './djCouncil';
@@ -160,6 +163,8 @@ export interface PulseTrack {
   feel: { swing16: number; swing8: number };
   /** How far this song goes (edge 0 polite … 1 wild) and the dares the room took. */
   character: Character;
+  /** Sung sections of a vocal song (empty for instrumentals): the player plays the stem slice there. */
+  vocal: VocalPlacement[];
   /** The taste snapshot day this song was composed with, or null (no votes used). */
   tasteDay: string | null;
   /** This song's own drums, comping, breakdown, keys and arcs (composer/songIdentity.ts); null = off. */
@@ -384,6 +389,11 @@ export interface GeneratePulseTrackOptions {
   samples?: boolean;
   /** false = the style's old form template instead of the artist's structure (A/B). */
   producers?: boolean;
+  /** false = the old whole-song loop of one progression (A/B for composer/songHarmony.ts). */
+  songHarmony?: boolean;
+  /** A sung song (services/singer/pulseSongMusic.ts): its charts drive the harmony and its stem
+   *  sections are placed in the form (track.vocal). Plan bpm/key must already be the song's. */
+  vocalSong?: VocalSongInput;
   /** Set by the listening room only: a revision rewrites the hook or re-picks the progression on a
    *  derived seed, leaving the rest of the song as it was. */
   revision?: PulseRevision;
@@ -476,7 +486,7 @@ export function composePulseTrack(
   style.swing = Math.min(0.45, style.swing + feel.swing16);
   const guests = chooseGuests(influences, plan.seed, style.swing, feel.swing8, opts.taste);
   seatInfluences(council, influences, guests);
-  const progression = legacy
+  let progression = legacy
     ? progPool[Math.floor(legacyPick * progPool.length)]
     : councilProgression(council, { pool: progPool, keyPc: plan.keyPc, colour: style.colour, seed: (plan.seed ^ (opts.revision?.progressionSalt ?? 0)) >>> 0 });
   const motif = generateTrackMotif(style, plan.seed);
@@ -518,7 +528,15 @@ export function composePulseTrack(
   const useFlagship = (plan.seed & 1) === 0;
   const paletteIdx = (Math.imul(plan.seed ^ 0x27d4eb2d, 2654435761) >>> 0);
   const pickCohesiveSeat = (base: SeatRecipe, pool: VaultPresetOption[] | undefined): SeatRecipe => {
-    if (useFlagship || !pool?.length) return base;
+    if (!pool?.length) return base;
+    // The hour rotates the style's palettes (schedule.ts `palette`): slot 0 is the flagship ensemble.
+    if (plan.palette !== undefined) {
+      const slot = plan.palette % (pool.length + 1);
+      if (slot === 0) return base;
+      const c = pool[slot - 1];
+      return { ...base, engine: c.engine, preset: c.preset, credit: c.credit, level: base.level * (c.levelMul ?? 1) };
+    }
+    if (useFlagship) return base;
     const chosen = pool[paletteIdx % pool.length];
     return {
       ...base,
@@ -597,6 +615,39 @@ export function composePulseTrack(
   for (const what of booth?.changes ?? []) council.changes.push({ what: `Booth: ${what}`, by: [] });
   const councilled = booth?.grammar;
   const grammar = councilled && feel.swing16 ? { ...councilled, swing: Math.min(0.45, councilled.swing + feel.swing16) } : councilled;
+
+  // The song's harmony, section by section (composer/songHarmony.ts): the drops keep the chords the
+  // hook was written on, breakdowns leave home, builds pull back with a dominant, the last drop lifts.
+  // Every seat reads chords from `progression`, so swapping in the whole-song map is enough. The
+  // layout is the shared one (never the device's), so shared sections stay identical everywhere.
+  let vocalPlacements: VocalPlacement[] = [];
+  if (!legacy && opts.vocalSong) {
+    const layout = grammar
+      ? grammar.form.map((sec) => ({ section: sec.section, label: sec.label, bars: sec.phrases.reduce((a, ph) => a + ph.bars, 0) }))
+      : form.map((step) => ({ section: step.section, label: step.label, bars: step.bars }));
+    const sung = planVocalSong({ layout, song: opts.vocalSong, barsPerChord: motif.producerArc.barsPerChord, keyPc: plan.keyPc, home: progression });
+    progression = sung.progression;
+    vocalPlacements = sung.placements;
+    motif.hook?.retarget(progression, motif.producerArc.barsPerChord);
+    council.changes.push({ what: sung.summary, by: council.lead ? [council.lead.name] : [] });
+  } else if (!legacy && opts.songHarmony !== false) {
+    const layout = grammar
+      ? grammar.form.map((sec) => ({ section: sec.section, label: sec.label, bars: sec.phrases.reduce((a, ph) => a + ph.bars, 0) }))
+      : form.map((step) => ({ section: step.section, label: step.label, bars: step.bars }));
+    const planned = planSongHarmony({
+      home: progression,
+      pool: progPool,
+      layout,
+      barsPerChord: motif.producerArc.barsPerChord,
+      keyPc: plan.keyPc,
+      scaleId: plan.scaleId,
+      colour: style.colour,
+      seed: plan.seed,
+    });
+    progression = planned.progression;
+    motif.hook?.retarget(progression, motif.producerArc.barsPerChord);
+    council.changes.push({ what: planned.summary, by: council.lead ? [council.lead.name] : [] });
+  }
   let arranged: ArrangedTrack | null = null;
   if (grammar) {
     arranged = arrangeTrack({
@@ -778,6 +829,19 @@ export function composePulseTrack(
 
   // The bass listens to the singer: where a bass passing/approach note would rub against a held
   // hook note (semitone or tritone), it plays the chord root instead.
+  // The drummer phrases the grooves over 2/4/8/16 bars (composer/drumPhrasing.ts).
+  if (!legacy && opts.songHarmony !== false) {
+    const d1 = sections.find((x) => x.section === 'drop');
+    const k1 = d1 ? new Set(hits.filter((h) => h.drum === 'kick' && Math.floor(h.beat / 4) === d1.startBar).map((h) => Math.round((h.beat - d1.startBar * 4) * 4))) : new Set<number>();
+    const fourOnFloor = [0, 4, 8, 12].every((st) => k1.has(st));
+    const dr = phraseDrums({ hits, sections, seed: plan.seed, swing: style.swing, fourOnFloor });
+    if (dr.barsPhrased) council.changes.push({ what: `Drums: a ${dr.label}`, by: [] });
+  }
+  // Drop melodies that loop one or two bars are developed into phrases (composer/leadDevelopment.ts).
+  if (!legacy && opts.songHarmony !== false) {
+    const dev = developLeads({ notes, sections, progression, barsPerChord: motif.producerArc.barsPerChord, keyPc: plan.keyPc, scaleId: plan.scaleId });
+    if (dev.phrasesDeveloped) council.changes.push({ what: `Developed the drop melody into phrases (answer, cadence, climb) in ${dev.phrasesDeveloped} phrase${dev.phrasesDeveloped > 1 ? 's' : ''}`, by: council.lead ? [council.lead.name] : [] });
+  }
   if (!legacy) yieldBassToHook(notes, sections, progression, motif.producerArc.barsPerChord);
 
   // The influences: the 8th shuffle on what is written, then their rhythm cells and the guests'
@@ -819,7 +883,7 @@ export function composePulseTrack(
   }
 
   // Session players: every melodic line leans into its peak and lets go after it (playerExpression.ts).
-  if (identity) shapePhraseDynamics(notes, plan.seed);
+  if (identity) shapePhraseDynamics(notes, plan.seed, sections.map((s) => s.startBar * 4));
 
   // The listener's moment sets its own floor: the band thins, breathes, goes half-time or stutters
   // under it, and a bass solo takes the bass's place (moments/bandTreatment.ts). Last, so nothing
@@ -928,6 +992,41 @@ export function composePulseTrack(
   const councilLine = councilCredit(council);
   if (councilLine) creditsParts.unshift(councilLine);
 
+  // Under her voice the lead synth and the soloist lay out: she is the topline.
+  if (vocalPlacements.length) {
+    const sung = (beat: number) => vocalPlacements.some((p) => beat >= p.bar * 4 - 0.01 && beat < (p.bar + p.bars) * 4);
+    for (let i = notes.length - 1; i >= 0; i--) if ((notes[i].seat === 'lead' || notes[i].seat === 'unique') && sung(notes[i].beat)) notes.splice(i, 1);
+    // Make room for her (and her stacks, which sit G3–C5): a producer clears the vocal's lane.
+    //  • guest soloists lay out while she sings (they answer between sections instead)
+    //  • fast stabs/arps in her register thin to the quarter notes; held chords there drop an octave
+    //  • pads under her come down an octave and a little in level
+    //  • percussion off the grid (odd 16ths) softens, and thins by half under verses and the bridge
+    const VOX_LO = 58, VOX_HI = 77;
+    const quietSung = (beat: number) => vocalPlacements.some((p) => p.section !== 'chorus' && beat >= p.bar * 4 && beat < (p.bar + p.bars) * 4);
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      if (!sung(n.beat)) continue;
+      if (n.seat === 'guest') { notes.splice(i, 1); continue; }
+      if (n.seat !== 'harmony' && n.seat !== 'keys' && n.seat !== 'pad') continue;
+      const inLane = n.midi >= VOX_LO && n.midi <= VOX_HI;
+      if (!inLane) continue;
+      const onQuarter = Math.abs(n.beat - Math.round(n.beat)) < 0.02;
+      if (n.seat !== 'pad' && n.len < 0.5 && !onQuarter) { notes.splice(i, 1); continue; }
+      if (n.midi - 12 >= 45) n.midi -= 12;
+      n.vel *= n.seat === 'pad' ? 0.82 : 0.88;
+    }
+    const COLOUR = new Set(['perc', 'rim', 'cowbell', 'shaker', 'tom', 'ghostSnare']);
+    for (let i = hits.length - 1; i >= 0; i--) {
+      const h = hits[i];
+      if (!COLOUR.has(h.drum) || !sung(h.beat)) continue;
+      const step = Math.round(h.beat * 4);
+      if (step % 2 === 1) {
+        if (quietSung(h.beat) && step % 4 === 3) { hits.splice(i, 1); continue; }
+        h.vel *= 0.72;
+      }
+    }
+  }
+
   return {
     seed: plan.seed,
     title: trackTitleFor(plan.seed, plan.isVyraSet),
@@ -961,6 +1060,7 @@ export function composePulseTrack(
     guests: guests.map((g) => ({ id: g.player.id, name: g.player.name, instrument: g.player.instrument, persona: g.persona.name, kind: g.kind, influence: g.influence })),
     feel: { swing16: grammar?.swing ?? style.swing, swing8: feel.swing8 },
     character,
+    vocal: vocalPlacements,
     tasteDay: (!legacy && opts.taste?.day) || null,
     identity: identityReport,
     artist: producer ? { id: producer.id, name: producer.name, approach: producer.approach } : null,

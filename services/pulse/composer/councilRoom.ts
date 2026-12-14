@@ -301,8 +301,9 @@ export const hookTasteOf = (session: CouncilSession): HookTaste | undefined =>
 /** Council bonus for one hook candidate, capped so the critic's clash rules always win. */
 export function hookTasteBonus(t: HookTaste, cand: { form: string; offbeatFrac: number; notesPerBar: number; span: number; clashes: number }): number {
   let b = 0;
-  const riffy = cand.form === 'riff' || cand.form === 'AAAB';
+  const riffy = cand.form === 'riff' || cand.form === 'AAAB' || cand.form === 'dialogue';
   b += centred(t.riff) * (riffy ? 6 : -2);
+  if (cand.form === 'dialogue') b += centred(t.simplicity) * 2.2;
   b += centred(t.offbeat) * (cand.offbeatFrac - 0.4) * 8;
   b += centred(t.simplicity) * -(cand.notesPerBar - 2.5) * 1.5;
   b += centred(t.lyric) * (Math.min(cand.span, 12) / 12 - 0.5) * 8;

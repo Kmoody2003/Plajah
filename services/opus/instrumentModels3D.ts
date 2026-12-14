@@ -153,15 +153,26 @@ export function buildDetailedViolin(mats: InstrumentMaterialPack, geos: SharedIn
     vln.add(peg);
   }
 
-  // 4 gleaming taut steel strings (G, D, A, E)
+  // 4 gleaming taut steel strings (G, D, A, E) — individually gauge-tapered & stored for live vibration!
+  const stringMeshes: THREE.Mesh[] = [];
   for (let s = 0; s < 4; s++) {
     const sx = -0.010 + s * 0.0066;
-    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0009, 0.42, 4), mats.silver);
+    const rad = 0.00125 - s * 0.00014;
+    const str = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.42, 5), mats.silver);
     str.rotation.x = Math.PI * 0.5;
     str.position.set(sx, 0.038, 0.14);
+    str.userData.baseX = sx;
     vln.add(str);
+    stringMeshes.push(str);
   }
+  // Brass fine-tuner screws on ebony tailpiece + ebony nut at pegbox end
+  const nut = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.006, 0.006), mats.ebonyMatte);
+  nut.position.set(0, 0.033, 0.34);
+  const fineTuner = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.008, 6), mats.brass);
+  fineTuner.position.set(0.009, 0.032, -0.068);
+  vln.add(nut, fineTuner);
 
+  vln.userData.strings = stringMeshes;
   vln.scale.setScalar(sc);
   return vln;
 }
@@ -197,17 +208,36 @@ export function buildDetailedCelloOrBass(mats: InstrumentMaterialPack, geos: Sha
 
   for (let p = 0; p < 4; p++) {
     const side = p % 2 === 0 ? -1 : 1;
-    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.006 * sc, 0.009 * sc, 0.065 * sc, 5), mats.ebonyMatte);
+    const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.006 * sc, 0.009 * sc, 0.065 * sc, 6), isBass ? mats.brass : mats.ebonyMatte);
     peg.rotation.z = Math.PI * 0.5;
     peg.position.set(side * 0.04 * sc, 0.62 * sc + p * 0.022 * sc, 0.035 * sc);
     g.add(peg);
+    if (isBass) {
+      // Authentic geared brass tuning plates + clover paddles on upright bass pegbox!
+      const gear = new THREE.Mesh(new THREE.CylinderGeometry(0.012 * sc, 0.012 * sc, 0.008 * sc, 8), mats.brass);
+      gear.rotation.z = Math.PI * 0.5;
+      gear.position.set(side * 0.028 * sc, 0.62 * sc + p * 0.022 * sc, 0.025 * sc);
+      g.add(gear);
+    }
   }
+  // Ebony nut + rubber endpin stop + 4 progressively gauged strings stored for live pluck/bow vibration!
+  const nut = new THREE.Mesh(new THREE.BoxGeometry(0.046 * sc, 0.010 * sc, 0.018 * sc), mats.ebonyMatte);
+  nut.position.set(0, 0.675 * sc, 0.064 * sc);
+  const pinTip = new THREE.Mesh(new THREE.SphereGeometry(0.012 * sc, 8, 6), mats.ebonyMatte);
+  pinTip.position.set(0, -0.68 * sc, 0);
+  g.add(nut, pinTip);
+
+  const stringMeshes: THREE.Mesh[] = [];
   for (let s = 0; s < 4; s++) {
     const sx = (-0.018 + s * 0.012) * sc;
-    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.0014 * sc, 0.0014 * sc, 0.84 * sc, 4), mats.silver);
+    const rad = (0.0020 - s * 0.00024) * sc;
+    const str = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.84 * sc, 5), mats.silver);
     str.position.set(sx, 0.22 * sc, 0.088 * sc);
+    str.userData.baseX = sx;
     g.add(str);
+    stringMeshes.push(str);
   }
+  g.userData.strings = stringMeshes;
   return g;
 }
 
@@ -273,14 +303,34 @@ export function buildDetailedTrumpet(mats: InstrumentMaterialPack, geos: SharedI
   tuningLoop.rotation.y = Math.PI * 0.5;
   tuningLoop.position.set(0, -0.001, 0.23);
 
-  // 3 gleaming piston valve casings with pearl finger buttons
+  // 3 gleaming piston valve casings with individually animating pearl finger buttons & stems!
+  const valveButtons: THREE.Group[] = [];
   for (let v = 0; v < 3; v++) {
+    const vz = 0.01 + v * 0.026;
     const casing = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.095, 10), mats.brass);
-    casing.position.set(0, -0.004, 0.01 + v * 0.026);
-    const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.016, 8), mats.ivory);
-    btn.position.set(0, 0.052, 0.01 + v * 0.026);
-    trp.add(casing, btn);
+    casing.position.set(0, -0.004, vz);
+    const botCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0108, 0.010, 10), mats.silver);
+    botCap.position.set(0, -0.052, vz);
+    const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0108, 0.0108, 0.009, 10), mats.silver);
+    topCap.position.set(0, 0.044, vz);
+    const valvePiston = new THREE.Group();
+    valvePiston.position.set(0, 0.056, vz);
+    valvePiston.userData.baseY = 0.056;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.018, 6), mats.silver);
+    stem.position.y = -0.006;
+    const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0072, 0.007, 10), mats.ivory);
+    btn.position.y = 0.004;
+    valvePiston.add(stem, btn);
+    trp.add(casing, botCap, topCap, valvePiston);
+    valveButtons.push(valvePiston);
   }
+  // 1st-valve thumb saddle, 3rd-valve slide ring & spit valve!
+  const thumbRing = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.0022, 6, 12), mats.brass);
+  thumbRing.position.set(0, 0.042, -0.016);
+  const thirdRing = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0022, 6, 12), mats.brass);
+  thirdRing.position.set(0.018, -0.030, 0.095);
+  const spitKey = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.006, 0.026), mats.silver);
+  spitKey.position.set(0, -0.038, 0.215);
   const mouthpiece = new THREE.Mesh(new THREE.ConeGeometry(0.013, 0.045, 10), mats.silver);
   mouthpiece.rotation.x = Math.PI * 0.5;
   mouthpiece.position.set(0, 0.026, -0.15);
@@ -289,7 +339,8 @@ export function buildDetailedTrumpet(mats: InstrumentMaterialPack, geos: SharedI
   bell.rotation.x = Math.PI * 0.5;
   bell.position.set(0, 0.026, 0.14);
 
-  trp.add(leadpipe, lowerTube, tuningLoop, mouthpiece, bell);
+  trp.add(leadpipe, lowerTube, tuningLoop, thumbRing, thirdRing, spitKey, mouthpiece, bell);
+  trp.userData.valveButtons = valveButtons;
   return trp;
 }
 
@@ -372,11 +423,15 @@ export function buildDetailedFlute(mats: InstrumentMaterialPack): THREE.Group {
   const lipPlate = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.008, 0.018), mats.silver);
   lipPlate.position.set(-0.22, 0.011, 0);
   fl.add(tube, lipPlate);
+  const keyCups: THREE.Mesh[] = [];
   for (let k = 0; k < 11; k++) {
     const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.0075, 0.0075, 0.005, 8), mats.silver);
     cup.position.set(-0.10 + k * 0.036, 0.012, 0);
+    cup.userData.baseY = 0.012;
     fl.add(cup);
+    keyCups.push(cup);
   }
+  fl.userData.keyCups = keyCups;
   return fl;
 }
 
@@ -407,13 +462,21 @@ export function buildDetailedWoodwind(mats: InstrumentMaterialPack, isBassoon: b
   const bellRing = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.0035, 6, 14), mats.silver);
   bellRing.rotation.x = Math.PI * 0.5;
   bellRing.position.set(0, -0.39, 0);
-  ww.add(body, bell, bellRing);
+  const ligature = new THREE.Mesh(new THREE.CylinderGeometry(0.0115, 0.012, 0.022, 10), mats.brass);
+  ligature.position.set(0, 0.30, 0);
+  const reed = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.042, 0.002), mats.spruceLight);
+  reed.position.set(0, 0.31, 0.012);
+  ww.add(body, bell, bellRing, ligature, reed);
+  const keyCups: THREE.Mesh[] = [];
   for (let k = 0; k < 8; k++) {
-    const key = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.005, 7), mats.silver);
+    const key = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.005, 8), mats.silver);
     key.rotation.x = Math.PI * 0.5;
     key.position.set(0, 0.18 - k * 0.056, 0.016);
+    key.userData.baseZ = 0.016;
     ww.add(key);
+    keyCups.push(key);
   }
+  ww.userData.keyCups = keyCups;
   return ww;
 }
 

@@ -103,7 +103,7 @@ export class ClubSinger {
   private async load(): Promise<void> {
     const look = LOOK_BY_ID.get(SINGER_LOOK_ID);
     const av = await createPlaykitMusicianAvatar({
-      rigId: 'conductor', role: 'choir', seated: false, slotIndex: SINGER_LOOK_SLOT, isHero: false,
+      rigId: 'conductor', role: 'choir', seated: false, slotIndex: SINGER_LOOK_SLOT, isHero: true,
       mats: this.mats, instrGeos: this.geos, look,
       outfit: look ? SINGER_OUTFIT(look.outfit.hair, look.outfit.hairColor, look.outfit.brows) : undefined,
     });
@@ -232,11 +232,14 @@ export class ClubSinger {
         const micLocal = this.tmpB.set(-0.02, 0, 0.25 + this.back * STEP_BACK);   // the stand, in her own frame
         const shaftY = poser.pos('head', this.tmpA).y + rootPos.y - 0.42;   // her hand on the stand at chest height
         micLocal.y = shaftY;
-        poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', micLocal.sub(rootPos), POLE_R);
+        micLocal.sub(rootPos);
+        poser.engageClavicle('right', micLocal);
+        poser.ik('rightUpperArm', 'rightLowerArm', 'rightHand', micLocal, POLE_R);
         const lift = 0.06 + f.energy * 0.18 + Math.sin(f.t * 0.9) * 0.03;
         const hip = poser.pos('leftUpperLeg', this.tmpA);   // already in her own (root) frame
-        poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand',
-          hip.set(hip.x + 0.16, hip.y + 0.05 + lift, hip.z + 0.1 + lift * 0.6), POLE_L);
+        hip.set(hip.x + 0.16, hip.y + 0.05 + lift, hip.z + 0.1 + lift * 0.6);
+        poser.engageClavicle('left', hip);
+        poser.ik('leftUpperArm', 'leftLowerArm', 'leftHand', hip, POLE_L);
       }
     }
     av.container.updateMatrixWorld(true);

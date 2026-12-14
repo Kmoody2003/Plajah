@@ -297,3 +297,73 @@ export function timpaniMidiToKettleIndex(midi: number): number {
   if (midi <= 51) return 2; // 26" kettle (C3–Eb3)
   return 3;                 // 23" kettle (E3–A3)
 }
+
+/**
+ * Authentic acoustic Bb trumpet / cornet 3-piston valve fingering (`[v1, v2, v3]`, 1 = pressed, 0 = open).
+ * Derived directly from the Bb harmonic series partials (concert Bb3, F4, Bb4, D5, F5, Ab5, Bb5)
+ * lowered by 0..6 semitones via valve combinations (v2 = -1 st, v1 = -2 st, v1+2 = -3 st, v2+3 = -4 st,
+ * v1+3 = -5 st, v1+2+3 = -6 st).
+ */
+export function trumpetMidiToValves(midi: number): [number, number, number] {
+  const m = Math.round(midi);
+  // Concert pitches of open Bb trumpet partials (written C4 = concert Bb3 = 58)
+  const partials = [58, 65, 70, 74, 77, 80, 82, 86, 89];
+  const COMBO: Record<number, [number, number, number]> = {
+    0: [0, 0, 0],
+    1: [0, 1, 0],
+    2: [1, 0, 0],
+    3: [1, 1, 0],
+    4: [0, 1, 1],
+    5: [1, 0, 1],
+    6: [1, 1, 1],
+  };
+  let bestDrop = 0;
+  let bestScore = 99;
+  for (const p of partials) {
+    const drop = p - m;
+    if (drop >= 0 && drop <= 6 && drop < bestScore) {
+      bestScore = drop;
+      bestDrop = drop;
+    }
+  }
+  return COMBO[bestDrop] ?? [0, 0, 0];
+}
+
+const STRING_TUNINGS: Record<string, readonly number[]> = {
+  bass: [28, 33, 38, 43],       // E1, A1, D2, G2 (Upright & Electric Bass)
+  cello: [36, 43, 50, 57],      // C2, G2, D3, A3
+  viola: [48, 55, 62, 69],      // C3, G3, D4, A4
+  violin: [55, 62, 69, 76],     // G3, D4, A4, E5
+  guitar: [40, 45, 50, 55, 59, 64], // E2, A2, D3, G3, B3, E4
+  banjo: [48, 55, 62, 69],      // Tenor banjo C3, G3, D4, A4
+};
+
+/**
+ * Map a sounding MIDI pitch on any bowed or plucked string instrument onto the exact physical string
+ * index (`0` = lowest string .. `N-1` = highest string) AND physically accurate logarithmic fingerboard
+ * stopping position (`0` = open nut .. `1` = upper register near bridge)!
+ */
+export function stringMidiToStringAndPos(
+  midi: number,
+  rigId: OpusRigId,
+): { stringIndex: number; fingerPos: number } {
+  const family =
+    rigId === 'jzBass' || rigId === 'jzElecBass' || rigId === 'contrabass' ? 'bass'
+      : rigId === 'cello' ? 'cello'
+      : rigId === 'viola' ? 'viola'
+      : rigId === 'jzGuitar' || rigId === 'jzElecGuitar' ? 'guitar'
+      : rigId === 'jzBanjo' ? 'banjo'
+      : 'violin';
+  const opens = STRING_TUNINGS[family]!;
+  const m = Math.round(midi);
+  // Pick the highest open string <= m (keeps left hand in natural low/mid positions before shifting up!)
+  let idx = 0;
+  for (let i = 0; i < opens.length; i++) {
+    if (m >= opens[i]!) idx = i;
+  }
+  const semi = Math.max(0, m - opens[idx]!);
+  // Real equal-temperament string shortening: 1 - 2^(-semi/12), normalized so ~15 semitones spans the board
+  const raw = 1 - Math.pow(2, -semi / 12);
+  const fingerPos = Math.max(0, Math.min(1, raw / 0.58));
+  return { stringIndex: idx, fingerPos };
+}

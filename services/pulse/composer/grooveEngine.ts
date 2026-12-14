@@ -85,9 +85,13 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
     const half = lane.len > 16 ? (barInPhrase % 2) * 16 : 0;
     for (const h of lane.hits) {
       if (h.step < half || h.step >= half + 16) continue;
-      const step = h.step - half;
+      let step = h.step - half;
       if (layer === 'kick' && m === 'thin' && step !== 0 && step !== 8) continue;
       if (layer === 'hats' && m === 'thin' && (lane.voice !== 'hatC' || step % 4 !== 2)) continue;
+      // UK / NY Drill displacement: odd bars push Beat-3 snare (step 8) to Beat 4 (step 12).
+      if (grammar.drillSnare && (lane.voice === 'snare' || lane.voice === 'clap') && barInPhrase % 2 === 1 && step === 8) {
+        step = 12;
+      }
       hits.push({ step, voice: lane.voice, vel: h.vel * (m === 'thin' ? 0.8 : 1) });
     }
   }
@@ -151,6 +155,52 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
         clear(14, ['backbeat']);
         hits.push({ step: 14, voice: bb, vel: 0.62 * (1 + (rnd() - 0.5) * 0.1), pan: -0.08 }, { step: 15, voice: bb, vel: 0.86 * (1 + (rnd() - 0.5) * 0.1), pan: 0.08 });
         break;
+      case 'gospelChops': {
+        // Linear Gospel Chops cascade (R-L-K-R-L-K-K across snare, toms and kick in 16th-triplets!)
+        clear(8, ['backbeat', 'perc', 'hats']);
+        const seq: Array<{ v: PulseDrumVoice; semis?: number; pan?: number; vel: number }> = [
+          { v: 'snare', pan: -0.1, vel: 0.78 }, { v: 'tom', semis: 7, pan: -0.35, vel: 0.82 }, { v: 'kick', vel: 0.86 },
+          { v: 'snare', pan: 0.1, vel: 0.82 }, { v: 'tom', semis: 3, pan: -0.1, vel: 0.85 }, { v: 'tom', semis: -1, pan: 0.2, vel: 0.88 },
+          { v: 'kick', vel: 0.90 }, { v: 'snare', pan: -0.08, vel: 0.88 }, { v: 'tom', semis: -4, pan: 0.45, vel: 0.92 },
+          { v: 'tom', semis: -7, pan: 0.55, vel: 0.94 }, { v: 'kick', vel: 0.96 }, { v: 'snare', pan: 0, vel: 0.98 },
+        ];
+        for (let i = 0; i < seq.length; i++) {
+          const beatOff = 2.0 + (i / 6);
+          if (beatOff >= 3.92) break;
+          const x = seq[i];
+          hits.push({ step: Math.floor(beatOff * 4), exact: beatOff, voice: x.v, vel: x.vel * (0.94 + rnd() * 0.1), semis: x.semis, pan: x.pan });
+        }
+        break;
+      }
+      case 'simmons80s': {
+        // Classic 1984 Simmons hexagonal synth-tom stereo cascade sweeping L -> C -> R!
+        clear(8, ['backbeat', 'perc']);
+        const semis = [9, 7, 4, 1, -2, -5, -7, -10];
+        for (let i = 0; i < 8; i++) {
+          const st = stroke(i, 4, 0.7 + i * 0.04, rnd);
+          hits.push({ step: 8 + i, voice: 'tom', vel: Math.max(0.62, st.vel), semis: semis[i], pan: -0.65 + (i / 7) * 1.3, human: st.human });
+        }
+        break;
+      }
+      case 'prydaSnare': {
+        // Eric Prydz signature phrase-edge punch: clear beats 3.5..4, land one thunderous wide snare/clap on beat 4!
+        clear(12, ['backbeat', 'perc', 'hats']);
+        hits.push(
+          { step: 12, voice: 'snare', vel: 0.96, semis: -2, pan: -0.12 },
+          { step: 12, voice: 'clap', vel: 0.92, pan: 0.12 },
+        );
+        break;
+      }
+      case 'djentPoly': {
+        // Asymmetric 3+3+2+3+2+3 polyrhythmic kick/perc syncopation under a steady 4/4 crash anchor!
+        clear(0, ['kick', 'perc']);
+        for (const s of [0, 3, 6, 8, 11, 13]) {
+          hits.push({ step: s, voice: 'kick', vel: s === 0 || s === 8 ? 0.98 : 0.86 });
+          hits.push({ step: s, voice: 'perc', vel: 0.65, semis: s === 11 ? 3 : 0 });
+        }
+        hits.push({ step: 0, voice: 'crash', vel: 0.72 }, { step: 8, voice: 'crash', vel: 0.76 });
+        break;
+      }
     }
   }
 
@@ -160,9 +210,16 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
   const out: PulseDrumHit[] = [];
   const kicks: number[] = [];
   for (const h of hits) {
-    const pocket = grammar.pocket[h.voice] ?? 0;
-    const anchor = (h.voice === 'kick' || h.voice === 'subKick') && h.step % 4 === 0;
-    const micro = anchor ? 0 : pocket + (rnd() - 0.5) * 0.006;
+    let pocket = grammar.pocket[h.voice] ?? 0;
+    // J Dilla / Soulquarian asymmetric human pocket: straight/slightly early hats rub against
+    // a deep laid-back snare (+0.042 beats) and breathing off-beat kicks (never pulling beat 1 < 0).
+    if (grammar.dillaPocket) {
+      if (h.voice === 'snare' || h.voice === 'clap') pocket += 0.042 + (barInPhrase % 2 === 1 ? 0.012 : 0);
+      else if (h.voice === 'hatC' || h.voice === 'shaker') pocket -= (h.step === 0 ? 0 : 0.010);
+      else if (h.voice === 'kick' && h.step > 0) pocket += (h.step % 4 === 2 ? 0.024 : -0.010);
+    }
+    const anchor = (h.voice === 'kick' || h.voice === 'subKick') && h.step % 4 === 0 && !(grammar.dillaPocket && h.step > 0);
+    const micro = anchor ? 0 : pocket + (rnd() - 0.5) * (grammar.dillaPocket ? 0.014 : 0.006);
     // A stroke's slop never pulls the bar's first stroke into the previous phrase.
     const human = h.human === undefined ? 0 : (h.exact ?? h.step / 4) === 0 ? Math.abs(h.human) : h.human;
     const beat = h.exact !== undefined

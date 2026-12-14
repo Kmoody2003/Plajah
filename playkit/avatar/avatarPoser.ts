@@ -39,6 +39,16 @@ export class ContractPoser {
     this.root.updateMatrixWorld(true);
   }
 
+  /** Reset a single bone back to its bind rest quaternion (used before re-curling fingers after IK overrides). */
+  resetBone(name: string): void {
+    const b = this.bones.get(name);
+    const q = b ? this.rest.get(b) : undefined;
+    if (b && q) {
+      b.quaternion.copy(q);
+      b.updateMatrixWorld(true);
+    }
+  }
+
   /** world rotation of an object expressed in root space */
   private rootQuat(o: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
     o.matrixWorld.decompose(_v, out, _s);
@@ -79,7 +89,37 @@ export class ContractPoser {
     this.pos(child, _b);
     const from = _b.sub(_a).normalize(), to = target.clone().sub(_a).normalize();
     if (from.lengthSq() < 1e-8 || to.lengthSq() < 1e-8) return;
+    const dot = from.dot(to);
+    if (dot < -0.999) {
+      // Nearly antiparallel: pick a stable orthogonal axis instead of an arbitrary 180° flip
+      const axis = Math.abs(from.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
+      axis.cross(from).normalize();
+      this.rotateRoot(b, _q.setFromAxisAngle(axis, Math.PI));
+      return;
+    }
     this.rotateRoot(b, _q.setFromUnitVectors(from, to));
+  }
+
+  /**
+   * Naturally protract and elevate the clavicle (`leftShoulder`/`rightShoulder`) toward an arm IK
+   * target so raising arms forward/up (instruments, conducting, drums) rotates the jacket shoulder
+   * smoothly instead of crushing or tearing the deltoid seam.
+   */
+  engageClavicle(side: 'left' | 'right', target: THREE.Vector3): void {
+    const shName = `${side}Shoulder`;
+    const uaName = `${side}UpperArm`;
+    if (!this.has(shName) || !this.has(uaName)) return;
+    const ua = this.pos(uaName, _a);
+    const dx = target.x - ua.x;
+    const dy = target.y - ua.y;
+    const dz = target.z - ua.z;
+    const sgn = side === 'left' ? 1 : -1;
+    // Slight forward roll when hand reaches in front (+Z) and across centerline
+    const protract = Math.max(-0.08, Math.min(0.22, dz * 0.36 + Math.max(0, -dx * sgn) * 0.25));
+    // Slight shrug elevation when hand reaches near or above shoulder height
+    const elevate = Math.max(-0.06, Math.min(0.18, (dy + 0.12) * 0.30));
+    if (Math.abs(protract) > 1e-3) this.turn(shName, new THREE.Vector3(0, 1, 0), sgn * protract);
+    if (Math.abs(elevate) > 1e-3) this.turn(shName, Z, sgn * elevate);
   }
 
   /** two-bone IK: upper → lower → end reaches `target` (root space), elbow / knee bending toward `pole` */
@@ -88,12 +128,20 @@ export class ContractPoser {
     const s = this.pos(upper), m = this.pos(lower), e = this.pos(end);
     const l1 = s.distanceTo(m), l2 = m.distanceTo(e);
     const d = target.clone().sub(s);
-    const len = Math.max(1e-4, Math.min(l1 + l2 - 1e-4, d.length()));
-    const dir = d.normalize();
+    const minLen = Math.abs(l1 - l2) + 0.015;
+    const maxLen = Math.max(minLen + 0.005, l1 + l2 - 0.004);
+    const len = Math.max(minLen, Math.min(maxLen, d.length()));
+    const dir = d.lengthSq() > 1e-8 ? d.normalize() : new THREE.Vector3(0, -1, 0);
     // elbow/knee: along the reach by the law of cosines, offset toward the pole
     const a = (l1 * l1 - l2 * l2 + len * len) / (2 * len);
     const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
-    const side = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+    const side = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir)));
+    if (side.lengthSq() < 1e-4) {
+      // Pole is nearly collinear with target direction: fall back to stable orthogonal axis (never collapse/flip)
+      const fallback = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 0, -1);
+      side.copy(fallback).sub(dir.clone().multiplyScalar(fallback.dot(dir)));
+    }
+    side.normalize();
     const joint = s.clone().addScaledVector(dir, a).addScaledVector(side, h);
     this.aim(upper, lower, joint);
     this.aim(lower, end, s.clone().addScaledVector(dir, len));

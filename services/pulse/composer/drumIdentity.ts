@@ -35,7 +35,7 @@ const lane = (str: string, voice?: PulseDrumVoice, semis?: number): Step[] => {
 };
 
 /** Closed-hat lanes per family (16 or 32 steps), velocity digits 1–9, x = full. */
-const HAT_LANES: Record<Exclude<HatFamily, 'ride-swing' | 'trap-roll'>, string> = {
+const HAT_LANES: Record<Exclude<HatFamily, 'ride-swing' | 'trap-roll' | 'drill-332' | 'disco-bark'>, string> = {
   offbeat8: '..8...8...8...8.',
   straight16: '7363736373637363',
   gallop: '7.56..567.56..56',
@@ -126,7 +126,7 @@ export function applyDrumIdentity(inp: DrumIdentityInput): void {
         for (const h of hats) drop.add(h);
         for (const st of hatSteps(fam, k, lastOfPhrase)) {
           const beat = st.exact !== undefined ? t0 + st.exact : t0 + swungStepBeat(st.s, swing) + pocket;
-          add.push({ beat: Math.max(t0, beat + (r() - 0.5) * 0.008), drum: 'hatC', vel: clamp(st.v * 0.62 * level * (0.94 + r() * 0.12)), ...(st.semis ? { semis: st.semis } : {}) });
+          add.push({ beat: Math.max(t0, beat + (r() - 0.5) * 0.008), drum: st.voice ?? 'hatC', vel: clamp(st.v * 0.62 * level * (0.94 + r() * 0.12)), ...(st.semis ? { semis: st.semis } : {}) });
         }
       }
 
@@ -209,13 +209,36 @@ function percIn(section: PulseSectionKind, k: number, bars: number, dropNo: numb
   }
 }
 
-interface HatStep { s: number; v: number; exact?: number; semis?: number }
+interface HatStep { s: number; v: number; exact?: number; semis?: number; voice?: PulseDrumVoice }
 
 function hatSteps(fam: HatFamily, k: number, lastOfPhrase: boolean): HatStep[] {
   if (fam === 'triplet') {
     // 8th-note triplets, the first of each beat accented.
     const out: HatStep[] = [];
     for (let i = 0; i < 12; i++) out.push({ s: 0, v: i % 3 === 0 ? 0.8 : 0.48, exact: i / 3 });
+    return out;
+  }
+  if (fam === 'drill-332') {
+    // Authentic UK / NY Drill 3-3-2 syncopated gallop with descending-pitch triplet rolls into Beat 3 & 4!
+    const out: HatStep[] = lane('8..6..7.8..6..7.').map((s) => ({ s: s.s, v: s.v }));
+    if (k % 2 === 1 || lastOfPhrase) {
+      const kept = out.filter((s) => s.s < 12);
+      const per = lastOfPhrase ? 6 : 4;
+      for (let i = 0; i < per; i++) {
+        kept.push({ s: 12, exact: 3 + i / per, v: 0.78 - i * 0.06, semis: -i * 1.2 });
+      }
+      return kept;
+    }
+    return out;
+  }
+  if (fam === 'disco-bark') {
+    // Earl Young Philly Disco hi-hat bark: tight 16th closed strokes with crisp open-hat lifts on every &!
+    const out: HatStep[] = [];
+    for (let s = 0; s < 16; s++) {
+      if (s % 4 === 2) out.push({ s, v: 0.82, voice: 'hatO' });
+      else out.push({ s, v: s % 4 === 0 ? 0.68 : 0.36, voice: 'hatC' });
+    }
+    if (lastOfPhrase) out.push({ s: 14, v: 0.94, voice: 'hatO' });
     return out;
   }
   if (fam === 'trap-roll') {

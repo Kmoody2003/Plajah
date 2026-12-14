@@ -91,6 +91,61 @@ function pattern(style: CompStyle, barInPair: number, nVoices: number): Hit[] {
       const steps: Array<[number, number[]]> = [[0, [top, top - 100]], [3, [mid]], [4, [top]], [6, [mid]], [8, [top, top - 100]], [11, [mid]], [12, [top]], [14, [mid]]];
       return steps.map(([s, v], i) => ({ s, len: 0.24, acc: i % 2 === 0 ? 0.95 : 0.74, v }));
     }
+    case 'funk-chuck':
+      // Nile Rodgers 16th-note "chucking": percussive muted wrist scratches alternating with
+      // crisp upper-triad 7th/9th disco-funk stabs locking around beat 1 and the upbeats!
+      return barInPair === 0
+        ? [
+            { s: 0, len: 0.22, acc: 0.96, v: 'up', strum: 'down' },
+            { s: 2, len: 0.14, acc: 0.45, v: 'up', strum: 'up' },
+            { s: 3, len: 0.14, acc: 0.52, v: 'up', strum: 'down' },
+            { s: 6, len: 0.26, acc: 0.92, v: 'up', strum: 'up' },
+            { s: 9, len: 0.14, acc: 0.48, v: 'up', strum: 'down' },
+            { s: 10, len: 0.24, acc: 0.88, v: 'up', strum: 'up' },
+            { s: 14, len: 0.28, acc: 0.94, v: 'up', strum: 'down' },
+          ]
+        : [
+            { s: 2, len: 0.24, acc: 0.88, v: 'up', strum: 'up' },
+            { s: 4, len: 0.14, acc: 0.50, v: 'up', strum: 'down' },
+            { s: 6, len: 0.28, acc: 0.96, v: 'up', strum: 'up' },
+            { s: 10, len: 0.14, acc: 0.46, v: 'up', strum: 'down' },
+            { s: 12, len: 0.22, acc: 0.84, v: 'up', strum: 'down' },
+            { s: 14, len: 0.34, acc: 0.96, v: 'up', strum: 'up', next: true },
+          ];
+    case 'neo-soul-hammer':
+      // D'Angelo / H.E.R. / SZA Neo-Soul guitar & Rhodes hammer-on: lush rolled shell followed by
+      // an expressive upper-voice extension accent on step 2 & step 10!
+      return [
+        { s: 0, len: 1.45, acc: 0.92, v: 'all', strum: 'down' },
+        { s: 2, len: 0.72, acc: 0.76, v: [n - 1] },
+        { s: 6, len: 0.85, acc: 0.84, v: 'up', strum: 'up' },
+        { s: 10, len: 0.95, acc: 0.86, v: 'all', strum: 'down' },
+        { s: 12, len: 0.55, acc: 0.72, v: [n - 1] },
+        ...(barInPair === 1 ? [{ s: 14, len: 0.9, acc: 0.88, v: 'up' as const, strum: 'down' as const, next: true }] : []),
+      ];
+    case 'disco-octave': {
+      // Giorgio Moroder / Chic / Nu-Disco syncopated low-high octave chord bounce!
+      const top = n - 1;
+      return [
+        { s: 0, len: 0.36, acc: 0.96, v: 'low' },
+        { s: 2, len: 0.32, acc: 0.86, v: 'up' },
+        { s: 4, len: 0.36, acc: 0.92, v: 'low' },
+        { s: 6, len: 0.34, acc: 0.90, v: [top, top + 100] },
+        { s: 8, len: 0.36, acc: 0.96, v: 'low' },
+        { s: 10, len: 0.32, acc: 0.86, v: 'up' },
+        { s: 12, len: 0.36, acc: 0.92, v: 'low' },
+        { s: 14, len: 0.36, acc: 0.94, v: 'up', next: barInPair === 1 },
+      ];
+    }
+    case 'stutter-gate': {
+      // Fred again.. / Stutter House emotional micro-chopped 16th vocal-chord stutter pattern!
+      const shape = barInPair === 0 ? '96.896.8.796.87.' : '968.96.89.68968.';
+      const out: Hit[] = [];
+      for (let i = 0; i < 16; i++) {
+        if (shape[i] !== '.') out.push({ s: i, len: 0.16, acc: Number(shape[i]) / 9, v: i % 4 === 0 ? 'all' : 'up' });
+      }
+      return out;
+    }
     default:
       return [];
   }
@@ -98,8 +153,9 @@ function pattern(style: CompStyle, barInPair: number, nVoices: number): Hit[] {
 
 /** The keys' answer to the harmony seat's part, so the two never double. */
 function keysAnswer(c: CompStyle): CompStyle {
-  if (c === 'broken' || c === 'arp-pattern' || c === 'arp-up16') return 'sustain-swell';
+  if (c === 'broken' || c === 'arp-pattern' || c === 'arp-up16' || c === 'stutter-gate') return 'sustain-swell';
   if (c === 'sustain-swell' || c === 'gate-16' || c === 'gate-trance') return 'broken';
+  if (c === 'funk-chuck' || c === 'disco-octave') return 'two-four-stab';
   return 'charleston';
 }
 

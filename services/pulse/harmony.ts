@@ -397,20 +397,82 @@ export function buildStyleProgressionPool(opts: {
   return pool;
 }
 
-// ── Smooth Voice-Leading & Open Club Voicings ────────────────────────────────
+// ── Smooth Voice-Leading, Jazz Rootless, Quartal & Gospel Voicings ───────────
+
+export type ClubVoicingStyle =
+  | 'smooth'
+  | 'spread'
+  | 'rootless-A'
+  | 'rootless-B'
+  | 'quartal'
+  | 'gospel-drop2';
 
 /**
  * Voice a chord smoothly from `prev` using Chora's `voiceChord` (minimal voice movement),
- * plus optional Drop-2 / open spread voicing (`theory.ts` `buildChord`) for wide supersaws and pads.
+ * or an idiomatic jazz/gospel/modal voicing:
+ *   • `rootless-A`   — Bill Evans Type A (3rd on bottom: 3-5-7-9, roots left to bass)
+ *   • `rootless-B`   — Bill Evans Type B (7th on bottom: 7-9-3-5)
+ *   • `quartal`      — McCoy Tyner / "So What" stacked 4ths + major 3rd on top
+ *   • `gospel-drop2` — open church Drop-2 (bass/10th bottom + close upper-structure triad)
  */
 export function voiceSmoothClubChord(
   chord: ResolvedChord,
   centerMidi: number,
   prev: number[] | undefined,
-  opts: { voices?: number; spread?: boolean; addOctaveTop?: boolean } = {},
+  opts: { voices?: number; spread?: boolean; addOctaveTop?: boolean; voicingStyle?: ClubVoicingStyle } = {},
 ): number[] {
+  const style: ClubVoicingStyle = opts.voicingStyle ?? (opts.spread ? 'spread' : 'smooth');
   const voices = Math.min(opts.voices ?? 4, Math.max(3, chord.pcs.length));
-  if (opts.spread) {
+  const rootNear = (target: number) => {
+    const base = Math.round((target - 6) / 12) * 12 + chord.rootPc;
+    return base < target - 8 ? base + 12 : base > target + 6 ? base - 12 : base;
+  };
+  const isMinor = chord.pcs.includes((chord.rootPc + 3) % 12) && !chord.pcs.includes((chord.rootPc + 4) % 12);
+  const thirdSemi = isMinor ? 3 : 4;
+  const fifthSemi = chord.pcs.includes((chord.rootPc + 6) % 12) ? 6 : chord.pcs.includes((chord.rootPc + 8) % 12) ? 8 : 7;
+  const seventhSemi = chord.pcs.includes((chord.rootPc + 11) % 12) ? 11 : chord.pcs.includes((chord.rootPc + 10) % 12) ? 10 : chord.pcs.includes((chord.rootPc + 9) % 12) ? 9 : 10;
+  const ninthSemi = chord.pcs.includes((chord.rootPc + 1) % 12) ? 1 : chord.pcs.includes((chord.rootPc + 3) % 12) && !isMinor ? 3 : 2;
+
+  if (style === 'rootless-A' || style === 'rootless-B') {
+    // Anchor near centerMidi, keeping voice leading close to previous top note when present.
+    const anchor = prev?.length ? Math.round((prev[0] + prev[prev.length - 1]) / 2) : centerMidi;
+    const r0 = rootNear(anchor - 4);
+    const raw = style === 'rootless-A'
+      ? [r0 + thirdSemi, r0 + fifthSemi, r0 + seventhSemi, r0 + 12 + ninthSemi]
+      : [r0 + seventhSemi - 12, r0 + ninthSemi, r0 + thirdSemi, r0 + fifthSemi];
+    // Shift entire block by octave so its median sits close to anchor.
+    let v = raw.map((m) => m);
+    const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    while (avg(v) < anchor - 6) v = v.map((m) => m + 12);
+    while (avg(v) > anchor + 6) v = v.map((m) => m - 12);
+    const out = v.slice(0, Math.max(3, voices)).sort((a, b) => a - b);
+    if (opts.addOctaveTop && out.length >= 2) out.push(out[0] + 12);
+    return [...new Set(out)].sort((a, b) => a - b);
+  }
+
+  if (style === 'quartal') {
+    // Stacked perfect 4ths + major 3rd on top ("So What" voicing: 0, 5, 10, 15, 19 on minor; 0, 4, 9, 14, 19 on major).
+    const r0 = rootNear(centerMidi - 8);
+    const offsets = isMinor ? [0, 5, 10, 15, 19] : [0, 4, 9, 14, 19];
+    const out = offsets.slice(0, Math.max(4, voices)).map((o) => r0 + o);
+    return [...new Set(out)].sort((a, b) => a - b);
+  }
+
+  if (style === 'gospel-drop2') {
+    // Open church Drop-2: bass/root + 7th/3rd shell low, close upper-structure triad (3rd/5th/9th or 13th) soaring above.
+    const r0 = rootNear(centerMidi - 10);
+    const bassM = placePcInRange(chord.bassPc, Math.max(40, r0 - 4), Math.min(56, r0 + 8));
+    const upper = [
+      bassM + ((chord.rootPc + thirdSemi - (bassM % 12) + 12) % 12) + 12,
+      bassM + ((chord.rootPc + fifthSemi - (bassM % 12) + 12) % 12) + 12,
+      bassM + ((chord.rootPc + seventhSemi - (bassM % 12) + 12) % 12) + 12,
+      bassM + ((chord.rootPc + ninthSemi - (bassM % 12) + 12) % 12) + 24,
+    ].map((m) => (m > centerMidi + 16 ? m - 12 : m < centerMidi - 4 ? m + 12 : m));
+    const merged = [...new Set([bassM, ...upper])].sort((a, b) => a - b);
+    return merged.slice(0, Math.max(4, voices + 1));
+  }
+
+  if (style === 'spread') {
     const rootMidi = Math.round((centerMidi - 6) / 12) * 12 + chord.rootPc;
     const base = buildChord(rootMidi, chord.chordId, 0, true);
     const trimmed = base.slice(0, voices + 1);
@@ -424,6 +486,105 @@ export function voiceSmoothClubChord(
     return [...v, v[0] + 12].sort((a, b) => a - b);
   }
   return v;
+}
+
+/**
+ * Gospel & Jazz passing chord between `cur` and `next`:
+ *   • Whole-step rise (e.g. I → ii, IV → V, bVI → bVII): chromatic passing diminished 7th (#i°7 / #iv°7 = rootless V7b9/next)
+ *   • Half-step drop or dominant approach: tritone substitution (bII13 → target)
+ *   • Otherwise: Gospel 5 chord (IVmaj7/5 = 13sus4 over the dominant of `next`, i.e. smooth warm church pull!)
+ */
+export function gospelPassingChord(cur: ResolvedChord, next: ResolvedChord, keyPc: number): ResolvedChord {
+  const step = ((next.rootPc - cur.rootPc) % 12 + 12) % 12;
+  if (step === 2 || step === 1) {
+    // Chromatic rising passing diminished 7th one semitone below `next` (e.g. F → F#°7 → G or C/G)
+    const dimRoot = (next.rootPc + 11) % 12;
+    const pcs = [0, 3, 6, 9].map((iv) => (dimRoot + iv) % 12);
+    return {
+      rootPc: dimRoot,
+      bassPc: dimRoot,
+      chordId: 'dim7',
+      pcs,
+      symbol: `${pcName(dimRoot)}dim7`,
+      roman: `${pcName(dimRoot)}°7`,
+      tension: 0.9,
+    };
+  }
+  if (step === 10 || step === 11 || step === 5) {
+    // Tritone substitution: dominant 9 one semitone above `next` (smooth chromatic descending bass!)
+    const subRoot = (next.rootPc + 1) % 12;
+    const pcs = [0, 4, 7, 10, 2].map((iv) => (subRoot + iv) % 12);
+    return {
+      rootPc: subRoot,
+      bassPc: subRoot,
+      chordId: 'dom9',
+      pcs,
+      symbol: `${pcName(subRoot)}9`,
+      roman: `subV9`,
+      tension: 0.88,
+    };
+  }
+  // Gospel 5 chord (13sus4 = IVmaj7 over V of `next`)
+  const domRoot = (next.rootPc + 7) % 12;
+  const pcs = [0, 5, 7, 10, 2, 9].map((iv) => (domRoot + iv) % 12);
+  void keyPc;
+  return {
+    rootPc: domRoot,
+    bassPc: domRoot,
+    chordId: '13sus4',
+    pcs,
+    symbol: `${pcName(domRoot)}13sus4`,
+    roman: `V13sus`,
+    tension: 0.82,
+  };
+}
+
+/**
+ * 3-part SAT Gospel close-harmony choir voicing (Soprano, Alto, Tenor) stacked in upper-structure
+ * close position (roots belong to bass/B3 pedals, so the choir rings on 3rd/5th/7th/9th!).
+ */
+export function voiceGospelChoirSAT(chord: ResolvedChord, centerMidi = 69, prevTop?: number): number[] {
+  const hasMin3 = chord.pcs.includes((chord.rootPc + 3) % 12);
+  const hasMaj3 = chord.pcs.includes((chord.rootPc + 4) % 12);
+  const hasMaj7 = chord.pcs.includes((chord.rootPc + 11) % 12);
+  const hasMin7 = chord.pcs.includes((chord.rootPc + 10) % 12);
+  // Kirk Franklin / Richard Smallwood SAT close-position upper-structure triads (span 7..9 st!):
+  //   • minor7/9  -> relative major triad (b3, 5, b7), e.g. F-A-C over Dm9
+  //   • maj7/maj9 -> iii minor triad (3, 5, 7), e.g. E-G-B over Cmaj9
+  //   • dom7/dom9 -> v minor triad (5, b7, 9), e.g. G-Bb-D over C9
+  //   • plain triad -> (1, 3, 5) close triad
+  const rawPcs = hasMin3 && !hasMaj3
+    ? [(chord.rootPc + 3) % 12, (chord.rootPc + 7) % 12, (chord.rootPc + 10) % 12]
+    : hasMaj7
+      ? [(chord.rootPc + 4) % 12, (chord.rootPc + 7) % 12, (chord.rootPc + 11) % 12]
+      : hasMin7
+        ? [(chord.rootPc + 7) % 12, (chord.rootPc + 10) % 12, (chord.rootPc + 2) % 12]
+        : [chord.rootPc, (chord.rootPc + (hasMin3 ? 3 : 4)) % 12, (chord.rootPc + 7) % 12];
+  // Build all 3 close inversions near centerMidi and pick the one whose soprano stays smoothest.
+  const targetTop = prevTop ?? centerMidi + 4;
+  let best: number[] = [];
+  let bestDist = Infinity;
+  for (let inv = 0; inv < 3; inv++) {
+    const ordered = [rawPcs[inv], rawPcs[(inv + 1) % 3], rawPcs[(inv + 2) % 3]];
+    const first = placePcInRange(ordered[0], centerMidi - 7, centerMidi + 4);
+    const notes = [first];
+    for (let i = 1; i < 3; i++) {
+      let m = notes[i - 1] + (((ordered[i] - (notes[i - 1] % 12)) + 12) % 12);
+      if (m === notes[i - 1]) m += 12;
+      notes.push(m);
+    }
+    const d = Math.abs(notes[2] - targetTop);
+    if (d < bestDist) { bestDist = d; best = notes; }
+  }
+  return best;
+}
+
+/** Blue-3rd grace note MIDI (1 semitone below major 3rd) for authentic Gospel/Soul piano flicks. */
+export function gospelBlueGrace(chord: ResolvedChord, voicing: number[]): number | null {
+  const maj3Pc = (chord.rootPc + 4) % 12;
+  if (!chord.pcs.includes(maj3Pc)) return null;
+  const hit = voicing.find((m) => ((m % 12) + 12) % 12 === maj3Pc && m >= 58);
+  return hit !== undefined ? hit - 1 : null;
 }
 
 /**

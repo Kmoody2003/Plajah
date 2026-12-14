@@ -4,7 +4,8 @@
 // whitecaps, and rain adds ripple rings. Fog and the map-edge fade match the rest of the scene.
 import * as THREE from 'three';
 import type { Atmosphere } from './atmosphere';
-import { createApexWaterTslMaterial, type ApexWaterTslHandle } from './tsl/worldTsl';
+import { createApexWaterTslMaterial, type ApexWaterTslHandle, type ApexWaterSwell } from './tsl/worldTsl';
+import { radialGrid } from '../../../playkit/water/waves';
 import { isRegionWebGpuActive } from './tsl/webgpuRuntime';
 
 const FLOW_URL = '/games/apex/region/water_flow.png';
@@ -186,7 +187,10 @@ export class WaterSurface {
   private mat: THREE.ShaderMaterial | null = null;
   private tslWater: ApexWaterTslHandle | null = null;
   private t = 0;
-  constructor(scene: THREE.Scene, rw: number, rh: number, ext: number, edge: THREE.Vector2, x0: number, z0: number, atmosphere?: Atmosphere | null, carvedHeightAt?: (x: number, z: number) => number) {
+  /** the swell's grid follows the camera (WebGPU with waves only); null: the flat plane */
+  private swell: Omit<ApexWaterSwell, 'clip'> | null = null;
+  constructor(scene: THREE.Scene, rw: number, rh: number, ext: number, edge: THREE.Vector2, x0: number, z0: number, atmosphere?: Atmosphere | null, carvedHeightAt?: (x: number, z: number) => number,
+    swell?: Omit<ApexWaterSwell, 'clip'>) {
     const blank = new THREE.DataTexture(new Uint8Array([128, 128, 255, 0]), 1, 1); blank.needsUpdate = true;
     const carveTex = (() => {
       if (!carvedHeightAt) {
@@ -217,8 +221,12 @@ export class WaterSurface {
       return ct;
     })();
     let meshMat: THREE.Material;
+    // the old plane's footprint: the swell's grid is a disc, clipped to it
+    const pw = rw + ext * 1.6, ph = rh + ext * 1.6, pcx = x0 + rw * 0.5 - ext * 0.35, pcz = z0 + rh * 0.5 - ext * 0.25;
+    const waves = isRegionWebGpuActive() && swell ? swell : null;
     if (isRegionWebGpuActive()) {
       this.tslWater = createApexWaterTslMaterial({
+        swell: waves ? { ...waves, clip: new THREE.Vector4(pcx - pw / 2, pcz - ph / 2, pcx + pw / 2, pcz + ph / 2) } : undefined,
         normalTex: normalTexture(),
         flowTex: blank,
         carveTex,
@@ -241,9 +249,12 @@ export class WaterSurface {
       meshMat = this.mat;
     }
     // Cover the entire region plus a wide ocean apron west, north and south so coastal highways never see a straight water cutoff seam
-    const g = new THREE.PlaneGeometry(rw + ext * 1.6, rh + ext * 1.6); g.rotateX(-Math.PI / 2);
+    // (with the swell: Era Clash's radial grid, fine under the camera and coarse at the horizon, following the camera)
+    const g = waves ? radialGrid(Math.hypot(pw, ph), 150, 160) : new THREE.PlaneGeometry(pw, ph);
+    if (!waves) g.rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(g, meshMat);
-    this.mesh.position.set(x0 + rw * 0.5 - ext * 0.35, -0.3, z0 + rh * 0.5 - ext * 0.25);
+    this.mesh.position.set(pcx, -0.3, pcz);
+    if (waves) { this.swell = waves; this.mesh.frustumCulled = false; this.follow(pcx, pcz); }
     this.mesh.renderOrder = 2;
     scene.add(this.mesh);
     new THREE.TextureLoader().load(FLOW_URL, (t) => {
@@ -252,6 +263,13 @@ export class WaterSurface {
       if (this.tslWater) this.tslWater.setFlowTexture(t);
       else if (this.mat) this.mat.uniforms.tFlow.value = t;
     });
+  }
+  /** the swell's grid follows the camera, snapped so its rings never crawl over the waves */
+  follow(x: number, z: number): void {
+    if (!this.swell) return;
+    const s = 4, sx = Math.round(x / s) * s, sz = Math.round(z / s) * s;
+    this.mesh.position.set(sx, this.mesh.position.y, sz);
+    (this.swell.origin.value as THREE.Vector3).set(sx, this.mesh.position.y, sz);
   }
   setSky(tex: THREE.Texture | null): void {
     if (!tex) return;

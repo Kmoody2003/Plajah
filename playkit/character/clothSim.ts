@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu';
 import type { CapsuleSpec } from './springBones';
+import { findContractAwareBone } from '../avatar/rigMaps';
 
 export interface ClothSimSpec {
   name: string;
@@ -163,7 +164,7 @@ export class ClothSim {
     }
 
     for (const c of capsules) {
-      const bone = bones.get(c.bone);
+      const bone = findContractAwareBone(bones, c.bone);
       if (bone) this.capsules.push({ bone, a: new THREE.Vector3(...c.a), b: new THREE.Vector3(...c.b), r: c.r, wa: new THREE.Vector3(), wb: new THREE.Vector3() });
     }
   }

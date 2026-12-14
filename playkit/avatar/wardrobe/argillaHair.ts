@@ -101,11 +101,14 @@ function cardGuides(map: BodyMap, style: HairStyle, scalp: Scalp, snap: (p: V3, 
     const a = k * 2.39996 + rand() * 0.3;                       // golden-angle spiral of roots
     const front = Math.cos(a);
     if (front > 0.6 && !o.bangs) continue;                      // keep the face clear
+    const back = o.from === 'back';                             // half-up: grown from behind the ears, the front is swept up (or painted)
+    if (back && front > 0.42) continue;
     const e0 = 0.35 + (Math.PI / 2 - 0.4) * Math.sqrt((k + 0.5) / count);
     const layer = 0.004 + 0.006 * (1 - (k + 0.5) / count);      // later (lower) roots lie under earlier ones
     // where the hair leaves the head: below the ears at the sides, at the nape behind; sweep back from the face
     const eHang = -0.35 - 0.25 * Math.max(0, -front);
-    const aHang = front > 0 ? a + Math.sign(Math.sin(a) || 1) * 0.35 * front : a;
+    let aHang = front > 0 ? a + Math.sign(Math.sin(a) || 1) * 0.35 * front : a;
+    if (back) { const an = Math.atan2(Math.sin(a), Math.cos(a)); aHang = a + ((an >= 0 ? Math.PI : -Math.PI) - an) * 0.16; }   // it falls behind the shoulders
     const points: V3[] = [], facing: V3[] = [], bones: string[] = [];
     const push = (p: V3) => {
       const n = [p[0] - scalp.centre[0], p[1] - scalp.centre[1], p[2] - scalp.centre[2]];

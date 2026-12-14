@@ -3,7 +3,8 @@
 // Intel's XeSS isn't reachable from the browser; FSR1 is the vendor-neutral equivalent
 // that runs well on Arc iGPUs.
 import * as THREE from 'three/webgpu';
-import { pass, rtt, mrt, output, normalView, metalness, roughness, velocity, vec2, vec3, vec4, float, max, mix, dot, directionToColor, colorToDirection, sample, renderOutput, texture3D, uniform, screenUV, smoothstep } from 'three/tsl';
+import { pass, rtt, mrt, output, normalView, metalness, roughness, velocity, vec2, vec3, vec4, float, max, mix, dot, directionToColor, colorToDirection, sample, renderOutput, texture3D, uniform, screenUV, smoothstep,
+  Fn, abs, cross, normalize, ivec2, textureLoad, textureSize, getViewPosition } from 'three/tsl';
 import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -45,6 +46,31 @@ const lutAmount = uniform(0);
 export function setLut(tex: THREE.Data3DTexture | null, amount: number) {
   lutTex.value = tex ?? identity;
   lutAmount.value = tex ? amount : 0;
+}
+
+/**
+ * three's getNormalFromDepth (PostProcessingUtils.js), reading only the red channel: for GTAO when the MSAA depth has
+ * been resolved into a float colour target, whose texels are vec4. Same edge-aware view-space normals otherwise.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalFromResolvedDepth(depthTexture: THREE.Texture, projInv: any) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (uvIn: any): any => Fn(() => {
+    const size = textureSize(textureLoad(depthTexture));
+    const p = ivec2(uvIn.mul(size)).toVar();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const at = (o: any) => textureLoad(depthTexture, o).r.toVar();
+    const c0 = at(p);
+    const l2 = at(p.sub(ivec2(2, 0))), l1 = at(p.sub(ivec2(1, 0))), r1 = at(p.add(ivec2(1, 0))), r2 = at(p.add(ivec2(2, 0)));
+    const b2 = at(p.add(ivec2(0, 2))), b1 = at(p.add(ivec2(0, 1))), t1 = at(p.sub(ivec2(0, 1))), t2 = at(p.sub(ivec2(0, 2)));
+    const dl = abs(float(2).mul(l1).sub(l2).sub(c0)), dr = abs(float(2).mul(r1).sub(r2).sub(c0));
+    const db = abs(float(2).mul(b1).sub(b2).sub(c0)), dt = abs(float(2).mul(t1).sub(t2).sub(c0));
+    const ce = getViewPosition(uvIn, c0, projInv).toVar();
+    const dx = vec2(float(1).div(size.x), 0), dy = vec2(0, float(1).div(size.y));
+    const dpdx = dl.lessThan(dr).select(ce.sub(getViewPosition(uvIn.sub(dx), l1, projInv)), ce.negate().add(getViewPosition(uvIn.add(dx), r1, projInv)));
+    const dpdy = db.lessThan(dt).select(ce.sub(getViewPosition(uvIn.add(dy), b1, projInv)), ce.negate().add(getViewPosition(uvIn.sub(dy), t1, projInv)));
+    return normalize(cross(dpdx, dpdy));
+  })();
 }
 
 /**
@@ -122,6 +148,11 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
   let aoNode: ReturnType<typeof ao> | null = null;
   if (q.ao) {
     aoNode = ao(resolvedDepth as never, null as never, camera);   // no normal target: GTAO rebuilds normals from depth
+    // With MSAA the depth is resolved into a float colour target (vec4 texels), and three's getNormalFromDepth
+    // feeds whole texels to getViewPosition — `vec3(uv, vec4)` overflows (the "Length of 'vec3()' data" error).
+    // Rebuild the same normals here from the red channel only, which is what the truncated shader read anyway.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (resolvedDepth !== depthTex) (aoNode as any).normalNode = sample(normalFromResolvedDepth((resolvedDepth as any).value, uniform(camera.projectionMatrixInverse)) as never);
     aoNode.resolutionScale = 0.5;
     aoNode.samples.value = 10;
     aoNode.radius.value = 1.05;

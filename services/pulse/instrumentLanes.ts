@@ -8,11 +8,12 @@
 // a synth's cutoff. The lane is read relative to the preset: 0.85 = the preset as designed, lower
 // closes it, the top of a build opens it past the preset. Builds also widen the unison stack.
 import type { Instrument } from '../melos/beats/engine/InstrumentHost';
+import { CL } from '../melos/instruments/clavis/params';
 import { P as ONDA_P, F as ONDA_F, flt as ondaFlt } from '../melos/instruments/onda/params';
 import { VOLTA } from '../melos/instruments/volta/params';
 import type { PulseSeatId } from './algorithms';
 import type { SeatRecipe } from './styles';
-import { autoValueAt, type PulseTrack } from './trackGenerator';
+import { autoValueAt, sectionAt, type PulseTrack } from './trackGenerator';
 
 /** Lane value at which the preset plays exactly as designed. */
 export const LANE_NEUTRAL = 0.85;
@@ -57,6 +58,8 @@ export function buildProgressAt(track: PulseTrack, beat: number): number {
 /**
  * Schedule the seat's automation lanes into the instrument for beats [b0, b1). Returns true when
  * the engine took the cutoff lane (the stem's post-render filter should then stay static).
+ * Also drives real Hammond B3 Leslie Slow/Fast (`CL.ROTARY_FAST`) and expression pedal (`CL.SWELL`)
+ * on CLAVIS B3 seats during Gospel breakdowns, builds, and climaxes!
  */
 export function scheduleInstrumentLanes(opts: {
   inst: Instrument;
@@ -68,6 +71,34 @@ export function scheduleInstrumentLanes(opts: {
   frameAt: (beat: number) => number;
 }): boolean {
   const { inst, track, seatId, recipe, b0, b1, frameAt } = opts;
+
+  // Hammond B3 Organ (CLAVIS b3-*): automate real Leslie Slow (Chorale) <-> Fast (Tremolo)
+  // and foot-pedal expression swell (`CL.SWELL`) across phrases, builds, and Gospel climaxes!
+  if (recipe.engine === 'clavis' && /^b3-/.test(recipe.preset)) {
+    const step = 0.5;
+    let lastFast = -1;
+    let lastSwell = -1;
+    for (let b = b0; b < b1 + 1e-6; b += step) {
+      const sec = sectionAt(track, b);
+      const driveLane = autoValueAt(track, seatId, 'drive', b, -1);
+      const isClimax =
+        driveLane >= 0.72 ||
+        (sec.span.section === 'build' && sec.progress01 >= 0.5) ||
+        (sec.span.section === 'drop' && sec.progress01 >= 0.5) ||
+        (sec.span.section === 'breakdown' && track.identity?.breakdown === 'gospel' && sec.progress01 >= 0.5);
+      const fast = isClimax ? 1 : 0;
+      const baseSwell = driveLane >= 0 ? 0.55 + driveLane * 0.42 : 0.62 + sec.energy * 0.34;
+      // Gentle breathing expression-pedal swell inside each 2-bar cycle
+      const breath = 0.05 * Math.sin(((b % 8) / 8) * Math.PI);
+      const swell = Math.max(0.45, Math.min(0.99, baseSwell + breath));
+      const entries: Array<[number, number]> = [];
+      if (fast !== lastFast) { entries.push([CL.ROTARY_ON, 1], [CL.ROTARY_FAST, fast]); lastFast = fast; }
+      if (Math.abs(swell - lastSwell) >= 0.015) { entries.push([CL.SWELL, swell]); lastSwell = swell; }
+      if (entries.length) inst.paramsAt(Math.max(0, frameAt(b)), entries);
+    }
+    return false;
+  }
+
   const ids = cutoffParamsFor(recipe.engine);
   if (!ids.length) return false;
   const bases = ids.map((id) => inst.paramValue(id));

@@ -51,6 +51,7 @@ function serializeOpusScore(score: OpusScore): SerializedOpusScore {
     events: score.events,
     groove: score.groove,
     hornFeel: score.hornFeel,
+    performance: score.performance,
   };
 }
 

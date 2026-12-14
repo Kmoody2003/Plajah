@@ -97,6 +97,7 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'deep-house', weight: 3 },
       { id: 'tokyo-deep', weight: 2 },
       { id: 'melodic-techno', weight: 3 },
+      { id: 'stutter-house', weight: 2 },
       { id: 'trance', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
       { id: 'afrobeats', weight: 1 },
@@ -113,6 +114,8 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'piano-house', weight: 3 },
       { id: 'latin-house', weight: 3 },
       { id: 'uk-garage', weight: 2 },
+      { id: 'stutter-house', weight: 2 },
+      { id: 'jersey-club', weight: 1 },
       { id: 'deep-house', weight: 2 },
       { id: 'future-bass', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
@@ -151,6 +154,9 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'tech-house', weight: 2 },
       { id: 'uk-grime', weight: 2 },
       { id: 'liquid-dnb', weight: 2 },
+      { id: 'jungle', weight: 2 },
+      { id: 'neurofunk', weight: 2 },
+      { id: 'jersey-club', weight: 2 },
       { id: 'trap-festival', weight: 2 },
       { id: 'riddim', weight: 2 },
       { id: 'glitchcore', weight: 2 },
@@ -174,6 +180,7 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'latin-house', weight: 2 },
       { id: 'piano-house', weight: 2 },
       { id: 'melodic-techno', weight: 3 },
+      { id: 'stutter-house', weight: 2 },
       { id: 'trance', weight: 2 },
       { id: 'future-bass', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
@@ -191,6 +198,9 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'chicago-acid', weight: 2 },
       { id: 'brazilian-bass', weight: 2 },
       { id: 'peak-techno', weight: 3 },
+      { id: 'hard-techno', weight: 2 },
+      { id: 'psytrance', weight: 2 },
+      { id: 'neurofunk', weight: 2 },
       { id: 'tech-house', weight: 2 },
       { id: 'riddim', weight: 2 },
       { id: 'uk-grime', weight: 2 },
@@ -264,6 +274,10 @@ export interface TrackPlan {
   chapter?: string;
   /** The artist whose record this is (composer/producers.ts), booked by the booth for the role. */
   producer?: string;
+  /** Which sound palette of the style's preset vault this song plays (0 = the flagship ensemble).
+   *  Counts up per style through the hour and across hours, so a style's songs rotate patches
+   *  instead of drawing them by chance (the same pad was landing 4× an hour). */
+  palette?: number;
 }
 
 export interface PlannedSet {
@@ -475,6 +489,7 @@ export function planSet(ms: number): PlannedSet {
       chapter: chapterAt(booth, cursorSec / 3600).name,
       // Many artists, one journey: booked for the song's job, never one of the last three.
       producer: bookProducer(role, tracks.map((t) => t.producer ?? ''), trackSeed, chosenStyleId).id,
+      palette: Math.floor(hourStartMs / 3_600_000) * 3 + tracks.filter((t) => t.styleId === chosenStyleId).length,
     });
 
     cursorSec += durSec;

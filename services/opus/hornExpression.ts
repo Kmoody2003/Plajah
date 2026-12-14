@@ -270,5 +270,11 @@ export const JAZZ_HORN_FEEL: Record<string, HornFeel> = {
   // bebop: nearly straight tone; vibrato only at the tail of a long note
   bebop: { vibCents: 12, vibRateHz: 5.8, vibDelaySec: 0.42, terminal: 0.8, scoopChance: 0.12, scoopCents: 40, fallChance: 0.1, doitChance: 0, swellDb: 2.2, wobbleDb: 0.45 },
   cool: { vibCents: 9, vibRateHz: 5.2, vibDelaySec: 0.55, terminal: 0.85, scoopChance: 0.1, scoopCents: 35, fallChance: 0.06, doitChance: 0, swellDb: 3, wobbleDb: 0.5 },
+  'hard-bop': { vibCents: 16, vibRateHz: 5.6, vibDelaySec: 0.34, terminal: 0.55, scoopChance: 0.28, scoopCents: 55, fallChance: 0.18, doitChance: 0.04, swellDb: 3.5, wobbleDb: 0.6 },
+  modal: { vibCents: 11, vibRateHz: 5.3, vibDelaySec: 0.48, terminal: 0.78, scoopChance: 0.18, scoopCents: 45, fallChance: 0.08, doitChance: 0, swellDb: 3.8, wobbleDb: 0.5 },
+  bossa: { vibCents: 8, vibRateHz: 4.9, vibDelaySec: 0.6, terminal: 0.9, scoopChance: 0.08, scoopCents: 28, fallChance: 0.04, doitChance: 0, swellDb: 2.8, wobbleDb: 0.35 },
+  spiritual: { vibCents: 22, vibRateHz: 5.9, vibDelaySec: 0.28, terminal: 0.45, scoopChance: 0.32, scoopCents: 70, fallChance: 0.16, doitChance: 0.06, swellDb: 4.6, wobbleDb: 0.75 },
+  fusion: { vibCents: 14, vibRateHz: 5.8, vibDelaySec: 0.36, terminal: 0.6, scoopChance: 0.22, scoopCents: 50, fallChance: 0.2, doitChance: 0.06, swellDb: 3.2, wobbleDb: 0.45 },
+  'modern-jazz': { vibCents: 15, vibRateHz: 5.2, vibDelaySec: 0.42, terminal: 0.65, scoopChance: 0.26, scoopCents: 48, fallChance: 0.12, doitChance: 0.02, swellDb: 3.8, wobbleDb: 0.5 },
   'after-hours': { vibCents: 20, vibRateHz: 5.1, vibDelaySec: 0.4, terminal: 0.45, scoopChance: 0.2, scoopCents: 45, fallChance: 0.08, doitChance: 0, swellDb: 4, wobbleDb: 0.55 },
 };

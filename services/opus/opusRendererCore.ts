@@ -31,6 +31,8 @@ import { LY } from '../melos/instruments/lyra/params';
 import { pickTake, MAX_SAMPLE_SLOTS, type SampledChair, type SampledChairs } from './sampledChairs';
 import { AR, AU, CN, MT, orchestraNoteExpressionParams, type OrchestraFamily } from '../melos/instruments/orchestra/params';
 import { CL } from '../melos/instruments/clavis/params';
+import { appendBlueLanternMicParams } from '../jazz/micChain';
+import { evaluatePerformanceAt, type VirtualBandPerformance } from '../jazz/virtualBandDirector';
 import type {
   AcousticVenueId,
   OpusArticulation,
@@ -50,6 +52,7 @@ export interface SerializedOpusScore {
   /** Steady time (8.9 jazz): no conductor rubato or jitter; see `OpusScore.groove`. */
   groove?: boolean;
   hornFeel?: import('./hornExpression').HornFeel;
+  performance?: VirtualBandPerformance;
 }
 
 export interface OpusRenderedChunk {
@@ -173,15 +176,17 @@ function acousticProfileForChair(id: OpusRigId): ChairAcousticProfile {
       return { bodyHz: 320, bodyQ: 0.80, bodyDb: 2.0, tameHz: 2800, tameQ: 1.1, tameDb: -1.6, lpMinHz: 3800, lpMaxHz: 6200, lpQ: 0.70, breathDepth: 0.22 };
     case 'cello':
     case 'contrabass':
-      return { bodyHz: 180, bodyQ: 0.80, bodyDb: 1.8, tameHz: 1100, tameQ: 1.1, tameDb: -1.2, lpMinHz: 6400, lpMaxHz: 9400, lpQ: 0.68, breathDepth: 0.22 };
+      return { bodyHz: 175, bodyQ: 0.78, bodyDb: 1.8, tameHz: 2800, tameQ: 1.15, tameDb: -2.2, lpMinHz: 3600, lpMaxHz: 6000, lpQ: 0.68, breathDepth: 0.24 };
+    case 'viola':
+      return { bodyHz: 230, bodyQ: 0.78, bodyDb: 1.7, tameHz: 3400, tameQ: 1.15, tameDb: -2.2, lpMinHz: 4400, lpMaxHz: 7000, lpQ: 0.68, breathDepth: 0.24 };
     case 'violin1':
     case 'violin2':
-    case 'viola':
     case 'stringQuartet':
     case 'stringOrchestra':
     case 'spiccato':
     case 'pizzicato':
-      return { bodyHz: 260, bodyQ: 0.80, bodyDb: 1.6, tameHz: 2400, tameQ: 1.2, tameDb: -1.4, lpMinHz: 7200, lpMaxHz: 10400, lpQ: 0.68, breathDepth: 0.22 };
+      // Preserve the Stradivari 2.4 kHz bridge-hill singing formant; tame upper bow-hair edge (~4.2 kHz)!
+      return { bodyHz: 285, bodyQ: 0.78, bodyDb: 1.6, tameHz: 4200, tameQ: 1.15, tameDb: -2.4, lpMinHz: 5200, lpMaxHz: 8200, lpQ: 0.68, breathDepth: 0.24 };
     case 'piccolo':
     case 'flute':
       return { bodyHz: 620, bodyQ: 0.85, bodyDb: 1.6, tameHz: 3600, tameQ: 1.2, tameDb: -1.6, lpMinHz: 6400, lpMaxHz: 8800, lpQ: 0.70, breathDepth: 0.16 };
@@ -242,6 +247,10 @@ interface ActiveChair {
   eqBody: StereoBiquad;
   eqTame: StereoBiquad;
   eqRadLp: StereoBiquad;
+  /** Blue Lantern studio microphone capsule gain trim (1.0 for Opus classical). */
+  micGainTrim: number;
+  /** Gentle vintage tube/ribbon mic preamp silk drive (0 for Opus classical). */
+  preampDrive: number;
   breathGain: number;
   /** Struck percussion only: level of the latest stroke (the SOMA/METALLON engines move only
    *  ~5 dB between pp and ff, a real timpani 25-35 dB). 1 = mf. */
@@ -263,6 +272,19 @@ interface ActiveChair {
   kit?: ChairKit;
   /** Breathing horn: the notes it is moving now, and the breath level it last played at. */
   horn?: { voices: Array<{ vid: number; shape: HornNoteShape }>; db: number };
+  /** Human ARCO bow-arm state: tracks active note messa di voce bloom, sound-point drift & leap lean. */
+  arcoBow?: {
+    noteStart: number;
+    noteHold: number;
+    noteMidi: number;
+    prevMidi: number;
+    activeVid: number;
+    scoopCents: number;
+    scoopSec: number;
+    baseBowPos: number;
+    lastBowPos: number;
+    smoothDyn: number;
+  };
   pedalCursor: number;
 }
 
@@ -414,9 +436,21 @@ function prepareExpressiveScore(score: SerializedOpusScore, chamberMode: boolean
     const isPerc = OPUS_RIGS[engineRig].section === 'Percussion';
     // Groove scores (8.9 jazz) keep strict time: their swing and pocket are already in the notes.
     const rubato = score.groove ? 0 : conductorRubatoSec(src.at, score.seed, rubatoStrength);
+    // Virtual Musician + MD live feedback-loop micro-pocket & per-playthrough organic breath!
+    const perfSample = score.performance
+      ? evaluatePerformanceAt(score.performance, src.rig, src.at, score.durationSec, src.role)
+      : null;
+    const perfSeed = score.performance
+      ? ((score.seed ^ Math.imul(score.performance.performanceSalt, 0x9e3779b1)) >>> 0)
+      : score.seed;
+    const perfJitter = score.performance
+      ? (hashUnit(perfSeed, i * 3 + 7) - 0.5) * (isPerc ? 0.0024 : 0.0044)
+      : 0;
+    const perfTiming = perfSample ? perfSample.timingShiftSec + perfJitter : 0;
+    const perfVel = perfSample ? (0.55 + 0.45 * perfSample.dynScale) : 1.0;
     // Natural human micro-breath (±2.4 ms subtle organic desk feel — warm, never robotic!)
-    const tJitter = isPerc || score.groove ? 0 : (hashUnit(score.seed, i * 2) - 0.5) * 0.0048;
-    const vJitter = 1 + (hashUnit(score.seed, i * 2 + 1) - 0.5) * 0.06;
+    const tJitter = isPerc || score.groove ? perfTiming : (hashUnit(score.seed, i * 2) - 0.5) * 0.0048;
+    const vJitter = (1 + (hashUnit(perfSeed, i * 2 + 1) - 0.5) * 0.06) * perfVel;
 
     // Conductor role-aware orchestral balancing: melody sings effortlessly, inner voices glow warmly,
     // and brass sits inside its noble golden linear headroom!
@@ -765,9 +799,13 @@ export class OpusRendererCore {
     this.hall = new ChamberAcousticsEngine({
       sampleRate,
       venue: opts.venue ?? score.venue,
-      masterGain: this.chamberMode ? 1.20 : 1.14,
+      // 8.9 Blue Lantern (`score.groove`) is a 4–6 piece jazz combo in dry clubs; lift nominal
+      // drive + gentle stereo broadcast glue so channel loudness matches Pulse 8.3 without altering
+      // Opus 8.4 classical dynamics!
+      masterGain: this.score.groove ? 4.2 : (this.chamberMode ? 1.20 : 1.14),
       hallMix: opts.hallMix ?? 1.0,
       roomAir: opts.roomAir ?? true,
+      broadcastGlue: Boolean(this.score.groove),
     });
 
     // Mid-work join: silently pre-roll 1.5 s so sustained strings and the 16-ch hall bloom smoothly!
@@ -839,6 +877,9 @@ export class OpusRendererCore {
     x.pa_set_position(eng, spec.stageX * 0.55, 0.08, -spec.stageDepth);
 
     const params = spec.buildParams({ chamber: this.chamberMode });
+    // Blue Lantern 8.9 (`score.groove`): route every chair through Plajah's in-model studio
+    // microphone locker (`micfield.rs`, param block 3400..3412) + matched capsule/preamp voicing!
+    const micCh = this.score.groove ? appendBlueLanternMicParams(id, params) : null;
     for (let i = 0; i < params.length; i++) {
       x.pa_set_param(eng, params[i][0], params[i][1]);
     }
@@ -867,8 +908,13 @@ export class OpusRendererCore {
     const eqBody = new StereoBiquad();
     const eqTame = new StereoBiquad();
     const eqRadLp = new StereoBiquad();
-    eqBody.setPeaking(this.sampleRate, profile.bodyHz, profile.bodyQ, profile.bodyDb);
-    eqTame.setPeaking(this.sampleRate, profile.tameHz, profile.tameQ, profile.tameDb);
+    if (micCh) {
+      eqBody.setPeaking(this.sampleRate, micCh.capsule.bodyHz, micCh.capsule.bodyQ, micCh.capsule.bodyDb);
+      eqTame.setPeaking(this.sampleRate, micCh.capsule.tameHz, micCh.capsule.tameQ, micCh.capsule.tameDb);
+    } else {
+      eqBody.setPeaking(this.sampleRate, profile.bodyHz, profile.bodyQ, profile.bodyDb);
+      eqTame.setPeaking(this.sampleRate, profile.tameHz, profile.tameQ, profile.tameDb);
+    }
     eqRadLp.setLowpass(this.sampleRate, (profile.lpMinHz + profile.lpMaxHz) * 0.5, profile.lpQ);
 
     chair = {
@@ -885,6 +931,8 @@ export class OpusRendererCore {
       eqBody,
       eqTame,
       eqRadLp,
+      micGainTrim: micCh ? micCh.capsule.gainTrim : 1.0,
+      preampDrive: micCh ? micCh.capsule.preampDrive : 0,
       breathGain: 1.0,
       strikeGain: 1.0,
       strikeTarget: 1.0,
@@ -909,6 +957,14 @@ export class OpusRendererCore {
       x.pa_set_param(eng, LY.VIB_DEPTH, 0);
       x.pa_set_mod_wheel(eng, 0);
       chair.horn = { voices: [], db: 0 };
+    }
+    if (spec.engine === 'arco' && id !== 'pizzicato' && id !== 'spiccato') {
+      const bpPair = params.find(([pid]) => pid === AR.BOW_POS);
+      const baseBowPos = bpPair ? bpPair[1] : 0.40;
+      chair.arcoBow = {
+        noteStart: -99, noteHold: 0.5, noteMidi: 60, prevMidi: -1,
+        activeVid: 0, scoopCents: 0, scoopSec: 0, baseBowPos, lastBowPos: baseBowPos, smoothDyn: 0.52,
+      };
     }
     const kitSpec = this.samples?.[id];
     if (kitSpec && kitSpec.takes.length) chair.kit = this.buildKit(kitSpec, spec);
@@ -1198,9 +1254,27 @@ export class OpusRendererCore {
           kit.x.pa_schedule_note_off(kit.eng, vid, end);
           chair.lastNoteEndSec = Math.max(chair.lastNoteEndSec, end / sr);
         } else {
-          chair.x.pa_schedule_note_on(chair.eng, tune ? e.note + tune(e.note) / 100 : e.note, e.velocity, vid, onFrame);
+          const perfNote = this.score.performance
+            ? evaluatePerformanceAt(this.score.performance, e.rig, e.at, this.score.durationSec, e.role)
+            : null;
+          const totalCents = (tune ? tune(e.note) : 0) + (perfNote ? perfNote.pitchCents : 0);
+          chair.x.pa_schedule_note_on(chair.eng, totalCents !== 0 ? e.note + totalCents / 100 : e.note, e.velocity, vid, onFrame);
           chair.x.pa_schedule_note_off(chair.eng, vid, offFrame);
           if (chair.horn && e.horn) chair.horn.voices.push({ vid, shape: e.horn });
+          if (chair.arcoBow && !DETACHED_ARTICS.has(e.articulation ?? '')) {
+            const ab = chair.arcoBow;
+            const leap = ab.prevMidi >= 0 ? e.note - ab.prevMidi : 0;
+            // Romantic upward melodic leap (>= 4 st) on sustained violin/cello: gentle finger-shift lean!
+            const canLean = (chair.id === 'violin1' || chair.id === 'cello') && e.holdSec >= 0.38 && leap >= 4 && leap <= 14;
+            const slurMul = perfNote ? 1 + perfNote.slurBoost * 0.40 : 1.0;
+            ab.noteStart = e.at;
+            ab.noteHold = e.holdSec;
+            ab.prevMidi = e.note;
+            ab.noteMidi = e.note;
+            ab.activeVid = vid;
+            ab.scoopCents = canLean ? -Math.min(32, (12 + leap * 1.4) * slurMul) : 0;
+            ab.scoopSec = canLean ? Math.min(0.105, e.holdSec * 0.24) : 0;
+          }
         }
         const eng0 = OPUS_RIGS[chair.id].engine;
         if (eng0 === 'soma' || eng0 === 'metallon') {
@@ -1268,30 +1342,69 @@ export class OpusRendererCore {
           hz.voices.length = k;
           hornDb = Math.max(-14, Math.min(6, hz.db));
         }
+        const perfBlock = this.score.performance
+          ? evaluatePerformanceAt(this.score.performance, ch.id, blockSec, this.score.durationSec)
+          : null;
         if (ch.isOrchestra && ch.phrases.length > 0) {
           const phraseDyn = evaluatePhraseCC1(ch, blockSec);
           const engType = OPUS_RIGS[ch.id].engine;
+          let effDyn = phraseDyn;
+          // Human ARCO bow-arm messa di voce + live bow contact-point drift + lyrical leap lean!
+          if (engType === 'arco' && ch.arcoBow) {
+            const ab = ch.arcoBow;
+            const age = blockSec - ab.noteStart;
+            let rawDyn = phraseDyn;
+            if (age >= 0 && age <= ab.noteHold + 0.15) {
+              // On sustained notes (>= 0.45 s), bow catches softly, blooms through the heart of the note,
+              // then eases tenderly into the release/next harmony — energy-neutral around the written dynamic!
+              if (ab.noteHold >= 0.45) {
+                const u = Math.max(0, Math.min(1, age / ab.noteHold));
+                const onset = u < 0.16 ? 0.80 + 0.20 * (u / 0.16) : 1.0;
+                const bloom = (Math.sin(u * Math.PI) - 0.55) * 0.14;
+                const taper = u > 0.78 ? 1.0 - 0.16 * ((u - 0.78) / 0.22) : 1.0;
+                rawDyn = Math.max(0.08, Math.min(1.0, phraseDyn * onset * taper + bloom * (0.45 + 0.55 * phraseDyn)));
+              }
+              // Gentle lyrical finger-shift scoop on romantic upward leaps
+              if (ab.scoopCents < -0.5 && ab.scoopSec > 0.01 && ab.activeVid > 0) {
+                const k = Math.min(1, age / ab.scoopSec);
+                const smooth = k * k * (3 - 2 * k);
+                const cents = ab.scoopCents * (1 - smooth);
+                x.pa_set_expression(eng, ab.activeVid, Math.max(-1, Math.min(1, cents / 200)), 0, 0);
+                if (k >= 1) ab.scoopCents = 0;
+              }
+            }
+            // One-pole bow-arm slew across 256-sample blocks prevents any abrupt step across note or chunk seams
+            ab.smoothDyn += (rawDyn - ab.smoothDyn) * 0.35;
+            effDyn = ab.smoothDyn;
+            // Real players float the bow over the fingerboard when soft (lower AR.BOW_POS) and draw
+            // toward the bridge on radiant forte peaks (higher AR.BOW_POS)!
+            const dynBowPos = Math.max(0.18, Math.min(0.54, ab.baseBowPos + (effDyn - 0.52) * 0.22));
+            if (Math.abs(dynBowPos - ab.lastBowPos) > 0.015) {
+              x.pa_set_param(eng, AR.BOW_POS, dynBowPos);
+              ab.lastBowPos = dynBowPos;
+            }
+          }
           if (ch.usesWasmModDyn) {
             // Full singing acoustic bow/breath range (never choked down to dry sine-wave ppp!)
             // The wheel IS the dynamic on these engines (velocity only voices the attack), so it
-            // gets the phrase level straight, pp to fff.
-            x.pa_set_mod_wheel(eng, Math.max(0.05, Math.min(1.0, phraseDyn)));
+            // gets the live expressive phrase + bow-swell curve straight, pp to fff.
+            x.pa_set_mod_wheel(eng, Math.max(0.08, Math.min(1.0, effDyn)));
           } else if (engType === 'lyra' && !hz) {
             // Subtle warm vibrato bloom at phrase peaks on LYRA bowed strings/reeds (never synth wobble!)
-            x.pa_set_mod_wheel(eng, Math.max(0.0, Math.min(0.22, (phraseDyn - 0.35) * 0.32)));
+            x.pa_set_mod_wheel(eng, Math.max(0.0, Math.min(0.22, (effDyn - 0.35) * 0.32)));
           }
-          const normDyn = Math.max(0, Math.min(1, (phraseDyn - 0.18) / 0.74 + hornDb / 14));
-          const lpHz = profile.lpMinHz + (profile.lpMaxHz - profile.lpMinHz) * normDyn;
-          eqRadLp.setLowpass(sr, lpHz, profile.lpQ);
+          const normDyn = Math.max(0, Math.min(1, (effDyn - 0.18) / 0.74 + hornDb / 14));
+          const lpHz = (profile.lpMinHz + (profile.lpMaxHz - profile.lpMinHz) * normDyn) * (perfBlock ? perfBlock.brightnessScale : 1.0);
+          eqRadLp.setLowpass(sr, Math.max(1200, Math.min(sr * 0.44, lpHz)), profile.lpQ);
           if (engType === 'arco') {
             // ARCO's bow speed spans only ~12 dB over a pp..ff phrase (its speed curve has a
-            // floor). Players also move toward the fingerboard and lighten the bow when soft, so
-            // ride the level with the phrase: 0 dB at mf, about -5 dB at pp, +3.5 dB at ff.
-            targetBreath = Math.pow(10, ((phraseDyn - 0.62) * 12) / 20);
+            // floor). Ride the level smoothly with the live bow-arm curve!
+            targetBreath = Math.pow(10, ((effDyn - 0.60) * 10.5) / 20);
           } else if (profile.breathDepth > 0 && !ch.usesWasmModDyn) {
             targetBreath = (1 - profile.breathDepth * 0.55) + normDyn * profile.breathDepth;
           }
         }
+        if (perfBlock) targetBreath *= (0.55 + 0.45 * perfBlock.dynScale);
 
         if (hornDb !== 0) targetBreath *= Math.pow(10, hornDb / 20);
         x.pa_render(eng, n);
@@ -1320,13 +1433,13 @@ export class OpusRendererCore {
           vR = k.mixR.subarray(0, n);
         }
 
-        const g = entry.gain * tuttiScale;
+        const g = entry.gain * tuttiScale * ch.micGainTrim;
         let bg = ch.breathGain;
         const bgStep = (targetBreath - bg) / Math.max(1, n);
         const dL = proj.directL;
         const dR = proj.directR;
         const hSend = proj.hallSend;
-        const air = proj.airDamp;
+        const air = Math.min(0.85, proj.airDamp * (this.score.performance ? this.score.performance.climate.airDampScale : 1.0));
         const keep = 1 - air;
         const prop = proj.propSamples;
         const itd = proj.itdSamples;
@@ -1353,36 +1466,65 @@ export class OpusRendererCore {
         const sgT = ch.strikeTarget;
         // rise in ~1 ms with the new stroke, let a louder ring settle over ~100 ms
         const sgK = sgT > sg ? 0.02 : 0.0002;
-        for (let i = 0; i < n; i++) {
-          bg += bgStep;
-          sg += (sgT - sg) * sgK;
-          const sc = g * bg * sg;
-          const shapedL = eqRadLp.processL(eqTame.processL(eqBody.processL(vL[i] * sc)));
-          const shapedR = eqRadLp.processR(eqTame.processR(eqBody.processR(vR[i] * sc)));
-
-          // Real hall air absorption proportional to chair distance
-          aL = keep * shapedL + air * aL;
-          aR = keep * shapedR + air * aR;
-          localSq += aL * aL + aR * aR;
-
-          const mono = (aL + aR) * 0.5;
-          const stageL = (mono * monoW + aL * stereoW) * dL;
-          const stageR = (mono * monoW + aR * stereoW) * dR;
-
-          // Physical front-to-back stage propagation delay + ear ITD
-          ch.propBufL[pi] = stageL;
-          ch.propBufR[pi] = stageR;
-          const rL = (pi - delayL + MAX_PROP) & (MAX_PROP - 1);
-          const rR = (pi - delayR + MAX_PROP) & (MAX_PROP - 1);
-          pi = (pi + 1) & (MAX_PROP - 1);
-
-          const outDirectL = ch.propBufL[rL];
-          const outDirectR = ch.propBufR[rR];
-
-          this.dryL[i] += outDirectL;
-          this.dryR[i] += outDirectR;
-          this.wetL[i] += outDirectL * hSend;
-          this.wetR[i] += outDirectR * hSend;
+        const preDrive = ch.preampDrive;
+        if (preDrive > 0) {
+          const pd = preDrive * 0.35;
+          for (let i = 0; i < n; i++) {
+            bg += bgStep;
+            sg += (sgT - sg) * sgK;
+            const sc = g * bg * sg;
+            let inL = vL[i] * sc;
+            let inR = vR[i] * sc;
+            // Vintage studio mic preamp transformer silk (zero-DC soft saturation, zero aliasing!)
+            inL /= 1 + pd * Math.abs(inL);
+            inR /= 1 + pd * Math.abs(inR);
+            const shapedL = eqRadLp.processL(eqTame.processL(eqBody.processL(inL)));
+            const shapedR = eqRadLp.processR(eqTame.processR(eqBody.processR(inR)));
+            aL = keep * shapedL + air * aL;
+            aR = keep * shapedR + air * aR;
+            localSq += aL * aL + aR * aR;
+            const mono = (aL + aR) * 0.5;
+            const stageL = (mono * monoW + aL * stereoW) * dL;
+            const stageR = (mono * monoW + aR * stereoW) * dR;
+            ch.propBufL[pi] = stageL;
+            ch.propBufR[pi] = stageR;
+            const rL = (pi - delayL + MAX_PROP) & (MAX_PROP - 1);
+            const rR = (pi - delayR + MAX_PROP) & (MAX_PROP - 1);
+            pi = (pi + 1) & (MAX_PROP - 1);
+            const outDirectL = ch.propBufL[rL];
+            const outDirectR = ch.propBufR[rR];
+            this.dryL[i] += outDirectL;
+            this.dryR[i] += outDirectR;
+            this.wetL[i] += outDirectL * hSend;
+            this.wetR[i] += outDirectR * hSend;
+          }
+        } else {
+          for (let i = 0; i < n; i++) {
+            bg += bgStep;
+            sg += (sgT - sg) * sgK;
+            const sc = g * bg * sg;
+            const shapedL = eqRadLp.processL(eqTame.processL(eqBody.processL(vL[i] * sc)));
+            const shapedR = eqRadLp.processR(eqTame.processR(eqBody.processR(vR[i] * sc)));
+            // Real hall air absorption proportional to chair distance
+            aL = keep * shapedL + air * aL;
+            aR = keep * shapedR + air * aR;
+            localSq += aL * aL + aR * aR;
+            const mono = (aL + aR) * 0.5;
+            const stageL = (mono * monoW + aL * stereoW) * dL;
+            const stageR = (mono * monoW + aR * stereoW) * dR;
+            // Physical front-to-back stage propagation delay + ear ITD
+            ch.propBufL[pi] = stageL;
+            ch.propBufR[pi] = stageR;
+            const rL = (pi - delayL + MAX_PROP) & (MAX_PROP - 1);
+            const rR = (pi - delayR + MAX_PROP) & (MAX_PROP - 1);
+            pi = (pi + 1) & (MAX_PROP - 1);
+            const outDirectL = ch.propBufL[rL];
+            const outDirectR = ch.propBufR[rR];
+            this.dryL[i] += outDirectL;
+            this.dryR[i] += outDirectR;
+            this.wetL[i] += outDirectL * hSend;
+            this.wetR[i] += outDirectR * hSend;
+          }
         }
 
         ch.breathGain = bg;
@@ -1448,7 +1590,18 @@ export class OpusRendererCore {
     }
 
     // pre-rendered stems (a singer) ride the score clock, after the hall: they carry their own room
-    for (const stem of this.stems) mixStem(stem, left, right, startSec, sr);
+    if (this.stems.length > 0) {
+      for (const stem of this.stems) mixStem(stem, left, right, startSec, sr);
+      // C1 soft-knee true-peak guard so band + vocal stem never clips above 0 dBFS
+      const sk = 0.88, span = 0.07;
+      for (let i = 0; i < frames; i++) {
+        const l = left[i], r = right[i];
+        if (l > sk) left[i] = sk + span * Math.tanh((l - sk) / span);
+        else if (l < -sk) left[i] = -(sk + span * Math.tanh((-l - sk) / span));
+        if (r > sk) right[i] = sk + span * Math.tanh((r - sk) / span);
+        else if (r < -sk) right[i] = -(sk + span * Math.tanh((-r - sk) / span));
+      }
+    }
 
     const totalRms = Math.sqrt(chunkEnergySq / Math.max(1, frames * 2));
     const dynamicEnergy = Math.min(1, Math.max(0, totalRms * 4.2));

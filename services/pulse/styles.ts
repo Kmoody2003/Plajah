@@ -6,6 +6,7 @@
 // and The Pressing mastering chain.
 
 import type { PulseKitSpec } from './pulseKit';
+import { MODERN_EDM_STYLES } from './stylesModern';
 import { WIDE_STYLES } from './stylesWide';
 
 export type PulseStyleId =
@@ -35,6 +36,13 @@ export type PulseStyleId =
   | 'trap-festival'
   | 'hardstyle'
   | 'vyra-melodic'
+  // Modern 2020s EDM expansion (stylesModern.ts)
+  | 'stutter-house'
+  | 'hard-techno'
+  | 'psytrance'
+  | 'neurofunk'
+  | 'jungle'
+  | 'jersey-club'
   // The wider palette (stylesWide.ts)
   | 'boom-bap'
   | 'trap-soul'
@@ -172,7 +180,10 @@ export interface PulseStyleDef {
     | '808-glide'
     | 'dembow-bass'
     | 'pop-octave'
-    | 'neo-soul-slide';
+    | 'neo-soul-slide'
+    | 'psy-kbbb'
+    | 'disco-octave'
+    | 'jersey-bounce';
   /** Drum groove archetype. */
   drumGroove:
     | 'four-floor'
@@ -1417,8 +1428,8 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
   },
 ];
 
-/** Every style: the EDM registry above plus the wider palette (hip-hop, R&B, rock, jazz, pop, latin…). */
-export const PULSE_STYLES: readonly PulseStyleDef[] = [...EDM_STYLES, ...WIDE_STYLES];
+/** Every style: the EDM registry, 2020s modern EDM expansion, and the wider palette (hip-hop, R&B, rock, jazz, pop, latin…). */
+export const PULSE_STYLES: readonly PulseStyleDef[] = [...EDM_STYLES, ...MODERN_EDM_STYLES, ...WIDE_STYLES];
 
 export const PULSE_STYLE_MAP: Record<PulseStyleId, PulseStyleDef> = Object.fromEntries(
   PULSE_STYLES.map((s) => [s.id, s]),

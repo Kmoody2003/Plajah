@@ -31,6 +31,8 @@ export type HatFamily =
   | 'eighths'      // straight 8ths, pop/rock
   | 'triplet'      // 8th triplets (trap, half-time)
   | 'trap-roll'    // 8ths with 16th/32nd/triplet rolls on phrase ends
+  | 'drill-332'    // UK/NY Drill 3-3-2 gallop with descending-pitch triplet rolls
+  | 'disco-bark'   // Earl Young closed 16ths with breathing open-hat barks on every &
   | 'ride-swing'   // the jazz ride: ding, ding-a-ding
   | 'sparse-tick'; // one tick per beat on the &, room to breathe
 
@@ -53,21 +55,28 @@ export type CompStyle =
   | 'gate-16'        // 16th trance gate with a 2-bar accent shape
   | 'gate-trance'    // 3-3-2 gated chords
   | 'two-four-stab'  // short chords on 2 and 4
-  | 'montuno';       // syncopated octave montuno (latin)
+  | 'montuno'        // syncopated octave montuno (latin)
+  | 'funk-chuck'     // Nile Rodgers 16th muted-string scratches + bright upper-triad stabs
+  | 'neo-soul-hammer'// sustained m7 shell with +2 st hammer-on into the 9th/11th
+  | 'disco-octave'   // Giorgio Moroder / Chic syncopated root/octave chord bounce
+  | 'stutter-gate';  // Fred again.. emotional 16th/32nd stutter-chopped chord pulses
 
 export type BreakdownBed =
-  | 'swell'         // the old one: sustained chords, pedal, pad
-  | 'piano-alone'   // the piano, alone, then the room joins
-  | 'keys-strings'  // broken piano chords over a pad swell
-  | 'arp-cascade'   // a 16th arp that grows over the section, bass pedal underneath
-  | 'stab-echo'     // sparse chord stabs, each one thrown into the delay
-  | 'bass-voice'    // the bass sings a melodic line under a pad
-  | 'reharm-lift'   // borrowed chords (iv, bVI, bVII, the relative) — the song changes colour
-  | 'perc-break'    // drums and percussion carry it, a pedal under them
-  | 'counterline'   // the piano's melody against a bass counter-melody
-  | 'gospel'        // church chords on the organ or the piano, passing chords
-  | 'pulse-chords'  // repeated 8th chords with a gate, the filter opening
-  | 'halftime';     // the groove at half time, stabs on the backbeat
+  | 'swell'          // the old one: sustained chords, pedal, pad
+  | 'piano-alone'    // the piano, alone, then the room joins
+  | 'keys-strings'   // broken piano chords over a pad swell
+  | 'arp-cascade'    // a 16th arp that grows over the section, bass pedal underneath
+  | 'stab-echo'      // sparse chord stabs, each one thrown into the delay
+  | 'bass-voice'     // the bass sings a melodic line under a pad
+  | 'reharm-lift'    // borrowed chords (iv, bVI, bVII, the relative) — the song changes colour
+  | 'perc-break'     // drums and percussion carry it, a pedal under them
+  | 'counterline'    // the piano's melody against a bass counter-melody
+  | 'gospel'         // 4-stage church arc: Talk Music -> passing dim7 walk-up -> 3-part SAT choir + B3 fast -> +1 st lift
+  | 'pulse-chords'   // repeated 8th chords with a gate, the filter opening
+  | 'halftime'       // the groove at half time, stabs on the backbeat
+  | 'trip-hop-noir'  // Bristol dub bass + moody harpsichord/piano drops + slow dusty vinyl break
+  | 'underwater-40'  // Noah "40" / Frank Ocean low-passed harmony/pad cushion under open gleaming lead
+  | 'philly-strings';// Salsoul/Philly Disco soaring unison/octave violin call-and-response runs & 16th falls
 
 export type KeysRole = 'breakdown' | 'verse-comp' | 'solo';
 
@@ -122,7 +131,7 @@ interface Family {
   broken: boolean;
 }
 
-const BROKEN_IDS = /dubstep|riddim|trap|grime|glitch|dnb|future-bass|boom-bap|booty|uk-garage|sa-3step/;
+const BROKEN_IDS = /dubstep|riddim|trap|grime|glitch|dnb|neurofunk|jungle|jersey-club|future-bass|boom-bap|booty|uk-garage|sa-3step/;
 const LATIN_IDS = /reggaeton|latin|brazilian|afro|amapiano/;
 const FUNK_IDS = /funk|disco|neo-soul/;
 
@@ -240,12 +249,12 @@ export function drawSongIdentity(style: PulseStyleDef, seed: number, opts: { har
   const hats: Array<readonly [HatFamily, number]> = f.jazz
     ? [['ride-swing', 1]]
     : f.mix === 'band'
-      ? [['eighths', 3], ['shuffle16', 2], ['straight16', 2], ['sparse-tick', 1]]
+      ? [['eighths', 3], ['shuffle16', 2], ['straight16', 2], ['disco-bark', f.funk ? 3 : 1], ['sparse-tick', 1]]
       : f.broken
-        ? [['straight16', 2], ['trap-roll', 3], ['eighths', 2], ['triplet', 2], ['skip16', 1], ['sparse-tick', 1]]
+        ? [['straight16', 2], ['trap-roll', 3], ['drill-332', 2], ['eighths', 2], ['triplet', 2], ['skip16', 1], ['sparse-tick', 1]]
         : f.mix === 'pop'
-          ? [['eighths', 2], ['straight16', 2], ['offbeat8', 2], ['gallop', 1], ['skip16', 1]]
-          : [['offbeat8', 2], ['straight16', 2], ['gallop', 2], ['skip16', 2], ['shuffle16', 2], ['sparse-tick', 1], ['eighths', 1]];
+          ? [['eighths', 2], ['straight16', 2], ['offbeat8', 2], ['disco-bark', 2], ['gallop', 1], ['skip16', 1]]
+          : [['offbeat8', 2], ['disco-bark', 2], ['straight16', 2], ['gallop', 2], ['skip16', 2], ['shuffle16', 2], ['sparse-tick', 1], ['eighths', 1]];
   const hat = pickW(r, hats);
   const others = hats.filter(([h]) => h !== hat);
   const hatB = others.length ? pickW(r, others) : hat;
@@ -264,14 +273,14 @@ export function drawSongIdentity(style: PulseStyleDef, seed: number, opts: { har
       : f.latin
         ? [['montuno', 3], ['offbeat-stab', 2], ['pushed', 2], ['keep', 1], ['arp-pattern', 1]]
         : f.funk
-          ? [['two-four-stab', 2], ['pushed', 3], ['offbeat-stab', 2], ['strum', 2], ['keep', 1]]
+          ? [['funk-chuck', 3], ['disco-octave', 2], ['two-four-stab', 2], ['pushed', 2], ['neo-soul-hammer', 2], ['strum', 1], ['keep', 1]]
           : f.mix === 'band'
-            ? [['strum', 3], ['broken', 2], ['gospel-pump', 2], ['pushed', 2], ['charleston', 1], ['keep', 1]]
+            ? [['strum', 3], ['neo-soul-hammer', 2], ['broken', 2], ['gospel-pump', 2], ['pushed', 2], ['charleston', 1], ['keep', 1]]
             : f.broken
-              ? [['sustain-swell', 3], ['gate-16', 2], ['two-four-stab', 2], ['arp-pattern', 2], ['pushed', 1], ['keep', 1]]
+              ? [['sustain-swell', 3], ['stutter-gate', 2], ['gate-16', 2], ['two-four-stab', 2], ['arp-pattern', 2], ['pushed', 1], ['keep', 1]]
               : f.mix === 'pop'
-                ? [['pushed', 3], ['strum', 2], ['block-pulse', 2], ['broken', 2], ['arp-pattern', 2], ['sustain-swell', 1]]
-                : [['block-pulse', 3], ['offbeat-stab', 3], ['pushed', 3], ['arp-up16', 2], ['arp-pattern', 2], ['gate-16', 2], ['gate-trance', 2], ['sustain-swell', 1], ['keep', 1]];
+                ? [['pushed', 3], ['stutter-gate', 2], ['strum', 2], ['block-pulse', 2], ['broken', 2], ['arp-pattern', 2], ['sustain-swell', 1]]
+                : [['block-pulse', 3], ['offbeat-stab', 3], ['pushed', 3], ['stutter-gate', 2], ['disco-octave', 2], ['funk-chuck', 1], ['arp-up16', 2], ['arp-pattern', 2], ['gate-16', 2], ['gate-trance', 2], ['sustain-swell', 1], ['keep', 1]];
   const comp = pickW(r, comps);
   const lifts = comps.filter(([c]) => c !== comp && c !== 'keep');
   const compDrop2 = lifts.length && r() < 0.6 ? pickW(r, lifts) : comp;
@@ -279,19 +288,22 @@ export function drawSongIdentity(style: PulseStyleDef, seed: number, opts: { har
   // Both beds are always drawn (same random stream on every device), so a screen with its own
   // section and the shared song agree on everything else.
   const beds: Array<readonly [BreakdownBed, number]> = f.mix === 'band'
-    ? [['piano-alone', 3], ['keys-strings', 2], ['bass-voice', 2], ['reharm-lift', 2], ['gospel', 2], ['counterline', 2], ['halftime', 1], ['perc-break', 2]]
-    : [['piano-alone', 3], ['keys-strings', 2], ['arp-cascade', 3], ['stab-echo', 2], ['bass-voice', 2], ['reharm-lift', 3], ['perc-break', 2], ['counterline', 2], ['pulse-chords', 2], ['halftime', 2], ['swell', 1]];
+    ? [['piano-alone', 3], ['keys-strings', 2], ['bass-voice', 2], ['reharm-lift', 2], ['gospel', 3], ['philly-strings', f.funk ? 3 : 1], ['underwater-40', 2], ['trip-hop-noir', 2], ['counterline', 2], ['halftime', 1], ['perc-break', 2]]
+    : [['piano-alone', 3], ['keys-strings', 2], ['gospel', 2], ['philly-strings', 2], ['underwater-40', 2], ['trip-hop-noir', 2], ['arp-cascade', 3], ['stab-echo', 2], ['bass-voice', 2], ['reharm-lift', 3], ['perc-break', 2], ['counterline', 2], ['pulse-chords', 2], ['halftime', 2], ['swell', 1]];
   // A soloist owns the air: beds that support, nothing that competes for the melody.
   const soloBeds: Array<readonly [BreakdownBed, number]> = f.mix === 'band'
-    ? [['keys-strings', 3], ['gospel', 2], ['reharm-lift', 3], ['halftime', 2], ['pulse-chords', 1], ['swell', 1]]
-    : [['keys-strings', 3], ['arp-cascade', 3], ['reharm-lift', 3], ['pulse-chords', 2], ['halftime', 2], ['perc-break', 1], ['swell', 1]];
+    ? [['keys-strings', 3], ['gospel', 2], ['underwater-40', 2], ['reharm-lift', 3], ['halftime', 2], ['pulse-chords', 1], ['swell', 1]]
+    : [['keys-strings', 3], ['underwater-40', 2], ['arp-cascade', 3], ['reharm-lift', 3], ['pulse-chords', 2], ['halftime', 2], ['perc-break', 1], ['swell', 1]];
   let breakdown = pickW(r, beds);
   const soloBed = pickW(r, soloBeds);
 
   let keys = keysFor(f, style, r);
-  // A piano breakdown needs a piano.
+  // A piano/organ breakdown needs a keys chair (and Gospel breakdowns prefer the Hammond B3!).
   if (!keys && (breakdown === 'piano-alone' || breakdown === 'counterline' || breakdown === 'gospel')) {
     keys = keysFor(f, style, () => 0.5 + r() * 0.5);
+  }
+  if (breakdown === 'gospel' && keys && r() < 0.65) {
+    keys = { ...keys, engine: 'clavis', preset: 'b3-gospel-full', credit: KEYS_CREDIT['b3-gospel-full'] };
   }
   if (keys && breakdown === 'piano-alone' && keys.role === 'breakdown' && r() < 0.5) keys = { ...keys, role: 'solo' };
 
@@ -321,7 +333,8 @@ export function drawSongIdentity(style: PulseStyleDef, seed: number, opts: { har
 const BED_LABEL: Record<BreakdownBed, string> = {
   swell: 'swelling chords', 'piano-alone': 'solo piano', 'keys-strings': 'piano over strings', 'arp-cascade': 'arpeggio cascade',
   'stab-echo': 'echoed stabs', 'bass-voice': 'the bass sings', 'reharm-lift': 'borrowed chords', 'perc-break': 'percussion break',
-  counterline: 'piano + bass counterpoint', gospel: 'church chords', 'pulse-chords': 'gated chords', halftime: 'half-time',
+  counterline: 'piano + bass counterpoint', gospel: '4-stage church gospel arc', 'pulse-chords': 'gated chords', halftime: 'half-time',
+  'trip-hop-noir': 'Bristol trip-hop noir', 'underwater-40': 'underwater low-pass cushion', 'philly-strings': 'Philly disco string runs',
 };
 
 function describe(id: SongIdentity): string[] {

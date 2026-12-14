@@ -49,7 +49,7 @@ const HORNS = new Set<OpusRigId>([
   'jzSaxes', 'jzTrumpets', 'jzTrombones', 'stringOrchestra', 'violin1', 'violin2', 'frenchHorn', 'jzVibes', // a soloing vibraphonist phrases like a horn
 ]);
 const DRUMS = new Set<OpusRigId>(['jzKick', 'jzSnare', 'jzBlock', 'jzRide', 'jzHat', 'jzCrash', 'jzTom']);
-const BASS = new Set<OpusRigId>(['jzBass', 'jzTuba']);
+const BASS = new Set<OpusRigId>(['jzBass', 'jzTuba', 'jzElecBass']);
 
 export function feelClass(rig: OpusRigId): FeelClass {
   if (DRUMS.has(rig)) return 'drums';
@@ -89,8 +89,8 @@ export const hornLagMs = (era: Era, bpm: number) => interp(SOLO_LAG_MS[era], bpm
 export function eraFor(style: string): Era {
   switch (style) {
     case 'nola': case 'classic-blues': return 'trad';
-    case 'bebop': return 'bop';
-    case 'cool': case 'after-hours': return 'cool';
+    case 'bebop': case 'hard-bop': case 'modal': case 'spiritual': return 'bop';
+    case 'cool': case 'after-hours': case 'bossa': case 'fusion': case 'modern-jazz': return 'cool';
     default: return 'swing';
   }
 }
@@ -103,8 +103,8 @@ export const HORN_CHARACTER: Partial<Record<OpusRigId, number>> = {
 
 /** Rhythm-section pocket in ms: bass on top, piano a hair behind, guitar dead centre. */
 export const POCKET_MS: Partial<Record<OpusRigId, number>> = {
-  jzBass: -6, jzTuba: -4, jzRide: 0, jzHat: 3, jzKick: 0, jzSnare: 4, jzBlock: 0, jzCrash: 0, jzTom: 0,
-  jzPiano: 5, jzUpright: 3, jzGuitar: -1, jzBanjo: -3,
+  jzBass: -6, jzTuba: -4, jzElecBass: -4, jzRide: 0, jzHat: 3, jzKick: 0, jzSnare: 4, jzBlock: 0, jzCrash: 0, jzTom: 0,
+  jzPiano: 5, jzUpright: 3, jzOrgan: 2, jzRhodes: 8, jzFeltPiano: 10, jzGuitar: -1, jzBanjo: -3,
 };
 
 /**

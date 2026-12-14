@@ -150,7 +150,7 @@ export class FootMotor {
  * clips play at a rate matched to the speed (the Soldier and CMU walk ≈ 1.45 m/s, run ≈ 4.3 m/s), and the run is kept in
  * phase with the walk while both show, so feet never slide or pop.
  */
-export function footLocomotion(actions: { idle: THREE.AnimationAction; walk: THREE.AnimationAction; run: THREE.AnimationAction }, natural = { walk: 1.45, run: 4.3 }) {
+export function footLocomotion(actions: { idle: THREE.AnimationAction; walk: THREE.AnimationAction; run: THREE.AnimationAction }, natural = { walk: 1.45, run: 4.3 }, maxRun = 1.35) {
   const w = { idle: 1, walk: 0, run: 0 };
   return (dt: number, speed: number, gait: FootGait = { walk: FOOT.walk, run: FOOT.run }): { idle: number; walk: number; run: number } => {
     let ti = 0, tw = 0, tr = 0;
@@ -159,7 +159,7 @@ export function footLocomotion(actions: { idle: THREE.AnimationAction; walk: THR
     const k = 1 - Math.exp(-dt * 13);                                   // Era Clash eases 0.2 a frame at 60 fps
     w.idle += (ti - w.idle) * k; w.walk += (tw - w.walk) * k; w.run += (tr - w.run) * k;
     actions.walk.setEffectiveTimeScale(THREE.MathUtils.clamp(speed / natural.walk, 0.7, 1.6));
-    actions.run.setEffectiveTimeScale(THREE.MathUtils.clamp(speed / natural.run, 0.75, 1.35));
+    actions.run.setEffectiveTimeScale(THREE.MathUtils.clamp(speed / natural.run, 0.75, maxRun));   // maxRun: a jog capture asked to sprint may step quicker (Apex's Plajah avatar)
     if (w.run > 0.05 && w.walk > 0.05 && actions.walk !== actions.run) {
       const wc = actions.walk.getClip(), rc = actions.run.getClip();
       actions.run.time = (actions.walk.time / wc.duration) * rc.duration;

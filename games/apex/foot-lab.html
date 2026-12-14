@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Apex · on-foot lab</title>
+  <style>
+    html, body { margin:0; height:100%; background:#020202; overflow:hidden; font-family:Outfit,'Segoe UI',system-ui,sans-serif; color:#eef3fa; }
+    canvas { display:block; width:100%; height:100%; }
+    #panel { position:fixed; top:12px; left:12px; padding:10px 12px; background:rgba(12,10,18,.78); backdrop-filter:blur(10px); border:1px solid rgba(255,255,255,.12); border-radius:12px; font-size:12px; max-width:420px; }
+    #panel b { background:linear-gradient(90deg,#8b5cf6,#e0249a); -webkit-background-clip:text; background-clip:text; color:transparent; letter-spacing:.04em; }
+    #stat { margin-top:6px; color:#b8b2c8; white-space:pre; font-variant-numeric:tabular-nums; }
+  </style>
+</head>
+<body>
+  <div id="panel"><b>APEX · ON FOOT LAB</b><br />
+    F get out / back in · WASD move · mouse look (click to lock) · wheel zoom · Shift sprint · Space jump · V first person<br />
+    Pad: left stick move · right stick look · A jump · L3 / RT sprint · R3 camera behind · D-pad ← in / out
+    <div id="stat">loading…</div></div>
+  <script type="module" src="/src/avatar/footLab.ts"></script>
+</body>
+</html>

@@ -1,8 +1,8 @@
-// Channel 8.9, on screen: a night out from 1920 to 1959. The band (services/jazz) writes each tune
+// Channel 8.9, on screen: a night out from 1920 to 2026. The band (services/jazz) writes each tune
 // from the clock and the Opus stream engine plays it on the real WASM instruments. The picture is
 // drawn in code and changes with the decade: sepia sunbursts for New Orleans, a lantern for the
-// blues, Art Deco fans for the ballroom, marquee bulbs for Broadway, smoke for bebop, neon for the
-// 1950s. Spec: docs/jazz/jazz-channel-spec.md.
+// blues, Art Deco fans for the ballroom, marquee bulbs for Broadway, smoke for bebop and modal,
+// neon for fusion and modern jazz. Spec: docs/jazz/jazz-channel-spec.md.
 
 import React, { useEffect, useRef, useState } from 'react';
 import { OpusStreamEngine } from '../../services/opus/opusStreamEngine';
@@ -299,7 +299,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       if (!club || !np) return;
       club.setTune({
         id: np.tune.plan.id, venue: np.tune.plan.venue, style: styleOf(np.tune), bpm: np.tune.plan.bpm,
-        events: np.composed.events, markers: np.composed.markers,
+        events: np.composed.events, markers: np.composed.markers, performance: np.score.performance,
       }).catch((e) => console.warn('[jazz] 3D club could not set the tune:', e));
     };
     if (clubWanted() && clubHostRef.current) {
@@ -340,7 +340,8 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         // her; if it isn't there (not rendered yet, offline), the tune plays as written
         const take = tune.plan.vocal ? await vesperTake(tune, composed, audio) : null;
         if (!alive) return;
-        const score = tuneToOpusScore(tune.plan, composed);
+        const perfSalt = (Date.now() ^ (tune.plan.seed >>> 0)) >>> 0;
+        const score = tuneToOpusScore(tune.plan, composed, perfSalt);
         const joinAt = offsetSec < 6 ? 0 : Math.min(offsetSec, Math.max(0, score.durationSec - 6));
         finishedId = '';
         await engine.transitionToScore(score, { offsetSec: joinAt, crossfadeSec, venue: score.venue, stems: take?.stems });
@@ -509,7 +510,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         </div>
       )}
 
-      {/* the trip: this hour's stops, 1920 → 1959 */}
+      {/* the trip: this hour's stops, 1920 → 2026 */}
       {hourTunes.length > 0 && (
         <div className="absolute inset-x-7 bottom-8 z-20 select-none pointer-events-none">
           <div className="relative h-1 rounded-full bg-white/12">
@@ -523,7 +524,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
             ))}
           </div>
           <div className="flex justify-between mt-1.5 text-[10px] tracking-[0.16em] uppercase" style={{ color: look.ink + '77' }}>
-            <span>1920 · New Orleans</span><span>Kansas City</span><span>Ballroom</span><span>Broadway</span><span>Bebop</span><span>1959 · After hours</span>
+            <span>1920 · New Orleans</span><span>Swing</span><span>Bebop</span><span>Hard Bop</span><span>Modal</span><span>Fusion</span><span>Modern</span><span>2026 · After hours</span>
           </div>
         </div>
       )}

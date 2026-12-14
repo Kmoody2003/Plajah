@@ -13,6 +13,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { hasScanCar, loadScanCarById } from './scancar';
 import type { CarRig } from './car';
 import { GarageUi } from './garageUi';
+import { DriveInput } from './inputs';
 import { garage, cloud } from './garageGame';
 import { buildCar, type OwnedCar } from './garage/build';
 import { CAR_BY_ID, stockSpec, type CarDef } from './garage/catalog';
@@ -270,3 +271,21 @@ async function boot(): Promise<void> {
 }
 
 void boot();
+
+// the controller in the garage: the D-pad / stick move a focus ring over every button and list, A selects, B goes back to the map, LB / RB switch the
+// garage's tabs, sliders and lists work as in the game's Settings (inputs.ts polls the pad on a timer, so a quick tap is never missed)
+{
+  const pad = new DriveInput();
+  pad.tabNav = (dir) => {
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>('#tabs [data-tab]'));
+    if (!tabs.length) return false;
+    const i = Math.max(0, tabs.findIndex((t) => t.classList.contains('on')));
+    tabs[(i + dir + tabs.length) % tabs.length].click();
+    return true;
+  };
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'Escape' || e.isTrusted) return;                           // B on the pad arrives as a synthetic Escape
+    const back = document.querySelector<HTMLAnchorElement>('a.back');
+    if (back) back.click(); else location.href = 'region.html';
+  });
+}

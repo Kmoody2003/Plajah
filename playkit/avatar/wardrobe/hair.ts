@@ -19,6 +19,8 @@ export interface HairStyle {
   strands?: { kind: 'ribbon' | 'loc' | 'braid'; length: number; count: number; width: number; wave?: number; from?: 'back' | 'all' | 'crown'; bangs?: boolean };
   bun?: { size: number; at: 'crown' | 'nape' | 'top' };
   ponytail?: { length: number; at: 'crown' | 'nape' };
+  /** the hanging hair is still grown on a head built from photos (its scalp and hairline are in the picture, the length below is not) */
+  overPhoto?: boolean;
   source?: string;
 }
 
@@ -58,6 +60,7 @@ export const HAIR_STYLES: HairStyle[] = [
   s({ id: 'shag', name: 'Modern shag', group: 'Medium', shell: { top: 0.022, fade: 0, noise: 0.4 }, strands: { kind: 'ribbon', length: 0.15, count: 240, width: 0.018, from: 'all', wave: 0.5, bangs: true }, source: 'Women modern shag hair cuts' }),
   s({ id: 'mediumWavy', name: 'Medium wavy', group: 'Medium', shell: { top: 0.02, fade: 0.1, noise: 0.25 }, strands: { kind: 'ribbon', length: 0.12, count: 200, width: 0.02, from: 'all', wave: 0.6 }, source: "Men's medium-length wavy hairstyles" }),
   s({ id: 'longStraight', name: 'Long straight', group: 'Long', shell: { top: 0.012, fade: 0, noise: 0.05 }, strands: { kind: 'ribbon', length: 0.34, count: 280, width: 0.02, from: 'all' }, source: "Men's long hair game assets" }),
+  s({ id: 'halfUpWaves', name: 'Half-up waves', group: 'Medium', shell: { top: 0.014, fade: 0, noise: 0.12 }, strands: { kind: 'ribbon', length: 0.24, count: 380, width: 0.045, from: 'back', wave: 0.75 }, overPhoto: true, source: 'Rhea Castellanos turnaround' }),
   s({ id: 'longWavy', name: 'Long wavy', group: 'Long', shell: { top: 0.016, fade: 0, noise: 0.15 }, strands: { kind: 'ribbon', length: 0.36, count: 280, width: 0.02, from: 'all', wave: 0.8 }, source: 'Women long wavy hairstyles sheet' }),
   s({ id: 'longCurly', name: 'Long curly', group: 'Long', shell: { top: 0.03, fade: 0, noise: 0.6, noiseScale: 30 }, strands: { kind: 'ribbon', length: 0.3, count: 260, width: 0.022, from: 'all', wave: 1.4 }, source: 'Women curly afro hair' }),
 ];

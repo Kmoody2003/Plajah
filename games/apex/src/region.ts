@@ -8,6 +8,7 @@ import {
   createApexFacadeTslMaterial,
   createApexGlassTslMaterial,
   createApexUsRoadTslMaterial,
+  createApexReflectorTslMaterial,
   sanitizeGeometryForWebGPU,
   sanitizeObjectForWebGPU,
 } from './tsl/apexMaterialsTsl';
@@ -85,6 +86,7 @@ import { CARS, type CarSpec } from './manufacturers';
 import { GameAudio, type NearbyVehicleAudioSample } from './audio';
 import { Sky } from './sky';
 import { WaterSurface } from './water';
+import { ApexWater } from './waterPhysics';
 import { DriveInput } from './inputs';
 import { TrackKit } from './trackkit';
 import { buildPinewoodRallyCircuit } from './circuits/pinewoodRally';
@@ -123,12 +125,18 @@ import { curveSignMeshes, type PlacedSign } from './curveSignMeshes';
 import { roadLineIndex, layRailRuns, auditRails, type InsideRoad, type RoadLine, type RailPoint } from './civil/guardrail';
 import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
-import { CompetitionEngine } from './racingAI';
+import { CompetitionEngine, AI_LEVELS, currentAiLevel, type AiLevel } from './racingAI';
+import { raceFieldIds, rivalSpec } from './raceField';
+import { carPi } from './garage/build';
 import { TrafficManager, OpenWorldChallengeManager, type FestivalData } from './openWorldEvents';
 import { buildFestival } from './festival';
 import { createFestProgress, type FestProgress } from './festProgress';
 import { createFestMap, type MapRoad } from './festMap';
 import { HOSTS } from '../../../services/onair/hosts';
+import { BroadcastIntro, type IntroGridCar } from './broadcast/introDirector';   // broadcast intro
+import { buildPitRoad, pitFootprint, planPitRoad, type PitPlan, type PitRoad } from './pitRoad';   // circuit pit road (the intro's garage shot)
+import { RACE_DAY_ANCHOR, radioHost, type IntroFormat } from './broadcast/introScript';   // broadcast intro
+import { cleanDriverName, requestPlajahName, resolveDriverName } from './broadcast/driverName';   // broadcast intro
 import { onAirNow } from '../../../services/onair/station';
 import { CopsAndRobbersMode, type PursuitRoleChoice } from './copsAndRobbers';
 import { OnlineSessionManager } from './onlineMultiplayer';
@@ -160,7 +168,7 @@ import type { Habitat } from './fishing/species';
 import { TruckPull } from './venues/truckPull';
 import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
 import { loadVehicleModel, type VehicleModel } from './vehicleModels';
-import { speedFeel } from './speedFeel';
+import { speedFeel, speedView, VIEW_NAMES, VIEW_COUNT, SPEED_FEEL_CLASSIC } from './speedFeel';
 import { Wild, type WildData } from './wild';
 import { Walker } from './wild/onFoot';
 import { updatePlayerDriver } from './avatar/playerAvatar';
@@ -203,6 +211,7 @@ import { designAirfield } from './air/airfield';
 import { buildPortDistrict, carvePlatform, inPort, type PortData } from './portDistrict';
 import { regionJson } from './regionJson';
 import { injectRoadPbr, roadUniforms, loadRoadPbr, loadPbr1K, roadRipples, createUsRoadTexture } from './roadpbr';
+import { PASS_TILE_M } from './civil/passingZones';
 import { buildWildlifeWorld, type WildlifeWorld } from './wildlifeWorld';
 loadRoadPbr();
 import { SprayFx, DustFx, puddleDepth, PUDDLE_GLSL } from './spray';
@@ -224,6 +233,7 @@ import { DebrisFx, TyreMarks, LensDirt, BodyMud, WheelTrack, pavedWheel, looseWh
 import { RacingHud, type MapLandmark, type MapOpponent, type MapRoadLayer } from './racingHud';
 import { WetRoad, waterContact } from './wetRoad';
 import { BlackGuard } from './blackGuard';
+import { FrameKeys } from './frameKeys';
 import { FrameProfiler, gpuPreference } from './performance';
 import { InstanceVisibility, CityVisibility } from './instanceVisibility';
 import { Atmosphere } from './atmosphere';
@@ -775,6 +785,7 @@ const SOLAR_STOPS: SolarStop[] = [
 let pmrem: THREE.PMREMGenerator | null = USE_WEBGPU ? null : new THREE.PMREMGenerator(renderer);
 const pmremCache = new Map<string, THREE.Texture>();
 let skyTex: THREE.Texture | null = null;
+let showcaseKeepsIbl = false;                                                            // the hero showcase is on: time-of-day changes keep scene.environment (setTimeOfDay)
 const mapFadeU = { value: 0 };
 const wetU = { value: 0 };
 const poolU = { value: 0 };                 // how much standing water has collected (0 dry .. 1 flooded)
@@ -782,6 +793,8 @@ let poolLevel = 0, hydro = 0;
 const edgeU = { value: new THREE.Vector2(8256, 4608) };
 let waterMesh: THREE.Mesh | null = null;
 let waterSurface: WaterSurface | null = null;
+// Era Clash's water physics (waterPhysics.ts, playkit/water): waves on the lake and river, cars that float and sink, swimming, splash and wake
+let apexWater: ApexWater | null = null;
 let mapMode = false;
 let refLookExposure = 0;                                                                // a reference scene's locked exposure (applyRefLook); 0 in normal play
 let todKey = 'golden';
@@ -999,6 +1012,9 @@ function setTimeOfDay(key: string): void {
   scene.environmentIntensity = t.env;
   const skyName = resolveSkyTexName(t.sky.replace('sky_', 'sky2_'));
   sky.setBase(skyName, (tx) => {
+    // the showcase changes the time of day at every cut. On WebGPU a different scene.environment texture is a new environment node, so every material in view
+    // rebuilt its shader on the cut's first frame (seconds of black behind the fade): the film keeps the resident IBL, as a drive does
+    if (showcaseKeepsIbl && USE_WEBGPU && scene.environment) { tx.mapping = THREE.EquirectangularReflectionMapping; skyTex = tx; return; }
     applyCachedPmrem(skyName, tx, !driving || !scene.environment);
   });
   syncTodClockUi(true);
@@ -1781,7 +1797,10 @@ function buildTerrain(): void {
   // water: region footprint, extended far to the west so the Great Lake runs to the horizon
   const rw = meta.width * meta.mpp, rh = meta.height * meta.mpp, ext = 60000;
   edgeU.value.set(rw / 2, rh / 2);                                               // half extents of the map, for the soft edge fade
-  waterSurface = new WaterSurface(scene, rw, rh, ext, edgeU.value, GRID.ox - rw / 2, GRID.oz - rh / 2, atmosphere, (x, z) => hAt(x, z));
+  apexWater = new ApexWater({ terrain: (x, z) => hAt(x, z), ground: (x, z) => groundH(x, z), creek: (x, z) => creekWater(x, z), marsh: (x, z, g) => wild?.waterAt(x, z, g) ?? null });
+  if (apexWater.wake) scene.add(apexWater.wake.group);
+  (window as unknown as { apexWater?: unknown }).apexWater = apexWater;                // review hook (scripts/apex-water-capture.mjs)
+  waterSurface = new WaterSurface(scene, rw, rh, ext, edgeU.value, GRID.ox - rw / 2, GRID.oz - rh / 2, atmosphere, (x, z) => hAt(x, z), apexWater.swell);
   waterMesh = waterSurface.mesh;
 }
 
@@ -2669,6 +2688,7 @@ function vegOk(x: number, z: number, extra = 0): boolean {
   if (townWalks && townWalks.near(x, z, extra)) return false;
   if (parkingLots && parkingLots.near(x, z, 3 + extra)) return false;
   if (venues && venues.near(x, z, 4 + extra)) return false;                            // no trees on a venue's site
+  if (pitNear(x, z, 3 + extra)) return false;                                           // nor on a circuit's pit lane or garages
   if (wild && wild.treeBlocked(x, z, extra)) return false;                            // nor on a trail or in a marsh pool
   if (air && air.footprint(x, z, 6 + extra)) return false;                            // nor on the airfield
   return true;
@@ -2682,6 +2702,7 @@ function grassOk(x: number, z: number): boolean {
   if (wild && wild.grassBlocked(x, z, hAt(x, z))) return false;                       // on a motor trail's ruts or under marsh water
   if (air && air.paving(x, z)) return false;
   if (onCourse(x, z, 1.1, TARMAC_CIRCUITS)) return false;
+  if (pitNear(x, z, 0.3)) return false;                                                 // nor on a pit lane
   if (scenicPavedNear && scenicPavedNear(x, z, 7.2)) return false;                    // nor on the paved scenic highways (Superior Range, Escarpment): 6.4 m of asphalt + shoulder
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.05) || countryScenes.dirtNear(x, z, 0.35))) return false;
   if (insideBuilding(x, z, 1.0)) return false;
@@ -4269,11 +4290,12 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
   if (wantDof) {
     if (replay.active) o = { dofStrength: 0.3, dofFarStart: Math.max(14, camToCar * 1.9 + 6), dofNear: Math.max(0, camToCar * 0.35), dofNearStrength: 0.5, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };
     else if (cineOn) o = { dofStrength: 0.3, dofFarStart: 140, dofNear: 0, dofNearStrength: 0, dofMaxPx: 4 };
-    else if (driving && view >= 3) o = { dofStrength: 0.08, dofFarStart: 260, dofNear: 1.35, dofNearStrength: 0.5, dofMaxPx: 3 };
+    else if (bIntro?.focus) o = { dofStrength: 0.42, dofFarStart: bIntro.focus * 2.2 + 2, dofNear: 0, dofNearStrength: 0, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };   // broadcast intro: the anchor sharp, the track soft behind her
+    else if (driving && (view === 3 || view === 4)) o = { dofStrength: 0.08, dofFarStart: 260, dofNear: 1.35, dofNearStrength: 0.5, dofMaxPx: 3 };
     else if (driving) o = { dofStrength: 0.16 + 0.06 * fx, dofFarStart: 75 - 20 * fx, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
     else o = { dofStrength: 0.12, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
   }
-  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? 0.4 : 0.18 + 0.32 * fx;
+  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? 0.4 : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
   return { ...o, camera, carMatrix: carVisible ? car!.matrixWorld : null, motion, cut: postCut };
 }
 /** in a replay the physics is not running: the replayed car's tyres throw spray from its recorded motion */
@@ -4439,6 +4461,8 @@ function stepWeather(dt: number): void {
       fogNear: scene.fog instanceof THREE.Fog ? scene.fog.near : 1e6, fogFar: scene.fog instanceof THREE.Fog ? scene.fog.far : 2e6,
       skyDim: (1 - w.cloudDark * 0.5) * (1 - night * 0.85) + f * 0.6, mapFade: mapFadeU.value,
     });
+    waterSurface.follow(camera.position.x, camera.position.z);
+    apexWater?.update(dt, camera, Math.min(1, w.wind + w.rain * 0.3), Math.min(1, Math.max(0, (w.cloudDark - 0.6) / 0.3)));
   }
   // water collects while it rains and drains away slowly after
   poolLevel = roadWater.pooling;
@@ -4695,6 +4719,8 @@ const menuStack = createMenuStack(panMapTo);
 (menuEl.querySelector('#menuLeft') as HTMLElement).appendChild(menuStack.el);
 addEventListener('keydown', (e) => {
   if (menuEl.style.display === 'none' || cineOn || driving || briefEl.style.display === 'block' || !bootDismissed) return;
+  // Settings open over the menu owns the keys: arrows move its sliders and selects, Space / Enter its checkboxes and buttons (the menu took them before)
+  if (settingsEl.style.display === 'block' || (e.target instanceof HTMLElement && e.target.closest('#panel, input, select, textarea'))) return;
   if (menuStack.key(e)) e.preventDefault();
 });
 const MAP_EVENTS: { id: string; tag: string; name: string; sub: string; color: string; act: () => void }[] = [
@@ -5029,6 +5055,7 @@ interface CineHeroShot {
 }
 let cineOn = false, cineIdx = 0, cineT = 0, cineShots: CineHeroShot[] = [];
 let cineSavedLut: { lut: string; amt: number } | null = null;
+let cineSavedTod: string | null = null;
 let cineBaseFov = 55;
 let lastInput = performance.now();
 
@@ -5164,11 +5191,96 @@ function applyCineShotMood(s: CineHeroShot): void {
 }
 
 let cineStartedAt = 0;
+// The shots fade through black, and each cut jumps across the map. Every jump used to land on shaders, textures and city cells that had never been drawn, so
+// the first frames of a shot took seconds each; the fade ran on frame-clamped shot time (0.1 s a frame at most) and stayed opaque all that while: on a slow
+// GPU some shots came in as seconds of black. Now each shot's view is compiled ahead (warmCine), the fade runs on the wall clock, and a shot fades in once its
+// view has been drawn (2.5 s at most behind the black); a shot whose successor isn't compiled yet glides on a little longer instead of cutting into a stall.
+type CinePhase = 'in' | 'play' | 'out';
+let cinePhase: CinePhase = 'in', cinePhaseAt = 0, cineCutFrames = 0, cineHoldAt = 0, cineLastNow = 0;
+const cineWarmed = new Set<string>();                                  // shot titles whose view is compiled (kept across showcases: the pipelines stay)
+let cineWarmJob: Promise<void> | null = null;
+function cineShotCam(s: CineHeroShot, end: boolean): THREE.PerspectiveCamera {
+  const c = new THREE.PerspectiveCamera(s.fov, camera.aspect, 1, 18000);
+  c.position.copy(end ? s.to : s.from);
+  c.lookAt(end ? s.atTo : s.atFrom);
+  c.updateMatrixWorld(); c.updateProjectionMatrix();
+  return c;
+}
+// the textures a shot sees, uploaded one a frame ahead of its cut (a first upload is a copyExternalImageToTexture of seconds at the new place otherwise)
+const cineTexQueue: THREE.Texture[] = [];
+const cineTexSeen = new WeakSet<THREE.Texture>();
+let cineTexPushed = 0, cineTexDone = 0;                                 // a shot's textures are in once cineTexDone reaches its mark
+const cineTexMark = new Map<string, number>();
+function queueCineTextures(views: THREE.PerspectiveCamera[], at: THREE.Vector3, r: number): void {
+  const frusta = views.map((v) => new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(v.projectionMatrix, v.matrixWorldInverse)));
+  const sph = new THREE.Sphere();
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.material) return;
+    const g = m.geometry, im = o as THREE.InstancedMesh;
+    const bs = im.isInstancedMesh ? im.boundingSphere : g?.boundingSphere;   // only bounds already there: computing them for the whole world would stall
+    if (!bs) return;
+    sph.copy(bs).applyMatrix4(o.matrixWorld);
+    if (sph.center.distanceTo(at) > r + sph.radius || !frusta.some((f) => f.intersectsSphere(sph))) return;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+      for (const k in mat) {
+        const t = (mat as unknown as Record<string, unknown>)[k] as THREE.Texture | null;
+        if (t && t.isTexture && !cineTexSeen.has(t)) { cineTexSeen.add(t); cineTexQueue.push(t); cineTexPushed++; }
+      }
+    }
+  });
+}
+function drainCineTextures(): void {
+  const r = renderer as unknown as { initTexture?: (t: THREE.Texture) => void };
+  for (let n = 0; n < 2 && cineTexQueue.length; n++) {
+    const t = cineTexQueue.shift()!;
+    cineTexDone++;
+    const img = t.image as { width?: number; complete?: boolean } | undefined;
+    if (!img || (img.complete === false) || !img.width) continue;     // not loaded yet: its loader uploads it when it lands
+    try { r.initTexture?.(t); } catch { /* backend not ready */ }
+  }
+}
+/** compile every shot's view (start and end of the dolly) one after another, in the background; the first shot first */
+function warmCine(shots: CineHeroShot[]): Promise<void> {
+  if (cineWarmJob) return cineWarmJob;
+  sky.preloadCycleSkies();                                             // the shots' times of day: the panoramas are in before their cut
+  const t0 = performance.now();
+  cineWarmJob = (async () => {
+    for (const s of shots) {
+      if (driving) break;                                              // a race needs the GPU for its own warm-up
+      if (cineWarmed.has(s.title)) continue;
+      const a = cineShotCam(s, false), b = cineShotCam(s, true);
+      const mid = { x: (s.atFrom.x + s.from.x) / 2, z: (s.atFrom.z + s.from.z) / 2 };
+      try {
+        await (compileDriveView(a, 'critical', undefined, [a, b], mid) ?? Promise.resolve());
+        await (compileDriveView(a, 'rest', { ...mid, r: 1200 }, [a, b]) ?? Promise.resolve());   // the dressing (furniture, harbor, zones, parked cars) near the shot
+        queueCineTextures([a, b], new THREE.Vector3(mid.x, s.from.y, mid.z), 1500);
+        cineTexMark.set(s.title, cineTexPushed);
+      } catch (e) { console.warn('[apex] showcase warm failed', s.title, e); }
+      cineWarmed.add(s.title);
+      await new Promise((r) => requestAnimationFrame(r));             // a frame between shots: the menu keeps drawing
+    }
+    console.log('[apex] showcase views compiled in', Math.round(performance.now() - t0), 'ms');
+  })().finally(() => { cineWarmJob = null; });
+  return cineWarmJob;
+}
+/** a shot is ready to cut to: its view compiled and its textures uploaded */
+const cineShotReady = (s: CineHeroShot): boolean => cineWarmed.has(s.title) && cineTexDone >= (cineTexMark.get(s.title) ?? 0);
+function cineCutTo(i: number, now: number): void {
+  cineIdx = i; cineT = 0;
+  cinePhase = 'in'; cinePhaseAt = now; cineCutFrames = 0; cineHoldAt = 0;
+  cineFade.style.opacity = '1';
+  applyCineShotMood(cineShots[cineIdx]);
+}
 function startCine(): void {
   if (cineOn || driving) return;
   cineShots = buildCineShots();
   if (!cineShots.length) return;
-  cineOn = true; cineT = 0; cineIdx = 0; cineStartedAt = performance.now();
+  void warmCine(cineShots);
+  cineSavedTod = todKey;
+  cineOn = true; showcaseKeepsIbl = true; cineT = 0; cineIdx = 0; cineStartedAt = performance.now();
+  cinePhase = 'in'; cinePhaseAt = cineStartedAt; cineCutFrames = 0; cineHoldAt = 0; cineLastNow = cineStartedAt;
+  cineFade.style.opacity = '1';
   cineBaseFov = camera.fov;
   setMapMode(false);                                                   // full photoreal world: shadows, SSAO, skyline, trees, wet sheen
   // Apply Plajah AgX warm cinema LUT during idle showcase, restoring user's choice cleanly on exit
@@ -5187,7 +5299,9 @@ function startCine(): void {
 
 function endCine(quiet = false): void {                              // quiet: a drive is starting, so don't fall back to the overview
   if (!cineOn) return;
-  cineOn = false; cineFade.style.opacity = '0';
+  cineOn = false; showcaseKeepsIbl = false; cineFade.style.opacity = '0';
+  if (cineSavedTod && todKey !== cineSavedTod) setTimeOfDay(cineSavedTod);   // the player's time of day (and its IBL) back: the shots each set their own
+  cineSavedTod = null;
   cineOverlay.style.display = 'none';
   if (gradePass && cineSavedLut) { gradePass.lut = cineSavedLut.lut; gradePass.lutAmount = cineSavedLut.amt; cineSavedLut = null; }
   camera.fov = cineBaseFov; camera.updateProjectionMatrix();
@@ -5197,24 +5311,36 @@ function endCine(quiet = false): void {                              // quiet: a
   if (!quiet) preset('overview');
 }
 function stepCine(dt: number, now: number): void {
+  if (cineTexQueue.length) drainCineTextures();
   if (!cineOn) {
     const cityReady = ((window as unknown as { cityCount?: number }).cityCount ?? 0) > 0;
-    if (cityReady && bootDismissed && mapMode && menuEl.style.display === 'block' && briefEl.style.display === 'none' && settingsEl.style.display !== 'block' && !mapEditor?.isOpen() && !driving && now - lastInput > 25000) startCine();
+    const idleOnMenu = cityReady && bootDismissed && mapMode && menuEl.style.display === 'block' && briefEl.style.display === 'none' && settingsEl.style.display !== 'block' && !mapEditor?.isOpen() && !driving;
+    // 12 s idle on the menu: compile the showcase's views while the map turns, so the film that starts at 25 s cuts without stalls
+    if (idleOnMenu && now - lastInput > 12000 && !cineWarmJob && cineWarmed.size === 0) void warmCine(buildCineShots());
+    if (idleOnMenu && now - lastInput > 25000) startCine();
     return;
   }
   const s = cineShots[cineIdx];
-  cineT += dt;
-  const k = Math.min(1, cineT / s.dur);
-  const e = k * k * (3 - 2 * k) * 0.45 + k * 0.55;      // motorized cinema dolly glide
+  cineLastNow = now;
+  if (cinePhase === 'in') {
+    // behind the black: hold the shot's first pose until the new view is on screen (drawn twice, its shaders and textures in), 1.2 s at most. A heavy
+    // place can still draw slowly at first: a picture that stutters beats a black screen, so the fade never waits on the frame rate
+    cineCutFrames++;
+    const ready = cineShotReady(s) && cineCutFrames >= 2;
+    if ((ready && now - cinePhaseAt > 150) || (cineCutFrames >= 2 && now - cinePhaseAt > 1200)) { cinePhase = 'play'; cinePhaseAt = now; cineFade.style.opacity = '0'; }
+  } else cineT += dt;
+  // motorized cinema dolly glide; past the end it carries on along the same line at the end speed (a shot held while the next one compiles)
+  const k = Math.min(1.25, cineT / s.dur);
+  const e = k <= 1 ? k * k * (3 - 2 * k) * 0.45 + k * 0.55 : 1 + (k - 1) * 0.55;
   camera.position.lerpVectors(s.from, s.to, e);
   controls.target.lerpVectors(s.atFrom, s.atTo, e);
   camera.lookAt(controls.target);
-  cineFade.style.opacity = cineT < 0.85 || cineT > s.dur - 0.85 ? '1' : '0';
-  if (cineT >= s.dur) {
-    cineIdx = (cineIdx + 1) % cineShots.length;
-    cineT = 0;
-    applyCineShotMood(cineShots[cineIdx]);
+  const next = (cineIdx + 1) % cineShots.length;
+  if (cinePhase === 'play' && cineT >= s.dur - 0.95) {
+    if (!cineHoldAt) cineHoldAt = now;
+    if (cineShotReady(cineShots[next]) || now - cineHoldAt > 3000) { cinePhase = 'out'; cinePhaseAt = now; cineFade.style.opacity = '1'; }
   }
+  if (cinePhase === 'out' && now - cinePhaseAt >= 950) cineCutTo(next, now);   // the fade's CSS transition is .95 s: cut once it is fully black
 }
 for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'] as const) {
   addEventListener(ev, (e) => {
@@ -5334,6 +5460,9 @@ addEventListener('keydown', (e) => {
 // ---------- garage and courier cards on the map screen ----------
 const walletEl = document.createElement('div');
 walletEl.style.cssText = 'font:600 12px Outfit,sans-serif;letter-spacing:.06em;color:#D0BCFF;display:flex;gap:10px 12px;align-items:center;flex-wrap:wrap';
+// broadcast intro: the signed-in player's Plajah name, asked of the Plajah page the game runs in (null for a guest or a standalone tab)
+let plajahName: string | null = null;
+const plajahNameReady = requestPlajahName().then((n) => { plajahName = n; return n; });
 // the player's avatar stands over the bottom-right of the map, with the wallet, stats, Garage and Customize under it
 const AVATAR_MODE = new URLSearchParams(location.search).get('avatar');          // ?avatar=live | still forces a mode (testing)
 const menuAvatar = createMenuAvatar({
@@ -5362,6 +5491,25 @@ menuAvatar.panel.appendChild(walletEl);
   lookBtn.onclick = () => menuAvatar.togglePicker();                          // choose an avatar; Design your own is in the list
   row.append(garageBtn, lookBtn);
   menuAvatar.panel.appendChild(row);
+  // broadcast intro: the driver name the race-day host calls (saved with the garage, so it follows the player); empty = their Plajah name
+  const nameRow = document.createElement('label');
+  nameRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:10px;font:600 9px Outfit,sans-serif;letter-spacing:.2em;color:rgba(208,188,255,.7)';
+  nameRow.textContent = 'DRIVER NAME';
+  const nameIn = document.createElement('input');
+  nameIn.maxLength = 20; nameIn.spellcheck = false; nameIn.autocomplete = 'off';
+  nameIn.style.cssText = 'flex:1;min-width:0;height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(177,140,255,.4);background:rgba(255,255,255,.06);color:#fff;font:600 13px Outfit,sans-serif;letter-spacing:.04em;outline:none';
+  const syncName = (): void => { if (document.activeElement !== nameIn) nameIn.value = garage.save.driverName ?? ''; nameIn.placeholder = plajahName ?? 'Driver'; };
+  nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nameIn.blur(); });   // typing a name never drives the menu
+  nameIn.addEventListener('change', () => {
+    const v = cleanDriverName(nameIn.value);
+    if ((v ?? undefined) === garage.save.driverName) return;
+    if (v) garage.save.driverName = v; else delete garage.save.driverName;
+    garage.persist();
+    nameIn.value = v ?? '';
+  });
+  nameRow.appendChild(nameIn);
+  menuAvatar.panel.appendChild(nameRow);
+  syncName(); garage.subscribe(syncName); void plajahNameReady.then(() => syncName());
 }
 function refreshWallet(): void {
   const lp = garage.levelProgress(), a = garage.active, sv = garage.save;
@@ -5541,6 +5689,9 @@ function stepFly(dt: number): void {
 // ---------- city circuit furniture: barriers, kerbs, gantry, pit lane, sectors, corner names ----------
 let trackKit: TrackKit | null = null;
 let goClock = 99;
+/** the countdown's wall clock: the drive it belongs to and when it last advanced (null while paused, preparing or not counting) */
+let countClock: { s: DriveState; at: number } | null = null;
+let wxWarmAtGo = false;                                                  // the weather warm-up waits for GO when no intro covered it
 const furnitureGroup = new THREE.Group();
 furnitureGroup.name = 'furniture';
 scene.add(furnitureGroup);
@@ -5565,6 +5716,9 @@ function stepStaticFreeze(now: number): void {
 let cityRoadMat: THREE.Material | null = null;                  // US MUTCD 2-lane asphalt (double-yellow center, white outer fog lines, wet-road PBR)
 let usRoadMat4Lane: THREE.Material | null = null;               // US MUTCD 4-lane highway/freeway asphalt (double-yellow divider + dashed white lanes)
 let usRoadMatPlain: THREE.Material | null = null;               // Clean unmarked weathered asphalt for intersection aprons (prevents X line clashes!)
+let usRoadMatPass: THREE.Material | null = null;                // a two-lane road's passing zone both ways (broken yellow), and one way (solid + broken)
+let usRoadMatPass1: THREE.Material | null = null;
+let delineatorRefMat: THREE.Material | null = null;             // the delineators' reflectors, lit by the headlights (WebGPU)
 let wildlifeWorld: WildlifeWorld | null = null;
 let cityPath: { x: number; y: number; z: number }[] = [];       // dense path (about 6 m) for timing and barriers
 /** the Grand Circuit's Jersey barriers in free roam: open (per side, per path index) where a street crosses the course, and the barrier's height */
@@ -5759,6 +5913,9 @@ function buildFurniture(): void {
       rm.material = cityRoadMat;
       usRoadMat4Lane = createApexUsRoadTslMaterial({ map: createUsRoadTexture('4lane'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad }) as unknown as THREE.Material;
       usRoadMatPlain = createApexUsRoadTslMaterial({ map: createUsRoadTexture('plain'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -6, roughness: 0.82, leanMobile: leanRoad }) as unknown as THREE.Material;
+      usRoadMatPass = createApexUsRoadTslMaterial({ map: createUsRoadTexture('2lane-pass'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad, tileM: PASS_TILE_M }) as unknown as THREE.Material;
+      usRoadMatPass1 = createApexUsRoadTslMaterial({ map: createUsRoadTexture('2lane-pass1'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad, tileM: PASS_TILE_M }) as unknown as THREE.Material;
+      delineatorRefMat = createApexReflectorTslMaterial(tslRegionCtx.shared) as unknown as THREE.Material;
     } else {
       cityRoadMat = rm.material as THREE.Material;
       usRoadMat4Lane = new THREE.MeshStandardMaterial({
@@ -5770,6 +5927,9 @@ function buildFurniture(): void {
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -8,
       });
+      const passMat = (v: '2lane-pass' | '2lane-pass1'): THREE.Material => { const m = (cityRoadMat as THREE.MeshStandardMaterial).clone(); m.map = createUsRoadTexture(v); return m; };
+      usRoadMatPass = passMat('2lane-pass');
+      usRoadMatPass1 = passMat('2lane-pass1');
       usRoadMatPlain = new THREE.MeshStandardMaterial({
         map: createUsRoadTexture('plain'),
         roughness: 0.82,
@@ -5937,6 +6097,9 @@ function buildFurniture(): void {
       roadMaterial: cityRoadMat ?? undefined,
       roadMaterial4Lane: usRoadMat4Lane ?? undefined,
       plainRoadMaterial: usRoadMatPlain ?? undefined,
+      roadMaterialPass: usRoadMatPass ?? undefined,
+      roadMaterialPass1: usRoadMatPass1 ?? undefined,
+      reflectorMaterial: delineatorRefMat ?? undefined,
       network: netOff,
       railClear: railRoadIndex(),
       shoreline: shoreHw ?? undefined,
@@ -6351,14 +6514,14 @@ function lapStep(x: number, z: number, now: number): string {
 }
 
 // ---------- driving ----------
-const keys = new Set<string>();
+const keys = new FrameKeys();                                                        // timestamped and latched per frame: a tap inside a stutter is not lost (frameKeys.ts)
 /** chase rigs [distance behind, height]: 0 near (raised from 1.6 m so the road ahead shows over the roof), 1 far */
 const CHASE_VIEWS: [number, number][] = [[6.0, 2.0], [8.8, 2.9]];
 interface DriveState { lock: number; readyHold: number; readyStartedAt: number; gridCompiled: boolean; camDist: number; camH: number; camView: number; circuitId: string; pos: THREE.Vector3; yaw: number; sp: number; lat: number; steer: number; car: THREE.Group; startPos: THREE.Vector3; startYaw: number; camPos: THREE.Vector3; hit: number; ps: CarState }
 let driving: DriveState | null = null;
 if (import.meta.env.DEV) (window as unknown as { apexDrive: unknown }).apexDrive = (): DriveState | null => driving;   // review hook on the dev server: the drive in progress
 // racing line and assists (Settings > Driving)
-const assist = { line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
+const assist = { ai: 'medium' as AiLevel, line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
 let driveAssistsKey = '', driveAssistsMemo: DynAssists = NO_ASSISTS;
 /** the player's driving model and the help it gets: the preset, then the ABS / TCS / STM / steering toggles on top */
 function playerDrive(): { model: DriveModel; assists: DynAssists } {
@@ -6551,6 +6714,7 @@ function onCourse(x: number, z: number, extra = 0, only?: string[]): boolean {
     });
   }
   if (!only && venues?.near(x, z, extra)) return true;                               // a venue's whole site (stands, infield, paddock, dune field), not just its line
+  if (!only && pitNear(x, z, extra)) return true;                                     // a circuit's pit lane and garages
   if (!only && air?.footprint(x, z, extra)) return true;                               // the airfield
   return courseTests.some((t) => (!only || only.includes(t.id)) && t.near(x, z, t.r + extra));
 }
@@ -6711,7 +6875,9 @@ function surfaceAtXZ(x: number, z: number): SurfaceType {
 
 // ---------- replay + free-look camera ----------
 let driveClock = 0;
-// the replay's clock: the time the car physics actually stepped (both models cap a step at 0.05 s), so a slow frame records no time the car did not move
+// the replay's clock: the time the car physics actually stepped. Both models now step the whole frame (in 0.05 s pieces, up to the 0.1 s frame cap), and the
+// rivals do too (racingAI.ts), so the clock takes the whole frame. It used to add at most 0.05 s: every slow frame then went into the recording
+// at double speed, and the replayed cars surged and jumped wherever the race had dipped under 20 fps. (SPEED_FEEL_CLASSIC still steps once, capped.)
 let replayClock = 0;
 let driveViewShown = 0;
 const driveInput = new DriveInput();
@@ -6739,7 +6905,7 @@ const quickMenu = createQuickMenu({
     if (a === 'resume') { quickMenu.close(); return; }
     if (a === 'settings') { toggleSettings(true); return; }                     // B in Settings comes back here
     quickMenu.close();
-    if (a === 'restart' && lastStart) { clearVictoryCine(); startDrive(...lastStart); return; }
+    if (a === 'restart' && lastStart) { clearVictoryCine(); introSkipNext = true; startDrive(...lastStart); return; }   // broadcast intro: a restart skips the show
     if (a === 'leave') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
     if (a === 'waypoint') { if (festMap) { keys.clear(); festMap.open(); } else openSatnav(); }
   },
@@ -6760,10 +6926,26 @@ driveInput.menuNav = (a) => {
   lastInput = performance.now();
   return menuStack.nav(a);
 };
-const VIEW_NAMES =['Chase', 'Far chase', 'Hood', 'Dash', 'Driver'];
 let pedalT = 0, pedalB = 0;
 let carY = -1e9, carPitch = 0, carRoll = 0, slopePS = 0, slopeRS = 0;
 let camYawOff = 0, camPitchOff = 0, camZoom = 1, camIdle = 0, lookBack = false;
+// the camera's pull: the car's forward acceleration in g, smoothed (speedFeel.ts pullAccel / pullBrake / fovKick read it)
+let camAcc = 0, camAccPrev: number | null = null;
+/** the speed cues of the last drive frame, for the measuring script (scripts/apex-speed-feel.mjs reads window.__speedFeelNow) */
+let speedFeelNow: Record<string, number> | null = null;
+(window as unknown as { __speedFeelNow?: () => Record<string, number> | null }).__speedFeelNow = () => speedFeelNow;
+/** where the bumper camera sits: just ahead of the car's nose (its box, measured once per car body) */
+function bumperZ(car: THREE.Object3D): number {
+  const u = car.userData as { bumperZ?: number };
+  if (u.bumperZ === undefined) {
+    const q = car.quaternion.clone(), pos = car.position.clone();
+    car.quaternion.identity(); car.position.set(0, 0, 0); car.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(car, false);
+    car.quaternion.copy(q); car.position.copy(pos); car.updateMatrixWorld(true);
+    u.bumperZ = Number.isFinite(box.max.z) && box.max.z > 1 && box.max.z < 4 ? box.max.z + 0.08 : 2.35;
+  }
+  return u.bumperZ;
+}
 const apexBridge = createApexRegionBridge(renderer);
 (window as unknown as { apexEngine: unknown }).apexEngine = apexBridge.diagnostics;
 
@@ -6951,6 +7133,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 renderer.domElement.addEventListener('wheel', (e) => {
   if (!driving || replay.active) return;
+  if (walker.active && walker.vessel) { walker.zoom(e.deltaY > 0 ? 1 : -1); e.preventDefault(); return; }   // on foot: the follow camera's boom
   camZoom = Math.max(0.45, Math.min(2.6, camZoom * (e.deltaY > 0 ? 1.08 : 0.92)));
   e.preventDefault();
 }, { passive: false });
@@ -7619,7 +7802,7 @@ function openVenueBrief(ev: VenueEvent): void {
 function startVenueEvent(ev: VenueEvent): void {
   if (!venues) return;
   nextVehicle = ev.vehicle;
-  if (ev.kind === 'race' && ev.circuit) { startDrive(ev.circuit); return; }
+  if (ev.kind === 'race' && ev.circuit) { introFormatNext = 'festival'; introEventNext = { tag: ev.tag, name: ev.name, lines: [ev.sub] }; startDrive(ev.circuit); return; }   // broadcast intro: event races get the radio show
   if (ev.kind === 'derby') {
     const D = venues.bowl(ev.venue); if (!D) return;
     const arena = { cx: D.spec.x, cz: D.spec.z, rot: D.spec.rot, hw: D.hw, hd: D.hd, r: D.r }, seed = (Date.now() % 100000) + 1;
@@ -7878,7 +8061,8 @@ function venueWallHit(s: DriveState): boolean {
 // ---------- on foot, and the trails ----------
 // F in free roam (stopped): get out and walk; F beside the vehicle: back in. The vehicle stays where it was left. The trails card fast-travels to a trailhead
 // with the vehicle the trail is for (a motorbike to the enduro single-track, your car to the 4x4 trails, on foot for the walks and boardwalks).
-const walker = new Walker();
+const walker = new Walker(undefined, { dq: USE_WEBGPU });                         // the avatar skins with dual quaternions on the WebGPU renderer
+driveInput.footOn = () => walker.active;                                                          // the pad's on-foot layout (inputs.ts) while out of the car
 // ---------- the life layer: fishing (src/fishing) ----------
 // every waterway is a fishing spot: the lake and the river (the height map under water level), the marsh pools, Millbrook Creek. The harbour and the dune
 // surf are named places; everything else is told apart by the shape of the water (fishing/habitat.ts).
@@ -8103,14 +8287,44 @@ function toggleWalker(): void {
   if (walker.active && mountainsInst?.busy) { showBanner('FINISH UP ON THE MOUNTAIN FIRST', 'bad', 1500); return; }
   if (walker.active && skateInst?.active) { skateInst.stop(); walker.mesh.scale.y = 1; }
   if (walker.active) {
-    if (walker.pos.distanceTo(driving.car.position) < 4.5) { fishing.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1; walker.leave(); showBanner('BACK IN', '', 900); }
+    if (walker.pos.distanceTo(driving.car.position) < 4.5) {
+      // walk to the driver's door, then in (the camera blends back to the chase camera as he sits)
+      fishing.stop(); if (hunt.active) { hunt.setAiming(false, camera, huntFovBase || camera.fov); hunt.stop(); } walker.mesh.scale.y = 1;
+      const d = driving, yaw = d.ps.yaw;
+      walker.beginEnter(new THREE.Vector3(d.ps.pos.x + Math.cos(yaw) * 1.15, d.ps.pos.y, d.ps.pos.z - Math.sin(yaw) * 1.15), () => { if (driving === d) { walker.leave(); showBanner('BACK IN', '', 900); } });
+    }
     else showBanner('WALK BACK TO YOUR VEHICLE TO GET IN', 'bad', 1600);
     return;
   }
   if (driving.circuitId !== 'free' || venueRun || pursuitMode || delivery) return;
   if (driving.ps.speedMps > 2.5) { showBanner('STOP FIRST', 'bad', 1000); return; }
   walker.exit(driving.ps.pos.x, driving.ps.pos.y, driving.ps.pos.z, driving.ps.yaw, groundH);
+  walker.beginExit({ x: driving.ps.pos.x, z: driving.ps.pos.z, yaw: driving.ps.yaw });     // out of the door, the camera blending over
+  // the mouse turns the camera on foot: lock it now (F is a user gesture), not on a click later; a pad press can't, and needn't
+  if (!driveInput.touchMode && document.pointerLockElement !== renderer.domElement) (renderer.domElement.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => { /* refused: drag-look still works */ });
 }
+/** what the on-foot camera's boom stops short of: buildings, venue walls, the parked vehicle */
+const carLocalBox = new WeakMap<THREE.Object3D, THREE.Box3>();
+function footSolid(x: number, y: number, z: number): boolean {
+  if (insideBuilding(x, z, 0)) return true;
+  if (venues && venues.wallHit(x, y, z).d > 0) return true;
+  const car = driving?.car;
+  if (car && car.visible) {
+    let b = carLocalBox.get(car);
+    if (!b) {                                                                            // its box in its own frame, measured once
+      const p = car.position.clone(), q = car.quaternion.clone();
+      car.position.set(0, 0, 0); car.quaternion.identity(); car.updateMatrixWorld(true);
+      b = new THREE.Box3().setFromObject(car, true); car.position.copy(p); car.quaternion.copy(q); car.updateMatrixWorld(true);
+      carLocalBox.set(car, b);
+    }
+    const dx = x - car.position.x, dz = z - car.position.z, c = Math.cos(-car.rotation.y), sn = Math.sin(-car.rotation.y);
+    const lx = dx * c + dz * sn, lz = -dx * sn + dz * c, ly = y - car.position.y;
+    if (lx > b.min.x - 0.1 && lx < b.max.x + 0.1 && lz > b.min.z - 0.1 && lz < b.max.z + 0.1 && ly > b.min.y && ly < b.max.y + 0.1) return true;
+  }
+  return false;
+}
+/** the water the walker feels: the lake and river with their waves, the marsh pools, the creek (waterPhysics.ts); wades and swims in it */
+function footWater(x: number, z: number): number | null { return apexWater ? apexWater.surfaceAt(x, z) : walkerWater(x, z); }
 function walkerWater(x: number, z: number): number | null {
   const g = groundH(x, z), m = wild?.waterAt(x, z, g);
   if (m !== null && m !== undefined) return m;
@@ -8174,9 +8388,9 @@ function stepWalker(dt: number): void {
     hunt.setAiming(jump, camera, huntFovBase || camera.fov);
     if (hunt.aiming) {
       walker.yaw += turnIn * 0.45 * dt; hunt.pitch = Math.max(-0.5, Math.min(0.6, hunt.pitch + (fwdIn - backIn) * 0.3 * dt));
-      walker.step(dt, { fwd: 0, back: 0, turn: 0, run: false, jump: false }, { ground: groundH, water: walkerWater });
+      walker.step(dt, { fwd: 0, back: 0, turn: 0, run: false, jump: false }, { ground: groundH, water: footWater });
     } else {
-      walker.step(dt, { fwd: fwdIn * (hunt.crouch ? 0.45 : 1), back: backIn, turn: turnIn, run: !hunt.crouch && (keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake), jump: false }, { ground: groundH, water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
+      walker.step(dt, { fwd: fwdIn * (hunt.crouch ? 0.45 : 1), back: backIn, turn: turnIn, run: !hunt.crouch && (keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake), jump: false }, { ground: groundH, water: footWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
     }
     walker.mesh.scale.y = hunt.crouch ? 0.7 : 1;
     msg.textContent = hunt.step(dt, walker.pos, walker.yaw, walker.speed, walker.yaw + camYawOff);
@@ -8188,28 +8402,34 @@ function stepWalker(dt: number): void {
   const px = walker.pos.x, pz = walker.pos.z;
   if (fishing.active) {                                                                // rod out: stand at the water, turn to aim, the session runs
     const turn = !fishing.canAim ? 0 : Math.abs(pad.steer) > 0.05 ? pad.steer : ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0));
-    walker.step(dt, { fwd: 0, back: 0, turn: turn * 0.5, run: false, jump: false }, { ground: groundH, water: walkerWater });
+    walker.step(dt, { fwd: 0, back: 0, turn: turn * 0.5, run: false, jump: false }, { ground: groundH, water: footWater });
     const line = fishing.step(dt, { space: jump || pad.handbrake, reel: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle) });
     if (line) msg.textContent = line;
     walkerJumpHeld = jump;
     return;
   }
   fishing.step(dt, { space: false, reel: 0 });                                         // the rod is away: watch for the first sight of water (discovery)
-  // walking about: Vesselbound's scheme (camera-relative moves, the mouse / right stick turn the camera, V first/third person)
-  if (Math.abs(pad.lookX) > 0.08 || Math.abs(pad.lookY) > 0.08) walker.look(-pad.lookX * dt * 2.6, pad.lookY * dt * 1.8);
+  // walking about: Vesselbound's scheme (camera-relative moves, the mouse / right stick turn the camera, V first/third person).
+  // The pad has its own on-foot layout (inputs.ts footOn): left stick moves (analog: a light push walks), right stick
+  // looks, A jumps, L3 or RT sprints, R3 swings the camera behind; the keyboard is WASD / Shift / Space.
+  walker.padLook(pad.lookX, pad.lookY, dt);
+  if (pad.recenterCam) walker.recenter();
+  const kx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0), kz = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+  const stick = !kx && !kz && Math.hypot(pad.moveX, pad.moveY) > 0.08;
   walker.step(dt, {
     vessel: true,
-    fwd: Math.max(keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0, pad.throttle), back: Math.max(keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0, pad.brake),
-    strafe: Math.abs(pad.steer) > 0.08 ? -pad.steer : ((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0)),
-    turn: 0, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.handbrake, jump: jump && !walkerJumpHeld, jumpHeld: jump,
-  }, { ground: (x, z) => skateInst?.surface(x, z) ?? groundH(x, z), water: walkerWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
+    fwd: stick ? Math.max(0, pad.moveY) : Math.max(0, kz), back: stick ? Math.max(0, -pad.moveY) : Math.max(0, -kz),
+    strafe: stick ? pad.moveX : kx,
+    turn: 0, run: keys.has('ShiftLeft') || keys.has('ShiftRight') || pad.sprint, jump: jump && !walkerJumpHeld, jumpHeld: jump,
+  }, { ground: (x, z) => skateInst?.surface(x, z) ?? groundH(x, z), water: footWater, wall: venues ? (x, y, z) => venues!.wallHit(x, y, z) : undefined });
   walkerJumpHeld = jump;
+  apexWater?.footStep(dt, walker);                                                     // a splash going in, a wake swimming
   if (insideBuilding(walker.pos.x, walker.pos.z, 0.3) && !insideBuilding(px, pz, 0.3)) { walker.pos.x = px; walker.pos.z = pz; }   // walls stop you walking in; stepping out of a footprint is always allowed
   const d = Math.round(walker.pos.distanceTo(driving.car.position));
   const who = lifeUi?.nearestName(walker.pos);
   const craft = air?.nearest(walker.pos);
   if (!who && craft && craft.dist < 160) { msg.textContent = craft.dist < 7 ? `${craft.name.toUpperCase()} · F (D-pad ←) get in` : `AIRFIELD · ${craft.name} ${Math.round(craft.dist)} m · walk to it, F (D-pad ←) to get in · W walk · Shift run`; return; }
-  msg.textContent = who ? who : `ON FOOT · WASD move · mouse look (click to lock) · Shift sprint · Space jump, again to double jump${walker.gliding ? ' · GLIDING' : ''} · V ${walker.firstPerson ? 'third' : 'first'} person · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.wade > 0.2 ? ' · wading' : ''}`;
+  msg.textContent = who ? who : `ON FOOT · WASD move · mouse look (click to lock) · Shift sprint · Space jump, again to double jump${walker.gliding ? ' · GLIDING' : ''} · V ${walker.firstPerson ? 'third' : 'first'} person · F ${d < 5 ? 'get in' : `back in (vehicle ${d} m)`}${walker.swimming ? ' · swimming' : walker.wade > 0.2 ? ' · wading' : ''}`;
 }
 function airReady(): void {
   if (!air) return;
@@ -8392,10 +8612,13 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   const leanAiGrid = USE_WEBGPU && perfTier !== 'high';
   const lapBrief = Object.values(BRIEFS).find((b) => b.drive === id);
   const totalLaps = lapsFor(id, lapBrief ? lapInfoFromBrief(lapBrief.lines[0] ?? '', isClosed) : { lengthM: pathLen(pts), closed: isClosed, oneLap: false });
-  competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
+  const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
+  // every rival drives its own car's real spec (raceField.ts), the player's slot (last on the grid) the player's car
+  const fieldIds = gridOpponentIds(id), fieldSpecs = fieldIds.map(rivalSpec);
+  const gridSpecs = fieldIds.length && fieldSpecs.every((sp) => sp) ? [...(fieldSpecs as NonNullable<(typeof fieldSpecs)[number]>[]), SOV_SPEC] : [CARS.kestrel, CARS.aurelia];
+  competition.createGrid(vecPts, gridSpecs, groundH, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12, halfWidth: city ? 5.4 : 4.2 });
   const aiVariants: RivalCarVariant[] = ['gt-track', 'exotic-wedge', 'gt-track', 'sport-coupe'];
   let aiVarIdx = 0;
-  const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
   for (const r of competition.racers) {
     if (r.isPlayer) continue;
     const idx = aiVarIdx++;
@@ -8405,9 +8628,9 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
       aiGroup.add(m); aiMeshes.push(m);
       continue;
     }
-    const oppCarId = RACE_OPPONENT_SCAN_IDS[idx % RACE_OPPONENT_SCAN_IDS.length];
+    const oppCarId = fieldIds[idx] ?? RACE_OPPONENT_SCAN_IDS[idx % RACE_OPPONENT_SCAN_IDS.length];   // the body of the car it really drives
     const m = makeTrafficOrAiCarMesh(r.paintHex, aiVariants[idx % aiVariants.length]);
-    m.position.copy(r.state.pos);
+    m.position.set(r.state.pos.x, Math.max(r.state.pos.y, carFloorY(r.state.pos.x, r.state.pos.z, r.state.yaw)), r.state.pos.z);   // on its wheels from the first frame (the intro shows the grid before the race loop places it)
     m.rotation.y = r.state.yaw;
     aiGroup.add(m);
     aiMeshes.push(m);
@@ -8478,6 +8701,7 @@ function finishRun(timeSec: number, lapsDone = 1): void {
     },
     onRestart: () => {
       clearVictoryCine();
+      introSkipNext = true;                                               // broadcast intro: a restart skips the show
       startDrive(circuitId);
     },
     onContinue: () => {
@@ -8555,6 +8779,96 @@ interface DriveIntroDrone {
   fromNear: number;
 }
 let driveIntro: DriveIntroDrone | null = null;
+// ---------- broadcast intro (src/broadcast/): a race opens on a news or radio show that runs while the race loads, then drops out of the clouds into the fly-in ----------
+/** ?intro=off | festival | circuit (forces the format) | skip (marks it seen: skippable); read at each race start */
+const introQ = (): string | null => new URLSearchParams(location.search).get('intro');
+let bIntro: BroadcastIntro | null = null;                                 // on air: owns the camera
+let bIntroOut: BroadcastIntro | null = null;                              // handed off: its clouds part over the fly-in
+let introFormatNext: IntroFormat | null = null;                           // set by festival / venue events before startDrive
+let introSkipNext = false;                                                // restarts go straight to the fly-in
+let introEventNext: { tag: string; name: string; lines: string[] } | null = null;   // a venue event's own briefing, for the show's facts
+/** the name on the broadcast: the driver name chosen in the game, else the Plajah name when signed in, else "Driver" */
+function driverName(): string { return resolveDriverName(garage.save.driverName, plajahName).name; }
+/** the race can start smoothly: the player's car, the grid's scenery and the race's shaders are in (plus the performance session's signal, when it lands) */
+function introRaceReady(): boolean {
+  const s = driving;
+  if (!s) return true;
+  const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === HARB || s.circuitId === IND;
+  const extra = (window as unknown as { __apexRaceReady?: () => boolean }).__apexRaceReady;
+  return !!s.car.userData.scanReady && (!needCity || cityGridReady(s.circuitId)) && !driveCompileHold && (extra ? extra() : true);
+}
+/** the drone fly-in from a given pose (the intro's clouds) down to the chase camera behind the player's grid slot */
+function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near: number): void {
+  const s = driving;
+  if (!s) return;
+  const sny = Math.sin(s.yaw), cny = Math.cos(s.yaw), sx = s.pos.x, sz = s.pos.z, sy = s.pos.y;
+  const dist = from.distanceTo(s.pos);
+  const dur = Math.min(4.2, Math.max(2.6, 1.6 + Math.log10(Math.max(10, dist)) * 0.75));
+  const p1 = from.clone().lerp(s.pos, 0.42);
+  p1.y = Math.max(p1.y, sy + Math.min(260, dist * 0.22));
+  const p2 = new THREE.Vector3(sx - sny * 34 + cny * 14, Math.max(groundH(sx - sny * 34, sz - cny * 34) + 12, sy + 16), sz - cny * 34 - sny * 14);
+  driveIntro = { active: true, t: 0, dur, startedAt: 0, lastAt: 0, wall: 0, vegWarmed: false, dtS: 0, p0: from.clone(), p1, p2, fromLook: look.clone(), fromFov: fov, fromNear: near };
+  s.lock = Math.max(s.lock, dur + 1.8);
+}
+function endBroadcastIntro(): void { bIntro?.dispose(); bIntro = null; bIntroOut?.dispose(); bIntroOut = null; }
+let pitRoad: PitRoad | null = null;
+/** circuits that get a pit road, and where their start/finish line is along their route (m) */
+const PIT_CIRCUITS: Record<string, number> = { ironport_grand_circuit: 90, ironworks_industrial_circuit: 0, harbor_district_circuit: 0, civic_riverfront_circuit: 0, great_lakes_cliff_raceway: 0, superior_range_circuit: 0, escarpment_circuit: 0 };
+let pitSites: Map<string, { plan: PitPlan; near: (x: number, z: number, pad: number) => boolean }> | null = null;
+let pitPlanning = false, pitRetryAt = 0;
+/** each circuit's pit road site, planned once from the circuit data (the start/finish straight, the inside first, clear of the track, water, buildings and
+ *  other roads); trees, grass and props keep off them from then on, and a race builds its pit road there */
+function pitSiteMap(): typeof pitSites {
+  if (pitSites || pitPlanning) return pitSites;
+  if (!meta?.circuits || !heights || performance.now() < pitRetryAt) return null;      // not before the terrain is in
+  pitPlanning = true;
+  const out = new Map<string, { plan: PitPlan; near: (x: number, z: number, pad: number) => boolean }>();
+  try {
+    for (const [id, startM] of Object.entries(PIT_CIRCUITS)) {
+      const c = (meta.circuits as Record<string, { xz: number[][] } | undefined>)[id];
+      if (!c?.xz?.length) continue;
+      const base = {
+        route: c.xz.map((q) => ({ x: q[0], z: q[1] })), startM, bays: 10, minBays: 6, trackHalf: (COURSE_R[id] ?? 6.5) - 1.5,
+        groundH: (x: number, z: number) => meshH(x, z), wet: (x: number, z: number) => hAt(x, z) < 1.5,
+      };
+      let street = false;
+      let plan = planPitRoad({ ...base, blocked: (x, z) => insideBuilding(x, z, 1) || paintedRoad(x, z, 0.3) });
+      if (!plan) {                                                                      // a street circuit: the paddock goes on closed side streets and
+        plan = planPitRoad({ ...base, blocked: (x, z) => insideBuilding(x, z, 1) });   // car parks, as on a real one; never on a building, water or the track
+        street = !!plan;
+      }
+      if (plan) out.set(id, { plan, near: pitFootprint(plan) });
+      console.info('[apex] pit road', id, plan ? { side: plan.side, inside: plan.inside, bays: plan.bays, street } : 'none: no straight at the start that takes a pit lane');
+    }
+  } catch (e) { console.warn('[apex] pit road plan', e); pitPlanning = false; pitRetryAt = performance.now() + 2000; return null; }   // try again shortly; never cache a failed plan
+  pitPlanning = false;
+  pitSites = out;
+  return pitSites;
+}
+function pitNear(x: number, z: number, pad: number): boolean {
+  const m = pitSiteMap();
+  if (!m) return false;
+  for (const v of m.values()) if (v.near(x, z, pad)) return true;
+  return false;
+}
+/** a circuit race's pit road, on its planned site: one garage per car on the grid */
+function placePitRoad(racers: { driverName: string; paintHex: number; isPlayer: boolean; position: number }[], me: string, circuitId: string): void {
+  pitRoad?.dispose(); pitRoad = null;
+  const site = pitSiteMap()?.get(circuitId);
+  if (!site || racers.length < 2) { console.info('[apex] pit road not built', circuitId, site ? 'grid < 2' : 'no site'); return; }
+  const grid = [...racers].sort((a, b) => a.position - b.position);
+  try {
+    pitRoad = buildPitRoad(site.plan, grid.map((r) => ({ name: r.isPlayer ? me : r.driverName, number: carNumberFor(r.isPlayer ? me : r.driverName), color: r.paintHex, isPlayer: r.isPlayer })), groundH);
+    scene.add(pitRoad.group);
+    const b = pitRoad.playerBay;
+    console.info('[apex] pit road built', circuitId, b ? { x: Math.round(b.door.x), y: Math.round(b.door.y), z: Math.round(b.door.z) } : 'no player bay');
+    if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(pitRoad.group, camera, scene)?.catch(() => undefined);
+  } catch (e) { console.warn('[apex] pit road', e); pitRoad = null; }
+}
+(window as unknown as { apexOpenBrief: (id: string) => void }).apexOpenBrief = (id) => openBrief(id);   // capture scripts: the player's START path (briefing, warm-up, START)
+(window as unknown as { apexIntro: () => unknown }).apexIntro = () => (bIntro ? { ...bIntro.timeline.state, ready: introRaceReady() } : bIntroOut ? { phase: 'flyin' } : null);   // capture scripts / console
+/** a car number that stays with the driver's name */
+function carNumberFor(name: string): number { let h = 7; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 2 + (h % 98); }
 
 function createCopInterceptorSpec(): CarSpec {
   const def = CAR_BY_ID['vernon_police'];
@@ -8751,7 +9065,46 @@ function gridOpponentIds(id: string): string[] {
   const k = meta.circuits[id]?.kind;
   if (k === 'motocross' || k === 'supercross' || !RACE_OPPONENT_SCAN_IDS.length) return [];
   const ai = (USE_WEBGPU && perfTier !== 'high' ? 6 : 12) - 1;
-  return Array.from({ length: ai }, (_, i) => RACE_OPPONENT_SCAN_IDS[i % RACE_OPPONENT_SCAN_IDS.length]);
+  // built round the player's car; the rival level sets how far above it the field reaches (raceField.ts)
+  return raceFieldIds(ai, garage.active ? carPi(garage.active) : 840, AI_LEVELS[currentAiLevel()].above);
+}
+// ---------- weather warm-up ----------
+// The rain streaks and the wake on wet roads are hidden until it rains, so their pipelines were built the frame the weather turned: on WebGPU a
+// burst of pipeline compiles in the middle of a race, the big frame drop Kenne hit when the rain came in. Build them ahead (the briefing, the
+// pre-race intro): the objects are shown just for the synchronous part of compileAsync, on a camera layer of their own, through the race's post pass.
+let weatherWarm: Promise<void> | null = null;
+const WX_LANE = 31;
+/** compile the rain / wet-road pipelines now; safe to call repeatedly (one run). `view`: the camera the race will draw from (defaults to the live one) */
+function warmWeather(view?: THREE.Camera): Promise<void> {
+  if (weatherWarm) return weatherWarm;
+  const cam = view ?? camera;
+  cam.updateMatrixWorld();
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+  const at = cam.position.clone().addScaledVector(fwd, 6);
+  const rain = wx.prepareWarm(at);
+  const wakeWas = waterWake.mesh.visible;
+  waterWake.mesh.visible = true;
+  const objs: THREE.Object3D[] = [rain.obj, waterWake.mesh, spray.points, dust.points];
+  const touched: { o: THREE.Object3D; mask: number; culled: boolean }[] = [];
+  for (const o of objs) { touched.push({ o, mask: o.layers.mask, culled: o.frustumCulled }); o.layers.enable(WX_LANE); o.frustumCulled = false; }
+  scene.traverse((o) => { if ((o as THREE.Light).isLight) { touched.push({ o, mask: o.layers.mask, culled: o.frustumCulled }); o.layers.enable(WX_LANE); } });
+  const lc = cam.clone(); lc.layers.set(WX_LANE); lc.updateMatrixWorld();
+  const t0 = performance.now(), n0 = drivePipelineCount();
+  let job: Promise<void>;
+  try {
+    job = webgpuPost && fxOn
+      ? webgpuPost.warm(scene, lc)
+      : (renderer as unknown as { compileAsync(s: THREE.Object3D, c: THREE.Camera, t?: THREE.Scene): Promise<void> }).compileAsync(scene, lc, scene);
+  } catch (e) { job = Promise.reject(e); }
+  // compileAsync gathered its render list synchronously: put everything back now
+  for (const t of touched) { t.o.layers.mask = t.mask; t.o.frustumCulled = t.culled; }
+  waterWake.mesh.visible = wakeWas;
+  rain.restore();
+  // the lens water's canvas texture: allocate and upload it once now, not the first frame a drop lands
+  try { (renderer as unknown as { initTexture?: (t: THREE.Texture) => void }).initTexture?.(lensRain.texture); } catch { /* not ready */ }
+  weatherWarm = job.then(() => { console.log('[apex] weather warm:', drivePipelineCount() - n0, 'pipelines in', Math.round(performance.now() - t0), 'ms'); })
+    .catch((e) => { console.warn('[apex] weather warm failed', e); weatherWarm = null; });
+  return weatherWarm;
 }
 async function warmDriveView(id: string): Promise<void> {
   if (driveWarmBusy || driveWarmed.has(id) || !USE_WEBGPU || !webgpuReady || DRIVE_WARM_OFF) return;
@@ -8797,6 +9150,7 @@ async function warmDriveView(id: string): Promise<void> {
     console.log('[apex] drive view of', id, 'ready:', drivePipelineCount() - n0, 'pipelines in', Math.round(performance.now() - t0), 'ms');
     driveCriticalDone.add(id);
     if (driveWarmJob === job) driveWarmJob = null;
+    if (!driving) await warmWeather(grid);                             // the rain, ready before the race can turn wet
     const rest = driving ? null : compileDriveView(grid, 'rest', { x: s.p[0], z: s.p[1], r: 1500 }, [grid, aerial]);
     if (rest) await rest.catch((e) => console.warn('[apex] drive view compile failed', e));
     driveWarmed.add(id);
@@ -8948,7 +9302,8 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
     hit: 0, ps: createCarState(p[0], y, p[1], yaw),
   };
   carY = -1e9; carPitch = carRoll = slopePS = slopeRS = 0; setMusicDuck(1.0); gameAudio.ensureStarted(); gameAudio.setEngineLevel(engVol); gameAudio.setSfxLevel(sfxVol); gameAudio.setPaused(false);
-  wx.ensureAudio(); wx.setAudioLevel(sfxVol); wx.setPaused(false);
+  wx.ensureAudio(gameAudio.context, gameAudio.sfxOut); wx.setAudioLevel(sfxVol); wx.setPaused(false);   // rain and thunder on the game's own audio thread
+  void gameAudio.preloadEngine(SOV_SPEC);                                               // the engine's recordings decode on the grid, not mid-race
   if (USE_WEBGPU && perfTier !== 'high' && vegetation) {
     // Reclaim ~420k unused grass triangles inside concrete Downtown Ironport while keeping full lush meadows in Free Roam & rural circuits!
     vegetation.setQuality(id === 'ironport_grand_circuit' ? 0.16 : (perfTier === 'low' ? 0.38 : 0.50), false);
@@ -8985,6 +9340,54 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
       }
     }
   }
+  // broadcast intro: a race with a field opens on the show instead of the fly-in; the fly-in starts from the show's clouds when the race is ready
+  endBroadcastIntro();
+  {
+    const INTRO_Q = introQ();
+    const fmt: IntroFormat = INTRO_Q === 'festival' || INTRO_Q === 'circuit' ? INTRO_Q : introFormatNext ?? 'circuit';
+    introFormatNext = null;
+    const evBrief = introEventNext;
+    const racers = competition?.racers ?? [];
+    const introOn = INTRO_Q !== 'off' && !introSkipNext && !free && !resolvedPursuitRole && !courier && !onlineSession.rt && racers.length > 1 && !!driving;
+    introSkipNext = false;
+    introEventNext = null;
+    if (introOn && driving) {
+      try {
+        const me = driverName(), act = garage.active, def = act ? garage.def(act.uid) : null;
+        const myCar = def ? `${def.make} ${act?.nickname ?? def.name}`.trim() : racers.find((r) => r.isPlayer)?.carName ?? 'Kestrel Sovereign GT-R';
+        const grid: IntroGridCar[] = [...racers].sort((a, b) => a.position - b.position).map((r) => ({
+          name: r.isPlayer ? me : r.driverName, car: r.isPlayer ? myCar : r.carName, isPlayer: r.isPlayer,
+          pos: r.isPlayer ? driving!.pos.clone() : r.state.pos.clone(), yaw: r.isPlayer ? driving!.yaw : r.state.yaw,
+        }));
+        const brief = evBrief ?? Object.values(BRIEFS).find((b) => b.drive === id);
+        const wxNow = WEATHERS[wxOverride === 'auto' ? (wxPlan?.[0]?.w ?? '') : wxOverride];
+        const slot = grid.findIndex((g) => g.isPlayer) + 1;
+        const routePts = city && cityPath.length ? cityPath.map((pt) => ({ x: pt.x, z: pt.z })) : (c?.xz ?? []).map((pt) => ({ x: pt[0], z: pt[1] }));
+        const station = gameAudio.currentStation;
+        const host = fmt === 'festival' ? radioHost(station.persona ?? onAirNow() ?? HOSTS[0], station.name.split(' · ')[0] || 'Plajah FM') : RACE_DAY_ANCHOR;
+        let store: Storage | null = null; try { store = localStorage; } catch { /* storage blocked */ }
+        if (INTRO_Q === 'skip' && store) { try { store.setItem('apex.intro.seen', JSON.stringify({ festival: 1, circuit: 1 })); } catch { /* blocked */ } }
+        if (fmt === 'circuit' && brief?.tag !== 'RALLY STAGE') placePitRoad(racers, me, id);   // a rally stage has a service park, not a pit lane
+        bIntro = new BroadcastIntro({
+          camera, scene, groundH, route: routePts, grid, host, home: garage.home, pitBay: pitRoad?.playerBay ?? null,
+          facts: {
+            format: fmt, circuit: brief?.name ?? c?.name ?? 'the circuit', tag: brief?.tag ?? (fmt === 'festival' ? 'CHORA FEST' : 'RACE'), facts: brief?.lines.slice(0, 2) ?? [],
+            laps: competition?.totalLaps ?? 3, grid: grid.map((g) => ({ name: g.name, car: g.car, isPlayer: g.isPlayer })),
+            player: { name: me, car: myCar, slot, carNumber: carNumberFor(me) }, weather: wxNow ? wxNow.label.toLowerCase() : null,
+          },
+          ready: introRaceReady,
+          entry: { pos: entryFromPos.clone(), look: entryFromLook.clone(), fov: entryFromFov },
+          voice: () => (document.getElementById('tHostVoice') as HTMLInputElement | null)?.checked ?? false,
+          duck: (on) => { if (driving) setMusicDuck(on ? 0.35 : 1.0); },
+          compile: (o) => { if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(o, camera, scene)?.catch(() => undefined); },
+          store,
+          circuitId: id,                                                  // the anchor's circuit-specific recorded lines
+          audio: () => { const ctx = gameAudio.context, dest = gameAudio.sfxOut; return ctx && dest ? { ctx, dest } : null; },   // her recorded voice, through the game's mix
+        });
+        driveIntro = null;                                                // the fly-in waits for the show's hand-off
+      } catch (e) { console.warn('[apex] broadcast intro failed; using the fly-in', e); bIntro = null; }
+    }
+  }
   gameAudio.setSirenEnabled(false);
   syncPoliceControlsUi();
   // On WebGPU mid/low iGPUs during closed-circuit races (e.g. Ironport Grand Circuit), hide off-track side-street parked cars,
@@ -8997,7 +9400,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (!driveIntro) {
     vegetation?.prewarmAt(new THREE.Vector3(p[0], y, p[1]), new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
   }
-  replay.clear(); driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1;
+  replay.clear(); driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1; camAcc = 0; camAccPrev = null;
   lensRain.clear(); sfxRig?.lens.clean();                                          // a new run starts with clean glass
   controls.enabled = false;
   circuitGroup.visible = false;      // the review ribbons are drawn wider than the road
@@ -9039,11 +9442,13 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   labelGroup.visible = false;
   furnitureGroup.traverse((object) => { if (object instanceof THREE.Sprite) object.visible = false; });
   hud.style.display = 'none';
-  driveHud.style.display = 'block';
-  photoBtn.style.display = 'block';
+  driveHud.style.display = bIntro ? 'none' : 'block';                    // broadcast intro: the racing HUD comes in at the hand-off
+  photoBtn.style.display = bIntro ? 'none' : 'block';
 }
 function stopDrive(): void {
   quickMenu.close();
+  endBroadcastIntro();
+  pitRoad?.dispose(); pitRoad = null;
   if (!driving) return;
   clearVictoryCine();
   if (lineMesh) { scene.remove(lineMesh); lineMesh.geometry.dispose(); lineMesh = null; }
@@ -9117,6 +9522,11 @@ function stepDrive(dt: number): void {
     s.car.visible = true;
     s.gridCompiled = true;
     s.readyHold = 0;
+    // "ready to race": the car and the grid are in and compiled; the pre-race broadcast intro can hand over now (also regionViewer.readyToRace())
+    dispatchEvent(new CustomEvent('apex:ready-to-race', { detail: { circuit: s.circuitId } }));
+    // no-op when the briefing already did it. Else: now under the broadcast intro (a show, not the lights); otherwise just after GO,
+    // never during 3-2-1 (98 pipelines compiling there stretched the countdown).
+    if (bIntro?.active) void warmWeather(); else wxWarmAtGo = true;
     csmSweep(true);
     // Never call blocking full-scene renderer.compile() on WebGPU (compiles all 150 km² districts synchronously for 20-30s!)
     if (!USE_WEBGPU) {
@@ -9131,9 +9541,15 @@ function stepDrive(dt: number): void {
   else if (rtHold) s.lock = rtHold.remainingSec;
   const locked = preparing || (!inVictory && s.lock > 0);
   if (trackKit) { if (locked) goClock = 0; else goClock += dt; trackKit.setLights(locked ? 'red' : goClock < 3.5 ? 'green' : 'off'); }
-  if (!preparing && !inVictory && s.lock > 0) {
-    // Allow countdown to advance cleanly even during a shader-warm frame so '1' never stalls for minutes!
-    s.lock -= Math.min(dt, 0.25);
+  if (bIntro) countEl.style.display = 'none';                          // broadcast intro: no GRID / LOADING / countdown while the show is on
+  if (preparing || inVictory || s.lock <= 0 || bIntro || (rtHold && 'lobby' in rtHold)) countClock = null;
+  if (!preparing && !inVictory && s.lock > 0 && !bIntro) {
+    // the lights run on the wall clock, not on frames: the frame dt is capped (0.1 s), so slow or stalled frames used to stretch 3-2-1 well past 3 s.
+    // A slow frame now uses up countdown time instead of adding to it; a pause (photo mode, the quick menu, the map, a compile hold) stops the clock.
+    // One frame takes at most 0.4 s off, so a single long hitch (a first-draw compile) can't swallow 3-2-1 whole.
+    const nowMs = performance.now();
+    if (!rtHold && countClock?.s === s) s.lock = Math.max(0, s.lock - Math.min(0.4, (nowMs - countClock.at) * 0.001));
+    countClock = { s, at: nowMs };
     const droneDiving = !!(driveIntro?.active && driveIntro.t < driveIntro.dur * 0.65);
     if (droneDiving && !(rtHold && 'lobby' in rtHold)) {
       countEl.style.display = 'none';
@@ -9145,13 +9561,18 @@ function stepDrive(dt: number): void {
       if (rtHold && 'lobby' in rtHold) countEl.textContent = 'LOBBY';
     }
   }
+  if (wxWarmAtGo && !preparing && s.lock <= 0) { wxWarmAtGo = false; void warmWeather(); }
   const pad = driveInput.axes;                                  // controller + touch, analog
+  const now0 = performance.now();
   const rawGas = inVictory ? 0 : Math.max((keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0, pad.throttle);
   const kUp = !locked && !inVictory && (keys.has('KeyW') || keys.has('ArrowUp')), kDown = !locked && !inVictory && (keys.has('KeyS') || keys.has('ArrowDown'));
   const up = kUp || (!locked && !inVictory && pad.throttle > 0.05), down = kDown || (!locked && !inVictory && pad.brake > 0.05);
   const left = !inVictory && (keys.has('KeyA') || keys.has('ArrowLeft')), right = !inVictory && (keys.has('KeyD') || keys.has('ArrowRight'));
   const hand = !inVictory && (keys.has('Space') || pad.handbrake);
-  const kSteer = (left ? 1 : 0) - (right ? 1 : 0);
+  // keyboard pedals and steering by how long each key was actually held since the last frame (1 when held throughout): a tap or a lift inside a stutter
+  // counts as the short tap or lift it was, instead of being lost or read as a full frame of input
+  const kf = (a: string, b: string): number => Math.max(keys.frac(a, now0), keys.frac(b, now0));
+  const kSteer = inVictory ? 0 : kf('KeyA', 'ArrowLeft') - kf('KeyD', 'ArrowRight');
   if (!inVictory && pad.recenterCam) { camYawOff = 0; camPitchOff = 0; }
   if (!inVictory && Math.abs(pad.lookX) + Math.abs(pad.lookY) > 0) {            // right stick: free-look
     camYawOff -= pad.lookX * dt * 2.4; camPitchOff = Math.max(-0.12, Math.min(1.1, camPitchOff + pad.lookY * dt * 1.6)); camIdle = 0;
@@ -9172,8 +9593,8 @@ function stepDrive(dt: number): void {
   }
   assistBrakeShown = assistBrake;
   if (racingLine && chevrons && lineMesh?.visible) chevrons.update(racingLine.nearest(s.pos.x, s.pos.z), Math.max(0, s.ps.forwardSpeed), Math.max(0.3, (1 - 0.24 * roadWater.wetness) * (1 - 0.82 * hydro)));
-  const thrWant = (locked || inVictory) ? 0 : Math.max(kUp ? 1 : 0, pad.throttle) * (1 - assistBrake);
-  const brkWant = locked ? 1 : inVictory ? (ps.speedMps > 4.5 ? 0.32 : 0.85) : Math.max(kDown ? 1 : 0, pad.brake, assistBrake);
+  const thrWant = (locked || inVictory) ? 0 : Math.max(kUp ? kf('KeyW', 'ArrowUp') : 0, pad.throttle) * (1 - assistBrake);
+  const brkWant = locked ? 1 : inVictory ? (ps.speedMps > 4.5 ? 0.32 : 0.85) : Math.max(kDown ? kf('KeyS', 'ArrowDown') : 0, pad.brake, assistBrake);
   pedalT += (thrWant - pedalT) * Math.min(1, dt * (thrWant > pedalT ? 3.4 : 8));
   pedalB += (brkWant - pedalB) * Math.min(1, dt * (brkWant > pedalB ? (assistBrake > 0 && brkWant === assistBrake ? 2.6 : 14) : 10));
   const input: CarInput = { throttle: (locked || inVictory) ? 0 : pedalT, brake: locked ? 1 : pedalB, steer: inVictory ? 0 : (() => { const p = Math.abs(pad.steer) > Math.abs(kSteer) ? pad.steer : kSteer; return Math.max(-1, Math.min(1, p + assistSteer * (1 - Math.abs(p)))); })(), handbrake: hand };
@@ -9216,8 +9637,13 @@ function stepDrive(dt: number): void {
     const ox = ps.pos.x, oz = ps.pos.z, oy = ps.pos.y;
     groundYHint = oy;
     const drive = playerDrive();
-    if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, [], drive.assists);
-    else stepCarPhysics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, []);
+    // both physics models take at most 0.05 s a step: a longer frame (under 20 fps) is stepped in pieces, or the world runs in slow motion
+    // while the speedo reads true (at 14 fps the scenery passed at ~70% of the shown speed: "70 mph feels like 30")
+    const nSub = SPEED_FEEL_CLASSIC ? 1 : Math.min(3, Math.max(1, Math.ceil(dt / 0.05 - 1e-6))), hSub = dt / nSub;
+    for (let i = 0; i < nSub; i++) {
+      if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, hSub, groundH, surfaceAtXZ, [], drive.assists);
+      else stepCarPhysics(ps, wxGripSpec, input, hSub, groundH, surfaceAtXZ, []);
+    }
     // on the grid (lights, fly-in) the car stands where it was put: the suspension settles, but a sloped grid no longer rolls it out of its slot
     if (locked) { ps.pos.x = ox; ps.pos.z = oz; ps.vel.x = 0; ps.vel.z = 0; ps.angularVel = 0; }
     if (trenchHole(ps.pos.x, ps.pos.z) !== trenchHole(ox, oz)) {
@@ -9322,7 +9748,8 @@ function stepDrive(dt: number): void {
         const cF = cl(hF), cR = cl(hR), cL = cl(hL), cRi = cl(hRi);
         const aSlopeP = Math.max(-0.34, Math.min(0.34, (cF - cR) / 2.9));
         const aSlopeR = Math.max(-0.24, Math.min(0.24, (cL - cRi) / 1.64));
-        m.position.set(ax, Math.max((cF + cR + cL + cRi) * 0.25, hC - 0.02) + 0.02, az);
+        // the same floor as the player's car (carFloorY: the four contacts' mean plus the lift a twisted or crowned patch needs), so no tyre sits in the road on the grid
+        m.position.set(ax, Math.max(carFloorY(ax, az, ayaw), (cF + cR + cL + cRi) * 0.25 + 0.02, hC), az);
         m.rotation.order = 'YXZ';
         m.rotation.set(
           Math.max(-0.36, Math.min(0.36, -Math.atan(aSlopeP) + r.state.pitch * 0.65)),
@@ -9583,8 +10010,11 @@ function stepDrive(dt: number): void {
   const lim = meta.width * meta.mpp / 2 - 80, limz = meta.height * meta.mpp / 2 - 80;
   s.pos.x = Math.max(GRID.ox - lim, Math.min(GRID.ox + lim, s.pos.x));
   s.pos.z = Math.max(GRID.oz - limz, Math.min(GRID.oz + limz, s.pos.z));
-  // in the water (not on a bridge deck over it): back to the start (mark replay discontinuity so car snaps instead of warping through buildings)
-  if (hAt(s.pos.x, s.pos.z) < -1.5 && ps.pos.y < 1) { s.pos.copy(s.startPos); s.yaw = s.startYaw; s.sp = 0; s.lat = 0; bumped = true; replay.markDiscontinuity(); }
+  // the water (waterPhysics.ts, Era Clash's): it drags, splashes, floats the car on the waves and sinks it; under: back to the start
+  // (mark replay discontinuity so car snaps instead of warping through buildings). Without it, deep water sends the car back at once (not on a bridge deck over it)
+  const wst = apexWater && !locked ? apexWater.carStep(dt, { x: ps.pos.x, y: ps.pos.y, z: ps.pos.z, yaw: ps.yaw, vel: ps.vel, throttle: input.throttle, brake: input.brake, airborne: ps.isAirborne }) : null;
+  if (wst && wst.float > 0.5) ps.angularVel *= Math.exp(-dt * 3);                     // afloat: the wheels barely steer
+  if (wst ? wst.sunk : hAt(s.pos.x, s.pos.z) < -1.5 && ps.pos.y < 1) { s.pos.copy(s.startPos); s.yaw = s.startYaw; s.sp = 0; s.lat = 0; bumped = true; replay.markDiscontinuity(); apexWater?.reset(); }
   if (bumped) {                                  // hand the corrected position and speeds back to the physics state
     ps.pos.x = s.pos.x; ps.pos.z = s.pos.z; ps.yaw = s.yaw;
     const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
@@ -9622,6 +10052,11 @@ function stepDrive(dt: number): void {
   carPitch += (ps.pitch * 1.0 - carPitch) * Math.min(1, dt * 11); carRoll += (ps.roll * 0.85 - carRoll) * Math.min(1, dt * 11);
   s.car.rotation.x = Math.max(-0.38, Math.min(0.38, -Math.atan(slopePS) + carPitch));
   s.car.rotation.z = Math.max(-maxBankRoll, Math.min(maxBankRoll, Math.atan(slopeRS) + carRoll));
+  if (wst && wst.float > 0.001) {                                                     // afloat: on the waves (Era Clash's Floater), easing off the bed
+    const k = wst.float;
+    s.car.position.y = carY + (Math.max(wst.y, carY) - carY) * k;
+    s.car.rotation.x += (-wst.pitch - s.car.rotation.x) * k; s.car.rotation.z += (wst.roll - s.car.rotation.z) * k;
+  }
   const brakeAmt = Math.max(input.brake, hand ? 0.85 : 0);
   const duskAmt = Math.max(0, Math.min(1, (0.24 - sunDir.y) * 2.6));
   const wetNightAmt = Math.min(1, Math.max(curTod.nightK * 1.15, duskAmt * 0.85, wx.cur.wet * 0.85, wx.cur.cloudDark * 0.45));
@@ -9673,7 +10108,7 @@ function stepDrive(dt: number): void {
     if (wetNightAmt > 0.25) rFlags |= REPLAY_FLAG_HEADLIGHTS;
     const hitImpact = bumped ? Math.min(1, Math.hypot(s.sp, s.lat) / 26) : 0;
     replay.record({
-      t: (driveClock += dt, replayClock += Math.min(dt, 0.05)),            // the race clock runs on frame time; the replay on the physics step
+      t: (driveClock += dt, replayClock += SPEED_FEEL_CLASSIC ? Math.min(dt, 0.05) : dt),   // the replay runs on the time the player's car was stepped
       x: s.car.position.x,
       y: s.car.position.y,
       z: s.car.position.z,
@@ -9713,6 +10148,15 @@ function stepDrive(dt: number): void {
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 3.5); camera.updateProjectionMatrix(); }
     return;
   }
+  // broadcast intro: the show owns the camera; on its hand-off the fly-in below starts from its clouds, and the clouds part over the fly-in
+  if (bIntro?.active) {
+    const h = bIntro.update(dt);
+    if (!h) return;
+    beginFlyIn(h.from, h.look, h.fov, h.near);
+    bIntroOut = bIntro; bIntro = null;
+    driveHud.style.display = 'block'; photoBtn.style.display = 'block';
+  }
+  if (bIntroOut && !bIntroOut.afterHandoff(dt)) { bIntroOut.dispose(); bIntroOut = null; }
   // Seamless curved drone fly-in from map/briefing view straight into the rear chase camera behind the player car!
   if (driveIntro?.active) {
     // Stamp wall-clock start on the FIRST actually rendered drive frame (after startDrive setup finishes) so a launch frame NEVER teleports past the swoop!
@@ -9789,35 +10233,39 @@ function stepDrive(dt: number): void {
     cockpit.group.visible = view === 4;                          // Driver view (the Dash camera sits where the dash is); the opaque generated glass hides it from outside
     if (cockpit.group.visible) cockpit.update({ steer: ps.steerAngle, rpm: ps.rpm, speedMps: ps.forwardSpeed, gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear });
   }
+  // the sense of speed (speedFeel.ts, one row per view in SPEED_VIEWS): the view widens with speed and kicks wider while the car pulls, the
+  // chase camera tucks in and drops toward the road, falls back on the throttle and comes in on the brakes, and the road shakes it from ~45 mph
+  const sf = speedFeel(ps.speedMps, view), sv = speedView(view);
+  {
+    const a = dt > 1e-4 && camAccPrev !== null ? (ps.forwardSpeed - camAccPrev) / dt / 9.81 : 0;
+    camAccPrev = ps.forwardSpeed;
+    if (Number.isFinite(a) && Math.abs(a) < 4 && !locked) camAcc += (Math.max(-1.2, Math.min(0.8, a)) - camAcc) * Math.min(1, dt * 3.2);   // g, smoothed over ~0.3 s
+    if (locked || inVictory) camAcc *= Math.max(0, 1 - dt * 4);
+  }
+  const pullG = camAcc;
+  const fovKick = sv.fovKick * Math.max(0, pullG) * Math.min(1, Math.abs(ps.forwardSpeed) / 6);
   if (view < 2) {
     const ca = s.yaw + camYawOff;
-    // the sense of speed (speedFeel.ts): at speed the chase camera tucks in and drops toward the road, the view widens, and past ~100 mph the
-    // road and the wind start to shake it
-    const sf = speedFeel(ps.speedMps);
-    const cdist = s.camDist * camZoom * sf.camDist;              // distance behind the car
+    const pull = pullG > 0 ? sv.pullAccel * pullG : sv.pullBrake * pullG;
+    const cdist = s.camDist * camZoom * sf.camDist + pull;      // distance behind the car
     const want = new THREE.Vector3(s.pos.x - Math.sin(ca) * cdist * Math.cos(camPitchOff), s.car.position.y + s.camH * camZoom * sf.camH + Math.sin(camPitchOff) * cdist, s.pos.z - Math.cos(ca) * cdist * Math.cos(camPitchOff));
     s.camPos.x = want.x; s.camPos.z = want.z;
     s.camPos.y += (want.y - s.camPos.y) * Math.min(1, dt * 10);
-    const fovWant = sf.fov;
+    const fovWant = sf.fov + fovKick;
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
     const ch = groundH(s.camPos.x, s.camPos.z) + 0.9;
     if (s.camPos.y < ch) s.camPos.y = ch;
     camera.position.copy(s.camPos);
-    if (sf.shake > 0 && !inVictory) {                                                   // buffeting: two incommensurate wobbles and a little noise
-      const t = performance.now() / 1000;
-      camera.position.x += sf.shake * (Math.sin(t * 37.1) * 0.6 + (Math.random() - 0.5) * 0.8);
-      camera.position.y += sf.shake * (Math.sin(t * 29.3 + 1.7) * 0.7 + (Math.random() - 0.5) * 0.6);
-    }
-    // aim well down the road, not at the bumper: the look point runs 15 m ahead standing and reaches out to ~27 m at speed, and sits above the
-    // roof line, so the camera tilts up just enough that the car fills the lower third and the road ahead stays in view (12-13: "hard to see
-    // down the road"). The far view's taller rig aims a little higher still.
+    // aim well down the road, not at the bumper: the look point sits 15 m ahead above the roof line, so the camera tilts up just enough that the
+    // car fills the lower third and the road ahead stays in view (12-13: "hard to see down the road"); at speed the aim drops a little so more
+    // road streams past. (It used to run out to 27 m at speed, which flattened the view and lifted the horizon: less road, less speed.)
     const aheadFree = Math.max(0, 1 - Math.abs(camYawOff) / 0.5);
-    const ahead = (15 + 12 * sf.fx) * aheadFree;
-    const aimH = view === 0 ? 1.3 : 1.45;
+    const ahead = (sv.aheadM + sv.aheadFx * sf.fx) * aheadFree;
+    const aimH = sv.aimH - sv.aimDrop * sf.fx;
     camera.lookAt(s.pos.x + nfx * ahead, s.car.position.y + aimH, s.pos.z + nfz * ahead);
   } else {
-    const LOC: [number, number, number][] = [[0, 1.16, 0.95], [0.4, 1.03, 0.14], [0.4, 1.1, -0.36]];     // hood, dash, driver's eyes in the car frame
-    const FOV = [66, 74, 78];
+    // hood, dash, driver's eyes, front bumper, in the car frame (+z forward); the bumper cam sits just ahead of the car's nose, low on the road
+    const LOC: [number, number, number][] = [[0, 1.16, 0.95], [0.4, 1.03, 0.14], [0.4, 1.1, -0.36], [0, 0.52, bumperZ(s.car)]];
     s.car.updateMatrixWorld(true);
     const p = new THREE.Vector3(...LOC[view - 2]);
     s.car.localToWorld(p);
@@ -9826,18 +10274,30 @@ function stepDrive(dt: number): void {
     const flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);          // the car faces +z, a camera looks down -z
     const free = new THREE.Quaternion().setFromEuler(new THREE.Euler(-camPitchOff * 0.8 - 0.04, camYawOff, 0, 'YXZ'));
     camera.quaternion.copy(s.car.quaternion).multiply(flip).multiply(free);
-    const sfIn = speedFeel(ps.speedMps);
-    const fovWant = FOV[view - 2] + 12 * sfIn.fx + 6 * sfIn.danger;
+    const fovWant = sf.fov + fovKick;
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   }
+  // road and wind shake, as a small rotation (every view): a fast road buzz and a slower sway, in degrees from SPEED_VIEWS; ~1 px at 70 mph
+  if (sf.shakeDeg > 0 && !inVictory && !walker.active) {
+    const t = performance.now() / 1000, k = sf.shakeDeg * Math.PI / 180;
+    camera.rotateX(k * (Math.sin(t * 23.7) * 0.5 + Math.sin(t * 13.1 + 0.6) * 0.35 + Math.sin(t * 2.3 + 1.1) * 0.3));
+    camera.rotateY(k * 0.6 * (Math.sin(t * 19.3 + 2.1) * 0.5 + Math.sin(t * 1.7 + 0.4) * 0.35));
+    camera.rotateZ(k * 0.5 * (Math.sin(t * 11.9 + 0.9) * 0.6 + Math.sin(t * 3.1) * 0.4));
+  }
+  speedFeelNow = { view, mph: Math.abs(ps.speedMps) * 2.23694, fx: sf.fx, danger: sf.danger, fov: camera.fov, kick: fovKick, pullG, shakeDeg: sf.shakeDeg, motion: sf.motion, streak: sf.streak, wind: sf.wind, roar: sf.roar };
   // on foot and in the air the camera keeps its own position: s.camPos is pulled back behind the parked vehicle by the chase camera above every frame,
   // and sharing it left the view stuck at the vehicle while the player walked or flew off
   const footOrAir = walker.active ? 'foot' : air && (air.flying || air.diving) ? 'air' : null;
   if (footOrAir !== otherCamMode) { otherCam.copy(camera.position); otherCamMode = footOrAir; }
   if (footOrAir === 'foot' && hunt.active && hunt.aiming) { hunt.aimCamera(camera, new THREE.Vector3(walker.pos.x, walker.pos.y + (hunt.crouch ? 1.1 : 1.55), walker.pos.z), walker.yaw, huntFovBase || 60); }   // through the scope
   else if (footOrAir === 'foot' && interiors?.active) { const at = interiors.camera(walker.pos, camYawOff, otherCam, dt, interiorSnap); interiorSnap = false; camera.position.copy(otherCam); camera.lookAt(at); }   // the dollhouse view inside
-  else if (footOrAir === 'foot') { const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff); camera.position.copy(otherCam); camera.lookAt(at); }   // over the walker's shoulder
+  else if (footOrAir === 'foot') {                                                     // over the walker's shoulder
+    const at = walker.camera(dt, otherCam, groundH, camYawOff, camPitchOff, { solid: footSolid }); camera.position.copy(otherCam); camera.lookAt(at);
+    if (camera.near !== 0.1) { camera.near = 0.1; camera.updateProjectionMatrix(); }   // the boom can come in close (walls): the chase camera's 1 m near plane would cut the body
+  }
   else if (footOrAir === 'air') { const at = air!.camera(dt, otherCam, groundH, camYawOff, camPitchOff); if (at) { camera.position.copy(otherCam); camera.lookAt(at); } }   // behind the aircraft or the skydiver
+  else if (camera.near === 0.1) { camera.near = 1.0; camera.updateProjectionMatrix(); }   // back in the car: the chase camera's 1 m near plane (depth precision)
+  walker.blend.apply(camera, dt);                                                    // getting out / in: the camera eases between the car's rig and the walker's (onFoot.ts CamBlend)
   // Keep downtown lap tracker synced on ironport_grand_circuit, and build rich live POS + LAP/PROGRESS + TIMER HUD on EVERY race!
   if (s.circuitId === 'ironport_grand_circuit') lapStep(s.pos.x, s.pos.z, performance.now() / 1000);
   let lapTxt = '';
@@ -9930,6 +10390,8 @@ addEventListener('keydown', (e) => {
     return;
   }
   if (!driving) return;
+  // on foot the car's own keys do nothing (they used to cycle the parked car's camera, reset it to the start, start a replay)
+  if (walker.active && (['KeyP', 'KeyR', 'KeyB', 'KeyL', 'KeyC'].includes(e.code) || /^Digit[1-6]$/.test(e.code))) return;
   if (e.code === 'KeyP') { if (replay.start()) { clearVictoryCine(); driveHud.style.display = 'none'; policeControlsEl.style.display = 'none'; countEl.style.display = 'none'; gameAudio.setPaused(true); } return; }
   if (e.code === 'KeyG' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.toggleSiren(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyT' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.cycleSirenMode(); syncPoliceControlsUi(); return; }
@@ -9938,18 +10400,18 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
   if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
   if (e.code === 'KeyR') { (driving.car.userData.kit as CarKit | undefined)?.damage.repair(); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
-  if (e.code === 'KeyC' || /^Digit[1-5]$/.test(e.code)) {
+  if (e.code === 'KeyC' || /^Digit[1-6]$/.test(e.code)) {
     const V = CHASE_VIEWS;
-    driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % 5 : Number(e.code.slice(5)) - 1;
+    driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % VIEW_COUNT : Number(e.code.slice(5)) - 1;
     if (driving.camView < 2) { driving.camDist = V[driving.camView][0]; driving.camH = V[driving.camView][1]; }
     camYawOff = 0; camPitchOff = 0; driveViewShown = performance.now();
     play.emit('camera');
     return;
   }
-  keys.add(e.code);
+  keys.add(e.code, e.timeStamp);
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
 });
-addEventListener('keyup', (e) => { keys.delete(e.code); if (e.code === 'KeyB') lookBack = false; });
+addEventListener('keyup', (e) => { keys.delete(e.code, e.timeStamp); if (e.code === 'KeyB') lookBack = false; });
 // a key still "held" when the window loses focus (alt-tab, a click elsewhere) would otherwise keep driving the car on its own
 addEventListener('blur', () => { keys.clear(); lookBack = false; });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { keys.clear(); lookBack = false; } });
@@ -10828,11 +11290,12 @@ async function boot(): Promise<void> {
     return { id: h.id, files: h.files, what: h.what, cam: [cx, Math.max(groundH(cx, cz), 1.5) + sp.h, cz], at: [L[0], L[1] + 8, L[2]] };
   });
   (window as any).coursePaths = () => ({ ironport_grand_circuit: cityPath, great_lakes_cliff_raceway: cliffPathPts, ironworks_industrial_circuit: industrialPath, harbor_district_circuit: harborPath, civic_riverfront_circuit: civicPath });   // the lines the circuits are built on (scripts/apex-probe-circuits.mjs)
-  (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); cineIdx = i % cineShots.length; cineT = 1.2; };
+  (window as any).cineJump = (i: number) => { if (!cineOn) startCine(); if (cineOn) cineCutTo(i % cineShots.length, performance.now()); };
+  (window as any).apexCine = () => ({ on: cineOn, idx: cineIdx, title: cineShots[cineIdx]?.title ?? '', phase: cinePhase, t: +cineT.toFixed(2), warmed: [...cineWarmed], warming: !!cineWarmJob });   // capture scripts / console
   (window as any).vegStats = () => vegetation?.stats;
   if (import.meta.env.DEV) Object.assign(window, { apexWorldPhys: worldPhys, apexIndustrialYs: () => industrialYs, apexIndCrossings: () => indCrossings, apexRailNear: railNear });   // course audits (scripts/apex-course-blockers.mjs)
   (window as any).simDebug = () => ({ cars: simLayer?.world.cars ?? [], trafficCalls, signals: simLayer?.world.signals, surf: surfaceAtXZ, meshH, graph: simLayer?.world.graph });
-  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
+  (window as any).regionViewer = { debug: () => ({ cityItems, cityPath }), wx, scene, terrain: () => terrain, furniture: () => furnitureGroup, groundH, meshH, lap: () => lap, preset, startFly, stopFly, hAt, camera, controls, meta, csm, shadows: () => sunShadows?.getDiagnostics() ?? null, renderer, warmShaders, warmWeather: (view?: THREE.Camera) => warmWeather(view), readyToRace: () => !!driving && driving.gridCompiled && driving.readyHold <= 0, preloadEngine: () => gameAudio.preloadEngine(SOV_SPEC), audio: gameAudio, sky: () => sky.debug(), look: (t?: Partial<typeof lookTune>) => Object.assign(lookTune, t ?? {}), haze: (look?: "cine" | "classic") => { if (look) hazeLook = look; return hazeLook; }, cam: (x?: number, y?: number, z?: number, tx?: number, ty?: number, tz?: number) => { dbgCam = x === undefined ? null : { pos: new THREE.Vector3(x, y!, z!), at: new THREE.Vector3(tx!, ty!, tz!) }; }, setPool: (v: number) => { poolLevel = v; }, hydro: () => hydro, startDrive, stopDrive, finishRun, keys, drive: () => driving, delivery: () => delivery, garage, competition: () => competition, aiMeshes: () => aiMeshes, carProbe: () => carProbe, perfTier: () => perfTier, liveProbe: (on?: boolean) => { if (on !== undefined) liveProbeOn = on; return liveProbeOn; }, matDedupe: (on?: boolean) => { if (on !== undefined) matDedupeOn = on; return matDedupeOn; }, freeAt: (p: number[], q: number[]) => { freeSpawn = { p, q }; startDrive('free'); }, batchStatic: (on?: boolean) => { const rs = scene.getObjectByName('rail-scenes'); const f = rs?.userData.batchSigns as ((v: boolean) => void) | undefined; if (on !== undefined) f?.(on); return { railSigns: !!f, on: scene.getObjectByName('rail-crossbucks')?.visible ?? null }; }, probeGrids: (on?: boolean) => { if (on !== undefined) probeGridOn = on; return { count: probeGrids.count, on: probeGridOn }; }, gi: () => { const u = apexLighting.uniforms; return { up: u.uPkGiUpper.value.toArray(), down: u.uPkGiLower.value.toArray(), horizon: u.uPkGiHorizon.value.toArray(), strength: u.uPkGiStrength.value }; }, freezeStatic: (on?: boolean) => { if (on !== undefined) staticFreezeOn = on; return { on: staticFreezeOn, frozen: [...staticFreezers.values()].reduce((n, f) => n + f.frozen, 0) }; } };
 }
 
 document.querySelectorAll<HTMLButtonElement>('button[data-cam]').forEach((b) => b.addEventListener('click', () => preset(b.dataset.cam!)));
@@ -10945,6 +11408,8 @@ if (dofCbEl) {
     physRows.forEach((r, i) => { if (r) r.style.display = m === 'classic' || (i === 2 && m !== 'simulation') ? 'none' : ''; });
   };
   if (modelSel) { modelSel.value = PHYSICS_URL ?? assist.model; modelSel.disabled = PHYSICS_URL !== null; modelSel.addEventListener('change', () => { assist.model = modelSel.value as DriveModel; saveAssist(); syncPhysRows(); }); }
+  const aiSel = document.getElementById('aiLevel') as HTMLSelectElement | null;    // rival difficulty: read by the next race's grid (racingAI.currentAiLevel)
+  if (aiSel) { aiSel.value = currentAiLevel(); aiSel.disabled = new URLSearchParams(location.search).has('ai'); aiSel.addEventListener('change', () => { assist.ai = aiSel.value as AiLevel; saveAssist(); }); }
   if (steerSel) { steerSel.value = assist.steering; steerSel.addEventListener('change', () => { assist.steering = steerSel.value as 'assisted' | 'simulation'; saveAssist(); }); }
   for (const [id, key] of [['tAbs', 'abs'], ['tTcs', 'tcs'], ['tStm', 'stm']] as const) {
     const cb = document.getElementById(id) as HTMLInputElement | null;
@@ -11087,6 +11552,9 @@ const IS_INTEL_IGPU = (() => {
 })();
 let perfTier: PerfTier = TIER_PINNED ? detectInitialTier(renderer, TV_MODE) : (IS_PHONE ? mobileProfile.perfTier : detectInitialTier(renderer, TV_MODE));
 let tierCfg = tierConfigForProfile(perfTier, mobileProfile);
+/** rain drops simulated (CPU) and drawn per tier at full storm: the streak buffer is rebuilt and uploaded every frame it rains */
+const RAIN_BUDGET: Record<PerfTier, number> = { low: 2400, mid: 5000, high: 9000 };
+wx.setBudget(RAIN_BUDGET[perfTier] ?? 5000);
 const TARGET_MS = TV_MODE ? 1000 / 30 : 1000 / 60;
 // On mobile OLEDs & integrated Intel GPUs, cap canvas DPR cleanly by silicon pixel budget so 60 FPS holds sustainably!
 const BASE_PR = Math.min(devicePixelRatio, TV_MODE ? 1 : mobileProfile.isMobile ? mobileProfile.gpu.maxPixelRatio : (IS_INTEL_IGPU && innerWidth * innerHeight > 1100 * 700 ? 1.0 : 1.5));
@@ -11095,6 +11563,7 @@ let renderScale = explicitScale ?? (TV_MODE ? 0.75 : mobileProfile.isMobile ? mo
 function applyPerfTier(next: PerfTier): void {
   perfTier = next;
   tierCfg = tierConfigForProfile(next, mobileProfile);
+  wx.setBudget(RAIN_BUDGET[next] ?? 5000);
   if (aoPass) {
     aoPass.aoOn = tierCfg.aoEnabled;                       // the pass stays on: it also draws the atmosphere
     if (tierCfg.aoStrength > 0) aoPass.strength = tierCfg.aoStrength;
@@ -11394,6 +11863,7 @@ function frame(now: number): void {
   if (TV_MODE) tvNext = now + 1000 / 30 - 4;
   // When the opaque 2D interactive World Map is open, pause all 3D world updates & WebGL rendering so the map runs at locked 60+ FPS
   if (glContextLost || festMap?.isOpen() || driveCompileHold) {         // driveCompileHold: the race's own objects compile before its first frame
+    countClock = null;                                                  // a paused game does not run the countdown down
     last = now;
     requestAnimationFrame(frame);
     return;
@@ -11422,7 +11892,7 @@ function frame(now: number): void {
     renderTransitBoard();
   }
   // During the high-altitude portion of the curved Map-to-Car drone swoop, skip ground cell rebuilds so the aerial dive stays 45-60 FPS!
-  const droneHigh = !!(driveIntro?.active && driveIntro.t < driveIntro.dur * 0.65);
+  const droneHigh = !!(driveIntro?.active && driveIntro.t < driveIntro.dur * 0.65) || !!bIntro?.high;   // broadcast intro: its aerial and sky shots too, so the grass stays built round the grid
   if (vegetation) {
     if (mapMode) vegetation.setEnabled(false);
     else {
@@ -11449,11 +11919,12 @@ function frame(now: number): void {
   stepCine(dt, now);
   stepWeather(dt);
   refDress?.update(now * 0.001);
-  if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null);
+  if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null, camera.position);   // far from the camera, animals step less often
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaCity?.update(now * 0.001, nf); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
-  if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); }      // photo mode pauses the drive
+  if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
+  if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); else countClock = null; }      // photo mode pauses the drive (and the countdown's clock)
   if (trackKit && !mapMode && (!(USE_WEBGPU && perfTier !== 'high') || (frameNo & 1) === 0)) {
     trackKit.update(dt * ((USE_WEBGPU && perfTier !== 'high') ? 2 : 1), camera.position, wx.cur.wind + wx.cur.rain * 0.35, driving ? driving.pos : null, driving ? driving.ps.vel : null);
   }
@@ -11664,7 +12135,7 @@ function frame(now: number): void {
       headWind: -(wx.windVec.x * fx + wx.windVec.y * fz) / fl,
       gust: wx.gust,
       exposed: !mapMode && !!driving && !walker.active && !photo.active && !underCover,
-      mode: !replay.active && view >= 3 ? 'windscreen' : 'lens',
+      mode: !replay.active && (view === 3 || view === 4) ? 'windscreen' : 'lens',
       aspect: innerWidth / Math.max(1, innerHeight),
     });
   }
@@ -11686,6 +12157,7 @@ function frame(now: number): void {
     apexPostStage.update({
       dt,
       speed01: mapMode ? 0 : speed01,
+      streak: mapMode ? 0 : speedFeel(kmh, driving?.camView ?? 0).streak,
       aspect: Math.max(0.25, innerWidth / Math.max(1, innerHeight)),
       lens: webgpuActiveLens,
       lensRain: !mapMode ? lensRain : null,
@@ -11843,6 +12315,7 @@ function frame(now: number): void {
             vegetation?.group, grassField?.group, forestGroup, wildlifeWorld?.group, trackKit?.group,
             spray.points, dust.points, scapeGroup, roofGroup, harborGroup, zoneGroup,
             simLayer?.group, parked?.group, parkingLots?.group, townWalks?.group, refDress?.group,
+            lineMesh,                                                         // the racing-line arrows are the player's HUD, not part of the world: never on the TV feed
           ],
           false,
         );
@@ -11857,6 +12330,7 @@ function frame(now: number): void {
     m.opacity = THREE.MathUtils.clamp(0.05 + wx.cur.fogGrey * 0.32, 0, 0.32) * (1 - curTod.nightK * 0.5);   // per sheet: up to three stack round the bridge
     countryScenes.mist.visible = !mapMode && m.opacity > 0.02;
   }
+  countryScenes?.setNight(curTod.nightK);                                       // the delineators' reflectors (WebGL; on WebGPU the headlights light them)
   if (USE_WEBGPU) {
     const wAny = window as unknown as { __webgpuErrLogged?: boolean; __webgpuPostDisabled?: boolean };
     try {
@@ -11904,6 +12378,7 @@ function frame(now: number): void {
     const e = hAt(camera.position.x, camera.position.z);
     hud.innerHTML = `camera ${Math.round(camera.position.x)}, ${Math.round(camera.position.z)}<br>alt over ground ${Math.round(camera.position.y - e * exag)} m<br>ground ${e.toFixed(0)} m above lake`;
   }
+  keys.endFrame(now);                                                                 // this frame has read its keys: retire the presses it covered
   requestAnimationFrame(frame);
 }
 // dev benchmark: renders n frames from a fixed camera with the real per-frame culling and post chain, and forces the GPU to finish each one

@@ -20,6 +20,16 @@
 //   View / Back (8)     Reset Car on Track (R)
 //   Menu / Start (9)    Open / Close In-Race Settings Mixer (adjust Music/Engine/SFX live!)
 //
+// On foot (footOn(): out of the car, walking about) the pad changes to the third-person layout of Era Clash / Vesselbound:
+//   Left Stick          Move, camera-relative and analog (a light push walks)   → moveX / moveY
+//   Right Stick         Turn the camera (R3 swings it in behind)                → lookX / lookY, recenterCam
+//   A                   Jump (again in the air: double jump; hold: glide)
+//   L3 (click) or RT    Sprint (L3 latches until the stick is let go)           → sprint
+//   X                   Use / talk / fish / climb (E)     Y   First / third person (V)
+//   D-Pad Left          Back into the vehicle (G)         D-Pad Down   Photo Mode (K)
+//   View / Back         Fishing Journal (J)
+// The car's buttons (handbrake, look back, replay, camera cycle, reset, horn, racing line) are off while on foot.
+//
 // Menu / Settings / Map Overview / Results:
 //   Left Stick / D-Pad  Navigate cards, buttons, sliders & dropdowns (glowing .gp-focus ring)
 //   Left / Right        Adjust focused range slider (Music, Engine, SFX, Solar clock) or cycle dropdown
@@ -39,6 +49,11 @@ export interface DriveAxes {
   lookY: number;
   /** left stick Y, + pushed forward (live driving only): the flight stick's pitch, the helicopter's cyclic, a skydiver's track */
   stickY: number;
+  /** on foot: the left stick, x right / y forward (shaped, 0 in a dead zone) */
+  moveX: number;
+  moveY: number;
+  /** on foot: sprint (L3 latched, or RT held) */
+  sprint: boolean;
   mapOrbitX: number;
   mapOrbitY: number;
   mapZoom: number;
@@ -75,10 +90,17 @@ function isElementVisible(el: HTMLElement): boolean {
 export class DriveInput {
   readonly axes: DriveAxes = {
     throttle: 0, brake: 0, steer: 0, handbrake: false,
-    lookX: 0, lookY: 0, stickY: 0, mapOrbitX: 0, mapOrbitY: 0, mapZoom: 0,
+    lookX: 0, lookY: 0, stickY: 0, moveX: 0, moveY: 0, sprint: false, mapOrbitX: 0, mapOrbitY: 0, mapZoom: 0,
     recenterCam: false, active: false, connected: false, padName: '',
   };
   private prev: boolean[] = [];
+  /** the poller's own last sample (pollPad, every few ms) and the presses it caught since the last tick, with when they happened */
+  private polled: boolean[] = [];
+  private latched = new Map<number, number>();
+  /** the pad poller's timer id */
+  readonly pollTimer: number;
+  /** press → first action, ms, for the last few presses (the menu probe reads it) */
+  readonly pressLatency: number[] = [];
   private pad: Gamepad | null = null;
   private lastPadId = '';
   // menu / UI focus & repeat timers
@@ -97,10 +119,15 @@ export class DriveInput {
   /** Host state hooks (wired by region.ts) */
   replayOn: () => boolean = () => false;
   drivingOn: () => boolean = () => false;
+  /** the player is out of the car on foot: the pad switches to the on-foot layout (see the header) */
+  footOn: () => boolean = () => false;
+  private sprintLatch = false;
   photoOn: () => boolean = () => false;
   settingsOpen: () => boolean = () => false;
   /** the map menu's own controller navigation (menuStack.nav); returns false when the menu isn't the active screen or didn't use the action */
   menuNav: ((a: 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevStack' | 'nextStack') => boolean) | null = null;
+  /** LB / RB outside Settings on a page with tabs of its own (the garage): -1 / +1; returns false when it did not use the press */
+  tabNav: ((dir: 1 | -1) => boolean) | null = null;
   toggleSettings: () => void = () => {
     const btn = document.getElementById('settingsBtn') ?? document.querySelector<HTMLElement>('[aria-label="Settings"]');
     btn?.click();
@@ -125,6 +152,29 @@ export class DriveInput {
       this.lastPadId = '';
       this.showToast('🎮 Controller Disconnected');
     });
+    // The pad is polled on a timer, not only once per drawn frame (the Era Clash menuNav way): on the map menu a frame can take 100 ms or more while the
+    // world streams and shaders compile, and some screens skip the frame loop entirely (boot, the world map, a compile hold), so a quick tap between two
+    // frames was never seen and a menu press waited for the next frame. Every press is latched here with its time; in a menu it acts at once.
+    this.pollTimer = window.setInterval(() => this.pollPad(), 8);
+  }
+
+  /** sample the pad: latch every new press; in a menu (or a panel over the drive) act on it now */
+  private pollPad(): void {
+    const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+    let pad: Gamepad | null = null;
+    for (const p of pads) if (p && p.connected) { pad = p; if (p.buttons.some((b) => b.pressed)) break; }
+    if (!pad) return;
+    const now = performance.now();
+    let fresh = false, held = false;
+    for (let i = 0; i < pad.buttons.length; i++) {
+      const b = pad.buttons[i], d = !!b?.pressed || (b?.value ?? 0) > 0.55;
+      if (d && !this.polled[i]) { this.latched.set(i, now); fresh = true; }
+      if (d) held = true;
+      this.polled[i] = d;
+    }
+    const stick = Math.abs(pad.axes[0] ?? 0) > 0.52 || Math.abs(pad.axes[1] ?? 0) > 0.52;
+    const menu = !this.drivingOn() || this.settingsOpen();
+    if (menu && (fresh || held || stick || this.navLastDir)) this.tick();     // a fresh press, a held direction's repeat, or its release
   }
 
   private shortName(id: string): string {
@@ -146,6 +196,8 @@ export class DriveInput {
         outline-offset: 2px !important;
         box-shadow: 0 0 0 4px rgba(0, 218, 243, 0.28), 0 0 18px rgba(0, 218, 243, 0.45) !important;
       }
+      #panel .sh-row:has(.gp-focus), #panel .sh-row.gp-focus { background: rgba(0, 218, 243, 0.10); border-radius: 12px; }
+      #panel summary.gp-focus { color: #00daf3 !important; }
       #apex-gp-toast {
         position: fixed; left: 18px; bottom: 54px; z-index: 9999;
         padding: 9px 15px; border-radius: 999px;
@@ -215,7 +267,7 @@ export class DriveInput {
       document.body;
 
     const nodes = Array.from(scope.querySelectorAll<HTMLElement>(
-      'button, a[href], input[type="range"], input[type="checkbox"], select, [role="button"], #mapCards > div, .card, .ev-card, .m-item, .gs-btn, .gs-opt',
+      'button, a[href], input[type="range"], input[type="checkbox"], select, summary, [role="button"], #mapCards > div, .card, .ev-card, .m-item, .gs-btn, .gs-opt',
     ));
     const list: HTMLElement[] = [];
     for (const el of nodes) {
@@ -291,6 +343,33 @@ export class DriveInput {
     this.setFocus(best);
   }
 
+  /** Settings just opened by Start: put the focus ring on its first control so the pad has somewhere to start (and it is visible) */
+  private focusPanelSoon(): void {
+    setTimeout(() => {
+      if (!this.settingsOpen()) return;
+      const list = this.collectFocusable();
+      const first = list.find((el) => el.id !== 'shClose') ?? list[0];
+      if (first && (!this.focusedEl || !list.includes(this.focusedEl))) this.setFocus(first);
+    }, 0);
+  }
+
+  /** LB / RB in Settings: the first control of the previous / next section (the .sh-group headings, and the developer tools) */
+  private jumpSection(dir: 1 | -1): void {
+    const list = this.collectFocusable();
+    if (!list.length) return;
+    const panel = document.getElementById('panel');
+    const heads = panel ? Array.from(panel.querySelectorAll<HTMLElement>('.sh-group, details.sh-dev')) : [];
+    if (!heads.length) return;
+    const before = (a: Node, b: Node): boolean => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const cur = this.focusedEl && list.includes(this.focusedEl) ? this.focusedEl : list[0];
+    let at = -1;
+    heads.forEach((h, i) => { if (before(h, cur) || h.contains(cur)) at = i; });
+    const target = Math.max(0, Math.min(heads.length - 1, at + dir));
+    const h = heads[target];
+    const first = list.find((el) => h.contains(el) || before(h, el));
+    if (first) this.setFocus(first);
+  }
+
   private activateFocused(): void {
     const list = this.collectFocusable();
     if (!list.length) return;
@@ -347,7 +426,7 @@ export class DriveInput {
     const isSettings = this.settingsOpen();
     const live = (isDriving || isReplay) && !isSettings;
 
-    let t = 0, b = 0, s = 0, hand = false, lx = 0, ly = 0, sy = 0;
+    let t = 0, b = 0, s = 0, hand = false, lx = 0, ly = 0, sy = 0, mvx = 0, mvy = 0, sprint = false;
     let mapOrbitX = 0, mapOrbitY = 0, mapZoom = 0, recenterCam = false, active = false;
 
     const pad = this.pickActiveGamepad();
@@ -362,11 +441,14 @@ export class DriveInput {
     if (pad) {
       const bt = (i: number): number => (pad.buttons[i] ? pad.buttons[i].value : 0);
       const down = (i: number): boolean => !!pad.buttons[i]?.pressed || bt(i) > 0.55;
+      // a press counts if the pad shows it now and did not last tick, or if the poller caught it in between (a tap shorter than a frame)
       const edgeDown = (i: number): boolean => {
         const d = down(i);
-        const fired = d && !this.prev[i];
+        const fired = (d && !this.prev[i]) || this.latched.has(i);
+        if (fired) { const at = this.latched.get(i); if (at !== undefined) { this.pressLatency.push(performance.now() - at); if (this.pressLatency.length > 64) this.pressLatency.shift(); } }
         return fired;
       };
+      const tapped = (i: number): boolean => this.latched.has(i) && !down(i);
 
       // Standard RT/LT triggers + DirectInput axis[4]/axis[5] fallback
       t = bt(7);
@@ -387,6 +469,7 @@ export class DriveInput {
       // Start/Menu button (9) ALWAYS toggles Settings from anywhere (except Replay where Start exits Replay!)
       if (!isReplay && edgeDown(9)) {
         this.toggleSettings();
+        this.focusPanelSoon();
       }
 
       if (isSettings || (!isDriving && !isReplay)) {
@@ -400,10 +483,11 @@ export class DriveInput {
         }
 
         const dir: '' | 'up' | 'down' | 'left' | 'right' =
-          down(12) || lsY < -0.52 ? 'up' :
-          down(13) || lsY > 0.52 ? 'down' :
-          down(14) || lsX < -0.52 ? 'left' :
-          down(15) || lsX > 0.52 ? 'right' : '';
+          down(12) || lsY < -0.52 || tapped(12) ? 'up' :
+          down(13) || lsY > 0.52 || tapped(13) ? 'down' :
+          down(14) || lsX < -0.52 || tapped(14) ? 'left' :
+          down(15) || lsX > 0.52 || tapped(15) ? 'right' : '';
+        for (let k = 12; k <= 15; k++) if (this.latched.has(k)) edgeDown(k);   // (records the press latency)
 
         const now = performance.now();
         // the map menu column handles its own stacks (open a stack, step into its cards, back out); other screens use spatial focus
@@ -439,8 +523,9 @@ export class DriveInput {
           }
         }
         // LB/RB: jump between menu stacks (Circuits, Venues, Modes…); elsewhere the quick station switch
-        if (edgeDown(4) && !nav('prevStack')) press('BracketLeft', '[');
-        if (edgeDown(5) && !nav('nextStack')) press('BracketRight', ']');
+        // LB / RB: in Settings, the previous / next section (Audio, Driving, Graphics…); on the map, jump between menu stacks; elsewhere the radio
+        if (edgeDown(4)) { if (isSettings) this.jumpSection(-1); else if (!nav('prevStack') && !this.tabNav?.(-1)) press('BracketLeft', '['); }
+        if (edgeDown(5)) { if (isSettings) this.jumpSection(1); else if (!nav('nextStack') && !this.tabNav?.(1)) press('BracketRight', ']'); }
       } else if (isReplay) {
         // ── BROADCAST REPLAY MODE ──
         this.clearFocus();
@@ -462,6 +547,30 @@ export class DriveInput {
         }
         s = -lsX;
         t = 0; b = 0; hand = false;
+      } else if (this.footOn()) {
+        // ── ON FOOT ── (third-person layout; the car's buttons are off)
+        this.clearFocus();
+        // the left stick moves: a round dead zone (a diagonal is not cut to an axis), the shape eased like the car's steering
+        const r = Math.hypot(pad.axes[0] ?? 0, pad.axes[1] ?? 0);
+        if (r > DEAD) { const k = shape(Math.min(1, r)) / r; mvx = (pad.axes[0] ?? 0) * k; mvy = -(pad.axes[1] ?? 0) * k; }
+        if (edgeDown(10)) this.sprintLatch = !this.sprintLatch;                      // L3: sprint, until the stick is let go
+        if (Math.hypot(mvx, mvy) < 0.2) this.sprintLatch = false;
+        sprint = this.sprintLatch || bt(7) > 0.5;                                    // or RT held, as a driver reaches for it
+        // the older activities (hunting, hoops, fishing, the mountain) read the car's axes: the same stick, the same way
+        t = Math.max(0, mvy); b = Math.max(0, -mvy); s = -mvx; hand = false;
+        const sendEdge = (i: number, code: string, key: string): void => {
+          const d = down(i);
+          if (d !== !!this.prev[i]) { if (d) press(code, key); else release(code, key); }
+        };
+        sendEdge(0, 'Space', ' ');           // A = Jump (held: glide)
+        sendEdge(2, 'KeyE', 'e');            // X = Use
+        sendEdge(3, 'KeyV', 'v');            // Y = First / third person
+        sendEdge(8, 'KeyJ', 'j');            // View = Journal
+        sendEdge(13, 'KeyK', 'k');           // D-Pad Down = Photo Mode
+        sendEdge(14, 'KeyG', 'g');           // D-Pad Left = Back in
+        sendEdge(4, 'BracketLeft', '[');     // LB / RB = the radio, as in the car
+        sendEdge(5, 'BracketRight', ']');
+        if (edgeDown(11)) recenterCam = true; // R3 = camera behind
       } else {
         // ── LIVE DRIVING & COP PURSUIT MODE ──
         this.clearFocus();
@@ -475,6 +584,9 @@ export class DriveInput {
           if (d !== !!this.prev[i]) {
             if (d) press(code, key);
             else if (hold || code === 'Space') release(code, key);
+          } else if (!d && tapped(i)) {                                   // pressed and let go between two frames: still a press
+            press(code, key);
+            if (hold || code === 'Space') release(code, key);
           }
         };
         sendEdge(0, 'Space', ' ');           // A = Handbrake
@@ -496,6 +608,7 @@ export class DriveInput {
       for (let i = 0; i < Math.max(18, pad.buttons.length); i++) {
         this.prev[i] = down(i);
       }
+      this.latched.clear();
     } else {
       this.clearFocus();
     }
@@ -506,6 +619,7 @@ export class DriveInput {
       if (tt.brake > b) b = tt.brake;
       if (Math.abs(tt.steer) > Math.abs(s)) s = tt.steer;
       if (tt.hand) hand = true;
+      if (this.footOn() && !mvx && !mvy) { mvy = tt.gas - tt.brake; mvx = -tt.steer; if (tt.hand) sprint = true; }   // on foot the touch pedals and wheel walk
       if (this.root) {
         this.root.style.display = live ? 'block' : 'none';
         const rep = isReplay;
@@ -522,6 +636,9 @@ export class DriveInput {
     ax.lookX = lx;
     ax.lookY = ly;
     ax.stickY = sy;
+    ax.moveX = mvx;
+    ax.moveY = mvy;
+    ax.sprint = sprint;
     ax.mapOrbitX = mapOrbitX;
     ax.mapOrbitY = mapOrbitY;
     ax.mapZoom = mapZoom;

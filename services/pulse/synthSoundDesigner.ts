@@ -40,18 +40,22 @@ export function tuneInstrumentForGenre(
       styleId === 'riddim' ||
       styleId === 'uk-grime' ||
       styleId === 'glitchcore' ||
-      styleId === 'hardstyle';
+      styleId === 'hardstyle' ||
+      styleId === 'hard-techno' ||
+      styleId === 'psytrance' ||
+      styleId === 'neurofunk' ||
+      styleId === 'jersey-club';
     entries.push(
       [MONO_BELOW, tightSub ? 0.62 : 0.54],
       [ONDA_P.NOISE_LEVEL, 0],
       [1102, 0],
-      [ONDA_P.ANALOG_DRIFT, styleId === 'deep-house' || styleId === 'organic-house' ? 0.16 : 0.11],
+      [ONDA_P.ANALOG_DRIFT, styleId === 'deep-house' || styleId === 'organic-house' || styleId === 'stutter-house' || styleId === 'jungle' ? 0.16 : 0.11],
     );
-    if (styleId === 'brazilian-bass' || styleId === 'sa-3step') {
+    if (styleId === 'brazilian-bass' || styleId === 'sa-3step' || styleId === 'neurofunk') {
       entries.push([bajoScorch(0, BAJO_SC.DRIVE), 0.44]);
-    } else if (styleId === 'chicago-acid' || styleId === 'peak-techno') {
-      entries.push([bajoScorch(0, BAJO_SC.DRIVE), 0.46]);
-    } else if (styleId === 'french-house') {
+    } else if (styleId === 'chicago-acid' || styleId === 'peak-techno' || styleId === 'hard-techno') {
+      entries.push([bajoScorch(0, BAJO_SC.DRIVE), 0.48]);
+    } else if (styleId === 'french-house' || styleId === 'stutter-house') {
       entries.push([bajoScorch(0, BAJO_SC.DRIVE), 0.30]);
     }
   } else if (recipe.engine === 'onda') {
@@ -122,15 +126,15 @@ export function tuneInstrumentForGenre(
         [AURA_A.ENS_MIX, 0.38],
         [AURA_A.WARMTH, 0.32],
       );
-    } else if (styleId === 'chicago-acid' || styleId === 'peak-techno') {
-      // Dripping Chicago 303 resonant bite + warm 15 IPS warehouse tape!
+    } else if (styleId === 'chicago-acid' || styleId === 'peak-techno' || styleId === 'hard-techno' || styleId === 'psytrance') {
+      // Dripping 303 / Psy / Hard-Techno resonant bite + warm 15 IPS warehouse tape!
       entries.push(
-        [ondaFlt(0, ONDA_F.RES), 0.60],
+        [ondaFlt(0, ONDA_F.RES), styleId === 'psytrance' ? 0.66 : 0.60],
         [ondaFlt(0, ONDA_F.DRIVE), 0.36],
         [AURA_A.WARMTH, 0.46],
         [AURA_A.TAPE_SAT, 0.34],
       );
-    } else if (styleId === 'piano-house' || styleId === 'latin-house') {
+    } else if (styleId === 'piano-house' || styleId === 'latin-house' || styleId === 'stutter-house' || styleId === 'jungle') {
       entries.push(
         [AURA_A.ENS_ON, isBass ? 0 : 1],
         [AURA_A.ENS_MODE, 1],
@@ -141,8 +145,8 @@ export function tuneInstrumentForGenre(
   } else if (recipe.engine === 'lyra') {
     // LYRA = Physical acoustic modeling (Rhodes, House Piano, Funk/Nylon Guitars, Horns, Flutes, Harp)!
     entries.push([LY.NOISE, 0.05]); // delicate organic air — ZERO white-noise wash!
-    if (styleId === 'piano-house') {
-      // Punchy, bright compressed 90s M1 / Italo House Piano attack!
+    if (styleId === 'piano-house' || styleId === 'stutter-house') {
+      // Punchy, bright compressed 90s M1 / Emotional Stutter House Piano attack!
       entries.push([LY.BRIGHTNESS, 0.84], [LY.EXCITE_HARD, 0.80], [LY.COMP, 0.56], [LY.WIDTH, 0.84]);
     } else if (styleId === 'french-house') {
       // Snappy Nile-Rodgers-style compressed Funk Chop guitar & silky Clav/Rhodes!
@@ -170,7 +174,7 @@ export function tuneInstrumentForGenre(
   } else if (recipe.engine === 'volta') {
     // VOLTA = NI Monark / Reaktor analog + West-Coast wavefold + 303 diode ladder!
     entries.push([VOLTA.NOISE_LVL, 0]);
-    if (styleId === 'chicago-acid' || styleId === 'peak-techno') {
+    if (styleId === 'chicago-acid' || styleId === 'peak-techno' || styleId === 'hard-techno' || styleId === 'psytrance') {
       entries.push(
         [VOLTA.LADDER_RES, 0.64],
         [VOLTA.LADDER_DRIVE, 0.44],

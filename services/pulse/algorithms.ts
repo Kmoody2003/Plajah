@@ -13,7 +13,7 @@
 //   • Frame-accurate filter/resonance/send/master-DJ-filter automation lane builder
 
 import { SCALES, snapToScale } from '../melos/theory';
-import { placePcInRange, voiceSmoothClubChord, type ResolvedChord } from './harmony';
+import { placePcInRange, voiceSmoothClubChord, type ClubVoicingStyle, type ResolvedChord } from './harmony';
 import { BUILD_ROLL_SEMIS, type PulseDrumVoice } from './pulseKit';
 import type { PulseStyleDef } from './styles';
 import { fitToChord, type WrittenHook } from './composer/hookWriter';
@@ -1722,12 +1722,46 @@ export function composeBarBass(
       break;
     }
     case '808-glide': {
-      // Long tuned 808 notes that glide: up to the octave or down a fifth before the bar turns.
+      // UK/NY Drill & Modern Trap tuned 808 glides: deep sustained sub + crisp octave (+12) &
+      // fifth (+7) portamento slides at bar turnarounds!
       const barIn4 = ctx.bar % 4;
-      push(0, root, 2.4, 0.96, false, true);
-      if (barIn4 % 2 === 0) push(10, root, 1.2, 0.86);
-      else push(10, barIn4 === 3 ? approach : oct, 1.2, 0.88, true, false, undefined, undefined, undefined, false, barIn4 === 3 ? undefined : 12);
-      if (isDrop && barIn4 === 1) push(14, fifth, 0.4, 0.8, true);
+      push(0, root, 2.3, 0.96, false, true);
+      if (barIn4 % 2 === 0) {
+        push(10, root, 1.15, 0.86);
+        if (isDrop && barIn4 === 2) push(14, fifth, 0.42, 0.84, true, false, undefined, undefined, undefined, false, 7);
+      } else {
+        push(10, barIn4 === 3 ? approach : oct, 1.05, 0.90, true, false, undefined, undefined, undefined, false, barIn4 === 3 ? -5 : 12);
+        if (isDrop) push(14, barIn4 === 3 ? root + 12 : fifth, 0.44, 0.84, true, false, undefined, undefined, undefined, false, barIn4 === 3 ? 12 : -7);
+      }
+      break;
+    }
+    case 'psy-kbbb': {
+      // Psytrance laser-tight phase-locked 16th K-B-B-B rolling bass (zero overlap with kick on 0/4/8/12!)
+      for (let q = 0; q < 4; q++) {
+        const b = q * 4;
+        const lift = isDrop && ctx.bar % 4 === 3 && q === 3;
+        push(b + 1, lift ? fifth : root, 0.21, 0.82, false, false);
+        push(b + 2, lift ? oct : root, 0.21, 0.92, false, true);
+        push(b + 3, lift ? phrygianB2 : root, 0.21, 0.86, false, false);
+      }
+      break;
+    }
+    case 'disco-octave': {
+      // Giorgio Moroder / Chic / Nu-Disco driving root-to-octave syncopated bounce with chromatic walk-up!
+      for (let e = 0; e < 8; e++) {
+        const isLast = e === 7 && ctx.bar % 2 === 1;
+        const pitch = isLast ? approach : e % 2 === 0 ? root : oct;
+        push(e * 2, pitch, 0.38, e % 2 === 0 ? 0.94 : 0.84, isLast, e === 0 || e === 4);
+      }
+      break;
+    }
+    case 'jersey-bounce': {
+      // Jersey Club signature 5-kick syncopated sub bounce (1, 2&, 3, 4, 4&) + playful octave jump!
+      push(0, root, 0.55, 0.96, false, true);
+      push(6, root, 0.45, 0.90);
+      push(8, ctx.bar % 2 ? fifth : root, 0.42, 0.92);
+      push(12, root, 0.35, 0.94, false, true);
+      push(14, ctx.bar % 2 ? oct : root, 0.38, 0.90, ctx.bar % 2 === 1, false, undefined, undefined, undefined, false, ctx.bar % 2 ? 12 : undefined);
       break;
     }
     case 'dembow-bass': {
@@ -2113,9 +2147,25 @@ export function composeBarHarmony(
   const isLastBar = ctx.barInSection === ctx.sectionBars - 1;
 
   const spread = style.harmonyStyle === 'supersaw-swell' || style.harmonyStyle === 'rhodes-wash';
+  // Jazz Voicing Rule #1: Rootless Bill Evans A/B voicings assume a bassist is actively covering the root
+  // (never omit the root on bass-less intros/outros or over exposed maj7/maj9 chords where the melody sings root!).
+  const isMaj7 = ctx.chord.pcs.includes((ctx.chord.rootPc + 11) % 12);
+  const isMinorChord = ctx.chord.pcs.includes((ctx.chord.rootPc + 3) % 12) && !ctx.chord.pcs.includes((ctx.chord.rootPc + 4) % 12);
+  const bassActive = isDrop && !isOutro && !isIntro && !isBreakdown;
+  const voicingStyle: ClubVoicingStyle =
+    (style.id === 'jazz-club' || style.id === 'neo-soul' || style.id === 'trap-soul' || style.id === 'amapiano' || style.id === 'tokyo-deep') && bassActive && !isMaj7
+      ? (ctx.bar % 2 === 0 ? 'rootless-A' : 'rootless-B')
+      : (style.id === 'deep-house' || style.id === 'organic-house' || style.id === 'liquid-dnb' || style.id === 'jungle') && bassActive && isMinorChord && ctx.bar % 4 === 2
+        ? 'quartal'
+        : style.id === 'piano-house' || style.id === 'stutter-house' || style.id === 'uk-garage' || style.id === 'deep-house' || style.id === 'neo-soul'
+          ? 'gospel-drop2'
+          : spread
+            ? 'spread'
+            : 'smooth';
   const voicing = voiceSmoothClubChord(ctx.chord, 62, prevVoicing, {
     voices: style.colour >= 2 ? 4 : 3,
     spread,
+    voicingStyle,
     addOctaveTop: isDrop2 && style.harmonyStyle === 'supersaw-swell',
   });
   const padVoicing = voiceSmoothClubChord(ctx.chord, 56, prevPad, {

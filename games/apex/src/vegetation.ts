@@ -696,13 +696,15 @@ export class Vegetation {
       if (!this.sample(x, z, s)) continue;
       s.y = this.o.ground(x, z);
       if (s.y < 1.65) continue;
-      // Keep shrubs/rocks further off asphalt than soft low grass blades
-      const extraClear = (sp.name === 'shrubs' || sp.name === 'rocks' || sp.name === 'farmCrops') ? 1.8 : 0;
-      if (extraClear > 0 && (!this.o.ok(x + extraClear, z) || !this.o.ok(x - extraClear, z) || !this.o.ok(x, z + extraClear) || !this.o.ok(x, z - extraClear))) continue;
-      if (!this.o.ok(x, z)) continue;
       s.slope = Math.max(Math.abs(this.o.ground(x + 1.2, z) - s.y), Math.abs(this.o.ground(x, z + 1.2) - s.y)) / 1.2;
+      // the species' own rule first (a density hash and the ground sample: cheap, and it turns most points down), and only then the
+      // world's clearance test (roads, buildings, pits, ports: ~20 lookups, 80% of this function's time). Both are pure, so the field is unchanged.
       const r = sp.rule(x, z, gi, gj, s);
       if (!r) continue;
+      // Keep shrubs/rocks further off asphalt than soft low grass blades
+      const extraClear = (sp.name === 'shrubs' || sp.name === 'rocks' || sp.name === 'farmCrops') ? 1.8 : 0;
+      if (!this.o.ok(x, z)) continue;
+      if (extraClear > 0 && (!this.o.ok(x + extraClear, z) || !this.o.ok(x - extraClear, z) || !this.o.ok(x, z + extraClear) || !this.o.ok(x, z - extraClear))) continue;
       out.push(x, s.y - 0.03, z, r.rot ?? ihash(gi, gj, 6) * 6.2832, r.scale, r.col[0], r.col[1], r.col[2]);
     }
     return new Float32Array(out);                      // 8 floats per plant: x y z, rotation, scale, r g b

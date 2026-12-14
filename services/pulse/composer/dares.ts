@@ -25,7 +25,8 @@ import type { PulseTaste } from '../taste';
 
 export type DareId =
   | 'modulate' | 'beatSwitch' | 'stutter' | 'fakeDrop' | 'retrograde' | 'polymeter'
-  | 'diveBomb' | 'cluster' | 'deadStop' | 'tapeStop' | 'bite';
+  | 'diveBomb' | 'cluster' | 'deadStop' | 'tapeStop' | 'bite'
+  | 'gospelLift' | 'djentBreak';
 
 interface DareDef { label: string; champions: string[] }
 
@@ -41,6 +42,8 @@ export const DARES: Record<DareId, DareDef> = {
   deadStop: { label: 'A dead stop in the middle of the last drop', champions: ['abbot-lane', 'rook-hollis', 'brannoch-hale'] },
   tapeStop: { label: 'Tape-stop into the last drop', champions: ['rook-hollis', 'kip-marrow', 'kai-rennick'] },
   bite: { label: 'Grit on the mix: hotter drum drive and tube colour', champions: ['rook-hollis', 'dorian-vale', 'juno-ratchett', 'kai-rennick'] },
+  gospelLift: { label: 'Gospel stairway modulation (+1 st) with church-clap climax on the last drop', champions: ['ezra-bloom', 'lio-marchetti', 'aldric-vane'] },
+  djentBreak: { label: 'Djent 3+3+2+3+2+3 polyrhythmic kick/bass breakdown inside the last drop', champions: ['severin-kade', 'kai-rennick', 'rook-hollis'] },
 };
 export const DARE_IDS = Object.keys(DARES) as DareId[];
 
@@ -68,7 +71,7 @@ export interface Character {
 }
 
 /** Pop songs only take the dares a listener hears as a lift, never as a mistake. */
-const POP_DARES: DareId[] = ['modulate', 'fakeDrop', 'tapeStop', 'beatSwitch', 'bite'];
+const POP_DARES: DareId[] = ['modulate', 'gospelLift', 'fakeDrop', 'tapeStop', 'beatSwitch', 'bite'];
 
 /**
  * Decide how far this song goes and which dares the room takes. Dares are rare on purpose: on
@@ -92,7 +95,7 @@ export function chooseDares(session: CouncilSession, seed: number, hasTwoDrops: 
   };
   const pool = DARE_IDS
     .filter((d) => mix !== 'pop' || POP_DARES.includes(d))
-    .filter((d) => hasTwoDrops || !['modulate', 'beatSwitch', 'retrograde', 'deadStop', 'tapeStop'].includes(d));
+    .filter((d) => hasTwoDrops || !['modulate', 'gospelLift', 'beatSwitch', 'djentBreak', 'retrograde', 'deadStop', 'tapeStop'].includes(d));
   const picked: DareId[] = [];
   while (picked.length < count && picked.length < pool.length) {
     const left = pool.filter((d) => !picked.includes(d));
@@ -275,6 +278,51 @@ export function applyDares(
           airwindowsAmt: Math.min(1, eng.airwindowsAmt + 0.35),
           creditLabel: `${eng.creditLabel} · with grit`,
         };
+        break;
+      }
+      case 'gospelLift': {
+        // Gospel Stairway Modulation: lift last drop +1 semitone, and add a second +1 semitone lift
+        // on the final 8 bars if the drop is ≥ 16 bars, backed by jubilant tambourine/clap accents!
+        if (!last || last === first) break;
+        const a = last.startBar * 4, b = (last.startBar + last.bars) * 4;
+        const mid = last.bars >= 16 ? (last.startBar + last.bars - 8) * 4 : b;
+        for (const n of t.notes) {
+          if (n.beat >= a - 0.01 && n.beat < mid) n.midi += 1;
+          else if (n.beat >= mid - 0.01 && n.beat < b) n.midi += 2;
+        }
+        for (let bar = last.startBar; bar < last.startBar + last.bars - 1; bar++) {
+          const t0 = bar * 4;
+          t.hits.push({ beat: t0 + 1, drum: 'shaker', vel: 0.72 }, { beat: t0 + 3, drum: 'shaker', vel: 0.76 });
+        }
+        break;
+      }
+      case 'djentBreak': {
+        // Meshuggah / Periphery asymmetric 3+3+2+3+2+3 polyrhythmic kick/bass chug over steady 4/4 crash!
+        if (!last || last.bars < 8) break;
+        const from = last.startBar + Math.floor(last.bars / 2);
+        const steps = [0, 3, 6, 8, 11, 13];
+        for (let bar = from; bar < from + 4 && bar < last.startBar + last.bars - 1; bar++) {
+          const t0 = bar * 4;
+          for (let i = t.hits.length - 1; i >= 0; i--) {
+            const h = t.hits[i];
+            if (h.beat >= t0 - 0.01 && h.beat < t0 + 4 - 0.01 && (h.drum === 'kick' || h.drum === 'subKick' || h.drum === 'snare' || h.drum === 'clap')) {
+              t.hits.splice(i, 1);
+            }
+          }
+          for (let i = t.kicks.length - 1; i >= 0; i--) {
+            if (t.kicks[i] >= t0 - 0.01 && t.kicks[i] < t0 + 4 - 0.01) t.kicks.splice(i, 1);
+          }
+          for (const s of steps) {
+            const bt = t0 + s * 0.25;
+            t.hits.push({ beat: bt, drum: 'kick', vel: s === 0 || s === 8 ? 0.98 : 0.88 });
+            t.kicks.push(bt);
+          }
+          t.hits.push(
+            { beat: t0 + 2, drum: 'snare', vel: 0.98 },
+            { beat: t0, drum: 'crash', vel: 0.72 },
+            { beat: t0 + 2, drum: 'crash', vel: 0.76 },
+          );
+        }
         break;
       }
     }

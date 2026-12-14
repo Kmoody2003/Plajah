@@ -59,17 +59,30 @@ export function feelFor(styleId: string, rig: string): HornFeel {
 }
 
 /** 1. Phrase dynamics on the melodic seats (in place, before rendering; deterministic). */
-export function shapePhraseDynamics(notes: PulseNoteEvent[], seed: number): number {
+export function shapePhraseDynamics(notes: PulseNoteEvent[], seed: number, sectionStarts?: readonly number[]): number {
   let shaped = 0;
+  const boundaries = sectionStarts && sectionStarts.length > 1 ? [...sectionStarts].sort((a, b) => a - b) : null;
+  const crossesBoundary = (b0: number, b1: number) => {
+    if (!boundaries) return false;
+    for (const cut of boundaries) {
+      if (cut > b0 + 0.001 && cut <= b1 + 0.001) return true;
+    }
+    return false;
+  };
   for (const seat of MELODIC) {
     const line = notes.filter((n) => n.seat === seat).sort((a, b) => a.beat - b.beat);
     if (line.length < 3) continue;
     const r = hornRng((seed ^ seat.length * 0x51ed27) >>> 0);
-    // Phrases: runs of notes with less than a beat of air between them.
+    // Phrases: runs of notes with less than a beat of air between them (never crossing section boundaries).
     let a = 0;
     for (let i = 1; i <= line.length; i++) {
       const prevEnd = line[i - 1].beat + line[i - 1].len;
-      if (i < line.length && line[i].beat - prevEnd < 1 && line[i].beat - line[a].beat < 16) continue;
+      if (
+        i < line.length &&
+        !crossesBoundary(line[i - 1].beat, line[i].beat) &&
+        line[i].beat - prevEnd < 1 &&
+        line[i].beat - line[a].beat < 16
+      ) continue;
       const ph = line.slice(a, i);
       a = i;
       if (ph.length < 3) continue;

@@ -7,7 +7,8 @@
 import type { JazzStyleId } from './styles';
 
 export type ChordQuality =
-  | 'maj' | 'min' | '6' | 'maj7' | '7' | '9' | '7b9' | '13' | 'm7' | 'm6' | 'm9' | 'm7b5' | 'o7' | '+7';
+  | 'maj' | 'min' | '6' | 'maj7' | 'maj9' | 'maj7#11' | '7' | '9' | '7b9' | '7#9' | '7alt' | '13' | '7sus4' | '13sus4'
+  | 'm7' | 'm6' | 'm9' | 'm11' | 'mMaj7' | 'm7b5' | 'o7' | '+7';
 
 export interface Chord {
   /** Root as a pitch class (0 = C). */
@@ -31,13 +32,21 @@ export const INTERVALS: Record<ChordQuality, number[]> = {
   min: [0, 3, 7],
   '6': [0, 4, 7, 9],
   maj7: [0, 4, 7, 11],
+  maj9: [0, 4, 7, 11, 14],
+  'maj7#11': [0, 4, 7, 11, 14, 18],
   '7': [0, 4, 7, 10],
   '9': [0, 4, 7, 10, 14],
   '7b9': [0, 4, 7, 10, 13],
+  '7#9': [0, 4, 7, 10, 15],
+  '7alt': [0, 4, 8, 10, 13, 15],
   '13': [0, 4, 10, 14, 21],
+  '7sus4': [0, 5, 7, 10],
+  '13sus4': [0, 5, 7, 10, 14, 21],
   m7: [0, 3, 7, 10],
   m6: [0, 3, 7, 9],
   m9: [0, 3, 7, 10, 14],
+  m11: [0, 3, 7, 10, 14, 17],
+  mMaj7: [0, 3, 7, 11],
   m7b5: [0, 3, 6, 10],
   o7: [0, 3, 6, 9],
   '+7': [0, 4, 8, 10],
@@ -79,14 +88,24 @@ export function parseRoman(sym: string, keyPc: number): Chord {
     case '7': quality = minor ? 'm7' : '7'; break;
     case '6': quality = minor ? 'm6' : '6'; break;
     case '9': quality = minor ? 'm9' : '9'; break;
+    case '11': quality = minor ? 'm11' : '13sus4'; break;
     case 'maj7': quality = 'maj7'; break;
+    case 'maj9': quality = 'maj9'; break;
+    case 'maj7#11': quality = 'maj7#11'; break;
     case 'm': quality = 'min'; break;
     case 'm6': quality = 'm6'; break;
     case 'm7': quality = 'm7'; break;
     case 'm9': quality = 'm9'; break;
+    case 'm11': quality = 'm11'; break;
+    case 'mMaj7': quality = 'mMaj7'; break;
     case '7b9': quality = '7b9'; break;
+    case '7#9': quality = '7#9'; break;
+    case '7alt': quality = '7alt'; break;
     case '13': quality = '13'; break;
+    case '7sus4': case 'sus4': quality = '7sus4'; break;
+    case '13sus4': quality = '13sus4'; break;
     case 'm7b5': case 'ø': case 'ø7': quality = 'm7b5'; break;
+    case '7b5': quality = minor ? 'm7b5' : '7alt'; break;
     case 'o7': case 'o': quality = 'o7'; break;
     case '+7': quality = '+7'; break;
     default: throw new Error(`bad chord suffix "${sym}"`);
@@ -119,8 +138,10 @@ export function chordAt(bar: ChordBar, beat: number): Chord {
 
 export function chordName(c: Chord): string {
   const q: Record<ChordQuality, string> = {
-    maj: '', min: 'm', '6': '6', maj7: 'maj7', '7': '7', '9': '9', '7b9': '7♭9', '13': '13',
-    m7: 'm7', m6: 'm6', m9: 'm9', m7b5: 'm7♭5', o7: '°7', '+7': '+7',
+    maj: '', min: 'm', '6': '6', maj7: 'maj7', maj9: 'maj9', 'maj7#11': 'maj7♯11',
+    '7': '7', '9': '9', '7b9': '7♭9', '7#9': '7♯9', '7alt': '7alt', '13': '13',
+    '7sus4': '7sus4', '13sus4': '13sus4',
+    m7: 'm7', m6: 'm6', m9: 'm9', m11: 'm11', mMaj7: 'm(maj7)', m7b5: 'm7♭5', o7: '°7', '+7': '+7',
   };
   return NOTE_NAMES[c.root] + q[c.quality];
 }
@@ -138,12 +159,14 @@ export function chordScale(c: Chord, keyPc: number, blues: boolean): number[] {
   const r = c.root;
   let iv: number[];
   switch (c.quality) {
-    case 'maj': case '6': case 'maj7': iv = [0, 2, 4, 7, 9, 11]; break;
-    case '7': case '9': case '13': iv = [0, 2, 4, 5, 7, 9, 10]; break;
+    case 'maj': case '6': case 'maj7': case 'maj9': iv = [0, 2, 4, 7, 9, 11]; break;
+    case 'maj7#11': iv = [0, 2, 4, 6, 7, 9, 11]; break; // Lydian
+    case '7': case '9': case '13': case '7sus4': case '13sus4': iv = [0, 2, 4, 5, 7, 9, 10]; break;
     case '7b9': iv = [0, 1, 4, 5, 7, 8, 10]; break;
+    case '7#9': case '7alt': iv = [0, 1, 3, 4, 6, 8, 10]; break; // Altered / Super-Locrian
     case '+7': iv = [0, 2, 4, 6, 8, 10]; break;
-    case 'min': case 'm7': case 'm9': iv = [0, 2, 3, 5, 7, 9, 10]; break;
-    case 'm6': iv = [0, 2, 3, 5, 7, 9, 11]; break;
+    case 'min': case 'm7': case 'm9': case 'm11': iv = [0, 2, 3, 5, 7, 9, 10]; break; // Dorian
+    case 'm6': case 'mMaj7': iv = [0, 2, 3, 5, 7, 9, 11]; break; // Melodic minor
     case 'm7b5': iv = [0, 1, 3, 5, 6, 8, 10]; break;
     case 'o7': iv = [0, 2, 3, 5, 6, 8, 9, 11]; break;
   }
@@ -157,7 +180,50 @@ export function chordScale(c: Chord, keyPc: number, blues: boolean): number[] {
 
 // ── Progressions ──────────────────────────────────────────────────────────────────────────────
 
-export type FormKind = 'blues12' | 'jazzBlues' | 'minorBlues' | 'aaba' | 'rhythm' | 'strain' | 'abac' | 'ballad';
+export type FormKind =
+  | 'blues12' | 'jazzBlues' | 'minorBlues' | 'aaba' | 'rhythm' | 'strain' | 'abac' | 'ballad'
+  | 'modal' | 'coltrane' | 'bossa' | 'fusionVamp' | 'modernCycle';
+
+/** Modal Jazz forms (1959–1968): Kind of Blue / Impressions / Maiden Voyage slow harmonic rhythm! */
+export const MODAL_CHARTS = [
+  // 32-bar AABA Dorian So-What: 16 bars i11, 8 bars up a half-step (bii11), 8 bars home!
+  'i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | bii11 | bii11 | bii11 | bii11 | bii11 | bii11 | bii11 | bii11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11',
+  // 16-bar Maiden-Voyage suspended modal drift (all 13sus4 chords floating freely!)
+  'I13sus4 | I13sus4 | I13sus4 | I13sus4 | bIII13sus4 | bIII13sus4 | bIII13sus4 | bIII13sus4 | bII13sus4 | bII13sus4 | bII13sus4 | bII13sus4 | bVI13sus4 | bVI13sus4 | bV13sus4 | bV13sus4',
+  // 16-bar Spiritual Dorian-Lydian meditation
+  'i11 | i11 | i11 | i11 | i11 | i11 | i11 | i11 | bIImaj7#11 | bIImaj7#11 | bIImaj7#11 | bIImaj7#11 | i11 | i11 | bVII13sus4 | i11',
+];
+
+/** Post-Bop & Spiritual Coltrane major-third symmetric tonic cycles (16 bars). */
+export const COLTRANE_CHARTS = [
+  'Imaj9 bIII7 | bVImaj9 VII7 | IIImaj9 | ii9 V7alt | bVImaj9 VII7 | IIImaj9 V7 | Imaj9 | iv9 bVII13 | ii9 | V7alt | Imaj9 | iv9 bVII13 | bVImaj9 | ii9 V7alt | Imaj9 | bIII7 V7alt',
+  'i11 | bVImaj7#11 | IIImaj9 | V7alt | i11 | bVImaj7#11 | bIImaj7#11 | V7#9 | iv11 | bVII13sus4 | bIIImaj9 | VI7alt | ii9 | V7alt | i11 | bVII13sus4',
+];
+
+/** Hard Bop & Organ Trio Blue Note gospel-blues & minor soul-jazz charts (16 bars). */
+export const HARD_BOP_CHARTS = [
+  'i7 | iv7 | i7 V7#9 | i7 | IV7 | #ivo7 | i7 VI7 | iim7b5 V7alt | i7 | iv7 | i7 V7#9 | i7 | bVI7 | V7#9 | i7 IV7 | i7 V7#9',
+  'i9 | i9 | bVII13 | bVII13 | bVI7 | V7#9 | i9 | i9 | iv9 | iv9 | i9 | i9 | bVI7 | V7alt | i9 | V7#9',
+];
+
+/** Bossa Nova & Latin Jazz chromatic Jobim forms (16 & 32 bars). */
+export const BOSSA_CHARTS = [
+  'Imaj9 | Imaj9 | II7 | II7 | ii9 | bII7 | Imaj9 | bII7 | Imaj9 | Imaj9 | II7 | II7 | ii9 | bII7 | Imaj9 | Imaj9 | bIImaj9 | bIImaj9 | bV7 | bV7 | bVImaj9 | bVImaj9 | IV7 | IV7 | iv9 | bVII13 | ii9 | V13sus4 | ii9 | bII7 | Imaj9 | V13sus4',
+  'Imaj9 | #io7 | ii9 | V13 | ii9 | bII7 | Imaj9 | V13sus4 | iv9 | bVII13 | bIIImaj9 | VI7alt | ii9 | V7b9 | Imaj9 | V13sus4',
+];
+
+/** Jazz-Funk & 70s Fusion static Dorian / Lydian 16th vamps (8 & 16 bars). */
+export const FUSION_CHARTS = [
+  'i11 | IV13 | i11 | IV13 | bVImaj7#11 | bVII13sus4 | i11 | V7#9',
+  'i9 | bVII13 | bVImaj9 | V7#9 | i9 | IV13 | bIImaj7#11 | V7alt | i9 | bVII13 | bVImaj9 | V7#9 | iv11 | bVII13sus4 | i11 | i11',
+];
+
+/** 2012–2026 Modern Jazz Renaissance (Glasper / Kamasi / Yussef Dayes / Ezra Collective). */
+export const MODERN_JAZZ_CHARTS = [
+  'iv11 | bVII13sus4 | bIIImaj9 | bVImaj7#11 | iim7b5 | V7alt | i11 | I13sus4 | iv11 | bVII13sus4 | bIIImaj9 | bVImaj7#11 | ii9 | V7#9 | i11 | bVII13sus4',
+  'i11 | bVImaj9 | iv9 | bVII13sus4 | bIIImaj9 | ii9 | bIImaj7#11 | i11',
+  'Imaj7#11 | V13sus4 | vi11 | IVmaj9 | ii11 | bVImaj7#11 | V13sus4 | Imaj9',
+];
 
 /** 12-bar blues, the 1920s way: dominant 7ths and a turnaround. */
 export const BLUES_BASIC = [
@@ -265,10 +331,14 @@ export function rootlessVoicing(c: Chord, centre: number, modern: boolean, size 
     colour = iv.filter((x) => x !== 0).map((x) => x % 12);
     if (colour.length < size) colour.unshift(0);
   } else {
-    const ninth = c.quality === '7b9' ? 1 : c.quality === 'm7b5' ? 0 : 2;
-    const fifth = c.quality === 'm7b5' || c.quality === 'o7' ? 6 : c.quality === '+7' ? 8 : 7;
-    colour = [isMinor ? 3 : 4, sev ?? (isMinor ? 10 : 9), ninth, fifth];
+    const isSus = c.quality === '7sus4' || c.quality === '13sus4';
+    const ninth = c.quality === '7b9' || c.quality === '7alt' ? 1 : c.quality === '7#9' ? 3 : c.quality === 'm7b5' ? 0 : 2;
+    const fifth = c.quality === 'm7b5' || c.quality === 'o7' || c.quality === 'maj7#11' ? 6 : c.quality === '+7' || c.quality === '7alt' ? 8 : 7;
+    colour = isSus
+      ? [5, 10, 2, 9]
+      : [isMinor ? 3 : 4, sev ?? (isMinor ? 10 : 9), ninth, fifth];
     if (c.quality === '13') colour = [4, 10, 2, 9];
+    if (c.quality === 'm11') colour = [3, 5, 10, 2];
   }
   colour = colour.slice(0, size);
   // stack upward from just below the centre, each tone the next one above
@@ -289,6 +359,46 @@ export function shellVoicing(c: Chord, rootFloor: number): number[] {
   const seven = atOrAbove(g7, r + 1);
   const third = atOrAbove(g3, seven);
   return [r, seven, third].sort((a, b) => a - b);
+}
+
+/**
+ * Bill Evans "So What" / McCoy Tyner Quartal Voicing: three stacked perfect 4ths + a major 3rd
+ * on top (e.g. D–G–C–F–A on Dm11), or open 4ths adapted cleanly to sus4 / Lydian / altered chords!
+ */
+export function quartalVoicing(c: Chord, centre = 62): number[] {
+  const base = nearest(c.root, centre - 8);
+  const q = c.quality;
+  if (q === 'min' || q === 'm7' || q === 'm9' || q === 'm11' || q === 'm6') {
+    // Classic 5-voice "So What" stack: 1 - 4 - b7 - b3 - 5 (+5, +5, +5, +4 semitones)
+    return [base, base + 5, base + 10, base + 15, base + 19];
+  }
+  if (q === '7sus4' || q === '13sus4') {
+    // Herbie Hancock Maiden Voyage stack: b7 - 9 - 5 - 1 (or 4 - b7 - 9 - 5 -> 5, 10, 14, 19)
+    const b4 = nearest(pc(c.root + 5), centre - 6);
+    return [b4, b4 + 5, b4 + 9, b4 + 14];
+  }
+  if (q === 'maj7#11' || q === 'maj9' || q === 'maj7' || q === '6') {
+    // Lydian/Modern quartal upper stack starting on the 3rd: 3 - 6 - 9 - 5 (+5, +5, +5) or 3 - #11 - 7 - 3
+    const b3 = nearest(pc(c.root + 4), centre - 6);
+    return q === 'maj7#11' ? [b3, b3 + 5, b3 + 10, b3 + 14] : [b3, b3 + 5, b3 + 10, b3 + 15];
+  }
+  // Dominant / Altered quartal stack starting on b7: b7 - 3 - 13 - 9 (or #9 on altered)
+  const b7 = nearest(pc(c.root + 10), centre - 6);
+  return q === '7alt' || q === '7#9' ? [b7, b7 + 6, b7 + 10, b7 + 15] : [b7, b7 + 6, b7 + 11, b7 + 16];
+}
+
+/** McCoy Tyner left-hand open-5th power anchor (`root + 5th` in the warm low-mid piano register). */
+export function tynerFifths(c: Chord, floor = 36): number[] {
+  const r = atOrAbove(c.root, floor);
+  const fifth = c.quality === 'm7b5' || c.quality === 'o7' ? 6 : 7;
+  return [r, r + fifth];
+}
+
+/** Robert Glasper / Neo-Soul / Gospel-Jazz close extended voicing with warm 9th/11th rub. */
+export function gospelJazzVoicing(c: Chord, centre = 62): number[] {
+  const v = rootlessVoicing(c, centre, true, 4);
+  const r = atOrAbove(c.root, 43);
+  return [r, ...v];
 }
 
 /**
@@ -360,7 +470,7 @@ export const STANDARDS: StandardChart[] = [
       'I6 #io7', 'ii7 V7', 'I6 I7', 'IV ivm6', 'iii7 VI7', 'ii7 V7', 'I6', 'I6'),
   },
   {
-    id: 'two-five-a', shape: 'aaba', styles: ['kc', 'big-band', 'bebop', 'cool'],
+    id: 'two-five-a', shape: 'aaba', styles: ['kc', 'big-band', 'bebop', 'cool', 'hard-bop'],
     like: 'a 1929 stride-into-swing tune: the A section is ii–V for four bars before the tonic',
     chart: A(
       'ii7 V7', 'ii7 V7', 'ii7 V7', 'ii7 V7', 'I6', 'I6', 'iii7 VI7', 'ii7 V7',
@@ -399,7 +509,7 @@ export const STANDARDS: StandardChart[] = [
       'Imaj7', 'Imaj7', 'v7', 'I7', 'IVmaj7', 'IVmaj7', 'iv7', 'bVII7', 'bIIImaj7', 'iim7b5 V7', 'iii7 VI7', 'bIIImaj7 bVI7', 'ii7', 'V7', 'I6', 'ii7 V7'),
   },
   {
-    id: 'flying-bridge', shape: 'aaba', styles: ['bebop', 'big-band'],
+    id: 'flying-bridge', shape: 'aaba', styles: ['bebop', 'big-band', 'hard-bop'],
     like: 'a fast swing-era AABA with the famous bridge: ii–V–I a half step up, then down by tones',
     chart: A(
       'Imaj7', 'v7 I7', 'IVmaj7', 'bVII7', 'Imaj7', 'VI7', 'ii7 V7', 'Imaj7',

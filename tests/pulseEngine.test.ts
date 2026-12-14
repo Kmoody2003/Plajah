@@ -253,7 +253,7 @@ describe('Pulse 8.3 — 24/7 Broadcast Schedule & EPG', () => {
 
 describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI Export', () => {
   it('generates rich multi-seat tracks and valid SMF Type-1 MIDI across every Pulse style (EDM, global house and the wider palette)', () => {
-    assert.equal(PULSE_STYLES.length, 38);
+    assert.equal(PULSE_STYLES.length, 44);
     for (const style of PULSE_STYLES) {
       const plan = makeStandalonePlan({ seed: 1000 + style.id.length * 97, styleId: style.id, bars: 80 });
       const track = generatePulseTrack(plan, { deviceSeed: 0xdeadbeef, ephemeralSalt: 42 });
@@ -959,7 +959,7 @@ describe('Pulse 8.3 — Dares: bite, rule-breaking and odd moves', () => {
     assert.ok(Math.min(...edges) < 0.35 && Math.max(...edges) > 0.8, `edge ${Math.min(...edges)}..${Math.max(...edges)}`);
     assert.ok(none >= 8 && none <= 40, `${none} of 48 club songs take no dare`);
     assert.ok(used.size >= 6, `${used.size} dares still in use on club songs`);
-    const gentle = new Set(['modulate', 'fakeDrop', 'tapeStop', 'beatSwitch', 'bite']);
+    const gentle = new Set(['modulate', 'gospelLift', 'fakeDrop', 'tapeStop', 'beatSwitch', 'bite']);
     for (let i = 0; i < 24; i++) {
       const pop = generatePulseTrack(makeStandalonePlan({ seed: 400 + i * 7, styleId: (['kpop', 'anime-jpop', 'reggaeton', 'afrobeats'] as const)[i % 4] }));
       assert.ok(pop.character.dares.length <= 1 && pop.character.dares.every((d) => gentle.has(d.id)), `pop ${pop.style.id}`);

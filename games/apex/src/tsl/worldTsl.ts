@@ -23,8 +23,9 @@ import {
   instanceIndex, length, luminance, max, min, mix, modelWorldMatrix, mx_fractal_noise_float,
   normalLocal, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, normalize, positionGeometry, positionLocal, positionView,
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, sqrt, step,
-  texture as tslTexture, transformNormalToView, uniform, uniformArray, uv, vec2, vec3, vec4, vertexColor,
+  texture as tslTexture, transformNormalToView, uniform, uniformArray, uv, vec2, vec3, vec4, vertexColor, varying,
 } from 'three/tsl';
+import type { WaveField } from '../../../../playkit/water/waves';
 import {
   enhanceMaterialWithPlaykitGi,
   type PlaykitGiUniforms,
@@ -292,6 +293,21 @@ export interface ApexWaterTslOptions {
   skyTex?: THREE.Texture;
   region: THREE.Vector4; // (x0, z0, rw, rh)
   edge: THREE.Vector2;
+  /** Era Clash's Gerstner waves on the lake and river (waterPhysics.ts): the mesh is a camera-following grid displaced by them */
+  swell?: ApexWaterSwell;
+}
+
+/** the waves drawn on the water: the same field the cars, the walker and the wake feel on the CPU */
+export interface ApexWaterSwell {
+  field: WaveField;
+  /** the grid mesh's world origin (it follows the camera; the rest position of a vertex is positionLocal.xz + origin.xz) */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  origin: any;
+  /** the old water plane's footprint (x0, z0, x1, z1): nothing is drawn outside it */
+  clip: THREE.Vector4;
+  /** the swell's strength from the carved depth, the same formula as the CPU (waterPhysics.ts swellAmp) */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  amp: (depthAt: (xz: any) => any, xz: any) => any;
 }
 
 export interface ApexWaterTslHandle {
@@ -411,6 +427,25 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
     .mul(smoothstep(float(0.01), float(0.04), uRain));
   slope = slope.add(normalize(rF.add(vec2(1e-4, 1e-4))).mul(ring).mul(0.9));
 
+  // the Gerstner swell (vertex-displaced; its slope here, every wave, the short ones fading with distance)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let swellVert: any = null;
+  if (opts.swell) {
+    const sw = opts.swell;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const depthAt = (xz: any): any => {
+      const u = xz.sub(uRegion.xy).div(uRegion.zw);
+      const ins = u.x.greaterThan(0.0).and(u.x.lessThan(1.0)).and(u.y.greaterThan(0.0)).and(u.y.lessThan(1.0));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const b = (tslTexture(blankCarve, clamp(u, 0.0, 1.0)) as any).level(float(0)).b;   // the vertex stage: an explicit level
+      return ins.select(b.mul(b).mul(12.0), float(12.0));
+    };
+    const rest = positionLocal.xz.add(sw.origin.xz);
+    const A = sw.amp(depthAt, rest);
+    swellVert = positionLocal.add(sw.field.displaceNode(rest, A, length(rest.sub(cameraPosition.xz))));
+    slope = slope.add(sw.field.slopeNode(varying(rest, 'vApexSwellRest'), varying(A, 'vApexSwellA'), dist).mul(midFade.mul(0.5).add(0.5)));
+  }
+
   const N = normalize(vec3(slope.x, float(1.0), slope.y));
   const V = toCam.div(max(dist, float(1e-4)));
   const ndv = clamp(dot(N, V), 0.0, 1.0);
@@ -468,7 +503,8 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
   const alpha = clamp(float(0.30).add(tdeep.mul(0.62)).add(F.mul(0.35)).add(foam.mul(0.5)), 0.0, 0.96)
     .mul(smoothstep(float(0.02), float(0.90), dep.add(inside.select(float(0.0), float(1.0)))))
     .mul(eastBoundary).mul(southBoundary).mul(neBoundary)
-    .mul(edgeAlpha);
+    .mul(edgeAlpha)
+    .mul(opts.swell ? step(float(opts.swell.clip.x), wp.x).mul(step(wp.x, float(opts.swell.clip.z))).mul(step(float(opts.swell.clip.y), wp.y)).mul(step(wp.y, float(opts.swell.clip.w))) : float(1.0));
 
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
@@ -479,6 +515,7 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
   });
   mat.colorNode = col;
   mat.opacityNode = alpha;
+  if (swellVert) mat.positionNode = swellVert;
 
   let elapsed = 0;
   return {

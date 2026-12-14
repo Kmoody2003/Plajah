@@ -93,12 +93,15 @@ function nearestTone(pcs: number[], from: number): number {
 
 /** Colour tones a songwriter holds a long note on. */
 function colourTones(c: Chord, modern: boolean): number[] {
-  const toks = c.quality === '7' || c.quality === '9' || c.quality === '13' || c.quality === '7b9' || c.quality === '+7'
+  const toks = c.quality === '7' || c.quality === '9' || c.quality === '13' || c.quality === '7b9' || c.quality === '7#9' || c.quality === '7alt' || c.quality === '+7'
     ? (modern ? ['3', '13', '9', '5', 'b7'] : ['3', '5', 'b7', '1'])
-    : c.quality === 'm7' || c.quality === 'min' || c.quality === 'm6' || c.quality === 'm9'
-      ? (modern ? ['b3', '9', '5', '11', '7'] : ['b3', '5', '1'])
-      : c.quality === 'm7b5' || c.quality === 'o7' ? ['b3', 'b5', '1']
-        : (modern ? ['3', '6', '9', '5', 'maj7'] : ['3', '5', '6', '1']);
+    : c.quality === '7sus4' || c.quality === '13sus4'
+      ? ['4', '9', '13', '5', 'b7']
+      : c.quality === 'm7' || c.quality === 'min' || c.quality === 'm6' || c.quality === 'm9' || c.quality === 'm11' || c.quality === 'mMaj7'
+        ? (modern ? ['b3', '9', '5', '11', '7'] : ['b3', '5', '1'])
+        : c.quality === 'm7b5' || c.quality === 'o7' ? ['b3', 'b5', '1']
+          : c.quality === 'maj7#11' ? ['3', '#11', '9', '5', 'maj7']
+            : (modern ? ['3', '6', '9', '5', 'maj7'] : ['3', '5', '6', '1']);
   return toks.map((t) => pc(c.root + degree(c, t)));
 }
 
@@ -264,6 +267,77 @@ function bopHead(plan: TunePlan, centre: number): MelodyNote[] {
   return home(plan, out.filter((n) => n.bar < L));
 }
 
+// ── modal & fusion heads ──────────────────────────────────────────────────────────────────────
+
+/** Spacious singing modal theme: long colour tones, quartal leaps, wide Miles/Shorter silence! */
+function modalHead(plan: TunePlan, st: JazzStyle | null, centre: number): MelodyNote[] {
+  const r = rng(hashSeed(plan.seed, 'modal'));
+  const L = plan.chorus.length;
+  const MODAL_RHYTHMS: Slot[] = [
+    [[0, 2.5], [3, 1], [4, 3.5]],
+    [[0.5, 1.5], [2, 2], [4.5, 3]],
+    [[0, 1.5], [1.5, 2.5], [5, 2.5]],
+    [[1, 3], [4, 1.5], [5.5, 2]],
+  ];
+  const out: MelodyNote[] = [];
+  const R1 = pick(r, MODAL_RHYTHMS);
+  const R2 = pick(r, MODAL_RHYTHMS);
+  let prev = centre;
+  for (let phraseBar = 0; phraseBar < L; phraseBar += 4) {
+    const slot = phraseBar % 8 === 0 ? R1 : R2;
+    for (let k = 0; k < slot.length; k++) {
+      const [at, len] = slot[k];
+      const b = phraseBar + Math.floor(at / 4);
+      if (b >= L) continue;
+      const beat = at % 4;
+      const c = chordOf(plan.chorus, b, beat);
+      const col = colourTones(c, true);
+      // Modal quartal gesture: leap a 4th or 5th on the opening of bar 2, settle onto a singing colour tone.
+      const leap = k === 1 ? (r() < 0.5 ? 5 : -5) : 0;
+      let m = nearest(pick(r, col), prev + leap);
+      while (m < centre - 7) m += 12;
+      while (m > centre + 10) m -= 12;
+      out.push({ bar: b, beat, len, midi: m, vel: 0.62 + (k === 0 ? 0.05 : 0) });
+      prev = m;
+    }
+  }
+  void st;
+  return home(plan, out.filter((n) => n.bar < L));
+}
+
+/** Crisp 16th-syncopated Jazz-Funk / Fusion unison head (Head Hunters / Weather Report pocket!). */
+function fusionHead(plan: TunePlan, centre: number): MelodyNote[] {
+  const r = rng(hashSeed(plan.seed, 'fusion'));
+  const L = plan.chorus.length;
+  const FUSION_RHYTHMS: Slot[] = [
+    [[0, 0.5], [0.75, 0.5], [1.5, 0.75], [2.5, 0.5], [3.25, 0.75], [4, 1.5], [6, 1]],
+    [[0, 0.75], [0.75, 0.75], [1.5, 1], [3, 0.5], [3.5, 0.5], [4, 2]],
+    [[0.5, 0.5], [1, 0.75], [2, 0.5], [2.75, 0.75], [4, 1], [5.5, 1.5]],
+  ];
+  const cellA = pick(r, FUSION_RHYTHMS);
+  const cellB = pick(r, FUSION_RHYTHMS);
+  const out: MelodyNote[] = [];
+  let prev = centre;
+  for (let bar = 0; bar < L; bar += 2) {
+    const slot = (bar / 2) % 2 === 0 ? cellA : cellB;
+    for (const [at, len] of slot) {
+      const b = bar + Math.floor(at / 4);
+      if (b >= L) continue;
+      const beat = at % 4;
+      const c = chordOf(plan.chorus, b, beat);
+      const scale = chordScale(c, plan.keyPc, true);
+      const tones = chordPcs(c);
+      const strong = beat % 1 === 0 && (beat % 2 === 0 || len >= 1);
+      let m = strong ? nearestTone(tones, prev + (r() < 0.5 ? 2 : -2)) : nearestTone(scale, prev + (r() < 0.5 ? 3 : -2));
+      while (m < centre - 7) m += 12;
+      while (m > centre + 10) m -= 12;
+      out.push({ bar: b, beat, len, midi: m, vel: strong ? 0.72 : 0.64 });
+      prev = m;
+    }
+  }
+  return home(plan, out.filter((n) => n.bar < L));
+}
+
 // ── which ─────────────────────────────────────────────────────────────────────────────────────
 
 export function writeHead(plan: TunePlan, st: JazzStyle | null, centre: number): MelodyNote[] {
@@ -271,6 +345,11 @@ export function writeHead(plan: TunePlan, st: JazzStyle | null, centre: number):
   if (!st) return songHead(plan, st, centre, false);
   switch (st.id) {
     case 'bebop': return bopHead(plan, centre);
+    case 'hard-bop': return plan.shape === 'blues' || r() < 0.5 ? riffHead(plan, st, centre) : bopHead(plan, centre);
+    case 'modal': case 'spiritual': return modalHead(plan, st, centre);
+    case 'bossa': return songHead(plan, st, centre, false);
+    case 'fusion': return fusionHead(plan, centre);
+    case 'modern-jazz': return r() < 0.55 ? modalHead(plan, st, centre) : songHead(plan, st, centre, false);
     case 'nola': return plan.shape === 'blues' ? riffHead(plan, st, centre) : songHead(plan, st, centre, true);
     case 'classic-blues': return riffHead(plan, st, centre);
     case 'kc': return riffHead(plan, st, centre);

@@ -62,6 +62,17 @@ public static class ArgillaNpuService
         catch { return false; }
     }
 
+    /// <summary>Returns the raw /health JSON payload from the OpenVINO Arc/NPU lane, or null when offline.</summary>
+    public static async Task<string?> HealthJsonAsync()
+    {
+        try
+        {
+            var res = await Http.GetAsync($"http://127.0.0.1:{Port}/health");
+            return res.IsSuccessStatusCode ? await res.Content.ReadAsStringAsync() : null;
+        }
+        catch { return null; }
+    }
+
     private static bool Installed()
     {
         if (!File.Exists(PythonExe)) return false;
@@ -88,6 +99,7 @@ public static class ArgillaNpuService
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
         psi.Environment["TELA_RUNTIME_ROOT"] = RuntimeRoot;
         psi.Environment["PLAJAH_MODELS_ROOT"] = ModelsRoot;
+        psi.Environment["PLAJAH_OV_USE_ARC"] = "1";
         try
         {
             _process = Process.Start(psi);

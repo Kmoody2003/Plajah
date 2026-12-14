@@ -30,6 +30,7 @@ import {
 import { expressionFromBlendshapes, NEUTRAL_FACE } from '../../services/halloween/castFaceRig';
 import { LiveFaceTracker, LivePoseTracker } from '../../services/vtuber/liveTrackers';
 import { ClipRecorder } from './ClipRecorder';
+import { CharacterRiggerWorkspace } from '../avatar/designer/CharacterRiggerWorkspace';
 
 const CHARACTER_COUNCIL_SHEET_MAP: Record<string, string> = {
   char_1: '/models/halloween/sheets/pumpkin_patch_sheet.jpg',
@@ -65,7 +66,7 @@ export const StoryIntelVTuberVoiceStudio: React.FC<StoryIntelVTuberVoiceStudioPr
   );
   const [viewerSimMode, setViewerSimMode] =
     useState<ViewerSubscriptionSimulationMode>('ACTIVE_CREATOR_SUBSCRIBER');
-  const [activeTab, setActiveTab] = useState<'VTUBER_STUDIO' | 'CREATOR_LICENSING'>(
+  const [activeTab, setActiveTab] = useState<'VTUBER_STUDIO' | 'HOLISTIC_RIGGER' | 'CREATOR_LICENSING'>(
     'VTUBER_STUDIO'
   );
 
@@ -558,6 +559,16 @@ export const StoryIntelVTuberVoiceStudio: React.FC<StoryIntelVTuberVoiceStudioPr
             {VOICE_CHANGER_ENABLED ? '🧊🎙️ 3D Character Rig & Learned Voice Changer' : '🧊 3D Character Rig'}
           </button>
           <button
+            onClick={() => setActiveTab('HOLISTIC_RIGGER')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              activeTab === 'HOLISTIC_RIGGER'
+                ? 'bg-gradient-to-r from-fuchsia-600 to-cyan-500 text-white shadow-lg'
+                : 'text-stone-400 hover:text-white'
+            }`}
+          >
+            ✨ Holistic Rigger (3D/2D · Cloth · Voice)
+          </button>
+          <button
             onClick={() => setActiveTab('CREATOR_LICENSING')}
             className={`px-3.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
               activeTab === 'CREATOR_LICENSING'
@@ -616,7 +627,17 @@ export const StoryIntelVTuberVoiceStudio: React.FC<StoryIntelVTuberVoiceStudioPr
         </div>
       )}
 
-      {activeTab === 'VTUBER_STUDIO' ? (
+      {activeTab === 'HOLISTIC_RIGGER' ? (
+        <div className="min-h-[680px]">
+          <CharacterRiggerWorkspace
+            context="ravencrest"
+            role="creator"
+            initialTab="voice"
+            onSaved={(doc) => setStatusNotice(`Saved holistic rig "${doc.name}" (${doc.voice.ttsProvider} · ${doc.wardrobe.garments.length} cloth pcs).`)}
+            className="h-[700px]"
+          />
+        </div>
+      ) : activeTab === 'VTUBER_STUDIO' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* LEFT 4 COLS: CHARACTER ROSTER */}
           <div className="lg:col-span-4 space-y-2.5">

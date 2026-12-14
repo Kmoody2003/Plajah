@@ -3,6 +3,7 @@ import { buildCoveredBridge, coveredBridgeStone, metreUV } from './library/cover
 import { GRID } from './grid';
 import { crossSlopes, roadBed, SURFACE_LIFT } from '../../../services/civil/grade';
 import { loadTexTwin } from './texTwin';
+import { passingZones, PASS_TILE_M, JUNCTION_CLEAR, ZONE_SOLID, ZONE_BOTH, ZONE_FWD } from './civil/passingZones';
 
 /**
  * Countryside set pieces for the reference shots (docs/apex-elohim/reference-scenes.md):
@@ -300,7 +301,16 @@ export interface CountryScenes {
   barriers: { x: number; z: number; hw: number; hd: number; rot: number; y0?: number; y1?: number }[];
   /** the guardrails' lines (h: the beam's height as a share of full, 0 at a buried terminal), by road, for the rail audit */
   railRuns: { road: string; pts: { x: number; y: number; z: number; h: number }[] }[];
+  /** delineator posts laid beside the rural paved roads */
+  delineators: number;
+  /** 0 day .. 1 night: the delineators' reflectors light up as if caught in the headlights */
+  setNight: (k: number) => void;
 }
+
+/** delineator spacing on a tangent (MUTCD 3F.04: 200-528 ft; closer here, every post a speed cue) */
+const DELIN_M = 50;
+/** the reflectors' glow at full night */
+const DELIN_GLOW = 1.8;
 
 /** a straight two-point run resampled every `step` metres (driveways: no spline overshoot) */
 function straight(xz: number[][], step: number): Pt[] {
@@ -338,6 +348,11 @@ export function buildCountryScenes(o: {
   roadMaterial?: THREE.Material;
   roadMaterial4Lane?: THREE.Material;
   plainRoadMaterial?: THREE.Material;
+  /** a two-lane road's passing zones: createUsRoadTexture('2lane-pass') and ('2lane-pass1'), laid at v = metres / PASS_TILE_M */
+  roadMaterialPass?: THREE.Material;
+  roadMaterialPass1?: THREE.Material;
+  /** the delineators' reflectors, lit by the headlights (createApexReflectorTslMaterial); without it they glow with setNight() */
+  reflectorMaterial?: THREE.Material;
   network?: RoadNetwork;
   /** another road's carriageway at a rail's level (civil/guardrail.ts roadLineIndex): a country road's guardrail and retaining wall stop there (a road's
    *  line ends on the centreline of the road it joins, so its rail used to run on into that road) */
@@ -351,6 +366,9 @@ export function buildCountryScenes(o: {
   const roads: THREE.Mesh[] = [];
   const asphalt = o.roadMaterial ?? new THREE.MeshStandardMaterial({ color: 0x2b2c2e, roughness: 0.85 });
   const asphalt4 = o.roadMaterial4Lane ?? asphalt;
+  let delinRefMat: THREE.MeshStandardMaterial | null = null, delinCount = 0;
+  // the passing-zone centrelines (no material given: the double solid everywhere, as before)
+  const passAsphalt = o.roadMaterialPass ?? asphalt, pass1Asphalt = o.roadMaterialPass1 ?? asphalt;
   const plainAsphalt = o.plainRoadMaterial ?? new THREE.MeshStandardMaterial({ color: 0x35373c, roughness: 0.86, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
   const dirtMat = new THREE.MeshStandardMaterial({ map: noiseTex([128, 104, 78], 90, true, 1, 1), roughness: 1 });
   // driveways: brushed concrete, no markings, a touch below the street surface so the street wins where they meet at the curb
@@ -498,8 +516,49 @@ export function buildCountryScenes(o: {
   };
   if (o.network) {
     const mk = (): { pos: number[]; uv: number[]; idx: number[]; v: number } => ({ pos: [], uv: [], idx: [], v: 0 });
-    const acc = { paved2: mk(), paved4: mk(), dirt: mk(), drive: mk() };
+    const acc = { paved2: mk(), paved4: mk(), dirt: mk(), drive: mk(), pass: mk(), pass1: mk() };
     const shAcc = mk();
+    // junctions: where any road's line ends (on the road it joins, or a dead end); the passing zones stay clear of them
+    const JC = 64, jGrid = new Map<number, { x: number; z: number }[]>();
+    for (const rr of o.network.roads) {
+      if (rr.kind === 'drive' || rr.xz.length < 2) continue;
+      for (const q of [rr.xz[0], rr.xz[rr.xz.length - 1]]) {
+        const k = Math.floor(q[0] / JC) * 65536 + Math.floor(q[1] / JC), l = jGrid.get(k), e = { x: q[0], z: q[1] };
+        if (l) l.push(e); else jGrid.set(k, [e]);
+      }
+    }
+    const nearJunction = (x: number, z: number): boolean => {
+      const R = JUNCTION_CLEAR, cx = Math.floor(x / JC), cz = Math.floor(z / JC);
+      for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gz = cz - 1; gz <= cz + 1; gz++)
+        for (const e of jGrid.get(gx * 65536 + gz) ?? []) if (Math.hypot(e.x - x, e.z - z) < R) return true;
+      return false;
+    };
+    const passStats = [0, 0, 0, 0], passRuns: { p: number[]; q: number[]; m: number }[] = [];
+    // delineator posts (MUTCD 3F): white flexible posts at the shoulder's outer edge, a reflector near the top facing the traffic; DELIN_M apart on
+    // the tangents, closer round a curve (3F.04: spacing falls with the radius), both sides, staggered so the two sides don't pair up
+    const delin: { x: number; y: number; z: number; yaw: number }[] = [];
+    const delineate = (line: Pt[], ys: number[], along: number[], span: boolean[], half: number): void => {
+      const n = line.length, sw = half >= 6.8 ? 2.15 : 1.75, off = half + sw + 0.6;
+      if (n < 3) return;
+      for (const sg of [1, -1]) {
+        let next = sg > 0 ? DELIN_M * 0.5 : DELIN_M;
+        for (let i = 1; i < n - 1; i++) {
+          if (along[i] < next) continue;
+          const a = line[i - 1], p = line[i], b = line[i + 1];
+          // the curve's radius from the turn across the two segments
+          const h1 = Math.atan2(p.x - a.x, p.z - a.z), h2 = Math.atan2(b.x - p.x, b.z - p.z);
+          let dh = Math.abs(h2 - h1); if (dh > Math.PI) dh = 2 * Math.PI - dh;
+          const R = dh > 1e-4 ? (along[i + 1] - along[i - 1]) * 0.5 / dh : 1e9;
+          next = along[i] + (R < 200 ? DELIN_M * 0.4 : R < 450 ? DELIN_M * 0.6 : DELIN_M);
+          if (span[i] || along[i] < 20 || along[n - 1] - along[i] < 20) continue;      // not on a bridge deck, not in a junction's mouth
+          let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          const x = p.x - dz * sg * off, z = p.z + dx * sg * off, gy = o.ground(x, z);
+          if (Math.abs(gy - ys[i]) > 1.4) continue;                                     // a drop or a cut face: the guardrail or the wall stands there
+          if (o.railClear && o.railClear(x, z, ys[i], 0.8)) continue;                    // another road (a junction's mouth, a lane alongside)
+          delin.push({ x, y: Math.max(gy, ys[i] - 0.6) - 0.05, z, yaw: Math.atan2(dx, dz) });
+        }
+      }
+    };
     for (const r of o.network.roads) {
       // (points closer than 1.5 m dropped first: a spline through a cluster of them overshoots and loops back on itself)
       const pts = r.kind === 'drive' ? [] : r.xz.reduce((acc: Pt[], [x, z], k) => { const q = acc[acc.length - 1]; if (!q || Math.hypot(x - q.x, z - q.z) >= 1.5) acc.push({ x, z }); else if (k === r.xz.length - 1 && acc.length > 1) acc[acc.length - 1] = { x, z }; return acc; }, []);
@@ -625,21 +684,40 @@ export function buildCountryScenes(o: {
       if (r.kind === 'paved') pavedRuns.push({ line, ys, half, town: !!r.town, design: !!design });
       else if (r.kind === 'drive') driveMouths.push(line[0], line[line.length - 1]);
       if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half, 'k' + o.network.roads.indexOf(r));
-      let dist = 0;
-      const base = a.v;
-      // three vertices across: edge, crown line, edge (the crown and the banking need the centre line)
-      for (let i = 0; i < line.length; i++) {
-        const p = line[i], pa = line[Math.max(0, i - 1)], pb = line[Math.min(line.length - 1, i + 1)];
-        let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-        if (i > 0) dist += Math.hypot(p.x - line[i - 1].x, p.z - line[i - 1].z);
-        const xl = p.x - dz * half, zl = p.z + dx * half, xr = p.x + dz * half, zr = p.z - dx * half;
-        a.pos.push(xl, yLeft[i], zl, p.x, yMid[i], p.z, xr, yRight[i], zr);
-        const vv = r.kind === 'drive' ? dist / (half * 2) : dist / 8;
-        a.uv.push(0, vv, 0.5, vv, 1, vv);
-        (r.kind === 'dirt' ? netDirt : netPaved).push({ x: p.x, z: p.z, h: half });
+      const along: number[] = [0];
+      for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z));
+      for (const p of line) (r.kind === 'dirt' ? netDirt : netPaved).push({ x: p.x, z: p.z, h: half });
+      // the centreline: a rural two-lane road gets passing zones (broken yellow) where a driver can see far enough ahead; elsewhere the double solid
+      const zone = bucket === 'paved2' && !r.town ? passingZones(line, ys, along, half, nearJunction, o.flatAt, span) : null;
+      // three vertices across: edge, crown line, edge (the crown and the banking need the centre line); a run of segments in one zone is laid in that
+      // zone's accumulator (a zone change repeats the vertex row, so the two meshes meet edge to edge)
+      const lay = (t: typeof a, i0: number, i1: number, vLen: number, flip: boolean): void => {
+        const base = t.v;
+        for (let i = i0; i <= i1; i++) {
+          const p = line[i], pa = line[Math.max(0, i - 1)], pb = line[Math.min(line.length - 1, i + 1)];
+          let dx = pb.x - pa.x, dz = pb.z - pa.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+          const xl = p.x - dz * half, zl = p.z + dx * half, xr = p.x + dz * half, zr = p.z - dx * half;
+          t.pos.push(xl, yLeft[i], zl, p.x, yMid[i], p.z, xr, yRight[i], zr);
+          const vv = along[i] / vLen;
+          if (flip) t.uv.push(1, vv, 0.5, vv, 0, vv); else t.uv.push(0, vv, 0.5, vv, 1, vv);
+        }
+        for (let i = 0; i < i1 - i0; i++) { const q = base + i * 3; t.idx.push(q, q + 3, q + 1, q + 1, q + 3, q + 4, q + 1, q + 4, q + 2, q + 2, q + 4, q + 5); }
+        t.v += (i1 - i0 + 1) * 3;
+      };
+      if (!zone) lay(a, 0, line.length - 1, r.kind === 'drive' ? half * 2 : 8, false);
+      else {
+        let i = 0;
+        while (i < zone.length) {
+          let j = i; while (j + 1 < zone.length && zone[j + 1] === zone[i]) j++;
+          const z = zone[i];
+          if (z === ZONE_SOLID) lay(a, i, j + 1, 8, false);
+          else lay(z === ZONE_BOTH ? acc.pass : acc.pass1, i, j + 1, PASS_TILE_M, z === ZONE_FWD);
+          passStats[z] += along[j + 1] - along[i];
+          if (z === ZONE_BOTH && along[j + 1] - along[i] >= 250 && passRuns.length < 40) { const k = Math.min(j, i + 4); passRuns.push({ p: [line[i].x, line[i].z], q: [line[k].x, line[k].z], m: Math.round(along[j + 1] - along[i]) }); }
+          i = j + 1;
+        }
       }
-      for (let i = 0; i < line.length - 1; i++) { const q = base + i * 3; a.idx.push(q, q + 3, q + 1, q + 1, q + 3, q + 4, q + 1, q + 4, q + 2, q + 2, q + 4, q + 5); }
-      a.v += line.length * 3;
+      if (r.kind === 'paved' && !r.town) delineate(line, ys, along, span, half);
       // Add feathered crushed-limestone gravel & dirt roadside shoulders along every rural paved road (blending asphalt -> gravel -> grass!)
       if (r.kind === 'paved') {
         const skBase = a.v;
@@ -746,9 +824,11 @@ export function buildCountryScenes(o: {
         if (addToRoads) roads.push(m);
       }
     };
-    for (const [kind, mat] of [['paved2', asphalt], ['paved4', asphalt4], ['dirt', dirtMat], ['drive', driveMat]] as const) {
+    (globalThis as { __apexPassZones?: unknown }).__apexPassZones = { solidM: Math.round(passStats[0]), bothM: Math.round(passStats[1]), bwdM: Math.round(passStats[2]), fwdM: Math.round(passStats[3]), runs: passRuns, delineators: delin.length };
+    for (const [kind, mat] of [['paved2', asphalt], ['paved4', asphalt4], ['dirt', dirtMat], ['drive', driveMat], ['pass', passAsphalt], ['pass1', pass1Asphalt]] as const) {
       const a = acc[kind]; if (!a.pos.length) continue;
-      emitRoadCells(a.pos, a.uv, a.idx, mat, 'country-' + kind, 900, true, 0);
+      // the passing zones: one cell for the whole map (a mesh per quadrant at most, not one more draw per 900 m cell); their vertices are few
+      emitRoadCells(a.pos, a.uv, a.idx, mat, 'country-' + kind, kind === 'pass' || kind === 'pass1' ? 1e7 : 900, true, 0);
     }
     if (shAcc.idx.length) {
       const shMat = new THREE.MeshStandardMaterial({
@@ -779,6 +859,20 @@ export function buildCountryScenes(o: {
       const m4 = new THREE.Matrix4();
       posts.forEach((p, i) => { m4.makeTranslation(p.x, p.y + 0.22, p.z); im.setMatrixAt(i, m4); });
       im.name = 'country-guardrail-posts'; im.castShadow = true; group.add(im);
+    }
+    if (delin.length) {
+      // two draws for the lot: the posts, and the reflectors (their own material, lit at night as if caught in the headlights)
+      const postGeo = new THREE.BoxGeometry(0.09, 1.2, 0.03); postGeo.translate(0, 0.6, 0);
+      const refGeo = new THREE.BoxGeometry(0.08, 0.16, 0.036); refGeo.translate(0, 1.04, 0);
+      const postMat = new THREE.MeshStandardMaterial({ color: 0xe9e8e1, roughness: 0.62 });
+      if (!o.reflectorMaterial) delinRefMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ea, roughness: 0.25, metalness: 0.1, emissive: 0xfff6dc, emissiveIntensity: 0 });
+      const pm = new THREE.InstancedMesh(postGeo, postMat, delin.length), rm = new THREE.InstancedMesh(refGeo, o.reflectorMaterial ?? delinRefMat!, delin.length);
+      const m4 = new THREE.Matrix4(), qy = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), at = new THREE.Vector3();
+      delin.forEach((d, i) => { m4.compose(at.set(d.x, d.y, d.z), qy.setFromAxisAngle(up, d.yaw), one); pm.setMatrixAt(i, m4); rm.setMatrixAt(i, m4); });
+      pm.computeBoundingSphere(); rm.computeBoundingSphere();
+      pm.name = 'country-delineator-posts'; rm.name = 'country-delineator-reflectors';
+      group.add(pm, rm);
+      delinCount = delin.length;
     }
     // ---- Clean US road cross-section / intersection aprons (plain asphalt pads over every junction so double-yellow lines never clash in an X!) ----
     if (pavedRuns.length > 1) {
@@ -1168,5 +1262,6 @@ export function buildCountryScenes(o: {
     { name: 'Hollow barn and silo', cam: [BARN.x - 60, o.ground(BARN.x - 60, BARN.z + 45) + 5, BARN.z + 45], at: [BARN.x, o.ground(BARN.x, BARN.z) + 6, BARN.z] },
     { name: 'Millbrook hairpin from above', cam: [-380, o.ground(-380, -1440) + 120, -1250], at: [-450, o.ground(-450, -1450), -1450] },
   ];
-  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths, mist, barriers, railRuns };
+  return { group, roads, pavedNear: makeCorridor([...millLine.map((p) => ({ x: p.x, z: p.z, h: 5.8 })), ...netPaved, ...netShore]), dirtNear: makeCorridor([...hollowLine.map((p) => ({ x: p.x, z: p.z, h: 4.4 })), ...netDirt]), shots, pavedRuns, driveMouths, mist, barriers, railRuns,
+    delineators: delinCount, setNight: (k: number) => { if (delinRefMat) delinRefMat.emissiveIntensity = DELIN_GLOW * k; } };
 }

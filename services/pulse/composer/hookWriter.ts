@@ -52,7 +52,7 @@ interface FamilyProfile {
 }
 
 type CellId = 'A' | 'A2' | 'B' | 'R' | 'C' | 'X';
-type FormId = 'AA2BC' | 'ARAC' | 'ABAC' | 'AAAB' | 'call' | 'riff';
+type FormId = 'AA2BC' | 'ARAC' | 'ABAC' | 'AAAB' | 'call' | 'riff' | 'dialogue';
 
 const FORMS: Record<FormId, CellId[]> = {
   AA2BC: ['A', 'A2', 'B', 'C'],
@@ -61,15 +61,18 @@ const FORMS: Record<FormId, CellId[]> = {
   AAAB: ['A', 'A', 'A2', 'B'],
   call: ['A', 'R', 'A2', 'X'],
   riff: ['A', 'A2', 'A', 'B'],
+  // Call-and-response dialogue: Lead asks on bars 1 & 3, leaves breathing space on bars 2 & 4
+  // so Bass, Disco strings, Gospel organ or vocal chops converse cleanly in the gaps.
+  dialogue: ['A', 'R', 'A2', 'R'],
 };
 
 const PROFILES: Record<HookFamily, FamilyProfile> = {
   anthem: { onsets: [3, 6], lens: [0.5, 1.75], offbeat: 0.45, sixteenths: false, lo: 60, hi: 79, span: [7, 12], forms: ['AA2BC', 'ABAC', 'ARAC'], legato: 0.92 },
-  melodic: { onsets: [2, 4], lens: [0.75, 2.5], offbeat: 0.35, sixteenths: false, lo: 57, hi: 76, span: [5, 10], forms: ['ARAC', 'ABAC', 'AA2BC'], legato: 0.95 },
-  house: { onsets: [2, 5], lens: [0.25, 1.1], offbeat: 0.7, sixteenths: true, lo: 57, hi: 76, span: [5, 10], forms: ['AAAB', 'ARAC', 'AA2BC', 'riff'], legato: 0.7 },
+  melodic: { onsets: [2, 4], lens: [0.75, 2.5], offbeat: 0.35, sixteenths: false, lo: 57, hi: 76, span: [5, 10], forms: ['ARAC', 'ABAC', 'AA2BC', 'dialogue'], legato: 0.95 },
+  house: { onsets: [2, 5], lens: [0.25, 1.1], offbeat: 0.7, sixteenths: true, lo: 57, hi: 76, span: [5, 10], forms: ['AAAB', 'ARAC', 'AA2BC', 'riff', 'dialogue'], legato: 0.7 },
   acid: { onsets: [6, 10], lens: [0.18, 0.45], offbeat: 0.55, sixteenths: true, lo: 45, hi: 63, span: [10, 15], forms: ['riff', 'AAAB'], legato: 0.85 },
-  razor: { onsets: [2, 4], lens: [0.22, 0.5], offbeat: 0.55, sixteenths: true, lo: 58, hi: 82, span: [7, 12], forms: ['call', 'AAAB'], legato: 0.8 },
-  flute: { onsets: [3, 5], lens: [0.5, 1.4], offbeat: 0.4, sixteenths: false, lo: 70, hi: 89, span: [7, 12], forms: ['AA2BC', 'ABAC', 'call'], legato: 0.9 },
+  razor: { onsets: [2, 4], lens: [0.22, 0.5], offbeat: 0.55, sixteenths: true, lo: 58, hi: 82, span: [7, 12], forms: ['call', 'AAAB', 'dialogue'], legato: 0.8 },
+  flute: { onsets: [3, 5], lens: [0.5, 1.4], offbeat: 0.4, sixteenths: false, lo: 70, hi: 89, span: [7, 12], forms: ['AA2BC', 'ABAC', 'call', 'dialogue'], legato: 0.9 },
 };
 
 /** `leap`: this note is the hook's signature leap, so the realiser does not talk it down. */
@@ -118,6 +121,8 @@ export interface WrittenHook {
   fingerprint: string;
   critic: CriticReport;
   candidatesTried: number;
+  /** Re-fit the hook to a new chord map (the song's harmony plan); the written theme stays the same. */
+  retarget(progression: PulseProgression, barsPerChord: number): void;
 }
 
 // ── small helpers ────────────────────────────────────────────────────────────
@@ -181,8 +186,8 @@ export function hookFamilyFor(leadStyle: string, styleId: string): HookFamily {
   if (leadStyle === 'flute-lead') return 'flute';
   if (leadStyle === 'trance-anthem' || leadStyle === 'vyra-soar' || leadStyle === 'future-arp') return 'anthem';
   if (
-    styleId === 'melodic-techno' || styleId === 'liquid-dnb' || styleId === 'organic-house' ||
-    styleId === 'afro-house' || styleId === 'tokyo-deep' || styleId === 'sa-3step'
+    styleId === 'melodic-techno' || styleId === 'liquid-dnb' || styleId === 'jungle' || styleId === 'stutter-house' ||
+    styleId === 'organic-house' || styleId === 'afro-house' || styleId === 'tokyo-deep' || styleId === 'sa-3step'
   ) return 'melodic';
   return 'house';
 }
@@ -375,6 +380,14 @@ function realiseWindow(c: Candidate, startBar: number, chordAt: ChordAt, keyPc: 
       if (c.family === 'flute' && strong && cn.step >= 1 && r() < 0.5) {
         const g = best - (inScale[pcOf(best - 2)] ? 2 : 1);
         ev.graceMidi = g;
+      } else if (
+        (c.family === 'house' || c.family === 'melodic' || c.family === 'anthem') &&
+        strong && cn.step >= 1 && cn.len >= 0.5 &&
+        pcOf(best) === (chord.rootPc + 4) % 12 &&
+        r() < 0.28
+      ) {
+        // Gospel/Soul blue-3rd acciaccatura flick (b3 -> 3) into a major chord's 3rd!
+        ev.graceMidi = best - 1;
       }
       notes.push(ev);
       prev = best;
@@ -418,7 +431,7 @@ function critique(c: Candidate, windows: HookEvent[][][], chordAt: ChordAt): Cri
   const span = Number.isFinite(hi - lo) ? hi - lo : 0;
   const bars = windows.length * 8;
   const perBar = count / Math.max(1, bars);
-  const character = characterOf(windows, chordAt);
+  const character = characterOf(windows, chordAt, c.family);
   score += character;
   score -= clashes * 10;
   score += strong ? (strongCt / strong) * 6 : 0;
@@ -450,9 +463,12 @@ export const CHARACTER_MAX = 8;
  *   • leans: a short off-chord note on the beat that resolves by step onto the chord (+0.7, up to 3);
  *   • off-beat held notes, the push that makes a line groove (+0.5, up to 3);
  *   • one clear peak: the window's highest note sounds at most twice and not in the first bar (+1.5);
- *   • at least three different note lengths (+1).
+ *   • at least three different note lengths (+1);
+ *   • vocal breath window: every 4-bar phrase should leave ≥ 0.75 beats of real silence to breathe
+ *     (+0.9; breathless walls of non-stop notes lose −1.0 on singing families);
+ *   • Whistle-Test rhythmic symmetry: 45–80% step overlap between bar 1 and bar 3 (+0.8).
  */
-function characterOf(windows: HookEvent[][][], chordAt: ChordAt): number {
+function characterOf(windows: HookEvent[][][], chordAt: ChordAt, family: HookFamily = 'house'): number {
   let total = 0;
   windows.forEach((win, w) => {
     const flat: Array<{ ev: HookEvent; bar: number }> = [];
@@ -487,6 +503,29 @@ function characterOf(windows: HookEvent[][][], chordAt: ChordAt): number {
     const atTop = flat.filter((f) => f.ev.midi === top);
     if (atTop.length <= 2 && atTop.every((f) => f.bar - w * 8 >= 1)) pts += 1.5;
     if (new Set(flat.map((f) => Math.round(f.ev.len * 8))).size >= 3) pts += 1;
+
+    // Vocal breath window (Mind 6 — Vocalist): reward phrases that breathe ≥ 0.75 beats!
+    if (family !== 'acid') {
+      let maxGap = 0;
+      for (let i = 1; i < flat.length; i++) {
+        const prevEnd = (flat[i - 1].bar - w * 8) * 4 + flat[i - 1].ev.step / 4 + flat[i - 1].ev.len;
+        const curStart = (flat[i].bar - w * 8) * 4 + flat[i].ev.step / 4;
+        maxGap = Math.max(maxGap, curStart - prevEnd);
+      }
+      if (maxGap >= 0.75) pts += 0.9;
+      else if (maxGap < 0.25 && flat.length >= 16) pts -= 1.0;
+    }
+
+    // Whistle-Test Golden Repetition Band (Mind 5 — Songwriter): bar 0 vs bar 2 rhythmic echo.
+    const s0 = new Set((win[0] ?? []).map((e) => e.step));
+    const s2 = new Set((win[2] ?? []).map((e) => e.step));
+    if (s0.size > 0 && s2.size > 0) {
+      let shared = 0;
+      for (const s of s0) if (s2.has(s)) shared++;
+      const sim = shared / Math.max(s0.size, s2.size);
+      if (sim >= 0.45 && sim <= 0.85) pts += 0.8;
+    }
+
     total += pts;
   });
   return Math.max(-2, Math.min(CHARACTER_MAX, total / Math.max(1, windows.length)));
@@ -532,7 +571,7 @@ export function writeHook(opts: {
 }): WrittenHook {
   const { progression, barsPerChord, keyPc, scaleId, family } = opts;
   const n = Math.max(1, progression.chords.length);
-  const chordAt: ChordAt = (bar) => progression.chords[Math.floor(Math.max(0, bar) / barsPerChord) % n];
+  let chordAt: ChordAt = (bar) => progression.chords[Math.floor(Math.max(0, bar) / barsPerChord) % n];
   const tries = opts.candidates ?? 48;
   const r = rng(opts.seed ^ 0x68e31da4);
   let best: { c: Candidate; report: CriticReport; win0: HookEvent[][]; seed: number; total: number } | null = null;
@@ -610,5 +649,10 @@ export function writeHook(opts: {
     fingerprint: fingerprintOf(chosen.win0),
     critic: chosen.report,
     candidatesTried: tries,
+    retarget(next: PulseProgression, bpc: number) {
+      const m = Math.max(1, next.chords.length);
+      chordAt = (bar) => next.chords[Math.floor(Math.max(0, bar) / Math.max(1, bpc)) % m];
+      cache.clear();
+    },
   };
 }
