@@ -21,7 +21,7 @@ export interface WildlifeOptions {
 
 export interface WildlifeWorld {
   group: THREE.Group;
-  update: (dt: number, nowSec: number, playerPos: THREE.Vector3 | null) => void;
+  update: (dt: number, nowSec: number, playerPos: THREE.Vector3 | null, focus?: THREE.Vector3 | null) => void;   // focus: the camera (far animals step less often)
   counts: { cows: number; horses: number; deer: number; birds: number; pastureHay: number };
 }
 
@@ -388,10 +388,25 @@ export function buildWildlifeWorld(opts: WildlifeOptions): WildlifeWorld {
     group.add(birdMesh);
   }
 
-  const updateAgents = (list: GrazingAgent[], mesh: THREE.InstancedMesh | null, dt: number, nowSec: number, canFlee: boolean, playerPos: THREE.Vector3 | null): void => {
+  // animals far from the camera step every FAR_EVERY ticks, with that many ticks' time: they still wander, at a tenth of the cost
+  // (every step tests the road / water clearance, ~20 lookups, for every animal on the map)
+  const FAR_M2 = 500 * 500, FAR_EVERY = 10;
+  let tick = 0;
+  const updateAgents = (list: GrazingAgent[], mesh: THREE.InstancedMesh | null, dt: number, nowSec: number, canFlee: boolean, playerPos: THREE.Vector3 | null, focus: THREE.Vector3 | null): void => {
     if (!mesh) return;
+    let moved = false;
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
+      if (focus && (a.x - focus.x) ** 2 + (a.z - focus.z) ** 2 > FAR_M2) {
+        if ((tick + i) % FAR_EVERY !== 0) continue;
+        stepAgent(a, i, mesh, dt * FAR_EVERY, nowSec, canFlee, playerPos);
+      } else stepAgent(a, i, mesh, dt, nowSec, canFlee, playerPos);
+      moved = true;
+    }
+    if (moved) mesh.instanceMatrix.needsUpdate = true;
+  };
+  const stepAgent = (a: GrazingAgent, i: number, mesh: THREE.InstancedMesh, dt: number, nowSec: number, canFlee: boolean, playerPos: THREE.Vector3 | null): void => {
+    {
       let spd = a.speed;
       if (canFlee && playerPos) {
         const dx = a.x - playerPos.x, dz = a.z - playerPos.z;
@@ -433,11 +448,11 @@ export function buildWildlifeWorld(opts: WildlifeOptions): WildlifeWorld {
       qTmp.setFromEuler(eTmp);
       mesh.setMatrixAt(i, m4.compose(vPos.set(a.x, gy + boundHop, a.z), qTmp, vScl.setScalar(a.scale)));
     }
-    mesh.instanceMatrix.needsUpdate = true;
   };
 
   let animalAccum = 0;
-  const update = (dt: number, nowSec: number, playerPos: THREE.Vector3 | null): void => {
+  /** focus: where the camera is (far animals step less often); playerPos: the car the deer flee from */
+  const update = (dt: number, nowSec: number, playerPos: THREE.Vector3 | null, focus: THREE.Vector3 | null = null): void => {
     uBirdTime.value = nowSec;
     if (tslBirdTime) tslBirdTime.value = nowSec;
     // Smooth 60 Hz flying birds across skies
@@ -468,9 +483,10 @@ export function buildWildlifeWorld(opts: WildlifeOptions): WildlifeWorld {
     if (animalAccum >= 0.05) {
       const stepDt = Math.min(0.15, animalAccum);
       animalAccum = 0;
-      updateAgents(cows, cowMesh, stepDt, nowSec, false, null);
-      updateAgents(horses, horseMesh, stepDt, nowSec, false, null);
-      updateAgents(deer, deerMesh, stepDt, nowSec, true, playerPos);
+      tick++;
+      updateAgents(cows, cowMesh, stepDt, nowSec, false, null, focus);
+      updateAgents(horses, horseMesh, stepDt, nowSec, false, null, focus);
+      updateAgents(deer, deerMesh, stepDt, nowSec, true, playerPos, focus);
     }
   };
 

@@ -11919,7 +11919,7 @@ function frame(now: number): void {
   stepCine(dt, now);
   stepWeather(dt);
   refDress?.update(now * 0.001);
-  if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null);
+  if (wildlifeWorld && !mapMode) wildlifeWorld.update(dt, now * 0.001, driving ? driving.pos : null, camera.position);   // far from the camera, animals step less often
   heroBridgeUpdate?.(now * 0.001, Math.max(0, Math.min(1, 1 - (sunDir.y + 0.05) * 4)));
   { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaCity?.update(now * 0.001, nf); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
