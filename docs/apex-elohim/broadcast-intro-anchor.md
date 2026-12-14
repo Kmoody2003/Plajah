@@ -14,7 +14,7 @@ The anchor presents the broadcast intro for circuit races. Festival events keep 
 | Role | Apex Race Day anchor (on-screen strap: "Apex Race Day · anchor") |
 | Station bug | LIVE · APEX RACE DAY (red #e8283c, gold #ffd166) |
 | Background | A former pit-lane reporter who moved up to the anchor desk. She still does her last link of every show from pit lane, which is why the show ends on the player's pit garage. |
-| Voice | Warm alto. Calm, quick and precise. Mid-Atlantic broadcast English with a light Latin lilt. She smiles on the welcome and goes quiet and serious for the start. Never shouts; the radio hosts bring the hype. |
+| Voice | **Isadora Radcliffe** (ElevenLabs v4), picked by Kenne 12-13. A bright, energetic British presenter who loves the sport: passionate and excited on the welcome and the grid, then focused for the start. |
 | Habits | Likes one stat per link. She calls drivers by car number on air ("car 14"), which also covers names a voice can't say. |
 | Sign-off | "Lights out is only the beginning." |
 | Label | Virtual presenter, labelled as virtual like the Plajah FM staff. She is not modelled on any real broadcaster. |
@@ -101,3 +101,35 @@ The account balance was 14,102 credits when checked. TTS runs about 30 credits a
 - `games/apex/src/broadcast/introScript.ts` holds `RACE_DAY_ANCHOR` (marked `proposal: true`) and the line templates.
 - `games/apex/src/broadcast/introDirector.ts` holds the show. It ends at the player's bay on the circuit's pit road (`games/apex/src/pitRoad.ts`).
 - When recorded clips exist, they slot in where the director now calls `speechSynthesis`.
+
+## 6. Generated 12-13 (Kenne approved): pilot
+
+All of it is in `docs/apex-elohim/anchor/`.
+
+- **Portrait** (`rhea-portrait.jpg`, 135 credits) and **turnaround sheet** (`rhea-turnaround-sheet.jpg`, front, three-quarter, side and back, 145 credits). The full-size PNGs are kept out of git on `D:/plajah-tmp/apex-intro/anchor-src/`.
+- **Voice pilot:** 15 lines (`01`–`15-*.mp3`), 230 credits.
+  - Voice: **Willa Ashford** (ElevenLabs v4): calm, warm, clear, authoritative without shouting.
+  - Lines that would say a car number say "our driver" in the pilot. Number clips belong to the full set.
+- **Total:** 510 credits.
+
+Not wired into the game yet: the intro still uses captions plus device speech. Next, once Kenne picks the voice:
+- the full set (the other 7 circuits' lines, plus the car-number clips);
+- the clips played from `introDirector.ts` in place of `speechSynthesis`.
+
+### Voice decision (Kenne, 12-13)
+
+Kenne heard the Willa Ashford pilot and said it was too calm, "not a sports anchor": the sign-off sounded breathy and the anchor should sound passionate and excited about racing. He compared four auditions (`anchor/audition/`) and some Suno speech takes, then chose:
+
+- **Circuit races (Rhea, race-day news):** Isadora Radcliffe, `audition/A-isadora-radcliffe-british.mp3`.
+- **Non-circuit events (festival, the Plajah FM radio break):** Amber Hayes, `audition/C-amber-hayes-british.mp3`.
+
+The Willa clips (`01`–`14`, `15-signoff-*`) are superseded and get replaced when the full sets are recorded. Delivery tag for both voices: `[excited, passionate sports anchor]`, stability 0.35.
+
+Spend so far: 732 credits (510 for the pilot, 30 for the sign-off retakes, 192 for the auditions). The Suno takes used Suno credits.
+
+### Re-recorded pilot (Kenne approved, 12-13)
+
+- `anchor/isadora/01`–`15-*.mp3`: Isadora Radcliffe, used on circuit races.
+- `anchor/amber/01`–`15-*.mp3`: Amber Hayes, used on non-circuit events.
+
+Both use the same 15 lines and the same direction. Each voice cost 332 credits, 664 for the pair; I had estimated about 500. Anchor work so far totals 1,396 credits. The Willa clips have moved out of the repo to `D:/plajah-tmp/apex-intro/anchor-src/willa/`.

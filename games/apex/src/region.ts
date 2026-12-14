@@ -131,7 +131,7 @@ import { createFestProgress, type FestProgress } from './festProgress';
 import { createFestMap, type MapRoad } from './festMap';
 import { HOSTS } from '../../../services/onair/hosts';
 import { BroadcastIntro, type IntroGridCar } from './broadcast/introDirector';   // broadcast intro
-import { buildPitRoad, pitSideScore, type PitRoad } from './pitRoad';   // circuit pit road (the intro's garage shot)
+import { buildPitRoad, pitFootprint, planPitRoad, type PitPlan, type PitRoad } from './pitRoad';   // circuit pit road (the intro's garage shot)
 import { RACE_DAY_ANCHOR, radioHost, type IntroFormat } from './broadcast/introScript';   // broadcast intro
 import { cleanDriverName, requestPlajahName, resolveDriverName } from './broadcast/driverName';   // broadcast intro
 import { onAirNow } from '../../../services/onair/station';
@@ -782,10 +782,10 @@ const SOLAR_STOPS: SolarStop[] = [
 let pmrem: THREE.PMREMGenerator | null = USE_WEBGPU ? null : new THREE.PMREMGenerator(renderer);
 const pmremCache = new Map<string, THREE.Texture>();
 let skyTex: THREE.Texture | null = null;
+let showcaseKeepsIbl = false;                                                            // the hero showcase is on: time-of-day changes keep scene.environment (setTimeOfDay)
 const mapFadeU = { value: 0 };
 const wetU = { value: 0 };
 const poolU = { value: 0 };                 // how much standing water has collected (0 dry .. 1 flooded)
-let showcaseKeepsIbl = false;                                                            // the hero showcase is on: time-of-day changes keep scene.environment (setTimeOfDay)
 let poolLevel = 0, hydro = 0;
 const edgeU = { value: new THREE.Vector2(8256, 4608) };
 let waterMesh: THREE.Mesh | null = null;
@@ -1007,14 +1007,14 @@ function setTimeOfDay(key: string): void {
   scene.environmentIntensity = t.env;
   const skyName = resolveSkyTexName(t.sky.replace('sky_', 'sky2_'));
   sky.setBase(skyName, (tx) => {
+    // the showcase changes the time of day at every cut. On WebGPU a different scene.environment texture is a new environment node, so every material in view
+    // rebuilt its shader on the cut's first frame (seconds of black behind the fade): the film keeps the resident IBL, as a drive does
+    if (showcaseKeepsIbl && USE_WEBGPU && scene.environment) { tx.mapping = THREE.EquirectangularReflectionMapping; skyTex = tx; return; }
     applyCachedPmrem(skyName, tx, !driving || !scene.environment);
   });
   syncTodClockUi(true);
 }
 
-    // the showcase changes the time of day at every cut. On WebGPU a different scene.environment texture is a new environment node, so every material in view
-    // rebuilt its shader on the cut's first frame (seconds of black behind the fade): the film keeps the resident IBL, as a drive does
-    if (showcaseKeepsIbl && USE_WEBGPU && scene.environment) { tx.mapping = THREE.EquirectangularReflectionMapping; skyTex = tx; return; }
 const maskVec = new THREE.Vector4(0, 0, 1, 1);
 let roadMask: { data: Uint8ClampedArray; w: number; h: number } | null = null;
 const maskTex = new THREE.Texture();
@@ -2680,6 +2680,7 @@ function vegOk(x: number, z: number, extra = 0): boolean {
   if (townWalks && townWalks.near(x, z, extra)) return false;
   if (parkingLots && parkingLots.near(x, z, 3 + extra)) return false;
   if (venues && venues.near(x, z, 4 + extra)) return false;                            // no trees on a venue's site
+  if (pitNear(x, z, 3 + extra)) return false;                                           // nor on a circuit's pit lane or garages
   if (wild && wild.treeBlocked(x, z, extra)) return false;                            // nor on a trail or in a marsh pool
   if (air && air.footprint(x, z, 6 + extra)) return false;                            // nor on the airfield
   return true;
@@ -2693,6 +2694,7 @@ function grassOk(x: number, z: number): boolean {
   if (wild && wild.grassBlocked(x, z, hAt(x, z))) return false;                       // on a motor trail's ruts or under marsh water
   if (air && air.paving(x, z)) return false;
   if (onCourse(x, z, 1.1, TARMAC_CIRCUITS)) return false;
+  if (pitNear(x, z, 0.3)) return false;                                                 // nor on a pit lane
   if (scenicPavedNear && scenicPavedNear(x, z, 7.2)) return false;                    // nor on the paved scenic highways (Superior Range, Escarpment): 6.4 m of asphalt + shoulder
   if (countryScenes && (countryScenes.pavedNear(x, z, 1.05) || countryScenes.dirtNear(x, z, 0.35))) return false;
   if (insideBuilding(x, z, 1.0)) return false;
@@ -5042,6 +5044,7 @@ interface CineHeroShot {
 }
 let cineOn = false, cineIdx = 0, cineT = 0, cineShots: CineHeroShot[] = [];
 let cineSavedLut: { lut: string; amt: number } | null = null;
+let cineSavedTod: string | null = null;
 let cineBaseFov = 55;
 let lastInput = performance.now();
 
@@ -5054,7 +5057,6 @@ function buildCineShots(): CineHeroShot[] {
     to: THREE.Vector3,
     atFrom: THREE.Vector3,
     atTo: THREE.Vector3,
-let cineSavedTod: string | null = null;
     tag: string,
     title: string,
     opts?: { dur?: number; fov?: number; tod?: string; wet?: number },
@@ -5178,22 +5180,6 @@ function applyCineShotMood(s: CineHeroShot): void {
 }
 
 let cineStartedAt = 0;
-function startCine(): void {
-  if (cineOn || driving) return;
-  cineShots = buildCineShots();
-  if (!cineShots.length) return;
-  void warmCine(cineShots);
-  cineSavedTod = todKey;
-  cineOn = true; showcaseKeepsIbl = true; cineT = 0; cineIdx = 0; cineStartedAt = performance.now();
-  cinePhase = 'in'; cinePhaseAt = cineStartedAt; cineCutFrames = 0; cineHoldAt = 0; cineLastNow = cineStartedAt;
-  cineFade.style.opacity = '1';
-  cineBaseFov = camera.fov;
-  setMapMode(false);                                                   // full photoreal world: shadows, SSAO, skyline, trees, wet sheen
-  // Apply Plajah AgX warm cinema LUT during idle showcase, restoring user's choice cleanly on exit
-  if (gradePass) {
-    cineSavedLut = { lut: gradePass.lut, amt: gradePass.lutAmount };
-    if (gradePass.lut === 'none') { gradePass.lut = DEFAULT_LUT; gradePass.lutAmount = DEFAULT_LUT_AMT; }   // (it asked for 'fable-warm', which is not in the library)
-  }
 // The shots fade through black, and each cut jumps across the map. Every jump used to land on shaders, textures and city cells that had never been drawn, so
 // the first frames of a shot took seconds each; the fade ran on frame-clamped shot time (0.1 s a frame at most) and stayed opaque all that while: on a slow
 // GPU some shots came in as seconds of black. Now each shot's view is compiled ahead (warmCine), the fade runs on the wall clock, and a shot fades in once its
@@ -5275,6 +5261,22 @@ function cineCutTo(i: number, now: number): void {
   cineFade.style.opacity = '1';
   applyCineShotMood(cineShots[cineIdx]);
 }
+function startCine(): void {
+  if (cineOn || driving) return;
+  cineShots = buildCineShots();
+  if (!cineShots.length) return;
+  void warmCine(cineShots);
+  cineSavedTod = todKey;
+  cineOn = true; showcaseKeepsIbl = true; cineT = 0; cineIdx = 0; cineStartedAt = performance.now();
+  cinePhase = 'in'; cinePhaseAt = cineStartedAt; cineCutFrames = 0; cineHoldAt = 0; cineLastNow = cineStartedAt;
+  cineFade.style.opacity = '1';
+  cineBaseFov = camera.fov;
+  setMapMode(false);                                                   // full photoreal world: shadows, SSAO, skyline, trees, wet sheen
+  // Apply Plajah AgX warm cinema LUT during idle showcase, restoring user's choice cleanly on exit
+  if (gradePass) {
+    cineSavedLut = { lut: gradePass.lut, amt: gradePass.lutAmount };
+    if (gradePass.lut === 'none') { gradePass.lut = DEFAULT_LUT; gradePass.lutAmount = DEFAULT_LUT_AMT; }   // (it asked for 'fable-warm', which is not in the library)
+  }
   applyCineShotMood(cineShots[0]);
   menuEl.style.display = 'none'; backBtn.style.display = 'none';
   cineOverlay.style.display = 'block';
@@ -5298,6 +5300,7 @@ function endCine(quiet = false): void {                              // quiet: a
   if (!quiet) preset('overview');
 }
 function stepCine(dt: number, now: number): void {
+  if (cineTexQueue.length) drainCineTextures();
   if (!cineOn) {
     const cityReady = ((window as unknown as { cityCount?: number }).cityCount ?? 0) > 0;
     const idleOnMenu = cityReady && bootDismissed && mapMode && menuEl.style.display === 'block' && briefEl.style.display === 'none' && settingsEl.style.display !== 'block' && !mapEditor?.isOpen() && !driving;
@@ -5321,12 +5324,12 @@ function stepCine(dt: number, now: number): void {
   camera.position.lerpVectors(s.from, s.to, e);
   controls.target.lerpVectors(s.atFrom, s.atTo, e);
   camera.lookAt(controls.target);
-  if (cineTexQueue.length) drainCineTextures();
   const next = (cineIdx + 1) % cineShots.length;
   if (cinePhase === 'play' && cineT >= s.dur - 0.95) {
     if (!cineHoldAt) cineHoldAt = now;
     if (cineShotReady(cineShots[next]) || now - cineHoldAt > 3000) { cinePhase = 'out'; cinePhaseAt = now; cineFade.style.opacity = '1'; }
   }
+  if (cinePhase === 'out' && now - cinePhaseAt >= 950) cineCutTo(next, now);   // the fade's CSS transition is .95 s: cut once it is fully black
 }
 for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'] as const) {
   addEventListener(ev, (e) => {
@@ -5339,7 +5342,6 @@ for (const ev of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'
 
 function setMapMode(on: boolean): void {
   if (mapMode === on) return;
-  if (cinePhase === 'out' && now - cinePhaseAt >= 950) cineCutTo(next, now);   // the fade's CSS transition is .95 s: cut once it is fully black
   mapMode = on;
   vignette.style.display = on ? 'block' : 'none';
   menuEl.style.display = on ? 'block' : 'none';
@@ -6701,6 +6703,7 @@ function onCourse(x: number, z: number, extra = 0, only?: string[]): boolean {
     });
   }
   if (!only && venues?.near(x, z, extra)) return true;                               // a venue's whole site (stands, infield, paddock, dune field), not just its line
+  if (!only && pitNear(x, z, extra)) return true;                                     // a circuit's pit lane and garages
   if (!only && air?.footprint(x, z, extra)) return true;                               // the airfield
   return courseTests.some((t) => (!only || only.includes(t.id)) && t.near(x, z, t.r + extra));
 }
@@ -8790,48 +8793,48 @@ function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near:
 }
 function endBroadcastIntro(): void { bIntro?.dispose(); bIntro = null; bIntroOut?.dispose(); bIntroOut = null; }
 let pitRoad: PitRoad | null = null;
-/** a circuit race's pit road: pit lane, pit wall and one team garage per car on the grid, beside the start straight on the flatter side clear of the track */
-function placePitRoad(racers: { driverName: string; paintHex: number; isPlayer: boolean; position: number; state: { pos: { x: number; z: number } } }[], me: string, route: { x: number; z: number }[], trackHalf: number): void {
-  pitRoad?.dispose(); pitRoad = null;
-  if (racers.length < 2 || route.length < 8) return;
-  const grid = [...racers].sort((a, b) => a.position - b.position);
-  let gx = 0, gz = 0;
-  for (const r of grid) { gx += r.state.pos.x; gz += r.state.pos.z; }
-  gx /= grid.length; gz /= grid.length;
-  let bi = 0, bd = Infinity;
-  for (let i = 0; i < route.length; i++) { const d = Math.hypot(route[i].x - gx, route[i].z - gz); if (d < bd) { bd = d; bi = i; } }
-  const routeDist = (x: number, z: number): number => {
-    let m = Infinity;
-    for (let i = 1; i < route.length; i++) {
-      const p = route[i - 1], q = route[i], dx = q.x - p.x, dz = q.z - p.z, l2 = dx * dx + dz * dz || 1;
-      const t = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / l2));
-      m = Math.min(m, Math.hypot(p.x + dx * t - x, p.z + dz * t - z));
-    }
-    return m;
-  };
-  const wet = (x: number, z: number): boolean => walkerWater(x, z) !== null;
-  // candidate sites: beside the grid, and up or down the straight from it; each side of the track
-  let best: { origin: THREE.Vector3; yaw: number; side: 1 | -1; score: number } | null = null;
-  const rowLen = grid.length * 12;
-  for (const shift of [0, -rowLen * 0.5, rowLen * 0.5, -rowLen, rowLen]) {
-    let i = bi, run = 0;
-    const dir = Math.sign(shift);
-    while (dir && run < Math.abs(shift) && i + dir >= 0 && i + dir < route.length) { run += Math.hypot(route[i + dir].x - route[i].x, route[i + dir].z - route[i].z); i += dir; }
-    const a = route[Math.max(0, i - 2)], b = route[Math.min(route.length - 1, i + 2)];
-    const yaw = Math.atan2(b.x - a.x, b.z - a.z), origin = new THREE.Vector3(route[i].x, 0, route[i].z);
-    for (const side of [1, -1] as const) {
-      const score = pitSideScore(origin, yaw, side, grid.length, groundH, routeDist, trackHalf, wet) + Math.abs(shift) * 0.004;
-      if (!best || score < best.score) best = { origin, yaw, side, score };
-    }
-  }
-  if (!best || best.score > 4) { console.info('[apex] pit road: no level dry ground clear of the track near the grid', best?.score.toFixed(1)); return; }
-  const { origin, yaw, side } = best;
-  console.info('[apex] pit road placed', { side, score: +best.score.toFixed(2) });
+/** circuits that get a pit road, and where their start/finish line is along their route (m) */
+const PIT_CIRCUITS: Record<string, number> = { ironport_grand_circuit: 90, ironworks_industrial_circuit: 0, harbor_district_circuit: 0, civic_riverfront_circuit: 0, great_lakes_cliff_raceway: 0, superior_range_circuit: 0, escarpment_circuit: 0 };
+let pitSites: Map<string, { plan: PitPlan; near: (x: number, z: number, pad: number) => boolean }> | null = null;
+let pitPlanning = false, pitRetryAt = 0;
+/** each circuit's pit road site, planned once from the circuit data (the start/finish straight, the inside first, clear of the track, water, buildings and
+ *  other roads); trees, grass and props keep off them from then on, and a race builds its pit road there */
+function pitSiteMap(): typeof pitSites {
+  if (pitSites || pitPlanning) return pitSites;
+  if (!meta?.circuits || !heights || performance.now() < pitRetryAt) return null;      // not before the terrain is in
+  pitPlanning = true;
+  const out = new Map<string, { plan: PitPlan; near: (x: number, z: number, pad: number) => boolean }>();
   try {
-    pitRoad = buildPitRoad({
-      origin, yaw, side, groundH, trackHalf,
-      teams: grid.map((r) => ({ name: r.isPlayer ? me : r.driverName, number: carNumberFor(r.isPlayer ? me : r.driverName), color: r.paintHex, isPlayer: r.isPlayer })),
-    });
+    for (const [id, startM] of Object.entries(PIT_CIRCUITS)) {
+      const c = (meta.circuits as Record<string, { xz: number[][] } | undefined>)[id];
+      if (!c?.xz?.length) continue;
+      const plan = planPitRoad({
+        route: c.xz.map((q) => ({ x: q[0], z: q[1] })), startM, bays: 10, minBays: 6, trackHalf: (COURSE_R[id] ?? 6.5) - 1.5,
+        groundH: (x, z) => meshH(x, z), wet: (x, z) => hAt(x, z) < 1.5,
+        blocked: (x, z) => insideBuilding(x, z, 1) || paintedRoad(x, z, 0.3),
+      });
+      if (plan) out.set(id, { plan, near: pitFootprint(plan) });
+      console.info('[apex] pit road', id, plan ? { side: plan.side, inside: plan.inside, bays: plan.bays } : 'none: no straight at the start that takes a pit lane');
+    }
+  } catch (e) { console.warn('[apex] pit road plan', e); pitPlanning = false; pitRetryAt = performance.now() + 2000; return null; }   // try again shortly; never cache a failed plan
+  pitPlanning = false;
+  pitSites = out;
+  return pitSites;
+}
+function pitNear(x: number, z: number, pad: number): boolean {
+  const m = pitSiteMap();
+  if (!m) return false;
+  for (const v of m.values()) if (v.near(x, z, pad)) return true;
+  return false;
+}
+/** a circuit race's pit road, on its planned site: one garage per car on the grid */
+function placePitRoad(racers: { driverName: string; paintHex: number; isPlayer: boolean; position: number }[], me: string, circuitId: string): void {
+  pitRoad?.dispose(); pitRoad = null;
+  const site = pitSiteMap()?.get(circuitId);
+  if (!site || racers.length < 2) return;
+  const grid = [...racers].sort((a, b) => a.position - b.position);
+  try {
+    pitRoad = buildPitRoad(site.plan, grid.map((r) => ({ name: r.isPlayer ? me : r.driverName, number: carNumberFor(r.isPlayer ? me : r.driverName), color: r.paintHex, isPlayer: r.isPlayer })), groundH);
     scene.add(pitRoad.group);
     if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(pitRoad.group, camera, scene)?.catch(() => undefined);
   } catch (e) { console.warn('[apex] pit road', e); pitRoad = null; }
@@ -9337,7 +9340,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
         const host = fmt === 'festival' ? radioHost(station.persona ?? onAirNow() ?? HOSTS[0], station.name.split(' · ')[0] || 'Plajah FM') : RACE_DAY_ANCHOR;
         let store: Storage | null = null; try { store = localStorage; } catch { /* storage blocked */ }
         if (INTRO_Q === 'skip' && store) { try { store.setItem('apex.intro.seen', JSON.stringify({ festival: 1, circuit: 1 })); } catch { /* blocked */ } }
-        if (fmt === 'circuit' && brief?.tag !== 'RALLY STAGE') placePitRoad(racers, me, routePts, city ? 7 : 6);   // a rally stage has a service park, not a pit lane
+        if (fmt === 'circuit' && brief?.tag !== 'RALLY STAGE') placePitRoad(racers, me, id);   // a rally stage has a service park, not a pit lane
         bIntro = new BroadcastIntro({
           camera, scene, groundH, route: routePts, grid, host, home: garage.home, pitBay: pitRoad?.playerBay ?? null,
           facts: {
