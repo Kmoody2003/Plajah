@@ -129,6 +129,9 @@ import { buildFestival } from './festival';
 import { createFestProgress, type FestProgress } from './festProgress';
 import { createFestMap, type MapRoad } from './festMap';
 import { HOSTS } from '../../../services/onair/hosts';
+import { BroadcastIntro, type IntroGridCar } from './broadcast/introDirector';   // broadcast intro
+import { RACE_DAY_ANCHOR, radioHost, type IntroFormat } from './broadcast/introScript';   // broadcast intro
+import { cleanDriverName, requestPlajahName, resolveDriverName } from './broadcast/driverName';   // broadcast intro
 import { onAirNow } from '../../../services/onair/station';
 import { CopsAndRobbersMode, type PursuitRoleChoice } from './copsAndRobbers';
 import { OnlineSessionManager } from './onlineMultiplayer';
@@ -5334,6 +5337,9 @@ addEventListener('keydown', (e) => {
 // ---------- garage and courier cards on the map screen ----------
 const walletEl = document.createElement('div');
 walletEl.style.cssText = 'font:600 12px Outfit,sans-serif;letter-spacing:.06em;color:#D0BCFF;display:flex;gap:10px 12px;align-items:center;flex-wrap:wrap';
+// broadcast intro: the signed-in player's Plajah name, asked of the Plajah page the game runs in (null for a guest or a standalone tab)
+let plajahName: string | null = null;
+const plajahNameReady = requestPlajahName().then((n) => { plajahName = n; return n; });
 // the player's avatar stands over the bottom-right of the map, with the wallet, stats, Garage and Customize under it
 const AVATAR_MODE = new URLSearchParams(location.search).get('avatar');          // ?avatar=live | still forces a mode (testing)
 const menuAvatar = createMenuAvatar({
@@ -5362,6 +5368,25 @@ menuAvatar.panel.appendChild(walletEl);
   lookBtn.onclick = () => menuAvatar.togglePicker();                          // choose an avatar; Design your own is in the list
   row.append(garageBtn, lookBtn);
   menuAvatar.panel.appendChild(row);
+  // broadcast intro: the driver name the race-day host calls (saved with the garage, so it follows the player); empty = their Plajah name
+  const nameRow = document.createElement('label');
+  nameRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:10px;font:600 9px Outfit,sans-serif;letter-spacing:.2em;color:rgba(208,188,255,.7)';
+  nameRow.textContent = 'DRIVER NAME';
+  const nameIn = document.createElement('input');
+  nameIn.maxLength = 20; nameIn.spellcheck = false; nameIn.autocomplete = 'off';
+  nameIn.style.cssText = 'flex:1;min-width:0;height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(177,140,255,.4);background:rgba(255,255,255,.06);color:#fff;font:600 13px Outfit,sans-serif;letter-spacing:.04em;outline:none';
+  const syncName = (): void => { if (document.activeElement !== nameIn) nameIn.value = garage.save.driverName ?? ''; nameIn.placeholder = plajahName ?? 'Driver'; };
+  nameIn.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') nameIn.blur(); });   // typing a name never drives the menu
+  nameIn.addEventListener('change', () => {
+    const v = cleanDriverName(nameIn.value);
+    if ((v ?? undefined) === garage.save.driverName) return;
+    if (v) garage.save.driverName = v; else delete garage.save.driverName;
+    garage.persist();
+    nameIn.value = v ?? '';
+  });
+  nameRow.appendChild(nameIn);
+  menuAvatar.panel.appendChild(nameRow);
+  syncName(); garage.subscribe(syncName); void plajahNameReady.then(() => syncName());
 }
 function refreshWallet(): void {
   const lp = garage.levelProgress(), a = garage.active, sv = garage.save;
@@ -6739,7 +6764,7 @@ const quickMenu = createQuickMenu({
     if (a === 'resume') { quickMenu.close(); return; }
     if (a === 'settings') { toggleSettings(true); return; }                     // B in Settings comes back here
     quickMenu.close();
-    if (a === 'restart' && lastStart) { clearVictoryCine(); startDrive(...lastStart); return; }
+    if (a === 'restart' && lastStart) { clearVictoryCine(); introSkipNext = true; startDrive(...lastStart); return; }   // broadcast intro: a restart skips the show
     if (a === 'leave') { play.emit('quit', { where: 'drive' }); preset('overview'); return; }
     if (a === 'waypoint') { if (festMap) { keys.clear(); festMap.open(); } else openSatnav(); }
   },
@@ -7636,7 +7661,7 @@ function openVenueBrief(ev: VenueEvent): void {
 function startVenueEvent(ev: VenueEvent): void {
   if (!venues) return;
   nextVehicle = ev.vehicle;
-  if (ev.kind === 'race' && ev.circuit) { startDrive(ev.circuit); return; }
+  if (ev.kind === 'race' && ev.circuit) { introFormatNext = 'festival'; introEventNext = { tag: ev.tag, name: ev.name, lines: [ev.sub] }; startDrive(ev.circuit); return; }   // broadcast intro: event races get the radio show
   if (ev.kind === 'derby') {
     const D = venues.bowl(ev.venue); if (!D) return;
     const arena = { cx: D.spec.x, cz: D.spec.z, rot: D.spec.rot, hw: D.hw, hd: D.hd, r: D.r }, seed = (Date.now() % 100000) + 1;
@@ -8529,6 +8554,7 @@ function finishRun(timeSec: number, lapsDone = 1): void {
     },
     onRestart: () => {
       clearVictoryCine();
+      introSkipNext = true;                                               // broadcast intro: a restart skips the show
       startDrive(circuitId);
     },
     onContinue: () => {
@@ -8606,6 +8632,40 @@ interface DriveIntroDrone {
   fromNear: number;
 }
 let driveIntro: DriveIntroDrone | null = null;
+// ---------- broadcast intro (src/broadcast/): a race opens on a news or radio show that runs while the race loads, then drops out of the clouds into the fly-in ----------
+const INTRO_Q = new URLSearchParams(location.search).get('intro');        // ?intro=off | festival | circuit (forces the format) | skip (seen: skippable)
+let bIntro: BroadcastIntro | null = null;                                 // on air: owns the camera
+let bIntroOut: BroadcastIntro | null = null;                              // handed off: its clouds part over the fly-in
+let introFormatNext: IntroFormat | null = null;                           // set by festival / venue events before startDrive
+let introSkipNext = false;                                                // restarts go straight to the fly-in
+let introEventNext: { tag: string; name: string; lines: string[] } | null = null;   // a venue event's own briefing, for the show's facts
+/** the name on the broadcast: the driver name chosen in the game, else the Plajah name when signed in, else "Driver" */
+function driverName(): string { return resolveDriverName(garage.save.driverName, plajahName).name; }
+/** the race can start smoothly: the player's car, the grid's scenery and the race's shaders are in (plus the performance session's signal, when it lands) */
+function introRaceReady(): boolean {
+  const s = driving;
+  if (!s) return true;
+  const needCity = s.circuitId === 'ironport_grand_circuit' || s.circuitId === CIV || s.circuitId === HARB || s.circuitId === IND;
+  const extra = (window as unknown as { __apexRaceReady?: () => boolean }).__apexRaceReady;
+  return !!s.car.userData.scanReady && (!needCity || cityGridReady(s.circuitId)) && !driveCompileHold && (extra ? extra() : true);
+}
+/** the drone fly-in from a given pose (the intro's clouds) down to the chase camera behind the player's grid slot */
+function beginFlyIn(from: THREE.Vector3, look: THREE.Vector3, fov: number, near: number): void {
+  const s = driving;
+  if (!s) return;
+  const sny = Math.sin(s.yaw), cny = Math.cos(s.yaw), sx = s.pos.x, sz = s.pos.z, sy = s.pos.y;
+  const dist = from.distanceTo(s.pos);
+  const dur = Math.min(4.2, Math.max(2.6, 1.6 + Math.log10(Math.max(10, dist)) * 0.75));
+  const p1 = from.clone().lerp(s.pos, 0.42);
+  p1.y = Math.max(p1.y, sy + Math.min(260, dist * 0.22));
+  const p2 = new THREE.Vector3(sx - sny * 34 + cny * 14, Math.max(groundH(sx - sny * 34, sz - cny * 34) + 12, sy + 16), sz - cny * 34 - sny * 14);
+  driveIntro = { active: true, t: 0, dur, startedAt: 0, lastAt: 0, wall: 0, vegWarmed: false, dtS: 0, p0: from.clone(), p1, p2, fromLook: look.clone(), fromFov: fov, fromNear: near };
+  s.lock = Math.max(s.lock, dur + 1.8);
+}
+function endBroadcastIntro(): void { bIntro?.dispose(); bIntro = null; bIntroOut?.dispose(); bIntroOut = null; }
+(window as unknown as { apexIntro: () => unknown }).apexIntro = () => (bIntro ? { ...bIntro.timeline.state, ready: introRaceReady() } : bIntroOut ? { phase: 'flyin' } : null);   // capture scripts / console
+/** a car number that stays with the driver's name */
+function carNumberFor(name: string): number { let h = 7; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 2 + (h % 98); }
 
 function createCopInterceptorSpec(): CarSpec {
   const def = CAR_BY_ID['vernon_police'];
@@ -9036,6 +9096,49 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
       }
     }
   }
+  // broadcast intro: a race with a field opens on the show instead of the fly-in; the fly-in starts from the show's clouds when the race is ready
+  endBroadcastIntro();
+  {
+    const fmt: IntroFormat = INTRO_Q === 'festival' || INTRO_Q === 'circuit' ? INTRO_Q : introFormatNext ?? 'circuit';
+    introFormatNext = null;
+    const evBrief = introEventNext;
+    const racers = competition?.racers ?? [];
+    const introOn = INTRO_Q !== 'off' && !introSkipNext && !free && !resolvedPursuitRole && !courier && !onlineSession.rt && racers.length > 1 && !!driving;
+    introSkipNext = false;
+    introEventNext = null;
+    if (introOn && driving) {
+      try {
+        const me = driverName(), act = garage.active, def = act ? garage.def(act.uid) : null;
+        const myCar = def ? `${def.make} ${act?.nickname ?? def.name}`.trim() : racers.find((r) => r.isPlayer)?.carName ?? 'Kestrel Sovereign GT-R';
+        const grid: IntroGridCar[] = [...racers].sort((a, b) => a.position - b.position).map((r) => ({
+          name: r.isPlayer ? me : r.driverName, car: r.isPlayer ? myCar : r.carName, isPlayer: r.isPlayer,
+          pos: r.isPlayer ? driving!.pos.clone() : r.state.pos.clone(), yaw: r.isPlayer ? driving!.yaw : r.state.yaw,
+        }));
+        const brief = evBrief ?? Object.values(BRIEFS).find((b) => b.drive === id);
+        const wxNow = WEATHERS[wxOverride === 'auto' ? (wxPlan?.[0]?.w ?? '') : wxOverride];
+        const slot = grid.findIndex((g) => g.isPlayer) + 1;
+        const routePts = city && cityPath.length ? cityPath.map((pt) => ({ x: pt.x, z: pt.z })) : (c?.xz ?? []).map((pt) => ({ x: pt[0], z: pt[1] }));
+        const station = gameAudio.currentStation;
+        const host = fmt === 'festival' ? radioHost(station.persona ?? onAirNow() ?? HOSTS[0], station.name.split(' · ')[0] || 'Plajah FM') : RACE_DAY_ANCHOR;
+        let store: Storage | null = null; try { store = localStorage; } catch { /* storage blocked */ }
+        if (INTRO_Q === 'skip' && store) { try { store.setItem('apex.intro.seen', JSON.stringify({ festival: 1, circuit: 1 })); } catch { /* blocked */ } }
+        bIntro = new BroadcastIntro({
+          camera, scene, groundH, route: routePts, grid, host, home: garage.home,
+          facts: {
+            format: fmt, circuit: brief?.name ?? c?.name ?? 'the circuit', tag: brief?.tag ?? (fmt === 'festival' ? 'CHORA FEST' : 'RACE'), facts: brief?.lines.slice(0, 2) ?? [],
+            laps: competition?.totalLaps ?? 3, grid: grid.map((g) => ({ name: g.name, car: g.car, isPlayer: g.isPlayer })),
+            player: { name: me, car: myCar, slot, carNumber: carNumberFor(me) }, weather: wxNow ? wxNow.label.toLowerCase() : null,
+          },
+          ready: introRaceReady,
+          voice: () => (document.getElementById('tHostVoice') as HTMLInputElement | null)?.checked ?? false,
+          duck: (on) => { if (driving) setMusicDuck(on ? 0.35 : 1.0); },
+          compile: (o) => { if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(o, camera, scene)?.catch(() => undefined); },
+          store,
+        });
+        driveIntro = null;                                                // the fly-in waits for the show's hand-off
+      } catch (e) { console.warn('[apex] broadcast intro failed; using the fly-in', e); bIntro = null; }
+    }
+  }
   gameAudio.setSirenEnabled(false);
   syncPoliceControlsUi();
   // On WebGPU mid/low iGPUs during closed-circuit races (e.g. Ironport Grand Circuit), hide off-track side-street parked cars,
@@ -9090,11 +9193,12 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   labelGroup.visible = false;
   furnitureGroup.traverse((object) => { if (object instanceof THREE.Sprite) object.visible = false; });
   hud.style.display = 'none';
-  driveHud.style.display = 'block';
-  photoBtn.style.display = 'block';
+  driveHud.style.display = bIntro ? 'none' : 'block';                    // broadcast intro: the racing HUD comes in at the hand-off
+  photoBtn.style.display = bIntro ? 'none' : 'block';
 }
 function stopDrive(): void {
   quickMenu.close();
+  endBroadcastIntro();
   if (!driving) return;
   clearVictoryCine();
   if (lineMesh) { scene.remove(lineMesh); lineMesh.geometry.dispose(); lineMesh = null; }
@@ -9182,7 +9286,8 @@ function stepDrive(dt: number): void {
   else if (rtHold) s.lock = rtHold.remainingSec;
   const locked = preparing || (!inVictory && s.lock > 0);
   if (trackKit) { if (locked) goClock = 0; else goClock += dt; trackKit.setLights(locked ? 'red' : goClock < 3.5 ? 'green' : 'off'); }
-  if (!preparing && !inVictory && s.lock > 0) {
+  if (bIntro) countEl.style.display = 'none';                          // broadcast intro: no GRID / LOADING / countdown while the show is on
+  if (!preparing && !inVictory && s.lock > 0 && !bIntro) {
     // Allow countdown to advance cleanly even during a shader-warm frame so '1' never stalls for minutes!
     s.lock -= Math.min(dt, 0.25);
     const droneDiving = !!(driveIntro?.active && driveIntro.t < driveIntro.dur * 0.65);
@@ -9769,6 +9874,15 @@ function stepDrive(dt: number): void {
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 3.5); camera.updateProjectionMatrix(); }
     return;
   }
+  // broadcast intro: the show owns the camera; on its hand-off the fly-in below starts from its clouds, and the clouds part over the fly-in
+  if (bIntro?.active) {
+    const h = bIntro.update(dt);
+    if (!h) return;
+    beginFlyIn(h.from, h.look, h.fov, h.near);
+    bIntroOut = bIntro; bIntro = null;
+    driveHud.style.display = 'block'; photoBtn.style.display = 'block';
+  }
+  if (bIntroOut && !bIntroOut.afterHandoff(dt)) { bIntroOut.dispose(); bIntroOut = null; }
   // Seamless curved drone fly-in from map/briefing view straight into the rear chase camera behind the player car!
   if (driveIntro?.active) {
     // Stamp wall-clock start on the FIRST actually rendered drive frame (after startDrive setup finishes) so a launch frame NEVER teleports past the swoop!
@@ -11496,7 +11610,7 @@ function frame(now: number): void {
     renderTransitBoard();
   }
   // During the high-altitude portion of the curved Map-to-Car drone swoop, skip ground cell rebuilds so the aerial dive stays 45-60 FPS!
-  const droneHigh = !!(driveIntro?.active && driveIntro.t < driveIntro.dur * 0.65);
+  const droneHigh = !!(driveIntro?.active && driveIntro.t < driveIntro.dur * 0.65) || !!bIntro?.high;   // broadcast intro: its aerial and sky shots too, so the grass stays built round the grid
   if (vegetation) {
     if (mapMode) vegetation.setEnabled(false);
     else {

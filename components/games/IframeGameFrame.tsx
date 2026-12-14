@@ -29,6 +29,10 @@ export default function IframeGameFrame({ src, title, onExit, gameId }: { src: s
         void (auth.currentUser?.getIdToken() ?? Promise.resolve(null)).catch(() => null)
           .then(token => target?.postMessage({ type: 'plajah.gamerToken', token }, window.location.origin));
       }
+      // The game's broadcast intro calls the signed-in player by their Plajah name (null for a guest; the game then uses its own driver name).
+      if (d?.type === 'plajah.player.request') {
+        frame.current?.contentWindow?.postMessage({ type: 'plajah.player', name: auth.currentUser?.displayName ?? null }, window.location.origin);
+      }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

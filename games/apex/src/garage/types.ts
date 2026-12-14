@@ -30,6 +30,8 @@ export interface GarageSave {
   log: LogEntry[];
   /** Chora Fest progression (src/garage/fest.ts); absent in saves from before it */
   fest?: import('./fest').FestSave;
+  /** the driver name the player chose for the broadcast intro and grid (src/broadcast/driverName.ts); absent = their Plajah name, or "Driver" */
+  driverName?: string;
 }
 
 export const emptyStats = (): Stats => ({
