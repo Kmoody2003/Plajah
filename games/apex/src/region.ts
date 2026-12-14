@@ -8824,13 +8824,18 @@ function pitSiteMap(): typeof pitSites {
     for (const [id, startM] of Object.entries(PIT_CIRCUITS)) {
       const c = (meta.circuits as Record<string, { xz: number[][] } | undefined>)[id];
       if (!c?.xz?.length) continue;
-      const plan = planPitRoad({
+      const base = {
         route: c.xz.map((q) => ({ x: q[0], z: q[1] })), startM, bays: 10, minBays: 6, trackHalf: (COURSE_R[id] ?? 6.5) - 1.5,
-        groundH: (x, z) => meshH(x, z), wet: (x, z) => hAt(x, z) < 1.5,
-        blocked: (x, z) => insideBuilding(x, z, 1) || paintedRoad(x, z, 0.3),
-      });
+        groundH: (x: number, z: number) => meshH(x, z), wet: (x: number, z: number) => hAt(x, z) < 1.5,
+      };
+      let street = false;
+      let plan = planPitRoad({ ...base, blocked: (x, z) => insideBuilding(x, z, 1) || paintedRoad(x, z, 0.3) });
+      if (!plan) {                                                                      // a street circuit: the paddock goes on closed side streets and
+        plan = planPitRoad({ ...base, blocked: (x, z) => insideBuilding(x, z, 1) });   // car parks, as on a real one; never on a building, water or the track
+        street = !!plan;
+      }
       if (plan) out.set(id, { plan, near: pitFootprint(plan) });
-      console.info('[apex] pit road', id, plan ? { side: plan.side, inside: plan.inside, bays: plan.bays } : 'none: no straight at the start that takes a pit lane');
+      console.info('[apex] pit road', id, plan ? { side: plan.side, inside: plan.inside, bays: plan.bays, street } : 'none: no straight at the start that takes a pit lane');
     }
   } catch (e) { console.warn('[apex] pit road plan', e); pitPlanning = false; pitRetryAt = performance.now() + 2000; return null; }   // try again shortly; never cache a failed plan
   pitPlanning = false;
@@ -8847,11 +8852,13 @@ function pitNear(x: number, z: number, pad: number): boolean {
 function placePitRoad(racers: { driverName: string; paintHex: number; isPlayer: boolean; position: number }[], me: string, circuitId: string): void {
   pitRoad?.dispose(); pitRoad = null;
   const site = pitSiteMap()?.get(circuitId);
-  if (!site || racers.length < 2) return;
+  if (!site || racers.length < 2) { console.info('[apex] pit road not built', circuitId, site ? 'grid < 2' : 'no site'); return; }
   const grid = [...racers].sort((a, b) => a.position - b.position);
   try {
     pitRoad = buildPitRoad(site.plan, grid.map((r) => ({ name: r.isPlayer ? me : r.driverName, number: carNumberFor(r.isPlayer ? me : r.driverName), color: r.paintHex, isPlayer: r.isPlayer })), groundH);
     scene.add(pitRoad.group);
+    const b = pitRoad.playerBay;
+    console.info('[apex] pit road built', circuitId, b ? { x: Math.round(b.door.x), y: Math.round(b.door.y), z: Math.round(b.door.z) } : 'no player bay');
     if (USE_WEBGPU) void (renderer as unknown as { compileAsync?: (o: THREE.Object3D, c: THREE.Camera, s: THREE.Scene) => Promise<unknown> }).compileAsync?.(pitRoad.group, camera, scene)?.catch(() => undefined);
   } catch (e) { console.warn('[apex] pit road', e); pitRoad = null; }
 }
