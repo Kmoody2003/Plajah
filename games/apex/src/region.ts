@@ -160,7 +160,7 @@ import type { Habitat } from './fishing/species';
 import { TruckPull } from './venues/truckPull';
 import { makeWorldRig, worldVehicleSpec, VEHICLE_LABEL, type VehicleKind } from './worldVehicles';
 import { loadVehicleModel, type VehicleModel } from './vehicleModels';
-import { speedFeel } from './speedFeel';
+import { speedFeel, speedView, VIEW_NAMES, VIEW_COUNT, SPEED_FEEL_CLASSIC } from './speedFeel';
 import { Wild, type WildData } from './wild';
 import { Walker } from './wild/onFoot';
 import { updatePlayerDriver } from './avatar/playerAvatar';
@@ -4269,11 +4269,11 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
   if (wantDof) {
     if (replay.active) o = { dofStrength: 0.3, dofFarStart: Math.max(14, camToCar * 1.9 + 6), dofNear: Math.max(0, camToCar * 0.35), dofNearStrength: 0.5, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };
     else if (cineOn) o = { dofStrength: 0.3, dofFarStart: 140, dofNear: 0, dofNearStrength: 0, dofMaxPx: 4 };
-    else if (driving && view >= 3) o = { dofStrength: 0.08, dofFarStart: 260, dofNear: 1.35, dofNearStrength: 0.5, dofMaxPx: 3 };
+    else if (driving && (view === 3 || view === 4)) o = { dofStrength: 0.08, dofFarStart: 260, dofNear: 1.35, dofNearStrength: 0.5, dofMaxPx: 3 };
     else if (driving) o = { dofStrength: 0.16 + 0.06 * fx, dofFarStart: 75 - 20 * fx, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
     else o = { dofStrength: 0.12, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
   }
-  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? 0.4 : 0.18 + 0.32 * fx;
+  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? 0.4 : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
   return { ...o, camera, carMatrix: carVisible ? car!.matrixWorld : null, motion, cut: postCut };
 }
 /** in a replay the physics is not running: the replayed car's tyres throw spray from its recorded motion */
@@ -6760,7 +6760,6 @@ driveInput.menuNav = (a) => {
   lastInput = performance.now();
   return menuStack.nav(a);
 };
-const VIEW_NAMES =['Chase', 'Far chase', 'Hood', 'Dash', 'Driver'];
 let pedalT = 0, pedalB = 0;
 let carY = -1e9, carPitch = 0, carRoll = 0, slopePS = 0, slopeRS = 0;
 let camYawOff = 0, camPitchOff = 0, camZoom = 1, camIdle = 0, lookBack = false;
@@ -6792,6 +6791,23 @@ function replayBarrier(): BarrierQuery | null {
   if (!P || P.length < 8) return null;
   const key = `${cid}:${P.length}`;
   let q = barrierQueries.get(key);
+// the camera's pull: the car's forward acceleration in g, smoothed (speedFeel.ts pullAccel / pullBrake / fovKick read it)
+let camAcc = 0, camAccPrev: number | null = null;
+/** the speed cues of the last drive frame, for the measuring script (scripts/apex-speed-feel.mjs reads window.__speedFeelNow) */
+let speedFeelNow: Record<string, number> | null = null;
+(window as unknown as { __speedFeelNow?: () => Record<string, number> | null }).__speedFeelNow = () => speedFeelNow;
+/** where the bumper camera sits: just ahead of the car's nose (its box, measured once per car body) */
+function bumperZ(car: THREE.Object3D): number {
+  const u = car.userData as { bumperZ?: number };
+  if (u.bumperZ === undefined) {
+    const q = car.quaternion.clone(), pos = car.position.clone();
+    car.quaternion.identity(); car.position.set(0, 0, 0); car.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(car, false);
+    car.quaternion.copy(q); car.position.copy(pos); car.updateMatrixWorld(true);
+    u.bumperZ = Number.isFinite(box.max.z) && box.max.z > 1 && box.max.z < 4 ? box.max.z + 0.08 : 2.35;
+  }
+  return u.bumperZ;
+}
   if (!q) {
     q = makeBarrierQuery(P, { offset: cliff ? 8.3 : 6.9, topAbove: 0.92, fence: cid === 'ironport_grand_circuit' ? { off: 3.2, topAbove: 4.4 } : undefined, surfaceY: (x, z) => groundH(x, z) });
     barrierQueries.set(key, q);
@@ -8997,7 +9013,7 @@ function startDrive(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRo
   if (!driveIntro) {
     vegetation?.prewarmAt(new THREE.Vector3(p[0], y, p[1]), new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
   }
-  replay.clear(); driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1;
+  replay.clear(); driveClock = 0; replayClock = 0; camYawOff = 0; camPitchOff = 0; camZoom = 1; camAcc = 0; camAccPrev = null;
   lensRain.clear(); sfxRig?.lens.clean();                                          // a new run starts with clean glass
   controls.enabled = false;
   circuitGroup.visible = false;      // the review ribbons are drawn wider than the road
@@ -9216,8 +9232,13 @@ function stepDrive(dt: number): void {
     const ox = ps.pos.x, oz = ps.pos.z, oy = ps.pos.y;
     groundYHint = oy;
     const drive = playerDrive();
-    if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, [], drive.assists);
-    else stepCarPhysics(ps, wxGripSpec, input, dt, groundH, surfaceAtXZ, []);
+    // both physics models take at most 0.05 s a step: a longer frame (under 20 fps) is stepped in pieces, or the world runs in slow motion
+    // while the speedo reads true (at 14 fps the scenery passed at ~70% of the shown speed: "70 mph feels like 30")
+    const nSub = SPEED_FEEL_CLASSIC ? 1 : Math.min(3, Math.max(1, Math.ceil(dt / 0.05 - 1e-6))), hSub = dt / nSub;
+    for (let i = 0; i < nSub; i++) {
+      if (drive.model !== 'classic') stepCarDynamics(ps, wxGripSpec, input, hSub, groundH, surfaceAtXZ, [], drive.assists);
+      else stepCarPhysics(ps, wxGripSpec, input, hSub, groundH, surfaceAtXZ, []);
+    }
     // on the grid (lights, fly-in) the car stands where it was put: the suspension settles, but a sloped grid no longer rolls it out of its slot
     if (locked) { ps.pos.x = ox; ps.pos.z = oz; ps.vel.x = 0; ps.vel.z = 0; ps.angularVel = 0; }
     if (trenchHole(ps.pos.x, ps.pos.z) !== trenchHole(ox, oz)) {
@@ -9791,33 +9812,26 @@ function stepDrive(dt: number): void {
   }
   if (view < 2) {
     const ca = s.yaw + camYawOff;
-    // the sense of speed (speedFeel.ts): at speed the chase camera tucks in and drops toward the road, the view widens, and past ~100 mph the
-    // road and the wind start to shake it
-    const sf = speedFeel(ps.speedMps);
-    const cdist = s.camDist * camZoom * sf.camDist;              // distance behind the car
+    const pull = pullG > 0 ? sv.pullAccel * pullG : sv.pullBrake * pullG;
+    const cdist = s.camDist * camZoom * sf.camDist + pull;      // distance behind the car
     const want = new THREE.Vector3(s.pos.x - Math.sin(ca) * cdist * Math.cos(camPitchOff), s.car.position.y + s.camH * camZoom * sf.camH + Math.sin(camPitchOff) * cdist, s.pos.z - Math.cos(ca) * cdist * Math.cos(camPitchOff));
     s.camPos.x = want.x; s.camPos.z = want.z;
     s.camPos.y += (want.y - s.camPos.y) * Math.min(1, dt * 10);
-    const fovWant = sf.fov;
+    const fovWant = sf.fov + fovKick;
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
     const ch = groundH(s.camPos.x, s.camPos.z) + 0.9;
     if (s.camPos.y < ch) s.camPos.y = ch;
     camera.position.copy(s.camPos);
-    if (sf.shake > 0 && !inVictory) {                                                   // buffeting: two incommensurate wobbles and a little noise
-      const t = performance.now() / 1000;
-      camera.position.x += sf.shake * (Math.sin(t * 37.1) * 0.6 + (Math.random() - 0.5) * 0.8);
-      camera.position.y += sf.shake * (Math.sin(t * 29.3 + 1.7) * 0.7 + (Math.random() - 0.5) * 0.6);
-    }
-    // aim well down the road, not at the bumper: the look point runs 15 m ahead standing and reaches out to ~27 m at speed, and sits above the
-    // roof line, so the camera tilts up just enough that the car fills the lower third and the road ahead stays in view (12-13: "hard to see
-    // down the road"). The far view's taller rig aims a little higher still.
+    // aim well down the road, not at the bumper: the look point sits 15 m ahead above the roof line, so the camera tilts up just enough that the
+    // car fills the lower third and the road ahead stays in view (12-13: "hard to see down the road"); at speed the aim drops a little so more
+    // road streams past. (It used to run out to 27 m at speed, which flattened the view and lifted the horizon: less road, less speed.)
     const aheadFree = Math.max(0, 1 - Math.abs(camYawOff) / 0.5);
-    const ahead = (15 + 12 * sf.fx) * aheadFree;
-    const aimH = view === 0 ? 1.3 : 1.45;
+    const ahead = (sv.aheadM + sv.aheadFx * sf.fx) * aheadFree;
+    const aimH = sv.aimH - sv.aimDrop * sf.fx;
     camera.lookAt(s.pos.x + nfx * ahead, s.car.position.y + aimH, s.pos.z + nfz * ahead);
   } else {
-    const LOC: [number, number, number][] = [[0, 1.16, 0.95], [0.4, 1.03, 0.14], [0.4, 1.1, -0.36]];     // hood, dash, driver's eyes in the car frame
-    const FOV = [66, 74, 78];
+    // hood, dash, driver's eyes, front bumper, in the car frame (+z forward); the bumper cam sits just ahead of the car's nose, low on the road
+    const LOC: [number, number, number][] = [[0, 1.16, 0.95], [0.4, 1.03, 0.14], [0.4, 1.1, -0.36], [0, 0.52, bumperZ(s.car)]];
     s.car.updateMatrixWorld(true);
     const p = new THREE.Vector3(...LOC[view - 2]);
     s.car.localToWorld(p);
@@ -9826,8 +9840,7 @@ function stepDrive(dt: number): void {
     const flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);          // the car faces +z, a camera looks down -z
     const free = new THREE.Quaternion().setFromEuler(new THREE.Euler(-camPitchOff * 0.8 - 0.04, camYawOff, 0, 'YXZ'));
     camera.quaternion.copy(s.car.quaternion).multiply(flip).multiply(free);
-    const sfIn = speedFeel(ps.speedMps);
-    const fovWant = FOV[view - 2] + 12 * sfIn.fx + 6 * sfIn.danger;
+    const fovWant = sf.fov + fovKick;
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   }
   // on foot and in the air the camera keeps its own position: s.camPos is pulled back behind the parked vehicle by the chase camera above every frame,
@@ -9938,9 +9951,9 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
   if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
   if (e.code === 'KeyR') { (driving.car.userData.kit as CarKit | undefined)?.damage.repair(); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
-  if (e.code === 'KeyC' || /^Digit[1-5]$/.test(e.code)) {
+  if (e.code === 'KeyC' || /^Digit[1-6]$/.test(e.code)) {
     const V = CHASE_VIEWS;
-    driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % 5 : Number(e.code.slice(5)) - 1;
+    driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % VIEW_COUNT : Number(e.code.slice(5)) - 1;
     if (driving.camView < 2) { driving.camDist = V[driving.camView][0]; driving.camH = V[driving.camView][1]; }
     camYawOff = 0; camPitchOff = 0; driveViewShown = performance.now();
     play.emit('camera');
@@ -9992,6 +10005,17 @@ function dismissBootSplash(): void {
     // 6 drawn frames (the first ones hitch on shader compiles), or 4 s if the tab is throttled; then fade in one go
     if (frameNo - startFrame >= 6 || performance.now() - t0 > 4000) lift();
     else requestAnimationFrame(wait);
+  // the sense of speed (speedFeel.ts, one row per view in SPEED_VIEWS): the view widens with speed and kicks wider while the car pulls, the
+  // chase camera tucks in and drops toward the road, falls back on the throttle and comes in on the brakes, and the road shakes it from ~45 mph
+  const sf = speedFeel(ps.speedMps, view), sv = speedView(view);
+  {
+    const a = dt > 1e-4 && camAccPrev !== null ? (ps.forwardSpeed - camAccPrev) / dt / 9.81 : 0;
+    camAccPrev = ps.forwardSpeed;
+    if (Number.isFinite(a) && Math.abs(a) < 4 && !locked) camAcc += (Math.max(-1.2, Math.min(0.8, a)) - camAcc) * Math.min(1, dt * 3.2);   // g, smoothed over ~0.3 s
+    if (locked || inVictory) camAcc *= Math.max(0, 1 - dt * 4);
+  }
+  const pullG = camAcc;
+  const fovKick = sv.fovKick * Math.max(0, pullG) * Math.min(1, Math.abs(ps.forwardSpeed) / 6);
   };
   requestAnimationFrame(wait);
 }
@@ -10033,6 +10057,14 @@ async function boot(): Promise<void> {
       // slot back to null (the live car probe's release when the tier drops off high, any map that is cleared) threw mid-render. A cleared slot is a change.
       if (apexBackend === 'webgpu') {
         const obs = (THREE_GPU as unknown as { NodeMaterialObserver?: { prototype: { equals: (...a: unknown[]) => boolean; __apexSafe?: boolean } } }).NodeMaterialObserver?.prototype;
+  // road and wind shake, as a small rotation (every view): a fast road buzz and a slower sway, in degrees from SPEED_VIEWS; ~1 px at 70 mph
+  if (sf.shakeDeg > 0 && !inVictory && !walker.active) {
+    const t = performance.now() / 1000, k = sf.shakeDeg * Math.PI / 180;
+    camera.rotateX(k * (Math.sin(t * 23.7) * 0.5 + Math.sin(t * 13.1 + 0.6) * 0.35 + Math.sin(t * 2.3 + 1.1) * 0.3));
+    camera.rotateY(k * 0.6 * (Math.sin(t * 19.3 + 2.1) * 0.5 + Math.sin(t * 1.7 + 0.4) * 0.35));
+    camera.rotateZ(k * 0.5 * (Math.sin(t * 11.9 + 0.9) * 0.6 + Math.sin(t * 3.1) * 0.4));
+  }
+  speedFeelNow = { view, mph: Math.abs(ps.speedMps) * 2.23694, fx: sf.fx, danger: sf.danger, fov: camera.fov, kick: fovKick, pullG, shakeDeg: sf.shakeDeg, motion: sf.motion, streak: sf.streak, wind: sf.wind, roar: sf.roar };
         if (obs && !obs.__apexSafe) {
           const equals = obs.equals;
           obs.equals = function (this: unknown, ...a: unknown[]): boolean { try { return equals.apply(this, a); } catch { return false; } };
@@ -11664,7 +11696,7 @@ function frame(now: number): void {
       headWind: -(wx.windVec.x * fx + wx.windVec.y * fz) / fl,
       gust: wx.gust,
       exposed: !mapMode && !!driving && !walker.active && !photo.active && !underCover,
-      mode: !replay.active && view >= 3 ? 'windscreen' : 'lens',
+      mode: !replay.active && (view === 3 || view === 4) ? 'windscreen' : 'lens',
       aspect: innerWidth / Math.max(1, innerHeight),
     });
   }
@@ -11901,6 +11933,7 @@ function frame(now: number): void {
   }
   if (meta && heights && now - lastHudMs > 100) {
     lastHudMs = now;
+      streak: mapMode ? 0 : speedFeel(kmh, driving?.camView ?? 0).streak,
     const e = hAt(camera.position.x, camera.position.z);
     hud.innerHTML = `camera ${Math.round(camera.position.x)}, ${Math.round(camera.position.z)}<br>alt over ground ${Math.round(camera.position.y - e * exag)} m<br>ground ${e.toFixed(0)} m above lake`;
   }

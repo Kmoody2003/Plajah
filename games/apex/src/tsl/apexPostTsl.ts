@@ -71,6 +71,8 @@ export interface ApexPostStageHandle {
   update(opts: {
     dt: number;
     speed01: number;
+    /** the vanishing-point streak at the screen edges, uv offset (speedFeel.ts per view); default 0.026 x speed01 */
+    streak?: number;
     aspect: number;
     lens?: GameLens;
     lensRain?: LensRain | null;
@@ -121,6 +123,7 @@ export interface ApexPostStageHandle {
 export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexPostStageHandle {
   const mobileTbdr = Boolean(stageOpts?.mobileTbdr);
   const uSpeed = uniform(0);
+  const uStreak = uniform(0);
   const uTime = uniform(0);
   const uAspect = uniform(16 / 9);
   const uVibrance = uniform(0.12);
@@ -272,7 +275,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       const mbMix = smoothstep(float(0.0006), float(0.004), min(velLen, float(0.032)));
       const sharpMb = mix(sharp0, mbAcc, mbMix);
       // 1b. The vanishing-point speed streak at the edges of a chase view + high-speed peripheral chromatic aberration (reuses CAS cE/cW)
-      const amt = uSpeed.mul(0.026).mul(smoothstep(float(0.2), float(0.8), rd));
+      const amt = uStreak.mul(smoothstep(float(0.2), float(0.8), rd));
       const ca = uSpeed.mul(0.0012).mul(rd);
       const s1 = srcTex.sample(clamp(uv0.sub(delta.mul(amt)), 0.001, 0.999)).rgb;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -386,6 +389,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       elapsed += opts.dt;
       uTime.value = elapsed;
       uSpeed.value = Math.max(0, Math.min(1, opts.speed01));
+      uStreak.value = Math.max(0, Math.min(0.06, opts.streak ?? 0.026 * uSpeed.value));
       uAspect.value = Math.max(0.3, opts.aspect);
       if (opts.vibrance !== undefined) uVibrance.value = opts.vibrance;
       if (opts.grain !== undefined) uGrain.value = opts.grain;

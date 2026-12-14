@@ -36,6 +36,8 @@ export class GameAudio {
   private brakeGain: GainNode | null = null;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
+  private roarGain: GainNode | null = null;
+  private roarFilter: BiquadFilterNode | null = null;
   private musicGain: GainNode | null = null;
   // Player & AI Police Siren + Air Horn synthesizer
   private sirenOscA: OscillatorNode | null = null;
@@ -294,6 +296,22 @@ export class GameAudio {
     sirenOscA.type = 'sawtooth';
     sirenOscA.frequency.value = 720;
     const sirenOscB = ctx.createOscillator();
+    // tyre and road roar: a low rumble that comes up with speed before the wind does (speedFeel roar), the hum under a car at 50-80 mph
+    const roarSrc = ctx.createBufferSource();
+    roarSrc.buffer = noiseBuf;
+    roarSrc.loop = true;
+    roarSrc.playbackRate.value = 0.61;
+    const roarFilter = ctx.createBiquadFilter();
+    roarFilter.type = 'lowpass';
+    roarFilter.frequency.value = 160;
+    roarFilter.Q.value = 1.1;
+    const roarGain = ctx.createGain();
+    roarGain.gain.value = 0;
+    roarSrc.connect(roarFilter);
+    roarFilter.connect(roarGain);
+    roarGain.connect(sfxBus);
+    roarSrc.start();
+    this.roarGain = roarGain; this.roarFilter = roarFilter;
     sirenOscB.type = 'triangle';
     sirenOscB.frequency.value = 1440;
     const sirenMixB = ctx.createGain();
@@ -564,8 +582,15 @@ export class GameAudio {
     // Wind and road roar
     if (this.windGain && this.windFilter) {
       const sf = speedFeel(state.speedMps);
-      this.windGain.gain.setTargetAtTime(sf.wind * 0.085 + sf.danger * 0.03, now, 0.12);
-      this.windFilter.frequency.setTargetAtTime(380 + 2200 * sf.wind + 1400 * sf.danger, now, 0.12);
+      // 12-13: the wind was 0.02 at 70 mph (inaudible under the engine); now ~0.05 there and it opens up brighter past 100 mph
+      this.windGain.gain.setTargetAtTime(sf.wind * 0.11 + sf.danger * 0.04, now, 0.12);
+      this.windFilter.frequency.setTargetAtTime(420 + 2400 * sf.wind + 1600 * sf.danger, now, 0.12);
+    }
+    if (this.roarGain && this.roarFilter) {
+      const sf = speedFeel(state.speedMps);
+      const onRoad = !state.isAirborne ? (state.surface === 'asphalt' ? 1 : 0.6) : 0;
+      this.roarGain.gain.setTargetAtTime(sf.roar * 0.07 * onRoad, now, 0.1);
+      this.roarFilter.frequency.setTargetAtTime(140 + 320 * sf.roar, now, 0.1);
     }
 
     // Brake rotor thermal pad hiss
