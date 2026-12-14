@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { PUDDLE_GLSL } from './spray';
 import { RealtimeRippleField } from '../../../services/realtimeSim/realtimeFluid';
+import { PASS_TILE_M } from './civil/passingZones';
 
 const BASE = '/games/apex/tex/';
 const cache: Record<string, THREE.Texture> = {};
@@ -120,12 +121,20 @@ const usRoadTexCache = new Map<string, THREE.CanvasTexture>();
  * - '2lane': US double-yellow amber centerline (#f0b624) + solid white outer fog edge lines + subtle wheel-track wear
  * - '4lane': US double-yellow center divider + white dashed same-direction lane dividers + solid white outer fog lines
  * - 'plain': clean unmarked weathered asphalt for intersection aprons (prevents cross-section stripe collisions!)
+ * - '2lane-pass': a passing zone both ways: one broken yellow centreline (MUTCD 3B.01: 3 m dash, 9 m gap). One tile is ONE 12 m dash cycle along V
+ *   (the 2lane tile is 8 m), so a road using it lays v = metres / PASS_TILE_M.
+ * - '2lane-pass1': a passing zone one way only: solid yellow on the u < 0.5 side, broken on the u > 0.5 side. A lane is governed by the line next to it,
+ *   so with u running 0 -> 1 from the right of travel (+v) to the left, +v traffic may not pass and -v traffic may; flip u (1 - u) for the other way.
  */
-export function createUsRoadTexture(variant: '2lane' | '4lane' | 'plain'): THREE.CanvasTexture {
+export type UsRoadVariant = '2lane' | '4lane' | 'plain' | '2lane-pass' | '2lane-pass1';
+export function createUsRoadTexture(variant: UsRoadVariant): THREE.CanvasTexture {
   const cached = usRoadTexCache.get(variant);
   if (cached) return cached;
   // Crisp 1024x1024 US MUTCD dry asphalt (fine dark mineral aggregate + sharp lane paint + rubber wheel tracks + shoulder curb grime)
-  const W = 1024, H = 1024;
+  const pass = variant === '2lane-pass' || variant === '2lane-pass1';
+  const two = variant === '2lane' || pass;
+  // the passing tiles cover 12 m, not 8: 1.5x as tall, so the grit keeps the 2lane tile's density per metre and a zone change shows no seam in grain
+  const W = 1024, H = pass ? 1536 : 1024, area = H / 1024;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d')!;
@@ -134,15 +143,15 @@ export function createUsRoadTexture(variant: '2lane' | '4lane' | 'plain'): THREE
   g.fillStyle = '#3c3f46';
   g.fillRect(0, 0, W, H);
   // Deterministic fine mineral aggregate & micro-tar variation
-  let s = variant === '2lane' ? 1337 : variant === '4lane' ? 4242 : 7777;
+  let s = variant === '2lane' ? 1337 : variant === '4lane' ? 4242 : variant === '2lane-pass' ? 2121 : variant === '2lane-pass1' ? 3131 : 7777;
   const rnd = (): number => { s = (s * 1664525 + 1013904223) >>> 0; return s / 0x100000000; };
-  for (let i = 0; i < 42000; i++) {
+  for (let i = 0; i < 42000 * area; i++) {
     const v = 42 + Math.floor(rnd() * 44);
     g.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
     g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2.4, 1 + rnd() * 2.4);
   }
   // Subtle lighter mineral stone flecks (gives dry tarmac photoreal sparkle/grit under sun!)
-  for (let i = 0; i < 6500; i++) {
+  for (let i = 0; i < 6500 * area; i++) {
     const v = 86 + Math.floor(rnd() * 38);
     g.fillStyle = `rgba(${v},${v},${v - 2},0.36)`;
     g.fillRect(rnd() * W, rnd() * H, 1.2, 1.2);
@@ -150,7 +159,7 @@ export function createUsRoadTexture(variant: '2lane' | '4lane' | 'plain'): THREE
   // Longitudinal darker rubber tire-wear polishing tracks inside each driving lane
   const trackXs = variant === '4lane'
     ? [0.13, 0.21, 0.34, 0.42, 0.58, 0.66, 0.79, 0.87]
-    : variant === '2lane'
+    : two
     ? [0.20, 0.34, 0.66, 0.80]
     : [];
   for (const tx of trackXs) {
@@ -176,7 +185,7 @@ export function createUsRoadTexture(variant: '2lane' | '4lane' | 'plain'): THREE
   // Subtle tar-sealed longitudinal & transverse asphalt cracks
   g.strokeStyle = 'rgba(16,17,20,0.44)';
   g.lineWidth = 1.8;
-  for (let k = 0; k < 10; k++) {
+  for (let k = 0; k < 10 * area; k++) {
     g.beginPath();
     let cx = rnd() * W, cy = rnd() * H;
     g.moveTo(cx, cy);
@@ -196,8 +205,19 @@ export function createUsRoadTexture(variant: '2lane' | '4lane' | 'plain'): THREE
     const yGap = variant === '4lane' ? 13 : 16;
     const yW = variant === '4lane' ? 10 : 12;
     g.fillStyle = '#e8ac22';
-    g.fillRect(W * 0.5 - yGap - yW * 0.5, 0, yW, H);
-    g.fillRect(W * 0.5 + yGap - yW * 0.5, 0, yW, H);
+    if (variant === '2lane-pass') {
+      // one broken line on the crown: a 3 m dash in each 12 m tile (128 px a metre along V here)
+      const dash = Math.round(H * 3 / PASS_TILE_M);
+      g.fillRect(W * 0.5 - 7, Math.round(H * 0.125), 14, dash);
+    } else if (variant === '2lane-pass1') {
+      // solid on the no-passing side, broken on the passing side, the pair's usual spacing
+      const dash = Math.round(H * 3 / PASS_TILE_M);
+      g.fillRect(W * 0.5 - yGap - yW * 0.5, 0, yW, H);
+      g.fillRect(W * 0.5 + yGap - yW * 0.5, Math.round(H * 0.125), yW, dash);
+    } else {
+      g.fillRect(W * 0.5 - yGap - yW * 0.5, 0, yW, H);
+      g.fillRect(W * 0.5 + yGap - yW * 0.5, 0, yW, H);
+    }
 
     // US MUTCD Dashed White Same-Direction Lane Dividers (4-lane divided highways/arterials)
     if (variant === '4lane') {
@@ -210,7 +230,7 @@ export function createUsRoadTexture(variant: '2lane' | '4lane' | 'plain'): THREE
     }
 
     // Fine aggregate wear speckles over paint so markings feel bonded into real tarmac
-    for (let i = 0; i < 2400; i++) {
+    for (let i = 0; i < 2400 * area; i++) {
       const px = rnd() * W, py = rnd() * H;
       g.fillStyle = 'rgba(42,44,48,0.34)';
       g.fillRect(px, py, 2.2, 2.2);

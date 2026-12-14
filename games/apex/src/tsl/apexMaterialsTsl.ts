@@ -79,6 +79,24 @@ export function apexHeadlightSpotTsl(shared: ApexTslSharedUniforms, baseCol: any
   return baseCol.add(vec3(0.085, 0.085, 0.09)).mul(vec3(1.00, 0.94, 0.84)).mul(beamEnergy).mul(1.60);
 }
 
+/**
+ * A roadside delineator's reflector (retroreflective sheeting): it sends the car's headlights straight back, so it shines where the beam reaches it, a
+ * long way down the road and much brighter than the paint, and stays plain white sheeting by day or out of the beam.
+ */
+export function createApexReflectorTslMaterial(shared: ApexTslSharedUniforms, tint = 0xf2f2ea): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({ color: tint, roughness: 0.25, metalness: 0.1 });
+  const toFrag = positionWorld.sub(shared.uHlPos);
+  const dist = length(toFrag);
+  const L = toFrag.div(max(dist, float(0.25)));
+  const cone = smoothstep(float(0.70), float(0.95), dot(L, shared.uHlDir));         // a little wider than the beam: the spill lights them too
+  const range = float(1.0).div(float(1.0).add(dist.mul(0.012)));                   // still bright at 250 m
+  const facing = clamp(dot(normalize(normalWorld), L.negate()), 0.0, 1.0);          // the face toward the car
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const glint: any = cone.mul(range).mul(facing).mul(shared.uHlPower).mul(7.0);
+  mat.emissiveNode = color(tint).mul(glint);
+  return mat;
+}
+
 /** Lightweight WebGPU/TSL Jersey Concrete Barrier material receiving full 3D dual-beam headlight illumination at zero dynamic light cost! */
 export function createApexBarrierTslMaterial(opts: {
   map: THREE.Texture;
@@ -578,6 +596,8 @@ export function createApexUsRoadTslMaterial(opts: {
   polygonOffsetFactor?: number;
   roughness?: number;
   leanMobile?: boolean;
+  /** metres of road per V tile (the 2lane/4lane tiles are laid at 8 m, the passing-zone tiles at 12): the repairs below are spaced in metres */
+  tileM?: number;
 }): THREE.MeshStandardNodeMaterial {
   const po = opts.polygonOffsetFactor ?? -6;
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -623,9 +643,31 @@ export function createApexUsRoadTslMaterial(opts: {
   // Subtle curb/barrier shoulder contact darkening along outer road edges + crisp dry rubber track contrast
   const edgeDist = min(roadUv.x, float(1.0).sub(roadUv.x));
   const edgeAO = mix(float(0.76), float(1.0), smoothstep(float(0.0), float(0.085), edgeDist));
-  const dryCol = roadTex.mul(float(0.92).add(grain.mul(0.24))).mul(float(1.0).sub(wheelTrack.mul(0.15))).mul(edgeAO);
+  // the road's repairs, laid along it in metres so they stream past the car: sealed transverse cracks (a dark glossy band of crack sealant
+  // across the lane, a thermal crack every 9-17 m) and now and then a lane-wide patch of newer, darker asphalt. Near the camera only (a thin
+  // procedural line shimmers further off).
+  const sAlong = roadUv.y.mul(opts.tileM ?? 8);
+  const near = float(1.0).sub(smoothstep(float(28.0), float(70.0), length(positionView)));
+  const wrap = (c: any): any => c.sub(floor(c.div(997.0)).mul(997.0));                       // keep the hash's input small (sin precision)
+  const cCell = floor(sAlong.div(13.0)), cId = wrap(cCell);
+  const h1 = tslHash2(vec2(cId, 3.1)), h2 = tslHash2(vec2(cId, 7.7)), h3 = tslHash2(vec2(cId, 11.3));
+  const cPos = cCell.add(float(0.15).add(h1.mul(0.7))).mul(13.0);
+  const wig = sin(roadUv.x.mul(17.0).add(h2.mul(6.28))).mul(0.10).add(sin(roadUv.x.mul(47.0).add(h3.mul(9.0))).mul(0.035));
+  const crackSpan = step(h3.mul(0.4), roadUv.x).mul(step(roadUv.x, float(1.0).sub(h2.mul(0.35)))).mul(step(float(0.18), h2));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const crack: any = float(1.0).sub(smoothstep(float(0.035), float(0.085), abs(sAlong.sub(cPos).sub(wig)))).mul(crackSpan).mul(near);
+  const pCell = floor(sAlong.div(41.0)), pId = wrap(pCell);
+  const q1 = tslHash2(vec2(pId, 5.3)), q2 = tslHash2(vec2(pId, 9.1)), q3 = tslHash2(vec2(pId, 2.9));
+  const p0 = pCell.add(q1.mul(0.8)).mul(41.0), pLen = float(2.5).add(q2.mul(4.0));
+  const laneLo = step(float(0.5), q3).mul(0.42).add(0.08);                                     // the right lane or the left, edge line to crown
+  const inLen = smoothstep(float(0.0), float(0.06), sAlong.sub(p0)).mul(smoothstep(float(0.0), float(0.06), p0.add(pLen).sub(sAlong)));
+  const inW = smoothstep(laneLo, laneLo.add(0.01), roadUv.x).mul(float(1.0).sub(smoothstep(laneLo.add(0.41), laneLo.add(0.42), roadUv.x)));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const patch: any = inLen.mul(inW).mul(step(q2, float(0.45)));
+  const dryCol = roadTex.mul(float(0.92).add(grain.mul(0.24))).mul(float(1.0).sub(wheelTrack.mul(0.15))).mul(edgeAO)
+    .mul(float(1.0).sub(patch.mul(0.22))).mul(float(1.0).sub(crack.mul(0.5)));
   const finalCol = dryCol.mul(float(1.0).sub(wetAmt.mul(0.28)).sub(puddleMask.mul(0.24)));
-  const dryRough = mix(mix(float(0.78), float(0.92), grain), float(0.48), wheelTrack.mul(0.82));
+  const dryRough = mix(mix(mix(float(0.78), float(0.92), grain), float(0.48), wheelTrack.mul(0.82)), float(0.34), crack.mul(0.85));
   mat.colorNode = finalCol;
   mat.roughnessNode = mix(dryRough, mix(float(0.32), float(0.05), puddleMask), wetAmt);
   mat.metalnessNode = mix(float(0.02), float(0.09), puddleMask);

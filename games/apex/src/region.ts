@@ -8,6 +8,7 @@ import {
   createApexFacadeTslMaterial,
   createApexGlassTslMaterial,
   createApexUsRoadTslMaterial,
+  createApexReflectorTslMaterial,
   sanitizeGeometryForWebGPU,
   sanitizeObjectForWebGPU,
 } from './tsl/apexMaterialsTsl';
@@ -206,6 +207,7 @@ import { designAirfield } from './air/airfield';
 import { buildPortDistrict, carvePlatform, inPort, type PortData } from './portDistrict';
 import { regionJson } from './regionJson';
 import { injectRoadPbr, roadUniforms, loadRoadPbr, loadPbr1K, roadRipples, createUsRoadTexture } from './roadpbr';
+import { PASS_TILE_M } from './civil/passingZones';
 import { buildWildlifeWorld, type WildlifeWorld } from './wildlifeWorld';
 loadRoadPbr();
 import { SprayFx, DustFx, puddleDepth, PUDDLE_GLSL } from './spray';
@@ -5595,6 +5597,9 @@ function stepStaticFreeze(now: number): void {
 let cityRoadMat: THREE.Material | null = null;                  // US MUTCD 2-lane asphalt (double-yellow center, white outer fog lines, wet-road PBR)
 let usRoadMat4Lane: THREE.Material | null = null;               // US MUTCD 4-lane highway/freeway asphalt (double-yellow divider + dashed white lanes)
 let usRoadMatPlain: THREE.Material | null = null;               // Clean unmarked weathered asphalt for intersection aprons (prevents X line clashes!)
+let usRoadMatPass: THREE.Material | null = null;                // a two-lane road's passing zone both ways (broken yellow), and one way (solid + broken)
+let usRoadMatPass1: THREE.Material | null = null;
+let delineatorRefMat: THREE.Material | null = null;             // the delineators' reflectors, lit by the headlights (WebGPU)
 let wildlifeWorld: WildlifeWorld | null = null;
 let cityPath: { x: number; y: number; z: number }[] = [];       // dense path (about 6 m) for timing and barriers
 /** the Grand Circuit's Jersey barriers in free roam: open (per side, per path index) where a street crosses the course, and the barrier's height */
@@ -5789,6 +5794,9 @@ function buildFurniture(): void {
       rm.material = cityRoadMat;
       usRoadMat4Lane = createApexUsRoadTslMaterial({ map: createUsRoadTexture('4lane'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad }) as unknown as THREE.Material;
       usRoadMatPlain = createApexUsRoadTslMaterial({ map: createUsRoadTexture('plain'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -6, roughness: 0.82, leanMobile: leanRoad }) as unknown as THREE.Material;
+      usRoadMatPass = createApexUsRoadTslMaterial({ map: createUsRoadTexture('2lane-pass'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad, tileM: PASS_TILE_M }) as unknown as THREE.Material;
+      usRoadMatPass1 = createApexUsRoadTslMaterial({ map: createUsRoadTexture('2lane-pass1'), shared: tslRegionCtx.shared, gi: tslRegionCtx.gi, polygonOffsetFactor: -4, roughness: 0.80, leanMobile: leanRoad, tileM: PASS_TILE_M }) as unknown as THREE.Material;
+      delineatorRefMat = createApexReflectorTslMaterial(tslRegionCtx.shared) as unknown as THREE.Material;
     } else {
       cityRoadMat = rm.material as THREE.Material;
       usRoadMat4Lane = new THREE.MeshStandardMaterial({
@@ -5800,6 +5808,9 @@ function buildFurniture(): void {
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -8,
       });
+      const passMat = (v: '2lane-pass' | '2lane-pass1'): THREE.Material => { const m = (cityRoadMat as THREE.MeshStandardMaterial).clone(); m.map = createUsRoadTexture(v); return m; };
+      usRoadMatPass = passMat('2lane-pass');
+      usRoadMatPass1 = passMat('2lane-pass1');
       usRoadMatPlain = new THREE.MeshStandardMaterial({
         map: createUsRoadTexture('plain'),
         roughness: 0.82,
@@ -5967,6 +5978,9 @@ function buildFurniture(): void {
       roadMaterial: cityRoadMat ?? undefined,
       roadMaterial4Lane: usRoadMat4Lane ?? undefined,
       plainRoadMaterial: usRoadMatPlain ?? undefined,
+      roadMaterialPass: usRoadMatPass ?? undefined,
+      roadMaterialPass1: usRoadMatPass1 ?? undefined,
+      reflectorMaterial: delineatorRefMat ?? undefined,
       network: netOff,
       railClear: railRoadIndex(),
       shoreline: shoreHw ?? undefined,
@@ -12111,6 +12125,7 @@ function frame(now: number): void {
     m.opacity = THREE.MathUtils.clamp(0.05 + wx.cur.fogGrey * 0.32, 0, 0.32) * (1 - curTod.nightK * 0.5);   // per sheet: up to three stack round the bridge
     countryScenes.mist.visible = !mapMode && m.opacity > 0.02;
   }
+  countryScenes?.setNight(curTod.nightK);                                       // the delineators' reflectors (WebGL; on WebGPU the headlights light them)
   if (USE_WEBGPU) {
     const wAny = window as unknown as { __webgpuErrLogged?: boolean; __webgpuPostDisabled?: boolean };
     try {
