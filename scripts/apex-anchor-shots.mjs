@@ -21,7 +21,7 @@ try {
   for (const s of shots) {
     await page.evaluate((s) => window.anchorLab.setShot(s), s);
     await page.waitForTimeout(800);
-    await page.evaluate((id) => window.anchorLab.speak(id), s === 'pit' ? 'pitlane' : s === 'filler' ? 'filler-c' : 'open-a');
+    if (!process.env.QUIET) await page.evaluate((id) => window.anchorLab.speak(id), s === 'pit' ? 'pitlane' : s === 'filler' ? 'filler-c' : 'open-a');
     for (let i = 0; i < (s === 'open' ? 6 : 3); i++) {
       await page.waitForTimeout(450);
       const st = await page.evaluate(() => document.getElementById('stat').textContent);
