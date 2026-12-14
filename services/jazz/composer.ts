@@ -28,6 +28,7 @@ import { HORN_CHARACTER, POCKET_MS, eraFor, feelClass, hornLagMs, soloOffbeat } 
 import { shoutRiff, writeHead, type MelodyNote } from './heads';
 import { dialectFor, improvise, type Dialect, type LineContext, type LineMemory, type LineNote } from './vocab';
 import { JAZZ_HORN_FEEL } from '../opus/hornExpression';
+import { buildVirtualBandPerformance } from './virtualBandDirector';
 import { STRING_CHAIRS, voiceStrings } from './strings';
 
 // ── the bar timeline ──────────────────────────────────────────────────────────────────────────
@@ -1263,9 +1264,22 @@ function centreFor(rig: OpusRigId): number {
 
 // ── the score for the Opus engine ─────────────────────────────────────────────────────────────
 
-export function tuneToOpusScore(plan: TunePlan, composed: ComposedTune = composeTune(plan)): OpusScore {
+export function tuneToOpusScore(
+  plan: TunePlan,
+  composed: ComposedTune = composeTune(plan),
+  performanceSalt = 0,
+): OpusScore {
   const st = plan.style === 'intermission' ? null : JAZZ_STYLES[plan.style];
   const rigs = [...new Set(composed.events.map((e) => e.rig))];
+  const performance = buildVirtualBandPerformance({
+    tuneSeed: plan.seed,
+    durationSec: plan.durationSec,
+    rigs,
+    markers: composed.markers.map((m) => ({ at: m.at, label: m.label, leadRig: m.soloist, kind: m.kind })),
+    styleId: plan.style,
+    isClassical: false,
+    performanceSalt,
+  });
   const sections: OpusSectionMarker[] = composed.markers.map((m) => ({
     at: m.at, end: m.end, label: m.label,
     insight: m.soloist ? `${RIG_LABEL[m.soloist] ?? 'solo'} solo` : m.kind,
@@ -1310,5 +1324,6 @@ export function tuneToOpusScore(plan: TunePlan, composed: ComposedTune = compose
     events: composed.events,
     groove: true,
     hornFeel: plan.style === 'intermission' ? undefined : JAZZ_HORN_FEEL[plan.style],
+    performance,
   };
 }

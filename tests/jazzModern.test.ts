@@ -12,6 +12,10 @@ import {
 } from '../services/jazz';
 import { OPUS_RIGS } from '../services/opus/orchestraRigs';
 import { OpusRendererCore } from '../services/opus/opusRendererCore';
+import { appendBlueLanternMicParams, BLUE_LANTERN_MIC_CHAIN, MF } from '../services/jazz/micChain';
+import { evaluatePerformanceAt } from '../services/jazz/virtualBandDirector';
+import { ORCHESTRA_PLAYKIT_LOOK_IDS, pickOrchestraLook } from '../services/opus/orchestraAvatarCast';
+import { stringMidiToStringAndPos, trumpetMidiToValves } from '../services/opus/liveNoteTracker';
 
 const MODERN_STOP_IDS: JazzStyleId[] = ['hard-bop', 'modal', 'bossa', 'spiritual', 'fusion', 'modern-jazz'];
 
@@ -142,5 +146,59 @@ describe('Blue Lantern 8.9 — Modern Jazz Real WASM Audio Render', () => {
     }
     // Verify pc helper stays exact
     assert.equal(pc(-1), 11);
+  });
+});
+
+describe('Blue Lantern 8.9 & Opus 8.4 — Mic Modeling, Virtual Musician MD Feedback Loop, Photo Head Rigs & Live Instrument Mechanics', () => {
+  it('wires native Rust/WASM MicField params (3400..3412) and vintage capsule voicing across Blue Lantern chairs', () => {
+    const trumpetParams: Array<[number, number]> = [];
+    const trpMic = appendBlueLanternMicParams('jzTrumpet', trumpetParams);
+    assert.ok(trpMic && trpMic.nativeMicField, 'jzTrumpet should use native WASM MicField');
+    assert.ok(trumpetParams.some(([id, v]) => id === MF.ON && v === 1), 'MF.ON should be enabled');
+    assert.ok(trumpetParams.some(([id]) => id === MF.MIC_A), 'MF.MIC_A should be configured');
+
+    const pianoParams: Array<[number, number]> = [];
+    const pnoMic = appendBlueLanternMicParams('jzPiano', pianoParams);
+    assert.ok(pnoMic && pnoMic.nativeMicField && (pnoMic.field?.micB ?? -1) >= 0, 'jzPiano should run stereo MicField pair');
+    assert.ok(BLUE_LANTERN_MIC_CHAIN.jzBass && !BLUE_LANTERN_MIC_CHAIN.jzBass.nativeMicField, 'BANDSTAND upright bass uses matched capsule voicing');
+  });
+
+  it('builds Virtual Musician MD feedback plans that warm room climate and subtly vary live playthroughs while staying deterministic at salt 0', () => {
+    const plan = planTune(777, 'hard-bop');
+    const comp = composeTune(plan);
+    const sA = tuneToOpusScore(plan, comp, 0);
+    const sB = tuneToOpusScore(plan, comp, 0);
+    const sLive = tuneToOpusScore(plan, comp, 987654);
+
+    assert.ok(sA.performance && sB.performance && sLive.performance);
+    assert.equal(sA.performance.mdRosterId, 'hez', 'Hard-bop organ set should cast Hezekiah Banks as MD');
+    assert.deepEqual(sA.performance, sB.performance, 'salt=0 should stay 100% deterministic');
+    assert.notEqual(sA.performance.climate.startTempC, sLive.performance.climate.startTempC, 'live salt should vary room temperature');
+    assert.ok(sA.performance.cues.length >= 2, 'MD should emit live coaching cues across the tune');
+
+    const early = evaluatePerformanceAt(sLive.performance, 'jzTrumpet', 1.0, sLive.durationSec, 'melody');
+    const late = evaluatePerformanceAt(sLive.performance, 'jzTrumpet', sLive.durationSec * 0.9, sLive.durationSec, 'melody');
+    assert.ok(late.tempC > early.tempC, 'Club air temperature should warm naturally over the set');
+    assert.ok(late.pitchCents > early.pitchCents - 1.5, 'Warm air should shift horn thermal pitch naturally');
+  });
+
+  it('upgrades 100% of 34 musician look slots to photographic delighted turntable Head Rigs and maps exact trumpet valves & string stops', () => {
+    for (let i = 0; i < ORCHESTRA_PLAYKIT_LOOK_IDS.length; i++) {
+      const look = pickOrchestraLook(i, 'city-woman');
+      assert.ok(look.head && look.head.tex, `Slot ${i} (${look.id}) must have an upgraded photographic head texture`);
+      if (i !== 2) assert.notEqual(look.head.tex, 'city-woman.webp', `Slot ${i} should respect Vesper head exclusion`);
+    }
+    // Authentic Bb trumpet valve fingerings:
+    // concert Bb4 (70, written C5) = open [0,0,0]; concert A4 (69, written B4) = v2 [0,1,0];
+    // concert G4 (67, written A4) = v1+2 [1,1,0]; concert F#4 (66, written G#4) = v2+3 [0,1,1]!
+    assert.deepEqual(trumpetMidiToValves(70), [0, 0, 0]);
+    assert.deepEqual(trumpetMidiToValves(69), [0, 1, 0]);
+    assert.deepEqual(trumpetMidiToValves(67), [1, 1, 0]);
+    assert.deepEqual(trumpetMidiToValves(66), [0, 1, 1]);
+    // Upright bass string mapping: E1 (28) -> string 0 pos 0; A1 (33) -> string 1 pos 0; G2 (43) -> string 3 pos 0; D3 (50) -> string 3 mid-neck
+    assert.equal(stringMidiToStringAndPos(28, 'jzBass').stringIndex, 0);
+    assert.equal(stringMidiToStringAndPos(33, 'jzBass').stringIndex, 1);
+    assert.equal(stringMidiToStringAndPos(43, 'jzBass').stringIndex, 3);
+    assert.ok(stringMidiToStringAndPos(50, 'jzBass').fingerPos > 0.45);
   });
 });

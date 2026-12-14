@@ -23,16 +23,25 @@ import {
   buildDetailedConcertGrandPiano, createSharedInstrumentGeos, type SharedInstrumentGeos,
 } from '../../opus/instrumentModels3D';
 import {
-  createPlaykitMusicianAvatar, posePlaykitMusician, type PlaykitMusicianInstance, type PlaykitMusicianRole, type PlaykitPoseFrame,
+  createPlaykitMusicianAvatar, curlMusicianFingers, posePlaykitMusician, type PlaykitMusicianInstance, type PlaykitMusicianRole, type PlaykitPoseFrame,
 } from '../../opus/orchestraAvatarCast';
-import { pianoMidiToKeyX, stringMidiToFingerPos, tromboneMidiToSlideExtension, type LiveNotesByRig, type LivePlayedNote } from '../../opus/liveNoteTracker';
+import {
+  pianoMidiToKeyX,
+  stringMidiToFingerPos,
+  stringMidiToStringAndPos,
+  tromboneMidiToSlideExtension,
+  trumpetMidiToValves,
+  type LiveNotesByRig,
+  type LivePlayedNote,
+} from '../../opus/liveNoteTracker';
 import { OPUS_RIGS } from '../../opus/orchestraRigs';
 import type { OpusRigId } from '../../opus/types';
+import { activeMdCueAt, type VirtualBandPerformance } from '../virtualBandDirector';
 import type { ClubVenueSpec } from './clubVenues';
 import { stageToWorld } from './clubVenues';
 import {
-  buildBandStand, buildDrumKit, buildFretted, buildPlayerChair, buildRibbonMic, buildSaxophone, buildUprightPiano, buildVibes,
-  type ClubMats, type DrumKitModel, type FrettedModel, type SaxKind, type SaxModel, type VibesModel,
+  buildBandStand, buildDrumKit, buildFretted, buildHammondB3, buildPlayerChair, buildRhodesSuitcase, buildRibbonMic, buildSaxophone, buildUprightPiano, buildVibes,
+  type ClubMats, type DrumKitModel, type FrettedModel, type KeyboardModel, type SaxKind, type SaxModel, type VibesModel,
 } from './clubInstruments';
 
 export type SeatKind =
@@ -70,14 +79,17 @@ interface Seat extends SeatSpec {
   kit?: DrumKitModel;
   fretted?: FrettedModel;
   vibes?: VibesModel;
+  keyboard?: KeyboardModel;
   pianoFacing?: THREE.Vector3;
   head: THREE.Vector3;
   phase: number;
-  s: { finger: number; bow: number; slide: number; lx: number; rx: number; lPress: number; rPress: number; strumY: number; pluck: number; lStrike: number; rStrike: number; lastOnset: number; accDt: number };
+  s: { finger: number; stringIdx: number; bow: number; slide: number; lx: number; rx: number; lPress: number; rPress: number; strumY: number; pluck: number; lStrike: number; rStrike: number; lastOnset: number; accDt: number };
 }
 
 export interface CastFrame {
   t: number;
+  /** Audio clock seconds into the current tune (for MD coaching cues & live feedback sync). */
+  tSec: number;
   dt: number;
   beat: number;
   beatSec: number;
@@ -91,6 +103,8 @@ export interface CastFrame {
   /** 0 = full, higher = pose less often. */
   perfLevel: number;
   frameNo: number;
+  /** Live Virtual Musician Ensemble + Musical Director (MD) feedback plan for this tune. */
+  performance?: VirtualBandPerformance;
 }
 
 const SAX_OF: Partial<Record<OpusRigId, SaxKind>> = { jzAlto: 'alto', jzVelvet: 'alto', jzTenor: 'tenor', jzBari: 'bari', jzSoprano: 'soprano' };
@@ -306,7 +320,7 @@ export class ClubCast {
       const seat: Seat = {
         ...sp, root, av: null, props: [], head: new THREE.Vector3(sp.x, sp.y + (sp.seated ? 1.25 : 1.62), sp.z),
         phase: (sp.key.length * 1.37 + sp.x * 3.1) % (Math.PI * 2),
-        s: { finger: 0.3, bow: 0, slide: 0, lx: 0.15, rx: -0.15, lPress: 0, rPress: 0, strumY: 0, pluck: 0, lStrike: 0, rStrike: 0, lastOnset: -1, accDt: 0 },
+        s: { finger: 0.3, stringIdx: 1, bow: 0, slide: 0, lx: 0.15, rx: -0.15, lPress: 0, rPress: 0, strumY: 0, pluck: 0, lStrike: 0, rStrike: 0, lastOnset: -1, accDt: 0 },
       };
       this.buildProps(seat, opts.drumsEra);
       this.group.add(root);
@@ -328,26 +342,29 @@ export class ClubCast {
     if (seat.seated && seat.kind !== 'grand' && seat.kind !== 'upright' && seat.kind !== 'drums') add(buildPlayerChair(m));
     if (seat.section) add(buildBandStand(m));
     if (seat.frontLine) {
-      const mic = buildRibbonMic(m, 1.42);
-      mic.position.set(0.24, 0, 0.55);
+      // Position the vintage ribbon mic at authentic instrument-bell height & offset to the horn side
+      // so it frames the horn bell acoustically without ever obstructing the musician's face!
+      const micH = seat.kind === 'sax' ? 1.08 : seat.kind === 'clarinet' ? 1.18 : 1.32;
+      const mic = buildRibbonMic(m, micH);
+      mic.position.set(-0.26, 0, 0.56);
       add(mic);
     }
     switch (seat.kind) {
       case 'drums': {
         const kit = buildDrumKit(m, era);
         seat.kit = kit;
-        add(kit.group, [kit.rideCymbal, kit.crashCymbal, kit.hatTop]);
+        add(kit.group, [kit.rideCymbal, kit.crashCymbal, kit.hatTop, kit.kickHead, kit.kickBeater, kit.snareHead, kit.tomHead, kit.floorTomHead]);
         break;
       }
       case 'vibes': {
         const v = buildVibes(m);
         v.group.position.set(0, 0, 0.5);
         seat.vibes = v;
-        add(v.group);
+        add(v.group, [...v.barMeshes.values(), v.fanShaft, v.damperPedal]);
         break;
       }
       case 'grand': {
-        const { group } = buildDetailedConcertGrandPiano(m, this.sheetTex);
+        const { group, keyPivots, damperPedal } = buildDetailedConcertGrandPiano(m, this.sheetTex);
         group.scale.set(0.78, 1, 0.7);
         group.position.set(0, 0, 0.75);
         const holder = new THREE.Group();
@@ -360,17 +377,22 @@ export class ClubCast {
           leg.position.set(bx, 0.23, -0.02);
           holder.add(leg);
         }
-        add(holder);
+        seat.keyboard = { group, keyPivots, damperPedal, keyScaleX: 0.78 };
+        add(holder, [...keyPivots.values(), damperPedal]);
         seat.pianoFacing = new THREE.Vector3(Math.sin(seat.yaw), 0, Math.cos(seat.yaw));
         break;
       }
       case 'upright': {
-        const up = buildUprightPiano(m);
-        up.rotation.y = Math.PI;
-        up.position.set(0, 0, 0.72);
+        const kb = seat.rig === 'jzRhodes'
+          ? buildRhodesSuitcase(m)
+          : seat.rig === 'jzOrgan'
+            ? buildHammondB3(m)
+            : buildUprightPiano(m);
+        kb.group.position.set(0, 0, 0.72);
         const holder = new THREE.Group();
-        holder.add(up);
-        add(holder);
+        holder.add(kb.group);
+        seat.keyboard = kb;
+        add(holder, [...kb.keyPivots.values(), kb.damperPedal, ...(kb.hammers ? [...kb.hammers.values()] : [])]);
         seat.pianoFacing = new THREE.Vector3(Math.sin(seat.yaw), 0, Math.cos(seat.yaw));
         break;
       }
@@ -401,9 +423,10 @@ export class ClubCast {
       }
       if (!av.instrument) {
         const sax = buildSaxophone(this.mats, seat.sax ?? 'alto');
-        mergeStatic(sax.group);
+        mergeStatic(sax.group, sax.keyCups);
         sax.group.userData.jazz = true;
         sax.group.userData.model = sax;
+        sax.group.userData.keyCups = sax.keyCups;
         av.container.add(sax.group);
         av.instrument = sax.group;
       }
@@ -411,8 +434,9 @@ export class ClubCast {
     } else if (seat.kind === 'guitar' || seat.kind === 'elecGuitar' || seat.kind === 'banjo') {
       if (!av.instrument) {
         const fr = buildFretted(this.mats, seat.kind === 'banjo' ? 'banjo' : 'archtop');
-        mergeStatic(fr.group);
+        mergeStatic(fr.group, fr.strings);
         fr.group.userData.model = fr;
+        fr.group.userData.strings = fr.strings;
         av.container.add(fr.group);
         av.instrument = fr.group;
       }
@@ -446,7 +470,7 @@ export class ClubCast {
         const isHero = seat.frontLine || !seat.section;
         const av = await createPlaykitMusicianAvatar({
           rigId: seat.rig, role: seat.role, seated: seat.seated, slotIndex: slot, isHero,
-          mats: this.mats, instrGeos: this.instrGeos,
+          mats: this.mats, instrGeos: this.instrGeos, excludeHeadId: 'city-woman',
         });
         if (!av) return; // the body kit could not load: the stand stays dressed with instruments
         if (this.disposed) { av.dispose(); return; }
@@ -541,27 +565,73 @@ export class ClubCast {
     const onset = newest ? newest.attackIndex : -1;
 
     if (lead !== null && (seat.kind === 'bass' || seat.kind === 'violin' || seat.kind === 'viola' || seat.kind === 'cello')) {
-      st.finger += (stringMidiToFingerPos(seat.kind === 'bass' ? lo : lead, seat.rig) - st.finger) * k;
+      const sp = stringMidiToStringAndPos(seat.kind === 'bass' ? lo : lead, seat.rig);
+      st.finger += (sp.fingerPos - st.finger) * k;
+      st.stringIdx = sp.stringIndex;
       const dir = (newest?.attackIndex ?? 0) % 2 ? 1 : -1;
       st.bow += (dir * ((newest?.progress ?? 0) * 1.6 - 0.8) - st.bow) * k;
     }
     if (lead !== null && seat.kind === 'trombone') st.slide += (tromboneMidiToSlideExtension(lead) - st.slide) * (1 - Math.exp(-dt / 0.06));
     if (seat.kind === 'grand' || seat.kind === 'upright') {
-      const xs = seat.kind === 'grand' ? 0.78 : 0.86;
+      const xs = seat.keyboard?.keyScaleX ?? (seat.kind === 'grand' ? 0.78 : 0.86);
       if (lo < 999) st.lx += (pianoMidiToKeyX(lo) * xs - st.lx) * k;
       if (hi >= 0) st.rx += (pianoMidiToKeyX(Math.max(hi, lo + 7)) * xs - st.rx) * k;
       const press = age < 0.08 ? 1 : 0;
       st.lPress += (press * (newest && newest.note < 60 ? 1 : 0.4) - st.lPress) * 0.5;
       st.rPress += (press * (newest && newest.note >= 60 ? 1 : 0.4) - st.rPress) * 0.5;
+
+      // Real-time 3D keyboard simulation: depress EVERY sounding MIDI key on Grand, Upright, Rhodes 73 & Hammond B3!
+      if (seat.keyboard) {
+        const pressedNotes = new Set<number>();
+        for (const n of notes) pressedNotes.add(Math.round(n.note));
+        const keyLerp = 1 - Math.exp(-dt / 0.032);
+        for (const [midi, pivot] of seat.keyboard.keyPivots) {
+          const targetRot = pressedNotes.has(midi) ? 0.095 : 0;
+          pivot.rotation.x += (targetRot - pivot.rotation.x) * keyLerp;
+        }
+        // Animate exposed felt hammers on upright/felt piano!
+        if (seat.keyboard.hammers) {
+          for (const [midi, hm] of seat.keyboard.hammers) {
+            const baseZ = (hm.userData.baseZ as number | undefined) ?? hm.position.z;
+            let hit = false;
+            for (const pn of pressedNotes) if (Math.abs(pn - midi) <= 1) { hit = true; break; }
+            hm.position.z += ((baseZ + (hit ? 0.022 : 0)) - hm.position.z) * 0.45;
+          }
+        }
+        // Sustain pedal / organ swell expression shoe moves organically with chords & energy!
+        const pedTarget = active ? (seat.rig === 'jzOrgan' ? 0.12 + energy * 0.32 : notes.length >= 2 ? -0.14 : -0.04) : 0;
+        seat.keyboard.damperPedal.rotation.x += (pedTarget - seat.keyboard.damperPedal.rotation.x) * 0.22;
+      }
+    }
+
+    // Virtual Musician + Musical Director (MD) Live Feedback State
+    const perf = f?.performance;
+    const mdCue = perf && f ? activeMdCueAt(perf, f.tSec) : null;
+    const isMd = !!perf && (perf.mdRig === seat.rig || (perf.mdRosterId === 'marcus' && seat.kind === 'drums'));
+    const playerProfile = perf?.players[seat.rig] ?? (seat.kind === 'drums' ? perf?.players.jzSnare ?? perf?.players.jzRide : undefined);
+    const isFeatured = !!f && (f.focusRig === seat.rig || (seat.kind === 'drums' && f.focusRig !== null && DRUM_RIGS.includes(f.focusRig)));
+    const activeValves = lead !== null && seat.kind === 'trumpet' ? trumpetMidiToValves(lead) : undefined;
+
+    if (seat.kind === 'bass') {
+      if (onset !== st.lastOnset && age < 0.12) { st.lastOnset = onset; st.pluck = 1; }
+      st.pluck *= Math.exp(-dt / 0.10);
     }
 
     const frame: PlaykitPoseFrame = {
       t, dt, beatPh: f ? (t / f.beatSec) * Math.PI * 2 : 0, energy, active, applauding: !!f?.applauding, phase: seat.phase,
       smoothFingerPos: st.finger, smoothBowPos: st.bow, smoothSlideExt: st.slide,
       smoothLeftPianoX: st.lx, smoothRightPianoX: st.rx, smoothTimpaniYaw: 0,
-      leftPress: st.lPress, rightPress: st.rPress, pizzPluck: 0, spiccatoBounce: 0,
+      leftPress: st.lPress, rightPress: st.rPress, pizzPluck: seat.kind === 'bass' ? st.pluck : 0, spiccatoBounce: 0,
       vibrato: active && age > 0.35 ? Math.sin(t * 34) * 0.5 : 0,
       leftStrike: 0, rightStrike: 0, conductorFocusYaw: 0, leadNoteMidi: lead,
+      isFeatured,
+      isMd,
+      mdCueKind: mdCue?.kind ?? null,
+      mdCueIntensity: mdCue?.emotionBoost ?? 0,
+      emotionalStyle: playerProfile?.emotionalStyle,
+      activeValves,
+      activeStringIndex: st.stringIdx,
+      stringPluckAmp: seat.kind === 'bass' ? Math.max(st.pluck, active ? energy * 0.55 : 0) : active ? energy * 0.72 : 0,
     };
     posePlaykitMusician(av, frame);
 
@@ -573,9 +643,17 @@ export class ClubCast {
       poser.engageClavicle(side, tmpC);
       poser.ik(`${side}UpperArm`, `${side}LowerArm`, `${side}Hand`, tmpC, pole);
     };
-    // Live Head Rig gaze: musicians glance toward the active soloist or out toward the club room
+    // Live Head Rig gaze: MD looks right at the soloist they are coaching, and coached players glance back!
+    const mdHead = perf && !isMd ? this.headOf(perf.mdRig) : null;
+    const cueTargetHead = isMd && mdCue?.targetRig && mdCue.targetRig !== seat.rig ? this.headOf(mdCue.targetRig) : null;
     const focusHead = f?.focusRig && f.focusRig !== seat.rig ? this.headOf(f.focusRig) : null;
-    if (focusHead) {
+    if (cueTargetHead) {
+      av.gazeTarget.copy(cueTargetHead);
+      av.face.lookAt = av.gazeTarget;
+    } else if (mdHead && mdCue && (mdCue.kind === 'trade-glances' || mdCue.kind === 'dig-in' || mdCue.kind === 'bring-it-down') && (mdCue.targetRig === seat.rig || isFeatured)) {
+      av.gazeTarget.copy(mdHead);
+      av.face.lookAt = av.gazeTarget;
+    } else if (focusHead) {
       av.gazeTarget.copy(focusHead);
       av.face.lookAt = av.gazeTarget;
     } else {
@@ -593,6 +671,8 @@ export class ClubCast {
       av.instrument.updateMatrix();
       ik('left', tmpB.copy(seat.saxModel.leftHand).applyMatrix4(av.instrument.matrix), POLE_L);
       ik('right', tmpB.copy(seat.saxModel.rightHand).applyMatrix4(av.instrument.matrix), POLE_R);
+      curlMusicianFingers(poser, 'left', 0.72);
+      curlMusicianFingers(poser, 'right', 0.76);
     } else if (seat.kind === 'drums' && seat.kit) {
       const kit = seat.kit;
       // which piece each hand is on, from the strokes sounding now
@@ -623,6 +703,8 @@ export class ClubCast {
         tmpB.copy(kit.snare).add(tmpA.set(Math.cos(ph) * 0.07, 0.02, Math.sin(ph) * 0.05 - 0.1));
       } else tmpB.copy(lTarget).add(tmpA.set(0, lift(st.lStrike), -0.12));
       ik('left', tmpB, POLE_L);
+      curlMusicianFingers(poser, 'left', 0.92);
+      curlMusicianFingers(poser, 'right', 0.92);
       // sticks point from the hand to the head of the drum
       for (const [prop, side, tgt] of [[av.rightHandProp, 'rightHand', rTarget], [av.leftHandProp, 'leftHand', brush ? kit.snare : lTarget]] as const) {
         if (!prop) continue;
@@ -633,8 +715,15 @@ export class ClubCast {
       }
       kit.rideCymbal.rotation.z = rTarget === kit.ride ? Math.sin(t * 22) * 0.05 * st.rStrike : kit.rideCymbal.rotation.z * 0.9;
       kit.crashCymbal.rotation.z = rTarget === kit.crash ? Math.sin(t * 18) * 0.12 * st.rStrike : kit.crashCymbal.rotation.z * 0.92;
-      kit.hatTop.position.y = 0.875 + (lTarget === kit.hat ? 0.01 * (1 - st.lStrike) : 0.012);
-      void kickAge;
+      kit.hatTop.position.y = 0.875 + (lTarget === kit.hat ? 0.014 * (1 - st.lStrike) : 0.012);
+      // Real bass-drum beater swing + front-head & batter-head impact flex!
+      const kickPulse = kickAge < 9 ? Math.exp(-kickAge / 0.065) : 0;
+      kit.kickBeater.rotation.x = -0.38 + kickPulse * 0.46;
+      kit.kickHead.scale.setScalar(1 + kickPulse * 0.032);
+      const snareHit = (lTarget === kit.snare ? st.lStrike : 0) + (rTarget === kit.snare ? st.rStrike : 0);
+      kit.snareHead.scale.setScalar(1 + Math.min(1, snareHit) * 0.025);
+      kit.tomHead.scale.setScalar(1 + (rTarget === kit.tom ? st.rStrike * 0.03 : 0));
+      kit.floorTomHead.scale.setScalar(1 + (rTarget === kit.floorTom ? st.rStrike * 0.03 : 0));
     } else if (seat.kind === 'vibes' && seat.vibes) {
       const v = seat.vibes;
       const sorted = notes.slice().sort((a, b) => a.progress * a.holdSec - b.progress * b.holdSec).slice(0, 2);
@@ -647,30 +736,54 @@ export class ClubCast {
       const lift = 0.06 + (1 - s) * 0.08 * (active ? 1 : 0.2);
       ik('left', tmpB.set(Math.max(st.lx, st.rx + 0.12), v.barY + lift, 0.5 + v.barZ(lN) - 0.12), POLE_L);
       ik('right', tmpB.set(Math.min(st.rx, st.lx - 0.12), v.barY + lift, 0.5 + v.barZ(rN) - 0.12), POLE_R);
+      curlMusicianFingers(poser, 'left', 0.85);
+      curlMusicianFingers(poser, 'right', 0.85);
       for (const [prop, side] of [[av.rightHandProp, 'rightHand'], [av.leftHandProp, 'leftHand']] as const) {
         if (!prop) continue;
         const hand = poser.pos(side, tmpA).add(rootPos);
         prop.position.copy(hand);
         prop.quaternion.setFromUnitVectors(Z, tmpB.set(0, -0.6, 1).normalize());
       }
+      // Spin vibraphone motorised tremolo fans + dip struck tone bars + move damper bar!
+      v.fanShaft.rotation.x += dt * (active ? 9.5 : 3.0);
+      v.damperPedal.position.y = 0.09 - (notes.length > 0 ? 0.025 : 0);
+      const struck = new Map<number, number>();
+      for (const n of notes) struck.set(Math.round(n.note), Math.exp(-(n.progress * n.holdSec) / 0.09));
+      for (const [midi, bar] of v.barMeshes) {
+        const baseY = (bar.userData.baseY as number | undefined) ?? bar.position.y;
+        const dip = struck.get(midi) ?? 0;
+        bar.position.y = baseY - dip * 0.008;
+      }
     } else if (seat.fretted && av.instrument) {
       const fr = seat.fretted;
       av.instrument.position.set(0.04, 0.68, 0.2);
       av.instrument.rotation.set(-0.1, 0.18, 0);
       av.instrument.updateMatrix();
-      const pos = lead !== null ? Math.max(0, Math.min(1, (lead - 52) / 24)) : 0.3;
-      st.finger += (pos - st.finger) * k;
+      const sp = lead !== null ? stringMidiToStringAndPos(lead, seat.rig) : { stringIndex: 2, fingerPos: 0.3 };
+      st.finger += (sp.fingerPos - st.finger) * k;
+      st.stringIdx = sp.stringIndex;
       tmpB.copy(fr.nut).lerp(fr.neckJoint, st.finger).applyMatrix4(av.instrument.matrix);
       ik('left', tmpB.add(tmpA.set(0, -0.03, 0.03)), POLE_L);
       if (onset !== st.lastOnset && age < 0.1) { st.lastOnset = onset; st.strumY = onset % 2 ? 1 : -1; }
       st.strumY *= Math.exp(-dt / 0.09);
       tmpB.copy(fr.strum).applyMatrix4(av.instrument.matrix).add(tmpA.set(0, 0.05 * st.strumY * (active ? 1 : 0), 0.05));
       ik('right', tmpB, POLE_R);
+      curlMusicianFingers(poser, 'left', 0.78);
+      curlMusicianFingers(poser, 'right', 0.65);
+      // Shimmer the strummed/plucked archtop or banjo strings!
+      const sAmp = Math.abs(st.strumY) + (active ? energy * 0.35 : 0);
+      for (let i = 0; i < fr.strings.length; i++) {
+        const str = fr.strings[i]!;
+        const baseX = (str.userData.baseX as number | undefined) ?? str.position.x;
+        const activeStr = i === st.stringIdx || notes.length >= 2;
+        str.position.x = baseX + (activeStr && sAmp > 0.05 ? Math.sin(t * (64 + i * 11) + seat.phase) * 0.0022 * sAmp : 0);
+      }
     } else if (seat.kind === 'bass') {
-      // pizzicato: the plucking hand pulls through the string on every note
-      if (onset !== st.lastOnset && age < 0.12) { st.lastOnset = onset; st.pluck = 1; }
-      st.pluck *= Math.exp(-dt / 0.08);
-      ik('right', tmpB.set(0.17 - st.pluck * 0.07 * (active ? 1 : 0), 0.96 + st.pluck * 0.02, 0.37), POLE_R);
+      // Pizzicato upright/electric bass: right hand targets the EXACT string (E/A/D/G) and pulls cleanly through it!
+      const strX = 0.155 + st.stringIdx * 0.014;
+      ik('right', tmpB.set(strX - st.pluck * 0.068 * (active ? 1 : 0), 0.96 + st.pluck * 0.025, 0.37), POLE_R);
+      curlMusicianFingers(poser, 'left', 0.75);
+      curlMusicianFingers(poser, 'right', 0.68);
     }
 
     // cache the head (world) for the camera and the follow spot

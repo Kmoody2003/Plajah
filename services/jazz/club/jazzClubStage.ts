@@ -22,6 +22,7 @@ import { sampleLiveNotesAt } from '../../opus/liveNoteTracker';
 import type { OpusNoteEvent, OpusRigId } from '../../opus/types';
 import type { TuneMarker } from '../composer';
 import type { JazzStyle } from '../styles';
+import type { VirtualBandPerformance } from '../virtualBandDirector';
 import { ClubCameraDirector, type ClubAnchors } from './clubCameraDirector';
 import { ClubCast } from './clubCast';
 import { createClubMats, type ClubMats } from './clubInstruments';
@@ -37,6 +38,7 @@ export interface ClubTune {
   bpm: number;
   events: readonly OpusNoteEvent[];
   markers: readonly TuneMarker[];
+  performance?: VirtualBandPerformance;
 }
 
 export interface ClubFrameInput {
@@ -301,8 +303,9 @@ export class JazzClubStage {
 
     const live = tune && playing ? sampleLiveNotesAt(tune.events, tSec) : {};
     this.cast.update({
-      t: wall, dt, beat, beatSec, energy: inp.energy, live, chairLevels: inp.chairLevels, focusRig,
+      t: wall, tSec, dt, beat, beatSec, energy: inp.energy, live, chairLevels: inp.chairLevels, focusRig,
       playing, applauding: inp.applauding, brushes: st?.drums === 'brushes', perfLevel: this.level, frameNo: this.frameNo,
+      performance: tune?.performance,
     });
 
     this.singer.update({

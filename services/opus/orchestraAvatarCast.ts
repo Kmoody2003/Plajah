@@ -32,6 +32,7 @@ import {
   type SharedInstrumentGeos,
 } from './instrumentModels3D';
 import { mergeFurShellLayers, mergeSkinnedSameLook } from './stageBatching';
+import type { EmotionalStyle, MdCoachingKind } from '../jazz/virtualBandDirector';
 import type { OpusRigId } from './types';
 
 const BODY_URL = '/games/apex/avatar/body.glb';
@@ -168,10 +169,48 @@ export function loadOrchestraAvatarTemplate(): Promise<AvatarTemplate | null> {
   return templatePromise;
 }
 
-/** Pick a Character Designer `Look` for a musician seat (prioritizing photographic hero looks first). */
-export function pickOrchestraLook(slotIndex: number): Look {
+const PHOTO_HEAD_IDS_MALE = ['suit', 'biker', 'weekend-dad', 'outdoorsman', 'elder-gent'] as const;
+const PHOTO_HEAD_IDS_FEMALE = ['counsel', 'maker', 'trainer', 'grandmother', 'city-woman'] as const;
+
+/**
+ * Upgrade any Character Designer look that lacks a turntable photographic head (`!look.head`) so
+ * EVERY musician on Blue Lantern 8.9 and Opus 8.4 wears the refined Plajah Head Rig (delighted
+ * `.webp` face texture, real eyeballs, expression wrinkles, facial blood flow & 37 FACS channels)
+ * instead of an old untextured procedural face — while keeping their distinct body, hair & wardrobe!
+ */
+export function upgradeLookToPhotoHeadRig(
+  base: Look,
+  slotIndex: number,
+  excludeHeadId?: string,
+): Look {
+  if (base.head) return base;
+  const isFem = (base.body.sex ?? 0.5) < 0.5;
+  const rawPool = isFem ? PHOTO_HEAD_IDS_FEMALE : PHOTO_HEAD_IDS_MALE;
+  const pool = excludeHeadId ? rawPool.filter((id) => id !== excludeHeadId) : rawPool;
+  const donorId = pool[Math.abs(slotIndex) % pool.length] ?? rawPool[0];
+  const donor = LOOK_BY_ID.get(donorId);
+  if (!donor?.head) return base;
+  return {
+    ...base,
+    skin: donor.skin,
+    iris: base.iris ?? donor.iris,
+    head: donor.head,
+    likeness: donor.likeness ?? base.likeness,
+    faceTint: undefined,
+    outfit: {
+      ...base.outfit,
+      // Photo head textures already include realistic brows & facial hair shading; keep 3D hair & gear distinct!
+      beard: 'none',
+      brows: 'none',
+    },
+  };
+}
+
+/** Pick a Character Designer `Look` for a musician seat (100% upgraded to photographic Head Rigs!). */
+export function pickOrchestraLook(slotIndex: number, excludeHeadId?: string): Look {
   const id = ORCHESTRA_PLAYKIT_LOOK_IDS[slotIndex % ORCHESTRA_PLAYKIT_LOOK_IDS.length];
-  return LOOK_BY_ID.get(id) ?? LOOKS[slotIndex % LOOKS.length]!;
+  const base = LOOK_BY_ID.get(id) ?? LOOKS[slotIndex % LOOKS.length]!;
+  return upgradeLookToPhotoHeadRig(base, slotIndex, excludeHeadId);
 }
 
 /** Transform any Character Designer `Look` into formal Symphony Concert Black while preserving identity. */
@@ -344,6 +383,20 @@ export interface PlaykitPoseFrame {
   rightStrike: number;
   conductorFocusYaw: number;
   leadNoteMidi: number | null;
+  /** Live spotlight / solo flag for deeper soulful immersion & eye squint. */
+  isFeatured?: boolean;
+  /** True when this musician is currently serving as Musical Director (MD) coaching the band. */
+  isMd?: boolean;
+  /** Active Musical Director coaching cue driving nods, smiles, brows & posture. */
+  mdCueKind?: MdCoachingKind | null;
+  /** Active MD cue emotional intensity (0..1). */
+  mdCueIntensity?: number;
+  /** Individual virtual musician temperament on stage. */
+  emotionalStyle?: EmotionalStyle;
+  /** Pitch-accurate trumpet/cornet 3-valve fingering flags (1 = depressed) & string index (0..3). */
+  activeValves?: [number, number, number];
+  activeStringIndex?: number;
+  stringPluckAmp?: number;
 }
 
 // Reusable scratch vectors (zero per-frame GC churn!)
@@ -379,11 +432,15 @@ export async function createPlaykitMusicianAvatar(opts: {
   look?: Look;
   /** their own clothes instead of concert black */
   outfit?: OutfitSelection;
+  /** optional head-look id to exclude from fallback head upgrades (e.g. 'city-woman' for Vesper Hale) */
+  excludeHeadId?: string;
 }): Promise<PlaykitMusicianInstance | null> {
   const tpl = await loadOrchestraAvatarTemplate();
   if (!tpl) return null;
 
-  const look = opts.look ?? pickOrchestraLook(opts.slotIndex);
+  const look = opts.look
+    ? upgradeLookToPhotoHeadRig(opts.look, opts.slotIndex, opts.excludeHeadId)
+    : pickOrchestraLook(opts.slotIndex, opts.excludeHeadId);
   const avatarScene = cloneSkinned(tpl.scene) as THREE.Group;
 
   // Give EVERY musician their own independent skin & eye materials (never stomp other musicians!)
@@ -628,10 +685,17 @@ export async function createPlaykitMusicianAvatar(opts: {
   };
 }
 
-/** Curl fingers gently around a bow, neck, piano keys, or baton in the hand's local frame. */
-function curlFingers(poser: ContractPoser, side: 'left' | 'right', amount: number): void {
+/** Curl fingers naturally around a bow, neck, piano keys, sax keys, sticks, or baton in the hand's local frame. */
+export function curlMusicianFingers(poser: ContractPoser, side: 'left' | 'right', amount: number): void {
   const hand = poser.bones.get(`${side}Hand`);
   if (!hand) return;
+  for (const f of ['Index', 'Middle', 'Ring', 'Little']) {
+    poser.resetBone(`${side}${f}Proximal`);
+    poser.resetBone(`${side}${f}Intermediate`);
+    poser.resetBone(`${side}${f}Distal`);
+  }
+  poser.resetBone(`${side}ThumbProximal`);
+  poser.resetBone(`${side}ThumbDistal`);
   hand.updateWorldMatrix(true, false);
   hand.matrixWorld.decompose(_tmpA, _tmpQuat, _tmpB);
   const rootQuat = new THREE.Quaternion();
@@ -640,10 +704,12 @@ function curlFingers(poser: ContractPoser, side: 'left' | 'right', amount: numbe
   const axis = Z_AXIS.clone().applyQuaternion(_tmpQuat);
   const sign = side === 'left' ? -1 : 1;
   for (const f of ['Index', 'Middle', 'Ring', 'Little']) {
-    poser.turn(`${side}${f}Proximal`, axis, sign * amount * 0.72);
-    poser.turn(`${side}${f}Intermediate`, axis, sign * amount * 0.55);
+    poser.turn(`${side}${f}Proximal`, axis, sign * amount * 1.05);
+    poser.turn(`${side}${f}Intermediate`, axis, sign * amount * 0.90);
+    poser.turn(`${side}${f}Distal`, axis, sign * amount * 0.62);
   }
-  poser.turn(`${side}ThumbProximal`, axis, sign * amount * 0.35);
+  poser.turn(`${side}ThumbProximal`, axis, sign * amount * 0.50);
+  poser.turn(`${side}ThumbDistal`, axis, sign * amount * 0.40);
 }
 
 /**
@@ -701,9 +767,29 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     }
   }
 
-  // Head subtle expressive pulse toward stand / instrument
-  const headNod = f.active ? 0.06 + Math.sin(f.beatPh * 0.5 + f.phase) * 0.045 * f.energy : 0.03;
-  poser.turn('head', X_AXIS, role === 'piano' ? 0.22 + (f.leftPress + f.rightPress) * 0.03 : headNod);
+  // Head & breathing upper-body emotional groove!
+  const style = f.emotionalStyle ?? 'soulful-sway';
+  const styleMult = style === 'fiery-expressive' ? 1.32 : style === 'soulful-sway' ? 1.15 : style === 'smiling-pocket' ? 1.08 : 0.82;
+  const featBoost = f.isFeatured ? 1.25 : 1.0;
+  const mdCue = f.mdCueKind ?? null;
+  const mdAmt = f.mdCueIntensity ?? 0;
+  // Natural rhythmic pocket nod (2 & 4 feel on groove, lyrical phrase lift on peaks) + MD coaching nods
+  const beatNod = Math.sin(f.beatPh + f.phase * 0.4) * (0.045 + f.energy * 0.055) * styleMult;
+  const mdNod = f.isMd && mdCue
+    ? (mdCue === 'count-in' || mdCue === 'dig-in' || mdCue === 'open-up'
+      ? Math.sin(f.beatPh * 2) * 0.085 * Math.max(0.45, mdAmt)
+      : Math.sin(f.beatPh) * 0.055 * Math.max(0.4, mdAmt))
+    : 0;
+  const headPitch = f.active
+    ? (role === 'piano' ? 0.20 + (f.leftPress + f.rightPress) * 0.03 + beatNod * 0.55 : 0.05 + beatNod * 0.75 + mdNod)
+    : 0.03 + mdNod * 0.5;
+  const headTilt = f.active
+    ? Math.sin(f.t * 1.15 + f.phase) * (0.04 + f.energy * 0.075) * styleMult * featBoost
+    : Math.sin(f.t * 0.6 + f.phase) * 0.025;
+  poser.turn('head', X_AXIS, headPitch);
+  poser.turn('head', Z_AXIS, headTilt);
+  // Subtle human breathing chest swell
+  poser.turn('upperChest', X_AXIS, Math.sin(f.t * 1.7 + f.phase) * (0.014 + (f.active ? f.energy * 0.022 : 0)));
 
   // Measure live shoulder/head world-in-container reference heights after torso sway!
   const chestP = poser.pos('upperChest', _tmpA).add(_rootPos);
@@ -903,13 +989,15 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
       expr.mouthRollLower = 0.30;
     }
   } else if (role === 'trumpet') {
-    const lift = f.active ? 0.03 + f.energy * 0.06 : 0;
+    const lift = f.active ? 0.015 + f.energy * 0.035 : 0;
+    // In buildDetailedTrumpet, mouthpiece sits at local y = +0.026; offset -0.052 places it squarely on the lips!
+    const trpY = mouthY - 0.052 + lift * 0.35;
     if (av.instrument) {
-      av.instrument.position.set(0, mouthY - 0.02 + lift * 0.4, mouthZ + 0.17);
-      av.instrument.rotation.set(-lift * 1.4, 0, 0);
+      av.instrument.position.set(0, trpY, mouthZ + 0.16);
+      av.instrument.rotation.set(-lift * 1.1, 0, 0);
     }
-    _handL.set(0.05, mouthY - 0.05 + lift * 0.5, mouthZ + 0.20).sub(_rootPos);
-    _handR.set(-0.05, mouthY - 0.02 + lift * 0.5, mouthZ + 0.21).sub(_rootPos);
+    _handL.set(0.05, trpY - 0.025, mouthZ + 0.19).sub(_rootPos);
+    _handR.set(-0.05, trpY + 0.012, mouthZ + 0.20).sub(_rootPos);
     _poleL.set(0.65, -0.70, -0.15);
     _poleR.set(-0.65, -0.70, -0.15);
     solveArm('left', _handL, _poleL);
@@ -939,16 +1027,17 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
       face.exertion = Math.min(0.5, f.energy * 0.5);
     }
   } else if (role === 'trombone') {
-    const lift = f.active ? 0.02 + f.energy * 0.05 : 0;
+    const lift = f.active ? 0.015 + f.energy * 0.035 : 0;
+    const tbnY = mouthY - 0.048 + lift * 0.25;
     if (av.instrument) {
-      av.instrument.position.set(0, mouthY - 0.02 + lift * 0.3, mouthZ + 0.12);
-      av.instrument.rotation.set(-lift * 1.2, 0, 0);
+      av.instrument.position.set(0, tbnY, mouthZ + 0.12);
+      av.instrument.rotation.set(-lift * 1.0, 0, 0);
     }
     const slideZ = f.smoothSlideExt * 0.44;
     if (av.slideProp) av.slideProp.position.z = slideZ;
     // Left hand supports bell brace (+X); Right hand physically grips & extends the brass slide (-X)!
-    _handL.set(0.06, mouthY - 0.04 + lift * 0.3, mouthZ + 0.16).sub(_rootPos);
-    _handR.set(-0.04, mouthY - 0.04 + lift * 0.3, mouthZ + 0.24 + slideZ).sub(_rootPos);
+    _handL.set(0.06, tbnY - 0.02, mouthZ + 0.16).sub(_rootPos);
+    _handR.set(-0.04, tbnY - 0.02, mouthZ + 0.24 + slideZ).sub(_rootPos);
     _poleL.set(0.65, -0.72, -0.15);
     _poleR.set(-0.65, -0.72, -0.15);
     solveArm('left', _handL, _poleL);
@@ -1019,18 +1108,155 @@ export function posePlaykitMusician(av: PlaykitMusicianInstance, f: PlaykitPoseF
     }
   }
 
-  curlFingers(poser, 'left', fingerCurlL);
-  curlFingers(poser, 'right', fingerCurlR);
+  curlMusicianFingers(poser, 'left', fingerCurlL);
+  curlMusicianFingers(poser, 'right', fingerCurlR);
+
+  // 2b. Deep Human Emotional Performance Engine across all 37 live ARKit/FACS channels + facial flush!
+  const cl01 = (v: number) => Math.max(0, Math.min(1, v));
+  const mergeE = (key: string, val: number) => {
+    const v = cl01(val);
+    if (v > (expr[key] ?? 0)) expr[key] = v;
+  };
+  const isWindOrBrass = role === 'trumpet' || role === 'horn' || role === 'trombone' || role === 'tuba' || role === 'flute' || role === 'woodwind';
+  const highNoteHeat = f.leadNoteMidi != null ? cl01((f.leadNoteMidi - 64) / 22) : 0;
+  const soulWave = 0.5 + 0.5 * Math.sin(f.t * 1.65 + f.phase * 1.3);
+  const emotionDrive = f.active ? cl01((0.28 + f.energy * 0.72) * styleMult * featBoost) : 0;
+
+  if (f.active && !f.applauding) {
+    // Soulful brow yearning & eye immersion on expressive phrases and solo climaxes
+    mergeE('browInnerUp', emotionDrive * (0.34 + highNoteHeat * 0.36 + soulWave * 0.16));
+    mergeE('eyeSquintLeft', emotionDrive * (0.24 + highNoteHeat * 0.34));
+    mergeE('eyeSquintRight', emotionDrive * (0.24 + highNoteHeat * 0.34));
+    mergeE('cheekSquintLeft', emotionDrive * (0.18 + highNoteHeat * 0.24));
+    mergeE('cheekSquintRight', emotionDrive * (0.18 + highNoteHeat * 0.24));
+
+    // Closed-eyes soulful immersion during heartfelt lyrical swells or deep ballad solos
+    const eyesClose = (f.isFeatured || style === 'soulful-sway') && f.energy > 0.38 && soulWave > 0.58
+      ? cl01((soulWave - 0.58) * 1.65 * (0.45 + highNoteHeat * 0.55))
+      : 0;
+    if (eyesClose > 0.05) {
+      mergeE('eyeBlinkLeft', eyesClose * 0.78);
+      mergeE('eyeBlinkRight', eyesClose * 0.78);
+    }
+
+    // Authentic jazz "stank face" / intense concentration on greasy bends, fiery solos, and high climaxes!
+    const peakIntensity = cl01((f.energy - 0.52) * 1.9 + highNoteHeat * 0.45 + (mdCue === 'dig-in' || mdCue === 'open-up' ? 0.25 : 0));
+    if (peakIntensity > 0.08 && (style === 'fiery-expressive' || f.isFeatured || mdCue === 'dig-in')) {
+      mergeE('browDownLeft', peakIntensity * 0.46);
+      mergeE('browDownRight', peakIntensity * 0.46);
+      mergeE('noseSneerLeft', peakIntensity * 0.42);
+      mergeE('noseSneerRight', peakIntensity * 0.42);
+    }
+
+    if (isWindOrBrass) {
+      // Authentic brass/woodwind embouchure pressure + cheek puff on soaring loud peaks + facial blood flush!
+      mergeE('cheekPuff', cl01((f.energy * 0.38 + highNoteHeat * 0.32) * (role === 'trumpet' || role === 'tuba' ? 0.85 : 0.45)));
+      face.exertion = Math.max(face.exertion, cl01(f.energy * 0.52 + highNoteHeat * 0.36));
+    } else {
+      // Non-wind players breathe, smile in the pocket, and softly mouth/hum along with fierce phrases!
+      const pocketGrin = style === 'smiling-pocket' || mdCue === 'trade-glances' || mdCue === 'open-up'
+        ? cl01(0.32 + f.energy * 0.34 + mdAmt * 0.28)
+        : cl01(0.10 + (1 - highNoteHeat) * 0.16);
+      mergeE('mouthSmileLeft', pocketGrin);
+      mergeE('mouthSmileRight', pocketGrin);
+      if (role === 'percussion' || role === 'timpani' || role === 'piano' || role === 'bass') {
+        mergeE('jawOpen', cl01(peakIntensity * 0.24 + (mdCue === 'dig-in' ? 0.14 : 0)));
+      }
+      face.exertion = Math.max(face.exertion, cl01(f.energy * 0.36 + peakIntensity * 0.30));
+    }
+
+    // Musical Director (MD) explicit coaching expressions: inviting smile, lifted brows, eye-contact grin!
+    if (f.isMd && mdCue) {
+      const m = Math.max(0.45, mdAmt);
+      if (mdCue === 'trade-glances' || mdCue === 'open-up' || mdCue === 'count-in') {
+        mergeE('browOuterUpLeft', 0.52 * m);
+        mergeE('browOuterUpRight', 0.52 * m);
+        if (!isWindOrBrass) {
+          mergeE('mouthSmileLeft', 0.68 * m);
+          mergeE('mouthSmileRight', 0.68 * m);
+          mergeE('cheekSquintLeft', 0.42 * m);
+          mergeE('cheekSquintRight', 0.42 * m);
+        }
+      } else if (mdCue === 'dig-in') {
+        mergeE('browOuterUpLeft', 0.44 * m);
+        mergeE('browOuterUpRight', 0.44 * m);
+        mergeE('eyeWideLeft', 0.30 * m);
+        mergeE('eyeWideRight', 0.30 * m);
+        if (!isWindOrBrass) mergeE('jawOpen', 0.26 * m);
+      } else if (mdCue === 'bring-it-down' || mdCue === 'lay-back') {
+        mergeE('browInnerUp', 0.48 * m);
+        mergeE('eyeSquintLeft', 0.38 * m);
+        mergeE('eyeSquintRight', 0.38 * m);
+      }
+    }
+  }
 
   // Warm proud smile during hall applause!
   if (f.applauding) {
-    expr.mouthSmileLeft = 0.65;
-    expr.mouthSmileRight = 0.65;
-    expr.cheekSquintLeft = 0.35;
-    expr.cheekSquintRight = 0.35;
+    expr.mouthSmileLeft = 0.72;
+    expr.mouthSmileRight = 0.72;
+    expr.cheekSquintLeft = 0.42;
+    expr.cheekSquintRight = 0.42;
+    expr.browOuterUpLeft = 0.28;
+    expr.browOuterUpRight = 0.28;
     face.exertion = 0.25;
   } else if (!f.active) {
+    // Relaxed attentive listening smile when resting in the band
+    expr.mouthSmileLeft = 0.14;
+    expr.mouthSmileRight = 0.14;
     face.exertion = 0;
+  }
+
+  // 2c. Real-time Mechanical Instrument Sub-Part Simulation (Trumpet Valves, Bowed/Plucked Strings, Woodwind Keys)!
+  if (av.instrument) {
+    const ud = av.instrument.userData;
+    const valves = ud.valveButtons as THREE.Object3D[] | undefined;
+    if (valves && f.activeValves) {
+      for (let v = 0; v < Math.min(3, valves.length); v++) {
+        const baseY = (valves[v]!.userData.baseY as number | undefined) ?? valves[v]!.position.y;
+        valves[v]!.userData.baseY = baseY;
+        valves[v]!.position.y = baseY - (f.active ? f.activeValves[v] * 0.011 : 0);
+      }
+    }
+    const strings = ud.strings as THREE.Object3D[] | undefined;
+    if (strings && strings.length >= 4) {
+      const idx = f.activeStringIndex ?? 0;
+      const amp = f.active ? (f.stringPluckAmp ?? f.energy * 0.65) : 0;
+      for (let s = 0; s < strings.length; s++) {
+        const mesh = strings[s]!;
+        const baseX = (mesh.userData.baseX as number | undefined) ?? mesh.position.x;
+        mesh.userData.baseX = baseX;
+        if (s === idx && amp > 0.02) {
+          // Physical transverse standing-wave shimmer on the exact string being plucked or bowed!
+          const vibHz = 52 + s * 14;
+          mesh.position.x = baseX + Math.sin(f.t * vibHz + f.phase) * 0.0028 * amp;
+          mesh.scale.x = 1 + amp * 1.15;
+          mesh.scale.z = 1 + amp * 1.15;
+        } else {
+          mesh.position.x = baseX;
+          mesh.scale.x = 1;
+          mesh.scale.z = 1;
+        }
+      }
+    }
+    const keyCups = ud.keyCups as THREE.Object3D[] | undefined;
+    if (keyCups && keyCups.length > 0 && f.leadNoteMidi != null && f.active) {
+      // Real fingering wave across woodwind / flute keys mapped to sounding pitch class!
+      const pc = ((Math.round(f.leadNoteMidi) % 12) + 12) % 12;
+      for (let k = 0; k < keyCups.length; k++) {
+        const cup = keyCups[k]!;
+        const baseZ = (cup.userData.baseZ as number | undefined) ?? cup.position.z;
+        const baseY = (cup.userData.baseY as number | undefined) ?? cup.position.y;
+        cup.userData.baseZ = baseZ;
+        cup.userData.baseY = baseY;
+        const pressed = ((pc + k * 5) % 3) === 0 ? 1 : 0;
+        if (role === 'flute') {
+          cup.position.y = baseY - pressed * 0.004;
+        } else {
+          cup.position.z = baseZ - pressed * 0.004;
+        }
+      }
+    }
   }
 
   // 3. Drive live FACS face (blinks, gaze, musical expression, skin wrinkles, blood flow) + hair springs!

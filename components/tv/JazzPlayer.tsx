@@ -299,7 +299,7 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
       if (!club || !np) return;
       club.setTune({
         id: np.tune.plan.id, venue: np.tune.plan.venue, style: styleOf(np.tune), bpm: np.tune.plan.bpm,
-        events: np.composed.events, markers: np.composed.markers,
+        events: np.composed.events, markers: np.composed.markers, performance: np.score.performance,
       }).catch((e) => console.warn('[jazz] 3D club could not set the tune:', e));
     };
     if (clubWanted() && clubHostRef.current) {
@@ -340,7 +340,8 @@ export const JazzPlayer: React.FC<{ muted?: boolean; /** Lab only: the broadcast
         // her; if it isn't there (not rendered yet, offline), the tune plays as written
         const take = tune.plan.vocal ? await vesperTake(tune, composed, audio) : null;
         if (!alive) return;
-        const score = tuneToOpusScore(tune.plan, composed);
+        const perfSalt = (Date.now() ^ (tune.plan.seed >>> 0)) >>> 0;
+        const score = tuneToOpusScore(tune.plan, composed, perfSalt);
         const joinAt = offsetSec < 6 ? 0 : Math.min(offsetSec, Math.max(0, score.durationSec - 6));
         finishedId = '';
         await engine.transitionToScore(score, { offsetSec: joinAt, crossfadeSec, venue: score.venue, stems: take?.stems });

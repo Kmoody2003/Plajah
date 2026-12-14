@@ -64,8 +64,10 @@ import {
   resolveStageRigNotes,
   pianoMidiToKeyX,
   stringMidiToFingerPos,
+  stringMidiToStringAndPos,
   timpaniMidiToKettleIndex,
   tromboneMidiToSlideExtension,
+  trumpetMidiToValves,
   type LiveNotesByRig,
   type LivePlayedNote,
 } from './liveNoteTracker';
@@ -2649,6 +2651,10 @@ export class OrchestraHallStage3D {
           m.playkit.gazeTarget.set(0, 1.85, -1.1);
           m.playkit.face.lookAt = m.playkit.gazeTarget;
         }
+        const strInfo = lead && m.rigId !== 'conductor' && (m.role === 'violin' || m.role === 'cello' || m.role === 'bass')
+          ? stringMidiToStringAndPos(lead.note, m.rigId)
+          : null;
+        const activeValves = lead && m.role === 'trumpet' ? trumpetMidiToValves(lead.note) : undefined;
         posePlaykitMusician(m.playkit, {
           t,
           dt: dt * stride,
@@ -2657,7 +2663,7 @@ export class OrchestraHallStage3D {
           active,
           applauding,
           phase: m.phase,
-          smoothFingerPos: m.smoothFingerPos,
+          smoothFingerPos: strInfo ? strInfo.fingerPos : m.smoothFingerPos,
           smoothBowPos: m.smoothBowPos,
           smoothSlideExt: m.smoothSlideExt,
           smoothLeftPianoX: m.smoothLeftPianoX,
@@ -2672,6 +2678,14 @@ export class OrchestraHallStage3D {
           rightStrike,
           conductorFocusYaw: 0,
           leadNoteMidi: lead ? lead.note : null,
+          isFeatured: isFocused,
+          isMd: m.role === 'conductor' || m.playkitSlot === 2,
+          mdCueKind: energy > 0.72 ? 'open-up' : energy < 0.28 ? 'bring-it-down' : 'stretch-phrase',
+          mdCueIntensity: energy,
+          emotionalStyle: m.playkit.isHero ? 'soulful-sway' : 'cool-focused',
+          activeValves,
+          activeStringIndex: strInfo?.stringIndex,
+          stringPluckAmp: active ? Math.max(pizzPluck, energy * 0.75) : 0,
         });
       }
       return;

@@ -236,6 +236,10 @@ export interface OpusScore {
   /** How the wind and brass chairs move a held note (vibrato, scoops, falls, breath); see
    *  `services/opus/hornExpression.ts`. Unset = the engine's own fixed vibrato. */
   hornFeel?: import('./hornExpression').HornFeel;
+  /** Virtual Musician Ensemble + Musical Director (MD) live feedback-loop performance plan
+   *  (room air temperature, MD coaching cues, per-player pocket & slur nuance); see
+   *  `services/jazz/virtualBandDirector.ts`. */
+  performance?: import('../jazz/virtualBandDirector').VirtualBandPerformance;
 }
 
 export interface OpusVenueSpec {

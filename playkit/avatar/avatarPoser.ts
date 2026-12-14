@@ -39,6 +39,16 @@ export class ContractPoser {
     this.root.updateMatrixWorld(true);
   }
 
+  /** Reset a single bone back to its bind rest quaternion (used before re-curling fingers after IK overrides). */
+  resetBone(name: string): void {
+    const b = this.bones.get(name);
+    const q = b ? this.rest.get(b) : undefined;
+    if (b && q) {
+      b.quaternion.copy(q);
+      b.updateMatrixWorld(true);
+    }
+  }
+
   /** world rotation of an object expressed in root space */
   private rootQuat(o: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
     o.matrixWorld.decompose(_v, out, _s);

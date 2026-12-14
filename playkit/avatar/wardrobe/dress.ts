@@ -271,6 +271,14 @@ export class AvatarDresser {
       for (const bm of bottomMeshes) cullGarmentUnder(bm, coverBot);
     }
 
+    // Never hide face/neck/upper-collarbone skin vertices under shirt collars so extreme
+    // shoulder/clavicle poses never open a hollow gap at the base of the neck!
+    for (let i = 0; i < map.count; i++) {
+      const r = map.region[i];
+      if (r === REGION.neck || r === REGION.skin || r === REGION.scalp || (r === REGION.torso && map.torsoH[i] >= 0.92)) {
+        hide[i] = 0;
+      }
+    }
     // skin under opaque clothes is not drawn (keeps it from poking through when posed)
     const idx = this.fullIndex.array;
     const keep: number[] = [];
