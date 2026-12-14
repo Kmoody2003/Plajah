@@ -125,7 +125,9 @@ import { curveSignMeshes, type PlacedSign } from './curveSignMeshes';
 import { roadLineIndex, layRailRuns, auditRails, type InsideRoad, type RoadLine, type RailPoint } from './civil/guardrail';
 import { carveScenicRoads, buildScenicRoads, scenicCorridors, railIndex, railPenetration, railMeshes, type ScenicRoad, type RailSeg } from './scenicRoads';
 import { createMapEditor, ROAD_STYLE, type RoadKind, type UserMap } from './mapEditor';
-import { CompetitionEngine } from './racingAI';
+import { CompetitionEngine, AI_LEVELS, currentAiLevel, type AiLevel } from './racingAI';
+import { raceFieldIds, rivalSpec } from './raceField';
+import { carPi } from './garage/build';
 import { TrafficManager, OpenWorldChallengeManager, type FestivalData } from './openWorldEvents';
 import { buildFestival } from './festival';
 import { createFestProgress, type FestProgress } from './festProgress';
@@ -6518,7 +6520,7 @@ interface DriveState { lock: number; readyHold: number; readyStartedAt: number; 
 let driving: DriveState | null = null;
 if (import.meta.env.DEV) (window as unknown as { apexDrive: unknown }).apexDrive = (): DriveState | null => driving;   // review hook on the dev server: the drive in progress
 // racing line and assists (Settings > Driving)
-const assist = { line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
+const assist = { ai: 'medium' as AiLevel, line: true, brake: true, steer: true, model: 'classic' as DriveModel, abs: true, tcs: true, stm: true, steering: 'assisted' as 'assisted' | 'simulation' };
 let driveAssistsKey = '', driveAssistsMemo: DynAssists = NO_ASSISTS;
 /** the player's driving model and the help it gets: the preset, then the ABS / TCS / STM / steering toggles on top */
 function playerDrive(): { model: DriveModel; assists: DynAssists } {
@@ -8607,10 +8609,13 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
   const leanAiGrid = USE_WEBGPU && perfTier !== 'high';
   const lapBrief = Object.values(BRIEFS).find((b) => b.drive === id);
   const totalLaps = lapsFor(id, lapBrief ? lapInfoFromBrief(lapBrief.lines[0] ?? '', isClosed) : { lengthM: pathLen(pts), closed: isClosed, oneLap: false });
-  competition.createGrid(vecPts, [CARS.kestrel, CARS.aurelia], groundH, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12 });
+  const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
+  // every rival drives its own car's real spec (raceField.ts), the player's slot (last on the grid) the player's car
+  const fieldIds = gridOpponentIds(id), fieldSpecs = fieldIds.map(rivalSpec);
+  const gridSpecs = fieldIds.length && fieldSpecs.every((sp) => sp) ? [...(fieldSpecs as NonNullable<(typeof fieldSpecs)[number]>[]), SOV_SPEC] : [CARS.kestrel, CARS.aurelia];
+  competition.createGrid(vecPts, gridSpecs, groundH, { totalLaps, includePlayer: true, totalCars: leanAiGrid ? 6 : 12, halfWidth: city ? 5.4 : 4.2 });
   const aiVariants: RivalCarVariant[] = ['gt-track', 'exotic-wedge', 'gt-track', 'sport-coupe'];
   let aiVarIdx = 0;
-  const bikeField = meta.circuits[id]?.kind === 'motocross' || meta.circuits[id]?.kind === 'supercross';   // the venues' motocross and supercross: a field of riders
   for (const r of competition.racers) {
     if (r.isPlayer) continue;
     const idx = aiVarIdx++;
@@ -8620,9 +8625,9 @@ function setupRun(id: string, courier?: 'rookie' | 'pro' | 'legend', pursuitRole
       aiGroup.add(m); aiMeshes.push(m);
       continue;
     }
-    const oppCarId = RACE_OPPONENT_SCAN_IDS[idx % RACE_OPPONENT_SCAN_IDS.length];
+    const oppCarId = fieldIds[idx] ?? RACE_OPPONENT_SCAN_IDS[idx % RACE_OPPONENT_SCAN_IDS.length];   // the body of the car it really drives
     const m = makeTrafficOrAiCarMesh(r.paintHex, aiVariants[idx % aiVariants.length]);
-    m.position.copy(r.state.pos);
+    m.position.set(r.state.pos.x, Math.max(r.state.pos.y, carFloorY(r.state.pos.x, r.state.pos.z, r.state.yaw)), r.state.pos.z);   // on its wheels from the first frame (the intro shows the grid before the race loop places it)
     m.rotation.y = r.state.yaw;
     aiGroup.add(m);
     aiMeshes.push(m);
@@ -9050,7 +9055,8 @@ function gridOpponentIds(id: string): string[] {
   const k = meta.circuits[id]?.kind;
   if (k === 'motocross' || k === 'supercross' || !RACE_OPPONENT_SCAN_IDS.length) return [];
   const ai = (USE_WEBGPU && perfTier !== 'high' ? 6 : 12) - 1;
-  return Array.from({ length: ai }, (_, i) => RACE_OPPONENT_SCAN_IDS[i % RACE_OPPONENT_SCAN_IDS.length]);
+  // built round the player's car; the rival level sets how far above it the field reaches (raceField.ts)
+  return raceFieldIds(ai, garage.active ? carPi(garage.active) : 840, AI_LEVELS[currentAiLevel()].above);
 }
 // ---------- weather warm-up ----------
 // The rain streaks and the wake on wet roads are hidden until it rains, so their pipelines were built the frame the weather turned: on WebGPU a
@@ -9730,7 +9736,8 @@ function stepDrive(dt: number): void {
         const cF = cl(hF), cR = cl(hR), cL = cl(hL), cRi = cl(hRi);
         const aSlopeP = Math.max(-0.34, Math.min(0.34, (cF - cR) / 2.9));
         const aSlopeR = Math.max(-0.24, Math.min(0.24, (cL - cRi) / 1.64));
-        m.position.set(ax, Math.max((cF + cR + cL + cRi) * 0.25, hC - 0.02) + 0.02, az);
+        // the same floor as the player's car (carFloorY: the four contacts' mean plus the lift a twisted or crowned patch needs), so no tyre sits in the road on the grid
+        m.position.set(ax, Math.max(carFloorY(ax, az, ayaw), (cF + cR + cL + cRi) * 0.25 + 0.02, hC), az);
         m.rotation.order = 'YXZ';
         m.rotation.set(
           Math.max(-0.36, Math.min(0.36, -Math.atan(aSlopeP) + r.state.pitch * 0.65)),
@@ -11389,6 +11396,8 @@ if (dofCbEl) {
     physRows.forEach((r, i) => { if (r) r.style.display = m === 'classic' || (i === 2 && m !== 'simulation') ? 'none' : ''; });
   };
   if (modelSel) { modelSel.value = PHYSICS_URL ?? assist.model; modelSel.disabled = PHYSICS_URL !== null; modelSel.addEventListener('change', () => { assist.model = modelSel.value as DriveModel; saveAssist(); syncPhysRows(); }); }
+  const aiSel = document.getElementById('aiLevel') as HTMLSelectElement | null;    // rival difficulty: read by the next race's grid (racingAI.currentAiLevel)
+  if (aiSel) { aiSel.value = currentAiLevel(); aiSel.disabled = new URLSearchParams(location.search).has('ai'); aiSel.addEventListener('change', () => { assist.ai = aiSel.value as AiLevel; saveAssist(); }); }
   if (steerSel) { steerSel.value = assist.steering; steerSel.addEventListener('change', () => { assist.steering = steerSel.value as 'assisted' | 'simulation'; saveAssist(); }); }
   for (const [id, key] of [['tAbs', 'abs'], ['tTcs', 'tcs'], ['tStm', 'stm']] as const) {
     const cb = document.getElementById(id) as HTMLInputElement | null;

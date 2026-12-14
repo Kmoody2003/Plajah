@@ -18,6 +18,7 @@ export interface RacerEntry {
   targetLaneOffset: number;
   /** the lane it was gridded in: held through the launch so the two columns pull away side by side */
   gridLane: number;
+  /** the driver's skill, about 0.88..1.02 (shapes braking points, cornering margin and mistakes; it never caps the car) */
   basePace: number;
   lap: number;
   sector: number;
@@ -41,6 +42,30 @@ interface SplineSample {
   cumLen: number;
 }
 
+// ── rival difficulty ─────────────────────────────────────────────────────────────────────────────────────────────
+// Every rival drives its own car at that car's real limits. The level sets how close to those limits the drivers go: the share of the
+// car's cornering grip they use and of its braking they plan on, from the weakest driver on the grid to the best, and how often they
+// make a mistake at a braking zone (chance per braking zone for the weakest driver; the best makes a third as many). `above`: how far past
+// the player's car (performance index) the rival cars may go, so the harder levels bring cars from the class above.
+export type AiLevel = 'easy' | 'medium' | 'hard' | 'expert';
+export interface AiLevelDef { label: string; lat: [number, number]; brake: [number, number]; mistakes: number; above: number }
+export const AI_LEVELS: Record<AiLevel, AiLevelDef> = {
+  easy: { label: 'Easy', lat: [0.76, 0.84], brake: [0.68, 0.78], mistakes: 0.09, above: 40 },
+  medium: { label: 'Medium', lat: [0.86, 0.93], brake: [0.80, 0.89], mistakes: 0.05, above: 60 },
+  hard: { label: 'Hard', lat: [0.92, 0.97], brake: [0.87, 0.94], mistakes: 0.025, above: 70 },
+  expert: { label: 'Expert', lat: [0.96, 1.0], brake: [0.93, 0.98], mistakes: 0.01, above: 130 },
+};
+/** the rival level the player picked in Settings > Driving (Medium until they pick; ?ai= overrides) */
+export function currentAiLevel(): AiLevel {
+  const ok = (v: unknown): v is AiLevel => typeof v === 'string' && v in AI_LEVELS;
+  try {
+    const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('ai') : null;
+    if (ok(q)) return q;
+    const m = typeof localStorage !== 'undefined' ? (JSON.parse(localStorage.getItem('apex.assist') ?? 'null') as { ai?: string } | null)?.ai : undefined;
+    return ok(m) ? m : 'medium';
+  } catch { return 'medium'; }
+}
+
 const DRIVER_ROSTER: readonly { name: string; paintHex: number; basePace: number }[] = [
   { name: 'L. Vance', paintHex: 0xd92b2b, basePace: 1.015 },
   { name: 'M. Rossi', paintHex: 0x1e6bd6, basePace: 1.005 },
@@ -55,6 +80,7 @@ const DRIVER_ROSTER: readonly { name: string; paintHex: number; basePace: number
   { name: 'J. Mercer', paintHex: 0x84cc16, basePace: 0.880 },
   { name: 'You', paintHex: 0xffffff, basePace: 0.865 },
 ];
+const SKILL_LO = 0.88, SKILL_HI = 1.015;
 
 // spline samples: one about every 6 m of lap (the old fixed 720 put them 31 m apart on the 22.6 km Superior Range lap, coarser than a grid row
 // and the AI's lookahead), never fewer than 720
@@ -68,6 +94,7 @@ const TRACK_HALF_WIDTH = 5.2;
 export const LAUNCH_HOLD_S = 3.5;
 export const LAUNCH_BLEND_S = 2.5;
 export const LAUNCH_RAMP_S = 0.7;
+const G = 9.81;
 
 function wrap01(t: number): number {
   const r = t % 1;
@@ -81,10 +108,50 @@ function wrapAngle(rad: number): number {
   return a;
 }
 
+/** a small seeded random stream per driver, so a race's mistakes are repeatable */
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** what a car can do on the driving model the race runs on: cornering (m/s²) and braking (m/s²) at a speed */
+interface CarLimits { lat0: number; latAero: number; brake: (v: number) => number }
+
+/** one rival driver's plan and state (kept beside the RacerEntry, which other modules read) */
+interface Driver {
+  skill: number;          // 0 the weakest driver on the grid, 1 the best
+  latUse: number;         // share of the car's cornering grip the driver uses
+  brakeUse: number;       // share of the car's braking the driver plans on
+  mistakeRate: number;    // chance of a mistake at a braking zone
+  profile: Float32Array;  // the speed this driver aims for at each spline sample (m/s): corner speeds with the braking zones swept back from them
+  rand: () => number;
+  t: number;              // where the car is now (updated every physics step; entry.splineT is the per-frame value laps are counted on)
+  dev: number;            // tactical offset from the racing line (m), rate-limited
+  zoneArmed: boolean;
+  mistakeT: number;
+  mistakeK: number;
+  followT: number;        // seconds spent stuck close behind another car
+  defendT: number;
+  defendCool: number;
+  defendLane: number;
+  stuckT: number;         // seconds stopped on track after the launch (into a wall, spun): then the car is turned back onto the line
+}
+
 export class CompetitionEngine {
   public racers: RacerEntry[] = [];
   public totalLaps = 3;
   public circuitLength = 1;
+  /** the longest frame the rivals are stepped through (in ≤0.05 s pieces, like the player's car): a slower frame runs them in slow motion */
+  public readonly maxFrameS = 0.15;
+  public level: AiLevel = 'medium';
+  /** test scripts: the last inputs each rival chose, by racer id (off unless set to a Map) */
+  public trace: Map<string, Record<string, number>> | null = null;
 
   private curve: THREE.CatmullRomCurve3 | null = null;
   private samples: SplineSample[] = [];
@@ -99,18 +166,17 @@ export class CompetitionEngine {
   private _npuPending = false;
   private goElapsed = 0;
   private sampleN = MIN_SPLINE_SAMPLES;
+  private halfWidth = TRACK_HALF_WIDTH;
+  /** the racing line: sideways offset from the centre line at each sample (m, + right), and its signed curvature (1/m, + turning right) */
+  private lineOff = new Float32Array(0);
+  private lineK = new Float32Array(0);
+  private drivers = new WeakMap<RacerEntry, Driver>();
   /** the driving model the rivals race on: the one the player picked when the grid formed, so the race is fair */
   public driveModel: DriveModelId = 'classic';
   private aiAid: DynAssists | null = null;
   /** on the tyre model the car takes a moment to build slip and turn: look this many seconds further ahead to turn in on time */
   private leadS = 0;
-  private limits = new WeakMap<CarSpec, { latAccel: number; brakeDecel: number }>();
-  private limitsFor(spec: CarSpec): { latAccel: number; brakeDecel: number } | null {
-    if (!this.aiAid) return null;
-    let l = this.limits.get(spec);
-    if (!l) { l = aiLimits(spec, this.aiAid); this.limits.set(spec, l); }
-    return l;
-  }
+  private limits = new WeakMap<CarSpec, CarLimits>();
   private _sampleA: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
   private _sampleB: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
   private _sampleC: SplineSample = { t: 0, pos: new THREE.Vector3(), tanX: 0, tanZ: 1, rightX: 1, rightZ: 0, cumLen: 0 };
@@ -122,11 +188,38 @@ export class CompetitionEngine {
     this._npuScoreCount = 0;
   }
 
+  /** what this car really does on the race's driving model. Classic: read off the physics (physics.ts: tyre mu = grip·1.22 with downforce load,
+   *  brake force capped by weight and grip). Tyre model: measured (vehicleDynamics.aiLimits), with the same downforce growth with speed. */
+  private limitsFor(spec: CarSpec): CarLimits {
+    let l = this.limits.get(spec);
+    if (l) return l;
+    const kA = 0.5 * 1.225 * spec.aeroDownforce;                       // downforce N per (m/s)²
+    if (this.aiAid) {
+      const m = aiLimits(spec, this.aiAid), v0 = 25;
+      const aero = kA / 22000;
+      // the measurement is steady-state cornering; braking and turning at once, the tyre model gives a little less (planning on all of it overdrove)
+      l = { lat0: (0.95 * m.latAccel) / (1 + aero * v0 * v0), latAero: aero, brake: () => m.brakeDecel };
+    } else {
+      const mass = spec.massKg, grip = spec.corneringGrip, T = spec.brakes.maxTorqueNm, r = spec.wheelRadius;
+      l = {
+        lat0: grip * 1.22 * G,
+        latAero: kA / 22000,
+        brake: (v: number) => {
+          const W = mass * G + kA * v * v * 0.85;
+          const F = Math.min(Math.max((T * 4.6) / r, W * 1.08), W * Math.max(1.05, grip) * 1.58);
+          return (F + 0.4 * v * v + 110) / mass;
+        },
+      };
+    }
+    this.limits.set(spec, l);
+    return l;
+  }
+
   public createGrid(
     circuitPts: THREE.Vector3[],
     specs: CarSpec[],
     ground: (x: number, z: number) => number,
-    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number; driveModel?: DriveModelId }
+    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number; driveModel?: DriveModelId; level?: AiLevel; halfWidth?: number }
   ): RacerEntry[] {
     if (circuitPts.length < 3) {
       throw new Error('CompetitionEngine.createGrid requires at least 3 circuit points.');
@@ -137,9 +230,12 @@ export class CompetitionEngine {
 
     this.totalLaps = options?.totalLaps ?? 3;
     this.driveModel = options?.driveModel ?? currentDriveModel();
+    this.level = options?.level ?? currentAiLevel();
+    this.halfWidth = THREE.MathUtils.clamp(options?.halfWidth ?? TRACK_HALF_WIDTH, 3.4, 7);
     this.aiAid = aiAssists(this.driveModel);
     this.leadS = this.aiAid ? 0.08 : 0;
     this.limits = new WeakMap();
+    this.drivers = new WeakMap();
     for (const sp of specs) this.limitsFor(sp);                        // measure each car once, before the lights
     const includePlayer = options?.includePlayer ?? true;
 
@@ -183,9 +279,11 @@ export class CompetitionEngine {
     const firstSample = this.samples[0];
     this.circuitLength =
       cumLen + Math.hypot(firstSample.pos.x - lastSample.pos.x, firstSample.pos.z - lastSample.pos.z);
+    this.buildRacingLine();
 
     this.racers = [];
     const totalCars = Math.max(2, Math.min(12, options?.totalCars ?? 12));
+    const lv = AI_LEVELS[this.level];
 
     for (let i = 0; i < totalCars; i++) {
       const row = Math.floor(i / 2); // 0..5
@@ -211,7 +309,7 @@ export class CompetitionEngine {
       const completedLaps = -1; // Behind start line until crossing t = 0
       this.completedLapsMap.set(id, completedLaps);
 
-      this.racers.push({
+      const entry: RacerEntry = {
         id,
         isPlayer,
         driverName: isPlayer ? 'Player' : roster.name,
@@ -234,10 +332,105 @@ export class CompetitionEngine {
         gapToLeaderSec: i * 0.25,
         finished: false,
         brakeAmt: 1,
-      });
+      };
+      this.racers.push(entry);
+      if (!isPlayer) {
+        const skill = THREE.MathUtils.clamp((entry.basePace - SKILL_LO) / (SKILL_HI - SKILL_LO), 0, 1);
+        const latUse = THREE.MathUtils.lerp(lv.lat[0], lv.lat[1], skill), brakeUse = THREE.MathUtils.lerp(lv.brake[0], lv.brake[1], skill);
+        this.drivers.set(entry, {
+          skill, latUse, brakeUse, mistakeRate: lv.mistakes * (1 - 0.67 * skill),
+          profile: this.speedProfile(spec, latUse, brakeUse),
+          rand: rng(0x9e3779b1 ^ (i * 7919) ^ Math.round(this.circuitLength)),
+          t: splineT, dev: 0, zoneArmed: true, mistakeT: 0, mistakeK: 1, followT: 0, defendT: 0, defendCool: 0, defendLane: 0, stuckT: 0,
+        });
+      }
     }
 
     return this.racers;
+  }
+
+  /** the racing line on this circuit (the same shape the player's line assist draws, racingline.ts): out wide before a corner, the inside at the
+   *  apex, wide again on the way out; then the curvature of that line, which sets the corner speeds */
+  private buildRacingLine(): void {
+    const n = this.sampleN, S = this.samples, ds = this.circuitLength / n;
+    const idx = (i: number): number => ((i % n) + n) % n;
+    const blur = (src: Float32Array, sigmaM: number): Float32Array => {
+      const sigma = Math.max(0.6, sigmaM / ds), R = Math.ceil(sigma * 2.5), out = new Float32Array(n), w: number[] = [];
+      let ws = 0;
+      for (let k = -R; k <= R; k++) { const g = Math.exp(-(k * k) / (2 * sigma * sigma)); w.push(g); ws += g; }
+      for (let i = 0; i < n; i++) { let s = 0; for (let k = -R; k <= R; k++) s += src[idx(i + k)] * w[k + R]; out[i] = s / ws; }
+      return out;
+    };
+    const kap = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = S[idx(i - 1)], b = S[idx(i + 1)];
+      kap[i] = wrapAngle(Math.atan2(b.tanX, b.tanZ) - Math.atan2(a.tanX, a.tanZ)) / (2 * ds);
+    }
+    const apex = blur(kap, 30), wide = blur(kap, 96);
+    const lim = Math.max(1.5, this.halfWidth - 1.6);                   // keep a car's width off the edge
+    const off = new Float32Array(n);
+    for (let i = 0; i < n; i++) off[i] = THREE.MathUtils.clamp(110 * apex[i] - 170 * wide[i], -lim, lim);
+    this.lineOff = blur(off, 18);
+    // signed curvature of the line itself (a circle through points ~12 m either side)
+    const px = new Float32Array(n), pz = new Float32Array(n);
+    for (let i = 0; i < n; i++) { px[i] = S[i].pos.x + S[i].rightX * this.lineOff[i]; pz[i] = S[i].pos.z + S[i].rightZ * this.lineOff[i]; }
+    const h = Math.max(1, Math.round(12 / ds)), k = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = idx(i - h), c = idx(i + h);
+      const abx = px[i] - px[a], abz = pz[i] - pz[a], bcx = px[c] - px[i], bcz = pz[c] - pz[i];
+      const cross = abx * bcz - abz * bcx, la = Math.hypot(abx, abz), lb = Math.hypot(bcx, bcz), lc = Math.hypot(px[c] - px[a], pz[c] - pz[a]);
+      // + = turning right (yaw increasing toward the car's right), matching the lane convention
+      k[i] = la * lb * lc > 1e-6 ? (-2 * cross) / (la * lb * lc) : 0;
+    }
+    this.lineK = blur(k, 6);
+  }
+
+  /** the speed one driver aims for along the lap in one car: the corner speed from the line's curvature at the driver's share of the car's grip,
+   *  then each braking zone swept back from its corner at the driver's share of the car's braking */
+  private speedProfile(spec: CarSpec, latUse: number, brakeUse: number): Float32Array {
+    const n = this.sampleN, ds = this.circuitLength / n, lim = this.limitsFor(spec);
+    const vMax = 130, a0 = lim.lat0 * latUse, c = lim.latAero;
+    const v = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const kk = Math.abs(this.lineK[i]);
+      // v²·k = a0·(1 + c·v²)  →  v² = a0 / (k − a0·c); downforce cars past that speed are grip-free
+      const den = kk - a0 * c;
+      v[i] = den <= 1e-6 ? vMax : Math.min(vMax, Math.sqrt(a0 / den));
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = n - 1; i >= 0; i--) {
+        const j = (i + 1) % n, vj = v[j];
+        const lim2 = Math.sqrt(vj * vj + 2 * lim.brake(vj) * brakeUse * ds);
+        if (lim2 < v[i]) v[i] = lim2;
+      }
+    }
+    return v;
+  }
+
+  /** the speed for a car holding the line plus its tactical offset (a pass on the inside has a tighter corner, the outside a wider one):
+   *  each corner within ~130 m at that lane's radius, braked for from here */
+  private laneCornerLimit(spec: CarSpec, drv: Driver, tNow: number, lead: number, laneMax: number): number {
+    const lim = this.limitsFor(spec), a0 = lim.lat0 * drv.latUse, c = lim.latAero, L = this.circuitLength;
+    let vMin = 1e9;
+    for (const d of [0, 8, 16, 26, 38, 52, 70, 92, 120]) {
+      const t = tNow + d / L, k = this.lineAt(this.lineK, t);
+      if (Math.abs(k) < 1e-4) continue;
+      const lane = THREE.MathUtils.clamp(this.lineAt(this.lineOff, t) + drv.dev, -laneMax, laneMax);
+      const R = Math.max(4, 1 / Math.abs(k) - lane * Math.sign(k)), kk = 1 / R, den = kk - a0 * c;
+      if (den <= 1e-6) continue;
+      const vc = Math.sqrt(a0 / den), run = Math.max(0, d - lead);
+      vMin = Math.min(vMin, Math.sqrt(vc * vc + 2 * lim.brake(vc) * drv.brakeUse * run));
+    }
+    return vMin;
+  }
+
+  private profileAt(p: Float32Array, t: number): number {
+    const n = this.sampleN, f = wrap01(t) * n, i0 = Math.floor(f) % n, a = f - Math.floor(f);
+    return p[i0] + (p[(i0 + 1) % n] - p[i0]) * a;
+  }
+  private lineAt(arr: Float32Array, t: number): number {
+    const n = this.sampleN, f = wrap01(t) * n, i0 = Math.floor(f) % n, a = f - Math.floor(f);
+    return arr[i0] + (arr[(i0 + 1) % n] - arr[i0]) * a;
   }
 
   public step(
@@ -253,11 +446,14 @@ export class CompetitionEngine {
       return this.racers;
     }
 
-    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    // both physics models take at most 0.05 s a step: a longer frame is stepped in pieces, as the player's car is (region.ts), so a slow
+    // frame no longer runs the rivals in slow motion while the player's car keeps real speed
+    const frame = Math.min(Math.max(dt, 0), this.maxFrameS);
+    const nSub = Math.max(1, Math.ceil(frame / 0.05 - 1e-6)), h = frame / nSub;
     if (locked) {
       this.goElapsed = 0;
     } else {
-      this.goElapsed += safeDt;
+      this.goElapsed += frame;
     }
 
     // Sync external player state if provided
@@ -270,7 +466,7 @@ export class CompetitionEngine {
     }
 
     // 1. Compute AI inputs & step physics for non-player cars (hold cleanly on grid during 3-2-1 countdown!)
-    const maxLat = TRACK_HALF_WIDTH - 0.65;
+    const maxLat = Math.max(TRACK_HALF_WIDTH, this.halfWidth + 0.4) - 0.65;
     for (let i = 0; i < this.racers.length; i++) {
       const entry = this.racers[i];
       if (entry.isPlayer && playerState) {
@@ -291,40 +487,57 @@ export class CompetitionEngine {
         continue;
       }
 
-      const input = this.computeAIInput(entry, i, safeDt, this.goElapsed - reactionDelay);
-      entry.brakeAmt = input.brake;
-      stepAiCar(entry.state, entry.spec, input, safeDt, terrainHeight, surfaceAt, colliders, this.aiAid);
+      const drv = this.drivers.get(entry);
+      for (let k = 0; k < nSub; k++) {
+        const input = this.computeAIInput(entry, i, h, this.goElapsed - reactionDelay - (nSub - 1 - k) * h);
+        entry.brakeAmt = input.brake;
+        stepAiCar(entry.state, entry.spec, input, h, terrainHeight, surfaceAt, colliders, this.aiAid);
 
-      // Slipstream draft bonus when within 14m directly behind another car
-      this.applySlipstreamDraft(entry, i, safeDt);
+        // Slipstream draft bonus when within 14m directly behind another car
+        this.applySlipstreamDraft(entry, i, h);
 
-      // Hard track-corridor barrier containment so AI cars never pierce walls or fly off the circuit
-      const cProj = this.projectToSpline(entry.state.pos.x, entry.state.pos.z, entry.splineT);
-      const sp = this.sampleAtT(cProj.t, this._sampleC);
-      const st = entry.state;
-      if (Math.abs(cProj.lateralOffset) > maxLat) {
-        const sgn = Math.sign(cProj.lateralOffset);
-        st.pos.x = sp.pos.x + sp.rightX * sgn * maxLat;
-        st.pos.z = sp.pos.z + sp.rightZ * sgn * maxLat;
-        const vFwd = Math.max(0, st.vel.x * sp.tanX + st.vel.z * sp.tanZ) * 0.88;
-        const vLat = st.vel.x * sp.rightX + st.vel.z * sp.rightZ;
-        // Cancel outward velocity into the barrier and gently bounce inward
-        const vLatNew = vLat * sgn > 0 ? -sgn * Math.min(2.2, Math.abs(vLat) * 0.25) : vLat * 0.4;
-        st.vel.x = sp.tanX * vFwd + sp.rightX * vLatNew;
-        st.vel.z = sp.tanZ * vFwd + sp.rightZ * vLatNew;
-        const trackYaw = Math.atan2(sp.tanX, sp.tanZ);
-        const yawDiff = wrapAngle(trackYaw - st.yaw);
-        st.yaw = wrapAngle(st.yaw + yawDiff * 0.55 - sgn * 0.04);
-        st.angularVel *= 0.25;
-        st.speedMps = Math.hypot(st.vel.x, st.vel.z);
-        st.forwardSpeed = vFwd;
-      }
-      // Keep AI wheels grounded on track elevation (prevents airborne launches over kerbs/barriers)
-      const gY = terrainHeight(st.pos.x, st.pos.z);
-      if (st.pos.y > gY + 0.35 || st.pos.y < gY - 0.15) {
-        st.pos.y = gY;
-        if (st.vel.y > 0) st.vel.y = 0;
-        st.isAirborne = false;
+        // Hard track-corridor barrier containment so AI cars never pierce walls or fly off the circuit
+        const cProj = this.projectToSpline(entry.state.pos.x, entry.state.pos.z, drv ? drv.t : entry.splineT);
+        if (drv) drv.t = cProj.t;
+        const sp = this.sampleAtT(cProj.t, this._sampleC);
+        const st = entry.state;
+        if (Math.abs(cProj.lateralOffset) > maxLat) {
+          const sgn = Math.sign(cProj.lateralOffset);
+          st.pos.x = sp.pos.x + sp.rightX * sgn * maxLat;
+          st.pos.z = sp.pos.z + sp.rightZ * sgn * maxLat;
+          const vFwd = Math.max(0, st.vel.x * sp.tanX + st.vel.z * sp.tanZ) * 0.88;
+          const vLat = st.vel.x * sp.rightX + st.vel.z * sp.rightZ;
+          // Cancel outward velocity into the barrier and gently bounce inward
+          const vLatNew = vLat * sgn > 0 ? -sgn * Math.min(2.2, Math.abs(vLat) * 0.25) : vLat * 0.4;
+          st.vel.x = sp.tanX * vFwd + sp.rightX * vLatNew;
+          st.vel.z = sp.tanZ * vFwd + sp.rightZ * vLatNew;
+          const trackYaw = Math.atan2(sp.tanX, sp.tanZ);
+          const yawDiff = wrapAngle(trackYaw - st.yaw);
+          st.yaw = wrapAngle(st.yaw + yawDiff * 0.55 - sgn * 0.04);
+          st.angularVel *= 0.25;
+          st.speedMps = Math.hypot(st.vel.x, st.vel.z);
+          st.forwardSpeed = vFwd;
+        }
+        // stopped against a wall or spun round: after a moment the driver gets it pointing down the road again, on the racing line
+        if (drv) {
+          drv.stuckT = this.goElapsed > LAUNCH_HOLD_S && st.speedMps < 2.5 && !entry.finished ? drv.stuckT + h : 0;
+          if (drv.stuckT > 2.5) {
+            const off = this.lineAt(this.lineOff, cProj.t);
+            st.pos.x = sp.pos.x + sp.rightX * off;
+            st.pos.z = sp.pos.z + sp.rightZ * off;
+            st.yaw = Math.atan2(sp.tanX, sp.tanZ);
+            st.vel.set(0, 0, 0); st.angularVel = 0; st.speedMps = 0; st.forwardSpeed = 0; st.lateralSpeed = 0;
+            drv.stuckT = 0; drv.dev = 0; drv.mistakeT = 0;
+            if (this.trace) this.trace.set(entry.id + ':reset', { t: cProj.t, at: this.goElapsed });
+          }
+        }
+        // Keep AI wheels grounded on track elevation (prevents airborne launches over kerbs/barriers)
+        const gY = terrainHeight(st.pos.x, st.pos.z);
+        if (st.pos.y > gY + 0.35 || st.pos.y < gY - 0.15) {
+          st.pos.y = gY;
+          if (st.vel.y > 0) st.vel.y = 0;
+          st.isAirborne = false;
+        }
       }
     }
 
@@ -334,6 +547,8 @@ export class CompetitionEngine {
       const proj = this.projectToSpline(entry.state.pos.x, entry.state.pos.z, prevT);
       entry.splineT = proj.t;
       entry.laneOffset = proj.lateralOffset;
+      const drv = this.drivers.get(entry);
+      if (drv) drv.t = proj.t;
 
       let completedLaps = this.completedLapsMap.get(entry.id) ?? 0;
 
@@ -430,9 +645,34 @@ export class CompetitionEngine {
 
   private computeAIInput(entry: RacerEntry, selfIdx: number, dt: number, sinceGo = 1e9): CarInput {
     const state = entry.state;
-    const spec = entry.spec;
+    const drv = this.drivers.get(entry);
+    if (!drv) return { throttle: 0, brake: 1, steer: 0, handbrake: false };
+    const L = this.circuitLength, hw = this.halfWidth, laneMax = Math.max(1.8, hw - 1.6);   // the racing line's own limit: a car's width plus a margin off the edge
+    const v = state.speedMps, tNow = drv.t;
 
-    // ── A. Car-to-car avoidance & overtaking (within 18m ahead) ──
+    // ── A. The plan: the speed this driver wants here (a beat ahead, for the time the brakes and tyres take to answer) ──
+    const lead = 2 + v * 0.12;
+    let vT = this.profileAt(drv.profile, tNow + lead / L);
+    // a braking zone ahead (the plan drops by 8 m/s within 80 m): where a driver can get it wrong, braking too late or too early
+    const vAhead = this.profileAt(drv.profile, tNow + 80 / L);
+    const zone = vAhead < v - 8, braking = vAhead < v - 5;
+    if (zone && drv.zoneArmed) {
+      drv.zoneArmed = false;
+      if (sinceGo > LAUNCH_HOLD_S && drv.rand() < drv.mistakeRate) {
+        const late = drv.rand() < 0.55;
+        drv.mistakeK = late ? 1.07 + 0.04 * drv.rand() : 0.9 + 0.03 * drv.rand();
+        drv.mistakeT = late ? 1.6 : 1.8;
+      }
+    } else if (!zone && vAhead > v - 3) drv.zoneArmed = true;
+    if (drv.mistakeT > 0) { drv.mistakeT -= dt; vT *= drv.mistakeK; }
+    // the next corner's direction (+ right), for the inside line when passing or defending
+    let nextTurn = 0;
+    for (const d of [30, 60, 95, 135, 180]) {
+      const k = this.lineAt(this.lineK, tNow + d / L);
+      if (Math.abs(k) > 1 / 220) { nextTurn = Math.sign(k); break; }
+    }
+
+    // ── B. Racecraft: passing, defending, room alongside ──
     const sinY = Math.sin(state.yaw);
     const cosY = Math.cos(state.yaw);
     const fwdX = sinY;
@@ -443,9 +683,8 @@ export class CompetitionEngine {
     // 0 through the launch hold, 1 once racing lines are fully back
     const raceK = THREE.MathUtils.clamp((sinceGo - LAUNCH_HOLD_S) / LAUNCH_BLEND_S, 0, 1);
     const launching = raceK < 1;
-    let desiredLane = launching
-      ? THREE.MathUtils.lerp(entry.gridLane, THREE.MathUtils.lerp(entry.targetLaneOffset, 0, 1 - Math.exp(-0.9 * dt)), raceK)
-      : THREE.MathUtils.lerp(entry.targetLaneOffset, 0, 1 - Math.exp(-0.9 * dt));
+    const lineHere = this.lineAt(this.lineOff, tNow);
+    let want: number | null = null;                                     // an absolute lane the driver wants (m, + right), or null: the racing line
     let trafficThrottleCap = 1.0;
     let alongside = false;
     let nudge = 0;
@@ -458,6 +697,7 @@ export class CompetitionEngine {
       if (f > -9 && f < 9 && Math.abs(r) > 0.8 && Math.abs(r) < 4.2) { if (r > 0) busyRight = true; else busyLeft = true; }
     }
 
+    let stuckBehind = false, chased = false, yieldInside = false;
     for (let j = 0; j < this.racers.length; j++) {
       if (j === selfIdx) continue;
       const other = this.racers[j];
@@ -466,27 +706,31 @@ export class CompetitionEngine {
       const fwdDot = dx * fwdX + dz * fwdZ;
       const rightDot = dx * rightX + dz * rightZ;
 
-      // Car ahead within 18m
-      if (fwdDot > 0.5 && fwdDot < 18.0 && Math.abs(rightDot) < 3.6) {
-        // closing = actually faster than the car ahead (it used to read "not much slower", so every car behind another pulled out at a standstill)
-        const closing = state.speedMps > other.state.speedMps + 1.0 && state.speedMps > 8;
-        if (closing && raceK > 0) {
-          // Shift left or right into open space to pass cleanly
-          // lane +x is the car's right; prefer the side with more road, never a side with a car on it
-          let passDir = other.laneOffset >= 0 ? -1 : 1;
-          if ((passDir > 0 && busyRight) || (passDir < 0 && busyLeft)) passDir = -passDir;
+      // Car ahead within 24 m
+      if (fwdDot > 0.5 && fwdDot < 24.0 && Math.abs(rightDot) < 3.6) {
+        if (fwdDot < 15) stuckBehind = true;
+        // closing = actually faster than the car ahead, or held up behind it for a while (then it has a go anyway)
+        const closing = (v > other.state.speedMps + 0.5 || drv.followT > 1.6) && v > 8;
+        // into a braking zone a move is only made from alongside (a dive from a car length back ends in the other car or the wall)
+        if (closing && raceK > 0 && (!braking || fwdDot < 5.5)) {
+          // the inside of the next corner when there is one (out-brake it), otherwise the side with more road; never a side with a car on it
+          // (round the outside into a corner only a human tries: with a corner coming and the inside taken, it waits)
+          let passDir = nextTurn !== 0 ? nextTurn : other.laneOffset >= 0 ? -1 : 1;
+          if (nextTurn === 0 && ((passDir > 0 && busyRight) || (passDir < 0 && busyLeft))) passDir = -passDir;
           if ((passDir > 0 && busyRight) || (passDir < 0 && busyLeft)) trafficThrottleCap = Math.min(trafficThrottleCap, 0.6);   // boxed in: wait behind
-          else desiredLane = THREE.MathUtils.clamp(
-            other.laneOffset + passDir * 3.4,
-            -TRACK_HALF_WIDTH + 1.1,
-            TRACK_HALF_WIDTH - 1.1
-          );
+          else want = THREE.MathUtils.clamp(other.laneOffset + passDir * 3.3, -laneMax, laneMax);
         }
-        // Prevent rear-end collision if directly blocked very close
+        // don't drive into the back of it: match its speed when right behind, lift when very close
+        if (fwdDot < 10 && Math.abs(rightDot) < 2.1) vT = Math.min(vT, other.state.speedMps + (fwdDot - 4) * 0.8);
         if (fwdDot < 6.0 && Math.abs(rightDot) < 2.2) {
           trafficThrottleCap = Math.min(trafficThrottleCap, 0.35);
         }
       }
+      // a car close behind and faster: cover the inside of the next corner (one move, then hold it)
+      if (fwdDot < -2.5 && fwdDot > -20 && Math.abs(rightDot) < 3.6 && other.state.speedMps > v + 0.3) chased = true;
+
+      // side by side into a corner: the car on the outside gives way (lifts and tucks in behind) instead of both going in and one into the wall
+      if (braking && nextTurn !== 0 && fwdDot > -2 && fwdDot < 6 && Math.abs(rightDot) < 3.8 && Math.sign(rightDot) === nextTurn) yieldInside = true;
 
       // Side-by-side clearance nudge (through the launch only for a car really alongside: the grid's columns sit 5.4 m apart)
       if (Math.abs(fwdDot) < 4.5 && Math.abs(rightDot) < (launching ? 2.0 : 2.6)) {
@@ -495,40 +739,61 @@ export class CompetitionEngine {
         nudge += pushDir * 1.8;                                       // applied after the loop: a pass target set for a later car must not erase it
       }
     }
+    drv.followT = stuckBehind ? drv.followT + dt : Math.max(0, drv.followT - dt * 2);
+    drv.defendCool = Math.max(0, drv.defendCool - dt);
+    if (drv.defendT > 0) drv.defendT -= dt;
+    else if (chased && want === null && !launching && nextTurn !== 0 && drv.defendCool <= 0 && drv.rand() < 0.02 + 0.03 * drv.skill) {
+      drv.defendT = 2.4; drv.defendCool = 7; drv.defendLane = nextTurn * Math.max(1, hw - 1.9);
+    }
+    if (drv.defendT > 0 && want === null) want = drv.defendLane;
 
+    let desiredLane = want ?? lineHere;
+    if (launching) desiredLane = THREE.MathUtils.lerp(entry.gridLane, desiredLane, raceK);
     if (nudge !== 0) {
       // a car alongside wins over a pass: whatever the pass wanted, the target moves away from it
       const away = nudge > 0 ? Math.max(desiredLane + Math.min(nudge, 2.4), entry.laneOffset + 0.9) : Math.min(desiredLane + Math.max(nudge, -2.4), entry.laneOffset - 0.9);
-      desiredLane = THREE.MathUtils.clamp(away, -TRACK_HALF_WIDTH + 1.0, TRACK_HALF_WIDTH - 1.0);
+      desiredLane = THREE.MathUtils.clamp(away, -laneMax - 0.4, laneMax + 0.4);
     }
+    if (yieldInside) { vT *= 0.9; desiredLane = THREE.MathUtils.clamp(desiredLane, -hw + 1.5, hw - 1.5); }
 
     // Blend subtle NPU-batched tactical overtaking/slipstream bias when active (bounded for stability)
     const hasNpuScore = selfIdx < this._npuScoreCount;
     const npuLaneBias = hasNpuScore ? this._npuScores[selfIdx * 3] * 0.45 : 0;
-    const npuThrottleMod = hasNpuScore ? this._npuScores[selfIdx * 3 + 1] : 1.0;
+    const npuThrottleMod = hasNpuScore ? THREE.MathUtils.clamp(this._npuScores[selfIdx * 3 + 1], 0.92, 1) : 1.0;
 
-    const laneWant = THREE.MathUtils.clamp(
-      desiredLane + npuLaneBias * raceK,
-      -TRACK_HALF_WIDTH + 1.5,
-      TRACK_HALF_WIDTH - 1.5
-    );
-    // a lane change takes time: at most ~1.2 m/s sideways from rest, ~3.2 m/s at 40 m/s
+    const laneWant = THREE.MathUtils.clamp(desiredLane + npuLaneBias * raceK, -laneMax, laneMax);
+    // the tactical offset from the line moves at a bounded rate: at most ~1.2 m/s sideways from rest, ~3.2 m/s at 40 m/s
     // (moving away from a car alongside is allowed twice as fast)
-    const laneStep = (1.2 + state.speedMps * 0.05) * (alongside ? 2.5 : 1) * dt;
-    entry.targetLaneOffset += THREE.MathUtils.clamp(laneWant - entry.targetLaneOffset, -laneStep, laneStep);
+    const devWant = laneWant - lineHere;
+    const laneStep = (1.2 + v * 0.05) * (alongside ? 2.5 : 1) * dt;
+    drv.dev += THREE.MathUtils.clamp(devWant - drv.dev, -laneStep, laneStep);
+    entry.targetLaneOffset = lineHere + drv.dev;
+    // off the racing line (passing, defending) the corner is tighter: take it a little slower
+    // off the racing line (passing, defending, yielding) the corner has another radius: plan the speed for the lane it is really on
+    if (Math.abs(drv.dev) > 0.5) vT = Math.min(vT, this.laneCornerLimit(entry.spec, drv, tNow, lead, laneMax));
+    // running out of road (near the edge and still drifting toward it): back off before the wall does it
+    {
+      const sp = this.sampleAtT(tNow, this._sampleB), side = Math.sign(entry.laneOffset);
+      const out = (state.vel.x * sp.rightX + state.vel.z * sp.rightZ) * side;
+      if (Math.abs(entry.laneOffset) > hw - 1.3 && out > 1.2) vT = Math.min(vT, v * (1 - Math.min(0.2, 0.04 * out)));
+    }
 
-    // ── B. Adaptive curvature-aware lookahead steering (never cuts inside tight hairpins!) ──
-    const cornerSpeedLimit = this.computeLookaheadCornerSpeed(entry.splineT, spec, entry.basePace);
-    const inTightBend = cornerSpeedLimit < 32;
+    // ── C. Steering: pure pursuit on the line (plus the tactical offset) ──
+    const inTightBend = vT < 30;
     const lookaheadM = THREE.MathUtils.clamp(
-      (inTightBend ? 8.5 : 11.0) + state.speedMps * ((inTightBend ? 0.22 : 0.30) + this.leadS),
+      (inTightBend ? 8.5 : 11.0) + v * ((inTightBend ? 0.22 : 0.30) + this.leadS),
       8.5,
-      25
+      28
     );
-    const targetT = wrap01(entry.splineT + lookaheadM / this.circuitLength);
+    const targetT = wrap01(tNow + lookaheadM / L);
     const targetSample = this.sampleAtT(targetT, this._sampleA);
-    // Center toward racing apex in tight turns so opponents never clip inner barriers
-    const laneUse = inTightBend ? entry.targetLaneOffset * 0.45 : entry.targetLaneOffset;
+    // a straight chord to a point round a bend cuts inside the arc by about L²·k/8. That cut is part of a quick line, but where it would take
+    // the car inside the edge margin (a pass or a squeeze already on the inside), aim wide by the excess
+    const kMid = this.lineAt(this.lineK, tNow + lookaheadM * 0.5 / L), side = Math.sign(kMid);
+    const chord = Math.min(2.5, (lookaheadM * lookaheadM * Math.abs(kMid)) / 8);
+    let laneUse = THREE.MathUtils.clamp(this.lineAt(this.lineOff, targetT) + drv.dev, -laneMax - 0.4, laneMax + 0.4);
+    const excess = side * laneUse + chord - (hw - 1.25);
+    if (side !== 0 && excess > 0) laneUse -= side * excess;
     const tx = targetSample.pos.x + targetSample.rightX * laneUse;
     const tz = targetSample.pos.z + targetSample.rightZ * laneUse;
 
@@ -537,25 +802,18 @@ export class CompetitionEngine {
     // on the tyre model the car answers the wheel a beat later (slip has to build), so the driver steers more firmly
     const steer = THREE.MathUtils.clamp(yawErr * (this.aiAid ? 3.5 : 2.5) - state.angularVel * 0.22, -1, 1);
 
-    // ── C. Kinematic braking-distance speed control ──
-    const topPaceSpeed = spec.topSpeedMps * entry.basePace;
-    const targetSpeed = Math.min(cornerSpeedLimit, topPaceSpeed);
-
+    // ── D. Pedals: hold the plan's speed. Brake as hard as the overspeed calls for, feed the throttle in close to it, flat out below ──
     let throttle = 0;
     let brake = 0;
-    const speedExcess = state.speedMps - targetSpeed;
-
-    if (speedExcess > 1.4 && state.speedMps > 11.0) {
-      // on the tyre model, brake firmly as soon as the car is over its plan: the plan assumes the measured stopping power from the start
-      brake = this.aiAid ? THREE.MathUtils.clamp(speedExcess / 2.5, 0.35, 1.0) : THREE.MathUtils.clamp(speedExcess / 9.5, 0.22, 1.0);
-      throttle = 0;
-    } else if (speedExcess > -1.2 && state.speedMps > 11.0) {
-      throttle = 0.30 * trafficThrottleCap;
-      brake = 0;
+    const speedExcess = v - vT;
+    if (speedExcess > 0.4 && v > 6) {
+      brake = THREE.MathUtils.clamp(speedExcess / (this.aiAid ? 2.0 : 3.0), 0.12, 1.0);
+    } else if (speedExcess > -1.5) {
+      throttle = THREE.MathUtils.clamp(0.4 - speedExcess * 0.45, 0.1, 1) * trafficThrottleCap;
     } else {
-      const turnMod = 1 - Math.min(0.45, Math.abs(yawErr) * 0.75);
-      throttle = THREE.MathUtils.clamp((0.78 + 0.22 * entry.basePace) * trafficThrottleCap * turnMod * npuThrottleMod, state.speedMps < 10 ? 0.55 : 0, 1);
-      brake = 0;
+      // a big heading error (sliding, or a sharp correction) wants a gentler foot
+      const turnMod = 1 - THREE.MathUtils.clamp((Math.abs(yawErr) - 0.18) * 1.2, 0, 0.45);
+      throttle = THREE.MathUtils.clamp(trafficThrottleCap * turnMod * npuThrottleMod, v < 10 ? 0.55 : 0, 1);
     }
 
     // feed the throttle in off the line (full throttle from rest lit the rear tyres and kicked the tail out)
@@ -566,43 +824,13 @@ export class CompetitionEngine {
       throttle = Math.min(throttle, 0.35);
     }
 
+    if (this.trace) this.trace.set(entry.id, { vT, v, steer, throttle, brake, yawErr, lineHere, dev: drv.dev, mistake: drv.mistakeT > 0 ? drv.mistakeK : 0 });
     return {
       throttle,
       brake,
       steer,
       handbrake: false,
     };
-  }
-
-  private computeLookaheadCornerSpeed(splineT: number, spec: CarSpec, basePace: number): number {
-    // True kinematic braking envelope across 8..175 m ahead so 180 mph supercars brake smoothly for 90-deg hairpins
-    const checkDistances = [8, 16, 26, 40, 56, 76, 100, 130, 165];
-    // Classic: the old grip guess. On the tyre model: what this car measurably does, with a driver's margin (80% of peak cornering, 80% of full braking)
-    const lim = this.limitsFor(spec);
-    const maxLatAccel = lim ? lim.latAccel * 0.8 : spec.corneringGrip * 9.81 * 0.78;
-    const aiBrakeDecel = lim ? Math.min(13, lim.brakeDecel * 0.8) : 13.0; // m/s^2 conservative braking budget (stays clean even on wet tarmac)
-    let allowedSpeed = spec.topSpeedMps * basePace;
-
-    for (const distM of checkDistances) {
-      for (const stepM of [10, 22]) {
-        const tA = wrap01(splineT + distM / this.circuitLength);
-        const tB = wrap01(splineT + (distM + stepM) / this.circuitLength);
-        const sA = this.sampleAtT(tA, this._sampleA);
-        const sB = this.sampleAtT(tB, this._sampleB);
-
-        const dot = THREE.MathUtils.clamp(sA.tanX * sB.tanX + sA.tanZ * sB.tanZ, -1, 1);
-        const dTheta = Math.acos(dot);
-        const kappa = dTheta / stepM;
-        if (kappa > 1e-4) {
-          const vCorner = THREE.MathUtils.clamp(Math.sqrt(maxLatAccel / kappa) * basePace, 11.5, spec.topSpeedMps * basePace);
-          const brakeDist = Math.max(0, distM - 6);
-          const vEntry = Math.sqrt(vCorner * vCorner + 2 * aiBrakeDecel * brakeDist);
-          if (vEntry < allowedSpeed) allowedSpeed = vEntry;
-        }
-      }
-    }
-
-    return THREE.MathUtils.clamp(allowedSpeed, 11.5, spec.topSpeedMps * basePace);
   }
 
   private applySlipstreamDraft(entry: RacerEntry, selfIdx: number, dt: number): void {
