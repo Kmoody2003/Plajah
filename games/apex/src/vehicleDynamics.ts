@@ -40,7 +40,7 @@ export const NO_ASSISTS: DynAssists = { abs: false, tcs: false, steerLimit: fals
  *  Arcade is the open-world middle ground (grip help, stability that still lets you hold a drift, counter-steer);
  *  Simulation is the tyre as it is, with ABS/TCS/STM and the steering limit as separate toggles. */
 export const DRIVE_PRESETS = {
-  arcade: { abs: true, tcs: true, steerLimit: true, stm: false, counterSteer: 0.65, yawAssist: 1, driftAngle: (34 * Math.PI) / 180, gripBoost: 1.12 },
+  arcade: { abs: true, tcs: true, steerLimit: true, stm: false, counterSteer: 0.65, yawAssist: 1, driftAngle: (34 * Math.PI) / 180, gripBoost: 1.16 },
   simulation: { abs: true, tcs: true, steerLimit: true, stm: true, counterSteer: 0, yawAssist: 0, gripBoost: 1 },
 } satisfies Record<string, DynAssists>;
 
@@ -218,25 +218,61 @@ export function stepCarDynamics(
   }
   if (state.angularVel !== d.lastYawRate) d.r = state.angularVel;
 
-  // steering: the arcade filter, then a lock limited to what the front tyres can use at this speed
+  // steering: calibrated for analog gamepad/touch (crisp tracking, no double-curving) and keyboard/AI (progressive taps, instant snap-back)
   const speed0 = Math.hypot(d.u, d.v), speedRatio = Math.min(1, speed0 / spec.topSpeedMps);
+  const grip = assists.gripBoost ?? 1, yawA = assists.yawAssist ?? 0, driftA = assists.driftAngle ?? 0.6;
+  const sens = Math.max(0.5, Math.min(1.5, input.steerSens ?? 1));
+  const isAnalog = !!input.analogSteer;
   const returning = Math.abs(input.steer) < 0.05 || Math.sign(input.steer) !== Math.sign(state.steerInputSmoothed);
-  const steerRate = returning ? 18.5 : 15 + (10.2 - 15) * speedRatio;
+  const steerRate = isAnalog
+    ? (returning ? 28 : 24 + (17 - 24) * speedRatio)
+    : (returning ? 21 : 14.5 + (8.8 - 14.5) * speedRatio);
   state.steerInputSmoothed += (input.steer - state.steerInputSmoothed) * (1 - Math.exp(-steerRate * frame));
-  const shaped = Math.sign(state.steerInputSmoothed) * Math.pow(Math.abs(state.steerInputSmoothed), 1.12);
+  const steerExp = Math.max(0.65, Math.min(1.65, (isAnalog ? 1.0 : 1.08) / sens));
+  const shaped = Math.sign(state.steerInputSmoothed) * Math.pow(Math.abs(state.steerInputSmoothed), steerExp);
   const uAbs0 = Math.max(1, Math.abs(d.u));
-  const lock = assists.steerLimit ? Math.min(c.steerMax, Math.atan((c.L * c.mu * surf.grip * G) / (uAbs0 * uAbs0)) + c.alphaP * 0.9) : c.steerMax;
-  // Arcade counter-steer: steer toward where the car is going while it slides
+  const aeroLoad0 = 1 + (0.5 * RHO * c.ClA * uAbs0 * uAbs0) / (c.m * G);
+  const ackermann = Math.atan((c.L * c.mu * grip * surf.grip * aeroLoad0 * G) / (uAbs0 * uAbs0));
   const beta0 = Math.abs(d.u) > 3 ? Math.atan2(d.v, Math.abs(d.u)) : 0;
-  const cs = (assists.counterSteer ?? 0) * (Math.abs(beta0) > 0.05 ? beta0 * 0.9 : 0);
-  const delta = Math.max(-c.steerMax, Math.min(c.steerMax, shaped * lock + cs));
-  const driverDelta = shaped * lock;
+  // Speed-aware steering envelope: at low/mid speed, a·r/u offsets steer angle so higher slip margin gives crisp turn-in;
+  // at high speed, body sideslip beta already contributes to front slip angle, so tapering the margin keeps front tyres right
+  // on their Pacejka peak instead of ploughing into understeer at full stick.
+  const hiSpeedT = Math.max(0, Math.min(1, (uAbs0 - 16) / 30)); // 0 below ~58 km/h, 1 above ~165 km/h
+  const slipMargin = assists.steerLimit
+    ? (yawA > 0 ? 1.24 - 0.56 * hiSpeedT : 1.15 - 0.52 * hiSpeedT)
+    : (1.65 - 0.65 * hiSpeedT);
+  // Extra full-lock authority below 36 km/h for hairpins, intersections, and parking maneuvers
+  const lowSpeedUnlock = Math.max(0, 1 - uAbs0 / 10) * (c.steerMax * 0.35);
+  const baseLock = Math.min(c.steerMax, ackermann + c.alphaP * slipMargin + lowSpeedUnlock);
+  // Counter-steer headroom: when steering into a slide (same sign as beta0), always unlock enough lock to catch and hold the drift
+  const counterSteering = shaped * beta0 > 0 && Math.abs(beta0) > 0.06;
+  const lock = counterSteering ? Math.min(c.steerMax, Math.max(baseLock, Math.abs(beta0) * 1.15 + c.alphaP)) : baseLock;
+  let driverDelta = shaped * lock;
+  // Simulated self-aligning torque (assisted steering only): when turning into a building sideslip (e.g. heavy trail-braking),
+  // ease excess front lock so front slip stays near peak lateral grip instead of saturating to 20°+ plough understeer.
+  if (assists.steerLimit && d.u > 12 && driverDelta * beta0 < 0 && Math.abs(beta0) > 0.05) {
+    const satCap = Math.max(Math.abs(driverDelta) * 0.55, ackermann + c.alphaP * 1.25 - Math.abs(beta0) * 0.52);
+    if (Math.abs(driverDelta) > satCap) driverDelta = Math.sign(driverDelta) * satCap;
+  }
+  // Arcade counter-steer: smoothly catches genuine oversteer past 5.7° without fighting intentional turn-in or trail-braking
+  let cs = 0;
+  if ((assists.counterSteer ?? 0) > 0 && Math.abs(beta0) > 0.10 && d.u > 3) {
+    const excessBeta = Math.sign(beta0) * (Math.abs(beta0) - 0.10);
+    const overRotating = d.r * beta0 < 0;
+    const csGain = (overRotating ? 0.95 : 0.45) * (assists.counterSteer ?? 0);
+    cs = excessBeta * csGain;
+    if (driverDelta * cs < 0 && Math.abs(beta0) < 0.23) {
+      const maxOpposing = Math.max(0, Math.abs(driverDelta) * 0.35);
+      cs = Math.sign(cs) * Math.min(Math.abs(cs), maxOpposing);
+    }
+  }
+  const delta = Math.max(-c.steerMax, Math.min(c.steerMax, driverDelta + cs));
   state.steerAngle = delta;
 
-  // reverse: hold the brake at a standstill
-  if (d.gear > 0 && d.u < 0.6 && input.brake > 0.3 && input.throttle < 0.05) { d.reverseHold += frame; if (d.reverseHold > 0.35) d.gear = -1; }
+  // reverse: hold the brake at a standstill (snappy Forza-style engagement)
+  if (d.gear > 0 && d.u < 0.6 && input.brake > 0.25 && input.throttle < 0.05) { d.reverseHold += frame; if (d.reverseHold > 0.16) d.gear = -1; }
   else d.reverseHold = 0;
-  if (d.gear === -1 && input.throttle > 0.3 && d.u > -0.6) d.gear = 1;
+  if (d.gear === -1 && input.throttle > 0.2 && d.u > -0.6) d.gear = 1;
   const rev = d.gear === -1;
   const throttle = rev ? input.brake : input.throttle, brake = rev ? input.throttle : input.brake;
 
@@ -262,29 +298,36 @@ export function stepCarDynamics(
   let rpm = state.rpm, engineTorque = 0;
   const airborne = state.isAirborne;
 
-  const grip = assists.gripBoost ?? 1, yawA = assists.yawAssist ?? 0, driftA = assists.driftAngle ?? 0.6;
   const escBrake = [0, 0, 0, 0];
   for (let k = 0; k < n; k++) {
     const { u, v, r } = d;
-    // the rotation the driver is asking for: the steering's yaw rate with a little understeer, capped by what the tyres can hold
+    // the rotation the driver is asking for: realistic bicycle-model yaw target including aero downforce & grip boost
     const uR = Math.max(1, Math.abs(u));
-    const rCap = (c.mu * grip * surf.grip * G) / uR;
-    const rRef = Math.max(-rCap, Math.min(rCap, (u * Math.tan(driverDelta)) / (c.L * (1 + (u * u) / 900))));
+    const down = 0.5 * RHO * c.ClA * u * u;
+    const aeroLoad = 1 + down / (c.m * G);
+    const rCap = (c.mu * grip * surf.grip * aeroLoad * G * 1.08) / uR;
+    const rRef = Math.max(-rCap, Math.min(rCap, (u * Math.tan(driverDelta)) / (c.L * (1 + (u * u) / 4200))));
     const beta = Math.abs(u) > 3 ? Math.atan2(v, Math.abs(u)) : 0;
-    // STM: brake the outside front when it over-rotates, the inside rear when it pushes wide, and trim the power
+    // STM: sport stability control — catches true oversteer smoothly without killing trail-braking turn-in,
+    // and applies gentle inside-rear brake-vectoring when pushing wide
     escBrake.fill(0);
     let stmCut = 1;
     if (assists.stm && !airborne && u > 8) {
-      const over = Math.abs(r) > Math.abs(rRef) + 0.06 && (Math.sign(r) === Math.sign(rRef) || Math.abs(rRef) < 0.02) ? Math.abs(r) - Math.abs(rRef) : 0;
-      const slide = Math.max(0, Math.abs(beta) - 0.1);
-      const e = Math.max(over, slide * 2);
-      if (e > 0) { escBrake[r > 0 ? 1 : 0] = Math.min(0.35 * c.brakeTotal, 6000 * e); stmCut = Math.max(0.2, 1 - e * 3); }
-      else if (Math.abs(rRef) > 0.05 && Math.abs(r) < Math.abs(rRef) - 0.08) escBrake[rRef > 0 ? 2 : 3] = Math.min(0.15 * c.brakeTotal, 3000 * (Math.abs(rRef) - Math.abs(r)));
+      const overYaw = Math.abs(r) > Math.abs(rRef) + 0.08 && (Math.sign(r) === Math.sign(rRef) || Math.abs(rRef) < 0.03) ? Math.abs(r) - Math.abs(rRef) - 0.08 : 0;
+      const slideThresh = r * beta < 0 ? 0.115 : 0.18;
+      const slide = Math.max(0, Math.abs(beta) - slideThresh);
+      const e = Math.max(overYaw, slide * 2.2);
+      if (e > 0) {
+        const trailScale = Math.max(0.45, 1 - 0.50 * brake);
+        escBrake[r > 0 ? 1 : 0] = Math.min(0.34 * c.brakeTotal, 5600 * e) * trailScale;
+        stmCut = Math.max(0.22, 1 - e * 2.8);
+      } else if (Math.abs(rRef) > 0.06 && Math.abs(r) < Math.abs(rRef) - 0.07) {
+        escBrake[rRef > 0 ? 2 : 3] = Math.min(0.18 * c.brakeTotal, 3400 * (Math.abs(rRef) - Math.abs(r) - 0.07));
+      }
     }
     // loads from the suspension: the sprung body heaves, pitches and rolls on four springs, dampers and two anti-roll bars.
     // The road moves each corner; acceleration pitches and rolls the body through the CG height (less what the linkage carries
     // straight to the tyres: the roll centre and anti-dive). Each tyre carries its corner's spring + damper + bar, the unsprung weight and that direct share.
-    const down = 0.5 * RHO * c.ClA * u * u;
     const fz = [0, 0, 0, 0];
     {
       const tyreLag = 1 - Math.exp(-h / 0.012);                               // tyre and unsprung mass: the wheel follows the road in ~12 ms
@@ -403,8 +446,26 @@ export function stepCarDynamics(
       const rr = c.crr * wh.Fz * c.R * Math.sign(wh.w);
       const inertia = Iw + h * kSlope * c.R * c.R;
       let w = wh.w + (h * (T[i] - Fx * c.R - rr)) / inertia;
-      let Tb = brake * c.brakeTotal * brakeShare[i] + (input.handbrake && i >= 2 ? c.handbrakeT : 0) + escBrake[i];
-      if (assists.abs && brake > 0.05 && wh.kappa < -c.kappaP * 1.15 && Math.abs(Vx) > 2) Tb *= input.handbrake && i >= 2 ? 1 : 0.25;
+      let TbDriver = brake * c.brakeTotal * brakeShare[i];
+      const TbHand = input.handbrake && i >= 2 ? c.handbrakeT : 0;
+      let TbEsc = escBrake[i];
+      // Proportional ABS + Cornering Brake Control (CBC): holds peak braking traction straight ahead and reserves lateral grip
+      // on steering wheels when turning so trail-braking stays sharp, communicative, and lock-free even on unloaded inside tyres.
+      if (assists.abs && Math.abs(Vx) > 1.5 && !(input.handbrake && i >= 2)) {
+        const steerDemand = i < 2 ? Math.min(1, Math.abs(driverDelta) / Math.max(0.06, baseLock)) : 0;
+        const latLoad = Math.min(1, Math.max(Math.abs(wh.alpha) / c.alphaP, steerDemand * 0.6));
+        const cbcDrop = i < 2 ? (yawA > 0 ? 0.28 : 0.22) : 0.12;
+        const kTarget = c.kappaP * (0.98 - cbcDrop * latLoad);
+        const brakeSlip = -wh.kappa * Math.sign(Vx);
+        if (brake > 0.03 && brakeSlip > kTarget * 0.84) {
+          const absScale = Math.max(0, Math.min(1, 1 - (brakeSlip - kTarget * 0.84) / (kTarget * 0.34)));
+          TbDriver *= absScale;
+        }
+        if (TbEsc > 0 && brakeSlip > c.kappaP * 1.05) {
+          TbEsc *= Math.max(0, Math.min(1, 1 - (brakeSlip - c.kappaP * 1.05) / (c.kappaP * 0.35)));
+        }
+      }
+      const Tb = TbDriver + TbHand + TbEsc;
       const dwB = (h * Tb) / inertia;
       w = Math.abs(w) <= dwB ? 0 : w - Math.sign(w) * dwB;
       wh.w = w;
@@ -420,12 +481,14 @@ export function stepCarDynamics(
       Ff -= (drag * u) / sp; Fl -= (drag * v) / sp;
     }
     const ax = Ff / c.m, ay = Fl / c.m;
-    // Arcade stability: pull the yaw rate toward the driver's (loosely while they are drifting on purpose) and hold the slide under driftAngle
+    // Arcade stability: responsive turn-in tracking + smooth over-rotation damping, loosening gracefully during intentional drifts up to driftAngle
     if (yawA > 0 && !airborne && Math.abs(u) > 4) {
-      const drifting = Math.abs(beta) > 0.1 && (throttle > 0.3 || input.handbrake);
-      const follow = (input.handbrake ? 0.05 : drifting ? 0.18 : 1) * 7;
+      const drifting = Math.abs(beta) > 0.12 && (throttle > 0.3 || input.handbrake);
+      const err = r - rRef;
+      const overRot = Math.abs(r) > Math.abs(rRef) && (Math.sign(r) === Math.sign(rRef) || Math.abs(rRef) < 0.04);
+      const follow = (input.handbrake ? 0.08 : drifting ? 0.22 : overRot ? 1.15 : 0.65) * 6.5;
       const over = Math.abs(beta) > driftA ? (Math.abs(beta) - driftA) * Math.sign(beta) : 0;
-      Mz += yawA * c.Iz * (-follow * (r - rRef) + 50 * over);
+      Mz += yawA * c.Iz * (-follow * err + 50 * over);
     }
     d.r = airborne ? r * Math.exp(-0.3 * h) : r + (Mz / c.Iz) * h;
     d.u = u + (ax + r * v) * h;
@@ -553,7 +616,7 @@ export function measurePerformance(spec: CarSpec, model: DriveModelId = currentD
 export function aiAssists(model: DriveModelId): DynAssists | null {
   if (model === 'classic') return null;
   const p = DRIVE_PRESETS[model];
-  return { ...p, stm: true, counterSteer: Math.max(p.counterSteer, 0.6) };
+  return { ...p, stm: model === 'simulation', counterSteer: Math.max(p.counterSteer, 0.6) };
 }
 
 /** one AI step on its model: Classic, or the tyre model with the AI's aids */
