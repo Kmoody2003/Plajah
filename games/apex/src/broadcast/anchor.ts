@@ -266,6 +266,8 @@ interface Piping { mesh: THREE.SkinnedMesh; src: Uint32Array; off: Float32Array;
 export class RaceDayAnchor {
   /** her skin as a living skin (wrinkles, blood, pores, drawn teeth): node materials, so only on the WebGPU renderer */
   static nodeSkin = isRegionWebGpuRequested();
+  /** an expression laid over her own (the lab's expression checks); null in the game */
+  extraFace: Record<string, number> | null = null;
   readonly group = new THREE.Group();
   avatar: PlayerAvatar | null = null;
   /** her avatar is built and dressed (until then the director keeps the camera off her) */
@@ -452,6 +454,7 @@ export class RaceDayAnchor {
       cheekSquintLeft: 0.12, cheekSquintRight: 0.12, eyeSquintLeft: 0.12, eyeSquintRight: 0.12,   // her smile narrows her eyes a little (portrait)
       browInnerUp: 0.08 + 0.22 * Math.max(0, j - 0.55),
       browOuterUpLeft: 0.12 * this.talk * (0.5 + 0.5 * Math.sin(this.t * 1.7)), browOuterUpRight: 0.12 * this.talk * (0.5 + 0.5 * Math.sin(this.t * 1.7)),
+      ...this.extraFace,
     });
     // the wind in her hair: world acceleration on the hair's spring chains
     const g = gust(this.t) * this.windSpeed;
