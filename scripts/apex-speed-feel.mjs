@@ -43,7 +43,14 @@ await page.evaluate(() => { const R = window.regionViewer; R.wx.setWeather?.('cl
 await page.waitForTimeout(1500);
 await page.evaluate(() => { window.postMessage({type: 'plajah.tutorial.skip'}, '*'); window.plajahPlaythrough?.skip?.(); });
 await page.getByRole('button', {name: 'Skip'}).click({timeout: 2000}).catch(() => {});
-await page.waitForFunction(() => { const d = window.regionViewer.drive(); return d && d.lock <= 0 && (d.readyHold ?? 0) <= 0; }, null, {timeout: 300000, polling: 200});
+const went = await page.waitForFunction(() => { const d = window.regionViewer.drive(); return d && d.lock <= 0 && (d.readyHold ?? 0) <= 0; }, null, {timeout: 150000, polling: 200}).then(() => true, () => false);
+if (!went) {   // something still holds the start (a show, a briefing): note what, then open it; the measurement does not need the start sequence
+  log('start held', JSON.stringify(await page.evaluate(() => { const d = window.regionViewer.drive(); return d ? {lock: d.lock, readyHold: d.readyHold, gridCompiled: d.gridCompiled} : null; })));
+  await page.screenshot({timeout: 180000, path: path.join(out, 'start_held.jpg')}).catch(() => {});
+  await page.keyboard.press('Escape').catch(() => {}); await page.keyboard.press('Enter').catch(() => {});
+  await page.evaluate(() => { const d = window.regionViewer.drive(); if (d) { d.lock = 0; d.readyHold = 0; } });
+  await page.waitForTimeout(3000);
+}
 await page.evaluate(() => document.querySelectorAll('.pt-root').forEach((e) => { e.style.visibility = 'hidden'; }));
 // the drone fly-in has landed: the camera sits behind the car
 await page.waitForFunction(() => { const d = window.regionViewer.drive(), c = window.regionViewer.camera; return d && c.position.distanceTo(d.car.position) < 14; }, null, {timeout: 300000, polling: 500});
