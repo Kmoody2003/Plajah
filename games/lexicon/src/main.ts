@@ -6,7 +6,19 @@
 // Adventure kit: lock-on, follow camera, dialogue, instrument (playkit/adventure); challenges (playkit/learning).
 import * as THREE from 'three/webgpu';
 import { PlaykitEngine } from '../../../playkit/core/engine';
-import { classifySiliconProfile, computeBudgetedPixelRatio, detectMobileBrowserClient, installMobileViewportStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
+import {
+  applyMobilePerfMode,
+  bindFullscreenButton,
+  classifySiliconProfile,
+  computeBudgetedPixelRatio,
+  cycleMobilePerfMode,
+  detectMobileBrowserClient,
+  getMobilePerfMode,
+  installMobileViewportStandard,
+  MOBILE_PERF_LABELS,
+  readInjectedAndroidHardware,
+  type MobilePerfMode,
+} from '../../../playkit/platform/mobileStandard';
 import { createPlaykitPostPipeline, type PlaykitPostHandle } from '../../../playkit/render/unifiedPost';
 import { createManuscriptLook, type ErasureZone } from '../../../playkit/render/manuscriptLook';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
@@ -48,7 +60,7 @@ const canvas = $<HTMLCanvasElement>('c');
 // WebGPU (WebGL2 fallback) + the playkit post pipeline with the manuscript stage (docs/lexicon-visual-identity.md §8)
 const QS = new URLSearchParams(location.search);
 const mobileClient = detectMobileBrowserClient();
-const lexSilicon = classifySiliconProfile({
+const rawLexSilicon = classifySiliconProfile({
   isMobile: mobileClient.isMobile,
   isTv: mobileClient.isTv,
   isAndroidApp: mobileClient.isAndroidApp,
@@ -56,13 +68,19 @@ const lexSilicon = classifySiliconProfile({
   deviceMemoryGb: typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined,
   androidHw: readInjectedAndroidHardware(),
 });
+let activeMobilePerf: MobilePerfMode = getMobilePerfMode();
+let lexSilicon = applyMobilePerfMode(rawLexSilicon, activeMobilePerf);
 installMobileViewportStandard({ gameId: 'lexicon', lockLandscapeInApp: true });
 const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance', forceWebGL: QS.has('webgl') });
-renderer.setPixelRatio(
-  mobileClient.isMobile
+const applyLexPixelBudget = () => {
+  const pr = (mobileClient.isMobile || activeMobilePerf !== 'auto')
     ? computeBudgetedPixelRatio(innerWidth, innerHeight, devicePixelRatio, lexSilicon.gpu.maxRenderPixels, lexSilicon.gpu.maxPixelRatio)
-    : Math.min(devicePixelRatio, 1.5),
-);
+    : Math.min(devicePixelRatio, 1.5);
+  renderer.setPixelRatio(pr);
+  renderer.shadowMap.enabled = activeMobilePerf !== 'performance';
+  post?.setInternalScale(lexSilicon.gpu.internalScaleStart);
+};
+applyLexPixelBudget();
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -87,7 +105,12 @@ const stars = (() => {
   const s = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0, fog: false }));
   scene.add(s); return s;
 })();
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+addEventListener('resize', () => {
+  applyLexPixelBudget();
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
 
 const DEBUG = import.meta.env.DEV || new URLSearchParams(location.search).has('lexdebug');
 const project = lexiconProject();
@@ -1630,7 +1653,30 @@ $('ciOpen').onclick = () => {
 };
 $('ciClose').onclick = closePanel;
 let pauseSel = 0;
-const pauseButtons = () => [$('pResume'), $('pSave'), $('pDiff'), $('pSkipTrack'), $('pHow'), $('pPadStyle'), $('pSkipIntro'), $('pExit')];
+const pauseButtons = () => [$('pResume'), $('pFull'), $('pPerf'), $('pSave'), $('pDiff'), $('pSkipTrack'), $('pHow'), $('pPadStyle'), $('pSkipIntro'), $('pExit')];
+const syncLexPerfLabel = () => {
+  const el = document.getElementById('pPerf');
+  if (el) el.textContent = `Mobile Tune: ${MOBILE_PERF_LABELS[activeMobilePerf]}`;
+};
+syncLexPerfLabel();
+bindFullscreenButton(document.getElementById('titleFullBtn'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: true });
+bindFullscreenButton(document.getElementById('pFull'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: true });
+bindFullscreenButton(document.getElementById('touchFullBtn'), { enterLabel: '⛶ FS', exitLabel: '✕ FS', lockLandscape: true });
+document.getElementById('touchPauseBtn')?.addEventListener('click', () => {
+  if (mode === 'play') {
+    mode = 'pause';
+    engine.paused = true;
+    show('pause', true);
+    updatePauseFocus();
+  }
+});
+document.getElementById('pPerf')?.addEventListener('click', () => {
+  activeMobilePerf = cycleMobilePerfMode(activeMobilePerf);
+  lexSilicon = applyMobilePerfMode(rawLexSilicon, activeMobilePerf);
+  applyLexPixelBudget();
+  syncLexPerfLabel();
+  toast('Mobile Performance', MOBILE_PERF_LABELS[activeMobilePerf]);
+});
 function updatePauseFocus() {
   const btns = pauseButtons();
   pauseSel = ((pauseSel % btns.length) + btns.length) % btns.length;
@@ -2416,6 +2462,7 @@ async function boot() {
     playPlaylist(playlistForRegion(project.assets, activeSetPiece?.kind ?? lvl.id), activeSetPiece?.kind ?? lvl.id, 1.8);
     ensureMusicPlaying();
     $('title').style.display = 'none'; mode = 'play'; canvas.focus();
+    document.getElementById('touchTopBar')?.classList.add('on');
     updateCoach();
   };
   $('startBtn').onclick = () => begin(false);

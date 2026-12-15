@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  applyMobilePerfMode,
   classifySiliconProfile,
   computeBudgetedPixelRatio,
   detectXboxBrowser,
+  getMobilePerfMode,
+  isGameFullscreen,
   ThermalFrameGovernor,
   thermalLevelToPressure,
 } from '../playkit/platform/mobileStandard';
@@ -214,4 +217,56 @@ test('Edge on Xbox: detection from the UA and ?xbox=, console budgets instead of
   assert.deepEqual([pickTier({ ...base, xbox: 'series-x' }).quality, pickTier({ ...base, xbox: 'series-x' }).frameTargetMs], ['medium', 16.7]);
   assert.deepEqual([pickTier({ ...base, xbox: 'one' }).quality, pickTier({ ...base, xbox: 'one' }).frameTargetMs], ['low', 33.3]);
   assert.equal(pickTier({ ...base, xbox: 'series-s', q: 'high' }).quality, 'high');
+});
+
+test('applyMobilePerfMode tunes mobile silicon profiles cleanly across auto / performance / balanced / quality', () => {
+  const flagship = classifySiliconProfile({
+    gpuString: 'Qualcomm Adreno (TM) 750',
+    isMobile: true,
+    isAndroidApp: true,
+    hasWebGpu: true,
+    deviceMemoryGb: 12,
+  });
+
+  // auto leaves profile untouched
+  assert.equal(applyMobilePerfMode(flagship, 'auto'), flagship);
+
+  // performance mode clamps pixels, DPR, shadow map, stride, vegetation, and sustained thermal budget
+  const perf = applyMobilePerfMode(flagship, 'performance');
+  assert.equal(perf.perfTier, 'low');
+  assert.equal(perf.gpu.tbdrPostMode, 'direct');
+  assert.equal(perf.gpu.leanShaders, true);
+  assert.ok(perf.gpu.maxPixelRatio <= 1.0, 'performance caps DPR <= 1.0 on phone');
+  assert.ok(perf.gpu.maxRenderPixels <= 860_000, 'performance caps pixel budget for cool 60 FPS');
+  assert.ok(perf.gpu.shadowStride >= 3, 'performance throttles shadow updates');
+  assert.ok(perf.thermal.sustainedGpuBudgetMs <= 11.8, 'performance tightens thermal budget');
+  assert.ok(perf.memory.grassQuality <= 0.25, 'performance trims mobile grass density');
+
+  // balanced mode holds crisp 60 FPS middle ground
+  const bal = applyMobilePerfMode(flagship, 'balanced');
+  assert.equal(bal.qualityTier, 'medium');
+  assert.ok(bal.gpu.maxRenderPixels > perf.gpu.maxRenderPixels && bal.gpu.maxRenderPixels <= 1_250_000);
+  assert.equal(bal.gpu.tbdrPostMode, 'single-pass-lut');
+
+  // quality mode unlocks higher mobile resolution and full post while remaining thermal-governed
+  const qual = applyMobilePerfMode(flagship, 'quality');
+  assert.equal(qual.gpu.tbdrPostMode, 'full');
+  assert.equal(qual.gpu.shadowStride, 1);
+  assert.ok(qual.gpu.maxRenderPixels >= 2_100_000);
+  assert.equal(qual.gpu.allowNormalMaps, true);
+
+  // URL parameter parsing & governor hot-swap
+  assert.equal(getMobilePerfMode('?mperf=performance'), 'performance');
+  assert.equal(getMobilePerfMode('?mperf=battery'), 'performance');
+  assert.equal(getMobilePerfMode('?mperf=balanced'), 'balanced');
+  assert.equal(getMobilePerfMode('?mperf=quality'), 'quality');
+  assert.equal(getMobilePerfMode(''), 'auto');
+
+  const gov = new ThermalFrameGovernor(flagship);
+  gov.setProfile(perf, true);
+  assert.equal(gov.profile, perf);
+  assert.equal(gov.scale, perf.gpu.internalScaleStart);
+
+  // Fullscreen helper safely returns false in headless Node environment
+  assert.equal(isGameFullscreen(), false);
 });

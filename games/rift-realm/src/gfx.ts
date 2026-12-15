@@ -14,7 +14,14 @@
 import * as THREE from 'three/webgpu';
 import type { Tier } from './shrine';
 import { simplifyIndex } from './batching';
-import { classifySiliconProfile, detectXboxBrowser, installXboxBrowserStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
+import {
+  applyMobilePerfMode,
+  classifySiliconProfile,
+  detectXboxBrowser,
+  getMobilePerfMode,
+  installXboxBrowserStandard,
+  readInjectedAndroidHardware,
+} from '../../../playkit/platform/mobileStandard';
 
 export type GfxProfile = 'low' | 'intel' | 'high';
 
@@ -55,7 +62,7 @@ export function pickGfx(adapter: { vendor?: string; architecture?: string; descr
   const qs = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
   const target = Number(qs.get('fps')) || 60;
   installXboxBrowserStandard();   // html.tv/.xbox + controller to the Gamepad API (no-op off Xbox)
-  const silicon = classifySiliconProfile({
+  const rawSilicon = classifySiliconProfile({
     gpuString: `${adapter.description ?? ''} ${adapter.vendor ?? ''} ${adapter.architecture ?? ''}`.trim(),
     vendor: adapter.vendor,
     architecture: adapter.architecture,
@@ -64,10 +71,12 @@ export function pickGfx(adapter: { vendor?: string; architecture?: string; descr
     deviceMemoryGb: typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory : undefined,
     androidHw: readInjectedAndroidHardware(),
   });
+  const mperf = getMobilePerfMode();
+  const silicon = applyMobilePerfMode(rawSilicon, mperf);
 
   if (mobile && forced !== 'high') {
     const mobilePr = cappedPixelRatio(w, h, rawDpr, silicon.gpu.maxRenderPixels, silicon.gpu.maxPixelRatio);
-    const isLow = forced === 'low' || silicon.perfTier === 'low';
+    const isLow = forced === 'low' || mperf === 'performance' || silicon.perfTier === 'low';
     return {
       profile: isLow ? 'low' : 'intel',
       tier: 'low',

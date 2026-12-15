@@ -773,7 +773,13 @@ export async function probeMobileRuntimeAsync(opts?: {
   if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ad = await (navigator as any).gpu?.requestAdapter?.({ powerPreference: 'high-performance' });
+      const req = (navigator as any).gpu?.requestAdapter?.({ powerPreference: 'high-performance' });
+      const ad = req
+        ? await Promise.race([
+            req,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+          ])
+        : null;
       if (ad) {
         hasWebGpu = true;
         const info = ad.info as { description?: string; vendor?: string; architecture?: string; device?: string } | undefined;
@@ -802,7 +808,7 @@ export async function probeMobileRuntimeAsync(opts?: {
   }
 
   const navAny = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined;
-  const profile = classifySiliconProfile({
+  const baseProfile = classifySiliconProfile({
     gpuString: gpuStr,
     vendor,
     architecture,
@@ -815,15 +821,21 @@ export async function probeMobileRuntimeAsync(opts?: {
     deviceMemoryGb: navAny?.deviceMemory,
     androidHw,
   });
+  const profile = applyMobilePerfMode(baseProfile, getMobilePerfMode());
 
   const npu = new PlaykitNpuRuntime();
   if (opts?.initNpu !== false) {
-    profile.npu = await npu.init({
-      hasHexagonNpu: profile.npu.hexagonDetected,
-      nnapiAvailable: profile.npu.nnapiAvailable,
-      hasWebGpu: profile.gpu.hasWebGpu,
-      socLabel: profile.npu.socLabel,
-    });
+    try {
+      profile.npu = await Promise.race([
+        npu.init({
+          hasHexagonNpu: profile.npu.hexagonDetected,
+          nnapiAvailable: profile.npu.nnapiAvailable,
+          hasWebGpu: profile.gpu.hasWebGpu,
+          socLabel: profile.npu.socLabel,
+        }),
+        new Promise<NpuCapabilities>((resolve) => setTimeout(() => resolve(profile.npu), 1500)),
+      ]);
+    } catch { /* keep deterministic SIMD fallback */ }
   }
   return { profile, npu };
 }
@@ -849,13 +861,24 @@ export class ThermalFrameGovernor {
   private readonly thermalListeners = new Set<(level: ThermalLevel, headroom: number) => void>();
 
   constructor(
-    readonly profile: MobileFirstProfile,
+    public profile: MobileFirstProfile,
     private readonly npu?: PlaykitNpuRuntime,
   ) {
     this.scale = profile.gpu.internalScaleStart;
     this.thermalStatus = profile.thermal.initialStatus;
     this.thermalHeadroom = profile.thermal.initialHeadroom;
     this.history.fill(profile.thermal.sustainedGpuBudgetMs);
+  }
+
+  /** Hot-swap the active silicon/performance profile (e.g. when the user toggles Mobile Performance Tune). */
+  setProfile(nextProfile: MobileFirstProfile, resetScale = true): void {
+    this.profile = nextProfile;
+    if (resetScale) {
+      this.scale = nextProfile.gpu.internalScaleStart;
+    } else {
+      this.scale = Math.max(nextProfile.gpu.internalScaleMin, Math.min(nextProfile.gpu.internalScaleMax, this.scale));
+    }
+    this.history.fill(nextProfile.thermal.sustainedGpuBudgetMs);
   }
 
   onMemoryPressure(cb: (severity: 'moderate' | 'critical') => void): () => void {
@@ -1032,6 +1055,19 @@ export const PlajahAndroidRuntimeBridge = {
     try { await plugin.leaveGameSession(); } catch { /* ignore */ }
   },
 
+  async setImmersive(immersive: boolean, lockLandscape?: boolean): Promise<boolean> {
+    const plugin = getCapacitorPlugin('PlajahGameRuntime');
+    if (!plugin?.setImmersive) return false;
+    try {
+      const payload: { immersive: boolean; lockLandscape?: boolean } = { immersive };
+      if (typeof lockLandscape === 'boolean') payload.lockLandscape = lockLandscape;
+      await plugin.setImmersive(payload);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
   hapticPulse(kind: 'light' | 'medium' | 'heavy' | 'impact' = 'light'): void {
     const plugin = getCapacitorPlugin('PlajahGameRuntime');
     if (plugin?.hapticPulse) {
@@ -1080,8 +1116,358 @@ export const PlajahAndroidRuntimeBridge = {
   },
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Shared Mobile Performance Tune (Auto / Performance / Balanced / Quality)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type MobilePerfMode = 'auto' | 'performance' | 'balanced' | 'quality';
+
+export const MOBILE_PERF_MODES: readonly MobilePerfMode[] = ['auto', 'performance', 'balanced', 'quality'];
+
+export const MOBILE_PERF_LABELS: Record<MobilePerfMode, string> = {
+  auto: 'Auto (Silicon)',
+  performance: 'Performance (Max FPS & Cool)',
+  balanced: 'Balanced (60 FPS)',
+  quality: 'Quality (High Detail)',
+};
+
+const MOBILE_PERF_STORAGE_KEY = 'plajah.mobilePerf';
+
+function parseMobilePerfMode(raw: string | null | undefined): MobilePerfMode | null {
+  if (!raw) return null;
+  const v = raw.trim().toLowerCase();
+  if (v === 'auto' || v === 'performance' || v === 'balanced' || v === 'quality') return v;
+  if (v === 'perf' || v === 'battery' || v === 'low' || v === 'fast') return 'performance';
+  if (v === 'med' || v === 'medium') return 'balanced';
+  if (v === 'high' || v === 'ultra') return 'quality';
+  return null;
+}
+
+export function getMobilePerfMode(search?: string): MobilePerfMode {
+  try {
+    const qs = new URLSearchParams(search ?? (typeof location !== 'undefined' ? location.search : ''));
+    const fromUrl = parseMobilePerfMode(qs.get('mperf'));
+    if (fromUrl) return fromUrl;
+  } catch { /* ignore */ }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = parseMobilePerfMode(localStorage.getItem(MOBILE_PERF_STORAGE_KEY));
+      if (saved) return saved;
+    }
+  } catch { /* private mode */ }
+  return 'auto';
+}
+
+export function setMobilePerfMode(mode: MobilePerfMode): MobilePerfMode {
+  const valid = parseMobilePerfMode(mode) ?? 'auto';
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(MOBILE_PERF_STORAGE_KEY, valid);
+    }
+  } catch { /* private mode */ }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('plajah:mobile-perf-change', { detail: { mode: valid } }));
+  }
+  return valid;
+}
+
+export function cycleMobilePerfMode(current: MobilePerfMode = getMobilePerfMode()): MobilePerfMode {
+  const idx = MOBILE_PERF_MODES.indexOf(current);
+  const next = MOBILE_PERF_MODES[(idx + 1) % MOBILE_PERF_MODES.length];
+  return setMobilePerfMode(next);
+}
+
 /**
- * Installs Plajah's First-Class Mobile Browser Viewport, Safe-Area, Thermal & Memory Lifecycle hooks.
+ * Applies the player's Mobile / Phone Performance Tune preset on top of a silicon-detected
+ * `MobileFirstProfile` without mutating the base profile.
+ *
+ * - `auto`: leaves the silicon-detected budgets untouched.
+ * - `performance`: locks phones & mobile browsers to cool 60 FPS (lower pixel cap, direct TBDR post,
+ *   lean shaders, stride-3 shadows, lighter vegetation/traffic, tighter sustained GPU budget).
+ * - `balanced`: mobile 60 FPS sweet spot (crisp dynamic res, single-pass post, shadow stride 2).
+ * - `quality`: raises flagship mobile resolution, shadow clarity, and detail while preserving thermal safety.
+ */
+export function applyMobilePerfMode(profile: MobileFirstProfile, mode: MobilePerfMode = 'auto'): MobileFirstProfile {
+  if (mode === 'auto') return profile;
+  const mobile = profile.isMobile;
+
+  if (mode === 'performance') {
+    return {
+      ...profile,
+      perfTier: mobile ? 'low' : profile.perfTier === 'high' ? 'mid' : 'low',
+      qualityTier: 'low',
+      gpu: {
+        ...profile.gpu,
+        maxPixelRatio: Math.min(profile.gpu.maxPixelRatio, mobile ? 1.0 : 1.25),
+        maxRenderPixels: Math.min(profile.gpu.maxRenderPixels, mobile ? 860_000 : 1_650_000),
+        internalScaleMin: Math.min(profile.gpu.internalScaleMin, 0.50),
+        internalScaleStart: Math.min(profile.gpu.internalScaleStart, mobile ? 0.68 : 0.78),
+        internalScaleMax: Math.min(profile.gpu.internalScaleMax, mobile ? 0.84 : 0.94),
+        shadowMapSize: Math.min(profile.gpu.shadowMapSize || 512, mobile ? 512 : 1024),
+        shadowCascades: 1,
+        shadowStride: Math.max(profile.gpu.shadowStride, mobile ? 3 : 2),
+        maxAnisotropy: Math.min(profile.gpu.maxAnisotropy, 2),
+        tbdrPostMode: 'direct',
+        leanShaders: true,
+        allowNormalMaps: !mobile && profile.gpu.allowNormalMaps,
+      },
+      memory: {
+        ...profile.memory,
+        maxParkedCars: Math.max(6, Math.round(profile.memory.maxParkedCars * 0.55)),
+        maxTrafficCars: Math.max(4, Math.round(profile.memory.maxTrafficCars * 0.6)),
+        vegetationQuality: Math.min(profile.memory.vegetationQuality, mobile ? 0.45 : 0.65),
+        treeQuality: Math.min(profile.memory.treeQuality, mobile ? 0.45 : 0.65),
+        grassQuality: Math.min(profile.memory.grassQuality, mobile ? 0.25 : 0.5),
+      },
+      thermal: {
+        ...profile.thermal,
+        targetFps: 60,
+        targetFrameMs: 16.7,
+        sustainedGpuBudgetMs: Math.min(profile.thermal.sustainedGpuBudgetMs, 11.8),
+      },
+    };
+  }
+
+  if (mode === 'balanced') {
+    return {
+      ...profile,
+      perfTier: mobile ? (profile.perfTier === 'low' ? 'low' : 'mid') : profile.perfTier === 'high' ? 'mid' : profile.perfTier,
+      qualityTier: 'medium',
+      gpu: {
+        ...profile.gpu,
+        maxPixelRatio: Math.min(profile.gpu.maxPixelRatio, mobile ? 1.25 : 1.5),
+        maxRenderPixels: Math.min(profile.gpu.maxRenderPixels, mobile ? 1_250_000 : 2_400_000),
+        internalScaleMin: Math.min(profile.gpu.internalScaleMin, 0.56),
+        internalScaleStart: Math.min(profile.gpu.internalScaleStart, mobile ? 0.78 : 0.88),
+        internalScaleMax: Math.min(profile.gpu.internalScaleMax, mobile ? 0.95 : 1.0),
+        shadowMapSize: mobile ? Math.min(Math.max(profile.gpu.shadowMapSize, 768), 1024) : Math.min(profile.gpu.shadowMapSize, 2048),
+        shadowCascades: mobile ? 1 : Math.min(profile.gpu.shadowCascades, 2),
+        shadowStride: Math.max(profile.gpu.shadowStride, mobile ? 2 : 1),
+        maxAnisotropy: Math.min(profile.gpu.maxAnisotropy, 4),
+        tbdrPostMode: mobile ? 'single-pass-lut' : profile.gpu.tbdrPostMode,
+        leanShaders: mobile ? profile.perfTier === 'low' : false,
+      },
+      memory: {
+        ...profile.memory,
+        vegetationQuality: Math.min(profile.memory.vegetationQuality, mobile ? 0.72 : 0.85),
+        treeQuality: Math.min(profile.memory.treeQuality, mobile ? 0.75 : 0.85),
+        grassQuality: Math.min(profile.memory.grassQuality, mobile ? 0.55 : 0.75),
+      },
+      thermal: {
+        ...profile.thermal,
+        targetFps: 60,
+        targetFrameMs: 16.7,
+        sustainedGpuBudgetMs: Math.min(profile.thermal.sustainedGpuBudgetMs, 13.4),
+      },
+    };
+  }
+
+  // mode === 'quality'
+  return {
+    ...profile,
+    perfTier: mobile ? (profile.perfTier === 'low' ? 'mid' : profile.perfTier) : 'high',
+    qualityTier: mobile ? 'high' : profile.qualityTier === 'ultra' ? 'ultra' : 'high',
+    gpu: {
+      ...profile.gpu,
+      maxPixelRatio: Math.max(profile.gpu.maxPixelRatio, mobile ? 1.65 : 2.0),
+      maxRenderPixels: Math.max(profile.gpu.maxRenderPixels, mobile ? 2_100_000 : 4_200_000),
+      internalScaleMin: Math.max(profile.gpu.internalScaleMin, mobile ? 0.68 : 0.78),
+      internalScaleStart: Math.max(profile.gpu.internalScaleStart, mobile ? 0.90 : 1.0),
+      internalScaleMax: 1.0,
+      shadowMapSize: Math.max(profile.gpu.shadowMapSize, mobile ? 1536 : 2048),
+      shadowCascades: Math.max(profile.gpu.shadowCascades, mobile ? 2 : 3),
+      shadowStride: 1,
+      maxAnisotropy: Math.max(profile.gpu.maxAnisotropy, 8),
+      tbdrPostMode: 'full',
+      leanShaders: false,
+      allowNormalMaps: true,
+      allowV4Buildings: true,
+    },
+    memory: {
+      ...profile.memory,
+      vegetationQuality: Math.max(profile.memory.vegetationQuality, mobile ? 0.9 : 1.0),
+      treeQuality: Math.max(profile.memory.treeQuality, mobile ? 0.9 : 1.0),
+      grassQuality: Math.max(profile.memory.grassQuality, mobile ? 0.8 : 1.0),
+    },
+    thermal: {
+      ...profile.thermal,
+      sustainedGpuBudgetMs: Math.max(profile.thermal.sustainedGpuBudgetMs, 14.4),
+    },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Unified Game Fullscreen & Android Immersive Controller (Browser + Iframe + APK)
+// ─────────────────────────────────────────────────────────────────────────────
+
+let _virtualFullscreen = false;
+let _parentFullscreen: boolean | null = null;
+let _fsListenersWired = false;
+const _fsCallbacks = new Set<(active: boolean) => void>();
+
+function nativeFullscreenElement(): Element | null {
+  if (typeof document === 'undefined') return null;
+  const d = document as Document & { webkitFullscreenElement?: Element | null };
+  return d.fullscreenElement ?? d.webkitFullscreenElement ?? null;
+}
+
+function notifyFullscreenListeners(): void {
+  const active = isGameFullscreen();
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.toggle('plajah-fullscreen', active);
+    document.documentElement.dataset.plajahFullscreen = active ? '1' : '0';
+  }
+  for (const cb of _fsCallbacks) {
+    try { cb(active); } catch { /* ignore */ }
+  }
+}
+
+function ensureFullscreenListeners(): void {
+  if (_fsListenersWired || typeof window === 'undefined' || typeof document === 'undefined') return;
+  _fsListenersWired = true;
+  document.addEventListener('fullscreenchange', notifyFullscreenListeners);
+  document.addEventListener('webkitfullscreenchange', notifyFullscreenListeners);
+  window.addEventListener('message', (e: MessageEvent) => {
+    const d = e.data as { type?: string; active?: boolean } | null;
+    if (d?.type === 'plajah.fullscreen.state' && typeof d.active === 'boolean') {
+      _parentFullscreen = d.active;
+      notifyFullscreenListeners();
+    }
+  });
+}
+
+/** True when the game is in native browser fullscreen, host-frame fullscreen, Android immersive, or mobile fallback fullscreen. */
+export function isGameFullscreen(): boolean {
+  if (nativeFullscreenElement()) return true;
+  if (_parentFullscreen !== null) return _parentFullscreen;
+  return _virtualFullscreen;
+}
+
+export function onGameFullscreenChange(cb: (active: boolean) => void): () => void {
+  ensureFullscreenListeners();
+  _fsCallbacks.add(cb);
+  return () => _fsCallbacks.delete(cb);
+}
+
+/**
+ * Enters or exits fullscreen cleanly across:
+ *   1. Native Android Capacitor app (`PlajahGameRuntime.setImmersive`)
+ *   2. Standard & Mobile Browsers (`requestFullscreen({ navigationUI: 'hide' })` + webkit fallback)
+ *   3. Plajah host iframes (`plajah.fullscreen.toggle` parent bridge so the whole host frame goes fullscreen)
+ *   4. iOS Safari fallback (hides browser chrome via scroll + `html.plajah-fullscreen` class)
+ */
+export async function setGameFullscreen(want: boolean, opts?: { lockLandscape?: boolean }): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  ensureFullscreenListeners();
+  const client = detectMobileBrowserClient();
+
+  // 1. Android Capacitor native immersive mode
+  if (client.isAndroidApp) {
+    const ok = await PlajahAndroidRuntimeBridge.setImmersive(want, opts?.lockLandscape);
+    if (ok) {
+      _virtualFullscreen = want;
+      notifyFullscreenListeners();
+      return want;
+    }
+  }
+
+  // 2. Embedded inside a same-origin Plajah host frame: ask the parent frame to fullscreen the whole game container
+  if (window.parent !== window) {
+    try {
+      window.parent.postMessage({ type: 'plajah.fullscreen.set', want, lockLandscape: Boolean(opts?.lockLandscape) }, window.location.origin);
+    } catch { /* cross-origin parent */ }
+  }
+
+  // 3. Native Fullscreen API (desktop & Android Chrome / Edge / Firefox / Samsung Internet)
+  const doc = document as Document & {
+    webkitExitFullscreen?: () => Promise<void> | void;
+    webkitFullscreenEnabled?: boolean;
+  };
+  const root = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+
+  try {
+    if (want) {
+      if (typeof root.requestFullscreen === 'function') {
+        await root.requestFullscreen({ navigationUI: 'hide' });
+        if (opts?.lockLandscape) {
+          try { await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> })?.lock?.('landscape'); } catch { /* optional */ }
+        }
+        _virtualFullscreen = true;
+        notifyFullscreenListeners();
+        return true;
+      }
+      if (typeof root.webkitRequestFullscreen === 'function') {
+        await Promise.resolve(root.webkitRequestFullscreen());
+        _virtualFullscreen = true;
+        notifyFullscreenListeners();
+        return true;
+      }
+    } else {
+      if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') {
+        await doc.exitFullscreen();
+      } else if (nativeFullscreenElement() && typeof doc.webkitExitFullscreen === 'function') {
+        await Promise.resolve(doc.webkitExitFullscreen());
+      }
+      try { (screen.orientation as ScreenOrientation & { unlock?: () => void })?.unlock?.(); } catch { /* optional */ }
+      _virtualFullscreen = false;
+      notifyFullscreenListeners();
+      return false;
+    }
+  } catch {
+    // Fall through to parent-frame or iOS Safari mobile chrome-hide fallback
+  }
+
+  // 4. iOS Safari / restricted iframe fallback: collapse mobile address bar and toggle fullscreen state cleanly
+  _virtualFullscreen = want;
+  if (want) {
+    try { window.scrollTo(0, 1); } catch { /* ignore */ }
+  }
+  notifyFullscreenListeners();
+  return isGameFullscreen();
+}
+
+export async function toggleGameFullscreen(opts?: { lockLandscape?: boolean }): Promise<boolean> {
+  return setGameFullscreen(!isGameFullscreen(), opts);
+}
+
+/**
+ * Wires any menu/HUD button to toggle fullscreen and stay synced with fullscreen state changes.
+ * Returns a cleanup function.
+ */
+export function bindFullscreenButton(
+  btn: HTMLElement | null,
+  opts?: { enterLabel?: string; exitLabel?: string; lockLandscape?: boolean; onAfterToggle?: (active: boolean) => void },
+): () => void {
+  if (!btn) return () => undefined;
+  const enterLabel = opts?.enterLabel ?? '⛶ FULL SCREEN';
+  const exitLabel = opts?.exitLabel ?? '✕ EXIT FULL SCREEN';
+  const sync = (active = isGameFullscreen()): void => {
+    btn.textContent = active ? exitLabel : enterLabel;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.classList.toggle('is-fullscreen', active);
+  };
+  const onClick = (e: Event): void => {
+    e.preventDefault();
+    PlajahAndroidRuntimeBridge.hapticPulse('light');
+    void toggleGameFullscreen({ lockLandscape: opts?.lockLandscape }).then((active) => {
+      sync(active);
+      opts?.onAfterToggle?.(active);
+    });
+  };
+  btn.addEventListener('click', onClick);
+  const off = onGameFullscreenChange((active) => sync(active));
+  sync();
+  return () => {
+    btn.removeEventListener('click', onClick);
+    off();
+  };
+}
+
+/**
+ * Installs Plajah's First-Class Mobile Browser Viewport, Safe-Area, Touch Menu Hygiene,
+ * Fullscreen Sync, Thermal & Memory Lifecycle hooks.
  * Call once at boot in every Plajah game (browser and APK alike).
  */
 export function installMobileViewportStandard(opts?: {
@@ -1090,6 +1476,7 @@ export function installMobileViewportStandard(opts?: {
   lockLandscapeInApp?: boolean;
 }): () => void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return () => undefined;
+  ensureFullscreenListeners();
 
   // 1. Ensure edge-to-edge safe-area viewport without accidental double-tap / pinch zoom
   let vp = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
@@ -1102,7 +1489,7 @@ export function installMobileViewportStandard(opts?: {
     vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
   }
 
-  // 2. Inject non-intrusive mobile-first CSS hygiene once
+  // 2. Inject non-intrusive mobile-first & touch-menu CSS hygiene once
   if (!document.getElementById('plajah-mobile-standard-css')) {
     const st = document.createElement('style');
     st.id = 'plajah-mobile-standard-css';
@@ -1116,22 +1503,59 @@ export function installMobileViewportStandard(opts?: {
       html, body {
         overscroll-behavior: none;
         -webkit-tap-highlight-color: transparent;
+        height: 100%;
       }
       canvas {
         touch-action: none;
         -webkit-user-select: none;
         user-select: none;
       }
+      button, a, select, input, summary, [role="button"] {
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html.plajah-touch button,
+      html.plajah-touch select,
+      html.plajah-touch [role="button"] {
+        min-height: 40px;
+      }
+      html.plajah-touch input[type="range"] {
+        min-height: 36px;
+        touch-action: pan-x;
+      }
+      html.plajah-touch input[type="checkbox"] {
+        min-width: 22px;
+        min-height: 22px;
+      }
     `;
     document.head.appendChild(st);
   }
 
   const client = detectMobileBrowserClient();
-  document.documentElement.dataset.plajahMobile = client.isMobile ? '1' : '0';
-  document.documentElement.dataset.plajahAndroidApp = client.isAndroidApp ? '1' : '0';
+  const rootEl = document.documentElement;
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  rootEl.dataset.plajahMobile = client.isMobile ? '1' : '0';
+  rootEl.dataset.plajahAndroidApp = client.isAndroidApp ? '1' : '0';
+  rootEl.classList.toggle('plajah-mobile', client.isMobile);
+  rootEl.classList.toggle('plajah-android-app', client.isAndroidApp);
+  if (client.isMobile || coarse) rootEl.classList.add('plajah-touch');
+
+  const syncViewportClass = (): void => {
+    const landscapePhone = window.innerHeight <= 520 && window.innerWidth > window.innerHeight;
+    rootEl.classList.toggle('plajah-landscape-phone', landscapePhone);
+  };
+  syncViewportClass();
+  window.addEventListener('resize', syncViewportClass, { passive: true });
+  window.addEventListener('orientationchange', syncViewportClass, { passive: true });
+
+  const onFirstPointer = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') rootEl.classList.add('plajah-touch');
+  };
+  window.addEventListener('pointerdown', onFirstPointer, { passive: true });
+
   if (client.xbox) {
     installXboxBrowserStandard(client.xbox);
-    document.documentElement.dataset.plajahXbox = client.xbox;
+    rootEl.dataset.plajahXbox = client.xbox;
   }
 
   // 3. Wire Android native thermal & memory-pressure events into the shared governor
@@ -1153,6 +1577,8 @@ export function installMobileViewportStandard(opts?: {
   document.addEventListener('visibilitychange', onVis);
 
   if (client.isAndroidApp && opts?.gameId) {
+    _virtualFullscreen = true;
+    notifyFullscreenListeners();
     void PlajahAndroidRuntimeBridge.enterGameSession({
       gameId: opts.gameId,
       targetFps: 60,
@@ -1162,6 +1588,9 @@ export function installMobileViewportStandard(opts?: {
   }
 
   return () => {
+    window.removeEventListener('resize', syncViewportClass);
+    window.removeEventListener('orientationchange', syncViewportClass);
+    window.removeEventListener('pointerdown', onFirstPointer);
     window.removeEventListener('plajah:thermal-change', onThermal);
     window.removeEventListener('plajah:memory-pressure', onMem);
     document.removeEventListener('visibilitychange', onVis);

@@ -42,7 +42,17 @@ import { buildGrass } from './grass';
 import { wind, DynWorld, type DynOpts } from './physics';
 import { gustUniform } from './foliage';
 import { moatUniforms, addMoatRipple } from './materials';
-import { classifySiliconProfile, installMobileViewportStandard, readInjectedAndroidHardware } from '../../../playkit/platform/mobileStandard';
+import {
+  applyMobilePerfMode,
+  bindFullscreenButton,
+  classifySiliconProfile,
+  cycleMobilePerfMode,
+  getMobilePerfMode,
+  installMobileViewportStandard,
+  MOBILE_PERF_LABELS,
+  readInjectedAndroidHardware,
+  type MobilePerfMode,
+} from '../../../playkit/platform/mobileStandard';
 
 const params = new URLSearchParams(location.search);
 // ── Loading screen (index.html #menuLoad): a phase line plus a bar fed by every three.js loader ──
@@ -92,7 +102,8 @@ const isMobile = inAndroidApp || /Android|iPhone|iPad|iPod|Mobile/i.test(navigat
   || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
   || (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches);
 const androidHw = readInjectedAndroidHardware();
-const siliconProfile = classifySiliconProfile({
+let activeMobilePerf: MobilePerfMode = getMobilePerfMode();
+const rawSiliconProfile = classifySiliconProfile({
   gpuString: `${adapterInfo?.vendor ?? ''} ${adapterInfo?.architecture ?? ''}`.trim(),
   vendor: adapterInfo?.vendor,
   architecture: adapterInfo?.architecture,
@@ -102,6 +113,7 @@ const siliconProfile = classifySiliconProfile({
   deviceMemoryGb: (navigator as Navigator & { deviceMemory?: number }).deviceMemory,
   androidHw,
 });
+const siliconProfile = applyMobilePerfMode(rawSiliconProfile, activeMobilePerf);
 installMobileViewportStandard({ gameId: 'ravencrest', lockLandscapeInApp: true });
 const strongMobile = siliconProfile.perfTier !== 'low';
 // Desktop: Plajah's Windows app → the RTX 4070 ('ultra'); browsers on the Intel Arc iGPU →
@@ -109,7 +121,8 @@ const strongMobile = siliconProfile.perfTier !== 'low';
 // After a graphics-card reset (device lost, usually out of video memory) the game reloads once a tier lower.
 const lostTier = (() => { try { return sessionStorage.getItem('ravencrest.lostTier'); } catch { return null; } })();
 // Edge on Xbox: Series X|S → medium, Xbox One → low (the classifier reads the console from the UA / ?xbox=).
-const quality = (params.get('q') ?? lostTier ?? (siliconProfile.xbox ? (siliconProfile.perfTier === 'low' ? 'low' : 'medium') : isMobile ? (strongMobile ? 'medium' : 'low') : inDesktopApp ? 'ultra' : integrated ? 'medium' : 'high')) as 'low' | 'medium' | 'high' | 'ultra';
+const perfOverrideQuality = activeMobilePerf === 'performance' ? 'low' : activeMobilePerf === 'balanced' ? 'medium' : activeMobilePerf === 'quality' ? 'high' : null;
+const quality = (params.get('q') ?? lostTier ?? perfOverrideQuality ?? (siliconProfile.xbox ? (siliconProfile.perfTier === 'low' ? 'low' : 'medium') : isMobile ? (strongMobile ? 'medium' : 'low') : inDesktopApp ? 'ultra' : integrated ? 'medium' : 'high')) as 'low' | 'medium' | 'high' | 'ultra';
 /** Frame-time target for the dynamic resolution (ms): 60 FPS mobile-first standard (16.7 ms) across desktop & capable phones! */
 const frameTarget = siliconProfile.thermal.targetFrameMs;
 const Q = {
@@ -1426,9 +1439,11 @@ function exitGame() {
   else location.href = '/';
 }
 document.getElementById('pauseResume')!.addEventListener('click', () => setPaused(false));
-// Camera and mouse settings (remembered by player.saveSettings).
+// Camera, mouse & mobile performance settings (remembered by player.saveSettings + mobileStandard).
 function paintOpts() {
   const q = (o: string) => pauseEl.querySelector<HTMLElement>(`[data-opt="${o}"]`)!;
+  const mp = pauseEl.querySelector<HTMLElement>('[data-opt="mperf"]');
+  if (mp) mp.textContent = `MOBILE TUNE · ${MOBILE_PERF_LABELS[activeMobilePerf].toUpperCase()}`;
   q('cam').textContent = `CAMERA · ${player.followCam ? 'BEHIND, MOUSE STEERS' : 'FREE ORBIT'}`;
   q('invx').textContent = `MOUSE LEFT/RIGHT · ${player.invertX ? 'INVERTED' : 'NORMAL'}`;
   q('invy').textContent = `MOUSE UP/DOWN · ${player.invertY ? 'INVERTED' : 'NORMAL'}`;
@@ -1436,6 +1451,14 @@ function paintOpts() {
 }
 pauseEl.querySelector('.opts')!.addEventListener('click', (e) => {
   const o = (e.target as HTMLElement).dataset.opt;
+  if (o === 'mperf') {
+    activeMobilePerf = cycleMobilePerfMode(activeMobilePerf);
+    const nextRes = activeMobilePerf === 'performance' ? 420 : activeMobilePerf === 'balanced' ? 600 : activeMobilePerf === 'quality' ? 900 : Q.res;
+    internalH = nextRes;
+    applyInternalRes();
+    paintOpts();
+    return;
+  }
   if (o === 'cam') player.followCam = !player.followCam;
   if (o === 'invx') player.invertX = !player.invertX;
   if (o === 'invy') player.invertY = !player.invertY;
@@ -1445,14 +1468,14 @@ pauseEl.querySelector('.opts')!.addEventListener('click', (e) => {
 });
 paintOpts();
 document.getElementById('pauseExit')!.addEventListener('click', exitGame);
-// Full screen: the game takes over the display (inside Plajah this fullscreens the game's frame).
-const fullBtn = document.getElementById('pauseFull')!;
-const syncFull = () => { fullBtn.textContent = document.fullscreenElement ? 'LEAVE FULL SCREEN' : 'FULL SCREEN'; };
-fullBtn.addEventListener('click', () => {
-  const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-  void p?.then(() => { syncFull(); if (document.fullscreenElement) setPaused(false); }).catch(() => {});
+// Full screen: works across mobile browsers, Plajah host iframes, and Android Capacitor immersive mode.
+bindFullscreenButton(document.getElementById('menuFull'), { enterLabel: '⛶ FULL SCREEN', exitLabel: '✕ EXIT FULL SCREEN', lockLandscape: true });
+bindFullscreenButton(document.getElementById('pauseFull'), {
+  enterLabel: '⛶ FULL SCREEN',
+  exitLabel: '✕ EXIT FULL SCREEN',
+  lockLandscape: true,
+  onAfterToggle: (active) => { if (active) setPaused(false); },
 });
-document.addEventListener('fullscreenchange', syncFull);
 // Losing mouse capture (Esc while captured, clicking another window or panel) never pauses on its
 // own: the browser can't tell those apart. A second Esc, or P, pauses.
 addEventListener('keydown', (e) => {

@@ -110,6 +110,37 @@ class PlajahGameRuntimePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setImmersive(call: PluginCall) {
+        val act = activity ?: return call.reject("No active activity")
+        val immersive = call.getBoolean("immersive", true) == true
+        val lockLandscape = call.getBoolean("lockLandscape")
+
+        act.runOnUiThread {
+            try {
+                val ctrl = WindowInsetsControllerCompat(act.window, act.window.decorView)
+                if (immersive) {
+                    act.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    WindowCompat.setDecorFitsSystemWindows(act.window, false)
+                    ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    ctrl.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    ctrl.show(WindowInsetsCompat.Type.systemBars())
+                }
+                if (lockLandscape != null) {
+                    act.requestedOrientation = if (lockLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "setImmersive failed: ${e.message}")
+            }
+            call.resolve(JSObject().put("immersive", immersive))
+        }
+    }
+
+    @PluginMethod
     fun setLoadingState(call: PluginCall) {
         val loading = call.getBoolean("loading", false) == true
         val gameplayActive = call.getBoolean("gameplayActive", false) == true

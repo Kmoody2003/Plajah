@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>Lexicon: The Unwriting</title>
 <style>
   :root { --ink:#141a2e; --paper:#f3ead2; --gold:#e8c26a; --blush:#e98a6f; --hush:#d9d6cf; --sky:#7cc4ff; }
@@ -116,14 +119,74 @@
   #title .btn { font-size:20px; padding:12px 34px; background: var(--gold); border:0; }
   #fade { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; transition: opacity .6s; }
   #reticle { position:fixed; pointer-events:none; width:34px; height:34px; margin:-17px 0 0 -17px; display:none; }
+
+  /* Mobile / Touch quick top bar (Pause + Fullscreen during play on phones/tablets) */
+  #touchTopBar {
+    position:fixed; top:max(10px, env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    z-index:16; display:none; align-items:center; gap:8px; pointer-events:none;
+  }
+  html.plajah-touch #touchTopBar.on { display:flex; }
+  #touchTopBar button {
+    pointer-events:auto; touch-action:manipulation; min-height:38px; padding:6px 12px;
+    border-radius:999px; border:1px solid rgba(232,194,106,.55); background:rgba(20,26,46,.82);
+    color:var(--paper); font:600 12px/1 Georgia, serif; letter-spacing:.08em; cursor:pointer;
+    backdrop-filter:blur(6px);
+  }
+  #touchTopBar button.is-fullscreen, .btn.is-fullscreen { border-color:#7cc4ff; color:#e0f2fe; background:rgba(16,46,66,.88); }
+
+  /* Comprehensive Mobile, Portrait & Landscape Phone Menu Optimization */
+  @media (max-width: 900px), (max-height: 560px) {
+    #hearts { top:max(10px, env(safe-area-inset-top)); left:max(12px, env(safe-area-inset-left)); font-size:20px; }
+    #hearts .h { width:20px; }
+    #level { top:calc(max(10px, env(safe-area-inset-top)) + 28px); left:max(12px, env(safe-area-inset-left)); font-size:11px; }
+    #quest { top:calc(max(10px, env(safe-area-inset-top)) + 48px); left:max(12px, env(safe-area-inset-left)); font-size:13px; max-width:54vw; }
+    #lang { top:max(10px, env(safe-area-inset-top)); right:max(12px, env(safe-area-inset-right)); font-size:11px; }
+    #lang .bar { width:126px; }
+    #clock { top:calc(max(10px, env(safe-area-inset-top)) + 34px); right:max(12px, env(safe-area-inset-right)); font-size:11px; }
+    #nowPlaying { top:calc(max(10px, env(safe-area-inset-top)) + 50px); right:max(12px, env(safe-area-inset-right)); font-size:10px; max-width:42vw; }
+    #saveBadge { top:calc(max(10px, env(safe-area-inset-top)) + 66px); right:max(12px, env(safe-area-inset-right)); }
+    #songs { bottom:max(10px, env(safe-area-inset-bottom)); left:max(12px, env(safe-area-inset-left)); font-size:10.5px; }
+    #elkBadge { bottom:max(10px, env(safe-area-inset-bottom)); right:max(12px, env(safe-area-inset-right)); font-size:11px; }
+    #title {
+      padding: max(20px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+      overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y; justify-content:safe center;
+    }
+    #title h1 { font-size: clamp(34px, 11vw, 58px); }
+    #title .tag { font-size:14px; margin:6px 0 16px; }
+    #title .btn { font-size:16px; padding:12px 22px; min-height:46px; }
+    .panel {
+      min-width:0; width:min(540px, calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+      max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+      padding:16px 16px; border-radius:16px; -webkit-overflow-scrolling:touch; touch-action:pan-y;
+    }
+    .panel h2 { font-size:19px; }
+    .btn { min-height:44px; padding:10px 14px; font-size:15px; touch-action:manipulation; }
+    #challenge .big { font-size:28px; }
+    #challenge .choices { grid-template-columns:1fr; gap:8px; }
+    #challenge .choices .btn { font-size:16px; padding:12px; }
+    #dialog { bottom:max(12px, env(safe-area-inset-bottom)); width:calc(100vw - 20px); }
+    #dialog .text { font-size:16px; }
+    #archive .grid, #cipher .grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+    #lyre .phrase { font-size:28px; letter-spacing:.2em; }
+  }
+  @media (max-height: 480px) {
+    #title .tag { display:none; }
+    #title h1 { margin-bottom:10px; }
+  }
+  html.plajah-touch #titleControls, html.plajah-touch #tip::after, html.plajah-touch #padStatus { display:none; }
+  html.plajah-touch #challenge .key { display:none; }
 </style>
   <script src="/games/shared/plajah-game-ads.js" defer></script>
-  <script type="module" crossorigin src="/games/lexicon/play/assets/index-CXVkLUB7.js"></script>
+  <script type="module" crossorigin src="/games/lexicon/play/assets/index-Dxc1vpzj.js"></script>
 </head>
 <body>
 <canvas id="c" tabindex="0"></canvas>
 
 <div id="hearts" class="hud"></div>
+<div id="touchTopBar" aria-label="Quick mobile controls">
+  <button id="touchPauseBtn" type="button">❚❚ Pause</button>
+  <button id="touchFullBtn" type="button">⛶ Full Screen</button>
+</div>
 <div id="level" class="hud"></div>
 <div id="lang" class="hud">Language preserved <span id="langN">0</span> / <span id="langT">0</span><div class="bar"><div class="fill" id="langFill"></div></div></div>
 <div id="clock" class="hud"></div>
@@ -195,6 +258,8 @@
   <div class="sub" id="pauseSub">All controllers supported (Xbox · PlayStation · Nintendo · USB)</div>
   <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px">
     <button class="btn" id="pResume">Resume</button>
+    <button class="btn" id="pFull">⛶ Full Screen</button>
+    <button class="btn" id="pPerf">Mobile Tune: Auto</button>
     <button class="btn" id="pSave">Save Progress</button>
     <button class="btn" id="pDiff">Cipher: Scribe (All Ages)</button>
     <button class="btn" id="pSkipTrack">Next Music Track</button>
@@ -229,6 +294,7 @@
   <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center">
     <button class="btn" id="startBtn">Begin</button>
     <button class="btn" id="newGameBtn" style="display:none;background:rgba(20,26,46,.72);color:var(--paper);border:1px solid rgba(232,194,106,.55)">New Journey</button>
+    <button class="btn" id="titleFullBtn" style="background:rgba(20,26,46,.72);color:#e0f2fe;border:1px solid rgba(124,196,255,.55)">⛶ Full Screen</button>
     <button class="btn" id="howtoBtn" style="background:transparent;color:var(--paper);border:1px solid rgba(243,234,210,.5)">Controls &amp; How to Play</button>
   </div>
   <div id="padStatus">Plug in any Xbox, PlayStation, Nintendo Switch, or USB controller — ready anytime</div>

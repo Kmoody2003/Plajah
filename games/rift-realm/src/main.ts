@@ -16,6 +16,13 @@ import { setPathTier } from './studio/pathMeshes';
 import { createRules } from './studio/rulesHost';
 import { createPost } from './post';
 import { DynamicResolution, EmptyInstanceSkip, HeavyMeshLod, capShadowMaps, cappedPixelRatio, intelShadows, isMobileClient, pickGfx } from './gfx';
+import {
+  bindFullscreenButton,
+  cycleMobilePerfMode,
+  getMobilePerfMode,
+  installMobileViewportStandard,
+  MOBILE_PERF_LABELS,
+} from '../../../playkit/platform/mobileStandard';
 import { syncLeafLight } from '../../../services/vegetation/trees/material';
 import { createPlaykitPostPipeline } from '../../../playkit/render/unifiedPost';
 import { wetten } from './wetness';
@@ -58,6 +65,7 @@ interface SurgeWave {
 }
 
 async function boot() {
+  installMobileViewportStandard({ gameId: 'rift-realm', lockLandscapeInApp: true });
   const view = document.getElementById('view')!;
   const overlay = document.getElementById('overlay')!;
   const startBtn = document.getElementById('startBtn')!;
@@ -981,9 +989,26 @@ async function boot() {
   let pauseFocusIdx = 0;
   let pauseNavCd = 0;
   let wasOverlayHidden = true;
-  const pauseBtns = () => ['#startBtn', '#armoryBtn', '#controlsBtn', '#menuBtn']
+  const pauseBtns = () => ['#startBtn', '#fullBtn', '#perfBtn', '#armoryBtn', '#controlsBtn', '#menuBtn']
     .map((sel) => document.querySelector<HTMLButtonElement>(sel))
     .filter((b): b is HTMLButtonElement => !!b);
+  bindFullscreenButton(document.getElementById('fullBtn'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: true });
+  bindFullscreenButton(document.getElementById('btnFull'), { enterLabel: '⛶ FS', exitLabel: '✕ FS', lockLandscape: true });
+  const perfBtn = document.getElementById('perfBtn');
+  const syncPerfBtn = () => {
+    const m = getMobilePerfMode();
+    if (perfBtn) perfBtn.textContent = `Mobile Tune: ${MOBILE_PERF_LABELS[m]}`;
+  };
+  syncPerfBtn();
+  perfBtn?.addEventListener('click', () => {
+    const next = cycleMobilePerfMode();
+    syncPerfBtn();
+    const w = window.innerWidth, h = window.innerHeight;
+    const capPx = next === 'performance' ? 860_000 : next === 'balanced' ? 1_250_000 : next === 'quality' ? 2_100_000 : 1_550_000;
+    const capDpr = next === 'performance' ? 1.0 : next === 'balanced' ? 1.25 : next === 'quality' ? 1.65 : 1.25;
+    renderer.setPixelRatio(cappedPixelRatio(w, h, window.devicePixelRatio, capPx, capDpr));
+    renderer.shadowMap.enabled = next !== 'performance' && gfx.shadows;
+  });
   // Keyboard navigation inside the redesigned Pause Menu (matching main system menu)
   window.addEventListener('keydown', (e) => {
     if (overlay.classList.contains('hidden') || controlsOpen() || armory.isOpen || document.querySelector('.rr-load')) return;

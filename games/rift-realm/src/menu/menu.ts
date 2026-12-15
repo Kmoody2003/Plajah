@@ -18,6 +18,15 @@ import { moduleByParam, type LevelModule } from '../studio/levelModules';
 import { RhythmEngine } from '../rhythm';
 import { WEAPONS } from '../weapons';
 import { VESSELS, type VesselId } from '../vessels';
+import {
+  bindFullscreenButton,
+  getMobilePerfMode,
+  MOBILE_PERF_LABELS,
+  MOBILE_PERF_MODES,
+  PlajahAndroidRuntimeBridge,
+  setMobilePerfMode,
+  type MobilePerfMode,
+} from '../../../../playkit/platform/mobileStandard';
 import { openControls } from './controlsPanel';
 import { modeScreen } from './modeSelect';
 import { campaignScreens } from './campaignSelect';
@@ -126,6 +135,7 @@ export function startMenu(): MenuHandle {
       <div class="rr-bg-shade"></div>
       <div class="rr-motes">${Array.from({ length: 24 }, (_, i) => `<i style="--x:${(i * 37) % 100}%;--d:${8 + (i * 7) % 11}s;--o:${-(i * 1.7) % 11}s;--s:${2 + (i % 4)}px"></i>`).join('')}</div>
     </div>
+    <button class="rr-fs-btn" type="button" aria-label="Toggle full screen">⛶ Full Screen</button>
     <section class="rr-scr rr-start">
       <div class="rr-rune"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="92"/><circle cx="100" cy="100" r="74"/><path d="M100 8 L180 146 L20 146 Z"/><path d="M100 192 L20 54 L180 54 Z"/></svg></div>
       <div class="rr-title"><div class="rr-kicker">The Void Tournament</div><h1>Vesselbound</h1><div class="rr-sub">Fight on the pulse. Every beat is a blade.</div></div>
@@ -136,12 +146,15 @@ export function startMenu(): MenuHandle {
     </section>
     <section class="rr-scr rr-settings">
       <h2>Settings</h2>
-      <div class="rr-set" data-i="0"><span>Graphics quality</span><b class="rr-opt" data-k="quality"></b></div>
-      <div class="rr-set" data-i="1"><span>Look sensitivity</span><b class="rr-opt" data-k="sens"></b></div>
-      <div class="rr-set" data-i="2"><span>Volume</span><b class="rr-opt" data-k="volume"></b></div>
-      <div class="rr-set" data-i="3"><span>Aim assist</span><b class="rr-opt" data-k="assist"></b></div>
-      <button class="rr-set rr-set-controls" data-i="4"><span>Controls</span><b>Keyboard · mouse · controller · touch ›</b></button>
-      <button class="rr-set rr-set-back" data-i="5">Back</button>
+      <div class="rr-set-list">
+        <div class="rr-set" data-i="0"><span>Graphics quality</span><b class="rr-opt" data-k="quality"></b></div>
+        <div class="rr-set" data-i="1"><span>Mobile performance tune</span><b class="rr-opt" data-k="mperf"></b></div>
+        <div class="rr-set" data-i="2"><span>Look sensitivity</span><b class="rr-opt" data-k="sens"></b></div>
+        <div class="rr-set" data-i="3"><span>Volume</span><b class="rr-opt" data-k="volume"></b></div>
+        <div class="rr-set" data-i="4"><span>Aim assist</span><b class="rr-opt" data-k="assist"></b></div>
+        <button class="rr-set rr-set-controls" data-i="5"><span>Controls</span><b>Keyboard · mouse · controller · touch ›</b></button>
+        <button class="rr-set rr-set-back" data-i="6">Back</button>
+      </div>
       <div class="rr-hint"><kbd>←→</kbd> change · <kbd>Esc</kbd> / <kbd>B</kbd> back</div>
     </section>
     <section class="rr-scr rr-map">
@@ -165,6 +178,7 @@ export function startMenu(): MenuHandle {
   document.body.appendChild(root);
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
   const $$ = <T extends HTMLElement>(s: string) => Array.from(root.querySelectorAll<T>(s));
+  bindFullscreenButton($<HTMLButtonElement>('.rr-fs-btn'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit FS', lockLandscape: true });
 
   // ── background: two video layers crossfading (map loops on the start / map screens, the combat reel on the
   //    character screen); posters first, so a slow network never shows black ──
@@ -200,12 +214,14 @@ export function startMenu(): MenuHandle {
   function renderStart() { $$('.rr-start .rr-list button').forEach((b, i) => b.classList.toggle('focus', i === startI)); }
 
   const QUAL: Quality[] = ['auto', 'low', 'high'];
+  let mperfMode: MobilePerfMode = getMobilePerfMode();
   function renderSettings() {
     const opt = (k: string, label: string, isDefault: boolean) => {
       $(`.rr-opt[data-k="${k}"]`).innerHTML = `<i class="rr-nudge" data-d="-1" title="Lower">‹</i><span class="rr-val">${label}</span><i class="rr-nudge" data-d="1" title="Higher">›</i>`
         + `<i class="rr-reset${isDefault ? ' off' : ''}" title="Reset to default">↺</i>`;
     };
     opt('quality', ({ auto: 'Auto (by GPU)', low: 'Low', high: 'High' })[settings.quality], settings.quality === DEFAULTS.quality);
+    opt('mperf', MOBILE_PERF_LABELS[mperfMode], mperfMode === 'auto');
     opt('sens', `${settings.sens.toFixed(1)}×`, settings.sens === DEFAULTS.sens);
     opt('volume', `${Math.round(settings.volume * 100)}%`, settings.volume === DEFAULTS.volume);
     opt('assist', ({ auto: 'Auto', off: 'Off', light: 'Light', strong: 'Strong' })[settings.aimAssist ?? 'auto'], (settings.aimAssist ?? 'auto') === DEFAULTS.aimAssist);
@@ -215,16 +231,22 @@ export function startMenu(): MenuHandle {
   const ASSIST: Settings['aimAssist'][] = ['auto', 'off', 'light', 'strong'];
   function resetSetting() {
     if (setI === 0) settings.quality = DEFAULTS.quality;
-    if (setI === 1) settings.sens = DEFAULTS.sens;
-    if (setI === 2) { settings.volume = DEFAULTS.volume; applyVolume(rhythm); }
-    if (setI === 3) settings.aimAssist = DEFAULTS.aimAssist;
+    if (setI === 1) mperfMode = setMobilePerfMode('auto');
+    if (setI === 2) settings.sens = DEFAULTS.sens;
+    if (setI === 3) { settings.volume = DEFAULTS.volume; applyVolume(rhythm); }
+    if (setI === 4) settings.aimAssist = DEFAULTS.aimAssist;
     saveSettings(); renderSettings();
   }
   function changeSetting(d: number) {
     if (setI === 0) settings.quality = QUAL[(QUAL.indexOf(settings.quality) + d + 3) % 3];
-    if (setI === 1) settings.sens = Math.round(Math.min(3, Math.max(0.2, settings.sens + d * 0.1)) * 10) / 10;
-    if (setI === 2) { settings.volume = Math.round(Math.min(1, Math.max(0, settings.volume + d * 0.1)) * 10) / 10; applyVolume(rhythm); }
-    if (setI === 3) settings.aimAssist = ASSIST[(ASSIST.indexOf(settings.aimAssist ?? 'auto') + d + ASSIST.length) % ASSIST.length];
+    if (setI === 1) {
+      const idx = MOBILE_PERF_MODES.indexOf(mperfMode);
+      mperfMode = setMobilePerfMode(MOBILE_PERF_MODES[(idx + d + MOBILE_PERF_MODES.length) % MOBILE_PERF_MODES.length]);
+    }
+    if (setI === 2) settings.sens = Math.round(Math.min(3, Math.max(0.2, settings.sens + d * 0.1)) * 10) / 10;
+    if (setI === 3) { settings.volume = Math.round(Math.min(1, Math.max(0, settings.volume + d * 0.1)) * 10) / 10; applyVolume(rhythm); }
+    if (setI === 4) settings.aimAssist = ASSIST[(ASSIST.indexOf(settings.aimAssist ?? 'auto') + d + ASSIST.length) % ASSIST.length];
+    PlajahAndroidRuntimeBridge.hapticPulse('light');
     saveSettings(); renderSettings();
   }
 
@@ -317,13 +339,13 @@ export function startMenu(): MenuHandle {
       if (a === 'ok') { if (startI === 0) { show('map'); void prefetch.characters(); } else if (startI === 1) { show('camp'); void prefetch.characters(); } else if (startI === 2) { setI = 0; show('settings'); } else quit(); return; }
       renderStart();
     } else if (screen === 'settings') {
-      if (a === 'up') setI = (setI + 5) % 6;
-      if (a === 'down') setI = (setI + 1) % 6;
+      if (a === 'up') setI = (setI + 6) % 7;
+      if (a === 'down') setI = (setI + 1) % 7;
       if (a === 'reset') { resetSetting(); return; }
-      if (a === 'ok' && setI === 4) { openControls(() => renderSettings()); return; }
+      if (a === 'ok' && setI === 5) { openControls(() => renderSettings()); return; }
       if (a === 'left' || a === 'prev') changeSetting(-1);
       if (a === 'right' || a === 'next') changeSetting(1);
-      if (a === 'back' || (a === 'ok' && setI === 5)) { show('start'); return; }
+      if (a === 'back' || (a === 'ok' && setI === 6)) { show('start'); return; }
       if (a === 'ok') changeSetting(1);
       renderSettings();
     } else if (screen === 'map') {
@@ -397,8 +419,8 @@ export function startMenu(): MenuHandle {
     b.addEventListener('pointerenter', () => { setI = i; renderSettings(); });
     b.addEventListener('click', (e: MouseEvent) => {
       setI = i;
-      if (i === 4) { openControls(() => renderSettings()); return; }
-      if (i === 5) { show('start'); return; }
+      if (i === 5) { openControls(() => renderSettings()); return; }
+      if (i === 6) { show('start'); return; }
       const t = e.target as HTMLElement;
       if (t.closest('.rr-reset')) { resetSetting(); return; }
       const step = t.closest<HTMLElement>('.rr-nudge');

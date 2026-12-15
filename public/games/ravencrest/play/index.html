@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Ravencrest</title>
   <style>
     html, body { margin: 0; height: 100%; background: #05070a; overflow: hidden; font-family: Georgia, 'Times New Roman', serif; color: #c9d2de; }
@@ -187,8 +190,14 @@
     #menuLoad.elise i { background: linear-gradient(90deg, #3b0a5c, #a855f7, #e9d5ff); box-shadow: 0 0 12px #a855f7aa; }
     #menuLoad.done { opacity: 0; }
     /* Pause (Esc / P / tab hidden): the world freezes behind a dark veil. */
-    #pause { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, #05080ecc, #000000f0); color: #e8dcc8; font-family: 'Cinzel', Georgia, serif; text-align: center; }
+    #pause { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding: max(18px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); box-sizing: border-box; background: radial-gradient(ellipse at center, #05080ecc, #000000f0); color: #e8dcc8; font-family: 'Cinzel', Georgia, serif; text-align: center; }
     #pause.on { display: flex; }
+    #pause > div { margin: auto; }
+    @media (max-height: 620px) { #pause { align-items: flex-start; } }
+    html.plajah-touch #pause .keys, html.plajah-touch #menu .keys { display: none; }
+    #menu .mn-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+    #menu #menuFull { padding: 13px 22px; font-size: 12px; letter-spacing: .24em; background: #0b0d12cc; border-color: #5a4a36; box-shadow: none; }
+    #menu #menuFull.is-fullscreen, #pause #pauseFull.is-fullscreen { border-color: #7dd3fc; color: #e0f2fe; }
     #pause h1 { margin: 0 0 6px; font-size: clamp(30px, 5vw, 54px); letter-spacing: .3em; font-weight: normal; text-shadow: 0 0 24px #f9731666; }
     #pause .sub { margin-bottom: 28px; font-size: 12px; letter-spacing: .4em; color: #b9a487; text-transform: uppercase; }
     #pause button { display: block; width: 280px; margin: 10px auto; font: inherit; letter-spacing: .35em; font-size: 14px; padding: 13px 0; color: #f1e2c8; background: linear-gradient(#7c2d0a, #3a1404); border: 1px solid #f97316; cursor: pointer; box-shadow: 0 0 22px #f9731655; }
@@ -229,7 +238,7 @@
     /* Touch devices: the keyboard list means nothing; the on-screen controls are explained in play. */
     @media (pointer: coarse) and (not (any-pointer: fine)) { #menu .keys { display: none; } }
   </style>
-  <script type="module" crossorigin src="/games/ravencrest/play/assets/index-0GWcncLO.js"></script>
+  <script type="module" crossorigin src="/games/ravencrest/play/assets/index-3Q9lZmBw.js"></script>
 </head>
 <body>
   <div id="view"></div>
@@ -253,17 +262,21 @@
         <div class="hero on" data-hero="jack"><img src="/games/ravencrest/menu/jack.jpg" alt="Jack Thorne"><span>JACK THORNE</span><em>Former ranger · monster slayer</em></div>
         <div class="hero" data-hero="elise"><img src="/games/ravencrest/menu/elise.jpg" alt="Elise Carter"><span>ELISE CARTER</span><em>Survivor · monster slayer</em></div>
       </div>
-      <button id="menuStart">SUMMONING RAVENCREST…</button>
+      <div class="mn-actions">
+        <button id="menuStart">SUMMONING RAVENCREST…</button>
+        <button id="menuFull" type="button">⛶ FULL SCREEN</button>
+      </div>
       <div class="keys">WASD / left stick move · mouse / right stick camera · click / trigger slash · C / right side trigger roll · B / left side trigger block · Space / A jump · E use · P pause</div>
-      <div class="awaken">CLICK ANYWHERE TO AWAKEN RAVENCREST</div>
+      <div class="awaken">TAP OR CLICK TO AWAKEN RAVENCREST</div>
     </div>
   </div>
   <div id="menuLoad"><span>Opening the gates</span><b><i></i></b></div>
   <div id="pause"><div>
     <h1>PAUSED</h1><div class="sub">The night waits for you</div>
     <button id="pauseResume">RESUME</button>
-    <button id="pauseFull" class="ghost">FULL SCREEN</button>
+    <button id="pauseFull" class="ghost">⛶ FULL SCREEN</button>
     <div class="opts">
+      <button data-opt="mperf" class="ghost"></button>
       <button data-opt="cam" class="ghost"></button>
       <button data-opt="invx" class="ghost"></button>
       <button data-opt="invy" class="ghost"></button>
