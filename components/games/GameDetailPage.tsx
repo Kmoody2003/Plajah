@@ -1,7 +1,7 @@
 // Plajah game page · Concourse layout (Steam-style): media viewer with the commercial first, screenshots,
 // a sticky side card with Play now / Invite / Go live, then about, Plajah synergy, achievements and the board.
-import React, { useEffect, useState } from 'react';
-import { Play, UserPlus, Radio, Music, Swords, Share2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Play, UserPlus, Radio, Music, Swords, ExternalLink, Download, Check, Trash2, Monitor } from 'lucide-react';
 import type { PlajahGameEntry } from '../../data/plajahGamesCatalog';
 import GameCommercialPlayer from './GameCommercialPlayer';
 import { PostGameButton } from './social/PostGameButton';
@@ -9,6 +9,13 @@ import { BASE_ACHIEVEMENTS } from '../../services/achievementService';
 import { gamer, failed, isSignedIn, type GamerProfile, type LeaderRow } from '../../services/gamerNet/client';
 import { ACHIEVEMENTS } from '../../services/gamerNet/score';
 import { launchTemplateProjectInChora } from '../../services/melos/eraClashChoraLaunch';
+import {
+  clearBrowserGameCache,
+  getBrowserGameCacheStatus,
+  installBrowserGameCache,
+  type BrowserCacheProgress,
+  type BrowserGameCacheStatus,
+} from '../../services/gamePackages/browserCache';
 import { CATEGORY_LABEL, copyInvite, GameThumb, shortTitle, useConcourseFont } from './concourse/shared';
 
 interface GameDetailPageProps {
@@ -27,8 +34,43 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
   const [me, setMe] = useState<GamerProfile | null>(null);
   const [board, setBoard] = useState<LeaderRow[]>([]);
   const [notice, setNotice] = useState('');
+  const [cacheStatus, setCacheStatus] = useState<BrowserGameCacheStatus | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheProg, setCacheProg] = useState<BrowserCacheProgress | null>(null);
+  const cacheAbortRef = useRef<AbortController | null>(null);
+  const inDesktopApp = typeof window !== 'undefined' && Boolean((window as unknown as { __PLAJAH_WINUI__?: unknown; chrome?: { webview?: unknown } }).__PLAJAH_WINUI__ || (window as unknown as { chrome?: { webview?: unknown } }).chrome?.webview);
 
-  useEffect(() => { setMedia(-1); setNotice(''); window.scrollTo?.(0, 0); }, [game.id]);
+  useEffect(() => {
+    setMedia(-1); setNotice(''); window.scrollTo?.(0, 0);
+    cacheAbortRef.current?.abort();
+    setCacheBusy(false); setCacheProg(null);
+    let alive = true;
+    void getBrowserGameCacheStatus(game.id).then((st) => { if (alive) setCacheStatus(st); });
+    return () => { alive = false; cacheAbortRef.current?.abort(); };
+  }, [game.id]);
+
+  const handleInstallBrowserCache = async () => {
+    if (cacheBusy) return;
+    const ctrl = new AbortController();
+    cacheAbortRef.current = ctrl;
+    setCacheBusy(true);
+    setNotice('Caching core world data in your browser for faster launches…');
+    try {
+      const next = await installBrowserGameCache(game.id, (p) => setCacheProg(p), ctrl.signal);
+      setCacheStatus(next);
+      setNotice(next.ready ? 'Cached in browser — future launches will load straight from local disk.' : 'Partially cached in browser.');
+    } finally {
+      setCacheBusy(false);
+      setCacheProg(null);
+    }
+  };
+
+  const handleClearBrowserCache = async () => {
+    if (cacheBusy) return;
+    const next = await clearBrowserGameCache(game.id);
+    setCacheStatus(next);
+    setNotice('Cleared browser fast-load cache for this game.');
+  };
 
   useEffect(() => {
     if (!isSignedIn()) return;
@@ -162,11 +204,49 @@ export const GameDetailPage: React.FC<GameDetailPageProps> = ({ game, onBack, on
           </div>
           <div className="gcx-buy">
             <button type="button" className="gcx-btn play" onClick={() => onPlayNow(game)}><Play size={17} fill="currentColor" /> Play now</button>
+            {game.directUrl && (
+              <a
+                className="gcx-btn ghost sm"
+                href={game.directUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Opens in an isolated browser tab so the game gets its own full CPU & GPU budget"
+              >
+                <ExternalLink size={14} /> Dedicated window · Best browser FPS
+              </a>
+            )}
+            {cacheStatus?.available && cacheStatus.supported && (
+              cacheStatus.ready ? (
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <div className="gcx-btn ghost sm" style={{ flex: 1, cursor: 'default', borderColor: 'rgba(52,211,153,.35)', color: '#a7f3d0' }}>
+                    <Check size={14} /> Fast-load cached ({cacheStatus.approxMb} MB)
+                  </div>
+                  <button type="button" className="gcx-btn ghost sm" onClick={() => void handleClearBrowserCache()} title="Clear browser fast-load cache" style={{ width: 'auto', padding: '0 12px' }}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="gcx-btn ghost sm"
+                  disabled={cacheBusy}
+                  onClick={() => void handleInstallBrowserCache()}
+                  title="Pre-downloads core world data into your browser so launches feel instant"
+                >
+                  <Download size={14} /> {cacheBusy && cacheProg ? `Caching in browser… ${cacheProg.pct}%` : `Install browser fast-load (~${cacheStatus.approxMb} MB)`}
+                </button>
+              )
+            )}
             <div className="gcx-two">
               <button type="button" className="gcx-btn ghost sm" onClick={invite}><UserPlus size={14} /> Invite</button>
               <button type="button" className="gcx-btn ghost sm" onClick={goLive}><Radio size={14} /> Go live</button>
             </div>
-            {game.directUrl && <a className="gcx-btn ghost sm" href={game.directUrl} target="_blank" rel="noopener noreferrer"><Share2 size={14} /> Open full window</a>}
+            {!inDesktopApp && (game.category === 'ADVENTURE_3D' || game.id === 'era-clash-3d') && (
+              <div className="gcx-free" style={{ display: 'flex', alignItems: 'flex-start', gap: 7, textAlign: 'left', marginTop: 2 }}>
+                <Monitor size={14} style={{ flex: 'none', marginTop: 2, opacity: 0.75 }} />
+                <span>Optimized for instant browser play. For local-disk HQ packs &amp; maximum settings, play inside the Plajah Desktop App (Windows).</span>
+              </div>
+            )}
             <div className="gcx-free">Free · plays and achievements save to your Gamer Network ledger</div>
             <div className="gcx-notice" aria-live="polite">{notice}</div>
           </div>

@@ -102,6 +102,24 @@
         ]
       },
       {
+        "regex": "^/games/.+\\.(?:glb|gltf|bin|ktx2|webp|jpe?g|png|svg|u16|f32|dsgz|wasm|mp3|ogg|wav|mp4|vrm|bvh|hdr|exr)$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=604800, stale-while-revalidate=2592000"
+          }
+        ]
+      },
+      {
+        "regex": "^/games/.+\\.json$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=3600, stale-while-revalidate=86400"
+          }
+        ]
+      },
+      {
         "regex": "^/games/.+/play/assets/[^/]+-[A-Za-z0-9_-]{8}\\.[a-z0-9]+$",
         "headers": [
           {
@@ -264,7 +282,7 @@
         }
       },
       {
-        "source": "**",
+        "regex": "^/(?:$|[^g]|g(?:$|[^a]|a(?:$|[^m]|m(?:$|[^e]|e(?:$|[^s]|s(?:$|[^/])))))).*",
         "destination": "/index.html"
       }
     ]

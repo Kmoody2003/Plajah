@@ -198,13 +198,26 @@ export default defineConfig(({ mode }) => {
                 options: { cacheName: 'plajah-ml', expiration: { maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 365 } },
               },
               {
+                // Game entry HTML (/games/*/play/*.html): wait longer before falling back to cache so a slow
+                // network after a deploy never serves stale HTML referencing a deleted hashed JS chunk.
+                urlPattern: ({ request, url }: { request: Request; url: URL }) =>
+                  (request.destination === 'document' || request.destination === 'iframe') &&
+                  /^\/games\/.+\/play\/.+\.html$/.test(url.pathname),
+                handler: 'NetworkFirst' as const,
+                options: {
+                  cacheName: 'plajah-game-html',
+                  networkTimeoutSeconds: 12,
+                  expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 6 }
+                }
+              },
+              {
                 // HTML documents: always hit network first. Falls back to cache only when offline.
                 // Combined with no-cache HTTP headers this guarantees users see new deploys.
                 urlPattern: ({ request }: { request: Request }) => request.destination === 'document',
                 handler: 'NetworkFirst' as const,
                 options: {
                   cacheName: 'plajah-html',
-                  networkTimeoutSeconds: 4,
+                  networkTimeoutSeconds: 8,
                   expiration: { maxEntries: 5, maxAgeSeconds: 60 * 60 * 24 }
                 }
               },
@@ -218,6 +231,40 @@ export default defineConfig(({ mode }) => {
                 options: {
                   cacheName: 'plajah-assets',
                   expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 365 }
+                }
+              },
+              {
+                // Hashed game JS/CSS/WASM bundles (/games/*/play/assets/*-<hash>.*): immutable per deploy.
+                // Game HTML stays NetworkFirst above so players always receive new game deploys immediately.
+                urlPattern: ({ url }: { url: URL }) =>
+                  /^\/games\/.+\/play\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(url.pathname),
+                handler: 'CacheFirst' as const,
+                options: {
+                  cacheName: 'plajah-game-bundles',
+                  expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 90 }
+                }
+              },
+              {
+                // Browser-first game asset cache (models, textures, heightmaps, WASM decoders): instant local
+                // reload on repeat visits while quietly refreshing updated art in the background. Shared with
+                // services/gamePackages/browserCache.ts ("Fast-load browser cache").
+                urlPattern: ({ url }: { url: URL }) =>
+                  url.pathname.startsWith('/games/') &&
+                  /\.(?:glb|gltf|bin|ktx2|webp|jpe?g|png|svg|u16|f32|dsgz|wasm|vrm|bvh|hdr)$/i.test(url.pathname),
+                handler: 'StaleWhileRevalidate' as const,
+                options: {
+                  cacheName: 'plajah-game-assets-v1',
+                  expiration: { maxEntries: 900, maxAgeSeconds: 60 * 60 * 24 * 30 }
+                }
+              },
+              {
+                // Game region/manifest JSONs: instant local read on repeat boot + background refresh.
+                urlPattern: ({ url }: { url: URL }) =>
+                  url.pathname.startsWith('/games/') && url.pathname.endsWith('.json'),
+                handler: 'StaleWhileRevalidate' as const,
+                options: {
+                  cacheName: 'plajah-game-data-v1',
+                  expiration: { maxEntries: 160, maxAgeSeconds: 60 * 60 * 24 * 14 }
                 }
               },
               {

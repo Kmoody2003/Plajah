@@ -5,6 +5,7 @@ import {
   type PackageManifest,
 } from '../services/gamePackages/manifest';
 import { pickTier } from '../services/gamePackages/tiers';
+import { getBrowserGamePack, getBrowserGameCacheStatus } from '../services/gamePackages/browserCache';
 import { globRe } from '../scripts/games/buildGamePackage';
 
 const h = (c: string) => `sha256:${c.repeat(64)}`;
@@ -111,4 +112,29 @@ test('package globs: braces, single and double stars', () => {
   assert.ok(!re.test('games/t/a/diff_1k.jpg'));
   assert.ok(globRe('games/**/x.glb').test('games/a/b/x.glb'));
   assert.ok(!globRe('games/*/x.glb').test('games/a/b/x.glb'));
+});
+
+test('browser fast-load cache pack for Apex lists compressed heightmap and 512px WebP ground maps', async () => {
+  const pack = getBrowserGamePack('apex-elohim');
+  assert.ok(pack, 'apex-elohim browser cache pack exists');
+  assert.ok(pack.urls.includes('/games/apex/region/height2.u16.dsgz'));
+  assert.ok(pack.urls.includes('/games/apex/tex/web/ground_grass_meadow_512.webp'));
+  assert.ok(pack.urls.includes('/games/apex/tex/web/tex-shared-24-stone-rubble_base_512.webp'));
+  assert.ok(!pack.urls.some((u) => u.endsWith('height2.u16')), 'uses compressed .dsgz twin rather than raw 21 MB u16');
+  const status = await getBrowserGameCacheStatus('apex-elohim');
+  assert.equal(status.available, true);
+  assert.equal(status.totalCount, pack.urls.length);
+});
+
+test('browser fast-load cache pack for Era Clash 3D lists prologue art, voice, and .web.glb twins', async () => {
+  const pack = getBrowserGamePack('era-clash-3d');
+  assert.ok(pack, 'era-clash-3d browser cache pack exists');
+  assert.ok(pack.urls.includes('/games/era-clash/3d/loading/mountain.webp'));
+  assert.ok(pack.urls.includes('/games/era-clash/3d/assets/voice/n-intro-0.mp3'));
+  assert.ok(pack.urls.includes('/games/era-clash/3d/assets/characters/samurai_v3.web.glb'));
+  assert.ok(pack.urls.includes('/games/era-clash/3d/assets/characters/peasant.web.glb'));
+  assert.ok(!pack.urls.some((u) => u.endsWith('samurai_v3.glb') || u.endsWith('peasant.glb')), 'uses packed .web.glb twins rather than raw GLBs');
+  const status = await getBrowserGameCacheStatus('era-clash-3d');
+  assert.equal(status.available, true);
+  assert.equal(status.totalCount, pack.urls.length);
 });
