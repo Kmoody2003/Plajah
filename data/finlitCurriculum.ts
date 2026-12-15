@@ -41,6 +41,9 @@ const SRC = {
   sba: { label: 'SBA — plan your business', url: 'https://www.sba.gov/business-guide/plan-your-business' },
   openstaxFinance: { label: 'OpenStax Principles of Finance (CC BY)', url: 'https://openstax.org/details/books/principles-finance' },
   openstaxAccounting: { label: 'OpenStax Principles of Accounting (free)', url: 'https://openstax.org/details/books/principles-financial-accounting' },
+  secDayTrading: { label: 'SEC Investor.gov — Day Trading Risks & Facts', url: 'https://www.investor.gov/introduction-investing/investing-basics/glossary/day-trading' },
+  secOrders: { label: 'SEC Investor.gov — Types of Orders (Market, Limit, Stop)', url: 'https://www.investor.gov/introduction-investing/investing-basics/how-stock-markets-work/types-orders' },
+  finraPdt: { label: 'FINRA — Day-Trading Margin & PDT Rules', url: 'https://www.finra.org/investors/investing/investment-products/stocks/day-trading' },
 };
 
 export const MONEY_SCHOOL: Curriculum = {
@@ -450,6 +453,203 @@ The trap in raising money is confusing the amount with the price. Ten percent of
           assignment: {
             prompt: 'In Praxis, work the Grow chapter: compute your venture’s acquisition cost and lifetime value and state the ratio honestly. Then in Fund, model one raise — how much, on what terms, and what it costs you in ownership or interest. Defend whether it is worth it.',
             tool: 'PRAXIS',
+            postTag: 'moneyschool',
+          },
+        },
+      ],
+    },
+
+    // ── Strand 7 — Markets, Wealth & Trading Playbook ───────────────────────────
+    {
+      id: 'markets-playbook',
+      title: 'Markets, Wealth & Trading Playbook',
+      blurb: 'How markets actually work, all the ways money can work for you, how to read charts and orders, and how to practice every strategy with virtual cash — explained so clearly even a kid can grasp it.',
+      level: 'FOUNDATION',
+      lessons: [
+        {
+          id: 'fl-mkt-1',
+          title: 'The Big Flea Market: All the Ways Money Works for You',
+          blurb: 'Lemonade-stand slices, lending IOUs, variety packs, and how buyers and sellers actually set every price.',
+          minutes: 14,
+          standardIds: ['PFL.INVEST.8'],
+          marketLab: 'money-doors',
+          body: `Most people make financial markets sound like rocket science so they can charge you to explain them. In reality, a stock market is just a giant, super-fast flea market — except instead of trading comic books or sneakers, people are trading tiny slices of real businesses.
+
+Imagine your friend opens a neighborhood lemonade stand that earns $100 every weekend, and they want $500 to buy a bigger juicer and a second cart. There are two basic ways your money can help — and earn money while you sleep:
+- **Buying a Stock (Ownership):** You give $50 to own 10% of the stand. If the stand grows into ten carts, your slice becomes much more valuable (that is a **capital gain**). If the stand shares part of its weekend profits with owners every few months, that cash payout is a **dividend**.
+- **Buying a Bond (Lending):** Instead of owning a slice, you lend the stand $50 and they sign an IOU promising to pay you back $50 next year plus $3 in **interest**. Less upside than owning, usually steadier.
+- **Buying an ETF or Index Fund (The Variety Pack):** Instead of betting everything on one lemonade stand — what if it rains on their block? — you buy one basket containing tiny pieces of 500 different businesses at once.
+
+Those pieces combine into five main ways people let money work for them:
+1. **Interest** — getting paid to lend money (high-yield savings, Treasury bills, bonds).
+2. **Dividends & Rent** — collecting recurring cash payouts from businesses or real assets you own.
+3. **Long-Term Compounding** — owning broad index funds or strong businesses for years so growth stacks on top of growth.
+4. **Swing Trading (Days to Weeks)** — buying dips and selling rallies inside larger price waves.
+5. **Day Trading (Minutes to Hours)** — capturing small intraday price swings and closing everything before the closing bell so you hold no overnight risk.
+
+Notice there is no magic secret here — only trade-offs. Lending and broad index compounding take very little time and have the highest historical odds of steady growth. Active swing and day trading take serious skill, strict risk rules, and emotional control, and most people who jump in without rules lose money. Knowing *all five lanes* lets you choose deliberately instead of falling for hype.
+
+**Education only, never stock tips:** This playbook teaches principles, mechanics, and tactics — never what ticker to buy.`,
+          resources: [SRC.investor, SRC.openstaxFinance],
+          assignment: {
+            prompt: 'Explore the "Ways Money Works" interactive lab above. Then open Paper Trading and place one starter virtual trade with a written thesis explaining which lane you are practicing (long-term index, dividend, or active swing).',
+            tool: 'PAPER_TRADING',
+            postTag: 'moneyschool',
+          },
+        },
+        {
+          id: 'fl-mkt-2',
+          title: 'Reading the Map: Candlesticks, Trends & Crowds',
+          blurb: 'A price chart is not fortune-telling — it is a scoreboard of a tug-of-war between buyers and sellers.',
+          minutes: 16,
+          standardIds: ['PFL.INVEST.8', 'PFL.INVEST.12'],
+          marketLab: 'candlestick-tug',
+          body: `At first glance, a trading chart looks like a wall of green and red bars. Once you know the picture, it takes sixty seconds to read.
+
+Every **candlestick** is simply the scoreboard of one round of tug-of-war (one minute, five minutes, one hour, or one whole day):
+- **Open:** where the price started the round.
+- **Close:** where the price finished the round. If buyers pushed it higher, the thick rectangle (the **body**) is **green**. If sellers pushed it lower, the body is **red**.
+- **High & Low (the thin "wicks"):** the farthest points the rope got pulled during the round before snapping back. A long bottom wick means sellers tried to shove the price down, and buyers stepped in hard to reject them.
+
+Zoom out from one candle to fifty candles, and four simple shapes tell almost the whole story:
+1. **Trend (The Slope):** Higher highs and higher lows mean buyers are in charge (uptrend). Lower highs and lower lows mean sellers are in charge (downtrend). Bouncing flat between two prices is a range (sideways chop).
+2. **Support (The Floor):** A price area where buyers repeatedly show up because they think the price is a bargain.
+3. **Resistance (The Ceiling):** A price area where sellers repeatedly step in to take profits.
+4. **Volume (How Loud the Crowd Is):** A price breakout on huge volume means thousands of real buyers agreed. A breakout on tiny volume is often a head-fake.
+
+Finally, traders use a few simple "car dashboard gauges" overlaid on the chart — never crystal balls, just summaries of past prices:
+- **Moving Average (SMA / EMA):** the smooth average price over the last 9, 20, or 50 candles, showing the road's general direction.
+- **VWAP (Volume-Weighted Average Price):** the day's "fair average price" weighted by how many shares traded at each level. Big institutions watch it closely during the day.
+
+Try dragging the sliders in the Candlestick Tug-of-War lab below — you will never be intimidated by a chart again.`,
+          resources: [SRC.investor, SRC.openstaxFinance],
+          assignment: {
+            prompt: 'In the Candlestick Tug-of-War lab, test all four classic shapes (Buyer Victory, Hammer Bounce, Shooting Star, Doji Tie). Then open Paper Trading → 24/7 Market Replay, turn on the SMA 20 and VWAP overlays, and watch 15 candles unfold before placing a single virtual trade.',
+            tool: 'PAPER_TRADING',
+            postTag: 'moneyschool',
+          },
+        },
+        {
+          id: 'fl-mkt-3',
+          title: 'Seatbelts First: Order Types, Position Sizing & Risk Math',
+          blurb: 'Beginners ask "how much can I make?" Professionals ask "how much can I lose if I am wrong?" — before they click buy.',
+          minutes: 18,
+          standardIds: ['PFL.RISK.12', 'PFL.INVEST.12'],
+          marketLab: 'risk-expectancy',
+          body: `Here is the single biggest difference between gamblers and disciplined traders: **professionals size their risk before they enter a trade.**
+
+First, learn the four steering controls every market gives you:
+- **Market Order ("Right now!"):** Buys or sells immediately at the best available price. Fast, but in a fast-moving or thinly traded stock you may get a worse fill than you expected (called **slippage**).
+- **Limit Order ("Only on sale"):** You name the exact maximum price you will pay (or minimum you will accept when selling). You control your price, though the order might not fill if the market never reaches your number.
+- **Stop-Loss Order ("The automatic seatbelt"):** Automatically exits your position if the price falls to your line in the sand. It stops a small mistake from turning into a catastrophe.
+- **Take-Profit Order ("The exit door"):** Automatically locks in your gain when price reaches your target.
+
+Now look at the **Asymmetric Math of Losses** — the math that catches almost every beginner off guard:
+- Lose **10%**, and you need **+11.1%** to get back to even.
+- Lose **50%**, and you need **+100%** (you must *double* your money!) just to get back where you started.
+- Lose **80%**, and you need **+400%** to recover.
+
+That is why experienced traders live by the **1% Risk Rule**: never risk more than 1% of your total account on any single trade. If you have a $10,000 practice account, your max allowed loss on one trade is **$100**. If you want to buy a stock at $50 and your stop-loss seatbelt sits at $48 ($2 of risk per share), your maximum safe size is **$100 ÷ $2 = 50 shares** — not "whatever cash is sitting around."
+
+And here is the secret behind **Expectancy**:
+\`Expectancy = (Win% × Average Win) − (Loss% × Average Loss)\`
+You do NOT have to predict the future 90% of the time. A disciplined trader who is right only **45% of the time**, but makes **$200** when right and loses only **$100** when wrong (a 2:1 reward-to-risk ratio), comes out cleanly ahead over 100 trades. Meanwhile, someone who wins 80% of the time for $50 but refuses to use a stop-loss and takes one $1,000 wipeout ends up broke.
+
+Play with the Seatbelt & Expectancy Lab below and run a 50-trade simulation to see losing streaks and edge math with your own eyes.`,
+          resources: [SRC.secOrders, SRC.secDayTrading],
+          assignment: {
+            prompt: 'Use the Risk & Expectancy lab to calculate a safe 1%-risk share size for a $10,000 account. Then open Paper Trading, switch to Strategy Lab mode, and place a virtual Limit or Market trade WITH a Stop-Loss and Take-Profit attached.',
+            tool: 'PAPER_TRADING',
+            postTag: 'moneyschool',
+          },
+        },
+        {
+          id: 'fl-mkt-4',
+          title: 'The Strategy Menu: Passive, Value, Swing & Day Trading',
+          blurb: 'Four completely different playbooks, how order books and liquidity affect each one, and how to match a method to your real life.',
+          minutes: 20,
+          standardIds: ['PFL.INVEST.12'],
+          marketLab: 'order-book',
+          body: `A huge mistake beginners make is mixing up strategies — entering a "quick day trade," getting stuck when it drops, and suddenly pretending they are a "long-term investor." Every strategy has its own clock, rules, and friction costs. Here are the four major families side by side:
+
+**1. Set-and-Forget Index & Dollar-Cost Averaging (Years to Decades)**
+You invest a fixed amount into broad, low-fee index ETFs on a steady schedule (say every payday), whether the market is up or down. When prices dip, your fixed dollars buy more shares automatically. Almost zero screen time, tiny fees, low taxes, and historically beats the vast majority of active stock-pickers over 10+ years.
+
+**2. Business-Owner Investing — Value, Growth & Dividends (1 to 10+ Years)**
+Instead of watching 5-minute charts, you read the company's report card: Are sales growing? Does it actually keep healthy profit margins? Is its debt manageable? Is the price reasonable compared to its earnings? Dividend investors specifically look for durable, cash-generating companies that share profits steadily.
+
+**3. Wave Riding — Swing Trading (2 Days to Several Weeks)**
+Swing traders look at daily charts to catch medium-sized moves without glued-to-the-screen stress. Three classic setups:
+- **Trend Pullback:** waiting for a strong uptrend to briefly dip back to a moving average or support floor before resuming higher.
+- **Range Breakout:** buying when a stock finally pushes above a stubborn resistance ceiling on heavy volume.
+- **Mean Reversion:** betting that a price stretched far too fast away from its average will snap partway back like a rubber band.
+
+**4. Intraday Tactics — Day Trading (Minutes to Hours, Flat by Close)**
+Day traders open and close every position the same day so overnight news cannot gap against them. Common frameworks include the **Opening Range Breakout (ORB)** (trading the break of the first 15–30 minutes' high/low) and the **VWAP Pullback** (joining a strong intraday trend when price retests the day's VWAP line).
+
+**The Honest Friction Talk (What Gurus Leave Out):**
+Before you touch active day trading, understand the Bid-Ask Spread in the Order Book lab below. Every time you jump in and out of a trade, you cross the spread (paying slightly more to buy and getting slightly less to sell). Add short-term capital gains taxes (taxed at higher ordinary income rates than long-term holds), emotional fatigue, and U.S. **Pattern Day Trader (PDT)** rules (which require $25,000 minimum equity in a margin account for 4+ day trades in 5 business days — cash accounts settle differently), and you see why academic studies consistently find that most retail day traders underperform a simple index fund. That does not mean you cannot study the craft — it means you prove your edge in virtual paper trading *first*, measured honestly against the S&P 500.`,
+          resources: [SRC.finraPdt, SRC.secDayTrading, SRC.investor],
+          assignment: {
+            prompt: 'Test a Market Order vs. a Limit Order in the Order Book lab below on both High Liquidity and Low Liquidity settings. Then tag your next three virtual trades in Paper Trading with their exact strategy (DCA, Pullback, Breakout, or VWAP) and compare their outcomes.',
+            tool: 'PAPER_TRADING',
+            postTag: 'moneyschool',
+          },
+        },
+        {
+          id: 'fl-mkt-5',
+          title: 'The Trader’s Brain & Scam Shield',
+          blurb: 'Why smart people blow up accounts, how to tell skill from a rising tide, and how to spot every online trading scam in five seconds.',
+          minutes: 15,
+          standardIds: ['PFL.RISK.8', 'PFL.INVEST.12'],
+          marketLab: 'passive-vs-active',
+          body: `Knowing how to read a chart is maybe 30% of trading. Managing your own brain is the other 70%. Humans evolved to run from danger and chase the herd — which happens to be the exact opposite of what works in financial markets.
+
+Watch out for the **Four Classic Brain Traps**:
+1. **FOMO (Fear of Missing Out):** Seeing a stock already up 25% today, panicking that everyone is getting rich without you, and buying right at the peak as early buyers take profits.
+2. **Revenge Trading:** Taking a normal small loss, getting angry, doubling your position size to "win it back fast," and turning a paper cut into a blown account.
+3. **Moving the Seatbelt:** Setting a stop-loss before the trade, then deleting it when price approaches because you "just know it will come back."
+4. **Confusing the Tide with Skill:** Making +12% over six months of frantic day trading and feeling like a genius — without noticing that simply buying an S&P 500 index fund and taking a nap made +18% over the exact same six months.
+
+**Your Online Trading Scam Shield:**
+Financial education should be open, clear, and honest about risk. Whenever you see someone online pitching trading courses, signal groups, or "secret indicators," check for these five red flags:
+- **Rented-lifestyle flexing & cropped P&L screenshots** (anyone can screenshot one lucky winning trade or edit a demo account balance while hiding 40 losers).
+- **"Guaranteed daily profits" or "95% win-rate secret bot"** (if someone owned an infinite money machine, they would not be selling it for $99/month in your DMs).
+- **Paid "buy this ticker right now" alert rooms** (often front-running their own followers in tiny, thinly traded stocks — a classic pump-and-dump).
+- **Urgency & shame** ("spots close tonight — stay broke or join now").
+- **Zero mention of risk, drawdowns, taxes, or benchmark comparisons.**
+
+Test your radar on the Tide vs. Skill & Scam Spotter lab below.`,
+          resources: [SRC.ftcScams, SRC.secDayTrading, SRC.investor],
+          assignment: {
+            prompt: 'Complete all four Scam Spotter cards in the lab below. Then open your Paper Trading Reasoning Journal, pick one past virtual trade, and write an honest "Looking Back" review separating whether your process was sound from whether you just got lucky.',
+            tool: 'PAPER_TRADING',
+            postTag: 'moneyschool',
+          },
+        },
+        {
+          id: 'fl-mkt-6',
+          title: 'Write Your Own 1-Page Playbook & Practice 24/7',
+          blurb: 'Put every principle together into a clear set of personal rules — then stress-test them across 20 virtual trades and blind market replays.',
+          minutes: 15,
+          standardIds: ['PFL.INVEST.12', 'PFL.RISK.12'],
+          body: `You do not need to be 18 to master the principles of markets, risk math, and decision-making. You just need a written playbook and honest practice — long before a single real dollar is ever on the line.
+
+Every serious investor or trader — whether they check their portfolio twice a year or trade an intraday opening range — can fit their entire system on **one single page**:
+1. **My Lane:** Am I building long-term wealth (index/DCA/dividends), running a core-and-explore split (for example, 90% boring index compounding + 10% active learning), or practicing a specific swing/intraday setup?
+2. **My Setup Criteria:** What exact conditions must be true *before* I ever click buy? (If I cannot write it in two plain sentences, I do not have a setup — I have a guess.)
+3. **My Seatbelt (Risk Rule):** Maximum percent of account risked per trade (1% or less while learning), exact stop-loss placement, and maximum daily or weekly loss where I step away from the screen.
+4. **My Exit Plan:** Where do I take profits or rebalance? How do I avoid holding a loser forever out of pride?
+5. **My Review Loop:** After every 20 virtual trades, I review my Reasoning Journal and Strategy Scorecard: Did I follow my own rules? Did my strategy actually beat simply holding \`VOO\`?
+
+**Why 24/7 Blind Market Replay Matters:**
+Real stock markets are only open during school and work hours (9:30 AM to 4:00 PM Eastern, Monday through Friday). Inside Plajah's **Paper Trading → 24/7 Market Replay Arena**, you can replay realistic market sessions candle-by-candle anytime — with the session name hidden until the end so you cannot cheat with hindsight. Run ten replay sessions, log your written thesis on every trade, and watch how quickly your discipline sharpens.
+
+Knowledge belongs in the open. Take your time, protect your virtual capital like it is real, and let curiosity — never greed — drive your learning.`,
+          resources: [SRC.investor, SRC.finraPdt, SRC.openstaxFinance],
+          assignment: {
+            prompt: 'Write your 1-Page Playbook (your lane, setup rules, 1% risk limit, and exit rule). Then launch Paper Trading → 24/7 Market Replay Arena and complete at least one full blind session from start to finish, checking your end-of-session score against Buy & Hold.',
+            tool: 'PAPER_TRADING',
             postTag: 'moneyschool',
           },
         },

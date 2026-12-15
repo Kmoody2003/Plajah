@@ -19,12 +19,14 @@ import { kitForLesson, PRESS_LESSONS } from '../../services/journalismSchool/sto
 import { openJournalismSchool } from '../../services/journalismSchool/newsroomStore';
 import MuseumStudy from '../artCollege/MuseumStudy';
 import type { ArtAudience } from '../../services/artCollege/audience';
+import MarketMiniLab from '../money/MarketMiniLabs';
 
 const TOOL_EVENT: Record<string, string> = {
   FABULA: 'OPEN_FABULA', PHOTO: 'OPEN_MEDIA_CONVERTER', CHORA: 'NAVIGATE', LOREA: 'NAVIGATE', PIXELS: 'OPEN_PLAJAH_PIXELS',
   PRAXIS: 'NAVIGATE',
   TERRA: 'NAVIGATE',
   NEWSROOM: 'JOURNALISM',
+  PAPER_TRADING: 'NAVIGATE',
 };
 
 const Bar: React.FC<{ pct: number; accent: string }> = ({ pct, accent }) => (
@@ -64,10 +66,12 @@ const LessonReader: React.FC<{
         {lesson.body && (
           <div className="mt-7 space-y-4">
             {lesson.body.split(/\n\s*\n/).map((p, i) => (
-              <p key={i} className="text-[1.02rem] leading-relaxed text-white/70">{p.trim()}</p>
+              <p key={i} className="text-[1.02rem] leading-relaxed text-white/70 whitespace-pre-line">{p.trim()}</p>
             ))}
           </div>
         )}
+
+        {lesson.marketLab && <MarketMiniLab id={lesson.marketLab} />}
 
         {lesson.museum?.length ? <MuseumStudy refs={lesson.museum} audience={audience} accent={accent} /> : null}
 
@@ -103,14 +107,14 @@ const LessonReader: React.FC<{
                   }
                   else if (evt === 'NAVIGATE') {
                     const t = lesson.assignment!.tool;
-                    window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: t === 'CHORA' ? 'MUSIC' : t === 'PRAXIS' ? 'PRAXIS' : t === 'TERRA' ? 'TERRA' : 'BOOKS' } }));
+                    window.dispatchEvent(new CustomEvent('NAVIGATE', { detail: { target: t === 'CHORA' ? 'MUSIC' : t === 'PRAXIS' ? 'PRAXIS' : t === 'TERRA' ? 'TERRA' : t === 'PAPER_TRADING' ? 'PAPER_TRADING' : 'BOOKS' } }));
                   }
                   else if (evt) window.dispatchEvent(new CustomEvent(evt, { detail: {} }));
                 }}
                 className="mt-3 inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest"
                 style={{ background: accent, color: '#000' }}
               >
-                Open {lesson.assignment.tool === 'FABULA' ? 'Fabula' : lesson.assignment.tool === 'PHOTO' ? 'the photo editor' : lesson.assignment.tool === 'CHORA' ? 'Chora' : lesson.assignment.tool === 'PIXELS' ? 'Pixels' : lesson.assignment.tool === 'PRAXIS' ? 'Praxis' : lesson.assignment.tool === 'TERRA' ? 'Terra' : lesson.assignment.tool === 'NEWSROOM' ? 'the Student Newsroom' : 'Lorea'} <ChevronRight size={12} />
+                Open {lesson.assignment.tool === 'FABULA' ? 'Fabula' : lesson.assignment.tool === 'PHOTO' ? 'the photo editor' : lesson.assignment.tool === 'CHORA' ? 'Chora' : lesson.assignment.tool === 'PIXELS' ? 'Pixels' : lesson.assignment.tool === 'PRAXIS' ? 'Praxis' : lesson.assignment.tool === 'TERRA' ? 'Terra' : lesson.assignment.tool === 'NEWSROOM' ? 'the Student Newsroom' : lesson.assignment.tool === 'PAPER_TRADING' ? 'Paper Trading Arena' : 'Lorea'} <ChevronRight size={12} />
               </button>
             )}
             {lesson.assignment.postTag && (
@@ -146,12 +150,14 @@ const LessonReader: React.FC<{
 };
 
 // ── Main ──────────────────────────────────────────────────────────────────────
-interface Props { curriculum: Curriculum; onBack?: () => void; embedded?: boolean; /** Art College gate; anything but 'adult' is fail-closed. */ audience?: ArtAudience }
+interface Props { curriculum: Curriculum; onBack?: () => void; embedded?: boolean; /** Art College gate; anything but 'adult' is fail-closed. */ audience?: ArtAudience; /** Optional track id to expand automatically on open. */ initialTrackId?: string }
 
-const SchoolView: React.FC<Props> = ({ curriculum, onBack, embedded, audience = 'minor' }) => {
+const SchoolView: React.FC<Props> = ({ curriculum, onBack, embedded, audience = 'minor', initialTrackId }) => {
   const accent = curriculum.accent;
   const [completed, setCompleted] = useState<string[]>([]);
-  const [openTrack, setOpenTrack] = useState<Track | null>(null);
+  const [openTrack, setOpenTrack] = useState<Track | null>(() =>
+    initialTrackId ? curriculum.tracks.find(t => t.id === initialTrackId) || null : null
+  );
   const [openLesson, setOpenLesson] = useState<Lesson | null>(null);
 
   useEffect(() => { let a = true; loadProgress(curriculum.id).then(p => a && setCompleted(p)); return () => { a = false; }; }, [curriculum.id]);

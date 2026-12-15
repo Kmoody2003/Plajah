@@ -62,9 +62,16 @@ mock.module('../services/stockQuoteService', {
 });
 
 const {
-  newPortfolio, placeOrder, reviewTrade, loadClassPortfolios, loadPortfolioCloud,
+  newPortfolio, placeOrder, placePendingOrder, cancelPendingOrder, evaluatePendingOrders,
+  reviewTrade, setPracticeTier, computePositionSize, computeStrategyStats,
+  loadClassPortfolios, loadPortfolioCloud,
   STARTING_CASH, TRAINING_WHEELS,
 } = await import('../services/paperTradingService');
+
+const {
+  REPLAY_SCENARIOS, createReplayState, stepReplay, replayBuy, replaySell, replaySummary,
+  computeSMA, computeEMA, computeVWAP, detectSupportResistance,
+} = await import('../services/marketReplayEngine');
 
 const GOOD_REASON = 'Buying the broad index because I want to own the whole market for years.';
 const fresh = () => newPortfolio('guest');
@@ -178,4 +185,141 @@ test('the class benchmark comes from a stamped start, or is null rather than gue
 
   const withoutStamp = await loadClassPortfolios(['bo', 'cleo']);
   assert.equal(withoutStamp.benchmarkPct, null, 'no stamped start means no comparison, not a fake one');
+});
+
+// ── Progressive Tiers, Pending Orders, Risk Sizer & Strategy Scorecard ────────
+test('graduating to EXPLORER or STRATEGY_LAB unlocks stocks while STARTER restores training wheels', () => {
+  const starter = fresh();
+  assert.equal(placeOrder(starter, 'BUY', 'AAPL', 1, 200, GOOD_REASON).ok, false);
+
+  const explorer = setPracticeTier(starter, 'EXPLORER');
+  assert.equal(explorer.trainingWheels, false);
+  const buy = placeOrder(explorer, 'BUY', 'AAPL', 2, 200, GOOD_REASON, { strategyTag: 'SWING_PULLBACK' });
+  assert.equal(buy.ok, true);
+  assert.equal(buy.portfolio.holdings.AAPL, 2);
+  assert.equal(buy.portfolio.trades[0].strategyTag, 'SWING_PULLBACK');
+
+  const backToStarter = setPracticeTier(buy.portfolio, 'STARTER');
+  assert.equal(backToStarter.trainingWheels, true);
+  assert.equal(placeOrder(backToStarter, 'BUY', 'NVDA', 1, 120, GOOD_REASON).ok, false);
+});
+
+test('pending LIMIT, STOP_LOSS, and TAKE_PROFIT orders queue, trigger on price cross, and cancel cleanly', () => {
+  const lab = setPracticeTier(fresh(), 'STRATEGY_LAB');
+  const q1 = placePendingOrder(lab, {
+    side: 'BUY', orderType: 'LIMIT', symbol: 'AAPL', shares: 5, triggerPrice: 190,
+    reason: 'Waiting for a calm pullback to the 20-day moving average support.', strategyTag: 'SWING_PULLBACK',
+  });
+  assert.equal(q1.ok, true);
+  assert.equal(q1.portfolio.pendingOrders?.length, 1);
+
+  // Price above limit — should NOT fill yet
+  const noFill = evaluatePendingOrders(q1.portfolio, { AAPL: 195 });
+  assert.equal(noFill.filled.length, 0);
+
+  // Price drops to limit — fills!
+  const filledBuy = evaluatePendingOrders(q1.portfolio, { AAPL: 189 });
+  assert.equal(filledBuy.filled.length, 1);
+  assert.equal(filledBuy.portfolio.holdings.AAPL, 5);
+  assert.equal(filledBuy.portfolio.cash, STARTING_CASH - 5 * 189);
+  assert.equal(filledBuy.portfolio.pendingOrders?.length, 0);
+
+  // Queue a Stop-Loss seatbelt and verify it triggers when price drops
+  const qSl = placePendingOrder(filledBuy.portfolio, {
+    side: 'SELL', orderType: 'STOP_LOSS', symbol: 'AAPL', shares: 5, triggerPrice: 180,
+    reason: 'Automatic seatbelt exit if support fails.', strategyTag: 'RISK_EXIT',
+  });
+  assert.equal(qSl.ok, true);
+  const stopped = evaluatePendingOrders(qSl.portfolio, { AAPL: 179 });
+  assert.equal(stopped.filled.length, 1);
+  assert.equal('AAPL' in stopped.portfolio.holdings, false);
+
+  // Queue and cancel a limit order
+  const q2 = placePendingOrder(stopped.portfolio, {
+    side: 'BUY', orderType: 'LIMIT', symbol: 'VOO', shares: 1, triggerPrice: 400,
+    reason: 'DCA limit buy on market pullback.', strategyTag: 'DCA',
+  });
+  assert.equal(q2.portfolio.pendingOrders?.length, 1);
+  const cancelled = cancelPendingOrder(q2.portfolio, q2.portfolio.pendingOrders![0].id);
+  assert.equal(cancelled.pendingOrders?.length, 0);
+});
+
+test('auto-attached Stop-Loss & Take-Profit brackets queue alongside a BUY in Strategy Lab', () => {
+  const lab = setPracticeTier(fresh(), 'STRATEGY_LAB');
+  const res = placeOrder(lab, 'BUY', 'MSFT', 4, 400, 'Pullback entry with defined risk brackets.', {
+    strategyTag: 'SWING_PULLBACK', stopLoss: 385, takeProfit: 430, attachBrackets: true,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.portfolio.pendingOrders?.length, 2);
+  // Hitting Take-Profit fills the exit and cleanly ignores the sibling stop-loss if evaluated later
+  const tp = evaluatePendingOrders(res.portfolio, { MSFT: 432 });
+  assert.equal(tp.filled.length, 1);
+  assert.equal(tp.filled[0].orderType, 'TAKE_PROFIT');
+  assert.equal('MSFT' in tp.portfolio.holdings, false);
+});
+
+test('computePositionSize applies the 1% Risk Rule accurately', () => {
+  const plan = computePositionSize(10_000, 1, 50, 48);
+  assert.equal(plan.valid, true);
+  assert.equal(plan.riskDollars, 100);
+  assert.equal(plan.riskPerShare, 2);
+  assert.equal(plan.maxShares, 50);
+  assert.equal(plan.reward2R, 54);
+  assert.equal(plan.reward3R, 56);
+
+  // Reject stop >= entry
+  assert.equal(computePositionSize(10_000, 1, 50, 50).valid, false);
+  assert.equal(computePositionSize(10_000, 1, 50, 52).valid, false);
+});
+
+test('computeStrategyStats computes FIFO realized P&L and win rate per strategy tag', () => {
+  const lab = setPracticeTier(fresh(), 'STRATEGY_LAB');
+  const t1 = placeOrder(lab, 'BUY', 'AAPL', 10, 100, 'Breakout above resistance on strong volume.', { strategyTag: 'BREAKOUT' }).portfolio;
+  const t2 = placeOrder(t1, 'SELL', 'AAPL', 10, 115, 'Taking 2R breakout profit at target.', { strategyTag: 'BREAKOUT' }).portfolio;
+  const stats = computeStrategyStats(t2.trades);
+  const brk = stats.find(s => s.tag === 'BREAKOUT')!;
+  assert.equal(brk.trades, 2);
+  assert.equal(brk.closedSells, 1);
+  assert.equal(brk.wins, 1);
+  assert.equal(brk.realizedPnL, 150);
+});
+
+// ── 24/7 Blind Market Replay Engine & Indicators ──────────────────────────────
+test('market replay engine computes indicators and triggers Stop-Loss / Take-Profit on candle range', () => {
+  const sc = REPLAY_SCENARIOS[0];
+  assert.ok(sc.candles.length >= 50);
+  assert.equal(computeSMA(sc.candles, 20).length, sc.candles.length);
+  assert.equal(computeEMA(sc.candles, 9).length, sc.candles.length);
+  assert.equal(computeVWAP(sc.candles).length, sc.candles.length);
+  assert.ok(detectSupportResistance(sc.candles) !== null);
+
+  // Synthetic controlled scenario to test exact Stop-Loss trigger on candle.low
+  const customScenario = {
+    ...sc,
+    candles: Array.from({ length: 20 }, (_, i) => ({
+      time: i * 1000,
+      label: `Bar ${i}`,
+      open: 100,
+      high: i === 16 ? 101 : 102,
+      low: i === 16 ? 94 : 99,   // Bar 16 plunges through $96 stop!
+      close: i === 16 ? 95 : 100,
+      volume: 1000,
+    })),
+  };
+  const st0 = createReplayState(customScenario, 16);
+  const bought = replayBuy(st0, 10, 'Testing stop-loss trigger on next bar.', { stopLoss: 96, takeProfit: 108 });
+  assert.equal(bought.ok, true);
+  assert.equal(bought.state.shares, 10);
+
+  const afterStep = stepReplay(bought.state);
+  assert.equal(afterStep.shares, 0, 'Stop-loss must automatically close the position when candle.low <= stopLoss');
+  assert.equal(afterStep.trades[0].trigger, 'STOP_LOSS');
+  assert.equal(afterStep.trades[0].price, 96);
+
+  // Manual buy & sell round-trip + honest Buy-and-Hold summary
+  const bought2 = replayBuy(afterStep, 10, 'Re-entering after shakeout.').state;
+  const sold2 = replaySell(bought2, 10, 'Closing flat for debrief.').state;
+  assert.equal(sold2.shares, 0);
+  const sum = replaySummary(sold2);
+  assert.ok(Number.isFinite(sum.equity) && Number.isFinite(sum.buyHoldPct));
 });

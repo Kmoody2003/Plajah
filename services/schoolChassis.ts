@@ -17,7 +17,7 @@ import { appendRecord } from './learningLedgerService';
 export interface LessonAssignment {
   prompt: string;
   /** Which studio the learner does the work in — deep-links the "make your own" step. */
-  tool?: 'FABULA' | 'PHOTO' | 'CHORA' | 'LOREA' | 'PIXELS' | 'PRAXIS' | 'TERRA' | 'NEWSROOM' | 'NONE';
+  tool?: 'FABULA' | 'PHOTO' | 'CHORA' | 'LOREA' | 'PIXELS' | 'PRAXIS' | 'TERRA' | 'NEWSROOM' | 'PAPER_TRADING' | 'NONE';
   /** Tag applied to the published result, so a lesson gets a visible student wall. */
   postTag?: string;
 }
@@ -59,6 +59,8 @@ export interface Lesson {
   asOf?: string;
   /** Machine Atlas: simulation scenario id this lesson can deep-link into (e.g. 'apply', 'abs', 'fault-worn-pads'). */
   atlasScenario?: string;
+  /** School of Money: interactive visual mini-lab rendered directly inside the lesson reader. */
+  marketLab?: 'money-doors' | 'candlestick-tug' | 'order-book' | 'risk-expectancy' | 'passive-vs-active';
 }
 
 export type AnchorKind = 'case' | 'statute' | 'regulation' | 'treaty' | 'mesh' | 'drug' | 'trial' | 'guideline' | 'concept';

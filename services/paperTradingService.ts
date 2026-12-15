@@ -1,6 +1,6 @@
 /**
- * paperTradingService — the practice portfolio behind the School of Money (Strand 3, Saving &
- * Investing) and the School of Economics (Markets & Prices).
+ * paperTradingService — the practice portfolio behind the School of Money (Strand 3 & Strand 7)
+ * and the School of Economics (Markets & Prices).
  *
  * A learner is given virtual cash, buys and sells at REAL live prices via the existing
  * stockQuoteService proxy, and every trade is journalled with the reason they gave for it. The
@@ -10,19 +10,17 @@
  * DESIGN DECISIONS, all deliberate:
  *  - **No real money, ever.** There is no deposit path and no brokerage integration. This is a
  *    teaching instrument, not a gateway to a funded account.
- *  - **Every trade requires a written reason.** Enforced in `placeOrder`, not merely encouraged.
- *  - **Training wheels for younger bands.** `TRAINING_WHEELS` restricts the instrument list to
- *    broad index funds so a middle-schooler cannot learn "investing" by picking a meme stock and
- *    getting lucky. Educators can lift it per band.
- *  - **Honest returns.** Performance is reported against a benchmark held over the same period, so
- *    a learner in a rising market cannot mistake the tide for skill. This is the single most
- *    important thing a paper-trading tool can teach and most omit it.
- *  - **Persistence mirrors the platform pattern** (Praxis/ventures): localStorage first so guests
- *    and offline learners keep their place, Firestore mirror for signed-in users, reconciled by
- *    updatedAt. Never throws — a storage failure must not lose a learner's session.
+ *  - **Every trade requires a written reason.** Enforced in `placeOrder` and `placePendingOrder`.
+ *  - **Progressive tiers (Starter → Explorer → Strategy Lab).** `trainingWheels: true` corresponds
+ *    to `STARTER` (broad index funds only) so younger learners master diversification first.
+ *    Learners or educators can unlock `EXPLORER` (liquid stocks & sector ETFs + charts) and
+ *    `STRATEGY_LAB` (Limit, Stop-Loss, Take-Profit orders + 1% Risk Sizer + Strategy Scorecard).
+ *  - **Honest returns.** Performance is always reported against VOO held over the same period, so
+ *    a learner in a rising market cannot mistake the tide for skill.
+ *  - **Persistence mirrors the platform pattern**: localStorage first so guests and offline learners
+ *    keep their place, Firestore mirror for signed-in users, reconciled by updatedAt. Never throws.
  *
- * NOT ADVICE. Nothing here recommends an investment. Prices are delayed/indicative and sourced
- * from the same keyless proxy the rest of the app uses.
+ * NOT ADVICE. Nothing here recommends an investment. Prices are delayed/indicative.
  */
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from './firebase';
@@ -37,18 +35,85 @@ export const STARTING_CASH = 10_000;
 /** The benchmark every portfolio is measured against. */
 export const BENCHMARK = 'VOO';
 
+export type PracticeTier = 'STARTER' | 'EXPLORER' | 'STRATEGY_LAB';
+
+export type OrderType = 'MARKET' | 'LIMIT' | 'STOP_LOSS' | 'TAKE_PROFIT';
+
+export type StrategyTag =
+  | 'LONG_TERM_INDEX'
+  | 'DCA'
+  | 'VALUE_FUNDAMENTAL'
+  | 'DIVIDEND'
+  | 'SWING_PULLBACK'
+  | 'BREAKOUT'
+  | 'VWAP_INTRADAY'
+  | 'MEAN_REVERSION'
+  | 'RISK_EXIT'
+  | 'OTHER';
+
+export interface StrategyTagMeta {
+  id: StrategyTag;
+  label: string;
+  lane: 'Passive' | 'Fundamental' | 'Swing' | 'Intraday' | 'Risk';
+  tip: string;
+}
+
+export const STRATEGY_TAGS: StrategyTagMeta[] = [
+  { id: 'LONG_TERM_INDEX', label: 'Long-Term Index', lane: 'Passive', tip: 'Broad diversification held over years to capture compounding.' },
+  { id: 'DCA', label: 'Dollar-Cost Averaging', lane: 'Passive', tip: 'Buying a fixed dollar amount on a steady schedule regardless of headlines.' },
+  { id: 'VALUE_FUNDAMENTAL', label: 'Value / Report Card', lane: 'Fundamental', tip: 'Buying a durable business when its valuation looks reasonable vs. earnings.' },
+  { id: 'DIVIDEND', label: 'Dividend Income', lane: 'Fundamental', tip: 'Owning steady cash-generating businesses/funds that share profits.' },
+  { id: 'SWING_PULLBACK', label: 'Trend Pullback', lane: 'Swing', tip: 'Joining an established uptrend on a calm dip back to support or moving average.' },
+  { id: 'BREAKOUT', label: 'Range Breakout', lane: 'Swing', tip: 'Entering when price clears a clear resistance ceiling with strong volume.' },
+  { id: 'VWAP_INTRADAY', label: 'VWAP / Opening Range', lane: 'Intraday', tip: 'Intraday move anchored to the day’s fair price line (VWAP) or opening range.' },
+  { id: 'MEAN_REVERSION', label: 'Mean Reversion', lane: 'Swing', tip: 'Trading a stretched rubber-band move snapping back toward its average.' },
+  { id: 'RISK_EXIT', label: 'Stop-Loss / Risk Exit', lane: 'Risk', tip: 'Exiting according to plan because your thesis broke or target hit.' },
+  { id: 'OTHER', label: 'General Practice', lane: 'Passive', tip: 'Exploring mechanics with a clear written hypothesis.' },
+];
+
+export interface InstrumentInfo {
+  symbol: string;
+  label: string;
+  category: 'Broad ETF' | 'Sector ETF' | 'Large-Cap Stock';
+  note: string;
+}
+
 /**
  * Broad, diversified instruments only — the "training wheels" list for younger learners.
  * Deliberately excludes single stocks: the lesson at this band is diversification and time, not
  * stock-picking.
  */
-export const TRAINING_WHEELS: { symbol: string; label: string; note: string }[] = [
-  { symbol: 'VOO', label: 'S&P 500 index fund', note: 'The 500 largest US companies, in one holding.' },
-  { symbol: 'VTI', label: 'Total US market', note: 'Essentially the whole US stock market.' },
-  { symbol: 'VXUS', label: 'International markets', note: 'Companies outside the United States.' },
-  { symbol: 'BND', label: 'Total bond market', note: 'Lending rather than owning — steadier, lower expected return.' },
-  { symbol: 'VT', label: 'Whole world', note: 'Global stocks in a single fund.' },
+export const TRAINING_WHEELS: InstrumentInfo[] = [
+  { symbol: 'VOO', label: 'S&P 500 index fund', category: 'Broad ETF', note: 'The 500 largest US companies, in one holding.' },
+  { symbol: 'VTI', label: 'Total US market', category: 'Broad ETF', note: 'Essentially the whole US stock market.' },
+  { symbol: 'VXUS', label: 'International markets', category: 'Broad ETF', note: 'Companies outside the United States.' },
+  { symbol: 'BND', label: 'Total bond market', category: 'Broad ETF', note: 'Lending rather than owning — steadier, lower expected return.' },
+  { symbol: 'VT', label: 'Whole world', category: 'Broad ETF', note: 'Global stocks in a single fund.' },
 ];
+
+/**
+ * Tier 2 & 3 instruments — liquid sector ETFs and well-known household companies for practicing
+ * chart reading, diversification vs. concentration, limit/stop orders, and strategy tagging.
+ */
+export const EXPLORER_INSTRUMENTS: InstrumentInfo[] = [
+  { symbol: 'QQQ', label: 'Nasdaq-100 ETF', category: 'Sector ETF', note: '100 large non-financial Nasdaq companies — heavily tech-tilted, bigger swings.' },
+  { symbol: 'SCHD', label: 'US Dividend Equity ETF', category: 'Sector ETF', note: 'Basket of established dividend-paying companies for studying income investing.' },
+  { symbol: 'XLK', label: 'Technology Sector ETF', category: 'Sector ETF', note: 'Tracks major US technology firms without betting on just one.' },
+  { symbol: 'XLF', label: 'Financial Sector ETF', category: 'Sector ETF', note: 'Banks, payment networks, and insurers — sensitive to interest rates.' },
+  { symbol: 'XLE', label: 'Energy Sector ETF', category: 'Sector ETF', note: 'Oil, gas, and energy producers — cyclical and commodity-driven.' },
+  { symbol: 'XLV', label: 'Health Care Sector ETF', category: 'Sector ETF', note: 'Healthcare and pharma leaders — often behaves more defensively.' },
+  { symbol: 'AAPL', label: 'Apple', category: 'Large-Cap Stock', note: 'Consumer devices & services giant — super liquid with tight spreads.' },
+  { symbol: 'MSFT', label: 'Microsoft', category: 'Large-Cap Stock', note: 'Enterprise cloud & software — classic study in recurring business revenue.' },
+  { symbol: 'NVDA', label: 'NVIDIA', category: 'Large-Cap Stock', note: 'AI & graphics chips — high volatility example for practicing stop-loss sizing.' },
+  { symbol: 'AMZN', label: 'Amazon', category: 'Large-Cap Stock', note: 'E-commerce & cloud infrastructure — retail margins vs. cloud profits.' },
+  { symbol: 'GOOGL', label: 'Alphabet', category: 'Large-Cap Stock', note: 'Search, YouTube & cloud — advertising + AI platform study.' },
+  { symbol: 'COST', label: 'Costco', category: 'Large-Cap Stock', note: 'Membership warehouse club — famous business-model & margin study.' },
+  { symbol: 'KO', label: 'Coca-Cola', category: 'Large-Cap Stock', note: 'Global beverages — classic mature dividend company with lower volatility.' },
+  { symbol: 'NKE', label: 'Nike', category: 'Large-Cap Stock', note: 'Global footwear & apparel — consumer brand & inventory cycle study.' },
+  { symbol: 'DIS', label: 'Walt Disney', category: 'Large-Cap Stock', note: 'Media, studios & parks — brand power vs. streaming economics.' },
+];
+
+export const ALL_INSTRUMENTS: InstrumentInfo[] = [...TRAINING_WHEELS, ...EXPLORER_INSTRUMENTS];
 
 export interface PaperTrade {
   id: string;
@@ -61,6 +126,25 @@ export interface PaperTrade {
   reason: string;
   /** Optional review the learner writes later, looking back at the reason. */
   review?: string;
+  /** Optional strategy label for Strategy Lab analytics. */
+  strategyTag?: StrategyTag;
+  /** How the order executed (defaults to MARKET on legacy trades). */
+  orderType?: OrderType;
+  /** Planned stop-loss / take-profit recorded with the thesis. */
+  stopLoss?: number;
+  takeProfit?: number;
+}
+
+export interface PendingOrder {
+  id: string;
+  createdAt: number;
+  side: 'BUY' | 'SELL';
+  orderType: 'LIMIT' | 'STOP_LOSS' | 'TAKE_PROFIT';
+  symbol: string;
+  shares: number;
+  triggerPrice: number;
+  reason: string;
+  strategyTag?: StrategyTag;
 }
 
 export interface PaperPortfolio {
@@ -69,17 +153,56 @@ export interface PaperPortfolio {
   /** symbol → shares held */
   holdings: Record<string, number>;
   trades: PaperTrade[];
+  /** Open Limit, Stop-Loss, and Take-Profit orders (Strategy Lab). */
+  pendingOrders?: PendingOrder[];
   /** Snapshot of the benchmark price when the portfolio opened, for honest comparison. */
   benchmarkStart?: number;
   startedAt: number;
   updatedAt: number;
-  /** When true, only TRAINING_WHEELS instruments may be traded. */
+  /** When true, only TRAINING_WHEELS instruments may be traded (maps to STARTER tier). */
   trainingWheels: boolean;
+  /** Progressive learning tier; inferred from trainingWheels when absent on legacy records. */
+  tier?: PracticeTier;
+}
+
+export function getPortfolioTier(p: PaperPortfolio): PracticeTier {
+  if (p.trainingWheels) return 'STARTER';
+  return p.tier || 'EXPLORER';
+}
+
+export function allowedInstrumentsFor(p: PaperPortfolio): InstrumentInfo[] {
+  return p.trainingWheels ? TRAINING_WHEELS : ALL_INSTRUMENTS;
 }
 
 export function newPortfolio(uid: string, trainingWheels = true): PaperPortfolio {
   const now = Date.now();
-  return { ownerUid: uid, cash: STARTING_CASH, holdings: {}, trades: [], startedAt: now, updatedAt: now, trainingWheels };
+  return {
+    ownerUid: uid,
+    cash: STARTING_CASH,
+    holdings: {},
+    trades: [],
+    pendingOrders: [],
+    startedAt: now,
+    updatedAt: now,
+    trainingWheels,
+    tier: trainingWheels ? 'STARTER' : 'EXPLORER',
+  };
+}
+
+/** Graduate or step back between Starter (ETFs), Explorer (Stocks + Charts), and Strategy Lab (Orders + Risk). */
+export function setPracticeTier(p: PaperPortfolio, tier: PracticeTier): PaperPortfolio {
+  return savePortfolio({
+    ...p,
+    tier,
+    trainingWheels: tier === 'STARTER',
+  });
+}
+
+/** Start over with a fresh virtual $10,000 portfolio (preserves chosen tier). */
+export function resetPortfolio(uid: string, tier: PracticeTier = 'STARTER'): PaperPortfolio {
+  const fresh = newPortfolio(uid, tier === 'STARTER');
+  fresh.tier = tier;
+  return savePortfolio(fresh);
 }
 
 // ── Persistence ───────────────────────────────────────────────────────────────
@@ -117,6 +240,15 @@ export async function loadPortfolio(uid: string): Promise<PaperPortfolio | null>
 // ── Trading ───────────────────────────────────────────────────────────────────
 export interface OrderResult { ok: boolean; error?: string; portfolio: PaperPortfolio }
 
+export interface OrderMeta {
+  strategyTag?: StrategyTag;
+  orderType?: OrderType;
+  stopLoss?: number;
+  takeProfit?: number;
+  /** When true, automatically parks protective Stop-Loss / Take-Profit pending SELL orders on BUY fills. */
+  attachBrackets?: boolean;
+}
+
 /**
  * Place a virtual order at the given (live) price.
  * Rejects — with a learner-readable reason — when the reason is missing, the instrument is not
@@ -129,6 +261,7 @@ export function placeOrder(
   shares: number,
   price: number,
   reason: string,
+  meta?: OrderMeta,
 ): OrderResult {
   const sym = String(symbol || '').trim().toUpperCase();
   const qty = Math.floor(Number(shares));
@@ -153,22 +286,192 @@ export function placeOrder(
     return { ok: false, error: `You hold ${held} share${held === 1 ? '' : 's'} of ${sym}. You cannot sell more than you own — short selling is out of scope here.`, portfolio: p };
   }
 
+  const stopLoss = meta?.stopLoss && meta.stopLoss > 0 ? round2(meta.stopLoss) : undefined;
+  const takeProfit = meta?.takeProfit && meta.takeProfit > 0 ? round2(meta.takeProfit) : undefined;
+  if (side === 'BUY' && stopLoss !== undefined && stopLoss >= price) {
+    return { ok: false, error: 'A Stop-Loss seatbelt on a BUY must sit below your entry price.', portfolio: p };
+  }
+  if (side === 'BUY' && takeProfit !== undefined && takeProfit <= price) {
+    return { ok: false, error: 'A Take-Profit target on a BUY must sit above your entry price.', portfolio: p };
+  }
+
   const holdings = { ...p.holdings };
   holdings[sym] = side === 'BUY' ? held + qty : held - qty;
   if (holdings[sym] === 0) delete holdings[sym];
 
+  const now = Date.now();
   const trade: PaperTrade = {
-    id: `t_${Date.now()}_${Math.floor(Math.random() * 1e6)}`,
-    at: Date.now(), side, symbol: sym, shares: qty, price, reason: reason.trim(),
+    id: `t_${now}_${Math.floor(Math.random() * 1e6)}`,
+    at: now,
+    side,
+    symbol: sym,
+    shares: qty,
+    price,
+    reason: reason.trim(),
+    ...(meta?.strategyTag ? { strategyTag: meta.strategyTag } : {}),
+    ...(meta?.orderType ? { orderType: meta.orderType } : {}),
+    ...(stopLoss !== undefined ? { stopLoss } : {}),
+    ...(takeProfit !== undefined ? { takeProfit } : {}),
   };
+
+  let pendingOrders = [...(p.pendingOrders || [])];
+  if (side === 'BUY' && meta?.attachBrackets) {
+    if (stopLoss !== undefined) {
+      pendingOrders = [
+        {
+          id: `o_${now}_sl_${Math.floor(Math.random() * 1e5)}`,
+          createdAt: now,
+          side: 'SELL',
+          orderType: 'STOP_LOSS',
+          symbol: sym,
+          shares: qty,
+          triggerPrice: stopLoss,
+          reason: `Auto Stop-Loss seatbelt from entry thesis: ${reason.trim()}`,
+          strategyTag: 'RISK_EXIT',
+        },
+        ...pendingOrders,
+      ];
+    }
+    if (takeProfit !== undefined) {
+      pendingOrders = [
+        {
+          id: `o_${now}_tp_${Math.floor(Math.random() * 1e5)}`,
+          createdAt: now,
+          side: 'SELL',
+          orderType: 'TAKE_PROFIT',
+          symbol: sym,
+          shares: qty,
+          triggerPrice: takeProfit,
+          reason: `Auto Take-Profit exit from entry thesis: ${reason.trim()}`,
+          strategyTag: meta.strategyTag || 'RISK_EXIT',
+        },
+        ...pendingOrders,
+      ];
+    }
+  }
 
   const next = savePortfolio({
     ...p,
     cash: side === 'BUY' ? p.cash - cost : p.cash + cost,
     holdings,
     trades: [trade, ...p.trades],
+    pendingOrders,
   });
   return { ok: true, portfolio: next };
+}
+
+/**
+ * Queue a Limit, Stop-Loss, or Take-Profit order to trigger automatically when live prices cross
+ * `triggerPrice`. Still enforces the written reason and training-wheels guardrails.
+ */
+export function placePendingOrder(
+  p: PaperPortfolio,
+  params: {
+    side: 'BUY' | 'SELL';
+    orderType: 'LIMIT' | 'STOP_LOSS' | 'TAKE_PROFIT';
+    symbol: string;
+    shares: number;
+    triggerPrice: number;
+    reason: string;
+    strategyTag?: StrategyTag;
+  },
+): OrderResult {
+  const sym = String(params.symbol || '').trim().toUpperCase();
+  const qty = Math.floor(Number(params.shares));
+  const trigger = round2(Number(params.triggerPrice));
+
+  if (!sym) return { ok: false, error: 'Choose an instrument first.', portfolio: p };
+  if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: 'Enter a whole number of shares greater than zero.', portfolio: p };
+  if (!Number.isFinite(trigger) || trigger <= 0) return { ok: false, error: 'Enter a valid trigger price above $0.', portfolio: p };
+  if (!params.reason || params.reason.trim().length < 12) {
+    return { ok: false, error: 'Write why you are placing this order (at least a sentence).', portfolio: p };
+  }
+  if (p.trainingWheels && !TRAINING_WHEELS.some(t => t.symbol === sym)) {
+    return { ok: false, error: `While training wheels are on you can only trade broad funds: ${TRAINING_WHEELS.map(t => t.symbol).join(', ')}.`, portfolio: p };
+  }
+  if ((params.orderType === 'STOP_LOSS' || params.orderType === 'TAKE_PROFIT') && params.side !== 'SELL') {
+    return { ok: false, error: 'Stop-Loss and Take-Profit orders protect shares you own (SELL side only).', portfolio: p };
+  }
+  if (params.side === 'BUY' && qty * trigger > p.cash) {
+    return { ok: false, error: `That Limit BUY would cost ${fmtMoney(qty * trigger)} and you have ${fmtMoney(p.cash)}.`, portfolio: p };
+  }
+  if (params.side === 'SELL' && qty > (p.holdings[sym] || 0)) {
+    return { ok: false, error: `You hold ${p.holdings[sym] || 0} shares of ${sym} — you cannot queue a sell for more than you own.`, portfolio: p };
+  }
+
+  const order: PendingOrder = {
+    id: `o_${Date.now()}_${Math.floor(Math.random() * 1e6)}`,
+    createdAt: Date.now(),
+    side: params.side,
+    orderType: params.orderType,
+    symbol: sym,
+    shares: qty,
+    triggerPrice: trigger,
+    reason: params.reason.trim(),
+    ...(params.strategyTag ? { strategyTag: params.strategyTag } : {}),
+  };
+
+  const next = savePortfolio({
+    ...p,
+    pendingOrders: [order, ...(p.pendingOrders || [])],
+  });
+  return { ok: true, portfolio: next };
+}
+
+/** Cancel an open Limit, Stop-Loss, or Take-Profit order. */
+export function cancelPendingOrder(p: PaperPortfolio, orderId: string): PaperPortfolio {
+  return savePortfolio({
+    ...p,
+    pendingOrders: (p.pendingOrders || []).filter(o => o.id !== orderId),
+  });
+}
+
+/**
+ * Evaluate open pending orders against latest prices. Any triggered order executes into `trades`
+ * using the same cash/holding invariants, and returns the updated portfolio + filled orders.
+ */
+export function evaluatePendingOrders(
+  p: PaperPortfolio,
+  prices: Record<string, number>,
+): { portfolio: PaperPortfolio; filled: PendingOrder[] } {
+  const pending = p.pendingOrders || [];
+  if (pending.length === 0) return { portfolio: p, filled: [] };
+
+  let current = p;
+  const filled: PendingOrder[] = [];
+  const remaining: PendingOrder[] = [];
+
+  for (const o of pending) {
+    const px = prices[o.symbol];
+    if (!Number.isFinite(px) || px <= 0) { remaining.push(o); continue; }
+
+    const triggered =
+      (o.orderType === 'LIMIT' && o.side === 'BUY' && px <= o.triggerPrice) ||
+      (o.orderType === 'LIMIT' && o.side === 'SELL' && px >= o.triggerPrice) ||
+      (o.orderType === 'STOP_LOSS' && o.side === 'SELL' && px <= o.triggerPrice) ||
+      (o.orderType === 'TAKE_PROFIT' && o.side === 'SELL' && px >= o.triggerPrice);
+
+    if (!triggered) { remaining.push(o); continue; }
+
+    const held = current.holdings[o.symbol] || 0;
+    const execShares = o.side === 'SELL' ? Math.min(o.shares, held) : o.shares;
+    if (execShares <= 0) continue; // already closed by sibling bracket
+
+    const res = placeOrder(current, o.side, o.symbol, execShares, px, o.reason, {
+      strategyTag: o.strategyTag,
+      orderType: o.orderType,
+    });
+    if (res.ok) {
+      current = res.portfolio;
+      filled.push(o);
+    } else {
+      remaining.push(o);
+    }
+  }
+
+  if (filled.length === 0) return { portfolio: p, filled: [] };
+  const finalPortfolio = savePortfolio({ ...current, pendingOrders: remaining });
+  return { portfolio: finalPortfolio, filled };
 }
 
 /** Attach a later reflection to a past trade — the review loop that makes this a lesson. */
@@ -176,10 +479,108 @@ export function reviewTrade(p: PaperPortfolio, tradeId: string, review: string):
   return savePortfolio({ ...p, trades: p.trades.map(t => (t.id === tradeId ? { ...t, review: review.trim() } : t)) });
 }
 
+// ── Risk Math & Strategy Analytics ────────────────────────────────────────────
+export interface PositionSizePlan {
+  valid: boolean;
+  riskDollars: number;
+  riskPerShare: number;
+  maxShares: number;
+  positionCost: number;
+  reward2R: number;
+  reward3R: number;
+}
+
+/** Compute disciplined position size using the 1% Risk Rule: shares = floor(risk$ / (entry - stop)). */
+export function computePositionSize(
+  accountValue: number,
+  riskPct: number,
+  entryPrice: number,
+  stopLossPrice: number,
+): PositionSizePlan {
+  if (accountValue <= 0 || riskPct <= 0 || entryPrice <= 0 || stopLossPrice <= 0 || stopLossPrice >= entryPrice) {
+    return { valid: false, riskDollars: 0, riskPerShare: 0, maxShares: 0, positionCost: 0, reward2R: 0, reward3R: 0 };
+  }
+  const riskDollars = round2((accountValue * riskPct) / 100);
+  const riskPerShare = round2(entryPrice - stopLossPrice);
+  const byRisk = Math.floor(riskDollars / riskPerShare);
+  const byCash = Math.floor(accountValue / entryPrice);
+  const maxShares = Math.max(0, Math.min(byRisk, byCash));
+  return {
+    valid: maxShares > 0,
+    riskDollars,
+    riskPerShare,
+    maxShares,
+    positionCost: round2(maxShares * entryPrice),
+    reward2R: round2(entryPrice + riskPerShare * 2),
+    reward3R: round2(entryPrice + riskPerShare * 3),
+  };
+}
+
+export interface StrategyStatRow {
+  tag: StrategyTag;
+  label: string;
+  trades: number;
+  reviewed: number;
+  closedSells: number;
+  wins: number;
+  realizedPnL: number;
+}
+
+/** Break down journal activity and FIFO realized P&L by strategy tag so learners see what actually works for them. */
+export function computeStrategyStats(trades: PaperTrade[]): StrategyStatRow[] {
+  // Reverse newest-first array first so same-millisecond executions stay in exact FIFO order.
+  const chronological = [...trades].reverse().sort((a, b) => a.at - b.at);
+  const lots: Record<string, { shares: number; price: number }[]> = {};
+  const map = new Map<StrategyTag, StrategyStatRow>();
+
+  const ensure = (tag: StrategyTag): StrategyStatRow => {
+    let row = map.get(tag);
+    if (!row) {
+      const meta = STRATEGY_TAGS.find(s => s.id === tag);
+      row = { tag, label: meta?.label || 'General Practice', trades: 0, reviewed: 0, closedSells: 0, wins: 0, realizedPnL: 0 };
+      map.set(tag, row);
+    }
+    return row;
+  };
+
+  for (const t of chronological) {
+    const tag: StrategyTag = t.strategyTag || 'OTHER';
+    const row = ensure(tag);
+    row.trades += 1;
+    if (t.review && t.review.trim().length > 0) row.reviewed += 1;
+
+    if (t.side === 'BUY') {
+      if (!lots[t.symbol]) lots[t.symbol] = [];
+      lots[t.symbol].push({ shares: t.shares, price: t.price });
+    } else if (t.side === 'SELL') {
+      let rem = t.shares;
+      let cost = 0;
+      const queue = lots[t.symbol] || [];
+      while (rem > 0 && queue.length > 0) {
+        const head = queue[0];
+        const take = Math.min(rem, head.shares);
+        cost += take * head.price;
+        head.shares -= take;
+        rem -= take;
+        if (head.shares <= 0) queue.shift();
+      }
+      const matchedShares = t.shares - rem;
+      if (matchedShares > 0) {
+        const pnl = matchedShares * t.price - cost;
+        row.closedSells += 1;
+        row.realizedPnL = round2(row.realizedPnL + pnl);
+        if (pnl > 0) row.wins += 1;
+      }
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => b.trades - a.trades);
+}
+
 // ── Valuation ─────────────────────────────────────────────────────────────────
 export interface PortfolioValuation {
   cash: number;
-  positions: { symbol: string; shares: number; price: number; value: number; changePct: number }[];
+  positions: { symbol: string; shares: number; price: number; value: number; changePct: number; avgCost?: number; unrealizedPnL?: number }[];
   holdingsValue: number;
   total: number;
   /** Total return since opening, in percent. */
@@ -188,6 +589,36 @@ export interface PortfolioValuation {
   benchmarkPct: number | null;
   /** Your return minus the benchmark's. Negative means the market did better without you. */
   vsBenchmarkPct: number | null;
+}
+
+/** Average remaining FIFO cost per share for held positions. */
+function computeAvgCosts(trades: PaperTrade[]): Record<string, number> {
+  const chronological = [...trades].reverse().sort((a, b) => a.at - b.at);
+  const lots: Record<string, { shares: number; price: number }[]> = {};
+  for (const t of chronological) {
+    if (t.side === 'BUY') {
+      if (!lots[t.symbol]) lots[t.symbol] = [];
+      lots[t.symbol].push({ shares: t.shares, price: t.price });
+    } else {
+      let rem = t.shares;
+      const q = lots[t.symbol] || [];
+      while (rem > 0 && q.length > 0) {
+        const take = Math.min(rem, q[0].shares);
+        q[0].shares -= take;
+        rem -= take;
+        if (q[0].shares <= 0) q.shift();
+      }
+    }
+  }
+  const out: Record<string, number> = {};
+  for (const [sym, q] of Object.entries(lots)) {
+    const totSh = q.reduce((s, l) => s + l.shares, 0);
+    if (totSh > 0) {
+      const totCost = q.reduce((s, l) => s + l.shares * l.price, 0);
+      out[sym] = round2(totCost / totSh);
+    }
+  }
+  return out;
 }
 
 /**
@@ -200,12 +631,15 @@ export async function valuePortfolio(p: PaperPortfolio): Promise<PortfolioValuat
   let quotes: StockQuote[] = [];
   try { quotes = await fetchStockQuotes(want); } catch { quotes = []; }
   const bySymbol = Object.fromEntries(quotes.map(q => [q.symbol, q]));
+  const avgCosts = computeAvgCosts(p.trades);
 
   const positions = symbols.map(s => {
     const q = bySymbol[s];
     const price = q?.price ?? 0;
     const shares = p.holdings[s];
-    return { symbol: s, shares, price, value: shares * price, changePct: q?.changePct ?? 0 };
+    const avgCost = avgCosts[s];
+    const unrealizedPnL = avgCost && price > 0 ? round2((price - avgCost) * shares) : undefined;
+    return { symbol: s, shares, price, value: shares * price, changePct: q?.changePct ?? 0, avgCost, unrealizedPnL };
   });
 
   const holdingsValue = positions.reduce((n, x) => n + x.value, 0);
@@ -299,7 +733,7 @@ export async function loadClassPortfolios(uids: string[]): Promise<{ rows: Class
     if (!p) {
       return { uid, portfolio: null, trades: 0, reviewed: 0, medianReasonChars: 0, total: null, returnPct: null, distinctHoldings: 0 };
     }
-    const holdingsValue = Object.entries(p.holdings).reduce((n, [s, sh]) => n + sh * (price[s] ?? 0), 0);
+    const holdingsValue = (Object.entries(p.holdings) as [string, number][]).reduce((n, [s, sh]) => n + sh * (price[s] ?? 0), 0);
     const total = p.cash + holdingsValue;
     const lens = p.trades.map(t => t.reason.trim().length).sort((a, b) => a - b);
     return {

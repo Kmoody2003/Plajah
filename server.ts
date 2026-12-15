@@ -5850,6 +5850,62 @@ async function startServer() {
     } catch { res.json([]); }
   });
 
+  // Historical OHLCV candles for School of Money charts & Market Replay (keyless Yahoo chart proxy).
+  const _candleCache = new Map<string, { t: number; v: any[] }>();
+  const CANDLE_TTL = 5 * 60_000;
+  const ALLOWED_RANGES = new Set(['5d', '1mo', '3mo', '6mo', '1y']);
+  const ALLOWED_INTERVALS = new Set(['5m', '15m', '1h', '1d']);
+  app.get('/api/markets/candles', apiLimiter, async (req: any, res) => {
+    try {
+      const symbol = String(req.query.symbol || '').trim().toUpperCase().replace(/[^A-Z0-9.\-^]/g, '');
+      const range = ALLOWED_RANGES.has(String(req.query.range || '')) ? String(req.query.range) : '3mo';
+      const interval = ALLOWED_INTERVALS.has(String(req.query.interval || '')) ? String(req.query.interval) : '1d';
+      if (!symbol) return res.json([]);
+      const cacheKey = `${symbol}:${range}:${interval}`;
+      const hit = _candleCache.get(cacheKey);
+      if (hit && Date.now() - hit.t < CANDLE_TTL) {
+        res.set('Cache-Control', 'public, max-age=180');
+        return res.json(hit.v);
+      }
+      const r = await fetch(
+        `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=${interval}`,
+        { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      );
+      if (!r.ok) return res.json([]);
+      const d: any = await r.json();
+      const result = d?.chart?.result?.[0];
+      const ts: number[] = result?.timestamp || [];
+      const q = result?.indicators?.quote?.[0] || {};
+      const candles = [];
+      for (let i = 0; i < ts.length; i++) {
+        const open = Number(q.open?.[i]);
+        const high = Number(q.high?.[i]);
+        const low = Number(q.low?.[i]);
+        const close = Number(q.close?.[i]);
+        const volume = Number(q.volume?.[i] ?? 0);
+        if (open > 0 && high > 0 && low > 0 && close > 0) {
+          const dt = new Date(ts[i] * 1000);
+          const label = interval === '1d'
+            ? dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+            : dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+          candles.push({
+            time: ts[i] * 1000,
+            label,
+            open: Math.round(open * 100) / 100,
+            high: Math.round(high * 100) / 100,
+            low: Math.round(low * 100) / 100,
+            close: Math.round(close * 100) / 100,
+            volume: Math.max(0, Math.round(volume)),
+          });
+        }
+      }
+      const trimmed = candles.slice(-120);
+      _candleCache.set(cacheKey, { t: Date.now(), v: trimmed });
+      res.set('Cache-Control', 'public, max-age=180');
+      res.json(trimmed);
+    } catch { res.json([]); }
+  });
+
   app.get('/api/events/creator/:uid', authMiddleware, async (req: any, res) => {
     if (req.uid !== req.params.uid) return res.status(403).json({ error: 'Forbidden' });
     try {

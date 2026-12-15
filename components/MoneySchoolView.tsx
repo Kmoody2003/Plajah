@@ -17,13 +17,17 @@
  */
 import React, { useState, useEffect } from 'react';
 import {
-  ArrowLeft, DollarSign, Sparkles, TrendingUp, ShieldCheck, Award,
-  BookOpen, ChevronRight, Zap, Play, Calculator, PieChart,
-  Scale, AlertCircle, CheckCircle2, Clock, Landmark, Layers
+  ArrowLeft, DollarSign, Sparkles, TrendingUp, Award,
+  BookOpen, ChevronRight, Zap, Play, Calculator,
+  CheckCircle2, Clock, Landmark, Layers
 } from 'lucide-react';
 import { MONEY_SCHOOL } from '../data/finlitCurriculum';
 import SchoolView from './school/SchoolView';
 import { fetchStudentDueWork, type DueItem } from '../services/assignmentTemplateService';
+import {
+  loadPortfolio, getPortfolioTier, STARTING_CASH, fmtMoney, type PaperPortfolio,
+} from '../services/paperTradingService';
+import { MarketMiniLabsHub, MARKET_LAB_CATALOG, type MarketLabId } from './money/MarketMiniLabs';
 
 interface Props {
   onBack: () => void;
@@ -32,7 +36,7 @@ interface Props {
   profile?: any;
 }
 
-type Tab = 'STRANDS' | 'LADDER' | 'QUESTS' | 'TOOLS';
+type Tab = 'STRANDS' | 'LABS' | 'LADDER' | 'QUESTS' | 'TOOLS';
 
 const LADDER_STAGES = [
   { level: 'PreK & Early Elementary', age: 'Ages 4–7', icon: '🪙', title: 'Coins & Choices', desc: 'Identify coins, make simple trade-offs, and learn the power of waiting for what you want.' },
@@ -79,19 +83,53 @@ const MONEY_QUESTS = [
     title: 'Paper Trading Market Challenge',
     band: 'All Ages',
     emoji: '📈',
-    desc: 'Build a simulated portfolio with $100,000 in virtual cash. Track real market prices with zero risk.',
+    desc: 'Build a simulated portfolio with $10,000 in virtual cash. Track real market prices with zero risk and beat VOO honestly.',
     duration: 'Ongoing',
     tool: 'PAPER_TRADING',
     accent: '#8B5CF6',
+  },
+  {
+    id: 'quest-replay',
+    title: '24/7 Blind Market Replay Drill',
+    band: 'Middle → Adult',
+    emoji: '🎬',
+    desc: 'Replay real-feeling intraday and swing candles anytime markets are closed, with stop-loss seatbelts and zero hindsight bias.',
+    duration: '15 min',
+    tool: 'PAPER_TRADING',
+    accent: '#06D6A0',
+  },
+  {
+    id: 'quest-seatbelt',
+    title: '1% Risk Seatbelt & Expectancy',
+    band: 'Grades 7 → Adult',
+    emoji: '🛡️',
+    desc: 'Size a trade by risk instead of guesswork, explore the Loss Recovery Trap, and run a 50-trade strategy simulation.',
+    duration: '10 min',
+    tool: 'LAB_RISK',
+    accent: '#A855F7',
   },
 ];
 
 const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile }) => {
   const [tab, setTab] = useState<Tab>('STRANDS');
-  const [dueAssignments, setDueAssignments] = useState<DueItem[]>([]);
+  const [activeLab, setActiveLab] = useState<MarketLabId>('money-doors');
+  const [_dueAssignments, setDueAssignments] = useState<DueItem[]>([]);
   const [viewingCurriculum, setViewingCurriculum] = useState(false);
+  const [selectedTrackId, setSelectedTrackId] = useState<string | undefined>(undefined);
+  const [portfolio, setPortfolio] = useState<PaperPortfolio | null>(null);
 
   const totalLessons = MONEY_SCHOOL.tracks.reduce((n, t) => n + t.lessons.length, 0);
+
+  useEffect(() => {
+    let alive = true;
+    loadPortfolio(user?.uid || 'guest').then(p => { if (alive) setPortfolio(p); }).catch(() => {});
+    return () => { alive = false; };
+  }, [user?.uid]);
+
+  const openCurriculumTrack = (trackId?: string) => {
+    setSelectedTrackId(trackId);
+    setViewingCurriculum(true);
+  };
 
   useEffect(() => {
     if (user?.uid) {
@@ -119,7 +157,7 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
           >
             <ArrowLeft size={16} /> Return to School Landing
           </button>
-          <SchoolView curriculum={MONEY_SCHOOL} embedded />
+          <SchoolView curriculum={MONEY_SCHOOL} embedded initialTrackId={selectedTrackId} />
         </div>
       </div>
     );
@@ -166,19 +204,25 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
               School of Money
             </h1>
             <p className="mt-4 text-base sm:text-lg text-white/70 leading-relaxed max-w-2xl font-normal">
-              Financial literacy from your first coin to a corporate balance sheet. Public domain spine,
-              FDIC and CFPB aligned, with a zero-risk real-time Paper Trading stock market simulator.
+              Open financial and market education from your first coin to reading candlesticks, order books,
+              compounding, and trading playbooks — with a zero-risk Paper Trading &amp; 24/7 Market Replay Arena.
             </p>
 
-            <div className="mt-6 flex flex-col sm:flex-row gap-3">
+            <div className="mt-6 flex flex-col sm:flex-row flex-wrap gap-3">
               <button
                 onClick={() => onNavigate ? onNavigate('PAPER_TRADING') : undefined}
                 className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#F59E0B] px-6 py-3.5 text-sm font-black uppercase tracking-wider text-black shadow-[0_0_30px_rgba(245,158,11,0.4)] hover:bg-[#fbbf24] hover:scale-[1.02] active:scale-[0.98] transition-all min-h-[48px] w-full sm:w-auto"
               >
-                <TrendingUp size={18} /> Open Paper Trading
+                <TrendingUp size={18} /> Open Paper Trading &amp; Replay
               </button>
               <button
-                onClick={() => setViewingCurriculum(true)}
+                onClick={() => openCurriculumTrack('markets-playbook')}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[#06D6A0]/40 bg-[#06D6A0]/15 px-6 py-3.5 text-sm font-black uppercase tracking-wider text-[#A7F3D0] hover:bg-[#06D6A0]/25 transition-all min-h-[48px] w-full sm:w-auto"
+              >
+                <Sparkles size={18} /> Markets &amp; Trading Playbook
+              </button>
+              <button
+                onClick={() => openCurriculumTrack(undefined)}
                 className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] px-6 py-3.5 text-sm font-black uppercase tracking-wider text-white hover:bg-white/[0.12] transition-all min-h-[48px] w-full sm:w-auto"
               >
                 <BookOpen size={18} /> Full Lesson Reader ({totalLessons})
@@ -201,7 +245,12 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
                 {profile?.displayName ? `${profile.displayName}'s Financial Workspace` : 'Personal Finance Desk'}
               </p>
               <p className="text-xs text-white/50">
-                Practice Portfolio: <span className="text-[#34D399] font-mono font-bold">$100,000.00 USD</span> · 0 trades placed this week
+                Virtual Cash:{' '}
+                <span className="text-[#34D399] font-mono font-bold">
+                  {fmtMoney(portfolio ? portfolio.cash : STARTING_CASH)} USD
+                </span>{' '}
+                · {portfolio ? portfolio.trades.length : 0} journaled trade{portfolio && portfolio.trades.length === 1 ? '' : 's'}
+                {portfolio ? ` · Tier: ${getPortfolioTier(portfolio).replace('_', ' ')}` : ' · Ready to start'}
               </p>
             </div>
 
@@ -230,6 +279,7 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
         <div className="flex items-center gap-2 border-b border-white/10 pb-4 mb-8 overflow-x-auto no-scrollbar">
           {[
             { id: 'STRANDS', label: 'Curricular Strands', icon: Layers, count: MONEY_SCHOOL.tracks.length },
+            { id: 'LABS', label: 'Interactive Labs', icon: Sparkles, count: MARKET_LAB_CATALOG.length },
             { id: 'LADDER', label: 'PreK → Pro Ladder', icon: Award, count: LADDER_STAGES.length },
             { id: 'QUESTS', label: 'Financial Quests', icon: Zap, count: MONEY_QUESTS.length },
             { id: 'TOOLS', label: 'Simulators & Tools', icon: Calculator, count: 4 },
@@ -289,7 +339,7 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
                 </div>
 
                 <button
-                  onClick={() => setViewingCurriculum(true)}
+                  onClick={() => openCurriculumTrack(track.id)}
                   className="mt-6 inline-flex items-center justify-between w-full rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs font-black uppercase tracking-wider text-white/80 hover:bg-[#F59E0B] hover:text-black transition-all min-h-[44px]"
                 >
                   <span>Explore Lessons</span>
@@ -297,6 +347,22 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
                 </button>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* TAB 2: INTERACTIVE VISUAL LABS */}
+        {tab === 'LABS' && (
+          <div className="space-y-6">
+            <div className="rounded-3xl border border-[#06D6A0]/25 bg-gradient-to-r from-[#06D6A0]/10 via-transparent to-transparent p-5">
+              <p className="text-xs font-black uppercase tracking-widest text-[#06D6A0]">
+                Learn by Touching, Not Memorizing
+              </p>
+              <p className="mt-1 text-sm text-white/75 max-w-3xl">
+                Five interactive playgrounds designed so even a curious kid can see how markets work:
+                compounding lanes, candlestick tug-of-war, live order-book spreads, 1% risk math, and scam spotting.
+              </p>
+            </div>
+            <MarketMiniLabsHub initialLab={activeLab} />
           </div>
         )}
 
@@ -356,7 +422,14 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
                     <span>100 pts</span>
                   </div>
                   <button
-                    onClick={() => onNavigate ? onNavigate(q.tool) : undefined}
+                    onClick={() => {
+                      if (q.tool === 'LAB_RISK') {
+                        setActiveLab('risk-expectancy');
+                        setTab('LABS');
+                      } else if (onNavigate) {
+                        onNavigate(q.tool);
+                      }
+                    }}
                     className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-white/[0.06] hover:bg-[#F59E0B] hover:text-black py-3 text-xs font-black uppercase tracking-wider text-white transition-all min-h-[44px]"
                   >
                     <Play size={13} fill="currentColor" /> Start Quest
@@ -381,8 +454,8 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
                 </div>
               </div>
               <p className="text-xs text-white/65 leading-relaxed mb-6">
-                Execute market and limit orders, manage a diversified portfolio across equities and ETFs,
-                and learn how order book spreads and dividends work in the real economy.
+                Practice across 3 progressive tiers (Starter ETFs → Market Explorer → Strategy Lab) with
+                live candlestick charts, Limit &amp; Stop-Loss orders, a 1% Risk Sizer, and 24/7 Blind Market Replay.
               </p>
               <button
                 onClick={() => onNavigate ? onNavigate('PAPER_TRADING') : undefined}
@@ -407,10 +480,54 @@ const MoneySchoolView: React.FC<Props> = ({ onBack, onNavigate, user, profile })
                 and state-by-state high school financial graduation requirements.
               </p>
               <button
-                onClick={() => setViewingCurriculum(true)}
+                onClick={() => openCurriculumTrack(undefined)}
                 className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.06] px-6 py-3 text-xs font-black uppercase tracking-wider text-white hover:bg-white/[0.12] transition-all min-h-[44px]"
               >
                 Browse Standard Units
+              </button>
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-6 sm:p-8">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="h-12 w-12 rounded-2xl bg-[#06D6A0]/20 flex items-center justify-center text-[#06D6A0]">
+                  <Sparkles size={24} />
+                </div>
+                <div>
+                  <h4 className="text-lg font-black text-white">Interactive Visual Mini-Labs</h4>
+                  <p className="text-xs text-white/50">Candlesticks, Order Book, 1% Risk &amp; Scam Shield</p>
+                </div>
+              </div>
+              <p className="text-xs text-white/65 leading-relaxed mb-6">
+                Five bite-sized playgrounds that turn market jargon into visual intuition — zero real money,
+                no hype, built for students and first-time learners alike.
+              </p>
+              <button
+                onClick={() => setTab('LABS')}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-[#06D6A0] px-6 py-3 text-xs font-black uppercase tracking-wider text-black hover:bg-[#34D399] transition-all min-h-[44px]"
+              >
+                Open Interactive Labs
+              </button>
+            </div>
+
+            <div className="rounded-3xl border border-white/10 bg-white/[0.02] p-6 sm:p-8">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="h-12 w-12 rounded-2xl bg-[#A855F7]/20 flex items-center justify-center text-[#A855F7]">
+                  <BookOpen size={24} />
+                </div>
+                <div>
+                  <h4 className="text-lg font-black text-white">Markets &amp; Trading Playbook</h4>
+                  <p className="text-xs text-white/50">Strand 7 · 6 kid-friendly lessons on strategies &amp; tactics</p>
+                </div>
+              </div>
+              <p className="text-xs text-white/65 leading-relaxed mb-6">
+                Learn every way money works for you — interest, dividends, index compounding, value, swing,
+                and intraday mechanics — plus how to write your own 1-page playbook.
+              </p>
+              <button
+                onClick={() => openCurriculumTrack('markets-playbook')}
+                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-[#A855F7]/40 bg-[#A855F7]/15 px-6 py-3 text-xs font-black uppercase tracking-wider text-[#E9D5FF] hover:bg-[#A855F7]/25 transition-all min-h-[44px]"
+              >
+                Read the Playbook
               </button>
             </div>
           </div>
