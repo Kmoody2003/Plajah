@@ -12,6 +12,7 @@
 import { P, O, F, E, L, osc, flt, env, lfo, A, SP, RV, MOD_SOURCE } from './params';
 import type { PadTarget, AuraModRoute, AuraArpConfig } from './patch';
 import { AURA_PRO_PRESETS } from './presetsPro';
+import { AURA_PULSE_PRESETS } from './presetsPulse';
 
 export type AuraCategory =
   | 'modular60s'
@@ -26,7 +27,8 @@ export type AuraCategory =
   | 'cinematic'
   | 'arpSeq'
   | 'gatedPulse'
-  | 'crazyFx';
+  | 'crazyFx'
+  | 'pulseDiscovered';
 
 export const AURA_CATEGORY_ORDER: AuraCategory[] = [
   'modular60s',
@@ -42,6 +44,7 @@ export const AURA_CATEGORY_ORDER: AuraCategory[] = [
   'arpSeq',
   'gatedPulse',
   'crazyFx',
+  'pulseDiscovered',
 ];
 
 export const AURA_CATEGORY_LABELS: Record<AuraCategory, string> = {
@@ -58,6 +61,7 @@ export const AURA_CATEGORY_LABELS: Record<AuraCategory, string> = {
   arpSeq: 'Arp & 960 Seq',
   gatedPulse: 'Gated & Pulse',
   crazyFx: 'Crazy & FX',
+  pulseDiscovered: 'Discovered by Pulse',
 };
 
 export type AuraMacro = 'warmth' | 'cutoff' | 'resonance' | 'aura' | 'ensemble' | 'space';
@@ -1860,6 +1864,7 @@ export const AURA_PRESETS: AuraPreset[] = [
     arp: { enabled: true, mode: 'seq', rate: '1/16', gate: 0.55, octaves: 1, steps: [0, 7, 10, 12, 7, 3, 5, 7] },
   },
   ...AURA_PRO_PRESETS,
+  ...AURA_PULSE_PRESETS,
 ];
 
 export const DEFAULT_AURA_PRESET: AuraPreset = AURA_PRESETS.find((p) => p.id === 'aura-cs80-bladerunner') ?? AURA_PRESETS[0];

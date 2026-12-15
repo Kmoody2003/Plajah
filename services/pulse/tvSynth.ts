@@ -116,6 +116,7 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
       p.includes('spinz') ||
       p.includes('drill') ||
       track.style.bassPattern === 'booty-808' ||
+      track.style.bassPattern === 'footwork-rubber' ||
       track.style.bassPattern === 'grime-eski' ||
       track.style.bassPattern === 'glitch-stutter'
     ) {
@@ -134,7 +135,7 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
     return recipe.engine === 'vela' || p.includes('choir') || p.includes('wash') ? 'choir-pad' : 'supersaw';
   }
   if (recipe.engine === 'lyra') {
-    if (p.includes('sax') || p.includes('horn') || p.includes('brass') || p.includes('trumpet') || p.includes('flugel')) return 'solo-brass';
+    if (p.includes('sax') || p.includes('horn') || p.includes('brass') || p.includes('trumpet') || p.includes('trombone') || p.includes('tuba') || p.includes('flugel')) return 'solo-brass';
     if (p.includes('funk') || p.includes('strat') || p.includes('flamenco') || p.includes('bossa') || p.includes('12string') || p.includes('clean')) return 'pluck-stab';
     return 'rhodes-tine';
   }
@@ -151,8 +152,11 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
   if (p.includes('acid') || p.includes('303') || p.includes('serge') || p.includes('buchla')) {
     return 'acid-303';
   }
-  if (p.includes('brass') || p.includes('cs80') || p.includes('prophet') || p.includes('sync') || p.includes('afterlife') || p.includes('worm')) {
+  if (p.includes('brass') || p.includes('braam') || p.includes('cs80') || p.includes('prophet') || p.includes('sync') || p.includes('afterlife') || p.includes('worm')) {
     return 'solo-brass';
+  }
+  if (p.includes('vox-humana') || p.includes('vowel')) {
+    return 'choir-pad';
   }
   if (p.includes('bell') || p.includes('kalimba') || p.includes('marimba') || p.includes('wooden') || p.includes('tine') || p.includes('dyno') || p.includes('harp') || p.includes('glitter') || p.includes('quiet storm') || p.includes('celesta') || p.includes('tokyo') || p.includes('sakamoto')) {
     return 'bell-arp';
@@ -253,27 +257,34 @@ export function scheduleNativeTvSeat(opts: {
 
     switch (arch) {
       case '808-sub': {
-        // Trunk-rattling Detroit / Miami 808 Sub: pitch-drop sine boom + octave triangle warmth + smooth slides!
+        // Trunk-rattling Detroit / Miami 808 Sub: pitch-drop sine boom + octave triangle/grit warmth +
+        // smooth portamento & elastic rubber-band pitchBend slides!
         const sub = ctx.createOscillator();
         sub.type = 'sine';
         const harm = ctx.createOscillator();
-        harm.type = 'triangle';
+        harm.type = n.vowel !== undefined ? 'sawtooth' : 'triangle';
         if (n.slide && prevHz > 20) {
           sub.frequency.setValueAtTime(prevHz, start);
-          sub.frequency.exponentialRampToValueAtTime(hz, start + 0.070);
+          sub.frequency.exponentialRampToValueAtTime(hz, start + 0.065);
           harm.frequency.setValueAtTime(prevHz * 2, start);
-          harm.frequency.exponentialRampToValueAtTime(hz * 2, start + 0.070);
+          harm.frequency.exponentialRampToValueAtTime(hz * 2, start + 0.065);
         } else {
           sub.frequency.setValueAtTime(hz * 1.92, start);
           sub.frequency.exponentialRampToValueAtTime(hz, start + 0.024);
           harm.frequency.setValueAtTime(hz * 2, start);
         }
+        if (n.pitchBend && dur > 0.08) {
+          const bendMul = Math.pow(2, Math.max(-12, Math.min(12, n.pitchBend)) / 12);
+          const bendEnd = Math.max(28, Math.min(440, hz * bendMul));
+          sub.frequency.exponentialRampToValueAtTime(bendEnd, start + dur * 0.78);
+          harm.frequency.exponentialRampToValueAtTime(bendEnd * 2, start + dur * 0.78);
+        }
 
         const harmG = ctx.createGain();
-        harmG.gain.value = n.accent ? 0.24 : 0.16;
+        harmG.gain.value = n.vowel !== undefined ? 0.30 : n.accent ? 0.24 : 0.16;
         const harmLp = ctx.createBiquadFilter();
         harmLp.type = 'lowpass';
-        harmLp.frequency.value = Math.min(340, hz * 4.5);
+        harmLp.frequency.value = n.vowel !== undefined ? Math.min(720, hz * 8.0) : Math.min(340, hz * 4.5);
 
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, start);

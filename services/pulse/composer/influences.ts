@@ -34,7 +34,7 @@ import { seatBandPlayer, type CouncilSession, type LeverId } from './councilRoom
 export type InfluenceId =
   | 'funk' | 'jazz' | 'reggae' | 'reggaeton' | 'latin' | 'south-american'
   | 'middle-eastern' | 'east-asian' | 'native-american' | 'country' | 'gospel' | 'afrobeat'
-  | 'disco' | 'city-pop' | 'trip-hop' | 'drill-trap';
+  | 'disco' | 'city-pop' | 'trip-hop' | 'drill-trap' | 'footwork-ghettotech' | 'apex-ritual';
 
 /** A Session Band player this influence can bring in. */
 interface GuestOption {
@@ -67,6 +67,10 @@ export interface Influence {
   percussion?: { persona: 'havana' | 'griot' | 'shaker'; genre: string };
   /** Dub-style delay throws on the last beat of every 4 bars in drops. */
   dubThrows?: boolean;
+  /** Bounce claps/rims/toms wide L/R across the stereo field (Footwork × GhettoTech). */
+  stereoBounce?: boolean;
+  /** Layer huge horn braams & reversed sultry moans on drop boundaries. */
+  braamHits?: boolean;
 }
 
 export const INFLUENCES: Record<InfluenceId, Influence> = {
@@ -239,6 +243,37 @@ export const INFLUENCES: Record<InfluenceId, Influence> = {
       { player: 'nova', persona: 'club', genre: 'house', preset: 'Atlanta Dark Trap Bell' },
     ],
   },
+  'footwork-ghettotech': {
+    id: 'footwork-ghettotech', label: 'Footwork × GhettoTech Noir',
+    brings: 'frantic footwork rims, rolling toms, stereo-bouncing claps, lush velvet strings, woody upright bass, sultry noir trumpet, huge brass braams & scarred post-grunge grit',
+    drums: { rim: '.6....7...6..7..', tom: '..........7.6..5', clap: '....8..6..8...7.' },
+    swing16: 0.05, scale: { minor: 'phrygian', major: 'minor' },
+    votes: { syncopation: 0.94, darkness: 0.88, contrast: 0.94, colour: 0.72, riff: 0.85 },
+    guests: [
+      { player: 'priya', persona: 'prima', genre: 'soul', preset: 'lyra-pulse-velvet-strings' },
+      { player: 'corny', persona: 'coolblue', genre: 'jazz', preset: 'lyra-pulse-noir-trumpet' },
+      { player: 'corny', persona: 'fanfare', genre: 'funk', preset: 'lyra-trombone-big-band' },
+      { player: 'rosa', persona: 'porch', genre: 'rock', preset: 'lyra-grunge-90s-fuzz' },
+      { player: 'ingrid', persona: 'engine', genre: 'cinematic' },
+    ],
+    stereoBounce: true,
+    braamHits: true,
+  },
+  'apex-ritual': {
+    id: 'apex-ritual', label: 'Apex Cinema Ritual',
+    brings: 'dry front-plane Afro-Latin hand drums, hypnotic 16th oud ostinatos, spiccato chase strings, weeping noir trumpet & colossal horn braams',
+    drums: { rim: 'x..6..7...6.7...', tom: 'x.......6..7.6..', shaker: '5363536353635363' },
+    swing16: 0.04, scale: { minor: 'phrygian', major: 'dorian' },
+    votes: { syncopation: 0.88, darkness: 0.78, contrast: 0.92, riff: 0.84, hookReturn: 0.88 },
+    guests: [
+      { player: 'priya', persona: 'prima', genre: 'maqam', preset: 'lyra-pulse-spiccato-chase' },
+      { player: 'corny', persona: 'coolblue', genre: 'jazz', preset: 'lyra-pulse-noir-trumpet' },
+      { player: 'corny', persona: 'fanfare', genre: 'salsa' },
+      { player: 'nova', persona: 'club', genre: 'house', preset: 'Pulse Phrygian Oud Arp' },
+    ],
+    percussion: { persona: 'havana', genre: 'salsa' },
+    braamHits: true,
+  },
 };
 
 export const INFLUENCE_IDS = Object.keys(INFLUENCES) as InfluenceId[];
@@ -252,58 +287,60 @@ const CUSTOM_IDIOMS: Record<string, Partial<GenreStyle>> = {
 
 /** How much each genre leans toward each influence (unlisted = 0.6: anything can happen). */
 const STYLE_AFFINITY: Record<string, Partial<Record<InfluenceId, number>>> = {
-  'deep-house': { jazz: 4, funk: 3, gospel: 4, disco: 3, latin: 1.2 },
-  'afro-house': { afrobeat: 5, 'south-american': 2, gospel: 1.5 },
-  'french-house': { disco: 5, funk: 5, 'city-pop': 2, jazz: 2 },
-  'piano-house': { gospel: 5, disco: 4, funk: 2, jazz: 2 },
-  'latin-house': { latin: 5, reggaeton: 3, 'south-american': 3, disco: 2 },
-  'brazilian-bass': { 'south-american': 5, reggaeton: 2, funk: 2 },
-  'organic-house': { 'middle-eastern': 4, 'native-american': 3, 'trip-hop': 2.5, 'east-asian': 2, 'south-american': 2 },
-  'chicago-acid': { funk: 3, disco: 2, jazz: 2, gospel: 2 },
-  'tokyo-deep': { 'city-pop': 5, 'east-asian': 5, jazz: 3 },
-  'sa-3step': { afrobeat: 5, gospel: 1.5 },
-  'tech-house': { funk: 3, disco: 2.5, latin: 3, reggaeton: 1.2 },
-  'melodic-techno': { 'middle-eastern': 4, 'trip-hop': 2, 'east-asian': 2, 'native-american': 2 },
-  'peak-techno': { 'middle-eastern': 2, 'native-american': 2, afrobeat: 1.2 },
-  trance: { 'middle-eastern': 3, gospel: 1.8, 'east-asian': 2, 'native-american': 1.2, country: 1 },
-  'liquid-dnb': { jazz: 4, gospel: 3, reggae: 3, 'trip-hop': 2.5, 'city-pop': 1.8 },
-  'future-bass': { 'city-pop': 3.5, 'east-asian': 4, gospel: 2, country: 1 },
-  'uk-garage': { gospel: 3.5, jazz: 2.5, funk: 2, 'drill-trap': 2, reggae: 1.5 },
-  amapiano: { jazz: 4, afrobeat: 3.5, gospel: 3 },
-  'booty-bass': { 'drill-trap': 3, funk: 3, reggaeton: 2, latin: 2 },
-  'dubstep-wobble': { reggae: 5, 'drill-trap': 3, 'trip-hop': 2, 'middle-eastern': 2 },
-  riddim: { reggae: 4, 'drill-trap': 3, reggaeton: 2 },
-  'uk-grime': { 'drill-trap': 5, reggae: 3, 'east-asian': 2, funk: 1.2 },
-  glitchcore: { 'east-asian': 3, 'drill-trap': 2.5, country: 2 },
-  'trap-festival': { 'drill-trap': 5, reggaeton: 3, latin: 2, 'middle-eastern': 2 },
-  hardstyle: { 'middle-eastern': 3, 'native-american': 2, 'east-asian': 1.2 },
-  'vyra-melodic': { 'city-pop': 3, 'east-asian': 2, 'middle-eastern': 2, gospel: 2.5, country: 1 },
-  'stutter-house': { gospel: 4, 'city-pop': 3, 'trip-hop': 2.5, jazz: 2.5 },
-  'hard-techno': { 'middle-eastern': 2.5, 'drill-trap': 2, 'native-american': 2 },
-  psytrance: { 'middle-eastern': 5, 'east-asian': 2, 'native-american': 2 },
-  neurofunk: { 'drill-trap': 3.5, 'trip-hop': 2.5, reggae: 2 },
-  jungle: { reggae: 5, jazz: 3.5, gospel: 2.5, 'trip-hop': 2 },
-  'jersey-club': { 'drill-trap': 4, funk: 3, gospel: 2.5, disco: 2 },
+  'deep-house': { jazz: 4, funk: 3, gospel: 4, disco: 3, latin: 1.2, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'afro-house': { afrobeat: 5, 'south-american': 2, gospel: 1.5, 'apex-ritual': 2.2 },
+  'french-house': { disco: 5, funk: 5, 'city-pop': 2, jazz: 2, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'piano-house': { gospel: 5, disco: 4, funk: 2, jazz: 2, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'latin-house': { latin: 5, reggaeton: 3, 'south-american': 3, disco: 2, 'apex-ritual': 2.5 },
+  'brazilian-bass': { 'south-american': 5, reggaeton: 2, funk: 2, 'apex-ritual': 1.2 },
+  'organic-house': { 'middle-eastern': 4, 'native-american': 3, 'trip-hop': 2.5, 'east-asian': 2, 'south-american': 2, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'chicago-acid': { funk: 3, disco: 2, jazz: 2, gospel: 2, 'footwork-ghettotech': 2.5 },
+  'tokyo-deep': { 'city-pop': 5, 'east-asian': 5, jazz: 3, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'sa-3step': { afrobeat: 5, gospel: 1.5, 'apex-ritual': 1.2 },
+  'tech-house': { funk: 3, disco: 2.5, latin: 3, reggaeton: 1.2, 'footwork-ghettotech': 1.8, 'apex-ritual': 1.8 },
+  'melodic-techno': { 'middle-eastern': 4, 'trip-hop': 2, 'east-asian': 2, 'native-american': 2, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'peak-techno': { 'middle-eastern': 2, 'native-american': 2, afrobeat: 1.2, 'footwork-ghettotech': 1.8, 'apex-ritual': 1.5 },
+  trance: { 'middle-eastern': 3, gospel: 1.8, 'east-asian': 2, 'native-american': 1.2, country: 1, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'liquid-dnb': { jazz: 4, gospel: 3, reggae: 3, 'trip-hop': 2.5, 'city-pop': 1.8, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'future-bass': { 'city-pop': 3.5, 'east-asian': 4, gospel: 2, country: 1, 'apex-ritual': 0 },
+  'uk-garage': { gospel: 3.5, jazz: 2.5, funk: 2, 'drill-trap': 2, reggae: 1.5, 'footwork-ghettotech': 2, 'apex-ritual': 0 },
+  amapiano: { jazz: 4, afrobeat: 3.5, gospel: 3, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'booty-bass': { 'footwork-ghettotech': 5, 'drill-trap': 3, funk: 3, reggaeton: 2, latin: 2, 'apex-ritual': 1.5 },
+  'dubstep-wobble': { reggae: 5, 'drill-trap': 3, 'footwork-ghettotech': 2.5, 'trip-hop': 2, 'middle-eastern': 2, 'apex-ritual': 1.2 },
+  riddim: { reggae: 4, 'drill-trap': 3, 'footwork-ghettotech': 2.5, reggaeton: 2, 'apex-ritual': 1 },
+  'uk-grime': { 'drill-trap': 5, 'footwork-ghettotech': 3.5, reggae: 3, 'east-asian': 2, funk: 1.2, 'apex-ritual': 1.2 },
+  glitchcore: { 'footwork-ghettotech': 4, 'east-asian': 3, 'drill-trap': 2.5, country: 2, 'apex-ritual': 1.5 },
+  'trap-festival': { 'drill-trap': 5, 'footwork-ghettotech': 2.5, 'apex-ritual': 2, reggaeton: 3, latin: 2, 'middle-eastern': 2 },
+  hardstyle: { 'middle-eastern': 3, 'native-american': 2, 'east-asian': 1.2, 'apex-ritual': 0 },
+  'vyra-melodic': { 'city-pop': 3, 'east-asian': 2, 'middle-eastern': 2, gospel: 2.5, country: 1, 'apex-ritual': 0 },
+  'stutter-house': { gospel: 4, 'city-pop': 3, 'trip-hop': 2.5, jazz: 2.5, 'apex-ritual': 0, 'footwork-ghettotech': 0 },
+  'hard-techno': { 'middle-eastern': 2.5, 'drill-trap': 2, 'footwork-ghettotech': 2.5, 'apex-ritual': 1.5, 'native-american': 2 },
+  psytrance: { 'middle-eastern': 5, 'east-asian': 2, 'native-american': 2, 'apex-ritual': 0 },
+  neurofunk: { 'drill-trap': 3.5, 'footwork-ghettotech': 3, 'apex-ritual': 2.5, 'trip-hop': 2.5, reggae: 2 },
+  jungle: { reggae: 5, 'footwork-ghettotech': 3.5, 'apex-ritual': 2.5, jazz: 3.5, gospel: 2.5, 'trip-hop': 2 },
+  'jersey-club': { 'footwork-ghettotech': 4.5, 'drill-trap': 4, funk: 3, gospel: 2.5, disco: 2, 'apex-ritual': 1.2 },
+  'footwork-ghettotech': { 'footwork-ghettotech': 6, 'apex-ritual': 3, funk: 3, 'drill-trap': 3, 'trip-hop': 2.5, jazz: 2, reggae: 2 },
+  'apex-ritual': { 'apex-ritual': 6, latin: 3.5, afrobeat: 3.5, 'middle-eastern': 3, 'footwork-ghettotech': 2.5, jazz: 2 },
 };
 
 /** What the council seats like to bring in (0 … 1; unlisted = 0.3). */
 const SEAT_AFFINITY: Record<string, Partial<Record<InfluenceId, number>>> = {
-  'juno-ratchett': { 'middle-eastern': 0.85, funk: 0.6, 'east-asian': 0.6, afrobeat: 0.55 },
-  'kip-marrow': { reggaeton: 1, latin: 0.9, 'south-american': 0.9, afrobeat: 0.8, reggae: 0.65 },
+  'juno-ratchett': { 'footwork-ghettotech': 0.85, 'apex-ritual': 0.72, 'middle-eastern': 0.85, funk: 0.6, 'east-asian': 0.6, afrobeat: 0.55 },
+  'kip-marrow': { reggaeton: 1, latin: 0.9, 'south-american': 0.9, afrobeat: 0.8, 'apex-ritual': 0.85, 'footwork-ghettotech': 0.62, reggae: 0.65 },
   'dorian-vale': { 'middle-eastern': 0.55, 'east-asian': 0.45 },
   'marlowe-crane': { funk: 1, jazz: 0.65, gospel: 0.5 },
   'ezra-bloom': { gospel: 1, funk: 0.75, jazz: 0.75 },
-  'rook-hollis': { country: 1, funk: 0.45, jazz: 0.35 },
+  'rook-hollis': { country: 1, 'footwork-ghettotech': 0.72, funk: 0.45, jazz: 0.35 },
   'abbot-lane': { country: 0.85, 'native-american': 0.6, gospel: 0.45 },
-  'kai-rennick': { 'east-asian': 0.5, country: 0.45, reggae: 0.4 },
+  'kai-rennick': { 'footwork-ghettotech': 0.65, 'east-asian': 0.5, country: 0.45, reggae: 0.4 },
   'aldric-vane': { country: 0.35 },
   'elsbeth-moor': { 'middle-eastern': 0.8, 'native-american': 0.75, 'east-asian': 0.6 },
-  'tavi-rook': { afrobeat: 0.9, 'middle-eastern': 0.8, 'native-american': 0.75, 'east-asian': 0.75 },
-  'brannoch-hale': { 'east-asian': 0.4 },
+  'tavi-rook': { afrobeat: 0.9, 'apex-ritual': 0.95, 'middle-eastern': 0.8, 'native-american': 0.75, 'east-asian': 0.75 },
+  'brannoch-hale': { 'apex-ritual': 0.78, 'footwork-ghettotech': 0.55, 'east-asian': 0.4 },
   'mortimer-glass': { 'middle-eastern': 0.55, latin: 0.4 },
   'iris-calder': { 'east-asian': 0.65, 'native-american': 0.55 },
-  'severin-kade': { 'east-asian': 0.45, 'middle-eastern': 0.4 },
-  'lio-marchetti': { latin: 1, jazz: 0.9, 'south-american': 0.85 },
+  'severin-kade': { 'footwork-ghettotech': 0.62, 'east-asian': 0.45, 'middle-eastern': 0.4 },
+  'lio-marchetti': { latin: 1, jazz: 0.9, 'apex-ritual': 0.82, 'south-american': 0.85 },
 };
 
 function rng(seed: number): () => number {
@@ -539,15 +576,31 @@ export function influenceDrums(influences: InfluenceId[], sections: SectionLike[
         if (g <= 0) continue;
         const bar = s.startBar + b;
         for (const [voice, lane] of lanes) {
-          for (const h of parse(lane)) {
+          const bounce = Boolean(INFLUENCES[id].stereoBounce);
+          const tomPitches = [5, 1, -4];
+          const tomPans = [-0.60, 0.06, 0.64];
+          parse(lane).forEach((h, hi) => {
+            const pan = bounce
+              ? voice === 'clap'
+                ? ((bar + hi) % 2 === 0 ? -0.74 : 0.76)
+                : voice === 'rim'
+                  ? ((bar + hi) % 2 === 0 ? 0.62 : -0.64)
+                  : voice === 'tom'
+                    ? tomPans[hi % tomPans.length]
+                    : undefined
+              : undefined;
+            const semis = voice === 'tom'
+              ? (bounce ? tomPitches[hi % tomPitches.length] : (h.step % 8 === 0 ? -5 : 0))
+              : undefined;
             hits.push({
               // Only ever a hair late, so a downbeat never slips back into the previous section.
               beat: bar * 4 + feelBeat(h.step, feel.swing16, feel.swing8) + r() * 0.004,
               drum: voice,
               vel: Math.max(0.08, Math.min(1, h.vel * g * (0.92 + r() * 0.16))),
-              ...(voice === 'tom' ? { semis: h.step % 8 === 0 ? -5 : 0 } : {}),
+              ...(semis !== undefined ? { semis } : {}),
+              ...(pan !== undefined ? { pan } : {}),
             });
-          }
+          });
         }
       }
     }
@@ -555,13 +608,23 @@ export function influenceDrums(influences: InfluenceId[], sections: SectionLike[
   return hits;
 }
 
-/** Dub delay throws (reggae): the last beat of every 4 bars in drops. */
-export function influenceFx(influences: InfluenceId[], sections: SectionLike[]): PulseFxEvent[] {
-  if (!influences.some((i) => INFLUENCES[i].dubThrows)) return [];
+/** Influence FX: dub delay throws (reggae) and horn braams / reverse moans (footwork-ghettotech). */
+export function influenceFx(influences: InfluenceId[], sections: SectionLike[], kickHz = 55): PulseFxEvent[] {
   const fx: PulseFxEvent[] = [];
-  for (const s of sections) {
-    if (s.section !== 'drop') continue;
-    for (let b = 3; b < s.bars; b += 4) fx.push({ kind: 'delayThrow', beat: (s.startBar + b) * 4 + 3, len: 1, intensity: 0.6 });
+  if (influences.some((i) => INFLUENCES[i].dubThrows)) {
+    for (const s of sections) {
+      if (s.section !== 'drop') continue;
+      for (let b = 3; b < s.bars; b += 4) fx.push({ kind: 'delayThrow', beat: (s.startBar + b) * 4 + 3, len: 1, intensity: 0.6 });
+    }
+  }
+  if (influences.some((i) => INFLUENCES[i].braamHits)) {
+    const drops = sections.filter((s) => s.section === 'drop');
+    drops.forEach((d, idx) => {
+      fx.push({ kind: 'hornBraam', beat: d.startBar * 4, len: 3.0, intensity: idx > 0 ? 0.88 : 0.78, hz: kickHz });
+      if (d.startBar >= 1) {
+        fx.push({ kind: 'reverseMoan', beat: d.startBar * 4 - 2.0, len: 1.5, intensity: 0.72, hz: kickHz * 3, pan: idx % 2 === 0 ? -0.3 : 0.3 });
+      }
+    });
   }
   return fx;
 }

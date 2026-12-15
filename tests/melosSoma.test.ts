@@ -32,9 +32,9 @@ import {
   SOMA_MACRO_LABELS,
 } from '../services/melos/instruments/soma/patch';
 
-test('SOMA ships at least 54 physical-modeling percussion presets across 6 world & orchestral families', () => {
+test('SOMA ships at least 54 physical-modeling percussion presets across 6 world & orchestral families plus Discovered by Pulse', () => {
   assert.ok(SOMA_PRESETS.length >= 54, `expected >= 54 presets, got ${SOMA_PRESETS.length}`);
-  assert.equal(SOMA_CATEGORY_ORDER.length, 6);
+  assert.equal(SOMA_CATEGORY_ORDER.length, 7);
 
   const seenIds = new Set<string>();
   const seenNames = new Set<string>();
@@ -56,7 +56,8 @@ test('SOMA ships at least 54 physical-modeling percussion presets across 6 world
   }
 
   for (const cat of SOMA_CATEGORY_ORDER) {
-    assert.ok((countsByCat.get(cat) ?? 0) >= 9, `category ${cat} should have >= 9 presets`);
+    const minCount = cat === 'pulse-discovered' ? 2 : 9;
+    assert.ok((countsByCat.get(cat) ?? 0) >= minCount, `category ${cat} should have >= ${minCount} presets`);
   }
 });
 

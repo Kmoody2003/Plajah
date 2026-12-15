@@ -33,7 +33,7 @@ const PAD_POOLS: Array<[RegExp, string[]]> = [
   [/^(future-bass|anime-jpop|kpop|trap-festival|hardstyle|glitchcore)$/, ['edm-future-chords', 'edm-supersaw-anthem', 'edm-pumping-pad', 'scape-starfield']],
   [/^(tech-house|peak-techno|tribal-techno|chicago-acid)$/, ['scape-rust-machines', 'scape-glacial-pulse', 'edm-pumping-pad', 'scape-monolith']],
   [/^(neo-soul|trap-soul|boom-bap|funk-disco|jazz-club)$/, ['soul-velvet-pad', 'soul-silk-strings', 'soul-lofi-haze', 'soul-vibes']],
-  [/^(dubstep-wobble|riddim|uk-grime|brazilian-bass|booty-bass)$/, ['scape-subterranean', 'scape-ghost-signal', 'edm-pumping-pad']],
+  [/^(dubstep-wobble|riddim|uk-grime|brazilian-bass|booty-bass|footwork-ghettotech|apex-ritual)$/, ['scape-subterranean', 'scape-ghost-signal', 'soul-silk-strings', 'edm-pumping-pad']],
   [/^(reggaeton|afrobeats|french-house)$/, ['edm-future-chords', 'soul-velvet-pad', 'edm-deep-house-chord']],
 ];
 
@@ -41,7 +41,7 @@ const PAD_POOLS: Array<[RegExp, string[]]> = [
 const FX_FOR: Array<{ seat: PulseSeatId; styles: RegExp; ids: string[] }> = [
   { seat: 'harmony', styles: /house|garage|amapiano|sa-3step/, ids: ['club-house-chord', 'soul-slow-phase', 'fx-swirl-phaser'] },
   { seat: 'lead', styles: /techno|trance|acid|dnb|vyra/, ids: ['fx-jet-flanger', 'fx-swirl-phaser', 'club-acid-filter', 'fx-sh-filter'] },
-  { seat: 'lead', styles: /dubstep|riddim|grime|glitch|trap-festival|booty|brazilian/, ids: ['fx-bit-rot', 'fx-glitch-chop', 'fx-ring-scifi'] },
+  { seat: 'lead', styles: /dubstep|riddim|grime|glitch|trap-festival|booty|brazilian|footwork|ghettotech|apex-ritual/, ids: ['fx-bit-rot', 'fx-glitch-chop', 'fx-ring-scifi'] },
   { seat: 'keys', styles: /soul|funk|boom-bap|jazz|disco/, ids: ['soul-rhodes-room', 'soul-warm-tape', 'soul-dusty-vinyl', 'soul-leslie-organ'] },
   { seat: 'pad', styles: /./, ids: ['fx-wide-haas', 'fx-cassette', 'fx-envelope-tremolo'] },
 ];

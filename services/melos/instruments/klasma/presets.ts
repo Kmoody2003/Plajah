@@ -5,10 +5,10 @@
 
 import { KL, KL_RV, WOB, WOB_RATES, klasmaDefaults, type KlKey } from './params';
 
-export type KlasmaCategory = 'growl' | 'wobble' | 'reese' | 'neuro' | 'vowel' | 'stab' | 'lead' | 'arp' | 'glitch' | 'sub' | 'fx';
+export type KlasmaCategory = 'growl' | 'wobble' | 'reese' | 'neuro' | 'vowel' | 'stab' | 'lead' | 'arp' | 'glitch' | 'sub' | 'fx' | 'pulse';
 export type KlasmaGenre = 'brostep' | 'riddim' | 'melodic-dubstep' | 'liquid' | 'neuro-dnb' | 'jump-up' | 'jungle' | 'glitch-hop' | 'breakbeat' | 'trap' | 'idm' | 'future-bass' | 'hyperpop' | 'trance' | 'house' | 'electro';
 
-export const KLASMA_CATEGORY_ORDER: KlasmaCategory[] = ['growl', 'wobble', 'reese', 'neuro', 'vowel', 'stab', 'lead', 'arp', 'glitch', 'sub', 'fx'];
+export const KLASMA_CATEGORY_ORDER: KlasmaCategory[] = ['growl', 'wobble', 'reese', 'neuro', 'vowel', 'stab', 'lead', 'arp', 'glitch', 'sub', 'fx', 'pulse'];
 export const KLASMA_CATEGORY_LABELS: Record<KlasmaCategory, string> = {
   growl: 'Growls (FM & wavetable)',
   wobble: 'Wobbles',
@@ -21,6 +21,7 @@ export const KLASMA_CATEGORY_LABELS: Record<KlasmaCategory, string> = {
   glitch: 'Computer glitch',
   sub: 'Subs & 808s',
   fx: 'Ear candy (risers, lasers, chirps, impacts)',
+  pulse: 'Discovered by Pulse',
 };
 export const KLASMA_GENRE_LABELS: Record<KlasmaGenre, string> = {
   brostep: 'Brostep', riddim: 'Riddim', 'melodic-dubstep': 'Melodic dubstep', liquid: 'Liquid DnB', 'neuro-dnb': 'Neuro DnB',
@@ -259,6 +260,10 @@ export const KLASMA_PRESETS: KlasmaPreset[] = [
   mk('fx-glitter', 'Glitter', 'fx', ['future-bass', 'trance', 'melodic-dubstep'], 'Random high pings scattered across the stereo field. Hold a note under a chorus.', { ENGINE: 6, FX_MODE: 11, FX_TIME: 1, FILTER_TYPE: 5, SHIMMER: 0.5, AIR: 0.4, RV_MIX: 0.25, BASS_MONO: 0 }, 72),
   mk('fx-star-dust', 'Star Dust', 'fx', ['future-bass', 'hyperpop'], 'Dense glitter with a long shimmer tail.', { ENGINE: 6, FX_MODE: 11, FX_TIME: 0.3, FILTER_TYPE: 5, SHIMMER: 0.65, AIR: 0.5, RV_MIX: 0.3, BASS_MONO: 0 }, 72),
   mk('fx-sparkle-riser', 'Sparkle Riser', 'fx', ['future-bass', 'trance'], 'Four-bar riser with heavy air and shimmer on top.', { ENGINE: 6, FX_MODE: 0, FX_TIME: 6.9, FILTER_TYPE: 5, AIR: 0.7, SHIMMER: 0.5, STEREO_MODE: 3, STEREO_AMT: 0.6, RV_MIX: 0.2, BASS_MONO: 0 }, 60),
+
+  // ── Discovered by Pulse (Apex Elohim & Noir Rodeo) ──
+  mk('pulse-ducking-rodeo-stab', 'Pulse Ducking Rodeo Stab', 'pulse', ['breakbeat', 'house', 'glitch-hop'], 'Gritty mid-bass club stab engineered to duck cleanly around heavy kicks with a locked mono sub.', { ENGINE: 0, WT_BANK: 1, WT_POS: 0.34, CUTOFF: 0.58, RES: 0.32, AMP_A: 0.002, AMP_D: 0.28, AMP_S: 0.14, AMP_R: 0.12, DIST_TYPE: 5, DIST_DRIVE: 0.44, BASS_MONO: 1, RV_MIX: 0.04, RV_DECAY: 0.15, ...OTT(0.45), ...MONO }, 36),
+  mk('pulse-ritual-scat-chop', 'Pulse Ritual Scat Chop', 'pulse', ['breakbeat', 'glitch-hop', 'house'], 'Short percussive talking-vowel chop that pops between hand drums like a mischievous heckler hook.', { ENGINE: 4, WT_BANK: 4, WT_POS: 0.48, CUTOFF: 0.72, RES: 0.28, AMP_A: 0.003, AMP_D: 0.22, AMP_S: 0.08, AMP_R: 0.10, WOB_SHAPE: 1, WOB_RATE: R['1/16'], WOB_DEPTH: 0.42, WOB_DEST: W.VOWEL, STEREO_MODE: 3, STEREO_AMT: 0.38, BASS_MONO: 0, RV_MIX: 0.08, RV_DECAY: 0.18 }, 60),
 ];
 
 export const DEFAULT_KLASMA_PRESET = KLASMA_PRESETS[0];

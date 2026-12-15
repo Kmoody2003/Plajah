@@ -111,6 +111,7 @@ export const SOMA_PRESET_DRUM: Record<string, DrumId> = {
   'taiko-trailer-war-ensemble': 'nagado-daiko', 'industrial-metal-anvil-snare': 'snare-drum',
   'darbuka-club-trap-doum': 'darbuka', 'tabla-lofi-chill-bayan': 'tabla',
   'frame-horror-bowed-tension': 'frame-drum', 'bendir-ambient-shimmer-pulse': 'bendir',
+  'pulse-heckler-conga-slap': 'conga', 'pulse-ritual-taiko-boom': 'nagado-daiko',
 };
 
 const ENTRIES: Omit<DrumKnowledge, 'photo'>[] = [

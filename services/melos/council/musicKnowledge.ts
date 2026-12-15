@@ -60,6 +60,8 @@ export const GENRE_PROFILES: GenreProfile[] = [
   { genre: 'jazz', lufs: [-16, -12], plr: [12, 18], tone: { sub: 0.4, low: 0.6, lowMid: 0.6, mid: 0.65, highMid: 0.6, high: 0.55 }, feel: 'Wide dynamics, warm, natural — let it breathe.' },
   { genre: 'acoustic', lufs: [-15, -11], plr: [11, 16], tone: { sub: 0.35, low: 0.55, lowMid: 0.6, mid: 0.7, highMid: 0.65, high: 0.6 }, feel: 'Intimate, honest mids, gentle top, room to move.' },
   { genre: 'classical', lufs: [-20, -16], plr: [15, 25], tone: { sub: 0.5, low: 0.6, lowMid: 0.6, mid: 0.65, highMid: 0.6, high: 0.6 }, feel: 'Huge dynamic range — do not squeeze it.' },
+  { genre: 'noir-rodeo', lufs: [-9, -6.5], plr: [6.5, 10], tone: { sub: 0.94, low: 0.84, lowMid: 0.54, mid: 0.66, highMid: 0.72, high: 0.76 }, feel: 'Velvet noir lush strings, woody upright bass & deep sultry post-grunge intimacy colliding with raw footwork/ghettotech sub pressure, silence pockets & brass braams.' },
+  { genre: 'ritual-breakbeat', lufs: [-9, -6.5], plr: [6.5, 9.5], tone: { sub: 0.9, low: 0.85, lowMid: 0.52, mid: 0.64, highMid: 0.76, high: 0.8 }, feel: 'Ultra-dry front-plane Afro-Latin hand drums & 16th oud ostinatos colliding with wide cinema brass, spiccato strings, weeping jazz trumpet & gritty racing breakbeats.' },
 ];
 
 export function genreProfile(genre: string): GenreProfile | undefined {
@@ -81,6 +83,10 @@ export const TECHNIQUES: Technique[] = [
   { symptom: 'no punch / weak transients', move: 'Slower comp attack, add transient snap', where: 'drum bus attack 20–40 ms' },
   { symptom: 'clipping / over true-peak', move: 'Lower the ceiling; catch inter-sample peaks', where: 'true-peak limiter at −1 dBTP' },
   { symptom: 'over-compressed / pumping', move: 'Raise threshold, faster release, or less ratio', where: 'bus comp — 1–2 dB GR max' },
+  { symptom: 'flat front/rear depth', move: 'Keep hand drums, rimshots, plucked oud & upright attack dead-dry (<8% verb) in front of wide reverberant lush strings & brass braams', where: '1–6 kHz front dry · 220 Hz+ HPF rear wet', school: 'noir-rodeo' },
+  { symptom: 'dual-bass mud (upright vs sub)', move: 'Let woody upright bass own noir intros/verses/breakdowns (130–380 Hz) and hand off cleanly to mono portamento rubber sub (<135 Hz) on drops; keep club bass to 1–3 notes', where: '38–115 Hz mono sub · 130–380 Hz upright wood', school: 'noir-rodeo' },
+  { symptom: 'drops lack physical impact', move: 'Carve 1/2 to 2-beat dead-air silence pockets before turns/drops and trade 4 bars straight stomp with 4 bars broken rhythm instead of slamming the limiter', where: 'bar-4 turn & pre-drop air pocket', school: 'noir-rodeo' },
+  { symptom: 'white-noise build fatigue', move: 'Sweep filter cutoff & resonance on a hypnotic 16th plucked oud/synth ostinato while layering dry hand percussion and spiccato strings', where: '600 Hz–6 kHz resonant sweep · zero hiss', school: 'ritual-breakbeat' },
 ];
 
 export function techniquesFor(query: string): Technique[] {
@@ -214,6 +220,23 @@ export const MASTER_COMPOSER_LINEAGES: MasterComposerLineage[] = [
       'Soar above the ostinato with an aching, octave-doubled solo violin & string melody (aura: f_aura-mellotron-violins, vela: f_tremolo-strings) supported by stone-vault choir (cantus: f_cantus-vault) and 32ft organ pedal (ison: f_ison-bourdon).',
     ],
     melosPresets: ['f_aura-mellotron-violins', 'f_tremolo-strings', 'f_cantus-vault', 'f_cello-menace', 'f_ison-bourdon', 'f_braam'],
+  },
+  {
+    id: 'apex-noir-rodeo',
+    composer: 'Apex Elohim & Noir Rodeo Hybrid School (Discovered by Pulse)',
+    era: 'Cinema-Club Fusion · High-Speed Ritual & Sultry Underground Rodeo',
+    signature: 'Three-plane depth staging: dead-dry Afro-Latin hand drums, plucked 16th oud & woody upright bass in front; sultry post-grunge vocal grit & weeping muted jazz trumpet in the middle; lush velvet strings, urgent spiccato chases & huge horn braams in the rear',
+    harmonicLanguage: 'Phrygian / Dorian / Aeolian noir tension with sultry minor-9th string voicings, stark 1–3 note portamento sub anchors, and chromatic brass warning stabs.',
+    orchestrationRules: [
+      'Open intros and stripped breakdowns with lush velvet strings (AURA: f_aura-pulse-velvet-strings, LYRA: f_lyra-pulse-velvet-strings), woody upright bass (GRAVIS: f_pulse-sultry-upright, LYRA: f_lyra-pulse-velvet-upright), or weeping muted trumpet (LYRA: f_lyra-pulse-noir-trumpet).',
+      'Hand off seamlessly from upright bass to dead-center mono rubber-band portamento sub (BAJO: f_pulse-rubber-rodeo-sub) and horn braams (VOLTA: f_volta-pulse-elohim-braam) on club drops while trading 4 bars straight stomp with 4 bars frantic footwork/breakbeat.',
+      'Use 1/2–2 beat micro-silence pockets ("little gaps where the air goes thin") and dry heckler rimshots/congas (SOMA: f_pulse-heckler-conga-slap) to multiply impact without over-limiting.',
+    ],
+    melosPresets: [
+      'f_pulse-rubber-rodeo-sub', 'f_pulse-ritual-brass-bass', 'f_pulse-sultry-upright',
+      'f_aura-pulse-velvet-strings', 'f_volta-pulse-elohim-braam', 'f_Pulse Phrygian Oud Arp',
+      'f_lyra-pulse-noir-trumpet', 'f_lyra-pulse-spiccato-chase', 'f_vela-pulse-temple-oud',
+    ],
   },
 ];
 

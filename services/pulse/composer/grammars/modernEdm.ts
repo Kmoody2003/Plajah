@@ -230,6 +230,185 @@ export const JERSEY_CLUB: GenreGrammar = {
   form: modernClubForm('jc-a', 'jc-b', 'jc-thin', { dropFillA: 'ratchet', dropFillB: 'kickDrop', buildFill: 'ratchet' }),
 };
 
+export const FOOTWORK_GHETTOTECH: GenreGrammar = {
+  styleId: 'footwork-ghettotech',
+  swing: 0.14,
+  pocket: { snare: 0.008, clap: 0.006, ghostSnare: 0.012, rim: -0.004 },
+  backbeatVoice: 'clap',
+  rollVoice: 'snareRoll',
+  thinGroove: 'fw-thin',
+  panBounce: {
+    clap: [-0.76, 0.78, -0.64, 0.80, -0.72, 0.74],
+    rim: [0.64, -0.66, 0.54, -0.72],
+    tom: [-0.62, -0.20, 0.24, 0.68],
+    ghostSnare: [-0.36, 0.36, -0.24, 0.30],
+  },
+  grooves: [
+    // Straight 4-bar booty-house stomp: pounding 4/4 club kick, crisp stereo claps & sharp rims.
+    g('fw-stomp', {
+      kick: 'x...x...x...x...x...x...x...x...',
+      clap: '....9.......9.......9......69...',
+      hatC: '6.8.6.8.6.8.6.8.6.8.6.8.6.8.6.86',
+      hatO: '..5.......5.......5.......5...6.',
+      rim: '......5.......6.......5.....5...',
+    }),
+    // Frantic Chicago footwork broken rhythm: 3+3+2 juke kicks, chopped breakbeat fragments, rolling toms & bouncing claps.
+    g('fw-juke', {
+      kick: 'x..x..x...x..x..x..x..x..x..x...',
+      snare: '....9..6....9....6..9.....9..6..',
+      ghostSnare: '..4...5..5..4.5...5..4.5..4.5.45',
+      clap: '....8..7..8...8...7.8..7..8.7.8.',
+      rim: '.6....7...6..7...7...6..7..6...7',
+      tom: '..........7.6..5........7.6.5.4.',
+      hatC: '75657565756575657565756575657565',
+    }),
+    // Final section collision: BOTH straight booty-house stomp AND frantic footwork broken rhythm at full force!
+    g('fw-collide', {
+      kick: 'x...x...x...x...x...x...x...x...',
+      subKick: '...8..8...8..8.....8..8..8....8.',
+      snare: '....x..6....x....6..x.....x..6..',
+      ghostSnare: '..5...6..5..5.6...5..5.6..5.6.56',
+      clap: '....9..7..9...9...8.9..7..9.8.9.',
+      rim: '.7....8...7..8...8...7..8..7...8',
+      tom: '..........8.7..6........8.7.6.5.',
+      hatC: '85758575857585758575857585758575',
+      hatO: '..6.......6.......6.......6...7.',
+    }),
+    // Sparse subterranean intro/breakdown frame.
+    g('fw-thin', {
+      kick: 'x.......x.......',
+      rim: '......6.......5.',
+      hatC: '..5...4...5...4.',
+    }),
+  ],
+  form: [
+    {
+      section: 'intro', label: 'intro', energy: [0.30, 0.56],
+      phrases: [
+        { bars: 8, groove: 'fw-thin', layers: { kick: 'on', hats: 'thin', perc: 'on', pad: 'on' }, fill: 'heckler' },
+        { bars: 8, groove: 'fw-stomp', layers: { kick: 'on', backbeat: 'on', hats: 'on', perc: 'on', bass: 'tease', chords: 'filtered', lead: 'tease' }, fill: 'heckler', reverseCrashAtEnd: true },
+      ],
+    },
+    {
+      section: 'build', label: 'build 1', energy: [0.58, 0.98],
+      phrases: [{ bars: 8, groove: 'fw-stomp', layers: { kick: 'thin', backbeat: 'roll', hats: 'on', perc: 'on', chords: 'rising', pad: 'on', lead: 'tease' }, fill: 'kickDrop' }],
+    },
+    {
+      // Trade 4 bars of straight booty-house stomp with 4 bars of frantic broken footwork rhythm!
+      section: 'drop', label: 'drop 1 · rodeo trade', energy: [0.96, 1],
+      phrases: [
+        { bars: 4, groove: 'fw-stomp', crash: true, layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', lead: 'answer' }, fill: 'heckler' },
+        { bars: 4, groove: 'fw-juke', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'on' }, fill: 'footworkChaos' },
+        { bars: 4, groove: 'fw-stomp', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'answer' }, fill: 'heckler' },
+        { bars: 4, groove: 'fw-juke', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'on' }, fill: 'footworkChaos', throwAtEnd: true },
+      ],
+    },
+    {
+      // Abrupt stripped-back breakdown: zero drums, raw vocal/throat sustain & huge horn braam tension.
+      section: 'breakdown', label: 'stripped breakdown', energy: [0.22, 0.44],
+      phrases: [{ bars: 8, groove: 'fw-thin', layers: { bass: 'pedal', chords: 'swell', pad: 'on', lead: 'soft' }, reverseCrashAtEnd: true }],
+    },
+    {
+      section: 'build', label: 'build 2', energy: [0.60, 1],
+      phrases: [{ bars: 8, groove: 'fw-juke', layers: { kick: 'thin', backbeat: 'roll', hats: 'on', perc: 'on', chords: 'rising', pad: 'on', lead: 'tease' }, fill: 'kickDrop' }],
+    },
+    {
+      // Final section combines BOTH grooves (booty-house stomp + frantic footwork) at full force!
+      section: 'drop', label: 'drop 2 · full collision', energy: [1, 1],
+      phrases: [
+        { bars: 8, groove: 'fw-collide', crash: true, layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'on' }, fill: 'heckler' },
+        { bars: 8, groove: 'fw-collide', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'octave' }, fill: 'footworkChaos', throwAtEnd: true },
+      ],
+    },
+    {
+      section: 'outro', label: 'outro', energy: [0.46, 0.18],
+      phrases: [{ bars: 8, groove: 'fw-stomp', layers: { kick: 'on', backbeat: 'on', hats: 'on', perc: 'on', chords: 'filtered' }, fill: 'none' }],
+    },
+  ],
+};
+
+export const APEX_RITUAL: GenreGrammar = {
+  styleId: 'apex-ritual',
+  swing: 0.08,
+  pocket: { snare: 0.005, ghostSnare: 0.009, perc: -0.003, rim: -0.003 },
+  backbeatVoice: 'snare',
+  rollVoice: 'snareRoll',
+  thinGroove: 'ar-thin',
+  panBounce: {
+    perc: [-0.62, 0.64, -0.44, 0.52],
+    rim: [0.58, -0.58, 0.46, -0.50],
+    tom: [-0.55, -0.18, 0.20, 0.60],
+  },
+  grooves: [
+    // Driving Afro-Latin cinema house: pounding 4/4 kick + ultra-dry conga/bongo/shaker polyrhythm.
+    g('ar-tribal', {
+      kick: 'x...x...x...x...x...x...x...x...',
+      clap: '....8.......8.......8.......8...',
+      shaker: '53635363536353635363536353635363',
+      perc: '...7..6....8.6.....7..6..7.8.6..',
+      rim: 'x..6..6...6.6...x..6..6...6.7...',
+      tom: '............6.5...........7.6.5.',
+    }),
+    // High-speed chopped racing breakbeat: syncopated funk/jungle snare pocket + dry hand drums.
+    g('ar-break', {
+      kick: 'x..x......x.x...x..x......x.....',
+      snare: '....x..5....x.......x..5..x...5.',
+      ghostSnare: '..4....4.4....4...4....4.4..4...',
+      hatC: '74647464746474647464746474647464',
+      perc: '...7..6....8.6.....7..6..7.8.6..',
+      rim: '..6...6...6...6...6...6..7..6...',
+      tom: '..........7.6..5........7.6.5.4.',
+    }),
+    // Cold-open dry hand-drum intro & stripped noir tension frame.
+    g('ar-thin', {
+      perc: '...7..6....8.6..',
+      shaker: '4252425242524252',
+      rim: 'x..5..5...5.5...',
+    }),
+  ],
+  form: [
+    {
+      section: 'intro', label: 'ritual percussion intro', energy: [0.32, 0.56],
+      phrases: [
+        { bars: 8, groove: 'ar-thin', layers: { hats: 'thin', perc: 'on', chords: 'filtered', pad: 'on' }, fill: 'tom' },
+        { bars: 8, groove: 'ar-tribal', layers: { kick: 'on', backbeat: 'on', hats: 'on', perc: 'on', bass: 'tease', chords: 'on', lead: 'tease' }, fill: 'heckler', reverseCrashAtEnd: true },
+      ],
+    },
+    {
+      section: 'build', label: 'spiccato chase build', energy: [0.58, 0.96],
+      phrases: [{ bars: 8, groove: 'ar-tribal', layers: { kick: 'thin', backbeat: 'roll', hats: 'on', perc: 'on', chords: 'rising', pad: 'on', lead: 'tease' }, fill: 'tom' }],
+    },
+    {
+      section: 'drop', label: 'drop 1 · high-speed ritual', energy: [0.96, 1],
+      phrases: [
+        { bars: 4, groove: 'ar-tribal', crash: true, layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', lead: 'answer' }, fill: 'heckler' },
+        { bars: 4, groove: 'ar-break', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'on' }, fill: 'tom' },
+        { bars: 4, groove: 'ar-tribal', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'answer' }, fill: 'heckler' },
+        { bars: 4, groove: 'ar-break', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'on' }, fill: 'ratchet', throwAtEnd: true },
+      ],
+    },
+    {
+      section: 'breakdown', label: 'noir cinema breakdown', energy: [0.24, 0.48],
+      phrases: [{ bars: 8, groove: 'ar-thin', layers: { bass: 'pedal', chords: 'swell', pad: 'on', lead: 'soft' }, reverseCrashAtEnd: true }],
+    },
+    {
+      section: 'build', label: 'drum circle build', energy: [0.62, 1],
+      phrases: [{ bars: 8, groove: 'ar-break', layers: { kick: 'thin', backbeat: 'roll', hats: 'on', perc: 'on', chords: 'rising', pad: 'on', lead: 'tease' }, fill: 'tom' }],
+    },
+    {
+      section: 'drop', label: 'drop 2 · cinema climax', energy: [1, 1],
+      phrases: [
+        { bars: 8, groove: 'ar-break', crash: true, layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'on' }, fill: 'heckler' },
+        { bars: 8, groove: 'ar-tribal', layers: { ...ALL_DRUMS, bass: 'on', chords: 'on', pad: 'on', lead: 'octave' }, fill: 'tom', throwAtEnd: true },
+      ],
+    },
+    {
+      section: 'outro', label: 'percussion circle outro', energy: [0.46, 0.18],
+      phrases: [{ bars: 8, groove: 'ar-thin', layers: { hats: 'thin', perc: 'on', pad: 'on' }, fill: 'none' }],
+    },
+  ],
+};
+
 export const MODERN_EDM_GRAMMARS: readonly GenreGrammar[] = [
   STUTTER_HOUSE,
   HARD_TECHNO,
@@ -237,4 +416,6 @@ export const MODERN_EDM_GRAMMARS: readonly GenreGrammar[] = [
   NEUROFUNK,
   JUNGLE,
   JERSEY_CLUB,
+  FOOTWORK_GHETTOTECH,
+  APEX_RITUAL,
 ];

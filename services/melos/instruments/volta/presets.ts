@@ -2,6 +2,7 @@ import type { ArpPatch } from '../../arp';
 import type { PresetGateSpec } from '../onda/patch';
 import { VOLTA, voltaDefaults } from './params';
 import { VOLTA_PRO_PRESETS } from './presetsPro';
+import { VOLTA_PULSE_PRESETS } from './presetsPulse';
 
 export type VoltaCategory =
   | 'vintage'
@@ -13,7 +14,8 @@ export type VoltaCategory =
   | 'cinematic'
   | 'arp'
   | 'gated'
-  | 'fx';
+  | 'fx'
+  | 'pulse_discovered';
 
 export const VOLTA_CATEGORY_ORDER: VoltaCategory[] = [
   'vintage',
@@ -26,6 +28,7 @@ export const VOLTA_CATEGORY_ORDER: VoltaCategory[] = [
   'arp',
   'gated',
   'fx',
+  'pulse_discovered',
 ];
 
 export const VOLTA_CATEGORY_LABELS: Record<VoltaCategory, string> = {
@@ -39,6 +42,7 @@ export const VOLTA_CATEGORY_LABELS: Record<VoltaCategory, string> = {
   arp: 'Arp & Seq',
   gated: 'Gated',
   fx: 'Crazy & FX',
+  pulse_discovered: 'Discovered by Pulse',
 };
 
 export type VoltaMacro = 'morph' | 'cutoff' | 'resonance' | 'fold' | 'sag' | 'ensemble';
@@ -460,6 +464,7 @@ export const VOLTA_PRESETS: VoltaPreset[] = [
     { morph: 0.32, fold: 0.24, sag: 0.38, ensemble: 0.42 },
   ),
   ...VOLTA_PRO_PRESETS,
+  ...VOLTA_PULSE_PRESETS,
 ];
 
 export const DEFAULT_VOLTA_PRESET = VOLTA_PRESETS.find((p) => p.id === 'volta-super-monolith') ?? VOLTA_PRESETS[0];

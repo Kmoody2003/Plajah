@@ -175,6 +175,47 @@ export const DISCOVERIES: Discovery[] = [
       },
     },
   },
+  {
+    id: 'sultry-velvet-upright',
+    name: 'Sultry Velvet Upright',
+    idea: 'Woody acoustic-style upright bass plucked softly over the neck with warm 150–380 Hz resonance for seductive noir breakdowns.',
+    status: 'gated', // 2026-12-14 WASM probe: pass (held -30.5 dB, peak -13.6 dB, tail5s -95.1 dB, 0 nonFinite)
+    voice: {
+      role: 'bassLead', tier: 1, range: [33, 58], fit: 'any', discovery: true,
+      recipe: {
+        engine: 'gravis', preset: 'pulse-sultry-upright', credit: 'Discovery · Sultry Velvet Upright',
+        level: 0.84, verbSend: 0.16, delaySend: 0.12, sidechain: 0.24,
+        fallback: { engine: 'lyra', preset: 'lyra-pulse-velvet-upright', credit: 'LYRA (Pulse Velvet Upright)', level: 0.82, verbSend: 0.16, delaySend: 0.12, sidechain: 0.24 },
+      },
+    },
+  },
+  {
+    id: 'ritual-scat-heckler',
+    name: 'Ritual Scat Heckler',
+    idea: 'Short percussive talking-vowel chop that dances between dry hand drums and footwork rimshots like a playful heckler.',
+    status: 'gated', // 2026-12-14 WASM probe: pass (held -23.8 dB, peak -6.4 dB, tail5s -200.0 dB, 0 nonFinite)
+    voice: {
+      role: 'glitch', tier: 1, range: [55, 81], fit: 'club', discovery: true,
+      recipe: {
+        engine: 'klasma', preset: 'pulse-ritual-scat-chop', credit: 'Discovery · Ritual Scat Heckler',
+        level: 0.62, verbSend: 0.22, delaySend: 0.30, sidechain: 0.34,
+        fallback: velaFallback('vela-pulse-temple-oud', 'VELA (Pulse Ritual Temple Oud)'),
+      },
+    },
+  },
+  {
+    id: 'noir-velvet-trumpet',
+    name: 'Noir Velvet Trumpet',
+    idea: 'Smoky, weeping late-night muted jazz trumpet from High-Speed Ritual breakdowns, gliding over lush strings and echoing oud.',
+    status: 'gated', // 2026-12-14 WASM probe: pass (held -16.0 dB, peak -5.8 dB, tail5s -48.4 dB, drop 32.5 dB, 0 nonFinite)
+    voice: {
+      role: 'lyrical', tier: 1, range: [56, 82], fit: 'any', discovery: true,
+      recipe: {
+        engine: 'lyra', preset: 'lyra-pulse-noir-trumpet', credit: 'Discovery · Noir Velvet Trumpet',
+        level: 0.68, verbSend: 0.44, delaySend: 0.30, sidechain: 0.16,
+      },
+    },
+  },
 ];
 
 /** Discoveries that may air. */

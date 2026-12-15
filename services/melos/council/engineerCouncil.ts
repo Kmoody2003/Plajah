@@ -85,7 +85,7 @@ export const ENGINEER_SEATS: EngineerSeat[] = [
   {
     id: 'koa-vasquez', name: 'Koa Vasquez', title: 'The Club Signal', specialty: 'edm',
     philosophy: 'In a club, the real instrument has to sit in a synthetic world. Mic it tight in a dead room, crush it with intent, and let the sound design do the space.',
-    habits: ['Dead room, close mic, no spill', 'FET all-buttons for attitude', 'High-pass everything that is not the kick or the bass', 'Parallel-blends the smashed signal'],
+    habits: ['Dead room, close mic, no spill', 'FET all-buttons for attitude', 'High-pass everything that is not the kick or the bass (lush strings >= 220 Hz)', 'Parallel-blends the smashed signal', 'Keeps hand percussion, rimshots and plucked oud dead-dry in front of wide cinema brass and strings', 'Carves 1/2–2 beat silence pockets before drops so mono sub returns hit twice as hard'],
     avoids: ['Natural reverb on the way in', 'Low-end mud from proximity', 'Dynamic range that fights the sidechain'],
     voice: 'Fast, energetic, talks in drops and impact.',
     style: {
@@ -109,7 +109,7 @@ export const ENGINEER_SEATS: EngineerSeat[] = [
   {
     id: 'calvin-boyd', name: 'Calvin Boyd', title: 'The Small Room Swing', specialty: 'jazz',
     philosophy: 'A band in a room, with the bleed as part of the sound. Ribbons and tubes, mics at a polite distance, a touch of opto, and tape at 15 so the cymbals stay soft.',
-    habits: ['Ribbon on horns and bass', 'One overhead and a kick mic for the kit', 'Lets bleed glue the band', 'Barely compresses, only to tame peaks'],
+    habits: ['Ribbon on horns and upright bass (preserving 130–380 Hz woody knock for noir verses and breakdowns)', 'One overhead and a kick mic for the kit', 'Lets bleed glue the band', 'Barely compresses, only to tame peaks', 'Holds solo muted trumpet warm and smoky behind the beat'],
     avoids: ['Gating', 'Hyped top end', 'Separating musicians who play together'],
     voice: 'Relaxed, talks about the players and the feel.',
     style: {
@@ -148,7 +148,7 @@ export const ENGINEER_SEATS: EngineerSeat[] = [
   {
     id: 'simone-achebe', name: 'Simone Achebe', title: 'The Velvet Lane', specialty: 'rnb',
     philosophy: 'Intimacy first. A silky tube condenser close enough to hear the breath, a smooth opto, a sweet top end from the program EQ, and nothing harsh anywhere.',
-    habits: ['Tube LDC at pop distance for every vocal', 'Opto for the whole phrase, not the syllable', 'Program EQ air on vocals and keys', 'Warm, close keys and bass'],
+    habits: ['Tube LDC at pop distance for every sultry vocal whisper and scarred post-grunge belt', 'Opto for the whole phrase, not the syllable', 'Program EQ air on vocals, lush strings and keys', 'Warm, close keys and woody upright bass that hands off cleanly to mono sub on club drops'],
     avoids: ['Harsh 3–5 kHz', 'Clipped, fast compression on vocals', 'Big rooms'],
     voice: 'Soft-spoken and exact, talks about breath and warmth.',
     style: {
@@ -174,7 +174,7 @@ export const ENGINEER_SEATS: EngineerSeat[] = [
   {
     id: 'amara-ndiaye', name: 'Amara Ndiaye', title: 'The Open Field', specialty: 'world-folk',
     philosophy: 'Every tradition has its own idea of a good sound. Find where the instrument really speaks, record the players where they are comfortable, and keep the air around them.',
-    habits: ['Listens around the instrument before placing anything', 'Ribbon or omni for natural tone', 'Records the ensemble together, in a circle', 'Keeps the hand and breath sounds'],
+    habits: ['Listens around the instrument before placing anything', 'Ribbon or omni for natural tone', 'Records the ensemble together, in a circle', 'Keeps the hand, oud pluck and breath sounds dry and forward against wide orchestral halls'],
     avoids: ['Imposing pop-production EQ', 'Close-miking that loses the instrument’s body', 'Quantising the feel away'],
     voice: 'Curious and respectful, asks about the tradition first.',
     style: {

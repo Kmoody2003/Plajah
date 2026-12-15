@@ -1,0 +1,97 @@
+// VOLTA — "Discovered by Pulse" custom circuit-modeled presets from the Apex Elohim & Noir Rodeo study
+// (docs/pulse/APEX_ELOHIM_STUDY.md). Strictly zero hidden noise floors (VOLTA.NOISE_LVL = 0).
+
+import { VOLTA, voltaDefaults } from './params';
+import type { VoltaMacro, VoltaPreset } from './presets';
+
+const mkPulse = (
+  id: string,
+  name: string,
+  era: string,
+  circuitNotes: string,
+  overrides: Record<number, number>,
+  macros?: Partial<Record<VoltaMacro, number>>,
+): VoltaPreset => ({
+  id,
+  name,
+  category: 'pulse_discovered',
+  era,
+  circuitNotes,
+  params: {
+    ...voltaDefaults(),
+    [VOLTA.NOISE_LVL]: 0,
+    ...overrides,
+  },
+  macros: {
+    morph: overrides[VOLTA.VINTAGE_MORPH] ?? 0.34,
+    cutoff: 0.5,
+    resonance: 0.36,
+    fold: overrides[VOLTA.WAVEFOLD] ?? 0.16,
+    sag: overrides[VOLTA.DIODE_CLIP] ?? 0.28,
+    ensemble: overrides[VOLTA.CHORUS] ?? 0.36,
+    ...macros,
+  },
+});
+
+export const VOLTA_PULSE_PRESETS: VoltaPreset[] = [
+  mkPulse(
+    'volta-pulse-elohim-braam',
+    'Pulse Elohim Horn Braam',
+    'Pulse 8.3 Cinema Brass',
+    'Colossal detuned dual-saw cinema low-brass braam pushed through 24dB BJT ladder saturation and diode sag for high-impact drop arrivals.',
+    {
+      [VOLTA.TOPOLOGY]: 3,
+      [VOLTA.VINTAGE_MORPH]: 0.24,
+      [VOLTA.OSC1_WAVE]: 0,
+      [VOLTA.OSC2_WAVE]: 0,
+      [VOLTA.OSC2_SEMI]: 0.5,
+      [VOLTA.OSC2_DETUNE]: 0.57,
+      [VOLTA.OSC_MIX]: 0.52,
+      [VOLTA.SUB_LVL]: 0.62,
+      [VOLTA.LADDER_CUTOFF]: 0.44,
+      [VOLTA.LADDER_RES]: 0.26,
+      [VOLTA.LADDER_DRIVE]: 0.54,
+      [VOLTA.DIODE_CLIP]: 0.30,
+      [VOLTA.PSU_SAG]: 0.36,
+      [VOLTA.FILT_ENV_AMT]: 0.54,
+      [VOLTA.AMP_ATK]: 0.08,
+      [VOLTA.AMP_DEC]: 0.62,
+      [VOLTA.AMP_SUS]: 0.76,
+      [VOLTA.AMP_REL]: 0.38,
+      [VOLTA.CHORUS]: 0.42,
+      [VOLTA.WIDTH]: 0.80,
+    },
+    { morph: 0.24, cutoff: 0.46, resonance: 0.28, fold: 0.10, sag: 0.42, ensemble: 0.44 },
+  ),
+  mkPulse(
+    'volta-pulse-racer-womp',
+    'Pulse High-Speed Acid Womp',
+    'Pulse 8.3 Electro-Brass',
+    'Rubbery West-Coast wavefolded electro-brass womp stab with snapping transistor ladder bite for 130–138 BPM racing breakbeat drops.',
+    {
+      [VOLTA.TOPOLOGY]: 1,
+      [VOLTA.VINTAGE_MORPH]: 0.46,
+      [VOLTA.OSC1_WAVE]: 0,
+      [VOLTA.OSC2_WAVE]: 1,
+      [VOLTA.OSC1_PW]: 0.42,
+      [VOLTA.OSC2_SEMI]: 0.5,
+      [VOLTA.OSC2_DETUNE]: 0.54,
+      [VOLTA.OSC_MIX]: 0.48,
+      [VOLTA.SUB_LVL]: 0.54,
+      [VOLTA.WAVEFOLD]: 0.36,
+      [VOLTA.FM_TZ]: 0.14,
+      [VOLTA.LADDER_CUTOFF]: 0.38,
+      [VOLTA.LADDER_RES]: 0.54,
+      [VOLTA.LADDER_DRIVE]: 0.48,
+      [VOLTA.DIODE_CLIP]: 0.28,
+      [VOLTA.FILT_ENV_AMT]: 0.76,
+      [VOLTA.AMP_ATK]: 0.004,
+      [VOLTA.AMP_DEC]: 0.34,
+      [VOLTA.AMP_SUS]: 0.22,
+      [VOLTA.AMP_REL]: 0.15,
+      [VOLTA.CHORUS]: 0.24,
+      [VOLTA.WIDTH]: 0.62,
+    },
+    { morph: 0.46, cutoff: 0.44, resonance: 0.54, fold: 0.38, sag: 0.32, ensemble: 0.26 },
+  ),
+];

@@ -54,6 +54,16 @@ export const LYRICISTS: LyricistSeat[] = [
     rules: ['The title closes the first, second and last A sections.', 'Keep line lengths matched across the A sections.'],
     avoids: ['a title that never comes back'],
   },
+  {
+    id: 'sable-mercer', name: 'Sable Mercer', title: 'The Velvet Scar', inspiredBy: 'Mark Lanegan',
+    craft: 'Sultry, seductive, primal and scarred post-grunge club-noir poetry: intimate whispered verses over upright bass and lush strings, breathless silence-pocket turnarounds, and physical call-and-response rodeo chants whose final syllables can be chopped into footwork hooks.',
+    rules: [
+      'Contrast nocturnal, tactile intimacy (velvet, dust, pulse, scar, breath) against raw dance-floor command phrases.',
+      'Write one stripped two-to-four-word tension command right before the chorus turn so the beat can cut to dead air behind it.',
+      'End chorus peaks on open, resonant syllables that survive chopped-and-screwed pitch drops and rhythmic stutter repeats.',
+    ],
+    avoids: ['polite pop clichés', 'over-crowded tongue-twisters that fight fast footwork or breakbeat pockets'],
+  },
 ];
 
 export const EDITOR = {

@@ -43,7 +43,9 @@ export type FillId =
   | 'gospelChops'
   | 'simmons80s'
   | 'prydaSnare'
-  | 'djentPoly';
+  | 'djentPoly'
+  | 'heckler'
+  | 'footworkChaos';
 
 export interface PhraseSpec {
   bars: number;
@@ -91,6 +93,8 @@ export interface GenreGrammar {
   /** UK / NY Drill snare displacement: shifts the backbeat snare on odd bars from Beat 3 (step 8)
    *  to Beat 4 (step 12) for authentic syncopated tension. */
   drillSnare?: boolean;
+  /** Optional per-voice stereo pan bounce sequence (cycles L/R across hits for bouncing claps, rims & toms). */
+  panBounce?: Partial<Record<PulseDrumVoice, number[]>>;
   grooves: GrooveTemplate[];
   /** Thin groove for intros/outros when a phrase asks for thin layers without naming a template. */
   thinGroove?: string;

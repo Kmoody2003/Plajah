@@ -230,4 +230,68 @@ export const WIDE_PRESET_VAULT: Record<string, GenrePresetVault> = {
       pad: [P.tinePoly, P.rnbPad],
       uniqueSolo: [P.futureChime, P.crystalKeys],
     }),
+  'footwork-ghettotech': v('footwork-ghettotech', '20s-afterlife-hyperclub',
+    '158 BPM sultry noir intro (lush strings + woody upright bass) -> Drop 1 trading 4 bars straight booty-house stomp with 4 bars frantic footwork breaks -> abrupt stripped noir breakdown -> Drop 2 combining both grooves at full force.',
+    ['Open on lush velvet strings and woody upright bass, then hand off to a stubbornly simple 1–3 note mono rubber-band portamento sub while drums escalate with stereo handclaps, sharp rims, rolling toms and chopped break fragments.', 'Carve crisp silence pockets before returns and punctuate downbeats with huge horn braams, warning stabs and scarred vocal sustains.'],
+    {
+      bass: [
+        o('bajo', 'pulse-rubber-rodeo-sub', 'BAJO (Pulse Rubber Rodeo Sub)'),
+        o('bajo', 'pulse-apex-tribal-punch', 'BAJO (Pulse Apex Tribal Punch)'),
+        o('bajo', 'uk-drill-octave-slide', 'BAJO (Rubber-Band Slide 808)'),
+        o('bajo', 'grunge-fuzz-tube-bass', 'BAJO (Post-Grunge Fuzz Bass)'),
+      ],
+      harmony: [
+        o('volta', 'volta-pulse-elohim-braam', 'VOLTA (Pulse Elohim Horn Braam)'),
+        o('volta', 'volta-trailer-brass-braam', 'VOLTA (Huge Horns Braam)'),
+        o('aura', 'aura-cine-trailer-braam', 'AURA (Cinematic Horn Braam)'),
+      ],
+      lead: [
+        o('onda', 'Pulse Rodeo Warning Stabs', 'ONDA (Pulse Rodeo Warning Stabs)'),
+        P.vowelLead,
+        o('lyra', 'lyra-grunge-90s-fuzz', 'LYRA (Scarred Post-Grunge Lead)'),
+        P.vp330,
+      ],
+      pad: [
+        o('aura', 'aura-pulse-velvet-strings', 'AURA (Pulse Sultry Cinema Strings)'),
+        o('onda', 'Pulse Velvet Noir Strings', 'ONDA (Pulse Velvet Noir Strings)'),
+        o('vela', 'vox-humana', 'VELA (Primal Vox Humana Sustain)'),
+        P.noirChoir,
+      ],
+      uniqueSolo: [
+        o('lyra', 'lyra-pulse-velvet-upright', 'LYRA (Pulse Velvet Upright Bass)'),
+        o('lyra', 'lyra-pulse-noir-trumpet', 'LYRA (Pulse Noir Velvet Trumpet)'),
+        o('vela', 'vela-pulse-noir-harp', 'VELA (Pulse Noir Harp Cadence)'),
+        o('lyra', 'lyra-trombone-big-band', 'LYRA (Big-Band Horn Solo)'),
+      ],
+    }),
+  'apex-ritual': v('apex-ritual', '20s-afterlife-hyperclub',
+    '132 BPM dry Afro-Latin percussion & 16th oud intro -> spiccato chase build -> Drop 1 trading driving tribal house with ferocious chopped racing breakbeats -> weeping noir trumpet & lush string breakdown -> combined brass cinema climax.',
+    ['Stage three clean depth planes: dead-dry congas/rims/16th oud upfront, smoky muted trumpet in the middle, and wide reverberant horn braams + spiccato/velvet strings behind.', 'Build tension by sweeping filter cutoff on the hypnotic 16th oud ostinato and layering dry drum-circle rolls instead of generic noise risers.'],
+    {
+      bass: [
+        o('bajo', 'pulse-ritual-brass-bass', 'BAJO (Pulse Ritual Brass Bass)'),
+        o('bajo', 'pulse-apex-tribal-punch', 'BAJO (Pulse Apex Tribal Punch)'),
+        o('bajo', 'pulse-rubber-rodeo-sub', 'BAJO (Pulse Rubber Rodeo Sub)'),
+      ],
+      harmony: [
+        o('onda', 'Pulse Phrygian Oud Arp', 'ONDA (Pulse Phrygian Oud Arp)'),
+        o('vela', 'vela-pulse-temple-oud', 'VELA (Pulse Ritual Temple Oud)'),
+        o('volta', 'volta-pulse-racer-womp', 'VOLTA (Pulse High-Speed Acid Womp)'),
+      ],
+      lead: [
+        o('lyra', 'lyra-pulse-spiccato-chase', 'LYRA (Pulse Spiccato Chase Strings)'),
+        o('onda', 'Pulse Rodeo Warning Stabs', 'ONDA (Pulse Rodeo Warning Stabs)'),
+        o('volta', 'volta-pulse-elohim-braam', 'VOLTA (Pulse Elohim Horn Braam)'),
+      ],
+      pad: [
+        o('aura', 'aura-pulse-scarred-brass', 'AURA (Pulse Scarred Brass Drone)'),
+        o('aura', 'aura-pulse-velvet-strings', 'AURA (Pulse Sultry Cinema Strings)'),
+        o('onda', 'Pulse Velvet Noir Strings', 'ONDA (Pulse Velvet Noir Strings)'),
+      ],
+      uniqueSolo: [
+        o('lyra', 'lyra-pulse-noir-trumpet', 'LYRA (Pulse Noir Velvet Trumpet)'),
+        o('vela', 'vela-pulse-noir-harp', 'VELA (Pulse Noir Harp Cadence)'),
+        o('lyra', 'lyra-pulse-velvet-upright', 'LYRA (Pulse Velvet Upright Bass)'),
+      ],
+    }),
 };

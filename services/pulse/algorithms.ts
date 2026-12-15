@@ -98,7 +98,10 @@ export type PulseFxKind =
   | 'flangerSweep'
   | 'reverseCroak'
   | 'tinyCroak'
-  | 'sparseMarimba';
+  | 'sparseMarimba'
+  | 'reverseMoan'
+  | 'throatDrone'
+  | 'hornBraam';
 
 export interface PulseFxEvent {
   kind: PulseFxKind;
@@ -2103,6 +2106,36 @@ export function composeBarBass(
       }
       break;
     }
+    case 'footwork-rubber': {
+      // Deep rubber-band sub melody with quick portamento slides + gritty bass stabs that duck
+      // cleanly around the kick. Stays hypnotically simple (2-bar hook) while drums go ridiculous!
+      const barIn2 = ctx.bar % 2;
+      const barIn4 = ctx.bar % 4;
+      const pocketTurn = isDrop && barIn4 === 3;
+      if (barIn2 === 0) {
+        push(0, root, 0.72, 0.98, false, true);
+        // Gritty bass stab ducking between kicks (step 3)
+        push(3, fifth, 0.22, 0.92, false, true, undefined, undefined, 0.62);
+        // Quick rubber-band portamento slide up on offbeat step 6
+        push(6, minor3, 0.54, 0.94, true, false, undefined, undefined, undefined, false, 5);
+        // Gritty offbeat stab ducking after beat-3 kick (step 10)
+        push(10, oct, 0.22, 0.90, false, true, undefined, undefined, 0.72);
+        // Snappy downward portamento rubber-band pull back to root
+        push(13, fifth, 0.44, 0.92, true, false, undefined, undefined, undefined, false, -7);
+      } else {
+        push(0, root, 0.78, 1.0, false, true);
+        // Gritty offbeat Phrygian stab ducking beat-1 kick
+        push(2, phrygianB2, 0.20, 0.88, false, true, undefined, undefined, 0.58);
+        // Elastic octave rubber-band sub bounce
+        push(6, root, 0.50, 0.94, true, false, undefined, undefined, undefined, false, 12);
+        // Second gritty ducking stab on step 10
+        push(10, fifth, 0.24, 0.90, false, true, undefined, undefined, 0.68);
+        if (!pocketTurn) {
+          push(13, approach, 0.42, 0.92, true, false, undefined, undefined, undefined, false, -5);
+        }
+      }
+      break;
+    }
     case 'house-bounce':
     default: {
       // Authentic Deep House / Tech House / Piano House / Tokyo Deep (Kerri Chandler / Disclosure /
@@ -2476,6 +2509,22 @@ export function composeBarHarmony(
       // Reggaeton plucks on the dembow's off-beats, the second bar answering the first.
       const steps = ctx.bar % 2 === 0 ? [3, 6, 11, 14] : [3, 8, 11];
       for (const st of steps) pushStrummedChord(st, voicing, velBase * (st === 3 || st === 11 ? 0.88 : 0.72), 0.3, 0.012, st === 3);
+      break;
+    }
+    case 'braam-stabs': {
+      // Huge cinematic underground horns braams section: colossal low-mid brass blasts on phrase
+      // downbeats, sharp syncopated brass answers on bar 3, negative space for sub & drums!
+      const rLow = placePcInRange(ctx.chord.rootPc, 40, 51);
+      const braamStack = [rLow, rLow + 7, rLow + 12, ...voicing.slice(0, 2)];
+      if (barIn4 === 0) {
+        pushStrummedChord(0, braamStack, Math.min(1, velBase * 1.15), 1.95, 0.008, true);
+      } else if (barIn4 === 2) {
+        pushStrummedChord(6, braamStack.slice(1), velBase * 0.94, 0.36, 0.006, true);
+        pushStrummedChord(11, braamStack, velBase * 0.98, 0.44, 0.008, true);
+      } else if (barIn4 === 3) {
+        // Short tension answer before the 3.5..4.0 silence pocket!
+        pushStrummedChord(10, braamStack.slice(0, 4), velBase * 0.92, 0.34, 0.006, true);
+      }
       break;
     }
     case 'flute-counter': {
@@ -2924,8 +2973,11 @@ export function composeSectionAutomationAndFx(
     style.id === 'riddim' ||
     style.id === 'uk-grime' ||
     style.id === 'glitchcore';
+  const isRodeo = style.id === 'footwork-ghettotech' || style.id === 'apex-ritual';
   const isHeavyBuild =
     style.id === 'booty-bass' ||
+    style.id === 'footwork-ghettotech' ||
+    style.id === 'apex-ritual' ||
     style.id === 'dubstep-wobble' ||
     style.id === 'riddim' ||
     style.id === 'uk-grime' ||
@@ -2965,6 +3017,14 @@ export function composeSectionAutomationAndFx(
       pushSparseMarimba(b0 + 14.5, 3, 0.58, 0.72);
       fx.push({ kind: 'tinyCroak', beat: b0 + 15.25, len: 0.4, intensity: 0.68, hz: kickHz * 2, pan: -0.55 });
       fx.push({ kind: 'reverseCroak', beat: b0 + lenBeats - 1.25, len: 1.25, intensity: 0.76, hz: kickHz * 2, pan: 0.25 });
+    }
+    if (isRodeo) {
+      // Primal throat-singing sustain + eerie reversed sultry moan opening the underground rodeo!
+      fx.push({ kind: 'throatDrone', beat: b0 + 2, len: Math.min(12, Math.max(6, lenBeats - 4)), intensity: 0.68, hz: kickHz * 2, pan: 0 });
+      fx.push({ kind: 'hornBraam', beat: b0, len: 3.5, intensity: 0.78, hz: kickHz });
+      if (lenBeats >= 16) {
+        fx.push({ kind: 'reverseMoan', beat: b0 + lenBeats - 2.25, len: 2.0, intensity: 0.80, hz: kickHz * 3, pan: -0.28 });
+      }
     }
   } else if (section === 'groove') {
     // Hypnotic club pocket: warm dark-to-open chord filter movement, clean dub throw only at section end!
@@ -3029,15 +3089,40 @@ export function composeSectionAutomationAndFx(
     if (isDirtyHybrid) {
       fx.push({ kind: 'reverseCroak', beat: b0 + lenBeats - 1.5, len: 1.5, intensity: 0.95, hz: kickHz * 2, pan: 0 });
     }
+    if (isRodeo) {
+      fx.push({ kind: 'reverseMoan', beat: b0 + Math.max(0, lenBeats - 2.25), len: 1.75, intensity: 0.90, hz: kickHz * 3, pan: 0.18 });
+    }
     if (isHeavyBuild && lenBeats >= 8) {
       fx.push({ kind: 'tapeStop', beat: b0 + lenBeats - 2, len: 1.5, intensity: 0.88, hz: kickHz });
     }
     fx.push({ kind: 'delayThrow', beat: b0 + lenBeats - 4, len: 4, intensity: 0.86 });
   } else if (section === 'drop') {
     // Deep, cohesive, living Drop: warm breathing filter arc (0.68 -> 0.86), clean sub impact, ZERO arcade gimmicks!
-    const isHeavy = style.id === 'booty-bass' || style.id === 'dubstep-wobble' || style.id === 'riddim';
+    const isHeavy = style.id === 'booty-bass' || style.id === 'footwork-ghettotech' || style.id === 'dubstep-wobble' || style.id === 'riddim';
     fx.push({ kind: 'subImpact', beat: b0, len: 5, intensity: isHeavy || dropNumber >= 2 ? 0.94 : 0.78, hz: kickHz });
     fx.push({ kind: 'downlifter', beat: b0, len: 10, intensity: isHeavy ? 0.78 : 0.54 });
+    if (isRodeo) {
+      // Huge horns braam on Drop downbeat & groove switches, reverse moans sucking into silence pockets,
+      // and primal throat-singing sustain anchoring the full-force Drop 2 collision!
+      fx.push({ kind: 'hornBraam', beat: b0, len: 3.5, intensity: dropNumber >= 2 ? 1.0 : 0.92, hz: kickHz });
+      for (let barOff = 4; barOff < bars; barOff += 4) {
+        const swBeat = b0 + barOff * 4;
+        if (barOff % 8 === 0) {
+          fx.push({ kind: 'hornBraam', beat: swBeat, len: 3.0, intensity: 0.90, hz: kickHz });
+        }
+        fx.push({
+          kind: 'reverseMoan',
+          beat: swBeat - 1.75,
+          len: 1.25,
+          intensity: 0.80,
+          hz: kickHz * (barOff % 8 === 0 ? 3 : 2.5),
+          pan: barOff % 8 === 0 ? -0.36 : 0.36,
+        });
+      }
+      if (dropNumber >= 2) {
+        fx.push({ kind: 'throatDrone', beat: b0 + 4, len: Math.min(24, Math.max(8, lenBeats - 8)), intensity: 0.74, hz: kickHz * 2, pan: 0 });
+      }
+    }
     pushAuto(b0, 'master', 'masterHp', 0.0);
     pushAuto(b0, 'master', 'masterLp', 1.0);
     pushAuto(b0, 'master', 'width', dropNumber >= 2 ? 0.98 : 0.92);
@@ -3114,6 +3199,12 @@ export function composeSectionAutomationAndFx(
     if (isDirtyHybrid && lenBeats >= 16) {
       pushSparseMarimba(b0 + 4.5, 0, -0.54, 0.74);
       pushSparseMarimba(b0 + 18.5, 4, -0.48, 0.72);
+    }
+    if (isRodeo) {
+      // Abrupt stripped-back breakdown: dark horn braam hit, primal throat-singing drone & reversed sultry moan!
+      fx.push({ kind: 'hornBraam', beat: b0, len: 4.0, intensity: 0.86, hz: kickHz });
+      fx.push({ kind: 'throatDrone', beat: b0 + 2, len: Math.min(20, Math.max(6, lenBeats - 4)), intensity: 0.76, hz: kickHz * 2, pan: 0 });
+      fx.push({ kind: 'reverseMoan', beat: b0 + Math.max(2, lenBeats - 2.5), len: 2.2, intensity: 0.86, hz: kickHz * 3, pan: -0.25 });
     }
     pushAuto(b0, 'harmony', 'cutoff', 0.42);
     pushAuto(b0 + lenBeats, 'harmony', 'cutoff', 0.74);

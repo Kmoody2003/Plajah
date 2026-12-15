@@ -31,6 +31,8 @@ export interface SampleArrangeInput {
   mix: 'club' | 'pop' | 'band';
   /** 0..1: how much this style leans on vocals (pop/house high, techno low). */
   vocalLean: number;
+  /** Chopped & screwed treatment: lower deep sultry pitch, stutter chops, and reversed vocal moans! */
+  screwed?: boolean;
 }
 
 export interface SampleArrangeReport { events: PulseSampleEvent[]; voice: 'female' | 'male' | null; lines: string[] }
@@ -82,38 +84,61 @@ export function arrangeSamples(inp: SampleArrangeInput): SampleArrangeReport {
   const leadFree = (a: number, b: number) => !leadOn.some(([s, e]) => s < b && e > a);
 
   if (useVocals && voice) {
+    const pitchMul = inp.screwed ? 0.78 : 1;
     // ── Sung hook in a lead gap, once per drop (up to two drops) ──
-    if (coins.hook < 0.8) {
+    if (coins.hook < (inp.screwed ? 0.95 : 0.8)) {
       const { pick } = fit('hook', voice, 0x11);
       if (pick) {
-        const len = Math.ceil(lenBeats(pick.entry, pick.rate));
+        const effRate = pick.rate * pitchMul;
+        const len = Math.ceil(lenBeats(pick.entry, effRate));
         let placed = 0;
         for (const d of drops.slice(0, 2)) {
           for (let bar = d.startBar + 3; bar + Math.ceil(len / 4) <= d.startBar + d.bars && placed < 2; bar += 4) {
             const b0 = bar * 4;
             if (leadFree(b0, b0 + len)) {
-              events.push({ beat: b0, id: pick.entry.id, rate: pick.rate, gain: 0.5, bus: 'vox', verb: 0.22, delay: 0.14, why: 'hook in a lead gap' });
+              events.push({
+                beat: b0,
+                id: pick.entry.id,
+                rate: effRate,
+                gain: 0.52,
+                bus: 'vox',
+                verb: inp.screwed ? 0.34 : 0.22,
+                delay: inp.screwed ? 0.24 : 0.14,
+                ...(inp.screwed && placed === 1 ? { stutter: { count: 4, div: 0.5 } } : {}),
+                why: inp.screwed ? 'chopped & screwed hook in a lead gap' : 'hook in a lead gap',
+              });
               placed++;
               break;
             }
           }
         }
-        if (placed) lines.push(`Vocal: "${pick.entry.lyric ?? pick.entry.id}" in the gaps of ${placed} drop${placed > 1 ? 's' : ''}`);
+        if (placed) lines.push(`Vocal: "${pick.entry.lyric ?? pick.entry.id}"${inp.screwed ? ' (chopped & screwed)' : ''} in the gaps of ${placed} drop${placed > 1 ? 's' : ''}`);
       }
     }
     // ── Ad-lib on a drop downbeat ──
-    if (coins.adlib < 0.7) {
+    if (coins.adlib < (inp.screwed ? 0.9 : 0.7)) {
       const { pick } = fit('adlib', voice, 0x22);
       if (pick) {
         const d = drops[drops.length > 1 ? 1 : 0];
         if (d) {
-          events.push({ beat: d.startBar * 4 + 0.02, id: pick.entry.id, rate: pick.rate, gain: 0.45, pan: pickOf(r, [-0.22, 0.22]), bus: 'vox', verb: 0.18, delay: 0.24, why: 'ad-lib on the drop' });
-          lines.push(`Ad-lib: "${pick.entry.lyric ?? pick.entry.id}" on drop ${drops.indexOf(d) + 1}`);
+          events.push({
+            beat: d.startBar * 4 + 0.02,
+            id: pick.entry.id,
+            rate: pick.rate * pitchMul,
+            gain: 0.46,
+            pan: pickOf(r, [-0.28, 0.28]),
+            bus: 'vox',
+            verb: inp.screwed ? 0.28 : 0.18,
+            delay: 0.24,
+            ...(inp.screwed ? { stutter: { count: 3, div: 0.25 } } : {}),
+            why: inp.screwed ? 'chopped & screwed ad-lib on the drop' : 'ad-lib on the drop',
+          });
+          lines.push(`Ad-lib: "${pick.entry.lyric ?? pick.entry.id}"${inp.screwed ? ' (screwed)' : ''} on drop ${drops.indexOf(d) + 1}`);
         }
       }
     }
-    // ── Oohs under the breakdown (first 8 bars, every 4) ──
-    if (coins.bed < 0.75) {
+    // ── Oohs under the breakdown (first 8 bars, every 4) + reversed moans when screwed ──
+    if (coins.bed < (inp.screwed ? 0.95 : 0.75)) {
       const kind = pickOf(r, ['ooh', 'aah', 'hum'] as SampleKind[]);
       const { pick } = fit(kind, voice, 0x33);
       const alt = pick ?? fit('ooh', voice, 0x34).pick;
@@ -131,10 +156,55 @@ export function arrangeSamples(inp: SampleArrangeInput): SampleArrangeReport {
         for (const s of beds) {
           const n = Math.min(s.bars, 8);
           for (let k = 0; k < n; k += 4) {
-            voices.forEach((e, vi) => events.push({ beat: (s.startBar + k) * 4, id: e.id, rate: alt.rate, gain: g, pan: voices.length > 1 ? [0, -0.3, 0.3][vi] : undefined, bus: 'vox', verb: 0.42, why: 'breakdown bed' }));
+            voices.forEach((e, vi) => events.push({
+              beat: (s.startBar + k) * 4,
+              id: e.id,
+              rate: alt.rate * pitchMul,
+              gain: g,
+              pan: voices.length > 1 ? [0, -0.3, 0.3][vi] : undefined,
+              bus: 'vox',
+              verb: 0.44,
+              why: inp.screwed ? 'screwed vocal sustain bed' : 'breakdown bed',
+            }));
+          }
+          if (inp.screwed && s.bars >= 4) {
+            // Reversed sultry vocal moan sucking out of the stripped breakdown into the build!
+            const revEnd = (s.startBar + s.bars) * 4 - 0.5;
+            events.push({
+              beat: Math.max(s.startBar * 4, revEnd - 2.5),
+              id: alt.entry.id,
+              rate: alt.rate * 0.82,
+              gain: 0.42,
+              pan: -0.34,
+              reverse: true,
+              untilBeat: revEnd,
+              bus: 'vox',
+              verb: 0.50,
+              delay: 0.22,
+              why: 'reversed sultry moan',
+            });
           }
         }
-        if (beds.length) lines.push(`Backing ${alt.entry.kind}s under the breakdown${voices.length > 1 ? ' (stacked triad)' : ''}`);
+        if (inp.screwed) {
+          for (const d of drops) {
+            if (d.bars >= 8) {
+              const mid = (d.startBar + 4) * 4;
+              events.push({
+                beat: mid - 1.75,
+                id: alt.entry.id,
+                rate: alt.rate * 0.80,
+                gain: 0.38,
+                pan: 0.36,
+                reverse: true,
+                untilBeat: mid - 0.5,
+                bus: 'vox',
+                verb: 0.44,
+                why: 'reversed sultry moan into groove switch',
+              });
+            }
+          }
+        }
+        if (beds.length) lines.push(`Backing ${alt.entry.kind}s under the breakdown${inp.screwed ? ' (screwed + reverse moans)' : voices.length > 1 ? ' (stacked triad)' : ''}`);
       }
     }
     // ── A run into the end of the build ──

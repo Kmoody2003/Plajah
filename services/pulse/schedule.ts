@@ -63,6 +63,7 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'chicago-acid', weight: 2 },
       { id: 'peak-techno', weight: 2 },
       { id: 'uk-grime', weight: 1 },
+      { id: 'footwork-ghettotech', weight: 1 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
       { id: 'dark-house', weight: 2 },
       { id: 'tribal-techno', weight: 1 },
@@ -98,6 +99,7 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'tokyo-deep', weight: 2 },
       { id: 'melodic-techno', weight: 3 },
       { id: 'stutter-house', weight: 2 },
+      { id: 'apex-ritual', weight: 2 },
       { id: 'trance', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
       { id: 'afrobeats', weight: 1 },
@@ -136,6 +138,7 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'latin-house', weight: 3 },
       { id: 'french-house', weight: 2 },
       { id: 'brazilian-bass', weight: 2 },
+      { id: 'apex-ritual', weight: 1 },
       { id: 'piano-house', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
       { id: 'afrobeats', weight: 2 },
@@ -161,6 +164,8 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'riddim', weight: 2 },
       { id: 'glitchcore', weight: 2 },
       { id: 'booty-bass', weight: 2 },
+      { id: 'footwork-ghettotech', weight: 2 },
+      { id: 'apex-ritual', weight: 2 },
       { id: 'dubstep-wobble', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
       { id: 'rock-drive', weight: 1 },
@@ -181,6 +186,7 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'piano-house', weight: 2 },
       { id: 'melodic-techno', weight: 3 },
       { id: 'stutter-house', weight: 2 },
+      { id: 'apex-ritual', weight: 2 },
       { id: 'trance', weight: 2 },
       { id: 'future-bass', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
@@ -207,6 +213,8 @@ export const PULSE_DAYPARTS: readonly DaypartDef[] = [
       { id: 'hardstyle', weight: 3 },
       { id: 'trap-festival', weight: 2 },
       { id: 'glitchcore', weight: 2 },
+      { id: 'footwork-ghettotech', weight: 2 },
+      { id: 'apex-ritual', weight: 2 },
       { id: 'dubstep-wobble', weight: 2 },
       { id: 'trance', weight: 2 },
       // Wider palette (stylesWide.ts), kept light so 8.3 stays a club channel first.
@@ -450,8 +458,8 @@ export function planSet(ms: number): PlannedSet {
       cam: toCamelot(style.tonics[0], scaleId),
     };
 
-    // Nominal bar length (multiple of 8): 80, 88, 96, or 104 bars (~2.5–3.8 min)
-    const barChoices = style.bpm[0] >= 165 ? [112, 128, 136] : [80, 88, 96];
+    // Nominal bar length (multiple of 8): ~2.5–3.8 min across tempos (154+ BPM gets extra bars so hours stay 10..24 tracks)
+    const barChoices = style.bpm[0] >= 165 ? [112, 128, 136] : style.bpm[0] >= 154 ? [104, 112, 120] : [80, 88, 96];
     let bars = barChoices[Math.floor(r() * barChoices.length)];
     let durSec = (bars * 4 * 60) / bpm;
 

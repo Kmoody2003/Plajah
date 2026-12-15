@@ -44,14 +44,28 @@ export function tuneInstrumentForGenre(
       styleId === 'hard-techno' ||
       styleId === 'psytrance' ||
       styleId === 'neurofunk' ||
-      styleId === 'jersey-club';
+      styleId === 'jersey-club' ||
+      styleId === 'footwork-ghettotech' ||
+      styleId === 'apex-ritual';
     entries.push(
       [MONO_BELOW, tightSub ? 0.62 : 0.54],
       [ONDA_P.NOISE_LEVEL, 0],
       [1102, 0],
       [ONDA_P.ANALOG_DRIFT, styleId === 'deep-house' || styleId === 'organic-house' || styleId === 'stutter-house' || styleId === 'jungle' ? 0.16 : 0.11],
     );
-    if (styleId === 'brazilian-bass' || styleId === 'sa-3step' || styleId === 'neurofunk') {
+    if (styleId === 'footwork-ghettotech') {
+      // Snappy rubber-band portamento glide + raw club diode grit, mono sub locked tight!
+      entries.push(
+        [ONDA_P.GLIDE, 0.045],
+        [bajoScorch(0, BAJO_SC.DRIVE), 0.46],
+      );
+    } else if (styleId === 'apex-ritual') {
+      // Tight snarling ritual brass-bass punch clear of front-plane hand drums!
+      entries.push(
+        [ONDA_P.GLIDE, 0.025],
+        [bajoScorch(0, BAJO_SC.DRIVE), 0.44],
+      );
+    } else if (styleId === 'brazilian-bass' || styleId === 'sa-3step' || styleId === 'neurofunk') {
       entries.push([bajoScorch(0, BAJO_SC.DRIVE), 0.44]);
     } else if (styleId === 'chicago-acid' || styleId === 'peak-techno' || styleId === 'hard-techno') {
       entries.push([bajoScorch(0, BAJO_SC.DRIVE), 0.48]);
@@ -160,6 +174,9 @@ export function tuneInstrumentForGenre(
     } else if (styleId === 'tokyo-deep') {
       // Crystalline Soichi Terada / 80s Dyno bell sparkle!
       entries.push([LY.BRIGHTNESS, 0.82], [LY.CHORUS, 0.58], [LY.WIDTH, 0.90]);
+    } else if (styleId === 'footwork-ghettotech' || styleId === 'apex-ritual') {
+      // Sultry upright body, weeping muted trumpet, crisp spiccato chase & scarred brass presence!
+      entries.push([LY.EXCITE_HARD, 0.66], [LY.BODY, 0.82], [LY.COMP, 0.52], [LY.WIDTH, 0.84]);
     }
   } else if (recipe.engine === 'vela') {
     // VELA = Absynth-grade Modal Percussion (Marimba, Steelpan, Kyoto Bell, Koto) & Ethereal Choirs!
@@ -186,6 +203,9 @@ export function tuneInstrumentForGenre(
       entries.push([VOLTA.CHORUS, 0.46], [VOLTA.OTA_DRIFT, 0.20], [VOLTA.WIDTH, isBass ? 0.10 : 0.84]);
     } else if (styleId === 'brazilian-bass' || styleId === 'sa-3step') {
       entries.push([VOLTA.LADDER_DRIVE, 0.44], [VOLTA.DIODE_CLIP, 0.32]);
+    } else if (styleId === 'footwork-ghettotech' || styleId === 'apex-ritual') {
+      // Huge cinematic horn braam saturation & bold club pressure!
+      entries.push([VOLTA.LADDER_DRIVE, 0.52], [VOLTA.DIODE_CLIP, 0.34], [VOLTA.OTA_DRIFT, 0.20]);
     }
   }
 

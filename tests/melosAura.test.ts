@@ -19,9 +19,9 @@ const HISTORIC_AURA_CATEGORIES = new Set([
   'modular60s', 'lead70s', 'bass70s', 'poly70s', 'strings70s', 'keys60s70s', 'cosmic70s',
 ]);
 
-test('AURA ships 70+ classic 1960s/70s presets plus full multi-genre, Arp, Gated & FX banks', () => {
+test('AURA ships 70+ classic 1960s/70s presets plus full multi-genre, Arp, Gated, FX & Discovered by Pulse banks', () => {
   assert.ok(AURA_PRESETS.length >= 130, `expected >= 130 presets, got ${AURA_PRESETS.length}`);
-  assert.equal(AURA_CATEGORY_ORDER.length, 13);
+  assert.equal(AURA_CATEGORY_ORDER.length, 14);
 
   const seenIds = new Set<string>();
   const seenNames = new Set<string>();
@@ -47,7 +47,8 @@ test('AURA ships 70+ classic 1960s/70s presets plus full multi-genre, Arp, Gated
   }
 
   for (const cat of AURA_CATEGORY_ORDER) {
-    assert.ok((countsByCat.get(cat) ?? 0) >= 10, `category ${cat} should have >= 10 presets`);
+    const minCount = cat === 'pulseDiscovered' ? 2 : 10;
+    assert.ok((countsByCat.get(cat) ?? 0) >= minCount, `category ${cat} should have >= ${minCount} presets`);
   }
 });
 

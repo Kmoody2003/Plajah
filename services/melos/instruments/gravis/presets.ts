@@ -2,9 +2,9 @@ import { GV, RV, gravisDefaults } from './params';
 
 // Presets are named by sound and era, never by brand, model or artist.
 
-export type GravisCategory = 'soul' | 'funk' | 'fusion' | 'punk' | 'rock' | 'metal' | 'neosoul' | 'reggae' | 'studio';
+export type GravisCategory = 'soul' | 'funk' | 'fusion' | 'punk' | 'rock' | 'metal' | 'neosoul' | 'reggae' | 'studio' | 'pulse';
 
-export const GRAVIS_CATEGORY_ORDER: GravisCategory[] = ['studio', 'soul', 'funk', 'fusion', 'rock', 'punk', 'metal', 'neosoul', 'reggae'];
+export const GRAVIS_CATEGORY_ORDER: GravisCategory[] = ['studio', 'soul', 'funk', 'fusion', 'rock', 'punk', 'metal', 'neosoul', 'reggae', 'pulse'];
 
 export const GRAVIS_CATEGORY_LABELS: Record<GravisCategory, string> = {
   studio: 'Studio DI',
@@ -16,6 +16,7 @@ export const GRAVIS_CATEGORY_LABELS: Record<GravisCategory, string> = {
   metal: 'Drop-Tuned Metal',
   neosoul: 'Neo-Soul',
   reggae: 'Reggae & Dub',
+  pulse: 'Discovered by Pulse',
 };
 
 export type GravisMacro = 'bite' | 'punch' | 'tone' | 'amp' | 'drive' | 'space';
@@ -145,6 +146,11 @@ export const GRAVIS_PRESETS: GravisPreset[] = [
     'Palm-muted flats with the active bass boost up and the treble down: short, sub-heavy dub notes for big systems.',
     { [GV.PICKUP]: 0, [GV.STRINGS]: 0, [GV.STRING_AGE]: 0.8, [GV.PREAMP]: 1, [GV.EQ_BASS]: 0.75, [GV.EQ_TREBLE]: 0.2, [GV.PLUCK_POS]: 0.9, [GV.FINGER]: 1,
       [GV.MUTE]: 0.45, [GV.COMP]: 0.55, [GV.BLEND]: 0.3, [GV.CAB]: 0, [GV.AMP_TONE]: 0 }),
+  mk('pulse-sultry-upright', 'Pulse Sultry Upright Bass', 'pulse',
+    'Smoky woody upright-style finger-plucked double bass with warm 150–380 Hz body resonance and lyrical slides for noir intros and stripped breakdowns.',
+    { [GV.PICKUP]: 0, [GV.STRINGS]: 0, [GV.STRING_AGE]: 0.68, [GV.PLUCK_POS]: 0.72, [GV.FINGER]: 0.78, [GV.TONE]: 0.34,
+      [GV.MUTE]: 0.16, [GV.SUSTAIN]: 0.58, [GV.LEGATO]: 1, [GV.SLIDE]: 0.22, [GV.COMP]: 0.42, [GV.AMP_TYPE]: 0, [GV.AMP_GAIN]: 0.24,
+      [GV.CAB]: 0, [GV.BLEND]: 0.32, [GV.AMP_TONE]: 0.18, [RV.MIX]: 0.08 }),
 ];
 
 export const DEFAULT_GRAVIS_PRESET = GRAVIS_PRESETS[0]!;

@@ -26,7 +26,7 @@ import type { PulseTaste } from '../taste';
 export type DareId =
   | 'modulate' | 'beatSwitch' | 'stutter' | 'fakeDrop' | 'retrograde' | 'polymeter'
   | 'diveBomb' | 'cluster' | 'deadStop' | 'tapeStop' | 'bite'
-  | 'gospelLift' | 'djentBreak';
+  | 'gospelLift' | 'djentBreak' | 'rodeoTrade' | 'silencePockets';
 
 interface DareDef { label: string; champions: string[] }
 
@@ -44,6 +44,8 @@ export const DARES: Record<DareId, DareDef> = {
   bite: { label: 'Grit on the mix: hotter drum drive and tube colour', champions: ['rook-hollis', 'dorian-vale', 'juno-ratchett', 'kai-rennick'] },
   gospelLift: { label: 'Gospel stairway modulation (+1 st) with church-clap climax on the last drop', champions: ['ezra-bloom', 'lio-marchetti', 'aldric-vane'] },
   djentBreak: { label: 'Djent 3+3+2+3+2+3 polyrhythmic kick/bass breakdown inside the last drop', champions: ['severin-kade', 'kai-rennick', 'rook-hollis'] },
+  rodeoTrade: { label: 'Rodeo groove trade: 4-bar straight stomp vs 4-bar frantic footwork, both colliding on the finale', champions: ['juno-ratchett', 'kai-rennick', 'kip-marrow', 'rook-hollis'] },
+  silencePockets: { label: 'Crisp pockets of silence before 4-bar drop returns so every comeback hits harder', champions: ['abbot-lane', 'rook-hollis', 'juno-ratchett', 'severin-kade'] },
 };
 export const DARE_IDS = Object.keys(DARES) as DareId[];
 
@@ -322,6 +324,86 @@ export function applyDares(
             { beat: t0, drum: 'crash', vel: 0.72 },
             { beat: t0 + 2, drum: 'crash', vel: 0.76 },
           );
+        }
+        break;
+      }
+      case 'rodeoTrade': {
+        // Trade 4 bars of straight booty-house stomp with 4 bars of frantic broken footwork rhythm
+        // in Drop 1, then collide BOTH grooves at full force in the final drop's climax!
+        if (first && first.bars >= 8) {
+          for (let k = 0; k < first.bars; k++) {
+            const bar = first.startBar + k;
+            const t0 = bar * 4;
+            const isBroken = Math.floor(k / 4) % 2 === 1;
+            const isLastOfDrop = k === first.bars - 1;
+            if (!isBroken) {
+              // Straight booty-house stomp: stereo-bouncing claps on 2 & 4
+              t.hits.push(
+                { beat: t0 + 1, drum: 'clap', vel: 0.86, pan: k % 2 === 0 ? -0.74 : 0.74 },
+                { beat: t0 + 3, drum: 'clap', vel: 0.88, pan: k % 2 === 0 ? 0.76 : -0.76 },
+              );
+              continue;
+            }
+            // Frantic broken footwork 4-bar block: replace kicks & add chopped breakbeat snare, rolling toms, sharp rims & stereo claps!
+            for (let i = t.hits.length - 1; i >= 0; i--) {
+              const h = t.hits[i];
+              if (h.beat >= t0 - 0.01 && h.beat < t0 + 4 - 0.01 && (h.drum === 'kick' || h.drum === 'subKick')) t.hits.splice(i, 1);
+            }
+            for (let i = t.kicks.length - 1; i >= 0; i--) {
+              if (t.kicks[i] >= t0 - 0.01 && t.kicks[i] < t0 + 4 - 0.01) t.kicks.splice(i, 1);
+            }
+            for (const s of [0, 3, 6, 10, 13]) {
+              const bt = t0 + s * 0.25;
+              if (isLastOfDrop && bt >= t0 + 3.48) continue;
+              t.hits.push({ beat: bt, drum: 'kick', vel: s === 0 ? 0.98 : 0.88 });
+              t.kicks.push(bt);
+            }
+            t.hits.push(
+              { beat: t0 + 0.75, drum: 'rim', vel: 0.76, pan: 0.68 },
+              { beat: t0 + 1.5, drum: 'clap', vel: 0.84, pan: -0.78 },
+              { beat: t0 + 1.75, drum: 'ghostSnare', vel: 0.64, pan: 0.34 },
+              { beat: t0 + 2.5, drum: 'tom', vel: 0.82, pan: -0.58, semis: 5 },
+              { beat: t0 + 2.75, drum: 'clap', vel: 0.88, pan: 0.78 },
+              { beat: t0 + 3.0, drum: 'tom', vel: 0.86, pan: 0.58, semis: -4 },
+            );
+            if (!isLastOfDrop) t.hits.push({ beat: t0 + 3.25, drum: 'rim', vel: 0.80, pan: -0.68, semis: 3 });
+          }
+        }
+        if (last && last !== first && last.bars >= 8) {
+          // Final section combines BOTH straight 4/4 stomp AND frantic footwork broken accents at full force!
+          const from = last.startBar + Math.max(0, last.bars - 8);
+          for (let bar = from; bar < last.startBar + last.bars; bar++) {
+            const t0 = bar * 4;
+            const isLastOfDrop = bar === last.startBar + last.bars - 1;
+            for (const s of [3, 6, 10, 13]) {
+              const bt = t0 + s * 0.25;
+              if (isLastOfDrop && bt >= t0 + 3.48) continue;
+              t.hits.push({ beat: bt, drum: 'subKick', vel: 0.78 });
+            }
+            t.hits.push(
+              { beat: t0 + 1.5, drum: 'clap', vel: 0.84, pan: -0.78 },
+              { beat: t0 + 2.5, drum: 'tom', vel: 0.80, pan: -0.54, semis: 5 },
+              { beat: t0 + 2.75, drum: 'clap', vel: 0.86, pan: 0.80 },
+              { beat: t0 + 3.0, drum: 'tom', vel: 0.84, pan: 0.60, semis: -5 },
+            );
+            if (!isLastOfDrop) t.hits.push({ beat: t0 + 3.25, drum: 'rim', vel: 0.82, pan: -0.66, semis: 2 });
+          }
+        }
+        break;
+      }
+      case 'silencePockets': {
+        // Carve crisp ½-beat total silence pockets before 4-bar phrase returns inside drops
+        // so every return hits harder (never violating pre-drop section breaths).
+        for (const d of drops) {
+          for (let k = 3; k < d.bars - 1; k += 4) {
+            const a = (d.startBar + k) * 4 + 3.5;
+            const b = (d.startBar + k + 1) * 4;
+            if (nearEdge(b - 0.05)) continue;
+            clearWindow(a, b);
+            if (k % 8 === 7) {
+              t.fx.push({ kind: 'reverseMoan', beat: a - 1.25, len: 1.2, intensity: 0.76, hz: 165, pan: k % 16 === 7 ? -0.35 : 0.35 });
+            }
+          }
         }
         break;
       }

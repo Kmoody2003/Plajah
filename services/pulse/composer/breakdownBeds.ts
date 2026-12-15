@@ -305,6 +305,23 @@ export function applyBreakdownBeds(inp: BedInput): { bed: BreakdownBed; bars: nu
           pad(0.42);
           out.push({ beat: t, seat: 'bass', midi: root, vel: 0.62, len: 1.8 });
           break;
+        case 'scarred-rodeo': {
+          // Abrupt stripped-back breakdown: zero drums, haunting dark vocal/throat sustain pad,
+          // massive horn braam blast on bar 0 & 4, and sparse rubber-band portamento sub pulse!
+          pad(0.56 + 0.16 * grow);
+          if (k % 4 === 0) {
+            const braamLow = [root + 12, root + 19, ...harmV.slice(0, 2)];
+            braamLow.forEach((m) => out.push({ beat: t, seat: 'harmony', midi: m, vel: clampVel(0.86 * soloVel), len: 2.8, accent: true }));
+          } else if (lastUnit && k === sec.bars - 2) {
+            harmV.forEach((m) => out.push({ beat: t + 2, seat: 'harmony', midi: m, vel: clampVel(0.76 * soloVel), len: 1.6, accent: true }));
+          }
+          if (k % 2 === 0) {
+            out.push({ beat: t, seat: 'bass', midi: root, vel: 0.66, len: 1.6 });
+          } else if (u >= 1) {
+            out.push({ beat: t + 2.5, seat: 'bass', midi: root, vel: 0.60, len: 1.1, slide: true, pitchBend: 7 });
+          }
+          break;
+        }
       }
     }
 
@@ -345,6 +362,18 @@ export function applyBreakdownBeds(inp: BedInput): { bed: BreakdownBed; bars: nu
         { beat: b1, seat: 'keys', target: 'drive', value: 0.35 },
       );
       inp.hits.push(...bedDrums('gospel', sec.startBar, sec.bars, inp.swing, r));
+    }
+    if (bed === 'scarred-rodeo') {
+      // Abruptly strip every drum hit in the breakdown so the drop-out feels stark and primal!
+      for (let i = inp.hits.length - 1; i >= 0; i--) {
+        if (inSpan(inp.hits[i])) inp.hits.splice(i, 1);
+      }
+      inp.automation.push(
+        { beat: b0, seat: 'pad', target: 'cutoff', value: 0.34 },
+        { beat: b1 - 1, seat: 'pad', target: 'cutoff', value: 0.88 },
+        { beat: b0, seat: 'harmony', target: 'cutoff', value: 0.56 },
+        { beat: b1 - 1, seat: 'harmony', target: 'cutoff', value: 0.92 },
+      );
     }
     if (bed === 'perc-break' || bed === 'halftime' || bed === 'trip-hop-noir') {
       inp.hits.push(...bedDrums(bed, sec.startBar, sec.bars, inp.swing, r));

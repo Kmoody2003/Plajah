@@ -14,7 +14,8 @@ export type SomaCategory =
   | 'afro-cuban'
   | 'taiko-concert'
   | 'middle-eastern-india'
-  | 'frame-ancient';
+  | 'frame-ancient'
+  | 'pulse-discovered';
 
 export const SOMA_CATEGORY_ORDER: SomaCategory[] = [
   'timpani',
@@ -23,6 +24,7 @@ export const SOMA_CATEGORY_ORDER: SomaCategory[] = [
   'taiko-concert',
   'middle-eastern-india',
   'frame-ancient',
+  'pulse-discovered',
 ];
 
 export const SOMA_CATEGORY_LABELS: Record<SomaCategory, string> = {
@@ -32,6 +34,7 @@ export const SOMA_CATEGORY_LABELS: Record<SomaCategory, string> = {
   'taiko-concert': 'Taiko & Concert Hall Percussion',
   'middle-eastern-india': 'Goblet, Ceramic & Harmonic (Darbuka · Tabla)',
   'frame-ancient': 'Frame Drums (Bodhrán · Bendir · Tar)',
+  'pulse-discovered': 'Discovered by Pulse',
 };
 
 export type SomaMacro =
@@ -1827,6 +1830,38 @@ export const SOMA_PRESETS: SomaPreset[] = [
       [SM.SHELL_MATERIAL]: 4, [SM.SHELL_RESONANCE]: 0.64, [RV.SIZE]: 0.84, [RV.MIX]: 0.36,
     }),
     macros: { strikePos: 0.64, hardness: 0.48, tension: 0.5, chamber: 0.68, shellBody: 0.64, hallSpace: 0.56 },
+  },
+  {
+    id: 'pulse-heckler-conga-slap',
+    name: 'Pulse Heckler Dry Conga',
+    category: 'pulse-discovered',
+    origin: 'Pulse 8.3 Apex Elohim · Ultra-Dry Front-Plane Quinto Slap',
+    acoustics: '11" Tight Rawhide · Razor 3 kHz Slap · Dead-Dry Club Staging',
+    description: 'Razor-crisp front-plane Afro-Latin hand drum engineered to cut dead dry in front of wide cinema brass and lush strings.',
+    defaultNote: 55,
+    params: buildParams({
+      [SM.STRIKER_TYPE]: 2, [SM.STRIKER_HARDNESS]: 0.78, [SM.STRIKER_MASS]: 0.34, [SM.STRIKE_POS]: 0.78,
+      [SM.HEAD_DIAMETER]: 0.28, [SM.SKIN_MATERIAL]: 1, [SM.MEMBRANE_DECAY]: 0.34, [SM.TENSION_NONLIN]: 0.72,
+      [SM.CAVITY_TYPE]: 2, [SM.CAVITY_VOLUME]: 0.46, [SM.CAVITY_COUPLING]: 0.74,
+      [SM.SHELL_MATERIAL]: 1, [SM.SHELL_RESONANCE]: 0.62, [RV.SIZE]: 0.22, [RV.MIX]: 0.04,
+    }),
+    macros: { strikePos: 0.78, hardness: 0.78, tension: 0.64, chamber: 0.74, shellBody: 0.62, hallSpace: 0.06 },
+  },
+  {
+    id: 'pulse-ritual-taiko-boom',
+    name: 'Pulse Ritual Cinema Taiko',
+    category: 'pulse-discovered',
+    origin: 'Pulse 8.3 High-Speed Ritual · Subterranean Drum-Circle Impact',
+    acoustics: '34" Heavy Cowhide · Deep Barrel Cavity · Massive Cinema Chest Punch',
+    description: 'Colossal ceremonial taiko impact voiced to punctuate silence pockets and drum-circle crescendos before heavy club drops.',
+    defaultNote: 36,
+    params: buildParams({
+      [SM.STRIKER_TYPE]: 0, [SM.STRIKER_HARDNESS]: 0.52, [SM.STRIKER_MASS]: 0.88, [SM.STRIKE_POS]: 0.24,
+      [SM.HEAD_DIAMETER]: 0.86, [SM.SKIN_MATERIAL]: 2, [SM.MEMBRANE_DECAY]: 0.72, [SM.TENSION_NONLIN]: 0.68,
+      [SM.CAVITY_TYPE]: 4, [SM.CAVITY_VOLUME]: 0.88, [SM.CAVITY_COUPLING]: 0.84,
+      [SM.SHELL_MATERIAL]: 1, [SM.SHELL_RESONANCE]: 0.74, [RV.SIZE]: 0.78, [RV.MIX]: 0.26,
+    }),
+    macros: { strikePos: 0.24, hardness: 0.52, tension: 0.42, chamber: 0.84, shellBody: 0.74, hallSpace: 0.44 },
   },
 ];
 

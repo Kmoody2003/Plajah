@@ -49,6 +49,12 @@ const CATEGORY_ACCENT: Record<string, string> = {
   'Rock & Metal': '#EF4444',
   // sampler / other
   Sampler: '#00DAF3', Drums: '#FF8C00', Vocal: '#FF6E9E', Default: '#B84DFF',
+  // Discovered by Pulse
+  'Discovered by Pulse': '#FF2E88',
+  pulseDiscovered: '#FF2E88',
+  pulse_discovered: '#FF2E88',
+  'pulse-discovered': '#FF2E88',
+  pulse: '#FF2E88',
 };
 
 export const accentFor = (category?: string): string => CATEGORY_ACCENT[category || 'Default'] || CATEGORY_ACCENT.Default;
@@ -112,4 +118,7 @@ export const PRESET_NOTES: Record<string, string> = {
   'Cinematic Swell': 'A long attack and a slow filter open — the tension is all in the envelope times. Automate the macro for a riser.',
   'Formant Vox': 'A vowel wavetable swept by the morph knob mimics a mouth opening. Small morph moves read as words.',
   'Noise Riser': 'Filtered noise with an upward pitch and filter ramp — the classic transition FX. Time it to land on the downbeat.',
+  'Pulse Phrygian Oud Arp': 'Discovered by Pulse from high-speed ritual studies: tight zero-noise plucked 16ths build racing tension via filter cutoff sweep rather than white-noise hiss.',
+  'Pulse Rodeo Warning Stabs': 'Discovered by Pulse: sharp 2–4.5 kHz brass-synth stabs timed to slice across micro-silence pockets and stereo-bouncing handclaps.',
+  'Pulse Velvet Noir Strings': 'Discovered by Pulse: seductive slow-bloom cinema strings voiced warmly in the upper-mid lane so upright bass and mono club sub stay crystal-clear.',
 };

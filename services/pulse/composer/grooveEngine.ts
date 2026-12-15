@@ -78,11 +78,14 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
   const tpl = grammar.grooves.find((g) => g.id === tplId) ?? grammar.grooves[0];
 
   let hits: Hit[] = [];
+  const tomRollSemis = [6, 2, -2, -6];
   for (const lane of lanesOf(tpl)) {
     const layer = VOICE_LAYER[lane.voice];
     const m = mode(layer);
     if (m === 'off' || (layer === 'backbeat' && m === 'roll')) continue;
     const half = lane.len > 16 ? (barInPhrase % 2) * 16 : 0;
+    const panSeq = grammar.panBounce?.[lane.voice];
+    let voiceIdx = 0;
     for (const h of lane.hits) {
       if (h.step < half || h.step >= half + 16) continue;
       let step = h.step - half;
@@ -92,7 +95,16 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
       if (grammar.drillSnare && (lane.voice === 'snare' || lane.voice === 'clap') && barInPhrase % 2 === 1 && step === 8) {
         step = 12;
       }
-      hits.push({ step, voice: lane.voice, vel: h.vel * (m === 'thin' ? 0.8 : 1) });
+      const pan = panSeq?.length ? panSeq[(bar * 3 + voiceIdx) % panSeq.length] : undefined;
+      const semis = lane.voice === 'tom' && panSeq?.length ? tomRollSemis[voiceIdx % tomRollSemis.length] : undefined;
+      voiceIdx++;
+      hits.push({
+        step,
+        voice: lane.voice,
+        vel: h.vel * (m === 'thin' ? 0.8 : 1),
+        ...(pan !== undefined ? { pan } : {}),
+        ...(semis !== undefined ? { semis } : {}),
+      });
     }
   }
   // Thin hats with no off-beat closed hats in the template: add them.
@@ -199,6 +211,51 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
           hits.push({ step: s, voice: 'perc', vel: 0.65, semis: s === 11 ? 3 : 0 });
         }
         hits.push({ step: 0, voice: 'crash', vel: 0.72 }, { step: 8, voice: 'crash', vel: 0.76 });
+        break;
+      }
+      case 'heckler': {
+        // Mischievous heckler percussion fill: sharp rimshots, stereo-bouncing claps, rolling toms
+        // and chopped 32nd breakbeat snare chatter, ending in a crisp ½-beat silence pocket (3.5..4.0)!
+        clear(10, ['backbeat', 'perc', 'hats']);
+        hits = hits.filter((h) => h.step < 14 && (h.exact === undefined || h.exact < 3.48));
+        const heckle: Array<{ beat: number; v: PulseDrumVoice; vel: number; pan: number; semis?: number }> = [
+          { beat: 2.25, v: 'rim', vel: 0.86, pan: 0.72, semis: 2 },
+          { beat: 2.50, v: 'clap', vel: 0.90, pan: -0.78 },
+          { beat: 2.625, v: 'ghostSnare', vel: 0.68, pan: 0.34 },
+          { beat: 2.75, v: 'tom', vel: 0.88, pan: -0.60, semis: 6 },
+          { beat: 2.875, v: 'ghostSnare', vel: 0.74, pan: -0.34 },
+          { beat: 3.00, v: 'clap', vel: 0.96, pan: 0.80 },
+          { beat: 3.125, v: 'tom', vel: 0.90, pan: 0.18, semis: 1 },
+          { beat: 3.25, v: 'rim', vel: 0.92, pan: -0.70, semis: 4 },
+          { beat: 3.375, v: 'tom', vel: 0.94, pan: 0.68, semis: -5 },
+        ];
+        for (const x of heckle) {
+          hits.push({ step: Math.floor(x.beat * 4), exact: x.beat, voice: x.v, vel: x.vel * (0.94 + rnd() * 0.1), pan: x.pan, semis: x.semis });
+        }
+        break;
+      }
+      case 'footworkChaos': {
+        // Frantic Chicago footwork cascade: triplet/32nd syncopated kicks, chopped breakbeat snares,
+        // rolling toms sweeping L→R, sharp rims, and stereo-bouncing handclaps with a sharp breath at 3.75!
+        clear(8, ['kick', 'backbeat', 'perc', 'hats']);
+        const jukeFill: Array<{ beat: number; v: PulseDrumVoice; vel: number; pan?: number; semis?: number }> = [
+          { beat: 2.00, v: 'kick', vel: 0.96 },
+          { beat: 2.167, v: 'snare', vel: 0.84, pan: -0.28 },
+          { beat: 2.333, v: 'clap', vel: 0.90, pan: -0.80 },
+          { beat: 2.50, v: 'kick', vel: 0.94 },
+          { beat: 2.625, v: 'ghostSnare', vel: 0.72, pan: 0.36 },
+          { beat: 2.75, v: 'tom', vel: 0.88, pan: -0.62, semis: 7 },
+          { beat: 2.875, v: 'rim', vel: 0.88, pan: 0.70, semis: 3 },
+          { beat: 3.00, v: 'kick', vel: 0.98 },
+          { beat: 3.125, v: 'clap', vel: 0.94, pan: 0.80 },
+          { beat: 3.25, v: 'tom', vel: 0.92, pan: -0.10, semis: 1 },
+          { beat: 3.375, v: 'snare', vel: 0.96, pan: 0.22 },
+          { beat: 3.50, v: 'tom', vel: 0.96, pan: 0.66, semis: -6 },
+          { beat: 3.625, v: 'rim', vel: 0.90, pan: -0.74 },
+        ];
+        for (const x of jukeFill) {
+          hits.push({ step: Math.floor(x.beat * 4), exact: x.beat, voice: x.v, vel: x.vel * (0.94 + rnd() * 0.1), pan: x.pan, semis: x.semis });
+        }
         break;
       }
     }

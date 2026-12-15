@@ -128,6 +128,8 @@
     "lab:living": "vite --config living-lab.vite.config.mjs",
     "test:pulse": "npx tsx --test tests/pulseEngine.test.ts",
     "test:pulse-expression": "npx tsx --test tests/pulseExpressionLeap.test.ts",
+    "test:pulse-rodeo": "npx tsx --test tests/pulseFootworkRodeo.test.ts",
+    "test:pulse-discovered": "npx tsx --test tests/pulseDiscoveredPresets.test.ts",
     "lab:pulse": "vite --config pulse-lab.vite.config.mjs",
     "test:opus": "npx tsx --test tests/opusEngine.test.ts",
     "typecheck:opus": "tsc -p tsconfig.opus.json --noEmit",

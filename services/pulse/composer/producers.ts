@@ -281,6 +281,34 @@ export const PRODUCERS: readonly ProducerPersona[] = [
       S('outro', 8, 0.44, 0.2),
     ],
   },
+  {
+    id: 'rodeo-switch', name: 'Sable Cortez',
+    approach: 'Sultry noir dance-floor rodeo: lures in with lush strings and woody upright warmth, trades straight stomp with frantic footwork, cuts into an abrupt stripped breakdown, then collides both at full force.',
+    forms: ['club', 'halftime'], roles: ['peak', 'turn', 'lifter'], fills: ['heckler', 'footworkChaos', 'kickDrop'],
+    skeleton: () => [
+      S('intro', 8, 0.24, 0.52, { treat: 'atmos' }),
+      S('build', 8, 0.58, 0.98),
+      S('drop', 16, 0.96, 1),
+      S('breakdown', 16, 0.20, 0.44, { mid: true }),
+      S('build', 8, 0.60, 1),
+      S('drop', 16, 1, 1, { treat: 'switch' }),
+      S('outro', 8, 0.44, 0.16),
+    ],
+  },
+  {
+    id: 'ritual-racer', name: 'Zara Kestrel',
+    approach: 'High-speed cinema ritual: opens on dry hand percussion and a hypnotic 16th plucked ostinato, pivots into an intimate noir trumpet and lush-string breakdown, then detonates brass and breakbeats at full tilt.',
+    forms: ['club', 'anthem'], roles: ['peak', 'lifter', 'turn'], fills: ['heckler', 'tom', 'ratchet'],
+    skeleton: () => [
+      S('intro', 8, 0.30, 0.56),
+      S('build', 8, 0.58, 0.96),
+      S('drop', 16, 0.96, 1),
+      S('breakdown', 16, 0.24, 0.48, { mid: true }),
+      S('build', 4, 0.66, 1),
+      S('drop', 16, 1, 1, { treat: 'switch' }),
+      S('outro', 8, 0.46, 0.18),
+    ],
+  },
 ];
 
 const BY_ID = new Map(PRODUCERS.map((p) => [p.id, p]));
@@ -459,6 +487,34 @@ function resize(material: PhraseSpec[], bars: number): PhraseSpec[] {
   const first = src[0];
   if (bars <= end.bars) return [{ ...end, bars, crash: first.crash || end.crash }];
   const out: PhraseSpec[] = [];
+  // Alternating 4-bar groove trades (e.g. stomp / juke / stomp / juke): cycle the full pair cleanly
+  // across any drop length so two identical 4-bar grooves never land back-to-back.
+  const isAlternatingTrade =
+    src.length >= 4 &&
+    src.every((p) => p.bars === 4) &&
+    src[0].groove !== undefined &&
+    src[1].groove !== undefined &&
+    src[0].groove !== src[1].groove &&
+    src[0].groove === src[2].groove &&
+    src[1].groove === src[3].groove;
+  if (isAlternatingTrade) {
+    let left = bars;
+    let i = 0;
+    while (left > 0) {
+      const p = src[i % src.length];
+      const b = Math.min(p.bars, left);
+      const isLast = left - b <= 0;
+      out.push({
+        ...clonePhrase(isLast ? end : p),
+        bars: b,
+        crash: i === 0 ? Boolean(first.crash) : false,
+        throwAtEnd: isLast ? end.throwAtEnd : false,
+      });
+      left -= b;
+      i++;
+    }
+    return out;
+  }
   const body = src.length > 1 ? src.slice(0, -1) : [{ ...end, fill: 'none' as FillId }];
   let left = bars - end.bars;
   let i = 0;
@@ -510,7 +566,13 @@ function treat(phrases: PhraseSpec[], t: Treatment | undefined, g: GenreGrammar)
         break;
       case 'switch':
         if (L.lead && L.lead !== 'off') set('lead', 'octave');
-        return { ...p, layers: L, groove: otherGroove ?? p.groove, crash: i === 0 ? true : p.crash };
+        return {
+          ...p,
+          layers: L,
+          // Keep Drop 2's own distinct groove (e.g. a combined full-force groove) rather than reverting to groove 0!
+          groove: p.groove && p.groove !== g.grooves[0]?.id ? p.groove : (otherGroove ?? p.groove),
+          crash: i === 0 ? true : p.crash,
+        };
       case 'halftime':
         set('kick', 'thin'); set('hats', 'thin');
         break;

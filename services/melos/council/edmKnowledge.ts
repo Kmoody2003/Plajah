@@ -128,7 +128,9 @@ export const EDM_ERA_LINEAGES: readonly EdmEraLineage[] = [
     harmonicIdioms: ['i | i | bVI | bVI | bIII | bIII | bVII | bVII', 'i9 | iv9 | bVImaj9 | bVII13', 'i7 | i7 | i7 | bII'],
     productionRules: [
       'Stagger drops: Bars 0–3 lock the bass + kick + chord groove; Bar 4 brings in the lead hook; Bar 8 lifts with ride/pad/arp.',
-      'Carve a clean mid-drop 2-beat pocket break on Bar 7 so Bar 8 slams back in with fresh adrenaline.',
+      'Carve a clean mid-drop 2-beat pocket break on Bar 7 and 1/2–2 beat silence pockets before turns so every return slams back twice as hard.',
+      'Stage 3 acoustic-electronic depth planes: ultra-dry front hand percussion/oud/upright attack, tactile sultry vocal/trumpet mids, and wide reverberant lush strings (HPF 220 Hz) + cinema horn braams behind.',
+      'On Noir Rodeo / Footwork-GhettoTech hybrids, pair woody upright bass in intros/breakdowns with a stubbornly simple 1–3 note mono portamento rubber sub on drops while trading 4 bars straight stomp with 4 bars frantic broken rhythm.',
       'Keep master true peaks at -1.2 dBFS with zero harsh 3–7 kHz digital fizz — glossy, punchy, and fatigue-free.',
     ],
     signaturePresets: [
@@ -140,6 +142,12 @@ export const EDM_ERA_LINEAGES: readonly EdmEraLineage[] = [
       'amapiano-log-drum-bass',
       'Afro House Wooden Pluck',
       'Rage Hyper-Trap Detuned Lead',
+      'pulse-rubber-rodeo-sub',
+      'pulse-ritual-brass-bass',
+      'Pulse Phrygian Oud Arp',
+      'Pulse Rodeo Warning Stabs',
+      'aura-pulse-velvet-strings',
+      'volta-pulse-elohim-braam',
     ],
   },
 ];
@@ -1373,12 +1381,14 @@ export function edmCouncilGrounding(genreHint?: string): string {
     );
   } else {
     parts.push(
-      'Plajah Pro EDM Preset Highlights: ' +
-        'BAJO (yeti-growl, tearout-ruin-growl, riddim-vowel-chop, spinz-808-punch-master, melodic-techno-warehouse, trance-rolling-saw, liquid-dnb-butter-sub, amapiano-log-drum-bass), ' +
-        'ONDA (Uplifting Trance Anthem Saw, Afterlife Melodic Techno Lead, Warehouse Rave Chord Stab, Future Bass Lush Swell Stack, Classic Trance Gate Supersaw, Afro House Wooden Pluck), ' +
-        'AURA (aura-edm-deep-house-stabs, aura-edm-melodic-techno-brass, aura-edm-trance-supersaw, aura-edm-acid-303-squelch, aura-hh-rage-sync-lead), ' +
-        'VOLTA (volta-uplifting-trance-supersaw, volta-prog-house-pluck, volta-hardstyle-screech, volta-gate-ibiza-trance), ' +
-        'LYRA (lyra-alto-flute-haunting, lyra-73-neosoul-suitcase, lyra-alto-smooth-jazz), VELA (nordic-choir-fjord, glass-choir).',
+      'Plajah Pro & Discovered by Pulse Preset Highlights: ' +
+        'BAJO (yeti-growl, tearout-ruin-growl, riddim-vowel-chop, spinz-808-punch-master, melodic-techno-warehouse, trance-rolling-saw, liquid-dnb-butter-sub, amapiano-log-drum-bass, pulse-rubber-rodeo-sub, pulse-ritual-brass-bass, pulse-apex-tribal-punch), ' +
+        'ONDA (Uplifting Trance Anthem Saw, Afterlife Melodic Techno Lead, Warehouse Rave Chord Stab, Future Bass Lush Swell Stack, Classic Trance Gate Supersaw, Afro House Wooden Pluck, Pulse Phrygian Oud Arp, Pulse Rodeo Warning Stabs, Pulse Velvet Noir Strings), ' +
+        'AURA (aura-edm-deep-house-stabs, aura-edm-melodic-techno-brass, aura-edm-trance-supersaw, aura-edm-acid-303-squelch, aura-hh-rage-sync-lead, aura-pulse-velvet-strings, aura-pulse-scarred-brass), ' +
+        'VOLTA (volta-uplifting-trance-supersaw, volta-prog-house-pluck, volta-hardstyle-screech, volta-gate-ibiza-trance, volta-pulse-elohim-braam, volta-pulse-racer-womp), ' +
+        'GRAVIS (pulse-sultry-upright), KLASMA (pulse-ducking-rodeo-stab, pulse-ritual-scat-chop), SOMA (pulse-heckler-conga-slap, pulse-ritual-taiko-boom), ' +
+        'LYRA (lyra-alto-flute-haunting, lyra-73-neosoul-suitcase, lyra-alto-smooth-jazz, lyra-pulse-velvet-upright, lyra-pulse-noir-trumpet, lyra-pulse-spiccato-chase, lyra-pulse-velvet-strings), ' +
+        'VELA (nordic-choir-fjord, glass-choir, vela-pulse-temple-oud, vela-pulse-noir-harp).',
     );
   }
   return parts.join('\n');

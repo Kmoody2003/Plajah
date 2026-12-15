@@ -146,6 +146,11 @@ function pattern(style: CompStyle, barInPair: number, nVoices: number): Hit[] {
       }
       return out;
     }
+    case 'braam-hit':
+      // Colossal low-mid cinema horn braam blast on bar 1 + syncopated underground brass stabs on bar 2!
+      return barInPair === 0
+        ? [{ s: 0, len: 1.9, acc: 1, v: 'low' }, { s: 0, len: 1.9, acc: 0.94, v: 'all' }]
+        : [{ s: 6, len: 0.34, acc: 0.92, v: 'all' }, { s: 11, len: 0.42, acc: 0.96, v: 'low' }, { s: 11, len: 0.42, acc: 0.92, v: 'all' }];
     default:
       return [];
   }
@@ -154,7 +159,7 @@ function pattern(style: CompStyle, barInPair: number, nVoices: number): Hit[] {
 /** The keys' answer to the harmony seat's part, so the two never double. */
 function keysAnswer(c: CompStyle): CompStyle {
   if (c === 'broken' || c === 'arp-pattern' || c === 'arp-up16' || c === 'stutter-gate') return 'sustain-swell';
-  if (c === 'sustain-swell' || c === 'gate-16' || c === 'gate-trance') return 'broken';
+  if (c === 'sustain-swell' || c === 'gate-16' || c === 'gate-trance' || c === 'braam-hit') return 'broken';
   if (c === 'funk-chuck' || c === 'disco-octave') return 'two-four-stab';
   return 'charleston';
 }

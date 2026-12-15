@@ -21,13 +21,14 @@ import type { PulseDrumVoice } from '../pulseKit';
 
 interface Span { section: PulseSectionKind; startBar: number; bars: number; isUnique?: boolean }
 
-export type DrummerId = 'tight-session' | 'funk-pocket' | 'hypnotic' | 'broken' | 'big-room';
+export type DrummerId = 'tight-session' | 'funk-pocket' | 'hypnotic' | 'broken' | 'big-room' | 'heckler';
 export const DRUMMERS: Record<DrummerId, string> = {
   'tight-session': 'tight session drummer: pickups into every 4th bar, open-hat turnarounds',
   'funk-pocket': 'funk pocket drummer: a ghost-note conversation that grows, percussion that answers',
   hypnotic: 'hypnotic drummer: the percussion evolves a hit a bar and resets each phrase',
   broken: 'broken-beat drummer: displaced kicks and percussion that turns on the answer bars',
   'big-room': 'big-room drummer: a ride lift in the second half, 16th hats into every phrase end',
+  heckler: 'mischievous heckler drummer: escalating chopped breaks, stereo handclaps, sharp rims & rolling toms',
 };
 
 const COLOUR: PulseDrumVoice[] = ['perc', 'rim', 'tom', 'cowbell', 'shaker'];
@@ -39,11 +40,13 @@ export function phraseDrums(opts: {
   swing: number;
   /** Half-time / trap / dubstep kicks are written, not four on the floor: no kick pickups there. */
   fourOnFloor: boolean;
+  /** Pin a specific drummer style when the genre demands it (e.g. 'heckler' for footwork-ghettotech). */
+  preferDrummer?: DrummerId;
 }): { drummer: DrummerId; label: string; barsPhrased: number } {
   const { hits, sections, swing } = opts;
   const r = mulberry32((opts.seed ^ 0x0d2a_77) >>> 0);
   const ids = Object.keys(DRUMMERS) as DrummerId[];
-  const drummer = ids[Math.floor(r() * ids.length) % ids.length];
+  const drummer = opts.preferDrummer ?? ids[Math.floor(r() * ids.length) % ids.length];
 
   const byBar = new Map<number, number[]>();
   hits.forEach((h, i) => {
@@ -56,9 +59,15 @@ export function phraseDrums(opts: {
   const at = (bar: number, step: number) => bar * 4 + swungStepBeat(step, swing);
   const remove = new Set<number>();
   const add: PulseDrumHit[] = [];
-  const put = (bar: number, step: number, drum: PulseDrumVoice, vel: number) => {
-    if ((byBar.get(bar) ?? []).some((i) => hits[i].drum === drum && stepOf(hits[i], bar) === step)) return;
-    add.push({ beat: at(bar, step), drum, vel });
+  const put = (bar: number, step: number, drum: PulseDrumVoice, vel: number, extra?: { pan?: number; semis?: number; exactBeat?: number }) => {
+    if (extra?.exactBeat === undefined && (byBar.get(bar) ?? []).some((i) => hits[i].drum === drum && stepOf(hits[i], bar) === step)) return;
+    add.push({
+      beat: extra?.exactBeat ?? at(bar, step),
+      drum,
+      vel,
+      ...(extra?.pan !== undefined ? { pan: extra.pan } : {}),
+      ...(extra?.semis !== undefined ? { semis: extra.semis } : {}),
+    });
   };
   // Ghost-note growth across the song: later drops talk more.
   let dropNo = 0;
@@ -125,6 +134,39 @@ export function phraseDrums(opts: {
           if (secondHalf && !has(bar, 'ride')) { for (let st = 0; st < 16; st += 2) put(bar, st, 'ride', st % 4 === 0 ? 0.42 : 0.3); touched = true; }
           if (inPh >= 6) { for (let st = 1; st < 16; st += 2) put(bar, st, 'hatC', 0.26 + 0.01 * st); touched = true; }
           if (role === 'answer' && hatOpen) { put(bar, 14, 'hatO', 0.7); touched = true; }
+          break;
+        }
+        case 'heckler': {
+          // Escalating ridiculous drums while obeying the groove-lock contract: even bars hold the
+          // statement, odd bars answer alike within each 8-bar phrase, and escalation (`tier = ph`)
+          // ratchets up phrase by phrase and into Drop 2 (stereo claps, sharp rims, rolling toms & chopped breaks)!
+          const tier = Math.min(3, ph);
+          if (role !== 'statement') {
+            // Mischievous stereo-bouncing handclaps & sharp rimshots answering across the stereo field
+            // (placed before beat 3.5 so phrase-end silence pockets stay razor-clean!)
+            const clapPan = tier % 2 === 0 ? -0.74 : 0.74;
+            put(bar, 11, 'clap', 0.62 + 0.06 * tier, { pan: clapPan });
+            put(bar, 13, 'rim', 0.64 + 0.06 * tier, { pan: -clapPan * 0.9, semis: tier >= 2 ? 3 : 0 });
+            if (tier >= 1) {
+              // Rolling toms sweeping L -> R on answer bars from Phrase 2 onward
+              put(bar, 9, 'tom', 0.56 + 0.07 * tier, { pan: -0.58, semis: 5 });
+              put(bar, 12, 'tom', 0.62 + 0.07 * tier, { pan: 0.62, semis: -3 });
+            }
+            if (tier >= 2) {
+              // Chopped breakbeat 32nd ghost-snare fragments in Drop 2
+              const baseB = bar * 4;
+              put(bar, 7, 'ghostSnare', 0.50 + 0.05 * tier, { exactBeat: baseB + 1.875, pan: -0.35 });
+              put(bar, 10, 'ghostSnare', 0.54 + 0.05 * tier, { exactBeat: baseB + 2.625, pan: 0.38 });
+            }
+            touched = true;
+          }
+          if (role === 'turn') {
+            const baseB = bar * 4;
+            put(bar, 6, 'clap', 0.78, { pan: 0.78 });
+            put(bar, 12, 'snare', 0.74, { exactBeat: baseB + 3.125, pan: -0.25 });
+            put(bar, 13, 'tom', 0.80, { exactBeat: baseB + 3.375, pan: 0.68, semis: -6 });
+            touched = true;
+          }
           break;
         }
       }

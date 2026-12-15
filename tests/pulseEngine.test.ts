@@ -253,7 +253,7 @@ describe('Pulse 8.3 — 24/7 Broadcast Schedule & EPG', () => {
 
 describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI Export', () => {
   it('generates rich multi-seat tracks and valid SMF Type-1 MIDI across every Pulse style (EDM, global house and the wider palette)', () => {
-    assert.equal(PULSE_STYLES.length, 44);
+    assert.equal(PULSE_STYLES.length, 46);
     for (const style of PULSE_STYLES) {
       const plan = makeStandalonePlan({ seed: 1000 + style.id.length * 97, styleId: style.id, bars: 80 });
       const track = generatePulseTrack(plan, { deviceSeed: 0xdeadbeef, ephemeralSalt: 42 });

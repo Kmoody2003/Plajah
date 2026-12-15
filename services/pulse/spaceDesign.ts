@@ -14,7 +14,7 @@ import type { PulseSeatId } from './algorithms';
 const STEREO = new Set<PulseFxInsert['type']>(['ensemble', 'chorus', 'imager', 'phaser', 'flanger']);
 
 /** Bass-music styles: the growl/wobble gets stereo mids. */
-const BASS_MUSIC = new Set(['dubstep-wobble', 'riddim', 'liquid-dnb', 'glitchcore', 'future-bass', 'uk-grime', 'trap-festival', 'booty-bass', 'brazilian-bass']);
+const BASS_MUSIC = new Set(['dubstep-wobble', 'riddim', 'liquid-dnb', 'glitchcore', 'future-bass', 'uk-grime', 'trap-festival', 'booty-bass', 'brazilian-bass', 'footwork-ghettotech', 'apex-ritual']);
 
 type Depth = 'wide' | 'room';
 

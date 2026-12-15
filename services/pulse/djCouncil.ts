@@ -16,7 +16,7 @@ import type { DaypartDef, DaypartId } from './schedule';
 export type TrackRole = 'opener' | 'lifter' | 'peak' | 'breather' | 'turn' | 'closer';
 export type KeyHabit = 'home' | 'climb' | 'bold';
 
-export type JourneyId = 'long-climb' | 'descent-return' | 'two-peaks' | 'slow-sunrise' | 'drive-home' | 'tide' | 'heartbeat';
+export type JourneyId = 'long-climb' | 'descent-return' | 'two-peaks' | 'slow-sunrise' | 'drive-home' | 'tide' | 'heartbeat' | 'noir-rodeo';
 
 export interface Journey {
   id: JourneyId;
@@ -65,6 +65,16 @@ export const JOURNEYS: Record<JourneyId, Journey> = {
     shape: (u) => 0.62 + 0.3 * Math.sin(u * Math.PI) + 0.08 * Math.sin(u * Math.PI * 8),
     chapters: [{ at: 0, name: 'Pulse', mood: 'locked in' }, { at: 0.5, name: 'Flow', mood: 'lifted' }, { at: 0.85, name: 'Afterglow', mood: 'warm' }],
   },
+  'noir-rodeo': {
+    id: 'noir-rodeo', name: 'Velvet and thunder', promise: 'Low-lit lush strings and upright warmth collide with high-speed ritual chaos, silence pockets, and full-force club pressure.',
+    shape: (u) => u < 0.24 ? 0.22 + 0.5 * (u / 0.24) : u < 0.52 ? 0.88 + 0.12 * Math.sin((u - 0.24) * Math.PI * 6) : u < 0.66 ? 0.24 : 0.94 + 0.06 * Math.sin(u * Math.PI * 4),
+    chapters: [
+      { at: 0, name: 'Velvet noir', mood: 'sultry' },
+      { at: 0.24, name: 'The rodeo', mood: 'rowdy' },
+      { at: 0.52, name: 'Air goes thin', mood: 'stripped' },
+      { at: 0.66, name: 'Full collision', mood: 'feral' },
+    ],
+  },
 };
 
 export interface DjPersona {
@@ -98,7 +108,7 @@ export const DJ_COUNCIL: readonly DjPersona[] = [
     id: 'lux-arden', name: 'Lux Arden', title: 'The Firestarter',
     philosophy: 'Tension is a promise. Keep it, and keep it big.',
     signoff: "Keep the promise of the build. Hold on.",
-    journeys: { 'two-peaks': 3, 'long-climb': 2, heartbeat: 1 }, dayparts: { 'peak-time': 3, 'vyra-set': 2, 'midday-lift': 1 }, keyHabit: 'bold',
+    journeys: { 'two-peaks': 3, 'long-climb': 2, 'noir-rodeo': 2, heartbeat: 1 }, dayparts: { 'peak-time': 3, 'vyra-set': 2, 'the-drive': 2, 'midday-lift': 1 }, keyHabit: 'bold',
   },
   {
     id: 'sol-okafor', name: 'Sol Okafor', title: 'The Sunrise Keeper',
@@ -128,7 +138,13 @@ export const DJ_COUNCIL: readonly DjPersona[] = [
     id: 'yara-solenne', name: 'Yara Solenne', title: 'The Storyteller',
     philosophy: 'Every hour is a story with a turn in it. If nothing changes, nothing happened.',
     signoff: "There's a turn in the middle. You'll know it when it comes.",
-    journeys: { 'descent-return': 2, 'two-peaks': 2, 'slow-sunrise': 1, 'drive-home': 1 }, dayparts: { 'golden-hour': 2, 'last-call': 1, 'vyra-set': 1 }, keyHabit: 'bold',
+    journeys: { 'descent-return': 2, 'two-peaks': 2, 'noir-rodeo': 2, 'slow-sunrise': 1, 'drive-home': 1 }, dayparts: { 'golden-hour': 2, 'last-call': 1, 'vyra-set': 1 }, keyHabit: 'bold',
+  },
+  {
+    id: 'sable-kane', name: 'Sable Kane', title: 'The Velvet Provocateur',
+    philosophy: 'Lure the floor in with lush strings and upright bass, drop the air out to a whisper, then let straight stomp and broken footwork collide.',
+    signoff: "Hold your breath when the floor goes still — here comes the low end.",
+    journeys: { 'noir-rodeo': 3, 'two-peaks': 2, 'descent-return': 1 }, dayparts: { 'peak-time': 2, afterhours: 3, 'the-drive': 2, 'vyra-set': 2 }, keyHabit: 'bold',
   },
 ];
 

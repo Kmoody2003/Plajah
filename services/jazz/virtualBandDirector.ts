@@ -306,7 +306,37 @@ export function buildVirtualBandPerformance(opts: {
       const target = m.leadRig ?? null;
       const lbl = m.label.toLowerCase();
 
-      if (lbl.includes('solo') || m.kind === 'solo') {
+      if (lbl.includes('noir') || lbl.includes('breakdown') || lbl.includes('velvet') || lbl.includes('stripped')) {
+        // Sultry noir / stripped breakdown: pull the band down so upright bass, lush strings & muted horn breathe intimately
+        cues.push({
+          at: m.at,
+          end: nextAt,
+          kind: 'bring-it-down',
+          call: 'Velvet hush — let the upright and strings breathe',
+          targetRig: target,
+          pocketDeltaMs: 6.2,
+          soloDynScale: 1.04,
+          compDynScale: 0.78,
+          brightnessScale: 0.90,
+          slurBoost: 0.72,
+          emotionBoost: 0.80,
+        });
+      } else if (lbl.includes('rodeo') || lbl.includes('ritual') || lbl.includes('collision') || lbl.includes('trade')) {
+        // Groove-trade / full-force collision: snap tight ahead of the beat with fierce dynamic heat
+        cues.push({
+          at: m.at,
+          end: nextAt,
+          kind: 'dig-in',
+          call: 'Trade grooves — hit the pocket hard!',
+          targetRig: target,
+          pocketDeltaMs: -3.6,
+          soloDynScale: 1.15,
+          compDynScale: 1.10,
+          brightnessScale: 1.12,
+          slurBoost: 0.50,
+          emotionBoost: 0.96,
+        });
+      } else if (lbl.includes('solo') || m.kind === 'solo') {
         // First half of solo: bring the rhythm section down so soloist speaks intimately; then MD cues "Dig in!"
         const mid = m.at + span * 0.48;
         const hush = rng() < 0.62;

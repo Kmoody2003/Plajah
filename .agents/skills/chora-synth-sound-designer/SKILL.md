@@ -50,10 +50,31 @@ Know which Chora engine matches which flagship commercial VST — and which hidd
 | **Tokyo / Shibuya Deep House** | Soichi Terada / YMO Sakamoto — DX7/Dyno Bell EP, Kyoto Bells, Koto, Playful 909 | `LYRA` Dyno EP: `BRIGHTNESS=0.82`, `CHORUS=0.58`, `WIDTH=0.90`. `AURA` Sakamoto/Tokyo: Juno II (`ENS_ON=1, ENS_MODE=2, ENS_MIX=0.38`), `WARMTH=0.32`. `VELA`: `M.PARTIALS=0.34` (crystalline Kyoto bell/koto partials). |
 | **Brazilian Bass / Slap House** | Tight Octave-Jumping Sub-Slap + Minimal Dark Plucks | `BAJO`: `MONO_BELOW=0.62`, `SC.DRIVE=0.46` (tight crisp upper-bass slap!). `ONDA`: `UNISON_WIDTH=0.76`. |
 | **Dubstep / Riddim / Grime / Glitchcore** | Massive X / Serum — Talking Formants, Frog Croaks, Blown 808s, Razor Leads | `BAJO`: `MONO_BELOW=0.62`, `T.Q=0.68` (formant talk), `SC.DRIVE=0.52`. `ONDA`/`AURA` leads: tight phase-coherent unison (`UNISON_WIDTH=0.82`), crisp `WARMTH=0.42`. |
+| **Footwork × GhettoTech Noir Rodeo** | Sultry Upright Bass + Lush Velvet Strings + Post-Grunge Grit + Rubber Portamento Sub + Brass Braams | `BAJO`: `MONO_BELOW=0.64`, `GLIDE=0.34`, `SC.DRIVE=0.32`, `SC.SUB=0.72` (simple 1–3 note rubber hook). `GRAVIS`/`LYRA` Upright Bass (`130–380 Hz` woody knock in intros/breakdowns). `AURA` Solina Velvet Strings (`ENS_ON=1, ENS_MODE=0, ENS_MIX=0.52`, HPF `220 Hz`). `VOLTA` Cinema Brass Braam (`LADDER_DRIVE=0.52`, `DIODE_CLIP=0.28`). |
+| **Apex Ritual Breakbeat / Cinema Racing** | Afro-Latin Dry Hand Drums + Middle-Eastern 16th Oud Ostinato + Salsa/Jazz Trumpet + Spiccato Strings | `ONDA`/`VELA` 16th Plucked Oud Arp (`NOISE_LEVEL=0`, `M.PARTIALS=0.34`, build via filter cutoff sweep, not noise risers). `BAJO` Ritual Brass Bass (`T.AMOUNT=0.26`, `SC.DRIVE=0.46`, `MONO_BELOW=0.62`). `LYRA` Noir Mute Trumpet (`BODY=0.80`, `BRIGHTNESS=0.62`) & dry Spiccato Strings. |
 
 ---
 
-## 4. Verification Checklist After Any Synth Tuning Edit
+## 4. Acoustic-Electronic Fusion, Depth Staging & Preset Discovery Rules (Apex Elohim & Noir Rodeo Study)
+
+Distilled from studying the 14-track *Apex Elohim* & *Ride It Rough / Ride That Rhythm* corpus (`docs/pulse/APEX_ELOHIM_STUDY.md`):
+
+1. **Three-Plane Front/Mid/Rear Depth Staging (Zero-Mud Separation):**
+   - **Front Plane (Ultra-Dry `< 8%` verb, crisp `1–6 kHz` transients, wide L/R pan):** Congas, bongos, timbales, darbukka, sharp laughing rimshots (`2.5–4.5 kHz`), L/R stereo-bouncing handclaps, plucked acoustic oud/mandolin 16th ostinatos, and upright bass finger attack.
+   - **Mid Plane (Warm, Intimate, Tactile `200 Hz – 2.5 kHz`):** Sultry/post-grunge deep vocals, woody upright bass body (`130–380 Hz`), weeping muted jazz trumpet, and chopped rhythmic scat vocals functioning as percussion.
+   - **Rear Plane (Wide, Reverberant Cinema Space):** Lush velvet strings (`C4–G5`, gentle low-cut at `220 Hz`), huge low brass braams (`80–400 Hz` weight + `2–4.5 kHz` warning bite), urgent spiccato action strings, and tribal call-and-response choirs.
+2. **Dual-Bass Handoff (Woody Upright ↔ Mono Portamento Rubber Sub):**
+   - Use acoustic/woody upright bass (`GRAVIS` / `LYRA`) in noir intros, seductive verses, and stripped breakdowns; hand off to (or layer cleanly above) a strictly mono (`MONO_BELOW >= 0.58`) rubber-band portamento sub (`BAJO`) on club drops. Keep the club bass hook stubbornly simple (1–3 notes) so drums and fills can escalate freely without muddying the low end.
+3. **Micro-Silence Pockets & 4+4 Groove Trading:**
+   - Trade 4 bars of straight pounding 4/4 club stomp with 4 bars of frantic broken rhythm (footwork scatter / chopped breakbeat).
+   - Carve `1/2` to `2`-beat dead-air silence pockets right before phrase turns and drops ("little gaps where the air goes thin") so every low-end return slams harder without crushing the master limiter.
+   - Pair high-velocity club aggression with abrupt stripped-back noir breakdowns (lush strings + piano/harp + solo muted trumpet or bare drum circle), then collide both grooves at full force in the finale.
+4. **`Discovered by Pulse` Platform Preset Library Rule:**
+   - Whenever Pulse sound-design study discovers a standout custom patch, publish it directly into the owning Chora engine's bank under category **`Discovered by Pulse`** (`services/melos/instruments/**`), give it deterministic accent color + engineer teaching note in `services/melos/instruments/presetArt.ts`, mirror elite moment soloists into `services/pulse/moments/discoveries.ts`, and verify every patch through `plajah_audio.wasm` (non-silent, zero NaN/Inf, zero clipping, zero hidden noise floor, mono sub on basses).
+
+---
+
+## 5. Verification Checklist After Any Synth Tuning Edit
 
 1. Run `npm run test:pulse` — verifies every preset ID/name across all `PULSE_STYLES` and `EDM_PRESET_VAULT` exists verbatim in Chora's real instrument banks.
 2. Run `npx tsc -p tsconfig.pulse.json --noEmit` — confirm 0 TypeScript errors across `services/pulse/`, `labs/pulse/`, and `services/melos/council/edmKnowledge.ts`.

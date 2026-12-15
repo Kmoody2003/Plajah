@@ -59,7 +59,8 @@ export type CompStyle =
   | 'funk-chuck'     // Nile Rodgers 16th muted-string scratches + bright upper-triad stabs
   | 'neo-soul-hammer'// sustained m7 shell with +2 st hammer-on into the 9th/11th
   | 'disco-octave'   // Giorgio Moroder / Chic syncopated root/octave chord bounce
-  | 'stutter-gate';  // Fred again.. emotional 16th/32nd stutter-chopped chord pulses
+  | 'stutter-gate'   // Fred again.. emotional 16th/32nd stutter-chopped chord pulses
+  | 'braam-hit';     // Colossal low-mid cinema horn braam blast + syncopated brass stab
 
 export type BreakdownBed =
   | 'swell'          // the old one: sustained chords, pedal, pad
@@ -76,7 +77,8 @@ export type BreakdownBed =
   | 'halftime'       // the groove at half time, stabs on the backbeat
   | 'trip-hop-noir'  // Bristol dub bass + moody harpsichord/piano drops + slow dusty vinyl break
   | 'underwater-40'  // Noah "40" / Frank Ocean low-passed harmony/pad cushion under open gleaming lead
-  | 'philly-strings';// Salsoul/Philly Disco soaring unison/octave violin call-and-response runs & 16th falls
+  | 'philly-strings' // Salsoul/Philly Disco soaring unison/octave violin call-and-response runs & 16th falls
+  | 'scarred-rodeo'; // Abrupt stripped-back breakdown: zero drums, vocal/throat sustain, horn braams & rubber sub pulse
 
 export type KeysRole = 'breakdown' | 'verse-comp' | 'solo';
 
@@ -131,7 +133,7 @@ interface Family {
   broken: boolean;
 }
 
-const BROKEN_IDS = /dubstep|riddim|trap|grime|glitch|dnb|neurofunk|jungle|jersey-club|future-bass|boom-bap|booty|uk-garage|sa-3step/;
+const BROKEN_IDS = /dubstep|riddim|trap|grime|glitch|dnb|neurofunk|jungle|jersey-club|footwork|ghettotech|future-bass|boom-bap|booty|uk-garage|sa-3step/;
 const LATIN_IDS = /reggaeton|latin|brazilian|afro|amapiano/;
 const FUNK_IDS = /funk|disco|neo-soul/;
 
@@ -266,34 +268,41 @@ export function drawSongIdentity(style: PulseStyleDef, seed: number, opts: { har
         : f.mix === 'band' ? [['none', 2], ['tamb16', 3], ['shaker-push', 2], ['conga', 1]]
           : [['none', 1], ['conga', 2], ['bongo', 2], ['tamb16', 2], ['rim-clave', 2], ['cowbell-off', 1], ['woodblock-332', 2], ['tom-tribal', 1], ['shaker-push', 2]];
 
+  const isRodeo = style.id === 'footwork-ghettotech' || style.id === 'apex-ritual';
   const comps: Array<readonly [CompStyle, number]> = opts.harmonyStyle === 'flute-counter'
     ? [['keep', 1]]
-    : f.jazz
-      ? [['keep', 2], ['charleston', 3], ['broken', 1], ['pushed', 2]]
-      : f.latin
-        ? [['montuno', 3], ['offbeat-stab', 2], ['pushed', 2], ['keep', 1], ['arp-pattern', 1]]
-        : f.funk
-          ? [['funk-chuck', 3], ['disco-octave', 2], ['two-four-stab', 2], ['pushed', 2], ['neo-soul-hammer', 2], ['strum', 1], ['keep', 1]]
-          : f.mix === 'band'
-            ? [['strum', 3], ['neo-soul-hammer', 2], ['broken', 2], ['gospel-pump', 2], ['pushed', 2], ['charleston', 1], ['keep', 1]]
-            : f.broken
-              ? [['sustain-swell', 3], ['stutter-gate', 2], ['gate-16', 2], ['two-four-stab', 2], ['arp-pattern', 2], ['pushed', 1], ['keep', 1]]
-              : f.mix === 'pop'
-                ? [['pushed', 3], ['stutter-gate', 2], ['strum', 2], ['block-pulse', 2], ['broken', 2], ['arp-pattern', 2], ['sustain-swell', 1]]
-                : [['block-pulse', 3], ['offbeat-stab', 3], ['pushed', 3], ['stutter-gate', 2], ['disco-octave', 2], ['funk-chuck', 1], ['arp-up16', 2], ['arp-pattern', 2], ['gate-16', 2], ['gate-trance', 2], ['sustain-swell', 1], ['keep', 1]];
+    : isRodeo
+      ? [['braam-hit', 4], ['keep', 3], ['two-four-stab', 1], ['sustain-swell', 1]]
+      : f.jazz
+        ? [['keep', 2], ['charleston', 3], ['broken', 1], ['pushed', 2]]
+        : f.latin
+          ? [['montuno', 3], ['offbeat-stab', 2], ['pushed', 2], ['keep', 1], ['arp-pattern', 1]]
+          : f.funk
+            ? [['funk-chuck', 3], ['disco-octave', 2], ['two-four-stab', 2], ['pushed', 2], ['neo-soul-hammer', 2], ['strum', 1], ['keep', 1]]
+            : f.mix === 'band'
+              ? [['strum', 3], ['neo-soul-hammer', 2], ['broken', 2], ['gospel-pump', 2], ['pushed', 2], ['charleston', 1], ['keep', 1]]
+              : f.broken
+                ? [['sustain-swell', 3], ['braam-hit', 2], ['stutter-gate', 2], ['gate-16', 2], ['two-four-stab', 2], ['arp-pattern', 2], ['pushed', 1], ['keep', 1]]
+                : f.mix === 'pop'
+                  ? [['pushed', 3], ['stutter-gate', 2], ['strum', 2], ['block-pulse', 2], ['broken', 2], ['arp-pattern', 2], ['sustain-swell', 1]]
+                  : [['block-pulse', 3], ['offbeat-stab', 3], ['pushed', 3], ['stutter-gate', 2], ['disco-octave', 2], ['funk-chuck', 1], ['arp-up16', 2], ['arp-pattern', 2], ['gate-16', 2], ['gate-trance', 2], ['sustain-swell', 1], ['keep', 1]];
   const comp = pickW(r, comps);
   const lifts = comps.filter(([c]) => c !== comp && c !== 'keep');
   const compDrop2 = lifts.length && r() < 0.6 ? pickW(r, lifts) : comp;
 
   // Both beds are always drawn (same random stream on every device), so a screen with its own
   // section and the shared song agree on everything else.
-  const beds: Array<readonly [BreakdownBed, number]> = f.mix === 'band'
-    ? [['piano-alone', 3], ['keys-strings', 2], ['bass-voice', 2], ['reharm-lift', 2], ['gospel', 3], ['philly-strings', f.funk ? 3 : 1], ['underwater-40', 2], ['trip-hop-noir', 2], ['counterline', 2], ['halftime', 1], ['perc-break', 2]]
-    : [['piano-alone', 3], ['keys-strings', 2], ['gospel', 2], ['philly-strings', 2], ['underwater-40', 2], ['trip-hop-noir', 2], ['arp-cascade', 3], ['stab-echo', 2], ['bass-voice', 2], ['reharm-lift', 3], ['perc-break', 2], ['counterline', 2], ['pulse-chords', 2], ['halftime', 2], ['swell', 1]];
+  const beds: Array<readonly [BreakdownBed, number]> = isRodeo
+    ? [['scarred-rodeo', 6], ['trip-hop-noir', 2], ['underwater-40', 1], ['bass-voice', 1]]
+    : f.mix === 'band'
+      ? [['piano-alone', 3], ['keys-strings', 2], ['bass-voice', 2], ['reharm-lift', 2], ['gospel', 3], ['philly-strings', f.funk ? 3 : 1], ['underwater-40', 2], ['trip-hop-noir', 2], ['counterline', 2], ['halftime', 1], ['perc-break', 2]]
+      : [['piano-alone', 3], ['keys-strings', 2], ['gospel', 2], ['philly-strings', 2], ['underwater-40', 2], ['trip-hop-noir', 2], ['scarred-rodeo', f.broken ? 3 : 1], ['arp-cascade', 3], ['stab-echo', 2], ['bass-voice', 2], ['reharm-lift', 3], ['perc-break', 2], ['counterline', 2], ['pulse-chords', 2], ['halftime', 2], ['swell', 1]];
   // A soloist owns the air: beds that support, nothing that competes for the melody.
-  const soloBeds: Array<readonly [BreakdownBed, number]> = f.mix === 'band'
-    ? [['keys-strings', 3], ['gospel', 2], ['underwater-40', 2], ['reharm-lift', 3], ['halftime', 2], ['pulse-chords', 1], ['swell', 1]]
-    : [['keys-strings', 3], ['underwater-40', 2], ['arp-cascade', 3], ['reharm-lift', 3], ['pulse-chords', 2], ['halftime', 2], ['perc-break', 1], ['swell', 1]];
+  const soloBeds: Array<readonly [BreakdownBed, number]> = isRodeo
+    ? [['scarred-rodeo', 5], ['underwater-40', 2], ['reharm-lift', 1], ['swell', 1]]
+    : f.mix === 'band'
+      ? [['keys-strings', 3], ['gospel', 2], ['underwater-40', 2], ['reharm-lift', 3], ['halftime', 2], ['pulse-chords', 1], ['swell', 1]]
+      : [['keys-strings', 3], ['underwater-40', 2], ['scarred-rodeo', f.broken ? 2 : 1], ['arp-cascade', 3], ['reharm-lift', 3], ['pulse-chords', 2], ['halftime', 2], ['perc-break', 1], ['swell', 1]];
   let breakdown = pickW(r, beds);
   const soloBed = pickW(r, soloBeds);
 
@@ -335,6 +344,7 @@ const BED_LABEL: Record<BreakdownBed, string> = {
   'stab-echo': 'echoed stabs', 'bass-voice': 'the bass sings', 'reharm-lift': 'borrowed chords', 'perc-break': 'percussion break',
   counterline: 'piano + bass counterpoint', gospel: '4-stage church gospel arc', 'pulse-chords': 'gated chords', halftime: 'half-time',
   'trip-hop-noir': 'Bristol trip-hop noir', 'underwater-40': 'underwater low-pass cushion', 'philly-strings': 'Philly disco string runs',
+  'scarred-rodeo': 'abrupt stripped-back rodeo (braams & vocal sustain)',
 };
 
 function describe(id: SongIdentity): string[] {

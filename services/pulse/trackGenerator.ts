@@ -412,6 +412,7 @@ export function makeStandalonePlan(opts: {
   keyPc?: number;
   bars?: number;
   isVyraSet?: boolean;
+  producer?: string;
 }): TrackPlan {
   const style = pulseStyleById(opts.styleId);
   const r = mulberry32(opts.seed ^ 0x45d9f3b);
@@ -433,6 +434,7 @@ export function makeStandalonePlan(opts: {
     targetEnergy: 0.85,
     transitionIn: 'blend',
     isVyraSet: opts.isVyraSet ?? style.id === 'vyra-melodic',
+    ...(opts.producer ? { producer: opts.producer } : {}),
   };
 }
 
@@ -820,8 +822,9 @@ export function composePulseTrack(
     for (const line of cast?.lines ?? []) council.changes.push({ what: line, by: [] });
     const lib = sampleLibrary();
     if (lib && opts.samples !== false) {
-      const vocalLean = fam.mix === 'pop' ? 0.85 : fam.mix === 'band' ? 0.35 : /house|garage|disco|funk|amapiano|afro/.test(style.id) ? 0.7 : /techno|trance|psy|hardstyle/.test(style.id) ? 0.25 : 0.5;
-      const arr = arrangeSamples({ lib, sections, notes, fx, keyPc: plan.keyPc, minor, bpm: plan.bpm, seed: plan.seed, mix: fam.mix, vocalLean });
+      const screwed = style.id === 'footwork-ghettotech' || influences.includes('footwork-ghettotech');
+      const vocalLean = style.id === 'footwork-ghettotech' ? 0.78 : style.id === 'apex-ritual' ? 0.68 : fam.mix === 'pop' ? 0.85 : fam.mix === 'band' ? 0.35 : /house|garage|disco|funk|amapiano|afro/.test(style.id) ? 0.7 : /techno|trance|psy|hardstyle/.test(style.id) ? 0.25 : 0.5;
+      const arr = arrangeSamples({ lib, sections, notes, fx, keyPc: plan.keyPc, minor, bpm: plan.bpm, seed: plan.seed, mix: fam.mix, vocalLean, screwed });
       samples = arr.events;
       for (const line of arr.lines) council.changes.push({ what: line, by: [] });
     }
@@ -834,7 +837,14 @@ export function composePulseTrack(
     const d1 = sections.find((x) => x.section === 'drop');
     const k1 = d1 ? new Set(hits.filter((h) => h.drum === 'kick' && Math.floor(h.beat / 4) === d1.startBar).map((h) => Math.round((h.beat - d1.startBar * 4) * 4))) : new Set<number>();
     const fourOnFloor = [0, 4, 8, 12].every((st) => k1.has(st));
-    const dr = phraseDrums({ hits, sections, seed: plan.seed, swing: style.swing, fourOnFloor });
+    const dr = phraseDrums({
+      hits,
+      sections,
+      seed: plan.seed,
+      swing: style.swing,
+      fourOnFloor,
+      preferDrummer: style.id === 'footwork-ghettotech' || style.id === 'apex-ritual' ? 'heckler' : undefined,
+    });
     if (dr.barsPhrased) council.changes.push({ what: `Drums: a ${dr.label}`, by: [] });
   }
   // Drop melodies that loop one or two bars are developed into phrases (composer/leadDevelopment.ts).
@@ -849,7 +859,7 @@ export function composePulseTrack(
   if (influences.length) {
     applyShuffle(hits, notes, feel.swing8);
     hits.push(...influenceDrums(influences, sections, { swing16: grammar?.swing ?? style.swing, swing8: feel.swing8 }, plan.seed));
-    fx.push(...influenceFx(influences, sections));
+    fx.push(...influenceFx(influences, sections, kickHz));
     const played = performGuests({
       guests,
       sections,
@@ -876,6 +886,24 @@ export function composePulseTrack(
 
   // The council's last pass: silence before the drops and human timing.
   councilPolish(council, { sections, hits, notes, kicks, seed: plan.seed });
+  // Footwork × GhettoTech signature: crisp little pockets of silence (½ beat before 4-bar groove switches
+  // inside shared drops) so every stomp / broken-rhythm return hits like a sledgehammer!
+  if (style.id === 'footwork-ghettotech' || style.id === 'apex-ritual') {
+    for (const sec of sections) {
+      if (sec.section !== 'drop' || sec.isUnique) continue;
+      for (let k = 3; k < sec.bars - 1; k += 4) {
+        const a = (sec.startBar + k) * 4 + 3.5;
+        const b = (sec.startBar + k + 1) * 4;
+        for (let i = hits.length - 1; i >= 0; i--) if (hits[i].beat >= a - 0.01 && hits[i].beat < b - 0.01) hits.splice(i, 1);
+        for (let i = kicks.length - 1; i >= 0; i--) if (kicks[i] >= a - 0.01 && kicks[i] < b - 0.01) kicks.splice(i, 1);
+        for (let i = notes.length - 1; i >= 0; i--) {
+          const n = notes[i];
+          if (n.beat >= a - 0.01 && n.beat < b - 0.01) notes.splice(i, 1);
+          else if (n.beat < a && n.beat + n.len > a) n.len = Math.max(0.05, a - n.beat);
+        }
+      }
+    }
+  }
   // A drop's downbeat that a groove's pocket pulled a hair early belongs to the drop: it lands on the
   // line, so the breath before the drop stays clean.
   for (const d of sections.filter((x) => x.section === 'drop' && x.startBar > 0).map((x) => x.startBar * 4)) {

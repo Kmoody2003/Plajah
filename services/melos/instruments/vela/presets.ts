@@ -27,7 +27,7 @@ import type { PresetGateSpec } from '../onda/patch';
 export type VelaMacro = 'air' | 'body' | 'shimmer' | 'drift';
 
 /** What kind of thing this is, before what it sounds like. */
-export type VelaFamily = 'struck' | 'sustained' | 'voices' | 'pad' | 'soundscape';
+export type VelaFamily = 'struck' | 'sustained' | 'voices' | 'pad' | 'soundscape' | 'Discovered by Pulse';
 
 export const VELA_FAMILY_LABELS: Record<VelaFamily, string> = {
   struck: 'Struck bodies',
@@ -35,6 +35,7 @@ export const VELA_FAMILY_LABELS: Record<VelaFamily, string> = {
   voices: 'Strings and voices',
   pad: 'Pads and swells',
   soundscape: 'Soundscapes',
+  'Discovered by Pulse': 'Discovered by Pulse',
 };
 
 export interface VelaPreset {
@@ -753,6 +754,29 @@ export const VELA_PRESETS: VelaPreset[] = [
     macros: { air: 0.64, body: 0.42, shimmer: 0.36, drift: 0.38 },
     gate: { rate: 4, duty: 0.58, pattern: 'x-x-x-xxx-x-x-xx' },
   },
+  // ── Discovered by Pulse ──────────────────────────────────────────────────
+  {
+    id: 'vela-pulse-temple-oud', name: 'Pulse Ritual Temple Oud', family: 'Discovered by Pulse',
+    blurb: 'Woody-metallic modal oud · Afro-Middle-Eastern racing arp',
+    description: 'Dry woody-bronze modal pluck voiced for rapid 16th-note Phrygian ostinatos that cut cleanly through heavy breakbeats and club kicks.',
+    params: {
+      ...body(0.34, 0.018, 0.18, 0.34, 0.42, 1, 0.24, 0.56),
+      ...breath(0, 0.68, 0.18, 0.64, 0.54), ...life(0.22, 0.12, 0.18, 0.0, 0.10),
+      ...evolve(0.0, 0.14, 0.20), ...veil(0.16, 0.44, 0.32, 0.62, 0.0), ...trim(0.86),
+    },
+    macros: { air: 0.36, body: 0.34, shimmer: 0.08, drift: 0.18 },
+  },
+  {
+    id: 'vela-pulse-noir-harp', name: 'Pulse Noir Harp Cadence', family: 'Discovered by Pulse',
+    blurb: 'Velvet cinema harp · seductive breakdowns & sunset outros',
+    description: 'Intimate crystalline modal harp with warm wooden overtone decay for stripped noir breakdowns and emotional racing outros.',
+    params: {
+      ...body(0.36, 0.008, 0.20, 0.54, 0.38, 1, 0.36, 0.60),
+      ...breath(0, 0.46, 0.16, 0.52, 0.44), ...life(0.32, 0.18, 0.14, 0.0, 0.10),
+      ...evolve(0.02, 0.20, 0.34), ...veil(0.34, 0.68, 0.52, 0.74, 0.12, 1), ...trim(0.78),
+    },
+    macros: { air: 0.30, body: 0.42, shimmer: 0.22, drift: 0.24 },
+  },
 ];
 
 export const velaPreset = (id: string): VelaPreset | undefined =>
@@ -762,7 +786,7 @@ export const DEFAULT_VELA_PRESET = VELA_PRESETS[0];
 
 /** Grouped for the gallery, in family order. */
 export const velaPresetsByFamily = (): Array<{ family: VelaFamily; label: string; presets: VelaPreset[] }> =>
-  (['struck', 'sustained', 'voices', 'pad', 'soundscape'] as VelaFamily[]).map((family) => ({
+  (['struck', 'sustained', 'voices', 'pad', 'soundscape', 'Discovered by Pulse'] as VelaFamily[]).map((family) => ({
     family,
     label: VELA_FAMILY_LABELS[family],
     presets: VELA_PRESETS.filter((p) => p.family === family),

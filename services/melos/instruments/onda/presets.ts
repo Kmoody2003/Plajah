@@ -8,6 +8,7 @@
 import { E, F, L, MOD_SOURCE, O, P, env, flt, lfo, osc } from './params';
 import { DEFAULT_MACROS, newPatch, type OndaPatch } from './patch';
 import { ONDA_PRO_PRESETS } from './presetsPro';
+import { ONDA_PULSE_PRESETS } from './presetsPulse';
 
 type Build = Partial<Omit<OndaPatch, 'id' | 'version'>> & { params?: Record<number, number> };
 
@@ -552,6 +553,7 @@ export const FACTORY_PRESETS: OndaPatch[] = [
     },
   }),
   ...ONDA_PRO_PRESETS,
+  ...ONDA_PULSE_PRESETS,
 ];
 
 export const PRESET_CATEGORIES = [...new Set(FACTORY_PRESETS.map((p) => p.category))];

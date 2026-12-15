@@ -43,6 +43,8 @@ export type PulseStyleId =
   | 'neurofunk'
   | 'jungle'
   | 'jersey-club'
+  | 'footwork-ghettotech'
+  | 'apex-ritual'
   // The wider palette (stylesWide.ts)
   | 'boom-bap'
   | 'trap-soul'
@@ -183,7 +185,8 @@ export interface PulseStyleDef {
     | 'neo-soul-slide'
     | 'psy-kbbb'
     | 'disco-octave'
-    | 'jersey-bounce';
+    | 'jersey-bounce'
+    | 'footwork-rubber';
   /** Drum groove archetype. */
   drumGroove:
     | 'four-floor'
@@ -222,7 +225,8 @@ export interface PulseStyleDef {
     | 'soul-keys'
     | 'pop-piano-drive'
     | 'boom-bap-chop'
-    | 'dembow-plucks';
+    | 'dembow-plucks'
+    | 'braam-stabs';
   /** Lead / arp style. */
   leadStyle:
     | 'melodic-hook'

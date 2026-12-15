@@ -1304,9 +1304,13 @@ export async function renderPulsePhrase(
           // Session players: each melodic note moves like a player's (playerExpression.ts) — scoops,
           // a late vibrato, falls — through the engine's per-voice bend, planned across the song.
           const motion = part('motion') ? planSeatMotion(track.notes, seatId, recipe, track.style.id, track.bpm, track.seed) : null;
+          const hasBassBend = seatId === 'bass' && seatNotes.some((n) => n.pitchBend !== undefined && !n.croak);
           if (motion?.size) {
             inst.setParams([[3, EXPRESSION_BEND_SEMIS / 24]]);
             if (recipe.engine === 'lyra') inst.setParams([[LY.VIB_DEPTH, 0]]);
+          } else if (hasBassBend) {
+            // Elastic rubber-band portamento bend range (±12 semitones) for sliding sub melodies!
+            inst.setParams([[3, 12 / 24]]);
           }
           const MOTION_STEP = Math.round(0.01 * SR);
           for (const n of seatNotes) {
@@ -1384,6 +1388,17 @@ export async function renderPulsePhrase(
               const endFrame = Math.min(totalFrames - 1, onFrame + durFrames + Math.round(0.12 * SR));
               for (let f = onFrame; f <= endFrame; f += MOTION_STEP) {
                 inst.expressionAt(voiceId, f, bendAt(shape, songSec0 + (f - onFrame) / SR), 0, 0);
+              }
+            } else if (seatId === 'bass' && n.pitchBend && !n.croak) {
+              // Quick rubber-band portamento slide across the note via per-voice WASM pitch bend!
+              const targetNorm = Math.max(-1, Math.min(1, n.pitchBend / 12));
+              const glideFrames = Math.max(MOTION_STEP * 2, Math.round(durFrames * 0.72));
+              const endFrame = Math.min(totalFrames - 1, onFrame + durFrames);
+              for (let f = onFrame; f <= endFrame; f += MOTION_STEP) {
+                const u = Math.max(0, Math.min(1, (f - onFrame) / glideFrames));
+                // Smooth S-curve rubber-band snap that holds cleanly on target pitch
+                const ease = u * u * (3 - 2 * u);
+                inst.expressionAt(voiceId, f, targetNorm * ease, 0, 0);
               }
             }
           }
@@ -1834,6 +1849,157 @@ export async function renderPulsePhrase(
       body.start(t); over.start(t); mallet.start(t);
       body.stop(t + dur + 0.02); over.stop(t + 0.11); mallet.stop(t + 0.02);
       busFxUsed.push('marimba');
+    } else if (ev.kind === 'hornBraam' && ev.beat >= b0 && ev.beat < b1) {
+      // Huge Underground Horns Braam Section: stacked low-brass sawtooth wall + clean sub-octave anchor
+      // opening through a brass-bell lowpass bloom & warm asymmetric overdrive!
+      const t = at(ev.beat);
+      const dur = Math.min(2.6, Math.max(0.75, fullSec));
+      const rootHz = Math.max(41, Math.min(82, ev.hz ?? track.kickHz));
+      const brassSum = off.createGain();
+      const detunes = [0.993, 1.0, 1.007, 1.996, 2.004];
+      const oscs: OscillatorNode[] = [];
+      for (const mult of detunes) {
+        const osc = off.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(rootHz * mult * 0.985, t);
+        osc.frequency.exponentialRampToValueAtTime(rootHz * mult, t + 0.055);
+        const og = off.createGain();
+        og.gain.value = mult > 1.5 ? 0.14 : 0.22;
+        osc.connect(og).connect(brassSum);
+        oscs.push(osc);
+      }
+      const sub = off.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.value = rootHz;
+      const subG = off.createGain();
+      subG.gain.value = 0.26;
+      sub.connect(subG).connect(brassSum);
+      oscs.push(sub);
+
+      const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 36; hp.Q.value = 0.7;
+      const lp = off.createBiquadFilter();
+      lp.type = 'lowpass'; lp.Q.value = 1.6;
+      lp.frequency.setValueAtTime(220, t);
+      lp.frequency.exponentialRampToValueAtTime(2250, t + 0.085);
+      lp.frequency.exponentialRampToValueAtTime(420, t + dur);
+      const shaper = off.createWaveShaper();
+      shaper.curve = pulseDriveCurve(0.56, 0.22);
+      shaper.oversample = osMode;
+      const g = off.createGain();
+      g.gain.setValueAtTime(0.0008, t);
+      g.gain.linearRampToValueAtTime(0.28 * ev.intensity, t + 0.032);
+      g.gain.setValueAtTime(0.24 * ev.intensity, t + Math.min(dur * 0.45, 0.65));
+      g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+
+      brassSum.connect(hp).connect(shaper).connect(lp).connect(g).connect(synthDuck);
+      send(g, verbIn, 0.44);
+      send(g, delayIn, 0.16);
+      for (const osc of oscs) { osc.start(t); osc.stop(t + dur + 0.05); }
+      busFxUsed.push('horn-braam');
+    } else if (ev.kind === 'reverseMoan') {
+      // Post-Grunge Deep Sultry Reversed Vocal Moan: backward exponential swell through dual dark
+      // human vocal-tract formants (Oo -> Ah) cutting sharp into silence pockets and drop returns!
+      const baseHz = Math.max(105, Math.min(240, ev.hz ?? track.kickHz * 3));
+      const vA = off.createOscillator();
+      vA.type = 'sawtooth';
+      vA.frequency.setValueAtTime(baseHz * 0.86, st);
+      vA.frequency.exponentialRampToValueAtTime(baseHz * 1.04, en);
+      const vB = off.createOscillator();
+      vB.type = 'triangle';
+      vB.frequency.setValueAtTime(baseHz * 0.865, st);
+      vB.frequency.exponentialRampToValueAtTime(baseHz * 1.046, en);
+      const vib = off.createOscillator();
+      vib.type = 'sine'; vib.frequency.value = 5.2;
+      const vibG = off.createGain(); vibG.gain.value = baseHz * 0.018;
+      vib.connect(vibG); vibG.connect(vA.frequency); vibG.connect(vB.frequency);
+
+      const srcSum = off.createGain();
+      vA.connect(srcSum); vB.connect(srcSum);
+      const f1 = off.createBiquadFilter();
+      f1.type = 'bandpass'; f1.Q.value = 4.2;
+      f1.frequency.setValueAtTime(340, st);
+      f1.frequency.exponentialRampToValueAtTime(680, en);
+      const f2 = off.createBiquadFilter();
+      f2.type = 'bandpass'; f2.Q.value = 5.4;
+      f2.frequency.setValueAtTime(860, st);
+      f2.frequency.exponentialRampToValueAtTime(1380, en);
+      const f3 = off.createBiquadFilter();
+      f3.type = 'bandpass'; f3.Q.value = 4.5;
+      f3.frequency.value = 2350;
+      const formSum = off.createGain();
+      const g1 = off.createGain(); g1.gain.value = 0.72;
+      const g2 = off.createGain(); g2.gain.value = 0.48;
+      const g3 = off.createGain(); g3.gain.value = 0.16;
+      srcSum.connect(f1).connect(g1).connect(formSum);
+      srcSum.connect(f2).connect(g2).connect(formSum);
+      srcSum.connect(f3).connect(g3).connect(formSum);
+
+      const scar = off.createWaveShaper();
+      scar.curve = pulseDriveCurve(0.40, 0.14);
+      scar.oversample = osMode;
+      const env = off.createGain();
+      env.gain.setValueAtTime(0.0008, st);
+      env.gain.exponentialRampToValueAtTime(0.24 * ev.intensity, Math.max(st + 0.04, en - 0.018));
+      env.gain.linearRampToValueAtTime(0.0, en + 0.012);
+      const pan = off.createStereoPanner(); pan.pan.value = ev.pan ?? 0;
+
+      formSum.connect(scar).connect(env).connect(pan).connect(leadDuck);
+      send(pan, verbIn, 0.48);
+      send(pan, delayIn, 0.30);
+      vA.start(st); vB.start(st); vib.start(st);
+      vA.stop(en + 0.03); vB.stop(en + 0.03); vib.stop(en + 0.03);
+      busFxUsed.push('rev-moan');
+    } else if (ev.kind === 'throatDrone') {
+      // Primal Scarred Vocal Sustain & Throat Singing (Kargyraa sub-harmonic + resonant Khoomei
+      // overtone harmonic sweep across the phrase, zero background noise floor!).
+      const f0 = Math.max(78, Math.min(148, ev.hz ?? track.kickHz * 2));
+      const fund = off.createOscillator();
+      fund.type = 'sawtooth';
+      fund.frequency.value = f0;
+      const kargyraa = off.createOscillator();
+      kargyraa.type = 'sawtooth';
+      kargyraa.frequency.value = f0 * 0.502; // scarred sub-octave vocal-fold rumble
+      const fundSum = off.createGain();
+      const fg = off.createGain(); fg.gain.value = 0.55;
+      const kg = off.createGain(); kg.gain.value = 0.34;
+      fund.connect(fg).connect(fundSum);
+      kargyraa.connect(kg).connect(fundSum);
+
+      // Low throat vowel body + narrow sweeping overtone-singing resonance (6th -> 8th -> 6th harmonic)
+      const bodyBp = off.createBiquadFilter();
+      bodyBp.type = 'bandpass'; bodyBp.Q.value = 3.2;
+      bodyBp.frequency.value = Math.max(260, f0 * 3.0);
+      const overBp = off.createBiquadFilter();
+      overBp.type = 'bandpass'; overBp.Q.value = 11.0;
+      const midT = st + (en - st) * 0.5;
+      overBp.frequency.setValueAtTime(Math.min(1800, f0 * 6.0), st);
+      overBp.frequency.exponentialRampToValueAtTime(Math.min(2400, f0 * 8.0), midT);
+      overBp.frequency.exponentialRampToValueAtTime(Math.min(1800, f0 * 6.0), en);
+
+      const mixSum = off.createGain();
+      const bG = off.createGain(); bG.gain.value = 0.72;
+      const oG = off.createGain(); oG.gain.value = 0.42;
+      fundSum.connect(bodyBp).connect(bG).connect(mixSum);
+      fundSum.connect(overBp).connect(oG).connect(mixSum);
+
+      const hp = off.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 115; hp.Q.value = 0.7;
+      const scar = off.createWaveShaper();
+      scar.curve = pulseDriveCurve(0.42, 0.16);
+      scar.oversample = osMode;
+      const atk = Math.min(0.45, Math.max(0.05, (en - st) * 0.25));
+      const rel = Math.min(0.35, Math.max(0.05, (en - st) * 0.25));
+      const env = off.createGain();
+      env.gain.setValueAtTime(0.0008, st);
+      env.gain.linearRampToValueAtTime(0.18 * ev.intensity, st + atk);
+      env.gain.setValueAtTime(0.17 * ev.intensity, Math.max(st + atk, en - rel));
+      env.gain.linearRampToValueAtTime(0.0, en + 0.02);
+      const pan = off.createStereoPanner(); pan.pan.value = ev.pan ?? 0;
+
+      mixSum.connect(hp).connect(scar).connect(env).connect(pan).connect(synthDuck);
+      send(pan, verbIn, 0.46);
+      fund.start(st); kargyraa.start(st);
+      fund.stop(en + 0.04); kargyraa.stop(en + 0.04);
+      busFxUsed.push('throat-drone');
     } else if (ev.kind === 'reverseCrash') {
       const src = off.createBufferSource();
       src.buffer = noiseBuf;

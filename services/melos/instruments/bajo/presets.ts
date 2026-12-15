@@ -12,6 +12,7 @@
 import { P, O, F, E, osc, flt, env, S, T, W, G, SC, SP, RV, MONO_BELOW, scorch } from './params';
 import type { ArpPatch } from '../../arp';
 import { BAJO_PRO_PRESETS } from './presetsPro';
+import { BAJO_PULSE_PRESETS } from './presetsPulse';
 
 export type BajoMacro = 'weight' | 'grit' | 'wobble' | 'space';
 
@@ -1080,6 +1081,7 @@ export const BAJO_PRESETS: BajoPreset[] = [
     { weight: 0.82, grit: 0.72, wobble: 0.45, space: 0.2 },
     { tables: [TBL.fold, TBL.reese] }),
   ...BAJO_PRO_PRESETS,
+  ...BAJO_PULSE_PRESETS,
 ];
 
 export const DEFAULT_BAJO_PRESET = BAJO_PRESETS[0];

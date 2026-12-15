@@ -102,9 +102,9 @@ test('ONDA production preset bank: 100+ unique patches, valid tables, Arp & Gate
   assert.ok(hardGateCount >= 6, `expected >= 6 ONDA NoteFX hard-gated presets, got ${hardGateCount}`);
 });
 
-test('VOLTA production preset bank: 65+ circuit patches across all 10 categories including Arp, Gated & FX', () => {
+test('VOLTA production preset bank: 65+ circuit patches across all 11 categories including Arp, Gated, FX & Discovered by Pulse', () => {
   assert.ok(VOLTA_PRESETS.length >= 65, `expected >= 65 VOLTA presets, got ${VOLTA_PRESETS.length}`);
-  assert.equal(VOLTA_CATEGORY_ORDER.length, 10);
+  assert.equal(VOLTA_CATEGORY_ORDER.length, 11);
   const ids = new Set<string>();
   const names = new Set<string>();
   let arpCount = 0;
@@ -139,9 +139,9 @@ test('VOLTA production preset bank: 65+ circuit patches across all 10 categories
   }
 });
 
-test('AURA & BAJO expanded banks: dedicated Arp, Gated, EDM, Hip-Hop, R&B, Cinematic & FX banks', () => {
+test('AURA & BAJO expanded banks: dedicated Arp, Gated, EDM, Hip-Hop, R&B, Cinematic, FX & Discovered by Pulse banks', () => {
   assert.ok(AURA_PRESETS.length >= 130);
-  assert.equal(AURA_CATEGORY_ORDER.length, 13);
+  assert.equal(AURA_CATEGORY_ORDER.length, 14);
   for (const p of AURA_PRESETS) {
     for (const [k, v] of Object.entries(p.params)) {
       assert.ok(Number.isFinite(Number(k)) && Number.isFinite(v), `AURA ${p.id} invalid param key/val ${k}=${v}`);
