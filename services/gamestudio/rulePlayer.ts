@@ -23,6 +23,14 @@ export interface RuleHost {
   unlockLevel?(level: string): void;
   /** Adventure template: open a named gate/door. */
   openGate?(gate: string): void;
+  /** Interactive set pieces (Stunt & Action Council) & live Story Intelligence callbacks. */
+  startSetPiece?(setPiece: string): void;
+  advanceSetPiece?(beat: string): void;
+  triggerHazard?(hazard: string): void;
+  setCameraCue?(cue: string): void;
+  slowMotion?(seconds: number): void;
+  playActionBeat?(beat: string): void;
+  recordStoryBeat?(beat: string): void;
   /** A rule fired: its id and how it reads. */
   fired?(rule: Rule, sentence: string): void;
 }
@@ -69,6 +77,9 @@ export class RulePlayer {
   private elapsed = 0;
   private last: TickState | null = null;
   private started = false;
+  private activeSetPiece = '';
+  private currentBeat = '';
+  readonly storyBeats: string[] = [];
   readonly log: { t: number; ruleId: string; sentence: string }[] = [];
 
   constructor(private rules: Rule[], private zones: Zone[], private host: RuleHost, private names?: NameLookup) {
@@ -98,7 +109,18 @@ export class RulePlayer {
   vars(): Record<string, ParamValue | undefined> {
     let enemies = 0; for (const n of this.alive.values()) enemies += n;
     let items = 0; for (const n of this.items.values()) items += n;
-    return { time: Math.round(this.elapsed), timer: this.timer ?? undefined, enemies, items, wave: this.wave, hp: this.last?.hp, score: this.last?.score };
+    return {
+      time: Math.round(this.elapsed),
+      timer: this.timer ?? undefined,
+      enemies,
+      items,
+      wave: this.wave,
+      hp: this.last?.hp,
+      score: this.last?.score,
+      ...(this.activeSetPiece ? { setPiece: this.activeSetPiece } : {}),
+      ...(this.currentBeat ? { beat: this.currentBeat } : {}),
+      storyBeats: this.storyBeats.length,
+    };
   }
 
   /** Fire every enabled rule waiting on this event whose parameters and conditions match. */
@@ -140,6 +162,33 @@ export class RulePlayer {
       case 'giveItem': h.giveItem(String(a.item ?? '')); break;
       case 'unlockLevel': h.unlockLevel?.(String(a.level ?? '')); break;
       case 'openGate': h.openGate?.(String(a.gate ?? '')); break;
+      case 'startSetPiece': {
+        this.activeSetPiece = String(a.setPiece ?? '');
+        h.startSetPiece?.(this.activeSetPiece);
+        break;
+      }
+      case 'advanceSetPiece': {
+        const beat = String(a.beat ?? '');
+        this.currentBeat = beat;
+        h.advanceSetPiece?.(beat);
+        if (beat) this.emit('setPieceBeat', { beat });
+        break;
+      }
+      case 'triggerHazard': {
+        const hazard = String(a.hazard ?? '');
+        h.triggerHazard?.(hazard);
+        if (hazard) this.emit('hazardTriggered', { hazard });
+        break;
+      }
+      case 'setCameraCue': h.setCameraCue?.(String(a.cue ?? '')); break;
+      case 'slowMotion': h.slowMotion?.(Math.max(0.2, Number(a.seconds ?? 2))); break;
+      case 'playActionBeat': h.playActionBeat?.(String(a.beat ?? '')); break;
+      case 'recordStoryBeat': {
+        const beat = String(a.beat ?? '');
+        if (beat) this.storyBeats.push(beat);
+        h.recordStoryBeat?.(beat);
+        break;
+      }
       case 'winLevel': this.end('won'); h.setTimer(null); h.win(typeof a.next === 'string' ? a.next : undefined); break;
       case 'loseLevel': this.end('lost'); h.setTimer(null); h.lose(); break;
       case 'restartFromCheckpoint': h.restartFromCheckpoint(); break;
@@ -208,6 +257,11 @@ function matches(r: Rule, args: Record<string, ParamValue | undefined>): boolean
     case 'puzzleSolved': return !w.kind || w.kind === args.kind;
     case 'talkedTo': return !w.who || w.who === args.who;
     case 'gateOpened': return !w.gate || w.gate === args.gate;
+    case 'setPieceBeat': return !w.beat || w.beat === args.beat;
+    case 'parryClash': return !w.who || w.who === args.who;
+    case 'qteOutcome': return (!w.beat || w.beat === args.beat) && (!w.outcome || w.outcome === args.outcome);
+    case 'hazardTriggered': return !w.hazard || w.hazard === args.hazard;
+    case 'storyChoice': return !w.choice || w.choice === args.choice;
     default: return true;
   }
 }

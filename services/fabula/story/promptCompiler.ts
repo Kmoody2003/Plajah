@@ -21,6 +21,23 @@ import {
   characterStateClause, continuityNegatives, environmentStateClause, type ShotContinuity,
 } from './continuityLedger';
 
+export interface ActionPromptDirection {
+  /** Narrative phase inside the action sequence (setup, escalation, reversal, climax, aftermath). */
+  beatPhase?: string;
+  /** Concrete physical stunt choreography and weight transfer. */
+  physicalMove: string;
+  /** Screen-space direction of travel / momentum vector (e.g. "drives left-to-right across frame"). */
+  kineticVector?: string;
+  /** Timing & impact feel (e.g. "beat of anticipation, explosive collision, recoil hold"). */
+  impactTiming?: string;
+  /** Camera rig, lens, and tracking movement tuned for kinetic readability. */
+  cameraRig?: string;
+  /** The emotional or character truth carried underneath the movement. */
+  characterSubtext?: string;
+  /** Practical lighting / debris / VFX energy cue. */
+  vfxCue?: string;
+}
+
 export interface ShotDirection {
   performance?: PerformanceBeat[];
   continuity?: ShotContinuity;
@@ -29,6 +46,9 @@ export interface ShotDirection {
   /** Where each character sits in THIS camera's frame, from the staging plan. When present it replaces
    *  the ledger's scene-level sides, which are only true for the master. */
   blocking?: string;
+  /** Stunt & Action Design Council direction: physical choreography, momentum vector, impact timing,
+   *  camera rig, and character subtext under movement. */
+  actionChoreography?: ActionPromptDirection;
   /** What the previous take of this shot got wrong, from review (reviewTake.ts). Stated first and
    *  never trimmed — a retry that drops its corrections is just the same mistake again. */
   corrections?: string[];
@@ -71,7 +91,10 @@ export function dialectFor(connector: Connector): Dialect {
 export const DEFAULT_BOARD_STYLE =
   'storyboard frame, loose graphite and grey marker, clear silhouettes and staging, arrows for camera and character movement, no photographic detail';
 
-interface Section { id: 'performance' | 'continuity' | 'hold' | 'dialogue' | 'board' | 'guard' | 'blocking' | 'corrections'; text: string; /** lower = kept longer */ priority: number }
+export const ACTION_BOARD_STYLE =
+  'action storyboard panel, bold ink silhouettes and warm grey marker wash, crisp directional red-and-blue motion arrows for strike vectors and camera tracking, dynamic perspective grid, high-readability stunt poses, no photographic detail';
+
+interface Section { id: 'performance' | 'continuity' | 'hold' | 'dialogue' | 'board' | 'guard' | 'blocking' | 'corrections' | 'action'; text: string; /** lower = kept longer */ priority: number }
 
 /** The drift guards as something to DO, for models with no negative-prompt field. A negative phrase
  *  dropped into a positive prompt tends to summon the thing it names, so these are restated. */
@@ -114,6 +137,21 @@ function continuitySection(c: ShotContinuity, d: Dialect, hasBlocking = false): 
   return d.form === 'tags' ? all.join(', ') : `Continuity: ${all.join('. ')}.`;
 }
 
+function actionSection(a: ActionPromptDirection, d: Dialect, medium: 'image' | 'video'): string {
+  const bits = [
+    a.physicalMove,
+    a.kineticVector && (medium === 'video' ? `trajectory: ${a.kineticVector}` : a.kineticVector),
+    medium === 'video' && a.impactTiming ? `timing: ${a.impactTiming}` : '',
+    a.cameraRig && `camera: ${a.cameraRig}`,
+    a.characterSubtext && `subtext: ${a.characterSubtext}`,
+    a.vfxCue && a.vfxCue,
+  ].filter(Boolean);
+  if (!bits.length) return '';
+  if (d.form === 'tags') return bits.join(', ');
+  if (d.form === 'terse') return `Action — ${bits.slice(0, 4).join('; ')}.`;
+  return `Action choreography${a.beatPhase ? ` (${a.beatPhase})` : ''}: ${bits.join('. ')}.`;
+}
+
 /** Write a shot's direction into `prompt` for `connector`. `usedRefs` are the reference images this
  *  model is actually taking (see refsForConnector) — a first frame changes what needs saying. With no
  *  direction on the spec the prompt comes back untouched. */
@@ -149,6 +187,10 @@ export function applyDirection(prompt: string, spec: ShotSpec, connector: Connec
   if (dir.performance?.length) {
     const text = performanceSection(dir.performance, d, medium);
     if (text) sections.push({ id: 'performance', text, priority: 3 });
+  }
+  if (dir.actionChoreography?.physicalMove) {
+    const text = actionSection(dir.actionChoreography, d, medium);
+    if (text) sections.push({ id: 'action', text, priority: 2 });
   }
   if (dir.dialogue?.line && medium === 'video') {
     if (d.nativeAudio) sections.push({ id: 'dialogue', priority: 2, text: `${dir.dialogue.speaker} says: "${dir.dialogue.line}"` });

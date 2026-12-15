@@ -185,3 +185,47 @@ export function normalizeCritique(raw: any): Critique {
     })),
   };
 }
+
+// ── active story discovery & co-crafting (along the way, not just analysis) ─────
+
+export interface StoryDiscoveryThreadItem {
+  id: string;
+  kind: 'character_layer' | 'mystery_hook' | 'action_payoff' | 'world_echo' | 'twist_seed';
+  title: string;
+  prompt: string;
+  payoff: string;
+  sceneId?: string;
+}
+
+export interface FabulaStoryDiscovery {
+  northStar: string;
+  threads: StoryDiscoveryThreadItem[];
+  nextQuestions: string[];
+}
+
+export function discoverStoryTask(prod: any, coverage?: CoverageMap, creatorAsk?: string): BrainTask {
+  return {
+    system: `${VOICE}\n\nTASK: Help the filmmaker DISCOVER and CRAFT deeper layers of the story as they build — do not only critique what exists. Find hidden character contradictions, visual motifs waiting to pay off, scenes that would hit twice as hard as character-driven action/stunt sequences, and organic story twists that grow out of the existing material.\n\n${JSON_ONLY}\nSchema:\n{"northStar":"1-2 sentences capturing the deeper story trying to emerge","threads":[{"kind":"character_layer|mystery_hook|action_payoff|world_echo|twist_seed","title":"short","prompt":"creative discovery question or beat idea, under 32 words","payoff":"what depth this adds to character/story, under 26 words","sceneId":"scene id or empty"}],"nextQuestions":["3 sharp story-craft questions for the creator"]}\n4-6 threads.`,
+    user: `${digestProduction(prod, coverage)}${creatorAsk ? `\n\nCREATOR DIRECTION: ${clip(creatorAsk, 400)}` : ''}`,
+  };
+}
+
+export function normalizeFabulaDiscovery(raw: any): FabulaStoryDiscovery {
+  const kinds = ['character_layer', 'mystery_hook', 'action_payoff', 'world_echo', 'twist_seed'];
+  const now = Date.now().toString(36);
+  return {
+    northStar: str(raw?.northStar),
+    threads: arr(raw?.threads)
+      .filter((t) => str(t?.title) && str(t?.prompt))
+      .slice(0, 8)
+      .map((t, i) => ({
+        id: `fth_${now}_${i + 1}`,
+        kind: (kinds.includes(t.kind) ? t.kind : 'character_layer') as StoryDiscoveryThreadItem['kind'],
+        title: str(t.title),
+        prompt: str(t.prompt),
+        payoff: str(t.payoff),
+        sceneId: str(t.sceneId) || undefined,
+      })),
+    nextQuestions: arr(raw?.nextQuestions).map(str).filter(Boolean).slice(0, 5),
+  };
+}

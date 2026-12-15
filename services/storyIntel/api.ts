@@ -5,6 +5,13 @@ import { auth } from '../firebase';
 import type { WorldFiling } from '../reello/intel/types';
 import type { FindingEdits, StoryIntelRules } from './findings';
 import type { IntelSourceView, SourceKind } from './sources';
+import type {
+  BeatDevelopmentResult,
+  BeatDevelopmentTarget,
+  CrossMediumAdaptationResult,
+  StoryCraftContext,
+  StoryDiscoveryResult,
+} from './storyCraft';
 
 const base = () => ((import.meta as any).env?.VITE_APP_URL ?? window.location.origin) + '/api/story-intel';
 
@@ -32,8 +39,16 @@ export const skipInSource = (kind: SourceKind, id: string, keys: string[], undo 
 export const getRules = () => call<{ rules: StoryIntelRules }>('/rules').then(r => r.rules);
 export const saveRules = (rules: StoryIntelRules) => call<{ rules: StoryIntelRules; applied: number }>('/rules', { method: 'PUT', body: JSON.stringify(rules) });
 
+export const craftDiscover = (context: StoryCraftContext, offline = false) =>
+  call<{ discovery: StoryDiscoveryResult; mode: string }>('/craft', { method: 'POST', body: JSON.stringify({ mode: 'discover', context, offline }) });
+export const craftDevelop = (context: StoryCraftContext, target: BeatDevelopmentTarget, offline = false) =>
+  call<{ development: BeatDevelopmentResult; mode: string }>('/craft', { method: 'POST', body: JSON.stringify({ mode: 'develop', context, target, offline }) });
+export const craftCrossMedium = (context: StoryCraftContext, focusBeat?: string, offline = false) =>
+  call<{ adaptation: CrossMediumAdaptationResult; mode: string }>('/craft', { method: 'POST', body: JSON.stringify({ mode: 'cross-medium', context, focusBeat, offline }) });
+
 /** Ask for a fresh reading. What's already in a World stays (filing records survive a re-run). */
 export async function readAgain(kind: SourceKind, id: string, videoOptions?: unknown) {
+  if (kind === 'game') return { ok: true, note: 'Game stories update live inside Plajah Game Studio.' };
   const u = auth.currentUser;
   if (!u) throw new Error('Sign in first.');
   const origin = (import.meta as any).env?.VITE_APP_URL ?? window.location.origin;

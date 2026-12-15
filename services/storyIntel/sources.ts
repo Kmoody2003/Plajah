@@ -2,13 +2,15 @@
 //   video — a Reello upload (reelloIntel/{videoId})
 //   film  — a movie or series read by the film pipeline (taleoAnalysis/{albumId}, report in Storage)
 //   album — music read by Chora's music intelligence (musicIntel/{albumId})
+//   game  — a Plajah Game Story & interactive campaign (gameStoryIntel/{gameId})
 // Pure: the API (routes/storyIntelSources.ts) loads the docs and calls these.
 
 import type { ReelloIntelJob, WorldFiling } from '../reello/intel/types';
+import { allLevels, type GameStory } from '../gamestudio/story/schema';
 import { findingsFromJob, type Finding } from './findings';
 
-export type SourceKind = 'video' | 'film' | 'album';
-export const SOURCE_KINDS: SourceKind[] = ['video', 'film', 'album'];
+export type SourceKind = 'video' | 'film' | 'album' | 'game';
+export const SOURCE_KINDS: SourceKind[] = ['video', 'film', 'album', 'game'];
 
 export interface IntelSourceView {
   kind: SourceKind;
@@ -193,6 +195,144 @@ export function albumFindings(album: Record<string, any>, job: Record<string, an
     key: 'asset:album', kind: 'asset', title, summary: 'The album', why: 'Add the album to the World so it shows with the World\'s content.',
     moments: [], confidence: 'high', assetId: ctx.albumId, assetCollection: 'albums', stillUrl: album.coverImage || undefined,
   });
+  return out;
+}
+
+// ── Games ─────────────────────────────────────────────────────────────────────
+
+const GAME_ROLE_WORD: Record<string, string> = {
+  hero: 'Protagonist', ally: 'Ally', rival: 'Rival', enemy: 'Enemy', boss: 'Boss', npc: 'Supporting',
+};
+
+/**
+ * Turns a Plajah Game Story (cast, places, items, chapters/levels, themes, character arcs,
+ * co-created story threads, and Stunt & Action Council set pieces) into Story Intelligence
+ * findings that live beside videos, films, and albums and file cleanly into Plajah Worlds.
+ */
+export function gameFindings(story: GameStory, ctx: { gameId: string; year?: number; thumbUrl?: string }): Finding[] {
+  if (!story || !story.title) return [];
+  const out: Finding[] = [];
+  const levels = allLevels(story);
+  const year = ctx.year || new Date(story.updatedAt || story.createdAt || Date.now()).getFullYear();
+  const arcByCast = new Map((story.characterArcs || []).map(a => [a.castId, a]));
+
+  const charKey = new Map<string, string>();
+  for (const c of story.cast || []) {
+    if (!c?.name) continue;
+    const key = `person:g-${slug(c.id || c.name)}`;
+    charKey.set(c.id, key);
+    const arc = arcByCast.get(c.id);
+    const appearances = levels.filter(l => l.cast.some(lc => lc.castId === c.id) || (c.role === 'hero'));
+    const summaryParts = [
+      c.blurb,
+      arc?.want && `Wants: ${arc.want}`,
+      arc?.fear && `Fears: ${arc.fear}`,
+      arc?.arc && `Arc: ${arc.arc}`,
+    ].filter(Boolean);
+    out.push({
+      key,
+      kind: 'character',
+      title: String(c.name).slice(0, 120),
+      summary: (summaryParts.join(' · ') || `${GAME_ROLE_WORD[c.role] || 'Character'} in ${story.title}`).slice(0, 1200),
+      why: `${GAME_ROLE_WORD[c.role] || 'Character'} in the game${appearances.length ? `, across ${appearances.length} level${appearances.length === 1 ? '' : 's'}` : ''}.`,
+      moments: appearances.slice(0, 10).map((l, i) => ({ tSec: i * 60, text: `${l.title} (${l.beat})` })),
+      confidence: c.role === 'hero' || c.role === 'boss' || c.role === 'ally' || c.role === 'rival' ? 'high' : 'medium',
+      role: GAME_ROLE_WORD[c.role] || 'Character',
+    });
+  }
+
+  for (const p of story.places || []) {
+    if (!p?.name) continue;
+    const inLevels = levels.filter(l => l.place === p.id);
+    out.push({
+      key: `lore:gplace-${slug(p.id || p.name)}`,
+      kind: 'lore',
+      title: String(p.name).slice(0, 120),
+      summary: [p.blurb, p.mood && `Mood: ${p.mood}`].filter(Boolean).join(' · ').slice(0, 1200) || `Playable location in ${story.title}`,
+      why: `Game location${inLevels.length ? `, featured in ${inLevels.length} level${inLevels.length === 1 ? '' : 's'}` : ''}.`,
+      moments: inLevels.slice(0, 8).map((l, i) => ({ tSec: i * 60, text: l.title })),
+      confidence: 'high',
+      loreType: 'LOCATION',
+    });
+  }
+
+  for (const it of story.items || []) {
+    if (!it?.name) continue;
+    out.push({
+      key: `lore:gitem-${slug(it.id || it.name)}`,
+      kind: 'lore',
+      title: String(it.name).slice(0, 120),
+      summary: String(it.blurb || `Key item in ${story.title}`).slice(0, 1200),
+      why: 'Key playable item or story relic in the game.',
+      moments: [],
+      confidence: 'high',
+      loreType: 'ITEM',
+    });
+  }
+
+  for (const t of (story.themes || []).slice(0, 6)) {
+    out.push({
+      key: `lore:gtheme-${slug(t)}`,
+      kind: 'lore',
+      title: String(t).slice(0, 100),
+      summary: `Thematic thread woven through ${story.title}.`,
+      why: 'Core theme crafted with Story Intelligence.',
+      moments: [],
+      confidence: 'medium',
+      loreType: 'BACKSTORY',
+    });
+  }
+
+  for (const sp of (story.actionSetPieces || []).slice(0, 10)) {
+    out.push({
+      key: `lore:gaction-${slug(sp.id || sp.title)}`,
+      kind: 'lore',
+      title: `Set Piece: ${sp.title}`.slice(0, 120),
+      summary: `${sp.storyFleshOut.dramaticQuestion} ${sp.storyFleshOut.thematicLayer}`.slice(0, 1200),
+      why: `Choreographed by the Stunt & Action Council (${sp.beats.length} beats).`,
+      moments: sp.beats.map((b, i) => ({ tSec: i * 10, text: `${b.slug} · ${b.title}` })),
+      confidence: 'high',
+      loreType: 'EVENT',
+    });
+  }
+
+  let order = 0;
+  for (const ch of story.chapters || []) {
+    order++;
+    const summary = ch.levels.map(l => `${l.title} (${l.beat})`).join(' → ');
+    out.push({
+      key: `chapter:${order}`,
+      kind: 'timeline',
+      title: `Act ${ch.act}: ${ch.title}`.slice(0, 160),
+      summary: summary.slice(0, 1200) || `Act ${ch.act} of ${story.title}.`,
+      why: `${ch.levels.length} playable level${ch.levels.length === 1 ? '' : 's'} in the campaign.`,
+      moments: [{ tSec: (order - 1) * 300, text: ch.title }],
+      confidence: 'high',
+      year,
+      stillUrl: ctx.thumbUrl,
+    });
+  }
+
+  const keyCast = (story.cast || []).filter(c => c.role === 'hero' || c.role === 'boss' || c.role === 'ally' || c.role === 'rival');
+  const hero = keyCast.find(c => c.role === 'hero');
+  if (hero && charKey.has(hero.id)) {
+    for (const other of keyCast.filter(c => c.id !== hero.id).slice(0, 8)) {
+      const ka = charKey.get(hero.id)!, kb = charKey.get(other.id)!;
+      const relType = other.role === 'boss' || other.role === 'rival' ? 'RIVAL' : 'PARTNER';
+      out.push({
+        key: `rel:game~${ka.slice(9, 48)}~${kb.slice(9, 48)}`,
+        kind: 'relation',
+        title: `${hero.name} and ${other.name}`,
+        summary: relType === 'RIVAL' ? 'Rivals' : 'Partners',
+        why: `Connected through ${story.title}’s campaign arcs.`,
+        moments: [],
+        confidence: 'high',
+        ends: [ka, kb],
+        relationshipType: relType,
+      });
+    }
+  }
+
   return out;
 }
 

@@ -15,6 +15,7 @@ export const RULE_STARTERS: { id: string; label: string; make: () => Omit<Rule, 
   { id: 'intro-text', label: 'Show a message when the level starts', make: () => ({ enabled: true, when: { event: 'levelStart' }, if: [], do: [{ action: 'showText', text: 'Hold the shrine!' }] }) },
   { id: 'wave', label: 'Send a wave when a wave is cleared', make: () => ({ enabled: true, when: { event: 'waveCleared', wave: 1 }, if: [], do: [{ action: 'spawnWave', count: 6 }] }) },
   { id: 'boss', label: 'Bring in a boss', make: () => ({ enabled: true, when: { event: 'waveCleared', wave: 3 }, if: [], do: [{ action: 'spawnBoss' }] }) },
+  { id: 'setpiece-clash', label: 'Trigger slow-mo & story beat on clash', make: () => ({ enabled: true, when: { event: 'parryClash' }, if: [], do: [{ action: 'slowMotion', seconds: 2 }, { action: 'recordStoryBeat', beat: 'Mid-fight turn' }] }) },
   { id: 'blank', label: 'Start from scratch', make: () => ({ enabled: true, when: { event: 'levelStart' }, if: [], do: [{ action: 'showText', text: '' }] }) },
 ];
 

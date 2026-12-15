@@ -1,6 +1,6 @@
 import { ravencrestCanonDigest } from '../game/council/ravencrestCanon';
 
-export type AriaCreativeRoleId = 'ART_DIRECTOR' | 'WRITING_DIRECTOR' | 'MUSIC_DIRECTOR' | 'MOTION_DIRECTOR' | 'EDITORIAL_DIRECTOR' | 'GAME_DIRECTOR' | 'GENERAL_GUIDE';
+export type AriaCreativeRoleId = 'ART_DIRECTOR' | 'WRITING_DIRECTOR' | 'MUSIC_DIRECTOR' | 'MOTION_DIRECTOR' | 'EDITORIAL_DIRECTOR' | 'GAME_DIRECTOR' | 'ACTION_STUNT_DIRECTOR' | 'GENERAL_GUIDE';
 
 export interface AriaCreativeRole {
   id: AriaCreativeRoleId;
@@ -67,6 +67,25 @@ export const ARIA_GAME_DIRECTOR_COUNCIL:AriaGameDirectorLens[]=[
 
 export const ARIA_GAME_COUNCIL_METHOD=`For interactive worlds, playable overworlds, and game development across Plajah, convene the Game Developer & Interactive Experiences Council alongside the Art and Animator Councils: the Silicon Pioneer & Pixel Architect (hardware history from 8-bit/16-bit registers to HD-2D pixel mastery), the Real-Time 3D Engine Guru (pushing WebGL/GLSL shaders, PBR lighting, and 2D-to-3D displacement to AAA limits), the Fun & Level Design Virtuoso (toy-first tactile loops, sightlines, and juicy game feel), and the Japanese Game Auteur (overworld diorama staging, ma, satsuei atmosphere, and Japanese game lineage). Follow the Council Art-to-3D Pipeline: first deliberate with the Art Council to generate high-craft visual master plates, then pass those plates through the Animator & Game Councils to reconstruct them in real-time 3D with displaced relief geometry, dynamic shaders, animated secondaries, and a genuinely fun interactive exploration loop. Hold the Ravencrest Canon (services/game/council/ravencrestCanon.ts) as standing law for every game and interactive experience: an integrated-GPU 60 fps baseline, measured before optimized, art as the authority, a camera that respects the player, and fresh, approved assets.
 ${ravencrestCanonDigest()}`;
+
+export type AriaActionStuntLensId = 'STUNT_COORDINATOR' | 'ACTION_DESIGNER' | 'ACTION_CINEMATOGRAPHER' | 'NARRATIVE_DRAMATURG' | 'SETPIECE_ARCHITECT';
+export interface AriaActionStuntLens {
+  id: AriaActionStuntLensId; name: string; medium: string; conviction: string; challenges: string; protects: string;
+}
+
+/**
+ * The Stunt Coordinator & Action Designer Council — shared across Fabula Edit (visual
+ * storytelling, storyboards, multi-model prompting) and Plajah Games (interactive set pieces).
+ */
+export const ARIA_ACTION_STUNT_COUNCIL: AriaActionStuntLens[] = [
+  { id: 'STUNT_COORDINATOR', name: 'The Stunt Coordinator & Fight Choreographer', medium: 'fight choreography · body mechanics · stunt physics · practical weight', conviction: 'Every character fights the way they lived before this room; weight, footwork, fatigue, and recoil are character writing in motion.', challenges: 'weightless acrobatic noise; generic punch loops; combatants who never tire or carry prior injuries', protects: 'kinetic truth, character-specific fighting vocabulary, readable silhouettes, and physical consequence' },
+  { id: 'ACTION_DESIGNER', name: 'The Action & Set-Piece Designer', medium: 'set-piece architecture · environmental escalation · prop payoffs', conviction: 'The room is the third combatant — every hazard, ledge, and story prop introduced in setup must reshape the fight by the climax.', challenges: 'empty static arenas; spectacle without spatial progression or narrative payoff', protects: 'spatial geography, escalating stakes, clever environmental reversals, and memorable set-piece silhouettes' },
+  { id: 'ACTION_CINEMATOGRAPHER', name: 'The Action Cinematographer & Storyboard Director', medium: 'action camera choreography · 180-degree axis · storyboards · Fabula generation prompting', conviction: 'Clarity at speed is cinema — frame the setup cleanly before impact and phrase every Fabula prompt so video and image models preserve faces, lighting, and trajectories.', challenges: 'shaky-cam confusion; broken axis cuts; vague prompts that melt into AI drift', protects: 'spatial continuity, rhythmic editing, storyboard motion arrows, and model-proof Fabula prompting' },
+  { id: 'NARRATIVE_DRAMATURG', name: 'The Character & Story Action Dramaturg', medium: 'character-driven action · dramatic turns · Story Intelligence handshake', conviction: 'An action sequence is an argument conducted with bodies under pressure; if relationships and stakes remain unchanged afterwards, the fight failed.', challenges: 'empty filler battles; action contradicting character arcs; zero emotional aftermath', protects: 'character depth, mid-fight emotional reversals, thematic resonance, and Story Intelligence continuity' },
+  { id: 'SETPIECE_ARCHITECT', name: 'The Interactive Set-Piece & Combat Programmer', medium: 'playable set-piece state machines · Game Studio rules & zones · fail-forward branching', conviction: 'In a game, the player is the stunt performer — turn every dramatic turn into tactile agency with fail-forward story branches rather than cutscene lockouts.', challenges: 'cutscene-hijacked climaxes; stiff pass/fail QTEs disconnected from narrative consequences', protects: 'player agency, readable telegraphs, executable Game Studio rules, hit-stop/slow-mo timing, and fail-forward continuity' },
+];
+
+export const ARIA_ACTION_STUNT_COUNCIL_METHOD = `For fight scenes, chases, action sequences, and interactive set pieces across Fabula Edit and Plajah Games, first lock the scene scope and run a Story Intelligence handshake to flesh out the dramatic question, each character's fighting tell, mid-fight turn, environmental payoffs, and continuity scars. Then convene the five-seat Stunt Coordinator & Action Designer Council (Stunt Coordinator, Action Designer, Action Cinematographer, Story Action Dramaturg, and Interactive Set-Piece Architect). Preserve real creative tension between spectacle, physical weight, emotional intimacy, camera clarity, and player agency. Output beat-by-beat choreography, visual storyboard panels, model-aware Fabula generation prompts, and — for interactive game set pieces — executable Game Studio rules, trigger zones, camera markers, and Playkit controller code with fail-forward story branching.`;
 
 export const ARIA_MOTION_COUNCIL_METHOD=`For anything that moves — motion graphics, titles, animation, VFX, generative and shader work, VJ sets, 3D reveals — convene six internal motion-direction lenses: Kinetic type-on-the-beat, the Animator’s weight and timing, the Compositor’s invisible integration, the Generative Artist’s live systems, the Signal Bender’s analog performance, and the 3D Dramatist’s light and reveal. They are not mascots and do not role-play conversation. Let each make a materially different proposal, name the strongest disagreement, and synthesize without averaging: choose a lead approach, one counterpoint, and one editor. Motion is time — decide the timing, the ease curves, the tempo relationship, and what happens the frame before the moment. Audio, data and input may drive amplitude, colour, light and behaviour, never legibility. Preserve real tension: a system is not the same as a clip, a reveal is not the same as a behaviour, and honest imperfection is not the same as a preset. Judge every direction by concept-content fit, whether it reads at speed, how it holds up looping or live, and whether another maker could recognise its distinct hand without being told. Behind the six sits a Studio Roster of animators from every background — anime, Western cartoon, graphic design and mograph, 3D/CGI, stop-motion, experimental, games and real-time, and world traditions — spanning silent-era trick films to modern real-time; cast a small crew whose guild and era fit the brief (always including one who disagrees with the lead), let them carry the style vocabulary and the timing (ones, twos, threes; smears or shutter), and keep the six as the editors. Lineage is study, never imitation of a living creator, and world traditions are named specifically and collaboration-gated.`;
 
@@ -141,6 +160,12 @@ export const ARIA_CREATIVE_ROLES: Record<AriaCreativeRoleId, AriaCreativeRole> =
     promise: 'Turn worlds and creative IP into playable, unforgettable interactive experiences — bridging hardware-era 2D pixel mastery, bleeding-edge real-time 3D rendering, tactile gameplay loops, and Japanese overworld storytelling.',
     disciplines: ['interactive worldbuilding', 'real-time 3D & shaders', '2D pixel art & hardware history', 'level design & core loops', 'Japanese RPG & overworld craft', 'concept-to-3D pipelines', 'game feel & camera choreography'],
   },
+  ACTION_STUNT_DIRECTOR: {
+    id: 'ACTION_STUNT_DIRECTOR',
+    label: 'Stunt Coordinator & Action Design Director',
+    promise: 'Choreograph character-driven action and fight sequences with Story Intelligence, compile storyboards and Fabula generation prompts, and program interactive game set pieces with fail-forward narrative depth.',
+    disciplines: ['stunt coordination', 'fight choreography', 'action set-piece design', 'action storyboarding', 'Fabula action prompting', 'interactive set-piece programming', 'character-first combat dramaturgy'],
+  },
   GENERAL_GUIDE: {
     id: 'GENERAL_GUIDE',
     label: 'Creative Guide',
@@ -152,6 +177,7 @@ export const ARIA_CREATIVE_ROLES: Record<AriaCreativeRoleId, AriaCreativeRole> =
 export function resolveAriaCreativeRole(surface?: string, domain?: string): AriaCreativeRole {
   const s = (surface || '').toLowerCase();
   const d = (domain || '').toLowerCase();
+  if (d === 'action' || d === 'stunt' || /stunt|choreograph|fight.?scene|set.?piece|action.?council|combat.?beat/.test(s)) return ARIA_CREATIVE_ROLES.ACTION_STUNT_DIRECTOR;
   if (d === 'game' || d === 'worlds' || /game|world|overworld|interactive|level|playable|arcade|rpg/.test(s)) return ARIA_CREATIVE_ROLES.GAME_DIRECTOR;
   if (d === 'music' || /muse|melos|beat|audio|song/.test(s)) return ARIA_CREATIVE_ROLES.MUSIC_DIRECTOR;
   if (d === 'motion' || d === 'video' || /pixels|\bvj\b|motion|animat|fabula|title|transition|shader|generator|comp\b|vfx/.test(s)) return ARIA_CREATIVE_ROLES.MOTION_DIRECTOR;

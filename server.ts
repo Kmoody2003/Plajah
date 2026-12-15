@@ -199,6 +199,7 @@ import { createMusicIntelRouter } from './routes/musicIntel';
 import { createReelloIntelRouter, sweepWaiting as reelloIntelSweep } from './routes/reelloIntel';
 import { createStoryIntelRouter } from './routes/storyIntelSources';
 import { createGameStoryRouter } from './routes/gameStory';
+import { createActionCouncilRouter } from './routes/actionCouncil';
 import { createGameStudioJobsRouter, createGameStudioLibraryRouter, createGameStudioForgeRouter } from './routes/gamestudioJobs';
 import { reelloOrgChannelsRouter } from './routes/reelloOrgChannels';
 import { createOrgMediaRouter } from './routes/orgMedia';
@@ -11175,8 +11176,10 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   // Department channels: an org's departments get their own Reello channels once they post (routes/reelloOrgChannels.ts).
   app.use('/api/reello/org-channels', apiLimiter, express.json({ limit: '8kb' }), reelloOrgChannelsRouter);
   app.use('/api/reello', apiLimiter, express.json({ limit: '64kb' }), createReelloIntelRouter());
-  // Story Intelligence → Worlds (Tela workspace, Lorea shelf): videos, films and albums.
-  app.use('/api/story-intel', apiLimiter, express.json({ limit: '64kb' }), createStoryIntelRouter());
+  // Story Intelligence → Worlds (Tela workspace, Lorea shelf): videos, films, albums, games + co-crafting.
+  app.use('/api/story-intel', apiLimiter, express.json({ limit: '128kb' }), createStoryIntelRouter());
+  // Stunt Coordinator & Action Designer Council (Fabula Edit + Plajah Games / Interactive Set Pieces).
+  app.use('/api/action-council', apiLimiter, express.json({ limit: '128kb' }), createActionCouncilRouter());
   // Plajah Game Studio is admin-only while it's readied (memory game_studio_suite_direction). The access
   // check answers anyone signed in, so the client can show "Coming soon" instead of an error; every other
   // Game Studio route needs a verified platform admin.

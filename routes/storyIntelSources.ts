@@ -12,18 +12,32 @@
 
 import { Router, Request } from 'express';
 import { fsGet, fsPatch, fsSet, fsQuery, fsList, verifyIdToken, getAccessToken } from '../services/firebaseAdminRest';
+import { geminiConfigured, geminiGenerate, laneModel } from '../services/ai/geminiLane';
 import type { ReelloIntelJob, WorldFiling } from '../services/reello/intel/types';
+import type { GameStory } from '../services/gamestudio/story/schema';
 import { FINDING_KEY_RE, autoFileKeys, sanitizeRules, type FindingEdits } from '../services/storyIntel/findings';
 import { fileInto, matchesFor, ownWorld, skipIn, type FilingSource } from '../services/storyIntel/fileServer';
 import {
-  SOURCE_KINDS, albumFindings, filmFindings, videoSource, workingAlbum, workingFilm,
+  SOURCE_KINDS, albumFindings, filmFindings, gameFindings, videoSource, workingAlbum, workingFilm,
   type IntelSourceView, type SourceKind,
 } from '../services/storyIntel/sources';
+import {
+  crossMediumAdaptTask,
+  deterministicBeatDevelopment,
+  deterministicCrossMediumAdaptation,
+  deterministicStoryDiscovery,
+  developStoryBeatTask,
+  discoverStoryLayersTask,
+  normalizeBeatDevelopment,
+  normalizeCrossMediumAdaptation,
+  normalizeStoryDiscovery,
+  type StoryCraftContext,
+} from '../services/storyIntel/storyCraft';
 
 const RULES = 'storyIntelRules';
 const ID_RE = /^[\w-]{1,128}$/;
 const BUCKET = process.env.FIREBASE_STORAGE_BUCKET || 'gen-lang-client-0665118474.firebasestorage.app';
-const DOC: Record<SourceKind, string> = { video: 'reelloIntel', film: 'taleoAnalysis', album: 'musicIntel' };
+const DOC: Record<SourceKind, string> = { video: 'reelloIntel', film: 'taleoAnalysis', album: 'musicIntel', game: 'gameStoryIntel' };
 
 export interface StoryIntelStore {
   get(path: string): Promise<Record<string, any> | null>;
@@ -38,6 +52,7 @@ export interface StoryIntelStore {
 export interface StoryIntelDeps {
   store?: StoryIntelStore;
   callerUid?(req: Request): Promise<string | null>;
+  generate?(system: string, user: string): Promise<string>;
   now?(): number;
 }
 
@@ -75,6 +90,18 @@ export async function loadSource(store: StoryIntelStore, kind: SourceKind, id: s
   if (kind === 'video') {
     const video = await store.get(`videos/${id}`);
     return videoSource({ ...(doc as ReelloIntelJob), videoId: id }, video);
+  }
+  if (kind === 'game') {
+    const story = (doc.story || doc) as GameStory;
+    const title = String(doc.title || story?.title || 'Untitled game');
+    const ready = doc.status === 'READY' || Boolean(story?.chapters?.length);
+    return {
+      kind, id, title, error: doc.error, updatedAt: Number(doc.updatedAt || story?.updatedAt || 0),
+      filing: (doc.worldFiling || {}) as Record<string, WorldFiling>,
+      thumbUrl: doc.thumbUrl || undefined,
+      status: ready ? 'READY' : doc.status === 'WORKING' ? 'WORKING' : 'FAILED',
+      findings: ready && story?.chapters?.length ? gameFindings(story, { gameId: id, thumbUrl: doc.thumbUrl }) : [],
+    };
   }
   const album = (await store.get(`albums/${id}`)) || {};
   const title = String(album.title || (kind === 'film' ? 'Untitled film' : 'Untitled album'));
@@ -216,6 +243,66 @@ export function createStoryIntelRouter(deps: StoryIntelDeps = {}): Router {
     const filing = skipIn(v.filing, keys, req.body?.undo === true, now());
     await store.patch(`${DOC[kind]}/${v.id}`, { worldFiling: filing });
     res.json({ worldFiling: filing });
+  });
+
+  // Cross-medium Story Intelligence co-crafting: discover, develop, and bridge stories across Games, Fabula, Comics, and Worlds.
+  r.post('/craft', async (req, res) => {
+    const uid = await caller(req);
+    if (!uid) return res.status(401).json({ error: 'Sign in required.' });
+    const mode = String(req.body?.mode || 'discover');
+    const rawCtx = req.body?.context as Partial<StoryCraftContext> | undefined;
+    if (!rawCtx || !String(rawCtx.title || '').trim()) return res.status(400).json({ error: 'Provide story context with a title.' });
+    const ctx: StoryCraftContext = {
+      medium: (['game', 'fabula', 'comic', 'world', 'script', 'hybrid'].includes(String(rawCtx.medium)) ? rawCtx.medium : 'hybrid') as StoryCraftContext['medium'],
+      title: String(rawCtx.title).slice(0, 160),
+      logline: rawCtx.logline ? String(rawCtx.logline).slice(0, 500) : undefined,
+      premise: rawCtx.premise ? String(rawCtx.premise).slice(0, 2000) : undefined,
+      themes: Array.isArray(rawCtx.themes) ? rawCtx.themes.slice(0, 8).map(x => String(x).slice(0, 120)) : [],
+      characters: Array.isArray(rawCtx.characters) ? rawCtx.characters.slice(0, 16) : [],
+      places: Array.isArray(rawCtx.places) ? rawCtx.places.slice(0, 16) : [],
+      items: Array.isArray(rawCtx.items) ? rawCtx.items.slice(0, 16) : [],
+      beats: Array.isArray(rawCtx.beats) ? rawCtx.beats.slice(0, 30) : [],
+      existingThreads: Array.isArray(rawCtx.existingThreads) ? rawCtx.existingThreads.slice(0, 20) : [],
+      creatorAsk: rawCtx.creatorAsk ? String(rawCtx.creatorAsk).slice(0, 500) : undefined,
+    };
+    const runAi = async (system: string, user: string) => {
+      if (deps.generate) return deps.generate(system, user);
+      return (await geminiGenerate({ model: laneModel('STORY_CRAFT_MODEL'), system, contents: user, json: true, maxTokens: 5000, temperature: 0.5, timeoutMs: 90_000 })).text;
+    };
+    const canAi = req.body?.offline !== true && Boolean(deps.generate || geminiConfigured());
+    const parse = (t: string) => {
+      const c = t.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const m = c.match(/\{[\s\S]*\}/);
+      return JSON.parse(m ? m[0] : c);
+    };
+
+    if (mode === 'develop') {
+      const target = req.body?.target || { beatId: ctx.beats[0]?.id || 'beat-1', title: ctx.beats[0]?.title || ctx.title, currentStory: ctx.beats[0]?.summary || ctx.premise || '' };
+      if (!canAi) return res.json({ development: deterministicBeatDevelopment(ctx, target), mode: 'deterministic' });
+      try {
+        const task = developStoryBeatTask(ctx, target);
+        return res.json({ development: normalizeBeatDevelopment(parse(await runAi(task.system, task.user)), ctx, target), mode: 'ai' });
+      } catch {
+        return res.json({ development: deterministicBeatDevelopment(ctx, target), mode: 'deterministic' });
+      }
+    }
+    if (mode === 'cross-medium') {
+      const focusBeat = typeof req.body?.focusBeat === 'string' ? req.body.focusBeat.slice(0, 120) : undefined;
+      if (!canAi) return res.json({ adaptation: deterministicCrossMediumAdaptation(ctx, focusBeat, now()), mode: 'deterministic' });
+      try {
+        const task = crossMediumAdaptTask(ctx, focusBeat);
+        return res.json({ adaptation: normalizeCrossMediumAdaptation(parse(await runAi(task.system, task.user)), ctx, focusBeat, now()), mode: 'ai' });
+      } catch {
+        return res.json({ adaptation: deterministicCrossMediumAdaptation(ctx, focusBeat, now()), mode: 'deterministic' });
+      }
+    }
+    if (!canAi) return res.json({ discovery: deterministicStoryDiscovery(ctx, now()), mode: 'deterministic' });
+    try {
+      const task = discoverStoryLayersTask(ctx);
+      return res.json({ discovery: normalizeStoryDiscovery(parse(await runAi(task.system, task.user)), ctx, now()), mode: 'ai' });
+    } catch {
+      return res.json({ discovery: deterministicStoryDiscovery(ctx, now()), mode: 'deterministic' });
+    }
   });
 
   return r;

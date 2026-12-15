@@ -10,16 +10,17 @@
 // of what was filed always move together, on every device.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, Clapperboard, Disc3, ExternalLink, Film, Globe2, Inbox, Loader2, Pencil, RefreshCw, Sparkles, Undo2, Video as VideoIcon, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Clapperboard, Compass, Disc3, ExternalLink, Film, Gamepad2, Globe2, Inbox, Loader2, Pencil, RefreshCw, Sparkles, Undo2, Video as VideoIcon, X } from 'lucide-react';
 import { auth } from '../../../services/firebase';
 import { fetchUserWorlds } from '../../../services/backendService';
 import { listSources, fileFromSource, skipInSource, sourceMatches, getRules as getIntelRules, saveRules as saveIntelRules, readAgain as requestReadAgain, type WorldMatch } from '../../../services/storyIntel/api';
 import type { IntelSourceView, SourceKind } from '../../../services/storyIntel/sources';
 import DeskPlayer from './DeskPlayer';
+import CraftStudioView from './CraftStudioView';
 import { clock, stateOf, DEFAULT_RULES, RULE_KINDS, type Finding, type FindingEdits, type FindingKind, type RuleMode, type StoryIntelRules } from '../../../services/storyIntel/findings';
 import type { IPWorld } from '../../../types';
 
-type View = 'inbox' | 'desk';
+type View = 'inbox' | 'desk' | 'craft';
 
 const KIND: Record<FindingKind, { label: string; plural: string; color: string }> = {
   character: { label: 'Character', plural: 'People', color: '#e07fcb' },
@@ -30,10 +31,10 @@ const KIND: Record<FindingKind, { label: string; plural: string; color: string }
   product: { label: 'Product', plural: 'Products', color: '#9aa1ae' },
 };
 const KINDS: FindingKind[] = ['character', 'lore', 'timeline', 'asset', 'relation', 'product'];
-const SOURCE_WORD: Record<SourceKind, string> = { video: 'Video', film: 'Film', album: 'Album' };
+const SOURCE_WORD: Record<SourceKind, string> = { video: 'Video', film: 'Film', album: 'Album', game: 'Game' };
 const srcKey = (v: Pick<IntelSourceView, 'kind' | 'id'>) => `${v.kind}:${v.id}`;
 const SourceIcon: React.FC<{ kind: SourceKind; size?: number }> = ({ kind, size = 12 }) =>
-  kind === 'film' ? <Film size={size} /> : kind === 'album' ? <Disc3 size={size} /> : <VideoIcon size={size} />;
+  kind === 'film' ? <Film size={size} /> : kind === 'album' ? <Disc3 size={size} /> : kind === 'game' ? <Gamepad2 size={size} /> : <VideoIcon size={size} />;
 const WORLD_KEY = 'tela:storyIntel:world';
 const VIEW_KEY = 'tela:storyIntel:view';
 
@@ -153,7 +154,7 @@ export default function StoryIntelWorkspace({ onClose, initialVideoId, initialSo
         <Sparkles size={16} className="text-[#b9a4ff]" />
         <h1 className="text-[15px] font-bold mr-2">Story Intelligence</h1>
         <div role="tablist" className="flex rounded-lg bg-white/[.06] p-0.5">
-          {([['inbox', 'Inbox', Inbox], ['desk', 'Desk', Clapperboard]] as const).map(([v, label, Icon]) => (
+          {([['inbox', 'Inbox', Inbox], ['desk', 'Desk', Clapperboard], ['craft', 'Craft & Discover', Compass]] as const).map(([v, label, Icon]) => (
             <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
               className={`h-8 px-3 flex items-center gap-1.5 rounded-md text-[12.5px] font-semibold ${view === v ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white'}`}>
               <Icon size={14} />{label}
@@ -172,11 +173,13 @@ export default function StoryIntelWorkspace({ onClose, initialVideoId, initialSo
       )}
 
       <div className="flex-1 min-h-0">
-        {jobs === null
-          ? <div className="h-full grid place-items-center text-white/50 text-sm"><Loader2 className="animate-spin" /></div>
-          : !jobs.length
-            ? <Empty />
-            : view === 'inbox' ? <InboxView {...ctx} /> : <DeskView {...ctx} videoId={deskId} onPick={setDeskId} />}
+        {view === 'craft'
+          ? <CraftStudioView sources={jobs || []} notify={(text, bad) => setNote({ text, bad })} />
+          : jobs === null
+            ? <div className="h-full grid place-items-center text-white/50 text-sm"><Loader2 className="animate-spin" /></div>
+            : !jobs.length
+              ? <Empty onOpenCraft={() => setView('craft')} />
+              : view === 'inbox' ? <InboxView {...ctx} /> : <DeskView {...ctx} videoId={deskId} onPick={setDeskId} />}
       </div>
 
       {note && (
@@ -204,12 +207,17 @@ interface Ctx {
   openDesk: (key: string) => void;
 }
 
-const Empty = () => (
+const Empty = ({ onOpenCraft }: { onOpenCraft?: () => void }) => (
   <div className="h-full grid place-items-center p-6">
-    <div className="max-w-md text-center grid gap-2">
+    <div className="max-w-md text-center grid gap-3 justify-items-center">
       <Film className="mx-auto text-white/30" size={32} />
       <h2 className="text-lg font-bold">Nothing read yet</h2>
-      <p className="text-[13px] text-white/60">Story Intelligence reads your Reello videos, films and albums: the people, places, dates and how they connect. Upload a video with Story Intelligence on, open a published video's Story tab, or run it on a film or album.</p>
+      <p className="text-[13px] text-white/60">Story Intelligence reads your games, Reello videos, films and albums — and actively helps you craft and discover new stories across every medium along the way.</p>
+      {onOpenCraft && (
+        <button onClick={onOpenCraft} className="h-9 px-4 rounded-lg text-[13px] font-bold bg-[#7c5cff] hover:brightness-110 inline-flex items-center gap-1.5">
+          <Compass size={14} />Open Craft &amp; Discover
+        </button>
+      )}
     </div>
   </div>
 );
@@ -360,7 +368,7 @@ function DeskView({ jobs, world, worldId, matches, busy, accept, skip, readAgain
   const playback = job?.playbackId;
   const dur = Math.max(1, Number(job?.durationSec || 0), ...findings.flatMap(f => f.moments.map(m => m.tSec + 10)));
   const oldReading = job?.oldReading;
-  const openHref = job ? (job.kind === 'video' ? `/share?type=video&id=${encodeURIComponent(job.id)}${frameT > 0 ? `&t=${Math.floor(frameT)}` : ''}` : `/share?type=album&id=${encodeURIComponent(job.id)}`) : '#';
+  const openHref = job ? (job.kind === 'video' ? `/share?type=video&id=${encodeURIComponent(job.id)}${frameT > 0 ? `&t=${Math.floor(frameT)}` : ''}` : job.kind === 'game' ? `/play/${encodeURIComponent(job.id)}` : `/share?type=album&id=${encodeURIComponent(job.id)}`) : '#';
   const shown = findings.filter(f => tab === 'all' || f.kind === tab);
 
   return (

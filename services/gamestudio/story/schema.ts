@@ -5,9 +5,63 @@
 // Game Project ops, so everything it makes can be changed by hand.
 
 import type { TemplateId } from '../schema';
+import type { ActionSequenceBlueprint } from '../../actionCouncil/types';
 
 export const GAME_STORY_KIND = 'plajah.gamestory';
 export const GAME_STORY_VERSION = 1;
+
+/** Deep character psychology carried across gameplay, dialogue, and action set pieces. */
+export interface GameCharacterArc {
+  castId: string;
+  want: string;
+  need: string;
+  fear: string;
+  wound?: string;
+  arc: string;
+  /** How this character's internal arc shows up in what the player DOES or sees in combat/play. */
+  gameplayExpression?: string;
+}
+
+export type StoryThreadKind =
+  | 'character_layer'
+  | 'mystery_hook'
+  | 'mechanic_metaphor'
+  | 'twist_seed'
+  | 'world_echo'
+  | 'action_payoff';
+
+/** Living Story Intelligence co-creation thread — helps creators discover and grow the story along the way. */
+export interface StoryDevelopmentThread {
+  id: string;
+  kind: StoryThreadKind;
+  title: string;
+  prompt: string;
+  /** How this idea deepens the story or character if woven in. */
+  payoff: string;
+  status: 'exploring' | 'woven' | 'parked';
+  linkedLevelIds?: string[];
+  linkedCastIds?: string[];
+  mediums?: Array<'game' | 'fabula' | 'comic' | 'world'>;
+  createdAt: number;
+}
+
+export interface CrossMediumBridgeNote {
+  id: string;
+  medium: 'game' | 'fabula' | 'comic' | 'world';
+  title: string;
+  adaptation: string;
+  linkedLevelId?: string;
+  createdAt: number;
+}
+
+export interface StoryLevelLayers {
+  subtext?: string;
+  characterTurn?: string;
+  environmentalTells?: string[];
+  playerChoice?: { prompt: string; consequence: string };
+  dialogueBarks?: string[];
+  setPieceId?: string;
+}
 
 /** The job a level does in the story's shape (canon.ts explains each). */
 export type Beat = 'hook' | 'teach' | 'test' | 'twist' | 'breather' | 'climax' | 'resolution';
@@ -68,6 +122,8 @@ export interface StoryLevel {
   minutes: number;
   /** 1 calm … 5 the most intense moment. */
   intensity: number;
+  /** Co-crafted narrative layers discovered and woven along the way with Story Intelligence. */
+  storyLayers?: StoryLevelLayers;
 }
 
 export interface StoryChapter { id: string; title: string; act: number; levels: StoryLevel[] }
@@ -93,6 +149,16 @@ export interface GameStory {
   places: StoryPlace[];
   items: StoryItem[];
   chapters: StoryChapter[];
+  /** Core themes carried across gameplay, scenes, and cross-medium adaptations. */
+  themes?: string[];
+  /** Living character psychology & gameplay arcs built with Story Intelligence. */
+  characterArcs?: GameCharacterArc[];
+  /** Story Intelligence co-creation & discovery journal developed alongside the game. */
+  threads?: StoryDevelopmentThread[];
+  /** Choreographed fight scenes & interactive set pieces created by the Stunt & Action Council. */
+  actionSetPieces?: ActionSequenceBlueprint[];
+  /** Cross-medium notes bridging this game's story into Fabula Edit, Comics, and Worlds. */
+  crossMediumNotes?: CrossMediumBridgeNote[];
   createdAt: number;
   updatedAt: number;
 }

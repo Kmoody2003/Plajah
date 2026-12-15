@@ -27,6 +27,12 @@ export const EVENTS: Record<string, VerbSpec> = {
   puzzleSolved: { id: 'puzzleSolved', says: 'a {kind} puzzle is solved', params: { kind: 'text' } },
   talkedTo: { id: 'talkedTo', says: 'the player talks to {who}', params: { who: 'cast' } },
   gateOpened: { id: 'gateOpened', says: '{gate} opens', params: { gate: 'text' } },
+  // Stunt & Action Council interactive set pieces + Story Intelligence live story beats
+  setPieceBeat: { id: 'setPieceBeat', says: 'set-piece beat {beat} lands', params: { beat: 'text' } },
+  parryClash: { id: 'parryClash', says: 'the player clashes with {who}', params: { who: 'cast' } },
+  qteOutcome: { id: 'qteOutcome', says: 'beat {beat} ends in {outcome}', params: { beat: 'text', outcome: 'text' } },
+  hazardTriggered: { id: 'hazardTriggered', says: 'hazard {hazard} triggers', params: { hazard: 'text' } },
+  storyChoice: { id: 'storyChoice', says: 'the player chooses {choice}', params: { choice: 'text' } },
 };
 
 export const ACTIONS: Record<string, VerbSpec> = {
@@ -40,6 +46,14 @@ export const ACTIONS: Record<string, VerbSpec> = {
   unlockLevel: { id: 'unlockLevel', says: 'unlock {level}', params: { level: 'level' } },
   restartFromCheckpoint: { id: 'restartFromCheckpoint', says: 'restart from the last checkpoint' },
   openGate: { id: 'openGate', says: 'open {gate}', params: { gate: 'text' } },
+  // Stunt & Action Council interactive set pieces + Story Intelligence hooks
+  startSetPiece: { id: 'startSetPiece', says: 'start set piece "{setPiece}"', params: { setPiece: 'text' } },
+  advanceSetPiece: { id: 'advanceSetPiece', says: 'advance set piece to beat {beat}', params: { beat: 'text' } },
+  triggerHazard: { id: 'triggerHazard', says: 'trigger hazard "{hazard}"', params: { hazard: 'text' } },
+  setCameraCue: { id: 'setCameraCue', says: 'cue camera "{cue}"', params: { cue: 'text' } },
+  slowMotion: { id: 'slowMotion', says: 'enter slow motion for {seconds}', params: { seconds: 'seconds' } },
+  playActionBeat: { id: 'playActionBeat', says: 'play action beat "{beat}"', params: { beat: 'text' } },
+  recordStoryBeat: { id: 'recordStoryBeat', says: 'record story beat "{beat}"', params: { beat: 'text' } },
 };
 
 const OP_WORD: Record<RuleCond['op'], string> = { '==': 'is', '!=': 'is not', '<': 'is under', '<=': 'is at most', '>': 'is over', '>=': 'is at least' };

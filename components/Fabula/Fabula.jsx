@@ -21,7 +21,7 @@ import {
   Scissors, MousePointer2, FlagTriangleRight, FlagTriangleLeft,
   SlidersHorizontal, Mic2, FolderOpen, Search, Tag, FileText, RefreshCw,
   Image as ImageIcon, HardDrive, Eye, BookOpen, Disc3,
-  ChevronDown, Tv2,
+  ChevronDown, Tv2, Swords,
 } from "lucide-react";
 import SpatialStudio from "./SpatialStudio";
 const AnimaStudio = lazy(() => import("./anima/AnimaStudio"));
@@ -1768,7 +1768,9 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
   const mediaFilesRef = useRef(null);               // plain files → auto-tagged import (media assets tab)
   const scriptFilesRef = useRef(null);              // .txt/.md/.fountain → Lorea script structuring
   const [genOpen, setGenOpen] = useState(false);    // generation agent panel (Kling/Magnific → bins)
-  const [storyOpen, setStoryOpen] = useState(false); // Story Intelligence: coverage, characters, direction, story
+  const [storyOpen, setStoryOpen] = useState(false); // Story Intelligence: coverage, characters, direction, action council, story
+  const [storyTab, setStoryTab] = useState("coverage");
+  const openStoryIntel = (initial = "coverage") => { setStoryTab(initial); setStoryOpen(true); };
   // Generated work lives in Content HQ; this is the shared view of it (one store per signed-in owner,
   // the same one Content HQ itself reads). Signed out, takes are kept for the session only.
   const [galleryUid, setGalleryUid] = useState(() => auth?.currentUser?.uid || null);
@@ -7509,11 +7511,19 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
             <FileText size={11} /> TIMECODE SCRIPT
           </button>
           <button
-            className={`tbtn2 ${storyOpen ? "on" : "ghost"}`}
-            title="Story Intelligence — script vs. cut coverage, storyboards for the gaps, character sheets and voice locks, performance direction, story notes"
-            onClick={() => setStoryOpen(true)}
+            className={`tbtn2 ${storyOpen && storyTab !== "action" ? "on" : "ghost"}`}
+            title="Story Intelligence — craft & discover story layers, coverage, storyboards, character sheets, performance direction"
+            onClick={() => openStoryIntel("coverage")}
           >
             <Sparkles size={11} /> STORY INTEL
+          </button>
+          <button
+            className={`tbtn2 ${storyOpen && storyTab === "action" ? "on" : "ghost"}`}
+            style={{ borderColor: "rgba(251,113,133,0.45)", color: "#fda4af" }}
+            title="Stunt Coordinator & Action Designer Council — choreograph fights/action with Story Intelligence, generate Fabula prompts, storyboards & interactive set pieces"
+            onClick={() => openStoryIntel("action")}
+          >
+            <Swords size={11} /> ACTION COUNCIL
           </button>
           <button
             className="tbtn2 ghost"
@@ -8207,6 +8217,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       {storyOpen && prod && (
         <StoryIntelligencePanel
           prod={prod} clips={clips} sceneId={scene?.id} aspect={prod?.defaults?.aspect}
+          initialTab={storyTab}
           callJson={callClaudeJson} updateProd={updateProd} ping={ping}
           filmHub={filmHub}
           resolveFrame={storyAssetBlob}
@@ -9187,7 +9198,8 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                   <>
                     <div className="btnrow" style={{ marginBottom: 14 }}>
                       <button className="cta" disabled={busy} onClick={buildDesignBriefs}><Wand2 size={13} /> BUILD BRIEFS FROM SCRIPT</button>
-                      <span className="dim small">The design agent reads every scene and identifies what must be designed — props, staging, stunts & choreography, storyboards. DEVELOP any brief into a working design doc.</span>
+                      <button className="minibtn" style={{ borderColor: "rgba(251,113,133,0.5)", color: "#fda4af" }} onClick={() => openStoryIntel("action")}>✦ CONVENE STUNT &amp; ACTION COUNCIL</button>
+                      <span className="dim small">The design agent reads every scene and identifies what must be designed — props, staging, stunts & choreography, storyboards. DEVELOP any brief or convene the 5-seat Stunt &amp; Action Council.</span>
                     </div>
                     {[["props", "PROP DESIGN"], ["staging", "SCENE STAGING"], ["stunts", "CHOREOGRAPHY & STUNTS"], ["storyboards", "STORYBOARDS"]].map(([kind, lab]) => (
                       <div className="glass-card" key={kind}>

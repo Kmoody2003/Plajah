@@ -14,16 +14,18 @@
 // and feed back into direction (inferred motivations become each character's objective).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { X, Sparkles, Loader, Film, Users, Clapperboard, BookOpen, AlertTriangle, Copy, Mic, Eye, Image as ImageIcon } from "lucide-react";
+import { X, Sparkles, Loader, Film, Users, Clapperboard, BookOpen, AlertTriangle, Copy, Mic, Eye, Image as ImageIcon, Swords, Compass, Globe2 } from "lucide-react";
 import {
   mapCoverage, planStoryboards, gatherCharacterEvidence, planVoiceLock, planCharacterSheet,
   relationshipEvidence, relationshipsTask, normalizeRelationships, motivationsFrom,
   describeBins, binReasoningTask, normalizeBinSuggestions, gapFillTask, normalizeGapFill,
-  critiqueTask, normalizeCritique, directScene, SHEET_VIEWS, continuesFrom, shotRefs,
+  critiqueTask, normalizeCritique, discoverStoryTask, normalizeFabulaDiscovery, directScene, SHEET_VIEWS, continuesFrom, shotRefs,
   characterStateClause, environmentStateClause,
   breakdownForScene, matchProductionScene, planContinuityChecks, toContinuityCheck,
   clipsToWatch, normalizeClipAnalysis, fileClipAnalysis, planVoiceReference, renderVoiceReference, sectionTiming,
 } from "../../services/fabula/story";
+import { craftContextFromFabulaProd, deterministicCrossMediumAdaptation, deterministicStoryDiscovery } from "../../services/storyIntel/storyCraft";
+import ActionCouncilTab from "./ActionCouncilTab";
 import { encodeMonoWav } from "../../services/audio/proceduralFoleyEngine";
 import { getLocalAceStepUrl, setLocalAceStepUrl, localAceStepAvailable } from "../../services/melos/generation/localAceStep";
 import { compareFrames, grabVideoFrame, continuityVerdict } from "../../services/continuityCheck";
@@ -95,11 +97,17 @@ function StageMap({ plan, selected, onSelect, onMove }) {
   );
 }
 
-const TABS = [["coverage", "COVERAGE", Film], ["characters", "CHARACTERS", Users], ["direction", "DIRECTION", Clapperboard], ["story", "STORY", BookOpen]];
+const TABS = [
+  ["coverage", "COVERAGE", Film],
+  ["characters", "CHARACTERS", Users],
+  ["direction", "DIRECTION", Clapperboard],
+  ["action", "ACTION & STUNTS", Swords],
+  ["story", "STORY", BookOpen],
+];
 
 export default function StoryIntelligencePanel({
   prod, clips, sceneId, aspect, callJson, updateProd, onGenerate, onAddSlots, onGotoScene, ping, onClose,
-  filmHub, resolveFrame, onLogCheck,
+  filmHub, resolveFrame, onLogCheck, initialTab,
   watchClip, onPlaceSuggestion, onSaveVoiceReference, onSpeakLine, onScoreCue, listScripts, onPullScript, onPushScene, onOpenScript, onNewScript,
 }) {
   const [watching, setWatching] = useState("");  // progress text while clips are being watched
@@ -114,7 +122,8 @@ export default function StoryIntelligencePanel({
   const checkEngine = async (url) => { setEngineUp(null); setEngineUp(await localAceStepAvailable(url)); };
   const [checks, setChecks] = useState({});      // Continuity Eye results this session, by check key
   const [checking, setChecking] = useState("");
-  const [tab, setTab] = useState("coverage");
+  const [tab, setTab] = useState(initialTab || "coverage");
+  useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
   useEffect(() => { if (tab === "direction" && onScoreCue) checkEngine(getLocalAceStepUrl()); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [tab]);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -122,6 +131,8 @@ export default function StoryIntelligencePanel({
   const [gapScene, setGapScene] = useState("");
   const [gapAsk, setGapAsk] = useState("");
   const [gapOptions, setGapOptions] = useState(null);
+  const [discoverAsk, setDiscoverAsk] = useState("");
+  const [crossMedium, setCrossMedium] = useState(null);
 
   const intel = prod?.storyIntel || {};
   const acts = prod?.acts || [];
@@ -189,6 +200,31 @@ export default function StoryIntelligencePanel({
     const t = critiqueTask(prod, coverage);
     saveIntel({ critique: normalizeCritique(await callJson(t.system, t.user)) });
   });
+  const discoverLayers = () => run("Discovering deeper story layers", async () => {
+    let out;
+    try {
+      const t = discoverStoryTask(prod, coverage, discoverAsk);
+      out = normalizeFabulaDiscovery(await callJson(t.system, t.user));
+    } catch {
+      const fb = deterministicStoryDiscovery(craftContextFromFabulaProd(prod, discoverAsk));
+      out = { northStar: fb.northStar, threads: fb.threads.map((x) => ({ id: x.id, kind: x.kind === "mechanic_metaphor" ? "action_payoff" : x.kind, title: x.title, prompt: x.prompt, payoff: x.payoff, sceneId: x.linkedLevelIds?.[0] })), nextQuestions: fb.nextQuestions };
+    }
+    saveIntel({ discovery: out });
+  });
+  const saveThread = (th) => {
+    updateProd((p) => {
+      p.storyIntel = p.storyIntel || {};
+      const prev = Array.isArray(p.storyIntel.threads) ? p.storyIntel.threads : [];
+      if (!prev.some((x) => x.title === th.title)) {
+        p.storyIntel.threads = [{ ...th, status: "woven", createdAt: Date.now() }, ...prev].slice(0, 30);
+      }
+    });
+    ping?.(`Saved story thread "${th.title}" — now available to the Stunt & Action Council.`);
+  };
+  const buildCrossMedium = () => {
+    setCrossMedium(deterministicCrossMediumAdaptation(craftContextFromFabulaProd(prod, discoverAsk), sceneId));
+    ping?.("Cross-medium story bridge ready (Game · Fabula · Comic · World).");
+  };
   const readBins = () => run("Reasoning over the bins", async () => {
     const bins = describeBins(prod, clips);
     if (!bins.some((b) => !b.inCut)) { setErr("Every clip in the bins is already in the cut — nothing unused to reason over."); return; }
@@ -589,9 +625,64 @@ export default function StoryIntelligencePanel({
             </>
           )}
 
+          {/* ── ACTION & STUNTS COUNCIL ─────────────────────────────────────────── */}
+          {tab === "action" && (
+            <ActionCouncilTab
+              prod={prod}
+              flatScenes={flatScenes}
+              initialSceneId={dirScene || sceneId}
+              motivations={motivations}
+              ledgerForScene={(sc) => directionFor(sc).ledger}
+              callJson={callJson}
+              updateProd={updateProd}
+              onGenerate={onGenerate}
+              ping={ping}
+            />
+          )}
+
           {/* ── STORY ────────────────────────────────────────────────────────────── */}
           {tab === "story" && (
             <>
+              <div className="si-card" style={{ borderColor: "rgba(139,92,246,0.35)" }}>
+                <div className="si-card-head">
+                  <b style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Compass size={13} color="#c4b5fd" /> Craft &amp; Discover Story Layers</b>
+                  <div className="si-row">
+                    <button className="si-btn sm" disabled={!!busy} onClick={discoverLayers}>{intel.discovery ? "Discover more" : "Discover story layers"}</button>
+                    <button className="si-btn sm off" onClick={buildCrossMedium}><Globe2 size={11} /> Cross-Medium Bridge</button>
+                  </div>
+                </div>
+                <div className="si-dim">Story Intelligence is not just post-hoc analysis — use it as you write and edit to uncover hidden character arcs, thematic payoffs, and scenes ready for the Stunt &amp; Action Council.</div>
+                <input className="si-sel" placeholder="Optional: what feels thin, or what character/theme do you want to explore?" value={discoverAsk} onChange={(e) => setDiscoverAsk(e.target.value)} />
+                {intel.discovery?.northStar && <div className="si-lead">{intel.discovery.northStar}</div>}
+                {(intel.discovery?.threads || []).map((th) => (
+                  <div key={th.id} className="si-opt">
+                    <div className="si-card-head">
+                      <span><span className="si-kind">{th.kind.replace(/_/g, " ")}</span><b>{th.title}</b></span>
+                      <div className="si-row">
+                        <button className="si-btn sm off" onClick={() => saveThread(th)}>Pin to Story</button>
+                        {th.kind === "action_payoff" && <button className="si-btn sm" onClick={() => { if (th.sceneId) setDirScene(th.sceneId); setTab("action"); }}><Swords size={10} /> Action Council</button>}
+                      </div>
+                    </div>
+                    <div>{th.prompt}</div>
+                    {th.payoff && <div className="si-dim">Payoff: {th.payoff}</div>}
+                  </div>
+                ))}
+                {!!(intel.discovery?.nextQuestions || []).length && (
+                  <div className="si-note"><b>Questions to unlock the next beat:</b> {intel.discovery.nextQuestions.join(" · ")}</div>
+                )}
+                {crossMedium && (
+                  <div className="si-beat">
+                    <b>Cross-Medium Story Bridge (Game · Fabula · Comic · World)</b>
+                    <div className="si-dim" style={{ marginTop: 2 }}>{crossMedium.coreThesis}</div>
+                    <div className="si-read" style={{ marginTop: 6 }}>
+                      <div><b>Game:</b> {crossMedium.adaptations.game.playableLoop} {crossMedium.adaptations.game.setPieceHook}</div>
+                      <div><b>Fabula:</b> {crossMedium.adaptations.fabula.visualGrammar}</div>
+                      <div><b>Comic:</b> {crossMedium.adaptations.comic.pageArchetype}</div>
+                      <div><b>World:</b> {crossMedium.adaptations.world.timelineEvent}</div>
+                    </div>
+                  </div>
+                )}
+              </div>
               {listScripts && (
                 <div className="si-card">
                   <div className="si-card-head">
