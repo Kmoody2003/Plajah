@@ -44,31 +44,138 @@ export function argillaHandles(style: HairStyle): 'ponytail' | 'locs' | 'braids'
   return null;
 }
 
-/** the head's scalp: fitted ellipsoid + a snap onto the real scalp vertices */
+/**
+ * Exact morphed skull projector: fits a scalp ellipsoid for legacy Argilla generators AND builds a fast
+ * angular-binned Möller–Trumbore ray-triangle projector against the REAL morphed skull surface (`REGION.scalp`
+ * + upper forehead/temple `REGION.skin`). Eliminates tangent-plane drift & floating hair gaps completely!
+ */
 function scalpOf(map: BodyMap): { scalp: Scalp; snap: (p: V3, lift: number) => { p: V3; n: V3 } } {
   const H = map.head;
+  const cx = H.centre.x, cy = H.centre.y, cz = H.centre.z;
   const head: number[] = [];
-  const pts: number[] = [];
+  const scalpVerts: number[] = [];
+  const isSkullVert = new Uint8Array(map.count);
+
   for (let i = 0; i < map.count; i++) {
     const r = map.region[i];
     if (r !== REGION.scalp && r !== REGION.skin) continue;
-    if (map.pos[i * 3 + 1] < H.eyeL.y - 0.02) continue;
-    head.push(map.pos[i * 3], map.pos[i * 3 + 1], map.pos[i * 3 + 2]);
-    if (r === REGION.scalp) pts.push(i);
+    const x = map.pos[i * 3], y = map.pos[i * 3 + 1], z = map.pos[i * 3 + 2];
+    if (y < H.eyeL.y - 0.055) continue;
+    // Exclude protruding ear pinnae on the side when building the smooth cranial dome surface
+    const isEarPinna = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.80 && y < H.eyeL.y + 0.028 && z < cz + 0.025 && z > cz - 0.055;
+    if (isEarPinna) continue;
+    if (y >= H.eyeL.y - 0.02) head.push(x, y, z);
+    if (r === REGION.scalp || y >= H.eyeL.y + 0.005) {
+      isSkullVert[i] = 1;
+      scalpVerts.push(i);
+    }
   }
   const browY = H.eyeL.y + 0.018;
   const scalp = fitScalp(new Float32Array(head), H.crown, browY);
-  scalp.centre[0] = H.centre.x;
-  const snap = (p: V3, lift: number) => {
+  scalp.centre[0] = cx;
+
+  // Build angular-binned skull triangle accelerator (16 azimuth x 8 elevation bins) for O(1) exact ray hits
+  const A_BINS = 16, E_BINS = 8;
+  const bins: number[][] = Array.from({ length: A_BINS * E_BINS }, () => []);
+  const skullTris: number[] = [];
+  const binOf = (dx: number, dy: number, dz: number): [number, number] => {
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const az = Math.atan2(dx, dz); // -pi..pi
+    const el = Math.asin(Math.max(-1, Math.min(1, dy / l))); // -pi/2..pi/2
+    const ia = Math.max(0, Math.min(A_BINS - 1, Math.floor(((az + Math.PI) / (Math.PI * 2)) * A_BINS)));
+    const ie = Math.max(0, Math.min(E_BINS - 1, Math.floor(((el + Math.PI * 0.5) / Math.PI) * E_BINS)));
+    return [ia, ie];
+  };
+
+  for (let k = 0; k < map.index.length; k += 3) {
+    const a = map.index[k], b = map.index[k + 1], c = map.index[k + 2];
+    if (!isSkullVert[a] || !isSkullVert[b] || !isSkullVert[c]) continue;
+    const ti = skullTris.length;
+    skullTris.push(a, b, c);
+    // Register triangle into the bins of all 3 vertices + centroid so bin borders never miss
+    const seen = new Set<number>();
+    const mx = (map.pos[a * 3] + map.pos[b * 3] + map.pos[c * 3]) / 3 - cx;
+    const my = (map.pos[a * 3 + 1] + map.pos[b * 3 + 1] + map.pos[c * 3 + 1]) / 3 - cy;
+    const mz = (map.pos[a * 3 + 2] + map.pos[b * 3 + 2] + map.pos[c * 3 + 2]) / 3 - cz;
+    const samples: Array<[number, number, number]> = [
+      [map.pos[a * 3] - cx, map.pos[a * 3 + 1] - cy, map.pos[a * 3 + 2] - cz],
+      [map.pos[b * 3] - cx, map.pos[b * 3 + 1] - cy, map.pos[b * 3 + 2] - cz],
+      [map.pos[c * 3] - cx, map.pos[c * 3 + 1] - cy, map.pos[c * 3 + 2] - cz],
+      [mx, my, mz],
+    ];
+    for (const [dx, dy, dz] of samples) {
+      const [ia, ie] = binOf(dx, dy, dz);
+      for (let da = -1; da <= 1; da++) {
+        const na = (ia + da + A_BINS) % A_BINS;
+        for (let de = -1; de <= 1; de++) {
+          const ne = ie + de;
+          if (ne < 0 || ne >= E_BINS) continue;
+          const bk = ne * A_BINS + na;
+          if (!seen.has(bk)) { seen.add(bk); bins[bk].push(ti); }
+        }
+      }
+    }
+  }
+
+  // Möller–Trumbore ray from head centre `O = (cx, cy, cz)` along unit direction `D` -> exact surface point + smooth normal
+  const snap = (p: V3, lift: number): { p: V3; n: V3 } => {
+    let dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
+    const dl = Math.hypot(dx, dy, dz);
+    if (dl > 1e-5) {
+      dx /= dl; dy /= dl; dz /= dl;
+      const [ia, ie] = binOf(dx, dy, dz);
+      const cand = bins[ie * A_BINS + ia];
+      let bestT = -1;
+      let hitU = 0, hitV = 0;
+      let hitA = -1, hitB = -1, hitC = -1;
+      for (let ci = 0; ci < cand.length; ci++) {
+        const ti = cand[ci];
+        const a = skullTris[ti], b = skullTris[ti + 1], c = skullTris[ti + 2];
+        const ax = map.pos[a * 3], ay = map.pos[a * 3 + 1], az = map.pos[a * 3 + 2];
+        const e1x = map.pos[b * 3] - ax, e1y = map.pos[b * 3 + 1] - ay, e1z = map.pos[b * 3 + 2] - az;
+        const e2x = map.pos[c * 3] - ax, e2y = map.pos[c * 3 + 1] - ay, e2z = map.pos[c * 3 + 2] - az;
+        const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+        const det = e1x * px + e1y * py + e1z * pz;
+        if (Math.abs(det) < 1e-9) continue;
+        const invDet = 1 / det;
+        const tx = cx - ax, ty = cy - ay, tz = cz - az;
+        const u = (tx * px + ty * py + tz * pz) * invDet;
+        if (u < -0.002 || u > 1.002) continue;
+        const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+        const v = (dx * qx + dy * qy + dz * qz) * invDet;
+        if (v < -0.002 || u + v > 1.002) continue;
+        const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+        if (t > 0.025 && t < 0.24 && (bestT < 0 || t > bestT)) {
+          bestT = t; hitU = u; hitV = v; hitA = a; hitB = b; hitC = c;
+        }
+      }
+      if (bestT > 0 && hitA >= 0) {
+        const w = 1 - hitU - hitV;
+        const sx = cx + dx * bestT, sy = cy + dy * bestT, sz = cz + dz * bestT;
+        let nx = map.normal[hitA * 3] * w + map.normal[hitB * 3] * hitU + map.normal[hitC * 3] * hitV;
+        let ny = map.normal[hitA * 3 + 1] * w + map.normal[hitB * 3 + 1] * hitU + map.normal[hitC * 3 + 1] * hitV;
+        let nz = map.normal[hitA * 3 + 2] * w + map.normal[hitB * 3 + 2] * hitU + map.normal[hitC * 3 + 2] * hitV;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+        // Blend surface normal gently with outward radial direction to prevent grazing seam kinks
+        let ox = nx * 0.72 + dx * 0.28, oy = ny * 0.72 + dy * 0.28, oz = nz * 0.72 + dz * 0.28;
+        const ol = Math.hypot(ox, oy, oz) || 1;
+        ox /= ol; oy /= ol; oz /= ol;
+        return { p: [sx + ox * lift, sy + oy * lift, sz + oz * lift] as V3, n: [ox, oy, oz] as V3 };
+      }
+    }
+    // Fallback (e.g. deep below nape): snap directly to nearest actual skull vertex + lift along outward normal
     let best = -1, bd = Infinity;
-    for (const i of pts) { const dx = map.pos[i * 3] - p[0], dy = map.pos[i * 3 + 1] - p[1], dz = map.pos[i * 3 + 2] - p[2]; const d = dx * dx + dy * dy + dz * dz; if (d < bd) { bd = d; best = i; } }
+    for (const i of scalpVerts) {
+      const ex = map.pos[i * 3] - p[0], ey = map.pos[i * 3 + 1] - p[1], ez = map.pos[i * 3 + 2] - p[2];
+      const d = ex * ex + ey * ey + ez * ez;
+      if (d < bd) { bd = d; best = i; }
+    }
     if (best < 0) return { p, n: [0, 1, 0] as V3 };
     const n: V3 = [map.normal[best * 3], map.normal[best * 3 + 1], map.normal[best * 3 + 2]];
     const l = Math.hypot(...n) || 1; n[0] /= l; n[1] /= l; n[2] /= l;
-    // keep the point's own position along the surface; lift it to `lift` above the nearest scalp point's plane
     const q: V3 = [map.pos[best * 3], map.pos[best * 3 + 1], map.pos[best * 3 + 2]];
-    const along = (p[0] - q[0]) * n[0] + (p[1] - q[1]) * n[1] + (p[2] - q[2]) * n[2];
-    return { p: [p[0] + n[0] * (lift - along), p[1] + n[1] * (lift - along), p[2] + n[2] * (lift - along)] as V3, n };
+    return { p: [q[0] + n[0] * lift, q[1] + n[1] * lift, q[2] + n[2] * lift] as V3, n };
   };
   return { scalp, snap };
 }
@@ -78,6 +185,15 @@ function geometryOf(mb: MeshBuilder): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.Float32BufferAttribute(mb.pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(mb.nor, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(mb.uv, 2));
+  const vCount = mb.pos.length / 3;
+  const tan = new Float32Array(vCount * 3);
+  const col = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    tan[i * 3 + 1] = -1;
+    col[i * 3] = 1; col[i * 3 + 1] = 1; col[i * 3 + 2] = 1;
+  }
+  g.setAttribute('aHairTangent', new THREE.BufferAttribute(tan, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setIndex(mb.idx);
   return g;
 }

@@ -312,15 +312,16 @@ export const LOOKS: Look[] = [
   L('weekend-dad', 'Cargo shorts', 'Male character turnaround views (NPC male 05)', 'Coach', { blendA: 0.02, blendB: 0.03, blendC: 0.95, sex: 1, age: 38, mass: 0.8 }, '#e0b195', { top: 'polo-navy', bottom: 'shorts-cargo', feet: 'trainer-grey', hair: 'crew', hairColor: '#4a3322', beard: 'boxed', gear: ['watch-black'] }),
   L('suit', 'Suit', 'Turnaround views of man in suit', 'Lawyer', { blendA: 0.9, blendB: 0.05, blendC: 0.05, sex: 1, age: 33, muscle: 0.6 }, '#6b4028', { top: 'shirt-white', outer: 'blazer-black', bottom: 'trousers-black', feet: 'loafer-black', hair: 'buzz', hairColor: '#15110e', beard: 'boxed', gear: ['watch-steel'] }),
   L('counsel', 'Grey suit', 'Woman in business attire turnaround', 'Executive', { blendA: 0.02, blendB: 0.03, blendC: 0.95, sex: 0, age: 45 }, '#e3b79a', { top: 'blouse-linen', outer: 'blazer-grey', bottom: 'trousers-charcoal', feet: 'heel-black', hair: 'lowbun', hairColor: '#5a3b24' }, '#4a6a52'),
-  // the Apex Race Day anchor (a virtual presenter; docs/apex-elohim/broadcast-intro-anchor.md): head fitted + textured from her sheet + portrait (lookHeads.json)
-  L('rhea', 'Race-day anchor', 'Rhea Castellanos turnaround', 'TV anchor', { blendA: 0.15, blendB: 0.1, blendC: 0.75, sex: 0, age: 35, muscle: 0.55, mass: 0.45, height: 0.55 }, '#d3b4a4', {
+  // the Apex Race Day anchor (a virtual presenter; docs/apex-elohim/broadcast-intro-anchor.md): head, hair & body fitted from her turnaround + head sheets (lookHeads.json)
+  L('rhea', 'Race-day anchor', 'Rhea Castellanos turnaround', 'TV anchor', { blendA: 0.15, blendB: 0.1, blendC: 0.75, sex: 0.08, age: 35, muscle: 0.52, mass: 0.38, height: 0.56 }, '#d3b4a4', {
     top: 'shell-cream', outer: 'blazer-anchor', bottom: 'trousers-anchor', feet: 'heel-black',
     hair: 'halfUpWaves', hairColor: '#2b2624', brows: 'none', gear: ['earrings-gold'],
     hairProfile: {
-      partPosition: -0.07, crownLiftM: 0.02, templeVolumeM: 0.009, backVolumeM: 0.016,
-      leftLengthRatio: 0.19, rightLengthRatio: 0.19, backLengthRatio: 0.22,
-      waveAmplitude: 0.38, waveFrequency: 2.5, bangsCoverage: 0.08, halfUpGather: true,
-      rootHex: '#282322', midHex: '#2b2624', tipHex: '#2d231f',
+      partPosition: -0.04, crownLiftM: 0.011, templeVolumeM: 0.007, backVolumeM: 0.013,
+      leftLengthRatio: 0.20, rightLengthRatio: 0.20, backLengthRatio: 0.23,
+      waveAmplitude: 0.42, waveFrequency: 2.5, bangsCoverage: 0.06, halfUpGather: true,
+      earExposed: true, crownProfileMm: [4.5, 11.0, 12.5, 8.5], gatherHeightRatio: 0.58, shoulderWidthRatio: 1.06,
+      rootHex: '#282322', midHex: '#2b2624', tipHex: '#352822',
     },
   }, '#251d1a'),
 ];
@@ -341,20 +342,35 @@ for (const l of LOOKS) {
   if (f.hairShape) l.hairShape = f.hairShape;
 }
 
-// heads built from the looks' turntables (scripts/avatar/headFromTurntable.ts): the Plajah head's own fit and skin
-// picture replace the sheet fit's face shape, face sculpt and face tint; the body's skin takes the neck's tone
+// heads built from the looks' turntables or multi-view sheets (scripts/avatar/headFromTurntable.ts & Character Rigger):
+// the fitted head geometry, head texture, hair profile, and body proportions replace the older parametric defaults.
 for (const l of LOOKS) {
-  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } }; tex?: string; rect?: [number, number, number, number]; paintedScalp?: boolean; skin?: string; eyes?: { iris?: string; sclera?: string }; hair?: string; perf?: string }>)[l.id];
+  const h = (lookHeads as unknown as Record<string, {
+    likeness?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number]; zOffsetM?: number } };
+    tex?: string; rect?: [number, number, number, number]; paintedScalp?: boolean;
+    skin?: string; eyes?: { iris?: string; sclera?: string };
+    hair?: string; hairStyle?: string; hairProfile?: HairSheetProfile;
+    body?: Record<string, number>; sculpt?: Record<string, number>; perf?: string;
+  }>)[l.id];
   if (!h?.likeness) continue;
   l.likeness = h.likeness;
   if (h.perf) l.performance = h.perf;
-  if (l.sculpt) l.sculpt = Object.fromEntries(Object.entries(l.sculpt).filter(([k]) => { const c = SCULPT_BY_ID.get(k); return !!c && !c.face && c.group !== 'Neck'; }));
+  if (h.body) l.body = { ...l.body, ...h.body };
+  const mergedSculpt = h.sculpt ? { ...(l.sculpt ?? {}), ...h.sculpt } : l.sculpt;
+  if (mergedSculpt) l.sculpt = Object.fromEntries(Object.entries(mergedSculpt).filter(([k]) => { const c = SCULPT_BY_ID.get(k); return !!c && !c.face; }));
   if (h.tex && h.rect) {
     l.head = { tex: h.tex, rect: h.rect, ...(h.eyes?.sclera ? { sclera: h.eyes.sclera } : {}), ...(h.paintedScalp === false ? { paintedScalp: false } : {}) };
     if (h.eyes?.iris) l.iris = h.eyes.iris;
     delete l.faceTint;
     if (h.skin) l.skin = h.skin;
-    l.outfit = { ...l.outfit, beard: 'none', brows: 'none', ...(h.hair ? { hairColor: h.hair } : {}) };       // both are in the picture; a bun or ponytail takes the photographed hair's colour
+    l.outfit = {
+      ...l.outfit,
+      beard: 'none',
+      brows: 'none',
+      ...(h.hair ? { hairColor: h.hair } : {}),
+      ...(h.hairStyle ? { hair: h.hairStyle } : {}),
+      ...(h.hairProfile ? { hairProfile: h.hairProfile } : {}),
+    };
   }
 }
 export const LOOK_BY_ID = new Map(LOOKS.map((x) => [x.id, x]));

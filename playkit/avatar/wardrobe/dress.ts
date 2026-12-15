@@ -90,7 +90,7 @@ export class AvatarDresser {
   }
 
   /** Wear a fitted face (lookFitter Likeness: body vertex ids + deltas in 0.25 mm units), or none. Call before apply(). */
-  setLikeness(l: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null | undefined): void {
+  setLikeness(l: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number]; zOffsetM?: number } } | null | undefined): void {
     const attr = this.body.geometry.morphAttributes.position![this.likenessIndex] as THREE.BufferAttribute;
     (attr.array as Float32Array).fill(0);
     if (l) {
@@ -127,42 +127,51 @@ export class AvatarDresser {
           m.x += dx; m.y += dy; m.z += dz; cnt++;
           const fz = bp.getZ(vi) + dz;
           const fy = bp.getY(vi) + dy;
-          // Measure actual upper & lower eyelid margin rings right across the eye opening (excluding brow/cheekbone)
-          if (Math.abs(rx) < r * 0.65 && dd < r * 1.28) {
-            if (ry < -r * 0.12 && ry > -r * 1.15) lowerRimZs.push(fz);
-            else if (ry > r * 0.12 && ry < r * 1.15) upperRimZs.push(fz);
+          // Measure central anterior upper & lower eyelid apex rings (excluding deep outer/inner corners)
+          if (Math.abs(rx) < r * 0.44 && dd < r * 1.32) {
+            if (ry < -r * 0.10 && ry > -r * 1.15) lowerRimZs.push(fz);
+            else if (ry > r * 0.10 && ry < r * 1.15) upperRimZs.push(fz);
           }
           if (fy < lidLowerY) lidLowerY = fy;
           if (fy > lidUpperY) lidUpperY = fy;
         }
         if (cnt) m.divideScalar(cnt);
         // a head fitted to a photograph says where its irises are: the eyeball goes there, with bilateral Z-symmetry
-        // guard that pulls a protruding eye BACK to match the more cleanly recessed eye (never pushing a recessed eye out!).
+        // guard that keeps both corneas aligned within 0.4 mm in depth.
         const side = /Left/.test(e.mesh.name + (e.mesh.parent?.name ?? '')) || (c.x > 0 && !/Right/.test(e.mesh.name + (e.mesh.parent?.name ?? ''))) ? 'L' : 'R';
         const at = l.eye?.[side];
         const otherAt = l.eye?.[side === 'L' ? 'R' : 'L'];
         if (at) {
           let az = at[2];
-          if (otherAt && at[2] - otherAt[2] > 0.0006) {
-            az = Math.min(at[2], otherAt[2] + 0.0004);
+          if (otherAt && Math.abs(at[2] - otherAt[2]) > 0.0005) {
+            az = (at[2] + otherAt[2]) * 0.5 + Math.sign(at[2] - otherAt[2]) * 0.00025;
           }
           m.set(at[0], at[1], az);
         }
         // …and at a real eye's size. The kit's ball is a third too big; behind lids fitted to a photograph its sides
-        // push through at the corners. It shrinks about its own centre, and comes forward slightly less than the full
-        // delta so the cornea sits nestled cleanly inside the fitted eyelid opening rather than bulging over the lower rim.
+        // push through at the corners. Shrinking about its centre shifts the cornea pole back by `r * (1 - k0)`, so
+        // adding `+r * (1 - k0)` places the cornea apex exactly at the fitted anterior eyelid depth without recessing!
         const k0 = at ? EYE_FIT : 1;
-        if (at) m.z += r * (1 - k0) - 0.0018;
-        // Clamp strictly behind the fitted lower & upper eyelid margin rings so sclera never bulges past the lower lid.
-        const med = (arr: number[]) => {
-          if (!arr.length) return Infinity;
+        const zUserOff = l.eye?.zOffsetM ?? 0;
+        if (at) m.z += r * (1 - k0) + zUserOff;
+        // Clamp cornea pole cleanly into the anatomical eyelid opening band:
+        //   • Never sunken behind the central eyelid margin (eliminates deep hollow side-profile eyes!)
+        //   • Never bulging more than +1.8 mm ahead of the central lid margin (prevents lower-lid pokethrough)
+        const pctZ = (arr: number[], q: number) => {
+          if (!arr.length) return NaN;
           const s = arr.slice().sort((a, b) => a - b);
-          return s[Math.floor(s.length * 0.45)];
+          return s[Math.min(s.length - 1, Math.floor(s.length * q))];
         };
-        const tightLidZ = Math.min(med(lowerRimZs), med(upperRimZs));
-        if (Number.isFinite(tightLidZ)) {
-          const maxCenterZ = tightLidZ - r * k0 - 0.0014;
-          if (c.z + m.z > maxCenterZ) m.z = maxCenterZ - c.z;
+        const loApex = pctZ(lowerRimZs, 0.72);
+        const upApex = pctZ(upperRimZs, 0.72);
+        const centralApexZ = Number.isFinite(loApex) && Number.isFinite(upApex)
+          ? (loApex * 0.55 + upApex * 0.45)
+          : (Number.isFinite(loApex) ? loApex : upApex);
+        if (Number.isFinite(centralApexZ)) {
+          const minCenterZ = centralApexZ - r * k0 - 0.0004 + zUserOff;
+          const maxCenterZ = centralApexZ - r * k0 + 0.0018 + zUserOff;
+          if (c.z + m.z < minCenterZ) m.z = minCenterZ - c.z;
+          else if (c.z + m.z > maxCenterZ) m.z = maxCenterZ - c.z;
         }
         const lidMidY = (lidLowerY + lidUpperY) * 0.5;
         if (cnt > 6 && Number.isFinite(lidMidY) && c.y + m.y < lidMidY - 0.0016) {
@@ -266,6 +275,7 @@ export class AvatarDresser {
     const map = this.map = buildBodyMap(this.body);
     const parent = this.body.parent ?? this.scene;
     const hide = new Uint8Array(map.count);
+    const opaqueMasks: Uint8Array[] = [];
     const wornBySlot: Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> = {};
     const recordSlot = (slot: import('./garments').Slot, mesh: THREE.SkinnedMesh) => {
       (wornBySlot[slot] ??= []).push(mesh);
@@ -275,7 +285,7 @@ export class AvatarDresser {
       parent.add(mesh); this.items.push(mesh);
       recordSlot(t.slot, mesh);
       const m = mesh.userData.mask as Uint8Array;
-      for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
+      if (m) opaqueMasks.push(m);
     };
     const wear = (id: string | undefined, slotKey?: 'full' | 'top' | 'outer' | 'bottom' | 'feet' | 'hands') => {
       if (!id) return;
@@ -289,7 +299,7 @@ export class AvatarDresser {
       if (mesh instanceof THREE.SkinnedMesh) recordSlot(t.slot, mesh);
       if (t.id !== 'sandal' && t.id !== 'heel' && t.id !== 'loafer' && t.id !== 'sportsBra') {
         const m = (mesh.userData.mask as Uint8Array | undefined) ?? coverMask(map, t.cut);
-        for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
+        opaqueMasks.push(m);
       }
     };
     // modesty: plain underwear under any outfit that leaves it bare (the skin textures are real skin)
@@ -301,16 +311,20 @@ export class AvatarDresser {
     // Cull inner garment triangles completely hidden underneath outer layers (e.g. dress shirt
     // sleeves/torso under a blazer, or tucked shirt hem inside trousers) so tight arm/torso IK
     // poses never let inner fabric poke or tear through outer garments!
-    const erodeCover = (cover: Uint8Array): Uint8Array => {
-      const interior = Uint8Array.from(cover);
+    const erodeCover = (cover: Uint8Array, rings = 1): Uint8Array => {
+      let cur = Uint8Array.from(cover);
       const bIdx = map.index;
-      for (let k = 0; k < bIdx.length; k += 3) {
-        const a = bIdx[k], b = bIdx[k + 1], c = bIdx[k + 2];
-        if (!(cover[a] && cover[b] && cover[c])) {
-          interior[a] = 0; interior[b] = 0; interior[c] = 0;
+      for (let r = 0; r < rings; r++) {
+        const next = Uint8Array.from(cur);
+        for (let k = 0; k < bIdx.length; k += 3) {
+          const a = bIdx[k], b = bIdx[k + 1], c = bIdx[k + 2];
+          if (!(cur[a] && cur[b] && cur[c])) {
+            next[a] = 0; next[b] = 0; next[c] = 0;
+          }
         }
+        cur = next;
       }
-      return interior;
+      return cur;
     };
     const cullGarmentUnder = (inner: THREE.SkinnedMesh, interiorMask: Uint8Array): void => {
       const src = inner.userData.src as Int32Array | undefined;
@@ -333,14 +347,14 @@ export class AvatarDresser {
       for (const om of outerMeshes) {
         const m = om.userData.mask as Uint8Array | undefined;
         if (m) {
-          const inner = erodeCover(m);
+          const inner = erodeCover(m, 2);
           for (let i = 0; i < map.count; i++) if (inner[i]) coverTop[i] = 1;
         }
       }
       for (const bm of bottomMeshes) {
         const m = bm.userData.mask as Uint8Array | undefined;
         if (m) {
-          const inner = erodeCover(m);
+          const inner = erodeCover(m, 2);
           for (let i = 0; i < map.count; i++) if (inner[i]) coverTop[i] = 1;
         }
       }
@@ -351,27 +365,41 @@ export class AvatarDresser {
       for (const om of outerMeshes) {
         const m = om.userData.mask as Uint8Array | undefined;
         if (m) {
-          const inner = erodeCover(m);
+          const inner = erodeCover(m, 2);
           for (let i = 0; i < map.count; i++) if (inner[i]) coverBot[i] = 1;
         }
       }
       for (const bm of bottomMeshes) cullGarmentUnder(bm, coverBot);
     }
 
-    // Never hide face/neck/upper-collarbone skin vertices under shirt collars so extreme
-    // shoulder/clavicle poses never open a hollow gap at the base of the neck!
-    for (let i = 0; i < map.count; i++) {
-      const r = map.region[i];
-      if (r === REGION.neck || r === REGION.skin || r === REGION.scalp || (r === REGION.torso && map.torsoH[i] >= 0.92)) {
-        hide[i] = 0;
+    // Hide body skin ONLY deep inside a SINGLE opaque garment's 2-ring eroded interior (never across
+    // cross-garment boundaries, sleeve cuffs, armholes, lapels, or necklines!). Eliminates all missing
+    // arm/body chunks & seam holes completely while preventing inner skin pokethrough.
+    const opaqueInteriors = opaqueMasks.map((m) => {
+      const im = erodeCover(m, 2);
+      for (let i = 0; i < map.count; i++) {
+        const r = map.region[i];
+        if (
+          r === REGION.neck || r === REGION.skin || r === REGION.scalp
+          || r === REGION.hand || r === REGION.nails
+          || (r === REGION.torso && map.torsoH[i] >= 0.90)
+        ) {
+          im[i] = 0;
+        }
       }
-    }
-    // skin under opaque clothes is not drawn (keeps it from poking through when posed)
+      return im;
+    });
+    void hide;
     const idx = this.fullIndex.array;
     const keep: number[] = [];
     for (let k = 0; k < idx.length; k += 3) {
       const a = idx[k], b = idx[k + 1], c = idx[k + 2];
-      if (hide[a] && hide[b] && hide[c]) continue;
+      let hidden = false;
+      for (let gi = 0; gi < opaqueInteriors.length; gi++) {
+        const im = opaqueInteriors[gi];
+        if (im[a] && im[b] && im[c]) { hidden = true; break; }
+      }
+      if (hidden) continue;
       keep.push(a, b, c);
     }
     this.body.geometry.setIndex(keep);

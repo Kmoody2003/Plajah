@@ -724,13 +724,13 @@ export class FaceTools {
       const uc = uvAttr.getX(c), vcUv = uvAttr.getY(c);
       if (Math.max(Math.abs(ua - ub), Math.abs(ub - uc), Math.abs(uc - ua)) > 0.25) continue;
 
-      // Feather smoothly above the headSet neck cut and side cheek curve so alpha hits 0 BEFORE any UV boundary
-      const frontFade = smoothstep(0.24, 0.62, nz);
-      const chinFade = smoothstep(H.chinY - 0.004, H.chinY + 0.024, py);
-      const sideFade = 1 - smoothstep(eyeSpan * 1.02, eyeSpan * 1.42, Math.abs(px - midX));
+      // Feather smoothly to 0 WELL INSIDE the front-facing cheek triangles so no faceted edge ever appears in side profile!
+      const frontFade = smoothstep(0.32, 0.80, nz);
+      const chinFade = smoothstep(H.chinY - 0.004, H.chinY + 0.028, py);
+      const sideFade = 1 - smoothstep(eyeSpan * 0.76, eyeSpan * 1.22, Math.abs(px - midX));
       const topFade = 1 - smoothstep(H.crown - 0.072, H.crown - 0.022, py);
       const alpha = frontFade * chinFade * sideFade * topFade;
-      if (alpha < 0.02) continue;
+      if (alpha < 0.01) continue;
 
       const p0 = getPhoto(a), p1 = getPhoto(b), p2 = getPhoto(c);
       minU = Math.min(minU, ua, ub, uc); maxU = Math.max(maxU, ua, ub, uc);
@@ -739,7 +739,7 @@ export class FaceTools {
     }
     if (tris.length < 40 || maxU <= minU || maxV <= minV) return null;
 
-    const pad = 0.012;
+    const pad = 0.042;
     const u0 = Math.max(0, minU - pad), v0 = Math.max(0, minV - pad);
     const u1 = Math.min(1, maxU + pad), v1 = Math.min(1, maxV + pad);
     const SIZE = 1024;
@@ -791,10 +791,10 @@ export class FaceTools {
       ag.fill();
     }
 
-    // Soften alpha mask edge (16px blur) for seamless neck/forehead transition into base photographic skin
+    // Soften alpha mask edge (48px blur) for completely invisible cheek/neck/forehead transition into base photographic skin
     const blurAlp = document.createElement('canvas'); blurAlp.width = blurAlp.height = SIZE;
     const bag = blurAlp.getContext('2d', { willReadFrequently: true })!;
-    bag.filter = 'blur(16px)';
+    bag.filter = 'blur(48px)';
     bag.drawImage(alpCv, 0, 0);
 
     const colData = cg.getImageData(0, 0, SIZE, SIZE);

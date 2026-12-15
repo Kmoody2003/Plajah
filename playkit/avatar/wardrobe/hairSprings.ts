@@ -19,7 +19,9 @@ const CLUMPS = 14, SEGS = 4;
  */
 export function rigHangingHair(map: BodyMap, meshes: THREE.SkinnedMesh[], stiffness = 0.4): HairRig | null {
   if (!meshes.length) return null;
-  const H = map.head, attachY = H.eyeL.y + 0.02;
+  // Pin the entire crown, forehead hairline, temples, and rear half-up gather rigidly to the head bone:
+  // only hair cascading below ear-lobe / nape level (`eyeL.y - 0.048`) swings on spring chains.
+  const H = map.head, attachY = H.eyeL.y - 0.048;
   const head = map.body.skeleton.bones.find((b) => b.name === 'head');
   if (!head) return null;
   // how far down each vertex hangs, and which clump (azimuth round the head) it belongs to
@@ -35,11 +37,13 @@ export function rigHangingHair(map: BodyMap, meshes: THREE.SkinnedMesh[], stiffn
     const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       p.fromBufferAttribute(pos, i);
+      if (p.y >= attachY) continue;                                               // rigid crown/temple/gather stays 100% locked on `head`
       const az = Math.atan2(p.x - H.centre.x, p.z - H.centre.z);
       const c = ((Math.round((az / (Math.PI * 2)) * CLUMPS) % CLUMPS) + CLUMPS) % CLUMPS;
       all.push({ m, i, t: Math.max(0, Math.min(1, (attachY - p.y) / L)), c });
     }
   }
+  if (!all.length) return null;
   // each clump's chain follows the mean of its hair at SEGS+1 heights (straight down where a clump is empty)
   const bones: THREE.Bone[] = [];
   const springs: SpringChainSpec[] = [];
@@ -61,11 +65,11 @@ export function rigHangingHair(map: BodyMap, meshes: THREE.SkinnedMesh[], stiffn
         pts.push(j === 0 ? base : pts[j - 1].clone().add(new THREE.Vector3(0, -L / SEGS, 0)));
       }
     }
-    // keep the chain outside the head (an average of strands round the side can fall inside it, and the head
-    // capsule would then shove the chain out): push each point out past the scalp shell, above the chin
-    const shell = H.radius + 0.025;
-    for (const q of pts) {
-      if (q.y < H.chinY) continue;
+    // Keep lower spring chain segments clear of the neck/head without inflating the root off the nape
+    const shell = H.radius + 0.012;
+    for (let j = 1; j < pts.length; j++) {
+      const q = pts[j];
+      if (q.y < H.chinY - 0.02) continue;
       const d = q.clone().sub(H.centre); const flat = new THREE.Vector3(d.x, d.y * 0.85, d.z);
       if (flat.length() < shell) q.copy(H.centre).add(flat.setLength(shell).setY(d.y));
     }

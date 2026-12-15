@@ -131,11 +131,38 @@ const playerSave = {
           ...(cfg.skin ? { skin: cfg.skin } : {}),
           ...(cfg.iris ? { eyes: { iris: cfg.iris } } : {}),
           ...(cfg.outfit?.hairColor ? { hair: cfg.outfit.hairColor } : {}),
+          ...(cfg.outfit?.hair ? { hairStyle: cfg.outfit.hair } : {}),
+          ...(cfg.outfit?.hairProfile ? { hairProfile: cfg.outfit.hairProfile } : {}),
+          ...(cfg.sliders ? { body: cfg.sliders } : {}),
+          ...(cfg.sculpt ? { sculpt: cfg.sculpt } : {}),
         };
         fs.writeFileSync(lhPath, `${JSON.stringify(lh, null, 1)}\n`);
       }
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ok: true, id, tex: texName ?? null }));
+    });
+    // Persistent self-learning agentic rig lesson memory (`playkit/avatar/wardrobe/rigPriors.json`)
+    server.middlewares.use('/__rig-lessons', async (req, res) => {
+      const fs = await import('node:fs');
+      const lessonPath = 'playkit/avatar/wardrobe/rigPriors.json';
+      if (req.method === 'GET') {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(fs.existsSync(lessonPath) ? fs.readFileSync(lessonPath, 'utf8') : JSON.stringify({ version: 1, totalRuns: 0, lessons: [] }));
+        return;
+      }
+      if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        fs.writeFileSync(lessonPath, `${JSON.stringify(parsed, null, 2)}\n`);
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: true, count: Array.isArray(parsed?.lessons) ? parsed.lessons.length : 0 }));
+      } catch {
+        res.statusCode = 400;
+        res.end();
+      }
     });
   },
 };

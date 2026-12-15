@@ -89,6 +89,17 @@ import {
   getAaaHairAtlas,
 } from '../playkit/avatar/wardrobe/hairEngine';
 import {
+  inspectRigComprehensively,
+  runRecursiveAgenticRigLoop,
+  type AgenticRigLoopState,
+  type Rig3DGeometryTelemetry,
+} from '../services/characterRigger/agenticInspector';
+import {
+  createSeedLessonStore,
+  findMatchingLessons,
+  recordLessonOutcome,
+} from '../services/characterRigger/rigLessonMemory';
+import {
   buildLandmarkWeights,
   buildProfileOutlineFrame,
   encodeCageLikeness,
@@ -838,10 +849,14 @@ test('AAA Hair Engine generates synchronized 4-tier atlas with dilated non-black
   assert.equal(geo.index?.count, 24, '2 quads x 2 triangles x 2 segments = 24 indices');
   // Center ridge bulges outward (+Z) relative to left/right edges
   assert.ok(posAttr.getZ(1) > posAttr.getZ(0) && posAttr.getZ(1) > posAttr.getZ(2), 'curved card center ridge arches outward');
-  // Normals are unit-length
+  // Normals and per-vertex 3D curve tangents (`aHairTangent`) are unit-length
+  const tanAttr = geo.getAttribute('aHairTangent');
+  assert.ok(tanAttr && tanAttr.count === posAttr.count, 'every hair card vertex carries a true 3D curve tangent');
   for (let i = 0; i < norAttr.count; i++) {
     const len = Math.hypot(norAttr.getX(i), norAttr.getY(i), norAttr.getZ(i));
     assert.ok(Math.abs(len - 1) < 1e-3, `normal ${i} is unit-length (got ${len})`);
+    const tlen = Math.hypot(tanAttr.getX(i), tanAttr.getY(i), tanAttr.getZ(i));
+    assert.ok(Math.abs(tlen - 1) < 1e-3, `aHairTangent ${i} is unit-length (got ${tlen})`);
   }
   // Tip ridge is brighter than root ridge
   assert.ok(colAttr.getX(7) > colAttr.getX(1), 'root-to-tip melanin + AO gradient darkens roots relative to tips');
@@ -1041,4 +1056,100 @@ test('fitHeadGeometryFromMultiView triangulates 3D depth, carves 90-deg profile 
   );
   assert.equal(profOnly.facing, 1);
   assert.ok(profOnly.frame && profOnly.frame.rows.length >= 20, 'extracted dense 90° profile outline rows');
+});
+
+// ── 14. Automatic Recursive Self-Learning Agentic Rig Inspector & Lesson Memory ─────────────────────────────
+
+test('runRecursiveAgenticRigLoop catches floating hair, ear occlusion & recessed eyes, repairs them recursively, and learns verified priors', async () => {
+  const base = createDefaultHolisticCharacter('agentic-1', 'Rhea');
+  const img: RgbaImageData = { width: 80, height: 160, data: new Uint8ClampedArray(80 * 160 * 4) };
+  paintRect(img, 0, 0, 80, 160, [120, 120, 122, 255]);
+  paintRect(img, 28, 10, 52, 24, [42, 30, 24, 255]);
+  paintRect(img, 32, 20, 48, 34, [196, 144, 114, 255]);
+  paintRect(img, 22, 36, 58, 78, [44, 46, 52, 255]);
+  paintRect(img, 35, 37, 45, 60, [230, 218, 194, 255]);
+  paintRect(img, 26, 78, 37, 144, [42, 44, 50, 255]);
+  paintRect(img, 43, 78, 54, 144, [42, 44, 50, 255]);
+  const res = await extractHolisticCharacterFromPhoto({ rgba: img }, base, { skipNetwork: true });
+
+  // Simulate a live 3D rig with 3 real obvious defects at start:
+  //   1. Floating crown (36 mm tall vs 13 mm reference)
+  //   2. Hair occluding exposed ears (42 ear-box vertices)
+  //   3. Sunken eyeballs (-2.1 mm behind central eyelid margin)
+  let state: AgenticRigLoopState = {
+    hairProfile: {
+      ...res.analysis.measurement.hairProfile,
+      crownLiftM: 0.036,
+      crownProfileMm: [9, 36, 28, 18],
+      earExposed: false,
+      halfUpGather: true,
+    },
+    eyeZOffsetM: -0.0021,
+    sliders: { ...res.doc.anatomy.sliders },
+    sculpt: { ...res.doc.anatomy.sculpt },
+  };
+  const store = createSeedLessonStore();
+  // Start with a fresh empty store to verify true learning from scratch!
+  store.lessons = [];
+  store.totalRuns = 0;
+
+  const telemetryFromState = (s: AgenticRigLoopState): Rig3DGeometryTelemetry => ({
+    hairCardCount: 180,
+    hairRootMeanGapMm: s.hairProfile.crownLiftM > 0.024 ? 5.2 : 0.4,
+    hairRootMaxGapMm: s.hairProfile.crownLiftM > 0.024 ? 11.4 : 1.8,
+    hairCrownMaxLiftMm: Math.round(s.hairProfile.crownLiftM * 1000),
+    hairEarIntrusionCount: s.hairProfile.earExposed ? 2 : 42,
+    eyeCorneaVsCentralLidMm: Math.round((0.9 + s.eyeZOffsetM * 1000) * 100) / 100,
+    eyeBilateralZDiffMm: 0.2,
+    foreheadProfileBumpMm: 1.1,
+  });
+
+  // Verify standalone inspection catches all 3 blockers before repair!
+  const beforeCheck = inspectRigComprehensively({
+    doc: res.doc,
+    referencePanels: res.panels,
+    renderedViews: { [res.panels[0].role]: res.panels[0].rgba },
+    measurement: res.analysis.measurement,
+    telemetry: telemetryFromState(state),
+    hasProjectedHeadTexture: true,
+    hairProfile: { ...state.hairProfile, earExposed: true },
+  });
+  assert.ok(beforeCheck.defects.some((d) => d.code === 'hair_scalp_gap' && d.severity === 'blocker'), 'flagged floating scalp gap');
+  assert.ok(beforeCheck.defects.some((d) => d.code === 'hair_crown_too_tall' && d.severity === 'blocker'), 'flagged beehive crown height');
+  assert.ok(beforeCheck.defects.some((d) => d.code === 'eye_recessed' && d.severity === 'blocker'), 'flagged recessed side-profile eyes');
+
+  const loopRes = await runRecursiveAgenticRigLoop({
+    adapter: {
+      getDoc: () => res.doc,
+      getState: () => state,
+      applyState: (next) => { state = next; },
+      captureViews: async () => ({ [res.panels[0].role]: res.panels[0].rgba }),
+      collectTelemetry: () => telemetryFromState(state),
+    },
+    referencePanels: res.panels,
+    measurement: res.analysis.measurement,
+    hasProjectedHeadTexture: true,
+    lessonStore: store,
+    maxIterations: 4,
+  });
+
+  assert.ok(loopRes.finalQualityPct > loopRes.initialQualityPct + 10, `recursive loop lifted rig quality (${loopRes.initialQualityPct}% -> ${loopRes.finalQualityPct}%)`);
+  assert.equal(loopRes.finalDefects.filter((d) => d.severity === 'blocker').length, 0, 'cleared all 3D geometry blockers');
+  assert.ok(state.hairProfile.crownLiftM <= 0.018, `fixed crown height (${state.hairProfile.crownLiftM}m)`);
+  assert.ok(state.eyeZOffsetM > -0.001, `fixed recessed eyeball seating (${state.eyeZOffsetM}m)`);
+  assert.ok(store.lessons.length >= 2 && store.totalRuns === 1, 'recorded verified lessons into self-learning memory');
+
+  // Verify rollback confidence decay when a bad heuristic regresses score
+  const badLesson = recordLessonOutcome(store, {
+    defectCode: 'body_waist_mismatch',
+    contextTags: ['outer_blazer'],
+    actionKey: 'body.waistDelta',
+    deltaValue: 0.2,
+    scoreGain: -3.0,
+    blockersReduced: 0,
+    rolledBack: true,
+    note: 'regressive step',
+  });
+  assert.ok(badLesson.confidence < 0.50 && badLesson.rollbacks === 1, 'rollback decays lesson confidence below prior auto-apply threshold');
+  assert.equal(findMatchingLessons(store, ['outer_blazer'], 0.65).some((l) => l.id === badLesson.id), false, 'low-confidence lesson is excluded from Pass 0 auto-priors');
 });

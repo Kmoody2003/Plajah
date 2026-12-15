@@ -31,6 +31,18 @@ import {
   evaluateCharacterAccuracy,
   type CharacterAccuracyReport,
 } from '../../../services/characterRigger/accuracyGate';
+import {
+  runRecursiveAgenticRigLoop,
+  type AgenticRigLoopState,
+  type RecursiveAgenticReport,
+  type Rig3DGeometryTelemetry,
+} from '../../../services/characterRigger/agenticInspector';
+import {
+  createSeedLessonStore,
+  loadRigLessonStore,
+  saveRigLessonStore,
+  type RigLessonStore,
+} from '../../../services/characterRigger/rigLessonMemory';
 import type {
   MultiViewCharacterMeasurement,
   SheetPanel,
@@ -83,6 +95,9 @@ export interface HolisticTabsHost {
   setAccuracyReport?(accuracy: PlajahCharacterDoc['accuracy']): void;
   saveDraft?(): Promise<void>;
   publishToLook?(lookId: string): Promise<boolean>;
+  collectRigTelemetry?(): Rig3DGeometryTelemetry | null;
+  getAgenticRigState?(): AgenticRigLoopState;
+  applyAgenticRigState?(next: AgenticRigLoopState): Promise<void>;
   captureRenderedViews?(roles: SheetViewRole[]): Promise<Partial<Record<SheetViewRole, RgbaBuffer>>>;
   setLiveFaceChannels(channels: Record<string, number>): void;
   drapeAndMountBuildCloth(): Promise<BuildClothMountSummary | null>;
@@ -144,6 +159,8 @@ export class HolisticTabsController {
   lastPanels: SheetPanel[] = [];
   lastMeasurement: MultiViewCharacterMeasurement | null = null;
   lastAccuracy: CharacterAccuracyReport | null = null;
+  lastAgenticReport: RecursiveAgenticReport | null = null;
+  lessonStore: RigLessonStore = createSeedLessonStore();
   lastProjectedHead = false;
   voiceSession: HolisticVoiceSession;
   duplexState: DuplexSessionState = 'idle';
@@ -169,6 +186,7 @@ export class HolisticTabsController {
       },
     );
     void this.probeLocalRuntimes();
+    void loadRigLessonStore().then((s) => { this.lessonStore = s; this.host.onChange(); }).catch(() => {});
   }
 
   /** Non-blocking local health probe for OpenVINO Arc/NPU (:51125) and Tela 3D RTX (:51124). */
@@ -277,17 +295,82 @@ export class HolisticTabsController {
           <li><b>3. Closed-Loop Gate (≥98%)</b> — Render matching Front/3⁄4/Side/Back views and score Silhouette IoU, Proportions, SSIM &amp; Lab Color ΔE</li>
         </ol>
         <div class="ad-chips" style="margin-top:10px">
-          <button class="ad-chip" data-h-run-extract aria-pressed="true" ${this.extracting ? 'disabled' : ''}>${this.extracting ? 'Extracting Multi-View Rig…' : 'Run Holistic Extraction'}</button>
-          <button class="ad-chip" data-h-verify-sheet ${this.verifying || !this.lastPanels.length ? 'disabled' : ''}>${this.verifying ? 'Scoring Views…' : 'Verify vs Sheet (98% Gate)'}</button>
+          <button class="ad-chip" data-h-run-extract aria-pressed="true" ${this.extracting ? 'disabled' : ''}>${this.extracting ? 'Extracting & Self-Checking…' : 'Run Holistic Extraction'}</button>
+          <button class="ad-chip" data-h-verify-sheet ${this.verifying || !this.lastPanels.length ? 'disabled' : ''}>${this.verifying ? 'Auto-Inspecting & Fixing…' : 'Auto-Inspect & Fix (Recursive)'}</button>
           <button class="ad-chip" data-h-publish-anchor>Save to Apex Anchor (Rhea)</button>
           <button class="ad-chip" data-h-preview="3d_splat" aria-pressed="${d.mediums.activePreview === '3d_splat'}">Splat View</button>
           <button class="ad-chip" data-h-preview="2d_rig" aria-pressed="${d.mediums.activePreview === '2d_rig'}">2D Rig View</button>
           <label class="ad-chip ad-file">Load 3DGS .ply<input type="file" accept=".ply" data-h-splat-ply hidden/></label>
         </div>
         ${this.accuracySummaryHtml(d)}
+        ${this.agenticAuditHtml()}
         <div class="ad-note">${esc(this.captureStatus)}</div>
       `,
     };
+  }
+
+  private agenticAuditHtml(): string {
+    const rep = this.lastAgenticReport;
+    const t = rep?.finalTelemetry;
+    const lessonCount = this.lessonStore.lessons.length;
+    if (!rep) {
+      return `<div class="ad-note"><b>Agentic Self-Check Memory:</b> ${lessonCount} learned rig lessons active (${this.lessonStore.totalRuns} runs). Auto-runs recursively on every extraction.</div>`;
+    }
+    const iterLines = rep.iterations
+      .map((it) => `<div class="ad-note"><b>Pass ${it.iteration}:</b> ${it.rigQualityPct.toFixed(1)}% · ${it.blockerCount} blockers · ${esc(it.actionTaken)}</div>`)
+      .join('');
+    const defLines = rep.finalDefects.slice(0, 3)
+      .map((df) => `<div class="ad-note"><b>${df.severity === 'blocker' ? 'Blocker' : 'Check'} (${esc(df.metricLabel)}):</b> ${esc(df.message)}</div>`)
+      .join('');
+    return `
+      <div class="ad-eyebrow">Agentic Recursive Audit (${rep.initialQualityPct.toFixed(1)}% → ${rep.finalQualityPct.toFixed(1)}% · ${lessonCount} Learned Lessons)</div>
+      ${t ? `<div class="ad-card-stack">
+        <div class="ad-metric"><span>Hair Scalp Gap</span><b>${t.hairRootMeanGapMm.toFixed(1)} mm (max ${t.hairRootMaxGapMm.toFixed(1)} mm)</b></div>
+        <div class="ad-metric"><span>Crown Loft / Ear Clear</span><b>${t.hairCrownMaxLiftMm.toFixed(1)} mm · ${t.hairEarIntrusionCount} ear pts</b></div>
+        ${t.eyeCorneaVsCentralLidMm != null ? `<div class="ad-metric"><span>Cornea Side Depth</span><b>${t.eyeCorneaVsCentralLidMm >= 0 ? '+' : ''}${t.eyeCorneaVsCentralLidMm.toFixed(2)} mm vs lid</b></div>` : ''}
+        <div class="ad-metric"><span>Forehead Profile Smooth</span><b>${t.foreheadProfileBumpMm.toFixed(2)} mm residual</b></div>
+      </div>` : ''}
+      ${iterLines}
+      ${defLines}
+    `;
+  }
+
+  private async runAgenticPass(doc: PlajahCharacterDoc, measurement: MultiViewCharacterMeasurement): Promise<CharacterAccuracyReport | null> {
+    if (!this.host.captureRenderedViews || !this.lastPanels.length) return null;
+    if (this.host.getAgenticRigState && this.host.applyAgenticRigState && this.host.collectRigTelemetry) {
+      const rep = await runRecursiveAgenticRigLoop({
+        adapter: {
+          getDoc: () => this.host.doc(),
+          getState: () => this.host.getAgenticRigState!(),
+          applyState: (next) => this.host.applyAgenticRigState!(next),
+          captureViews: (roles) => this.host.captureRenderedViews!(roles),
+          collectTelemetry: () => this.host.collectRigTelemetry!(),
+          onProgress: (msg) => {
+            this.captureStatus = msg;
+            this.host.onChange();
+          },
+        },
+        referencePanels: this.lastPanels,
+        measurement,
+        hasProjectedHeadTexture: this.lastProjectedHead,
+        lessonStore: this.lessonStore,
+        maxIterations: 4,
+        targetPct: ACCURACY_TARGET_PCT,
+      });
+      this.lastAgenticReport = rep;
+      void saveRigLessonStore(this.lessonStore).catch(() => {});
+      return rep.finalAccuracy;
+    }
+    const roles = [...new Set(this.lastPanels.map((p) => p.role).filter((r) => r !== 'unknown' && r !== 'flatLay'))];
+    const renderedViews = await this.host.captureRenderedViews(roles);
+    return evaluateCharacterAccuracy({
+      doc,
+      referencePanels: this.lastPanels,
+      measurement,
+      renderedViews,
+      hasProjectedHeadTexture: this.lastProjectedHead,
+      targetPct: ACCURACY_TARGET_PCT,
+    });
   }
 
   private accuracySummaryHtml(d: PlajahCharacterDoc): string {
@@ -657,17 +740,8 @@ export class HolisticTabsController {
           const frontBlob = await rgbaToPngBlob(fullFrontPanel.rgba);
           if (frontBlob) void this.host.loadPhotoTo2DPuppet(frontBlob).catch(() => {});
         }
-        if (this.host.captureRenderedViews && this.lastPanels.length) {
-          const roles = [...new Set(this.lastPanels.map((p) => p.role).filter((r) => r !== 'unknown' && r !== 'flatLay'))];
-          const renderedViews = await this.host.captureRenderedViews(roles);
-          const verified = evaluateCharacterAccuracy({
-            doc: res.doc,
-            referencePanels: this.lastPanels,
-            measurement: res.analysis.measurement,
-            renderedViews,
-            hasProjectedHeadTexture: projectedHeadOk,
-            targetPct: ACCURACY_TARGET_PCT,
-          });
+        const verified = await this.runAgenticPass(res.doc, res.analysis.measurement);
+        if (verified) {
           this.lastAccuracy = verified;
           const accObj = {
             targetPct: verified.targetPct,
@@ -690,9 +764,10 @@ export class HolisticTabsController {
         await this.host.saveDraft?.().catch(() => {});
         this.extracting = false;
         const accPct = this.lastAccuracy?.overallPct ?? res.accuracy.overallPct;
+        const agNote = this.lastAgenticReport ? ` · ${this.lastAgenticReport.summary}` : '';
         this.captureStatus = projectedHeadOk
-          ? `${res.summary}${headFitSummary} · Live face projected · Verified ${accPct.toFixed(1)}% vs 98% gate.`
-          : `${res.summary}${headFitSummary} · Live verified ${accPct.toFixed(1)}% vs 98% gate.`;
+          ? `${res.summary}${headFitSummary} · Live face projected · Verified ${accPct.toFixed(1)}% vs 98% gate${agNote}`
+          : `${res.summary}${headFitSummary} · Live verified ${accPct.toFixed(1)}% vs 98% gate${agNote}`;
         this.host.toast(this.captureStatus);
         this.host.onChange();
       }).catch((err) => {
@@ -717,18 +792,10 @@ export class HolisticTabsController {
     if (ds.hVerifySheet !== undefined) {
       if (this.verifying || !this.lastPanels.length || !this.lastMeasurement || !this.host.captureRenderedViews) return true;
       this.verifying = true;
-      this.captureStatus = 'Capturing matching multi-angle renders to score against the artwork sheet…';
+      this.captureStatus = 'Running automatic recursive 3D + visual audit & repair…';
       this.host.onChange();
-      const roles = [...new Set(this.lastPanels.map((p) => p.role).filter((r) => r !== 'unknown' && r !== 'flatLay'))];
-      void this.host.captureRenderedViews(roles).then((renderedViews) => {
-        const verified = evaluateCharacterAccuracy({
-          doc: d,
-          referencePanels: this.lastPanels,
-          measurement: this.lastMeasurement!,
-          renderedViews,
-          hasProjectedHeadTexture: this.lastProjectedHead,
-          targetPct: ACCURACY_TARGET_PCT,
-        });
+      void this.runAgenticPass(d, this.lastMeasurement!).then((verified) => {
+        if (!verified) { this.verifying = false; this.host.onChange(); return; }
         this.lastAccuracy = verified;
         d.accuracy = {
           targetPct: verified.targetPct,
@@ -745,9 +812,10 @@ export class HolisticTabsController {
           measuredAt: verified.measuredAt,
         };
         this.verifying = false;
+        const agNote = this.lastAgenticReport ? ` · ${this.lastAgenticReport.summary}` : '';
         this.captureStatus = verified.passesGate
-          ? `PASSED ${verified.targetPct}% accuracy gate at ${verified.overallPct.toFixed(1)}% across ${verified.viewsVerified.join(', ')}.`
-          : `Verified ${verified.overallPct.toFixed(1)}% vs ${verified.targetPct}% gate (sil ${verified.silhouettePct}%, prop ${verified.proportionPct}%, color ${verified.colorPct}%).`;
+          ? `PASSED ${verified.targetPct}% accuracy gate at ${verified.overallPct.toFixed(1)}% across ${verified.viewsVerified.join(', ')}.${agNote}`
+          : `Verified ${verified.overallPct.toFixed(1)}% vs ${verified.targetPct}% gate (sil ${verified.silhouettePct}%, prop ${verified.proportionPct}%, color ${verified.colorPct}%).${agNote}`;
         this.host.toast(this.captureStatus);
         this.host.onChange();
       }).catch((err) => {

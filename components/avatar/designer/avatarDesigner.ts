@@ -34,6 +34,8 @@ import { exportSceneToHolisticGlb } from './exportGlb';
 import { SplatPreviewStage } from './splatPreview';
 import { buildPuppet2DRig, Puppet2DDriver } from '../../../services/vtuber/puppet2D';
 import { CharacterFoleyRig } from '../../../services/characterRigger/foleyRig';
+import { collectRig3DGeometryTelemetry } from '../../../services/characterRigger/agenticInspector';
+import { defaultProfileForStyle } from '../../../playkit/avatar/wardrobe/hairEngine';
 import type { SheetViewRole } from '../../../services/characterRigger/sheetAnalyzer';
 import type { RgbaBuffer } from '../../../services/characterRigger/pipelineClient';
 import {
@@ -57,7 +59,7 @@ const state = {
   sculpt: {} as Record<string, number>,
   faceLook: '' as string,
   /** the player's own face shape (Face tab / 3D head resculpt), over the look's */
-  faceShape: null as { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null,
+  faceShape: null as { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number]; zOffsetM?: number } } | null,
   /** live head texture projected from an uploaded portrait / head sheet in Capture */
   projectedHead: null as HeadSkin | null,
   sliders: Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])) as Record<string, number>,
@@ -314,6 +316,8 @@ function redress() {
   if (dresser) { const fl = state.faceLook ? LOOK_BY_ID.get(state.faceLook) : null; dresser.paintedHair = (fl?.head && fl.head.paintedScalp !== false) ? fl.outfit.hair : null; }
   if (dresser) dresser.hairShape = pendingHair ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.hairShape ?? null : null);                // the skeleton is fitted and the clothes built in the rest pose
   if (!sceneRoot || !dresser) return;
+  // Apply current body + sculpt morphs BEFORE building BodyMap / hair / garments so skull snapping sees exact morphed geometry!
+  applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
   dresser.apply(state.outfit, state.skin, state.sliders);
   void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
@@ -997,6 +1001,44 @@ const holisticTabs = new HolisticTabsController({
       const resp = await fetch(`/__look/${encodeURIComponent(lookId)}`, { method: 'POST', body: JSON.stringify(cfg) });
       return resp.ok;
     } catch { return false; }
+  },
+  collectRigTelemetry: () => collectRig3DGeometryTelemetry(dresser?.map ?? null, sceneRoot, eyeMeshes),
+  getAgenticRigState: () => {
+    const style = HAIR_STYLES.find((h) => h.id === state.outfit.hair) ?? HAIR_STYLES[0];
+    const hairProfile = state.outfit.hairProfile ?? defaultProfileForStyle(style, state.outfit.hairColor);
+    const eyeZOffsetM = state.faceShape?.eye?.zOffsetM ?? 0;
+    return {
+      hairProfile: {
+        ...hairProfile,
+        ...(hairProfile.crownProfileMm ? { crownProfileMm: [...hairProfile.crownProfileMm] as [number, number, number, number] } : {}),
+      },
+      eyeZOffsetM,
+      sliders: { ...state.sliders },
+      sculpt: { ...state.sculpt },
+    };
+  },
+  applyAgenticRigState: async (next) => {
+    Object.assign(state.sliders, next.sliders);
+    state.sculpt = { ...next.sculpt };
+    state.outfit = {
+      ...state.outfit,
+      hairProfile: {
+        ...next.hairProfile,
+        ...(next.hairProfile.crownProfileMm ? { crownProfileMm: [...next.hairProfile.crownProfileMm] as [number, number, number, number] } : {}),
+      },
+    };
+    if (state.faceShape?.eye) {
+      state.faceShape = {
+        ...state.faceShape,
+        eye: { ...state.faceShape.eye, zOffsetM: next.eyeZOffsetM },
+      };
+    }
+    syncHolisticDoc();
+    redress();
+    applyIris();
+    if (dresser?.map) {
+      await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch(() => {});
+    }
   },
   captureRenderedViews: async (roles: SheetViewRole[]) => {
     const out: Partial<Record<SheetViewRole, RgbaBuffer>> = {};

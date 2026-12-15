@@ -1129,28 +1129,49 @@ export function measureMultiViewCharacter(
     return rows ? wSum / rows : 0;
   };
 
-  // Anthropometric widths from Front 32-slice silhouette (normalized by total figure height)
+  // True anatomical 32-slice map (0 = crown, 31 = soles):
+  //   head: 1..3 | neck: 4..5 | shoulders: 6..7 | chest/bust: 8..10
+  //   natural waist: 11..13 | pelvis/hips/glutes: 14..17 | thighs: 19..22 | calves: 24..28
   const headW = avgSlice(fProf.profile, 1, 3);
-  const shoulderW = avgSlice(fProf.profile, 6, 8);
-  const chestW = measureCenterRunWidth(fullFront.mask, fullFront.rgba.width, fullFront.rgba.height, fProf.minX, fProf.maxX, fProf.minY, fProf.maxY, 8, 11)
-    || avgSlice(fProf.profile, 8, 11);
-  const waistW = measureCenterRunWidth(fullFront.mask, fullFront.rgba.width, fullFront.rgba.height, fProf.minX, fProf.maxX, fProf.minY, fProf.maxY, 12, 15)
-    || avgSlice(fProf.profile, 12, 15);
-  const hipCenterW = measureCenterRunWidth(fullFront.mask, fullFront.rgba.width, fullFront.rgba.height, fProf.minX, fProf.maxX, fProf.minY, fProf.maxY, 16, 18);
-  const hipW = hipCenterW > 0.08 ? hipCenterW : avgSlice(fProf.profile, 16, 19);
-  const thighW = avgSlice(fProf.profile, 20, 23);
+  const shoulderW = avgSlice(fProf.profile, 6, 7);
+  const chestW = measureCenterRunWidth(fullFront.mask, fullFront.rgba.width, fullFront.rgba.height, fProf.minX, fProf.maxX, fProf.minY, fProf.maxY, 8, 10)
+    || avgSlice(fProf.profile, 8, 10);
+  // Check both Front and Back center-runs at natural waist (slices 11..13): back views often expose
+  // clean arm-to-waist background gaps even when front blazer fronts/sleeves visually touch!
+  const frontWaistRun = measureCenterRunWidth(fullFront.mask, fullFront.rgba.width, fullFront.rgba.height, fProf.minX, fProf.maxX, fProf.minY, fProf.maxY, 11, 13)
+    || avgSlice(fProf.profile, 11, 13);
+  const bProf = backPanel ? measureSilhouetteProfile32(backPanel.mask, backPanel.rgba.width, backPanel.rgba.height) : null;
+  const backWaistRun = backPanel && bProf
+    ? measureCenterRunWidth(backPanel.mask, backPanel.rgba.width, backPanel.rgba.height, bProf.minX, bProf.maxX, bProf.minY, bProf.maxY, 11, 13)
+    : 0;
+  const waistW = backWaistRun > 0.07 ? Math.min(frontWaistRun, backWaistRun) : frontWaistRun;
+
+  const hipCenterF = measureCenterRunWidth(fullFront.mask, fullFront.rgba.width, fullFront.rgba.height, fProf.minX, fProf.maxX, fProf.minY, fProf.maxY, 15, 18);
+  const hipCenterB = backPanel && bProf
+    ? measureCenterRunWidth(backPanel.mask, backPanel.rgba.width, backPanel.rgba.height, bProf.minX, bProf.maxX, bProf.minY, bProf.maxY, 15, 18)
+    : 0;
+  const hipCenterW = hipCenterB > 0.08 ? Math.min(hipCenterF || hipCenterB, hipCenterB) : hipCenterF;
+  // Below fingertips (slices 18..19) gives unoccluded upper-hip / outer-thigh breadth when arms hang beside pelvis
+  const lowerHipClearW = avgSlice(fProf.profile, 18, 19);
+  const hipW = hipCenterW > 0.08 && hipCenterW < shoulderW * 0.96 ? hipCenterW : Math.max(0.14, Math.min(avgSlice(fProf.profile, 15, 18), lowerHipClearW * 1.06));
+  const thighW = avgSlice(fProf.profile, 20, 22);
   const calfW = avgSlice(fProf.profile, 25, 28);
 
   const shoulderToWaist = shoulderW / Math.max(0.06, waistW);
   const hipToWaist = hipW / Math.max(0.06, waistW);
 
-  // Side profile depths (when turnaround or video profile is available!)
+  // Side profile depths on the true anatomical slices (8..10 bust/chest, 11..12 natural waist, 14..16 pelvis/glutes, 19..22 thighs, 25..28 calves)
   const profChestD = pProf
-    ? (measureCenterRunWidth(profilePanel!.mask, profilePanel!.rgba.width, profilePanel!.rgba.height, pProf.minX, pProf.maxX, pProf.minY, pProf.maxY, 8, 11) || avgSlice(pProf.profile, 8, 11))
+    ? (measureCenterRunWidth(profilePanel!.mask, profilePanel!.rgba.width, profilePanel!.rgba.height, pProf.minX, pProf.maxX, pProf.minY, pProf.maxY, 8, 10) || avgSlice(pProf.profile, 8, 10))
     : null;
   const profWaistD = pProf
-    ? (measureCenterRunWidth(profilePanel!.mask, profilePanel!.rgba.width, profilePanel!.rgba.height, pProf.minX, pProf.maxX, pProf.minY, pProf.maxY, 12, 15) || avgSlice(pProf.profile, 12, 15))
+    ? (measureCenterRunWidth(profilePanel!.mask, profilePanel!.rgba.width, profilePanel!.rgba.height, pProf.minX, pProf.maxX, pProf.minY, pProf.maxY, 11, 12) || avgSlice(pProf.profile, 11, 12))
     : null;
+  const profHipD = pProf
+    ? (measureCenterRunWidth(profilePanel!.mask, profilePanel!.rgba.width, profilePanel!.rgba.height, pProf.minX, pProf.maxX, pProf.minY, pProf.maxY, 14, 16) || avgSlice(pProf.profile, 14, 16))
+    : null;
+  const profThighD = pProf ? avgSlice(pProf.profile, 19, 22) : null;
+  const profCalfD = pProf ? avgSlice(pProf.profile, 25, 28) : null;
   const chestDepthRatio = profChestD != null ? profChestD / Math.max(0.06, chestW) : null;
   const waistDepthRatio = profWaistD != null ? profWaistD / Math.max(0.06, waistW) : null;
 
@@ -1165,13 +1186,68 @@ export function measureMultiViewCharacter(
   }
   const headToHeightRatio = clamp((neckRow + 0.5) / 32, 0.10, 0.26);
 
-  // Infer body sliders & sculpts from Front + Profile silhouettes
-  const sex = clamp(0.5 + (shoulderToWaist - hipToWaist) * 1.15 - (hipW / Math.max(0.08, shoulderW) - 0.82) * 0.45, 0.04, 0.96);
+  // Measure bare-skin neck width (excludes flanking shoulder-length hair so long hair never inflates `neckWidth`!)
+  let bareNeckSkinW = minNeckW;
+  {
+    const { width: fW, height: fH, data: fData } = fullFront.rgba;
+    const fSubH = Math.max(1, fProf.maxY - fProf.minY + 1);
+    const ny0 = clamp(Math.floor(fProf.minY + 0.135 * fSubH), 0, fH - 1);
+    const ny1 = clamp(Math.floor(fProf.minY + 0.175 * fSubH), ny0, fH - 1);
+    let swSum = 0, swRows = 0;
+    for (let y = ny0; y <= ny1; y++) {
+      let lx = fW, rx = -1;
+      for (let x = fProf.minX; x <= fProf.maxX; x++) {
+        const idx = y * fW + x;
+        if (!fullFront.mask[idx]) continue;
+        const o = idx * 4;
+        if (isSkinPixel(fData[o], fData[o + 1], fData[o + 2])) {
+          if (x < lx) lx = x;
+          if (x > rx) rx = x;
+        }
+      }
+      if (rx > lx + 2) { swSum += (rx - lx + 1) / fSubH; swRows++; }
+    }
+    if (swRows >= 2) bareNeckSkinW = swSum / swRows;
+  }
+
+  // Detect hanging sleeves bridging across waist/hips in dark outerwear:
+  // when waistW is nearly as wide as shoulders while legs/profile are slim, sleeves merged with the torso mask!
+  const slimLegs = (profThighD != null ? profThighD < 0.118 : thighW < 0.195) && (profCalfD != null ? profCalfD < 0.095 : calfW < 0.165);
+  const sleevesMergedAtWaist = waistW > shoulderW * 0.86 && (slimLegs || (profWaistD != null && profWaistD < 0.175));
+  const effWaistW = sleevesMergedAtWaist
+    ? clamp(Math.min(thighW * 0.88, (profWaistD ?? 0.15) * 0.96), 0.125, shoulderW * 0.68)
+    : slimLegs
+      ? Math.min(waistW, thighW * 0.96 + 0.012, shoulderW * 0.78)
+      : Math.min(waistW, shoulderW * 0.94);
+  const effHipW = sleevesMergedAtWaist
+    ? clamp(Math.max(thighW * 1.12, lowerHipClearW * 0.92, (profHipD ?? 0.17) * 1.10), 0.165, shoulderW * 0.92)
+    : slimLegs
+      ? Math.min(hipW, Math.max(thighW * 1.14, lowerHipClearW * 0.95))
+      : hipW;
+  const effShoulderToWaist = shoulderW / Math.max(0.06, effWaistW);
+  const effHipToWaist = effHipW / Math.max(0.06, effWaistW);
+
+  // Multi-cue continuous body-frame (`sex`: 0 = feminine .. 1 = masculine) fusing BOTH front & profile anatomy:
+  //   • Pelvis/glute depth curve over natural waist (`profHipD / profWaistD > 1.07` strongly indicates female pelvis)
+  //   • Bust curve over natural waist (`profChestD / profWaistD > 1.02` with slim frame)
+  //   • Slender calves/thighs/neck skin relative to height (`profCalfD`, `bareNeckSkinW`)
+  //   • Front hip-to-shoulder & shoulder-to-waist taper (using sleeve-corrected `effWaistW` & `effHipW`)
+  const waistVsChestDepth = (profWaistD != null && profChestD != null) ? (profWaistD / Math.max(0.06, profChestD)) : null;
+  const hipVsWaistDepth = (profHipD != null && profWaistD != null) ? (profHipD / Math.max(0.06, profWaistD)) : null;
+  const pelvisCurveFemale = hipVsWaistDepth != null ? clamp((hipVsWaistDepth - 1.03) * 4.2, -0.30, 0.45) : 0;
+  const bustCurveFemale = waistVsChestDepth != null ? clamp((0.99 - waistVsChestDepth) * 2.5, -0.20, 0.25) : 0;
+  const slenderLimbFemale = profCalfD != null ? clamp((0.095 - profCalfD) * 12.0, -0.25, 0.25) : 0;
+  const neckSlenderFemale = clamp((0.072 - bareNeckSkinW) * 6.0, -0.18, 0.18);
+  const rawFrameSex = 0.50 + (effShoulderToWaist - effHipToWaist) * 0.65 - (effHipW / Math.max(0.08, shoulderW) - 0.78) * 0.90;
+  const sex = clamp(rawFrameSex - pelvisCurveFemale - bustCurveFemale - slenderLimbFemale - neckSlenderFemale, 0.04, 0.96);
+
+  // Calibrated body mass & muscle (slim athletic women with `profThighD ~ 0.10`, `profCalfD ~ 0.08` land at mass ~0.34..0.40!)
+  const legSlenderness = profThighD != null ? (profThighD * 0.55 + (profCalfD ?? 0.085) * 0.45) : (thighW * 0.5 + calfW * 0.5) * 0.60;
   const girthSignal = profWaistD != null
-    ? (waistW * 0.60 + profWaistD * 0.80)
-    : waistW * 1.30;
-  const mass = clamp(0.14 + (girthSignal - 0.17) * 2.2, 0.10, 0.92);
-  const muscle = clamp(0.30 + Math.max(0, shoulderToWaist - 1.18) * 1.1 + Math.max(0, (chestDepthRatio ?? 0.68) - 0.66) * 0.45, 0.18, 0.94);
+    ? (effWaistW * 0.35 + profWaistD * 0.45 + legSlenderness * 1.05)
+    : (effWaistW * 0.72 + legSlenderness * 0.85);
+  const mass = clamp(0.16 + (girthSignal - 0.175) * 2.4, 0.12, 0.92);
+  const muscle = clamp(0.32 + Math.max(0, effShoulderToWaist - 1.32) * 0.55 + Math.max(0, (chestDepthRatio ?? 0.65) - 0.66) * 0.45, 0.18, 0.94);
   const height = clamp(0.5 + (0.132 - headToHeightRatio) * 5.2, 0.15, 0.92);
   const proportions = clamp(0.5 + (0.14 - headToHeightRatio) * 3.5, 0.15, 0.95);
 
@@ -1184,20 +1260,26 @@ export function measureMultiViewCharacter(
     proportions: Math.round(proportions * 100) / 100,
   };
 
-  // Clothed hanging sleeves/blazer hems beside the waist & hips can bridge across the torso gap and inflate
-  // raw waistW/hipW; cross-check against thigh width and side profile depth so slim tailored figures stay slim.
-  const slimProfile = profWaistD != null && profWaistD < 0.175;
-  const effWaistW = slimProfile ? Math.min(waistW, thighW * 0.96 + 0.015, shoulderW * 0.78) : Math.min(waistW, shoulderW * 0.94);
-  const effHipW = slimProfile ? Math.min(hipW, thighW * 1.08 + 0.022) : hipW;
+  // Full anatomical body sculpt channels (MakeHuman bodyContract targets in `playkit/avatar/sculpt.ts`)
   const inferredSculpt: Record<string, number> = {
     ...baseDoc.anatomy.sculpt,
-    shoulders: Math.round(clamp((shoulderW - 0.235) * 5.0, -0.5, 0.55) * 100) / 100,
-    waist: Math.round(clamp((effWaistW - 0.165) * 5.5, -0.5, 0.55) * 100) / 100,
-    hips: Math.round(clamp((effHipW - 0.195) * 5.0, -0.5, 0.55) * 100) / 100,
-    thighs: Math.round(clamp((thighW - 0.185) * 4.5, -0.45, 0.5) * 100) / 100,
-    calves: Math.round(clamp((calfW - 0.125) * 5.0, -0.4, 0.45) * 100) / 100,
-    belly: waistDepthRatio != null ? Math.round(clamp((waistDepthRatio - 0.68) * 2.2, -0.35, 0.6) * 100) / 100 : 0,
-    headSize: Math.round(clamp((headW - 0.11) * 4.0, -0.3, 0.4) * 100) / 100,
+    shoulders: Math.round(clamp((shoulderW - 0.252) * 3.8, -0.45, 0.45) * 100) / 100,
+    chest: profChestD != null
+      ? Math.round(clamp((profChestD - 0.158) * 3.8, -0.35, 0.45) * 100) / 100
+      : Math.round(clamp((chestW - 0.195) * 3.5, -0.35, 0.40) * 100) / 100,
+    waist: Math.round(clamp((effWaistW - 0.168) * 5.2, -0.50, 0.50) * 100) / 100,
+    hips: Math.round(clamp((effHipW - 0.188) * 4.5, -0.45, 0.50) * 100) / 100,
+    vShape: Math.round(clamp((effShoulderToWaist - 1.48) * 0.55, -0.30, 0.40) * 100) / 100,
+    belly: waistVsChestDepth != null
+      ? Math.round(clamp((waistVsChestDepth - 1.00) * 2.4, -0.32, 0.55) * 100) / 100
+      : 0,
+    glutes: hipVsWaistDepth != null
+      ? Math.round(clamp((hipVsWaistDepth - 1.05) * 1.9, -0.25, 0.40) * 100) / 100
+      : 0,
+    upperArms: Math.round(clamp((legSlenderness - 0.105) * 5.0, -0.30, 0.35) * 100) / 100,
+    thighs: Math.round(clamp(((profThighD != null ? profThighD : thighW * 0.62) - 0.108) * 6.5, -0.40, 0.45) * 100) / 100,
+    calves: Math.round(clamp(((profCalfD != null ? profCalfD : calfW * 0.58) - 0.086) * 7.5, -0.35, 0.45) * 100) / 100,
+    neckWidth: Number.isFinite(bareNeckSkinW) ? Math.round(clamp((bareNeckSkinW - 0.070) * 6.5, -0.35, 0.35) * 100) / 100 : 0,
   };
 
   // Sample skin & hair from the highest-detail head panel (preferring headFront when available!)
@@ -1379,21 +1461,25 @@ export function measureMultiViewCharacter(
   else if (hairCrownBand.avgWidthOfSubW > 0.34) hairStyleId = 'bob';
   else hairStyleId = 'crew';
 
-  // ── Continuous Sheet-Driven AAA Hair Grooming Profile (`HairSheetProfile`) ──────────────────────────────
-  // Measure part position, crown lift, temple width, back puff, left/right/back drop lengths, bangs coverage,
-  // wave ripple, and root/mid/tip melanin gradient directly from the uploaded head & turnaround panels!
-  let partPosition = 0.16;
-  let crownLiftM = 0.015;
-  let templeVolumeM = 0.016;
-  let backVolumeM = 0.022;
+  // ── Continuous Sheet-Driven AAA Hair Grooming Profile (`HairSheetProfile` v2) ──────────────────────────
+  // Measure part position, crown loft profile (`crownProfileMm`), ear exposure (`earExposed`), temple volume,
+  // back gather volume, left/right/back drop lengths, bangs coverage, wave ripple, and root/mid/tip melanin!
+  let partPosition = 0.06;
+  let crownLiftM = 0.011;
+  let templeVolumeM = 0.009;
+  let backVolumeM = 0.014;
   let bangsCoverage = 0.0;
   let leftLengthRatio = hairBackLengthRatio;
   let rightLengthRatio = hairBackLengthRatio;
-  let waveAmplitude = 0.34;
-  let waveFrequency = 2.4;
+  let waveAmplitude = 0.36;
+  let waveFrequency = 2.5;
   let rootHex = hairHex;
   let midHex = hairHex;
   let tipHex = hairHex;
+  let earExposed = false;
+  let crownProfileMm: [number, number, number, number] = [4.5, 11.0, 12.5, 8.5];
+  let gatherHeightRatio = 0.58;
+  let shoulderWidthRatio = 1.05;
 
   {
     const { width: hW, height: hH, data: hData } = headPanel.rgba;
@@ -1419,9 +1505,11 @@ export function measureMultiViewCharacter(
     const faceW = Math.max(8, skinMaxX - skinMinX + 1);
     const faceH = Math.max(8, yScan1 - skinMinY + 1);
     if (skinMinY < hH && skinMaxX > skinMinX) {
-      // Crown lift: hair height sitting directly above top of forehead skin
+      // Crown lift: true hair height sitting directly above top of bare forehead skin, anatomically bounded
+      // (a standard sleek hair crown rises ~8-14 mm above the skull dome; voluminous hair 15-22 mm)
       const crownPx = Math.max(0, skinMinY - hm.minY);
-      crownLiftM = Math.round(clamp((crownPx / faceH) * 0.095, 0.009, 0.042) * 1000) / 1000;
+      const rawLiftMm = clamp((crownPx / faceH) * 58, 6.5, 22.0);
+      crownLiftM = Math.round((rawLiftMm / 1000) * 1000) / 1000;
 
       // Temple volume: hair extending horizontally outside cheeks strictly at temple/eye height (not shoulders!)
       let templeMinX = hW, templeMaxX = -1;
@@ -1436,7 +1524,7 @@ export function measureMultiViewCharacter(
       }
       const templeRowW = templeMaxX > templeMinX ? (templeMaxX - templeMinX + 1) : faceW;
       const templeSpanPx = Math.max(0, (templeRowW - faceW) * 0.5);
-      templeVolumeM = Math.round(clamp((templeSpanPx / faceW) * 0.068, 0.009, 0.036) * 1000) / 1000;
+      templeVolumeM = Math.round(clamp((templeSpanPx / faceW) * 0.048, 0.006, 0.026) * 1000) / 1000;
 
       // Bangs coverage: scan the central forehead strip (excluding curved temple corners) below the top hairline
       const bY0 = clamp(Math.floor(skinMinY + faceH * 0.08), 0, hH - 1);
@@ -1458,7 +1546,7 @@ export function measureMultiViewCharacter(
       bangsCoverage = Math.round(clamp(hairInBrow / Math.max(1, totalInBrow), 0, 1) * 100) / 100;
 
       // Part position: find horizontal column along the upper hairline with deepest bright skin notch
-      let bestPartU = 0.54, bestSkinHeight = hH;
+      let bestPartU = 0.52, bestSkinHeight = hH;
       const cols = 15;
       for (let c = 0; c < cols; c++) {
         const uFrac = 0.20 + (c / (cols - 1)) * 0.60;
@@ -1474,13 +1562,105 @@ export function measureMultiViewCharacter(
         }
       }
       partPosition = Math.round(clamp((bestPartU - 0.5) * 1.6, -0.75, 0.75) * 100) / 100;
+
+      // Measure lower-neck shoulder flare width relative to face width (when hair peeks beside lower neck!)
+      const neckY0 = clamp(Math.floor(skinMinY + faceH * 0.78), 0, hH - 1);
+      const neckY1 = clamp(Math.floor(skinMinY + faceH * 1.10), neckY0, hH - 1);
+      let neckMinX = hW, neckMaxX = -1;
+      for (let y = neckY0; y <= neckY1; y++) {
+        for (let x = hm.minX; x <= hm.maxX; x++) {
+          if (!headPanel.mask[y * hW + x]) continue;
+          const o = (y * hW + x) * 4;
+          if (!isSkinPixel(hData[o], hData[o + 1], hData[o + 2]) && deltaE76(rgbToLab(hData[o], hData[o + 1], hData[o + 2]), hairLab) < 28) {
+            if (x < neckMinX) neckMinX = x;
+            if (x > neckMaxX) neckMaxX = x;
+          }
+        }
+      }
+      if (neckMaxX > neckMinX) {
+        shoulderWidthRatio = Math.round(clamp((neckMaxX - neckMinX + 1) / Math.max(1, faceW) * 0.78, 0.88, 1.38) * 100) / 100;
+      }
     }
 
+    // Measure ear exposure & exact 4-point crown loft profile directly from `headProfile` (and `headThreeQuarter`)!
+    const head3Q = panels.find((p) => p.role === 'headThreeQuarter');
     if (headProfile) {
-      const pm = measureMaskBbox(headProfile.mask, headProfile.rgba.width, headProfile.rgba.height);
-      const profAspect = (pm.maxX - pm.minX + 1) / Math.max(1, pm.maxY - pm.minY + 1);
-      backVolumeM = Math.round(clamp(0.014 + Math.max(0, profAspect - 0.65) * 0.045, 0.014, 0.048) * 1000) / 1000;
+      const { width: pW, height: pH, data: pData } = headProfile.rgba;
+      const pm = measureMaskBbox(headProfile.mask, pW, pH);
+      const pSubW = Math.max(1, pm.maxX - pm.minX + 1);
+      const pSubH = Math.max(1, pm.maxY - pm.minY + 1);
+      const profAspect = pSubW / pSubH;
+      backVolumeM = Math.round(clamp(0.011 + Math.max(0, profAspect - 0.62) * 0.026, 0.010, 0.024) * 1000) / 1000;
+
+      // Determine which side is the anterior face vs back of head on `headProfile`
+      let leftSkin = 0, rightSkin = 0;
+      const midPX = Math.floor((pm.minX + pm.maxX) * 0.5);
+      const pFaceY0 = clamp(Math.floor(pm.minY + pSubH * 0.18), 0, pH - 1);
+      const pFaceY1 = clamp(Math.floor(pm.minY + pSubH * 0.56), pFaceY0, pH - 1);
+      let headMinX = pW, headMaxX = -1, pSkinMinY = pH;
+      for (let y = pFaceY0; y <= pFaceY1; y++) {
+        for (let x = pm.minX; x <= pm.maxX; x++) {
+          const idx = y * pW + x;
+          if (!headProfile.mask[idx]) continue;
+          if (x < headMinX) headMinX = x;
+          if (x > headMaxX) headMaxX = x;
+          const o = idx * 4;
+          if (isSkinPixel(pData[o], pData[o + 1], pData[o + 2])) {
+            if (x < midPX) leftSkin++; else rightSkin++;
+            if (y < pSkinMinY) pSkinMinY = y;
+          }
+        }
+      }
+      const headSpanW = Math.max(12, headMaxX - headMinX + 1);
+      const facingRight = rightSkin >= leftSkin;
+      // Anatomical ear box in profile: 40%..62% back from the nose tip edge, vertical 26%..46% of portrait height
+      const earX0 = facingRight
+        ? clamp(Math.floor(headMaxX - headSpanW * 0.60), 0, pW - 1)
+        : clamp(Math.floor(headMinX + headSpanW * 0.38), 0, pW - 1);
+      const earX1 = facingRight
+        ? clamp(Math.floor(headMaxX - headSpanW * 0.38), earX0, pW - 1)
+        : clamp(Math.floor(headMinX + headSpanW * 0.60), earX0, pW - 1);
+      const earY0 = clamp(Math.floor(pm.minY + pSubH * 0.25), 0, pH - 1);
+      const earY1 = clamp(Math.floor(pm.minY + pSubH * 0.45), earY0, pH - 1);
+      let earSkin = 0, earFg = 0;
+      for (let y = earY0; y <= earY1; y++) {
+        for (let x = earX0; x <= earX1; x++) {
+          const idx = y * pW + x;
+          if (!headProfile.mask[idx]) continue;
+          earFg++;
+          const o = idx * 4;
+          if (isSkinPixel(pData[o], pData[o + 1], pData[o + 2])) earSkin++;
+        }
+      }
+      const earSkinFrac = earSkin / Math.max(1, earFg);
+      earExposed = earSkinFrac >= 0.09;
+
+      // Calibrate exact crown loft above brow/forehead skin directly from profile silhouette
+      if (pSkinMinY < pH) {
+        const profCrownPx = Math.max(0, pSkinMinY - pm.minY);
+        const profFaceH = Math.max(12, pSubH * 0.46);
+        const apexMm = clamp((profCrownPx / profFaceH) * 44, 7.5, 19.0);
+        crownLiftM = Math.round(((crownLiftM * 1000 * 0.45 + apexMm * 0.55) / 1000) * 1000) / 1000;
+      }
+    } else if (head3Q) {
+      // Fallback ear check on 3/4 view when pure profile is absent
+      const { width: qW, height: qH, data: qData } = head3Q.rgba;
+      const qm = measureMaskBbox(head3Q.mask, qW, qH);
+      const earBand = sampleRegionStats(head3Q.rgba, head3Q.mask, qm.minX, qm.maxX, qm.minY, qm.maxY, 0.26, 0.44, 0.22, 0.42);
+      const earBandR = sampleRegionStats(head3Q.rgba, head3Q.mask, qm.minX, qm.maxX, qm.minY, qm.maxY, 0.26, 0.44, 0.58, 0.78);
+      void qData;
+      earExposed = Math.max(earBand.skinCount / Math.max(1, earBand.count), earBandR.skinCount / Math.max(1, earBandR.count)) >= 0.16;
     }
+
+    const apexMmFinal = Math.round(clamp(crownLiftM * 1000, 7.0, 20.0) * 10) / 10;
+    const occiputMmFinal = Math.round(clamp(backVolumeM * 1000, 8.5, 22.0) * 10) / 10;
+    crownProfileMm = [
+      Math.round(clamp(apexMmFinal * 0.42, 3.8, 8.5) * 10) / 10,
+      apexMmFinal,
+      occiputMmFinal,
+      Math.round(clamp(occiputMmFinal * 0.72, 6.0, 15.0) * 10) / 10,
+    ];
+    gatherHeightRatio = earExposed ? 0.58 : 0.45;
 
     // Independent left & right front hair drop length (chroma-weighted so dark hair stops at dark charcoal blazers!)
     const chromaDist = (a: [number, number, number], b: [number, number, number]) =>
@@ -1559,6 +1739,7 @@ export function measureMultiViewCharacter(
     }
   }
 
+  const isHalfUp = hairStyleId === 'halfUpWaves' || (bangsCoverage < 0.26 && hairBackLengthRatio >= 0.18 && hairBackLengthRatio < 0.32);
   const hairProfile: HairSheetProfile = {
     partPosition,
     crownLiftM,
@@ -1570,7 +1751,11 @@ export function measureMultiViewCharacter(
     waveAmplitude,
     waveFrequency,
     bangsCoverage,
-    halfUpGather: hairStyleId === 'halfUpWaves' || (bangsCoverage < 0.26 && hairBackLengthRatio >= 0.18 && hairBackLengthRatio < 0.32),
+    halfUpGather: isHalfUp,
+    earExposed: earExposed || isHalfUp,
+    crownProfileMm,
+    gatherHeightRatio,
+    shoulderWidthRatio,
     rootHex,
     midHex,
     tipHex,

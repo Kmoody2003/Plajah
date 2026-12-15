@@ -133,6 +133,8 @@ const CHEEK_AND_JAW_INNER_IDS = new Set([
 
 const R_EYE_RING = [33, 133, 159, 145, 160, 144, 158, 153];
 const L_EYE_RING = [362, 263, 386, 374, 385, 380, 387, 373];
+const R_EYE_CENTRAL_LID = [159, 158, 145, 153];
+const L_EYE_CENTRAL_LID = [386, 385, 374, 380];
 
 const UNIT = 0.00025; // 0.25 mm likeness quantization step (±3.175 cm range)
 
@@ -852,25 +854,29 @@ export function fitHeadGeometryFromMultiView(
     };
     const rLid = ringMean(R_EYE_RING);
     const lLid = ringMean(L_EYE_RING);
-    const symLidZ = (rLid[2] + lLid[2]) * 0.5;
-    const mkMove = (side: 'L' | 'R', irisId: number, lid: [number, number, number]): [number, number, number] => {
+    // Measure central upper/lower eyelid apex Z separately from the deep outer/inner corners so
+    // the cornea dome sits anatomically flush-to-slightly-proud (+0.9 mm) in 90° side profile!
+    const rCentral = ringMean(R_EYE_CENTRAL_LID);
+    const lCentral = ringMean(L_EYE_CENTRAL_LID);
+    const symCentralZ = (rCentral[2] + lCentral[2]) * 0.5;
+    const mkMove = (side: 'L' | 'R', irisId: number, lid: [number, number, number], central: [number, number, number]): [number, number, number] => {
       const c = opts.eyeRef![side];
       const hasIris = tri.pts3D.length > irisId * 3 + 2 && front.lm.length > irisId;
       const ix = hasIris ? tri.pts3D[irisId * 3] : lid[0];
       const iy = hasIris ? tri.pts3D[irisId * 3 + 1] : lid[1];
       const targetX = ix * 0.60 + lid[0] * 0.40;
       const targetY = iy * 0.55 + lid[1] * 0.45;
-      const targetFrontZ = (lid[2] * 0.25 + symLidZ * 0.75) - 0.0018;
+      const targetFrontZ = (central[2] * 0.25 + symCentralZ * 0.75) + 0.0009;
       const mv: [number, number, number] = [
         +(clamp(targetX - c[0], -0.014, 0.014)).toFixed(5),
         +(clamp(targetY - c[1], -0.014, 0.014)).toFixed(5),
-        +(clamp(targetFrontZ - (c[2] + opts.eyeRef!.radius), -0.014, 0.014)).toFixed(5),
+        +(clamp(targetFrontZ - (c[2] + opts.eyeRef!.radius), -0.014, 0.016)).toFixed(5),
       ];
       return mv;
     };
     eyeAt = {
-      R: mkMove('R', 468, rLid),
-      L: mkMove('L', 473, lLid),
+      R: mkMove('R', 468, rLid, rCentral),
+      L: mkMove('L', 473, lLid, lCentral),
     };
   }
 

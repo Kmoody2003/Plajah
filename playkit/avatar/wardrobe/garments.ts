@@ -173,7 +173,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     nor[j * 3] = N.getX(v); nor[j * 3 + 1] = N.getY(v); nor[j * 3 + 2] = N.getZ(v);
   }
   if (t.slot === 'feet') smoothShoe(pos, tris, n, keep, map);
-  else { drape(pos, tris, n, keep, map, P, N, t); hang(pos, n, keep, map, t); }
+  else { drape(pos, tris, n, keep, map, P, N, t); hang(pos, tris, n, keep, map, P, t); }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   if (t.sole) {
@@ -201,9 +201,23 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     && (!staticShape || Math.abs(body.morphTargetInfluences?.[dict[k]] ?? 0) > 1e-5));
   // the shapes' small detail (bust points, navel) is smoothed on the trunk only: arms and legs are thin enough that
   // averaging opposite sides would shrink them, and they carry no such detail
+  // Keep vertices adjacent to a torso↔limb seam (armholes & hip/thigh seams) unsmoothed so
+  // blendshapes match seamlessly across armhole triangles without tearing or pinching the shoulders!
+  const seamPin = new Uint8Array(n);
+  for (let k = 0; k < tris.length; k += 3) {
+    const a = tris[k], b = tris[k + 1], c = tris[k + 2];
+    const pa = partOf(map, keep[a]), pb = partOf(map, keep[b]), pc = partOf(map, keep[c]);
+    if (pa !== pb || pb !== pc || pa !== pc) { seamPin[a] = seamPin[b] = seamPin[c] = 1; }
+  }
   const partNb = partNeighbours(map, tris, n, keep);
+  // Expand seam pin 1 ring inward on torso so the transition from trunk smoothing to arms/legs is smooth
+  const seamRing = Uint8Array.from(seamPin);
+  for (let j = 0; j < n; j++) {
+    if (!seamPin[j]) continue;
+    for (const q of partNb[j]) seamRing[q] = 1;
+  }
   const torso = t.slot !== 'feet' && t.slot !== 'hands'
-    ? packNeighbours(partNb.map((list, j) => (partOf(map, keep[j]) === 0 ? list : [])))
+    ? packNeighbours(partNb.map((list, j) => (partOf(map, keep[j]) === 0 && !seamRing[j] ? list : [])))
     : null;
   const shapes = names.map((name) => {
     const src = g.morphAttributes.position![dict[name]] as THREE.BufferAttribute;
@@ -296,6 +310,38 @@ function drape(pos: Float32Array, tris: number[], n: number, keep: number[], map
       if (want !== d) { const f = want - d; pos[j * 3] += nx * f; pos[j * 3 + 1] += ny * f; pos[j * 3 + 2] += nz * f; }
     }
   }
+  // Stitch cross-part seam rings (armholes / shoulder caps / hip-thigh seams) gently across ALL triangle
+  // neighbours so torso & sleeve sides meet smoothly with zero creases or tears!
+  const allNb: number[][] = Array.from({ length: n }, () => []);
+  const onPartSeam = new Uint8Array(n);
+  for (let k = 0; k < tris.length; k += 3) {
+    const a = tris[k], b = tris[k + 1], c = tris[k + 2];
+    allNb[a].push(b, c); allNb[b].push(a, c); allNb[c].push(a, b);
+    const pa = partOf(map, keep[a]), pb = partOf(map, keep[b]), pc = partOf(map, keep[c]);
+    if (pa !== pb || pb !== pc || pa !== pc) onPartSeam[a] = onPartSeam[b] = onPartSeam[c] = 1;
+  }
+  const stitchMask = Uint8Array.from(onPartSeam);
+  for (let j = 0; j < n; j++) if (onPartSeam[j]) for (const q of allNb[j]) stitchMask[q] = 1;
+  const tmpS = new Float32Array(pos.length);
+  for (let it = 0; it < 3; it++) {
+    tmpS.set(pos);
+    for (let j = 0; j < n; j++) {
+      if (!stitchMask[j] || isEdge[j] || !allNb[j].length) continue;
+      let sx = 0, sy = 0, sz = 0;
+      for (const q of allNb[j]) { sx += pos[q * 3]; sy += pos[q * 3 + 1]; sz += pos[q * 3 + 2]; }
+      const cnt = allNb[j].length;
+      tmpS[j * 3] = pos[j * 3] + (sx / cnt - pos[j * 3]) * 0.35;
+      tmpS[j * 3 + 1] = pos[j * 3 + 1] + (sy / cnt - pos[j * 3 + 1]) * 0.35;
+      tmpS[j * 3 + 2] = pos[j * 3 + 2] + (sz / cnt - pos[j * 3 + 2]) * 0.35;
+    }
+    pos.set(tmpS);
+    for (let j = 0; j < n; j++) {
+      if (!stitchMask[j]) continue;
+      let nx = rn[j * 3], ny = rn[j * 3 + 1], nz = rn[j * 3 + 2]; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+      const d = (pos[j * 3] - ref[j * 3]) * nx + (pos[j * 3 + 1] - ref[j * 3 + 1]) * ny + (pos[j * 3 + 2] - ref[j * 3 + 2]) * nz;
+      if (d < minOff) { const f = minOff - d; pos[j * 3] += nx * f; pos[j * 3 + 1] += ny * f; pos[j * 3 + 2] += nz * f; }
+    }
+  }
 }
 
 /** body part of a vertex for smoothing: trunk, left arm, right arm, left leg, right leg (smoothing never crosses) */
@@ -350,27 +396,67 @@ const EASE: Record<string, number> = {
  * the cloth keeps the widest radius above it (less a gentle taper) plus its ease; it is only ever pushed outward.
  * Soft vertical folds ripple where it stands off the body.
  */
-function hang(pos: Float32Array, n: number, keep: number[], map: BodyMap, t: GarmentTemplate): void {
+function hang(pos: Float32Array, tris: number[], n: number, keep: number[], map: BodyMap, P: THREE.BufferAttribute, t: GarmentTemplate): void {
   const ease = EASE[t.id] ?? 0;
   if (ease <= 0) return;
-  const J = map.joints;
-  type Ax = { a: THREE.Vector3; b: THREE.Vector3; from: number; taper: number; folds: boolean };
-  const chestY = J.upperChest?.y ?? J.chest.y;
-  const axes: Record<number, Ax> = {
-    0: { a: new THREE.Vector3(J.hips.x, J.neck.y, (J.chest.z + J.hips.z) / 2), b: new THREE.Vector3(J.hips.x, J.hips.y - 0.6, (J.chest.z + J.hips.z) / 2),
-      from: t.slot === 'bottom' ? (J.neck.y - J.hips.y + 0.02) : (J.neck.y - chestY), taper: t.slot === 'outer' ? 0.02 : 0.05, folds: true },
-    1: { a: J.leftUpperArm, b: J.leftHand, from: 0.06, taper: 0.1, folds: false },
-    2: { a: J.rightUpperArm, b: J.rightHand, from: 0.06, taper: 0.1, folds: false },
-    3: { a: J.leftUpperLeg, b: J.leftFoot, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.06, folds: true },
-    4: { a: J.rightUpperLeg, b: J.rightFoot, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.06, folds: true },
+  // Compute part axes strictly in UNMORPHED `P` space (same space as `pos`!) — previously using morphed
+  // `map.joints` against unmorphed `pos` shifted the arm/leg axes off-center and tore/warped sleeves!
+  const meanP = (pred: (v: number) => boolean, fallback: THREE.Vector3): THREE.Vector3 => {
+    let sx = 0, sy = 0, sz = 0, c = 0;
+    for (let i = 0; i < map.count; i++) {
+      if (!pred(i)) continue;
+      sx += P.getX(i); sy += P.getY(i); sz += P.getZ(i); c++;
+    }
+    return c >= 3 ? new THREE.Vector3(sx / c, sy / c, sz / c) : fallback.clone();
   };
+  const J = map.joints;
+  const torsoTop = meanP((i) => map.region[i] === REGION.torso && map.torsoH[i] > 0.88, J.neck);
+  const torsoBot = meanP((i) => map.region[i] === REGION.pelvis && map.torsoH[i] < 0.20, J.hips);
+  const torsoChest = meanP((i) => map.region[i] === REGION.torso && Math.abs(map.torsoH[i] - 0.72) < 0.06, J.upperChest ?? J.chest);
+  const armAxis = (sign: 1 | -1, fbA: THREE.Vector3, fbB: THREE.Vector3) => ({
+    a: meanP((i) => map.region[i] === REGION.upperArm && Math.sign(P.getX(i)) === sign && map.armT[i] >= 0.02 && map.armT[i] <= 0.14, fbA),
+    b: meanP((i) => (map.region[i] === REGION.forearm || map.region[i] === REGION.hand) && Math.sign(P.getX(i)) === sign && map.armT[i] >= 0.86 && map.armT[i] <= 1.02, fbB),
+  });
+  const legAxis = (sign: 1 | -1, fbA: THREE.Vector3, fbB: THREE.Vector3) => ({
+    a: meanP((i) => map.region[i] === REGION.thigh && Math.sign(P.getX(i)) === sign && map.legT[i] >= 0.04 && map.legT[i] <= 0.16, fbA),
+    b: meanP((i) => map.region[i] === REGION.shin && Math.sign(P.getX(i)) === sign && map.legT[i] >= 0.84 && map.legT[i] <= 0.98, fbB),
+  });
+  const la = armAxis(1, J.leftUpperArm, J.leftHand);
+  const ra = armAxis(-1, J.rightUpperArm, J.rightHand);
+  const ll = legAxis(1, J.leftUpperLeg, J.leftFoot);
+  const rl = legAxis(-1, J.rightUpperLeg, J.rightFoot);
+
+  type Ax = { a: THREE.Vector3; b: THREE.Vector3; from: number; taper: number; folds: boolean; easeScale: number; maxPush: number };
+  const axes: Record<number, Ax> = {
+    0: {
+      a: new THREE.Vector3(torsoBot.x, torsoTop.y, (torsoChest.z + torsoBot.z) / 2),
+      b: new THREE.Vector3(torsoBot.x, torsoBot.y - 0.55, (torsoChest.z + torsoBot.z) / 2),
+      from: t.slot === 'bottom' ? Math.max(0.05, torsoTop.y - torsoBot.y + 0.02) : Math.max(0.05, torsoTop.y - torsoChest.y),
+      taper: t.slot === 'outer' ? 0.02 : 0.05,
+      folds: true,
+      easeScale: 1.0,
+      maxPush: 0.032,
+    },
+    1: { a: la.a, b: la.b, from: 0.08, taper: 0.14, folds: false, easeScale: 0.42, maxPush: 0.014 },
+    2: { a: ra.a, b: ra.b, from: 0.08, taper: 0.14, folds: false, easeScale: 0.42, maxPush: 0.014 },
+    3: { a: ll.a, b: ll.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.07, folds: true, easeScale: 0.85, maxPush: 0.024 },
+    4: { a: rl.a, b: rl.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.07, folds: true, easeScale: 0.85, maxPush: 0.024 },
+  };
+  // Identify vertices directly touching an armhole/hip-seam so ease ramps smoothly across part boundaries
+  const onSeam = new Uint8Array(n);
+  for (let k = 0; k < tris.length; k += 3) {
+    const a = tris[k], b = tris[k + 1], c = tris[k + 2];
+    const pa = partOf(map, keep[a]), pb = partOf(map, keep[b]), pc = partOf(map, keep[c]);
+    if (pa !== pb || pb !== pc || pa !== pc) onSeam[a] = onSeam[b] = onSeam[c] = 1;
+  }
   const S = 36;
   const byPart = new Map<number, Array<{ j: number; s: number; sec: number; r: number; u: THREE.Vector3 }>>();
   const v = new THREE.Vector3();
   for (let j = 0; j < n; j++) {
+    if (onSeam[j]) continue;
     const part = partOf(map, keep[j]), ax = axes[part];
     if (!ax) continue;
-    const dir = ax.b.clone().sub(ax.a); const L = dir.length(); dir.normalize();
+    const dir = ax.b.clone().sub(ax.a); const L = dir.length(); if (L < 0.05) continue; dir.normalize();
     v.set(pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]).sub(ax.a);
     const sAlong = v.dot(dir);
     const radial = v.clone().addScaledVector(dir, -sAlong);
@@ -379,10 +465,11 @@ function hang(pos: Float32Array, n: number, keep: number[], map: BodyMap, t: Gar
     const e1 = ref.clone().addScaledVector(dir, -ref.dot(dir)).normalize(), e2 = new THREE.Vector3().crossVectors(dir, e1);
     const ang = Math.atan2(radial.dot(e2), radial.dot(e1));
     const sec = ((Math.floor(((ang + Math.PI) / (2 * Math.PI)) * S) % S) + S) % S;
-    (byPart.get(part) ?? byPart.set(part, []).get(part)!).push({ j, s: sAlong / Math.max(1e-4, L) * L, sec, r, u: radial.divideScalar(r) });
+    (byPart.get(part) ?? byPart.set(part, []).get(part)!).push({ j, s: sAlong, sec, r, u: radial.divideScalar(r) });
   }
   for (const [part, list] of byPart) {
     const ax = axes[part];
+    const partEase = ease * ax.easeScale;
     list.sort((a, b) => a.s - b.s);                   // from the top of the part down
     const env = new Float32Array(S).fill(0), lastS = new Float32Array(S).fill(-1);
     for (const e of list) {
@@ -393,12 +480,12 @@ function hang(pos: Float32Array, n: number, keep: number[], map: BodyMap, t: Gar
       }
       env[e.sec] = Math.max(e.r, want); lastS[e.sec] = e.s;
       const hangK = Math.min(1, Math.max(0, (e.s - ax.from + 0.04) / 0.08));     // eases in below where it rests
-      let target = Math.max(e.r, want) + ease * hangK;
+      let target = Math.max(e.r, want) + partEase * hangK;
       if (ax.folds && hangK > 0) {
         const angle = (e.sec / S) * Math.PI * 2;
-        target += ease * 0.3 * hangK * Math.sin(angle * 7 + e.s * 9) * Math.sin(angle * 3 + 1.3);
+        target += partEase * 0.3 * hangK * Math.sin(angle * 7 + e.s * 9) * Math.sin(angle * 3 + 1.3);
       }
-      const push = Math.max(0, target - e.r);
+      const push = Math.min(ax.maxPush, Math.max(0, target - e.r));
       pos[e.j * 3] += e.u.x * push; pos[e.j * 3 + 1] += e.u.y * push; pos[e.j * 3 + 2] += e.u.z * push;
     }
   }

@@ -146,9 +146,8 @@ export function anchorConfig(): AvatarConfig {
     version: 1, name: 'Rhea', look: look.id, faceLook: look.id,
     sliders: { ...DEFAULT_AVATAR.sliders, ...look.body },
     skin: look.skin, iris: look.iris ?? '#2e1c12', outfit: look.outfit,
-    // her face is her own: the head is fitted and textured from her turnaround + portrait (lookHeads.json `rhea`)
-    // her face is her photos' (lookHeads `rhea`); the body fit read her through the trousers' drape, the sheet shows her slim
-    sculpt: { ...look.sculpt, hips: 0.02, thighs: -0.1, waist: -0.35, belly: -0.1 },
+    // her face, hair, and body are fitted directly from her turnaround + head sheets (lookHeads.json `rhea`)
+    sculpt: { hips: 0.02, thighs: -0.1, waist: -0.35, belly: -0.1, ...(look.sculpt ?? {}) },
   };
 }
 
