@@ -65,20 +65,39 @@ const readOnly = (route, dirs, allow) => ({
   },
 });
 
-// Lab-only: the designer's Save writes the player's avatar for the Apex dev server to wear (public/games/apex/avatar).
+// Lab-only: the designer's Save/Load persists the player's avatar on disk for both the designer and Apex production.
 const playerSave = {
   name: 'avatar-lab-player',
   configureServer(server) {
     server.middlewares.use('/__player', async (req, res) => {
+      const fs = await import('node:fs');
+      const playerPath = 'public/games/apex/avatar/player.json';
+      if (req.method === 'GET') {
+        if (!fs.existsSync(playerPath)) { res.statusCode = 404; res.end(); return; }
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(fs.readFileSync(playerPath));
+        return;
+      }
       if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
       const chunks = [];
       for await (const c of req) chunks.push(c);
       let cfg;
       try { cfg = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.statusCode = 400; res.end(); return; }
-      const fs = await import('node:fs');
-      fs.mkdirSync('public/games/apex/avatar', { recursive: true });
-      fs.writeFileSync('public/games/apex/avatar/player.json', JSON.stringify(cfg, null, 1));
-      res.end('ok');
+      fs.mkdirSync('public/games/apex/avatar/heads', { recursive: true });
+      // Persist projected head PNG alongside player.json so Apex production loads a compact texture file instead of inline base64
+      if (cfg?.head && typeof cfg.head.tex === 'string' && cfg.head.tex.startsWith('data:image/')) {
+        const m = cfg.head.tex.match(/^data:image\/(png|webp|jpeg);base64,(.+)$/);
+        if (m) {
+          const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+          const fname = `player-head.${ext}`;
+          fs.writeFileSync(`public/games/apex/avatar/heads/${fname}`, Buffer.from(m[2], 'base64'));
+          cfg.head = { ...cfg.head, tex: fname };
+        }
+      }
+      fs.writeFileSync(playerPath, JSON.stringify(cfg, null, 1));
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, headTex: cfg?.head?.tex ?? null }));
     });
   },
 };

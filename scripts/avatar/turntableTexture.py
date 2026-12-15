@@ -43,33 +43,10 @@ def load(path):
 
 P, N, UV, T = load(os.path.join(HEADS, f"{look}-plajah.L2.glb"))
 P1, _, _, T1 = load(os.path.join(HEADS, f"{look}-plajah.L1.glb"))
-u0, v0 = UV.min(0); u1, v1 = UV.max(0)
-pad = 0.004; u0 -= pad; v0 -= pad; u1 += pad; v1 += pad
-tex_xy = np.stack([(UV[:, 0] - u0) / (u1 - u0), (UV[:, 1] - v0) / (v1 - v0)], 1) * SIZE     # glTF UV: v down the picture
 
-# which triangle each texel belongs to (the triangle's number drawn as a colour)
-idmap = np.zeros((SIZE, SIZE, 3), np.uint8)
-tp = np.round(tex_xy[T] * 8).astype(np.int32)
-for k in range(len(T)):
-    c = k + 1
-    cv2.fillConvexPoly(idmap, tp[k], (c & 255, (c >> 8) & 255, (c >> 16) & 255), cv2.LINE_8, 3)
-tid = idmap[:, :, 0].astype(np.int64) | (idmap[:, :, 1].astype(np.int64) << 8) | (idmap[:, :, 2].astype(np.int64) << 16)
-ys, xs = np.nonzero(tid)
-tri = T[tid[ys, xs] - 1]
-a, b, c = tex_xy[tri[:, 0]], tex_xy[tri[:, 1]], tex_xy[tri[:, 2]]
-p = np.stack([xs + 0.5, ys + 0.5], 1)
-den = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
-den[np.abs(den) < 1e-9] = 1e-9
-wa = ((b[:, 1] - c[:, 1]) * (p[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (p[:, 1] - c[:, 1])) / den
-wb = ((c[:, 1] - a[:, 1]) * (p[:, 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (p[:, 1] - c[:, 1])) / den
-wa, wb = np.clip(wa, 0, 1), np.clip(wb, 0, 1); wc = np.clip(1 - wa - wb, 0, 1)
-ws = (wa + wb + wc)[:, None]
-X = (P[tri[:, 0]] * wa[:, None] + P[tri[:, 1]] * wb[:, None] + P[tri[:, 2]] * wc[:, None]) / ws
-Nn = N[tri[:, 0]] * wa[:, None] + N[tri[:, 1]] * wb[:, None] + N[tri[:, 2]] * wc[:, None]
-Nn /= np.linalg.norm(Nn, axis=1, keepdims=True) + 1e-9
 
-# where the picture applies: the skin (the mesh's biggest connected piece — not the teeth or tongue), fading out over
-# the last 3 cm above the neck cut so the body's own skin takes over there
+# where the picture applies: the skin (the mesh's biggest connected piece — not the teeth, tongue or inner socket cups),
+# computed BEFORE UV bounds so stray inner-mouth/socket UV islands at u≈0.01 do not waste 85% of the texture atlas!
 def pieces(Pm, Tm):
     key = np.round(Pm * 1e5).astype(np.int64); _, pt = np.unique(key, axis=0, return_inverse=True); pt = pt.ravel()
     parent = np.arange(pt.max() + 1)
@@ -85,6 +62,50 @@ def pieces(Pm, Tm):
 
 
 main, pt = pieces(P, T)
+# Keep only the outer face+scalp UV islands (exclude tiny <2% internal eye-socket / inner-mouth UV islands
+# sitting off to the far left at u≈0.01 that otherwise force uvRect to span 0..1 and waste ~85% of the atlas!)
+if os.environ.get("TT_TIGHT_FACE_UV", "1") == "1" and main.any():
+    main_uv = UV[main]
+    # Find dominant UV islands via coarse 32x32 grid connected components so topology-agnostic packing always
+    # captures the full head/face+scalp islands while dropping detached tiny internal cups.
+    grid = np.zeros((32, 32), np.uint8)
+    gu = np.clip((main_uv[:, 0] * 31).astype(int), 0, 31)
+    gv = np.clip((main_uv[:, 1] * 31).astype(int), 0, 31)
+    grid[gv, gu] = 1
+    n_cc, cc_map = cv2.connectedComponents(cv2.dilate(grid, np.ones((3, 3), np.uint8)))
+    cc_ids = cc_map[gv, gu]
+    vals_cc, cnts_cc = np.unique(cc_ids[cc_ids > 0], return_counts=True)
+    keep_cc = set(vals_cc[cnts_cc >= len(main_uv) * 0.04].tolist())
+    keep_uv_mask = np.isin(cc_ids, list(keep_cc)) if keep_cc else np.ones(len(main_uv), bool)
+    uv_src = main_uv[keep_uv_mask] if keep_uv_mask.any() else main_uv
+else:
+    uv_src = UV
+u0, v0 = uv_src.min(0); u1, v1 = uv_src.max(0)
+pad = 0.004; u0 = max(0.0, float(u0) - pad); v0 = max(0.0, float(v0) - pad); u1 = min(1.0, float(u1) + pad); v1 = min(1.0, float(v1) + pad)
+tex_xy = np.stack([(UV[:, 0] - u0) / (u1 - u0), (UV[:, 1] - v0) / (v1 - v0)], 1) * SIZE     # glTF UV: v down the picture
+
+# which triangle each texel belongs to (the triangle's number drawn as a colour); rasterize main skin triangles inside uvRect
+idmap = np.zeros((SIZE, SIZE, 3), np.uint8)
+tp = np.round(tex_xy[T] * 8).astype(np.int32)
+in_uv = (UV[:, 0] >= u0) & (UV[:, 0] <= u1) & (UV[:, 1] >= v0) & (UV[:, 1] <= v1)
+main_tri = main[T].all(1) & in_uv[T].all(1)
+for k in np.nonzero(main_tri)[0]:
+    c = int(k) + 1
+    cv2.fillConvexPoly(idmap, tp[k], (c & 255, (c >> 8) & 255, (c >> 16) & 255), cv2.LINE_8, 3)
+tid = idmap[:, :, 0].astype(np.int64) | (idmap[:, :, 1].astype(np.int64) << 8) | (idmap[:, :, 2].astype(np.int64) << 16)
+ys, xs = np.nonzero(tid)
+tri = T[tid[ys, xs] - 1]
+a, b, c = tex_xy[tri[:, 0]], tex_xy[tri[:, 1]], tex_xy[tri[:, 2]]
+p = np.stack([xs + 0.5, ys + 0.5], 1)
+den = (b[:, 1] - c[:, 1]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 1] - c[:, 1])
+den[np.abs(den) < 1e-9] = 1e-9
+wa = ((b[:, 1] - c[:, 1]) * (p[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (p[:, 1] - c[:, 1])) / den
+wb = ((c[:, 1] - a[:, 1]) * (p[:, 0] - c[:, 0]) + (a[:, 0] - c[:, 0]) * (p[:, 1] - c[:, 1])) / den
+wa, wb = np.clip(wa, 0, 1), np.clip(wb, 0, 1); wc = np.clip(1 - wa - wb, 0, 1)
+ws = (wa + wb + wc)[:, None]
+X = (P[tri[:, 0]] * wa[:, None] + P[tri[:, 1]] * wb[:, None] + P[tri[:, 2]] * wc[:, None]) / ws
+Nn = N[tri[:, 0]] * wa[:, None] + N[tri[:, 1]] * wb[:, None] + N[tri[:, 2]] * wc[:, None]
+Nn /= np.linalg.norm(Nn, axis=1, keepdims=True) + 1e-9
 # the cut: open-border vertices of the main piece low on the neck
 ek = {}
 for t3 in pt[T]:
@@ -126,7 +147,7 @@ def sample(points, normals, weight_scale, acc, wsum):
         bgr = bgr[:, :W]
         if "mask" not in v:
             al = np.asarray(rembg.remove(Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)), session=session))[:, :, 3] > 128
-            v["mask"] = cv2.erode(al.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+            v["mask"] = cv2.erode(al.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
             # how near the camera the fitted head's surface is at each pixel (nearest wins): hidden texels are behind it
             d1 = -(P1 @ v["view"]); xy1 = P1 @ v["M"].T + v["t"]
             order = np.argsort(d1[T1].mean(1)); depth = np.full((H, W), -1e9, np.float32); q = np.round(xy1[T1] * 8).astype(np.int32)
@@ -187,6 +208,20 @@ cloth = known & (dcut_t < 0.08) & (X[:, 1] < chin_y - 0.02) & ((np.hypot(cl[:, 1
 cloth |= known & (dcut_t < 0.14) & (X[:, 1] < chin_y - 0.008) & ((cl[:, 1] > sl[1] + 10) | (cl[:, 2] < 124))
 seen_skin = seen & ~cloth
 colour[cloth] = skin_ref * 0.88                              # painted with the person's own skin tone, a little shaded
+# clean bright teeth/specular bleed along the inner lip seam: near the midline between lips (landmarks 13 & 14),
+# texels much brighter and less saturated than the outer lip colour are softened toward the lip's median shade.
+lip_up = sf * Rf @ np.array(lm["points"][13]) + tf
+lip_dn = sf * Rf @ np.array(lm["points"][14]) + tf
+lip_mid = (lip_up + lip_dn) * 0.5
+near_lip = known & (np.abs(X[:, 0] - lip_mid[0]) < 0.028) & (np.abs(X[:, 1] - lip_mid[1]) < 0.008) & (X[:, 2] > lip_mid[2] - 0.015)
+if near_lip.sum() > 80:
+    lip_med = np.median(colour[near_lip], 0)
+    lip_l = cl[near_lip, 0]
+    lip_c = np.hypot(cl[near_lip, 1] - 128.0, cl[near_lip, 2] - 128.0)
+    bright_seam = (lip_l > np.percentile(lip_l, 72)) & (lip_c < np.percentile(lip_c, 45))
+    idx_nl = np.nonzero(near_lip)[0][bright_seam]
+    if len(idx_nl):
+        colour[idx_nl] = colour[idx_nl] * 0.25 + (lip_med * 0.85) * 0.75
 
 # the mirrored side was lit differently from the side that was seen, and they meet at a hard edge: along that edge the
 # two sides' broad colour is compared, and the mirrored side is shifted by the difference, fading out away from the edge

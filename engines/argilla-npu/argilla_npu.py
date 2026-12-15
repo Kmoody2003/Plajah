@@ -158,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Private-Network", "true")
-            self.send_header("Access-Control-Expose-Headers", "X-Device, X-Infer-Ms, X-Load-Ms")
+            self.send_header("Access-Control-Expose-Headers", "X-Device, X-Infer-Ms, X-Load-Ms, X-Model, X-Size")
 
     def refused(self):
         origin = self.headers.get("Origin")
@@ -190,6 +190,7 @@ class Handler(BaseHTTPRequestHandler):
             "arcEnabled": ALLOW_ARC_GPU and any(d.startswith("GPU") for d in core.available_devices),
             "npuEnabled": "NPU" in core.available_devices,
             "models": {k: os.path.exists(v["path"]) for k, v in MODELS.items()},
+            "modelSizes": {k: v["size"] for k, v in MODELS.items()},
             "loaded": {k: v["device"] for k, v in loaded.items()},
         }).encode())
 
@@ -227,7 +228,10 @@ class Handler(BaseHTTPRequestHandler):
             data = (np.clip((out - low) / max(high - low, 1e-6), 0, 1) * 255).astype(np.uint8).tobytes()
         else:
             data = out.astype(np.float32).tobytes()
-        self.reply(200, data, "application/octet-stream", {"X-Device": model["device"], "X-Infer-Ms": ms, "X-Load-Ms": model["loadMs"]})
+        self.reply(200, data, "application/octet-stream", {
+            "X-Device": model["device"], "X-Infer-Ms": ms, "X-Load-Ms": model["loadMs"],
+            "X-Model": name, "X-Size": size,
+        })
 
 
 if __name__ == "__main__":

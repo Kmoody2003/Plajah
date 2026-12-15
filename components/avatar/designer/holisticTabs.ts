@@ -26,6 +26,17 @@ import {
 } from '../../../services/soft/drape/characterBridge';
 import { KOKORO_VOICES } from '../../../services/voice/onDeviceVoiceEngine';
 import { extractHolisticCharacterFromPhoto } from '../../../services/characterRigger/extractCharacter';
+import {
+  ACCURACY_TARGET_PCT,
+  evaluateCharacterAccuracy,
+  type CharacterAccuracyReport,
+} from '../../../services/characterRigger/accuracyGate';
+import type {
+  MultiViewCharacterMeasurement,
+  SheetPanel,
+  SheetViewRole,
+} from '../../../services/characterRigger/sheetAnalyzer';
+import type { RgbaBuffer } from '../../../services/characterRigger/pipelineClient';
 import { ensureDesktopCharacterRigger } from '../../../services/characterRigger/pipelineClient';
 import {
   HolisticVoiceSession,
@@ -61,9 +72,12 @@ export interface HolisticTabsHost {
   doc(): PlajahCharacterDoc;
   syncFromSliders(): void;
   setActivePreview(mode: ActiveMediumPreview): void;
-  loadPhotoToFace(file: Blob): Promise<void>;
+  loadPhotoToFace(file: Blob, opts?: { showOverlay?: boolean; focusCamera?: boolean; autoMatch?: boolean; projectTexture?: boolean }): Promise<boolean>;
   loadPhotoTo2DPuppet(file: Blob): Promise<void>;
   applyExtractedDoc(doc: PlajahCharacterDoc): void;
+  setAccuracyReport?(accuracy: PlajahCharacterDoc['accuracy']): void;
+  saveDraft?(): Promise<void>;
+  captureRenderedViews?(roles: SheetViewRole[]): Promise<Partial<Record<SheetViewRole, RgbaBuffer>>>;
   setLiveFaceChannels(channels: Record<string, number>): void;
   drapeAndMountBuildCloth(): Promise<BuildClothMountSummary | null>;
   clearBuildCloth(): void;
@@ -110,12 +124,21 @@ export class HolisticTabsController {
     rtxBackends: [],
     checkedAt: 0,
   };
-  captureStatus = 'Drop a single photo for 2-second 3DGS + 2D rig extraction, or add a turnaround & flat-lay for Forge parity.';
+  captureStatus = 'Drop a turnaround sheet, head/expression sheet, portrait, flat-lay, or character video — extraction measures every view and checks the 98% accuracy gate.';
   extracting = false;
+  verifying = false;
   drapeSummary = '';
   draping = false;
   clothMounted = false;
   capturePhotoFile: File | null = null;
+  captureTurnaroundFile: File | null = null;
+  captureHeadSheetFile: File | null = null;
+  captureFlatLayFile: File | null = null;
+  captureVideoFile: File | null = null;
+  lastPanels: SheetPanel[] = [];
+  lastMeasurement: MultiViewCharacterMeasurement | null = null;
+  lastAccuracy: CharacterAccuracyReport | null = null;
+  lastProjectedHead = false;
   voiceSession: HolisticVoiceSession;
   duplexState: DuplexSessionState = 'idle';
   duplexNote = 'Idle — press Start Live Duplex for real-time voice + Audio2Face barge-in.';
@@ -210,19 +233,27 @@ export class HolisticTabsController {
           <button class="ad-chip" data-h-probe>Refresh Hardware</button>
         </div>
 
-        <div class="ad-eyebrow">Input Artwork</div>
+        <div class="ad-eyebrow">Input Artwork &amp; Character Video</div>
         <div class="ad-drop-grid">
           <label class="ad-drop">
-            ${this.captureThumb ? `<img src="${this.captureThumb}" alt="Photo"/>` : '<strong>Single Photo</strong><span>Fast 1-shot 3D + 2D</span>'}
+            ${this.captureThumb ? `<img src="${this.captureThumb}" alt="Photo"/>` : '<strong>Portrait / Photo</strong><span>Front face or full photo</span>'}
             <input type="file" accept="image/*" data-h-photo="photo" hidden/>
           </label>
           <label class="ad-drop">
-            <strong>Turnaround</strong><span>Optional F/S/B sheet</span>
+            <strong>${this.captureTurnaroundFile ? esc(this.captureTurnaroundFile.name.slice(0, 18)) : 'Turnaround Sheet'}</strong><span>2×2 or 1×4 F/3⁄4/S/B</span>
             <input type="file" accept="image/*" data-h-photo="turnaround" hidden/>
           </label>
           <label class="ad-drop">
-            <strong>Flat-Lay</strong><span>Optional outfit/props</span>
+            <strong>${this.captureHeadSheetFile ? esc(this.captureHeadSheetFile.name.slice(0, 18)) : 'Head / Expr Sheet'}</strong><span>3×2 Head + Expressions</span>
+            <input type="file" accept="image/*" data-h-photo="headSheet" hidden/>
+          </label>
+          <label class="ad-drop">
+            <strong>${this.captureFlatLayFile ? esc(this.captureFlatLayFile.name.slice(0, 18)) : 'Flat-Lay'}</strong><span>Garments &amp; props</span>
             <input type="file" accept="image/*" data-h-photo="flatLay" hidden/>
+          </label>
+          <label class="ad-drop">
+            <strong>${this.captureVideoFile ? esc(this.captureVideoFile.name.slice(0, 18)) : 'Character Video'}</strong><span>Turntable / Expr MP4</span>
+            <input type="file" accept="video/*" data-h-photo="video" hidden/>
           </label>
         </div>
 
@@ -232,22 +263,44 @@ export class HolisticTabsController {
           ${chip('data-h-medium="mode2d"', '2D Layered Mesh Rig', d.mediums.mode2d)}
         </div>
 
-        <div class="ad-eyebrow">First-Run Extraction Pipeline</div>
+        <div class="ad-eyebrow">Multi-View Extraction &amp; 98% Fidelity Loop</div>
         <ol class="ad-steps">
-          <li><b>0. Perception (${esc(plan.perceptionLane.matting.device)})</b> — ${esc(plan.perceptionLane.matting.model)} + ${esc(plan.perceptionLane.depth.model)} + ${esc(plan.perceptionLane.segmentation.model)}</li>
-          <li><b>1. Body & Skeleton</b> — SAM 3D Body (MHR INT8/FP16) → Unified 62-Joint Rig + 30 SDF Muscles</li>
-          <li><b>2. Instant 3DGS Oracle</b> — LHM++ / GUAVA (~2 s animatable splat preview)</li>
-          <li><b>3. Wardrobe, Hair & 2D</b> — SewFormer → Plajah Build WebGPU XPBD Cloth + HairStep Strands + See-through 2D</li>
+          <li><b>0. Sheet &amp; Video Intake (${esc(plan.perceptionLane.matting.device)})</b> — Auto-split 2×2/3×2/1×4 panels + video keyframes + ${esc(plan.perceptionLane.matting.model)} + ${esc(plan.perceptionLane.depth.model)}</li>
+          <li><b>1. Body &amp; Skeleton</b> — 32-slice Front+Profile anthropometrics + SAM 3D Body (MHR) → Unified 62-Joint Rig</li>
+          <li><b>2. Face, Hair &amp; Cloth</b> — Landmark+depth head fit, 3D hair crown, SewFormer → Plajah Build XPBD + Multi-View Artwork Paint</li>
+          <li><b>3. Closed-Loop Gate (≥98%)</b> — Render matching Front/3⁄4/Side/Back views and score Silhouette IoU, Proportions, SSIM &amp; Lab Color ΔE</li>
         </ol>
         <div class="ad-chips" style="margin-top:10px">
-          <button class="ad-chip" data-h-run-extract aria-pressed="true" ${this.extracting ? 'disabled' : ''}>${this.extracting ? 'Extracting Rig + Build Cloth…' : 'Run Holistic Extraction'}</button>
+          <button class="ad-chip" data-h-run-extract aria-pressed="true" ${this.extracting ? 'disabled' : ''}>${this.extracting ? 'Extracting Multi-View Rig…' : 'Run Holistic Extraction'}</button>
+          <button class="ad-chip" data-h-verify-sheet ${this.verifying || !this.lastPanels.length ? 'disabled' : ''}>${this.verifying ? 'Scoring Views…' : 'Verify vs Sheet (98% Gate)'}</button>
           <button class="ad-chip" data-h-preview="3d_splat" aria-pressed="${d.mediums.activePreview === '3d_splat'}">Splat View</button>
           <button class="ad-chip" data-h-preview="2d_rig" aria-pressed="${d.mediums.activePreview === '2d_rig'}">2D Rig View</button>
           <label class="ad-chip ad-file">Load 3DGS .ply<input type="file" accept=".ply" data-h-splat-ply hidden/></label>
         </div>
+        ${this.accuracySummaryHtml(d)}
         <div class="ad-note">${esc(this.captureStatus)}</div>
       `,
     };
+  }
+
+  private accuracySummaryHtml(d: PlajahCharacterDoc): string {
+    const acc = this.lastAccuracy ?? d.accuracy;
+    if (!acc) return '';
+    const diagHtml = acc.diagnostics.slice(0, 3)
+      .map((dg) => `<div class="ad-note"><b>${dg.severity === 'blocker' ? 'Blocker' : 'Note'} (${esc(dg.area)}):</b> ${esc(dg.message)} <i>${esc(dg.remediation)}</i></div>`)
+      .join('');
+    return `
+      <div class="ad-eyebrow">Sheet &amp; Video Accuracy (${acc.overallPct.toFixed(1)}% / ${acc.targetPct}% · ${acc.passesGate ? 'PASS' : 'BELOW GATE'})</div>
+      <div class="ad-card-stack">
+        <div class="ad-metric"><span>Silhouette IoU</span><b>${acc.silhouettePct.toFixed(1)}%</b></div>
+        <div class="ad-metric"><span>Proportions (32-slice)</span><b>${acc.proportionPct.toFixed(1)}%</b></div>
+        <div class="ad-metric"><span>Lab Color Match</span><b>${acc.colorPct.toFixed(1)}%</b></div>
+        ${acc.appearanceSsimPct != null ? `<div class="ad-metric"><span>Masked SSIM</span><b>${acc.appearanceSsimPct.toFixed(1)}%</b></div>` : ''}
+        ${acc.faceIdentityPct != null ? `<div class="ad-metric"><span>Face Identity Recall</span><b>${acc.faceIdentityPct.toFixed(1)}%</b></div>` : ''}
+        ${acc.videoExpressionPct != null ? `<div class="ad-metric"><span>Video Expressions</span><b>${acc.videoExpressionPct.toFixed(1)}%</b></div>` : ''}
+      </div>
+      ${diagHtml}
+    `;
   }
 
   // ── 2. PLAJAH BUILD FASHION & CLOTH EXTENSION (EMBEDDED INSIDE OUTFIT TAB) ───────────────────────────────────
@@ -503,31 +556,164 @@ export class HolisticTabsController {
     if (ds.hRunExtract !== undefined) {
       if (this.extracting) return true;
       const plan = this.plan();
-      if (!this.capturePhotoFile) {
+      const hasAnyInput = Boolean(
+        this.capturePhotoFile || this.captureTurnaroundFile || this.captureHeadSheetFile || this.captureFlatLayFile || this.captureVideoFile,
+      );
+      if (!hasAnyInput) {
         this.captureStatus = plan.thermalPaused
-          ? `GPU thermal guard active (${this.probe.rtxTempC}°C ≥ 86°C). Drop a photo first, then run safe Arc/CPU perception.`
-          : 'Drop a Single Photo above first — then extraction infers body proportions, skin/hair, Plajah Build sewing patterns + fabrics, and 2D layers in one pass.';
+          ? `GPU thermal guard active (${this.probe.rtxTempC}°C ≥ 86°C). Drop a character sheet, photo, or video first.`
+          : 'Drop a Turnaround Sheet, Head Sheet, Portrait, Flat-Lay, or Character Video above first — extraction measures every view and checks the 98% fidelity gate.';
         d.anatomy.tune = slidersToHumanTune(d.anatomy.sliders);
         this.host.toast(this.captureStatus);
         this.host.onChange();
         return true;
       }
       this.extracting = true;
-      this.captureStatus = `Running multi-chip extraction on ${this.capturePhotoFile.name}…`;
+      const srcNames = [
+        this.captureTurnaroundFile?.name,
+        this.captureHeadSheetFile?.name,
+        this.capturePhotoFile?.name,
+        this.captureVideoFile?.name,
+      ].filter(Boolean).join(' + ');
+      this.captureStatus = `Running multi-view extraction on ${srcNames}…`;
       this.host.onChange();
-      void extractHolisticCharacterFromPhoto({ blob: this.capturePhotoFile }, d).then(async (res) => {
+      void extractHolisticCharacterFromPhoto(
+        {
+          blob: this.capturePhotoFile ?? undefined,
+          turnaroundBlob: this.captureTurnaroundFile ?? undefined,
+          headSheetBlob: this.captureHeadSheetFile ?? undefined,
+          flatLayBlob: this.captureFlatLayFile ?? undefined,
+          videoBlob: this.captureVideoFile ?? undefined,
+        },
+        d,
+        { targetAccuracyPct: ACCURACY_TARGET_PCT },
+      ).then(async (res) => {
+        this.lastPanels = res.panels;
+        this.lastMeasurement = res.analysis.measurement;
+        this.lastAccuracy = res.accuracy;
+        // Clear any colliding standalone Build XPBD cloth; precision-fitted bodyContract garments tinted
+        // to the exact sheet colors & fabrics dress cleanly with zero skin pokethrough (users can still
+        // click "Draft & Mount on Body" in Cloth & Wardrobe whenever they want XPBD cloth simulation).
+        this.host.clearBuildCloth();
+        this.clothMounted = false;
         this.host.applyExtractedDoc(res.doc);
-        const mounted = await this.host.drapeAndMountBuildCloth();
-        this.clothMounted = !!mounted;
+        // Feed the cleanly split neutral headFront panel (NOT the raw 3x2 sheet!) into landmark face fitting
+        // + live browser head UV texture projection so the uploaded character's real face appears on the 3D head.
+        const rgbaToPngBlob = async (rgba: RgbaBuffer): Promise<Blob | null> => {
+          if (typeof document === 'undefined') return null;
+          const cv = document.createElement('canvas');
+          cv.width = rgba.width; cv.height = rgba.height;
+          const ctx2d = cv.getContext('2d');
+          if (!ctx2d) return null;
+          const id = ctx2d.createImageData(rgba.width, rgba.height);
+          id.data.set(rgba.data);
+          ctx2d.putImageData(id, 0, 0);
+          return await new Promise<Blob | null>((resolve) => cv.toBlob((b) => resolve(b), 'image/png'));
+        };
+        let projectedHeadOk = false;
+        const headFrontPanel = res.panels.find((p) => p.role === 'headFront') ?? res.panels.find((p) => p.role === 'front');
+        if (headFrontPanel) {
+          const headBlob = await rgbaToPngBlob(headFrontPanel.rgba);
+          if (headBlob) {
+            projectedHeadOk = await this.host.loadPhotoToFace(headBlob, {
+              showOverlay: false,
+              focusCamera: false,
+              autoMatch: true,
+              projectTexture: true,
+            }).catch(() => false);
+          }
+        }
+        this.lastProjectedHead = projectedHeadOk;
+        const fullFrontPanel = res.panels.find((p) => p.role === 'front' && !p.isHeadCloseUp) ?? res.panels[0];
+        if (fullFrontPanel) {
+          const frontBlob = await rgbaToPngBlob(fullFrontPanel.rgba);
+          if (frontBlob) void this.host.loadPhotoTo2DPuppet(frontBlob).catch(() => {});
+        }
+        if (this.host.captureRenderedViews && this.lastPanels.length) {
+          const roles = [...new Set(this.lastPanels.map((p) => p.role).filter((r) => r !== 'unknown' && r !== 'flatLay'))];
+          const renderedViews = await this.host.captureRenderedViews(roles);
+          const verified = evaluateCharacterAccuracy({
+            doc: res.doc,
+            referencePanels: this.lastPanels,
+            measurement: res.analysis.measurement,
+            renderedViews,
+            hasProjectedHeadTexture: projectedHeadOk,
+            targetPct: ACCURACY_TARGET_PCT,
+          });
+          this.lastAccuracy = verified;
+          const accObj = {
+            targetPct: verified.targetPct,
+            overallPct: verified.overallPct,
+            passesGate: verified.passesGate,
+            silhouettePct: verified.silhouettePct,
+            proportionPct: verified.proportionPct,
+            colorPct: verified.colorPct,
+            appearanceSsimPct: verified.appearanceSsimPct,
+            faceIdentityPct: verified.faceIdentityPct,
+            videoExpressionPct: verified.videoExpressionPct,
+            viewsVerified: verified.viewsVerified,
+            diagnostics: verified.diagnostics,
+            measuredAt: verified.measuredAt,
+          };
+          res.doc.accuracy = accObj;
+          if (this.host.setAccuracyReport) this.host.setAccuracyReport(accObj);
+          else this.host.doc().accuracy = accObj;
+        }
+        await this.host.saveDraft?.().catch(() => {});
         this.extracting = false;
-        this.captureStatus = mounted
-          ? `${res.summary} · Mounted live ${mounted.backend.toUpperCase()} XPBD cloth (${mounted.simMs} ms).`
-          : res.summary;
+        const accPct = this.lastAccuracy?.overallPct ?? res.accuracy.overallPct;
+        this.captureStatus = projectedHeadOk
+          ? `${res.summary} · Live face projected · Verified ${accPct.toFixed(1)}% vs 98% gate.`
+          : `${res.summary} · Live verified ${accPct.toFixed(1)}% vs 98% gate.`;
         this.host.toast(this.captureStatus);
         this.host.onChange();
       }).catch((err) => {
         this.extracting = false;
         this.captureStatus = `Extraction error: ${err?.message ?? err}`;
+        this.host.toast(this.captureStatus);
+        this.host.onChange();
+      });
+      return true;
+    }
+    if (ds.hVerifySheet !== undefined) {
+      if (this.verifying || !this.lastPanels.length || !this.lastMeasurement || !this.host.captureRenderedViews) return true;
+      this.verifying = true;
+      this.captureStatus = 'Capturing matching multi-angle renders to score against the artwork sheet…';
+      this.host.onChange();
+      const roles = [...new Set(this.lastPanels.map((p) => p.role).filter((r) => r !== 'unknown' && r !== 'flatLay'))];
+      void this.host.captureRenderedViews(roles).then((renderedViews) => {
+        const verified = evaluateCharacterAccuracy({
+          doc: d,
+          referencePanels: this.lastPanels,
+          measurement: this.lastMeasurement!,
+          renderedViews,
+          hasProjectedHeadTexture: this.lastProjectedHead,
+          targetPct: ACCURACY_TARGET_PCT,
+        });
+        this.lastAccuracy = verified;
+        d.accuracy = {
+          targetPct: verified.targetPct,
+          overallPct: verified.overallPct,
+          passesGate: verified.passesGate,
+          silhouettePct: verified.silhouettePct,
+          proportionPct: verified.proportionPct,
+          colorPct: verified.colorPct,
+          appearanceSsimPct: verified.appearanceSsimPct,
+          faceIdentityPct: verified.faceIdentityPct,
+          videoExpressionPct: verified.videoExpressionPct,
+          viewsVerified: verified.viewsVerified,
+          diagnostics: verified.diagnostics,
+          measuredAt: verified.measuredAt,
+        };
+        this.verifying = false;
+        this.captureStatus = verified.passesGate
+          ? `PASSED ${verified.targetPct}% accuracy gate at ${verified.overallPct.toFixed(1)}% across ${verified.viewsVerified.join(', ')}.`
+          : `Verified ${verified.overallPct.toFixed(1)}% vs ${verified.targetPct}% gate (sil ${verified.silhouettePct}%, prop ${verified.proportionPct}%, color ${verified.colorPct}%).`;
+        this.host.toast(this.captureStatus);
+        this.host.onChange();
+      }).catch((err) => {
+        this.verifying = false;
+        this.captureStatus = `Verification error: ${err?.message ?? err}`;
         this.host.toast(this.captureStatus);
         this.host.onChange();
       });
@@ -758,15 +944,26 @@ export class HolisticTabsController {
         this.capturePhotoFile = file;
         this.captureThumb = url;
         d.sources.photo = file.name;
-        void this.host.loadPhotoToFace(file);
         void this.host.loadPhotoTo2DPuppet(file);
-        this.captureStatus = `Loaded ${file.name}. Face landmarks & 2D puppet synced — press "Run Holistic Extraction" for full 3D + Plajah Build cloth + 2D layers.`;
+        this.captureStatus = `Loaded portrait/photo ${file.name}. Add a turnaround sheet, head sheet, or video, then press "Run Holistic Extraction".`;
       } else if (ds.hPhoto === 'turnaround') {
+        this.captureTurnaroundFile = file;
+        if (!this.captureThumb) this.captureThumb = url;
         d.sources.turnaround = file.name;
-        this.captureStatus = `Loaded turnaround ${file.name} for multi-view Forge scoring.`;
+        this.captureStatus = `Loaded turnaround sheet ${file.name} — will auto-split Front / 3/4 / Profile / Back panels on extraction.`;
+      } else if (ds.hPhoto === 'headSheet') {
+        this.captureHeadSheetFile = file;
+        if (!this.captureThumb) this.captureThumb = url;
+        d.sources.headSheet = file.name;
+        this.captureStatus = `Loaded head/expression sheet ${file.name} — will split neutral Front / 3/4 / Profile + expression panels on extraction.`;
       } else if (ds.hPhoto === 'flatLay') {
+        this.captureFlatLayFile = file;
         d.sources.flatLay = file.name;
-        this.captureStatus = `Loaded flat-lay ${file.name} for unoccluded garment & prop painting.`;
+        this.captureStatus = `Loaded flat-lay ${file.name} for unoccluded garment & prop texture painting.`;
+      } else if (ds.hPhoto === 'video') {
+        this.captureVideoFile = file;
+        d.sources.video = file.name;
+        this.captureStatus = `Loaded character video ${file.name} — will sample canonical turnaround & peak expression keyframes on extraction.`;
       }
       this.host.onChange();
       return true;

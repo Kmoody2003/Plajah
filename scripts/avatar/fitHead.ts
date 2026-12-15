@@ -68,12 +68,28 @@ if (flags.has('--publish')) {
     if (!q[0] && !q[1] && !q[2]) continue;
     v.push(cage.bodyVertex[i]); bytes.push(...q.map((x) => (x + 256) % 256));
   }
-  // where the photograph has each iris: how far each eyeball (as this look's body shapes leave it) has to move in its
-  // socket for its own iris to sit there
+  // where the photograph has each iris & eyelid aperture: seat each eyeball from iris X/Y and the
+  // fitted 3D eyelid ring Z (recessed 1.8 mm behind the lid margin) with bilateral corneal depth symmetry
+  // so noisy monocular/SfM iris Z never causes one eyeball to protrude past the lower eyelid.
   const eyeAt: Record<string, [number, number, number]> = {};
   const sw = sliders ? bodyShapeWeights(sliders) : {};
   const sim = (k: number) => [0, 1, 2].map((r) => fit.scale * (fit.R[r][0] * pts[k * 3] + fit.R[r][1] * pts[k * 3 + 1] + fit.R[r][2] * pts[k * 3 + 2]) + fit.t[r]);
-  const irises = [sim(468), sim(473)];
+  const meanPts = (ids: number[]) => {
+    const acc = [0, 0, 0];
+    for (const id of ids) { const q = sim(id); for (let c = 0; c < 3; c++) acc[c] += q[c] / ids.length; }
+    return acc;
+  };
+  const R_EYE_RING = [33, 133, 159, 145, 160, 144, 158, 153];
+  const L_EYE_RING = [362, 263, 386, 374, 385, 380, 387, 373];
+  const eyeTargets = [
+    { iris: sim(468), lid: meanPts(R_EYE_RING) },
+    { iris: sim(473), lid: meanPts(L_EYE_RING) },
+  ];
+  // Enforce bilateral corneal Z symmetry (blend 75% toward symmetric mean depth)
+  const symLidZ = (eyeTargets[0].lid[2] + eyeTargets[1].lid[2]) * 0.5;
+  for (const et of eyeTargets) {
+    et.lid[2] = et.lid[2] * 0.25 + symLidZ * 0.75;
+  }
   for (const node of glb.json.nodes as any[]) {
     if (!/^Eye/.test(node.name ?? '') || node.mesh === undefined) continue;
     const em = glb.json.meshes[node.mesh], ep = em.primitives[0], P = glb.accessor(ep.attributes.POSITION), n = P.length / 3;
@@ -86,12 +102,15 @@ if (flags.has('--publish')) {
       const d = glb.accessor(ep.targets[k].POSITION);
       for (let c = 0; c < 3; c++) { let m = 0; for (let i = 0; i < n; i++) m += d[i * 3 + c]; centre[c] += wk * m / n; }
     }
-    const iris = irises.find((q) => Math.sign(q[0]) === Math.sign(centre[0]));
-    if (!iris) continue;
-    // across and up: the iris' centre; in depth: the front of the ball where the photograph's iris is, half a millimetre back so the lids close over it
-    const mv: [number, number, number] = [+(iris[0] - centre[0]).toFixed(5), +(iris[1] - centre[1]).toFixed(5), +(iris[2] - (centre[2] + (hi[0] - lo[0]) / 2) - 0.0005).toFixed(5)];
+    const target = eyeTargets.find((q) => Math.sign(q.iris[0]) === Math.sign(centre[0]));
+    if (!target) continue;
+    const { iris, lid } = target;
+    // X: iris centre; Y: blend iris & mid-lid height; Z: cornea recessed 1.8 mm behind the eyelid margin plane
+    const targetY = iris[1] * 0.65 + lid[1] * 0.35;
+    const targetFrontZ = Math.min(iris[2], lid[2]) - 0.0018;
+    const mv: [number, number, number] = [+(iris[0] - centre[0]).toFixed(5), +(targetY - centre[1]).toFixed(5), +(targetFrontZ - (centre[2] + (hi[0] - lo[0]) / 2)).toFixed(5)];
     if (Math.hypot(mv[0], mv[1], mv[2]) < 0.015) eyeAt[centre[0] > 0 ? 'L' : 'R'] = mv;
-    console.log(`eye ${node.name}: centre ${centre.map((v) => v.toFixed(4))} iris ${iris.map((v) => v.toFixed(4))} move mm ${mv.map((v) => (v * 1000).toFixed(1))}`);
+    console.log(`eye ${node.name}: centre ${centre.map((v) => v.toFixed(4))} iris ${iris.map((v) => v.toFixed(4))} lidZ ${lid[2].toFixed(4)} move mm ${mv.map((v) => (v * 1000).toFixed(1))}`);
   }
   const out = join(process.cwd(), 'playkit/avatar/wardrobe/lookHeads.json');
   const all = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};

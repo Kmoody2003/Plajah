@@ -26,7 +26,7 @@
  * at +1), y in eye-to-mouth heights from the eye line (the mouth at −1), z = 1 on the face's front, 0 elsewhere.
  */
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, materialColor, normalView, positionView, positionGeometry, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
+import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, materialColor, normalLocal, normalView, positionView, positionGeometry, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
 
 type N = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -68,6 +68,50 @@ export function livingSkinOnBody(body: THREE.Mesh): THREE.MeshSSSNodeMaterial | 
   const mat = livingSkinMaterial(src, [mm.x, mm.y], { teeth: !!g.getAttribute('tooth') });
   body.material = mat;
   return mat;
+}
+
+/**
+ * WebGPU node material for eyeballs (`eyeMaterial.ts` onBeforeCompile only runs on WebGL).
+ * Applies gaze-coupled socket/upper-lid ambient occlusion and corner shadow so sclera stays seated inside the lids.
+ */
+export function livingEyeMaterial(source: THREE.Material): THREE.MeshPhysicalNodeMaterial {
+  const mat = new THREE.MeshPhysicalNodeMaterial();
+  for (const key in source) (mat as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
+  (mat as unknown as { type: string }).type = 'MeshPhysicalNodeMaterial';
+  const gaze = uniform(new THREE.Vector4(0, 0, 0, 1)) as N;
+  mat.userData = { ...source.userData, gaze, livingEye: true };
+  mat.colorNode = Fn(() => {
+    const base: N = materialColor;
+    const n: N = normalize(normalLocal);
+    const qv: N = gaze.xyz;
+    const qw: N = gaze.w;
+    const rotated: N = normalize(n.add(cross(qv, cross(qv, n).add(n.mul(qw))).mul(2.0)));
+    const lid: N = float(1.0).sub(smoothstep(0.10, 0.58, rotated.y).mul(0.38));
+    const corner: N = float(1.0).sub(smoothstep(0.38, 0.80, abs(rotated.x)).mul(0.28));
+    const under: N = float(1.0).sub(smoothstep(0.26, 0.62, rotated.y.negate()).mul(0.16));
+    return vec4(base.rgb.mul(lid).mul(corner).mul(under), base.a);
+  })();
+  mat.roughness = 0.12;
+  mat.clearcoat = 1.0;
+  mat.clearcoatRoughness = 0.03;
+  mat.needsUpdate = true;
+  return mat;
+}
+
+/** Upgrade all `Eye*` meshes under `root` to WebGPU node eye materials with dynamic lid AO. */
+export function livingEyesOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMaterial[] {
+  const created: THREE.MeshPhysicalNodeMaterial[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !/^Eye/.test(m.name + (m.parent?.name ?? ''))) return;
+    const src = m.material as THREE.Material | undefined;
+    if (!src || (src.userData as { livingEye?: boolean }).livingEye) return;
+    const mat = livingEyeMaterial(src);
+    m.material = mat;
+    m.receiveShadow = false;
+    created.push(mat);
+  });
+  return created;
 }
 
 /**

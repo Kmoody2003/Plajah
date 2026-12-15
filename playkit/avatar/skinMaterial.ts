@@ -110,21 +110,32 @@ export async function skinTexelSampler(sliders: Record<string, number>, tone: st
 }
 
 /** A head's own skin picture (scripts/avatar/turntableTexture.py): the file, and the part of the UV square it covers. */
-export interface HeadSkin { tex: string; rect: [number, number, number, number] }
+export interface HeadSkin { tex: string; rect: [number, number, number, number]; sclera?: string }
 export const HEAD_BASE_URL = '/games/apex/avatar/heads/';
 
 interface HeadLoaded { tex: THREE.CanvasTexture; alpha: Uint8ClampedArray; size: number }
 const headCache = new Map<string, Promise<HeadLoaded>>();
 /** The body's skin picture with a head's own picture laid over its place (the picture's alpha fades it out at the neck). */
 function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string): Promise<HeadLoaded> {
-  const key = `${baseKey}|${headUrl}`;
+  const key = `${baseKey}|${headUrl.length > 160 ? `${headUrl.slice(0, 64)}:${headUrl.length}:${headUrl.slice(-32)}` : headUrl}`;
   let p = headCache.get(key);
   if (!p) {
-    p = new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error(`head skin ${headUrl}`)); im.src = headUrl; }).then((im) => {
-      const N = 2048, c = document.createElement('canvas'); c.width = c.height = N;
-      const g = c.getContext('2d')!;
-      g.drawImage(base.tex.image as CanvasImageSource, 0, 0, N, N);
+    // Keep live projected data-URL cache bounded
+    if (headCache.size > 16) {
+      for (const k of headCache.keys()) {
+        if (k.includes('data:')) { headCache.delete(k); break; }
+      }
+    }
+    p = new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error(`head skin ${headUrl.slice(0, 80)}`)); im.src = headUrl; }).then((im) => {
       const [u0, v0, u1, v1] = head.rect;
+      // Preserve full 2K face sharpness when the head texture is tightly packed to the head UV island
+      const tightFacePack = (u1 - u0) < 0.72 || (v1 - v0) < 0.80;
+      const N = tightFacePack ? 4096 : 2048;
+      const c = document.createElement('canvas'); c.width = c.height = N;
+      const g = c.getContext('2d')!;
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(base.tex.image as CanvasImageSource, 0, 0, N, N);
       g.drawImage(im, u0 * N, v0 * N, (u1 - u0) * N, (v1 - v0) * N);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 8;
@@ -365,7 +376,8 @@ if (wrDepth > 0.0) {                                                // the creas
 export async function applySkinTexture(map: BodyMap, sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL, faceTint?: FaceTint | null, head?: HeadSkin | null, headBaseUrl = HEAD_BASE_URL): Promise<string> {
   const name = skinTextureName(sliders, tone);
   const L = await load(`${baseUrl}${name}.jpg`);
-  const H = head ? await withHead(L, name, head, `${headBaseUrl}${head.tex}`).catch((e) => { console.warn('[skin]', e); return null; }) : null;
+  const headUrl = head ? (/^(data:|blob:|https?:|\/)/.test(head.tex) ? head.tex : `${headBaseUrl}${head.tex}`) : '';
+  const H = head ? await withHead(L, name, head, headUrl).catch((e) => { console.warn('[skin]', e); return null; }) : null;
   const body = map.body, g = body.geometry;
   const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
   const mat = body.material as THREE.MeshPhysicalMaterial;

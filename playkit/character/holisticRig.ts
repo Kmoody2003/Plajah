@@ -13,6 +13,7 @@
 
 import type { AvatarConfig } from '../avatar/bodyKit';
 import type { OutfitSelection } from '../avatar/wardrobe/catalog';
+import type { HairSheetProfile } from '../avatar/wardrobe/hairEngine';
 
 export const HOLISTIC_CHARACTER_SCHEMA = 'plajah.character/2' as const;
 export const HOLISTIC_STORAGE_KEY = 'plajah.character.rig.v2';
@@ -173,7 +174,31 @@ export interface PlajahCharacterDoc {
     photo?: string;
     portrait?: string;
     turnaround?: string;
+    headSheet?: string;
     flatLay?: string;
+    video?: string;
+  };
+  /** Optional closed-loop accuracy report verified against the character sheet(s) & video(s). */
+  accuracy?: {
+    targetPct: number;
+    overallPct: number;
+    passesGate: boolean;
+    silhouettePct: number;
+    proportionPct: number;
+    colorPct: number;
+    appearanceSsimPct: number | null;
+    faceIdentityPct: number | null;
+    videoExpressionPct: number | null;
+    viewsVerified: string[];
+    diagnostics: Array<{
+      area: string;
+      severity: 'blocker' | 'warning';
+      currentPct: number;
+      targetPct: number;
+      message: string;
+      remediation: string;
+    }>;
+    measuredAt: number;
   };
   anatomy: {
     morphology: CharacterMorphology;
@@ -203,6 +228,8 @@ export interface PlajahCharacterDoc {
     browsId: string;
     springChains: boolean;
     guideCurvesRef?: string;
+    /** Continuous multi-view hair grooming parameters measured directly from the character sheet. */
+    sheetProfile?: HairSheetProfile;
   };
   wardrobe: {
     /** Plajah Build fashion & draped garments (primary cloth system) + Forge kits + Avatar slots. */
@@ -466,6 +493,7 @@ export function toAvatarConfig(doc: PlajahCharacterDoc): AvatarConfig {
       beard: doc.hair.beardId,
       brows: doc.hair.browsId,
       gear: [...(doc.wardrobe.avatarOutfit.gear ?? [])],
+      ...(doc.hair.sheetProfile ? { hairProfile: doc.hair.sheetProfile } : {}),
     },
     sculpt: { ...doc.anatomy.sculpt },
     faceLook: doc.face.faceLook,

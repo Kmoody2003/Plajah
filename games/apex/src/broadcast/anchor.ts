@@ -10,7 +10,7 @@ import { createAvatarFrom, type PlayerAvatar } from '../avatar/playerAvatar';
 import { DEFAULT_AVATAR, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
 import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 import { REGION } from '../../../../playkit/avatar/wardrobe/bodyMap';
-import { livingSkinOnBody } from '../../../../playkit/character/livingSkin';
+import { livingEyesOnRoot, livingSkinOnBody } from '../../../../playkit/character/livingSkin';
 import { isRegionWebGpuRequested } from '../tsl/webgpuRuntime';
 
 // ---------- the recorded lines ----------
@@ -315,6 +315,8 @@ export class RaceDayAnchor {
         await av.skinReady;
         const live = livingSkinOnBody(av.dresser.body as unknown as THREE.Mesh);
         if (live) this.ownMats.push(live);
+        const liveEyes = livingEyesOnRoot(av.root);
+        for (const em of liveEyes) this.ownMats.push(em);
       }
       this.pose(0);
       this.group.updateMatrixWorld(true);

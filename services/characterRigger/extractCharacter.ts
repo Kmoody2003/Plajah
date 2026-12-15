@@ -1,19 +1,18 @@
 /**
- * extractCharacter.ts — First-run Photo → Holistic Character Rig extraction orchestrator.
+ * extractCharacter.ts — Multi-View Character Sheet, Portrait & Video → Holistic Character Rig Orchestrator.
  *
  * Bridges all three execution tiers seamlessly:
  *   • Tier A (OpenVINO Vision Lane `:51125` on Intel Arc iGPU / AI Boost NPU):
- *       BiRefNet matting + MoGe-2 / Depth Anything metric depth — 0 GB RTX VRAM.
+ *       BiRefNet matting (1024²) / U2Net cutout (320²) + MoGe-2 / Depth Anything metric depth (518²)
+ *       via binary RGB wire protocol — outputs are applied directly to foreground masks & 2D pseudo-depth.
  *   • Tier B (Tela 3D RTX Burst Lane `:51124`, strict 1-slot sequential, 86 °C thermal guard):
- *       SAM 3D Body (MHR) → LHM++ 3DGS → SewFormer → HairStep → See-through 2D.
- *   • Tier C (Zero-dependency deterministic Perception-to-Parametric + Plajah Build Solver):
- *       Runs immediately in-browser or Node on matted/raw RGBA pixels to infer:
- *         - Body sliders & Forge `HumanTune` from silhouette proportions (shoulder/waist/hip/height ratios)
- *         - Skin tone & hair colour/length from anatomical face & crown bands
- *         - Plajah Build sewing patterns (`SOFT_TEMPLATES`) + physical KES fabrics (`FABRICS`) + colours
- *           from upper/lower clothing bands, leg split detection (dress/skirt vs trousers), and visual texture/sheen
- *         - Depth-calibrated 2D layered mesh rig bboxes (`rig2d.layers`)
- *         - Matched physical foley profile (`deriveFoleyProfile`)
+ *       Receives ALL split multi-view panels (`front`, `threeQuarter`, `profile`, `back`, `headFront`,
+ *       `headThreeQuarter`, `headProfile`, `flatLay`) + video keyframes for SAM 3D Body (MHR), LHM++ 3DGS,
+ *       SewFormer, HairStep, and See-through 2D — and consumes EVERY executed stage's outputs.
+ *   • Tier C (Zero-dependency deterministic Multi-View Sheet/Video Perception + Plajah Build Solver):
+ *       Automatically splits 2×2 turnarounds, 3×2 head+expression sheets, 1×3/1×4 strips, or video keyframes,
+ *       computes 32-slice Front+Profile anthropometric measurements, two-layer garment + trim extraction,
+ *       back-view hair length, calibrated 2D layers, foley profile, and an honest closed-loop ≥98% accuracy report.
  */
 
 import {
@@ -29,13 +28,27 @@ import {
   runOpenVinoMoge,
   runTela3dCharacterExtract,
   type CharacterExtractStageReport,
+  type RgbaBuffer,
 } from './pipelineClient';
+import {
+  applyExternalAlphaMask,
+  decodeVideoKeyframesInBrowser,
+  measureMultiViewCharacter,
+  selectCanonicalVideoFrames,
+  splitCharacterSheet,
+  type MultiViewCharacterMeasurement,
+  type SheetLayoutKind,
+  type SheetPanel,
+  type SheetViewRole,
+  type VideoKeyframeSample,
+} from './sheetAnalyzer';
+import {
+  ACCURACY_TARGET_PCT,
+  evaluateCharacterAccuracy,
+  type CharacterAccuracyReport,
+} from './accuracyGate';
 
-export interface RgbaImageData {
-  width: number;
-  height: number;
-  data: Uint8ClampedArray;
-}
+export type RgbaImageData = RgbaBuffer;
 
 export interface PhotoAnalysisSummary {
   subjectBbox: [number, number, number, number];
@@ -45,15 +58,23 @@ export interface PhotoAnalysisSummary {
   skinHex: string;
   hairHex: string;
   hairStyleId: string;
+  irisHex: string;
   topHex: string;
   topFabricId: string;
   topTemplateId: string;
+  outerHex: string;
+  hasOuterLayer: boolean;
+  trimAccentHex: string | null;
   bottomHex: string;
   bottomFabricId: string;
   bottomTemplateId: string | null;
   inferredSliders: Record<string, number>;
+  inferredSculpt: Record<string, number>;
   garments: HolisticGarmentPiece[];
   rig2dLayers: Rig2DLayerSpec[];
+  viewsUsed: SheetViewRole[];
+  sheetLayout: SheetLayoutKind;
+  measurement: MultiViewCharacterMeasurement;
 }
 
 export interface ExtractionStageLog {
@@ -63,288 +84,93 @@ export interface ExtractionStageLog {
   detail: string;
 }
 
+export interface HolisticExtractionInput {
+  /** Single photo or portrait (Blob or pre-decoded RGBA). */
+  blob?: Blob;
+  rgba?: RgbaImageData;
+  dataUrl?: string;
+  /** Optional multi-view turnaround sheet (2×2, 1×3, 1×4). */
+  turnaroundBlob?: Blob;
+  turnaroundRgba?: RgbaImageData;
+  turnaroundDataUrl?: string;
+  /** Optional 3×2 head + expression turnaround sheet (like rhea-head-sheet.jpg). */
+  headSheetBlob?: Blob;
+  headSheetRgba?: RgbaImageData;
+  headSheetDataUrl?: string;
+  /** Optional unoccluded garment/prop flat-lay sheet. */
+  flatLayBlob?: Blob;
+  flatLayRgba?: RgbaImageData;
+  flatLayDataUrl?: string;
+  /** Optional character turnaround or expression video clip (or pre-sampled RGBA keyframes). */
+  videoBlob?: Blob;
+  videoFrames?: VideoKeyframeSample[];
+  /** Optional rendered rig views for closed-loop ≥98% accuracy verification. */
+  renderedViews?: Partial<Record<SheetViewRole, RgbaImageData>>;
+  /** Optional ArcFace cosine similarity & expression explained variance from offline/live scorers. */
+  arcFaceCosine?: number | null;
+  videoExpressionExplained?: number | null;
+}
+
 export interface HolisticExtractionResult {
   doc: PlajahCharacterDoc;
   analysis: PhotoAnalysisSummary;
+  panels: SheetPanel[];
+  accuracy: CharacterAccuracyReport;
   stages: ExtractionStageLog[];
   summary: string;
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
-function rgbToHex(r: number, g: number, b: number): string {
-  const c = (n: number) => clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0');
-  return `#${c(r)}${c(g)}${c(b)}`;
-}
-
-function rgbToHsv(r: number, g: number, b: number): { h: number; s: number; v: number } {
-  const rf = r / 255, gf = g / 255, bf = b / 255;
-  const max = Math.max(rf, gf, bf), min = Math.min(rf, gf, bf), d = max - min;
-  let h = 0;
-  if (d > 1e-5) {
-    if (max === rf) h = ((gf - bf) / d) % 6;
-    else if (max === gf) h = (bf - rf) / d + 2;
-    else h = (rf - gf) / d + 4;
-    h *= 60;
-    if (h < 0) h += 360;
-  }
-  return { h, s: max > 1e-5 ? d / max : 0, v: max };
-}
-
-/** Infer the best-matching Plajah Build physical KES fabric from a garment band's colour & luminance contrast. */
-function inferBuildFabric(r: number, g: number, b: number, stdDev: number, isBottom: boolean): string {
-  const { h, s, v } = rgbToHsv(r, g, b);
-  // Dark low-saturation smooth -> garment leather
-  if (v < 0.24 && s < 0.35 && stdDev > 16) return 'leather';
-  // Classic indigo / blue denim range
-  if (h >= 195 && h <= 245 && s >= 0.22 && v >= 0.16 && v <= 0.62) return 'denim';
-  // Warm low-saturation natural tones (oatmeal, ivory, stone, sage, khaki) -> linen
-  if (s <= 0.26 && v >= 0.56) return 'linen';
-  // High sheen / jewel tones with crisp specular contrast -> silk
-  if (s >= 0.45 && stdDev >= 22 && v >= 0.38) return 'silk';
-  // Heavy dark earthy / charcoal tones -> wool
-  if (v <= 0.38 && stdDev < 18) return 'wool';
-  // Bottoms default to twill/poplin/denim; tops default to jersey/linen
-  return isBottom ? 'poplin' : 'jersey';
-}
-
-/** Build a foreground mask (1 = subject, 0 = background) from RGBA pixels. */
-function computeForegroundMask(img: RgbaImageData): Uint8Array {
-  const { width: W, height: H, data } = img;
-  const mask = new Uint8Array(W * H);
-
-  // Check if image already carries a meaningful alpha matte (e.g. from BiRefNet / alphaMattingEngine)
-  let transparentCount = 0;
-  for (let i = 3; i < data.length; i += 4) if (data[i] < 220) transparentCount++;
-  if (transparentCount > W * H * 0.04) {
-    for (let i = 0; i < W * H; i++) mask[i] = data[i * 4 + 3] >= 120 ? 1 : 0;
-    return mask;
-  }
-
-  // Sample border background colour from the four corners + top/side edges
-  let br = 0, bg = 0, bb = 0, bc = 0;
-  const samplePx = (x: number, y: number) => {
-    const o = (y * W + x) * 4;
-    br += data[o]; bg += data[o + 1]; bb += data[o + 2]; bc++;
-  };
-  for (let x = 0; x < W; x += Math.max(1, Math.floor(W / 24))) {
-    samplePx(x, 0);
-    samplePx(x, Math.min(H - 1, 2));
-  }
-  for (let y = 0; y < H; y += Math.max(1, Math.floor(H / 24))) {
-    samplePx(0, y);
-    samplePx(W - 1, y);
-  }
-  br /= Math.max(1, bc); bg /= Math.max(1, bc); bb /= Math.max(1, bc);
-
-  for (let i = 0; i < W * H; i++) {
-    const o = i * 4;
-    const dist = Math.hypot(data[o] - br, data[o + 1] - bg, data[o + 2] - bb);
-    mask[i] = dist > 28 ? 1 : 0;
-  }
-  return mask;
-}
-
 /**
- * Pure deterministic perception-to-parametric solver: reads a matted or raw character photo
- * and infers body sliders, skin & hair colour, Plajah Build sewing patterns & fabrics, and 2D rig layers.
+ * Pure deterministic perception-to-parametric solver (single photo OR multi-view character sheet).
+ * Preserves the legacy `analyzePhotoPixelsToCharacter` entry point while upgrading to the
+ * 32-slice multi-view sheet analyzer (`sheetAnalyzer.ts`).
  */
 export function analyzePhotoPixelsToCharacter(
   img: RgbaImageData,
   baseDoc: PlajahCharacterDoc,
+  opts: { hint?: 'auto' | 'turnaround' | 'head_sheet' | 'single' } = {},
 ): PhotoAnalysisSummary {
-  const { width: W, height: H, data } = img;
-  const mask = computeForegroundMask(img);
+  const split = splitCharacterSheet(img, opts.hint ?? 'auto');
+  const m = measureMultiViewCharacter(split.panels, baseDoc);
+  return measurementToSummary(m, split.layout);
+}
 
-  // Subject bounding box
-  let minX = W, maxX = -1, minY = H, maxY = -1;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      if (!mask[y * W + x]) continue;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-  }
-  if (maxX <= minX || maxY <= minY) {
-    minX = Math.floor(W * 0.25); maxX = Math.floor(W * 0.75);
-    minY = Math.floor(H * 0.08); maxY = Math.floor(H * 0.94);
-  }
-
-  const subW = Math.max(1, maxX - minX + 1);
-  const subH = Math.max(1, maxY - minY + 1);
-
-  const bandStats = (v0: number, v1: number, u0 = 0.05, u1 = 0.95) => {
-    const y0 = clamp(Math.floor(minY + v0 * subH), 0, H - 1);
-    const y1 = clamp(Math.floor(minY + v1 * subH), y0, H - 1);
-    const x0 = clamp(Math.floor(minX + u0 * subW), 0, W - 1);
-    const x1 = clamp(Math.floor(minX + u1 * subW), x0, W - 1);
-    let rSum = 0, gSum = 0, bSum = 0, lSum = 0, lSqSum = 0, cnt = 0;
-    let widthSum = 0, widthRows = 0;
-    let centerGapRows = 0;
-    const midX = Math.floor((minX + maxX) * 0.5);
-
-    for (let y = y0; y <= y1; y++) {
-      let rowMin = W, rowMax = -1;
-      for (let x = x0; x <= x1; x++) {
-        const idx = y * W + x;
-        if (!mask[idx]) continue;
-        if (x < rowMin) rowMin = x;
-        if (x > rowMax) rowMax = x;
-        const o = idx * 4;
-        const r = data[o], g = data[o + 1], b = data[o + 2];
-        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        rSum += r; gSum += g; bSum += b;
-        lSum += lum; lSqSum += lum * lum;
-        cnt++;
-      }
-      if (rowMax > rowMin) {
-        widthSum += (rowMax - rowMin + 1) / subW;
-        widthRows++;
-        // Check if center column between left/right legs is background (split legs -> trousers/leggings)
-        const leftHas = mask[y * W + clamp(midX - Math.max(2, Math.floor(subW * 0.12)), 0, W - 1)] === 1;
-        const rightHas = mask[y * W + clamp(midX + Math.max(2, Math.floor(subW * 0.12)), 0, W - 1)] === 1;
-        const centerEmpty = mask[y * W + clamp(midX, 0, W - 1)] === 0;
-        if (leftHas && rightHas && centerEmpty) centerGapRows++;
-      }
-    }
-
-    const n = Math.max(1, cnt);
-    const r = rSum / n, g = gSum / n, b = bSum / n;
-    const meanL = lSum / n;
-    const stdDev = Math.sqrt(Math.max(0, lSqSum / n - meanL * meanL));
-    return {
-      r, g, b, stdDev, count: cnt,
-      avgWidth: widthRows ? widthSum / widthRows : 0.4,
-      splitRatio: widthRows ? centerGapRows / widthRows : 0,
-    };
-  };
-
-  // Sample anatomical bands (normalized to subject height)
-  const hairBand = bandStats(0.0, 0.07, 0.25, 0.75);
-  const faceBand = bandStats(0.06, 0.14, 0.35, 0.65);
-  const neckHairBand = bandStats(0.11, 0.20, 0.20, 0.80);
-  const shoulderBand = bandStats(0.19, 0.31, 0.02, 0.98);
-  const waistBand = bandStats(0.39, 0.49, 0.10, 0.90);
-  const hipBand = bandStats(0.50, 0.60, 0.05, 0.95);
-  const legBand = bandStats(0.65, 0.88, 0.05, 0.95);
-
-  const shoulderToWaist = shoulderBand.avgWidth / Math.max(0.12, waistBand.avgWidth);
-  const hipToWaist = hipBand.avgWidth / Math.max(0.12, waistBand.avgWidth);
-  const hasLegSplit = legBand.splitRatio >= 0.22;
-
-  // Infer MakeHuman/bodyContract sliders from visual proportions
-  const sex = clamp(0.5 + (shoulderToWaist - hipToWaist) * 0.95, 0.08, 0.92);
-  const mass = clamp(0.18 + (waistBand.avgWidth - 0.36) * 1.15, 0.12, 0.92);
-  const muscle = clamp(0.32 + Math.max(0, shoulderToWaist - 1.15) * 0.85, 0.18, 0.92);
-  const aspect = subH / Math.max(1, subW);
-  const height = clamp(0.35 + (aspect - 2.2) * 0.18, 0.15, 0.9);
-
-  const inferredSliders: Record<string, number> = {
-    ...baseDoc.anatomy.sliders,
-    sex: Math.round(sex * 100) / 100,
-    mass: Math.round(mass * 100) / 100,
-    muscle: Math.round(muscle * 100) / 100,
-    height: Math.round(height * 100) / 100,
-  };
-
-  // Hair & Skin colours
-  const skinHex = faceBand.count > 8 ? rgbToHex(faceBand.r, faceBand.g, faceBand.b) : baseDoc.anatomy.skin;
-  const hairHex = hairBand.count > 8 ? rgbToHex(hairBand.r, hairBand.g, hairBand.b) : baseDoc.hair.color;
-  const hairStyleId = neckHairBand.avgWidth > 0.42 ? 'long' : hairBand.avgWidth > 0.34 ? 'bob' : 'short';
-
-  // Clothing colours & Plajah Build sewing patterns + fabrics
-  const topHex = shoulderBand.count > 12 ? rgbToHex(shoulderBand.r, shoulderBand.g, shoulderBand.b) : '#b8a99a';
-  const bottomHex = legBand.count > 12 ? rgbToHex(legBand.r, legBand.g, legBand.b) : '#3b4a62';
-  const topFabricId = inferBuildFabric(shoulderBand.r, shoulderBand.g, shoulderBand.b, shoulderBand.stdDev, false);
-  const bottomFabricId = inferBuildFabric(legBand.r, legBand.g, legBand.b, legBand.stdDev, true);
-
-  // Check if top & bottom share nearly identical hue/value with no leg split -> one-piece dress
-  const colorDiff = Math.hypot(shoulderBand.r - legBand.r, shoulderBand.g - legBand.g, shoulderBand.b - legBand.b);
-  const isDress = !hasLegSplit && colorDiff < 42;
-
-  const garments: HolisticGarmentPiece[] = [];
-  let topTemplateId = 'tee';
-  let bottomTemplateId: string | null = 'trousers';
-
-  if (isDress) {
-    topTemplateId = 'dress';
-    bottomTemplateId = null;
-    garments.push({
-      id: 'extracted-dress',
-      name: 'Extracted Dress (Plajah Build)',
-      slot: 'full',
-      origin: 'plajah_build_pattern',
-      buildTemplateId: 'dress',
-      fabricId: topFabricId,
-      colour: topHex,
-      sim: 'xpbd_cloth',
-      layerOrder: 1,
-    });
-  } else {
-    topTemplateId = shoulderBand.avgWidth > 0.72 ? 'hoodie' : 'tee';
-    bottomTemplateId = hasLegSplit ? (hipBand.avgWidth < 0.46 ? 'leggings' : 'trousers') : 'skirt';
-    garments.push(
-      {
-        id: `extracted-${topTemplateId}`,
-        name: topTemplateId === 'hoodie' ? 'Extracted Hoodie (Plajah Build)' : 'Extracted Tee (Plajah Build)',
-        slot: topTemplateId === 'hoodie' ? 'outer' : 'top',
-        origin: 'plajah_build_pattern',
-        buildTemplateId: topTemplateId,
-        fabricId: topFabricId,
-        colour: topHex,
-        sim: 'xpbd_cloth',
-        layerOrder: topTemplateId === 'hoodie' ? 2 : 1,
-      },
-      {
-        id: `extracted-${bottomTemplateId}`,
-        name: `Extracted ${bottomTemplateId[0].toUpperCase()}${bottomTemplateId.slice(1)} (Plajah Build)`,
-        slot: 'bottom',
-        origin: 'plajah_build_pattern',
-        buildTemplateId: bottomTemplateId,
-        fabricId: bottomFabricId,
-        colour: bottomHex,
-        sim: 'xpbd_cloth',
-        layerOrder: 1,
-      },
-    );
-  }
-
-  // Calibrate 2D layered mesh rig bboxes directly from the measured subject box
-  const bx = minX / W, by = minY / H, bw = subW / W, bh = subH / H;
-  const rig2dLayers: Rig2DLayerSpec[] = [
-    { id: 'back_hair', role: 'back_hair', zOrder: 10, bone: 'head', bbox: [bx + bw * 0.25, by, bw * 0.5, bh * 0.24], anchor: [bx + bw * 0.5, by + bh * 0.08], pseudoDepth: 0.15, spring: { stiffness: 20, damping: 0.32, maxDeg: 20 } },
-    { id: 'legs', role: 'legs', zOrder: 20, bone: 'hips', childBone: 'leftLowerLeg', bbox: [bx + bw * 0.22, by + bh * 0.48, bw * 0.56, bh * 0.50], anchor: [bx + bw * 0.5, by + bh * 0.50], pseudoDepth: 0.45 },
-    { id: 'back_arm', role: 'back_arm', zOrder: 25, bone: 'rightUpperArm', childBone: 'rightLowerArm', bbox: [bx + bw * 0.04, by + bh * 0.20, bw * 0.22, bh * 0.34], anchor: [bx + bw * 0.22, by + bh * 0.22], pseudoDepth: 0.38 },
-    { id: 'torso', role: 'torso', zOrder: 30, bone: 'chest', bbox: [bx + bw * 0.20, by + bh * 0.18, bw * 0.60, bh * 0.33], anchor: [bx + bw * 0.5, by + bh * 0.34], pseudoDepth: 0.58 },
-    { id: 'head', role: 'head', zOrder: 40, bone: 'head', bbox: [bx + bw * 0.30, by + bh * 0.02, bw * 0.40, bh * 0.17], anchor: [bx + bw * 0.5, by + bh * 0.17], pseudoDepth: 0.78 },
-    { id: 'front_arm', role: 'front_arm', zOrder: 50, bone: 'leftUpperArm', childBone: 'leftLowerArm', bbox: [bx + bw * 0.74, by + bh * 0.20, bw * 0.22, bh * 0.34], anchor: [bx + bw * 0.78, by + bh * 0.22], pseudoDepth: 0.70 },
-    { id: 'front_hair', role: 'front_hair', zOrder: 60, bone: 'head', bbox: [bx + bw * 0.28, by, bw * 0.44, bh * 0.15], anchor: [bx + bw * 0.5, by + bh * 0.04], pseudoDepth: 0.90, spring: { stiffness: 30, damping: 0.38, maxDeg: 14 } },
-  ];
-
+function measurementToSummary(
+  m: MultiViewCharacterMeasurement,
+  sheetLayout: SheetLayoutKind,
+): PhotoAnalysisSummary {
   return {
-    subjectBbox: [bx, by, bw, bh],
-    shoulderToWaist: Math.round(shoulderToWaist * 100) / 100,
-    hipToWaist: Math.round(hipToWaist * 100) / 100,
-    hasLegSplit,
-    skinHex,
-    hairHex,
-    hairStyleId,
-    topHex,
-    topFabricId,
-    topTemplateId,
-    bottomHex,
-    bottomFabricId,
-    bottomTemplateId,
-    inferredSliders,
-    garments,
-    rig2dLayers,
+    subjectBbox: m.subjectBbox,
+    shoulderToWaist: m.shoulderToWaist,
+    hipToWaist: m.hipToWaist,
+    hasLegSplit: m.garmentReading.hasLegSplit,
+    skinHex: m.skinHex,
+    hairHex: m.hairHex,
+    hairStyleId: m.hairStyleId,
+    irisHex: m.irisHex,
+    topHex: m.garmentReading.hasOuterLayer ? m.garmentReading.innerHex : m.garmentReading.outerHex,
+    topFabricId: m.garmentReading.hasOuterLayer ? m.garmentReading.innerFabricId : m.garmentReading.outerFabricId,
+    topTemplateId: m.garmentReading.hasOuterLayer ? m.garmentReading.innerTemplateId : m.garmentReading.outerTemplateId,
+    outerHex: m.garmentReading.outerHex,
+    hasOuterLayer: m.garmentReading.hasOuterLayer,
+    trimAccentHex: m.garmentReading.trimAccentHex,
+    bottomHex: m.garmentReading.bottomHex,
+    bottomFabricId: m.garmentReading.bottomFabricId,
+    bottomTemplateId: m.garmentReading.bottomTemplateId,
+    inferredSliders: m.inferredSliders,
+    inferredSculpt: m.inferredSculpt,
+    garments: m.garments,
+    rig2dLayers: m.rig2dLayers,
+    viewsUsed: m.viewsUsed,
+    sheetLayout,
+    measurement: m,
   };
 }
 
-/** Decode a browser Blob/File to compact RGBA pixel data (max 256 px) + optional base64 data URL. */
-async function decodeBlobToRgbaAndDataUrl(blob: Blob, maxSide = 256): Promise<{ rgba: RgbaImageData; dataUrl: string }> {
+/** Decode a browser Blob/File to RGBA pixel data (up to `maxSide` px — default 768 px for sharp multi-panel sheets). */
+async function decodeBlobToRgbaAndDataUrl(blob: Blob, maxSide = 768): Promise<{ rgba: RgbaImageData; dataUrl: string }> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result ?? ''));
@@ -365,57 +191,207 @@ async function decodeBlobToRgbaAndDataUrl(blob: Blob, maxSide = 256): Promise<{ 
   return { rgba: { width: w, height: h, data: img.data }, dataUrl };
 }
 
+/** Encode an RGBA panel back to a PNG data URL in browser contexts (for sending split panels to Tela 3D). */
+function rgbaToDataUrlInBrowser(rgba: RgbaImageData): string | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const cv = document.createElement('canvas');
+    cv.width = rgba.width;
+    cv.height = rgba.height;
+    const g = cv.getContext('2d');
+    if (!g) return null;
+    const img = g.createImageData(rgba.width, rgba.height);
+    img.data.set(rgba.data);
+    g.putImageData(img, 0, 0);
+    return cv.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Full first-run photo extraction orchestrator:
- *   1. Probes local Intel Arc/NPU (:51125) and RTX 4070 (:51124) lanes with 86 °C thermal guard.
- *   2. Runs BiRefNet matting + MoGe-2 depth on Arc/NPU if online.
- *   3. Runs strict 1-slot RTX bursts (SAM 3D Body MHR, LHM++ 3DGS, SewFormer, HairStep, See-through 2D) if online & installed.
- *   4. Always computes deterministic perception-to-parametric body + Plajah Build wardrobe + 2D rig + foley so pass 1
- *      immediately produces an accurate, clothed, drivable 3D & 2D character even when large checkpoints aren't installed yet.
+ * Full multi-view character sheet + portrait + video holistic extraction orchestrator:
+ *   1. Decodes & splits all supplied artwork sources (turnaround sheet, 3×2 head sheet, portrait, flat-lay, video keyframes).
+ *   2. Probes OpenVINO Arc/NPU (`:51125`) and Tela 3D RTX (`:51124`) with 86 °C thermal guard.
+ *   3. Runs OpenVINO BiRefNet/U2Net matting + MoGe-2/Depth Anything via binary RGB protocol and applies outputs directly.
+ *   4. Sends all split views & video keyframes to strict 1-slot RTX bursts (SAM 3D Body, LHM++, SewFormer, HairStep, See-through 2D)
+ *      and merges EVERY executed stage's outputs onto `PlajahCharacterDoc`.
+ *   5. Computes 32-slice Front+Profile measurements, two-layer Plajah Build wardrobe, hair, 2D layers, foley,
+ *      and an honest closed-loop accuracy report against the ≥98% target gate.
  */
 export async function extractHolisticCharacterFromPhoto(
-  input: { blob?: Blob; rgba?: RgbaImageData; dataUrl?: string },
+  input: HolisticExtractionInput,
   baseDoc: PlajahCharacterDoc,
-  opts: { skipNetwork?: boolean } = {},
+  opts: { skipNetwork?: boolean; targetAccuracyPct?: number } = {},
 ): Promise<HolisticExtractionResult> {
   const stages: ExtractionStageLog[] = [];
   let rgba = input.rgba;
   let dataUrl = input.dataUrl;
+  let turnaroundRgba = input.turnaroundRgba;
+  let headSheetRgba = input.headSheetRgba;
+  let flatLayRgba = input.flatLayRgba;
+  let videoFrames = input.videoFrames ?? [];
 
   if (!rgba && input.blob) {
-    const decoded = await decodeBlobToRgbaAndDataUrl(input.blob);
+    const decoded = await decodeBlobToRgbaAndDataUrl(input.blob, 768);
     rgba = decoded.rgba;
     dataUrl = decoded.dataUrl;
   }
+  if (!turnaroundRgba && input.turnaroundBlob) {
+    const decoded = await decodeBlobToRgbaAndDataUrl(input.turnaroundBlob, 1024);
+    turnaroundRgba = decoded.rgba;
+  }
+  if (!headSheetRgba && input.headSheetBlob) {
+    const decoded = await decodeBlobToRgbaAndDataUrl(input.headSheetBlob, 1024);
+    headSheetRgba = decoded.rgba;
+  }
+  if (!flatLayRgba && input.flatLayBlob) {
+    const decoded = await decodeBlobToRgbaAndDataUrl(input.flatLayBlob, 768);
+    flatLayRgba = decoded.rgba;
+  }
+  if (!videoFrames.length && input.videoBlob) {
+    videoFrames = await decodeVideoKeyframesInBrowser(input.videoBlob, 16, 384);
+  }
 
+  // Gather all panels across turnaround sheet, head+expression sheet, single photo, flat-lay, and video keyframes
+  const allPanels: SheetPanel[] = [];
+  let primaryLayout: SheetLayoutKind = 'single';
+
+  if (turnaroundRgba) {
+    const split = splitCharacterSheet(turnaroundRgba, 'turnaround');
+    primaryLayout = split.layout;
+    allPanels.push(...split.panels);
+    stages.push({
+      stage: 'sheet_split_turnaround',
+      lane: 'browser_parametric',
+      status: 'ok',
+      detail: `Split turnaround sheet (${split.layout}, ${split.panels.length} views: ${split.panels.map((p) => p.role).join(', ')})`,
+    });
+  }
+  if (headSheetRgba) {
+    const split = splitCharacterSheet(headSheetRgba, 'head_sheet');
+    if (!turnaroundRgba) primaryLayout = split.layout;
+    allPanels.push(...split.panels);
+    stages.push({
+      stage: 'sheet_split_head',
+      lane: 'browser_parametric',
+      status: 'ok',
+      detail: `Split head/expression sheet (${split.layout}, ${split.panels.length} panels: ${split.panels.map((p) => p.role).join(', ')})`,
+    });
+  }
+  if (rgba) {
+    // Auto-detect if the single dropped file is itself a multi-panel character sheet!
+    const split = splitCharacterSheet(rgba, 'auto');
+    if (!turnaroundRgba && !headSheetRgba) primaryLayout = split.layout;
+    for (const p of split.panels) {
+      if (!allPanels.some((e) => e.role === p.role)) allPanels.push(p);
+    }
+    if (split.panels.length > 1) {
+      stages.push({
+        stage: 'sheet_split_auto',
+        lane: 'browser_parametric',
+        status: 'ok',
+        detail: `Auto-detected ${split.layout} character sheet (${split.panels.map((p) => p.role).join(', ')})`,
+      });
+    }
+  }
+  if (flatLayRgba) {
+    const split = splitCharacterSheet(flatLayRgba, 'single');
+    allPanels.push({ ...split.panels[0], role: 'flatLay' });
+  }
+  if (videoFrames.length) {
+    const sel = selectCanonicalVideoFrames(videoFrames);
+    const vPairs: Array<[SheetViewRole, VideoKeyframeSample | undefined]> = [
+      ['front', sel.front],
+      ['threeQuarter', sel.threeQuarter],
+      ['profile', sel.profile],
+      ['back', sel.back],
+    ];
+    let added = 0;
+    for (const [role, vf] of vPairs) {
+      if (!vf || allPanels.some((p) => p.role === role)) continue;
+      const sp = splitCharacterSheet(vf.rgba, 'single').panels[0];
+      allPanels.push({ ...sp, role });
+      added++;
+    }
+    stages.push({
+      stage: 'video_keyframes',
+      lane: 'browser_parametric',
+      status: 'ok',
+      detail: `Selected ${added} canonical turnaround view(s) + ${sel.expressionFrames.length} peak expression frame(s) from ${videoFrames.length} video samples`,
+    });
+  }
+
+  if (!allPanels.length) {
+    const fallbackRgba: RgbaImageData = { width: 32, height: 64, data: new Uint8ClampedArray(32 * 64 * 4) };
+    allPanels.push(...splitCharacterSheet(fallbackRgba, 'single').panels);
+  }
+
+  // Primary full-body front panel (for OpenVINO matting/depth & RTX bursts)
+  const frontIdx = Math.max(0, allPanels.findIndex((p) => p.role === 'front'));
+  let depthField: { depth: Float32Array; width: number; height: number } | null = null;
   let rtxReports: CharacterExtractStageReport[] = [];
 
-  if (!opts.skipNetwork && dataUrl) {
+  if (!opts.skipNetwork) {
     const snap = await probeHolisticRuntimes();
 
-    // Stage 0: OpenVINO Vision Lane (Arc iGPU / NPU, 0 GB RTX VRAM)
+    // Stage 0: OpenVINO Vision Lane (Arc iGPU / NPU, binary RGB protocol — 0 GB RTX VRAM)
     if (snap.openVino) {
-      const matte = await runOpenVinoMatting(dataUrl);
-      if (matte?.pngBase64) {
-        stages.push({ stage: 'matting', lane: 'arc_npu', status: 'ok', detail: `${matte.model ?? 'BiRefNet'} on ${matte.device ?? 'OpenVINO'}` });
+      const matte = await runOpenVinoMatting(allPanels[frontIdx].rgba, { health: snap.openVino });
+      if (matte) {
+        const mattedRgba = applyExternalAlphaMask(allPanels[frontIdx].rgba, matte.alpha, matte.width, matte.height);
+        const reSplit = splitCharacterSheet(mattedRgba, 'single').panels[0];
+        allPanels[frontIdx] = { ...allPanels[frontIdx], rgba: mattedRgba, mask: reSplit.mask, subjectBbox: reSplit.subjectBbox, foregroundRatio: reSplit.foregroundRatio };
+        stages.push({
+          stage: 'matting',
+          lane: 'arc_npu',
+          status: 'ok',
+          detail: `${matte.model} (${matte.width}²) on ${matte.device} — applied directly to foreground silhouette`,
+        });
       } else {
-        stages.push({ stage: 'matting', lane: 'arc_npu', status: 'fallback', detail: 'OpenVINO matting unavailable — used local silhouette matte' });
+        stages.push({ stage: 'matting', lane: 'arc_npu', status: 'fallback', detail: 'OpenVINO matting unavailable — used bilinear studio foreground matte' });
       }
-      const moge = await runOpenVinoMoge(dataUrl);
-      if (moge?.depthBase64) {
-        stages.push({ stage: 'depth_normals', lane: 'arc_npu', status: 'ok', detail: `${moge.model ?? 'MoGe-2'} on ${moge.device ?? 'OpenVINO'}` });
+
+      const moge = await runOpenVinoMoge(allPanels[frontIdx].rgba, { health: snap.openVino });
+      if (moge) {
+        depthField = { depth: moge.depth, width: moge.width, height: moge.height };
+        stages.push({
+          stage: 'depth_normals',
+          lane: 'arc_npu',
+          status: 'ok',
+          detail: `${moge.model} (${moge.width}²) on ${moge.device} — calibrated 2D/3D depth layers`,
+        });
       }
     } else {
-      stages.push({ stage: 'perception', lane: 'browser_parametric', status: 'fallback', detail: 'OpenVINO (:51125) offline — ran fast browser silhouette & band perception' });
+      stages.push({ stage: 'perception', lane: 'browser_parametric', status: 'fallback', detail: 'OpenVINO (:51125) offline — ran high-res studio matting & multi-view silhouette perception' });
     }
 
-    // Stage 1-3: Tela 3D RTX Burst Lane (strict 1-slot, 86 °C thermal guard)
-    if (snap.tela3d && !snap.plan.thermalPaused) {
+    // Stage 1-3: Tela 3D RTX Burst Lane (strict 1-slot, 86 °C thermal guard) — sends ALL split views!
+    const primaryDataUrl = dataUrl ?? rgbaToDataUrlInBrowser(allPanels[frontIdx].rgba);
+    if (snap.tela3d && !snap.plan.thermalPaused && primaryDataUrl) {
       const reqStages: Array<'sam3d_body' | 'lhm_pp' | 'sewformer' | 'hairstep' | 'seethrough_2d'> = ['sam3d_body'];
       if (baseDoc.mediums.mode3d) reqStages.push('lhm_pp', 'sewformer', 'hairstep');
       if (baseDoc.mediums.mode2d) reqStages.push('seethrough_2d');
+
+      const viewsMap: Record<string, string> = {};
+      for (const p of allPanels) {
+        const key = p.role === 'profile' ? 'side' : p.role;
+        if (['front', 'threeQuarter', 'side', 'back', 'headFront', 'headThreeQuarter', 'headProfile', 'flatLay'].includes(key)) {
+          const enc = rgbaToDataUrlInBrowser(p.rgba);
+          if (enc) viewsMap[key] = enc;
+        }
+      }
+      const vfEncoded = videoFrames.slice(0, 8)
+        .map((vf) => {
+          const enc = rgbaToDataUrlInBrowser(vf.rgba);
+          return enc ? { yawDeg: vf.yawEstimate != null ? Math.round(vf.yawEstimate * 90) : undefined, image: enc } : null;
+        })
+        .filter((x): x is { yawDeg: number | undefined; image: string } => !!x);
+
       const res = await runTela3dCharacterExtract({
-        image: dataUrl,
+        image: primaryDataUrl,
+        views: Object.keys(viewsMap).length ? viewsMap : undefined,
+        videoFrames: vfEncoded.length ? vfEncoded : undefined,
         stages: reqStages,
         mode3d: baseDoc.mediums.mode3d,
         mode2d: baseDoc.mediums.mode2d,
@@ -441,47 +417,173 @@ export async function extractHolisticCharacterFromPhoto(
     }
   }
 
-  // Deterministic Perception-to-Parametric + Plajah Build Wardrobe Inference
-  const fallbackRgba: RgbaImageData = rgba ?? { width: 32, height: 64, data: new Uint8ClampedArray(32 * 64 * 4) };
-  const analysis = analyzePhotoPixelsToCharacter(fallbackRgba, baseDoc);
+  // Deterministic 32-slice Multi-View Perception + Plajah Build Wardrobe Inference
+  const measurement = measureMultiViewCharacter(allPanels, baseDoc, depthField);
+  const analysis = measurementToSummary(measurement, primaryLayout);
 
   stages.push({
     stage: 'parametric_and_build_cloth',
     lane: 'browser_parametric',
     status: 'ok',
-    detail: `Inferred body (s/w ${analysis.shoulderToWaist}, h/w ${analysis.hipToWaist}), ${analysis.garments.map((g) => `${g.buildTemplateId}:${g.fabricId}`).join(' + ')}, and ${analysis.rig2dLayers.length} 2D layers`,
+    detail: `Measured ${analysis.viewsUsed.length} view(s) (s/w ${analysis.shoulderToWaist}, h/w ${analysis.hipToWaist}), ${analysis.garments.map((g) => `${g.buildTemplateId}:${g.fabricId}`).join(' + ')}, ${analysis.rig2dLayers.length} 2D layers`,
   });
 
-  // Merge any RTX checkpoint outputs (e.g. LHM++ splat ref, SAM 3D Body MHR heights) on top
   const nextDoc: PlajahCharacterDoc = structuredClone(baseDoc);
   nextDoc.updatedAt = Date.now();
   nextDoc.anatomy.sliders = { ...nextDoc.anatomy.sliders, ...analysis.inferredSliders };
+  nextDoc.anatomy.sculpt = { ...nextDoc.anatomy.sculpt, ...analysis.inferredSculpt };
   nextDoc.anatomy.tune = slidersToHumanTune(nextDoc.anatomy.sliders);
   nextDoc.anatomy.skin = analysis.skinHex;
+  nextDoc.anatomy.iris = analysis.irisHex;
   nextDoc.hair.color = analysis.hairHex;
   nextDoc.hair.styleId = analysis.hairStyleId;
-  nextDoc.wardrobe.garments = analysis.garments;
+  nextDoc.hair.sheetProfile = { ...measurement.hairProfile };
+  if ((nextDoc.anatomy.sliders.sex ?? 0.5) < 0.48) nextDoc.hair.beardId = 'none';
+  // Clear any previously worn catalog faceLook so extraction starts cleanly from the uploaded sheet's own likeness
+  nextDoc.face.faceLook = undefined;
+  nextDoc.wardrobe.garments = analysis.garments.map((g) => ({ ...g }));
+  const gr = measurement.garmentReading;
+  const footwearId =
+    gr.footwearKind === 'barefoot' ? undefined
+      : gr.footwearKind === 'heel' ? 'heel-black'
+        : gr.footwearKind === 'loafer' ? 'loafer-black'
+          : 'boot-combat';
+  const patternForFabric = (fabId: string): 'plain' | 'knit' | 'denim' | 'tweed' | 'leather' | 'canvas' =>
+    fabId === 'denim' ? 'denim'
+      : fabId === 'leather' ? 'leather'
+        : fabId === 'wool' ? 'tweed'
+          : fabId === 'jersey' ? 'knit'
+            : fabId === 'linen' || fabId === 'poplin' ? 'canvas'
+              : 'plain';
+  // Map extracted garment structure onto precision-fitted bodyContract wardrobe templates tinted to the
+  // exact sampled sheet colors & fabrics (zero skin pokethrough, tailored lapels/trousers, full morph tracking).
+  const isTailored = gr.hasOuterLayer && gr.hasLegSplit && gr.outerFabricId !== 'denim';
+  const topId = gr.isDress
+    ? 'blouse-linen'
+    : gr.hasOuterLayer
+      ? (isTailored ? 'shell-cream' : 'tee-white')
+      : (gr.outerTemplateId === 'hoodie' ? 'hoodie-black' : 'tee-white');
+  const outerId = !gr.isDress && gr.hasOuterLayer
+    ? (isTailored ? 'blazer-anchor' : gr.outerFabricId === 'denim' ? 'jk-denim' : gr.outerFabricId === 'leather' ? 'jk-biker' : 'blazer-black')
+    : undefined;
+  const bottomId = gr.isDress
+    ? 'skirt-black'
+    : gr.bottomTemplateId === 'skirt'
+      ? 'skirt-black'
+      : gr.bottomTemplateId === 'leggings'
+        ? 'leggings-black'
+        : gr.bottomFabricId === 'denim'
+          ? 'jeans-dark'
+          : 'trousers-anchor';
   nextDoc.wardrobe.avatarOutfit = {
-    ...nextDoc.wardrobe.avatarOutfit,
+    top: topId,
+    outer: outerId,
+    bottom: bottomId,
+    feet: footwearId,
     hair: analysis.hairStyleId,
     hairColor: analysis.hairHex,
+    beard: nextDoc.hair.beardId,
+    brows: nextDoc.hair.browsId,
+    gear: [],
+    garmentOverrides: {
+      top: { color: gr.hasOuterLayer ? gr.innerHex : gr.outerHex, pattern: patternForFabric(gr.hasOuterLayer ? gr.innerFabricId : gr.outerFabricId) },
+      ...(outerId ? { outer: { color: gr.outerHex, pattern: isTailored ? 'plain' : patternForFabric(gr.outerFabricId) } } : {}),
+      bottom: { color: gr.bottomHex, pattern: isTailored ? 'tweed' : patternForFabric(gr.bottomFabricId) },
+      ...(footwearId ? { feet: { color: gr.footwearHex, pattern: 'leather' } } : {}),
+    },
+    hairProfile: { ...measurement.hairProfile },
   };
-  nextDoc.rig2d.layers = analysis.rig2dLayers;
-  nextDoc.voice.foley = deriveFoleyProfile(nextDoc.wardrobe.garments, nextDoc.wardrobe.forgeKitPreset);
+  nextDoc.rig2d.layers = analysis.rig2dLayers.map((l) => ({ ...l }));
 
+  // Merge EVERY executed RTX checkpoint output onto nextDoc (nothing silently discarded!)
   for (const r of rtxReports) {
     if (!r.executed || !r.output) continue;
     if (r.id === 'lhm_pp' && typeof r.output.splatRef === 'string') {
       nextDoc.mediums.splatRef = r.output.splatRef;
+    } else if (r.id === 'sam3d_body' && r.output.mhrParams && typeof r.output.mhrParams === 'object') {
+      const mhr = r.output.mhrParams as Record<string, unknown>;
+      const betas = Array.isArray(mhr.shape) ? mhr.shape.flat().map(Number).filter(Number.isFinite)
+        : Array.isArray(mhr.betas) ? mhr.betas.flat().map(Number).filter(Number.isFinite) : [];
+      if (betas.length >= 2) {
+        nextDoc.anatomy.sliders.mass = Math.round(clamp((nextDoc.anatomy.sliders.mass ?? 0.5) + betas[0] * 0.12, 0.08, 0.94) * 100) / 100;
+        nextDoc.anatomy.sliders.height = Math.round(clamp((nextDoc.anatomy.sliders.height ?? 0.5) + betas[1] * 0.10, 0.12, 0.94) * 100) / 100;
+        nextDoc.anatomy.tune = slidersToHumanTune(nextDoc.anatomy.sliders);
+      }
+    } else if (r.id === 'sewformer' && Array.isArray(r.output.buildTemplateIds)) {
+      const tplIds = (r.output.buildTemplateIds as unknown[]).map(String).filter(Boolean);
+      if (tplIds.length) {
+        const prevGarments = nextDoc.wardrobe.garments;
+        nextDoc.wardrobe.garments = tplIds.map((tplId, idx) => {
+          const isBottom = /trouser|skirt|legging/.test(tplId);
+          const isDress = /dress/.test(tplId);
+          const isOuter = /hoodie|jacket|coat/.test(tplId);
+          const slot: HolisticGarmentPiece['slot'] = isDress ? 'full' : isBottom ? 'bottom' : isOuter ? 'outer' : 'top';
+          const color = isBottom ? analysis.bottomHex : isOuter ? analysis.outerHex : analysis.topHex;
+          const fabricId = isBottom ? analysis.bottomFabricId : analysis.topFabricId;
+          const prev = prevGarments[idx];
+          return {
+            id: `sewformer-${tplId}-${idx}`,
+            name: `SewFormer ${tplId} (Plajah Build)`,
+            slot,
+            origin: 'sewformer_drape',
+            buildTemplateId: tplId,
+            fabricId: prev?.fabricId ?? fabricId,
+            colour: color,
+            sim: 'xpbd_cloth',
+            layerOrder: isOuter ? 2 : 1,
+          };
+        });
+      }
+    } else if (r.id === 'hairstep') {
+      if (typeof r.output.guideCurvesRef === 'string') {
+        nextDoc.hair.source = 'extracted_strands';
+        nextDoc.hair.guideCurvesRef = r.output.guideCurvesRef;
+      }
+    } else if (r.id === 'seethrough_2d' && Array.isArray(r.output.layers)) {
+      const byRole = new Map(nextDoc.rig2d.layers.map((l) => [l.role, l]));
+      for (const rawLayer of r.output.layers as Array<Record<string, unknown>>) {
+        const role = String(rawLayer.role ?? '') as Rig2DLayerSpec['role'];
+        const existing = byRole.get(role);
+        if (existing && typeof rawLayer.assetRef === 'string') {
+          existing.assetRef = rawLayer.assetRef;
+        }
+      }
     }
   }
 
+  nextDoc.voice.foley = deriveFoleyProfile(nextDoc.wardrobe.garments, nextDoc.wardrobe.forgeKitPreset);
+
+  // Run honest closed-loop accuracy verification against the ≥98% target
+  const accuracy = evaluateCharacterAccuracy({
+    doc: nextDoc,
+    referencePanels: allPanels,
+    measurement,
+    renderedViews: input.renderedViews,
+    arcFaceCosine: input.arcFaceCosine,
+    videoExpressionExplained: input.videoExpressionExplained,
+    targetPct: opts.targetAccuracyPct ?? ACCURACY_TARGET_PCT,
+  });
+  nextDoc.accuracy = {
+    targetPct: accuracy.targetPct,
+    overallPct: accuracy.overallPct,
+    passesGate: accuracy.passesGate,
+    silhouettePct: accuracy.silhouettePct,
+    proportionPct: accuracy.proportionPct,
+    colorPct: accuracy.colorPct,
+    appearanceSsimPct: accuracy.appearanceSsimPct,
+    faceIdentityPct: accuracy.faceIdentityPct,
+    videoExpressionPct: accuracy.videoExpressionPct,
+    viewsVerified: accuracy.viewsVerified,
+    diagnostics: accuracy.diagnostics,
+    measuredAt: accuracy.measuredAt,
+  };
+
   const rtxExecuted = rtxReports.filter((r) => r.executed).map((r) => r.id);
   const summary =
-    `Extracted ${analysis.garments.map((g) => `${g.buildTemplateId} (${g.fabricId})`).join(' + ')}, ` +
-    `body ${nextDoc.anatomy.tune.height.toFixed(2)} m, ${analysis.rig2dLayers.length} 2D rig layers, ` +
-    `foley (${nextDoc.voice.foley.clothRustleProfile})` +
-    (rtxExecuted.length ? ` · RTX bursts: ${rtxExecuted.join(', ')}` : ' · Local Parametric + Plajah Build XPBD');
+    `Extracted ${nextDoc.wardrobe.garments.map((g) => `${g.buildTemplateId} (${g.fabricId})`).join(' + ')} ` +
+    `from ${analysis.viewsUsed.length} view(s) (${primaryLayout}), body ${nextDoc.anatomy.tune.height.toFixed(2)} m, ` +
+    `accuracy ${accuracy.overallPct.toFixed(1)}% / ${accuracy.targetPct}% gate` +
+    (rtxExecuted.length ? ` · RTX bursts: ${rtxExecuted.join(', ')}` : ' · Multi-View Parametric + Plajah Build XPBD');
 
-  return { doc: nextDoc, analysis, stages, summary };
+  return { doc: nextDoc, analysis, panels: allPanels, accuracy, stages, summary };
 }

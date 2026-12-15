@@ -125,12 +125,13 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
     dresser.hairShape = look?.hairShape ?? null;
     dresser.paintedHair = look?.head ? look.outfit.hair : null;
     dresser.apply(config.outfit, config.skin, config.sliders);
-    if (dresser.map) skinReady = applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, look?.head).then(() => undefined, (e) => console.warn('[avatar] skin texture:', e));
+    const activeHead = config.head ?? look?.head ?? null;
+    if (dresser.map) skinReady = applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, activeHead).then(() => undefined, (e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   // a photo-placed eyeball is worn at a real eye's size: the eye picture is laid on again to match (and an own copy gets its first one)
   { const eyes: THREE.Mesh[] = []; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && isEye(o)) eyes.push(o as THREE.Mesh); });
-    applyEyeLook(eyes, { iris: config.iris, sclera: look?.head?.sclera }); }
+    applyEyeLook(eyes, { iris: config.iris, sclera: config.head?.sclera ?? look?.head?.sclera }); }
   const root = new THREE.Group();
   root.name = own ? `avatar:${config.name}` : 'playerAvatar';
   root.add(scene);

@@ -49,6 +49,20 @@ import {
   type RgbaImageData,
 } from '../services/characterRigger/extractCharacter';
 import {
+  packRgbaToRgbBytes,
+  resampleFloat32Field,
+  resampleUint8Mask,
+} from '../services/characterRigger/pipelineClient';
+import {
+  selectCanonicalVideoFrames,
+  splitCharacterSheet,
+} from '../services/characterRigger/sheetAnalyzer';
+import {
+  ACCURACY_TARGET_PCT,
+  calibrateArcFaceToPct,
+  evaluateCharacterAccuracy,
+} from '../services/characterRigger/accuracyGate';
+import {
   HolisticVoiceSession,
   audioEnergyToArkitChannels,
   normalizeAudio2FaceFrame,
@@ -69,6 +83,11 @@ import {
   extractHolisticGlbMetadata,
   hydrateHolisticCharacter,
 } from '../playkit/character/loadHolisticGlb';
+import { normaliseAvatar } from '../playkit/avatar/bodyKit';
+import {
+  buildCurvedHairCardsGeometry,
+  getAaaHairAtlas,
+} from '../playkit/avatar/wardrobe/hairEngine';
 
 // ── 1. Unified Skeleton Contract & Retargeting ────────────────────────────────────────────────────────────────
 
@@ -582,4 +601,283 @@ test('hydrateHolisticCharacter recovers embedded GLB metadata, detects skeleton,
   const events = runtime.update(0.05, { phase: Math.PI + 0.15, speed: 2.0 });
   assert.ok(events.some((e) => e.kind === 'footstep'));
   assert.ok(events.some((e) => e.kind === 'cloth_rustle' && e.material === 'linen_light'));
+});
+
+// ── 11. OpenVINO Binary Protocol, Multi-View Sheet Splitter, Video Keyframes & ≥98% Accuracy Gate ────────────
+
+test('OpenVINO binary RGB packing and mask/depth resampling match argilla_npu.py wire protocol', () => {
+  const src: RgbaImageData = { width: 64, height: 128, data: new Uint8ClampedArray(64 * 128 * 4) };
+  paintRect(src, 0, 0, 64, 128, [120, 140, 160, 255]);
+  paintRect(src, 16, 16, 48, 112, [210, 90, 40, 255]);
+
+  const rgb320 = packRgbaToRgbBytes(src, 320);
+  assert.equal(rgb320.byteLength, 320 * 320 * 3, 'U2Net cutout payload is exact 320x320x3 RGB bytes');
+  const rgb518 = packRgbaToRgbBytes(src, 518);
+  assert.equal(rgb518.byteLength, 518 * 518 * 3, 'MoGe-2/Depth payload is exact 518x518x3 RGB bytes');
+
+  const maskSmall = new Uint8Array(16 * 16).fill(0);
+  for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) maskSmall[y * 16 + x] = 255;
+  const maskBig = resampleUint8Mask(maskSmall, 16, 16, 64, 128);
+  assert.equal(maskBig.length, 64 * 128);
+  assert.equal(maskBig[64 * 64 + 32], 255, 'center of resampled alpha matte stays opaque');
+  assert.equal(maskBig[0], 0, 'corner stays transparent');
+
+  const depthSmall = new Float32Array(8 * 8).fill(0.5);
+  depthSmall[4 * 8 + 4] = 1.0;
+  const depthBig = resampleFloat32Field(depthSmall, 8, 8, 32, 32);
+  assert.equal(depthBig.length, 32 * 32);
+  assert.ok(depthBig[17 * 32 + 17] > 0.75, 'resampled depth preserves near peak');
+});
+
+test('splitCharacterSheet splits 2x2 turnaround & 3x2 head+expression sheets and detects two-layer tailored suit', async () => {
+  // Build a synthetic 2x2 turnaround sheet on studio grey (like rhea-turnaround-sheet.jpg)
+  const W = 200, H = 300;
+  const sheet: RgbaImageData = { width: W, height: H, data: new Uint8ClampedArray(W * H * 4) };
+  paintRect(sheet, 0, 0, W, H, [118, 118, 120, 255]);       // studio grey backdrop
+  paintRect(sheet, 98, 0, 102, H, [8, 8, 8, 255]);          // vertical black divider
+  paintRect(sheet, 0, 148, W, 152, [8, 8, 8, 255]);         // horizontal black divider
+
+  const drawSuitFigure = (ox: number, oy: number, narrow: boolean, isBack: boolean) => {
+    const cx = ox + 49;
+    const hw = narrow ? 10 : 18;
+    // tailored dark charcoal blazer
+    paintRect(sheet, cx - hw, oy + 34, cx + hw, oy + 80, [56, 58, 64, 255]);
+    // dark brown hair crown + shoulder-length back waves (drawn over back blazer just like real hair!)
+    paintRect(sheet, cx - 9, oy + 12, cx + 9, oy + (isBack ? 48 : 22), [52, 36, 26, 255]);
+    if (!isBack) paintRect(sheet, cx - 7, oy + 20, cx + 7, oy + 32, [198, 142, 112, 255]); // warm skin face
+    if (!isBack && !narrow) {
+      // cream knit shell inside open blazer + thin red lapel piping
+      paintRect(sheet, cx - 5, oy + 35, cx + 5, oy + 62, [232, 220, 194, 255]);
+      paintRect(sheet, cx - 7, oy + 35, cx - 5, oy + 62, [186, 36, 48, 255]);
+      paintRect(sheet, cx + 5, oy + 35, cx + 7, oy + 62, [186, 36, 48, 255]);
+    }
+    // slim charcoal trousers (split legs in front/back)
+    if (narrow) {
+      paintRect(sheet, cx - 7, oy + 80, cx + 7, oy + 132, [48, 50, 56, 255]);
+    } else {
+      paintRect(sheet, cx - 12, oy + 80, cx - 2, oy + 132, [48, 50, 56, 255]);
+      paintRect(sheet, cx + 2, oy + 80, cx + 12, oy + 132, [48, 50, 56, 255]);
+    }
+    // black pumps
+    paintRect(sheet, cx - 11, oy + 132, cx - 3, oy + 140, [22, 22, 26, 255]);
+    paintRect(sheet, cx + 3, oy + 132, cx + 11, oy + 140, [22, 22, 26, 255]);
+  };
+
+  drawSuitFigure(0, 0, false, false);      // top-left: front
+  drawSuitFigure(102, 0, false, false);    // top-right: threeQuarter
+  drawSuitFigure(0, 152, true, false);     // bottom-left: profile
+  drawSuitFigure(102, 152, false, true);   // bottom-right: back
+
+  const split = splitCharacterSheet(sheet, 'turnaround');
+  assert.equal(split.layout, 'grid_2x2');
+  assert.deepEqual(split.panels.map((p) => p.role), ['front', 'threeQuarter', 'profile', 'back']);
+
+  const base = createDefaultHolisticCharacter('rhea-test', 'Rhea');
+  const res = await extractHolisticCharacterFromPhoto(
+    { turnaroundRgba: sheet },
+    base,
+    { skipNetwork: true },
+  );
+  assert.equal(res.analysis.viewsUsed.length, 4, 'used all 4 turnaround views');
+  assert.equal(res.analysis.hasOuterLayer, true, 'detected outer blazer over contrasting cream inner shell');
+  assert.ok(res.analysis.trimAccentHex, 'detected red lapel piping accent trim');
+  assert.ok(res.analysis.measurement.depthProfile32 !== null, 'measured 32-slice profile depth curve');
+  assert.equal(res.doc.wardrobe.garments.length, 3, 'extracted inner top + outer blazer + trousers');
+  assert.ok(res.analysis.measurement.hairBackLengthRatio >= 0.22, 'measured shoulder-length waves from back panel');
+
+  // Parametric-only run without rendered viewport comparison MUST NOT falsely claim 98%
+  assert.equal(res.accuracy.passesGate, false, 'unverified parametric extraction cannot falsely pass 98% gate');
+  assert.ok(res.accuracy.overallPct <= 82, `honesty cap keeps unverified score <= 82% (got ${res.accuracy.overallPct}%)`);
+
+  // Also test 3x2 head + expression sheet splitting
+  const headSheet: RgbaImageData = { width: 240, height: 160, data: new Uint8ClampedArray(240 * 160 * 4) };
+  paintRect(headSheet, 0, 0, 240, 160, [122, 122, 124, 255]);
+  paintRect(headSheet, 79, 0, 82, 160, [6, 6, 6, 255]);
+  paintRect(headSheet, 159, 0, 162, 160, [6, 6, 6, 255]);
+  paintRect(headSheet, 0, 79, 240, 82, [6, 6, 6, 255]);
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 3; c++) {
+      paintRect(headSheet, c * 80 + 20, r * 80 + 16, c * 80 + 60, r * 80 + 70, [196, 140, 110, 255]);
+    }
+  }
+  const hSplit = splitCharacterSheet(headSheet, 'head_sheet');
+  assert.equal(hSplit.layout, 'grid_3x2');
+  assert.deepEqual(
+    hSplit.panels.map((p) => p.role),
+    ['headFront', 'headThreeQuarter', 'headProfile', 'exprSmile', 'exprFrown', 'exprSurprise'],
+  );
+});
+
+test('selectCanonicalVideoFrames extracts front, profile, back and expression frames; accuracy gate enforces >=98% threshold', async () => {
+  const mkFrame = (timeSec: number, width: number, skin: boolean, mouthDark: boolean): { timeSec: number; rgba: RgbaImageData } => {
+    const img: RgbaImageData = { width: 80, height: 140, data: new Uint8ClampedArray(80 * 140 * 4) };
+    paintRect(img, 0, 0, 80, 140, [115, 115, 118, 255]);
+    const hw = Math.floor(width / 2);
+    paintRect(img, 40 - hw, 12, 40 + hw, 34, skin ? [204, 150, 118, 255] : [45, 32, 24, 255]);
+    if (skin && mouthDark) paintRect(img, 36, 26, 44, 31, [40, 18, 20, 255]);
+    paintRect(img, 40 - hw - 4, 34, 40 + hw + 4, 128, [52, 58, 72, 255]);
+    return { timeSec, rgba: img };
+  };
+
+  const frames = [
+    mkFrame(0.0, 28, true, false),   // neutral front
+    mkFrame(0.5, 22, true, false),   // 3/4
+    mkFrame(1.0, 14, true, false),   // narrow profile
+    mkFrame(1.5, 28, false, false),  // back (hair only)
+    mkFrame(2.0, 28, true, true),    // peak open-mouth expression
+  ];
+  const sel = selectCanonicalVideoFrames(frames);
+  assert.equal(sel.front?.timeSec, 0.0, 'picked neutral front frame');
+  assert.equal(sel.back?.timeSec, 1.5, 'picked faceless back frame');
+  assert.equal(sel.profile?.timeSec, 1.0, 'picked narrowest profile frame');
+  assert.ok(sel.expressionFrames.length >= 1, 'captured expression peak frame');
+
+  // Accuracy gate: exact match against reference views + strong ArcFace + video expression tracking PASSES 98%
+  const base = createDefaultHolisticCharacter('acc-1', 'VerifiedHero');
+  const res = await extractHolisticCharacterFromPhoto(
+    { rgba: frames[0].rgba },
+    base,
+    { skipNetwork: true },
+  );
+  const frontPanel = res.panels[0];
+  const passReport = evaluateCharacterAccuracy({
+    doc: res.doc,
+    referencePanels: [frontPanel],
+    measurement: res.analysis.measurement,
+    renderedViews: { [frontPanel.role]: frontPanel.rgba },
+    arcFaceCosine: 0.72,
+    videoExpressionExplained: 0.99,
+    hasProjectedHeadTexture: true,
+    hasProjectedGarmentTexture: true,
+    targetPct: ACCURACY_TARGET_PCT,
+  });
+  assert.equal(passReport.passesGate, true, `identical verified render passes >=98% gate (got ${passReport.overallPct}%)`);
+  assert.ok(passReport.overallPct >= 98.0);
+  assert.ok(calibrateArcFaceToPct(0.22) < 30, 'Rhea current ArcFace 0.22 scores honestly low (<30%)');
+  assert.ok(calibrateArcFaceToPct(0.68) >= 98, 'same-person ArcFace 0.68 passes 98% identity threshold');
+
+  // Low ArcFace (0.20) or mismatched render FAILS 98% gate and flags export readiness
+  const failReport = evaluateCharacterAccuracy({
+    doc: res.doc,
+    referencePanels: [frontPanel],
+    measurement: res.analysis.measurement,
+    renderedViews: { [frontPanel.role]: frames[2].rgba }, // narrow profile vs wide front -> poor IoU
+    arcFaceCosine: 0.20,
+    targetPct: ACCURACY_TARGET_PCT,
+  });
+  assert.equal(failReport.passesGate, false, 'poor silhouette + 0.20 ArcFace must fail 98% gate');
+  assert.ok(failReport.diagnostics.some((d) => d.area === 'face_identity' && d.severity === 'blocker'));
+  assert.ok(failReport.diagnostics.some((d) => d.area === 'silhouette'));
+
+  const gatedDoc = structuredClone(res.doc);
+  gatedDoc.accuracy = { ...failReport };
+  const exportCheck = evaluateExportReadiness(gatedDoc);
+  assert.equal(exportCheck.ready, false, 'export readiness blocks ship when accuracy gate fails');
+  assert.equal(exportCheck.checks.find((c) => c.id === 'sheet_accuracy_gate')?.status, 'fail');
+});
+
+// ── 12. AAA Multi-Tier Hair Engine, Sheet Grooming Profile & Apex Production Config Persistence ───────────────
+
+test('AAA Hair Engine generates synchronized 4-tier atlas with dilated non-black gutters and curved 3-vertex cards', () => {
+  const atlas = getAaaHairAtlas(256);
+  assert.equal(atlas.size, 256);
+  assert.equal(atlas.columns, 8);
+
+  const albedo = atlas.albedoMap.image.data as Uint8Array;
+  const normal = atlas.normalMap.image.data as Uint8Array;
+  const prop = atlas.propMap.image.data as Uint8Array;
+  assert.equal(albedo.length, 256 * 256 * 4);
+  assert.equal(normal.length, 256 * 256 * 4);
+  assert.equal(prop.length, 256 * 256 * 4);
+
+  // Verify non-black dilated gutters (prevents grey/black mipmap fringes!) and Tier 1 > Tier 3 alpha coverage
+  const colW = 256 / 8;
+  let tier1Alpha = 0, tier1Cnt = 0;
+  let tier3Alpha = 0, tier3Cnt = 0;
+  let gutterChecked = 0;
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const o = (y * 256 + x) * 4;
+      const a = albedo[o + 3];
+      if (a === 0) {
+        assert.ok(albedo[o] > 40 && albedo[o + 1] > 40 && albedo[o + 2] > 40, 'transparent gutter pixels carry non-black RGB dilation');
+        gutterChecked++;
+      }
+      if (x < colW * 2) { tier1Alpha += a; tier1Cnt++; }
+      else if (x >= colW * 5 && x < colW * 7) { tier3Alpha += a; tier3Cnt++; }
+    }
+  }
+  assert.ok(gutterChecked > 100, 'verified transparent gutter dilation pixels');
+  const tier1Mean = tier1Alpha / (tier1Cnt * 255);
+  const tier3Mean = tier3Alpha / (tier3Cnt * 255);
+  assert.ok(tier1Mean > tier3Mean * 1.4, `Tier 1 dense core (${tier1Mean.toFixed(2)}) > Tier 3 wispy breakup (${tier3Mean.toFixed(2)})`);
+
+  // Verify 3-vertex arched cross-section geometry with unit normals & root-to-tip melanin gradient
+  const geo = buildCurvedHairCardsGeometry(
+    [{
+      points: [[0, 1.7, 0], [0.02, 1.55, 0.01], [0.03, 1.4, 0.02]],
+      facing: [[0, 0, 1], [0, 0, 1], [0, 0, 1]],
+      width: 0.04,
+      arch: 0.24,
+      column: 1,
+    }],
+    { root: new THREE.Color('#1c1512'), mid: new THREE.Color('#3b2c25'), tip: new THREE.Color('#5a4236') },
+  );
+  const posAttr = geo.getAttribute('position');
+  const norAttr = geo.getAttribute('normal');
+  const colAttr = geo.getAttribute('color');
+  assert.equal(posAttr.count, 9, '3 guide points x 3 cross-section vertices = 9 vertices');
+  assert.equal(geo.index?.count, 24, '2 quads x 2 triangles x 2 segments = 24 indices');
+  // Center ridge bulges outward (+Z) relative to left/right edges
+  assert.ok(posAttr.getZ(1) > posAttr.getZ(0) && posAttr.getZ(1) > posAttr.getZ(2), 'curved card center ridge arches outward');
+  // Normals are unit-length
+  for (let i = 0; i < norAttr.count; i++) {
+    const len = Math.hypot(norAttr.getX(i), norAttr.getY(i), norAttr.getZ(i));
+    assert.ok(Math.abs(len - 1) < 1e-3, `normal ${i} is unit-length (got ${len})`);
+  }
+  // Tip ridge is brighter than root ridge
+  assert.ok(colAttr.getX(7) > colAttr.getX(1), 'root-to-tip melanin + AO gradient darkens roots relative to tips');
+});
+
+test('normaliseAvatar preserves projected HeadSkin, tailored garmentOverrides, and sheet-driven hairProfile for Apex production', async () => {
+  const base = createDefaultHolisticCharacter('apex-persist', 'Rhea');
+  const img: RgbaImageData = { width: 80, height: 160, data: new Uint8ClampedArray(80 * 160 * 4) };
+  paintRect(img, 0, 0, 80, 160, [120, 120, 122, 255]);
+  paintRect(img, 28, 10, 52, 24, [42, 30, 24, 255]);
+  paintRect(img, 32, 20, 48, 34, [196, 144, 114, 255]);
+  paintRect(img, 22, 36, 58, 78, [44, 46, 52, 255]);
+  paintRect(img, 35, 37, 45, 60, [230, 218, 194, 255]);
+  paintRect(img, 26, 78, 37, 144, [42, 44, 50, 255]);
+  paintRect(img, 43, 78, 54, 144, [42, 44, 50, 255]);
+
+  const res = await extractHolisticCharacterFromPhoto({ rgba: img }, base, { skipNetwork: true });
+  const hp = res.doc.hair.sheetProfile;
+  assert.ok(hp, 'extraction attaches continuous HairSheetProfile');
+  assert.ok(hp!.crownLiftM >= 0.009 && hp!.crownLiftM <= 0.045);
+  assert.ok(hp!.templeVolumeM >= 0.008 && hp!.templeVolumeM <= 0.040);
+  assert.ok(hp!.rootHex.startsWith('#') && hp!.midHex.startsWith('#') && hp!.tipHex.startsWith('#'));
+
+  const cfg = normaliseAvatar({
+    name: 'Rhea',
+    skin: res.analysis.skinHex,
+    head: { tex: 'player-head.png', rect: [0.32, 0.24, 0.68, 0.62], sclera: '#d8cdc4' },
+    outfit: {
+      top: 'shell-cream',
+      outer: 'blazer-anchor',
+      bottom: 'trousers-anchor',
+      feet: 'heel-black',
+      hair: res.analysis.hairStyleId,
+      hairColor: res.analysis.hairHex,
+      garmentOverrides: {
+        outer: { color: '#272425', pattern: 'plain' },
+        top: { color: '#cec0ab', pattern: 'knit' },
+      },
+      hairProfile: hp,
+    },
+  });
+  assert.equal(cfg.head?.tex, 'player-head.png', 'HeadSkin texture URL preserved');
+  assert.deepEqual(cfg.head?.rect, [0.32, 0.24, 0.68, 0.62], 'HeadSkin rect preserved');
+  assert.equal(cfg.head?.sclera, '#d8cdc4', 'HeadSkin sclera preserved');
+  assert.equal(cfg.outfit?.garmentOverrides?.outer?.color, '#272425', 'garmentOverrides preserved');
+  assert.equal(cfg.outfit?.hairProfile?.midHex, hp!.midHex, 'hairProfile preserved across normaliseAvatar');
 });

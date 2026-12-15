@@ -169,8 +169,13 @@ export function setupCharacterBuildWardrobe(
     const tpl = softTemplateById(g.buildTemplateId!);
     if (!tpl) continue;
     const defaults = softDefaults(tpl);
+    // Use fitted darted fly-front waist for trousers unless explicitly overridden so slim waists stay anchored
+    const fitDefaults: Record<string, ParamValue> = tpl.id === 'trousers'
+      ? { waist: 'fly', fit: 'snug' }
+      : {};
     const params: Record<string, ParamValue> = {
       ...defaults,
+      ...fitDefaults,
       ...(g.buildParams ?? {}),
       size: (g.buildParams?.size as string | undefined) ?? size,
     };
@@ -191,6 +196,30 @@ export function setupCharacterBuildWardrobe(
     spacing: opts.spacingMm ?? 22,
     fabricFor: (gi) => (role) => (role === 'rib' ? (fabricById('rib') ?? fabrics[gi]) : fabrics[gi]),
   });
+
+  // Pin waistband vertices on bottom garments (trousers / skirt / leggings) so gravity during initial
+  // XPBD settling drapes legs cleanly without sliding waistbands off the hips into ankle piles.
+  const model = setup.model;
+  for (let gi = 0; gi < kept.length; gi++) {
+    const g = kept[gi];
+    if (g.slot !== 'bottom') continue;
+    let maxY = -Infinity;
+    for (let i = 0; i < model.n; i++) {
+      if (model.garment[i] === gi) {
+        const y = model.pos[i * 3 + 1];
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (!Number.isFinite(maxY)) continue;
+    const pinCutY = maxY - 26; // top 26 mm waistband belt line stays seated on waist
+    for (let i = 0; i < model.n; i++) {
+      if (model.garment[i] !== gi) continue;
+      const pieceName = model.pieces[model.vPiece[i]]?.name ?? '';
+      if (/waistband/i.test(pieceName) || model.pos[i * 3 + 1] >= pinCutY) {
+        model.invMass[i] = 0;
+      }
+    }
+  }
 
   return { measures, size, body, garments: kept, patterns, fabrics, setup };
 }

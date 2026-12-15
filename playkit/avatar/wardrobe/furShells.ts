@@ -127,8 +127,16 @@ export function furShells(map: BodyMap, verts: number[], tris: number[], thick: 
     mat.vertexColors = true;
     // the core: solid, but with the strands' own shade variation as grain (alpha comes from the vertex edge fade only)
     if (o.core && t < o.core) { mat.alphaTest = 0; mat.transparent = false; mat.alphaMap = null; mat.color.copy(base).multiplyScalar(0.55 + 0.35 * t); mat.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <alphatest_fragment>', ''); }; mat.customProgramCacheKey = () => 'furcore'; }
-    if (k === 1 && o.solidBase !== false) { mat.alphaTest = 0.08; mat.map = null; mat.color.copy(base).multiplyScalar(0.4); }   // the base layer: hair colour on the scalp (soft at the hairline)
-    else if (k === 1) { mat.alphaTest = 0.08; }
+    if (k === 1 && o.solidBase !== false) {
+      // Soft feathered scalp under-layer (transparent vertex alpha instead of hard alphaTest polygon sawtooth)
+      mat.alphaTest = 0.01;
+      mat.transparent = true;
+      mat.depthWrite = false;
+      mat.map = null;
+      mat.color.copy(base).multiplyScalar(0.45);
+    } else if (k === 1) {
+      mat.alphaTest = 0.08;
+    }
     const m = rigidPart(map, geo, 'head', mat, `${name}:${k}`);
     m.castShadow = k === 1 || k === Math.round(L / 2);
     grp.add(m);

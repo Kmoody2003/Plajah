@@ -27,6 +27,8 @@ export interface AvatarConfig {
   faceLook?: string;
   /** the player's own face shape (Face tab: Match to photo + brushes), in the likeness format; replaces the look's */
   faceShape?: { v: number[]; d: string };
+  /** projected head skin texture saved from Capture (file under /games/apex/avatar/heads/ or data URL) */
+  head?: { tex: string; rect: [number, number, number, number]; sclera?: string };
 }
 
 export const DEFAULT_AVATAR: AvatarConfig = {
@@ -52,6 +54,18 @@ function validFaceShape(f: unknown): { v: number[]; d: string } | undefined {
   return { v: o.v as number[], d: o.d };
 }
 
+function validHeadSkin(h: unknown): { tex: string; rect: [number, number, number, number]; sclera?: string } | undefined {
+  const o = h as { tex?: unknown; rect?: unknown; sclera?: unknown } | null | undefined;
+  if (!o || typeof o.tex !== 'string' || !o.tex || !Array.isArray(o.rect) || o.rect.length !== 4) return undefined;
+  const nums = o.rect.map(Number);
+  if (!nums.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) return undefined;
+  return {
+    tex: o.tex,
+    rect: [nums[0], nums[1], nums[2], nums[3]],
+    ...(typeof o.sclera === 'string' && /^#[0-9a-f]{6}$/i.test(o.sclera) ? { sclera: o.sclera } : {}),
+  };
+}
+
 export function normaliseAvatar(raw: unknown): AvatarConfig {
   const r = (raw ?? {}) as Partial<AvatarConfig>;
   const sliders = { ...DEFAULT_AVATAR.sliders };
@@ -72,6 +86,7 @@ export function normaliseAvatar(raw: unknown): AvatarConfig {
     sculpt: normaliseSculpt(r.sculpt),
     faceLook: typeof r.faceLook === 'string' ? r.faceLook : undefined,
     faceShape: validFaceShape(r.faceShape),
+    head: validHeadSkin(r.head),
   };
 }
 
@@ -87,11 +102,29 @@ function normaliseOutfit(raw: unknown, look?: string): OutfitSelection {
   if (!raw || typeof raw !== 'object') return { ...base, gear: [...base.gear] };
   const r = raw as Partial<OutfitSelection>;
   const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  let garmentOverrides: OutfitSelection['garmentOverrides'];
+  if (r.garmentOverrides && typeof r.garmentOverrides === 'object') {
+    const clean: NonNullable<OutfitSelection['garmentOverrides']> = {};
+    for (const slot of ['full', 'top', 'outer', 'bottom', 'feet', 'hands'] as const) {
+      const ov = r.garmentOverrides[slot];
+      if (ov && typeof ov === 'object' && typeof ov.color === 'string' && /^#[0-9a-f]{6}$/i.test(ov.color)) {
+        clean[slot] = {
+          color: ov.color,
+          ...(typeof ov.color2 === 'string' && /^#[0-9a-f]{6}$/i.test(ov.color2) ? { color2: ov.color2 } : {}),
+          ...(typeof ov.pattern === 'string' ? { pattern: ov.pattern } : {}),
+        };
+      }
+    }
+    if (Object.keys(clean).length) garmentOverrides = clean;
+  }
+  const hp = r.hairProfile && typeof r.hairProfile === 'object' ? r.hairProfile : undefined;
   return {
     full: str(r.full), top: str(r.top), outer: str(r.outer), bottom: str(r.bottom), feet: str(r.feet), hands: str(r.hands),
     hair: str(r.hair) ?? base.hair, hairColor: typeof r.hairColor === 'string' && /^#[0-9a-f]{6}$/i.test(r.hairColor) ? r.hairColor : base.hairColor,
     beard: str(r.beard) ?? 'none', brows: str(r.brows) ?? 'natural',
     gear: Array.isArray(r.gear) ? r.gear.filter((g): g is string => typeof g === 'string').slice(0, 8) : [],
+    ...(garmentOverrides ? { garmentOverrides } : {}),
+    ...(hp ? { hairProfile: hp } : {}),
   };
 }
 

@@ -103,9 +103,17 @@ def delight(look):
         shutil.copyfile(pre if os.path.exists(pre) else src, lit)
     rgba = cv2.imread(lit, cv2.IMREAD_UNCHANGED); size = rgba.shape[0]
     P, N, UV, T = load(os.path.join(HEADS, f"{look}-plajah.L2.glb"))
-    u0, v0 = UV.min(0); u1, v1 = UV.max(0); pad = 0.004
-    tex_xy = np.stack([(UV[:, 0] - u0 + pad) / (u1 - u0 + 2 * pad), (UV[:, 1] - v0 + pad) / (v1 - v0 + 2 * pad)], 1) * size
-    ys, xs, tri, w = raster_setup(size, tex_xy, T)
+    info_meta = json.load(open(os.path.join(HEADS, f"{look}-albedo.json")))
+    if "uvRect" in info_meta and len(info_meta["uvRect"]) == 4:
+        u0, v0, u1, v1 = [float(x) for x in info_meta["uvRect"]]
+        tex_xy = np.stack([(UV[:, 0] - u0) / max(1e-6, u1 - u0), (UV[:, 1] - v0) / max(1e-6, v1 - v0)], 1) * size
+        in_uv = (UV[:, 0] >= u0) & (UV[:, 0] <= u1) & (UV[:, 1] >= v0) & (UV[:, 1] <= v1)
+        T_ras = T[in_uv[T].all(1)]
+    else:
+        u0, v0 = UV.min(0); u1, v1 = UV.max(0); pad = 0.004
+        tex_xy = np.stack([(UV[:, 0] - u0 + pad) / (u1 - u0 + 2 * pad), (UV[:, 1] - v0 + pad) / (v1 - v0 + 2 * pad)], 1) * size
+        T_ras = T
+    ys, xs, tri, w = raster_setup(size, tex_xy, T_ras)
     at = lambda v: (v[tri[:, 0]].T * w[:, 0] + v[tri[:, 1]].T * w[:, 1] + v[tri[:, 2]].T * w[:, 2]).T
     X, Nn = at(P), at(N); Nn /= np.linalg.norm(Nn, axis=1, keepdims=True) + 1e-9
     h1v, h2v, _ = hollow(P, T); h1, h2 = at(h1v), at(h2v)

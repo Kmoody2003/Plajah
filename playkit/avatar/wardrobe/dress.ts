@@ -116,19 +116,58 @@ export class AvatarDresser {
         let r = 0; for (let k = 0; k < ep.count; k++) r = Math.max(r, c.distanceTo(new THREE.Vector3().fromBufferAttribute(ep, k)));
         // the lids: body vertices around the eyeball's front, just outside its radius (the eyeball sits where they do)
         const m = new THREE.Vector3(); let cnt = 0;
+        const lowerRimZs: number[] = [];
+        const upperRimZs: number[] = [];
+        let lidLowerY = Infinity, lidUpperY = -Infinity;
         for (let vi = 0; vi < bp.count; vi++) {
-          const dd = Math.hypot(bp.getX(vi) - c.x, bp.getY(vi) - c.y, bp.getZ(vi) - c.z);
-          if (dd < r * 0.95 || dd > r * 1.45 || bp.getZ(vi) < c.z) continue;
-          m.x += attr.array[vi * 3]; m.y += attr.array[vi * 3 + 1]; m.z += attr.array[vi * 3 + 2]; cnt++;
+          const rx = bp.getX(vi) - c.x, ry = bp.getY(vi) - c.y, rz = bp.getZ(vi) - c.z;
+          const dd = Math.hypot(rx, ry, rz);
+          if (dd < r * 0.95 || dd > r * 1.45 || rz < 0) continue;
+          const dx = attr.array[vi * 3], dy = attr.array[vi * 3 + 1], dz = attr.array[vi * 3 + 2];
+          m.x += dx; m.y += dy; m.z += dz; cnt++;
+          const fz = bp.getZ(vi) + dz;
+          const fy = bp.getY(vi) + dy;
+          // Measure actual upper & lower eyelid margin rings right across the eye opening (excluding brow/cheekbone)
+          if (Math.abs(rx) < r * 0.65 && dd < r * 1.28) {
+            if (ry < -r * 0.12 && ry > -r * 1.15) lowerRimZs.push(fz);
+            else if (ry > r * 0.12 && ry < r * 1.15) upperRimZs.push(fz);
+          }
+          if (fy < lidLowerY) lidLowerY = fy;
+          if (fy > lidUpperY) lidUpperY = fy;
         }
         if (cnt) m.divideScalar(cnt);
-        // a head fitted to a photograph says where its irises are: the eyeball goes there
-        const at = l.eye?.[/Left/.test(e.mesh.name + (e.mesh.parent?.name ?? '')) ? 'L' : 'R'];
-        if (at) m.set(at[0], at[1], at[2]);
+        // a head fitted to a photograph says where its irises are: the eyeball goes there, with bilateral Z-symmetry
+        // guard that pulls a protruding eye BACK to match the more cleanly recessed eye (never pushing a recessed eye out!).
+        const side = /Left/.test(e.mesh.name + (e.mesh.parent?.name ?? '')) || (c.x > 0 && !/Right/.test(e.mesh.name + (e.mesh.parent?.name ?? ''))) ? 'L' : 'R';
+        const at = l.eye?.[side];
+        const otherAt = l.eye?.[side === 'L' ? 'R' : 'L'];
+        if (at) {
+          let az = at[2];
+          if (otherAt && at[2] - otherAt[2] > 0.0006) {
+            az = Math.min(at[2], otherAt[2] + 0.0004);
+          }
+          m.set(at[0], at[1], az);
+        }
         // …and at a real eye's size. The kit's ball is a third too big; behind lids fitted to a photograph its sides
-        // push through at the corners. It shrinks about its own centre, and comes forward so its front stays put.
+        // push through at the corners. It shrinks about its own centre, and comes forward slightly less than the full
+        // delta so the cornea sits nestled cleanly inside the fitted eyelid opening rather than bulging over the lower rim.
         const k0 = at ? EYE_FIT : 1;
-        if (at) m.z += r * (1 - k0);
+        if (at) m.z += r * (1 - k0) - 0.0018;
+        // Clamp strictly behind the fitted lower & upper eyelid margin rings so sclera never bulges past the lower lid.
+        const med = (arr: number[]) => {
+          if (!arr.length) return Infinity;
+          const s = arr.slice().sort((a, b) => a - b);
+          return s[Math.floor(s.length * 0.45)];
+        };
+        const tightLidZ = Math.min(med(lowerRimZs), med(upperRimZs));
+        if (Number.isFinite(tightLidZ)) {
+          const maxCenterZ = tightLidZ - r * k0 - 0.0014;
+          if (c.z + m.z > maxCenterZ) m.z = maxCenterZ - c.z;
+        }
+        const lidMidY = (lidLowerY + lidUpperY) * 0.5;
+        if (cnt > 6 && Number.isFinite(lidMidY) && c.y + m.y < lidMidY - 0.0016) {
+          m.y = lidMidY - 0.0016 - c.y;
+        }
         if (cnt || at) for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x + (k0 - 1) * (ep.getX(k) - c.x), m.y + (k0 - 1) * (ep.getY(k) - c.y), m.z + (k0 - 1) * (ep.getZ(k) - c.z));
         // the socket behind the lids (the body's own cup around the ball, its faces turned to the centre) goes with the
         // ball: left to the fit's smoothing it drifted and came out through the lower lid
@@ -238,15 +277,17 @@ export class AvatarDresser {
       const m = mesh.userData.mask as Uint8Array;
       for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
     };
-    const wear = (id: string | undefined) => {
+    const wear = (id: string | undefined, slotKey?: 'full' | 'top' | 'outer' | 'bottom' | 'feet' | 'hands') => {
       if (!id) return;
       const item = GARMENT_BY_ID.get(id);
       const t = item && TEMPLATES[item.template];
       if (!item || !t) return;
-      const mesh = t.slot === 'feet' ? buildShoes(map, t, item.fabric) : buildGarment(map, t, item.fabric, this.staticShape);
+      const ov = slotKey ? sel.garmentOverrides?.[slotKey] : undefined;
+      const fabric = ov ? { ...item.fabric, color: ov.color, ...(ov.color2 ? { color2: ov.color2 } : {}), ...(ov.pattern ? { pattern: ov.pattern } : {}) } : item.fabric;
+      const mesh = t.slot === 'feet' ? buildShoes(map, t, fabric) : buildGarment(map, t, fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
       if (mesh instanceof THREE.SkinnedMesh) recordSlot(t.slot, mesh);
-      if (t.id !== 'sandal' && t.id !== 'sportsBra') {
+      if (t.id !== 'sandal' && t.id !== 'heel' && t.id !== 'loafer' && t.id !== 'sportsBra') {
         const m = (mesh.userData.mask as Uint8Array | undefined) ?? coverMask(map, t.cut);
         for (let i = 0; i < map.count; i++) if (m[i]) hide[i] = 1;
       }
@@ -254,8 +295,8 @@ export class AvatarDresser {
     // modesty: plain underwear under any outfit that leaves it bare (the skin textures are real skin)
     if (!sel.full && !sel.bottom) wearItem({ fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.briefs);
     if (!sel.full && !sel.top && (sliders.sex ?? 0.5) < 0.5) wearItem({ fabric: { color: '#2a2a2e', pattern: 'knit' } }, TEMPLATES_EXTRA.bra);
-    if (sel.full) wear(sel.full); else { wear(sel.top); wear(sel.bottom); }
-    wear(sel.outer); wear(sel.feet); wear(sel.hands);
+    if (sel.full) wear(sel.full, 'full'); else { wear(sel.top, 'top'); wear(sel.bottom, 'bottom'); }
+    wear(sel.outer, 'outer'); wear(sel.feet, 'feet'); wear(sel.hands, 'hands');
 
     // Cull inner garment triangles completely hidden underneath outer layers (e.g. dress shirt
     // sleeves/torso under a blazer, or tucked shirt hem inside trousers) so tight arm/torso IK
@@ -344,15 +385,19 @@ export class AvatarDresser {
       // the real hair system (Argilla strand cards, locs, braids, spring ponytails) where it covers the style, over a
       // short scalp shell; the shell-only styles (crops, fades, afros) come from hair.ts
       const painted = this.paintedHair === style.id;                       // the scalp's hair is in the head's own picture
-      const argilla = (!painted || style.overPhoto) && argillaHandles(style) ? buildArgillaHair(map, style, sel.hairColor) : null;
+      const kind = argillaHandles(style);
+      const argilla = (!painted || style.overPhoto) && kind ? buildArgillaHair(map, style, sel.hairColor, sel.hairProfile, painted) : null;
       const shape = this.hairShape && this.hairShape.hair === style.id ? decodeHairShape(this.hairShape) : null;
       const plan = headRefineOf(this.body.geometry);
       if (shape && plan) spreadToAppended(plan, (v) => shape.get(v), (x, y) => (x + y) / 2, (v, x) => { if (!shape.has(v)) shape.set(v, x); });
-      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor, painted ? null : shape, painted);
+      // For AAA card hairstyles (`kind === 'cards'`), hairEngine already builds the feathered scalp tint,
+      // parted crown cards, and baby-hair hairline — skip buildHair's faceted furShells forehead helmet!
+      const skipShell = painted || (kind === 'cards' && !!argilla);
+      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor, skipShell ? null : shape, skipShell);
       if (argilla) {
         for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
-        // long hair, locs and braids hang on spring chains (the ponytail brings its own)
-        const hanging = argilla.meshes.filter((m) => m.name !== 'hair:ponytail' && (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh[];
+        // long hair, locs and braids hang on spring chains (keep soft scalp tint rigidly bound to head!)
+        const hanging = argilla.meshes.filter((m) => m.name !== 'hair:ponytail' && m.name !== 'hair:scalp_tint' && (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh[];
         const rig = rigHangingHair(map, hanging, style.strands?.kind === 'loc' ? 0.7 : style.strands?.kind === 'braid' || style.id === 'cornrows' ? 0.6 : 0.3);
         if (rig) { this.addedBones.push(...rig.bones); springs.push(...rig.springs); }
         this.addedBones.push(...argilla.bones);

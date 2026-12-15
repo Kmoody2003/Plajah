@@ -195,6 +195,31 @@ export function evaluateExportReadiness(
       : 'System prompt missing honest-AI disclosure.',
   });
 
+  // 7. Closed-Loop Character Sheet / Video Accuracy Gate (≥98% target when reference artwork is attached)
+  const hasRefSource = Boolean(
+    doc.sources.photo || doc.sources.portrait || doc.sources.turnaround || doc.sources.headSheet || doc.sources.video,
+  );
+  if (doc.accuracy) {
+    const acc = doc.accuracy;
+    const status = acc.passesGate ? 'pass' : acc.overallPct >= 88 ? 'warn' : 'fail';
+    const topIssue = acc.diagnostics[0]?.message;
+    checks.push({
+      id: 'sheet_accuracy_gate',
+      label: `Sheet & Video Fidelity Gate (${acc.targetPct}%)`,
+      status,
+      detail: acc.passesGate
+        ? `${acc.overallPct.toFixed(1)}% verified across ${acc.viewsVerified.join(', ')} (sil ${acc.silhouettePct}%, color ${acc.colorPct}%).`
+        : `${acc.overallPct.toFixed(1)}% vs ${acc.targetPct}% gate${topIssue ? ` — ${topIssue}` : ''}`,
+    });
+  } else if (hasRefSource) {
+    checks.push({
+      id: 'sheet_accuracy_gate',
+      label: 'Sheet & Video Fidelity Gate (98%)',
+      status: 'warn',
+      detail: 'Reference artwork attached, but closed-loop multi-view verification has not run yet.',
+    });
+  }
+
   const failed = checks.filter((c) => c.status === 'fail').length;
   const warned = checks.filter((c) => c.status === 'warn').length;
   const score = Math.max(0, Math.round(((checks.length - failed - warned * 0.35) / checks.length) * 100));

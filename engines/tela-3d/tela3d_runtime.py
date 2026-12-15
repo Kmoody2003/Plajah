@@ -577,6 +577,35 @@ def character_extract(task):
     reported as skipped so the frontend falls back to Arc/NPU + Plajah Build parametric fitting."""
     requested = task.get("stages") or ["sam3d_body", "lhm_pp", "sewformer", "hairstep", "seethrough_2d"]
     img = decode_image(task.get("image")).convert("RGBA") if task.get("image") else None
+    raw_views = task.get("views") or {}
+    decoded_views = {}
+    if isinstance(raw_views, dict):
+        for vname, vdata in raw_views.items():
+            if isinstance(vdata, str) and vdata:
+                try:
+                    decoded_views[str(vname)] = decode_image(vdata).convert("RGBA")
+                except Exception:
+                    pass
+    if img is None and decoded_views:
+        img = decoded_views.get("front") or next(iter(decoded_views.values()))
+    raw_video_frames = task.get("videoFrames") or []
+    decoded_video_frames = []
+    if isinstance(raw_video_frames, list):
+        for vf in raw_video_frames[:24]:
+            if isinstance(vf, dict) and isinstance(vf.get("image"), str) and vf.get("image"):
+                try:
+                    decoded_video_frames.append({
+                        "yawDeg": vf.get("yawDeg"),
+                        "expression": vf.get("expression"),
+                        "image": decode_image(vf["image"]).convert("RGBA"),
+                    })
+                except Exception:
+                    pass
+    base_options = dict(task.get("options") or {})
+    if decoded_views:
+        base_options["views"] = decoded_views
+    if decoded_video_frames:
+        base_options["videoFrames"] = decoded_video_frames
     temp = gpu_temp()
     if temp and temp >= MAX_GPU_TEMP_C:
         return {
@@ -630,7 +659,7 @@ def character_extract(task):
                 mod = importlib.util.module_from_spec(mod_spec)
                 mod_spec.loader.exec_module(mod)
                 with torch.inference_mode():
-                    out = mod.run(img, spec["path"], device=DEVICE, options=task.get("options") or {})
+                    out = mod.run(img, spec["path"], device=DEVICE, options=base_options)
                 reports.append({
                     "id": cid, "stage": spec["stage"], "installed": True, "executed": True,
                     "seconds": round(time.time() - t0, 2), "output": out if isinstance(out, dict) else {},

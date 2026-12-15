@@ -34,10 +34,18 @@ function eyeTexture(look: EyeLook): THREE.CanvasTexture {
   const css = (col: THREE.Color, k = 1, a = 1) => `rgba(${Math.round(Math.min(1, col.r * k) * 255)},${Math.round(Math.min(1, col.g * k) * 255)},${Math.round(Math.min(1, col.b * k) * 255)},${a})`;
 
   // the white: its own colour by the iris, shaded and a little warmer toward the lids and corners
-  const shade = white.clone().multiply(new THREE.Color(0.78, 0.66, 0.62));
+  const shade = white.clone().multiply(new THREE.Color(0.74, 0.62, 0.58));
   const wg = g.createRadialGradient(mid, mid, R, mid, mid, mid);
-  wg.addColorStop(0, css(white)); wg.addColorStop(0.45, css(white, 0.94)); wg.addColorStop(1, css(shade));
+  wg.addColorStop(0, css(white)); wg.addColorStop(0.42, css(white, 0.92)); wg.addColorStop(1, css(shade));
   g.fillStyle = wg; g.fillRect(0, 0, N, N);
+  // baked anatomical upper-lid overhang & lower-rim contact shadow (ensures recessed realism on both WebGPU and WebGL)
+  const lidShade = g.createLinearGradient(0, 0, 0, N);
+  lidShade.addColorStop(0, 'rgba(28, 16, 14, 0.34)');
+  lidShade.addColorStop(0.28, 'rgba(32, 18, 16, 0.16)');
+  lidShade.addColorStop(0.48, 'rgba(0, 0, 0, 0.0)');
+  lidShade.addColorStop(0.78, 'rgba(30, 16, 14, 0.05)');
+  lidShade.addColorStop(1, 'rgba(34, 18, 16, 0.22)');
+  g.fillStyle = lidShade; g.fillRect(0, 0, N, N);
   // veins: thin, wavering, from the corners in; they stop short of the iris
   g.lineCap = 'round';
   for (let i = 0; i < 26; i++) {
@@ -128,9 +136,9 @@ vBall = objectNormal + 2.0 * cross(uGaze.xyz, cross(uGaze.xyz, objectNormal) + u
 varying vec3 vBall;`)
           .replace('#include <map_fragment>', `#include <map_fragment>
           { vec3 b = normalize(vBall);
-            float lid = 1.0 - 0.42 * smoothstep(0.12, 0.6, b.y);
-            float corner = 1.0 - 0.32 * smoothstep(0.4, 0.8, abs(b.x));
-            float under = 1.0 - 0.12 * smoothstep(0.3, 0.6, -b.y);
+            float lid = 1.0 - 0.28 * smoothstep(0.14, 0.62, b.y);
+            float corner = 1.0 - 0.24 * smoothstep(0.42, 0.82, abs(b.x));
+            float under = 1.0 - 0.08 * smoothstep(0.32, 0.64, -b.y);
             diffuseColor.rgb *= lid * corner * under; }`);
       };
       m.material = mat;

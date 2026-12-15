@@ -104,6 +104,24 @@ if HEADSHEET:
         crops[k] = cv2.warpAffine(im, B, (S, S), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
     print("head sheet scale", round(float(np.hypot(B[0, 0], B[0, 1])), 3))
     seq = [("hfront", 0, 5), ("hq", 0, 5), ("hprof", 0, 9), ("back", 0, 9), ("hprof", 1, 9), ("hq", 1, 5)]
+    # Also export the bottom row expression panels (smile, frown, surprise) + their 478 landmarks
+    # so solveExpressions.ts / learnCorrectives.ts can calibrate per-character expressions from the sheet.
+    import json
+    bot = [hs[ph2 + m_:hh - m_, i * pw3 + m_:(i + 1) * pw3 - m_] for i in range(3)]
+    expr_dir = os.path.splitext(OUT)[0] + "-expressions"
+    os.makedirs(expr_dir, exist_ok=True)
+    expr_records = []
+    for ename, eim in zip(("smile", "frown", "surprise"), bot):
+        ew = cv2.warpAffine(eim, B, (S, S), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
+        epath = os.path.join(expr_dir, f"expr-{ename}.jpg")
+        cv2.imwrite(epath, ew)
+        em = marks(ew)
+        if em is not None:
+            expr_records.append({"name": ename, "image": epath, "xy": np.round(em, 1).tolist()})
+    if expr_records:
+        with open(os.path.splitext(OUT)[0] + "-expressions.json", "w", encoding="utf-8") as ef:
+            json.dump({"size": S, "neutral": np.round(marks(crops["hfront"]), 1).tolist() if marks(crops["hfront"]) is not None else None, "expressions": expr_records}, ef)
+        print("exported", len(expr_records), "expression calibration panels ->", expr_dir)
 
 # never the mirrored portrait: a face is not symmetric, its mirror ghosts a second set of features onto the front   # no sheet front: blurry, it would smear the portrait's face
 vw = cv2.VideoWriter(OUT, cv2.VideoWriter_fourcc(*"mp4v"), 12, (2 * S, S))

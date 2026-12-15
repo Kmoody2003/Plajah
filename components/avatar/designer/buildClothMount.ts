@@ -78,8 +78,10 @@ export async function mountCharacterBuildCloth(
     onProgress?: (pct: number) => void;
   } = {},
 ): Promise<MountedBuildCloth | null> {
+  // Drape in T-pose so settled cloth vertices match the bodyContract SkinnedMesh bind pose 1:1
+  // during skeleton skin-weight transfer (keeps sleeves cleanly aligned with arms when posed).
   const draped = setupCharacterBuildWardrobe(doc, {
-    pose: 'a-pose',
+    pose: 't-pose',
     spacingMm: opts.spacingMm ?? 26,
   });
   if (!draped) return null;

@@ -18,6 +18,8 @@
     "services/soft/drape/fabrics.ts",
     "services/soft/drape/characterBridge.ts",
     "services/characterRigger/pipelineClient.ts",
+    "services/characterRigger/sheetAnalyzer.ts",
+    "services/characterRigger/accuracyGate.ts",
     "services/characterRigger/extractCharacter.ts",
     "services/characterRigger/voiceSession.ts",
     "services/characterRigger/foleyRig.ts",

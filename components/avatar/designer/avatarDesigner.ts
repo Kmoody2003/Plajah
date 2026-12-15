@@ -17,7 +17,7 @@ import { BODY_PRESETS } from '../../../playkit/avatar/presets';
 import { AVATAR_STORAGE_KEY, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../playkit/avatar/bodyKit';
 import { fitSkeleton, type BoneDeltas } from '../../../playkit/avatar/skeletonFit';
 import { ContractPoser } from '../../../playkit/avatar/avatarPoser';
-import { applySkinTexture } from '../../../playkit/avatar/skinMaterial';
+import { applySkinTexture, type HeadSkin } from '../../../playkit/avatar/skinMaterial';
 import { applyEyeLook } from '../../../playkit/avatar/eyeMaterial';
 import { refineHead } from '../../../playkit/avatar/headRefine';
 import { FaceDriver } from '../../../playkit/avatar/faceDriver';
@@ -34,6 +34,8 @@ import { exportSceneToHolisticGlb } from './exportGlb';
 import { SplatPreviewStage } from './splatPreview';
 import { buildPuppet2DRig, Puppet2DDriver } from '../../../services/vtuber/puppet2D';
 import { CharacterFoleyRig } from '../../../services/characterRigger/foleyRig';
+import type { SheetViewRole } from '../../../services/characterRigger/sheetAnalyzer';
+import type { RgbaBuffer } from '../../../services/characterRigger/pipelineClient';
 import {
   HOLISTIC_STORAGE_KEY,
   createDefaultHolisticCharacter,
@@ -56,6 +58,8 @@ const state = {
   faceLook: '' as string,
   /** the player's own face shape (Face tab), over the look's */
   faceShape: null as { v: number[]; d: string } | null,
+  /** live head texture projected from an uploaded portrait / head sheet in Capture */
+  projectedHead: null as HeadSkin | null,
   sliders: Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])) as Record<string, number>,
   preset: '' as string,
   skin: '#c68a64',
@@ -269,7 +273,7 @@ let pendingLikeness: { v: number[]; d: string } | null = null;
 let pendingHair: { hair: string; v: number[]; t: string } | null = null;
 const likenessNow = () => pendingLikeness ?? state.faceShape ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? null : null);
 const faceTintNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.faceTint ?? null : null);
-const headSkinNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.head ?? null : null);
+const headSkinNow = () => state.projectedHead ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.head ?? null : null);
 
 function applyBody() {
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);   // playkit/avatar/bodyKit: the same mapping the games use
@@ -286,7 +290,7 @@ function setMotion(m: typeof motion) {
   if (m !== 'still') foleyRig.unlockAudio();
   else foleyRig.reset();
   document.querySelectorAll<HTMLButtonElement>('[data-motion]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.motion === m)));
-  if (m === 'still' && poser && sceneRoot) { poser.begin(); sceneRoot.position.y = 0; }
+  if (m === 'still' && poser && sceneRoot) { poser.begin(); poser.relaxArms(1.18, 0.14); sceneRoot.position.y = 0; }
 }
 function stepMotion(dt: number) {
   if (!poser || !sceneRoot || motion === 'still') return;
@@ -314,6 +318,7 @@ function redress() {
   dresser.apply(state.outfit, state.skin, state.sliders);
   void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
+  if (motion === 'still' && poser) poser.relaxArms(1.18, 0.14);
   if (holisticDoc.mediums.activePreview === '3d_splat' && splatStage && sceneRoot && !holisticDoc.mediums.splatRef) {
     sceneRoot.visible = true;
     splatStage.showFromScene(sceneRoot);
@@ -471,6 +476,7 @@ function renderPanel() {
   syncHolisticDoc();
   const ph = $('ph'), pb = $('pb');
   const t = state.tab;
+  if (t !== 'face') faceTools.setOverlayVisible(false);
   if (t === 'capture') {
     const c = holisticTabs.captureHtml();
     ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
@@ -564,7 +570,7 @@ function wearLook(id: string) {
   state.skin = l.skin; if (l.iris) state.iris = l.iris;
   state.outfit = { ...l.outfit, gear: [...l.outfit.gear] };
   state.sculpt = { ...(l.sculpt ?? {}) };
-  state.faceLook = l.faceTint || l.likeness || l.hairShape || l.head ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; faceTools.invalidate();
+  state.faceLook = l.faceTint || l.likeness || l.hairShape || l.head ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; state.projectedHead = null; faceTools.invalidate();
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
   redress(); applyIris();
 }
@@ -638,7 +644,8 @@ app.addEventListener('input', (e) => {
 // ── save ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 function currentConfig(): AvatarConfig {
   return normaliseAvatar({ version: 1, name: ($('name') as HTMLInputElement).value, sliders: state.sliders, skin: state.skin, iris: state.iris,
-    preset: state.preset || undefined, look: state.look || undefined, outfit: state.outfit, sculpt: state.sculpt, faceLook: state.faceLook || undefined, faceShape: state.faceShape ?? undefined });
+    preset: state.preset || undefined, look: state.look || undefined, outfit: state.outfit, sculpt: state.sculpt,
+    faceLook: state.faceLook || undefined, faceShape: state.faceShape ?? undefined, head: state.projectedHead ?? undefined });
 }
 async function mountBuildCloth() {
   if (!sceneRoot) return null;
@@ -694,6 +701,7 @@ function applyHolisticDoc(next: PlajahCharacterDoc) {
   state.outfit = { ...cfg.outfit, gear: [...cfg.outfit.gear] };
   state.faceLook = cfg.faceLook ?? '';
   state.faceShape = cfg.faceShape ?? null;
+  state.projectedHead = null;
   state.look = '';
   const nameEl = $('name') as HTMLInputElement | null;
   if (nameEl) nameEl.value = next.name || cfg.name;
@@ -707,12 +715,68 @@ async function save(): Promise<boolean> {
   syncHolisticDoc();
   holisticDoc.updatedAt = Date.now();
   const cfg = currentConfig();
-  localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(cfg));
-  localStorage.setItem(HOLISTIC_STORAGE_KEY, JSON.stringify(holisticDoc));
-  if (window.parent && window.parent !== window) {
-    window.parent.postMessage({ type: 'PLAJAH_CHARACTER_SAVED', doc: holisticDoc, config: cfg }, '*');
+  let serverOk = false;
+  let storedCfg = cfg;
+  try {
+    const resp = await fetch('/__player', { method: 'POST', body: JSON.stringify(cfg) });
+    serverOk = resp.ok;
+    if (serverOk) {
+      const info = await resp.json().catch(() => null) as { headTex?: string | null } | null;
+      if (info?.headTex && cfg.head) {
+        // Store the compact saved filename (not a 350 KB base64 PNG) in localStorage so quota never overflows
+        storedCfg = { ...cfg, head: { ...cfg.head, tex: info.headTex } };
+      }
+    }
+  } catch { serverOk = false; }
+  try {
+    localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(storedCfg));
+    localStorage.setItem(HOLISTIC_STORAGE_KEY, JSON.stringify(holisticDoc));
+  } catch {
+    // If localStorage quota is full, retry without inline data URL so body/outfit/faceShape stay persisted
+    try {
+      const slim = storedCfg.head?.tex?.startsWith('data:') ? { ...storedCfg, head: undefined } : storedCfg;
+      localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(slim));
+    } catch { /* ignore storage quota errors; disk player.json is authoritative */ }
   }
-  try { return (await fetch('/__player', { method: 'POST', body: JSON.stringify(cfg) })).ok; } catch { return false; }
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'PLAJAH_CHARACTER_SAVED', doc: holisticDoc, config: storedCfg }, '*');
+  }
+  return serverOk;
+}
+
+function applyAvatarConfigToState(cfg: AvatarConfig) {
+  Object.assign(state.sliders, cfg.sliders);
+  state.skin = cfg.skin;
+  state.iris = cfg.iris;
+  state.preset = cfg.preset ?? '';
+  state.look = cfg.look ?? '';
+  state.outfit = { ...cfg.outfit, gear: [...cfg.outfit.gear] };
+  state.sculpt = { ...(cfg.sculpt ?? {}) };
+  state.faceLook = cfg.faceLook ?? '';
+  state.faceShape = cfg.faceShape ?? null;
+  state.projectedHead = cfg.head ?? null;
+  const nameEl = $('name') as HTMLInputElement | null;
+  if (nameEl) nameEl.value = cfg.name;
+}
+
+async function restoreFromDiskIfNeeded(hadLocal: boolean): Promise<boolean> {
+  if (hadLocal && state.projectedHead) return false;
+  try {
+    const resp = await fetch('/__player', { cache: 'no-store' });
+    if (!resp.ok) return false;
+    const diskCfg = normaliseAvatar(await resp.json());
+    if (hadLocal && !diskCfg.head && !diskCfg.faceShape) return false;
+    applyAvatarConfigToState(diskCfg);
+    holisticDoc = fromAvatarConfig(diskCfg);
+    try { localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(diskCfg)); } catch { /* ignore */ }
+    if (sceneRoot && dresser) {
+      applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
+      redress();
+      applyIris();
+      renderPanel();
+    }
+    return true;
+  } catch { return false; }
 }
 
 window.addEventListener('message', (ev) => {
@@ -733,9 +797,7 @@ function restore() {
     if (!raw) return false;
     const cfg = normaliseAvatar(JSON.parse(raw));
     if (!rawHolistic) holisticDoc = fromAvatarConfig(cfg);
-    Object.assign(state.sliders, cfg.sliders); state.skin = cfg.skin; state.iris = cfg.iris; state.preset = cfg.preset ?? '';
-    state.look = cfg.look ?? ''; state.outfit = cfg.outfit; state.sculpt = { ...(cfg.sculpt ?? {}) }; state.faceLook = cfg.faceLook ?? ''; state.faceShape = cfg.faceShape ?? null;
-    ($('name') as HTMLInputElement).value = cfg.name;
+    applyAvatarConfigToState(cfg);
     return true;
   } catch { return false; }
 }
@@ -838,11 +900,13 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
-// Open on the saved character, else a real body (the first preset) rather than the in-between neutral of the kit.
-if (!restore()) {
+// Open on the saved character (localStorage, or disk player.json fallback), else default look.
+const restoredLocal = restore();
+if (!restoredLocal) {
   const l = LOOK_BY_ID.get('race-day')!;
   Object.assign(state.sliders, l.body); state.skin = l.skin;
 }
+void restoreFromDiskIfNeeded(restoredLocal);
 resize();
 // ── Face tab tools: photo overlay, Match to photo, sculpt brushes (components/avatar/designer/faceTab.ts) ──
 let faceRedress = 0;
@@ -856,6 +920,16 @@ const faceTools = new FaceTools({
     dresser?.setLikeness(likenessNow());
     clearTimeout(faceRedress); faceRedress = window.setTimeout(redress, 700);   // hair and brows refit to the new face
   },
+  onProjectedHead: (res) => {
+    state.projectedHead = res.headSkin;
+    // Projected face photo carries the character's real eyebrows — turn off 3D geometric brow bars so they don't double up
+    state.outfit.brows = 'none';
+    if (res.skinHex) state.skin = res.skinHex;
+    if (res.irisHex) state.iris = res.irisHex;
+    syncHolisticDoc();
+    redress();
+    applyIris();
+  },
   headHeight: () => headHeight(),
   faceView: () => setView('face'),
   holdCamera: () => { camGoal = null; },
@@ -865,7 +939,13 @@ const holisticTabs = new HolisticTabsController({
   doc: () => holisticDoc,
   syncFromSliders: () => syncHolisticDoc(),
   setActivePreview: (m) => setActivePreview(m),
-  loadPhotoToFace: (file) => faceTools.loadPhoto(file),
+  loadPhotoToFace: async (file, opts) => {
+    const res = await faceTools.loadPhoto(file, opts);
+    if (res && dresser?.map) {
+      await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch(() => {});
+    }
+    return !!res;
+  },
   loadPhotoTo2DPuppet: async (file) => {
     try {
       const rig = await buildPuppet2DRig(file);
@@ -876,6 +956,90 @@ const holisticTabs = new HolisticTabsController({
     }
   },
   applyExtractedDoc: (doc) => applyHolisticDoc(doc),
+  setAccuracyReport: (acc) => { holisticDoc.accuracy = acc; },
+  saveDraft: async () => { await save(); },
+  captureRenderedViews: async (roles: SheetViewRole[]) => {
+    const out: Partial<Record<SheetViewRole, RgbaBuffer>> = {};
+    if (!sceneRoot) return out;
+    faceTools.setOverlayVisible(false);
+    if (poser && motion === 'still') { poser.begin(); poser.relaxArms(1.26, 0.10); }
+    const savedPos = camera.position.clone();
+    const savedTgt = controls.target.clone();
+    const savedFov = camera.fov;
+    const savedBg = scene.background;
+    const savedExpr = face ? { ...face.expression } : {};
+    const hidden: THREE.Object3D[] = [];
+    scene.children.forEach((o) => {
+      if (o !== sceneRoot && !(o as THREE.Light).isLight && o.visible) {
+        o.visible = false;
+        hidden.push(o);
+      }
+    });
+    scene.background = new THREE.Color(0x7c7c7c);
+    camera.clearViewOffset();
+    const hHead = headHeight();
+    const camAngles: Partial<Record<SheetViewRole, { yaw: number; head: boolean; expr?: string }>> = {
+      front: { yaw: 0, head: false },
+      threeQuarter: { yaw: 0.62, head: false },
+      profile: { yaw: Math.PI / 2, head: false },
+      back: { yaw: Math.PI, head: false },
+      headFront: { yaw: 0, head: true },
+      headThreeQuarter: { yaw: 0.58, head: true },
+      headProfile: { yaw: Math.PI / 2, head: true },
+      exprSmile: { yaw: 0, head: true, expr: 'smile' },
+      exprFrown: { yaw: 0, head: true, expr: 'angry' },
+      exprSurprise: { yaw: 0, head: true, expr: 'surprised' },
+    };
+    try {
+      for (const role of roles) {
+        const spec = camAngles[role];
+        if (!spec) continue;
+        if (face) {
+          face.expression = spec.expr ? { ...(EXPRESSIONS[spec.expr] ?? {}) } : {};
+          face.life = false;
+          face.lookAt = null;
+          face.update(0, true);
+        }
+        camera.fov = spec.head ? 20 : 14;
+        camera.updateProjectionMatrix();
+        // Head/expression sheets frame a head-and-shoulders bust (`dist = 1.24, ty = hHead - 0.05`)
+        const dist = spec.head ? 1.24 : 8.2;
+        const ty = spec.head ? hHead - 0.05 : 0.9;
+        controls.target.set(0, ty, 0);
+        camera.position.set(Math.sin(spec.yaw) * dist, ty, Math.cos(spec.yaw) * dist);
+        controls.update();
+        renderer.render(scene, camera);
+        const src = renderer.domElement;
+        const outW = 256;
+        const outH = spec.head ? 256 : 512;
+        const cv = document.createElement('canvas');
+        cv.width = outW; cv.height = outH;
+        const g = cv.getContext('2d', { willReadFrequently: true })!;
+        const cropH = src.height;
+        const cropW = Math.min(src.width, Math.round(cropH * (outW / outH)));
+        const ox = Math.floor((src.width - cropW) / 2);
+        g.drawImage(src, ox, 0, cropW, cropH, 0, 0, outW, outH);
+        const img = g.getImageData(0, 0, outW, outH);
+        out[role] = { width: outW, height: outH, data: img.data };
+      }
+    } finally {
+      if (face) {
+        face.expression = savedExpr;
+        face.life = !noBlink;
+        face.update(0, true);
+      }
+      if (poser && motion === 'still') { poser.begin(); poser.relaxArms(1.18, 0.14); }
+      scene.background = savedBg;
+      hidden.forEach((o) => { o.visible = true; });
+      camera.fov = savedFov;
+      camera.position.copy(savedPos);
+      controls.target.copy(savedTgt);
+      resize();
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    return out;
+  },
   setLiveFaceChannels: (ch) => { liveFaceChannels = ch; },
   drapeAndMountBuildCloth: () => mountBuildCloth(),
   clearBuildCloth: () => clearBuildCloth(),

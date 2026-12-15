@@ -6,6 +6,7 @@
  */
 import type { GarmentItem } from './garments';
 import type { AccessoryItem } from './accessories';
+import type { HairSheetProfile } from './hairEngine';
 import lookFits from './lookFits.json';
 import lookHeads from './lookHeads.json';
 import { SCULPT_BY_ID } from '../sculpt';
@@ -227,11 +228,22 @@ export const ACCESSORIES: AccessoryItem[] = [
   a('stethoscope', 'Stethoscope', 'stethoscope', 'neck', '#1a1a1a', { source: 'Doctor turnaround' }),
 ];
 
+/** Per-slot color/fabric overrides extracted directly from a character artwork sheet. */
+export interface GarmentFabricOverride {
+  color: string;
+  color2?: string;
+  pattern?: GarmentItem['fabric']['pattern'];
+}
+
 /** What a character wears. Every slot optional; `full` replaces top + bottom. */
 export interface OutfitSelection {
   full?: string; top?: string; outer?: string; bottom?: string; feet?: string; hands?: string;
   hair: string; hairColor: string; beard: string; brows: string;
   gear: string[];
+  /** Custom extracted colors/fabrics from Capture sheets applied on top of precision-fitted templates. */
+  garmentOverrides?: Partial<Record<'full' | 'top' | 'outer' | 'bottom' | 'feet' | 'hands', GarmentFabricOverride>>;
+  /** Sheet-measured AAA hair grooming profile (part, crown lift, temples, wave, lengths, melanin gradient). */
+  hairProfile?: HairSheetProfile;
 }
 
 export interface Look {

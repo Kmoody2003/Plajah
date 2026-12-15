@@ -50,8 +50,16 @@ def lids(look):
     rgba = cv2.imread(keep, cv2.IMREAD_UNCHANGED); size = rgba.shape[0]
     P, UV, T = load(os.path.join(HEADS, f"{look}-plajah.L2.glb"))
     travel = np.fromfile(os.path.join(HEADS, "lid-travel.L2.f32"), np.float32)
-    u0, v0 = UV.min(0); u1, v1 = UV.max(0); pad = 0.004
-    tex_xy = np.stack([(UV[:, 0] - u0 + pad) / (u1 - u0 + 2 * pad), (UV[:, 1] - v0 + pad) / (v1 - v0 + 2 * pad)], 1) * size
+    info_path = os.path.join(HEADS, f"{look}-albedo.json")
+    info_meta = json.load(open(info_path)) if os.path.exists(info_path) else {}
+    if "uvRect" in info_meta and len(info_meta["uvRect"]) == 4:
+        u0, v0, u1, v1 = [float(x) for x in info_meta["uvRect"]]
+        tex_xy = np.stack([(UV[:, 0] - u0) / max(1e-6, u1 - u0), (UV[:, 1] - v0) / max(1e-6, v1 - v0)], 1) * size
+        in_uv = (UV[:, 0] >= u0) & (UV[:, 0] <= u1) & (UV[:, 1] >= v0) & (UV[:, 1] <= v1)
+        T = T[in_uv[T].all(1)]
+    else:
+        u0, v0 = UV.min(0); u1, v1 = UV.max(0); pad = 0.004
+        tex_xy = np.stack([(UV[:, 0] - u0 + pad) / (u1 - u0 + 2 * pad), (UV[:, 1] - v0 + pad) / (v1 - v0 + 2 * pad)], 1) * size
     lm = json.load(open(os.path.join(HEADS, f"{look}-lm3d.json"))); fit = json.load(open(os.path.join(HEADS, f"{look}-plajah.json")))
     sf, Rf, tf = fit["sim"]["s"], np.array(fit["sim"]["R"]), np.array(fit["sim"]["t"])
     L = (sf * (Rf @ np.array(lm["points"]).T)).T + tf                      # the landmarks on the head

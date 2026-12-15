@@ -13,7 +13,14 @@
 import * as THREE from 'three';
 import { FaceSculpt, FACE_BRUSHES, type BrushSettings, type FaceBrush, type Likeness } from '../../../playkit/avatar/faceSculpt';
 import { REGION, type BodyMap } from '../../../playkit/avatar/wardrobe/bodyMap';
+import type { HeadSkin } from '../../../playkit/avatar/skinMaterial';
 import type { Role } from './context';
+
+export interface ProjectedHeadResult {
+  headSkin: HeadSkin;
+  skinHex?: string;
+  irisHex?: string;
+}
 
 export interface FaceHost {
   renderer: THREE.WebGLRenderer;
@@ -26,6 +33,8 @@ export interface FaceHost {
   likeness(): Likeness | null;
   /** the sculpt changed: store it as the player's own face and wear it */
   commit(l: Likeness | null): void;
+  /** live projected head texture from an uploaded portrait or head sheet */
+  onProjectedHead?(res: ProjectedHeadResult): void;
   headHeight(): number;
   faceView(): void;
   /** stop any camera glide in progress (the designer eases between views) */
@@ -151,19 +160,36 @@ export class FaceTools {
   }
 
   // ── photo ──
-  async loadPhoto(file: Blob): Promise<void> {
+  setOverlayVisible(on: boolean): void {
+    this.overlayOn = on;
+    if (!on && this.overlay) this.overlay.style.display = 'none';
+  }
+  async loadPhoto(
+    file: Blob,
+    opts: { showOverlay?: boolean; focusCamera?: boolean; autoMatch?: boolean; projectTexture?: boolean } = {},
+  ): Promise<ProjectedHeadResult | null> {
+    const showOverlay = opts.showOverlay ?? true;
+    const focusCamera = opts.focusCamera ?? true;
     this.status = 'Reading the face…'; this.onChange();
     const img = await createImageBitmap(file);
     const k = Math.min(1, 1024 / Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
     const r = (await faceLandmarker()).detect(c)?.faceLandmarks?.[0];
-    if (!r) { this.status = 'No face found in that photo. Try a straight-on one with the eyes visible.'; this.onChange(); return; }
+    if (!r) { this.status = 'No face found in that photo. Try a straight-on one with the eyes visible.'; this.onChange(); return null; }
     this.photo = { img: c, lm: r.map((p: any) => ({ x: p.x * c.width, y: p.y * c.height })) };
-    this.status = ''; this.overlayOn = true;
-    this.host.faceView();
+    this.status = '';
+    this.overlayOn = showOverlay;
+    if (!showOverlay && this.overlay) this.overlay.style.display = 'none';
+    if (focusCamera) this.host.faceView();
     this.onChange();
+    if (opts.autoMatch) {
+      await this.matchPhoto(focusCamera, opts.projectTexture ?? false);
+      return this.lastProjected;
+    }
+    return null;
   }
+  lastProjected: ProjectedHeadResult | null = null;
   /** the photo over the viewport, scaled and turned so its eyes sit on the avatar's */
   private alignOverlay(): void {
     const show = !!this.photo && this.overlayOn && !!this.host.map();
@@ -216,8 +242,9 @@ export class FaceTools {
     return { lm: r.map((p: any) => ({ x: p.x * 512, y: p.y * 512 })), toPx };
   }
 
-  /** pull the avatar's face landmarks onto the photo's: a smooth warp of the face's own vertices, a few passes */
-  async matchPhoto(): Promise<void> {
+  /** pull the avatar's face landmarks onto the photo's: a smooth warp of the face's own vertices, a few passes,
+   *  and optionally project the uploaded head photo directly into a crisp feathered HeadSkin UV texture. */
+  async matchPhoto(focusCamera = true, projectTexture = false): Promise<void> {
     if (!this.photo) return;
     this.bind();
     const sc = this.sculpt, body = this.host.body(), map = this.host.map();
@@ -260,13 +287,287 @@ export class FaceTools {
       }
       sc.delta = start;                     // so the match is one undo step
       sc.set(bestErr < Infinity ? best : start);
+      if (projectTexture && bestErr < Infinity) {
+        await raf();
+        const finalShot = await this.shot();
+        if (finalShot) {
+          const proj = this.projectPhotoToHeadSkin(body, map, finalShot);
+          if (proj) {
+            this.lastProjected = proj;
+            this.host.onProjectedHead?.(proj);
+          }
+        }
+      }
       this.status = bestErr < Infinity ? 'Matched. Refine with the brushes; Undo puts it back.' : 'Could not read the avatar\'s face from the front.';
     } finally {
       cam.fov = saved.fov; cam.updateProjectionMatrix(); cam.position.copy(saved.pos); this.host.controls.target.copy(saved.tgt); this.host.controls.update();
-      this.host.faceView();                 // glide to the face, so the result is in view
+      if (focusCamera) this.host.faceView(); // glide to the face only when matching interactively on Face tab
       this.host.helpers(true);
       this.onChange();
     }
+  }
+
+  /**
+   * Project the aligned front head photograph onto the fitted 3D head mesh's UV island using per-triangle
+   * affine rasterization + landmark RBF residual mapping + smooth jaw/hairline alpha feathering.
+   * Gives live browser character-sheet extraction a true photographed face instead of flat base skin.
+   */
+  private projectPhotoToHeadSkin(
+    body: THREE.SkinnedMesh,
+    map: BodyMap,
+    s: { lm: LM; toPx: (w: THREE.Vector3) => [number, number] },
+  ): ProjectedHeadResult | null {
+    if (!this.photo) return null;
+    const uvAttr = body.geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    const idxAttr = body.geometry.getIndex();
+    if (!uvAttr || !idxAttr) return null;
+
+    const photoImg = this.photo.img;
+    const plm = this.photo.lm;
+    const alm = s.lm;
+    const H = map.head;
+    const midX = (H.eyeL.x + H.eyeR.x) * 0.5;
+    const eyeSpan = Math.max(0.04, Math.abs(H.eyeL.x - H.eyeR.x));
+
+    // Similarity transform + smooth RBF landmark residual from 3D render px -> photo px
+    const acx = (alm[33].x + alm[263].x) * 0.5, acy = (alm[33].y + alm[263].y) * 0.5;
+    const adist = Math.hypot(alm[263].x - alm[33].x, alm[263].y - alm[33].y) || 1;
+    const aang = Math.atan2(alm[263].y - alm[33].y, alm[263].x - alm[33].x);
+
+    const pcx = (plm[33].x + plm[263].x) * 0.5, pcy = (plm[33].y + plm[263].y) * 0.5;
+    const pdist = Math.hypot(plm[263].x - plm[33].x, plm[263].y - plm[33].y) || 1;
+    const pang = Math.atan2(plm[263].y - plm[33].y, plm[263].x - plm[33].x);
+
+    const scale = pdist / adist;
+    const dAng = pang - aang;
+    const cs = Math.cos(dAng) * scale, sn = Math.sin(dAng) * scale;
+    const sim = (sx: number, sy: number): [number, number] => {
+      const dx = sx - acx, dy = sy - acy;
+      return [pcx + dx * cs - dy * sn, pcy + dx * sn + dy * cs];
+    };
+    const residuals = IDS.map((id) => {
+      const [bx, by] = sim(alm[id].x, alm[id].y);
+      return { x: alm[id].x, y: alm[id].y, dx: plm[id].x - bx, dy: plm[id].y - by };
+    });
+    const sig2 = (adist * 0.25) ** 2;
+    const toPhotoPx = (sx: number, sy: number): [number, number] => {
+      const [bx, by] = sim(sx, sy);
+      let wx = 0, wy = 0, ws = 0, wmax = 0;
+      for (const r of residuals) {
+        const w = Math.exp(-((r.x - sx) ** 2 + (r.y - sy) ** 2) / (2 * sig2));
+        wx += r.dx * w; wy += r.dy * w; ws += w; if (w > wmax) wmax = w;
+      }
+      if (ws < 1e-4) return [bx, by];
+      const f = Math.min(1, wmax * 2.2);
+      return [bx + (wx / ws) * f, by + (wy / ws) * f];
+    };
+
+    // Sample lit cheek skin hex directly from photoImg inside cheek landmarks so neck matches projected face
+    const pCtx = photoImg.getContext('2d', { willReadFrequently: true });
+    let skinHex: string | undefined;
+    let irisHex: string | undefined;
+    if (pCtx) {
+      const pData = pCtx.getImageData(0, 0, photoImg.width, photoImg.height).data;
+      const samplePatch = (cx: number, cy: number, rad: number) => {
+        const out: Array<[number, number, number, number]> = [];
+        const x0 = Math.max(0, Math.floor(cx - rad)), x1 = Math.min(photoImg.width - 1, Math.ceil(cx + rad));
+        const y0 = Math.max(0, Math.floor(cy - rad)), y1 = Math.min(photoImg.height - 1, Math.ceil(cy + rad));
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const o = (y * photoImg.width + x) * 4;
+            const r = pData[o], g = pData[o + 1], b = pData[o + 2];
+            out.push([0.299 * r + 0.587 * g + 0.114 * b, r, g, b]);
+          }
+        }
+        return out;
+      };
+      const cheekIds = [116, 117, 118, 123, 132, 136, 345, 346, 347, 352, 361, 365];
+      const cheekSamples: Array<[number, number, number, number]> = [];
+      for (const id of cheekIds) {
+        if (plm[id]) cheekSamples.push(...samplePatch(plm[id].x, plm[id].y, Math.max(3, pdist * 0.06)));
+      }
+      if (cheekSamples.length >= 16) {
+        cheekSamples.sort((a, b) => a[0] - b[0]);
+        const lo = Math.floor(cheekSamples.length * 0.58);
+        const hi = Math.max(lo + 1, Math.floor(cheekSamples.length * 0.88));
+        let rs = 0, gs = 0, bs = 0, n = 0;
+        for (let i = lo; i < hi; i++) { rs += cheekSamples[i][1]; gs += cheekSamples[i][2]; bs += cheekSamples[i][3]; n++; }
+        // Inverse-sRGB lift matches skinMaterial.ts's double-sRGB neck tinting to the single-sRGB projected face PNG!
+        // (skinMaterial calls new THREE.Color(hex).convertSRGBToLinear(), so passing c^(1/2.2) yields identical linear RGB.)
+        const matchNeck = (v: number) => {
+          const n01 = Math.max(0.02, Math.min(0.98, v / 255));
+          return Math.max(0, Math.min(255, Math.round(Math.pow(n01, 1 / 2.2) * 255))).toString(16).padStart(2, '0');
+        };
+        skinHex = `#${matchNeck(rs / n)}${matchNeck(gs / n)}${matchNeck(bs / n)}`;
+      }
+      if (plm[468] && plm[473]) {
+        const irisSamples = [
+          ...samplePatch(plm[468].x, plm[468].y, Math.max(2, pdist * 0.035)),
+          ...samplePatch(plm[473].x, plm[473].y, Math.max(2, pdist * 0.035)),
+        ];
+        if (irisSamples.length >= 8) {
+          irisSamples.sort((a, b) => a[0] - b[0]);
+          const lo = Math.floor(irisSamples.length * 0.25);
+          const hi = Math.max(lo + 1, Math.floor(irisSamples.length * 0.65));
+          let rs = 0, gs = 0, bs = 0, n = 0;
+          for (let i = lo; i < hi; i++) { rs += irisSamples[i][1]; gs += irisSamples[i][2]; bs += irisSamples[i][3]; n++; }
+          const h2 = (v: number) => Math.max(18, Math.min(180, Math.round(v))).toString(16).padStart(2, '0');
+          irisHex = `#${h2(rs / n)}${h2(gs / n)}${h2(bs / n)}`;
+        }
+      }
+    }
+
+    // Collect front-facing head skin triangles (excluding teeth, tongue, deep eye sockets, and back of head)
+    body.updateMatrixWorld(true);
+    const idx = idxAttr.array;
+    const headSet = new Set<number>(this.sculpt?.headVertices ?? []);
+    const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+    const ab = new THREE.Vector3(), ac = new THREE.Vector3(), fn = new THREE.Vector3();
+    interface ProjTri {
+      u0: number; v0: number; u1: number; v1: number; u2: number; v2: number;
+      p0: [number, number]; p1: [number, number]; p2: [number, number];
+      alpha: number;
+    }
+    const tris: ProjTri[] = [];
+    let minU = 1, minV = 1, maxU = 0, maxV = 0;
+    const pxCache = new Map<number, [number, number]>();
+    const worldCache = new Map<number, THREE.Vector3>();
+    const getWorld = (vi: number) => {
+      let w = worldCache.get(vi);
+      if (!w) {
+        w = new THREE.Vector3();
+        (body as any).getVertexPosition(vi, w);
+        body.localToWorld(w);
+        worldCache.set(vi, w);
+      }
+      return w;
+    };
+    const getPhoto = (vi: number) => {
+      let pt = pxCache.get(vi);
+      if (!pt) {
+        const [sx, sy] = s.toPx(getWorld(vi));
+        pt = toPhotoPx(sx, sy);
+        pxCache.set(vi, pt);
+      }
+      return pt;
+    };
+
+    const smoothstep = (e0: number, e1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    for (let k = 0; k + 2 < idx.length; k += 3) {
+      const a = idx[k], b = idx[k + 1], c = idx[k + 2];
+      if (!headSet.has(a) || !headSet.has(b) || !headSet.has(c)) continue;
+      const ra = map.region[a], rb = map.region[b], rc = map.region[c];
+      if (ra === REGION.teeth || rb === REGION.teeth || rc === REGION.teeth) continue;
+      if (ra === REGION.tongue || rb === REGION.tongue || rc === REGION.tongue) continue;
+
+      const py = (map.pos[a * 3 + 1] + map.pos[b * 3 + 1] + map.pos[c * 3 + 1]) / 3;
+      const pz = (map.pos[a * 3 + 2] + map.pos[b * 3 + 2] + map.pos[c * 3 + 2]) / 3;
+      const px = (map.pos[a * 3] + map.pos[b * 3] + map.pos[c * 3]) / 3;
+      if (py < H.chinY - 0.045 || py > H.crown || pz < H.centre.z - 0.01) continue;
+
+      va.copy(getWorld(a)); vb.copy(getWorld(b)); vc.copy(getWorld(c));
+      ab.subVectors(vb, va); ac.subVectors(vc, va);
+      fn.crossVectors(ab, ac);
+      const flen = fn.length();
+      if (flen < 1e-9) continue;
+      const nz = fn.z / flen;
+      if (nz < 0.14) continue;
+
+      // Skip triangles straddling UV seams
+      const ua = uvAttr.getX(a), vaUv = uvAttr.getY(a);
+      const ub = uvAttr.getX(b), vbUv = uvAttr.getY(b);
+      const uc = uvAttr.getX(c), vcUv = uvAttr.getY(c);
+      if (Math.max(Math.abs(ua - ub), Math.abs(ub - uc), Math.abs(uc - ua)) > 0.25) continue;
+
+      // Feather smoothly above the headSet neck cut so alpha hits 0 BEFORE the jaw/neck UV boundary (zero dashed seam!)
+      const frontFade = smoothstep(0.20, 0.58, nz);
+      const chinFade = smoothstep(H.chinY - 0.008, H.chinY + 0.024, py);
+      const sideFade = 1 - smoothstep(eyeSpan * 1.12, eyeSpan * 1.54, Math.abs(px - midX));
+      const topFade = 1 - smoothstep(H.crown - 0.072, H.crown - 0.022, py);
+      const alpha = frontFade * chinFade * sideFade * topFade;
+      if (alpha < 0.02) continue;
+
+      const p0 = getPhoto(a), p1 = getPhoto(b), p2 = getPhoto(c);
+      minU = Math.min(minU, ua, ub, uc); maxU = Math.max(maxU, ua, ub, uc);
+      minV = Math.min(minV, vaUv, vbUv, vcUv); maxV = Math.max(maxV, vaUv, vbUv, vcUv);
+      tris.push({ u0: ua, v0: vaUv, u1: ub, v1: vbUv, u2: uc, v2: vcUv, p0, p1, p2, alpha });
+    }
+    if (tris.length < 40 || maxU <= minU || maxV <= minV) return null;
+
+    const pad = 0.012;
+    const u0 = Math.max(0, minU - pad), v0 = Math.max(0, minV - pad);
+    const u1 = Math.min(1, maxU + pad), v1 = Math.min(1, maxV + pad);
+    const SIZE = 1024;
+    const colCv = document.createElement('canvas'); colCv.width = colCv.height = SIZE;
+    const cg = colCv.getContext('2d', { willReadFrequently: true })!;
+    const alpCv = document.createElement('canvas'); alpCv.width = alpCv.height = SIZE;
+    const ag = alpCv.getContext('2d', { willReadFrequently: true })!;
+
+    // Fill background with sampled cheek tone so UV gutters never show black halos
+    cg.fillStyle = skinHex ?? '#c69174';
+    cg.fillRect(0, 0, SIZE, SIZE);
+
+    const toUvX = (u: number) => ((u - u0) / (u1 - u0)) * SIZE;
+    const toUvY = (v: number) => ((v - v0) / (v1 - v0)) * SIZE;
+
+    for (const t of tris) {
+      const dx0 = toUvX(t.u0), dy0 = toUvY(t.v0);
+      const dx1 = toUvX(t.u1), dy1 = toUvY(t.v1);
+      const dx2 = toUvX(t.u2), dy2 = toUvY(t.v2);
+      const [sx0, sy0] = t.p0, [sx1, sy1] = t.p1, [sx2, sy2] = t.p2;
+      const det = sx0 * (sy1 - sy2) + sx1 * (sy2 - sy0) + sx2 * (sy0 - sy1);
+      if (Math.abs(det) < 1e-4) continue;
+
+      const m11 = (dx0 * (sy1 - sy2) + dx1 * (sy2 - sy0) + dx2 * (sy0 - sy1)) / det;
+      const m12 = (dx0 * (sx2 - sx1) + dx1 * (sx0 - sx2) + dx2 * (sx1 - sx0)) / det;
+      const m13 = (dx0 * (sx1 * sy2 - sx2 * sy1) + dx1 * (sx2 * sy0 - sx0 * sy2) + dx2 * (sx0 * sy1 - sx1 * sy0)) / det;
+      const m21 = (dy0 * (sy1 - sy2) + dy1 * (sy2 - sy0) + dy2 * (sy0 - sy1)) / det;
+      const m22 = (dy0 * (sx2 - sx1) + dy1 * (sx0 - sx2) + dy2 * (sx1 - sx0)) / det;
+      const m23 = (dy0 * (sx1 * sy2 - sx2 * sy1) + dy1 * (sx2 * sy0 - sx0 * sy2) + dy2 * (sx0 * sy1 - sx1 * sy0)) / det;
+
+      // Expand clip triangle slightly (0.8 px) to avoid subpixel seams between adjacent triangles
+      const gcx = (dx0 + dx1 + dx2) / 3, gcy = (dy0 + dy1 + dy2) / 3;
+      const exp = (x: number, y: number): [number, number] => {
+        const vx = x - gcx, vy = y - gcy, l = Math.hypot(vx, vy) || 1;
+        return [x + (vx / l) * 0.85, y + (vy / l) * 0.85];
+      };
+      const [ex0, ey0] = exp(dx0, dy0), [ex1, ey1] = exp(dx1, dy1), [ex2, ey2] = exp(dx2, dy2);
+
+      cg.save();
+      cg.beginPath(); cg.moveTo(ex0, ey0); cg.lineTo(ex1, ey1); cg.lineTo(ex2, ey2); cg.closePath();
+      cg.clip();
+      cg.setTransform(m11, m21, m12, m22, m13, m23);
+      cg.drawImage(photoImg, 0, 0);
+      cg.restore();
+
+      const aByte = Math.round(t.alpha * 255);
+      ag.fillStyle = `rgb(${aByte},${aByte},${aByte})`;
+      ag.beginPath(); ag.moveTo(ex0, ey0); ag.lineTo(ex1, ey1); ag.lineTo(ex2, ey2); ag.closePath();
+      ag.fill();
+    }
+
+    // Soften alpha mask edge (16px blur) for seamless neck/forehead transition into base photographic skin
+    const blurAlp = document.createElement('canvas'); blurAlp.width = blurAlp.height = SIZE;
+    const bag = blurAlp.getContext('2d', { willReadFrequently: true })!;
+    bag.filter = 'blur(16px)';
+    bag.drawImage(alpCv, 0, 0);
+
+    const colData = cg.getImageData(0, 0, SIZE, SIZE);
+    const alpData = bag.getImageData(0, 0, SIZE, SIZE).data;
+    for (let i = 0; i < SIZE * SIZE; i++) {
+      colData.data[i * 4 + 3] = alpData[i * 4];
+    }
+    cg.putImageData(colData, 0, 0);
+
+    return {
+      headSkin: { tex: colCv.toDataURL('image/png'), rect: [u0, v0, u1, v1] },
+      skinHex,
+      irisHex,
+    };
   }
 
   // ── pointer ──
