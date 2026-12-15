@@ -36,10 +36,12 @@ export interface OpeningCtx {
   compile?(): Promise<void>;
 }
 
-/** Narrator's figure: Sayo's Forge model when it is built; until then the sheet-cast peasant woman stands in. */
-const SAYO_URLS = ['/games/era-clash/3d/assets/characters/sayo.glb', '/games/era-clash/3d/assets/characters/peasant.glb'];
+/** Narrator's figure: peasant.web.glb (1.29 MB) until sayo.glb ships (?sayo=1 opts in early without a wasted 404). */
+const SAYO_URLS = new URLSearchParams(globalThis.location?.search ?? '').has('sayo')
+  ? ['/games/era-clash/3d/assets/characters/sayo.glb', '/games/era-clash/3d/assets/characters/peasant.glb']
+  : ['/games/era-clash/3d/assets/characters/peasant.glb'];
 /** A Forge model carries no clips: Sayo borrows the peasant woman's contract idle, joint for joint (as mobs.ts does). */
-const LEND_URL = SAYO_URLS[1];
+const LEND_URL = '/games/era-clash/3d/assets/characters/peasant.glb';
 const CONTRACT_SAME: RigSpec = { ...CMU_TO_CONTRACT, map: Object.fromEntries(Object.keys(CMU_TO_CONTRACT.map).map((n) => [n, n])), srcLegs: CMU_TO_CONTRACT.dstLegs };
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -78,6 +80,7 @@ export class Opening {
   private brush = new THREE.Group();
   private perch = new THREE.Group();
   private lamp: THREE.PointLight;
+  private sayoKey: THREE.PointLight;
   private keep: THREE.Object3D[] = [];
   private saved: { hemi: number; amb: number; env: number; fov: number; vis: boolean[] } | null = null;
   private _a = new THREE.Vector3(); private _b = new THREE.Vector3();
@@ -89,6 +92,9 @@ export class Opening {
   constructor(private c: OpeningCtx) {
     this.bird = new Bird(SPECIES.goshawk, { letter: true });
     this.lamp = new THREE.PointLight(0xffb468, 0, 7, 1.6);
+    // Warm firelight key on Sayo's face at the parapet (motivated by the burning harbour below; intensity 0 off-shot to avoid shader recompiles)
+    this.sayoKey = new THREE.PointLight(0xffcfa0, 0, 8, 1.4);
+    this.sayoKey.castShadow = false;
     this.skipBtn = document.createElement('button');
     // plain to see from the first frame: in the lower letterbox bar, with the key and the pad button that also skip
     this.skipBtn.id = 'openSkip';
@@ -123,37 +129,61 @@ export class Opening {
   /** Pad B / Back (main.ts forwards it). */
   skip() { if (this.active) { this.timing.skipped = true; this.finish(); } }
 
-  async play(): Promise<void> {
+  async play(opts?: { onReady?: () => void }): Promise<void> {
     if (this.active) return;
-    await this.start();
+    await this.start(opts?.onReady);
     return new Promise((r) => { this.done = r; });
   }
   /**
-   * Everything the film needs before its first frame, started while the story card is up (main.ts): the sets and
-   * Sayo's model, her six clips decoded (their lengths time the beats), and the pipelines compiled from each beat's
-   * first camera, so no shot waits on a download or a shader. play() awaits whatever is still in flight.
+   * Everything the film needs before its first frame, started in the background while the Read Prologue plays:
+   * the sets + Sayo's model AND her six voice clips decoded in parallel, then ONE scene-wide parallel pipeline
+   * warm-up (against the real post scene pass, in 4 ms background slices) so Beat 1 starts with zero stall.
    */
   private prepared: Promise<void> | null = null;
+  private isReady = false;
+  get ready() { return this.isReady; }
   /** How long each warm-up step took, ms (openingTime.mjs reports it). */
   prep = { build: 0, clips: 0, compile: [] as number[] };
   private clipSec = new Map<string, number>();
   prepare(): Promise<void> {
     this.prepared ??= (async () => {
       const t0 = performance.now(), prep = this.prep = { build: 0, clips: 0, compile: [] as number[] };
-      await this.build();
-      prep.build = performance.now() - t0;
-      await Promise.all(OPENING_IDS.map((id) => this.c.voice.clipSec(id).then((d) => { if (d) this.clipSec.set(id, d); })));
-      prep.clips = performance.now() - t0 - prep.build;
-      if (!this.c.compile) return;
-      const cam = this.c.camera, was = { p: cam.position.clone(), q: cam.quaternion.clone() };
-      for (const b of this.beats) {
-        const sh = b.shots[0]; sh.cam(0, this._a); sh.look(0, this._b);
+      const buildP = this.build().then(() => { prep.build = performance.now() - t0; });
+      const clipsP = Promise.all(OPENING_IDS.map((id) => this.c.voice.getTimings(id).then((t) => { if (t.duration > 0.2) this.clipSec.set(id, t.duration); })))
+        .then(() => { prep.clips = performance.now() - t0; });
+      await Promise.all([buildP, clipsP]);
+      // Lock Beat 0's three shots directly to Sayo's real spoken sentences in n-open-castle.mp3:
+      // Shot 0 = Hero Close-Up ("My name is Sayo. I was seventeen the spring the sea opened.")
+      // Shot 1 = Castle Keep ("My father, Lord Takamine, had taken his spears inland to the war,")
+      // Shot 2 = Over-shoulder Bay ("and left me his castle above the bay.")
+      const b0 = this.beats[0];
+      if (b0?.line === 'n-open-castle' && b0.shots.length === 3) {
+        const tm = await this.c.voice.getTimings('n-open-castle').catch(() => null);
+        if (tm && tm.duration > 2 && tm.words.length > 10) {
+          const sent1End = tm.words.find((w) => w.sentence === 1 && w.breakLevel === 2);
+          const warWord = tm.words.find((w) => w.sentence >= 2 && /^war\b/i.test(w.text));
+          if (sent1End) {
+            const s0 = THREE.MathUtils.clamp((sent1End.end + 0.14) / tm.duration, 0.34, 0.54);
+            const t1End = warWord ? (warWord.end + 0.12) / tm.duration : s0 + 0.28;
+            const s1 = THREE.MathUtils.clamp(t1End - s0, 0.22, 0.38);
+            const s2 = Math.max(0.18, 1 - s0 - s1);
+            const norm = s0 + s1 + s2;
+            b0.shots[0].share = s0 / norm;
+            b0.shots[1].share = s1 / norm;
+            b0.shots[2].share = s2 / norm;
+          }
+        }
+      }
+      if (this.c.compile && this.beats.length) {
+        const cam = this.c.camera, was = { p: cam.position.clone(), q: cam.quaternion.clone() };
+        const sh = this.beats[0].shots[0]; sh.cam(0, this._a); sh.look(0, this._b);
         cam.position.copy(this._a); cam.lookAt(this._b);
         const c0 = performance.now();
         await this.c.compile().catch(() => {});
         prep.compile.push(Math.round(performance.now() - c0));
+        cam.position.copy(was.p); cam.quaternion.copy(was.q);
       }
-      cam.position.copy(was.p); cam.quaternion.copy(was.q);
+      this.isReady = true;
     })();
     return this.prepared;
   }
@@ -161,12 +191,13 @@ export class Opening {
   release() {
     if (this.active) return;
     for (const o of this.keep) o.removeFromParent();
-    this.keep.length = 0; this.prepared = null;
+    this.keep.length = 0; this.prepared = null; this.isReady = false;
   }
-  private async start() {
+  private async start(onReady?: () => void) {
     this.timing = { clicked: performance.now(), started: 0, beats: [], frames: 0, ended: 0, skipped: false };
     await this.prepare();
     this.prepared = null;   // a later run builds afresh (finish() takes the sets down)
+    this.isReady = false;
     this.active = true;
     this.timing.started = performance.now();
     this.skipBtn.style.display = ''; this.card.style.display = ''; document.body.classList.add('filming');
@@ -176,17 +207,47 @@ export class Opening {
       vis: [hero.visible, ...allies.map((a) => a.visible)] };
     hero.visible = false; allies.forEach((a) => (a.visible = false));
     this.c.look.setRaid(0.55);   // the third night: the harbour already burning
-    this.next();
+    // Stage Beat 0 Shot 0 (Lady Sayo's hero close-up) BEFORE revealing the 3D scene and starting her introduction
+    this.enterBeat(0, false);
+    this.sayoMixer?.update(0.016);
+    this.frame(0);
+    onReady?.();
+    this.speakCurrentBeat();
   }
 
   /** Called every frame after the game's own tick (it owns the camera while active). */
   frame(dt: number) {
     if (!this.active) return;
     const b = this.beats[this.bi]; if (!b) return;
-    // a stalled frame (a first draw compiling its shadow pass) leaves the camera behind her voice: once the line has
-    // ended, what is left of the shots plays at 4x, so the next beat follows the line by a moment, not by the stall
-    const k = this.lineDone ? 4 : 1;
-    if (!this.frozen) { this.bt += dt * k; this.st += dt * k; this.timing.frames++; }
+    const pb = !this.frozen ? this.c.voice.playbackState() : null;
+    if (!this.frozen) {
+      this.timing.frames++;
+      if (pb && pb.id === b.line) {
+        // Lock camera shot progression directly to Lady Sayo's audio clock so frame drops never desync shots from her words
+        this.bt = pb.elapsed;
+        let acc = 0;
+        let targetSi = b.shots.length - 1;
+        let targetSt = Math.max(0.5, b.shots[targetSi].share * this.beatDur);
+        for (let i = 0; i < b.shots.length; i++) {
+          const d = Math.max(0.5, b.shots[i].share * this.beatDur);
+          if (this.bt < acc + d || i === b.shots.length - 1) {
+            targetSi = i;
+            targetSt = Math.max(0, this.bt - acc);
+            break;
+          }
+          acc += d;
+        }
+        while (this.si < targetSi) {
+          this.si++;
+          b.shots[this.si].enter?.();
+        }
+        this.st = targetSt;
+      } else {
+        const k = this.lineDone ? 4 : 1;
+        this.bt += dt * k;
+        this.st += dt * k;
+      }
+    }
     const shot = b.shots[this.si];
     const sDur = Math.max(0.5, shot.share * this.beatDur);
     const t = Math.min(1, this.st / sDur);
@@ -199,27 +260,39 @@ export class Opening {
     this.sayoMixer?.update(dt);
     if (this.crewOn) this.seatCrew();
     if (this.frozen) return;
-    if (t >= 1 && this.si < b.shots.length - 1) { this.si++; this.st = 0; b.shots[this.si].enter?.(); }
-    // her line and its shots end together (the shots are timed to the clip): the next beat starts the moment both have,
-    // and never later than 0.6 s (real time) past the beat's planned end, however far stalled frames left the camera
-    else if (this.lineDone && (t >= 1 || performance.now() - this.beatAt > (this.beatDur + 0.6) * 1000)) this.next();
+    if ((!pb || pb.id !== b.line) && t >= 1 && this.si < b.shots.length - 1) { this.si++; this.st = 0; b.shots[this.si].enter?.(); }
+    // Advance immediately once her voice finishes the beat (with a hard ceiling if audio never fired)
+    else if (this.lineDone && (this.si >= b.shots.length - 1 || t >= 0.85 || performance.now() - this.beatAt > (this.beatDur + 0.4) * 1000)) this.next();
   }
 
-  private next() {
-    this.bi++;
+  private enterBeat(idx: number, speak = true) {
+    this.bi = idx;
     const b = this.beats[this.bi];
     if (!b) { this.finish(); return; }
     this.si = 0; this.bt = 0; this.st = 0; this.lineDone = false; this.beatAt = performance.now();
     // the beat lasts exactly as long as her line (its decoded clip, else the subtitle's reading time), with no hold
-    // after it; only a line too short for its shots is stretched, to 1.6 s a shot
+    // after it; only a line too short for its shots is stretched, to 1.4 s a shot
     const words = LINES[b.line]?.text.split(/\s+/).length ?? 20;
     const clip = this.clipSec.get(b.line);
-    this.beatDur = Math.max(b.shots.length * 1.6, clip ? clip + 0.3 : words * 0.3 + 0.5);
+    this.beatDur = Math.max(b.shots.length * 1.4, clip ? clip : words * 0.3 + 0.5);
     b.enter?.(); b.shots[0].enter?.();
     this.timing.beats.push({ line: b.line, at: performance.now(), dur: this.beatDur });
+    if (speak) this.speakCurrentBeat();
+  }
+
+  private speakCurrentBeat() {
+    const b = this.beats[this.bi];
+    if (!b) return;
     const at = this.bi;
     const rec = this.timing.beats[this.timing.beats.length - 1];
-    void this.c.voice.say(b.line, { prio: 2 }).then(() => { rec.said = performance.now(); rec.spoke = this.c.voice.startedAt.get(b.line); if (this.bi === at) this.lineDone = true; });
+    void this.c.voice.say(b.line, { prio: 2, gapMs: 0 }).then(() => {
+      if (rec) { rec.said = performance.now(); rec.spoke = this.c.voice.startedAt.get(b.line); }
+      if (this.bi === at) this.lineDone = true;
+    });
+  }
+
+  private next() {
+    this.enterBeat(this.bi + 1, true);
   }
 
   private finish() {
@@ -237,6 +310,7 @@ export class Opening {
       hero.visible = this.saved.vis[0]; allies.forEach((a, i) => (a.visible = this.saved!.vis[i + 1]));
     }
     this.c.look.restore();
+    this.sayoKey.intensity = 0;
     for (const o of this.keep) o.removeFromParent();
     this.keep.length = 0;
     this.crewOn = false;
@@ -266,14 +340,30 @@ export class Opening {
       } catch { /* try the next */ }
     }
     sayoAt = yard.clone().add(V(0, 0, -3.5)); sayoAt.y = world.heightAt(sayoAt.x, sayoAt.z);
-    if (this.sayo) { this.sayo.position.copy(sayoAt); this.sayo.rotation.y = Math.PI; scene.add(this.sayo); this.keep.push(this.sayo); }
+    let sayoEyeY = sayoAt.y + 1.42;
+    if (this.sayo) {
+      this.sayo.position.copy(sayoAt);
+      this.sayo.rotation.y = Math.PI;
+      this.sayoMixer?.update(0.016);
+      this.sayo.updateMatrixWorld(true);
+      this._box.setFromObject(this.sayo);
+      if (!this._box.isEmpty()) {
+        sayoEyeY = THREE.MathUtils.clamp(this._box.max.y - 0.14, sayoAt.y + 1.28, sayoAt.y + 1.68);
+      }
+      scene.add(this.sayo);
+      this.keep.push(this.sayo);
+    }
+    this.sayoKey.position.set(sayoAt.x - 1.05, sayoEyeY + 0.42, sayoAt.z - 1.55);
+    this.sayoKey.intensity = 0;
+    scene.add(this.sayoKey);
+    this.keep.push(this.sayoKey);
     // the hawk's perch: a lacquered block on a post beside her (falconers' perch, hoko)
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.05, 10), new THREE.MeshStandardNodeMaterial({ color: 0x2b1d16, roughness: 0.6 }));
     post.position.y = 0.52; post.castShadow = true;
     const top = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.12), new THREE.MeshStandardNodeMaterial({ color: 0x6a1a14, roughness: 0.4 }));
     top.position.y = 1.07; top.castShadow = true;
     this.perch.add(post, top);
-    const perchAt = sayoAt.clone().add(V(0.85, 0, 0.1)); this.perch.position.copy(perchAt); this.perch.rotation.y = Math.PI;
+    const perchAt = sayoAt.clone().add(V(0.76, 0, 0.22)); this.perch.position.copy(perchAt); this.perch.rotation.y = Math.PI;
     scene.add(this.perch); this.keep.push(this.perch);
     const birdPerch = perchAt.clone().add(V(0, 1.1 + 0.155, 0));
     this.bird.group.position.copy(birdPerch); this.bird.group.rotation.y = Math.PI; this.bird.group.scale.setScalar(1);
@@ -287,12 +377,12 @@ export class Opening {
     const fixed = (p: THREE.Vector3) => (_t: number, o: THREE.Vector3) => o.copy(p);
     const path = (a: THREE.Vector3, b: THREE.Vector3) => (t: number, o: THREE.Vector3) => lerpV(a, b, t, o);
     const birdLook = (dy = 0) => (_t: number, o: THREE.Vector3) => o.copy(this.bird.group.position).setY(this.bird.group.position.y + dy);
-    const focus = (p: THREE.Vector3) => () => this.c.focus(p);
     const setLights = (room: boolean) => {
       const s = this.saved!; const { hemi, amb } = this.c.lights;
       hemi.intensity = room ? s.hemi * 0.03 : s.hemi; amb.intensity = room ? s.amb * 0.05 : s.amb;
       (this.c.scene as unknown as { environmentIntensity?: number }).environmentIntensity = room ? 0.03 : s.env;
       this.lamp.intensity = room ? 2.6 : 0;
+      if (room) this.sayoKey.intensity = 0;
     };
     const bird = this.bird;
     const flyTo = (from: THREE.Vector3, to: THREE.Vector3, bank: number) => (t: number) => {
@@ -308,10 +398,18 @@ export class Opening {
     const ship = (i: number) => ships()[i] ?? ships()[0] ?? V(-104, 0, -725);
     const beats: Beat[] = [
       { line: 'n-open-castle', enter: () => setLights(false), shots: [
-        // the castle on its hill at dusk, the smoke of the harbour behind the camera: a slow crane up the keep
-        { share: 0.55, enter: focus(C), fov: 38, cam: path(hAt(C.x - 52, C.z - 92, 10), hAt(C.x - 40, C.z - 72, 22)), look: path(V(C.x, C.y + 14, C.z), V(C.x, C.y + 22, C.z)) },
-        // Sayo at the parapet; past her shoulder, the town and the bay
-        { share: 0.45, enter: focus(sayoAt), fov: 34, cam: path(sayoAt.clone().add(V(1.1, 2.3, 3.0)), sayoAt.clone().add(V(0.8, 2.0, 2.2))), look: path(sayoAt.clone().add(V(0, 1.3, -4)), view) },
+        // Shot 0 ("My name is Sayo. I was seventeen the spring the sea opened."): front three-quarter hero close-up of Sayo at dusk, backlit by Takamine Castle with Hayate perched beside her
+        { share: 0.42, enter: () => { this.c.focus(sayoAt); this.sayoKey.intensity = 2.8; }, fov: 28,
+          cam: path(V(sayoAt.x - 0.68, sayoEyeY + 0.04, sayoAt.z - 2.02), V(sayoAt.x - 0.34, sayoEyeY + 0.02, sayoAt.z - 1.38)),
+          look: path(V(sayoAt.x + 0.08, sayoEyeY - 0.06, sayoAt.z + 0.02), V(sayoAt.x + 0.02, sayoEyeY - 0.03, sayoAt.z)) },
+        // Shot 1 ("My father, Lord Takamine, had taken his spears inland to the war,"): grand crane up the dusk keep on its hill
+        { share: 0.28, enter: () => { this.c.focus(C); this.sayoKey.intensity = 0; }, fov: 38,
+          cam: path(hAt(C.x - 52, C.z - 92, 10), hAt(C.x - 42, C.z - 74, 21)),
+          look: path(V(C.x, C.y + 14, C.z), V(C.x, C.y + 21, C.z)) },
+        // Shot 2 ("and left me his castle above the bay."): over Sayo's shoulder looking out across the burning harbour and mist-wrapped bay
+        { share: 0.30, enter: () => { this.c.focus(sayoAt); this.sayoKey.intensity = 1.6; }, fov: 34,
+          cam: path(V(sayoAt.x + 0.92, sayoEyeY + 0.14, sayoAt.z + 1.55), V(sayoAt.x + 0.64, sayoEyeY + 0.10, sayoAt.z + 1.05)),
+          look: path(V(sayoAt.x, sayoEyeY - 0.14, sayoAt.z - 4), view) },
       ] },
       { line: 'n-open-letter', enter: () => { setLights(true); this.c.focus(room); }, shots: [
         // the lamp, the desk, the brush moving down the paper
@@ -321,7 +419,7 @@ export class Opening {
         { share: 0.4, fov: 26, cam: path(desk.clone().add(V(-0.12, 0.42, 0.3)), desk.clone().add(V(-0.08, 0.34, 0.22))), look: fixed(desk.clone().add(V(-0.06, 0.02, -0.02))),
           tick: (t) => this.writeAt(0.85 + t * 0.15) },
       ] },
-      { line: 'n-open-hawk', enter: () => { setLights(false); this.c.focus(sayoAt); Object.assign(bird.pose, { fold: 1, beat: 0, bank: 0, fan: 0.15, legs: 1 }); bird.group.position.copy(birdPerch); bird.group.rotation.set(0, Math.PI, 0); }, shots: [
+      { line: 'n-open-hawk', enter: () => { setLights(false); this.sayoKey.intensity = 1.2; this.c.focus(sayoAt); Object.assign(bird.pose, { fold: 1, beat: 0, bank: 0, fan: 0.15, legs: 1 }); bird.group.position.copy(birdPerch); bird.group.rotation.set(0, Math.PI, 0); }, shots: [
         // Hayate on the perch, the letter on her leg; she rouses, opens and is gone over the parapet
         { share: 0.5, fov: 30, cam: fixed(birdPerch.clone().add(V(-0.8, 0.12, 1.0))), look: fixed(birdPerch.clone().add(V(0, 0.05, 0))),
           tick: (t) => { Object.assign(bird.pose, { fold: t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3, beat: t > 0.85 ? 0.6 : 0, fan: 0.15 + t * 0.5 }); } },
@@ -329,7 +427,7 @@ export class Opening {
           enter: () => { bird.pose.legs = 0.4; },
           tick: (t) => { const k = t * t; bird.group.position.copy(birdPerch).add(V(0, 0.6 * t + 4 * k, -22 * k)); Object.assign(bird.pose, { fold: 0, beat: 1, bank: 0, fan: 0.7, legs: Math.max(0, 0.4 - t) }); } },
       ] },
-      { line: 'n-open-coast', shots: (() => {
+      { line: 'n-open-coast', enter: () => { this.sayoKey.intensity = 0; }, shots: (() => {
         // down the valley over the town; over the harbour and the burning boats on the beach; out into the fog
         const a0 = sayoAt.clone().add(V(0, 12, -30)), a1 = hAt(30, 120, 40);
         const b0 = hAt(-30, -380, 26), b1 = hAt(-78, -500, 14);

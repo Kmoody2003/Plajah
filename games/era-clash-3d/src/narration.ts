@@ -6,7 +6,7 @@
 // docs/era-clash-3d-narration.md for Kenne to approve or rewrite; re-record a line after changing it here.
 import { FALLING_PETAL } from './tale';
 
-export interface Line { id: string; who: 'Narrator' | 'Haru'; text: string; /** a short fight call (may be dropped) */ bark?: boolean }
+export interface Line { id: string; who: 'Narrator' | 'Haru' | 'Roland' | 'Chen'; text: string; /** a short fight call (may be dropped) */ bark?: boolean }
 
 /**
  * The narrator is a person in the tale (proposed, docs/era-clash-3d-narration.md): Lord Takamine's daughter, who
@@ -28,6 +28,8 @@ export const NARRATOR = {
 
 const N = (id: string, text: string): Line => ({ id, who: 'Narrator', text });
 const H = (id: string, text: string, bark = false): Line => ({ id, who: 'Haru', text, bark });
+const R = (id: string, text: string, bark = false): Line => ({ id, who: 'Roland', text, bark });
+const C = (id: string, text: string, bark = false): Line => ({ id, who: 'Chen', text, bark });
 const ch1 = FALLING_PETAL.chapters[0];
 
 const ALL: Line[] = [
@@ -45,24 +47,54 @@ const ALL: Line[] = [
   N('n-open-ships', 'Under the fog, more were coming. Long hulls, striped sails, men in fur and iron at the oars. They had been told our city was theirs.'),
   N('n-open-boat', 'My father could not turn an army. He sent three men in one small boat: his sword-arm, Haru, and the two strangers the sea had already given us. The war would be fought on the water first.'),
 
-  // ── at sea: the fog, the three ships, the harbour (PROPOSED — docs/era-clash-3d-narration.md) ──
+  // ── at sea: clandestine pre-dawn voyage dialogues & boarding raid ──
   N('n-sea-open', 'You came. My hawk found you, and you came. But the fog has come in with them: three wakō ships are feeling their way toward the harbour. Stop them on the water, Haru, before they reach the town.'),
-  H('h-sea-open', 'Chen. Roland. Quiet oars. We find them in the fog, we board them, and we burn them.'),
-  N('n-ship-sighted', 'There. A hull in the mist, and lanterns at her stern. They have not seen you yet.'),
-  N('n-captain', 'The largest of them. Their captain’s ship. He will not give her up lightly.'),
-  H('h-board', 'Up. Over the side.', true),
-  H('h-fire', 'Let her burn.', true),
-  N('n-ship-burn-1', 'One ship burns. Two more are somewhere in the grey.'),
-  N('n-ship-burn-2', 'Two burn. The last will be the captain’s.'),
-  N('n-ships-done', 'Three fires on the water. Now row for the harbour. Some of them were already ashore before the fog came in.'),
-  N('n-fishers', 'Fishing boats in the fog, taken with their crews still aboard. The raiders mean to use them. Free them, if you can.'),
+  H('h-sea-open', 'Chen. Roland. Quiet oars. Under this pre-dawn mist they cannot see us. We swim in silent, take the ships, and burn them before daybreak.'),
+
+  // Leg 1 — rowing toward the first wakō ship (Lady Sayo, honor, Roland's lost love, Chen's silver fish omen)
+  H('h-voy1-sayo', 'Look above the mist toward the ridge. Lady Sayo holds Takamine Castle alone until her father rides back. Seventeen winters old, and she sent his hawk rather than kneel.'),
+  R('r-voy1-tease', 'Ha! Twice since we left the quay you have spoken of the lady on the hill, samurai. Speak plain — is that fealty to the fortress, or has the noble Crimson Blade caught a tender heart for Lord Takamine’s daughter?'),
+  H('h-voy1-oath', 'Steady your jest, Roland. My loyalty belongs to Lord Takamine, and my duty to his house and this city. A samurai’s oath asks nothing more — and nothing less.'),
+  R('r-voy1-love', 'Forgive me, my friend. A jest pushed too far... Before the Rift hurled me onto your shores, there was a woman back home I swore I would return to. When the mist blurs the lanterns, I still see her waiting by the wall.'),
+  C('c-voy1-fish', 'Look down beside the keel — a silver carp gliding right beneath our oar. The winds have favored us tonight, my brothers, as well as the waters. A good omen.'),
+
+  // Leg 2 — rowing from Ship 1 to Ship 2 (contrasting personalities & building camaraderie)
+  R('r-voy2-thrill', 'Now that is how you wake a sleeping fleet! Half the rogues in the lower hold had not even set down their cups before my blade sang through them!'),
+  H('h-voy2-stealth', 'Your blade sang loud enough to rouse the entire bay, knight. The dark mist shields us only until we strike.'),
+  C('c-voy2-humor', 'A western knight brings thunder, a samurai brings the silent cut, and the humble monk is left holding the oar so neither of them drowns. Truly, Heaven builds curious brotherhoods.'),
+
+  // Leg 3 — rowing from Ship 2 to Ship 3 (the Captain's ship — true brotherhood across eras)
+  H('h-voy3-bond', 'One hull remains — their captain’s flagship. Neither of you was born beneath Takamine’s banners, yet you row beside me into the dark.'),
+  R('r-voy3-honor', 'Brigands burning honest folk in their beds is the same villainy in any century, Haru. Point me toward the captain’s hull — my sword arm is still warm!'),
+  C('c-voy3-tea', 'And I would far rather be steeping mountain tea than ferrying two madmen into embers and fog. Yet a temple that closes its doors to a burning city is nothing but empty wood.'),
+
+  // Leg 4 — rowing to the shore after Ship 3 burns (Chen's history & philosophical question of fate)
+  C('c-voy4-past1', 'Before the sea split open and cast me onto your coast, I kept a quiet monastery high across the western mountains. Twenty winters I trained my hands to stillness, believing my days of conflict were dust behind me.'),
+  C('c-voy4-past2', 'Yet here I sit with soot upon my sleeves, between a samurai of Sengoku and a knight of another realm, rowing toward a breaking dawn.'),
+  R('r-voy4-quiet', 'Three strangers torn from three ages... dropped into one wooden skiff on the very night a city needed saving.'),
+  C('c-voy4-fate', 'Tell me, my brothers — as the morning mist parts and the bells of Otsu-no-ura wake... what divine force orchestrated our fates, drew three distant worlds together, and placed us side by side for this hour?'),
+
+  // Clandestine boarding & hull-raid callouts
+  C('c-hold-boat', 'Slip in quiet, both of you. I will hold the skiff here in the mist and have the oar poised for your leap.'),
+  H('h-swim-in', 'Keep low in the water, Roland. Aim for the dark rail — they have no idea we are here.'),
+  H('h-board', 'On deck. Now!'),
+  R('r-hull-charge', 'Take the deck, Haru — I’m dropping into the hold to clear the rats below!'),
+  R('r-hull-mid', 'Haha! Three down in the bilge — didn’t even spill their wine!'),
+  R('r-hull-clear', 'Hold is clear, Haru! Put the torch to her and jump!'),
+  H('h-fire', 'Let her burn — over the rail!'),
+  N('n-ship-sighted', 'There. A dark hull in the pre-dawn mist, lanterns warm on her deck. Her crew suspects nothing.'),
+  N('n-captain', 'The largest of them. Their captain’s flagship. Take her under the mist and break their fleet.'),
+  N('n-ship-burn-1', 'One ship burns against the dark. Two more wait in the fog.'),
+  N('n-ship-burn-2', 'Two burn. Only their captain’s flagship remains.'),
+  N('n-ships-done', 'Three fires light the pre-dawn sea. Row for Otsu-no-ura — daybreak is coming, and the harbour still needs you.'),
+  N('n-fishers', 'Fishing boats in the fog, taken with their crews still aboard. Free them if you can.'),
   H('h-freed-fisher', 'Take your boat home. Keep close to the shore.', true),
   N('n-fishers-done', 'Every fishing boat is free. The harbour will remember who brought them home.'),
-  N('n-mist-lift', 'The mist thins. The quay, the warehouses, and raiders on the piers.'),
-  H('h-land', 'Bring us in. Chen, take the steps. Roland, the pier.'),
-  N('n-port-ship', 'One of their ships is already in, moored at the west pier. Burn her where she lies, and they have no way home.'),
+  N('n-mist-lift', 'The pre-dawn mist thins. Ahead lie the quay, the warehouses, and the raiders who landed before you.'),
+  H('h-land', 'Bring us in, Chen. Roland, take the pier — I have the steps.'),
+  N('n-port-ship', 'One of their ships is already moored at the west pier. Burn her where she lies, and they have no way home.'),
   N('n-port-burnt', 'Their last ship burns at her mooring. The road runs north through the old forest to the Outer Wall, and the raiders have gone before you.'),
-  N('n-hint-sea', 'Look for lanterns in the fog. Bring the boat alongside a hull, and board her.'),
+  N('n-hint-sea', 'Steer toward the warm lanterns in the mist, slip into the water, and grapple up the dark hull.'),
 
   // ── the beach and the forest road ──
   N('n-beach', 'The tide brought them, and the tide will not take them back. First, the beach. Drive them into the sea, Haru.'),

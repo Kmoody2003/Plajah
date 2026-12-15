@@ -91,12 +91,14 @@ export function forgeRig(model: THREE.Object3D, opts: { dqs?: boolean } = {}): F
     const b = findContractAwareBone(bones, name); if (!b || !deg || !b.parent) return;
     // the axis in the bone's parent frame: rotating the bone about it turns it about the figure's left-right axis
     model.getWorldQuaternion(_wq); _ax.set(1, 0, 0).applyQuaternion(_wq);
-    b.parent.getWorldQuaternion(_wq); _ax.applyQuaternion(_wq.invert()).normalize();
+    b.parent.getWorldQuaternion(_wq); _ax.applyQuaternion(_wq.invert());
+    if (_ax.lengthSq() < 1e-6 || !Number.isFinite(_ax.x + _ax.y + _ax.z)) return;
+    _ax.normalize();
     // a bone no clip animates keeps last frame's lean: take that off first, or it would add up frame by frame
     const last = leant.get(name);
-    if (last && b.quaternion.equals(last.after)) b.quaternion.premultiply(_wq.copy(last.delta).invert());
+    if (last && b.quaternion.angleTo(last.after) < 1e-4) b.quaternion.premultiply(_wq.copy(last.delta).invert()).normalize();
     const delta = new THREE.Quaternion().setFromAxisAngle(_ax, (-deg * Math.PI) / 180);
-    b.quaternion.premultiply(delta);
+    b.quaternion.premultiply(delta).normalize();
     leant.set(name, { delta, after: b.quaternion.clone() });
   };
   const applyBearing = () => {

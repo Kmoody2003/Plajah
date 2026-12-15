@@ -6,7 +6,12 @@
   <meta name="theme-color" content="#0c0806" />
   <title>Era Clash · Tales of the Ages 3D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800;900&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preload" as="image" href="/games/era-clash/3d/loading/mountain.webp" />
+  <link rel="preload" as="image" href="/games/era-clash/3d/loading/petals.webp" />
+  <link rel="preload" as="fetch" crossorigin href="/games/era-clash/3d/assets/voice/voice.json" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800;900&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800;900&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet" /></noscript>
   <style>
     html, body { margin: 0; height: 100%; background: #0c0806; overflow: hidden; color: #e8d8b0; font-family: 'Cormorant Garamond', Georgia, serif; }
     #view { position: fixed; inset: 0; }
@@ -30,17 +35,97 @@
     .gp-A { background: #2f8f2f; } .gp-B { background: #b8322a; } .gp-X { background: #2a5ab8; } .gp-Y { background: #c9a020; color: #1a1408; }
     .gp-LB, .gp-RB, .gp-LT, .gp-RT, .gp-VIEW, .gp-MENU { border-radius: .3em; } .gp-LS, .gp-RS, .gp-L3, .gp-R3, .gp-DPAD { background: #555; }
     .padonly { display: none; } html.pad .padonly { display: inline; } html.pad .keyonly { display: none; }
-    /* subtitles: the narrator and Haru */
-    #sub { position: fixed; left: 50%; bottom: 15vh; transform: translateX(-50%); width: min(820px, 90vw); text-align: center; color: #f4e6c8; font: 19px/1.45 Georgia, serif; text-shadow: 0 1px 3px #000, 0 0 14px #000; opacity: 0; transition: opacity .35s; pointer-events: none; z-index: 31; }
+    /* subtitles: Lady Sayo and Haru (karaoke word-synced) */
+    #sub { position: fixed; left: 50%; bottom: 13.5vh; transform: translateX(-50%); width: min(840px, 90vw); text-align: center; color: #f4e6c8; font: 20px/1.48 Georgia, serif; padding: 10px 22px; border-radius: 6px; background: linear-gradient(180deg, rgba(8,5,3,.08), rgba(8,5,3,.58) 28%, rgba(8,5,3,.72)); text-shadow: 0 1px 3px #000, 0 0 14px #000; opacity: 0; transition: opacity .3s ease; pointer-events: none; z-index: 31; box-sizing: border-box; }
     #sub.on { opacity: 1; }
-    /* the story card already shows the words being read: no subtitle over it, the paragraph lights instead */
-    body:has(#story.on) #sub { display: none; }
+    #sub .w { display: inline; color: rgba(236, 220, 188, .52); transition: color .12s ease, text-shadow .12s ease; }
+    #sub .w.w-done { color: #f7ebd2; }
+    #sub .w.w-now { color: #ffe494; text-shadow: 0 0 16px rgba(245, 196, 92, .92), 0 1px 3px #000; text-decoration: underline; text-decoration-color: rgba(240, 196, 106, .62); text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
+    /* the story card and prologue cutscene draw their own captions: suppress #sub while either is visible */
+    body:has(#story.on) #sub, body:has(#prologue:not(.out)) #sub { display: none; }
+    /* ── Animated Read Prologue Cutscene (plays immediately while 3D world + Opening load in background) ── */
+    #prologue { position: fixed; inset: 0; z-index: 28; background: #070504; overflow: hidden; opacity: 1; transition: opacity .5s ease; user-select: none; }
+    #prologue.out { opacity: 0; pointer-events: none; }
+    #prologue .pr-stage { position: absolute; inset: 0; overflow: hidden; }
+    #prologue .pr-art { position: absolute; inset: -4%; background-size: cover; background-position: center; opacity: 0; will-change: transform, opacity; }
+    #prologue .pr-grade { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 44%, rgba(255,214,158,.08) 0%, rgba(12,7,5,.38) 64%, rgba(5,3,2,.82) 100%); }
+    #prologue .pr-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #prologue .pr-vig { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.55) 0%, transparent 24%, transparent 62%, rgba(0,0,0,.84) 90%, rgba(0,0,0,.95) 100%); }
+    /* 11vh letterbox bars matching opening.ts so Act I (Read) → Act II (3D Opening) cuts like one film */
+    #prologue .pr-bar { position: fixed; left: 0; right: 0; height: 11vh; min-height: 56px; background: #000; z-index: 31; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 max(22px, 3vw); box-sizing: border-box; }
+    #prologue .pr-bar-top { top: 0; border-bottom: 1px solid #3a2a1866; padding-top: env(safe-area-inset-top, 0px); }
+    #prologue .pr-bar-bot { bottom: 0; border-top: 1px solid #3a2a1866; padding-bottom: env(safe-area-inset-bottom, 0px); }
+    #prologue .pr-brand { font-size: 12px; color: #c9973f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #prologue .pr-brand span { color: #f4e6c8; }
+    #prologue .pr-top-actions, #prologue .pr-bot-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+    #prologue .pr-pill { font-family: Cinzel, Georgia, serif; font-size: 11px; letter-spacing: .08em; padding: 7px 12px; min-height: 36px; border: 1px solid #6b4d2a; border-radius: 4px; background: #181009cc; color: #f0dfb8; cursor: pointer; touch-action: manipulation; }
+    #prologue .pr-pill:hover { border-color: #f0c46a; color: #fff6e0; background: #2a1c10; }
+    #prologue #prAudio { border-color: #f0c46a; color: #fff3d6; background: #6a2210dd; animation: prPulse 1.5s ease-in-out infinite alternate; }
+    @keyframes prPulse { from { box-shadow: 0 0 0 #f0c46a00; } to { box-shadow: 0 0 14px #f0c46a88; } }
+    #prologue .pr-title { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(720px, 90vw); text-align: center; z-index: 29; padding: 20px; text-shadow: 0 3px 22px #000; }
+    #prologue .pr-tk { font-size: 12px; color: #d8a852; letter-spacing: .22em; }
+    #prologue .pr-th { font-size: clamp(32px, 5.4vw, 60px); color: #fff4dd; margin: 10px 0 8px; font-weight: 800; line-height: 1.08; }
+    #prologue .pr-ts { font-size: clamp(20px, 2.6vw, 28px); color: #f0d8b2; font-style: italic; }
+    #prologue .pr-tp { font-size: 11px; color: #b8a07c; margin-top: 8px; letter-spacing: .18em; }
+    #prologue .pr-title-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 24px; }
+    #prologue .pr-begin { padding: 12px 26px; font-size: 14px; }
+    #prologue .pr-title-note { margin-top: 14px; font-size: 15px; font-style: italic; color: #e8d8b0cc; }
+    #prologue .pr-beat-head { position: absolute; left: max(26px, 4vw); top: calc(max(11vh, 56px) + 22px); z-index: 29; max-width: min(560px, 84vw); pointer-events: none; opacity: 0; transform: translateY(8px); transition: opacity .9s ease, transform .9s ease; text-shadow: 0 2px 16px #000; }
+    #prologue .pr-beat-head.show { opacity: 1; transform: none; }
+    #prologue .pr-bk { font-size: 11px; color: #e8b864; letter-spacing: .2em; }
+    #prologue .pr-bt { font-size: clamp(20px, 2.8vw, 32px); color: #fff3da; margin-top: 4px; }
+    #prologue .pr-caption { position: absolute; left: 50%; bottom: calc(max(11vh, 56px) + 24px); transform: translateX(-50%); width: min(860px, 90vw); text-align: center; z-index: 29; pointer-events: none; padding: 14px 22px; background: linear-gradient(180deg, rgba(8,5,3,.06), rgba(8,5,3,.68) 28%, rgba(8,5,3,.78)); border-top: 1px solid rgba(201,151,63,.22); border-radius: 6px; text-shadow: 0 2px 4px #000, 0 0 18px #000; }
+    #prologue .pr-who { font-size: 11px; color: #e8b4c4; letter-spacing: .24em; margin-bottom: 6px; }
+    #prologue .pr-cap-text { font-size: clamp(18px, 2.2vw, 24px); line-height: 1.48; color: #f8ecd2; transition: opacity .28s ease; }
+    #prologue .pr-cap-text.swap { opacity: .28; }
+    #prologue .pr-w { display: inline; color: rgba(236, 220, 188, .48); transition: color .12s ease, text-shadow .12s ease; }
+    #prologue .pr-w.past { color: #f7ebd2; }
+    #prologue .pr-w.now { color: #ffe494; text-shadow: 0 0 18px rgba(245, 196, 92, .95), 0 2px 4px #000; text-decoration: underline; text-decoration-color: rgba(240, 196, 106, .65); text-underline-offset: 5px; text-decoration-thickness: 1.5px; }
+    #prologue .pr-entering { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; z-index: 29; width: min(440px, 84vw); text-shadow: 0 2px 14px #000; }
+    #prologue .pr-ent-k { font-size: 13px; color: #f0c46a; letter-spacing: .22em; margin-bottom: 12px; }
+    #prologue .pr-ent-bar { height: 4px; background: #26180d; border: 1px solid #6b4d2a; overflow: hidden; }
+    #prologue .pr-ent-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #9a2e16, #f0c46a); transition: width .35s ease; }
+    #prologue .pr-ent-m { margin-top: 10px; font-size: 15px; font-style: italic; color: #e8d8b0cc; }
+    #prologue .pr-load { min-width: 190px; max-width: 340px; flex: 0 1 280px; }
+    #prologue .pr-load-row { display: flex; align-items: center; gap: 7px; font: 500 11px/1.2 system-ui, sans-serif; color: #cbb286; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #prologue .pr-dot { width: 7px; height: 7px; border-radius: 50%; background: #e8a24a; flex: none; box-shadow: 0 0 8px #e8a24aaa; }
+    #prologue .pr-load.ready .pr-dot { background: #6ee7b7; box-shadow: 0 0 8px #6ee7b7aa; }
+    #prologue .pr-load.ready .pr-load-row { color: #a7f3d0; }
+    #prologue .pr-load-bar { height: 3px; margin-top: 5px; background: #26190e; border-radius: 2px; overflow: hidden; }
+    #prologue .pr-load-bar i { display: block; height: 100%; width: 5%; background: linear-gradient(90deg, #a63a1a, #f0c46a); transition: width .35s ease; }
+    #prologue .pr-load.ready .pr-load-bar i { background: #34d399; }
+    #prologue .pr-timeline { flex: 1 1 220px; max-width: 340px; display: flex; align-items: center; gap: 6px; }
+    #prologue .pr-seg { flex: 1; height: 22px; padding: 9px 0; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; }
+    #prologue .pr-seg::before { content: none; }
+    #prologue .pr-seg i { display: block; height: 3px; width: 0; background: #f0c46a; border-radius: 2px; box-shadow: 0 0 6px #f0c46a66; transition: width .12s linear; }
+    #prologue .pr-seg { position: relative; }
+    #prologue .pr-seg::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 3px; margin-top: -1.5px; background: rgba(240,196,106,.22); border-radius: 2px; z-index: -1; }
+    #prologue .pr-skip { min-height: 40px; padding: 9px 18px; border: 1px solid #f0c46aaa; border-radius: 5px; background: #140c06dd; color: #f6ecd8; font: 600 14px/1 system-ui, sans-serif; letter-spacing: .04em; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
+    #prologue .pr-skip:hover:not(:disabled) { background: #2c1a0e; border-color: #ffd884; color: #fff; }
+    #prologue .pr-skip:disabled { opacity: .4; cursor: default; }
+    #prologue .pr-skip-k { margin-left: 10px; opacity: .6; font-size: 11px; }
+    @media (max-width: 720px), (max-height: 520px) {
+      #prologue .pr-bar { height: auto; min-height: 48px; padding: 6px 12px; }
+      #prologue .pr-brand { font-size: 10px; }
+      #prologue .pr-load { min-width: 110px; flex: 1 1 120px; }
+      #prologue .pr-timeline { display: none !important; }
+      #prologue .pr-skip-k { display: none; }
+      #prologue .pr-skip { padding: 8px 12px; font-size: 12px; min-height: 36px; }
+      #prologue .pr-pill { padding: 6px 9px; font-size: 10px; min-height: 32px; }
+      #prologue .pr-beat-head { top: 62px; left: 14px; }
+      #prologue .pr-caption { bottom: 62px; padding: 10px 14px; }
+      #prologue .pr-cap-text { font-size: 16px; line-height: 1.4; }
+    }
+    html.tv #prologue .pr-cap-text { font-size: 32px; }
+    html.tv #prologue .pr-bt { font-size: 40px; }
+    html.tv #prologue .pr-skip { font-size: 22px; padding: 14px 26px; min-height: 60px; }
+    html.tv #prologue .pr-pill { font-size: 18px; padding: 10px 18px; min-height: 52px; }
     #stBody p { transition: color .5s, opacity .5s; } #stBody.reading p { opacity: .5; } #stBody.reading p.now { opacity: 1; color: #fff3da; }
-    #sub b { display: block; font: 600 11px Cinzel, serif; letter-spacing: .2em; margin-bottom: 4px; } #sub b.n { color: #e8b4c4; } #sub b.h { color: #f0c46a; }
+    #sub b { display: block; font: 600 11px Cinzel, serif; letter-spacing: .2em; margin-bottom: 4px; } #sub b.n { color: #e8b4c4; } #sub b.h { color: #f0c46a; } #sub b.r { color: #9ac8ff; } #sub b.c { color: #9ee4b8; }
     #run { font-size: 11px; color: #9fe8b0; margin-top: 4px; letter-spacing: .14em; }
     .st-actions .gp { margin-right: 6px; }
-    /* story card */
-    #story { position: fixed; inset: 0; display: none; place-items: center; background: radial-gradient(ellipse at center, #1a120acc, #050302ee); z-index: 30;
+    /* story card (Scroll View, sits above #prologue when toggled on) */
+    #story { position: fixed; inset: 0; display: none; place-items: center; background: radial-gradient(ellipse at center, #1a120ab8, #050302de); z-index: 33;
       padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); box-sizing: border-box; }
     #story.on { display: grid; }
     /* The panel never outgrows the screen: header and the action row keep their size, only the tale scrolls (by touch,
@@ -143,18 +228,21 @@
     /* ── Phones, small windows and televisions ─────────────────────────────────────────────────────────── */
     /* short or narrow screens: a compact story card (landscape phones are ~360 px tall) */
     @media (max-height: 560px), (max-width: 640px) {
-      .st-panel { padding: 12px 14px; }
+      .st-panel { padding: 12px 14px; max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
       #stKicker { font-size: 10px; } #stTitle { font-size: 18px; margin: 4px 0 2px; } #stPlace { font-size: 10px; margin-bottom: 6px; }
-      #stBody { font-size: 16.5px; line-height: 1.45; min-height: 4.5em; } #stBody p { margin: 0 0 10px; }
+      #stBody { font-size: 16.5px; line-height: 1.45; min-height: 4.5em; -webkit-overflow-scrolling: touch; touch-action: pan-y; } #stBody p { margin: 0 0 10px; }
       #stCheck { font-size: 13px; margin-top: 4px; }
       .st-panel .hint { display: none; }
-      .st-actions { margin-top: 8px; flex-wrap: nowrap; } .st-actions .btn { flex: 1 1 auto; padding: 10px 8px; }
+      .st-actions { margin-top: 8px; flex-wrap: wrap; gap: 6px; } .st-actions .btn { flex: 1 1 42%; padding: 10px 8px; min-height: 44px; }
       #stCont { white-space: normal; }
-      #pause .panel, #end .panel { padding: 14px 16px; min-width: 0; width: min(92vw, 360px); max-height: 100%; overflow-y: auto; box-sizing: border-box; }
-      #pause .panel .btn, #end .panel .btn { width: 100%; }
+      #pause, #end, #binds { padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); box-sizing: border-box; }
+      #pause .panel, #end .panel { padding: 14px 16px; min-width: 0; width: min(92vw, 360px); max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; box-sizing: border-box; }
+      #pause .panel .btn, #end .panel .btn { width: 100%; min-height: 44px; }
       #endT { font-size: 22px; } #endS { font-size: 15px; margin: 8px 0 12px; }
-      .bd-panel { padding: 12px 14px; } .bd-row { font-size: 15px; } .bd-chip, .bd-add { padding: 8px 10px; }
+      .bd-panel { padding: 12px 14px; max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; } .bd-row { font-size: 15px; } .bd-chip, .bd-add { padding: 8px 10px; min-height: 40px; }
     }
+    html.plajah-touch .navhint { display: none; }
+    .btn.is-fullscreen { border-color: #7dd3fc; color: #e0f2fe; }
     @media (max-width: 700px), (max-height: 520px) {
       #hud { left: max(10px, env(safe-area-inset-left)); top: max(8px, env(safe-area-inset-top)); width: 150px; }
       #hud .name { font-size: 12px; margin-bottom: 4px; white-space: nowrap; } #hud .name span { display: none; } .bar { height: 8px; margin-bottom: 4px; }
@@ -180,7 +268,7 @@
     html.tv #keys, html.tv #fps, html.tv #gear { display: none; }
     html.tv .bd-row { font-size: 24px; } html.tv .bd-chip, html.tv .bd-add { font-size: 16px; padding: 10px 14px; }
   </style>
-  <script type="module" crossorigin src="/games/era-clash/3d/play/assets/index-CaQQgAu_.js"></script>
+  <script type="module" crossorigin src="/games/era-clash/3d/play/assets/index-CzPdgWjo.js"></script>
 </head>
 <body>
   <div id="view"></div>
@@ -197,13 +285,13 @@
   <div id="keys">WASD move · Shift run · mouse look · <b>Left-click</b> punch · <b>Right-click</b> kick · <b>Middle-click</b> / <b>E</b> katana · <b>Q</b> block · <b>C</b> roll · <b>Space</b> jump · <b>F</b> super (full meter)</div>
   <div id="fps"></div>
   <button id="gear" title="Controls">⚙</button>
-  <div id="pause"><div class="panel"><div class="cz" style="font-size:22px;color:#f4e6c8">PAUSED</div><div id="qLog"></div><button id="pResume" class="btn primary">Resume</button><button id="pMap" class="btn">Map</button><button id="pControls" class="btn">Controls</button><button id="pTips" class="btn" style="display:none">Turn off tutorial tips</button><button id="pSave" class="btn">Save progress</button><button class="btn" onclick="location.href='/games/era-clash/index.html'">Leave the field</button><div class="navhint"><span class="gp gp-A">A</span> choose · <span class="gp gp-B">B</span> resume</div></div></div>
+  <div id="pause"><div class="panel"><div class="cz" style="font-size:22px;color:#f4e6c8">PAUSED</div><div id="qLog"></div><button id="pResume" class="btn primary">Resume</button><button id="pFull" class="btn">⛶ Full Screen</button><button id="pPerf" class="btn">Mobile Tune: Auto</button><button id="pMap" class="btn">Map</button><button id="pControls" class="btn">Controls</button><button id="pTips" class="btn" style="display:none">Turn off tutorial tips</button><button id="pSave" class="btn">Save progress</button><button class="btn" onclick="location.href='/games/era-clash/index.html'">Leave the field</button><div class="navhint"><span class="gp gp-A">A</span> choose · <span class="gp gp-B">B</span> resume</div></div></div>
   <div id="binds"></div>
   <div id="story"><div class="st-panel">
     <div id="stKicker" class="cz"></div><div id="stTitle" class="cz"></div><div id="stPlace" class="cz"></div>
     <div id="stBody" tabindex="0"></div><div id="stCheck"></div>
     <div class="hint">Tales of the Ages in 3D (preview): The Falling Petal, Chapter I. Fiction woven over real history.</div>
-    <div class="st-actions"><button class="btn" onclick="location.href='/games/era-clash/index.html'">Back</button><button id="stListen" class="btn">▶ Hear the tale</button><button id="stSkip" class="btn" style="display:none"><span class="gp gp-Y padonly">Y</span>Stop</button><button id="stCont" class="btn" style="display:none">Continue saved day</button><button id="stGo" class="btn primary"><span class="gp gp-A padonly">A</span>To Battle →</button></div>
+    <div class="st-actions"><button class="btn" onclick="location.href='/games/era-clash/index.html'">Back</button><button id="stFull" class="btn">⛶ Full Screen</button><button id="stListen" class="btn">▶ Hear the tale</button><button id="stSkip" class="btn" style="display:none"><span class="gp gp-Y padonly">Y</span>Stop</button><button id="stCont" class="btn" style="display:none">Continue saved day</button><button id="stGo" class="btn primary"><span class="gp gp-A padonly">A</span>To Battle →</button></div>
     <div class="navhint"><span class="gp gp-DPAD">✚</span> choose · <span class="gp gp-A">A</span> select · <span class="gp gp-MENU">≡</span> to battle</div>
   </div></div>
   <div id="end"><div class="panel"><div id="endT" class="cz"></div><div id="endS"></div><button id="endAgain" class="btn">Fight Again</button> <button id="endBack" class="btn primary">Back to Era Clash</button></div></div>

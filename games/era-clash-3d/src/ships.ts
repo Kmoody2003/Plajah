@@ -148,11 +148,12 @@ export type ShipKind = 'wako' | 'kobune';
 export type ShipState = 'sail' | 'heave' | 'moored' | 'burning' | 'sinking' | 'sunk';
 
 export const HULLS: Record<ShipKind, HullSpec> = {
-  wako: { len: 21, beam: 5.4, depth: 2.9, draft: 1.05, sheerBow: 1.5, sheerStern: 1.0, transom: 0.62, rake: 2.2, rocker: 0.9 },
+  // Spacious, truly fightable wakō warship deck (~29.5 m × 9.2 m beam, ~8 m clear fighting width)
+  wako: { len: 29.5, beam: 9.2, depth: 3.35, draft: 1.15, sheerBow: 1.65, sheerStern: 1.15, transom: 0.68, rake: 2.6, rocker: 0.95 },
   kobune: { len: 8.6, beam: 2.1, depth: 1.25, draft: 0.38, sheerBow: 0.55, sheerStern: 0.25, transom: 0.55, rake: 0.9, rocker: 0.3 },
 };
 /** How far below the sheer the deck lies (the bulwark's height above it comes from the shields or rails). */
-const DECK_BELOW: Record<ShipKind, number> = { wako: 0.35, kobune: 0.32 };
+const DECK_BELOW: Record<ShipKind, number> = { wako: 0.42, kobune: 0.32 };
 
 export interface FireLike { group: THREE.Object3D; size: number }
 export interface ShipOpts {
@@ -184,9 +185,12 @@ export class Ship {
   /** Local points where fires burn once she's alight, and the fires lit there. */
   readonly fireSpots: THREE.Vector3[] = [];
   fires: FireLike[] = [];
-  /** Where the crew stand on deck (local), where to set the fire (the mast's foot, local). */
+  /** Where the crew stand on deck (local), where to set the fire (the mast's foot, local), and the open hull hatch. */
   readonly crewSpots: THREE.Vector3[] = [];
   readonly mastFoot = new THREE.Vector3();
+  readonly hatchLocal = new THREE.Vector3();
+  readonly grappleLocal: { id: string; local: THREE.Vector3; side: 1 | -1; label: string }[] = [];
+  deckLight: THREE.PointLight | null = null;
   name: string;
   private charU = uniform(0);
   private sailBurnU = uniform(0);
@@ -254,7 +258,7 @@ export class Ship {
       }
     }
     // the bulwark the feet can't cross (invisible walls along the deck's edge, and across the stern)
-    const railH = big ? 1.25 : 0.75;
+    const railH = big ? 1.65 : 0.75;
     const gp = o.gangplank;
     this.gap = gp ? { side: gp.side, z: gp.z } : null;
     for (let i = 0; i < 16; i++) {
@@ -295,29 +299,48 @@ export class Ship {
     S: ReturnType<typeof makeShared>, darkMat: THREE.Material, woodMat: THREE.Material, walk: THREE.BufferGeometry[]) {
     const H = this.hull;
     // tateita: shield boards standing along both sides, a slit between each (the archers' loopholes)
-    for (let z = -H.len / 2 + 1.2; z < H.len / 2 - 3.2; z += 1.06) {
+    for (let z = -H.len / 2 + 1.4; z < H.len / 2 - 3.6; z += 1.22) {
       const u = uOf(z), st = hullStation(H, u), y = deckY(u);
-      for (const sd of [-1, 1]) { if (this.gap && sd === this.gap.side && Math.abs(z - this.gap.z) < 1.1) continue; add(box(0.07, 1.25, 0.98), darkMat, sd * st.hw * 0.97, y + 0.62, z, { rz: -sd * 0.06 }); }
+      for (const sd of [-1, 1]) { if (this.gap && sd === this.gap.side && Math.abs(z - this.gap.z) < 1.3) continue; add(box(0.08, 1.32, 1.1), darkMat, sd * st.hw * 0.97, y + 0.66, z, { rz: -sd * 0.06 }); }
     }
-    // the deckhouse (yagura) aft: posts, plank walls, a gabled board roof
-    const yz = -H.len / 2 + 4.6, yu = uOf(yz), yy = deckY(yu), yw = hullStation(H, yu).hw * 1.45, yd = 5.2;
-    add(box(yw, 2.2, 0.1), woodMat, 0, yy + 1.1, yz + yd / 2, {}, true);
-    for (const sd of [-1, 1]) add(box(0.1, 2.2, yd), woodMat, sd * yw / 2, yy + 1.1, yz, {}, true);
-    for (const [px, pz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(box(0.2, 2.5, 0.2), darkMat, px * yw / 2, yy + 1.25, yz + pz * yd / 2);
+    // the deckhouse (yagura) tucked cleanly aft so the main deck is a wide open fighting arena
+    const yz = -H.len / 2 + 4.4, yu = uOf(yz), yy = deckY(yu), yw = hullStation(H, yu).hw * 1.12, yd = 4.6;
+    add(box(yw, 2.3, 0.12), woodMat, 0, yy + 1.15, yz + yd / 2, {}, true);
+    for (const sd of [-1, 1]) add(box(0.12, 2.3, yd), woodMat, sd * yw / 2, yy + 1.15, yz, {}, true);
+    for (const [px, pz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(box(0.22, 2.6, 0.22), darkMat, px * yw / 2, yy + 1.3, yz + pz * yd / 2);
     {
-      const s = new THREE.Shape(); s.moveTo(-yw / 2 - 0.5, 0); s.lineTo(0, 1.1); s.lineTo(yw / 2 + 0.5, 0); s.lineTo(-yw / 2 - 0.5, 0);
-      const roof = new THREE.ExtrudeGeometry(s, { depth: yd + 1, bevelEnabled: false }).translate(0, 0, -(yd + 1) / 2);
-      add(roof, darkMat, 0, yy + 2.25, yz);
+      const s = new THREE.Shape(); s.moveTo(-yw / 2 - 0.55, 0); s.lineTo(0, 1.15); s.lineTo(yw / 2 + 0.55, 0); s.lineTo(-yw / 2 - 0.55, 0);
+      const roof = new THREE.ExtrudeGeometry(s, { depth: yd + 1.1, bevelEnabled: false }).translate(0, 0, -(yd + 1.1) / 2);
+      add(roof, darkMat, 0, yy + 2.35, yz);
     }
     // the doorway (forward wall in two leaves either side of the opening)
-    for (const sd of [-1, 1]) add(box(yw / 2 - 0.7, 2.2, 0.1), woodMat, sd * (yw / 4 + 0.35), yy + 1.1, yz - yd / 2, {}, true);
-    // the mast, its yard and the sail of straw matting with bamboo battens
-    const mz = 1.2, mu = uOf(mz), my = deckY(mu);
-    this.mastFoot.set(0, my, mz - 0.9);
-    add(new THREE.CylinderGeometry(0.17, 0.26, 13, 10), darkMat, 0, my + 6.5, mz);
-    walk.push(box(0.6, 3, 0.6).translate(0, my + 1.5, mz));
-    add(new THREE.CylinderGeometry(0.09, 0.09, 8.4, 8), darkMat, 0, my + 12.2, mz + 0.3, { rz: Math.PI / 2 });
-    for (const sd of [-1, 1]) add(new THREE.CylinderGeometry(0.025, 0.025, 13, 4), S.rope, sd * 2.3, my + 6.4, mz - 1.6, { rz: sd * 0.17, rx: 0.12 });
+    for (const sd of [-1, 1]) add(box(yw / 2 - 0.75, 2.3, 0.12), woodMat, sd * (yw / 4 + 0.38), yy + 1.15, yz - yd / 2, {}, true);
+
+    // Open cargo hatch leading down into the raiders' lower hull (Roland drops in here to clear the hold!)
+    const hz = -3.8, hu = uOf(hz), hy = deckY(hu);
+    this.hatchLocal.set(0, hy, hz);
+    const hw = 1.9, hd = 2.1;
+    // Raised timber coaming around the hatchway
+    add(box(hw + 0.24, 0.26, 0.14), darkMat, 0, hy + 0.13, hz - hd / 2);
+    add(box(hw + 0.24, 0.26, 0.14), darkMat, 0, hy + 0.13, hz + hd / 2);
+    add(box(0.14, 0.26, hd), darkMat, -hw / 2 - 0.05, hy + 0.13, hz);
+    add(box(0.14, 0.26, hd), darkMat, hw / 2 + 0.05, hy + 0.13, hz);
+    // Warm lantern-lit hold interior + wooden ladder rungs descending below deck
+    const holdGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(hw - 0.08, hd - 0.08).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardNodeMaterial({ color: 0x1a0f08, emissive: new THREE.Color(0xc85c18), emissiveIntensity: 0.9, roughness: 1 }),
+    );
+    holdGlow.position.set(0, hy + 0.03, hz);
+    this.group.add(holdGlow);
+    for (let r = 0; r < 3; r++) add(box(0.55, 0.04, 0.05), woodMat, 0, hy + 0.08 + r * 0.04, hz + hd / 2 - 0.18 - r * 0.16);
+
+    // the mast, its yard and the sail of straw matting with bamboo battens (set slightly forward for spacious mid-deck)
+    const mz = 2.6, mu = uOf(mz), my = deckY(mu);
+    this.mastFoot.set(0, my, mz - 1.1);
+    add(new THREE.CylinderGeometry(0.22, 0.32, 16, 10), darkMat, 0, my + 8.0, mz);
+    walk.push(box(0.75, 3, 0.75).translate(0, my + 1.5, mz));
+    add(new THREE.CylinderGeometry(0.11, 0.11, 10.6, 8), darkMat, 0, my + 14.8, mz + 0.35, { rz: Math.PI / 2 });
+    for (const sd of [-1, 1]) add(new THREE.CylinderGeometry(0.03, 0.03, 15.8, 4), S.rope, sd * 3.4, my + 7.8, mz - 2.0, { rz: sd * 0.21, rx: 0.12 });
     {
       const sail = new THREE.Group();
       const sm = new THREE.MeshStandardNodeMaterial({ map: S.mat.clone(), roughness: 1, side: THREE.DoubleSide, alphaTest: 0.5, transparent: false });
@@ -327,57 +350,81 @@ export class Ship {
       // bellies forward under the wind; reefed (hauled up to the yard) when she heaves to
       const belly: N = sin(u.x.mul(Math.PI)).mul(sin(u.y.mul(Math.PI)));
       const drop: N = float(1).sub(u.y);   // 0 at the yard … 1 at the foot
-      sm.positionNode = vec3(p.x, p.y.add(drop.mul(reef).mul(6.2)), p.z.add(belly.mul(float(0.9).sub(reef.mul(0.7)))).add(sin(time.mul(2.3).add(p.y)).mul(0.04)));
+      sm.positionNode = vec3(p.x, p.y.add(drop.mul(reef).mul(7.6)), p.z.add(belly.mul(float(1.1).sub(reef.mul(0.85)))).add(sin(time.mul(2.3).add(p.y)).mul(0.04)));
       const n: N = mx_noise_float(p.mul(0.9)).mul(0.5).add(0.5);
       sm.opacityNode = step(burn.mul(1.1), n.add(drop.mul(0.15)));
       sm.emissiveNode = vec3(1.0, 0.4, 0.08).mul(smoothstep(0.1, 0.0, n.add(drop.mul(0.15)).sub(burn.mul(1.1))).mul(step(0.01, burn)).mul(5));
-      const sg = new THREE.PlaneGeometry(7.4, 7.6, 12, 12);
+      const sg = new THREE.PlaneGeometry(9.6, 9.4, 12, 12);
       const mesh = new THREE.Mesh(sg, sm); mesh.castShadow = true;
       sail.add(mesh);
-      for (let k = 0; k < 7; k++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 7.6, 5).rotateZ(Math.PI / 2), S.rope); b.position.set(0, 3.8 - k * 1.27, 0.05); b.userData.batten = k; sail.add(b); }
-      sail.position.set(0, my + 8.2, mz + 0.45);
+      for (let k = 0; k < 7; k++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 9.8, 5).rotateZ(Math.PI / 2), S.rope); b.position.set(0, 4.7 - k * 1.56, 0.05); b.userData.batten = k; sail.add(b); }
+      sail.position.set(0, my + 10.0, mz + 0.55);
       this.group.add(sail); this.sail = sail;
     }
-    // sweeps out of the oar ports, six a side (they pull while she's under way)
-    for (let i = 0; i < 6; i++) {
-      const z = -3.2 + i * 1.6 + 1, u = uOf(z), st = hullStation(H, u);
+    // sweeps out of the oar ports, seven a side (they pull while she's under way)
+    for (let i = 0; i < 7; i++) {
+      const z = -4.2 + i * 2.0, u = uOf(z), st = hullStation(H, u);
       for (const sd of [-1, 1]) {
         const pivot = new THREE.Group();
         pivot.position.set(sd * st.hw * 0.98, deckY(u) + 0.35, z);
-        const oar = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.08, 0.1).translate(sd * 2.4, 0, 0), darkMat as THREE.MeshStandardNodeMaterial);
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.04, 0.28).translate(sd * 4.6, 0, 0), darkMat as THREE.MeshStandardNodeMaterial);
+        const oar = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.09, 0.11).translate(sd * 2.8, 0, 0), darkMat as THREE.MeshStandardNodeMaterial);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.05, 0.32).translate(sd * 5.4, 0, 0), darkMat as THREE.MeshStandardNodeMaterial);
         oar.castShadow = blade.castShadow = true;
         pivot.add(oar, blade); pivot.userData.side = sd; pivot.userData.i = i;
         this.group.add(pivot); this.oars.push(pivot);
       }
     }
     // the stern: a great rudder, lanterns, the Hachiman banners and a black flag
-    { const st = hullStation(H, 0.02); add(box(0.22, 3.2, 1.6), darkMat, 0, st.keel + 1.4, st.z - 0.7, { rx: 0.25 }); }
-    const sz = -H.len / 2 + 1.4, su = uOf(sz), sy = deckY(su);
+    { const st = hullStation(H, 0.02); add(box(0.24, 3.6, 1.9), darkMat, 0, st.keel + 1.6, st.z - 0.8, { rx: 0.25 }); }
+    const sz = -H.len / 2 + 1.6, su = uOf(sz), sy = deckY(su);
     for (const sd of [-1, 1]) {
-      add(new THREE.CylinderGeometry(0.05, 0.05, 6.5, 5), darkMat, sd * 1.6, sy + 3.2, sz);
-      add(new THREE.PlaneGeometry(0.9, 5.2, 4, 10).translate(0.45, 0, 0), S.bannerMat, sd * 1.6, sy + 3.5, sz, { ry: Math.PI / 2 });
-      add(new THREE.CylinderGeometry(0.22, 0.22, 0.5, 10), S.lantern, sd * 1.4, sy + 3.2, sz + 1.5);
+      add(new THREE.CylinderGeometry(0.06, 0.06, 7.6, 5), darkMat, sd * 2.3, sy + 3.8, sz);
+      add(new THREE.PlaneGeometry(1.05, 5.8, 4, 10).translate(0.52, 0, 0), S.bannerMat, sd * 2.3, sy + 4.1, sz, { ry: Math.PI / 2 });
+      add(new THREE.CylinderGeometry(0.26, 0.26, 0.6, 10), S.lantern, sd * 2.1, sy + 3.5, sz + 1.8);
+      // Midship deck lanterns illuminating the pre-dawn drinking / watch deck
+      add(new THREE.CylinderGeometry(0.22, 0.22, 0.52, 10), S.lantern, sd * 3.45, deckY(uOf(1.2)) + 2.1, 1.2);
+      add(new THREE.CylinderGeometry(0.035, 0.035, 2.2, 5), darkMat, sd * 3.55, deckY(uOf(1.2)) + 1.1, 1.2);
     }
-    add(new THREE.PlaneGeometry(2.1, 1.5, 6, 4).translate(1.05, 0, 0), S.flagMat, 0, deckY(uOf(1.2)) + 12.8, 1.2, { ry: Math.PI / 2 });
+    add(new THREE.CylinderGeometry(0.24, 0.24, 0.56, 10), S.lantern, 0, my + 3.1, mz - 0.55);
+    add(new THREE.PlaneGeometry(2.5, 1.7, 6, 4).translate(1.25, 0, 0), S.flagMat, 0, my + 15.6, mz, { ry: Math.PI / 2 });
+    // Warm local deck lantern light (makes pre-dawn boarding & unaware deck scenes richly readable)
+    this.deckLight = new THREE.PointLight(0xffa452, 3.4, 24, 1.5);
+    this.deckLight.position.set(0, my + 3.4, 0.5);
+    this.deckLight.castShadow = false;
+    this.group.add(this.deckLight);
     // the bow: a wooden anchor, coils of rope, a fire basket
-    { const bz = H.len / 2 - 3.6, bu = uOf(bz), by = deckY(bu);
-      add(new THREE.TorusGeometry(0.42, 0.09, 6, 14), S.rope, 0.7, by + 0.1, bz, { rx: Math.PI / 2 });
-      add(new THREE.TorusGeometry(0.35, 0.08, 6, 14), S.rope, -0.8, by + 0.09, bz - 0.4, { rx: Math.PI / 2 });
-      add(box(0.25, 0.25, 2.6), darkMat, 0, by + 0.2, bz - 1.6, { ry: 0.3 });
-      add(new THREE.CylinderGeometry(0.32, 0.2, 0.4, 8), S.iron, 0, by + 1.4, bz + 0.6);
-      add(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 4), S.iron, 0, by + 0.7, bz + 0.6);
+    { const bz = H.len / 2 - 4.2, bu = uOf(bz), by = deckY(bu);
+      add(new THREE.TorusGeometry(0.48, 0.1, 6, 14), S.rope, 1.1, by + 0.12, bz, { rx: Math.PI / 2 });
+      add(new THREE.TorusGeometry(0.4, 0.09, 6, 14), S.rope, -1.2, by + 0.1, bz - 0.5, { rx: Math.PI / 2 });
+      add(box(0.28, 0.28, 3.0), darkMat, 0, by + 0.22, bz - 1.8, { ry: 0.3 });
+      add(new THREE.CylinderGeometry(0.38, 0.24, 0.48, 8), S.iron, 0, by + 1.55, bz + 0.8);
+      add(new THREE.CylinderGeometry(0.04, 0.04, 1.35, 4), S.iron, 0, by + 0.8, bz + 0.8);
+      add(new THREE.SphereGeometry(0.24, 6, 4), S.ember, 0, by + 1.62, bz + 0.8);
     }
-    // cargo lashed along the rails: rice bales, barrels, a strongbox of plunder
-    for (const [x, z, k] of [[1.6, -0.8, 0], [1.7, 0.2, 0], [-1.6, -0.4, 1], [-1.65, 0.5, 1], [1.5, 4.4, 2], [-1.5, 4.0, 0], [1.2, -2.6, 1]] as const) {
+    // cargo & sake casks tucked cleanly along the outer rails so the spacious center deck stays clear for fighting
+    for (const [x, z, k] of [[3.35, -1.2, 0], [3.4, 0.1, 1], [-3.35, -0.8, 1], [-3.35, 0.4, 1], [3.1, 5.2, 2], [-3.0, 4.8, 0], [2.9, -4.6, 1], [-2.9, -4.4, 0], [1.6, 1.6, 1]] as const) {
       const y = deckY(uOf(z));
-      if (k === 0) add(new THREE.CylinderGeometry(0.3, 0.34, 0.8, 9).rotateZ(Math.PI / 2), S.straw, x, y + 0.32, z);
-      else if (k === 1) add(new THREE.CylinderGeometry(0.3, 0.27, 0.72, 10), darkMat, x, y + 0.36, z);
-      else add(box(0.8, 0.5, 0.55), woodMat, x, y + 0.25, z);
+      if (k === 0) add(new THREE.CylinderGeometry(0.32, 0.36, 0.85, 9).rotateZ(Math.PI / 2), S.straw, x, y + 0.34, z);
+      else if (k === 1) add(new THREE.CylinderGeometry(0.34, 0.3, 0.78, 10), darkMat, x, y + 0.39, z);
+      else add(box(0.95, 0.56, 0.62), woodMat, x, y + 0.28, z);
     }
-    // where the crew stand (local), and where the fire is set and spreads
-    for (const [x, z] of [[0, 5.2], [1.3, 3], [-1.3, 2.6], [0.9, -1.8], [-1.1, -2.2], [0, 7.2], [1.1, -0.2], [-0.4, 0.6]]) this.crewSpots.push(new THREE.Vector3(x, deckY(uOf(z)), z));
-    for (const [x, z] of [[0, 0.1], [1.2, -2.2], [-1.2, 2.8], [0, 5.8], [0.6, -4.5], [-0.7, 7.8]]) this.fireSpots.push(new THREE.Vector3(x, deckY(uOf(z)), z));
+    // Grapple rail hook spots (port & starboard amidships + fore, right on the wooden sheer rail)
+    for (const [id, sd, z, label] of [
+      ['port-mid', 1, 0.8, 'PORT RAIL'],
+      ['port-fore', 1, 5.6, 'PORT BOW RAIL'],
+      ['stbd-mid', -1, 0.8, 'STARBOARD RAIL'],
+      ['stbd-fore', -1, 5.6, 'STARBOARD BOW RAIL'],
+    ] as const) {
+      const u = uOf(z), st = hullStation(H, u);
+      this.grappleLocal.push({ id, side: sd, label, local: new THREE.Vector3(sd * st.hw * 0.96, st.sheer + 0.65, z) });
+    }
+    // Spacious crew positions across the deck (drinking/watch clusters when unaware; clean arena spacing in combat)
+    for (const [x, z] of [[1.4, 1.0], [-1.6, 0.6], [0.4, 5.6], [-2.1, 4.4], [2.2, 4.6], [0.2, 8.6], [1.9, -2.4], [-1.9, -2.2]]) {
+      this.crewSpots.push(new THREE.Vector3(x, deckY(uOf(z)), z));
+    }
+    for (const [x, z] of [[0, 1.5], [2.1, -2.2], [-2.1, 3.6], [0, 7.2], [1.2, -5.8], [-1.4, 8.8]]) {
+      this.fireSpots.push(new THREE.Vector3(x, deckY(uOf(z)), z));
+    }
   }
 
   // ── The fishing boat's fittings ──────────────────────────────────────────────────────────────────────
@@ -428,12 +475,39 @@ export class Ship {
     for (let i = 0; i < n; i++) { const lz = -this.hull.len / 2 + (i + 0.5) * (this.hull.len / n); out.push({ x: this.pos.x + lz * s, z: this.pos.z + lz * c, r: this.hull.beam * 0.55 }); }
     return out;
   }
+  /** Keep any fighter strictly inside this ship's walkable deck footprint (prevents walking off into mid-air). */
+  clampToDeck(p: THREE.Vector3, margin = 0.78): boolean {
+    if (this.state === 'sunk') return false;
+    const dx = p.x - this.pos.x, dz = p.z - this.pos.z, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    let lx = dx * c - dz * s, lz = dx * s + dz * c;
+    const minZ = this.kind === 'wako' ? -this.hull.len * 0.26 : -this.hull.len * 0.38;
+    const maxZ = this.kind === 'wako' ? this.hull.len * 0.36 : this.hull.len * 0.34;
+    lz = THREE.MathUtils.clamp(lz, minZ, maxZ);
+    const u = THREE.MathUtils.clamp((lz + this.hull.len / 2) / this.hull.len, 0.06, 0.88);
+    const st = hullStation(this.hull, u);
+    const maxX = Math.max(0.5, st.hw * 0.86 - margin);
+    lx = THREE.MathUtils.clamp(lx, -maxX, maxX);
+    this.world(this._v.set(lx, st.sheer - this.deckBelow + 0.02, lz), p);
+    return true;
+  }
   /** The deck point inside the rail nearest a world position (where a boarder comes over the side). */
   railPoint(from: THREE.Vector3, out = new THREE.Vector3()) {
     const dx = from.x - this.pos.x, dz = from.z - this.pos.z, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
-    const lx = dx * c - dz * s, lz = THREE.MathUtils.clamp(dx * s + dz * c, -this.hull.len * 0.3, this.hull.len * 0.3);
+    const lx = dx * c - dz * s, lz = THREE.MathUtils.clamp(dx * s + dz * c, -this.hull.len * 0.22, this.hull.len * 0.32);
     const u = (lz + this.hull.len / 2) / this.hull.len, st = hullStation(this.hull, u);
-    return this.world(this._v.set(Math.sign(lx || 1) * st.hw * 0.62, st.sheer - this.deckBelow + 0.05, lz), out);
+    return this.world(this._v.set(Math.sign(lx || 1) * st.hw * 0.64, st.sheer - this.deckBelow + 0.05, lz), out);
+  }
+  /** World point just outside the wooden rail on the approaching side, plus exact rail crest for scaling animations. */
+  climbPoints(hitWorld: THREE.Vector3): { water: THREE.Vector3; rail: THREE.Vector3; deck: THREE.Vector3; side: number; localZ: number } {
+    const dx = hitWorld.x - this.pos.x, dz = hitWorld.z - this.pos.z, s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    const lx = dx * c - dz * s;
+    const side = Math.sign(lx || 1);
+    const lz = THREE.MathUtils.clamp(dx * s + dz * c, -this.hull.len * 0.22, this.hull.len * 0.32);
+    const u = (lz + this.hull.len / 2) / this.hull.len, st = hullStation(this.hull, u);
+    const water = this.world(new THREE.Vector3(side * (st.hw + 1.05), -0.85, lz), new THREE.Vector3());
+    const rail = this.world(new THREE.Vector3(side * (st.hw * 0.96), st.sheer + 0.65, lz), new THREE.Vector3());
+    const deck = this.world(new THREE.Vector3(side * (st.hw * 0.62), st.sheer - this.deckBelow + 0.04, lz), new THREE.Vector3());
+    return { water, rail, deck, side, localZ: lz };
   }
   /** Distance from a world point to the hull's side (0 touching). */
   sideDistance(p: THREE.Vector3) {

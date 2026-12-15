@@ -330,6 +330,11 @@ export class ClothSim {
       for (let q = 0; q < this.particles; q++) {
         if (w[q] === 0) continue;
         const i = q * 3, r = this.rad[q] * scale;
+        if (!Number.isFinite(x[i] + x[i + 1] + x[i + 2])) {
+          x[i] = anchor[i]; x[i + 1] = anchor[i + 1]; x[i + 2] = anchor[i + 2];
+          prev[i] = anchor[i]; prev[i + 1] = anchor[i + 1]; prev[i + 2] = anchor[i + 2];
+          continue;
+        }
         for (let c = capStart[q]; c < capStart[q + 1]; c++) {
           const cap = capsules[capList[c]];
           const sx = cap.wb.x - cap.wa.x, sy = cap.wb.y - cap.wa.y, sz = cap.wb.z - cap.wa.z;

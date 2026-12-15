@@ -35,12 +35,17 @@ function tex(path: string, srgb: boolean): THREE.Texture {
 }
 
 /** GPU-compressed copies of the 1k surface sets (scripts/ravencrest/ktxPolyhaven.py): loaded before the
- *  world builds, they take the JPEGs' place in the cache; a set without one keeps its JPEG. */
-export async function preloadKtxSurfaces(ktx: KTX2Loader): Promise<number> {
+ *  world builds, they take the JPEGs' place in the cache; a set without one keeps its JPEG.
+ *  Pass `onlyIds` to avoid fetching unused Ravencrest materials or non-existent `.ktx2` files. */
+export async function preloadKtxSurfaces(ktx: KTX2Loader, onlyIds?: string[]): Promise<number> {
   if (TIER !== '1k') return 0;
-  const ix = await fetch('/games/ravencrest/assets/polyhaven/index.json').then((r) => r.json()).catch(() => null) as { textures?: Record<string, unknown> } | null;
+  let ids = onlyIds;
+  if (!ids) {
+    const ix = await fetch('/games/ravencrest/assets/polyhaven/index.json').then((r) => r.json()).catch(() => null) as { textures?: Record<string, unknown> } | null;
+    ids = Object.keys(ix?.textures ?? {});
+  }
   const jobs: Promise<number>[] = [];
-  for (const id of Object.keys(ix?.textures ?? {})) {
+  for (const id of ids) {
     for (const [map, srgb] of [['diff', true], ['nor_gl', false], ['ard', false]] as const) {
       const jpg = `${PH}/${id}/${map}_1k.jpg`;
       jobs.push(ktx.loadAsync(jpg.replace(/\.jpg$/, '.ktx2')).then((t) => {

@@ -24,6 +24,8 @@ export interface PostQuality { ssr: boolean; ssrScale: number; bloom: 'full' | '
   /** Ambient occlusion (GTAO at half the internal resolution, normals rebuilt from depth): contact shadow under
    *  eaves, in alleys, where walls meet the street and round props and feet. */
   ao?: boolean;
+  /** GTAO sample count per pixel (default 10; browser tier uses 6 for smooth 60 FPS). */
+  aoSamples?: number;
   /** Sun shafts: ray-marched through the sun's shadow map, tinted with the sun's own colour. */
   rays?: THREE.DirectionalLight;
   /** CSM-compatible screen-space crepuscular sun shafts projected from the sky horizon (works alongside CSM shadows). */
@@ -154,7 +156,7 @@ export function buildPost(renderer: THREE.WebGPURenderer, scene: THREE.Scene, ca
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (resolvedDepth !== depthTex) (aoNode as any).normalNode = sample(normalFromResolvedDepth((resolvedDepth as any).value, uniform(camera.projectionMatrixInverse)) as never);
     aoNode.resolutionScale = 0.5;
-    aoNode.samples.value = 10;
+    aoNode.samples.value = q.aoSamples ?? 10;
     aoNode.radius.value = 1.05;
     aoNode.distanceExponent.value = 1.65;
     aoNode.thickness.value = 1.25;

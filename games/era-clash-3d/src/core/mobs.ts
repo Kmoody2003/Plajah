@@ -472,6 +472,11 @@ export class Mob {
   private orbit = Math.random() < 0.5 ? 1 : -1;
   /** External push (separation from other bodies), applied next update. */
   readonly push = new THREE.Vector3();
+  /** Unaware crew on clandestine approaches: casually idle/wander on deck without aggroing through the fog. */
+  unaware = false;
+  /** Optional ship-deck boundary clamp (keeps ship crew strictly on deck — never jumping off or walking on air!). */
+  deckClamp: ((p: THREE.Vector3) => boolean) | null = null;
+  private vy = 0;
   private faceTo: THREE.Vector3 | null = null;
   get spec() { return KINDS[this.kind]; }
 
@@ -583,22 +588,23 @@ export class Mob {
       return;
     }
 
-    const toFoe = foe && foe.alive ? foe.pos.clone().sub(p).setY(0) : null;
+    const toFoe = !this.unaware && foe && foe.alive ? foe.pos.clone().sub(p).setY(0) : null;
     const dFoe = toFoe ? toFoe.length() : Infinity;
     switch (this.state) {
       case 'idle':
       case 'wander':
-        if (dFoe < k.aggro * this.aggroMul && this.team !== 'npc') { this.go('chase'); break; }
+        if (!this.unaware && dFoe < k.aggro * this.aggroMul && this.team !== 'npc') { this.go('chase'); break; }
         if (this.team === 'ally' && leader) { this.go('follow'); break; }
         const hunter = (this.kind as string) === 'werewolf' || (this.kind as string) === 'wolf' || (this.kind as string) === 'vampire';
         if (this.state === 'idle' && this.st > (hunter ? 0.8 + Math.random() * 1.2 : 3 + Math.random() * 3) && this.team === 'enemy') {
-          this.wanderTarget.copy(this.home).add(new THREE.Vector3((Math.random() - 0.5) * 8, 0, (Math.random() - 0.5) * 8));
+          const rad = this.unaware ? 2.4 : 8;
+          this.wanderTarget.copy(this.home).add(new THREE.Vector3((Math.random() - 0.5) * rad, 0, (Math.random() - 0.5) * rad));
           this.go('wander');
         }
         if (this.state === 'wander') {
           want = this.wanderTarget.clone().sub(p).setY(0);
-          if (want.length() < 0.5 || this.st > 8) this.go('idle');
-          speed = k.walk;
+          if (want.length() < 0.5 || this.st > 6) this.go('idle');
+          speed = this.unaware ? k.walk * 0.55 : k.walk;
         }
         break;
       case 'follow': {
@@ -723,7 +729,11 @@ export class Mob {
     this.vel.lerp(desired, 1 - Math.exp(-dt * (this.state === 'down' ? 3.2 : 6)));
     const next = p.clone().addScaledVector(this.vel, dt).add(this.push);
     this.push.set(0, 0, 0);
-    if (world) {
+    if (this.deckClamp) {
+      // Ship-bound fighters stay strictly inside the ship's lofted deck (never clipping rails or walking on air!)
+      this.deckClamp(next);
+      this.vy = 0;
+    } else if (world) {
       const r = world.resolve(next.clone().setY(p.y + 0.05), 0.35, 1.7);
       next.x = r.pos.x; next.z = r.pos.z;
       if (Mob.blocked?.(next.x, next.z) && !Mob.blocked(p.x, p.z)) { next.x = p.x; next.z = p.z; this.vel.set(0, 0, 0); }
@@ -735,7 +745,14 @@ export class Mob {
         const over = world.groundAt(next.x, next.z, p.y + 6, 6.2);
         if (over !== null && over > (g ?? -Infinity) + 0.3) g = over;
       }
-      next.y = k.ghostly ? (g ?? p.y) + 0.25 + Math.sin(this.st * 2) * 0.08 : g ?? p.y;
+      if (g !== null) {
+        next.y = k.ghostly ? g + 0.25 + Math.sin(this.st * 2) * 0.08 : g;
+        this.vy = 0;
+      } else {
+        // Real gravity if ever knocked off a pier/edge over open sea (never walk in thin air!)
+        this.vy = Math.max(-24, this.vy - 24 * dt);
+        next.y = p.y + this.vy * dt;
+      }
     }
     p.copy(next);
     this.object.rotation.y = this.yaw;

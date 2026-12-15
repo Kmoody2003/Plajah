@@ -12,7 +12,7 @@
 import * as THREE from 'three/webgpu';
 import { windAt, localWindDir } from './wind';
 import { texture, uv, positionLocal, time, sin, cos, vec2, vec3, float, attribute, mix, color, uniform, cameraPosition, smoothstep, select } from 'three/tsl';
-import { Tree } from '@dgreenheck/ez-tree';
+import type { Tree as EzTree } from '@dgreenheck/ez-tree';
 import { rng } from './kit';
 import { cutAlpha as cutAlphaBy, keep, setCoverage } from './lodFade';
 import { seasonU } from './seasonLook';
@@ -240,8 +240,24 @@ export class Forest {
   private far: { spots: TreeSpot[]; species: Species[]; minD: number }[] = [];
   readonly stats = { variants: 0, nearTris: 0, nearInstances: 0, farInstances: 0 };
 
+  private static treeCtor: (typeof import('@dgreenheck/ez-tree'))['Tree'] | null = null;
+  private static async loadEzTree() {
+    if (!Forest.treeCtor) {
+      const mod = await import('@dgreenheck/ez-tree');
+      Forest.treeCtor = mod.Tree;
+    }
+    return Forest.treeCtor;
+  }
+
   constructor() {
     this.group.name = 'forest';
+  }
+
+  /** Lazy-load `@dgreenheck/ez-tree` (keeps its 3.8 MB of bundled textures out of the initial entry chunk)
+   *  and build the species geometry presets in small frame-yielding slices so the prologue stays at 60 FPS. */
+  async init() {
+    if (this.variants.length) return;
+    const TreeCtor = await Forest.loadEzTree();
     const presets: [Species, string, number, ((o: Record<string, any>) => void)?][] = [
       ['pine', 'Pine Large', 11], ['pine', 'Pine Large', 23], ['pine', 'Pine Medium', 37], ['pine', 'Pine Medium', 41], ['pine', 'Pine Small', 53],
       ['oak', 'Oak Medium', 61], ['oak', 'Oak Large', 67],
@@ -267,14 +283,16 @@ export class Forest {
       ['cherry', 'Ash Medium', 163, (o) => { o.bark.type = 'oak'; o.branch.angle = { ...o.branch.angle, 1: 52 }; o.branch.start = { ...o.branch.start, 1: 0.32 }; o.leaves.count = Math.round(o.leaves.count * 2.6); o.leaves.size *= 2.3; }],
       ['cherry', 'Oak Medium', 167, (o) => { o.leaves.type = 'ash'; o.leaves.count = Math.round(o.leaves.count * 2.4); o.leaves.size *= 2.1; }],
     ];
+    let n = 0;
     for (const [species, preset, seed, tweak] of presets) {
-      try { this.variants.push(this.make(species, preset, seed, tweak)); } catch (e) { console.warn('[eraclash3d] tree variant failed', preset, e); }
+      try { this.variants.push(this.make(TreeCtor, species, preset, seed, tweak)); } catch (e) { console.warn('[eraclash3d] tree variant failed', preset, e); }
+      if (++n % 3 === 0) await new Promise<void>((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)));
     }
     this.stats.variants = this.variants.length;
   }
 
-  private make(species: Species, preset: string, seed: number, tweak?: (o: Record<string, any>) => void): Variant {
-    const t = new Tree();
+  private make(TreeCtor: new () => EzTree, species: Species, preset: string, seed: number, tweak?: (o: Record<string, any>) => void): Variant {
+    const t = new TreeCtor();
     t.loadPreset(preset);
     t.options.seed = seed;
     // Lighter geometry for a dense forest (the presets are showcase-detailed).
@@ -407,6 +425,7 @@ export class Forest {
           shots.push(rt.texture);
         }
         views.set(vi, { shots, width: v.width });
+        if (vi % 2 === 1) await new Promise<void>((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)));
       }
     } finally {
       renderer.xr.enabled = prevXR;

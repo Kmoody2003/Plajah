@@ -142,17 +142,21 @@ export class SpringBones {
         }
         this.constrain(j, head, len, spec.radius * scale, scale, chain.capsules);
         // aim: world rotation = q2 · parent · rest, no further than the swing limit
+        if (!Number.isFinite(j.cur.x + j.cur.y + j.cur.z)) { j.cur.copy(restTail); j.prev.copy(restTail); }
         _from.copy(j.tailLocal).normalize().applyQuaternion(_wq);
-        _to.copy(j.cur).sub(head).normalize();
+        _to.copy(j.cur).sub(head);
+        if (_to.lengthSq() < 1e-8) _to.copy(_from); else _to.normalize();
         const limit = ((spec.maxAngle ?? 65) * Math.PI) / 180;
         const ang = _from.angleTo(_to);
-        if (ang > limit) {
-          _to.lerp(_from, 1 - limit / ang).normalize();
+        if (ang > limit && ang > 1e-4) {
+          _to.lerp(_from, 1 - limit / ang);
+          if (_to.lengthSq() < 1e-8) _to.copy(_from); else _to.normalize();
           j.cur.copy(_to).multiplyScalar(len).add(head);
         }
         _q2.setFromUnitVectors(_from, _to);
         _wq.premultiply(_q2);
-        j.bone.quaternion.copy(_inv.copy(_pq).invert()).multiply(_wq);
+        const outQ = _inv.copy(_pq).invert().multiply(_wq).normalize();
+        if (Number.isFinite(outQ.x + outQ.y + outQ.z + outQ.w)) j.bone.quaternion.copy(outQ);
         // the next joint hangs from this one
         _pq.copy(_wq);
         _pp.copy(head);

@@ -2,14 +2,19 @@
 // remote, a console pad, or a keyboard with no mouse reaches every button. Up/Down also scroll the tale.
 // It only acts while one of those overlays is open, so it never touches the fight's own controls.
 
-const OVERLAYS = ['#binds', '#pause', '#end', '#story'];   // topmost first
+const OVERLAYS = ['#binds', '#pause', '#end', '#story', '#prologue'];   // topmost first
 const visible = (el: Element) => (el as HTMLElement).offsetParent !== null || getComputedStyle(el as HTMLElement).position === 'fixed';
 const focusables = (root: Element) => Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]')).filter((e) => visible(e) && e.offsetWidth > 0);
 
 function openOverlay(): HTMLElement | null {
   for (const sel of OVERLAYS) {
     const el = document.querySelector<HTMLElement>(sel);
-    if (el && (el.classList.contains('on') || getComputedStyle(el).display !== 'none')) return el;
+    if (!el) continue;
+    if (sel === '#prologue') {
+      if (!el.classList.contains('out') && getComputedStyle(el).display !== 'none') return el;
+      continue;
+    }
+    if (el.classList.contains('on') || getComputedStyle(el).display !== 'none') return el;
   }
   return null;
 }
@@ -47,7 +52,10 @@ function step(dir: 'up' | 'down' | 'left' | 'right'): boolean {
   return true;
 }
 
+let menuNavMounted = false;
 export function mountMenuNav() {
+  if (menuNavMounted) return;
+  menuNavMounted = true;
   addEventListener('keydown', (e) => {
     const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const)[e.key as 'ArrowUp'];
     if (dir && !(e.target as HTMLElement)?.matches?.('input, textarea, select') && step(dir)) { e.preventDefault(); e.stopPropagation(); }
@@ -91,9 +99,11 @@ export function mountMenuNav() {
         if (ov.id === 'binds') click('#bdDone');
         else if (ov.id === 'pause') click('#pResume');
         else if (ov.id === 'story') (document.getElementById('stGo') as HTMLElement | null)?.focus();
+        else if (ov.id === 'prologue') click('#prSkip');
       }
       if (held.start && !prev.start && ov.id === 'pause') click('#pResume');
       if (held.start && !prev.start && ov.id === 'story') click('#stGo');
+      if (held.start && !prev.start && ov.id === 'prologue') click('#prSkip');
       if (held.skip && !prev.skip) click('#stSkip');
     }
     Object.assign(prev, held);
@@ -108,6 +118,6 @@ export function mountMenuNav() {
     lastOv = ov;
     if (!ov) return;
     const all = focusables(ov);
-    (all.find((e) => e.id === 'stGo' || e.id === 'pResume' || e.id === 'endAgain') ?? all[0])?.focus({ preventScroll: true });
+    (all.find((e) => e.id === 'prBegin' || e.id === 'stGo' || e.id === 'pResume' || e.id === 'endAgain' || e.id === 'prSkip') ?? all[0])?.focus({ preventScroll: true });
   }, 250);
 }

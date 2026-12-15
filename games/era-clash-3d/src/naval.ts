@@ -1,44 +1,57 @@
-// Chapter I's opening at sea (Kenne's design): Haru, Chen and Roland put out from the harbour in a small boat (the
-// tenma, raft.ts) into a fog bank. Three wakō ships are feeling their way in. Find each in the mist, come alongside,
-// board, cut down her crew, fire her and get back in the boat before she goes down. The mist lies thick on the
-// water and only thins as they row back toward the shore; then they land at the quay and fight the raiders on the
-// dock, burn the ship the raiders have already moored at the west pier, and take the forest road.
+// Chapter I's clandestine pre-dawn naval raid (Kenne's design):
+// Under cover of pre-dawn darkness and thick morning sea mist, Haru, Chen, and Roland row out in a small
+// tenma skiff toward three unaware wakō warships waiting off Otsu-no-ura.
 //
-// A side task runs alongside: fishing boats the raiders have taken with their crews aboard (two out in the fog,
-// one tied up by the beach) — board them or fight on the dock, kill the captors, cut the fishermen free; freed
-// boats scull themselves home.
-//
-// Everything here is built from reusable parts: ships.ts (Ship), raft.ts (the tenma), core/ocean.ts, core/wake.ts,
-// core/buoyancy.ts, core/collision.ts (Mover) and look.ts (SEA_MIST). This file is only the mission.
+// Each ship plays out as a distinct stealth-action set-piece:
+//  1. Row through the pre-dawn fog while character-building dialogue unfolds (Haru, Roland, Chen — including
+//     Chen's silver carp omen swimming beside the hull on the approach to Ship 1).
+//  2. Slip silently into the dark water while Chen holds the tenma in the mist for the escape; Haru & Roland
+//     swim cleanly up to the dark hull (never walking on air!).
+//  3. A unique pre-boarding peek cutscene per ship reveals the oblivious raiders drinking, dicing, or
+//     mustering on deck before cutting to Haru below the hull with his short grappling harpoon.
+//  4. Aim & throw the tethered grappling harpoon up onto the gunwale rail (reusable core/aimThrow.ts mechanic).
+//  5. Haru scales up the rope and vaults onto the wide playable deck (elevated high-angle deck combat camera);
+//     moments later Roland climbs over the rail and drops through the open cargo hatch to clear the lower hull
+//     while Haru clears the deck raiders.
+//  6. Once the deck is clear, an automatic cutscene shows Roland emerging from the smoking hold, Haru torching
+//     the ship, and both dashing over the rail to leap overboard and swim back into Chen's waiting boat.
+//  7. Between each ship — and on the dawn row home after Ship 3 — dialogue deepens their bond and ends with
+//     Chen's history and philosophical question about the divine force that brought them together.
 import * as THREE from 'three/webgpu';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Ship } from './ships';
 import { mistTransmit } from './look';
-import { loadGLB } from './core/character';
+import { loadGLB, type Character } from './core/character';
+import { AimThrow, type AimTarget } from './core/aimThrow';
 import { COAST_DZ } from './river';
 import type { Chapter1World } from './chapter1';
 import type { CollisionWorld } from './core/collision';
 import type { Rafts } from './raft';
 import type { Mob } from './core/mobs';
 import type { PlayerController } from './core/player';
+import type { Voice } from './voice';
 
 export interface NavalCtx {
   scene: THREE.Scene;
-  camera: THREE.Camera;
+  camera: THREE.PerspectiveCamera;
+  dom: HTMLElement;
   world: Chapter1World;
   collision: CollisionWorld;
   rafts: Rafts;
   player: PlayerController;
-  allies: Mob[];
+  character: () => Character | null;
+  allies: Mob[]; // [0] = Chen (monk), [1] = Roland (knight)
+  voice: Voice;
   /** Raise a raider at a point (its height comes from world.heightAt, decks included). */
   spawn(name: string, at: THREE.Vector3, o?: { hp?: number; dm?: number; aggro?: number; boss?: boolean }): Mob;
   say(id: string): void;
   card(title: string, sub: string): void;
   sfx(name: string, gain?: number): void;
+  spark(at: THREE.Vector3, col: number): void;
   heal(frac: number): void;
   /** The haze and the sky (look.ts) when the photographed sky is up; else null (the plain fog fallback). */
   look: { setMist(k: number): void } | null;
-  /** Ashore: the dock fight begins (main.ts startSection(0)). */
+  /** Ashore: the dock fight begins (campaign.ts startSection(0)). */
   onLanded(): void;
   /** The wave line on the HUD. */
   hud(text: string): void;
@@ -46,25 +59,48 @@ export interface NavalCtx {
 }
 
 type Phase = 'idle' | 'sea' | 'return' | 'shore';
-interface Raider { ship: Ship; crew: Mob[]; spawned: boolean; sighted: boolean; crewSize: number; captain: boolean; course: THREE.Vector3 }
-interface Hostage { ship: Ship; captors: Mob[]; spawned: boolean; freed: boolean; dock: boolean; fisher: THREE.Object3D | null; home: THREE.Vector3; at: THREE.Vector3 }
+type RaidState = 'boat' | 'swim' | 'peek' | 'aim' | 'climb' | 'deckFight' | 'torchEscape';
+
+interface Raider {
+  index: number;
+  ship: Ship;
+  crew: Mob[];
+  spawned: boolean;
+  sighted: boolean;
+  peeked: boolean;
+  crewSize: number;
+  captain: boolean;
+  course: THREE.Vector3;
+}
+interface Hostage {
+  ship: Ship;
+  captors: Mob[];
+  spawned: boolean;
+  freed: boolean;
+  dock: boolean;
+  fisher: THREE.Object3D | null;
+  home: THREE.Vector3;
+  at: THREE.Vector3;
+}
 
 /** Where the mission's ships lie (z before COAST_DZ): the three raiders (start, where they heave to, crew, captain),
  *  the moored port ship, the fishermen's boats (x, z, yaw, at the dock). places.ts puts them on the map. */
 export const NAVAL_SPOTS = {
   raiders: [
-    [-104, -325, -86, -185, 6, false],
-    [-12, -365, -22, -205, 6, false],
-    [26, -440, 8, -232, 7, true],
+    [-98, -315, -86, -195, 5, false],
+    [-8, -365, -18, -220, 5, false],
+    [34, -435, 16, -245, 6, true],
   ] as [number, number, number, number, number, boolean][],
-  port: { x: -46.6, z: -92 },
-  hostages: [[-128, -178, 0.9, false], [34, -166, -0.6, false], [-6.5, -85, Math.PI / 2, true]] as [number, number, number, boolean][],
+  port: { x: -48.6, z: -92 },
+  hostages: [[-132, -182, 0.9, false], [42, -170, -0.6, false], [-6.5, -85, Math.PI / 2, true]] as [number, number, number, boolean][],
 };
 
-const SHORE_Z = -88 + COAST_DZ;   // the quay's front is at -71; beyond -88 the boat is out among the pier heads
+const SHORE_Z = -88 + COAST_DZ; // quay front is at -71; beyond -88 the boat is out among the pier heads
+const ease = (t: number) => t * t * (3 - 2 * t);
 
 export class Naval {
   phase: Phase = 'idle';
+  raidState: RaidState = 'boat';
   readonly raiders: Raider[] = [];
   readonly hostages: Hostage[] = [];
   readonly port: Ship;
@@ -74,212 +110,1049 @@ export class Naval {
   aboard: Ship | null = null;
   /** The tenma's index in rafts. */
   readonly boat: number;
-  mist = 1;
+  /** Reusable aim-and-throw projectile system (harpoon now, bow/arrows later). */
+  readonly aim: AimThrow;
+  mist = 1.15;
+
   private t = 0;
   private told = new Set<string>();
   private fogFar0 = 620;
   private boatTied: Ship | null = null;
-  private _v = new THREE.Vector3(); private _w = new THREE.Vector3();
+  private activeRaider: Raider | null = null;
+  private holdBoatPos = new THREE.Vector3();
+  private holdBoatYaw = 0;
+  private holdBoatActive = false;
+
+  // Cutscene timers & endpoints
+  private cutT = 0;
+  private climbPts: { water: THREE.Vector3; rail: THREE.Vector3; deck: THREE.Vector3; side: number; localZ: number } | null = null;
+  private fightClearT = -1;
+
+  // Roland's coordinated below-deck hull raid
+  private rolandPhase: 'idle' | 'climbing' | 'toHatch' | 'inHold' | 'emerging' = 'idle';
+  private rolandT = 0;
+  private hullSparkT = 0;
+  private hullMidSpoken = false;
+
+  // Torch & overboard escape state
+  private escapeStart = new THREE.Vector3();
+  private escapeRail = new THREE.Vector3();
+  private escapeSplash = new THREE.Vector3();
+  private escapeLit = false;
+  private escapeSplashed = false;
+
+  // Swim ripple timer & Roland swim offset
+  private rippleT = 0;
+
+  // Chen's silver carp omen swimming beside the tenma during Leg 1 dialogue
+  private fishGroup: THREE.Group;
+  private fishTail: THREE.Object3D;
+  private fishT = -1;
+
+  private _v = new THREE.Vector3();
+  private _w = new THREE.Vector3();
+  private _c = new THREE.Vector3();
+  private _l = new THREE.Vector3();
   private sea: { wash: GainNode; bellT: number } | null = null;
+  private onKey = (e: KeyboardEvent) => {
+    if (e.repeat) return;
+    if ((this.raidState === 'peek' || this.raidState === 'torchEscape') && (e.code === 'Escape' || e.code === 'Space' || e.code === 'Enter')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (this.raidState === 'peek') this.startHarpoonAim();
+      else if (this.raidState === 'torchEscape') this.finishTorchEscape();
+    }
+  };
 
   constructor(private c: NavalCtx) {
     const { world } = c, ocean = world.ocean, wake = world.wake;
     this.boat = c.rafts.list.findIndex((r) => r.kind === 'tenma');
-    // the three ships, coming in out of the south in a loose line; they heave to off the harbour mouth to wait for
-    // the fog to lift (none of them reaches the shore: the player can't lose them, only find them)
-    const L = NAVAL_SPOTS.raiders;   // start x, z, then where they wait x, z, crew, captain
-    for (const [x, z, wx, wz, n, cap] of L) {
-      const ship = new Ship({ kind: 'wako', at: new THREE.Vector3(x, 0, z + COAST_DZ), yaw: Math.atan2(wx - x, wz - z), ocean, wake, name: cap ? 'The captain’s ship' : 'Wakō ship' });
+    this.aim = new AimThrow(c.scene, c.dom, (n, g) => c.sfx(n, g));
+
+    // Three wakō warships heaving to in the pre-dawn mist off Otsu-no-ura
+    const L = NAVAL_SPOTS.raiders;
+    L.forEach(([x, z, wx, wz, n, cap], idx) => {
+      const ship = new Ship({
+        kind: 'wako',
+        at: new THREE.Vector3(x, 0, z + COAST_DZ),
+        yaw: Math.atan2(wx - x, wz - z),
+        ocean,
+        wake,
+        name: cap ? 'The Captain’s Flagship' : idx === 0 ? 'Vanguard Wakō Ship' : 'Watch Wakō Ship',
+      });
       const course = new THREE.Vector3(wx, 0, wz + COAST_DZ);
-      ship.course = course; ship.targetSpeed = 1.15;
-      c.scene.add(ship.group); c.collision.addMover(ship.mover); world.decks.push((px, pz) => ship.deckAt(px, pz));
-      this.raiders.push({ ship, crew: [], spawned: false, sighted: false, crewSize: n, captain: cap, course });
-    }
-    // the ship already in: moored at the west pier with a gangplank to it, bow to the sea
-    this.port = new Ship({ kind: 'wako', at: new THREE.Vector3(NAVAL_SPOTS.port.x, 0, NAVAL_SPOTS.port.z + COAST_DZ), yaw: Math.PI, ocean, wake, name: 'The moored ship', gangplank: { side: -1, z: 1.0, len: 2.6, drop: 0.32 } });
+      ship.course = course;
+      ship.targetSpeed = 1.05;
+      c.scene.add(ship.group);
+      c.collision.addMover(ship.mover);
+      world.decks.push((px, pz) => ship.deckAt(px, pz));
+      this.raiders.push({ index: idx, ship, crew: [], spawned: false, sighted: false, peeked: false, crewSize: n, captain: cap, course });
+    });
+
+    // Moored ship at the west pier
+    this.port = new Ship({
+      kind: 'wako',
+      at: new THREE.Vector3(NAVAL_SPOTS.port.x, 0, NAVAL_SPOTS.port.z + COAST_DZ),
+      yaw: Math.PI,
+      ocean,
+      wake,
+      name: 'The Moored Ship',
+      gangplank: { side: -1, z: 1.0, len: 2.8, drop: 0.35 },
+    });
     this.port.state = 'moored';
-    c.scene.add(this.port.group); c.collision.addMover(this.port.mover); world.decks.push((px, pz) => this.port.deckAt(px, pz));
-    // the fishermen's boats the raiders hold: two anchored out in the fog, one tied up off the beach by the quay
+    c.scene.add(this.port.group);
+    c.collision.addMover(this.port.mover);
+    world.decks.push((px, pz) => this.port.deckAt(px, pz));
+
+    // Held fishing boats (side objective)
     const HB = NAVAL_SPOTS.hostages;
     for (const [x, z, yaw, dock] of HB) {
       const ship = new Ship({ kind: 'kobune', at: new THREE.Vector3(x, 0, z + COAST_DZ), yaw, ocean, wake, name: 'Fishing boat' });
       ship.state = dock ? 'moored' : 'heave';
-      c.scene.add(ship.group); c.collision.addMover(ship.mover); world.decks.push((px, pz) => ship.deckAt(px, pz));
-      const h: Hostage = { ship, captors: [], spawned: false, freed: false, dock, fisher: null, home: new THREE.Vector3(dock ? -6.5 : x * 0.2 - 4, 0, -96 + COAST_DZ + (x < 0 ? -4 : 4)), at: ship.pos.clone() };
+      c.scene.add(ship.group);
+      c.collision.addMover(ship.mover);
+      world.decks.push((px, pz) => ship.deckAt(px, pz));
+      const h: Hostage = {
+        ship, captors: [], spawned: false, freed: false, dock, fisher: null,
+        home: new THREE.Vector3(dock ? -6.5 : x * 0.2 - 4, 0, -96 + COAST_DZ + (x < 0 ? -4 : 4)),
+        at: ship.pos.clone(),
+      };
       this.hostages.push(h);
       void this.fisherman(h);
     }
-    // the boats steer round the ships
+
+    // Build Chen's shimmering silver carp (omen swimming beside the tenma during Leg 1 dialogue!)
+    this.fishGroup = new THREE.Group();
+    const silver = new THREE.MeshStandardNodeMaterial({ color: 0xdce8f4, emissive: new THREE.Color(0x6c92b8), emissiveIntensity: 0.45, roughness: 0.22, metalness: 0.85 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8).scale(0.55, 0.78, 2.3), silver);
+    const tailPivot = new THREE.Group();
+    tailPivot.position.z = -0.34;
+    const tailFin = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.24, 4).rotateX(Math.PI / 2).scale(0.25, 1.1, 1), silver);
+    tailFin.position.z = -0.1;
+    tailPivot.add(tailFin);
+    const dorsal = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.1, 0.22), silver);
+    dorsal.position.set(0, 0.12, -0.02);
+    this.fishGroup.add(body, tailPivot, dorsal);
+    this.fishGroup.visible = false;
+    this.fishTail = tailPivot;
+    c.scene.add(this.fishGroup);
+
+    // Trigger the silver carp swimming beside the boat right when Chen speaks his omen line!
+    const prevLineStart = c.voice.onLineStart;
+    c.voice.onLineStart = (id) => {
+      prevLineStart?.(id);
+      if (id === 'c-voy1-fish' && this.phase === 'sea') this.fishT = 0;
+    };
+
     c.rafts.obstacles = () => [...this.raiders.flatMap((r) => r.ship.circles()), ...this.port.circles(), ...this.hostages.flatMap((h) => h.ship.circles())];
-    c.rafts.sea = world.ocean; c.rafts.seaZ = -70 + COAST_DZ; c.rafts.wake = world.wake;
+    c.rafts.sea = world.ocean;
+    c.rafts.seaZ = -70 + COAST_DZ;
+    c.rafts.wake = world.wake;
     c.rafts.onStroke = (_r, k) => this.stroke(k);
-    // the fires out at sea glow dully through the mist, sharpening as you close
-    world.fireSeen = (p) => 0.12 + 0.88 * mistTransmit(c.camera.position, p, this.mist);
+    world.fireSeen = (p) => 0.14 + 0.86 * mistTransmit(c.camera.position, p, this.mist);
     if (c.scene.fog instanceof THREE.Fog) this.fogFar0 = c.scene.fog.far;
+
+    addEventListener('keydown', this.onKey, true);
   }
+
+  /** True when a naval cutscene or harpoon aim session owns the camera & player controls. */
+  get busy(): boolean {
+    return this.raidState === 'peek' || this.raidState === 'aim' || this.raidState === 'climb' || this.raidState === 'torchEscape';
+  }
+
+  /** True when Haru is fighting aboard a wakō warship deck (elevates camera to high tactical angle). */
+  get onWarshipDeck(): boolean {
+    return this.aboard !== null && this.aboard.kind === 'wako';
+  }
+
+  /**
+   * Clandestine pre-dawn hour override while at sea: deep pre-dawn twilight (4.92 h) during the raid,
+   * warming gradually toward dawn (6.2 h) on the row back to Otsu-no-ura, then handing back to Climate ashore.
+   */
+  get preDawnHour(): number | null {
+    if (this.phase === 'sea') return 4.92;
+    if (this.phase === 'return') {
+      const z = this.c.player.object.position.z;
+      const k = THREE.MathUtils.smoothstep(z, -240 + COAST_DZ, -85 + COAST_DZ);
+      return THREE.MathUtils.lerp(4.98, 6.25, k);
+    }
+    return null;
+  }
+
+  private get chen(): Mob | undefined { return this.c.allies[0]; }
+  private get roland(): Mob | undefined { return this.c.allies[1]; }
 
   private async fisherman(h: Hostage) {
     try {
       const f = await loadGLB('/games/era-clash/3d/assets/characters/fisherman.glb');
       const node = cloneSkinned(f.scene);
-      const box = new THREE.Box3().setFromObject(f.scene); node.scale.setScalar(1.62 / Math.max(0.3, box.max.y - box.min.y));
+      const box = new THREE.Box3().setFromObject(f.scene);
+      node.scale.setScalar(1.62 / Math.max(0.3, box.max.y - box.min.y));
       node.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
-      // bound to the mast: he stands with his back to it, a turn of rope round him
       const sp = h.ship.mastFoot;
-      node.position.set(sp.x, sp.y, sp.z - 0.25); node.rotation.y = Math.PI;
+      node.position.set(sp.x, sp.y, sp.z - 0.25);
+      node.rotation.y = Math.PI;
       const rope = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.03, 5, 14).rotateX(Math.PI / 2), new THREE.MeshStandardNodeMaterial({ color: 0x8a7552, roughness: 1 }));
-      rope.position.set(sp.x, sp.y + 1.0, sp.z - 0.2); rope.name = 'rope';
+      rope.position.set(sp.x, sp.y + 1.0, sp.z - 0.2);
+      rope.name = 'rope';
       h.ship.group.add(node, rope);
-      const mixer = new THREE.AnimationMixer(node); const idle = f.animations.find((a) => a.name === 'idle'); if (idle) mixer.clipAction(idle).play();
+      const mixer = new THREE.AnimationMixer(node);
+      const idle = f.animations.find((a) => a.name === 'idle');
+      if (idle) mixer.clipAction(idle).play();
       node.userData.mixer = mixer;
       h.fisher = node;
     } catch (e) { console.warn('[eraclash3d] fisherman', e); }
   }
 
-  // ── The start: the trio in the boat off the pier heads, the fog on the water ─────────────────────────────
+  // ── The start: pre-dawn mist on the water, trio in the tenma boat ──────────────────────────────────────
   begin() {
     if (this.boat < 0) return;
     this.phase = 'sea';
+    this.raidState = 'boat';
     const { rafts, player } = this.c;
-    rafts.riding = this.boat; player.carrier = (want, dt) => rafts.drive(want, dt);
+    rafts.riding = this.boat;
+    player.carrier = (want, dt) => rafts.drive(want, dt);
     const r = rafts.list[this.boat];
     player.teleport(rafts.drive(new THREE.Vector3(), 0), r.yaw);
     player.camYaw = r.yaw + Math.PI;
     this.seatAllies();
-    this.c.hud('THE BAY · THREE SHIPS IN THE FOG');
-    window.setTimeout(() => { this.c.say('n-sea-open'); this.c.say('h-sea-open'); }, 3000);
+    this.c.hud('PRE-DAWN BAY · THREE WAKŌ SHIPS IN THE FOG');
+    // Opening brief + Leg 1 character-building voyage dialogue as the player rows into the fog
+    window.setTimeout(() => {
+      if (this.phase !== 'sea') return;
+      this.c.say('n-sea-open');
+      this.c.say('h-sea-open');
+      this.queueVoyageLeg(1);
+    }, 2400);
+  }
+
+  private queueVoyageLeg(leg: 1 | 2 | 3 | 4) {
+    const key = `voy${leg}`;
+    if (this.told.has(key)) return;
+    this.told.add(key);
+    const seq: Record<1 | 2 | 3 | 4, string[]> = {
+      1: ['h-voy1-sayo', 'r-voy1-tease', 'h-voy1-oath', 'r-voy1-love', 'c-voy1-fish'],
+      2: ['r-voy2-thrill', 'h-voy2-stealth', 'c-voy2-humor'],
+      3: ['h-voy3-bond', 'r-voy3-honor', 'c-voy3-tea'],
+      4: ['c-voy4-past1', 'c-voy4-past2', 'r-voy4-quiet', 'c-voy4-fate'],
+    };
+    for (const id of seq[leg]) this.c.say(id);
   }
 
   private seatAllies() {
     const seats = this.c.rafts.seats(this.boat);
-    this.c.allies.forEach((a, i) => { a.scripted = true; a.pose('idle'); const s = seats[i % seats.length]; if (s) a.object.position.copy(s); });
+    this.c.allies.forEach((a, i) => {
+      a.scripted = true;
+      a.deckClamp = null;
+      a.object.visible = true;
+      a.object.rotation.x = 0;
+      a.pose('idle');
+      const s = seats[i % seats.length];
+      if (s) a.object.position.copy(s);
+    });
   }
+
   private unseat(at: THREE.Vector3, spots?: THREE.Vector3[]) {
     this.c.allies.forEach((a, i) => {
       a.scripted = false;
+      a.deckClamp = null;
+      a.object.visible = true;
+      a.object.rotation.x = 0;
       const p = spots?.[i] ?? at.clone().add(new THREE.Vector3(i ? 1.4 : -1.4, 0, -1.2));
       a.object.position.copy(p);
       (a as unknown as { home?: THREE.Vector3 }).home?.copy(p);
     });
   }
-  private get seated() { return this.c.allies.some((a) => a.scripted); }
 
-  /** What G does here (and the hint shown for it), or null. */
-  /** What G does here now (interact.ts offers it). */
+  private resetHeroRigTransform() {
+    const ch = this.c.character();
+    if (!ch) return;
+    ch.root.position.set(0, 0, 0);
+    ch.root.rotation.set(0, 0, 0);
+    ch.root.scale.set(1, 1, 1);
+  }
+
+  private nearestUnburntRaider(from: THREE.Vector3): Raider | null {
+    let best: Raider | null = null;
+    let bd = Infinity;
+    for (const r of this.raiders) {
+      if (r.ship.state === 'burning' || r.ship.state === 'sinking' || r.ship.state === 'sunk') continue;
+      const d = r.ship.sideDistance(from);
+      if (d < bd) { bd = d; best = r; }
+    }
+    return best;
+  }
+
+  /** What G / RB offers right now (core/interact.ts). */
   action(): { label: string; act: () => void } | null {
+    if (this.busy) return null;
     const { rafts, player } = this.c, p = player.object.position;
     const riding = rafts.riding === this.boat;
-    // in the boat, alongside a ship or a held fishing boat: board her
-    if (riding) {
+
+    if (riding && this.raidState === 'boat') {
       const bp = rafts.list[this.boat].pos;
-      for (const r of this.raiders) if (r.ship.state !== 'sunk' && r.ship.state !== 'sinking' && r.ship.sideDistance(bp) < 3.4)
-        return { label: r.ship.state === 'burning' ? 'She is burning — row clear' : 'Board her', act: () => { if (r.ship.state !== 'burning') this.board(r.ship, true); } };
-      for (const h of this.hostages) if (!h.dock && h.ship.state !== 'sunk' && h.ship.sideDistance(bp) < 2.6)
-        return { label: h.freed ? 'Their boat is free' : 'Board the fishing boat', act: () => { if (!h.freed) this.board(h.ship, false); } };
+      // Clandestine swim drop-off: close enough in the mist to swim in silently while Chen holds the skiff!
+      const nearR = this.nearestUnburntRaider(bp);
+      if (nearR && nearR.ship.sideDistance(bp) < 36) {
+        return {
+          label: `Slip into the water — swim to ${nearR.ship.name}`,
+          act: () => this.beginSwimApproach(nearR),
+        };
+      }
+      // Fishing boat rescue
+      for (const h of this.hostages) {
+        if (!h.dock && h.ship.state !== 'sunk' && h.ship.sideDistance(bp) < 4.5) {
+          return {
+            label: h.freed ? 'Their boat is free' : 'Board the fishing boat',
+            act: () => { if (!h.freed) this.boardHostageBoat(h); },
+          };
+        }
+      }
       return null;
     }
+
+    // Swimming in the dark sea toward the wakō ship: ready harpoon (if near hull) or climb back into Chen's boat
+    if (this.raidState === 'swim') {
+      const r = this.activeRaider ?? this.nearestUnburntRaider(p);
+      if (r && r.ship.sideDistance(p) < 16.5) {
+        return {
+          label: 'Aim grappling harpoon at the rail',
+          act: () => { this.activeRaider = r; this.startHarpoonAim(); },
+        };
+      }
+      const bp = rafts.list[this.boat]?.pos;
+      if (bp && Math.hypot(bp.x - p.x, bp.z - p.z) < 6.5) {
+        return { label: 'Climb back into Chen’s boat', act: () => this.returnToBoat() };
+      }
+      return null;
+    }
+
+    // On a fishing boat (side task) or burning ship
     if (this.aboard) {
       const s = this.aboard;
-      const raider = this.raiders.find((r) => r.ship === s), hostage = this.hostages.find((h) => h.ship === s);
-      // fire her (a wakō ship with her crew down)
-      if (raider && s.state !== 'burning' && s.state !== 'sinking' && raider.spawned && raider.crew.every((m) => !m.alive)
-        && p.distanceTo(s.world(s.mastFoot, this._v)) < 3.2) return { label: 'Set her alight', act: () => this.ignite(raider) };
-      // cut the fisherman free
-      if (hostage && !hostage.freed && hostage.captors.every((m) => !m.alive) && p.distanceTo(s.world(s.mastFoot, this._v)) < 2.8) return { label: 'Cut the fisherman free', act: () => this.free(hostage) };
-      // back down into the boat
+      const hostage = this.hostages.find((h) => h.ship === s);
+      if (hostage && !hostage.freed && hostage.captors.every((m) => !m.alive) && p.distanceTo(s.world(s.mastFoot, this._v)) < 3.2) {
+        return { label: 'Cut the fisherman free', act: () => this.free(hostage) };
+      }
       const bp = rafts.list[this.boat]?.pos;
-      if (bp && Math.hypot(bp.x - p.x, bp.z - p.z) < 5.5) return { label: s.state === 'burning' ? 'Back to the boat — she’s going up!' : 'Down into the boat', act: () => this.toBoat() };
+      if (bp && Math.hypot(bp.x - p.x, bp.z - p.z) < 6.5 && this.raidState !== 'deckFight') {
+        return { label: 'Down into the boat', act: () => this.returnToBoat() };
+      }
     }
-    // the moored ship at the west pier: fire her once her guards are down (from her deck)
+
+    // Shore phase: moored ship at the west pier + beach fisherman
     if (this.phase === 'shore' && this.port.state === 'moored' && this.portSpawned && this.portCrew.every((m) => !m.alive)
-      && p.distanceTo(this.port.world(this.port.mastFoot, this._v)) < 3.2) return { label: 'Set her alight', act: () => this.ignitePort() };
-    // the boat by the beach: cut its fisherman free from the beach or the quay
+      && p.distanceTo(this.port.world(this.port.mastFoot, this._v)) < 4.0) {
+      return { label: 'Set her alight', act: () => this.ignitePort() };
+    }
     const dockH = this.hostages.find((h) => h.dock);
     if (dockH && !dockH.freed && this.phase === 'shore' && dockH.spawned && dockH.captors.every((m) => !m.alive)
-      && p.distanceTo(dockH.ship.world(dockH.ship.mastFoot, this._v)) < 3.6) return { label: 'Cut the fisherman free', act: () => this.free(dockH) };
+      && p.distanceTo(dockH.ship.world(dockH.ship.mastFoot, this._v)) < 4.0) {
+      return { label: 'Cut the fisherman free', act: () => this.free(dockH) };
+    }
     return null;
   }
-  /** G: returns true if it did something here. */
+
   interact() { const a = this.action(); if (!a) return false; a.act(); return true; }
-  /** The hint for G here. */
   prompt() { const a = this.action(); return a ? `[G] ${a.label}` : null; }
 
-  private board(ship: Ship, withCompany: boolean) {
+  // ── Clandestine Stage 1: Slip into the water while Chen holds the tenma boat ───────────────────────────
+  private beginSwimApproach(r: Raider) {
+    const { rafts, player, world } = this.c;
+    this.ensureCrewSpawned(r);
+    this.activeRaider = r;
+    this.raidState = 'swim';
+    this.boatTied = null;
+    const boat = rafts.list[this.boat];
+    // Hold the tenma calmly in the fog where Chen watches for the escape
+    this.holdBoatPos.copy(boat.pos);
+    this.holdBoatYaw = Math.atan2(r.ship.pos.x - boat.pos.x, r.ship.pos.z - boat.pos.z);
+    this.holdBoatActive = true;
+
+    rafts.riding = -1;
+    player.carrier = null;
+    this.resetHeroRigTransform();
+
+    // Place Haru & Roland quietly in the water toward the ship
+    const toShip = r.ship.pos.clone().sub(boat.pos).setY(0).normalize();
+    const right = new THREE.Vector3(-toShip.z, 0, toShip.x);
+    const surf = world.ocean.heightAt(boat.pos.x, boat.pos.z);
+    const dropPos = boat.pos.clone().addScaledVector(toShip, 3.0).setY(surf - 1.15);
+    const yaw = Math.atan2(toShip.x, toShip.z);
+    player.teleport(dropPos, yaw);
+    player.swimming = true;
+
+    // Chen stays in the tenma at the stern oar
+    if (this.chen) {
+      this.chen.scripted = true;
+      this.chen.deckClamp = null;
+      this.chen.object.visible = true;
+      this.chen.object.rotation.x = 0;
+      this.chen.pose('idle');
+    }
+    // Roland slips into the water beside Haru
+    if (this.roland) {
+      this.roland.scripted = true;
+      this.roland.deckClamp = null;
+      this.roland.object.visible = true;
+      this.roland.object.position.copy(dropPos).addScaledVector(right, 1.9).setY(surf - 1.05);
+      this.roland.yaw = yaw;
+      this.roland.pose('walk');
+    }
+
+    world.wake.splash(dropPos.clone().setY(surf), 10, 1.8, 1.0, 0.45);
+    this.c.sfx('bodyfall', 0.35);
+    if (!this.told.has('swim-in')) {
+      this.told.add('swim-in');
+      this.c.say('c-hold-boat');
+      this.c.say('h-swim-in');
+    } else {
+      this.c.card(r.ship.name, 'Swim quietly to the dark hull');
+    }
+    this.c.hud(`SWIM TO ${r.ship.name.toUpperCase()} · CHEN HOLDS THE BOAT`);
+  }
+
+  // ── Clandestine Stage 2: Unique Pre-Boarding Peek Cutscene per Ship ────────────────────────────────────
+  private startPeekCutscene(r: Raider) {
+    this.ensureCrewSpawned(r);
+    r.peeked = true;
+    this.activeRaider = r;
+    this.raidState = 'peek';
+    this.cutT = 0;
+    this.c.player.cinematic = true;
+    this.c.player.enabled = false;
+    document.getElementById('bars')?.classList.add('on');
+
+    const titles = [
+      ['Vanguard Deck · Unaware', 'The crew drinks beneath the lanterns, blind to the mist'],
+      ['Watch Ship · Unaware', 'Raiders dice over plunder while fog curls over the rail'],
+      ['The Captain’s Flagship', 'The Sea-Captain musters his deck guard before dawn'],
+    ];
+    const [t, sub] = titles[r.index % titles.length];
+    this.c.card(t, sub);
+  }
+
+  private updatePeekCutscene(dt: number) {
+    const r = this.activeRaider;
+    if (!r) { this.startHarpoonAim(); return; }
+    this.cutT += dt;
+    const dur = 4.6;
+    const cam = this.c.camera;
+    const s = r.ship;
+    const p = this.c.player.object.position;
+    const surf = this.c.world.ocean.heightAt(p.x, p.z);
+    p.y = surf - 1.15;
+    this.updateSwimmingRoland(dt, p, Math.atan2(s.pos.x - p.x, s.pos.z - p.z), false);
+
+    if (this.cutT < 3.05) {
+      // Unique unaware-deck camera per ship showing the raiders tending to their business!
+      const k = ease(this.cutT / 3.05);
+      if (r.index === 0) {
+        // Ship 1: glide low over the sake barrels & drinking lantern-lit raiders amidships
+        s.world(this._v.set(THREE.MathUtils.lerp(-3.2, -1.8, k), 4.1, THREE.MathUtils.lerp(-2.5, 4.5, k)), this._c);
+        s.world(this._w.set(1.2, 2.7, 1.5), this._l);
+      } else if (r.index === 1) {
+        // Ship 2: sweep past the mast & rigging across raiders tending crates and sharpening blades
+        s.world(this._v.set(THREE.MathUtils.lerp(3.5, 1.6, k), 4.6, THREE.MathUtils.lerp(8.0, 0.2, k)), this._c);
+        s.world(this._w.set(-0.8, 2.7, 3.6), this._l);
+      } else {
+        // Ship 3: dramatic low crane up the flagship bow toward the Sea-Captain and his armored guard
+        s.world(this._v.set(THREE.MathUtils.lerp(-3.4, 2.6, k), THREE.MathUtils.lerp(3.8, 5.2, k), THREE.MathUtils.lerp(9.8, 6.2, k)), this._c);
+        s.world(this._w.set(0.2, 3.0, 4.2), this._l);
+      }
+      cam.position.copy(this._c);
+      cam.lookAt(this._l);
+      cam.fov = 38;
+      cam.updateProjectionMatrix();
+    } else {
+      // Cut down low to the dark pre-dawn sea below the hull: Haru & Roland treading water, harpoon ready!
+      const k = ease((this.cutT - 3.05) / (dur - 3.05));
+      const toShip = s.pos.clone().sub(p).setY(0).normalize();
+      const side = new THREE.Vector3(-toShip.z, 0, toShip.x);
+      this.c.player.yaw = Math.atan2(toShip.x, toShip.z);
+      this.c.player.object.rotation.y = this.c.player.yaw;
+      this._c.copy(p).addScaledVector(toShip, THREE.MathUtils.lerp(-3.2, -2.4, k)).addScaledVector(side, 1.35).setY(surf + 1.15);
+      this._l.copy(p).addScaledVector(toShip, 3.8).setY(surf + 2.3);
+      cam.position.copy(this._c);
+      cam.lookAt(this._l);
+      cam.fov = 36;
+      cam.updateProjectionMatrix();
+    }
+
+    if (this.cutT >= dur) this.startHarpoonAim();
+  }
+
+  // ── Clandestine Stage 3: Aim & Throw Short Grappling Harpoon from the Water ────────────────────────────
+  private startHarpoonAim() {
+    const r = this.activeRaider;
+    if (!r) { this.raidState = 'swim'; return; }
+    document.getElementById('bars')?.classList.remove('on');
+    this.raidState = 'aim';
+    const { player, world } = this.c;
+    player.cinematic = true;
+    player.enabled = false;
+
+    // Position Haru cleanly at a good throwing distance (~6.5 m off the hull side) so the rail towers above him
+    const p = player.object.position;
+    const toShip = r.ship.pos.clone().sub(p).setY(0).normalize();
+    const dSide = r.ship.sideDistance(p);
+    if (dSide > 9.5) {
+      p.addScaledVector(toShip, dSide - 7.5);
+    } else if (dSide < 3.5) {
+      p.addScaledVector(toShip, -(4.5 - dSide));
+    }
+    const surf = world.ocean.heightAt(p.x, p.z);
+    p.y = surf - 1.15;
+    const initYaw = Math.atan2(toShip.x, toShip.z);
+    player.yaw = initYaw;
+    player.object.rotation.y = initYaw;
+
+    // Build live world-space grapple rail targets on the facing side of the ship
+    const ship = r.ship;
+    const targets = (): AimTarget[] => ship.grappleLocal.map((g) => ({
+      id: g.id,
+      label: g.label,
+      radius: 1.55,
+      point: (out: THREE.Vector3) => ship.world(g.local, out),
+    }));
+
+    this.c.hud('AIM UP AT THE SHIP RAIL · HOLD & RELEASE TO THROW HARPOON');
+    this.aim.begin({
+      kind: 'harpoon',
+      origin: (out) => out.copy(player.object.position).add(new THREE.Vector3(0, 1.52, 0)),
+      camAnchor: (out) => out.copy(player.object.position).add(new THREE.Vector3(0, 1.58, 0)),
+      targets,
+      initialYaw: initYaw,
+      initialPitch: 0.34,
+      minSpeed: 13.5,
+      maxSpeed: 23.5,
+      gravity: 15.5,
+      waterY: surf,
+      prompt: 'Aim at a golden rail marker (Mouse / Arrows) · Hold & Release Left-Click / Space / G to launch harpoon · Right-Click to swim',
+      onYawChange: (y) => { player.yaw = y; player.object.rotation.y = y; },
+      onHit: (_target, hitPos) => {
+        this.c.spark(hitPos, 0xffd27a);
+        this.startHullClimb(r, hitPos);
+      },
+      onMiss: (splashPos) => {
+        world.wake.splash(splashPos, 10, 2.0, 1.2, 0.4);
+        this.c.sfx('bodyfall', 0.3);
+      },
+      onCancel: () => {
+        this.raidState = 'swim';
+        player.cinematic = false;
+        player.enabled = true;
+        this.c.hud(`SWIM TO ${r.ship.name.toUpperCase()} · [G] READY HARPOON`);
+      },
+    });
+  }
+
+  // ── Clandestine Stage 4: Scaling the Ship Hull & Pull-Up Cutscene ──────────────────────────────────────
+  private startHullClimb(r: Raider, hitPos: THREE.Vector3) {
+    this.activeRaider = r;
+    this.raidState = 'climb';
+    this.cutT = 0;
+    this.climbPts = r.ship.climbPoints(hitPos);
+    this.c.player.cinematic = true;
+    this.c.player.enabled = false;
+    this.c.player.swimming = false;
+    this.resetHeroRigTransform();
+    document.getElementById('bars')?.classList.add('on');
+
+    const ch = this.c.character();
+    if (ch) {
+      // Trigger parkour climb/pullup clip if streamed in Stage 2; procedural climb pitch supplements cleanly either way
+      ch.act('climb', 1.15);
+    }
+    this.c.sfx('jump', 0.75);
+    this.c.hud(`SCALING ${r.ship.name.toUpperCase()}`);
+  }
+
+  private updateHullClimb(dt: number) {
+    const r = this.activeRaider, pts = this.climbPts;
+    if (!r || !pts) { this.beginDeckFight(); return; }
+    this.cutT += dt;
+    const dur = 2.35;
+    const ship = r.ship;
+    // Re-evaluate live world points as the ship heaves gently on the swell
+    const u = (pts.localZ + ship.hull.len / 2) / ship.hull.len;
+    const st = { hw: ship.hull.beam * 0.47, sheer: ship.hull.depth - ship.hull.draft + 0.5 };
+    const waterPt = ship.world(new THREE.Vector3(pts.side * (st.hw + 0.85), -0.75, pts.localZ), new THREE.Vector3());
+    const railPt = ship.world(new THREE.Vector3(pts.side * (st.hw * 0.96), st.sheer + 0.35, pts.localZ), new THREE.Vector3());
+    const deckPt = ship.world(new THREE.Vector3(pts.side * (st.hw * 0.62), st.sheer - 0.55, pts.localZ), new THREE.Vector3());
+    void u;
+    const realDeck = ship.deckAt(deckPt.x, deckPt.z);
+    if (Number.isFinite(realDeck)) deckPt.y = realDeck + 0.04;
+
+    const p = this.c.player.object.position;
+    const ch = this.c.character();
+    const inward = deckPt.clone().sub(waterPt).setY(0).normalize();
+    const side = new THREE.Vector3(-inward.z, 0, inward.x);
+    const faceYaw = Math.atan2(inward.x, inward.z);
+    this.c.player.yaw = faceYaw;
+    this.c.player.object.rotation.y = faceYaw;
+
+    // Keep grapple rope taut from water line up to the embedded rail hook
+    this.aim.setPinnedRope(waterPt.clone().setY(waterPt.y + 0.3), railPt, 0.04);
+
+    if (this.cutT < 1.55) {
+      // Climbing hand-over-hand up the dark wet hull planking
+      const k = ease(this.cutT / 1.55);
+      p.lerpVectors(waterPt, railPt, k);
+      p.y -= 0.72 * (1 - k * 0.45);
+      if (ch) {
+        ch.root.rotation.x = 0.24 + Math.sin(this.cutT * 11) * 0.06;
+        ch.root.rotation.z = Math.sin(this.cutT * 9.5) * 0.07;
+      }
+      if (this.cutT > 1.35 && ch && (!ch.acting || ch.acting.name === 'climb')) {
+        ch.act('vault', 1.25);
+        this.c.sfx('jump', 0.55);
+      }
+      // Heroic low-angle camera looking up the hull side as Haru climbs
+      this._c.copy(waterPt).addScaledVector(inward, -4.4).addScaledVector(side, 2.3).setY(waterPt.y + 1.5 + k * 2.2);
+      this._l.copy(p).add(new THREE.Vector3(0, 1.15, 0));
+    } else {
+      // Vaulting over the wooden gunwale onto the deck!
+      const k = ease((this.cutT - 1.55) / (dur - 1.55));
+      p.lerpVectors(railPt, deckPt, k);
+      p.y += Math.sin(k * Math.PI) * 0.85;
+      if (ch) {
+        ch.root.rotation.x = (1 - k) * 0.28;
+        ch.root.rotation.z = 0;
+      }
+      // Camera rises seamlessly up into the elevated tactical deck combat angle!
+      this._c.copy(deckPt).addScaledVector(inward, -6.2).addScaledVector(side, 1.8 * (1 - k)).setY(deckPt.y + 3.6 + k * 1.4);
+      this._l.copy(deckPt).addScaledVector(inward, 3.0).setY(deckPt.y + 1.25);
+    }
+
+    // Roland follows right behind on the lower hull / water
+    if (this.roland) {
+      const rk = ease(Math.max(0, (this.cutT - 0.65) / 1.7));
+      this.roland.object.visible = true;
+      this.roland.object.position.lerpVectors(waterPt.clone().addScaledVector(side, 1.15), railPt.clone().addScaledVector(side, 0.85).setY(railPt.y - 0.8), rk);
+      this.roland.yaw = faceYaw;
+      this.roland.object.rotation.y = faceYaw;
+      this.roland.object.rotation.x = 0.2 * rk;
+    }
+
+    const cam = this.c.camera;
+    cam.position.copy(this._c);
+    cam.lookAt(this._l);
+    cam.fov = 44;
+    cam.updateProjectionMatrix();
+
+    if (this.cutT >= dur) this.beginDeckFight();
+  }
+
+  // ── Clandestine Stage 5: Deck Melee + Roland Vaults Into the Lower Hull ───────────────────────────────
+  private beginDeckFight() {
+    const r = this.activeRaider;
+    document.getElementById('bars')?.classList.remove('on');
+    this.aim.setPinnedRope(null, null);
+    this.resetHeroRigTransform();
+
+    if (!r) { this.raidState = 'boat'; return; }
+    this.raidState = 'deckFight';
+    this.fightClearT = -1;
+    this.rolandPhase = 'climbing';
+    this.rolandT = 0;
+    this.hullSparkT = 0;
+    this.hullMidSpoken = false;
+
+    const { player } = this.c;
+    const deckSpot = this.climbPts ? r.ship.railPoint(this.climbPts.deck) : r.ship.railPoint(player.object.position);
+    const inwardYaw = Math.atan2(r.ship.pos.x - deckSpot.x, r.ship.pos.z - deckSpot.z);
+    player.cinematic = false;
+    player.enabled = true;
+    player.swimming = false;
+    player.teleport(deckSpot, inwardYaw);
+    player.deckCam = 1; // Elevated tactical deck-combat camera!
+    this.aboard = r.ship;
+
+    // Wake the startled deck crew (strictly clamped to this wide deck — never walking off into air!)
+    for (const m of r.crew) {
+      if (!m.alive) continue;
+      m.unaware = false;
+      m.deckClamp = (pos) => r.ship.clampToDeck(pos);
+      (m as unknown as { home?: THREE.Vector3 }).home?.copy(m.object.position);
+    }
+
+    this.c.sfx('land', 0.8);
+    this.c.say('h-board');
+    this.c.card(r.ship.name, 'Clear the deck — Roland takes the lower hold!');
+    this.c.hud(`${r.ship.name.toUpperCase()} · CLEAR THE DECK`);
+  }
+
+  private updateRolandHullRaid(dt: number, r: Raider) {
+    const roland = this.roland;
+    if (!roland) return;
+    this.rolandT += dt;
+    const ship = r.ship;
+    const hatchW = ship.world(ship.hatchLocal, new THREE.Vector3());
+
+    if (this.rolandPhase === 'climbing') {
+      // Moments after Haru lands, Roland finishes hauling over the rail onto the deck!
+      const railPos = this.climbPts ? ship.railPoint(this.climbPts.deck) : ship.world(new THREE.Vector3(2.5, 2.4, 0), new THREE.Vector3());
+      const k = Math.min(1, this.rolandT / 1.5);
+      roland.scripted = true;
+      roland.object.visible = true;
+      roland.object.position.copy(railPos).setY(railPos.y - (1 - k) * 1.4);
+      roland.yaw = Math.atan2(hatchW.x - railPos.x, hatchW.z - railPos.z);
+      roland.object.rotation.y = roland.yaw;
+      roland.object.rotation.x = (1 - k) * 0.25;
+      if (k >= 1) {
+        roland.object.rotation.x = 0;
+        roland.pose('run');
+        this.rolandPhase = 'toHatch';
+        this.rolandT = 0;
+        this.c.say('r-hull-charge');
+      }
+      return;
+    }
+
+    if (this.rolandPhase === 'toHatch') {
+      // Roland sprints across the deck and dives through the glowing open cargo hatch into the lower hull!
+      const p = roland.object.position;
+      const toH = hatchW.clone().sub(p).setY(0);
+      const d = toH.length();
+      if (d > 0.65 && this.rolandT < 3.2) {
+        toH.normalize();
+        p.addScaledVector(toH, Math.min(d, 5.2 * dt));
+        ship.clampToDeck(p, 0.55);
+        roland.yaw = Math.atan2(toH.x, toH.z);
+        roland.object.rotation.y = roland.yaw;
+      } else {
+        // Drops down the ladder into the glowing hold!
+        this.c.sfx('jump', 0.6);
+        this.c.spark(hatchW.clone().setY(hatchW.y + 0.5), 0xffb86a);
+        roland.object.visible = false;
+        this.rolandPhase = 'inHold';
+        this.rolandT = 0;
+        this.hullSparkT = 1.4;
+      }
+      return;
+    }
+
+    if (this.rolandPhase === 'inHold') {
+      // Muffled combat clashes & sparks rising from the open hatch while Roland clears the raiders inside the hull!
+      roland.object.visible = false;
+      roland.object.position.copy(hatchW).setY(hatchW.y - 2.0);
+      this.hullSparkT -= dt;
+      if (this.hullSparkT <= 0) {
+        this.hullSparkT = 2.2 + Math.random() * 1.4;
+        this.c.spark(hatchW.clone().setY(hatchW.y + 0.35), 0xffcf78);
+        this.c.sfx(Math.random() < 0.5 ? 'parry' : 'hitHard', 0.42);
+      }
+      if (!this.hullMidSpoken && this.rolandT > 5.5) {
+        this.hullMidSpoken = true;
+        this.c.say('r-hull-mid');
+      }
+    }
+  }
+
+  // ── Clandestine Stage 6: Automatic Torching Cutscene & Twin Overboard Leap Back into Chen's Boat ──────
+  private startTorchEscape(r: Raider) {
+    this.activeRaider = r;
+    this.raidState = 'torchEscape';
+    this.cutT = 0;
+    this.escapeLit = false;
+    this.escapeSplashed = false;
+    this.rolandPhase = 'emerging';
+    this.c.player.cinematic = true;
+    this.c.player.enabled = false;
+    this.c.player.deckCam = 0;
+    this.resetHeroRigTransform();
+    document.getElementById('bars')?.classList.add('on');
+
+    const mastW = r.ship.world(r.ship.mastFoot, new THREE.Vector3());
+    this.escapeStart.copy(this.c.player.object.position);
+    // Pick rail facing Chen's waiting boat
+    const boatP = this.c.rafts.list[this.boat]?.pos ?? this.holdBoatPos;
+    const toBoat = boatP.clone().sub(r.ship.pos).setY(0).normalize();
+    this.escapeRail.copy(r.ship.railPoint(boatP));
+    const surf = this.c.world.ocean.heightAt(boatP.x, boatP.z);
+    this.escapeSplash.copy(this.escapeRail).addScaledVector(toBoat, 5.5).setY(surf - 0.8);
+    // Bring Chen's skiff right into the splash recovery zone so they haul right back aboard!
+    this.holdBoatPos.copy(this.escapeSplash).addScaledVector(toBoat, 4.5);
+    this.holdBoatYaw = Math.atan2(toBoat.x, toBoat.z);
+
+    this.c.say('r-hull-clear');
+    void mastW;
+    this.c.hud(`${r.ship.name.toUpperCase()} · TORCHING & ESCAPE!`);
+  }
+
+  private updateTorchEscape(dt: number) {
+    const r = this.activeRaider;
+    if (!r) { this.finishTorchEscape(); return; }
+    this.cutT += dt;
+    const dur = 5.4;
+    const ship = r.ship;
+    const p = this.c.player.object.position;
+    const ch = this.c.character();
+    const cam = this.c.camera;
+    const mastW = ship.world(ship.mastFoot, new THREE.Vector3());
+    const hatchW = ship.world(ship.hatchLocal, new THREE.Vector3());
+    const boatP = this.c.rafts.list[this.boat]?.pos ?? this.holdBoatPos;
+    const toBoat = boatP.clone().sub(ship.pos).setY(0).normalize();
+    const side = new THREE.Vector3(-toBoat.z, 0, toBoat.x);
+    const railW = ship.railPoint(boatP);
+    const surf = this.c.world.ocean.heightAt(boatP.x, boatP.z);
+    const splashW = railW.clone().addScaledVector(toBoat, 5.2).setY(surf - 0.9);
+
+    if (this.cutT < 1.55) {
+      // Phase A: Haru rushes to the mast and sets the ship ablaze; Roland climbs out of the smoking cargo hatch!
+      const k = ease(this.cutT / 1.55);
+      p.lerpVectors(this.escapeStart, mastW, Math.min(1, k * 1.35));
+      const fy = Math.atan2(mastW.x - this.escapeStart.x, mastW.z - this.escapeStart.z);
+      this.c.player.yaw = fy;
+      this.c.player.object.rotation.y = fy;
+
+      if (this.roland) {
+        this.roland.scripted = true;
+        this.roland.object.visible = true;
+        this.roland.object.position.copy(hatchW).setY(hatchW.y - (1 - k) * 1.4);
+        this.roland.yaw = Math.atan2(railW.x - hatchW.x, railW.z - hatchW.z);
+        this.roland.object.rotation.y = this.roland.yaw;
+        this.roland.pose('idle');
+      }
+
+      if (!this.escapeLit && this.cutT >= 0.85) {
+        this.escapeLit = true;
+        ch?.act('blade_1', 1.2);
+        this.igniteRaiderShip(r);
+        this.c.spark(mastW.clone().setY(mastW.y + 1.0), 0xff8a30);
+      }
+
+      this._c.copy(mastW).addScaledVector(toBoat, 5.2).addScaledVector(side, 2.8).setY(mastW.y + 2.6);
+      this._l.copy(mastW).setY(mastW.y + 1.4);
+    } else if (this.cutT < 3.65) {
+      // Phase B: Haru & Roland dash to the gunwale and leap overboard in a heroic twin arc into the dark sea!
+      const localT = this.cutT - 1.55;
+      const runDur = 0.85;
+      const leapDur = 1.25;
+      const runYaw = Math.atan2(splashW.x - mastW.x, splashW.z - mastW.z);
+      this.c.player.yaw = runYaw;
+      this.c.player.object.rotation.y = runYaw;
+
+      if (localT < runDur) {
+        const k = ease(localT / runDur);
+        p.lerpVectors(mastW, railW, k);
+        if (this.roland) {
+          this.roland.object.position.lerpVectors(hatchW, railW.clone().addScaledVector(side, 1.3), k);
+          this.roland.yaw = runYaw;
+          this.roland.object.rotation.y = runYaw;
+          this.roland.pose('run');
+        }
+      } else {
+        const k = Math.min(1, (localT - runDur) / leapDur);
+        if (localT - runDur < 0.08 && ch) {
+          ch.act('leap', 1.15);
+          this.c.sfx('jump', 0.85);
+        }
+        const arc = Math.sin(k * Math.PI) * 2.4;
+        p.lerpVectors(railW, splashW, k);
+        p.y += arc;
+        if (ch) ch.root.rotation.x = k * 0.55;
+        if (this.roland) {
+          this.roland.object.position.lerpVectors(railW.clone().addScaledVector(side, 1.3), splashW.clone().addScaledVector(side, 1.6), k);
+          this.roland.object.position.y += arc * 0.92;
+          this.roland.object.rotation.x = k * 0.45;
+        }
+        if (!this.escapeSplashed && k >= 0.94) {
+          this.escapeSplashed = true;
+          this.c.world.wake.splash(splashW.clone().setY(surf), 26, 3.2, 2.4, 0.75);
+          this.c.world.wake.splash(splashW.clone().addScaledVector(side, 1.6).setY(surf), 20, 2.8, 2.0, 0.65);
+          this.c.sfx('bodyfall', 0.8);
+        }
+      }
+
+      // Heroic side camera watching them vault off the blazing ship toward Chen's skiff!
+      this._c.copy(railW).addScaledVector(toBoat, 7.5).addScaledVector(side, 6.2).setY(railW.y + 2.0);
+      this._l.copy(p).lerp(mastW, 0.25).setY(Math.max(surf + 0.8, p.y + 0.6));
+    } else {
+      // Phase C: Back aboard Chen's tenma pulling away as the burning wakō ship glows behind them in the mist!
+      const k = ease((this.cutT - 3.65) / (dur - 3.65));
+      this.resetHeroRigTransform();
+      const boat = this.c.rafts.list[this.boat];
+      if (boat) {
+        const away = toBoat.clone().multiplyScalar(5.5 * dt);
+        boat.pos.add(away);
+        this.holdBoatPos.copy(boat.pos);
+        p.copy(this.c.rafts.drive(new THREE.Vector3(), 0));
+        this.seatAllies();
+      }
+      this._c.copy(boatP).addScaledVector(toBoat, 5.5 + k * 2.5).addScaledVector(side, 2.0).setY(surf + 2.4);
+      this._l.copy(mastW).setY(mastW.y + 2.0);
+    }
+
+    cam.position.copy(this._c);
+    cam.lookAt(this._l);
+    cam.fov = 44;
+    cam.updateProjectionMatrix();
+
+    if (this.cutT >= dur) this.finishTorchEscape();
+  }
+
+  private finishTorchEscape() {
+    const r = this.activeRaider;
+    if (r && !this.escapeLit) this.igniteRaiderShip(r);
+    document.getElementById('bars')?.classList.remove('on');
+    this.resetHeroRigTransform();
+    this.activeRaider = null;
+    this.holdBoatActive = false;
+    this.rolandPhase = 'idle';
+    this.returnToBoat();
+
+    // Queue next voyage leg character dialogue!
+    const burnt = this.burnt;
+    if (burnt === 1) {
+      window.setTimeout(() => this.queueVoyageLeg(2), 2600);
+    } else if (burnt === 2) {
+      window.setTimeout(() => this.queueVoyageLeg(3), 2600);
+    } else if (burnt >= 3) {
+      this.phase = 'return';
+      this.c.hud('DAWN BREAKS · ROW FOR OTSU-NO-URA');
+      window.setTimeout(() => this.queueVoyageLeg(4), 2800);
+    }
+  }
+
+  private igniteRaiderShip(r: Raider) {
+    const w = this.c.world;
+    r.ship.ignite(() => w.addFire(r.captain ? 1.55 : 1.35));
+    this.c.sfx('thunder', 0.6);
+    this.c.say('h-fire');
+    const burnt = this.burnt;
+    window.setTimeout(() => this.c.say(burnt >= 3 ? 'n-ships-done' : burnt === 2 ? 'n-ship-burn-2' : 'n-ship-burn-1'), 1600);
+    this.c.card(r.ship.name, burnt >= 3 ? 'All three burn! Row home as day breaks.' : `${burnt} of 3 wakō ships burning!`);
+    this.c.heal(0.35);
+  }
+
+  private boardHostageBoat(h: Hostage) {
     const { rafts, player } = this.c;
     const bp = rafts.list[this.boat].pos.clone();
-    rafts.riding = -1; player.carrier = null;
-    this.boatTied = ship;
-    const at = ship.railPoint(bp);
-    player.teleport(at, Math.atan2(ship.pos.x - bp.x, ship.pos.z - bp.z));
-    if (withCompany) {
-      const f = new THREE.Vector3(Math.sin(ship.yaw), 0, Math.cos(ship.yaw));
-      this.unseat(at, [at.clone().addScaledVector(f, 1.6), at.clone().addScaledVector(f, -1.6)].map((q) => { q.y = this.c.world.heightAt(q.x, q.z) + 0.02; return q; }));
+    rafts.riding = -1;
+    player.carrier = null;
+    this.boatTied = h.ship;
+    const at = h.ship.railPoint(bp);
+    player.teleport(at, Math.atan2(h.ship.pos.x - bp.x, h.ship.pos.z - bp.z));
+    for (const m of h.captors) {
+      if (!m.alive) continue;
+      m.unaware = false;
+      m.deckClamp = (pos) => h.ship.clampToDeck(pos, 0.45);
     }
-    this.c.sfx('jump', 0.8); this.c.say('h-board');
+    this.c.sfx('jump', 0.75);
     this.c.world.wake.splash(bp, 6, 1.6, 1, 0.4);
   }
-  private toBoat() {
+
+  private returnToBoat() {
     const { rafts, player } = this.c;
+    this.raidState = 'boat';
     this.boatTied = null;
-    rafts.riding = this.boat; player.carrier = (want, dt) => rafts.drive(want, dt);
+    this.holdBoatActive = false;
+    player.cinematic = false;
+    player.enabled = true;
+    player.swimming = false;
+    player.deckCam = 0;
+    this.resetHeroRigTransform();
+    rafts.riding = this.boat;
+    player.carrier = (want, dt) => rafts.drive(want, dt);
     player.teleport(rafts.drive(new THREE.Vector3(), 0), rafts.list[this.boat].yaw);
+    player.camYaw = rafts.list[this.boat].yaw + Math.PI;
     this.seatAllies();
     this.c.sfx('land', 0.7);
+    if (this.phase === 'sea') {
+      const rem = 3 - this.burnt;
+      this.c.hud(rem > 0 ? `PRE-DAWN BAY · ${rem} WAKŌ SHIP${rem === 1 ? '' : 'S'} LEFT` : 'DAWN BREAKS · ROW FOR OTSU-NO-URA');
+    }
   }
-  private ignite(r: Raider) {
-    const w = this.c.world;
-    r.ship.ignite(() => w.addFire(r.captain ? 1.35 : 1.15));
-    this.c.sfx('thunder', 0.5); this.c.say('h-fire');
-    const burnt = this.raiders.filter((x) => x.ship.burn > 0 || x.ship.state === 'burning' || x.ship.state === 'sinking' || x.ship.state === 'sunk').length;
-    window.setTimeout(() => this.c.say(burnt >= 3 ? 'n-ships-done' : burnt === 2 ? 'n-ship-burn-2' : 'n-ship-burn-1'), 1800);
-    this.c.card(r.ship.name, burnt >= 3 ? 'All three burn. Back to the boat, and row for the harbour.' : `${burnt} of 3 burning — back to the boat`);
-    this.c.heal(0.25);
-  }
+
   private ignitePort() {
     const w = this.c.world;
-    this.port.ignite(() => w.addFire(1.3));
-    this.c.sfx('thunder', 0.5); this.c.say('h-fire');
+    this.port.ignite(() => w.addFire(1.4));
+    this.c.sfx('thunder', 0.5);
+    this.c.say('h-fire');
     window.setTimeout(() => this.c.say('n-port-burnt'), 1600);
     this.c.card('The Moored Ship', 'Burning at her mooring. They have no way home.');
   }
+
   private free(h: Hostage) {
     h.freed = true;
     h.fisher?.parent?.getObjectByName('rope')?.removeFromParent();
-    this.c.sfx('splinter', 0.8); this.c.say('h-freed-fisher');
+    this.c.sfx('splinter', 0.8);
+    this.c.say('h-freed-fisher');
     const n = this.freed;
     this.c.card('A Fishing Boat Freed', n >= this.hostages.length ? 'Every boat is free.' : `${n} of ${this.hostages.length} boats free`);
     if (n >= this.hostages.length) window.setTimeout(() => this.c.say('n-fishers-done'), 1500);
-    // the fisherman takes his boat home (once Haru's off her)
     if (!h.dock) window.setTimeout(() => { h.ship.state = 'sail'; h.ship.course = h.home; h.ship.targetSpeed = 0.9; }, 9000);
   }
 
-  // ── Status for the quests (quests.ts) ────────────────────────────────────────────────────────────────
+  private ensureCrewSpawned(r: Raider) {
+    if (r.spawned) return;
+    r.spawned = true;
+    r.ship.update(0);
+    for (let k = 0; k < r.crewSize; k++) {
+      const at = r.ship.world(r.ship.crewSpots[k % r.ship.crewSpots.length], new THREE.Vector3());
+      const cap = r.captain && k === r.crewSize - 1;
+      const m = this.c.spawn(cap ? 'Wakō Sea-Captain' : k % 3 === 2 ? 'Wakō Oarsman' : 'Wakō Raider', at, {
+        hp: cap ? 1.45 : 0.55,
+        dm: cap ? 1.0 : 0.72,
+        aggro: 1.5,
+        boss: cap,
+      });
+      // Raiders are UNAWARE while Haru approaches under cover of pre-dawn mist, and ALWAYS clamped onto the ship deck!
+      m.unaware = true;
+      m.deckClamp = (pos) => r.ship.clampToDeck(pos);
+      r.crew.push(m);
+    }
+  }
+
+  private updateSwimmingRoland(dt: number, haruPos: THREE.Vector3, haruYaw: number, moving: boolean) {
+    const roland = this.roland;
+    if (!roland) return;
+    roland.scripted = true;
+    roland.object.visible = true;
+    const right = new THREE.Vector3(-Math.cos(haruYaw), 0, Math.sin(haruYaw));
+    const back = new THREE.Vector3(-Math.sin(haruYaw), 0, -Math.cos(haruYaw));
+    const want = haruPos.clone().addScaledVector(right, 1.85).addScaledVector(back, 0.8);
+    const surf = this.c.world.ocean.heightAt(want.x, want.z);
+    want.y = surf - 1.08;
+    roland.object.position.lerp(want, 1 - Math.exp(-dt * 4.5));
+    roland.object.position.y = surf - 1.08;
+    roland.yaw = haruYaw;
+    roland.object.rotation.y = haruYaw;
+    roland.object.rotation.x += ((moving ? 1.05 : 0.14) - roland.object.rotation.x) * Math.min(1, dt * 5);
+    roland.pose(moving ? 'walk' : 'idle');
+  }
+
+  // ── Status for quests.ts ───────────────────────────────────────────────────────────────────────────────
   get burnt() { return this.raiders.filter((r) => r.ship.state === 'burning' || r.ship.state === 'sinking' || r.ship.state === 'sunk').length; }
   get freed() { return this.hostages.filter((h) => h.freed).length; }
   get landed() { return this.phase === 'shore'; }
-  /** The fishermen's boats are known of (the narrator has told of them, or Haru has found one). */
   get fishersKnown() { return this.told.has('fishers') || this.phase === 'shore'; }
   get portBurnt() { return this.port.state !== 'moored'; }
-  /** The sea step's line and marker. */
+
   seaObjective(): { text: string; at: THREE.Vector3 | null } {
     const p = this.c.player.object.position;
-    if (this.aboard) {
-      const r = this.raiders.find((x) => x.ship === this.aboard);
-      if (r) {
-        const left = r.crew.filter((m) => m.alive).length;
-        if (r.ship.state === 'burning') return { text: 'She’s burning: get back down into the boat', at: this.c.rafts.list[this.boat]?.pos ?? null };
-        if (left) return { text: `Cut down her crew (${r.crewSize - left}/${r.crewSize})`, at: null };
-        return { text: 'Set her alight at the foot of the mast', at: r.ship.world(r.ship.mastFoot, new THREE.Vector3()) };
-      }
+    if (this.raidState === 'aim') return { text: 'Aim up at the golden rail marker and launch your grappling harpoon', at: null };
+    if (this.raidState === 'climb' || this.raidState === 'peek' || this.raidState === 'torchEscape') return { text: 'Clandestine boarding raid', at: null };
+    if (this.raidState === 'swim' && this.activeRaider) {
+      return { text: `Swim silently to ${this.activeRaider.ship.name}’s dark hull`, at: this.activeRaider.ship.pos.clone().setY(this.activeRaider.ship.pos.y + 2.5) };
+    }
+    if (this.raidState === 'deckFight' && this.activeRaider) {
+      const left = this.activeRaider.crew.filter((m) => m.alive).length;
+      return { text: `Clear the deck (${this.activeRaider.crewSize - left}/${this.activeRaider.crewSize}) — Roland clears the lower hold`, at: null };
     }
     const left = this.raiders.filter((r) => r.ship.state === 'sail' || r.ship.state === 'heave');
-    if (!left.length) return { text: 'Row for the harbour', at: new THREE.Vector3(-24.5, 1.45, -72 + COAST_DZ) };
-    // the nearest ship still afloat; until it's sighted the marker is only a bearing (a lantern glimpsed in the fog)
-    let best = left[0]; for (const r of left) if (r.ship.pos.distanceTo(p) < best.ship.pos.distanceTo(p)) best = r;
-    const d = best.ship.pos.distanceTo(p);
-    return { text: `Find the wakō ships in the fog, board them, burn them (${this.burnt}/3 burning)${d > 60 ? '' : ' — come alongside and board'}`, at: best.ship.pos.clone().setY(best.ship.pos.y + 2) };
+    if (!left.length) return { text: 'Row for Otsu-no-ura harbour as dawn breaks', at: new THREE.Vector3(-24.5, 1.45, -72 + COAST_DZ) };
+    let best = left[0];
+    for (const r of left) if (r.ship.pos.distanceTo(p) < best.ship.pos.distanceTo(p)) best = r;
+    const d = best.ship.sideDistance(p);
+    return {
+      text: `Approach the wakō ships under cover of fog (${this.burnt}/3 burning)${d < 36 ? ' — press G to slip into the water' : ''}`,
+      at: best.ship.pos.clone().setY(best.ship.pos.y + 3),
+    };
   }
-  /** The fishermen's step: the nearest held boat. */
+
   fisherObjective(): THREE.Vector3 | null {
     const p = this.c.player.object.position;
     let best: Hostage | null = null;
@@ -288,22 +1161,24 @@ export class Naval {
   }
   portAt() { return this.port.world(this.port.mastFoot, new THREE.Vector3()); }
 
-  // ── Each frame ───────────────────────────────────────────────────────────────────────────────────────
+  // ── Each frame ─────────────────────────────────────────────────────────────────────────────────────────
   update(dt: number) {
     const { rafts, player, world } = this.c;
     this.t += dt;
     const p = player.object.position;
+
     for (const r of this.raiders) r.ship.update(dt);
     this.port.update(dt);
     for (const h of this.hostages) { h.ship.update(dt); (h.fisher?.userData.mixer as THREE.AnimationMixer | undefined)?.update(dt); }
-    // everyone standing on a deck rides with the hull (her way through the water, her heave and roll)
+
     const ships = [...this.raiders.map((r) => r.ship), this.port, ...this.hostages.map((h) => h.ship)];
-    // dry holds: the sea cut out inside every hull afloat near the camera (a sinking ship fills, so she's left out)
     const cam = this.c.camera.position;
     world.ocean.setHulls([
       ...ships.filter((s) => s.state !== 'sinking' && s.state !== 'sunk').map((s) => ({ x: s.pos.x, z: s.pos.z, yaw: s.yaw, len: s.hull.len, beam: s.hull.beam, transom: s.hull.transom })),
       ...rafts.list.map((r) => ({ x: r.pos.x, z: r.pos.z, yaw: r.yaw, len: r.d.len, beam: r.d.beam, transom: r.kind === 'raft' ? 1 : 0.6 })),
     ], cam.x, cam.z);
+
+    // Carry fighters standing on moving ship decks
     const ride = (o: THREE.Object3D, turn?: (d: number) => void) => {
       for (const s of ships) { const d = s.carry(o.position); if (d !== null) { if (turn) turn(d); else o.rotation.y += d; return; } }
     };
@@ -311,107 +1186,223 @@ export class Naval {
     for (const m of this.portCrew) if (m.alive) ride(m.object, (d) => { m.yaw += d; });
     for (const h of this.hostages) for (const m of h.captors) if (m.alive) ride(m.object, (d) => { m.yaw += d; });
     for (const a of this.c.allies) if (a.alive && !a.scripted) ride(a.object, (d) => { a.yaw += d; });
-    if (rafts.riding < 0) ride(player.object, (d) => { player.yaw += d; player.camYaw += d; });
-    // a boat tied off alongside the ship it's boarded rides with her
-    if (this.boatTied && rafts.riding !== this.boat) {
+    if (rafts.riding < 0 && !this.busy && !player.swimming) ride(player.object, (d) => { player.yaw += d; player.camYaw += d; });
+
+    // Hold Chen's tenma in position in the mist while Haru & Roland raid the ship
+    if (this.holdBoatActive && rafts.riding !== this.boat) {
+      rafts.moor(this.boat, this.holdBoatPos, this.holdBoatYaw);
+      if (this.chen) {
+        const boat = rafts.list[this.boat];
+        boat.group.updateMatrixWorld(true);
+        const stern = new THREE.Vector3(0.05, 0.52, -2.55).applyMatrix4(boat.group.matrixWorld);
+        this.chen.scripted = true;
+        this.chen.object.visible = true;
+        this.chen.object.position.copy(stern);
+        this.chen.yaw = boat.yaw;
+        this.chen.object.rotation.y = boat.yaw;
+        this.chen.pose('idle');
+      }
+    } else if (this.boatTied && rafts.riding !== this.boat) {
       const s = this.boatTied, bp = rafts.list[this.boat].pos;
       const side = Math.sign((bp.x - s.pos.x) * Math.cos(s.yaw) - (bp.z - s.pos.z) * Math.sin(s.yaw)) || 1;
       const lz = THREE.MathUtils.clamp((bp.x - s.pos.x) * Math.sin(s.yaw) + (bp.z - s.pos.z) * Math.cos(s.yaw), -s.hull.len * 0.3, s.hull.len * 0.3);
-      const off = s.hull.beam / 2 + 1.25;
+      const off = s.hull.beam / 2 + 1.4;
       this._w.set(s.pos.x + (side * off) * Math.cos(s.yaw) + lz * Math.sin(s.yaw), 0, s.pos.z - (side * off) * Math.sin(s.yaw) + lz * Math.cos(s.yaw));
       rafts.moor(this.boat, this._w, s.yaw);
     }
-    if (this.phase === 'idle') return;
-    // the company rides seated in the boat
-    if (this.seated) {
-      const seats = rafts.seats(this.boat), yaw = rafts.heading(this.boat);
-      this.c.allies.forEach((a, i) => { if (!a.scripted) return; const s = seats[i % seats.length]; if (s) { a.object.position.copy(s); a.object.rotation.y = yaw + (i ? 0.3 : -0.2); } });
-    }
-    // where Haru stands: whichever deck is under his feet (boarded from the boat, climbed out of the sea, or up a gangplank)
-    this.aboard = null;
-    if (rafts.riding < 0 && !player.swimming) {
-      for (const s of [...this.raiders.map((r) => r.ship), ...this.hostages.map((h) => h.ship), this.port]) { if (Math.abs(s.deckAt(p.x, p.z) - p.y) < 0.7) { this.aboard = s; break; } }
-    }
-    if (rafts.riding === this.boat) this.boatTied = null;
 
-    // the ships at sea: when the boat comes near through the fog, she's sighted: she heaves to and her crew lines the rail
+    if (this.phase === 'idle') return;
+
+    // Update Chen's silver carp omen swimming beside the tenma boat!
+    this.updateSilverFish(dt);
+
+    // Allies seated in the boat when rowing
+    if (this.raidState === 'boat' && rafts.riding === this.boat) {
+      const seats = rafts.seats(this.boat), yaw = rafts.heading(this.boat);
+      this.c.allies.forEach((a, i) => {
+        if (!a.scripted) return;
+        const s = seats[i % seats.length];
+        if (s) { a.object.position.copy(s); a.object.rotation.y = yaw + (i ? 0.3 : -0.2); }
+      });
+    }
+
+    // Track which ship deck Haru stands on
+    this.aboard = null;
+    if (rafts.riding < 0 && !player.swimming && !this.busy) {
+      for (const s of [...this.raiders.map((r) => r.ship), ...this.hostages.map((h) => h.ship), this.port]) {
+        if (Math.abs(s.deckAt(p.x, p.z) - p.y) < 0.85) { this.aboard = s; break; }
+      }
+    }
+    // Elevate camera smoothly while fighting aboard a wakō warship deck!
+    player.deckCam = this.onWarshipDeck && !this.busy ? 1 : 0;
+
+    // ── Drive active clandestine raid state ──
+    if (this.raidState === 'swim') {
+      const moving = player.velocity.length() > 0.35;
+      this.updateSwimmingRoland(dt, p, player.yaw, moving);
+      // Soft water ripples around Haru & Roland as they swim silently
+      this.rippleT -= dt;
+      if (this.rippleT <= 0 && moving) {
+        this.rippleT = 0.42;
+        const surf = world.ocean.heightAt(p.x, p.z);
+        world.wake.splash(p.clone().setY(surf), 3, 0.7, 0.45, 0.2);
+        if (this.roland) world.wake.splash(this.roland.object.position.clone().setY(surf), 2, 0.6, 0.4, 0.18);
+      }
+      // Auto-trigger unique unaware-crew peek cutscene as soon as Haru swims close to the dark hull!
+      const r = this.activeRaider ?? this.nearestUnburntRaider(p);
+      if (r && r.ship.sideDistance(p) < 12.5) {
+        this.activeRaider = r;
+        if (!r.peeked) this.startPeekCutscene(r);
+      }
+    } else if (this.raidState === 'peek') {
+      this.updatePeekCutscene(dt);
+    } else if (this.raidState === 'aim') {
+      const surf = world.ocean.heightAt(p.x, p.z);
+      p.y = surf - 1.15;
+      this.updateSwimmingRoland(dt, p, player.yaw, false);
+      this.aim.update(dt, this.c.camera);
+    } else if (this.raidState === 'climb') {
+      this.aim.update(dt, this.c.camera);
+      this.updateHullClimb(dt);
+    } else if (this.raidState === 'deckFight' && this.activeRaider) {
+      const r = this.activeRaider;
+      this.updateRolandHullRaid(dt, r);
+      // If Haru ever gets knocked off the deck into the sea, cleanly allow swimming & re-grappling!
+      if (player.swimming) {
+        this.raidState = 'swim';
+        player.deckCam = 0;
+        this.c.card('Overboard!', 'Swim back to the hull and launch your grappling harpoon');
+      } else if (r.spawned && r.crew.every((m) => !m.alive)) {
+        if (this.fightClearT < 0) this.fightClearT = 0.75;
+        this.fightClearT -= dt;
+        if (this.fightClearT <= 0) this.startTorchEscape(r);
+      }
+    } else if (this.raidState === 'torchEscape') {
+      this.updateTorchEscape(dt);
+    }
+
+    // Ship sighting & unaware deck spawns
     for (const r of this.raiders) {
       const d = r.ship.pos.distanceTo(p);
-      if (!r.sighted && d < 62) {
-        r.sighted = true; r.ship.state = r.ship.state === 'sail' ? 'heave' : r.ship.state; r.ship.course = null;
+      if (!r.sighted && d < 76) {
+        r.sighted = true;
+        r.ship.state = r.ship.state === 'sail' ? 'heave' : r.ship.state;
+        r.ship.course = null;
         if (!this.told.has('sighted')) { this.told.add('sighted'); this.c.say('n-ship-sighted'); }
         else if (r.captain) this.c.say('n-captain');
-        this.c.card(r.ship.name, 'Come alongside and board her');
+        this.c.card(r.ship.name, 'Crew unaware — get close and press G to slip into the water');
       }
-      if (r.sighted && !r.spawned && d < 48) {
-        r.spawned = true;
-        r.ship.update(0);
-        for (let k = 0; k < r.crewSize; k++) {
-          const at = r.ship.world(r.ship.crewSpots[k % r.ship.crewSpots.length], new THREE.Vector3());
-          const cap = r.captain && k === r.crewSize - 1;
-          r.crew.push(this.c.spawn(cap ? 'Wakō Sea-Captain' : k % 3 === 2 ? 'Wakō Oarsman' : 'Wakō Raider', at, { hp: cap ? 1.4 : 0.5, dm: cap ? 1 : 0.7, aggro: 1.3, boss: cap }));
-        }
-      }
-      // a raider knocked over the side goes down in his armour
+      if (r.sighted && !r.spawned && d < 64) this.ensureCrewSpawned(r);
       for (const m of r.crew) this.overboard(m);
-      // a sinking ship's debris
-      if (r.ship.state === 'sinking' && !r.ship.group.userData.broke) { r.ship.group.userData.broke = true; world.debris.burst(r.ship.pos.clone().setY(world.ocean.level), 16, 1.4, 6, 0.7); }
-      if (r.ship.state === 'sunk' && !r.ship.group.userData.gone) { r.ship.group.userData.gone = true; world.debris.burst(r.ship.pos.clone().setY(world.ocean.level), 12, 2.2, 4, 0.4); world.wake.splash(r.ship.pos.clone().setY(world.ocean.level), 40, 5, 4, 1.4); }
+      if (r.ship.state === 'sinking' && !r.ship.group.userData.broke) {
+        r.ship.group.userData.broke = true;
+        world.debris.burst(r.ship.pos.clone().setY(world.ocean.level), 18, 1.6, 6, 0.75);
+      }
+      if (r.ship.state === 'sunk' && !r.ship.group.userData.gone) {
+        r.ship.group.userData.gone = true;
+        world.debris.burst(r.ship.pos.clone().setY(world.ocean.level), 14, 2.4, 4, 0.45);
+        world.wake.splash(r.ship.pos.clone().setY(world.ocean.level), 44, 5.5, 4, 1.5);
+      }
     }
     for (const m of this.portCrew) this.overboard(m);
-    // the held fishing boats: their captors are aboard when you come near (or on the beach, once you're ashore)
+
+    // Fishing boat captors (also unaware & clamped to their boats until boarded!)
     for (const h of this.hostages) {
       if (h.spawned || h.freed) continue;
-      const near = h.dock ? this.phase === 'shore' : h.ship.pos.distanceTo(p) < 44;
+      const near = h.dock ? this.phase === 'shore' : h.ship.pos.distanceTo(p) < 46;
       if (!near) continue;
       h.spawned = true;
       if (!this.told.has('fishers')) { this.told.add('fishers'); this.c.say('n-fishers'); }
       if (h.dock) {
-        // fighting on the dock: they hold the beach and the quay's end beside the boat
         for (const q of [new THREE.Vector3(-12.5, 1.45, -68 + COAST_DZ), new THREE.Vector3(-6, 0, -79 + COAST_DZ), new THREE.Vector3(-3.5, 0, -77 + COAST_DZ)])
           h.captors.push(this.c.spawn('Wakō Captor', q, { hp: 0.55, dm: 0.7, aggro: 1.5 }));
       } else {
         h.ship.update(0);
-        for (let k = 0; k < 2; k++) h.captors.push(this.c.spawn(k ? 'Wakō Boatman' : 'Wakō Captor', h.ship.world(h.ship.crewSpots[k + 1], new THREE.Vector3()), { hp: 0.5, dm: 0.7, aggro: 1.4 }));
+        for (let k = 0; k < 2; k++) {
+          const m = this.c.spawn(k ? 'Wakō Boatman' : 'Wakō Captor', h.ship.world(h.ship.crewSpots[k + 1], new THREE.Vector3()), { hp: 0.5, dm: 0.7, aggro: 1.4 });
+          m.unaware = true;
+          m.deckClamp = (pos) => h.ship.clampToDeck(pos, 0.45);
+          h.captors.push(m);
+        }
       }
     }
     for (const h of this.hostages) for (const m of h.captors) this.overboard(m);
 
-    // a while out on the water, word of the fishing boats the raiders took
-    if (this.phase === 'sea' && this.t > 40 && !this.told.has('fishers')) { this.told.add('fishers'); this.c.say('n-fishers'); }
-    // the way home: the mist thins toward the shore; once all three burn, the harbour
-    if (this.phase === 'sea' && this.burnt >= 3) { this.phase = 'return'; this.c.hud('THE BAY · ROW FOR THE HARBOUR'); }
-    if (this.phase === 'return' && p.z > -126 + COAST_DZ && !this.told.has('lift')) { this.told.add('lift'); this.c.say('n-mist-lift'); this.c.say('h-land'); }
-    // ashore: the dock fight
-    if ((this.phase === 'return' || this.phase === 'sea') && rafts.riding < 0 && !this.aboard && !player.swimming && p.z > SHORE_Z && p.z < -40 + COAST_DZ && p.y > 0.4) {
+    if (this.phase === 'sea' && this.burnt >= 3) {
+      this.phase = 'return';
+      this.c.hud('DAWN BREAKS · ROW FOR OTSU-NO-URA');
+    }
+    if (this.phase === 'return' && p.z > -126 + COAST_DZ && !this.told.has('lift')) {
+      this.told.add('lift');
+      this.c.say('n-mist-lift');
+      this.c.say('h-land');
+    }
+    if ((this.phase === 'return' || this.phase === 'sea') && rafts.riding < 0 && !this.aboard && !player.swimming && !this.busy && p.z > SHORE_Z && p.z < -40 + COAST_DZ && p.y > 0.4) {
       if (this.phase === 'return') this.land();
     }
-    if (this.phase === 'shore' && !this.portSpawned && p.distanceTo(this.port.pos) < 40) {
+    if (this.phase === 'shore' && !this.portSpawned && p.distanceTo(this.port.pos) < 44) {
       this.portSpawned = true;
       this.port.update(0);
-      if (!this.told.has('port')) { this.told.add('port'); }
-      for (let k = 0; k < 3; k++) this.portCrew.push(this.c.spawn(k === 2 ? 'Wakō Ship-Guard' : 'Wakō Raider', this.port.world(this.port.crewSpots[k + 1], new THREE.Vector3()), { hp: k === 2 ? 0.8 : 0.55, dm: 0.75, aggro: 1.5 }));
-      for (const q of [new THREE.Vector3(-40.5, 1.2, -82 + COAST_DZ), new THREE.Vector3(-41.5, 1.2, -88 + COAST_DZ)]) this.portCrew.push(this.c.spawn('Wakō Ship-Guard', q, { hp: 0.6, dm: 0.75, aggro: 1.6 }));
+      for (let k = 0; k < 3; k++) {
+        const m = this.c.spawn(k === 2 ? 'Wakō Ship-Guard' : 'Wakō Raider', this.port.world(this.port.crewSpots[k + 1], new THREE.Vector3()), { hp: k === 2 ? 0.8 : 0.55, dm: 0.75, aggro: 1.5 });
+        m.deckClamp = (pos) => this.port.clampToDeck(pos);
+        this.portCrew.push(m);
+      }
+      for (const q of [new THREE.Vector3(-40.5, 1.2, -82 + COAST_DZ), new THREE.Vector3(-41.5, 1.2, -88 + COAST_DZ)])
+        this.portCrew.push(this.c.spawn('Wakō Ship-Guard', q, { hp: 0.6, dm: 0.75, aggro: 1.6 }));
     }
-    // the mist: thick out at sea (its bank stays out there once you're ashore, a wall over the water)
-    const target = this.phase === 'shore' ? 0.85 : 1;
-    this.mist += (target - this.mist) * Math.min(1, dt * 0.3);
+
+    // Thick pre-dawn sea mist while raiding; gradually thins as day breaks on the return to shore
+    const targetMist = this.phase === 'shore' ? 0.72 : this.phase === 'return' ? THREE.MathUtils.lerp(1.1, 0.75, THREE.MathUtils.smoothstep(p.z, -240 + COAST_DZ, -90 + COAST_DZ)) : 1.15;
+    this.mist += (targetMist - this.mist) * Math.min(1, dt * 0.35);
     if (this.c.look) this.c.look.setMist(this.mist);
     else if (this.c.scene.fog instanceof THREE.Fog) {
       const k = THREE.MathUtils.smoothstep(-p.z, 488, 545) * this.mist;
-      this.c.scene.fog.far = THREE.MathUtils.lerp(this.fogFar0, 95, k); this.c.scene.fog.near = THREE.MathUtils.lerp(70, 6, k);
+      this.c.scene.fog.far = THREE.MathUtils.lerp(this.fogFar0, 90, k);
+      this.c.scene.fog.near = THREE.MathUtils.lerp(70, 6, k);
     }
-    // the swell rises a little out in the fog while the ships are out there
-    world.ocean.swellTarget = this.phase === 'shore' ? 0.85 : 1.05;
+    world.ocean.swellTarget = this.phase === 'shore' ? 0.8 : 1.0;
     this.soundscape(dt, p);
+  }
+
+  private updateSilverFish(dt: number) {
+    if (this.fishT < 0) return;
+    this.fishT += dt;
+    const dur = 13.5;
+    const boat = this.c.rafts.list[this.boat];
+    if (!boat || this.fishT > dur || this.raidState !== 'boat') {
+      this.fishGroup.visible = false;
+      if (this.fishT > dur) this.fishT = -1;
+      return;
+    }
+    this.fishGroup.visible = true;
+    const k = this.fishT / dur;
+    const fwd = new THREE.Vector3(Math.sin(boat.yaw), 0, Math.cos(boat.yaw));
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const along = THREE.MathUtils.lerp(-2.8, 4.6, k);
+    const lateral = 1.65 + Math.sin(this.fishT * 1.4) * 0.35;
+    const fx = boat.pos.x + fwd.x * along + right.x * lateral;
+    const fz = boat.pos.z + fwd.z * along + right.z * lateral;
+    const surf = this.c.world.ocean.heightAt(fx, fz);
+    // Glides right near the surface, arcing gently out of the water briefly at the midpoint before diving
+    const depth = -0.35 + Math.sin(k * Math.PI) * 0.38;
+    this.fishGroup.position.set(fx, surf + depth, fz);
+    this.fishGroup.rotation.set(-Math.cos(k * Math.PI) * 0.14, boat.yaw + Math.cos(this.fishT * 1.4) * 0.15, 0);
+    this.fishTail.rotation.y = Math.sin(this.fishT * 14) * 0.45;
   }
 
   private land() {
     this.phase = 'shore';
+    this.raidState = 'boat';
+    this.c.player.deckCam = 0;
     const p = this.c.player.object.position;
     this.unseat(p);
-    this.c.allies.forEach((a, i) => { const q = p.clone().add(new THREE.Vector3(i ? 1.5 : -1.5, 0, 1.2)); q.y = this.c.world.heightAt(q.x, q.z); a.object.position.copy(q); });
-    this.c.card('Fisherman’s Harbour', 'The raiders hold the quay');
+    this.c.allies.forEach((a, i) => {
+      const q = p.clone().add(new THREE.Vector3(i ? 1.5 : -1.5, 0, 1.2));
+      q.y = this.c.world.heightAt(q.x, q.z);
+      a.object.position.copy(q);
+    });
+    this.c.card('Fisherman’s Harbour', 'Day breaks over Otsu-no-ura — drive the raiders off the quay');
     this.c.onLanded();
     window.setTimeout(() => this.c.say('n-port-ship'), 9000);
   }
@@ -426,7 +1417,7 @@ export class Naval {
     }
   }
 
-  // ── Sound: the wash of the swell under the fog, the ro's stroke, a temple bell tolling somewhere ashore ───
+  // ── Soundscape: dark swell wash, distant harbour temple bell, quiet oar strokes ───────────────────────
   private soundscape(dt: number, p: THREE.Vector3) {
     const A = this.c.audio; if (!A) return;
     if (!this.sea) {
@@ -441,13 +1432,12 @@ export class Naval {
       this.sea = { wash, bellT: 6 };
     }
     const atSea = THREE.MathUtils.smoothstep(-p.z, 470, 520);
-    // the swell's rhythm: a slow surge and draw every few seconds
     const surge = 0.55 + 0.45 * Math.sin(this.t * 0.95) * Math.sin(this.t * 0.37 + 1);
     this.sea.wash.gain.setTargetAtTime((0.05 + 0.16 * atSea) * surge, A.actx.currentTime, 0.4);
     this.sea.bellT -= dt;
     if (this.sea.bellT <= 0 && this.phase !== 'shore') { this.sea.bellT = 22 + Math.random() * 10; this.bell(0.05 + 0.05 * atSea); }
   }
-  /** A temple bell far off across the water: low inharmonic partials, a long hum. */
+
   private bell(gain: number) {
     const A = this.c.audio; if (!A) return;
     const { actx, out } = A, t0 = actx.currentTime;
@@ -460,6 +1450,7 @@ export class Naval {
       const og = actx.createGain(); og.gain.value = a / 2.4; o.connect(og); og.connect(g); o.start(t0); o.stop(t0 + 9.5);
     }
   }
+
   private stroke(k: number) {
     const A = this.c.audio; if (!A) return;
     const { actx, out } = A, t0 = actx.currentTime;

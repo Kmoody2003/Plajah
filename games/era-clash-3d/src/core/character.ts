@@ -175,6 +175,9 @@ async function mocapClip(model: THREE.Object3D, id: string, name: string): Promi
 
 /** Bake `clip` (on `src`) into a clip for `dst`, aligning rest poses bone by bone. */
 export function retarget(dst: THREE.Object3D, src: THREE.Object3D, clip: THREE.AnimationClip, name: string, spec: RigSpec = SOLDIER_TO_JACK, fps = 30): THREE.AnimationClip {
+  // Preserve dst's live animated pose if retarget() is called in background (e.g. cutParkour / useCapture)
+  const savedDst = new Map<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }>();
+  dst.traverse((o) => { if ((o as THREE.Bone).isBone) savedDst.set(o, { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() }); });
   restPose(dst);
   restPose(src);
   const { map, dirChild, mirror } = spec;
@@ -273,8 +276,10 @@ export function retarget(dst: THREE.Object3D, src: THREE.Object3D, clip: THREE.A
   }
   action.stop();
   mixer.uncacheRoot(src);
-  restPose(dst);
   restPose(src);
+  // Restore dst's live animated transforms instead of snapping an in-game character back to bind pose
+  for (const [o, tr] of savedDst) { o.position.copy(tr.p); o.quaternion.copy(tr.q); o.scale.copy(tr.s); }
+  dst.updateMatrixWorld(true);
 
   const tracks: THREE.KeyframeTrack[] = pairs.map(({ t, tName }) => new THREE.QuaternionKeyframeTrack(`${t.name}.quaternion`, times, qTracks.get(tName)!));
   tracks.push(new THREE.VectorKeyframeTrack(`${tHips.name}.position`, times, hipTrack));
@@ -285,8 +290,10 @@ const glbCache = new Map<string, Promise<{ scene: THREE.Group; animations: THREE
 /** Shared GLB loads (Jack, the monsters and the cast all draw clips from the grindhouse file). */
 const GPU_PACKED = /^\/games\/ravencrest\/assets\/(characters\/(?!muse\/)|vehicles\/|creatures\/)[^?]*\.glb$/;
 /** Models with a `.web.glb` twin, made by scripts/games/packGlb.mjs (meshopt + WebP; nodes, names and extras kept). */
-const WEB_PACKED = new Set(['samurai_v3', 'chen', 'roland', 'wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand']
-  .map((n) => `/games/era-clash/3d/assets/characters/${n}.glb`));
+const WEB_PACKED = new Set([
+  'samurai_v3', 'chen', 'roland', 'wako_ronin', 'wako_fujian', 'wako_veteran', 'wako_deckhand',
+  'chieftain_v3', 'carpenter', 'chieftain', 'fisherman', 'knight', 'monk', 'peasant', 'raider', 'samurai', 'viking',
+].map((n) => `/games/era-clash/3d/assets/characters/${n}.glb`));
 /** The model in use as the hero keeps its full-size maps on every tier (the camera lives at Haru's shoulder);
  *  prefetchHero/loadJack register it before its parse. Sota's samurai.glb is the old Haru and an NPC now. */
 const HERO_URLS = new Set<string>();
@@ -511,6 +518,20 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
   const EX_BODY = /^(mixamorig:?)?(Spine\d?|Neck|(Left|Right)(Shoulder|Arm|ForeArm|Hand))$/;
   const EX_LEGS = /^(mixamorig:?)?(Hips|(Left|Right)(UpLeg|Leg))$/;
   // the trunk takes a third of the push (a full push folded him to the ground after the overhead cut); arms and legs all of it
+  // Snapshot EVERY humanoid skeleton bone's clean rest pose and pre-procedural mixer pose so unkeyed bones
+  // (like Spine1 in CMU clips, or LeftFoot/RightFoot after leg IK) can NEVER accumulate rotations or stick after fighting!
+  const PROC_RE = /^(mixamorig:?)?(Hips|Spine\d?|Neck|Head|(Left|Right)(Shoulder|Arm|ForeArm|Hand|UpLeg|Leg|Foot|ToeBase))$/;
+  const procBones: { b: THREE.Bone; restQ: THREE.Quaternion; plainQ: THREE.Quaternion; unkeyedReset: boolean }[] = [];
+  root.traverse((o) => {
+    if (!(o as THREE.Bone).isBone) return;
+    if (!PROC_RE.test(o.name)) return;
+    const r = REST.get(o);
+    const restQ = r ? r.q.clone() : o.quaternion.clone();
+    // CMU locomotion clips key Spine & Spine2 but NOT Spine1: reset Spine1 to bind rest before every mixer pass
+    const unkeyedReset = /^(mixamorig:?)?Spine1$/.test(o.name);
+    procBones.push({ b: o as THREE.Bone, restQ, plainQ: o.quaternion.clone(), unkeyedReset });
+  });
+  let procDirty = false;
   const exBones: { b: THREE.Object3D; leg: boolean; share: number }[] = [];
   root.traverse((o) => {
     if (!(o as THREE.Bone).isBone) return;
@@ -519,11 +540,10 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
     else if (EX_LEGS.test(o.name)) exBones.push({ b: o, leg: true, share: trunk ? 0.33 : 1 });
   });
   let exRef: THREE.Quaternion[] | null = null, exGain = 1, exLegs = false;
-  // The push is written on top of the mixer's pose, so it is undone before the next mixer pass: a bone no clip
-  // drives (the neck, a spine joint) would otherwise keep last frame's push and compound it, frame after frame,
-  // into a torso stuck at 90° or a head thrown back (12-10 playtest). exPlain holds the mixer's own pose.
   const exPlain = exBones.map((e) => e.b.quaternion.clone());
   let exDirty = false;
+  const validQ = (q: THREE.Quaternion) =>
+    Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.z) && Number.isFinite(q.w) && q.lengthSq() > 1e-6;
   /**
    * Posture: the CMU walk retargeted onto Haru arches the chest ~20° back and lifts the chin ~35° (12-10 measure,
    * face direction against the bind pose); standing it's ~10°. After the mixer, the chest and face pitch are read
@@ -639,10 +659,15 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
   const _iA = new THREE.Vector3(), _iB = new THREE.Vector3(), _iC = new THREE.Vector3(), _iT = new THREE.Vector3(), _iU = new THREE.Vector3(), _iP = new THREE.Vector3();
   const _iQf = new THREE.Quaternion(), _iQ = new THREE.Quaternion(), _iQp = new THREE.Quaternion(), _iQw = new THREE.Quaternion(), _iE = new THREE.Euler();
   const turnBone = (b: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) => {
-    if (from.lengthSq() < 1e-8 || to.lengthSq() < 1e-8) return;
-    _iQ.setFromUnitVectors(from.normalize(), to.normalize());
+    if (!Number.isFinite(from.x + from.y + from.z + to.x + to.y + to.z)) return;
+    if (from.lengthSq() < 1e-6 || to.lengthSq() < 1e-6) return;
+    from.normalize(); to.normalize();
+    if (from.dot(to) < -0.995) return; // guard antiparallel 180° knee/hip flip
+    _iQ.setFromUnitVectors(from, to);
     b.getWorldQuaternion(_iQw); b.parent!.getWorldQuaternion(_iQp);
-    b.quaternion.copy(_iQp.invert().multiply(_iQ.multiply(_iQw)));
+    const nextQ = _iQp.invert().multiply(_iQ.multiply(_iQw)).normalize();
+    if (!validQ(nextQ)) return;
+    b.quaternion.copy(nextQ);
     b.updateMatrixWorld(true);
   };
   const plant = (dt: number) => {
@@ -666,26 +691,31 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       }
       l.w = THREE.MathUtils.clamp(l.w + (l.locked ? dt / 0.05 : -dt / 0.12), 0, 1);
       if (l.w <= 0.001) continue;
-      exDirty = true;   // undone before the next mixer pass like the other layers
+      exDirty = true; procDirty = true;   // undone before the next mixer pass like the other layers
       _iT.set(l.lock.x, _iC.y, l.lock.z).lerp(_iC, 1 - l.w);
       l.foot.getWorldQuaternion(_iQf);
       l.up.getWorldPosition(_iA); l.knee.getWorldPosition(_iB);
       const a = _iA.distanceTo(_iB), b = _iB.distanceTo(_iC);
+      if (a < 0.05 || b < 0.05) continue;
       _iU.copy(_iT).sub(_iA);
-      const d = THREE.MathUtils.clamp(_iU.length(), Math.abs(a - b) + 1e-3, (a + b) * 0.999);
-      _iU.normalize();
+      const uLen = _iU.length();
+      if (uLen < 1e-4) continue;
+      const d = THREE.MathUtils.clamp(uLen, Math.abs(a - b) + 1e-3, (a + b) * 0.995);
+      _iU.divideScalar(uLen);
       // the knee keeps the way the motion bent it
       _iP.copy(_iB).sub(_iA); _iP.addScaledVector(_iU, -_iP.dot(_iU));
-      if (_iP.lengthSq() < 1e-6) _iP.set(Math.sin(yaw), 0, Math.cos(yaw)); _iP.normalize();
-      const cosA = THREE.MathUtils.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
-      const J = _iP.multiplyScalar(a * Math.sqrt(1 - cosA * cosA)).addScaledVector(_iU, a * cosA).add(_iA);
+      if (_iP.lengthSq() < 1e-5) _iP.set(Math.sin(yaw), 0, Math.cos(yaw));
+      _iP.normalize();
+      const cosA = THREE.MathUtils.clamp((a * a + d * d - b * b) / (2 * a * d), -0.999, 0.999);
+      const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+      const J = _iP.multiplyScalar(a * sinA).addScaledVector(_iU, a * cosA).add(_iA);
       turnBone(l.up, _iB.clone().sub(_iA), J.clone().sub(_iA));
       l.knee.getWorldPosition(_iB); l.foot.getWorldPosition(_iC);
       turnBone(l.knee, _iC.clone().sub(_iB), _iU.multiplyScalar(d).add(_iA).sub(_iB));
       // the foot keeps its own world turn (no ankle twist off the IK)
       l.foot.parent!.getWorldQuaternion(_iQp);
-      l.foot.quaternion.copy(_iQp.invert().multiply(_iQf));
-      l.foot.updateMatrixWorld(true);
+      const fq = _iQp.invert().multiply(_iQf).normalize();
+      if (validQ(fq)) { l.foot.quaternion.copy(fq); l.foot.updateMatrixWorld(true); }
     }
   };
   // ── A blow taken: a damped spring tips the chest and neck away from it (the clip underneath carries on) ──
@@ -740,29 +770,58 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       actions.walk.setEffectiveWeight(w.walk * (1 - ow));
       actions.run.setEffectiveWeight(w.run * (1 - ow));
     }
+    // Undo ALL previous-frame procedural layers (posture, strike exaggeration, hurt spring, leg IK, forge bearing)
+    // AND reset unkeyed bones (Spine1) to clean bind rest BEFORE the mixer evaluates this frame!
+    if (procDirty) {
+      for (let i = 0; i < procBones.length; i++) {
+        const pb = procBones[i];
+        pb.b.quaternion.copy(pb.unkeyedReset ? pb.restQ : pb.plainQ);
+      }
+      procDirty = false;
+    } else {
+      for (let i = 0; i < procBones.length; i++) {
+        if (procBones[i].unkeyedReset) procBones[i].b.quaternion.copy(procBones[i].restQ);
+      }
+    }
     if (postDirty) { for (let i = 0; i < 3; i++) postBones[i]!.quaternion.copy(postPlain[i]); postDirty = false; }
     if (exDirty) { for (let i = 0; i < exBones.length; i++) exBones[i].b.quaternion.copy(exPlain[i]); exDirty = false; }
     const r = origUpdate(dt);
+    // Snapshot clean post-mixer pose for every humanoid bone (recover any non-finite bone immediately)
+    for (let i = 0; i < procBones.length; i++) {
+      const pb = procBones[i];
+      if (!validQ(pb.b.quaternion)) pb.b.quaternion.copy(pb.restQ);
+      pb.plainQ.copy(pb.b.quaternion);
+    }
     for (let i = 0; i < exBones.length; i++) exPlain[i].copy(exBones[i].b.quaternion);
     if (!manual) { model.updateMatrixWorld(true); posture(1 - 0.7 * ow); }
     if (acting && exRef && ow > 0.01) {
-      exDirty = true;
+      exDirty = true; procDirty = true;
       const k = 1 + (exGain - 1) * ow;
       for (let i = 0; i < exBones.length; i++) {
         const e = exBones[i];
         if (e.leg && !exLegs) continue;
         const q = e.b.quaternion, ref = exRef[i];
-        _exD.copy(_exI.copy(ref).invert()).multiply(q);          // the turn the blow made from the stance
+        if (!validQ(q) || !validQ(ref)) continue;
+        _exD.copy(_exI.copy(ref).invert()).multiply(q).normalize();          // the turn the blow made from the stance
         if (_exD.w < 0) { _exD.x *= -1; _exD.y *= -1; _exD.z *= -1; _exD.w *= -1; }
-        const ang = 2 * Math.acos(Math.min(1, _exD.w));
-        if (ang < 1e-4) continue;
-        const extra = Math.min(ang * (k - 1) * e.share, e.share < 1 ? 0.2 : 0.6);   // at most ~11° on the trunk, ~34° on a limb
-        const s2 = Math.sin(ang / 2), na = ang + extra;
-        _exD.set((_exD.x / s2) * Math.sin(na / 2), (_exD.y / s2) * Math.sin(na / 2), (_exD.z / s2) * Math.sin(na / 2), Math.cos(na / 2));
-        q.copy(ref).multiply(_exD);
+        const ang = 2 * Math.acos(THREE.MathUtils.clamp(_exD.w, -1, 1));
+        if (ang < 1e-3 || ang > Math.PI - 1e-3) continue;
+        const s2 = Math.sin(ang / 2);
+        if (s2 < 1e-4) continue;
+        const extra = Math.min(ang * (k - 1) * e.share, e.share < 1 ? 0.18 : 0.52);   // at most ~10° on the trunk, ~30° on a limb
+        const na = Math.min(Math.PI - 0.05, ang + extra);
+        const sc = Math.sin(na / 2) / s2;
+        _exD.set(_exD.x * sc, _exD.y * sc, _exD.z * sc, Math.cos(na / 2)).normalize();
+        const outQ = _exI.copy(ref).multiply(_exD).normalize();
+        if (validQ(outQ)) q.copy(outQ);
       }
     } else if (!acting) exRef = null;
     if (!manual) { applyHurt(dt); plant(dt); }
+    // Final finite-pose safeguard before springs/cloth/skinning consume the skeleton
+    for (let i = 0; i < procBones.length; i++) {
+      const pb = procBones[i];
+      if (!validQ(pb.b.quaternion)) pb.b.quaternion.copy(pb.plainQ);
+    }
     hair?.update(dt);
     if (face) {
       // the strike's grimace is laid over whatever else the face was asked (only while one runs, and once to let go)
@@ -772,7 +831,7 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       face.exertion = Math.min(1, 0.45 * runShare + 0.5 * strike);
       face.update(dt);
     }
-    forge?.update(dt);
+    if (forge) { procDirty = true; forge.update(dt); }
     return r;
   };
   return {

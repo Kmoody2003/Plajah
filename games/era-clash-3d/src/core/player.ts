@@ -10,7 +10,7 @@ const ACCEL = 20, DECEL = 26;           // m/s² toward target speed (snappy, ni
 const TURN = 16;                        // rad/s body turn rate
 const RADIUS = 0.32, HEIGHT = 1.8, GRAVITY = 24, STEP = 0.4;
 /** Swimming: the feet hang this far under the surface (head and shoulders out); a bank this high climbs out. */
-const SWIM_DEPTH = 1.15, HOIST = 1.95, SWIM_SPEED = 0.5;
+const SWIM_DEPTH = 1.15, HOIST = 1.95, SWIM_SPEED = 0.82;
 const MOUSE = 0.0017;                   // rad per mouse pixel at sensitivity 1 (- / = keys scale it, remembered)
 const SENS_KEY = 'eraclash3d.mouseSens';
 const MOUSE_SPIKE = 90;                 // px: larger single-event jumps are Chromium/Edge pointer-lock glitches
@@ -95,6 +95,9 @@ export class PlayerController {
   /** Shot width set by set-pieces (bridge battle): 0 medium behind, 1 wide behind and above. */
   wide = 0;
   private wideS = 0;
+  /** Elevated high-angle deck combat camera while fighting aboard a wakō ship (0..1). */
+  deckCam = 0;
+  private deckCamS = 0;
   /** Cut straight to a shot width (a cutscene handing back mid-wide), then ease from there. */
   setWideNow(v: number) { this.wide = v; this.wideS = v; }
   combatCount = 0;
@@ -506,13 +509,14 @@ export class PlayerController {
       look.addScaledVector(toFoe, 0.32 * this.framing);
     }
     this.wideS += (this.wide - this.wideS) * (1 - Math.exp(-dt * 1.1));   // slow, cinematic push/pull
-    look.y += this.wideS * 1.4;
+    this.deckCamS += (this.deckCam - this.deckCamS) * (1 - Math.exp(-dt * 2.4));
+    look.y += this.wideS * 1.4 + this.deckCamS * 0.65;
     if (!Number.isFinite(this.pivotS.x)) this.pivotS.copy(look);
     // Softer follow while fighting: lunges and knockbacks glide instead of jerking the frame.
     this.pivotS.lerp(look, 1 - Math.exp(-dt * (this.framing > 0.5 ? 9 : 16)));
     if (this.pivotS.distanceTo(look) > 2.5) this.pivotS.copy(look);   // teleports, door fades
-    // A touch higher looking down onto a fight, and higher still on the wide shot.
-    const pitch = THREE.MathUtils.clamp(this.camPitch - this.framing * 0.07 - this.wideS * 0.17, -1.2, 0.55);
+    // A touch higher looking down onto a fight, higher still on wide shots and ship-deck combat.
+    const pitch = THREE.MathUtils.clamp(this.camPitch - this.framing * 0.07 - this.wideS * 0.17 - this.deckCamS * 0.28, -1.2, 0.55);
     const dir = new THREE.Vector3(
       Math.sin(this.camYaw) * Math.cos(pitch),
       -Math.sin(pitch),
@@ -520,9 +524,12 @@ export class PlayerController {
     );
     const shoulder = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw)).multiplyScalar(0);
     const pivot = this.pivotS.clone().add(shoulder);
-    // Boom length: fight framing pulls back; a wall pulls it in at once, open space lets it ease out.
-    let boomWant = this.camDist + this.framing * (0.6 + 0.35 * Math.min(this.combatCount, 4)) + this.wideS * 6;
-    if (this.world) boomWant = Math.max(0.6, Math.min(boomWant, this.world.rayDistance(pivot, dir, boomWant + 0.3) - 0.3));
+    // Boom length: fight framing pulls back; ship decks pull higher & wider; walls pull in cleanly.
+    let boomWant = this.camDist + this.framing * (0.6 + 0.35 * Math.min(this.combatCount, 4)) + this.wideS * 6 + this.deckCamS * 2.4;
+    if (this.world) {
+      const rayOrig = this.deckCamS > 0.2 ? pivot.clone().setY(pivot.y + 0.6 * this.deckCamS) : pivot;
+      boomWant = Math.max(0.6, Math.min(boomWant, this.world.rayDistance(rayOrig, dir, boomWant + 0.3) - 0.3));
+    }
     if (!Number.isFinite(this.boom) || boomWant < this.boom) this.boom = boomWant;
     else this.boom += (boomWant - this.boom) * (1 - Math.exp(-dt * 3));
     this.camPos.copy(pivot).addScaledVector(dir, this.boom);
@@ -538,7 +545,7 @@ export class PlayerController {
     camera.rotation.order = 'YXZ';
     this.kick = Math.max(0, this.kick - dt * 6);
     camera.rotation.set(pitch, this.camYaw, Math.sin(this.time * 31) * 0.012 * this.kick);
-    camera.fov = 50 + 5 * this.kick + this.wideS * 6;
+    camera.fov = 50 + 5 * this.kick + this.wideS * 6 + this.deckCamS * 4;
     // Slice close-up: blend out of the follow cam into a low orbit around the cut, and back.
     if (this.shot) {
       const s = this.shot;

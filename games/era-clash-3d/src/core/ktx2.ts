@@ -8,8 +8,9 @@ let resolveReady!: (k: KTX2Loader) => void;
 /** Resolves once the renderer is up and the transcoder is configured. */
 export const ktx2Ready = new Promise<KTX2Loader>((res) => { resolveReady = res; });
 
-export function initKTX2(renderer: THREE.WebGPURenderer) {
+export function initKTX2(renderer: THREE.WebGPURenderer): KTX2Loader {
   const k = new KTX2Loader().setTranscoderPath('/games/ravencrest/basis/');
   k.detectSupport(renderer as unknown as Parameters<KTX2Loader['detectSupport']>[0]);
   resolveReady(k);
+  return k;
 }
