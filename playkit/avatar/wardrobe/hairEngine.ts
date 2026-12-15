@@ -966,16 +966,16 @@ export function generateAaaHairGuides(
   // ── TIER 3 & 4 (Soft Alpha-Blended): Feathered Hairline Baby-Hair + Silky Outer Flyaway Wisps ──
   // Baby-hair hairline transition along forehead & temples completely dissolves any polygonal scalp edge!
   if (!paintedScalp) {
-    const babyCount = 26;
+    const babyCount = 24;
     for (let k = 0; k < babyCount; k++) {
       const frac = (k + 0.5) / babyCount;
-      const a0 = (frac * 2 - 1) * 1.15 + (rand() - 0.5) * 0.05;
+      const a0 = (frac * 2 - 1) * (prof.halfUpGather ? 1.02 : 1.12) + (rand() - 0.5) * 0.04;
       const sideSign = a0 >= partAz ? 1 : -1;
       const absA = Math.abs(a0);
       // Follow natural curved human hairline tucked cleanly at the crown/temple edge (sweeps upward/back into hair mass)
-      const eHairline = 0.58 - 0.22 * Math.pow(absA / 1.2, 1.6) + (rand() - 0.5) * 0.025;
-      const aEnd = a0 + sideSign * (0.26 + 0.20 * rand());
-      const eEnd = eHairline + 0.16 * (1 - absA / 1.35) - 0.10 * (absA / 1.2);
+      const eHairline = 0.58 - (prof.halfUpGather ? 0.16 : 0.22) * Math.pow(absA / 1.15, 1.5) + (rand() - 0.5) * 0.02;
+      const aEnd = a0 + sideSign * (prof.halfUpGather ? (0.34 + 0.18 * rand()) : (0.26 + 0.20 * rand()));
+      const eEnd = eHairline + (prof.halfUpGather ? 0.20 : 0.16 * (1 - absA / 1.35) - 0.10 * (absA / 1.2));
       const points: V3[] = [], facing: V3[] = [];
       for (let i = 0; i <= 4; i++) {
         const t = i / 4;

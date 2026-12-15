@@ -99,6 +99,44 @@ const playerSave = {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ ok: true, headTex: cfg?.head?.tex ?? null }));
     });
+    // Publish a fitted broadcast anchor / NPC look directly into lookHeads.json + heads/<id>-anchor-head.png
+    // without touching the player's driver avatar (player.json).
+    server.middlewares.use('/__look', async (req, res) => {
+      if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+      const id = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+      if (!ID.test(id)) { res.statusCode = 400; res.end(); return; }
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      let cfg;
+      try { cfg = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.statusCode = 400; res.end(); return; }
+      const fs = await import('node:fs');
+      fs.mkdirSync('public/games/apex/avatar/heads', { recursive: true });
+      let texName = cfg?.head?.tex;
+      if (typeof texName === 'string' && texName.startsWith('data:image/')) {
+        const m = texName.match(/^data:image\/(png|webp|jpeg);base64,(.+)$/);
+        if (m) {
+          const ext = m[1] === 'jpeg' ? 'jpg' : m[1];
+          texName = `${id}-anchor-head.${ext}`;
+          fs.writeFileSync(`public/games/apex/avatar/heads/${texName}`, Buffer.from(m[2], 'base64'));
+        }
+      }
+      const lhPath = 'playkit/avatar/wardrobe/lookHeads.json';
+      const lh = fs.existsSync(lhPath) ? JSON.parse(fs.readFileSync(lhPath, 'utf8')) : {};
+      const prev = lh[id] ?? {};
+      if (cfg?.faceShape) {
+        lh[id] = {
+          likeness: cfg.faceShape,
+          ...(prev.perf ? { perf: prev.perf } : {}),
+          ...(texName && cfg.head?.rect ? { tex: texName, rect: cfg.head.rect, paintedScalp: false } : {}),
+          ...(cfg.skin ? { skin: cfg.skin } : {}),
+          ...(cfg.iris ? { eyes: { iris: cfg.iris } } : {}),
+          ...(cfg.outfit?.hairColor ? { hair: cfg.outfit.hairColor } : {}),
+        };
+        fs.writeFileSync(lhPath, `${JSON.stringify(lh, null, 1)}\n`);
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, id, tex: texName ?? null }));
+    });
   },
 };
 

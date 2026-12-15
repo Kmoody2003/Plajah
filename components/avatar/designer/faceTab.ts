@@ -399,10 +399,10 @@ export class FaceTools {
         threeQuarterView,
         profileView,
         {
-          stiffness: 14,
-          hold: 0.30,
+          stiffness: 22,
+          hold: 0.36,
           rounds: 4,
-          outlineWeight: 0.34,
+          outlineWeight: 0.28,
           symmetryBlend: 0.45,
           eyeRef: cageData.eyeRef,
           skinRgb: opts.skinRgb,

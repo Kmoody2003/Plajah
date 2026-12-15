@@ -311,7 +311,7 @@ function stepMotion(dt: number) {
 function redress() {
   if (poser) poser.begin();
   dresser?.setLikeness(likenessNow());
-  if (dresser) { const fl = state.faceLook ? LOOK_BY_ID.get(state.faceLook) : null; dresser.paintedHair = fl?.head ? fl.outfit.hair : null; }
+  if (dresser) { const fl = state.faceLook ? LOOK_BY_ID.get(state.faceLook) : null; dresser.paintedHair = (fl?.head && fl.head.paintedScalp !== false) ? fl.outfit.hair : null; }
   if (dresser) dresser.hairShape = pendingHair ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.hairShape ?? null : null);                // the skeleton is fitted and the clothes built in the rest pose
   if (!sceneRoot || !dresser) return;
   fitSkeleton(sceneRoot, state.sliders, boneDeltas);
@@ -711,6 +711,22 @@ function applyHolisticDoc(next: PlajahCharacterDoc) {
   renderPanel();
 }
 
+/** Auto-save working draft to localStorage only (does NOT overwrite Apex's player.json driver avatar). */
+function saveDraftLocal(): void {
+  syncHolisticDoc();
+  holisticDoc.updatedAt = Date.now();
+  const cfg = currentConfig();
+  try {
+    localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(cfg));
+    localStorage.setItem(HOLISTIC_STORAGE_KEY, JSON.stringify(holisticDoc));
+  } catch {
+    try {
+      const slim = cfg.head?.tex?.startsWith('data:') ? { ...cfg, head: undefined } : cfg;
+      localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(slim));
+    } catch { /* ignore quota */ }
+  }
+}
+
 async function save(): Promise<boolean> {
   syncHolisticDoc();
   holisticDoc.updatedAt = Date.now();
@@ -973,7 +989,15 @@ const holisticTabs = new HolisticTabsController({
   },
   applyExtractedDoc: (doc) => applyHolisticDoc(doc),
   setAccuracyReport: (acc) => { holisticDoc.accuracy = acc; },
-  saveDraft: async () => { await save(); },
+  saveDraft: async () => { saveDraftLocal(); },
+  publishToLook: async (lookId: string) => {
+    syncHolisticDoc();
+    const cfg = currentConfig();
+    try {
+      const resp = await fetch(`/__look/${encodeURIComponent(lookId)}`, { method: 'POST', body: JSON.stringify(cfg) });
+      return resp.ok;
+    } catch { return false; }
+  },
   captureRenderedViews: async (roles: SheetViewRole[]) => {
     const out: Partial<Record<SheetViewRole, RgbaBuffer>> = {};
     if (!sceneRoot) return out;
@@ -1103,4 +1127,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

@@ -36,7 +36,7 @@ export interface GarmentTemplate {
   offset: number;
   /** extra geometry */
   skirt?: { length: number; flare: number };
-  collar?: 'shirt' | 'polo' | 'hood' | 'turtle';
+  collar?: 'shirt' | 'polo' | 'hood' | 'turtle' | 'blazer';
   /** shoes: a flat sole of this thickness, and its colour */
   sole?: number;
   soleColor?: string;
@@ -73,7 +73,7 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   // outerwear
   jacket: { id: 'jacket', slot: 'outer', offset: 0.016, cut: { torso: [0.3, 1.0], arms: 0.99, open: 0.05 }, collar: 'shirt' },
   zipJacket: { id: 'zipJacket', slot: 'outer', offset: 0.015, cut: { torso: [0.28, 1.0], arms: 0.99 }, collar: 'turtle' },
-  blazer: { id: 'blazer', slot: 'outer', offset: 0.015, cut: { torso: [0.2, 1.0], arms: 0.99, open: 0.06 }, collar: 'shirt' },
+  blazer: { id: 'blazer', slot: 'outer', offset: 0.015, cut: { torso: [0.2, 1.0], arms: 0.99, open: 0.06 }, collar: 'blazer' },
   coat: { id: 'coat', slot: 'outer', offset: 0.018, cut: { torso: [-0.2, 1.0], arms: 0.99, legs: [0, 0.38], open: 0.05 }, collar: 'shirt' },
   vest: { id: 'vest', slot: 'outer', offset: 0.016, cut: { torso: [0.28, 0.98], open: 0.04 } },
   apron: { id: 'apron', slot: 'outer', offset: 0.02, cut: { torso: [-0.1, 0.9], legs: [0, 0.45] } },
@@ -549,13 +549,19 @@ function buildCollar(map: BodyMap, kind: NonNullable<GarmentTemplate['collar']>,
   const seg = 40;
   const ring = (h: number, grow: number, from = 0, to = 1) => { for (let s = 0; s <= seg; s++) { const a = (from + (to - from) * s / seg) * Math.PI * 2; pos.push(neck.x + Math.sin(a) * (rx + offset + grow), neck.y + h, neck.z + Math.cos(a) * (rz + offset + grow)); } };
   if (kind === 'turtle') { ring(-0.015, 0.002); ring(0.032, 0.0); }
+  else if (kind === 'blazer') {
+    // tailored blazer collar: sits low and snug along the nape & collarbone, tapering neatly into the open V-front
+    ring(-0.030, 0.002, 0.24, 0.76);
+    ring(-0.008, 0.005, 0.24, 0.76);
+    ring(-0.020, 0.010, 0.24, 0.76);
+  }
   else if (kind === 'hood') {
     // the hood lying down: a soft roll around the back and sides of the neck
     ring(-0.03, 0.03, 0.18, 0.82); ring(0.0, 0.065, 0.18, 0.82); ring(0.04, 0.05, 0.18, 0.82); ring(0.05, 0.02, 0.18, 0.82);
   } else {
-    // shirt / polo: stand at the back, open in front, falling over at the top
-    const open = kind === 'polo' ? 0.1 : 0.12;
-    ring(-0.015, 0.003, open, 1 - open); ring(0.03, 0.006, open, 1 - open); ring(0.015, 0.03, open, 1 - open);
+    // shirt / polo: stand snugly at the back, open in front, neat rolled fold (never a wide floating ring)
+    const open = kind === 'polo' ? 0.12 : 0.14;
+    ring(-0.020, 0.002, open, 1 - open); ring(0.012, 0.005, open, 1 - open); ring(0.000, 0.014, open, 1 - open);
   }
   const rows = pos.length / 3 / (seg + 1);
   for (let r = 0; r < rows - 1; r++) for (let s = 0; s < seg; s++) { const a = r * (seg + 1) + s, b = a + seg + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }

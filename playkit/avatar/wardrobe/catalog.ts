@@ -260,8 +260,8 @@ export interface Look {
   sculpt?: Record<string, number>;
   /** the reference face's colouring as a per-vertex tint (skinMaterial FaceTint) */
   faceTint?: { v: number[]; c: string };
-  /** the head's own skin picture, taken from the look's turntable (skinMaterial HeadSkin) */
-  head?: { tex: string; rect: [number, number, number, number]; sclera?: string };
+  /** the head's own skin picture, taken from the look's turntable or multi-view sheet (skinMaterial HeadSkin) */
+  head?: { tex: string; rect: [number, number, number, number]; sclera?: string; paintedScalp?: boolean };
   /** the face geometry fitted to the reference (a relative blend shape) and its landmark-space source */
   likeness?: { v: number[]; d: string; lm?: number[]; eye?: { L: [number, number, number]; R: [number, number, number] } };
   /** the look's own expression clip, solved against its head (public/games/apex/avatar/performances/<file>) */
@@ -313,7 +313,16 @@ export const LOOKS: Look[] = [
   L('suit', 'Suit', 'Turnaround views of man in suit', 'Lawyer', { blendA: 0.9, blendB: 0.05, blendC: 0.05, sex: 1, age: 33, muscle: 0.6 }, '#6b4028', { top: 'shirt-white', outer: 'blazer-black', bottom: 'trousers-black', feet: 'loafer-black', hair: 'buzz', hairColor: '#15110e', beard: 'boxed', gear: ['watch-steel'] }),
   L('counsel', 'Grey suit', 'Woman in business attire turnaround', 'Executive', { blendA: 0.02, blendB: 0.03, blendC: 0.95, sex: 0, age: 45 }, '#e3b79a', { top: 'blouse-linen', outer: 'blazer-grey', bottom: 'trousers-charcoal', feet: 'heel-black', hair: 'lowbun', hairColor: '#5a3b24' }, '#4a6a52'),
   // the Apex Race Day anchor (a virtual presenter; docs/apex-elohim/broadcast-intro-anchor.md): head fitted + textured from her sheet + portrait (lookHeads.json)
-  L('rhea', 'Race-day anchor', 'Rhea Castellanos turnaround', 'TV anchor', { blendA: 0.15, blendB: 0.1, blendC: 0.75, sex: 0, age: 35, muscle: 0.55, mass: 0.45, height: 0.55 }, '#b47a58', { top: 'shell-cream', outer: 'blazer-anchor', bottom: 'trousers-anchor', feet: 'heel-black', hair: 'halfUpWaves', hairColor: '#3a281c', brows: 'thin', gear: ['earrings-gold'] }, '#2e1c12'),
+  L('rhea', 'Race-day anchor', 'Rhea Castellanos turnaround', 'TV anchor', { blendA: 0.15, blendB: 0.1, blendC: 0.75, sex: 0, age: 35, muscle: 0.55, mass: 0.45, height: 0.55 }, '#d3b4a4', {
+    top: 'shell-cream', outer: 'blazer-anchor', bottom: 'trousers-anchor', feet: 'heel-black',
+    hair: 'halfUpWaves', hairColor: '#2b2624', brows: 'none', gear: ['earrings-gold'],
+    hairProfile: {
+      partPosition: -0.07, crownLiftM: 0.02, templeVolumeM: 0.009, backVolumeM: 0.016,
+      leftLengthRatio: 0.19, rightLengthRatio: 0.19, backLengthRatio: 0.22,
+      waveAmplitude: 0.38, waveFrequency: 2.5, bangsCoverage: 0.08, halfUpGather: true,
+      rootHex: '#282322', midHex: '#2b2624', tipHex: '#2d231f',
+    },
+  }, '#251d1a'),
 ];
 
 export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));
@@ -335,13 +344,13 @@ for (const l of LOOKS) {
 // heads built from the looks' turntables (scripts/avatar/headFromTurntable.ts): the Plajah head's own fit and skin
 // picture replace the sheet fit's face shape, face sculpt and face tint; the body's skin takes the neck's tone
 for (const l of LOOKS) {
-  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } }; tex?: string; rect?: [number, number, number, number]; skin?: string; eyes?: { iris?: string; sclera?: string }; hair?: string; perf?: string }>)[l.id];
+  const h = (lookHeads as unknown as Record<string, { likeness?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } }; tex?: string; rect?: [number, number, number, number]; paintedScalp?: boolean; skin?: string; eyes?: { iris?: string; sclera?: string }; hair?: string; perf?: string }>)[l.id];
   if (!h?.likeness) continue;
   l.likeness = h.likeness;
   if (h.perf) l.performance = h.perf;
   if (l.sculpt) l.sculpt = Object.fromEntries(Object.entries(l.sculpt).filter(([k]) => { const c = SCULPT_BY_ID.get(k); return !!c && !c.face && c.group !== 'Neck'; }));
   if (h.tex && h.rect) {
-    l.head = { tex: h.tex, rect: h.rect, ...(h.eyes?.sclera ? { sclera: h.eyes.sclera } : {}) };
+    l.head = { tex: h.tex, rect: h.rect, ...(h.eyes?.sclera ? { sclera: h.eyes.sclera } : {}), ...(h.paintedScalp === false ? { paintedScalp: false } : {}) };
     if (h.eyes?.iris) l.iris = h.eyes.iris;
     delete l.faceTint;
     if (h.skin) l.skin = h.skin;

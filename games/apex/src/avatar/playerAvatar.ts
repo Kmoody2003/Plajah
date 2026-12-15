@@ -123,9 +123,9 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
     dresser = new AvatarDresser(scene);
     dresser.setLikeness(config.faceShape ?? look?.likeness);
     dresser.hairShape = look?.hairShape ?? null;
-    dresser.paintedHair = look?.head ? look.outfit.hair : null;
-    dresser.apply(config.outfit, config.skin, config.sliders);
     const activeHead = config.head ?? look?.head ?? null;
+    dresser.paintedHair = (look?.head && look.head.paintedScalp !== false) ? look.outfit.hair : null;
+    dresser.apply(config.outfit, config.skin, config.sliders);
     if (dresser.map) skinReady = applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, activeHead).then(() => undefined, (e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }

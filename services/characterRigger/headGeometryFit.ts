@@ -101,9 +101,13 @@ export interface MultiViewHeadFitReport {
 }
 
 // Structural landmark groups for weighted anatomical fidelity
-const FACE_OVAL_IDS = new Set([
-  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
-  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+// Separate upper forehead (where MediaPipe monocular Z slopes back too steeply) from cheekbones, jaw, and chin!
+const UPPER_FOREHEAD_IDS = new Set([
+  10, 338, 297, 332, 284, 251, 109, 67, 103, 54, 21, 151, 337, 299, 333, 298, 301, 108, 69, 104, 68, 71,
+]);
+const JAW_CHEEK_OVAL_IDS = new Set([
+  389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162,
 ]);
 const EYE_AND_LID_IDS = new Set([
   33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246,
@@ -163,12 +167,13 @@ export function buildLandmarkWeights(count = 478): Float32Array {
   const w = new Float32Array(count).fill(0.75);
   for (let k = 0; k < count; k++) {
     if (k >= 468) { w[k] = 0; continue; } // iris points handled separately via eye seating
-    if (FACE_OVAL_IDS.has(k)) w[k] = 2.40;
+    if (UPPER_FOREHEAD_IDS.has(k)) w[k] = 0.32;
+    else if (JAW_CHEEK_OVAL_IDS.has(k)) w[k] = 2.20;
     else if (EYE_AND_LID_IDS.has(k)) w[k] = 1.90;
     else if (NOSE_IDS.has(k)) w[k] = 2.00;
     else if (LIP_IDS.has(k)) w[k] = 1.75;
     else if (BROW_IDS.has(k)) w[k] = 1.35;
-    else if (CHEEK_AND_JAW_INNER_IDS.has(k)) w[k] = 1.30;
+    else if (CHEEK_AND_JAW_INNER_IDS.has(k)) w[k] = 1.25;
   }
   return w;
 }
@@ -621,13 +626,18 @@ export function buildProfileOutlineFrame(
   const tX = xNosePx - facing * scale * headAnchors.noseZ;
   const tY = yNosePx + scale * headAnchors.noseY;
 
-  // Keep rows from crown down to just past the chin (stopping before throat/blazer!)
-  const rowYMin = Math.max(minY, Math.floor(tY - scale * (headAnchors.crownY + 0.015)));
+  // Keep rows from bare-skin forehead down to just past the chin (skip hair-covered crown above hairline so hair
+  // doesn't push the upper forehead skull backward into a brow bump, and stop before throat/blazer!)
+  const yBrowPx = tY - scale * headAnchors.browY;
+  const rowYMin = Math.max(minY, Math.floor(yBrowPx - 0.042 * scale));
   const rowYMax = Math.min(H - 1, Math.ceil(chinY + 0.010 * scale));
   const outRows: Array<[number, number, number, boolean, boolean]> = [];
   for (let i = 0; i < scanRows.length; i += 2) {
     const r = scanRows[i];
     if (r.y < rowYMin || r.y > rowYMax) continue;
+    const isFrontSkin = facing === 1 ? r.skinR : r.skinL;
+    // Above the brow, only emit rows where the front edge is actual bare forehead skin (ignore hair overhanging top!)
+    if (r.y < yBrowPx && !isFrontSkin) continue;
     // Only mark the FRONT face side as bare skin (back side is hair/occiput -> containment only!)
     const isSkinL = facing === -1 ? r.skinL : false;
     const isSkinR = facing === 1 ? r.skinR : false;
@@ -726,8 +736,8 @@ export function fitHeadGeometryFromMultiView(
   const hairLab = opts.hairRgb ? rgbToLab(...opts.hairRgb) : null;
 
   // 2. Initial robust landmark fit gives accurate 3D anchor positions (nose, chin, brow, crown) for outline alignment
-  const stiffness = opts.stiffness ?? 14;
-  const hold = opts.hold ?? 0.30;
+  const stiffness = opts.stiffness ?? 22;
+  const hold = opts.hold ?? 0.36;
   const firstFit = fitCageRobust(cage, levels, binding, tri.pts3D, weights, { stiffness, hold, rounds: 3, iterations: 1000 });
   const d2First = upsample(L2, firstFit.delta);
   const lmPosAfter = (lmId: number): [number, number, number] => {
@@ -803,7 +813,7 @@ export function fitHeadGeometryFromMultiView(
       iterations: 1100,
       rounds: opts.rounds ?? 4,
       outlineLevel: 1,
-      outlineWeight: opts.outlineWeight ?? 0.34,
+      outlineWeight: opts.outlineWeight ?? 0.28,
     });
   } else {
     finalFit = firstFit;

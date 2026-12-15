@@ -82,6 +82,7 @@ export interface HolisticTabsHost {
   applyExtractedDoc(doc: PlajahCharacterDoc): void;
   setAccuracyReport?(accuracy: PlajahCharacterDoc['accuracy']): void;
   saveDraft?(): Promise<void>;
+  publishToLook?(lookId: string): Promise<boolean>;
   captureRenderedViews?(roles: SheetViewRole[]): Promise<Partial<Record<SheetViewRole, RgbaBuffer>>>;
   setLiveFaceChannels(channels: Record<string, number>): void;
   drapeAndMountBuildCloth(): Promise<BuildClothMountSummary | null>;
@@ -278,6 +279,7 @@ export class HolisticTabsController {
         <div class="ad-chips" style="margin-top:10px">
           <button class="ad-chip" data-h-run-extract aria-pressed="true" ${this.extracting ? 'disabled' : ''}>${this.extracting ? 'Extracting Multi-View Rig…' : 'Run Holistic Extraction'}</button>
           <button class="ad-chip" data-h-verify-sheet ${this.verifying || !this.lastPanels.length ? 'disabled' : ''}>${this.verifying ? 'Scoring Views…' : 'Verify vs Sheet (98% Gate)'}</button>
+          <button class="ad-chip" data-h-publish-anchor>Save to Apex Anchor (Rhea)</button>
           <button class="ad-chip" data-h-preview="3d_splat" aria-pressed="${d.mediums.activePreview === '3d_splat'}">Splat View</button>
           <button class="ad-chip" data-h-preview="2d_rig" aria-pressed="${d.mediums.activePreview === '2d_rig'}">2D Rig View</button>
           <label class="ad-chip ad-file">Load 3DGS .ply<input type="file" accept=".ply" data-h-splat-ply hidden/></label>
@@ -696,6 +698,17 @@ export class HolisticTabsController {
       }).catch((err) => {
         this.extracting = false;
         this.captureStatus = `Extraction error: ${err?.message ?? err}`;
+        this.host.toast(this.captureStatus);
+        this.host.onChange();
+      });
+      return true;
+    }
+    if (ds.hPublishAnchor !== undefined) {
+      if (!this.host.publishToLook) return true;
+      void this.host.publishToLook('rhea').then((ok) => {
+        this.captureStatus = ok
+          ? 'Published current 3D head & texture to Apex Broadcast Anchor (lookHeads.json[rhea] + rhea-anchor-head.png). Player driver avatar untouched.'
+          : 'Could not publish to Apex Broadcast Anchor (requires Avatar Lab dev server).';
         this.host.toast(this.captureStatus);
         this.host.onChange();
       });

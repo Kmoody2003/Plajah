@@ -110,7 +110,7 @@ export async function skinTexelSampler(sliders: Record<string, number>, tone: st
 }
 
 /** A head's own skin picture (scripts/avatar/turntableTexture.py): the file, and the part of the UV square it covers. */
-export interface HeadSkin { tex: string; rect: [number, number, number, number]; sclera?: string }
+export interface HeadSkin { tex: string; rect: [number, number, number, number]; sclera?: string; paintedScalp?: boolean }
 export const HEAD_BASE_URL = '/games/apex/avatar/heads/';
 
 interface HeadLoaded { tex: THREE.CanvasTexture; alpha: Uint8ClampedArray; size: number }
