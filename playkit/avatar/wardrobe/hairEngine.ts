@@ -345,9 +345,9 @@ export function createAaaHairMaterial(opts: AaaHairMaterialOpts): THREE.MeshPhys
   const hsl = { h: 0, s: 0, l: 0 };
   base.getHSL(hsl);
   const trtTint = new THREE.Color().setHSL(
-    (hsl.h + 0.014) % 1,
-    Math.min(1, hsl.s * 1.15 + 0.06),
-    clamp(hsl.l * 1.18 + 0.02, 0.04, 0.42),
+    (hsl.h + 0.016) % 1,
+    Math.min(1, hsl.s * 1.18 + 0.08),
+    clamp(hsl.l * 1.35 + 0.055, 0.10, 0.46),
   );
 
   const mat = new THREE.MeshPhysicalMaterial({
@@ -427,9 +427,9 @@ roughnessFactor = clamp(mix(0.46, 0.68, texture2D(uHairPropMap, vHairUv).g), 0.3
   vec3 fillL = normalize(vec3(-0.55, 0.35, 0.45));
   float keyGate = smoothstep(-0.08, 0.65, dot(Nh, keyL));
   float fillGate = smoothstep(-0.15, 0.60, dot(Nh, fillL));
-  float specR = plajahKajiyaSpec(T1, Vh, keyL, 84.0) * 0.048 * keyGate + plajahKajiyaSpec(T1, Vh, fillL, 64.0) * 0.014 * fillGate;
-  float specTRT = plajahKajiyaSpec(T2, Vh, keyL, 28.0) * 0.145 * keyGate + plajahKajiyaSpec(T2, Vh, fillL, 22.0) * 0.045 * fillGate;
-  float rim = pow(1.0 - clamp(abs(dot(Nh, Vh)), 0.0, 1.0), 3.2) * 0.042 * keyGate;
+  float specR = plajahKajiyaSpec(T1, Vh, keyL, 78.0) * 0.068 * keyGate + plajahKajiyaSpec(T1, Vh, fillL, 60.0) * 0.022 * fillGate;
+  float specTRT = plajahKajiyaSpec(T2, Vh, keyL, 26.0) * 0.22 * keyGate + plajahKajiyaSpec(T2, Vh, fillL, 20.0) * 0.075 * fillGate;
+  float rim = pow(1.0 - clamp(abs(dot(Nh, Vh)), 0.0, 1.0), 3.0) * 0.085 * keyGate;
   float tipMask = smoothstep(0.08, 0.38, vHairUv.y);
   outgoingLight += (vec3(1.0, 0.96, 0.92) * specR + uHairTrtColor * (specTRT + rim)) * tipMask * hProp.b;
 }
@@ -746,9 +746,73 @@ export function generateAaaHairGuides(
     });
   }
 
-  // ── TIER 2: Sculpted Parted Crown & Temple Cap (eliminates bald skull & sawtooth polygon helmet!) ──
+  // ── TIER 2: Sculpted Crown & Temple Cap (swept-back half-up OR crisp parted crown — zero bald gap!) ──
   // Only build full top-crown sweep cards when scalp hair isn't already baked into a full turntable texture.
-  if (!paintedScalp) {
+  if (!paintedScalp && prof.halfUpGather) {
+    // True swept-back half-up crown (matches reference sheets like Rhea: smooth swept forehead hairline
+    // arching UP and BACK over the skull dome into the rear half-up gather — ZERO center part V-gap!)
+    const sweepCount = 62;
+    const norm3 = (v: V3): V3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+    for (let k = 0; k < sweepCount; k++) {
+      const frac = (k + 0.5) / sweepCount; // 0..1 left temple -> forehead center -> right temple
+      const u = frac * 2 - 1;              // -1..+1
+      const absU = Math.abs(u);
+      const sideSign = u >= 0 ? 1 : -1;
+      // Curved human forehead hairline: slightly higher at center forehead, dipping smoothly at temples
+      const a0 = u * 1.18 + (rand() - 0.5) * 0.05;
+      const e0 = 0.56 - 0.28 * Math.pow(absU, 1.55) + (rand() - 0.5) * 0.03;
+      const dStart: V3 = [Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)];
+      // Crown apex control point sweeps straight up-and-back over the skull dome
+      const dMid = norm3([
+        Math.sin(a0) * (0.48 + 0.35 * absU),
+        0.96 - 0.52 * absU * absU,
+        0.16 - 0.25 * absU,
+      ]);
+      // Converge cleanly into the rear half-up gather behind the crown (aEnd near ±π)
+      const aEnd = sideSign * (Math.PI - 0.14 - absU * 0.58 - rand() * 0.14);
+      const eEnd = 0.08 - absU * 0.34 - rand() * 0.12;
+      const dEnd: V3 = [Math.sin(aEnd) * Math.cos(eEnd), Math.sin(eEnd), Math.cos(aEnd) * Math.cos(eEnd)];
+      const liftPeak = clamp(prof.crownLiftM, 0.010, 0.034) * (1.05 - 0.35 * absU) + rand() * 0.003;
+
+      const points: V3[] = [], facing: V3[] = [];
+      const segs = 9;
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const s = t * t * (3 - 2 * t);
+        const dir = norm3([
+          (1 - s) * (1 - s) * dStart[0] + 2 * (1 - s) * s * dMid[0] + s * s * dEnd[0],
+          (1 - s) * (1 - s) * dStart[1] + 2 * (1 - s) * s * dMid[1] + s * s * dEnd[1],
+          (1 - s) * (1 - s) * dStart[2] + 2 * (1 - s) * s * dMid[2] + s * s * dEnd[2],
+        ]);
+        const lift = 0.0012 + Math.sin(Math.pow(t, 0.72) * Math.PI) * liftPeak + t * 0.005;
+        const p = snap(
+          [
+            scalp.centre[0] + dir[0] * scalp.radii[0],
+            scalp.centre[1] + dir[1] * scalp.radii[1],
+            scalp.centre[2] + dir[2] * scalp.radii[2],
+          ],
+          lift,
+        ).p;
+        points.push(p);
+        facing.push(dir);
+      }
+
+      // Cascade smoothly from the rear half-up gather down into the back/shoulder waves
+      const drop = backDropM * (0.72 + 0.28 * (1 - absU * 0.5)) * (0.85 + rand() * 0.25);
+      appendHang(points, facing, aEnd, drop, 0.010, k * 0.83, 1.0);
+
+      coreGuides.push({
+        points,
+        facing,
+        width: 0.036 + rand() * 0.012,
+        arch: 0.22,
+        column: absU < 0.45 ? (k % 2) : (2 + (k % 3)), // dense Tier 1 core over crown, sculpted Tier 2 on temples
+        toneJitter: 0.90 + rand() * 0.18,
+        rootAo: 0.54,
+        tipTaper: 0.28,
+      });
+    }
+  } else if (!paintedScalp) {
     const crownCount = 58;
     for (let k = 0; k < crownCount; k++) {
       const frac = (k + 0.5) / crownCount;
@@ -760,10 +824,8 @@ export function generateAaaHairGuides(
       const eRoot = 0.56 + alongPart * 0.80;
       // Sweep over the crown arch down around the temples & ears toward the gather/drape line
       const aMid = sideSign * (0.82 + alongPart * 1.45 + (rand() - 0.5) * 0.14);
-      const aEnd = prof.halfUpGather
-        ? sideSign * (Math.PI - 0.28 - (1 - alongPart) * 0.85 - rand() * 0.25)
-        : sideSign * (0.95 + alongPart * 1.75 + (rand() - 0.5) * 0.18);
-      const eEnd = prof.halfUpGather ? (-0.08 - alongPart * 0.25) : (-0.30 - alongPart * 0.20);
+      const aEnd = sideSign * (0.95 + alongPart * 1.75 + (rand() - 0.5) * 0.18);
+      const eEnd = -0.30 - alongPart * 0.20;
       const liftPeak = clamp(prof.crownLiftM, 0.007, 0.032) * (0.68 + 0.28 * (1 - alongPart * 0.45)) + rand() * 0.002;
 
       const points: V3[] = [], facing: V3[] = [];
@@ -784,10 +846,8 @@ export function generateAaaHairGuides(
       }
 
       // Outer crown cards cascade into shoulder waves so the top seamlessly connects to the flowing lower hair!
-      if (!prof.halfUpGather || alongPart > 0.22) {
-        const drop = (sideSign > 0 ? leftDropM : rightDropM) * (0.65 + 0.35 * alongPart) * (0.85 + rand() * 0.25);
-        appendHang(points, facing, aEnd, drop, 0.010, k * 0.77, 1.0);
-      }
+      const drop = (sideSign > 0 ? leftDropM : rightDropM) * (0.65 + 0.35 * alongPart) * (0.85 + rand() * 0.25);
+      appendHang(points, facing, aEnd, drop, 0.010, k * 0.77, 1.0);
 
       coreGuides.push({
         points,

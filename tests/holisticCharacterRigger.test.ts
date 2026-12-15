@@ -88,6 +88,14 @@ import {
   buildCurvedHairCardsGeometry,
   getAaaHairAtlas,
 } from '../playkit/avatar/wardrobe/hairEngine';
+import {
+  buildLandmarkWeights,
+  buildProfileOutlineFrame,
+  encodeCageLikeness,
+  fitHeadGeometryFromMultiView,
+  solveWeakPerspective,
+} from '../services/characterRigger/headGeometryFit';
+import { buildHeadLevels, type HeadCage } from '../playkit/head/headMesh';
 
 // ── 1. Unified Skeleton Contract & Retargeting ────────────────────────────────────────────────────────────────
 
@@ -880,4 +888,157 @@ test('normaliseAvatar preserves projected HeadSkin, tailored garmentOverrides, a
   assert.equal(cfg.head?.sclera, '#d8cdc4', 'HeadSkin sclera preserved');
   assert.equal(cfg.outfit?.garmentOverrides?.outer?.color, '#272425', 'garmentOverrides preserved');
   assert.equal(cfg.outfit?.hairProfile?.midHex, hp!.midHex, 'hairProfile preserved across normaliseAvatar');
+});
+
+// ── 13. Multi-View 3D Head Geometry Resculpter (Front + 3/4 Triangulation + 90° Profile Carving) ──────────────
+
+test('fitHeadGeometryFromMultiView triangulates 3D depth, carves 90-deg profile & narrows wide base head cage', () => {
+  // Build a small spherical head cage (~122 verts) and synthesize a narrower, more prominent-nose target face!
+  const sphere = new THREE.SphereGeometry(0.10, 12, 10);
+  const posAttr = sphere.getAttribute('position');
+  const uvAttr = sphere.getAttribute('uv');
+  const idxAttr = sphere.getIndex()!;
+  const nv = posAttr.count;
+  const position = new Float32Array(nv * 3);
+  const uv = new Float32Array(nv * 2);
+  const pinned = new Uint8Array(nv);
+  const region = new Uint8Array(nv).fill(1);
+  const skinIndex = new Uint16Array(nv * 4);
+  const skinWeight = new Float32Array(nv * 4);
+  const bodyVertex = new Uint32Array(nv);
+  for (let i = 0; i < nv; i++) {
+    const x = posAttr.getX(i), y = posAttr.getY(i) + 1.65, z = posAttr.getZ(i);
+    position[i * 3] = x; position[i * 3 + 1] = y; position[i * 3 + 2] = z;
+    uv[i * 2] = uvAttr.getX(i); uv[i * 2 + 1] = uvAttr.getY(i);
+    if (y < 1.565) pinned[i] = 1; // pin neck base
+    skinWeight[i * 4] = 1;
+    bodyVertex[i] = i;
+  }
+  const cage: HeadCage = {
+    position,
+    index: Uint32Array.from(idxAttr.array as ArrayLike<number>),
+    uv,
+    region,
+    skinIndex,
+    skinWeight,
+    pinned,
+    bodyVertex,
+  };
+  const levels = buildHeadLevels(cage, 1);
+  const L1 = levels[1];
+  const nL1 = L1.position.length / 3;
+
+  // Bind 478 synthetic landmarks onto front-facing level-1 vertices (z > 0.01)
+  const frontVerts: number[] = [];
+  for (let i = 0; i < nL1; i++) {
+    if (L1.position[i * 3 + 2] > 0.015 && !L1.pinned[i]) frontVerts.push(i);
+  }
+  const vertexMap = new Array<number>(478).fill(-1);
+  for (let k = 0; k < 468; k++) vertexMap[k] = frontVerts[k % frontVerts.length];
+  // Put landmark 1 (nose tip) at max +Z, landmark 152 (chin) at min Y front, landmark 9 (brow) at upper front
+  let noseV = frontVerts[0], chinV = frontVerts[0], browV = frontVerts[0];
+  for (const v of frontVerts) {
+    if (L1.position[v * 3 + 2] > L1.position[noseV * 3 + 2]) noseV = v;
+    if (L1.position[v * 3 + 1] < L1.position[chinV * 3 + 1]) chinV = v;
+    if (L1.position[v * 3 + 1] > L1.position[browV * 3 + 1] && Math.abs(L1.position[v * 3]) < 0.03) browV = v;
+  }
+  vertexMap[1] = noseV;
+  vertexMap[152] = chinV;
+  vertexMap[9] = browV;
+  const binding = { level: 1, vertices: nL1, vertex: vertexMap };
+
+  // Target face: 14% narrower X cheeks/jaw AND +12 mm deeper nose bridge in Z!
+  const W = 256, H = 256, scale = 900;
+  const target3D = (v: number): [number, number, number] => {
+    const x = L1.position[v * 3] * 0.86;
+    const y = L1.position[v * 3 + 1];
+    const zBoost = Math.exp(-((L1.position[v * 3]) ** 2 + (y - 1.65) ** 2) / (2 * 0.035 ** 2)) * 0.012;
+    const z = L1.position[v * 3 + 2] + zBoost;
+    return [x, y, z];
+  };
+  const yaw = 0.65; // ~37° 3/4 view!
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const frontLm = Array.from({ length: 478 }, (_, k) => {
+    const v = vertexMap[k] >= 0 ? vertexMap[k] : noseV;
+    const [x, y, z] = target3D(v);
+    return {
+      x: 0.5 + (x * scale) / W,
+      y: 0.5 - ((y - 1.65) * scale) / H,
+      z: -(z * scale) / W,
+    };
+  });
+  const qLm = Array.from({ length: 478 }, (_, k) => {
+    const v = vertexMap[k] >= 0 ? vertexMap[k] : noseV;
+    const [x, y, z] = target3D(v);
+    const xr = x * cy + z * sy;
+    const zr = -x * sy + z * cy;
+    return {
+      x: 0.5 + (xr * scale) / W,
+      y: 0.5 - ((y - 1.65) * scale) / H,
+      z: -(zr * scale) / W,
+    };
+  });
+
+  // Synthetic 90° right-facing profile panel with warm skin front edge + dark hair back edge
+  const profRgba: RgbaImageData = { width: 200, height: 240, data: new Uint8ClampedArray(200 * 240 * 4) };
+  const profMask = new Uint8Array(200 * 240);
+  paintRect(profRgba, 0, 0, 200, 240, [118, 118, 120, 255]);
+  for (let y = 30; y <= 210; y++) {
+    const yWorld = 1.65 - (y - 120) / scale;
+    const rel = (y - 120) / 85;
+    if (Math.abs(rel) > 1) continue;
+    const half = Math.sqrt(Math.max(0, 1 - rel * rel)) * 0.10 * scale;
+    const noseBump = Math.exp(-((yWorld - 1.65) ** 2) / (2 * 0.018 ** 2)) * 0.015 * scale;
+    const lx = Math.max(4, Math.round(100 - half));
+    const rx = Math.min(195, Math.round(100 + half + noseBump));
+    for (let x = lx; x <= rx; x++) {
+      const idx = y * 200 + x;
+      profMask[idx] = 1;
+      const o = idx * 4;
+      const isFront = x > 100;
+      profRgba.data[o] = isFront ? 202 : 42;
+      profRgba.data[o + 1] = isFront ? 148 : 32;
+      profRgba.data[o + 2] = isFront ? 118 : 26;
+      profRgba.data[o + 3] = 255;
+    }
+  }
+
+  const report = fitHeadGeometryFromMultiView(
+    cage,
+    { lm: frontLm, width: W, height: H },
+    { lm: qLm, width: W, height: H },
+    { rgba: profRgba, mask: profMask },
+    {
+      binding,
+      levels,
+      stiffness: 16,
+      eyeRef: { L: [0.032, 1.67, 0.075], R: [-0.032, 1.67, 0.075], radius: 0.012 },
+      skinRgb: [202, 148, 118],
+      hairRgb: [42, 32, 26],
+    },
+  );
+  assert.equal(report.triangulated3Q, true, 'detected 37° parallax and triangulated 3D depth across Front + 3/4');
+  assert.equal(report.profileFacing, 1, 'auto-detected right-facing 90° profile from front skin edge');
+  assert.ok(report.viewsUsed.includes('headFront') && report.viewsUsed.includes('headThreeQuarter') && report.viewsUsed.includes('headProfile'), 'fused all 3 views');
+  assert.ok(report.afterMm < report.beforeMm * 0.5, `Laplacian cage fit cut 3D RMS error >50% (${report.beforeMm}mm -> ${report.afterMm}mm)`);
+  assert.ok(report.cageMoveMaxMm > 5.0, `actually resculpted 3D cage vertices in XYZ (max ${report.cageMoveMaxMm}mm)`);
+  assert.ok(report.likeness.v.length > 20 && report.likeness.eye?.L && report.likeness.eye?.R, 'emitted cage likeness with fitted eyeball offsets');
+
+  // Verify normaliseAvatar preserves faceShape.eye for Apex production persistence
+  const norm = normaliseAvatar({ name: 'Rhea', faceShape: report.likeness });
+  assert.deepEqual(norm.faceShape?.eye?.L, report.likeness.eye?.L, 'normaliseAvatar preserves fitted left eyeball offset');
+  assert.deepEqual(norm.faceShape?.eye?.R, report.likeness.eye?.R, 'normaliseAvatar preserves fitted right eyeball offset');
+  assert.ok(buildLandmarkWeights(478)[1] > buildLandmarkWeights(478)[200], 'structural nose landmark weighted higher than generic mid-cheek');
+  assert.ok(solveWeakPerspective(L1.position, frontLm.slice(0, nL1).map((p) => ({ x: p.x * W, y: p.y * H })), [0, 1, 2, 3, 4, 5, 6, 7], new Float32Array(nL1).fill(1)) !== null);
+  assert.ok(encodeCageLikeness(cage, report.cageDelta).v.length > 0);
+  const profOnly = buildProfileOutlineFrame(
+    0,
+    { rgba: profRgba, mask: profMask },
+    { noseY: 1.65, noseZ: 0.11, chinY: 1.57, chinZ: 0.08, browY: 1.71, crownY: 1.75 },
+    scale,
+    [65, 16, 20],
+    [15, 4, 4],
+  );
+  assert.equal(profOnly.facing, 1);
+  assert.ok(profOnly.frame && profOnly.frame.rows.length >= 20, 'extracted dense 90° profile outline rows');
 });

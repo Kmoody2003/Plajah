@@ -25,8 +25,8 @@ export interface AvatarConfig {
   sculpt?: Record<string, number>;
   /** wear this look's fitted face colouring (catalog LOOKS faceTint) */
   faceLook?: string;
-  /** the player's own face shape (Face tab: Match to photo + brushes), in the likeness format; replaces the look's */
-  faceShape?: { v: number[]; d: string };
+  /** the player's own face shape (Face tab / Capture 3D head fit), in the likeness format; replaces the look's */
+  faceShape?: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } };
   /** projected head skin texture saved from Capture (file under /games/apex/avatar/heads/ or data URL) */
   head?: { tex: string; rect: [number, number, number, number]; sclera?: string };
 }
@@ -45,13 +45,15 @@ export const DEFAULT_AVATAR: AvatarConfig = {
 /** Where a saved avatar lives on this device until Plajah ID sync carries it everywhere. */
 export const AVATAR_STORAGE_KEY = 'plajah.avatar.v1';
 
-/** a likeness: vertex ids and 3 bytes each (base64) */
-function validFaceShape(f: unknown): { v: number[]; d: string } | undefined {
-  const o = f as { v?: unknown; d?: unknown } | null | undefined;
+/** a likeness: vertex ids and 3 bytes each (base64), plus optional fitted eyeball offsets */
+function validFaceShape(f: unknown): { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | undefined {
+  const o = f as { v?: unknown; d?: unknown; eye?: { L?: unknown; R?: unknown } } | null | undefined;
   if (!o || !Array.isArray(o.v) || typeof o.d !== 'string' || o.v.length > 40000) return undefined;
   if (!o.v.every((n) => Number.isInteger(n) && n >= 0)) return undefined;
   try { if (atob(o.d).length !== o.v.length * 3) return undefined; } catch { return undefined; }
-  return { v: o.v as number[], d: o.d };
+  const okVec = (a: unknown): a is [number, number, number] => Array.isArray(a) && a.length === 3 && a.every((x) => typeof x === 'number' && Number.isFinite(x));
+  const eye = o.eye && okVec(o.eye.L) && okVec(o.eye.R) ? { L: o.eye.L, R: o.eye.R } : undefined;
+  return eye ? { v: o.v as number[], d: o.d, eye } : { v: o.v as number[], d: o.d };
 }
 
 function validHeadSkin(h: unknown): { tex: string; rect: [number, number, number, number]; sclera?: string } | undefined {

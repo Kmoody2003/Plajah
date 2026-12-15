@@ -47,6 +47,7 @@ import {
   build2DRigBundle,
   evaluateExportReadiness,
 } from '../../../services/characterRigger/exportCharacter';
+import type { MultiViewHeadFitReport } from '../../../services/characterRigger/headGeometryFit';
 import type { ClothSimSpec } from '../../../playkit/character/clothSim';
 
 export interface LocalEngineProbe {
@@ -73,6 +74,10 @@ export interface HolisticTabsHost {
   syncFromSliders(): void;
   setActivePreview(mode: ActiveMediumPreview): void;
   loadPhotoToFace(file: Blob, opts?: { showOverlay?: boolean; focusCamera?: boolean; autoMatch?: boolean; projectTexture?: boolean }): Promise<boolean>;
+  fitHeadFromPanels?(
+    panels: { front: SheetPanel; threeQuarter?: SheetPanel; profile?: SheetPanel },
+    opts?: { projectTexture?: boolean; skinHex?: string; hairHex?: string },
+  ): Promise<{ projected: boolean; report?: MultiViewHeadFitReport }>;
   loadPhotoTo2DPuppet(file: Blob): Promise<void>;
   applyExtractedDoc(doc: PlajahCharacterDoc): void;
   setAccuracyReport?(accuracy: PlajahCharacterDoc['accuracy']): void;
@@ -611,8 +616,29 @@ export class HolisticTabsController {
           return await new Promise<Blob | null>((resolve) => cv.toBlob((b) => resolve(b), 'image/png'));
         };
         let projectedHeadOk = false;
+        let headFitSummary = '';
         const headFrontPanel = res.panels.find((p) => p.role === 'headFront') ?? res.panels.find((p) => p.role === 'front');
-        if (headFrontPanel) {
+        const headThreeQuarterPanel = res.panels.find((p) => p.role === 'headThreeQuarter') ?? res.panels.find((p) => p.role === 'threeQuarter');
+        const headProfilePanel = res.panels.find((p) => p.role === 'headProfile') ?? res.panels.find((p) => p.role === 'profile');
+        if (headFrontPanel && this.host.fitHeadFromPanels) {
+          const fitRes = await this.host.fitHeadFromPanels(
+            {
+              front: headFrontPanel,
+              threeQuarter: headThreeQuarterPanel,
+              profile: headProfilePanel,
+            },
+            {
+              projectTexture: true,
+              skinHex: res.analysis.skinHex,
+              hairHex: res.analysis.hairHex,
+            },
+          ).catch(() => ({ projected: false, report: undefined }));
+          projectedHeadOk = fitRes.projected;
+          if (fitRes.report) {
+            const r = fitRes.report;
+            headFitSummary = ` · 3D head sculpted (${r.viewsUsed.join('+')}: ${r.beforeMm.toFixed(1)}→${r.afterMm.toFixed(1)}mm, max ${r.cageMoveMaxMm.toFixed(1)}mm)`;
+          }
+        } else if (headFrontPanel) {
           const headBlob = await rgbaToPngBlob(headFrontPanel.rgba);
           if (headBlob) {
             projectedHeadOk = await this.host.loadPhotoToFace(headBlob, {
@@ -663,8 +689,8 @@ export class HolisticTabsController {
         this.extracting = false;
         const accPct = this.lastAccuracy?.overallPct ?? res.accuracy.overallPct;
         this.captureStatus = projectedHeadOk
-          ? `${res.summary} · Live face projected · Verified ${accPct.toFixed(1)}% vs 98% gate.`
-          : `${res.summary} · Live verified ${accPct.toFixed(1)}% vs 98% gate.`;
+          ? `${res.summary}${headFitSummary} · Live face projected · Verified ${accPct.toFixed(1)}% vs 98% gate.`
+          : `${res.summary}${headFitSummary} · Live verified ${accPct.toFixed(1)}% vs 98% gate.`;
         this.host.toast(this.captureStatus);
         this.host.onChange();
       }).catch((err) => {

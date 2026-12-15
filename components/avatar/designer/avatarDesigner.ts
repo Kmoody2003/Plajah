@@ -56,8 +56,8 @@ const state = {
   outfit: { ...DEFAULT_OUTFIT, gear: [...DEFAULT_OUTFIT.gear] } as OutfitSelection,
   sculpt: {} as Record<string, number>,
   faceLook: '' as string,
-  /** the player's own face shape (Face tab), over the look's */
-  faceShape: null as { v: number[]; d: string } | null,
+  /** the player's own face shape (Face tab / 3D head resculpt), over the look's */
+  faceShape: null as { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null,
   /** live head texture projected from an uploaded portrait / head sheet in Capture */
   projectedHead: null as HeadSkin | null,
   sliders: Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])) as Record<string, number>,
@@ -269,7 +269,7 @@ function setMorph(name: string, v: number) {
 
 /** Sliders: blend shapes move at once (clothes follow, they carry the same shapes); the skeleton, hair and gear are
  *  rebuilt for the new body a moment after the slider stops. */
-let pendingLikeness: { v: number[]; d: string } | null = null;
+let pendingLikeness: { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } } | null = null;
 let pendingHair: { hair: string; v: number[]; t: string } | null = null;
 const likenessNow = () => pendingLikeness ?? state.faceShape ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.likeness ?? null : null);
 const faceTintNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.faceTint ?? null : null);
@@ -913,6 +913,7 @@ let faceRedress = 0;
 const faceTools = new FaceTools({
   renderer, camera, controls, scene,
   body: () => dresser?.body ?? null,
+  eyeMeshes: () => eyeMeshes as THREE.SkinnedMesh[],
   map: () => dresser?.map ?? null,
   likeness: () => likenessNow(),
   commit: (l) => {
@@ -945,6 +946,21 @@ const holisticTabs = new HolisticTabsController({
       await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch(() => {});
     }
     return !!res;
+  },
+  fitHeadFromPanels: async (panels, opts) => {
+    const parseHexRgb = (hex?: string): [number, number, number] | undefined => {
+      if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return undefined;
+      return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+    };
+    const res = await faceTools.fitFromHeadPanels(panels, {
+      projectTexture: opts?.projectTexture ?? true,
+      skinRgb: parseHexRgb(opts?.skinHex),
+      hairRgb: parseHexRgb(opts?.hairHex),
+    });
+    if (res?.headSkin && dresser?.map) {
+      await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch(() => {});
+    }
+    return { projected: !!res?.headSkin, report: res?.geometryReport };
   },
   loadPhotoTo2DPuppet: async (file) => {
     try {

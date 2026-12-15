@@ -31,7 +31,7 @@ export const FACE_BRUSHES: Array<{ id: FaceBrush; label: string; hint: string; k
   { id: 'flatten', label: 'Flatten', hint: 'Plane down bumps', key: 'F' },
 ];
 
-export interface Likeness { v: number[]; d: string }
+export interface Likeness { v: number[]; d: string; eye?: { L: [number, number, number]; R: [number, number, number] } }
 const UNIT = 0.00025, LIM = 127 * UNIT;
 
 export function decodeLikeness(l: Likeness | null | undefined, count: number): Float32Array {
