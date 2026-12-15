@@ -6,43 +6,72 @@ import * as THREE from 'three';
 export interface LinePt { x: number; y: number; z: number }
 
 export class RacingLine {
+  private P: LinePt[];
   readonly n: number;
   /** safe speed (m/s, dry) at each point and what limits it: 0 free, 1 braking for something ahead, 2 the corner itself */
   readonly speed: Float32Array; readonly kind: Uint8Array; readonly yaw: Float32Array;
   readonly ds: number;
   private hint = 0;
 
-  constructor(private P: LinePt[], readonly closed: boolean, opt: { aLat: number; aBrake: number; vmax: number; halfWidth?: number }) {
+  constructor(rawPts: LinePt[], readonly closed: boolean, opt: { aLat: number; aBrake: number; vmax: number; halfWidth?: number }) {
+    // Strip near-duplicate consecutive vertices (and duplicate closing point on closed loops) so ds, curvature, and chevrons never blow up
+    const dedup: LinePt[] = [];
+    for (const p of rawPts) {
+      if (!dedup.length || Math.hypot(p.x - dedup[dedup.length - 1].x, p.z - dedup[dedup.length - 1].z) > 0.5) dedup.push(p);
+    }
+    if (closed && dedup.length > 3 && Math.hypot(dedup[dedup.length - 1].x - dedup[0].x, dedup[dedup.length - 1].z - dedup[0].z) <= 0.5) dedup.pop();
+    let P = dedup.length >= 3 ? dedup : rawPts;
+    this.P = P;
     const n = (this.n = P.length);
-    this.ds = n > 1 ? Math.hypot(P[1].x - P[0].x, P[1].z - P[0].z) : 6;
+    let totalLen = 0;
+    const segCount = closed ? n : Math.max(1, n - 1);
+    for (let i = 0; i < segCount; i++) {
+      const a = P[i], b = P[(i + 1) % n];
+      totalLen += Math.hypot(b.x - a.x, b.z - a.z);
+    }
+    this.ds = n > 1 ? Math.max(1.0, totalLen / segCount) : 6;
     this.speed = new Float32Array(n); this.kind = new Uint8Array(n); this.yaw = new Float32Array(n);
     const idx = (i: number): number => (closed ? ((i % n) + n) % n : Math.max(0, Math.min(n - 1, i)));
-    // 1) the road's centre line is not the racing line: take it to the outside before a corner, the inside at the apex, the outside again on the way out. The signed
-    //    curvature of the centre line is smoothed twice (tight for the apex, wide for the entry and exit) and the difference is the sideways offset.
+    // 1) Racing line: swing outside on entry, clip the INSIDE apex through short AND sweeping curves, then track out on exit.
+    //    Signed curvature (in 1/m, positive = turning left) is blurred over metre-based windows (apex ~24 m, wide ~84 m)
+    //    with positive net apex gain (240*apex - 125*wide) so long/sweeping bends hug the INSIDE apex instead of pushing to the outside wall!
     {
       const yaw0 = new Float32Array(n), kap = new Float32Array(n);
       for (let i = 0; i < n; i++) { const a = P[idx(i - 1)], b = P[idx(i + 1)]; yaw0[i] = Math.atan2(b.x - a.x, b.z - a.z); }
-      for (let i = 0; i < n; i++) { let d = yaw0[idx(i + 1)] - yaw0[idx(i - 1)]; d = Math.atan2(Math.sin(d), Math.cos(d)); kap[i] = d / (2 * this.ds); }
-      const blur = (src: Float32Array, sigma: number): Float32Array => {
+      for (let i = 0; i < n; i++) {
+        const a = P[idx(i - 1)], b = P[idx(i + 1)];
+        const span = Math.max(1.0, Math.hypot(b.x - a.x, b.z - a.z));
+        let d = yaw0[idx(i + 1)] - yaw0[idx(i - 1)];
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        kap[i] = d / span;
+      }
+      const blur = (src: Float32Array, sigmaM: number): Float32Array => {
+        const sigma = Math.max(0.8, sigmaM / this.ds);
         const out = new Float32Array(n), R = Math.ceil(sigma * 2.5);
         const w: number[] = []; let ws = 0;
         for (let k = -R; k <= R; k++) { const g = Math.exp(-(k * k) / (2 * sigma * sigma)); w.push(g); ws += g; }
         for (let i = 0; i < n; i++) { let s = 0; for (let k = -R; k <= R; k++) s += src[idx(i + k)] * w[k + R]; out[i] = s / ws; }
         return out;
       };
-      const apex = blur(kap, 5), wide = blur(kap, 16);
-      const lim = Math.max(1.5, (opt.halfWidth ?? 5.5) - 1.6);                    // keep a car's width off the edge
+      const apex = blur(kap, 24), wide = blur(kap, 84);
+      const hwOpt = opt.halfWidth ?? 5.5;
+      const lim = Math.max(0.8, Math.min(hwOpt * 0.55, hwOpt - 1.9));               // keep safely inside white lines & clear of barriers
       const off = new Float32Array(n);
-      for (let i = 0; i < n; i++) off[i] = Math.max(-lim, Math.min(lim, 110 * apex[i] - 170 * wide[i]));
-      const smooth = blur(off, 3);
+      for (let i = 0; i < n; i++) off[i] = Math.max(-lim, Math.min(lim, 190 * apex[i] - 110 * wide[i]));
+      const smooth = blur(off, 14);
       const Pn: LinePt[] = [];
-      for (let i = 0; i < n; i++) { const p = P[i], y = yaw0[i]; Pn.push({ x: p.x + Math.cos(y) * smooth[i], y: p.y, z: p.z - Math.sin(y) * smooth[i] }); }
+      for (let i = 0; i < n; i++) {
+        const p = P[i], y = yaw0[i];
+        const o = Math.max(-lim, Math.min(lim, smooth[i]));
+        Pn.push({ x: p.x + Math.cos(y) * o, y: p.y, z: p.z - Math.sin(y) * o });
+      }
       this.P = Pn; P = Pn;
     }
     const at = (i: number): LinePt => P[idx(i)];
     const corner = new Float32Array(n);
+    const kSpan = Math.max(1, Math.round(12 / this.ds));
     for (let i = 0; i < n; i++) {
-      const a = at(i - 2), b = at(i), c = at(i + 2);
+      const a = at(i - kSpan), b = at(i), c = at(i + kSpan);
       const abx = b.x - a.x, abz = b.z - a.z, bcx = c.x - b.x, bcz = c.z - b.z;
       const cross = abx * bcz - abz * bcx, la = Math.hypot(abx, abz), lb = Math.hypot(bcx, bcz), lc = Math.hypot(c.x - a.x, c.z - a.z);
       const k = la * lb * lc > 1e-6 ? (2 * Math.abs(cross)) / (la * lb * lc) : 0;       // curvature = 1 / radius
@@ -64,7 +93,7 @@ export class RacingLine {
 
   at(i: number): LinePt { return this.P[this.closed ? ((i % this.n) + this.n) % this.n : Math.max(0, Math.min(this.n - 1, i))]; }
 
-  /** nearest line point to x,z, searching near where the car was (the line is a loop or a long open path) */
+  /** nearest line point to x,z, searching tightly around where the car was so parallel hairpin/pier legs never steal the guide */
   nearest(x: number, z: number): number {
     const n = this.n;
     let best = 1e18, bi = this.hint;
@@ -76,8 +105,13 @@ export class RacingLine {
         if (d < best) { best = d; bi = i; }
       }
     };
-    scan(-25, 25);
-    if (best > 70 * 70) { best = 1e18; scan(-n, n); }
+    const tightR = Math.max(6, Math.round(45 / this.ds));
+    scan(-tightR, tightR);
+    if (best > 24 * 24) {
+      const medR = Math.max(18, Math.round(140 / this.ds));
+      scan(-medR, medR);
+    }
+    if (best > 65 * 65) { best = 1e18; scan(-n, n); }
     this.hint = bi;
     return bi;
   }

@@ -38,7 +38,7 @@
 //   Right Stick + LT/RT Orbit & zoom the 3D World Map smoothly
 //   Menu / Start        Toggle Settings panel from anywhere
 
-import { PlajahAndroidRuntimeBridge } from '../../../playkit/platform/mobileStandard';
+import { bindFullscreenButton, PlajahAndroidRuntimeBridge } from '../../../playkit/platform/mobileStandard';
 
 export interface DriveAxes {
   throttle: number;
@@ -608,7 +608,7 @@ export class DriveInput {
         // ── LIVE DRIVING & COP PURSUIT MODE ──
         this.clearFocus();
         s = -lsSteer;
-        if (Math.abs(s) > 0) analogSteer = true;
+        analogSteer = true;
         if (t > 0 || b > 0) analogPedals = true;
         sy = -lsY;
         hand = down(0);
@@ -659,6 +659,7 @@ export class DriveInput {
         this.root.style.display = live ? 'block' : 'none';
         const rep = isReplay;
         for (const e of this.replayBtns) e.style.display = rep ? 'flex' : 'none';
+        this.root.querySelectorAll<HTMLElement>('[data-drv-btn]').forEach((b) => { b.style.display = rep ? 'none' : 'inline-flex'; });
         (this.root.querySelector('[data-drv]') as HTMLElement | null)?.style.setProperty('display', rep ? 'none' : 'block');
       }
       active = active || tt.gas > 0 || tt.brake > 0 || Math.abs(tt.steer) > 0;
@@ -713,14 +714,38 @@ export class DriveInput {
     holdBtn(gas, () => { this.touch.gas = 1; }, () => { this.touch.gas = 0; }, 'light');
     holdBtn(brk, () => { this.touch.brake = 1; }, () => { this.touch.brake = 0; }, 'light');
     holdBtn(hnd, () => { this.touch.hand = true; }, () => { this.touch.hand = false; }, 'medium');
-    const tapBtn = (label: string, code: string, left: number, parent: HTMLElement): HTMLDivElement => {
-      const b = mk(`right:calc(max(12px,env(safe-area-inset-right)) + ${left}px);top:max(12px,env(safe-area-inset-top));width:56px;height:40px;border-radius:12px;font-size:11px`, label, parent);
-      b.addEventListener('pointerdown', (e) => { PlajahAndroidRuntimeBridge.hapticPulse('light'); press(code); setTimeout(() => release(code), 60); e.preventDefault(); });
+    const topBar = document.createElement('div');
+    topBar.style.cssText = 'position:fixed;right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;pointer-events:none;z-index:32';
+    root.appendChild(topBar);
+    const topPill = (label: string, onTap: () => void, accent = false): HTMLButtonElement => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = `pointer-events:auto;touch-action:manipulation;min-width:46px;height:40px;padding:0 11px;border-radius:12px;font:700 10.5px Inter,system-ui,sans-serif;letter-spacing:.08em;color:#fff;background:${accent ? 'rgba(0,218,243,.22)' : 'rgba(14,16,28,.64)'};border:1.5px solid ${accent ? 'rgba(0,218,243,.62)' : 'rgba(255,255,255,.28)'};backdrop-filter:blur(6px);cursor:pointer`;
+      b.addEventListener('pointerdown', (e) => { PlajahAndroidRuntimeBridge.hapticPulse('light'); onTap(); e.preventDefault(); });
+      topBar.appendChild(b);
       return b;
     };
-    tapBtn('CAM', 'KeyC', 0, root); tapBtn('REPLAY', 'KeyP', 64, drv); tapBtn('RESET', 'KeyR', 128, drv); tapBtn('EXIT', 'Escape', 192, root);
-    const rb = (label: string, code: string, left: number): void => { const b = tapBtn(label, code, left, root); b.style.display = 'none'; this.replayBtns.push(b); };
-    rb('PAUSE', 'Space', 64); rb('◀◀', 'ArrowLeft', 128); rb('▶▶', 'ArrowRight', 256);
+    const tapCode = (label: string, code: string, drvOnly = false): HTMLButtonElement => {
+      const b = topPill(label, () => { press(code); setTimeout(() => release(code), 60); });
+      if (drvOnly) b.dataset.drvBtn = '1';
+      return b;
+    };
+    tapCode('CAM', 'KeyC');
+    tapCode('REPLAY', 'KeyP', true);
+    tapCode('RESET', 'KeyR', true);
+    const fsBtn = document.createElement('button');
+    fsBtn.type = 'button';
+    fsBtn.style.cssText = 'pointer-events:auto;touch-action:manipulation;min-width:42px;height:40px;padding:0 11px;border-radius:12px;font:700 11px Inter,system-ui,sans-serif;letter-spacing:.06em;color:#aef7ff;background:rgba(14,16,28,.64);border:1.5px solid rgba(0,218,243,.45);backdrop-filter:blur(6px);cursor:pointer';
+    bindFullscreenButton(fsBtn, { enterLabel: '⛶', exitLabel: '✕ FS', lockLandscape: true });
+    topBar.appendChild(fsBtn);
+    topPill('❚❚ MENU', () => this.toggleSettings(), true);
+    const rb = (label: string, code: string): void => {
+      const b = tapCode(label, code);
+      b.style.display = 'none';
+      this.replayBtns.push(b);
+    };
+    rb('PAUSE', 'Space'); rb('◀◀', 'ArrowLeft'); rb('▶▶', 'ArrowRight');
     document.body.appendChild(root);
     this.root = root;
   }

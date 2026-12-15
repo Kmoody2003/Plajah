@@ -34,6 +34,7 @@ export function createMenuAvatar(opts: {
   el.id = 'menuAvatar';
   el.style.cssText = 'position:absolute;right:44px;bottom:64px;width:320px;display:flex;flex-direction:column;align-items:center;pointer-events:none';
   const stage = document.createElement('div');
+  stage.className = 'ma-stage';
   stage.style.cssText = `position:relative;width:${W}px;height:${H}px;margin-bottom:-26px`;
   // a soft pool of light at the feet, in the brand purple and magenta, so the figure stands on the map
   const glow = document.createElement('div');
@@ -45,7 +46,8 @@ export function createMenuAvatar(opts: {
   img.style.cssText = `position:absolute;inset:0;width:${W}px;height:${H}px;display:none;opacity:0;transition:opacity .8s`;
   stage.append(glow, canvas, img);
   const panel = document.createElement('div');
-  panel.style.cssText = 'position:relative;width:100%;box-sizing:border-box;padding:14px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.62);backdrop-filter:blur(14px);box-shadow:0 10px 30px rgba(0,0,0,.35);pointer-events:auto';
+  panel.className = 'ma-panel';
+  panel.style.cssText = 'position:relative;width:100%;box-sizing:border-box;padding:14px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.12);background:linear-gradient(155deg,rgba(32,6,48,.90),rgba(14,4,24,.92));box-shadow:0 10px 30px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.07);pointer-events:auto';
   el.append(stage, panel);
 
   let mode: 'live' | 'still' | '' = '';
@@ -115,15 +117,19 @@ export function createMenuAvatar(opts: {
     av = next;
     scene.add(av.root);
     frame(av.height);
-    if (mode === 'still') setTimeout(() => { if (ticket === loading) toStill(); }, 1500);   // the textures settle first
+    if (mode === 'still') setTimeout(() => { if (ticket === loading) toStill(); }, 450);   // the textures settle first
   }
 
   async function start(): Promise<void> {
     started = true;
+    // Skip creating a second WebGL context on compact phone layouts where the tall avatar stage is hidden
+    if (!opts.keepLive && (window.innerWidth <= 900 || window.innerHeight <= 540)) return;
     await unlocksReady;                                                           // what this player may wear, before the first load
     await show(pickedAvatar());
     if (!av) return;
-    if (opts.weakGpu()) { setTimeout(toStill, 1800); return; }
+    // Browser-first performance: default to a single high-DPI posed render (zero ongoing second WebGL context
+    // fighting the main WebGPU renderer on the menu). Pass ?avatar=live (opts.keepLive) to animate live.
+    if (!opts.keepLive || opts.weakGpu()) { setTimeout(toStill, 450); return; }
     renderer = makeRenderer();
     if (!renderer) { toStill(); return; }
     mode = 'live';
@@ -146,13 +152,14 @@ export function createMenuAvatar(opts: {
   }
   onPickedAvatar((id) => { if (started) void show(id); });
 
-  // start once the menu first shows (not during the world's boot)
-  const poll = (): void => { if (started) return; if (opts.visible()) void start(); else setTimeout(poll, 500); };
+  // start shortly after the menu settles (never competes with the initial menu reveal frames)
+  const poll = (): void => { if (started) return; if (opts.visible()) setTimeout(() => { if (!started) void start(); }, 700); else setTimeout(poll, 500); };
   poll();
 
   // ---- the picker: every roster avatar as a card, beside the avatar ----
   const picker = document.createElement('div');
-  picker.style.cssText = 'position:absolute;right:calc(100% + 16px);bottom:0;width:280px;max-height:min(640px,calc(100vh - 140px));display:none;flex-direction:column;gap:8px;padding:14px;border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.72);backdrop-filter:blur(16px);box-shadow:0 18px 44px rgba(0,0,0,.5);pointer-events:auto;overflow-y:auto;scrollbar-width:none';
+  picker.className = 'ma-picker';
+  picker.style.cssText = 'position:absolute;right:calc(100% + 16px);bottom:0;width:280px;max-height:min(640px,calc(100vh - 140px));display:none;flex-direction:column;gap:8px;padding:14px;border-radius:24px;border:1px solid rgba(255,255,255,.12);background:rgba(24,5,36,.94);box-shadow:0 18px 44px rgba(0,0,0,.55);pointer-events:auto;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none';
   el.appendChild(picker);
   function renderPicker(): void {
     const cur = pickedAvatar();

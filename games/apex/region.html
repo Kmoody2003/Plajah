@@ -10,7 +10,134 @@
   <title>Plajah Motorsport: Apex · Pre-alpha</title>
   <link rel="icon" type="image/svg+xml" href="/games/apex/brand/apex-mark.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" /></noscript>
+  <script>
+    // Start downloading the compressed heightmap and critical region JSONs immediately in parallel
+    // with the main JS bundle so network transfer overlaps script parse & WebGPU initialization.
+    // Also install a pre-module boot watchdog so stale Service Worker / cached HTML (pointing to a
+    // deleted hashed JS chunk after a deploy) or top-level boot errors auto-recover instead of
+    // leaving the splash stuck at 6%.
+    (function () {
+      try {
+        if (location.search.indexOf('hires=0') === -1) {
+          var p = window.__apexBootPrefetch = {};
+          var base = '/games/apex/region/';
+          ['region.json', 'height2.json', 'city.json', 'city_streets.json', 'country_roads.json', 'scenic_roads.json', 'trench.json'].forEach(function (f) {
+            var pr = fetch(base + f);
+            pr.catch(function () {});
+            p[base + f] = pr;
+          });
+          if (typeof DecompressionStream === 'function') {
+            var hp = fetch(base + 'height2.u16.dsgz');
+            hp.catch(function () {});
+            p[base + 'height2.u16.dsgz'] = hp;
+          }
+        }
+      } catch (_) {}
+
+      var boot = window.__apexBoot = {
+        started: false,
+        moduleLoaded: false,
+        failed: false,
+        timer: 0,
+        mark: function (stage) {
+          if (stage === 'module') boot.moduleLoaded = true;
+          if (stage === 'boot') {
+            boot.started = true;
+            if (boot.timer) { clearTimeout(boot.timer); boot.timer = 0; }
+            var rec = document.getElementById('bootRecover');
+            if (rec) rec.style.display = 'none';
+          }
+        },
+      };
+
+      function clearHtmlCachesAndReload(forceWebGl) {
+        var go = function () {
+          try {
+            var u = new URL(location.href);
+            if (forceWebGl) {
+              try { localStorage.setItem('apex.renderer', 'webgl'); } catch (_) {}
+              u.searchParams.set('renderer', 'webgl');
+            }
+            u.searchParams.set('_r', String(Date.now()));
+            location.replace(u.href);
+          } catch (_) {
+            location.reload();
+          }
+        };
+        try {
+          if ('caches' in window && caches && typeof caches.keys === 'function') {
+            caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (k) {
+                if (!/html|game-bundles/i.test(k)) return Promise.resolve();
+                return caches.open(k).then(function (c) {
+                  return c.keys().then(function (reqs) {
+                    return Promise.all(reqs.map(function (r) {
+                      return /\/games\/apex\/play\//i.test(r.url) ? c.delete(r) : Promise.resolve();
+                    }));
+                  });
+                });
+              }));
+            }).finally(go);
+            return;
+          }
+        } catch (_) {}
+        go();
+      }
+      boot.reloadFresh = function () { clearHtmlCachesAndReload(false); };
+      boot.reloadWebGl = function () { clearHtmlCachesAndReload(true); };
+
+      function showRecovery(reason) {
+        var st = document.getElementById('bootStage');
+        if (st && reason) st.textContent = reason;
+        var rec = document.getElementById('bootRecover');
+        if (rec) rec.style.display = 'flex';
+      }
+
+      function tryAutoRecover(reason) {
+        if (boot.started || boot.failed) return;
+        boot.failed = true;
+        var now = Date.now();
+        var last = 0;
+        try { last = Number(sessionStorage.getItem('apex.bootRetryAt') || '0'); } catch (_) {}
+        if (!last || now - last > 30000) {
+          try { sessionStorage.setItem('apex.bootRetryAt', String(now)); } catch (_) {}
+          showRecovery('REFRESHING LATEST APEX BUILD…');
+          clearHtmlCachesAndReload(false);
+          return;
+        }
+        showRecovery(reason || 'BOOT STALLED — TAP RELOAD OR WEBGL2 MODE');
+      }
+
+      window.addEventListener('error', function (ev) {
+        if (boot.started) return;
+        var t = ev && ev.target;
+        if (t && t.tagName === 'SCRIPT' && /\/assets\/region-|\/src\/region\.ts/i.test(t.src || '')) {
+          tryAutoRecover('ENGINE BUNDLE FAILED TO LOAD — TAP RELOAD FRESH');
+          return;
+        }
+        if (ev && ev.message) {
+          showRecovery('BOOT ERROR: ' + String(ev.message).slice(0, 72).toUpperCase());
+        }
+      }, true);
+
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (boot.started) return;
+        var msg = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : '';
+        if (/Failed to fetch dynamically imported module|Importing a module script failed|text\/html/i.test(msg)) {
+          tryAutoRecover('UPDATING CACHED GAME BUNDLE…');
+        }
+      });
+
+      boot.timer = setTimeout(function () {
+        if (!boot.started) {
+          showRecovery(boot.moduleLoaded ? 'GRAPHICS INIT TAKING LONG — TRY WEBGL2 MODE' : 'LOADING STALLED AT 6% — TAP RELOAD FRESH');
+        }
+      }, 14000);
+    })();
+  </script>
   <link rel="stylesheet" href="/src/racingHud.css" />
   <style>
     /* Plajah design tokens (styles/plajah-ds.css): brand is theme-invariant */
@@ -24,8 +151,86 @@
     html, body { margin:0; height:100%; background:var(--bg); overflow:hidden; font-family:var(--font-body); color:#fff; }
     #view { position:fixed; inset:0; }
     #view canvas { display:block; width:100%; height:100%; }
-    #panel { position:fixed; top:max(68px,calc(env(safe-area-inset-top) + 12px)); right:max(18px,env(safe-area-inset-right)); width:min(330px,calc(100vw - 24px)); max-height:calc(100dvh - 88px); overflow:auto; -webkit-overflow-scrolling:touch; padding:18px 20px; background:rgba(26,0,38,.88); border:1px solid var(--border); border-radius:28px; backdrop-filter:blur(16px); box-shadow:0 24px 60px rgba(0,0,0,.55); font:400 13px var(--font-body); display:none; z-index:20; }
-    @media(max-width:640px){ #panel { top:max(12px,env(safe-area-inset-top)); right:12px; left:12px; width:auto; max-height:calc(100dvh - 24px); border-radius:22px; padding:14px 16px; } }
+    #panel { position:fixed; top:max(68px,calc(env(safe-area-inset-top) + 12px)); right:max(18px,env(safe-area-inset-right)); width:min(330px,calc(100vw - 24px)); max-height:calc(100dvh - 88px); overflow:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y; padding:18px 20px; background:rgba(26,0,38,.90); border:1px solid var(--border); border-radius:28px; backdrop-filter:blur(16px); box-shadow:0 24px 60px rgba(0,0,0,.55); font:400 13px var(--font-body); display:none; z-index:45; }
+    @media(max-width:640px){ #panel { top:max(12px,env(safe-area-inset-top)); right:max(10px,env(safe-area-inset-right)); left:max(10px,env(safe-area-inset-left)); width:auto; max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border-radius:22px; padding:14px 16px; } }
+    html.plajah-touch #panel .sh-row { padding:11px 2px; min-height:46px; }
+    html.plajah-touch #panel select, html.plajah-touch #panel button { min-height:38px; padding:6px 12px; }
+
+    /* Unified top-right action bar (safe-area aware, zero hardcoded pixel overlaps on phones) */
+    #topActionBar {
+      position:fixed; top:max(14px,calc(env(safe-area-inset-top) + 6px)); right:max(14px,calc(env(safe-area-inset-right) + 6px));
+      display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px;
+      max-width:calc(100vw - 28px); z-index:25; pointer-events:none;
+    }
+    #topActionBar > * { pointer-events:auto; flex:none; }
+    #topActionBar button.is-fullscreen { border-color:rgba(0,218,243,.78) !important; background:rgba(0,218,243,.20) !important; color:#fff !important; }
+    body.apex-driving.apex-touch #topActionBar { display:none !important; }
+
+    /* Responsive Mobile & Landscape Phone Menu Layout */
+    @media (max-width: 900px) {
+      #topActionBar { top:max(44px,calc(env(safe-area-inset-top) + 38px)); right:max(10px,env(safe-area-inset-right)); gap:6px; }
+      #topActionBar button { height:38px !important; padding:0 12px !important; font-size:10px !important; letter-spacing:.12em !important; }
+      #topActionBar #gearBtn, #topActionBar #fsBtn { width:38px !important; padding:0 !important; }
+      #topActionBar #heroShowcaseBtn { display:none !important; }
+      #menuLeft {
+        left:max(12px,env(safe-area-inset-left)) !important;
+        right:max(12px,env(safe-area-inset-right)) !important;
+        top:max(88px,calc(env(safe-area-inset-top) + 82px)) !important;
+        bottom:max(108px,calc(env(safe-area-inset-bottom) + 98px)) !important;
+        width:auto !important;
+      }
+      #menuTitle { width:100% !important; }
+      #menuTitle img { width:min(240px,56vw) !important; max-width:56vw !important; }
+      #mapCardsWrap { width:100% !important; margin-top:8px !important; }
+      #menuAvatar {
+        left:max(12px,env(safe-area-inset-left)) !important;
+        right:max(12px,env(safe-area-inset-right)) !important;
+        bottom:max(10px,env(safe-area-inset-bottom)) !important;
+        width:auto !important;
+      }
+      #menuAvatar .ma-stage { display:none !important; }
+      #menuAvatar .ma-panel { padding:10px 12px !important; border-radius:18px !important; }
+      #menuAvatar .ma-picker {
+        position:fixed !important; left:max(12px,env(safe-area-inset-left)) !important; right:max(12px,env(safe-area-inset-right)) !important;
+        bottom:max(12px,env(safe-area-inset-bottom)) !important; width:auto !important; max-height:76dvh !important; z-index:60 !important;
+      }
+      #brief {
+        left:max(12px,env(safe-area-inset-left)) !important;
+        right:max(12px,env(safe-area-inset-right)) !important;
+        bottom:max(12px,env(safe-area-inset-bottom)) !important;
+        width:auto !important;
+        max-height:calc(100dvh - 96px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+        overflow-y:auto !important; -webkit-overflow-scrolling:touch !important; touch-action:pan-y !important;
+        padding:16px 18px !important; border-radius:22px !important;
+      }
+      #raceCount { font-size:84px !important; }
+    }
+    @media (max-height: 520px) and (orientation: landscape) {
+      #topActionBar { top:max(8px,env(safe-area-inset-top)); right:max(10px,env(safe-area-inset-right)); }
+      #menuLeft {
+        left:max(12px,env(safe-area-inset-left)) !important;
+        right:auto !important;
+        width:min(340px, 50vw) !important;
+        top:max(10px,env(safe-area-inset-top)) !important;
+        bottom:max(10px,env(safe-area-inset-bottom)) !important;
+      }
+      #menuTitle img { width:min(190px,34vw) !important; }
+      #menuAvatar {
+        left:auto !important;
+        right:max(12px,env(safe-area-inset-right)) !important;
+        bottom:max(10px,env(safe-area-inset-bottom)) !important;
+        width:min(300px, 44vw) !important;
+      }
+      #menuAvatar .ma-stage { display:none !important; }
+      #brief {
+        left:max(12px,env(safe-area-inset-left)) !important;
+        right:auto !important;
+        width:min(420px, 64vw) !important;
+        bottom:max(10px,env(safe-area-inset-bottom)) !important;
+        max-height:calc(100dvh - 58px) !important;
+      }
+    }
+    html.plajah-touch .ma-hint-desktop { display:none !important; }
     #panel .sh-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
     #panel .sh-title { font:800 14px var(--font-display); letter-spacing:.28em; text-transform:uppercase; color:var(--pj-orange); }
     #panel .sh-x { width:32px; height:32px; padding:0; font-size:20px; line-height:1; border-radius:50%; }
@@ -181,6 +386,20 @@
     #bootAudioBtn.is-playing .bs-eq i { animation:bsEq .85s ease-in-out infinite alternate; }
     #bootAudioBtn.is-playing .bs-eq i:nth-child(2) { animation-delay:.2s; }
     #bootAudioBtn.is-playing .bs-eq i:nth-child(3) { animation-delay:.4s; }
+    #bootRecover {
+      display:none; flex-wrap:wrap; justify-content:center; gap:10px; margin-top:18px;
+    }
+    #bootRecover button {
+      padding:9px 18px; border-radius:999px; font:700 11px var(--font-mono); letter-spacing:.12em;
+      text-transform:uppercase; cursor:pointer; min-height:38px;
+    }
+    #bootRecover .br-primary {
+      background:linear-gradient(90deg, rgba(212,0,85,.88), rgba(255,140,0,.88));
+      border:1px solid rgba(255,255,255,.32); color:#fff;
+    }
+    #bootRecover .br-alt {
+      background:rgba(0,218,243,.14); border:1px solid rgba(0,218,243,.52); color:#aef7ff;
+    }
 
     @keyframes bsEq { from { height:2px; } to { height:10px; } }
 
@@ -229,6 +448,10 @@
         </div>
       </div>
       <div class="bs-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div id="bootRecover" role="alert">
+        <button type="button" class="br-primary" onclick="window.__apexBoot&&window.__apexBoot.reloadFresh()">↻ Reload Fresh</button>
+        <button type="button" class="br-alt" onclick="window.__apexBoot&&window.__apexBoot.reloadWebGl()">Compatibility Mode (WebGL2)</button>
+      </div>
       <button id="bootAudioBtn" type="button"><span class="bs-eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="bootAudioLabel">STARTING SOUNDTRACK…</span></button>
     </div>
   </div>
@@ -257,6 +480,9 @@
     <label class="sh-row" title="Assisted keeps the front tyres in their peak grip band across speeds (gamepad, touch and keyboard). Simulation widens the envelope so you can push past peak slip and feel front-tyre washout."><span>Steering</span><select id="driveSteering"><option value="assisted">Assisted</option><option value="simulation">Simulation</option></select></label>
     <label class="sh-row" title="Adjusts steering response across gamepad, touch and keyboard."><span>Steering sensitivity <b id="steerSensVal" style="font-family:var(--font-mono);color:#00DAF3;margin-left:6px">100%</b></span><input type="range" id="steerSens" min="0.5" max="1.5" step="0.05" value="1" /></label>
     <label class="sh-row" title="Center deadzone for controller thumbsticks (prevents stick drift without dulling turn-in)."><span>Controller deadzone <b id="stickDeadVal" style="font-family:var(--font-mono);color:#ffd166;margin-left:6px">8%</b></span><input type="range" id="stickDead" min="0.04" max="0.20" step="0.01" value="0.08" /></label>
+    <div class="sh-group">Display &amp; Mobile Performance</div>
+    <div class="sh-row"><span>Full screen display</span><button id="fullScreenBtn" type="button">⛶ FULL SCREEN</button></div>
+    <label class="sh-row" title="Tones down or unlocks mobile/phone GPU load, dynamic resolution, shadows, and foliage live for locked 60 FPS."><span>Mobile / performance tune</span><select id="mobilePerfSel"><option value="auto">Auto (Silicon)</option><option value="performance">Performance (Max FPS &amp; Cool)</option><option value="balanced">Balanced (60 FPS)</option><option value="quality">Quality (High Detail)</option></select></label>
     <div class="sh-group">Graphics</div>
     <label class="sh-row"><span>Render engine <b id="rendererBadge" style="font-family:var(--font-mono);color:#00DAF3;margin-left:4px">WebGPU</b></span><select id="rendererSel"><option value="webgpu">WebGPU + Playkit SSR</option><option value="webgl">WebGL2 (Legacy)</option></select></label>
     <div class="sh-row" id="siliconRow" style="font-size:11px"><span>Silicon &amp; NPU <b id="siliconBadge" style="font-family:var(--font-mono);color:#74e0bd;margin-left:4px">Probing…</b></span><button id="checkUpdateBtn" type="button" style="display:none">CHECK UPDATE</button></div>

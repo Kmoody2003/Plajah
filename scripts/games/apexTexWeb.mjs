@@ -11,11 +11,16 @@ const DIR = 'public/games/apex/tex';
 const OUT = path.join(DIR, 'web');
 fs.mkdirSync(OUT, { recursive: true });
 let before = 0, after = 0, n = 0;
-for (const f of fs.readdirSync(DIR).filter((x) => /^ground_.*\.png$/.test(x))) {
+const EXTRA_GROUND = /^tex-shared-24-stone-rubble_(base|normal|roughness|ao)\.png$/;
+for (const f of fs.readdirSync(DIR).filter((x) => /^ground_.*\.png$/.test(x) || EXTRA_GROUND.test(x))) {
   const stem = f.replace(/\.png$/, '');
   const isNormal = /_normal$/.test(stem);
-  for (const size of [2048, 1024, 512]) {
+  const sizes = EXTRA_GROUND.test(f) ? [512] : [2048, 1024, 512];
+  for (const size of sizes) {
     const dst = path.join(OUT, `${stem}_${size}.webp`);
+    if (fs.existsSync(dst) && fs.statSync(dst).mtimeMs >= fs.statSync(path.join(DIR, f)).mtimeMs) {
+      after += fs.statSync(dst).size; n++; continue;
+    }
     await sharp(path.join(DIR, f))
       .resize(size, size, { kernel: 'lanczos3', withoutEnlargement: true })
       .webp(isNormal ? { nearLossless: true, quality: 60, effort: 6 } : { quality: 90, smartSubsample: true, effort: 6 })

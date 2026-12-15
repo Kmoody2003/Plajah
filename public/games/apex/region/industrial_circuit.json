@@ -255,6 +255,26 @@
    ],
    "clear": 6.8,
    "ramp": 130
+  },
+  {
+   "kind": "bridge",
+   "at": [
+    3501.1,
+    1085.1
+   ],
+   "clear": 6.5,
+   "ramp": 120,
+   "road": true
+  },
+  {
+   "kind": "underpass",
+   "at": [
+    3221.5,
+    -200.3
+   ],
+   "clear": 6.0,
+   "ramp": 115,
+   "road": true
   }
  ],
  "sectors": {

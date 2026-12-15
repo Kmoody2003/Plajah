@@ -9,6 +9,8 @@ export interface CarInput {
   handbrake: boolean;
   /** True when steering came from an analog gamepad stick or touch slider (already shaped; avoids double-curving and reduces filter lag). */
   analogSteer?: boolean;
+  /** True when throttle/brake came from analog triggers (gamepad RT/LT); false for binary keyboard/touch pedals (enables smart trail-brake feathering). */
+  analogPedals?: boolean;
   /** User steering sensitivity multiplier (0.5..1.5, default 1.0) from Settings > Driving. */
   steerSens?: number;
 }

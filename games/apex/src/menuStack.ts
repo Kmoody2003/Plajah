@@ -3,6 +3,8 @@
 // Cards keep their own look (built by region.ts); this file only places them, opens and closes stacks,
 // drives keyboard navigation, and reports which card has focus so the map can pan to it.
 
+import { PlajahAndroidRuntimeBridge } from '../../../playkit/platform/mobileStandard';
+
 export type StackId = 'top' | 'free' | 'circuits' | 'venues' | 'modes' | 'online' | 'world' | 'bottom';
 export interface MapPoint { x: number; z: number }
 /** a map point, or a function that finds it when the card gets focus (circuits load after the menu is built) */
@@ -41,15 +43,15 @@ export interface MenuStack {
 }
 export type MenuNavAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back' | 'prevStack' | 'nextStack';
 
-const GLASS = 'border-radius:24px;border:1px solid rgba(255,255,255,.10);background:rgba(26,0,38,.62);backdrop-filter:blur(14px);box-shadow:0 10px 30px rgba(0,0,0,.35)';
+const GLASS = 'border-radius:24px;border:1px solid rgba(255,255,255,.12);background:linear-gradient(155deg,rgba(32,6,48,.88),rgba(14,4,24,.90));box-shadow:0 10px 30px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.07)';
 
 export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuStack {
   const el = document.createElement('div');
   el.id = 'mapCardsWrap';
-  el.style.cssText = 'flex:1 1 auto;min-height:0;margin-top:14px;width:340px;display:flex;flex-direction:column;gap:10px;pointer-events:auto;transition:opacity .9s';
+  el.style.cssText = 'flex:1 1 auto;min-height:0;margin-top:14px;width:min(340px,100%);display:flex;flex-direction:column;gap:10px;pointer-events:auto;transition:opacity .9s';
   const scroller = document.createElement('div');
   scroller.id = 'mapCards';
-  scroller.style.cssText = 'flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:10px;padding:10px 14px 18px 2px;margin-left:-2px;scrollbar-width:none;scroll-behavior:smooth;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 12px,#000 calc(100% - 26px),transparent 100%);mask-image:linear-gradient(180deg,transparent 0,#000 12px,#000 calc(100% - 26px),transparent 100%)';
+  scroller.style.cssText = 'flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;padding:10px 14px 18px 2px;margin-left:-2px;scrollbar-width:none;scroll-behavior:smooth;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 12px,#000 calc(100% - 26px),transparent 100%);mask-image:linear-gradient(180deg,transparent 0,#000 12px,#000 calc(100% - 26px),transparent 100%)';
   const css = document.createElement('style'); css.textContent = '#mapCards::-webkit-scrollbar{display:none}'; document.head.appendChild(css);
   const top = document.createElement('div'), bottom = document.createElement('div');
   top.style.cssText = bottom.style.cssText = 'display:flex;flex-direction:column;gap:10px;padding-right:14px';
@@ -57,8 +59,11 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
   scroller.appendChild(free);
   el.append(top, scroller, bottom);
   const hint = document.createElement('div');
-  hint.style.cssText = 'font:600 10px Outfit,sans-serif;opacity:.55;letter-spacing:.24em;text-transform:uppercase;padding-left:4px';
-  hint.innerHTML = '&uarr; &darr; CHOOSE &nbsp;&middot;&nbsp; ENTER OPEN &nbsp;&middot;&nbsp; DRAG THE MAP TO ORBIT';
+  hint.style.cssText = 'font:600 10px Outfit,sans-serif;opacity:.55;letter-spacing:.22em;text-transform:uppercase;padding-left:4px';
+  const isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  hint.innerHTML = isTouch
+    ? 'TAP A CATEGORY &nbsp;&middot;&nbsp; SWIPE TO BROWSE &nbsp;&middot;&nbsp; DRAG MAP'
+    : '&uarr; &darr; CHOOSE &nbsp;&middot;&nbsp; ENTER OPEN &nbsp;&middot;&nbsp; DRAG THE MAP TO ORBIT';
   el.appendChild(hint);
 
   const at = new Map<HTMLElement, MapAt>();
@@ -91,7 +96,7 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
     root.style.cssText = 'display:none;flex-direction:column;gap:8px';
     const head = document.createElement('div');
     head.tabIndex = -1;
-    head.style.cssText = `${GLASS};padding:13px 18px;cursor:pointer;transition:transform .2s cubic-bezier(.2,0,0,1),border-color .2s,box-shadow .2s`;
+    head.style.cssText = `${GLASS};padding:13px 18px;min-height:54px;touch-action:manipulation;cursor:pointer;transition:transform .2s cubic-bezier(.2,0,0,1),border-color .2s,box-shadow .2s`;
     head.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:${def.color};box-shadow:0 0 10px ${def.color}"></span><span style="font:600 10px Outfit,sans-serif;letter-spacing:.28em;color:${def.color}">${def.tag}</span><span data-count style="margin-left:auto;font:600 11px 'JetBrains Mono',monospace;color:#D0BCFF"></span><span data-chev style="font:700 16px Outfit,sans-serif;color:rgba(255,255,255,.7);transition:transform .2s">&rsaquo;</span></div><div style="font:600 19px Outfit,sans-serif;margin:5px 0 3px">${def.name}</div><div style="font:400 12px Inter,sans-serif;color:rgba(255,255,255,.62)">${def.sub}</div>`;
     const body = document.createElement('div');
     body.style.cssText = 'display:none;flex-direction:column;gap:8px;padding-left:16px;border-left:2px solid ' + def.color + '55;margin-left:12px';
@@ -102,7 +107,7 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
     at.set(head, null);
     head.onmouseenter = () => { head.style.transform = 'translateX(6px)'; head.style.boxShadow = `0 10px 34px rgba(0,0,0,.45),0 0 22px ${def.color}55`; setFocus(head); };
     head.onmouseleave = () => { head.style.transform = ''; head.style.boxShadow = '0 10px 30px rgba(0,0,0,.35)'; };
-    head.onclick = () => toggle(s);
+    head.onclick = () => { PlajahAndroidRuntimeBridge.hapticPulse('light'); toggle(s); };
   }
   toggle(stacks.get('circuits')!, true);
 

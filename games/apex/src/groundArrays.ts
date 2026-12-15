@@ -28,30 +28,79 @@ export const groundU = {
   const v = groundU.uGTune.value; if (o.tint !== undefined) v.x = o.tint; if (o.green !== undefined) v.y = o.green; if (o.far !== undefined) v.z = o.far; if (o.scale !== undefined) v.w = o.scale; return v.toArray();
 };
 
-function img(url: string): Promise<HTMLImageElement | null> {
+const TEX_WEB = '/games/apex/tex/web/';
+
+type DecodedImg = ImageBitmap | HTMLImageElement;
+
+function loadHtmlImg(url: string): Promise<HTMLImageElement | null> {
   return new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
+}
+
+async function fetchBitmap(url: string): Promise<DecodedImg | null> {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const ct = r.headers.get('content-type') ?? '';
+    if (ct.includes('text/html')) return null;
+    const blob = await r.blob();
+    if (typeof createImageBitmap === 'function') {
+      try {
+        return await createImageBitmap(blob, { resizeWidth: SIZE, resizeHeight: SIZE, resizeQuality: 'high' });
+      } catch {
+        return await createImageBitmap(blob);
+      }
+    }
+    const objUrl = URL.createObjectURL(blob);
+    const im = await loadHtmlImg(objUrl);
+    URL.revokeObjectURL(objUrl);
+    return im;
+  } catch {
+    return null;
+  }
+}
+
+/** Prefer pre-sized 512px WebP twin (~60–120 KB vs 7–11 MB raw 2K PNG), falling back cleanly to PNG if missing. */
+async function loadGroundMap(stem: string): Promise<DecodedImg | null> {
+  const webp = await fetchBitmap(`${TEX_WEB}${stem}_${SIZE}.webp`);
+  if (webp) return webp;
+  return fetchBitmap(`${TEX}${stem}.png`);
+}
+
+function closeImg(im: DecodedImg | null): void {
+  if (!im) return;
+  if ('close' in im && typeof im.close === 'function') {
+    try { im.close(); } catch { /* ignore */ }
+  } else if ('src' in im) {
+    im.onload = im.onerror = null;
+    im.src = '';
+  }
 }
 
 export async function loadGroundArrays(): Promise<void> {
   const n = GROUND_LAYERS.length, A = new Uint8Array(SIZE * SIZE * 4 * n), P = new Uint8Array(SIZE * SIZE * 4 * n);
   const cv = document.createElement('canvas'); cv.width = cv.height = SIZE;
   const cx = cv.getContext('2d', { willReadFrequently: true })!;
-  const pixels = (im: HTMLImageElement | null, fallback: number): Uint8ClampedArray => {
+  const pixels = (im: DecodedImg | null, fallback: number): Uint8ClampedArray => {
     if (!im) { const f = new Uint8ClampedArray(SIZE * SIZE * 4); f.fill(fallback); return f; }
     cx.clearRect(0, 0, SIZE, SIZE); cx.drawImage(im, 0, 0, SIZE, SIZE);
-    im.onload = im.onerror = null; im.src = '';
+    closeImg(im);
     return cx.getImageData(0, 0, SIZE, SIZE).data;
   };
-  for (let L = 0; L < n; L++) {
-    const base = GROUND_LAYERS[L], shared = base.startsWith('tex-shared');
-    const [col, nrm] = await Promise.all([
-      img(TEX + base + (shared ? '_base.png' : '.png')), img(TEX + base + '_normal.png'),
+  // Prefetch all 8 layers' 512px WebP sets in parallel (total ~2.5 MB instead of 214 MB of raw 2K PNGs),
+  // then pack onto the 512x512 canvas one layer per frame so UI interaction never stutters.
+  const fetched = GROUND_LAYERS.map((base) => {
+    const shared = base.startsWith('tex-shared');
+    return Promise.all([
+      loadGroundMap(base + (shared ? '_base' : '')),
+      loadGroundMap(base + '_normal'),
+      loadGroundMap(base + '_roughness'),
+      loadGroundMap(base + '_ao'),
     ]);
+  });
+  for (let L = 0; L < n; L++) {
+    const [col, nrm, rgh, ao] = await fetched[L];
     const c = pixels(col, 128); A.set(c, L * SIZE * SIZE * 4);
     const nn = pixels(nrm, 128);
-    const [rgh, ao] = await Promise.all([
-      img(TEX + base + '_roughness.png'), img(TEX + base + '_ao.png'),
-    ]);
     const rr = pixels(rgh, 220), aa = pixels(ao, 255), o = L * SIZE * SIZE * 4;
     for (let i = 0; i < SIZE * SIZE; i++) { P[o + i * 4] = nn[i * 4]; P[o + i * 4 + 1] = nn[i * 4 + 1]; P[o + i * 4 + 2] = rr[i * 4]; P[o + i * 4 + 3] = aa[i * 4]; }
     await new Promise((r) => setTimeout(r, 16));                              // yield between layers so frame pacing & GPU upload stay smooth

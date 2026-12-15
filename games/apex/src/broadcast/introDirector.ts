@@ -404,12 +404,16 @@ export class BroadcastIntro {
       const pos = new THREE.Vector3(p.x - this.fwd.x * 22 + this.right.x * 6, p.y + 10 + ease(u) * 16, p.z - this.fwd.z * 22 + this.right.z * 6);
       const front = this.d.grid[0].pos;
       this.shoot(pos, new THREE.Vector3(front.x + this.fwd.x * 40, front.y, front.z + this.fwd.z * 40), 46, 1, 20000, cut);
-    } else if (k === 1) {                                                 // the anchor to camera; else back up to the briefing's view, from a little further round
+    } else if (k === 1) {                                                 // the anchor to camera; else a low sweep along the waiting grid (never cut back to the opening shot)
       if (this.anchorShot('filler', u, cut, this.timeline.state.elapsed)) return;
-      const e = this.d.entry;
-      if (e) this.opening(u, cut, -0.45); else this.aerial(u, cut, this.player.yaw + Math.PI * 0.75, 0.62);
+      const front = this.d.grid[0].pos;
+      const pos = new THREE.Vector3(front.x + this.fwd.x * (14 - u * 6) + this.right.x * 7.5, front.y + 2.2 + ease(u) * 1.8, front.z + this.fwd.z * (14 - u * 6) + this.right.z * 7.5);
+      this.shoot(pos, new THREE.Vector3(p.x, p.y + 0.9, p.z), 40, 0.5, 18000, cut);
+    } else {                                                              // high wide push over the start straight toward turn one (distinct from the opening & track shots)
+      const front = this.d.grid[0].pos;
+      const pos = new THREE.Vector3(front.x + this.fwd.x * (45 + ease(u) * 35) - this.right.x * 28, front.y + 22 - ease(u) * 5, front.z + this.fwd.z * (45 + ease(u) * 35) - this.right.z * 28);
+      this.shoot(pos, new THREE.Vector3(front.x + this.fwd.x * 160, front.y + 1.5, front.z + this.fwd.z * 160), 44, 1, 20000, cut);
     }
-    else this.trackDolly(u, cut, 380, 300, -1, 2.2);                        // trackside on the run to turn one, looking up the road
   }
 
   private garageShot(beat: 'garage' | 'sky', u: number, cut: boolean): void {

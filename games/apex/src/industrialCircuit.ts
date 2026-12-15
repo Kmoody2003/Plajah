@@ -257,8 +257,8 @@ export interface IndustrialCircuit { group: THREE.Group; road: THREE.Mesh; path:
 /** where a road crosses the course (graded flush with it): the point, the course's direction there and how far along it the road's width reaches */
 export interface CourseCrossing { x: number; z: number; ax: number; az: number; along: number }
 
-/** where the road leaves the ground (region/industrial_circuit.json `grade`): over the railway on a bridge, or under it in a cutting */
-export interface GradeFeature { kind: 'bridge' | 'underpass'; at: number[]; clear: number; ramp: number }
+/** where the road leaves the ground (region/industrial_circuit.json `grade`): over a railway/highway on a bridge, or under it in a cutting */
+export interface GradeFeature { kind: 'bridge' | 'underpass'; at: number[]; clear: number; ramp: number; /** true when crossing a highway/road rather than a rail line (the highway builds its own overpass bridge) */ road?: boolean }
 
 /**
  * The road's design height along the path: the ground, except over a bridge (the rail's height + clearance + the deck) and in an underpass (the rail's
@@ -279,7 +279,9 @@ export function industrialProfile(P: { x: number; z: number }[], grade: GradeFea
       let d = Math.abs(cum[i] - cum[k]); d = Math.min(d, total - d);
       if (d > FLAT + f.ramp) continue;
       const w = d <= FLAT ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (d - FLAT) / f.ramp);
-      ys[i] = base[i] + (target - base[i]) * w;
+      const cand = base[i] + (target - base[i]) * w;
+      // Combine overlapping grade features cleanly (bridges keep max height, adjacent underpasses keep min depth)
+      ys[i] = f.kind === 'bridge' ? Math.max(ys[i], cand) : Math.min(ys[i], cand);
     }
   }
   // never below the water: where the line crosses the edge of the inlet the road is carried over it at least 3.6 m up (a low bridge: the deck and piers
@@ -365,7 +367,7 @@ export function carveCourseFormation(heights: Float32Array, W: number, H: number
   return { cut, filled };
 }
 
-export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[] }): IndustrialCircuit {
+export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[]; pierClear?: (x: number, z: number) => boolean }): IndustrialCircuit {
   const P = o.path, n = P.length;
   const group = new THREE.Group(); group.name = 'industrial-circuit';
   const LIFT = 0.42;                                              // over the yard pads (0.3 m above the ground)
@@ -521,10 +523,15 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         // top, bottom, both sides (vertex order: 0 L-top, 1 R-top, 2 L-bot, 3 R-bot for this point; +4 for the next)
         deckIdx.push(b, b + 4, b + 1, b + 1, b + 4, b + 5, b + 2, b + 3, b + 6, b + 3, b + 7, b + 6, b, b + 2, b + 4, b + 2, b + 6, b + 4, b + 1, b + 5, b + 3, b + 3, b + 5, b + 7);
         if (y - g > 2 && dist - lastPier > 26) {
-          lastPier = dist; const h = y - 1.3 - (g - 0.5);
-          qq.setFromAxisAngle(up, Math.atan2(tx, tz));
-          for (const off of [-4.2, 4.2]) piers.push(m4.compose(new THREE.Vector3(p.x + nx * off, g - 0.5 + h / 2, p.z + nz * off), qq, new THREE.Vector3(1, h, 1)).clone());
-          caps.push(m4.compose(new THREE.Vector3(p.x, y - 1.3 - 0.55, p.z), qq, new THREE.Vector3(1, 1, 1)).clone());
+          // Keep bridge piers off any highway/railway passing underneath the overpass!
+          const nearCrossing = (o.grade ?? []).some((f) => f.kind === 'bridge' && Math.hypot(p.x - f.at[0], p.z - f.at[1]) < 18);
+          const blockedPier = nearCrossing || (o.pierClear && (!o.pierClear(p.x + nx * 4.2, p.z + nz * 4.2) || !o.pierClear(p.x - nx * 4.2, p.z - nz * 4.2)));
+          if (!blockedPier) {
+            lastPier = dist; const h = y - 1.3 - (g - 0.5);
+            qq.setFromAxisAngle(up, Math.atan2(tx, tz));
+            for (const off of [-4.2, 4.2]) piers.push(m4.compose(new THREE.Vector3(p.x + nx * off, g - 0.5 + h / 2, p.z + nz * off), qq, new THREE.Vector3(1, h, 1)).clone());
+            caps.push(m4.compose(new THREE.Vector3(p.x, y - 1.3 - 0.55, p.z), qq, new THREE.Vector3(1, 1, 1)).clone());
+          }
         }
       }
       // retaining walls: in the cutting, from the road up to the ground beside it, both sides
@@ -549,7 +556,8 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     const inst = (geo: THREE.BufferGeometry, list: THREE.Matrix4[], m: THREE.Material, name: string): void => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, m, list.length); list.forEach((x, k) => im.setMatrixAt(k, x)); im.name = name; im.castShadow = im.receiveShadow = true; group.add(im); };
     inst(pierGeo, piers, conc, 'industrial-bridge-piers'); inst(capGeo, caps, conc, 'industrial-bridge-pier-caps');
     // the rail bridge over the underpass: where the road is deepest below the ground, a steel girder span carrying the railway across the cutting
-    for (const f of (o.grade ?? []).filter((g) => g.kind === 'underpass')) {
+    // (highway underpasses marked `road: true` are spanned by the highway's own concrete overpass bridge in countryScenes)
+    for (const f of (o.grade ?? []).filter((g) => g.kind === 'underpass' && !g.road)) {
       let deep = 0, bd = 1e18; P.forEach((p, i) => { const d = (p.x - f.at[0]) ** 2 + (p.z - f.at[1]) ** 2; if (d < bd) { bd = d; deep = i; } });
       const { tx, tz } = tan(deep), p = P[deep], yr = o.ys[deep] + f.clear + 1.4;               // the rail's own height (the ground there is cut away)
       const span = new THREE.Group(); span.name = 'industrial-rail-bridge'; span.position.set(p.x, yr, p.z); span.rotation.y = Math.atan2(tx, tz);

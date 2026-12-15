@@ -19,6 +19,16 @@ import { buildCar, type OwnedCar } from './garage/build';
 import { CAR_BY_ID, stockSpec, type CarDef } from './garage/catalog';
 import { GameAudio } from './audio';
 import { createCarState, type CarState } from './physics';
+import {
+  applyMobilePerfMode,
+  bindFullscreenButton,
+  classifySiliconProfile,
+  computeBudgetedPixelRatio,
+  detectMobileBrowserClient,
+  getMobilePerfMode,
+  installMobileViewportStandard,
+  PlajahAndroidRuntimeBridge,
+} from '../../../playkit/platform/mobileStandard';
 
 const gltf = new GLTFLoader();
 
@@ -36,11 +46,32 @@ async function boot(): Promise<void> {
   const sheetVideo = document.getElementById('sheetVideo') as HTMLVideoElement;
   const status = document.getElementById('glbStatus')!;
 
+  installMobileViewportStandard({ gameId: 'apex-showroom', lockLandscapeInApp: true });
+  bindFullscreenButton(document.getElementById('fsBtn'), { enterLabel: '⛶ FULL SCREEN', exitLabel: '✕ EXIT FS', lockLandscape: true });
+  // Mobile pane switcher (Cars & Parts / Specs & Buy / 3D Stage) so panels never overlap on phone screens
+  document.body.dataset.mpane = 'side';
+  const paneBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#mobilePaneBar [data-mpane]'));
+  const setMobilePane = (pane: string): void => {
+    document.body.dataset.mpane = pane;
+    paneBtns.forEach((b) => b.classList.toggle('on', b.dataset.mpane === pane));
+  };
+  paneBtns.forEach((b) => b.addEventListener('click', () => { PlajahAndroidRuntimeBridge.hapticPulse('light'); setMobilePane(b.dataset.mpane ?? 'side'); }));
+
+  const mobileClient = detectMobileBrowserClient();
+  const showroomProfile = applyMobilePerfMode(
+    classifySiliconProfile({ isMobile: mobileClient.isMobile, isAndroidApp: mobileClient.isAndroidApp, hasWebGpu: false }),
+    getMobilePerfMode(),
+  );
+  const leanMobileStage = showroomProfile.isMobile && showroomProfile.perfTier !== 'high';
+
   // WebGL, like the game: the Sovereign is the same scanned model and shader the game drives, so it has to be drawn the same way
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const renderer = new THREE.WebGLRenderer({ antialias: !leanMobileStage, powerPreference: 'high-performance' });
+  const pr = showroomProfile.isMobile
+    ? computeBudgetedPixelRatio(window.innerWidth, window.innerHeight, window.devicePixelRatio, showroomProfile.gpu.maxRenderPixels, showroomProfile.gpu.maxPixelRatio)
+    : Math.min(window.devicePixelRatio, 2);
+  renderer.setPixelRatio(pr);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !leanMobileStage;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -65,14 +96,18 @@ async function boot(): Promise<void> {
   controls.enableDamping = true; controls.target.set(0, 0.6, 0);
   controls.minDistance = 0.5; controls.maxDistance = 11; controls.maxPolarAngle = Math.PI * 0.49;
 
-  // the same post chain as the game (ambient occlusion, a touch of bloom, tone mapping, colour grade) so what you see here is what the game and the photos look like
+  // the same post chain as the game (ambient occlusion, a touch of bloom, tone mapping, colour grade) — lean pass on phones for locked 60 FPS
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
-  composer.renderTarget2.depthTexture = new THREE.DepthTexture(innerWidth, innerHeight);
-  composer.renderTarget2.depthTexture.type = THREE.UnsignedIntType;
-  composer.addPass(new AoPass(camera, innerWidth, innerHeight));
+  if (!leanMobileStage) {
+    composer.renderTarget2.depthTexture = new THREE.DepthTexture(innerWidth, innerHeight);
+    composer.renderTarget2.depthTexture.type = THREE.UnsignedIntType;
+    composer.addPass(new AoPass(camera, innerWidth, innerHeight));
+  }
   composer.setSize(innerWidth, innerHeight);
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.05, 0.35, 1.15));
+  if (!leanMobileStage) {
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.05, 0.35, 1.15));
+  }
   composer.addPass(new OutputPass());
   const gradePass = new GradePass(innerWidth, innerHeight);
   composer.addPass(gradePass);
@@ -136,7 +171,8 @@ async function boot(): Promise<void> {
     if (my !== token) return;
     if (head && head.ok) {
       try {
-        const g = await gltf.loadAsync(`${url}?v=${Date.now()}`);
+        const bust = import.meta.env.DEV ? `?v=${Date.now()}` : '';
+        const g = await gltf.loadAsync(`${url}${bust}`);
         if (my !== token) return;
         const m = g.scene, box = new THREE.Box3().setFromObject(m), size = new THREE.Vector3(); box.getSize(size);
         m.scale.setScalar(4.55 / Math.max(size.x, size.z, 0.001));

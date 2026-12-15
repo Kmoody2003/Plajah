@@ -444,7 +444,7 @@ export function buildCountryScenes(o: {
     while (i < flag.length) { if (!flag[i]) { i++; continue; } let j = i; while (j + 1 < flag.length && flag[j + 1]) j++; if (j - i + 1 >= minLen) out.push([i, j]); i = j + 1; }
     return out;
   };
-  const sideWorks = (line: Pt[], ys: number[], yPos: Float32Array, yNeg: Float32Array, gy: number[], half: number, roadId = ''): void => {
+  const sideWorks = (line: Pt[], ys: number[], yPos: Float32Array, yNeg: Float32Array, gy: number[], half: number, span: boolean[], roadId = ''): void => {
     const n = line.length, sw = half >= 6.8 ? 2.15 : 1.75;
     const dir = line.map((p, i) => { const a = line[Math.max(0, i - 1)], b = line[Math.min(n - 1, i + 1)]; const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1; return { dx: dx / l, dz: dz / l }; });
     for (const sg of [1, -1]) {
@@ -453,8 +453,21 @@ export function buildCountryScenes(o: {
       const g = (i: number, off: number) => { const q = at(i, off); return o.ground(q.x, q.z); };
       const wallOff = half + sw + 0.4, railOff = half + sw - 0.35;
       const cutH = new Array<number>(n).fill(0), cut: boolean[] = [], drop: boolean[] = [];
-      // clear: no other road's carriageway at the rail's line at its level (the wall and the rail open at a junction's mouth and end before it)
-      const clear = line.map((_, i) => { if (!o.railClear) return true; const q = at(i, railOff); return !o.railClear(q.x, q.z, edge[i], 0.6); });
+      // clear: no other road's carriageway at the rail's or wall's line at its level (the wall and the rail open at a junction's mouth and end before it)
+      const clear = line.map((_, i) => {
+        if (span[i]) return false;
+        if (!o.railClear) return true;
+        const qr = at(i, railOff), qw = at(i, wallOff);
+        return !o.railClear(qr.x, qr.z, edge[i], 0.9) && !o.railClear(qw.x, qw.z, edge[i], 0.6);
+      });
+      // Break runs where a segment between two adjacent stations crosses another road/circuit at the same level
+      if (o.railClear) {
+        for (let i = 0; i + 1 < n; i++) {
+          if (!clear[i] || !clear[i + 1]) continue;
+          const a = at(i, railOff), b = at(i + 1, railOff), ym = (edge[i] + edge[i + 1]) * 0.5;
+          if (o.railClear((a.x + b.x) * 0.5, (a.z + b.z) * 0.5, ym, 0.5)) clear[i + 1] = false;
+        }
+      }
       for (let i = 0; i < n; i++) {
         const dry = gy[i] >= 2.5 && Math.abs(ys[i] - gy[i]) < 1.2;
         const up = Math.max(g(i, wallOff + 0.5), g(i, wallOff + 2)) - edge[i];
@@ -482,7 +495,7 @@ export function buildCountryScenes(o: {
           const t0 = top[k] + 0.2, t1 = top[k + 1] + 0.2, px = p.x + bx * h0 - dir[i].dz * sg * -0.06, pz = p.z + bz * h0 + dir[i].dx * sg * -0.06, qx = q.x + bx * h1 - dir[i].dz * sg * -0.06, qz = q.z + bz * h1 + dir[i].dx * sg * -0.06;
           quad(wallPos, wallUv, wallIdx, [px, top[k] - 0.02, pz], [qx, top[k + 1] - 0.02, qz], [qx, t1, qz], [px, t0, pz], [u / 3, 0, (u + L) / 3, 0, (u + L) / 3, 0.07, u / 3, 0.07]);
           quad(wallPos, wallUv, wallIdx, [px, t0, pz], [qx, t1, qz], [qx + ox, t1, qz + oz], [px + ox, t0, pz + oz], [u / 3, 0, (u + L) / 3, 0, (u + L) / 3, 0.15, u / 3, 0.15]);
-          barrier(p.x, p.z, q.x, q.z, 0.3);
+          barrier(p.x, p.z, q.x, q.z, 0.3, Math.min(foot[k], foot[k + 1]), Math.max(top[k], top[k + 1]) + 0.3);
           u += L;
         }
         for (const [k, i] of [[0, a0], [P.length - 1, a1]] as const) {           // the end faces, closed
@@ -683,7 +696,7 @@ export function buildCountryScenes(o: {
       }
       if (r.kind === 'paved') pavedRuns.push({ line, ys, half, town: !!r.town, design: !!design });
       else if (r.kind === 'drive') driveMouths.push(line[0], line[line.length - 1]);
-      if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half, 'k' + o.network.roads.indexOf(r));
+      if (design && r.kind === 'paved' && !r.town) sideWorks(line, ys, yLeft, yRight, gy, half, span, 'k' + o.network.roads.indexOf(r));
       const along: number[] = [0];
       for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z));
       for (const p of line) (r.kind === 'dirt' ? netDirt : netPaved).push({ x: p.x, z: p.z, h: half });

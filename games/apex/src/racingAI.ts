@@ -167,6 +167,7 @@ export class CompetitionEngine {
   private goElapsed = 0;
   private sampleN = MIN_SPLINE_SAMPLES;
   private halfWidth = TRACK_HALF_WIDTH;
+  private barrierHalfWidth = TRACK_HALF_WIDTH + 0.8;
   /** the racing line: sideways offset from the centre line at each sample (m, + right), and its signed curvature (1/m, + turning right) */
   private lineOff = new Float32Array(0);
   private lineK = new Float32Array(0);
@@ -198,7 +199,7 @@ export class CompetitionEngine {
       const m = aiLimits(spec, this.aiAid), v0 = 25;
       const aero = kA / 22000;
       // the measurement is steady-state cornering; braking and turning at once, the tyre model gives a little less (planning on all of it overdrove)
-      l = { lat0: (0.95 * m.latAccel) / (1 + aero * v0 * v0), latAero: aero, brake: () => m.brakeDecel };
+      l = { lat0: (0.92 * m.latAccel) / (1 + aero * v0 * v0), latAero: aero, brake: () => m.brakeDecel };
     } else {
       const mass = spec.massKg, grip = spec.corneringGrip, T = spec.brakes.maxTorqueNm, r = spec.wheelRadius;
       l = {
@@ -219,7 +220,7 @@ export class CompetitionEngine {
     circuitPts: THREE.Vector3[],
     specs: CarSpec[],
     ground: (x: number, z: number) => number,
-    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number; driveModel?: DriveModelId; level?: AiLevel; halfWidth?: number }
+    options?: { totalLaps?: number; includePlayer?: boolean; totalCars?: number; driveModel?: DriveModelId; level?: AiLevel; halfWidth?: number; barrierHalfWidth?: number }
   ): RacerEntry[] {
     if (circuitPts.length < 3) {
       throw new Error('CompetitionEngine.createGrid requires at least 3 circuit points.');
@@ -231,7 +232,8 @@ export class CompetitionEngine {
     this.totalLaps = options?.totalLaps ?? 3;
     this.driveModel = options?.driveModel ?? currentDriveModel();
     this.level = options?.level ?? currentAiLevel();
-    this.halfWidth = THREE.MathUtils.clamp(options?.halfWidth ?? TRACK_HALF_WIDTH, 3.4, 7);
+    this.halfWidth = THREE.MathUtils.clamp(options?.halfWidth ?? TRACK_HALF_WIDTH, 3.4, 7.5);
+    this.barrierHalfWidth = THREE.MathUtils.clamp(options?.barrierHalfWidth ?? (this.halfWidth + 0.8), this.halfWidth, 9.0);
     this.aiAid = aiAssists(this.driveModel);
     this.leadS = this.aiAid ? 0.08 : 0;
     this.limits = new WeakMap();
@@ -296,7 +298,8 @@ export class CompetitionEngine {
       // Staggered 2x6 grid behind the start/finish line (t = 0)
       const distBehindStart = 7 + row * 9.0 + col * 4.2;
       const splineT = wrap01(1 - distBehindStart / this.circuitLength);
-      const laneOffset = col === 0 ? -2.7 : 2.7;
+      const gridHalf = Math.min(2.7, Math.max(1.3, this.halfWidth - 1.55));
+      const laneOffset = col === 0 ? -gridHalf : gridHalf;
 
       const sp = this.sampleAtT(splineT);
       const x = sp.pos.x + sp.rightX * laneOffset;
@@ -366,11 +369,12 @@ export class CompetitionEngine {
       const a = S[idx(i - 1)], b = S[idx(i + 1)];
       kap[i] = wrapAngle(Math.atan2(b.tanX, b.tanZ) - Math.atan2(a.tanX, a.tanZ)) / (2 * ds);
     }
-    const apex = blur(kap, 30), wide = blur(kap, 96);
-    const lim = Math.max(1.5, this.halfWidth - 1.6);                   // keep a car's width off the edge
+    const apex = blur(kap, 24), wide = blur(kap, 84);
+    const lim = Math.max(0.8, Math.min(this.halfWidth * 0.52, this.halfWidth - 2.0)); // crisp apex margin without cutting inside hairpin walls
     const off = new Float32Array(n);
-    for (let i = 0; i < n; i++) off[i] = THREE.MathUtils.clamp(110 * apex[i] - 170 * wide[i], -lim, lim);
-    this.lineOff = blur(off, 18);
+    for (let i = 0; i < n; i++) off[i] = THREE.MathUtils.clamp(180 * apex[i] - 105 * wide[i], -lim, lim);
+    this.lineOff = blur(off, 14);
+    for (let i = 0; i < n; i++) this.lineOff[i] = THREE.MathUtils.clamp(this.lineOff[i], -lim, lim);
     // signed curvature of the line itself (a circle through points ~12 m either side)
     const px = new Float32Array(n), pz = new Float32Array(n);
     for (let i = 0; i < n; i++) { px[i] = S[i].pos.x + S[i].rightX * this.lineOff[i]; pz[i] = S[i].pos.z + S[i].rightZ * this.lineOff[i]; }
@@ -466,7 +470,8 @@ export class CompetitionEngine {
     }
 
     // 1. Compute AI inputs & step physics for non-player cars (hold cleanly on grid during 3-2-1 countdown!)
-    const maxLat = Math.max(TRACK_HALF_WIDTH, this.halfWidth + 0.4) - 0.65;
+    // Always keep AI car bodywork (half-width ~1.0 m) strictly inside the actual road edge & physical barrier face!
+    const maxLat = Math.max(2.0, Math.min(this.halfWidth - 0.55, this.barrierHalfWidth - 1.05));
     for (let i = 0; i < this.racers.length; i++) {
       const entry = this.racers[i];
       if (entry.isPlayer && playerState) {
@@ -660,8 +665,8 @@ export class CompetitionEngine {
       drv.zoneArmed = false;
       if (sinceGo > LAUNCH_HOLD_S && drv.rand() < drv.mistakeRate) {
         const late = drv.rand() < 0.55;
-        drv.mistakeK = late ? 1.07 + 0.04 * drv.rand() : 0.9 + 0.03 * drv.rand();
-        drv.mistakeT = late ? 1.6 : 1.8;
+        drv.mistakeK = late ? 1.02 + 0.025 * drv.rand() : 0.91 + 0.03 * drv.rand();
+        drv.mistakeT = late ? 1.2 : 1.5;
       }
     } else if (!zone && vAhead > v - 3) drv.zoneArmed = true;
     if (drv.mistakeT > 0) { drv.mistakeT -= dt; vT *= drv.mistakeK; }
@@ -778,22 +783,35 @@ export class CompetitionEngine {
       if (Math.abs(entry.laneOffset) > hw - 1.3 && out > 1.2) vT = Math.min(vT, v * (1 - Math.min(0.2, 0.04 * out)));
     }
 
-    // ── C. Steering: pure pursuit on the line (plus the tactical offset) ──
+    // ── C. Steering: curvature-aware pure pursuit on the line (plus the tactical offset) ──
     const inTightBend = vT < 30;
+    const kNear = Math.max(
+      Math.abs(this.lineAt(this.lineK, tNow)),
+      Math.abs(this.lineAt(this.lineK, tNow + 8 / L)),
+      Math.abs(this.lineAt(this.lineK, tNow + 16 / L))
+    );
+    const rCorner = kNear > 0.01 ? 1 / kNear : 100;
+    const curvLookCap = Math.max(5.5, rCorner * 0.62); // shortens lookahead in tight 90°/180° hairpins so chord never cuts inside the wall!
     const lookaheadM = THREE.MathUtils.clamp(
-      (inTightBend ? 8.5 : 11.0) + v * ((inTightBend ? 0.22 : 0.30) + this.leadS),
-      8.5,
+      Math.min((inTightBend ? 8.5 : 11.0) + v * ((inTightBend ? 0.22 : 0.30) + this.leadS), curvLookCap),
+      5.5,
       28
     );
     const targetT = wrap01(tNow + lookaheadM / L);
     const targetSample = this.sampleAtT(targetT, this._sampleA);
-    // a straight chord to a point round a bend cuts inside the arc by about L²·k/8. That cut is part of a quick line, but where it would take
-    // the car inside the edge margin (a pass or a squeeze already on the inside), aim wide by the excess
+    // a straight chord to a point round a bend cuts inside the arc by about L²·k/8. Where that would push the car into the inside barrier,
+    // aim wider by the full sagitta excess so cars kiss the kerb cleanly instead of scraping the inside wall!
     const kMid = this.lineAt(this.lineK, tNow + lookaheadM * 0.5 / L), side = Math.sign(kMid);
-    const chord = Math.min(2.5, (lookaheadM * lookaheadM * Math.abs(kMid)) / 8);
-    let laneUse = THREE.MathUtils.clamp(this.lineAt(this.lineOff, targetT) + drv.dev, -laneMax - 0.4, laneMax + 0.4);
-    const excess = side * laneUse + chord - (hw - 1.25);
+    const chord = (lookaheadM * lookaheadM * Math.abs(kMid)) / 8;
+    const wallSafe = Math.max(1.8, Math.min(hw - 1.35, this.barrierHalfWidth - 1.55));
+    let laneUse = THREE.MathUtils.clamp(this.lineAt(this.lineOff, targetT) + drv.dev, -laneMax - 0.3, laneMax + 0.3);
+    const excess = side * laneUse + chord - wallSafe;
     if (side !== 0 && excess > 0) laneUse -= side * excess;
+    // Active wall-clearance pull: if already brushing near either edge, never steer further into the barrier
+    if (Math.abs(entry.laneOffset) > wallSafe - 0.2) {
+      const edgeSgn = Math.sign(entry.laneOffset);
+      if (laneUse * edgeSgn > wallSafe - 0.85) laneUse = edgeSgn * Math.max(0, wallSafe - 0.85);
+    }
     const tx = targetSample.pos.x + targetSample.rightX * laneUse;
     const tz = targetSample.pos.z + targetSample.rightZ * laneUse;
 
@@ -830,6 +848,8 @@ export class CompetitionEngine {
       brake,
       steer,
       handbrake: false,
+      analogSteer: true,
+      analogPedals: true,
     };
   }
 
@@ -900,18 +920,27 @@ export class CompetitionEngine {
     if (hintT !== undefined) {
       const n = this.sampleN;
       const centerIdx = Math.floor(wrap01(hintT) * n);
-      // ±8% of the lap, but no more than ~360 m each way (a long lap's 8% reached across hairpins to the road's other leg)
-      const windowRadius = Math.min(Math.floor(n * 0.08), Math.max(57, Math.ceil(360 / (this.circuitLength / n || SAMPLE_SPACING_M))));
-      for (let offset = -windowRadius; offset <= windowRadius; offset++) {
-        const idx = (centerIdx + offset + n) % n;
-        const s = this.samples[idx];
-        const dx = x - s.pos.x;
-        const dz = z - s.pos.z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          bestIdx = idx;
+      const segM = this.circuitLength / n || SAMPLE_SPACING_M;
+      const scanWin = (winR: number): void => {
+        for (let offset = -winR; offset <= winR; offset++) {
+          const idx = (centerIdx + offset + n) % n;
+          const s = this.samples[idx];
+          const dx = x - s.pos.x;
+          const dz = z - s.pos.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestIdx = idx;
+          }
         }
+      };
+      // Tight local window first (±35 m) so a car beside a parallel hairpin/switchback leg (e.g. Superior Range Glacier Pass)
+      // NEVER snaps onto the opposite-direction road 7 m away!
+      const tightR = Math.min(Math.floor(n * 0.04), Math.max(6, Math.ceil(35 / segM)));
+      scanWin(tightR);
+      if (bestD2 > 18 * 18) {
+        const medR = Math.min(Math.floor(n * 0.08), Math.max(24, Math.ceil(140 / segM)));
+        scanWin(medR);
       }
     }
 
