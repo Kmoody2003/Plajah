@@ -1971,7 +1971,7 @@ function buildHarbor(): void {
   const gy = (x: number, z: number): number => Math.max(hAt(x, z), 1.6) * exag;
   // the new circuits run through the old harbour plan (the Ironworks across its container port): nothing of it stands on a course, and nothing solid
   // to a car (a crane's legs, a tank) is left across the track while the AI, which follows the line, drives through it
-  const offC = (x: number, z: number, r: number): boolean => !onCourse(x, z, r, [IND, HARB, CIV]);
+  const offC = (x: number, z: number, r: number): boolean => !onCourse(x, z, r, [IND, HARB, CIV]) && !(FOOT_KEEP && onRoadFoot(x, z, r, true));
   const land = (x: number, z: number): boolean => hAt(x, z) >= 1.3 && offC(x, z, 2);
   const at = (cx: number, cz: number, lx: number, lz: number): [number, number] => [cx + ex[0] * lx + ey[0] * lz, cz + ex[1] * lx + ey[1] * lz];
   const put = (g: THREE.Group, x: number, y: number, z: number, rot = 0): THREE.Group => { g.position.set(x, y, z); g.rotation.y = rot; harborGroup.add(g); return g; };
@@ -2585,6 +2585,7 @@ function ensureRoadHash(): Map<number, number[]> {
 // between two of them; this is each road's segments with its own width.) The final network once it exists (the minimap's and the audit's), with the
 // circuits, the coastal highway and the cliff raceway's engineered line.
 let roadFoot: { grid: Map<number, number[]>; seg: number[] } | null = null;
+let trenchFootLines: { xz: number[][]; half: number }[] = [];
 /** review switches (dev only): ?footkeep=0 grows and builds as before (no keep-out on the roads' footprint), ?roadjoin=0 leaves the road ends unjoined,
  *  ?curvesigns=0 puts up no curve signs: the audits then measure the world as it was */
 const DEV_Q = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
@@ -2593,37 +2594,79 @@ const RF = 32;
 function ensureRoadFoot(): NonNullable<typeof roadFoot> {
   if (roadFoot) return roadFoot;
   const grid = new Map<number, number[]>(), seg: number[] = [];
-  const line = (pts: number[][], ext: number, closed = false, drive = false): void => {
+  // kind: 0 = highway/freeway/rural/scenic/circuit/bridge/trench, 1 = city local street, 2 = driveway
+  const line = (pts: number[][], ext: number, closed = false, kind = 0): void => {
     const n = pts.length;
     for (let i = 0; i < (closed ? n : n - 1); i++) {
       const a = pts[i], b = pts[(i + 1) % n], si = seg.length;
-      seg.push(a[0], a[1], b[0], b[1], ext, drive ? 1 : 0);
+      seg.push(a[0], a[1], b[0], b[1], ext, kind);
       for (let cx = Math.floor((Math.min(a[0], b[0]) - ext) / RF); cx <= Math.floor((Math.max(a[0], b[0]) + ext) / RF); cx++)
         for (let cz = Math.floor((Math.min(a[1], b[1]) - ext) / RF); cz <= Math.floor((Math.max(a[1], b[1]) + ext) / RF); cz++) { const k = cx * 65536 + cz; const l = grid.get(k); if (l) l.push(si); else grid.set(k, [si]); }
     }
   };
-  if (finalRoads) for (const r of finalRoads) { const half = r.half ?? ROAD_HALF[r.cls] ?? 3.6; line(r.pts, r.city ? half + 0.6 : r.cls === 'drive' ? half + 0.3 : half + 2.2, false, r.cls === 'drive'); }
-  else {
+  if (finalRoads) {
+    for (const r of finalRoads) {
+      const half = r.half ?? ROAD_HALF[r.cls] ?? 3.6;
+      const kind = r.cls === 'drive' ? 2 : (r.city && r.cls === 'street') ? 1 : 0;
+      line(r.pts, r.city ? half + 0.6 : r.cls === 'drive' ? half + 0.3 : half + 2.2, false, kind);
+    }
+  } else {
     for (const r of scenicData) line(r.xz, r.half + 2.2);
     for (const r of hiddenData) line(r.xz, r.half + 2.2);
-    for (const r of countryNet?.roads ?? []) line(r.xz, (r.half ?? (r.kind === 'paved' ? 3.6 : r.kind === 'drive' ? 2 : 2.6)) + 2.2, false, r.kind === 'drive');
+    for (const r of countryNet?.roads ?? []) line(r.xz, (r.half ?? (r.kind === 'paved' ? 3.6 : r.kind === 'drive' ? 2 : 2.6)) + 2.2, false, r.kind === 'drive' ? 2 : 0);
   }
-  for (const [id, c] of Object.entries(meta.circuits)) if (c?.xz?.length > 1) line(c.xz, (id === 'pinewood_rally_stage' ? 4 : id === 'great_lakes_cliff_raceway' ? 7 : 6) + 1.6, CLOSED_CIRCUITS.has(id));
+  for (const [id, c] of Object.entries(meta.circuits)) {
+    if (c?.xz?.length > 1) {
+      const hw = id === 'pinewood_rally_stage' ? 4 : (id === IND || id === HARB || id === CIV) ? 7.5 : id === 'great_lakes_cliff_raceway' ? 7 : 6;
+      line(c.xz, hw + 1.6, CLOSED_CIRCUITS.has(id));
+    }
+  }
   if (cliffDesign) line(cliffDesign.pts.map((q) => [q.x, q.z]), TRACK_HALF + 1.6, true);
   if (meta.coastal_highway?.xz) line(meta.coastal_highway.xz, 6.4 + 2.2);
+  if (shoreHw?.xz) line(shoreHw.xz, 6.4 + 2.2);
+  for (const l of trenchFootLines) if (l.xz.length > 1) line(l.xz, (l.half ?? 10) + 2.5);
+  for (const bc of bridgeCorridors((x, z) => hAt(x, z))) if (bc.xz.length > 1) line(bc.xz, 11);
+  if (luminaBridge?.path?.length) line(luminaBridge.path.map((p) => [p.x, p.z]), 11);
   roadFoot = { grid, seg };
   return roadFoot;
 }
-/** on a road's footprint (carriageway + shoulders, `pad` metres more), or on the verges' gravel: nothing grows or is built there. `noDrives`: a
- *  driveway doesn't count (it runs up to its own house or barn by design) */
-function onRoadFoot(x: number, z: number, pad = 0, noDrives = false): boolean {
-  const f = ensureRoadFoot(), l = f.grid.get(Math.floor(x / RF) * 65536 + Math.floor(z / RF));
-  if (l) for (const si of l) {
-    if (noDrives && f.seg[si + 5]) continue;
-    const ax = f.seg[si], az = f.seg[si + 1], ex = f.seg[si + 2] - ax, ez = f.seg[si + 3] - az, L2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / L2));
-    if (Math.hypot(ax + ex * t - x, az + ez * t - z) < f.seg[si + 4] + pad) return true;
+/** on a road's footprint (carriageway + shoulders, `pad` metres more), or on the verges' gravel: nothing grows or is built there.
+ *  `noDrives`: a driveway doesn't count (it runs up to its own house or barn by design).
+ *  `majorOnly`: ignore narrow city local streets (used for huge historic hero ruins whose outer yard meets a side-street terminus). */
+function onRoadFoot(x: number, z: number, pad = 0, noDrives = false, majorOnly = false): boolean {
+  const f = ensureRoadFoot();
+  const cr = pad > 0 ? Math.ceil(pad / RF) : 0;
+  const cx0 = Math.floor(x / RF), cz0 = Math.floor(z / RF);
+  for (let dx = -cr; dx <= cr; dx++) {
+    for (let dz = -cr; dz <= cr; dz++) {
+      const l = f.grid.get((cx0 + dx) * 65536 + (cz0 + dz));
+      if (!l) continue;
+      for (const si of l) {
+        const kind = f.seg[si + 5];
+        if (noDrives && kind === 2) continue;
+        if (majorOnly && kind === 1) continue;
+        const ax = f.seg[si], az = f.seg[si + 1], ex = f.seg[si + 2] - ax, ez = f.seg[si + 3] - az, L2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / L2));
+        if (Math.hypot(ax + ex * t - x, az + ez * t - z) < f.seg[si + 4] + pad) return true;
+      }
+    }
   }
   return !!vergeGravelAt?.(x, z) || !!runoffAt?.(x, z);
+}
+/** true when any point inside a rotated rectangular footprint (hw x hd) touches a non-driveway road or highway */
+function boxOnRoadFoot(x: number, z: number, hw: number, hd: number, rot: number, pad = 0, majorOnly = false): boolean {
+  const c = Math.cos(rot), sn = Math.sin(rot);
+  const nx = Math.max(2, Math.ceil((hw * 2) / 3)), nz = Math.max(2, Math.ceil((hd * 2) / 3));
+  for (let ix = 0; ix <= nx; ix++) {
+    for (let iz = 0; iz <= nz; iz++) {
+      const lx = (ix / nx - 0.5) * hw * 2, lz = (iz / nz - 0.5) * hd * 2;
+      if (onRoadFoot(x + lx * c + lz * sn, z - lx * sn + lz * c, pad, true, majorOnly)) return true;
+    }
+  }
+  return false;
+}
+/** unified road/course/street keep-out for buildings, industrial lots, coastal/riverfront/town structures, and towers */
+function buildingRoadBlocked(x: number, z: number, r = 0): boolean {
+  return onCourse(x, z, r) || paintedRoad(x, z, r) || (FOOT_KEEP && onRoadFoot(x, z, r, true));
 }
 let allTreePts: number[][] = [];
 /**
@@ -3337,7 +3380,7 @@ let civicShore: number[][] = [];
 async function buildCivic(): Promise<void> {
   const plan = await fetch(BASE + 'civic_riverfront.json').then((x) => (x.ok ? x.json() : null)).catch(() => null) as CivicPlan | null;
   if (!plan) return;
-  const d = buildCivicRiverfront({ plan, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, blocked: (x, z, r) => onCourse(x, z, r) || paintedRoad(x, z, r) || insideBuilding(x, z, r) });
+  const d = buildCivicRiverfront({ plan, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || insideBuilding(x, z, r) });
   mergeByMaterial(d.group, 400);
   furnitureGroup.add(d.group);
   scheduleCullerReindex();
@@ -3365,6 +3408,11 @@ async function buildCity(): Promise<void> {
       if (railBlocked(px, pz)) return false;      // nor across the railway (its bed, a viaduct's piers, a cut-and-cover box's trench)
       if (onCourse(px, pz, 1.5, [IND, HARB, CIV])) return false;
     }
+    // No building stands in the middle of a road, highway, freeway, arterial, trench, or bridge (historic hero ruins may abut a local city side-street terminus, never a highway/freeway)
+    if (FOOT_KEEP) {
+      const inset = it.kind === 'hero' ? 1.5 : 0.4;
+      if (boxOnRoadFoot(cx, cz, Math.max(0.5, it.w / 2 - inset), Math.max(0.5, it.d / 2 - inset), it.rotY, 0, it.kind === 'hero')) return false;
+    }
     // round the Ironworks the land was re-cut and filled for the course (its formation, the cutting under the railway): an old yard building now standing
     // across a bank (more than 3 m of fall under it, one side set into the slope) goes, and so does a farm building left in the industrial district; the
     // district's own lots (src/ironworksDistrict.ts) are laid out on level pads
@@ -3385,7 +3433,7 @@ async function buildCity(): Promise<void> {
   signatureTowers = new IronportSignatureTowers({
     groundAt: (x, z) => Math.max(hAt(x, z) * exag, meshH(x, z)),
     isWater: (x, z) => hAt(x, z) < 2.0,
-    onCourse: (x, z, pad) => onCourse(x, z, pad),
+    onCourse: (x, z, pad) => buildingRoadBlocked(x, z, pad),
     avoidPoints: heroAvoid,
   });
   const sigPlaced = signatureTowers.placed;
@@ -6220,7 +6268,7 @@ function buildFurniture(): void {
       }
       const d = buildIronworksDistrict({
         route: industrialRaw.xz, sectors: industrialRaw.sectors, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, rail,
-        blocked: (x, z, r) => (onCourse(x, z, r) && !(r <= 4 && elevated(x, z))) || paintedRoad(x, z, r) || insideBuilding(x, z, r),
+        blocked: (x, z, r) => (onCourse(x, z, r) && !(r <= 4 && elevated(x, z))) || paintedRoad(x, z, r) || (FOOT_KEEP && onRoadFoot(x, z, r, true)) || (r >= 5 && railBlocked(x, z)) || insideBuilding(x, z, r),
       });
       for (const sol of d.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind);   // the halls, tanks and stacks are solid (cars drove through them)
       addDistrictLots(d.lots);
@@ -6238,7 +6286,7 @@ function buildFurniture(): void {
     harborPath = hc.path;
     harborNear = makeCorridor(hc.path);
     if (harborRaw) {
-      const d = buildIronworksDistrict({ route: harborRaw.xz, sectors: harborRaw.sectors, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, blocked: (x, z, r) => onCourse(x, z, r) || paintedRoad(x, z, r) || insideBuilding(x, z, r) });
+      const d = buildIronworksDistrict({ route: harborRaw.xz, sectors: harborRaw.sectors, ground: (x, z) => meshH(x, z), water: (x, z) => hAt(x, z) < 2.5, blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || (r >= 5 && railBlocked(x, z)) || insideBuilding(x, z, r) });
       d.group.name = 'harbor-district'; addDistrictLots(d.lots); for (const sol of d.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind); mergeByMaterial(d.group, 400); furnitureGroup.add(d.group);
       console.log('harbor district', JSON.stringify(d.counts)); (window as unknown as { districtAt: unknown }).districtAt = { ...((window as unknown as { districtAt?: object }).districtAt ?? {}), harbor: d.at };
     }
@@ -6268,30 +6316,54 @@ function buildFurniture(): void {
     surfGrid = null;
   }
   if (utilData) {
-    // a pylon standing on a race course walks along its line (toward a neighbour) to the nearest clear spot, so the wires still run pylon to pylon
+    // a pylon standing on a race course or any road/highway walks along its line (toward a neighbour) to the nearest clear spot, so the wires still run pylon to pylon
+    const pylonBad = (x: number, z: number): boolean => onCourse(x, z, 9) || (FOOT_KEEP && onRoadFoot(x, z, 6, true));
     let moved = 0;
     utilData.pylons.forEach((py, i) => {
-      if (!onCourse(py.x, py.z, 9)) return;
+      if (!pylonBad(py.x, py.z)) return;
       const nb = utilData!.spans.filter((sp) => sp[0] === i || sp[1] === i).map((sp) => utilData!.pylons[sp[0] === i ? sp[1] : sp[0]]);
       let best: [number, number] | null = null, bd = 1e9;
-      for (const q of nb) { const L = Math.hypot(q.x - py.x, q.z - py.z) || 1, ux = (q.x - py.x) / L, uz = (q.z - py.z) / L; for (let d = 3; d < Math.min(60, L * 0.45); d += 3) { const x = py.x + ux * d, z = py.z + uz * d; if (!onCourse(x, z, 9)) { if (d < bd) { bd = d; best = [x, z]; } break; } } }
-      // a line running alongside the course never clears it: step sideways (square to the line) instead, the nearer way
-      if (!best) for (const q of nb.slice(0, 1)) { const L = Math.hypot(q.x - py.x, q.z - py.z) || 1, sx = -(q.z - py.z) / L, sz = (q.x - py.x) / L; for (let d = 3; d <= 36 && !best; d += 3) for (const sg of [1, -1]) { const x = py.x + sx * d * sg, z = py.z + sz * d * sg; if (!onCourse(x, z, 9)) { best = [x, z]; break; } } }
+      for (const q of nb) { const L = Math.hypot(q.x - py.x, q.z - py.z) || 1, ux = (q.x - py.x) / L, uz = (q.z - py.z) / L; for (let d = 3; d < Math.min(72, L * 0.45); d += 3) { const x = py.x + ux * d, z = py.z + uz * d; if (!pylonBad(x, z) && hAt(x, z) > 2.0) { if (d < bd) { bd = d; best = [x, z]; } break; } } }
+      // a line running alongside the road/course never clears it: step sideways (square to the line) instead, the nearer way
+      if (!best) for (const q of nb.slice(0, 1)) { const L = Math.hypot(q.x - py.x, q.z - py.z) || 1, sx = -(q.z - py.z) / L, sz = (q.x - py.x) / L; for (let d = 3; d <= 54 && !best; d += 3) for (const sg of [1, -1]) { const x = py.x + sx * d * sg, z = py.z + sz * d * sg; if (!pylonBad(x, z) && hAt(x, z) > 2.0) { best = [x, z]; break; } } }
+      // isolated pylon or multi-road junction: search concentric rings up to 60 m
+      if (!best) outerPy: for (let d = 9; d <= 60; d += 6) for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2, x = py.x + Math.cos(a) * d, z = py.z + Math.sin(a) * d; if (!pylonBad(x, z) && hAt(x, z) > 2.0) { best = [x, z]; break outerPy; } }
       if (best) { py.x = best[0]; py.z = best[1]; moved++; }
     });
-    if (moved) console.log('pylons moved off the race courses', moved);
+    if (moved) console.log('pylons moved off roads & race courses', moved);
+    // substations (44 x 34 m fenced yards): shift cleanly off any road/highway/freeway onto an adjacent dry lot, or omit if nowhere clear
+    const subBad = (x: number, z: number, rot: number): boolean =>
+      hAt(x, z) < 2.2 || onCourse(x, z, 24) || (FOOT_KEEP && boxOnRoadFoot(x, z, 23, 17, rot, 1));
+    const cleanSubs: typeof utilData.substations = [];
+    for (const s of utilData.substations) {
+      if (!subBad(s.x, s.z, s.rot)) { cleanSubs.push(s); continue; }
+      let placed = false;
+      outerSub: for (let d = 16; d <= 120; d += 12) {
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2, nx = s.x + Math.cos(a) * d, nz = s.z + Math.sin(a) * d;
+          if (!subBad(nx, nz, s.rot) && !insideBuilding(nx, nz, 18) && !railBlocked(nx, nz)) {
+            s.x = nx; s.z = nz; cleanSubs.push(s); placed = true; break outerSub;
+          }
+        }
+      }
+      if (!placed) console.log('substation omitted (on road):', s.name);
+    }
+    utilData.substations = cleanSubs;
   }
   if (utilData) { const ug = buildUtilities(utilData, (x, z) => meshH(x, z)).group; const mb = mergeByMaterial(ug, 600); console.log('utilities meshes', mb.before, '->', mb.after); furnitureGroup.add(ug); }   // pylons and yards: one draw per material per 600 m cell
   if (parkingData && parkingData.length) {
-    parkingLots = buildParkingLots(parkingData, (x, z) => meshH(x, z));
+    const cleanLots = FOOT_KEEP
+      ? parkingData.filter(([x, z, w, d, rot]) => !boxOnRoadFoot(x, z, w / 2, d / 2, rot, 0.5) && !onCourse(x, z, Math.max(w, d) / 2))
+      : parkingData;
+    parkingLots = buildParkingLots(cleanLots, (x, z) => meshH(x, z), FOOT_KEEP ? (x, z) => onRoadFoot(x, z, 1.5, true) || onCourse(x, z, 2) : undefined);
     furnitureGroup.add(parkingLots.group);
     for (const pc of parkingLots.cars) worldPhys.addSolidBox(pc.x, pc.z, 0.96, 2.25, pc.yaw, 'car');
   }
   if (portData) {
     const wy = waterMesh ? waterMesh.position.y : 0;
-    // nothing of the port stands on a race course (the new Ironworks runs across the old port yards): a container block, crane, tank or the flare on the
-    // course is left out, and the pipe rack and the plant fence go if any part of them would cross it
-    const pd = portData, onC = (x: number, z: number, r: number): boolean => onCourse(x, z, r);
+    // nothing of the port stands on a race course or road/highway (the new Ironworks runs across the old port yards): a container block, crane, tank or the flare on
+    // a course or road is left out, and the pipe rack and the plant fence go if any part of them would cross it
+    const pd = portData, onC = (x: number, z: number, r: number): boolean => onCourse(x, z, r) || (FOOT_KEEP && onRoadFoot(x, z, r, true));
     const blockOn = (b: number[]): boolean => { const x1 = b[0] + b[2] * 12.6, z0b = b[1] - 1.3, z1 = b[1] + b[3] * 2.6; for (let x = b[0]; x <= x1; x += 6) for (let z = z0b; z <= z1; z += 6) if (onC(x, z, 2)) return true; return onC(x1, z1, 2); };
     const pipeOnCourse = (pts: number[][]): boolean => {
       for (let i = 0; i < pts.length; i++) {
@@ -6318,7 +6390,7 @@ function buildFurniture(): void {
   // Rural Horizon open-world farmland architecture, silos, hay bales, breakable pasture fences & Festival Outpost
   const ruralBuilt = buildRuralOpenWorldDetail({
     ground: (x, z) => meshH(x, z),
-    clearCheck: (x, z) => surfaceAtXZ(x, z) === 'grass' && !insideBuilding(x, z, 28) && !onCourse(x, z, 18) && !paintedRoad(x, z, 16) && !nearRuralTown(x, z, 12),
+    clearCheck: (x, z, r = 24) => surfaceAtXZ(x, z) === 'grass' && !insideBuilding(x, z, Math.max(8, r)) && !onCourse(x, z, Math.max(8, r)) && !paintedRoad(x, z, Math.max(4, r * 0.6)) && !(FOOT_KEEP && onRoadFoot(x, z, r, true)) && !nearRuralTown(x, z, Math.min(12, r)),
     ruralRoads: (countryNet?.roads ?? []).filter((r) => !r.town).map((r) => r.xz),
   });
   for (const sol of ruralBuilt.solids) worldPhys.addSolidBox(sol.x, sol.z, sol.hw, sol.hd, sol.rot, sol.kind);
@@ -6334,7 +6406,7 @@ function buildFurniture(): void {
       shoreline: shoreHw,
       ground: (x, z) => meshH(x, z),
       rawGround: (x, z) => hAt(x, z),
-      blocked: (x, z, r) => onCourse(x, z, r) || paintedRoad(x, z, r) || insideBuilding(x, z, r),
+      blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || insideBuilding(x, z, r),
       roadMaterial: cityRoadMat ?? undefined,
     });
     coastalBuilt.group.name = 'coastal-world';
@@ -6354,7 +6426,7 @@ function buildFurniture(): void {
     const rfBuilt = buildRiverfrontWorld({
       ground: (x, z) => meshH(x, z),
       rawGround: (x, z) => hAt(x, z),
-      blocked: (x, z, r) => onCourse(x, z, r) || paintedRoad(x, z, r) || insideBuilding(x, z, r),
+      blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || insideBuilding(x, z, r),
     });
     rfBuilt.group.name = 'riverfront-world';
     { const wh = rfBuilt.group.getObjectByName('riverfront-wharves'); if (wh) { fuseInstances(wh, 500); mergeByMaterial(wh, 500); } }   // the library wharf pieces
@@ -6368,7 +6440,7 @@ function buildFurniture(): void {
   {
     const rtBuilt = buildRuralTowns({
       ground: (x, z) => meshH(x, z),
-      blocked: (x, z, r) => onCourse(x, z, r) || paintedRoad(x, z, r) || insideBuilding(x, z, r) || !!simLayer?.near(x, z, r + 6),
+      blocked: (x, z, r) => buildingRoadBlocked(x, z, r) || insideBuilding(x, z, r) || !!simLayer?.near(x, z, r + 6),
     });
     rtBuilt.group.name = 'RuralSmallTowns';
     furnitureGroup.add(rtBuilt.group);
@@ -6398,7 +6470,7 @@ function buildFurniture(): void {
   // Suburbs, Industrial Zone & Cross-River City District
   const cityExpGroup = buildCityExpansion({
     ground: (x, z) => hAt(x, z) * exag,
-    clearCheck: (x, z) => !insideBuilding(x, z, 24) && !onCourse(x, z, 28) && !paintedRoad(x, z, 18),
+    clearCheck: (x, z, r = 24) => hAt(x, z) > 2.2 && !insideBuilding(x, z, Math.max(12, r)) && !onCourse(x, z, r + 6) && !paintedRoad(x, z, r + 4) && !(FOOT_KEEP && onRoadFoot(x, z, r + 3, true)) && !railBlocked(x, z),
   });
   mergeStaticScenery(cityExpGroup, 500);
   furnitureGroup.add(cityExpGroup);
@@ -6509,6 +6581,7 @@ function buildFurniture(): void {
     // Lumina (the grown south): the double-deck bay bridge and the city's buildings and lights
     try {
       luminaBridge = buildLuminaBridge({ ground: (x, z) => hAt(x, z) });
+      roadFoot = null;                                   // include Lumina bay bridge in road footprint before buildCity runs
       scene.add(luminaBridge.group);
       driveSurfaces.push(...luminaBridge.decks); surfGrid = null;
       railList.push(...luminaBridge.rails); scenicRails = railIndex(railList);
@@ -11301,6 +11374,7 @@ async function boot(): Promise<void> {
   // turns the razor-steep 55% side cliff of Ironport Grand Circuit's 42 m downtown hill into a smooth <=9.5% urban hillside
   // so downtown towers, building pads, Woodward Ave, Campus Martius, Randolph St & Jefferson Ave sit cleanly without impossible grades!
   const preTrench = trenchPrefetched;
+  trenchFootLines = (preTrench?.lines ?? []).map((l) => ({ xz: l.xz, half: l.half }));
   // the cut keeps its own ground out to 8 m past a wall, and past an embankment's top (plan_trench.py "es")
   const trenchReach = (l: { half: number; es?: number[][] }): number => (l.es ? Math.max(...l.es.flat()) - 1.2 : l.half) + 8;
   const preTrenchLock = corridor((preTrench?.lines ?? []).map((l) => ({ xz: l.xz, r: trenchReach(l) })));

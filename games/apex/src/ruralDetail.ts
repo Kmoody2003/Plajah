@@ -29,7 +29,7 @@ export interface RuralBreakable { x: number; y: number; z: number; kind: 'fence'
 
 export interface RuralDetailOptions {
   ground: (x: number, z: number) => number;
-  clearCheck: (x: number, z: number) => boolean;
+  clearCheck: (x: number, z: number, radius?: number) => boolean;
   /** Optional rural/country road polylines so farmsteads & pasture fences tuck naturally alongside real farm roads. */
   ruralRoads?: number[][][];
 }
@@ -119,7 +119,7 @@ export function buildRuralOpenWorldDetail(opts: RuralDetailOptions): RuralDetail
         const px = (a[0] + b[0]) * 0.5 + nx * side * 12.5;
         const pz = (a[1] + b[1]) * 0.5 + nz * side * 12.5;
         if (px > 2600 && pz > -1600 && pz < 2600) continue;
-        if (!opts.clearCheck(px, pz)) continue;
+        if (!opts.clearCheck(px, pz, 3)) continue;
         const py = opts.ground(px, pz);
         if (py < 4 || py > 140) continue;
         const ang = Math.atan2(dx, dz);
@@ -170,7 +170,7 @@ export function buildRuralOpenWorldDetail(opts: RuralDetailOptions): RuralDetail
   const placedFarms: { x: number; z: number }[] = [];
   for (const [fx, fz, rot] of candidates) {
     if (counts.farmsteads >= 36) break;
-    if (!opts.clearCheck(fx, fz)) continue;
+    if (!opts.clearCheck(fx, fz, 28)) continue;
     const fy = opts.ground(fx, fz);
     if (fy < 4.5 || fy > 175) continue;
     // Skip steep mountain slopes so barns sit level on farmland
@@ -332,7 +332,7 @@ export function buildRuralOpenWorldDetail(opts: RuralDetailOptions): RuralDetail
   // Horizon Rural Festival Outpost (Chora Stage + Illuminated Gantry near Pinewood/Dunes crossroads)
   const festX = -2850;
   const festZ = 950;
-  if (opts.clearCheck(festX, festZ)) {
+  if (opts.clearCheck(festX, festZ, 20)) {
     const fy = opts.ground(festX, festZ);
     const outpost = new THREE.Group();
     outpost.position.set(festX, fy, festZ);

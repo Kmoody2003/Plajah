@@ -34,6 +34,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
   const at = (z: number): typeof frame[number] => { let best = frame[0]; for (const f of frame) if (Math.abs(f.z - z) < Math.abs(best.z - z)) best = f; return best; };
   const free = (x: number, z: number, r: number, onWater = false): boolean => {
     if (placed.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + r)) return false;
+    if (!onWater && o.blocked(x, z, r)) return false;
     for (const [a, b] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]]) {
       if (onWater ? !o.water(x + a, z + b) : o.water(x + a, z + b)) return false;
       if (!onWater && o.blocked(x + a, z + b, 1)) return false;

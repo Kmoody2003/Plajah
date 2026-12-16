@@ -49,7 +49,7 @@ function makeRng(seed: number): () => number {
 
 export interface CityExpansionOptions {
   ground: (x: number, z: number) => number;
-  clearCheck: (x: number, z: number) => boolean;
+  clearCheck: (x: number, z: number, radius?: number) => boolean;
 }
 
 export function buildCityExpansion(opts: CityExpansionOptions): THREE.Group {
@@ -133,7 +133,7 @@ export function buildCityExpansion(opts: CityExpansionOptions): THREE.Group {
   let houseCount = 0;
   for (const [hx, hz, rot] of houseCandidates) {
     if (houseCount >= 160) break;
-    if (!opts.clearCheck(hx, hz)) continue;
+    if (!opts.clearCheck(hx, hz, 12)) continue;
     houseCount++;
 
     const hy = opts.ground(hx, hz);
@@ -213,9 +213,24 @@ export function buildCityExpansion(opts: CityExpansionOptions): THREE.Group {
   const indStackConcrete: THREE.Matrix4[] = [];
   const indBeacons: THREE.Matrix4[] = [];
 
+  const findClearSpot = (cx0: number, cz0: number, rad: number): [number, number] | null => {
+    if (opts.clearCheck(cx0, cz0, rad)) return [cx0, cz0];
+    for (let dist = 28; dist <= 140; dist += 22) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const nx = cx0 + Math.cos(a) * dist;
+        const nz = cz0 + Math.sin(a) * dist;
+        if (opts.clearCheck(nx, nz, rad)) return [nx, nz];
+      }
+    }
+    return null;
+  };
+
   for (let i = 0; i < indSites.length; i++) {
-    const [ix, iz, rot] = indSites[i];
-    if (!opts.clearCheck(ix, iz)) continue;
+    const [ix0, iz0, rot] = indSites[i];
+    const spot = findClearSpot(ix0, iz0, 34);
+    if (!spot) continue;
+    const [ix, iz] = spot;
 
     const iy = opts.ground(ix, iz);
     lotM.makeTranslation(ix, iy, iz).multiply(partM.makeRotationY(rot));
@@ -315,8 +330,11 @@ export function buildCityExpansion(opts: CityExpansionOptions): THREE.Group {
   ];
 
   for (let i = 0; i < towerBlocks.length; i++) {
-    const [tx, tz, tw, td, th] = towerBlocks[i];
-    if (!opts.clearCheck(tx, tz)) continue;
+    const [tx0, tz0, tw, td, th] = towerBlocks[i];
+    const rad = Math.hypot(tw + 4, td + 4) * 0.5 + 3;
+    const spot = findClearSpot(tx0, tz0, rad);
+    if (!spot) continue;
+    const [tx, tz] = spot;
 
     const ty = opts.ground(tx, tz);
     lotM.makeTranslation(tx, ty, tz);

@@ -5,7 +5,7 @@ import { loadCarLibraryModels, populateChunkedLibraryCars } from './carLibraryIn
  * Parking lots (region/parking_lots.json, made by tools/access_and_parking.py): [x, z, width, depth, rotation]. Each is a dark asphalt pad with white stall lines and parked cars, built from
  * three merged meshes however many lots there are. Rotation is the building's (its front is the local +z axis).
  */
-export function buildParkingLots(lots: number[][], ground: (x: number, z: number) => number): { group: THREE.Group; near: (x: number, z: number, r: number) => boolean; cars: Array<{ x: number; z: number; yaw: number }> } {
+export function buildParkingLots(lots: number[][], ground: (x: number, z: number) => number, carBlocked?: (x: number, z: number) => boolean): { group: THREE.Group; near: (x: number, z: number, r: number) => boolean; cars: Array<{ x: number; z: number; yaw: number }> } {
   const group = new THREE.Group(); group.name = 'parking-lots';
   let s = 4242; const r = (): number => (s = (s * 16807) % 2147483647) / 2147483647;
   const asphalt = new THREE.MeshStandardMaterial({ color: 0x2c2d30, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -35,6 +35,7 @@ export function buildParkingLots(lots: number[][], ground: (x: number, z: number
         lidx.push(k0, k0 + 2, k0 + 1, k0 + 1, k0 + 2, k0 + 3);
         if (r() < 0.55 && carEntries.length < 4000) {
           const [cx, cz] = to(a + 1.3, bc);
+          if (carBlocked?.(cx, cz)) continue;
           carEntries.push({
             x: cx,
             y: y + 0.02,
