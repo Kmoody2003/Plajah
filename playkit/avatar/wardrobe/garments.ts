@@ -637,10 +637,10 @@ function buildCollar(map: BodyMap, kind: NonNullable<GarmentTemplate['collar']>,
   const ring = (h: number, grow: number, from = 0, to = 1) => { for (let s = 0; s <= seg; s++) { const a = (from + (to - from) * s / seg) * Math.PI * 2; pos.push(neck.x + Math.sin(a) * (rx + offset + grow), neck.y + h, neck.z + Math.cos(a) * (rz + offset + grow)); } };
   if (kind === 'turtle') { ring(-0.015, 0.002); ring(0.032, 0.0); }
   else if (kind === 'blazer') {
-    // tailored blazer collar: sits low and snug along the nape & collarbone, tapering neatly into the open V-front
-    ring(-0.030, 0.002, 0.24, 0.76);
-    ring(-0.008, 0.005, 0.24, 0.76);
-    ring(-0.020, 0.010, 0.24, 0.76);
+    // tailored blazer collar: hugs flush against the nape & shoulder seam (no floating gap behind neck!)
+    ring(-0.034, -offset * 0.72, 0.24, 0.76);
+    ring(-0.014, -offset * 0.58, 0.24, 0.76);
+    ring(-0.026, -offset * 0.22, 0.24, 0.76);
   }
   else if (kind === 'hood') {
     // the hood lying down: a soft roll around the back and sides of the neck

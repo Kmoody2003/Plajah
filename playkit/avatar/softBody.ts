@@ -24,11 +24,21 @@ export interface SoftRegionDef {
   amount: (s: Softness) => number;
 }
 
-/** 0…1 inputs from the body sliders */
-export interface Softness { mass: number; muscle: number; sex: number; age: number }
+/** 0…1 inputs from the body sliders + optional sculpted anatomical overrides */
+export interface Softness { mass: number; muscle: number; sex: number; age: number; chestSculpt: number; bellySculpt: number; glutesSculpt: number; thighsSculpt: number; armsSculpt: number }
 
-export function softnessOf(sliders: Record<string, number>): Softness {
-  return { mass: sliders.mass ?? 0.5, muscle: sliders.muscle ?? 0.5, sex: sliders.sex ?? 0.5, age: Math.max(0, Math.min(1, ((sliders.age ?? 28) - 16) / 74)) };
+export function softnessOf(sliders: Record<string, number>, sculpt?: Record<string, number>): Softness {
+  return {
+    mass: sliders.mass ?? 0.5,
+    muscle: sliders.muscle ?? 0.5,
+    sex: sliders.sex ?? 0.5,
+    age: Math.max(0, Math.min(1, ((sliders.age ?? 28) - 16) / 74)),
+    chestSculpt: sculpt?.chest ?? 0,
+    bellySculpt: sculpt?.belly ?? 0,
+    glutesSculpt: sculpt?.glutes ?? 0,
+    thighsSculpt: sculpt?.thighs ?? 0,
+    armsSculpt: sculpt?.upperArms ?? 0,
+  };
 }
 
 const gauss = (d2: number, s: number) => Math.exp(-d2 / (2 * s * s));
@@ -44,7 +54,7 @@ export const SOFT_REGIONS: SoftRegionDef[] = [
       const h = m.torsoH[i], x = Math.abs(m.pos[i * 3]);
       return front(m, i) * gauss((h - 0.72) ** 2 / 0.012 + (x - 0.085) ** 2 / 0.0025, 1);
     },
-    amount: (s) => (0.25 + 1.1 * (1 - s.sex)) * (0.6 + 0.6 * soft(s)),
+    amount: (s) => Math.max(0.05, (0.25 + 1.1 * (1 - s.sex) + 0.45 * Math.max(0, s.chestSculpt)) * (0.6 + 0.6 * soft(s))),
   },
   {
     name: 'belly', bone: 'spine', hz: 3.4, zeta: 0.32, max: 0.018,
@@ -53,7 +63,7 @@ export const SOFT_REGIONS: SoftRegionDef[] = [
       const h = m.torsoH[i], x = m.pos[i * 3];
       return front(m, i) * gauss((h - 0.42) ** 2 / 0.02 + x * x / 0.006, 1);
     },
-    amount: (s) => 0.2 + 1.3 * Math.max(0, s.mass - 0.35) + 0.3 * s.age - 0.3 * s.muscle,
+    amount: (s) => Math.max(0.05, 0.2 + 1.3 * Math.max(0, s.mass - 0.35) + 0.55 * Math.max(0, s.bellySculpt) + 0.3 * s.age - 0.3 * s.muscle),
   },
   {
     name: 'glutes', bone: 'hips', hz: 4.6, zeta: 0.3, max: 0.016,
@@ -62,7 +72,7 @@ export const SOFT_REGIONS: SoftRegionDef[] = [
       const h = m.torsoH[i], x = Math.abs(m.pos[i * 3]);
       return back(m, i) * gauss((h - 0.08) ** 2 / 0.02 + (x - 0.07) ** 2 / 0.004, 1);
     },
-    amount: (s) => (0.5 + 0.5 * (1 - s.sex)) * (0.5 + 0.8 * soft(s)),
+    amount: (s) => Math.max(0.05, (0.5 + 0.5 * (1 - s.sex) + 0.45 * Math.max(0, s.glutesSculpt)) * (0.5 + 0.8 * soft(s))),
   },
   ...(['left', 'right'] as const).map((side): SoftRegionDef => ({
     name: `${side}Arm`, bone: `${side}UpperArm`, hz: 6, zeta: 0.32, max: 0.012,
@@ -72,7 +82,7 @@ export const SOFT_REGIONS: SoftRegionDef[] = [
       const under = Math.max(0, Math.min(1, (sh.y - m.pos[i * 3 + 1]) / 0.03 + 0.2));     // the underside in the T-pose
       return under * gauss((m.armT[i] - 0.5) ** 2, 0.18);
     },
-    amount: (s) => Math.max(0, 0.15 + 1.2 * (s.mass - 0.45) + 0.6 * s.age - 0.8 * (s.muscle - 0.4)),
+    amount: (s) => Math.max(0, 0.15 + 1.2 * (s.mass - 0.45) + 0.30 * Math.max(0, s.armsSculpt) * (1 - s.muscle * 0.7) + 0.6 * s.age - 0.8 * (s.muscle - 0.4)),
   })),
   ...(['left', 'right'] as const).map((side): SoftRegionDef => ({
     name: `${side}Thigh`, bone: `${side}UpperLeg`, hz: 5.5, zeta: 0.34, max: 0.01,
@@ -80,7 +90,7 @@ export const SOFT_REGIONS: SoftRegionDef[] = [
       if (m.region[i] !== REGION.thigh || Math.sign(m.pos[i * 3]) !== (side === 'left' ? 1 : -1)) return 0;
       return gauss((m.legT[i] - 0.3) ** 2, 0.14);
     },
-    amount: (s) => Math.max(0, 0.15 + 0.9 * (s.mass - 0.4) + 0.3 * (1 - s.sex) - 0.5 * (s.muscle - 0.4)),
+    amount: (s) => Math.max(0, 0.15 + 0.9 * (s.mass - 0.4) + 0.3 * (1 - s.sex) + 0.35 * Math.max(0, s.thighsSculpt) * (1 - s.muscle * 0.6) - 0.5 * (s.muscle - 0.4)),
   })),
 ];
 
@@ -108,8 +118,8 @@ export class SoftBody {
   /**
    * @param meshes the body (source = itself) and garments cut from it (source = their body vertex per vertex)
    */
-  constructor(map: BodyMap, meshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }>, sliders: Record<string, number>) {
-    const s = softnessOf(sliders);
+  constructor(map: BodyMap, meshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }>, sliders: Record<string, number>, sculpt?: Record<string, number>) {
+    const s = softnessOf(sliders, sculpt);
     const bones = new Map(map.body.skeleton.bones.map((b, i) => [b.name, i] as const));
     const masks: Array<{ def: SoftRegionDef; mask: Float32Array; boneIndex: number; amt: number }> = [];
     for (const def of SOFT_REGIONS) {

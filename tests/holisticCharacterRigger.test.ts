@@ -94,7 +94,10 @@ import {
 import { argillaHandles } from '../playkit/avatar/wardrobe/argillaHair';
 import { HAIR_STYLES } from '../playkit/avatar/wardrobe/hair';
 import { driveSpeechVisemes, rigPose } from '../playkit/head/faceRig';
-import { ContractPoser } from '../playkit/avatar/avatarPoser';
+import { ContractPoser, computeBodyPosture } from '../playkit/avatar/avatarPoser';
+import { BODY_PRESETS, BODY_PRESET_BY_ID } from '../playkit/avatar/presets';
+import { SCULPT_BY_ID } from '../playkit/avatar/sculpt';
+import { sculptBoneDelta } from '../playkit/avatar/skeletonFit';
 import { BONES } from '../playkit/avatar/bodyContract';
 import {
   inspectRigComprehensively,
@@ -1279,4 +1282,97 @@ test('ContractPoser living idle and biomechanical walk animate spine, clavicles,
   assert.ok(hipsWalk > 0.04, `biomechanical walk drives pelvic yaw/list (${hipsWalk.toFixed(3)} rad)`);
   assert.ok(footWalk > 0.04 && toesWalk > 0.05, `walk drives heel-strike & toe-off roll (foot=${footWalk.toFixed(3)}, toes=${toesWalk.toFixed(3)})`);
   assert.ok(clavWalk > 0.02, `walk drives clavicle follow-through (${clavWalk.toFixed(3)} rad)`);
+});
+
+test('C2 Chaikin hair spline smoothing eliminates hard angles and feathers tips cleanly', () => {
+  const fakeMap = {
+    head: {
+      centre: new THREE.Vector3(0, 1.65, 0),
+      crown: 1.77,
+      chinY: 1.51,
+      mouthY: 1.56,
+      radius: 0.095,
+      eyeL: new THREE.Vector3(0.032, 1.64, 0.082),
+      eyeR: new THREE.Vector3(-0.032, 1.64, 0.082),
+    },
+  } as any;
+  const snap = (p: [number, number, number], lift: number) => {
+    const dx = p[0], dy = p[1] - 1.65, dz = p[2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const nx = dx / l, ny = dy / l, nz = dz / l;
+    const r = 0.095 + lift;
+    return { p: [nx * r, 1.65 + ny * r, nz * r] as [number, number, number], n: [nx, ny, nz] as [number, number, number] };
+  };
+  const fakeScalp = { centre: [0, 1.65, 0] as [number, number, number], radii: [0.09, 0.11, 0.10] as [number, number, number], crown: 1.77, brow: 1.66 };
+  const style = HAIR_STYLES.find((h) => h.id === 'halfUpWaves')!;
+  const res = generateAaaHairGuides(fakeMap, style, '#261c17', fakeScalp, snap);
+
+  // Build individual card geometries for sample hanging wave guides and verify smooth turning angles + feathery tips
+  let checked = 0;
+  for (const g of res.coreGuides.filter((x) => x.points.length >= 20).slice(0, 20)) {
+    const geo = buildCurvedHairCardsGeometry([g], res.palette);
+    const pos = geo.getAttribute('position');
+    const rows = pos.count / 3;
+    assert.ok(rows > g.points.length, 'Chaikin C2 subdivision increases spline smoothness beyond raw guide points');
+    let maxDeg = 0;
+    for (let r = 1; r < rows - 1; r++) {
+      // Measure centerline tangent change along hanging portion (rows after skull root)
+      const i0 = (r - 1) * 3 + 1, i1 = r * 3 + 1, i2 = (r + 1) * 3 + 1;
+      const v1 = new THREE.Vector3(pos.getX(i1) - pos.getX(i0), pos.getY(i1) - pos.getY(i0), pos.getZ(i1) - pos.getZ(i0));
+      const v2 = new THREE.Vector3(pos.getX(i2) - pos.getX(i1), pos.getY(i2) - pos.getY(i1), pos.getZ(i2) - pos.getZ(i1));
+      if (v1.length() < 1e-4 || v2.length() < 1e-4) continue;
+      const deg = (v1.angleTo(v2) * 180) / Math.PI;
+      if (deg > maxDeg) maxDeg = deg;
+    }
+    assert.ok(maxDeg < 26, `smoothed wave lock stays free of sharp hard bends (max turn ${maxDeg.toFixed(1)}°)`);
+    // Verify feathery tip taper: tip width is <= 25% of mid-shaft width
+    const midRow = Math.floor(rows * 0.45), tipRow = rows - 1;
+    const widthAt = (row: number) => Math.hypot(
+      pos.getX(row * 3 + 2) - pos.getX(row * 3),
+      pos.getY(row * 3 + 2) - pos.getY(row * 3),
+      pos.getZ(row * 3 + 2) - pos.getZ(row * 3),
+    );
+    assert.ok(widthAt(tipRow) <= widthAt(midRow) * 0.25, 'hanging hair cards taper cleanly to feathery tips');
+    checked++;
+  }
+  assert.ok(checked >= 10, `inspected ${checked} hanging wave locks`);
+});
+
+test('Diverse fully-rigged body archetypes span Feminine/Masculine/Neutral builds with sculpt skeleton fit & posture clearance', () => {
+  assert.ok(BODY_PRESETS.length >= 20, `at least 20 diverse body archetypes (got ${BODY_PRESETS.length})`);
+  const groups = new Set(BODY_PRESETS.map((p) => p.group));
+  assert.deepEqual([...groups].sort(), ['Feminine', 'Masculine', 'Neutral']);
+  // Legacy preset IDs remain intact
+  for (const id of ['f-adult', 'm-adult', 'f-athletic', 'm-athletic', 'f-full', 'm-full', 'f-elder', 'm-elder']) {
+    assert.ok(BODY_PRESET_BY_ID.has(id), `legacy preset ${id} preserved`);
+  }
+  // Every sculpt key in every archetype is a real non-face SCULPT channel in [-1, 1]
+  for (const p of BODY_PRESETS) {
+    for (const [k, v] of Object.entries(p.sculpt ?? {})) {
+      const ch = SCULPT_BY_ID.get(k);
+      assert.ok(ch && !ch.face, `preset ${p.id} sculpt ${k} is a valid body sculpt channel`);
+      assert.ok(v >= -1 && v <= 1, `preset ${p.id} sculpt ${k}=${v} in [-1, 1]`);
+    }
+  }
+  // Sculpt-aware skeleton fitting moves shoulder, hip & neck pivots anatomically
+  const bb = BODY_PRESET_BY_ID.get('m-bodybuilder')!;
+  const pear = BODY_PRESET_BY_ID.get('f-pear')!;
+  const petite = BODY_PRESET_BY_ID.get('f-petite')!;
+  const heavy = BODY_PRESET_BY_ID.get('f-heavy')!;
+  const slim = BODY_PRESET_BY_ID.get('m-slim')!;
+  assert.ok(sculptBoneDelta('leftUpperArm', bb.sculpt)[0] > 0.015, 'bodybuilder widens left shoulder/arm joint pivot');
+  assert.ok(sculptBoneDelta('rightUpperArm', bb.sculpt)[0] < -0.015, 'bodybuilder mirrors right shoulder/arm joint pivot');
+  assert.ok(sculptBoneDelta('leftUpperLeg', pear.sculpt)[0] > 0.012, 'pear/curvy widens hip/upper-leg joint pivot');
+  assert.ok(sculptBoneDelta('leftUpperArm', petite.sculpt)[0] < -0.006, 'petite narrows shoulder joint pivot');
+
+  // Posture clearance scales smoothly so wider/heavier/muscular builds clear hips & thighs
+  const pPetite = computeBodyPosture(petite.sliders, petite.sculpt);
+  const pSlim = computeBodyPosture(slim.sliders, slim.sculpt);
+  const pPear = computeBodyPosture(pear.sliders, pear.sculpt);
+  const pHeavy = computeBodyPosture(heavy.sliders, heavy.sculpt);
+  const pBb = computeBodyPosture(bb.sliders, bb.sculpt);
+  assert.ok(pHeavy.armAbduct > pPetite.armAbduct + 0.12, `heavyweight arm clearance (${pHeavy.armAbduct.toFixed(3)}) >> petite (${pPetite.armAbduct.toFixed(3)})`);
+  assert.ok(pHeavy.legStance > pPetite.legStance + 0.03, `heavyweight thigh clearance (${pHeavy.legStance.toFixed(3)}) >> petite (${pPetite.legStance.toFixed(3)})`);
+  assert.ok(pPear.armAbduct > pPetite.armAbduct + 0.08, 'pear/curvy arm clearance clears wide hips');
+  assert.ok(pBb.armAbduct > pSlim.armAbduct + 0.12, 'bodybuilder arm clearance clears lats & upper arms');
 });

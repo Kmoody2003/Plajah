@@ -115,8 +115,8 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
   });
   const look = config.faceLook ? LOOK_BY_ID.get(config.faceLook) : undefined;
   applyBodyShape(meshes, config.sliders, config.sculpt);
-  // the skeleton follows the shape, then the outfit is built for this exact body
-  fitSkeleton(scene, config.sliders, bones);
+  // the skeleton follows BOTH body sliders and body sculpt morphs, then the outfit is built for this exact body
+  fitSkeleton(scene, config.sliders, bones, config.sculpt);
   let dresser: AvatarDresser | null = null;
   let skinReady: Promise<void> = Promise.resolve();
   try {
@@ -125,7 +125,7 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
     dresser.hairShape = look?.hairShape ?? null;
     const activeHead = config.head ?? look?.head ?? null;
     dresser.paintedHair = (look?.head && look.head.paintedScalp !== false) ? look.outfit.hair : null;
-    dresser.apply(config.outfit, config.skin, config.sliders);
+    dresser.apply(config.outfit, config.skin, config.sliders, config.sculpt);
     if (dresser.map) skinReady = applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, activeHead).then(() => undefined, (e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
@@ -136,6 +136,7 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
   root.name = own ? `avatar:${config.name}` : 'playerAvatar';
   root.add(scene);
   const poser = new ContractPoser(scene);
+  poser.setBodyPosture(config.sliders, config.sculpt);
   const face = new FaceDriver(scene, () => meshes);
   const setFace = (w: Record<string, number>) => { face.expression = w; };
   return {

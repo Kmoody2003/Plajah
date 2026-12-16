@@ -279,6 +279,7 @@ const headSkinNow = () => state.projectedHead ?? (state.faceLook ? LOOK_BY_ID.ge
 
 function applyBody() {
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);   // playkit/avatar/bodyKit: the same mapping the games use
+  poser?.setBodyPosture(state.sliders, state.sculpt);
   scheduleRedress();
 }
 let redressTimer = 0;
@@ -335,11 +336,12 @@ function redress() {
   if (!sceneRoot || !dresser) return;
   // Apply current body + sculpt morphs BEFORE building BodyMap / hair / garments so skull snapping sees exact morphed geometry!
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
-  fitSkeleton(sceneRoot, state.sliders, boneDeltas);
-  dresser.apply(state.outfit, state.skin, state.sliders);
+  fitSkeleton(sceneRoot, state.sliders, boneDeltas, state.sculpt);
+  poser?.setBodyPosture(state.sliders, state.sculpt);
+  dresser.apply(state.outfit, state.skin, state.sliders, state.sculpt);
   void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
-  if (motion === 'still' && poser) poser.relaxArms(1.18, 0.14);
+  if (motion === 'still' && poser) poser.idle(mClock);
   if (holisticDoc.mediums.activePreview === '3d_splat' && splatStage && sceneRoot && !holisticDoc.mediums.splatRef) {
     sceneRoot.visible = true;
     splatStage.showFromScene(sceneRoot);
@@ -520,13 +522,18 @@ function renderPanel() {
       <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>
       <div class="ad-note"><b>Also the city's people.</b> Every look here walks the streets of Apex as a local.</div>`;
   } else if (t === 'body') {
-    ph.innerHTML = '<h2>Body</h2><p>Start from a base, then shape it. Every body fits the same clothes, hair and car seat.</p>';
+    ph.innerHTML = `<h2>Body</h2><p>${BODY_PRESETS.length} fully-rigged body archetypes with sculpt-aware skeletons, posture clearance & adaptive wardrobe fit.</p>`;
     const fm = (v: number) => (v < 0.34 ? 'Feminine' : v > 0.66 ? 'Masculine' : 'Between');
-    pb.innerHTML = `<div class="ad-eyebrow">Start from</div><div class="ad-presets">${BODY_PRESETS.map((p) => {
-      const sx = p.id.endsWith('full') ? 1.3 : p.id.endsWith('athletic') ? 1.1 : p.id.endsWith('elder') ? 0.95 : 1;
-      return `<button class="ad-preset" data-preset="${p.id}" aria-pressed="${state.preset === p.id}">
-        <span style="display:contents">${FIGURE.replace('<svg', `<svg style="transform:scaleX(${sx})"`)}</span>${p.id.startsWith('f') ? 'F' : 'M'} · ${p.label}</button>`;
-    }).join('')}</div>
+    const bodyGroups = ['Feminine', 'Masculine', 'Neutral'] as const;
+    const presetSections = bodyGroups.map((grp) => {
+      const items = BODY_PRESETS.filter((p) => p.group === grp);
+      return `<div class="ad-eyebrow">${grp} builds (${items.length})</div><div class="ad-presets">${items.map((p) => {
+        const [sx, sy] = p.iconScale ?? [1, 1];
+        return `<button class="ad-preset" data-preset="${p.id}" aria-pressed="${state.preset === p.id}" title="${p.summary}">
+          <span style="display:contents">${FIGURE.replace('<svg', `<svg style="transform:scale(${sx},${sy})"`)}</span>${p.label}</button>`;
+      }).join('')}</div>`;
+    }).join('');
+    pb.innerHTML = `${presetSections}
     <div class="ad-eyebrow">Shape</div>
     ${slider('sex', 'Body type', 0, 1, 0.01, state.sliders.sex, fm, ['Feminine', 'Masculine'])}
     ${slider('age', 'Age', 16, 90, 1, state.sliders.age, (v) => `${Math.round(v)} yrs`, ['16', '90'])}
@@ -614,6 +621,9 @@ app.addEventListener('click', (e) => {
     const p = BODY_PRESETS.find((x) => x.id === d.preset)!;
     state.preset = p.id;
     state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...(p.sliders as Record<string, number>) };
+    // Reset body sculpt channels and apply the archetype's sculpted anatomy while preserving custom face sculpts!
+    for (const c of SCULPT) if (!c.face) delete state.sculpt[c.id];
+    if (p.sculpt) Object.assign(state.sculpt, p.sculpt);
     applyBody(); renderPanel();
   } else if (d.slot !== undefined) {
     const slot = d.slot as Slot, id = d.garment || undefined;

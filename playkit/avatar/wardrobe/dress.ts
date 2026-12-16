@@ -281,7 +281,7 @@ export class AvatarDresser {
   /** step the simulations (spring-bone hair); call once a frame after the pose is set */
   update(dt: number): void { this.soft?.update(dt); this.springs?.update(dt); this.cloth?.update(dt); }
 
-  apply(sel: OutfitSelection, skin: string, sliders: Record<string, number> = {}): void {
+  apply(sel: OutfitSelection, skin: string, sliders: Record<string, number> = {}, sculpt?: Record<string, number>): void {
     this.clear();
     const map = this.map = buildBodyMap(this.body);
     const parent = this.body.parent ?? this.scene;
@@ -469,54 +469,61 @@ export class AvatarDresser {
     if (this.enableSoftBody) {
       const softMeshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
       for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) softMeshes.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
-      try { this.soft = new SoftBody(map, softMeshes, sliders); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
+      try { this.soft = new SoftBody(map, softMeshes, sliders, sculpt); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
     }
-    const caps = this.capsules(map);
+    const caps = this.capsules(map, sliders, sculpt);
     if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);
     const cloth: ClothSimSpec[] = [];
     for (const it of this.items) it.traverse((o) => { if (o.userData.cloth) cloth.push(o.userData.cloth as ClothSimSpec); });
     if (cloth.length) {
-      try { this.cloth = new ClothSim(this.scene, cloth, [...caps, ...this.legCapsules(map)]); }
+      try { this.cloth = new ClothSim(this.scene, cloth, [...caps, ...this.legCapsules(map, sliders, sculpt)]); }
       catch (e) { console.warn('[wardrobe] cloth sim unavailable:', e); }
     }
   }
 
-  /** hips and thighs, for skirts */
-  private legCapsules(map: BodyMap): CapsuleSpec[] {
+  /** hips and thighs, scaled dynamically to this body type (petite -> curvy -> heavyweight), for skirts */
+  private legCapsules(map: BodyMap, sliders: Record<string, number> = {}, sculpt?: Record<string, number>): CapsuleSpec[] {
     const bones = new Map(this.body.skeleton.bones.map((b) => [b.name, b] as const));
     const local = (bone: string, p: THREE.Vector3): [number, number, number] => {
       const b = bones.get(bone)!; b.updateMatrixWorld(true);
       const v = b.worldToLocal(this.body.localToWorld(p.clone())); return [v.x, v.y, v.z];
     };
+    const mass = sliders.mass ?? 0.5;
+    const hipScale = 1 + (mass - 0.5) * 0.36 + (sculpt?.hips ?? 0) * 0.22 + (sculpt?.glutes ?? 0) * 0.10;
+    const thighScale = 1 + (mass - 0.5) * 0.34 + (sculpt?.thighs ?? 0) * 0.24;
     const J = map.joints, out: CapsuleSpec[] = [];
-    if (bones.get('hips')) out.push({ bone: 'hips', a: local('hips', J.leftUpperLeg.clone().setX(J.leftUpperLeg.x * 0.6)), b: local('hips', J.rightUpperLeg.clone().setX(J.rightUpperLeg.x * 0.6)), r: 0.13 });
-    for (const s of ['left', 'right']) if (bones.get(`${s}UpperLeg`)) out.push({ bone: `${s}UpperLeg`, a: local(`${s}UpperLeg`, J[`${s}UpperLeg`]), b: local(`${s}UpperLeg`, J[`${s}LowerLeg`]), r: 0.075 });
+    if (bones.get('hips')) out.push({ bone: 'hips', a: local('hips', J.leftUpperLeg.clone().setX(J.leftUpperLeg.x * 0.6)), b: local('hips', J.rightUpperLeg.clone().setX(J.rightUpperLeg.x * 0.6)), r: Math.max(0.09, Math.min(0.20, 0.13 * hipScale)) });
+    for (const s of ['left', 'right']) if (bones.get(`${s}UpperLeg`)) out.push({ bone: `${s}UpperLeg`, a: local(`${s}UpperLeg`, J[`${s}UpperLeg`]), b: local(`${s}UpperLeg`, J[`${s}LowerLeg`]), r: Math.max(0.055, Math.min(0.125, 0.075 * thighScale)) });
     return out;
   }
 
-  /** collision capsules for hair and cloth: head, neck, shoulders (in each bone's own space) */
-  private capsules(map: BodyMap): CapsuleSpec[] {
+  /** collision capsules for hair and cloth: head, neck, shoulders — scaled cleanly to this body type */
+  private capsules(map: BodyMap, sliders: Record<string, number> = {}, sculpt?: Record<string, number>): CapsuleSpec[] {
     const bones = new Map(this.body.skeleton.bones.map((b) => [b.name, b] as const));
     const out: CapsuleSpec[] = [];
     const local = (bone: string, p: THREE.Vector3): [number, number, number] => {
       const b = bones.get(bone)!; b.updateMatrixWorld(true);
       const v = b.worldToLocal(this.body.localToWorld(p.clone())); return [v.x, v.y, v.z];
     };
+    const mass = sliders.mass ?? 0.5, muscle = sliders.muscle ?? 0.5;
+    const neckScale = 1 + (mass - 0.5) * 0.22 + (sculpt?.neckWidth ?? 0) * 0.18;
+    const torsoScale = 1 + (mass - 0.5) * 0.28 + (muscle - 0.5) * 0.14 + (sculpt?.chest ?? 0) * 0.16;
+    const armScale = 1 + (mass - 0.5) * 0.26 + (muscle - 0.5) * 0.18 + (sculpt?.upperArms ?? 0) * 0.22;
     const H = map.head, J = map.joints;
     if (bones.get('head')) out.push({ bone: 'head', a: local('head', H.centre.clone().add(new THREE.Vector3(0, 0.02, 0))), b: local('head', H.centre.clone().add(new THREE.Vector3(0, -0.04, 0.01))), r: H.radius * 0.86 });
-    if (bones.get('neck')) out.push({ bone: 'neck', a: local('neck', J.neck), b: local('neck', J.head), r: 0.048 });
+    if (bones.get('neck')) out.push({ bone: 'neck', a: local('neck', J.neck), b: local('neck', J.head), r: Math.max(0.038, Math.min(0.068, 0.048 * neckScale)) });
     if (bones.get('upperChest')) {
-      out.push({ bone: 'upperChest', a: local('upperChest', J.leftUpperArm.clone().setY(J.neck.y - 0.05)), b: local('upperChest', J.rightUpperArm.clone().setY(J.neck.y - 0.05)), r: 0.078 });
-      // Clavicle & trapezius ridge capsules so shoulder-grazing hair glides smoothly across the collarbones
-      out.push({ bone: 'upperChest', a: local('upperChest', J.neck.clone().add(new THREE.Vector3(0, -0.02, 0.01))), b: local('upperChest', J.leftUpperArm.clone().add(new THREE.Vector3(0, 0.01, -0.005))), r: 0.054 });
-      out.push({ bone: 'upperChest', a: local('upperChest', J.neck.clone().add(new THREE.Vector3(0, -0.02, 0.01))), b: local('upperChest', J.rightUpperArm.clone().add(new THREE.Vector3(0, 0.01, -0.005))), r: 0.054 });
+      out.push({ bone: 'upperChest', a: local('upperChest', J.leftUpperArm.clone().setY(J.neck.y - 0.05)), b: local('upperChest', J.rightUpperArm.clone().setY(J.neck.y - 0.05)), r: Math.max(0.062, Math.min(0.115, 0.078 * torsoScale)) });
+      // Clavicle & trapezius ridge capsules so shoulder-grazing hair glides smoothly across collarbones on every build
+      out.push({ bone: 'upperChest', a: local('upperChest', J.neck.clone().add(new THREE.Vector3(0, -0.02, 0.01))), b: local('upperChest', J.leftUpperArm.clone().add(new THREE.Vector3(0, 0.01, -0.005))), r: Math.max(0.044, Math.min(0.078, 0.054 * torsoScale)) });
+      out.push({ bone: 'upperChest', a: local('upperChest', J.neck.clone().add(new THREE.Vector3(0, -0.02, 0.01))), b: local('upperChest', J.rightUpperArm.clone().add(new THREE.Vector3(0, 0.01, -0.005))), r: Math.max(0.044, Math.min(0.078, 0.054 * torsoScale)) });
     }
     for (const s of ['left', 'right'] as const) {
       const bName = `${s}UpperArm`;
       if (bones.get(bName)) {
         const ua = J[bName], la = J[`${s}LowerArm`];
         const mid = ua.clone().lerp(la, 0.35);
-        out.push({ bone: bName, a: local(bName, ua), b: local(bName, mid), r: 0.054 });
+        out.push({ bone: bName, a: local(bName, ua), b: local(bName, mid), r: Math.max(0.042, Math.min(0.082, 0.054 * armScale)) });
       }
     }
     return out;

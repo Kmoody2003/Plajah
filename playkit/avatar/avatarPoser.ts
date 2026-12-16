@@ -32,14 +32,58 @@ export interface SeatTargets {
   gripL?: THREE.Vector3; gripR?: THREE.Vector3;
 }
 
+export interface BodyPostureClearance {
+  /** Extra outward shoulder abduction (radians) so arms clear full hips, lats, chest, and thighs. */
+  armAbduct: number;
+  /** Subtle outward hip abduction (radians) so fuller thighs never clip each other in idle/walk. */
+  legStance: number;
+  /** Natural forward arm hang bias (radians) so hands clear wide glutes/hips cleanly. */
+  armForward: number;
+}
+
+/**
+ * Derive anatomical posture clearance directly from macro body sliders + body sculpt morphs.
+ * Ensures every body type — Petite, Slender, Hourglass, Pear, Athletic, Bodybuilder, Plus-Size, and
+ * Heavyweight — stands, breathes, walks, and runs with zero arm-into-hip or thigh-into-thigh clipping!
+ */
+export function computeBodyPosture(
+  sliders?: Record<string, number> | null,
+  sculpt?: Record<string, number> | null,
+): BodyPostureClearance {
+  const mass = sliders?.mass ?? 0.5;
+  const muscle = sliders?.muscle ?? 0.5;
+  const hips = Math.max(0, sculpt?.hips ?? 0);
+  const thighs = Math.max(0, sculpt?.thighs ?? 0);
+  const upperArms = Math.max(0, sculpt?.upperArms ?? 0);
+  const chest = Math.max(0, sculpt?.chest ?? 0);
+  const belly = Math.max(0, sculpt?.belly ?? 0);
+  const shoulders = sculpt?.shoulders ?? 0;
+
+  // Heavy mass, muscular lats/arms, or wide hips relative to shoulders demand smooth outward arm clearance
+  const hipVsShoulder = Math.max(0, hips - Math.max(0, shoulders) * 0.45);
+  const torsoFullness = Math.max(0, mass - 0.45) * 0.22 + Math.max(0, muscle - 0.60) * 0.14 + upperArms * 0.075 + chest * 0.04 + belly * 0.045;
+  const armAbduct = Math.max(0, Math.min(0.24, torsoFullness + hipVsShoulder * 0.12));
+  const legStance = Math.max(0, Math.min(0.065, Math.max(0, mass - 0.52) * 0.06 + thighs * 0.032 + hips * 0.015));
+  const armForward = Math.max(0, Math.min(0.09, hipVsShoulder * 0.06 + Math.max(0, mass - 0.55) * 0.05));
+  return { armAbduct, legStance, armForward };
+}
+
 export class ContractPoser {
   readonly bones = new Map<string, THREE.Bone>();
   private rest = new Map<THREE.Bone, THREE.Quaternion>();
+  /** Body-type clearance (updated automatically by `setBodyPosture` for zero arm/thigh clipping). */
+  posture: BodyPostureClearance = { armAbduct: 0, legStance: 0, armForward: 0 };
 
   constructor(readonly root: THREE.Object3D) {
     root.traverse((o) => {
       if ((o as THREE.Bone).isBone) { this.bones.set(o.name, o as THREE.Bone); this.rest.set(o as THREE.Bone, o.quaternion.clone()); }
     });
+  }
+
+  /** Adapt resting arm abduction and thigh stance clearance to this character's body shape & sculpts. */
+  setBodyPosture(sliders?: Record<string, number> | null, sculpt?: Record<string, number> | null): BodyPostureClearance {
+    this.posture = computeBodyPosture(sliders, sculpt);
+    return this.posture;
   }
 
   has(name: string): boolean { return this.bones.has(name); }
@@ -157,10 +201,15 @@ export class ContractPoser {
     this.aim(lower, end, s.clone().addScaledVector(dir, len));
   }
 
-  /** arms hanging relaxed from the T-pose */
+  /** arms hanging relaxed from the T-pose (automatically respects body-type clearance!) */
   relaxArms(drop = 1.22, elbow = 0.18): void {
-    this.turn('leftUpperArm', Z, -drop);
-    this.turn('rightUpperArm', Z, drop);
+    const clearDrop = Math.max(0.88, drop - this.posture.armAbduct);
+    this.turn('leftUpperArm', Z, -clearDrop);
+    this.turn('rightUpperArm', Z, clearDrop);
+    if (this.posture.armForward > 0.002) {
+      this.turn('leftUpperArm', X, -this.posture.armForward);
+      this.turn('rightUpperArm', X, -this.posture.armForward);
+    }
     this.turn('leftLowerArm', X, -elbow);
     this.turn('rightLowerArm', X, -elbow);
   }
@@ -235,24 +284,28 @@ export class ContractPoser {
     this.turn('leftShoulder', Z, clavLift - sway * 0.18);
     this.turn('rightShoulder', Z, -clavLift - sway * 0.18);
 
-    // Grounded legs: subtle weight-bearing knee softness & ankle counter-balance (never ramrod frozen)
+    // Grounded legs: subtle weight-bearing knee softness, body-aware thigh clearance & ankle counter-balance
     const weightL = Math.max(0, sway * 1.4);
     const weightR = Math.max(0, -sway * 1.4);
-    this.turn('leftUpperLeg', Z, -sway * 0.65);
-    this.turn('rightUpperLeg', Z, -sway * 0.65);
+    const stance = this.posture.legStance;
+    this.turn('leftUpperLeg', Z, -sway * 0.65 + stance);
+    this.turn('rightUpperLeg', Z, -sway * 0.65 - stance);
     this.turn('leftUpperLeg', X, -0.025 - weightR * 0.9);
     this.turn('leftLowerLeg', X, 0.048 + weightR * 1.65);
+    this.turn('leftFoot', Z, -stance);
     this.turn('leftFoot', X, -0.024 - weightR * 0.75);
     this.turn('rightUpperLeg', X, -0.025 - weightL * 0.9);
     this.turn('rightLowerLeg', X, 0.048 + weightL * 1.65);
+    this.turn('rightFoot', Z, stance);
     this.turn('rightFoot', X, -0.024 - weightL * 0.75);
 
-    // Natural relaxed arms with gentle breathing micro-drift & relaxed wrists/hands
+    // Natural relaxed arms with body-type clearance, gentle breathing micro-drift & relaxed wrists/hands
     const armBreath = breath * 0.55;
-    this.turn('leftUpperArm', Z, -(1.20 - armBreath));
-    this.turn('rightUpperArm', Z, 1.20 - armBreath);
-    this.turn('leftUpperArm', X, 0.045 + Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
-    this.turn('rightUpperArm', X, 0.045 - Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
+    const armHang = Math.max(0.90, 1.20 - this.posture.armAbduct - armBreath);
+    this.turn('leftUpperArm', Z, -armHang);
+    this.turn('rightUpperArm', Z, armHang);
+    this.turn('leftUpperArm', X, 0.045 - this.posture.armForward + Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
+    this.turn('rightUpperArm', X, 0.045 - this.posture.armForward - Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
     this.turn('leftLowerArm', X, -(0.16 + Math.max(0, breath * 0.8)));
     this.turn('rightLowerArm', X, -(0.16 + Math.max(0, breath * 0.8)));
     this.turn('leftHand', Z, 0.06);
@@ -310,8 +363,8 @@ export class ContractPoser {
     this.turn('neck', X, -lean * 0.45);
     this.turn('head', X, -lean * 0.35 + Math.abs(c) * 0.015 * w.amp * ground);
 
-    // Relaxed anatomical shoulder drop with clearance so arms swing naturally clear of blazer/hips
-    const armDrop = w.run ? 1.14 : 1.20;
+    // Relaxed anatomical shoulder drop with body-type clearance so arms swing clear of hips, lats & blazer
+    const armDrop = Math.max(0.88, (w.run ? 1.14 : 1.20) - this.posture.armAbduct);
     const baseElbow = (w.run ? 1.05 : 0.24) * moveBlend + 0.14;
     this.turn('leftUpperArm', Z, -armDrop);
     this.turn('rightUpperArm', Z, armDrop);
@@ -322,10 +375,10 @@ export class ContractPoser {
       const sLeg = Math.sin(sidePhase) * dir;
       const cLeg = Math.cos(sidePhase);
 
-      // Hip flex/extend + subtle recovery abduction clearance
+      // Hip flex/extend + body-type thigh clearance
       const phi = sLeg * w.amp * ground + w.air * 0.45;
       this.turn(`${side}UpperLeg`, X, -phi);
-      this.turn(`${side}UpperLeg`, Z, -hipList * 0.55);
+      this.turn(`${side}UpperLeg`, Z, -hipList * 0.55 + k * this.posture.legStance * 0.75);
 
       // Stance absorption micro-flex + swing-phase knee recovery peak
       const swingKnee = Math.max(0, Math.sin(sidePhase + 1.15)) * w.amp * (w.run ? 1.55 : 1.18) * ground;

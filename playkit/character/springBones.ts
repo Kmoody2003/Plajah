@@ -133,6 +133,9 @@ export class SpringBones {
       const scale = _ps.x;
       const turb = spec.turbulence ?? 0;
       const gPhase = spec.gustPhase ?? 0;
+      // Keep individual segment bend angle smooth across 8-segment hair chains so strands arc gracefully!
+      const perSegLimit = Math.min(18, spec.maxAngle ?? 65);
+      const effectiveLimit = joints.length >= 6 && (spec.turbulence ?? 0) > 0 ? perSegLimit : (spec.maxAngle ?? 65);
       for (let ji = 0; ji < joints.length; ji++) {
         const j = joints[ji];
         // this joint's head and its rest frame under the (already aimed) parent
@@ -172,7 +175,7 @@ export class SpringBones {
         _from.copy(j.tailLocal).normalize().applyQuaternion(_wq);
         _to.copy(j.cur).sub(head);
         if (_to.lengthSq() < 1e-8) _to.copy(_from); else _to.normalize();
-        const limit = ((spec.maxAngle ?? 65) * Math.PI) / 180;
+        const limit = (effectiveLimit * Math.PI) / 180;
         const ang = _from.angleTo(_to);
         if (ang > limit && ang > 1e-4) {
           _to.lerp(_from, 1 - limit / ang);
