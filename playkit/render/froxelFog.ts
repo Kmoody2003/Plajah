@@ -23,6 +23,7 @@ export const FROXEL_TIER_CONFIGS: Record<QualityTier, FroxelGridConfig> = {
   medium: { width: 96, height: 54, depthSlices: 48, near: 0.5, far: 120, baseDensity: 0.014, heightFalloff: 0.12, anisotropyG: 0.62, fogColor: [0.16, 0.2, 0.3] },
   high: { width: 128, height: 72, depthSlices: 64, near: 0.4, far: 160, baseDensity: 0.015, heightFalloff: 0.12, anisotropyG: 0.68, fogColor: [0.16, 0.2, 0.3] },
   ultra: { width: 160, height: 90, depthSlices: 64, near: 0.3, far: 220, baseDensity: 0.015, heightFalloff: 0.12, anisotropyG: 0.72, fogColor: [0.16, 0.2, 0.3] },
+  'desktop-ultra': { width: 240, height: 135, depthSlices: 96, near: 0.25, far: 360, baseDensity: 0.015, heightFalloff: 0.11, anisotropyG: 0.76, fogColor: [0.16, 0.2, 0.3] },
 };
 
 /** Henyey-Greenstein scattering phase function (forward-scattering sun/torch halo). */

@@ -28,6 +28,7 @@ const POOL_CAPACITY_BY_TIER: Record<QualityTier, number> = {
   medium: 160,
   high: 320,
   ultra: 512,
+  'desktop-ultra': 1024,
 };
 
 export class DecalPool {

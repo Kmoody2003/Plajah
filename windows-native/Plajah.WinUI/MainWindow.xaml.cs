@@ -39,6 +39,8 @@ public sealed partial class MainWindow : Window
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _liveLevelTimer;
     /// <summary>Chora multitrack capture from an ASIO interface/console (one open driver per process).</summary>
     private readonly AsioMultitrackRecorder _asioRec = new();
+    /// <summary>Phase A1 Desktop Ultra native DX12/Vulkan + Streamline game viewport host.</summary>
+    private readonly NativePlaykitHost _playkitNative = new();
     private readonly WindowsFileExplorerService _fileExplorer = new();
     private readonly WindowsStorageConnectorService _connectors = new();
     private WindowsSyncEngine? _syncEngine;
@@ -215,6 +217,7 @@ public sealed partial class MainWindow : Window
         try { _ndiRecv.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.LiveInputs", ex); }
         // A take in progress: stopping finalizes the WAV headers so the audio isn't lost.
         try { _asioRec.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.AsioCapture", ex); }
+        try { _playkitNative.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.PlaykitNative", ex); }
         try { _syncEngine?.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.SyncEngine", ex); }
     }
 
@@ -1015,6 +1018,39 @@ public sealed partial class MainWindow : Window
             else if (type == "ACCELERATION_CHECK")
             {
                 PostNativeMessage("ACCELERATION_PROFILE", WindowsAccelerationService.Probe());
+            }
+            else if (type == "PLAYKIT_NATIVE_STATUS")
+            {
+                PostNativeMessage("PLAYKIT_NATIVE_STATUS_RESULT", _playkitNative.GetStatus());
+            }
+            else if (type == "PLAYKIT_NATIVE_LAUNCH")
+            {
+                var gameId = root.TryGetProperty("gameId", out var gEl) ? gEl.GetString() ?? "apex" : "apex";
+                var packageDir = root.TryGetProperty("packageDir", out var pEl) ? pEl.GetString() ?? "" : "";
+                var width = root.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out var wi) ? wi : 1920;
+                var height = root.TryGetProperty("height", out var hEl) && hEl.TryGetInt32(out var hi) ? hi : 1080;
+                var upscaler = root.TryGetProperty("upscaler", out var uEl) ? uEl.GetString() : null;
+                var hwnd = WindowNative.GetWindowHandle(this);
+                var launchResult = await _playkitNative.LaunchAsync(gameId, packageDir, hwnd, width, height, upscaler);
+                PostNativeMessage("PLAYKIT_NATIVE_LAUNCH_RESULT", launchResult);
+            }
+            else if (type == "PLAYKIT_NATIVE_RESIZE")
+            {
+                var width = root.TryGetProperty("width", out var wEl) && wEl.TryGetInt32(out var wi) ? wi : 1920;
+                var height = root.TryGetProperty("height", out var hEl) && hEl.TryGetInt32(out var hi) ? hi : 1080;
+                _playkitNative.ResizeViewport(width, height);
+            }
+            else if (type == "PLAYKIT_NATIVE_OP")
+            {
+                if (root.TryGetProperty("op", out var opEl))
+                {
+                    _playkitNative.SendControlMessage("applyLiveOp", opEl);
+                }
+            }
+            else if (type == "PLAYKIT_NATIVE_STOP")
+            {
+                _playkitNative.Stop();
+                PostNativeMessage("PLAYKIT_NATIVE_STOP_RESULT", new { ok = true });
             }
             else if (type == "AI_PROFILE_CHECK")
             {

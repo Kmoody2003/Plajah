@@ -7,6 +7,8 @@
 //   - Cloud save envelope (versioned JSON payload)
 //   - Party / Session roster event hooks
 
+import type { DesktopGpuCapabilities, UpscalerKind } from '../core/engine';
+
 export interface PlajahAchievementDef {
   trigger: string;
   title: string;
@@ -132,5 +134,69 @@ export class PlajahPlatformBridge {
       action,
       ...detail,
     });
+  }
+}
+
+export interface NativePlaykitStatus {
+  installed: boolean;
+  executable?: string | null;
+  running: boolean;
+  gameId?: string;
+  upscalerDir?: string;
+  gpu?: DesktopGpuCapabilities | null;
+}
+
+/**
+ * WebView2 <-> WinUI 3 bridge for Desktop Ultra Phase A0/A1 (NativePlaykitHost.cs).
+ * Safe no-op in regular browsers so games degrade seamlessly to WebGPU.
+ */
+export class PlaykitDesktopUltraBridge {
+  static isWinUiDesktop(): boolean {
+    return typeof window !== 'undefined' && Boolean((window as any).chrome?.webview?.postMessage);
+  }
+
+  private static postRaw(msg: Record<string, unknown>): boolean {
+    const wv = typeof window !== 'undefined' ? (window as any).chrome?.webview : null;
+    if (!wv?.postMessage) return false;
+    wv.postMessage(msg);
+    return true;
+  }
+
+  static queryStatus(timeoutMs = 1500): Promise<NativePlaykitStatus> {
+    if (!PlaykitDesktopUltraBridge.isWinUiDesktop()) {
+      return Promise.resolve({ installed: false, running: false, gpu: null });
+    }
+    return new Promise((resolve) => {
+      const wv = (window as any).chrome.webview;
+      const timer = setTimeout(() => {
+        wv.removeEventListener?.('message', onMsg);
+        resolve({ installed: false, running: false, gpu: null });
+      }, timeoutMs);
+      const onMsg = (ev: any) => {
+        const d = ev?.data;
+        if (d?.type !== 'PLAYKIT_NATIVE_STATUS_RESULT') return;
+        clearTimeout(timer);
+        wv.removeEventListener?.('message', onMsg);
+        resolve(d.payload as NativePlaykitStatus);
+      };
+      wv.addEventListener?.('message', onMsg);
+      PlaykitDesktopUltraBridge.postRaw({ type: 'PLAYKIT_NATIVE_STATUS' });
+    });
+  }
+
+  static launch(opts: { gameId: string; packageDir: string; width: number; height: number; upscaler?: UpscalerKind }): boolean {
+    return PlaykitDesktopUltraBridge.postRaw({ type: 'PLAYKIT_NATIVE_LAUNCH', ...opts });
+  }
+
+  static resize(width: number, height: number): boolean {
+    return PlaykitDesktopUltraBridge.postRaw({ type: 'PLAYKIT_NATIVE_RESIZE', width, height });
+  }
+
+  static forwardLiveOp(op: unknown): boolean {
+    return PlaykitDesktopUltraBridge.postRaw({ type: 'PLAYKIT_NATIVE_OP', op });
+  }
+
+  static stop(): boolean {
+    return PlaykitDesktopUltraBridge.postRaw({ type: 'PLAYKIT_NATIVE_STOP' });
   }
 }

@@ -175,19 +175,23 @@ export function buildRenderPipelinePlan(tier: QualityTier, dimension: GameDimens
   if (q.shadowMapSize > 0) passes.push(`csm-shadows-${q.shadowCascades}x${q.shadowMapSize}`);
   passes.push('clustered-forward-light-binning');
   passes.push('opaque-pbr-detail-sss-probes-gi');
+  if (q.nativeMotionVectors) passes.push('motion-vectors-rg16f-reactive-mask');
   passes.push('instanced-decals');
-  if (q.gtao) passes.push('gtao-halfres');
-  if (q.ssr) passes.push(`ssr-scale-${q.ssrScale}`);
+  if (q.gtao) passes.push(tier === 'desktop-ultra' ? 'gtao-fullres' : 'gtao-halfres');
+  if (q.rayTracing && q.rayTracing !== 'none') passes.push(`dxr-${q.rayTracing}`);
+  else if (q.ssr) passes.push(`ssr-scale-${q.ssrScale}`);
   if (q.froxelFog) passes.push('froxel-volumetric-fog');
   passes.push('transparent-water-vfx-aniso-hair');
   if (q.bloom) passes.push(`bloom-${q.bloom}`);
-  if (q.antiAliasing !== 'none') passes.push(q.antiAliasing);
+  if (q.upscaler && q.upscaler !== 'none' && q.upscaler !== 'fsr1') passes.push(`upscaler-${q.upscaler}-temporal`);
+  else if (q.antiAliasing !== 'none') passes.push(q.antiAliasing);
   if (q.fsr1Upscale) passes.push('fsr1-upscale-rcas');
   passes.push('tonemap-lut3d-output');
+  if (q.reflexLowLatency) passes.push('reflex-low-latency-present');
   if (dimension === 'parlor') passes.push('parlor-stage-2d-overlay');
 
-  const desktopMs = tier === 'low' ? 3.5 : tier === 'medium' ? 6.2 : tier === 'high' ? 10.5 : 14.2;
-  const mobileMs = tier === 'low' ? 9.8 : tier === 'medium' ? 14.5 : tier === 'high' ? 22.0 : 34.0;
+  const desktopMs = tier === 'low' ? 3.5 : tier === 'medium' ? 6.2 : tier === 'high' ? 10.5 : tier === 'ultra' ? 14.2 : 8.3;
+  const mobileMs = tier === 'low' ? 9.8 : tier === 'medium' ? 14.5 : tier === 'high' ? 22.0 : tier === 'ultra' ? 34.0 : 52.0;
 
   return {
     tier,

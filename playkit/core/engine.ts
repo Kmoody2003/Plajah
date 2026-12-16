@@ -3,7 +3,22 @@
 // Deterministic Fixed-Timestep Engine Loop, Quality Tiers (Ravencrest Canon + Mobile/Fold),
 // Hitstop / TimeScale, and Per-Frame Budget Telemetry shared by 3D, 2D, Sports, and Parlor games.
 
-export type QualityTier = 'low' | 'medium' | 'high' | 'ultra';
+export type QualityTier = 'low' | 'medium' | 'high' | 'ultra' | 'desktop-ultra';
+
+export type UpscalerKind = 'none' | 'fsr1' | 'taau' | 'fsr3' | 'xess' | 'dlss';
+
+export interface DesktopGpuCapabilities {
+  adapterName: string;
+  vendorId: number;
+  vendorName: 'nvidia' | 'amd' | 'intel' | 'qualcomm' | 'other';
+  dedicatedVramMb: number;
+  supportsD3D12: boolean;
+  raytracingTier: number;
+  meshShaderTier: number;
+  hasStreamlineSdk: boolean;
+  recommendedUpscaler: UpscalerKind;
+  desktopUltraReady: boolean;
+}
 
 export interface QualityProfile {
   tier: QualityTier;
@@ -20,9 +35,13 @@ export interface QualityProfile {
   bloom: 'full' | 'lean' | false;
   antiAliasing: 'traa' | 'fxaa' | 'none';
   fsr1Upscale: boolean;
+  upscaler?: UpscalerKind;
+  rayTracing?: 'none' | 'reflections' | 'reflections-gi';
+  nativeMotionVectors?: boolean;
+  reflexLowLatency?: boolean;
   maxDrawCalls: number;
   maxTriangles: number;
-  textureTier: '512' | '1k' | '2k';
+  textureTier: '512' | '1k' | '2k' | '4k';
   targetFps: 30 | 60 | 120;
 }
 
@@ -107,7 +126,40 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfile> = {
     textureTier: '2k',
     targetFps: 60,
   },
+  'desktop-ultra': {
+    tier: 'desktop-ultra',
+    internalHeightPx: 2160,
+    minInternalHeightPx: 1440,
+    maxPixelRatio: 2.0,
+    shadowMapSize: 4096,
+    shadowCascades: 4,
+    maxClusteredLights: 512,
+    ssr: true,
+    ssrScale: 1.0,
+    gtao: true,
+    froxelFog: true,
+    bloom: 'full',
+    antiAliasing: 'traa',
+    fsr1Upscale: false,
+    upscaler: 'dlss',
+    rayTracing: 'reflections',
+    nativeMotionVectors: true,
+    reflexLowLatency: true,
+    maxDrawCalls: 2_500,
+    maxTriangles: 8_000_000,
+    textureTier: '4k',
+    targetFps: 120,
+  },
 };
+
+/** Pick the best temporal upscaler for a probed desktop GPU (works across NVIDIA, AMD, and Intel Arc). */
+export function selectDesktopUpscaler(gpu: Pick<DesktopGpuCapabilities, 'vendorName' | 'hasStreamlineSdk' | 'supportsD3D12'>): UpscalerKind {
+  if (!gpu.supportsD3D12) return 'taau';
+  if (gpu.vendorName === 'nvidia' && gpu.hasStreamlineSdk) return 'dlss';
+  if (gpu.vendorName === 'intel') return 'xess';
+  if (gpu.vendorName === 'amd' || gpu.vendorName === 'nvidia') return 'fsr3';
+  return 'taau';
+}
 
 export interface FrameBudgetSnapshot {
   drawCalls: number;
