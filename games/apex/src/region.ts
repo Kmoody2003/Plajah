@@ -4,6 +4,8 @@ import * as THREE_GPU from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createPlaykitPostPipeline, type PlaykitPostHandle, type PlaykitLutPreset } from '../../../playkit/render/unifiedPost';
 import { PlaykitSceneLightingController } from '../../../playkit/render/liveLighting';
+import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
+import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
 import {
   createApexFacadeTslMaterial,
   createApexGlassTslMaterial,
@@ -582,6 +584,10 @@ atmosphere?.prepare(scene);
 scene.background = new THREE.Color(0x9bb7d4);
 scene.fog = new THREE.Fog(0x9bb7d4, 12000, 42000);
 const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 5, 80000);
+// Desktop Ultra Phase A3: zero-overhead PKS2 binary scene sync when hosted inside Plajah Desktop WinUI
+const desktopUltraSync = PlaykitDesktopUltraBridge.isWinUiDesktop()
+  ? createThreeSceneSyncAdapter(scene as any, camera as any, renderer as any)
+  : null;
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.maxPolarAngle = Math.PI * 0.495;
 controls.zoomSpeed = 1.4;
@@ -13100,6 +13106,7 @@ function frame(now: number): void {
   } else {
     renderer.render(scene, camera);
   }
+  desktopUltraSync?.pushFrame(dt);
   blackGuard.check();
   mineUndo?.();
   frameProfiler.end();

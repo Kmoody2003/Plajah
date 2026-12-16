@@ -9,6 +9,8 @@ import { moduleByParam } from './studio/levelModules';
 import { Objectives } from './objectives';
 import { addStudioPaths, applyStudioProject } from './studio/projectHook';
 import { createLiveVibeRuntime } from './studio/liveVibeRuntime';
+import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
+import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
 import { addStudioTerrain } from './studio/sculptMesh';
 import { GroundCutMask } from './studio/groundCut';
 import { cutLookup } from '../../../services/gamestudio/grading';
@@ -265,6 +267,11 @@ async function boot() {
         initialLevel: studioLook?.level ?? null,
         onToast: (msg, col) => showBeatFeedback(msg, col ?? '#38bdf8'),
       })
+    : null;
+
+  // Desktop Ultra Phase A3: zero-overhead PKS2 binary scene sync when hosted inside Plajah Desktop WinUI
+  const desktopUltraSync = PlaykitDesktopUltraBridge.isWinUiDesktop()
+    ? createThreeSceneSyncAdapter(scene as any, camera as any, renderer as any)
     : null;
 
   // a Studio level with rules decides who arrives and how the level ends (studio/rulesHost.ts); else the endless trials run
@@ -1391,6 +1398,7 @@ async function boot() {
     // light through the canopy follows the level's sun (skyCycle tags it scene.userData.godrays; fades out at night)
     syncLeafLight((scene.userData.godrays as THREE.DirectionalLight | undefined) ?? shadowRig?.light, 0.5 * ((scene.userData.godraysGain as { value: number } | undefined)?.value ?? 1));
     if (post) post.render(); else renderer.render(scene, camera);
+    desktopUltraSync?.pushFrame(realDt);
     if (!once) dynres?.afterRender(realDt);
     if (cinW > 0) { camera.position.copy(camSave.pos); camera.quaternion.copy(camSave.quat); }
     if (shk > 0.001) camera.position.sub(shakeV);

@@ -15,8 +15,8 @@ import { normPath, type InstalledIndex, type PackageTier } from './manifest';
 
 export interface ActivePackage { base: string; index: InstalledIndex }
 
-/** Hosts a ?pkg= base may point at: the apps' local package hosts, and this page's own origin (dev builds). */
-const TRUSTED = /^https:\/\/(packages\.plajah\.local|appassets\.androidplatform\.net)\//;
+/** Hosts a ?pkg= base may point at: the apps' local package hosts (WinUI, Android, iOS), and this page's own origin (dev builds). */
+const TRUSTED = /^(?:https:\/\/(packages\.plajah\.local|appassets\.androidplatform\.net)|capacitor:\/\/localhost|plajah-pkg:\/\/local)\//;
 
 type Shell = { __plajahPackages?: Record<string, { base?: string }> };
 
