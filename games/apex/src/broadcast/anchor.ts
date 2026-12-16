@@ -10,7 +10,8 @@ import { createAvatarFrom, type PlayerAvatar } from '../avatar/playerAvatar';
 import { DEFAULT_AVATAR, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
 import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 import { REGION } from '../../../../playkit/avatar/wardrobe/bodyMap';
-import { livingEyesOnRoot, livingSkinOnBody } from '../../../../playkit/character/livingSkin';
+import { driveSpeechVisemes } from '../../../../playkit/head/faceRig';
+import { livingEyesOnRoot, livingHairOnRoot, livingSkinOnBody } from '../../../../playkit/character/livingSkin';
 import { isRegionWebGpuRequested } from '../tsl/webgpuRuntime';
 
 // ---------- the recorded lines ----------
@@ -310,12 +311,14 @@ export class RaceDayAnchor {
       this.avatar = av;
       av.setFace({ mouthSmileLeft: 0.3, mouthSmileRight: 0.3, cheekSquintLeft: 0.12, cheekSquintRight: 0.12 });   // her head is fitted at rest (head sheet front); the on-air smile is ours
       this.prepareCloth(av);
-      if (RaceDayAnchor.nodeSkin && av.dresser) {                               // the face's skin once its picture is on
+      if (RaceDayAnchor.nodeSkin && av.dresser) {                               // living WebGPU skin, wet eyes, and Marschner dual-scattering hair
         await av.skinReady;
         const live = livingSkinOnBody(av.dresser.body as unknown as THREE.Mesh);
         if (live) this.ownMats.push(live);
         const liveEyes = livingEyesOnRoot(av.root);
         for (const em of liveEyes) this.ownMats.push(em);
+        const liveHair = livingHairOnRoot(av.root);
+        for (const hm of liveHair) this.ownMats.push(hm);
       }
       this.pose(0);
       this.group.updateMatrixWorld(true);
@@ -444,19 +447,19 @@ export class RaceDayAnchor {
     this.pose(dt);
     const j = this.jaw, open = Math.min(1, j * 1.05);
     av.face.lookAt = camera;
-    av.setFace({
-      // her fitted face is at rest (closed mouth, the head sheet's front): the on-air smile and the speech are added here
-      jawOpen: 0.02 + open * 0.4,
-      mouthFunnel: open * 0.18 * (0.5 + 0.5 * Math.sin(this.t * 11.3)),
-      mouthPucker: open * 0.08 * (0.5 + 0.5 * Math.sin(this.t * 7.1 + 1)),
-      mouthStretchLeft: open * 0.1, mouthStretchRight: open * 0.1,
-      mouthUpperUpLeft: 0.1 + open * 0.3, mouthUpperUpRight: 0.1 + open * 0.3,   // speech lifts the upper lip off her teeth (the sheet's smile shows them)
-      mouthSmileLeft: 0.28 + 0.08 * this.talk, mouthSmileRight: 0.28 + 0.08 * this.talk,
-      cheekSquintLeft: 0.12, cheekSquintRight: 0.12, eyeSquintLeft: 0.12, eyeSquintRight: 0.12,   // her smile narrows her eyes a little (portrait)
-      browInnerUp: 0.08 + 0.22 * Math.max(0, j - 0.55),
-      browOuterUpLeft: 0.12 * this.talk * (0.5 + 0.5 * Math.sin(this.t * 1.7)), browOuterUpRight: 0.12 * this.talk * (0.5 + 0.5 * Math.sin(this.t * 1.7)),
-      ...this.extraFace,
-    });
+    const speechFace: Record<string, number> = {
+      // Her fitted face is at rest (closed mouth, head sheet front): warm on-air smile + coarticulated ARKit speech visemes
+      mouthSmileLeft: 0.28 + 0.08 * this.talk,
+      mouthSmileRight: 0.28 + 0.08 * this.talk,
+      cheekSquintLeft: 0.14,
+      cheekSquintRight: 0.14,
+      eyeSquintLeft: 0.12,
+      eyeSquintRight: 0.12,
+      mouthUpperUpLeft: 0.08,
+      mouthUpperUpRight: 0.08,
+    };
+    driveSpeechVisemes(this.t, open, { baseSmile: 0.28, energy: this.talk, seed: 1.7 }, speechFace);
+    av.setFace({ ...speechFace, ...this.extraFace });
     // the wind in her hair: world acceleration on the hair's spring chains
     const g = gust(this.t) * this.windSpeed;
     const springs = av.dresser?.springs;
@@ -475,9 +478,13 @@ export class RaceDayAnchor {
     p.turn('hips', Z, sway);
     p.turn('spine', Z, -sway * 0.8);
     p.turn('hips', Y, Math.sin(t * 0.3) * 0.03);
-    const breath = Math.sin(t * 1.5) * 0.012;
+    const breath = Math.sin(t * 1.5) * 0.013;
     p.turn('spine', X, 0.02 + breath);
-    p.turn('chest', X, -breath * 0.6);
+    p.turn('chest', X, -breath * 0.55);
+    p.turn('upperChest', X, -breath * 0.30);
+    // Natural clavicle respiration lift makes blazer shoulders breathe on camera
+    p.turn('leftShoulder', Z, breath * 0.72);
+    p.turn('rightShoulder', Z, -breath * 0.72);
     // head to the lens: eyes do most of it (FaceDriver), the head turns part of the way, nods with her phrasing
     this.group.updateMatrixWorld(true);
     const local = av.root.children[0].worldToLocal(_v.copy(this.cam));

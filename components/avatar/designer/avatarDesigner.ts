@@ -21,7 +21,7 @@ import { applySkinTexture, type HeadSkin } from '../../../playkit/avatar/skinMat
 import { applyEyeLook } from '../../../playkit/avatar/eyeMaterial';
 import { refineHead } from '../../../playkit/avatar/headRefine';
 import { FaceDriver } from '../../../playkit/avatar/faceDriver';
-import { EMOTIONS, fromFacs, type Performance } from '../../../playkit/head/faceRig';
+import { EMOTIONS, driveSpeechVisemes, fromFacs, type Performance } from '../../../playkit/head/faceRig';
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
@@ -292,11 +292,23 @@ function setMotion(m: typeof motion) {
   if (m !== 'still') foleyRig.unlockAudio();
   else foleyRig.reset();
   document.querySelectorAll<HTMLButtonElement>('[data-motion]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.motion === m)));
-  if (m === 'still' && poser && sceneRoot) { poser.begin(); poser.relaxArms(1.18, 0.14); sceneRoot.position.y = 0; }
+  if (m === 'still' && poser && sceneRoot) { sceneRoot.position.y = 0; poser.idle(mClock); }
 }
 function stepMotion(dt: number) {
-  if (!poser || !sceneRoot || motion === 'still') return;
+  if (!poser || !sceneRoot) return;
   mClock += dt;
+  const springs = dresser?.springs;
+  if (motion === 'still') {
+    if (!noBlink) {
+      // MetaHuman living breathing idle + gentle ambient studio air current so hair tips stay alive
+      poser.idle(mClock);
+      if (springs) {
+        const breeze = 0.55 + 0.35 * Math.sin(mClock * 0.65) + 0.20 * Math.sin(mClock * 1.7 + 0.8);
+        springs.wind.set(breeze * 0.65, 0.12 * Math.sin(mClock * 1.9), -breeze * 0.45);
+      }
+    }
+    return;
+  }
   const run = motion === 'run', speed = motion === 'walk' ? 1.6 : motion === 'run' ? 5.5 : 0;
   mPhase += dt * (speed > 0.05 ? (run ? 1.55 : 1.9) * Math.sqrt(speed) * Math.PI : 0);
   let landed = false;
@@ -306,7 +318,12 @@ function stepMotion(dt: number) {
   }
   const amp = Math.min(1, speed / 2) * (run ? 0.95 : 0.55);
   poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
-  if (motion !== 'jump') sceneRoot.position.y = Math.abs(Math.cos(mPhase)) * 0.04 * Math.min(1, speed);
+  if (motion !== 'jump') sceneRoot.position.y = Math.abs(Math.cos(mPhase)) * 0.036 * Math.min(1, speed);
+  // Real aerodynamic hair airflow opposing locomotion velocity + gentle stride bounce
+  if (springs) {
+    const airDrag = run ? -6.5 : motion === 'walk' ? -2.2 : -0.8;
+    springs.wind.set(Math.sin(mPhase) * (run ? 1.1 : 0.45), mAir ? -mVy * 0.9 : 0.25 * Math.sin(mPhase * 2), airDrag);
+  }
   foleyRig.step(dt, { phase: mPhase, speed, landed }, holisticDoc.voice.foley);
 }
 
@@ -903,12 +920,17 @@ function frame() {
     if (camera.position.distanceTo(camGoal.pos) < 0.002) camGoal = null;
   }
   stepMotion(dt);
-  // the face: the chosen expression or the look's own performance, with blinks, voice jaw pulse, and eyes that hold the camera
+  // the face: the chosen expression or the look's own performance, with blinks, coarticulated speech visemes, and eyes holding camera
   if (face) {
     if (perfLook && perfLook !== state.faceLook) { perfLook = ''; face.play(null); }
     const baseExpr = EXPRESSIONS[state.expression] ?? {};
     const merged: Record<string, number> = { ...baseExpr, ...liveFaceChannels };
-    if (talkOpen > 0) merged.jawOpen = Math.max(merged.jawOpen ?? 0, talkOpen);
+    if (talkOpen > 0) {
+      driveSpeechVisemes(nowSec, Math.min(1, talkOpen * 1.25), {
+        energy: 1.0,
+        baseSmile: state.expression === 'smile' ? 0.30 : 0.08,
+      }, merged);
+    }
     face.expression = merged;
     face.life = !noBlink; face.lookAt = noBlink ? null : camera.position;
     face.update(dt, noBlink);

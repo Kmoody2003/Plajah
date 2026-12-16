@@ -22,6 +22,10 @@ export interface SpringChainSpec {
   radius: number;
   /** Largest swing from the rest direction, degrees (a laced plate can't fly out flat). Default 65. */
   maxAngle?: number;
+  /** Aerodynamic eddy turbulence (0..1) so individual hair clumps flutter out-of-phase in wind. */
+  turbulence?: number;
+  /** Per-chain gust phase offset (radians) for organic wind waves across locks. */
+  gustPhase?: number;
 }
 export interface CapsuleSpec { bone: string; a: [number, number, number]; b: [number, number, number]; r: number }
 
@@ -59,6 +63,7 @@ export class SpringBones {
   /** Last update's cost in ms (the budget check). */
   lastMs = 0;
   private acc = 0;
+  private simClock = 0;
 
   constructor(root: THREE.Object3D, chains: SpringChainSpec[], capsules: CapsuleSpec[]) {
     this.root = root;
@@ -103,9 +108,11 @@ export class SpringBones {
   /** Call with the skeleton's world matrices current for this frame (the chains' parents and the capsule bones). */
   update(dt: number) {
     const t0 = performance.now();
+    this.simClock += dt;
     this.acc = Math.min(this.acc + dt, STEP * 4);
     const steps = Math.floor(this.acc / STEP);
     this.acc -= steps * STEP;
+    const windLen = this.wind.length();
     for (const c of this.capsules) {
       c.wa.copy(c.a).applyMatrix4(c.bone.matrixWorld);
       c.wb.copy(c.b).applyMatrix4(c.bone.matrixWorld);
@@ -124,20 +131,39 @@ export class SpringBones {
       // the chain's frame, carried down the joints as they are aimed
       parent.matrixWorld.decompose(_pp, _pq, _ps);
       const scale = _ps.x;
-      for (const j of joints) {
+      const turb = spec.turbulence ?? 0;
+      const gPhase = spec.gustPhase ?? 0;
+      for (let ji = 0; ji < joints.length; ji++) {
+        const j = joints[ji];
         // this joint's head and its rest frame under the (already aimed) parent
         const head = _h.copy(j.head).multiplyScalar(scale).applyQuaternion(_pq).add(_pp);
         _wq.copy(_pq).multiply(j.restQ);
         const restTail = _w.copy(j.tailLocal).multiplyScalar(scale).applyQuaternion(_wq).add(head);
         const len = j.length * scale;
+        // Tips feel slightly looser stiffness + subtle phase-staggered eddy flutter for silky hair follow-through
+        const tipFrac = joints.length > 1 ? ji / (joints.length - 1) : 0;
+        const segStiff = spec.stiffness * (1 - 0.34 * tipFrac);
+        const eddy = turb > 0 && windLen > 0.02
+          ? Math.sin(this.simClock * 3.7 + gPhase + ji * 0.85) * 0.55 + Math.sin(this.simClock * 7.3 + gPhase * 1.7 + ji * 1.3) * 0.45
+          : 0;
         for (let s = 0; s < steps; s++) {
           // inertia with drag, pull toward rest, gravity and wind (verlet: x += v + a·dt²)
           _v.copy(j.cur).sub(j.prev).multiplyScalar(1 - spec.drag);
           j.prev.copy(j.cur);
           j.cur.add(_v);
-          j.cur.addScaledVector(_seg.copy(restTail).sub(j.cur), Math.min(1, spec.stiffness * STEP));
+          j.cur.addScaledVector(_seg.copy(restTail).sub(j.cur), Math.min(1, segStiff * STEP));
           j.cur.y -= spec.gravity * STEP * STEP;
-          j.cur.addScaledVector(this.wind, STEP * STEP);
+          if (windLen > 1e-4) {
+            const wGain = (1 + eddy * turb * (0.45 + 0.55 * tipFrac)) * STEP * STEP;
+            j.cur.addScaledVector(this.wind, wGain);
+            if (turb > 0) {
+              // Subtle cross-wind lateral lift flutter so hair strands shimmer in the breeze
+              const lat = eddy * turb * windLen * 0.24 * (0.35 + 0.65 * tipFrac) * STEP * STEP;
+              j.cur.x += (-this.wind.z / windLen) * lat;
+              j.cur.z += (this.wind.x / windLen) * lat;
+              j.cur.y += Math.abs(eddy) * turb * windLen * 0.14 * tipFrac * STEP * STEP;
+            }
+          }
           j.cur.sub(head).setLength(len).add(head);
         }
         this.constrain(j, head, len, spec.radius * scale, scale, chain.capsules);

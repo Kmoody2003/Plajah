@@ -116,8 +116,9 @@ export const HEAD_BASE_URL = '/games/apex/avatar/heads/';
 interface HeadLoaded { tex: THREE.CanvasTexture; alpha: Uint8ClampedArray; size: number }
 const headCache = new Map<string, Promise<HeadLoaded>>();
 /** The body's skin picture with a head's own picture laid over its place (the picture's alpha fades it out at the neck). */
-function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string): Promise<HeadLoaded> {
-  const key = `${baseKey}|${headUrl.length > 160 ? `${headUrl.slice(0, 64)}:${headUrl.length}:${headUrl.slice(-32)}` : headUrl}`;
+function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string, scale?: THREE.Color | null): Promise<HeadLoaded> {
+  const sKey = scale ? `${scale.r.toFixed(2)},${scale.g.toFixed(2)},${scale.b.toFixed(2)}` : '1,1,1';
+  const key = `${baseKey}|${sKey}|${headUrl.length > 160 ? `${headUrl.slice(0, 64)}:${headUrl.length}:${headUrl.slice(-32)}` : headUrl}`;
   let p = headCache.get(key);
   if (!p) {
     // Keep live projected data-URL cache bounded
@@ -136,6 +137,22 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
       g.imageSmoothingEnabled = true;
       g.imageSmoothingQuality = 'high';
       g.drawImage(base.tex.image as CanvasImageSource, 0, 0, N, N);
+      // Pre-tint the ENTIRE base skin canvas by `scale` BEFORE alpha-compositing `im`, then keep vertex
+      // colors at pure white `(1,1,1)` for all skin — guarantees mathematically ZERO double-tint halo
+      // across the cheek feather AND across the `head.rect` border!
+      if (scale && (Math.abs(scale.r - 1) > 0.015 || Math.abs(scale.g - 1) > 0.015 || Math.abs(scale.b - 1) > 0.015)) {
+        const sr = Math.pow(Math.max(0.01, scale.r), 1 / 2.2);
+        const sg = Math.pow(Math.max(0.01, scale.g), 1 / 2.2);
+        const sb = Math.pow(Math.max(0.01, scale.b), 1 / 2.2);
+        const full = g.getImageData(0, 0, N, N);
+        const pd = full.data;
+        for (let i = 0; i < pd.length; i += 4) {
+          pd[i] = Math.min(255, Math.round(pd[i] * sr));
+          pd[i + 1] = Math.min(255, Math.round(pd[i + 1] * sg));
+          pd[i + 2] = Math.min(255, Math.round(pd[i + 2] * sb));
+        }
+        g.putImageData(full, 0, 0);
+      }
       g.drawImage(im, u0 * N, v0 * N, (u1 - u0) * N, (v1 - v0) * N);
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 8;
@@ -376,8 +393,14 @@ if (wrDepth > 0.0) {                                                // the creas
 export async function applySkinTexture(map: BodyMap, sliders: Record<string, number>, tone: string | null, baseUrl = SKIN_BASE_URL, faceTint?: FaceTint | null, head?: HeadSkin | null, headBaseUrl = HEAD_BASE_URL): Promise<string> {
   const name = skinTextureName(sliders, tone);
   const L = await load(`${baseUrl}${name}.jpg`);
+  // Compute toneScale BEFORE compositing `withHead` so the head UV rect of `base` is pre-tinted seamlessly
+  // (note: `new THREE.Color(hex)` already converts sRGB hex -> linear RGB in Three.js r152+!)
+  const toneScale = tone ? new THREE.Color(tone) : null;
+  const avgLin = L.avg.clone();
+  const scale = toneScale ? new THREE.Color(toneScale.r / Math.max(0.02, avgLin.r), toneScale.g / Math.max(0.02, avgLin.g), toneScale.b / Math.max(0.02, avgLin.b)) : new THREE.Color(1, 1, 1);
+  for (const k of ['r', 'g', 'b'] as const) scale[k] = Math.min(4, Math.max(0.15, scale[k]));
   const headUrl = head ? (/^(data:|blob:|https?:|\/)/.test(head.tex) ? head.tex : `${headBaseUrl}${head.tex}`) : '';
-  const H = head ? await withHead(L, name, head, headUrl).catch((e) => { console.warn('[skin]', e); return null; }) : null;
+  const H = head ? await withHead(L, name, head, headUrl, scale).catch((e) => { console.warn('[skin]', e); return null; }) : null;
   const body = map.body, g = body.geometry;
   const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
   const mat = body.material as THREE.MeshPhysicalMaterial;
@@ -389,13 +412,7 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
   mat.sheen = 0.18; mat.sheenRoughness = 0.6; mat.sheenColor = new THREE.Color(0.62, 0.42, 0.36);   // light under the skin, a warm edge
   mat.clearcoat = 0.06; mat.clearcoatRoughness = 0.45;
   mat.needsUpdate = true;
-  // per-vertex colour: the chosen tone over the texture's own; teeth and tongue their true colour
-  const toneScale = tone ? new THREE.Color(tone).convertSRGBToLinear() : null;
-  const avgLin = L.avg.clone();
-  const scale = toneScale ? new THREE.Color(toneScale.r / Math.max(0.02, avgLin.r), toneScale.g / Math.max(0.02, avgLin.g), toneScale.b / Math.max(0.02, avgLin.b)) : new THREE.Color(1, 1, 1);
-  // keep the scale sane (very dark ↔ very light textures)
-  for (const k of ['r', 'g', 'b'] as const) scale[k] = Math.min(4, Math.max(0.15, scale[k]));
-  const teeth = new THREE.Color('#e9e3d2').convertSRGBToLinear(), tongue = new THREE.Color('#b0505a').convertSRGBToLinear();
+  const teeth = new THREE.Color('#e9e3d2'), tongue = new THREE.Color('#b0505a');
   const texel = (i: number) => {
     if (!uv) return new THREE.Color(1, 1, 1);
     const x = Math.min(L.size - 1, Math.max(0, Math.round(uv.getX(i) * (L.size - 1)))), y = Math.min(L.size - 1, Math.max(0, Math.round(uv.getY(i) * (L.size - 1))));
@@ -403,22 +420,19 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
     return new THREE.Color().setRGB(L.pixels[p] / 255, L.pixels[p + 1] / 255, L.pixels[p + 2] / 255, THREE.SRGBColorSpace);
   };
   const col = new Float32Array(map.count * 3);
+  const preTinted = !!H;
+  const white = new THREE.Color(1, 1, 1);
   for (let i = 0; i < map.count; i++) {
     const r = map.region[i];
-    let c = scale;
+    let c = preTinted ? white : scale;
     if (r === REGION.teeth || r === REGION.tongue) {
       const t = texel(i), want = r === REGION.teeth ? teeth : tongue;
-      c = new THREE.Color(want.r / Math.max(0.03, t.r), want.g / Math.max(0.03, t.g), want.b / Math.max(0.03, t.b));
+      const tr = preTinted ? t.r * scale.r : t.r;
+      const tg = preTinted ? t.g * scale.g : t.g;
+      const tb = preTinted ? t.b * scale.b : t.b;
+      c = new THREE.Color(want.r / Math.max(0.03, tr), want.g / Math.max(0.03, tg), want.b / Math.max(0.03, tb));
     }
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
-  }
-  // under the head's own picture the vertex colour fades to white: the picture already is the person's colour
-  if (H && uv) for (let i = 0; i < map.count; i++) {
-    const r = map.region[i];
-    if (r === REGION.teeth || r === REGION.tongue) continue;
-    const x = Math.min(H.size - 1, Math.max(0, Math.round(uv.getX(i) * (H.size - 1)))), y = Math.min(H.size - 1, Math.max(0, Math.round(uv.getY(i) * (H.size - 1))));
-    const a = H.alpha[y * H.size + x] / 255;
-    if (a > 0) for (let c = 0; c < 3; c++) col[i * 3 + c] += (1 - col[i * 3 + c]) * a;
   }
   // the reference face's own colouring (brows, lips, beard shadow, complexion) over the tone
   const tint = faceTint && !H ? decodeFaceTint(faceTint) : null, plan = headRefineOf(g);

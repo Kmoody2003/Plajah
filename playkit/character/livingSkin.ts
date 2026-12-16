@@ -26,7 +26,7 @@
  * at +1), y in eye-to-mouth heights from the eye line (the mouth at −1), z = 1 on the face's front, 0 elsewhere.
  */
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, materialColor, normalLocal, normalView, positionView, positionGeometry, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
+import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, pow, sqrt, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, texture, uv, materialColor, normalLocal, normalView, positionView, positionGeometry, cameraPosition, modelViewMatrix, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
 
 type N = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -72,7 +72,8 @@ export function livingSkinOnBody(body: THREE.Mesh): THREE.MeshSSSNodeMaterial | 
 
 /**
  * WebGPU node material for eyeballs (`eyeMaterial.ts` onBeforeCompile only runs on WebGL).
- * Applies gaze-coupled socket/upper-lid ambient occlusion and corner shadow so sclera stays seated inside the lids.
+ * Applies gaze-coupled socket/upper-lid ambient occlusion, wet corneal meniscus sheen, and iris
+ * caustic light bounce so eyes match MetaHuman clarity identically on WebGPU & WebGL.
  */
 export function livingEyeMaterial(source: THREE.Material): THREE.MeshPhysicalNodeMaterial {
   const mat = new THREE.MeshPhysicalNodeMaterial();
@@ -86,19 +87,26 @@ export function livingEyeMaterial(source: THREE.Material): THREE.MeshPhysicalNod
     const qv: N = gaze.xyz;
     const qw: N = gaze.w;
     const rotated: N = normalize(n.add(cross(qv, cross(qv, n).add(n.mul(qw))).mul(2.0)));
-    const lid: N = float(1.0).sub(smoothstep(0.10, 0.58, rotated.y).mul(0.38));
+    const lid: N = float(1.0).sub(smoothstep(0.10, 0.58, rotated.y).mul(0.36));
     const corner: N = float(1.0).sub(smoothstep(0.38, 0.80, abs(rotated.x)).mul(0.28));
     const under: N = float(1.0).sub(smoothstep(0.26, 0.62, rotated.y.negate()).mul(0.16));
-    return vec4(base.rgb.mul(lid).mul(corner).mul(under), base.a);
+    // Concave iris caustic warmth: subtle bright scatter on the lower iris rim opposite overhead key light
+    const irisZone: N = smoothstep(0.84, 0.96, n.z);
+    const caustic: N = irisZone.mul(smoothstep(0.05, -0.32, n.y)).mul(0.18);
+    // Wet tear meniscus along lower eyelid contact line
+    const meniscus: N = smoothstep(-0.36, -0.19, rotated.y).mul(smoothstep(-0.04, -0.19, rotated.y)).mul(0.11);
+    const rgb: N = base.rgb.mul(lid).mul(corner).mul(under).mul(float(1.0).add(caustic)).add(vec3(0.95, 0.96, 1.0).mul(meniscus));
+    return vec4(rgb, base.a);
   })();
-  mat.roughness = 0.12;
+  mat.roughness = 0.08;
   mat.clearcoat = 1.0;
-  mat.clearcoatRoughness = 0.03;
+  mat.clearcoatRoughness = 0.025;
+  mat.specularIntensity = 0.95;
   mat.needsUpdate = true;
   return mat;
 }
 
-/** Upgrade all `Eye*` meshes under `root` to WebGPU node eye materials with dynamic lid AO. */
+/** Upgrade all `Eye*` meshes under `root` to WebGPU node eye materials with dynamic lid AO & wet sheen. */
 export function livingEyesOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMaterial[] {
   const created: THREE.MeshPhysicalNodeMaterial[] = [];
   root.traverse((o) => {
@@ -109,6 +117,118 @@ export function livingEyesOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMa
     const mat = livingEyeMaterial(src);
     m.material = mat;
     m.receiveShadow = false;
+    created.push(mat);
+  });
+  return created;
+}
+
+/**
+ * WebGPU TSL Dual-Scattering Marschner Hair Node Material — 1:1 parity with `createAaaHairMaterial`
+ * (`playkit/avatar/wardrobe/hairEngine.ts`) so Apex WebGPU renders identical glossy R + TRT + TT
+ * backlit anisotropic hair cards without relying on WebGL `onBeforeCompile`.
+ */
+export function livingHairMaterial(source: THREE.Material): THREE.MeshPhysicalNodeMaterial {
+  const mat = new THREE.MeshPhysicalNodeMaterial();
+  for (const key in source) {
+    if (key === 'onBeforeCompile' || key === 'customProgramCacheKey') continue;
+    (mat as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
+  }
+  (mat as unknown as { type: string }).type = 'MeshPhysicalNodeMaterial';
+  const ud = source.userData as {
+    hairPropMap?: { value?: THREE.Texture };
+    hairTrtColor?: { value?: THREE.Color };
+    hairTtColor?: { value?: THREE.Color };
+    hairSoft?: boolean;
+  };
+  const propTex = ud.hairPropMap?.value;
+  const trtCol = ud.hairTrtColor?.value ?? new THREE.Color(0x523424);
+  const ttCol = ud.hairTtColor?.value ?? new THREE.Color(0x6e4830);
+  const uTrt = uniform(trtCol) as N;
+  const uTt = uniform(ttCol) as N;
+  mat.userData = { ...source.userData, livingHair: true };
+
+  const hUv: N = uv();
+  const propSample: N = propTex ? texture(propTex, hUv).rgb : vec3(0.5, 0.45, 0.78);
+
+  // Clump-valley AO + lifted ridge contrast on base color
+  mat.colorNode = Fn(() => {
+    const base: N = materialColor;
+    const aoMult: N = mix(float(0.54), float(1.18), propSample.z);
+    return vec4(base.rgb.mul(aoMult), base.a);
+  })();
+
+  mat.roughnessNode = clamp(mix(float(0.32), float(0.58), propSample.y), 0.28, 0.68);
+
+  // Dual-Scattering Marschner R + TRT + TT + multi-scatter fiber wrap in view space
+  const kajiya = (T: N, V: N, L: N, expVal: number): N => {
+    const H: N = normalize(L.add(V));
+    const dotTH: N = dot(T, H);
+    const sinTH: N = sqrt(max(float(0.0), float(1.0).sub(dotTH.mul(dotTH))));
+    const dirAtten: N = smoothstep(-0.85, 0.15, dotTH);
+    return dirAtten.mul(pow(sinTH, float(expVal)));
+  };
+  const marschnerTT = (T: N, V: N, L: N): N => {
+    const backAlign: N = clamp(dot(V, L.negate()), 0.0, 1.0);
+    const dotTL: N = dot(T, L);
+    const sinTL: N = sqrt(max(float(0.0), float(1.0).sub(dotTL.mul(dotTL))));
+    return pow(backAlign, float(2.6)).mul(sinTL).mul(sinTL);
+  };
+
+  mat.emissiveNode = Fn(() => {
+    // Derive exact GPU-skinned view-space hair strand tangent along `uv.y` (`∂P/∂v`) so head turns AND
+    // all 20 spring-bone chains accurately rotate the Marschner anisotropic highlight ribbon in WebGPU!
+    const dPdx: N = positionView.dFdx(), dPdy: N = positionView.dFdy();
+    const dUVdx: N = hUv.dFdx(), dUVdy: N = hUv.dFdy();
+    const det: N = dUVdx.x.mul(dUVdy.y).sub(dUVdx.y.mul(dUVdy.x));
+    const rawBv: N = dPdy.mul(dUVdx.x).sub(dPdx.mul(dUVdy.x)).mul(sign(det.add(1e-7)));
+    const rawTan: N = attribute('aHairTangent', 'vec3');
+    const safeTan: N = mix(vec3(0.0, -1.0, 0.0), rawTan, step(0.1, length(rawTan)));
+    const fallbackTan: N = normalize(modelViewMatrix.mul(vec4(safeTan, 0.0)).xyz);
+    const Th: N = normalize(mix(fallbackTan, normalize(rawBv.add(fallbackTan.mul(1e-5))), step(1e-5, length(rawBv))));
+    const Nh: N = normalize(normalView);
+    const Vh: N = normalize(positionView.negate());
+    const shift: N = propSample.x.sub(0.5).mul(0.30);
+    const T1: N = normalize(Th.add(Nh.mul(float(-0.085).add(shift))));
+    const T2: N = normalize(Th.add(Nh.mul(float(0.145).add(shift.mul(1.35)))));
+    const keyL: N = normalize(vec3(0.45, 0.74, 0.50));
+    const fillL: N = normalize(vec3(-0.58, 0.42, 0.54));
+    const backL: N = normalize(vec3(0.05, 0.55, -0.82));
+    const keyGate: N = smoothstep(-0.22, 0.62, dot(Nh, keyL));
+    const fillGate: N = smoothstep(-0.24, 0.58, dot(Nh, fillL));
+    const backGate: N = smoothstep(-0.20, 0.65, dot(Nh, backL));
+    const specR: N = kajiya(T1, Vh, keyL, 108.0).mul(0.088).mul(keyGate)
+      .add(kajiya(T1, Vh, fillL, 76.0).mul(0.028).mul(fillGate));
+    const specTRT: N = kajiya(T2, Vh, keyL, 26.0).mul(0.26).mul(keyGate)
+      .add(kajiya(T2, Vh, fillL, 22.0).mul(0.09).mul(fillGate))
+      .add(kajiya(T2, Vh, backL, 24.0).mul(0.09).mul(backGate));
+    const fresnel: N = pow(float(1.0).sub(clamp(abs(dot(Nh, Vh)), 0.0, 1.0)), float(3.1));
+    const specTT: N = marschnerTT(Th, Vh, backL).mul(0.22).add(marschnerTT(Th, Vh, keyL).mul(0.06)).mul(float(0.25).add(fresnel.mul(0.75)));
+    const dotTLKey: N = dot(Th, keyL);
+    const sinTLKey: N = sqrt(max(float(0.0), float(1.0).sub(dotTLKey.mul(dotTLKey))));
+    const multiScatter: N = float(0.012).add(sinTLKey.mul(keyGate).mul(0.024)).mul(float(0.45).add(propSample.z.mul(0.55)));
+    const rim: N = fresnel.mul(keyGate.mul(0.065).add(backGate.mul(0.085)));
+    const tipMask: N = smoothstep(0.10, 0.30, hUv.y);
+    const aoScale: N = float(0.42).add(propSample.z.mul(0.58));
+    return vec3(1.0, 0.97, 0.93).mul(specR)
+      .add(uTrt.mul(specTRT.add(multiScatter)))
+      .add(uTt.mul(specTT.add(rim)))
+      .mul(tipMask).mul(aoScale);
+  })();
+  void cameraPosition;
+  mat.needsUpdate = true;
+  return mat;
+}
+
+/** Upgrade all AAA hair card meshes (`userData.isAaaHair`) under `root` to WebGPU Dual-Scattering Marschner node materials. */
+export function livingHairOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMaterial[] {
+  const created: THREE.MeshPhysicalNodeMaterial[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const src = m.material as THREE.Material | undefined;
+    if (!src || !(src.userData as { isAaaHair?: boolean }).isAaaHair || (src.userData as { livingHair?: boolean }).livingHair) return;
+    const mat = livingHairMaterial(src);
+    m.material = mat;
     created.push(mat);
   });
   return created;

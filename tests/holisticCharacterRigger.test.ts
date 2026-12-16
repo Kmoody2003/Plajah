@@ -86,8 +86,16 @@ import {
 import { normaliseAvatar } from '../playkit/avatar/bodyKit';
 import {
   buildCurvedHairCardsGeometry,
+  createAaaHairMaterial,
+  generateAaaHairGuides,
   getAaaHairAtlas,
+  resolveGroomMode,
 } from '../playkit/avatar/wardrobe/hairEngine';
+import { argillaHandles } from '../playkit/avatar/wardrobe/argillaHair';
+import { HAIR_STYLES } from '../playkit/avatar/wardrobe/hair';
+import { driveSpeechVisemes, rigPose } from '../playkit/head/faceRig';
+import { ContractPoser } from '../playkit/avatar/avatarPoser';
+import { BONES } from '../playkit/avatar/bodyContract';
 import {
   inspectRigComprehensively,
   runRecursiveAgenticRigLoop,
@@ -1152,4 +1160,123 @@ test('runRecursiveAgenticRigLoop catches floating hair, ear occlusion & recessed
   });
   assert.ok(badLesson.confidence < 0.50 && badLesson.rollbacks === 1, 'rollback decays lesson confidence below prior auto-apply threshold');
   assert.equal(findMatchingLessons(store, ['outer_blazer'], 0.65).some((l) => l.id === badLesson.id), false, 'low-confidence lesson is excluded from Pass 0 auto-priors');
+});
+
+// ── 15. MetaHuman Universal Hair Standard, Coarticulated Speech Visemes & Biomechanical Body Poser ───────────
+
+test('Universal AAA Hair Standard automatically handles every non-bald hairstyle across all 5 groom archetypes', () => {
+  for (const st of HAIR_STYLES) {
+    if (st.id === 'bald') {
+      assert.equal(argillaHandles(st), null, 'bald returns null');
+    } else {
+      assert.ok(argillaHandles(st) !== null, `every non-bald style (${st.id}) automatically routes through AAA groom engine`);
+    }
+  }
+  const fakeMap = {
+    head: {
+      centre: new THREE.Vector3(0, 1.65, 0),
+      crown: 1.77,
+      chinY: 1.51,
+      mouthY: 1.56,
+      radius: 0.095,
+      eyeL: new THREE.Vector3(0.032, 1.64, 0.082),
+      eyeR: new THREE.Vector3(-0.032, 1.64, 0.082),
+    },
+  } as any;
+  const snap = (p: [number, number, number], lift: number) => {
+    const dx = p[0], dy = p[1] - 1.65, dz = p[2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const nx = dx / l, ny = dy / l, nz = dz / l;
+    const r = 0.095 + lift;
+    return { p: [nx * r, 1.65 + ny * r, nz * r] as [number, number, number], n: [nx, ny, nz] as [number, number, number] };
+  };
+  const fakeScalp = { centre: [0, 1.65, 0] as [number, number, number], radii: [0.09, 0.11, 0.10] as [number, number, number], crown: 1.77, brow: 1.66 };
+  const samples = ['quiff', 'afro', 'bun', 'ponytail', 'halfUpWaves'];
+  const modes = new Set<string>();
+  for (const id of samples) {
+    const st = HAIR_STYLES.find((h) => h.id === id)!;
+    modes.add(resolveGroomMode(st));
+    const res = generateAaaHairGuides(fakeMap, st, '#2c1e16', fakeScalp, snap);
+    assert.ok(res.coreGuides.length >= 35, `${id} generates dense curved AAA guides (got ${res.coreGuides.length})`);
+    if (id === 'bun' || id === 'ponytail') assert.ok(res.tieAt, `${id} includes sculpted hair-tie attachment`);
+    const geo = buildCurvedHairCardsGeometry(res.coreGuides.slice(0, 6), res.palette);
+    assert.ok(geo.getAttribute('aHairTangent').count === geo.getAttribute('position').count, `${id} carries per-vertex 3D tangents`);
+  }
+  assert.equal(modes.size, 5, 'covered all 5 universal groom modes (short, curly, bun, ponytail, hanging)');
+
+  const mat = createAaaHairMaterial({ color: '#2b1e17' });
+  assert.equal(mat.userData.isAaaHair, true, 'exports WebGPU TSL parity flag');
+  assert.ok(mat.userData.hairTrtColor?.value instanceof THREE.Color, 'carries warm TRT melanin bounce tint');
+  assert.ok(mat.userData.hairTtColor?.value instanceof THREE.Color, 'carries backlit TT transmission halo tint');
+});
+
+test('MetaHuman facial coupling: Duchenne smile engages orbicularis squint & driveSpeechVisemes produces coarticulated visemes', () => {
+  const out: Record<string, number> = {};
+  rigPose({ mouthSmileLeft: 0.85, mouthSmileRight: 0.85 }, { yaw: 0.35, pitch: 0 }, out);
+  assert.ok((out.cheekSquintLeft ?? 0) > 0.35, 'Duchenne smile raises cheek');
+  assert.ok((out.eyeSquintLeft ?? 0) > 0.12, 'Duchenne smile gently engages outer orbicularis squint');
+  assert.ok((out.eyeLookOutLeft ?? 0) > 0.05 && (out.eyeLookInRight ?? 0) > 0.05, 'horizontal gaze couples lid corners');
+
+  // Sweep speech over 2 seconds at variable loudness: verify jaw, bilabial closures, rounded vowels, spread vowels, and brow accents all trigger!
+  let maxJaw = 0, maxFunnel = 0, maxBilabial = 0, maxSpread = 0, maxBrow = 0;
+  for (let i = 0; i < 60; i++) {
+    const t = i * 0.04;
+    const lvl = 0.08 + 0.72 * Math.abs(Math.sin(t * 3.8));
+    const ch = driveSpeechVisemes(t, lvl, { energy: 1, baseSmile: 0.2 });
+    maxJaw = Math.max(maxJaw, ch.jawOpen ?? 0);
+    maxFunnel = Math.max(maxFunnel, ch.mouthFunnel ?? 0);
+    maxBilabial = Math.max(maxBilabial, ch.mouthPressLeft ?? 0);
+    maxSpread = Math.max(maxSpread, ch.mouthStretchLeft ?? 0);
+    maxBrow = Math.max(maxBrow, ch.browInnerUp ?? 0);
+    for (const v of Object.values(ch)) assert.ok(v >= 0 && v <= 1, 'all speech visemes stay bounded in [0, 1]');
+  }
+  assert.ok(maxJaw > 0.30 && maxFunnel > 0.15 && maxBilabial > 0.10 && maxSpread > 0.10 && maxBrow > 0.15,
+    `coarticulated speech exercises full viseme range (jaw=${maxJaw.toFixed(2)}, funnel=${maxFunnel.toFixed(2)}, bilabial=${maxBilabial.toFixed(2)}, spread=${maxSpread.toFixed(2)}, brow=${maxBrow.toFixed(2)})`);
+});
+
+test('ContractPoser living idle and biomechanical walk animate spine, clavicles, pelvis, ankles, and cascading fingers', () => {
+  // Build a real contract skeleton hierarchy from BONES
+  const root = new THREE.Group();
+  const byName = new Map<string, THREE.Bone>();
+  for (const spec of BONES) {
+    const b = new THREE.Bone();
+    b.name = spec.name;
+    byName.set(spec.name, b);
+  }
+  for (const spec of BONES) {
+    const b = byName.get(spec.name)!;
+    if (spec.parent && byName.has(spec.parent)) {
+      const pSpec = BONE_BY_NAME.get(spec.parent)!;
+      b.position.set(spec.ref[0] - pSpec.ref[0], spec.ref[1] - pSpec.ref[1], spec.ref[2] - pSpec.ref[2]);
+      byName.get(spec.parent)!.add(b);
+    } else {
+      b.position.set(...spec.ref);
+      root.add(b);
+    }
+  }
+  root.updateMatrixWorld(true);
+  const poser = new ContractPoser(root);
+
+  // Idle at two phases: verify breathing ribcage, clavicle lift, hip weight shift, and cascading finger curl (little > index)
+  poser.idle(1.1);
+  const hips1 = byName.get('hips')!.quaternion.clone();
+  const clav1 = byName.get('leftShoulder')!.quaternion.clone();
+  const idxCurl = byName.get('leftIndexIntermediate')!.quaternion.angleTo(new THREE.Quaternion());
+  const litCurl = byName.get('leftLittleIntermediate')!.quaternion.angleTo(new THREE.Quaternion());
+  assert.ok(litCurl > idxCurl * 1.3, `anatomical finger cascade curls pinky (${litCurl.toFixed(3)}) more than index (${idxCurl.toFixed(3)})`);
+
+  // Compare across half a contra-posto cycle (1.1s -> 8.5s) where hip sway crosses from +side to -side
+  poser.idle(8.5);
+  assert.ok(hips1.angleTo(byName.get('hips')!.quaternion) > 0.018, 'living idle smoothly shifts pelvic weight over time');
+  assert.ok(clav1.angleTo(byName.get('leftShoulder')!.quaternion) > 0.008, 'living idle breathes through clavicles');
+
+  // Walk cycle: verify pelvic yaw/list, toe-off foot articulation, clavicle swing, and forearm elbow lag
+  poser.walk({ phase: 0.7, amp: 0.65, run: false, air: 0, speed: 1.6, t: 0.5 });
+  const hipsWalk = byName.get('hips')!.quaternion.angleTo(new THREE.Quaternion());
+  const footWalk = byName.get('leftFoot')!.quaternion.angleTo(new THREE.Quaternion());
+  const toesWalk = byName.get('rightToes')!.quaternion.angleTo(new THREE.Quaternion());
+  const clavWalk = byName.get('leftShoulder')!.quaternion.angleTo(new THREE.Quaternion());
+  assert.ok(hipsWalk > 0.04, `biomechanical walk drives pelvic yaw/list (${hipsWalk.toFixed(3)} rad)`);
+  assert.ok(footWalk > 0.04 && toesWalk > 0.05, `walk drives heel-strike & toe-off roll (foot=${footWalk.toFixed(3)}, toes=${toesWalk.toFixed(3)})`);
+  assert.ok(clavWalk > 0.02, `walk drives clavicle follow-through (${clavWalk.toFixed(3)} rad)`);
 });

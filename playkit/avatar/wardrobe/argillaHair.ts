@@ -1,14 +1,10 @@
 /**
- * argillaHair.ts — the avatar's hair from the real hair system (services/argilla/creature/hairSystem.ts): strand cards
- * with the generated strand atlas (alpha-tested, anisotropic highlight), locs and braids as real tubes, and a ponytail
- * on spring-chain bones. Grown on this body's own scalp: the scalp ellipsoid is fitted to its head, and roots and the
- * first segments snap to the actual scalp surface.
- *
- * Styles the Argilla generators cover directly (ponytail, locs, braids) use them; long, bob, lob, shag and wavy styles
- * lay strand-card guides with the same `cards()` builder. Short shells (buzz, fades, afros…) stay in hair.ts.
+ * argillaHair.ts — universal standard hair builder routing ALL non-bald hairstyles seamlessly through
+ * Plajah's MetaHuman AAA Grooming Engine (`hairEngine.ts` curved cards + Marschner dual-scattering +
+ * 20-chain dual-blended spring physics), plus tubular locs & braids with real 3D strand tangents.
  */
 import * as THREE from 'three';
-import { fitScalp, ponytail, locs, braids, type Chain, type Scalp } from '../../../services/argilla/creature/hairSystem';
+import { fitScalp, locs, braids, type Chain, type Scalp } from '../../../services/argilla/creature/hairSystem';
 import { MeshBuilder } from '../../../services/argilla/creature/wardrobe';
 import { REGION, type BodyMap } from './bodyMap';
 import type { HairStyle } from './hair';
@@ -33,15 +29,31 @@ export interface ArgillaHairResult {
 export function strandMaterial(color: string): THREE.MeshPhysicalMaterial {
   return createAaaHairMaterial({ color, mode: 'solid_cutout' });
 }
-const tubeMaterial = (color: string) => new THREE.MeshPhysicalMaterial({ color, roughness: 0.50, sheen: 0.48, sheenRoughness: 0.45, sheenColor: new THREE.Color(color).offsetHSL(0.01, 0.05, 0.14) });
+const tubeMaterial = (color: string) => {
+  const base = new THREE.Color(color || '#2d2520');
+  const hsl = { h: 0, s: 0, l: 0 };
+  base.getHSL(hsl);
+  const trt = new THREE.Color().setHSL((hsl.h + 0.018) % 1, Math.min(1, hsl.s * 1.3 + 0.14), Math.min(0.54, hsl.l * 1.65 + 0.10));
+  return new THREE.MeshPhysicalMaterial({
+    color: base,
+    roughness: 0.44,
+    specularIntensity: 0.34,
+    sheen: 0.56,
+    sheenRoughness: 0.42,
+    sheenColor: trt,
+  });
+};
 
-/** Which styles this module builds. */
-export function argillaHandles(style: HairStyle): 'ponytail' | 'locs' | 'braids' | 'cards' | null {
-  if (style.ponytail) return 'ponytail';
+/**
+ * Which universal groom mode builds this style.
+ * Every non-bald hairstyle in `HAIR_STYLES` automatically uses the AAA Grooming System as the standard!
+ */
+export function argillaHandles(style: HairStyle): 'locs' | 'braids' | 'cards' | null {
+  if (style.id === 'bald') return null;
   if (style.strands?.kind === 'loc') return 'locs';
   if (style.strands?.kind === 'braid' || style.id === 'cornrows' || style.id === 'braidedUpdo') return 'braids';
-  if (style.strands?.kind === 'ribbon') return 'cards';
-  return null;
+  // All short/fade/textured/quiff/curly/afro/bun/ponytail/pixie/bob/lob/halfUpWaves/long styles use AAA cards!
+  return 'cards';
 }
 
 /**
@@ -188,8 +200,24 @@ function geometryOf(mb: MeshBuilder): THREE.BufferGeometry {
   const vCount = mb.pos.length / 3;
   const tan = new Float32Array(vCount * 3);
   const col = new Float32Array(vCount * 3);
+  // Estimate true 3D curve tangent from UV v-derivative across each triangle so locs/braids get curved speculars!
+  for (let t = 0; t + 2 < mb.idx.length; t += 3) {
+    const a = mb.idx[t], b = mb.idx[t + 1], c = mb.idx[t + 2];
+    const du1 = mb.uv[b * 2] - mb.uv[a * 2], dv1 = mb.uv[b * 2 + 1] - mb.uv[a * 2 + 1];
+    const du2 = mb.uv[c * 2] - mb.uv[a * 2], dv2 = mb.uv[c * 2 + 1] - mb.uv[a * 2 + 1];
+    const det = du1 * dv2 - du2 * dv1;
+    if (Math.abs(det) < 1e-8) continue;
+    const inv = 1 / det;
+    const bx = ((mb.pos[c * 3] - mb.pos[a * 3]) * du1 - (mb.pos[b * 3] - mb.pos[a * 3]) * du2) * inv;
+    const by = ((mb.pos[c * 3 + 1] - mb.pos[a * 3 + 1]) * du1 - (mb.pos[b * 3 + 1] - mb.pos[a * 3 + 1]) * du2) * inv;
+    const bz = ((mb.pos[c * 3 + 2] - mb.pos[a * 3 + 2]) * du1 - (mb.pos[b * 3 + 2] - mb.pos[a * 3 + 2]) * du2) * inv;
+    for (const vi of [a, b, c]) { tan[vi * 3] += bx; tan[vi * 3 + 1] += by; tan[vi * 3 + 2] += bz; }
+  }
   for (let i = 0; i < vCount; i++) {
-    tan[i * 3 + 1] = -1;
+    const tx = tan[i * 3], ty = tan[i * 3 + 1], tz = tan[i * 3 + 2];
+    const l = Math.hypot(tx, ty, tz);
+    if (l > 1e-5) { tan[i * 3] = tx / l; tan[i * 3 + 1] = ty / l; tan[i * 3 + 2] = tz / l; }
+    else { tan[i * 3] = 0; tan[i * 3 + 1] = -1; tan[i * 3 + 2] = 0; }
     col[i * 3] = 1; col[i * 3 + 1] = 1; col[i * 3 + 2] = 1;
   }
   g.setAttribute('aHairTangent', new THREE.BufferAttribute(tan, 3));
@@ -294,18 +322,24 @@ export function buildArgillaHair(
       });
       meshes.push(skinnedToHead(map, softGeo, softMat, 'hair:flyaways', 2));
     }
+    if (groomed.tieAt) {
+      const tieGeo = new THREE.TorusGeometry(groomed.tieAt.radius, 0.0045, 10, 22);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...groomed.tieAt.dir).normalize());
+      tieGeo.applyQuaternion(q);
+      tieGeo.translate(...groomed.tieAt.center);
+      const tieMat = new THREE.MeshStandardMaterial({ color: '#18161a', roughness: 0.45, metalness: 0.15 });
+      meshes.push(skinnedToHead(map, tieGeo, tieMat, 'hair:tie', 0));
+    }
     return { meshes, bones: [], springs: [] };
   }
-  const res = kind === 'ponytail'
-    ? ponytail(scalp, { ...opts, columns: 4, length: style.ponytail?.length })
-    : kind === 'locs'
-      ? locs(scalp, { ...opts, count: style.strands?.count, length: style.strands?.length })
-      : braids(scalp, { ...opts, count: 60, backLength: style.strands?.length ?? (style.id === 'cornrows' ? 0 : 0.08), frontPlaits: style.id === 'boxbraids' ? 0.2 : 0, crown: style.id === 'braidedUpdo' });
+  const res = kind === 'locs'
+    ? locs(scalp, { ...opts, count: style.strands?.count, length: style.strands?.length })
+    : braids(scalp, { ...opts, count: 60, backLength: style.strands?.length ?? (style.id === 'cornrows' ? 0 : 0.08), frontPlaits: style.id === 'boxbraids' ? 0.2 : 0, crown: style.id === 'braidedUpdo' });
   const bones = addChainBones(map, res.bones);
   const meshes: THREE.Object3D[] = [];
-  const mat = kind === 'ponytail' ? strandMaterial(color) : tubeMaterial(color);
+  const mat = tubeMaterial(color);
   if (res.mesh.count) meshes.push(skinnedByName(map, res.mesh, mat, bones, `hair:${kind}`));
-  if (res.cord.count) meshes.push(skinnedByName(map, res.cord, kind === 'ponytail' ? tubeMaterial('#141414') : new THREE.MeshPhysicalMaterial({ color: '#c8a85a', metalness: 1, roughness: 0.3 }), bones, 'hair:ties'));
+  if (res.cord.count) meshes.push(skinnedByName(map, res.cord, new THREE.MeshPhysicalMaterial({ color: '#c8a85a', metalness: 0.9, roughness: 0.28 }), bones, 'hair:ties'));
   const springs = res.springs.map((s) => ({ ...s, bones: s.bones.map((b) => (b === 'Head' ? 'head' : b)) }));
   return { meshes, bones, springs };
 }

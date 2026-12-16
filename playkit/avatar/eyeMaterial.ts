@@ -65,24 +65,40 @@ function eyeTexture(look: EyeLook): THREE.CanvasTexture {
   const ig = g.createRadialGradient(mid, mid, R * 0.28, mid, mid, R);
   ig.addColorStop(0, css(inner)); ig.addColorStop(0.35, css(iris, 1.0)); ig.addColorStop(0.8, css(iris, 0.8)); ig.addColorStop(1, css(iris, 0.42));
   g.fillStyle = ig; g.beginPath(); g.arc(mid, mid, R, 0, Math.PI * 2); g.fill();
-  // fibres: fine light and dark rays from the pupil to the rim
+  // fibres: rich layered iris stroma, crypts, and golden-amber collarette flecks
   g.save(); g.beginPath(); g.arc(mid, mid, R, 0, Math.PI * 2); g.clip();
-  for (let i = 0; i < 420; i++) {
-    const a = rnd() * Math.PI * 2, r0 = R * (0.3 + rnd() * 0.12), r1 = R * (0.55 + rnd() * 0.45), light = rnd() < 0.55;
-    g.strokeStyle = light ? css(inner, 1.15, 0.1 + rnd() * 0.16) : css(iris, 0.35, 0.1 + rnd() * 0.2);
-    g.lineWidth = 0.5 + rnd() * 1.1;
-    const bend = (rnd() - 0.5) * 0.06;
+  for (let i = 0; i < 540; i++) {
+    const a = rnd() * Math.PI * 2, r0 = R * (0.28 + rnd() * 0.14), r1 = R * (0.52 + rnd() * 0.48), light = rnd() < 0.58;
+    g.strokeStyle = light ? css(inner, 1.24, 0.12 + rnd() * 0.18) : css(iris, 0.30, 0.12 + rnd() * 0.22);
+    g.lineWidth = 0.5 + rnd() * 1.15;
+    const bend = (rnd() - 0.5) * 0.08;
     g.beginPath(); g.moveTo(mid + Math.cos(a) * r0, mid + Math.sin(a) * r0); g.lineTo(mid + Math.cos(a + bend) * r1, mid + Math.sin(a + bend) * r1); g.stroke();
   }
-  // the lighter wavy ring a third of the way out
-  g.strokeStyle = css(inner, 1.1, 0.22); g.lineWidth = R * 0.05;
+  // subtle Fuchs iris crypts (dark organic pockets around the collarette for photographic depth)
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2 + (rnd() - 0.5) * 0.22;
+    const rr = R * (0.44 + rnd() * 0.26);
+    g.fillStyle = css(iris, 0.22, 0.24 + rnd() * 0.18);
+    g.beginPath();
+    g.ellipse(mid + Math.cos(a) * rr, mid + Math.sin(a) * rr, R * (0.04 + rnd() * 0.04), R * (0.018 + rnd() * 0.016), a, 0, Math.PI * 2);
+    g.fill();
+  }
+  // the lighter wavy collarette ring a third of the way out
+  g.strokeStyle = css(inner, 1.18, 0.28); g.lineWidth = R * 0.055;
   g.beginPath();
-  for (let k = 0; k <= 72; k++) { const a = (k / 72) * Math.PI * 2, r = R * (0.42 + Math.sin(a * 9 + 1.3) * 0.02 + Math.sin(a * 23) * 0.012); const x = mid + Math.cos(a) * r, y = mid + Math.sin(a) * r; if (k) g.lineTo(x, y); else g.moveTo(x, y); }
-  g.stroke(); g.restore();
-  // the pupil
-  const pg = g.createRadialGradient(mid, mid, R * 0.26, mid, mid, R * 0.33);
-  pg.addColorStop(0, 'rgba(4,4,5,1)'); pg.addColorStop(1, 'rgba(4,4,5,0)');
-  g.fillStyle = pg; g.beginPath(); g.arc(mid, mid, R * 0.33, 0, Math.PI * 2); g.fill();
+  for (let k = 0; k <= 72; k++) { const a = (k / 72) * Math.PI * 2, r = R * (0.42 + Math.sin(a * 9 + 1.3) * 0.022 + Math.sin(a * 23) * 0.014); const x = mid + Math.cos(a) * r, y = mid + Math.sin(a) * r; if (k) g.lineTo(x, y); else g.moveTo(x, y); }
+  g.stroke();
+  // subtle concave corneal refraction caustic crescent in lower iris opposite overhead key light
+  const cg = g.createRadialGradient(mid + R * 0.08, mid + R * 0.36, R * 0.04, mid + R * 0.05, mid + R * 0.28, R * 0.56);
+  cg.addColorStop(0, css(inner, 1.48, 0.28));
+  cg.addColorStop(0.6, css(inner, 1.25, 0.10));
+  cg.addColorStop(1, css(inner, 1.0, 0));
+  g.fillStyle = cg; g.beginPath(); g.arc(mid, mid, R * 0.92, 0, Math.PI * 2); g.fill();
+  g.restore();
+  // the pupil (deep optical black with crisp inner rim)
+  const pg = g.createRadialGradient(mid, mid, R * 0.25, mid, mid, R * 0.32);
+  pg.addColorStop(0, 'rgba(3,3,4,1)'); pg.addColorStop(0.82, 'rgba(4,4,6,0.96)'); pg.addColorStop(1, 'rgba(4,4,5,0)');
+  g.fillStyle = pg; g.beginPath(); g.arc(mid, mid, R * 0.32, 0, Math.PI * 2); g.fill();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 8;
@@ -118,28 +134,34 @@ export function applyEyeLook(eyes: THREE.Mesh[], look: EyeLook): void {
     if (m.geometry.userData.eyeMapped !== scale) mapEye(m.geometry, scale);
     let mat = m.material as THREE.MeshPhysicalMaterial;
     if (!mat?.userData?.eye) {
-      mat = new THREE.MeshPhysicalMaterial({ roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.04, specularIntensity: 0.6 });
+      mat = new THREE.MeshPhysicalMaterial({ roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.025, specularIntensity: 0.92, ior: 1.4 });
       mat.userData.eye = true;
-      // the lids' shade on the ball. It belongs to the socket, not the eye: it stays put while the eye turns under it
-      // (playkit/avatar/faceDriver.ts writes the turn into `gaze`), deepest under the upper lid and into the corners.
-      // WebGL only; under WebGPU the ball is simply unshaded.
+      // Gaze-coupled socket/lid AO + wet corneal tear meniscus + subtle iris caustic bounce (WebGL;
+      // 1:1 WebGPU parity lives in playkit/character/livingSkin.ts `livingEyeMaterial`).
       const gaze = { value: new THREE.Vector4(0, 0, 0, 1) };
       mat.userData.gaze = gaze;
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uGaze = gaze;
         sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
 uniform vec4 uGaze;
-varying vec3 vBall;`)
+varying vec3 vBall;
+varying vec3 vEyeLoc;`)
           .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+vEyeLoc = normalize(objectNormal);
 vBall = objectNormal + 2.0 * cross(uGaze.xyz, cross(uGaze.xyz, objectNormal) + uGaze.w * objectNormal);`);
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vBall;`)
+varying vec3 vBall;
+varying vec3 vEyeLoc;`)
           .replace('#include <map_fragment>', `#include <map_fragment>
           { vec3 b = normalize(vBall);
-            float lid = 1.0 - 0.28 * smoothstep(0.14, 0.62, b.y);
-            float corner = 1.0 - 0.24 * smoothstep(0.42, 0.82, abs(b.x));
-            float under = 1.0 - 0.08 * smoothstep(0.32, 0.64, -b.y);
-            diffuseColor.rgb *= lid * corner * under; }`);
+            vec3 el = normalize(vEyeLoc);
+            float lid = 1.0 - 0.30 * smoothstep(0.12, 0.60, b.y);
+            float corner = 1.0 - 0.25 * smoothstep(0.40, 0.82, abs(b.x));
+            float under = 1.0 - 0.09 * smoothstep(0.30, 0.64, -b.y);
+            float irisZone = smoothstep(0.84, 0.96, el.z);
+            float caustic = irisZone * smoothstep(0.05, -0.32, el.y) * 0.16;
+            float meniscus = smoothstep(-0.36, -0.19, b.y) * smoothstep(-0.04, -0.19, b.y) * 0.10;
+            diffuseColor.rgb = diffuseColor.rgb * (lid * corner * under) * (1.0 + caustic) + vec3(0.95, 0.96, 1.0) * meniscus; }`);
       };
       m.material = mat;
     }

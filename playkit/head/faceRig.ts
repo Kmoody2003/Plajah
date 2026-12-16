@@ -90,9 +90,20 @@ export function rigPose(want: Record<string, number>, gaze: Gaze, out: Record<st
     const sq = squint * (1 - 0.6 * blink);
     set(out, `eyeBlink${s}`, blink); set(out, `eyeWide${s}`, wide); set(out, `eyeSquint${s}`, sq);
     if (up > 0) set(out, `browOuterUp${s}`, c01((out[`browOuterUp${s}`] ?? 0) + up * 0.15));
-    // a full smile lifts the cheek into the lower lid
+    // a genuine Duchenne smile lifts the cheek into the lower lid and softens the outer orbicularis into a natural squint
     const smile = out[`mouthSmile${s}`] ?? 0;
-    if (smile > 0.6) set(out, `cheekSquint${s}`, Math.max(out[`cheekSquint${s}`] ?? 0, (smile - 0.6) * 0.8));
+    if (smile > 0.35) {
+      const duchenne = (smile - 0.35) / 0.65;
+      set(out, `cheekSquint${s}`, Math.max(out[`cheekSquint${s}`] ?? 0, duchenne * 0.62));
+      set(out, `eyeSquint${s}`, Math.max(out[`eyeSquint${s}`] ?? 0, duchenne * 0.24 * (1 - blink)));
+    }
+    // subtle horizontal gaze socket coupling so lateral glances pull the lid corners slightly
+    if (Math.abs(g.yaw) > 0.08) {
+      const lookMag = c01((Math.abs(g.yaw) - 0.08) / (GAZE_LIMIT.yaw - 0.08)) * 0.16 * (1 - blink);
+      const lookingLeft = g.yaw > 0;
+      const key = (s === 'Left') === lookingLeft ? `eyeLookOut${s}` : `eyeLookIn${s}`;
+      set(out, key, Math.max(out[key] ?? 0, lookMag));
+    }
     // one corner, two muscles: the stronger wins by the difference
     const frown = out[`mouthFrown${s}`] ?? 0;
     if (smile > 0 && frown > 0) { set(out, `mouthSmile${s}`, Math.max(0, smile - frown)); set(out, `mouthFrown${s}`, Math.max(0, frown - smile)); }
@@ -322,4 +333,101 @@ export function solveExpressionTrack(basis: ExpressionBasis, frames: ArrayLike<n
 export function smoothTrack<T extends ArrayLike<number>>(rows: T[], taps = [0.2, 0.6, 0.2]): Float32Array[] {
   const h = (taps.length - 1) / 2, n = rows.length;
   return rows.map((row, f) => Float32Array.from(row as ArrayLike<number>, (_, k) => { let s = 0; for (let j = 0; j < taps.length; j++) s += taps[j] * rows[Math.max(0, Math.min(n - 1, f + j - h))][k]; return s; }));
+}
+
+// ── 4. coarticulated MetaHuman speech visemes (shared across Avatar Lab, Apex Anchor, and NPCs) ─────────────
+
+export interface SpeechVisemeOpts {
+  /** Base conversational smile / warmth blended gently underneath articulation (0..0.45). */
+  baseSmile?: number;
+  /** Conversational engagement / speaking energy (0..1) that drives brow prosody accents. */
+  energy?: number;
+  /** Optional explicit phoneme/viseme phase seed so multiple speakers don't sync identically. */
+  seed?: number;
+}
+
+/**
+ * Synthesize coarticulated ARKit facial speech channels from real-time vocal loudness (`level` 0..1) and
+ * time (`t` seconds). Produces natural bilabial closures (M/B/P on soft attack valleys), rounded vowels
+ * (O/U funnel + pucker), spread vowels (E/I stretch), open vowels (A/Ah jaw + lip part), labiodental
+ * consonant cues (F/V roll), and subtle prosodic brow lifts on stressed peaks.
+ * Writes directly into `out` (returns `out`). Pure math — works identically in Node, WebGL, and WebGPU.
+ */
+export function driveSpeechVisemes(
+  t: number,
+  level: number,
+  opts: SpeechVisemeOpts = {},
+  out: Record<string, number> = {},
+): Record<string, number> {
+  const lvl = c01(level);
+  const energy = c01(opts.energy ?? (lvl > 0.04 ? Math.min(1, lvl * 1.4) : 0));
+  const ph = t + (opts.seed ?? 0);
+  const baseSmile = c01(opts.baseSmile ?? 0);
+
+  if (lvl < 0.015 && energy < 0.015) {
+    if (baseSmile > 0.001) {
+      out.mouthSmileLeft = Math.max(out.mouthSmileLeft ?? 0, baseSmile);
+      out.mouthSmileRight = Math.max(out.mouthSmileRight ?? 0, baseSmile);
+    }
+    return out;
+  }
+
+  // Multi-harmonic syllable envelope (4–7 Hz conversational English cadence) cleanly separates vowels & consonants
+  const syl = 0.5 + 0.5 * Math.sin(ph * 11.4 + Math.sin(ph * 3.1) * 1.3);
+  const vowelSel = Math.sin(ph * 4.7 + Math.cos(ph * 1.9) * 0.9);       // -1 (rounded O/U) .. 0 (open A) .. +1 (spread E/I)
+  const fric = Math.max(0, Math.sin(ph * 16.3 + 0.7)) * Math.max(0, 1 - lvl * 1.35);
+
+  // Bilabial closure dips (M/B/P): brief lip press when voice energy is active during a syllable dip
+  const bilabial = energy * c01((0.28 - lvl) / 0.24) * smoothstep01(0.18, 0.72, 1 - syl);
+  const open = c01(lvl * (0.68 + 0.42 * syl) * (1 - bilabial * 0.85));
+
+  const roundW = c01(-vowelSel) * open;
+  const spreadW = c01(vowelSel) * open;
+  const wideOpenW = c01(1 - Math.abs(vowelSel)) * open;
+
+  const mergeMax = (k: string, v: number) => {
+    const cv = c01(v);
+    if (cv > 0.002) out[k] = Math.max(out[k] ?? 0, cv);
+  };
+
+  // Jaw & lip opening
+  mergeMax('jawOpen', 0.02 * energy + open * 0.44 + wideOpenW * 0.14);
+  mergeMax('mouthClose', bilabial * 0.42);
+  mergeMax('mouthPressLeft', bilabial * 0.45);
+  mergeMax('mouthPressRight', bilabial * 0.45);
+  mergeMax('mouthRollUpper', bilabial * 0.18);
+  mergeMax('mouthRollLower', bilabial * 0.22 + fric * 0.26 * energy);
+
+  // Rounded vowels (O / U / W)
+  mergeMax('mouthFunnel', roundW * 0.42 + open * 0.08);
+  mergeMax('mouthPucker', roundW * 0.34);
+
+  // Spread & open vowels (E / I / A) — slight natural upper-lip reveal of upper incisors
+  const smile = baseSmile + 0.07 * energy + spreadW * 0.18;
+  mergeMax('mouthSmileLeft', smile);
+  mergeMax('mouthSmileRight', smile);
+  mergeMax('mouthStretchLeft', spreadW * 0.24 + open * 0.05);
+  mergeMax('mouthStretchRight', spreadW * 0.24 + open * 0.05);
+  mergeMax('mouthUpperUpLeft', 0.06 * energy + open * 0.24 + fric * 0.14);
+  mergeMax('mouthUpperUpRight', 0.06 * energy + open * 0.24 + fric * 0.14);
+  mergeMax('mouthLowerDownLeft', wideOpenW * 0.26 + open * 0.08);
+  mergeMax('mouthLowerDownRight', wideOpenW * 0.26 + open * 0.08);
+  mergeMax('mouthDimpleLeft', (bilabial * 0.16 + fric * 0.12) * energy);
+  mergeMax('mouthDimpleRight', (bilabial * 0.16 + fric * 0.12) * energy);
+
+  // Subtle stressed-syllable brow & nostril prosody accents (gives genuine human expressiveness!)
+  const stress = c01((lvl - 0.42) / 0.50);
+  const phraseWave = 0.5 + 0.5 * Math.sin(ph * 1.85 + 0.4);
+  mergeMax('browInnerUp', 0.05 * energy + stress * 0.24);
+  mergeMax('browOuterUpLeft', (0.08 * energy + stress * 0.18) * phraseWave);
+  mergeMax('browOuterUpRight', (0.08 * energy + stress * 0.18) * phraseWave);
+  mergeMax('cheekSquintLeft', smile * 0.38);
+  mergeMax('cheekSquintRight', smile * 0.38);
+
+  return out;
+}
+
+function smoothstep01(e0: number, e1: number, x: number): number {
+  const t = c01((x - e0) / Math.max(1e-6, e1 - e0));
+  return t * t * (3 - 2 * t);
 }

@@ -105,8 +105,10 @@ export class AvatarDresser {
     if (l && plan && !l.v.some((vi) => vi >= plan.bodyCount)) upsampleOnBody(plan, attr.array as Float32Array, 3);
     if (l) this.teethFollowMouth(attr.array as Float32Array);
     this.body.morphTargetInfluences![this.likenessIndex] = l ? 1 : 0;
-    // eyeballs: the mean move of the socket around each (body vertices within 1.6 cm of the eyeball's centre)
+    // eyeballs: compute both sockets first, enforce tight bilateral Z symmetry (<= 0.25 mm) so left & right
+    // corneas never sit at noticeably different depths in 3/4 or side-profile views!
     const bp = this.body.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const eyePlans: Array<{ e: { mesh: THREE.Mesh; idx: number }; c: THREE.Vector3; r: number; k0: number; m: THREE.Vector3; cnt: number; at?: [number, number, number] }> = [];
     for (const e of this.eyes) {
       const ea = e.mesh.geometry.morphAttributes.position![e.idx] as THREE.BufferAttribute;
       (ea.array as Float32Array).fill(0);
@@ -114,7 +116,6 @@ export class AvatarDresser {
         const ep = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
         const c = new THREE.Vector3(); for (let k = 0; k < ep.count; k++) c.add(new THREE.Vector3().fromBufferAttribute(ep, k)); c.divideScalar(ep.count);
         let r = 0; for (let k = 0; k < ep.count; k++) r = Math.max(r, c.distanceTo(new THREE.Vector3().fromBufferAttribute(ep, k)));
-        // the lids: body vertices around the eyeball's front, just outside its radius (the eyeball sits where they do)
         const m = new THREE.Vector3(); let cnt = 0;
         const lowerRimZs: number[] = [];
         const upperRimZs: number[] = [];
@@ -127,7 +128,6 @@ export class AvatarDresser {
           m.x += dx; m.y += dy; m.z += dz; cnt++;
           const fz = bp.getZ(vi) + dz;
           const fy = bp.getY(vi) + dy;
-          // Measure central anterior upper & lower eyelid apex rings (excluding deep outer/inner corners)
           if (Math.abs(rx) < r * 0.44 && dd < r * 1.32) {
             if (ry < -r * 0.10 && ry > -r * 1.15) lowerRimZs.push(fz);
             else if (ry > r * 0.10 && ry < r * 1.15) upperRimZs.push(fz);
@@ -136,27 +136,19 @@ export class AvatarDresser {
           if (fy > lidUpperY) lidUpperY = fy;
         }
         if (cnt) m.divideScalar(cnt);
-        // a head fitted to a photograph says where its irises are: the eyeball goes there, with bilateral Z-symmetry
-        // guard that keeps both corneas aligned within 0.4 mm in depth.
         const side = /Left/.test(e.mesh.name + (e.mesh.parent?.name ?? '')) || (c.x > 0 && !/Right/.test(e.mesh.name + (e.mesh.parent?.name ?? ''))) ? 'L' : 'R';
         const at = l.eye?.[side];
         const otherAt = l.eye?.[side === 'L' ? 'R' : 'L'];
         if (at) {
           let az = at[2];
-          if (otherAt && Math.abs(at[2] - otherAt[2]) > 0.0005) {
-            az = (at[2] + otherAt[2]) * 0.5 + Math.sign(at[2] - otherAt[2]) * 0.00025;
+          if (otherAt && Math.abs(at[2] - otherAt[2]) > 0.00025) {
+            az = (at[2] + otherAt[2]) * 0.5 + Math.sign(at[2] - otherAt[2]) * 0.000125;
           }
           m.set(at[0], at[1], az);
         }
-        // …and at a real eye's size. The kit's ball is a third too big; behind lids fitted to a photograph its sides
-        // push through at the corners. Shrinking about its centre shifts the cornea pole back by `r * (1 - k0)`, so
-        // adding `+r * (1 - k0)` places the cornea apex exactly at the fitted anterior eyelid depth without recessing!
         const k0 = at ? EYE_FIT : 1;
         const zUserOff = l.eye?.zOffsetM ?? 0;
         if (at) m.z += r * (1 - k0) + zUserOff;
-        // Clamp cornea pole cleanly into the anatomical eyelid opening band:
-        //   • Never sunken behind the central eyelid margin (eliminates deep hollow side-profile eyes!)
-        //   • Never bulging more than +1.8 mm ahead of the central lid margin (prevents lower-lid pokethrough)
         const pctZ = (arr: number[], q: number) => {
           if (!arr.length) return NaN;
           const s = arr.slice().sort((a, b) => a - b);
@@ -177,21 +169,40 @@ export class AvatarDresser {
         if (cnt > 6 && Number.isFinite(lidMidY) && c.y + m.y < lidMidY - 0.0016) {
           m.y = lidMidY - 0.0016 - c.y;
         }
-        if (cnt || at) for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x + (k0 - 1) * (ep.getX(k) - c.x), m.y + (k0 - 1) * (ep.getY(k) - c.y), m.z + (k0 - 1) * (ep.getZ(k) - c.z));
-        // the socket behind the lids (the body's own cup around the ball, its faces turned to the centre) goes with the
-        // ball: left to the fit's smoothing it drifted and came out through the lower lid
-        const bn = this.body.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
-        if (bn && (cnt || at)) for (let vi = 0; vi < bp.count; vi++) {
-          const x = bp.getX(vi) - c.x, y = bp.getY(vi) - c.y, z = bp.getZ(vi) - c.z, dd = Math.hypot(x, y, z);
-          if (dd > r * 1.6 || bn.getX(vi) * x + bn.getY(vi) * y + bn.getZ(vi) * z > -0.35 * dd) continue;
-          const kc = k0 * 1.08 - 1;                     // a little clear of the ball's own surface
-          attr.array[vi * 3] = m.x + kc * x; attr.array[vi * 3 + 1] = m.y + kc * y; attr.array[vi * 3 + 2] = m.z + kc * z;
-        }
-        e.mesh.userData.eyeMove = [m.x, m.y, m.z]; e.mesh.userData.eyeScale = k0;      // the centre's move (faceDriver turns the eye about it; eyeMaterial keeps the iris its size)
-      } else { delete e.mesh.userData.eyeMove; delete e.mesh.userData.eyeScale;
+        eyePlans.push({ e, c, r, k0, m, cnt, at });
+      } else {
+        delete e.mesh.userData.eyeMove; delete e.mesh.userData.eyeScale;
+        ea.needsUpdate = true;
+        e.mesh.morphTargetInfluences![e.idx] = 0;
+        e.mesh.geometry.dispose();
       }
+    }
+    // Post-clamp bilateral cornea Z-symmetry enforcement (<= 0.25 mm delta between left and right eyeballs!)
+    if (eyePlans.length === 2) {
+      const z0 = eyePlans[0].c.z + eyePlans[0].m.z + eyePlans[0].r * eyePlans[0].k0;
+      const z1 = eyePlans[1].c.z + eyePlans[1].m.z + eyePlans[1].r * eyePlans[1].k0;
+      const diff = z0 - z1;
+      if (Math.abs(diff) > 0.00025) {
+        const midZ = (z0 + z1) * 0.5;
+        const halfCap = Math.sign(diff) * 0.000125;
+        eyePlans[0].m.z = (midZ + halfCap) - eyePlans[0].c.z - eyePlans[0].r * eyePlans[0].k0;
+        eyePlans[1].m.z = (midZ - halfCap) - eyePlans[1].c.z - eyePlans[1].r * eyePlans[1].k0;
+      }
+    }
+    const bn = this.body.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    for (const { e, c, r, k0, m, cnt, at } of eyePlans) {
+      const ea = e.mesh.geometry.morphAttributes.position![e.idx] as THREE.BufferAttribute;
+      const ep = e.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      if (cnt || at) for (let k = 0; k < ep.count; k++) ea.setXYZ(k, m.x + (k0 - 1) * (ep.getX(k) - c.x), m.y + (k0 - 1) * (ep.getY(k) - c.y), m.z + (k0 - 1) * (ep.getZ(k) - c.z));
+      if (bn && (cnt || at)) for (let vi = 0; vi < bp.count; vi++) {
+        const x = bp.getX(vi) - c.x, y = bp.getY(vi) - c.y, z = bp.getZ(vi) - c.z, dd = Math.hypot(x, y, z);
+        if (dd > r * 1.6 || bn.getX(vi) * x + bn.getY(vi) * y + bn.getZ(vi) * z > -0.35 * dd) continue;
+        const kc = k0 * 1.08 - 1;
+        attr.array[vi * 3] = m.x + kc * x; attr.array[vi * 3 + 1] = m.y + kc * y; attr.array[vi * 3 + 2] = m.z + kc * z;
+      }
+      e.mesh.userData.eyeMove = [m.x, m.y, m.z]; e.mesh.userData.eyeScale = k0;
       ea.needsUpdate = true;
-      e.mesh.morphTargetInfluences![e.idx] = l ? 1 : 0;
+      e.mesh.morphTargetInfluences![e.idx] = 1;
       e.mesh.geometry.dispose();
     }
     attr.needsUpdate = true;
@@ -410,23 +421,33 @@ export class AvatarDresser {
     const style = HAIR_STYLES.find((h) => h.id === sel.hair) ?? HAIR_STYLES[0];
     const springs: SpringChainSpec[] = [];
     if (hat?.kind !== 'helmet') {
-      // the real hair system (Argilla strand cards, locs, braids, spring ponytails) where it covers the style, over a
-      // short scalp shell; the shell-only styles (crops, fades, afros) come from hair.ts
+      // Universal standard: EVERY non-bald hairstyle automatically builds through Plajah's MetaHuman AAA Groom Engine
+      // (curved cards + Marschner dual-scattering + smooth 20-chain dual-blended spring physics, or real 3D locs/braids).
       const painted = this.paintedHair === style.id;                       // the scalp's hair is in the head's own picture
       const kind = argillaHandles(style);
-      const argilla = (!painted || style.overPhoto) && kind ? buildArgillaHair(map, style, sel.hairColor, sel.hairProfile, painted) : null;
+      const argilla = (!painted || style.overPhoto || !!style.ponytail || !!style.bun) && kind ? buildArgillaHair(map, style, sel.hairColor, sel.hairProfile, painted) : null;
       const shape = this.hairShape && this.hairShape.hair === style.id ? decodeHairShape(this.hairShape) : null;
       const plan = headRefineOf(this.body.geometry);
       if (shape && plan) spreadToAppended(plan, (v) => shape.get(v), (x, y) => (x + y) / 2, (v, x) => { if (!shape.has(v)) shape.set(v, x); });
-      // For AAA card hairstyles (`kind === 'cards'`), hairEngine already builds the feathered scalp tint,
-      // parted crown cards, and baby-hair hairline — skip buildHair's faceted furShells forehead helmet!
       const skipShell = painted || (kind === 'cards' && !!argilla);
-      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined } : style, sel.hairColor, skipShell ? null : shape, skipShell);
+      const hair = buildHair(map, argilla ? { ...style, strands: undefined, ponytail: undefined, bun: undefined } : style, sel.hairColor, skipShell ? null : shape, skipShell);
       if (argilla) {
         for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
-        // long hair, locs and braids hang on spring chains (keep soft scalp tint rigidly bound to head!)
-        const hanging = argilla.meshes.filter((m) => m.name !== 'hair:ponytail' && m.name !== 'hair:scalp_tint' && (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh[];
-        const rig = rigHangingHair(map, hanging, style.strands?.kind === 'loc' ? 0.7 : style.strands?.kind === 'braid' || style.id === 'cornrows' ? 0.6 : 0.3);
+        // Hanging locks, ponytails, locs and braids rig onto smooth 20-chain dual-blended spring chains
+        // (keep scalp tint & hair-tie rigidly locked to `head`!)
+        const hanging = argilla.meshes.filter((m) => m.name !== 'hair:scalp_tint' && m.name !== 'hair:tie' && (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh[];
+        const rigOpts = style.ponytail
+          ? {
+              attachY: style.ponytail.at === 'crown' ? map.head.crown - 0.015 : map.head.eyeL.y - 0.025,
+              ponytailZ: map.head.centre.z - map.head.radius * 0.55,
+            }
+          : {};
+        const rig = rigHangingHair(
+          map,
+          hanging,
+          style.strands?.kind === 'loc' ? 0.65 : style.strands?.kind === 'braid' || style.id === 'cornrows' ? 0.55 : style.ponytail ? 0.24 : 0.28,
+          rigOpts,
+        );
         if (rig) { this.addedBones.push(...rig.bones); springs.push(...rig.springs); }
         this.addedBones.push(...argilla.bones);
         springs.push(...argilla.springs);
@@ -482,9 +503,22 @@ export class AvatarDresser {
       const v = b.worldToLocal(this.body.localToWorld(p.clone())); return [v.x, v.y, v.z];
     };
     const H = map.head, J = map.joints;
-    if (bones.get('head')) out.push({ bone: 'head', a: local('head', H.centre.clone().add(new THREE.Vector3(0, 0.02, 0))), b: local('head', H.centre.clone().add(new THREE.Vector3(0, -0.04, 0.01))), r: H.radius * 0.95 });
-    if (bones.get('neck')) out.push({ bone: 'neck', a: local('neck', J.neck), b: local('neck', J.head), r: 0.055 });
-    if (bones.get('upperChest')) out.push({ bone: 'upperChest', a: local('upperChest', J.leftUpperArm.clone().setY(J.neck.y - 0.05)), b: local('upperChest', J.rightUpperArm.clone().setY(J.neck.y - 0.05)), r: 0.09 });
+    if (bones.get('head')) out.push({ bone: 'head', a: local('head', H.centre.clone().add(new THREE.Vector3(0, 0.02, 0))), b: local('head', H.centre.clone().add(new THREE.Vector3(0, -0.04, 0.01))), r: H.radius * 0.86 });
+    if (bones.get('neck')) out.push({ bone: 'neck', a: local('neck', J.neck), b: local('neck', J.head), r: 0.048 });
+    if (bones.get('upperChest')) {
+      out.push({ bone: 'upperChest', a: local('upperChest', J.leftUpperArm.clone().setY(J.neck.y - 0.05)), b: local('upperChest', J.rightUpperArm.clone().setY(J.neck.y - 0.05)), r: 0.078 });
+      // Clavicle & trapezius ridge capsules so shoulder-grazing hair glides smoothly across the collarbones
+      out.push({ bone: 'upperChest', a: local('upperChest', J.neck.clone().add(new THREE.Vector3(0, -0.02, 0.01))), b: local('upperChest', J.leftUpperArm.clone().add(new THREE.Vector3(0, 0.01, -0.005))), r: 0.054 });
+      out.push({ bone: 'upperChest', a: local('upperChest', J.neck.clone().add(new THREE.Vector3(0, -0.02, 0.01))), b: local('upperChest', J.rightUpperArm.clone().add(new THREE.Vector3(0, 0.01, -0.005))), r: 0.054 });
+    }
+    for (const s of ['left', 'right'] as const) {
+      const bName = `${s}UpperArm`;
+      if (bones.get(bName)) {
+        const ua = J[bName], la = J[`${s}LowerArm`];
+        const mid = ua.clone().lerp(la, 0.35);
+        out.push({ bone: bName, a: local(bName, ua), b: local(bName, mid), r: 0.054 });
+      }
+    }
     return out;
   }
 

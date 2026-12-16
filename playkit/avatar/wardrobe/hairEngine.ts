@@ -1,7 +1,9 @@
 /**
- * hairEngine.ts — Plajah AAA Multi-Tier Hair Card & Grooming Engine (v3).
+ * hairEngine.ts — Plajah Universal MetaHuman Hair Card & Grooming Engine (v4).
  *
- * Production real-time hair architecture inspired by MetaHuman / RE Engine / Naughty Dog grooming:
+ * Production real-time hair architecture inspired by MetaHuman / RE Engine / Naughty Dog grooming,
+ * automatically used as the universal standard for ALL hairstyles (short crops, fades, quiffs,
+ * curly/afro coils, buns/updos, ponytails, bob/lob, half-up waves, and long layered hair):
  *   1. Synchronized 1024×1024 4-Tier Procedural Hair Atlas:
  *        • Cols 0–1 (Tier 1): Dense inner volume clumps (~90% cohesive coverage, deep inter-clump shadow grooves)
  *        • Cols 2–4 (Tier 2): Sculpted mid-detail wavy locks (~74% coverage, crisp strand ridges & tapered tips)
@@ -11,22 +13,22 @@
  *        • Albedo + Coverage-Preserving Alpha (alpha-dilated non-black RGB gutters — zero mipmap halos!)
  *        • Cylindrical Strand & Clump Normal Map (3D light wrap around individual hair locks)
  *        • Hair Property Map (R = Kajiya-Kay tangent shift jitter, G = strand roughness, B = crevice AO)
- *   2. Skinning-Aware Dual-Lobe Marschner / Kajiya-Kay Anisotropic Hair Material (`aHairTangent`):
+ *   2. Skinning-Aware Dual-Scattering Marschner / Kajiya-Kay Anisotropic Hair Material (`aHairTangent`):
  *        • Uses TRUE per-vertex 3D curve tangents (`aHairTangent`, transformed by `skinMatrix` & `normalMatrix`)
- *          so swept-back crown locks, over-ear temple sweeps, and helical S-waves ALL receive physically accurate
- *          curved anisotropic specular ribbons!
- *        • Primary cuticle highlight (R lobe) + warm melanin internal-scatter sheen (TRT lobe) + sculpted
- *          clump-ridge wrap & subtle silhouette rim fill so dark espresso hair reads as glossy layered waves
- *          instead of a flat dark blob.
+ *          so swept-back crown locks, over-ear temple sweeps, curled coils, and helical S-waves ALL receive
+ *          physically accurate curved anisotropic specular ribbons!
+ *        • Full 3-lobe Marschner hair shading: primary cuticle highlight (R lobe) + warm melanin internal
+ *          bounce (TRT lobe) + backlit forward-scatter rim transmission (TT lobe) + Zinke/Marschner multi-scatter
+ *          diffuse wrap so dark hair preserves luminous warmth without ever crushing to flat black.
+ *        • Exports structured shader metadata (`userData.isAaaHair`) for 1:1 WebGPU TSL parity (`livingHairMaterial`).
  *   3. Exact Morphed-Skull Root Insertion & Zero-Float Geometry:
  *        • Every guide root (`i = 0`) plants `-2.0 mm` INSIDE the actual morphed skull surface and rises
  *          smoothly along `crownProfileMm` (anatomically capped — ZERO floating beehive or double-shell look!).
- *        • Volumetric 3-vertex arched C-profile cards with ±42° cylindrical normals and 14–22 spline samples.
- *   4. Sheet-Driven Grooming (`HairSheetProfile` v2):
- *        • Conforms part line, crown loft profile (`crownProfileMm`), ear exposure (`earExposed` — sweeps
- *          temple locks cleanly ABOVE & BEHIND ears with sculpted rear half-up twist!), left/right/back length,
- *          3D helical S-wave amplitude/frequency, bangs, and multi-tone root/mid/tip melanin colors directly to
- *          the uploaded character sheet!
+ *        • Volumetric 3-vertex arched C-profile cards with ±42° cylindrical normals and 6–22 spline samples.
+ *   4. Universal Automatic Groom Modes & Sheet-Driven Grooming (`HairSheetProfile` v2):
+ *        • Automatically dispatches hanging/parted/half-up styles, short/fade/textured/quiff/pixie grooms,
+ *          volumetric curly/coily/afro spiral clusters, spirally-wrapped sculpted buns/updos, and arched
+ *          multi-tier ponytails through the same AAA card + dual-scattering + spring-chain pipeline.
  */
 
 import * as THREE from 'three';
@@ -334,7 +336,7 @@ export function getAaaHairAtlas(size = 1024): AaaHairAtlas {
   return cachedAtlas;
 }
 
-// ── 2. Skinning-Aware Dual-Lobe Marschner / Kajiya-Kay Anisotropic Hair Material ──────────────────────────────
+// ── 2. Skinning-Aware Dual-Scattering Marschner / Kajiya-Kay Anisotropic Hair Material ────────────────────────
 
 export interface AaaHairMaterialOpts {
   /** Primary hair mid-shaft hex color. */
@@ -347,50 +349,65 @@ export interface AaaHairMaterialOpts {
 }
 
 /**
- * Create a production AAA anisotropic hair material driven by TRUE per-vertex 3D curve tangents
- * (`aHairTangent`) with dual-lobe Marschner/Kajiya-Kay specular bands (R cuticle + warm TRT internal
- * melanin scatter), clump-groove AO, and studio rim readability on dark backgrounds.
+ * Create a production MetaHuman-grade Dual-Scattering Marschner anisotropic hair material driven by TRUE
+ * per-vertex 3D curve tangents (`aHairTangent`):
+ *   • R   lobe: crisp shifted primary cuticle specular band
+ *   • TRT lobe: warm melanin internal bounce shifted toward roots
+ *   • TT  lobe: backlit forward-scattered transmission halo along hair silhouettes & wispy tips
+ *   • Dual-scattering diffuse wrap: prevents dark espresso/black hair from crushing into flat charcoal
+ * Also attaches structured metadata (`userData.isAaaHair`) so `livingHairMaterial` upgrades it 1:1 on WebGPU.
  */
 export function createAaaHairMaterial(opts: AaaHairMaterialOpts): THREE.MeshPhysicalMaterial {
   const atlas = getAaaHairAtlas(1024);
   const base = new THREE.Color(opts.color || '#2d2520');
   const soft = opts.mode === 'soft_blend';
 
-  // Warm melanin internal-scatter tint (TRT shifts brunette/espresso hair warmly toward chestnut/amber!)
+  // Warm melanin internal-scatter tint (TRT shifts dark brunette warmly toward deep chestnut-mahogany in LINEAR space!)
   const hsl = { h: 0, s: 0, l: 0 };
   base.getHSL(hsl);
   const trtTint = new THREE.Color().setHSL(
-    (hsl.h + 0.018) % 1,
-    Math.min(1, Math.max(0.28, hsl.s * 1.35 + 0.14)),
-    clamp(hsl.l * 1.65 + 0.10, 0.15, 0.54),
+    (hsl.h + 0.016) % 1,
+    Math.min(1, Math.max(0.32, hsl.s * 1.45 + 0.12)),
+    clamp(hsl.l * 1.38 + 0.035, 0.05, 0.42),
+  );
+  // Transmitted backlit rim halo tint (TT: warm chestnut-amber rim proportional to base luminance so dark hair stays rich!)
+  const ttTint = new THREE.Color().setHSL(
+    (hsl.h + 0.028) % 1,
+    Math.min(1, Math.max(0.36, hsl.s * 1.50 + 0.15)),
+    clamp(hsl.l * 1.65 + 0.055, 0.08, 0.56),
   );
 
   const mat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(0xffffff),
     map: atlas.albedoMap,
     normalMap: atlas.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.92, 0.92),
     vertexColors: true,
     side: THREE.DoubleSide,
-    roughness: 0.52,
+    roughness: 0.44,
     metalness: 0.0,
-    envMapIntensity: 0.34,
-    specularIntensity: 0.24,
-    specularColor: new THREE.Color(0xf2e7de),
-    sheen: 0.14,
-    sheenRoughness: 0.48,
+    envMapIntensity: 0.24,
+    specularIntensity: 0.18,
+    specularColor: new THREE.Color(0xf6ece3),
+    sheen: 0.12,
+    sheenRoughness: 0.46,
     sheenColor: trtTint,
     ...(soft
       ? { transparent: true, depthWrite: false, alphaTest: 0.02, opacity: 0.78 }
       : { alphaTest: 0.30, alphaToCoverage: true }),
   });
 
+  mat.userData.isAaaHair = true;
+  mat.userData.hairSoft = soft;
+  mat.userData.hairBaseColor = base.clone();
   mat.userData.hairPropMap = { value: atlas.propMap };
   mat.userData.hairTrtColor = { value: trtTint };
-  mat.customProgramCacheKey = () => `plajah_aaa_hair_v3_${soft ? 'soft' : 'cut'}`;
+  mat.userData.hairTtColor = { value: ttTint };
+  mat.customProgramCacheKey = () => `plajah_aaa_hair_v5_${soft ? 'soft' : 'cut'}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uHairPropMap = mat.userData.hairPropMap;
     shader.uniforms.uHairTrtColor = mat.userData.hairTrtColor;
+    shader.uniforms.uHairTtColor = mat.userData.hairTtColor;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec3 aHairTangent;
@@ -412,6 +429,7 @@ vHairViewPos = -mvPosition.xyz;`);
       .replace('#include <common>', `#include <common>
 uniform sampler2D uHairPropMap;
 uniform vec3 uHairTrtColor;
+uniform vec3 uHairTtColor;
 varying vec2 vHairUv;
 varying vec3 vHairViewPos;
 varying vec3 vHairBitangent;
@@ -422,39 +440,53 @@ float plajahKajiyaSpec(vec3 T, vec3 V, vec3 L, float exponent) {
   float sinTH = sqrt(max(0.0, 1.0 - dotTH * dotTH));
   float dirAtten = smoothstep(-0.85, 0.15, dotTH);
   return dirAtten * pow(sinTH, exponent);
+}
+float plajahMarschnerTT(vec3 T, vec3 V, vec3 L) {
+  float backAlign = clamp(dot(V, -L), 0.0, 1.0);
+  float dotTL = dot(T, L);
+  float sinTL = sqrt(max(0.0, 1.0 - dotTL * dotTL));
+  return pow(backAlign, 2.6) * sinTL * sinTL;
 }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 vec3 hairProp = texture2D(uHairPropMap, vHairUv).rgb;
 // Deep clump-valley AO + lifted ridge contrast gives visible individual locks on dark hair
-diffuseColor.rgb *= mix(0.56, 1.14, hairProp.b);`)
+diffuseColor.rgb *= mix(0.54, 1.18, hairProp.b);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = clamp(mix(0.36, 0.62, texture2D(uHairPropMap, vHairUv).g), 0.30, 0.72);`)
+roughnessFactor = clamp(mix(0.32, 0.58, texture2D(uHairPropMap, vHairUv).g), 0.28, 0.68);`)
       .replace('#include <opaque_fragment>', `
 {
   vec3 hProp = texture2D(uHairPropMap, vHairUv).rgb;
   vec3 Vh = normalize(vHairViewPos);
   vec3 Nh = normalize(normal);
   vec3 Th = normalize(vHairBitangent);
-  float shiftNoise = (hProp.r - 0.5) * 0.28;
+  float shiftNoise = (hProp.r - 0.5) * 0.30;
   // Primary cuticle lobe (R): crisp anisotropic ribbon perpendicular to real 3D strand tangent
-  vec3 T1 = normalize(Th + Nh * (-0.09 + shiftNoise));
+  vec3 T1 = normalize(Th + Nh * (-0.085 + shiftNoise));
   // Secondary internal-scatter lobe (TRT): warm melanin sheen shifted slightly toward roots
-  vec3 T2 = normalize(Th + Nh * (0.14 + shiftNoise * 1.35));
+  vec3 T2 = normalize(Th + Nh * (0.145 + shiftNoise * 1.35));
   vec3 keyL = normalize(vec3(0.45, 0.74, 0.50));
   vec3 fillL = normalize(vec3(-0.58, 0.42, 0.54));
   vec3 backL = normalize(vec3(0.05, 0.55, -0.82));
-  float keyGate = smoothstep(-0.18, 0.62, dot(Nh, keyL));
-  float fillGate = smoothstep(-0.22, 0.58, dot(Nh, fillL));
-  float backGate = smoothstep(-0.15, 0.65, dot(Nh, backL));
-  float specR = plajahKajiyaSpec(T1, Vh, keyL, 64.0) * 0.105 * keyGate
-              + plajahKajiyaSpec(T1, Vh, fillL, 48.0) * 0.042 * fillGate;
-  float specTRT = plajahKajiyaSpec(T2, Vh, keyL, 18.0) * 0.34 * keyGate
-                + plajahKajiyaSpec(T2, Vh, fillL, 16.0) * 0.14 * fillGate
-                + plajahKajiyaSpec(T2, Vh, backL, 20.0) * 0.12 * backGate;
-  float fresnel = pow(1.0 - clamp(abs(dot(Nh, Vh)), 0.0, 1.0), 2.6);
-  float rim = fresnel * (0.13 * keyGate + 0.09 * backGate + 0.05);
-  float tipMask = smoothstep(0.04, 0.24, vHairUv.y);
-  outgoingLight += (vec3(1.0, 0.96, 0.92) * specR + uHairTrtColor * (specTRT + rim)) * tipMask * (0.45 + 0.55 * hProp.b);
+  float keyGate = smoothstep(-0.22, 0.62, dot(Nh, keyL));
+  float fillGate = smoothstep(-0.24, 0.58, dot(Nh, fillL));
+  float backGate = smoothstep(-0.20, 0.65, dot(Nh, backL));
+  float specR = plajahKajiyaSpec(T1, Vh, keyL, 108.0) * 0.088 * keyGate
+              + plajahKajiyaSpec(T1, Vh, fillL, 76.0) * 0.028 * fillGate;
+  float specTRT = plajahKajiyaSpec(T2, Vh, keyL, 26.0) * 0.26 * keyGate
+                + plajahKajiyaSpec(T2, Vh, fillL, 22.0) * 0.09 * fillGate
+                + plajahKajiyaSpec(T2, Vh, backL, 24.0) * 0.09 * backGate;
+  // Dual-scattering backlit rim transmission (TT lobe) calibrated in linear HDR so dark espresso never washes to grey!
+  float fresnel = pow(1.0 - clamp(abs(dot(Nh, Vh)), 0.0, 1.0), 3.1);
+  float specTT = (plajahMarschnerTT(Th, Vh, backL) * 0.22 + plajahMarschnerTT(Th, Vh, keyL) * 0.06) * (0.25 + 0.75 * fresnel);
+  float sinTLKey = sqrt(max(0.0, 1.0 - pow(dot(Th, keyL), 2.0)));
+  float multiScatter = (0.012 + 0.024 * sinTLKey * keyGate) * (0.45 + 0.55 * hProp.b);
+  float rim = fresnel * (0.065 * keyGate + 0.085 * backGate);
+  // Suppress glossy root glare right on the forehead hairline (v < 0.14) so scalp roots stay silky & natural
+  float rootSpecMask = smoothstep(0.10, 0.30, vHairUv.y);
+  vec3 hairScatter = vec3(1.0, 0.97, 0.93) * specR
+                   + uHairTrtColor * (specTRT + multiScatter)
+                   + uHairTtColor * (specTT + rim);
+  outgoingLight += hairScatter * rootSpecMask * (0.42 + 0.58 * hProp.b);
 }
 #include <opaque_fragment>`);
   };
@@ -649,11 +681,27 @@ export interface GroomedHairTierGuides {
   /** Soft feathered hairline baby-hair + wispy outer flyaways (alpha-blended, zero hard cutouts). */
   softGuides: CurvedHairCardGuide[];
   palette: { root: THREE.Color; mid: THREE.Color; tip: THREE.Color };
+  /** Optional ponytail / updo tie attachment position + radius (body space). */
+  tieAt?: { center: V3; dir: V3; radius: number };
+}
+
+/**
+ * Determine which automatic universal groom family builds a given catalog `HairStyle`.
+ * Every non-bald hairstyle automatically uses the AAA Hair Card Grooming Engine with zero manual toggles.
+ */
+export function resolveGroomMode(style: HairStyle): 'hanging' | 'short' | 'curly' | 'bun' | 'ponytail' {
+  if (style.ponytail) return 'ponytail';
+  if (style.bun) return 'bun';
+  if (style.strands?.kind === 'ribbon') return 'hanging';
+  if (style.group === 'Curly & coily') return 'curly';
+  return 'short';
 }
 
 /**
  * Generate a unified, zero-float 4-tier volumetric hair groom conformed directly to the morphed skull mesh,
  * ears, neck, shoulders, and sheet-measured `HairSheetProfile`.
+ * Automatically handles ALL hairstyle archetypes: hanging/parted/half-up waves, short/fade/textured/quiff/pixie,
+ * volumetric curly/coily/afro coils, sculpted updos/buns, and multi-tier arched ponytails.
  */
 export function generateAaaHairGuides(
   map: BodyMap,
@@ -688,6 +736,321 @@ export function generateAaaHairGuides(
     return onSkullDir([Math.sin(a) * ce, Math.sin(e), Math.cos(a) * ce], lift);
   };
 
+  const groomMode = resolveGroomMode(style);
+
+  // ── UNIVERSAL MODE A: Short / Fade / Textured / Quiff / Spiky / Pixie Micro-Card Groom ──────────────────
+  if (groomMode === 'short') {
+    const sh = style.shell ?? { top: 0.014, fade: 0.5 };
+    const topThick = clamp(sh.top ?? 0.014, 0.003, 0.065);
+    const fadeAmt = clamp(sh.fade ?? 0.5, 0, 1);
+    const volAmt = clamp(sh.volume ?? 0.25, 0, 1.5);
+    const isQuiff = style.id === 'quiff' || style.id === 'highfade';
+    const isSpiky = style.id === 'spiky' || style.id === 'textured';
+    const isPixie = style.id === 'pixie';
+    const isSidePart = style.id === 'sidepart' || style.id === 'ivy';
+    const partX = isSidePart ? -0.34 : 0;
+
+    if (!paintedScalp) {
+      // 115 sculpted layered micro-cards radiating organically from the crown whorl with natural fade taper
+      const lockCount = topThick < 0.006 ? 78 : isPixie ? 128 : 112;
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      for (let k = 0; k < lockCount; k++) {
+        const f = (k + 0.5) / lockCount;
+        // Distribute across scalp dome from crown down to upper nape & above-ear temples
+        const el0 = 1.48 - f * (isPixie ? 1.88 : 1.72) + (rand() - 0.5) * 0.08;
+        const az0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
+        const absAz = Math.abs(az0);
+        // Keep forehead & face completely clear
+        if (absAz < 0.72 && el0 < 0.52) continue;
+        if (absAz < 1.38 && el0 < -0.24) continue;
+        // Taper length smoothly on faded sides/nape
+        const heightNorm = smoothstep(-0.35, 0.85, el0);
+        const fadeScale = 1 - fadeAmt * (1 - heightNorm) * 0.78;
+        const lockLift = Math.max(0.0022, topThick * fadeScale * (0.72 + 0.45 * heightNorm));
+        const arcAngle = (isPixie ? 0.48 : isQuiff ? 0.42 : 0.28) * (0.45 + 0.55 * fadeScale);
+
+        // Comb flow: quiff sweeps up & back from forehead; side-part sweeps away from part; pixie sweeps smoothly down/back
+        let dAz = 0;
+        let dEl = -arcAngle * (0.55 + 0.45 * (1 - heightNorm));
+        if (isQuiff && absAz < 1.05 && el0 > 0.38) {
+          dEl = 0.26 * (1 - el0 * 0.35);
+          dAz = (az0 >= 0 ? 1 : -1) * 0.14;
+        } else if (isSidePart && el0 > 0.20) {
+          const sideSign = az0 >= partX ? 1 : -1;
+          dAz = sideSign * 0.34;
+          dEl = -0.18;
+        } else if (absAz > 0.70 && absAz < 1.85) {
+          // Temple locks sweep cleanly back over ear
+          dAz = (az0 >= 0 ? 1 : -1) * 0.26;
+          dEl = isPixie ? -0.24 : -0.10;
+        }
+
+        const segs = 6;
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const s = t * t * (3 - 2 * t);
+          const spikeOut = isSpiky ? Math.pow(t, 1.35) * topThick * (0.35 + 0.45 * heightNorm) : 0;
+          const quiffArch = isQuiff && absAz < 1.15 && el0 > 0.35 ? Math.sin(t * Math.PI * 0.85) * topThick * volAmt * 0.52 : 0;
+          const lift = i === 0 ? -0.0020 : (lockLift * (0.40 + 0.60 * Math.sin(t * Math.PI * 0.85)) + spikeOut + quiffArch);
+          const hit = onSkull(az0 + dAz * s, clamp(el0 + dEl * s, -0.55, 1.52), lift);
+          points.push(hit.p);
+          facing.push(hit.n);
+        }
+        coreGuides.push({
+          points,
+          facing,
+          width: (topThick < 0.008 ? 0.015 : isPixie ? 0.020 : 0.018) * (0.75 + 0.40 * fadeScale) + rand() * 0.004,
+          arch: isSpiky ? 0.30 : 0.22,
+          column: heightNorm > 0.55 ? (2 + (k % 3)) : (k % 2),
+          toneJitter: 0.86 + rand() * 0.26,
+          rootAo: 0.54,
+          tipTaper: isSpiky ? 0.14 : 0.28,
+        });
+      }
+
+      // Soft feathered forehead & temple baby-hair hairline transition
+      for (let k = 0; k < 20; k++) {
+        const u = ((k + 0.5) / 20) * 2 - 1;
+        const absU = Math.abs(u);
+        const a0 = u * 1.08 + (rand() - 0.5) * 0.04;
+        const e0 = 0.56 - 0.26 * Math.pow(absU, 1.5);
+        const sideSign = a0 >= partX ? 1 : -1;
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i <= 4; i++) {
+          const t = i / 4;
+          const hit = onSkull(a0 + sideSign * 0.14 * t, e0 + (isQuiff ? 0.18 : 0.10) * t, i === 0 ? -0.0012 : 0.0012 + t * Math.min(0.008, topThick * 0.35));
+          points.push(hit.p);
+          facing.push(hit.n);
+        }
+        softGuides.push({ points, facing, width: 0.013 + rand() * 0.004, arch: 0.10, column: 7, toneJitter: 0.88 + rand() * 0.16, rootAo: 0.58, tipTaper: 0.32 });
+      }
+    }
+    return { coreGuides, softGuides, palette };
+  }
+
+  // ── UNIVERSAL MODE B: Volumetric Curly / Coily / Afro Spiral Cluster Groom ──────────────────────────────
+  if (groomMode === 'curly') {
+    const sh = style.shell ?? { top: 0.055, fade: 0.15 };
+    const topThick = clamp(sh.top ?? 0.055, 0.022, 0.098);
+    const fadeAmt = clamp(sh.fade ?? 0.15, 0, 0.9);
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    if (!paintedScalp) {
+      const clusterCount = style.id === 'afro' ? 148 : 124;
+      for (let k = 0; k < clusterCount; k++) {
+        const f = (k + 0.5) / clusterCount;
+        const el0 = 1.48 - f * (style.id === 'curlytop' ? 1.48 : 1.92) + (rand() - 0.5) * 0.07;
+        const az0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
+        const absAz = Math.abs(az0);
+        if (absAz < 0.72 && el0 < 0.50) continue;
+        if (absAz < 1.32 && el0 < -0.22) continue;
+
+        const heightNorm = smoothstep(-0.32, 0.78, el0);
+        const fadeScale = 1 - fadeAmt * (1 - heightNorm) * 0.82;
+        const volR = topThick * fadeScale * (0.72 + 0.42 * rand());
+        const baseHit = onSkull(az0, el0, -0.0020);
+        const n = baseHit.n;
+        // Build orthonormal basis around skull surface normal for 3D helical spring-coil curl card
+        const refAxis: V3 = Math.abs(n[1]) < 0.85 ? [0, 1, 0] : [1, 0, 0];
+        const t1 = norm3([n[1] * refAxis[2] - n[2] * refAxis[1], n[2] * refAxis[0] - n[0] * refAxis[2], n[0] * refAxis[1] - n[1] * refAxis[0]]);
+        const t2 = norm3([n[1] * t1[2] - n[2] * t1[1], n[2] * t1[0] - n[0] * t1[2], n[0] * t1[1] - n[1] * t1[0]]);
+        const coilRadius = (style.id === 'twa' ? 0.006 : 0.011) * (0.7 + 0.6 * rand());
+        const turns = style.id === 'afro' ? 1.65 : 1.35;
+        const phase = rand() * Math.PI * 2;
+        const segs = 8;
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          const ang = phase + t * Math.PI * 2 * turns;
+          const rad = coilRadius * Math.sin(t * Math.PI * 0.88 + 0.15);
+          const outD = -0.0020 * (1 - smoothstep(0, 0.2, t)) + volR * Math.pow(t, 0.85);
+          const droopY = style.id === 'curls' ? -0.018 * t * t : -0.004 * t * t;
+          const px = baseHit.p[0] + n[0] * outD + (t1[0] * Math.cos(ang) + t2[0] * Math.sin(ang)) * rad;
+          const py = baseHit.p[1] + n[1] * outD + (t1[1] * Math.cos(ang) + t2[1] * Math.sin(ang)) * rad + droopY;
+          const pz = baseHit.p[2] + n[2] * outD + (t1[2] * Math.cos(ang) + t2[2] * Math.sin(ang)) * rad;
+          points.push([px, py, pz]);
+          facing.push(norm3([n[0] + t1[0] * Math.cos(ang) * 0.55 + t2[0] * Math.sin(ang) * 0.55, n[1] + 0.15, n[2] + t1[2] * Math.cos(ang) * 0.55 + t2[2] * Math.sin(ang) * 0.55]));
+        }
+        const isHaloWisp = k % 5 === 0;
+        (isHaloWisp ? softGuides : coreGuides).push({
+          points,
+          facing,
+          width: (isHaloWisp ? 0.016 : 0.023) + rand() * 0.008,
+          arch: 0.30,
+          column: isHaloWisp ? (5 + (k % 2)) : (k % 2 === 0 ? (k % 2) : (2 + (k % 3))),
+          toneJitter: 0.82 + rand() * 0.34,
+          rootAo: 0.44,
+          tipTaper: 0.30,
+          bankTwist: (k % 2 === 0 ? 1 : -1) * 0.45,
+        });
+      }
+    }
+    return { coreGuides, softGuides, palette };
+  }
+
+  // ── UNIVERSAL MODE C: Sculpted Updos / Buns / Afro Puff & Multi-Tier AAA Ponytail Groom ─────────────────
+  if (groomMode === 'bun' || groomMode === 'ponytail') {
+    const atKind = groomMode === 'bun' ? (style.bun?.at ?? 'crown') : (style.ponytail?.at ?? 'crown');
+    const gatherAz = Math.PI;
+    const gatherEl = atKind === 'top' ? 1.18 : atKind === 'crown' ? 0.52 : -0.22;
+    const gatherHit = onSkull(gatherAz, gatherEl, 0.008);
+    const gCenter = gatherHit.p;
+    const gDir = gatherHit.n;
+
+    // 1. Sleek swept-up scalp foundation cards converging smoothly into the tie/bun gather!
+    if (!paintedScalp) {
+      const sweepCount = 54;
+      for (let k = 0; k < sweepCount; k++) {
+        const frac = (k + 0.5) / sweepCount;
+        const a0 = (frac * 2 - 1) * Math.PI;
+        const absA = Math.abs(a0);
+        const e0 = absA < 1.05 ? (0.56 - 0.24 * Math.pow(absA / 1.05, 1.5)) : absA < 1.85 ? (-0.34 + (1.85 - absA) * 0.32) : -0.44;
+        const dStart = norm3([Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)]);
+        const dEnd = norm3([Math.sin(gatherAz) * Math.cos(gatherEl), Math.sin(gatherEl), Math.cos(gatherAz) * Math.cos(gatherEl)]);
+        const dMid = norm3([(dStart[0] + dEnd[0]) * 0.55, Math.max(0.18, (dStart[1] + dEnd[1]) * 0.65 + 0.22), (dStart[2] + dEnd[2]) * 0.55]);
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i <= 8; i++) {
+          const t = i / 8;
+          const s = t * t * (3 - 2 * t);
+          const dir = norm3([
+            (1 - s) * (1 - s) * dStart[0] + 2 * (1 - s) * s * dMid[0] + s * s * dEnd[0],
+            (1 - s) * (1 - s) * dStart[1] + 2 * (1 - s) * s * dMid[1] + s * s * dEnd[1],
+            (1 - s) * (1 - s) * dStart[2] + 2 * (1 - s) * s * dMid[2] + s * s * dEnd[2],
+          ]);
+          const lift = i === 0 ? -0.0020 : (0.0038 + Math.sin(t * Math.PI) * 0.0045 + t * 0.003);
+          const hit = onSkullDir(dir, lift);
+          points.push(hit.p);
+          facing.push(hit.n);
+        }
+        coreGuides.push({ points, facing, width: 0.022 + rand() * 0.006, arch: 0.20, column: k % 3 === 0 ? (k % 2) : (2 + (k % 3)), toneJitter: 0.88 + rand() * 0.22, rootAo: 0.54, tipTaper: 0.38 });
+      }
+      // Romantic feathered forehead/temple baby-hair & soft nape tendrils
+      for (let k = 0; k < 18; k++) {
+        const u = ((k + 0.5) / 18) * 2 - 1;
+        const a0 = u * 1.15;
+        const e0 = 0.55 - 0.26 * Math.pow(Math.abs(u), 1.5);
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i <= 4; i++) {
+          const t = i / 4;
+          const hit = onSkull(a0 + Math.sign(a0 || 1) * 0.24 * t, e0 + 0.16 * t, i === 0 ? -0.0012 : 0.0015 + t * 0.003);
+          points.push(hit.p);
+          facing.push(hit.n);
+        }
+        softGuides.push({ points, facing, width: 0.013 + rand() * 0.004, arch: 0.08, column: 7, toneJitter: 0.88 + rand() * 0.14, rootAo: 0.58, tipTaper: 0.32 });
+      }
+    }
+
+    // Orthonormal frame around the gather axis `gDir`
+    const refA: V3 = Math.abs(gDir[1]) < 0.85 ? [0, 1, 0] : [1, 0, 0];
+    const b1 = norm3([gDir[1] * refA[2] - gDir[2] * refA[1], gDir[2] * refA[0] - gDir[0] * refA[2], gDir[0] * refA[1] - gDir[1] * refA[0]]);
+    const b2 = norm3([gDir[1] * b1[2] - gDir[2] * b1[1], gDir[2] * b1[0] - gDir[0] * b1[2], gDir[0] * b1[1] - gDir[1] * b1[0]]);
+
+    if (groomMode === 'bun') {
+      const bunR = clamp(style.bun?.size ?? 0.052, 0.032, 0.082);
+      const isPuff = style.id === 'afropuff';
+      const bunCenter: V3 = [gCenter[0] + gDir[0] * bunR * 0.58, gCenter[1] + gDir[1] * bunR * 0.58, gCenter[2] + gDir[2] * bunR * 0.58];
+      const wraps = isPuff ? 56 : 38;
+      for (let k = 0; k < wraps; k++) {
+        const frac = (k + 0.5) / wraps;
+        const points: V3[] = [], facing: V3[] = [];
+        const segs = 12;
+        if (isPuff) {
+          // Volumetric curly afro-puff spiral locks radiating out from gather band
+          const phi = Math.acos(1 - 1.55 * frac);
+          const th0 = k * 2.39996;
+          const dir: V3 = norm3([
+            gDir[0] * Math.cos(phi) + (b1[0] * Math.cos(th0) + b2[0] * Math.sin(th0)) * Math.sin(phi),
+            gDir[1] * Math.cos(phi) + (b1[1] * Math.cos(th0) + b2[1] * Math.sin(th0)) * Math.sin(phi),
+            gDir[2] * Math.cos(phi) + (b1[2] * Math.cos(th0) + b2[2] * Math.sin(th0)) * Math.sin(phi),
+          ]);
+          for (let i = 0; i <= 8; i++) {
+            const t = i / 8;
+            const r = bunR * (0.20 + 0.92 * t);
+            const curl = Math.sin(t * Math.PI * 3.0 + k) * 0.008;
+            const p: V3 = [
+              bunCenter[0] + dir[0] * r + b1[0] * curl,
+              bunCenter[1] + dir[1] * r + b2[1] * curl,
+              bunCenter[2] + dir[2] * r + gDir[2] * curl * 0.4,
+            ];
+            points.push(p);
+            facing.push(dir);
+          }
+          (k % 5 === 0 ? softGuides : coreGuides).push({ points, facing, width: 0.022 + rand() * 0.008, arch: 0.30, column: k % 5 === 0 ? 5 : (2 + (k % 3)), toneJitter: 0.84 + rand() * 0.32, rootAo: 0.46, tipTaper: 0.30 });
+        } else {
+          // Spirally-wrapped sculpted chignon / high bun card ribbons!
+          const layerR = bunR * (0.58 + 0.46 * Math.sin(frac * Math.PI * 0.92));
+          const axialOff = (frac - 0.5) * bunR * 0.95;
+          const thStart = k * 0.85;
+          const thSpan = Math.PI * (1.35 + rand() * 0.55);
+          for (let i = 0; i <= segs; i++) {
+            const t = i / segs;
+            const th = thStart + thSpan * t;
+            const rad = layerR * (0.84 + 0.24 * Math.sin(t * Math.PI));
+            const ax = axialOff + Math.sin(t * Math.PI) * bunR * 0.24;
+            const radial: V3 = [b1[0] * Math.cos(th) + b2[0] * Math.sin(th), b1[1] * Math.cos(th) + b2[1] * Math.sin(th), b1[2] * Math.cos(th) + b2[2] * Math.sin(th)];
+            points.push([
+              bunCenter[0] + radial[0] * rad + gDir[0] * ax,
+              bunCenter[1] + radial[1] * rad + gDir[1] * ax,
+              bunCenter[2] + radial[2] * rad + gDir[2] * ax,
+            ]);
+            facing.push(norm3([radial[0] * 0.82 + gDir[0] * (ax >= 0 ? 0.52 : -0.35), radial[1] * 0.82 + gDir[1] * 0.52, radial[2] * 0.82 + gDir[2] * 0.52]));
+          }
+          (k % 6 === 0 ? softGuides : coreGuides).push({ points, facing, width: 0.020 + rand() * 0.007, arch: 0.26, column: k % 6 === 0 ? 5 : (k % 3 === 0 ? 0 : 2 + (k % 3)), toneJitter: 0.86 + rand() * 0.26, rootAo: 0.54, tipTaper: 0.26 });
+        }
+      }
+      return { coreGuides, softGuides, palette, tieAt: { center: gCenter, dir: gDir, radius: isPuff ? 0.022 : 0.020 } };
+    }
+
+    // Multi-tier sculpted arched ponytail cascade (rigs automatically onto dual-blended spring chains!)
+    const ponyLen = clamp(style.ponytail?.length ?? 0.28, 0.14, 0.52);
+    const ponyLocks = 52;
+    const waveA = 0.006 + clamp(prof.waveAmplitude, 0.12, 0.72) * 0.011;
+    for (let k = 0; k < ponyLocks; k++) {
+      const ringAngle = (k / ponyLocks) * Math.PI * 2 + (rand() - 0.5) * 0.18;
+      const radialTier = 0.35 + 0.65 * ((k % 3) / 2);
+      const isWisp = k % 5 === 0;
+      const startOffR = 0.011 * radialTier;
+      const p0: V3 = [
+        gCenter[0] + (b1[0] * Math.cos(ringAngle) + b2[0] * Math.sin(ringAngle)) * startOffR,
+        gCenter[1] + (b1[1] * Math.cos(ringAngle) + b2[1] * Math.sin(ringAngle)) * startOffR,
+        gCenter[2] + (b1[2] * Math.cos(ringAngle) + b2[2] * Math.sin(ringAngle)) * startOffR,
+      ];
+      const lockLen = ponyLen * (0.82 + rand() * 0.26);
+      const segs = 14;
+      const points: V3[] = [], facing: V3[] = [];
+      const phase = k * 1.13;
+      const outBias = atKind === 'crown' ? 0.068 : 0.036;
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        // Graceful gravity fountain arch out from the tie, then smooth wavy cascade
+        const archOut = outBias * Math.sin(Math.min(1, t * 1.35) * Math.PI * 0.65) + 0.022 * t;
+        const spread = (0.012 + 0.036 * Math.sin(t * Math.PI * 0.78)) * radialTier;
+        const dropY = -lockLen * Math.pow(t, 1.18) + (atKind === 'crown' ? 0.024 * Math.sin(t * Math.PI * 0.7) : 0);
+        const wLat = Math.sin(t * Math.PI * 4.2 + phase) * waveA * t;
+        const rx = Math.cos(ringAngle) * spread + Math.sin(ringAngle) * wLat;
+        const rz = Math.sin(ringAngle) * spread - Math.cos(ringAngle) * wLat;
+        const px = p0[0] + rx;
+        const py = p0[1] + dropY;
+        const pz = p0[2] - archOut + rz * 0.65;
+        points.push([px, py, pz]);
+        facing.push(norm3([Math.cos(ringAngle) * 0.75, 0.15 * (1 - t), -0.65 + Math.sin(ringAngle) * 0.45]));
+      }
+      (isWisp ? softGuides : coreGuides).push({
+        points,
+        facing,
+        width: (isWisp ? 0.015 : 0.022) + rand() * 0.006,
+        arch: 0.26,
+        column: isWisp ? (5 + (k % 2)) : (radialTier < 0.6 ? (k % 2) : (2 + (k % 3))),
+        toneJitter: 0.88 + rand() * 0.26,
+        rootAo: 0.50,
+        tipTaper: isWisp ? 0.16 : 0.24,
+        bankTwist: (k % 2 === 0 ? 1 : -1) * 0.18,
+      });
+    }
+    return { coreGuides, softGuides, palette, tieAt: { center: gCenter, dir: gDir, radius: 0.018 } };
+  }
+
+  // ── UNIVERSAL MODE D: Hanging / Parted / Half-Up Layered Wave Groom ─────────────────────────────────────
   // Realistic crown thickness profile in metres from [forehead, crownApex, upperOcciput, nape]
   const rawCrownMm = prof.crownProfileMm ?? [
     clamp(prof.crownLiftM * 380, 4, 11),
@@ -720,13 +1083,14 @@ export function generateAaaHairGuides(
   const rightDropM = clamp((prof.rightLengthRatio - 0.08) * bodyH, 0.06, 0.54);
   const backDropM = clamp((prof.backLengthRatio - 0.08) * bodyH, 0.09, 0.58);
   const partAz = clamp(prof.partPosition * 0.52, -0.52, 0.52);
-  const waveAmpM = 0.005 + clamp(prof.waveAmplitude, 0.05, 0.90) * 0.015;
-  const waveFreq = clamp(prof.waveFrequency, 1.5, 4.8);
+  // Smooth salon S-wave amplitude & cadence (prevents sharp polygonal zig-zag bends!)
+  const waveAmpM = 0.0038 + clamp(prof.waveAmplitude, 0.05, 0.90) * 0.0085;
+  const waveFreq = clamp(prof.waveFrequency * 0.72, 1.35, 2.55);
   const shoulderFlare = clamp(prof.shoulderWidthRatio ?? 1.05, 0.85, 1.45);
 
   /**
-   * Append a structured 3D helical S-wave hanging lock with smooth neck/collar clearance,
-   * gentle collarbone/shoulder drape, and optional lower-neck front peek below jaw level.
+   * Append a tangent-continuous, high-resolution 3D helical S-wave hanging lock (20–32 smooth segments,
+   * zero abrupt start offset, zero zig-zag corners!) with gentle collarbone/shoulder drape.
    */
   const appendWaveHang = (
     points: V3[],
@@ -742,41 +1106,44 @@ export function generateAaaHairGuides(
     const outX = Math.sin(aHang), outZ = Math.cos(aHang);
     // Tangent around head (perpendicular to radial outward in XZ)
     const latX = -outZ, latZ = outX;
-    const steps = Math.max(8, Math.min(18, Math.round(dropM / 0.016)));
+    // Dense 8–10 mm spline sampling guarantees buttery smooth salon waves with zero jagged bends
+    const steps = Math.max(20, Math.min(32, Math.round(dropM / 0.009)));
     const shoulderY = H.chinY - 0.068;
-    const baseX = start[0] + outX * outPadM * 0.45;
-    const baseZ = start[2] + outZ * outPadM * (outZ < 0 ? 0.55 : 0.30);
 
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
       const nextY = start[1] - dropM * t;
 
-      // Smooth drape over shoulders/trapezius + natural gentle S-wave flare near collarbone tips
-      const shoulderBump = nextY < shoulderY + 0.045 && nextY > shoulderY - 0.13
-        ? 0.016 * shoulderFlare * Math.sin(clamp((shoulderY + 0.045 - nextY) / 0.175, 0, 1) * Math.PI)
-        : 0;
-      // Subtle lower-neck framing forward-outward peek ONLY below jaw level (`nextY < H.chinY - 0.01`)
-      const belowJaw = smoothstep(H.chinY + 0.01, H.chinY - 0.085, nextY);
-      const peekZ = lowerNeckForwardPeek * belowJaw * 0.036;
-      const peekX = Math.sign(outX || 1) * Math.abs(lowerNeckForwardPeek) * belowJaw * 0.016;
+      // Smooth C1 emergence of radial offset (`0` at `t=0`, never jumping abruptly off the skull!)
+      const padEase = smoothstep(0.0, 0.26, t);
+      const padX = outX * outPadM * 0.42 * padEase;
+      const padZ = outZ * outPadM * (outZ < 0 ? 0.52 : 0.28) * padEase;
 
-      // Soft outward tip flip / S-curl at bottom of waves (matches Rhea's shoulder-grazing waves!)
-      const tipCurl = Math.sin(t * Math.PI * 1.15) * 0.008 - 0.006 * t * t;
+      // Smooth drape over shoulders/trapezius + gentle S-wave flare near collarbone tips
+      const shoulderBump = nextY < shoulderY + 0.045 && nextY > shoulderY - 0.13
+        ? 0.014 * shoulderFlare * Math.sin(clamp((shoulderY + 0.045 - nextY) / 0.175, 0, 1) * Math.PI)
+        : 0;
+      const belowJaw = smoothstep(H.chinY + 0.01, H.chinY - 0.085, nextY);
+      const peekZ = lowerNeckForwardPeek * belowJaw * 0.032;
+      const peekX = Math.sign(outX || 1) * Math.abs(lowerNeckForwardPeek) * belowJaw * 0.014;
+
+      // Soft outward tip curve at bottom of salon waves (tapers cleanly toward the ends)
+      const tipCurl = Math.sin(t * Math.PI * 1.1) * 0.0065 - 0.004 * t * t;
       const radialDrift = shoulderBump + tipCurl;
 
-      // True 3D helical S-wave: lateral oscillation + orthogonal depth ripple
-      const env = 0.18 + 0.82 * smoothstep(0.05, 0.72, t);
+      // Tangent-continuous 3D helical S-wave: eases smoothly in from 0 at root so zero corner kink can form!
+      const env = smoothstep(0.0, 0.34, t) * (1 - 0.18 * smoothstep(0.82, 1.0, t));
       const waveAng = t * Math.PI * 2 * waveFreq + phase;
       const waveLat = Math.sin(waveAng) * waveAmpM * ampScale * env;
-      const waveRad = Math.cos(waveAng) * waveAmpM * 0.46 * ampScale * env;
+      const waveRad = (Math.cos(waveAng) - Math.cos(phase)) * waveAmpM * 0.42 * ampScale * env;
 
       let p: V3 = [
-        baseX + outX * (radialDrift + waveRad) + latX * waveLat + peekX,
+        start[0] + padX + outX * (radialDrift + waveRad) + latX * waveLat + peekX,
         nextY,
-        baseZ + outZ * (radialDrift + waveRad) + latZ * waveLat + peekZ,
+        start[2] + padZ + outZ * (radialDrift + waveRad) + latZ * waveLat + peekZ,
       ];
 
-      // Enforce clean anatomical neck/shoulder clearance (never pokes inside neck or chin, never floats far out)
+      // Smooth anatomical neck/shoulder clearance (eases out gently instead of hard radial clipping!)
       const rx = p[0] - H.centre.x, rz = p[2] - H.centre.z;
       const rHoriz = Math.hypot(rx, rz);
       const minNeckR = nextY < H.chinY - 0.025 ? 0.084 : 0.074;
@@ -785,11 +1152,11 @@ export function generateAaaHairGuides(
         p = [H.centre.x + rx * sc, p[1], H.centre.z + rz * sc];
       }
 
-      // Compute outward facing normal that incorporates wave slope for vivid curved specular highlights
+      // Outward facing normal with gentle wave-crest modulation for smooth curved specular highlights
       const fn = norm3([
-        p[0] - H.centre.x + latX * Math.cos(waveAng) * 0.022,
-        (p[1] - H.centre.y) * 0.14 + Math.sin(waveAng) * 0.015,
-        p[2] - H.centre.z + latZ * Math.cos(waveAng) * 0.022,
+        p[0] - H.centre.x + latX * Math.cos(waveAng) * 0.016,
+        (p[1] - H.centre.y) * 0.14 + Math.sin(waveAng) * 0.010,
+        p[2] - H.centre.z + latZ * Math.cos(waveAng) * 0.016,
       ]);
       points.push(p);
       facing.push(fn);
@@ -864,42 +1231,74 @@ export function generateAaaHairGuides(
       });
     }
 
-    // 1B. Sleek Temple & Over-Ear Sweep Locks (16 per side): note `H.centre.y` sits ~4.5 cm above eye/ear top,
-    //     so the lower temple / sideburn hairline runs from `e = -0.34` up to `+0.26` and skims cleanly OVER
-    //     the top rim of the ear helix (`eOverEar = -0.22..+0.28`) straight into the rear half-up knot!
+    // 1B. Sleek Curved Temple & Over-Ear Sweep Locks (22 per side): follows the natural organic hairline curve
+    //     down to the pre-auricular sideburn (`e0 = -0.52`, `a0 = 1.24`), sweeps gracefully UP & OVER the ear
+    //     attachment (`eOverEar = -0.26..+0.28`), and curves smoothly back into the rear gather & post-ear cascade!
     for (const sideSign of [-1, 1] as const) {
-      const tuckCount = 16;
+      const tuckCount = 22;
       for (let k = 0; k < tuckCount; k++) {
-        const f = k / (tuckCount - 1); // 0 = low temple/sideburn right in front of ear top, 1 = upper temple
-        const a0 = sideSign * (0.94 + (1 - f) * 0.24 + (rand() - 0.5) * 0.03);
-        const e0 = -0.34 + f * 0.60 + (rand() - 0.5) * 0.018;
-        const aOverEar = sideSign * (1.58 + (rand() - 0.5) * 0.05);
-        // Skim cleanly just above the upper ear helix (`eOverEar = -0.22` at lowest lock -> `+0.28` at upper temple)
-        const eOverEar = -0.22 + f * 0.50;
-        const aBack = sideSign * (2.52 + (1 - f) * 0.42 + (rand() - 0.5) * 0.06);
-        const eBack = -0.14 + f * 0.34;
+        const f = k / (tuckCount - 1); // 0 = low pre-ear sideburn right at tragus, 1 = upper temple
+        // Natural curved temple hairline (not a vertical straight cliff!)
+        const templeCurve = Math.sin(f * Math.PI) * 0.10;
+        const a0 = sideSign * (0.94 + (1 - f) * 0.34 - templeCurve + (rand() - 0.5) * 0.025);
+        const e0 = -0.42 + f * 0.68 + (rand() - 0.5) * 0.014;
+        const aOverEar = sideSign * (1.64 + (1 - f) * 0.14 + (rand() - 0.5) * 0.04);
+        // Curve cleanly above the upper ear helix without crossing the ear pinna
+        const eOverEar = -0.20 + f * 0.48;
+        const aBack = sideSign * (2.42 + (1 - f) * 0.42 + (rand() - 0.5) * 0.05);
+        const eBack = -0.18 + f * 0.38;
 
         const points: V3[] = [], facing: V3[] = [];
-        const segs = 10;
+        const segs = 12;
         for (let i = 0; i <= segs; i++) {
           const t = i / segs;
           const s = t * t * (3 - 2 * t);
           const a = (1 - s) * (1 - s) * a0 + 2 * (1 - s) * s * aOverEar + s * s * aBack;
           const e = (1 - s) * (1 - s) * e0 + 2 * (1 - s) * s * eOverEar + s * s * eBack;
-          const lift = i === 0 ? -0.0022 : (0.0026 + Math.sin(t * Math.PI) * (0.0040 + 0.0025 * f) + t * 0.003);
+          const lift = i === 0 ? -0.0022 : (0.0022 + Math.sin(t * Math.PI) * (0.0036 + 0.0026 * f) + t * 0.0028);
           const hit = onSkull(a, e, lift);
           points.push(hit.p);
           facing.push(hit.n);
         }
+        // Lower 5 temple locks continue seamlessly behind the ear into gentle hanging waves (closes post-ear step!)
+        if (f < 0.24) {
+          const drop = (sideSign > 0 ? leftDropM : rightDropM) * (0.72 + f * 0.8) * (0.90 + rand() * 0.16);
+          appendWaveHang(points, facing, aBack, drop, 0.004, k * 1.11, 0.75, 0.25);
+        }
         coreGuides.push({
           points,
           facing,
-          width: (f < 0.35 ? 0.018 : 0.022) + rand() * 0.005,
-          arch: 0.22,
-          column: f < 0.3 ? (2 + (k % 2)) : (k % 3 === 0 ? 1 : 2 + (k % 3)),
+          width: (f < 0.30 ? 0.015 : 0.020) + rand() * 0.004,
+          arch: 0.20,
+          column: f < 0.28 ? (2 + (k % 2)) : (k % 3 === 0 ? 1 : 2 + (k % 3)),
           toneJitter: 0.86 + rand() * 0.24,
           rootAo: 0.56,
-          tipTaper: 0.30,
+          tipTaper: 0.28,
+        });
+      }
+      // 8 delicate feathered temple & sideburn baby-hair wisps softening the ENTIRE anterior temple hairline!
+      for (let w = 0; w < 8; w++) {
+        const wf = w / 7;
+        const a0 = sideSign * (0.98 + (1 - wf) * 0.30);
+        const e0 = -0.52 + wf * 0.62;
+        const a1 = sideSign * (1.56 + (1 - wf) * 0.14);
+        const e1 = -0.28 + wf * 0.52;
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          const hit = onSkull(a0 + (a1 - a0) * t, e0 + (e1 - e0) * t, i === 0 ? -0.0012 : 0.0008 + t * 0.0022);
+          points.push(hit.p);
+          facing.push(hit.n);
+        }
+        softGuides.push({
+          points,
+          facing,
+          width: 0.011 + rand() * 0.004,
+          arch: 0.06,
+          column: 7,
+          toneJitter: 0.86 + rand() * 0.14,
+          rootAo: 0.56,
+          tipTaper: 0.32,
         });
       }
     }
@@ -1009,7 +1408,7 @@ export function generateAaaHairGuides(
   // ── LAYER 2A: Deep Inner Back & Post-Ear Volume Cascade (Cohesive Lush Silhouette, ZERO Ear Occlusion!) ──
   // Cap count strictly (32-44 locks) so no style EVER piles 400+ opaque boards onto the head!
   const innerCount = 34;
-  const minBackA = earExposed ? 2.12 : 0.88; // `2.12 rad = 121°` sits cleanly BEHIND the ear helix!
+  const minBackA = earExposed ? 2.00 : 0.88; // `2.00 rad = 115°` hugs snugly right behind the ear helix!
   for (let k = 0; k < innerCount; k++) {
     const frac = (k + 0.5) / innerCount;
     const sideSign = k % 2 === 0 ? 1 : -1;

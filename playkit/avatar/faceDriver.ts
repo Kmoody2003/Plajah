@@ -39,8 +39,9 @@ export class FaceDriver {
   private perf: PerformanceData | null = null;
   private loop = true;
   private sample: FaceSample = { channels: {}, head: [0, 0, 0], gaze: { yaw: 0, pitch: 0 } };
-  private blinkAt = 1.5 + Math.random() * 2; private blinkT = -1;
-  private jumpAt = 0.8; private jump = { yaw: 0, pitch: 0 }; private clock = 0;
+  private blinkAt = 1.5 + Math.random() * 2; private blinkT = -1; private blinkAsym = 0.011;
+  private jumpAt = 0.6; private jump = { yaw: 0, pitch: 0 }; private jumpTarget = { yaw: 0, pitch: 0 };
+  private prevGazeYaw = 0; private clock = 0;
 
   constructor(root: THREE.Object3D, private meshes: () => THREE.Mesh[]) {
     let skinned: THREE.SkinnedMesh | null = null; const eyeMeshes: THREE.Mesh[] = [];
@@ -96,9 +97,13 @@ export class FaceDriver {
       Object.assign(this.want, this.sample.channels);
       headTurn = this.sample.head; gaze.yaw = this.sample.gaze.yaw; gaze.pitch = this.sample.gaze.pitch;
     } else {
-      const k = snap ? 1 : 1 - Math.exp(-dt * 10);
+      // MetaHuman channel-tiered smoothing: blinks & speech visemes track crisply, emotional brow/cheek shapes ease naturally
+      const kFast = snap ? 1 : 1 - Math.exp(-dt * 24);
+      const kSlow = snap ? 1 : 1 - Math.exp(-dt * 9.5);
       for (const n of new Set([...Object.keys(this.want), ...Object.keys(this.expression)])) {
-        const v = (this.want[n] ?? 0) + ((this.expression[n] ?? 0) - (this.want[n] ?? 0)) * k;
+        const isFast = n.startsWith('eyeBlink') || n.startsWith('jaw') || n.startsWith('mouth');
+        const kCh = isFast ? kFast : kSlow;
+        const v = (this.want[n] ?? 0) + ((this.expression[n] ?? 0) - (this.want[n] ?? 0)) * kCh;
         if (v > 0.002) this.want[n] = v; else delete this.want[n];
       }
     }
@@ -112,21 +117,64 @@ export class FaceDriver {
       const hold = THREE.MathUtils.clamp(2.2 - Math.abs(yaw) / 0.45, 0, 1);                    // past what eyes reach they let go
       gaze.yaw += yaw * hold; gaze.pitch += pitch * hold;
     }
-    // life: blinks and the small jumps eyes make while they hold a look
+    // MetaHuman physiological life: ballistic micro-saccades + gaze-shift reflex blinks + natural 11 ms lid asymmetry + quiet breath micro-life
     const ask: Record<string, number> = { ...this.want };
     if (this.life && !playing && !snap) {
-      if (this.clock > this.jumpAt) { this.jumpAt = this.clock + 0.5 + Math.random() * 2.2; this.jump.yaw = (Math.random() - 0.5) * 0.07; this.jump.pitch = (Math.random() - 0.5) * 0.04; }
-      gaze.yaw += this.jump.yaw; gaze.pitch += this.jump.pitch;
-      if (this.blinkT < 0 && this.clock > this.blinkAt) this.blinkT = 0;
+      // Ballistic fixation saccades (triangle scan between viewer's left eye, right eye, and bridge + subtle fixation drift)
+      if (this.clock > this.jumpAt) {
+        this.jumpAt = this.clock + 0.45 + Math.random() * 1.9;
+        const r = Math.random();
+        if (r < 0.36) { this.jumpTarget.yaw = -0.028 + (Math.random() - 0.5) * 0.012; this.jumpTarget.pitch = 0.008 + (Math.random() - 0.5) * 0.012; }
+        else if (r < 0.72) { this.jumpTarget.yaw = 0.028 + (Math.random() - 0.5) * 0.012; this.jumpTarget.pitch = 0.008 + (Math.random() - 0.5) * 0.012; }
+        else { this.jumpTarget.yaw = (Math.random() - 0.5) * 0.055; this.jumpTarget.pitch = -0.012 + (Math.random() - 0.5) * 0.026; }
+      }
+      // Saccades snap fast (~45 ms ballistic velocity) with tiny organic ocular micro-drift underneath
+      const kSac = 1 - Math.exp(-dt * 42);
+      this.jump.yaw += (this.jumpTarget.yaw - this.jump.yaw) * kSac;
+      this.jump.pitch += (this.jumpTarget.pitch - this.jump.pitch) * kSac;
+      const microDriftYaw = Math.sin(this.clock * 1.13) * 0.0045 + Math.sin(this.clock * 2.71) * 0.0025;
+      const microDriftPitch = Math.sin(this.clock * 0.89 + 1.1) * 0.0035;
+      gaze.yaw += this.jump.yaw + microDriftYaw;
+      gaze.pitch += this.jump.pitch + microDriftPitch;
+
+      // Reflex blink triggered on rapid large gaze shifts (> 0.15 rad) as well as natural periodic blink timer
+      const yawShift = Math.abs(gaze.yaw - this.prevGazeYaw);
+      this.prevGazeYaw = gaze.yaw;
+      if (this.blinkT < 0 && (this.clock > this.blinkAt || (yawShift > 0.15 && this.clock > this.blinkAt - 1.6))) {
+        this.blinkT = 0;
+        this.blinkAsym = (Math.random() < 0.5 ? 1 : -1) * (0.008 + Math.random() * 0.006);
+      }
       if (this.blinkT >= 0) {
         this.blinkT += dt;
-        const t = this.blinkT, b = t < 0.07 ? t / 0.07 : t < 0.1 ? 1 : Math.max(0, 1 - (t - 0.1) / 0.15);   // shut fast, open slower
-        const lid = b * b * (3 - 2 * b);
-        ask.eyeBlinkLeft = Math.max(ask.eyeBlinkLeft ?? 0, lid); ask.eyeBlinkRight = Math.max(ask.eyeBlinkRight ?? 0, lid);
-        if (t >= 0.25) { this.blinkT = -1; this.blinkAt = this.clock + (Math.random() < 0.15 ? 0.18 : 2 + Math.random() * 4); }
+        const evalBlink = (t: number) => {
+          if (t <= 0) return 0;
+          const b = t < 0.065 ? t / 0.065 : t < 0.095 ? 1 : Math.max(0, 1 - (t - 0.095) / 0.155); // fast 65 ms snap shut, smooth 155 ms spring open
+          return b * b * (3 - 2 * b);
+        };
+        const lidL = evalBlink(this.blinkT);
+        const lidR = evalBlink(this.blinkT - this.blinkAsym);
+        ask.eyeBlinkLeft = Math.max(ask.eyeBlinkLeft ?? 0, lidL);
+        ask.eyeBlinkRight = Math.max(ask.eyeBlinkRight ?? 0, lidR);
+        // Subtle lower-lid cheek micro-engagement during full blink closure
+        const blinkPeak = Math.min(lidL, lidR);
+        if (blinkPeak > 0.4) {
+          ask.cheekSquintLeft = Math.max(ask.cheekSquintLeft ?? 0, (blinkPeak - 0.4) * 0.12);
+          ask.cheekSquintRight = Math.max(ask.cheekSquintRight ?? 0, (blinkPeak - 0.4) * 0.12);
+        }
+        if (this.blinkT >= 0.27) {
+          this.blinkT = -1;
+          this.blinkAt = this.clock + (Math.random() < 0.14 ? 0.22 : 2.2 + Math.random() * 3.8);
+        }
       }
+
+      // Quiet breathing & facial micro-life: prevents frozen wax-statue stillness between expressions
+      const breathPhase = 0.5 + 0.5 * Math.sin(this.clock * 1.45);
+      const browMicro = 0.018 * (0.5 + 0.5 * Math.sin(this.clock * 0.52 + 0.8));
+      ask.browInnerUp = Math.max(ask.browInnerUp ?? 0, browMicro + breathPhase * 0.012);
+      ask.eyeSquintLeft = Math.max(ask.eyeSquintLeft ?? 0, 0.018 * breathPhase);
+      ask.eyeSquintRight = Math.max(ask.eyeSquintRight ?? 0, 0.018 * breathPhase);
     }
-    const k = snap || playing ? 1 : 1 - Math.exp(-dt * 30);
+    const k = snap || playing ? 1 : 1 - Math.exp(-dt * 38);
     this.gaze.yaw += (gaze.yaw - this.gaze.yaw) * k; this.gaze.pitch += (gaze.pitch - this.gaze.pitch) * k;
     const g = rigPose(ask, this.gaze, this.out);
 

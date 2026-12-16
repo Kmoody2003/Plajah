@@ -8,11 +8,21 @@
  */
 import * as THREE from 'three';
 
-const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
+const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 const _q = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _qp = new THREE.Quaternion(), _qr = new THREE.Quaternion();
 const _v = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _s = new THREE.Vector3();
 
 export interface WalkState { phase: number; amp: number; run: boolean; air: number; speed: number; t: number }
+export interface IdleOptions {
+  /** Overall expressiveness / breathing & sway scale (default 1.0). */
+  energy?: number;
+  /** Respiration frequency in rad/s (default 1.45 ≈ 14 breaths/min). */
+  breathRate?: number;
+  /** Relaxed natural finger curl intensity (0..1, default 0.30). */
+  handCurl?: number;
+  /** Subtle hip weight-shift amplitude multiplier (default 1.0). */
+  weightShift?: number;
+}
 export interface SeatTargets {
   /** where the pelvis sits, and the wrist / ankle targets, all in the avatar's parent frame (e.g. the car's driver group) */
   pelvis: THREE.Vector3; handL: THREE.Vector3; handR: THREE.Vector3; footL: THREE.Vector3; footR: THREE.Vector3;
@@ -118,7 +128,7 @@ export class ContractPoser {
     const protract = Math.max(-0.08, Math.min(0.22, dz * 0.36 + Math.max(0, -dx * sgn) * 0.25));
     // Slight shrug elevation when hand reaches near or above shoulder height
     const elevate = Math.max(-0.06, Math.min(0.18, (dy + 0.12) * 0.30));
-    if (Math.abs(protract) > 1e-3) this.turn(shName, new THREE.Vector3(0, 1, 0), sgn * protract);
+    if (Math.abs(protract) > 1e-3) this.turn(shName, Y, sgn * protract);
     if (Math.abs(elevate) > 1e-3) this.turn(shName, Z, sgn * elevate);
   }
 
@@ -155,25 +165,195 @@ export class ContractPoser {
     this.turn('rightLowerArm', X, -elbow);
   }
 
+  /**
+   * Anatomical cascading finger relaxation (index least curled → pinky most curled + subtle thumb opposition).
+   * Eliminates stiff flat mannequin hands across idle, walk, run, and jump poses.
+   */
+  relaxHands(curl = 0.30): void {
+    if (curl <= 1e-4) return;
+    const fingerCascade: ReadonlyArray<[string, number]> = [
+      ['Index', 0.62],
+      ['Middle', 0.86],
+      ['Ring', 1.08],
+      ['Little', 1.28],
+    ];
+    const segScale: ReadonlyArray<[string, number]> = [
+      ['Proximal', 0.78],
+      ['Intermediate', 1.0],
+      ['Distal', 0.72],
+    ];
+    const axis = new THREE.Vector3();
+    for (const side of ['left', 'right'] as const) {
+      const hand = this.bones.get(`${side}Hand`);
+      if (!hand) continue;
+      hand.updateWorldMatrix(true, false);
+      axis.copy(Z).applyQuaternion(this.rootQuat(hand, _q)).normalize();
+      const sgn = side === 'left' ? -1 : 1;
+      for (const [finger, fMul] of fingerCascade) {
+        for (const [seg, sMul] of segScale) {
+          this.turn(`${side}${finger}${seg}`, axis, sgn * curl * fMul * sMul);
+        }
+      }
+      this.turn(`${side}ThumbMetacarpal`, axis, sgn * curl * 0.32);
+      this.turn(`${side}ThumbProximal`, axis, sgn * curl * 0.44);
+      this.turn(`${side}ThumbDistal`, axis, sgn * curl * 0.28);
+    }
+  }
+
+  /**
+   * MetaHuman living breathing idle: multi-phase thoracic + clavicle respiration, natural contra-posto
+   * hip weight shift with opposing S-curve spinal balance, subtle soft knee micro-bend, relaxed shoulder
+   * hang with cascading anatomical finger curl, and gentle head/neck poise stabilization.
+   */
+  idle(t: number, opts: IdleOptions = {}): void {
+    this.begin();
+    const energy = opts.energy ?? 1.0;
+    const rate = opts.breathRate ?? 1.45;
+    const shiftMul = opts.weightShift ?? 1.0;
+    const handCurl = opts.handCurl ?? 0.30;
+
+    // Multi-harmonic natural respiration (smooth inhale, softer prolonged exhale)
+    const bRaw = Math.sin(t * rate) + 0.18 * Math.sin(t * rate * 2 - 0.6);
+    const breath = bRaw * 0.015 * energy;
+
+    // Slow figure-8 contra-posto pelvic weight shift + subtle natural turn
+    const sway = (Math.sin(t * 0.42) * 0.020 + Math.sin(t * 0.19 + 1.1) * 0.008) * energy * shiftMul;
+    const yaw = Math.sin(t * 0.31 + 0.7) * 0.022 * energy * shiftMul;
+    this.turn('hips', Z, sway);
+    this.turn('hips', Y, yaw);
+    // Opposing spinal S-curve keeps ribcage & shoulders poised level over shifting hips
+    this.turn('spine', Z, -sway * 0.65);
+    this.turn('chest', Z, -sway * 0.35);
+    this.turn('spine', Y, -yaw * 0.45);
+    this.turn('upperChest', Y, -yaw * 0.35);
+
+    // Ribcage expansion + subtle clavicle inhale lift (unmistakable living human breathing cue!)
+    this.turn('spine', X, 0.015 + breath * 0.72);
+    this.turn('chest', X, -breath * 0.45);
+    this.turn('upperChest', X, -breath * 0.35);
+    const clavLift = Math.max(-0.015, breath * 0.95);
+    this.turn('leftShoulder', Z, clavLift - sway * 0.18);
+    this.turn('rightShoulder', Z, -clavLift - sway * 0.18);
+
+    // Grounded legs: subtle weight-bearing knee softness & ankle counter-balance (never ramrod frozen)
+    const weightL = Math.max(0, sway * 1.4);
+    const weightR = Math.max(0, -sway * 1.4);
+    this.turn('leftUpperLeg', Z, -sway * 0.65);
+    this.turn('rightUpperLeg', Z, -sway * 0.65);
+    this.turn('leftUpperLeg', X, -0.025 - weightR * 0.9);
+    this.turn('leftLowerLeg', X, 0.048 + weightR * 1.65);
+    this.turn('leftFoot', X, -0.024 - weightR * 0.75);
+    this.turn('rightUpperLeg', X, -0.025 - weightL * 0.9);
+    this.turn('rightLowerLeg', X, 0.048 + weightL * 1.65);
+    this.turn('rightFoot', X, -0.024 - weightL * 0.75);
+
+    // Natural relaxed arms with gentle breathing micro-drift & relaxed wrists/hands
+    const armBreath = breath * 0.55;
+    this.turn('leftUpperArm', Z, -(1.20 - armBreath));
+    this.turn('rightUpperArm', Z, 1.20 - armBreath);
+    this.turn('leftUpperArm', X, 0.045 + Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
+    this.turn('rightUpperArm', X, 0.045 - Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
+    this.turn('leftLowerArm', X, -(0.16 + Math.max(0, breath * 0.8)));
+    this.turn('rightLowerArm', X, -(0.16 + Math.max(0, breath * 0.8)));
+    this.turn('leftHand', Z, 0.06);
+    this.turn('rightHand', Z, -0.06);
+    this.relaxHands(handCurl);
+
+    // Subtle neck & head poise micro-drift so the head feels alive even before FaceDriver adds gaze
+    const headYaw = Math.sin(t * 0.37 + 1.4) * 0.032 * energy;
+    const headPitch = -breath * 0.55 + Math.sin(t * 0.53) * 0.014 * energy;
+    const headRoll = Math.sin(t * 0.29 + 2.2) * 0.018 * energy;
+    this.turn('neck', Y, headYaw * 0.45);
+    this.turn('head', Y, headYaw * 0.55);
+    this.turn('neck', X, headPitch * 0.45);
+    this.turn('head', X, headPitch * 0.55);
+    this.turn('head', Z, headRoll);
+  }
+
+  /**
+   * MetaHuman biomechanical locomotion (`walk` / `run` / `jump`):
+   *   • Pelvic list (stance hip drop) + pelvic yaw + opposing thoracic counter-rotation
+   *   • Heel-strike → mid-stance → plantarflexed toe-off foot & toe roll
+   *   • Clavicle-coupled arm swing with natural 0.38 rad elbow pendulum lag & relaxed finger cascade
+   *   • Subtle head/neck gaze stabilization so the face stays smoothly cinematic in motion
+   */
   walk(w: WalkState): void {
     this.begin();
-    const s = Math.sin(w.phase) * Math.sign(w.speed || 1);
-    const breath = Math.sin(w.t * 1.6) * 0.012;
-    this.turn('spine', X, (w.run ? 0.16 : 0.04) * Math.min(1, Math.abs(w.speed) / 2) + breath);
-    this.turn('chest', X, -breath * 0.5);
-    // counter-twist of the shoulders against the hips
-    this.turn('upperChest', new THREE.Vector3(0, 1, 0), -s * w.amp * 0.12);
-    this.relaxArms(1.22, (w.run ? 1.2 : 0.22) * Math.min(1, Math.abs(w.speed) / 2) + 0.15);
-    // legs: forward swing is a negative turn about +X; knees bend on the recovery
+    const dir = Math.sign(w.speed || 1);
+    const moveBlend = Math.min(1, Math.abs(w.speed) / 2);
+    const ground = 1 - w.air;
+    const s = Math.sin(w.phase) * dir;
+    const c = Math.cos(w.phase);
+    const breath = Math.sin(w.t * (w.run ? 3.2 : 1.7)) * (w.run ? 0.022 : 0.013);
+
+    // Pelvic yaw & stance-phase pelvic list (Trendelenburg drop toward swinging leg)
+    const hipYaw = s * w.amp * (w.run ? 0.14 : 0.095) * ground;
+    const hipList = -c * w.amp * (w.run ? 0.065 : 0.048) * ground;
+    const hipPitch = (w.run ? 0.08 : 0.025) * moveBlend - Math.abs(c) * 0.018 * w.amp * ground;
+    this.turn('hips', Y, hipYaw);
+    this.turn('hips', Z, hipList);
+    this.turn('hips', X, hipPitch);
+
+    // Spine & thorax: athletic forward lean + counter-list + opposing counter-rotation against hips
+    const lean = (w.run ? 0.17 : 0.045) * moveBlend;
+    this.turn('spine', X, lean * 0.55 + breath);
+    this.turn('chest', X, lean * 0.45 - breath * 0.5);
+    this.turn('spine', Z, -hipList * 0.55);
+    this.turn('chest', Z, -hipList * 0.45);
+    this.turn('spine', Y, -hipYaw * 0.45);
+    this.turn('chest', Y, -hipYaw * 0.55);
+    this.turn('upperChest', Y, -s * w.amp * (w.run ? 0.14 : 0.09) * ground);
+
+    // Head & neck gaze stabilization counter-rotates gently against upper torso sway/twist
+    this.turn('neck', Y, hipYaw * 0.35);
+    this.turn('head', Y, hipYaw * 0.25);
+    this.turn('neck', X, -lean * 0.45);
+    this.turn('head', X, -lean * 0.35 + Math.abs(c) * 0.015 * w.amp * ground);
+
+    // Relaxed anatomical shoulder drop with clearance so arms swing naturally clear of blazer/hips
+    const armDrop = w.run ? 1.14 : 1.20;
+    const baseElbow = (w.run ? 1.05 : 0.24) * moveBlend + 0.14;
+    this.turn('leftUpperArm', Z, -armDrop);
+    this.turn('rightUpperArm', Z, armDrop);
+
+    // Legs & arms with heel-strike/toe-off ankle roll, clavicle follow-through, and forearm pendulum lag
     for (const [side, k] of [['left', 1], ['right', -1]] as const) {
-      const phi = s * k * w.amp * (1 - w.air) + w.air * 0.45;
+      const sidePhase = w.phase + (side === 'right' ? Math.PI : 0);
+      const sLeg = Math.sin(sidePhase) * dir;
+      const cLeg = Math.cos(sidePhase);
+
+      // Hip flex/extend + subtle recovery abduction clearance
+      const phi = sLeg * w.amp * ground + w.air * 0.45;
       this.turn(`${side}UpperLeg`, X, -phi);
-      const knee = Math.max(0, Math.sin(w.phase + (side === 'right' ? Math.PI : 0) + 1.2)) * w.amp * 1.3 + w.air * 0.9;
+      this.turn(`${side}UpperLeg`, Z, -hipList * 0.55);
+
+      // Stance absorption micro-flex + swing-phase knee recovery peak
+      const swingKnee = Math.max(0, Math.sin(sidePhase + 1.15)) * w.amp * (w.run ? 1.55 : 1.18) * ground;
+      const stanceAbsorb = Math.max(0, -cLeg) * 0.14 * w.amp * ground;
+      const knee = swingKnee + stanceAbsorb + w.air * 0.92;
       this.turn(`${side}LowerLeg`, X, knee);
-      this.turn(`${side}Foot`, X, -knee * 0.25);
-      // arms swing against the leg on their own side
-      this.turn(`${side}UpperArm`, X, phi * 0.9 + w.air * -0.5);
+
+      // Foot & toe biomechanics: heel-strike dorsiflexion (-) -> flat -> toe-off plantarflexion (+)
+      const heelStrike = Math.max(0, sLeg) * -0.22 * w.amp * ground;
+      const toeOff = Math.max(0, -sLeg) * 0.34 * w.amp * ground;
+      this.turn(`${side}Foot`, X, heelStrike + toeOff - swingKnee * 0.22 - w.air * 0.20);
+      const toeExtend = Math.max(0, -sLeg) * -0.45 * w.amp * ground;
+      if (this.has(`${side}Toes`)) this.turn(`${side}Toes`, X, toeExtend);
+
+      // Arm swing opposes same-side leg, with clavicle protraction/retraction & 0.38 rad elbow lag!
+      const armSwing = sLeg * w.amp * (w.run ? 1.05 : 0.78) * ground;
+      const armLag = Math.sin(sidePhase - 0.38) * dir * w.amp * ground;
+      this.turn(`${side}Shoulder`, Y, -k * armSwing * 0.16);
+      this.turn(`${side}Shoulder`, Z, k * (breath * 0.65 + Math.max(0, -armSwing) * 0.06));
+      this.turn(`${side}UpperArm`, X, armSwing + w.air * -0.52);
+      // Forearm bends deeper on forward upswing (`armLag < 0`) and extends gently on backswing
+      const dynElbow = Math.max(0.08, baseElbow + (-armLag * (w.run ? 0.48 : 0.36)));
+      this.turn(`${side}LowerArm`, X, -dynElbow);
+      this.turn(`${side}Hand`, Z, k * 0.05);
     }
+
+    // Natural hand articulation: athletic soft fist during sprint, relaxed anatomical finger cascade during walk
+    this.relaxHands(w.run ? 0.68 : 0.32);
   }
 
   /** seated at the wheel; returns the root offset to apply (avatar root position inside its parent) */

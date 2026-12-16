@@ -617,19 +617,15 @@ export class FaceTools {
       }
       if (cheekSamples.length >= 16) {
         cheekSamples.sort((a, b) => a[0] - b[0]);
-        const lo = Math.floor(cheekSamples.length * 0.58);
-        const hi = Math.max(lo + 1, Math.floor(cheekSamples.length * 0.88));
+        // Sample TRUE median lit cheek tone (35th–68th percentile — NOT bright specular highlight!) so neck & side-cheek match seamlessly
+        const lo = Math.floor(cheekSamples.length * 0.35);
+        const hi = Math.max(lo + 1, Math.floor(cheekSamples.length * 0.68));
         let rs = 0, gs = 0, bs = 0, n = 0;
         for (let i = lo; i < hi; i++) { rs += cheekSamples[i][1]; gs += cheekSamples[i][2]; bs += cheekSamples[i][3]; n++; }
         const hRaw = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
         rawCheekHex = `#${hRaw(rs / n)}${hRaw(gs / n)}${hRaw(bs / n)}`;
-        // Inverse-sRGB lift matches skinMaterial.ts's double-sRGB neck tinting to the single-sRGB projected face PNG!
-        // (skinMaterial calls new THREE.Color(hex).convertSRGBToLinear(), so passing c^(1/2.2) yields identical linear RGB.)
-        const matchNeck = (v: number) => {
-          const n01 = Math.max(0.02, Math.min(0.98, v / 255));
-          return Math.max(0, Math.min(255, Math.round(Math.pow(n01, 1 / 2.2) * 255))).toString(16).padStart(2, '0');
-        };
-        skinHex = `#${matchNeck(rs / n)}${matchNeck(gs / n)}${matchNeck(bs / n)}`;
+        // Match `skinMaterial.ts` vertex-color tone scale accurately without over-lifting side-cheek/neck brightness!
+        skinHex = rawCheekHex;
       }
       if (plm[468] && plm[473]) {
         const irisSamples = [
@@ -724,11 +720,11 @@ export class FaceTools {
       const uc = uvAttr.getX(c), vcUv = uvAttr.getY(c);
       if (Math.max(Math.abs(ua - ub), Math.abs(ub - uc), Math.abs(uc - ua)) > 0.25) continue;
 
-      // Feather smoothly to 0 WELL INSIDE the front-facing cheek triangles so no faceted edge ever appears in side profile!
-      const frontFade = smoothstep(0.32, 0.80, nz);
-      const chinFade = smoothstep(H.chinY - 0.004, H.chinY + 0.028, py);
-      const sideFade = 1 - smoothstep(eyeSpan * 0.76, eyeSpan * 1.22, Math.abs(px - midX));
-      const topFade = 1 - smoothstep(H.crown - 0.072, H.crown - 0.022, py);
+      // Feather smoothly to 0 WELL INSIDE front-facing cheeks so side-profile skin uses clean seamless base texture!
+      const frontFade = smoothstep(0.42, 0.86, nz);
+      const chinFade = smoothstep(H.chinY + 0.002, H.chinY + 0.036, py);
+      const sideFade = 1 - smoothstep(eyeSpan * 0.68, eyeSpan * 1.06, Math.abs(px - midX));
+      const topFade = 1 - smoothstep(H.crown - 0.082, H.crown - 0.034, py);
       const alpha = frontFade * chinFade * sideFade * topFade;
       if (alpha < 0.01) continue;
 
@@ -748,9 +744,12 @@ export class FaceTools {
     const alpCv = document.createElement('canvas'); alpCv.width = alpCv.height = SIZE;
     const ag = alpCv.getContext('2d', { willReadFrequently: true })!;
 
-    // Fill UV gutter with true photo sRGB cheek tone (NOT lifted neck hex) so side cheeks never get pale halos!
+    // Fill UV gutter with true photo sRGB cheek tone AND fill `alpCv` with opaque black FIRST so
+    // Canvas2D Gaussian blur operates cleanly without premultiplied-alpha step edges!
     cg.fillStyle = rawCheekHex ?? '#b68167';
     cg.fillRect(0, 0, SIZE, SIZE);
+    ag.fillStyle = '#000000';
+    ag.fillRect(0, 0, SIZE, SIZE);
 
     const toUvX = (u: number) => ((u - u0) / (u1 - u0)) * SIZE;
     const toUvY = (v: number) => ((v - v0) / (v1 - v0)) * SIZE;
@@ -791,16 +790,40 @@ export class FaceTools {
       ag.fill();
     }
 
-    // Soften alpha mask edge (48px blur) for completely invisible cheek/neck/forehead transition into base photographic skin
+    // Soften alpha mask edge (64px blur over opaque black->white grayscale mask) + exclude dark front-photo
+    // hairline/cheek-shadow smudges in the outer feather band (`a < 0.82`) for 100% seamless 90° profile skin!
     const blurAlp = document.createElement('canvas'); blurAlp.width = blurAlp.height = SIZE;
     const bag = blurAlp.getContext('2d', { willReadFrequently: true })!;
-    bag.filter = 'blur(48px)';
+    bag.fillStyle = '#000000';
+    bag.fillRect(0, 0, SIZE, SIZE);
+    bag.filter = 'blur(64px)';
     bag.drawImage(alpCv, 0, 0);
 
     const colData = cg.getImageData(0, 0, SIZE, SIZE);
     const alpData = bag.getImageData(0, 0, SIZE, SIZE).data;
+    const gutterCol = new THREE.Color(rawCheekHex ?? '#b68167').convertLinearToSRGB();
+    const gr = Math.round(gutterCol.r * 255), gg = Math.round(gutterCol.g * 255), gb = Math.round(gutterCol.b * 255);
+    const gutterLum = 0.299 * gr + 0.587 * gg + 0.114 * gb;
     for (let i = 0; i < SIZE * SIZE; i++) {
-      colData.data[i * 4 + 3] = alpData[i * 4];
+      const aByte = alpData[i * 4];
+      const aNorm = aByte / 255;
+      const o = i * 4;
+      if (aByte > 0) {
+        const pr = colData.data[o], pg = colData.data[o + 1], pb = colData.data[o + 2];
+        const pLum = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+        // Suppress dark photo hair/background pixels bleeding onto outer forehead/temple/cheek feather rim!
+        const darkGuard = aNorm < 0.88 && pLum < gutterLum * 0.62 ? smoothstep(gutterLum * 0.36, gutterLum * 0.62, pLum) : 1.0;
+        const keep = smoothstep(0.18, 0.84, aNorm) * darkGuard;
+        if (keep < 0.999) {
+          colData.data[o] = Math.round(gr + (pr - gr) * keep);
+          colData.data[o + 1] = Math.round(gg + (pg - gg) * keep);
+          colData.data[o + 2] = Math.round(gb + (pb - gb) * keep);
+        }
+        // Taper alpha cleanly with S-curve so outer feather dissolves invisibly into tone-matched base skin
+        colData.data[o + 3] = Math.round(smoothstep(0.06, 0.94, aNorm) * darkGuard * 255);
+      } else {
+        colData.data[o + 3] = 0;
+      }
     }
     cg.putImageData(colData, 0, 0);
 
