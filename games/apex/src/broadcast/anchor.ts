@@ -335,16 +335,18 @@ export class RaceDayAnchor {
       if (mt.normalScale) mt.normalScale.set(0.12, 0.12);
       m.material = mt; this.ownMats.push(mt);
     });
-    // tailored: the jacket at 70% of the cut's gap off her body (sleeves 50%), the trousers 55% (the cuts are loose, layer-safe fits)
+    // Slim the trousers' lower legs slightly; keep `garment:blazer` at its true `garments.ts` layered standoff
+    // so structured shoulder pads, folded 3D lapels (`lapel:blazer`), crimson piping (`trim:blazer`), and the
+    // inner `shell-cream` top never clip or poke through!
     const body = av.dresser?.body.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
     av.root.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
-      if (!body || !m.isSkinnedMesh || !/^garment:(blazer|trousers)$/.test(m.name)) return;
+      if (!body || !m.isSkinnedMesh || m.name !== 'garment:trousers') return;
       const src = m.userData.src as Int32Array | undefined, pos = m.geometry.getAttribute('position') as THREE.BufferAttribute;
       if (!src) return;
       for (let i = 0; i < pos.count; i++) {
         const b = src[i]; if (b < 0 || b >= body.count) continue;
-        const r = map.region[b], k = m.name === 'garment:trousers' ? (r === REGION.pelvis ? 1 : 1 - 0.4 * sm(0.05, 0.4, map.legT[b])) : r === REGION.upperArm || r === REGION.forearm ? 0.5 : 0.7;   // slim trousers, tailored sleeves
+        const r = map.region[b], k = r === REGION.pelvis ? 1 : 1 - 0.35 * sm(0.08, 0.42, map.legT[b]);
         pos.setXYZ(i, body.getX(b) + (pos.getX(i) - body.getX(b)) * k, body.getY(b) + (pos.getY(i) - body.getY(b)) * k, body.getZ(b) + (pos.getZ(i) - body.getZ(b)) * k);
       }
       pos.needsUpdate = true; m.geometry.computeVertexNormals();
@@ -370,7 +372,7 @@ export class RaceDayAnchor {
         }
         phase[i] = x * 9 + y * 6 + z * 4;
       }
-      this.flutters.push({ mesh: m, base: Float32Array.from(pos.array as Float32Array), w, phase, amp: blazer ? 0.014 : 0.007 });
+      this.flutters.push({ mesh: m, base: Float32Array.from(pos.array as Float32Array), w, phase, amp: blazer ? 0.008 : 0.007 });
       if (blazer) this.pipe(m, pos, src);
     });
   }

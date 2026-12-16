@@ -437,9 +437,31 @@ export async function applySkinTexture(map: BodyMap, sliders: Record<string, num
   const col = new Float32Array(map.count * 3);
   const preTinted = !!H;
   const white = new THREE.Color(1, 1, 1);
+  // MakeHuman's hand/finger UV island is notably lighter & cooler than the torso/neck/face island.
+  // Measure actual hand texel average vs torso average (`L.avg`) and softly balance `REGION.hand` so
+  // hands holding mics/steering wheels match the neck, arms, and projected face naturally under sunlight!
+  let handR = 0, handG = 0, handB = 0, handN = 0;
+  if (uv) {
+    for (let i = 0; i < map.count; i++) {
+      if (map.region[i] !== REGION.hand) continue;
+      const t = texel(i);
+      handR += t.r; handG += t.g; handB += t.b; handN++;
+    }
+  }
+  const handCorr = new THREE.Color(1, 1, 1);
+  if (handN > 16) {
+    const hAvgR = handR / handN, hAvgG = handG / handN, hAvgB = handB / handN;
+    // Gently pull pale/greyish hand albedo toward torso skin tone (preserving natural knuckle/palm lightness variation)
+    handCorr.setRGB(
+      Math.min(1.10, Math.max(0.72, 0.25 + 0.75 * (avgLin.r / Math.max(0.03, hAvgR)) * 0.94)),
+      Math.min(1.06, Math.max(0.66, 0.25 + 0.75 * (avgLin.g / Math.max(0.03, hAvgG)) * 0.88)),
+      Math.min(1.02, Math.max(0.60, 0.25 + 0.75 * (avgLin.b / Math.max(0.03, hAvgB)) * 0.84)),
+    );
+  }
+  const handColor = preTinted ? handCorr : scale.clone().multiply(handCorr);
   for (let i = 0; i < map.count; i++) {
     const r = map.region[i];
-    let c = preTinted ? white : scale;
+    let c = r === REGION.hand ? handColor : (preTinted ? white : scale);
     if (r === REGION.teeth || r === REGION.tongue) {
       const t = texel(i), want = r === REGION.teeth ? teeth : tongue;
       const tr = preTinted ? t.r * scale.r : t.r;

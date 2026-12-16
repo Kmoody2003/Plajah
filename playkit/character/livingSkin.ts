@@ -26,7 +26,7 @@
  * at +1), y in eye-to-mouth heights from the eye line (the mouth at −1), z = 1 on the face's front, 0 elsewhere.
  */
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, pow, sqrt, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, texture, uv, materialColor, normalLocal, normalView, positionView, positionGeometry, cameraPosition, modelViewMatrix, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
+import { Fn, attribute, float, vec2, vec3, vec4, abs, exp, sin, cos, atan, length, max, min, pow, sqrt, clamp, mix, step, smoothstep, dot, cross, normalize, sign, uniform, uniformArray, texture, uv, materialColor, vertexColor, normalLocal, normalView, positionView, positionGeometry, cameraPosition, modelViewMatrix, faceDirection, fwidth, mx_worley_noise_float, mx_noise_float } from 'three/tsl';
 
 type N = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -240,8 +240,14 @@ export function livingHairOnRoot(root: THREE.Object3D): THREE.MeshPhysicalNodeMa
  */
 export function livingSkinMaterial(source: THREE.Material, faceMm: [number, number], opts: { teeth?: boolean } = {}): THREE.MeshSSSNodeMaterial {
   const mat = new THREE.MeshSSSNodeMaterial();
-  for (const key in source) (mat as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
+  for (const key in source) {
+    if (key === 'onBeforeCompile' || key === 'customProgramCacheKey') continue;
+    (mat as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
+  }
   (mat as unknown as { type: string }).type = 'MeshSSSNodeMaterial';
+  // Handle vertexColors inside colorNode so MakeHuman's teeth texel-division vertexColor (~5-8x) NEVER multiplies teethRgb!
+  const useVertCol = !!(source as THREE.MeshPhysicalMaterial).vertexColors;
+  mat.vertexColors = false;
   const wrinkle = uniformArray([0, 0, 0, 0, 0, 0], 'float') as N;
   const blood = uniform(0) as N;
   const mm = uniform(new THREE.Vector2(faceMm[0], faceMm[1])) as N;
@@ -326,14 +332,15 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     return mix(c, col('#8a3f48').mul(0.3), isTongue);                          // the tongue, in the mouth's shade
   })().toVar() : vec3(0, 0, 0);
 
-  // enamel lets light in and the lower lip throws some back: teeth in the upper lip's shadow are not the sky's grey
-  if (opts.teeth) mat.emissiveNode = teethRgb.mul(isTooth.mul(float(1).sub(isTongue)).mul(0.22));
+  // Subtle oral cavity bounce light on teeth (0.05 prevents dark shadow crush without glowing bright white through parted lips!)
+  if (opts.teeth) mat.emissiveNode = teethRgb.mul(isTooth.mul(float(1).sub(isTongue)).mul(0.05));
   mat.roughnessNode = mix(clamp(region.y.add(float(1).sub(show).mul(0.06)).add(micro.mul(1500.0)), 0.25, 0.85), mix(float(0.2), float(0.34), isTongue), isTooth);
 
   // colour: a crease holds a little shade; the blood under the skin
   mat.colorNode = Fn(() => {
     const base: N = materialColor;
-    let rgb: N = base.rgb.mul(float(1).sub(min(0.3, depth.add(micro.mul(float(1).sub(isTooth)).mul(6.0)).mul(420.0))));
+    const skinBase: N = useVertCol ? base.rgb.mul(vertexColor().rgb) : base.rgb;
+    let rgb: N = skinBase.mul(float(1).sub(min(0.3, depth.add(micro.mul(float(1).sub(isTooth)).mul(6.0)).mul(420.0))));
     const bx: N = abs(fc.x), by: N = fc.y, on: N = smoothstep(0.9, 1.0, fc.z), side: N = step(0.0, fc.x);
     const g = (u: N, s: number): N => u.div(s).mul(u.div(s));
     const cheek: N = exp(g(bx.sub(1.25), 0.7).add(g(by.add(0.5), 0.45)).negate());
@@ -358,18 +365,19 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     return normalize(abs(det).mul(n).sub(sign(det).mul(r1.mul(bx).add(r2.mul(by)))));
   })();
 
-  // thin flesh: the ears (well out to the side) and the nose's wings let light through, red the most
+  // thin flesh: ONLY the outer ear pinna and nose wings let subtle warm crimson-rose backlight through
+  // (calibrated for high-intensity outdoor HDR sunlight ~4-6x so backlit ears never clip to yellow-white!)
   const thin: N = Fn(() => {
-    const ax: N = abs(fc.x), y: N = fc.y;
-    const ear: N = smoothstep(1.7, 2.3, ax).mul(smoothstep(-1.6, -0.6, y)).mul(smoothstep(1.0, 0.2, y));
-    const wing: N = exp(ax.sub(0.42).div(0.14).mul(ax.sub(0.42).div(0.14)).add(y.add(0.62).div(0.16).mul(y.add(0.62).div(0.16))).negate());
-    return clamp(ear.add(wing.mul(0.6)), 0.0, 1.0);
+    const on: N = smoothstep(0.9, 1.0, fc.z), ax: N = abs(fc.x), y: N = fc.y;
+    const ear: N = on.mul(smoothstep(2.15, 2.65, ax)).mul(smoothstep(-0.72, -0.34, y)).mul(smoothstep(0.06, -0.18, y));
+    const wing: N = on.mul(exp(ax.sub(0.42).div(0.14).mul(ax.sub(0.42).div(0.14)).add(y.add(0.62).div(0.16).mul(y.add(0.62).div(0.16))).negate()));
+    return clamp(ear.add(wing.mul(0.55)), 0.0, 1.0);
   })();
-  mat.thicknessColorNode = vec3(0.95, 0.2, 0.08).mul(thin);
-  mat.thicknessDistortionNode = float(0.15);
-  mat.thicknessPowerNode = float(3.0);
-  mat.thicknessScaleNode = float(6.0);
-  mat.thicknessAttenuationNode = float(0.6);
+  mat.thicknessColorNode = vec3(0.72, 0.16, 0.08).mul(thin);
+  mat.thicknessDistortionNode = float(0.22);
+  mat.thicknessPowerNode = float(3.8);
+  mat.thicknessScaleNode = float(0.22);
+  mat.thicknessAttenuationNode = float(0.25);
   mat.needsUpdate = true;
   return mat;
 }

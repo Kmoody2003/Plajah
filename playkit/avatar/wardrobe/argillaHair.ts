@@ -74,10 +74,13 @@ function scalpOf(map: BodyMap): { scalp: Scalp; snap: (p: V3, lift: number) => {
     const x = map.pos[i * 3], y = map.pos[i * 3 + 1], z = map.pos[i * 3 + 2];
     if (y < H.eyeL.y - 0.055) continue;
     // Exclude protruding ear pinnae on the side when building the smooth cranial dome surface
-    const isEarPinna = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.80 && y < H.eyeL.y + 0.028 && z < cz + 0.025 && z > cz - 0.055;
+    const isEarPinna = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.80 && y < H.eyeL.y + 0.022 && z < cz + 0.022 && z > cz - 0.055;
     if (isEarPinna) continue;
     if (y >= H.eyeL.y - 0.02) head.push(x, y, z);
-    if (r === REGION.scalp || y >= H.eyeL.y + 0.005) {
+    // Include smooth pre-auricular / lower-temple skin alongside `REGION.scalp` so Layer 1B temple & sideburn
+    // strands conform seamlessly below eye level instead of snapping up to a hard horizontal cutoff above the ear!
+    const isTempleWall = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.48 && y >= H.eyeL.y - 0.048 && z > cz - 0.034;
+    if (r === REGION.scalp || y >= H.eyeL.y + 0.005 || isTempleWall) {
       isSkullVert[i] = 1;
       scalpVerts.push(i);
     }

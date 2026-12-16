@@ -115,7 +115,9 @@ export class FaceDriver {
       _v.sub(mid);
       const yaw = Math.atan2(_v.x, _v.z), pitch = Math.atan2(_v.y, Math.hypot(_v.x, _v.z));
       const hold = THREE.MathUtils.clamp(2.2 - Math.abs(yaw) / 0.45, 0, 1);                    // past what eyes reach they let go
-      gaze.yaw += yaw * hold; gaze.pitch += pitch * hold;
+      // Clamp lookAt eye turn to realistic socket range (±19.5° yaw) so sharp camera cuts never swing sclera past the canthus
+      gaze.yaw += THREE.MathUtils.clamp(yaw * hold, -0.34, 0.34);
+      gaze.pitch += THREE.MathUtils.clamp(pitch * hold, -0.28, 0.24);
     }
     // MetaHuman physiological life: ballistic micro-saccades + gaze-shift reflex blinks + natural 11 ms lid asymmetry + quiet breath micro-life
     const ask: Record<string, number> = { ...this.want };

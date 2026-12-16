@@ -1315,18 +1315,17 @@ export function generateAaaHairGuides(
       });
     }
 
-    // 1B. Soft Curved Lower-Temple / Supra-Auricular Arch (18 per side): seals the temple completely above
-    //     the ear attachment while curving cleanly UP & OVER the ear helix (`eOverEar = +0.02..+0.34`) so ZERO
-    //     cards invade the ear pinna box!
+    // 1B. Soft Curved Lower-Temple / Supra-Auricular Arch (22 per side): seals the temple completely above
+    //     and just ahead of the ear attachment while curving cleanly UP & OVER the ear helix (`0 ear pts`!)
     for (const sideSign of [-1, 1] as const) {
-      const tuckCount = 18;
+      const tuckCount = 22;
       for (let k = 0; k < tuckCount; k++) {
         const f = k / (tuckCount - 1); // 0 = delicate pre-ear sideburn right ahead of tragus, 1 = merges into Layer 1A temple
-        const a0 = sideSign * (1.24 - f * 0.14 + Math.sin(f * Math.PI) * 0.03 + (rand() - 0.5) * 0.02);
-        const e0 = -0.38 + f * 0.46 + (rand() - 0.5) * 0.012;
-        // Arch smoothly right along the supra-auricular crease cleanly ABOVE the ear pinna (zero bare temple stipple & 0 ear pts!)
-        const aOverEar = sideSign * (1.66 + (1 - f) * 0.10 + (rand() - 0.5) * 0.03);
-        const eOverEar = -0.04 + f * 0.34;
+        const a0 = sideSign * (1.28 - f * 0.16 + Math.sin(f * Math.PI) * 0.03 + (rand() - 0.5) * 0.02);
+        const e0 = -0.34 + f * 0.44 + (rand() - 0.5) * 0.012;
+        // Arch smoothly right along the supra-auricular crease cleanly ABOVE the ear pinna (zero bald temple gap & 0 ear pts!)
+        const aOverEar = sideSign * (1.68 + (1 - f) * 0.08 + (rand() - 0.5) * 0.03);
+        const eOverEar = -0.02 + f * 0.32;
         // Sweep all the way back into the rear half-up twist (never stopping in a vertical cliff behind the ear!)
         const aBack = sideSign * (2.60 + (1 - f) * 0.36 + (rand() - 0.5) * 0.05);
         const eBack = gatherEl - 0.22 + f * 0.32;
@@ -1338,7 +1337,7 @@ export function generateAaaHairGuides(
           const s = t * t * (3 - 2 * t);
           const a = (1 - s) * (1 - s) * a0 + 2 * (1 - s) * s * aOverEar + s * s * aBack;
           const e = (1 - s) * (1 - s) * e0 + 2 * (1 - s) * s * eOverEar + s * s * eBack;
-          const lift = i === 0 ? -0.0022 : (0.0016 + Math.sin(t * Math.PI) * (0.0028 + 0.0018 * f) + t * 0.0020);
+          const lift = i === 0 ? -0.0018 : (0.0024 + Math.sin(t * Math.PI) * (0.0030 + 0.0020 * f) + t * 0.0022);
           const hit = onSkull(a, e, lift);
           points.push(hit.p);
           facing.push(hit.n);
@@ -1346,8 +1345,8 @@ export function generateAaaHairGuides(
         coreGuides.push({
           points,
           facing,
-          width: (0.013 + f * 0.006) + rand() * 0.003,
-          arch: 0.16,
+          width: (0.015 + f * 0.007) + rand() * 0.003,
+          arch: 0.18,
           column: f < 0.25 ? (k % 2) : (2 + (k % 3)),
           toneJitter: 0.86 + rand() * 0.24,
           rootAo: 0.54,

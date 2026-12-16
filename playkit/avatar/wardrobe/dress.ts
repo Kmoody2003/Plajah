@@ -83,7 +83,7 @@ export class AvatarDresser {
     let best = 0, yLine = 0;
     for (const [k, ids] of bins) if (ids.length > best) { best = ids.length; yLine = k * 0.0005; }
     const lipFront = lip.reduce((m, i) => Math.max(m, at(i, 2)), -Infinity);
-    const dy = yLine - 0.0015 - uEdge, dz = lipFront - 0.011 - front;
+    const dy = yLine - 0.0015 - uEdge, dz = lipFront - 0.0125 - front;
     this.body.userData.teethSeat = { dy, dz, yLine, uEdge, front, lipFront };   // what was measured (debug)
     if (Math.abs(dy) > 0.012 || Math.abs(dz) > 0.012) return;                  // a mouth this far off is not a lip line: leave it
     for (const i of [...teeth, ...tongue]) { d[i * 3 + 1] += dy; d[i * 3 + 2] += dz; }

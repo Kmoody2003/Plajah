@@ -128,6 +128,8 @@ function build(template: THREE.Group, config: AvatarConfig, bones: BoneDeltas | 
     dresser.apply(config.outfit, config.skin, config.sliders, config.sculpt);
     if (dresser.map) skinReady = applySkinTexture(dresser.map, config.sliders, config.skin, undefined, look?.faceTint, activeHead).then(() => undefined, (e) => console.warn('[avatar] skin texture:', e));
     for (const m of dresser.morphMeshes()) if (!meshes.includes(m)) meshes.push(m);
+    // Apply body sliders & sculpt morphs to freshly built garments, folded lapels, and piping too
+    applyBodyShape(meshes, config.sliders, config.sculpt);
   } catch (e) { console.warn('[avatar] could not dress the avatar:', e); }
   // a photo-placed eyeball is worn at a real eye's size: the eye picture is laid on again to match (and an own copy gets its first one)
   { const eyes: THREE.Mesh[] = []; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh && isEye(o)) eyes.push(o as THREE.Mesh); });
