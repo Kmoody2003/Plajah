@@ -71,6 +71,31 @@ import {
 } from '../../services/pulse/uniqueMoment';
 import { FRAG_SRC, SCENE_INDEX, SCENE_LABELS, VERT_SRC } from './shaders';
 import { loadSampleLibrary } from '../../services/pulse/samples';
+import {
+  addTracksToDeck,
+  clearFileDeck,
+  createFileDeckState,
+  formatDeckTime,
+  getCurrentDeckTrack,
+  loadStoredDeckPreferences,
+  markTrackPlayed,
+  onFileTrackEnded,
+  onLiveTrackBoundary,
+  pickNextDeckTrack,
+  removeTrackFromDeck,
+  reorderTrackInDeck,
+  saveStoredDeckPreferences,
+  setFileDeckMode,
+  setFileDeckSettings,
+  type FileDeckMode,
+  type FileDeckState,
+  type FileDeckTrack,
+} from '../../services/pulse/fileDeck';
+import {
+  PulseFileDeckPlayer,
+  filesToDeckTracks,
+  revokeTrackBlobUrls,
+} from '../../services/pulse/fileDeckAudio';
 // The local sample library (pulse-lab.vite.config.mjs serves it): songs pick up vocals and FX once it loads.
 void loadSampleLibrary('/pulse-samples/v1/manifest.json', '/pulse-samples/v1');
 
@@ -190,6 +215,11 @@ interface ActiveDjMix {
 
 let ctx: AudioContext | null = null;
 let mixer: DjDeckMixer | null = null;
+let filePlayer: PulseFileDeckPlayer | null = null;
+let fileDeck: FileDeckState = createFileDeckState(loadStoredDeckPreferences());
+let fileDeckPos = { currentTime: 0, duration: 0, paused: true };
+let fileDeckOpen = false;
+let fileDeckMsg = '';
 let playing = false;
 let startCtx = 0;
 let startBeat = 0;
@@ -205,7 +235,7 @@ const timeOf = (beat: number) => startCtx + (beat - startBeat) * spb();
 
 // ───────────────────────── Single-Lane Priority Render Queue ─────────────────────────
 const printed = new Map<string, RenderedPhrase>();
-const MAX_PRINTED_SLICES = 10;
+const MAX_PRINTED_SLICES = 14;
 const keyOf = (t: PulseTrack, k: number) => `${t.seed}:${t.uniqueMoment?.momentSeed ?? 0}:${k}`;
 
 interface RenderJob {
@@ -432,6 +462,7 @@ function schedule() {
     refreshTrackVisuals();
     buildStaticUi();
     setStatus('');
+    handleLiveBoundaryForFileDeck();
     return schedule();
   }
 
@@ -476,9 +507,8 @@ function schedule() {
   for (let j = curSlice + 1; j <= Math.min(flatLimitSlice, curSlice + ahead); j++) {
     const res = schedulePlainSlice(track, j);
     if (!res.started && !res.expired && j === curSlice + 1) {
-      // Only fire tv-fast rescue on genuine imminent underrun (< 0.65s remaining) so 3-4s Chora WASM
-      // renders always finish cleanly on time without premature demotion!
-      if (timeOf(j * PHRASE_BEATS) - ctx.currentTime < 0.65) triggerEmergencyFastRender(track, j);
+      // Trigger tv-fast rescue with 1.8s runway so a rare CPU spike finishes BEFORE the barline (zero gap!).
+      if (timeOf(j * PHRASE_BEATS) - ctx.currentTime < 1.8) triggerEmergencyFastRender(track, j);
     }
   }
 
@@ -615,13 +645,18 @@ async function seek(beat: number) {
   startCtx = ctx.currentTime + 1e6;
   const k = Math.floor(clampedBeat / PHRASE_BEATS);
   const key = keyOf(track, k);
-  if (!printed.has(key)) {
+  const totalSlices = Math.ceil((track.bars * 4) / PHRASE_BEATS);
+  const kNext = k + 1 < totalSlices ? k + 1 : -1;
+  const needK = !printed.has(key);
+  const needNext = kNext >= 0 && !printed.has(keyOf(track, kNext));
+  if (needK || needNext) {
     setStatus(`Tuning ${track.style.name} · ${budget.spec.label}…`);
-    // Queue k+1 immediately behind k so lookahead begins the exact millisecond k finishes!
-    const totalSlices = Math.ceil((track.bars * 4) / PHRASE_BEATS);
-    const pNow = requestPhrase(track, k, { urgent: true });
-    if (k + 1 < totalSlices) void requestPhrase(track, k + 1, { urgent: true });
-    await pNow;
+    // Pre-buffer TWO full slices (k AND k+1) before releasing the audio clock so playback NEVER
+    // stalls or hits an opening silence gap, then immediately queue k+2 behind them!
+    const pNow = needK ? requestPhrase(track, k, { urgent: true }) : Promise.resolve(printed.get(key)!);
+    const pNext = needNext ? requestPhrase(track, kNext, { urgent: true }) : Promise.resolve(null);
+    if (k + 2 < totalSlices) void requestPhrase(track, k + 2, { urgent: false });
+    await Promise.all([pNow, pNext]);
   }
   if (token !== seekToken || !ctx) return;
   startBeat = clampedBeat;
@@ -635,13 +670,97 @@ function startClock() {
   timer = window.setInterval(schedule, 80);
 }
 
-async function play() {
-  wakeDock();
+function ensureAudioGraph() {
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: 'playback' });
     mixer = new DjDeckMixer(ctx);
   }
+  if (!filePlayer && mixer) {
+    filePlayer = new PulseFileDeckPlayer(mixer, {
+      onTimeUpdate: (currentTime, duration, paused) => {
+        fileDeckPos = { currentTime, duration, paused };
+        renderFileDeckTransport();
+      },
+      onApproachingEnd: () => {
+        handleFileTrackEnd();
+      },
+      onEnded: () => {
+        handleFileTrackEnd();
+      },
+      onError: (_id, msg) => {
+        fileDeckMsg = msg;
+        renderFileDeckDrawer();
+      },
+    });
+  }
+}
+
+async function playFileDeckTrack(t: FileDeckTrack) {
+  wakeDock();
+  ensureAudioGraph();
+  if (!ctx || !filePlayer) return;
   await ctx.resume();
+  fileDeck = markTrackPlayed(fileDeck, t.id);
+  saveStoredDeckPreferences(fileDeck);
+  fileDeckMsg = `Spinning “${t.title}”…`;
+  renderFileDeckDrawer();
+  buildStaticUi();
+  const ok = await filePlayer.playTrack(t, {
+    crossfadeSec: fileDeck.crossfadeSec,
+    targetGain: fileDeck.gain,
+  });
+  if (!ok) {
+    fileDeck = { ...fileDeck, playing: false, activeSource: 'live-pulse' };
+  }
+  renderFileDeckDrawer();
+  buildStaticUi();
+}
+
+function returnFileDeckToLive() {
+  wakeDock();
+  filePlayer?.returnToLive(fileDeck.crossfadeSec);
+  fileDeck = { ...fileDeck, playing: false, activeSource: 'live-pulse', liveTracksSinceFile: 0 };
+  saveStoredDeckPreferences(fileDeck);
+  fileDeckMsg = 'Crossfading back to Live Pulse 8.3…';
+  renderFileDeckDrawer();
+  buildStaticUi();
+}
+
+function handleLiveBoundaryForFileDeck() {
+  const res = onLiveTrackBoundary(fileDeck);
+  if (res.state !== fileDeck) {
+    fileDeck = res.state;
+  }
+  if (res.shouldSwitchToFile && res.nextTrack) {
+    void playFileDeckTrack(res.nextTrack);
+  }
+}
+
+function handleFileTrackEnd() {
+  if (fileDeck.activeSource !== 'file-deck') return;
+  const res = onFileTrackEnded(fileDeck);
+  fileDeck = res.state;
+  saveStoredDeckPreferences(fileDeck);
+  if (res.action === 'play-next-file' && res.nextTrack) {
+    void filePlayer?.playTrack(res.nextTrack, {
+      crossfadeSec: fileDeck.crossfadeSec,
+      targetGain: fileDeck.gain,
+    });
+  } else {
+    filePlayer?.returnToLive(fileDeck.crossfadeSec);
+  }
+  renderFileDeckDrawer();
+  buildStaticUi();
+}
+
+async function play() {
+  wakeDock();
+  ensureAudioGraph();
+  if (!ctx) return;
+  await ctx.resume();
+  if (fileDeck.activeSource === 'file-deck' && fileDeck.mode !== 'folder-only') {
+    returnFileDeckToLive();
+  }
   playing = true;
   renderPlayBtn();
   startClock();
@@ -834,11 +953,16 @@ function frame(nowMs: number) {
   const t = nowMs / 1000;
   const clock = currentVisualClock();
   const safeBeat = Math.max(0, clock.beat);
-  const { span, energy } = sectionAt(track, safeBeat);
-  const rawKick = ctx && playing ? kickEnvAt(track, safeBeat) : 0;
-  const rawDrop = span.section === 'drop' ? 1 : 0;
-  const rawRiser = riserAt(track, safeBeat);
-  const rawUnique = span.isUnique && !clock.inMix ? 1 : 0;
+  const { span, energy: liveEnergy } = sectionAt(track, safeBeat);
+  const fileActive = fileDeck.activeSource === 'file-deck' && Boolean(mixer);
+  const bands = fileActive && mixer ? mixer.readAnalyserBands() : null;
+  const energy = bands ? Math.max(0.22, bands.energy) : liveEnergy;
+  const rawKick = bands
+    ? Math.min(1, Math.pow(bands.bass, 1.3) * 1.15)
+    : (ctx && playing ? kickEnvAt(track, safeBeat) : 0);
+  const rawDrop = bands ? (bands.energy > 0.55 ? 1 : 0.35) : (span.section === 'drop' ? 1 : 0);
+  const rawRiser = bands ? bands.high * 0.45 : riserAt(track, safeBeat);
+  const rawUnique = !fileActive && span.isUnique && !clock.inMix ? 1 : 0;
 
   const safe = governor.step({
     timeSec: t,
@@ -934,6 +1058,7 @@ ui.innerHTML = `
   <div class="ctl" id="ctlDock" role="toolbar" aria-label="Pulse 8.3 controls">
     <button id="play" class="primary">▶ Play</button>
     <select id="styleSel" aria-label="Style or Live Schedule">${styleOptions}</select>
+    <button id="deckBtn" title="Open Audio File Playback Deck (L)">💿 File Deck</button>
     <button id="dropBtn" title="Jump 4 bars before the drop (D)">⚡ Drop</button>
     <button id="uniqueBtn" class="unique-btn" title="Unrepeatable Listener-Unique section (U)">✨ Only Yours</button>
     <button id="nextBtn" title="Beatmatch & tempo-sync blend into next track (N)">🎛 Mix Next</button>
@@ -943,6 +1068,78 @@ ui.innerHTML = `
     <button id="midiBtn" title="Export multi-track Standard MIDI (.mid)">🎹 .MID</button>
     <button id="choraBtn" title="Export editable Chora GrooveDoc (.chora.json)">🎛 Chora</button>
   </div>
+
+  <aside class="deck-drawer" id="deckDrawer" aria-label="Audio File Playback Deck">
+    <div class="deck-head">
+      <div>
+        <div class="deck-head-title">Pulse 8.3 · Audio File Deck</div>
+        <div class="deck-head-sub" id="deckOnAir">On Air: Live Generative Pulse</div>
+      </div>
+      <button class="deck-close" id="deckClose" aria-label="Close File Deck">×</button>
+    </div>
+    <div class="deck-section">
+      <input type="file" id="deckFolderInput" multiple webkitdirectory directory accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.opus" hidden />
+      <input type="file" id="deckFilesInput" multiple accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.opus" hidden />
+      <div class="deck-row">
+        <button class="deck-btn primary" id="deckLoadApex" style="flex:1">Load Apex Elohim Folder</button>
+      </div>
+      <div class="deck-row">
+        <button class="deck-btn" id="deckBrowseFolder" style="flex:1">Browse Folder</button>
+        <button class="deck-btn" id="deckAddFiles" style="flex:1">Add Files</button>
+      </div>
+      <div class="deck-row">
+        <input class="deck-input" id="deckLocalPath" type="text" placeholder="Local folder path…" />
+        <button class="deck-btn" id="deckLoadPath">Load</button>
+      </div>
+      <div class="deck-modes" id="deckModes">
+        <button class="deck-btn" data-mode="off">Off</button>
+        <button class="deck-btn" data-mode="on-demand">On-Demand</button>
+        <button class="deck-btn" data-mode="interleave">Interleave</button>
+        <button class="deck-btn" data-mode="folder-only">Folder Only</button>
+      </div>
+      <div class="deck-sliders">
+        <label id="deckEveryWrap">Every
+          <select id="deckEvery">
+            <option value="1">1 Pulse</option>
+            <option value="2">2 Pulse</option>
+            <option value="3">3 Pulse</option>
+            <option value="4">4 Pulse</option>
+            <option value="5">5 Pulse</option>
+          </select>
+        </label>
+        <label>Fade <span id="deckFadeVal">4.0s</span>
+          <input type="range" id="deckFade" min="1" max="8" step="0.5" value="4" />
+        </label>
+        <label>Vol
+          <input type="range" id="deckVol" min="0.2" max="1.15" step="0.05" value="0.92" />
+        </label>
+      </div>
+    </div>
+    <div class="deck-section">
+      <div class="deck-meta">
+        <div style="min-width:0">
+          <div class="deck-title" id="deckNowTitle">Drop audio files or load a folder</div>
+          <div class="deck-time" id="deckNowTime">0:00 / 0:00</div>
+        </div>
+        <button class="deck-btn primary" id="deckBackLive" style="display:none">Back to Live</button>
+      </div>
+      <input type="range" class="deck-range" id="deckScrub" min="0" max="1" step="0.25" value="0" disabled />
+      <div class="deck-row" style="justify-content:space-between">
+        <div class="deck-row">
+          <button class="deck-btn" id="deckPrev" title="Previous">⏮</button>
+          <button class="deck-btn cyan" id="deckPlayPause">▶ Play Deck</button>
+          <button class="deck-btn" id="deckNext" title="Next">⏭</button>
+        </div>
+        <div class="deck-row">
+          <button class="deck-btn" id="deckShuffle">Shuffle</button>
+          <button class="deck-btn" id="deckLoop">Loop</button>
+          <button class="deck-btn" id="deckClear">Clear</button>
+        </div>
+      </div>
+      <div class="deck-msg" id="deckMsg"></div>
+    </div>
+    <div class="deck-list" id="deckList"></div>
+  </aside>
 
   <div class="status" id="status"></div>
 `;
@@ -966,7 +1163,7 @@ function wakeDock() {
   clearTimeout(idleTimer);
   if (playing) {
     idleTimer = window.setTimeout(() => {
-      if (playing && document.activeElement?.tagName !== 'SELECT') {
+      if (playing && !fileDeckOpen && document.activeElement?.tagName !== 'SELECT' && document.activeElement?.tagName !== 'INPUT') {
         document.body.classList.add('dock-idle');
       }
     }, 9000);
@@ -976,6 +1173,235 @@ addEventListener('pointermove', wakeDock, { passive: true });
 addEventListener('pointerdown', wakeDock, { passive: true });
 
 $('play').onclick = () => (playing ? pause() : void play());
+$('deckBtn').onclick = () => {
+  fileDeckOpen = !fileDeckOpen;
+  $('deckDrawer').classList.toggle('open', fileDeckOpen);
+  wakeDock();
+  renderFileDeckDrawer();
+};
+$('deckClose').onclick = () => {
+  fileDeckOpen = false;
+  $('deckDrawer').classList.remove('open');
+};
+
+function renderFileDeckTransport() {
+  const active = fileDeck.activeSource === 'file-deck';
+  const cur = getCurrentDeckTrack(fileDeck);
+  $('deckNowTitle').textContent = cur ? cur.title : 'Drop audio files or load a folder';
+  $('deckNowTime').textContent = `${formatDeckTime(fileDeckPos.currentTime)} / ${formatDeckTime(fileDeckPos.duration)}`;
+  const scrub = $('deckScrub') as HTMLInputElement;
+  scrub.max = String(Math.max(1, fileDeckPos.duration || 1));
+  scrub.value = String(Math.min(fileDeckPos.currentTime, fileDeckPos.duration || 1));
+  scrub.disabled = !active || fileDeckPos.duration <= 0;
+  $('deckPlayPause').textContent = active && !fileDeckPos.paused ? '❚❚ Pause' : '▶ Play Deck';
+  $('deckBackLive').style.display = active ? 'inline-block' : 'none';
+  $('deckOnAir').textContent = active ? `On Air: ${cur?.title ?? 'Local Audio File'}` : 'On Air: Live Generative Pulse';
+  $('deckBtn').classList.toggle('deck-active-btn', active || fileDeckOpen);
+  $('deckBtn').textContent = active
+    ? `💿 Deck · ${cur?.title.slice(0, 18) ?? 'Playing'}`
+    : fileDeck.tracks.length > 0
+      ? `💿 File Deck (${fileDeck.tracks.length})`
+      : '💿 File Deck';
+}
+
+function renderFileDeckDrawer() {
+  renderFileDeckTransport();
+  $('deckMsg').textContent = fileDeckMsg;
+  $('deckModes').querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === fileDeck.mode);
+  });
+  $('deckEveryWrap').style.display = fileDeck.mode === 'interleave' ? 'flex' : 'none';
+  ($('deckEvery') as HTMLSelectElement).value = String(fileDeck.interleaveEvery);
+  ($('deckFade') as HTMLInputElement).value = String(fileDeck.crossfadeSec);
+  $('deckFadeVal').textContent = `${fileDeck.crossfadeSec.toFixed(1)}s`;
+  ($('deckVol') as HTMLInputElement).value = String(fileDeck.gain);
+  $('deckShuffle').classList.toggle('active', fileDeck.shuffle);
+  $('deckLoop').classList.toggle('active', fileDeck.loop);
+
+  const listEl = $('deckList');
+  if (!fileDeck.tracks.length) {
+    listEl.innerHTML = '<div class="deck-empty">Click <b>Load Apex Elohim Folder</b>, browse a folder, or drag &amp; drop `.mp3` / `.wav` files here.</div>';
+    return;
+  }
+  const active = fileDeck.activeSource === 'file-deck';
+  listEl.innerHTML = fileDeck.tracks
+    .map((t, i) => {
+      const isCur = t.id === fileDeck.currentTrackId;
+      const playingIcon = isCur && active && !fileDeckPos.paused ? '▶' : String(i + 1);
+      const esc = t.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return `<div class="deck-item${isCur && active ? ' playing' : ''}" data-id="${t.id}">
+        <button class="deck-item-play" data-act="play"><span class="deck-item-idx">${playingIcon}</span><span>${esc}</span></button>
+        <button class="deck-mini" data-act="up" title="Move up"${i === 0 ? ' disabled' : ''}>↑</button>
+        <button class="deck-mini" data-act="down" title="Move down"${i === fileDeck.tracks.length - 1 ? ' disabled' : ''}>↓</button>
+        <button class="deck-mini" data-act="del" title="Remove">×</button>
+      </div>`;
+    })
+    .join('');
+
+  listEl.querySelectorAll<HTMLElement>('.deck-item').forEach((row) => {
+    const id = row.dataset.id!;
+    const item = fileDeck.tracks.find((t) => t.id === id);
+    if (!item) return;
+    row.querySelector('[data-act="play"]')?.addEventListener('click', () => { void playFileDeckTrack(item); });
+    row.querySelector('[data-act="up"]')?.addEventListener('click', () => {
+      fileDeck = reorderTrackInDeck(fileDeck, id, -1);
+      renderFileDeckDrawer();
+    });
+    row.querySelector('[data-act="down"]')?.addEventListener('click', () => {
+      fileDeck = reorderTrackInDeck(fileDeck, id, 1);
+      renderFileDeckDrawer();
+    });
+    row.querySelector('[data-act="del"]')?.addEventListener('click', () => {
+      if (id === fileDeck.currentTrackId && fileDeck.activeSource === 'file-deck') returnFileDeckToLive();
+      revokeTrackBlobUrls([item]);
+      fileDeck = removeTrackFromDeck(fileDeck, id);
+      renderFileDeckDrawer();
+    });
+  });
+}
+
+function ingestLabFiles(files: FileList | File[]) {
+  const built = filesToDeckTracks(files);
+  const res = addTracksToDeck(fileDeck, built, { dedupeBySizeAndStem: true });
+  fileDeck = res.state;
+  fileDeckMsg = res.added
+    ? `Loaded ${res.added} track${res.added === 1 ? '' : 's'}${res.skippedDuplicates ? ` (${res.skippedDuplicates} duplicate skipped)` : ''}.`
+    : 'No new supported audio files found.';
+  renderFileDeckDrawer();
+}
+
+async function loadLabLocalFolder(endpoint: string, body?: Record<string, unknown>) {
+  fileDeckMsg = 'Scanning folder…';
+  renderFileDeckDrawer();
+  try {
+    const res = await fetch(endpoint, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({} as any));
+    if (!res.ok) {
+      fileDeckMsg = data.error || 'Could not scan folder.';
+      renderFileDeckDrawer();
+      return;
+    }
+    const now = Date.now();
+    const tracks: FileDeckTrack[] = (data.tracks || []).map((t: any, i: number) => ({
+      id: `local:${data.token}:${t.id}`,
+      title: t.title,
+      filename: t.filename,
+      url: t.url,
+      sourceKind: 'local-url',
+      sizeBytes: t.sizeBytes,
+      folderName: t.folderName || data.folderName,
+      addedAt: now + i,
+    }));
+    revokeTrackBlobUrls(fileDeck.tracks);
+    fileDeck = addTracksToDeck(fileDeck, tracks, { replace: true, dedupeBySizeAndStem: false }).state;
+    fileDeckMsg = `Loaded ${tracks.length} tracks from ${data.folderName}${data.skippedDuplicates ? ` (${data.skippedDuplicates} duplicate skipped)` : ''}.`;
+    renderFileDeckDrawer();
+  } catch {
+    fileDeckMsg = 'Could not reach local folder route — use Browse Folder or drag files in.';
+    renderFileDeckDrawer();
+  }
+}
+
+$('deckLoadApex').onclick = () => { void loadLabLocalFolder('/api/pulse/deck/default'); };
+$('deckBrowseFolder').onclick = () => { ($('deckFolderInput') as HTMLInputElement).click(); };
+$('deckAddFiles').onclick = () => { ($('deckFilesInput') as HTMLInputElement).click(); };
+($('deckFolderInput') as HTMLInputElement).onchange = (e) => {
+  const input = e.target as HTMLInputElement;
+  if (input.files?.length) ingestLabFiles(input.files);
+  input.value = '';
+};
+($('deckFilesInput') as HTMLInputElement).onchange = (e) => {
+  const input = e.target as HTMLInputElement;
+  if (input.files?.length) ingestLabFiles(input.files);
+  input.value = '';
+};
+$('deckLoadPath').onclick = () => {
+  const p = ($('deckLocalPath') as HTMLInputElement).value.trim();
+  if (p) void loadLabLocalFolder('/api/pulse/deck/scan', { folderPath: p });
+};
+$('deckModes').querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
+  btn.onclick = () => {
+    const m = btn.dataset.mode as FileDeckMode;
+    fileDeck = setFileDeckMode(fileDeck, m);
+    saveStoredDeckPreferences(fileDeck);
+    if (m === 'off' && fileDeck.activeSource === 'file-deck') returnFileDeckToLive();
+    renderFileDeckDrawer();
+  };
+});
+($('deckEvery') as HTMLSelectElement).onchange = (e) => {
+  fileDeck = setFileDeckSettings(fileDeck, { interleaveEvery: Number((e.target as HTMLSelectElement).value) });
+  saveStoredDeckPreferences(fileDeck);
+};
+($('deckFade') as HTMLInputElement).oninput = (e) => {
+  const v = Number((e.target as HTMLInputElement).value);
+  fileDeck = setFileDeckSettings(fileDeck, { crossfadeSec: v });
+  filePlayer?.setCrossfadeSec(v);
+  saveStoredDeckPreferences(fileDeck);
+  $('deckFadeVal').textContent = `${v.toFixed(1)}s`;
+};
+($('deckVol') as HTMLInputElement).oninput = (e) => {
+  const v = Number((e.target as HTMLInputElement).value);
+  fileDeck = setFileDeckSettings(fileDeck, { gain: v });
+  filePlayer?.setGain(v);
+  saveStoredDeckPreferences(fileDeck);
+};
+($('deckScrub') as HTMLInputElement).oninput = (e) => {
+  filePlayer?.seek(Number((e.target as HTMLInputElement).value));
+};
+$('deckBackLive').onclick = () => returnFileDeckToLive();
+$('deckPrev').onclick = () => {
+  const prev = pickNextDeckTrack(fileDeck, { direction: -1, allowCurrentIfOnly: true });
+  if (prev) void playFileDeckTrack(prev);
+};
+$('deckNext').onclick = () => {
+  const nxt = pickNextDeckTrack(fileDeck, { direction: 1, allowCurrentIfOnly: true });
+  if (nxt) void playFileDeckTrack(nxt);
+};
+$('deckPlayPause').onclick = () => {
+  if (!fileDeck.tracks.length) return;
+  if (fileDeck.activeSource !== 'file-deck') {
+    const t = getCurrentDeckTrack(fileDeck) ?? fileDeck.tracks[0];
+    if (t) void playFileDeckTrack(t);
+    return;
+  }
+  if (fileDeckPos.paused) {
+    void filePlayer?.resume();
+    fileDeck = { ...fileDeck, playing: true };
+  } else {
+    filePlayer?.pause();
+    fileDeck = { ...fileDeck, playing: false };
+  }
+  renderFileDeckTransport();
+};
+$('deckShuffle').onclick = () => {
+  fileDeck = setFileDeckSettings(fileDeck, { shuffle: !fileDeck.shuffle });
+  saveStoredDeckPreferences(fileDeck);
+  renderFileDeckDrawer();
+};
+$('deckLoop').onclick = () => {
+  fileDeck = setFileDeckSettings(fileDeck, { loop: !fileDeck.loop });
+  saveStoredDeckPreferences(fileDeck);
+  renderFileDeckDrawer();
+};
+$('deckClear').onclick = () => {
+  if (fileDeck.activeSource === 'file-deck') returnFileDeckToLive();
+  revokeTrackBlobUrls(fileDeck.tracks);
+  fileDeck = clearFileDeck(fileDeck);
+  fileDeckMsg = 'Deck cleared.';
+  renderFileDeckDrawer();
+};
+const drawerEl = $('deckDrawer');
+drawerEl.addEventListener('dragover', (e) => { e.preventDefault(); drawerEl.classList.add('drag-over'); });
+drawerEl.addEventListener('dragleave', () => drawerEl.classList.remove('drag-over'));
+drawerEl.addEventListener('drop', (e) => {
+  e.preventDefault();
+  drawerEl.classList.remove('drag-over');
+  if (e.dataTransfer?.files?.length) ingestLabFiles(e.dataTransfer.files);
+});
 $('dropBtn').onclick = () => {
   const dropIdx = track.sections.findIndex((s) => s.section === 'drop');
   if (dropIdx >= 0) jumpToSection(dropIdx, 4);
@@ -1051,11 +1477,13 @@ const dockFocusable = () =>
 
 addEventListener('keydown', (e) => {
   wakeDock();
-  const inSelect = e.target instanceof HTMLSelectElement;
+  const inSelect = e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement;
 
   if (e.key === 'MediaPlayPause' || (e.code === 'Space' && !inSelect)) {
     e.preventDefault();
     $('play').click();
+  } else if ((e.key === 'l' || e.key === 'L') && !inSelect) {
+    $('deckBtn').click();
   } else if (e.key === 'MediaPlay') {
     if (!playing) void play();
   } else if (e.key === 'MediaPause') {
@@ -1089,6 +1517,14 @@ function renderPlayBtn() {
 }
 
 function buildStaticUi() {
+  if (fileDeck.activeSource === 'file-deck') {
+    const cur = getCurrentDeckTrack(fileDeck);
+    $('npKind').textContent = `FILE DECK · ${fileDeck.mode.toUpperCase()} ROTATION · REACTIVE PULSE VISUALS`;
+    $('title').textContent = cur ? cur.title : 'Audio File Deck';
+    $('progLabel').textContent = cur?.folderName ? `Folder: ${cur.folderName}` : 'Local Audio File';
+    $('credits').textContent = `Equal-power crossfade (${fileDeck.crossfadeSec.toFixed(1)}s) · Shared Pulse 8.3 master bus & live FFT visuals`;
+    return;
+  }
   const npKind = track.isVyraSet
     ? 'VYRA: LIGHTS ON · GENERATIVE MAINSTAGE SET'
     : `NOW PLAYING · ${track.style.name.toUpperCase()} · PROCEDURAL CHORA ENGINE`;
@@ -1152,7 +1588,12 @@ function tickUi(
 ) {
   const cur = clock.beat;
   const head = document.getElementById('head');
-  if (head) head.style.left = `${Math.min(100, (cur / 4 / Math.max(1, track.bars)) * 100)}%`;
+  if (head) {
+    const pct = fileDeck.activeSource === 'file-deck' && fileDeckPos.duration > 0
+      ? (fileDeckPos.currentTime / fileDeckPos.duration) * 100
+      : (cur / 4 / Math.max(1, track.bars)) * 100;
+    head.style.left = `${Math.min(100, Math.max(0, pct))}%`;
+  }
 
   // Live synced BPM display (smoothly glides during tempo-synced DJ blends!)
   const bpmBadge = document.getElementById('bpmBadge');
@@ -1164,7 +1605,9 @@ function tickUi(
 
   $('liveBadge').classList.toggle('unique', inUnique && !clock.inMix);
   $('liveBadge').classList.toggle('mixing', clock.inMix || clock.mixArmed);
-  if (clock.inMix && activeMix) {
+  if (fileDeck.activeSource === 'file-deck') {
+    $('liveText').textContent = `FILE DECK · ${fileDeck.mode.toUpperCase()}`;
+  } else if (clock.inMix && activeMix) {
     const pct = Math.round(clock.mixProgress * 100);
     const swapTag = clock.bassSwapped ? 'BASS SWAPPED' : 'LOCKING PHASE';
     $('liveText').textContent = `${activeMix.plan.label} · ${swapTag} (${pct}%)`;
@@ -1212,6 +1655,7 @@ function tickUi(
 refreshTrackVisuals();
 buildStaticUi();
 renderPlayBtn();
+renderFileDeckDrawer();
 requestAnimationFrame(frame);
 
 (window as unknown as { pulse: unknown }).pulse = {

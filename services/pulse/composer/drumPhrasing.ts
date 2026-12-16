@@ -16,7 +16,8 @@
 // own shapes), the listener's own section is left alone, and every added hit is placed on the song's
 // swing. Deterministic per track seed.
 
-import { mulberry32, swungStepBeat, type PulseDrumHit, type PulseSectionKind } from '../algorithms';
+import { mulberry32, type PulseDrumHit, type PulseSectionKind } from '../algorithms';
+import { bandStepBeat } from './bandGroove';
 import type { PulseDrumVoice } from '../pulseKit';
 
 interface Span { section: PulseSectionKind; startBar: number; bars: number; isUnique?: boolean }
@@ -35,15 +36,18 @@ const COLOUR: PulseDrumVoice[] = ['perc', 'rim', 'tom', 'cowbell', 'shaker'];
 
 export function phraseDrums(opts: {
   hits: PulseDrumHit[];
+  kicks?: number[];
   sections: Span[];
   seed: number;
   swing: number;
+  swing8?: number;
   /** Half-time / trap / dubstep kicks are written, not four on the floor: no kick pickups there. */
   fourOnFloor: boolean;
   /** Pin a specific drummer style when the genre demands it (e.g. 'heckler' for footwork-ghettotech). */
   preferDrummer?: DrummerId;
 }): { drummer: DrummerId; label: string; barsPhrased: number } {
   const { hits, sections, swing } = opts;
+  const swing8 = opts.swing8 ?? 0;
   const r = mulberry32((opts.seed ^ 0x0d2a_77) >>> 0);
   const ids = Object.keys(DRUMMERS) as DrummerId[];
   const drummer = opts.preferDrummer ?? ids[Math.floor(r() * ids.length) % ids.length];
@@ -56,18 +60,20 @@ export function phraseDrums(opts: {
   });
   const stepOf = (h: PulseDrumHit, bar: number) => Math.max(0, Math.min(15, Math.round((h.beat - bar * 4) * 4)));
   const has = (bar: number, drum: PulseDrumVoice) => (byBar.get(bar) ?? []).some((i) => hits[i].drum === drum);
-  const at = (bar: number, step: number) => bar * 4 + swungStepBeat(step, swing);
+  const at = (bar: number, step: number) => bar * 4 + bandStepBeat(step, swing, swing8);
   const remove = new Set<number>();
   const add: PulseDrumHit[] = [];
   const put = (bar: number, step: number, drum: PulseDrumVoice, vel: number, extra?: { pan?: number; semis?: number; exactBeat?: number }) => {
     if (extra?.exactBeat === undefined && (byBar.get(bar) ?? []).some((i) => hits[i].drum === drum && stepOf(hits[i], bar) === step)) return;
+    const beat = extra?.exactBeat ?? at(bar, step);
     add.push({
-      beat: extra?.exactBeat ?? at(bar, step),
+      beat,
       drum,
       vel,
       ...(extra?.pan !== undefined ? { pan: extra.pan } : {}),
       ...(extra?.semis !== undefined ? { semis: extra.semis } : {}),
     });
+    if (drum === 'kick' && opts.kicks) opts.kicks.push(beat);
   };
   // Ghost-note growth across the song: later drops talk more.
   let dropNo = 0;

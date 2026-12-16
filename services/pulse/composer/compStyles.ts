@@ -8,7 +8,8 @@
 // voice doubles an octave up) — the 16/32-bar arc. When the keys chair comps, it takes a part that
 // answers the harmony seat's instead of doubling it.
 
-import { swungStepBeat, type PulseNoteEvent, type PulseSectionKind } from '../algorithms';
+import { type PulseNoteEvent, type PulseSectionKind } from '../algorithms';
+import { bandStepBeat } from './bandGroove';
 import type { CompStyle, SongIdentity } from './songIdentity';
 
 export interface CompSection {
@@ -169,6 +170,10 @@ export interface CompInput {
   sections: CompSection[];
   notes: PulseNoteEvent[];
   swing: number;
+  /** Unified band 8th-note groove bounce / triplet swing (0..1). */
+  swing8?: number;
+  /** Default hand-roll spread per chord voice (beats) so chord hits breathe like real hands. */
+  rollBeats?: number;
   /** Bass music, trap: the keys never comp under the drop. */
   keysInDrops: boolean;
 }
@@ -215,7 +220,11 @@ export function applyCompStyles(inp: CompInput): { changedBars: number } {
       const next = voicingOf(bar + 1) ?? cur;
       const lift = sec.bars >= 16 && k >= 8 && sec.section === 'drop';
       const t0 = bar * 4;
-      const play = (s: CompStyle, seat: 'harmony' | 'keys', velMul: number) => {
+  const swing8 = inp.swing8 ?? 0;
+  const defaultRoll = inp.rollBeats ?? 0.011;
+  const play = (s: CompStyle, seat: 'harmony' | 'keys', velMul: number) => {
+        const isTightGate = s === 'gate-16' || s === 'gate-trance' || s === 'stutter-gate';
+        const barBreath = [1.0, 0.94, 1.03, 0.97][k % 4];
         for (const h of pattern(s, k % 2, cur.v.length)) {
           const src = h.next && (k % 8 !== 7) ? next : cur;
           const vs = src.v;
@@ -225,16 +234,22 @@ export function applyCompStyles(inp: CompInput): { changedBars: number } {
           else if (h.v === 'low') ms = [vs[0] - 12, vs[0]].filter((m) => m >= 36);
           else ms = h.v.map((i) => (i >= 50 ? vs[Math.min(vs.length - 1, i - 100)] + 12 : i < 0 ? vs[Math.min(vs.length - 1, i + 100)] - 12 : vs[Math.min(vs.length - 1, i)]));
           if (lift && (h.s === 0 || h.s === 8) && h.v !== 'low') ms = [...ms, vs[vs.length - 1] + 12];
-          const beat = h.exact !== undefined ? t0 + h.exact : t0 + swungStepBeat(h.s, swing);
+          const beat = h.exact !== undefined ? t0 + h.exact : t0 + bandStepBeat(h.s, swing, swing8);
           const ordered = h.strum === 'up' ? [...ms].reverse() : ms;
+          const roll = ordered.length <= 1 ? 0 : h.strum ? 0.013 : isTightGate ? 0.004 : defaultRoll;
+          const vCount = Math.max(1, ordered.length - 1);
           ordered.forEach((m, i) => {
             if (m > 96) return;
+            // Real pianist/guitarist hand voicing: warm thumb on bottom, singing top voice brightest!
+            const handShade = ordered.length <= 1 ? 1 : 0.88 + (i / vCount) * 0.16;
+            const noteBeat = Math.min(t0 + 3.94, beat + i * roll);
             add.push({
-              beat: beat + (h.strum ? i * 0.012 : 0),
+              beat: noteBeat,
               seat,
               midi: m,
-              vel: Math.max(0.1, Math.min(1, src.vel * h.acc * velMul)),
-              len: Math.min(h.len, 4 - (beat - t0) + (h.next ? 1.2 : 0)),
+              vel: Math.max(0.1, Math.min(1, src.vel * h.acc * velMul * barBreath * handShade)),
+              len: Math.max(0.12, Math.min(h.len, 4 - (noteBeat - t0) + (h.next ? 1.2 : 0))),
+              ...(h.acc >= 0.94 && i === ordered.length - 1 ? { accent: true } : {}),
             });
           });
         }

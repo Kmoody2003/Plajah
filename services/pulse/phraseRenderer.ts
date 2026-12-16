@@ -50,6 +50,9 @@ import { applyModularPatch, newModularPatch } from '../melos/instruments/modular
 import { scheduleSamples } from './samplePlayback';
 import { applyClavisPatch, newClavisPatch } from '../melos/instruments/clavis/patch';
 import { applyElektraPatch, newElektraPatch } from '../melos/instruments/elektra/patch';
+import { applyTonosPatch, tonosPatchFor } from '../melos/instruments/tonos/patch';
+import { applyOrchestraPatch, newOrchestraPatch } from '../melos/instruments/orchestra/patch';
+import { defaultOrchestraPreset, orchestraPresetById } from '../melos/instruments/orchestra/presets';
 import type { PulseFxEvent, PulseSeatId } from './algorithms';
 import { AUDIO_TIER_SPECS, type PulseAudioTier } from './audioBudget';
 import { renderClubDrumOneShot } from './clubDrums';
@@ -62,7 +65,7 @@ import { PressingKit } from './pressingKit';
 import { getPressingEngine, setPressingEngine } from '../melos/beats/fx/rustFx';
 import type { SeatRecipe, PulseStyleId } from './styles';
 import { tuneInstrumentForGenre } from './synthSoundDesigner';
-import { EXPRESSION_BEND_SEMIS, bendAt, planSeatMotion } from './playerExpression';
+import { EXPRESSION_BEND_SEMIS, mpeAt, planSeatMotion, wireSynthMpeRoutes } from './playerExpression';
 import { LY } from '../melos/instruments/lyra/params';
 import { laneLevelLoss, scheduleInstrumentLanes } from './instrumentLanes';
 import { autoValueAt, type PulseTrack } from './trackGenerator';
@@ -117,25 +120,38 @@ export function configureInstrumentSeat(
 ): void {
   inst.setTempo(bpm / 60);
 
-  // The channel basses (physical upright, GRAVIS, KLASMA) are played instruments, voiced by their
-  // own presets: no synth sound-designer pass on top.
-  if (configureChannelBass(inst, recipe)) return;
+  // The channel basses & electric guitars (physical upright, GRAVIS, KLASMA, FULGUR): load the engine
+  // patch first, then run through the studio sound-designer & MPE pass (upright stays on OPUS_RIGS).
+  if (configureChannelBass(inst, recipe)) {
+    if (recipe.engine !== 'upright') {
+      tuneInstrumentForGenre(inst, recipe, styleId, seatId, bpm);
+      if (recipe.engineParams?.length) inst.setParams(recipe.engineParams);
+    }
+    return;
+  }
 
   switch (recipe.engine) {
-    // The keys chair: CLAVIS (grands, uprights, organs) and ELEKTRA (Rhodes, Wurlitzer, Clavinet, CP).
-    // Both are played instruments, voiced by their own presets (no synth sound-designer pass).
     case 'clavis':
       applyClavisPatch(inst, newClavisPatch(recipe.preset));
-      if (recipe.engineParams?.length) inst.setParams(recipe.engineParams);
-      return;
+      break;
     case 'elektra':
       applyElektraPatch(inst, newElektraPatch(recipe.preset));
-      if (recipe.engineParams?.length) inst.setParams(recipe.engineParams);
-      return;
+      break;
     case 'modular':
       // A Chora Modular ensemble: the compiled graph replaces the engine (instruments/modular/host.ts).
       applyModularPatch(inst, newModularPatch(recipe.preset));
       return;
+    case 'tonos': {
+      applyTonosPatch(inst, tonosPatchFor(recipe.preset));
+      break;
+    }
+    case 'arco':
+    case 'cornu':
+    case 'aulos': {
+      const preset = orchestraPresetById(recipe.preset) ?? defaultOrchestraPreset(recipe.engine);
+      applyOrchestraPatch(inst, newOrchestraPatch(recipe.engine, preset));
+      break;
+    }
     case 'bajo': {
       const preset = findBajoPreset(recipe.preset) ?? findBajoPreset('deep-round');
       const patch = newBajoPatch(preset);
@@ -179,8 +195,10 @@ export function configureInstrumentSeat(
   }
 
   // Apply genre-calibrated Chora Synth Sound-Designer DSP tuning (zero-hiss hygiene, Small Stone
-  // phasers, Juno/Solina BBD chorus, 303 diode ladder, piano/guitar resonance, mono-sub discipline!)
+  // phasers, Juno/Solina BBD chorus, 303 diode ladder, ribbon-mic sax realism, mono-sub discipline!)
   tuneInstrumentForGenre(inst, recipe, styleId, seatId, bpm);
+  // Wire full 3-axis MPE / MIDI 2.0 per-voice modulation routes on synth engines (`pressure` & `timbre`)!
+  wireSynthMpeRoutes(inst, recipe, seatId);
   // A designed voice (moments/discoveries.ts): its own parameters over the preset and the genre tune.
   if (recipe.engineParams?.length) inst.setParams(recipe.engineParams);
 }
@@ -190,17 +208,37 @@ export function configureInstrumentSeat(
  * active RMS (above -48 dBFS) and returns a safe linear trim multiplier locking the stem to its
  * exact modern club EDM mix hierarchy target so NO random synth preset can overpower the drums!
  */
-function computeStemAutoTrim(buf: AudioBuffer, activeFrames: number, seatId: PulseSeatId): number {
+function computeStemAutoTrim(
+  buf: AudioBuffer,
+  activeFrames: number,
+  seatId: PulseSeatId,
+  engine?: SeatRecipe['engine'],
+): number {
   const n = Math.min(buf.length, activeFrames);
   if (n <= 64) return 1.0;
   let sumSq = 0;
   let activeCount = 0;
+  let peak = 0;
   const chs = buf.numberOfChannels;
+  const isAcousticHeadroom =
+    engine === 'arco' ||
+    engine === 'cornu' ||
+    engine === 'aulos' ||
+    engine === 'tonos' ||
+    engine === 'modular' ||
+    engine === 'vela' ||
+    engine === 'clavis' ||
+    engine === 'elektra' ||
+    engine === 'fulgur' ||
+    engine === 'lyra';
+  const gate = isAcousticHeadroom ? 0.0005 : 0.004;
   for (let ch = 0; ch < chs; ch++) {
     const d = buf.getChannelData(ch);
     for (let i = 0; i < n; i += 2) {
       const s = d[i];
-      if (Math.abs(s) > 0.004) {
+      const a = Math.abs(s);
+      if (a > peak) peak = a;
+      if (a > gate) {
         sumSq += s * s;
         activeCount++;
       }
@@ -212,22 +250,26 @@ function computeStemAutoTrim(buf: AudioBuffer, activeFrames: number, seatId: Pul
 
   // Commercial Record Mix Hierarchy Targets (Music & melodies front-and-center, drums/bass locked tight!):
   //   • bass    (-15.2 dBFS RMS): deep clean sub foundation leaving room for chords & melodies
-  //   • unique  (-15.0 dBFS RMS): commanding Private Room soloist right up front
-  //   • lead    (-16.0 dBFS RMS): bold, singing hook riding cleanly on top of the beat
-  //   • keys    (-16.4 dBFS RMS): CLAVIS Grand / Hammond B3 / Rhodes with real presence
-  //   • guest   (-16.8 dBFS RMS): Session Band horns, strings & guitars clearly audible
-  //   • harmony (-17.4 dBFS RMS): full-bodied chord bed carrying the song's emotion
-  //   • pad     (-21.2 dBFS RMS): warm enveloping glue underneath without vanishing
+  //   • unique  (-14.6 dBFS RMS): commanding Private Room soloist right up front
+  //   • lead    (-15.8 dBFS RMS): bold, singing hook riding cleanly on top of the beat
+  //   • keys    (-16.2 dBFS RMS): CLAVIS Grand / Hammond B3 / Rhodes with real presence
+  //   • guest   (-16.6 dBFS RMS): Session Band horns, strings & guitars clearly audible
+  //   • harmony (-17.2 dBFS RMS): full-bodied chord bed carrying the song's emotion
+  //   • pad     (-20.6 dBFS RMS): warm enveloping glue underneath without vanishing
   const targetDb =
     seatId === 'bass' ? -15.2
-      : seatId === 'unique' ? -15.0
-        : seatId === 'lead' ? -16.0
-          : seatId === 'keys' ? -16.4
-            : seatId === 'guest' ? -16.8
-              : seatId === 'harmony' ? -17.4
-                : -21.2;
+      : seatId === 'unique' ? -14.6
+        : seatId === 'lead' ? -15.8
+          : seatId === 'keys' ? -16.2
+            : seatId === 'guest' ? -16.6
+              : seatId === 'harmony' ? -17.2
+                : -20.6;
   const targetLin = Math.pow(10, targetDb / 20);
-  return Math.max(0.14, Math.min(3.6, targetLin / rms));
+  // Physical orchestral / world-string / modal / keyboard engines render with studio-mic headroom;
+  // allow clean preamp makeup up to +21.5 dB while guarding against clipping on sharp transient plucks!
+  const maxBoost = isAcousticHeadroom ? 12.0 : 3.6;
+  const peakSafeMax = peak > 0.01 ? 0.92 / peak : maxBoost;
+  return Math.max(0.14, Math.min(maxBoost, peakSafeMax, targetLin / rms));
 }
 
 // ── Band-Limited Native Analog Saturator / Silk Presence / Tape Helpers ──────
@@ -460,7 +502,8 @@ export async function renderPulsePhrase(
         // On tv-hybrid, keep fast SIMD rhythmic FX (gater/bitcrush) and skip short-feedback/multi-comp
         // racks (comb/multiband/ensemble/chorus/phaser) — Comb's <128-sample feedback loop drops Blink
         // into 1-sample scalar processing! Our native SIMD Stereo Chorus & Feed-Forward Flanger replace them!
-        // The Rig Rack and modular FX ensembles are studio-tier colour: lighter tiers play the chair dry.
+        // Keep heavy Worklet-hosted Rig Rack & Modular FX strictly on 'studio' tier so desktop
+        // 'tv-hybrid' offline mix stays < 350ms (zero late slices, zero tv-fast demotion!).
         if ((ins.type === 'rigrack' || ins.type === 'modular') && tier !== 'studio') continue;
         if (
           tier === 'tv-hybrid' &&
@@ -962,15 +1005,16 @@ export async function renderPulsePhrase(
         ? 'Plajah Dual-WASM Hybrid + Plajah FX Rack + MEKA + Hi-Fi Console'
         : 'Smart TV Native C++ + MEKA + Hi-Fi Console';
 
-  // Consistent engine assignment across the entire 80-bar track (NEVER flips mid-song!):
-  //   • 'studio'    -> ALL seats (bass, harmony, lead, pad, unique) on real Plajah Rust/WASM
-  //   • 'tv-hybrid' -> ALL foreground seats (bass, harmony, lead, unique = <= 3 concurrent WASM cores!)
-  //                    on 100% real Plajah Rust/WASM; background pad bed (-26.5 dBFS) on lush chorused
-  //                    native analog pad so even dense 4-layer Drops stay ~2x faster than real-time!
+  // Consistent engine assignment across the entire track (NEVER flips mid-song!):
+  //   • 'studio'    -> ALL seats (including pad, keys, orchestra, TONOS, MODULAR) on real Chora WASM
+  //   • 'tv-hybrid' -> ALL seats (including lush AURA/VELA/ARCO/MODULAR/ONDA pads!) on real Chora WASM
+  //                    when parallel Web Workers are available (`stemWorkersAvailable()`), falling back
+  //                    to native pad ONLY on single-threaded environments without workers!
   //   • 'tv-fast'   -> pure C++ Web Audio native engine for Smart TVs / mobile WebViews
+  const viaWorkersAvail = opts.stemEngine !== 'worklet' && stemWorkersAvailable();
   const shouldUseWasm = (seatId: PulseSeatId): boolean => {
     if (tierSpec.wasmSeats === 'none') return false;
-    if (tier === 'tv-hybrid') return seatId !== 'pad';
+    if (tier === 'tv-hybrid') return viaWorkersAvail ? true : seatId !== 'pad';
     if (tierSpec.wasmSeats === 'hero') return seatId === 'bass' || seatId === 'lead' || seatId === 'unique';
     return true;
   };
@@ -1034,9 +1078,34 @@ export async function renderPulsePhrase(
       midCleanHp.connect(midDrivePre).connect(midShaper).connect(midPostLp).connect(midWet).connect(bassOut);
       chain = bassOut;
     } else {
+      const lowerTag = `${recipe.preset} ${recipe.credit}`.toLowerCase();
+      const isLowAcousticSolo =
+        recipe.engine === 'gravis' ||
+        recipe.engine === 'upright' ||
+        recipe.engine === 'bajo' ||
+        (recipe.engine === 'klasma' && /reese|growl|sub|bass/.test(lowerTag)) ||
+        /cello|bari|baritone|trombone|tuba|braam|contrabass|upright|bass-clarinet|bassoon|french-horn|solo-horn/.test(lowerTag);
+      const isWarmAcoustic =
+        recipe.engine === 'arco' ||
+        recipe.engine === 'cornu' ||
+        recipe.engine === 'aulos' ||
+        recipe.engine === 'tonos' ||
+        recipe.engine === 'clavis' ||
+        recipe.engine === 'elektra' ||
+        recipe.engine === 'fulgur' ||
+        recipe.engine === 'lyra';
       const mudHp = off.createBiquadFilter();
       mudHp.type = 'highpass';
-      mudHp.frequency.value = seatId === 'pad' ? 220 : seatId === 'lead' || seatId === 'unique' ? 195 : 165;
+      // Preserve real chest fundamental on cellos, upright bass solos, baritone saxes, trombones & horns!
+      mudHp.frequency.value = isLowAcousticSolo
+        ? 58
+        : isWarmAcoustic && (seatId === 'unique' || seatId === 'keys' || seatId === 'guest' || seatId === 'lead')
+          ? 105
+          : seatId === 'pad'
+            ? 210
+            : seatId === 'lead' || seatId === 'unique'
+              ? 185
+              : 155;
       mudHp.Q.value = 0.7;
       chain.connect(mudHp);
       chain = mudHp;
@@ -1122,6 +1191,82 @@ export async function renderPulsePhrase(
         chain.connect(dynLp);
         chain = dynLp;
       }
+
+      // Studio Acoustic Microphone & Realism Sculpting (pure SIMD biquads, <1 ms):
+      // Gives every acoustic engine authentic studio-recording chest warmth, singing upper-mid
+      // projection, and velvety air — curing dull muffled raw physical-model outputs!
+      const isSaxSeat =
+        (recipe.engine === 'lyra' || recipe.engine === 'aulos') &&
+        /sax|tenor|alto-smooth|alto-bebop|lyra-alto|bari|soprano/.test(lowerTag);
+      const isBrassSeat =
+        (recipe.engine === 'cornu' || (recipe.engine === 'lyra' && /trumpet|flugel|cornet|harmon|trombone|horn|brass|tuba|braam/.test(lowerTag))) &&
+        !/english-horn/.test(lowerTag);
+      const isBowedSeat =
+        recipe.engine === 'arco' ||
+        (recipe.engine === 'lyra' && /violin|viola|cello|quartet|string|cremona|guarneri|contrabass/.test(lowerTag)) ||
+        (recipe.engine === 'tonos' && /erhu|sarangi|esraj|dilruba|kamancheh|rebab|haegeum|morin/.test(lowerTag));
+      const isWoodwindSeat =
+        (recipe.engine === 'aulos' || recipe.engine === 'lyra') &&
+        !isSaxSeat &&
+        /flute|piccolo|traverso|whistle|clarinet|oboe|english-horn|cor-anglais|bassoon/.test(lowerTag);
+      const isWorldPluckSeat = recipe.engine === 'tonos' && !isBowedSeat;
+      const isPianoOrEpSeat = recipe.engine === 'clavis' || recipe.engine === 'elektra';
+
+      if (isSaxSeat) {
+        const saxBody = off.createBiquadFilter();
+        saxBody.type = 'peaking'; saxBody.frequency.value = 460; saxBody.Q.value = 0.85; saxBody.gain.value = 1.6;
+        const saxReedSmooth = off.createBiquadFilter();
+        saxReedSmooth.type = 'peaking'; saxReedSmooth.frequency.value = 2400; saxReedSmooth.Q.value = 1.2; saxReedSmooth.gain.value = recipe.engine === 'aulos' ? 1.2 : -1.1;
+        const saxAir = off.createBiquadFilter();
+        saxAir.type = 'highshelf'; saxAir.frequency.value = 6800; saxAir.gain.value = 1.4;
+        chain.connect(saxBody).connect(saxReedSmooth).connect(saxAir);
+        chain = saxAir;
+      } else if (isBrassSeat) {
+        // Golden bell warmth + real brass projection ring (cures muffled `[P2/A0]` raw CORNU output!)
+        const brBody = off.createBiquadFilter();
+        brBody.type = 'peaking'; brBody.frequency.value = 440; brBody.Q.value = 0.85; brBody.gain.value = 1.2;
+        const brRing = off.createBiquadFilter();
+        brRing.type = 'peaking'; brRing.frequency.value = 2650; brRing.Q.value = 0.85; brRing.gain.value = 2.6;
+        const brAir = off.createBiquadFilter();
+        brAir.type = 'highshelf'; brAir.frequency.value = 7400; brAir.gain.value = 1.6;
+        chain.connect(brBody).connect(brRing).connect(brAir);
+        chain = brAir;
+      } else if (isBowedSeat) {
+        // Cremonese spruce chest + singing 2.5 kHz Bridge-Hill sheen + fine bow-hair rosin air!
+        const isCello = /cello|contrabass/.test(lowerTag);
+        const stBody = off.createBiquadFilter();
+        stBody.type = 'peaking'; stBody.frequency.value = isCello ? 240 : 420; stBody.Q.value = 0.85; stBody.gain.value = 1.5;
+        const stBridge = off.createBiquadFilter();
+        stBridge.type = 'peaking'; stBridge.frequency.value = isCello ? 1900 : 2600; stBridge.Q.value = 0.9; stBridge.gain.value = recipe.engine === 'arco' ? 2.4 : 1.1;
+        const stRosin = off.createBiquadFilter();
+        stRosin.type = 'highshelf'; stRosin.frequency.value = 7800; stRosin.gain.value = 1.8;
+        chain.connect(stBody).connect(stBridge).connect(stRosin);
+        chain = stRosin;
+      } else if (isWoodwindSeat) {
+        const wwBody = off.createBiquadFilter();
+        wwBody.type = 'peaking'; wwBody.frequency.value = 520; wwBody.Q.value = 0.9; wwBody.gain.value = 1.2;
+        const wwBreath = off.createBiquadFilter();
+        wwBreath.type = 'highshelf'; wwBreath.frequency.value = 5400; wwBreath.gain.value = 2.2;
+        chain.connect(wwBody).connect(wwBreath);
+        chain = wwBreath;
+      } else if (isWorldPluckSeat) {
+        // Warm wooden bowl/calabash chest + smooth bridge sting + sweet acoustic sparkle
+        const wpBody = off.createBiquadFilter();
+        wpBody.type = 'peaking'; wpBody.frequency.value = 310; wpBody.Q.value = 0.85; wpBody.gain.value = 2.2;
+        const wpTame = off.createBiquadFilter();
+        wpTame.type = 'peaking'; wpTame.frequency.value = 3600; wpTame.Q.value = 1.3; wpTame.gain.value = -1.2;
+        const wpAir = off.createBiquadFilter();
+        wpAir.type = 'highshelf'; wpAir.frequency.value = 8800; wpAir.gain.value = 1.2;
+        chain.connect(wpBody).connect(wpTame).connect(wpAir);
+        chain = wpAir;
+      } else if (isPianoOrEpSeat) {
+        const pkWarm = off.createBiquadFilter();
+        pkWarm.type = 'peaking'; pkWarm.frequency.value = 230; pkWarm.Q.value = 0.85; pkWarm.gain.value = 1.1;
+        const pkCrisp = off.createBiquadFilter();
+        pkCrisp.type = 'peaking'; pkCrisp.frequency.value = 3100; pkCrisp.Q.value = 0.9; pkCrisp.gain.value = 1.4;
+        chain.connect(pkWarm).connect(pkCrisp);
+        chain = pkCrisp;
+      }
     }
 
     // Mount curated seat FX Rack (only rhythmic/clean FX — skip redundant saturator on harmony/pad!)
@@ -1170,10 +1315,17 @@ export async function renderPulsePhrase(
     }
     send(seatPan, delayIn, recipe.delaySend ?? 0);
     // Feed lush Juno/Serum stereo chorus on non-bass synth layers for wide 3D studio shimmer!
-    // Full depth: chorus is the pad's width; on the lead and chords it smears them into one wash.
+    // Keep pure acoustic solo horns/strings/winds focused in studio room reverb (never cheesy chorus-smeared!),
+    // while giving synth/choir/keys/pad unique & harmony seats rich panoramic stereo dimension!
     if (seatId !== 'bass') {
+      const isPureAcousticSolo =
+        recipe.engine === 'aulos' ||
+        recipe.engine === 'cornu' ||
+        recipe.engine === 'arco' ||
+        recipe.engine === 'tonos' ||
+        (recipe.engine === 'lyra' && !/tine|rhodes|dyno|suitcase|chorus|shoegaze/.test(`${recipe.preset} ${recipe.credit}`.toLowerCase()));
       const chSend = mp('space')
-        ? (seatId === 'pad' ? 0.42 : seatId === 'harmony' ? 0.24 : seatId === 'unique' ? 0.12 : 0)
+        ? (seatId === 'pad' ? 0.44 : seatId === 'harmony' ? (isPureAcousticSolo ? 0.10 : 0.28) : seatId === 'unique' ? (isPureAcousticSolo ? 0.05 : 0.24) : seatId === 'keys' ? 0.14 : isPureAcousticSolo ? 0 : 0.12)
         : (seatId === 'pad' ? 0.42 : seatId === 'harmony' ? 0.34 : seatId === 'unique' ? 0.28 : 0.22);
       send(seatPan, chorusIn, chSend);
     }
@@ -1301,23 +1453,33 @@ export async function renderPulsePhrase(
           const wob = { phase: 0, hz: 0.05 * Math.pow(800, 0.35), frame: 0 };
           if (isWobbleBass) inst.paramsAt(0, [[BAJO_W.FREE, 1], [BAJO_W.RATE, 0.35], [BAJO_W.PHASE, 0]]);
 
-          // Session players: each melodic note moves like a player's (playerExpression.ts) — scoops,
-          // a late vibrato, falls — through the engine's per-voice bend, planned across the song.
+          // Full 3-axis MPE / MIDI 2.0 per-note expression across ALL active seats!
           const motion = part('motion') ? planSeatMotion(track.notes, seatId, recipe, track.style.id, track.bpm, track.seed) : null;
           const hasBassBend = seatId === 'bass' && seatNotes.some((n) => n.pitchBend !== undefined && !n.croak);
-          if (motion?.size) {
-            inst.setParams([[3, EXPRESSION_BEND_SEMIS / 24]]);
-            if (recipe.engine === 'lyra') inst.setParams([[LY.VIB_DEPTH, 0]]);
-          } else if (hasBassBend) {
+          if (hasBassBend) {
             // Elastic rubber-band portamento bend range (±12 semitones) for sliding sub melodies!
             inst.setParams([[3, 12 / 24]]);
+          } else if (motion?.size) {
+            inst.setParams([[3, EXPRESSION_BEND_SEMIS / 24]]);
+            if (recipe.engine === 'lyra') inst.setParams([[LY.VIB_DEPTH, 0]]);
           }
-          const MOTION_STEP = Math.round(0.01 * SR);
+          // Sparse, musical MPE / MIDI 2.0 scheduling:
+          // `instrumentProcessor.worklet.js` sorts `exprQ` on every 128-frame quantum, so blasting
+          // 12ms ticks on 60-note polyphonic chords creates 4,000+ events and stalls real-time playback.
+          // Instead:
+          //   • Polyphonic chord/pad beds (`harmony`, `pad`, `keys`): 3-point musical contour
+          //     (onset -> swell peak -> taper) on sustained notes (>= 0.36s), single onset expression
+          //     on shorter hits — 98% fewer queue events with full per-voice MPE timbre & pressure!
+          //   • Expressive solo/melodic/sliding seats (`lead`, `unique`, `guest`, `bass`): 36ms
+          //     smooth vibrato/scoop/glide contour on moving pitch lines, 3-point contour otherwise.
+          const isPolyBed = seatId === 'harmony' || seatId === 'pad' || seatId === 'keys';
+          const MOTION_STEP = Math.round(0.036 * SR);
           for (const n of seatNotes) {
             const onFrame = Math.round(at(n.beat) * SR);
             // Overlap legato slides slightly (+24 ms) so analog/FM portamento pitch glides smoothly!
             const slideOverlap = n.slide ? Math.round(0.024 * SR) : 0;
             const durFrames = Math.max(Math.round(0.03 * SR), Math.round(n.len * spb * SR) + slideOverlap);
+            const durSec = durFrames / SR;
             const perNoteParams: Array<[number, number]> = [];
             if (recipe.engine === 'bajo') {
               if (n.wobbleRate !== undefined) {
@@ -1381,24 +1543,35 @@ export async function renderPulsePhrase(
             const voiceId = inst.scheduleNoteOn(n.midi, n.vel, onFrame);
             inst.scheduleNoteOff(voiceId, onFrame + durFrames);
             const shape = motion?.get(n);
-            if (shape) {
-              // Song time of the note's onset; the bend is evaluated every ~10 ms while it sounds
-              // (and through a short release, so a fall finishes).
+            const isExplicitBassGlide = seatId === 'bass' && Boolean(n.pitchBend) && !n.croak;
+            if (shape || isExplicitBassGlide) {
               const songSec0 = n.beat * spb;
-              const endFrame = Math.min(totalFrames - 1, onFrame + durFrames + Math.round(0.12 * SR));
-              for (let f = onFrame; f <= endFrame; f += MOTION_STEP) {
-                inst.expressionAt(voiceId, f, bendAt(shape, songSec0 + (f - onFrame) / SR), 0, 0);
-              }
-            } else if (seatId === 'bass' && n.pitchBend && !n.croak) {
-              // Quick rubber-band portamento slide across the note via per-voice WASM pitch bend!
-              const targetNorm = Math.max(-1, Math.min(1, n.pitchBend / 12));
-              const glideFrames = Math.max(MOTION_STEP * 2, Math.round(durFrames * 0.72));
-              const endFrame = Math.min(totalFrames - 1, onFrame + durFrames);
-              for (let f = onFrame; f <= endFrame; f += MOTION_STEP) {
-                const u = Math.max(0, Math.min(1, (f - onFrame) / glideFrames));
-                // Smooth S-curve rubber-band snap that holds cleanly on target pitch
-                const ease = u * u * (3 - 2 * u);
-                inst.expressionAt(voiceId, f, targetNorm * ease, 0, 0);
+              const glideFrames = Math.max(MOTION_STEP, Math.round(durFrames * 0.72));
+              const targetNorm = isExplicitBassGlide ? Math.max(-1, Math.min(1, (n.pitchBend ?? 0) / 12)) : 0;
+              const emitAt = (frame: number) => {
+                const f = Math.max(0, Math.min(totalFrames - 1, frame));
+                const expr = shape ? mpeAt(shape, songSec0 + (f - onFrame) / SR) : { bend: 0, pressure: 0.5, timbre: 0.5 };
+                let bend = expr.bend;
+                if (isExplicitBassGlide) {
+                  const u = Math.max(0, Math.min(1, (f - onFrame) / glideFrames));
+                  bend = targetNorm * (u * u * (3 - 2 * u));
+                }
+                inst.expressionAt(voiceId, f, bend, expr.pressure, expr.timbre);
+              };
+              const needsPitchCurve =
+                isExplicitBassGlide ||
+                (Boolean(shape) && !shape!.lockPitch && !isPolyBed && durSec >= 0.22);
+              if (needsPitchCurve) {
+                const tailPad = shape ? Math.round(0.08 * SR) : 0;
+                const endFrame = Math.min(totalFrames - 1, onFrame + durFrames + tailPad);
+                for (let f = onFrame; f <= endFrame; f += MOTION_STEP) emitAt(f);
+              } else if (durSec >= (isPolyBed ? 0.36 : 0.22)) {
+                const peakFrac = shape?.peakAt01 ?? 0.45;
+                emitAt(onFrame);
+                emitAt(onFrame + Math.round(durFrames * peakFrac));
+                emitAt(onFrame + Math.round(durFrames * 0.88));
+              } else if (!isPolyBed || n.accent) {
+                emitAt(onFrame);
               }
             }
           }
@@ -1437,7 +1610,7 @@ export async function renderPulsePhrase(
       if (res.ok && res.stemBuf) {
         // Auto-level every Rust/WASM stem to exact commercial EDM club dB targets so synths NEVER
         // overpower the drums and every preset blends cleanly into the SSL Synth Bus!
-        let autoTrim = computeStemAutoTrim(res.stemBuf, activeMixFrames, res.seatId);
+        let autoTrim = computeStemAutoTrim(res.stemBuf, activeMixFrames, res.seatId, res.recipe.engine);
         // The auto-level measures the stem AFTER the engine's own filter, so it would lift a closed
         // build back to full level. Give back the level the lane took away (Phase 2 filtered after
         // the trim, so a filtered phrase was naturally quieter — keep that shape).

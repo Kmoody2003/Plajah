@@ -354,7 +354,7 @@ function rng(seed: number): () => number {
   };
 }
 
-/** The weight each influence gets for this song: the genre's lean × the room's taste. */
+/** The weight each influence gets for this song: stay genre-true (unlisted = 0.06 rare spice, never random nylon in dubstep!). */
 export function influenceWeights(session: CouncilSession, styleId: string): Record<InfluenceId, number> {
   const aff = STYLE_AFFINITY[styleId] ?? {};
   const out = {} as Record<InfluenceId, number>;
@@ -362,7 +362,7 @@ export function influenceWeights(session: CouncilSession, styleId: string): Reco
   const den = room.reduce((a, s) => a + s.weight, 0);
   for (const id of INFLUENCE_IDS) {
     const liking = den > 0 ? room.reduce((a, s) => a + s.weight * (SEAT_AFFINITY[s.id]?.[id] ?? 0.3), 0) / den : 0.3;
-    out[id] = (aff[id] ?? 0.6) * (0.4 + liking * 1.6);
+    out[id] = (aff[id] ?? 0.06) * (0.4 + liking * 1.6);
   }
   return out;
 }
@@ -432,7 +432,7 @@ function seatFor(player: BandPlayer, opt: GuestOption): SeatRecipe | undefined {
     engine: engine as SeatRecipe['engine'],
     preset,
     credit: `${player.name} (${player.instrument})`,
-    level: 0.5,
+    level: 0.38,
     pan: player.id.charCodeAt(0) % 2 === 0 ? -0.32 : 0.32,
     verbSend: 0.3,
     delaySend: 0.14,
@@ -686,8 +686,8 @@ export function performGuests(opts: {
     const perf: Performance = {
       player: g.player,
       persona: g.persona,
-      // EDM leaves room: the guest plays a touch sparser than in a band room.
-      dir: { ...neutralDirection(true), density: -0.25 },
+      // Guest answers in the breathing pockets instead of crowding the main ensemble.
+      dir: { ...neutralDirection(true), density: -0.45 },
       mem: {},
     };
     for (const s of opts.sections) {

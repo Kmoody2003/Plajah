@@ -46,19 +46,19 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'tape', params: { drive: 0.26, bump: 3, bumpFreq: 80, wow: 0.04, flutter: 0.03, tone: 9000, hiss: 0, mix: 50 } }],
       },
       harmony: {
-        engine: 'aura', preset: 'aura-hh-boombap-dusty-chords', credit: 'AURA (Boom Bap Dusty Tape Chords)', level: 0.64, pan: -0.1, verbSend: 0.2, delaySend: 0.1, sidechain: 0.06,
+        engine: 'elektra', preset: 'rhodes-velvet-lofi', credit: 'ELEKTRA (Midnight Velvet Mk II)', level: 0.64, pan: -0.1, verbSend: 0.2, delaySend: 0.1, sidechain: 0.06,
         fx: [{ type: 'tape', params: { drive: 0.34, bump: 2.5, bumpFreq: 90, wow: 0.12, flutter: 0.08, tone: 7000, hiss: 0.06, mix: 70 } }],
       },
       lead: {
-        engine: 'lyra', preset: 'lyra-lofi-tape-upright', credit: 'LYRA (Lo-Fi Dusty Tape Upright)', level: 0.5, pan: 0.12, verbSend: 0.24, delaySend: 0.16, sidechain: 0.04,
+        engine: 'elektra', preset: 'wurli-200a-soul', credit: 'ELEKTRA (Wurlitzer 200A Bark)', level: 0.5, pan: 0.12, verbSend: 0.24, delaySend: 0.16, sidechain: 0.04,
         fx: [{ type: 'exciter', params: { freq: 4200, amount: 0.2, blend: 0.16, tone: 10000, character: 1.0 } }],
       },
       pad: {
-        engine: 'aura', preset: 'aura-mellotron-violins', credit: "AURA ('69 Tape Violins)", level: 0.3, verbSend: 0.36, sidechain: 0.04,
+        engine: 'arco', preset: 'arco-rnb-90s-silk-violins', credit: 'ARCO (90s Silk Studio Strings)', level: 0.34, verbSend: 0.36, sidechain: 0.04,
         fx: [{ type: 'imager', params: { width: 138, monoBelow: 200 } }],
       },
       uniqueSolo: {
-        engine: 'lyra', preset: 'lyra-mark-vi-jazz-tenor', credit: "LYRA ('58 Smoky Tenor)", level: 0.66, pan: 0.04, verbSend: 0.34, delaySend: 0.16, sidechain: 0,
+        engine: 'aulos', preset: 'aulos-tenor-sax-noir', credit: 'AULOS (Noir Jazz Tenor Sax)', level: 0.66, pan: 0.04, verbSend: 0.34, delaySend: 0.16, sidechain: 0,
       },
     },
     scene: 'grid',
@@ -158,7 +158,7 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'tape', params: { drive: 0.26, bump: 3, bumpFreq: 80, wow: 0.04, flutter: 0.03, tone: 9000, hiss: 0, mix: 50 } }],
       },
       harmony: {
-        engine: 'lyra', preset: 'lyra-73-neosoul-suitcase', credit: "LYRA ('73 Suitcase Rhodes)", level: 0.68, pan: -0.1, verbSend: 0.28, delaySend: 0.12, sidechain: 0,
+        engine: 'elektra', preset: 'rhodes-dyno-neosoul', credit: 'ELEKTRA (Dyno Neo-Soul Rhodes)', level: 0.68, pan: -0.1, verbSend: 0.28, delaySend: 0.12, sidechain: 0,
         fx: [{ type: 'ensemble', params: { rate: 0.45, depth: 0.36, width: 85, mix: 32 } }],
       },
       lead: {
@@ -166,11 +166,11 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'exciter', params: { freq: 4200, amount: 0.2, blend: 0.16, tone: 10000, character: 1.0 } }],
       },
       pad: {
-        engine: 'onda', preset: 'Velvet R&B Lush Pad', credit: 'ONDA (Velvet R&B Lush Pad)', level: 0.28, verbSend: 0.4, sidechain: 0,
+        engine: 'arco', preset: 'arco-rnb-90s-silk-violins', credit: 'ARCO (90s Silk Studio Strings)', level: 0.32, verbSend: 0.4, sidechain: 0,
         fx: [{ type: 'imager', params: { width: 138, monoBelow: 200 } }],
       },
       uniqueSolo: {
-        engine: 'lyra', preset: 'lyra-alto-smooth-jazz', credit: 'LYRA (Velvet Alto Sax)', level: 0.66, pan: 0.04, verbSend: 0.38, delaySend: 0.18, sidechain: 0,
+        engine: 'aulos', preset: 'aulos-alto-sax-soul', credit: 'AULOS (Soul / R&B Alto Sax)', level: 0.66, pan: 0.04, verbSend: 0.38, delaySend: 0.18, sidechain: 0,
       },
     },
     scene: 'bloom',
@@ -219,7 +219,7 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         engine: 'lyra', preset: 'lyra-59-burst-paf', credit: "LYRA ('59 Sunburst Lead)", level: 0.58, pan: 0.32, verbSend: 0.24, delaySend: 0.22, sidechain: 0,
       },
       pad: {
-        engine: 'aura', preset: 'aura-vox-continental-66', credit: "AURA ('66 Combo Organ)", level: 0.26, pan: 0.1, verbSend: 0.28, sidechain: 0,
+        engine: 'clavis', preset: 'b3-rock-overdrive', credit: 'CLAVIS (Hammond B3 Rock Overdrive)', level: 0.28, pan: 0.1, verbSend: 0.28, sidechain: 0,
       },
       uniqueSolo: {
         engine: 'lyra', preset: 'lyra-arena-shred-lead', credit: 'LYRA (Arena Shred Lead)', level: 0.68, pan: 0.04, verbSend: 0.36, delaySend: 0.3, sidechain: 0,
@@ -264,16 +264,16 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         engine: 'bajo', preset: 'upright-jazz', credit: 'BAJO (Jazz Upright)', level: 0.92, sidechain: 0,
       },
       harmony: {
-        engine: 'lyra', preset: 'lyra-jazz-grand', credit: 'LYRA (Jazz Club Grand)', level: 0.64, pan: -0.16, verbSend: 0.26, delaySend: 0, sidechain: 0,
+        engine: 'clavis', preset: 'jazz-club-grand', credit: 'CLAVIS (Midnight Jazz Club Grand)', level: 0.64, pan: -0.16, verbSend: 0.26, delaySend: 0, sidechain: 0,
       },
       lead: {
-        engine: 'lyra', preset: 'lyra-mark-vi-jazz-tenor', credit: "LYRA ('58 Smoky Tenor)", level: 0.6, pan: 0.18, verbSend: 0.3, delaySend: 0, sidechain: 0,
+        engine: 'aulos', preset: 'aulos-tenor-sax-noir', credit: 'AULOS (Noir Jazz Tenor Sax)', level: 0.62, pan: 0.18, verbSend: 0.3, delaySend: 0, sidechain: 0,
       },
       pad: {
         engine: 'vela', preset: 'bowed-vibraphone-halo', credit: 'VELA (Bowed Vibraphone)', level: 0.2, pan: 0.24, verbSend: 0.34, sidechain: 0,
       },
       uniqueSolo: {
-        engine: 'lyra', preset: 'lyra-miles-59-harmon', credit: 'LYRA (Harmon-Muted Trumpet)', level: 0.64, pan: 0.04, verbSend: 0.34, delaySend: 0, sidechain: 0,
+        engine: 'cornu', preset: 'cornu-miles-harmon-trumpet', credit: 'CORNU (Noir Harmon Trumpet)', level: 0.64, pan: 0.04, verbSend: 0.34, delaySend: 0, sidechain: 0,
       },
     },
     scene: 'waveform',
@@ -322,11 +322,11 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'saturator', params: { drive: 0.3, warmth: 0.3, mix: 0.4, output: 0.7 } }, { type: 'exciter', params: { freq: 3400, amount: 0.3, blend: 0.24, tone: 9200, character: 2.0 } }],
       },
       pad: {
-        engine: 'onda', preset: 'Deep Drone', credit: 'ONDA (Deep Drone)', level: 0.4, verbSend: 0.5, sidechain: 0.6,
+        engine: 'arco', preset: 'arco-sul-tasto-film', credit: 'ARCO (Sul Tasto Noir Strings)', level: 0.4, verbSend: 0.5, sidechain: 0.6,
         fx: [{ type: 'imager', params: { width: 150, monoBelow: 160 } }],
       },
       uniqueSolo: {
-        engine: 'onda', preset: 'Vowel Lead', credit: 'ONDA (Vowel Lead)', level: 0.62, pan: 0.04, verbSend: 0.44, delaySend: 0.36, sidechain: 0.2,
+        engine: 'aulos', preset: 'aulos-bass-clarinet-thriller', credit: 'AULOS (Thriller Bass Clarinet)', level: 0.62, pan: 0.04, verbSend: 0.44, delaySend: 0.36, sidechain: 0.2,
         fx: [{ type: 'exciter', params: { freq: 3400, amount: 0.3, blend: 0.24, tone: 9200, character: 2.0 } }],
       },
     },
@@ -375,7 +375,7 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'saturator', params: { drive: 0.3, warmth: 0.3, mix: 0.4, output: 0.7 } }],
       },
       harmony: {
-        engine: 'lyra', preset: 'lyra-studio-grand', credit: 'LYRA (Studio Grand)', level: 0.62, pan: -0.12, verbSend: 0.24, delaySend: 0.08, sidechain: 0.04,
+        engine: 'clavis', preset: 'fazioli-f308', credit: 'CLAVIS (Fazioli F308 Grand)', level: 0.64, pan: -0.12, verbSend: 0.24, delaySend: 0.08, sidechain: 0.04,
         fx: [{ type: 'exciter', params: { freq: 4200, amount: 0.2, blend: 0.16, tone: 10000, character: 1.0 } }],
       },
       lead: {
@@ -383,7 +383,7 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'chorus', params: { rate: 0.6, depth: 0.3, spread: 0.7, mix: 24 } }, { type: 'exciter', params: { freq: 3400, amount: 0.3, blend: 0.24, tone: 9200, character: 2.0 } }],
       },
       pad: {
-        engine: 'aura', preset: 'aura-cine-emotional-strings', credit: 'AURA (Emotional Tape Strings)', level: 0.46, verbSend: 0.42, sidechain: 0.04,
+        engine: 'arco', preset: 'arco-full-strings', credit: 'ARCO (Full String Orchestra)', level: 0.48, verbSend: 0.42, sidechain: 0.04,
         fx: [{ type: 'imager', params: { width: 150, monoBelow: 160 } }],
       },
       uniqueSolo: {
@@ -433,7 +433,7 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'imager', params: { width: 150, monoBelow: 160 } }],
       },
       lead: {
-        engine: 'onda', preset: 'Bloom Pluck', credit: 'ONDA (Bloom Pluck)', level: 0.52, pan: 0.12, verbSend: 0.28, delaySend: 0.3, sidechain: 0.24,
+        engine: 'onda', preset: 'Future Bass Crystal Sparkle Arp', credit: 'ONDA (Future Sparkle Arp)', level: 0.52, pan: 0.12, verbSend: 0.28, delaySend: 0.3, sidechain: 0.24,
         fx: [{ type: 'exciter', params: { freq: 3400, amount: 0.3, blend: 0.24, tone: 9200, character: 2.0 } }],
       },
       pad: {
@@ -491,11 +491,11 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'exciter', params: { freq: 3400, amount: 0.3, blend: 0.24, tone: 9200, character: 2.0 } }],
       },
       pad: {
-        engine: 'onda', preset: 'Vowel Choir', credit: 'ONDA (Vowel Choir)', level: 0.38, verbSend: 0.54, sidechain: 0.5,
+        engine: 'onda', preset: 'Dark Cinema Tension Gate', credit: 'ONDA (Dark Tension Gate)', level: 0.38, verbSend: 0.54, sidechain: 0.5,
         fx: [{ type: 'imager', params: { width: 150, monoBelow: 160 } }],
       },
       uniqueSolo: {
-        engine: 'lyra', preset: 'lyra-alto-flute-haunting', credit: 'LYRA (Haunting Alto Flute)', level: 0.62, pan: 0.04, verbSend: 0.5, delaySend: 0.36, sidechain: 0.16,
+        engine: 'aulos', preset: 'aulos-alto-flute-cinema', credit: 'AULOS (Cinema Alto Flute)', level: 0.62, pan: 0.04, verbSend: 0.5, delaySend: 0.36, sidechain: 0.16,
       },
     },
     scene: 'tunnel',
@@ -540,7 +540,7 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         engine: 'lyra', preset: 'lyra-trap-dark-nylon', credit: 'LYRA (Dark Nylon)', level: 0.6, pan: -0.14, verbSend: 0.32, delaySend: 0.2, sidechain: 0.16,
       },
       lead: {
-        engine: 'onda', preset: 'Bloom Pluck', credit: 'ONDA (Bloom Pluck)', level: 0.5, pan: 0.14, verbSend: 0.3, delaySend: 0.3, sidechain: 0.2,
+        engine: 'tonos', preset: 'tonos-portuguese-guitar', credit: 'TONOS (Iberian 12-String)', level: 0.52, pan: 0.14, verbSend: 0.3, delaySend: 0.3, sidechain: 0.2,
         fx: [{ type: 'exciter', params: { freq: 3400, amount: 0.3, blend: 0.24, tone: 9200, character: 2.0 } }],
       },
       pad: {
@@ -585,14 +585,14 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'log' },
     seats: {
       bass: {
-        engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Warm Round Bass)', level: 0.96, sidechain: 0.24,
+        engine: 'bajo', preset: 'amapiano-log-drum-bass', credit: 'BAJO (Deep Log Drum Bass)', level: 0.96, sidechain: 0.24,
         fx: [{ type: 'tape', params: { drive: 0.26, bump: 3, bumpFreq: 80, wow: 0.04, flutter: 0.03, tone: 9000, hiss: 0, mix: 50 } }],
       },
       harmony: {
         engine: 'lyra', preset: 'lyra-tele-clean', credit: 'LYRA (Clean Single-Coil)', level: 0.58, pan: -0.18, verbSend: 0.24, delaySend: 0.2, sidechain: 0.1,
       },
       lead: {
-        engine: 'volta', preset: 'volta-afro-house-marimba-lead', credit: 'VOLTA (Afro Log Pluck)', level: 0.52, pan: 0.16, verbSend: 0.3, delaySend: 0.3, sidechain: 0.14,
+        engine: 'tonos', preset: 'tonos-mande-griot-kora', credit: 'TONOS (Griot Calabash Kora)', level: 0.56, pan: 0.16, verbSend: 0.3, delaySend: 0.3, sidechain: 0.14,
         fx: [{ type: 'exciter', params: { freq: 4200, amount: 0.2, blend: 0.16, tone: 10000, character: 1.0 } }],
       },
       pad: {
@@ -600,7 +600,7 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'imager', params: { width: 138, monoBelow: 200 } }],
       },
       uniqueSolo: {
-        engine: 'lyra', preset: 'lyra-alto-smooth-jazz', credit: 'LYRA (Velvet Alto Sax)', level: 0.64, pan: 0.04, verbSend: 0.38, delaySend: 0.24, sidechain: 0.06,
+        engine: 'aulos', preset: 'aulos-alto-sax-soul', credit: 'AULOS (Soul / R&B Alto Sax)', level: 0.64, pan: 0.04, verbSend: 0.38, delaySend: 0.24, sidechain: 0.06,
       },
     },
     scene: 'bloom',
@@ -644,15 +644,15 @@ export const WIDE_STYLES: readonly PulseStyleDef[] = [
         engine: 'lyra', preset: 'lyra-funk-chop', credit: 'LYRA (Funk Chop Guitar)', level: 0.6, pan: -0.24, verbSend: 0.18, delaySend: 0.08, sidechain: 0.06,
       },
       lead: {
-        engine: 'aura', preset: 'aura-stevie-clavlead', credit: 'AURA (Clavinet Lead)', level: 0.54, pan: 0.2, verbSend: 0.22, delaySend: 0.16, sidechain: 0.04,
+        engine: 'elektra', preset: 'clavinet-d6-autowah', credit: 'ELEKTRA (Clavinet D6 Auto-Wah)', level: 0.56, pan: 0.2, verbSend: 0.22, delaySend: 0.16, sidechain: 0.04,
         fx: [{ type: 'exciter', params: { freq: 4200, amount: 0.2, blend: 0.16, tone: 10000, character: 1.0 } }],
       },
       pad: {
-        engine: 'aura', preset: 'aura-cerrone-disco-77', credit: "AURA ('77 Disco Strings)", level: 0.42, verbSend: 0.42, sidechain: 0.06,
+        engine: 'arco', preset: 'arco-rnb-90s-silk-violins', credit: 'ARCO (Philly Disco Strings)', level: 0.44, verbSend: 0.42, sidechain: 0.06,
         fx: [{ type: 'ensemble', params: { rate: 0.45, depth: 0.36, width: 85, mix: 32 } }, { type: 'imager', params: { width: 138, monoBelow: 200 } }],
       },
       uniqueSolo: {
-        engine: 'lyra', preset: 'lyra-trumpet-cup-section', credit: 'LYRA (Horn Section)', level: 0.62, pan: 0.04, verbSend: 0.34, delaySend: 0.14, sidechain: 0,
+        engine: 'cornu', preset: 'cornu-big-band-stabs', credit: 'CORNU (Big Band Brass Stabs)', level: 0.64, pan: 0.04, verbSend: 0.34, delaySend: 0.14, sidechain: 0,
       },
     },
     scene: 'stage',

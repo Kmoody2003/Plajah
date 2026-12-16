@@ -73,6 +73,16 @@ const fbLead = (preset: string, credit: string): SeatRecipe => ({ engine: 'lyra'
 /** The ranked repertoire. Order inside a role does not matter; tier and fit do. */
 export const MOMENT_VOICES: MomentVoice[] = [
   // ── singing leads ─────────────────────────────────────────────────────────────────────────────
+  v('lyrical', 1, 'aulos', 'aulos-tenor-sax-noir', 'AULOS (Noir Jazz Tenor Sax)', [49, 77]),
+  v('lyrical', 1, 'aulos', 'aulos-alto-sax-soul', 'AULOS (Soul / R&B Alto Sax)', [58, 86]),
+  v('lyrical', 1, 'aulos', 'aulos-bari-sax-funk', 'AULOS (Baritone Sax Funk)', [41, 69], 'band'),
+  v('lyrical', 1, 'aulos', 'aulos-trap-breath-flute', 'AULOS (Trap Breath Flute)', [60, 88]),
+  v('lyrical', 1, 'aulos', 'aulos-alto-flute-cinema', 'AULOS (Cinema Alto Flute)', [55, 84]),
+  v('lyrical', 1, 'cornu', 'cornu-miles-harmon-trumpet', 'CORNU (Noir Harmon Trumpet)', [58, 82]),
+  v('lyrical', 1, 'cornu', 'cornu-flugelhorn-ballad', 'CORNU (Velvet Jazz Flugelhorn)', [55, 79]),
+  v('lyrical', 1, 'arco', 'arco-solo-cello-expressive', 'ARCO (Expressive Solo Cello)', [45, 74]),
+  v('lyrical', 1, 'arco', 'arco-solo-violin', 'ARCO (Intimate Solo Violin)', [60, 91]),
+  v('lyrical', 1, 'tonos', 'tonos-erhu-singing', 'TONOS (Singing Bowed Erhu)', [57, 86]),
   v('lyrical', 1, 'lyra', 'lyra-alto-smooth-jazz', 'LYRA (Velvet Alto Sax)', [61, 86]),
   v('lyrical', 1, 'lyra', 'lyra-rnb-midnight-sax', 'LYRA (Midnight Velvet Sax)', [58, 84]),
   v('lyrical', 1, 'lyra', 'lyra-mark-vi-jazz-tenor', 'LYRA (Mark VI Tenor)', [49, 77], 'band'),
@@ -97,6 +107,15 @@ export const MOMENT_VOICES: MomentVoice[] = [
   v('lyrical', 2, 'fulgur', 'jazz-semi-warm', 'FULGUR (Warm Semi-Hollow)', [50, 80], 'band', { fallback: fbLead('lyra-jazz-hollow-archtop', 'LYRA (Hollow Archtop)') }),
 
   // ── keys ──────────────────────────────────────────────────────────────────────────────────────
+  v('keys', 1, 'clavis', 'fazioli-f308', 'CLAVIS (Fazioli F308 Grand)', [48, 88]),
+  v('keys', 1, 'clavis', 'jazz-club-grand', 'CLAVIS (Midnight Jazz Grand)', [48, 88]),
+  v('keys', 1, 'clavis', 'b3-soul-rnb-c3', 'CLAVIS (Hammond C3 Neo-Soul)', [48, 84]),
+  v('keys', 1, 'clavis', 'b3-gospel-full', 'CLAVIS (Hammond B3 Gospel)', [48, 84]),
+  v('keys', 1, 'clavis', 'orchestral-celesta', 'CLAVIS (Orchestral Celesta)', [60, 93]),
+  v('keys', 1, 'elektra', 'rhodes-73-suitcase', "ELEKTRA ('73 Suitcase Autopan)", [48, 84]),
+  v('keys', 1, 'elektra', 'rhodes-dyno-neosoul', 'ELEKTRA (Dyno Neo-Soul Rhodes)', [48, 84]),
+  v('keys', 1, 'elektra', 'wurli-200a-soul', 'ELEKTRA (Wurlitzer 200A Bark)', [48, 84]),
+  v('keys', 1, 'elektra', 'clavinet-d6-autowah', 'ELEKTRA (Clavinet D6 Auto-Wah)', [48, 84]),
   v('keys', 1, 'lyra', 'lyra-1926-steinway-hall', 'LYRA (1926 Hall Grand)', [48, 88]),
   v('keys', 1, 'lyra', 'lyra-nordic-cinematic-felt', 'LYRA (Nordic Felt Piano)', [48, 86]),
   v('keys', 1, 'lyra', 'lyra-73-neosoul-suitcase', 'LYRA (73 Suitcase EP)', [48, 84]),
@@ -121,6 +140,12 @@ export const MOMENT_VOICES: MomentVoice[] = [
   v('mallet', 2, 'klasma', 'arp-sparkle-bells', 'KLASMA (Sparkle Bells)', [64, 92], 'club', { fallback: { engine: 'vela', preset: 'vela-arp-future-chime', credit: 'VELA (Future Chime)', ...SEND.mallet } }),
 
   // ── plucks & arps ─────────────────────────────────────────────────────────────────────────────
+  v('pluck', 1, 'tonos', 'tonos-aleppo-walnut-oud', 'TONOS (1920 Aleppo Walnut Oud)', [48, 81]),
+  v('pluck', 1, 'tonos', 'tonos-miraj-1948-sitar', 'TONOS (1948 Miraj Master Sitar)', [48, 84]),
+  v('pluck', 1, 'tonos', 'tonos-mande-griot-kora', 'TONOS (Old Griot Kora)', [48, 86]),
+  v('pluck', 1, 'tonos', 'tonos-suzhou-heritage-guzheng', 'TONOS (Suzhou Rosewood Guzheng)', [50, 88]),
+  v('pluck', 1, 'tonos', 'tonos-srinagar-walnut-santoor', 'TONOS (Kashmiri Walnut Santoor)', [52, 88]),
+  v('pluck', 1, 'tonos', 'tonos-fukuyama-kiri-koto', 'TONOS (Fukuyama Yaki-Sugi Koto)', [50, 84]),
   v('pluck', 1, 'volta', 'volta-buchla-pluck', 'VOLTA (Buchla 259 Wavefold)', [52, 86], 'club'),
   v('pluck', 1, 'aura', 'aura-phaedra-seq-74', 'AURA (Phaedra Sequence)', [48, 84], 'club'),
   v('pluck', 1, 'volta', 'volta-arp-neosoul-lush-harp', 'VOLTA (Lush Neo-Soul Harp)', [52, 88]),
@@ -156,6 +181,12 @@ export const MOMENT_VOICES: MomentVoice[] = [
   v('choir', 2, 'aura', 'aura-cine-noir-choir', 'AURA (Noir Choir)', [48, 77], 'club'),
 
   // ── brass & string sections ───────────────────────────────────────────────────────────────────
+  v('brass', 1, 'cornu', 'cornu-epic-horn-ensemble', 'CORNU (Epic 8-Horn Choir)', [43, 76]),
+  v('brass', 1, 'cornu', 'cornu-big-band-stabs', 'CORNU (Big Band Brass Stabs)', [48, 79]),
+  v('brass', 1, 'cornu', 'cornu-trailer-low-braam', 'CORNU (Trailer Low Brass)', [36, 65]),
+  v('brass', 1, 'arco', 'arco-full-strings', 'ARCO (Full String Orchestra)', [43, 84]),
+  v('brass', 1, 'arco', 'arco-rnb-90s-silk-violins', 'ARCO (90s Silk Violins)', [52, 86]),
+  v('brass', 1, 'aulos', 'aulos-bigband-sax-section', 'AULOS (Big Band Sax Section)', [46, 79]),
   v('brass', 1, 'lyra', 'lyra-heroic-cuivre-horns', 'LYRA (Heroic Horns)', [43, 74]),
   v('brass', 1, 'lyra', 'lyra-trombone-chorale', 'LYRA (Trombone Chorale)', [40, 70]),
   v('brass', 1, 'lyra', 'lyra-cinematic-quartet-swell', 'LYRA (Cinematic Quartet)', [43, 81]),
@@ -165,10 +196,11 @@ export const MOMENT_VOICES: MomentVoice[] = [
   v('brass', 2, 'volta', 'volta-melodic-techno-brass', 'VOLTA (Melodic Techno Brass)', [45, 77], 'club'),
 
   // ── the bass takes the solo ───────────────────────────────────────────────────────────────────
+  v('bassLead', 1, 'gravis', 'pulse-sultry-upright', 'GRAVIS (Pulse Sultry Upright)', [31, 60], 'any', { fallback: LYRA_UPRIGHT }),
   v('bassLead', 1, 'gravis', 'fusion-fretless-singing', 'GRAVIS (Singing Fretless)', [36, 64], 'any', { fallback: LYRA_UPRIGHT }),
   v('bassLead', 1, 'gravis', 'neosoul-neck-pocket', 'GRAVIS (Neo-Soul Neck Pocket)', [33, 60], 'band', { fallback: LYRA_UPRIGHT }),
-  v('bassLead', 1, 'klasma', 'reese-wide', 'KLASMA (Wide Reese)', [33, 57], 'club', { fallback: { engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Deep Round)', ...SEND.bassLead } }),
-  v('bassLead', 1, 'klasma', 'growl-glassy', 'KLASMA (Glassy Growl)', [36, 60], 'club', { fallback: { engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Deep Round)', ...SEND.bassLead } }),
+  v('bassLead', 1, 'klasma', 'reese-wide', 'KLASMA (Wide Reese)', [33, 57], 'club', { fallback: { engine: 'bajo', preset: 'liquid-dnb-butter-sub', credit: 'BAJO (Liquid Butter Reese)', ...SEND.bassLead } }),
+  v('bassLead', 1, 'klasma', 'growl-glassy', 'KLASMA (Glassy Growl)', [36, 60], 'club', { fallback: { engine: 'bajo', preset: 'tearout-ruin-growl', credit: 'BAJO (Tearout Ruin Growl)', ...SEND.bassLead } }),
   v('bassLead', 2, 'gravis', 'funk-slap-active', 'GRAVIS (Active Slap)', [33, 62], 'band', { fallback: LYRA_UPRIGHT }),
 
   // ── glitch ────────────────────────────────────────────────────────────────────────────────────

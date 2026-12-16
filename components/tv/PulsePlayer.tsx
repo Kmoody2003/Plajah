@@ -14,6 +14,7 @@ import { FRAG_SRC, SCENE_INDEX, VERT_SRC } from '../../labs/pulse/shaders';
 import { useResumeAudio } from './useResumeAudio';
 import { PulseRemixCard, type PulseRemixSong } from './PulseRemixCard';
 import { PulseVoteBar } from './PulseVoteBar';
+import { PulseFileDeck, type ActiveFileDeckInfo } from './PulseFileDeck';
 import { primePulseTaste } from '../../services/pulse/tasteClient';
 import { cueAt, designShow, type VjCue, type VjShow } from '../../services/pulse/vjCouncil';
 import { NoteFieldRenderer } from '../../services/visual/notefield/renderer';
@@ -96,6 +97,10 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
   const [song, setSong] = useState<PulseTrack | null>(null);
   const [yours, setYours] = useState(false);
   const [ctx, setCtx] = useState<AudioContext | null>(null);
+  const [liveStationState, setLiveStationState] = useState<PulseBroadcast | null>(null);
+  const [fileDeckInfo, setFileDeckInfo] = useState<ActiveFileDeckInfo | null>(null);
+  const fileDeckRef = useRef<ActiveFileDeckInfo | null>(null);
+  fileDeckRef.current = fileDeckInfo;
   const [now, setNow] = useState<{ title: string; line: string; liner?: string; show?: string } | null>(null);
   const [caption, setCaption] = useState<{ who: string; text: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -125,6 +130,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     liveAudio = audio;
     liveStation = station;
     stationRef.current = station;
+    setLiveStationState(station);
     setCtx(audio);
 
     const imprint = buildDevicePulseImprint(station.seed);
@@ -200,27 +206,39 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       const clock = station.clock();
       const track = station.track;
       const beat = Math.max(0, clock.beat);
-      const { span, energy } = sectionAt(track, beat);
+      const { span, energy: liveEnergy } = sectionAt(track, beat);
+      const fileDeck = fileDeckRef.current;
+      const fileActive = Boolean(fileDeck?.active);
+      const bands = fileActive ? station.audioMixer.readAnalyserBands() : null;
+      const energy = bands ? Math.max(0.18, bands.energy) : liveEnergy;
 
-      const cap = track.captions.find((c) => beat >= c.beat && beat < c.beat + c.len);
+      const cap = fileActive ? undefined : track.captions.find((c) => beat >= c.beat && beat < c.beat + c.len);
       if ((cap?.beat ?? -1) !== captionBeat) {
         captionBeat = cap?.beat ?? -1;
         setCaption(cap ? { who: cap.who, text: cap.text } : null);
       }
 
-      if (headRef.current) headRef.current.style.left = `${Math.min(100, (beat / 4 / Math.max(1, track.bars)) * 100)}%`;
-      const unique = !!span.isUnique && !clock.inMix;
+      if (headRef.current) {
+        const pct = fileActive && fileDeck && fileDeck.duration > 0
+          ? (fileDeck.currentTime / fileDeck.duration) * 100
+          : (beat / 4 / Math.max(1, track.bars)) * 100;
+        headRef.current.style.left = `${Math.min(100, Math.max(0, pct))}%`;
+      }
+      const unique = !fileActive && !!span.isUnique && !clock.inMix;
       if (unique !== inYours) { inYours = unique; setYours(unique); }
 
       if (!gl || !U || !pulseProg) return;
+      const kickDrive = bands
+        ? Math.min(1, Math.pow(bands.bass, 1.35) * 1.15)
+        : (audio.state === 'running' ? kickEnvAt(track, beat) : 0);
       const safe = governor.step({
         timeSec: ms / 1000,
         bpm: clock.bpm,
         beat,
         energy,
-        kickEnv: audio.state === 'running' ? kickEnvAt(track, beat) : 0,
-        dropAmt: span.section === 'drop' ? 1 : 0,
-        riser: riserAt(track, beat),
+        kickEnv: kickDrive,
+        dropAmt: bands ? (bands.energy > 0.55 ? 1 : 0.35) : (span.section === 'drop' ? 1 : 0),
+        riser: bands ? bands.high * 0.45 : riserAt(track, beat),
         uniqueAmt: unique ? 1 : 0,
       });
       // Music → light. dt-based smoothing so it behaves the same at 30 and 60 fps.
@@ -229,13 +247,13 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       const m = readerFor(track).at(beat);
       const follow = (cur: number, target: number, atk: number, rel: number) =>
         cur + (target - cur) * (1 - Math.exp(-dt / (target > cur ? atk : rel)));
-      sm.bass = follow(sm.bass, m.bass, 0.03, 0.25);
-      sm.lead = follow(sm.lead, m.lead, 0.04, 0.4);
-      sm.leadY = follow(sm.leadY, m.leadPitch, 0.12, 0.12);
-      sm.hats = follow(sm.hats, m.hats, 0.15, 0.4);
-      sm.build = follow(sm.build, m.build, 0.2, 0.35);
-      sm.calm = follow(sm.calm, m.calm, 1.2, 0.8);
-      sm.density = follow(sm.density, m.density, 0.5, 1.0);
+      sm.bass = follow(sm.bass, bands ? bands.bass : m.bass, 0.03, 0.25);
+      sm.lead = follow(sm.lead, bands ? bands.mid : m.lead, 0.04, 0.4);
+      sm.leadY = follow(sm.leadY, bands ? 0.35 + bands.high * 0.5 : m.leadPitch, 0.12, 0.12);
+      sm.hats = follow(sm.hats, bands ? bands.high : m.hats, 0.15, 0.4);
+      sm.build = follow(sm.build, bands ? bands.high * 0.5 : m.build, 0.2, 0.35);
+      sm.calm = follow(sm.calm, bands ? Math.max(0, 1 - bands.energy * 1.4) : m.calm, 1.2, 0.8);
+      sm.density = follow(sm.density, bands ? bands.energy : m.density, 0.5, 1.0);
       const chord = chordColour(palette.primary, palette.secondary, m.chordHue);
       for (let i = 0; i < 3; i++) sm.col[i] = follow(sm.col[i], chord[i], 0.35, 0.35);
       const impactEnv = Number.isFinite(m.impactAge) ? Math.exp(-m.impactAge * 0.22) : 0;
@@ -348,6 +366,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       cancelAnimationFrame(raf);
       liveStation?.stop();
       stationRef.current = null;
+      setLiveStationState(null);
       void liveAudio?.close();
     };
   }, []);
@@ -361,11 +380,24 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     <div className="absolute inset-0 overflow-hidden" style={{ background: '#05030b' }}>
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" aria-hidden="true" />
       <div className="absolute bottom-6 left-6 right-6 pointer-events-none select-none">
-        <div className="text-[10px] tracking-[0.18em] text-white/40 uppercase">8.3 · Pulse</div>
-        {now && <div className="text-[15px] text-white/80 mt-0.5">{now.title}</div>}
-        {now && <div className="text-[11px] text-white/40 mt-0.5">{now.line}</div>}
-        {now?.liner && <div className="text-[11px] italic text-white/35 mt-0.5 max-w-[640px]">{now.liner}</div>}
-        {now?.show && <div className="text-[10px] text-white/30 mt-0.5">{now.show}</div>}
+        <div className="text-[10px] tracking-[0.18em] text-white/40 uppercase">
+          {fileDeckInfo?.active ? `8.3 · Pulse · File Deck (${fileDeckInfo.mode})` : '8.3 · Pulse'}
+        </div>
+        {fileDeckInfo?.active ? (
+          <>
+            <div className="text-[15px] text-cyan-200 mt-0.5">{fileDeckInfo.title}</div>
+            <div className="text-[11px] text-white/50 mt-0.5">
+              {fileDeckInfo.folderName ? `Folder: ${fileDeckInfo.folderName} · ` : ''}Local Audio Rotation Deck · Reactive Pulse Visuals
+            </div>
+          </>
+        ) : (
+          <>
+            {now && <div className="text-[15px] text-white/80 mt-0.5">{now.title}</div>}
+            {now && <div className="text-[11px] text-white/40 mt-0.5">{now.line}</div>}
+            {now?.liner && <div className="text-[11px] italic text-white/35 mt-0.5 max-w-[640px]">{now.liner}</div>}
+            {now?.show && <div className="text-[10px] text-white/30 mt-0.5">{now.show}</div>}
+          </>
+        )}
         {song && (
           <div className="relative flex gap-[3px] mt-2.5 h-[22px]" aria-hidden="true">
             {song.sections.map((s, i) => (
@@ -393,6 +425,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
           <p className="text-[14px] text-white/80 text-center"><b className="mr-2 text-white">{caption.who}</b>{caption.text}</p>
         </div>
       )}
+      <PulseFileDeck station={liveStationState} onActiveChange={setFileDeckInfo} />
       <PulseRemixCard current={remix} />
       <PulseVoteBar current={remix} />
       {(failed || needsGesture) && (

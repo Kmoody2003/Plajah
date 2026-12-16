@@ -12,6 +12,7 @@
 // Breakdowns and the listener's section are left to breakdownBeds.ts.
 
 import { mulberry32, swungStepBeat, type PulseDrumHit, type PulseSectionKind } from '../algorithms';
+import { bandStepBeat } from './bandGroove';
 import type { PulseDrumVoice } from '../pulseKit';
 import type { HatFamily, PercLaneId, SongIdentity } from './songIdentity';
 
@@ -73,6 +74,8 @@ export interface DrumIdentityInput {
   hits: PulseDrumHit[];
   kicks: number[];
   swing: number;
+  /** Unified band 8th-note groove bounce / triplet swing (0..1). */
+  swing8?: number;
   seed: number;
   fourFloor: boolean;
   /** The song already carries an influence's percussion: no second lane. */
@@ -81,9 +84,11 @@ export interface DrumIdentityInput {
 
 export function applyDrumIdentity(inp: DrumIdentityInput): void {
   const { identity: id, sections, swing } = inp;
+  const swing8 = inp.swing8 ?? 0;
   const r = mulberry32((inp.seed ^ 0x5eed_d7a1) >>> 0);
   let hits = inp.hits;
   const add: PulseDrumHit[] = [];
+  const addedKickBeats: number[] = [];
   const removeKickBeats = new Set<number>();
   const ghostSet = GHOST_SETS[Math.floor(r() * GHOST_SETS.length)];
   const nGhost = Math.max(1, Math.round(ghostSet.length * Math.min(1, id.ghosts * 1.6)));
@@ -125,7 +130,7 @@ export function applyDrumIdentity(inp: DrumIdentityInput): void {
         const level = hats.reduce((a, h) => a + h.vel, 0) / hats.length / 0.55;
         for (const h of hats) drop.add(h);
         for (const st of hatSteps(fam, k, lastOfPhrase)) {
-          const beat = st.exact !== undefined ? t0 + st.exact : t0 + swungStepBeat(st.s, swing) + pocket;
+          const beat = st.exact !== undefined ? t0 + st.exact : t0 + bandStepBeat(st.s, swing, swing8) + pocket;
           add.push({ beat: Math.max(t0, beat + (r() - 0.5) * 0.008), drum: st.voice ?? 'hatC', vel: clamp(st.v * 0.62 * level * (0.94 + r() * 0.12)), ...(st.semis ? { semis: st.semis } : {}) });
         }
       }
@@ -139,11 +144,11 @@ export function applyDrumIdentity(inp: DrumIdentityInput): void {
         if (id.ghosts > 0) {
           // The ghosts are part of the loop: one fixed 2-bar pattern for the song, only the touch varies.
           const ghosts = ghostPattern[k % 2];
-          for (const s of ghosts) add.push({ beat: Math.max(t0, t0 + swungStepBeat(s, swing) + (r() - 0.5) * 0.01), drum: 'ghostSnare', vel: clamp(0.12 + r() * 0.14) });
+          for (const s of ghosts) add.push({ beat: Math.max(t0, t0 + bandStepBeat(s, swing, swing8) + (r() - 0.5) * 0.01), drum: 'ghostSnare', vel: clamp(0.14 + r() * 0.16) });
         }
         if (id.pickup !== 'none' && k % 2 === 1 && !lastOfPhrase) {
           const s = id.pickup === 'into3' ? 7 : 15;
-          add.push({ beat: t0 + swungStepBeat(s, swing), drum: bv, vel: clamp(bbVel * 0.42) });
+          add.push({ beat: t0 + bandStepBeat(s, swing, swing8), drum: bv, vel: clamp(bbVel * 0.42) });
         }
         for (const h of bb) {
           if (id.backbeat === 'layer-snare') add.push({ beat: h.beat + 0.004, drum: bv === 'clap' ? 'snare' : 'clap', vel: clamp(h.vel * 0.5) });
@@ -158,14 +163,24 @@ export function applyDrumIdentity(inp: DrumIdentityInput): void {
         const four = inp.fourFloor && kicksInBar.length >= 4;
         const semis = kicksInBar[0]?.semis;
         const withSemis = semis ? { semis } : {};
-        if (four && id.kick === 'ghost16' && k % 2 === 1 && !lastOfPhrase) add.push({ beat: t0 + swungStepBeat(15, swing), drum: 'kick', vel: 0.42, ...withSemis });
-        if (id.kick === 'push' && lastOfPhrase) add.push({ beat: t0 + swungStepBeat(14, swing), drum: 'kick', vel: 0.72, ...withSemis });
+        if (four && id.kick === 'ghost16' && k % 2 === 1 && !lastOfPhrase) {
+          const kb = t0 + bandStepBeat(15, swing * 0.72, swing8);
+          add.push({ beat: kb, drum: 'kick', vel: 0.42, ...withSemis });
+          addedKickBeats.push(kb);
+        }
+        if (id.kick === 'push' && lastOfPhrase) {
+          const kb = t0 + bandStepBeat(14, swing * 0.72, swing8);
+          add.push({ beat: kb, drum: 'kick', vel: 0.72, ...withSemis });
+          addedKickBeats.push(kb);
+        }
         if (four && id.kick === 'skip-4' && lastOfPhrase) {
           const k4 = kicksInBar.find((h) => near(h.beat - t0, 3, 0.06));
           if (k4) {
             drop.add(k4);
             removeKickBeats.add(k4.beat);
-            add.push({ beat: t0 + swungStepBeat(14, swing), drum: 'kick', vel: k4.vel * 0.9, ...withSemis });
+            const kb = t0 + bandStepBeat(14, swing * 0.72, swing8);
+            add.push({ beat: kb, drum: 'kick', vel: k4.vel * 0.9, ...withSemis });
+            addedKickBeats.push(kb);
           }
         }
       }
@@ -178,7 +193,7 @@ export function applyDrumIdentity(inp: DrumIdentityInput): void {
           for (const st of steps) {
             if (st.s < half || st.s >= half + 16) continue;
             const s = st.s - half;
-            add.push({ beat: Math.max(t0, t0 + swungStepBeat(s, swing) + (r() - 0.5) * 0.012), drum: voice, vel: clamp(st.v * (0.62 + r() * 0.12)), ...(semis ? { semis } : {}) });
+            add.push({ beat: Math.max(t0, t0 + bandStepBeat(s, swing, swing8) + (r() - 0.5) * 0.012), drum: voice, vel: clamp(st.v * (0.62 + r() * 0.12)), ...(semis ? { semis } : {}) });
           }
         }
       }
@@ -189,10 +204,11 @@ export function applyDrumIdentity(inp: DrumIdentityInput): void {
   next.sort((a, b) => a.beat - b.beat);
   inp.hits.length = 0;
   inp.hits.push(...next);
-  if (removeKickBeats.size) {
+  if (removeKickBeats.size || addedKickBeats.length) {
     const keep = inp.kicks.filter((b) => ![...removeKickBeats].some((x) => near(x, b, 0.03)));
     inp.kicks.length = 0;
-    inp.kicks.push(...keep);
+    inp.kicks.push(...keep, ...addedKickBeats);
+    inp.kicks.sort((a, b) => a - b);
   }
 }
 

@@ -277,14 +277,19 @@ export function composeGrooveBar(inp: GrooveBarInput): { hits: PulseDrumHit[]; k
     }
     const anchor = (h.voice === 'kick' || h.voice === 'subKick') && h.step % 4 === 0 && !(grammar.dillaPocket && h.step > 0);
     const micro = anchor ? 0 : pocket + (rnd() - 0.5) * (grammar.dillaPocket ? 0.014 : 0.006);
+    // Syncopated off-16th kicks catch the band's swing too (while quarter-note anchors stay locked).
+    const voiceSwing16 = (h.voice === 'kick' || h.voice === 'subKick') ? (h.step % 2 === 1 ? grammar.swing * 0.72 : 0) : grammar.swing;
+    const voiceSwing8 = (h.voice === 'kick' || h.voice === 'subKick') && h.step % 4 === 0 ? 0 : (grammar.swing8 ?? 0);
     // A stroke's slop never pulls the bar's first stroke into the previous phrase.
     const human = h.human === undefined ? 0 : (h.exact ?? h.step / 4) === 0 ? Math.abs(h.human) : h.human;
     const beat = h.exact !== undefined
       ? t + h.exact + (anchor ? 0 : (rnd() - 0.5) * 0.004) + human
-      : t + swungStepBeat(h.step, h.voice === 'kick' || h.voice === 'subKick' ? 0 : grammar.swing, micro) + human
-        // Triplet swing on the off-beat 8th (jazz ride "ding-ding-a-ding", shuffles, lazy boom-bap).
-        + (h.step % 4 === 2 && grammar.swing8 ? grammar.swing8 / 6 : 0);
-    const vel = Math.max(0.08, Math.min(1, h.vel * energyGain * (1 + (rnd() - 0.5) * 0.08)));
+      : t + swungStepBeat(h.step, voiceSwing16, micro) + human
+        // Unified 8th-note groove bounce / triplet swing on off-beat 8ths (steps 2, 6, 10, 14).
+        + (h.step % 4 === 2 && voiceSwing8 ? voiceSwing8 / 6 : 0);
+    // Subtle 4-bar / 8-bar drummer breathing contour so loops have human dynamic swell instead of flat MIDI levels
+    const barArc = 0.94 + 0.08 * Math.sin(((barInPhrase % 8) / 7) * Math.PI) + (lastBar ? 0.04 : 0);
+    const vel = Math.max(0.08, Math.min(1, h.vel * energyGain * barArc * (1 + (rnd() - 0.5) * 0.09)));
     out.push({
       beat,
       drum: h.voice,

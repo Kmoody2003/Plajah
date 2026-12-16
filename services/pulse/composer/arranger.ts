@@ -31,6 +31,7 @@ import { composeUniqueMomentSection, hookBefore, UNIQUE_MIN_BARS, type UniqueMom
 import { fitForm, formBars, type GenreGrammar, type Layer, type LayerMode, type MusicLayer, type PhraseSpec, type SectionSpec } from './grammar';
 import { composeGrooveBar } from './grooveEngine';
 import type { ThemeTreatment } from './hookWriter';
+import { bandStepBeat } from './bandGroove';
 
 export interface ArrangedSection {
   section: PulseSectionKind;
@@ -182,9 +183,12 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
         kicks.push(...g.kicks);
 
         // Material contexts: real drop indices inside drops, a clean drop-like loop elsewhere.
+        // Every seat inherits the grammar's unified swing16 + swing8 so the whole band grooves together.
+        const gSw16 = grammar.swing;
+        const gSw8 = grammar.swing8 ?? 0;
         const dropCtx: BarContext = isDrop
-          ? { bar, barInSection, sectionBars: secBars, section: 'drop', dropNumber, energy, songEnergy: energy, chord, nextChord, keyPc, scaleId }
-          : { bar, barInSection: b % 4, sectionBars: 16, section: 'drop', dropNumber, energy: Math.max(energy, 0.85), songEnergy: energy, chord, nextChord, keyPc, scaleId };
+          ? { bar, barInSection, sectionBars: secBars, section: 'drop', dropNumber, energy, songEnergy: energy, chord, nextChord, keyPc, scaleId, swing: gSw16, swing8: gSw8 }
+          : { bar, barInSection: b % 4, sectionBars: 16, section: 'drop', dropNumber, energy: Math.max(energy, 0.85), songEnergy: energy, chord, nextChord, keyPc, scaleId, swing: gSw16, swing8: gSw8 };
 
         // Bass
         const bassMode = ph.layers.bass ?? 'off';
@@ -222,20 +226,20 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
           notes.push(...p.notes.filter((n) => n.seat === 'pad').map((n) => ({ ...n, vel: n.vel * (isDrop ? 0.7 : 1) })));
         }
 
-        // Lead: the written hook, shaped by the phrase's mode.
+        // Lead: the written hook, shaped by the phrase's mode, locked to the unified band groove clock.
         const leadMode = ph.layers.lead ?? 'off';
         if (leadMode !== 'off' && motif.hook && !(callback && barInSection >= callbackFrom) && !isUnique) {
-          notes.push(...leadNotes(motif, style, bar, leadMode, isDrop && dropNumber >= 2, themeTreatment(sec.section, leadMode), phStart, ph.bars));
+          notes.push(...leadNotes(motif, style, bar, leadMode, isDrop && dropNumber >= 2, themeTreatment(sec.section, leadMode), phStart, ph.bars, gSw16, gSw8));
         }
       }
     }
   }
 
-  // Triplet swing (jazz, shuffles, boom-bap): the band swings with the drums, so every pitched note on
-  // an off-beat 8th moves late with them. Notes already written on the triplet grid stay put.
+  // Triplet swing for seats written without `bandStepBeat` (e.g. `unique` soloist notes & swells).
   if (grammar.swing8) {
     const late = grammar.swing8 / 6;
     for (const n of notes) {
+      if (n.seat !== 'unique') continue;
       const f = n.beat - Math.floor(n.beat);
       if (Math.abs(f - 0.5) < 0.03) n.beat += late;
     }
@@ -354,7 +358,7 @@ function themeTreatment(section: string, mode: LayerMode): ThemeTreatment | unde
 
 function leadNotes(
   motif: TrackMotif, style: PulseStyleDef, bar: number, mode: LayerMode, isDrop2: boolean,
-  treatment?: ThemeTreatment, phraseStart = bar, phraseBars = 8,
+  treatment?: ThemeTreatment, phraseStart = bar, phraseBars = 8, swing16 = style.swing, swing8 = 0,
 ): PulseNoteEvent[] {
   // Developed sections carry their own levels; the written hook is scaled by its mode.
   const evs = treatment ? motif.hook!.develop(bar, treatment, phraseStart, phraseBars) : motif.hook!.notesForBar(bar);
@@ -363,7 +367,7 @@ function leadNotes(
   const velScale = treatment ? 1 : mode === 'soft' ? 0.62 : mode === 'tease' ? 0.5 : isDrop2 ? 0.88 : 0.82;
   const out: PulseNoteEvent[] = [];
   for (const ev of list) {
-    const beat = bar * 4 + swungStepBeat(ev.step, style.swing);
+    const beat = bar * 4 + bandStepBeat(ev.step, swing16, swing8);
     let midi = ev.midi;
     if (mode === 'octave' && midi + 12 <= 88) midi += 12;
     if (ev.graceMidi !== undefined && mode !== 'tease') {
@@ -377,6 +381,10 @@ function leadNotes(
       len: mode === 'tease' ? Math.min(ev.len, 1) : ev.len,
       ...(ev.slide ? { slide: true } : {}),
       ...(ev.accent ? { accent: true } : {}),
+      ...(ev.articulation ? { articulation: ev.articulation } : {}),
+      ...(ev.dynamic ? { dynamic: ev.dynamic } : {}),
+      ...(ev.slur ? { slur: ev.slur } : {}),
+      ...(ev.hairpin ? { hairpin: ev.hairpin } : {}),
     });
   }
   return out;

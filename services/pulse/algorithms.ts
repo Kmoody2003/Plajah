@@ -17,6 +17,8 @@ import { placePcInRange, voiceSmoothClubChord, type ClubVoicingStyle, type Resol
 import { BUILD_ROLL_SEMIS, type PulseDrumVoice } from './pulseKit';
 import type { PulseStyleDef } from './styles';
 import { fitToChord, type WrittenHook } from './composer/hookWriter';
+import type { WrittenBassline } from './composer/bassComposer';
+import { bandStepBeat } from './composer/bandGroove';
 
 /** 'guest' = a Chora Session Band player sitting in (services/pulse/composer/influences.ts). */
 export type PulseSeatId = 'bass' | 'harmony' | 'lead' | 'pad' | 'unique' | 'guest' | 'keys';
@@ -42,6 +44,20 @@ export interface PulseDrumHit {
   pan?: number;
 }
 
+export type NoteArticulation =
+  | 'legato'
+  | 'tenuto'
+  | 'staccato'
+  | 'marcato'
+  | 'ghost'
+  | 'scoop'
+  | 'fall'
+  | 'arpeggiato';
+
+export type DynamicMark = 'pp' | 'p' | 'mp' | 'mf' | 'f' | 'ff';
+export type SlurRole = 'start' | 'mid' | 'end';
+export type HairpinMark = 'cresc' | 'dim' | 'swell';
+
 export interface PulseNoteEvent {
   /** Absolute beat in the track. */
   beat: number;
@@ -56,6 +72,14 @@ export interface PulseNoteEvent {
   slide?: boolean;
   /** Optional accent flag (boosts filter envelope / punch). */
   accent?: boolean;
+  /** Optional musical notation articulation realised into timing, gate & 3-axis MPE. */
+  articulation?: NoteArticulation;
+  /** Optional classical/studio dynamic marking (`pp`..`ff`). */
+  dynamic?: DynamicMark;
+  /** Optional phrasing slur arc (`start` -> `mid` -> `end`) controlling legato breath continuity. */
+  slur?: SlurRole;
+  /** Optional dynamic hairpin wedge (`cresc`, `dim`, `swell` messa di voce). */
+  hairpin?: HairpinMark;
   /** Optional BPM-synced LFO wobble rate in beats per cycle (e.g. 1=1/4, 0.5=1/8, 1/3=1/8T, 0.25=1/16). */
   wobbleRate?: number;
   /** Optional BPM-synced rhythmic gate chop rate in beats per cycle (e.g. 0.25=1/16 gate, 1/3=triplet chop). */
@@ -322,6 +346,11 @@ export interface TrackMotif {
    * present it replaces the fixed `hookBars` library for every lead style.
    */
   hook?: WrittenHook;
+  /**
+   * Music-theory-grounded, motif-committed 2-bar bassline written against this track's chords and
+   * hook (`composer/bassComposer.ts`). Replaces hardcoded 1-bar bass templates in written mode.
+   */
+  bass?: WrittenBassline;
 }
 
 type RawHookNote = readonly [step: number, deg: number, len: number, slide?: boolean];
@@ -638,6 +667,10 @@ export interface BarContext {
   nextChord: ResolvedChord;
   keyPc: number;
   scaleId: string;
+  /** Unified band 16th swing (overrides `style.swing` so bass/chords/lead lock to drums). */
+  swing?: number;
+  /** Unified band 8th-note groove bounce / triplet swing (0..1). */
+  swing8?: number;
 }
 
 export function composeBarDrums(
@@ -651,7 +684,8 @@ export function composeBarDrums(
   const t = ctx.bar * 4;
 
   // Natural MPC/drummer swing + organic human timing & wrist-velocity feel!
-  const sw = Math.max(style.swing, motif.grooveSwing ?? 0.075);
+  const sw = Math.max(ctx.swing ?? style.swing, motif.grooveSwing ?? 0.075);
+  const sw8 = ctx.swing8 ?? 0;
   const hum = motif.humanizeAmt ?? 0.8;
   const pat = (motif.drumPatternIdx ?? 0) % 5;
   const cycleLen = motif.drumCycleLen ?? 16;
@@ -690,10 +724,11 @@ export function composeBarDrums(
   };
 
   const pushHit = (step16: number, drum: PulseDrumVoice, vel: number, pocket = 0, semis?: number) => {
-    // Syncopated pickup kicks also catch light groove swing (~45%) so broken beats bounce!
-    const drumSw = drum === 'kick' || drum === 'subKick' ? (step16 % 2 === 1 ? sw * 0.45 : 0) : sw;
+    // Syncopated pickup kicks also catch groove swing so broken beats bounce with the band!
+    const drumSw = drum === 'kick' || drum === 'subKick' ? (step16 % 2 === 1 ? sw * 0.65 : 0) : sw;
+    const drumSw8 = (drum === 'kick' || drum === 'subKick') && step16 % 4 === 0 ? 0 : sw8;
     const micro = humanMicro(drum, step16, pocket);
-    const beat = t + swungStepBeat(step16, drumSw, micro);
+    const beat = t + bandStepBeat(step16, drumSw, drumSw8, micro);
     hits.push({ beat, drum, vel: clampVel(vel), ...(semis !== undefined ? { semis } : {}) });
     if (drum === 'kick') kicks.push(beat);
   };
@@ -1578,7 +1613,11 @@ export function composeBarBass(
 ): PulseNoteEvent[] {
   const out: PulseNoteEvent[] = [];
   const t = ctx.bar * 4;
-  const sw = style.swing;
+  const sw = ctx.swing ?? style.swing;
+  const sw8 = ctx.swing8 ?? 0;
+  if (motif.bass) {
+    return motif.bass.notesForBar(ctx, style, sw, sw8, motif.producerArc.dirtyBassFlavor);
+  }
   const isDrop = ctx.section === 'drop';
   const isDrop2 = isDrop && ctx.dropNumber >= 2;
   const isLastBar = ctx.barInSection === ctx.sectionBars - 1;
@@ -2170,7 +2209,8 @@ export function composeBarHarmony(
 ): { notes: PulseNoteEvent[]; voicing: number[]; padVoicing: number[] } {
   const notes: PulseNoteEvent[] = [];
   const t = ctx.bar * 4;
-  const sw = style.swing;
+  const sw = ctx.swing ?? style.swing;
+  const sw8 = ctx.swing8 ?? 0;
   const isDrop = ctx.section === 'drop';
   const isDrop2 = isDrop && ctx.dropNumber >= 2;
   const isIntro = ctx.section === 'intro';
@@ -2422,7 +2462,7 @@ export function composeBarHarmony(
     strumPerVoiceBeats = 0.014,
     accent = false,
   ) => {
-    const baseBeat = t + swungStepBeat(step16, sw);
+    const baseBeat = t + bandStepBeat(step16, sw, sw8);
     const nCount = Math.max(1, chordNotes.length);
     for (let i = 0; i < chordNotes.length; i++) {
       // Natural human hand roll: thumb warm, 7th/9th top voice sings slightly brighter!
@@ -2699,7 +2739,8 @@ export function composeBarLead(
 ): PulseNoteEvent[] {
   const out: PulseNoteEvent[] = [];
   const t = ctx.bar * 4;
-  const sw = style.swing;
+  const sw = ctx.swing ?? style.swing;
+  const sw8 = ctx.swing8 ?? 0;
   const isDrop = ctx.section === 'drop';
   const isDrop2 = isDrop && ctx.dropNumber >= 2;
   const isGroove = ctx.section === 'groove';
@@ -2764,6 +2805,10 @@ export function composeBarLead(
             len: Math.max(0.22, ev.len * 0.9),
             ...(ev.slide ? { slide: true } : {}),
             ...(ev.accent ? { accent: true } : {}),
+            ...(ev.articulation ? { articulation: ev.articulation } : {}),
+            ...(ev.dynamic ? { dynamic: ev.dynamic } : {}),
+            ...(ev.slur ? { slur: ev.slur } : {}),
+            ...(ev.hairpin ? { hairpin: ev.hairpin } : {}),
           });
         }
       } else if (ctx.barInSection >= Math.floor(ctx.sectionBars * 0.5)) {
@@ -2795,7 +2840,9 @@ export function composeBarLead(
   //     the spacious singing hook enters at Bar 4!
   if (isDrop) {
     if (arc.leadDiscipline === 'second-half-sparse') {
-      if (!isDrop2 && ctx.barInSection < 8) return out;
+      // Never silence an entire short 8-bar Drop 1! Lock groove for first half, then sing!
+      const enterBar = ctx.sectionBars >= 16 ? 8 : Math.min(4, Math.floor(ctx.sectionBars / 2));
+      if (!isDrop2 && ctx.barInSection < enterBar) return out;
       // Legacy hooks breathe every other bar; the written hook has its own answer/rest bars.
       if (!motif.hook && style.leadStyle !== 'acid-seq' && barIn4 % 2 === 1) return out;
     } else if (!isDrop2 && ctx.barInSection < 4) {
@@ -2812,7 +2859,7 @@ export function composeBarLead(
     const octaveUp = style.leadStyle === 'acid-seq' && isDrop2 && ctx.barInSection >= 8 ? 12 : 0;
     for (const ev of motif.hook.notesForBar(ctx.bar)) {
       if (isMidDropBreak && ev.step >= 8) continue;
-      const beat = t + swungStepBeat(ev.step, sw);
+      const beat = t + bandStepBeat(ev.step, sw, sw8);
       if (ev.graceMidi !== undefined && (isDrop || isBreakdown)) {
         out.push({ beat: beat - 0.12, seat: 'lead', midi: ev.graceMidi, vel: clampVel(0.5 * velScale), len: 0.11 });
       }
@@ -2824,6 +2871,10 @@ export function composeBarLead(
         len: isMidDropBreak ? Math.min(ev.len, Math.max(0.2, 2.0 - ev.step * 0.25)) : ev.len,
         ...(ev.slide ? { slide: true } : {}),
         ...(ev.accent ? { accent: true } : {}),
+        ...(ev.articulation ? { articulation: ev.articulation } : {}),
+        ...(ev.dynamic ? { dynamic: ev.dynamic } : {}),
+        ...(ev.slur ? { slur: ev.slur } : {}),
+        ...(ev.hairpin ? { hairpin: ev.hairpin } : {}),
       });
     }
     return out;

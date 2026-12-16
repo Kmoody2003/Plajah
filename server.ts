@@ -136,6 +136,7 @@ import { readRegistry as readEditionRegistry, licenceActive, entitledEditions, e
 import { createLedgerRouter, appendLedger } from './routes/ledger';
 import { createChoraContribRouter } from './routes/choraContrib';
 import { createPulseRemixRouter } from './routes/pulseRemix';
+import { createPulseDeckRouter } from './routes/pulseDeck';
 import { createPulseTasteRouter } from './routes/pulseTaste';
 import { createLabelRouter } from './routes/labels';
 import { createBackShowRouter } from './routes/backShow';
@@ -16766,6 +16767,8 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/chora/contrib', createChoraContribRouter({ authMiddleware }));
   // Pulse 8.3 "Remix this song yourself": sends the song on air to the user's Chora Studio, inside a server-checked window.
   app.use('/api/pulse/remix', express.json({ limit: '4kb' }), createPulseRemixRouter({ authMiddleware }));
+  // Pulse 8.3 local audio file deck (strictly localhost-only dev helper; 403 in prod / non-loopback).
+  app.use('/api/pulse/deck', express.json({ limit: '4kb' }), createPulseDeckRouter());
   // Health & Wellness trainer profiles + the paid Stripe Identity check. 404 until TRAINERS_ENABLED=1.
   app.use('/api/trainers', express.json({ limit: '16kb' }), createTrainersRouter({
     enabled: () => process.env.TRAINERS_ENABLED === '1',

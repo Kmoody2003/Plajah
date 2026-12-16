@@ -62,8 +62,9 @@ function modernClubForm(main: string, alt: string, thin: string, opts: {
 
 export const STUTTER_HOUSE: GenreGrammar = {
   styleId: 'stutter-house',
-  swing: 0.08,
-  pocket: { clap: 0.008, hatO: 0.004, hatC: -0.003 },
+  swing: 0.16,
+  swing8: 0.09,
+  pocket: { clap: 0.010, hatO: 0.004, hatC: -0.003 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'sh-thin',
@@ -175,8 +176,9 @@ export const NEUROFUNK: GenreGrammar = {
 
 export const JUNGLE: GenreGrammar = {
   styleId: 'jungle',
-  swing: 0.12,
-  pocket: { snare: 0.010, ghostSnare: 0.014, hatC: 0.004 },
+  swing: 0.16,
+  swing8: 0.09,
+  pocket: { snare: 0.011, ghostSnare: 0.015, hatC: 0.004 },
   backbeatVoice: 'snare',
   rollVoice: 'snareRoll',
   thinGroove: 'jg-thin',
@@ -204,8 +206,9 @@ export const JUNGLE: GenreGrammar = {
 
 export const JERSEY_CLUB: GenreGrammar = {
   styleId: 'jersey-club',
-  swing: 0.10,
-  pocket: { clap: 0.006, perc: 0.004 },
+  swing: 0.15,
+  swing8: 0.08,
+  pocket: { clap: 0.008, perc: 0.005 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'jc-thin',
@@ -232,8 +235,9 @@ export const JERSEY_CLUB: GenreGrammar = {
 
 export const FOOTWORK_GHETTOTECH: GenreGrammar = {
   styleId: 'footwork-ghettotech',
-  swing: 0.14,
-  pocket: { snare: 0.008, clap: 0.006, ghostSnare: 0.012, rim: -0.004 },
+  swing: 0.18,
+  swing8: 0.08,
+  pocket: { snare: 0.009, clap: 0.007, ghostSnare: 0.013, rim: -0.004 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'fw-thin',
@@ -329,8 +333,9 @@ export const FOOTWORK_GHETTOTECH: GenreGrammar = {
 
 export const APEX_RITUAL: GenreGrammar = {
   styleId: 'apex-ritual',
-  swing: 0.08,
-  pocket: { snare: 0.005, ghostSnare: 0.009, perc: -0.003, rim: -0.003 },
+  swing: 0.15,
+  swing8: 0.08,
+  pocket: { snare: 0.007, ghostSnare: 0.010, perc: -0.003, rim: -0.003 },
   backbeatVoice: 'snare',
   rollVoice: 'snareRoll',
   thinGroove: 'ar-thin',

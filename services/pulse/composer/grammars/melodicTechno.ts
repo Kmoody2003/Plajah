@@ -5,8 +5,9 @@ import type { GenreGrammar } from '../grammar';
 
 export const MELODIC_TECHNO: GenreGrammar = {
   styleId: 'melodic-techno',
-  swing: 0.06,
-  pocket: { clap: 0.006, hatC: -0.003, perc: 0.004 },
+  swing: 0.10,
+  swing8: 0.05,
+  pocket: { clap: 0.007, hatC: -0.003, perc: 0.005 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'mt-thin',

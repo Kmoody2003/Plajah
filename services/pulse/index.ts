@@ -11,3 +11,5 @@ export * from '../melos/council/edmKnowledge';
 export * from './schedule';
 export * from './trackGenerator';
 export * from './toGrooveDoc';
+export * from './parameterAnimator';
+export * from './fileDeck';

@@ -9,7 +9,7 @@
 //   • Macro Automation Lanes (filter cutoff, resonance, master DJ HP/LP sweeps) & Festival FX
 //   • Fact-grounded Nova Sinclair & VYRA broadcast captions (never over a drop)
 
-import { pulseBassFor } from '../fast/channelBass';
+import { klasmaChannelStereo, pulseBassFor } from '../fast/channelBass';
 import { pulseGuitarsFor } from '../fast/channelGuitar';
 import { designSpace } from './spaceDesign';
 import { applyMomentBand } from './moments/bandTreatment';
@@ -47,6 +47,10 @@ import {
 } from './harmony';
 import { buildPulseKit, kickTuneHzForPc, type PulseKit } from './pulseKit';
 import { hookFamilyFor, writeHook, type CriticReport } from './composer/hookWriter';
+import { writeSongBassline } from './composer/bassComposer';
+import { resolveBandGroove } from './composer/bandGroove';
+import { applyHumanPerformance } from './composer/humanPerformance';
+import { applyScoreNotationPass } from './composer/scoreNotation';
 import { arrangeTrack, type ArrangedTrack } from './composer/arranger';
 import { poolForScale } from './composer/progressionWriter';
 import { planSongHarmony, planVocalSong, type VocalPlacement, type VocalSongInput } from './composer/songHarmony';
@@ -402,6 +406,7 @@ export interface GeneratePulseTrackOptions {
 export interface PulseRevision {
   hookSalt?: number;
   progressionSalt?: number;
+  bassSalt?: number;
 }
 
 /** Convenience builder when generating a standalone track (e.g. Lab genre pick or private fork). */
@@ -493,14 +498,26 @@ export function composePulseTrack(
     : councilProgression(council, { pool: progPool, keyPc: plan.keyPc, colour: style.colour, seed: (plan.seed ^ (opts.revision?.progressionSalt ?? 0)) >>> 0 });
   const motif = generateTrackMotif(style, plan.seed);
   // Write the hook against the real chords (best of N candidates, scored by the critic).
+  const activeScaleId = influenceScale(influences, plan.scaleId) ?? plan.scaleId;
   if (!legacy) motif.hook = writeHook({
     family: hookFamilyFor(style.leadStyle, style.id),
     progression,
     barsPerChord: motif.producerArc.barsPerChord,
     keyPc: plan.keyPc,
-    scaleId: influenceScale(influences, plan.scaleId) ?? plan.scaleId,
+    scaleId: activeScaleId,
     seed: (plan.seed ^ (opts.revision?.hookSalt ?? 0)) >>> 0,
     taste: hookTasteOf(council),
+  });
+  // Write ONE committed, music-theory-grounded 2-bar bassline per song (best of 16 candidates,
+  // harmonized to the chords & checked against the hook so bass and melody converse cleanly).
+  if (!legacy) motif.bass = writeSongBassline({
+    style,
+    progression,
+    barsPerChord: motif.producerArc.barsPerChord,
+    keyPc: plan.keyPc,
+    scaleId: activeScaleId,
+    seed: (plan.seed ^ (opts.revision?.bassSalt ?? 0)) >>> 0,
+    hook: motif.hook,
   });
 
   const includeUnique = Boolean(opts.deviceSeed !== undefined && (opts.enableUniqueSection ?? true));
@@ -524,28 +541,39 @@ export function composePulseTrack(
   const eraLineage =
     EDM_ERA_LINEAGES.find((e) => e.id === vault?.eraId) ?? EDM_ERA_LINEAGES[EDM_ERA_LINEAGES.length - 1];
 
-  // Cohesive Sonic World Selection (NEVER mixing 4 random clashing synths!):
-  // Pick ONE unified ensemble index (`paletteIdx`) across the genre's curated vault so bass,
-  // harmony, lead & pad always belong to the same studio world — with 50% flagship ensemble lock!
-  const useFlagship = (plan.seed & 1) === 0;
+  // Cohesive Curated Ensemble Selection across Plajah's full 16-engine Chora stack:
+  // ~33% flagship ensemble lock, ~67% aligned genre-curated vault palettes where ONE shared
+  // `paletteIdx` selects Bass + Harmony + Lead + Pad + Soloist together so every instrument belongs
+  // on the SAME finished record (including "Discovered by Pulse" & Pro/Arp/Gated showcase kits) —
+  // never Frankenstein-mixing unrelated seats!
+  const useFlagship = (plan.seed % 3) === 0;
   const paletteIdx = (Math.imul(plan.seed ^ 0x27d4eb2d, 2654435761) >>> 0);
-  const pickCohesiveSeat = (base: SeatRecipe, pool: VaultPresetOption[] | undefined): SeatRecipe => {
+  const DYNAMIC_ENGINES = new Set(['klasma', 'gravis', 'fulgur', 'modular']);
+  const pickCohesiveSeat = (
+    base: SeatRecipe,
+    pool: VaultPresetOption[] | undefined,
+  ): SeatRecipe => {
     if (!pool?.length) return base;
+    let chosen: VaultPresetOption | null = null;
     // The hour rotates the style's palettes (schedule.ts `palette`): slot 0 is the flagship ensemble.
     if (plan.palette !== undefined) {
       const slot = plan.palette % (pool.length + 1);
       if (slot === 0) return base;
-      const c = pool[slot - 1];
-      return { ...base, engine: c.engine, preset: c.preset, credit: c.credit, level: base.level * (c.levelMul ?? 1) };
+      chosen = pool[slot - 1];
+    } else {
+      if (useFlagship) return base;
+      chosen = pool[paletteIdx % pool.length];
     }
-    if (useFlagship) return base;
-    const chosen = pool[paletteIdx % pool.length];
+    const extraParams = chosen.engine === 'klasma' ? klasmaChannelStereo(chosen.preset) : undefined;
+    const needsFallback = DYNAMIC_ENGINES.has(chosen.engine);
     return {
       ...base,
       engine: chosen.engine,
       preset: chosen.preset,
       credit: chosen.credit,
       level: base.level * (chosen.levelMul ?? 1),
+      ...(needsFallback ? { fallback: base.fallback ?? base } : {}),
+      ...(extraParams?.length ? { engineParams: extraParams } : {}),
     };
   };
 
@@ -562,17 +590,26 @@ export function composePulseTrack(
     keys: keysSeat(identity, style),
   };
   // The new basses (channelBass.ts): physical upright for jazz, KLASMA for bass music, GRAVIS for
-  // played grooves — when the engine is in this build. The style's seat stays as the fallback.
+  // played grooves — when the engine is in this build. Always keep a core static bass as fallback.
   const newBass = pulseBassFor(style.id, plan.seed);
   if (newBass) {
-    seats.bass = { ...seats.bass, engine: newBass.engine, preset: newBass.preset, credit: newBass.credit, fallback: seats.bass, ...(newBass.params ? { engineParams: newBass.params } : {}) };
+    const bassFallback = DYNAMIC_ENGINES.has(seats.bass.engine) ? (seats.bass.fallback ?? style.seats.bass) : seats.bass;
+    seats.bass = {
+      ...seats.bass,
+      engine: newBass.engine,
+      preset: newBass.preset,
+      credit: newBass.credit,
+      fallback: bassFallback,
+      ...(newBass.params ? { engineParams: newBass.params } : {}),
+    };
   }
   // FULGUR, the physical electric guitar, on the seats that were LYRA's guitar patches (channelGuitar.ts).
   // The listener's moment casts its own voice (moments/casting.ts).
   for (const g of pulseGuitarsFor(style.id, plan.seed)) {
     const key: PulseSeatId = g.seat === 'uniqueSolo' ? 'unique' : g.seat;
     if (g.seat === 'uniqueSolo' && uniqueMoment) continue; // the moment casts its own voice
-    seats[key] = { ...seats[key], engine: 'fulgur', preset: g.preset, credit: g.credit, fallback: seats[key] };
+    const guitarFallback = DYNAMIC_ENGINES.has(seats[key].engine) ? (seats[key].fallback ?? style.seats[g.seat]) : seats[key];
+    seats[key] = { ...seats[key], engine: 'fulgur', preset: g.preset, credit: g.credit, fallback: guitarFallback };
   }
   // No dry patches where the genre lives on width and air: stereo inserts and real sends (spaceDesign.ts).
   Object.assign(seats, designSpace(seats, style));
@@ -616,7 +653,11 @@ export function composePulseTrack(
   const booth = formedGrammar ? applyBoothRole(councilGrammar(council, formedGrammar), plan.role, plan.targetEnergy) : null;
   for (const what of booth?.changes ?? []) council.changes.push({ what: `Booth: ${what}`, by: [] });
   const councilled = booth?.grammar;
-  const grammar = councilled && feel.swing16 ? { ...councilled, swing: Math.min(0.45, councilled.swing + feel.swing16) } : councilled;
+  const rawGrammarSwing16 = councilled ? Math.min(0.45, councilled.swing + feel.swing16) : undefined;
+  const bandGroove = resolveBandGroove(style, rawGrammarSwing16, councilled?.swing8, feel.swing8);
+  const grammar = councilled
+    ? { ...councilled, swing: bandGroove.swing16, swing8: bandGroove.swing8 }
+    : undefined;
 
   // The song's harmony, section by section (composer/songHarmony.ts): the drops keep the chords the
   // hook was written on, breakdowns leave home, builds pull back with a dominant, the last drop lifts.
@@ -769,6 +810,8 @@ export function composePulseTrack(
         nextChord,
         keyPc: isYours && uniqueMoment ? (plan.keyPc + uniqueMoment.keyLift) % 12 : plan.keyPc,
         scaleId: plan.scaleId,
+        swing: bandGroove.swing16,
+        swing8: bandGroove.swing8,
       };
 
       const barDrums = composeBarDrums(style, motif, barCtx, r);
@@ -799,7 +842,8 @@ export function composePulseTrack(
   let identityReport: PulseTrack['identity'] = null;
   let samples: PulseSampleEvent[] = [];
   if (identity) {
-    const swing = grammar?.swing ?? style.swing;
+    const swing = bandGroove.swing16;
+    const swing8 = bandGroove.swing8;
     const fam = familyOf(style);
     const bpc = motif.producerArc.barsPerChord;
     const yours = sections.find((s) => s.isUnique);
@@ -813,8 +857,8 @@ export function composePulseTrack(
     };
     const minor = /minor|dorian|phrygian|aeolian|harmonic|locrian|blues/.test(plan.scaleId);
     const dialect: Dialect = fam.jazz ? 'swing' : fam.funk || fam.mix === 'band' ? 'blues' : fam.mix === 'pop' ? 'ballad' : 'cool';
-    applyDrumIdentity({ identity, sections, hits, kicks, swing, seed: plan.seed, fourFloor: fam.fourFloor, skipPerc: influences.length > 0 });
-    const comp = applyCompStyles({ identity, sections, notes, swing, keysInDrops: !fam.broken });
+    applyDrumIdentity({ identity, sections, hits, kicks, swing, swing8, seed: plan.seed, fourFloor: fam.fourFloor, skipPerc: influences.length > 0 });
+    const comp = applyCompStyles({ identity, sections, notes, swing, swing8, rollBeats: bandGroove.chordRollBeats, keysInDrops: !fam.broken });
     const bed = applyBreakdownBeds({ identity, sections, notes, hits, automation, chordAt, keyPc: plan.keyPc, minor, swing, seed: plan.seed, band: fam.mix === 'band', dialect });
     const arcs = applyArcs({ identity, sections, notes, fx, seed: plan.seed, club: fam.mix === 'club', chordAt: (b) => toJazzChord(chordAt(b)), keyPc: plan.keyPc, dialect });
     identityReport = { ...identity, arcs, bed: bed?.bed ?? null, compBars: comp.changedBars, cast };
@@ -839,9 +883,11 @@ export function composePulseTrack(
     const fourOnFloor = [0, 4, 8, 12].every((st) => k1.has(st));
     const dr = phraseDrums({
       hits,
+      kicks,
       sections,
       seed: plan.seed,
-      swing: style.swing,
+      swing: bandGroove.swing16,
+      swing8: bandGroove.swing8,
       fourOnFloor,
       preferDrummer: style.id === 'footwork-ghettotech' || style.id === 'apex-ritual' ? 'heckler' : undefined,
     });
@@ -854,11 +900,11 @@ export function composePulseTrack(
   }
   if (!legacy) yieldBassToHook(notes, sections, progression, motif.producerArc.barsPerChord);
 
-  // The influences: the 8th shuffle on what is written, then their rhythm cells and the guests'
-  // parts (both already played in that feel).
+  // The influences: any extra 8th shuffle beyond the band groove clock, then rhythm cells & guests.
   if (influences.length) {
-    applyShuffle(hits, notes, feel.swing8);
-    hits.push(...influenceDrums(influences, sections, { swing16: grammar?.swing ?? style.swing, swing8: feel.swing8 }, plan.seed));
+    const extraSwing8 = Math.max(0, feel.swing8 - bandGroove.swing8);
+    if (extraSwing8 > 0.005) applyShuffle(hits, notes, extraSwing8);
+    hits.push(...influenceDrums(influences, sections, { swing16: bandGroove.swing16, swing8: bandGroove.swing8 }, plan.seed));
     fx.push(...influenceFx(influences, sections, kickHz));
     const played = performGuests({
       guests,
@@ -910,8 +956,38 @@ export function composePulseTrack(
     for (const h of hits) if (h.beat >= d - 0.012 && h.beat < d) h.beat = d;
   }
 
-  // Session players: every melodic line leans into its peak and lets go after it (playerExpression.ts).
+  // Session players: every melodic line leans into its peak and lets go after it (playerExpression.ts),
+  // then the Unified Human Studio Performance Pass brings ALL 7 seats + drums into one breathing band!
   if (identity) shapePhraseDynamics(notes, plan.seed, sections.map((s) => s.startBar * 4));
+  if (!legacy) {
+    // Musical Notation & Idiomatic Harmony Pass: prepared inner-voice 9->8 / 4->3 suspensions,
+    // rolled piano/Rhodes arpeggiato voicings, legato string bow links, Bar-4 guide-tone connectors
+    // & 4-bar dynamic hairpins (applied cleanly before human performance & bass-vs-hook yield!).
+    applyScoreNotationPass({
+      notes,
+      sections,
+      seats,
+      progression,
+      uniqueProgression: uniqueMoment?.progression,
+      barsPerChord: motif.producerArc.barsPerChord,
+      keyPc: plan.keyPc,
+      scaleId: activeScaleId,
+    });
+    applyHumanPerformance({
+      notes,
+      hits,
+      kicks,
+      sections,
+      groove: bandGroove,
+      seed: plan.seed,
+    });
+    // Re-clamp any pre-drop downbeat hair-pull after pocket shaping
+    for (const d of sections.filter((x) => x.section === 'drop' && x.startBar > 0).map((x) => x.startBar * 4)) {
+      for (const h of hits) if (h.beat >= d - 0.014 && h.beat < d) h.beat = d;
+    }
+    // Re-verify zero bass-vs-held-lead rubs after pocket & legato shaping
+    yieldBassToHook(notes, sections, progression, motif.producerArc.barsPerChord);
+  }
 
   // The listener's moment sets its own floor: the band thins, breathes, goes half-time or stutters
   // under it, and a bass solo takes the bass's place (moments/bandTreatment.ts). Last, so nothing
@@ -1086,7 +1162,7 @@ export function composePulseTrack(
     council,
     influences,
     guests: guests.map((g) => ({ id: g.player.id, name: g.player.name, instrument: g.player.instrument, persona: g.persona.name, kind: g.kind, influence: g.influence })),
-    feel: { swing16: grammar?.swing ?? style.swing, swing8: feel.swing8 },
+    feel: { swing16: bandGroove.swing16, swing8: bandGroove.swing8 },
     character,
     vocal: vocalPlacements,
     tasteDay: (!legacy && opts.taste?.day) || null,
@@ -1154,7 +1230,7 @@ function yieldBassToHook(
     const bar = Math.floor(b.beat / 4);
     const sec = sections.find((s) => bar >= s.startBar && bar < s.startBar + s.bars);
     if (!sec || sec.isUnique) continue;
-    const over = held.find((l) => l.beat < b.beat + b.len - 0.01 && l.beat + l.len > b.beat + 0.01 && rub(l.midi, b.midi));
+    const over = held.find((l) => l.beat < b.beat + b.len + 0.04 && l.beat + l.len > b.beat - 0.04 && rub(l.midi, b.midi));
     if (!over) continue;
     const chord = progression.chords[Math.floor(bar / barsPerChord) % n];
     let root = b.midi - pc(b.midi) + chord.bassPc;

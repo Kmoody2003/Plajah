@@ -74,7 +74,87 @@ export function developLeads(opts: {
       if (!keys[0]) continue;
       const loops1 = keys.every((k) => k === keys[0]);
       const loops2 = keys.every((k, i) => k === keys[i % 2]);
-      if (!loops1 && !loops2) continue;
+      if (!loops1 && !loops2) {
+        // Coherent Long-Arc Development for written hooks (Thematic Commitment Law):
+        // NEVER replace or abandon the written melody! Keep 100% of the beloved hook intact and
+        // elevate it emotionally across Drop 1 Phrase 2 and Drop 2 with authentic vocal/studio
+        // phrasing: soulful grace scoops on climax notes, legato slides on connected steps,
+        // subtle harmony bloom ONLY on the peak note of Drop 2 Phrase 2, and clean bar-8 pickups.
+        if (dropNo >= 2 || ph >= 1) {
+          const phraseNotes: Array<{ bar: number; ev: PulseNoteEvent }> = [];
+          for (let k = 0; k < 8; k++) {
+            for (const i of leadIdx.get(p0 + k) ?? []) {
+              phraseNotes.push({ bar: p0 + k, ev: notes[i] });
+            }
+          }
+          if (phraseNotes.length >= 4) {
+            const peakMidi = Math.max(...phraseNotes.map((x) => x.ev.midi));
+            let graceAdded = 0;
+            let harmonyAdded = 0;
+            for (let idx = 0; idx < phraseNotes.length; idx++) {
+              const { bar, ev } = phraseNotes[idx];
+              const prev = phraseNotes[idx - 1];
+              const ch = chordAt(bar);
+              // Gentle emotional energy lift on later phrases / Drop 2
+              ev.vel = Math.min(1, ev.vel * (dropNo >= 2 ? (ph >= 1 ? 1.07 : 1.04) : 1.02));
+              // Legato singing slide on connected stepwise climbs in Drop 2
+              if (dropNo >= 2 && prev && Math.abs(ev.midi - prev.ev.midi) >= 1 && Math.abs(ev.midi - prev.ev.midi) <= 3 && ev.beat - prev.ev.beat <= 0.78 && ev.len >= 0.45) {
+                ev.slide = true;
+              }
+              // Expressive vocal/horn grace scoop into a sustained climax/strong chord tone (max 2 per 8-bar phrase)
+              if (
+                dropNo >= 2 &&
+                graceAdded < 2 &&
+                ev.len >= 0.55 &&
+                ev.midi >= peakMidi - 2 &&
+                ev.beat - bar * 4 >= 0.25 &&
+                ch.pcs.includes(pc(ev.midi))
+              ) {
+                const below = nearestIn(ev.midi - 1, scale, -1);
+                if (ev.midi - below >= 1 && ev.midi - below <= 2) {
+                  add.push({ beat: Math.max(bar * 4, ev.beat - 0.11), seat: 'lead', midi: below, vel: Math.max(0.28, ev.vel * 0.56), len: 0.10 });
+                  graceAdded++;
+                }
+              }
+              // Drop-2 final climax: selective warm octave or 6th/3rd harmony bloom ONLY on the single
+              // highest accented climax note (never constant shrill +12 spam!)
+              if (
+                dropNo >= 2 &&
+                ph >= 1 &&
+                harmonyAdded < 2 &&
+                ev.midi === peakMidi &&
+                ev.len >= 0.5 &&
+                ch.pcs.includes(pc(ev.midi))
+              ) {
+                const harmMidi = ev.midi + 12 <= 84 ? ev.midi + 12 : nearestIn(ev.midi - 4, ch.pcs, -1);
+                if (harmMidi !== ev.midi && harmMidi >= 52 && harmMidi <= 84) {
+                  add.push({ ...ev, midi: harmMidi, vel: Math.min(0.62, ev.vel * 0.52), slide: undefined });
+                  harmonyAdded++;
+                }
+              }
+            }
+            // Bar-8 graceful 2-note stepwise pickup into the next phrase (only if beat 3.5..4.0 is open)
+            const lastBar = p0 + 7;
+            const bStart = lastBar * 4;
+            const tailBusy = phraseNotes.some((x) => x.bar === lastBar && x.ev.beat + x.ev.len > bStart + 3.35);
+            if (!tailBusy && lastBar + 1 < s.startBar + s.bars) {
+              const nextCh = chordAt(lastBar + 1);
+              const anchor = phraseNotes[phraseNotes.length - 1].ev;
+              const target = nearestIn(anchor.midi, nextCh.pcs.slice(0, 3), 0);
+              const step1 = nearestIn(target - 2, scale, -1);
+              const step2 = nearestIn(target - 1, scale, -1);
+              if (step1 !== step2 && Math.abs(target - step2) <= 2 && step1 >= 52 && step2 <= 82) {
+                add.push(
+                  { beat: bStart + 3.50, seat: 'lead', midi: step1, vel: Math.min(0.84, anchor.vel * 0.78), len: 0.22 },
+                  { beat: bStart + 3.75, seat: 'lead', midi: step2, vel: Math.min(0.90, anchor.vel * 0.88), len: 0.23, slide: true },
+                );
+              }
+            }
+            developed++;
+          }
+        }
+        continue;
+      }
       developed++;
       const motifBars = [0, 1].map((k) => (leadIdx.get(p0 + k) ?? []).map((i) => notes[i]));
       const lo = Math.min(...motifBars.flat().map((e) => e.midi));

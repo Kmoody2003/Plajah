@@ -9,9 +9,14 @@
 // closes it, the top of a build opens it past the preset. Builds also widen the unison stack.
 import type { Instrument } from '../melos/beats/engine/InstrumentHost';
 import { CL } from '../melos/instruments/clavis/params';
+import { EL } from '../melos/instruments/elektra/params';
+import { FG } from '../melos/instruments/fulgur/params';
+import { GV } from '../melos/instruments/gravis/params';
+import { KL } from '../melos/instruments/klasma/params';
 import { P as ONDA_P, F as ONDA_F, flt as ondaFlt } from '../melos/instruments/onda/params';
 import { VOLTA } from '../melos/instruments/volta/params';
 import type { PulseSeatId } from './algorithms';
+import { scheduleParameterAnimators } from './parameterAnimator';
 import type { SeatRecipe } from './styles';
 import { autoValueAt, sectionAt, type PulseTrack } from './trackGenerator';
 
@@ -22,12 +27,16 @@ const LANE_SPAN = 0.78;
 /** Updates per beat — 8 keeps a sweep smooth without flooding the worklet queue. */
 const STEPS_PER_BEAT = 8;
 
-/** The cutoff params of each engine that has a filter the lane can ride. */
+/** The cutoff/tone params of each engine that has a filter/tone knob the arrangement lane can ride. */
 export function cutoffParamsFor(engine: SeatRecipe['engine']): number[] {
   switch (engine) {
     case 'onda': case 'aura': case 'bajo': return [ondaFlt(0, ONDA_F.CUTOFF)];
     case 'volta': return [VOLTA.LADDER_CUTOFF, VOLTA.SVF_CUTOFF];
-    default: return []; // LYRA / VELA are physical models: their tone is the player, not a VCF
+    case 'klasma': return [KL.CUTOFF];
+    case 'elektra': return [EL.TREBLE];
+    case 'gravis': return [GV.TONE];
+    case 'fulgur': return [FG.TONE];
+    default: return []; // LYRA / VELA / TONOS / ARCO / CORNU / AULOS ride parameterAnimator + MPE expression!
   }
 }
 
@@ -99,6 +108,9 @@ export function scheduleInstrumentLanes(opts: {
     return false;
   }
 
+  // Run Chora's unified Parameter Animator across ALL 16 engines (waves + curves from modulators.ts)!
+  scheduleParameterAnimators(opts);
+
   const ids = cutoffParamsFor(recipe.engine);
   if (!ids.length) return false;
   const bases = ids.map((id) => inst.paramValue(id));
@@ -109,7 +121,9 @@ export function scheduleInstrumentLanes(opts: {
   // Ride the filter envelope with the cutoff: a closed lane with the preset's full Env 2 amount
   // still opens on every note (the filter "quacks" brighter than the lane wants). Scale the env
   // depth toward zero as the lane closes — the way a producer pulls Env Amt down for a filtered intro.
-  const envId = recipe.engine === 'volta' ? undefined : ondaFlt(0, ONDA_F.ENV_AMT);
+  const envId = recipe.engine === 'onda' || recipe.engine === 'aura' || recipe.engine === 'bajo'
+    ? ondaFlt(0, ONDA_F.ENV_AMT)
+    : undefined;
   const baseEnv = envId !== undefined ? inst.paramValue(envId) : undefined;
 
   // Unison widening across builds (ONDA-family stacks only; the lead and chords carry the lift).

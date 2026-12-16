@@ -37,6 +37,15 @@ const PAD_POOLS: Array<[RegExp, string[]]> = [
   [/^(reggaeton|afrobeats|french-house)$/, ['edm-future-chords', 'soul-velvet-pad', 'edm-deep-house-chord']],
 ];
 
+/** Modular instrument ensembles for the harmony/lead chairs, by style. */
+const LEAD_MODULAR_POOLS: Array<[RegExp, string[]]> = [
+  [/^(melodic-techno|trance|vyra-melodic|psytrance)$/, ['edm-trance-pluck', 'psy-acid-sunrise', 'psy-spiral-arp', 'edm-supersaw-anthem']],
+  [/^(deep-house|dark-house|tech-house|chicago-acid|hard-techno|peak-techno|tribal-techno)$/, ['edm-acid-303', 'edm-detroit-chord', 'edm-deep-house-chord', 'edm-hoover']],
+  [/^(future-bass|anime-jpop|kpop|glitchcore|stutter-house|jersey-club)$/, ['edm-future-chords', 'edm-big-room', 'psy-mirror-lead', 'ens-fm-bells']],
+  [/^(dubstep-wobble|riddim|neurofunk|uk-grime|booty-bass|footwork-ghettotech|apex-ritual)$/, ['hvy-industrial-scream', 'hvy-grunge-fuzz', 'hvy-numetal-wobble', 'ens-fold-lead']],
+  [/^(neo-soul|trap-soul|boom-bap|funk-disco|jazz-club|organic-house|afro-house|amapiano|latin-house|sa-3step|uk-garage|reggaeton|afrobeats|french-house)$/, ['soul-dilla-keys', 'soul-smoky-square', 'soul-clav', 'soul-flute']],
+];
+
 /** Modular FX ensembles a chair may wear. None of them feed back on themselves. */
 const FX_FOR: Array<{ seat: PulseSeatId; styles: RegExp; ids: string[] }> = [
   { seat: 'harmony', styles: /house|garage|amapiano|sa-3step/, ids: ['club-house-chord', 'soul-slow-phase', 'fx-swirl-phaser'] },
@@ -66,9 +75,11 @@ export function castChairs(style: PulseStyleDef, seats: Record<PulseSeatId, Seat
   const rep: CastReport = { modularPad: null, rigs: [], modularFx: null, lines: [] };
   const club = (style.mix ?? 'club') === 'club';
 
-  // ── The pad chair, played by a modular ensemble ──
+  // ── The pad chair, played by a lush genre-matched modular ensemble (~28% of tracks) ──
+  // Never hijack `harmony` away from a curated genre ensemble (especially our "Discovered by Pulse"
+  // and physical CLAVIS/ELEKTRA/TONOS/VOLTA/ONDA harmony voices!).
   const pool = (PAD_POOLS.find(([re]) => re.test(style.id))?.[1] ?? []).filter(deps.hasEnsemble);
-  if (pool.length && coin.pad < 0.34 && seats.pad.level > 0) {
+  if (pool.length && coin.pad < 0.28 && seats.pad.level > 0 && seats.pad.engine !== 'modular') {
     const id = pool[Math.floor(coin.padPick * pool.length) % pool.length];
     const prev = seats.pad;
     seats.pad = { ...prev, engine: 'modular', preset: id, credit: `MODULAR (${titleOf(id)})`, fx: prev.fx, fallback: prev.fallback ?? prev };
@@ -93,8 +104,10 @@ export function castChairs(style: PulseStyleDef, seats: Record<PulseSeatId, Seat
     const p = deps.rigParams(rig);
     if (p) { addInsert('bass', { type: 'rigrack', params: p }); rep.rigs.push({ seat: 'bass', rig }); }
   }
-  if (club && seats.lead.engine !== 'fulgur' && coin.leadRig < 0.18) {
-    const rigs = /techno|acid|tribal|dark/.test(style.id) ? ['synth-crushed-gate', 'synth-ringbox'] : ['synth-stack', 'synth-crushed-gate'];
+  // Only put aggressive synth amps on genuinely heavy/industrial genres (never crush warm house/soul melodies!).
+  const heavySynth = /dubstep|riddim|glitch|hard-techno|neurofunk|hardstyle/.test(style.id);
+  if (heavySynth && seats.lead.engine !== 'fulgur' && coin.leadRig < 0.18) {
+    const rigs = ['synth-stack', 'synth-crushed-gate'];
     const rig = rigs[Math.floor(coin.leadPick * rigs.length) % rigs.length];
     const p = deps.rigParams(rig);
     if (p) { addInsert('lead', { type: 'rigrack', params: p }); rep.rigs.push({ seat: 'lead', rig }); }

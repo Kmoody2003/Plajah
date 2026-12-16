@@ -6,7 +6,8 @@ import type { GenreGrammar } from '../grammar';
 export const DEEP_HOUSE: GenreGrammar = {
   styleId: 'deep-house',
   swing: 0.26,
-  pocket: { clap: 0.012, hatC: -0.004, shaker: -0.006, rim: 0.006, perc: 0.004 },
+  swing8: 0.12,
+  pocket: { clap: 0.014, hatC: -0.004, shaker: -0.006, rim: 0.006, perc: 0.005 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'dh-thin',

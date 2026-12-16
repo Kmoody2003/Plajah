@@ -21,6 +21,7 @@
 import { fnv1a, mulberry32 } from '../algorithms';
 import type { PulseKitSpec } from '../pulseKit';
 import type { PulseStyleDef } from '../styles';
+import { relatedCompEvolution, relatedHatEvolution } from './bandGroove';
 
 export type HatFamily =
   | 'offbeat8'     // the classic house "tss" on the &
@@ -197,14 +198,17 @@ const KEYS_CREDIT: Record<string, string> = {
 };
 
 function keysFor(f: Family, style: PulseStyleDef, r: () => number): KeysCasting | null {
-  // About one song in five keeps the piano out entirely: the keys are a colour, not a rule.
-  if (r() < 0.2) return null;
+  // Pure dark-club / hard-bass genres keep acoustic keys strictly for cinematic breakdowns, never
+  // dropping a soul B3 organ into Melodic Techno or Dubstep drops!
+  const darkClub = /^(melodic-techno|peak-techno|hard-techno|trance|psytrance|hardstyle|vyra-melodic|dubstep-wobble|riddim|glitchcore|neurofunk|dark-house|tribal-techno)$/.test(style.id);
+  if (r() < (darkClub ? 0.35 : 0.2)) return null;
   let pool: Array<readonly [string, number]>;
   if (f.jazz) pool = [['jazz-club-grand', 4], ['rhodes-stage-mk1', 2], ['b3-jazz-888', 2], ['wurli-200a-soul', 1]];
   else if (f.funk) pool = [['clavinet-d6-superstition', 3], ['rhodes-stage-mk1', 2], ['wurli-200a-soul', 2], ['b3-soul-rnb-c3', 2], ['clavinet-d6-autowah', 1]];
+  else if (darkClub) pool = [['fazioli-f308', 3], ['concert-grand-d', 3], ['nordic-felt-upright', 2], ['cathedral-grand-tutti', 1]];
   else if (f.mix === 'band') pool = [['concert-grand-d', 2], ['wurli-200a-soul', 2], ['b3-gospel-full', 2], ['rhodes-dyno-neosoul', 2], ['b3-rock-overdrive', 1]];
   else if (f.mix === 'pop') pool = [['cp80-arena-chorus', 2], ['concert-grand-d', 2], ['nordic-felt-upright', 2], ['rhodes-velvet-lofi', 2], ['wurli-200a-ballad', 1]];
-  else if (f.broken) pool = [['nordic-felt-upright', 3], ['fazioli-f308', 2], ['rhodes-velvet-lofi', 2], ['pianet-dream-bell', 2], ['orchestral-celesta', 1], ['cathedral-grand-tutti', 1]];
+  else if (f.broken) pool = [['nordic-felt-upright', 3], ['fazioli-f308', 2], ['rhodes-velvet-lofi', 2], ['pianet-dream-bell', 2], ['orchestral-celesta', 1]];
   else pool = [
     // House piano, organ house, the CP-70 of 90s piano anthems, the Rhodes of deep house.
     ['cp70-electric-grand', 3], ['concert-grand-d', 2], ['rhodes-73-suitcase', 3], ['b3-soul-rnb-c3', 2],
@@ -215,13 +219,20 @@ function keysFor(f: Family, style: PulseStyleDef, r: () => number): KeysCasting 
   if (/rhodes|suitcase|cp70|wurli/.test(harm)) pool = pool.filter(([id]) => !/rhodes|wurli|cp70|cp80/.test(id));
   if (!pool.length) pool = [['concert-grand-d', 1]];
   const preset = pickW(r, pool);
-  const role = pickW<KeysRole>(r, f.jazz || f.mix === 'band' ? [['breakdown', 2], ['verse-comp', 3], ['solo', 3]] : [['breakdown', 4], ['verse-comp', 2], ['solo', 2]]);
+  const role = pickW<KeysRole>(
+    r,
+    darkClub
+      ? [['breakdown', 5], ['solo', 2]]
+      : f.jazz || f.mix === 'band'
+        ? [['breakdown', 2], ['verse-comp', 3], ['solo', 3]]
+        : [['breakdown', 4], ['verse-comp', 2], ['solo', 2]],
+  );
   return {
     engine: CLAVIS_IDS.has(preset) ? 'clavis' : 'elektra',
     preset,
     credit: KEYS_CREDIT[preset] ?? `Keys (${preset})`,
     role,
-    comps: role === 'verse-comp' || (f.mix === 'band' && r() < 0.5),
+    comps: !darkClub && (role === 'verse-comp' || (f.mix === 'band' && r() < 0.5)),
   };
 }
 
@@ -258,8 +269,7 @@ export function drawSongIdentity(style: PulseStyleDef, seed: number, opts: { har
           ? [['eighths', 2], ['straight16', 2], ['offbeat8', 2], ['disco-bark', 2], ['gallop', 1], ['skip16', 1]]
           : [['offbeat8', 2], ['disco-bark', 2], ['straight16', 2], ['gallop', 2], ['skip16', 2], ['shuffle16', 2], ['sparse-tick', 1], ['eighths', 1]];
   const hat = pickW(r, hats);
-  const others = hats.filter(([h]) => h !== hat);
-  const hatB = others.length ? pickW(r, others) : hat;
+  const hatB = relatedHatEvolution(hat, hats.map(([h]) => h), r);
 
   const percs: Array<readonly [PercLaneId, number]> = f.latin
     ? [['conga', 3], ['bongo', 2], ['cowbell-off', 2], ['rim-dembow', 2], ['woodblock-332', 1]]
@@ -287,31 +297,35 @@ export function drawSongIdentity(style: PulseStyleDef, seed: number, opts: { har
                   ? [['pushed', 3], ['stutter-gate', 2], ['strum', 2], ['block-pulse', 2], ['broken', 2], ['arp-pattern', 2], ['sustain-swell', 1]]
                   : [['block-pulse', 3], ['offbeat-stab', 3], ['pushed', 3], ['stutter-gate', 2], ['disco-octave', 2], ['funk-chuck', 1], ['arp-up16', 2], ['arp-pattern', 2], ['gate-16', 2], ['gate-trance', 2], ['sustain-swell', 1], ['keep', 1]];
   const comp = pickW(r, comps);
-  const lifts = comps.filter(([c]) => c !== comp && c !== 'keep');
-  const compDrop2 = lifts.length && r() < 0.6 ? pickW(r, lifts) : comp;
+  const compDrop2 = relatedCompEvolution(comp, comps.map(([c]) => c), r);
 
   // Both beds are always drawn (same random stream on every device), so a screen with its own
   // section and the shared song agree on everything else.
+  const darkClub = /^(melodic-techno|peak-techno|hard-techno|trance|psytrance|hardstyle|vyra-melodic|dubstep-wobble|riddim|glitchcore|neurofunk|dark-house|tribal-techno)$/.test(style.id);
   const beds: Array<readonly [BreakdownBed, number]> = isRodeo
     ? [['scarred-rodeo', 6], ['trip-hop-noir', 2], ['underwater-40', 1], ['bass-voice', 1]]
-    : f.mix === 'band'
-      ? [['piano-alone', 3], ['keys-strings', 2], ['bass-voice', 2], ['reharm-lift', 2], ['gospel', 3], ['philly-strings', f.funk ? 3 : 1], ['underwater-40', 2], ['trip-hop-noir', 2], ['counterline', 2], ['halftime', 1], ['perc-break', 2]]
-      : [['piano-alone', 3], ['keys-strings', 2], ['gospel', 2], ['philly-strings', 2], ['underwater-40', 2], ['trip-hop-noir', 2], ['scarred-rodeo', f.broken ? 3 : 1], ['arp-cascade', 3], ['stab-echo', 2], ['bass-voice', 2], ['reharm-lift', 3], ['perc-break', 2], ['counterline', 2], ['pulse-chords', 2], ['halftime', 2], ['swell', 1]];
+    : darkClub
+      ? [['piano-alone', 3], ['keys-strings', 3], ['arp-cascade', 3], ['reharm-lift', 3], ['underwater-40', 2], ['trip-hop-noir', 2], ['bass-voice', 2], ['pulse-chords', 2], ['stab-echo', 2], ['counterline', 2], ['perc-break', 2], ['halftime', 1], ['swell', 1]]
+      : f.mix === 'band'
+        ? [['piano-alone', 3], ['keys-strings', 2], ['bass-voice', 2], ['reharm-lift', 2], ['gospel', 3], ['philly-strings', f.funk ? 3 : 1], ['underwater-40', 2], ['trip-hop-noir', 2], ['counterline', 2], ['halftime', 1], ['perc-break', 2]]
+        : [['piano-alone', 3], ['keys-strings', 2], ['gospel', 2], ['philly-strings', 2], ['underwater-40', 2], ['trip-hop-noir', 2], ['scarred-rodeo', f.broken ? 3 : 1], ['arp-cascade', 3], ['stab-echo', 2], ['bass-voice', 2], ['reharm-lift', 3], ['perc-break', 2], ['counterline', 2], ['pulse-chords', 2], ['halftime', 2], ['swell', 1]];
   // A soloist owns the air: beds that support, nothing that competes for the melody.
   const soloBeds: Array<readonly [BreakdownBed, number]> = isRodeo
     ? [['scarred-rodeo', 5], ['underwater-40', 2], ['reharm-lift', 1], ['swell', 1]]
-    : f.mix === 'band'
-      ? [['keys-strings', 3], ['gospel', 2], ['underwater-40', 2], ['reharm-lift', 3], ['halftime', 2], ['pulse-chords', 1], ['swell', 1]]
-      : [['keys-strings', 3], ['underwater-40', 2], ['scarred-rodeo', f.broken ? 2 : 1], ['arp-cascade', 3], ['reharm-lift', 3], ['pulse-chords', 2], ['halftime', 2], ['perc-break', 1], ['swell', 1]];
+    : darkClub
+      ? [['keys-strings', 3], ['underwater-40', 2], ['arp-cascade', 3], ['reharm-lift', 3], ['pulse-chords', 2], ['halftime', 2], ['swell', 1]]
+      : f.mix === 'band'
+        ? [['keys-strings', 3], ['gospel', 2], ['underwater-40', 2], ['reharm-lift', 3], ['halftime', 2], ['pulse-chords', 1], ['swell', 1]]
+        : [['keys-strings', 3], ['underwater-40', 2], ['scarred-rodeo', f.broken ? 2 : 1], ['arp-cascade', 3], ['reharm-lift', 3], ['pulse-chords', 2], ['halftime', 2], ['perc-break', 1], ['swell', 1]];
   let breakdown = pickW(r, beds);
   const soloBed = pickW(r, soloBeds);
 
   let keys = keysFor(f, style, r);
-  // A piano/organ breakdown needs a keys chair (and Gospel breakdowns prefer the Hammond B3!).
+  // A piano/organ breakdown needs a keys chair (and Gospel breakdowns prefer the Hammond B3 on soulful genres!).
   if (!keys && (breakdown === 'piano-alone' || breakdown === 'counterline' || breakdown === 'gospel')) {
     keys = keysFor(f, style, () => 0.5 + r() * 0.5);
   }
-  if (breakdown === 'gospel' && keys && r() < 0.65) {
+  if (!darkClub && breakdown === 'gospel' && keys && r() < 0.65) {
     keys = { ...keys, engine: 'clavis', preset: 'b3-gospel-full', credit: KEYS_CREDIT['b3-gospel-full'] };
   }
   if (keys && breakdown === 'piano-alone' && keys.role === 'breakdown' && r() < 0.5) keys = { ...keys, role: 'solo' };

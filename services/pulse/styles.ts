@@ -62,7 +62,24 @@ export type PulseStyleId =
 /** The synth seats, plus the channel basses (services/fast/channelBass.ts): the physical upright,
  *  GRAVIS electric bass and KLASMA glitch bass. A channel-bass seat keeps the style's own seat as
  *  `fallback` for renderers that can't load that engine. */
-export type PulseSynthEngine = 'bajo' | 'onda' | 'aura' | 'volta' | 'lyra' | 'vela' | 'upright' | 'gravis' | 'klasma' | 'fulgur' | 'clavis' | 'elektra' | 'modular';
+export type PulseSynthEngine =
+  | 'bajo'
+  | 'onda'
+  | 'aura'
+  | 'volta'
+  | 'lyra'
+  | 'vela'
+  | 'upright'
+  | 'gravis'
+  | 'klasma'
+  | 'fulgur'
+  | 'clavis'
+  | 'elektra'
+  | 'modular'
+  | 'tonos'
+  | 'arco'
+  | 'cornu'
+  | 'aulos';
 export type PulseFormId = 'club' | 'anthem' | 'roller' | 'hypnotic' | 'halftime';
 export type PulseSceneId = 'tunnel' | 'grid' | 'bloom' | 'shards' | 'waveform' | 'stage' | 'mandala' | 'plasma';
 
@@ -293,16 +310,16 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'membrane' },
     seats: {
       bass: {
-        engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Deep House Round)', level: 0.96, sidechain: 0.65,
+        engine: 'bajo', preset: 'deep-house-warm-organ', credit: 'BAJO (90s Warm Sub Organ)', level: 0.96, sidechain: 0.65,
         fx: [{ type: 'tape', params: { drive: 0.28, bump: 3.5, bumpFreq: 75, wow: 0.05, flutter: 0.04, tone: 9000, hiss: 0, mix: 55 } }],
       },
       harmony: {
-        engine: 'lyra', preset: 'lyra-rnb-chorus-rhodes', credit: 'LYRA (Chorus Suitcase Rhodes)', level: 0.68, pan: -0.10, verbSend: 0.36, delaySend: 0.24, sidechain: 0.54,
+        engine: 'elektra', preset: 'rhodes-73-suitcase', credit: "ELEKTRA ('73 Suitcase Autopan)", level: 0.68, pan: -0.10, verbSend: 0.36, delaySend: 0.24, sidechain: 0.54,
         fx: [{ type: 'ensemble', params: { rate: 0.45, depth: 0.40, width: 85, mix: 36 } }],
       },
-      lead: { engine: 'onda', preset: 'Subharmonic House Chord', credit: 'ONDA (Subharmonic Chord)', level: 0.44, pan: 0.14, verbSend: 0.30, delaySend: 0.34, sidechain: 0.45 },
+      lead: { engine: 'volta', preset: 'volta-neosoul-velvet-poly', credit: 'VOLTA (Velvet Deep Lead)', level: 0.54, pan: 0.14, verbSend: 0.32, delaySend: 0.34, sidechain: 0.42 },
       pad: { engine: 'aura', preset: 'aura-soft-77-pad', credit: 'AURA (1977 Warm Sunset)', level: 0.52, verbSend: 0.48, delaySend: 0.14, sidechain: 0.62 },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-rnb-midnight-sax', credit: 'LYRA (Midnight Velvet Sax)', level: 0.70, pan: 0.06, verbSend: 0.48, delaySend: 0.30, sidechain: 0.22 },
+      uniqueSolo: { engine: 'aulos', preset: 'aulos-tenor-sax-noir', credit: 'AULOS (Noir Jazz Tenor Sax)', level: 0.70, pan: 0.06, verbSend: 0.48, delaySend: 0.30, sidechain: 0.22 },
     },
     scene: 'bloom',
     hueBias: 278,
@@ -335,8 +352,8 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     leadStyle: 'liquid-motif',
     kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'log' },
     seats: {
-      bass: { engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Afro Deep Rolling Sub)', level: 0.96, sidechain: 0.56 },
-      harmony: { engine: 'onda', preset: 'Afro House Wooden Pluck', credit: 'ONDA (Afro Wooden Pluck)', level: 0.60, pan: -0.10, verbSend: 0.34, delaySend: 0.32, sidechain: 0.46 },
+      bass: { engine: 'bajo', preset: 'amapiano-log-drum-bass', credit: 'BAJO (Joburg Deep Log Bass)', level: 0.96, sidechain: 0.56 },
+      harmony: { engine: 'tonos', preset: 'tonos-mande-griot-kora', credit: 'TONOS (Griot Calabash Kora)', level: 0.62, pan: -0.10, verbSend: 0.34, delaySend: 0.32, sidechain: 0.46 },
       lead: { engine: 'volta', preset: 'volta-afro-house-marimba-lead', credit: 'VOLTA (Afro Marimba Lead)', level: 0.58, pan: 0.14, verbSend: 0.36, delaySend: 0.38, sidechain: 0.36 },
       pad: { engine: 'aura', preset: 'aura-solina-74', credit: 'AURA (1974 Sunset Solina)', level: 0.52, verbSend: 0.48, delaySend: 0.16, sidechain: 0.52 },
       uniqueSolo: { engine: 'vela', preset: 'vela-edm-afro-log-marimba', credit: 'VELA (Afro Log Marimba)', level: 0.70, pan: 0.04, verbSend: 0.46, delaySend: 0.36, sidechain: 0.22 },
@@ -413,10 +430,10 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'club', snare: 'anthem', clap: 'wide', hatStyle: '909', percStyle: 'membrane' },
     seats: {
       bass: { engine: 'bajo', preset: 'deep-house-warm-organ', credit: 'BAJO (90s Warm Organ Sub)', level: 0.96, sidechain: 0.72 },
-      harmony: { engine: 'lyra', preset: 'lyra-gospel-bright-grand', credit: 'LYRA (Bright House Grand Piano)', level: 0.70, pan: -0.08, verbSend: 0.36, delaySend: 0.28, sidechain: 0.62 },
-      lead: { engine: 'aura', preset: 'aura-cp70-electric-grand-78', credit: "AURA ('78 CP-70 Electric Grand)", level: 0.56, pan: 0.12, verbSend: 0.38, delaySend: 0.36, sidechain: 0.48 },
-      pad: { engine: 'aura', preset: 'aura-solina-74', credit: 'AURA (1974 Euphoric Strings)', level: 0.54, verbSend: 0.48, delaySend: 0.18, sidechain: 0.66 },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-gospel-bright-grand', credit: 'LYRA (Cathedral Piano Solo)', level: 0.72, verbSend: 0.48, delaySend: 0.30, sidechain: 0.24 },
+      harmony: { engine: 'clavis', preset: 'fazioli-f308', credit: 'CLAVIS (Fazioli F308 Italian Grand)', level: 0.70, pan: -0.08, verbSend: 0.36, delaySend: 0.28, sidechain: 0.62 },
+      lead: { engine: 'elektra', preset: 'cp70-electric-grand', credit: 'ELEKTRA (Yamaha CP-70 Grand)', level: 0.56, pan: 0.12, verbSend: 0.38, delaySend: 0.36, sidechain: 0.48 },
+      pad: { engine: 'arco', preset: 'arco-full-strings', credit: 'ARCO (Full Anthem Strings)', level: 0.54, verbSend: 0.48, delaySend: 0.18, sidechain: 0.66 },
+      uniqueSolo: { engine: 'clavis', preset: 'b3-gospel-full', credit: 'CLAVIS (Hammond B3 Gospel Shout)', level: 0.72, verbSend: 0.48, delaySend: 0.30, sidechain: 0.24 },
     },
     scene: 'stage',
     hueBias: 48,
@@ -449,11 +466,11 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     leadStyle: 'melodic-hook',
     kit: { kick: 'club', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'log' },
     seats: {
-      bass: { engine: 'bajo', preset: 'deep-round', credit: 'BAJO (Tumbao Warm Sub)', level: 0.96, sidechain: 0.62 },
-      harmony: { engine: 'lyra', preset: 'lyra-flamenco-rasgueado', credit: 'LYRA (Spanish Nylon Guitar)', level: 0.66, pan: -0.14, verbSend: 0.30, delaySend: 0.26, sidechain: 0.50 },
-      lead: { engine: 'lyra', preset: 'lyra-trumpet-mariachi-brilliant', credit: 'LYRA (Latin Brass Trumpet)', level: 0.62, pan: 0.12, verbSend: 0.38, delaySend: 0.34, sidechain: 0.36 },
+      bass: { engine: 'bajo', preset: 'tech-house-rubber-roller', credit: 'BAJO (Ibiza Tumbao Sub)', level: 0.96, sidechain: 0.62 },
+      harmony: { engine: 'clavis', preset: 'fazioli-f308', credit: 'CLAVIS (Havana Montuno Grand)', level: 0.66, pan: -0.14, verbSend: 0.30, delaySend: 0.26, sidechain: 0.50 },
+      lead: { engine: 'cornu', preset: 'cornu-concert-trumpet', credit: 'CORNU (Latin Concert Trumpet)', level: 0.62, pan: 0.12, verbSend: 0.38, delaySend: 0.34, sidechain: 0.36 },
       pad: { engine: 'aura', preset: 'aura-soft-77-pad', credit: 'AURA (Warm Tropical Sunset)', level: 0.48, verbSend: 0.46, delaySend: 0.16, sidechain: 0.58 },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-flugelhorn-bossa', credit: 'LYRA (Warm Bossa Flugelhorn)', level: 0.72, pan: 0.04, verbSend: 0.48, delaySend: 0.32, sidechain: 0.20 },
+      uniqueSolo: { engine: 'cornu', preset: 'cornu-flugelhorn-ballad', credit: 'CORNU (Velvet Bossa Flugelhorn)', level: 0.72, pan: 0.04, verbSend: 0.48, delaySend: 0.32, sidechain: 0.20 },
     },
     scene: 'bloom',
     hueBias: 18,
@@ -490,9 +507,9 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         engine: 'bajo', preset: 'tech-house-rubber-roller', credit: 'BAJO (São Paulo Slap Sub)', level: 1.0, sidechain: 0.76,
         fx: [{ type: 'saturator', params: { drive: 0.42, warmth: 0.22, mix: 0.48, output: 0.9 } }],
       },
-      harmony: { engine: 'onda', preset: 'House Stab', credit: 'ONDA (Dark Club Stab)', level: 0.50, pan: -0.14, verbSend: 0.26, delaySend: 0.34, sidechain: 0.64 },
+      harmony: { engine: 'onda', preset: 'Warehouse Rave Chord Stab', credit: 'ONDA (Minimal Slap Stab)', level: 0.52, pan: -0.14, verbSend: 0.26, delaySend: 0.34, sidechain: 0.64 },
       lead: { engine: 'volta', preset: 'volta-prog-house-pluck', credit: 'VOLTA (São Paulo Dark Pluck)', level: 0.56, pan: 0.14, verbSend: 0.32, delaySend: 0.38, sidechain: 0.48 },
-      pad: { engine: 'onda', preset: 'Wide Warm Pad', credit: 'ONDA (Dark Horizon Pad)', level: 0.48, verbSend: 0.44, sidechain: 0.68 },
+      pad: { engine: 'onda', preset: 'Progressive House Sidechain Pad', credit: 'ONDA (Slap Sidechain Pad)', level: 0.48, verbSend: 0.44, sidechain: 0.68 },
       uniqueSolo: { engine: 'lyra', preset: 'lyra-bossa-intimo', credit: 'LYRA (Rio Intimate Nylon)', level: 0.68, pan: 0.04, verbSend: 0.48, delaySend: 0.34, sidechain: 0.24 },
     },
     scene: 'tunnel',
@@ -527,10 +544,10 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'membrane' },
     seats: {
       bass: { engine: 'bajo', preset: 'trapsoul-velvet-sub', credit: 'BAJO (Sunset Velvet Sub)', level: 0.94, sidechain: 0.52 },
-      harmony: { engine: 'lyra', preset: 'lyra-bossa-intimo', credit: 'LYRA (Balearic Nylon Guitar)', level: 0.66, pan: -0.12, verbSend: 0.40, delaySend: 0.30, sidechain: 0.44 },
-      lead: { engine: 'lyra', preset: 'lyra-wooden-baroque-traverso', credit: 'LYRA (Sunset Wooden Flute)', level: 0.64, pan: 0.12, verbSend: 0.48, delaySend: 0.38, sidechain: 0.28 },
-      pad: { engine: 'aura', preset: 'aura-solina-74', credit: 'AURA (1974 Balearic Solina)', level: 0.56, verbSend: 0.52, delaySend: 0.18, sidechain: 0.52 },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-orchestral-pedal-harp', credit: 'LYRA (Balearic Pedal Harp)', level: 0.72, verbSend: 0.56, delaySend: 0.38, sidechain: 0.18 },
+      harmony: { engine: 'tonos', preset: 'tonos-aleppo-walnut-oud', credit: 'TONOS (1920 Aleppo Walnut Oud)', level: 0.66, pan: -0.12, verbSend: 0.40, delaySend: 0.30, sidechain: 0.44 },
+      lead: { engine: 'aulos', preset: 'aulos-alto-flute-cinema', credit: 'AULOS (Sunset Cinema Flute)', level: 0.64, pan: 0.12, verbSend: 0.48, delaySend: 0.38, sidechain: 0.28 },
+      pad: { engine: 'arco', preset: 'arco-sul-tasto-film', credit: 'ARCO (Sul Tasto Sunset Strings)', level: 0.56, verbSend: 0.52, delaySend: 0.18, sidechain: 0.52 },
+      uniqueSolo: { engine: 'tonos', preset: 'tonos-srinagar-walnut-santoor', credit: 'TONOS (Kashmiri Walnut Santoor)', level: 0.72, verbSend: 0.56, delaySend: 0.38, sidechain: 0.18 },
     },
     scene: 'bloom',
     hueBias: 32,
@@ -567,10 +584,10 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         engine: 'bajo', preset: 'acid-303-scorched-squelch', credit: 'BAJO (1987 Acid 303 Squelch)', level: 0.98, sidechain: 0.72,
         fx: [{ type: 'saturator', params: { drive: 0.48, warmth: 0.24, mix: 0.54, output: 0.8 } }],
       },
-      harmony: { engine: 'aura', preset: 'aura-clavinet-d6-73', credit: "AURA ('73 Jackin' Clavinet D6)", level: 0.58, pan: -0.14, verbSend: 0.28, delaySend: 0.34, sidechain: 0.58 },
-      lead: { engine: 'aura', preset: 'aura-edm-acid-303-squelch', credit: 'AURA (Chicago 303 Diode Lead)', level: 0.56, pan: 0.16, verbSend: 0.28, delaySend: 0.40, sidechain: 0.50 },
+      harmony: { engine: 'elektra', preset: 'clavinet-d6-autowah', credit: 'ELEKTRA (Clavinet D6 Auto-Wah)', level: 0.58, pan: -0.14, verbSend: 0.28, delaySend: 0.34, sidechain: 0.58 },
+      lead: { engine: 'aura', preset: 'aura-arp-acid-303-seq', credit: 'AURA (Acid 303 16th Seq)', level: 0.56, pan: 0.16, verbSend: 0.28, delaySend: 0.40, sidechain: 0.50 },
       pad: { engine: 'aura', preset: 'aura-obx-warm-poly', credit: 'AURA (1979 Warehouse Poly)', level: 0.48, verbSend: 0.42, sidechain: 0.62 },
-      uniqueSolo: { engine: 'aura', preset: 'aura-vox-continental-66', credit: "AURA ('66 Warehouse Organ)", level: 0.66, pan: 0.04, verbSend: 0.40, delaySend: 0.34, sidechain: 0.30 },
+      uniqueSolo: { engine: 'clavis', preset: 'vox-continental-65', credit: "CLAVIS ('65 Warehouse Vox Organ)", level: 0.66, pan: 0.04, verbSend: 0.40, delaySend: 0.34, sidechain: 0.30 },
     },
     scene: 'grid',
     hueBias: 74,
@@ -604,10 +621,10 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'tight', percStyle: 'membrane' },
     seats: {
       bass: { engine: 'bajo', preset: 'deep-house-warm-organ', credit: 'BAJO (Shibuya Sub Organ)', level: 0.94, sidechain: 0.62 },
-      harmony: { engine: 'lyra', preset: 'lyra-tine-dyno-80s', credit: "LYRA ('80s Shibuya Dyno EP)", level: 0.66, pan: -0.10, verbSend: 0.38, delaySend: 0.30, sidechain: 0.50 },
+      harmony: { engine: 'elektra', preset: 'rhodes-dyno-neosoul', credit: 'ELEKTRA (Shibuya Dyno Rhodes)', level: 0.66, pan: -0.10, verbSend: 0.38, delaySend: 0.30, sidechain: 0.50 },
       lead: { engine: 'aura', preset: 'aura-tokyo-79-lead', credit: "AURA ('79 Tokyo Neon Lead)", level: 0.56, pan: 0.14, verbSend: 0.42, delaySend: 0.38, sidechain: 0.38 },
       pad: { engine: 'aura', preset: 'aura-sakamoto-ymo-79', credit: "AURA ('79 YMO Velvet Pad)", level: 0.56, verbSend: 0.50, delaySend: 0.18, sidechain: 0.56 },
-      uniqueSolo: { engine: 'vela', preset: 'kyoto-temple-rin', credit: 'VELA (Kyoto Temple Rin Bell)', level: 0.70, verbSend: 0.56, delaySend: 0.38, sidechain: 0.20 },
+      uniqueSolo: { engine: 'tonos', preset: 'tonos-fukuyama-kiri-koto', credit: 'TONOS (Fukuyama Yaki-Sugi Koto)', level: 0.70, verbSend: 0.56, delaySend: 0.38, sidechain: 0.20 },
     },
     scene: 'waveform',
     hueBias: 188,
@@ -681,7 +698,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'saturator', params: { drive: 0.38, warmth: 0.20, mix: 0.46, output: 0.8 } }],
       },
       harmony: {
-        engine: 'onda', preset: 'House Stab', credit: 'ONDA (House Stab)', level: 0.48, pan: -0.14, verbSend: 0.24, delaySend: 0.36, sidechain: 0.58,
+        engine: 'onda', preset: 'Warehouse Rave Chord Stab', credit: 'ONDA (Warehouse Rave Stab)', level: 0.50, pan: -0.14, verbSend: 0.24, delaySend: 0.36, sidechain: 0.58,
         fx: [{ type: 'chorus', params: { rate: 0.75, depth: 0.45, spread: 0.75, mix: 34 } }],
       },
       lead: {
@@ -691,7 +708,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
           { type: 'exciter', params: { freq: 3400, amount: 0.44, blend: 0.32, tone: 8500, character: 2.0 } },
         ],
       },
-      pad: { engine: 'onda', preset: 'Wide Warm Pad', credit: 'ONDA (Wide Warm Pad)', level: 0.50, verbSend: 0.44, sidechain: 0.66 },
+      pad: { engine: 'onda', preset: 'Progressive House Sidechain Pad', credit: 'ONDA (Sidechain Pump Pad)', level: 0.50, verbSend: 0.44, sidechain: 0.66 },
       uniqueSolo: { engine: 'volta', preset: 'volta-buchla-pluck', credit: 'VOLTA (Buchla 259 Wavefold)', level: 0.58, verbSend: 0.34, delaySend: 0.42, sidechain: 0.35 },
     },
     scene: 'tunnel',
@@ -789,7 +806,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         ],
       },
       pad: {
-        engine: 'onda', preset: 'Sub-Orbital Tension', credit: 'ONDA (Sub-Orbital Tension)', level: 0.54, verbSend: 0.52, sidechain: 0.72,
+        engine: 'onda', preset: 'Dark Cinema Tension Gate', credit: 'ONDA (Dark Cinema Tension Gate)', level: 0.54, verbSend: 0.52, sidechain: 0.72,
         fx: [
           { type: 'gater', params: { division: 2, depth: 0.68 } },
           { type: 'phaser', params: { rate: 0.35, depth: 0.55, center: 1000, stages: 6, feedback: 35, mix: 40 } },
@@ -829,23 +846,23 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     leadStyle: 'trance-anthem',
     kit: { kick: 'anthem', snare: 'anthem', clap: 'wide', hatStyle: '909', percStyle: 'fm' },
     seats: {
-      bass: { engine: 'bajo', preset: 'big-room-saw', credit: 'BAJO (Big Room Saw)', level: 0.94, sidechain: 0.76 },
+      bass: { engine: 'bajo', preset: 'trance-rolling-saw', credit: 'BAJO (Uplifting Trance Saw)', level: 0.94, sidechain: 0.76 },
       harmony: {
-        engine: 'onda', preset: 'Supersaw', credit: 'ONDA (Supersaw Stack)', level: 0.56, pan: -0.06, verbSend: 0.44, delaySend: 0.36, sidechain: 0.72,
+        engine: 'onda', preset: 'Classic Trance Gate Supersaw', credit: 'ONDA (Classic Trance Gate Saw)', level: 0.58, pan: -0.06, verbSend: 0.44, delaySend: 0.36, sidechain: 0.72,
         fx: [
           { type: 'exciter', params: { freq: 3800, amount: 0.48, blend: 0.36, tone: 9500, character: 2.5 } },
           { type: 'imager', params: { width: 142, monoBelow: 160 } },
         ],
       },
       lead: {
-        engine: 'onda', preset: 'Festival Pluck', credit: 'ONDA (Festival Pluck)', level: 0.56, pan: 0.08, verbSend: 0.40, delaySend: 0.44, sidechain: 0.52,
+        engine: 'onda', preset: 'Uplifting Trance Anthem Saw', credit: 'ONDA (13-Voice Anthem Hypersaw)', level: 0.56, pan: 0.08, verbSend: 0.40, delaySend: 0.44, sidechain: 0.52,
         fx: [{ type: 'exciter', params: { freq: 3400, amount: 0.46, blend: 0.34, tone: 9000, character: 2.2 } }],
       },
       pad: {
-        engine: 'vela', preset: 'glass-choir', credit: 'VELA (Glass Choir)', level: 0.66, verbSend: 0.58, sidechain: 0.70,
+        engine: 'vela', preset: 'vela-edm-trance-shimmer-pad', credit: 'VELA (Euphoric Trance Glass Pad)', level: 0.66, verbSend: 0.58, sidechain: 0.70,
         fx: [{ type: 'gater', params: { division: 2, depth: 0.60 } }],
       },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-orchestral-pedal-harp', credit: 'LYRA (Grand Pedal Harp)', level: 0.66, verbSend: 0.54, delaySend: 0.36, sidechain: 0.20 },
+      uniqueSolo: { engine: 'arco', preset: 'arco-solo-violin', credit: 'ARCO (Soaring Solo Violin)', level: 0.66, verbSend: 0.54, delaySend: 0.36, sidechain: 0.20 },
     },
     scene: 'stage',
     hueBias: 196,
@@ -878,7 +895,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'dnb', snare: 'crack', clap: 'club', hatStyle: 'tight', percStyle: 'membrane' },
     seats: {
       bass: {
-        engine: 'bajo', preset: 'reese-wide', credit: 'BAJO (Reese Wide Sub)', level: 0.96, sidechain: 0.50,
+        engine: 'bajo', preset: 'liquid-dnb-butter-sub', credit: 'BAJO (Liquid Butter Reese)', level: 0.96, sidechain: 0.50,
         fx: [
           { type: 'phaser', params: { rate: 0.32, depth: 0.52, center: 620, stages: 6, feedback: 34, mix: 32 } },
           { type: 'saturator', params: { drive: 0.34, warmth: 0.22, mix: 0.42, output: 0.5 } },
@@ -886,12 +903,12 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         ],
       },
       harmony: {
-        engine: 'lyra', preset: 'lyra-73-neosoul-suitcase', credit: "LYRA ('73 Dyno Suitcase)", level: 0.66, pan: -0.10, verbSend: 0.42, delaySend: 0.28, sidechain: 0.38,
+        engine: 'elektra', preset: 'rhodes-73-suitcase', credit: "ELEKTRA ('73 Liquid Suitcase)", level: 0.66, pan: -0.10, verbSend: 0.42, delaySend: 0.28, sidechain: 0.38,
         fx: [{ type: 'ensemble', params: { rate: 0.42, depth: 0.42, width: 90, mix: 34 } }],
       },
-      lead: { engine: 'onda', preset: 'Bloom Pluck', credit: 'ONDA (Bloom Pluck)', level: 0.50, pan: 0.14, verbSend: 0.40, delaySend: 0.38, sidechain: 0.32 },
+      lead: { engine: 'onda', preset: 'Neo-Soul Broken Harp Arp', credit: 'ONDA (Liquid Broken Harp)', level: 0.50, pan: 0.14, verbSend: 0.40, delaySend: 0.38, sidechain: 0.32 },
       pad: { engine: 'vela', preset: 'solstice-horizon', credit: 'VELA (Solstice Horizon)', level: 0.62, verbSend: 0.54, sidechain: 0.46 },
-      uniqueSolo: { engine: 'vela', preset: 'bowed-vibraphone-halo', credit: 'VELA (Bowed Vibraphone)', level: 0.68, verbSend: 0.52, delaySend: 0.34, sidechain: 0.22 },
+      uniqueSolo: { engine: 'aulos', preset: 'aulos-alto-sax-soul', credit: 'AULOS (Liquid Soul Alto Sax)', level: 0.68, verbSend: 0.52, delaySend: 0.34, sidechain: 0.22 },
     },
     scene: 'waveform',
     hueBias: 172,
@@ -928,20 +945,20 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'sub', snare: 'anthem', clap: 'wide', hatStyle: 'tight', percStyle: 'fm' },
     seats: {
       bass: {
-        engine: 'bajo', preset: '808-cathedral', credit: 'BAJO (808 Cathedral)', level: 0.96, sidechain: 0.72,
+        engine: 'bajo', preset: 'future-bass-wide-subsaw', credit: 'BAJO (Future Bass Wide Sub-Saw)', level: 0.96, sidechain: 0.72,
         fx: [{ type: 'saturator', params: { drive: 0.36, warmth: 0.24, mix: 0.48, output: 0.8 } }],
       },
       harmony: {
-        engine: 'onda', preset: 'Future Bass Chord', credit: 'ONDA (Future Bass Chord)', level: 0.60, verbSend: 0.42, delaySend: 0.30, sidechain: 0.78,
+        engine: 'onda', preset: 'Future Bass Lush Swell Stack', credit: 'ONDA (Future Bass Lush Swell)', level: 0.60, verbSend: 0.42, delaySend: 0.30, sidechain: 0.78,
         fx: [
           { type: 'multiband', params: { crossLow: 180, crossHigh: 2800, loThresh: -22, midThresh: -22, hiThresh: -20, ratio: 3.4, attack: 8, release: 120 } },
           { type: 'exciter', params: { freq: 3800, amount: 0.48, blend: 0.36, tone: 9600, character: 2.5 } },
           { type: 'imager', params: { width: 145, monoBelow: 160 } },
         ],
       },
-      lead: { engine: 'onda', preset: 'Kalimba Glass Mallet', credit: 'ONDA (Kalimba Glass Mallet)', level: 0.54, pan: 0.14, verbSend: 0.42, delaySend: 0.42, sidechain: 0.45 },
+      lead: { engine: 'onda', preset: 'Future Bass Crystal Sparkle Arp', credit: 'ONDA (Future Crystal Sparkle Arp)', level: 0.54, pan: 0.14, verbSend: 0.42, delaySend: 0.42, sidechain: 0.45 },
       pad: { engine: 'volta', preset: 'volta-juno-strings', credit: 'VOLTA (Juno MN3009 Ensemble)', level: 0.56, verbSend: 0.48, sidechain: 0.62 },
-      uniqueSolo: { engine: 'volta', preset: 'volta-tzfm-bell', credit: 'VOLTA (Thru-Zero Phase Bell)', level: 0.62, verbSend: 0.48, delaySend: 0.44, sidechain: 0.30 },
+      uniqueSolo: { engine: 'vela', preset: 'vela-arp-future-chime', credit: 'VELA (Future Sparkle Chime)', level: 0.62, verbSend: 0.48, delaySend: 0.44, sidechain: 0.30 },
     },
     scene: 'bloom',
     hueBias: 295,
@@ -973,11 +990,11 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     leadStyle: 'ukg-chop',
     kit: { kick: 'club', snare: 'garage', clap: 'club', hatStyle: 'dusty', percStyle: 'membrane' },
     seats: {
-      bass: { engine: 'bajo', preset: 'ukg-organ-donk', credit: 'BAJO (UKG Organ Sub)', level: 0.96, sidechain: 0.60 },
-      harmony: { engine: 'onda', preset: 'UKG 2-Step Organ Pluck', credit: 'ONDA (UKG Organ Pluck)', level: 0.56, pan: -0.12, verbSend: 0.30, delaySend: 0.34, sidechain: 0.52 },
-      lead: { engine: 'lyra', preset: 'lyra-tine-dyno-gospel', credit: 'LYRA (Midnight Dyno EP)', level: 0.56, pan: 0.14, verbSend: 0.34, delaySend: 0.28, sidechain: 0.42 },
+      bass: { engine: 'bajo', preset: 'ukg-2step-organ-donk', credit: 'BAJO (UKG 2-Step Bounce Organ)', level: 0.96, sidechain: 0.60 },
+      harmony: { engine: 'onda', preset: 'UKG 2-Step Shuffle Gate Organ', credit: 'ONDA (UKG Shuffle Gate Organ)', level: 0.56, pan: -0.12, verbSend: 0.30, delaySend: 0.34, sidechain: 0.52 },
+      lead: { engine: 'elektra', preset: 'rhodes-dyno-neosoul', credit: 'ELEKTRA (South London Dyno EP)', level: 0.56, pan: 0.14, verbSend: 0.34, delaySend: 0.28, sidechain: 0.42 },
       pad: { engine: 'aura', preset: 'aura-obx-warm-poly', credit: 'AURA (1979 OB-X Poly)', level: 0.50, verbSend: 0.44, sidechain: 0.55 },
-      uniqueSolo: { engine: 'volta', preset: 'volta-thermal-tube-keys', credit: 'VOLTA (Thermal Tube Keys)', level: 0.62, verbSend: 0.38, delaySend: 0.34, sidechain: 0.30 },
+      uniqueSolo: { engine: 'aulos', preset: 'aulos-alto-sax-soul', credit: 'AULOS (South London Alto Sax)', level: 0.62, verbSend: 0.38, delaySend: 0.34, sidechain: 0.30 },
     },
     scene: 'grid',
     hueBias: 245,
@@ -1009,11 +1026,11 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     leadStyle: 'liquid-motif',
     kit: { kick: 'deep', snare: 'tight', clap: 'club', hatStyle: 'dusty', percStyle: 'log' },
     seats: {
-      bass: { engine: 'bajo', preset: 'amapiano-log', credit: 'BAJO (Amapiano Log Drum)', level: 1.0, sidechain: 0.42 },
-      harmony: { engine: 'lyra', preset: 'lyra-73-neosoul-suitcase', credit: "LYRA ('73 Dyno Suitcase)", level: 0.66, pan: -0.08, verbSend: 0.36, delaySend: 0.26, sidechain: 0.42 },
-      lead: { engine: 'onda', preset: 'Silk Electric Tines', credit: 'ONDA (Silk Electric Tines)', level: 0.48, pan: 0.16, verbSend: 0.34, delaySend: 0.36, sidechain: 0.35 },
+      bass: { engine: 'bajo', preset: 'amapiano-log-drum-bass', credit: 'BAJO (Amapiano Deep Log Drum)', level: 1.0, sidechain: 0.42 },
+      harmony: { engine: 'elektra', preset: 'rhodes-velvet-lofi', credit: 'ELEKTRA (Joburg Velvet Rhodes)', level: 0.66, pan: -0.08, verbSend: 0.36, delaySend: 0.26, sidechain: 0.42 },
+      lead: { engine: 'tonos', preset: 'tonos-kora', credit: 'TONOS (West African Kora)', level: 0.52, pan: 0.16, verbSend: 0.34, delaySend: 0.36, sidechain: 0.35 },
       pad: { engine: 'aura', preset: 'aura-solina-74', credit: 'AURA (1974 ARP Solina)', level: 0.50, verbSend: 0.46, sidechain: 0.45 },
-      uniqueSolo: { engine: 'vela', preset: 'koto-bamboo-bridge', credit: 'VELA (Wooden Koto Harp)', level: 0.66, verbSend: 0.44, delaySend: 0.36, sidechain: 0.20 },
+      uniqueSolo: { engine: 'aulos', preset: 'aulos-tenor-sax-noir', credit: 'AULOS (Joburg Tenor Sax)', level: 0.66, verbSend: 0.44, delaySend: 0.36, sidechain: 0.20 },
     },
     scene: 'grid',
     hueBias: 155,
@@ -1046,14 +1063,14 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: '808-booty', snare: '808-snap', clap: '808-crisp', hatStyle: '808', percStyle: 'fm' },
     seats: {
       bass: {
-        engine: 'bajo', preset: 'atlanta-spinz-808', credit: 'BAJO (Spinz Deep 808)', level: 1.0, sidechain: 0.56,
+        engine: 'bajo', preset: 'spinz-808-punch-master', credit: 'BAJO (Spinz 808 Punch Master)', level: 1.0, sidechain: 0.56,
         fx: [
           { type: 'saturator', params: { drive: 0.48, warmth: 0.28, mix: 0.62, output: 1.4 } },
           { type: 'imager', params: { width: 100, monoBelow: 145 } },
         ],
       },
       harmony: {
-        engine: 'onda', preset: 'Hoover', credit: 'ONDA (Razor Hoover Stabs)', level: 0.54, pan: -0.14, verbSend: 0.24, delaySend: 0.34, sidechain: 0.58,
+        engine: 'onda', preset: 'Warehouse Rave Chord Stab', credit: 'ONDA (Miami Rave Stabs)', level: 0.54, pan: -0.14, verbSend: 0.24, delaySend: 0.34, sidechain: 0.58,
         fx: [
           { type: 'saturator', params: { drive: 0.54, warmth: 0.18, mix: 0.56, output: 0.8 } },
           { type: 'chorus', params: { rate: 0.85, depth: 0.58, spread: 0.85, mix: 42 } },
@@ -1061,7 +1078,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         ],
       },
       lead: {
-        engine: 'lyra', preset: 'lyra-alto-flute-haunting', credit: 'LYRA (Silver Alto Flute)', level: 0.68, pan: 0.10, verbSend: 0.44, delaySend: 0.38, sidechain: 0.28,
+        engine: 'aulos', preset: 'aulos-trap-breath-flute', credit: 'AULOS (Breath Attack Trap Flute)', level: 0.68, pan: 0.10, verbSend: 0.44, delaySend: 0.38, sidechain: 0.28,
         fx: [
           { type: 'exciter', params: { freq: 3800, amount: 0.42, blend: 0.32, tone: 9400, character: 2.2 } },
           { type: 'ensemble', params: { rate: 0.42, depth: 0.38, width: 82, mix: 28 } },
@@ -1074,7 +1091,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
           { type: 'saturator', params: { drive: 0.42, warmth: 0.20, mix: 0.45, output: 0.4 } },
         ],
       },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-flute-silver-orchestral', credit: 'LYRA (Concert Silver Flute)', level: 0.70, verbSend: 0.50, delaySend: 0.36, sidechain: 0.20 },
+      uniqueSolo: { engine: 'cornu', preset: 'cornu-trap-brass-hits', credit: 'CORNU (Trunk Brass Staccato)', level: 0.70, verbSend: 0.50, delaySend: 0.36, sidechain: 0.20 },
     },
     scene: 'grid',
     hueBias: 325,
@@ -1107,7 +1124,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'dubstep-heavy', snare: 'dubstep', clap: 'wide', hatStyle: '808', percStyle: 'fm' },
     seats: {
       bass: {
-        engine: 'bajo', preset: 'yeti-growl', credit: 'BAJO (Yeti Formant Wobble)', level: 1.0, sidechain: 0.74,
+        engine: 'bajo', preset: 'tearout-ruin-growl', credit: 'BAJO (Tearout Ruin Monster)', level: 1.0, sidechain: 0.74,
         fx: [
           { type: 'saturator', params: { drive: 0.52, warmth: 0.24, mix: 0.60, output: 1.4 } },
           { type: 'comb', params: { freq: 148, feedback: 44, mix: 24 } },
@@ -1116,7 +1133,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         ],
       },
       harmony: {
-        engine: 'lyra', preset: 'lyra-alto-flute-haunting', credit: 'LYRA (Silver Alto Flute)', level: 0.66, pan: -0.10, verbSend: 0.46, delaySend: 0.40, sidechain: 0.34,
+        engine: 'aulos', preset: 'aulos-alto-flute-cinema', credit: 'AULOS (Haunted Cinema Flute)', level: 0.66, pan: -0.10, verbSend: 0.46, delaySend: 0.40, sidechain: 0.34,
         fx: [
           { type: 'exciter', params: { freq: 3600, amount: 0.45, blend: 0.34, tone: 9200, character: 2.5 } },
           { type: 'ensemble', params: { rate: 0.45, depth: 0.42, width: 88, mix: 34 } },
@@ -1131,7 +1148,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         ],
       },
       pad: {
-        engine: 'onda', preset: 'Sub-Orbital Tension', credit: 'ONDA (Sub-Orbital Tension)', level: 0.52, verbSend: 0.52, sidechain: 0.64,
+        engine: 'aura', preset: 'aura-gate-cyber-ring-strobe', credit: 'AURA (Cyber Ring-Mod Strobe)', level: 0.52, verbSend: 0.52, sidechain: 0.64,
         fx: [
           { type: 'gater', params: { division: 2, depth: 0.78 } },
           { type: 'imager', params: { width: 146, monoBelow: 180 } },
@@ -1186,7 +1203,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         engine: 'onda', preset: 'Dubstep Tearout Metal Growl', credit: 'ONDA (Trench FM Growl)', level: 0.62, pan: 0.12, verbSend: 0.28, delaySend: 0.34, sidechain: 0.48,
       },
       pad: {
-        engine: 'onda', preset: 'Sub-Orbital Tension', credit: 'ONDA (Dark Trench Tension)', level: 0.48, verbSend: 0.48, sidechain: 0.66,
+        engine: 'volta', preset: 'volta-gate-cyberpunk-wavefold', credit: 'VOLTA (Cyber Wavefold Strobe)', level: 0.48, verbSend: 0.48, sidechain: 0.66,
       },
       uniqueSolo: { engine: 'bajo', preset: 'riddim-snarl', credit: 'BAJO (Riddim Snarl Solo)', level: 0.88, verbSend: 0.28, delaySend: 0.34, sidechain: 0.42 },
     },
@@ -1315,7 +1332,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'saturator', params: { drive: 0.52, warmth: 0.28, mix: 0.54, output: 1.0 } }],
       },
       harmony: {
-        engine: 'onda', preset: 'Synthwave Juno Neon Brass', credit: 'ONDA (Stadium Trap Brass)', level: 0.60, pan: -0.10, verbSend: 0.38, delaySend: 0.34, sidechain: 0.70,
+        engine: 'cornu', preset: 'cornu-trap-brass-hits', credit: 'CORNU (Atlanta Trap Brass Hits)', level: 0.62, pan: -0.10, verbSend: 0.38, delaySend: 0.34, sidechain: 0.70,
       },
       lead: {
         engine: 'onda', preset: 'Rage Hyper-Trap Detuned Lead', credit: 'ONDA (Festival Trap Lead)', level: 0.62, pan: 0.10, verbSend: 0.36, delaySend: 0.38, sidechain: 0.48,
@@ -1323,7 +1340,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
       pad: {
         engine: 'vela', preset: 'nordic-choir-fjord', credit: 'VELA (Cathedral Trap Choir)', level: 0.56, verbSend: 0.52, sidechain: 0.68,
       },
-      uniqueSolo: { engine: 'aura', preset: 'aura-prophet5-rev1', credit: 'AURA (Stadium Brass Solo)', level: 0.66, verbSend: 0.44, delaySend: 0.38, sidechain: 0.30 },
+      uniqueSolo: { engine: 'cornu', preset: 'cornu-epic-horn-ensemble', credit: 'CORNU (8-Horn Stadium Choir)', level: 0.66, verbSend: 0.44, delaySend: 0.38, sidechain: 0.30 },
     },
     scene: 'stage',
     hueBias: 24,
@@ -1356,19 +1373,19 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
     kit: { kick: 'hardstyle-tok', snare: 'anthem', clap: 'wide', hatStyle: '909', percStyle: 'fm' },
     seats: {
       bass: {
-        engine: 'bajo', preset: 'big-room-saw', credit: 'BAJO (Reverse Saw Bass)', level: 0.96, sidechain: 0.84,
+        engine: 'bajo', preset: 'hardstyle-reverse-bass', credit: 'BAJO (Hardstyle Reverse Bass)', level: 0.96, sidechain: 0.84,
         fx: [{ type: 'saturator', params: { drive: 0.48, warmth: 0.22, mix: 0.54, output: 0.9 } }],
       },
       harmony: {
-        engine: 'onda', preset: 'Supersaw', credit: 'ONDA (Hardstyle Supersaw Wall)', level: 0.58, verbSend: 0.42, delaySend: 0.34, sidechain: 0.80,
+        engine: 'volta', preset: 'volta-uplifting-trance-supersaw', credit: 'VOLTA (Anthem Supersaw)', level: 0.58, verbSend: 0.42, delaySend: 0.34, sidechain: 0.80,
       },
       lead: {
-        engine: 'onda', preset: 'Uplifting Trance Anthem Saw', credit: 'ONDA (13-Voice Euphoric Lead)', level: 0.64, pan: 0.06, verbSend: 0.42, delaySend: 0.40, sidechain: 0.48,
+        engine: 'onda', preset: 'Hardstyle Euphoric Screamer', credit: 'ONDA (Hardstyle Screamer)', level: 0.64, pan: 0.06, verbSend: 0.42, delaySend: 0.40, sidechain: 0.48,
       },
       pad: {
         engine: 'vela', preset: 'glass-choir', credit: 'VELA (Defqon Glass Choir)', level: 0.58, verbSend: 0.54, sidechain: 0.72,
       },
-      uniqueSolo: { engine: 'lyra', preset: 'lyra-orchestral-pedal-harp', credit: 'LYRA (Cathedral Break Harp)', level: 0.66, verbSend: 0.50, delaySend: 0.38, sidechain: 0.20 },
+      uniqueSolo: { engine: 'cornu', preset: 'cornu-epic-horn-ensemble', credit: 'CORNU (Defqon Epic Horns)', level: 0.66, verbSend: 0.50, delaySend: 0.38, sidechain: 0.20 },
     },
     scene: 'tunnel',
     hueBias: 350,
@@ -1405,7 +1422,7 @@ const EDM_STYLES: readonly PulseStyleDef[] = [
         fx: [{ type: 'saturator', params: { drive: 0.38, warmth: 0.20, mix: 0.46, output: 0.8 } }],
       },
       harmony: {
-        engine: 'onda', preset: 'Supersaw', credit: 'ONDA (Supersaw Wall)', level: 0.58, verbSend: 0.42, delaySend: 0.34, sidechain: 0.76,
+        engine: 'onda', preset: 'Classic Trance Gate Supersaw', credit: 'ONDA (Future Rave Gate Saw)', level: 0.58, verbSend: 0.42, delaySend: 0.34, sidechain: 0.76,
         fx: [
           { type: 'multiband', params: { crossLow: 180, crossHigh: 2800, loThresh: -22, midThresh: -22, hiThresh: -20, ratio: 3.4, attack: 8, release: 120 } },
           { type: 'exciter', params: { freq: 3600, amount: 0.50, blend: 0.36, tone: 9400, character: 2.6 } },

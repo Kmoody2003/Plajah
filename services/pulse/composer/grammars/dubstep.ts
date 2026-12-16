@@ -5,8 +5,9 @@ import type { GenreGrammar } from '../grammar';
 
 export const DUBSTEP: GenreGrammar = {
   styleId: 'dubstep-wobble',
-  swing: 0.08,
-  pocket: { snare: 0.004, hatC: -0.003, ghostSnare: 0.006, perc: 0.004 },
+  swing: 0.12,
+  swing8: 0.06,
+  pocket: { snare: 0.006, hatC: -0.003, ghostSnare: 0.009, perc: 0.005 },
   backbeatVoice: 'snare',
   rollVoice: 'snareRoll',
   thinGroove: 'ds-thin',

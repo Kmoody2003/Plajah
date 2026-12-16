@@ -12,6 +12,7 @@ import {
 } from '../fast/choraHandoff';
 import { playerById } from '../melos/beats/band/roster';
 import { INFLUENCES } from './composer/influences';
+import { buildPulseGrooveModulators } from './parameterAnimator';
 import type { PulseDrumVoice } from './pulseKit';
 import type { PulseSeatId } from './algorithms';
 import type { SeatRecipe } from './styles';
@@ -152,7 +153,12 @@ export function pulseOrigin(track: PulseTrack): ChannelOrigin {
  * Pure & deterministic — no audio/DOM imports required.
  */
 export function pulseTrackToGrooveDoc(track: PulseTrack, ownerId = 'pulse-8.3', opts?: HandoffOptions): GrooveDoc {
-  return buildChoraHandoff(pulseTrackToChannelSong(track), ownerId, opts);
+  const doc = buildChoraHandoff(pulseTrackToChannelSong(track), ownerId, opts);
+  const anims = buildPulseGrooveModulators(track, doc);
+  if (anims.length) {
+    doc.modulators = [...(doc.modulators ?? []), ...anims];
+  }
+  return doc;
 }
 
 /** Export any `PulseTrack` to a Standard MIDI File (SMF Type-1, 480 PPQ) via Plajah's MIDI engine. */

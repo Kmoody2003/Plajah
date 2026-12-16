@@ -6,8 +6,16 @@
 // and zero-click deck promotion (`promoteIncomingDeck`) when a mix finishes.
 
 import type { DjFilterKeyframe, DjTransitionPlan } from './djSync';
+import { buildEqualPowerCurve } from './fileDeck';
 
 export type DeckSlot = 'A' | 'B';
+
+export interface AnalyserBands {
+  bass: number;
+  mid: number;
+  high: number;
+  energy: number;
+}
 
 interface DeckStrip {
   input: GainNode;
@@ -64,23 +72,107 @@ function applyEnvelope(strip: DeckStrip, env: DjFilterKeyframe[], t0: number): v
 export class DjDeckMixer {
   readonly ctx: AudioContext;
   readonly master: GainNode;
+  readonly liveBus: GainNode;
+  readonly fileBus: GainNode;
   readonly analyser: AnalyserNode;
   private decks: Record<DeckSlot, DeckStrip>;
+  private freqBins: Uint8Array<ArrayBuffer> | null = null;
   /** Which deck is currently carrying the primary track ('A' or 'B'). */
   activeDeck: DeckSlot = 'A';
+  /** Whether the File Playback Deck is currently carrying the main bus. */
+  fileDeckActive = false;
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
     this.master = ctx.createGain();
     this.master.gain.value = 1.0;
+
+    this.liveBus = ctx.createGain();
+    this.liveBus.gain.value = 1.0;
+
+    this.fileBus = ctx.createGain();
+    this.fileBus.gain.value = 0.0;
+
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
+    this.analyser.smoothingTimeConstant = 0.78;
+
+    this.liveBus.connect(this.master);
+    this.fileBus.connect(this.master);
     this.master.connect(this.analyser).connect(ctx.destination);
 
     this.decks = {
-      A: makeDeck(ctx, this.master, 1.0),
-      B: makeDeck(ctx, this.master, 0.0),
+      A: makeDeck(ctx, this.liveBus, 1.0),
+      B: makeDeck(ctx, this.liveBus, 0.0),
     };
+  }
+
+  /** Smooth equal-power crossfade from live generative Pulse decks into the Audio File Deck. */
+  crossfadeToFileDeck(fadeSec = 4, targetGain = 0.92): void {
+    const dur = Math.max(0.05, fadeSec);
+    const now = this.ctx.currentTime + 0.015;
+    const clampedTarget = Math.max(0, Math.min(1.25, targetGain));
+    const curLive = this.liveBus.gain.value;
+    const curFile = this.fileBus.gain.value;
+    try {
+      this.liveBus.gain.cancelScheduledValues(now);
+      this.fileBus.gain.cancelScheduledValues(now);
+      this.liveBus.gain.setValueCurveAtTime(buildEqualPowerCurve(curLive, 0, 48), now, dur);
+      this.fileBus.gain.setValueCurveAtTime(buildEqualPowerCurve(curFile, clampedTarget, 48), now, dur);
+    } catch {
+      this.liveBus.gain.setTargetAtTime(0, now, dur * 0.35);
+      this.fileBus.gain.setTargetAtTime(clampedTarget, now, dur * 0.35);
+    }
+    this.fileDeckActive = true;
+  }
+
+  /** Smooth equal-power crossfade from the Audio File Deck back to live generative Pulse. */
+  crossfadeToLivePulse(fadeSec = 4): void {
+    const dur = Math.max(0.05, fadeSec);
+    const now = this.ctx.currentTime + 0.015;
+    const curLive = this.liveBus.gain.value;
+    const curFile = this.fileBus.gain.value;
+    try {
+      this.liveBus.gain.cancelScheduledValues(now);
+      this.fileBus.gain.cancelScheduledValues(now);
+      this.fileBus.gain.setValueCurveAtTime(buildEqualPowerCurve(curFile, 0, 48), now, dur);
+      this.liveBus.gain.setValueCurveAtTime(buildEqualPowerCurve(curLive, 1.0, 48), now, dur);
+    } catch {
+      this.fileBus.gain.setTargetAtTime(0, now, dur * 0.35);
+      this.liveBus.gain.setTargetAtTime(1.0, now, dur * 0.35);
+    }
+    this.fileDeckActive = false;
+  }
+
+  /** Trim file deck output gain when active (ignored while faded down to live Pulse). */
+  setFileDeckGain(gain: number): void {
+    if (!this.fileDeckActive) return;
+    const clamped = Math.max(0, Math.min(1.25, gain));
+    this.fileBus.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.08);
+  }
+
+  /** Live FFT band energies [0..1] from the shared master analyser (drives visuals for both live Pulse and audio files). */
+  readAnalyserBands(): AnalyserBands {
+    const count = this.analyser.frequencyBinCount;
+    if (!this.freqBins || this.freqBins.length !== count) {
+      this.freqBins = new Uint8Array(new ArrayBuffer(count));
+    }
+    this.analyser.getByteFrequencyData(this.freqBins);
+    const sr = this.ctx.sampleRate || 48000;
+    const hzPerBin = sr / (count * 2);
+    const avg = (loHz: number, hiHz: number) => {
+      const a = Math.max(0, Math.floor(loHz / hzPerBin));
+      const b = Math.min(count - 1, Math.ceil(hiHz / hzPerBin));
+      if (b < a) return 0;
+      let sum = 0;
+      for (let i = a; i <= b; i++) sum += this.freqBins![i];
+      return sum / ((b - a + 1) * 255);
+    };
+    const bass = Math.min(1, avg(30, 160) * 1.15);
+    const mid = Math.min(1, avg(180, 2200) * 1.25);
+    const high = Math.min(1, avg(2600, 11000) * 1.45);
+    const energy = Math.min(1, bass * 0.45 + mid * 0.35 + high * 0.2);
+    return { bass, mid, high, energy };
   }
 
   get incomingDeck(): DeckSlot {

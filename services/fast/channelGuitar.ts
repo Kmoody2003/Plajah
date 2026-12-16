@@ -29,6 +29,8 @@ export const PULSE_GUITAR: Record<string, ChannelGuitarChoice[]> = {
   // which alone pushes a live song off Hybrid; the tweed breakup drives at ~0.2x.
   'rock-drive': [{ seat: 'harmony', presets: ['blues-tweed-breakup'], credit: 'FULGUR rhythm guitar' }],
   afrobeats: [{ seat: 'harmony', presets: ['clean-glass-single', 'funk-chicken-pick'], credit: 'FULGUR highlife guitar' }],
+  'anime-jpop': [{ seat: 'uniqueSolo', presets: ['lead-singing-neck', 'blues-chime-lead'], credit: 'FULGUR singing lead guitar' }],
+  kpop: [{ seat: 'uniqueSolo', presets: ['clean-arpeggio-shimmer', 'funk-neosoul-neck'], credit: 'FULGUR shimmer guitar' }],
 };
 
 export function guitarAvailable(installed: readonly { type: string; ready?: boolean }[] = INSTRUMENTS): boolean {

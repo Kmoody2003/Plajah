@@ -27,6 +27,14 @@ import { AURA_PRESETS } from '../services/melos/instruments/aura/presets';
 import { LYRA_PRESETS } from '../services/melos/instruments/lyra/presets';
 import { VELA_PRESETS } from '../services/melos/instruments/vela/presets';
 import { VOLTA_PRESETS } from '../services/melos/instruments/volta/presets';
+import { CLAVIS_PRESETS } from '../services/melos/instruments/clavis/presets';
+import { ELEKTRA_PRESETS } from '../services/melos/instruments/elektra/presets';
+import { GRAVIS_PRESETS } from '../services/melos/instruments/gravis/presets';
+import { KLASMA_PRESETS } from '../services/melos/instruments/klasma/presets';
+import { FULGUR_PRESETS } from '../services/melos/instruments/fulgur/presets';
+import { TONOS_PRESETS } from '../services/melos/instruments/tonos/presets';
+import { ARCO_PRESETS, CORNU_PRESETS, AULOS_PRESETS } from '../services/melos/instruments/orchestra/presets';
+import { starterEnsemble } from '../services/melos/instruments/modular/ensembles';
 import { AIRWINDOWS } from '../services/melos/beats/fx/airwindows';
 import { DEVICES } from '../services/melos/beats/fx/devices';
 import { eraById, ENGINEERS } from '../services/melos/beats/fx/mastering';
@@ -74,6 +82,15 @@ describe('Pulse 8.3 — Plajah Instrument & Preset Integrity', () => {
     const lyraIds = new Set(LYRA_PRESETS.map((p) => p.id));
     const velaIds = new Set(VELA_PRESETS.map((p) => p.id));
     const voltaIds = new Set(VOLTA_PRESETS.map((p) => p.id));
+    const clavisIds = new Set(CLAVIS_PRESETS.map((p) => p.id));
+    const elektraIds = new Set(ELEKTRA_PRESETS.map((p) => p.id));
+    const gravisIds = new Set(GRAVIS_PRESETS.map((p) => p.id));
+    const klasmaIds = new Set(KLASMA_PRESETS.map((p) => p.id));
+    const fulgurIds = new Set(FULGUR_PRESETS.map((p) => p.id));
+    const tonosIds = new Set(TONOS_PRESETS.map((p) => p.id));
+    const arcoIds = new Set(ARCO_PRESETS.map((p) => p.id));
+    const cornuIds = new Set(CORNU_PRESETS.map((p) => p.id));
+    const aulosIds = new Set(AULOS_PRESETS.map((p) => p.id));
     const awNames = new Set(AIRWINDOWS.map((e) => e.name));
     const deviceTypes = new Set(DEVICES.map((d) => d.type));
     const engIds = new Set(ENGINEERS.map((e) => e.id));
@@ -85,6 +102,16 @@ describe('Pulse 8.3 — Plajah Instrument & Preset Integrity', () => {
       else if (engine === 'lyra') assert.ok(lyraIds.has(preset), `${label}: missing LYRA preset "${preset}"`);
       else if (engine === 'vela') assert.ok(velaIds.has(preset), `${label}: missing VELA preset "${preset}"`);
       else if (engine === 'volta') assert.ok(voltaIds.has(preset), `${label}: missing VOLTA preset "${preset}"`);
+      else if (engine === 'clavis') assert.ok(clavisIds.has(preset), `${label}: missing CLAVIS preset "${preset}"`);
+      else if (engine === 'elektra') assert.ok(elektraIds.has(preset), `${label}: missing ELEKTRA preset "${preset}"`);
+      else if (engine === 'gravis') assert.ok(gravisIds.has(preset), `${label}: missing GRAVIS preset "${preset}"`);
+      else if (engine === 'klasma') assert.ok(klasmaIds.has(preset), `${label}: missing KLASMA preset "${preset}"`);
+      else if (engine === 'fulgur') assert.ok(fulgurIds.has(preset), `${label}: missing FULGUR preset "${preset}"`);
+      else if (engine === 'tonos') assert.ok(tonosIds.has(preset), `${label}: missing TONOS preset "${preset}"`);
+      else if (engine === 'arco') assert.ok(arcoIds.has(preset), `${label}: missing ARCO preset "${preset}"`);
+      else if (engine === 'cornu') assert.ok(cornuIds.has(preset), `${label}: missing CORNU preset "${preset}"`);
+      else if (engine === 'aulos') assert.ok(aulosIds.has(preset), `${label}: missing AULOS preset "${preset}"`);
+      else if (engine === 'modular') assert.ok(starterEnsemble(preset), `${label}: missing MODULAR ensemble "${preset}"`);
       else assert.fail(`Unknown engine "${engine}" on ${label}`);
       for (const ins of fx ?? []) {
         assert.ok(deviceTypes.has(ins.type), `${label}: missing Plajah FX device "${ins.type}"`);
@@ -305,8 +332,8 @@ describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI 
     assert.ok(booty.hits.some((h) => h.drum === 'cowbell'), 'booty-bass must fire TR-808 cowbells');
     assert.ok(booty.hits.some((h) => h.drum === 'hatC' && (h.semis ?? 0) < 0), 'booty-bass must include pitch-dropped 32nd/triplet hat rolls');
     assert.ok(booty.fx.some((f) => f.kind === 'tapeStop'), 'booty-bass intense builds must emit tapeStop fakeout');
-    assert.equal(booty.seats.lead.engine, 'lyra');
-    assert.ok(booty.seats.lead.preset.includes('flute'), 'booty-bass lead must be a real LYRA flute preset');
+    assert.ok(['aulos', 'lyra'].includes(booty.seats.lead.engine), `booty-bass lead must be AULOS or LYRA flute, got ${booty.seats.lead.engine}`);
+    assert.ok(booty.seats.lead.preset.includes('flute'), 'booty-bass lead must be a real physical flute preset');
     assert.ok(booty.kit.kick.patch.params.decay >= 1.3, 'booty-bass 808 kick must have deep sustained boom');
 
     const dubstep = generatePulseTrack(
@@ -327,8 +354,8 @@ describe('Pulse 8.3 — Track Generation, Listener-Unique Sections & Chora/MIDI 
     assert.ok(vaultBass.fx?.some((f) => f.type === 'saturator'), 'dubstep bass must drive Plajah Saturator FX');
     assert.ok(dubstep.seats.pad.fx?.some((f) => f.type === 'gater'), 'dubstep pad must drive Plajah Gater FX');
     assert.ok(dubstep.fx.some((f) => f.kind === 'tapeStop'), 'dubstep-wobble intense builds must emit tapeStop fakeout');
-    assert.equal(dubstep.seats.harmony.engine, 'lyra');
-    assert.ok(dubstep.seats.harmony.preset.includes('flute'), 'dubstep-wobble must weave LYRA flute counter-melody');
+    assert.ok(['aulos', 'lyra'].includes(dubstep.seats.harmony.engine), `dubstep-wobble harmony must be AULOS or LYRA flute, got ${dubstep.seats.harmony.engine}`);
+    assert.ok(dubstep.seats.harmony.preset.includes('flute'), 'dubstep-wobble must weave physical flute counter-melody');
     assert.ok(dubstep.notes.some((n) => n.seat === 'lead' && n.accent), 'dubstep-wobble must fire razor-lead accents');
     assert.ok(dubstep.notes.some((n) => n.seat === 'bass' && n.croak), 'dubstep-wobble must articulate FM frog croaks');
     assert.ok(dubstep.fx.some((f) => f.kind === 'reverseCroak'), 'dubstep-wobble must emit reverseCroak suction FX');
@@ -1069,6 +1096,12 @@ describe('Pulse 8.3 — Only yours: a different idea every time, cast from the b
       lyra: new Set(LYRA_PRESETS.map((p) => p.id)), vela: new Set(VELA_PRESETS.map((p) => p.id)),
       volta: new Set(VOLTA_PRESETS.map((p) => p.id)), aura: new Set(AURA_PRESETS.map((p) => p.id)),
       bajo: new Set(BAJO_PRESETS.map((p) => p.id)),
+      clavis: new Set(CLAVIS_PRESETS.map((p) => p.id)),
+      elektra: new Set(ELEKTRA_PRESETS.map((p) => p.id)),
+      tonos: new Set(TONOS_PRESETS.map((p) => p.id)),
+      arco: new Set(ARCO_PRESETS.map((p) => p.id)),
+      cornu: new Set(CORNU_PRESETS.map((p) => p.id)),
+      aulos: new Set(AULOS_PRESETS.map((p) => p.id)),
       klasma: new Set((KLASMA_PRESETS as Array<{ id: string }>).map((p) => p.id)),
       fulgur: new Set((FULGUR_PRESETS as Array<{ id: string }>).map((p) => p.id)),
       gravis: new Set((GRAVIS_PRESETS as Array<{ id: string }>).map((p) => p.id)),

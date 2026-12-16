@@ -143,8 +143,9 @@ export const BOOM_BAP: GenreGrammar = {
 
 export const TRAP_SOUL: GenreGrammar = {
   styleId: 'trap-soul',
-  swing: 0.06,
-  pocket: { snare: 0.01, hatC: -0.002 },
+  swing: 0.15,
+  swing8: 0.14,
+  pocket: { snare: 0.014, hatC: -0.002 },
   backbeatVoice: 'snare',
   rollVoice: 'snareRoll',
   thinGroove: 'ts-thin',
@@ -257,8 +258,9 @@ export const JAZZ_CLUB: GenreGrammar = {
 
 export const FUNK_DISCO: GenreGrammar = {
   styleId: 'funk-disco',
-  swing: 0.08,
-  pocket: { snare: 0.006, hatC: -0.004, ghostSnare: 0.008 },
+  swing: 0.16,
+  swing8: 0.11,
+  pocket: { snare: 0.009, hatC: -0.004, ghostSnare: 0.011 },
   backbeatVoice: 'snare',
   rollVoice: 'snareRoll',
   thinGroove: 'fd-thin',
@@ -309,8 +311,9 @@ export const ANIME_JPOP: GenreGrammar = {
 
 export const KPOP: GenreGrammar = {
   styleId: 'kpop',
-  swing: 0.04,
-  pocket: { clap: 0.004 },
+  swing: 0.09,
+  swing8: 0.05,
+  pocket: { clap: 0.005 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'kp-thin',
@@ -338,8 +341,9 @@ export const KPOP: GenreGrammar = {
 
 export const REGGAETON: GenreGrammar = {
   styleId: 'reggaeton',
-  swing: 0.03,
-  pocket: { snare: 0.004 },
+  swing: 0.11,
+  swing8: 0.08,
+  pocket: { snare: 0.007 },
   backbeatVoice: 'snare',
   rollVoice: 'snareRoll',
   thinGroove: 'rg-thin',
@@ -366,8 +370,9 @@ export const REGGAETON: GenreGrammar = {
 
 export const AFROBEATS: GenreGrammar = {
   styleId: 'afrobeats',
-  swing: 0.12,
-  pocket: { clap: 0.008, shaker: -0.004, rim: 0.004 },
+  swing: 0.18,
+  swing8: 0.12,
+  pocket: { clap: 0.010, shaker: -0.004, rim: 0.005 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'ab-thin',
@@ -396,8 +401,9 @@ export const AFROBEATS: GenreGrammar = {
 
 export const DARK_HOUSE: GenreGrammar = {
   styleId: 'dark-house',
-  swing: 0.06,
-  pocket: { clap: 0.008, hatC: -0.004, rim: 0.006 },
+  swing: 0.17,
+  swing8: 0.10,
+  pocket: { clap: 0.011, hatC: -0.004, rim: 0.007 },
   backbeatVoice: 'clap',
   rollVoice: 'snareRoll',
   thinGroove: 'dk-thin',
@@ -425,8 +431,9 @@ export const DARK_HOUSE: GenreGrammar = {
 
 export const TRIBAL_TECHNO: GenreGrammar = {
   styleId: 'tribal-techno',
-  swing: 0.1,
-  pocket: { tom: 0.004, perc: 0.006, rim: -0.002 },
+  swing: 0.15,
+  swing8: 0.08,
+  pocket: { tom: 0.005, perc: 0.007, rim: -0.002 },
   backbeatVoice: 'clap',
   rollVoice: 'tom',
   thinGroove: 'tt-thin',

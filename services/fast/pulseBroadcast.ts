@@ -41,8 +41,8 @@ const STUDIO_FLOOR_SEC = 15;
 /** Studio print speed (render seconds per audio second) at which this computer stops starting
  *  new Studio songs for the session: it can't keep a buffer at that rate. */
 const STUDIO_TOO_SLOW = 0.9;
-/** Less than this much printed ahead of the playhead counts as running dry (about one phrase). */
-const STARVED_SEC = 8;
+/** Less than this much printed ahead of the playhead counts as running dry (imminent underrun). */
+const STARVED_SEC = 3.5;
 
 interface ActiveMix {
   track: PulseTrack;
@@ -155,6 +155,8 @@ export class PulseBroadcast {
   }
 
   onTrack?: (track: PulseTrack, set: PlannedSet) => void;
+  /** Fired right when one generative song hands over to the next (used by the Audio File Deck interleave mode). */
+  onTrackBoundary?: (nextTrack: PulseTrack, set: PlannedSet) => void;
   onError?: (message: string) => void;
 
   constructor(ctx: AudioContext) {
@@ -181,6 +183,8 @@ export class PulseBroadcast {
   get audioTier(): PulseAudioTier { return this.budget.tier; }
   /** The taste snapshot a song composed with (the gallery uses the same one, as the server does). */
   tasteFor(track: PulseTrack): PulseTaste | null { return track.tasteDay ? pulseTasteForHour(dayStartMs(track.tasteDay)) : null; }
+  /** Shared dual-deck + file-deck Web Audio mixer (drives both live Pulse and optional local audio files). */
+  get audioMixer(): DjDeckMixer { return this.mixer; }
   /** This song's job in the DJ council's journey for the hour. */
   get role(): TrackRole | undefined { return this.plan.role; }
 
@@ -440,6 +444,7 @@ export class PulseBroadcast {
       this.startBeat = done.deckBBeat;
       this.startCtx = done.deckBStartCtx;
       this.onTrack?.(this.track, this.set);
+      this.onTrackBoundary?.(this.track, this.set);
     }
 
     const totalBeats = this.track.bars * 4;
