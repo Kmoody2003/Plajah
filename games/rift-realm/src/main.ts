@@ -8,6 +8,7 @@ import { setSecondaryTier } from './secondary';
 import { moduleByParam } from './studio/levelModules';
 import { Objectives } from './objectives';
 import { addStudioPaths, applyStudioProject } from './studio/projectHook';
+import { createLiveVibeRuntime } from './studio/liveVibeRuntime';
 import { addStudioTerrain } from './studio/sculptMesh';
 import { GroundCutMask } from './studio/groundCut';
 import { cutLookup } from '../../../services/gamestudio/grading';
@@ -251,6 +252,20 @@ async function boot() {
   if (choice) player.setVessel(choice.vessel, true); // the vessel picked on the character screen
   else { const v = new URLSearchParams(location.search).get('vessel'); if (v && v in VESSELS) player.setVessel(v as VesselId, true); } // carried through a hub portal
   if (camp?.campaign.vessel) player.setVessel(camp.campaign.vessel, true); // a campaign is played as its own vessel
+
+  // Live Vibe / Community Multiplayer Forge hook (active only inside Game Studio iframe; null in regular play)
+  const liveVibe = new URLSearchParams(location.search).get('studio') === '1'
+    ? createLiveVibeRuntime({
+        scene,
+        camera,
+        renderer,
+        arenaGroup: arena.group,
+        collision,
+        player,
+        initialLevel: studioLook?.level ?? null,
+        onToast: (msg, col) => showBeatFeedback(msg, col ?? '#38bdf8'),
+      })
+    : null;
 
   // a Studio level with rules decides who arrives and how the level ends (studio/rulesHost.ts); else the endless trials run
   const ruled = !!studioLook?.level.rules.some(r => r.enabled);
@@ -1029,7 +1044,8 @@ async function boot() {
     last = now;
     // hit-stop freezes the world for a few frames, a parry / Soul-Rend slows it (combat/melee.ts)
     melee.update(realDt);
-    const dt = realDt * melee.timeScale;
+    const dt = realDt * melee.timeScale * (liveVibe?.getTimeScale() ?? 1);
+    liveVibe?.update(realDt);
     trapDamageCooldown = Math.max(0, trapDamageCooldown - dt);
 
     const input = controls.poll(dt);

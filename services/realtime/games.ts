@@ -42,12 +42,15 @@ export interface RealtimeGameDef {
   maxStateBytes: number;
   /** Drop-in/drop-out persistent shard: players may join after the room is running and seats free on leave. */
   dropIn?: boolean;
+  /** Live Game Studio co-building mode: sequenced Op log, late-join project snapshot, and host/builder/player roles. */
+  coBuild?: boolean;
   /** Server-authoritative result hook for this game. */
   referee(meta?: RoomMeta): Referee;
 }
 
 export const APEX_RACE = 'apex-race';
 export const APEX_WORLD = 'apex-world';
+export const STUDIO_VIBE = 'studio-vibe';
 
 /** Per-circuit plausibility caps (laps/s) so longer Ironport tracks aren't checked against the 4.2 km street circuit. */
 const APEX_CIRCUIT_PACE: Readonly<Record<string, { laps: number; maxProgressPerSec: number }>> = {
@@ -95,9 +98,27 @@ const apexWorld: RealtimeGameDef = {
   referee: () => new OpenWorldReferee(),
 };
 
+// Game Studio Wave 1 live multiplayer co-build room: drop-in up to 16 builders/testers with sequenced Ops
+// and late-join project snapshot so sharing a link drops friends straight into the live edited world.
+const studioVibe: RealtimeGameDef = {
+  id: STUDIO_VIBE,
+  title: 'Plajah Game Studio · Live Co-Build',
+  tickHz: 20,
+  minPlayers: 1,
+  maxPlayers: 16,
+  countdownMs: 0,
+  reconnectGraceMs: 30_000,
+  interestRadius: 0,
+  maxStateBytes: 512,
+  dropIn: true,
+  coBuild: true,
+  referee: () => new OpenWorldReferee(),
+};
+
 export const REALTIME_GAMES: Readonly<Record<string, RealtimeGameDef>> = {
   [apexRace.id]: apexRace,
   [apexWorld.id]: apexWorld,
+  [studioVibe.id]: studioVibe,
 };
 // Backwards-compatible alias while production plajah-api (master) still issues pre-rename 'fh-race' tickets.
 // Preserves id: 'fh-race' so posted RoomResult.game matches the stored match doc on older API revisions.

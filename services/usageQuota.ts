@@ -23,6 +23,8 @@ export const refundQuota = (kind: string, subject: string): Promise<number | nul
   fsBumpCounter(`usageCounters/${quotaKey(kind, subject)}`, -1).catch(() => null);
 
 export const VEO_DAILY_LIMIT = () => Number(process.env.VEO_DAILY_LIMIT) || 10;
+export const ARIA_VIBE_FREE_DAILY_LIMIT = () => Number(process.env.ARIA_VIBE_FREE_DAILY_LIMIT) || 15;
+export const ARIA_VIBE_PLUS_DAILY_LIMIT = () => Number(process.env.ARIA_VIBE_PLUS_DAILY_LIMIT) || 200;
 export const TICKET_RECIPIENT_DAILY_LIMIT = 8;
 export const TICKET_BUSINESS_DAILY_LIMIT = 300;
 export const PUSH_PAIR_DAILY_LIMIT = 60;

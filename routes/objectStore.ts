@@ -25,7 +25,7 @@ import { verifyIdTokenDetailed, fsGet, fsQuery } from '../services/firebaseAdmin
 import { isStaffUid } from '../services/staffAccess.server';
 import { presignUrl } from '../services/objectStore/sigv4';
 import {
-  collabDecision, keyScope, MAX_BATCH_KEYS, MAX_OBJECT_BYTES, MAX_SEGMENT_BYTES, meetingDecision, parseObjectKey, validMime,
+  collabDecision, gamePackageDecision, keyScope, MAX_BATCH_KEYS, MAX_OBJECT_BYTES, MAX_SEGMENT_BYTES, meetingDecision, parseObjectKey, validMime,
   type ObjectKey, type ObjectOp,
 } from '../services/objectStore/objectKeys';
 
@@ -53,6 +53,8 @@ export interface ObjectStoreDeps {
   get: typeof fsGet;
   /** Active Plajah Plus subscription (plajahPlusSubscriptions, same test as services/subscriptionService). */
   isPaid: (uid: string) => Promise<boolean>;
+  /** Platform staff check (gates publishing/deleting native game packages). */
+  isStaff?: (uid: string) => Promise<boolean>;
   config: () => ObjectStoreConfig | null;
   now?: () => Date;
 }
@@ -62,12 +64,12 @@ async function livePaid(uid: string): Promise<boolean> {
   const rows = await fsQuery('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 20);
   return rows.some((r) => r.data.status === 'active' || r.data.status === 'trialing');
 }
-const live: ObjectStoreDeps = { verify: verifyIdTokenDetailed, get: fsGet, isPaid: livePaid, config: () => objectStoreConfigFromEnv() };
+const live: ObjectStoreDeps = { verify: verifyIdTokenDetailed, get: fsGet, isPaid: livePaid, isStaff: isStaffUid, config: () => objectStoreConfigFromEnv() };
 
 const TTL_SEC: Record<ObjectOp, number> = { get: 600, put: 900, delete: 120 };
 const OPS = new Set<ObjectOp>(['get', 'put', 'delete']);
 
-export function createObjectStoreRouter({ verify, get, isPaid, config, now = () => new Date() }: ObjectStoreDeps = live) {
+export function createObjectStoreRouter({ verify, get, isPaid, isStaff = isStaffUid, config, now = () => new Date() }: ObjectStoreDeps = live) {
   const router = Router();
   // A host uploads a segment every ~10 s; the subscription answer holds for a few minutes.
   const paidCache = new Map<string, { paid: boolean; at: number }>();
@@ -86,6 +88,10 @@ export function createObjectStoreRouter({ verify, get, isPaid, config, now = () 
       // Access past its end date reaches the media no more than the document.
       const ended = !!project?.expires?.[uid] && project.expires[uid] <= Date.now();
       return collabDecision(op, k, uid, ended ? null : project);
+    }
+    if (k.area === 'games') {
+      const staff = op === 'get' ? false : await isStaff(uid).catch(() => false);
+      return gamePackageDecision(op, k, staff);
     }
     const [room, recording] = await Promise.all([
       get(`chat_rooms/${k.roomId}`),
@@ -114,8 +120,9 @@ export function createObjectStoreRouter({ verify, get, isPaid, config, now = () 
     if (Array.isArray(keys)) {
       if (op === 'put' || !keys.length || keys.length > MAX_BATCH_KEYS) return res.status(400).json({ error: 'Unknown request.' });
       const parsed = keys.map(parseObjectKey);
-      // Only recordings batch: every segment of one recording shares a single decision.
-      if (parsed.some((p) => p?.area !== 'meetings') || new Set(parsed.map((p) => keyScope(p!))).size !== 1) return res.status(400).json({ error: 'Those file paths aren’t valid.' });
+      // Recordings and game package chunks batch: every item in a batch shares one scope.
+      const batchArea = parsed[0]?.area;
+      if ((batchArea !== 'meetings' && batchArea !== 'games') || parsed.some((p) => p?.area !== batchArea) || new Set(parsed.map((p) => keyScope(p!))).size !== 1) return res.status(400).json({ error: 'Those file paths aren’t valid.' });
       const denied = await decide(op, parsed[0]!, t.uid);
       if (denied) return res.status(403).json({ error: denied });
       const at = now();

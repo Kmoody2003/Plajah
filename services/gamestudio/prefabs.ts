@@ -96,7 +96,7 @@ export const RIFT_KIT: PrefabDef[] = [
     size: p => [n(p, 'r', 1.6) * 2, n(p, 'r', 1.6) * 1.6, n(p, 'r', 1.6) * 2] },
 ];
 
-export const KITS: Record<string, PrefabDef[]> = { 'rift-realm': RIFT_KIT };
+export const KITS: Record<string, PrefabDef[]> = { 'rift-realm': RIFT_KIT, 'rift-mp-arena': RIFT_KIT };
 export const prefabById = (id: string) => RIFT_KIT.find(p => p.id === id);
 
 export function defaultParams(def: PrefabDef): Record<string, ParamValue> {

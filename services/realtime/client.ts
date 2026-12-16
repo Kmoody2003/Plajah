@@ -8,8 +8,20 @@
 //   rt.setReady(true); rt.sendState({ x, z, yaw, lap, splineT, ... });   // 20 Hz
 //   rt.serverNow()  → align countdowns to the server's GO
 
+import { decodeBinaryFrame, encodeClientState } from './binaryCodec';
+
 export type RtPhase = 'idle' | 'queue' | 'connecting' | 'lobby' | 'countdown' | 'running' | 'finished' | 'closed';
-export interface RtPlayer { seat: number; uid: string; name: string; ready: boolean; connected: boolean }
+export type RtCoBuildRole = 'host' | 'builder' | 'player';
+export interface RtStudioOpEnvelope {
+  seq: number;
+  clientOpId?: string;
+  authorSeat: number;
+  authorUid: string;
+  authorName: string;
+  at: number;
+  op: unknown;
+}
+export interface RtPlayer { seat: number; uid: string; name: string; ready: boolean; connected: boolean; role?: RtCoBuildRole }
 export interface RtStanding { seat: number; uid: string; name: string; place: number; timeMs: number | null; dnf: boolean; progress: number; why?: string }
 export type RtState = Record<string, number | boolean | string> & { seat: number };
 
@@ -26,6 +38,10 @@ export type RtEvent =
   | { type: 'result'; standings: RtStanding[] }
   | { type: 'recorded'; ok: boolean }
   | { type: 'code'; code: string }
+  | { type: 'studioSnap'; seq: number; project: unknown; ops: RtStudioOpEnvelope[]; role: RtCoBuildRole }
+  | { type: 'studioOp'; entry: RtStudioOpEnvelope }
+  | { type: 'studioRole'; seat: number; role: RtCoBuildRole }
+  | { type: 'studioDenied'; reason: string }
   | { type: 'error'; message: string };
 
 export interface RealtimeClientOpts {
@@ -34,6 +50,8 @@ export interface RealtimeClientOpts {
   game: string;
   onEvent(e: RtEvent): void;
   WebSocketImpl?: typeof WebSocket;
+  /** Use packed binary ArrayBuffer framing on hot-path state/tick messages (default true; falls back to JSON). */
+  binary?: boolean;
 }
 
 export class RealtimeClient {
@@ -55,6 +73,7 @@ export class RealtimeClient {
   private retries = 0;
   private closedByUs = false;
   private queueAbort = false;
+  private binaryActive = false;
 
   constructor(private o: RealtimeClientOpts) {}
 
@@ -127,9 +146,18 @@ export class RealtimeClient {
   private open(ticket: string): void {
     const WS = this.o.WebSocketImpl ?? WebSocket;
     const ws = new WS(this.url);
+    try { (ws as any).binaryType = 'arraybuffer'; } catch { /* custom WS */ }
     this.ws = ws;
-    ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', ticket })); this.ping(); };
-    ws.onmessage = ev => { try { this.handle(JSON.parse(String(ev.data))); } catch { /* bad frame */ } };
+    const wantBinary = this.o.binary !== false;
+    ws.onopen = () => { ws.send(JSON.stringify({ t: 'hello', ticket, ...(wantBinary ? { bin: true } : {}) })); this.ping(); };
+    ws.onmessage = ev => {
+      if (typeof ev.data !== 'string') {
+        const frame = decodeBinaryFrame(ev.data);
+        if (frame?.kind === 'tick') this.o.onEvent({ type: 'states', states: frame.states });
+        return;
+      }
+      try { this.handle(JSON.parse(ev.data)); } catch { /* bad frame */ }
+    };
     ws.onclose = ev => {
       if (this.ws !== ws) return;
       this.ws = null;
@@ -153,6 +181,7 @@ export class RealtimeClient {
     switch (m.t) {
       case 'welcome':
         this.retries = 0;
+        this.binaryActive = m.bin === true && this.o.binary !== false;
         this.seat = m.seat; this.uid = m.uid; this.resume = m.resume || this.resume;
         this.players = m.players ?? [];
         if (m.meta) this.meta = m.meta;
@@ -162,6 +191,15 @@ export class RealtimeClient {
         this.o.onEvent({ type: 'lobby', players: this.players, min: m.min, meta: this.meta });
         if (m.goAt && m.phase === 'countdown') this.o.onEvent({ type: 'countdown', goAt: m.goAt });
         if (m.states?.length) this.o.onEvent({ type: 'states', states: m.states });
+        if (m.studio) {
+          this.o.onEvent({
+            type: 'studioSnap',
+            seq: Number(m.studio.seq) || 0,
+            project: m.studio.project ?? null,
+            ops: Array.isArray(m.studio.ops) ? m.studio.ops : [],
+            role: m.studio.role === 'host' || m.studio.role === 'builder' ? m.studio.role : 'player',
+          });
+        }
         if (m.result) { this.standings = m.result.standings; this.o.onEvent({ type: 'result', standings: this.standings }); }
         return;
       case 'pong': {
@@ -183,6 +221,24 @@ export class RealtimeClient {
       case 'finish': this.o.onEvent({ type: 'finish', seat: m.seat, place: m.place, timeMs: m.timeMs }); return;
       case 'result': this.standings = m.result?.standings ?? []; this.setPhase('finished'); this.o.onEvent({ type: 'result', standings: this.standings }); return;
       case 'recorded': this.o.onEvent({ type: 'recorded', ok: !!m.ok }); return;
+      case 'studioSnap':
+        this.o.onEvent({
+          type: 'studioSnap',
+          seq: Number(m.seq) || 0,
+          project: m.project ?? null,
+          ops: Array.isArray(m.ops) ? m.ops : [],
+          role: this.players.find(p => p.seat === this.seat)?.role ?? 'builder',
+        });
+        return;
+      case 'studioOp':
+        if (m.entry) this.o.onEvent({ type: 'studioOp', entry: m.entry });
+        return;
+      case 'studioRole':
+        this.o.onEvent({ type: 'studioRole', seat: Number(m.seat), role: m.role });
+        return;
+      case 'studioDenied':
+        this.o.onEvent({ type: 'studioDenied', reason: String(m.reason || 'Permission denied') });
+        return;
       case 'error': this.o.onEvent({ type: 'error', message: String(m.msg || m.code) }); return;
       case 'closed': if (this.phase !== 'finished') this.setPhase('closed'); return;
       default: return;
@@ -191,7 +247,16 @@ export class RealtimeClient {
 
   serverNow(): number { return Date.now() + this.offset; }
   setReady(ready: boolean): void { this.send({ t: 'ready', ready }); }
-  sendState(s: Record<string, number | boolean | string>): void { this.send({ t: 'state', s }); }
+  sendState(s: Record<string, number | boolean | string>): void {
+    if (this.binaryActive && this.ws && this.ws.readyState === 1) {
+      this.ws.send(encodeClientState(s));
+      return;
+    }
+    this.send({ t: 'state', s });
+  }
+  sendStudioInit(project: unknown): void { this.send({ t: 'studioInit', project }); }
+  sendStudioOp(op: unknown, clientOpId?: string): void { this.send({ t: 'studioOp', op, ...(clientOpId ? { clientOpId } : {}) }); }
+  setStudioRole(seat: number, role: 'builder' | 'player'): void { this.send({ t: 'studioRole', seat, role }); }
   nameOf(seat: number): string { return this.players.find(p => p.seat === seat)?.name ?? `Seat ${seat + 1}`; }
 
   leave(): void {

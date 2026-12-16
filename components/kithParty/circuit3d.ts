@@ -1142,6 +1142,15 @@ export function createCircuit3D(canvas:HTMLCanvasElement,initial:State) {
    initialized=true;
    canvas.dataset.drawCalls=String(renderer.info.render.calls);
   },
+  applyVibeLook(look:{exposure?:number;fogColor?:number;fogDensity?:number}){
+   if(typeof look.exposure==='number'&&Number.isFinite(look.exposure))renderer.toneMappingExposure=look.exposure;
+   if(look.fogColor!==undefined||look.fogDensity!==undefined){
+    const cur=scene.fog instanceof T.FogExp2?scene.fog:null;
+    const col=look.fogColor??(cur?cur.color.getHex():courseDef.fogColor);
+    const den=look.fogDensity??(cur?cur.density:courseDef.fogDensity);
+    scene.fog=new T.FogExp2(col,den);
+   }
+  },
   dispose(){
    disposed=true;
    mixers.forEach(m=>m.stopAllAction());

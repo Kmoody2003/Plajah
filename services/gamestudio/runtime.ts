@@ -2,7 +2,7 @@
 // starter projects. Phase 0 runtime: Rift Realm (the pilot, plan §7). As playkit grows, other games and
 // creator templates register here the same way.
 
-import { emptyLevel, GAME_PROJECT_KIND, GAME_PROJECT_VERSION, type GameLevel, type GameProject, type LevelDefaults, type Marker, type MarkerKind, type TemplateId } from './schema';
+import { emptyLevel, GAME_PROJECT_KIND, GAME_PROJECT_VERSION, type GameLevel, type GameProject, type LevelDefaults, type Marker, type MarkerKind, type TemplateId, type Vec3 } from './schema';
 import type { Op } from './ops';
 
 export interface RuntimeLevel { module: string; /** what the game's ?level= expects */ param: string; name: string }
@@ -48,6 +48,33 @@ export const RUNTIMES: Record<string, Runtime> = {
     devOrigin: 'http://localhost:4392',
     prodBase: '/games/lexicon/play/',
     studioPage: 'index.html',
+    playPage: 'index.html',
+  },
+  // Kith Kart — the public user-editable course template (services/gamestudio/userTemplates.ts).
+  'kith-circuit': {
+    id: 'kith-circuit',
+    name: 'Kith Kart',
+    template: 'racer',
+    levels: [
+      { module: 'kith-circuit.crestfall', param: 'crestfall', name: 'Crestfall Gardens' },
+    ],
+    devOrigin: 'http://localhost:3188',
+    prodBase: '/kith-party/',
+    studioPage: 'kith-party.html',
+    playPage: 'kith-party.html',
+  },
+  // Rift Realm Community Multiplayer Arena Forge — players vibe-build custom multiplayer maps together
+  // without ever touching Plajah's first-party Vesselbound / Rift Realm campaign or official arenas.
+  'rift-mp-arena': {
+    id: 'rift-mp-arena',
+    name: 'Rift Realm · Multiplayer Arena',
+    template: 'arena-shooter',
+    levels: [
+      { module: 'rift-realm.shrine', param: 'shrine', name: 'Community Arena' },
+    ],
+    devOrigin: 'http://localhost:4332',
+    prodBase: '/games/rift-realm/play/',
+    studioPage: 'studio.html',
     playPage: 'index.html',
   },
 };
@@ -102,6 +129,19 @@ export function takeOverOp(level: GameLevel, defaults: LevelDefaults | null | un
 export const STUDIO_SOURCE = 'plajah-studio';
 export const GAME_SOURCE = 'plajah-studio-game';
 
+/** Live multiplayer peer presence synced into the running game viewport during Vibe / Co-Build sessions. */
+export type CoBuildRole = 'host' | 'builder' | 'player';
+export interface PeerAvatarState {
+  seat: number;
+  uid: string;
+  name: string;
+  role: CoBuildRole;
+  pos: Vec3;
+  yaw: number;
+  cursorPos?: Vec3;
+  action?: string;
+}
+
 /** Ids are unique across a level's markers and instances, so one `id` field selects either. */
 export type StudioToGame =
   /** `names` maps `kind:id` (cast, item, level, zone) to the names the game shows, e.g. `cast:dracula` → Dracula. */
@@ -121,7 +161,11 @@ export type StudioToGame =
   /** Scatter brush: with a piece armed, dragging paints copies of it; `erase` rubs pieces out. null = place one at a time. */
   | { source: typeof STUDIO_SOURCE; type: 'brush'; brush: { radius: number; spacing: number; turn: boolean; sizeMin: number; sizeMax: number; erase?: boolean } | null }
   /** World: sculpt the ground by dragging (null stops sculpting). */
-  | { source: typeof STUDIO_SOURCE; type: 'sculpt'; brush: { tool: 'raise' | 'lower' | 'smooth' | 'flatten'; radius: number; strength: number } | null };
+  | { source: typeof STUDIO_SOURCE; type: 'sculpt'; brush: { tool: 'raise' | 'lower' | 'smooth' | 'flatten'; radius: number; strength: number } | null }
+  /** Wave 1 Vibe / Co-Build: hot-apply a single studio op into the running Play session with zero page reload. */
+  | { source: typeof STUDIO_SOURCE; type: 'applyLiveOp'; seq: number; op: Op; authorName?: string }
+  /** Wave 1 Co-Build: live peer avatar + builder cursor states synced from services/realtime. */
+  | { source: typeof STUDIO_SOURCE; type: 'peerStates'; peers: PeerAvatarState[] };
 
 export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'ready'; defaults: LevelDefaults }
@@ -150,11 +194,33 @@ export type GameToStudio =
   /** Play: a level rule fired (the rule player's play log). */
   | { source: typeof GAME_SOURCE; type: 'rule'; ruleId: string; sentence: string }
   /** Play: the level's rules ended it. `next` is the level a win goes on to. */
-  | { source: typeof GAME_SOURCE; type: 'levelEnd'; result: 'won' | 'lost'; next?: string };
+  | { source: typeof GAME_SOURCE; type: 'levelEnd'; result: 'won' | 'lost'; next?: string }
+  /** Wave 1 Vibe / Co-Build: live local player pose streamed up to Studio for multiplayer peer sync. */
+  | { source: typeof GAME_SOURCE; type: 'playerPose'; pos: Vec3; yaw: number; action?: string };
 
 export function isGameMessage(data: unknown): data is GameToStudio {
   return !!data && typeof data === 'object' && (data as any).source === GAME_SOURCE && typeof (data as any).type === 'string';
 }
 export function isStudioMessage(data: unknown): data is StudioToGame {
   return !!data && typeof data === 'object' && (data as any).source === STUDIO_SOURCE && typeof (data as any).type === 'string';
+}
+
+export interface LiveChannelHandlers {
+  onLiveOp?: (op: Op, seq: number, authorName?: string) => void;
+  onPeerStates?: (peers: PeerAvatarState[]) => void;
+}
+
+/**
+ * Subscribe a running Playkit game window to zero-reload Studio Vibe ops & multiplayer peer states.
+ * Safe no-op outside a Studio iframe; returns an unsubscribe cleanup function.
+ */
+export function attachStudioLiveChannel(handlers: LiveChannelHandlers): () => void {
+  if (typeof window === 'undefined' || window.parent === window) return () => {};
+  const onMessage = (e: MessageEvent) => {
+    if (e.source !== window.parent || !isStudioMessage(e.data)) return;
+    if (e.data.type === 'applyLiveOp') handlers.onLiveOp?.(e.data.op, e.data.seq, e.data.authorName);
+    else if (e.data.type === 'peerStates') handlers.onPeerStates?.(e.data.peers);
+  };
+  window.addEventListener('message', onMessage);
+  return () => window.removeEventListener('message', onMessage);
 }

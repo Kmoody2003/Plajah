@@ -11,8 +11,14 @@
 import type { RealtimeGameDef, RoomMeta } from './games';
 import type { PlayerState, Referee, Standing } from './referee';
 import type { TicketPayload } from './ticket';
+import { encodeServerTick } from './binaryCodec';
 
-export interface Peer { send(msg: unknown): void; close(code?: number, reason?: string): void }
+export interface Peer {
+  send(msg: unknown): void;
+  /** Optional packed binary transport for hot-path ticks (negotiated via hello { bin: true }). */
+  sendBinary?(buf: Uint8Array): void;
+  close(code?: number, reason?: string): void;
+}
 
 export type Phase = 'lobby' | 'countdown' | 'running' | 'finished' | 'closed';
 
@@ -25,11 +31,28 @@ export interface RoomResult {
   standings: Array<Standing & { uid: string; name: string }>;
 }
 
+export type CoBuildRole = 'host' | 'builder' | 'player';
+
+export interface StudioOpEnvelope {
+  seq: number;
+  clientOpId?: string;
+  authorSeat: number;
+  authorUid: string;
+  authorName: string;
+  at: number;
+  op: unknown;
+}
+
+const MAX_STUDIO_SNAPSHOT_BYTES = 400_000;
+const MAX_STUDIO_OP_BYTES = 64_000;
+const MAX_STUDIO_LOG_OPS = 500;
+
 interface Seat {
   seat: number; uid: string; name: string;
   peer: Peer | null; ready: boolean; leftAt: number;
   state: PlayerState | null; dirty: boolean; racing: boolean;
   winStart: number; winCount: number; floods: number;
+  role?: CoBuildRole;
 }
 
 export interface RoomOpts {
@@ -81,6 +104,10 @@ export class RelayRoom {
   private finishedAt = 0;
   private result: RoomResult | null = null;
   private readonly hz: number;
+  private hostUid = '';
+  private studioSeq = 0;
+  private studioBaseProject: unknown | null = null;
+  private studioOps: StudioOpEnvelope[] = [];
 
   constructor(private opts: RoomOpts) {
     this.id = opts.id; this.def = opts.def; this.meta = opts.meta;
@@ -94,7 +121,10 @@ export class RelayRoom {
 
   private roster() {
     return [...this.seats.values()].sort((a, b) => a.seat - b.seat)
-      .map(s => ({ seat: s.seat, uid: s.uid, name: s.name, ready: s.ready, connected: !!s.peer }));
+      .map(s => ({
+        seat: s.seat, uid: s.uid, name: s.name, ready: s.ready, connected: !!s.peer,
+        ...(this.def.coBuild && s.role ? { role: s.role } : {}),
+      }));
   }
   private broadcast(msg: unknown, except?: number): void {
     for (const s of this.seats.values()) if (s.peer && s.seat !== except) s.peer.send(msg);
@@ -115,7 +145,18 @@ export class RelayRoom {
       if (this.phase !== 'lobby' && !canDropIn) return { ok: false, code: 'started', msg: 'This race already started' };
       if (this.seats.size >= this.def.maxPlayers || t.seat >= this.def.maxPlayers) return { ok: false, code: 'full', msg: 'This room is full' };
       const liveNow = !!this.def.dropIn && this.phase === 'running';
-      s = { seat: t.seat, uid: t.uid, name: t.name.slice(0, 40) || 'Player', peer: null, ready: !!this.def.dropIn, leftAt: 0, state: null, dirty: false, racing: liveNow, winStart: now, winCount: 0, floods: 0 };
+      let role: CoBuildRole | undefined;
+      if (this.def.coBuild) {
+        if (!this.hostUid || t.seat === 0) {
+          this.hostUid = t.uid;
+          role = 'host';
+        } else if (t.uid === this.hostUid) {
+          role = 'host';
+        } else {
+          role = this.meta?.defaultRole === 'player' ? 'player' : 'builder';
+        }
+      }
+      s = { seat: t.seat, uid: t.uid, name: t.name.slice(0, 40) || 'Player', peer: null, ready: !!this.def.dropIn, leftAt: 0, state: null, dirty: false, racing: liveNow, winStart: now, winCount: 0, floods: 0, role };
       this.seats.set(t.seat, s);
       if (liveNow) this.referee.start([s.seat], now);
     }
@@ -132,8 +173,10 @@ export class RelayRoom {
     }
     peer.send({
       t: 'welcome', room: this.id, game: this.def.id, seat: s.seat, uid: s.uid, phase: this.phase, tickHz: this.hz, serverNow: now,
+      bin: !!peer.sendBinary,
       goAt: this.goAt || undefined, players: this.roster(), min: this.opts.min,
       ...(this.meta ? { meta: this.meta } : {}),
+      ...(this.def.coBuild ? { studio: { seq: this.studioSeq, project: this.studioBaseProject, ops: this.studioOps, role: s.role ?? 'player' } } : {}),
       resume: this.opts.resume?.(t), states: this.snapshot(s.seat), result: this.result ?? undefined,
     });
     this.lobbyUpdate();
@@ -174,6 +217,68 @@ export class RelayRoom {
         if (!st) return;
         s.state = st; s.dirty = true;
         if (this.phase === 'running' && s.racing) this.referee.onState(seat, st, now);
+        return;
+      }
+      case 'studioInit': {
+        if (!this.def.coBuild || this.phase === 'closed') return;
+        if (s.role !== 'host') {
+          peer.send({ t: 'studioDenied', reason: 'Only the room host can initialize or reset the live world snapshot.' });
+          return;
+        }
+        if (!msg.project || typeof msg.project !== 'object') return;
+        const size = JSON.stringify(msg.project).length;
+        if (size > MAX_STUDIO_SNAPSHOT_BYTES) {
+          peer.send({ t: 'studioDenied', reason: `Project snapshot exceeds ${Math.round(MAX_STUDIO_SNAPSHOT_BYTES / 1000)} KB limit.` });
+          return;
+        }
+        this.studioSeq++;
+        this.studioBaseProject = msg.project;
+        this.studioOps = [];
+        this.broadcast({ t: 'studioSnap', seq: this.studioSeq, project: this.studioBaseProject, ops: [], bySeat: s.seat, byName: s.name }, s.seat);
+        return;
+      }
+      case 'studioOp': {
+        if (!this.def.coBuild || this.phase === 'closed') return;
+        if (s.role !== 'host' && s.role !== 'builder') {
+          peer.send({ t: 'studioDenied', reason: 'Only hosts and co-builders can edit this world.' });
+          return;
+        }
+        if (!msg.op || typeof msg.op !== 'object' || typeof msg.op.op !== 'string') return;
+        const size = JSON.stringify(msg.op).length;
+        if (size > MAX_STUDIO_OP_BYTES) {
+          peer.send({ t: 'studioDenied', reason: 'Edit payload is too large for live sync.' });
+          return;
+        }
+        const entry: StudioOpEnvelope = {
+          seq: ++this.studioSeq,
+          ...(typeof msg.clientOpId === 'string' && msg.clientOpId.length <= 64 ? { clientOpId: msg.clientOpId } : {}),
+          authorSeat: s.seat,
+          authorUid: s.uid,
+          authorName: s.name,
+          at: now,
+          op: msg.op,
+        };
+        this.studioOps.push(entry);
+        if (this.studioOps.length > MAX_STUDIO_LOG_OPS) {
+          this.studioOps.splice(0, this.studioOps.length - MAX_STUDIO_LOG_OPS);
+        }
+        this.broadcast({ t: 'studioOp', entry });
+        return;
+      }
+      case 'studioRole': {
+        if (!this.def.coBuild || this.phase === 'closed') return;
+        if (s.role !== 'host') {
+          peer.send({ t: 'studioDenied', reason: 'Only the room host can change builder permissions.' });
+          return;
+        }
+        const targetSeat = Number(msg.seat);
+        const nextRole = msg.role === 'builder' ? 'builder' : msg.role === 'player' ? 'player' : null;
+        if (!nextRole || targetSeat === s.seat) return;
+        const target = this.seats.get(targetSeat);
+        if (!target) return;
+        target.role = nextRole;
+        this.broadcast({ t: 'studioRole', seat: target.seat, role: nextRole });
+        this.lobbyUpdate();
         return;
       }
       case 'leave': this.leave(seat, peer, true); peer.close(1000, 'left'); return;
@@ -245,7 +350,11 @@ export class RelayRoom {
     for (const s of this.seats.values()) {
       if (!s.peer) continue;
       const states = this.snapshot(s.seat, !full);
-      if (states.length) { s.peer.send({ t: 'tick', n: this.tickN, at: now, s: states }); any = true; }
+      if (states.length) {
+        if (s.peer.sendBinary) s.peer.sendBinary(encodeServerTick(this.tickN, now, states));
+        else s.peer.send({ t: 'tick', n: this.tickN, at: now, s: states });
+        any = true;
+      }
     }
     if (any || full) for (const s of this.seats.values()) s.dirty = false;
   }

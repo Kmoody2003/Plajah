@@ -6,8 +6,15 @@
 // Saves on this device at once and to the creative cloud (kind "game", with version history) when signed in.
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeftRight, Copy, Cpu, Crosshair, Spline, Maximize2, MapPin, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { ArrowLeftRight, Copy, Cpu, Crosshair, Globe2, Spline, Maximize2, MapPin, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { applyOp, describeOp, History, markerLabel, OpError, type Op } from '../../services/gamestudio/ops';
+import { AriaVibeDirector, type VibeTurnResult } from '../../services/gamestudio/ariaVibeDirector';
+import { createDesktopLlmVibeAdapter } from '../../services/gamestudio/desktopLlmVibeAdapter';
+import { StudioCoBuildClient, type CoBuildSnapshot } from '../../services/gamestudio/coBuildClient';
+import { fetchCommunityMap } from '../../services/gamestudio/communityMapsClient';
+import { VibeVoiceBridge } from '../../services/gamestudio/vibeVoiceBridge';
+import { CommunityMapsDrawer } from './CommunityMapsDrawer';
+import { VibeModeOverlay } from './VibeModeOverlay';
 import { effectiveLook, effectiveMarkers, effectiveZones, ownsKind, type GameLevel, type GameProject, type Instance, type LevelDefaults, type Marker, type MarkerKind, type ParamValue, type Vec3, type Zone } from '../../services/gamestudio/schema';
 import { validateProject } from '../../services/gamestudio/validate';
 import { isGameMessage, newProjectFor, RUNTIMES, withRuntimeLevels, runtimeLevel, runtimeUrl, STUDIO_SOURCE, takeOverOp, type StudioToGame } from '../../services/gamestudio/runtime';
@@ -43,7 +50,7 @@ const studioToken = async (): Promise<string | null> => { try { return (await (a
 const CreativeSyncPill = React.lazy(() => import('../creative/CreativeCloudPanels').then(m => ({ default: m.CreativeSyncPill })));
 const CreativeVersionHistory = React.lazy(() => import('../creative/CreativeCloudPanels').then(m => ({ default: m.CreativeVersionHistory })));
 
-type Level = 'simple' | 'pro';
+type Level = 'vibe' | 'simple' | 'pro';
 export interface GameStudioRoomProps {
   level?: Level;
   onLevel?: (l: Level) => void;
@@ -71,8 +78,10 @@ type Send = (msg: StudioToGame extends infer M ? (M extends StudioToGame ? Omit<
 /** Games a new project can start from: an empty project on a runtime, or a full starter project (first-party games, dogfood rule). */
 /** `firstParty` starters stay locked to first-party development (admins only); users get only the Kith Kart template. */
 const STARTERS: { id: string; name: string; firstParty?: boolean; make: () => GameProject }[] = [
-  { id: 'rift-realm', name: 'Vesselbound (arena shooter)', firstParty: true, make: () => newProjectFor('rift-realm') },
-  { id: 'lexicon', name: 'Lexicon: The Unwriting (adventure)', firstParty: true, make: () => ({ ...lexiconProject(), id: `game_${Date.now().toString(36)}` }) },
+  { id: 'rift-mp-arena', name: 'Rift Realm · Multiplayer Arena (player-created)', make: () => newProjectFor('rift-mp-arena', 'My Rift Multiplayer Arena') },
+  { id: 'kith-circuit', name: 'Kith Kart (creator course)', make: () => newProjectFor('kith-circuit', 'My Kith Kart course') },
+  { id: 'rift-realm', name: 'Vesselbound (first-party arena shooter)', firstParty: true, make: () => newProjectFor('rift-realm') },
+  { id: 'lexicon', name: 'Lexicon: The Unwriting (first-party adventure)', firstParty: true, make: () => ({ ...lexiconProject(), id: `game_${Date.now().toString(36)}` }) },
 ];
 
 function loadLast(): GameProject | null {
@@ -94,7 +103,19 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const history = useMemo(() => new History(withRuntimeLevels(initialProject ?? loadLast() ?? newProjectFor('rift-realm'))), [initialProject]);
   const project = useHistory(history);
   const [levelId, setLevelId] = useState(project.startLevel);
-  const [mode, setMode] = useState<'edit' | 'play'>('edit');
+  const [vibeMode, setVibeMode] = useState(level === 'vibe');
+  const [mode, setMode] = useState<'edit' | 'play'>(level === 'vibe' ? 'play' : 'edit');
+  const vibeDirector = useMemo(() => new AriaVibeDirector({ privateLlm: createDesktopLlmVibeAdapter() }), []);
+  const [vibeBusy, setVibeBusy] = useState(false);
+  const [vibeLast, setVibeLast] = useState<VibeTurnResult | null>(null);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const voiceRef = useRef<VibeVoiceBridge | null>(null);
+  const lastPlayerPosRef = useRef<Vec3>([0, 0, 0]);
+  const liveSeqRef = useRef(0);
+  const coBuildRef = useRef<StudioCoBuildClient | null>(null);
+  const [coBuild, setCoBuild] = useState<CoBuildSnapshot>({
+    connected: false, connecting: false, matchId: '', code: '', role: 'host', seat: -1, seq: 0, players: [], voiceRoomId: '', lastError: null,
+  });
   // "Play from here": a start picked in the World view (Studio-only; the project's spawns don't change)
   const [playFrom, setPlayFrom] = useState<PlayFrom | null>(null);
   const [pickingStart, setPickingStart] = useState(false);
@@ -105,6 +126,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [showJobs, setShowJobs] = useState(false);
   const [jobsRunning, setJobsRunning] = useState(0);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [showMaps, setShowMaps] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
@@ -177,10 +199,103 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   useEffect(() => { send({ type: 'sculpt', brush: mode === 'edit' ? sculptBrush : null }); }, [sculptBrush, mode, send]);
   const pickSculpt = (t: SculptTool) => { setRoom('world'); setPickingStart(false); setArmed(null); setPlaceMode('one'); setPathTool(null); setSculptTool(x => x === t ? null : t); };
 
-  const apply = useCallback((op: Op) => {
-    try { history.apply(op); setNotice(null); return true; }
-    catch (e) { setNotice(e instanceof OpError ? e.message : String(e)); return false; }
-  }, [history]);
+  const apply = useCallback((op: Op, opts?: { remote?: boolean }) => {
+    try {
+      history.apply(op);
+      setNotice(null);
+      liveSeqRef.current += 1;
+      send({ type: 'applyLiveOp', seq: liveSeqRef.current, op });
+      if (!opts?.remote) coBuildRef.current?.broadcastOp(op);
+      return true;
+    } catch (e) { setNotice(e instanceof OpError ? e.message : String(e)); return false; }
+  }, [history, send]);
+
+  // Live multiplayer co-build client (services/realtime 'studio-vibe')
+  useEffect(() => {
+    const client = new StudioCoBuildClient(
+      { apiBase: '', getToken: studioToken },
+      {
+        onStateChange: setCoBuild,
+        onNotice: (msg) => setNotice(msg),
+        onPeerStates: (peers) => send({ type: 'peerStates', peers }),
+        onSnapshot: (snapProject, ops) => {
+          let cur = snapProject;
+          for (const entry of ops) {
+            try { cur = applyOp(cur, entry.op as Op).project; } catch { /* skip stale */ }
+          }
+          history.reset(cur);
+          setLevelId(cur.startLevel);
+          setNotice(`Synced live world "${cur.name}"`);
+        },
+        onRemoteOp: (op, entry) => {
+          try {
+            history.apply(op);
+            liveSeqRef.current = Math.max(liveSeqRef.current + 1, entry.seq);
+            send({ type: 'applyLiveOp', seq: entry.seq, op, authorName: entry.authorName });
+          } catch { /* ignore conflicting op */ }
+        },
+      },
+    );
+    coBuildRef.current = client;
+    // Auto-join if opened with ?vibeCode=XXXXXX, or auto-load a shared community map via ?mapId=...
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('vibeCode');
+      const mapId = params.get('mapId');
+      if (code) {
+        setVibeMode(true);
+        setMode('play');
+        void client.joinByCode(code).catch((e: any) => setNotice(String(e?.message || e)));
+      } else if (mapId) {
+        setVibeMode(true);
+        setMode('play');
+        void fetchCommunityMap(mapId, studioToken)
+          .then((full) => {
+            if (full.project && validateProject(full.project).ok) {
+              history.reset(full.project);
+              setLevelId(full.project.startLevel);
+              setNotice(`Loaded community map "${full.title}" by ${full.ownerName}`);
+            }
+          })
+          .catch((e: any) => setNotice(String(e?.message || e)));
+      }
+    } catch { /* non-browser */ }
+    return () => {
+      client.disconnect();
+      coBuildRef.current = null;
+      void voiceRef.current?.leave();
+    };
+  }, [history, send]);
+
+  useEffect(() => {
+    voiceRef.current = new VibeVoiceBridge({
+      apiBase: '',
+      getToken: studioToken,
+      onStateChange: (vs) => {
+        setVoiceActive(vs.connected);
+        if (vs.error) setNotice(vs.error);
+      },
+    });
+    return () => { void voiceRef.current?.leave(); voiceRef.current = null; };
+  }, []);
+
+  const runVibePrompt = useCallback(async (promptText: string) => {
+    setVibeBusy(true);
+    try {
+      const res = await vibeDirector.direct({
+        prompt: promptText,
+        project: history.project,
+        levelId: lvl.id,
+        anchorPos: lastPlayerPosRef.current,
+        targetTier: 'medium',
+      });
+      setVibeLast(res);
+      if (res.ok && res.op) apply(res.op);
+      else if (res.errors?.length) setNotice(res.summary);
+    } finally {
+      setVibeBusy(false);
+    }
+  }, [apply, history, lvl.id, vibeDirector]);
 
   /** Edit a marker; the first edit to a marker the level placed takes its whole kind over (one undo step). */
   const editMarker = useCallback((m: Marker, patch: Partial<Marker>) => {
@@ -314,6 +429,10 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       } else if (msg.type === 'stats') setStats({ frameMs: msg.frameMs, draws: msg.draws, triangles: msg.triangles });
       else if (msg.type === 'rule') setPlayLog(l => [...l.slice(-5), msg.sentence]);
       else if (msg.type === 'levelEnd') setPlayEnd({ result: msg.result, next: msg.next });
+      else if (msg.type === 'playerPose') {
+        lastPlayerPosRef.current = msg.pos;
+        coBuildRef.current?.sendAvatarState(msg.pos, msg.yaw, msg.action);
+      }
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
@@ -406,11 +525,13 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       <IconBtn label="Undo (Ctrl+Z)" disabled={!history.canUndo} onClick={() => history.undo()} testid="gs-undo"><Undo2 size={15}/></IconBtn>
       <IconBtn label="Redo (Ctrl+Shift+Z)" disabled={!history.canRedo} onClick={() => history.redo()} testid="gs-redo"><Redo2 size={15}/></IconBtn>
       <div className="flex rounded-lg overflow-hidden ml-1" style={{ border: `1px solid ${C.line}` }}>
-        <button onClick={() => setMode('edit')} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'edit' ? 'rgba(255,255,255,.1)' : 'transparent' }} data-testid="gs-mode-edit"><Pencil size={13}/>Edit</button>
-        <button onClick={() => { setPlayFrom(null); setPickingStart(false); setMode('play'); setRoom('world'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: mode === 'play' && !playFrom ? 'rgba(74,222,128,.18)' : 'transparent' }} title="Play from the level's start (P)" data-testid="gs-mode-play"><Play size={13}/>Play</button>
-        <button onClick={startPlayFromHere} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: pickingStart ? 'rgba(56,189,248,.2)' : mode === 'play' && playFrom ? 'rgba(74,222,128,.18)' : 'transparent', borderLeft: `1px solid ${C.line}` }} title="Play from here: click a spot in the view (Shift+P)" data-testid="gs-play-from-here"><MapPin size={13}/>From here</button>
+        <button onClick={() => { setVibeMode(true); setRoom('world'); setMode('play'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: vibeMode ? 'rgba(56,189,248,.22)' : 'transparent', color: vibeMode ? '#e0f2fe' : undefined }} title="Live Vibe Mode: prompt Aria & invite friends while playing" data-testid="gs-mode-vibe"><Sparkles size={13}/>Vibe</button>
+        <button onClick={() => { setVibeMode(false); setMode('edit'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: !vibeMode && mode === 'edit' ? 'rgba(255,255,255,.1)' : 'transparent', borderLeft: `1px solid ${C.line}` }} data-testid="gs-mode-edit"><Pencil size={13}/>Edit</button>
+        <button onClick={() => { setVibeMode(false); setPlayFrom(null); setPickingStart(false); setMode('play'); setRoom('world'); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: !vibeMode && mode === 'play' && !playFrom ? 'rgba(74,222,128,.18)' : 'transparent', borderLeft: `1px solid ${C.line}` }} title="Play from the level's start (P)" data-testid="gs-mode-play"><Play size={13}/>Play</button>
+        <button onClick={() => { setVibeMode(false); startPlayFromHere(); }} className="h-8 px-3 flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ background: pickingStart ? 'rgba(56,189,248,.2)' : !vibeMode && mode === 'play' && playFrom ? 'rgba(74,222,128,.18)' : 'transparent', borderLeft: `1px solid ${C.line}` }} title="Play from here: click a spot in the view (Shift+P)" data-testid="gs-play-from-here"><MapPin size={13}/>From here</button>
       </div>
       {cloud && <IconBtn label="Versions" onClick={() => setShowVersions(v => !v)} testid="gs-versions"><HistoryIcon size={15}/></IconBtn>}
+      <button onClick={() => { setShowMaps(v => !v); setShowJobs(false); setShowLibrary(false); }} aria-pressed={showMaps} title="Publish or browse player-created multiplayer maps" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showMaps ? C.accent : C.line}`, background: showMaps ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-maps-toggle"><Globe2 size={14}/>Maps</button>
       {admin && <button onClick={() => { setShowJobs(v => !v); setShowLibrary(false); }} aria-pressed={showJobs} title="Studio jobs: Character Forge, rigging, cut-outs" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showJobs ? C.accent : C.line}`, background: showJobs ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-jobs-toggle"><Cpu size={14}/>Jobs{jobsRunning > 0 && <span className="text-[10px] font-black px-1.5 rounded-full" style={{ background: C.accent, color: '#04121a' }}>{jobsRunning}</span>}</button>}
       {admin && <button onClick={() => { setShowLibrary(v => !v); setShowJobs(false); }} aria-pressed={showLibrary} title="Library: characters, props, motions and materials" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showLibrary ? C.accent : C.line}`, background: showLibrary ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-library-toggle"><LibraryIcon size={14}/>Library</button>}
       {pro && <>
@@ -550,6 +671,50 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
           </div>
         </div>}
         {stats && mode === 'edit' && pro && <div className="absolute right-2 top-2 px-2 py-1 rounded-md text-[11px] tabular-nums" style={{ background: 'rgba(10,9,16,.8)', border: `1px solid ${C.line}`, color: C.dim }} data-testid="gs-stats">{stats.frameMs.toFixed(1)} ms · {stats.draws} draws · {(stats.triangles / 1000).toFixed(0)}k tris</div>}
+        {vibeMode && (
+          <VibeModeOverlay
+            busy={vibeBusy}
+            canUndo={history.canUndo}
+            lastResult={vibeLast}
+            coBuild={coBuild}
+            voiceActive={voiceActive}
+            onPrompt={runVibePrompt}
+            onUndo={() => history.undo()}
+            onHostRoom={async () => {
+              try {
+                const { code } = await coBuildRef.current!.hostRoom(history.project);
+                setNotice(`Live Co-Build room ready · Code ${code}`);
+              } catch (e: any) {
+                setNotice(String(e?.message || e));
+              }
+            }}
+            onJoinCode={async (code) => {
+              try {
+                await coBuildRef.current!.joinByCode(code);
+              } catch (e: any) {
+                setNotice(String(e?.message || e));
+              }
+            }}
+            onLeaveRoom={() => {
+              coBuildRef.current?.disconnect();
+              void voiceRef.current?.leave();
+              setVoiceActive(false);
+            }}
+            onSetPeerRole={(seat, role) => coBuildRef.current?.setPeerRole(seat, role)}
+            onToggleVoice={() => {
+              if (voiceActive) {
+                void voiceRef.current?.leave();
+              } else if (coBuild.matchId) {
+                void voiceRef.current?.join(coBuild.matchId).then(r => {
+                  if (r.ok) setNotice('Plajah Game Voice connected for this co-build room.');
+                });
+              }
+            }}
+            onOpenRoom={(r) => { setVibeMode(false); setRoom(r); }}
+            onOpenMaps={() => setShowMaps(true)}
+            onExitVibe={() => { setVibeMode(false); setMode('edit'); }}
+          />
+        )}
         {notice && <div className="absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-2 rounded-lg text-[12.5px]" style={{ background: 'rgba(40,10,10,.92)', border: '1px solid #ef4444' }} role="alert">{notice}</div>}
       </main>
 
@@ -599,13 +764,45 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
     {room === 'story' && <div className="flex-1 min-h-0 overflow-auto" data-testid="gs-room-story-pane">
       <div className="max-w-[760px] mx-auto py-4"><StoryPanel project={project} apply={apply} onOpenLevel={id => { openLevel(id); setRoom('world'); }}/></div>
     </div>}
-    {room === 'characters' && admin ? <CharactersRoom getToken={studioToken} level={level}/>
-      : room === 'props' && admin ? <PropsRoom getToken={studioToken} level={level}/>
-      : room === 'motion' && admin ? <MotionRoom getToken={studioToken} level={level}/>
-      : room === 'logic' ? <LogicRoom project={project} level={lvl} apply={apply} uiLevel={level}/>
-      : room !== 'world' && room !== 'story' && <StudioRoomDoor id={room} level={level} onGo={setRoom}/>}
+    {room === 'characters' && admin ? <CharactersRoom getToken={studioToken} level={level === 'pro' ? 'pro' : 'simple'}/>
+      : room === 'props' && admin ? <PropsRoom getToken={studioToken} level={level === 'pro' ? 'pro' : 'simple'}/>
+      : room === 'motion' && admin ? <MotionRoom getToken={studioToken} level={level === 'pro' ? 'pro' : 'simple'}/>
+      : room === 'logic' ? <LogicRoom project={project} level={lvl} apply={apply} uiLevel={level === 'pro' ? 'pro' : 'simple'}/>
+      : room !== 'world' && room !== 'story' && <StudioRoomDoor id={room} level={level === 'pro' ? 'pro' : 'simple'} onGo={setRoom}/>}
     {admin && showJobs && <JobsDrawer getToken={studioToken} onClose={() => setShowJobs(false)} onCount={setJobsRunning}/>}
     {admin && showLibrary && <LibraryDrawer getToken={studioToken} onClose={() => setShowLibrary(false)}/>}
+    {showMaps && (
+      <CommunityMapsDrawer
+        project={project}
+        getToken={studioToken}
+        onClose={() => setShowMaps(false)}
+        onStartCreatorArena={() => {
+          const p = newProjectFor('rift-mp-arena', 'My Rift Multiplayer Arena');
+          history.reset(p);
+          setLevelId(p.startLevel);
+          setSelected(null);
+          setRoom('world');
+          setVibeMode(true);
+          setMode('play');
+          setShowMaps(false);
+          setNotice('Started a new player-created Rift Realm Multiplayer Arena.');
+        }}
+        onLoadProject={(loaded, opts) => {
+          history.reset(loaded);
+          setLevelId(loaded.startLevel);
+          setSelected(null);
+          setRoom('world');
+          setVibeMode(true);
+          setMode('play');
+          setNotice(opts?.label ? `Loaded "${opts.label}"` : `Loaded "${loaded.name}"`);
+          if (opts?.hostRoom && coBuildRef.current) {
+            void coBuildRef.current.hostRoom(loaded).then(({ code }) => {
+              setNotice(`Hosting "${loaded.name}" · Invite code ${code}`);
+            }).catch((e: any) => setNotice(String(e?.message || e)));
+          }
+        }}
+      />
+    )}
   </div>;
 }
 

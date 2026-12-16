@@ -6,7 +6,21 @@
 import { useEffect, useState } from 'react';
 import { OWNER_EMAILS } from '../roleLens';
 
-export type StudioAccess = 'checking' | 'admin' | 'coming-soon';
+export type StudioAccess = 'checking' | 'admin' | 'beta' | 'coming-soon';
+export type StudioBetaMode = 'admin' | 'plus' | 'all';
+
+/** Pure server policy: defaults strictly to 'admin' until GAMESTUDIO_BETA_MODE is set to 'plus' or 'all'. */
+export function studioBetaModeFromEnv(env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {}): StudioBetaMode {
+  const raw = (env.GAMESTUDIO_BETA_MODE ?? '').trim().toLowerCase();
+  if (raw === 'plus' || raw === 'all') return raw;
+  return 'admin';
+}
+
+export function resolveStudioBetaAccess(opts: { isAdmin: boolean; isPaid: boolean; betaMode: StudioBetaMode }): { admin: boolean; beta: boolean; mode: StudioBetaMode } {
+  if (opts.isAdmin) return { admin: true, beta: true, mode: opts.betaMode };
+  const beta = opts.betaMode === 'all' || (opts.betaMode === 'plus' && opts.isPaid);
+  return { admin: false, beta, mode: opts.betaMode };
+}
 
 interface AuthLike { currentUser: { email?: string | null; getIdToken(): Promise<string> } | null; onAuthStateChanged?(fn: (u: any) => void): () => void }
 
@@ -24,7 +38,9 @@ export async function fetchStudioAccess(getToken: () => Promise<string | null>, 
     const r = await fetchImpl('/api/gamestudio/access', { headers: { Authorization: `Bearer ${token}` } });
     if (!r.ok) return 'coming-soon';
     const j = await r.json();
-    return j?.admin === true ? 'admin' : 'coming-soon';
+    if (j?.admin === true) return 'admin';
+    if (j?.beta === true) return 'beta';
+    return 'coming-soon';
   } catch { return 'coming-soon'; }
 }
 

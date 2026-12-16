@@ -14,32 +14,52 @@ import { validateProject } from './validate';
 import { isLibraryPrefab } from './libraryPieces';
 
 export interface UserTemplate {
-  /** Template id (also the catalog game the courses show up under). */
+  /** Template id (also the catalog game the courses/maps show up under). */
   id: string;
-  /** Catalog game id the published courses belong to (data/plajahGamesCatalog.ts). */
+  /** Catalog game id the published maps/courses belong to (data/plajahGamesCatalog.ts). */
   gameId: string;
   /** The Studio runtime that plays it (services/gamestudio/runtime.ts RUNTIMES). */
   runtime: string;
-  /** The one course module users may copy. Module ids look like "<runtime>.<course>". */
+  /** The base module users may copy. Module ids look like "<runtime>.<level>". */
   courseModule: string;
+  /** Human label used in publish validation messages. */
+  moduleLabel: string;
+  /** ID prefix for user-copied projects. */
+  idPrefix: string;
   name: string;
   copyName: string;
 }
 
 /**
- * The only user template. The runtime and course module are wired up in phase H (Kith courses as data); the course is
- * Crestfall Gardens, the course the catalog shows, until Kenne picks another.
+ * Kith Kart user template (Crestfall Gardens).
  */
 export const KITH_KART_TEMPLATE: UserTemplate = {
   id: 'kith-kart',
   gameId: 'kith-circuit',
   runtime: 'kith-circuit',
   courseModule: 'kith-circuit.crestfall',
+  moduleLabel: 'Kith Kart course',
+  idPrefix: 'kk',
   name: 'Kith Kart — practice course',
   copyName: 'My Kith Kart course',
 };
 
-export const USER_TEMPLATES: readonly UserTemplate[] = [KITH_KART_TEMPLATE];
+/**
+ * Rift Realm Community Multiplayer Arena template (player-created MP maps & Vibe co-build rooms).
+ * First-party Vesselbound / Rift Realm campaign & official maps (`runtime: 'rift-realm'`) stay locked to Plajah.
+ */
+export const RIFT_MP_ARENA_TEMPLATE: UserTemplate = {
+  id: 'rift-mp-arena',
+  gameId: 'rift-realm-mp',
+  runtime: 'rift-mp-arena',
+  courseModule: 'rift-realm.shrine',
+  moduleLabel: 'Rift Realm multiplayer arena',
+  idPrefix: 'rra',
+  name: 'Rift Realm — multiplayer arena forge',
+  copyName: 'My Rift Multiplayer Arena',
+};
+
+export const USER_TEMPLATES: readonly UserTemplate[] = [KITH_KART_TEMPLATE, RIFT_MP_ARENA_TEMPLATE];
 
 /** Biggest course a user may publish (the project JSON). Firestore docs cap at 1 MiB. */
 export const MAX_COURSE_BYTES = 400_000;
@@ -58,13 +78,13 @@ export const isFirstPartyProject = (p: Pick<GameProject, 'runtime'> | null | und
  */
 export function copyUserTemplate(template: GameProject, opts: { now?: number; rand?: () => string; name?: string } = {}): GameProject {
   const t = userTemplateFor(template.runtime?.game);
-  if (!t) throw new Error('Only the Kith Kart course can be copied. First-party games stay with Plajah.');
+  if (!t) throw new Error('Only creator map/course templates can be copied. First-party games stay with Plajah.');
   const level = template.levels.find(l => l.module?.id === t.courseModule);
-  if (!level) throw new Error(`The template has no ${t.courseModule} course.`);
+  if (!level) throw new Error(`The template has no ${t.courseModule} level.`);
   const now = opts.now ?? Date.now();
   const rand = opts.rand ?? (() => Math.random().toString(36).slice(2, 8));
   const copy: GameProject = JSON.parse(JSON.stringify(template));
-  copy.id = `kk_${now.toString(36)}_${rand()}`;
+  copy.id = `${t.idPrefix}_${now.toString(36)}_${rand()}`;
   copy.name = opts.name ?? t.copyName;
   copy.levels = [JSON.parse(JSON.stringify(level))];
   copy.startLevel = level.id;
@@ -86,13 +106,13 @@ export function checkPublishable(p: unknown): PublishCheck {
   if (!v.ok) return { ok: false, errors: v.errors.slice(0, 10).map(i => `${i.path || 'project'}: ${i.message}`) };
   const project = p as GameProject;
   const t = userTemplateFor(project.runtime.game);
-  if (!t) return { ok: false, errors: ['Only Kith Kart courses can be published. First-party games stay with Plajah.'] };
-  if (project.levels.length !== 1) errors.push('A course is one level.');
+  if (!t) return { ok: false, errors: ['Only Kith Kart courses and Rift Realm multiplayer arenas can be published. First-party games stay with Plajah.'] };
+  if (project.levels.length !== 1) errors.push('A published map or course is one level.');
   for (const l of project.levels) {
-    if (l.module.id !== t.courseModule) errors.push(`"${l.name}" is not built on the Kith Kart course.`);
+    if (l.module.id !== t.courseModule) errors.push(`"${l.name}" is not built on the ${t.moduleLabel}.`);
     if (l.instances.length > MAX_COURSE_PIECES) errors.push(`"${l.name}" has more than ${MAX_COURSE_PIECES} pieces.`);
     const lib = l.instances.filter((i: Instance) => isLibraryPrefab(i.prefab));
-    if (lib.length) errors.push(`"${l.name}" uses ${lib.length} Studio library piece(s); those are Plajah's working files. Use the Kith Kart pieces.`);
+    if (lib.length) errors.push(`"${l.name}" uses ${lib.length} Studio library piece(s); those are Plajah's working files. Use the template's pieces.`);
   }
   if (project.assets.length) errors.push('Courses cannot bring their own asset files yet.');
   const bytes = JSON.stringify(project).length;

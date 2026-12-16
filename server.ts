@@ -203,6 +203,8 @@ import { createStoryIntelRouter } from './routes/storyIntelSources';
 import { createGameStoryRouter } from './routes/gameStory';
 import { createActionCouncilRouter } from './routes/actionCouncil';
 import { createGameStudioJobsRouter, createGameStudioLibraryRouter, createGameStudioForgeRouter } from './routes/gamestudioJobs';
+import { createGameStudioVibeRouter } from './routes/gamestudioVibe';
+import { resolveStudioBetaAccess, studioBetaModeFromEnv } from './services/gamestudio/access';
 import { reelloOrgChannelsRouter } from './routes/reelloOrgChannels';
 import { createOrgMediaRouter } from './routes/orgMedia';
 import { authMethodsRouter } from './routes/authMethods';
@@ -11258,8 +11260,23 @@ audio{width:100%;margin-top:2px;accent-color:#ff8c00;height:34px;}
   // check answers anyone signed in, so the client can show "Coming soon" instead of an error; every other
   // Game Studio route needs a verified platform admin.
   app.get('/api/gamestudio/access', apiLimiter, authMiddleware, async (req: any, res) => {
-    res.json({ admin: await isPlatformAdminReq(req) });
+    const isAdmin = await isPlatformAdminReq(req);
+    const betaMode = studioBetaModeFromEnv();
+    let isPaid = false;
+    if (!isAdmin && betaMode === 'plus' && req.uid) {
+      const subs = await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: String(req.uid) }], 10).catch(() => []);
+      isPaid = subs.some((s: any) => s?.status === 'active' || s?.status === 'trialing');
+    }
+    res.json(resolveStudioBetaAccess({ isAdmin, isPaid, betaMode }));
   });
+  app.use('/api/gamestudio/vibe', apiLimiter, express.json({ limit: '512kb' }), createGameStudioVibeRouter({
+    auth: authMiddleware,
+    isAdmin: (req) => isPlatformAdminReq(req),
+    isPaid: async (uid) => {
+      const subs = await queryFirebase('plajahPlusSubscriptions', [{ field: 'subscriberId', value: uid }], 10).catch(() => []);
+      return subs.some((s: any) => s?.status === 'active' || s?.status === 'trialing');
+    },
+  }));
   // Studio jobs (Character Forge, rigging, cut-outs, KTX2) run on the machine with the GPU tools; see routes/gamestudioJobs.ts.
   app.use('/api/gamestudio/jobs', express.json({ limit: '32kb' }), authMiddleware, requireVerifiedAdmin, createGameStudioJobsRouter());
   app.use('/api/gamestudio/library', express.json({ limit: '60mb' }), authMiddleware, requireVerifiedAdmin, createGameStudioLibraryRouter());

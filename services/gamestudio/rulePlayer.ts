@@ -31,6 +31,12 @@ export interface RuleHost {
   slowMotion?(seconds: number): void;
   playActionBeat?(beat: string): void;
   recordStoryBeat?(beat: string): void;
+  /** Live Vibe-Mode rule hooks (Wave 1). */
+  setGravity?(gravity: number): void;
+  setTimeScale?(scale: number): void;
+  scalePlayer?(scale: number): void;
+  setWeather?(weather: string): void;
+  spawnPrefab?(prefab: string): void;
   /** A rule fired: its id and how it reads. */
   fired?(rule: Rule, sentence: string): void;
 }
@@ -189,6 +195,11 @@ export class RulePlayer {
         h.recordStoryBeat?.(beat);
         break;
       }
+      case 'setGravity': h.setGravity?.(Math.max(-50, Math.min(20, Number(a.gravity ?? -9.81)))); break;
+      case 'setTimeScale': h.setTimeScale?.(Math.max(0.05, Math.min(5, Number(a.scale ?? 1)))); break;
+      case 'scalePlayer': h.scalePlayer?.(Math.max(0.25, Math.min(5, Number(a.scale ?? 1)))); break;
+      case 'setWeather': h.setWeather?.(String(a.weather ?? 'clear')); break;
+      case 'spawnPrefab': h.spawnPrefab?.(String(a.prefab ?? '')); break;
       case 'winLevel': this.end('won'); h.setTimer(null); h.win(typeof a.next === 'string' ? a.next : undefined); break;
       case 'loseLevel': this.end('lost'); h.setTimer(null); h.lose(); break;
       case 'restartFromCheckpoint': h.restartFromCheckpoint(); break;

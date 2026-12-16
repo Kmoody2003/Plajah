@@ -14,6 +14,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { realtimeGame, type RealtimeGameDef, type RoomMeta } from './games';
 import { RelayRoom, type Peer, type RoomResult } from './room';
 import { verifyTicket, resumeTicket } from './ticket';
+import { decodeBinaryFrame } from './binaryCodec';
 
 export interface RealtimeServerOpts {
   port: number;
@@ -54,7 +55,8 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
     }
     res.writeHead(404); res.end();
   });
-  const wss = new WebSocketServer({ server: http, maxPayload: 8 * 1024 });
+  // 512 KB allows studio-vibe initial GameProject snapshots (<=400 KB); non-coBuild rooms enforce 8 KB below.
+  const wss = new WebSocketServer({ server: http, maxPayload: 512 * 1024 });
 
   function dropRoom(id: string): void {
     const t = timers.get(id); if (t) clearInterval(t);
@@ -94,9 +96,21 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
     const helloTimer = setTimeout(() => { if (!bound) peer.close(4000, 'no hello'); }, HELLO_TIMEOUT_MS);
 
     ws.on('message', (data, isBinary) => {
-      if (isBinary) return;
+      if (isBinary) {
+        if (!bound) return;
+        const rawBytes = Array.isArray(data) ? Buffer.concat(data) : data;
+        if (rawBytes instanceof Buffer && rawBytes.byteLength > 8 * 1024) return;
+        const decoded = decodeBinaryFrame(rawBytes);
+        if (decoded?.kind === 'state') {
+          bound.room.message(bound.seat, peer, { t: 'state', s: decoded.state });
+        }
+        return;
+      }
+      const raw = String(data);
+      if (bound && !bound.room.def.coBuild && raw.length > 8 * 1024) return;
+      if (!bound && raw.length > 8 * 1024) return;
       let msg: any;
-      try { msg = JSON.parse(String(data)); } catch { return; }
+      try { msg = JSON.parse(raw); } catch { return; }
       if (bound) { bound.room.message(bound.seat, peer, msg); return; }
       if (msg?.t !== 'hello') return;
       const check = verifyTicket(msg.ticket, o.ticketSecret, now());
@@ -104,6 +118,9 @@ export function startRealtimeServer(o: RealtimeServerOpts): Promise<RealtimeServ
       const t = check.ticket;
       const room = roomFor(t.room, t.game, t.min, t.rated, t.meta);
       if (!room) { peer.send({ t: 'error', code: 'game', msg: 'Unknown game' }); peer.close(4004, 'game'); return; }
+      if (msg.bin === true) {
+        peer.sendBinary = (buf) => { if (ws.readyState === WebSocket.OPEN) ws.send(buf, { binary: true }); };
+      }
       const joined = room.join(t, peer);
       if (joined.ok === false) { peer.send({ t: 'error', code: joined.code, msg: joined.msg }); peer.close(4009, joined.code); return; }
       clearTimeout(helloTimer);

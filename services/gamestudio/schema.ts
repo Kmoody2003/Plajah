@@ -81,14 +81,49 @@ export interface Instance {
   params?: Record<string, ParamValue>;
 }
 
+export type WeatherKind = 'clear' | 'rain' | 'snow' | 'storm' | 'neon-mist';
+export const WEATHER_KINDS: WeatherKind[] = ['clear', 'rain', 'snow', 'storm', 'neon-mist'];
+
 export interface Look {
   /** Tone-mapping exposure. */
   exposure?: number;
   /** Camera far plane in metres. */
   far?: number;
-  /** Named mood preset (plan §4 Look room). */
+  /** Named mood preset (plan §4 Look room / Playkit STAGE_VISUAL_PRESETS). */
   preset?: string;
+  /** Sky/atmosphere preset id. */
+  skyPreset?: string;
+  /** Live weather condition. */
+  weather?: WeatherKind;
+  /** Atmospheric fog density (0..1). */
+  fogDensity?: number;
+  /** Sun elevation in degrees (-90..90). */
+  sunElevation?: number;
+  /** Optional Chora/Pulse soundtrack vibe prompt. */
+  musicPrompt?: string;
 }
+
+/** Live level physics tuning (Wave 1 Vibe mode + Pro Look/World). */
+export interface LevelPhysics {
+  /** Vertical gravity in m/s² (Earth -9.81, lunar -1.62). */
+  gravity?: number;
+  /** Simulation time scale multiplier (0.05..5.0). */
+  timeScale?: number;
+  /** Player movement speed multiplier (0.1..10.0). */
+  playerSpeedMult?: number;
+  /** Player jump impulse multiplier (0.1..10.0). */
+  jumpMult?: number;
+  /** Surface bounce restitution factor (0..2.0). */
+  bounciness?: number;
+}
+
+export const DEFAULT_PHYSICS: Required<LevelPhysics> = {
+  gravity: -9.81,
+  timeScale: 1,
+  playerSpeedMult: 1,
+  jumpMult: 1,
+  bounciness: 0,
+};
 
 export type ParamValue = number | string | boolean | Vec3;
 
@@ -112,6 +147,8 @@ export interface GameLevel {
   zones: Zone[];
   instances: Instance[];
   look: Look;
+  /** Live physics tuning overrides (optional; omitted = game defaults). */
+  physics?: LevelPhysics;
   rules: Rule[];
   /** Trails, roads, rivers and tracks drawn in the World view (optional: older projects have none). */
   paths?: LevelPath[];
@@ -170,6 +207,7 @@ export interface LevelDefaults {
   markers: Marker[];
   zones: Zone[];
   look: Look;
+  physics?: LevelPhysics;
 }
 
 export function emptyLevel(id: string, name: string, moduleId: string): GameLevel {
@@ -195,3 +233,9 @@ export function effectiveZones(level: GameLevel, defaults?: LevelDefaults | null
 }
 
 export const effectiveLook = (level: GameLevel, defaults?: LevelDefaults | null): Look => ({ ...(defaults?.look ?? {}), ...level.look });
+
+export const effectivePhysics = (level: GameLevel, defaults?: LevelDefaults | null): Required<LevelPhysics> => ({
+  ...DEFAULT_PHYSICS,
+  ...(defaults?.physics ?? {}),
+  ...(level.physics ?? {}),
+});

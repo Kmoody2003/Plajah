@@ -54,6 +54,12 @@ export const ACTIONS: Record<string, VerbSpec> = {
   slowMotion: { id: 'slowMotion', says: 'enter slow motion for {seconds}', params: { seconds: 'seconds' } },
   playActionBeat: { id: 'playActionBeat', says: 'play action beat "{beat}"', params: { beat: 'text' } },
   recordStoryBeat: { id: 'recordStoryBeat', says: 'record story beat "{beat}"', params: { beat: 'text' } },
+  // Live Vibe-Mode actions (Wave 1)
+  setGravity: { id: 'setGravity', says: 'set gravity to {gravity} m/s²', params: { gravity: 'number' } },
+  setTimeScale: { id: 'setTimeScale', says: 'set speed to {scale}×', params: { scale: 'number' } },
+  scalePlayer: { id: 'scalePlayer', says: 'scale the player to {scale}×', params: { scale: 'number' } },
+  setWeather: { id: 'setWeather', says: 'change weather to {weather}', params: { weather: 'text' } },
+  spawnPrefab: { id: 'spawnPrefab', says: 'spawn {prefab}', params: { prefab: 'text' } },
 };
 
 const OP_WORD: Record<RuleCond['op'], string> = { '==': 'is', '!=': 'is not', '<': 'is under', '<=': 'is at most', '>': 'is over', '>=': 'is at least' };

@@ -4,7 +4,7 @@
 //
 // applyOp is pure: it returns a new project and the op that undoes it. Nothing here touches the DOM.
 
-import type { GameLevel, GameProject, Instance, LevelPath, Look, Marker, MarkerKind, PathKind, Rule, Zone } from './schema';
+import type { GameLevel, GameProject, Instance, LevelPath, LevelPhysics, Look, Marker, MarkerKind, PathKind, Rule, Zone } from './schema';
 import type { GameStory } from './story/schema';
 import { prefabById } from './prefabs';
 import { ruleSentence } from './rules';
@@ -16,6 +16,7 @@ export type Op =
   | { op: 'setStartLevel'; levelId: string }
   | { op: 'renameLevel'; levelId: string; name: string }
   | { op: 'setLook'; levelId: string; look: Look }
+  | { op: 'setPhysics'; levelId: string; physics: LevelPhysics }
   | { op: 'addMarker'; levelId: string; marker: Marker; index?: number }
   | { op: 'removeMarker'; levelId: string; markerId: string }
   | { op: 'updateMarker'; levelId: string; markerId: string; patch: Partial<Omit<Marker, 'id'>> }
@@ -104,6 +105,24 @@ export function applyOp(p: GameProject, o: Op): Applied {
         if (o.look[k] === undefined) delete look[k]; else (look as any)[k] = o.look[k];
       }
       return { project: withLevel(p, o.levelId, x => ({ ...x, look })), inverse: { op: 'setLook', levelId: o.levelId, look: before } };
+    }
+    case 'setPhysics': {
+      const [l] = levelOf(p, o.levelId);
+      const cur = l.physics ?? {};
+      const next: LevelPhysics = { ...cur };
+      const before: LevelPhysics = {};
+      for (const k of Object.keys(o.physics) as (keyof LevelPhysics)[]) {
+        (before as any)[k] = cur[k];
+        if (o.physics[k] === undefined) delete next[k]; else (next as any)[k] = o.physics[k];
+      }
+      return {
+        project: withLevel(p, o.levelId, x => {
+          const out = { ...x };
+          if (Object.keys(next).length) out.physics = next; else delete out.physics;
+          return out;
+        }),
+        inverse: { op: 'setPhysics', levelId: o.levelId, physics: before },
+      };
     }
     case 'addMarker': {
       const [l] = levelOf(p, o.levelId);
@@ -240,6 +259,10 @@ export function describeOp(p: GameProject, o: Op): string {
     case 'setLook': {
       const parts = Object.entries(o.look).map(([k, v]) => v === undefined ? `reset ${k}` : `${k} ${typeof v === 'number' ? fmt(v) : v}`);
       return `Set look${where}: ${parts.join(', ')}`;
+    }
+    case 'setPhysics': {
+      const parts = Object.entries(o.physics).map(([k, v]) => v === undefined ? `reset ${k}` : `${k} ${fmt(v as number)}`);
+      return `Set physics${where}: ${parts.join(', ')}`;
     }
     case 'addMarker': return `Placed ${o.marker.name ?? `a ${KIND_WORD[o.marker.kind][0]}`}${where} at ${o.marker.pos.map(fmt).join(', ')}`;
     case 'removeMarker': return `Removed ${markerName(lv, o.markerId)}${where}`;
@@ -379,6 +402,7 @@ function mergeKey(o: Op): string | null {
   if (o.op === 'putInstance') return `i:${o.levelId}:${o.instance.id}`;
   if (o.op === 'putZone') return `z:${o.levelId}:${o.zone.id}`;
   if (o.op === 'setLook') return `l:${o.levelId}:${Object.keys(o.look).sort().join(',')}`;
+  if (o.op === 'setPhysics') return `p:${o.levelId}:${Object.keys(o.physics).sort().join(',')}`;
   if (o.op === 'setStory' && o.story) return `story:${o.story.id}:${o.label ?? ''}`;
   return null;
 }

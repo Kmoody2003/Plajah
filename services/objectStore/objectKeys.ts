@@ -23,6 +23,10 @@ const ASSET_RE = /^a[0-9a-f]{32}$/;
 const COLLAB_FILE_RE = /^(proxy|master)\.(webm|ogg|wav|flac|mp3|m4a|json|bin)$/;
 const ROOM_RE = /^[\w-]{1,128}$/;
 const SEG_RE = /^seg_(\d{5})\.webm$/;
+const GAME_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const PLATFORM_RE = /^(win-x64|win-arm64|mac-arm64|linux-x64|android-arm64|ios-arm64|web)$/;
+const BUILD_RE = /^b?\d{1,10}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
 const MIME_RE = /^[\w.+-]{1,40}\/[\w.+-]{1,80}$/;
 
 export interface CollabKey {
@@ -44,10 +48,31 @@ export interface MeetingKey {
   seg: number;
 }
 
-export type ObjectKey = CollabKey | MeetingKey;
+/** Zero-egress HQ game package manifests and content-addressed chunks (docs/GAME_DELIVERY_ARCHITECTURE.md). */
+export interface GamePackageKey {
+  area: 'games';
+  gameId: string;
+  platform: string;
+  build: string;
+  kind: 'manifest' | 'chunk';
+  chunkHash?: string;
+}
+
+export type ObjectKey = CollabKey | MeetingKey | GamePackageKey;
 
 /** The thing whose access decides a key: one check covers a whole batch with the same scope. */
-export const keyScope = (k: ObjectKey) => (k.area === 'collab' ? `collab/${k.projectId}` : `meetings/${k.roomId}/${k.recId}`);
+export const keyScope = (k: ObjectKey) =>
+  k.area === 'collab' ? `collab/${k.projectId}`
+    : k.area === 'meetings' ? `meetings/${k.roomId}/${k.recId}`
+      : `games/${k.gameId}/${k.platform}/${k.build}`;
+
+export function gameManifestKey(gameId: string, platform: string, build: number | string): string {
+  return `games/${gameId}/${platform}/${build}/manifest.json`;
+}
+
+export function gameChunkKey(gameId: string, platform: string, build: number | string, sha256: string): string {
+  return `games/${gameId}/${platform}/${build}/chunks/${sha256}`;
+}
 
 export function meetingSegmentKey(plan: RecordingPlan, roomId: string, recId: string, seg: number): string {
   return `meetings/${plan}/${roomId}/${recId}/seg_${String(seg).padStart(5, '0')}.webm`;
@@ -71,6 +96,16 @@ export function parseObjectKey(key: unknown): ObjectKey | null {
     const m = SEG_RE.exec(file);
     if ((plan !== 'free' && plan !== 'plus') || !ROOM_RE.test(roomId) || !ROOM_RE.test(recId) || !m) return null;
     return { area: 'meetings', plan, roomId, recId, seg: Number(m[1]) };
+  }
+  if (parts[0] === 'games' && parts.length === 5 && parts[4] === 'manifest.json') {
+    const [, gameId, platform, build] = parts;
+    if (!GAME_ID_RE.test(gameId) || !PLATFORM_RE.test(platform) || !BUILD_RE.test(build)) return null;
+    return { area: 'games', gameId, platform, build, kind: 'manifest' };
+  }
+  if (parts[0] === 'games' && parts.length === 6 && parts[4] === 'chunks') {
+    const [, gameId, platform, build, , hash] = parts;
+    if (!GAME_ID_RE.test(gameId) || !PLATFORM_RE.test(platform) || !BUILD_RE.test(build) || !SHA256_RE.test(hash)) return null;
+    return { area: 'games', gameId, platform, build, kind: 'chunk', chunkHash: hash };
   }
   return null;
 }
@@ -111,4 +146,10 @@ export function meetingDecision(op: ObjectOp, k: MeetingKey, uid: string, a: Mee
   if (op === 'delete') return null;
   if (a.recording.mode !== 'CLOUD' || a.recording.status !== 'RECORDING') return 'This recording isn’t uploading to the cloud.';
   return k.plan === 'free' || a.paid ? null : 'A year of cloud storage comes with Plajah Plus.';
+}
+
+/** null when allowed, else the reason. Any signed-in user may fetch game packages; only staff publish/delete. */
+export function gamePackageDecision(op: ObjectOp, _k: GamePackageKey, isStaff: boolean): string | null {
+  if (op === 'get') return null;
+  return isStaff ? null : 'Only Plajah staff can publish or remove native game packages.';
 }

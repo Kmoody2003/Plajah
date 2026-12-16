@@ -107,12 +107,12 @@ export interface PrefabBudgetReport {
 }
 
 const MAX_LOD0_TRIS: Record<AssetPipelineKind, Record<QualityTier, number>> = {
-  organic: { low: 14_000, medium: 28_000, high: 55_000, ultra: 95_000 },
-  vegetation: { low: 4_500, medium: 10_000, high: 22_000, ultra: 45_000 },
-  architecture: { low: 18_000, medium: 40_000, high: 90_000, ultra: 180_000 },
-  'hard-surface': { low: 10_000, medium: 24_000, high: 50_000, ultra: 100_000 },
-  '2d-sprite': { low: 64, medium: 128, high: 256, ultra: 512 },
-  'parlor-stage': { low: 16_000, medium: 35_000, high: 80_000, ultra: 150_000 },
+  organic: { low: 14_000, medium: 28_000, high: 55_000, ultra: 95_000, 'desktop-ultra': 220_000 },
+  vegetation: { low: 4_500, medium: 10_000, high: 22_000, ultra: 45_000, 'desktop-ultra': 110_000 },
+  architecture: { low: 18_000, medium: 40_000, high: 90_000, ultra: 180_000, 'desktop-ultra': 400_000 },
+  'hard-surface': { low: 10_000, medium: 24_000, high: 50_000, ultra: 100_000, 'desktop-ultra': 250_000 },
+  '2d-sprite': { low: 64, medium: 128, high: 256, ultra: 512, 'desktop-ultra': 1024 },
+  'parlor-stage': { low: 16_000, medium: 35_000, high: 80_000, ultra: 150_000, 'desktop-ultra': 320_000 },
 };
 
 /** Enforce Ravencrest Canon + Mobile budgets before a prefab enters the Plajah Asset Vault. */

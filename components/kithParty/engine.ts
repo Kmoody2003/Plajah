@@ -76,6 +76,8 @@ export interface State {
  vocaWords?:boolean;
  /** UI-only bullet time: how fast the world moves vs the wall clock (1 = normal). The camera keeps real time. */
  timeScale?:number;
+ /** Optional Wave 1.5 Game Studio live Vibe overrides (omitted in normal play). */
+ vibe?:{ gravityScale:number; speedMult:number; jumpMult:number; bounciness:number; timeScale:number; exposure?:number; fogColor?:number; fogDensity?:number; };
  phase:'countdown'|'playing'|'finished';
  players:Player[];
  crystals:{x:number;y:number;active:boolean;respawn:number}[];

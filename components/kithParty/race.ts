@@ -330,7 +330,7 @@ export function stepRace(s:State,inputs:Input[],dt:number){
   // ---- hop & drift ----
   const grounded=p.hopY<=.02&&p.hopVy<=0;
   const actionEdge=input.action&&!p.lastAction;
-  if(p.human&&actionEdge&&grounded&&p.mps>8&&controllable){p.hopVy=3.4;p.jounce=-.1;if(Math.abs(steerIn)>.12)p.driftDir=steerIn>0?1:-1;}
+  if(p.human&&actionEdge&&grounded&&p.mps>8&&controllable){p.hopVy=3.4*(s.vibe?.jumpMult??1);p.jounce=-.1;if(Math.abs(steerIn)>.12)p.driftDir=steerIn>0?1:-1;}
   else if(p.human&&actionEdge&&!grounded&&p.airTime<.55&&p.airTime>0&&!p.trick&&p.hopVy!==0&&p.onRamp===false&&p.launched){p.trick=true;p.trickSpin=.5;event(s,'trick',i);say(p,'TRICK!',.6);}
   // Space + a direction = drift: lock the drift side as soon as both are held (during the hop or on the ground)
   if(p.human&&input.action&&p.driftDir===0&&Math.abs(steerIn)>.18&&p.mps>6)p.driftDir=steerIn>0?1:-1;
@@ -365,7 +365,7 @@ export function stepRace(s:State,inputs:Input[],dt:number){
   if(p.inLoop){if(p.boost>0||p.mps>=phys.topSpeed*.9)loopMul=1.08;else if(lp.theta>.45&&lp.theta<2.55){loopMul=.62;if(p.human&&p.feedbackTime<=0)say(p,'HIT BOOST FOR LOOP!');}}
 
   // ---- speed ----
-  let top=phys.topSpeed*loopMul;
+  let top=phys.topSpeed*loopMul*(s.vibe?.speedMult??1);
   if(onCut&&p.boost<=0)top*=phys.offroadMul;
   if(p.surface==='curb')top*=.93;
   if(drifting)top*=.97;
@@ -460,10 +460,11 @@ export function stepRace(s:State,inputs:Input[],dt:number){
    const gliding=p.launched&&!gap&&(p.glide??0)>0||(p.launched&&p.hopY>GLIDE_HEIGHT&&p.hopVy<0);
    p.glide=gliding?Math.min(1,(p.glide??0)+dt*3.5):Math.max(0,(p.glide??0)-dt*5);
    const gl=p.glide??0;
-   let grav=GRAVITY;
+   const baseGrav=GRAVITY*(s.vibe?.gravityScale??1);
+   let grav=baseGrav;
    if(gl>0){
     const pull=input.y>0?1:0,dive=input.y<0&&p.human?1:0;
-    grav=GRAVITY*(1-gl*(pull?.82:dive?.35:.68));
+    grav=baseGrav*(1-gl*(pull?.82:dive?.35:.68));
     if(p.hopVy<-(dive?11:pull?2.4:4.2))p.hopVy+=(-(dive?11:pull?2.4:4.2)-p.hopVy)*Math.min(1,dt*3*gl); // terminal sink rate
     if(dive)p.mps=Math.min(p.mps+dt*5*gl,top+6);
     p.lane=clamp(p.lane-steerIn*dt*26*gl,-58,58);           // bank the glider across the road
@@ -487,7 +488,9 @@ export function stepRace(s:State,inputs:Input[],dt:number){
     }
     if(p.launched&&p.stunt)landStunt(s,i);
     if((p.glide??0)>.3&&p.launched&&p.human&&!p.stunt)say(p,'SMOOTH GLIDE!',.7);
-    p.hopVy=0;p.launched=false;p.trick=false;p.airTime=0;p.glide=0;
+    const bounce=s.vibe?.bounciness??0;
+    if(bounce>0.05&&impact>2.2){p.hopVy=impact*Math.min(0.92,bounce);p.airTime=0;}
+    else{p.hopVy=0;p.launched=false;p.trick=false;p.airTime=0;p.glide=0;}
    } else if(gap&&p.hopY<-5){
     // missed the jump
     const jump=def.jumps.find(j=>j.gap>0&&normT(p.progress,s.course)>j.t&&normT(p.progress,s.course)<j.t+j.gap+.01);

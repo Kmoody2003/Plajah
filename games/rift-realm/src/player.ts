@@ -104,6 +104,8 @@ export class PlayerController {
   crouched = false;
   /** Movement multiplier from the world's dangers (thorns, swamp water, shock — danger/status.ts). */
   moveMul = 1;
+  /** Live Vibe / Community Multiplayer Forge physics multipliers (defaults = exact first-party feel). */
+  vibePhysics = { gravityScale: 1, playerSpeedMult: 1, jumpMult: 1, bounciness: 0 };
   private crouchToggle = false;
   /** Seconds left lying on the floor after being downed (death clip held), then onRespawn. */
   private downedT = 0;
@@ -956,13 +958,13 @@ export class PlayerController {
         this.onWaterSplash?.(new THREE.Vector3(posNow.x, water.y, posNow.z), 1.4);
         this.rig?.play('jump', 0.85);
       } else if (this.coyote > 0) {
-        this.vy = JUMP_VEL;
+        this.vy = JUMP_VEL * this.vibePhysics.jumpMult;
         this.coyote = 0;
         this.jumpBuffer = 0;
         this.onGround = false;
       } else if (this.airJumps > 0 && !this.swimming) {
         // Enhanced Double Jump: higher arc + forward air boost + energy shockwave ring
-        this.vy = DOUBLE_JUMP_VEL;
+        this.vy = DOUBLE_JUMP_VEL * this.vibePhysics.jumpMult;
         if (wish.lengthSq() > 0.04) this.vel.addScaledVector(wish, 2.4);
         this.airJumps--;
         this.jumpBuffer = 0;
@@ -1079,7 +1081,7 @@ export class PlayerController {
         if (this.dashTimer <= 0) this.vel.multiplyScalar(DASH_CARRY); // keep the momentum, don't stop dead
       } else {
         const wadeMul = this.wading ? 1 - this.waterSubmerged * 0.35 : 1;
-        const target = wish.multiplyScalar(this.vessel.moveSpeed * moveBonus * wadeMul * (1 - this.aimBlend * 0.08) * (this.crouched ? 0.45 : 1) * this.moveLock * (this.blocking ? 0.45 : 1) * this.moveMul);
+        const target = wish.multiplyScalar(this.vessel.moveSpeed * moveBonus * wadeMul * (1 - this.aimBlend * 0.08) * (this.crouched ? 0.45 : 1) * this.moveLock * (this.blocking ? 0.45 : 1) * this.moveMul * this.vibePhysics.playerSpeedMult);
         const moving = wish.lengthSq() > 0;
         if (this.onGround) {
           const dv = target.clone().sub(this.vel).setY(0);
@@ -1104,9 +1106,10 @@ export class PlayerController {
         }
       }
 
-      if (this.hangT > 0) { this.hangT -= dt; this.vy = Math.max(this.vy - this.vessel.gravity * dt * 0.3, -1.5); } // air string hang
+      const effGravity = this.vessel.gravity * this.vibePhysics.gravityScale;
+      if (this.hangT > 0) { this.hangT -= dt; this.vy = Math.max(this.vy - effGravity * dt * 0.3, -1.5); } // air string hang
       else if (this.glide.gliding) this.vy = this.glide.fall(this.vy, dt);
-      else this.vy -= this.vessel.gravity * dt * (this.vy < 0 ? 1.35 : 1); // falls faster than it rises: snappy arcs
+      else this.vy -= effGravity * dt * (this.vy < 0 ? 1.35 : 1); // falls faster than it rises: snappy arcs
     }
 
     // Underwater breath / oxygen meter
@@ -1134,8 +1137,14 @@ export class PlayerController {
       pos.y += (this.vy * dt) / steps;
       if (this.world) {
         const res = this.world.resolve(pos, RADIUS, HEIGHT);
-        if (res.onGround && this.vy < 0 && !this.swimming && !this.climbing && !this.grappleActive) this.vy = 0;
-        grounded = res.onGround && !this.swimming && !this.climbing && !this.grappleActive;
+        if (res.onGround && this.vy < 0 && !this.swimming && !this.climbing && !this.grappleActive) {
+          if (this.vibePhysics.bounciness > 0.05 && this.vy < -2.2) {
+            this.vy = -this.vy * Math.min(0.95, this.vibePhysics.bounciness);
+          } else {
+            this.vy = 0;
+          }
+        }
+        grounded = res.onGround && this.vy <= 0.1 && !this.swimming && !this.climbing && !this.grappleActive;
         // walk up stairs and kerbs: on the ground and blocked sideways, look for a step just ahead
         if ((grounded || this.onGround) && this.vy <= 0.5 && !this.swimming && !this.climbing && !this.grappleActive) {
           _want.set(this.vel.x, 0, this.vel.z).multiplyScalar(dt / steps);

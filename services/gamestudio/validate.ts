@@ -1,7 +1,7 @@
 // Validator for Game Projects: a file from disk, the cloud, another person or Aria is checked before the
 // Studio or a runtime opens it. Returns readable issues; `errors` block opening, `warnings` don't.
 
-import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, PATH_SURFACES, type GameProject, type Vec3 } from './schema';
+import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, PATH_SURFACES, WEATHER_KINDS, type GameProject, type Vec3 } from './schema';
 import { validateGameStory } from './story/schema';
 import { ROAD_CLASSES } from '../civil/grade';
 
@@ -105,6 +105,20 @@ export function validateProject(input: unknown): Validation {
     if (isObj(l.look)) {
       if (l.look.exposure !== undefined && !(Number.isFinite(l.look.exposure) && l.look.exposure > 0)) err(`${at}.look.exposure`, 'Exposure must be above 0.');
       if (l.look.far !== undefined && !(Number.isFinite(l.look.far) && l.look.far > 1)) err(`${at}.look.far`, 'View distance must be above 1 m.');
+      if (l.look.weather !== undefined && !WEATHER_KINDS.includes(l.look.weather)) err(`${at}.look.weather`, `Unknown weather "${String(l.look.weather)}".`);
+      if (l.look.fogDensity !== undefined && !(Number.isFinite(l.look.fogDensity) && l.look.fogDensity >= 0 && l.look.fogDensity <= 1)) err(`${at}.look.fogDensity`, 'Fog density must be between 0 and 1.');
+      if (l.look.sunElevation !== undefined && !(Number.isFinite(l.look.sunElevation) && l.look.sunElevation >= -90 && l.look.sunElevation <= 90)) err(`${at}.look.sunElevation`, 'Sun elevation must be between -90° and 90°.');
+    }
+    if (l.physics !== undefined) {
+      if (!isObj(l.physics)) err(`${at}.physics`, 'physics must be an object.');
+      else {
+        const ph = l.physics;
+        if (ph.gravity !== undefined && !(Number.isFinite(ph.gravity) && ph.gravity >= -50 && ph.gravity <= 20)) err(`${at}.physics.gravity`, 'Gravity must be between -50 and 20 m/s².');
+        if (ph.timeScale !== undefined && !(Number.isFinite(ph.timeScale) && ph.timeScale >= 0.05 && ph.timeScale <= 5)) err(`${at}.physics.timeScale`, 'Time scale must be between 0.05 and 5.');
+        if (ph.playerSpeedMult !== undefined && !(Number.isFinite(ph.playerSpeedMult) && ph.playerSpeedMult >= 0.1 && ph.playerSpeedMult <= 10)) err(`${at}.physics.playerSpeedMult`, 'Player speed multiplier must be between 0.1 and 10.');
+        if (ph.jumpMult !== undefined && !(Number.isFinite(ph.jumpMult) && ph.jumpMult >= 0.1 && ph.jumpMult <= 10)) err(`${at}.physics.jumpMult`, 'Jump multiplier must be between 0.1 and 10.');
+        if (ph.bounciness !== undefined && !(Number.isFinite(ph.bounciness) && ph.bounciness >= 0 && ph.bounciness <= 2)) err(`${at}.physics.bounciness`, 'Bounciness must be between 0 and 2.');
+      }
     }
   });
   if (typeof p.startLevel !== 'string' || !levelIds.has(p.startLevel)) err('startLevel', 'startLevel must name one of the levels.');
