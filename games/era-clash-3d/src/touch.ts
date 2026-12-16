@@ -1,7 +1,20 @@
-// Touch play for Era Clash 3D (phones and tablets): a floating joystick under the left thumb, drag anywhere on the
-// right half to look, and a thumb arc of buttons. It speaks the same Action names as the keyboard binds, so every
-// move behaves exactly as it does on a keyboard or pad. Shown only on touch-first devices (or on the first touch,
-// for a touchscreen laptop) and only while the fight is live.
+// Standardized Plajah Virtual Xbox-Style Touch Controller for Era Clash 3D.
+// Replaces the legacy ad-hoc floating buttons with Plajah's unified Xbox controller layout:
+//   - Left Thumb Zone:   Virtual Analog Left Thumbstick (LS, outer-ring Sprint) + LT (Kick) / LB (Guard)
+//   - Right Thumb Zone:  Xbox ABXY Diamond (A Jump, B Roll, X Strike, Y Blade) + RB (Action) / RT (Super / Draw)
+//   - Utility Pills:     VIEW (Map) · MENU (Pause)
+//   - Open-Area Drag:    Smooth 3D camera orbit (or harpoon/bow reticle aiming while AimThrow is active)
+// Automatically hides whenever a physical keyboard/mouse or hardware gamepad connects.
+
+import {
+  getActiveInputMode,
+  installInputModeDetector,
+} from '../../../playkit/platform/mobileStandard';
+import {
+  createPlajahTouchController,
+  type ControllerSchemeTier,
+  type CustomControllerScheme,
+} from '../../../playkit/platform/plajahTouchController';
 import type { Action } from './binds';
 
 export interface TouchDeps {
@@ -10,133 +23,188 @@ export interface TouchDeps {
   setRun(on: boolean): void;
   /** Camera look in radians this frame (player.look). */
   look(dYaw: number, dPitch: number): void;
+  /** Optional aim-reticle nudge when harpoon/bow aiming is active. */
+  aimLook?(dYaw: number, dPitch: number): void;
+  /** Returns true when interactive harpoon/bow aiming is active. */
+  isAiming?(): boolean;
+  /** Cancel aiming (e.g. B button while aiming). */
+  cancelAim?(): void;
   press(a: Action): void;
   release(a: Action): void;
   pause(): void;
+  map?(): void;
+  /** Developer tier (defaults to 'standard', enforcing Plajah's unified Xbox touch layout). */
+  tier?: ControllerSchemeTier;
+  customScheme?: CustomControllerScheme | null;
 }
-
-const CSS = `
-#touch { position: fixed; inset: 0; z-index: 12; pointer-events: none; display: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none;
-  --tb: clamp(54px, 13vmin, 84px); }
-#touch.on { display: block; }
-#touch .tz { position: absolute; pointer-events: auto; touch-action: none; }
-#tMove { left: 0; top: 30%; bottom: 0; width: 44%; }
-#tLook { right: 0; top: 0; bottom: 0; width: 56%; }
-#tBase { position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; border: 2px solid #e8d8b066; background: #120c0755; opacity: 0; transition: opacity .12s; pointer-events: none; }
-#tBase.on { opacity: 1; }
-#tKnob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: #f0c46acc; border: 2px solid #fff3d6; box-shadow: 0 2px 10px #000a; }
-#tBtns { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); width: calc(var(--tb) * 3.3); height: calc(var(--tb) * 3.3); pointer-events: none; }
-.tb { position: absolute; width: var(--tb); height: var(--tb); border-radius: 50%; border: 2px solid #e8d8b0aa; background: #120c07b8; color: #f4e6c8; pointer-events: auto; touch-action: none;
-  font: 700 clamp(9px, 2.4vmin, 12px)/1 Cinzel, Georgia, serif; letter-spacing: .06em; display: grid; place-items: center; text-align: center; box-shadow: 0 2px 8px #0009; -webkit-tap-highlight-color: transparent; }
-.tb.down { background: #8a2a14e0; border-color: #ffd9a0; transform: scale(.94); }
-.tb.sm { width: calc(var(--tb) * .78); height: calc(var(--tb) * .78); }
-.tb.big { width: calc(var(--tb) * 1.18); height: calc(var(--tb) * 1.18); background: #7a2412c8; }
-#tPunch { right: 0; bottom: calc(var(--tb) * .9); }
-#tKick  { right: calc(var(--tb) * 1.28); bottom: calc(var(--tb) * .2); }
-#tBlade { right: calc(var(--tb) * 1.55); bottom: calc(var(--tb) * 1.5); }
-#tBlock { right: calc(var(--tb) * 2.4); bottom: calc(var(--tb) * .85); }
-#tRoll  { right: calc(var(--tb) * .2); bottom: calc(var(--tb) * 2.2); }
-#tJump  { right: calc(var(--tb) * 2.3); bottom: calc(var(--tb) * 2.28); }
-#tGrab  { right: calc(var(--tb) * 2.6); bottom: calc(var(--tb) * 0); }
-#tSuper { right: calc(var(--tb) * .05); bottom: calc(var(--tb) * 3.2); opacity: .45; }
-#tSuper.ready { opacity: 1; border-color: #f0c46a; box-shadow: 0 0 16px #f0c46a, 0 2px 8px #0009; animation: tpulse .7s ease-in-out infinite alternate; }
-@keyframes tpulse { from { transform: scale(1); } to { transform: scale(1.08); } }
-#tTurn { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); display: none; padding: 6px 14px; border-radius: 99px; background: #120c07dd; border: 1px solid #6b4d2a; color: #f4e6c8; font: 13px Georgia, serif; z-index: 13; pointer-events: none; }
-@media (orientation: portrait) { html.touch #touch.on ~ #tTurn, #touch.on #tTurn { display: block; } }
-@media (orientation: portrait) {
-  #tMove { top: 45%; width: 50%; } #tLook { width: 50%; }
-  #tBtns { width: calc(var(--tb) * 3.3); }
-}
-`;
-
-const BUTTONS: { id: string; label: string; act: Action; cls?: string; hold?: boolean }[] = [
-  { id: 'tPunch', label: 'PUNCH', act: 'punch', cls: 'big' },
-  { id: 'tKick', label: 'KICK', act: 'kick', cls: 'big' },
-  { id: 'tBlade', label: 'BLADE', act: 'blade' },
-  { id: 'tBlock', label: 'BLOCK', act: 'block', hold: true },
-  { id: 'tRoll', label: 'ROLL', act: 'roll', cls: 'sm' },
-  { id: 'tJump', label: 'JUMP', act: 'jump', cls: 'sm' },
-  { id: 'tGrab', label: 'GRAB', act: 'grab', cls: 'sm' },
-  { id: 'tSuper', label: 'SUPER', act: 'super', cls: 'sm' },
-];
 
 /** Does this device take touch first (a phone or tablet, not a touchscreen laptop)? */
-export const touchFirst = () => matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+export const touchFirst = () =>
+  typeof matchMedia === 'function' &&
+  matchMedia('(pointer: coarse)').matches &&
+  !matchMedia('(any-pointer: fine)').matches;
 
 export function mountTouch(d: TouchDeps) {
-  const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
-  const root = document.createElement('div'); root.id = 'touch';
-  root.innerHTML = `<div class="tz" id="tMove"><div id="tBase"><div id="tKnob"></div></div></div><div class="tz" id="tLook"></div>
-    <div id="tBtns">${BUTTONS.map((b) => `<button type="button" class="tb ${b.cls ?? ''}" id="${b.id}" aria-label="${b.label}">${b.label}</button>`).join('')}</div>
-    <div id="tTurn">Turn your phone sideways for the best view</div>`;
-  document.body.appendChild(root);
-  const q = <T extends HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
+  installInputModeDetector();
+
   let active = false;
+  let aimingNow = false;
+  let superReadyNow = false;
 
-  // ── joystick: appears under the thumb that lands in the left zone ─────────────────────────────────────
-  const move = q('tMove'), base = q('tBase'), knob = q('tKnob');
-  let moveId = -1, ox = 0, oy = 0;
-  const R = 56;
-  const endMove = (e: PointerEvent) => {
-    if (e.pointerId !== moveId) return;
-    moveId = -1; base.classList.remove('on'); knob.style.transform = ''; d.stick.set(0, 0); d.setRun(false);
-  };
-  move.addEventListener('pointerdown', (e) => {
-    if (moveId !== -1) return;
-    moveId = e.pointerId; move.setPointerCapture(e.pointerId);
-    const r = move.getBoundingClientRect(); ox = e.clientX; oy = e.clientY;
-    base.style.left = `${ox - r.left}px`; base.style.top = `${oy - r.top}px`; base.classList.add('on'); e.preventDefault();
+  const ctrl = createPlajahTouchController({
+    gameId: 'era-clash-3d',
+    layout: 'overlay',
+    theme: 'eraclash',
+    tier: d.tier ?? 'standard',
+    customScheme: d.customScheme ?? null,
+    stickLabel: 'LS',
+    sprintThreshold: 0.88,
+    stickDeadzone: 0.10,
+    initialVisible: false,
+    zIndex: 18,
+    onStick: (s) => {
+      d.stick.set(s.x, s.y);
+      d.setRun(s.sprint);
+    },
+    enableLookPad: true,
+    shouldCaptureLook: (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('#prologue, #story, #pause, #binds, #end, #worldMap, button, a, input, select')) {
+        return false;
+      }
+      return true;
+    },
+    onLook: (dx, dy) => {
+      if (d.isAiming?.() && d.aimLook) {
+        d.aimLook(-dx * 0.0046, -dy * 0.0038);
+      } else {
+        d.look(-dx * 0.0055, -dy * 0.004);
+      }
+    },
+    buttons: {
+      // Authentic Xbox ABXY Diamond
+      A: {
+        label: 'JUMP',
+        haptic: 'light',
+        onDown: () => d.press('jump'),
+        onUp: () => d.release('jump'),
+      },
+      B: {
+        label: 'ROLL',
+        haptic: 'light',
+        onDown: () => {
+          if (d.isAiming?.() && d.cancelAim) d.cancelAim();
+          else d.press('roll');
+        },
+        onUp: () => d.release('roll'),
+      },
+      X: {
+        label: 'STRIKE',
+        haptic: 'medium',
+        onDown: () => d.press('punch'),
+        onUp: () => d.release('punch'),
+      },
+      Y: {
+        label: 'BLADE',
+        haptic: 'medium',
+        onDown: () => d.press('blade'),
+        onUp: () => d.release('blade'),
+      },
+      // Left Shoulders (Guard + Kick)
+      LB: {
+        label: 'GUARD',
+        haptic: 'light',
+        onDown: () => d.press('block'),
+        onUp: () => d.release('block'),
+      },
+      LT: {
+        label: 'KICK',
+        haptic: 'medium',
+        onDown: () => d.press('kick'),
+        onUp: () => d.release('kick'),
+      },
+      // Right Shoulders (Contextual Action + Super / Throw)
+      RB: {
+        label: 'ACTION',
+        accent: 'gold',
+        haptic: 'medium',
+        onDown: () => d.press('grab'),
+        onUp: () => d.release('grab'),
+      },
+      RT: {
+        label: 'SUPER',
+        accent: 'danger',
+        haptic: 'impact',
+        onDown: () => {
+          if (d.isAiming?.()) d.press('blade');
+          else if (superReadyNow) d.press('super');
+          else d.press('blade');
+        },
+        onUp: () => {
+          if (d.isAiming?.()) d.release('blade');
+        },
+      },
+      // Utility center pills
+      VIEW: {
+        label: 'MAP',
+        haptic: 'light',
+        onTap: () => d.map?.(),
+      },
+      MENU: {
+        label: 'PAUSE',
+        haptic: 'light',
+        onTap: () => d.pause(),
+      },
+    },
   });
-  move.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== moveId) return;
-    let dx = e.clientX - ox, dy = e.clientY - oy; const l = Math.hypot(dx, dy);
-    if (l > R) { dx = dx / l * R; dy = dy / l * R; }
-    knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    const m = Math.min(1, l / R), dead = m < 0.12 ? 0 : m;
-    d.stick.set(dead ? dx / R : 0, dead ? -dy / R : 0);
-    d.setRun(l > R * 1.1);
-  });
-  move.addEventListener('pointerup', endMove); move.addEventListener('pointercancel', endMove);
 
-  // ── look: drag anywhere on the right half ─────────────────────────────────────────────────────────────
-  const lookZ = q('tLook');
-  let lookId = -1, lx = 0, ly = 0;
-  lookZ.addEventListener('pointerdown', (e) => { if (lookId !== -1) return; lookId = e.pointerId; lookZ.setPointerCapture(e.pointerId); lx = e.clientX; ly = e.clientY; e.preventDefault(); });
-  lookZ.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== lookId) return;
-    const dx = e.clientX - lx, dy = e.clientY - ly; lx = e.clientX; ly = e.clientY;
-    d.look(-dx * 0.0055, -dy * 0.004);
-  });
-  const endLook = (e: PointerEvent) => { if (e.pointerId === lookId) lookId = -1; };
-  lookZ.addEventListener('pointerup', endLook); lookZ.addEventListener('pointercancel', endLook);
-
-  // ── buttons ───────────────────────────────────────────────────────────────────────────────────────────
-  for (const b of BUTTONS) {
-    const el = q<HTMLButtonElement>(b.id);
-    let pid = -1;
-    el.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); e.stopPropagation(); pid = e.pointerId; el.setPointerCapture(e.pointerId);
-      el.classList.add('down'); d.press(b.act);
-      if ('vibrate' in navigator) try { navigator.vibrate(b.hold ? 8 : 12); } catch { /* not allowed */ }
-    });
-    const up = (e: PointerEvent) => { if (e.pointerId !== pid) return; pid = -1; el.classList.remove('down'); if (b.hold) d.release(b.act); };
-    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  function compactOfferLabel(raw?: string | null): string {
+    if (!raw) return 'ACTION';
+    if (/harpoon|grapple/i.test(raw)) return 'HARPOON';
+    if (/alight|torch|fire/i.test(raw)) return 'TORCH';
+    if (/board|climb|scale/i.test(raw)) return 'BOARD';
+    if (/ashore|land/i.test(raw)) return 'LAND';
+    if (/free|cut/i.test(raw)) return 'FREE';
+    if (/throw/i.test(raw)) return 'THROW';
+    if (/lift|take/i.test(raw)) return 'LIFT';
+    if (/talk|speak/i.test(raw)) return 'SPEAK';
+    return 'ACTION';
   }
-  root.addEventListener('contextmenu', (e) => e.preventDefault());
-
-  let enabled = touchFirst();
-  const apply = () => { root.classList.toggle('on', enabled && active); document.documentElement.classList.toggle('touch', enabled); };
-  apply();
-  // a touchscreen laptop keeps mouse controls until the screen is actually touched
-  if (!enabled) addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') { enabled = true; apply(); } }, { capture: true });
 
   return {
-    get enabled() { return enabled; },
-    /** Call as often as you like: shows the controls while the fight is live, lights SUPER when the meter is full. */
-    sync(playing: boolean, superReady: boolean) {
-      if (playing !== active) { active = playing; apply(); if (!playing) { d.stick.set(0, 0); d.setRun(false); d.release('block'); } }
-      q('tSuper').classList.toggle('ready', superReady);
+    controller: ctrl,
+    get enabled() {
+      return getActiveInputMode() === 'touch';
+    },
+    /** Call each frame: syncs visibility, Super glow, contextual Action label, and AimThrow controls. */
+    sync(playing: boolean, superReady: boolean, actionOfferLabel?: string | null, isAiming = false) {
+      superReadyNow = superReady;
+      if (playing !== active) {
+        active = playing;
+        ctrl.setVisible(active);
+        if (!active) {
+          d.stick.set(0, 0);
+          d.setRun(false);
+          d.release('block');
+        }
+      }
+      if (isAiming !== aimingNow) {
+        aimingNow = isAiming;
+        ctrl.setButtonState('B', { label: isAiming ? 'SWIM' : 'ROLL' });
+        ctrl.setButtonState('RT', {
+          label: isAiming ? 'THROW' : superReady ? 'SUPER' : 'HEAVY',
+          ready: isAiming || superReady,
+        });
+      } else {
+        ctrl.setButtonState('RT', {
+          label: isAiming ? 'THROW' : superReady ? 'SUPER' : 'HEAVY',
+          ready: isAiming || superReady,
+        });
+      }
+      ctrl.setButtonState('RB', {
+        label: isAiming ? 'THROW' : compactOfferLabel(actionOfferLabel),
+        ready: Boolean(actionOfferLabel) && !isAiming,
+      });
     },
   };
 }

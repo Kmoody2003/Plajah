@@ -13,8 +13,10 @@ import { findPackage, makeResolver, installResolver } from '../../../services/ga
 import { pickTier } from '../../../services/gamePackages/tiers';
 import {
   bindFullscreenButton,
+  computeAdaptiveFov,
   cycleMobilePerfMode,
   detectXboxBrowser,
+  getActiveInputMode,
   getMobilePerfMode,
   installMobileViewportStandard,
   MOBILE_PERF_LABELS,
@@ -130,17 +132,20 @@ const tierChoice = pickTier({
   q: params.get('q'),
   xbox,
 });
-installMobileViewportStandard({ gameId: 'era-clash', lockLandscapeInApp: true });
+installMobileViewportStandard({ gameId: 'era-clash', lockLandscapeInApp: false });
 let activeMobilePerf: MobilePerfMode = getMobilePerfMode();
 const quality = (!params.get('q') && activeMobilePerf !== 'auto')
   ? (activeMobilePerf === 'performance' ? 'low' : activeMobilePerf === 'balanced' ? 'medium' : 'high')
   : tierChoice.quality;
 const isBrowserWeb = tierChoice.tier === 'web';
+const isMobileWeb = isMobile && isBrowserWeb;
+const deviceMemGb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
+const isLowMemMobile = isMobileWeb && deviceMemGb <= 4;
 const Q = {
-  low:    { pr: 1.0, res: isMobile ? 480 : 540, resMin: isMobile ? 320 : 380, shadow: 0 },
-  medium: { pr: 1.0, res: 720, resMin: isMobile ? 420 : 480, shadow: isMobile ? 1024 : 1536 },   // long golden-hour shadows are the look; a tight frustum round Haru
-  high:   { pr: Math.min(devicePixelRatio, isBrowserWeb ? 1.25 : 1.5), res: 1080, resMin: isBrowserWeb ? 540 : 720, shadow: isBrowserWeb ? 1536 : 2048 },
-  ultra:  { pr: Math.min(devicePixelRatio, 2), res: 2160, resMin: 900, shadow: 4096 },
+  low:    { pr: 1.0, res: isMobile ? 450 : 540, resMin: isMobile ? 300 : 380, shadow: 0 },
+  medium: { pr: 1.0, res: isMobileWeb ? 540 : 720, resMin: isMobile ? 360 : 480, shadow: isMobileWeb ? 512 : isMobile ? 1024 : 1536 },
+  high:   { pr: Math.min(devicePixelRatio, isMobileWeb ? 1.0 : isBrowserWeb ? 1.25 : 1.5), res: isMobileWeb ? 540 : 1080, resMin: isMobileWeb ? 360 : isBrowserWeb ? 540 : 720, shadow: isMobileWeb ? 512 : isBrowserWeb ? 1536 : 2048 },
+  ultra:  { pr: Math.min(devicePixelRatio, isMobileWeb ? 1.0 : 2), res: isMobileWeb ? 600 : 2160, resMin: isMobileWeb ? 380 : 900, shadow: isMobileWeb ? 512 : 4096 },
 }[quality];
 const frameTarget = tierChoice.frameTargetMs;
 // Browser deployments ship 1K/KTX2 surface scans (0 2K Poly Haven JPEGs); avoiding 2K probes eliminates 30+ 404 retries.
@@ -166,10 +171,11 @@ $('view').appendChild(renderer.domElement);
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.15, 14000);   // the volcano stands 4 km up the valley
 camera.rotation.order = 'YXZ';
 
-// Kick off HDRI download in parallel with buildChapter1 so the 5.6 MB sky arrives alongside geometry!
+// Kick off HDRI download in parallel with buildChapter1 on desktop/native; mobile web browsers use the
+// lightweight painted sky instead to save ~40-64 MB of Float16 cubemap VRAM and prevent mobile browser OOM crashes.
 const SKIES_HDR: Record<string, string> = { qwantani: 'qwantani_sunset-2k.hdr', spruit: 'spruit_sunrise-2k.hdr', cape: 'cape_hill-2k.hdr', kiara: 'kiara_8_sunset-2k.hdr' };
 const hdrFile = SKIES_HDR[params.get('sky') ?? 'qwantani'] ?? SKIES_HDR.qwantani;
-const hdrPromise = params.has('painted')
+const hdrPromise = (params.has('painted') || (isMobileWeb && !params.has('hdri')))
   ? Promise.resolve(null)
   : new HDRLoader().loadAsync(`/games/era-clash/3d/assets/hdri/${hdrFile}`).catch((e) => { console.warn('[eraclash3d] HDRI failed, keeping the painted sky', e); return null; });
 
@@ -209,7 +215,7 @@ if (Q.shadow && !params.has('noshadow')) { sun.castShadow = true; sun.shadow.map
 scene.add(sun, sun.target);
 // Cascaded shadows on High/Ultra: browser high uses 2 tighter cascades (165 m, 1536²) to lock 60 FPS
 // without shared-VRAM spikes; native-pc / ultra keeps 3 cascades (240 m). ?nocsm keeps the single map.
-const useCSM = sun.castShadow && (quality === 'high' || quality === 'ultra') && !params.has('nocsm');
+const useCSM = sun.castShadow && !isMobileWeb && (quality === 'high' || quality === 'ultra') && !params.has('nocsm');
 if (useCSM) {
   const csm = new CSMShadowNode(sun, isBrowserWeb && quality === 'high'
     ? { cascades: 2, maxFar: 165, mode: 'practical', lightMargin: 90 }
@@ -219,7 +225,7 @@ if (useCSM) {
 }
 // Browser web tier skips SSR G-buffer MRT targets by default (cuts 2 full-res 4× MSAA attachments + raymarch pass;
 // ?ssr=1 opts in, and native-pc HQ keeps SSR on).
-const useSSR = (!isBrowserWeb || params.has('ssr')) && (quality === 'high' || quality === 'ultra') && !params.has('nossr');
+const useSSR = (!isBrowserWeb || params.has('ssr')) && !isMobileWeb && (quality === 'high' || quality === 'ultra') && !params.has('nossr');
 setReflectEnabled(useSSR);
 setLoad(24, 'Painting the valley');
 const world = await buildChapter1({ oceanTier: quality as OceanTier });
@@ -245,6 +251,39 @@ if (hdr) {
   const g = goldenHour({ scene, hdr, sun, sunDir, hemi, amb });
   lookCtl = g;
   console.info(`[eraclash3d] sky ${hdrFile}: photo sun ${g.photoElevation.toFixed(1)}°, turned ${THREE.MathUtils.radToDeg(g.rotation).toFixed(0)}°`);
+} else {
+  // Lightweight mobile-safe painted-sky look controller (keeps pre-dawn mist, night moonlight, and dusk tones intact with zero HDRI VRAM)
+  const fogDay = new THREE.Color(0x9a707a), fogNight = new THREE.Color(0x131a2b), fogMist = new THREE.Color(0x283548);
+  const paintedCtl = {
+    night: 0,
+    cloud: 0,
+    mist: 0,
+    setRaid(k: number) {
+      const fog = scene.fog as THREE.Fog;
+      if (fog) fog.far = THREE.MathUtils.lerp(560, 260, k);
+    },
+    setMist(k: number) {
+      paintedCtl.mist = THREE.MathUtils.clamp(k, 0, 1);
+      const fog = scene.fog as THREE.Fog;
+      if (fog) {
+        fog.near = THREE.MathUtils.lerp(56, 16, paintedCtl.mist);
+        fog.far = THREE.MathUtils.lerp(420, 145, paintedCtl.mist);
+      }
+    },
+    setClimate(c: { elevDeg: number; azDeg: number; cloud: number; precip: number }) {
+      const n = THREE.MathUtils.clamp(1 - (c.elevDeg + 5) / 14, 0, 1);
+      paintedCtl.night = n;
+      paintedCtl.cloud = c.cloud;
+      sun.intensity = THREE.MathUtils.lerp(3.0, 0.35, n) * (1 - 0.45 * c.cloud);
+      hemi.intensity = THREE.MathUtils.lerp(2.2, 0.55, n);
+      amb.intensity = THREE.MathUtils.lerp(0.6, 0.28, n);
+      const fog = scene.fog as THREE.Fog;
+      if (fog) {
+        fog.color.copy(fogDay).lerp(fogNight, n).lerp(fogMist, paintedCtl.mist * 0.72);
+      }
+    },
+  };
+  lookCtl = paintedCtl;
 }
 // ── The day (core/climate.ts): season, hour and weather rolled fresh for every new game; ?season= ?hour= ?sky= pin
 //    them (and hold the clock / the weather) for review; Continue picks up a saved day ─────────────────────────────
@@ -259,7 +298,7 @@ function pinnedDay(base: DayState): DayState {
 let climate = new Climate(pinnedDay(rollDay()));
 const pinClimate = () => { climate.frozenClock = params.has('hour'); climate.frozenSky = params.has('sky'); };
 pinClimate();
-const precip = new Precip(quality === 'low' ? 3500 : 9000, quality === 'low' ? 2500 : 6000);
+const precip = new Precip(isMobileWeb ? 1200 : quality === 'low' ? 3500 : 9000, isMobileWeb ? 800 : quality === 'low' ? 2500 : 6000);
 scene.add(precip.group);
 /** Dust off a dry road, spray from the puddles, snow kicked up (run only; a walk stirs nothing but water). */
 const kick = new Particles(420, false, true);
@@ -335,24 +374,24 @@ const townsfolk = new Townsfolk({ heightAt: world.heightAt, roadX, plaza: { x: r
   quay: { x0: -47, x1: -13, z: -66.5 + COAST_DZ, top: 1.45 } });
 scene.add(townsfolk.group);
 const _threats: THREE.Vector3[] = [];
-// Edges: 4× MSAA on the scene pass (FXAA on the HDR scene colour corrupted the frame); ?msaa=0|4 overrides
-const MSAA = params.has('msaa') ? Number(params.get('msaa')) : quality === 'low' ? 0 : 4;
+// Edges: 4× MSAA on desktop/native; mobile web browsers use 0× MSAA + lean single-pass post to stay well under tab VRAM limits
+const MSAA = params.has('msaa') ? Number(params.get('msaa')) : (quality === 'low' || isMobileWeb) ? 0 : 4;
 Forest.cull = !params.has('nocull');
 Forest.coverage = MSAA > 1;   // LOD cross-fades blend by MSAA coverage (core/forest.ts)
-// Browser-tuned post chain: crisp GTAO (6 taps on web), lean 3-pass bloom on web high (12-pass full on native-pc/ultra),
-// FSR1 upscale + RCAS sharpen, and crepuscular sun shafts.
+// Browser-tuned post chain: mobile web runs lean single-pass upscale + tone map (zero GTAO/bloom/shaft VRAM spikes);
+// desktop web uses crisp 6-tap GTAO + lean 3-pass bloom + FSR1; native-pc/ultra keeps full passes.
 const post = buildPost(renderer, scene, camera, {
   ssr: useSSR,
   ssrScale: quality === 'ultra' ? 0.67 : 0.5,
-  bloom: quality === 'low' || params.has('nobloom') ? false : ((!isBrowserWeb && quality === 'high') || quality === 'ultra' ? 'full' : 'lean'),
-  taa: params.has('taa'),
-  smaa: quality === 'ultra' && !params.has('taa') && !params.has('nosmaa'),
+  bloom: quality === 'low' || isMobileWeb || params.has('nobloom') ? false : ((!isBrowserWeb && quality === 'high') || quality === 'ultra' ? 'full' : 'lean'),
+  taa: !isMobileWeb && params.has('taa'),
+  smaa: !isMobileWeb && quality === 'ultra' && !params.has('taa') && !params.has('nosmaa'),
   upscale: true,
   msaa: MSAA,
-  ao: quality !== 'low' && !params.has('noao'),
+  ao: quality !== 'low' && !isMobileWeb && !params.has('noao'),
   aoSamples: isBrowserWeb ? 6 : 10,
-  rays: quality !== 'low' && Q.shadow > 0 && !useCSM && !params.has('norays') ? sun : undefined,
-  screenShafts: quality !== 'low' && useCSM && !params.has('norays') ? { sun, reversedDepth: true } : undefined,
+  rays: quality !== 'low' && !isMobileWeb && Q.shadow > 0 && !useCSM && !params.has('norays') ? sun : undefined,
+  screenShafts: quality !== 'low' && !isMobileWeb && useCSM && !params.has('norays') ? { sun, reversedDepth: true } : undefined,
 });
 
 // ── Haru and the warband ───────────────────────────────────────────────────────────────────────────
@@ -532,7 +571,9 @@ let entered = false;
 const openingShouldPlay = CH === 0 && params.get('opening') !== '0';
 const stage1GpuReady = (async () => {
   setLoad(76, 'Baking the valley forest');
-  try { await world.forest.bake(renderer); } catch (e) { console.warn('[eraclash3d] forest impostors failed', e); }
+  if (!isLowMemMobile) {
+    try { await world.forest.bake(renderer); } catch (e) { console.warn('[eraclash3d] forest impostors failed', e); }
+  }
   setLoad(84, 'Warming the valley shaders');
   const k = raidShown;
   world.setRaid(1); world.forest.unpack();
@@ -558,10 +599,12 @@ const stage1GpuReady = (async () => {
     : Promise.resolve();
   const foesP = preloadMobs([...new Set(chapter.foes.map((f) => FOE_KIND(f.c)))]);
   void Promise.all([foesP, parkourP]).then(() => {
-    // Stage 3: town crowd, villagers, and Section-1 Chieftain (all tiny 1.3–1.5 MB .web.glb twins)
+    // Stage 3: town crowd, villagers, and Section-1 Chieftain (skip crowd dressing on <= 4 GB mobile web to avoid tab OOM)
     void preloadMobs(['chieftain']);
-    void villagers.dress();
-    void townsfolk.dress();
+    if (!isLowMemMobile) {
+      void villagers.dress();
+      void townsfolk.dress();
+    }
   });
 })();
 
@@ -1316,7 +1359,7 @@ function setPaused(on: boolean) {
   else { editor?.close(); editor = null; try { (renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined)?.catch?.(() => {}); } catch { /* */ } }
 }
 $('pResume').addEventListener('click', () => setPaused(false));
-bindFullscreenButton(document.getElementById('pFull'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: true });
+bindFullscreenButton(document.getElementById('pFull'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: false });
 const pPerfBtn = document.getElementById('pPerf');
 const syncPerfBtn = () => {
   if (pPerfBtn) pPerfBtn.textContent = `Mobile Tune: ${MOBILE_PERF_LABELS[activeMobilePerf]}`;
@@ -1361,10 +1404,18 @@ function release(a: Action) {
   if (naval.aim.active && (a === 'blade' || a === 'punch' || a === 'grab' || a === 'jump')) { naval.aim.setDraw(false); return; }
   if (a === 'block') hero.block = false;
 }
-// Phones and tablets: on-screen joystick, look-drag and buttons (touch.ts). Menus answer to the D-pad, arrows or a pad (menuNav.ts).
+// Plajah Standard Virtual Xbox Touch Controller (touch.ts): virtual analog left stick + Xbox ABXY/shoulders + look/aim drag.
 const touch = mountTouch({
-  stick: player.stick, setRun: (on) => { player.stickRun = on; }, look: (y, p) => player.look(y, p),
-  press, release, pause: () => { if (opening.active) opening.skip(); else if (mode === 'play') setPaused(true); },
+  stick: player.stick,
+  setRun: (on) => { player.stickRun = on; },
+  look: (y, p) => player.look(y, p),
+  aimLook: (y, p) => naval.aim.nudge(y, p),
+  isAiming: () => naval.aim.active,
+  cancelAim: () => naval.aim.cancel(),
+  press,
+  release,
+  pause: () => { if (opening.active) opening.skip(); else if (mode === 'play') setPaused(true); },
+  map: () => { if (mode === 'play' && !paused) { worldMap.toggle(); if (worldMap.open) document.exitPointerLock?.(); } },
 });
 mountMenuNav();
 const inUi = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.('#prologue, #story, #end, #pause, #binds, #gear');
@@ -1421,7 +1472,8 @@ refreshHint();
 /** worldMap is created later in this module; a frame that lands before then just reports it closed. */
 const mapOpen = () => { try { return worldMap.open; } catch { return false; } };
 function hud() {
-  touch.sync(mode === 'play' && !paused && !mapOpen(), hero.meter >= 100);
+  const showTouchControls = mode === 'play' && !paused && !mapOpen() && !opening.active && !telling && (!naval.busy || naval.aim.active);
+  touch.sync(showTouchControls, hero.meter >= 100, actions?.current?.label ?? null, naval.aim.active);
   ($('hpFill') as HTMLElement).style.width = `${(hero.hp / hero.maxHp) * 100}%`;
   ($('mtFill') as HTMLElement).style.width = `${hero.meter}%`;
   $('mt').classList.toggle('full', hero.meter >= 100);
@@ -1518,7 +1570,7 @@ $('endBack').addEventListener('click', () => { location.href = '/games/era-clash
 let simTime = 0, internalH = Number(params.get('res')) || Q.res, frameEma = 16, scaleTimer = 0;
 const resMax = Math.max(internalH, Math.round(innerHeight * Math.min(devicePixelRatio, 2)));
 function applyRes() { const buf = renderer.getDrawingBufferSize(new THREE.Vector2()); post.setInternalScale(Math.min(1, internalH / Math.max(1, buf.y))); }
-function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); applyRes(); }
+function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.fov = computeAdaptiveFov(46, camera.aspect, 76); camera.updateProjectionMatrix(); applyRes(); }
 addEventListener('resize', resize); resize();
 // resolution follows GPU time where the browser exposes timestamps (CPU-bound frames no longer drag it to the floor);
 // otherwise the frame-time rule below stays in charge
@@ -1963,7 +2015,10 @@ const ACT_ICON: Record<OfferKind, string> = { lift: '⇧', throw: '➶', fire: '
 const _fwd = new THREE.Vector3();
 let lastLabel = '';
 function actionKey() {
-  return document.documentElement.classList.contains('pad') ? `<span class="ak gp gp-RB">RB</span>` : `<span class="ak">${inputName(binds.map.grab[0] ?? 'KeyG')}</span>`;
+  const inputMode = getActiveInputMode();
+  return (inputMode === 'gamepad' || inputMode === 'touch' || document.documentElement.classList.contains('pad'))
+    ? `<span class="ak gp gp-RB">RB</span>`
+    : `<span class="ak">${inputName(binds.map.grab[0] ?? 'KeyG')}</span>`;
 }
 /** Find what Action would do now and put its hint on screen (every frame from questTick, and on the press). */
 function scanActions() {
@@ -1977,8 +2032,10 @@ function scanActions() {
 }
 /** At the oar: what rows and steers, on the keys or the pad in use (the hint line while riding, the first-time card). */
 function boatControls() {
-  const pad = document.documentElement.classList.contains('pad');
-  return pad ? 'LS ↑ row · LS ↓ back water · LS ← → steer · L3 pull hard · RB step ashore at a landing'
+  const inputMode = getActiveInputMode();
+  const useXboxGlyphs = inputMode === 'gamepad' || inputMode === 'touch' || document.documentElement.classList.contains('pad');
+  return useXboxGlyphs
+    ? 'LS ↑ row · LS ↓ back water · LS ← → steer · RB step ashore at a landing'
     : `W row · S back water · A / D steer · Shift pull hard · ${inputName(binds.map.grab[0] ?? 'KeyG')} step ashore at a landing`;
 }
 let oarTold = false;

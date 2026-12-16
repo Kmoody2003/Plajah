@@ -179,20 +179,68 @@
       }
       .stage-wrap:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
       .stage-wrap:-webkit-full-screen { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
-      /* Portrait phones: taller frame. The 16:9 painting letterboxes at the
-         top (canvas object-fit), leaving the dark lower band for menus to
-         breathe and for the thumb clusters to sit in — not over the fighters. */
-      @media (max-width: 720px) and (orientation: portrait) {
-        .stage-wrap { aspect-ratio: 10 / 13; }
-        canvas#game { object-fit: contain; object-position: top center; background: var(--stage-frame); }
-        body.in-fight .stage-wrap { aspect-ratio: 10 / 13; }
+      /* Portrait phones: Era Clash 2D stays horizontal inside a shrunken 16:9 upper window
+         and docks the Plajah Standard Virtual Xbox Controller cleanly underneath — zero finger overlap, zero rotate nag! */
+      #handheldDock { display: none; }
+      @media (orientation: portrait) {
+        body.in-fight {
+          background: #0b0805;
+          overflow: hidden;
+        }
+        body.in-fight .wrap {
+          display: flex;
+          flex-direction: column;
+          padding: 0;
+          max-width: none;
+          width: 100%;
+          height: 100dvh;
+          min-height: 100dvh;
+          overflow: hidden;
+          box-sizing: border-box;
+        }
+        body.in-fight .stage-wrap {
+          width: 100%;
+          aspect-ratio: 16 / 9;
+          max-height: 46dvh;
+          flex: 0 0 auto;
+          margin-top: env(safe-area-inset-top, 0px);
+          border-radius: 0;
+          border-left: 0;
+          border-right: 0;
+        }
+        body.in-fight canvas#game {
+          object-fit: contain;
+          object-position: center center;
+          background: #0d0903;
+        }
+        html.plajah-input-touch body.in-fight #handheldDock {
+          display: flex;
+          flex: 1 1 auto;
+          width: 100%;
+          min-height: 0;
+        }
         .game-sub { display: none; }
         .mode-btn { padding: 9px 12px; }
         .diff-row { margin-top: 8px; }
         .xp-label { gap: 8px; }
-        #rotateHint { bottom: auto; top: 47%; }
-        #toast { top: 50%; }
-        #announce { align-items: flex-start; padding-top: 15%; box-sizing: border-box; }
+        #toast { top: 44%; }
+        #announce { align-items: center; padding-top: 0; box-sizing: border-box; }
+      }
+      /* Strict input-mode hygiene: hide ALL PC/keyboard UI paradigms on touch mobile until a physical keyboard/mouse connects */
+      html.plajah-input-touch #navHints,
+      html.plajah-input-touch [data-tab="keys"],
+      html.plajah-input-touch [data-pane="keys"],
+      html.plajah-input-touch .ctl-lb,
+      html.plajah-input-touch .ctl-rb,
+      html.plajah-input-touch #movesPanel td:nth-child(2),
+      html.plajah-input-touch #movesPanel td:nth-child(3),
+      html.plajah-input-touch .mp-note,
+      html.plajah-input-touch #touch,
+      #rotateHint { display: none !important; }
+      /* On touch mobile, menus in portrait have a taller readable stage frame */
+      @media (max-width: 720px) and (orientation: portrait) {
+        body:not(.in-fight) .stage-wrap { aspect-ratio: 9 / 12.5; min-height: 76dvh; }
+        body:not(.in-fight) canvas#game { object-fit: cover; }
       }
       #rotateHint {
         position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%);
@@ -988,7 +1036,7 @@
               <span class="gl gs ctl-lb">LB</span>
               <button class="ctl-tab sel" data-tab="pad">Controller</button>
               <button class="ctl-tab" data-tab="moves">Move List</button>
-              <button class="ctl-tab" data-tab="keys">Keyboard</button>
+              <button class="ctl-tab plajah-kbm-only" data-tab="keys">Keyboard</button>
               <span class="gl gs ctl-rb">RB</span>
             </div>
             <div class="ctl-body nav-scroll" id="ctlBody">
@@ -1049,39 +1097,19 @@
         <div id="toast"></div>
         <div id="rotateHint"><span class="ric">▭</span> Rotate your phone for a bigger arena</div>
 
-        <!-- Touch controls: left thumb moves, right thumb fights.
-             Multi-touch: hold ◀/▶ + tap JUMP, or hold BLOCK while attacking. -->
-        <div id="touch" aria-label="Touch controls">
-          <div class="tcluster move">
-            <button class="tbtn" data-k="left" aria-label="Move left"><span class="tic">◀</span></button>
-            <button class="tbtn" data-k="right" aria-label="Move right"><span class="tic">▶</span></button>
-            <button class="tbtn depth" data-k="up" aria-label="Move into the field"><span class="tic">▲</span>UP</button>
-            <button class="tbtn depth" data-k="down" aria-label="Move toward the front"><span class="tic">▼</span>DOWN</button>
-            <button class="tbtn jump" data-k="jump" aria-label="Jump"><span class="tic">▲</span>JUMP</button>
-            <button class="tbtn small" data-k="dash" aria-label="Dash"><span class="tic">»</span>DASH</button>
-          </div>
-          <div class="tcluster atk">
-            <button class="tbtn" data-k="block" aria-label="Block"><span class="tic">◆</span>BLK</button>
-            <button class="tbtn big" data-k="punch" aria-label="Punch">PUNCH</button>
-            <button class="tbtn big" data-k="kick" aria-label="Kick">KICK</button>
-            <button class="tbtn" data-k="weapon" id="tWeapon" aria-label="Weapon"><span class="tic">†</span>WPN</button>
-            <button class="tbtn small" data-k="spPunch1" aria-label="Flurry Jab special punch">FLUR</button>
-            <button class="tbtn small" data-k="spPunch2" aria-label="Haymaker special punch">HAYM</button>
-            <button class="tbtn small" data-k="spKick1" aria-label="Roundhouse special kick">RNDH</button>
-            <button class="tbtn small" data-k="spKick2" aria-label="Axe Kick special kick">AXEK</button>
-            <button class="tbtn small" data-k="uppercut" aria-label="Rising Uppercut">UPC</button>
-            <button class="tbtn small" data-k="sweep" aria-label="Low Sweep or Throw">SWP</button>
-            <button class="tbtn" data-k="super" id="tSuper" aria-label="Super move"><span class="tic">✦</span>SUPER</button>
-            <span></span>
-          </div>
-        </div>
+        <!-- Legacy touch container kept hidden for backward compatibility; replaced by Plajah Standard Virtual Xbox Controller -->
+        <div id="touch" aria-hidden="true" style="display:none"><button id="tWeapon"></button><button id="tSuper"></button></div>
       </div>
+      <!-- Portrait Handheld Lower Controller Deck (docks Plajah Standard Virtual Xbox Controller underneath the shrunken 16:9 arena) -->
+      <div id="handheldDock" aria-label="Plajah Handheld Controller Deck"></div>
 
     </div>
 
     <script src="rig2d.js"></script>
     <!-- Playthrough tutorial + telemetry (playkit/playthrough; bundle built by npm run build:playthrough; docs/GAME_TELEMETRY.md) -->
     <script src="/games/shared/plajah-playthrough.js"></script>
+    <!-- Plajah Standard Virtual Xbox Touch Controller & Input-Mode Detector (playkit/platform/plajahTouchController.ts) -->
+    <script src="/games/shared/plajah-touch-controller.js"></script>
     <script>
     var PT = window.PlajahPlaythrough ? window.PlajahPlaythrough.createPlaythroughKit({ game: "era-clash-2d", script: window.PlajahPlaythrough.scripts["era-clash-2d"], build: "web" }) : null;
     function ptEmit(n, p){ if (PT) PT.emit(n, p); }
@@ -1698,41 +1726,93 @@
       toast("Controller disconnected");
     });
 
-    /* Touch buttons: pointer-capture based so several buttons can be held at
-       once (multi-touch) and a sliding finger never gets stuck "on". */
+    /* Plajah Standard Virtual Xbox-Style Touch Controller (virtual analog thumbstick + Xbox ABXY + LB/LT/RB/RT).
+       In portrait, mounts cleanly inside #handheldDock below the shrunken 16:9 fighting arena;
+       in landscape, overlays translucent ergonomic thumb clusters at the bottom corners. */
+    var pjx2d = null;
     (function(){
-      var btns = document.querySelectorAll(".tbtn");
-      btns.forEach(function(b){
-        var k = b.getAttribute("data-k");
-        function on(e){
-          e.preventDefault();
-          try { b.setPointerCapture(e.pointerId); } catch(err){}
-          touchIn[k] = true; b.classList.add("held");
-          if (window.navigator && navigator.vibrate && (k === "punch" || k === "kick" || k === "weapon" || k === "super")) navigator.vibrate(8);
+      var api = window.PlajahTouchController;
+      if (api) {
+        api.installMobileViewportStandard({ gameId: "era-clash-2d", lockLandscapeInApp: false });
+        api.installInputModeDetector();
+        var dockEl = document.getElementById("handheldDock");
+        var stageEl = document.getElementById("stageWrap");
+        var superReady2d = false;
+        pjx2d = api.create({
+          gameId: "era-clash-2d",
+          layout: "handheld-bottom",
+          theme: "eraclash",
+          tier: "standard",
+          mount: dockEl || document.body,
+          stickLabel: "LS",
+          stickDeadzone: 0.14,
+          sprintThreshold: 0.94,
+          initialVisible: false,
+          zIndex: 28,
+          onStick: function(s){
+            touchIn.left = s.x < -0.26;
+            touchIn.right = s.x > 0.26;
+            var isCamp = (typeof game !== "undefined" && game.mode === "campaign");
+            if (isCamp) {
+              touchIn.up = s.y > 0.30;
+              touchIn.down = s.y < -0.30;
+            } else {
+              touchIn.up = false;
+              touchIn.down = false;
+              touchIn.jump = s.y > 0.62;
+              if (s.y < -0.62) touchIn.block = true;
+              else if (!pjx2d || !pjx2d.getState().buttons.B) touchIn.block = false;
+            }
+          },
+          buttons: {
+            X: { label: "PUNCH", haptic: "medium", onDown: function(){ touchIn.punch = true; }, onUp: function(){ touchIn.punch = false; } },
+            A: { label: "KICK", haptic: "medium", onDown: function(){ touchIn.kick = true; }, onUp: function(){ touchIn.kick = false; } },
+            B: { label: "BLOCK", haptic: "light", onDown: function(){ touchIn.block = true; }, onUp: function(){ touchIn.block = false; } },
+            Y: { label: "JUMP", haptic: "light", onDown: function(){ touchIn.jump = true; }, onUp: function(){ touchIn.jump = false; } },
+            LB: { label: "DASH", haptic: "light", onDown: function(){ touchIn.dash = true; }, onUp: function(){ touchIn.dash = false; } },
+            LT: { label: "UPPER", haptic: "medium", onDown: function(){ touchIn.uppercut = true; }, onUp: function(){ touchIn.uppercut = false; } },
+            RB: { label: "WEAPON", accent: "gold", haptic: "medium", onDown: function(){ touchIn.weapon = true; }, onUp: function(){ touchIn.weapon = false; } },
+            RT: {
+              label: "SUPER", accent: "danger", haptic: "impact",
+              onDown: function(){
+                if (superReady2d) touchIn.super = true;
+                else touchIn.spPunch1 = true;
+              },
+              onUp: function(){ touchIn.super = false; touchIn.spPunch1 = false; }
+            },
+            VIEW: { label: "SWEEP", haptic: "light", onDown: function(){ touchIn.sweep = true; }, onUp: function(){ touchIn.sweep = false; } },
+            MENU: { label: "PAUSE", haptic: "light", onTap: function(){ if (typeof game !== "undefined" && game.mode !== "online" && game.screen === "fight") togglePause(); } }
+          }
+        });
+        /* Reparent controller cleanly between #handheldDock (portrait) and #stageWrap (landscape overlay) */
+        function syncHandheldMount(){
+          if (!pjx2d) return;
+          var portrait = window.innerHeight > window.innerWidth;
+          var target = portrait ? (dockEl || document.body) : (stageEl || document.body);
+          if (pjx2d.root.parentElement !== target) target.appendChild(pjx2d.root);
+          pjx2d.setLayout(portrait ? "handheld-bottom" : "overlay");
         }
-        function off(e){
-          if (e) e.preventDefault();
-          touchIn[k] = false; b.classList.remove("held");
-        }
-        b.addEventListener("pointerdown", on);
-        b.addEventListener("pointerup", off);
-        b.addEventListener("pointercancel", off);
-        b.addEventListener("lostpointercapture", function(){ off(null); });
-        b.addEventListener("contextmenu", function(e){ e.preventDefault(); });
-      });
+        syncHandheldMount();
+        window.addEventListener("resize", syncHandheldMount, { passive: true });
+        window.addEventListener("orientationchange", function(){ setTimeout(syncHandheldMount, 60); }, { passive: true });
+        pjx2d._setSuperReady = function(ok){ superReady2d = !!ok; };
+      }
       /* Long-press on the arena must not summon a context menu / scroll away mid-fight. */
       var wrap = document.getElementById("stageWrap");
       wrap.addEventListener("contextmenu", function(e){ e.preventDefault(); });
       wrap.addEventListener("touchmove", function(e){ if (game.screen === "fight") e.preventDefault(); }, { passive: false });
     })();
     function isTouch(){
+      if (window.PlajahTouchController && window.PlajahTouchController.getActiveInputMode) {
+        return window.PlajahTouchController.getActiveInputMode() === "touch";
+      }
       if ("ontouchstart" in window) return true;
       if (navigator.maxTouchPoints > 0) return true;
       try { return window.matchMedia && window.matchMedia("(pointer: coarse)").matches; } catch(e){ return false; }
     }
     function clearTouch(){
       for (var k in touchIn) touchIn[k] = false;
-      document.querySelectorAll(".tbtn.held").forEach(function(b){ b.classList.remove("held"); });
+      if (pjx2d) pjx2d.clearInputs();
     }
 
     /* ============================== GAME STATE ============================== */
@@ -4134,29 +4214,34 @@
         mt.style.width = clamp(f.meter, 0, 100) + "%"; mt.classList.toggle("full", f.meter >= 100);
       });
       $("timer").textContent = Math.max(0, Math.ceil(game.timer));
-      if ($("touch").classList.contains("on")){
+      if (pjx2d){
         var mine = controlledFighterSafe();
         if (mine){
-          $("tSuper").classList.toggle("ready", !!(mine.canSuper && mine.meter >= 100));
-          $("tSuper").classList.toggle("locked", !mine.canSuper);
-          $("tWeapon").classList.toggle("locked", !mine.canWeapon);
+          var supOk = !!(mine.canSuper && mine.meter >= 100);
+          var exOk = !!(mine.meter >= 50);
+          if (pjx2d._setSuperReady) pjx2d._setSuperReady(supOk || exOk);
+          pjx2d.setButtonState("RT", { label: supOk ? "SUPER" : exOk ? "EX ART" : "FLURRY", ready: supOk || exOk });
+          pjx2d.setButtonState("RB", { locked: !mine.canWeapon });
         }
       }
     }
     function updateTouchVisibility(){
-      /* Player 1 gets thumb controls on any touch device, in every mode —
-         in Local Versus they drive Player 1 while Player 2 uses the keyboard. */
+      /* Player 1 gets the Plajah Standard Virtual Xbox Controller on touch devices during live fights. */
       var inFight = game.screen === "fight";
-      var show = inFight && isTouch();
-      $("touch").classList.toggle("on", show);
+      var show = inFight && isTouch() && !game.paused;
       document.body.classList.toggle("in-fight", inFight);
+      if (pjx2d) pjx2d.setVisible(inFight && !game.paused);
       if (!show) clearTouch();
       var mine = controlledFighterSafe();
-      $("tWeapon").classList.toggle("locked", !(mine ? mine.canWeapon : canWeapon()));
+      var canWpn = !!(mine ? mine.canWeapon : canWeapon());
       var superReady = !!(mine && mine.canSuper && mine.meter >= 100);
-      $("tSuper").classList.toggle("locked", !(mine ? mine.canSuper : canSuper()));
-      $("tSuper").classList.toggle("ready", superReady);
-      $("pauseBtn").style.display = (game.mode === "online") ? "none" : "block";
+      var exReady = !!(mine && mine.meter >= 50);
+      if (pjx2d) {
+        if (pjx2d._setSuperReady) pjx2d._setSuperReady(superReady || exReady);
+        pjx2d.setButtonState("RB", { locked: !canWpn });
+        pjx2d.setButtonState("RT", { label: superReady ? "SUPER" : exReady ? "EX ART" : "FLURRY", ready: superReady || exReady });
+      }
+      $("pauseBtn").style.display = (game.mode === "online" || (isTouch() && inFight)) ? "none" : "block";
       updateRotateHint();
     }
     function controlledFighterSafe(){
@@ -4165,9 +4250,7 @@
       return controlledFighter();
     }
     function updateRotateHint(){
-      var el = $("rotateHint"); if (!el) return;
-      var portrait = window.innerHeight > window.innerWidth;
-      el.classList.toggle("on", !!(isTouch() && portrait && game.screen === "fight"));
+      var el = $("rotateHint"); if (el) el.classList.remove("on");
     }
     function updateProfileUI(){
       $("lvlNum").textContent = profile.level;
@@ -5213,7 +5296,7 @@
     /* ---------- campaign flow ---------- */
     document.getElementById("camp3d").addEventListener("click", function(){
       var dev = location.port === "4340";
-      location.href = dev ? "/" : "/games/era-clash/3d/play/";
+      location.href = dev ? "/" : "/games/era-clash/3d/play/index.html";
     });
     function openCampaign(){
       game.mode = "campaign"; game.attract = true; brawl = null;
@@ -6421,6 +6504,7 @@
       if (!game.paused) $("controlsScreen").classList.remove("on");
       $("btnQuitMatch").textContent = game.mode === "campaign" ? "Quit to Tales" : "Quit to Menu";
       $("pauseScreen").classList.toggle("on", game.paused);
+      updateTouchVisibility();
     }
     function init(){
       updateProfileUI();

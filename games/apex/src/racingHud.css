@@ -10,6 +10,28 @@
 .race-status{position:absolute;bottom:max(85px,calc(env(safe-area-inset-bottom) + 64px));left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.17em;color:#90e4e7;font-weight:700}
 .race-status[data-severity=warning]{color:#ffbf77}
 .race-hint{position:absolute;bottom:max(14px,env(safe-area-inset-bottom));left:max(122px,env(safe-area-inset-left));font-size:9px;letter-spacing:.08em;color:#bfccd5b0}
-.race-touch .race-instruments{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 158px);width:240px;height:184px;right:max(8px,env(safe-area-inset-right))}
-@media(max-width:800px){.race-map{top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));width:146px}.race-map-canvas{width:146px;height:146px}.race-location{font-size:8px}.race-instruments{width:246px;height:188px;right:max(4px,env(safe-area-inset-right));bottom:max(8px,env(safe-area-inset-bottom))}.race-lap{top:max(12px,env(safe-area-inset-top));left:auto;right:max(72px,env(safe-area-inset-right));transform:none;font-size:10px;max-width:calc(100vw - 240px);overflow:hidden}.race-hint{display:none}.race-status{bottom:max(44px,calc(env(safe-area-inset-bottom) + 32px));font-size:8px;max-width:45%;text-align:center}}
-@media(max-height:480px){.race-map-canvas{width:124px;height:124px}.race-map{width:124px;top:max(8px,env(safe-area-inset-top))}.race-touch .race-instruments{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 98px);width:190px;height:146px}.race-location{display:none}}
+html.plajah-input-touch .race-hint, .race-touch .race-hint{display:none !important}
+.race-touch .race-instruments{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 196px);width:210px;height:160px;right:max(8px,env(safe-area-inset-right))}
+/* Portrait mobile driving HUD: compact top minimap & lap bar, speedometer lifted well clear of the Xbox touch controller */
+@media(orientation:portrait){
+  .race-map{top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));width:116px}
+  .race-map-canvas{width:116px;height:116px}
+  .race-eyebrow{font-size:8px;margin-bottom:4px}
+  .race-location{font-size:8px;padding-top:4px;max-width:128px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .race-lap{top:max(10px,env(safe-area-inset-top));left:auto;right:max(10px,env(safe-area-inset-right));transform:none;font-size:10px;padding:7px 10px;max-width:calc(100vw - 144px);overflow:hidden;text-overflow:ellipsis}
+  .race-instruments{width:176px;height:134px;right:max(6px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom))}
+  .race-touch .race-instruments{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 220px);width:168px;height:128px;right:max(6px,env(safe-area-inset-right))}
+  .race-status{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 206px);font-size:9px;max-width:80%;text-align:center}
+  .race-hint{display:none}
+}
+/* Landscape mobile driving HUD */
+@media(max-height:520px) and (orientation:landscape){
+  .race-map{width:112px;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left))}
+  .race-map-canvas{width:112px;height:112px}
+  .race-eyebrow{display:none}
+  .race-location{display:none}
+  .race-lap{top:max(8px,env(safe-area-inset-top));padding:6px 12px;font-size:10.5px}
+  .race-touch .race-instruments{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 166px);width:172px;height:130px;right:max(8px,env(safe-area-inset-right))}
+  .race-status{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 48px);font-size:9px}
+  .race-hint{display:none}
+}

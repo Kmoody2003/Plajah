@@ -3,6 +3,7 @@
 // a wakō ship's gunwale rail from the dark sea, and built generically so bows, arrows, and thrown
 // weapons later in the campaign share the exact same aiming feel, ballistic preview, and draw-release tension.
 import * as THREE from 'three/webgpu';
+import { getActiveInputMode } from '../../../../playkit/platform/mobileStandard';
 
 export type AimKind = 'harpoon' | 'bow';
 
@@ -186,7 +187,7 @@ export class AimThrow {
         </svg>
         <div id="aimStatus" class="cz" style="position:absolute;top:76px;white-space:nowrap;font-size:12px;letter-spacing:.18em;color:#f4e6c8;text-shadow:0 1px 6px #000">AIM AT THE SHIP RAIL</div>
       </div>
-      <div id="aimPrompt" style="position:fixed;left:50%;bottom:7.5vh;transform:translateX(-50%);padding:8px 18px;border:1px solid #c9973f88;border-radius:5px;background:rgba(10,7,5,.78);color:#f4e6c8;font:14px/1.4 system-ui,sans-serif;text-shadow:0 1px 3px #000;white-space:nowrap"></div>
+      <div id="aimPrompt" style="position:fixed;left:50%;bottom:7.5vh;transform:translateX(-50%);padding:8px 16px;border:1px solid #c9973f88;border-radius:6px;background:rgba(10,7,5,.82);color:#f4e6c8;font:13.5px/1.4 system-ui,sans-serif;text-shadow:0 1px 3px #000;max-width:min(92vw,680px);text-align:center"></div>
     `;
     document.body.appendChild(this.hud);
     this.hudCircle = this.hud.querySelector('#aimArc') as SVGCircleElement;
@@ -219,7 +220,18 @@ export class AimThrow {
     this.missT = 0;
     this.lockedTarget = null;
     this.hud.style.display = 'block';
-    this.hudPrompt.textContent = session.prompt ?? 'Move mouse / arrows to aim · Hold & release Click / Space / G to throw · Right-click to swim';
+    const mode = getActiveInputMode();
+    if (mode === 'touch') {
+      this.hudPrompt.textContent = session.kind === 'harpoon'
+        ? 'Drag screen to aim at the ship rail · Hold & release RT to throw · Tap B to swim'
+        : 'Drag screen to aim · Hold & release RT to loose · Tap B to cancel';
+    } else if (mode === 'gamepad') {
+      this.hudPrompt.textContent = session.kind === 'harpoon'
+        ? 'Right Stick to aim at the ship rail · Hold & release RT to throw · B to swim'
+        : 'Right Stick to aim · Hold & release RT to loose · B to cancel';
+    } else {
+      this.hudPrompt.textContent = session.prompt ?? 'Move mouse / arrows to aim · Hold & release Click / Space / G to throw · Right-click to swim';
+    }
     this.arcLine.visible = true;
     this.harpoon.visible = true;
     this.ropeLine.visible = session.kind === 'harpoon';
@@ -277,6 +289,14 @@ export class AimThrow {
     } else if (!down && this.drawing) {
       this.release();
     }
+  }
+
+  /** Cancel aiming cleanly (touch B button / gamepad B) and invoke session onCancel. */
+  cancel() {
+    if (!this.session || this.flight) return;
+    const cb = this.session.onCancel;
+    this.end(false);
+    cb?.();
   }
 
   private onMouseMove = (e: MouseEvent) => {

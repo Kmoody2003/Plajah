@@ -38,7 +38,17 @@
 //   Right Stick + LT/RT Orbit & zoom the 3D World Map smoothly
 //   Menu / Start        Toggle Settings panel from anywhere
 
-import { bindFullscreenButton, PlajahAndroidRuntimeBridge } from '../../../playkit/platform/mobileStandard';
+import {
+  getActiveInputMode,
+  installInputModeDetector,
+  PlajahAndroidRuntimeBridge,
+} from '../../../playkit/platform/mobileStandard';
+import {
+  createPlajahTouchController,
+  type ControllerSchemeTier,
+  type CustomControllerScheme,
+  type PlajahTouchControllerHandle,
+} from '../../../playkit/platform/plajahTouchController';
 
 export interface DriveAxes {
   throttle: number;
@@ -140,11 +150,14 @@ export class DriveInput {
   private navLastDir = '';
   private toastEl: HTMLDivElement | null = null;
   private toastHideTimer = 0;
-  // touch state
-  private touch = { gas: 0, brake: 0, hand: false, steer: 0 };
-  private root: HTMLDivElement | null = null;
-  private replayBtns: HTMLElement[] = [];
+  // touch state (driven by Plajah Standard Virtual Xbox Controller)
+  private touch = { gas: 0, brake: 0, hand: false, steer: 0, stickY: 0, moveX: 0, moveY: 0, sprint: false, lookX: 0, lookY: 0 };
+  private touchCtrl: PlajahTouchControllerHandle | null = null;
+  private lastTouchUiMode: 'drive' | 'foot' | 'replay' | '' = '';
   touchMode = false;
+  /** Developer tier for touch controller layout ('standard' enforces Plajah's unified Xbox layout). */
+  controllerTier: ControllerSchemeTier = 'standard';
+  customControllerScheme: CustomControllerScheme | null = null;
 
   /** Host state hooks (wired by region.ts) */
   replayOn: () => boolean = () => false;
@@ -165,13 +178,24 @@ export class DriveInput {
 
   constructor() {
     this.injectFocusStyles();
-    const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-    addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch' && !this.touchMode) this.enableTouch();
+    const detector = installInputModeDetector();
+    this.touchMode = detector.mode === 'touch';
+    if (this.touchMode) this.build();
+    detector.onChange((mode) => {
+      this.touchMode = mode === 'touch';
+      if (this.touchMode) {
+        if (!this.touchCtrl) this.build();
+      } else {
+        this.clearFocus();
+        this.resetTouchAxes();
+        this.touchCtrl?.setVisible(false);
+      }
+    });
+    window.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.pointerType === 'touch' && !this.touchCtrl) this.enableTouch();
       // Clear gamepad focus ring if the user switches back to mouse
       if (e.pointerType === 'mouse') this.clearFocus();
     }, { passive: true });
-    if (coarse || 'ontouchstart' in window) this.enableTouch();
 
     addEventListener('gamepadconnected', (e) => {
       const gp = (e as GamepadEvent).gamepad;
@@ -258,10 +282,22 @@ export class DriveInput {
     }, 3400);
   }
 
+  private resetTouchAxes(): void {
+    this.touch.gas = 0;
+    this.touch.brake = 0;
+    this.touch.hand = false;
+    this.touch.steer = 0;
+    this.touch.stickY = 0;
+    this.touch.moveX = 0;
+    this.touch.moveY = 0;
+    this.touch.sprint = false;
+    this.touch.lookX = 0;
+    this.touch.lookY = 0;
+  }
+
   private enableTouch(): void {
-    if (this.touchMode) return;
-    this.touchMode = true;
-    this.build();
+    this.touchMode = getActiveInputMode() === 'touch';
+    if (!this.touchCtrl) this.build();
   }
 
   private clearFocus(): void {
@@ -653,16 +689,71 @@ export class DriveInput {
       if (tt.gas > t) { t = tt.gas; analogPedals = false; }
       if (tt.brake > b) { b = tt.brake; analogPedals = false; }
       if (Math.abs(tt.steer) > Math.abs(s)) { s = tt.steer; analogSteer = true; }
+      if (Math.abs(tt.stickY) > Math.abs(sy)) sy = tt.stickY;
       if (tt.hand) hand = true;
-      if (this.footOn() && !mvx && !mvy) { mvy = tt.gas - tt.brake; mvx = -tt.steer; if (tt.hand) sprint = true; }   // on foot the touch pedals and wheel walk
-      if (this.root) {
-        this.root.style.display = live ? 'block' : 'none';
-        const rep = isReplay;
-        for (const e of this.replayBtns) e.style.display = rep ? 'flex' : 'none';
-        this.root.querySelectorAll<HTMLElement>('[data-drv-btn]').forEach((b) => { b.style.display = rep ? 'none' : 'inline-flex'; });
-        (this.root.querySelector('[data-drv]') as HTMLElement | null)?.style.setProperty('display', rep ? 'none' : 'block');
+      if (Math.abs(tt.lookX) > 0.001 || Math.abs(tt.lookY) > 0.001) {
+        lx += tt.lookX;
+        ly += tt.lookY;
+        tt.lookX *= 0.45;
+        tt.lookY *= 0.45;
+        if (Math.abs(tt.lookX) < 0.005) tt.lookX = 0;
+        if (Math.abs(tt.lookY) < 0.005) tt.lookY = 0;
       }
-      active = active || tt.gas > 0 || tt.brake > 0 || Math.abs(tt.steer) > 0;
+      if (this.footOn()) {
+        if (!mvx && !mvy) { mvx = tt.moveX; mvy = tt.moveY; }
+        if (tt.sprint || tt.gas > 0.5) sprint = true;
+      }
+      if (this.touchCtrl) {
+        const showPad = live && !isPhoto;
+        this.touchCtrl.setVisible(showPad);
+        const uiMode: 'drive' | 'foot' | 'replay' = isReplay ? 'replay' : this.footOn() ? 'foot' : 'drive';
+        if (showPad && uiMode !== this.lastTouchUiMode) {
+          this.lastTouchUiMode = uiMode;
+          if (uiMode === 'replay') {
+            this.touchCtrl.setButtonsConfig({
+              A: { label: 'PLAY' },
+              B: { label: 'EXIT' },
+              X: { label: 'REW' },
+              Y: { label: 'CAM' },
+              LB: { label: 'RADIO ‹' },
+              LT: { label: 'REW' },
+              RB: { label: 'FWD' },
+              RT: { label: 'PLAY' },
+              VIEW: { label: 'EXIT' },
+              MENU: { label: 'EXIT' },
+            });
+          } else if (uiMode === 'foot') {
+            this.touchCtrl.setButtonsConfig({
+              A: { label: 'JUMP' },
+              B: { label: 'BACK' },
+              X: { label: 'USE' },
+              Y: { label: 'VIEW' },
+              LB: { label: 'RADIO ‹' },
+              LT: { label: 'WALK' },
+              RB: { label: 'CAR' },
+              RT: { label: 'SPRINT' },
+              VIEW: { label: 'CAR' },
+              MENU: { label: 'MENU' },
+            });
+          } else {
+            this.touchCtrl.setButtonsConfig({
+              A: { label: 'DRIFT' },
+              B: { label: 'LOOK' },
+              X: { label: 'REPLAY' },
+              Y: { label: 'CAM' },
+              LB: { label: 'RADIO ‹' },
+              LT: { label: 'BRAKE' },
+              RB: { label: 'RADIO ›' },
+              RT: { label: 'GAS' },
+              VIEW: { label: 'RESET' },
+              MENU: { label: 'MENU' },
+            });
+          }
+        }
+      }
+      active = active || tt.gas > 0 || tt.brake > 0 || Math.abs(tt.steer) > 0 || Math.abs(tt.moveX) > 0 || Math.abs(tt.moveY) > 0;
+    } else if (this.touchCtrl) {
+      this.touchCtrl.setVisible(false);
     }
 
     ax.throttle = t;
@@ -686,67 +777,141 @@ export class DriveInput {
   }
 
   private build(): void {
-    const root = document.createElement('div');
-    root.style.cssText = 'position:fixed;inset:0;z-index:30;pointer-events:none;display:none;font:700 12px Inter,system-ui,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;touch-action:none';
-    const mk = (css: string, label: string, parent: HTMLElement = root): HTMLDivElement => {
-      const d = document.createElement('div');
-      d.style.cssText = 'position:absolute;pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center;text-align:center;border-radius:18px;letter-spacing:.08em;background:rgba(14,16,28,.52);border:1.5px solid rgba(255,255,255,.28);backdrop-filter:blur(6px);' + css;
-      d.textContent = label; parent.appendChild(d); return d;
+    if (this.touchCtrl) return;
+    const tap = (code: string, key?: string): void => {
+      press(code, key);
+      setTimeout(() => release(code, key), 65);
     };
-    const drv = document.createElement('div'); drv.setAttribute('data-drv', '1'); drv.style.cssText = 'position:absolute;inset:0;pointer-events:none'; root.appendChild(drv);
-    const wheel = mk('left:max(14px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));width:min(42vw,300px);height:min(34vh,170px);border-radius:90px', 'STEER', drv);
-    const knob = document.createElement('div'); knob.style.cssText = 'position:absolute;left:50%;top:50%;width:62px;height:62px;margin:-31px 0 0 -31px;border-radius:50%;background:rgba(0,218,243,.5);border:2px solid rgba(0,218,243,.9);pointer-events:none'; wheel.appendChild(knob);
-    let wid = -1;
-    const setSteer = (x: number): void => { const r = wheel.getBoundingClientRect(); const k = Math.max(-1, Math.min(1, (x - (r.left + r.width / 2)) / (r.width * 0.34))); this.touch.steer = -shapeSteerTouch(k); knob.style.transform = `translateX(${k * r.width * 0.34}px)`; };
-    wheel.addEventListener('pointerdown', (e) => { wid = e.pointerId; try { wheel.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } setSteer(e.clientX); e.preventDefault(); });
-    wheel.addEventListener('pointermove', (e) => { if (e.pointerId === wid) setSteer(e.clientX); });
-    const endW = (e: PointerEvent): void => { if (e.pointerId === wid) { wid = -1; this.touch.steer = 0; knob.style.transform = ''; } };
-    wheel.addEventListener('pointerup', endW); wheel.addEventListener('pointercancel', endW);
-    const holdBtn = (el: HTMLElement, on: () => void, off: () => void, haptic: 'light' | 'medium' = 'light'): void => {
-      let id = -1;
-      el.addEventListener('pointerdown', (e) => { id = e.pointerId; try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } PlajahAndroidRuntimeBridge.hapticPulse(haptic); on(); el.style.background = 'rgba(255,140,0,.55)'; e.preventDefault(); });
-      const end = (e: PointerEvent): void => { if (e.pointerId === id) { id = -1; off(); el.style.background = 'rgba(14,16,28,.52)'; } };
-      el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
-    };
-    const gas = mk('right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));width:min(20vw,130px);height:min(34vh,170px);font-size:14px', 'GAS', drv);
-    const brk = mk('right:calc(max(14px,env(safe-area-inset-right)) + min(20vw,130px) + 12px);bottom:max(14px,env(safe-area-inset-bottom));width:min(15vw,96px);height:min(24vh,120px);font-size:13px', 'BRAKE', drv);
-    const hnd = mk('right:calc(max(14px,env(safe-area-inset-right)) + min(20vw,130px) + 12px);bottom:calc(max(14px,env(safe-area-inset-bottom)) + min(24vh,120px) + 10px);width:min(15vw,96px);height:46px;font-size:11px', 'HAND', drv);
-    holdBtn(gas, () => { this.touch.gas = 1; }, () => { this.touch.gas = 0; }, 'light');
-    holdBtn(brk, () => { this.touch.brake = 1; }, () => { this.touch.brake = 0; }, 'light');
-    holdBtn(hnd, () => { this.touch.hand = true; }, () => { this.touch.hand = false; }, 'medium');
-    const topBar = document.createElement('div');
-    topBar.style.cssText = 'position:fixed;right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;pointer-events:none;z-index:32';
-    root.appendChild(topBar);
-    const topPill = (label: string, onTap: () => void, accent = false): HTMLButtonElement => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = label;
-      b.style.cssText = `pointer-events:auto;touch-action:manipulation;min-width:46px;height:40px;padding:0 11px;border-radius:12px;font:700 10.5px Inter,system-ui,sans-serif;letter-spacing:.08em;color:#fff;background:${accent ? 'rgba(0,218,243,.22)' : 'rgba(14,16,28,.64)'};border:1.5px solid ${accent ? 'rgba(0,218,243,.62)' : 'rgba(255,255,255,.28)'};backdrop-filter:blur(6px);cursor:pointer`;
-      b.addEventListener('pointerdown', (e) => { PlajahAndroidRuntimeBridge.hapticPulse('light'); onTap(); e.preventDefault(); });
-      topBar.appendChild(b);
-      return b;
-    };
-    const tapCode = (label: string, code: string, drvOnly = false): HTMLButtonElement => {
-      const b = topPill(label, () => { press(code); setTimeout(() => release(code), 60); });
-      if (drvOnly) b.dataset.drvBtn = '1';
-      return b;
-    };
-    tapCode('CAM', 'KeyC');
-    tapCode('REPLAY', 'KeyP', true);
-    tapCode('RESET', 'KeyR', true);
-    const fsBtn = document.createElement('button');
-    fsBtn.type = 'button';
-    fsBtn.style.cssText = 'pointer-events:auto;touch-action:manipulation;min-width:42px;height:40px;padding:0 11px;border-radius:12px;font:700 11px Inter,system-ui,sans-serif;letter-spacing:.06em;color:#aef7ff;background:rgba(14,16,28,.64);border:1.5px solid rgba(0,218,243,.45);backdrop-filter:blur(6px);cursor:pointer';
-    bindFullscreenButton(fsBtn, { enterLabel: '⛶', exitLabel: '✕ FS', lockLandscape: true });
-    topBar.appendChild(fsBtn);
-    topPill('❚❚ MENU', () => this.toggleSettings(), true);
-    const rb = (label: string, code: string): void => {
-      const b = tapCode(label, code);
-      b.style.display = 'none';
-      this.replayBtns.push(b);
-    };
-    rb('PAUSE', 'Space'); rb('◀◀', 'ArrowLeft'); rb('▶▶', 'ArrowRight');
-    document.body.appendChild(root);
-    this.root = root;
+    this.touchCtrl = createPlajahTouchController({
+      gameId: 'apex-elohim',
+      layout: 'overlay',
+      theme: 'apex',
+      tier: this.controllerTier,
+      customScheme: this.customControllerScheme,
+      stickLabel: 'LS',
+      stickDeadzone: 0.05,
+      sprintThreshold: 0.88,
+      initialVisible: false,
+      zIndex: 30,
+      onStick: (s) => {
+        this.touch.steer = -shapeSteerTouch(s.x);
+        this.touch.stickY = s.y;
+        this.touch.moveX = s.x;
+        this.touch.moveY = s.y;
+        this.touch.sprint = s.sprint;
+      },
+      enableLookPad: true,
+      shouldCaptureLook: (e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.('#panel, #quickMenu, #brief, #menu, #transitPanel, button, a, input, select')) {
+          return false;
+        }
+        return this.drivingOn() && !this.settingsOpen() && !this.replayOn() && !this.photoOn();
+      },
+      onLook: (dx, dy) => {
+        this.touch.lookX = Math.max(-1, Math.min(1, dx * 0.045));
+        this.touch.lookY = Math.max(-1, Math.min(1, dy * 0.045));
+      },
+      buttons: {
+        // Left triggers/shoulders: Brake/Reverse + Radio Prev
+        LT: {
+          label: 'BRAKE',
+          accent: 'danger',
+          haptic: 'light',
+          onDown: () => {
+            if (this.replayOn()) tap('ArrowLeft', 'ArrowLeft');
+            else this.touch.brake = 1;
+          },
+          onUp: () => { this.touch.brake = 0; },
+        },
+        LB: {
+          label: 'RADIO ‹',
+          haptic: 'light',
+          onTap: () => tap('BracketLeft', '['),
+        },
+        // Right triggers/shoulders: Gas/Sprint + Radio Next / Enter Car
+        RT: {
+          label: 'GAS',
+          accent: 'primary',
+          haptic: 'light',
+          onDown: () => {
+            if (this.replayOn()) tap('Space', ' ');
+            else this.touch.gas = 1;
+          },
+          onUp: () => { this.touch.gas = 0; },
+        },
+        RB: {
+          label: 'RADIO ›',
+          accent: 'cyan',
+          haptic: 'light',
+          onTap: () => {
+            if (this.replayOn()) tap('ArrowRight', 'ArrowRight');
+            else if (this.footOn()) tap('KeyG', 'g');
+            else tap('BracketRight', ']');
+          },
+        },
+        // Authentic Xbox ABXY Diamond
+        A: {
+          label: 'DRIFT',
+          haptic: 'medium',
+          onDown: () => {
+            if (this.replayOn()) { tap('Space', ' '); return; }
+            this.touch.hand = true;
+            press('Space', ' ');
+          },
+          onUp: () => {
+            this.touch.hand = false;
+            release('Space', ' ');
+          },
+        },
+        B: {
+          label: 'LOOK',
+          haptic: 'light',
+          onDown: () => {
+            if (this.replayOn() || this.footOn()) { tap('Escape', 'Escape'); return; }
+            press('KeyB', 'b');
+          },
+          onUp: () => {
+            if (!this.replayOn() && !this.footOn()) release('KeyB', 'b');
+          },
+        },
+        X: {
+          label: 'REPLAY',
+          haptic: 'light',
+          onTap: () => {
+            if (this.replayOn()) tap('ArrowLeft', 'ArrowLeft');
+            else if (this.footOn()) tap('KeyE', 'e');
+            else tap('KeyP', 'p');
+          },
+        },
+        Y: {
+          label: 'CAM',
+          haptic: 'light',
+          onTap: () => {
+            if (this.footOn()) tap('KeyV', 'v');
+            else tap('KeyC', 'c');
+          },
+        },
+        // Utility center pills
+        VIEW: {
+          label: 'RESET',
+          haptic: 'light',
+          onTap: () => {
+            if (this.replayOn()) tap('Escape', 'Escape');
+            else if (this.footOn()) tap('KeyG', 'g');
+            else tap('KeyR', 'r');
+          },
+        },
+        MENU: {
+          label: 'MENU',
+          accent: 'cyan',
+          haptic: 'light',
+          onTap: () => {
+            if (this.replayOn()) tap('Escape', 'Escape');
+            else this.toggleSettings();
+          },
+        },
+      },
+    });
   }
 }

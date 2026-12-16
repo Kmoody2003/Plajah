@@ -335,9 +335,15 @@ export function loadGLB(url: string) {
     });
     const bytes = (gpu ? get(gpu).catch(() => get(url)) : get(url))
       .then((b) => { M.itemEnd(url); return b; }, (e) => { M.itemError(url); M.itemEnd(url); throw e; });
+    const isMobileBrowser = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
     glbCache.set(url, Promise.all([bytes, ktx2Ready]).then(([buf, ktx]) =>
       new GLTFLoader().setKTX2Loader(ktx).setMeshoptDecoder(MeshoptDecoder).parseAsync(buf, url.slice(0, url.lastIndexOf('/') + 1))).then(async (g) => {
-        if (textureTier() === '1k' && !HERO_URLS.has(url)) await shrinkMaps(g.scene);
+        if (isMobileBrowser) {
+          // Mobile browsers share a tight ~300–450 MB tab ceiling: cap hero textures at 1024 px and all other cast at 512 px (4x less VRAM)
+          await shrinkMaps(g.scene, HERO_URLS.has(url) ? 1024 : 512);
+        } else if (textureTier() === '1k' && !HERO_URLS.has(url)) {
+          await shrinkMaps(g.scene);
+        }
         snapshotRest(g.scene); return g;
       }));
   }

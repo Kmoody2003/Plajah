@@ -8,6 +8,7 @@
 // chapter (beginChapter → naval.begin()). Nothing here owns the sea or the ships: the last two beats film the naval
 // mission's own wakō ships and the tenma it starts in (naval.ts, raft.ts), so the film ends where the play begins.
 import * as THREE from 'three/webgpu';
+import { computeAdaptiveFov } from '../../../playkit/platform/mobileStandard';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB, retarget, CMU_TO_CONTRACT, type RigSpec } from './core/character';
 import { Bird, SPECIES } from './core/bird';
@@ -98,7 +99,7 @@ export class Opening {
     this.skipBtn = document.createElement('button');
     // plain to see from the first frame: in the lower letterbox bar, with the key and the pad button that also skip
     this.skipBtn.id = 'openSkip';
-    this.skipBtn.innerHTML = 'Skip to the boat&nbsp;›<span style="margin-left:12px;opacity:.6;font-size:12px">Esc · Ⓑ</span>';
+    this.skipBtn.innerHTML = 'Skip to the boat&nbsp;›<span class="plajah-kbm-only" style="margin-left:10px;opacity:.6;font-size:12px">Esc</span><span class="plajah-pad-only" style="margin-left:10px;opacity:.75;font-size:12px">Ⓑ</span>';
     this.skipBtn.style.cssText = 'position:fixed;right:3vw;bottom:calc(5.5vh - 22px);z-index:40;display:none;min-height:44px;padding:12px 22px;border:1px solid #f0c46aaa;border-radius:6px;background:#000c;color:#f6ecd8;font:600 16px/1 system-ui,sans-serif;letter-spacing:.06em;cursor:pointer';
     this.skipBtn.addEventListener('click', () => this.skip());
     document.body.appendChild(this.skipBtn);
@@ -255,7 +256,8 @@ export class Opening {
     shot.cam(ease(t), this._a); shot.look(ease(t), this._b);
     const cam = this.c.camera;
     cam.position.copy(this._a); cam.lookAt(this._b);
-    const fov = shot.fov ?? 40; if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
+    const fov = computeAdaptiveFov(shot.fov ?? 40, cam.aspect, 68);
+    if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); }
     this.bird.update(dt);
     this.sayoMixer?.update(dt);
     if (this.crewOn) this.seatCrew();

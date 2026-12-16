@@ -198,16 +198,18 @@ export default defineConfig(({ mode }) => {
                 options: { cacheName: 'plajah-ml', expiration: { maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 365 } },
               },
               {
-                // Game entry HTML (/games/*/play/*.html): wait longer before falling back to cache so a slow
-                // network after a deploy never serves stale HTML referencing a deleted hashed JS chunk.
+                // Game entry HTML (/games/**/*.html and /games/**/ directory routes like /games/era-clash/3d/play/):
+                // ALWAYS fetch fresh from network first for both top-level documents and embedded iframes so mobile
+                // browsers never get stuck serving an older cached game version or deleted hashed JS chunks.
                 urlPattern: ({ request, url }: { request: Request; url: URL }) =>
-                  (request.destination === 'document' || request.destination === 'iframe') &&
-                  /^\/games\/.+\/play\/.+\.html$/.test(url.pathname),
+                  (request.destination === 'document' || request.destination === 'iframe' || request.mode === 'navigate') &&
+                  url.pathname.startsWith('/games/') &&
+                  (url.pathname.endsWith('.html') || url.pathname.endsWith('/')),
                 handler: 'NetworkFirst' as const,
                 options: {
-                  cacheName: 'plajah-game-html',
-                  networkTimeoutSeconds: 12,
-                  expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 6 }
+                  cacheName: 'plajah-game-html-v2',
+                  networkTimeoutSeconds: 8,
+                  expiration: { maxEntries: 16, maxAgeSeconds: 60 * 30 }
                 }
               },
               {

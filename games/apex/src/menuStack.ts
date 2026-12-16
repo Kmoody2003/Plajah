@@ -60,10 +60,10 @@ export function createMenuStack(onFocus: (at: MapPoint | null) => void): MenuSta
   el.append(top, scroller, bottom);
   const hint = document.createElement('div');
   hint.style.cssText = 'font:600 10px Outfit,sans-serif;opacity:.55;letter-spacing:.22em;text-transform:uppercase;padding-left:4px';
-  const isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  hint.innerHTML = isTouch
-    ? 'TAP A CATEGORY &nbsp;&middot;&nbsp; SWIPE TO BROWSE &nbsp;&middot;&nbsp; DRAG MAP'
-    : '&uarr; &darr; CHOOSE &nbsp;&middot;&nbsp; ENTER OPEN &nbsp;&middot;&nbsp; DRAG THE MAP TO ORBIT';
+  hint.innerHTML =
+    '<span class="plajah-touch-only">TAP A CATEGORY &nbsp;&middot;&nbsp; SWIPE TO BROWSE &nbsp;&middot;&nbsp; DRAG MAP</span>' +
+    '<span class="plajah-kbm-only">&uarr; &darr; CHOOSE &nbsp;&middot;&nbsp; ENTER OPEN &nbsp;&middot;&nbsp; DRAG THE MAP TO ORBIT</span>' +
+    '<span class="plajah-pad-only">D-PAD / LS CHOOSE &nbsp;&middot;&nbsp; A OPEN &nbsp;&middot;&nbsp; RS ORBIT MAP</span>';
   el.appendChild(hint);
 
   const at = new Map<HTMLElement, MapAt>();

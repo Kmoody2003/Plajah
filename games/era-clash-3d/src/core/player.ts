@@ -2,6 +2,7 @@
 // movement with acceleration, capsule physics against the level BVH, and
 // speed-matched locomotion blending (no foot-sliding pops between idle/walk/run).
 import * as THREE from 'three/webgpu';
+import { computeAdaptiveFov } from '../../../../playkit/platform/mobileStandard';
 import type { CollisionWorld } from './collision';
 import type { Character } from './character';
 
@@ -545,7 +546,8 @@ export class PlayerController {
     camera.rotation.order = 'YXZ';
     this.kick = Math.max(0, this.kick - dt * 6);
     camera.rotation.set(pitch, this.camYaw, Math.sin(this.time * 31) * 0.012 * this.kick);
-    camera.fov = 50 + 5 * this.kick + this.wideS * 6 + this.deckCamS * 4;
+    const baseFov = 50 + 5 * this.kick + this.wideS * 6 + this.deckCamS * 4;
+    camera.fov = computeAdaptiveFov(baseFov, camera.aspect, 76);
     // Slice close-up: blend out of the follow cam into a low orbit around the cut, and back.
     if (this.shot) {
       const s = this.shot;

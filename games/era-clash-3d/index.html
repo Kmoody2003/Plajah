@@ -12,6 +12,48 @@
   <link rel="preload" as="fetch" crossorigin href="/games/era-clash/3d/assets/voice/voice.json" />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800;900&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800;900&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet" /></noscript>
+  <script>
+    // Pre-module stale-cache guard: if a mobile browser served a cached HTML whose hashed JS bundle was replaced
+    // by a newer deploy, clear game HTML caches and reload fresh automatically once.
+    (function () {
+      function reloadFresh() {
+        var now = Date.now(), last = 0;
+        try { last = Number(sessionStorage.getItem('ec3d.bootRetryAt') || '0'); } catch (_) {}
+        if (last && now - last < 30000) return;
+        try { sessionStorage.setItem('ec3d.bootRetryAt', String(now)); } catch (_) {}
+        var go = function () {
+          try { var u = new URL(location.href); u.searchParams.set('_r', String(now)); location.replace(u.href); }
+          catch (_) { location.reload(); }
+        };
+        try {
+          if ('caches' in window && caches && typeof caches.keys === 'function') {
+            caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (k) {
+                if (!/html|game-bundles/i.test(k)) return Promise.resolve();
+                return caches.open(k).then(function (c) {
+                  return c.keys().then(function (reqs) {
+                    return Promise.all(reqs.map(function (r) {
+                      return /\/games\/era-clash\//i.test(r.url) ? c.delete(r) : Promise.resolve();
+                    }));
+                  });
+                });
+              }));
+            }).finally(go);
+            return;
+          }
+        } catch (_) {}
+        go();
+      }
+      window.addEventListener('error', function (ev) {
+        var t = ev && ev.target;
+        if (t && t.tagName === 'SCRIPT' && /\/assets\/index-|\/src\/main\.ts/i.test(t.src || '')) reloadFresh();
+      }, true);
+      window.addEventListener('unhandledrejection', function (ev) {
+        var msg = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : '';
+        if (/Failed to fetch dynamically imported module|Importing a module script failed|text\/html/i.test(msg)) reloadFresh();
+      });
+    })();
+  </script>
   <style>
     html, body { margin: 0; height: 100%; background: #0c0806; overflow: hidden; color: #e8d8b0; font-family: 'Cormorant Garamond', Georgia, serif; }
     #view { position: fixed; inset: 0; }
@@ -254,10 +296,31 @@
       #qHint { bottom: 18vh; font-size: 13px; max-width: 80vw; text-align: center; }
       #keys { display: none; } #fps { display: none; }
     }
-    /* touch-first devices: the on-screen controls replace the keyboard hint, and the cog is a thumb-sized button */
-    html.touch #keys { display: none; }
-    html.touch #gear { top: max(8px, env(safe-area-inset-top)); bottom: auto; right: max(10px, env(safe-area-inset-right)); width: 44px; height: 44px; }
-    html.touch #hudR { top: 62px; }
+    /* touch-first devices: hide ALL PC/keyboard UI paradigms until a physical keyboard/mouse connects,
+       and lift subtitles / prompts cleanly above the Plajah Standard Virtual Xbox Controller in portrait & landscape! */
+    html.touch #keys, html.plajah-input-touch #keys,
+    html.touch #gear, html.plajah-input-touch #gear,
+    html.touch .pr-skip-k, html.plajah-input-touch .pr-skip-k { display: none !important; }
+    html.plajah-input-touch #pControls { display: none !important; }
+    html.plajah-input-touch #hudR { top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
+    html.plajah-input-touch #sub { bottom: 186px; font-size: 16px; width: min(640px, 92vw); padding: 8px 14px; }
+    html.plajah-input-touch #qHint { bottom: 156px; font-size: 13px; max-width: 88vw; }
+    html.plajah-input-touch #aimPrompt { bottom: 196px !important; font-size: 12.5px !important; }
+    /* Portrait mobile layout for Era Clash 3D Story Campaign (full vertical play + non-overlapping HUD & Xbox dock) */
+    @media (orientation: portrait) {
+      #hud { left: max(10px, env(safe-area-inset-left)); top: max(36px, calc(env(safe-area-inset-top) + 28px)); width: min(168px, 44vw); }
+      #hudR { right: max(10px, env(safe-area-inset-right)); top: max(36px, calc(env(safe-area-inset-top) + 28px)); max-width: 44vw; }
+      #qCompass { top: max(6px, env(safe-area-inset-top)); width: min(280px, 68vw); margin-left: calc(min(280px, 68vw) / -2); }
+      #qObj { left: max(10px, env(safe-area-inset-left)); top: max(116px, calc(env(safe-area-inset-top) + 108px)); max-width: min(260px, 72vw); }
+      html.plajah-input-touch #sub { bottom: 256px; font-size: 15.5px; }
+      html.plajah-input-touch #qHint { bottom: 222px; }
+      html.plajah-input-touch #aimPrompt { bottom: 248px !important; }
+      #prologue .pr-bar { min-height: 52px; padding: 8px 12px; gap: 6px; flex-wrap: wrap; }
+      #prologue .pr-beat-head { top: calc(max(11vh, 64px) + 12px); left: 14px; max-width: 90vw; }
+      #prologue .pr-caption { bottom: calc(max(11vh, 66px) + 14px); width: 92vw; padding: 10px 14px; }
+      #prologue .pr-cap-text { font-size: 16.5px; line-height: 1.44; }
+      #openSkip { right: 12px !important; bottom: max(14px, env(safe-area-inset-bottom)) !important; padding: 10px 16px !important; font-size: 14px !important; }
+    }
     /* television (Android TV / Fire TV / Tizen): everything is viewed from across a room, steered with a D-pad */
     html.tv #story .st-panel { width: min(1100px, 92%); padding: 36px 48px; }
     html.tv #stBody { font-size: 30px; line-height: 1.5; } html.tv #stTitle { font-size: 44px; } html.tv #stKicker, html.tv #stPlace { font-size: 18px; }
@@ -281,7 +344,7 @@
   <div id="go" class="cz">GO →</div>
   <div id="flash"></div>
   <div id="bars"></div>
-  <div id="keys">WASD move · Shift run · mouse look · <b>Left-click</b> punch · <b>Right-click</b> kick · <b>Middle-click</b> / <b>E</b> katana · <b>Q</b> block · <b>C</b> roll · <b>Space</b> jump · <b>F</b> super (full meter)</div>
+  <div id="keys" class="plajah-kbm-only">WASD move · Shift run · mouse look · <b>Left-click</b> punch · <b>Right-click</b> kick · <b>Middle-click</b> / <b>E</b> katana · <b>Q</b> block · <b>C</b> roll · <b>Space</b> jump · <b>F</b> super (full meter)</div>
   <div id="fps"></div>
   <button id="gear" title="Controls">⚙</button>
   <div id="pause"><div class="panel"><div class="cz" style="font-size:22px;color:#f4e6c8">PAUSED</div><div id="qLog"></div><button id="pResume" class="btn primary">Resume</button><button id="pFull" class="btn">⛶ Full Screen</button><button id="pPerf" class="btn">Mobile Tune: Auto</button><button id="pMap" class="btn">Map</button><button id="pControls" class="btn">Controls</button><button id="pTips" class="btn" style="display:none">Turn off tutorial tips</button><button id="pSave" class="btn">Save progress</button><button class="btn" onclick="location.href='/games/era-clash/index.html'">Leave the field</button><div class="navhint"><span class="gp gp-A">A</span> choose · <span class="gp gp-B">B</span> resume</div></div></div>

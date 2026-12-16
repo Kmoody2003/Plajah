@@ -29,6 +29,7 @@ import {
   applyMobilePerfMode,
   bindFullscreenButton,
   classifySiliconProfile,
+  computeAdaptiveFov,
   computeBudgetedPixelRatio,
   detectMobileBrowserClient,
   getMobilePerfMode,
@@ -486,7 +487,7 @@ let mobileProfile: MobileFirstProfile = applyMobilePerfMode(rawMobileProfile, ac
 let apexNpu = new PlaykitNpuRuntime();
 let thermalGovernor = new ThermalFrameGovernor(mobileProfile, apexNpu);
 let activeGamePackage: ActivePackage | null = null;
-installMobileViewportStandard({ governor: thermalGovernor, gameId: 'apex-elohim', lockLandscapeInApp: true });
+installMobileViewportStandard({ governor: thermalGovernor, gameId: 'apex-elohim', lockLandscapeInApp: false });
 const TIER_PINNED = (() => { try { return Boolean(new URLSearchParams(location.search).get('tier') ?? localStorage.getItem('apex.tier')); } catch { return false; } })();
 const webgpuLighting: PlaykitSceneLightingController | null = USE_WEBGPU
   ? new PlaykitSceneLightingController(scene, { activePointLights: 0, lowTier: TV_MODE_BOOT })
@@ -1057,26 +1058,44 @@ const maskVec = new THREE.Vector4(0, 0, 1, 1);
 let roadMask: { data: Uint8ClampedArray; w: number; h: number } | null = null;
 const maskTex = new THREE.Texture();
 let loadedCityMaskTex: THREE.Texture | null = null;
+function downscaleImageOnMobile(img: HTMLImageElement | ImageBitmap, maxDim: number): HTMLCanvasElement {
+  const w0 = img.width || 1, h0 = img.height || 1;
+  const scale = IS_PHONE && Math.max(w0, h0) > maxDim ? maxDim / Math.max(w0, h0) : 1;
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(w0 * scale));
+  cv.height = Math.max(1, Math.round(h0 * scale));
+  const cx = cv.getContext('2d', { willReadFrequently: true })!;
+  cx.drawImage(img as CanvasImageSource, 0, 0, cv.width, cv.height);
+  return cv;
+}
 fetch('/games/apex/region/city_mask.json').then((r) => r.json()).then((m) => {
   maskVec.set(m.x0, m.z0, m.w, m.h);
   new THREE.TextureLoader().load('/games/apex/region/city_mask.png', (t) => {
     t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-    t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8;
+    t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = IS_PHONE ? 2 : 8;
     try {
-      const cv = document.createElement('canvas'); cv.width = t.image.width; cv.height = t.image.height;
-      const cx = cv.getContext('2d', { willReadFrequently: true })!; cx.drawImage(t.image as CanvasImageSource, 0, 0);
+      // On phones, downscale city_mask (2494x3841 -> <=1024px) before GPU upload & roadMask readback (saves ~75 MB RAM+VRAM!)
+      const cv = downscaleImageOnMobile(t.image as HTMLImageElement, 1024);
+      const cx = cv.getContext('2d', { willReadFrequently: true })!;
       roadMask = { data: cx.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height };
+      if (IS_PHONE) { (t as THREE.Texture).image = cv; t.needsUpdate = true; }
     } catch { roadMask = null; }
     loadedCityMaskTex = t;
     webgpuTerrainHandle?.setMaskTexture(t);
     maskTex.image = t.image; maskTex.flipY = false; maskTex.colorSpace = THREE.NoColorSpace; maskTex.wrapS = maskTex.wrapT = THREE.ClampToEdgeWrapping;
-    maskTex.minFilter = THREE.LinearMipmapLinearFilter; maskTex.magFilter = THREE.LinearFilter; maskTex.generateMipmaps = true; maskTex.anisotropy = 8; maskTex.needsUpdate = true;
+    maskTex.minFilter = THREE.LinearMipmapLinearFilter; maskTex.magFilter = THREE.LinearFilter; maskTex.generateMipmaps = true; maskTex.anisotropy = IS_PHONE ? 2 : 8; maskTex.needsUpdate = true;
   });
 }).catch(() => undefined);
 // terrain detail: close up, high-frequency grass, sand, forest floor and gravel from the reference textures ride on the satellite colour
 const terrO = { value: new THREE.Vector2(0, 0) };                         // world position of the grid centre (GRID.ox, GRID.oz)
 const terrV = { value: new THREE.Vector2(16512, 9216) };                  // world size of the height grid, for sampling the land class map
-const classTex = new THREE.TextureLoader().load('/games/apex/region/landclass.png');
+const classTex = new THREE.TextureLoader().load('/games/apex/region/landclass.png', (t) => {
+  if (IS_PHONE && t.image) {
+    // Downscale 2752x3836 landclass to <=1024px on mobile browsers (saves ~48 MB VRAM)
+    (t as THREE.Texture).image = downscaleImageOnMobile(t.image as HTMLImageElement, 1024);
+    t.needsUpdate = true;
+  }
+});
 classTex.colorSpace = THREE.NoColorSpace; classTex.minFilter = THREE.LinearFilter; classTex.generateMipmaps = false;
 // the mountains' rock: a photo-scanned cliff (albedo + normal) and a rock face for the close-up grain (Poly Haven cliff_side and rock_face, CC0)
 const rockTex = (() => {
@@ -1787,9 +1806,11 @@ function buildTerrain(): void {
     return;
   }
   terrV.value.set(meta.width * meta.mpp, meta.height * meta.mpp); terrO.value.set(GRID.ox, GRID.oz);
-  const tex = new THREE.TextureLoader().load(BASE + (hiRes ? 'albedo_hi.jpg' : 'albedo.jpg'));
+  // Mobile browsers use albedo.jpg (1376x1918, ~14 MB VRAM) instead of albedo_hi.jpg (4128x5754, ~126 MB VRAM + ~100 MB decode RAM)
+  const useHiAlbedo = hiRes && !IS_PHONE;
+  const tex = new THREE.TextureLoader().load(BASE + (useHiAlbedo ? 'albedo_hi.jpg' : 'albedo.jpg'));
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = IS_PHONE ? 2 : 4;
   if (USE_WEBGPU && tslRegionCtx) {
     webgpuTerrainHandle = createApexIronportTerrainTslMaterial({
       albedoMap: tex,
@@ -2806,17 +2827,20 @@ const forestGroup = new THREE.Group();
 forestGroup.name = 'forest';
 scene.add(forestGroup);
 async function buildForest(): Promise<void> {
+  // Mobile browsers skip extra distant tree packs (north_trees 2.45 MB / south_trees / yard_trees) and thin dense forest
+  // by 2x to stay well below mobile Edge/Chrome per-tab RAM limits without stripping roadside foliage.
   const [rawForest, north, south, zt, yt, sp] = await Promise.all([
     regionJson<number[][]>(BASE + 'forest.json'),
-    regionJson<number[][]>(BASE + 'north_trees.json'),
-    regionJson<number[][]>(BASE + 'south_trees.json'),
+    IS_PHONE ? Promise.resolve(null) : regionJson<number[][]>(BASE + 'north_trees.json'),
+    IS_PHONE ? Promise.resolve(null) : regionJson<number[][]>(BASE + 'south_trees.json'),
     regionJson<number[][]>(BASE + 'zone_trees.json'),
-    regionJson<number[][]>(BASE + 'yard_trees.json'),
+    IS_PHONE ? Promise.resolve(null) : regionJson<number[][]>(BASE + 'yard_trees.json'),
     loadSprites(),
   ]);
   if (!rawForest) return;
   for (let i = 0; i < 40 && !roadMask; i++) await new Promise((r) => setTimeout(r, 100));    // the road mask decides where trees may stand
-  const pts = rawForest.concat(north ?? [], south ?? []).filter((p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
+  const baseForest = IS_PHONE ? rawForest.filter((_, idx) => (idx & 1) === 0) : rawForest;
+  const pts = baseForest.concat(north ?? [], south ?? []).filter((p) => growable(p[0], p[1], 12, 6, true) && vegOk(p[0], p[1], 5) && !inBuiltZone(p[0], p[1]));
   forestGroup.clear();
   const list: { x: number; z: number; def: SpriteDef; h: number }[] = [];
   const leanCards = USE_WEBGPU && perfTier !== 'high';
@@ -3466,12 +3490,13 @@ async function buildCity(): Promise<void> {
   const v4Tex = new Set<string>(v4Man?.textures ?? []);
   const v4HasOrm = v4Man?.hasOrm !== false && v4Tex.size > 0;
   const v4HasHeight = v4Man?.hasHeight !== false && v4Tex.size > 0;
-  if (!MODELSET_EXPLICIT && v4Models.size > 0 && (!IS_PHONE || mobileProfile.gpu.allowV4Buildings)) {
+  const allowMobileV4 = !IS_PHONE || (mobileProfile.isAndroidApp && mobileProfile.gpu.allowV4Buildings);
+  if (!MODELSET_EXPLICIT && v4Models.size > 0 && allowMobileV4) {
     MODELSET = 'v4';
     const ms = document.getElementById('modSel') as HTMLSelectElement | null;
     if (ms) ms.value = 'v4';
   }
-  if (!TEXSET_EXPLICIT && v4Tex.size > 0 && (!IS_PHONE || mobileProfile.gpu.allowV4Buildings)) {
+  if (!TEXSET_EXPLICIT && v4Tex.size > 0 && allowMobileV4) {
     TEXSET = 'v4';
     const ts = document.getElementById('texSel') as HTMLSelectElement | null;
     if (ts) ts.value = 'v4';
@@ -4866,8 +4891,9 @@ backBtn.style.cssText = 'height:40px;padding:0 18px;background:rgba(26,0,38,.72)
 backBtn.onclick = () => preset('overview');
 function makeMapBackdrop(): THREE.CanvasTexture {
   const W = 2048, H = 1152, c = document.createElement('canvas');
-  c.width = W; c.height = H;
+  c.width = IS_PHONE ? 1024 : W; c.height = IS_PHONE ? 576 : H;
   const g = c.getContext('2d')!;
+  if (IS_PHONE) g.scale(0.5, 0.5);
   const bg = g.createRadialGradient(W * 0.68, H * 0.5, 80, W * 0.62, H * 0.52, W * 0.8);
   bg.addColorStop(0, '#5a0a7e'); bg.addColorStop(0.42, '#2a0640'); bg.addColorStop(1, '#0a0210');
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
@@ -4966,10 +4992,10 @@ fsBtn.type = 'button';
 fsBtn.setAttribute('aria-label', 'Toggle full screen');
 fsBtn.title = 'Toggle full screen';
 fsBtn.style.cssText = 'height:42px;min-width:42px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;background:rgba(26,0,38,.72);color:#aef7ff;border:1px solid rgba(0,218,243,.42);border-radius:999px;backdrop-filter:blur(12px);font:700 11px Outfit,sans-serif;letter-spacing:.12em;cursor:pointer';
-bindFullscreenButton(fsBtn, { enterLabel: '⛶', exitLabel: '✕ FS', lockLandscape: true });
+bindFullscreenButton(fsBtn, { enterLabel: '⛶', exitLabel: '✕ FS', lockLandscape: false });
 const settingsEl = document.getElementById('panel') as HTMLElement;
 glassSelects(settingsEl);                          // frosted purple dropdowns with an orange highlight (the browser's own option list is white on white here)
-bindFullscreenButton(document.getElementById('fullScreenBtn'), { enterLabel: '⛶ FULL SCREEN', exitLabel: '✕ EXIT FULL SCREEN', lockLandscape: true });
+bindFullscreenButton(document.getElementById('fullScreenBtn'), { enterLabel: '⛶ FULL SCREEN', exitLabel: '✕ EXIT FULL SCREEN', lockLandscape: false });
 const toggleSettings = (open?: boolean): void => { settingsEl.style.display = (open ?? settingsEl.style.display !== 'block') ? 'block' : 'none'; };
 gearBtn.onclick = () => toggleSettings();
 const cineBtn = document.createElement('button');
@@ -5111,7 +5137,7 @@ function syncPoliceControlsUi(): void {
   sirenToggleBtn.style.background = on ? 'linear-gradient(90deg,#e0243d,#1e6eff)' : 'rgba(255,255,255,.08)';
   sirenToggleBtn.style.color = on ? '#ffffff' : '#dce8ff';
   sirenToggleBtn.style.boxShadow = on ? '0 0 18px rgba(40,130,255,.55)' : 'none';
-  sirenModeBtn.textContent = `TONE: ${mode} [T]`;
+  sirenModeBtn.innerHTML = `TONE: ${mode}<span class="plajah-kbm-only"> [T]</span>`;
 }
 sirenToggleBtn.onclick = (e) => { e.stopPropagation(); gameAudio.toggleSiren(); syncPoliceControlsUi(); };
 sirenModeBtn.onclick = (e) => { e.stopPropagation(); gameAudio.cycleSirenMode(); syncPoliceControlsUi(); };
@@ -5119,6 +5145,7 @@ sirenHornBtn.onclick = (e) => { e.stopPropagation(); gameAudio.triggerAirHorn();
 // developer tools, on the local dev server only: draw roads and zones (F2)
 if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) {
   const editBtn = document.createElement('button');
+  editBtn.className = 'plajah-kbm-only';
   editBtn.textContent = 'MAP EDIT';
   editBtn.style.cssText = 'position:fixed;right:18px;top:66px;height:34px;padding:0 14px;background:rgba(26,0,38,.62);color:#FF8C00;border:1px solid rgba(255,140,0,.5);border-radius:999px;backdrop-filter:blur(12px);font:700 11px Outfit,sans-serif;letter-spacing:.16em;cursor:pointer;z-index:21';
   editBtn.onclick = () => mapEditor?.toggle();
@@ -6807,7 +6834,7 @@ const photo = new PhotoMode({
 });
 const photoBtn = document.createElement('button');
 photoBtn.id = 'photoBtn';
-photoBtn.textContent = 'PHOTO (K)';
+photoBtn.innerHTML = 'PHOTO<span class="plajah-kbm-only"> (K)</span>';
 photoBtn.style.cssText = 'height:38px;padding:0 15px;background:rgba(26,0,38,.72);color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;backdrop-filter:blur(12px);font:600 11px Outfit,sans-serif;letter-spacing:.16em;cursor:pointer;display:none';
 photoBtn.onclick = () => { if (driving && !replay.active) photo.enter(); };
 topActionBar.insertBefore(photoBtn, fsBtn);
@@ -10550,7 +10577,8 @@ function stepDrive(dt: number): void {
     const w = Math.min(1, u * 1.08);
     camera.quaternion.slerpQuaternions(qFrom, camera.quaternion.clone(), w * w * w * (w * (w * 6 - 15) + 10));
     s.camPos.copy(curPos);
-    camera.fov = driveIntro.fromFov + (54 - driveIntro.fromFov) * e;
+    const targetIntroFov = computeAdaptiveFov(54, camera.aspect, 78);
+    camera.fov = driveIntro.fromFov + (targetIntroFov - driveIntro.fromFov) * e;
     camera.near = Math.max(1.0, driveIntro.fromNear + (1.0 - driveIntro.fromNear) * Math.min(1, u * 1.4));
     camera.far = 18000 + (40000 - 18000) * (1 - e);
     camera.updateProjectionMatrix();
@@ -10559,7 +10587,7 @@ function stepDrive(dt: number): void {
       driveIntro = null;
       camera.near = 1.0;
       camera.far = 18000;
-      camera.fov = 54;
+      camera.fov = computeAdaptiveFov(54, camera.aspect, 78);
       camera.updateProjectionMatrix();
     }
     return;
@@ -10596,7 +10624,7 @@ function stepDrive(dt: number): void {
     const want = new THREE.Vector3(s.pos.x - Math.sin(ca) * cdist * Math.cos(camPitchOff), s.car.position.y + s.camH * camZoom * sf.camH + Math.sin(camPitchOff) * cdist, s.pos.z - Math.cos(ca) * cdist * Math.cos(camPitchOff));
     s.camPos.x = want.x; s.camPos.z = want.z;
     s.camPos.y += (want.y - s.camPos.y) * Math.min(1, dt * 10);
-    const fovWant = sf.fov + fovKick;
+    const fovWant = computeAdaptiveFov(sf.fov + fovKick, camera.aspect, 80);
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
     const ch = groundH(s.camPos.x, s.camPos.z) + 0.9;
     if (s.camPos.y < ch) s.camPos.y = ch;
@@ -10619,7 +10647,7 @@ function stepDrive(dt: number): void {
     const flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);          // the car faces +z, a camera looks down -z
     const free = new THREE.Quaternion().setFromEuler(new THREE.Euler(-camPitchOff * 0.8 - 0.04, camYawOff, 0, 'YXZ'));
     camera.quaternion.copy(s.car.quaternion).multiply(flip).multiply(free);
-    const fovWant = sf.fov + fovKick;
+    const fovWant = computeAdaptiveFov(sf.fov + fovKick, camera.aspect, 80);
     if (Math.abs(camera.fov - fovWant) > 0.05) { camera.fov += (fovWant - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix(); }
   }
   // road and wind shake, as a small rotation (every view): a fast road buzz and a slower sway, in degrees from SPEED_VIEWS; ~1 px at 70 mph
@@ -10926,7 +10954,8 @@ async function boot(): Promise<void> {
   const preTrenchP = regionJson<{ lines: { xz: number[][]; half: number; depth: number[]; es?: number[][] }[] }>(BASE + 'trench.json');
   const preFestivalP = regionJson<FestivalData>(BASE + 'festival.json');
   const preCityJsonP = cityJson();
-  const preModelledPiecesP = preloadModelledPieces();
+  // Mobile browsers defer modelled district GLBs until after terrain & menu finish so peak boot RAM stays far below Edge/Chrome tab-kill thresholds
+  const preModelledPiecesP = IS_PHONE ? Promise.resolve({}) : preloadModelledPieces();
 
   if (USE_WEBGPU) {
     setBootProgress(8, 'INITIALIZING WEBGPU & SNAPDRAGON PIPELINE');
@@ -10972,7 +11001,7 @@ async function boot(): Promise<void> {
         }
         console.warn(`[apex-mem] pressure=${sev} cleared THREE.Cache & evicted ${evicted} sky panoramas`);
       });
-      installMobileViewportStandard({ governor: thermalGovernor, gameId: 'apex-elohim', lockLandscapeInApp: true });
+      installMobileViewportStandard({ governor: thermalGovernor, gameId: 'apex-elohim', lockLandscapeInApp: false });
 
       const resolvedTier = TIER_PINNED ? gpuDetect.tier : mobileProfile.perfTier;
       // three's WebGL2 fallback costs far more CPU per draw than WebGPU: an unpinned tier does not start on high there
@@ -11025,12 +11054,13 @@ async function boot(): Promise<void> {
         toe: 0.015,
         warm: perfTier === 'high' && HERO.grade ? 0 : 0.04,     // hero grade: no warm curve (clean whites)
       };
-      // Rebuild Apex post stage with confirmed mobile TBDR flag (1-tap fused grade + 3D LUT on Adreno 7xx/8xx; full CAS on discrete)
-      const useTbdrPost = mobileProfile.gpu.tbdrPostMode === 'single-pass-lut' && !location.search.includes('post=0');
+      // Rebuild Apex post stage with confirmed mobile TBDR flag; mobile web browsers run direct WebGPU rendering by default
+      // (zero offscreen full-res HDR/LUT/depth render targets) to eliminate mobile Edge/Chrome tab memory kills!
+      const useTbdrPost = !IS_PHONE && mobileProfile.gpu.tbdrPostMode === 'single-pass-lut' && !location.search.includes('post=0');
       apexPostStage = createApexPostStage({ mobileTbdr: mobileProfile.isTbdr || useTbdrPost });
       const forcePost = location.search.includes('post=1') || location.search.includes('ssr=1');
       const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && (perfTier === 'high' || location.search.includes('ssr=1'));
-      const wantPostPipeline = !location.search.includes('post=0') && (perfTier === 'high' || forcePost || useTbdrPost);
+      const wantPostPipeline = !location.search.includes('post=0') && (forcePost || (!IS_PHONE && (perfTier === 'high' || useTbdrPost)));
       if (perfTier === 'high' && HERO.tone !== 'aces') {
         renderer.toneMapping = HERO.tone === 'agx' ? THREE.AgXToneMapping : THREE.NeutralToneMapping;
         heroToneExp = HERO.tone === 'agx' ? 1.15 : 0.92;
@@ -11270,9 +11300,26 @@ async function boot(): Promise<void> {
   if (ps) { if (!countryNet) countryNet = { roads: [] }; countryNet.roads.push(...ps.roads); }
   shoreHw = shHw;
   if (h2Meta && h2U16 && h2U16.length === h2Meta.w * h2Meta.h) {
-    const f = new Float32Array(h2U16.length), k = (h2Meta.max - h2Meta.min) / 65535;
-    for (let i = 0; i < h2U16.length; i++) f[i] = h2Meta.min + h2U16[i] * k;
-    heights = f; meta.width = h2Meta.w; meta.height = h2Meta.h; meta.mpp = h2Meta.mpp; hiRes = true;
+    const k = (h2Meta.max - h2Meta.min) / 65535;
+    if (IS_PHONE) {
+      // Mobile browser OOM protection: 2x downsample height2 (2752x3836 @ 6m -> 1376x1918 @ 12m, identical world bounds!)
+      // Cuts heights, scenicFlat, grading CPU time, and terrain LOD vertex/index GPU buffers by 4x (~280 MB RAM+VRAM saved!).
+      const w0 = h2Meta.w, w2 = Math.floor(w0 / 2), h2 = Math.floor(h2Meta.h / 2);
+      const f = new Float32Array(w2 * h2);
+      for (let z = 0; z < h2; z++) {
+        const r0 = (z * 2) * w0, r1 = r0 + w0, dst = z * w2;
+        for (let x = 0; x < w2; x++) {
+          const c = x * 2;
+          const avg = (h2U16[r0 + c] + h2U16[r0 + c + 1] + h2U16[r1 + c] + h2U16[r1 + c + 1]) * 0.25;
+          f[dst + x] = h2Meta.min + avg * k;
+        }
+      }
+      heights = f; meta.width = w2; meta.height = h2; meta.mpp = h2Meta.mpp * 2; hiRes = true;
+    } else {
+      const f = new Float32Array(h2U16.length);
+      for (let i = 0; i < h2U16.length; i++) f[i] = h2Meta.min + h2U16[i] * k;
+      heights = f; meta.width = h2Meta.w; meta.height = h2Meta.h; meta.mpp = h2Meta.mpp; hiRes = true;
+    }
     GRID.ox = h2Meta.ox ?? 0; GRID.oz = h2Meta.oz ?? 0;                                  // the grid's centre in the world (the map grew north: oz < 0)
   } else {
     // Only fetch legacy height.f32 (4.03 MB) when ?hires=0 or height2 failed to load!
@@ -11601,13 +11648,15 @@ async function boot(): Promise<void> {
   setBootProgress(52, 'SCULPTING TERRAIN, WATER & ATMOSPHERE');
   await yieldToBrowser();
   buildTerrain();
+  if (IS_PHONE) THREE.Cache.clear();
   apexLighting.populateRegion(meta, hAt);
   buildOverlays();
   setBootProgress(64, 'ASSEMBLING HARBOR, TRACKS & LANDMARKS');
   await yieldToBrowser();
-  // the Plajah 3D builds of the district sheets (src/library/modelled.ts): prefetched since boot start!
+  // the Plajah 3D builds of the district sheets (src/library/modelled.ts): prefetched since boot start on desktop
   console.log('library models', JSON.stringify(await preModelledPiecesP));
   buildFurniture();
+  if (IS_PHONE) THREE.Cache.clear();
   preset('overview');
   lastInput = performance.now();
   cineFade.style.opacity = '0';
@@ -11747,7 +11796,9 @@ async function boot(): Promise<void> {
       }
     });
   });
-  fetch(BASE + 'yards.json').then((x) => (x.ok ? x.json() : null)).then((y) => { if (y) { const yg = buildYards(keepYardsOffCourse(y), (x, z) => meshH(x, z)); mergeStaticScenery(yg, 500); furnitureGroup.add(yg); scheduleCullerReindex(); } }).catch(() => undefined);
+  if (!IS_PHONE) {
+    fetch(BASE + 'yards.json').then((x) => (x.ok ? x.json() : null)).then((y) => { if (y) { const yg = buildYards(keepYardsOffCourse(y), (x, z) => meshH(x, z)); mergeStaticScenery(yg, 500); furnitureGroup.add(yg); scheduleCullerReindex(); } }).catch(() => undefined);
+  }
   mapEditor = createMapEditor({
     scene, camera, dom: renderer.domElement, terrain: () => terrain, ground: (x, z) => meshH(x, z),
     topView: () => { const t = controls.target; look(new THREE.Vector3(t.x, Math.max(2500, camera.position.distanceTo(t)), t.z + 1), t.clone()); },
@@ -12041,7 +12092,9 @@ document.getElementById('playOnlineWorld')?.addEventListener('click', () => laun
 const RT_API = new URLSearchParams(location.search).get('api') ?? '';
 document.getElementById('playOnlineRace')?.addEventListener('click', () => launchOnlineHub('race', 'ironport_grand_circuit'));
 addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight; applyMapOffset();
+  camera.aspect = innerWidth / innerHeight;
+  if (!driving) camera.fov = computeAdaptiveFov(45, camera.aspect, 74);
+  applyMapOffset();
   applyRenderScale();
 });
 

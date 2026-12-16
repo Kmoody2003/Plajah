@@ -1465,8 +1465,245 @@ export function bindFullscreenButton(
   };
 }
 
+// ============================================================================
+// UNIFIED INPUT-MODE DETECTOR (Touch ↔ Keyboard/Mouse ↔ Gamepad) & PORTRAIT FOV
+// ============================================================================
+
+export type PlajahInputMode = 'touch' | 'kbm' | 'gamepad';
+
+export interface InputModeHandle {
+  readonly mode: PlajahInputMode;
+  setMode(mode: PlajahInputMode): void;
+  onChange(cb: (mode: PlajahInputMode) => void): () => void;
+  dispose(): void;
+}
+
+const INPUT_MODE_IGNORE_CODES = new Set([
+  '',
+  'Unidentified',
+  'AudioVolumeUp',
+  'AudioVolumeDown',
+  'AudioVolumeMute',
+  'BrightnessUp',
+  'BrightnessDown',
+  'BrowserBack',
+  'GoBack',
+  'MediaPlayPause',
+  'MediaTrackNext',
+  'MediaTrackPrevious',
+]);
+
+let _activeInputMode: PlajahInputMode = 'kbm';
+let _singletonInputDetector: InputModeHandle | null = null;
+const _inputModeListeners = new Set<(mode: PlajahInputMode) => void>();
+
+/** Returns the live active input paradigm across the page ('touch' | 'kbm' | 'gamepad'). */
+export function getActiveInputMode(): PlajahInputMode {
+  return _activeInputMode;
+}
+
 /**
- * Installs Plajah's First-Class Mobile Browser Viewport, Safe-Area, Touch Menu Hygiene,
+ * Computes a comfortable vertical FOV (degrees) when a 3D viewport rotates into portrait (`aspect < 1`),
+ * keeping side-lane and flanking visibility readable without extreme fisheye distortion.
+ * In landscape (`aspect >= 1`), returns `baseFovDeg` unchanged.
+ */
+export function computeAdaptiveFov(baseFovDeg: number, aspect: number, maxPortraitFovDeg = 78): number {
+  if (!Number.isFinite(aspect) || aspect >= 1.0) return baseFovDeg;
+  const clampedAspect = Math.max(0.42, aspect);
+  const halfBaseRad = (baseFovDeg * Math.PI) / 360;
+  const fullHorizontalMatch = (2 * Math.atan(Math.tan(halfBaseRad) / clampedAspect) * 180) / Math.PI;
+  const blended = baseFovDeg + (fullHorizontalMatch - baseFovDeg) * 0.65;
+  return Math.min(maxPortraitFovDeg, Math.max(baseFovDeg, blended));
+}
+
+function detectInitialInputMode(): PlajahInputMode {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'kbm';
+  const client = detectMobileBrowserClient();
+  if (client.isTv) return 'gamepad';
+  try {
+    const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+    for (const p of pads) {
+      if (p && p.connected) return 'gamepad';
+    }
+  } catch { /* ignore */ }
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const anyFine = typeof matchMedia === 'function' && matchMedia('(any-pointer: fine)').matches;
+  if (client.isMobile || (coarse && !anyFine)) return 'touch';
+  return 'kbm';
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!target || typeof HTMLElement === 'undefined') return false;
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
+function applyInputModeClasses(mode: PlajahInputMode): void {
+  if (typeof document === 'undefined') return;
+  const rootEl = document.documentElement;
+  rootEl.dataset.plajahInputMode = mode;
+  rootEl.classList.toggle('plajah-input-touch', mode === 'touch');
+  rootEl.classList.toggle('plajah-input-kbm', mode === 'kbm');
+  rootEl.classList.toggle('plajah-input-pad', mode === 'gamepad');
+  // Keep legacy classes synchronized so all Plajah games hide keyboard hints cleanly on touch mobile
+  rootEl.classList.toggle('plajah-touch', mode === 'touch');
+  rootEl.classList.toggle('touch', mode === 'touch');
+  rootEl.classList.toggle('pad', mode === 'gamepad');
+}
+
+/**
+ * Installs Plajah's unified live input-mode detector across Touch Mobile, Physical Keyboard/Mouse,
+ * and Hardware Gamepad. On touch mobile devices, PC/keyboard UI hints stay hidden (`html.plajah-input-touch`)
+ * until a real physical keyboard or mouse is connected and used.
+ */
+export function installInputModeDetector(opts?: { initialMode?: PlajahInputMode }): InputModeHandle {
+  if (_singletonInputDetector) {
+    if (opts?.initialMode) _singletonInputDetector.setMode(opts.initialMode);
+    return _singletonInputDetector;
+  }
+
+  _activeInputMode = opts?.initialMode ?? detectInitialInputMode();
+
+  if (typeof document !== 'undefined' && !document.getElementById('plajah-input-mode-css')) {
+    const st = document.createElement('style');
+    st.id = 'plajah-input-mode-css';
+    st.textContent = `
+      html.plajah-input-touch .plajah-kbm-only,
+      html.plajah-input-touch .keyonly,
+      html.plajah-input-touch .ma-hint-desktop {
+        display: none !important;
+      }
+      html.plajah-input-pad .plajah-kbm-only,
+      html.plajah-input-pad .keyonly {
+        display: none !important;
+      }
+      html.plajah-input-kbm .plajah-touch-only,
+      html.plajah-input-pad .plajah-touch-only {
+        display: none !important;
+      }
+      html.plajah-input-kbm .plajah-pad-only,
+      html.plajah-input-touch .plajah-pad-only {
+        display: none !important;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+  applyInputModeClasses(_activeInputMode);
+
+  const setMode = (next: PlajahInputMode): void => {
+    if (next === _activeInputMode) {
+      applyInputModeClasses(next);
+      return;
+    }
+    _activeInputMode = next;
+    applyInputModeClasses(next);
+    for (const cb of _inputModeListeners) {
+      try { cb(next); } catch { /* ignore subscriber error */ }
+    }
+  };
+
+  let lastMouseX = -1;
+  let lastMouseY = -1;
+  let padTimer = 0;
+
+  const onPointerDown = (e: PointerEvent): void => {
+    if (!e.isTrusted) return;
+    if (e.pointerType === 'touch') {
+      setMode('touch');
+    } else if (e.pointerType === 'mouse') {
+      setMode('kbm');
+    }
+  };
+
+  const onPointerMove = (e: PointerEvent): void => {
+    if (!e.isTrusted || e.pointerType !== 'mouse') return;
+    if (lastMouseX < 0) {
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      return;
+    }
+    const dist = Math.hypot(e.clientX - lastMouseX, e.clientY - lastMouseY);
+    if (dist >= 4) {
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      setMode('kbm');
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    // Only a trusted physical keyboard press outside text inputs (ignoring mobile soft keyboards) switches to KBM
+    if (!e.isTrusted) return;
+    if (isEditableTarget(e.target)) return;
+    if (!e.code || INPUT_MODE_IGNORE_CODES.has(e.code) || e.key === 'Unidentified') return;
+    setMode('kbm');
+  };
+
+  const onGamepadConnected = (): void => {
+    setMode('gamepad');
+  };
+
+  const onGamepadDisconnected = (): void => {
+    try {
+      const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+      for (const p of pads) {
+        if (p && p.connected) return;
+      }
+    } catch { /* ignore */ }
+    const client = detectMobileBrowserClient();
+    setMode(client.isMobile ? 'touch' : 'kbm');
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointerdown', onPointerDown, { passive: true, capture: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('keydown', onKeyDown, { passive: true, capture: true });
+    window.addEventListener('gamepadconnected', onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
+    // Lightweight poll to detect active hardware gamepad buttons/sticks even if already paired pre-boot
+    padTimer = window.setInterval(() => {
+      if (_activeInputMode === 'gamepad') return;
+      try {
+        const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+        for (const p of pads) {
+          if (!p || !p.connected) continue;
+          const active = p.buttons.some((b) => b.pressed || b.value > 0.45) || p.axes.some((a) => Math.abs(a) > 0.45);
+          if (active) {
+            setMode('gamepad');
+            return;
+          }
+        }
+      } catch { /* ignore */ }
+    }, 250);
+  }
+
+  const handle: InputModeHandle = {
+    get mode() { return _activeInputMode; },
+    setMode,
+    onChange(cb: (mode: PlajahInputMode) => void) {
+      _inputModeListeners.add(cb);
+      return () => { _inputModeListeners.delete(cb); };
+    },
+    dispose() {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointerdown', onPointerDown, true);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('gamepadconnected', onGamepadConnected);
+        window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
+        if (padTimer) window.clearInterval(padTimer);
+      }
+      _inputModeListeners.clear();
+      _singletonInputDetector = null;
+    },
+  };
+  _singletonInputDetector = handle;
+  return handle;
+}
+
+/**
+ * Installs Plajah's unified Mobile Viewport, Safe-Area, Touch Ergonomics,
+ * Portrait/Landscape Orientation Classes, Input-Mode Paradigm Detector,
  * Fullscreen Sync, Thermal & Memory Lifecycle hooks.
  * Call once at boot in every Plajah game (browser and APK alike).
  */
@@ -1533,25 +1770,24 @@ export function installMobileViewportStandard(opts?: {
 
   const client = detectMobileBrowserClient();
   const rootEl = document.documentElement;
-  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   rootEl.dataset.plajahMobile = client.isMobile ? '1' : '0';
   rootEl.dataset.plajahAndroidApp = client.isAndroidApp ? '1' : '0';
   rootEl.classList.toggle('plajah-mobile', client.isMobile);
   rootEl.classList.toggle('plajah-android-app', client.isAndroidApp);
-  if (client.isMobile || coarse) rootEl.classList.add('plajah-touch');
+
+  // Live Touch ↔ KBM ↔ Gamepad detector (hides PC/keyboard UI on touch mobile until physical KBM connects)
+  installInputModeDetector();
 
   const syncViewportClass = (): void => {
-    const landscapePhone = window.innerHeight <= 520 && window.innerWidth > window.innerHeight;
+    const portrait = window.innerHeight > window.innerWidth;
+    const landscapePhone = !portrait && window.innerHeight <= 520;
+    rootEl.classList.toggle('plajah-portrait', portrait);
+    rootEl.classList.toggle('plajah-landscape', !portrait);
     rootEl.classList.toggle('plajah-landscape-phone', landscapePhone);
   };
   syncViewportClass();
   window.addEventListener('resize', syncViewportClass, { passive: true });
   window.addEventListener('orientationchange', syncViewportClass, { passive: true });
-
-  const onFirstPointer = (e: PointerEvent): void => {
-    if (e.pointerType === 'touch') rootEl.classList.add('plajah-touch');
-  };
-  window.addEventListener('pointerdown', onFirstPointer, { passive: true });
 
   if (client.xbox) {
     installXboxBrowserStandard(client.xbox);
@@ -1590,7 +1826,6 @@ export function installMobileViewportStandard(opts?: {
   return () => {
     window.removeEventListener('resize', syncViewportClass);
     window.removeEventListener('orientationchange', syncViewportClass);
-    window.removeEventListener('pointerdown', onFirstPointer);
     window.removeEventListener('plajah:thermal-change', onThermal);
     window.removeEventListener('plajah:memory-pressure', onMem);
     document.removeEventListener('visibilitychange', onVis);

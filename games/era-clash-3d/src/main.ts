@@ -8,10 +8,11 @@ import { MusicDirector } from './music';
 import { Voice } from './voice';
 import { mountMenuNav } from './menuNav';
 import { PrologueCutscene, type PrologueEnterRequest } from './prologueCutscene';
-import { bindFullscreenButton } from '../../../playkit/platform/mobileStandard';
+import { bindFullscreenButton, installInputModeDetector } from '../../../playkit/platform/mobileStandard';
 import type { CampaignHandle } from './campaign';
 
 const params = new URLSearchParams(location.search);
+installInputModeDetector();
 const CH = Math.max(0, Math.min(3, Number(params.get('chapter') ?? 0)));
 const scholar = params.get('mode') === 'scholar';
 const skipOpeningByDefault = CH !== 0 || params.get('opening') === '0';
@@ -61,8 +62,8 @@ const prologue = new PrologueCutscene({
   },
 });
 
-bindFullscreenButton(prologue.fullScreenButton, { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: true });
-bindFullscreenButton(document.getElementById('stFull'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: true });
+bindFullscreenButton(prologue.fullScreenButton, { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: false });
+bindFullscreenButton(document.getElementById('stFull'), { enterLabel: '⛶ Full Screen', exitLabel: '✕ Exit Full Screen', lockLandscape: false });
 mountMenuNav();
 
 // Immediately stream & boot the 3D WebGPU campaign chunk in parallel with the Prologue Cutscene!
