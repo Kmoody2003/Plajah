@@ -88,6 +88,12 @@ export interface PlaykitPostOptions {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   stylize?: (ctx: { color: any; depth: any; normal: any; camera: THREE.Camera; sourceTex?: any }) => any;
+  /**
+   * Optional finish after TRAA: sharpening and grain belong on the resolved image. Run before TRAA they sharpen the jitter itself and add
+   * per-frame noise the history clamp reads as motion (crawling edges, shimmer). Gets the resolved texture node, returns the new colour.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  finish?: (resolved: any) => any;
 }
 
 export interface PlaykitPostHandle {
@@ -378,6 +384,7 @@ export function createPlaykitPostPipeline(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         composed = (t as any).getTextureNode();
         activePasses.push('traa');
+        if (opts.finish) { composed = opts.finish(composed); activePasses.push('finish'); }
       } catch (err) {
         console.warn('[playkit-post] TRAA skipped:', err);
       }

@@ -18,7 +18,7 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, cameraPosition, clamp, color, dot, float, floor, fract, length, luminance,
+  abs, cameraPosition, clamp, color, dot, float, floor, fract, fwidth, length, luminance,
   cameraViewMatrix, max, min, mix, mx_fractal_noise_float, normalMap, normalWorld, normalWorldGeometry, normalize, positionLocal, positionView,
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
   uniform, uv, vec2, vec3, vertexColor,
@@ -492,14 +492,23 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
   const paneId = floor(uvC);
   const roomId = floor(vec2(dot(positionWorld.xz, gT.xz).div(bayW.mul(2.0)), positionWorld.y.div(bayH)));
 
-  const mull = max(step(f.x, float(0.032)), step(float(0.968), f.x));
-  const trans = max(step(float(0.955), f.y), step(f.y, float(0.035)));
-  const spand = float(1.0).sub(isGround).mul(smoothstep(float(14.0), float(22.0), positionWorld.y)).mul(step(f.y, float(0.11)));
-  const bars = clamp(mull.add(trans), 0.0, 1.0);
+  // anti-aliased grid: the bars are box-filtered over the pixel's footprint in bay units (fwidth), and once a bay is only a few pixels
+  // across the grid and the per-pane/per-room randomness fade to their average, so far towers read as glass, not moire
+  const fw = max(fwidth(uvC), vec2(1e-4, 1e-4));
+  const farFw = smoothstep(float(0.22), float(0.55), max(fw.x, fw.y));
+  const ex = min(f.x, float(1.0).sub(f.x));
+  const mull = float(1.0).sub(smoothstep(float(0.032).sub(fw.x), float(0.032).add(fw.x), ex));
+  const trans = max(
+    smoothstep(float(0.955).sub(fw.y), float(0.955).add(fw.y), f.y),
+    float(1.0).sub(smoothstep(float(0.035).sub(fw.y), float(0.035).add(fw.y), f.y)),
+  );
+  const spand = float(1.0).sub(isGround).mul(smoothstep(float(14.0), float(22.0), positionWorld.y))
+    .mul(mix(float(1.0).sub(smoothstep(float(0.11).sub(fw.y), float(0.11).add(fw.y), f.y)), float(0.11), farFw));
+  const bars = mix(clamp(mull.add(trans), 0.0, 1.0), float(0.14), farFw);
   const gGlass = float(1.0).sub(spand).mul(float(1.0).sub(bars));
 
   // Per-pane tempered glass normal warpage so skyscrapers shimmer pane-by-pane
-  const pRand = vec2(tslHash2(paneId.add(vec2(7.1, 2.3))), tslHash2(paneId.add(vec2(19.7, 5.1))));
+  const pRand = mix(vec2(tslHash2(paneId.add(vec2(7.1, 2.3))), tslHash2(paneId.add(vec2(19.7, 5.1)))), vec2(0.5, 0.5), farFw);
   const warpN = normalize(gN.add(gT.mul(pRand.x.sub(0.5).mul(0.075))).add(vec3(0.0, pRand.y.sub(0.5).mul(0.055), 0.0)));
 
   const rdW = normalize(positionWorld.sub(cameraPosition));
@@ -517,7 +526,7 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
     // Lean Adreno/TBDR interior bay shading: single room hash + crisp warm/cool suite glow (zero trig blind loops!)
     const occProbL = mix(float(0.10).add(opts.shared.uNight.mul(0.24)), float(0.42).add(opts.shared.uNight.mul(0.20)), isGround);
     const rHash = tslHash2(roomId.add(vec2(41.3, 13.7)));
-    const litD = step(float(1.0).sub(occProbL), rHash);
+    const litD = mix(step(float(1.0).sub(occProbL), rHash), occProbL, farFw);
     const lampCol = mix(vec3(1.00, 0.76, 0.44), vec3(0.74, 0.86, 1.00), step(float(0.76), pRand.x));
     const roomShade = smoothstep(float(0.08), float(0.75), f.y).mul(0.62).add(0.32);
     roomEmis = lampCol.mul(litD).mul(roomShade).mul(float(0.025).add(opts.shared.uNight.mul(0.54)));
@@ -535,7 +544,7 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
       float(0.42).add(opts.shared.uNight.mul(0.20)),
       isGround,
     );
-    const litD = step(float(1.0).sub(occProb), tslHash2(roomId.add(vec2(41.3, 13.7))));
+    const litD = mix(step(float(1.0).sub(occProb), tslHash2(roomId.add(vec2(41.3, 13.7)))), occProb, farFw);
     const tempRoll = tslHash2(roomId.add(vec2(29.3, 7.7)));
     const lampCol = mix(
       mix(vec3(1.00, 0.66, 0.30), vec3(1.00, 0.84, 0.60), smoothstep(float(0.22), float(0.68), tempRoll)),
@@ -628,7 +637,10 @@ export function createApexUsRoadTslMaterial(opts: {
     const mCell = floor(positionWorld.xz.mul(0.085));
     const gA = tslHash2(gCell);
     const gB = tslHash2(floor(positionWorld.xz.mul(0.55)).add(vec2(13.7, 5.3)));
-    grain = gA.mul(0.58).add(gB.mul(0.42));
+    // the 29 cm grit cells are white noise: once a cell is under ~2 pixels they alias into crawling sparkle, so they fade to their mean (0.5)
+    const gFw = max(fwidth(positionWorld.x), fwidth(positionWorld.z)).mul(3.4);
+    const gFade = smoothstep(float(0.35), float(1.2), gFw);
+    grain = mix(gA, float(0.5), gFade).mul(0.58).add(gB.mul(0.42));
     const mWave = sin(positionWorld.x.mul(0.045).add(sin(positionWorld.z.mul(0.038)).mul(1.2))).mul(0.5).add(0.5);
     macro = mWave.mul(0.62).add(tslHash2(mCell).mul(0.38));
   } else {

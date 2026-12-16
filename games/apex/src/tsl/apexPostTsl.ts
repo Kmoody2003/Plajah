@@ -68,6 +68,9 @@ export function getApexCinematicLutTexture(id: string): THREE.Data3DTexture | nu
 export interface ApexPostStageHandle {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   stylize(ctx: PlaykitStylizeContext): any;
+  /** after TRAA: the CAS sharpen and the grain on the resolved image (stylize then leaves them out); pass as the pipeline's `finish` */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  finish(resolved: any): any;
   update(opts: {
     dt: number;
     speed01: number;
@@ -131,6 +134,8 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
   const uLensMode = uniform(0);
   const uInvRes = uniform(new THREE.Vector2(1 / 1280, 1 / 720));
   const uSharpness = uniform(0.42);
+  /** 1: stylize sharpens and adds grain (no TRAA); 0: finish() does both after TRAA */
+  const uPreAa = uniform(1);
 
   // Depth-based Rayleigh/Mie Aerial Haze + Valley Mist + Optical Depth of Field
   const uHazeOn = uniform(1);
@@ -177,6 +182,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
     stylize(ctx: PlaykitStylizeContext) {
       // Zero-RTT fast path: when AO/SSR/bloom are off (iGPU / Adreno TBDR 2-pass mode), sample scenePass `ctx.sourceTex`
       // directly with ZERO full-res intermediate RTT copy pass! Falls back to rtt() when upstream MRT/bloom exists.
+      uPreAa.value = 1;                                        // finish() turns this off when TRAA takes the sharpen and grain
       const isDirect = Boolean(ctx.sourceTex);
       const srcTex = ctx.sourceTex ?? rtt(vec4(ctx.color, float(1.0)) as never);
       const uv0 = uv();
@@ -242,7 +248,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       const mnL = min(s0.g, min(min(cN.g, cS.g), min(cE.g, cW.g)));
       const mxL = max(s0.g, max(max(cN.g, cS.g), max(cE.g, cW.g)));
       const casAmp = sqrt(clamp(min(mnL, float(2.0).sub(mxL)).div(max(mxL, float(1e-4))), 0.0, 1.0));
-      const casW = casAmp.mul(uSharpness).mul(-0.20);
+      const casW = casAmp.mul(uSharpness).mul(uPreAa).mul(-0.20);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let sharp0: any = clamp(
         s0.add(cN.add(cS).add(cE).add(cW).mul(casW)).div(max(float(1.0).add(casW.mul(4.0)), float(0.25))),
@@ -343,7 +349,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       const sat = max(col.r, max(col.g, col.b)).sub(min(col.r, min(col.g, col.b)));
       col = mix(vec3(luma, luma, luma), col, float(1.0).add(uVibrance.mul(float(1.0).sub(clamp(sat.mul(1.4), 0.0, 1.0)))));
       const grain = fract(sin(dot(uv0.mul(1000.0).add(uTime), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
-      col = col.add(grain.mul(uGrain));
+      col = col.add(grain.mul(uGrain).mul(uPreAa));
 
       // 4. Optional Plajah film/tape lens looks (1=silent, 2=grindhouse, 3=vhs, 4=found, 5=night vision)
       const gL = luminance(col);
@@ -382,6 +388,25 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       col = abs(uLensMode.sub(4.0)).lessThan(0.25).select(foundCol, col);
       col = abs(uLensMode.sub(5.0)).lessThan(0.25).select(nvCol, col);
 
+      return vec4(col, float(1.0));
+    },
+
+    finish(resolved) {
+      // the same luma-weighted 5-tap CAS, on the TRAA-resolved image (a touch lighter: TRAA's own resolve is already crisp), then the grain
+      uPreAa.value = 0;
+      const uv0 = uv();
+      const s0 = resolved.sample(uv0).rgb;
+      const cN = resolved.sample(clamp(uv0.add(vec2(float(0.0), uInvRes.y)), 0.001, 0.999)).rgb;
+      const cS = resolved.sample(clamp(uv0.sub(vec2(float(0.0), uInvRes.y)), 0.001, 0.999)).rgb;
+      const cE = resolved.sample(clamp(uv0.add(vec2(uInvRes.x, float(0.0))), 0.001, 0.999)).rgb;
+      const cW = resolved.sample(clamp(uv0.sub(vec2(uInvRes.x, float(0.0))), 0.001, 0.999)).rgb;
+      const mnL = min(s0.g, min(min(cN.g, cS.g), min(cE.g, cW.g)));
+      const mxL = max(s0.g, max(max(cN.g, cS.g), max(cE.g, cW.g)));
+      const amp = sqrt(clamp(min(mnL, float(2.0).sub(mxL)).div(max(mxL, float(1e-4))), 0.0, 1.0));
+      const w = amp.mul(uSharpness).mul(-0.16);
+      let col = clamp(s0.add(cN.add(cS).add(cE).add(cW).mul(w)).div(max(float(1.0).add(w.mul(4.0)), float(0.25))), vec3(0.0, 0.0, 0.0), vec3(4.0, 4.0, 4.0));
+      const grain = fract(sin(dot(uv0.mul(1000.0).add(uTime), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
+      col = col.add(grain.mul(uGrain));
       return vec4(col, float(1.0));
     },
 

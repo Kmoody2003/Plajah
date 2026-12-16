@@ -77,6 +77,7 @@ import { PhotoMode } from './photo';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { hasScanCar, loadScanCarById, loadScanOpponentCar, prebuildRaceOpponents, RACE_OPPONENT_SCAN_IDS, TRAFFIC_SCAN_IDS } from './scancar';
 import { createDebris, type CarKit, type Debris } from './carKit';
+import { Sparks, simCrashFor, simCrashPeek, repairCar, hitEnergy, type CrashMode } from './crashFx';
 import {
   Replay,
   REPLAY_FLAG_AIRBORNE,
@@ -7919,8 +7920,10 @@ function wallPush(s: DriveState, ux: number, uz: number, worst: number): void {
     } else if (speedMag > 3.0) {
       gameAudio.playCollision('scrape', Math.min(0.85, speedMag / 26));
     }
-    if (into > 0) { vx -= (1 + 0.12) * into * ux; vz -= (1 + 0.12) * into * uz; }
-    vx *= 0.985; vz *= 0.985;                           // scrape friction along the wall
+    const simHit = into > 3 && playerDrive().model === 'simulation';
+    if (into > 0) { const e = simHit ? 0.03 : 0.12; vx -= (1 + e) * into * ux; vz -= (1 + e) * into * uz; }   // simulation: the crush soaks the bounce
+    const along = simHit ? 1 - Math.min(0.5, into * 0.028) : 0.985;              // simulation: a hard hit grinds off the speed along the wall too
+    vx *= along; vz *= along;                           // scrape friction along the wall
     // turn the nose toward the wall's direction (whichever way along it the car was already going)
     let tx = -uz, tz = ux; if (tx * fx + tz * fz < 0) { tx = -tx; tz = -tz; }
     if (fx * ux + fz * uz > 0.15) {                     // the nose points into the wall
@@ -9789,8 +9792,15 @@ function stopDrive(): void {
 // A fresh contact counts the closing speed; staying on the wall (a scrape) only counts the speed it actually loses.
 let kitDebris: Debris | null = null;
 let kitLastBump = -9;
+let crashSparks: Sparks | null = null;
+/** the hardest car-to-car contact this frame (carHit fills it): world normal from the other car to the player, closing speed, the other car's mesh */
+const carContact = { rel: 0, nx: 0, nz: 0, other: null as THREE.Object3D | null, otherMass: 1 };
 function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: number): void {
   if (kitDebris) kitDebris.update(dt, groundH);
+  if (crashSparks) crashSparks.update(dt, groundH);
+  const mode = playerDrive().model as CrashMode;
+  if (mode !== 'classic') { crashStep(dt, s, mode, bumped, v0x, v0z); return; }
+  carContact.rel = 0; carContact.other = null;
   const kit = s.car.userData.kit as CarKit | undefined;
   if (!kit || !bumped) return;
   const now = performance.now() / 1000;
@@ -9810,6 +9820,100 @@ function kitStep(dt: number, s: DriveState, bumped: boolean, v0x: number, v0z: n
   const at = s.car.localToWorld(hit.point.clone());
   const paint = garage.active?.paint ? new THREE.Color(garage.active.paint).getHex() : 0xb9531a;
   kitDebris.spawn(at, ps.vel, Math.min(18, Math.round(dv * 1.2)), paint);
+}
+
+// Arcade and Simulation crashes (crashFx.ts). Arcade keeps the car's feel and adds the show: deeper dents, sparks off every scrape, grit and
+// dust at the contact, more debris. Simulation folds the real shell by the hit's energy (the derby's Campbell crush), bleeds the speed the
+// crushed metal took, spins the car off an offset hit, and a bent car drives bent.
+let crashLastWall = -9, crashLastCar = -9, crashScrape = 0;
+const CRASH_AT = new THREE.Vector3();
+function crashStep(dt: number, s: DriveState, mode: CrashMode, bumped: boolean, v0x: number, v0z: number): void {
+  const kit = s.car.userData.kit as CarKit | undefined;
+  const ps = s.ps, sim = mode === 'simulation';
+  const now = performance.now() / 1000;
+  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+  const toCar = (x: number, z: number): [number, number] => [x * cy - z * sy, x * sy + z * cy];   // world -> car frame (x left, z nose)
+  const toWorld = (l: number, f: number): [number, number] => [l * cy + f * sy, -l * sy + f * cy];
+  const speed = Math.hypot(ps.vel.x, ps.vel.z);
+  const scale = (k: number): void => { s.sp *= k; s.lat *= k; ps.vel.x *= k; ps.vel.z *= k; };
+
+  // a bent car drives bent: the nose pulls to the side it was hit on, a crushed front loses power and top speed
+  const bent = sim && kit ? simCrashPeek(kit) : undefined;
+  if (bent) {
+    bent.flush(now);
+    const front = bent.front(), side = bent.sides();
+    if (speed > 3) ps.angularVel += (bent.pullSide * front * 0.55 + side * 0.22) * Math.min(1, speed / 25) * dt;
+    if (speed > 8 && !bumped) scale(Math.exp(-dt * (0.11 * front + 0.04 * Math.abs(side))));
+  }
+
+  const paint = garage.active?.paint ? new THREE.Color(garage.active.paint).getHex() : 0xb9531a;
+  const hitAt = (hx: number, hz: number, dv: number, fresh: boolean, otherMass: number): void => {
+    const n = Math.hypot(hx, hz); if (n < 1e-6) return;
+    hx /= n; hz /= n;
+    let local: THREE.Vector3 | null = null;
+    if (kit && !sim) {
+      const h = kit.damage.hit(hx, hz, dv * 1.5);                              // arcade: half again as deep as Classic
+      if (h) local = h.point;
+    } else if (kit && sim && dv > 1.5) {
+      const E = hitEnergy(SOV_SPEC.massKg, dv, otherMass);
+      const h = simCrashFor(s.car, kit).hit(hx, hz, E, dv, now);
+      if (h) local = h.point;
+      if (fresh && dv > 5) {
+        scale(1 - Math.min(0.45, (dv - 5) * 0.025));                           // crushed metal took that energy
+        ps.angularVel += hx * Math.sign(hz || 1) * Math.min(2.2, dv * 0.06);   // an offset hit spins the car about it
+      }
+      s.hit = Math.max(s.hit, Math.min(1, dv / 18));
+    }
+    if (!local) {
+      const z = kit?.zones;
+      local = CRASH_AT.set(hx * (z ? z.left.max.x : 0.95), 0.5, hz * (z ? z.front.max.z : 2.3));
+    }
+    const at = s.car.localToWorld(local.clone());
+    const [awx, awz] = toWorld(-hx, -hz);                                     // away from the obstacle
+    // sparks: a burst on a fresh hit, a steady stream while scraping along at speed
+    if (!crashSparks) { crashSparks = new Sparks(); scene.add(crashSparks.mesh); }
+    const boost = sim ? 1.4 : 1;
+    if (fresh && dv > 3) crashSparks.spawn(at, ps.vel, awx, awz, Math.min(60, Math.round(dv * 2.6 * boost)), Math.min(1.5, dv / 12));
+    else if (speed > 4) {
+      crashScrape += dt * speed * 3.2 * boost;
+      const k = Math.floor(crashScrape); crashScrape -= k;
+      if (k > 0) crashSparks.spawn(at, ps.vel, awx, awz, Math.min(14, k), 0.7);
+    }
+    // grit and dust kicked off the contact
+    const puffs = fresh ? Math.min(7, 2 + Math.round(dv * 0.3)) : speed > 6 && Math.random() < dt * 9 ? 1 : 0;
+    for (let i = 0; i < puffs; i++) dust.puff(at.x, at.y - 0.25, at.z, ps.vel.x * 0.35 + awx * 1.5, ps.vel.z * 0.35 + awz * 1.5, 0.6 + Math.random() * 0.7 + dv * 0.03, 0.16 + Math.min(0.14, dv * 0.008));
+    // debris: paint and trim, and glass on a big simulation hit
+    if (fresh && dv > (sim ? 3.5 : 4)) {
+      if (!kitDebris) { kitDebris = createDebris(); scene.add(kitDebris.group); }
+      kitDebris.spawn(at, ps.vel, Math.min(sim ? 30 : 22, Math.round(dv * (sim ? 2 : 1.6))), paint);
+      if (sim && dv > 11) kitDebris.spawn(at.setY(at.y + 0.45), ps.vel, Math.min(24, Math.round(dv)), 0xd8ecff);
+    }
+    if (fresh && dv > 6) driveInput.rumble(Math.min(1, dv / 16), Math.min(1, dv / 12), 260);
+  };
+
+  // walls, buildings, poles, barriers: the struck side is opposite the velocity change
+  if (bumped) {
+    const fresh = now - crashLastWall > 0.4; crashLastWall = now;
+    const v1x = sy * s.sp + cy * s.lat, v1z = cy * s.sp - sy * s.lat;
+    const [l0, f0] = toCar(v0x, v0z), [l1, f1] = toCar(v1x, v1z);
+    const dl = l1 - l0, df = f1 - f0, dvLen = Math.hypot(dl, df);
+    const dv = fresh ? Math.max(dvLen, Math.hypot(l0, f0) * 0.4) : dvLen;
+    const [hx, hz] = dvLen > 0.8 ? [-dl, -df] : [l0, f0];
+    hitAt(hx, hz, dv, fresh, Infinity);
+  }
+  // another car: dent both
+  if (carContact.rel > 0.6) {
+    const fresh = now - crashLastCar > 0.35; crashLastCar = now;
+    const [hx, hz] = toCar(-carContact.nx, -carContact.nz);
+    hitAt(hx, hz, carContact.rel, fresh, carContact.otherMass);
+    const o = carContact.other, ok = o?.userData.kit as CarKit | undefined;
+    if (o && ok && fresh) {
+      const pl = o.worldToLocal(CRASH_AT.copy(s.car.position));                // toward the player, in the other car's frame
+      if (sim) simCrashFor(o, ok).hit(pl.x, pl.z, hitEnergy(SOV_SPEC.massKg, carContact.rel, carContact.otherMass), carContact.rel, now);
+      else ok.damage.hit(pl.x, pl.z, carContact.rel * 1.5);
+    }
+  }
+  carContact.rel = 0; carContact.other = null;
 }
 
 function stepDrive(dt: number): void {
@@ -10145,7 +10249,7 @@ function stepDrive(dt: number): void {
           m.userData.wheelComp as number[],
         );
       }
-      if (!locked) { const hit = carHit(ps, r.state.pos, r.state.yaw, r.state.vel, 1); if (hit > 3) { r.state.vel.multiplyScalar(0.985); } }
+      if (!locked) { const hit = carHit(ps, r.state.pos, r.state.yaw, r.state.vel, 1, m); if (hit > 3) { r.state.vel.multiplyScalar(0.985); } }
     }
   }
   if (parked && !locked) for (const pc of parked.near(ps.pos.x, ps.pos.z, 7)) carHit(ps, PARKED_P.set(pc.x, ps.pos.y, pc.z), pc.yaw, PARKED_V, 3);   // parked cars are solid
@@ -10188,7 +10292,7 @@ function stepDrive(dt: number): void {
         tv.speedMps < 1.5 ? 0.8 : 0,
         wetNightNow,
       );
-      if (!locked) { const hit = carHit(ps, tv.pos, tv.yaw, tv.vel, 1.1); if (hit > 3) { tv.speedMps *= 0.9; } }
+      if (!locked) { const hit = carHit(ps, tv.pos, tv.yaw, tv.vel, 1.1, tm); if (hit > 3) { tv.speedMps *= 0.9; } }
     }
   }
   if (challengeMgr) {
@@ -10772,7 +10876,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyB') { lookBack = true; return; }
   if (e.code === 'KeyL') { assist.line = !assist.line; saveAssist(); const cb = document.getElementById('tLine') as HTMLInputElement | null; if (cb) cb.checked = assist.line; return; }
   if (e.code === 'Escape' || e.code === 'Tab') { e.preventDefault(); if (!victoryCine?.active) quickMenu.open(); else { play.emit('quit', { where: 'drive' }); preset('overview'); } return; }
-  if (e.code === 'KeyR') { (driving.car.userData.kit as CarKit | undefined)?.damage.repair(); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
+  if (e.code === 'KeyR') { repairCar(driving.car.userData.kit as CarKit | undefined); play.emit('reset'); play.emit('car_reset'); driving.pos.copy(driving.startPos); driving.yaw = driving.startYaw; driving.sp = 0; driving.lat = 0; driving.ps = createCarState(driving.startPos.x, driving.startPos.y, driving.startPos.z, driving.startYaw); lapReset(); replay.markDiscontinuity(); return; }
   if (e.code === 'KeyC' || /^Digit[1-6]$/.test(e.code)) {
     const V = CHASE_VIEWS;
     driving.camView = e.code === 'KeyC' ? (driving.camView + 1) % VIEW_COUNT : Number(e.code.slice(5)) - 1;
@@ -11060,7 +11164,10 @@ async function boot(): Promise<void> {
       apexPostStage = createApexPostStage({ mobileTbdr: mobileProfile.isTbdr || useTbdrPost });
       const forcePost = location.search.includes('post=1') || location.search.includes('ssr=1');
       const useSsr = !location.search.includes('nossr') && !mobileProfile.isMobile && (perfTier === 'high' || location.search.includes('ssr=1'));
-      const wantPostPipeline = !location.search.includes('post=0') && (forcePost || (!IS_PHONE && (perfTier === 'high' || useTbdrPost)));
+      // stable edges: desktop discrete GPUs on the mid tier get the post pipeline too, for its TRAA (without it the mid tier drew with no AA at all:
+      // shimmering windows, crawling fences and lane lines). ?midaa=0 is the old direct draw.
+      const midTraa = perfTier === 'mid' && !IS_PHONE && !mobileProfile.isMobile && !IS_INTEL_IGPU && !TV_MODE && HERO.aa && !location.search.includes('midaa=0');
+      const wantPostPipeline = !location.search.includes('post=0') && (forcePost || (!IS_PHONE && (perfTier === 'high' || useTbdrPost || midTraa)));
       if (perfTier === 'high' && HERO.tone !== 'aces') {
         renderer.toneMapping = HERO.tone === 'agx' ? THREE.AgXToneMapping : THREE.NeutralToneMapping;
         heroToneExp = HERO.tone === 'agx' ? 1.15 : 0.92;
@@ -11081,7 +11188,7 @@ async function boot(): Promise<void> {
               ssr: useSsr,
               ssrScale: 0.45,
               // hero aa: TRAA on the high tier (stable edges on cables, rails and foliage); ?heroaa=0 is the old FXAA
-              traa: perfTier === 'high' && !mobileProfile.isMobile && HERO.aa,
+              traa: (perfTier === 'high' || midTraa) && !mobileProfile.isMobile && HERO.aa,
               fxaa: perfTier === 'high' && !mobileProfile.isMobile && !HERO.aa,
               fsr1: false,
               internalScale: perfTier === 'high' ? 1.0 : renderScale,
@@ -11091,6 +11198,7 @@ async function boot(): Promise<void> {
               lutPreset: perfTier === 'high' && HERO.grade ? 'neutral' : 'era-clash-cinema',
               lutStrength: perfTier === 'high' && HERO.grade ? 0 : 0.22,
               stylize: apexPostStage.stylize,
+              finish: apexPostStage.finish,             // CAS sharpen + grain after TRAA, on the resolved image (not on the jitter)
             },
           )
         : null;
@@ -12281,10 +12389,10 @@ const PARKED_P = new THREE.Vector3(), PARKED_V = new THREE.Vector3();
 /** red lights and stop signs run this session (free roam), and when the last one was called out */
 const trafficCalls = { red: 0, stop: 0 };
 let lastTrafficCall = -1e9;
-function carHit(ps: DriveState['ps'], op: THREE.Vector3, oyaw: number, ovel: THREE.Vector3, otherMass: number): number {
+function carHit(ps: DriveState['ps'], op: THREE.Vector3, oyaw: number, ovel: THREE.Vector3, otherMass: number, other: THREE.Object3D | null = null): number {
   const sy = Math.sin(ps.yaw), cy = Math.cos(ps.yaw), oy = Math.sin(oyaw), oc = Math.cos(oyaw);
   if ((ps.pos.x - op.x) ** 2 + (ps.pos.z - op.z) ** 2 > 36) return 0;
-  let best = 0;
+  let best = 0, bnx = 0, bnz = 0;
   for (const a of CAR_CIRCLES) for (const b of CAR_CIRCLES) {
     const ax = ps.pos.x + sy * a, az = ps.pos.z + cy * a, bx = op.x + oy * b, bz = op.z + oc * b;
     let dx = ax - bx, dz = az - bz; const d = Math.hypot(dx, dz), min = CAR_R * 2;
@@ -12298,9 +12406,10 @@ function carHit(ps: DriveState['ps'], op: THREE.Vector3, oyaw: number, ovel: THR
       ps.vel.x -= k * dx; ps.vel.z -= k * dz;
       ps.angularVel += (dx * cy - dz * sy) * rel * 0.01 * (a > 0 ? 1 : -1);
       ps.suspensionImpact = Math.max(ps.suspensionImpact, Math.min(1, -rel / 14));
-      best = Math.max(best, -rel);
+      if (-rel > best) { best = -rel; bnx = dx; bnz = dz; }
     }
   }
+  if (best > carContact.rel) { carContact.rel = best; carContact.nx = bnx; carContact.nz = bnz; carContact.other = other; carContact.otherMass = otherMass; }   // for the crash layer (crashStep)
   if (best > 0.6) {
     gameAudio.playCollision(best > 2.8 ? 'car' : 'scrape', Math.min(1, best / 14));
     PlajahAndroidRuntimeBridge.hapticPulse(best > 3.5 ? 'impact' : 'medium');

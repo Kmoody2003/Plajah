@@ -493,6 +493,7 @@ export function patchGlassInterior(
         float gGlass = 0.0, gRough = 0.032, gMetal = 0.14;
         vec3 gEmis = vec3(0.0);
         vec2 gPaneJitter = vec2(0.0);
+        vec3 gwFw = fwidth(vGW);                     // pixel footprint in metres, taken outside the branch (derivatives need uniform flow)
         if (gWall > 0.01) {
           vec3 gT = normalize(vec3(-gNorm.z, 0.0, gNorm.x) + vec3(1e-5, 0.0, 0.0));
           vec3 gN = normalize(vec3(gNorm.x, 0.0, gNorm.z) + vec3(1e-5, 0.0, 0.0));
@@ -506,16 +507,21 @@ export function patchGlassInterior(
           // Slim refined architectural mullions (on v3, real 3D frames already exist, so keep shader lines razor-thin!)
           float mwBase = mix(0.032, 0.018, uIsV3);
           float mw = clamp(mwBase + px * 0.12, mwBase, 0.24);
-          float mull = max(step(f.x, mw), step(1.0 - mw, f.x));
-          float trans = max(step(0.96, f.y), step(f.y, 0.035));
+          // box-filtered bars over the pixel footprint in bay units; once a bay is a few pixels wide the grid and the per-pane randomness
+          // fade to their average (no moire on far towers)
+          vec2 fw = max(vec2(length(gwFw.xz) / baySize.x, gwFw.y / baySize.y), vec2(1e-4));
+          float farFw = smoothstep(0.22, 0.55, max(fw.x, fw.y));
+          float ex = min(f.x, 1.0 - f.x);
+          float mull = 1.0 - smoothstep(mw - fw.x, mw + fw.x, ex);
+          float trans = max(smoothstep(0.96 - fw.y, 0.96 + fw.y, f.y), 1.0 - smoothstep(0.035 - fw.y, 0.035 + fw.y, f.y));
           // Slim reflective spandrel band on high-rise curtain walls only (never heavy black bars on small v3 windows)
           float spandH = mix(0.18, 0.09, uIsV3);
-          float spand = (1.0 - isGround) * smoothstep(14.0, 22.0, vGW.y) * step(f.y, spandH);
-          float bars = clamp(mull + trans, 0.0, 1.0);
+          float spand = (1.0 - isGround) * smoothstep(14.0, 22.0, vGW.y) * mix(1.0 - smoothstep(spandH - fw.y, spandH + fw.y, f.y), spandH, farFw);
+          float bars = mix(clamp(mull + trans, 0.0, 1.0), 2.0 * mw + 0.075, farFw);
           gGlass = (1.0 - spand) * (1.0 - bars);
 
           // Per-pane tempered glass micro-warpage (creates authentic architectural sky-mirror shimmer!)
-          vec2 pRand = vec2(bh2(paneId + 7.1), bh2(paneId + 19.7));
+          vec2 pRand = mix(vec2(bh2(paneId + 7.1), bh2(paneId + 19.7)), vec2(0.5), farFw);
           vec3 warpN = normalize(gN + gT * ((pRand.x - 0.5) * 0.075) + vec3(0.0, (pRand.y - 0.5) * 0.055, 0.0));
 
           // 3D Interior Mapping raycast within 280m; vivid analytical skyline windows beyond 280m
@@ -527,7 +533,7 @@ export function patchGlassInterior(
             vec3 viewT = vec3(dot(rdW, gT), rdW.y, -dot(rdW, gN));
             interiorRoom(winUv, roomId, viewT, uNightG, isGround, rCol, rEmis);
           } else {
-            float litD = step(1.0 - (0.32 + uNightG * 0.42), bh2(roomId + 41.3));
+            float litD = mix(step(1.0 - (0.32 + uNightG * 0.42), bh2(roomId + 41.3)), 0.32 + uNightG * 0.42, farFw);
             vec3 lampD = mix(vec3(1.0, 0.80, 0.50), vec3(0.88, 0.94, 1.0), step(0.70, bh2(roomId + 29.3)));
             rEmis = lampD * litD * (0.12 + uNightG * 0.95) * (0.50 + 0.50 * bh2(roomId));
             rCol = mix(vec3(0.08, 0.11, 0.15), rEmis * 0.65 + vec3(0.18, 0.16, 0.14), litD);
