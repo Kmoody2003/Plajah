@@ -7,11 +7,14 @@
 // frame through UpscalerBridge (NVIDIA Streamline / AMD FSR 3.1 / Intel XeSS 2 / TAAU).
 
 #include "playkit_ipc.h"
+#include "playkit_scene_sync.h"
+#include "render_graph.h"
 #include "upscaler_bridge.h"
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -23,31 +26,13 @@
 
 namespace plajah {
 
-class PassthroughUpscaler final : public IUpscalerBackend {
-public:
-    explicit PassthroughUpscaler(UpscalerKind k) : kind_(k) {}
-    UpscalerKind kind() const override { return kind_; }
-    bool initialize(const UpscalerInitDesc&) override { return true; }
-    void beginFrameMarker(uint64_t) override {}
-    void evaluate(const UpscalerEvalInputs&) override {}
-    void endFrameMarker(uint64_t) override {}
-    void shutdown() override {}
-private:
-    UpscalerKind kind_;
-};
-
-std::unique_ptr<IUpscalerBackend> createUpscalerBackend(UpscalerKind requested) {
-    // Phase A2 wires live slInit / slEvaluateFeature (PLAJAH_HAS_STREAMLINE),
-    // ffxFsr3ContextDispatch (PLAJAH_HAS_FSR3), and xessD3D12Execute (PLAJAH_HAS_XESS).
-    return std::make_unique<PassthroughUpscaler>(requested);
-}
-
 struct LaunchArgs {
     int64_t parentHwnd = 0;
     std::string gameId = "apex";
     std::string packageDir;
     std::string pipeName;
     std::string shmName;
+    std::string sceneShmName;
     std::string upscaler = "taau";
     int width = 1920;
     int height = 1080;
@@ -63,6 +48,7 @@ static LaunchArgs parseArgs(int argc, char** argv) {
         else if (k == "--package-dir") { a.packageDir = v; i++; }
         else if (k == "--pipe") { a.pipeName = v; i++; }
         else if (k == "--shm") { a.shmName = v; i++; }
+        else if (k == "--scene-shm") { a.sceneShmName = v; i++; }
         else if (k == "--upscaler") { a.upscaler = v; i++; }
         else if (k == "--width") { a.width = std::stoi(v); i++; }
         else if (k == "--height") { a.height = std::stoi(v); i++; }
@@ -82,7 +68,17 @@ int main(int argc, char** argv) {
     initDesc.outputHeight = static_cast<uint32_t>(args.height > 0 ? args.height : 1080);
     initDesc.renderWidth = (initDesc.outputWidth * 2) / 3;
     initDesc.renderHeight = (initDesc.outputHeight * 2) / 3;
+    if (const char* dllDir = std::getenv("PLAJAH_UPSCALER_DIR")) {
+        initDesc.runtimeDllDir = dllDir;
+    }
     upscaler->initialize(initDesc);
+
+    DesktopUltraRenderGraph renderGraph;
+    RenderGraphConfig rgCfg{};
+    rgCfg.outputWidth = initDesc.outputWidth;
+    rgCfg.outputHeight = initDesc.outputHeight;
+    rgCfg.upscalerQuality = UpscalerQuality::Quality;
+    renderGraph.initialize(rgCfg, upscaler.get());
 
     std::printf(
         "[PlajahPlaykitNative] game=%s upscaler=%s viewport=%dx%d shm=%s pipe=%s\n",
@@ -103,26 +99,55 @@ int main(int argc, char** argv) {
             bus = static_cast<PlaykitSharedBus*>(MapViewOfFile(shmHandle, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(PlaykitSharedBus)));
         }
     }
+    HANDLE sceneShmHandle = nullptr;
+    uint8_t* sceneBusBytes = nullptr;
+    if (!args.sceneShmName.empty()) {
+        sceneShmHandle = OpenFileMappingA(FILE_MAP_READ, FALSE, args.sceneShmName.c_str());
+        if (sceneShmHandle) {
+            sceneBusBytes = static_cast<uint8_t*>(MapViewOfFile(sceneShmHandle, FILE_MAP_READ, 0, 0, kSceneBusCapacityBytes));
+        }
+    }
     HANDLE pipeHandle = INVALID_HANDLE_VALUE;
     if (!args.pipeName.empty()) {
         std::string fullPipe = "\\\\.\\pipe\\" + args.pipeName;
         pipeHandle = CreateFileA(fullPipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     }
 
+    SceneSyncState sceneState{};
+    if (sceneBusBytes) {
+        SceneBusHeader sHdr{};
+        std::memcpy(&sHdr, sceneBusBytes, sizeof(sHdr));
+        if (sHdr.magic == kSceneSyncMagic && sHdr.packetByteLength > 0 &&
+            sHdr.packetByteLength <= (kSceneBusCapacityBytes - sizeof(SceneBusHeader))) {
+            decodeSceneSyncPacket(sceneBusBytes + sizeof(SceneBusHeader), sHdr.packetByteLength, sceneState);
+        }
+    }
+
+    const FramePassStats stats = renderGraph.executeFrame(
+        sceneState.lastFrameIndex > 0 ? sceneState.lastFrameIndex : 1,
+        sceneState,
+        8.333f
+    );
+
     if (bus && bus->magic == kBusMagic && bus->version == kBusVersion) {
-        bus->telemetry.frameIndex = 1;
-        bus->telemetry.frameMs = 8.33f;
-        bus->telemetry.gpuMs = 6.10f;
-        bus->telemetry.renderScale = 0.67f;
-        bus->telemetry.activeUpscalerId = static_cast<uint32_t>(upscaler->kind());
-        bus->telemetry.dxrActive = 0;
+        bus->telemetry.frameIndex = stats.frameIndex;
+        bus->telemetry.frameMs = stats.cpuFrameMs > 0.0f ? stats.cpuFrameMs : 8.33f;
+        bus->telemetry.gpuMs = stats.estimatedGpuMs;
+        bus->telemetry.renderScale = stats.renderScale;
+        bus->telemetry.drawCalls = stats.drawCalls;
+        bus->telemetry.triangles = stats.triangles;
+        bus->telemetry.activeUpscalerId = static_cast<uint32_t>(stats.activeUpscaler);
+        bus->telemetry.dxrActive = stats.dxrReflectionsActive ? 1u : 0u;
     }
 
     if (pipeHandle != INVALID_HANDLE_VALUE) CloseHandle(pipeHandle);
+    if (sceneBusBytes) UnmapViewOfFile(sceneBusBytes);
+    if (sceneShmHandle) CloseHandle(sceneShmHandle);
     if (bus) UnmapViewOfFile(bus);
     if (shmHandle) CloseHandle(shmHandle);
 #endif
 
+    renderGraph.shutdown();
     upscaler->shutdown();
     return 0;
 }

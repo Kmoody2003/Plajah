@@ -75,8 +75,9 @@ export const BEARD_STYLES: FacialHairStyle[] = [
   { id: 'mustache', name: 'Mustache', zone: 'mustache', thickness: 0.005 },
   { id: 'chinstrap', name: 'Chinstrap', zone: 'chinstrap', thickness: 0.004 },
 ];
-export const BROW_STYLES = [
+export const BROW_STYLES: Array<{ id: string; name: string; thick: number; width: number; opacity?: number }> = [
   { id: 'natural', name: 'Natural', thick: 0.0045, width: 1 },
+  { id: 'soft', name: 'Soft sculpted', thick: 0.0040, width: 0.98, opacity: 0.76 },
   { id: 'thin', name: 'Thin', thick: 0.0028, width: 0.9 },
   { id: 'bold', name: 'Bold', thick: 0.0065, width: 1.05 },
   { id: 'none', name: 'None', thick: 0, width: 0 },
@@ -376,8 +377,8 @@ function browTexture(): THREE.CanvasTexture {
   const g = c.getContext('2d')!;
   let s = 17; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
   g.lineCap = 'round';
-  // Individual angled brow hairs: upright & soft near inner head (u -> 0), sweeping cleanly toward outer tail (u -> 1)
-  for (let i = 0; i < 420; i++) {
+  // Individual angled brow hairs painted in high-key neutral grey/white so `mat.color` tints every hair shade cleanly
+  for (let i = 0; i < 460; i++) {
     const u = rnd();
     const archEnv = Math.sin(Math.pow(u, 0.72) * Math.PI);
     const x0 = u * W;
@@ -385,10 +386,10 @@ function browTexture(): THREE.CanvasTexture {
     const len = (18 + rnd() * 24) * (0.55 + 0.45 * archEnv);
     // Natural human brow hair flow: tilts up-and-out near inner brow, horizontal through arch, gently downward at tail
     const ang = -0.82 * (1 - u) * (1 - u) + 0.16 * u + (rnd() - 0.5) * 0.24;
-    const alpha = (0.38 + 0.52 * rnd()) * Math.min(1, archEnv * 1.45);
-    const lum = Math.round(18 + rnd() * 28);
-    g.strokeStyle = `rgba(${lum},${Math.round(lum * 0.9)},${Math.round(lum * 0.82)},${alpha})`;
-    g.lineWidth = 1.0 + rnd() * 1.4;
+    const alpha = (0.36 + 0.54 * rnd()) * Math.min(1, archEnv * 1.45);
+    const lum = Math.round(188 + rnd() * 64);
+    g.strokeStyle = `rgba(${lum},${Math.round(lum * 0.96)},${Math.round(lum * 0.92)},${alpha})`;
+    g.lineWidth = 1.0 + rnd() * 1.45;
     g.beginPath();
     g.moveTo(x0, y0);
     g.quadraticCurveTo(x0 + Math.cos(ang) * len * 0.55, y0 + Math.sin(ang) * len * 0.55 - 2, x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
@@ -444,7 +445,7 @@ function bindFaceCardsToBody(
  * supra-orbital ridge, inheriting EVERY brow expression (`browInnerUp`, `browDown*`, `browOuterUp*`)
  * and face-fit (`likeness`) morph target from the underlying body vertices!
  */
-export function buildBrows(map: BodyMap, style: { thick: number; width: number }, color: string): THREE.Group {
+export function buildBrows(map: BodyMap, style: { thick: number; width: number; opacity?: number }, color: string): THREE.Group {
   const grp = new THREE.Group(); grp.name = 'brows';
   if (!style.thick || typeof document === 'undefined') return grp;
   const body = map.body, g = body.geometry;
@@ -477,28 +478,32 @@ export function buildBrows(map: BodyMap, style: { thick: number; width: number }
 
   for (const eye of [map.head.eyeL, map.head.eyeR]) {
     const sgn = Math.sign(eye.x || 1);
-    // Two slightly staggered depth cards per brow (base hair bed + outer lifted hair tuft) for 3D close-up depth
-    for (const [layerOff, vScale] of [[0.0009, 1.0], [0.0021, 0.84]] as const) {
+    // Two slightly staggered depth cards per brow seated cleanly proud (+2.0 mm / +3.2 mm) of the exact local brow skin
+    // surface — each upper/lower edge vertex queries its OWN nearest brow-ridge vertex so cards NEVER sink into the skull!
+    for (const [layerOff, vScale] of [[0.0020, 1.0], [0.0033, 0.84]] as const) {
       const base = pos.length / 3;
       for (let iu = 0; iu <= segsU; iu++) {
         const u = iu / segsU;                                // 0 inner brow head -> 1 outer brow tail
         const t = -0.82 + u * 1.88;                          // -0.82 inner .. +1.06 outer
-        const archY = eye.y + 0.0205 + 0.0052 * (1 - (t - 0.22) ** 2);
+        const archY = eye.y + 0.0188 + 0.0048 * (1 - (t - 0.20) ** 2);
         const halfH = style.thick * (0.95 - 0.42 * Math.max(0, t)) * vScale;
         const px = eye.x + sgn * t * halfSpan;
-        const pz = eye.z + 0.008 - 0.012 * Math.max(0, t) * Math.max(0, t);
-        const anchor = nearestBodyVert(px, archY, pz);
-        // Compute un-morphed rest position shifted by exact offset between target point and morphed anchor vertex
-        const offX = px - map.pos[anchor * 3];
-        const offY = archY - map.pos[anchor * 3 + 1];
-        const nx = N0 ? N0.getX(anchor) : 0, ny = N0 ? N0.getY(anchor) : 0, nz = N0 ? N0.getZ(anchor) : 1;
-        const nl = Math.hypot(nx, ny, nz) || 1;
-        const rx = P0.getX(anchor) + offX + (nx / nl) * layerOff;
-        const ry = P0.getY(anchor) + offY + (ny / nl) * layerOff;
-        const rz = P0.getZ(anchor) + (nz / nl) * layerOff;
-
-        pos.push(rx, ry - halfH, rz); uv.push(u, 0); src.push(anchor);
-        pos.push(rx, ry + halfH, rz); uv.push(u, 1); src.push(anchor);
+        const pz = eye.z + 0.010 - 0.012 * Math.max(0, t) * Math.max(0, t);
+        for (const [rowY, vUv] of [[archY - halfH, 0], [archY + halfH, 1]] as const) {
+          const anchor = nearestBodyVert(px, rowY, pz);
+          // Project target (px, rowY) onto the anchor's exact tangent plane + outward normal lift so curved forehead never buries the brow!
+          const nx0 = N0 ? N0.getX(anchor) : 0, ny0 = N0 ? N0.getY(anchor) : 0, nz0 = N0 ? N0.getZ(anchor) : 1;
+          const nl = Math.hypot(nx0, ny0, nz0) || 1;
+          const nx = nx0 / nl, ny = ny0 / nl, nz = nz0 / nl;
+          const dx = px - map.pos[anchor * 3];
+          const dy = rowY - map.pos[anchor * 3 + 1];
+          // Solve tangent-plane Z delta: `dx*nx + dy*ny + dz*nz = 0` so shifting laterally follows skull curvature!
+          const dzPlane = Math.abs(nz) > 0.25 ? Math.max(-0.004, Math.min(0.004, -(dx * nx + dy * ny) / nz)) : 0;
+          const rx = P0.getX(anchor) + dx + nx * layerOff;
+          const ry = P0.getY(anchor) + dy + ny * layerOff;
+          const rz = P0.getZ(anchor) + dzPlane + nz * layerOff;
+          pos.push(rx, ry, rz); uv.push(u, vUv); src.push(anchor);
+        }
       }
       for (let iu = 0; iu < segsU; iu++) {
         const a = base + iu * 2;
@@ -512,15 +517,16 @@ export function buildBrows(map: BodyMap, style: { thick: number; width: number }
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(tris);
   geo.computeVertexNormals();
-  const baseCol = new THREE.Color(color || '#2a1d16').multiplyScalar(0.85);
+  const baseCol = new THREE.Color(color || '#2a1d16').multiplyScalar(0.88);
   const mat = new THREE.MeshPhysicalMaterial({
     color: baseCol,
     map: browTexture(),
     transparent: true,
+    opacity: style.opacity ?? 0.92,
     depthWrite: false,
     alphaTest: 0.04,
-    roughness: 0.56,
-    sheen: 0.22,
+    roughness: 0.54,
+    sheen: 0.24,
     sheenColor: baseCol.clone().offsetHSL(0.01, 0.05, 0.14),
     side: THREE.DoubleSide,
   });

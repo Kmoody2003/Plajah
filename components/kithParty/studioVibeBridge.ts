@@ -8,7 +8,9 @@ import {
   attachStudioLiveChannel,
   GAME_SOURCE,
   isStudioMessage,
+  type BehaviorHudSnapshot,
 } from '../../services/gamestudio/runtime';
+import { BehaviorSandbox } from '../../services/gamestudio/behaviorSandbox';
 import type { Op } from '../../services/gamestudio/ops';
 import {
   DEFAULT_PHYSICS,
@@ -78,28 +80,40 @@ function applyLevel(state: State, level: GameLevel, target?: KithVibeLookTarget 
 }
 
 /** Pure/headless applicator for Studio Ops on a Kith Kart simulation State (tested directly in Node). */
-export function applyKithStudioOp(state: State, op: Op, target?: KithVibeLookTarget | null): boolean {
+export function applyKithStudioOp(
+  state: State,
+  op: Op,
+  target?: KithVibeLookTarget | null,
+  sandbox?: BehaviorSandbox | null,
+): boolean {
   switch (op.op) {
     case 'batch': {
       let any = false;
       for (const sub of op.ops) {
-        if (applyKithStudioOp(state, sub, target)) any = true;
+        if (applyKithStudioOp(state, sub, target, sandbox)) any = true;
       }
       return any;
     }
     case 'setPhysics': {
       const v = ensureVibe(state);
       const ph = op.physics;
-      if (ph.gravity !== undefined) v.gravityScale = Math.max(0.05, Math.min(4.0, Math.abs(ph.gravity) / 9.81));
-      if (ph.playerSpeedMult !== undefined) v.speedMult = Math.max(0.2, Math.min(3.5, ph.playerSpeedMult));
-      if (ph.jumpMult !== undefined) v.jumpMult = Math.max(0.2, Math.min(4.0, ph.jumpMult));
-      if (ph.bounciness !== undefined) v.bounciness = Math.max(0, Math.min(0.92, ph.bounciness));
-      if (ph.timeScale !== undefined) v.timeScale = Math.max(0.1, Math.min(3.0, ph.timeScale));
+      if ('gravity' in ph) v.gravityScale = Math.max(0.05, Math.min(4.0, Math.abs(ph.gravity ?? DEFAULT_PHYSICS.gravity) / 9.81));
+      if ('playerSpeedMult' in ph) v.speedMult = Math.max(0.2, Math.min(3.5, ph.playerSpeedMult ?? DEFAULT_PHYSICS.playerSpeedMult));
+      if ('jumpMult' in ph) v.jumpMult = Math.max(0.2, Math.min(4.0, ph.jumpMult ?? DEFAULT_PHYSICS.jumpMult));
+      if ('bounciness' in ph) v.bounciness = Math.max(0, Math.min(0.92, ph.bounciness ?? DEFAULT_PHYSICS.bounciness));
+      if ('timeScale' in ph) v.timeScale = Math.max(0.1, Math.min(3.0, ph.timeScale ?? DEFAULT_PHYSICS.timeScale));
       return true;
     }
     case 'setLook': {
       applyLook(state, op.look, target);
       return true;
+    }
+    case 'putBehavior': {
+      return Boolean(sandbox?.putBehavior(op.behavior).ok);
+    }
+    case 'removeBehavior': {
+      sandbox?.removeBehavior(op.behaviorId);
+      return Boolean(sandbox);
     }
     default:
       return false;
@@ -114,17 +128,57 @@ export function attachKithStudioVibe(state: State, target?: KithVibeLookTarget |
   if (typeof window === 'undefined' || window.parent === window) return () => {};
   if (new URLSearchParams(window.location.search).get('studio') !== '1') return () => {};
 
+  const postHud = (hud: BehaviorHudSnapshot | null) => {
+    window.parent.postMessage({ source: GAME_SOURCE, type: 'behaviorHud', hud }, '*');
+  };
+
+  const sandbox = new BehaviorSandbox({
+    applyImpulse: (_seat, [, iy]) => {
+      const human = state.players.find(r => r.human);
+      if (human && iy > 0) human.hopVy = Math.max(human.hopVy, iy * 0.65);
+    },
+    setPhysics: (ph) => {
+      applyKithStudioOp(state, { op: 'setPhysics', levelId: 'crestfall', physics: ph }, target);
+    },
+    setLook: (look) => {
+      applyLook(state, look, target);
+    },
+    spawnEntity: () => {},
+    despawnEntity: () => {},
+    toast: () => {},
+  });
+
   const onLevel = (e: MessageEvent) => {
     if (e.source !== window.parent || !isStudioMessage(e.data) || e.data.type !== 'level') return;
     applyLevel(state, e.data.level, target);
+    sandbox.setBehaviors(e.data.level.behaviors ?? []);
+    postHud(sandbox.getPrimaryHud());
   };
   window.addEventListener('message', onLevel);
 
   const offLive = attachStudioLiveChannel({
     onLiveOp: (op) => {
-      applyKithStudioOp(state, op, target);
+      applyKithStudioOp(state, op, target, sandbox);
+      postHud(sandbox.getPrimaryHud());
+    },
+    onResetRound: () => {
+      sandbox.resetRound();
+      postHud(sandbox.getPrimaryHud());
     },
   });
+
+  // Tick active Kith Kart Vibe modes at 5 Hz against racer positions
+  const tickTimer = window.setInterval(() => {
+    if (sandbox.listBehaviors().length === 0 || state.players.length === 0) return;
+    const players = state.players.map((r, idx) => ({
+      seat: idx,
+      name: r.character,
+      pos: [r.lane * 12, r.hopY, r.progress * 0.25] as [number, number, number],
+      yaw: r.heading,
+      isLocal: r.human,
+    }));
+    postHud(sandbox.tick(0.2, players));
+  }, 200);
 
   window.parent.postMessage(
     {
@@ -142,6 +196,7 @@ export function attachKithStudioVibe(state: State, target?: KithVibeLookTarget |
   );
 
   return () => {
+    window.clearInterval(tickTimer);
     window.removeEventListener('message', onLevel);
     offLive();
   };

@@ -89,6 +89,7 @@ export class PulseBroadcast {
   private stopped = false;
 
   private printed = new Map<string, RenderedPhrase>();
+  private loggedPhrases = new WeakSet<RenderedPhrase>();
   private pending = new Set<string>();
   private queue: Job[] = [];
   private busy = false;
@@ -370,7 +371,7 @@ export class PulseBroadcast {
     const key = this.keyOf(track, k);
     const pr = this.printed.get(key);
     if (!pr) return false;
-    return this.mixer.scheduleSlice({
+    const started = this.mixer.scheduleSlice({
       slot: this.mixer.activeDeck,
       sourceKey: key,
       buffer: pr.buffer,
@@ -378,11 +379,30 @@ export class PulseBroadcast {
       rateStart: 1,
       rateEnd: 1,
     }).started;
+    if (started && import.meta.env?.DEV && !this.loggedPhrases.has(pr)) {
+      this.loggedPhrases.add(pr);
+      console.info('[pulse] scheduled', key, pr.stats.tier, pr.stats.enginesUsed.join(', '));
+    }
+    return started;
   }
 
-  private arm(startSliceA: number): void {
+  /** Switch locally without waiting for the vote server. */
+  changeComposition(hourMs: number, index: number): boolean {
+    if (this.stopped || !this.track || hourMs !== this.setHourMs || index !== this.plan.index) return false;
+    if (this.mix) return true;
+    const incoming = this.ensureNext().track;
+    const now = this.ctx.currentTime;
+    const slice = Math.max(1, Math.ceil(this.beatAt(now + 2) / PHRASE_BEATS));
+    const wait = this.timeOf(slice * PHRASE_BEATS) - now;
+    const normal = planDjTransition(this.track.bpm, incoming.bpm, PHRASE_BEATS);
+    this.arm(slice, wait + normal.durationSec > 29.5 || slice * PHRASE_BEATS + normal.mixBeats > this.track.bars * 4);
+    this.schedule();
+    return true;
+  }
+
+  private arm(startSliceA: number, forceBridge = false): void {
     const incoming = this.ensureNext();
-    const dj = planDjTransition(this.track.bpm, incoming.track.bpm, PHRASE_BEATS);
+    const dj = planDjTransition(this.track.bpm, incoming.track.bpm, PHRASE_BEATS, forceBridge);
     const startBeatA = startSliceA * PHRASE_BEATS;
     const startCtx = this.timeOf(startBeatA);
     const endCtx = startCtx + dj.durationSec;

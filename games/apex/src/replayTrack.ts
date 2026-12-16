@@ -13,10 +13,10 @@ import { REPLAY_FLAG_DISCONTINUITY, type ReplayOppSample, type ReplaySample } fr
 export const REPLAY_HZ = 60;
 const GRID_DT = 1 / REPLAY_HZ;
 
-// Player frame layout (20 floats):
+// Player frame layout (21 floats):
 // 0:t, 1:x, 2:y, 3:z, 4:yaw, 5:pitch, 6:roll, 7:speed, 8:steerAngle,
-// 9:brake, 10:wetNight, 11:latSpeed, 12:rpm, 13:gear, 14:hit, 15:flags, 16-19: wheel compression FL FR RL RR
-export const STRIDE = 20;
+// 9:brake, 10:wetNight, 11:latSpeed, 12:rpm, 13:gear, 14:hit, 15:flags, 16-19: wheel compression FL FR RL RR, 20: throttle
+export const STRIDE = 21;
 // Opponent frame layout (14 floats per slot), NaN in slot 0 = no car in that slot this frame:
 // 0:x, 1:y, 2:z, 3:yaw, 4:pitch, 5:roll, 6:speed, 7:steer, 8:brake, 9:wetNight, 10-13: wheel compression (NaN = not recorded)
 export const OPP_STRIDE = 14;
@@ -42,6 +42,7 @@ export interface ReplayRecordFrame {
   brake: number;
   wetNight: number;
   latSpeed: number;
+  throttle?: number;
   rpm?: number;
   gear?: number;
   hit?: number;
@@ -225,6 +226,7 @@ export class ReplayTrack {
     v[0] = frame.t; v[1] = frame.x; v[2] = frame.y; v[3] = frame.z;
     v[4] = frame.yaw; v[5] = frame.pitch; v[6] = frame.roll;
     v[7] = frame.speed; v[8] = frame.steerAngle; v[9] = frame.brake; v[10] = frame.wetNight; v[11] = frame.latSpeed;
+    v[20] = frame.throttle ?? 0;
     v[12] = frame.rpm ?? 0; v[13] = frame.gear ?? 1; v[14] = frame.hit ?? 0; v[15] = flags;
     for (let k = 0; k < 4; k++) v[16 + k] = frame.wheelComp?.[k] ?? 0;
 
@@ -307,7 +309,7 @@ export class ReplayTrack {
     return {
       t, x: D[o + 1], y: D[o + 2], z: D[o + 3], yaw: D[o + 4], pitch: D[o + 5], roll: D[o + 6],
       speed: D[o + 7], steerAngle: D[o + 8], brake: D[o + 9], wetNight: D[o + 10], latSpeed: D[o + 11],
-      rpm: D[o + 12], gear: D[o + 13], hit: D[o + 14], flags: D[o + 15],
+      throttle: D[o + 20], rpm: D[o + 12], gear: D[o + 13], hit: D[o + 14], flags: D[o + 15],
       wheelComp: [D[o + 16], D[o + 17], D[o + 18], D[o + 19]],
     };
   }
@@ -332,7 +334,7 @@ export class ReplayTrack {
       y: monotoneHermite(t0, D[o0 + 2], t1, D[a + 2], t2, D[b + 2], t3, D[o3 + 2], f),
       z: monotoneHermite(t0, D[o0 + 3], t1, D[a + 3], t2, D[b + 3], t3, D[o3 + 3], f),
       pitch: _rot[0], yaw: _rot[1], roll: _rot[2],
-      speed: L(7), steerAngle: L(8), brake: L(9), wetNight: L(10), latSpeed: L(11), rpm: L(12),
+      speed: L(7), steerAngle: L(8), brake: L(9), wetNight: L(10), latSpeed: L(11), throttle: L(20), rpm: L(12),
       gear: Math.round(f < 0.5 ? D[a + 13] : D[b + 13]),
       hit: L(14),
       flags: f < 0.5 ? D[a + 15] : D[b + 15],

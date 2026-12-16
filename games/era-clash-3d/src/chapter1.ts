@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu';
 import { wind } from './core/wind';
 import { color, positionWorld, normalize, mix, smoothstep, vertexColor, texture, uv, vec2, vec3, time, sin, float, instancedBufferAttribute, uniform, attribute, normalMap } from 'three/tsl';
 import { collide } from './core/collision';
-import { uvMaterial, pbr, HIRES, textureTier } from './core/materials';
+import { uvMaterial, sheetMaterial, pbr, HIRES, textureTier } from './core/materials';
 import { Forest, type TreeSpot, type Species } from './core/forest';
 import { rng } from './core/kit';
 import { buildTerrain, rippleNormals, type Splat } from './ground';
@@ -322,9 +322,13 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   const wood = weather(uvMaterial('japanese_cedar_planks', [1.1, 1.1], { tint: 0x9a8670 }), 'japanese_cedar_planks', 0.5, 0.45);
   const darkWood = weather(uvMaterial('black_painted_planks', [1.2, 1.2], { tint: 0x9a8e84 }), 'black_painted_planks', 0.4, 0.2);
   const plaster = weather(uvMaterial('painted_plaster_wall', [0.45, 0.45], { tint: 0xf2eadc, roughnessScale: 1.1 }), 'painted_plaster_wall', 0.45, 0, 1.0);
-  const thatch = uvMaterial('roof_slates_02', [3, 3], { tint: 0x8a6a3a });
-  // kawara: CC0 grey roof tiles (one texture repeat per 2 m of roof)
-  const tile = uvMaterial('grey_roof_tiles', [1, 1], { tint: 0x9aa0aa });
+  // kaya thatch (photoreal sheet, tile = 2 m on gableGeo) replaces slate tinted brown
+  const thatch = sheetMaterial('kaya_thatch', [1, 1]);
+  // kawara: the game's own curved sangawara sheet (one texture repeat per 2 m of roof),
+  // replacing the flat European grey_roof_tiles shingles
+  const tile = sheetMaterial('kawara_roof', [1, 1]);
+  // itabuki board-and-stone roof (tile = 2 m): most machiya, tile kept for castle/temple/kura
+  const boardRoof = sheetMaterial('itabuki_board_roof', [1, 1]);
   const red = new THREE.MeshStandardNodeMaterial({ color: 0x9a2a1e, roughness: 0.7 });
 
   const at = (o: THREE.Object3D, x: number, z: number, yaw = 0, lift = 0) => { o.position.set(x, heightAt(x, z) + lift, z); o.rotation.y = yaw; group.add(o); return o; };
@@ -373,7 +377,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   await yieldTick();
   const PLAZA = { x: roadX(OTSU.plaza.z), z: OTSU.plaza.z, r: OTSU.plaza.r };
   const village = buildVillage({
-    heightAt, roadX, mats: { wood, darkWood, plaster, thatch, tile },
+    heightAt, roadX, mats: { wood, darkWood, plaster, thatch, tile, boardRoof },
     z0: OTSU.wallZ + 3, z1: OTSU.townZ1, rows: [7.6, 15.8, 24.2], plaza: PLAZA, huddleZ: [OTSU.plaza.z, 8, 31],
     streets: [...MERCHANT_STREETS, ...hill.streets], keepOutRect: hill.keepOutRect,
     keepOut: (x, z, r) => (Math.abs(z - CANAL.z) < CANAL.half + 1.4 + r && x > CANAL.west - 3 && x < CANAL.east + 3)
@@ -386,7 +390,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   });
   group.add(village.group);
   await yieldTick();
-  const quayMat = uvMaterial('japanese_stone_wall', [0.4, 0.4], { tint: 0x9a948a });
+  const quayMat = sheetMaterial('dock_stones', [0.5, 0.5], { tint: 0xb8b0a4 });   // quay/mole faces (tile = 2 m on boxGeo)
   const otsu = buildOtsu({ heightAt, roadX, village, waterGate: { x: CHANNEL.x, hw: CHANNEL.half + 2.9 }, mats: { wood, darkWood, plaster, tile, stone: stoneMat, quay: quayMat } });
   group.add(otsu.group);
   await yieldTick();
@@ -542,7 +546,7 @@ export async function buildChapter1(opts: { oceanTier?: OceanTier } = {}): Promi
   };
   for (const [x, z] of KURA) {
     const k = new THREE.Group();
-    k.add(box(5, 3.6, 4, plaster));
+    k.add(box(5, 3.6, 4, sheetMaterial('plaster_timber', [0.4, 0.4])));   // kura trial: no geometry posts here to fight the baked timber grid
     const roof = gable(5, 4, 1.6, tile); roof.position.y = 3.6; k.add(roof);
     at(collide(k), roadX(z) + x, z, x < 0 ? Math.PI / 2 : -Math.PI / 2);
     fire(roadX(z) + x, z, 1.1);

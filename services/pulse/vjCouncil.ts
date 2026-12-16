@@ -33,6 +33,7 @@ export interface VjCue {
   startBeat: number;
   endBeat: number;
   source: VjSource;
+  light?: 'bloom' | 'tide' | 'eclipse';
   /** The Pulse scene when source is 'pulse-scene'. */
   scene?: PulseSceneId;
   /** The library set and a 0..1 pick of a work in it, when source is 'library'. */
@@ -108,13 +109,15 @@ const LIBRARY_INTENT: Record<LibraryMood, string> = {
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /** Design the show for one song. `lowPower` turns every cue into NoteField at a light look. */
-export function designShow(track: PulseTrack, opts: { role?: TrackRole; lowPower?: boolean; taste?: PulseTaste | null; library?: boolean } = {}): VjShow {
+export function designShow(track: PulseTrack, opts: { role?: TrackRole; lowPower?: boolean; taste?: PulseTaste | null; library?: boolean; liveLight?: boolean } = {}): VjShow {
   const r = mulberry32(fnv1a(`pulse:gallery:${track.seed}`));
   // Listeners' thumbs tilt who designs the show (the day's shared snapshot, so every screen agrees).
   const vj = pick(VJ_COUNCIL, r(), (p) => (opts.taste ? opts.taste.w(`vj:${p.id}`) : 1));
   const artist = pick(ARTIST_COUNCIL, r(), (p) => (opts.taste ? opts.taste.w(`artist:${p.id}`) : 1));
   const baseHue = artist.hue[0] + r() * (artist.hue[1] - artist.hue[0]);
   const peak = opts.role === 'peak' ? 1.15 : opts.role === 'breather' ? 0.85 : 1;
+  const light: VjCue['light'] = ['dax-holloway','lior-asante'].includes(artist.id) ? 'tide'
+    : ['piet-alvarez','ren-kaito'].includes(artist.id) ? 'eclipse' : 'bloom';
   const cues: VjCue[] = [];
   let prev: VjCue | null = null;
   for (let i = 0; i < track.sections.length; i++) {
@@ -170,6 +173,16 @@ export function designShow(track: PulseTrack, opts: { role?: TrackRole; lowPower
     let intent = INTENT[kind] ?? INTENT.groove;
     if (source === 'library' && library) intent = `${intent} From the library: the ${library.set} set, ${LIBRARY_INTENT[library.mood]}.`;
     const cue: VjCue = { startBeat: s.startBar * 4, endBeat: (s.startBar + s.bars) * 4, source, scene, library, look, arrive, intent };
+    // A recurring visual motif, held through the build. Keep the other VJs' drop choices.
+    if ((opts.liveLight ?? !opts.lowPower) && (kind === 'intro' || kind === 'breakdown' ||
+        (kind === 'build' && prev?.light) || (kind === 'groove' && vj.id === 'sela-moraes'))) {
+      cue.source = 'pulse-scene';
+      cue.light = light;
+      cue.scene = undefined;
+      cue.library = undefined;
+      cue.arrive = 'fade';
+      cue.intent = INTENT[kind] ?? INTENT.groove;
+    }
     cues.push(cue);
     prev = cue;
   }

@@ -378,6 +378,8 @@ export class RaceDayAnchor {
   /** red piping on the jacket's open front edges (lapels, fronts, hem), as on her sheet: a 3 mm ribbon along the
    *  garment's border, skinned to the jacket's own bones, each vertex riding a jacket vertex (so it flutters with it) */
   private pipe(m: THREE.SkinnedMesh, pos: THREE.BufferAttribute, src: Int32Array): void {
+    // Skip duplicate piping when `garments.ts` already built its morph-following lapel trim (`trim:blazer`)
+    if (m.userData.hasLapelTrim) return;
     const idx = m.geometry.getIndex(), nor = m.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
     const si = m.geometry.getAttribute('skinIndex') as THREE.BufferAttribute | undefined, sw = m.geometry.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
     if (!idx || !nor || !si || !sw) return;
@@ -505,11 +507,27 @@ export class RaceDayAnchor {
     p.engageClavicle('right', wristR);
     p.ik('rightUpperArm', 'rightLowerArm', 'rightHand', wristR, new THREE.Vector3(-0.6, -1, -0.15));
     p.aim('rightHand', 'rightMiddleProximal', new THREE.Vector3(head.x + 0.02, head.y - 0.2, head.z + 0.27));
-    this.gestureL += ((this.jaw > 0.6 ? 1 : 0) * this.talk - this.gestureL) * (dt > 0 ? 1 - Math.exp(-dt * 1.8) : 1);
-    const wristL = new THREE.Vector3(hips.x + 0.17 - this.gestureL * 0.04, hips.y + 0.1 + this.gestureL * 0.12 + Math.sin(t * 0.9) * 0.01, hips.z + 0.2 + this.gestureL * 0.08);
-    p.ik('leftUpperArm', 'leftLowerArm', 'leftHand', wristL, new THREE.Vector3(0.7, -1, -0.3));
-    p.aim('leftHand', 'leftMiddleProximal', new THREE.Vector3(wristL.x - 0.06, wristL.y - 0.04, wristL.z + 0.08));
-    this.curl('right', 1.45); this.curl('left', 0.8);
+    this.gestureL += ((this.jaw > 0.35 ? 1 : 0) * this.talk - this.gestureL) * (dt > 0 ? 1 - Math.exp(-dt * 2.4) : 1);
+    if (this.talk > 0.04) {
+      // Speech-synced open-palm broadcast beat gestures on her free left hand + prosodic torso phrasing
+      p.blendUpperBody(Math.min(1, this.talk * 0.95), () => {
+        p.speechGesture({ t, level: Math.max(this.jaw, this.gestureL * 0.75), talk: this.talk, side: 'left', intensity: 0.92 });
+        // Re-anchor right mic arm after upper-body torso emphasis so the handheld microphone stays locked near her chin!
+        const headMic = p.pos('head', _w).clone();
+        const micWrist = new THREE.Vector3(headMic.x - 0.07, headMic.y - 0.27, headMic.z + 0.20);
+        p.engageClavicle('right', micWrist);
+        p.ik('rightUpperArm', 'rightLowerArm', 'rightHand', micWrist, new THREE.Vector3(-0.6, -1, -0.15));
+        p.aim('rightHand', 'rightMiddleProximal', new THREE.Vector3(headMic.x + 0.02, headMic.y - 0.20, headMic.z + 0.27));
+        this.curl('right', 1.45);
+      });
+    } else {
+      const wristL = new THREE.Vector3(hips.x + 0.17, hips.y + 0.10 + Math.sin(t * 0.9) * 0.01, hips.z + 0.20);
+      p.engageClavicle('left', wristL);
+      p.ik('leftUpperArm', 'leftLowerArm', 'leftHand', wristL, new THREE.Vector3(0.7, -1, -0.3));
+      p.aim('leftHand', 'leftMiddleProximal', new THREE.Vector3(wristL.x - 0.06, wristL.y - 0.04, wristL.z + 0.08));
+      this.curl('left', 0.62);
+    }
+    this.curl('right', 1.45);
     av.root.children[0].updateMatrixWorld(true);
     // the head, in the world (for the camera)
     const hb = p.bones.get('head');

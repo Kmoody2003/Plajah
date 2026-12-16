@@ -1,7 +1,7 @@
 // Validator for Game Projects: a file from disk, the cloud, another person or Aria is checked before the
 // Studio or a runtime opens it. Returns readable issues; `errors` block opening, `warnings` don't.
 
-import { GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, PATH_SURFACES, WEATHER_KINDS, type GameProject, type Vec3 } from './schema';
+import { BEHAVIOR_HOOKS, BEHAVIOR_MODES, GAME_PROJECT_KIND, GAME_PROJECT_VERSION, MARKER_KINDS, PATH_KINDS, PATH_SURFACES, WEATHER_KINDS, type GameProject, type Vec3 } from './schema';
 import { validateGameStory } from './story/schema';
 import { ROAD_CLASSES } from '../civil/grade';
 
@@ -102,6 +102,18 @@ export function validateProject(input: unknown): Validation {
       if (isVec3(n?.scale) && n.scale.some(s => s === 0)) warn(`${np}.scale`, 'A scale of 0 makes the piece invisible.');
     });
     (Array.isArray(l.rules) ? l.rules : []).forEach((r, j) => checkRule(`${at}.rules[${j}]`, r, err, seen));
+    if (l.behaviors !== undefined && !Array.isArray(l.behaviors)) err(`${at}.behaviors`, 'behaviors must be a list.');
+    (Array.isArray(l.behaviors) ? l.behaviors : []).forEach((b: any, j: number) => {
+      const bp = `${at}.behaviors[${j}]`;
+      if (!isObj(b)) { err(bp, 'Behavior must be an object.'); return; }
+      seen(`${bp}.id`, b.id);
+      if (typeof b.name !== 'string' || !b.name.trim()) err(`${bp}.name`, 'Behavior needs a name.');
+      if (typeof b.enabled !== 'boolean') err(`${bp}.enabled`, 'Behavior enabled must be true or false.');
+      if (!BEHAVIOR_MODES.includes(b.mode)) err(`${bp}.mode`, `Unknown behavior mode "${String(b.mode)}".`);
+      if (typeof b.code !== 'string' || b.code.length > 16_000) err(`${bp}.code`, 'Behavior code must be a string <= 16000 chars.');
+      if (!Array.isArray(b.hooks) || b.hooks.some((h: any) => !BEHAVIOR_HOOKS.includes(h))) err(`${bp}.hooks`, 'Behavior hooks must be valid hook names.');
+      if (b.steps !== undefined && !Array.isArray(b.steps)) err(`${bp}.steps`, 'Behavior steps must be a list.');
+    });
     if (isObj(l.look)) {
       if (l.look.exposure !== undefined && !(Number.isFinite(l.look.exposure) && l.look.exposure > 0)) err(`${at}.look.exposure`, 'Exposure must be above 0.');
       if (l.look.far !== undefined && !(Number.isFinite(l.look.far) && l.look.far > 1)) err(`${at}.look.far`, 'View distance must be above 1 m.');

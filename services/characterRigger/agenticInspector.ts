@@ -163,14 +163,14 @@ export function collectRig3DGeometryTelemetry(
       const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
       if (py > maxHairY) maxHairY = py;
 
-      // Ear pinna intrusion box (left + right sides strictly around the ears)
+      // Ear pinna intrusion box (strictly the projecting outer ear pinna, excluding temporal scalp tucked cleanly above/ahead of helix)
       const dx = Math.abs(px - cx);
       if (
-        dx > H.radius * 0.76
-        && py >= H.eyeL.y - 0.034
-        && py <= H.eyeL.y + 0.015
-        && pz >= cz - 0.030
-        && pz <= cz + 0.022
+        dx > H.radius * 0.85
+        && py >= H.eyeL.y - 0.032
+        && py <= H.eyeL.y + 0.008
+        && pz >= cz - 0.022
+        && pz <= cz + 0.016
       ) {
         earIntrusion++;
       }
@@ -583,7 +583,7 @@ export function inspectRigComprehensively(input: {
         message: `Visible tone seam between face texture and neck skin (ΔE ${seam.deltaE.toFixed(1)}).`,
         suggestedAction: `Shift base neck skin hex toward lit cheek sample (${nextSkin}).`,
       });
-    } else if (refHeadFront) {
+    } else if (refHeadFront && !input.hasProjectedHeadTexture) {
       const refSkinRgb = sampleRegionMeanRgb(refHeadFront.rgba, refHeadFront.mask, 0.28, 0.48, 0.36, 0.64, 'skin');
       const renSkinRgb = sampleRegionMeanRgb(renHeadFront, renHeadMask, 0.28, 0.48, 0.36, 0.64, 'skin');
       if (refSkinRgb && renSkinRgb) {

@@ -13,6 +13,9 @@ option(PLAJAH_ENABLE_XESS "Link Intel XeSS 2 SDK when present" OFF)
 
 add_executable(PlajahPlaykitNative
     src/main.cpp
+    src/scene_sync.cpp
+    src/render_graph.cpp
+    src/upscaler_backends.cpp
 )
 
 target_include_directories(PlajahPlaykitNative PRIVATE

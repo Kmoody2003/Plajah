@@ -10,20 +10,28 @@ import React, { useState } from 'react';
 import {
   Check,
   Copy,
+  Flame,
   Globe2,
   Link2,
   Mic,
   MicOff,
+  Music2,
+  RotateCcw,
   Send,
   Sparkles,
+  Trophy,
   Undo2,
   Users,
+  VolumeX,
   Wrench,
   X,
 } from 'lucide-react';
 import { VIBE_REMIX_CHIPS, type VibeTurnResult } from '../../services/gamestudio/ariaVibeDirector';
 import { buildVibeInviteUrl, type CoBuildSnapshot } from '../../services/gamestudio/coBuildClient';
 import type { StudioRoomId } from '../../services/gamestudio/rooms';
+import type { BehaviorHudSnapshot } from '../../services/gamestudio/runtime';
+import type { ScriptBehavior } from '../../services/gamestudio/schema';
+import { VIBE_ARENA_STARTERS } from '../../services/gamestudio/vibeStarters';
 
 export interface VibeModeOverlayProps {
   busy: boolean;
@@ -31,8 +39,16 @@ export interface VibeModeOverlayProps {
   lastResult: VibeTurnResult | null;
   coBuild: CoBuildSnapshot;
   voiceActive: boolean;
+  musicActive?: boolean;
+  musicLabel?: string;
+  behaviorHud?: BehaviorHudSnapshot | null;
+  activeBehaviors?: readonly ScriptBehavior[];
   onPrompt: (prompt: string) => Promise<void> | void;
   onUndo: () => void;
+  onToggleMusic?: () => void;
+  onResetRound?: () => void;
+  onRemoveBehavior?: (behaviorId: string) => void;
+  onLoadStarter?: (starterId: string) => void;
   onHostRoom: () => Promise<void> | void;
   onJoinCode: (code: string) => Promise<void> | void;
   onLeaveRoom: () => void;
@@ -55,8 +71,16 @@ export function VibeModeOverlay({
   lastResult,
   coBuild,
   voiceActive,
+  musicActive = false,
+  musicLabel,
+  behaviorHud,
+  activeBehaviors = [],
   onPrompt,
   onUndo,
+  onToggleMusic,
+  onResetRound,
+  onRemoveBehavior,
+  onLoadStarter,
   onHostRoom,
   onJoinCode,
   onLeaveRoom,
@@ -70,6 +94,7 @@ export function VibeModeOverlay({
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [showJoinBox, setShowJoinBox] = useState(false);
   const [showPeers, setShowPeers] = useState(false);
+  const [showStarters, setShowStarters] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const canEdit = !coBuild.connected || coBuild.role === 'host' || coBuild.role === 'builder';
@@ -97,34 +122,153 @@ export function VibeModeOverlay({
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3" data-testid="gs-vibe-overlay">
       {/* Top bar: Vibe badge + Multiplayer Invite + Room Graduation */}
       <div className="flex items-start justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px]" style={GLASS}>
-          <Sparkles size={14} className="text-sky-400" />
-          <span className="font-bold text-white">Vibe Mode</span>
-          <span className="text-white/50">· Live Play &amp; Co-Build</span>
-          <button
-            onClick={onExitVibe}
-            className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-white/90 flex items-center gap-1"
-            title="Switch to full World Editor"
-            data-testid="gs-vibe-to-edit"
-          >
-            <Wrench size={11} /> Editor
-          </button>
-          <button
-            onClick={() => onOpenRoom('characters')}
-            className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-white/75"
-            title="Open Character Forge, Mocap, Props, or Story rooms"
-            data-testid="gs-vibe-graduate"
-          >
-            Studio Rooms
-          </button>
-          <button
-            onClick={onOpenMaps}
-            className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-100 flex items-center gap-1"
-            title="Publish this arena or browse player-created maps"
-            data-testid="gs-vibe-maps"
-          >
-            <Globe2 size={11} /> Publish / Maps
-          </button>
+        <div className="pointer-events-auto flex flex-col items-start gap-2">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[12px]" style={GLASS}>
+            <Sparkles size={14} className="text-sky-400" />
+            <span className="font-bold text-white">Vibe Mode</span>
+            <span className="text-white/50">· Live Play &amp; Co-Build</span>
+            <button
+              onClick={onExitVibe}
+              className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-white/90 flex items-center gap-1"
+              title="Switch to full World Editor"
+              data-testid="gs-vibe-to-edit"
+            >
+              <Wrench size={11} /> Editor
+            </button>
+            {onLoadStarter && (
+              <button
+                onClick={() => setShowStarters(v => !v)}
+                className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-100 flex items-center gap-1"
+                title="Load one of 5 instant multiplayer creator starters"
+                data-testid="gs-vibe-starters-btn"
+              >
+                <Flame size={11} /> Starters
+              </button>
+            )}
+            <button
+              onClick={() => onOpenRoom('characters')}
+              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-white/75"
+              title="Open Character Forge, Mocap, Props, or Story rooms"
+              data-testid="gs-vibe-graduate"
+            >
+              Studio Rooms
+            </button>
+            <button
+              onClick={onOpenMaps}
+              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-100 flex items-center gap-1"
+              title="Publish this arena or browse player-created maps"
+              data-testid="gs-vibe-maps"
+            >
+              <Globe2 size={11} /> Publish / Maps
+            </button>
+            {onToggleMusic && (
+              <button
+                onClick={onToggleMusic}
+                className="px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                style={{
+                  background: musicActive ? 'rgba(192, 132, 252, 0.28)' : 'rgba(255,255,255,0.08)',
+                  border: `1px solid ${musicActive ? 'rgba(192, 132, 252, 0.55)' : 'rgba(255,255,255,0.12)'}`,
+                  color: musicActive ? '#f3e8ff' : 'rgba(255,255,255,0.75)',
+                }}
+                title="Toggle live adaptive Vibe soundtrack (steered by music prompts)"
+                data-testid="gs-vibe-music-toggle"
+              >
+                {musicActive ? <Music2 size={11} className="animate-pulse" /> : <VolumeX size={11} />}
+                <span>{musicActive ? (musicLabel || 'Live Music') : 'Music'}</span>
+              </button>
+            )}
+          </div>
+
+          {showStarters && onLoadStarter && (
+            <div className="w-80 p-2 rounded-2xl space-y-1 shadow-2xl" style={GLASS} data-testid="gs-vibe-starters-panel">
+              <div className="flex items-center justify-between px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-white/50">
+                <span>Instant Multiplayer Starters</span>
+                <button onClick={() => setShowStarters(false)} className="hover:text-white"><X size={12} /></button>
+              </div>
+              {VIBE_ARENA_STARTERS.map(s => (
+                <button
+                  key={s.id}
+                  onClick={() => {
+                    onLoadStarter(s.id);
+                    setShowStarters(false);
+                  }}
+                  className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-white/10 transition-colors flex items-start justify-between gap-2"
+                  data-testid={`gs-vibe-starter-${s.id}`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-bold text-white truncate">{s.name}</div>
+                    <div className="text-[11px] text-white/55 leading-snug">{s.tagline}</div>
+                  </div>
+                  <span className="shrink-0 text-[9.5px] font-black px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200">{s.badge}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Wave 2 Live Multiplayer Game-Mode Scoreboard HUD */}
+          {(behaviorHud || activeBehaviors.length > 0) && (
+            <div className="w-72 p-2.5 rounded-2xl text-[12px] space-y-1.5 shadow-xl" style={GLASS} data-testid="gs-vibe-mode-hud">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Trophy size={13} className="text-amber-400 shrink-0" />
+                  <span className="font-bold text-white truncate">
+                    {behaviorHud?.modeName ?? activeBehaviors[0]?.name ?? 'Custom Mode'}
+                  </span>
+                </div>
+                {onResetRound && (
+                  <button
+                    onClick={onResetRound}
+                    className="shrink-0 px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-[10.5px] font-semibold text-white/85 flex items-center gap-1"
+                    title="Restart round and clear scores"
+                    data-testid="gs-vibe-reset-round"
+                  >
+                    <RotateCcw size={10} /> Reset
+                  </button>
+                )}
+              </div>
+
+              {behaviorHud && (
+                <div className={behaviorHud.pausedError ? 'text-[11px] text-amber-300' : behaviorHud.winnerName ? 'text-[11.5px] font-bold text-amber-300' : 'text-[11px] text-sky-200/90'}>
+                  {behaviorHud.statusText}
+                </div>
+              )}
+
+              {behaviorHud && behaviorHud.scores.length > 0 && (
+                <div className="space-y-0.5 pt-0.5 border-t border-white/10">
+                  {behaviorHud.scores.slice(0, 6).map((row, idx) => (
+                    <div key={row.seat} className="flex items-center justify-between text-[11.5px] tabular-nums">
+                      <span className="truncate text-white/90 flex items-center gap-1.5">
+                        <span className="text-white/40 w-3">{idx + 1}.</span>
+                        <span className="truncate">{row.name}</span>
+                        {row.tag && <span className="px-1 rounded text-[9.5px] font-black bg-red-500/30 text-red-200">{row.tag}</span>}
+                      </span>
+                      <span className="font-bold text-sky-300">
+                        {row.score}{behaviorHud.targetScore ? `/${behaviorHud.targetScore}` : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {activeBehaviors.length > 0 && canEdit && onRemoveBehavior && (
+                <div className="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                  {activeBehaviors.map(b => (
+                    <span key={b.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/10 text-white/80">
+                      {b.name}
+                      <button
+                        onClick={() => onRemoveBehavior(b.id)}
+                        className="hover:text-red-300"
+                        title={`Remove ${b.name}`}
+                        data-testid={`gs-vibe-remove-mode-${b.id}`}
+                      >
+                        <X size={10} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Multiplayer Co-Build + Voice Comms Controls */}

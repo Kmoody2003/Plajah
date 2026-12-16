@@ -12,6 +12,7 @@
 import type { QualityTier } from '../../playkit/core/engine';
 import { STAGE_VISUAL_PRESETS } from '../../playkit/render/pipeline';
 import { AriaStudioAgent, type AriaProductionResult } from './ariaAgent';
+import { createModeBehavior, dryRunBehavior } from './behaviorSandbox';
 import { applyOp, type Op } from './ops';
 import { newPath } from './paths';
 import {
@@ -23,6 +24,7 @@ import {
   type PathKind,
   type PathSurface,
   type Rule,
+  type ScriptBehavior,
   type Vec3,
   type WeatherKind,
 } from './schema';
@@ -36,9 +38,16 @@ export interface VibeRemixChip {
 }
 
 export const VIBE_REMIX_CHIPS: readonly VibeRemixChip[] = [
+  { id: 'koth', label: 'King of the Hill', prompt: 'Start King of the Hill mode to 50 points', category: 'gameplay' },
+  { id: 'lava', label: 'Floor Is Lava', prompt: 'Turn on Floor Is Lava mode with high jump', category: 'gameplay' },
+  { id: 'tag', label: 'Arena Tag', prompt: 'Start a multiplayer Arena Tag game with speed boost', category: 'gameplay' },
+  { id: 'orb-rush', label: 'Orb Rush', prompt: 'Start an Orb Rush coin hunt to 10 orbs', category: 'gameplay' },
+  { id: 'jump-pads', label: 'Jump Pads', prompt: 'Add Jump Pad Chaos boost pads around the arena', category: 'gameplay' },
   { id: 'lunar', label: 'Lunar Gravity', prompt: 'Set gravity to lunar low gravity with double jump', category: 'physics' },
   { id: 'turbo', label: 'Turbo Speed', prompt: 'Double player speed and make surfaces bouncy', category: 'physics' },
   { id: 'neon-storm', label: 'Neon Storm', prompt: 'Switch to neon atelier night with neon-mist storm', category: 'look' },
+  { id: 'music-synth', label: 'Synthwave Beat', prompt: 'Play neon synthwave boss music at 128 bpm', category: 'look' },
+  { id: 'music-lofi', label: 'Chill Lofi', prompt: 'Set music to chill garden lofi at 92 bpm', category: 'look' },
   { id: 'storybook', label: 'Sunlit Garden', prompt: 'Switch to storybook garden bright sunny weather', category: 'look' },
   { id: 'tavern', label: 'Spawn Tavern', prompt: 'Build a Fable dark-fantasy tavern with walkable interior', category: 'world' },
   { id: 'track', label: 'Neon Track Loop', prompt: 'Draw a looping asphalt race track around the arena', category: 'world' },
@@ -50,6 +59,8 @@ export type VibeToolCall =
   | { tool: 'set_physics'; physics: LevelPhysics }
   | { tool: 'set_look'; look: Look }
   | { tool: 'add_rule'; rule: Rule }
+  | { tool: 'put_behavior'; behavior: ScriptBehavior }
+  | { tool: 'remove_behavior'; behaviorId: string }
   | { tool: 'produce_asset'; prompt: string; pos?: Vec3; tier?: QualityTier }
   | { tool: 'draw_path'; kind: PathKind; points: Vec3[]; closed?: boolean; width?: number; surface?: PathSurface; name?: string };
 
@@ -95,6 +106,7 @@ function summarizeContext(project: GameProject, level: GameLevel, anchorPos?: Ve
     instances: level.instances.length,
     paths: (level.paths ?? []).length,
     rules: level.rules.length,
+    behaviors: (level.behaviors ?? []).map(b => ({ id: b.id, name: b.name, mode: b.mode, enabled: b.enabled })),
     look: level.look,
     physics: level.physics ?? DEFAULT_PHYSICS,
     anchorPos: anchorPos ?? [0, 0, 0],
@@ -205,6 +217,8 @@ export function parseDeterministicVibeCalls(
   const musicMatch = raw.match(/(?:music|soundtrack|beats?|song)\s*(?:to|like|:)?\s*([^.,;]+)/i);
   if (musicMatch && musicMatch[1].trim().length >= 3) {
     look.musicPrompt = musicMatch[1].trim().slice(0, 80);
+  } else if (/\b(play|switch|set|add)\b.*\b(music|soundtrack|beat|lofi|lo-fi|synthwave|dnb|drum and bass|eurobeat|techno|choir)\b/.test(text) || /\b\d{2,3}\s*bpm\b/.test(text)) {
+    look.musicPrompt = raw.slice(0, 80);
   }
 
   if (Object.keys(look).length > 0) {
@@ -295,6 +309,59 @@ export function parseDeterministicVibeCalls(
     });
   }
 
+  // 4b. Sandboxed Multiplayer Game Mode / Behavior intents (Wave 2)
+  const targetNumMatch = text.match(/\b(?:to|first to|target|collect)\s+(\d+)\s*(?:pts?|points?|orbs?|coins?)?/);
+  const parsedTarget = targetNumMatch ? clamp(Number(targetNumMatch[1]), 3, 500) : undefined;
+
+  if (/\b(clear|stop|remove|disable)\s+(?:all\s+)?(?:game\s*modes?|modes?|behaviors?)\b/.test(text)) {
+    for (const b of level.behaviors ?? []) {
+      calls.push({ tool: 'remove_behavior', behaviorId: b.id });
+    }
+  } else {
+    if (/\b(king of the hill|koth|capture (?:the )?(?:hill|zone|point))\b/.test(text)) {
+      calls.push({
+        tool: 'put_behavior',
+        behavior: createModeBehavior('king-of-the-hill', {
+          center: [Math.round(anchorPos[0] * 10) / 10, Math.round(anchorPos[1] * 10) / 10, Math.round(anchorPos[2] * 10) / 10],
+          targetScore: parsedTarget ?? 50,
+        }),
+      });
+    }
+    if (/\b(floor is lava|rising lava|lava mode|hot lava)\b/.test(text)) {
+      calls.push({
+        tool: 'put_behavior',
+        behavior: createModeBehavior('floor-is-lava', {
+          targetScore: parsedTarget ?? 60,
+        }),
+      });
+    }
+    if (/\b(arena tag|tag mode|tag game|play tag|freeze tag|infection tag)\b/.test(text)) {
+      calls.push({
+        tool: 'put_behavior',
+        behavior: createModeBehavior('tag', {
+          targetScore: parsedTarget ?? 50,
+        }),
+      });
+    }
+    if (/\b(jump pads?|boost pads?|trampoline pads?|launch pads?)\b/.test(text)) {
+      calls.push({
+        tool: 'put_behavior',
+        behavior: createModeBehavior('jump-pad-chaos', {
+          center: [Math.round(anchorPos[0] * 10) / 10, Math.round(anchorPos[1] * 10) / 10, Math.round(anchorPos[2] * 10) / 10],
+        }),
+      });
+    }
+    if (/\b(coin rush|orb rush|orb hunt|coin hunt|collectathon|collect orbs|collect coins)\b/.test(text)) {
+      calls.push({
+        tool: 'put_behavior',
+        behavior: createModeBehavior('coin-rush', {
+          center: [Math.round(anchorPos[0] * 10) / 10, Math.round(anchorPos[1] * 10) / 10, Math.round(anchorPos[2] * 10) / 10],
+          targetScore: parsedTarget ?? 10,
+        }),
+      });
+    }
+  }
+
   // 5. 3D Asset / World Building intents (delegates to AriaStudioAgent's real CAD/BIM/Vegetation/Organic/Hard-Surface pipelines!)
   const wantsAsset = /\b(build|spawn|place|add|create|make)\b/.test(text) &&
     /\b(tavern|cathedral|house|castle|tower|keep|shrine|bunker|workshop|stadium|building|temple|tree|oak|pine|willow|forest|grove|bush|kart|car|vehicle|sword|blade|rifle|weapon|chair|table|chest|guardian|dragon|statue|archangel|stage|parlor|monster|creature|ramp|bridge|gate)\b/.test(text);
@@ -359,6 +426,7 @@ export class AriaVibeDirector {
       ...(level.paths ?? []).map(p => p.id),
       ...level.zones.map(z => z.id),
       ...level.rules.map(r => r.id),
+      ...(level.behaviors ?? []).map(b => b.id),
     ];
 
     for (const call of calls) {
@@ -390,6 +458,36 @@ export class AriaVibeDirector {
           takenIds.push(rule.id);
           ops.push({ op: 'putRule', levelId: level.id, rule });
           appliedSteps.push(`Rule (${rule.when.event} -> ${rule.do.map(a => a.action).join(', ')})`);
+          break;
+        }
+        case 'put_behavior': {
+          const bh: ScriptBehavior = {
+            ...call.behavior,
+            id: call.behavior.id || uid('mode', this.seq),
+          };
+          const dry = dryRunBehavior(bh, 10);
+          if (!dry.ok) {
+            qaNotes.push(`Blocked behavior "${bh.name}": ${dry.errors.join('; ')}`);
+            return {
+              ok: false,
+              op: null,
+              summary: `Blocked unsafe behavior "${bh.name}": ${dry.errors[0] ?? 'failed sandbox dry-run'}`,
+              appliedSteps,
+              qaNotes,
+              producedAssets,
+              errors: dry.errors,
+            };
+          }
+          qaNotes.push(`Sandbox dry-run OK for "${bh.name}" (max ${dry.maxTickMs.toFixed(2)} ms/tick)`);
+          ops.push({ op: 'putBehavior', levelId: level.id, behavior: bh });
+          appliedSteps.push(`Mode "${bh.name}" (${bh.mode})`);
+          break;
+        }
+        case 'remove_behavior': {
+          if ((level.behaviors ?? []).some(b => b.id === call.behaviorId)) {
+            ops.push({ op: 'removeBehavior', levelId: level.id, behaviorId: call.behaviorId });
+            appliedSteps.push(`Removed mode ${call.behaviorId}`);
+          }
           break;
         }
         case 'draw_path': {

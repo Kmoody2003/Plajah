@@ -6,6 +6,7 @@
 //   • applies governed kick luminance (strictly < 8% delta, half-time above 128 BPM)
 //   • blends a device-unique prismatic halo during Listener-Unique Sections ("Only on this screen")
 
+import { LIVE_LIGHT } from './liveLight';
 import type { PulseSceneId } from '../../services/pulse/styles';
 
 export const SCENE_INDEX: Record<PulseSceneId, number> = {
@@ -38,7 +39,11 @@ void main() {
 `;
 
 export const FRAG_SRC = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 
 uniform vec2 res;
 uniform float time;
@@ -330,6 +335,7 @@ vec3 geometryOverlay(vec2 uv) {
   return mix(colC, colA, 0.4) * (l * 0.07 + nodes * 0.05 * leadE);
 }
 
+${LIVE_LIGHT}
 vec3 evalScene(float idx, vec2 uv) {
   if (idx < 0.5) return sceneTunnel(uv);
   if (idx < 1.5) return sceneGrid(uv);
@@ -359,7 +365,7 @@ vec3 pulseSafe(vec3 col, vec2 uv) {
   col *= (1.0 + clamp(kickL, 0.0, 0.065));
 
   // Soft vignette
-  col *= smoothstep(1.38, 0.24, length(uv));
+  col *= (1.0 - smoothstep(0.24, 1.38, length(uv)));
 
   // Red-hazard clamp: never allow saturated red (R / (R+G+B) >= 0.78)
   float sum = col.r + col.g + col.b + 0.001;
@@ -446,6 +452,10 @@ vec3 musicLayers(vec3 col, vec2 uv) {
 
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * res) / res.y;
+  if (sceneA > 7.5) {
+    gl_FragColor = vec4(pulseSafe(lightSilk(uv,sceneA),uv),1.0);
+    return;
+  }
   // The bass line breathes the camera; a build pulls it in and turns it.
   vec2 suv = uv * (1.0 - 0.03 * bassE * (1.0 - calm) - 0.06 * build);
   suv = rot(0.05 * build * sin(time * 0.4)) * suv;

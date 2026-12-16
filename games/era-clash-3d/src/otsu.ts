@@ -14,7 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { rng } from './core/kit';
 import { boxGeo, gableGeo, type Avoid, type Village } from './village';
-import { uvMaterial } from './core/materials';
+import { uvMaterial, sheetMaterial } from './core/materials';
 
 export interface OtsuMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; tile: THREE.Material; stone: THREE.Material; quay: THREE.Material }
 export interface Otsu {
@@ -61,7 +61,8 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
   const lowest = (x: number, z: number, r: number) => Math.min(heightAt(x - r, z - r), heightAt(x + r, z + r), heightAt(x - r, z + r), heightAt(x + r, z - r), heightAt(x, z));
   const footprints: THREE.Box3[] = [];
   const foot = (x: number, z: number, sx: number, sz: number) => footprints.push(new THREE.Box3(new THREE.Vector3(x - sx / 2, -50, z - sz / 2), new THREE.Vector3(x + sx / 2, 200, z + sz / 2)));
-  const ridgeMat = uvMaterial('grey_roof_tiles', [1.6, 1.6], { tint: 0x5c606a });
+  const ridgeMat = sheetMaterial('kawara_roof', [1.6, 1.6], { tint: 0x767c84 });
+  const plasterTimber = sheetMaterial('plaster_timber', [0.4, 0.4]);   // dock kura trial: no geometry posts on these walls
   const blackWall = uvMaterial('black_painted_planks', [1.1, 1.1], { tint: 0x6a6460 });
   const hemp = new THREE.MeshStandardNodeMaterial({ color: 0xc9b48c, roughness: 1, side: THREE.DoubleSide });
   hemp.positionNode = bellyCloth(0.55);   // the sails fill with the wind (core/wind.ts)
@@ -188,7 +189,7 @@ export function buildOtsu(o: { heightAt: (x: number, z: number) => number; roadX
     const z = -56.5 + COAST_DZ, d = 7, y = lowest(x, z, 4.5) - 0.2, F = frame(x, y, z, 0);
     put(boxGeo(w + 0.3, 0.7, d + 0.3), mats.stone, F, { y: 0.35 });
     put(boxGeo(w, 1.6, d), blackWall, F, { y: 0.7 + 0.8 });
-    put(boxGeo(w - 0.05, 2.9, d - 0.05), mats.plaster, F, { y: 0.7 + 1.6 + 1.45 });
+    put(boxGeo(w - 0.05, 2.9, d - 0.05), plasterTimber, F, { y: 0.7 + 1.6 + 1.45 });
     put(boxGeo(2.2, 2.6, 0.2), mats.darkWood, F, { y: 0.7 + 1.3, z: -d / 2 - 0.05 }, false);
     put(boxGeo(1.0, 0.7, 0.12), blackWall, F, { y: 4.1, z: -d / 2 - 0.03 }, false);
     roof(F, w, d, 1.9, 5.2, 0.7, true);

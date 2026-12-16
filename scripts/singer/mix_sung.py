@@ -15,6 +15,7 @@ from mix_vocal import compress, peaking, plate, envelope
 
 ap = argparse.ArgumentParser()
 ap.add_argument("band"); ap.add_argument("info"); ap.add_argument("stem"); ap.add_argument("out")
+ap.add_argument('--phrase-mix', action='store_true', help='Leave space in verses and open the stack on the final chorus')
 ap.add_argument("--vocal-lu", type=float, default=-2.5, help="vocal loudness relative to the band where she sings")
 ap.add_argument("--reverb", type=float, default=0.32); ap.add_argument("--delay", type=float, default=0.22)
 a = ap.parse_args()
@@ -27,14 +28,24 @@ voc = resample_poly(voc, sr, vsr) if vsr != sr else voc
 beat = 60 / info['bpm']
 
 # place the sung sections on the band's timeline (dry, mono)
-def place(stem):
+def place(stem, layer=None):
     out = np.zeros(len(band))
     for p in info['vocal']:
         s0 = int((p['stemStartSec'] - beat) * sr); s1 = int((p['stemStartSec'] + p['stemDurSec'] + beat) * sr)
         seg = stem[max(0, s0):s1]
-        at = int((p['bar'] * 4 * beat - beat) * sr)
+        # Preserve the original offset when the stem has less than one beat of preroll.
+        at = round((p['bar'] * 4 * beat - p['stemStartSec']) * sr) + max(0, s0)
+        if at < 0:
+            seg = seg[-at:]
+            at = 0
         seg = seg[: max(0, min(len(seg), len(out) - at))]
-        out[at:at + len(seg)] += seg
+        gain = 1.0
+        if a.phrase_mix and layer:
+            # Keep the verse close and let the bridge clear before the last chorus.
+            last_chorus = max((c['bar'] for c in info['vocal'] if c['section'] == 'chorus'), default=-1)
+            level = {'verse': -5, 'bridge': -7, 'chorus': 0 if p['bar'] == last_chorus else -3}[p['section']]
+            gain = 10 ** (level / 20)
+        out[at:at + len(seg)] += seg * gain
     return out
 
 def load(name):
@@ -77,7 +88,11 @@ send_rev = v.copy(); send_dly = v.copy()
 for fname, db, pn, rs, ds, hp in LAYERS:
     x = load(fname)
     if x is None: continue
-    x = strip(place(x), hp=hp, air=2.5 if 'ooh' in fname else 1.5, pres=0.5 if 'ooh' in fname else 1.5) * 10 ** (db / 20)
+    x = strip(place(x, fname), hp=hp, air=2.5 if 'ooh' in fname else 1.5, pres=0.5 if 'ooh' in fname else 1.5) * 10 ** (db / 20)
+    if a.phrase_mix and 'adlib' in fname:
+        # Ad-libs answer the lead in the gaps.
+        e = envelope(lead_dry, sr, 0.015, 0.14)
+        x *= 1 - 0.65 * np.clip(e / (np.percentile(e, 95) + 1e-8), 0, 1)
     stack += pan(x, pn); send_rev += x * rs; send_dly += x * ds
 
 # ── sends ──

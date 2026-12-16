@@ -256,7 +256,13 @@ export class FaceTools {
     if (Math.abs(yawRad) < 0.05) this.lastShot = c;
     const r = (await faceLandmarker()).detect(c)?.faceLandmarks?.[0];
     if (!r) return null;
-    const toPx = (w: THREE.Vector3): [number, number] => { const n = w.clone().project(cam); return [((n.x + 1) / 2 * src.width - ox) * 512 / s, ((1 - n.y) / 2 * src.height - oy) * 512 / s]; };
+    // Freeze THIS shot's exact view-projection matrix so later `shot(yawRad)` calls never corrupt `toPx`!
+    cam.updateMatrixWorld(true);
+    const viewProj = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const toPx = (w: THREE.Vector3): [number, number] => {
+      const n = w.clone().applyMatrix4(viewProj);
+      return [((n.x + 1) / 2 * src.width - ox) * 512 / s, ((1 - n.y) / 2 * src.height - oy) * 512 / s];
+    };
     const viewDir = new THREE.Vector3(Math.sin(yawRad), 0, Math.cos(yawRad)).normalize();
     return { lm: r.map((p: any) => ({ x: p.x * 512, y: p.y * 512 })), toPx, viewDir };
   }
@@ -736,7 +742,9 @@ export class FaceTools {
       const flen = fn.length();
       if (flen < 1e-9) continue;
       const nz = fn.z / flen;
-      if (nz < 0.14) continue;
+      const distMid = Math.abs(px - midX);
+      const centerLock = 1 - smoothstep(eyeSpan * 0.56, eyeSpan * 0.78, distMid);
+      if (nz < (centerLock > 0.2 ? -0.08 : 0.14)) continue;
 
       // Skip triangles straddling UV seams
       const ua = uvAttr.getX(a), vaUv = uvAttr.getY(a);
@@ -744,22 +752,49 @@ export class FaceTools {
       const uc = uvAttr.getX(c), vcUv = uvAttr.getY(c);
       if (Math.max(Math.abs(ua - ub), Math.abs(ub - uc), Math.abs(uc - ua)) > 0.25) continue;
 
-      // Feather smoothly to 0 WELL INSIDE front-facing cheeks so side-profile skin uses clean seamless base texture!
-      const frontFade = smoothstep(0.42, 0.86, nz);
+      // Feather smoothly to 0 WELL INSIDE front-facing cheeks so side-profile skin uses clean seamless base texture,
+      // while keeping steep central eyelid, nostril, and lip creases watertight at full alpha!
+      const frontFade = Math.max(smoothstep(0.42, 0.86, nz), centerLock * smoothstep(-0.08, 0.22, nz));
       const chinFade = smoothstep(H.chinY + 0.002, H.chinY + 0.036, py);
-      const sideFade = 1 - smoothstep(eyeSpan * 0.68, eyeSpan * 1.06, Math.abs(px - midX));
-      const topFade = 1 - smoothstep(H.crown - 0.082, H.crown - 0.034, py);
+      const sideFade = 1 - smoothstep(eyeSpan * 0.72, eyeSpan * 1.10, distMid);
+      // Anchor forehead feather to anatomical eye height (`H.eyeL.y`) with curved temple drop so eyebrows stay
+      // 100% sharp (`+0.022 m`) while the photo's dark upper-forehead hair corners feather out cleanly!
+      const templeDrop = 0.015 * Math.pow(Math.min(1, distMid / Math.max(0.03, eyeSpan * 0.85)), 2);
+      const topFade = 1 - smoothstep(H.eyeL.y + 0.048 - templeDrop, H.eyeL.y + 0.066 - templeDrop, py);
       const alpha = frontFade * chinFade * sideFade * topFade;
       if (alpha < 0.01) continue;
 
       const p0 = getPhoto(a), p1 = getPhoto(b), p2 = getPhoto(c);
-      minU = Math.min(minU, ua, ub, uc); maxU = Math.max(maxU, ua, ub, uc);
-      minV = Math.min(minV, vaUv, vbUv, vcUv); maxV = Math.max(maxV, vaUv, vbUv, vcUv);
       tris.push({ u0: ua, v0: vaUv, u1: ub, v1: vbUv, u2: uc, v2: vcUv, p0, p1, p2, alpha });
     }
-    if (tris.length < 40 || maxU <= minU || maxV <= minV) return null;
+    if (tris.length < 40) return null;
 
-    const pad = 0.042;
+    // Reject stray non-face UV island outliers (e.g. an inner-mouth/neck triangle at u≈0) that would otherwise
+    // blow up `[minU..maxU, minV..maxV]` to the entire UV square and crush face resolution 5×!
+    const coreUs: number[] = [], coreVs: number[] = [];
+    for (const t of tris) {
+      if (t.alpha >= 0.25) {
+        coreUs.push((t.u0 + t.u1 + t.u2) / 3);
+        coreVs.push((t.v0 + t.v1 + t.v2) / 3);
+      }
+    }
+    coreUs.sort((a, b) => a - b);
+    coreVs.sort((a, b) => a - b);
+    const medU = coreUs.length ? coreUs[Math.floor(coreUs.length * 0.5)] : 0.8;
+    const medV = coreVs.length ? coreVs[Math.floor(coreVs.length * 0.5)] : 0.5;
+    const faceTris = tris.filter((t) => {
+      const cu = (t.u0 + t.u1 + t.u2) / 3;
+      const cv = (t.v0 + t.v1 + t.v2) / 3;
+      return Math.abs(cu - medU) <= 0.26 && Math.abs(cv - medV) <= 0.26;
+    });
+    const useTris = faceTris.length >= 40 ? faceTris : tris;
+    for (const t of useTris) {
+      minU = Math.min(minU, t.u0, t.u1, t.u2); maxU = Math.max(maxU, t.u0, t.u1, t.u2);
+      minV = Math.min(minV, t.v0, t.v1, t.v2); maxV = Math.max(maxV, t.v0, t.v1, t.v2);
+    }
+    if (maxU <= minU || maxV <= minV) return null;
+
+    const pad = 0.032;
     const u0 = Math.max(0, minU - pad), v0 = Math.max(0, minV - pad);
     const u1 = Math.min(1, maxU + pad), v1 = Math.min(1, maxV + pad);
     const SIZE = 1024;
@@ -778,7 +813,7 @@ export class FaceTools {
     const toUvX = (u: number) => ((u - u0) / (u1 - u0)) * SIZE;
     const toUvY = (v: number) => ((v - v0) / (v1 - v0)) * SIZE;
 
-    for (const t of tris) {
+    for (const t of useTris) {
       const dx0 = toUvX(t.u0), dy0 = toUvY(t.v0);
       const dx1 = toUvX(t.u1), dy1 = toUvY(t.v1);
       const dx2 = toUvX(t.u2), dy2 = toUvY(t.v2);
@@ -878,6 +913,8 @@ export class FaceTools {
         const pz = (map.pos[a * 3 + 2] + map.pos[b * 3 + 2] + map.pos[c * 3 + 2]) / 3;
         const px = (map.pos[a * 3] + map.pos[b * 3] + map.pos[c * 3]) / 3;
         if (py < H.chinY - 0.005 || py > H.crown - 0.032 || pz < H.centre.z - 0.015) continue;
+        // Strictly preserve crisp frontal eyes, eyebrows, nose bridge & lips — fuse 3/4 ONLY onto outer lateral cheek/zygoma/jaw!
+        if (Math.abs(px - midX) < eyeSpan * 0.82 && py > H.mouthY - 0.024 && py < H.eyeL.y + 0.045) continue;
         va.copy(getWorld(a)); vb.copy(getWorld(b)); vc.copy(getWorld(c));
         ab.subVectors(vb, va); ac.subVectors(vc, va);
         fn.crossVectors(ab, ac);
@@ -960,13 +997,14 @@ export class FaceTools {
       }
     }
 
-    // Soften alpha mask edge (64px blur over opaque black->white grayscale mask) + exclude dark front-photo
-    // hairline/cheek-shadow smudges in the outer feather band (`a < 0.82`) for 100% seamless 90° profile skin!
+    // Soften alpha mask edge (28px blur over the tightly packed 1024² face island) + suppress dark hair/shadow
+    // pixels ONLY along the very outer feather boundary (`aNorm < 0.48`) so crisp interior eyebrows, lashes,
+    // nostrils, and lips stay at 100% razor sharpness!
     const blurAlp = document.createElement('canvas'); blurAlp.width = blurAlp.height = SIZE;
     const bag = blurAlp.getContext('2d', { willReadFrequently: true })!;
     bag.fillStyle = '#000000';
     bag.fillRect(0, 0, SIZE, SIZE);
-    bag.filter = 'blur(64px)';
+    bag.filter = 'blur(28px)';
     bag.drawImage(alpCv, 0, 0);
 
     const colData = cg.getImageData(0, 0, SIZE, SIZE);
@@ -981,16 +1019,16 @@ export class FaceTools {
       if (aByte > 0) {
         const pr = colData.data[o], pg = colData.data[o + 1], pb = colData.data[o + 2];
         const pLum = 0.299 * pr + 0.587 * pg + 0.114 * pb;
-        // Suppress dark photo hair/background pixels bleeding onto outer forehead/temple/cheek feather rim!
-        const darkGuard = aNorm < 0.88 && pLum < gutterLum * 0.62 ? smoothstep(gutterLum * 0.36, gutterLum * 0.62, pLum) : 1.0;
-        const keep = smoothstep(0.18, 0.84, aNorm) * darkGuard;
+        // Suppress dark photo hair/background pixels ONLY in the outer rim (`aNorm < 0.48`) — NEVER erase eyebrows!
+        const darkGuard = aNorm < 0.48 && pLum < gutterLum * 0.56 ? smoothstep(gutterLum * 0.30, gutterLum * 0.56, pLum) : 1.0;
+        const keep = smoothstep(0.10, 0.58, aNorm) * darkGuard;
         if (keep < 0.999) {
           colData.data[o] = Math.round(gr + (pr - gr) * keep);
           colData.data[o + 1] = Math.round(gg + (pg - gg) * keep);
           colData.data[o + 2] = Math.round(gb + (pb - gb) * keep);
         }
         // Taper alpha cleanly with S-curve so outer feather dissolves invisibly into tone-matched base skin
-        colData.data[o + 3] = Math.round(smoothstep(0.06, 0.94, aNorm) * darkGuard * 255);
+        colData.data[o + 3] = Math.round(smoothstep(0.04, 0.72, aNorm) * darkGuard * 255);
       } else {
         colData.data[o + 3] = 0;
       }

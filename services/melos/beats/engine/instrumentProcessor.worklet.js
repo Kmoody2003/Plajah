@@ -62,16 +62,15 @@ class InstrumentProcessor extends AudioWorkletProcessor {
     // stalls every instrument, so it waits for the first note (or a 'wake').
     this.asleep = !!opts.lazy;
 
-    if (!this.instantiate()) return;
+    if (!this.instantiate(opts.reusableExports)) return;
     if (!this.asleep && !this.startEngine()) return;
     this.port.postMessage({ type: 'ready', channels: this.channels, lazy: this.asleep });
     this.port.onmessage = (e) => this.onMessage(e.data);
   }
 
-  instantiate() {
+  instantiate(reusableExports) {
     try {
-      const instance = new WebAssembly.Instance(this.module, {});
-      this.x = instance.exports;
+      this.x = reusableExports || new WebAssembly.Instance(this.module, {}).exports;
       if (typeof this.x.pa_abi_version === 'function' && this.x.pa_abi_version() !== this.abi) {
         // A committed .wasm that drifted from the host contract — fail loudly, not subtly.
         this.port.postMessage({ type: 'error', message: 'DSP ABI mismatch — run npm run audio:build' });

@@ -8,6 +8,7 @@
 //   - Party / Session roster event hooks
 
 import type { DesktopGpuCapabilities, UpscalerKind } from '../core/engine';
+import { bytesToBase64 } from '../render/nativeSceneSync';
 
 export interface PlajahAchievementDef {
   trigger: string;
@@ -194,6 +195,15 @@ export class PlaykitDesktopUltraBridge {
 
   static forwardLiveOp(op: unknown): boolean {
     return PlaykitDesktopUltraBridge.postRaw({ type: 'PLAYKIT_NATIVE_OP', op });
+  }
+
+  /** Phase A2: push a binary PKS2 scene-sync frame packet into NativePlaykitHost. */
+  static pushSceneSyncPacket(packet: Uint8Array): boolean {
+    return PlaykitDesktopUltraBridge.postRaw({
+      type: 'PLAYKIT_NATIVE_SCENE_SYNC',
+      packetBase64: bytesToBase64(packet),
+      byteLength: packet.byteLength,
+    });
   }
 
   static stop(): boolean {

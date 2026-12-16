@@ -167,3 +167,14 @@ test('slow frames: recording on the physics-step clock (dt capped at 0.05 s) kee
   assert.ok(frameClock > 5, `the frame clock staircase reproduces (${frameClock})`);
   assert.ok(physicsClock < 0.05, `physics clock is even (${physicsClock})`);
 });
+
+test('replay preserves engine load and discrete shifts across an uneven recording', () => {
+  const track = new ReplayTrack();
+  track.record({ ...poseAt(0), throttle: 0, rpm: 3000, gear: 2 }, []);
+  track.record({ ...poseAt(0.1), throttle: 1, rpm: 5000, gear: 3 }, []);
+  const s = track.sampleAt(0.025);
+  assert.ok(Math.abs((s.throttle ?? -1) - 0.25) < 0.001);
+  assert.ok(Math.abs(s.rpm - 3500) < 1);
+  assert.equal(s.gear, 2);
+  assert.equal(track.sampleAt(0.1).gear, 3);
+});

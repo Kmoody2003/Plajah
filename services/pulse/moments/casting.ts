@@ -214,6 +214,7 @@ export const MOMENT_VOICES: MomentVoice[] = [
 ];
 
 export interface CastOptions {
+  genre?: string;
   roles: readonly MomentRole[];
   band: boolean;
   /** Voice credits this screen heard in its last moments (newest first). */
@@ -226,9 +227,19 @@ export interface CastOptions {
 /** Draw the voice for a moment: tier 1 most of the time, never a recent one, a discovery now and then. */
 export function castMomentVoice(o: CastOptions): MomentVoice {
   const fits = (x: MomentVoice) => x.fit === 'any' || x.fit === (o.band ? 'band' : 'club');
-  const pool = MOMENT_VOICES.filter((x) => o.roles.includes(x.role) && fits(x) && !o.inUse.includes(x.recipe.preset));
+  // Keep metallic resonators available for authored arrangements, out of surprise solos.
+  const eligible = MOMENT_VOICES.filter(x => o.roles.includes(x.role) &&
+    !/bell|chime|temple-rin|bonang|bronze|cristal|glass-harmonica|vibraphone|steelpan|celesta/i.test(x.recipe.preset));
+  const suitable = eligible.filter(fits);
+  const electronic = !o.band && /grime|riddim|dubstep|neuro|industrial|hardstyle|peak-techno|glitch/.test(o.genre ?? '');
+  // For hard electronic records, exhaust purpose-written club parts before
+  // reaching for a general soloist, even if the latter would be novel.
+  const specific = electronic ? suitable.filter(x => x.fit === 'club') : [];
+  const palette = specific.length ? specific : suitable;
+  const unused = palette.filter(x => !o.inUse.includes(x.recipe.preset));
+  const pool = unused.length ? unused : palette;
   const fresh = pool.filter((x) => !o.recent.includes(x.recipe.credit));
-  const from = fresh.length ? fresh : pool.length ? pool : MOMENT_VOICES.filter((x) => o.roles.includes(x.role));
+  const from = fresh.length ? fresh : pool.length ? pool : eligible;
   const disc = from.filter((x) => x.discovery);
   if (disc.length && o.rnd() < 0.24) return disc[Math.floor(o.rnd() * disc.length)];
   const top = from.filter((x) => x.tier === 1 && !x.discovery);

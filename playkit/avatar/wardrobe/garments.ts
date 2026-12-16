@@ -182,8 +182,19 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     let off = t.offset;
     // looser at the hem and the cuffs, snug at the shoulders and waist band
     if (t.slot === 'outer' || t.slot === 'top') off *= 1 + 0.4 * Math.max(0, 0.6 - map.torsoH[v]);
+    let padY = 0;
+    // Structured tailored blazer shoulder pad lift (clean horizontal silhouette on shoulders without bulk)
+    if (t.collar === 'blazer' && (map.region[v] === REGION.torso || (map.region[v] === REGION.upperArm && map.armT[v] < 0.16))) {
+      const shBand = Math.max(0, Math.min(1, (map.torsoH[v] - 0.84) / 0.14));
+      const upDot = Math.max(0, N.getY(v) - 0.25) / 0.75;
+      const shFactor = shBand * upDot;
+      if (shFactor > 0.01) {
+        off += 0.0042 * shFactor;
+        padY = 0.0052 * shFactor;
+      }
+    }
     pos[j * 3] = P.getX(v) + N.getX(v) * off;
-    pos[j * 3 + 1] = P.getY(v) + N.getY(v) * off;
+    pos[j * 3 + 1] = P.getY(v) + N.getY(v) * off + padY;
     pos[j * 3 + 2] = P.getZ(v) + N.getZ(v) * off;
     if (t.sole && map.region[v] === REGION.foot && P.getY(v) < footMin + 0.025) {
       pos[j * 3 + 1] = Math.min(pos[j * 3 + 1], footMin - t.sole * 0.35);
@@ -269,9 +280,13 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   mesh.bind(body.skeleton, body.bindMatrix);
   mesh.userData.mask = mask;
   mesh.userData.src = Int32Array.from(keep);              // its body vertex per vertex (soft-body morphs follow through)
-  // extras: skirt, collar, tailored lapel/front-edge piping trim
+  // extras: skirt, collar, folded 3D notched blazer lapels + button, tailored lapel/front-edge piping trim
   if (t.skirt) mesh.add(buildSkirt(map, t, fabric));
   if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }
+  if (t.collar === 'blazer') {
+    const lapels = buildBlazerLapels(map, geo, pos, nor, keep, tris, t, fabric, names, shapes, wts);
+    if (lapels) { mesh.add(lapels); mesh.userData.hasTailoredLapels = true; }
+  }
   if (fabric.trimColor && (t.cut.open || t.collar === 'blazer')) {
     const trim = buildLapelTrim(map, geo, pos, nor, keep, tris, t, fabric.trimColor, names, shapes, wts);
     if (trim) { mesh.add(trim); mesh.userData.hasLapelTrim = true; }
@@ -881,4 +896,210 @@ function buildLapelTrim(
   mesh.frustumCulled = false;
   mesh.bind(map.body.skeleton, map.body.bindMatrix);
   return mesh;
+}
+
+/**
+ * Folded 3D notched blazer lapels + single tailored waist button.
+ * Built directly along the upper V-opening (`torsoH` 0.43..0.97) of the draped blazer mesh,
+ * rising +3.6 mm proud with a crisp notched outer profile (`0 -> 34 mm -> notch -> 18 mm`) and
+ * inheriting 100% of skin weights and `body_*`/`sculpt_*` morphs so they fit all 21 body archetypes.
+ */
+function buildBlazerLapels(
+  map: BodyMap,
+  garmentGeo: THREE.BufferGeometry,
+  pos: Float32Array,
+  nor: Float32Array,
+  keep: number[],
+  tris: number[],
+  t: GarmentTemplate,
+  fabric: FabricSpec,
+  morphNames: string[],
+  morphShapes: Float32Array[],
+  morphWeights: number[],
+): THREE.Group | null {
+  const n = keep.length;
+  if (n < 16) return null;
+
+  const edgeCnt = new Map<number, number>();
+  const key = (a: number, b: number) => (a < b ? a * 1e6 + b : b * 1e6 + a);
+  for (let k = 0; k < tris.length; k += 3) {
+    for (let q = 0; q < 3; q++) {
+      const e = key(tris[k + q], tris[k + (q + 1) % 3]);
+      edgeCnt.set(e, (edgeCnt.get(e) ?? 0) + 1);
+    }
+  }
+  const isBoundary = new Uint8Array(n);
+  for (const [e, c] of edgeCnt) {
+    if (c === 1) {
+      isBoundary[Math.floor(e / 1e6)] = 1;
+      isBoundary[e % 1e6] = 1;
+    }
+  }
+
+  const chestZ = map.joints.upperChest?.z ?? 0;
+  const openLim = Math.max(0.06, (t.cut.open ?? 0.068) * 1.65);
+  const leftVerts: number[] = [];
+  const rightVerts: number[] = [];
+  for (let j = 0; j < n; j++) {
+    if (!isBoundary[j]) continue;
+    const v = keep[j];
+    if (map.region[v] !== REGION.torso) continue;
+    const h = map.torsoH[v];
+    if (h < 0.42 || h > 0.98) continue;
+    const x = pos[j * 3], z = pos[j * 3 + 2];
+    if (z <= chestZ + 0.018 || Math.abs(x) > openLim) continue;
+    if (x >= 0) leftVerts.push(j);
+    else rightVerts.push(j);
+  }
+
+  const buildChain = (verts: number[], sideSign: number): number[] => {
+    if (verts.length < 4) return [];
+    const sorted = [...verts].sort((a, b) => pos[a * 3 + 1] - pos[b * 3 + 1]);
+    const yMin = pos[sorted[0] * 3 + 1], yMax = pos[sorted[sorted.length - 1] * 3 + 1];
+    const span = yMax - yMin;
+    if (span < 0.09) return [];
+    const bins = 16;
+    const chain: number[] = [];
+    for (let b = 0; b < bins; b++) {
+      const b0 = yMin + (b / bins) * span, b1 = yMin + ((b + 1) / bins) * span + 1e-4;
+      let best = -1, bestAx = Infinity;
+      for (const j of sorted) {
+        const y = pos[j * 3 + 1];
+        if (y < b0 || y > b1) continue;
+        const ax = pos[j * 3] * sideSign;
+        if (ax >= -0.004 && ax < bestAx) { bestAx = ax; best = j; }
+      }
+      if (best >= 0 && chain[chain.length - 1] !== best) chain.push(best);
+    }
+    return chain;
+  };
+
+  const chains = [
+    { side: 1, verts: buildChain(leftVerts, 1) },
+    { side: -1, verts: buildChain(rightVerts, -1) },
+  ].filter((c) => c.verts.length >= 5);
+  if (!chains.length) return null;
+
+  const srcSi = garmentGeo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+  const srcSw = garmentGeo.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+  const totalPts = chains.reduce((s, c) => s + c.verts.length, 0);
+  // 3 verts across each lapel row: inner crease (0 mm) -> mid puff (+3.8 mm) -> outer notched lapel edge (+2.2 mm)
+  const outCount = totalPts * 3;
+  const outPos = new Float32Array(outCount * 3);
+  const outNor = new Float32Array(outCount * 3);
+  const outUv = new Float32Array(outCount * 2);
+  const outSi = srcSi ? new Uint16Array(outCount * 4) : null;
+  const outSw = srcSw ? new Float32Array(outCount * 4) : null;
+  const outMorphs = morphShapes.map(() => new Float32Array(outCount * 3));
+  const outTris: number[] = [];
+
+  const up = new THREE.Vector3(), nVec = new THREE.Vector3(), across = new THREE.Vector3();
+  let vCursor = 0;
+
+  for (const ch of chains) {
+    const startIdx = vCursor;
+    const len = ch.verts.length;
+    for (let i = 0; i < len; i++) {
+      const j = ch.verts[i];
+      const jPrev = ch.verts[Math.max(0, i - 1)];
+      const jNext = ch.verts[Math.min(len - 1, i + 1)];
+      up.set(pos[jNext * 3] - pos[jPrev * 3], pos[jNext * 3 + 1] - pos[jPrev * 3 + 1], pos[jNext * 3 + 2] - pos[jPrev * 3 + 2]);
+      if (up.lengthSq() < 1e-8) up.set(0, 1, 0); else up.normalize();
+      nVec.set(nor[j * 3], nor[j * 3 + 1], nor[j * 3 + 2]);
+      if (nVec.lengthSq() < 1e-8) nVec.set(0, 0, 1); else nVec.normalize();
+      across.crossVectors(nVec, up).normalize();
+      if (across.x * ch.side < 0) across.negate();
+
+      // Tailored notched lapel width profile: tapers from 4 mm at waist button -> 34 mm peak at u=0.72 -> crisp notch -> 18 mm at collar
+      const u = i / Math.max(1, len - 1);
+      let lapelW: number;
+      if (u < 0.72) {
+        lapelW = 0.004 + 0.030 * Math.pow(u / 0.72, 0.78);
+      } else if (u < 0.80) {
+        // Subtle tailored step-notch indentation
+        const nu = (u - 0.72) / 0.08;
+        lapelW = 0.034 - 0.014 * Math.sin(nu * Math.PI);
+      } else {
+        const cu = (u - 0.80) / 0.20;
+        lapelW = 0.026 * (1 - 0.35 * cu);
+      }
+
+      const bx = pos[j * 3], by = pos[j * 3 + 1], bz = pos[j * 3 + 2];
+      const cols: ReadonlyArray<[number, number, number]> = [
+        [0.0, 0.0012, 0.0],
+        [lapelW * 0.52, 0.0040, 0.5],
+        [lapelW, 0.0020, 1.0],
+      ];
+      for (const [wOff, lift, uvX] of cols) {
+        const idxOut = vCursor;
+        outPos[idxOut * 3] = bx + across.x * wOff + nVec.x * lift;
+        outPos[idxOut * 3 + 1] = by + across.y * wOff + nVec.y * lift;
+        outPos[idxOut * 3 + 2] = bz + across.z * wOff + nVec.z * lift;
+        outNor[idxOut * 3] = nVec.x; outNor[idxOut * 3 + 1] = nVec.y; outNor[idxOut * 3 + 2] = nVec.z;
+        outUv[idxOut * 2] = uvX; outUv[idxOut * 2 + 1] = u;
+        if (srcSi && srcSw && outSi && outSw) {
+          for (let c = 0; c < 4; c++) {
+            outSi[idxOut * 4 + c] = srcSi.array[j * 4 + c];
+            outSw[idxOut * 4 + c] = srcSw.array[j * 4 + c];
+          }
+        }
+        for (let m = 0; m < morphShapes.length; m++) {
+          outMorphs[m][idxOut * 3] = morphShapes[m][j * 3];
+          outMorphs[m][idxOut * 3 + 1] = morphShapes[m][j * 3 + 1];
+          outMorphs[m][idxOut * 3 + 2] = morphShapes[m][j * 3 + 2];
+        }
+        vCursor++;
+      }
+
+      if (i < len - 1) {
+        const r0 = startIdx + i * 3, r1 = startIdx + (i + 1) * 3;
+        if (ch.side > 0) {
+          outTris.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
+          outTris.push(r0 + 1, r1 + 1, r0 + 2, r0 + 2, r1 + 1, r1 + 2);
+        } else {
+          outTris.push(r0, r0 + 1, r1, r0 + 1, r1 + 1, r1);
+          outTris.push(r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1);
+        }
+      }
+    }
+  }
+
+  const grp = new THREE.Group();
+  grp.name = `lapels:${t.id}`;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(outNor, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+  if (outSi && outSw) {
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(outSi, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(outSw, 4));
+  }
+  geo.morphAttributes.position = outMorphs.map((arr) => new THREE.BufferAttribute(arr, 3));
+  geo.morphTargetsRelative = true;
+  geo.setIndex(outTris);
+  geo.computeVertexNormals();
+
+  const lapelMat = fabricMaterial(fabric);
+  lapelMat.side = THREE.DoubleSide;
+  const lapelMesh = new THREE.SkinnedMesh(geo, lapelMat);
+  lapelMesh.name = `lapel:${t.id}`;
+  lapelMesh.morphTargetDictionary = Object.fromEntries(morphNames.map((k, i) => [k, i]));
+  lapelMesh.morphTargetInfluences = [...morphWeights];
+  lapelMesh.castShadow = true;
+  lapelMesh.receiveShadow = true;
+  lapelMesh.frustumCulled = false;
+  lapelMesh.bind(map.body.skeleton, map.body.bindMatrix);
+  grp.add(lapelMesh);
+
+  // Tailored single waist button centered cleanly at the V-convergence (`ch.verts[0]`)
+  const jBtn = chains[0].verts[0];
+  const btnGeo = new THREE.CylinderGeometry(0.0085, 0.009, 0.0032, 16);
+  btnGeo.rotateX(Math.PI / 2);
+  btnGeo.translate(0, pos[jBtn * 3 + 1] + 0.004, pos[jBtn * 3 + 2] + 0.0045);
+  const btnColor = new THREE.Color(fabric.color).multiplyScalar(0.55);
+  const btnMat = new THREE.MeshStandardMaterial({ color: btnColor, roughness: 0.35, metalness: 0.15 });
+  grp.add(rigid(map, btnGeo, 'spine', btnMat, `button:${t.id}`));
+
+  return grp;
 }

@@ -179,8 +179,11 @@ export function uvMaterial(id: string, repeat: [number, number], o: StoneOpts = 
  * roughness, height; made in Magnific, PBR maps by Patina): hull_planks, junk_sail, dock_stones, kawara_roof,
  * plaster_timber, hemp_rope, tent_canvas. UV-mapped like uvMaterial; a new material each call (callers
  * like ships.ts char their own), the textures shared.
+ * Proof sets added 2026-12-16 (photoreal batch): itabuki_board_roof (tile = 2.0 m),
+ * kaya_thatch (tile = 2.0 m), shoji_lattice (one panel = 0.9 x 1.8 m, repeat x for side-by-side
+ * panels, never tile vertically), crate_barrel_wood (tile = 0.8 m, prop scale).
  */
-export const SHEET_MATERIALS = ['hull_planks', 'junk_sail', 'dock_stones', 'kawara_roof', 'plaster_timber', 'hemp_rope', 'tent_canvas'] as const;
+export const SHEET_MATERIALS = ['hull_planks', 'junk_sail', 'dock_stones', 'kawara_roof', 'plaster_timber', 'hemp_rope', 'tent_canvas', 'itabuki_board_roof', 'kaya_thatch', 'shoji_lattice', 'crate_barrel_wood'] as const;
 export function sheetMaterial(name: typeof SHEET_MATERIALS[number], repeat: [number, number], o: StoneOpts = {}): THREE.MeshStandardNodeMaterial {
   const dir = `/games/era-clash/3d/assets/textures/sheets/${name}`;
   const m = new THREE.MeshStandardNodeMaterial();

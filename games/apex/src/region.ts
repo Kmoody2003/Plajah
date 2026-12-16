@@ -242,7 +242,7 @@ import { RacingHud, type MapLandmark, type MapOpponent, type MapRoadLayer } from
 import { WetRoad, waterContact } from './wetRoad';
 import { BlackGuard } from './blackGuard';
 import { FrameKeys } from './frameKeys';
-import { FrameProfiler, gpuPreference } from './performance';
+import { FrameProfiler, gpuPreference, governorFrameMs } from './performance';
 import { InstanceVisibility, CityVisibility } from './instanceVisibility';
 import { Atmosphere } from './atmosphere';
 // Opt-in A/B experiment; default renderer and Gemini's performance controls are unchanged.
@@ -3520,7 +3520,9 @@ async function buildCity(): Promise<void> {
   manager.setURLModifier((u) => {
     const fm0 = u.match(/(tex-(?:shared|hero)-[a-z0-9-]+)_(base|nrm|rgh|orm|hgt)\.png/);
     if (!fm0) return u;
-    const fm = [fm0[0], fm0[1].startsWith('tex-hero') ? 'hero-facades' : 'shared', fm0[1], fm0[2]];
+    // Neutral glass proof (2026-12-16): v4 blue curtain routes to the neutral set (no baked sky); old blue files kept, v3/v1 unchanged.
+    const stem = TEXSET === 'v4' && fm0[1] === 'tex-shared-07-glass-curtain-blue' ? 'tex-shared-07-glass-curtain-neutral' : fm0[1];
+    const fm = [fm0[0], stem.startsWith('tex-hero') ? 'hero-facades' : 'shared', stem, fm0[2]];
     if (LOW && fm[3] !== 'base') return TINY;
     // Skip redundant _rgh download when v4 neural _orm supplies calibrated roughness + AO + metalness directly
     if (TEXSET === 'v4' && v4HasOrm && fm[3] === 'rgh' && v4Tex.has(fm[2])) return TINY;
@@ -4416,14 +4418,19 @@ function postFocus(wantDof: boolean): { dofStrength: number; dofFarStart: number
   const fx = driving && !replay.active ? speedFeel(Math.abs(driving.ps.speedMps)).fx : 0;
   let o = { dofStrength: 0, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
   if (wantDof) {
-    if (replay.active) o = { dofStrength: 0.3, dofFarStart: Math.max(14, camToCar * 1.9 + 6), dofNear: Math.max(0, camToCar * 0.35), dofNearStrength: 0.5, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };
+    if (replay.active) {
+      // Keep the whole car sharp. Long lenses isolate it against the distant scenery.
+      const tele = THREE.MathUtils.smoothstep(60 - camera.fov, 0, 40);
+      o = { dofStrength: 0.24 + 0.19 * tele, dofFarStart: camToCar + Math.max(5, camToCar * (0.8 - 0.52 * tele)),
+        dofNear: Math.max(0, Math.min(camToCar - 3, camToCar * (0.32 + 0.23 * tele))), dofNearStrength: 0.45, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };
+    }
     else if (cineOn) o = { dofStrength: 0.3, dofFarStart: 140, dofNear: 0, dofNearStrength: 0, dofMaxPx: 4 };
     else if (bIntro?.focus) o = { dofStrength: 0.42, dofFarStart: bIntro.focus * 2.2 + 2, dofNear: 0, dofNearStrength: 0, dofMaxPx: perfTier === 'high' ? 5 : 3.5 };   // broadcast intro: the anchor sharp, the track soft behind her
     else if (driving && (view === 3 || view === 4)) o = { dofStrength: 0.08, dofFarStart: 260, dofNear: 1.35, dofNearStrength: 0.5, dofMaxPx: 3 };
     else if (driving) o = { dofStrength: 0.16 + 0.06 * fx, dofFarStart: 75 - 20 * fx, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
     else o = { dofStrength: 0.12, dofFarStart: 280, dofNear: 0, dofNearStrength: 0, dofMaxPx: 3 };
   }
-  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? 0.4 : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
+  const motion = photo.active || mapMode || !driving ? 0 : replay.active ? (replay.paused ? 0 : 0.4) : speedFeel(Math.abs(driving.ps.speedMps), view).motion;
   return { ...o, camera, carMatrix: carVisible ? car!.matrixWorld : null, motion, cut: postCut };
 }
 /** in a replay the physics is not running: the replayed car's tyres throw spray from its recorded motion */
@@ -6844,6 +6851,26 @@ topActionBar.insertBefore(photoBtn, fsBtn);
 // The car is the active car in the garage: its parts and tune decide the physics spec (power, mass, grip, springs, brakes, downforce).
 let SOV_SPEC = activeSpec();
 function applyActiveCar(): void { SOV_SPEC = activeSpec(); }
+let replayAudioState: CarState | undefined;
+function updateReplayAudio(dt: number) {
+  const s = replay.currentSample;
+  if (!s || !driving) return;
+  if (!replayAudioState) {
+    replayAudioState = { ...driving.ps, wheelSlip: [0, 0, 0, 0], shiftTimer: 0, suspensionImpact: 0, backfireEvent: false };
+  }
+  const state = replayAudioState;
+  state.rpm = s.rpm || SOV_SPEC.engine.idleRpm;
+  state.gear = s.gear;
+  state.speedMps = Math.abs(s.speed);
+  state.forwardSpeed = s.speed;
+  state.isBraking = s.brake > 0.1;
+  state.isDrifting = !!(s.flags & REPLAY_FLAG_DRIFT);
+  state.isAirborne = !!(s.flags & REPLAY_FLAG_AIRBORNE);
+  const gas = s.throttle ?? 0;
+  state.turboBoost = gas * Math.min(1, state.rpm / SOV_SPEC.engine.redlineRpm);
+  gameAudio.updateNearbyVehicles(null, null, dt);
+  gameAudio.update(state, SOV_SPEC, gas);
+}
 const gameAudio = new GameAudio();      // engine, supercharger, tyres, brakes, backfire and suspension thumps driven by the physics state
 gameAudio.setMusic(false);              // the region game plays its own tracks
 let engVol = 0.75;
@@ -8984,7 +9011,7 @@ function finishRun(timeSec: number, lapsDone = 1): void {
       if (replay.start()) {
         driveHud.style.display = 'none';
         countEl.style.display = 'none';
-        gameAudio.setPaused(true);
+        gameAudio.setPaused(false);
       }
     },
     onRestart: () => {
@@ -10585,6 +10612,7 @@ function stepDrive(dt: number): void {
       brake: brakeAmt,
       wetNight: wetNightAmt,
       latSpeed: s.lat,
+      throttle: locked ? rawGas : input.throttle,
       rpm: ps.rpm,
       gear: ps.forwardSpeed < -0.5 ? -1 : ps.gear,
       hit: hitImpact,
@@ -10857,7 +10885,9 @@ addEventListener('keydown', (e) => {
   if ((e.code === 'KeyJ' || e.code === 'KeyT') && driving && air?.flying) { e.preventDefault(); if (air.jump(groundH)) showBanner('JUMP! SPACE OPENS THE CANOPY', 'gold', 2200); else if (air.message) showBanner(air.message.toUpperCase(), 'bad', 1400); return; }
   if (e.code === 'Space' && driving && air?.diving) { e.preventDefault(); air.openCanopy(); }
   if (replay.active) {
+    const wasPaused = replay.paused;
     if (replay.key(e.code)) {
+      if (replay.active && wasPaused !== replay.paused) gameAudio.setPaused(replay.paused);
       e.preventDefault();
       if (!replay.active && driving) {
         if (victoryCine?.active) { clearVictoryCine(); preset('overview'); }
@@ -10869,7 +10899,7 @@ addEventListener('keydown', (e) => {
   if (!driving) return;
   // on foot the car's own keys do nothing (they used to cycle the parked car's camera, reset it to the start, start a replay)
   if (walker.active && (['KeyP', 'KeyR', 'KeyB', 'KeyL', 'KeyC'].includes(e.code) || /^Digit[1-6]$/.test(e.code))) return;
-  if (e.code === 'KeyP') { if (replay.start()) { clearVictoryCine(); driveHud.style.display = 'none'; policeControlsEl.style.display = 'none'; countEl.style.display = 'none'; gameAudio.setPaused(true); } return; }
+  if (e.code === 'KeyP') { if (replay.start()) { clearVictoryCine(); driveHud.style.display = 'none'; policeControlsEl.style.display = 'none'; countEl.style.display = 'none'; gameAudio.setPaused(false); } return; }
   if (e.code === 'KeyG' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.toggleSiren(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyT' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.cycleSirenMode(); syncPoliceControlsUi(); return; }
   if (e.code === 'KeyH' && isPlayerPoliceCar()) { e.preventDefault(); gameAudio.triggerAirHorn(); return; }
@@ -12341,8 +12371,8 @@ function governFrames(nowMs: number): void {
     }
   }
   govLast = nowMs;
-  if (govN < 24 || (window as unknown as { govOff?: boolean }).govOff) { if (govN >= 24) { govAcc = 0; govN = 0; } return; }
-  const avg = govAcc / govN; govAcc = 0; govN = 0; govMax = 0;
+  if (govN < 24 || (window as unknown as { govOff?: boolean }).govOff) { if (govN >= 24) { govAcc = 0; govN = 0; govMax = 0; } return; }
+  const avg = governorFrameMs(govAcc, govN, govMax); govAcc = 0; govN = 0; govMax = 0;
   if (nowMs < 4000 || !cityCoreReady) return;                       // fast 4 s ramp-in so browser FPS locks to 60 right away!
   if (govHold > 0) { govHold--; return; }
   // On direct WebGPU (without offscreen post target), never oscillate renderScale mid-drive — calling renderer.setSize() reallocates the WebGPU swapchain and causes visible stutters!
@@ -12363,7 +12393,7 @@ function governFrames(nowMs: number): void {
     return;
   }
   let ns = renderScale;
-  const effTarget = mobileProfile.isMobile ? mobileProfile.thermal.sustainedGpuBudgetMs : TARGET_MS;
+  const effTarget = mobileProfile.isMobile ? Math.max(1000 / mobileProfile.thermal.targetFps, mobileProfile.thermal.sustainedGpuBudgetMs) : TARGET_MS;
   const minS = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMin : 0.5;
   const maxS = mobileProfile.isMobile ? mobileProfile.gpu.internalScaleMax : 1.0;
   // A drop that bought less than 6% means the frame is CPU / vertex bound, not fill bound: put the resolution back and stop lowering it for a while (it only costs sharpness).
@@ -12625,7 +12655,13 @@ function frame(now: number): void {
   { const nf = curTod.nightK; luminaBridge?.update(now * 0.001, nf); luminaCity?.update(now * 0.001, nf); }   // the time of day's own night amount (the night preset lights the scene with a high 'sun' for the moon)
   for (const l of cloudLayers) { l.tex.offset.x += l.vx * dt; l.tex.offset.y += l.vz * dt; }
   if (lineMesh) { const want = assist.line && !bIntro && !driveIntro?.active && !replay.active; if (lineMesh.visible !== want) lineMesh.visible = want; }   // the racing-line arrows are the player's HUD: off in the broadcast intro and in replays
-  if (replay.active) { replay.step(dt); replaySpray(dt); } else { replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); else countClock = null; }      // photo mode pauses the drive (and the countdown's clock)
+  if (replay.active) {
+    replay.step(dt);
+    if (replay.cameraCut) { postCut = true; replayPrevOk = false; }
+    if (!replay.paused) { updateReplayAudio(dt); replaySpray(dt); }
+  } else {
+    if (replayAudioState) { postCut = true; replayAudioState = undefined; }
+    replayPrevOk = false; if (!photo.active && !quickMenu.isOpen()) stepDrive(dt); else countClock = null; }      // photo mode pauses the drive (and the countdown's clock)
   if (trackKit && !mapMode && (!(USE_WEBGPU && perfTier !== 'high') || (frameNo & 1) === 0)) {
     trackKit.update(dt * ((USE_WEBGPU && perfTier !== 'high') ? 2 : 1), camera.position, wx.cur.wind + wx.cur.rain * 0.35, driving ? driving.pos : null, driving ? driving.ps.vel : null);
   }
@@ -12858,7 +12894,7 @@ function frame(now: number): void {
     apexPostStage.update({
       dt,
       speed01: mapMode ? 0 : speed01,
-      streak: mapMode ? 0 : speedFeel(kmh, driving?.camView ?? 0).streak,
+      streak: mapMode || replay.active ? 0 : speedFeel(kmh, driving?.camView ?? 0).streak,
       aspect: Math.max(0.25, innerWidth / Math.max(1, innerHeight)),
       lens: webgpuActiveLens,
       lensRain: !mapMode ? lensRain : null,
@@ -12877,8 +12913,8 @@ function frame(now: number): void {
       camFar: camera.far,
       invWidth: 1 / Math.max(1, Math.round(renderer.domElement.width * (perfTier === 'high' ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
       invHeight: 1 / Math.max(1, Math.round(renderer.domElement.height * (perfTier === 'high' ? 1.0 : Math.max(0.72, Math.min(1.0, renderScale))))),
-      sharpness: mapMode ? 0.20 : 0.46,
-      vibrance: perfTier === 'high' && HERO.grade ? 0 : 0.12,     // hero grade: no vibrance push (the reference is low-saturation)
+      sharpness: mapMode ? 0.20 : 0.32 + 0.14 * THREE.MathUtils.smoothstep(1 - renderScale, 0, 0.35),
+      vibrance: perfTier === 'high' && HERO.grade ? 0 : 0.065,     // hero grade: no vibrance push (the reference is low-saturation)
     });
   }
   postCut = false;

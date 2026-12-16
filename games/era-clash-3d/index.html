@@ -321,6 +321,11 @@
       #prologue .pr-cap-text { font-size: 16.5px; line-height: 1.44; }
       #openSkip { right: 12px !important; bottom: max(14px, env(safe-area-inset-bottom)) !important; padding: 10px 16px !important; font-size: 14px !important; }
     }
+    /* in-engine films (opening.ts): no on-screen controller, so the captions sit just above the lower letterbox bar */
+    body.filming #sub { bottom: calc(11vh + 10px) !important; }
+    @media (orientation: portrait) { body.filming #sub { font-size: 15px; width: 94vw; } #openSuper { top: calc(11vh + 8px) !important; } }
+    html.tv body.filming #sub { font-size: 30px; width: min(1300px, 84vw); }
+    html.tv #openSuper { left: 6vw !important; } html.tv #openSuper div:last-child { font-size: 44px !important; }
     /* television (Android TV / Fire TV / Tizen): everything is viewed from across a room, steered with a D-pad */
     html.tv #story .st-panel { width: min(1100px, 92%); padding: 36px 48px; }
     html.tv #stBody { font-size: 30px; line-height: 1.5; } html.tv #stTitle { font-size: 44px; } html.tv #stKicker, html.tv #stPlace { font-size: 18px; }

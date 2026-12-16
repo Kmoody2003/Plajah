@@ -142,6 +142,26 @@ export interface PeerAvatarState {
   action?: string;
 }
 
+/** Live multiplayer game-mode HUD state streamed from BehaviorSandbox inside the game iframe. */
+export interface BehaviorHudEntry {
+  seat: number;
+  name: string;
+  score: number;
+  tag?: string;
+}
+export interface BehaviorHudSnapshot {
+  behaviorId: string;
+  modeName: string;
+  mode: string;
+  statusText: string;
+  scores: BehaviorHudEntry[];
+  winnerName?: string | null;
+  targetScore?: number | null;
+  lavaY?: number | null;
+  itSeat?: number | null;
+  pausedError?: string | null;
+}
+
 /** Ids are unique across a level's markers and instances, so one `id` field selects either. */
 export type StudioToGame =
   /** `names` maps `kind:id` (cast, item, level, zone) to the names the game shows, e.g. `cast:dracula` → Dracula. */
@@ -165,7 +185,9 @@ export type StudioToGame =
   /** Wave 1 Vibe / Co-Build: hot-apply a single studio op into the running Play session with zero page reload. */
   | { source: typeof STUDIO_SOURCE; type: 'applyLiveOp'; seq: number; op: Op; authorName?: string }
   /** Wave 1 Co-Build: live peer avatar + builder cursor states synced from services/realtime. */
-  | { source: typeof STUDIO_SOURCE; type: 'peerStates'; peers: PeerAvatarState[] };
+  | { source: typeof STUDIO_SOURCE; type: 'peerStates'; peers: PeerAvatarState[] }
+  /** Wave 2 Behaviors: reset the active multiplayer mode round & scoreboard. */
+  | { source: typeof STUDIO_SOURCE; type: 'resetRound' };
 
 export type GameToStudio =
   | { source: typeof GAME_SOURCE; type: 'ready'; defaults: LevelDefaults }
@@ -196,7 +218,9 @@ export type GameToStudio =
   /** Play: the level's rules ended it. `next` is the level a win goes on to. */
   | { source: typeof GAME_SOURCE; type: 'levelEnd'; result: 'won' | 'lost'; next?: string }
   /** Wave 1 Vibe / Co-Build: live local player pose streamed up to Studio for multiplayer peer sync. */
-  | { source: typeof GAME_SOURCE; type: 'playerPose'; pos: Vec3; yaw: number; action?: string };
+  | { source: typeof GAME_SOURCE; type: 'playerPose'; pos: Vec3; yaw: number; action?: string }
+  /** Wave 2 Behaviors: live custom game-mode scoreboard & objective HUD state. */
+  | { source: typeof GAME_SOURCE; type: 'behaviorHud'; hud: BehaviorHudSnapshot | null };
 
 export function isGameMessage(data: unknown): data is GameToStudio {
   return !!data && typeof data === 'object' && (data as any).source === GAME_SOURCE && typeof (data as any).type === 'string';
@@ -206,8 +230,10 @@ export function isStudioMessage(data: unknown): data is StudioToGame {
 }
 
 export interface LiveChannelHandlers {
+  onLevel?: (level: GameLevel) => void;
   onLiveOp?: (op: Op, seq: number, authorName?: string) => void;
   onPeerStates?: (peers: PeerAvatarState[]) => void;
+  onResetRound?: () => void;
 }
 
 /**
@@ -218,8 +244,10 @@ export function attachStudioLiveChannel(handlers: LiveChannelHandlers): () => vo
   if (typeof window === 'undefined' || window.parent === window) return () => {};
   const onMessage = (e: MessageEvent) => {
     if (e.source !== window.parent || !isStudioMessage(e.data)) return;
-    if (e.data.type === 'applyLiveOp') handlers.onLiveOp?.(e.data.op, e.data.seq, e.data.authorName);
+    if (e.data.type === 'level') handlers.onLevel?.(e.data.level);
+    else if (e.data.type === 'applyLiveOp') handlers.onLiveOp?.(e.data.op, e.data.seq, e.data.authorName);
     else if (e.data.type === 'peerStates') handlers.onPeerStates?.(e.data.peers);
+    else if (e.data.type === 'resetRound') handlers.onResetRound?.();
   };
   window.addEventListener('message', onMessage);
   return () => window.removeEventListener('message', onMessage);

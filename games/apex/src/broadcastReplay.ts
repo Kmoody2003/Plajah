@@ -103,6 +103,8 @@ export class Replay {
 
   get n(): number { return this.track.n; }
   active = false;
+  currentSample?: ReplaySample;
+  cameraCut = false;
   paused = false;
   rate = 1;
   pt = 0;
@@ -526,7 +528,7 @@ export class Replay {
   /** drives the world's weather / time of day from the recording at the playhead */
   private applyEnv(): void {
     const env = this.d.env;
-    if (!env || !this.savedEnv) return;
+    if (!env || !this.savedEnv) { this.envSnap = false; return; }
     const v = this.envTrack.sampleAt(this.startTime + this.pt);
     if (v) env.apply(v, this.envSnap);
     this.envSnap = false;
@@ -560,8 +562,8 @@ export class Replay {
   step(dt: number): void {
     if (!this.active || this.n < 2) return;
     // the real frame time: the samples are already smooth, a low-passed clock only made the playhead surge after every hitch
-    const playDt = Math.min(Math.max(dt, 0), 0.1);
-    this.t += playDt;
+    const playDt = this.paused ? 0 : Math.min(Math.max(dt, 0), 0.1);
+    if (!this.paused) this.t += playDt;
 
     // Only apply dramatic slow-mo on genuine high-impact crashes (>= 0.78), never on ordinary driving or minor kerb taps
     const curS = this.sampleAt(this.pt);
@@ -577,19 +579,22 @@ export class Replay {
       this.overrideType = null;
       this.envSnap = true;
     }
+    if (this.envSnap) this.shotIdx = -1;
     this.applyEnv();
 
-    const s = this.sampleAt(this.pt);
+    const s = this.currentSample = this.sampleAt(this.pt);
     const opps = this.sampleOpponentsAt(this.pt);
     const stepDt = this.paused ? 0 : playDt * this.rate * this.slow;
     this.applyLivePose(s, opps, stepDt);
 
     if (!this.shots.length) this.plan();
-    let idx = this.shots.findIndex((x) => this.pt >= x.t0 && this.pt < x.t1);
+    const previous = this.shots[this.shotIdx];
+    let idx = previous && this.pt >= previous.t0 && this.pt < previous.t1 ? this.shotIdx : this.shots.findIndex((x) => this.pt >= x.t0 && this.pt < x.t1);
     if (idx < 0) idx = Math.max(0, this.shots.length - 1);
     const baseShot = this.shots[idx];
 
     const cutNow = idx !== this.shotIdx || (this.manualCam !== null && !this.manualShown);
+    this.cameraCut = cutNow;
     if (cutNow) {
       this.shotIdx = idx;
       this.manualShown = this.manualCam !== null;
@@ -631,9 +636,10 @@ export class Replay {
     const clearNow = isSegmentClear3D(this.world, rig.want.x, rig.want.y, rig.want.z, s.x, s.y + 0.72, s.z, 0.85);
     if (!clearNow) {
       this.occludedTimer += playDt;
-      if (this.occludedTimer > 0.14 && activeType !== 'tunnel-chase' && activeType !== 'fender-brake') {
+      if (this.occludedTimer > 0.14 && !this.overrideType && activeType !== 'tunnel-chase' && activeType !== 'fender-brake') {
         const inTun = (s.flags & REPLAY_FLAG_TUNNEL) !== 0 || !!this.world.inTunnel?.(s.x, s.z);
         this.overrideType = inTun ? 'tunnel-chase' : 'chase-dolly';
+        this.cameraCut = true;
         this.overrideReason = 'LOS RECOVERY CUT';
         this.occludedTimer = 0;
         rig = this.computeRigFrame(this.overrideType, baseShot, u, s, opps, anchorStart, anchorEnd, false);
@@ -669,7 +675,7 @@ export class Replay {
       cam.position.y += Math.sin(this.t * 4.3) * amp;
     }
     cam.lookAt(this.camLook);
-    if (Math.abs(cam.fov - this.fov) > 0.04) {
+    if (Math.abs(cam.fov - this.fov) > 0.001) {
       cam.fov = this.fov;
       cam.updateProjectionMatrix();
     }

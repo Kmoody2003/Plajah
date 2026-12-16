@@ -13,6 +13,7 @@ import {
 } from 'three/tsl';
 import { collide } from './core/collision';
 import { Particles } from './core/vfx';
+import { sheetMaterial } from './core/materials';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
@@ -183,10 +184,16 @@ export interface Camp {
   fire: Blaze;
 }
 
-const CANVAS = [0x7a6a52, 0x6e5e48, 0x857256, 0x5e5444];
+const CANVAS = [0xffffff, 0xe9dcc4, 0xf4e8d2, 0xdccdb0];   // tints over the tent_canvas sheet albedo
 /** Canvas that chars as it burns: the glow creeps through it in moving patches, never one flat sheet. */
 function tentMaterial(i: number) {
-  const m = new THREE.MeshStandardNodeMaterial({ color: CANVAS[i % CANVAS.length], roughness: 0.95, side: THREE.DoubleSide });
+  const m = sheetMaterial('tent_canvas', [2, 2]);
+  m.side = THREE.DoubleSide;
+  m.color.set(CANVAS[i % CANVAS.length]);
+  // charring darkens through a tint uniform (sheetMaterial's colorNode ignores material.color)
+  const tintU = uniform(new THREE.Color(CANVAS[i % CANVAS.length]));
+  m.colorNode = (m.colorNode as N).mul(tintU);
+  m.userData.tint = tintU;
   const glow = uniform(0), burn = uniform(0);
   const n: N = mx_fractal_noise_float(positionWorld.mul(1.6).add(vec3(0, time.mul(-0.9), 0)), 3, 2, 0.5, 1);
   const veins: N = smoothstep(float(0.05), float(0.5), n.add(burn.mul(0.6)).sub(0.3));
@@ -196,7 +203,8 @@ function tentMaterial(i: number) {
 }
 const setGlow = (m: THREE.Material, g: number, b: number) => { (m.userData.glow as { value: number }).value = g; (m.userData.burn as { value: number }).value = b; };
 const WOOD = new THREE.MeshStandardNodeMaterial({ color: 0x4a3524, roughness: 0.85 });
-const ROPE = new THREE.MeshStandardNodeMaterial({ color: 0x8a7a58, roughness: 1 });
+const ROPE = sheetMaterial('hemp_rope', [6, 1]);
+const CRATE = sheetMaterial('crate_barrel_wood', [1, 1]);   // loot crates at prop scale (whole tile per face)
 const STONE = new THREE.MeshStandardNodeMaterial({ color: 0x5a5650, roughness: 1 });
 const CHAR = new THREE.MeshStandardNodeMaterial({ color: 0x1a1512, roughness: 1, emissive: new THREE.Color(1, 0.3, 0.05), emissiveIntensity: 0.4 });
 const STRAW = new THREE.MeshStandardNodeMaterial({ color: 0xb49a62, roughness: 1 });
@@ -286,7 +294,7 @@ export class Camps {
     const crate = new THREE.BoxGeometry(0.7, 0.6, 0.7), bale = new THREE.CylinderGeometry(0.32, 0.32, 0.8, 10);
     for (let i = 0; i < 4; i++) {
       const a = rnd(20 + i) * 6.28, d = 2.4 + rnd(30 + i) * 1.4, x = s.x + Math.sin(a) * d, z = s.z + Math.cos(a) * d;
-      const c = new THREE.Mesh(i % 2 ? bale : crate, i % 2 ? STRAW : WOOD); c.position.set(x, H(x, z) + 0.32, z); c.rotation.y = a; if (i % 2) c.rotation.z = Math.PI / 2; c.castShadow = true; g.add(c);
+      const c = new THREE.Mesh(i % 2 ? bale : crate, i % 2 ? STRAW : CRATE); c.position.set(x, H(x, z) + 0.32, z); c.rotation.y = a; if (i % 2) c.rotation.z = Math.PI / 2; c.castShadow = true; g.add(c);
     }
     { const x = s.x - 2.6, z = s.z + 2.2, y = H(x, z);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3.4, 5), WOOD); pole.position.set(x, y + 1.7, z); g.add(pole);
@@ -393,7 +401,7 @@ export class Camps {
           heat = 0.7 + 0.5 * Math.min(1, k / 2) ;
           // the canvas chars and glows from within
           const ch = Math.min(1, k / 7);
-          t.mat.color.copy(t.base).lerp(new THREE.Color(0x15110e), ch);
+          { const tc = t.base.clone().lerp(new THREE.Color(0x15110e), ch); t.mat.color.copy(tc); (t.mat.userData.tint as { value: THREE.Color }).value.copy(tc); }
           setGlow(t.mat, (1.2 + 0.5 * Math.sin(this.t * 9 + k)) * ch * 2.2, ch);
           // it spreads: a neighbour close by catches
           if (k > 3) for (const o of c.tents) if (o.state === 'whole' && o.at.distanceTo(t.at) < 6.5 && Math.random() < dt * 0.35) this.ignite(o);

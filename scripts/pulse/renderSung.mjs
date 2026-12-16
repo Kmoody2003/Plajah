@@ -1,33 +1,30 @@
 // Pulse 8.3: render a sung song (Vesper over a new Pulse band) headless, for listening.
 //
-// Needs the Pulse lab dev server (npm run lab:pulse -> http://127.0.0.1:3318) and the song's vocal
+// Pass --offline for a self-contained studio bounce, or use the Pulse lab dev server (npm run lab:pulse -> http://127.0.0.1:3318) and the song's vocal
 // stem from scripts/singer/renderPulseSeeds.ts. Writes <out>/<song>-seed<N>-band.wav plus a
 // placements JSON; scripts/singer/mix_sung.py lays the stem over the band.
 //
 // Usage: node scripts/pulse/renderSung.mjs <outDir> <songId> [seed=1] [styleId]
 
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [outDir = 'pulse-sung', songId = 'ps-hold-the-light', seedArg = '1', styleArg] = process.argv.slice(2);
+const [outDir = 'pulse-sung', songId = 'ps-hold-the-light', seedArg = '1', styleArg] = process.argv.slice(2).filter(arg => arg !== '--offline');
+const scorePath = join(process.env.PULSE_STEMS_DIR || 'D:/plajah-tmp/singer/pulse', songId, 'notes.json');
+const score = existsSync(scorePath) ? JSON.parse(readFileSync(scorePath, 'utf8')) : [];
 const labUrl = process.env.PULSE_LAB_URL || 'http://127.0.0.1:3318';
 mkdirSync(outDir, { recursive: true });
 const browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.error('[page]', e.message));
+if (process.argv.includes('--offline')) await (await import('./offlineSungPage.mjs')).offlineSungPage(page);
 await page.goto(`${labUrl}/services/pulse/index.ts`);
 const t0 = Date.now();
-const res = await page.evaluate(async ({ songId, seed, styleArg }) => {
-  const tg = await import('/services/pulse/trackGenerator.ts');
-  const pr = await import('/services/pulse/phraseRenderer.ts');
-  const { PULSE_SONGS } = await import('/services/singer/pulseSongs.ts');
-  const mu = await import('/services/singer/pulseSongMusic.ts');
-  const song = PULSE_SONGS.find((s) => s.id === songId);
-  const m = mu.PULSE_SONG_MUSIC[songId];
-  const styleId = styleArg || mu.GENRE_TO_STYLES[song.genre][0];
-  const base = tg.makeStandalonePlan({ seed, styleId, bpm: m.bpm, keyPc: m.keyPc });
-  const track = tg.generatePulseTrack({ ...base, scaleId: m.mode === 'major' ? 'major' : 'minor' }, { vocalSong: { charts: m.charts, stem: mu.stemLayout(m) } });
+const res = await page.evaluate(async ({ songId, seed, styleArg, score, offline }) => {
+  const pr = await import(offline ? '/render.js' : '/services/pulse/phraseRenderer.ts');
+  const { arrangeVesperSong } = await import(offline ? '/arrange.js' : '/services/singer/vesperSession.ts');
+  const track = arrangeVesperSong(songId, seed, styleArg, score);
   const spb = 60 / track.bpm, sr = 44100;
   const phraseFrames = Math.round(pr.PHRASE_BEATS * spb * sr);
   const phrases = Math.ceil((track.bars * 4) / pr.PHRASE_BEATS);
@@ -52,10 +49,10 @@ const res = await page.evaluate(async ({ songId, seed, styleArg }) => {
   }
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return { b64: btoa(bin), info: { title: track.title, song: song.title, style: track.style.name, bpm: track.bpm, key: track.keyName, bars: track.bars,
+  return { b64: btoa(bin), info: { title: track.title, song: track.title, vocalist: track.vocalist, session: track.session, style: track.style.name, bpm: track.bpm, key: track.keyName, bars: track.bars,
     progression: track.progression.romanDisplay, sections: track.sections.map((s) => `${s.label}@${s.startBar}`), vocal: track.vocal,
     council: track.council?.changes?.map((c) => c.what) } };
-}, { songId, seed: Number(seedArg), styleArg });
+}, { songId, seed: Number(seedArg), styleArg, score, offline: process.argv.includes('--offline') });
 const name = `${songId}-seed${seedArg}`;
 writeFileSync(join(outDir, `${name}-band.wav`), Buffer.from(res.b64, 'base64'));
 writeFileSync(join(outDir, `${name}.json`), JSON.stringify(res.info, null, 1));

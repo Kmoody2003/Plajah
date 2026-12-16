@@ -10,6 +10,7 @@
 // Pure functions, shared by the Studio (client) and the server, so both apply the same checks.
 
 import type { GameProject, Instance } from './schema';
+import { auditBehaviorCode } from './behaviorSandbox';
 import { validateProject } from './validate';
 import { isLibraryPrefab } from './libraryPieces';
 
@@ -113,6 +114,10 @@ export function checkPublishable(p: unknown): PublishCheck {
     if (l.instances.length > MAX_COURSE_PIECES) errors.push(`"${l.name}" has more than ${MAX_COURSE_PIECES} pieces.`);
     const lib = l.instances.filter((i: Instance) => isLibraryPrefab(i.prefab));
     if (lib.length) errors.push(`"${l.name}" uses ${lib.length} Studio library piece(s); those are Plajah's working files. Use the template's pieces.`);
+    for (const b of l.behaviors ?? []) {
+      const audit = auditBehaviorCode(b.code);
+      if (!audit.ok) errors.push(`Behavior "${b.name}" failed security audit (${audit.blocked.join(', ')}).`);
+    }
   }
   if (project.assets.length) errors.push('Courses cannot bring their own asset files yet.');
   const bytes = JSON.stringify(project).length;

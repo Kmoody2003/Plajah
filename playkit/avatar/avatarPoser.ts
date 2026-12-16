@@ -23,6 +23,18 @@ export interface IdleOptions {
   /** Subtle hip weight-shift amplitude multiplier (default 1.0). */
   weightShift?: number;
 }
+export interface SpeechGestureState {
+  /** Monotonic animation clock in seconds. */
+  t: number;
+  /** Live acoustic speech envelope (0..1) driving prosodic beat peaks. */
+  level: number;
+  /** Conversational engagement envelope (0..1, smoothly stays warm across phrase pauses). */
+  talk: number;
+  /** Which hand(s) perform open-palm conversational beat gestures ('left' when right holds mic, 'right', or 'both'). */
+  side?: 'left' | 'right' | 'both';
+  /** Overall gesture amplitude multiplier (default 1.0). */
+  intensity?: number;
+}
 export interface SeatTargets {
   /** where the pelvis sits, and the wrist / ankle targets, all in the avatar's parent frame (e.g. the car's driver group) */
   pelvis: THREE.Vector3; handL: THREE.Vector3; handR: THREE.Vector3; footL: THREE.Vector3; footR: THREE.Vector3;
@@ -104,6 +116,8 @@ export function fitSeatTargets(
     ...(base.gripR ? { gripR: base.gripR.clone() } : {}),
   };
 }
+
+const UPPER_BODY_PREFIX = /^(spine|chest|upperChest|neck|head|leftShoulder|rightShoulder|leftUpperArm|rightUpperArm|leftLowerArm|rightLowerArm|leftHand|rightHand|leftThumb|rightThumb|leftIndex|rightIndex|leftMiddle|rightMiddle|leftRing|rightRing|leftLittle|rightLittle)/;
 
 export class ContractPoser {
   readonly bones = new Map<string, THREE.Bone>();
@@ -497,6 +511,105 @@ export class ContractPoser {
 
     // Natural hand articulation: athletic soft fist during sprint, relaxed anatomical finger cascade during walk
     this.relaxHands(w.run ? 0.68 : 0.32);
+  }
+
+  /**
+   * Layered upper-body animation masking: runs `buildOverlay()` on top of the current full-body pose
+   * (e.g., idle or walk), then blends ONLY spine/chest/head/shoulders/arms/hands toward the overlay
+   * by smoothstepped `weight` (0..1) while keeping lower-body hips, knees, and foot grounding intact!
+   */
+  blendUpperBody(weight: number, buildOverlay: () => void): void {
+    const w = Math.max(0, Math.min(1, weight));
+    if (w <= 1e-4) return;
+    const saved = new Map<THREE.Bone, THREE.Quaternion>();
+    for (const [name, bone] of this.bones) {
+      if (UPPER_BODY_PREFIX.test(name)) saved.set(bone, bone.quaternion.clone());
+    }
+    buildOverlay();
+    if (w < 0.999) {
+      const s = w * w * (3 - 2 * w);
+      for (const [bone, baseQ] of saved) {
+        _qb.copy(bone.quaternion);
+        bone.quaternion.copy(baseQ).slerp(_qb, s);
+      }
+      this.root.updateMatrixWorld(true);
+    }
+  }
+
+  /**
+   * Speech-synced conversational beat gestures & prosodic upper-body phrasing:
+   *   • Modulates thoracic/neck emphasis nods and subtle torso turn with live voice energy (`level`)
+   *   • Drives natural clavicle-coupled open-palm figure-8 wrist arcs on emphasis peaks (`side`: left / right / both)
+   *   • Opens/relaxes fingers smoothly on vocal emphasis instead of holding a frozen static grip
+   *   • Respects `this.posture.armAbduct` so all 21 body builds gesture with zero torso/blazer clipping
+   */
+  speechGesture(g: SpeechGestureState): void {
+    const talk = Math.max(0, Math.min(1, g.talk));
+    const level = Math.max(0, Math.min(1, g.level));
+    const amp = (g.intensity ?? 1.0) * talk;
+    if (amp <= 0.01) return;
+
+    const t = g.t;
+    const beat = Math.max(0, Math.min(1, level * 1.15));
+    const phrase = 0.5 + 0.5 * Math.sin(t * 1.45 + 0.4);
+    const emphasis = beat * (0.55 + 0.45 * phrase);
+
+    // Subtle prosodic spine engagement & conversational head nod/tilt phrasing
+    this.turn('chest', X, -0.020 * amp * (0.4 + 0.6 * emphasis));
+    this.turn('upperChest', Y, Math.sin(t * 0.85) * 0.032 * amp);
+    this.turn('neck', X, (Math.sin(t * 3.8) * 0.022 * beat + 0.014 * emphasis) * amp);
+    this.turn('head', X, (Math.sin(t * 4.2 + 0.5) * 0.024 * beat + 0.016 * emphasis) * amp);
+    this.turn('head', Z, Math.sin(t * 1.65 + 0.8) * 0.026 * amp);
+
+    const sides: ReadonlyArray<'left' | 'right'> =
+      g.side === 'left' ? ['left'] : g.side === 'right' ? ['right'] : ['left', 'right'];
+    const hips = this.pos('hips', new THREE.Vector3());
+    const chest = this.pos('upperChest', new THREE.Vector3());
+    const clearX = this.posture.armAbduct * 0.24;
+
+    for (const side of sides) {
+      const sgn = side === 'left' ? 1 : -1;
+      const phOff = side === 'left' ? 0 : 1.7;
+      const arcX = Math.sin(t * 1.55 + phOff) * 0.042 * amp;
+      const arcY = (Math.sin(t * 2.65 + phOff) * 0.034 + emphasis * 0.095) * amp;
+      const arcZ = (Math.cos(t * 1.9 + phOff) * 0.026 + emphasis * 0.068) * amp;
+
+      const wrist = new THREE.Vector3(
+        hips.x + sgn * (0.18 + clearX) + arcX * sgn,
+        hips.y + 0.14 + (chest.y - hips.y) * 0.22 + arcY,
+        hips.z + 0.21 + arcZ,
+      );
+      this.engageClavicle(side, wrist);
+      this.ik(
+        `${side}UpperArm`,
+        `${side}LowerArm`,
+        `${side}Hand`,
+        wrist,
+        new THREE.Vector3(sgn * (0.68 + this.posture.armAbduct), -1.0, -0.32),
+      );
+      // Open conversational palm oriented slightly upward/inward toward the listener
+      const palmAim = new THREE.Vector3(
+        wrist.x - sgn * (0.045 - 0.03 * emphasis),
+        wrist.y + 0.015 + 0.04 * emphasis,
+        wrist.z + 0.09,
+      );
+      this.aim(`${side}Hand`, `${side}MiddleProximal`, palmAim);
+      // Gentle forearm supination + open expressive fingers on emphasis peaks
+      this.turn(`${side}Hand`, Z, -sgn * (0.14 + 0.16 * emphasis) * amp);
+      const hand = this.bones.get(`${side}Hand`);
+      if (hand) {
+        hand.updateWorldMatrix(true, false);
+        const axis = Z.clone().applyQuaternion(this.rootQuat(hand, _q)).normalize();
+        // Fingers uncurl slightly during vocal emphasis peaks (0.46 at rest -> 0.20 on open beat)
+        const fingerCurl = Math.max(0.16, 0.46 - 0.24 * emphasis);
+        for (const [finger, fm] of [['Index', 0.65], ['Middle', 0.88], ['Ring', 1.05], ['Little', 1.20]] as const) {
+          for (const [seg, sm] of [['Proximal', 0.78], ['Intermediate', 0.96], ['Distal', 0.68]] as const) {
+            this.resetBone(`${side}${finger}${seg}`);
+            this.turn(`${side}${finger}${seg}`, axis, -sgn * fingerCurl * fm * sm);
+          }
+        }
+      }
+    }
   }
 
   /** seated at the wheel; returns the root offset to apply (avatar root position inside its parent) */

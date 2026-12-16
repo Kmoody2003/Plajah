@@ -14,6 +14,11 @@ export type PrologueFX = 'petals' | 'mist' | 'embers' | 'dusk';
 export interface PrologueEnterRequest {
   continueSaved: boolean;
   skipOpening: boolean;
+  /**
+   * The first prologue beat the 3D Opening should film in the world (0…4). The stills only tell beats while the
+   * world is still loading; once it's ready the next beat cuts to the engine. Absent = Sayo's six beats only.
+   */
+  introFrom?: number;
 }
 
 export interface PrologueOpts {
@@ -441,6 +446,16 @@ export class PrologueCutscene {
     }
   }
 
+  /** Chapter I launches on the title curtain while the world loads, so the whole prologue can be filmed in-engine. */
+  private waitingForWorld = false;
+  private worldWaitTimer = 0;
+  /** The 3D engine failed to boot: the stills are all there is, so tell the tale over them now. */
+  markEngineFailed() {
+    this.engineFailed = true;
+    if (this.waitingForWorld && this.state === 'title') { this.waitingForWorld = false; clearTimeout(this.worldWaitTimer); this.beginCutscene(0); }
+  }
+  private engineFailed = false;
+
   private async tryAutoStart() {
     if (this.opts.scholar) {
       // Scholar starts on the title screen so the user can choose Watch Cutscene or Read Scroll
@@ -453,6 +468,20 @@ export class PrologueCutscene {
         new Promise<boolean>((r) => setTimeout(() => r(this.opts.actx.state === 'running'), 180)),
       ]);
       if (this.state !== 'title') return; // user already acted
+      if (this.opts.chapterIndex === 0 && !this.opts.skipOpeningByDefault && !new URLSearchParams(location.search).has('stills') && !this.engineFailed) {
+        // Hold on the title curtain (load bar, drifting art, score) until the world is ready, then film the prologue
+        // in it. After 75 s, or if the engine fails, the stills tell it instead and hand over at the next beat.
+        this.waitingForWorld = true;
+        this.setState('title');
+        const note = this.root.querySelector('.pr-title-note');
+        if (note) note.textContent = 'The prologue is filmed in Otsu-no-ura itself. It begins the moment the city is ready.';
+        if (resumed) void this.opts.music.go('narration', 1.8); else this.audioBtn.style.display = '';
+        this.worldWaitTimer = window.setTimeout(() => {
+          if (this.waitingForWorld && this.state === 'title') { this.waitingForWorld = false; this.beginCutscene(0); }
+        }, 75000);
+        if (this.openingReady) { this.waitingForWorld = false; clearTimeout(this.worldWaitTimer); this.beginCutscene(0); }
+        return;
+      }
       if (resumed) {
         this.beginCutscene(0);
       } else {
@@ -560,6 +589,7 @@ export class PrologueCutscene {
     this.loadLabel = 'Otsu-no-ura Ready';
     this.renderLoadUI();
     this.syncButtons();
+    if (this.waitingForWorld && this.state === 'title') { this.waitingForWorld = false; clearTimeout(this.worldWaitTimer); this.beginCutscene(0); }
   }
 
   private renderLoadUI() {
@@ -659,7 +689,20 @@ export class PrologueCutscene {
     }
   }
 
+  /**
+   * The prologue is filmed in the engine (opening.ts) whenever the world is ready: these stills only fill the time
+   * the world takes to load, and are the fallback when it can't (?stills=1 forces them, for comparison).
+   */
+  private get filmInEngine(): boolean {
+    return this.opts.chapterIndex === 0 && !this.opts.skipOpeningByDefault && this.worldReady && this.openingReady
+      && !new URLSearchParams(location.search).has('stills');
+  }
+
   private startBeat(idx: number) {
+    if (idx < this.beats.length && this.filmInEngine) {
+      this.requestEnter({ continueSaved: false, skipOpening: false, introFrom: idx });
+      return;
+    }
     if (idx >= this.beats.length) {
       this.scholarRead = true;
       this.syncButtons();

@@ -300,14 +300,19 @@ function setMotion(m: typeof motion) {
     sceneRoot.position.y = poser.groundOffsetY();
   }
 }
-function stepMotion(dt: number) {
+function stepMotion(dt: number, talkLevel = 0) {
   if (!poser || !sceneRoot) return;
   mClock += dt;
   const springs = dresser?.springs;
   if (motion === 'still') {
     if (!noBlink) {
-      // MetaHuman living breathing idle + smooth pose cross-fade + grounded foot-lock elevation
+      // MetaHuman living breathing idle + layered speech beat gestures + smooth pose cross-fade + foot grounding
       poser.idle(mClock);
+      if (talkLevel > 0.04) {
+        poser.blendUpperBody(Math.min(1, talkLevel * 1.5), () => {
+          poser!.speechGesture({ t: mClock, level: talkLevel, talk: 1, side: 'both', intensity: 0.82 });
+        });
+      }
       poser.applyTransition(dt);
       const wantY = poser.groundOffsetY();
       sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 14);
@@ -327,6 +332,12 @@ function stepMotion(dt: number) {
   }
   const amp = Math.min(1, speed / 2) * (run ? 0.95 : 0.55);
   poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
+  if (talkLevel > 0.04 && motion === 'walk') {
+    // Layered upper-body speaking gestures seamlessly blended over lower-body walking locomotion!
+    poser.blendUpperBody(Math.min(0.75, talkLevel * 1.15), () => {
+      poser!.speechGesture({ t: mClock, level: talkLevel, talk: 1, side: 'left', intensity: 0.70 });
+    });
+  }
   poser.applyTransition(dt);
   if (motion !== 'jump') {
     // Grounded stance foot lock keeps planted feet solidly on y = 0 across all body heights
@@ -943,7 +954,7 @@ function frame() {
     camera.position.lerp(camGoal.pos, 1 - Math.exp(-dt * 6));
     if (camera.position.distanceTo(camGoal.pos) < 0.002) camGoal = null;
   }
-  stepMotion(dt);
+  stepMotion(dt, talkOpen);
   // the face: the chosen expression or the look's own performance, with blinks, coarticulated speech visemes, and eyes holding camera
   if (face) {
     if (perfLook && perfLook !== state.faceLook) { perfLook = ''; face.play(null); }
@@ -989,7 +1000,8 @@ const faceTools = new FaceTools({
   },
   onProjectedHead: (res) => {
     state.projectedHead = res.headSkin;
-    // Projected face photo carries the character's real eyebrows — turn off 3D geometric brow bars so they don't double up
+    // Tightly-packed 1024² projected head texture now carries crisp native photographic eyebrows at full alpha;
+    // keep 3D brow cards off on projected heads so they never double-up (all non-projected rigs still use 3D brows!)
     state.outfit.brows = 'none';
     if (res.skinHex) state.skin = res.skinHex;
     if (res.irisHex) state.iris = res.irisHex;
@@ -1114,6 +1126,11 @@ const holisticTabs = new HolisticTabsController({
     const savedTgt = controls.target.clone();
     const savedFov = camera.fov;
     const savedBg = scene.background;
+    const savedEnvInt = scene.environmentIntensity;
+    const savedExp = renderer.toneMappingExposure;
+    const savedKey = { col: key.color.clone(), int: key.intensity, pos: key.position.clone() };
+    const savedRimL = { col: rimL.color.clone(), int: rimL.intensity, pos: rimL.position.clone() };
+    const savedRimR = { col: rimR.color.clone(), int: rimR.intensity, pos: rimR.position.clone() };
     const savedExpr = face ? { ...face.expression } : {};
     const hidden: THREE.Object3D[] = [];
     scene.children.forEach((o) => {
@@ -1122,7 +1139,14 @@ const holisticTabs = new HolisticTabsController({
         hidden.push(o);
       }
     });
+    // Calibrated flat neutral studio lighting during Capture accuracy verification so Lab Color & SSIM compare
+    // apples-to-apples against neutral studio turnaround sheets (without moody purple/pink turntable rims!).
     scene.background = new THREE.Color(0x7c7c7c);
+    scene.environmentIntensity = 0.78;
+    renderer.toneMappingExposure = 1.04;
+    key.color.setHex(0xffffff); key.intensity = 1.35;
+    rimL.color.setHex(0xffffff); rimL.intensity = 0.62;
+    rimR.color.setHex(0xffffff); rimR.intensity = 0.48;
     camera.clearViewOffset();
     const hHead = headHeight();
     const camAngles: Partial<Record<SheetViewRole, { yaw: number; head: boolean; expr?: string }>> = {
@@ -1153,7 +1177,12 @@ const holisticTabs = new HolisticTabsController({
         const dist = spec.head ? 1.24 : 8.2;
         const ty = spec.head ? hHead - 0.05 : 0.9;
         controls.target.set(0, ty, 0);
-        camera.position.set(Math.sin(spec.yaw) * dist, ty, Math.cos(spec.yaw) * dist);
+        const cx = Math.sin(spec.yaw) * dist, cz = Math.cos(spec.yaw) * dist;
+        camera.position.set(cx, ty, cz);
+        // Align neutral key & fill softboxes to the active turnaround angle so back/profile views are evenly lit
+        key.position.set(Math.sin(spec.yaw + 0.35) * 3.2, 2.8, Math.cos(spec.yaw + 0.35) * 3.2);
+        rimL.position.set(Math.sin(spec.yaw - 0.65) * 3.0, 1.9, Math.cos(spec.yaw - 0.65) * 3.0);
+        rimR.position.set(Math.sin(spec.yaw + Math.PI) * 2.8, 2.1, Math.cos(spec.yaw + Math.PI) * 2.8);
         controls.update();
         renderer.render(scene, camera);
         const src = renderer.domElement;
@@ -1177,6 +1206,11 @@ const holisticTabs = new HolisticTabsController({
       }
       if (poser && motion === 'still') { poser.begin(); poser.relaxArms(1.18, 0.14); }
       scene.background = savedBg;
+      scene.environmentIntensity = savedEnvInt;
+      renderer.toneMappingExposure = savedExp;
+      key.color.copy(savedKey.col); key.intensity = savedKey.int; key.position.copy(savedKey.pos);
+      rimL.color.copy(savedRimL.col); rimL.intensity = savedRimL.int; rimL.position.copy(savedRimL.pos);
+      rimR.color.copy(savedRimR.col); rimR.intensity = savedRimR.int; rimR.position.copy(savedRimR.pos);
       hidden.forEach((o) => { o.visible = true; });
       camera.fov = savedFov;
       camera.position.copy(savedPos);

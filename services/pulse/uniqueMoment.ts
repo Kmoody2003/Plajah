@@ -188,8 +188,8 @@ const FORM_ROLES: Record<MomentFormId, MomentRole[]> = {
 };
 
 const FORM_WEIGHT: Record<MomentFormId, number> = {
-  'solo-story': 1, 'call-response': 1, 'hook-echo': 1, phase: 0.8, hemiola: 0.8,
-  'air-pocket': 0.8, chorale: 0.6, 'glitch-edit': 0.7, 'bass-lead': 0.7, 'key-lift': 0.7,
+  'solo-story': 1, 'call-response': 3, 'hook-echo': 3, phase: 0.35, hemiola: 0.35,
+  'air-pocket': 0.8, chorale: 0.6, 'glitch-edit': 0.7, 'bass-lead': 0.7, 'key-lift': 0.15,
 };
 
 /** A whole last drop wants a moment with energy; the quiet ideas belong in a breakdown. */
@@ -293,13 +293,16 @@ export function planUniqueMoment(opts: {
   let form = pool[pool.length - 1];
   for (const f of pool) { x -= FORM_WEIGHT[f]; if (x <= 0) { form = f; break; } }
 
-  const keyLift = form === 'key-lift' ? [2, 2, 1, 5][Math.floor(r() * 4)] : 0;
+  const keyLift = form === 'key-lift' ? [2, 2, 1, 1][Math.floor(r() * 4)] : 0;
   const major = /major|ionian|lydian|mixolydian/.test(opts.scaleId ?? '');
   const stretch = form === 'air-pocket' || form === 'chorale' ? 2 : 1;
-  const progression = momentProgression((opts.keyPc + keyLift) % 12, major, momentSeed, stretch, opts.baseProgression);
+  // Let the signature return over familiar changes. Save reharmonization for a real contrast.
+  const progression = form === 'hook-echo' || form === 'call-response' || shape === 'chorus' && !keyLift
+    ? opts.baseProgression
+    : momentProgression((opts.keyPc + keyLift) % 12, major, momentSeed, stretch, opts.baseProgression);
 
   const inUse = Object.values(opts.style.seats).map((s) => s.preset);
-  const voice = castMomentVoice({ roles: FORM_ROLES[form], band, recent: opts.recent?.voices ?? [], rnd: r, inUse });
+  const voice = castMomentVoice({ roles: FORM_ROLES[form], genre: opts.style.id, band, recent: opts.recent?.voices ?? [], rnd: r, inUse });
   const copy = PULSE_UNIQUE_COPY[momentSeed % PULSE_UNIQUE_COPY.length];
 
   return {
@@ -323,7 +326,10 @@ export function planUniqueMoment(opts: {
 /** The song's hook as heard before the moment: the busiest 8 bars of lead in the 16 before it. */
 export function hookBefore(notes: readonly PulseNoteEvent[], beforeBeat: number): HookNote[] {
   const lead = notes.filter((n) => n.seat === 'lead' && n.beat < beforeBeat && n.beat >= beforeBeat - 64);
-  if (!lead.length) return [];
+  if (!lead.length) {
+    const last = notes.reduce((end, n) => n.seat === 'lead' && n.beat < beforeBeat ? Math.max(end, n.beat) : end, -1);
+    return last < 0 ? [] : hookBefore(notes, (Math.floor(last / 4) + 1) * 4);
+  }
   let best = beforeBeat - 32, bestN = -1;
   for (let w = beforeBeat - 64; w <= beforeBeat - 32; w += 16) {
     const n = lead.filter((x) => x.beat >= w && x.beat < w + 32).length;

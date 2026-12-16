@@ -1,5 +1,12 @@
 {
  "lines": [
+  "c-hold-boat",
+  "c-voy1-fish",
+  "c-voy2-humor",
+  "c-voy3-tea",
+  "c-voy4-fate",
+  "c-voy4-past1",
+  "c-voy4-past2",
   "h-beach",
   "h-bridge",
   "h-clear",
@@ -45,10 +52,20 @@
   "n-road",
   "n-seal",
   "n-temple",
-  "n-wall"
+  "n-wall",
+  "r-hull-charge",
+  "r-hull-clear",
+  "r-hull-mid",
+  "r-voy1-love",
+  "r-voy1-tease",
+  "r-voy2-thrill",
+  "r-voy3-honor",
+  "r-voy4-quiet"
  ],
  "voices": {
   "Narrator": "Chihiro Fujimoto (ElevenLabs v4 via Magnific)",
-  "Haru": "Kenji Nakagawa (ElevenLabs v4 via Magnific)"
+  "Haru": "Kenji Nakagawa (ElevenLabs v4 via Magnific)",
+  "Roland": "Original voice, Chatterbox (local, MIT) seeded from Kokoro bm_george",
+  "Chen": "Original voice, Chatterbox (local, MIT) seeded from Kokoro am_onyx"
  }
 }

@@ -6,9 +6,10 @@
 // AriaVibeDirector run its instant deterministic procedural engine) in regular browsers or on error.
 
 import type { VibeLlmAdapter, VibeToolCall } from './ariaVibeDirector';
-import { PATH_KINDS, PATH_SURFACES, WEATHER_KINDS, type Vec3 } from './schema';
+import { createModeBehavior } from './behaviorSandbox';
+import { BEHAVIOR_MODES, PATH_KINDS, PATH_SURFACES, WEATHER_KINDS, type Vec3 } from './schema';
 
-const VALID_TOOLS = new Set(['set_physics', 'set_look', 'add_rule', 'produce_asset', 'draw_path']);
+const VALID_TOOLS = new Set(['set_physics', 'set_look', 'add_rule', 'put_behavior', 'remove_behavior', 'produce_asset', 'draw_path']);
 
 const SYSTEM_PROMPT = [
   'You are Aria, Plajah Game Studio Vibe Director for player-created multiplayer arenas.',
@@ -18,6 +19,7 @@ const SYSTEM_PROMPT = [
   '3) {"tool":"produce_asset","prompt":"Fable stone tower","pos":[0,0,-8]}',
   '4) {"tool":"draw_path","kind":"track","points":[[20,0,0],[0,0,20],[-20,0,0],[0,0,-20]],"closed":true,"width":10,"surface":"asphalt"}',
   '5) {"tool":"add_rule","rule":{"id":"r1","enabled":true,"when":{"event":"levelStart"},"if":[],"do":[{"action":"spawnWave","count":5,"who":"raider"}]}}',
+  '6) {"tool":"put_behavior","mode":"king-of-the-hill"|"floor-is-lava"|"tag"|"jump-pad-chaos"|"coin-rush","targetScore":50,"radius":6}',
 ].join('\n');
 
 const isVec3 = (v: unknown): v is Vec3 =>
@@ -93,6 +95,30 @@ export function parseVibeToolCallsJson(raw: string): VibeToolCall[] {
               do: rec.rule.do,
             },
           });
+        }
+        break;
+      case 'put_behavior': {
+        const mode = rec.behavior?.mode ?? rec.mode;
+        if (BEHAVIOR_MODES.includes(mode) && mode !== 'custom-pipeline') {
+          const targetScore = typeof (rec.behavior?.params?.targetScore ?? rec.targetScore) === 'number'
+            ? Number(rec.behavior?.params?.targetScore ?? rec.targetScore)
+            : undefined;
+          const radius = typeof (rec.behavior?.params?.radius ?? rec.radius) === 'number'
+            ? Number(rec.behavior?.params?.radius ?? rec.radius)
+            : undefined;
+          const center = isVec3(rec.behavior?.params?.center ?? rec.center)
+            ? (rec.behavior?.params?.center ?? rec.center)
+            : undefined;
+          out.push({
+            tool: 'put_behavior',
+            behavior: createModeBehavior(mode, { center, targetScore, radius }),
+          });
+        }
+        break;
+      }
+      case 'remove_behavior':
+        if (typeof rec.behaviorId === 'string' && rec.behaviorId.trim()) {
+          out.push({ tool: 'remove_behavior', behaviorId: rec.behaviorId.trim().slice(0, 64) });
         }
         break;
     }

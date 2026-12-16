@@ -199,3 +199,11 @@ export class FrameProfiler {
     }
   }
 }
+
+// Bound one exceptional frame (shader compilation or streaming) to twice the
+// remaining mean. Repeated misses still count. Raw profiler samples stay intact.
+export function governorFrameMs(total: number, count: number, peak: number): number {
+  if (count < 2) return count ? total : 0;
+  const rest = total - peak;
+  return (rest + Math.min(peak, 2 * rest / (count - 1))) / count;
+}

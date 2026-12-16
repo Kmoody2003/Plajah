@@ -199,6 +199,7 @@
     "tex-shared-05-white-marble",
     "tex-shared-06-granite",
     "tex-shared-07-glass-curtain-blue",
+    "tex-shared-07-glass-curtain-neutral",
     "tex-shared-08-glass-curtain-cerulean",
     "tex-shared-09-glass-curtain-bronze",
     "tex-shared-10-terracotta",
@@ -216,6 +217,7 @@
     "tex-shared-22-asphalt-shingle",
     "tex-shared-23-slate-roof",
     "tex-shared-24-stone-rubble",
+    "tex-shared-25-storefront-brick",
     "tex-hero-01-ironport-towers",
     "tex-hero-02-harborfront-expo",
     "tex-hero-03-founders-plaza",
@@ -260,6 +262,6 @@
     "modelsWithBakedAo": 186,
     "badModels": 0,
     "totalTriangles": 700099,
-    "textureSetCount": 60
+    "textureSetCount": 62
   }
 }

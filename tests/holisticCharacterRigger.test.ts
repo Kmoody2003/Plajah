@@ -92,7 +92,7 @@ import {
   resolveGroomMode,
 } from '../playkit/avatar/wardrobe/hairEngine';
 import { argillaHandles } from '../playkit/avatar/wardrobe/argillaHair';
-import { HAIR_STYLES } from '../playkit/avatar/wardrobe/hair';
+import { BROW_STYLES, HAIR_STYLES } from '../playkit/avatar/wardrobe/hair';
 import { driveSpeechVisemes, rigPose } from '../playkit/head/faceRig';
 import { ContractPoser, computeBodyPosture, fitSeatTargets } from '../playkit/avatar/avatarPoser';
 import { BODY_PRESETS, BODY_PRESET_BY_ID } from '../playkit/avatar/presets';
@@ -1496,4 +1496,74 @@ test('ContractPoser smooth pose cross-fade blending, foot grounding, and cockpit
   assert.ok(sPetite.pelvis.z > baseSeat.pelvis.z && sTall.pelvis.z < baseSeat.pelvis.z, 'seat rail slides forward for petite and back for tall');
   assert.ok(sTall.pelvis.y < baseSeat.pelvis.y, 'tall driver pelvis drops to clear cabin roof');
   assert.ok(sHeavy.footL.x > sPetite.footL.x + 0.015, 'heavyweight archetype widens pedal/knee stance automatically');
+});
+
+test('Feathered hairline wisps, soft sculpted 3D brows, and layered upper-body speech gestures preserve lower-body locomotion', () => {
+  // 1. Soft sculpted 3D brow style exists for photo-projected heads
+  const softBrow = BROW_STYLES.find((b) => b.id === 'soft');
+  assert.ok(softBrow && softBrow.thick > 0 && (softBrow.opacity ?? 1) < 0.85, 'soft sculpted 3D brow preset present with subtle opacity');
+
+  // 2. Half-up hair generates feathered forehead baby-hair transition wisps + outer silhouette flyaways
+  const fakeMap = {
+    head: {
+      centre: new THREE.Vector3(0, 1.65, 0),
+      crown: 1.77,
+      chinY: 1.51,
+      mouthY: 1.56,
+      radius: 0.095,
+      eyeL: new THREE.Vector3(0.032, 1.64, 0.082),
+      eyeR: new THREE.Vector3(-0.032, 1.64, 0.082),
+    },
+  } as any;
+  const snap = (p: [number, number, number], lift: number) => {
+    const dx = p[0], dy = p[1] - 1.65, dz = p[2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const nx = dx / l, ny = dy / l, nz = dz / l;
+    const r = 0.095 + lift;
+    return { p: [nx * r, 1.65 + ny * r, nz * r] as [number, number, number], n: [nx, ny, nz] as [number, number, number] };
+  };
+  const fakeScalp = { centre: [0, 1.65, 0] as [number, number, number], radii: [0.09, 0.11, 0.10] as [number, number, number], crown: 1.77, brow: 1.66 };
+  const halfUp = HAIR_STYLES.find((h) => h.id === 'halfUpWaves')!;
+  const groom = generateAaaHairGuides(fakeMap, halfUp, '#281d18', fakeScalp, snap);
+  assert.ok(groom.softGuides.length >= 60, `generates abundant feathered forehead/temple wisps + flyaways (got ${groom.softGuides.length})`);
+
+  // 3. Layered upper-body speech gestures animate arms/chest/head while keeping lower-body walk legs 100% untouched!
+  const root = new THREE.Group();
+  const makeBone = (name: string, parent: THREE.Object3D, y: number, x = 0) => {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.set(x, y, 0);
+    parent.add(b);
+    return b;
+  };
+  const hips = makeBone('hips', root, 0.92);
+  const spine = makeBone('spine', hips, 0.14);
+  const chest = makeBone('chest', spine, 0.16);
+  const upperChest = makeBone('upperChest', chest, 0.14);
+  const neck = makeBone('neck', upperChest, 0.12);
+  makeBone('head', neck, 0.10);
+  for (const [side, sx] of [['left', 1], ['right', -1]] as const) {
+    const sh = makeBone(`${side}Shoulder`, upperChest, 0.06, sx * 0.08);
+    const ua = makeBone(`${side}UpperArm`, sh, 0, sx * 0.10);
+    const la = makeBone(`${side}LowerArm`, ua, 0, sx * 0.26);
+    const hd = makeBone(`${side}Hand`, la, 0, sx * 0.24);
+    makeBone(`${side}MiddleProximal`, hd, 0, sx * 0.08);
+    const ul = makeBone(`${side}UpperLeg`, hips, -0.04, sx * 0.10);
+    const ll = makeBone(`${side}LowerLeg`, ul, -0.42, 0);
+    makeBone(`${side}Foot`, ll, -0.40, 0);
+  }
+  root.updateMatrixWorld(true);
+
+  const poser = new ContractPoser(root);
+  poser.walk({ phase: 0.9, amp: 0.55, run: false, air: 0, speed: 1.6, t: 1.2 });
+  const legBefore = poser.bones.get('leftUpperLeg')!.quaternion.clone();
+  const armBefore = poser.bones.get('leftUpperArm')!.quaternion.clone();
+
+  poser.blendUpperBody(0.85, () => {
+    poser.speechGesture({ t: 1.2, level: 0.85, talk: 1.0, side: 'left', intensity: 1.0 });
+  });
+  const legAfter = poser.bones.get('leftUpperLeg')!.quaternion.clone();
+  const armAfter = poser.bones.get('leftUpperArm')!.quaternion.clone();
+  assert.ok(legBefore.angleTo(legAfter) < 1e-6, 'upper-body gesture layer leaves lower-body walking leg pose untouched');
+  assert.ok(armBefore.angleTo(armAfter) > 0.25, 'speechGesture raises & articulates left arm on vocal emphasis');
 });

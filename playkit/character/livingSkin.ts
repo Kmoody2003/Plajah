@@ -283,7 +283,7 @@ export function livingSkinMaterial(source: THREE.Material, faceMm: [number, numb
     const lids: N = exp(g2(ax.sub(1.0), 0.5).add(g2(y.sub(0.06), 0.13)).negate());
     const beard: N = smoothstep(-0.75, -1.15, y).mul(on).mul(float(1).sub(lips));
     const pores: N = clamp(float(0.45).add(nose.mul(0.55)).add(cheek.mul(0.4)).sub(brow.mul(0.15)).sub(lips.mul(1.2)).sub(lids.mul(1.0)), 0.0, 1.0);
-    let rough: N = float(0.5).sub(nose.mul(0.13)).sub(brow.mul(0.1)).sub(lips.mul(0.16)).add(beard.mul(0.1));
+    let rough: N = float(0.5).sub(nose.mul(0.13)).sub(brow.mul(0.1)).sub(lips.mul(0.18)).sub(lids.mul(0.07)).add(beard.mul(0.08));
     rough = mix(float(0.5), rough, on);
     return vec2(mix(float(0.45), pores, on), rough);
   })().toVar();

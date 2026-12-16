@@ -230,6 +230,7 @@ export function planSongHarmony(opts: {
 // chord map so every bar under a sung section plays exactly the chart she was sung over.
 
 export interface VocalSongInput {
+  vocalist?: { id: string; name: string; voice: string; songId: string };
   /** Chart per stem section, one Roman token per bar ("i7 | i7 | iv7 | ..."). */
   charts: Record<'verse' | 'chorus' | 'bridge', string>;
   /** Where each section sits in the stem (seconds) and how many bars it lasts. */

@@ -12,7 +12,7 @@ const T = Number(process.argv[3] ?? 0.6);
 const query = process.argv[4] ?? 'hour=19.4&sky=cloudy&season=spring&q=high';
 const origin = process.env.EC3D_ORIGIN ?? 'http://127.0.0.1:4340';
 fs.mkdirSync(out, { recursive: true });
-const NAMES = ['castle', 'letter', 'hawk', 'coast', 'ships', 'boat'];
+const NAMES = ['peace', 'seam', 'harbour', 'seal', 'castle', 'letter', 'hawk', 'coast', 'ships', 'boat'];   // the prologue's four beats, then Sayo's six
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=d3d11', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });

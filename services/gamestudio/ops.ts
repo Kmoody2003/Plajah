@@ -4,7 +4,7 @@
 //
 // applyOp is pure: it returns a new project and the op that undoes it. Nothing here touches the DOM.
 
-import type { GameLevel, GameProject, Instance, LevelPath, LevelPhysics, Look, Marker, MarkerKind, PathKind, Rule, Zone } from './schema';
+import type { GameLevel, GameProject, Instance, LevelPath, LevelPhysics, Look, Marker, MarkerKind, PathKind, Rule, ScriptBehavior, Zone } from './schema';
 import type { GameStory } from './story/schema';
 import { prefabById } from './prefabs';
 import { ruleSentence } from './rules';
@@ -33,6 +33,8 @@ export type Op =
   | { op: 'removeInstance'; levelId: string; instanceId: string }
   | { op: 'putRule'; levelId: string; rule: Rule }
   | { op: 'removeRule'; levelId: string; ruleId: string }
+  | { op: 'putBehavior'; levelId: string; behavior: ScriptBehavior }
+  | { op: 'removeBehavior'; levelId: string; behaviorId: string }
   /** Attach, edit or clear the project's story breakdown. */
   | { op: 'setStory'; story: GameStory | null; label?: string }
   /** Several ops undone as one step ("Aria laid out the arena"). */
@@ -218,6 +220,30 @@ export function applyOp(p: GameProject, o: Op): Applied {
       if (!r) throw new OpError(`No rule "${o.ruleId}".`);
       return { project: withLevel(p, o.levelId, x => ({ ...x, rules: x.rules.filter(y => y.id !== o.ruleId) })), inverse: { op: 'putRule', levelId: o.levelId, rule: r } };
     }
+    case 'putBehavior': {
+      const [l] = levelOf(p, o.levelId);
+      const [behaviors, prev] = put(l.behaviors ?? [], o.behavior);
+      return {
+        project: withLevel(p, o.levelId, x => ({ ...x, behaviors })),
+        inverse: prev
+          ? { op: 'putBehavior', levelId: o.levelId, behavior: prev }
+          : { op: 'removeBehavior', levelId: o.levelId, behaviorId: o.behavior.id },
+      };
+    }
+    case 'removeBehavior': {
+      const [l] = levelOf(p, o.levelId);
+      const b = (l.behaviors ?? []).find(x => x.id === o.behaviorId);
+      if (!b) throw new OpError(`No behavior "${o.behaviorId}".`);
+      return {
+        project: withLevel(p, o.levelId, x => {
+          const next = (x.behaviors ?? []).filter(y => y.id !== o.behaviorId);
+          const out = { ...x };
+          if (next.length) out.behaviors = next; else delete out.behaviors;
+          return out;
+        }),
+        inverse: { op: 'putBehavior', levelId: o.levelId, behavior: b },
+      };
+    }
     case 'setStory': {
       const project = { ...p };
       if (o.story) project.story = o.story; else delete project.story;
@@ -309,6 +335,14 @@ export function describeOp(p: GameProject, o: Op): string {
     case 'removeInstance': { const n = lv?.instances.find(x => x.id === o.instanceId); return `Removed ${n ? prefabName(n.prefab) : o.instanceId}${where}`; }
     case 'putRule': return `Rule${where}: ${ruleSentence(o.rule)}`;
     case 'removeRule': return `Removed rule ${o.ruleId}${where}`;
+    case 'putBehavior': {
+      const had = (lv?.behaviors ?? []).some(b => b.id === o.behavior.id);
+      return `${had ? 'Updated' : 'Added'} mode "${o.behavior.name}"${where}`;
+    }
+    case 'removeBehavior': {
+      const b = (lv?.behaviors ?? []).find(x => x.id === o.behaviorId);
+      return `Removed mode "${b?.name ?? o.behaviorId}"${where}`;
+    }
     case 'setStory': return o.label ?? (o.story ? (p.story ? `Edited the story "${o.story.title}"` : `Attached the story "${o.story.title}"`) : 'Removed the story');
     case 'batch': return o.label;
   }

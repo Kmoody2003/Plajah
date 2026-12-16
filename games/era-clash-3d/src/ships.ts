@@ -129,7 +129,7 @@ function makeShared() {
   });
   mat.wrapS = mat.wrapT = THREE.RepeatWrapping;
   const lantern = new THREE.MeshStandardNodeMaterial({ color: 0xd8c39a, roughness: 0.8, emissive: new THREE.Color(0xff9a48), emissiveIntensity: 2.2 });
-  const rope = new THREE.MeshStandardNodeMaterial({ color: 0x8a7552, roughness: 1 });
+  const rope = sheetMaterial('hemp_rope', [6, 1]);
   const iron = new THREE.MeshStandardNodeMaterial({ color: 0x2a2624, roughness: 0.55, metalness: 0.6 });
   const straw = new THREE.MeshStandardNodeMaterial({ color: 0xb59a5e, roughness: 1 });
   const net = new THREE.MeshStandardNodeMaterial({ color: 0x4d4636, roughness: 1 });
@@ -343,8 +343,8 @@ export class Ship {
     for (const sd of [-1, 1]) add(new THREE.CylinderGeometry(0.03, 0.03, 15.8, 4), S.rope, sd * 3.4, my + 7.8, mz - 2.0, { rz: sd * 0.21, rx: 0.12 });
     {
       const sail = new THREE.Group();
-      const sm = new THREE.MeshStandardNodeMaterial({ map: S.mat.clone(), roughness: 1, side: THREE.DoubleSide, alphaTest: 0.5, transparent: false });
-      (sm.map as THREE.Texture).repeat.set(2, 2); (sm.map as THREE.Texture).needsUpdate = true;
+      const sm = sheetMaterial('junk_sail', [2, 2]);   // woven straw-mat sheet, replaces the 128px canvas
+      sm.side = THREE.DoubleSide; sm.alphaTest = 0.5;
       const reef = this.sailReefU, burn = this.sailBurnU;
       const p: N = positionLocal, u: N = uv();
       // bellies forward under the wind; reefed (hauled up to the yard) when she heaves to

@@ -9,11 +9,11 @@ import { hangingCloth, awningRipple } from './core/wind';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { collide } from './core/collision';
 import { rng } from './core/kit';
-import { pbr, uvMaterial } from './core/materials';
+import { pbr, sheetMaterial } from './core/materials';
 import { attribute, texture, uv, vec3, mix, normalMap } from 'three/tsl';
 import type { PropKind } from './props';
 
-export interface VillageMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; thatch: THREE.Material; tile: THREE.Material }
+export interface VillageMats { wood: THREE.Material; darkWood: THREE.Material; plaster: THREE.Material; thatch: THREE.Material; tile: THREE.Material; boardRoof: THREE.Material }
 export interface Avoid { x: number; z: number; r: number }
 export interface Village {
   /** Static, merged village (collision-tagged where solid). */
@@ -161,7 +161,7 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
   const props: Village['props'] = [];
   const smoke: THREE.Vector3[] = [];
   // ridge caps and onigawara: the kawara scan, darker (the ridge tiles are fired darker and stand proud)
-  const ridge = uvMaterial('grey_roof_tiles', [1.6, 1.6], { tint: 0x5c606a });
+  const ridge = sheetMaterial('kawara_roof', [1.6, 1.6], { tint: 0x767c84 });   // ridge caps/onigawara, darker fired tile
   const footprints: THREE.Box3[] = [];
   const blocked = (x: number, z: number, r: number) => avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r + r);
   const potMats = [CLAY.terracotta, CLAY.terracotta, CLAY.iron, CLAY.celadon, CLAY.ash];
@@ -174,15 +174,17 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
   const crateGeo = boxGeo(0.7, 0.62, 0.7).translate(0, 0.31, 0);
   const barrelGeo = (() => {
     const body = new THREE.CylinderGeometry(0.31, 0.31, 0.82, 14).translate(0, 0.41, 0).toNonIndexed();
+    { const buv = body.attributes.uv as THREE.BufferAttribute;   // grain vertical: staves, batten reads as a hoop line
+      for (let i = 0; i < buv.count; i++) buv.setXY(i, buv.getY(i), buv.getX(i)); }
     const bands = [0.12, 0.7].map((y) => new THREE.CylinderGeometry(0.325, 0.325, 0.06, 14, 1, true).translate(0, y, 0).toNonIndexed());
     const g = mergeGeometries([body, ...bands], true)!;
     return g;
   })();
   const addProp = (kind: PropKind, x: number, z: number, yaw = R() * Math.PI * 2, y?: number) => {
     let mesh: THREE.Mesh;
-    if (kind === 'table') mesh = new THREE.Mesh(tableGeo, mats.wood);
-    else if (kind === 'crate') mesh = new THREE.Mesh(crateGeo, mats.wood);
-    else if (kind === 'barrel') mesh = new THREE.Mesh(barrelGeo, [mats.darkWood, iron]);
+    if (kind === 'table') mesh = new THREE.Mesh(tableGeo, crateWood);
+    else if (kind === 'crate') mesh = new THREE.Mesh(crateGeo, crateWood);
+    else if (kind === 'barrel') mesh = new THREE.Mesh(barrelGeo, [crateWood, iron]);
     else mesh = new THREE.Mesh(POT_GEO[kind as 'pot' | 'jar'], potMats[(R() * potMats.length) | 0]);
     mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.position.set(x, y ?? heightAt(x, z), z); mesh.rotation.y = yaw;
@@ -221,6 +223,12 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
   const feltRed = new THREE.MeshStandardNodeMaterial({ color: 0x9a2418, roughness: 1 });
   const bucket = new THREE.CylinderGeometry(0.17, 0.14, 0.26, 10);
   const interior = new THREE.MeshStandardNodeMaterial({ color: 0x24170e, emissive: 0x6a3a14, emissiveIntensity: 0.55, roughness: 1 });
+  // prop-scale crate/barrel/table wood (tile = 0.8 m; boxGeo UVs are 1 unit/m, so repeat 1.25)
+  const crateWood = sheetMaterial('crate_barrel_wood', [1.25, 1.25]);
+  // shoji for the mushiko window: true panel scale (0.9 x 1.8 m) cropped to the wide, low opening;
+  // a warm emissive so it glows with the interiors at dusk (see glow list below)
+  const shoji = sheetMaterial('shoji_lattice', [2, 0.34]);
+  shoji.emissive = new THREE.Color(0x6a3a14); shoji.emissiveIntensity = 0.35;
   const canvasMat = (w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, rough = 0.9) => {
     const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
@@ -310,8 +318,7 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
         put(plane(w * 0.5, 1.1), interior, F, { y: 3.85, z: uf + 0.012 }, false);
       } else {
         const ww = Math.min(2.2, w * 0.45);
-        put(plane(ww, 0.62), interior, F, { y: 3.95, z: uf + 0.012 }, false);
-        for (let sx = -ww / 2 + 0.06; sx <= ww / 2; sx += 0.16) put(boxGeo(0.07, 0.66, 0.07), mats.plaster, F, { x: sx, y: 3.95, z: uf + 0.05 }, false);
+        put(plane(ww, 0.62), burnt ? interior : shoji, F, { y: 3.95, z: uf + 0.012 }, false);
       }
       // udatsu: a plastered firewall wing at each end of the upper storey, under its own little tiled roof
       if (R() < 0.35) for (const ex of [-1, 1]) {
@@ -326,15 +333,18 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
     const roofH = two ? 1.5 : 1.9, roofed = !burnt || R() < 0.5;
     const rz = two ? -0.3 : 0, rd = two ? d - 0.8 : d, OVER = 0.9;
     if (roofed) {
-      put(gableGeo(w, rd, roofH, OVER), burnt ? char : (R() < 0.92 ? mats.tile : mats.thatch), F, { y: top, z: rz });
+      // era roof mix: most machiya itabuki board, kawara tile for the richer houses, a little thatch
+      const rr = R(), roofMat = burnt ? char : rr < 0.62 ? mats.boardRoof : rr < 0.92 ? mats.tile : mats.thatch;
+      put(gableGeo(w, rd, roofH, OVER), roofMat, F, { y: top, z: rz });
       // deep eaves: fascia board and rafter ends along the street side
       put(boxGeo(w + OVER * 2 + 0.1, 0.17, 0.08), D, F, { y: top - 0.04, z: rz + rd / 2 + OVER }, false);
       for (let rx = -w / 2 - OVER + 0.2; rx <= w / 2 + OVER - 0.2; rx += 0.45) put(boxGeo(0.09, 0.09, OVER + 0.2), D, F, { x: rx, y: top - 0.1, z: rz + rd / 2 + OVER / 2 }, false);
-      // nokigawara: round tile ends all along the street eave
-      if (!burnt) for (let tx = -w / 2 - OVER + 0.12; tx <= w / 2 + OVER - 0.1; tx += 0.27) put(tileEnd, ridge, F, { x: tx, y: top - 0.02, z: rz + rd / 2 + OVER + 0.04 }, false);
-      // kawara ridge: a heavy cap along the ridge and an onigawara block at each end
-      put(boxGeo(w + OVER * 2 + 0.05, 0.34, 0.46), ridge, F, { y: top + roofH + 0.08, z: rz });
-      for (const ex of [-1, 1]) put(boxGeo(0.34, 0.66, 0.52), ridge, F, { x: ex * (w / 2 + OVER), y: top + roofH + 0.24, z: rz }, false);
+      // nokigawara: round tile ends all along the street eave (tile roofs only)
+      if (!burnt && roofMat === mats.tile) for (let tx = -w / 2 - OVER + 0.12; tx <= w / 2 + OVER - 0.1; tx += 0.27) put(tileEnd, ridge, F, { x: tx, y: top - 0.02, z: rz + rd / 2 + OVER + 0.04 }, false);
+      // ridge cap: kawara cap + onigawara on tile roofs, a plain dark timber cap on board/thatch
+      const ridgeMat = roofMat === mats.tile ? ridge : D;
+      put(boxGeo(w + OVER * 2 + 0.05, 0.34, 0.46), ridgeMat, F, { y: top + roofH + 0.08, z: rz });
+      for (const ex of [-1, 1]) put(boxGeo(0.34, 0.66, 0.52), ridgeMat, F, { x: ex * (w / 2 + OVER), y: top + roofH + 0.24, z: rz }, false);
       if (!burnt && R() < 0.38) smoke.push(new THREE.Vector3(-w * 0.25 + R() * w * 0.5, top + roofH + 0.3, rz).applyMatrix4(F));
     }
     else for (let k = 0; k < 4; k++) put(boxGeo(0.18, 0.18, d + 0.6), char, F, { x: -w / 2 + 0.5 + k * (w - 1) / 3, y: top + 0.6, rx: 0.1 * (k - 1.5) }, false);   // roof burnt off: charred rafters
@@ -523,6 +533,6 @@ export function buildVillage(o: { heightAt: (x: number, z: number) => number; ro
     const x = PZ && Math.abs(z - PZ.z) < PZ.r ? PZ.x + 3.4 : roadX(z) + (i % 2 ? 2.2 : -2.2);
     return new THREE.Vector3(x, heightAt(x, z), z);
   });
-  const glow = [lanternRed, lanternWhite, interior].map((mat) => ({ mat, base: mat.emissiveIntensity }));
+  const glow = [lanternRed, lanternWhite, interior, shoji].map((mat) => ({ mat, base: mat.emissiveIntensity }));
   return { group, props, huddles, footprints, smoke, addProp, glow };
 }

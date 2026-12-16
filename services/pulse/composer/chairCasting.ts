@@ -41,7 +41,7 @@ const PAD_POOLS: Array<[RegExp, string[]]> = [
 const LEAD_MODULAR_POOLS: Array<[RegExp, string[]]> = [
   [/^(melodic-techno|trance|vyra-melodic|psytrance)$/, ['edm-trance-pluck', 'psy-acid-sunrise', 'psy-spiral-arp', 'edm-supersaw-anthem']],
   [/^(deep-house|dark-house|tech-house|chicago-acid|hard-techno|peak-techno|tribal-techno)$/, ['edm-acid-303', 'edm-detroit-chord', 'edm-deep-house-chord', 'edm-hoover']],
-  [/^(future-bass|anime-jpop|kpop|glitchcore|stutter-house|jersey-club)$/, ['edm-future-chords', 'edm-big-room', 'psy-mirror-lead', 'ens-fm-bells']],
+  [/^(future-bass|anime-jpop|kpop|glitchcore|stutter-house|jersey-club)$/, ['edm-future-chords', 'edm-big-room', 'psy-mirror-lead']],
   [/^(dubstep-wobble|riddim|neurofunk|uk-grime|booty-bass|footwork-ghettotech|apex-ritual)$/, ['hvy-industrial-scream', 'hvy-grunge-fuzz', 'hvy-numetal-wobble', 'ens-fold-lead']],
   [/^(neo-soul|trap-soul|boom-bap|funk-disco|jazz-club|organic-house|afro-house|amapiano|latin-house|sa-3step|uk-garage|reggaeton|afrobeats|french-house)$/, ['soul-dilla-keys', 'soul-smoky-square', 'soul-clav', 'soul-flute']],
 ];

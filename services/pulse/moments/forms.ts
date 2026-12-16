@@ -738,7 +738,7 @@ export function composeMomentForm(form: MomentFormId, ctx: MomentCtx): PulseNote
       const mode = (['augment', 'restate', 'invert'] as const)[ctx.seed % 3];
       return ctx.callback ? hookToSection(ctx, P, 'restate') : hookToSection(ctx, P, mode);
     }
-    case 'call-response': return ctx.callback ? writeSolo(ctx, P) : callResponse(ctx, P);
+    case 'call-response': return ctx.callback ? hookToSection(ctx, P, 'restate') : callResponse(ctx, P);
     case 'phase': return phase(ctx, P);
     case 'hemiola': return hemiola(ctx, P);
     case 'air-pocket': return airPocket(ctx, P);

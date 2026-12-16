@@ -55,34 +55,36 @@ function load(url: string): Promise<Loaded> {
 }
 
 let poreMap: THREE.CanvasTexture | null = null;
-/** tiled pores and fine creases as a normal map */
+/** Dual-frequency 1024² skin micro-pore & fine dermal grain normal map (WebGL + WebGPU parity) */
 function pores(): THREE.CanvasTexture {
   if (poreMap) return poreMap;
-  const N = 512, h = new Float32Array(N * N);
+  const N = 1024, h = new Float32Array(N * N);
   let s = 3; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
-  for (let i = 0; i < 2600; i++) {                    // pores: small round dips
-    const cx = rnd() * N, cy = rnd() * N, r = 0.8 + rnd() * 1.6, d = 0.6 + rnd() * 0.6;
+  // Primary dermal pores (~9000 subtle varied depressions)
+  for (let i = 0; i < 9000; i++) {
+    const cx = rnd() * N, cy = rnd() * N, r = 1.0 + rnd() * 2.2, d = 0.55 + rnd() * 0.65;
     for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++) for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
       const k = Math.hypot(x - cx, y - cy) / r; if (k >= 1) continue;
       h[((y + N) % N) * N + ((x + N) % N)] -= d * (1 - k * k);
     }
   }
-  for (let i = 0; i < 160; i++) {                     // fine creases: short wavering lines
-    let x = rnd() * N, y = rnd() * N; const a0 = rnd() * Math.PI, len = 20 + rnd() * 60;
-    for (let t = 0; t < len; t++) { const a = a0 + Math.sin(t * 0.15) * 0.3; x += Math.cos(a); y += Math.sin(a); h[((Math.round(y) % N + N) % N) * N + ((Math.round(x) % N + N) % N)] -= 0.5; }
+  // Fine micro-creases & Langer skin-tension striations
+  for (let i = 0; i < 420; i++) {
+    let x = rnd() * N, y = rnd() * N; const a0 = rnd() * Math.PI, len = 28 + rnd() * 88;
+    for (let t = 0; t < len; t++) { const a = a0 + Math.sin(t * 0.12) * 0.28; x += Math.cos(a); y += Math.sin(a); h[((Math.round(y) % N + N) % N) * N + ((Math.round(x) % N + N) % N)] -= 0.42; }
   }
-  for (let i = 0; i < N * N; i++) h[i] += (rnd() - 0.5) * 0.25;   // micro roughness
+  for (let i = 0; i < N * N; i++) h[i] += (rnd() - 0.5) * 0.22;   // subtle high-frequency dermal grain
   const c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d')!, img = g.createImageData(N, N);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const hx = h[y * N + ((x + 1) % N)] - h[y * N + ((x - 1 + N) % N)], hy = h[((y + 1) % N) * N + x] - h[((y - 1 + N) % N) * N + x];
-    const nx = -hx * 0.6, ny = -hy * 0.6, nz = 1, l = Math.hypot(nx, ny, nz);
+    const nx = -hx * 0.62, ny = -hy * 0.62, nz = 1, l = Math.hypot(nx, ny, nz);
     const i = (y * N + x) * 4;
     img.data[i] = Math.round((nx / l * 0.5 + 0.5) * 255); img.data[i + 1] = Math.round((ny / l * 0.5 + 0.5) * 255); img.data[i + 2] = Math.round((nz / l * 0.5 + 0.5) * 255); img.data[i + 3] = 255;
   }
   g.putImageData(img, 0, 0);
   poreMap = new THREE.CanvasTexture(c);
-  poreMap.wrapS = poreMap.wrapT = THREE.RepeatWrapping; poreMap.repeat.set(28, 28); poreMap.colorSpace = THREE.NoColorSpace;
+  poreMap.wrapS = poreMap.wrapT = THREE.RepeatWrapping; poreMap.repeat.set(22, 22); poreMap.colorSpace = THREE.NoColorSpace;
   return poreMap;
 }
 
@@ -378,7 +380,20 @@ else if (vTooth.z > 0.5) {
   tcol *= mix(1.0, 0.35, smoothstep(12.0, 42.0, ts));              // the arch runs back into the mouth's dark
   diffuseColor.rgb = tcol;
 }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-if (vTooth.z > 0.5) roughnessFactor = vTooth.z > 2.5 ? 0.34 : 0.2;`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (vTooth.z > 0.5) {
+  roughnessFactor = vTooth.z > 2.5 ? 0.34 : 0.2;
+} else {
+  // MetaHuman facial zone roughness (1:1 parity with WebGPU livingSkin.ts): oilier T-zone & nose, moist lips, matte cheeks
+  float ron = smoothstep(0.9, 1.0, vFace.z);
+  float rax = abs(vFace.x), ry = vFace.y;
+  float rNose = exp(-(pow(rax / 0.42, 2.0) + pow((ry + 0.45) / 0.50, 2.0)));
+  float rBrow = exp(-(pow(rax / 1.30, 2.0) + pow((ry - 0.80) / 0.45, 2.0)));
+  float rLips = exp(-(pow(rax / 0.62, 2.0) + pow((ry + 1.00) / 0.17, 2.0)));
+  float rLids = exp(-(pow((rax - 1.00) / 0.50, 2.0) + pow((ry - 0.06) / 0.13, 2.0)));
+  float rJaw  = smoothstep(-0.75, -1.15, ry) * (1.0 - rLips);
+  float zoneR = clamp(roughnessFactor - rNose * 0.13 - rBrow * 0.09 - rLips * 0.18 - rLids * 0.07 + rJaw * 0.06, 0.26, 0.72);
+  roughnessFactor = mix(roughnessFactor, zoneR, ron);
+}`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 if (wrDepth > 0.0) {                                                // the crease as a dent in the surface
   vec3 wsx = dFdx(-vViewPosition), wsy = dFdy(-vViewPosition);
   float wbx = dFdx(-wrDepth), wby = dFdy(-wrDepth);

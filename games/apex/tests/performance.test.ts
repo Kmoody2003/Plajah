@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { frameStats, gpuFamily, gpuPreference } from '../src/performance';
+import { governorFrameMs, frameStats, gpuFamily, gpuPreference } from '../src/performance';
 import { InstanceVisibility } from '../src/instanceVisibility';
 
 test('diagnostics distinguish software rendering and all requested GPU families', () => {
@@ -32,4 +32,11 @@ test('instance compaction preserves shadow-only casters and restores original tr
   batch.update([view, shadow]);
   assert.equal(batch.mesh.instanceMatrix.version, version);
   assert.equal(batch.mesh.geometry, geometry); assert.equal(batch.mesh.material, material);
+});
+
+test('one streaming stall retains 60 Hz quality, sustained misses still lower it', () => {
+  const target = 1000 / 60;
+  assert.ok(governorFrameMs(23 * target + 180, 24, 180) < target * 1.12);
+  assert.equal(governorFrameMs(24 * 25, 24, 25), 25);
+  assert.ok(governorFrameMs(20 * target + 4 * 34, 24, 34) > target * 1.12);
 });

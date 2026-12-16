@@ -125,6 +125,68 @@ export const DEFAULT_PHYSICS: Required<LevelPhysics> = {
   bounciness: 0,
 };
 
+export type BehaviorHook = 'onTick' | 'onSpawn' | 'onInteract' | 'onHit' | 'onChat';
+export const BEHAVIOR_HOOKS: BehaviorHook[] = ['onTick', 'onSpawn', 'onInteract', 'onHit', 'onChat'];
+
+/** Deterministic multiplayer-safe game mode kernels compiled by BehaviorSandbox (Wave 2). */
+export type BehaviorModeKind =
+  | 'king-of-the-hill'
+  | 'floor-is-lava'
+  | 'tag'
+  | 'jump-pad-chaos'
+  | 'coin-rush'
+  | 'custom-pipeline';
+export const BEHAVIOR_MODES: BehaviorModeKind[] = [
+  'king-of-the-hill',
+  'floor-is-lava',
+  'tag',
+  'jump-pad-chaos',
+  'coin-rush',
+  'custom-pipeline',
+];
+
+/** Safe declarative trigger/action step for custom-pipeline behaviors (zero eval, deterministic). */
+export interface BehaviorStep {
+  id: string;
+  trigger: 'onStart' | 'everySeconds' | 'onPlayerNear' | 'onPlayerBelowY' | 'onScoreReached';
+  /** Trigger params (intervalSec, center, radius, y, score). */
+  intervalSec?: number;
+  center?: Vec3;
+  radius?: number;
+  y?: number;
+  score?: number;
+  action: 'awardScore' | 'setPhysics' | 'setLook' | 'spawnPrefab' | 'applyImpulse' | 'toast' | 'declareWinner';
+  /** Action params. */
+  points?: number;
+  prefab?: string;
+  pos?: Vec3;
+  impulse?: Vec3;
+  physics?: LevelPhysics;
+  look?: Look;
+  message?: string;
+}
+
+/**
+ * Constrained multiplayer-safe Vibe behavior (Wave 2).
+ * Runs inside `BehaviorSandbox` with hard CPU budget (<= 2 ms/tick), entity pool cap (128),
+ * deterministic seeded PRNG, and zero DOM/network/eval access.
+ */
+export interface ScriptBehavior {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** Prompt / human summary describing what this behavior does. */
+  summary: string;
+  /** Built-in deterministic multiplayer mode kernel or 'custom-pipeline'. */
+  mode: BehaviorModeKind;
+  /** Optional readable pseudocode/source audited by BehaviorSandbox (never eval'd directly). */
+  code: string;
+  hooks: BehaviorHook[];
+  params?: Record<string, ParamValue>;
+  /** Optional declarative pipeline steps (used when mode === 'custom-pipeline' or as bonus hooks). */
+  steps?: BehaviorStep[];
+}
+
 export type ParamValue = number | string | boolean | Vec3;
 
 // ── Rules: game logic as data, shown as sentences (plan §5.1). Phase 2 runs them; Phase 0 fixes the shape. ──
@@ -150,6 +212,8 @@ export interface GameLevel {
   /** Live physics tuning overrides (optional; omitted = game defaults). */
   physics?: LevelPhysics;
   rules: Rule[];
+  /** Sandboxed multiplayer game-mode & Vibe behaviors (Wave 2; optional: older projects have none). */
+  behaviors?: ScriptBehavior[];
   /** Trails, roads, rivers and tracks drawn in the World view (optional: older projects have none). */
   paths?: LevelPath[];
   /** Ground sculpted in the World view: hills and mounds raised on the level's own ground. */

@@ -170,7 +170,7 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
     const shows = new WeakMap<PulseTrack, VjShow>();
     const showFor = (t: PulseTrack): VjShow => {
       let sh = shows.get(t);
-      if (!sh) { sh = designShow(t, { role: station.role, lowPower: station.audioTier === 'tv-fast', taste: station.tasteFor(t), library: !!gl2 }); shows.set(t, sh); }
+      if (!sh) { sh = designShow(t, { role: station.role, liveLight: !calmMotion && !!pulseProg, lowPower: station.audioTier === 'tv-fast', taste: station.tasteFor(t), library: !!gl2 }); shows.set(t, sh); }
       return sh;
     };
     station.onTrack = (track, set) => {
@@ -285,9 +285,11 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         cueNow = cue;
         cueMix = cue.arrive === 'cut' || !cuePrev ? 1 : 0;
       }
-      cueMix = Math.min(1, cueMix + (clock.bpm / 60) / (station.targetFps * 1.5)); // a fade lasts 1.5 beats
+      const fadeBeats = cueNow?.light || cuePrev?.light ? 4 : 1.5;
+      cueMix = Math.min(1, cueMix + dt * clock.bpm / (60 * fadeBeats));
 
-      const drawPulse = () => {
+      const drawPulse = (c?: VjCue) => {
+        const live = !calmMotion && c?.light ? {bloom: 8, tide: 9, eclipse: 10}[c.light] : 0;
         pulseProg.bind();
         gl.uniform2f(U.res, w, h);
         gl.uniform1f(U.time, ms / 1000);
@@ -298,10 +300,10 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         gl.uniform1f(U.drop, safe.drop);
         gl.uniform1f(U.riser, safe.riser);
         gl.uniform1f(U.uniqueAmt, safe.uniqueAura);
-        gl.uniform1f(U.variant, imprint.prismVariant);
-        gl.uniform1f(U.sceneA, SCENE_INDEX[sceneA]);
+        gl.uniform1f(U.variant, live ? (imprint.prismVariant + (track.seed >>> 0) / 4294967296) % 1 : imprint.prismVariant);
+        gl.uniform1f(U.sceneA, live || SCENE_INDEX[sceneA]);
         gl.uniform1f(U.sceneB, SCENE_INDEX[sceneB]);
-        gl.uniform1f(U.sceneMix, blend);
+        gl.uniform1f(U.sceneMix, live && station.audioTier === 'tv-fast' ? -1 : blend);
         gl.uniform3fv(U.colA, palette.primary);
         gl.uniform3fv(U.colB, palette.secondary);
         gl.uniform3fv(U.colDeep, palette.deep);
@@ -339,9 +341,9 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
         spec = scoreSpectrum(noteFieldFromPulse(track), beat, spec);
         if (!lib.renderer.draw(work, spec, { width: w, height: h, timeSec: ms / 1000, fade: 1 })) drawField(c);
       };
-      const drawCue = (c: VjCue | null) => (!c ? drawPulse() : c.source === 'notefield' ? drawField(c) : c.source === 'library' ? drawLibrary(c) : drawPulse());
+      const drawCue = (c: VjCue | null) => (!c ? drawPulse() : c.source === 'notefield' ? drawField(c) : c.source === 'library' ? drawLibrary(c) : drawPulse(c));
 
-      if (cueMix >= 1 || !cuePrev) {
+      if (cueMix >= 1 || !cuePrev || (cueNow?.light && cueNow.light === cuePrev.light)) {
         gl.disable(gl.BLEND);
         drawCue(cueNow);
       } else {
@@ -427,7 +429,8 @@ export const PulsePlayer: React.FC<{ muted?: boolean }> = ({ muted = false }) =>
       )}
       <PulseFileDeck station={liveStationState} onActiveChange={setFileDeckInfo} />
       <PulseRemixCard current={remix} />
-      <PulseVoteBar current={remix} />
+      {!fileDeckInfo?.active && <PulseVoteBar key={remix ? [remix.ticket.hourMs, remix.ticket.index].join('-') : 'idle'}
+        current={remix} onDown={(ticket) => stationRef.current?.changeComposition(ticket.hourMs, ticket.index) ?? false} />}
       {(failed || needsGesture) && (
         <div className="absolute inset-x-0 top-1/2 text-center pointer-events-none" role="status">
           <p className="text-[13px] text-white/60">{failed ? `Pulse could not start — ${failed}` : 'Tap or press any key for sound'}</p>

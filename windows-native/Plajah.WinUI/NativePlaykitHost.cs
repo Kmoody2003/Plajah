@@ -22,15 +22,21 @@ public sealed class NativePlaykitHost : IDisposable
 {
     public const uint BusMagic = 0x504B4E31; // "PKN1"
     public const uint BusVersion = 1;
+    public const uint SceneSyncMagic = 0x504B5332; // "PKS2"
+    public const int SceneBusCapacityBytes = 4 * 1024 * 1024; // 4 MiB shared ring buffer
 
     private Process? _proc;
     private NamedPipeServerStream? _pipe;
     private StreamWriter? _pipeWriter;
     private MemoryMappedFile? _mmf;
     private MemoryMappedViewAccessor? _view;
+    private MemoryMappedFile? _sceneMmf;
+    private MemoryMappedViewAccessor? _sceneView;
+    private uint _sceneWriteSeq;
     private IntPtr _childHwnd;
     private string _pipeName = string.Empty;
     private string _shmName = string.Empty;
+    private string _sceneShmName = string.Empty;
     private string _activeGameId = string.Empty;
     private readonly object _lock = new();
 
@@ -102,11 +108,19 @@ public sealed class NativePlaykitHost : IDisposable
         var token = $"{Environment.ProcessId}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
         _pipeName = $"PlajahPlaykitControl_{token}";
         _shmName = $"PlajahPlaykitFrameBus_{token}";
+        _sceneShmName = $"PlajahPlaykitSceneBus_{token}";
+        _sceneWriteSeq = 0;
         _activeGameId = gameId;
 
         var busSize = Marshal.SizeOf<PlaykitSharedBus>();
         _mmf = MemoryMappedFile.CreateNew(_shmName, busSize);
         _view = _mmf.CreateViewAccessor(0, busSize);
+        _sceneMmf = MemoryMappedFile.CreateNew(_sceneShmName, SceneBusCapacityBytes);
+        _sceneView = _sceneMmf.CreateViewAccessor(0, SceneBusCapacityBytes);
+        _sceneView.Write(0, SceneSyncMagic);
+        _sceneView.Write(4, 0u);
+        _sceneView.Write(8, 0u);
+        _sceneView.Write(12, 0u);
 
         var init = new PlaykitSharedBus
         {
@@ -141,6 +155,8 @@ public sealed class NativePlaykitHost : IDisposable
         psi.ArgumentList.Add(_pipeName);
         psi.ArgumentList.Add("--shm");
         psi.ArgumentList.Add(_shmName);
+        psi.ArgumentList.Add("--scene-shm");
+        psi.ArgumentList.Add(_sceneShmName);
         psi.ArgumentList.Add("--upscaler");
         psi.ArgumentList.Add(upscaler);
         psi.ArgumentList.Add("--width");
@@ -188,6 +204,28 @@ public sealed class NativePlaykitHost : IDisposable
                 _pipeWriter.WriteLine(line);
             }
             catch { /* pipe closed */ }
+        }
+    }
+
+    /// <summary>Phase A2: write a binary PKS2 scene-sync packet directly into the 4 MiB shared memory bus.</summary>
+    public bool PushSceneSyncPacket(byte[] packet)
+    {
+        if (packet == null || packet.Length < 16 || packet.Length > SceneBusCapacityBytes - 16) return false;
+        lock (_lock)
+        {
+            if (_sceneView == null) return false;
+            try
+            {
+                _sceneView.WriteArray(16, packet, 0, packet.Length);
+                _sceneView.Write(8, (uint)packet.Length);
+                _sceneWriteSeq++;
+                _sceneView.Write(4, _sceneWriteSeq);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 
@@ -243,6 +281,10 @@ public sealed class NativePlaykitHost : IDisposable
             _view = null;
             try { _mmf?.Dispose(); } catch { }
             _mmf = null;
+            try { _sceneView?.Dispose(); } catch { }
+            _sceneView = null;
+            try { _sceneMmf?.Dispose(); } catch { }
+            _sceneMmf = null;
             if (_proc != null)
             {
                 try { if (!_proc.HasExited) _proc.Kill(entireProcessTree: true); } catch { }

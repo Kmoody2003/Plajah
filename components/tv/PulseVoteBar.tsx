@@ -15,7 +15,7 @@ function storedVote(s: PulseRemixSong | null): Vote {
   try { const v = Number(localStorage.getItem(keyOf(s))); return v === 1 || v === -1 ? v : 0; } catch { return 0; }
 }
 
-export const PulseVoteBar: React.FC<{ current: PulseRemixSong | null }> = ({ current }) => {
+export const PulseVoteBar: React.FC<{ current: PulseRemixSong | null, onDown?: (ticket: PulseRemixSong["ticket"]) => boolean }> = ({ current, onDown }) => {
   const [user, setUser] = useState<User | null>(() => auth.currentUser);
   const [vote, setVote] = useState<Vote>(() => storedVote(current));
   const [busy, setBusy] = useState(false);
@@ -29,9 +29,12 @@ export const PulseVoteBar: React.FC<{ current: PulseRemixSong | null }> = ({ cur
   const signedIn = !!user && !user.isAnonymous;
 
   const cast = async (pressed: 1 | -1) => {
+    const changing = pressed === -1 && (!signedIn || vote !== -1) && onDown?.(current.ticket);
+    if (changing) setNote('Mixing into the next song.');
+    if (!signedIn && changing) { setNote('Mixing into the next song. Sign in to save ratings.'); return; }
     if (!signedIn) { setNote('Sign in to Plajah to vote. Your votes shape what Pulse makes next.'); return; }
     const next: Vote = vote === pressed ? 0 : pressed; // press again to take it back
-    setBusy(true); setNote(null);
+    setBusy(true); if (!changing) setNote(null);
     try {
       const token = await user!.getIdToken();
       const { hourMs, index, tasteDay } = current.ticket;
@@ -46,7 +49,7 @@ export const PulseVoteBar: React.FC<{ current: PulseRemixSong | null }> = ({ cur
       try { next ? localStorage.setItem(keyOf(current), String(next)) : localStorage.removeItem(keyOf(current)); } catch { /* private mode */ }
       if (next) setNote(next === 1
         ? 'Thanks. More songs like this one: Pulse learns from every vote, and you’ll hear it within a couple of days.'
-        : 'Got it. Pulse will make fewer songs like this one. You’ll hear the change within a couple of days.');
+        : changing ? 'Rating saved. Mixing into the next song.' : 'Got it. Pulse will make fewer songs like this one. You’ll hear the change within a couple of days.');
     } catch {
       setNote('Could not reach Plajah. Try again.');
     } finally {
@@ -69,7 +72,7 @@ export const PulseVoteBar: React.FC<{ current: PulseRemixSong | null }> = ({ cur
     <div className="absolute right-6 bottom-20 flex flex-col items-end gap-2 pointer-events-auto z-10 max-w-[260px]">
       <div className="flex gap-2 backdrop-blur-md rounded-full p-1" role="group" aria-label={`Rate “${current.title}”`}>
         {btn(1, 'More songs like this', '👍')}
-        {btn(-1, 'Fewer songs like this', '👎')}
+        {btn(-1, 'Fewer like this and mix into the next song', '👎')}
       </div>
       {note && <p className="text-[11px] text-white/75 text-right leading-snug bg-black/50 rounded-lg px-2 py-1" role="status">{note}</p>}
     </div>

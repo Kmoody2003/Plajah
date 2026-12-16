@@ -169,6 +169,7 @@ export function planDjTransition(
   bpmA: number,
   bpmB: number,
   sliceBeats = 16,
+  forceBridge = false,
 ): DjTransitionPlan {
   const directPct = Math.abs(bpmB - bpmA) / Math.max(1, bpmA);
   const halfB = bpmB * 0.5;
@@ -194,7 +195,7 @@ export function planDjTransition(
     syncBpmB = doubleB;
   }
 
-  if (mode === 'beatmatch-blend' || mode === 'halftime-sync') {
+  if (!forceBridge && (mode === 'beatmatch-blend' || mode === 'halftime-sync')) {
     const mixBars = 8;
     const mixBeats = mixBars * 4; // 32 beats
     const durationSec = rampDurationSec(mixBeats, bpmA, syncBpmB);

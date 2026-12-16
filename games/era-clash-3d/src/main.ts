@@ -93,4 +93,5 @@ void import('./campaign')
   .catch((err) => {
     console.error('[eraclash3d] campaign boot failed', err);
     prologue.setLoadProgress(100, 'Engine load failed — please reload');
+    prologue.markEngineFailed();
   });

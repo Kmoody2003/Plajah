@@ -98,13 +98,16 @@ type VoiceArchetype =
   | 'razor-lead'
   | 'flute-breath'
   | 'pluck-stab'
+  | 'soft-poly'
   | 'rhodes-tine'
   | 'choir-pad'
   | 'solo-brass'
   | 'bell-arp';
 
-function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrack): VoiceArchetype {
+export function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrack): VoiceArchetype {
   const p = recipe.preset.toLowerCase();
+  if (/warm jazz poly|velvet noir strings|wide warm pad|noir-rain-pad|juno-strings|felt-upright|jazz-club-grand|bosendorfer-imperial/.test(p)) return 'soft-poly';
+  if (/rhodes-velvet|neosoul-velvet-poly/.test(p)) return 'rhodes-tine';
   if (p.includes('flute') || p.includes('traverso')) return 'flute-breath';
   if (p.includes('wobble') || p.includes('snarl') || p.includes('growl') || p.includes('wub') || p.includes('tearout') || p.includes('riddim')) {
     return 'dubstep-wobble';
@@ -140,7 +143,10 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
     return 'rhodes-tine';
   }
   if (recipe.engine === 'vela') {
-    if (p.includes('vibraphone') || p.includes('koto') || p.includes('bell') || p.includes('marimba') || p.includes('steelpan') || p.includes('rin') || p.includes('bonang') || p.includes('kalimba')) return 'bell-arp';
+    // Token matching matters: "strings" and "spring" both contain "rin".
+    if (/\b(bells?|chimes?|rin|bonang)\b/.test(p)) return 'bell-arp';
+    if (/koto|marimba|kalimba|steelpan|harp/.test(p)) return 'pluck-stab';
+    if (/vibraphone|tine|dyno/.test(p)) return 'rhodes-tine';
     return 'choir-pad';
   }
   if (p.includes('cp70') || p.includes('rhodes') || p.includes('wurli') || p.includes('suitcase')) {
@@ -158,7 +164,8 @@ function pickArchetype(seatId: PulseSeatId, recipe: SeatRecipe, track: PulseTrac
   if (p.includes('vox-humana') || p.includes('vowel')) {
     return 'choir-pad';
   }
-  if (p.includes('bell') || p.includes('kalimba') || p.includes('marimba') || p.includes('wooden') || p.includes('tine') || p.includes('dyno') || p.includes('harp') || p.includes('glitter') || p.includes('quiet storm') || p.includes('celesta') || p.includes('tokyo') || p.includes('sakamoto')) {
+  if (/tine|dyno|quiet storm/.test(p)) return 'rhodes-tine';
+  if (/\b(bells?|chimes?|celesta)\b/.test(p)) {
     return 'bell-arp';
   }
   return 'pluck-stab';
@@ -722,6 +729,34 @@ export function scheduleNativeTvSeat(opts: {
         }
         break;
       }
+      case 'soft-poly': {
+        // Native fallback: a felt hammer loses brightness quickly, a short
+        // string pulse needs time to speak before the next note arrives.
+        const piano = recipe.engine === 'clavis';
+        const bed = seatId === 'pad';
+        const attack = Math.min(dur * 0.38, piano ? 0.005 : bed ? 0.16 : 0.018);
+        const end = start + dur + (bed ? 0.26 : 0.15);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.Q.value = 0.5;
+        filter.frequency.setValueAtTime(Math.min(4800,hz*(piano ? 7 : 4.8)),start);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(250,hz*1.8),start+Math.min(0.25,dur));
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001,start);
+        env.gain.linearRampToValueAtTime(0.19*vel,start+attack);
+        env.gain.linearRampToValueAtTime((piano ? 0.04 : 0.13)*vel,start+dur);
+        env.gain.exponentialRampToValueAtTime(0.0001,end);
+        filter.connect(env).connect(n.midi % 2 ? busPanMidL : busPanMidR);
+        for (const detune of [-1,1]) {
+          const osc = ctx.createOscillator();
+          osc.type = piano || detune < 0 ? 'triangle' : 'sawtooth';
+          osc.frequency.value = hz;
+          osc.detune.value = detune * (piano ? 1.5 : 5);
+          osc.connect(filter);
+          osc.start(start); osc.stop(end+0.01);
+        }
+        break;
+      }
       case 'rhodes-tine':
       case 'bell-arp': {
         // Warm FM Electric Piano / Harp / Kalimba routed across shared stereo buses (Suitcase stereo!)
@@ -732,7 +767,7 @@ export function scheduleNativeTvSeat(opts: {
         mod.type = 'sine';
         mod.frequency.setValueAtTime(hz * (arch === 'bell-arp' ? 3.0 : 2.0), start);
         const modG = ctx.createGain();
-        modG.gain.setValueAtTime(hz * (arch === 'bell-arp' ? 1.5 : 0.75) * vel, start);
+        modG.gain.setValueAtTime(hz * (arch === 'bell-arp' ? 0.68 : 0.55) * vel * Math.min(1, 660 / hz), start);
         modG.gain.exponentialRampToValueAtTime(0.5, start + Math.min(0.42, dur + 0.14));
         mod.connect(modG).connect(car.frequency);
 

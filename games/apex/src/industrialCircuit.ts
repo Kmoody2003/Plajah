@@ -27,6 +27,19 @@ function barrierScan(): Promise<BarrierScan | null> {
   }).catch((e) => { console.warn('[barrier] scan failed', e); return null; }));
 }
 
+type BarrierProof = { albedo: HTMLImageElement; rough: HTMLImageElement };
+let _barrierProof: Promise<BarrierProof | null> | null = null;
+/** Trackside barrier proof set (2026-12-16, public/games/apex/tex/tex-trackside-barrier-concrete_*.jpg):
+ *  one weathered Jersey face, tiles left-right. Composited onto both profile face bands in draw(). */
+function barrierProof(): Promise<BarrierProof | null> {
+  if (/[?&]barrierproof=0/.test(location.search)) return Promise.resolve(null);
+  const img = (src: string): Promise<HTMLImageElement> => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  return (_barrierProof ??= Promise.all([
+    img('/games/apex/tex/tex-trackside-barrier-concrete_base.jpg'),
+    img('/games/apex/tex/tex-trackside-barrier-concrete_rgh.jpg'),
+  ]).then(([albedo, rough]) => ({ albedo, rough })).catch((e) => { console.warn('[barrier] proof failed', e); return null; }));
+}
+
 let _barrierMats: Record<'grey' | 'hazard' | 'red', THREE.MeshStandardMaterial> | null = null;
 
 /**
@@ -50,7 +63,7 @@ export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'gr
     const mx = (m: number) => (m / SEC) * W;      // metres along the wall -> px
     const my = (m: number) => (m / PERIM) * H;    // metres up the profile -> px
 
-    const draw = (scan?: { albedo: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement; tile: number }): void => {
+    const draw = (scan?: { albedo: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement; tile: number }, proof?: BarrierProof | null): void => {
       // base: the scanned concrete tiled at its real size, else a flat precast tone
       const tileBase = (g: CanvasRenderingContext2D, src: HTMLCanvasElement | null, fill: string): void => {
         g.globalAlpha = 1; g.filter = 'none';
@@ -62,6 +75,17 @@ export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'gr
       tileBase(ctx, scan?.albedo ?? null, '#aba8a0');
       tileBase(nCtx, scan?.normal ?? null, 'rgb(128,128,255)');
       tileBase(rCtx, scan?.rough ?? null, 'rgb(228,228,228)');
+      if (proof) {
+        // proof face onto both profile faces: footing at canvas outer edges, ridge at centre (v=0.5).
+        // One 3.05 m section per repeat vs proof's ~4 m tile: slight horizontal squeeze, joints drawn over.
+        const face = (g: CanvasRenderingContext2D, src: HTMLImageElement): void => {
+          g.globalAlpha = 0.88;
+          g.save(); g.translate(0, H * 0.5); g.scale(1, -1); g.drawImage(src, 0, 0, W, H * 0.34); g.restore();
+          g.drawImage(src, 0, H * 0.5, W, H * 0.34);
+          g.globalAlpha = 1;
+        };
+        face(ctx, proof.albedo); face(rCtx, proof.rough);
+      }
 
       let s = v === 'grey' ? 1031 : v === 'hazard' ? 2053 : 3079;
       const rnd = (): number => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
@@ -143,11 +167,10 @@ export function concreteBarrierMaterial(variant: 'grey' | 'hazard' | 'red' = 'gr
     const normalTex = mkT(nC, false);
     const roughTex = mkT(rC, false);
     // swap in the photo-scanned concrete when it loads (same canvases, so both material paths pick it up)
-    void barrierScan().then((scan) => {
-      if (!scan) return;
-      draw(scan);
-      albedoTex.needsUpdate = normalTex.needsUpdate = roughTex.needsUpdate = true;
-    });
+    let scanCache: BarrierScan | null = null, proofCache: BarrierProof | null = null;
+    const redraw = (): void => { draw(scanCache ?? undefined, proofCache); albedoTex.needsUpdate = normalTex.needsUpdate = roughTex.needsUpdate = true; };
+    void barrierScan().then((scan) => { if (scan) { scanCache = scan; redraw(); } });
+    void barrierProof().then((proof) => { if (proof) { proofCache = proof; redraw(); } });
     const tslCtx = getRegionTslContext();
     if (tslCtx) {
       return createApexBarrierTslMaterial({

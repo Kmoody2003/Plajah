@@ -1,3 +1,4 @@
+import { directSession, type SoundDecision } from './composer/soundDirection';
 // Pulse 8.3 — Full Procedural EDM Track Composer.
 //
 // Takes a deterministic `TrackPlan` (or standalone seed + styleId) plus optional per-device
@@ -49,6 +50,7 @@ import { buildPulseKit, kickTuneHzForPc, type PulseKit } from './pulseKit';
 import { hookFamilyFor, writeHook, type CriticReport } from './composer/hookWriter';
 import { writeSongBassline } from './composer/bassComposer';
 import { resolveBandGroove } from './composer/bandGroove';
+import { castSession, type PulseSession } from './composer/choraSession';
 import { applyHumanPerformance } from './composer/humanPerformance';
 import { applyScoreNotationPass } from './composer/scoreNotation';
 import { arrangeTrack, type ArrangedTrack } from './composer/arranger';
@@ -168,6 +170,9 @@ export interface PulseTrack {
   /** How far this song goes (edge 0 polite … 1 wild) and the dares the room took. */
   character: Character;
   /** Sung sections of a vocal song (empty for instrumentals): the player plays the stem slice there. */
+  session?: PulseSession;
+  soundDecisions?: SoundDecision[];
+  vocalist?: VocalSongInput['vocalist'];
   vocal: VocalPlacement[];
   /** The taste snapshot day this song was composed with, or null (no votes used). */
   tasteDay: string | null;
@@ -452,15 +457,18 @@ export function generatePulseTrack(
   plan: TrackPlan,
   opts: GeneratePulseTrackOptions = {},
 ): PulseTrack {
-  if (opts.review === false || opts.composer === 'legacy' || opts.council === 'off') return composePulseTrack(plan, opts);
+  if (opts.composer === 'legacy' || opts.council === 'off') return composePulseTrack(plan, opts);
+  const finish = (track: PulseTrack, source?: PulseTrack) => opts.vocalSong || opts.identity === false ? track : directSession(track, source);
+  if (opts.review === false) return finish(composePulseTrack(plan, opts));
   // The room always listens to the shared song (no listener's own section), so every screen makes
   // the same decision; a personal copy is then composed with that decision.
   const { deviceSeed, enableUniqueSection, ephemeralSalt, unrepeatable, ...shared } = opts;
   void enableUniqueSection; void ephemeralSalt; void unrepeatable;
   const sharedSong = reviewAndRevise((revision) => composePulseTrack(plan, revision ? { ...shared, revision } : shared), plan.seed, opts.taste);
+  finish(sharedSong);
   if (deviceSeed === undefined) return sharedSong;
   const review = sharedSong.review!;
-  return stampReview(composePulseTrack(plan, { ...opts, revision: review.revision }), review);
+  return finish(stampReview(composePulseTrack(plan, { ...opts, revision: review.revision }), review), sharedSong);
 }
 
 /** One pass of the composer, no review. */
@@ -492,6 +500,16 @@ export function composePulseTrack(
   const feel = influenceFeel(influences);
   style.swing = Math.min(0.45, style.swing + feel.swing16);
   const guests = chooseGuests(influences, plan.seed, style.swing, feel.swing8, opts.taste);
+  if (!legacy && !opts.vocalSong) {
+    for (const g of guests) {
+      if (g.recipe?.engine !== 'onda' || g.kind !== 'melodic') continue;
+      const oud = g.recipe.preset === 'Pulse Phrygian Oud Arp';
+      const dance = /riddim|grime|glitch|dubstep|neuro|hardstyle/.test(style.id);
+      if ((oud && !/apex-ritual|footwork-ghettotech/.test(style.id)) || (dance && g.recipe.preset === 'Bloom Pluck')) {
+        g.recipe = { ...g.recipe, preset: 'Warm Jazz Poly-Keys', delaySend: 0.025, verbSend: 0.08 };
+      }
+    }
+  }
   seatInfluences(council, influences, guests);
   let progression = legacy
     ? progPool[Math.floor(legacyPick * progPool.length)]
@@ -528,7 +546,7 @@ export function composePulseTrack(
         style,
         baseProgression: progression,
         keyPc: plan.keyPc,
-        scaleId: plan.scaleId,
+        scaleId: activeScaleId,
         ephemeralSalt: opts.ephemeralSalt,
         unrepeatable: opts.unrepeatable,
         recent: opts.recentMoments,
@@ -691,6 +709,12 @@ export function composePulseTrack(
     motif.hook?.retarget(progression, motif.producerArc.barsPerChord);
     council.changes.push({ what: planned.summary, by: council.lead ? [council.lead.name] : [] });
   }
+  // Follow the final song chart, which can change after the soloist is booked.
+  if (uniqueMoment && !uniqueMoment.keyLift && (uniqueMoment.shape === 'chorus' ||
+      uniqueMoment.form === 'call-response' || uniqueMoment.form === 'hook-echo')) {
+    uniqueMoment.progression = { ...progression, chords: progression.chords.flatMap(c =>
+      Array.from({ length: motif.producerArc.barsPerChord }, () => c)) };
+  }
   let arranged: ArrangedTrack | null = null;
   if (grammar) {
     arranged = arrangeTrack({
@@ -783,6 +807,7 @@ export function composePulseTrack(
         bars: 8,
         keyPc: plan.keyPc,
         scaleId: plan.scaleId,
+        hook: hookBefore(notes, bar * 4),
         callback: true,
       });
       // Keep only the soloist notes (slightly tucked to glide cleanly over the beat — no duplicate breakdown shakers!)
@@ -917,7 +942,37 @@ export function composePulseTrack(
       kicks,
       seed: plan.seed,
     });
-    notes.push(...played.notes);
+    // A polyphonic guest can otherwise double every chord on every beat.
+    // Preserve sparse solos. Dense compers answer at phrase ends, leaving
+    // the downbeat and the lead's sustained pitches to the main band.
+    const guestNotes = played.notes;
+    const compGuest = guests.some(g => g.kind === 'melodic' && ['synth','organ','piano'].includes(g.player.role));
+    if (!legacy && !opts.vocalSong && compGuest && guestNotes.length > bar * 2) {
+      const lead = notes.filter(n => n.seat === 'lead' || n.seat === 'unique').sort((a,b) => a.beat-b.beat);
+      const groups = new Map<number, typeof guestNotes>();
+      for (const n of guestNotes) {
+        const tick = Math.round(n.beat * 4);
+        const group = groups.get(tick) ?? [];
+        group.push(n);
+        groups.set(tick,group);
+      }
+      for (const [tick, group] of groups) {
+        const beat = tick / 4;
+        const section = sections.find(s => beat >= s.startBar*4 && beat < (s.startBar+s.bars)*4);
+        if (!section || section.isUnique) continue;
+        const local = beat - section.startBar*4;
+        const open = section.section === 'breakdown' || section.section === 'groove';
+        if (local % (open ? 8 : 16) < (open ? 4 : 12)) continue;
+        const busy = lead.some(n => n.beat < beat + 0.25 && n.beat+n.len > beat + 0.05);
+        if (busy && !open && local % 4 < 2) continue;
+        const voices = group.filter(n => n.midi < (busy ? 68 : 77)).sort((a,b) => b.midi - a.midi);
+        for (const n of voices.slice(0, busy ? 1 : 2)) {
+          const nextLead = lead.find(l => l.beat > n.beat && l.beat < n.beat+n.len);
+          const len = Math.min(n.len, busy ? 0.35 : 1.75, (nextLead?.beat ?? Infinity)-n.beat-0.05);
+          if (len >= 0.08) notes.push({...n, len, vel: n.vel * (busy ? 0.52 : 0.82)});
+        }
+      }
+    } else notes.push(...guestNotes);
     hits.push(...played.hits);
   }
 
@@ -958,6 +1013,10 @@ export function composePulseTrack(
 
   // Session players: every melodic line leans into its peak and lets go after it (playerExpression.ts),
   // then the Unified Human Studio Performance Pass brings ALL 7 seats + drums into one breathing band!
+  // Studio takes often share the same take number across an entire album.
+  let sessionSeed = plan.seed;
+  for (const c of opts.vocalSong?.vocalist?.songId ?? '') sessionSeed = Math.imul(sessionSeed ^ c.charCodeAt(0), 16777619);
+  const session = legacy ? undefined : castSession(sessionSeed, style.id, seats, guests);
   if (identity) shapePhraseDynamics(notes, plan.seed, sections.map((s) => s.startBar * 4));
   if (!legacy) {
     // Musical Notation & Idiomatic Harmony Pass: prepared inner-voice 9->8 / 4->3 suspensions,
@@ -974,6 +1033,7 @@ export function composePulseTrack(
       scaleId: activeScaleId,
     });
     applyHumanPerformance({
+      session,
       notes,
       hits,
       kicks,
@@ -1090,7 +1150,9 @@ export function composePulseTrack(
     creditsParts.push(`Only Yours: ${seats.unique.credit}`);
   }
   const influenceLine = influenceCredit(influences, guests);
-  if (producer) creditsParts.unshift(`Artist: ${producer.name}`);
+  if (producer) creditsParts.unshift((opts.vocalSong?.vocalist ? 'Producer: ' : 'Artist: ') + producer.name);
+  if (session) creditsParts.push([session.drums, session.bass].map(p => p.name + ' (' + p.persona + ')').join(' / '));
+  if (opts.vocalSong?.vocalist && vocalPlacements.length) creditsParts.unshift('Artist: ' + opts.vocalSong.vocalist.name);
   if (influenceLine) creditsParts.unshift(influenceLine);
   if (character.dares.length) creditsParts.unshift(`Dares: ${character.dares.map((d) => d.label.toLowerCase()).join('; ')}`);
   const councilLine = councilCredit(council);
@@ -1164,6 +1226,8 @@ export function composePulseTrack(
     guests: guests.map((g) => ({ id: g.player.id, name: g.player.name, instrument: g.player.instrument, persona: g.persona.name, kind: g.kind, influence: g.influence })),
     feel: { swing16: bandGroove.swing16, swing8: bandGroove.swing8 },
     character,
+    session,
+    vocalist: vocalPlacements.length ? opts.vocalSong?.vocalist : undefined,
     vocal: vocalPlacements,
     tasteDay: (!legacy && opts.taste?.day) || null,
     identity: identityReport,

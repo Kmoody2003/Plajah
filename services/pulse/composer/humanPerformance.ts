@@ -69,6 +69,7 @@ export function applyHumanPerformance(opts: {
   hits: PulseDrumHit[];
   kicks: number[];
   sections: PerformanceSection[];
+  session?: import('./choraSession').PulseSession;
   groove: BandGrooveProfile;
   seed: number;
 }): HumanPerformanceReport {
@@ -161,11 +162,18 @@ export function applyHumanPerformance(opts: {
       if (n.len <= 0.16) seatMul *= 0.84;
     }
 
+    // Guest notes already carry their Chora performance.
+    const touch = n.seat === 'guest' ? undefined : opts.session?.[n.seat].traits;
+    if (touch) {
+      seatMul *= 1 + (n.vel - 0.65) * (touch.dynamics - 0.5) * 0.6;
+      if (n.seat === 'bass' && !n.slide && n.len < 1)
+        n.len *= 1 - 0.2 * touch.space;
+    }
     n.vel = clampVel(n.vel * seatMul);
 
     // 1b. Unified Intentional Band Pocket Lean (NOT random scatter!)
     if (!nearEdge(n.beat)) {
-      let lean = groove.seatPocket[n.seat] ?? 0;
+      let lean = (groove.seatPocket[n.seat] ?? 0) + (touch?.pocket ?? 0) * 0.7;
       const micro = (hash01(seed, beatKey, salt + 3) - 0.5) * 0.008;
       if (n.seat === 'bass') {
         // Keep Beat 1 rock-solid near the kick; let syncopated/sliding notes lean naturally in the pocket
@@ -228,7 +236,8 @@ export function applyHumanPerformance(opts: {
     // 8-bar drummer energy wave: settles in bars 1-2, lifts bars 5-6, drives bar 8 into turnaround
     const drumWave = phrase8 === 7 ? 1.05 : phrase8 >= 4 ? 1.02 : phrase8 === 1 ? 0.96 : 0.99;
     const drop2Lift = sec.section === 'drop' && dropIdx >= 2 ? 1.03 : 1.0;
-    const wristTouch = 0.94 + hash01(seed, beatKey, voiceSalt) * 0.12;
+    const touch = opts.session?.[/conga|bongo|clave|cowbell|shaker|tamb|perc/i.test(h.drum) ? 'percussion' : 'drums'].traits;
+    const wristTouch = 1 + (hash01(seed, beatKey, voiceSalt) - 0.5) * (0.06 + 0.12 * (touch?.dynamics ?? 0.5));
 
     if (h.drum === 'ghostSnare') {
       // Keep ghost snares genuinely soft & human (never harsh machine-gun hits)
@@ -239,8 +248,8 @@ export function applyHumanPerformance(opts: {
 
     // Apply subtle groove-profile drum limb pocket (strictly NEVER moving kicks so `track.kicks` stays 100% exact!)
     if (h.drum !== 'kick' && h.drum !== 'subKick' && !nearEdge(h.beat)) {
-      const pocketLean = (groove.drumPocket[h.drum] ?? 0) * 0.35;
-      const limbMicro = (hash01(seed, beatKey, voiceSalt + 5) - 0.5) * 0.005;
+      const pocketLean = (groove.drumPocket[h.drum] ?? 0) * 0.35 + (touch?.pocket ?? 0) * 0.7;
+      const limbMicro = (hash01(seed, beatKey, voiceSalt + 5) - 0.5) * (0.009 - 0.008 * (touch?.tightness ?? 0.5));
       h.beat = Math.max(0, h.beat + pocketLean + limbMicro);
     }
     rep.hitsShaped++;

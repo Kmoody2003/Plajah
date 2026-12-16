@@ -103,6 +103,7 @@ export interface ReplaySample {
   brake: number;
   wetNight: number;
   latSpeed: number;
+  throttle?: number;
   rpm: number;
   gear: number;
   hit: number;

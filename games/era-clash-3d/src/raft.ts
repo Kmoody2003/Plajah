@@ -13,6 +13,7 @@ import type { CollisionWorld } from './core/collision';
 import { Floater, type Surface } from './core/buoyancy';
 import type { Wake } from './core/wake';
 import { hullGeometry, deckGeometry, hullStation, type HullSpec } from './ships';
+import { sheetMaterial } from './core/materials';
 
 export type BoatKind = 'raft' | 'tenma';
 interface Dims { len: number; beam: number; deck: number; fast: number; slow: number; turn: number; reach: number }
@@ -65,7 +66,7 @@ export class Rafts {
     }
     const pole = new THREE.CylinderGeometry(0.03, 0.035, 3.8, 6).rotateX(Math.PI / 2).rotateY(0.08); pole.translate(BEAM / 2 - 0.2, DECK + 0.07, 0.2);
     ties.push(pole);
-    const rope = new THREE.MeshStandardNodeMaterial({ color: 0x8a7552, roughness: 1 });
+    const rope = sheetMaterial('hemp_rope', [6, 1]);
     const logGeo = mergeGeometries(logs.map((g) => g.index ? g.toNonIndexed() : g).map((g) => { for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k); return g; }), false)!;
     const tieGeo = mergeGeometries(ties.map((g) => g.index ? g.toNonIndexed() : g).map((g) => { for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k); return g; }), false)!;
     for (const s of spots) {

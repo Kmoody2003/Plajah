@@ -9,6 +9,7 @@ import '../../index.css';
 import GameStudioRoom from '../../components/gamestudio/GameStudioRoom';
 import * as ops from '../../services/gamestudio/ops';
 import * as runtime from '../../services/gamestudio/runtime';
+import { findVibeStarter } from '../../services/gamestudio/vibeStarters';
 import { validateProject } from '../../services/gamestudio/validate';
 
 const q = new URLSearchParams(location.search);
@@ -21,11 +22,14 @@ const origin = {
   lexicon: q.get('lexicon') || 'http://127.0.0.1:4392',
   'kith-circuit': q.get('kith') || 'http://127.0.0.1:3188',
 };
-const initialProject = q.has('arena')
-  ? runtime.newProjectFor('rift-mp-arena', 'My Rift Multiplayer Arena')
-  : q.has('kith')
-    ? runtime.newProjectFor('kith-circuit', 'My Kith Kart Course')
-    : undefined;
+const starterDef = q.get('starter') ? findVibeStarter(q.get('starter')!) : undefined;
+const initialProject = starterDef
+  ? starterDef.make()
+  : q.has('arena')
+    ? runtime.newProjectFor('rift-mp-arena', 'My Rift Multiplayer Arena')
+    : q.has('kith')
+      ? runtime.newProjectFor('kith-circuit', 'My Kith Kart Course')
+      : undefined;
 (window as any).gameStudio = { ops, runtime, validateProject };
 
 function Lab() {

@@ -8,7 +8,7 @@
 // downloaders implement the same verification natively (same canonical bytes, same Ed25519 key).
 
 export type PackageTier = 'native-pc' | 'native-mobile';
-export type PackagePlatform = 'win-x64' | 'android-arm64';
+export type PackagePlatform = 'win-x64' | 'win-arm64' | 'mac-arm64' | 'linux-x64' | 'android-arm64' | 'ios-arm64';
 
 export interface ChunkRef { /** "sha256:<hex>" */ id: string; bytes: number }
 export interface PackageGroup {

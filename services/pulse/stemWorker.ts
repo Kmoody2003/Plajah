@@ -13,13 +13,21 @@ const g = globalThis as any;
 let Processor: any = null;
 
 g.AudioWorkletProcessor = class {
-  port = { postMessage(_m: unknown) { /* nobody listens in a bounce */ }, onmessage: null as unknown };
+  port = {
+    error: '',
+    postMessage(m: { type?: string; message?: string }) {
+      if (m.type === 'error') this.error = m.message || 'unknown processor error';
+    },
+    onmessage: null as unknown,
+  };
 };
 g.registerProcessor = (_name: string, cls: unknown) => { Processor = cls; };
 g.sampleRate = 44100;
 g.currentFrame = 0;
 g.currentTime = 0;
 const loaded = import(/* @vite-ignore */ workletUrl);
+// One DSP build per worker. Synchronous jobs reuse the heap after pa_destroy.
+let idle: { abi: number; exports: WebAssembly.Exports } | undefined;
 
 export interface StemJob {
   id: number;
@@ -39,8 +47,10 @@ self.onmessage = async (e: MessageEvent<StemJob>) => {
     g.currentFrame = 0;
     g.currentTime = 0;
     const t0 = performance.now();
-    const proc = new Processor({ processorOptions: { module, abi } });
-    if (!proc.ready) throw new Error('instrument engine did not start (ABI?)');
+    const reusableExports = idle?.abi === abi ? idle.exports : undefined;
+    idle = undefined;
+    const proc = new Processor({ processorOptions: { module, abi, reusableExports } });
+    if (!proc.ready) throw new Error('instrument engine did not start: ' + (proc.port.error || 'no processor response'));
     for (const m of messages) proc.onMessage(m);
     const t1 = performance.now();
     const L = new Float32Array(frames), R = new Float32Array(frames);
@@ -55,7 +65,9 @@ self.onmessage = async (e: MessageEvent<StemJob>) => {
       R.set(n === QUANTUM ? outs[1] : outs[1].subarray(0, n), f);
     }
     const t2 = performance.now();
+    if (!proc.ready || proc.port.error) throw new Error(proc.port.error || 'instrument stopped during render');
     proc.dispose();
+    idle = { abi, exports: proc.x };
     (self as unknown as Worker).postMessage({ id, L, R, ms: { setup: t1 - t0, render: t2 - t1 } }, [L.buffer, R.buffer]);
   } catch (err) {
     (self as unknown as Worker).postMessage({ id, error: String((err as Error)?.message ?? err) });

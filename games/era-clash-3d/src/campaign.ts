@@ -625,6 +625,7 @@ async function enter(req: PrologueEnterRequest) {
     mistBefore = (lookCtl as { mist?: number } | null)?.mist ?? 0;
     void music.go('narration', 1.2);
     void opening.play({
+      introFrom: req.introFrom,
       onReady: () => {
         // Render Beat 1 Shot 0 (Lady Sayo Hero Shot) BEFORE lifting the prologue curtain: Haru, Chen & Roland never appear frozen!
         try {

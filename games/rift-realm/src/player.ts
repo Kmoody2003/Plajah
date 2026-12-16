@@ -106,6 +106,18 @@ export class PlayerController {
   moveMul = 1;
   /** Live Vibe / Community Multiplayer Forge physics multipliers (defaults = exact first-party feel). */
   vibePhysics = { gravityScale: 1, playerSpeedMult: 1, jumpMult: 1, bounciness: 0 };
+  /** Apply an immediate kinetic impulse (used by Vibe Jump Pads, Lava bounces, and Tag knock-hops). */
+  applyVibeImpulse(ix: number, iy: number, iz: number): void {
+    this.vel.x += ix;
+    this.vel.z += iz;
+    if (iy > 0) {
+      this.vy = Math.max(this.vy, iy);
+      this.onGround = false;
+      this.coyote = 0;
+    } else if (iy < 0) {
+      this.vy += iy;
+    }
+  }
   private crouchToggle = false;
   /** Seconds left lying on the floor after being downed (death clip held), then onRespawn. */
   private downedT = 0;

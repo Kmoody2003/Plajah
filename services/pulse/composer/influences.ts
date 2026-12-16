@@ -235,12 +235,12 @@ export const INFLUENCES: Record<InfluenceId, Influence> = {
     dubThrows: true,
   },
   'drill-trap': {
-    id: 'drill-trap', label: 'UK Drill & Trap', brings: 'syncopated 3-3-2 drill percussion, dark sliding 808 energy and icy bell stabs',
+    id: 'drill-trap', label: 'UK Drill & Trap', brings: 'syncopated 3-3-2 drill percussion, dark sliding 808 energy and muted pluck answers',
     drums: { rim: '...6..5.....6...', perc: 'x..5..5.x..5..5.' },
     scale: { minor: 'phrygian', major: 'minor' },
     votes: { darkness: 0.9, syncopation: 0.88, space: 0.78, riff: 0.82 },
     guests: [
-      { player: 'nova', persona: 'club', genre: 'house', preset: 'Atlanta Dark Trap Bell' },
+      { player: 'nova', persona: 'club', genre: 'house', preset: 'Bloom Pluck' },
     ],
   },
   'footwork-ghettotech': {

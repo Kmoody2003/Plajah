@@ -141,6 +141,7 @@ export function arrangeTrack(inp: ArrangeInput): ArrangedTrack {
         bars: 8,
         keyPc,
         scaleId,
+        hook: hookBefore(notes, bar * 4),
         callback: true,
       });
       notes.push(...perf.notes.map((n) => ({ ...n, vel: Math.min(0.88, n.vel * 0.9) })));

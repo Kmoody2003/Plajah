@@ -1,0 +1,213 @@
+{
+ "model": "eleven_v4",
+ "loudness": "-23 LUFS mono, like the other clips",
+ "voices": {
+  "Narrator": {
+   "name": "Chihiro Fujimoto",
+   "voiceId": 1107,
+   "stability": 0.55
+  },
+  "Haru": {
+   "name": "Kenji Nakagawa",
+   "voiceId": 1260,
+   "stability": 0.55
+  },
+  "Roland": {
+   "name": "Jack Thornhill",
+   "voiceId": 541,
+   "stability": 0.45
+  },
+  "Chen": {
+   "name": "Tan Wei Ming",
+   "voiceId": 791,
+   "stability": 0.5
+  }
+ },
+ "lines": [
+  {
+   "id": "n-sea-open",
+   "who": "Narrator",
+   "text": "[soft, urgent, hushed] You came. My hawk found you, and you came. But the fog has come in with them: three wakō ships are feeling their way toward the harbour. Stop them on the water, Haru, before they reach the town."
+  },
+  {
+   "id": "h-sea-open",
+   "who": "Haru",
+   "text": "[low, calm voice, almost a whisper] Chen. Roland. Quiet oars. Under this pre-dawn mist they cannot see us. We swim in silent, take the ships, and burn them before daybreak."
+  },
+  {
+   "id": "h-voy1-sayo",
+   "who": "Haru",
+   "text": "[low, quiet voice, admiring] Look above the mist toward the ridge. Lady Sayo holds Takamine Castle alone until her father rides back. Seventeen winters old, and she sent his hawk rather than kneel."
+  },
+  {
+   "id": "r-voy1-tease",
+   "who": "Roland",
+   "text": "[hearty, teasing, rough English voice] Ha! Twice since we left the quay you have spoken of the lady on the hill, samurai. Speak plain — is that fealty to the fortress, or has the noble Crimson Blade caught a tender heart for Lord Takamine’s daughter?"
+  },
+  {
+   "id": "h-voy1-oath",
+   "who": "Haru",
+   "text": "[low, firm, calm voice] Steady your jest, Roland. My loyalty belongs to Lord Takamine, and my duty to his house and this city. A samurai’s oath asks nothing more — and nothing less."
+  },
+  {
+   "id": "r-voy1-love",
+   "who": "Roland",
+   "text": "[softer, rueful, wistful] Forgive me, my friend. A jest pushed too far... Before the Rift hurled me onto your shores, there was a woman back home I swore I would return to. When the mist blurs the lanterns, I still see her waiting by the wall."
+  },
+  {
+   "id": "c-voy1-fish",
+   "who": "Chen",
+   "text": "[warm, gentle, light Chinese accent, quietly delighted] Look down beside the keel — a silver carp gliding right beneath our oar. The winds have favored us tonight, my brothers, as well as the waters. A good omen."
+  },
+  {
+   "id": "r-voy2-thrill",
+   "who": "Roland",
+   "text": "[exhilarated, boisterous, laughing] Now that is how you wake a sleeping fleet! Half the rogues in the lower hold had not even set down their cups before my blade sang through them!"
+  },
+  {
+   "id": "h-voy2-stealth",
+   "who": "Haru",
+   "text": "[low, dry, reproving] Your blade sang loud enough to rouse the entire bay, knight. The dark mist shields us only until we strike."
+  },
+  {
+   "id": "c-voy2-humor",
+   "who": "Chen",
+   "text": "[warm, wry, light Chinese accent] A western knight brings thunder, a samurai brings the silent cut, and the humble monk is left holding the oar so neither of them drowns. Truly, Heaven builds curious brotherhoods."
+  },
+  {
+   "id": "h-voy3-bond",
+   "who": "Haru",
+   "text": "[low, quiet, moved] One hull remains — their captain’s flagship. Neither of you was born beneath Takamine’s banners, yet you row beside me into the dark."
+  },
+  {
+   "id": "r-voy3-honor",
+   "who": "Roland",
+   "text": "[fierce, hearty] Brigands burning honest folk in their beds is the same villainy in any century, Haru. Point me toward the captain’s hull — my sword arm is still warm!"
+  },
+  {
+   "id": "c-voy3-tea",
+   "who": "Chen",
+   "text": "[wry, then earnest, light Chinese accent] And I would far rather be steeping mountain tea than ferrying two madmen into embers and fog. Yet a temple that closes its doors to a burning city is nothing but empty wood."
+  },
+  {
+   "id": "c-voy4-past1",
+   "who": "Chen",
+   "text": "[quiet, reflective, light Chinese accent] Before the sea split open and cast me onto your coast, I kept a quiet monastery high across the western mountains. Twenty winters I trained my hands to stillness, believing my days of conflict were dust behind me."
+  },
+  {
+   "id": "c-voy4-past2",
+   "who": "Chen",
+   "text": "[quiet, gentle wonder] Yet here I sit with soot upon my sleeves, between a samurai of Sengoku and a knight of another realm, rowing toward a breaking dawn."
+  },
+  {
+   "id": "r-voy4-quiet",
+   "who": "Roland",
+   "text": "[quiet, thoughtful] Three strangers torn from three ages... dropped into one wooden skiff on the very night a city needed saving."
+  },
+  {
+   "id": "c-voy4-fate",
+   "who": "Chen",
+   "text": "[soft, searching, awed] Tell me, my brothers — as the morning mist parts and the bells of Otsu-no-ura wake... what divine force orchestrated our fates, drew three distant worlds together, and placed us side by side for this hour?"
+  },
+  {
+   "id": "c-hold-boat",
+   "who": "Chen",
+   "text": "[whispers, calm] Slip in quiet, both of you. I will hold the skiff here in the mist and have the oar poised for your leap."
+  },
+  {
+   "id": "h-swim-in",
+   "who": "Haru",
+   "text": "[whispers] Keep low in the water, Roland. Aim for the dark rail — they have no idea we are here."
+  },
+  {
+   "id": "h-board",
+   "who": "Haru",
+   "text": "[sharp, urgent whisper] On deck. Now!"
+  },
+  {
+   "id": "r-hull-charge",
+   "who": "Roland",
+   "text": "[shouting, eager] Take the deck, Haru — I’m dropping into the hold to clear the rats below!"
+  },
+  {
+   "id": "r-hull-mid",
+   "who": "Roland",
+   "text": "[laughs, breathless] Haha! Three down in the bilge — didn’t even spill their wine!"
+  },
+  {
+   "id": "r-hull-clear",
+   "who": "Roland",
+   "text": "[shouting] Hold is clear, Haru! Put the torch to her and jump!"
+  },
+  {
+   "id": "h-fire",
+   "who": "Haru",
+   "text": "[urgent, commanding] Let her burn — over the rail!"
+  },
+  {
+   "id": "n-ship-sighted",
+   "who": "Narrator",
+   "text": "[soft, low, tense] There. A dark hull in the pre-dawn mist, lanterns warm on her deck. Her crew suspects nothing."
+  },
+  {
+   "id": "n-captain",
+   "who": "Narrator",
+   "text": "[low and ominous] The largest of them. Their captain’s flagship. Take her under the mist and break their fleet."
+  },
+  {
+   "id": "n-ship-burn-1",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] One ship burns against the dark. Two more wait in the fog."
+  },
+  {
+   "id": "n-ship-burn-2",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] Two burn. Only their captain’s flagship remains."
+  },
+  {
+   "id": "n-ships-done",
+   "who": "Narrator",
+   "text": "[soft, relieved, resolute] Three fires light the pre-dawn sea. Row for Otsu-no-ura — daybreak is coming, and the harbour still needs you."
+  },
+  {
+   "id": "n-fishers",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] Fishing boats in the fog, taken with their crews still aboard. Free them if you can."
+  },
+  {
+   "id": "h-freed-fisher",
+   "who": "Haru",
+   "text": "[gentle, low voice] Take your boat home. Keep close to the shore."
+  },
+  {
+   "id": "n-fishers-done",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] Every fishing boat is free. The harbour will remember who brought them home."
+  },
+  {
+   "id": "n-mist-lift",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] The pre-dawn mist thins. Ahead lie the quay, the warehouses, and the raiders who landed before you."
+  },
+  {
+   "id": "h-land",
+   "who": "Haru",
+   "text": "[low, calm, commanding] Bring us in, Chen. Roland, take the pier — I have the steps."
+  },
+  {
+   "id": "n-port-ship",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] One of their ships is already moored at the west pier. Burn her where she lies, and they have no way home."
+  },
+  {
+   "id": "n-port-burnt",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] Their last ship burns at her mooring. The road runs north through the old forest to the Outer Wall, and the raiders have gone before you."
+  },
+  {
+   "id": "n-hint-sea",
+   "who": "Narrator",
+   "text": "[soft, low, unhurried] Steer toward the warm lanterns in the mist, slip into the water, and grapple up the dark hull."
+  }
+ ]
+}

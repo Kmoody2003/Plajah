@@ -12,8 +12,12 @@ import { computeAdaptiveFov } from '../../../playkit/platform/mobileStandard';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB, retarget, CMU_TO_CONTRACT, type RigSpec } from './core/character';
 import { Bird, SPECIES } from './core/bird';
-import { OPENING_IDS, NARRATOR, LINES } from './narration';
+import { OPENING_IDS, INTRO_IDS, NARRATOR, LINES } from './narration';
+import { roadX } from './chapter1';
+import { OTSU } from './otsu';
+import { COAST_DZ } from './river';
 import type { Voice } from './voice';
+import { sheetMaterial } from './core/materials';
 
 export interface OpeningCtx {
   scene: THREE.Scene;
@@ -59,7 +63,7 @@ interface Shot {
   enter?: () => void;
   tick?: (t: number, dt: number) => void;
 }
-interface Beat { line: string; shots: Shot[]; enter?: () => void }
+interface Beat { line: string; shots: Shot[]; enter?: () => void; /** a chapter super over the first seconds (the intro beats) */ super?: { kicker: string; title: string } }
 
 export class Opening {
   active = false;
@@ -67,6 +71,11 @@ export class Opening {
   private skipBtn: HTMLButtonElement;
   private card: HTMLDivElement;
   private beats: Beat[] = [];
+  /** The tale's four prologue beats (the story card read aloud, INTRO_IDS), filmed in the world before Sayo's six. */
+  private introBeats: Beat[] = [];
+  private sayoBeats: Beat[] = [];
+  private superEl: HTMLDivElement;
+  private superTimer = 0;
   private bi = -1; private si = 0;
   private bt = 0; private st = 0; private beatDur = 10;
   private lineDone = false;
@@ -107,6 +116,11 @@ export class Opening {
     this.card = document.createElement('div');
     this.card.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:30;display:none;box-shadow:inset 0 11vh 0 0 #000, inset 0 -11vh 0 0 #000;transition:opacity .6s';
     document.body.appendChild(this.card);
+    // the chapter super (kicker + title) over the prologue beats, in the upper letterbox bar
+    this.superEl = document.createElement('div');
+    this.superEl.id = 'openSuper';
+    this.superEl.style.cssText = 'position:fixed;left:max(4vw, env(safe-area-inset-left));top:calc(11vh + 14px);z-index:31;pointer-events:none;opacity:0;transition:opacity 1.1s ease, transform 1.4s ease;transform:translateY(6px);color:#f4e6c8;text-shadow:0 1px 3px #000,0 0 18px #000;max-width:86vw';
+    document.body.appendChild(this.superEl);
     // the quest tracker, waypoint and compass belong to the game, not the film: hidden while it plays
     const css = document.createElement('style');
     css.textContent = 'body.filming #qObj, body.filming #qWay, body.filming #qCompass, body.filming #qHint, body.filming #qLog { visibility: hidden !important; }';
@@ -116,7 +130,7 @@ export class Opening {
   /** Dev (captures): stop the clock on beat `bi`, shot `si`, at `t` (0…1); the world keeps moving under it. */
   private frozen = false;
   async still(bi: number, si: number, t: number) {
-    if (!this.active) { await this.start(); this.c.voice.hush(); }
+    if (!this.active) { await this.start(undefined, 0); this.c.voice.hush(); }   // all ten beats: the prologue's four, then Sayo's six
     this.frozen = true;
     const b = this.beats[bi];
     if (bi !== this.bi) { this.bi = bi; b.enter?.(); }
@@ -130,9 +144,13 @@ export class Opening {
   /** Pad B / Back (main.ts forwards it). */
   skip() { if (this.active) { this.timing.skipped = true; this.finish(); } }
 
-  async play(opts?: { onReady?: () => void }): Promise<void> {
+  /**
+   * `introFrom`: the first of the tale's four prologue beats still to tell (0 = all four; the Read Prologue's stills
+   * may have told some while the world loaded). Absent or 4 = Sayo's six beats only.
+   */
+  async play(opts?: { onReady?: () => void; introFrom?: number }): Promise<void> {
     if (this.active) return;
-    await this.start(opts?.onReady);
+    await this.start(opts?.onReady, opts?.introFrom ?? INTRO_IDS.length);
     return new Promise((r) => { this.done = r; });
   }
   /**
@@ -150,14 +168,14 @@ export class Opening {
     this.prepared ??= (async () => {
       const t0 = performance.now(), prep = this.prep = { build: 0, clips: 0, compile: [] as number[] };
       const buildP = this.build().then(() => { prep.build = performance.now() - t0; });
-      const clipsP = Promise.all(OPENING_IDS.map((id) => this.c.voice.getTimings(id).then((t) => { if (t.duration > 0.2) this.clipSec.set(id, t.duration); })))
+      const clipsP = Promise.all([...INTRO_IDS, ...OPENING_IDS].map((id) => this.c.voice.getTimings(id).then((t) => { if (t.duration > 0.2) this.clipSec.set(id, t.duration); })))
         .then(() => { prep.clips = performance.now() - t0; });
       await Promise.all([buildP, clipsP]);
       // Lock Beat 0's three shots directly to Sayo's real spoken sentences in n-open-castle.mp3:
       // Shot 0 = Hero Close-Up ("My name is Sayo. I was seventeen the spring the sea opened.")
       // Shot 1 = Castle Keep ("My father, Lord Takamine, had taken his spears inland to the war,")
       // Shot 2 = Over-shoulder Bay ("and left me his castle above the bay.")
-      const b0 = this.beats[0];
+      const b0 = this.sayoBeats[0];
       if (b0?.line === 'n-open-castle' && b0.shots.length === 3) {
         const tm = await this.c.voice.getTimings('n-open-castle').catch(() => null);
         if (tm && tm.duration > 2 && tm.words.length > 10) {
@@ -177,7 +195,7 @@ export class Opening {
       }
       if (this.c.compile && this.beats.length) {
         const cam = this.c.camera, was = { p: cam.position.clone(), q: cam.quaternion.clone() };
-        const sh = this.beats[0].shots[0]; sh.cam(0, this._a); sh.look(0, this._b);
+        const sh = (this.introBeats[0] ?? this.beats[0]).shots[0]; sh.cam(0, this._a); sh.look(0, this._b);
         cam.position.copy(this._a); cam.lookAt(this._b);
         const c0 = performance.now();
         await this.c.compile().catch(() => {});
@@ -194,11 +212,12 @@ export class Opening {
     for (const o of this.keep) o.removeFromParent();
     this.keep.length = 0; this.prepared = null; this.isReady = false;
   }
-  private async start(onReady?: () => void) {
+  private async start(onReady?: () => void, introFrom = INTRO_IDS.length) {
     this.timing = { clicked: performance.now(), started: 0, beats: [], frames: 0, ended: 0, skipped: false };
     await this.prepare();
     this.prepared = null;   // a later run builds afresh (finish() takes the sets down)
     this.isReady = false;
+    this.beats = [...this.introBeats.slice(Math.max(0, Math.min(this.introBeats.length, introFrom))), ...this.sayoBeats];
     this.active = true;
     this.timing.started = performance.now();
     this.skipBtn.style.display = ''; this.card.style.display = ''; document.body.classList.add('filming');
@@ -207,7 +226,7 @@ export class Opening {
     this.saved = { hemi: lights.hemi.intensity, amb: lights.amb.intensity, env: (scene as unknown as { environmentIntensity?: number }).environmentIntensity ?? 1, fov: camera.fov,
       vis: [hero.visible, ...allies.map((a) => a.visible)] };
     hero.visible = false; allies.forEach((a) => (a.visible = false));
-    this.c.look.setRaid(0.55);   // the third night: the harbour already burning
+    this.c.look.setRaid(this.beats[0] === this.sayoBeats[0] ? 0.55 : 0);   // the tale opens at peace; Sayo's third night burns
     // Stage Beat 0 Shot 0 (Lady Sayo's hero close-up) BEFORE revealing the 3D scene and starting her introduction
     this.enterBeat(0, false);
     this.sayoMixer?.update(0.016);
@@ -278,6 +297,7 @@ export class Opening {
     const clip = this.clipSec.get(b.line);
     this.beatDur = Math.max(b.shots.length * 1.4, clip ? clip : words * 0.3 + 0.5);
     b.enter?.(); b.shots[0].enter?.();
+    this.showSuper(b.super ?? null);
     this.timing.beats.push({ line: b.line, at: performance.now(), dur: this.beatDur });
     if (speak) this.speakCurrentBeat();
   }
@@ -304,6 +324,7 @@ export class Opening {
     removeEventListener('keydown', this.onKey, true);
     this.c.voice.hush();
     this.skipBtn.style.display = 'none'; this.card.style.display = 'none'; document.body.classList.remove('filming');
+    this.showSuper(null);
     const { scene, lights, camera, hero, allies } = this.c;
     if (this.saved) {
       lights.hemi.intensity = this.saved.hemi; lights.amb.intensity = this.saved.amb;
@@ -317,6 +338,17 @@ export class Opening {
     this.keep.length = 0;
     this.crewOn = false;
     const d = this.done; this.done = null; d?.();
+  }
+
+  private showSuper(s: { kicker: string; title: string } | null) {
+    clearTimeout(this.superTimer);
+    const el = this.superEl;
+    if (!s) { el.style.opacity = '0'; return; }
+    el.innerHTML = `<div style="font:600 12px/1.4 Cinzel,serif;letter-spacing:.22em;color:#e8b4c4">${s.kicker}</div>`
+      + `<div style="font:800 clamp(20px,3.2vw,34px)/1.15 Cinzel,serif;letter-spacing:.04em;margin-top:4px">${s.title}</div>`;
+    el.style.transform = 'translateY(6px)'; el.style.opacity = '0';
+    requestAnimationFrame(() => { el.style.opacity = '1'; el.style.transform = 'translateY(0)'; });
+    this.superTimer = window.setTimeout(() => { el.style.opacity = '0'; }, 5200);
   }
 
   // ── The sets ──────────────────────────────────────────────────────────────────────────────────────────
@@ -460,7 +492,71 @@ export class Opening {
         ];
       })() },
     ];
-    this.beats = beats;
+    this.sayoBeats = beats;
+    // Sayo's castle beat sets her night's look itself (the prologue beats before it may have left peace or fire)
+    const castleEnter = beats[0].enter;
+    beats[0].enter = () => { this.c.look.setRaid(0.55); this.c.look.setMist(0); this.crewOn = false; this.c.hero.visible = false; this.c.allies.forEach((a) => (a.visible = false)); castleEnter?.(); };
+    this.introBeats = this.buildIntro(C, hAt, fixed, path, ship, setLights);
+    this.beats = [...this.introBeats, ...this.sayoBeats];
+  }
+
+  /**
+   * The tale's prologue (tale.ts intro + Chapter I's story, voiced as n-intro-0/1 and n-ch1-0/1), filmed in the
+   * world instead of over stills: the city at peace under the snow mountain, the sea opening, the wakō out of the
+   * fog and the three in their boat, the harbour burning, the streets on fire and the castle above them.
+   */
+  private buildIntro(C: THREE.Vector3, hAt: (x: number, z: number, up: number) => THREE.Vector3,
+    fixed: (p: THREE.Vector3) => (t: number, o: THREE.Vector3) => THREE.Vector3,
+    path: (a: THREE.Vector3, b: THREE.Vector3) => (t: number, o: THREE.Vector3) => THREE.Vector3,
+    ship: (i: number) => THREE.Vector3, setLights: (room: boolean) => void): Beat[] {
+    const look = this.c.look;
+    const B = () => this.c.harbour?.boat()?.pos ?? V(-24, 0, -508);
+    const quayZ = -66 + COAST_DZ;   // the harbour quay front (otsu.ts), moved south with the coast
+    const rX = (z: number) => roadX(z);
+    const street = (z: number, up: number, dx = 0) => hAt(rX(z) + dx, z, up);
+    const peace = () => { setLights(false); look.setRaid(0); look.setMist(0); this.crewOn = false; this.c.hero.visible = false; this.c.allies.forEach((a) => (a.visible = false)); };
+    return [
+      { line: INTRO_IDS[0], super: { kicker: 'PROLOGUE I · SENGOKU AGE, c. 1570', title: 'The Peace of Otsu-no-ura' }, enter: peace, shots: [
+        // high over the bay, drifting in toward the town, the castle and the snow mountain behind them
+        { share: 0.38, fov: 50, enter: () => this.c.focus(V(0, 0, -120)),
+          cam: path(V(-26, 46, quayZ - 150), V(-16, 40, quayZ - 95)), look: path(V(0, 8, -300), V(4, 18, 60)) },
+        // a slow crane up the keep on its hill: Lord Takamine's castle above the bay
+        { share: 0.32, fov: 36, enter: () => this.c.focus(C),
+          cam: path(V(C.x - 110, C.y + 4, C.z - 170), V(C.x - 80, C.y + 16, C.z - 128)), look: path(V(C.x, C.y + 8, C.z), V(C.x, C.y + 16, C.z)) },
+        // low over the water, looking out to sea: the fog rises where the seam reaches the bay
+        { share: 0.30, fov: 42, enter: () => this.c.focus(V(-30, 0, quayZ - 110)),
+          tick: (t) => look.setMist(0.15 + 0.85 * t),
+          cam: path(V(-34, 5.5, quayZ - 60), V(-30, 3.6, quayZ - 150)), look: path(V(-30, 4, quayZ - 420), V(-24, 3, quayZ - 520)) },
+      ] },
+      { line: INTRO_IDS[1], super: { kicker: 'PROLOGUE II · THE SEAM IN THE SEA', title: 'Warriors of Three Ages' }, enter: () => { look.setMist(0.55); look.setRaid(0.2); }, shots: [
+        // low on the swell, gliding past the wakō hulls as they come out of the fog
+        { share: 0.55, fov: 36, enter: () => this.c.focus(ship(0)),
+          cam: (t, o) => o.copy(ship(0)).add(V(-26 + 8 * t, 2.2, 40 - 8 * t)), look: (_t, o) => o.copy(ship(0)).setY(5) },
+        // and far above them, in the same fog, one small boat with three men in it
+        { share: 0.45, fov: 40, enter: () => { this.crewOn = true; this.seatCrew(true); this.c.focus(B()); look.setMist(0.9); },
+          cam: (t, o) => o.copy(B()).add(V(-12 + 3 * t, 17 - 8 * t, -15 + 5 * t)), look: (_t, o) => o.copy(B()).setY(1) },
+      ] },
+      { line: INTRO_IDS[2], super: { kicker: 'CHAPTER I · THE HARBOUR CITY OF OTSU-NO-URA', title: 'Smoke Over Otsu-no-ura' },
+        enter: () => { look.setMist(0.35); look.setRaid(1); this.crewOn = false; this.c.hero.visible = false; this.c.allies.forEach((a) => (a.visible = false)); }, shots: [
+        // along the burning quay from the water: the fishing fleet and the dock warehouses alight
+        { share: 0.4, fov: 40, enter: () => this.c.focus(V(-30, 0, quayZ)),
+          cam: path(V(-64, 3.4, quayZ - 24), V(-22, 3.2, quayZ - 20)), look: path(V(-52, 5, quayZ + 12), V(-14, 5, quayZ + 12)) },
+        // high over the harbour, up the forest road toward the Outer Wall and the smoke over the city
+        { share: 0.3, fov: 46, enter: () => this.c.focus(V(0, 0, -200)),
+          cam: path(V(-24, 44, quayZ - 70), V(-14, 38, quayZ - 30)), look: path(V(0, 6, -260), V(0, 10, OTSU.wallZ - 20)) },
+        // the Outer Wall's gate at the end of the road
+        { share: 0.3, fov: 38, enter: () => this.c.focus(street(OTSU.wallZ, 0)),
+          cam: path(street(OTSU.wallZ - 46, 2.6, 2), street(OTSU.wallZ - 30, 3.4, 1.5)), look: fixed(street(OTSU.wallZ, 6)) },
+      ] },
+      { line: INTRO_IDS[3], super: { kicker: 'CHAPTER I · THE CASTLE SEAL', title: 'Before the Seam’s Captain Arrives' }, enter: () => { look.setMist(0.2); look.setRaid(1); }, shots: [
+        // down the burning street of the Grand Marketplace, at a walker's height
+        { share: 0.45, fov: 44, enter: () => this.c.focus(street(OTSU.plaza.z, 0)),
+          cam: path(street(OTSU.wallZ + 4, 3.2), street(OTSU.plaza.z - 8, 2.8)), look: path(street(OTSU.plaza.z + 4, 2.4), street(OTSU.plaza.z + 16, 2.6)) },
+        // and up the castle road, over the gates, to the keep: the prize
+        { share: 0.55, fov: 34, enter: () => this.c.focus(C),
+          cam: path(street(OTSU.otemonZ - 10, 30, 6), street(OTSU.otemonZ + 30, 42, 4)), look: path(V(C.x, C.y + 4, C.z), V(C.x, C.y + 14, C.z)) },
+      ] },
+    ];
   }
 
   private crewOn = false;
@@ -493,12 +589,13 @@ export class Opening {
     box(3.6, 0.05, 3.6, m(0xb6a06a, 0.95), 0, -0.025, 0);
     for (const x of [-0.9, 0.9]) box(0.04, 0.052, 3.6, m(0x1f2a24), x, -0.02, 0);
     // walls: shoji (paper on a lattice), pale and lit by the lamp; a dark beam above
-    const paper = m(0xe9e1cf, 0.95); const lat = m(0x4a3524, 0.6);
+    // shoji sheet: four 0.9 m panels side by side per wall (panel = 0.9 x 1.8 m, stretched to the 2.2 m wall)
+    const shoji = sheetMaterial('shoji_lattice', [4, 1]);
+    shoji.side = THREE.DoubleSide;
+    shoji.emissive = new THREE.Color(0xffdfae); shoji.emissiveIntensity = 0.18;   // lamp-lit washi
     for (const [x, z, ry] of [[0, -1.8, 0], [-1.8, 0, Math.PI / 2], [1.8, 0, Math.PI / 2], [0, 1.8, 0]] as [number, number, number][]) {
       const w = new THREE.Group(); w.position.set(x, 0, z); w.rotation.y = ry; R.add(w);
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.2), paper); p.position.y = 1.1; p.material.side = THREE.DoubleSide; p.receiveShadow = p.castShadow = true; w.add(p);
-      for (let i = 0; i <= 12; i++) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.025, 2.2, 0.03), lat); s.position.set(-1.8 + i * 0.3, 1.1, 0.02); w.add(s); }
-      for (let j = 0; j <= 6; j++) { const s = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.025, 0.03), lat); s.position.set(0, j * 0.36 + 0.02, 0.02); w.add(s); }
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.2), shoji); p.position.y = 1.1; p.receiveShadow = p.castShadow = true; w.add(p);
     }
     box(3.7, 0.18, 3.7, m(0x2a1d14), 0, 2.29, 0);   // the ceiling
     // the low desk (tsukue), the inkstone, the brush rest

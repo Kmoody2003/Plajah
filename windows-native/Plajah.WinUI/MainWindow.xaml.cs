@@ -1047,6 +1047,22 @@ public sealed partial class MainWindow : Window
                     _playkitNative.SendControlMessage("applyLiveOp", opEl);
                 }
             }
+            else if (type == "PLAYKIT_NATIVE_SCENE_SYNC")
+            {
+                if (root.TryGetProperty("packetBase64", out var b64El))
+                {
+                    var b64 = b64El.GetString();
+                    if (!string.IsNullOrEmpty(b64))
+                    {
+                        try
+                        {
+                            var bytes = Convert.FromBase64String(b64);
+                            _playkitNative.PushSceneSyncPacket(bytes);
+                        }
+                        catch { /* ignore malformed base64 */ }
+                    }
+                }
+            }
             else if (type == "PLAYKIT_NATIVE_STOP")
             {
                 _playkitNative.Stop();
