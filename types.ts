@@ -5033,7 +5033,9 @@ export interface ChatRoom {
   /** Marks a normal group room as a governed workspace channel: a Film/Business
    *  production channel, or a native org workspace channel (business pages,
    *  churches, labels — the Organization backbone). */
-  workspaceType?: 'PRODUCTION' | 'ORGANIZATION' | 'CLASSROOM_MEETING';
+  workspaceType?: 'PRODUCTION' | 'ORGANIZATION' | 'CLASSROOM_MEETING' | 'PRODUCTION_ROOM';
+  /** For PRODUCTION_ROOM workspaces: the productionRooms/{id} doc this chat belongs to. */
+  productionRoomId?: string;
   classroomId?: string;
   liveClassSessionId?: string;
   productionId?: string;
@@ -5110,11 +5112,90 @@ export interface CollabProject {
   id: string;
   name: string;
   chatRoomId: string;
+  /** Optional Production Room this collaborative Tela board belongs to. */
+  productionRoomId?: string;
+  /** Linked Content HQ / Production Room assets referenced by ID (keeps Tela JSON compact). */
+  linkedAssets?: { assetId: string; name: string; kind: string; mimeType?: string }[];
   whiteboardData?: string; // JSON string of Konva/Fabric state
   assets: { id: string; name: string; url: string; type: string }[];
   links: { title: string; url: string }[];
   updatedAt: number;
   ownerId: string;
+}
+
+// ─── Production Rooms (Universal Persistent Creative Rooms) ───────────────────
+export type ProductionRoomOwnerKind = 'user' | 'org' | 'business';
+export type ProductionRoomSubgroupKind = 'none' | 'department' | 'classroom' | 'teacher';
+export type ProductionRoomVisibility = 'INVITE_ONLY' | 'SUBGROUP' | 'ORG_MEMBERS' | 'PUBLIC';
+export type ProductionRoomAlertLevel = 'ALL' | 'MENTIONS_AND_REVIEWS' | 'MUTED';
+
+export interface ProductionRoomActiveSession {
+  mode: 'VIDEO' | 'AUDIO' | 'SOLO_RECORD';
+  hostUid: string;
+  hostName: string;
+  startedAt: number;
+  recording?: boolean;
+  participantCount?: number;
+}
+
+export interface ProductionRoomMemberInfo {
+  uid: string;
+  displayName: string;
+  photoURL?: string;
+  sources: Array<'OWNER' | 'LEAD' | 'ORG' | 'DEPARTMENT' | 'CLASSROOM' | 'BUSINESS_STAFF' | 'INVITED'>;
+  isLead: boolean;
+}
+
+export interface ProductionRoomQuotaSummary {
+  scopeKind: ProductionRoomOwnerKind;
+  scopeId: string;
+  usedBytes: number;
+  capBytes: number;
+  roomBytes: number;
+}
+
+export interface ProductionRoom {
+  id: string;
+  isDefault: boolean;
+  enabled: boolean;
+  archived?: boolean;
+  title: string;
+  description?: string;
+  /** Billing & storage owner — maps 1:1 to Content HQ OwnerScope & resolveHqCapBytes. */
+  ownerScopeKind: ProductionRoomOwnerKind;
+  ownerScopeId: string;
+  ownerUid: string;
+  ownerLabel?: string;
+  /** Optional subgroup attachment (department/ministry, classroom, or standalone teacher). */
+  subgroupKind: ProductionRoomSubgroupKind;
+  subgroupId?: string;
+  subgroupLabel?: string;
+  /** Default: 'INVITE_ONLY'. Can widen to SUBGROUP, ORG_MEMBERS, or PUBLIC. */
+  visibility: ProductionRoomVisibility;
+  /** Explicitly invited collaborators (inside or outside the org). */
+  invitedUids: string[];
+  /** Owner + org admins / department heads / classroom teacher who can manage scope & invites. */
+  leadUids: string[];
+  /** Server-resolved union of leads + scoped roster + invitedUids. */
+  memberUids: string[];
+  /** Per-member alert level overrides (default 'ALL'). */
+  alertPrefs?: Record<string, ProductionRoomAlertLevel>;
+  /** Linked dedicated ChatRoom (`prodroom_chat_<id>`) in chat_rooms. */
+  chatRoomId: string;
+  /** Default Tela-backed collaborative board (`prodroom_board_<id>`) in collab_projects. */
+  defaultBoardId: string;
+  /** All Tela boards/scripts pinned to this room (includes defaultBoardId). */
+  boardIds: string[];
+  /** Optional read-only references to existing Content HQ / library assets (zero storage duplication). */
+  linkedAssetIds?: string[];
+  /** Lightweight live discussion / recording status indicator. */
+  activeSession?: ProductionRoomActiveSession | null;
+  createdAt: number;
+  updatedAt: number;
+  lastActivityAt: number;
+  lastActivitySummary?: string;
+  lastActivityByUid?: string;
+  lastActivityByName?: string;
 }
 
 export interface CallSession {

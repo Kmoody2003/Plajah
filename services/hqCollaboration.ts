@@ -58,6 +58,18 @@ export async function listHqVersions(assetId: string): Promise<HqAssetVersion[]>
 }
 
 export async function addHqVersion(asset: OrgAsset, file: File, changeNote?: string, onProgress?: (n: number) => void): Promise<HqAssetVersion> {
+  // Production Room assets route new versions through the server-mediated Production Room uploader
+  // so invited guests (including on user-scoped rooms) stay billed against the room owner's quota,
+  // re-trigger malware scanning, and fan out team content alerts automatically.
+  if (asset.productionRoomId) {
+    const { uploadProductionRoomFile } = await import('./productionRoomClient');
+    const result = await uploadProductionRoomFile(asset.productionRoomId, file, {
+      replaceAssetId: asset.id,
+      changeNote,
+      onProgress,
+    });
+    return result.version;
+  }
   const a = await actor();
   const versions = await listHqVersions(asset.id);
   const number = (versions[0]?.version || asset.versionCount || 0) + 1;
@@ -120,7 +132,8 @@ export async function requestHqReview(asset: OrgAsset, reviewerUids: string[], d
   await recordHqActivity(asset, 'REVIEW_REQUESTED', { reviewId: out.id, reviewerCount: ids.length });
   await Promise.all(ids.filter(id => id !== a.uid).map(userId => createNotification({ userId, senderId: a.uid,
     senderName: a.name, senderPhoto: a.photo, type: 'CONTENT', title: 'Review requested',
-    message: `${a.name} asked you to review ${asset.name}.`, targetId: asset.id, link: `content-hq:${asset.id}` })));
+    message: `${a.name} asked you to review ${asset.name}.`, targetId: asset.id,
+    link: asset.productionRoomId ? `prodroom:${asset.productionRoomId}:ASSETS:${asset.id}` : `content-hq:${asset.id}` })));
   return review;
 }
 

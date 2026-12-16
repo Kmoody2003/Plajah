@@ -31,6 +31,7 @@ import {
   CheckCircle2,
   Wand2,
   Trash2,
+  Clapperboard,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Classroom, Lesson, Assignment, Submission, ProgressReport, ClassroomModule, LiveClassSession, StudentGrade } from '../types';
@@ -60,6 +61,7 @@ const ArchitectureDisciplineView = lazy(() => import('./ArchitectureDisciplineVi
 const WorldHistoryDisciplineView = lazy(() => import('./WorldHistoryDisciplineView'));
 const ArchaeologyDisciplineView = lazy(() => import('./ArchaeologyDisciplineView'));
 const ScienceDisciplineView = lazy(() => import('./ScienceDisciplineView'));
+const ProductionRoomPicker = lazy(() => import('./productionRooms/ProductionRoomPicker'));
 import { SCIENCE_DISCIPLINES } from '../data/scienceDisciplines';
 
 interface ClassroomsViewProps {
@@ -1319,7 +1321,7 @@ export const ClassroomDetail: React.FC<{ classroom: Classroom; onBack: () => voi
   const { joinMeeting, inCall } = useCall();
   const [meetingError, setMeetingError] = useState('');
   const [joiningMeeting, setJoiningMeeting] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'SYLLABUS' | 'LESSONS' | 'ASSIGNMENTS' | 'LIVE' | 'GRADES'>('SYLLABUS');
+  const [activeTab, setActiveTab] = useState<'SYLLABUS' | 'LESSONS' | 'ASSIGNMENTS' | 'LIVE' | 'PRODUCTION' | 'GRADES'>('SYLLABUS');
   const [isEnrolled, setIsEnrolled] = useState(classroom.enrolledStudents.includes(user?.uid || ''));
   const [isOwner] = useState(classroom.ownerId === user?.uid);
 
@@ -1629,8 +1631,9 @@ export const ClassroomDetail: React.FC<{ classroom: Classroom; onBack: () => voi
                 { id: 'SYLLABUS',     label: 'Syllabus',     icon: FileText   },
                 { id: 'LESSONS',      label: 'Lessons',       icon: PlayCircle, locked: !isEnrolled && !isOwner },
                 { id: 'ASSIGNMENTS',  label: 'Assignments',   icon: BookOpen,   locked: !isEnrolled && !isOwner },
-                { id: 'LIVE',         label: 'Live Sessions', icon: Video,      locked: !isEnrolled && !isOwner },
-                { id: 'GRADES',       label: 'Progress',      icon: BarChart3,  locked: !isEnrolled && !isOwner },
+                { id: 'LIVE',         label: 'Live Sessions',    icon: Video,        locked: !isEnrolled && !isOwner },
+                { id: 'PRODUCTION',   label: 'Production Room',  icon: Clapperboard, locked: !isEnrolled && !isOwner },
+                { id: 'GRADES',       label: 'Progress',         icon: BarChart3,    locked: !isEnrolled && !isOwner },
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -2031,6 +2034,23 @@ export const ClassroomDetail: React.FC<{ classroom: Classroom; onBack: () => voi
                       ))}
                     </div>
                   )}
+                </motion.div>
+              )}
+
+              {/* PRODUCTION ROOM */}
+              {activeTab === 'PRODUCTION' && (
+                <motion.div key="production" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+                  <Suspense fallback={null}>
+                    <ProductionRoomPicker
+                      ownerScopeKind="user"
+                      ownerScopeId={classroom.ownerId}
+                      ownerLabel={classroom.ownerName}
+                      subgroupKind="classroom"
+                      subgroupId={classroom.id}
+                      subgroupLabel={classroom.title}
+                      canCreate={isOwner}
+                    />
+                  </Suspense>
                 </motion.div>
               )}
 

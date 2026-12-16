@@ -58,6 +58,7 @@ import AlbumCreator from './AlbumCreator';
 import BusinessLaunchModal from './business/BusinessLaunchModal';
 import ContentAssetManager from './ContentAssetManager';
 import { HqFilesTab } from './ContentHQ';
+const ProductionRoomPicker = React.lazy(() => import('./productionRooms/ProductionRoomPicker'));
 import InterestsNotebook from './InterestsNotebook';
 import MailingListManager from './MailingListManager';
 import FileUploader from './FileUploader';
@@ -1636,6 +1637,18 @@ const UserDashboard: React.FC<UserDashboardProps> = ({ user, onBack, currentThem
                     ))}
                   </div>
                 </div>
+              </section>
+
+              {/* Production Rooms — persistent private creative workspace (default ON, invite-only) */}
+              <section className="mb-8">
+                <React.Suspense fallback={null}>
+                  <ProductionRoomPicker
+                    ownerScopeKind="user"
+                    ownerScopeId={user.uid}
+                    ownerLabel={user.displayName || 'My'}
+                    mode="card"
+                  />
+                </React.Suspense>
               </section>
 
               {/* Content HQ — a private DAM for files, brand specs, and documents (per-account) */}

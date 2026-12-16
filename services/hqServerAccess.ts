@@ -2,6 +2,11 @@
 import { fsGet, fsQuery } from './firebaseAdminRest';
 import { mergeSeats } from './businessStaffServerCore';
 import { canReviewHqSecurity, canSeeHqFile, canUseOrgShare, canWriteHqFile, isOrgShareable } from './hqAccessPolicy';
+import {
+  canCollaborateInProductionRoom,
+  canGovernProductionRoomStorage,
+  canReadProductionRoom,
+} from './productionRoomsPolicy';
 
 export type Row = Record<string, any>;
 
@@ -28,6 +33,16 @@ export async function canOpenHqFile(uid: string, asset: Row | null): Promise<boo
 /** How this person reaches the file: as someone in its own scope, or only through a share to their org. */
 export async function hqFileAccess(uid: string, asset: Row | null): Promise<'own' | 'org_share' | null> {
   if (!asset || !uid) return null;
+  // Production Room assets: gated strictly to room members/viewers (+ owner/IT Admin governance).
+  if (asset.productionRoomId) {
+    const room = await fsGet(`productionRooms/${String(asset.productionRoomId)}`);
+    if (!room) return null;
+    const owner = asset.scopeKind !== 'user' ? await loadScopeOwner(String(asset.scopeKind), String(asset.scopeId)) : null;
+    if (canReadProductionRoom(uid, room as any, owner) || canGovernProductionRoomStorage(uid, room as any, owner)) {
+      return 'own';
+    }
+    return null;
+  }
   if (asset.scopeKind === 'user') return asset.scopeId === uid ? 'own' : null;
   const owner = await loadScopeOwner(String(asset.scopeKind), String(asset.scopeId));
   const membership = asset.scopeKind === 'org' ? await activeMembership(String(asset.scopeId), uid) : null;
@@ -41,6 +56,12 @@ export async function hqFileAccess(uid: string, asset: Row | null): Promise<'own
 
 export async function canWriteHqFileServer(uid: string, asset: Row | null): Promise<boolean> {
   if (!asset || !uid) return false;
+  if (asset.productionRoomId) {
+    const room = await fsGet(`productionRooms/${String(asset.productionRoomId)}`);
+    if (!room) return false;
+    const owner = asset.scopeKind !== 'user' ? await loadScopeOwner(String(asset.scopeKind), String(asset.scopeId)) : null;
+    return canCollaborateInProductionRoom(uid, room as any) || canGovernProductionRoomStorage(uid, room as any, owner);
+  }
   if (asset.scopeKind === 'user') return asset.scopeId === uid;
   return canWriteHqFile(uid, asset, await loadScopeOwner(String(asset.scopeKind), String(asset.scopeId)));
 }

@@ -80,6 +80,12 @@ export interface OrgAsset {
   /** Set on files made by a generator (Fabula's Generate panel and friends). Content HQ is where
    *  generated work lives; this is its provenance — see services/generatedGallery.ts. */
   generation?: import('./generatedGallery').GenerationMeta;
+  /** When set, scopes this asset to a Production Room (still billed against owner's scopeKind/scopeId quota). */
+  productionRoomId?: string;
+  /** How this asset entered the Production Room. */
+  productionAssetOrigin?: 'UPLOAD' | 'RECORDING_VIDEO' | 'RECORDING_AUDIO' | 'TELA_EXPORT' | 'IMPORTED';
+  /** Duration in seconds for in-room video/audio recordings. */
+  recordingDurationSec?: number;
 }
 
 const COLLECTION = 'orgAssets';

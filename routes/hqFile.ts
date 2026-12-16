@@ -90,6 +90,22 @@ hqFileRouter.get('/:id/reviewers', async (req: Request, res: Response) => {
   const ok = await writable(req, res);
   if (!ok) return;
   res.setHeader('Cache-Control', 'private, no-store');
+  if (ok.asset.productionRoomId) {
+    const room = await fsGet(`productionRooms/${String(ok.asset.productionRoomId)}`);
+    const uids: string[] = Array.isArray(room?.memberUids) ? room.memberUids.map(String) : [];
+    const others = Array.from(new Set(uids.filter(u => u && u !== ok.uid))).slice(0, 200);
+    const people = await Promise.all(
+      others.map(async uid => {
+        const u = await fsGet(`users/${uid}`).catch(() => null);
+        return {
+          uid,
+          name: String(u?.displayName || u?.name || 'Room member'),
+          ...(u?.photoURL ? { photo: String(u.photoURL) } : {}),
+        };
+      }),
+    );
+    return res.json({ people: people.sort((a, b) => a.name.localeCompare(b.name)) });
+  }
   const kind = String(ok.asset.scopeKind), scopeId = String(ok.asset.scopeId);
   if (kind === 'user') return res.json({ people: [] });
   const owner = await loadScopeOwner(kind, scopeId);

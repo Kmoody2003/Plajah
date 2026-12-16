@@ -6,7 +6,17 @@ import { collaborationTela, serializeCollaborationTela } from '../../services/co
 import { saveTelaDoc } from '../../services/telaStore';
 const TelaView = lazy(() => import('../tela/TelaView'));
 
-export default function TelaCollaborationWorkspace({ project, onClose }: { project: CollabProject; onClose: () => void }) {
+export default function TelaCollaborationWorkspace({
+  project,
+  onClose,
+  embedded = false,
+  onCheckpointShared,
+}: {
+  project: CollabProject;
+  onClose?: () => void;
+  embedded?: boolean;
+  onCheckpointShared?: (revision: number, title: string) => void;
+}) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -14,13 +24,17 @@ export default function TelaCollaborationWorkspace({ project, onClose }: { proje
   const current = useRef<TelaDoc>(collaborationTela(project));
   const revision = useRef(project.telaRevision || 0);
   useEffect(() => {
+    current.current = collaborationTela(project);
+    revision.current = project.telaRevision || 0;
+    setReady(false);
+    setError('');
     let live = true;
     saveTelaDoc(current.current).then(result => {
       if (!live) return;
       if (result.ok) setReady(true); else setError('Could not open the board in local storage.');
     }).catch(() => { if (live) setError('Could not open this Tela board.'); });
     return () => { live = false; };
-  }, []);
+  }, [project.id, project.telaRevision]);
   const checkpoint = async () => {
     setSaving(true); setError('');
     try {
@@ -35,7 +49,8 @@ export default function TelaCollaborationWorkspace({ project, onClose }: { proje
         return latest + 1;
       });
       revision.current = nextRevision;
-      setStatus(`Checkpoint ${nextRevision} shared with this chat.`);
+      setStatus(`Checkpoint ${nextRevision} shared with collaborators.`);
+      onCheckpointShared?.(nextRevision, current.current.title || project.name);
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Could not share this checkpoint.';
       if (message.startsWith('A collaborator shared')) {
@@ -46,13 +61,13 @@ export default function TelaCollaborationWorkspace({ project, onClose }: { proje
     }
     finally { setSaving(false); }
   };
-  return <div className="fixed inset-0 z-[350] bg-[#0a0a10] flex flex-col">
+  return <div className={embedded ? 'h-full min-h-0 bg-[#0a0a10] flex flex-col' : 'fixed inset-0 z-[350] bg-[#0a0a10] flex flex-col'}>
     <div className="flex flex-wrap items-center gap-3 p-3 border-b border-white/10 text-white">
-      <button onClick={onClose} className="rounded-lg px-3 py-2 bg-white/10">Back to collaboration</button>
+      {onClose && <button type="button" onClick={onClose} className="rounded-lg px-3 py-2 bg-white/10 text-xs font-bold">Back to collaboration</button>}
       <span className="flex-1 text-xs text-white/60">{status}</span>
-      <button disabled={!ready || saving} onClick={() => void checkpoint()} className="rounded-lg px-3 py-2 bg-small-orange disabled:opacity-50">{saving ? 'Sharing…' : 'Share checkpoint'}</button>
+      <button type="button" disabled={!ready || saving} onClick={() => void checkpoint()} className="rounded-lg px-3 py-2 bg-small-orange text-black text-xs font-black disabled:opacity-50">{saving ? 'Sharing…' : 'Share checkpoint'}</button>
       {error && <p role="alert" className="w-full text-xs text-red-300">{error}</p>}
     </div>
-    <div className="flex-1 min-h-0">{ready ? <Suspense fallback={<p className="p-8">Opening Tela…</p>}><TelaView initialDocId={current.current.id} onDocumentChange={document => { current.current = document; }} /></Suspense> : <p className="p-8">Opening board…</p>}</div>
+    <div className="flex-1 min-h-0">{ready ? <Suspense fallback={<p className="p-8 text-xs text-white/50">Opening Tela…</p>}><TelaView initialDocId={current.current.id} onDocumentChange={document => { current.current = document; }} /></Suspense> : <p className="p-8 text-xs text-white/50">Opening board…</p>}</div>
   </div>;
 }

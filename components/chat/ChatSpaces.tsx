@@ -1,13 +1,14 @@
 import { UserAvatar } from '../avatar/UserAvatar';
 import '../../hooks/useFoldLayout'; // sets html[data-fold-layout] for the fold: variants
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   MessageSquare, Search, Hash, Users, Radio, Mail, ChevronLeft,
   Heart, X, User, GraduationCap, Clapperboard, Sparkles, ClipboardList,
-  MoreHorizontal, Trash2, Edit3, Music, Pin, Building2, Mic, PanelLeftOpen, PanelLeftClose,
+  MoreHorizontal, Trash2, Edit3, Music, Pin, Building2, Mic, PanelLeftOpen, PanelLeftClose, Layers, Lock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import type { ChatRoom, Organization, OrgMembership, UserProfile } from '../../types';
+import type { ChatRoom, Organization, OrgMembership, ProductionRoom, UserProfile } from '../../types';
+import { ensureDefaultProductionRoom, listMyProductionRooms } from '../../services/productionRoomClient';
 import { auth } from '../../services/backendService';
 import { searchUserProfilesSafe as searchUserProfiles } from '../../services/searchUsersSafe';
 import { useCall } from '../../contexts/CallContext';
@@ -22,12 +23,14 @@ import ProductionChatContextPanel from '../film/ProductionChatContextPanel';
 import CollaboBoard from '../CollaboBoard';
 import RoomMessagePreview from './RoomMessagePreview';
 
+const ProductionRoomView = lazy(() => import('../productionRooms/ProductionRoomView'));
+
 // A Space is a built-in destination, one film production, or one organization the
 // user belongs to (business pages / churches / labels — the Organization backbone).
 // Plajah chat natively carries the behaviors orgs expect from Slack/Discord/Teams
 // (channels, governed announcements, threads, reactions, pins, calls, PTT, voice
 // rooms) — there is no external bridging.
-type SpaceId = 'home' | 'live' | 'classrooms' | 'mail' | `prod:${string}` | `org:${string}`;
+type SpaceId = 'home' | 'prodrooms' | 'live' | 'classrooms' | 'mail' | `prod:${string}` | `org:${string}`;
 
 interface ChatSpacesProps {
   rooms: ChatRoom[];
@@ -290,12 +293,49 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
   const [provisioningOrg, setProvisioningOrg] = useState<string | null>(null);
   const [voiceRoomBusy, setVoiceRoomBusy] = useState(false);
 
+  // ── Production Rooms unified space ────────────────────────────────────────
+  const [prodRooms, setProdRooms] = useState<ProductionRoom[]>([]);
+  const [activeProdRoomId, setActiveProdRoomId] = useState<string | null>(null);
+  const [loadingProdRooms, setLoadingProdRooms] = useState(false);
+
   useEffect(() => {
     if (!uid) return;
     let alive = true;
     fetchUserOrganizations(uid).then(list => { if (alive) setOrgs(list); }).catch(() => {});
+    listMyProductionRooms().then(list => { if (alive) setProdRooms(list); }).catch(() => {});
     return () => { alive = false; };
   }, [uid]);
+
+  useEffect(() => {
+    if (space !== 'prodrooms' || !uid) return;
+    let alive = true;
+    setLoadingProdRooms(true);
+    listMyProductionRooms()
+      .then(list => {
+        if (!alive) return;
+        setProdRooms(list);
+        if (!activeProdRoomId && list.length > 0) setActiveProdRoomId(list[0].id);
+      })
+      .catch(() => {})
+      .finally(() => { if (alive) setLoadingProdRooms(false); });
+    return () => { alive = false; };
+  }, [space, uid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openMyDefaultProdRoom = async () => {
+    if (!uid) return;
+    setLoadingProdRooms(true);
+    try {
+      const res = await ensureDefaultProductionRoom({
+        ownerScopeKind: 'user',
+        ownerScopeId: uid,
+        ownerLabel: currentUserProfile?.displayName || 'My',
+      });
+      setActiveProdRoomId(res.room.id);
+      const list = await listMyProductionRooms().catch(() => [res.room]);
+      setProdRooms(list);
+    } catch { /* ignore */ }
+    finally { setLoadingProdRooms(false); }
+  };
 
   // ── Derive the Space model from the shared room list ──────────────────────
   const productions = useMemo(() => {
@@ -441,6 +481,28 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
 
   // ── Channel column contents per space ─────────────────────────────────────
   const renderChannelColumn = () => {
+    if (space === 'prodrooms') {
+      if (activeProdRoomId) {
+        return (
+          <Suspense fallback={<div className="h-full flex items-center justify-center text-xs text-white/50">Opening Production Room...</div>}>
+            <ProductionRoomView
+              roomId={activeProdRoomId}
+              currentUserProfile={currentUserProfile}
+              onBack={() => setActiveProdRoomId(null)}
+            />
+          </Suspense>
+        );
+      }
+      return (
+        <div className="hidden md:flex fold:flex flex-1 flex-col items-center justify-center p-12 text-center">
+          <Layers size={44} className="text-small-orange mb-4" />
+          <h2 className="text-2xl font-black uppercase tracking-tighter mb-2">Production Rooms</h2>
+          <p className="text-[11px] font-bold text-white/40 max-w-sm leading-relaxed">
+            Pick a Production Room on the left—or open your default private room to chat, manage assets with Content HQ review, sketch on a Tela board, and record audio or video.
+          </p>
+        </div>
+      );
+    }
     if (space === 'mail') {
       return <div className="p-3"><PostmanSystem /></div>;
     }
@@ -568,6 +630,52 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
         </div>
       );
     }
+    if (space === 'prodrooms') {
+      return (
+        <div className="flex-1 overflow-y-auto custom-scrollbar px-2 pb-4">
+          <div className="px-2 pt-3 pb-2">
+            <button
+              type="button"
+              onClick={() => void openMyDefaultProdRoom()}
+              disabled={loadingProdRooms}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-small-orange text-black text-[10px] font-black uppercase tracking-widest hover:brightness-110 disabled:opacity-50"
+            >
+              <Layers size={13} /> My Default Room
+            </button>
+          </div>
+          <GroupLabel>Your Production Rooms ({prodRooms.length})</GroupLabel>
+          <div className="space-y-1">
+            {prodRooms.map(r => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setActiveProdRoomId(r.id)}
+                className={`w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start gap-2.5 ${
+                  activeProdRoomId === r.id ? 'bg-small-orange/15 border border-small-orange/35 text-white' : 'hover:bg-white/[0.06] text-white/75 border border-transparent'
+                }`}
+              >
+                <div className="w-8 h-8 rounded-xl bg-small-orange/15 text-small-orange grid place-items-center shrink-0 mt-0.5">
+                  <Layers size={15} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-bold truncate">{r.title}</p>
+                    {r.activeSession && <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse shrink-0" />}
+                  </div>
+                  <p className="text-[10px] text-white/45 truncate flex items-center gap-1 mt-0.5">
+                    {r.visibility === 'INVITE_ONLY' && <Lock size={9} />}
+                    <span>{r.subgroupLabel || r.ownerLabel || r.ownerScopeKind}</span>
+                  </p>
+                </div>
+              </button>
+            ))}
+            {!loadingProdRooms && prodRooms.length === 0 && (
+              <EmptyHint icon={<Layers size={24} />} text="Open your default private Production Room above or enter one from an Org, Business, or Classroom" />
+            )}
+          </div>
+        </div>
+      );
+    }
     if (space === 'live') {
       return (
         <div className="flex-1 overflow-y-auto custom-scrollbar px-2 pb-4">
@@ -618,6 +726,28 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
   // ── Main pane: mail / thread / empty ──────────────────────────────────────
   const renderMain = () => {
     if (collaborationId) return <CollaboBoard projectId={collaborationId} onBack={() => setCollaborationId(null)} />;
+    if (space === 'prodrooms') {
+      if (activeProdRoomId) {
+        return (
+          <Suspense fallback={<div className="h-full flex items-center justify-center text-xs text-white/50">Opening Production Room...</div>}>
+            <ProductionRoomView
+              roomId={activeProdRoomId}
+              currentUserProfile={currentUserProfile}
+              onBack={() => setActiveProdRoomId(null)}
+            />
+          </Suspense>
+        );
+      }
+      return (
+        <div className="hidden md:flex fold:flex flex-1 flex-col items-center justify-center p-12 text-center">
+          <Layers size={44} className="text-small-orange mb-4" />
+          <h2 className="text-2xl font-black uppercase tracking-tighter mb-2">Production Rooms</h2>
+          <p className="text-[11px] font-bold text-white/40 max-w-sm leading-relaxed">
+            Pick a Production Room on the left—or open your default private room to chat, manage assets with Content HQ review, sketch on a Tela board, and record audio or video.
+          </p>
+        </div>
+      );
+    }
     if (space === 'mail') {
       return (
         <div className="hidden md:flex fold:flex flex-1 flex-col items-center justify-center p-12 text-center">
@@ -667,6 +797,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
   };
 
   const spaceTitle = space === 'home' ? 'Home'
+    : space === 'prodrooms' ? 'Production Rooms'
     : space === 'live' ? 'Live & Songs'
     : space === 'classrooms' ? 'Classrooms'
     : space === 'mail' ? 'Mail'
@@ -702,6 +833,10 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
           </>
         )}
         <SpaceButton expanded={railExpanded} active={space === 'home'} title="Home · DMs & Groups" onClick={() => selectSpace('home')}><MessageSquare size={18} className="text-white/80" /></SpaceButton>
+        <SpaceButton expanded={railExpanded} active={space === 'prodrooms'} title="Production Rooms" onClick={() => selectSpace('prodrooms')}
+          badge={prodRooms.some(r => !!r.activeSession) ? { text: 'LIVE', color: '#fff', bg: '#e11d48' } : undefined}>
+          <Layers size={18} className="text-small-orange" />
+        </SpaceButton>
         <div className="w-6 h-px bg-white/10" />
         {productions.map(p => (
           <SpaceButton expanded={railExpanded} key={p.id} active={space === `prod:${p.id}`} title={`${p.title} (Production)`} onClick={() => selectSpace(`prod:${p.id}`)}
@@ -723,7 +858,7 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
       </div>
 
       {/* ── CHANNEL COLUMN ── */}
-      <div className={`flex-1 min-w-0 md:flex-none md:w-72 md:shrink-0 fold:flex-none fold:w-[clamp(200px,32vw,288px)] fold-book:flex-1 fold-book:w-auto border-r border-white/[0.06] bg-black/20 backdrop-blur-xl flex flex-col z-10 ${activeRoom || space === 'mail' ? 'hidden md:flex fold:flex' : 'flex'}`}>
+      <div className={`flex-1 min-w-0 md:flex-none md:w-72 md:shrink-0 fold:flex-none fold:w-[clamp(200px,32vw,288px)] fold-book:flex-1 fold-book:w-auto border-r border-white/[0.06] bg-black/20 backdrop-blur-xl flex flex-col z-10 ${activeRoom || (space === 'prodrooms' && activeProdRoomId) || space === 'mail' ? 'hidden md:flex fold:flex' : 'flex'}`}>
         <div className="px-4 pt-4 pb-3 border-b border-white/[0.05] flex items-center justify-between">
           <h2 className="text-sm font-black uppercase tracking-widest text-white truncate">{spaceTitle}</h2>
           {space === 'home' && (
@@ -734,8 +869,8 @@ const ChatSpaces: React.FC<ChatSpacesProps> = ({
       </div>
       </div>
 
-      {/* ── MAIN (thread / mail) ── */}
-      <div className={`${activeRoom || space === 'mail' ? 'flex' : 'hidden md:flex fold:flex'} flex-1 flex-col min-w-0 relative z-10`}>
+      {/* ── MAIN (thread / mail / production room) ── */}
+      <div className={`${activeRoom || (space === 'prodrooms' && activeProdRoomId) || space === 'mail' ? 'flex' : 'hidden md:flex fold:flex'} flex-1 flex-col min-w-0 relative z-10`}>
         {renderMain()}
       </div>
 

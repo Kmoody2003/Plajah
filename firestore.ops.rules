@@ -89,19 +89,27 @@ service cloud.firestore {
       return p.ownerId == request.auth.uid ||
         (request.auth.uid in p.get('staffUids', []) && p.get('staffSeats', {}).get(request.auth.uid, {}).get('role', '') == 'MANAGER');
     }
-    // A restricted or revoked file: its author, the people resolved onto it by routes/elevateAccess.ts, the owner and IT Admins.
+    // A restricted or revoked file: its author, the people resolved onto it by routes/elevateAccess.ts
+    // (or routes/productionRooms.ts), the owner and IT Admins.
     function hqAllowed(data) {
       return data.scopeKind == 'business' ? isAuthenticated() && (
-          get(/databases/$(database)/documents/businessPages/$(data.scopeId)).data.ownerId == request.auth.uid ||
-          request.auth.uid in get(/databases/$(database)/documents/businessPages/$(data.scopeId)).data.get('staffUids', []) || isAdmin()) :
+          data.get('access', 'open') != 'open'
+            ? (data.get('uploadedByUid', '') == request.auth.uid || request.auth.uid in data.get('accessUids', []) ||
+               get(/databases/$(database)/documents/businessPages/$(data.scopeId)).data.ownerId == request.auth.uid || isAdmin())
+            : (get(/databases/$(database)/documents/businessPages/$(data.scopeId)).data.ownerId == request.auth.uid ||
+               request.auth.uid in get(/databases/$(database)/documents/businessPages/$(data.scopeId)).data.get('staffUids', []) || isAdmin())) :
         data.get('access', 'open') == 'open' ? canAccessHqScope(data) : isAuthenticated() && (
         data.get('uploadedByUid', '') == request.auth.uid || request.auth.uid in data.get('accessUids', []) || isAdmin() ||
         (data.scopeKind == 'org' && (orgDoc(data.scopeId).creatorId == request.auth.uid || request.auth.uid in orgDoc(data.scopeId).get('itAdminUids', []))));
     }
     // Changing a file is not part of being shared it: a grantee can read and comment, nothing more. A department's
-    // file carries hqWriteUids (server-written): only those people, its author, the owner and IT Admins change or trash it.
+    // or Production Room's file carries hqWriteUids (server-written): only those people, its author, the owner and IT Admins change or trash it.
     function hqWriter(data) {
-      return data.scopeKind == 'business' ? isAuthenticated() && (bizHqWriter(data.scopeId) || isAdmin()) :
+      return data.scopeKind == 'business' ? isAuthenticated() && (
+          data.get('hqWriteUids', null) != null
+            ? (request.auth.uid in data.get('hqWriteUids', []) || data.get('uploadedByUid', '') == request.auth.uid ||
+               get(/databases/$(database)/documents/businessPages/$(data.scopeId)).data.ownerId == request.auth.uid || isAdmin())
+            : (bizHqWriter(data.scopeId) || isAdmin())) :
         (data.get('access', 'open') == 'open' && data.get('hqWriteUids', null) == null) ? canAccessHqScope(data) : isAuthenticated() && (
         data.get('uploadedByUid', '') == request.auth.uid || isAdmin() || request.auth.uid in data.get('hqWriteUids', []) ||
         (data.scopeKind == 'org' && (orgDoc(data.scopeId).creatorId == request.auth.uid || request.auth.uid in orgDoc(data.scopeId).get('itAdminUids', []))));

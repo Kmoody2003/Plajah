@@ -11,7 +11,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from
 import {
   LayoutDashboard, Users, Church, Link2, Gift, HandHeart, MonitorPlay, MessagesSquare, ShoppingBag,
   Megaphone, Check, Circle, Loader2, Trash2, Sparkles, Mail, HardDrive, UserCog, Mic2, Wallet, KeyRound, GraduationCap, Music, ShieldCheck,
-  Calendar, Radio, Upload, Send, DollarSign, BookOpen, Landmark, Palette, Clock, MapPin, Plus, Globe, Bot, ChevronDown, X, PanelLeft,
+  Calendar, Radio, Upload, Send, DollarSign, BookOpen, Landmark, Palette, Clock, MapPin, Plus, Globe, Bot, ChevronDown, X, PanelLeft, Clapperboard,
 } from 'lucide-react';
 import { spendingPerms } from '../../services/acctSpending';
 import { CountBadge, useMoneyInbox } from './chms/finance/SpendingUi';
@@ -47,6 +47,7 @@ const SermonPrep = lazy(() => import('./SermonPrep'));
 const ChurchMasterControl = lazy(() => import('../ChurchMasterControl'));
 const ChurchConsole = lazy(() => import('../ChurchConsole'));
 const ContentHQ = lazy(() => import('../ContentHQ'));
+const ProductionRoomPicker = lazy(() => import('../productionRooms/ProductionRoomPicker'));
 const EmployeeManager = lazy(() => import('../business/EmployeeManager'));
 const HiringBoard = lazy(() => import('../business/HiringBoard'));
 const MarketingKit = lazy(() => import('../MarketingKit'));
@@ -131,7 +132,7 @@ const GROUP_LABEL = (faith: boolean): Record<NavGroup, string> => ({
 });
 /** Old section keys (Team, Invites, Accounts) now live inside People. */
 const LEGACY_PEOPLE: Partial<Record<SectionKey, PeopleTab>> = { team: 'staff', invites: 'onboarding', accounts: 'onboarding' };
-type Tool = null | 'sermons' | 'sermonprep' | 'master' | 'console' | 'hq' | 'employees' | 'hiring' | 'marketing';
+type Tool = null | 'sermons' | 'sermonprep' | 'master' | 'console' | 'hq' | 'prodrooms' | 'employees' | 'hiring' | 'marketing';
 
 interface Props {
   /** Open a tool straight away (e.g. 'hq' from a Content HQ deep link). */
@@ -292,6 +293,19 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
         {tool === 'sermonprep' && can('MANAGE_SERMONS') && <SermonPrep church={org} onClose={closeTool} />}
         {tool === 'master' && can('MANAGE_MEDIA') && <ChurchMasterControl church={org} onClose={closeTool} />}
         {tool === 'console' && can('MANAGE_MEDIA') && <ChurchConsole church={org} onClose={closeTool} />}
+        {tool === 'prodrooms' && (
+          <div className="min-h-full p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto space-y-4">
+            <button type="button" onClick={closeTool} className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white">
+              ← Back to {org.name}
+            </button>
+            <ProductionRoomPicker
+              ownerScopeKind="org"
+              ownerScopeId={org.id}
+              ownerLabel={org.name}
+              canCreate={isOwner || can('MANAGE_CONTENT') || can('MANAGE_MEDIA')}
+            />
+          </div>
+        )}
         {tool === 'hq' && (can('MANAGE_CONTENT') || can('MANAGE_MEDIA') || myMembership?.status === 'ACTIVE') && (
           <ContentHQ scope={{ kind: 'org', id: org.id, ownerUid: org.creatorId, adminUids: org.admins, label: org.name, departments: org.ministries }}
             canEdit={can('MANAGE_CONTENT') || can('MANAGE_MEDIA')}
@@ -626,6 +640,7 @@ const ElevateOps: React.FC<Props> = ({ org: initialOrg, isOwner, onClose, onOrgC
                   {toolBtn('master', 'Master Control', MonitorPlay, can('MANAGE_MEDIA') && faith, 'Livestream + service run-of-show')}
                   {toolBtn('console', 'Console', Mail, can('MANAGE_MEDIA') && faith, 'Messages & communications')}
                   {toolBtn('hq', 'Content HQ', HardDrive, true, 'Private files, brand assets, media library')}
+                  {toolBtn('prodrooms', 'Production Rooms', Clapperboard, true, 'Persistent rooms with chat, assets & review, Tela board, and live studio recording')}
                 </div>
               )}
 

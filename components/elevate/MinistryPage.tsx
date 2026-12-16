@@ -1,5 +1,5 @@
 // MinistryPage — public page for one ministry/department: about, meeting time, Follow, specialized workspace (Christian Education / Music Department), and its thread.
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { ArrowLeft, Clock, Store, Eye } from 'lucide-react';
 import type { Organization, OrgMembership, Ministry } from '../../types';
 import OrgThread from './OrgThread';
@@ -9,6 +9,8 @@ import ChurchEducation from '../church/ChurchEducation';
 import { ChurchMusicDepartmentHub, type MusicSubCategoryKey } from './ChurchMusicDepartmentHub';
 import PrayerCallCard from './prayerCall/PrayerCallCard';
 import GroupMembershipButton, { GroupJoinRequests } from './GroupMembershipButton';
+
+const ProductionRoomPicker = lazy(() => import('../productionRooms/ProductionRoomPicker'));
 
 const MinistryPage: React.FC<{
   org: Organization;
@@ -91,6 +93,24 @@ const MinistryPage: React.FC<{
 
       {/* Prayer Call: live card for this ministry's members, Start for its leaders (faith orgs only; renders nothing otherwise). */}
       <PrayerCallCard org={org} ministry={live} />
+
+      {/* Department / Ministry Production Rooms (default ON, private & invite-only; leads can widen to Department) */}
+      {myMembership?.status === 'ACTIVE' && (
+        <div className="mb-8">
+          <Suspense fallback={null}>
+            <ProductionRoomPicker
+              ownerScopeKind="org"
+              ownerScopeId={org.id}
+              ownerLabel={org.name}
+              subgroupKind="department"
+              subgroupId={live.id}
+              subgroupLabel={live.name}
+              canCreate={canEdit}
+              mode="card"
+            />
+          </Suspense>
+        </div>
+      )}
 
       {isEdu && (
         <div className="mb-8">

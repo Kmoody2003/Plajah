@@ -28,6 +28,7 @@ import { getElevateRole } from '../services/elevateRoles';
 import { settleDepartures } from '../services/coeditAdmin';
 import { mergeSeats } from '../services/businessStaffServerCore';
 import { FINANCE_ROLE_KEYS, PROTECTED_ROLE_KEYS, getElevateRole } from '../services/elevateRoles';
+import { syncProductionRoomsForOrg } from './productionRooms';
 
 export const elevateAccessRouter = Router();
 
@@ -80,9 +81,12 @@ export async function rebuildOrgAccessIndex(orgId: string, org: Record<string, a
   await settleDepartures(orgId, org, rows.map(r => r.data));
   const restricted = await fsQuery('orgAssets', [{ field: 'scopeId', value: orgId }, { field: 'access', value: 'restricted' }], MAX_MEMBERS);
   for (const a of restricted) {
+    // Production Room assets derive accessUids/hqWriteUids from their Production Room roster (synced below).
+    if (a.data.productionRoomId) continue;
     const accessUids = resolveAccessUids(a.data.accessSpec, rows.map(r => r.data), org);
     if (accessUids.join() !== (a.data.accessUids || []).join()) await fsPatch(`orgAssets/${a.id}`, { accessUids });
   }
+  await syncProductionRoomsForOrg(orgId, org, rows.map(r => r.data)).catch(() => {});
   // Keep each department file's writer list in step with the roster.
   const files = await fsQuery('orgAssets', [{ field: 'scopeId', value: orgId }], MAX_MEMBERS);
   await stampDepartmentWriters(files, org, rows.map(r => r.data));
@@ -162,6 +166,13 @@ elevateAccessRouter.get('/assets', async (req: Request, res: Response) => {
   }
   const assets = rows.map(r => r.data).filter(a => {
     if (platformAdmin) return true;
+    if (a.productionRoomId) {
+      if ((a.accessUids || []).includes(t.uid) || a.uploadedByUid === t.uid) return true;
+      if (a.scopeKind === 'user') return a.scopeId === t.uid;
+      if (a.scopeKind === 'org') return !!org && (org.creatorId === t.uid || (org.itAdminUids || []).includes(t.uid));
+      if (a.scopeKind === 'business') return !!page && page.ownerId === t.uid;
+      return false;
+    }
     if (a.scopeKind === 'user') return a.scopeId === t.uid;
     if (a.scopeKind === 'business') return canSeeBusinessFile(t.uid, a, page && mergeSeats(page, seats));
     if (!canSeeOrgFile(t.uid, a, org, membership)) return false;
@@ -175,7 +186,7 @@ elevateAccessRouter.get('/shared-with-me', async (req: Request, res: Response) =
   const t = await caller(req);
   if (!t) return res.status(401).json({ error: 'Sign in first.' });
   const rows = await fsQuery('orgAssets', [{ field: 'accessUids', op: 'ARRAY_CONTAINS', value: t.uid }], 200);
-  const assets = rows.map(r => r.data).filter(a => a.access === 'restricted' && !a.deletedAt && a.uploadedByUid !== t.uid);
+  const assets = rows.map(r => r.data).filter(a => a.access === 'restricted' && !a.deletedAt && !a.productionRoomId && a.uploadedByUid !== t.uid);
   return res.json({ assets: assets.map(({ storagePath: _path, ...a }) => hqRecordForClient(a)) });
 });
 

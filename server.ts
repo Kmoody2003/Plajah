@@ -63,7 +63,7 @@ import { hqSecurityRouter } from './routes/hqSecurity';
 import { hqFileRouter } from './routes/hqFile';
 import { mediaTrashRouter, sweepMediaTrash } from './routes/mediaTrash';
 import { canWriteBusinessFiles, hqObjectPathInScope } from './services/hqAccessPolicy';
-import { canOpenHqFile } from './services/hqServerAccess';
+import { canOpenHqFile, canWriteHqFileServer } from './services/hqServerAccess';
 import { clamConfigFromEnv, clamInstream, verdictFromClam, HEURISTICS_NOTE } from './services/hqMalwareScanner';
 import { elevateInvitesRouter } from './routes/elevateInvites';
 import { templateShareRouter } from './routes/templateShare';
@@ -177,6 +177,7 @@ import { pokeeChat as genCloudPokeeChat, pokeeAvailable as genCloudPokeeAvailabl
 import { openAiModerate as genCloudOpenAiModerate } from './services/safety/mediaSafetyServer';
 import type { PlanId as GenCloudPlanId } from './services/genCloud/tiers';
 import { createHqB2Router, liveHqB2Deps } from './routes/hqB2';
+import { createProductionRoomsRouter, liveProductionRoomsDeps } from './routes/productionRooms';
 import { isB2Path, b2ObjectRequest, deleteHqB2Objects } from './services/hq/b2Store';
 import { kithSightingsRouter } from './routes/kithSightings';
 import { createAriaSpeakRouter, decideAriaVoiceAccess } from './routes/ariaSpeak';
@@ -4975,7 +4976,7 @@ async function startServer() {
     const assetId = String(req.params.assetId);
     const asset = await firestoreRead('orgAssets', assetId);
     if (!asset) return res.status(404).json({ error: 'Asset not found' });
-    if (!await canWriteHqScope(req.uid, String(asset.scopeKind), String(asset.scopeId))) return res.status(403).json({ error: 'Forbidden' });
+    if (!await canWriteHqFileServer(req.uid, asset) && !await canWriteHqScope(req.uid, String(asset.scopeKind), String(asset.scopeId))) return res.status(403).json({ error: 'Forbidden' });
     return scanHqAsset(res, assetId, asset);
   });
 
@@ -5227,6 +5228,22 @@ async function startServer() {
   // scope's used bytes + the entitlement's tier cap and rejects over-cap uploads (413).
   // Content HQ on B2: resumable uploads + erase. Off until HQ_B2_ENABLED=1 (routes/hqB2.ts).
   app.use('/api/hq/b2', apiLimiter, express.json({ limit: '64kb' }), createHqB2Router(liveHqB2Deps({ canWriteScope: canWriteHqScope, capBytes: resolveHqCapBytes })));
+
+  // Production Rooms: persistent, private-by-default creative rooms across users, orgs, businesses, departments & classrooms.
+  app.use('/api/production-rooms', apiLimiter, createProductionRoomsRouter(liveProductionRoomsDeps({
+    capBytes: resolveHqCapBytes,
+    gcsUpload: (objectPath, data, contentType) => gcsUpload(objectPath, data, contentType),
+    gcsHeadSize: async objectPath => {
+      const obj = await fetchHqObjectHead(objectPath);
+      return obj.ok && obj.size ? Number(obj.size) : null;
+    },
+    triggerScan: async assetId => {
+      const asset = await firestoreRead('orgAssets', assetId);
+      if (!asset) return;
+      const noopRes = { status: () => noopRes, json: () => noopRes };
+      await scanHqAsset(noopRes, assetId, asset);
+    },
+  })));
 
   app.post('/api/hq/quota-check', apiLimiter, authMiddleware, express.json(), async (req: any, res: any) => {
     const uid: string = req.uid;

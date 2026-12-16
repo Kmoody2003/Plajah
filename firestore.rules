@@ -2730,6 +2730,20 @@ service cloud.firestore {
       allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
     }
 
+    // Production Rooms — server-authoritative membership & scoping (routes/productionRooms.ts).
+    // Clients read rooms they belong to (or PUBLIC rooms); all mutations run through the server
+    // so memberUids, leadUids, visibility, and ownerScopeId cannot be spoofed.
+    match /productionRooms/{roomId} {
+      allow read: if isAuthenticated() && (
+        resource.data.get('visibility', 'INVITE_ONLY') == 'PUBLIC' ||
+        resource.data.ownerUid == request.auth.uid ||
+        request.auth.uid in resource.data.get('memberUids', []) ||
+        request.auth.uid in resource.data.get('leadUids', []) ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
     match /calls/{callId} {
       allow read: if isAuthenticated() && (resource.data.callerId == request.auth.uid || resource.data.receiverId == request.auth.uid);
       allow create: if isAuthenticated();

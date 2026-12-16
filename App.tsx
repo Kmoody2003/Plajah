@@ -188,6 +188,7 @@ const DesignSystemGallery = retryLazy(() => import('./components/ui/DesignSystem
 // Both lazy: a user who never turns Ora on never downloads it.
 const OraRoom = retryLazy(() => import('./components/ora/OraRoom'));
 const OraRail = retryLazy(() => import('./components/ora/OraRail'));
+const ProductionRoomModalHost = retryLazy(() => import('./components/productionRooms/ProductionRoomModal'));
 const TvSettingsView = retryLazy(() => import('./components/TvSettingsView'));
 import { type TvDisabledFeature, TV_NAV_VIEWS, getTvHome, isViewAllowedOnTv, themesAllowed } from './services/tvCapabilities';
 import { useTvShellFocus, setShellFocus } from './hooks/useTvShellFocus';
@@ -4716,6 +4717,19 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     if (link.startsWith('claim-copy:')) {
       const { openClaim } = await import('./services/sponsorCopies/client');
       openClaim({ code: link.slice('claim-copy:'.length) });
+      return;
+    }
+
+    // Production Room deep link (`prodroom:<roomId>:<tab>:<itemId>`, see productionRoomsPolicy).
+    if (link.startsWith('prodroom:')) {
+      try {
+        const [{ parseProductionRoomLink }, { openProductionRoomGlobal }] = await Promise.all([
+          import('./services/productionRoomsPolicy'),
+          import('./services/productionRoomClient'),
+        ]);
+        const parsed = parseProductionRoomLink(link);
+        if (parsed) openProductionRoomGlobal(parsed);
+      } catch { /* ignore */ }
       return;
     }
 
@@ -10019,6 +10033,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         <Suspense fallback={null}>
           <PlanScoutHost />
           <PlanCompanionHost view={view} />
+          <ProductionRoomModalHost currentUserProfile={userProfile || undefined} />
         </Suspense>
       )}
 

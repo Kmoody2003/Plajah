@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": true, "incremental": false },
+  "files": [
+    "services/productionRoomsPolicy.ts",
+    "services/productionRoomClient.ts",
+    "routes/productionRooms.ts",
+    "services/hqServerAccess.ts",
+    "routes/hqFile.ts",
+    "components/chat/TelaCollaborationWorkspace.tsx",
+    "components/productionRooms/RoomAssetsTab.tsx",
+    "components/productionRooms/RoomScopePanel.tsx",
+    "components/productionRooms/RoomBoardTab.tsx",
+    "components/productionRooms/ProductionLiveStage.tsx",
+    "components/productionRooms/ProductionRoomView.tsx",
+    "components/productionRooms/ProductionRoomPicker.tsx",
+    "components/productionRooms/ProductionRoomModal.tsx",
+    "tests/productionRooms.test.ts"
+  ],
+  "include": [],
+  "exclude": []
+}
