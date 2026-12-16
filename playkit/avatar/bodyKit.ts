@@ -113,6 +113,7 @@ function normaliseOutfit(raw: unknown, look?: string): OutfitSelection {
         clean[slot] = {
           color: ov.color,
           ...(typeof ov.color2 === 'string' && /^#[0-9a-f]{6}$/i.test(ov.color2) ? { color2: ov.color2 } : {}),
+          ...(typeof ov.trimColor === 'string' && /^#[0-9a-f]{6}$/i.test(ov.trimColor) ? { trimColor: ov.trimColor } : {}),
           ...(typeof ov.pattern === 'string' ? { pattern: ov.pattern } : {}),
         };
       }

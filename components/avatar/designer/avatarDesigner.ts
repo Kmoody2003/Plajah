@@ -289,11 +289,16 @@ let poser: ContractPoser | null = null;
 let motion: 'still' | 'walk' | 'run' | 'jump' = 'still';
 let mPhase = 0, mClock = 0, mAir = 0, mVy = 0;
 function setMotion(m: typeof motion) {
+  if (m !== motion) poser?.startTransition(0.20);
   motion = m;
   if (m !== 'still') foleyRig.unlockAudio();
   else foleyRig.reset();
   document.querySelectorAll<HTMLButtonElement>('[data-motion]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.motion === m)));
-  if (m === 'still' && poser && sceneRoot) { sceneRoot.position.y = 0; poser.idle(mClock); }
+  if (m === 'still' && poser && sceneRoot) {
+    poser.idle(mClock);
+    poser.applyTransition(0);
+    sceneRoot.position.y = poser.groundOffsetY();
+  }
 }
 function stepMotion(dt: number) {
   if (!poser || !sceneRoot) return;
@@ -301,8 +306,11 @@ function stepMotion(dt: number) {
   const springs = dresser?.springs;
   if (motion === 'still') {
     if (!noBlink) {
-      // MetaHuman living breathing idle + gentle ambient studio air current so hair tips stay alive
+      // MetaHuman living breathing idle + smooth pose cross-fade + grounded foot-lock elevation
       poser.idle(mClock);
+      poser.applyTransition(dt);
+      const wantY = poser.groundOffsetY();
+      sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 14);
       if (springs) {
         const breeze = 0.55 + 0.35 * Math.sin(mClock * 0.65) + 0.20 * Math.sin(mClock * 1.7 + 0.8);
         springs.wind.set(breeze * 0.65, 0.12 * Math.sin(mClock * 1.9), -breeze * 0.45);
@@ -319,7 +327,12 @@ function stepMotion(dt: number) {
   }
   const amp = Math.min(1, speed / 2) * (run ? 0.95 : 0.55);
   poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
-  if (motion !== 'jump') sceneRoot.position.y = Math.abs(Math.cos(mPhase)) * 0.036 * Math.min(1, speed);
+  poser.applyTransition(dt);
+  if (motion !== 'jump') {
+    // Grounded stance foot lock keeps planted feet solidly on y = 0 across all body heights
+    const wantY = poser.groundOffsetY();
+    sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 18);
+  }
   // Real aerodynamic hair airflow opposing locomotion velocity + gentle stride bounce
   if (springs) {
     const airDrag = run ? -6.5 : motion === 'walk' ? -2.2 : -0.8;
@@ -338,10 +351,11 @@ function redress() {
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
   fitSkeleton(sceneRoot, state.sliders, boneDeltas, state.sculpt);
   poser?.setBodyPosture(state.sliders, state.sculpt);
+  poser?.recalibrateGround();
   dresser.apply(state.outfit, state.skin, state.sliders, state.sculpt);
   void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
-  if (motion === 'still' && poser) poser.idle(mClock);
+  if (motion === 'still' && poser) { poser.idle(mClock); sceneRoot.position.y = poser.groundOffsetY(); }
   if (holisticDoc.mediums.activePreview === '3d_splat' && splatStage && sceneRoot && !holisticDoc.mediums.splatRef) {
     sceneRoot.visible = true;
     splatStage.showFromScene(sceneRoot);
@@ -1039,6 +1053,12 @@ const holisticTabs = new HolisticTabsController({
     const style = HAIR_STYLES.find((h) => h.id === state.outfit.hair) ?? HAIR_STYLES[0];
     const hairProfile = state.outfit.hairProfile ?? defaultProfileForStyle(style, state.outfit.hairColor);
     const eyeZOffsetM = state.faceShape?.eye?.zOffsetM ?? 0;
+    const ov = state.outfit.garmentOverrides;
+    const garmentColors: Partial<Record<'top' | 'outer' | 'bottom', string>> = {};
+    for (const k of ['top', 'outer', 'bottom'] as const) {
+      const c = ov?.[k]?.color ?? (state.outfit[k] ? GARMENTS.find((g) => g.id === state.outfit[k])?.fabric.color : undefined);
+      if (c) garmentColors[k] = c;
+    }
     return {
       hairProfile: {
         ...hairProfile,
@@ -1047,13 +1067,26 @@ const holisticTabs = new HolisticTabsController({
       eyeZOffsetM,
       sliders: { ...state.sliders },
       sculpt: { ...state.sculpt },
+      skinHex: state.skin,
+      hairColor: state.outfit.hairColor,
+      garmentColors,
     };
   },
   applyAgenticRigState: async (next) => {
     Object.assign(state.sliders, next.sliders);
     state.sculpt = { ...next.sculpt };
+    if (next.skinHex) state.skin = next.skinHex;
+    const nextOv = { ...(state.outfit.garmentOverrides ?? {}) };
+    if (next.garmentColors) {
+      for (const k of ['top', 'outer', 'bottom'] as const) {
+        const c = next.garmentColors[k];
+        if (c) nextOv[k] = { ...(nextOv[k] ?? { color: c }), color: c };
+      }
+    }
     state.outfit = {
       ...state.outfit,
+      ...(next.hairColor ? { hairColor: next.hairColor } : {}),
+      ...(Object.keys(nextOv).length ? { garmentOverrides: nextOv } : {}),
       hairProfile: {
         ...next.hairProfile,
         ...(next.hairProfile.crownProfileMm ? { crownProfileMm: [...next.hairProfile.crownProfileMm] as [number, number, number, number] } : {}),

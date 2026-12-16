@@ -12,6 +12,8 @@ export interface FabricSpec {
   color: string;
   color2?: string;
   color3?: string;
+  /** optional tailored lapel / front-edge / hem piping accent colour (e.g. extracted from artwork sheets) */
+  trimColor?: string;
   roughness?: number;
   sheen?: number;
   metalness?: number;

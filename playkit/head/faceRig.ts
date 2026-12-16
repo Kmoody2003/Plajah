@@ -15,6 +15,8 @@
  *     What the channels cannot explain is reported in millimetres: that remainder is what corrective shapes are for.
  */
 
+import { applyComboCorrectives } from './rigCorrectives';
+
 // ── 1. FACS ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 const both = (name: string, v = 1): Record<string, number> => ({ [`${name}Left`]: v, [`${name}Right`]: v });
@@ -121,6 +123,8 @@ export function rigPose(want: Record<string, number>, gaze: Gaze, out: Record<st
   // a pucker and a wide smile fight: the pucker narrows what the corners can do
   const pucker = Math.max(out.mouthPucker ?? 0, (out.mouthFunnel ?? 0) * 0.6);
   if (pucker > 0) for (const s of ['Left', 'Right']) for (const ch of ['mouthSmile', 'mouthStretch', 'mouthDimple']) if (out[ch + s]) set(out, ch + s, out[ch + s] * (1 - 0.7 * pucker));
+  // apply non-linear anatomical combo correctives (smile×jaw, funnel×jaw, blink×down-gaze, concerned brow)
+  applyComboCorrectives(out, g.pitch);
   return g;
 }
 function set(o: Record<string, number>, k: string, v: number): void { if (v > 0.001) o[k] = v; else delete o[k]; }
@@ -430,4 +434,182 @@ export function driveSpeechVisemes(
 function smoothstep01(e0: number, e1: number, x: number): number {
   const t = c01((x - e0) / Math.max(1e-6, e1 - e0));
   return t * t * (3 - 2 * t);
+}
+
+// ── 5. Real Spectral Formant Audio-to-Viseme Lip-Sync (Goertzel 4-band formant analyzer) ───────────────────
+
+export interface FormantFrame {
+  /** Overall voiced/speech RMS envelope (0..1). */
+  level: number;
+  /** F1 open-vowel energy (550–1150 Hz: AH / AA / AW). */
+  open: number;
+  /** Low-F1/F2 rounded-vowel energy (200–520 Hz: OO / OH / U). */
+  round: number;
+  /** High-F2 spread-vowel energy (1500–2700 Hz: EE / IH / AE). */
+  spread: number;
+  /** High-frequency unvoiced sibilant/fricative energy (3600–7200 Hz: S / SH / F / V / TH). */
+  fric: number;
+}
+
+export interface FormantTrack {
+  fps: number;
+  frames: number;
+  level: Float32Array;
+  open: Float32Array;
+  round: Float32Array;
+  spread: Float32Array;
+  fric: Float32Array;
+}
+
+/** Goertzel single-frequency spectral magnitude squared on a Hann-windowed audio slice. */
+function goertzelPower(samples: ArrayLike<number>, start: number, len: number, freqHz: number, sampleRate: number): number {
+  const k = Math.max(1, Math.round((len * freqHz) / sampleRate));
+  const w = (2 * Math.PI * k) / len;
+  const coeff = 2 * Math.cos(w);
+  let s0 = 0, s1 = 0, s2 = 0;
+  for (let i = 0; i < len; i++) {
+    const win = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / Math.max(1, len - 1));
+    s0 = samples[start + i] * win + coeff * s1 - s2;
+    s2 = s1;
+    s1 = s0;
+  }
+  return Math.max(0, s1 * s1 + s2 * s2 - coeff * s1 * s2) / (len * len + 1e-12);
+}
+
+/**
+ * Analyze raw mono PCM samples into a 100 fps 4-band acoustic formant track (`level`, `open`, `round`,
+ * `spread`, `fric`) for genuine audio-driven MetaHuman lip-sync (distinguishes real AH / OO / EE / S / F / M-B-P!).
+ */
+export function extractFormantTrack(samples: ArrayLike<number>, sampleRate: number, fps = 100): FormantTrack {
+  const hop = Math.max(1, Math.round(sampleRate / fps));
+  const win = Math.min(samples.length, Math.max(hop * 2, Math.round(sampleRate * 0.024))); // 24 ms analysis window
+  const frames = Math.max(1, Math.ceil(samples.length / hop));
+  const rms = new Float32Array(frames);
+  const rawOpen = new Float32Array(frames);
+  const rawRound = new Float32Array(frames);
+  const rawSpread = new Float32Array(frames);
+  const rawFric = new Float32Array(frames);
+
+  const nyq = sampleRate * 0.48;
+  const bandAvg = (start: number, len: number, freqs: readonly number[]) => {
+    let sum = 0, cnt = 0;
+    for (const f of freqs) {
+      if (f >= nyq) continue;
+      sum += Math.sqrt(goertzelPower(samples, start, len, f, sampleRate));
+      cnt++;
+    }
+    return cnt ? sum / cnt : 0;
+  };
+
+  for (let fi = 0; fi < frames; fi++) {
+    const start = Math.min(Math.max(0, samples.length - win), fi * hop);
+    const len = Math.min(win, samples.length - start);
+    if (len < 16) continue;
+    let e = 0;
+    for (let i = 0; i < len; i++) { const v = samples[start + i]; e += v * v; }
+    rms[fi] = Math.sqrt(e / len);
+    rawRound[fi] = bandAvg(start, len, [240, 380, 490]);
+    rawOpen[fi] = bandAvg(start, len, [680, 880, 1080]);
+    rawSpread[fi] = bandAvg(start, len, [1750, 2200, 2650]);
+    rawFric[fi] = bandAvg(start, len, [4000, 5200, 6400]);
+  }
+
+  const sorted = Array.from(rms).sort((a, b) => a - b);
+  const p95 = sorted[Math.floor(sorted.length * 0.95)] || 1e-4;
+  const gate = p95 * 0.075;
+  const level = new Float32Array(frames);
+  const open = new Float32Array(frames);
+  const round = new Float32Array(frames);
+  const spread = new Float32Array(frames);
+  const fric = new Float32Array(frames);
+
+  for (let fi = 0; fi < frames; fi++) {
+    const lv = rms[fi] < gate ? 0 : Math.min(1, Math.pow((rms[fi] - gate) / Math.max(1e-5, p95 - gate), 0.72));
+    level[fi] = lv;
+    if (lv <= 0.01) continue;
+    // Normalize relative formant ratios per frame so vowel shapes read crisply at both soft & loud volume
+    const total = rawRound[fi] + rawOpen[fi] + rawSpread[fi] + rawFric[fi] + 1e-6;
+    round[fi] = c01((rawRound[fi] / total) * 2.1 * lv);
+    open[fi] = c01((rawOpen[fi] / total) * 2.3 * lv);
+    spread[fi] = c01((rawSpread[fi] / total) * 2.4 * lv);
+    fric[fi] = c01((rawFric[fi] / total) * 2.6 * lv);
+  }
+  return { fps, frames, level, open, round, spread, fric };
+}
+
+/** Sample a `FormantTrack` at `timeSec` with linear frame interpolation. */
+export function sampleFormantTrack(track: FormantTrack, timeSec: number): FormantFrame {
+  const x = timeSec * track.fps;
+  if (x < 0 || x >= track.frames) return { level: 0, open: 0, round: 0, spread: 0, fric: 0 };
+  const a = Math.floor(x), b = Math.min(track.frames - 1, a + 1), u = x - a;
+  const lerp = (arr: Float32Array) => arr[a] * (1 - u) + arr[b] * u;
+  return {
+    level: lerp(track.level),
+    open: lerp(track.open),
+    round: lerp(track.round),
+    spread: lerp(track.spread),
+    fric: lerp(track.fric),
+  };
+}
+
+/**
+ * Drive ARKit lip/jaw/brow facial channels directly from a real acoustic `FormantFrame` (`extractFormantTrack`).
+ * Distinguishes AH (open jaw), OO/OH (funnel+pucker), EE/IH (horizontal stretch), F/V/S (labiodental roll + teeth),
+ * and M/B/P bilabial pauses with zero canned sine patterns!
+ */
+export function driveFormantVisemes(
+  f: FormantFrame,
+  t: number,
+  opts: SpeechVisemeOpts = {},
+  out: Record<string, number> = {},
+): Record<string, number> {
+  const lv = c01(f.level);
+  const energy = c01(opts.energy ?? (lv > 0.04 ? Math.min(1, lv * 1.4) : 0));
+  const baseSmile = c01(opts.baseSmile ?? 0);
+  if (lv < 0.015 && energy < 0.015) {
+    if (baseSmile > 0.001) {
+      out.mouthSmileLeft = Math.max(out.mouthSmileLeft ?? 0, baseSmile);
+      out.mouthSmileRight = Math.max(out.mouthSmileRight ?? 0, baseSmile);
+    }
+    return out;
+  }
+  const mergeMax = (k: string, v: number) => { const c = c01(v); if (c > 0.002) out[k] = Math.max(out[k] ?? 0, c); };
+
+  // Bilabial closure cue when voiced energy dips sharply between loud syllables with low fricative hiss
+  const bilabial = energy * c01((0.20 - lv) / 0.16) * (1 - c01(f.fric * 2.0));
+  const jawOpen = c01(0.02 * energy + (f.open * 0.48 + lv * 0.22 - f.fric * 0.12) * (1 - bilabial * 0.9));
+
+  mergeMax('jawOpen', jawOpen);
+  mergeMax('mouthClose', bilabial * 0.44);
+  mergeMax('mouthPressLeft', bilabial * 0.48);
+  mergeMax('mouthPressRight', bilabial * 0.48);
+  mergeMax('mouthRollUpper', bilabial * 0.20);
+  mergeMax('mouthRollLower', bilabial * 0.22 + f.fric * 0.34);
+
+  // Rounded vowels (OO / OH / W) directly from low-frequency F1/F2 band
+  mergeMax('mouthFunnel', f.round * 0.56 * (1 - bilabial));
+  mergeMax('mouthPucker', f.round * 0.44 * (1 - bilabial));
+
+  // Spread vowels (EE / IH) & upper-lip teeth reveal directly from F2/sibilant bands
+  const smile = baseSmile + 0.06 * energy + f.spread * 0.22;
+  mergeMax('mouthSmileLeft', smile);
+  mergeMax('mouthSmileRight', smile);
+  mergeMax('mouthStretchLeft', f.spread * 0.34 + f.fric * 0.10);
+  mergeMax('mouthStretchRight', f.spread * 0.34 + f.fric * 0.10);
+  mergeMax('mouthUpperUpLeft', 0.06 * energy + f.open * 0.28 + f.fric * 0.20);
+  mergeMax('mouthUpperUpRight', 0.06 * energy + f.open * 0.28 + f.fric * 0.20);
+  mergeMax('mouthLowerDownLeft', f.open * 0.32);
+  mergeMax('mouthLowerDownRight', f.open * 0.32);
+  mergeMax('mouthDimpleLeft', f.fric * 0.18 + bilabial * 0.14);
+  mergeMax('mouthDimpleRight', f.fric * 0.18 + bilabial * 0.14);
+
+  // Prosodic stressed-peak brow emphasis
+  const stress = c01((lv - 0.45) / 0.48);
+  const phraseWave = 0.5 + 0.5 * Math.sin(t * 1.7 + (opts.seed ?? 0));
+  mergeMax('browInnerUp', 0.05 * energy + stress * 0.24);
+  mergeMax('browOuterUpLeft', (0.08 * energy + stress * 0.18) * phraseWave);
+  mergeMax('browOuterUpRight', (0.08 * energy + stress * 0.18) * phraseWave);
+  mergeMax('cheekSquintLeft', smile * 0.36);
+  mergeMax('cheekSquintRight', smile * 0.36);
+  return out;
 }

@@ -145,7 +145,7 @@ export const GARMENTS: GarmentItem[] = [
   g('jk-tactical', 'Olive tactical jacket', 'jacket', '#3b4230', 'canvas', 'Male character turnaround'),
   g('softshell-charcoal', 'Charcoal softshell jacket', 'zipJacket', '#2c2e32', 'plain', 'Female character turnaround'),
   // Rhea Castellanos, the Apex Race Day anchor (docs/apex-elohim/anchor/rhea-turnaround-sheet.jpg): the anchor-desk look
-  g('blazer-anchor', 'Apex Race Day blazer', 'blazer', '#3a3e48', 'plain', 'Rhea Castellanos turnaround', { roughness: 0.78 }),
+  g('blazer-anchor', 'Apex Race Day blazer', 'blazer', '#363840', 'plain', 'Rhea Castellanos turnaround', { roughness: 0.78, trimColor: '#8e222a' }),
   g('shell-cream', 'Cream knit shell', 'tank', '#e4d8bf', 'knit', 'Rhea Castellanos turnaround'),
   g('trousers-anchor', 'Charcoal suit trousers', 'trousers', '#2b2f38', 'tweed', 'Rhea Castellanos turnaround', { color2: '#24272e' }),
   g('blouse-rust', 'Rust linen blouse', 'blouse', '#a9532f', 'canvas', 'Female character turnaround'),
@@ -232,6 +232,7 @@ export const ACCESSORIES: AccessoryItem[] = [
 export interface GarmentFabricOverride {
   color: string;
   color2?: string;
+  trimColor?: string;
   pattern?: GarmentItem['fabric']['pattern'];
 }
 

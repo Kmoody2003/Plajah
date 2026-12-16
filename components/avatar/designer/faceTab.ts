@@ -233,28 +233,32 @@ export class FaceTools {
     o.style.display = '';
   }
 
-  /** straight-on render of the face, landmarks found on it */
-  private async shot(): Promise<{ lm: LM; toPx: (w: THREE.Vector3) => [number, number] } | null> {
+  /** Render head at `yawRad` (0 = straight-on front, ±0.56 = 3/4 view) and detect 468 MediaPipe landmarks on it. */
+  private async shot(yawRad = 0): Promise<{ lm: LM; toPx: (w: THREE.Vector3) => [number, number]; viewDir: THREE.Vector3 } | null> {
     const { camera: cam, controls: ctl } = this.host;
     this.host.holdCamera();
     const y = this.host.headHeight() + 0.02;
+    const dist = 0.85;
     cam.clearViewOffset(); cam.fov = 20; cam.updateProjectionMatrix();
-    ctl.target.set(0, y, 0.05); cam.position.set(0, y, 0.9); ctl.update();
+    ctl.target.set(0, y, 0.05);
+    cam.position.set(Math.sin(yawRad) * dist, y, 0.05 + Math.cos(yawRad) * dist);
+    ctl.update();
     this.host.helpers(false);
     await raf();
     this.host.renderer.render(this.host.scene, cam);
-    // crop around the avatar's own eyes (the canvas can be any shape, and part of it sits under the panel)
     const src = this.host.renderer.domElement, body = this.host.body()!, H = this.host.map()!.head;
     const px = (v: THREE.Vector3) => { const n = body.localToWorld(v.clone()).project(cam); return [(n.x + 1) / 2 * src.width, (1 - n.y) / 2 * src.height]; };
-    const [ex0, ey0] = px(H.eyeL), [ex1, ey1] = px(H.eyeR), eye = Math.hypot(ex1 - ex0, ey1 - ey0);
+    const [ex0, ey0] = px(H.eyeL), [ex1, ey1] = px(H.eyeR);
+    const eye = Math.max(24, Math.hypot(ex1 - ex0, ey1 - ey0) / Math.max(0.55, Math.cos(yawRad)));
     const s = eye * 4.2, ox = (ex0 + ex1) / 2 - s / 2, oy = (ey0 + ey1) / 2 - s * 0.42;
     const c = document.createElement('canvas'); c.width = c.height = 512;
     c.getContext('2d')!.drawImage(src, ox, oy, s, s, 0, 0, 512, 512);
-    this.lastShot = c;
+    if (Math.abs(yawRad) < 0.05) this.lastShot = c;
     const r = (await faceLandmarker()).detect(c)?.faceLandmarks?.[0];
     if (!r) return null;
     const toPx = (w: THREE.Vector3): [number, number] => { const n = w.clone().project(cam); return [((n.x + 1) / 2 * src.width - ox) * 512 / s, ((1 - n.y) / 2 * src.height - oy) * 512 / s]; };
-    return { lm: r.map((p: any) => ({ x: p.x * 512, y: p.y * 512 })), toPx };
+    const viewDir = new THREE.Vector3(Math.sin(yawRad), 0, Math.cos(yawRad)).normalize();
+    return { lm: r.map((p: any) => ({ x: p.x * 512, y: p.y * 512 })), toPx, viewDir };
   }
 
   /** Build a morphed base head cage (body sliders + sculpts active, excluding likeness/expressions) & eye socket refs. */
@@ -363,16 +367,28 @@ export class FaceTools {
     if (this.overlay) this.overlay.style.display = 'none';
 
     let threeQuarterView: HeadLandmarkView | null = null;
+    let threeQuarterProj: { img: HTMLCanvasElement; lm: LM; yawRad: number } | null = null;
     if (panels.threeQuarter) {
       const qCv = rgbaToCanvas(panels.threeQuarter.rgba);
       const qDet = lmEngine.detect(qCv)?.faceLandmarks?.[0];
       if (qDet) {
+        const qNorm = qDet.map((p: any) => ({ x: p.x, y: p.y, z: p.z }));
         threeQuarterView = {
-          lm: qDet.map((p: any) => ({ x: p.x, y: p.y, z: p.z })),
+          lm: qNorm,
           width: qCv.width,
           height: qCv.height,
           rgba: panels.threeQuarter.rgba,
           mask: panels.threeQuarter.mask,
+        };
+        // Estimate 3/4 head yaw sign from nose tip vs eye midpoint so our oblique UV render matches the artwork angle!
+        const eyeMidX = (qNorm[33].x + qNorm[263].x) * 0.5;
+        const eyeSpanQ = Math.max(0.05, Math.abs(qNorm[263].x - qNorm[33].x));
+        const noseShift = (qNorm[1].x - eyeMidX) / eyeSpanQ;
+        const yawEst = Math.max(-0.68, Math.min(0.68, -noseShift * 1.05));
+        threeQuarterProj = {
+          img: qCv,
+          lm: qDet.map((p: any) => ({ x: p.x * qCv.width, y: p.y * qCv.height, z: p.z * qCv.width })),
+          yawRad: Math.abs(yawEst) > 0.18 ? yawEst : 0.52,
         };
       }
     }
@@ -423,9 +439,16 @@ export class FaceTools {
       const saved = { pos: cam.position.clone(), tgt: this.host.controls.target.clone(), fov: cam.fov };
       try {
         await raf();
-        const finalShot = await this.shot();
+        const finalShot = await this.shot(0);
+        // Also capture matching oblique 3/4 render when the sheet includes a 3/4 head panel for multi-view cheek/jaw UV fusion!
+        const qShot = threeQuarterProj ? await this.shot(threeQuarterProj.yawRad) : null;
         if (finalShot) {
-          const proj = this.projectPhotoToHeadSkin(body, map, finalShot);
+          const proj = this.projectPhotoToHeadSkin(
+            body,
+            map,
+            finalShot,
+            threeQuarterProj && qShot ? { threeQuarter: { img: threeQuarterProj.img, lm: threeQuarterProj.lm, shot: qShot } } : undefined,
+          );
           if (proj) {
             projResult = { ...proj, geometryReport };
             this.lastProjected = projResult;
@@ -536,14 +559,15 @@ export class FaceTools {
   }
 
   /**
-   * Project the aligned front head photograph onto the fitted 3D head mesh's UV island using per-triangle
-   * affine rasterization + landmark RBF residual mapping + smooth jaw/hairline alpha feathering.
-   * Gives live browser character-sheet extraction a true photographed face instead of flat base skin.
+   * Project the aligned front head photograph (and optional 3/4 oblique head view for multi-view cheek/jaw
+   * detail fusion!) onto the fitted 3D head mesh's UV island using per-triangle affine rasterization,
+   * landmark RBF residual mapping, cross-view cheek gain harmonization, and seamless jaw/temple feathering.
    */
   private projectPhotoToHeadSkin(
     body: THREE.SkinnedMesh,
     map: BodyMap,
-    s: { lm: LM; toPx: (w: THREE.Vector3) => [number, number] },
+    s: { lm: LM; toPx: (w: THREE.Vector3) => [number, number]; viewDir?: THREE.Vector3 },
+    extraViews?: { threeQuarter?: { img: HTMLCanvasElement; lm: LM; shot: { lm: LM; toPx: (w: THREE.Vector3) => [number, number]; viewDir: THREE.Vector3 } } },
   ): ProjectedHeadResult | null {
     if (!this.photo) return null;
     const uvAttr = body.geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
@@ -788,6 +812,152 @@ export class FaceTools {
       ag.fillStyle = `rgb(${aByte},${aByte},${aByte})`;
       ag.beginPath(); ag.moveTo(ex0, ey0); ag.lineTo(ex1, ey1); ag.lineTo(ex2, ey2); ag.closePath();
       ag.fill();
+    }
+
+    // Multi-view 3/4 oblique cheek/zygoma/jaw detail fusion: rasterize oblique face triangles facing the 3/4
+    // camera with color-gain harmonization onto `colCv` and `alpCv` so 3/4 and profile cheekbones carry real
+    // photographic micro-shading from the 3/4 head sheet!
+    if (extraViews?.threeQuarter) {
+      const tq = extraViews.threeQuarter;
+      const qlm = tq.lm, qalm = tq.shot.lm;
+      const qacx = (qalm[33].x + qalm[263].x) * 0.5, qacy = (qalm[33].y + qalm[263].y) * 0.5;
+      const qadist = Math.hypot(qalm[263].x - qalm[33].x, qalm[263].y - qalm[33].y) || 1;
+      const qaang = Math.atan2(qalm[263].y - qalm[33].y, qalm[263].x - qalm[33].x);
+      const qpcx = (qlm[33].x + qlm[263].x) * 0.5, qpcy = (qlm[33].y + qlm[263].y) * 0.5;
+      const qpdist = Math.hypot(qlm[263].x - qlm[33].x, qlm[263].y - qlm[33].y) || 1;
+      const qpang = Math.atan2(qlm[263].y - qlm[33].y, qlm[263].x - qlm[33].x);
+      const qScale = qpdist / qadist, qdAng = qpang - qaang;
+      const qcs = Math.cos(qdAng) * qScale, qsn = Math.sin(qdAng) * qScale;
+      const qSim = (sx: number, sy: number): [number, number] => {
+        const dx = sx - qacx, dy = sy - qacy;
+        return [qpcx + dx * qcs - dy * qsn, qpcy + dx * qsn + dy * qcs];
+      };
+      const qRes = IDS.map((id) => {
+        const [bx, by] = qSim(qalm[id].x, qalm[id].y);
+        return { x: qalm[id].x, y: qalm[id].y, dx: qlm[id].x - bx, dy: qlm[id].y - by };
+      });
+      const qSig2 = (qadist * 0.28) ** 2;
+      const toQPx = (sx: number, sy: number): [number, number] => {
+        const [bx, by] = qSim(sx, sy);
+        let wx = 0, wy = 0, ws = 0, wmax = 0;
+        for (const r of qRes) {
+          const w = Math.exp(-((r.x - sx) ** 2 + (r.y - sy) ** 2) / (2 * qSig2));
+          wx += r.dx * w; wy += r.dy * w; ws += w; if (w > wmax) wmax = w;
+        }
+        if (ws < 1e-4) return [bx, by];
+        const f = Math.min(1, wmax * 2.0);
+        return [bx + (wx / ws) * f, by + (wy / ws) * f];
+      };
+      const qCache = new Map<number, [number, number]>();
+      const getQPhoto = (vi: number) => {
+        let pt = qCache.get(vi);
+        if (!pt) {
+          const [sx, sy] = tq.shot.toPx(getWorld(vi));
+          pt = toQPx(sx, sy);
+          qCache.set(vi, pt);
+        }
+        return pt;
+      };
+      const qColCv = document.createElement('canvas'); qColCv.width = qColCv.height = SIZE;
+      const qcg = qColCv.getContext('2d', { willReadFrequently: true })!;
+      const qAlpCv = document.createElement('canvas'); qAlpCv.width = qAlpCv.height = SIZE;
+      const qag = qAlpCv.getContext('2d', { willReadFrequently: true })!;
+      qcg.fillStyle = rawCheekHex ?? '#b68167';
+      qcg.fillRect(0, 0, SIZE, SIZE);
+      qag.fillStyle = '#000000';
+      qag.fillRect(0, 0, SIZE, SIZE);
+      const vd = tq.shot.viewDir;
+      let qTriCount = 0;
+      for (let k = 0; k + 2 < idx.length; k += 3) {
+        const a = idx[k], b = idx[k + 1], c = idx[k + 2];
+        if (!headSet.has(a) || !headSet.has(b) || !headSet.has(c)) continue;
+        const ra = map.region[a], rb = map.region[b], rc = map.region[c];
+        if (ra === REGION.teeth || rb === REGION.teeth || rc === REGION.teeth) continue;
+        if (ra === REGION.tongue || rb === REGION.tongue || rc === REGION.tongue) continue;
+        const py = (map.pos[a * 3 + 1] + map.pos[b * 3 + 1] + map.pos[c * 3 + 1]) / 3;
+        const pz = (map.pos[a * 3 + 2] + map.pos[b * 3 + 2] + map.pos[c * 3 + 2]) / 3;
+        const px = (map.pos[a * 3] + map.pos[b * 3] + map.pos[c * 3]) / 3;
+        if (py < H.chinY - 0.005 || py > H.crown - 0.032 || pz < H.centre.z - 0.015) continue;
+        va.copy(getWorld(a)); vb.copy(getWorld(b)); vc.copy(getWorld(c));
+        ab.subVectors(vb, va); ac.subVectors(vc, va);
+        fn.crossVectors(ab, ac);
+        const flen = fn.length();
+        if (flen < 1e-9) continue;
+        fn.divideScalar(flen);
+        // Target ONLY oblique cheek/zygoma/jaw faces seen cleanly by 3/4 view where front view starts grazing!
+        const viewDot = fn.dot(vd);
+        if (viewDot < 0.56 || fn.z > 0.72 || fn.z < 0.08) continue;
+        const ua = uvAttr.getX(a), vaUv = uvAttr.getY(a);
+        const ub = uvAttr.getX(b), vbUv = uvAttr.getY(b);
+        const uc = uvAttr.getX(c), vcUv = uvAttr.getY(c);
+        if (Math.max(Math.abs(ua - ub), Math.abs(ub - uc), Math.abs(uc - ua)) > 0.25) continue;
+        if (ua < u0 || ua > u1 || vaUv < v0 || vaUv > v1) continue;
+        const obliqueW = smoothstep(0.56, 0.86, viewDot)
+          * (1 - smoothstep(0.45, 0.72, fn.z))
+          * smoothstep(H.chinY + 0.002, H.chinY + 0.036, py)
+          * (1 - smoothstep(eyeSpan * 1.15, eyeSpan * 1.52, Math.abs(px - midX)));
+        if (obliqueW < 0.04) continue;
+        const dx0 = toUvX(ua), dy0 = toUvY(vaUv), dx1 = toUvX(ub), dy1 = toUvY(vbUv), dx2 = toUvX(uc), dy2 = toUvY(vcUv);
+        const [sx0, sy0] = getQPhoto(a), [sx1, sy1] = getQPhoto(b), [sx2, sy2] = getQPhoto(c);
+        const det = sx0 * (sy1 - sy2) + sx1 * (sy2 - sy0) + sx2 * (sy0 - sy1);
+        if (Math.abs(det) < 1e-4) continue;
+        const m11 = (dx0 * (sy1 - sy2) + dx1 * (sy2 - sy0) + dx2 * (sy0 - sy1)) / det;
+        const m12 = (dx0 * (sx2 - sx1) + dx1 * (sx0 - sx2) + dx2 * (sx1 - sx0)) / det;
+        const m13 = (dx0 * (sx1 * sy2 - sx2 * sy1) + dx1 * (sx2 * sy0 - sx0 * sy2) + dx2 * (sx0 * sy1 - sx1 * sy0)) / det;
+        const m21 = (dy0 * (sy1 - sy2) + dy1 * (sy2 - sy0) + dy2 * (sy0 - sy1)) / det;
+        const m22 = (dy0 * (sx2 - sx1) + dy1 * (sx0 - sx2) + dy2 * (sx1 - sx0)) / det;
+        const m23 = (dy0 * (sx1 * sy2 - sx2 * sy1) + dy1 * (sx2 * sy0 - sx0 * sy2) + dy2 * (sx0 * sy1 - sx1 * sy0)) / det;
+        qcg.save();
+        qcg.beginPath(); qcg.moveTo(dx0, dy0); qcg.lineTo(dx1, dy1); qcg.lineTo(dx2, dy2); qcg.closePath();
+        qcg.clip(); qcg.setTransform(m11, m21, m12, m22, m13, m23); qcg.drawImage(tq.img, 0, 0); qcg.restore();
+        const qb = Math.round(obliqueW * 185);
+        qag.fillStyle = `rgb(${qb},${qb},${qb})`;
+        qag.beginPath(); qag.moveTo(dx0, dy0); qag.lineTo(dx1, dy1); qag.lineTo(dx2, dy2); qag.closePath(); qag.fill();
+        qTriCount++;
+      }
+      if (qTriCount >= 12) {
+        // Blend gain-harmonized 3/4 oblique skin pixels into `colCv`/`alpCv` while guarding against dark hair pixels
+        const qBlur = document.createElement('canvas'); qBlur.width = qBlur.height = SIZE;
+        const qbg = qBlur.getContext('2d', { willReadFrequently: true })!;
+        qbg.fillStyle = '#000000'; qbg.fillRect(0, 0, SIZE, SIZE); qbg.filter = 'blur(36px)'; qbg.drawImage(qAlpCv, 0, 0);
+        const qCd = qcg.getImageData(0, 0, SIZE, SIZE).data;
+        const qAd = qbg.getImageData(0, 0, SIZE, SIZE).data;
+        const fCd = cg.getImageData(0, 0, SIZE, SIZE);
+        const fAd = ag.getImageData(0, 0, SIZE, SIZE);
+        const gCol = new THREE.Color(rawCheekHex ?? '#b68167').convertLinearToSRGB();
+        const gR = gCol.r * 255, gG = gCol.g * 255, gB = gCol.b * 255;
+        const gLum = 0.299 * gR + 0.587 * gG + 0.114 * gB;
+        // Measure average 3/4 skin luminance to match front-view exposure seamlessly
+        let qSumR = 0, qSumG = 0, qSumB = 0, qCnt = 0;
+        for (let i = 0; i < SIZE * SIZE; i += 4) {
+          if (qAd[i * 4] < 80) continue;
+          const o = i * 4, r = qCd[o], g = qCd[o + 1], b = qCd[o + 2];
+          if (0.299 * r + 0.587 * g + 0.114 * b < gLum * 0.65) continue;
+          qSumR += r; qSumG += g; qSumB += b; qCnt++;
+        }
+        const gainR = qCnt > 40 ? Math.max(0.75, Math.min(1.30, gR / Math.max(20, qSumR / qCnt))) : 1;
+        const gainG = qCnt > 40 ? Math.max(0.75, Math.min(1.30, gG / Math.max(20, qSumG / qCnt))) : 1;
+        const gainB = qCnt > 40 ? Math.max(0.75, Math.min(1.30, gB / Math.max(20, qSumB / qCnt))) : 1;
+        for (let i = 0; i < SIZE * SIZE; i++) {
+          const qa = qAd[i * 4] / 255;
+          if (qa < 0.03) continue;
+          const o = i * 4;
+          const qr = Math.min(255, qCd[o] * gainR), qg = Math.min(255, qCd[o + 1] * gainG), qb = Math.min(255, qCd[o + 2] * gainB);
+          const qLum = 0.299 * qr + 0.587 * qg + 0.114 * qb;
+          if (qLum < gLum * 0.68) continue; // never paint 3/4 hair onto side cheeks/temples!
+          const fa = fAd.data[o] / 255;
+          const blend = qa * (1 - fa * 0.85) * 0.65;
+          if (blend > 0.01) {
+            fCd.data[o] = Math.round(fCd.data[o] * (1 - blend) + qr * blend);
+            fCd.data[o + 1] = Math.round(fCd.data[o + 1] * (1 - blend) + qg * blend);
+            fCd.data[o + 2] = Math.round(fCd.data[o + 2] * (1 - blend) + qb * blend);
+            const newA = Math.min(255, Math.round(Math.max(fa, qa * 0.72) * 255));
+            fAd.data[o] = fAd.data[o + 1] = fAd.data[o + 2] = newA;
+          }
+        }
+        cg.putImageData(fCd, 0, 0);
+        ag.putImageData(fAd, 0, 0);
+      }
     }
 
     // Soften alpha mask edge (64px blur over opaque black->white grayscale mask) + exclude dark front-photo

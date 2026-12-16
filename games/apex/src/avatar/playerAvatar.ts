@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { AVATAR_STORAGE_KEY, DEFAULT_AVATAR, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
-import { ContractPoser, type SeatTargets, type WalkState } from '../../../../playkit/avatar/avatarPoser';
+import { ContractPoser, fitSeatTargets, type SeatTargets, type WalkState } from '../../../../playkit/avatar/avatarPoser';
 import { fitSkeleton, type BoneDeltas } from '../../../../playkit/avatar/skeletonFit';
 import { AvatarDresser } from '../../../../playkit/avatar/wardrobe/dress';
 import { applySkinTexture } from '../../../../playkit/avatar/skinMaterial';
@@ -190,8 +190,9 @@ function seat(driverGroup: THREE.Object3D): Seated | null {
 }
 
 function pose(driverGroup: THREE.Object3D, st: Seated, wheel: THREE.Object3D | null | undefined, firstPerson: boolean): void {
-  const sq = (p: THREE.Vector3) => new THREE.Vector3(SEAT.pelvis.x + (p.x - SEAT.pelvis.x) * st.sx, p.y, p.z);
-  let handL = SEAT.handL, handR = SEAT.handR, gripL: THREE.Vector3 | undefined, gripR: THREE.Vector3 | undefined;
+  const fittedSeat = fitSeatTargets(SEAT, st.av.config.sliders, st.av.config.sculpt);
+  const sq = (p: THREE.Vector3) => new THREE.Vector3(fittedSeat.pelvis.x + (p.x - fittedSeat.pelvis.x) * st.sx, p.y, p.z);
+  let handL = fittedSeat.handL, handR = fittedSeat.handR, gripL: THREE.Vector3 | undefined, gripR: THREE.Vector3 | undefined;
   if (wheel) {
     // grip the real rim at ten and two (it turns with the wheel); the wrist sits a hand's length back toward the driver
     wheel.updateWorldMatrix(true, false);
@@ -201,7 +202,7 @@ function pose(driverGroup: THREE.Object3D, st: Seated, wheel: THREE.Object3D | n
     handL = gripL.clone().add(new THREE.Vector3(0.02, -0.03, -0.075));
     handR = gripR.clone().add(new THREE.Vector3(-0.02, -0.03, -0.075));
   }
-  st.av.sit({ ...SEAT, handL: sq(handL), handR: sq(handR), footL: sq(SEAT.footL), footR: sq(SEAT.footR),
+  st.av.sit({ ...fittedSeat, handL: sq(handL), handR: sq(handR), footL: sq(fittedSeat.footL), footR: sq(fittedSeat.footR),
     gripL: gripL && sq(gripL), gripR: gripR && sq(gripR) });
   // first person: fold the head away so the camera (at the driver's eyes) sees arms, hands and legs, not the inside of a skull
   // (the neck folds too, so the stub sinks to the shoulders, under the camera)

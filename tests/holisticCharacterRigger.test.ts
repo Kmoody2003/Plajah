@@ -94,14 +94,16 @@ import {
 import { argillaHandles } from '../playkit/avatar/wardrobe/argillaHair';
 import { HAIR_STYLES } from '../playkit/avatar/wardrobe/hair';
 import { driveSpeechVisemes, rigPose } from '../playkit/head/faceRig';
-import { ContractPoser, computeBodyPosture } from '../playkit/avatar/avatarPoser';
+import { ContractPoser, computeBodyPosture, fitSeatTargets } from '../playkit/avatar/avatarPoser';
 import { BODY_PRESETS, BODY_PRESET_BY_ID } from '../playkit/avatar/presets';
 import { SCULPT_BY_ID } from '../playkit/avatar/sculpt';
 import { sculptBoneDelta } from '../playkit/avatar/skeletonFit';
 import { BONES } from '../playkit/avatar/bodyContract';
 import {
+  computeCompensatedAlbedoHex,
   inspectRigComprehensively,
   runRecursiveAgenticRigLoop,
+  synthesizeRepairsFromDefects,
   type AgenticRigLoopState,
   type Rig3DGeometryTelemetry,
 } from '../services/characterRigger/agenticInspector';
@@ -1375,4 +1377,123 @@ test('Diverse fully-rigged body archetypes span Feminine/Masculine/Neutral build
   assert.ok(pHeavy.legStance > pPetite.legStance + 0.03, `heavyweight thigh clearance (${pHeavy.legStance.toFixed(3)}) >> petite (${pPetite.legStance.toFixed(3)})`);
   assert.ok(pPear.armAbduct > pPetite.armAbduct + 0.08, 'pear/curvy arm clearance clears wide hips');
   assert.ok(pBb.armAbduct > pSlim.armAbduct + 0.12, 'bodybuilder arm clearance clears lats & upper arms');
+});
+
+test('Agentic Inspector v2 diagnoses & repairs garment/skin Lab color mismatches and preserves lapel trimColor', async () => {
+  // Lighting-compensated albedo shift pushes overly bright rendered charcoal blazer darker toward reference
+  const compensated = computeCompensatedAlbedoHex('#555860', [48, 50, 56], [115, 118, 125], 0.55);
+  const compR = parseInt(compensated.slice(1, 3), 16);
+  assert.ok(compR < 0x55, `albedo shifted darker from 0x55 -> 0x${compR.toString(16)} to close studio brightening`);
+
+  // Build synthetic front reference (dark charcoal blazer + cream inner + dark trousers) vs overly bright blue render
+  const makeFigure = (outerRgb: [number, number, number], legRgb: [number, number, number]): RgbaImageData => {
+    const img: RgbaImageData = { width: 80, height: 160, data: new Uint8ClampedArray(80 * 160 * 4) };
+    paintRect(img, 0, 0, 80, 160, [120, 120, 122, 255]);
+    paintRect(img, 28, 10, 52, 24, [38, 28, 24, 255]);
+    paintRect(img, 32, 20, 48, 34, [196, 146, 118, 255]);
+    paintRect(img, 20, 36, 60, 80, [...outerRgb, 255]);
+    paintRect(img, 35, 37, 45, 58, [230, 218, 194, 255]);
+    paintRect(img, 24, 80, 38, 148, [...legRgb, 255]);
+    paintRect(img, 42, 80, 56, 148, [...legRgb, 255]);
+    return img;
+  };
+  const refImg = makeFigure([44, 46, 52], [38, 40, 46]);
+  const badRen = makeFigure([155, 160, 178], [138, 142, 160]);
+  const base = createDefaultHolisticCharacter('insp-v2', 'Rhea');
+  const extracted = await extractHolisticCharacterFromPhoto({ rgba: refImg }, base, { skipNetwork: true });
+  const insp = inspectRigComprehensively({
+    doc: extracted.doc,
+    referencePanels: extracted.panels,
+    renderedViews: { front: badRen },
+    measurement: extracted.analysis.measurement,
+    telemetry: null,
+    hasProjectedHeadTexture: true,
+  });
+  const outerDef = insp.defects.find((d) => d.code === 'garment_outer_color_mismatch');
+  const botDef = insp.defects.find((d) => d.code === 'garment_bottom_color_mismatch');
+  assert.ok(outerDef && outerDef.targetHex, 'Inspector v2 diagnosed outer garment Lab mismatch with targetHex');
+  assert.ok(botDef && botDef.targetHex, 'Inspector v2 diagnosed bottom garment Lab mismatch with targetHex');
+
+  const patch = synthesizeRepairsFromDefects(insp.defects, {
+    hairProfile: extracted.analysis.measurement.hairProfile,
+    eyeZOffsetM: 0,
+    sliders: extracted.doc.anatomy.sliders,
+    sculpt: extracted.doc.anatomy.sculpt,
+  });
+  assert.ok(patch?.garmentColors?.outer && patch?.garmentColors?.bottom, 'Inspector v2 synthesized garment color overrides');
+
+  // Verify trimColor survives normaliseAvatar serialization cleanly
+  const cfg = normaliseAvatar({
+    name: 'Rhea',
+    outfit: {
+      outer: 'blazer-anchor',
+      garmentOverrides: { outer: { color: '#363840', trimColor: '#8e222a', pattern: 'plain' } },
+    },
+  });
+  assert.equal(cfg.outfit.garmentOverrides?.outer?.trimColor, '#8e222a', 'garmentOverrides.outer.trimColor preserved');
+});
+
+test('ContractPoser smooth pose cross-fade blending, foot grounding, and cockpit seat auto-fit across archetypes', () => {
+  // Build minimal hierarchical bodyContract skeleton
+  const root = new THREE.Group();
+  const makeBone = (name: string, parent: THREE.Object3D, y: number, x = 0) => {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.set(x, y, 0);
+    parent.add(b);
+    return b;
+  };
+  const hips = makeBone('hips', root, 0.92);
+  const spine = makeBone('spine', hips, 0.14);
+  const chest = makeBone('chest', spine, 0.16);
+  const upperChest = makeBone('upperChest', chest, 0.14);
+  const neck = makeBone('neck', upperChest, 0.12);
+  makeBone('head', neck, 0.10);
+  for (const [side, sx] of [['left', 1], ['right', -1]] as const) {
+    const sh = makeBone(`${side}Shoulder`, upperChest, 0.06, sx * 0.08);
+    const ua = makeBone(`${side}UpperArm`, sh, 0, sx * 0.10);
+    const la = makeBone(`${side}LowerArm`, ua, 0, sx * 0.26);
+    makeBone(`${side}Hand`, la, 0, sx * 0.24);
+    const ul = makeBone(`${side}UpperLeg`, hips, -0.04, sx * 0.10);
+    const ll = makeBone(`${side}LowerLeg`, ul, -0.42, 0);
+    const ft = makeBone(`${side}Foot`, ll, -0.40, 0);
+    makeBone(`${side}Toes`, ft, -0.06, 0);
+  }
+  root.updateMatrixWorld(true);
+
+  const poser = new ContractPoser(root);
+  poser.idle(0.5);
+  const idleLegQ = poser.bones.get('leftUpperLeg')!.quaternion.clone();
+
+  // Start cross-fade transition from Idle -> Run
+  poser.startTransition(0.20);
+  poser.walk({ phase: 1.2, amp: 0.9, run: true, air: 0, speed: 5.5, t: 0.6 });
+  const rawRunLegQ = poser.bones.get('leftUpperLeg')!.quaternion.clone();
+  assert.ok(idleLegQ.angleTo(rawRunLegQ) > 0.25, 'raw run leg angle differs clearly from idle');
+
+  // Halfway through transition (dt = 0.10s of 0.20s): pose sits smoothly between idle and run!
+  const blending = poser.applyTransition(0.10);
+  assert.equal(blending, true, 'transition active at midpoint');
+  const midLegQ = poser.bones.get('leftUpperLeg')!.quaternion.clone();
+  assert.ok(midLegQ.angleTo(idleLegQ) > 0.05 && midLegQ.angleTo(rawRunLegQ) > 0.05, 'midpoint quaternion smoothly interpolates between idle and run');
+
+  // Grounded foot compensation returns a finite small elevation offset
+  const gy = poser.groundOffsetY();
+  assert.ok(Number.isFinite(gy) && gy >= -0.08 && gy <= 0.14, `groundOffsetY=${gy.toFixed(4)} bounded`);
+
+  // Seat auto-fit slides forward/up for Petite and back/down for Tall, and spreads feet for Heavyweight
+  const baseSeat = {
+    pelvis: new THREE.Vector3(0.4, 0.53, -0.22),
+    handL: new THREE.Vector3(0.55, 0.90, 0.30),
+    handR: new THREE.Vector3(0.25, 0.90, 0.30),
+    footL: new THREE.Vector3(0.50, 0.30, 0.46),
+    footR: new THREE.Vector3(0.30, 0.30, 0.46),
+    recline: 0.30,
+  };
+  const sPetite = fitSeatTargets(baseSeat, BODY_PRESET_BY_ID.get('f-petite')!.sliders, BODY_PRESET_BY_ID.get('f-petite')!.sculpt);
+  const sTall = fitSeatTargets(baseSeat, BODY_PRESET_BY_ID.get('m-tall')!.sliders, BODY_PRESET_BY_ID.get('m-tall')!.sculpt);
+  const sHeavy = fitSeatTargets(baseSeat, BODY_PRESET_BY_ID.get('f-heavy')!.sliders, BODY_PRESET_BY_ID.get('f-heavy')!.sculpt);
+  assert.ok(sPetite.pelvis.z > baseSeat.pelvis.z && sTall.pelvis.z < baseSeat.pelvis.z, 'seat rail slides forward for petite and back for tall');
+  assert.ok(sTall.pelvis.y < baseSeat.pelvis.y, 'tall driver pelvis drops to clear cabin roof');
+  assert.ok(sHeavy.footL.x > sPetite.footL.x + 0.015, 'heavyweight archetype widens pedal/knee stance automatically');
 });

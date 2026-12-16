@@ -1,8 +1,8 @@
 /** The face rig: FACS, the rig's rules, performances, the expression solver, learned correctives. `npx tsx --test tests/faceRig.test.ts` */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EMOTIONS, FACS, decodePerformance, encodePerformance, fitPose2D, fromFacs, headAngles, rigPose, samplePerformance, solveExpressionTrack, type ExpressionBasis } from '../playkit/head/faceRig';
-import { addCorrective, decodeCorrective, encodeCorrective } from '../playkit/head/rigCorrectives';
+import { EMOTIONS, FACS, decodePerformance, driveFormantVisemes, encodePerformance, extractFormantTrack, fitPose2D, fromFacs, headAngles, rigPose, sampleFormantTrack, samplePerformance, solveExpressionTrack, type ExpressionBasis } from '../playkit/head/faceRig';
+import { addCorrective, applyComboCorrectives, decodeCorrective, encodeCorrective } from '../playkit/head/rigCorrectives';
 import { FACE_CHANNELS } from '../playkit/avatar/bodyContract';
 
 test('FACS units only name contract channels and add up', () => {
@@ -90,4 +90,41 @@ test('correctives are stored per body vertex and added to a shape', () => {
   const shape = new Float32Array(30);
   addCorrective(shape, d);                                    // vertex 70000 is past this shape: skipped
   assert.ok(Math.abs(shape[15] - 0.001) < 1e-7 && Math.abs(shape[16] + 0.002) < 1e-7);
+});
+
+test('Goertzel 4-band acoustic formant extractor separates AH, OO, EE, and S/F visemes', () => {
+  const sr = 24000;
+  const synthTone = (hz: number, sec = 0.25) => {
+    const out = new Float32Array(Math.floor(sr * sec));
+    for (let i = 0; i < out.length; i++) out[i] = 0.65 * Math.sin((2 * Math.PI * hz * i) / sr);
+    return out;
+  };
+  const ah = sampleFormantTrack(extractFormantTrack(synthTone(850), sr, 60), 0.12);
+  const oo = sampleFormantTrack(extractFormantTrack(synthTone(340), sr, 60), 0.12);
+  const ee = sampleFormantTrack(extractFormantTrack(synthTone(2200), sr, 60), 0.12);
+  const fric = sampleFormantTrack(extractFormantTrack(synthTone(5200), sr, 60), 0.12);
+
+  assert.ok(ah.open > oo.open && ah.open > ee.open, `850 Hz AH dominates open band (${ah.open.toFixed(2)})`);
+  assert.ok(oo.round > ah.round && oo.round > ee.round, `340 Hz OO dominates round band (${oo.round.toFixed(2)})`);
+  assert.ok(ee.spread > ah.spread && ee.spread > oo.spread, `2200 Hz EE dominates spread band (${ee.spread.toFixed(2)})`);
+  assert.ok(fric.fric > ah.fric && fric.fric > oo.fric, `5200 Hz S/F dominates fric band (${fric.fric.toFixed(2)})`);
+
+  const visAh = driveFormantVisemes(ah, 0.2);
+  const visOo = driveFormantVisemes(oo, 0.2);
+  const visEe = driveFormantVisemes(ee, 0.2);
+  assert.ok((visAh.jawOpen ?? 0) > (visOo.jawOpen ?? 0), 'AH opens jaw wider than OO');
+  assert.ok((visOo.mouthFunnel ?? 0) + (visOo.mouthPucker ?? 0) > (visEe.mouthFunnel ?? 0) + (visEe.mouthPucker ?? 0), 'OO rounds lips far more than EE');
+  assert.ok((visEe.mouthStretchLeft ?? 0) > (visOo.mouthStretchLeft ?? 0), 'EE stretches lip corners more than OO');
+});
+
+test('non-linear anatomical combo correctives prevent smile+jaw, funnel+jaw, and brow over-pinching', () => {
+  const smileJaw: Record<string, number> = { mouthSmileLeft: 0.9, mouthSmileRight: 0.9, jawOpen: 0.85 };
+  applyComboCorrectives(smileJaw, 0);
+  assert.ok(smileJaw.mouthSmileLeft < 0.85, 'wide laugh softens extreme smile corner pull');
+  assert.ok((smileJaw.cheekSquintLeft ?? 0) > 0.15, 'wide laugh elevates zygomaticus cheek cushion');
+
+  const out: Record<string, number> = {};
+  rigPose({ mouthFunnel: 0.95, mouthPucker: 0.8, jawOpen: 0.9 }, { yaw: 0, pitch: 0 }, out);
+  assert.ok((out.mouthFunnel ?? 0) < 0.88, 'rigPose combo corrective prevents funnel+jaw over-pinch');
+  assert.ok((out.jawOpen ?? 0) < 0.88, 'rigPose combo corrective moderates jaw drop during rounded funnel');
 });

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "totalRuns": 7,
+  "totalRuns": 8,
   "lessons": [
     {
       "id": "seed-hair-scalp-root-seating",
@@ -49,6 +49,22 @@
       "note": "Compensate dark hanging blazer sleeves merging at the waist mask by keeping natural waist slim and flat-bellied when side profile legs are slender."
     },
     {
+      "id": "learned-skin_tone_mismatch-skin_albedoHex-halfUpWaves_earExposed",
+      "defectCode": "skin_tone_mismatch",
+      "contextTags": [
+        "halfUpWaves",
+        "earExposed"
+      ],
+      "actionKey": "skin.albedoHex",
+      "deltaValue": 10.2,
+      "verifiedHits": 1,
+      "rollbacks": 0,
+      "avgScoreGain": 2.6,
+      "confidence": 0.66,
+      "lastLearnedAt": 1797427724954,
+      "note": "Adjusted base skin albedo toward #997666 to close ΔE 10.2."
+    },
+    {
       "id": "seed-hair-exposed-ear-clearance",
       "defectCode": "hair_ear_occlusion",
       "contextTags": [
@@ -57,11 +73,11 @@
       ],
       "actionKey": "hair.earExposed",
       "deltaValue": 1,
-      "verifiedHits": 9,
-      "rollbacks": 6,
-      "avgScoreGain": 3.73,
-      "confidence": 0.34,
-      "lastLearnedAt": 1797391028540,
+      "verifiedHits": 10,
+      "rollbacks": 7,
+      "avgScoreGain": 3.62,
+      "confidence": 0.32,
+      "lastLearnedAt": 1797427729873,
       "note": "Locked earExposed=true & tight over-ear temple sweep to uncover ears."
     },
     {
@@ -73,11 +89,11 @@
       ],
       "actionKey": "body.thighsDelta",
       "deltaValue": -0.18,
-      "verifiedHits": 6,
-      "rollbacks": 6,
-      "avgScoreGain": 2,
+      "verifiedHits": 7,
+      "rollbacks": 7,
+      "avgScoreGain": 2.09,
       "confidence": 0.3,
-      "lastLearnedAt": 1797391028540,
+      "lastLearnedAt": 1797427729873,
       "note": "Adjusted thighs sculpt (-0.18) toward reference leg silhouette."
     },
     {
@@ -89,11 +105,11 @@
       ],
       "actionKey": "body.hipsDelta",
       "deltaValue": -0.2,
-      "verifiedHits": 6,
-      "rollbacks": 6,
-      "avgScoreGain": 2,
+      "verifiedHits": 7,
+      "rollbacks": 7,
+      "avgScoreGain": 2.09,
       "confidence": 0.3,
-      "lastLearnedAt": 1797391028540,
+      "lastLearnedAt": 1797427729873,
       "note": "Adjusted hips sculpt (-0.2) toward reference pelvis width."
     },
     {
@@ -104,12 +120,12 @@
         "earExposed"
       ],
       "actionKey": "body.shouldersDelta",
-      "deltaValue": -0.1695,
-      "verifiedHits": 6,
-      "rollbacks": 6,
-      "avgScoreGain": 2,
+      "deltaValue": -0.1732,
+      "verifiedHits": 7,
+      "rollbacks": 7,
+      "avgScoreGain": 2.09,
       "confidence": 0.3,
-      "lastLearnedAt": 1797391028540,
+      "lastLearnedAt": 1797427729873,
       "note": "Nudged shoulders sculpt -0.18 toward front reference band."
     }
   ]

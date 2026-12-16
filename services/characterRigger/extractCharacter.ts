@@ -487,7 +487,15 @@ export async function extractHolisticCharacterFromPhoto(
     gear: [],
     garmentOverrides: {
       top: { color: gr.hasOuterLayer ? gr.innerHex : gr.outerHex, pattern: patternForFabric(gr.hasOuterLayer ? gr.innerFabricId : gr.outerFabricId) },
-      ...(outerId ? { outer: { color: gr.outerHex, pattern: isTailored ? 'plain' : patternForFabric(gr.outerFabricId) } } : {}),
+      ...(outerId
+        ? {
+            outer: {
+              color: gr.outerHex,
+              pattern: isTailored ? 'plain' : patternForFabric(gr.outerFabricId),
+              ...(gr.trimAccentHex ? { trimColor: gr.trimAccentHex } : {}),
+            },
+          }
+        : {}),
       bottom: { color: gr.bottomHex, pattern: isTailored ? 'tweed' : patternForFabric(gr.bottomFabricId) },
       ...(footwearId ? { feet: { color: gr.footwearHex, pattern: 'leather' } } : {}),
     },

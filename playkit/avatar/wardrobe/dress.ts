@@ -9,7 +9,7 @@ import { buildGarment, coverMask, TEMPLATES } from './garments';
 import { buildShoes } from './shoes';
 import { headRefineOf } from '../headRefine';
 import { spreadToAppended, upsampleOnBody } from '../../head/refineBody';
-import { buildHair, buildBeard, buildBrows, buildLashes, decodeHairShape, HAIR_STYLES, BEARD_STYLES, BROW_STYLES, type HairShape } from './hair';
+import { buildHair, buildBeard, buildBrows, buildLashes, buildTearLine, decodeHairShape, HAIR_STYLES, BEARD_STYLES, BROW_STYLES, type HairShape } from './hair';
 import { buildAccessory } from './accessories';
 import { buildArgillaHair, argillaHandles } from './argillaHair';
 import { SpringBones, type CapsuleSpec, type SpringChainSpec } from '../../character/springBones';
@@ -304,7 +304,15 @@ export class AvatarDresser {
       const t = item && TEMPLATES[item.template];
       if (!item || !t) return;
       const ov = slotKey ? sel.garmentOverrides?.[slotKey] : undefined;
-      const fabric = ov ? { ...item.fabric, color: ov.color, ...(ov.color2 ? { color2: ov.color2 } : {}), ...(ov.pattern ? { pattern: ov.pattern } : {}) } : item.fabric;
+      const fabric = ov
+        ? {
+            ...item.fabric,
+            color: ov.color,
+            ...(ov.color2 ? { color2: ov.color2 } : {}),
+            ...(ov.trimColor ? { trimColor: ov.trimColor } : {}),
+            ...(ov.pattern ? { pattern: ov.pattern } : {}),
+          }
+        : item.fabric;
       const mesh = t.slot === 'feet' ? buildShoes(map, t, fabric) : buildGarment(map, t, fabric, this.staticShape);
       parent.add(mesh); this.items.push(mesh);
       if (mesh instanceof THREE.SkinnedMesh) recordSlot(t.slot, mesh);
@@ -462,6 +470,8 @@ export class AvatarDresser {
     parent.add(brows); this.items.push(brows);
     const lashes = this.paintedHair ? null : buildLashes(map);     // a photographed head has its lashes in its picture
     if (lashes) { parent.add(lashes); this.items.push(lashes); }
+    const tearLine = buildTearLine(map);
+    if (tearLine) { parent.add(tearLine); this.items.push(tearLine); }
     for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
 
     this.paintSkin(map, skin);

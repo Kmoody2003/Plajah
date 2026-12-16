@@ -68,9 +68,50 @@ export function computeBodyPosture(
   return { armAbduct, legStance, armForward };
 }
 
+/**
+ * Adapt a car/cockpit `SeatTargets` layout automatically to any of the 21 body archetypes
+ * (Petite, Slender, Hourglass, Athletic, Bodybuilder, Plus-Size, Heavyweight, etc.):
+ *   • Slides seat rail forward/up for petite builds so hands & feet reach wheel & pedals cleanly
+ *   • Drops & slides seat rail back for tall builds so head clears the cabin roof
+ *   • Widens pedal stance & slightly raises seat cushion for fuller thighs/glutes
+ */
+export function fitSeatTargets(
+  base: SeatTargets,
+  sliders?: Record<string, number> | null,
+  sculpt?: Record<string, number> | null,
+): SeatTargets {
+  const height = sliders?.height ?? 0.5;
+  const mass = sliders?.mass ?? 0.5;
+  const thighs = Math.max(0, sculpt?.thighs ?? 0);
+  const glutes = Math.max(0, sculpt?.glutes ?? 0);
+  const hips = Math.max(0, sculpt?.hips ?? 0);
+
+  const dh = height - 0.5; // -0.5 (petite) .. +0.5 (tall)
+  const seatBack = dh * 0.085;
+  const seatDrop = dh * 0.045;
+  const cushionLift = Math.max(0, mass - 0.5) * 0.022 + glutes * 0.015;
+  const footSpread = Math.min(0.045, Math.max(0, mass - 0.52) * 0.032 + thighs * 0.022 + hips * 0.012);
+  const extraRecline = Math.max(-0.04, Math.min(0.08, dh * 0.10));
+
+  return {
+    pelvis: new THREE.Vector3(base.pelvis.x, base.pelvis.y - seatDrop + cushionLift, base.pelvis.z - seatBack),
+    handL: base.handL.clone(),
+    handR: base.handR.clone(),
+    footL: new THREE.Vector3(base.footL.x + footSpread, base.footL.y, base.footL.z),
+    footR: new THREE.Vector3(base.footR.x - footSpread, base.footR.y, base.footR.z),
+    recline: (base.recline ?? 0.22) + extraRecline,
+    ...(base.gripL ? { gripL: base.gripL.clone() } : {}),
+    ...(base.gripR ? { gripR: base.gripR.clone() } : {}),
+  };
+}
+
 export class ContractPoser {
   readonly bones = new Map<string, THREE.Bone>();
   private rest = new Map<THREE.Bone, THREE.Quaternion>();
+  private blendFrom = new Map<THREE.Bone, THREE.Quaternion>();
+  private blendRemain = 0;
+  private blendDur = 0.18;
+  private restFootY = 0;
   /** Body-type clearance (updated automatically by `setBodyPosture` for zero arm/thigh clipping). */
   posture: BodyPostureClearance = { armAbduct: 0, legStance: 0, armForward: 0 };
 
@@ -78,6 +119,55 @@ export class ContractPoser {
     root.traverse((o) => {
       if ((o as THREE.Bone).isBone) { this.bones.set(o.name, o as THREE.Bone); this.rest.set(o as THREE.Bone, o.quaternion.clone()); }
     });
+    this.recalibrateGround();
+  }
+
+  /** Capture current bone rotations as the source of a smooth quaternion cross-fade (`durationSec` s). */
+  startTransition(durationSec = 0.18): void {
+    this.blendFrom.clear();
+    for (const b of this.bones.values()) this.blendFrom.set(b, b.quaternion.clone());
+    this.blendDur = Math.max(0.02, durationSec);
+    this.blendRemain = this.blendDur;
+  }
+
+  /** Advance active pose cross-fade (`slerp` every bone from snapshot into the freshly posed target). */
+  applyTransition(dt: number): boolean {
+    if (this.blendRemain <= 0 || this.blendFrom.size === 0) return false;
+    this.blendRemain = Math.max(0, this.blendRemain - Math.max(0, dt));
+    const u = 1 - this.blendRemain / this.blendDur;
+    const s = u * u * (3 - 2 * u);
+    for (const [b, fromQ] of this.blendFrom) {
+      _qb.copy(b.quaternion);
+      b.quaternion.copy(fromQ).slerp(_qb, s);
+    }
+    this.root.updateMatrixWorld(true);
+    if (this.blendRemain <= 0) this.blendFrom.clear();
+    return true;
+  }
+
+  /** Measure resting foot elevation in root space (call after `fitSkeleton` when body height changes). */
+  recalibrateGround(): number {
+    this.root.updateMatrixWorld(true);
+    let minY = Infinity;
+    for (const name of ['leftFoot', 'rightFoot', 'leftToes', 'rightToes']) {
+      if (this.has(name)) minY = Math.min(minY, this.pos(name, _v).y);
+    }
+    this.restFootY = Number.isFinite(minY) ? minY : 0;
+    return this.restFootY;
+  }
+
+  /**
+   * Compute root vertical compensation (`deltaY`) keeping the lowest stance foot planted cleanly on
+   * `y = 0` across all body heights, breathing sway, and stride cycles (eliminates floating/sinking feet).
+   */
+  groundOffsetY(): number {
+    this.root.updateMatrixWorld(true);
+    let minY = Infinity;
+    for (const name of ['leftFoot', 'rightFoot', 'leftToes', 'rightToes']) {
+      if (this.has(name)) minY = Math.min(minY, this.pos(name, _v).y);
+    }
+    if (!Number.isFinite(minY)) return 0;
+    return Math.max(-0.08, Math.min(0.14, this.restFootY - minY));
   }
 
   /** Adapt resting arm abduction and thigh stance clearance to this character's body shape & sculpts. */
@@ -422,16 +512,22 @@ export class ContractPoser {
     rootPos.copy(t.pelvis).sub(hips);
     const local = (p: THREE.Vector3) => p.clone().sub(rootPos);
     const down = new THREE.Vector3(0, -1, 0);
-    // arms: hands to ten and two, elbows down and out
-    this.ik('leftUpperArm', 'leftLowerArm', 'leftHand', local(t.handL), down.clone().add(new THREE.Vector3(0.6, 0, 0)));
-    this.ik('rightUpperArm', 'rightLowerArm', 'rightHand', local(t.handR), down.clone().add(new THREE.Vector3(-0.6, 0, 0)));
+    const handLLoc = local(t.handL);
+    const handRLoc = local(t.handR);
+    // Natural clavicle protraction before arm IK preserves deltoid shoulder volume on broad & slender builds alike
+    this.engageClavicle('left', handLLoc);
+    this.engageClavicle('right', handRLoc);
+    // arms: hands to ten and two, elbows down and out (widened gently for athletic/broad builds)
+    const elbowOut = 0.6 + this.posture.armAbduct * 1.2;
+    this.ik('leftUpperArm', 'leftLowerArm', 'leftHand', handLLoc, down.clone().add(new THREE.Vector3(elbowOut, 0, 0)));
+    this.ik('rightUpperArm', 'rightLowerArm', 'rightHand', handRLoc, down.clone().add(new THREE.Vector3(-elbowOut, 0, 0)));
     // hands: into the rim when we know where it is, else roughly level with the forearm
     if (t.gripL) this.aim('leftHand', 'leftMiddleProximal', local(t.gripL)); else this.turn('leftHand', Z, -0.35);
     if (t.gripR) this.aim('rightHand', 'rightMiddleProximal', local(t.gripR)); else this.turn('rightHand', Z, 0.35);
-    // legs: knees up and forward, feet on the pedals
-    const up = new THREE.Vector3(0, 1, 0.4);
-    this.ik('leftUpperLeg', 'leftLowerLeg', 'leftFoot', local(t.footL), up);
-    this.ik('rightUpperLeg', 'rightLowerLeg', 'rightFoot', local(t.footR), up);
+    // legs: knees up, forward, and gently splayed by body thigh clearance so fuller thighs never clip
+    const kneeOut = 0.12 + this.posture.legStance * 2.5;
+    this.ik('leftUpperLeg', 'leftLowerLeg', 'leftFoot', local(t.footL), new THREE.Vector3(kneeOut, 1, 0.4));
+    this.ik('rightUpperLeg', 'rightLowerLeg', 'rightFoot', local(t.footR), new THREE.Vector3(-kneeOut, 1, 0.4));
     this.turn('leftFoot', X, -0.35); this.turn('rightFoot', X, -0.35);
     // fingers curl around the rim: about the hand's own side axis (its T-pose +Z, carried by the IK)
     for (const side of ['left', 'right'] as const) {

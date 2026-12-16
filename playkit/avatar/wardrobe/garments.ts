@@ -26,6 +26,8 @@ export interface CutRule {
   neckline?: { kind: 'crew' | 'v' | 'scoop' | 'mock'; depth?: number };
   /** an open front (jackets, open shirts): half-width of the opening at the chest, metres */
   open?: number;
+  /** front-opening silhouette: 'straight' (default open jacket/shirt) or 'blazerV' (single-button V-lapel) */
+  openStyle?: 'straight' | 'blazerV';
 }
 
 export interface GarmentTemplate {
@@ -73,7 +75,7 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   // outerwear
   jacket: { id: 'jacket', slot: 'outer', offset: 0.016, cut: { torso: [0.3, 1.0], arms: 0.99, open: 0.05 }, collar: 'shirt' },
   zipJacket: { id: 'zipJacket', slot: 'outer', offset: 0.015, cut: { torso: [0.28, 1.0], arms: 0.99 }, collar: 'turtle' },
-  blazer: { id: 'blazer', slot: 'outer', offset: 0.015, cut: { torso: [0.2, 1.0], arms: 0.99, open: 0.06 }, collar: 'blazer' },
+  blazer: { id: 'blazer', slot: 'outer', offset: 0.015, cut: { torso: [0.2, 1.0], arms: 0.99, open: 0.068, openStyle: 'blazerV' }, collar: 'blazer' },
   coat: { id: 'coat', slot: 'outer', offset: 0.018, cut: { torso: [-0.2, 1.0], arms: 0.99, legs: [0, 0.38], open: 0.05 }, collar: 'shirt' },
   vest: { id: 'vest', slot: 'outer', offset: 0.016, cut: { torso: [0.28, 0.98], open: 0.04 } },
   apron: { id: 'apron', slot: 'outer', offset: 0.02, cut: { torso: [-0.1, 0.9], legs: [0, 0.45] } },
@@ -129,7 +131,24 @@ export function coverMask(map: BodyMap, cut: CutRule): Uint8Array {
       const w = cut.neckline.kind === 'v' ? Math.max(0, 1 - Math.abs(x) / 0.075) : Math.max(0, 1 - (x / 0.1) ** 2);
       if (y > 1 - d * w) on = false;
     }
-    if (cut.open && front && r === REGION.torso && Math.abs(x) < cut.open * (0.6 + 0.6 * Math.min(1, Math.max(0, y)))) on = false;
+    if (cut.open && front && r === REGION.torso) {
+      let halfW: number;
+      if (cut.openStyle === 'blazerV') {
+        // Tailored single-button blazer V-lapel: meets neatly at waist button (y ≈ 0.44),
+        // opens in a sharp V across chest/collarbone, and cuts away subtly toward lower hem.
+        const waistY = 0.44;
+        if (y >= waistY) {
+          const u = Math.min(1, (y - waistY) / (1 - waistY));
+          halfW = 0.007 + cut.open * 1.18 * Math.pow(u, 0.88);
+        } else {
+          const u = Math.min(1, (waistY - y) / Math.max(0.05, waistY - (cut.torso?.[0] ?? 0.2)));
+          halfW = 0.007 + 0.024 * Math.pow(u, 1.15);
+        }
+      } else {
+        halfW = cut.open * (0.6 + 0.6 * Math.min(1, Math.max(0, y)));
+      }
+      if (Math.abs(x) < halfW) on = false;
+    }
     m[i] = on ? 1 : 0;
   }
   return m;
@@ -250,9 +269,13 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   mesh.bind(body.skeleton, body.bindMatrix);
   mesh.userData.mask = mask;
   mesh.userData.src = Int32Array.from(keep);              // its body vertex per vertex (soft-body morphs follow through)
-  // extras: skirt, collar
+  // extras: skirt, collar, tailored lapel/front-edge piping trim
   if (t.skirt) mesh.add(buildSkirt(map, t, fabric));
   if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }
+  if (fabric.trimColor && (t.cut.open || t.collar === 'blazer')) {
+    const trim = buildLapelTrim(map, geo, pos, nor, keep, tris, t, fabric.trimColor, names, shapes, wts);
+    if (trim) { mesh.add(trim); mesh.userData.hasLapelTrim = true; }
+  }
   return mesh;
 }
 
@@ -656,4 +679,206 @@ function buildCollar(map: BodyMap, kind: NonNullable<GarmentTemplate['collar']>,
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((pos.length / 3) * 2).fill(0).map((_, i) => (i % 2 ? 0.5 : (i / 2) / (seg + 1))), 2));
   geo.setIndex(idx); geo.computeVertexNormals();
   return rigid(map, geo, 'neck', fabricMaterial(fabric), `collar:${kind}`);
+}
+
+/**
+ * Tailored lapel / front-opening piping trim (e.g. crimson edge piping on a charcoal blazer).
+ * Traces the exact open-front boundary of the draped garment mesh on both left and right sides,
+ * extruding a crisp 7.5 mm piping ribbon raised 1.6 mm along the garment normals. Inherits exact
+ * skin weights and body/sculpt morph targets so it tracks every body archetype and pose seamlessly.
+ */
+function buildLapelTrim(
+  map: BodyMap,
+  garmentGeo: THREE.BufferGeometry,
+  pos: Float32Array,
+  nor: Float32Array,
+  keep: number[],
+  tris: number[],
+  t: GarmentTemplate,
+  trimColor: string,
+  morphNames: string[],
+  morphShapes: Float32Array[],
+  morphWeights: number[],
+): THREE.SkinnedMesh | null {
+  const n = keep.length;
+  if (n < 12) return null;
+
+  // Identify open-boundary vertices on the garment mesh
+  const edgeCnt = new Map<number, number>();
+  const key = (a: number, b: number) => (a < b ? a * 1e6 + b : b * 1e6 + a);
+  for (let k = 0; k < tris.length; k += 3) {
+    for (let q = 0; q < 3; q++) {
+      const e = key(tris[k + q], tris[k + (q + 1) % 3]);
+      edgeCnt.set(e, (edgeCnt.get(e) ?? 0) + 1);
+    }
+  }
+  const isBoundary = new Uint8Array(n);
+  for (const [e, c] of edgeCnt) {
+    if (c === 1) {
+      isBoundary[Math.floor(e / 1e6)] = 1;
+      isBoundary[e % 1e6] = 1;
+    }
+  }
+
+  const chestZ = map.joints.upperChest?.z ?? 0;
+  const openLim = Math.max(0.055, (t.cut.open ?? 0.065) * 1.65);
+  const torsoMinH = (t.cut.torso?.[0] ?? 0.2) + 0.03;
+  const leftVerts: number[] = [];
+  const rightVerts: number[] = [];
+
+  for (let j = 0; j < n; j++) {
+    if (!isBoundary[j]) continue;
+    const v = keep[j];
+    if (map.region[v] !== REGION.torso) continue;
+    const h = map.torsoH[v];
+    if (h < torsoMinH || h > 0.99) continue;
+    const x = pos[j * 3], z = pos[j * 3 + 2];
+    if (z <= chestZ + 0.015) continue;
+    if (Math.abs(x) > openLim) continue;
+    if (x >= 0) leftVerts.push(j);
+    else rightVerts.push(j);
+  }
+
+  // Bucket each side into clean monotonic height bins so the piping ribbon never zigzags across mesh triangles
+  const buildSideChain = (verts: number[], sideSign: number): number[] => {
+    if (verts.length < 4) return [];
+    const sorted = [...verts].sort((a, b) => pos[a * 3 + 1] - pos[b * 3 + 1]);
+    const yMin = pos[sorted[0] * 3 + 1];
+    const yMax = pos[sorted[sorted.length - 1] * 3 + 1];
+    const span = yMax - yMin;
+    if (span < 0.08) return [];
+    const bins = Math.max(10, Math.min(26, Math.round(span / 0.018)));
+    const chain: number[] = [];
+    for (let b = 0; b < bins; b++) {
+      const b0 = yMin + (b / bins) * span;
+      const b1 = yMin + ((b + 1) / bins) * span + 1e-4;
+      let best = -1, bestAbsX = Infinity;
+      for (const j of sorted) {
+        const y = pos[j * 3 + 1];
+        if (y < b0 || y > b1) continue;
+        // Innermost vertex along the open front opening
+        const ax = pos[j * 3] * sideSign;
+        if (ax >= -0.004 && ax < bestAbsX) { bestAbsX = ax; best = j; }
+      }
+      if (best >= 0 && chain[chain.length - 1] !== best) chain.push(best);
+    }
+    return chain;
+  };
+
+  const chains = [
+    { side: 1, verts: buildSideChain(leftVerts, 1) },
+    { side: -1, verts: buildSideChain(rightVerts, -1) },
+  ].filter((c) => c.verts.length >= 4);
+  if (!chains.length) return null;
+
+  const srcSi = garmentGeo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+  const srcSw = garmentGeo.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+  const totalRingPts = chains.reduce((acc, c) => acc + c.verts.length, 0);
+  const outCount = totalRingPts * 2;
+  const outPos = new Float32Array(outCount * 3);
+  const outNor = new Float32Array(outCount * 3);
+  const outUv = new Float32Array(outCount * 2);
+  const outSi = srcSi ? new Uint16Array(outCount * 4) : null;
+  const outSw = srcSw ? new Float32Array(outCount * 4) : null;
+  const outMorphs = morphShapes.map(() => new Float32Array(outCount * 3));
+  const outTris: number[] = [];
+
+  const pipeW = 0.0075;
+  const liftOut = 0.0018;
+  const up = new THREE.Vector3(), nVec = new THREE.Vector3(), across = new THREE.Vector3();
+  let vCursor = 0;
+
+  for (const ch of chains) {
+    const startIdx = vCursor;
+    const len = ch.verts.length;
+    for (let i = 0; i < len; i++) {
+      const j = ch.verts[i];
+      const jPrev = ch.verts[Math.max(0, i - 1)];
+      const jNext = ch.verts[Math.min(len - 1, i + 1)];
+      up.set(
+        pos[jNext * 3] - pos[jPrev * 3],
+        pos[jNext * 3 + 1] - pos[jPrev * 3 + 1],
+        pos[jNext * 3 + 2] - pos[jPrev * 3 + 2],
+      );
+      if (up.lengthSq() < 1e-8) up.set(0, 1, 0);
+      else up.normalize();
+      nVec.set(nor[j * 3], nor[j * 3 + 1], nor[j * 3 + 2]);
+      if (nVec.lengthSq() < 1e-8) nVec.set(0, 0, 1);
+      else nVec.normalize();
+      // Outward lateral vector along the garment fabric away from center opening
+      across.crossVectors(nVec, up).normalize();
+      if (across.x * ch.side < 0) across.negate();
+
+      const bx = pos[j * 3] + nVec.x * liftOut;
+      const by = pos[j * 3 + 1] + nVec.y * liftOut;
+      const bz = pos[j * 3 + 2] + nVec.z * liftOut;
+      const vFrac = i / Math.max(1, len - 1);
+
+      for (let edgeSide = 0; edgeSide < 2; edgeSide++) {
+        const wOff = edgeSide === 0 ? -0.0012 : pipeW;
+        const idxOut = vCursor;
+        outPos[idxOut * 3] = bx + across.x * wOff;
+        outPos[idxOut * 3 + 1] = by + across.y * wOff;
+        outPos[idxOut * 3 + 2] = bz + across.z * wOff;
+        outNor[idxOut * 3] = nVec.x;
+        outNor[idxOut * 3 + 1] = nVec.y;
+        outNor[idxOut * 3 + 2] = nVec.z;
+        outUv[idxOut * 2] = edgeSide;
+        outUv[idxOut * 2 + 1] = vFrac;
+        if (srcSi && srcSw && outSi && outSw) {
+          for (let c = 0; c < 4; c++) {
+            outSi[idxOut * 4 + c] = srcSi.array[j * 4 + c];
+            outSw[idxOut * 4 + c] = srcSw.array[j * 4 + c];
+          }
+        }
+        for (let m = 0; m < morphShapes.length; m++) {
+          const srcM = morphShapes[m];
+          const dstM = outMorphs[m];
+          dstM[idxOut * 3] = srcM[j * 3];
+          dstM[idxOut * 3 + 1] = srcM[j * 3 + 1];
+          dstM[idxOut * 3 + 2] = srcM[j * 3 + 2];
+        }
+        vCursor++;
+      }
+
+      if (i < len - 1) {
+        const a = startIdx + i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        if (ch.side > 0) outTris.push(a, c, b, b, c, d);
+        else outTris.push(a, b, c, b, d, c);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(outNor, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(outUv, 2));
+  if (outSi && outSw) {
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(outSi, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(outSw, 4));
+  }
+  geo.morphAttributes.position = outMorphs.map((arr) => new THREE.BufferAttribute(arr, 3));
+  geo.morphTargetsRelative = true;
+  geo.setIndex(outTris);
+
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(trimColor),
+    roughness: 0.56,
+    metalness: 0.04,
+    sheen: 0.45,
+    sheenRoughness: 0.5,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.name = `trim:${t.id}`;
+  mesh.morphTargetDictionary = Object.fromEntries(morphNames.map((k, i) => [k, i]));
+  mesh.morphTargetInfluences = [...morphWeights];
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.bind(map.body.skeleton, map.body.bindMatrix);
+  return mesh;
 }

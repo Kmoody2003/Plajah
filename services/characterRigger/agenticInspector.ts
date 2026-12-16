@@ -27,9 +27,11 @@ import type { RgbaBuffer } from './pipelineClient';
 import {
   deltaE76,
   extractCleanForegroundMask,
+  hexToRgb,
   isSkinPixel,
   measureMaskBbox,
   measureSilhouetteProfile32,
+  rgbToHex,
   rgbToLab,
   type MultiViewCharacterMeasurement,
   type SheetPanel,
@@ -74,6 +76,8 @@ export interface AgenticDefect {
   expected: number;
   /** Signed error (`observed - expected`) used to drive directional auto-repairs. */
   signedDelta: number;
+  /** Optional closed-loop target hex for color/albedo repair actions. */
+  targetHex?: string;
   message: string;
   suggestedAction: string;
 }
@@ -83,6 +87,9 @@ export interface AgenticRepairPatch {
   eyeZOffsetDeltaM?: number;
   sliderDeltas?: Record<string, number>;
   sculptDeltas?: Record<string, number>;
+  skinHex?: string;
+  hairColor?: string;
+  garmentColors?: Partial<Record<'top' | 'outer' | 'bottom', string>>;
   reasons: Array<{ defectCode: RigDefectCode; actionKey: string; deltaValue: number; note: string }>;
 }
 
@@ -318,12 +325,12 @@ function measureProfileEarSkinRatio(rgba: RgbaBuffer, mask: Uint8Array): number 
 }
 
 /** Measure skin-to-neck CIE Lab ΔE inside a rendered front head image (catches pale/dark neck seams!). */
-function measureFaceNeckSeamDeltaE(rgba: RgbaBuffer, mask: Uint8Array): number | null {
+function measureFaceNeckSeam(rgba: RgbaBuffer, mask: Uint8Array): { deltaE: number; cheekRgb: [number, number, number]; neckRgb: [number, number, number] } | null {
   const { width: W, height: H, data } = rgba;
   const m = measureMaskBbox(mask, W, H);
   const subW = Math.max(1, m.maxX - m.minX + 1);
   const subH = Math.max(1, m.maxY - m.minY + 1);
-  const sampleSkinLab = (v0: number, v1: number, u0: number, u1: number): [number, number, number] | null => {
+  const sampleSkinRgb = (v0: number, v1: number, u0: number, u1: number): [number, number, number] | null => {
     let rs = 0, gs = 0, bs = 0, n = 0;
     const y0 = clamp(Math.floor(m.minY + v0 * subH), 0, H - 1);
     const y1 = clamp(Math.floor(m.minY + v1 * subH), y0, H - 1);
@@ -338,12 +345,71 @@ function measureFaceNeckSeamDeltaE(rgba: RgbaBuffer, mask: Uint8Array): number |
         rs += data[o]; gs += data[o + 1]; bs += data[o + 2]; n++;
       }
     }
-    return n >= 12 ? rgbToLab(rs / n, gs / n, bs / n) : null;
+    return n >= 12 ? [rs / n, gs / n, bs / n] : null;
   };
-  const cheek = sampleSkinLab(0.32, 0.46, 0.36, 0.64);
-  const neck = sampleSkinLab(0.58, 0.72, 0.42, 0.58);
-  if (!cheek || !neck) return null;
-  return round1(deltaE76(cheek, neck));
+  const cheekRgb = sampleSkinRgb(0.32, 0.46, 0.36, 0.64);
+  const neckRgb = sampleSkinRgb(0.58, 0.72, 0.42, 0.58);
+  if (!cheekRgb || !neckRgb) return null;
+  return {
+    deltaE: round1(deltaE76(rgbToLab(...cheekRgb), rgbToLab(...neckRgb))),
+    cheekRgb,
+    neckRgb,
+  };
+}
+
+/** Sample mean foreground RGB inside a normalized subject sub-box, optionally filtering skin vs non-skin. */
+function sampleRegionMeanRgb(
+  rgba: RgbaBuffer,
+  mask: Uint8Array,
+  v0: number,
+  v1: number,
+  u0: number,
+  u1: number,
+  filter: 'all' | 'skin' | 'nonSkin',
+): [number, number, number] | null {
+  const { width: W, height: H, data } = rgba;
+  const m = measureMaskBbox(mask, W, H);
+  const subW = Math.max(1, m.maxX - m.minX + 1);
+  const subH = Math.max(1, m.maxY - m.minY + 1);
+  const y0 = clamp(Math.floor(m.minY + v0 * subH), 0, H - 1);
+  const y1 = clamp(Math.floor(m.minY + v1 * subH), y0, H - 1);
+  const x0 = clamp(Math.floor(m.minX + u0 * subW), 0, W - 1);
+  const x1 = clamp(Math.floor(m.minX + u1 * subW), x0, W - 1);
+  let rs = 0, gs = 0, bs = 0, n = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const idx = y * W + x;
+      if (!mask[idx]) continue;
+      const o = idx * 4;
+      const r = data[o], g = data[o + 1], b = data[o + 2];
+      const skin = isSkinPixel(r, g, b);
+      if (filter === 'skin' && !skin) continue;
+      if (filter === 'nonSkin' && skin) continue;
+      rs += r; gs += g; bs += b; n++;
+    }
+  }
+  return n >= 10 ? [rs / n, gs / n, bs / n] : null;
+}
+
+/**
+ * Closed-loop lighting-compensated albedo nudge: given the current input hex, the reference image's
+ * observed RGB, and the rendered rig's observed RGB under live studio tone-mapping, shift the input
+ * albedo gently in the exact direction that brings rendered pixels toward the reference sheet!
+ */
+export function computeCompensatedAlbedoHex(
+  curHex: string,
+  refRgb: readonly [number, number, number],
+  renRgb: readonly [number, number, number],
+  damp = 0.55,
+): string {
+  const cur = hexToRgb(curHex);
+  const out: [number, number, number] = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    const ratio = cur[c] / Math.max(24, renRgb[c]);
+    const rawStep = (refRgb[c] - renRgb[c]) * clamp(ratio, 0.45, 1.85) * damp;
+    out[c] = clamp(cur[c] + clamp(rawStep, -36, 36), 12, 246);
+  }
+  return rgbToHex(out[0], out[1], out[2]);
 }
 
 /**
@@ -498,31 +564,127 @@ export function inspectRigComprehensively(input: {
     }
   }
 
-  // 6. Face-to-Neck Skin Seam ΔE (from rendered headFront)
+  // 6. Face-to-Neck Skin Seam ΔE & Rendered Cheek Tone / Hair Color Audit (from rendered headFront)
   const renHeadFront = input.renderedViews.headFront;
+  const refHeadFront = input.referencePanels.find((p) => p.role === 'headFront') ?? input.referencePanels.find((p) => p.role === 'front');
   if (renHeadFront) {
-    const seamDe = measureFaceNeckSeamDeltaE(renHeadFront, extractCleanForegroundMask(renHeadFront));
-    if (seamDe != null && seamDe > 10.5) {
+    const renHeadMask = extractCleanForegroundMask(renHeadFront);
+    const seam = measureFaceNeckSeam(renHeadFront, renHeadMask);
+    if (seam && seam.deltaE > 10.5) {
+      const nextSkin = computeCompensatedAlbedoHex(input.doc.anatomy.skin, seam.cheekRgb, seam.neckRgb, 0.55);
       defects.push({
         code: 'skin_neck_seam',
         severity: 'warning',
         metricLabel: 'Face-to-Neck Seam ΔE',
-        observed: seamDe,
+        observed: seam.deltaE,
         expected: 4.0,
-        signedDelta: round1(seamDe - 4.0),
-        message: `Visible tone seam between face texture and neck skin (ΔE ${seamDe.toFixed(1)}).`,
-        suggestedAction: 'Recalibrate base neck skin hex toward lit cheek sample.',
+        signedDelta: round1(seam.deltaE - 4.0),
+        targetHex: nextSkin,
+        message: `Visible tone seam between face texture and neck skin (ΔE ${seam.deltaE.toFixed(1)}).`,
+        suggestedAction: `Shift base neck skin hex toward lit cheek sample (${nextSkin}).`,
       });
+    } else if (refHeadFront) {
+      const refSkinRgb = sampleRegionMeanRgb(refHeadFront.rgba, refHeadFront.mask, 0.28, 0.48, 0.36, 0.64, 'skin');
+      const renSkinRgb = sampleRegionMeanRgb(renHeadFront, renHeadMask, 0.28, 0.48, 0.36, 0.64, 'skin');
+      if (refSkinRgb && renSkinRgb) {
+        const skinDe = round1(deltaE76(rgbToLab(...refSkinRgb), rgbToLab(...renSkinRgb)));
+        if (skinDe > 10.0) {
+          const nextSkin = computeCompensatedAlbedoHex(input.doc.anatomy.skin, refSkinRgb, renSkinRgb, 0.50);
+          defects.push({
+            code: 'skin_tone_mismatch',
+            severity: skinDe > 18 ? 'blocker' : 'warning',
+            metricLabel: 'Rendered Skin Tone ΔE',
+            observed: skinDe,
+            expected: 4.5,
+            signedDelta: round1(skinDe - 4.5),
+            targetHex: nextSkin,
+            message: `Rendered skin tone diverges from reference portrait by ΔE ${skinDe.toFixed(1)}.`,
+            suggestedAction: `Compensate base skin albedo toward ${nextSkin}.`,
+          });
+        }
+      }
+      const refHairRgb = sampleRegionMeanRgb(refHeadFront.rgba, refHeadFront.mask, 0.02, 0.16, 0.28, 0.72, 'nonSkin');
+      const renHairRgb = sampleRegionMeanRgb(renHeadFront, renHeadMask, 0.02, 0.16, 0.28, 0.72, 'nonSkin');
+      if (refHairRgb && renHairRgb) {
+        const hairDe = round1(deltaE76(rgbToLab(...refHairRgb), rgbToLab(...renHairRgb)));
+        if (hairDe > 12.0) {
+          const nextHair = computeCompensatedAlbedoHex(input.doc.hair.color, refHairRgb, renHairRgb, 0.50);
+          defects.push({
+            code: 'hair_color_mismatch',
+            severity: 'warning',
+            metricLabel: 'Rendered Hair Color ΔE',
+            observed: hairDe,
+            expected: 5.0,
+            signedDelta: round1(hairDe - 5.0),
+            targetHex: nextHair,
+            message: `Rendered crown hair diverges from reference sheet by ΔE ${hairDe.toFixed(1)}.`,
+            suggestedAction: `Compensate hair albedo toward ${nextHair}.`,
+          });
+        }
+      }
     }
   }
 
-  // 7. Signed 32-Slice Body Proportion Band Audits (Front + Profile renders vs Reference Turnaround!)
+  // 7. Signed 32-Slice Body Proportion Band Audits & Garment Color Lab ΔE (Front + Profile renders vs Reference!)
   const refFront = input.referencePanels.find((p) => p.role === 'front' && !p.isHeadCloseUp);
   const renFront = input.renderedViews.front;
   if (refFront && renFront) {
     const refP = measureSilhouetteProfile32(refFront.mask, refFront.rgba.width, refFront.rgba.height).profile;
     const renMask = extractCleanForegroundMask(renFront);
     const renP = measureSilhouetteProfile32(renMask, renFront.width, renFront.height).profile;
+
+    // 7a. Rendered Garment Lab ΔE (Outer Torso + Bottom Trousers/Skirt) with lighting-compensated albedo targets
+    const refOuterL = sampleRegionMeanRgb(refFront.rgba, refFront.mask, 0.22, 0.42, 0.16, 0.36, 'nonSkin');
+    const refOuterR = sampleRegionMeanRgb(refFront.rgba, refFront.mask, 0.22, 0.42, 0.64, 0.84, 'nonSkin');
+    const renOuterL = sampleRegionMeanRgb(renFront, renMask, 0.22, 0.42, 0.16, 0.36, 'nonSkin');
+    const renOuterR = sampleRegionMeanRgb(renFront, renMask, 0.22, 0.42, 0.64, 0.84, 'nonSkin');
+    const avgRgb = (a: [number, number, number] | null, b: [number, number, number] | null): [number, number, number] | null =>
+      a && b ? [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5] : (a ?? b);
+    const refOuterRgb = avgRgb(refOuterL, refOuterR);
+    const renOuterRgb = avgRgb(renOuterL, renOuterR);
+    if (refOuterRgb && renOuterRgb) {
+      const outerDe = round1(deltaE76(rgbToLab(...refOuterRgb), rgbToLab(...renOuterRgb)));
+      if (outerDe > 10.0) {
+        const curOuterHex = input.doc.wardrobe.avatarOutfit?.garmentOverrides?.outer?.color
+          ?? input.doc.wardrobe.garments.find((g) => g.slot === 'outer')?.colour
+          ?? input.measurement.garmentReading.outerHex;
+        const nextOuter = computeCompensatedAlbedoHex(curOuterHex, refOuterRgb, renOuterRgb, 0.55);
+        defects.push({
+          code: 'garment_outer_color_mismatch',
+          severity: outerDe > 20 ? 'blocker' : 'warning',
+          metricLabel: 'Outer Garment Lab ΔE',
+          observed: outerDe,
+          expected: 5.0,
+          signedDelta: round1(outerDe - 5.0),
+          targetHex: nextOuter,
+          message: `Rendered outer garment differs from sheet by ΔE ${outerDe.toFixed(1)}.`,
+          suggestedAction: `Refine outer garment albedo override toward ${nextOuter}.`,
+        });
+      }
+    }
+
+    const refLegRgb = sampleRegionMeanRgb(refFront.rgba, refFront.mask, 0.60, 0.85, 0.18, 0.82, 'nonSkin');
+    const renLegRgb = sampleRegionMeanRgb(renFront, renMask, 0.60, 0.85, 0.18, 0.82, 'nonSkin');
+    if (refLegRgb && renLegRgb) {
+      const legDe = round1(deltaE76(rgbToLab(...refLegRgb), rgbToLab(...renLegRgb)));
+      if (legDe > 10.0) {
+        const curBotHex = input.doc.wardrobe.avatarOutfit?.garmentOverrides?.bottom?.color
+          ?? input.doc.wardrobe.garments.find((g) => g.slot === 'bottom')?.colour
+          ?? input.measurement.garmentReading.bottomHex;
+        const nextBot = computeCompensatedAlbedoHex(curBotHex, refLegRgb, renLegRgb, 0.55);
+        defects.push({
+          code: 'garment_bottom_color_mismatch',
+          severity: legDe > 20 ? 'blocker' : 'warning',
+          metricLabel: 'Bottom Garment Lab ΔE',
+          observed: legDe,
+          expected: 5.0,
+          signedDelta: round1(legDe - 5.0),
+          targetHex: nextBot,
+          message: `Rendered trousers/skirt differs from sheet by ΔE ${legDe.toFixed(1)}.`,
+          suggestedAction: `Refine bottom garment albedo override toward ${nextBot}.`,
+        });
+      }
+    }
     const bandAvg = (p: number[], a: number, b: number) => {
       let s = 0, c = 0;
       for (let i = a; i <= b; i++) { s += p[i]; c++; }
@@ -602,6 +764,9 @@ export function synthesizeRepairsFromDefects(
   const hairPatch: Partial<HairSheetProfile> = {};
   const sliderDeltas: Record<string, number> = {};
   const sculptDeltas: Record<string, number> = {};
+  const garmentColors: Partial<Record<'top' | 'outer' | 'bottom', string>> = {};
+  let skinHex: string | undefined;
+  let hairColor: string | undefined;
   let eyeZOffsetDeltaM = 0;
   const reasons: AgenticRepairPatch['reasons'] = [];
 
@@ -723,6 +888,56 @@ export function synthesizeRepairsFromDefects(
         });
         break;
       }
+      case 'skin_neck_seam':
+      case 'skin_tone_mismatch': {
+        if (d.targetHex) {
+          skinHex = d.targetHex;
+          reasons.push({
+            defectCode: d.code,
+            actionKey: 'skin.albedoHex',
+            deltaValue: round1(d.observed),
+            note: `Adjusted base skin albedo toward ${d.targetHex} to close ΔE ${d.observed.toFixed(1)}.`,
+          });
+        }
+        break;
+      }
+      case 'hair_color_mismatch': {
+        if (d.targetHex) {
+          hairColor = d.targetHex;
+          hairPatch.midHex = d.targetHex;
+          reasons.push({
+            defectCode: d.code,
+            actionKey: 'hair.albedoHex',
+            deltaValue: round1(d.observed),
+            note: `Compensated hair albedo toward ${d.targetHex} to match sheet ΔE.`,
+          });
+        }
+        break;
+      }
+      case 'garment_outer_color_mismatch': {
+        if (d.targetHex) {
+          garmentColors.outer = d.targetHex;
+          reasons.push({
+            defectCode: d.code,
+            actionKey: 'wardrobe.outerHex',
+            deltaValue: round1(d.observed),
+            note: `Compensated outer garment albedo toward ${d.targetHex} (ΔE ${d.observed.toFixed(1)}).`,
+          });
+        }
+        break;
+      }
+      case 'garment_bottom_color_mismatch': {
+        if (d.targetHex) {
+          garmentColors.bottom = d.targetHex;
+          reasons.push({
+            defectCode: d.code,
+            actionKey: 'wardrobe.bottomHex',
+            deltaValue: round1(d.observed),
+            note: `Compensated bottom garment albedo toward ${d.targetHex} (ΔE ${d.observed.toFixed(1)}).`,
+          });
+        }
+        break;
+      }
       default:
         break;
     }
@@ -734,6 +949,9 @@ export function synthesizeRepairsFromDefects(
     ...(Math.abs(eyeZOffsetDeltaM) > 1e-5 ? { eyeZOffsetDeltaM } : {}),
     ...(Object.keys(sliderDeltas).length ? { sliderDeltas } : {}),
     ...(Object.keys(sculptDeltas).length ? { sculptDeltas } : {}),
+    ...(skinHex ? { skinHex } : {}),
+    ...(hairColor ? { hairColor } : {}),
+    ...(Object.keys(garmentColors).length ? { garmentColors } : {}),
     reasons,
   };
 }
@@ -743,6 +961,9 @@ export interface AgenticRigLoopState {
   eyeZOffsetM: number;
   sliders: Record<string, number>;
   sculpt: Record<string, number>;
+  skinHex?: string;
+  hairColor?: string;
+  garmentColors?: Partial<Record<'top' | 'outer' | 'bottom', string>>;
 }
 
 export interface RecursiveAgenticLoopAdapter {
@@ -760,6 +981,9 @@ function applyLearnedLessonToState(state: AgenticRigLoopState, lesson: RigLearne
     eyeZOffsetM: state.eyeZOffsetM,
     sliders: { ...state.sliders },
     sculpt: { ...state.sculpt },
+    ...(state.skinHex ? { skinHex: state.skinHex } : {}),
+    ...(state.hairColor ? { hairColor: state.hairColor } : {}),
+    ...(state.garmentColors ? { garmentColors: { ...state.garmentColors } } : {}),
   };
   if (lesson.actionKey === 'hair.earExposed' && lesson.deltaValue >= 0.5) {
     next.hairProfile.earExposed = true;
@@ -782,6 +1006,11 @@ function applyRepairPatchToState(state: AgenticRigLoopState, patch: AgenticRepai
     eyeZOffsetM: clamp(state.eyeZOffsetM + (patch.eyeZOffsetDeltaM ?? 0), -0.0035, 0.0035),
     sliders: { ...state.sliders },
     sculpt: { ...state.sculpt },
+    ...(patch.skinHex ?? state.skinHex ? { skinHex: patch.skinHex ?? state.skinHex } : {}),
+    ...(patch.hairColor ?? state.hairColor ? { hairColor: patch.hairColor ?? state.hairColor } : {}),
+    ...(state.garmentColors || patch.garmentColors
+      ? { garmentColors: { ...(state.garmentColors ?? {}), ...(patch.garmentColors ?? {}) } }
+      : {}),
   };
   if (patch.sliderDeltas) {
     for (const [k, dv] of Object.entries(patch.sliderDeltas)) {

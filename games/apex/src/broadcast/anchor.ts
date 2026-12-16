@@ -10,7 +10,7 @@ import { createAvatarFrom, type PlayerAvatar } from '../avatar/playerAvatar';
 import { DEFAULT_AVATAR, type AvatarConfig } from '../../../../playkit/avatar/bodyKit';
 import { LOOK_BY_ID } from '../../../../playkit/avatar/wardrobe/catalog';
 import { REGION } from '../../../../playkit/avatar/wardrobe/bodyMap';
-import { driveSpeechVisemes } from '../../../../playkit/head/faceRig';
+import { driveFormantVisemes, driveSpeechVisemes, extractFormantTrack, sampleFormantTrack, type FormantFrame, type FormantTrack } from '../../../../playkit/head/faceRig';
 import { livingEyesOnRoot, livingHairOnRoot, livingSkinOnBody } from '../../../../playkit/character/livingSkin';
 import { isRegionWebGpuRequested } from '../tsl/webgpuRuntime';
 
@@ -50,16 +50,16 @@ export function clipCaption(id: AnchorClipId, name: string, carNumber: number): 
  * game's own audio graph (its master volume and mute), on the context the game already started.
  */
 export class AnchorVoice {
-  private buffers = new Map<AnchorClipId, { buf: AudioBuffer; env: Float32Array }>();
+  private buffers = new Map<AnchorClipId, { buf: AudioBuffer; env: Float32Array; formants: FormantTrack }>();
   private src: AudioBufferSourceNode | null = null;
   private gain: GainNode | null = null;
-  private playing: { id: AnchorClipId; at: number; env: Float32Array; dur: number } | null = null;
+  private playing: { id: AnchorClipId; at: number; env: Float32Array; formants: FormantTrack; dur: number } | null = null;
   private clockNoAudio = 0;
   private disposed = false;
 
   constructor(private out: () => { ctx: AudioContext; dest: AudioNode } | null, private base = ANCHOR_VOICE_URL) {}
 
-  /** fetch and decode the clips this show will use (in the background) */
+  /** fetch and decode the clips this show will use (in the background), extracting real acoustic formant tracks */
   load(ids: AnchorClipId[]): Promise<void> {
     const o = this.out();
     if (!o) return Promise.resolve();
@@ -69,7 +69,10 @@ export class AnchorVoice {
         const r = await fetch(`${this.base}${ANCHOR_CLIPS[id].file}.mp3`);
         if (!r.ok) return;
         const buf = await o.ctx.decodeAudioData(await r.arrayBuffer());
-        if (!this.disposed) this.buffers.set(id, { buf, env: envelope(buf) });
+        if (!this.disposed) {
+          const formants = extractFormantTrack(buf.getChannelData(0), buf.sampleRate, 100);
+          this.buffers.set(id, { buf, env: formants.level, formants });
+        }
       } catch (e) { console.warn('[apex intro] anchor clip', id, e); }
     })).then(() => undefined);
   }
@@ -88,7 +91,7 @@ export class AnchorVoice {
       src.connect(g); g.connect(o.dest);
       src.start();
       this.src = src; this.gain = g;
-      this.playing = { id, at: o.ctx.currentTime, env: b.env, dur: b.buf.duration };
+      this.playing = { id, at: o.ctx.currentTime, env: b.env, formants: b.formants, dur: b.buf.duration };
       this.clockNoAudio = 0;
       src.onended = () => { if (this.src === src) { this.src = null; } };
       return true;
@@ -113,6 +116,13 @@ export class AnchorVoice {
     return i >= 0 && i < env.length ? env[i] : 0;
   }
 
+  /** real spectral formant frame (open/round/spread/fric) at `ahead` seconds past now for true acoustic lip-sync */
+  formants(ahead = 0.05): FormantFrame | null {
+    const t = this.position();
+    if (t === null) return null;
+    return sampleFormantTrack(this.playing!.formants, t + ahead);
+  }
+
   stop(): void {
     try { this.src?.stop(); } catch { /* already stopped */ }
     this.src?.disconnect(); this.gain?.disconnect();
@@ -120,21 +130,6 @@ export class AnchorVoice {
   }
 
   dispose(): void { this.disposed = true; this.stop(); this.buffers.clear(); }
-}
-
-/** RMS in 10 ms windows, normalised to the clip's loud speech (95th percentile), gated and gently compressed */
-function envelope(buf: AudioBuffer): Float32Array {
-  const ch = buf.getChannelData(0), win = Math.max(1, Math.round(buf.sampleRate / 100)), n = Math.ceil(ch.length / win);
-  const rms = new Float32Array(n);
-  for (let k = 0; k < n; k++) {
-    let s = 0; const a = k * win, b = Math.min(ch.length, a + win);
-    for (let i = a; i < b; i++) s += ch[i] * ch[i];
-    rms[k] = Math.sqrt(s / Math.max(1, b - a));
-  }
-  const sorted = Array.from(rms).sort((x, y) => x - y), p95 = sorted[Math.floor(sorted.length * 0.95)] || 1e-4;
-  const gate = p95 * 0.08, out = new Float32Array(n);
-  for (let k = 0; k < n; k++) out[k] = rms[k] < gate ? 0 : Math.min(1, Math.pow((rms[k] - gate) / (p95 - gate), 0.7));
-  return out;
 }
 
 // ---------- her look ----------
@@ -433,8 +428,8 @@ export class RaceDayAnchor {
   /** the way she faces (unit, horizontal) */
   facing(out = new THREE.Vector3()): THREE.Vector3 { const y = this.group.rotation.y; return out.set(Math.sin(y), 0, Math.cos(y)); }
 
-  /** one frame. `level`: the voice's loudness now (0 when she isn't speaking); `camera`: where she plays to */
-  update(dt: number, level: number, camera: THREE.Vector3): void {
+  /** one frame. `level`: voice loudness 0..1 (or optional real `formants` frame); `camera`: where she plays to */
+  update(dt: number, level: number, camera: THREE.Vector3, formants?: FormantFrame | null): void {
     this.t += dt;
     this.cam.copy(camera);
     // speech: the jaw follows the voice quickly, the body's energy more slowly
@@ -448,7 +443,7 @@ export class RaceDayAnchor {
     const j = this.jaw, open = Math.min(1, j * 1.05);
     av.face.lookAt = camera;
     const speechFace: Record<string, number> = {
-      // Her fitted face is at rest (closed mouth, head sheet front): warm on-air smile + coarticulated ARKit speech visemes
+      // Her fitted face is at rest (closed mouth, head sheet front): warm on-air smile + real formant/viseme speech
       mouthSmileLeft: 0.28 + 0.08 * this.talk,
       mouthSmileRight: 0.28 + 0.08 * this.talk,
       cheekSquintLeft: 0.14,
@@ -458,7 +453,8 @@ export class RaceDayAnchor {
       mouthUpperUpLeft: 0.08,
       mouthUpperUpRight: 0.08,
     };
-    driveSpeechVisemes(this.t, open, { baseSmile: 0.28, energy: this.talk, seed: 1.7 }, speechFace);
+    if (formants) driveFormantVisemes(formants, this.t, { baseSmile: 0.28, energy: this.talk, seed: 1.7 }, speechFace);
+    else driveSpeechVisemes(this.t, open, { baseSmile: 0.28, energy: this.talk, seed: 1.7 }, speechFace);
     av.setFace({ ...speechFace, ...this.extraFace });
     // the wind in her hair: world acceleration on the hair's spring chains
     const g = gust(this.t) * this.windSpeed;

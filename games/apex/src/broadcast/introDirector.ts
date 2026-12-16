@@ -591,7 +591,7 @@ export class BroadcastIntro {
     const a = this.anchor;
     if (!a || !a.group.visible) return;
     const near = this.d.camera.position.distanceToSquared(a.group.position) < 90 * 90;
-    if (near || !a.ready) a.update(Math.min(dt, 0.1), this.voice?.level() ?? 0, this.d.camera.position);
+    if (near || !a.ready) a.update(Math.min(dt, 0.1), this.voice?.level() ?? 0, this.d.camera.position, this.voice?.formants() ?? null);
   }
 
   dispose(): void {

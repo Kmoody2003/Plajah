@@ -1315,21 +1315,21 @@ export function generateAaaHairGuides(
       });
     }
 
-    // 1B. Soft Curved Lower-Temple / Sideburn Arch (14 per side): sweeps smoothly along the natural rounded
-    //     sideburn hairline in front of the ear attachment, curves UP-AND-OVER the upper ear rim cleanly
-    //     (zero ear-pinna occlusion!), and tapers silkily into the rear gather — ZERO hard shelf or cliff!
+    // 1B. Soft Curved Lower-Temple / Sideburn Arch (18 per side): hugs right down to the supra-auricular ear
+    //     attachment crease (`e0 = -0.54..+0.04`, `eOverEar = -0.34..+0.18`) so ZERO bare shaved triangle peeks
+    //     above the ear helix while the ear pinna itself stays 100% cleanly exposed!
     for (const sideSign of [-1, 1] as const) {
-      const tuckCount = 14;
+      const tuckCount = 18;
       for (let k = 0; k < tuckCount; k++) {
-        const f = k / (tuckCount - 1); // 0 = delicate pre-ear sideburn right above tragus, 1 = merges into Layer 1A temple
-        const a0 = sideSign * (1.28 - f * 0.14 + Math.sin(f * Math.PI) * 0.04 + (rand() - 0.5) * 0.02);
-        const e0 = -0.46 + f * 0.50 + (rand() - 0.5) * 0.014;
-        // Arch smoothly right along the upper ear attachment without crossing the ear pinna (closes supra-auricular gap!)
-        const aOverEar = sideSign * (1.68 + (1 - f) * 0.10 + (rand() - 0.5) * 0.03);
-        const eOverEar = -0.26 + f * 0.44;
+        const f = k / (tuckCount - 1); // 0 = delicate pre-ear sideburn right at upper ear root, 1 = merges into Layer 1A temple
+        const a0 = sideSign * (1.30 - f * 0.16 + Math.sin(f * Math.PI) * 0.04 + (rand() - 0.5) * 0.02);
+        const e0 = -0.54 + f * 0.58 + (rand() - 0.5) * 0.012;
+        // Curve gently right along the upper ear crease without invading the ear pinna
+        const aOverEar = sideSign * (1.66 + (1 - f) * 0.12 + (rand() - 0.5) * 0.03);
+        const eOverEar = -0.34 + f * 0.52;
         // Sweep all the way back into the rear half-up twist (never stopping in a vertical cliff behind the ear!)
-        const aBack = sideSign * (2.62 + (1 - f) * 0.36 + (rand() - 0.5) * 0.05);
-        const eBack = gatherEl - 0.24 + f * 0.30;
+        const aBack = sideSign * (2.58 + (1 - f) * 0.38 + (rand() - 0.5) * 0.05);
+        const eBack = gatherEl - 0.30 + f * 0.36;
 
         const points: V3[] = [], facing: V3[] = [];
         const segs = 12;
@@ -1338,7 +1338,7 @@ export function generateAaaHairGuides(
           const s = t * t * (3 - 2 * t);
           const a = (1 - s) * (1 - s) * a0 + 2 * (1 - s) * s * aOverEar + s * s * aBack;
           const e = (1 - s) * (1 - s) * e0 + 2 * (1 - s) * s * eOverEar + s * s * eBack;
-          const lift = i === 0 ? -0.0022 : (0.0020 + Math.sin(t * Math.PI) * (0.0032 + 0.0020 * f) + t * 0.0024);
+          const lift = i === 0 ? -0.0022 : (0.0018 + Math.sin(t * Math.PI) * (0.0030 + 0.0020 * f) + t * 0.0022);
           const hit = onSkull(a, e, lift);
           points.push(hit.p);
           facing.push(hit.n);
@@ -1346,32 +1346,32 @@ export function generateAaaHairGuides(
         coreGuides.push({
           points,
           facing,
-          width: (0.013 + f * 0.006) + rand() * 0.003,
-          arch: 0.18,
-          column: 2 + (k % 3),
+          width: (0.014 + f * 0.006) + rand() * 0.003,
+          arch: 0.16,
+          column: f < 0.25 ? (k % 2) : (2 + (k % 3)),
           toneJitter: 0.86 + rand() * 0.24,
-          rootAo: 0.56,
+          rootAo: 0.54,
           tipTaper: 0.10,
         });
       }
-      // 10 delicate feathered baby-hair wisps softening the ENTIRE temple-to-sideburn curve
-      for (let w = 0; w < 10; w++) {
-        const wf = w / 9;
-        const a0 = sideSign * (1.26 - wf * 0.32);
-        const e0 = -0.40 + wf * 0.66;
-        const a1 = sideSign * (1.72 - wf * 0.10);
-        const e1 = -0.14 + wf * 0.52;
+      // 14 delicate feathered baby-hair wisps softening the ENTIRE temple, pre-ear & supra-auricular curve
+      for (let w = 0; w < 14; w++) {
+        const wf = w / 13;
+        const a0 = sideSign * (1.30 - wf * 0.36);
+        const e0 = -0.54 + wf * 0.78;
+        const a1 = sideSign * (1.74 - wf * 0.12);
+        const e1 = -0.32 + wf * 0.68;
         const points: V3[] = [], facing: V3[] = [];
         for (let i = 0; i <= 6; i++) {
           const t = i / 6;
-          const hit = onSkull(a0 + (a1 - a0) * t, e0 + (e1 - e0) * t, i === 0 ? -0.0012 : 0.0008 + t * 0.0020);
+          const hit = onSkull(a0 + (a1 - a0) * t, e0 + (e1 - e0) * t, i === 0 ? -0.0012 : 0.0008 + t * 0.0018);
           points.push(hit.p);
           facing.push(hit.n);
         }
         softGuides.push({
           points,
           facing,
-          width: 0.011 + rand() * 0.003,
+          width: 0.012 + rand() * 0.003,
           arch: 0.05,
           column: 7,
           toneJitter: 0.86 + rand() * 0.14,
