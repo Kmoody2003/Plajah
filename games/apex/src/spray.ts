@@ -330,6 +330,22 @@ export class DustFx {
   }
 
   /**
+   * Burning rubber off one tyre on pavement: a dense white-grey cloud that rolls off the tread, swells and hangs.
+   * heat 0..1.5: how hard the tyre is sliding or spinning. speed m/s; vx, vz the car's velocity (the smoke is left behind, not carried).
+   */
+  smoke(dt: number, x: number, y: number, z: number, vx: number, vz: number, speed: number, heat: number): void {
+    if (heat < 0.05) return;
+    const n = heat * (26 + Math.min(30, speed) * 1.1) * dt * this.rate;
+    let c = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
+    while (c-- > 0) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * 0.5;
+      this.emit(x + Math.cos(a) * r, y + 0.15 + Math.random() * 0.2, z + Math.sin(a) * r,
+        vx * (0.08 + Math.random() * 0.1) + this.wind.x * 0.5 + (Math.random() - 0.5) * 1.6, 0.35 + Math.random() * 0.9, vz * (0.08 + Math.random() * 0.1) + this.wind.y * 0.5 + (Math.random() - 0.5) * 1.6,
+        0.8 + Math.random() * 0.9 + heat * 0.6, 2.4 + Math.random() * 2.6, Math.min(0.42, 0.12 + 0.24 * heat), -0.02, 0.92 + Math.random() * 0.16);
+    }
+  }
+
+  /**
    * One tyre's worth this frame. amount 0..1: how loose the surface is (gravel 1, sand 0.6, grass 0.35, wet ground less). slip 0..: sideways sliding and wheelspin, which
    * digs in and throws far more. big: the driven (rear) tyres throw more. speed m/s; vx, vz the car's velocity.
    */

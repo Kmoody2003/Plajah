@@ -578,6 +578,9 @@ export class InCarEngineSynth {
   private lastThrottle = 0;
   private lastBoost = 0;
   private lastPopAt = 0;
+  /** overrun: seconds of crackle left after a lift (unburnt fuel lighting off in a hot exhaust), and when the next pop is due */
+  private overrunLeft = 0;
+  private nextPopAt = 0;
   private lastBovAt = 0;
   private limiterPhase = 0;
 
@@ -912,6 +915,52 @@ export class InCarEngineSynth {
     src.stop(now + 0.19);
   }
 
+  /**
+   * One exhaust pop: unburnt fuel lighting off in the pipe. A low pressure thump (a sine dropping in pitch) for the body,
+   * a short band of noise for the crack, and on a big one a bright snap on top. size 0..1.
+   */
+  private triggerPop(t: number, size: number, pitch = 1): void {
+    const ctx = this.ctx;
+    const amp = Math.min(0.55, 0.08 + size * 0.42);
+    // the thump
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime((105 + Math.random() * 60) * pitch, t);
+    o.frequency.exponentialRampToValueAtTime(38 * pitch, t + 0.07);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.linearRampToValueAtTime(amp * 0.9, t + 0.004);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 0.07 + size * 0.05);
+    o.connect(og).connect(this.out);
+    o.start(t); o.stop(t + 0.14);
+    // the crack
+    const n = ctx.createBufferSource();
+    n.buffer = this.noiseBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((380 + Math.random() * 520) * pitch, t);
+    bp.Q.value = 1.1;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, t);
+    ng.gain.linearRampToValueAtTime(amp * 0.75, t + 0.002);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.025 + size * 0.04);
+    n.connect(bp).connect(ng).connect(this.out);
+    n.start(t, Math.random() * 1.2); n.stop(t + 0.09);
+    if (size > 0.55) {
+      const sn = ctx.createBufferSource();
+      sn.buffer = this.noiseBuf;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 2400;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.0001, t);
+      sg.gain.linearRampToValueAtTime(amp * 0.35, t + 0.001);
+      sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.018);
+      sn.connect(hp).connect(sg).connect(this.out);
+      sn.start(t, Math.random() * 1.2); sn.stop(t + 0.03);
+    }
+  }
+
   /** Authentic turbo compressor surge / BOV flutter ("stu-tu-tu") on boost lift-off or upshift */
   private triggerTurboFlutter(now: number, boost: number): void {
     const pulses = boost > 0.65 ? 3 : 2;
@@ -1014,6 +1063,7 @@ export class InCarEngineSynth {
       } else {
         // Downshift rev-match blip!
         this.triggerShiftBark(now, popScale * 0.72, false);
+        if (throttle < 0.2 && popScale > 0.2) { this.triggerPop(now + 0.06, popScale * 0.7, 1); this.overrunLeft = Math.max(this.overrunLeft, 0.6 + popScale); }
       }
     }
     this.lastGear = gear;
@@ -1024,10 +1074,30 @@ export class InCarEngineSynth {
       if (popScale > 0.25 && now - this.lastPopAt > 0.48) {
         this.lastPopAt = now;
         this.triggerShiftBark(now, popScale * 0.65, false);
+        this.triggerPop(now + 0.03, popScale * 0.85, 0.9 + rpmFrac * 0.25);   // the first bang as the throttle snaps shut
       }
       if (prof.forced === 'turbo' && this.lastBoost > 0.42 && now - this.lastBovAt > 0.42) {
         this.lastBovAt = now;
         this.triggerTurboFlutter(now, this.lastBoost);
+      }
+    }
+    // overrun crackle: off the throttle at speed the exhaust keeps popping and banging, clusters of small crackles with the odd big bang,
+    // dying away as the revs fall. Loud cars (popScale) crackle longer and harder; a stock commuter hardly at all.
+    if (liftOff && popScale > 0.12) this.overrunLeft = Math.max(this.overrunLeft, 0.9 + popScale * 2.2);
+    const coasting = throttle < 0.12 && rpmFrac > 0.22 && state.gear > 0 && state.speedMps > 4;
+    if (!coasting) this.overrunLeft = 0;
+    else if (this.overrunLeft > 0) {
+      this.overrunLeft -= dt;
+      const fade = Math.min(1, this.overrunLeft / 0.8) * Math.min(1, (rpmFrac - 0.22) / 0.3);
+      if (now >= this.nextPopAt && fade > 0.02) {
+        const big = Math.random() < 0.18 + popScale * 0.12;
+        const size = (big ? 0.6 + Math.random() * 0.4 : 0.15 + Math.random() * 0.35) * (0.45 + 0.55 * popScale) * fade;
+        const pitch = 0.85 + rpmFrac * 0.3;
+        this.triggerPop(now + 0.005, size, pitch);
+        // a big one often comes as a double or triple crackle
+        if (big && Math.random() < 0.6) this.triggerPop(now + 0.04 + Math.random() * 0.03, size * 0.55, pitch * 1.1);
+        if (big && Math.random() < 0.3) this.triggerPop(now + 0.09 + Math.random() * 0.04, size * 0.4, pitch * 1.2);
+        this.nextPopAt = now + (0.05 + Math.random() * 0.22) / (0.5 + popScale) / Math.max(0.35, fade);
       }
     }
     this.lastThrottle = throttle;

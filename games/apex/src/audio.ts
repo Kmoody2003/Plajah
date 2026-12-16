@@ -595,7 +595,7 @@ export class GameAudio {
     if (this.windGain && this.windFilter) {
       const sf = speedFeel(state.speedMps);
       // 12-13: the wind was 0.02 at 70 mph (inaudible under the engine); now ~0.05 there and it opens up brighter past 100 mph
-      this.windGain.gain.setTargetAtTime(sf.wind * 0.11 + sf.danger * 0.04, now, 0.12);
+      this.windGain.gain.setTargetAtTime(sf.wind * 0.11 + sf.danger * 0.075, now, 0.12);
       this.windFilter.frequency.setTargetAtTime(420 + 2400 * sf.wind + 1600 * sf.danger, now, 0.12);
     }
     if (this.roarGain && this.roarFilter) {

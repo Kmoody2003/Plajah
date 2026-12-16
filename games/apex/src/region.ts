@@ -4381,6 +4381,8 @@ const wx = new WeatherRig(scene);
 const sky = new Sky(scene, atmosphere);
 const spray = new SprayFx(scene);
 const dust = new DustFx(scene);          // dirt and dust off loose surfaces: the rally stage above all
+const tyreSmoke = new DustFx(scene);     // burning rubber on pavement: drifts, burnouts, locked brakes
+tyreSmoke.clods = false;
 // waves on the puddles around the player's car: tyre wakes and rain rings (waterWake.ts)
 const waterWake = new WaterWake(scene, { ground: (x, z) => groundH(x, z), water: (x, z) => (surfaceAtXZ(x, z) === 'asphalt' ? puddleDepth(x, z, poolLevel) : 0) });
 const wakeSky = { horizon: new THREE.Color(), top: new THREE.Color(), sunDir: new THREE.Vector3(), sunCol: new THREE.Color() };
@@ -4394,6 +4396,7 @@ function sfx(): SurfaceFxRig {
     debris.onCrumble = (x, y, z) => dust.puff(x, y, z, 0, 0, 0.35 + Math.random() * 0.3, 0.12);
     dust.clods = false;                                                                  // the sprite clods give way to the real ones
     dust.rate = tier === 'low' ? 0.6 : tier === 'mid' ? 0.8 : 1;
+    tyreSmoke.rate = dust.rate;
     const lens = new LensDirt(tier);
     lensDirtU.tLensDirt.value = lens.texture;
     sfxRig = { debris, marks: new TyreMarks(scene, tier), lens, mud: new BodyMud(), wheels: new Map(), exposure: 0, exposureNow: 0, playerPaved: true };
@@ -4490,6 +4493,9 @@ function surfaceWheel(dt: number, id: string, wi: number, x: number, y: number, 
   if (surf === 'asphalt') {
     const carry = Math.max(w.dirt, w.mud);
     const shed = pavedWheel(R.marks, w, x, y, z, scrub, spd * dt);
+    // burning rubber: a sliding, spinning or locked tyre on dry pavement smokes; water quenches it
+    const heat = Math.max(0, Math.min(1.5, (scrub - 0.32) * 1.6 + spin * 0.35)) * (1 - 0.85 * wet);
+    if (heat > 0.04 && (spd > 1.5 || spin > 0.2)) tyreSmoke.smoke(dt * rateMul, x, y, z, vx, vz, spd, heat);
     if (shed > 0 && spd > 3 && w.dirt > w.mud && Math.random() < shed * 45 * rateMul) dust.puff(x, y, z, vx * 0.25, vz * 0.25, 0.45 + Math.random() * 0.5, 0.035 + carry * 0.09);
     return 0;
   }
@@ -4645,6 +4651,9 @@ function stepWeather(dt: number): void {
     dust.wind.copy(wx.windVec).multiplyScalar(0.55);                                  // near the ground the wind is slower than in the open
     spray.wind.copy(wx.windVec).multiplyScalar(0.7);
     dust.update(dt);
+    tyreSmoke.setTint(new THREE.Color(0.86, 0.86, 0.88).multiplyScalar(0.3 + 0.7 * Math.min(1, lum * 1.3)));   // white-grey, lit by the day
+    tyreSmoke.wind.copy(dust.wind);
+    tyreSmoke.update(dt);
     if (sfxRig) {
       const R = sfxRig;
       R.debris.wind.copy(dust.wind);

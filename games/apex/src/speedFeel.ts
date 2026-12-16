@@ -15,6 +15,10 @@
 //  - below 20 fps the physics clamped each frame to 0.05 s, so the world ran in slow motion while the speedo read true (fixed in region.ts by
 //    stepping the player's car in <= 0.05 s pieces).
 //
+// 12-16 ("60 should feel fast, 80 really fast, past 100 it should feel dangerous"): the main cue now starts at 15 mph and is ~0.7 at 60,
+// ~0.85 at 80 and full by ~103 mph; the danger layer starts at 78 mph (was 95) and is full by 138 (was 170), with a wider danger view, a
+// harder danger shake and a brighter edge streak. ?speedfeel=classic still gives the 12-13 rig.
+//
 // Every number lives in SPEED_VIEWS, one row per camera view: tune there (tests in games/apex/tests/speedFeel.test.ts).
 
 export const MPH = 2.23694;
@@ -56,22 +60,22 @@ export interface SpeedViewTune {
 }
 
 const CHASE: SpeedViewTune = {
-  fov0: 54, fovFx: 20, fovDanger: 9, fovKick: 5,
-  distTuck: 0.14, hTuck: 0.24, dangerTuck: 0.08,
+  fov0: 54, fovFx: 21, fovDanger: 13, fovKick: 6,
+  distTuck: 0.15, hTuck: 0.24, dangerTuck: 0.12,
   pullAccel: 0.9, pullBrake: 0.55,
   aheadM: 15, aheadFx: 0, aimH: 1.3, aimDrop: 0.45,
-  shakeDeg: 0.2, shakeDangerDeg: 0.32,
-  shutter0: 0.18, shutterFx: 0.42, streak: 0.034,
+  shakeDeg: 0.22, shakeDangerDeg: 0.5,
+  shutter0: 0.18, shutterFx: 0.44, streak: 0.046,
 };
 const TUNED: readonly SpeedViewTune[] = [
   CHASE,
   { ...CHASE, hTuck: 0.2, pullAccel: 1.1, pullBrake: 0.7, aimH: 1.45, aimDrop: 0.4 },
   // the views fixed to the body: no rig to tuck or pull, the kick and the shake do the work (the hood and bumper ride the suspension)
-  { ...CHASE, fov0: 66, fovFx: 12, fovDanger: 6, fovKick: 4, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.13, shakeDangerDeg: 0.34 },
-  { ...CHASE, fov0: 74, fovFx: 12, fovDanger: 6, fovKick: 4, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.10, shakeDangerDeg: 0.28 },
-  { ...CHASE, fov0: 78, fovFx: 12, fovDanger: 6, fovKick: 4, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.10, shakeDangerDeg: 0.28 },
+  { ...CHASE, fov0: 66, fovFx: 13, fovDanger: 9, fovKick: 4, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.14, shakeDangerDeg: 0.48 },
+  { ...CHASE, fov0: 74, fovFx: 13, fovDanger: 8, fovKick: 4, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.11, shakeDangerDeg: 0.4 },
+  { ...CHASE, fov0: 78, fovFx: 13, fovDanger: 8, fovKick: 4, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.11, shakeDangerDeg: 0.4 },
   // low and right on the road: the fastest-looking view, so it needs the least help
-  { ...CHASE, fov0: 62, fovFx: 12, fovDanger: 6, fovKick: 3, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.16, shakeDangerDeg: 0.4, shutterFx: 0.36 },
+  { ...CHASE, fov0: 62, fovFx: 13, fovDanger: 8, fovKick: 3, distTuck: 0, hTuck: 0, dangerTuck: 0, pullAccel: 0, pullBrake: 0, shakeDeg: 0.17, shakeDangerDeg: 0.55, shutterFx: 0.38 },
 ];
 // the 12-13 rig, for A/B in the game: ?speedfeel=classic (or localStorage apex.speedfeel = 'classic'). No pull or kick, the aim running out
 // with speed, the old ~3 mm shake (here as the matching angle), the old blur, streak and wind, and no physics substeps under 20 fps.
@@ -116,20 +120,21 @@ const smooth = (x: number): number => { const t = clamp01(x); return t * t * (3 
 export function speedFeel(mps: number, view = 0): SpeedFeel {
   const v = speedView(view);
   const mph = Math.abs(mps) * MPH;
-  // fx: 0 at 20 mph, ~0.6 at 70 mph, ~0.8 at 100 mph, 1 at 125 mph (a gentle ease-out, so the middle of the range carries the most change)
-  const fx = clamp01(Math.pow(clamp01((mph - 20) / 105), 0.7));
-  const danger = smooth((mph - 95) / 75);                                                   // builds from 95 mph, full by 170 mph
+  // fx: 0 at 15 mph, ~0.68 at 60 mph, ~0.85 at 80 mph, 1 at ~103 mph (an ease-out, so the 30-80 mph range carries the most change)
+  // (classic: the 12-13 curve, 20 -> 125 mph, danger 95 -> 170)
+  const fx = SPEED_FEEL_CLASSIC ? clamp01(Math.pow(clamp01((mph - 20) / 105), 0.7)) : clamp01(Math.pow(clamp01((mph - 15) / 88), 0.62));
+  const danger = SPEED_FEEL_CLASSIC ? smooth((mph - 95) / 75) : smooth((mph - 78) / 60);   // builds from 78 mph, full by 138 mph
   return {
     fx,
     danger,
     fov: v.fov0 + v.fovFx * fx + v.fovDanger * danger,
     camDist: 1 - v.distTuck * fx - v.dangerTuck * 0.75 * danger,
     camH: 1 - v.hTuck * fx - v.dangerTuck * danger,
-    shakeDeg: v.shakeDeg * smooth((mph - 45) / 50) + v.shakeDangerDeg * danger,
+    shakeDeg: v.shakeDeg * smooth((mph - (SPEED_FEEL_CLASSIC ? 45 : 35)) / 50) + v.shakeDangerDeg * danger,
     motion: v.shutter0 + v.shutterFx * fx,
     streak: v.streak * fx,
     // (classic: the old wind curve scaled to the old 0.085 gain, and no road roar)
-    wind: SPEED_FEEL_CLASSIC ? clamp01(Math.pow(mph / 140, 2)) * 0.77 : clamp01(Math.pow(mph / 130, 1.7)),
-    roar: SPEED_FEEL_CLASSIC ? 0 : clamp01(Math.pow(mph / 95, 1.3)),
+    wind: SPEED_FEEL_CLASSIC ? clamp01(Math.pow(mph / 140, 2)) * 0.77 : clamp01(Math.pow(mph / 115, 1.6)),
+    roar: SPEED_FEEL_CLASSIC ? 0 : clamp01(Math.pow(mph / 85, 1.25)),
   };
 }
