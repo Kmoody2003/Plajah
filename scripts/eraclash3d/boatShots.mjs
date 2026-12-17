@@ -18,6 +18,9 @@ page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 await page.goto(`${base}?${query}`, { waitUntil: 'domcontentloaded', timeout: 180000 });
 await page.waitForFunction(() => document.getElementById('loading')?.classList.contains('done') && window.eraclash3d?.naval, null, { timeout: 900000, polling: 3000 });
 await page.evaluate(() => window.eraclash3d.begin());
+// the reading and the loading curtain cover the game until play: shoot only once the sea is on screen
+await page.waitForFunction(() => window.eraclash3d.state.mode === 'play' && !window.eraclash3d.opening?.active && getComputedStyle(document.getElementById('prologue') ?? document.body).display === 'none', null, { timeout: 900000, polling: 2000 }).catch(() => console.log('play: not reached'));
+await page.waitForTimeout(3000);
 const settle = async (n = 6, limit = 240000) => {
   const t0 = Date.now();
   while (Date.now() - t0 < limit) {
@@ -30,8 +33,8 @@ const settle = async (n = 6, limit = 240000) => {
 };
 await settle();
 const boat = () => page.evaluate(() => {
-  const E = window.eraclash3d, r = E.rafts.list[E.naval.boat];
-  return { riding: E.rafts.riding === E.naval.boat, pos: [+r.pos.x.toFixed(1), +r.pos.z.toFixed(1)], yaw: +(r.yaw * 180 / Math.PI).toFixed(0), speed: +Math.hypot(r.vel.x, r.vel.z).toFixed(2), pull: +r.pull.toFixed(2),
+  const E = window.eraclash3d, r = E.naval.c.rafts.list[E.naval.boat];
+  return { riding: E.naval.c.rafts.riding === E.naval.boat, pos: [+r.pos.x.toFixed(1), +r.pos.z.toFixed(1)], yaw: +(r.yaw * 180 / Math.PI).toFixed(0), speed: +Math.hypot(r.vel.x, r.vel.z).toFixed(2), pull: +(r.pull ?? 0).toFixed(2),
     hint: document.getElementById('qHint')?.textContent ?? '', card: document.querySelector('#card, .card')?.textContent?.slice(0, 120) ?? '' };
 });
 const shot = async (name) => { await settle(4); const f = path.join(out, `${name}.jpg`); await page.screenshot({ path: f, type: 'jpeg', quality: 86, timeout: 300000 }); console.log('wrote', f, JSON.stringify(await boat())); };
@@ -51,7 +54,7 @@ await page.evaluate(() => window.__pad(0, 0));
 // the hull in the swell, from close behind and low beside: no sea inside her
 // a held camera (the loop re-applies it each frame): `back` metres behind the stern, `side` off the beam, `up` high
 await page.evaluate(() => { window.__cam = (back, side, up) => { const E = window.eraclash3d; E.hold(() => {
-  const r = E.rafts.list[E.naval.boat], T = E.THREE, f = new T.Vector3(Math.sin(r.yaw), 0, Math.cos(r.yaw)), s = new T.Vector3(f.z, 0, -f.x);
+  const r = E.naval.c.rafts.list[E.naval.boat], T = E.THREE, f = new T.Vector3(Math.sin(r.yaw), 0, Math.cos(r.yaw)), s = new T.Vector3(f.z, 0, -f.x);
   E.camera.position.copy(r.pos).addScaledVector(f, -back).addScaledVector(s, side).setY(r.pos.y + up); E.camera.lookAt(r.pos.x, r.pos.y + 0.3, r.pos.z);
 }); }; });
 await page.evaluate(() => window.__cam(5.5, 0.6, 4.2));
@@ -60,14 +63,14 @@ await page.evaluate(() => window.__cam(1.2, 6, 1.6));
 await shot('04-hull-side');
 // alongside a wakō ship: her hull from the boat, and her deck from aboard
 await page.evaluate(() => {
-  const E = window.eraclash3d, n = E.naval, T = E.THREE, s = n.raiders[0].ship, b = E.rafts.list[n.boat];
+  const E = window.eraclash3d, n = E.naval, T = E.THREE, s = n.raiders[0].ship, b = E.naval.c.rafts.list[n.boat];
   const side = new T.Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw));
   b.pos.set(s.pos.x + side.x * 5.2, b.pos.y, s.pos.z + side.z * 5.2); b.yaw = s.yaw;
 });
 await page.evaluate(() => window.__cam(-1, -7, 3.2));
 await shot('05-alongside');
 // the calm harbour inside the mole: the boat at rest by the quay
-await page.evaluate(() => { const E = window.eraclash3d, b = E.rafts.list[E.naval.boat]; b.pos.set(-36, b.pos.y, -486); b.vel.set(0, 0, 0); });
+await page.evaluate(() => { const E = window.eraclash3d, b = E.naval.c.rafts.list[E.naval.boat]; b.pos.set(-36, b.pos.y, -486); b.vel.set(0, 0, 0); });
 await page.evaluate(() => window.__cam(5, 1.5, 3.4));
 await shot('06-harbour-calm');
 await browser.close();

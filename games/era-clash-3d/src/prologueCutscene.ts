@@ -468,7 +468,7 @@ export class PrologueCutscene {
         new Promise<boolean>((r) => setTimeout(() => r(this.opts.actx.state === 'running'), 180)),
       ]);
       if (this.state !== 'title') return; // user already acted
-      if (this.opts.chapterIndex === 0 && !this.opts.skipOpeningByDefault && !new URLSearchParams(location.search).has('stills') && !this.engineFailed) {
+      if (PrologueCutscene.filmOptIn && this.opts.chapterIndex === 0 && !this.opts.skipOpeningByDefault && !this.engineFailed) {
         // Hold on the title curtain (load bar, drifting art, score) until the world is ready, then film the prologue
         // in it. After 75 s, or if the engine fails, the stills tell it instead and hand over at the next beat.
         this.waitingForWorld = true;
@@ -690,12 +690,14 @@ export class PrologueCutscene {
   }
 
   /**
-   * The prologue is filmed in the engine (opening.ts) whenever the world is ready: these stills only fill the time
-   * the world takes to load, and are the fallback when it can't (?stills=1 forces them, for comparison).
+   * Kenne's design: the animated reading plays while the world loads, so the load hides behind the story, and its
+   * last beat hands straight into Lady Sayo's opening. ?film opts in to filming the prologue in-engine instead
+   * (opening.ts intro beats), holding on the title until the world is ready.
    */
+  private static readonly filmOptIn = new URLSearchParams(location.search).has('film');
   private get filmInEngine(): boolean {
-    return this.opts.chapterIndex === 0 && !this.opts.skipOpeningByDefault && this.worldReady && this.openingReady
-      && !new URLSearchParams(location.search).has('stills');
+    return PrologueCutscene.filmOptIn && this.opts.chapterIndex === 0 && !this.opts.skipOpeningByDefault
+      && this.worldReady && this.openingReady;
   }
 
   private startBeat(idx: number) {

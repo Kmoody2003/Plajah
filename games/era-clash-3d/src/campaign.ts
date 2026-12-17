@@ -1386,6 +1386,7 @@ function press(a: Action) {
   if (mode !== 'play' || paused) return;
   if (naval.aim.active) {
     if (a === 'blade' || a === 'punch' || a === 'grab' || a === 'jump') naval.aim.setDraw(true);
+    else if (a === 'roll') naval.aim.cancel();   // pad B: back to swimming, as the aim prompt says
     return;
   }
   if (naval.busy) return;
@@ -2136,7 +2137,7 @@ let camHold: (() => void) | null = null;
   pause(p: boolean) { setPaused(p); },
   get state() { return { mode, section, hero: { ...hero }, enemies: enemies.map((m) => ({ k: m.kind, hp: Math.round(m.hp), alive: m.alive, st: m.state })), allies: allies.map((a) => ({ hp: Math.round(a.hp), st: a.state })), pos: player.object.position.toArray().map((n) => +n.toFixed(1)) }; },
   begin() { prologue.requestEnter({ continueSaved: false, skipOpening: params.get('opening') === '0' }); },
-  opening, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
+  opening, pad, get naval() { return naval; }, get actions() { return actions; }, get traverse() { return traverse; },
   simulate(seconds: number, held: string[] = []) { held.forEach((k) => player.keys.add(k)); for (let t = 0; t < seconds; t += 1 / 30) tick(1 / 30); held.forEach((k) => player.keys.delete(k)); return (this as unknown as { state: unknown }).state; },
   useCapture, mocapMoves,
   strike, superMove, roll, grabOrThrow, props, villagers, setStance, binds, spawnFoe, lockedOn: () => lock, player, camera, scene, world, enemies, allies, strikeLog,

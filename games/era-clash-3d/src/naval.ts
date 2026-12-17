@@ -476,8 +476,13 @@ export class Naval {
     // Place Haru & Roland quietly in the water toward the ship
     const toShip = r.ship.pos.clone().sub(boat.pos).setY(0).normalize();
     const right = new THREE.Vector3(-toShip.z, 0, toShip.x);
-    const surf = world.ocean.heightAt(boat.pos.x, boat.pos.z);
-    const dropPos = boat.pos.clone().addScaledVector(toShip, 3.0).setY(surf - 1.15);
+    // over the side, clear of the planking (the tenma is held bow-on to the ship, so straight ahead is still
+    // under her bow): a little forward of amidships and out past the beam, so the camera behind Haru is over
+    // open water too
+    const side = boat.d.beam / 2 + 1.7;
+    const dropXZ = boat.pos.clone().addScaledVector(right, side).addScaledVector(toShip, 1.2);
+    const surf = world.ocean.heightAt(dropXZ.x, dropXZ.z);
+    const dropPos = dropXZ.setY(surf - 1.15);
     const yaw = Math.atan2(toShip.x, toShip.z);
     player.teleport(dropPos, yaw);
     player.swimming = true;
@@ -1236,6 +1241,13 @@ export class Naval {
     // Elevate camera smoothly while fighting aboard a wakō warship deck!
     player.deckCam = this.onWarshipDeck && !this.busy ? 1 : 0;
 
+    // Swimmers never end up under a boat: anyone in the water inside a tenma or raft's footprint is eased out
+    // past her side (a swimmer wedged under the floorboards could neither move nor be seen)
+    if (player.swimming) {
+      this.keepOutOfHulls(p);
+      if (this.roland && this.raidState === 'swim') this.keepOutOfHulls(this.roland.object.position);
+    }
+
     // ── Drive active clandestine raid state ──
     if (this.raidState === 'swim') {
       const moving = player.velocity.length() > 0.35;
@@ -1405,6 +1417,20 @@ export class Naval {
     this.c.card('Fisherman’s Harbour', 'Day breaks over Otsu-no-ura — drive the raiders off the quay');
     this.c.onLanded();
     window.setTimeout(() => this.c.say('n-port-ship'), 9000);
+  }
+
+  /** Push a point in the water out of every boat's hull footprint, sideways to the nearer beam. */
+  private keepOutOfHulls(q: THREE.Vector3) {
+    for (const r of this.c.rafts.list) {
+      const s = Math.sin(r.yaw), c = Math.cos(r.yaw);
+      const dx = q.x - r.pos.x, dz = q.z - r.pos.z;
+      const lz = dx * s + dz * c, lx = dx * c - dz * s;
+      const hl = r.d.len / 2 + 0.35, hw = r.d.beam / 2 + 0.55;
+      if (Math.abs(lz) >= hl || Math.abs(lx) >= hw) continue;
+      const nx = (lx >= 0 ? 1 : -1) * hw;
+      q.x = r.pos.x + nx * c + lz * s;
+      q.z = r.pos.z - nx * s + lz * c;
+    }
   }
 
   private overboard(m: Mob) {

@@ -119,6 +119,12 @@ export class Pad {
     if (edge(B.RT)) this.h.press('blade');
     if (edge(B.B)) this.h.press('roll');
     if (edge(B.A)) this.h.press('jump');
+    // let-go of the draw buttons: the harpoon / bow draws on press and looses on release (aimThrow.setDraw), so
+    // without these RT drew forever and never fired (12-17 playtest). Outside aiming release() ignores them.
+    if (up(B.RT)) this.h.release('blade');
+    if (up(B.X)) this.h.release('punch');
+    if (up(B.A)) this.h.release('jump');
+    if (up(B.RB)) this.h.release('grab');
     this.hold('block', b(B.LT));
     // LB + RB: super. RB alone interacts (on press, unless LB is already held).
     if (b(B.LB) && b(B.RB) && (edge(B.LB) || edge(B.RB)) && !this.superArmed) { this.superArmed = true; this.h.press('super'); }
