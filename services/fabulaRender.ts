@@ -13,7 +13,7 @@
 // V2 overlay track are follow-ups; structure, motion, audio-reactivity + sound are
 // all accurate here.
 
-import { renderTimeline } from '../components/plajahPixels/engine/core/offlineRenderer';
+import { compileTimelineGop, renderTimeline } from '../components/plajahPixels/engine/core/offlineRenderer';
 import type { SceneSnapshot, RenderLayer } from '../components/plajahPixels/engine/timeline/sceneTimeline';
 import { EQ_BANDS, makeIR } from './fabula/audioGraph';
 import { buildCurveLut, isCurvesIdentity } from './fabula/gradeCurves';
@@ -30,6 +30,20 @@ import { expandStack, customLookup } from './fabula/customEffects';
 import { dynamicText } from './fabula/titleDynamic';
 import { getEffect } from '../components/plajahPixels/engine/fx/effects';
 import { setStudioTaskbarProgress, showNotification } from './windowsBridgeService';
+import {
+  StreamingVideoDecoderPool,
+  streamingWebCodecsAvailable,
+  planTimelineGops,
+  sharedGopCache,
+  extractPassthroughGop,
+  spliceGopArtifactsToMp4,
+  scheduleParallelGops,
+  selectHardwareVideoEncoder,
+  getFabulaHyperRenderCapabilities,
+  type CompiledGopArtifact,
+  type HyperRenderRunReport,
+  type HyperVideoCodecId,
+} from './fabula/hyperRender';
 
 interface RenderFabulaOpts {
   clips: any[];                 // Fabula clips on the active timeline
@@ -50,6 +64,12 @@ interface RenderFabulaOpts {
   onAudio?: (mix: AudioBuffer | null) => void | Promise<void>;
   /** Deliveries: the file runs at exactly format.fps (no source-cadence upgrade). */
   exactFps?: boolean;
+  /** Direct single-pass hardware WebCodecs codec ('h264' | 'h265' | 'av1' | 'vp9'). */
+  videoCodec?: HyperVideoCodecId;
+  /** Enable HyperRender Smart Pass-Through + Speculative GOP Cache + Parallel GOP Splicing (default true). */
+  useHyperRenderCache?: boolean;
+  /** Optional telemetry callback reporting effective fps, pass-through ratio, cache hits, and topology. */
+  onTelemetry?: (report: HyperRenderRunReport) => void;
 }
 
 function itemToSnapshot(item: any, label: string): SceneSnapshot {
@@ -530,14 +550,208 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
     setStudioTaskbarProgress(p, 'normal');
   };
 
+  const renderW = Math.max(2, Math.round((opts.stereoMode === 'sbs-full' ? (format.w || 1920) * 2 : (format.w || 1920)) / 2) * 2);
+  const renderH = Math.max(2, Math.round((format.h || 1080) / 2) * 2);
+  const targetCodec: HyperVideoCodecId = opts.videoCodec || 'h264';
+  const targetBitrate = opts.bitrate ?? Math.round(Math.min(24_000_000, Math.max(8_000_000, renderW * renderH * renderFps * 0.12)));
+  const useHyperGop = opts.useHyperRenderCache !== false && streamingWebCodecsAvailable();
+  const videoPool = streamingWebCodecsAvailable() ? new StreamingVideoDecoderPool(10) : null;
+  const startedAt = performance.now();
+
   try {
-    const renderW = opts.stereoMode === 'sbs-full' ? (format.w || 1920) * 2 : (format.w || 1920);
-    const blob = await renderTimeline({
-      resolveLayers, duration, audioBuffer, config,
-      width: renderW, height: format.h || 1080, fps: renderFps,
-      onProgress: wrappedProgress, signal, cubeLut,
-      sink: opts.sink, bitrate: opts.bitrate, quality: opts.quality,
-    });
+    let blob: Blob | null = null;
+    const caps = await getFabulaHyperRenderCapabilities();
+
+    // ── HyperRender Wave 1 Fast Path: Smart Bitstream Pass-Through + Speculative GOP Cache + Parallel GOP Splice ──
+    if (useHyperGop && videoPool && duration > 0.05) {
+      try {
+        const sourceMetadata: Record<string, { codec?: string | null; width?: number; height?: number; fps?: number; rotation?: number }> = {};
+        await Promise.all(
+          [...sources.entries()].map(async ([url, item]) => {
+            const meta = await videoPool.probe(url, signal);
+            if (meta) {
+              const info = { codec: meta.codec, width: meta.displayWidth, height: meta.displayHeight, fps: item?.fps || undefined, rotation: meta.rotation };
+              sourceMetadata[url] = info;
+              if (item?.id) sourceMetadata[item.id] = info;
+            }
+          }),
+        );
+
+        const gopPlan = planTimelineGops(clips, mediaPool, {
+          width: renderW,
+          height: renderH,
+          fps: renderFps,
+          videoCodec: targetCodec,
+          bitrate: targetBitrate,
+          quality: opts.quality,
+          cubeLutId: cubeLut?.id || null,
+          cubeLutStrength: cubeLut?.strength,
+          sourceMetadata,
+        }, {
+          durationSec: duration,
+          hasCachedGop: (hash) => sharedGopCache.has(hash),
+        });
+
+        const selectedEnc = await selectHardwareVideoEncoder({
+          codecId: targetCodec,
+          width: renderW,
+          height: renderH,
+          bitrate: targetBitrate,
+          fps: renderFps,
+          quality: opts.quality,
+        });
+
+        const shouldUseGopSplice =
+          selectedEnc &&
+          gopPlan.segments.length >= 1 &&
+          (gopPlan.passthroughFrames > 0 || gopPlan.cachedFrames > 0 || (gopPlan.segments.length >= 3 && caps.topology.recommendedConcurrency > 1));
+
+        if (shouldUseGopSplice && selectedEnc) {
+          const artifacts = new Map<number, CompiledGopArtifact>();
+          const dirtySegments: typeof gopPlan.segments = [];
+          let actualPassthroughFrames = 0;
+          let actualCachedFrames = 0;
+          let actualRenderedFrames = 0;
+          let skippedStaticFrames = 0;
+
+          wrappedProgress(0.02, `HyperRender · Planning ${gopPlan.segments.length} GOPs (${caps.topology.summary})`);
+
+          // 1. Resolve Zero-Render Pass-Through & Speculative Cache hits first (instant!).
+          for (const seg of gopPlan.segments) {
+            if (signal?.aborted) throw new DOMException('Canceled', 'AbortError');
+            if (seg.mode === 'passthrough') {
+              const pt = await extractPassthroughGop(videoPool, seg, renderFps, signal);
+              if (pt) {
+                artifacts.set(seg.index, pt);
+                actualPassthroughFrames += seg.frameCount;
+                continue;
+              }
+            }
+            const cached = await sharedGopCache.get(seg.recipeHash);
+            if (cached && cached.width === renderW && cached.height === renderH) {
+              artifacts.set(seg.index, cached);
+              actualCachedFrames += seg.frameCount;
+              continue;
+            }
+            dirtySegments.push(seg);
+          }
+
+          // 2. Compile ONLY dirty GOPs across our adaptive work-stealing multi-pipeline scheduler.
+          if (dirtySegments.length > 0) {
+            const swarmRes = await scheduleParallelGops({
+              segments: dirtySegments,
+              slots: caps.topology.slots,
+              signal,
+              execute: async (seg) => {
+                const compiled = await compileTimelineGop({
+                  resolveLayers,
+                  duration,
+                  audioBuffer,
+                  config,
+                  width: renderW,
+                  height: renderH,
+                  fps: renderFps,
+                  cubeLut,
+                  bitrate: targetBitrate,
+                  quality: opts.quality,
+                  videoCodec: selectedEnc.codecId,
+                  videoPool,
+                  startFrame: seg.startFrame,
+                  endFrame: seg.endFrame,
+                  gopRecipeHash: seg.recipeHash,
+                  signal,
+                });
+                if (!compiled) throw new Error(`GOP ${seg.index} compilation returned null`);
+                skippedStaticFrames += compiled.skippedStaticFrames;
+                actualRenderedFrames += seg.frameCount;
+                // Populate the Speculative GOP Cache so future exports after tweaks are instant!
+                void sharedGopCache.put(compiled.artifact);
+                return compiled.artifact;
+              },
+              onSegmentDone: (_seg, doneCount, totalDirty, slot) => {
+                const frac = 0.05 + (doneCount / Math.max(1, totalDirty)) * 0.85;
+                wrappedProgress(
+                  frac,
+                  `HyperRender · ${slot.label} · ${doneCount}/${totalDirty} dirty GOPs (${actualPassthroughFrames + actualCachedFrames} frames instant)`,
+                );
+              },
+            });
+            for (const [idx, art] of swarmRes.results) artifacts.set(idx, art);
+          }
+
+          // 3. Encode audio once and losslessly splice all GOPs into the final MP4.
+          if (artifacts.size === gopPlan.segments.length) {
+            wrappedProgress(0.92, 'HyperRender · Lossless GOP Bitstream Splice');
+            let audioChunks: Array<{ data: Uint8Array; type: 'key' | 'delta'; timestampUs: number; durationUs: number; meta?: any }> | undefined;
+            if (audioBuffer && typeof AudioEncoder !== 'undefined') {
+              audioChunks = await encodeAudioBufferToChunks(audioBuffer);
+            }
+            blob = await spliceGopArtifactsToMp4({
+              orderedSegments: gopPlan.segments,
+              artifactsByIndex: artifacts,
+              width: renderW,
+              height: renderH,
+              fps: renderFps,
+              muxerCodec: selectedEnc.muxerCodec,
+              audioChunks,
+              audioConfig: audioBuffer ? { sampleRate: audioBuffer.sampleRate, numberOfChannels: Math.min(2, audioBuffer.numberOfChannels) } : undefined,
+              sink: opts.sink,
+            });
+            if (blob) {
+              const elapsedMs = Math.max(1, performance.now() - startedAt);
+              const effFps = Math.round((gopPlan.totalFrames / (elapsedMs / 1000)) * 10) / 10;
+              opts.onTelemetry?.({
+                mode: actualRenderedFrames === 0 ? 'passthrough-splice' : 'hybrid-gop-splice',
+                totalFrames: gopPlan.totalFrames,
+                passthroughFrames: actualPassthroughFrames,
+                cachedFrames: actualCachedFrames,
+                renderedFrames: actualRenderedFrames,
+                skippedStaticFrames,
+                elapsedMs,
+                effectiveFps: effFps,
+                realtimeMultiplier: Math.round((effFps / Math.max(1, renderFps)) * 10) / 10,
+                topology: caps.topology,
+                codec: selectedEnc.codecString,
+              });
+              wrappedProgress(1, 'Done');
+            }
+          }
+        }
+      } catch (hyperErr: any) {
+        if (signal?.aborted || hyperErr?.name === 'AbortError') throw hyperErr;
+        console.warn('[Fabula HyperRender] GOP splice fell back to streaming render:', hyperErr?.message || hyperErr);
+      }
+    }
+
+    // ── Primary Full-Timeline Zero-Seek Streaming Render (also automatic fallback) ──
+    if (!blob) {
+      blob = await renderTimeline({
+        resolveLayers, duration, audioBuffer, config,
+        width: renderW, height: renderH, fps: renderFps,
+        onProgress: wrappedProgress, signal, cubeLut,
+        sink: opts.sink, bitrate: targetBitrate, quality: opts.quality,
+        videoCodec: targetCodec,
+        videoPool: videoPool || undefined,
+      });
+      if (blob) {
+        const elapsedMs = Math.max(1, performance.now() - startedAt);
+        const totalFrames = Math.max(1, Math.ceil(duration * renderFps));
+        const effFps = Math.round((totalFrames / (elapsedMs / 1000)) * 10) / 10;
+        opts.onTelemetry?.({
+          mode: videoPool ? 'streaming-webcodecs' : 'legacy-fallback',
+          totalFrames,
+          passthroughFrames: 0,
+          cachedFrames: 0,
+          renderedFrames: totalFrames,
+          skippedStaticFrames: 0,
+          elapsedMs,
+          effectiveFps: effFps,
+          realtimeMultiplier: Math.round((effFps / Math.max(1, renderFps)) * 10) / 10,
+          topology: caps.topology,
+          codec: targetCodec,
+        });
+      }
+    }
 
     if (blob) {
       setStudioTaskbarProgress(1.0, 'none');
@@ -549,5 +763,54 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
   } catch (err) {
     setStudioTaskbarProgress(1.0, 'error');
     throw err;
+  } finally {
+    if (videoPool) { try { await videoPool.dispose(); } catch { /* ignore */ } }
   }
+}
+
+async function encodeAudioBufferToChunks(
+  audioBuffer: AudioBuffer,
+): Promise<Array<{ data: Uint8Array; type: 'key' | 'delta'; timestampUs: number; durationUs: number; meta?: any }>> {
+  const chs = Math.min(2, audioBuffer.numberOfChannels);
+  const sr = audioBuffer.sampleRate;
+  const chunks: Array<{ data: Uint8Array; type: 'key' | 'delta'; timestampUs: number; durationUs: number; meta?: any }> = [];
+  let audioErr: any = null;
+  const enc = new AudioEncoder({
+    output: (chunk, meta) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      chunks.push({
+        data,
+        type: chunk.type === 'key' ? 'key' : 'delta',
+        timestampUs: chunk.timestamp,
+        durationUs: Math.max(1, chunk.duration || Math.round((1024 / sr) * 1_000_000)),
+        meta,
+      });
+    },
+    error: (e) => { audioErr = e; },
+  });
+  enc.configure({ codec: 'mp4a.40.2', sampleRate: sr, numberOfChannels: chs, bitrate: 192_000 });
+  const ch0 = audioBuffer.getChannelData(0);
+  const ch1 = chs > 1 ? audioBuffer.getChannelData(1) : null;
+  const BLK = 4096;
+  for (let off = 0; off < ch0.length; off += BLK) {
+    if (audioErr) break;
+    const n = Math.min(BLK, ch0.length - off);
+    const planar = new Float32Array(n * chs);
+    planar.set(ch0.subarray(off, off + n), 0);
+    if (ch1) planar.set(ch1.subarray(off, off + n), n);
+    const ad = new AudioData({
+      format: 'f32-planar',
+      sampleRate: sr,
+      numberOfFrames: n,
+      numberOfChannels: chs,
+      timestamp: Math.round((off / sr) * 1_000_000),
+      data: planar,
+    });
+    enc.encode(ad);
+    ad.close();
+  }
+  await enc.flush();
+  enc.close();
+  return audioErr ? [] : chunks;
 }

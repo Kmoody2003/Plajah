@@ -41,11 +41,25 @@ import { renderMotionClipFrame, ensureMotionTemplateFonts } from '../../../../se
 import { findLowerThird } from '../../../../services/fabula/lowerThirdRegistry';
 import { materialShaderSource } from '../presets/materialShaders';
 import { SceneTimeline, RenderLayer, activeBlockAt, localTime } from '../timeline/sceneTimeline';
-import { normalizeVideoFrameRate, videoFrameTiming } from '../../../../services/videoFrameRate';
+import { normalizeVideoFrameRate } from '../../../../services/videoFrameRate';
 import type { CubeLutData } from '../../../../services/fabula/cubeLut';
 import { getEffect } from '../fx/effects';
 import { TextOverlayCache } from '../../../../services/fabula/textOverlay';
 import { meshAuxElement } from '../../../../services/fabula/meshTrack';
+import {
+  frameToMicroseconds,
+  frameToSeconds,
+} from '../../../../services/fabula/hyperRender/avClock';
+import {
+  selectHardwareVideoEncoder,
+  type HyperVideoCodecId,
+} from '../../../../services/fabula/hyperRender/codecSelect';
+import {
+  StreamingVideoDecoderPool,
+  streamingWebCodecsAvailable,
+} from '../../../../services/fabula/hyperRender/streamVideoPool';
+import { computeStaticFrameKey } from '../../../../services/fabula/hyperRender';
+import type { CompiledGopArtifact, EncodedPacketRecord } from '../../../../services/fabula/hyperRender/gopCache';
 
 export interface RenderOptions {
   timeline?: SceneTimeline;              // single-track Pixels path (activeBlockAt)
@@ -74,27 +88,21 @@ export interface RenderOptions {
   sink?: (bytes: Uint8Array) => void | Promise<void>;
   /** Encoder 'quality' latency mode (slower, better) — used for disc masters. */
   quality?: boolean;
+  /** Target video codec for direct single-pass hardware WebCodecs encoding (default 'h264'). */
+  videoCodec?: HyperVideoCodecId;
+  /** Optional shared StreamingVideoDecoderPool (reused across multi-GOP renders to avoid reopening files). */
+  videoPool?: StreamingVideoDecoderPool;
+  /** Optional frame range (inclusive startFrame, exclusive endFrame) for GOP-chunked / speculative rendering. */
+  startFrame?: number;
+  endFrame?: number;
+  /** Optional GOP recipe hash when compiling a single GOP artifact instead of a full MP4. */
+  gopRecipeHash?: string;
 }
 
-const VIDEO_CODECS = ['avc1.4D0033', 'avc1.4D0028', 'avc1.42E01F']; // Main 5.1 → Main 4.0 → Baseline
-
-interface PickedCodec { codec: string; hardwareAcceleration: 'prefer-hardware' | 'no-preference'; }
-
-async function pickVideoCodec(width: number, height: number, bitrate: number, fps: number): Promise<PickedCodec | null> {
-  if (typeof VideoEncoder === 'undefined') return null;
-  // Prefer HARDWARE encode (Intel Arc QuickSync / NVENC / VideoToolbox). Software 1080p
-  // H.264 is the render-speed killer — it's what makes a song take an hour. We also probe
-  // with latencyMode 'realtime' so the chosen config matches the throughput-optimized
-  // configure() below (the default 'quality' mode runs slow multi-pass analysis).
-  for (const hw of ['prefer-hardware', 'no-preference'] as const) {
-    for (const codec of VIDEO_CODECS) {
-      try {
-        const s = await VideoEncoder.isConfigSupported({ codec, width, height, bitrate, framerate: fps, hardwareAcceleration: hw, latencyMode: 'realtime' });
-        if (s.supported) return { codec, hardwareAcceleration: hw };
-      } catch { /* try next */ }
-    }
-  }
-  return null;
+export interface CompiledGopResult {
+  artifact: CompiledGopArtifact;
+  skippedStaticFrames: number;
+  streamingDecodeFrames: number;
 }
 
 // Per-element record of the SOURCE frame currently presented. frameDur is the MINIMUM positive
@@ -201,8 +209,24 @@ async function loadMediaEl(url: string, type: 'video' | 'image'): Promise<HTMLVi
   } catch { return null; }
 }
 
+/** Render a single GOP frame range into compressed EncodedPacketRecords (for Parallel GOP Swarm & Speculative Cache). */
+export async function compileTimelineGop(
+  opts: RenderOptions & { startFrame: number; endFrame: number; gopRecipeHash: string },
+): Promise<CompiledGopResult | null> {
+  let result: CompiledGopResult | null = null;
+  await renderTimelineInternal(opts, (compiled) => { result = compiled; });
+  return result;
+}
+
 /** Render the timeline to an MP4 Blob, or null on failure / unsupported / abort. */
 export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> {
+  return renderTimelineInternal(opts);
+}
+
+async function renderTimelineInternal(
+  opts: RenderOptions,
+  onGopCompiled?: (compiled: CompiledGopResult) => void,
+): Promise<Blob | null> {
   const { timeline, resolveLayers, audioBuffer, config, fast, analysis, onProgress, signal, cubeLut } = opts;
   const fps = normalizeVideoFrameRate(opts.fps) || 30;
   frameCallbacksWork = true; // re-probe each render: the page may be visible again
@@ -210,15 +234,34 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
   const height = Math.max(2, Math.round(opts.height / 2) * 2);
   const bitrate = opts.bitrate ?? Math.round(Math.min(24_000_000, Math.max(8_000_000, width * height * fps * 0.12)));
 
-  const picked = await pickVideoCodec(width, height, bitrate, fps);
-  if (!picked) { console.warn('[Pixels render] WebCodecs H.264 unavailable in this browser'); return null; }
-  const { codec, hardwareAcceleration } = picked;
-  if (hardwareAcceleration !== 'prefer-hardware') console.warn('[Pixels render] no hardware H.264 encoder — falling back to software (slower).');
-  // Make the encoder path visible in the UI so "why is this slow" is answerable at a glance.
-  onProgress?.(0, hardwareAcceleration === 'prefer-hardware' ? 'Rendering — GPU hardware encoder' : 'Rendering — SOFTWARE encoder (no hw H.264 on this device; slower)');
+  const requestedCodec: HyperVideoCodecId = opts.videoCodec || 'h264';
+  const picked = (await selectHardwareVideoEncoder({
+    codecId: requestedCodec,
+    width,
+    height,
+    bitrate,
+    fps,
+    quality: opts.quality,
+  })) || (requestedCodec !== 'h264' ? await selectHardwareVideoEncoder({ codecId: 'h264', width, height, bitrate, fps, quality: opts.quality }) : null);
+  if (!picked) { console.warn('[Pixels render] WebCodecs hardware/software video encoder unavailable in this browser'); return null; }
+  const { codecString: codec, hardwareAcceleration, muxerCodec } = picked;
+  const gopOnlyMode = typeof onGopCompiled === 'function';
+  if (hardwareAcceleration !== 'prefer-hardware') console.warn('[Pixels render] no hardware video encoder — falling back to software (slower).');
+  const hwStreamActive = streamingWebCodecsAvailable();
+  if (!gopOnlyMode) {
+    onProgress?.(
+      0,
+      hardwareAcceleration === 'prefer-hardware'
+        ? `HyperRender · GPU HW ${picked.codecId.toUpperCase()}${hwStreamActive ? ' + Streaming NVDEC/QSV' : ''}`
+        : `Rendering — SOFTWARE ${picked.codecId.toUpperCase()} encoder (no hw encode on this device)`,
+    );
+  }
 
   const durationSec = timeline?.duration ?? opts.duration ?? 0;
-  const total = Math.max(1, Math.ceil(durationSec * fps));
+  const fullTotal = Math.max(1, Math.ceil(durationSec * fps));
+  const frameStart = Math.max(0, Math.min(fullTotal, Math.floor(opts.startFrame ?? 0)));
+  const frameEnd = Math.max(frameStart, Math.min(fullTotal, Math.floor(opts.endFrame ?? fullTotal)));
+  const total = Math.max(1, frameEnd - frameStart);
   const aborted = () => signal?.aborted;
 
   // GL stack (offscreen, headless) — same classes the live engine uses.
@@ -233,7 +276,22 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
   const audioTex = new AudioTexture(comp.gl);
   const offAudio = audioBuffer ? new OfflineAudio(audioBuffer) : null;
 
-  // Media elements, loaded once and seeked per frame.
+  // HyperRender Streaming WebCodecs Video Decoder Pool (zero `<video>.currentTime` seeking!).
+  const ownsVideoPool = !opts.videoPool;
+  const videoPool = opts.videoPool || (hwStreamActive ? new StreamingVideoDecoderPool(10) : null);
+  // Scratch 2D canvas used ONLY when an ML mask (subject/SAM/depth) needs a 2D-canvas image from a VideoFrame.
+  let maskFrameCanvas: HTMLCanvasElement | null = null;
+  const frameToMaskCanvas = (vf: VideoFrame): HTMLCanvasElement => {
+    const fw = Math.max(2, vf.displayWidth || vf.codedWidth || width);
+    const fh = Math.max(2, vf.displayHeight || vf.codedHeight || height);
+    if (!maskFrameCanvas) maskFrameCanvas = document.createElement('canvas');
+    if (maskFrameCanvas.width !== fw || maskFrameCanvas.height !== fh) { maskFrameCanvas.width = fw; maskFrameCanvas.height = fh; }
+    const mctx = maskFrameCanvas.getContext('2d');
+    if (mctx) { mctx.clearRect(0, 0, fw, fh); mctx.drawImage(vf, 0, 0, fw, fh); }
+    return maskFrameCanvas;
+  };
+
+  // Legacy fallback media elements (images, or exotic video codecs not supported by WebCodecs VideoDecoder).
   const mediaEls = new Map<string, HTMLVideoElement | HTMLImageElement | null>();
   const getMedia = async (url: string, type: 'video' | 'image') => {
     if (!mediaEls.has(url)) mediaEls.set(url, await loadMediaEl(url, type));
@@ -277,19 +335,43 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
     const copy = data.slice(); written += copy.length; queued += copy.length;
     pending = pending.then(() => sink!(copy)).then(() => { queued -= copy.length; }, e => { sinkErr = sinkErr || e; });
   };
-  const muxer = new Muxer({
+  const muxer = gopOnlyMode ? null : new Muxer({
     target: sink ? new StreamTarget({ onData: enqueue, chunked: true, chunkSize: 16 * 1024 * 1024 }) : new ArrayBufferTarget(),
     // mp4-muxer uses this as its exact track timescale. Fractional rates cannot
     // be used as an integer MP4 timescale, so retain its precise 57,600 fallback.
-    video: { codec: 'avc', width, height, ...(Number.isInteger(fps) ? { frameRate: fps } : {}) },
+    video: { codec: muxerCodec, width, height, ...(Number.isInteger(fps) ? { frameRate: fps } : {}) },
     ...(audioBuffer ? { audio: { codec: 'aac' as const, numberOfChannels: Math.min(2, audioBuffer.numberOfChannels), sampleRate: audioBuffer.sampleRate } } : {}),
     fastStart: sink ? 'fragmented' : 'in-memory',
   });
 
   let encErr: any = null;
   let encodedFrameCount = 0;
+  const gopPackets: EncodedPacketRecord[] = [];
+  let gopDescription: Uint8Array | undefined;
   const videoEnc = new VideoEncoder({
-    output: (chunk, meta) => { muxer.addVideoChunk(chunk, meta); encodedFrameCount++; },
+    output: (chunk, meta) => {
+      if (gopOnlyMode) {
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        if (!gopDescription && meta?.decoderConfig?.description) {
+          const d = meta.decoderConfig.description;
+          gopDescription = d instanceof Uint8Array
+            ? d.slice()
+            : ArrayBuffer.isView(d)
+              ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength).slice()
+              : new Uint8Array(d as ArrayBuffer).slice();
+        }
+        gopPackets.push({
+          data: bytes,
+          type: chunk.type === 'key' ? 'key' : 'delta',
+          relTimestampUs: chunk.timestamp,
+          durationUs: Math.max(1, chunk.duration || Math.round(1_000_000 / fps)),
+        });
+      } else {
+        muxer!.addVideoChunk(chunk, meta);
+      }
+      encodedFrameCount++;
+    },
     error: (e) => { encErr = e; },
   });
   // realtime = throughput over the default multi-pass 'quality' analysis; prefer-hardware
@@ -311,12 +393,18 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
   let shakeAmp = 0;
 
   try {
-    // ── Video pass ──────────────────────────────────────────────────────────
+    // ── Video pass (HyperRender Streaming Decode + Static-Frame Reuse) ──────
+    const renderStartMs = performance.now();
     let lastReport = 0;
-    for (let i = 0; i < total; i++) {
+    let lastStaticKey: string | null = null;
+    let skippedStaticFrames = 0;
+    let streamingDecodeFrames = 0;
+
+    for (let localIdx = 0; localIdx < total; localIdx++) {
       if (aborted()) throw new Error('aborted');
       if (encErr) throw encErr;
-      const t = i / fps;
+      const i = frameStart + localIdx;
+      const t = frameToSeconds(i, fps);
 
       let shake: ShakeParams | undefined;
       // Prefer the stored analysis (deterministic, no per-frame FFT); else analyze live.
@@ -339,7 +427,6 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
         }
       }
 
-      const inputs: LayerInput[] = [];
       // Multi-track resolver wins; else the single-track Pixels timeline (activeBlockAt).
       let layers: RenderLayer[];
       if (resolveLayers) {
@@ -350,218 +437,268 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
         layers = block ? block.snapshot.layers.map(l => ({ ...l, time: lt })) : [];
       } else { layers = []; }
 
-      for (const layer of layers) {
-        const inputStart = inputs.length;
-        const clip = layer.clip;
-        const lt = layer.time ?? 0;
-        const forgeEffects = await Promise.all(((layer as any).forgeEffects || []).map(async (instance: any) => {
-          if (instance.maskUrl) {
-            // Asset-driven mask (PixelChooser image/video mask): the element's luma feeds the mix stage.
-            const maskEl = await getMedia(instance.maskUrl, instance.maskMediaType === 'video' ? 'video' : 'image');
-            if (maskEl instanceof HTMLVideoElement) { const dur = maskEl.duration || 0; const seek = dur > 0 ? lt % dur : lt; if (fast) { try { maskEl.currentTime = seek; } catch { /* */ } } else await seekVideo(maskEl, seek); }
-            instance = { ...instance, maskElement: maskEl };
+      // Temporal Static-Frame Deduplication: if this frame is a static hold identical
+      // to the previous frame (slides, titles, stills, gaps), skip compositing and
+      // re-encode the already-rendered GPU canvas directly!
+      const staticKey = computeStaticFrameKey(layers, { hasShake: !!shake });
+      if (staticKey && staticKey === lastStaticKey && localIdx > 0) {
+        skippedStaticFrames++;
+      } else {
+        const inputs: LayerInput[] = [];
+        const frameHandles: Array<{ close(): void }> = [];
+        try {
+          for (const layer of layers) {
+            const inputStart = inputs.length;
+            const clip = layer.clip;
+            const lt = layer.time ?? 0;
+            const forgeEffects = await Promise.all(((layer as any).forgeEffects || []).map(async (instance: any) => {
+              if (instance.maskUrl) {
+                if (instance.maskMediaType === 'video' && videoPool) {
+                  const mh = await videoPool.getFrame(instance.maskUrl, `${layer.id}:mask:${instance.id}`, lt, signal);
+                  if (mh) {
+                    frameHandles.push(mh);
+                    instance = { ...instance, maskElement: mh.frame };
+                  }
+                }
+                if (!instance.maskElement) {
+                  const maskEl = await getMedia(instance.maskUrl, instance.maskMediaType === 'video' ? 'video' : 'image');
+                  if (maskEl instanceof HTMLVideoElement) { const dur = maskEl.duration || 0; const seek = dur > 0 ? lt % dur : lt; if (fast) { try { maskEl.currentTime = seek; } catch { /* */ } } else await seekVideo(maskEl, seek); }
+                  instance = { ...instance, maskElement: maskEl };
+                }
+              }
+              const eff = getEffect(instance.effectId);
+              if (eff?.auxInput?.kind === 'mesh') {
+                return { ...instance, auxElement: meshAuxElement(instance.meshTrack, Math.round(lt * fps)) };
+              }
+              if (eff?.auxInput?.kind === 'text') {
+                return { ...instance, auxElement: textAux.resolve(instance.id, instance.textOverlay, { localT: lt, fps }, width, height) };
+              }
+              if (!instance.auxUrl) return instance;
+              if (instance.auxMediaType === 'video' && videoPool) {
+                const ah = await videoPool.getFrame(instance.auxUrl, `${layer.id}:aux:${instance.id}`, lt, signal);
+                if (ah) {
+                  frameHandles.push(ah);
+                  return { ...instance, auxElement: ah.frame };
+                }
+              }
+              const auxElement = await getMedia(instance.auxUrl, instance.auxMediaType === 'video' ? 'video' : 'image');
+              if (auxElement instanceof HTMLVideoElement) {
+                const dur = auxElement.duration || 0; const seek = dur > 0 ? lt % dur : lt;
+                if (fast) { try { auxElement.currentTime = seek; } catch { /* */ } } else await seekVideo(auxElement, seek);
+              }
+              return { ...instance, auxElement };
+            }));
+            const opacity = Math.max(0, Math.min(1, (layer.opacity ?? 1) * (clip.opacity ?? 1)));
+            if (clip.type === 'generator' && clip.sceneMode && hasGenerator(clip.sceneMode)) {
+              const tex = gen.render(layer.id, clip.sceneMode, width, height, { time: lt, audio: audioTex, colors: palette, params: clip.params || [], clock: t });
+              inputs.push({ texture: tex, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+            } else if ((clip as any).type === 'show' && (clip as any).show) {
+              const cnv = await renderShowFrame((clip as any).show, width, height, lt);
+              if (cnv) inputs.push({ element: cnv, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
+            } else if (clip.type === 'model3d' && (clip.model3dUrl || (clip as any).model3d?.url)) {
+              const cnv = await renderModel3d(clip.model3dUrl || (clip as any).model3d.url, (clip as any).model3d || {}, width, height, lt);
+              if (cnv) inputs.push({ element: cnv, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
+            } else if ((clip.type === 'flux' && (clip.flux?.scene || clip.fluxScene))||(clip.type==='generator'&&MODE_TO_FLUX_SCENE[clip.sceneMode||''])) {
+              const spec = { ...(clip.flux || {}), scene: (clip.type==='generator'?MODE_TO_FLUX_SCENE[clip.sceneMode!]:clip.flux?.scene || clip.fluxScene) as any };
+              let music=fluxMusicSamplers.get(layer.id);
+              if(!music){music=new FluxMusicSampler();fluxMusicSamplers.set(layer.id,music);}
+              const fluxAudio=aud?music.sample(aud.freq,t,audioBuffer?.sampleRate||offAudio?.sampleRate||48000):SILENT_AUDIO;
+              const cnv = await renderFlux(spec, width, height, lt, fluxAudio);
+              if (cnv) inputs.push({ element: cnv, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
+            } else if (clip.type === 'media' && clip.mediaUrl) {
+              const gradeCss = (layer as any).grade as { bri: number; con: number; sat: number; hue: number; warm: number; blur: number } | undefined;
+              const isGradeCssNeutral = !gradeCss || (
+                (gradeCss.bri == null || Math.abs(gradeCss.bri - 1) < 1e-4) &&
+                (gradeCss.con == null || Math.abs(gradeCss.con - 1) < 1e-4) &&
+                (gradeCss.sat == null || Math.abs(gradeCss.sat - 1) < 1e-4) &&
+                !gradeCss.hue && !gradeCss.warm && !gradeCss.blur
+              );
+              const applyGrade = (src: HTMLVideoElement | HTMLImageElement | VideoFrame): HTMLCanvasElement | HTMLVideoElement | HTMLImageElement | VideoFrame => {
+                if (isGradeCssNeutral || !gradeCss) return src;
+                const sw = (src as any).displayWidth || (src as any).codedWidth || (src as HTMLVideoElement).videoWidth || (src as HTMLImageElement).naturalWidth || width;
+                const sh = (src as any).displayHeight || (src as any).codedHeight || (src as HTMLVideoElement).videoHeight || (src as HTMLImageElement).naturalHeight || height;
+                const gw = Math.min(sw, 4096), gh = Math.round(gw * (sh / Math.max(1, sw)));
+                let gc = gradeCanvases.get(layer.id);
+                if (!gc || gc.width !== gw || gc.height !== gh) { gc = document.createElement('canvas'); gc.width = gw; gc.height = gh; gradeCanvases.set(layer.id, gc); }
+                const g = gc.getContext('2d')!;
+                g.imageSmoothingEnabled = true; (g as any).imageSmoothingQuality = 'high';
+                g.clearRect(0, 0, gw, gh);
+                g.filter = `blur(${gradeCss.blur || 0}px) brightness(${gradeCss.bri}) contrast(${gradeCss.con}) saturate(${gradeCss.sat})${gradeCss.warm ? ` sepia(${Math.min(1, gradeCss.warm)})` : ''}${gradeCss.hue ? ` hue-rotate(${gradeCss.hue}deg)` : ''}`;
+                g.drawImage(src as any, 0, 0, gw, gh);
+                g.filter = 'none';
+                return gc;
+              };
+
+              const isVideoMedia = (clip.mediaType ?? 'video') === 'video';
+              // HyperRender Fast Path: Zero-seek WebCodecs hardware streaming decode straight to GPU!
+              const streamed = isVideoMedia && videoPool
+                ? await videoPool.getFrame(clip.mediaUrl, layer.id || 'v1', lt, signal)
+                : null;
+
+              if (streamed) {
+                streamingDecodeFrames++;
+                frameHandles.push(streamed);
+                const needsMlMask = forgeEffects.some((inst: any) => inst?.subjectMask || inst?.samMask || inst?.depthMask || (inst?.auxSource === 'depth' && !inst.auxElement));
+                if (needsMlMask) {
+                  const mlSrc = frameToMaskCanvas(streamed.frame);
+                  for (const inst of forgeEffects) if (inst?.subjectMask) inst.maskElement = await segmentSubject(mlSrc, 512, Math.max(2, Math.round(512 * (streamed.height || 9) / (streamed.width || 16))));
+                  for (const inst of forgeEffects) if (inst?.samMask) inst.maskElement = await segmentSam(mlSrc, inst.samMask, 512, Math.max(2, Math.round(512 * (streamed.height || 9) / (streamed.width || 16))), inst.samMask.feather);
+                  for (const inst of forgeEffects) if (inst?.depthMask) { const d = await estimateDepth(mlSrc, 384, Math.max(2, Math.round(384 * (streamed.height || 9) / (streamed.width || 16)))); inst.maskElement = d ? depthRangeCanvas(d, inst.depthMask.near, inst.depthMask.far, inst.depthMask.feather) : null; }
+                  for (const inst of forgeEffects) if (inst?.auxSource === 'depth' && !inst.auxElement) inst.auxElement = await estimateDepth(mlSrc, 384, Math.max(2, Math.round(384 * (streamed.height || 9) / (streamed.width || 16))));
+                }
+                inputs.push({ element: applyGrade(streamed.frame), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
+              } else {
+                const el = await getMedia(clip.mediaUrl, clip.mediaType ?? 'video');
+                if (el instanceof HTMLVideoElement) {
+                  const dur = el.duration || 0;
+                  let st = lt;
+                  if (dur > 0) st = st % dur;
+                  if (fast) { try { el.currentTime = st; } catch { /* */ } }
+                  else await seekVideo(el, st);
+                  for (const inst of forgeEffects) if (inst?.subjectMask) inst.maskElement = await segmentSubject(el, 512, Math.max(2, Math.round(512 * (el.videoHeight || 9) / (el.videoWidth || 16))));
+                  for (const inst of forgeEffects) if (inst?.samMask) inst.maskElement = await segmentSam(el, inst.samMask, 512, Math.max(2, Math.round(512 * (el.videoHeight || 9) / (el.videoWidth || 16))), inst.samMask.feather);
+                  for (const inst of forgeEffects) if (inst?.depthMask) { const d = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.videoHeight || 9) / (el.videoWidth || 16)))); inst.maskElement = d ? depthRangeCanvas(d, inst.depthMask.near, inst.depthMask.far, inst.depthMask.feather) : null; }
+                  for (const inst of forgeEffects) if (inst?.auxSource === 'depth' && !inst.auxElement) inst.auxElement = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.videoHeight || 9) / (el.videoWidth || 16))));
+                  inputs.push({ element: applyGrade(el), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
+                } else if (el instanceof HTMLImageElement) {
+                  for (const inst of forgeEffects) if (inst?.subjectMask) inst.maskElement = await segmentSubject(el, 512, Math.max(2, Math.round(512 * (el.naturalHeight || 9) / (el.naturalWidth || 16))));
+                  for (const inst of forgeEffects) if (inst?.samMask) inst.maskElement = await segmentSam(el, inst.samMask, 512, Math.max(2, Math.round(512 * (el.naturalHeight || 9) / (el.naturalWidth || 16))), inst.samMask.feather);
+                  for (const inst of forgeEffects) if (inst?.depthMask) { const d = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.naturalHeight || 9) / (el.naturalWidth || 16)))); inst.maskElement = d ? depthRangeCanvas(d, inst.depthMask.near, inst.depthMask.far, inst.depthMask.feather) : null; }
+                  for (const inst of forgeEffects) if (inst?.auxSource === 'depth' && !inst.auxElement) inst.auxElement = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.naturalHeight || 9) / (el.naturalWidth || 16))));
+                  inputs.push({ element: applyGrade(el), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
+                }
+              }
+            } else if (clip.type === 'color' && clip.fillColor) {
+              inputs.push({ element: colorEl(clip.fillColor), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+            } else if (clip.type === 'text' && clip.text) {
+              inputs.push({ element: getTextCanvas(clip.text, clip.fillColor), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+            } else if (clip.type === 'title' && (clip as any).tGraphic && findLowerThird((clip as any).tGraphic.specId)) {
+              const tc = clip as any;
+              const spec = findLowerThird(tc.tGraphic.specId)!;
+              const fusion = spec.shaderFusion;
+              const fusionSource = fusion ? materialShaderSource(fusion.shaderId) : undefined;
+              if (fusion && fusionSource) {
+                const tex = shaderRend.render(`${layer.id}:fusion`, fusionSource, width, height, { time: layer.time ?? 0, audio: audioTex, params: fusion.params || [] });
+                inputs.push({ texture: tex, opacity: opacity * fusion.opacity, blendMode: fusion.blend, transform: layer.transform, homography: (layer as any).homography });
+              }
+              inputs.push({ element: getLowerThirdCanvas({ spec, ref: tc.tGraphic, title: tc.rawText ?? clip.text ?? '', subtitle: clip.subtitle, tag: tc.tag, t: layer.time ?? 0, duration: tc.tDur ?? Infinity, origin: tc.tx != null && tc.ty != null ? { x: tc.tx, y: tc.ty } : undefined, width, height }), opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography });
+            } else if (clip.type === 'title' && (clip as any).cGraphic) {
+              const tc = clip as any;
+              const g = findCgGraphic(tc.cGraphic);
+              if (g) {
+                if (!cgPrepared.has(g.id)) { cgPrepared.add(g.id); await ensureCgFonts(g); await preloadCgImages(g, tc.cGraphic); }
+                let cnv = motionCanvases.get(layer.id);
+                if (!cnv) { cnv = document.createElement('canvas'); motionCanvases.set(layer.id, cnv); }
+                if (cnv.width !== width || cnv.height !== height) { cnv.width = width; cnv.height = height; }
+                const cctx = cnv.getContext('2d');
+                if (cctx) { cctx.clearRect(0, 0, width, height); drawCgGraphic(cctx, g, layer.time ?? 0, tc.tDur ?? Infinity, width, height, tc.cGraphic, { now: Date.now(), tracking: false }); inputs.push({ element: cnv, opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography }); }
+              }
+            } else if (clip.type === 'title' && (clip as any).mGraphic) {
+              const tc = clip as any;
+              await ensureMotionTemplateFonts(tc.mGraphic);
+              let cnv = motionCanvases.get(layer.id);
+              if (!cnv) { cnv = document.createElement('canvas'); motionCanvases.set(layer.id, cnv); }
+              if (cnv.width !== width || cnv.height !== height) { cnv.width = width; cnv.height = height; }
+              const mctx = cnv.getContext('2d');
+              if (mctx) { mctx.clearRect(0, 0, width, height); renderMotionClipFrame(mctx, tc.mGraphic, layer.time ?? 0, tc.tDur ?? 5, width, height); inputs.push({ element: cnv, opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography }); }
+            } else if (clip.type === 'title' && (clip as any).bGraphic) {
+              const tc = clip as any;
+              const texts = { title: tc.rawText ?? clip.text ?? '', subtitle: clip.subtitle };
+              await ensureBroadcastGraphic(tc.bGraphic, texts);
+              const cnv = getBroadcastGraphicCanvas({ ref: tc.bGraphic, title: texts.title, subtitle: texts.subtitle, t: layer.time ?? 0, duration: tc.tDur ?? Infinity, width, height });
+              if (cnv) inputs.push({ element: cnv, opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography });
+            } else if (clip.type === 'title' && clip.text) {
+              const tc = clip as any;
+              inputs.push({ element: getTitleCanvas(clip.text, clip.subtitle, clip.titleStyle, clip.fillColor, { font: tc.tFont, color: tc.tColor, subColor: tc.tSubColor, size: tc.tSize, x: tc.tx, y: tc.ty }, { anim: tc.tAnim, t: layer.time ?? 0, duration: tc.tDur }), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+            } else if (clip.type === 'shader' && clip.shaderSrc) {
+              const tex = shaderRend.render(layer.id, clip.shaderSrc, width, height, { time: lt, audio: audioTex, params: clip.params || [] });
+              inputs.push({ texture: tex, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+            } else if (clip.type === 'nodegraph' && clip.graph) {
+              const tex = graphRend.evaluate(clip.graph, width, height, { time: lt, audio: audioTex, colors: palette });
+              if (tex) inputs.push({ texture: tex, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+            } else if (clip.type === 'milkdrop') {
+              const preset = clip.milkdropName ?? clip.milkdropIdx ?? 0;
+              const d = await getMilkdrop(layer.id, preset);
+              if (d) {
+                d.renderFrame(aud ? aud.wave : null);
+                inputs.push({ element: d.canvas, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
+              }
+            }
+            for (let added = inputStart; added < inputs.length; added++) {
+              (inputs[added] as any).precomposeGroup = (layer as any).precomposeGroup;
+              if ((layer as any).forgeTransition) (inputs[added] as any).transition = (layer as any).forgeTransition;
+            }
           }
-          const eff = getEffect(instance.effectId);
-          if (eff?.auxInput?.kind === 'mesh') {
-            // A mesh warp takes a generated displacement map, not an asset. Neutral when the clip
-            // has no track — never the renderer's source-frame fallback, which a warp shader would
-            // read as a displacement field and tear the picture apart.
-            return { ...instance, auxElement: meshAuxElement(instance.meshTrack, Math.round(lt * fps)) };
+
+          // Collapse every marked compound scene to one same-context texture before
+          // it enters the two-input transition renderer.
+          const finalInputs: LayerInput[] = [];
+          for (let inputIndex = 0; inputIndex < inputs.length; inputIndex++) {
+            const input = inputs[inputIndex];
+            if (!input.precomposeGroup) { finalInputs.push(input); continue; }
+            const children: LayerInput[] = [];
+            const groupId = input.precomposeGroup; let transition = input.transition;
+            while (inputIndex < inputs.length && inputs[inputIndex].precomposeGroup === groupId) {
+              const child = { ...inputs[inputIndex], transition: null, precomposeGroup: undefined };
+              transition ||= inputs[inputIndex].transition; children.push(child); inputIndex++;
+            }
+            inputIndex--;
+            finalInputs.push({ precompose: children, opacity: 1, blendMode: 'normal', transition });
           }
-          if (eff?.auxInput?.kind === 'text') {
-            // Text effects take a rasterised string, not an asset. Blank when empty — never the
-            // renderer's source-frame fallback, which would read as full glyph coverage.
-            return { ...instance, auxElement: textAux.resolve(instance.id, instance.textOverlay, { localT: lt, fps }, width, height) };
-          }
-          if (!instance.auxUrl) return instance;
-          const auxElement = await getMedia(instance.auxUrl, instance.auxMediaType === 'video' ? 'video' : 'image');
-          if (auxElement instanceof HTMLVideoElement) {
-            const dur = auxElement.duration || 0; const seek = dur > 0 ? lt % dur : lt;
-            if (fast) { try { auxElement.currentTime = seek; } catch { /* */ } } else await seekVideo(auxElement, seek);
-          }
-          return { ...instance, auxElement };
-        }));
-        const opacity = Math.max(0, Math.min(1, (layer.opacity ?? 1) * (clip.opacity ?? 1)));
-        if (clip.type === 'generator' && clip.sceneMode && hasGenerator(clip.sceneMode)) {
-          const tex = gen.render(layer.id, clip.sceneMode, width, height, { time: lt, audio: audioTex, colors: palette, params: clip.params || [], clock: t });   // beat tracking on media time
-          inputs.push({ texture: tex, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
-        } else if ((clip as any).type === 'show' && (clip as any).show) {
-          // A Themed Show segment (Photos → Lantern Garden / Classic): the show's own three.js
-          // runtime renders the exact frame at show time lt, uploaded like an image so Forge
-          // effects, grade and transitions apply on top — same frame the monitor shows.
-          const canvas = await renderShowFrame((clip as any).show, width, height, lt);
-          if (canvas) inputs.push({ element: canvas, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
-        } else if (clip.type === 'model3d' && (clip.model3dUrl || (clip as any).model3d?.url)) {
-          // A loaded mesh rendered by three.js to a canvas the compositor uploads like an image —
-          // so Forge effects, grade and masks apply on top, and the model's own animation is driven
-          // to clip-local time (lt), which is why the export matches the monitor.
-          const canvas = await renderModel3d(clip.model3dUrl || (clip as any).model3d.url, (clip as any).model3d || {}, width, height, lt);
-          if (canvas) inputs.push({ element: canvas, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
-        } else if ((clip.type === 'flux' && (clip.flux?.scene || clip.fluxScene))||(clip.type==='generator'&&MODE_TO_FLUX_SCENE[clip.sceneMode||''])) {
-          // A Flux real-3D audio-reactive generator (Trapcode Form / Mir) rendered by three.js to a
-          // canvas the compositor uploads like an image — Forge effects, grade and masks apply on top,
-          // and the scene is driven to clip-local time (lt) + the exact per-frame spectrum, so the
-          // export matches the monitor.
-          const spec = { ...(clip.flux || {}), scene: (clip.type==='generator'?MODE_TO_FLUX_SCENE[clip.sceneMode!]:clip.flux?.scene || clip.fluxScene) as any };
-          let music=fluxMusicSamplers.get(layer.id);
-          if(!music){music=new FluxMusicSampler();fluxMusicSamplers.set(layer.id,music);}
-          const fluxAudio=aud?music.sample(aud.freq,t,audioBuffer?.sampleRate||offAudio?.sampleRate||48000):SILENT_AUDIO;
-          const canvas = await renderFlux(spec, width, height, lt, fluxAudio);
-          if (canvas) inputs.push({ element: canvas, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
-        } else if (clip.type === 'media' && clip.mediaUrl) {
-          const el = await getMedia(clip.mediaUrl, clip.mediaType ?? 'video');
-          // Per-clip GRADE (Fabula color page): bake the clip's grade into the frame via a cached
-          // 2D canvas with ctx.filter before compositing — export now matches the graded monitor.
-          const grade = (layer as any).grade as { bri: number; con: number; sat: number; hue: number; warm: number; blur: number } | undefined;
-          const applyGrade = (src: HTMLVideoElement | HTMLImageElement): HTMLCanvasElement | HTMLVideoElement | HTMLImageElement => {
-            if (!grade) return src;
-            const sw = (src as HTMLVideoElement).videoWidth || (src as HTMLImageElement).naturalWidth || width;
-            const sh = (src as HTMLVideoElement).videoHeight || (src as HTMLImageElement).naturalHeight || height;
-            // FULL FIDELITY: bake at the source's native resolution (4K-safe cap) — the old
-            // 1920px cap downscaled 4K sources before compositing and visibly softened exports.
-            const gw = Math.min(sw, 4096), gh = Math.round(gw * (sh / Math.max(1, sw)));
-            let gc = gradeCanvases.get(layer.id);
-            if (!gc || gc.width !== gw || gc.height !== gh) { gc = document.createElement('canvas'); gc.width = gw; gc.height = gh; gradeCanvases.set(layer.id, gc); }
-            const g = gc.getContext('2d')!;
-            g.imageSmoothingEnabled = true; (g as any).imageSmoothingQuality = 'high';
-            g.clearRect(0, 0, gw, gh); // reused canvas — clear so a transparent (alpha) source doesn't ghost the prior frame
-            g.filter = `blur(${grade.blur || 0}px) brightness(${grade.bri}) contrast(${grade.con}) saturate(${grade.sat})${grade.warm ? ` sepia(${Math.min(1, grade.warm)})` : ''}${grade.hue ? ` hue-rotate(${grade.hue}deg)` : ''}`;
-            g.drawImage(src, 0, 0, gw, gh);
-            g.filter = 'none';
-            return gc;
-          };
-          if (el instanceof HTMLVideoElement) {
-            const dur = el.duration || 0;
-            let st = lt;
-            if (dur > 0) st = st % dur; // loop the source within the clip
-            if (fast) { try { el.currentTime = st; } catch { /* */ } } // no wait — nearest ready frame
-            else await seekVideo(el, st);
-            // ML subject mattes are computed from the SEEKED frame so the export is exact.
-            for (const inst of forgeEffects) if (inst?.subjectMask) inst.maskElement = await segmentSubject(el, 512, Math.max(2, Math.round(512 * (el.videoHeight || 9) / (el.videoWidth || 16))));
-            for (const inst of forgeEffects) if (inst?.samMask) inst.maskElement = await segmentSam(el, inst.samMask, 512, Math.max(2, Math.round(512 * (el.videoHeight || 9) / (el.videoWidth || 16))), inst.samMask.feather);
-            for (const inst of forgeEffects) if (inst?.depthMask) { const d = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.videoHeight || 9) / (el.videoWidth || 16)))); inst.maskElement = d ? depthRangeCanvas(d, inst.depthMask.near, inst.depthMask.far, inst.depthMask.feather) : null; }
-            for (const inst of forgeEffects) if (inst?.auxSource === 'depth' && !inst.auxElement) inst.auxElement = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.videoHeight || 9) / (el.videoWidth || 16))));
-            inputs.push({ element: applyGrade(el), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
-          } else if (el instanceof HTMLImageElement) {
-            for (const inst of forgeEffects) if (inst?.subjectMask) inst.maskElement = await segmentSubject(el, 512, Math.max(2, Math.round(512 * (el.naturalHeight || 9) / (el.naturalWidth || 16))));
-            for (const inst of forgeEffects) if (inst?.samMask) inst.maskElement = await segmentSam(el, inst.samMask, 512, Math.max(2, Math.round(512 * (el.naturalHeight || 9) / (el.naturalWidth || 16))), inst.samMask.feather);
-            for (const inst of forgeEffects) if (inst?.depthMask) { const d = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.naturalHeight || 9) / (el.naturalWidth || 16)))); inst.maskElement = d ? depthRangeCanvas(d, inst.depthMask.near, inst.depthMask.far, inst.depthMask.feather) : null; }
-            for (const inst of forgeEffects) if (inst?.auxSource === 'depth' && !inst.auxElement) inst.auxElement = await estimateDepth(el, 384, Math.max(2, Math.round(384 * (el.naturalHeight || 9) / (el.naturalWidth || 16))));
-            inputs.push({ element: applyGrade(el), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography, grade: (layer as any).glGrade, grades: (layer as any).glGrades, effects: forgeEffects, time: layer.time, wipe: (layer as any).wipe, transition: (layer as any).forgeTransition });
-          }
-        } else if (clip.type === 'color' && clip.fillColor) {
-          inputs.push({ element: colorEl(clip.fillColor), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
-        } else if (clip.type === 'text' && clip.text) {
-          inputs.push({ element: getTextCanvas(clip.text, clip.fillColor), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
-        } else if (clip.type === 'title' && (clip as any).tGraphic && findLowerThird((clip as any).tGraphic.specId)) {
-          // Motion lower third — same renderer as Fabula's monitor, keyed per frame while animating.
-          const tc = clip as any;
-          const spec = findLowerThird(tc.tGraphic.specId)!;
-          const fusion = spec.shaderFusion;
-          const fusionSource = fusion ? materialShaderSource(fusion.shaderId) : undefined;
-          if (fusion && fusionSource) {
-            const tex = shaderRend.render(`${layer.id}:fusion`, fusionSource, width, height, { time: layer.time ?? 0, audio: audioTex, params: fusion.params || [] });
-            inputs.push({ texture: tex, opacity: opacity * fusion.opacity, blendMode: fusion.blend, transform: layer.transform, homography: (layer as any).homography });
-          }
-          inputs.push({ element: getLowerThirdCanvas({ spec, ref: tc.tGraphic, title: tc.rawText ?? clip.text ?? '', subtitle: clip.subtitle, tag: tc.tag, t: layer.time ?? 0, duration: tc.tDur ?? Infinity, origin: tc.tx != null && tc.ty != null ? { x: tc.tx, y: tc.ty } : undefined, width, height }), opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography });
-        } else if (clip.type === 'title' && (clip as any).cGraphic) {
-          // Fabula CG graphic — the same evaluator + Canvas2D renderer as the monitor, the
-          // switcher and Stage; t = clip-local time, D = clip duration (handles retime the OUT).
-          const tc = clip as any;
-          const g = findCgGraphic(tc.cGraphic);
-          if (g) {
-            if (!cgPrepared.has(g.id)) { cgPrepared.add(g.id); await ensureCgFonts(g); await preloadCgImages(g, tc.cGraphic); }
-            let cnv = motionCanvases.get(layer.id);
-            if (!cnv) { cnv = document.createElement('canvas'); motionCanvases.set(layer.id, cnv); }
-            if (cnv.width !== width || cnv.height !== height) { cnv.width = width; cnv.height = height; }
-            const cctx = cnv.getContext('2d');
-            if (cctx) { cctx.clearRect(0, 0, width, height); drawCgGraphic(cctx, g, layer.time ?? 0, tc.tDur ?? Infinity, width, height, tc.cGraphic, { now: Date.now(), tracking: false }); inputs.push({ element: cnv, opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography }); }
-          }
-        } else if (clip.type === 'title' && (clip as any).mGraphic) {
-          // Ambo motion template (Tela MOTION_TEMPLATE spec) — same renderer as Fabula's
-          // monitor; the clip duration drives entrance/exit.
-          const tc = clip as any;
-          await ensureMotionTemplateFonts(tc.mGraphic);
-          let cnv = motionCanvases.get(layer.id);
-          if (!cnv) { cnv = document.createElement('canvas'); motionCanvases.set(layer.id, cnv); }
-          if (cnv.width !== width || cnv.height !== height) { cnv.width = width; cnv.height = height; }
-          const mctx = cnv.getContext('2d');
-          if (mctx) { mctx.clearRect(0, 0, width, height); renderMotionClipFrame(mctx, tc.mGraphic, layer.time ?? 0, tc.tDur ?? 5, width, height); inputs.push({ element: cnv, opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography }); }
-        } else if (clip.type === 'title' && (clip as any).bGraphic) {
-          // Broadcast template graphic — the identity's held still + a deterministic motion
-          // envelope, same renderer as Fabula's monitor. Rasterize the still once (with the
-          // pack's fonts embedded), then the frame is a cheap enveloped draw.
-          const tc = clip as any;
-          const texts = { title: tc.rawText ?? clip.text ?? '', subtitle: clip.subtitle };
-          await ensureBroadcastGraphic(tc.bGraphic, texts);
-          const cnv = getBroadcastGraphicCanvas({ ref: tc.bGraphic, title: texts.title, subtitle: texts.subtitle, t: layer.time ?? 0, duration: tc.tDur ?? Infinity, width, height });
-          if (cnv) inputs.push({ element: cnv, opacity, blendMode: 'normal', transform: layer.transform, homography: (layer as any).homography });
-        } else if (clip.type === 'title' && clip.text) {
-          const tc = clip as any; // Fabula titler overrides ride along on the clip
-          inputs.push({ element: getTitleCanvas(clip.text, clip.subtitle, clip.titleStyle, clip.fillColor, { font: tc.tFont, color: tc.tColor, subColor: tc.tSubColor, size: tc.tSize, x: tc.tx, y: tc.ty }, { anim: tc.tAnim, t: layer.time ?? 0, duration: tc.tDur }), opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
-        } else if (clip.type === 'shader' && clip.shaderSrc) {
-          const tex = shaderRend.render(layer.id, clip.shaderSrc, width, height, { time: lt, audio: audioTex, params: clip.params || [] });
-          inputs.push({ texture: tex, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
-        } else if (clip.type === 'nodegraph' && clip.graph) {
-          const tex = graphRend.evaluate(clip.graph, width, height, { time: lt, audio: audioTex, colors: palette });
-          if (tex) inputs.push({ texture: tex, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
-        } else if (clip.type === 'milkdrop') {
-          const preset = clip.milkdropName ?? clip.milkdropIdx ?? 0;
-          const d = await getMilkdrop(layer.id, preset);
-          if (d) {
-            d.renderFrame(aud ? aud.wave : null);   // inject stored waveform → deterministic
-            inputs.push({ element: d.canvas, opacity, blendMode: layer.blendMode, transform: layer.transform, homography: (layer as any).homography });
-          }
+          comp.render(finalInputs, grade, shake, cubeLut);
+        } finally {
+          for (const h of frameHandles) h.close();
         }
-        for (let added = inputStart; added < inputs.length; added++) {
-          (inputs[added] as any).precomposeGroup = (layer as any).precomposeGroup;
-          if ((layer as any).forgeTransition) (inputs[added] as any).transition = (layer as any).forgeTransition;
-        }
+        lastStaticKey = staticKey;
       }
 
-      // Collapse every marked compound scene to one same-context texture before
-      // it enters the two-input transition renderer.
-      const finalInputs: LayerInput[] = [];
-      for (let inputIndex = 0; inputIndex < inputs.length; inputIndex++) {
-        const input = inputs[inputIndex];
-        if (!input.precomposeGroup) { finalInputs.push(input); continue; }
-        const children: LayerInput[] = [];
-        const groupId = input.precomposeGroup; let transition = input.transition;
-        while (inputIndex < inputs.length && inputs[inputIndex].precomposeGroup === groupId) {
-          const child = { ...inputs[inputIndex], transition: null, precomposeGroup: undefined };
-          transition ||= inputs[inputIndex].transition; children.push(child); inputIndex++;
-        }
-        inputIndex--;
-        finalInputs.push({ precompose: children, opacity: 1, blendMode: 'normal', transition });
-      }
-      comp.render(finalInputs, grade, shake, cubeLut);
-      const timing = videoFrameTiming(i, fps);
+      const timing = frameToMicroseconds(localIdx, fps);
       const frame = new VideoFrame(canvas as any, timing);
-      videoEnc.encode(frame, { keyFrame: i % gopFrames === 0 });
+      videoEnc.encode(frame, { keyFrame: localIdx === 0 || (!gopOnlyMode && localIdx % gopFrames === 0) });
       frame.close();
 
       // Let the encoder pipeline run deep before waiting (more parallelism = faster).
       await drainEncoder(videoEnc, 24, aborted);
       if (sink && queued > 192 * 1024 * 1024) await pending;
       if (sinkErr) throw sinkErr;
-      // Yield to the browser only occasionally (keeps the tab alive without throttling
-      // the render to the event-loop tick) — generator/shader renders then run far
-      // faster than real time.
-      // Report at least twice a second: when decoding runs slowly (an unpainted / minimised window
-      // decodes seeks lazily) 24 frames can take a while, and a frozen 0% reads as a hang.
+
       const now = performance.now();
-      if (i % 24 === 0 || now - lastReport > 500) { lastReport = now; onProgress?.(i / total * 0.92, 'Rendering frames'); await yieldToBrowser(); }
+      if (!gopOnlyMode && (localIdx % 24 === 0 || now - lastReport > 500)) {
+        lastReport = now;
+        const elapsedSec = Math.max(0.05, (now - renderStartMs) / 1000);
+        const effFps = Math.round((localIdx + 1) / elapsedSec);
+        const rtMult = (effFps / Math.max(1, fps)).toFixed(1);
+        const tag = streamingDecodeFrames > 0 ? 'HyperRender HW Stream' : 'Rendering frames';
+        onProgress?.(localIdx / total * 0.92, `${tag} · ${effFps} fps (${rtMult}× realtime)`);
+        await yieldToBrowser();
+      }
     }
     await videoEnc.flush();
     if (encErr) throw encErr;
-    // Integrity note — but NEVER discard a completed encode over it. A hardware encoder can
-    // legitimately emit a frame or two off at flush; throwing away minutes of render for that
-    // (and failing the whole export) is far worse than delivering the finished file.
     if (encodedFrameCount !== total) console.warn(`[Pixels render] encoder emitted ${encodedFrameCount}/${total} frames — delivering anyway.`);
-    if (encodedFrameCount < 1) return null; // nothing encoded → genuinely failed
+    if (encodedFrameCount < 1) return null;
+
+    // GOP-only compilation mode: return compressed packet artifact for Speculative Cache / Parallel Splicer.
+    if (gopOnlyMode) {
+      const durUs = Math.round((total / fps) * 1_000_000);
+      const artifact: CompiledGopArtifact = {
+        recipeHash: opts.gopRecipeHash || `${frameStart}-${frameEnd}`,
+        codec,
+        width,
+        height,
+        frameCount: gopPackets.length,
+        durationUs: durUs,
+        description: gopDescription,
+        packets: gopPackets,
+        byteSize: gopPackets.reduce((n, p) => n + p.data.byteLength, gopDescription?.byteLength || 0),
+        createdAt: Date.now(),
+      };
+      onGopCompiled!({ artifact, skippedStaticFrames, streamingDecodeFrames });
+      return null;
+    }
 
     // ── Audio pass (AAC) ────────────────────────────────────────────────────
-    if (audioBuffer && typeof AudioEncoder !== 'undefined') {
+    if (audioBuffer && typeof AudioEncoder !== 'undefined' && muxer) {
       onProgress?.(0.94, 'Encoding audio');
       const chs = Math.min(2, audioBuffer.numberOfChannels);
       const sr = audioBuffer.sampleRate;
@@ -586,14 +723,14 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
       if (audioErr) console.warn('[Pixels render] audio encode failed — video-only output:', audioErr);
     }
 
-    muxer.finalize();
+    muxer!.finalize();
     if (sink) {
       await pending;
       if (sinkErr) throw sinkErr;
       onProgress?.(1, 'Done');
       return written > 1024 ? new Blob([], { type: 'video/mp4' }) : null;
     }
-    const buf = (muxer.target as ArrayBufferTarget).buffer;
+    const buf = (muxer!.target as ArrayBufferTarget).buffer;
     onProgress?.(1, 'Done');
     if (!buf || buf.byteLength < 1024) return null;
     return new Blob([buf], { type: 'video/mp4' });
@@ -602,6 +739,7 @@ export async function renderTimeline(opts: RenderOptions): Promise<Blob | null> 
     return null;
   } finally {
     try { videoEnc.state !== 'closed' && videoEnc.close(); } catch { /* */ }
+    if (ownsVideoPool && videoPool) { try { await videoPool.dispose(); } catch { /* */ } }
     gen.dispose(); shaderRend.dispose(); graphRend.dispose(); audioTex.dispose(); comp.dispose();
     mediaEls.forEach(el => { if (el instanceof HTMLVideoElement) { try { el.pause(); el.removeAttribute('src'); el.load(); } catch { /* */ } } });
     milkDrivers.forEach(d => { try { d?.dispose(); } catch { /* */ } });

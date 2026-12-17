@@ -30,6 +30,12 @@ import {
 import { resolveMediaSource } from './mediaSource';
 import { putBytes } from './mediaStore';
 import { FxChainHost } from './audioFx';
+import {
+  quantizeToSample,
+  readAcousticAudioClock,
+  secondsToFrame,
+  type AvSyncSnapshot,
+} from './hyperRender/avClock';
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -392,6 +398,15 @@ export function engineRunning(): boolean { return state.running; }
  *  freezing — the transport and video sync never see the stall (audio may rejoin late;
  *  a sustained stall demotes the engine entirely). Monotone by construction. */
 const clockGlide = { wall: 0, val: 0, raw: -1, changed: 0 };
+const presGlide = { val: 0, latencySec: 0, hwCorrelated: false };
+let avLatencyTrimSec = 0;
+
+/** Optional manual A/V sync offset (milliseconds, clamped ±250ms) for Bluetooth / HDMI monitors. */
+export function setAvLatencyTrimMs(ms: number): void {
+  avLatencyTrimSec = Number.isFinite(ms) ? clamp(ms / 1000, -0.25, 0.25) : 0;
+}
+export function getAvLatencyTrimMs(): number { return Math.round(avLatencyTrimSec * 1000); }
+
 export function engineClock(): number {
   const ctx = getAudioCtx();
   if (!ctx || !state.running) return state.t0;
@@ -407,6 +422,48 @@ export function engineClock(): number {
   }
   clockGlide.wall = now; clockGlide.val = Math.max(clockGlide.val, raw);
   return clockGlide.val;
+}
+
+/** Acoustic-latency-compensated presentation clock (seconds on timeline).
+ *  Subtracts DAC/WASAPI/CoreAudio output latency so displayed video frames lock
+ *  to the sound wave leaving the speakers within sub-frame accuracy. Monotone. */
+export function enginePresentationClock(): number {
+  const ctx = getAudioCtx();
+  if (!ctx || !state.running) return state.t0;
+  const sched = engineClock();
+  const reading = readAcousticAudioClock(ctx);
+  presGlide.latencySec = reading.outputLatencySec;
+  presGlide.hwCorrelated = reading.hardwareCorrelated;
+  const acoustic = Math.max(state.t0, sched - reading.outputLatencySec + avLatencyTrimSec);
+  presGlide.val = Math.max(presGlide.val, acoustic);
+  return presGlide.val;
+}
+
+/** Exact rational video frame index locked to the acoustic presentation clock. */
+export function engineFrameIndex(fps: number): number {
+  return secondsToFrame(enginePresentationClock(), fps);
+}
+
+/** Exact integer audio sample position at the acoustic presentation plane. */
+export function engineSamplePosition(): { sample: number; sampleRate: number } {
+  const sr = getAudioCtx()?.sampleRate || 48000;
+  const t = enginePresentationClock();
+  return { sample: Math.max(0, Math.round(t * sr)), sampleRate: sr };
+}
+
+/** Full A/V sync diagnostics snapshot for monitor overlays and telemetry. */
+export function engineAvSyncSnapshot(fps = 30): AvSyncSnapshot {
+  const scheduleTimeSec = engineClock();
+  const presentationTimeSec = enginePresentationClock();
+  const sr = getAudioCtx()?.sampleRate || 48000;
+  return {
+    scheduleTimeSec,
+    presentationTimeSec,
+    frameIndex: secondsToFrame(presentationTimeSec, fps),
+    sampleIndex: Math.max(0, Math.round(presentationTimeSec * sr)),
+    compensatedLatencyMs: Math.round(presGlide.latencySec * 10000) / 10,
+    hardwareCorrelated: presGlide.hwCorrelated,
+  };
 }
 
 function scheduleEntry(e: PlanEntry, buf: AudioBuffer, lateBy = 0) {
@@ -444,18 +501,19 @@ function scheduleEntry(e: PlanEntry, buf: AudioBuffer, lateBy = 0) {
   }
   src.connect(cg); head.connect(bus.input);
   // fades as sample-accurate ramps (matches the export's mixAudio envelope)
-  const at = state.ctxStart + e.when + lateBy;         // lateBy: late-join decode catches up
+  const sr = ctx.sampleRate || 48000;
+  const at = quantizeToSample(state.ctxStart + e.when + lateBy, sr); // sample-locked anchor
   const vol = Math.max(0, e.vol);
   const g = cg.gain;
   if (e.fadeIn > 0 || e.fadeInFrom < 1) {
     g.setValueAtTime(vol * e.fadeInFrom, at);
-    if (e.fadeIn > 0) g.linearRampToValueAtTime(vol, at + e.fadeIn);
+    if (e.fadeIn > 0) g.linearRampToValueAtTime(vol, quantizeToSample(at + e.fadeIn, sr));
   } else g.setValueAtTime(vol, at);
   if (e.fadeOut > 0 && e.dur > e.fadeOut) {
-    g.setValueAtTime(vol, at + e.dur - e.fadeOut);
-    g.linearRampToValueAtTime(0, at + e.dur);
+    g.setValueAtTime(vol, quantizeToSample(at + e.dur - e.fadeOut, sr));
+    g.linearRampToValueAtTime(0, quantizeToSample(at + e.dur, sr));
   }
-  const offset = Math.max(0, e.offset);
+  const offset = quantizeToSample(Math.max(0, e.offset), sr);
   const dur = Math.min(e.dur, buf.duration - offset);
   if (dur <= 0) { nodes.forEach((n) => n.disconnect()); return; }
   try {
@@ -499,10 +557,11 @@ export function startPlayback(opts: { clips: any[]; mediaPool: any[]; trackSetti
   }
   watchdog.lastWall = 0; watchdog.stallMs = 0;
   clockGlide.wall = 0; clockGlide.val = 0; clockGlide.raw = -1; clockGlide.changed = performance.now();
+  presGlide.val = Math.max(0, opts.t0); presGlide.latencySec = 0; presGlide.hwCorrelated = false;
   const session = ++state.session;
   state.running = true;
   state.t0 = Math.max(0, opts.t0);
-  state.ctxStart = ctx.currentTime + 0.03;             // minimal tight scheduling headroom
+  state.ctxStart = quantizeToSample(ctx.currentTime + 0.03, ctx.sampleRate || 48000); // sample-locked anchor
   state.trackSettings = opts.trackSettings || {};
   state.sources = [];
   lastSync = 0;                                        // force immediate video sync on frame 0
@@ -617,7 +676,7 @@ export function syncLiveVideos(clock: number, rate: number) {
       watchdog.lastWall = now; watchdog.lastCtx = ctx.currentTime;
     }
   }
-  if (now - lastSync < 160) return;
+  if (now - lastSync < 48) return;
   lastSync = now;
   for (const [, v] of liveVideos) {
     const el = v.el;
@@ -633,25 +692,25 @@ export function syncLiveVideos(clock: number, rate: number) {
       continue;
     }
     if (rate <= 0) {                                    // reverse shuttle: step-seek backward
-      try { el.pause(); if (Math.abs(el.currentTime - expected) > 0.12) el.currentTime = Math.max(0, expected); } catch { /* */ }
+      try { el.pause(); if (Math.abs(el.currentTime - expected) > 0.05) el.currentTime = Math.max(0, expected); } catch { /* */ }
       continue;
     }
     if (el.paused) { el.play().catch(() => { /* retried next pass */ }); }
     const drift = el.currentTime - expected;            // + = video ahead of timeline
     try {
       const ad = Math.abs(drift);
-      if (ad > 0.5 && now - (v.lastHard || 0) > 1200) {
+      if (ad > 0.35 && now - (v.lastHard || 0) > 900) {
         // Real divergence (post-buffer stall, clip entry, tab throttle): one hard re-anchor, rate-limited
         // so a slow-to-seek source can never thrash the decoder with back-to-back seeks.
         v.lastHard = now;
-        el.currentTime = expected + 0.04;
+        el.currentTime = expected + 0.02;
         el.playbackRate = rate;
-      } else if (ad < 0.04) {
-        if (el.playbackRate !== rate) el.playbackRate = rate;   // in sync — deadband, no jitter
+      } else if (ad < 0.014) {
+        if (el.playbackRate !== rate) el.playbackRate = rate;   // sub-frame sync — deadband, no jitter
       } else {
         // Proportional rate slaving: invisible, never flushes the decoder's GOP pipeline.
-        const targetRate = clamp(rate * (1 - drift * 0.5), rate * 0.85, rate * 1.15);
-        if (Math.abs(el.playbackRate - targetRate) > 0.01) el.playbackRate = targetRate;
+        const targetRate = clamp(rate * (1 - drift * 0.75), rate * 0.85, rate * 1.15);
+        if (Math.abs(el.playbackRate - targetRate) > 0.005) el.playbackRate = targetRate;
       }
     } catch { /* rate/seek unsupported mid-load — next pass */ }
   }

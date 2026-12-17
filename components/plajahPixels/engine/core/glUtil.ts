@@ -140,15 +140,15 @@ export function makeSourceTexture(gl: GL): WebGLTexture {
   return tex;
 }
 
-/** Upload an image/video/canvas element into a texture. Returns false if the
+/** Upload an image/video/canvas/VideoFrame element into a texture. Returns false if the
  *  element isn't ready (zero-sized video frame) so the caller can skip it. */
 export function uploadElement(
   gl: GL,
   tex: WebGLTexture,
-  el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | ImageBitmap,
+  el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | ImageBitmap | VideoFrame,
 ): boolean {
-  const w = (el as any).videoWidth ?? (el as any).naturalWidth ?? (el as any).width ?? 0;
-  const h = (el as any).videoHeight ?? (el as any).naturalHeight ?? (el as any).height ?? 0;
+  const w = (el as any).displayWidth ?? (el as any).codedWidth ?? (el as any).videoWidth ?? (el as any).naturalWidth ?? (el as any).width ?? 0;
+  const h = (el as any).displayHeight ?? (el as any).codedHeight ?? (el as any).videoHeight ?? (el as any).naturalHeight ?? (el as any).height ?? 0;
   if (!w || !h) return false;
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);

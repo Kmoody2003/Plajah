@@ -382,8 +382,8 @@ export function isGradeIdentity(g?: InputGrade | any | null): boolean {
 export interface LayerInput {
   /** A texture already in our GL context (ported generator) … */
   texture?: WebGLTexture;
-  /** … or a DOM element to upload this frame (wrap-first bridge). */
-  element?: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
+  /** … or a DOM element / hardware VideoFrame to upload this frame (wrap-first bridge). */
+  element?: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | ImageBitmap | VideoFrame;
   opacity: number;
   blendMode: string;
   /** Per-layer transform: translate (UV fraction), scale, rotation (radians). */
@@ -402,9 +402,9 @@ export interface LayerInput {
     id: string; effectId: string; enabled?: boolean; mix?: number;
     params: Record<string, number>;
     auxTexture?: WebGLTexture;
-    auxElement?: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
+    auxElement?: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | ImageBitmap | VideoFrame;
     /** PixelChooser mask (R channel = where the effect applies), rasterised by forgeBindings. */
-    maskElement?: HTMLCanvasElement | null;
+    maskElement?: HTMLCanvasElement | OffscreenCanvas | ImageBitmap | VideoFrame | null;
     maskInvert?: boolean;
     /** Beat Reactor: param key → audio binding, resolved here against the frame's audio. */
     audio?: Record<string, AudioBinding>;

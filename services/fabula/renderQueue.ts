@@ -15,6 +15,7 @@ import { buildFfmpegArgs } from '../crossover/engine';
 import { rangeClips } from './rangeClips';
 import { buildMpeg2Args } from './mpeg2';
 import { planDelivery, spansFor, type DeliverPlan, type DeliverRange, type DeliverSettings, type TimelineFormat } from './deliver';
+import { canDirectSinglePassEncode } from './hyperRender/codecSelect';
 
 export type JobStatus = 'queued' | 'rendering' | 'encoding' | 'done' | 'error' | 'canceled';
 
@@ -119,8 +120,29 @@ async function runJob(job: RenderJob) {
   abort = new AbortController();
   const signal = abort.signal;
   const { plan } = job;
-  const renderShare = plan.transcode ? 0.6 : 1;
-  patch(job.id, { status: 'rendering', pct: 0, stage: 'Rendering', startedAt: performance.now(), error: undefined });
+  // Single-pass hardware direct-encode bypass: if the recipe targets MP4 HEVC/AV1 + AAC and the
+  // local GPU WebCodecs encoder supports it directly, skip the slow two-generation H.264 → FFmpeg pass!
+  let directCodec: 'h264' | 'h265' | 'av1' | 'vp9' = 'h264';
+  let skipTranscode = !plan.transcode;
+  if (plan.transcode?.type === 'recipe' && plan.transcode.kind === 'video') {
+    const r = plan.transcode.recipe;
+    if (r.containerId === 'mp4' && r.audioCodecId === 'aac' && (r.videoCodecId === 'h265' || r.videoCodecId === 'av1')) {
+      const supported = await canDirectSinglePassEncode(
+        r.videoCodecId,
+        r.containerId,
+        plan.render.w,
+        plan.render.h,
+        plan.render.fps,
+        plan.render.bitrate,
+      );
+      if (supported) {
+        directCodec = supported.codecId;
+        skipTranscode = true;
+      }
+    }
+  }
+  const renderShare = skipTranscode ? 1 : 0.6;
+  patch(job.id, { status: 'rendering', pct: 0, stage: skipTranscode && directCodec !== 'h264' ? `HyperRender Direct ${directCodec.toUpperCase()}` : 'Rendering', startedAt: performance.now(), error: undefined });
   try {
     // The caption track going into the MPEG-2 as CLOSED captions is left out of the picture
     // (subtitle clips otherwise burn in), so viewers don't see the words twice.
@@ -129,14 +151,14 @@ async function runJob(job: RenderJob) {
     const master = await renderFabulaToBlob({
       clips: renderClips, mediaPool: job.snap.mediaPool, format: { w: plan.render.w, h: plan.render.h, fps: plan.render.fps },
       palette: job.snap.palette, title: job.fileName, trackSettings: job.snap.trackSettings, cubeLut: job.snap.cubeLut,
-      bitrate: plan.render.bitrate, quality: plan.render.quality, exactFps: true,
+      bitrate: plan.render.bitrate, quality: plan.render.quality, exactFps: true, videoCodec: directCodec,
       onProgress: (p, stage) => { const pct = p * renderShare; patch(job.id, { pct, stage: stage || 'Rendering', etaSec: eta(job, pct) }); },
       signal,
     });
     if (signal.aborted) throw new DOMException('Canceled', 'AbortError');
     if (!master) throw new Error('The renderer produced nothing (empty timeline or cancelled).');
     let result: RenderJob['result'];
-    if (!plan.transcode) {
+    if (skipTranscode || !plan.transcode) {
       result = { blob: master, url: URL.createObjectURL(master), name: job.fileName, sizeBytes: master.size };
     } else {
       patch(job.id, { status: 'encoding', stage: 'Encoding' });

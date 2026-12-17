@@ -1,8 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import { IndexedVideo } from '../../services/mediaEngine/indexedVideo';
-import { engineClock, engineRunning } from '../../services/fabula/playbackEngine';
+import { enginePresentationClock, engineRunning } from '../../services/fabula/playbackEngine';
+import { frameToSeconds, secondsToFrame } from '../../services/fabula/hyperRender/avClock';
 
-/** SDR compatibility surface feeding the existing Pixels effects/compositor. */
+/** Frame- & sample-accurate SDR surface feeding the Pixels effects/compositor & live monitor.
+ *  Locks requested video frame indices to the audio-output-latency-compensated rational clock. */
 export default function IndexedVideoCanvas({ url, sourceRef, playing, active, time, offset, clipStart, fps, onReady, onError, hidden }: {
   url: string; sourceRef: React.MutableRefObject<HTMLCanvasElement | null>; playing: boolean; active: boolean;
   time: number; offset: number; clipStart: number; fps: number; onReady: () => void; onError: (e: Error) => void; hidden: boolean;
@@ -19,10 +21,10 @@ export default function IndexedVideoCanvas({ url, sourceRef, playing, active, ti
         if(!alive)return;
         decoder=new IndexedVideo(source,(frame,requested)=>{
           const canvas=sourceRef.current; if(!canvas||!alive)return;
-          const scale=Math.min(1,1920/frame.displayWidth);
+          const scale=Math.min(1,1920/Math.max(1,frame.displayWidth));
           const w=Math.max(1,Math.round(frame.displayWidth*scale)),h=Math.max(1,Math.round(frame.displayHeight*scale));
           if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-          const ctx=canvas.getContext('2d',{alpha:false,colorSpace:'srgb'});
+          const ctx=canvas.getContext('2d',{alpha:false,colorSpace:'srgb',desynchronized:false});
           if(!ctx)throw new Error('Indexed preview canvas unavailable');
           ctx.drawImage(frame,0,0,w,h);
           canvas.dataset.frameReady='1';
@@ -32,10 +34,16 @@ export default function IndexedVideoCanvas({ url, sourceRef, playing, active, ti
         const tick=()=>{
           if(!alive)return;
           const s=latest.current;
-          const timeline=s.active&&s.playing&&engineRunning()?engineClock():s.time;
+          const rate=Math.max(1,s.fps||30);
+          // Lock live playback to the acoustic presentation clock (audio output latency compensated).
+          const timeline=s.active&&s.playing&&engineRunning()?enginePresentationClock():s.time;
           const t=Math.max(0,(s.active?timeline-s.clipStart:0)+s.offset);
-          const frame=Math.floor(t*Math.max(1,s.fps));
-          if(frame!==last||wasPlaying!==s.playing){decoder?.request(t,!s.playing||wasPlaying!==s.playing||frame<last||Math.abs(frame-last)>s.fps);last=frame;}
+          const frame=secondsToFrame(t,rate);
+          if(frame!==last||wasPlaying!==s.playing){
+            const exactTime=frameToSeconds(frame,rate);
+            decoder?.request(exactTime,!s.playing||wasPlaying!==s.playing||frame<last||Math.abs(frame-last)>Math.ceil(rate));
+            last=frame;
+          }
           wasPlaying=s.playing;raf=requestAnimationFrame(tick);
         };tick();
       } catch(e){if(alive)latest.current.onError(e instanceof Error?e:new Error(String(e)));}
