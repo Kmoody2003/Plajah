@@ -119,6 +119,67 @@ export function fitSeatTargets(
 
 const UPPER_BODY_PREFIX = /^(spine|chest|upperChest|neck|head|leftShoulder|rightShoulder|leftUpperArm|rightUpperArm|leftLowerArm|rightLowerArm|leftHand|rightHand|leftThumb|rightThumb|leftIndex|rightIndex|leftMiddle|rightMiddle|leftRing|rightRing|leftLittle|rightLittle)/;
 
+/**
+ * Evaluate a C1-smooth periodic Catmull-Rom spline over normalized gait phase `u ∈ [0, 1)`.
+ * Keyframes are sorted `[u, value]` pairs with `keys[0][0] === 0` and `keys[last][0] === 1` (`val[0] === val[last]`).
+ */
+function sampleCyclicCurve(uIn: number, keys: ReadonlyArray<readonly [number, number]>): number {
+  const u = ((uIn % 1) + 1) % 1;
+  const n = keys.length - 1; // periodic segment count
+  let seg = 0;
+  for (let i = 0; i < n; i++) {
+    if (u >= keys[i][0] && u <= keys[i + 1][0]) { seg = i; break; }
+  }
+  const u0 = keys[seg][0], u1 = keys[seg + 1][0];
+  const dt = Math.max(1e-5, u1 - u0);
+  const t = (u - u0) / dt;
+  const iPrev = (seg - 1 + n) % n;
+  const iNext = (seg + 2) % n;
+  const vPrev = keys[iPrev][1], v0 = keys[seg][1], v1 = keys[seg + 1][1], vNext = keys[iNext][1];
+  // Periodic segment durations for non-uniform tangent continuity
+  const dtPrev = seg === 0 ? (1 - keys[n - 1][0]) : (u0 - keys[iPrev][0]);
+  const dtNext = seg + 1 === n ? keys[1][0] : (keys[seg + 2][0] - u1);
+  const m0 = ((v1 - v0) / dt + (v0 - vPrev) / Math.max(1e-5, dtPrev)) * 0.5 * dt;
+  const m1 = ((vNext - v1) / Math.max(1e-5, dtNext) + (v1 - v0) / dt) * 0.5 * dt;
+  const t2 = t * t, t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * v0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * v1 + (t3 - t2) * m1;
+}
+
+// Clinical Perry/Winter adult gait kinematics (radians, u = 0 heel-strike -> 0.50 terminal stance -> 0.73 mid-swing -> 1.0 next strike)
+const WALK_HIP: ReadonlyArray<readonly [number, number]> = [
+  [0.00, 0.40], [0.12, 0.31], [0.30, 0.02], [0.50, -0.22], [0.62, -0.14], [0.76, 0.25], [0.90, 0.44], [1.00, 0.40],
+];
+const WALK_KNEE: ReadonlyArray<readonly [number, number]> = [
+  [0.00, 0.08], [0.14, 0.27], [0.34, 0.07], [0.48, 0.16], [0.60, 0.62], [0.73, 1.05], [0.88, 0.34], [1.00, 0.08],
+];
+const WALK_ANKLE: ReadonlyArray<readonly [number, number]> = [
+  [0.00, -0.09], [0.09, 0.09], [0.38, -0.16], [0.56, 0.26], [0.66, 0.12], [0.80, -0.08], [1.00, -0.09],
+];
+const WALK_TOES: ReadonlyArray<readonly [number, number]> = [
+  [0.00, 0.00], [0.28, 0.00], [0.40, -0.16], [0.52, -0.38], [0.60, -0.44], [0.70, -0.04], [1.00, 0.00],
+];
+const WALK_ARM: ReadonlyArray<readonly [number, number]> = [
+  // Opposite to same-side leg: u=0 (same-side heel strike) -> arm back (-0.23); u=0.50 -> arm forward (+0.34)
+  [0.00, -0.23], [0.14, -0.18], [0.32, 0.06], [0.50, 0.34], [0.66, 0.24], [0.84, -0.06], [1.00, -0.23],
+];
+
+// Athletic human running kinematics (35% stance + double-float flight phase + high knee drive & compact elbow pump)
+const RUN_HIP: ReadonlyArray<readonly [number, number]> = [
+  [0.00, 0.50], [0.14, 0.32], [0.32, -0.26], [0.46, -0.32], [0.66, 0.18], [0.84, 0.72], [0.94, 0.62], [1.00, 0.50],
+];
+const RUN_KNEE: ReadonlyArray<readonly [number, number]> = [
+  [0.00, 0.24], [0.14, 0.64], [0.32, 0.24], [0.46, 0.72], [0.66, 1.68], [0.84, 0.70], [1.00, 0.24],
+];
+const RUN_ANKLE: ReadonlyArray<readonly [number, number]> = [
+  [0.00, -0.06], [0.14, -0.24], [0.36, 0.36], [0.52, 0.18], [0.78, -0.14], [1.00, -0.06],
+];
+const RUN_TOES: ReadonlyArray<readonly [number, number]> = [
+  [0.00, 0.00], [0.22, -0.10], [0.36, -0.52], [0.50, -0.06], [1.00, 0.00],
+];
+const RUN_ARM: ReadonlyArray<readonly [number, number]> = [
+  [0.00, -0.46], [0.16, -0.34], [0.34, 0.14], [0.50, 0.58], [0.68, 0.40], [0.84, -0.12], [1.00, -0.46],
+];
+
 export class ContractPoser {
   readonly bones = new Map<string, THREE.Bone>();
   private rest = new Map<THREE.Bone, THREE.Quaternion>();
@@ -403,17 +464,19 @@ export class ContractPoser {
     this.turn('rightFoot', Z, stance);
     this.turn('rightFoot', X, -0.024 - weightL * 0.75);
 
-    // Natural relaxed arms with body-type clearance, gentle breathing micro-drift & relaxed wrists/hands
-    const armBreath = breath * 0.55;
-    const armHang = Math.max(0.90, 1.20 - this.posture.armAbduct - armBreath);
+    // Natural relaxed arms hanging comfortably by the hips (1.34 rad avoids stiff A-pose flare while clearing fuller builds)
+    const armBreath = breath * 0.45;
+    const armHang = Math.max(0.96, 1.34 - this.posture.armAbduct - armBreath);
     this.turn('leftUpperArm', Z, -armHang);
     this.turn('rightUpperArm', Z, armHang);
-    this.turn('leftUpperArm', X, 0.045 - this.posture.armForward + Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
-    this.turn('rightUpperArm', X, 0.045 - this.posture.armForward - Math.sin(t * 0.42 + 0.5) * 0.016 * energy);
-    this.turn('leftLowerArm', X, -(0.16 + Math.max(0, breath * 0.8)));
-    this.turn('rightLowerArm', X, -(0.16 + Math.max(0, breath * 0.8)));
-    this.turn('leftHand', Z, 0.06);
-    this.turn('rightHand', Z, -0.06);
+    this.turn('leftUpperArm', X, 0.035 - this.posture.armForward + Math.sin(t * 0.42 + 0.5) * 0.014 * energy);
+    this.turn('rightUpperArm', X, 0.035 - this.posture.armForward - Math.sin(t * 0.42 + 0.5) * 0.014 * energy);
+    this.turn('leftUpperArm', Y, -0.06);
+    this.turn('rightUpperArm', Y, 0.06);
+    this.turn('leftLowerArm', X, -(0.18 + Math.max(0, breath * 0.7)));
+    this.turn('rightLowerArm', X, -(0.18 + Math.max(0, breath * 0.7)));
+    this.turn('leftHand', Z, 0.08);
+    this.turn('rightHand', Z, -0.08);
     this.relaxHands(handCurl);
 
     // Subtle neck & head poise micro-drift so the head feels alive even before FaceDriver adds gaze
@@ -428,89 +491,107 @@ export class ContractPoser {
   }
 
   /**
-   * MetaHuman biomechanical locomotion (`walk` / `run` / `jump`):
-   *   • Pelvic list (stance hip drop) + pelvic yaw + opposing thoracic counter-rotation
-   *   • Heel-strike → mid-stance → plantarflexed toe-off foot & toe roll
-   *   • Clavicle-coupled arm swing with natural 0.38 rad elbow pendulum lag & relaxed finger cascade
-   *   • Subtle head/neck gaze stabilization so the face stays smoothly cinematic in motion
+   * Clinical biomechanical human locomotion (`walk` / `run` / `jump`):
+   *   • True asymmetric Perry/Winter hip, double-peak knee (loading absorption + mid-swing clearance),
+   *     ankle rocker (heel-strike → foot-flat → tibial roll → push-off), and toe-break curves
+   *   • Correct-sign right-hand-rule pelvic yaw (forward hip leads forward foot) + stance pelvic list
+   *     + opposing thoracic counter-rotation & gaze-stabilized head/neck
+   *   • Natural pendulum arm swing (1.34 rad relaxed hang in walk; compact 76° athletic pump in run)
    */
   walk(w: WalkState): void {
     this.begin();
-    const dir = Math.sign(w.speed || 1);
-    const moveBlend = Math.min(1, Math.abs(w.speed) / 2);
+    const back = w.speed < -0.05;
+    const moveBlend = Math.min(1, Math.abs(w.speed) / 1.4);
     const ground = 1 - w.air;
-    const s = Math.sin(w.phase) * dir;
-    const c = Math.cos(w.phase);
-    const breath = Math.sin(w.t * (w.run ? 3.2 : 1.7)) * (w.run ? 0.022 : 0.013);
+    // Scale clinical gait curves smoothly by stride vigor (`w.amp` 0..1; 0.55..1.0 covers stroll -> brisk walk/run)
+    const vigor = Math.min(1.15, Math.max(0, w.amp * (w.run ? 1.05 : 1.28))) * ground;
+    // Left-leg normalized stride phase u ∈ [0, 1): aligned with Plajah phase convention (phase = π/2 → u = 0 left heel-strike, 3π/2 → u = 0.5 right heel-strike)
+    const rawU = (((w.phase - Math.PI * 0.5) / (Math.PI * 2)) % 1 + 1) % 1;
+    const uBase = back ? (1 - rawU) % 1 : rawU;
+    const twoPiU = uBase * Math.PI * 2;
+    const cL = Math.cos(twoPiU); // +1 at left heel strike, -1 at right heel strike
+    const sL = Math.sin(twoPiU); // +1 at left mid-stance, -1 at right mid-stance
+    const breath = Math.sin(w.t * (w.run ? 3.4 : 1.8)) * (w.run ? 0.020 : 0.011);
 
-    // Pelvic yaw & stance-phase pelvic list (Trendelenburg drop toward swinging leg)
-    const hipYaw = s * w.amp * (w.run ? 0.14 : 0.095) * ground;
-    const hipList = -c * w.amp * (w.run ? 0.065 : 0.048) * ground;
-    const hipPitch = (w.run ? 0.08 : 0.025) * moveBlend - Math.abs(c) * 0.018 * w.amp * ground;
+    // Pelvic yaw (Ry < 0 moves left hip +X FORWARD +Z at left heel strike cL=+1!) & stance pelvic list (Rz > 0 lifts left hip in left mid-stance!)
+    const hipYaw = -cL * (w.run ? 0.115 : 0.088) * vigor;
+    const hipList = sL * (w.run ? 0.055 : 0.052) * vigor;
+    // Gentle anterior pelvic tilt + double-frequency stride cushion dip
+    const hipPitch = (w.run ? 0.095 : 0.030) * moveBlend + Math.cos(twoPiU * 2) * (w.run ? 0.025 : 0.012) * vigor;
     this.turn('hips', Y, hipYaw);
     this.turn('hips', Z, hipList);
     this.turn('hips', X, hipPitch);
 
-    // Spine & thorax: athletic forward lean + counter-list + opposing counter-rotation against hips
-    const lean = (w.run ? 0.17 : 0.045) * moveBlend;
-    this.turn('spine', X, lean * 0.55 + breath);
-    this.turn('chest', X, lean * 0.45 - breath * 0.5);
-    this.turn('spine', Z, -hipList * 0.55);
-    this.turn('chest', Z, -hipList * 0.45);
-    this.turn('spine', Y, -hipYaw * 0.45);
-    this.turn('chest', Y, -hipYaw * 0.55);
-    this.turn('upperChest', Y, -s * w.amp * (w.run ? 0.14 : 0.09) * ground);
+    // Spine & thorax: natural athletic forward lean + opposing counter-list + opposing thoracic counter-rotation
+    const lean = (w.run ? 0.155 : 0.038) * moveBlend;
+    this.turn('spine', X, lean * 0.52 + breath);
+    this.turn('chest', X, lean * 0.48 - breath * 0.45);
+    this.turn('spine', Z, -hipList * 0.58);
+    this.turn('chest', Z, -hipList * 0.42);
+    this.turn('spine', Y, -hipYaw * 0.65);
+    this.turn('chest', Y, -hipYaw * 0.78);
+    this.turn('upperChest', Y, -hipYaw * 0.52);
 
-    // Head & neck gaze stabilization counter-rotates gently against upper torso sway/twist
-    this.turn('neck', Y, hipYaw * 0.35);
-    this.turn('head', Y, hipYaw * 0.25);
-    this.turn('neck', X, -lean * 0.45);
-    this.turn('head', X, -lean * 0.35 + Math.abs(c) * 0.015 * w.amp * ground);
+    // Head & neck gaze stabilization keeps eyes smoothly level & forward despite hip/thorax counter-twist
+    this.turn('neck', Y, hipYaw * 0.42);
+    this.turn('head', Y, hipYaw * 0.36);
+    this.turn('neck', X, -lean * 0.48);
+    this.turn('head', X, -lean * 0.38 - Math.cos(twoPiU * 2) * 0.012 * vigor);
+    this.turn('head', Z, -hipList * 0.18);
 
-    // Relaxed anatomical shoulder drop with body-type clearance so arms swing clear of hips, lats & blazer
-    const armDrop = Math.max(0.88, (w.run ? 1.14 : 1.20) - this.posture.armAbduct);
-    const baseElbow = (w.run ? 1.05 : 0.24) * moveBlend + 0.14;
-    this.turn('leftUpperArm', Z, -armDrop);
-    this.turn('rightUpperArm', Z, armDrop);
+    // Relaxed anatomical shoulder drop (zero awkward A-pose flare!) with body-type clearance
+    const armDrop = Math.max(0.94, (w.run ? 1.30 : 1.35) - this.posture.armAbduct);
+    const hipCurve = w.run ? RUN_HIP : WALK_HIP;
+    const kneeCurve = w.run ? RUN_KNEE : WALK_KNEE;
+    const ankleCurve = w.run ? RUN_ANKLE : WALK_ANKLE;
+    const toesCurve = w.run ? RUN_TOES : WALK_TOES;
+    const armCurve = w.run ? RUN_ARM : WALK_ARM;
 
-    // Legs & arms with heel-strike/toe-off ankle roll, clavicle follow-through, and forearm pendulum lag
     for (const [side, k] of [['left', 1], ['right', -1]] as const) {
-      const sidePhase = w.phase + (side === 'right' ? Math.PI : 0);
-      const sLeg = Math.sin(sidePhase) * dir;
-      const cLeg = Math.cos(sidePhase);
+      const u = (uBase + (side === 'right' ? 0.5 : 0)) % 1;
 
-      // Hip flex/extend + body-type thigh clearance
-      const phi = sLeg * w.amp * ground + w.air * 0.45;
-      this.turn(`${side}UpperLeg`, X, -phi);
-      this.turn(`${side}UpperLeg`, Z, -hipList * 0.55 + k * this.posture.legStance * 0.75);
+      // Clinical hip flexion/extension + stance-list compensation & narrow natural human foot track
+      const hipFlex = sampleCyclicCurve(u, hipCurve) * vigor + w.air * 0.52;
+      const trackAdduct = (w.run ? 0.028 : 0.032) * ground - this.posture.legStance * 0.85;
+      this.turn(`${side}UpperLeg`, X, -hipFlex);
+      this.turn(`${side}UpperLeg`, Z, -hipList * 0.85 - k * trackAdduct);
 
-      // Stance absorption micro-flex + swing-phase knee recovery peak
-      const swingKnee = Math.max(0, Math.sin(sidePhase + 1.15)) * w.amp * (w.run ? 1.55 : 1.18) * ground;
-      const stanceAbsorb = Math.max(0, -cLeg) * 0.14 * w.amp * ground;
-      const knee = swingKnee + stanceAbsorb + w.air * 0.92;
-      this.turn(`${side}LowerLeg`, X, knee);
+      // Clinical double-peak knee (5° strike -> 16° loading absorb -> 4° midstance -> 61° walk / 96° run swing clearance!)
+      const kneeFlex = sampleCyclicCurve(u, kneeCurve) * vigor + w.air * 0.98;
+      this.turn(`${side}LowerLeg`, X, Math.max(0.03, kneeFlex));
 
-      // Foot & toe biomechanics: heel-strike dorsiflexion (-) -> flat -> toe-off plantarflexion (+)
-      const heelStrike = Math.max(0, sLeg) * -0.22 * w.amp * ground;
-      const toeOff = Math.max(0, -sLeg) * 0.34 * w.amp * ground;
-      this.turn(`${side}Foot`, X, heelStrike + toeOff - swingKnee * 0.22 - w.air * 0.20);
-      const toeExtend = Math.max(0, -sLeg) * -0.45 * w.amp * ground;
-      if (this.has(`${side}Toes`)) this.turn(`${side}Toes`, X, toeExtend);
+      // Clinical ankle rocker & toe-break roll
+      const ankle = sampleCyclicCurve(u, ankleCurve) * vigor + w.air * 0.18;
+      const toes = sampleCyclicCurve(u, toesCurve) * vigor;
+      this.turn(`${side}Foot`, X, ankle);
+      this.turn(`${side}Foot`, Z, k * trackAdduct * 0.85);
+      if (this.has(`${side}Toes`)) this.turn(`${side}Toes`, X, toes);
 
-      // Arm swing opposes same-side leg, with clavicle protraction/retraction & 0.38 rad elbow lag!
-      const armSwing = sLeg * w.amp * (w.run ? 1.05 : 0.78) * ground;
-      const armLag = Math.sin(sidePhase - 0.38) * dir * w.amp * ground;
-      this.turn(`${side}Shoulder`, Y, -k * armSwing * 0.16);
-      this.turn(`${side}Shoulder`, Z, k * (breath * 0.65 + Math.max(0, -armSwing) * 0.06));
-      this.turn(`${side}UpperArm`, X, armSwing + w.air * -0.52);
-      // Forearm bends deeper on forward upswing (`armLag < 0`) and extends gently on backswing
-      const dynElbow = Math.max(0.08, baseElbow + (-armLag * (w.run ? 0.48 : 0.36)));
-      this.turn(`${side}LowerArm`, X, -dynElbow);
-      this.turn(`${side}Hand`, Z, k * 0.05);
+      // Natural opposing arm pendulum + subtle clavicle glide + phase-lagged elbow flexion!
+      const armFwd = sampleCyclicCurve(u, armCurve) * vigor; // + = arm forward (-X turn), - = arm back (+X turn)
+      const armLag = sampleCyclicCurve(u - 0.10, armCurve) * vigor;
+      // Clavicle glides softly forward (-k about +Y moves left +X clavicle toward +Z!) with arm swing + relaxed shoulder drop
+      this.turn(`${side}Shoulder`, Y, -k * armFwd * 0.24);
+      this.turn(`${side}Shoulder`, Z, k * (-0.016 + breath * 0.55 + Math.max(0, armFwd) * 0.05));
+      this.turn(`${side}UpperArm`, Z, -k * armDrop);
+      // Slight inward natural elbow tracking as arm swings forward (hands stay naturally near hip/rib plane!)
+      this.turn(`${side}UpperArm`, X, -armFwd + w.air * -0.45);
+      this.turn(`${side}UpperArm`, Y, -k * (0.08 + Math.max(0, armFwd) * (w.run ? 0.34 : 0.22)));
+
+      // Walk: gentle 12°..34° elbow pendulum lag; Run: compact athletic 72°..96° elbow pump!
+      const elbowFlex = w.run
+        ? Math.max(0.95, 1.32 + armLag * 0.52)
+        : Math.max(0.14, 0.26 + Math.max(-0.10, armLag) * 0.65);
+      this.turn(`${side}LowerArm`, X, -elbowFlex);
+      // Subtle inward forearm convergence toward sternum in run and hips in walk
+      this.turn(`${side}LowerArm`, Y, -k * (w.run ? 0.16 : 0.07));
+      // Subtle forearm neutral pronation & relaxed wrist line
+      this.turn(`${side}Hand`, Z, k * (w.run ? 0.10 : 0.06));
+      this.turn(`${side}Hand`, Y, -k * (w.run ? 0.14 : 0.05));
     }
 
-    // Natural hand articulation: athletic soft fist during sprint, relaxed anatomical finger cascade during walk
-    this.relaxHands(w.run ? 0.68 : 0.32);
+    // Natural hand articulation: relaxed soft fingers in walk, compact athletic grip in run
+    this.relaxHands(w.run ? 0.62 : 0.28);
   }
 
   /**

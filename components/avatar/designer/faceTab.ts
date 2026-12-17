@@ -15,7 +15,9 @@ import { FaceSculpt, FACE_BRUSHES, type BrushSettings, type FaceBrush, type Like
 import { REGION, type BodyMap } from '../../../playkit/avatar/wardrobe/bodyMap';
 import type { HeadSkin } from '../../../playkit/avatar/skinMaterial';
 import { headRefineOf } from '../../../playkit/avatar/headRefine';
+import { buildHeadLevels } from '../../../playkit/head/headMesh';
 import {
+  computeRenderResidualCorrections,
   fitHeadGeometryFromMultiView,
   type EyeSocketReference,
   type HeadLandmarkView,
@@ -42,8 +44,8 @@ export interface FaceHost {
   map(): BodyMap | null;
   /** the face shape worn now (a look's, or the player's own) */
   likeness(): Likeness | null;
-  /** the sculpt changed: store it as the player's own face and wear it */
-  commit(l: Likeness | null): void;
+  /** the sculpt changed: store it as the player's own face and wear it (set deferRedress=true mid-loop so hair/cloth rebuild waits for final commit) */
+  commit(l: Likeness | null, deferRedress?: boolean): void;
   /** live projected head texture from an uploaded portrait or head sheet */
   onProjectedHead?(res: ProjectedHeadResult): void;
   headHeight(): number;
@@ -64,9 +66,13 @@ function faceLandmarker() {
   })();
   return landmarker;
 }
-// landmarks matched: outline, eyes, brows, nose, lips
+// landmarks matched: outline, eyes, brows, nose, lips, cheeks & nostrils
 const IDS = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
-  33, 133, 159, 145, 362, 263, 386, 374, 70, 105, 107, 336, 334, 300, 1, 2, 98, 327, 168, 6, 195, 61, 291, 0, 17, 13, 14, 78, 308];
+  33, 133, 159, 145, 160, 144, 158, 153, 362, 263, 386, 374, 387, 373, 385, 380,
+  70, 63, 105, 66, 107, 336, 296, 334, 293, 300,
+  1, 2, 4, 5, 98, 327, 129, 358, 168, 6, 195,
+  61, 291, 0, 17, 13, 14, 78, 308, 37, 267, 84, 314,
+  116, 123, 345, 352];
 type LM = Array<{ x: number; y: number; z?: number }>;
 type P2 = [number, number];
 function normalise(lm: LM): P2[] {
@@ -412,46 +418,112 @@ export class FaceTools {
 
     const cageData = this.buildMorphedHeadCageAndEyes(body);
     let geometryReport: MultiViewHeadFitReport | undefined;
-    if (cageData) {
-      this.status = 'Resculpting 3D head geometry from multi-view sheets…';
-      this.onChange();
-      geometryReport = fitHeadGeometryFromMultiView(
-        cageData.cage,
-        frontView,
-        threeQuarterView,
-        profileView,
-        {
-          stiffness: 22,
-          hold: 0.36,
+    let bestFinalShot: Awaited<ReturnType<FaceTools['shot']>> = null;
+    let bestQShot: Awaited<ReturnType<FaceTools['shot']>> = null;
+    const cam = this.host.camera;
+    const saved = { pos: cam.position.clone(), tgt: this.host.controls.target.clone(), fov: cam.fov };
+    try {
+      if (cageData) {
+        this.status = 'Resculpting 3D head geometry from multi-view sheets…';
+        this.onChange();
+        await raf();
+        // Prebuild Catmull-Clark Level-2 head hierarchy ONCE and reuse across initial + closed-loop passes!
+        const levels = buildHeadLevels(cageData.cage, 2);
+        const baseFitOpts = {
+          stiffness: 11,
+          hold: 0.28,
           rounds: 4,
-          outlineWeight: 0.28,
-          symmetryBlend: 0.45,
+          iterations: 360,
+          outlineWeight: 0.40,
+          symmetryBlend: 0.58,
           eyeRef: cageData.eyeRef,
           skinRgb: opts.skinRgb,
           hairRgb: opts.hairRgb,
-        },
-      );
-      this.host.commit(geometryReport.likeness);
-      this.invalidate();
-      this.bind();
-      await raf();
-    } else {
-      await this.matchPhoto(false, false);
-    }
-
-    let projResult: ProjectedHeadResult | null = null;
-    if (opts.projectTexture) {
-      const cam = this.host.camera;
-      const saved = { pos: cam.position.clone(), tgt: this.host.controls.target.clone(), fov: cam.fov };
-      try {
+          levels,
+        };
+        geometryReport = fitHeadGeometryFromMultiView(
+          cageData.cage,
+          frontView,
+          threeQuarterView,
+          profileView,
+          baseFitOpts,
+        );
+        // Apply immediately WITHOUT triggering a mid-loop 700ms redress() while we run closed-loop feedback!
+        this.host.commit(geometryReport.likeness, true);
+        this.invalidate();
+        this.bind();
         await raf();
-        const finalShot = await this.shot(0);
-        // Also capture matching oblique 3/4 render when the sheet includes a 3/4 head panel for multi-view cheek/jaw UV fusion!
-        const qShot = threeQuarterProj ? await this.shot(threeQuarterProj.yawRad) : null;
+
+        // Closed-loop 3D render-vs-reference geometric feedback pass:
+        // Renders the live 3D head straight-on (+ 3/4), measures real MediaPipe landmark error vs the reference
+        // artwork in millimetres, feeds exact 3D corrections back into the solver, and reuses the final shots
+        // directly for UV texture projection so MediaPipe runs cleanly without blocking the browser!
+        const Hnow = this.host.map()?.head ?? map.head;
+        const eyeSpanM = Math.max(0.045, Hnow.eyeL.distanceTo(Hnow.eyeR));
+        let bestReport = geometryReport;
+        const renF = await this.shot(0);
+        const renQ = threeQuarterProj ? await this.shot(threeQuarterProj.yawRad) : null;
+        if (renF) {
+          bestFinalShot = renF;
+          bestQShot = renQ;
+          const fb = computeRenderResidualCorrections(renF.lm, this.photo.lm, eyeSpanM, {
+            qRenderLm: renQ?.lm ?? null,
+            qRefLm: threeQuarterProj?.lm ?? null,
+            qYawRad: threeQuarterProj?.yawRad ?? 0,
+            gain: 0.80,
+          });
+          let bestRmsMm = fb.rmsMm;
+          bestReport = { ...geometryReport, closedLoopRmsMm: fb.rmsMm, closedLoopGeometryPct: fb.geometryPct };
+          if (fb.geometryPct < 98.2) {
+            this.status = `Closed-loop 3D head polish (${fb.geometryPct.toFixed(1)}% · ${fb.rmsMm.toFixed(1)}mm)…`;
+            this.onChange();
+            await raf();
+            const refined = fitHeadGeometryFromMultiView(
+              cageData.cage,
+              frontView,
+              threeQuarterView,
+              profileView,
+              { ...baseFitOpts, stiffness: 9.5, rounds: 3, iterations: 320, residualOffsetsM: fb.offsetsM },
+            );
+            this.host.commit(refined.likeness, true);
+            this.invalidate();
+            this.bind();
+            await raf();
+            const checkF = await this.shot(0);
+            const checkQ = threeQuarterProj ? await this.shot(threeQuarterProj.yawRad) : null;
+            if (checkF) {
+              const checkFb = computeRenderResidualCorrections(checkF.lm, this.photo.lm, eyeSpanM, { gain: 0 });
+              if (checkFb.rmsMm <= bestRmsMm + 0.08) {
+                bestRmsMm = checkFb.rmsMm;
+                bestReport = { ...refined, closedLoopRmsMm: checkFb.rmsMm, closedLoopGeometryPct: checkFb.geometryPct };
+                bestFinalShot = checkF;
+                bestQShot = checkQ;
+              } else {
+                // Revert cleanly if refinement ever regressed rendered alignment
+                this.host.commit(bestReport.likeness, true);
+                this.invalidate();
+                this.bind();
+                await raf();
+              }
+            }
+          }
+        }
+        geometryReport = bestReport;
+        // Final commit: defer redundant 700ms redress timer when projectTexture will invoke onProjectedHead -> redress immediately
+        this.host.commit(geometryReport.likeness, !!opts.projectTexture);
+      } else {
+        await this.matchPhoto(false, false);
+      }
+
+      let projResult: ProjectedHeadResult | null = null;
+      if (opts.projectTexture) {
+        const finalShot = bestFinalShot ?? (await raf(), await this.shot(0));
+        // Reuse matching oblique 3/4 render (or capture if skipped) for multi-view cheek/jaw UV fusion!
+        const qShot = threeQuarterProj ? (bestQShot ?? await this.shot(threeQuarterProj.yawRad)) : null;
         if (finalShot) {
           const proj = this.projectPhotoToHeadSkin(
             body,
-            map,
+            this.host.map() ?? map,
             finalShot,
             threeQuarterProj && qShot ? { threeQuarter: { img: threeQuarterProj.img, lm: threeQuarterProj.lm, shot: qShot } } : undefined,
           );
@@ -461,17 +533,17 @@ export class FaceTools {
             this.host.onProjectedHead?.(projResult);
           }
         }
-      } finally {
-        cam.fov = saved.fov; cam.updateProjectionMatrix();
-        cam.position.copy(saved.pos); this.host.controls.target.copy(saved.tgt); this.host.controls.update();
-        this.host.helpers(true);
       }
+      this.status = geometryReport
+        ? `3D head sculpted (${geometryReport.viewsUsed.join(' + ')}): ${geometryReport.beforeMm.toFixed(1)}mm → ${geometryReport.afterMm.toFixed(1)}mm${geometryReport.closedLoopGeometryPct ? ` · ${geometryReport.closedLoopGeometryPct.toFixed(1)}% render geometry (${geometryReport.closedLoopRmsMm?.toFixed(1)}mm)` : ''}.`
+        : 'Matched head geometry.';
+      this.onChange();
+      return projResult ?? (geometryReport ? { headSkin: this.lastProjected?.headSkin!, geometryReport } : null);
+    } finally {
+      cam.fov = saved.fov; cam.updateProjectionMatrix();
+      cam.position.copy(saved.pos); this.host.controls.target.copy(saved.tgt); this.host.controls.update();
+      this.host.helpers(true);
     }
-    this.status = geometryReport
-      ? `3D head sculpted (${geometryReport.viewsUsed.join(' + ')}): ${geometryReport.beforeMm.toFixed(1)}mm → ${geometryReport.afterMm.toFixed(1)}mm (max ${geometryReport.cageMoveMaxMm.toFixed(1)}mm).`
-      : 'Matched head geometry.';
-    this.onChange();
-    return projResult ?? (geometryReport ? { headSkin: this.lastProjected?.headSkin!, geometryReport } : null);
   }
 
   /** pull the avatar's face onto the photo's 3D bone structure using the 468-landmark Laplacian head cage solver
@@ -487,23 +559,65 @@ export class FaceTools {
     let geometryReport: MultiViewHeadFitReport | undefined;
     try {
       const cageData = this.buildMorphedHeadCageAndEyes(body);
+      let cachedShot: Awaited<ReturnType<FaceTools['shot']>> = null;
       if (cageData && this.photo.normLm.length >= 468) {
+        const levels = buildHeadLevels(cageData.cage, 2);
         const frontView: HeadLandmarkView = {
           lm: this.photo.normLm,
           width: this.photo.img.width,
           height: this.photo.img.height,
         };
         geometryReport = fitHeadGeometryFromMultiView(cageData.cage, frontView, null, null, {
-          stiffness: 20,
-          hold: 0.70,
-          symmetryBlend: 0.35,
+          stiffness: 11,
+          hold: 0.35,
+          iterations: 360,
+          symmetryBlend: 0.50,
           eyeRef: cageData.eyeRef,
+          levels,
         });
-        this.host.commit(geometryReport.likeness);
+        this.host.commit(geometryReport.likeness, true);
         this.invalidate();
         this.bind();
         fittedOk = true;
         await raf();
+        // Closed-loop render-vs-photo polish pass tightens jaw, chin, nose, brow & eyelid fit
+        const renF = await this.shot(0);
+        if (renF) {
+          cachedShot = renF;
+          const Hnow = this.host.map()?.head ?? map.head;
+          const eyeSpanM = Math.max(0.045, Hnow.eyeL.distanceTo(Hnow.eyeR));
+          const fb = computeRenderResidualCorrections(renF.lm, this.photo.lm, eyeSpanM, { gain: 0.78 });
+          if (fb.geometryPct < 98.2) {
+            const refined = fitHeadGeometryFromMultiView(cageData.cage, frontView, null, null, {
+              stiffness: 9.5,
+              hold: 0.32,
+              iterations: 320,
+              symmetryBlend: 0.52,
+              eyeRef: cageData.eyeRef,
+              levels,
+              residualOffsetsM: fb.offsetsM,
+            });
+            this.host.commit(refined.likeness, true);
+            this.invalidate();
+            this.bind();
+            await raf();
+            const checkF = await this.shot(0);
+            const checkFb = checkF ? computeRenderResidualCorrections(checkF.lm, this.photo.lm, eyeSpanM, { gain: 0 }) : null;
+            if (!checkFb || checkFb.rmsMm <= fb.rmsMm + 0.08) {
+              geometryReport = { ...refined, closedLoopRmsMm: checkFb?.rmsMm ?? fb.rmsMm, closedLoopGeometryPct: checkFb?.geometryPct ?? fb.geometryPct };
+              if (checkF) cachedShot = checkF;
+            } else {
+              this.host.commit(geometryReport.likeness, true);
+              this.invalidate();
+              this.bind();
+              await raf();
+              geometryReport = { ...geometryReport, closedLoopRmsMm: fb.rmsMm, closedLoopGeometryPct: fb.geometryPct };
+            }
+          } else {
+            geometryReport = { ...geometryReport, closedLoopRmsMm: fb.rmsMm, closedLoopGeometryPct: fb.geometryPct };
+          }
+        }
+        this.host.commit(geometryReport.likeness, projectTexture);
       } else {
         const target = normalise(this.photo.lm);
         const start = sc.delta.slice(), next = sc.delta.slice();
@@ -543,8 +657,7 @@ export class FaceTools {
         fittedOk = bestErr < Infinity;
       }
       if (projectTexture && fittedOk) {
-        await raf();
-        const finalShot = await this.shot();
+        const finalShot = cachedShot ?? (await raf(), await this.shot());
         if (finalShot) {
           const proj = this.projectPhotoToHeadSkin(body, map, finalShot);
           if (proj) {

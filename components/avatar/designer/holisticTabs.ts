@@ -721,7 +721,8 @@ export class HolisticTabsController {
           projectedHeadOk = fitRes.projected;
           if (fitRes.report) {
             const r = fitRes.report;
-            headFitSummary = ` · 3D head sculpted (${r.viewsUsed.join('+')}: ${r.beforeMm.toFixed(1)}→${r.afterMm.toFixed(1)}mm, max ${r.cageMoveMaxMm.toFixed(1)}mm)`;
+            const cl = r.closedLoopGeometryPct ? `, ${r.closedLoopGeometryPct.toFixed(1)}% render fit (${r.closedLoopRmsMm?.toFixed(1)}mm)` : '';
+            headFitSummary = ` · 3D head sculpted (${r.viewsUsed.join('+')}: ${r.beforeMm.toFixed(1)}→${r.afterMm.toFixed(1)}mm${cl})`;
           }
         } else if (headFrontPanel) {
           const headBlob = await rgbaToPngBlob(headFrontPanel.rgba);

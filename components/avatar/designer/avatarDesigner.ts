@@ -316,6 +316,7 @@ function stepMotion(dt: number, talkLevel = 0) {
       poser.applyTransition(dt);
       const wantY = poser.groundOffsetY();
       sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 14);
+      sceneRoot.position.x += (0 - sceneRoot.position.x) * Math.min(1, dt * 12);
       if (springs) {
         const breeze = 0.55 + 0.35 * Math.sin(mClock * 0.65) + 0.20 * Math.sin(mClock * 1.7 + 0.8);
         springs.wind.set(breeze * 0.65, 0.12 * Math.sin(mClock * 1.9), -breeze * 0.45);
@@ -323,14 +324,15 @@ function stepMotion(dt: number, talkLevel = 0) {
     }
     return;
   }
-  const run = motion === 'run', speed = motion === 'walk' ? 1.6 : motion === 'run' ? 5.5 : 0;
-  mPhase += dt * (speed > 0.05 ? (run ? 1.55 : 1.9) * Math.sqrt(speed) * Math.PI : 0);
+  const run = motion === 'run', speed = motion === 'walk' ? 1.4 : motion === 'run' ? 4.4 : 0;
+  // Natural human cadence: ~110 steps/min (5.75 rad/s) for walk, ~168 steps/min (8.80 rad/s) for athletic run
+  mPhase += dt * (speed > 0.05 ? (run ? 8.80 : 5.75) : 0);
   let landed = false;
   if (motion === 'jump') {                 // hop every 1.4 s
     if (mAir === 0 && mClock % 1.4 < dt) { mVy = 3.6; mAir = 1; }
     if (mAir) { mVy -= 9.81 * dt; sceneRoot.position.y += mVy * dt; if (sceneRoot.position.y <= 0) { sceneRoot.position.y = 0; mAir = 0; landed = true; dresser?.soft?.impulse(new THREE.Vector3(0, 0.25, 0)); } }
   }
-  const amp = Math.min(1, speed / 2) * (run ? 0.95 : 0.55);
+  const amp = run ? 0.94 : motion === 'walk' ? 0.80 : 0;
   poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
   if (talkLevel > 0.04 && motion === 'walk') {
     // Layered upper-body speaking gestures seamlessly blended over lower-body walking locomotion!
@@ -340,9 +342,15 @@ function stepMotion(dt: number, talkLevel = 0) {
   }
   poser.applyTransition(dt);
   if (motion !== 'jump') {
-    // Grounded stance foot lock keeps planted feet solidly on y = 0 across all body heights
-    const wantY = poser.groundOffsetY();
-    sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 18);
+    // Grounded stance foot lock + subtle athletic double-float spring arc during run + gentle lateral weight shift on walk
+    const u = ((mPhase / (Math.PI * 2)) % 1 + 1) % 1;
+    const runFloat = run ? Math.max(0, Math.sin((u * 2 - 0.16) * Math.PI * 2)) * 0.028 : 0;
+    const wantY = poser.groundOffsetY() + runFloat;
+    const wantX = motion === 'walk' ? Math.sin(u * Math.PI * 2) * 0.016 : 0;
+    sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 20);
+    sceneRoot.position.x += (wantX - sceneRoot.position.x) * Math.min(1, dt * 14);
+  } else {
+    sceneRoot.position.x += (0 - sceneRoot.position.x) * Math.min(1, dt * 12);
   }
   // Real aerodynamic hair airflow opposing locomotion velocity + gentle stride bounce
   if (springs) {
@@ -993,10 +1001,11 @@ const faceTools = new FaceTools({
   eyeMeshes: () => eyeMeshes as THREE.SkinnedMesh[],
   map: () => dresser?.map ?? null,
   likeness: () => likenessNow(),
-  commit: (l) => {
+  commit: (l, deferRedress = false) => {
     state.faceShape = l; pendingLikeness = null;
     dresser?.setLikeness(likenessNow());
-    clearTimeout(faceRedress); faceRedress = window.setTimeout(redress, 700);   // hair and brows refit to the new face
+    clearTimeout(faceRedress);
+    if (!deferRedress) faceRedress = window.setTimeout(redress, 700);   // hair and brows refit to the new face
   },
   onProjectedHead: (res) => {
     state.projectedHead = res.headSkin;

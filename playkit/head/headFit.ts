@@ -145,10 +145,11 @@ export function fitCageToLandmarks(cage: HeadCage, levels: HeadLevel[], binding:
     for (let i = 0; i < eRows.length; i++) { const { cols, ws } = eRows[i], e = extra[i].w * eErr[i * 3 + axis]; for (let j = 0; j < cols.length; j++) b[cols[j]] += ws[j] * e; }
     for (let p = 0; p < np; p++) if (fixed[p]) b[p] = 0;
     x.fill(0); r.set(b); d.set(b);
-    let rr = r.reduce((a, v) => a + v * v, 0); const stop = rr * 1e-14;
+    let rr = r.reduce((a, v) => a + v * v, 0); const stop = rr * 1e-10;
     for (let it = 0; it < iters && rr > stop; it++) {
       A(d, Ad);
       let dAd = 0; for (let p = 0; p < np; p++) dAd += d[p] * Ad[p];
+      if (dAd <= 1e-30) break;
       const alpha = rr / dAd; let rr2 = 0;
       for (let p = 0; p < np; p++) { x[p] += alpha * d[p]; r[p] -= alpha * Ad[p]; rr2 += r[p] * r[p]; }
       const beta = rr2 / rr; rr = rr2;
@@ -231,11 +232,11 @@ export function outlineConstraints(level: HeadLevel, position: Float32Array, fra
  * the profile line.
  */
 export function fitCageWithOutlines(cage: HeadCage, levels: HeadLevel[], binding: LandmarkBinding, landmarks: ArrayLike<number>, weight: ArrayLike<number> | undefined,
-  frames: OutlineFrame[], opts: { stiffness?: number; hold?: number; iterations?: number; rounds?: number; outlineLevel?: number; outlineWeight?: number } = {}):
+  frames: OutlineFrame[], opts: { stiffness?: number; hold?: number; iterations?: number; rounds?: number; robustRounds?: number; initialFit?: HeadFitResult & { dropped: number; weights: Float32Array }; outlineLevel?: number; outlineWeight?: number } = {}):
   HeadFitResult & { dropped: number; outlineMm: number[] } {
   const L = levels[opts.outlineLevel ?? 1], outlineMm: number[] = [];
   // the landmark-only fit decides which landmarks to trust; those weights then stay
-  const first = fitCageRobust(cage, levels, binding, landmarks, weight, opts), lw = first.weights;
+  const first = opts.initialFit ?? fitCageRobust(cage, levels, binding, landmarks, weight, { ...opts, rounds: opts.robustRounds ?? 3 }), lw = first.weights;
   let fit: HeadFitResult = first;
   for (let r = 0; r < (opts.rounds ?? 5); r++) {
     const d = upsample(L, fit.delta), pos = Float32Array.from(L.position, (v, i) => v + d[i]);

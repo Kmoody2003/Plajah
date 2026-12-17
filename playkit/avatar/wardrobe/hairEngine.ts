@@ -1251,25 +1251,28 @@ export function generateAaaHairGuides(
   // ── LAYER 1: Unified Organic Curved Crown & Temple Cap (ZERO 90° Forehead/Temple Box Corner!) ──
   if (!paintedScalp && prof.halfUpGather) {
     // 1A. Unified swept-back crown & upper-temple locks following ONE smooth human hairline arc (`|a| <= 1.24`):
-    //     Eliminates the sharp 90° forehead-to-temple corner completely by sweeping seamlessly across the temple arch!
-    const sweepCount = 54;
+    //     Organic root stagger + subtle off-center salon sweep dissolve any uniform comb-tooth line!
+    const sweepCount = 58;
     const gatherEl = 0.06 + (prof.gatherHeightRatio ?? 0.58) * 0.18;
+    const uPart = clamp(prof.partPosition * 1.6, -0.35, 0.35);
     for (let k = 0; k < sweepCount; k++) {
       const frac = (k + 0.5) / sweepCount; // 0..1 left temple -> forehead center -> right temple
       const u = frac * 2 - 1;              // -1..+1
       const absU = Math.abs(u);
-      const sideSign = u >= 0 ? 1 : -1;
+      const sideSign = u >= uPart ? 1 : -1;
 
-      // Smooth C2 human hairline curve: natural forehead proportion -> gentle temple curve -> soft pre-ear arch
-      const a0 = u * 1.24 + (rand() - 0.5) * 0.032;
-      const e0 = 0.51 - 0.52 * Math.pow(absU, 2.2) - 0.16 * smoothstep(0.62, 1.0, absU) + (rand() - 0.5) * 0.016;
+      // Smooth C2 human hairline curve matching realistic 1/3 forehead height + gentle organic root stagger
+      const a0 = u * 1.24 + (rand() - 0.5) * 0.036;
+      const rootStagger = (rand() - 0.5) * 0.034;
+      const e0 = 0.41 - 0.46 * Math.pow(absU, 2.2) - 0.16 * smoothstep(0.60, 1.0, absU) + rootStagger;
       const dStart: V3 = [Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)];
 
-      // Smooth arched mid-crown & over-ear curve (stays gracefully ABOVE the ear helix!)
+      // Soft salon off-center sweeping arch across forehead & upper temple (stays gracefully ABOVE the ear helix!)
+      const sweepShift = sideSign * (0.14 + 0.12 * (1 - absU));
       const dMid = norm3([
-        Math.sin(a0) * (0.42 + 0.50 * absU),
-        Math.max(0.06, 0.96 - 0.88 * Math.pow(absU, 1.85)),
-        0.12 - 0.34 * absU,
+        Math.sin(a0 + sweepShift * 0.35) * (0.44 + 0.48 * absU),
+        Math.max(0.04, 0.94 - 0.88 * Math.pow(absU, 1.85)),
+        0.16 - 0.36 * absU,
       ]);
 
       // Converge smoothly into the rear half-up gather behind upper occiput (`|aEnd| in [2.38, π]`)
@@ -1315,20 +1318,20 @@ export function generateAaaHairGuides(
       });
     }
 
-    // 1B. Soft Curved Lower-Temple / Supra-Auricular Arch (22 per side): seals the temple completely above
-    //     and just ahead of the ear attachment while curving cleanly UP & OVER the ear helix (`0 ear pts`!)
+    // 1B. Lush Swept Lower-Temple / Supra-Auricular Curtain (26 per side): completely seals the temple stubble
+    //     zone between outer forehead and the ear attachment while curving cleanly UP & OVER the ear helix (`0 ear pts`!)
     for (const sideSign of [-1, 1] as const) {
-      const tuckCount = 22;
+      const tuckCount = 26;
       for (let k = 0; k < tuckCount; k++) {
-        const f = k / (tuckCount - 1); // 0 = delicate pre-ear sideburn right ahead of tragus, 1 = merges into Layer 1A temple
-        const a0 = sideSign * (1.28 - f * 0.16 + Math.sin(f * Math.PI) * 0.03 + (rand() - 0.5) * 0.02);
-        const e0 = -0.34 + f * 0.44 + (rand() - 0.5) * 0.012;
-        // Arch smoothly right along the supra-auricular crease cleanly ABOVE the ear pinna (zero bald temple gap & 0 ear pts!)
-        const aOverEar = sideSign * (1.68 + (1 - f) * 0.08 + (rand() - 0.5) * 0.03);
-        const eOverEar = -0.02 + f * 0.32;
+        const f = k / (tuckCount - 1); // 0 = delicate pre-ear sideburn right ahead of tragus, 1 = merges seamlessly into Layer 1A temple
+        const a0 = sideSign * (1.20 - f * 0.18 + Math.sin(f * Math.PI) * 0.03 + (rand() - 0.5) * 0.025);
+        const e0 = -0.34 + f * 0.48 + (rand() - 0.5) * 0.016;
+        // Sweep generously across the supra-auricular temple wall just ABOVE the ear pinna (zero shaved-temple gap & 0 ear pts!)
+        const aOverEar = sideSign * (1.64 + (1 - f) * 0.10 + (rand() - 0.5) * 0.03);
+        const eOverEar = -0.09 + f * 0.36;
         // Sweep all the way back into the rear half-up twist (never stopping in a vertical cliff behind the ear!)
-        const aBack = sideSign * (2.60 + (1 - f) * 0.36 + (rand() - 0.5) * 0.05);
-        const eBack = gatherEl - 0.22 + f * 0.32;
+        const aBack = sideSign * (2.58 + (1 - f) * 0.38 + (rand() - 0.5) * 0.05);
+        const eBack = gatherEl - 0.24 + f * 0.34;
 
         const points: V3[] = [], facing: V3[] = [];
         const segs = 12;
@@ -1337,7 +1340,7 @@ export function generateAaaHairGuides(
           const s = t * t * (3 - 2 * t);
           const a = (1 - s) * (1 - s) * a0 + 2 * (1 - s) * s * aOverEar + s * s * aBack;
           const e = (1 - s) * (1 - s) * e0 + 2 * (1 - s) * s * eOverEar + s * s * eBack;
-          const lift = i === 0 ? -0.0018 : (0.0024 + Math.sin(t * Math.PI) * (0.0030 + 0.0020 * f) + t * 0.0022);
+          const lift = i === 0 ? -0.0018 : (0.0028 + Math.sin(t * Math.PI) * (0.0034 + 0.0022 * f) + t * 0.0024);
           const hit = onSkull(a, e, lift);
           points.push(hit.p);
           facing.push(hit.n);
@@ -1345,11 +1348,11 @@ export function generateAaaHairGuides(
         coreGuides.push({
           points,
           facing,
-          width: (0.015 + f * 0.007) + rand() * 0.003,
+          width: (0.018 + f * 0.007) + rand() * 0.003,
           arch: 0.18,
           column: f < 0.25 ? (k % 2) : (2 + (k % 3)),
           toneJitter: 0.86 + rand() * 0.24,
-          rootAo: 0.54,
+          rootAo: 0.62,
           tipTaper: 0.10,
         });
       }
@@ -1388,7 +1391,7 @@ export function generateAaaHairGuides(
       const sideSign = u >= 0 ? 1 : -1;
       const a0 = u * 1.18 + (rand() - 0.5) * 0.04;
       // Plant 4..8 mm slightly forward of main hairline with randomized baby-hair scatter
-      const e0 = 0.47 - 0.50 * Math.pow(absU, 2.2) - 0.14 * smoothstep(0.62, 1.0, absU) - 0.025 * rand();
+      const e0 = 0.37 - 0.44 * Math.pow(absU, 2.2) - 0.14 * smoothstep(0.60, 1.0, absU) - 0.028 * rand();
       const sweepBack = 0.24 + rand() * 0.18;
       const points: V3[] = [], facing: V3[] = [];
       for (let i = 0; i <= 5; i++) {

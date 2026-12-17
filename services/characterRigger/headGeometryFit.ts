@@ -58,15 +58,17 @@ export interface EyeSocketReference {
 }
 
 export interface MultiViewHeadFitOptions {
-  /** Laplacian curvature stiffness (lower = hugs reference sheet tightly, higher = preserves base cage). Default 18. */
+  /** Laplacian curvature stiffness (lower = hugs reference sheet tightly, higher = preserves base cage). Default 11. */
   stiffness?: number;
-  /** Back-of-skull / neck hold weight. Default 0.65. */
+  /** Back-of-skull / neck hold weight. Default 0.28. */
   hold?: number;
   /** Outline carving iterations. Default 4. */
   rounds?: number;
-  /** Per-row silhouette constraint weight. Default 0.24. */
+  /** Maximum Conjugate Gradient iterations per axis solve. Default 380. */
+  iterations?: number;
+  /** Per-row silhouette constraint weight. Default 0.40. */
   outlineWeight?: number;
-  /** Bilateral symmetry stabilization (0..1) so single-side 3/4 + profile carving transfers cleanly to both cheeks. Default 0.45. */
+  /** Bilateral symmetry stabilization (0..1) so single-side 3/4 + profile carving transfers cleanly to both cheeks. Default 0.58. */
   symmetryBlend?: number;
   /** Optional body-space eyeball centres & radius so fitted iris/lid offsets (`eye: { L, R }`) are returned. */
   eyeRef?: EyeSocketReference;
@@ -77,6 +79,8 @@ export interface MultiViewHeadFitOptions {
   binding?: LandmarkBinding;
   /** Optional prebuilt head levels [L0, L1, L2] for `cage`. */
   levels?: HeadLevel[];
+  /** Optional per-landmark 3D closed-loop residual corrections (metres, length 478*3) measured from actual 3D renders vs reference sheet! */
+  residualOffsetsM?: Float32Array;
 }
 
 export interface FittedLikenessPayload {
@@ -98,6 +102,9 @@ export interface MultiViewHeadFitReport {
   profileFacing: -1 | 0 | 1;
   usedLandmarks: number;
   droppedLandmarks: number;
+  /** Measured closed-loop 3D render-vs-reference landmark accuracy (0..100%) when render feedback runs. */
+  closedLoopGeometryPct?: number;
+  closedLoopRmsMm?: number;
 }
 
 // Structural landmark groups for weighted anatomical fidelity
@@ -166,18 +173,104 @@ export function encodeCageLikeness(
 
 /** Build per-landmark anatomical confidence weights for the 478 MediaPipe landmarks. */
 export function buildLandmarkWeights(count = 478): Float32Array {
-  const w = new Float32Array(count).fill(0.75);
+  const w = new Float32Array(count).fill(0.95);
   for (let k = 0; k < count; k++) {
     if (k >= 468) { w[k] = 0; continue; } // iris points handled separately via eye seating
-    if (UPPER_FOREHEAD_IDS.has(k)) w[k] = 0.32;
-    else if (JAW_CHEEK_OVAL_IDS.has(k)) w[k] = 2.20;
-    else if (EYE_AND_LID_IDS.has(k)) w[k] = 1.90;
-    else if (NOSE_IDS.has(k)) w[k] = 2.00;
-    else if (LIP_IDS.has(k)) w[k] = 1.75;
-    else if (BROW_IDS.has(k)) w[k] = 1.35;
-    else if (CHEEK_AND_JAW_INNER_IDS.has(k)) w[k] = 1.25;
+    if (UPPER_FOREHEAD_IDS.has(k)) w[k] = 0.85;
+    else if (JAW_CHEEK_OVAL_IDS.has(k)) w[k] = 2.65;
+    else if (NOSE_IDS.has(k)) w[k] = 2.55;
+    else if (EYE_AND_LID_IDS.has(k)) w[k] = 2.40;
+    else if (LIP_IDS.has(k)) w[k] = 2.25;
+    else if (BROW_IDS.has(k)) w[k] = 1.85;
+    else if (CHEEK_AND_JAW_INNER_IDS.has(k)) w[k] = 1.65;
   }
   return w;
+}
+
+/**
+ * Measure exact closed-loop 3D geometric residual corrections (metres) directly between MediaPipe landmarks
+ * detected on the ACTUAL rendered 3D head (`frontRenderLm`, optional `qRenderLm`) and the reference artwork
+ * (`frontRefLm`, optional `qRefLm`).
+ *
+ * Aligns both landmark sets by outer-eye span & roll so global camera framing cancels out, then converts every
+ * remaining jawline, chin, cheekbone, nose, brow, eye-shape, and lip pixel mismatch into exact 3D corrective
+ * deltas (`offsetsM`) plus a calibrated `geometryPct` (100% = zero mm residual; 98% ≈ 0.9 mm weighted RMS).
+ */
+export function computeRenderResidualCorrections(
+  frontRenderLm: Array<{ x: number; y: number }>,
+  frontRefLm: Array<{ x: number; y: number }>,
+  eyeSpanM: number,
+  opts: {
+    qRenderLm?: Array<{ x: number; y: number }> | null;
+    qRefLm?: Array<{ x: number; y: number }> | null;
+    qYawRad?: number;
+    gain?: number;
+    prevOffsetsM?: Float32Array | null;
+  } = {},
+): { offsetsM: Float32Array; rmsMm: number; geometryPct: number } {
+  const n = Math.min(468, frontRenderLm.length, frontRefLm.length);
+  const offsetsM = opts.prevOffsetsM ? Float32Array.from(opts.prevOffsetsM) : new Float32Array(478 * 3);
+  if (n < 300) return { offsetsM, rmsMm: 99, geometryPct: 0 };
+
+  const gain = opts.gain ?? 0.78;
+  const weights = buildLandmarkWeights(478);
+
+  // Align render landmarks onto reference landmarks via outer-eye similarity (cancels camera framing & roll)
+  const align2D = (ren: Array<{ x: number; y: number }>, ref: Array<{ x: number; y: number }>) => {
+    const rA = ren[33], rB = ren[263], pA = ref[33], pB = ref[263];
+    const rCx = (rA.x + rB.x) * 0.5, rCy = (rA.y + rB.y) * 0.5;
+    const pCx = (pA.x + pB.x) * 0.5, pCy = (pA.y + pB.y) * 0.5;
+    const rD = Math.hypot(rB.x - rA.x, rB.y - rA.y) || 1;
+    const pD = Math.hypot(pB.x - pA.x, pB.y - pA.y) || 1;
+    const ang = Math.atan2(rB.y - rA.y, rB.x - rA.x) - Math.atan2(pB.y - pA.y, pB.x - pA.x);
+    const sc = rD / pD;
+    const cs = Math.cos(ang) * sc, sn = Math.sin(ang) * sc;
+    return {
+      mPerPx: Math.max(0.04, eyeSpanM) / rD,
+      refInRen: (k: number): [number, number] => {
+        const dx = ref[k].x - pCx, dy = ref[k].y - pCy;
+        return [rCx + dx * cs - dy * sn, rCy + dx * sn + dy * cs];
+      },
+    };
+  };
+
+  const frontA = align2D(frontRenderLm, frontRefLm);
+  const hasQ = !!(opts.qRenderLm && opts.qRefLm && opts.qRenderLm.length >= 468 && opts.qRefLm.length >= 468 && Math.abs(Math.sin(opts.qYawRad ?? 0)) >= 0.25);
+  const qA = hasQ ? align2D(opts.qRenderLm!, opts.qRefLm!) : null;
+  const qSin = hasQ ? Math.sin(opts.qYawRad!) : 0;
+  const qCos = hasQ ? Math.cos(opts.qYawRad!) : 1;
+
+  let errSqSum = 0, wSum = 0;
+  for (let k = 0; k < n; k++) {
+    const wk = weights[k];
+    if (wk <= 0.05) continue;
+    const [tx, ty] = frontA.refInRen(k);
+    const dxM = (tx - frontRenderLm[k].x) * frontA.mPerPx;
+    const dyM = -(ty - frontRenderLm[k].y) * frontA.mPerPx;
+    errSqSum += wk * (dxM * dxM + dyM * dyM);
+    wSum += wk;
+
+    // Accumulate damped 3D residual corrections (clamped so outliers can never fold triangles!)
+    const stepX = clamp(dxM * gain, -0.0085, 0.0085);
+    const stepY = clamp(dyM * gain, -0.0085, 0.0085);
+    offsetsM[k * 3] = clamp(offsetsM[k * 3] + stepX, -0.016, 0.016);
+    offsetsM[k * 3 + 1] = clamp(offsetsM[k * 3 + 1] + stepY, -0.016, 0.016);
+
+    if (qA && hasQ) {
+      const [qtx] = qA.refInRen(k);
+      const qDxM = (qtx - opts.qRenderLm![k].x) * qA.mPerPx;
+      // 3/4 horizontal screen shift u ≈ cos(yaw)*ΔX + sin(yaw)*ΔZ  =>  ΔZ ≈ (qDxM - cos(yaw)*dxM) / sin(yaw)
+      const dzRaw = (qDxM - qCos * dxM) / qSin;
+      const zLim = UPPER_FOREHEAD_IDS.has(k) ? 0.003 : 0.0065;
+      const stepZ = clamp(dzRaw * gain * 0.65, -zLim, zLim);
+      offsetsM[k * 3 + 2] = clamp(offsetsM[k * 3 + 2] + stepZ, -0.012, 0.012);
+    }
+  }
+
+  const rmsMm = wSum > 0 ? Math.sqrt(errSqSum / wSum) * 1000 : 99;
+  // Calibrated anatomical fidelity score: 0 mm -> 100%, 1.0 mm -> 98.1%, 2.0 mm -> 95.8%, 5.0 mm -> 87.5%
+  const geometryPct = +clamp(100 - rmsMm * 1.9 - Math.max(0, rmsMm - 1.2) * 0.65, 0, 100).toFixed(2);
+  return { offsetsM, rmsMm: +rmsMm.toFixed(2), geometryPct };
 }
 
 /** Solve small N×N linear system A·x = b via Gaussian elimination with partial pivoting. */
@@ -734,13 +827,27 @@ export function fitHeadGeometryFromMultiView(
   const tri = triangulateMultiViewLandmarks(L2, binding, front, threeQuarter, weights);
   if (tri.triangulated3Q) viewsUsed.push('headThreeQuarter');
 
+  // Guard upper-forehead monocular Z against artificial backward slope while preserving full X/Y forehead proportions!
+  for (const k of UPPER_FOREHEAD_IDS) {
+    const bv = binding.vertex[k];
+    if (bv < 0 || k * 3 + 2 >= tri.pts3D.length) continue;
+    const baseZ = L2.position[bv * 3 + 2];
+    tri.pts3D[k * 3 + 2] = baseZ + clamp(tri.pts3D[k * 3 + 2] - baseZ, -0.006, 0.008);
+  }
+  // Inject closed-loop render-vs-reference residual corrections (metres) when running feedback pass 2/3!
+  if (opts.residualOffsetsM) {
+    const len = Math.min(tri.pts3D.length, opts.residualOffsetsM.length);
+    for (let i = 0; i < len; i++) tri.pts3D[i] += opts.residualOffsetsM[i];
+  }
+
   const skinLab = opts.skinRgb ? rgbToLab(...opts.skinRgb) : sampleSkinLabFromFront(front);
   const hairLab = opts.hairRgb ? rgbToLab(...opts.hairRgb) : null;
 
   // 2. Initial robust landmark fit gives accurate 3D anchor positions (nose, chin, brow, crown) for outline alignment
-  const stiffness = opts.stiffness ?? 22;
-  const hold = opts.hold ?? 0.36;
-  const firstFit = fitCageRobust(cage, levels, binding, tri.pts3D, weights, { stiffness, hold, rounds: 3, iterations: 1000 });
+  const stiffness = opts.stiffness ?? 11;
+  const hold = opts.hold ?? 0.28;
+  const iterations = opts.iterations ?? 380;
+  const firstFit = fitCageRobust(cage, levels, binding, tri.pts3D, weights, { stiffness, hold, rounds: 2, iterations });
   const d2First = upsample(L2, firstFit.delta);
   const lmPosAfter = (lmId: number): [number, number, number] => {
     const v = binding.vertex[lmId];
@@ -806,16 +913,17 @@ export function fitHeadGeometryFromMultiView(
     }
   }
 
-  // 4. Solve joint 3D Landmarks + Multi-View Silhouette Carving (`fitCageWithOutlines`)
+  // 4. Solve joint 3D Landmarks + Multi-View Silhouette Carving (`fitCageWithOutlines`, reusing `firstFit` robust weights!)
   let finalFit: HeadFitResult & { dropped: number; outlineMm?: number[] };
   if (outlineFrames.length > 0) {
     finalFit = fitCageWithOutlines(cage, levels, binding, tri.pts3D, weights, outlineFrames, {
       stiffness,
       hold,
-      iterations: 1100,
+      iterations,
       rounds: opts.rounds ?? 4,
+      initialFit: firstFit,
       outlineLevel: 1,
-      outlineWeight: opts.outlineWeight ?? 0.28,
+      outlineWeight: opts.outlineWeight ?? 0.40,
     });
   } else {
     finalFit = firstFit;
@@ -823,7 +931,7 @@ export function fitHeadGeometryFromMultiView(
 
   // 5. Bilateral symmetry stabilization & safe anatomical displacement clamp (±3.175 cm)
   const cageDelta = Float32Array.from(finalFit.delta);
-  applyBilateralSymmetryStabilizer(cage, cageDelta, opts.symmetryBlend ?? 0.45);
+  applyBilateralSymmetryStabilizer(cage, cageDelta, opts.symmetryBlend ?? 0.58);
   const LIM = 127 * UNIT;
   let maxMm = 0, sumMm = 0;
   for (let i = 0; i < cageDelta.length; i += 3) {

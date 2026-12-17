@@ -92,7 +92,7 @@ import {
   resolveGroomMode,
 } from '../playkit/avatar/wardrobe/hairEngine';
 import { argillaHandles } from '../playkit/avatar/wardrobe/argillaHair';
-import { BROW_STYLES, HAIR_STYLES } from '../playkit/avatar/wardrobe/hair';
+import { BROW_STYLES, HAIR_STYLES, findEyeLidLoops } from '../playkit/avatar/wardrobe/hair';
 import { driveSpeechVisemes, rigPose } from '../playkit/head/faceRig';
 import { ContractPoser, computeBodyPosture, fitSeatTargets } from '../playkit/avatar/avatarPoser';
 import { BODY_PRESETS, BODY_PRESET_BY_ID } from '../playkit/avatar/presets';
@@ -115,6 +115,7 @@ import {
 import {
   buildLandmarkWeights,
   buildProfileOutlineFrame,
+  computeRenderResidualCorrections,
   encodeCageLikeness,
   fitHeadGeometryFromMultiView,
   solveWeakPerspective,
@@ -1566,4 +1567,101 @@ test('Feathered hairline wisps, soft sculpted 3D brows, and layered upper-body s
   const armAfter = poser.bones.get('leftUpperArm')!.quaternion.clone();
   assert.ok(legBefore.angleTo(legAfter) < 1e-6, 'upper-body gesture layer leaves lower-body walking leg pose untouched');
   assert.ok(armBefore.angleTo(armAfter) > 0.25, 'speechGesture raises & articulates left arm on vocal emphasis');
+});
+
+test('Anatomical eyelash loop welding, clinical walk/run gait kinematics, and closed-loop 3D face feedback', () => {
+  // 1. Deduplicated UV-seam eyelid loop welding + anterior front-margin neighbor selection
+  const eyeL = new THREE.Vector3(0.03, 1.56, 0.105);
+  const eyeR = new THREE.Vector3(-0.03, 1.56, 0.105);
+  const N = 16; // 16 unique ring positions duplicated twice (front skin ring + back socket twin!)
+  const posArr: number[] = [];
+  const idxArr: number[] = [];
+  const pushV = (x: number, y: number, z: number) => { const id = posArr.length / 3; posArr.push(x, y, z); return id; };
+  for (const eye of [eyeL, eyeR]) {
+    const frontRim: number[] = [], backRim: number[] = [], frontOuter: number[] = [], backInner: number[] = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      const rx = eye.x + Math.cos(a) * 0.011;
+      const ry = eye.y + Math.sin(a) * 0.0045;
+      const rz = eye.z + 0.010;
+      frontRim.push(pushV(rx, ry, rz));
+      backRim.push(pushV(rx, ry, rz)); // UV-seam twin at identical XYZ!
+      frontOuter.push(pushV(rx + Math.cos(a) * 0.002, ry + Math.sin(a) * 0.002, rz + 0.0032)); // +3.2 mm anterior lid margin
+      backInner.push(pushV(rx, ry, rz - 0.0025)); // -2.5 mm recessed orbital pocket
+    }
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      idxArr.push(frontRim[i], frontRim[j], frontOuter[i], frontRim[j], frontOuter[j], frontOuter[i]);
+      idxArr.push(backRim[i], backInner[i], backRim[j], backRim[j], backInner[i], backInner[j]);
+    }
+  }
+  const fakeLidMap = { pos: new Float32Array(posArr), index: idxArr, head: { eyeL, eyeR } } as any;
+  const loops = findEyeLidLoops(fakeLidMap);
+  assert.equal(loops.length, 2, 'extracted both left and right deduplicated eyelid loops');
+  for (const lp of loops) {
+    assert.ok(lp.upper.length >= 7 && lp.lower.length >= 7, 'welded single closed ring split cleanly into upper & lower arcs');
+    assert.equal(lp.upper[0].u, 0, 'upper arc starts at inner canthus u=0');
+    assert.ok(Math.abs(lp.upper[lp.upper.length - 1].u - 1) < 1e-6, 'upper arc ends at outer canthus u=1');
+    // Every anterior margin neighbor sits strictly FORWARD (+Z) of the waterline rim vertex!
+    const mid = lp.upper[Math.floor(lp.upper.length / 2)];
+    assert.ok(posArr[mid.frontNb * 3 + 2] > posArr[mid.v * 3 + 2] + 0.002, 'anterior lid neighbor selected forward of waterline');
+  }
+
+  // 2. Clinical walk & run gait kinematics (correct knee phase, pelvic yaw sign, and relaxed arm hang)
+  const root = new THREE.Group();
+  const byName = new Map<string, THREE.Bone>();
+  for (const spec of BONES) {
+    const b = new THREE.Bone();
+    b.name = spec.name;
+    byName.set(spec.name, b);
+  }
+  for (const spec of BONES) {
+    const b = byName.get(spec.name)!;
+    if (spec.parent && byName.has(spec.parent)) {
+      const pSpec = BONE_BY_NAME.get(spec.parent)!;
+      b.position.set(spec.ref[0] - pSpec.ref[0], spec.ref[1] - pSpec.ref[1], spec.ref[2] - pSpec.ref[2]);
+      byName.get(spec.parent)!.add(b);
+    } else {
+      b.position.set(...spec.ref);
+      root.add(b);
+    }
+  }
+  root.updateMatrixWorld(true);
+  const poser = new ContractPoser(root);
+
+  // At left heel-strike (u = 0 -> phase = 0): knee nearly straight (<0.18 rad), hip yaw negative (left hip leads forward!)
+  poser.walk({ phase: Math.PI * 0.5, amp: 0.80, run: false, air: 0, speed: 1.4, t: 0.2 });
+  const strikeKnee = byName.get('leftLowerLeg')!.quaternion.angleTo(new THREE.Quaternion());
+  const strikeHipYaw = new THREE.Euler().setFromQuaternion(byName.get('hips')!.quaternion, 'YXZ').y;
+  const strikeChestYaw = new THREE.Euler().setFromQuaternion(byName.get('chest')!.quaternion, 'YXZ').y;
+  assert.ok(strikeKnee < 0.20, `heel-strike knee is nearly straight (${strikeKnee.toFixed(3)} rad)`);
+  assert.ok(strikeHipYaw < -0.04, `left hip leads forward (Ry < 0) at left heel strike (${strikeHipYaw.toFixed(3)} rad)`);
+  assert.ok(strikeChestYaw > 0.02, `thorax counter-rotates opposite pelvis (${strikeChestYaw.toFixed(3)} rad)`);
+
+  // At left loading response (u = 0.14): knee cushions weight smoothly (> strikeKnee)
+  poser.walk({ phase: Math.PI * 0.5 + 0.14 * Math.PI * 2, amp: 0.80, run: false, air: 0, speed: 1.4, t: 0.35 });
+  const loadKnee = byName.get('leftLowerLeg')!.quaternion.angleTo(new THREE.Quaternion());
+  assert.ok(loadKnee > strikeKnee + 0.08, `loading-response knee cushions landing (${loadKnee.toFixed(3)} > ${strikeKnee.toFixed(3)})`);
+
+  // At left mid-swing (u = 0.73): knee peaks cleanly for ground clearance (> 0.85 rad walk, > 1.35 rad run!)
+  poser.walk({ phase: Math.PI * 0.5 + 0.73 * Math.PI * 2, amp: 0.80, run: false, air: 0, speed: 1.4, t: 0.8 });
+  const swingKneeWalk = byName.get('leftLowerLeg')!.quaternion.angleTo(new THREE.Quaternion());
+  poser.walk({ phase: Math.PI * 0.5 + 0.66 * Math.PI * 2, amp: 0.94, run: true, air: 0, speed: 4.4, t: 0.8 });
+  const swingKneeRun = byName.get('leftLowerLeg')!.quaternion.angleTo(new THREE.Quaternion());
+  assert.ok(swingKneeWalk > 0.85, `walk mid-swing knee clears ground (${swingKneeWalk.toFixed(3)} rad)`);
+  assert.ok(swingKneeRun > 1.35, `run mid-swing tucks athletic heel recovery (${swingKneeRun.toFixed(3)} rad)`);
+
+  // 3. Closed-loop 3D render-vs-reference residual calculator
+  const refLm = Array.from({ length: 478 }, (_, i) => ({
+    x: i === 33 ? 180 : i === 263 ? 332 : 256 + ((i % 19) - 9) * 8,
+    y: i === 33 || i === 263 ? 220 : 256 + (Math.floor(i / 25) - 9) * 10,
+  }));
+  const exact = computeRenderResidualCorrections(refLm, refLm, 0.095);
+  assert.equal(exact.rmsMm, 0);
+  assert.equal(exact.geometryPct, 100);
+  // Shift jaw/chin landmarks down & outward by +6 px -> produces measurable residual & positive corrective deltas
+  const shiftedRen = refLm.map((p, i) => (i === 152 || i === 148 || i === 377 ? { x: p.x + 4, y: p.y + 6 } : p));
+  const fb = computeRenderResidualCorrections(shiftedRen, refLm, 0.095, { gain: 0.8 });
+  assert.ok(fb.rmsMm > 0.1 && fb.geometryPct < 100, `detects rendered chin residual (${fb.rmsMm}mm, ${fb.geometryPct}%)`);
+  assert.ok(fb.offsetsM[152 * 3 + 1] > 0.001, 'pulls low rendered chin upward (+Y in metres) to match reference');
 });

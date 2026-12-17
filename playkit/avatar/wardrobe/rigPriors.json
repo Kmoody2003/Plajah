@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "totalRuns": 12,
+  "totalRuns": 14,
   "lessons": [
     {
       "id": "learned-garment_outer_color_mismatch-wardrobe_outerHex-halfUpWaves_earExposed",
@@ -10,13 +10,13 @@
         "earExposed"
       ],
       "actionKey": "wardrobe.outerHex",
-      "deltaValue": 10.8275,
-      "verifiedHits": 4,
+      "deltaValue": 10.8694,
+      "verifiedHits": 6,
       "rollbacks": 0,
-      "avgScoreGain": 3.03,
+      "avgScoreGain": 2.9,
       "confidence": 0.99,
-      "lastLearnedAt": 1797450732064,
-      "note": "Compensated outer garment albedo toward #1e1b1c (ΔE 10.8)."
+      "lastLearnedAt": 1797483856659,
+      "note": "Compensated outer garment albedo toward #1e1b1c (ΔE 10.9)."
     },
     {
       "id": "seed-hair-scalp-root-seating",
@@ -88,13 +88,13 @@
         "earExposed"
       ],
       "actionKey": "body.thighsDelta",
-      "deltaValue": -0.1734,
-      "verifiedHits": 16,
-      "rollbacks": 10,
-      "avgScoreGain": 1.8,
-      "confidence": 0.49,
-      "lastLearnedAt": 1797450738563,
-      "note": "Adjusted thighs sculpt (-0.18) toward reference leg silhouette."
+      "deltaValue": -0.1712,
+      "verifiedHits": 19,
+      "rollbacks": 12,
+      "avgScoreGain": 1.83,
+      "confidence": 0.45,
+      "lastLearnedAt": 1797483912254,
+      "note": "Adjusted thighs sculpt (-0.16) toward reference leg silhouette."
     },
     {
       "id": "learned-body_hips_mismatch-body_hipsDelta-halfUpWaves_earExposed",
@@ -105,11 +105,11 @@
       ],
       "actionKey": "body.hipsDelta",
       "deltaValue": -0.2,
-      "verifiedHits": 16,
-      "rollbacks": 10,
-      "avgScoreGain": 1.8,
-      "confidence": 0.49,
-      "lastLearnedAt": 1797450738563,
+      "verifiedHits": 19,
+      "rollbacks": 12,
+      "avgScoreGain": 1.83,
+      "confidence": 0.45,
+      "lastLearnedAt": 1797483912254,
       "note": "Adjusted hips sculpt (-0.2) toward reference pelvis width."
     },
     {
@@ -121,11 +121,11 @@
       ],
       "actionKey": "body.shouldersDelta",
       "deltaValue": -0.1799,
-      "verifiedHits": 16,
-      "rollbacks": 10,
-      "avgScoreGain": 1.8,
-      "confidence": 0.49,
-      "lastLearnedAt": 1797450738563,
+      "verifiedHits": 19,
+      "rollbacks": 12,
+      "avgScoreGain": 1.83,
+      "confidence": 0.45,
+      "lastLearnedAt": 1797483912254,
       "note": "Nudged shoulders sculpt -0.18 toward front reference band."
     },
     {
@@ -136,13 +136,13 @@
         "earExposed"
       ],
       "actionKey": "skin.albedoHex",
-      "deltaValue": 15.8195,
-      "verifiedHits": 6,
-      "rollbacks": 3,
-      "avgScoreGain": 2.13,
-      "confidence": 0.49,
-      "lastLearnedAt": 1797450738563,
-      "note": "Adjusted base skin albedo toward #a07b6f to close ΔE 17.3."
+      "deltaValue": 17.1155,
+      "verifiedHits": 9,
+      "rollbacks": 5,
+      "avgScoreGain": 2.09,
+      "confidence": 0.45,
+      "lastLearnedAt": 1797483912254,
+      "note": "Adjusted base skin albedo toward #a98a92 to close ΔE 17.2."
     },
     {
       "id": "seed-hair-exposed-ear-clearance",

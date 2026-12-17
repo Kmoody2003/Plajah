@@ -402,23 +402,28 @@ function browTexture(): THREE.CanvasTexture {
 
 /**
  * Copy skin weights and all face/body morph targets (`likeness`, `brow*`, `eye*`, `body_*`, `sculpt_*`)
- * from `body` onto a lid/brow/tear-line card geometry via `src[vert] -> bodyVert`.
+ * from `body` onto a lid/brow/tear-line card geometry via `src[vert] -> bodyVert` (or weighted pairs
+ * `[vA, vB, wB]` so anterior lash-line roots track the exact blended eyelid skin surface during blinks!).
  */
 function bindFaceCardsToBody(
   body: THREE.SkinnedMesh,
   geo: THREE.BufferGeometry,
-  src: number[],
+  src: Array<number | [number, number, number]>,
   mat: THREE.Material,
   name: string,
   renderOrder = 0,
 ): THREE.SkinnedMesh {
   const g = body.geometry;
   const n = src.length;
+  const vPrimary = (entry: number | [number, number, number]) => (typeof entry === 'number' ? entry : entry[2] >= 0.5 ? entry[1] : entry[0]);
   for (const attrName of ['skinIndex', 'skinWeight'] as const) {
     const s = g.getAttribute(attrName) as THREE.BufferAttribute;
     const Arr = (s.array as any).constructor;
     const out = new Arr(n * 4);
-    for (let j = 0; j < n; j++) for (let c = 0; c < 4; c++) out[j * 4 + c] = s.array[src[j] * 4 + c];
+    for (let j = 0; j < n; j++) {
+      const vi = vPrimary(src[j]);
+      for (let c = 0; c < 4; c++) out[j * 4 + c] = s.array[vi * 4 + c];
+    }
     geo.setAttribute(attrName, new THREE.BufferAttribute(out, 4, s.normalized));
   }
   const dict = body.morphTargetDictionary ?? {};
@@ -426,7 +431,16 @@ function bindFaceCardsToBody(
   geo.morphAttributes.position = names.map((nm) => {
     const m = g.morphAttributes.position![dict[nm]] as THREE.BufferAttribute;
     const out = new Float32Array(n * 3);
-    for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) out[j * 3 + c] = m.array[src[j] * 3 + c];
+    for (let j = 0; j < n; j++) {
+      const entry = src[j];
+      if (typeof entry === 'number') {
+        for (let c = 0; c < 3; c++) out[j * 3 + c] = m.array[entry * 3 + c];
+      } else {
+        const [a, b, wb] = entry;
+        const wa = 1 - wb;
+        for (let c = 0; c < 3; c++) out[j * 3 + c] = m.array[a * 3 + c] * wa + m.array[b * 3 + c] * wb;
+      }
+    }
     return new THREE.BufferAttribute(out, 3);
   });
   geo.morphTargetsRelative = true;
@@ -534,116 +548,340 @@ export function buildBrows(map: BodyMap, style: { thick: number; width: number; 
   return grp;
 }
 
-// ── layered curved eyelashes & wet lacrimal tear-line ──────────────────────────────────────────────────────────
+// ── anatomically conformed eyelashes & wet lacrimal tear-line ──────────────────────────────────────────────────
+const lashSm = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 let lashTex: THREE.CanvasTexture | null = null;
-/** High-resolution curved, tapered multi-clump eyelash strip (alpha), drawn once */
+/**
+ * High-resolution 1024×256 feathered individual-strand eyelash strip (inner corner u=0 → outer corner u=1).
+ * Uses delicate natural micro-clumps, progressive outer-third feline sweep, and zero harsh root bar so
+ * lashes blend organically into sculpted almond, hooded, or photo-projected eyelids without cutout ledges.
+ */
 function lashTexture(): THREE.CanvasTexture {
   if (lashTex) return lashTex;
-  const W = 512, Hh = 128, c = document.createElement('canvas'); c.width = W; c.height = Hh;
+  const W = 1024, Hh = 256, c = document.createElement('canvas'); c.width = W; c.height = Hh;
   const g = c.getContext('2d')!;
-  let s = 5; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  let s = 13; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
   g.lineCap = 'round';
-  // Soft lash-root mascara line along the base makes lid contact look crisp and natural
+  // Ultra-subtle lash-root shadow ONLY across the true lash-bearing span (u ∈ [0.14..0.96]), zero dark ledge in tear duct!
   const rootGrad = g.createLinearGradient(0, Hh - 14, 0, Hh);
-  rootGrad.addColorStop(0, 'rgba(12,9,8,0)');
-  rootGrad.addColorStop(1, 'rgba(12,9,8,0.52)');
-  g.fillStyle = rootGrad; g.fillRect(0, Hh - 14, W, 14);
-  for (let i = 0; i < 210; i++) {
-    const frac = i / 210;
-    const x = frac * W + (rnd() - 0.5) * 3.5;
-    // Slight natural sweep longer toward outer eye corner + subtle clumped pairs
-    const len = Hh * (0.50 + 0.48 * rnd()) * (0.55 + 0.45 * Math.sin(frac * Math.PI));
-    const bend = (6 + rnd() * 11) * (frac > 0.5 ? 1.15 : 0.85);
-    const w = 1.0 + rnd() * 1.45;
-    g.strokeStyle = `rgba(10,8,7,${0.72 + 0.28 * rnd()})`;
-    g.beginPath(); g.moveTo(x, Hh);
-    for (let t = 0.1; t <= 1.001; t += 0.1) {
-      g.lineWidth = w * Math.pow(1 - t, 0.85);
-      g.lineTo(x + bend * t * t, Hh - len * t);
-      g.stroke();
-      g.beginPath();
-      g.moveTo(x + bend * t * t, Hh - len * t);
+  rootGrad.addColorStop(0, 'rgba(18,13,11,0)');
+  rootGrad.addColorStop(1, 'rgba(18,13,11,0.34)');
+  g.fillStyle = rootGrad;
+  g.fillRect(W * 0.14, Hh - 14, W * 0.82, 14);
+
+  // Paint ~135 finely tapered curved lashes grouped into natural organic micro-clumps (inner u=0.13 -> outer u=0.98)
+  const clumpCount = 34;
+  for (let cl = 0; cl < clumpCount; cl++) {
+    const uClump = 0.13 + (cl / (clumpCount - 1)) * 0.85;
+    // Smooth anatomical envelope: zero on caruncle, gentle inner build, lush peak at u ≈ 0.72, clean outer taper
+    const innerRamp = lashSm(0.11, 0.28, uClump);
+    const outerRamp = lashSm(1.00, 0.88, uClump);
+    const env = innerRamp * outerRamp * (0.68 + 0.32 * Math.sin(Math.pow(uClump, 0.80) * Math.PI));
+    const hairsInClump = 3 + (cl % 3 === 0 ? 2 : 1);
+    const clumpSweep = -12 + uClump * 54 + (rnd() - 0.5) * 10; // inner lashes fan slightly medial; outer sweep toward temple
+    for (let h = 0; h < hairsInClump; h++) {
+      const jitterU = (rnd() - 0.5) * 0.012;
+      const u = Math.min(0.99, Math.max(0.12, uClump + jitterU));
+      const x0 = u * W;
+      const len = Hh * env * (0.64 + 0.34 * rnd());
+      const bend = clumpSweep + (rnd() - 0.5) * 14;
+      const w0 = (1.5 + rnd() * 1.4) * (0.65 + 0.35 * env);
+      const alpha = (0.58 + 0.34 * rnd()) * Math.min(1, env * 1.35);
+      // Warm dark espresso-neutral strokes so `mat.color` tints every hair color cleanly without harsh black aliasing
+      const lum = Math.round(28 + rnd() * 22);
+      g.strokeStyle = `rgba(${lum},${Math.round(lum * 0.84)},${Math.round(lum * 0.76)},${alpha.toFixed(3)})`;
+      const steps = 10;
+      let px = x0, py = Hh;
+      for (let k = 1; k <= steps; k++) {
+        const t = k / steps;
+        const nx = x0 + bend * t * t;
+        const ny = Hh - len * t;
+        g.lineWidth = Math.max(0.35, w0 * Math.pow(1 - t, 1.15));
+        g.beginPath();
+        g.moveTo(px, py);
+        g.lineTo(nx, ny);
+        g.stroke();
+        px = nx; py = ny;
+      }
     }
   }
-  lashTex = new THREE.CanvasTexture(c); lashTex.colorSpace = THREE.SRGBColorSpace;
+  lashTex = new THREE.CanvasTexture(c);
+  lashTex.colorSpace = THREE.SRGBColorSpace;
+  lashTex.anisotropy = 4;
   return lashTex;
 }
 
-/** Collect eye-opening boundary rim edges for both eyes on the body mesh. */
-function findEyeLidRims(map: BodyMap): Array<{ eye: THREE.Vector3; rim: Array<[number, number]> }> {
-  const idx = map.index;
-  const edges = new Map<number, number>();
-  const key = (a: number, b: number) => (a < b ? a * 1e6 + b : b * 1e6 + a);
-  for (let k = 0; k < idx.length; k += 3) {
-    for (const [a, b] of [[idx[k], idx[k + 1]], [idx[k + 1], idx[k + 2]], [idx[k + 2], idx[k]]]) {
-      const e = key(a, b);
-      edges.set(e, (edges.get(e) ?? 0) + 1);
-    }
-  }
-  return [map.head.eyeL, map.head.eyeR].map((eye) => {
-    const rim: Array<[number, number]> = [];
-    for (const [e, n] of edges) {
-      if (n !== 1) continue;
-      const a = Math.floor(e / 1e6), b = e % 1e6;
-      const near = (v: number) => Math.hypot(map.pos[v * 3] - eye.x, map.pos[v * 3 + 1] - eye.y, map.pos[v * 3 + 2] - eye.z) < 0.03;
-      if (near(a) && near(b)) rim.push([a, b]);
-    }
-    return { eye, rim };
-  });
+export interface EyeRimNode {
+  /** Deduplicated anterior-side waterline rim vertex id on `body`. */
+  v: number;
+  /** Anterior eyelid skin margin neighbor (1 ring forward of the inner waterline, sits on the real lash line!). */
+  frontNb: number;
+  /** Cumulative arc-length fraction `0..1` along this arc (0 = inner canthus, 1 = outer canthus). */
+  u: number;
+}
+
+export interface EyeLidLoop {
+  eye: THREE.Vector3;
+  /** +1 for left eye (+X), -1 for right eye (-X). */
+  sgn: number;
+  /** Ordered upper eyelid rim from inner canthus (`u = 0`) to outer canthus (`u = 1`). */
+  upper: EyeRimNode[];
+  /** Ordered lower eyelid rim from inner canthus (`u = 0`) to outer canthus (`u = 1`). */
+  lower: EyeRimNode[];
 }
 
 /**
- * Multi-layer curved eyelashes along each eye's lid rim:
- *   • Upper lid gets 2 staggered curved 3-segment arc rows (dense lash-root bed + naturally curled outer fringe,
- *     gently longer toward the outer corner).
- *   • Lower lid gets fine, delicate curved short lashes.
- * Every vertex inherits ALL lid blend shapes (`eyeBlink*`, `eyeWide*`, `eyeSquint*`, `likeness`, `body_*`).
+ * Extract ONE deduplicated, spatially welded, ordered upper & lower eyelid arc per eye.
+ * Fixes MakeHuman's UV-seam double eyelid boundary (where 56 raw boundary edges = 28×2 identical positions)
+ * AND locates each rim vertex's true anterior lid-skin neighbor (`frontNb`) so eyelashes root cleanly on the
+ * outer lid margin rather than stabbing through the eyelid from 3-5 mm behind the waterline!
  */
-export function buildLashes(map: BodyMap, color = '#181210'): THREE.SkinnedMesh | null {
+export function findEyeLidLoops(map: BodyMap): EyeLidLoop[] {
+  const idx = map.index;
+  const edges = new Map<number, number>();
+  const adj = new Map<number, Set<number>>();
+  const eKey = (a: number, b: number) => (a < b ? a * 1e6 + b : b * 1e6 + a);
+  for (let k = 0; k < idx.length; k += 3) {
+    for (const [a, b] of [[idx[k], idx[k + 1]], [idx[k + 1], idx[k + 2]], [idx[k + 2], idx[k]]]) {
+      const e = eKey(a, b);
+      edges.set(e, (edges.get(e) ?? 0) + 1);
+      let sa = adj.get(a); if (!sa) { sa = new Set(); adj.set(a, sa); } sa.add(b);
+      let sb = adj.get(b); if (!sb) { sb = new Set(); adj.set(b, sb); } sb.add(a);
+    }
+  }
+
+  const out: EyeLidLoop[] = [];
+  for (const eye of [map.head.eyeL, map.head.eyeR]) {
+    const sgn = Math.sign(eye.x || 1);
+    const rimVerts = new Set<number>();
+    const rawEdges: Array<[number, number]> = [];
+    for (const [e, n] of edges) {
+      if (n !== 1) continue;
+      const a = Math.floor(e / 1e6), b = e % 1e6;
+      const near = (v: number) => Math.hypot(map.pos[v * 3] - eye.x, map.pos[v * 3 + 1] - eye.y, map.pos[v * 3 + 2] - eye.z) < 0.032;
+      if (near(a) && near(b)) { rimVerts.add(a); rimVerts.add(b); rawEdges.push([a, b]); }
+    }
+    if (rimVerts.size < 6) continue;
+
+    // Weld UV-seam twin vertices sharing the same 3D position (0.4 mm cell) so each eyelid edge is emitted ONCE
+    const cell = 0.0004;
+    const pKey = (v: number) => `${Math.round(map.pos[v * 3] / cell)},${Math.round(map.pos[v * 3 + 1] / cell)},${Math.round(map.pos[v * 3 + 2] / cell)}`;
+    const groupOfVert = new Map<number, number>();
+    const groups: number[][] = [];
+    const keyToGroup = new Map<string, number>();
+    for (const v of rimVerts) {
+      const pk = pKey(v);
+      let gi = keyToGroup.get(pk);
+      if (gi === undefined) { gi = groups.length; keyToGroup.set(pk, gi); groups.push([]); }
+      groups[gi].push(v);
+      groupOfVert.set(v, gi);
+    }
+
+    // Build welded loop adjacency and walk the primary closed eyelid ring (smallest radius closed loop around eye!)
+    const gAdj: Array<Set<number>> = Array.from({ length: groups.length }, () => new Set());
+    for (const [a, b] of rawEdges) {
+      const ga = groupOfVert.get(a)!, gb = groupOfVert.get(b)!;
+      if (ga !== gb) { gAdj[ga].add(gb); gAdj[gb].add(ga); }
+    }
+    const visited = new Uint8Array(groups.length);
+    let bestRing: number[] = [];
+    let bestRingScore = -Infinity;
+    for (let start = 0; start < groups.length; start++) {
+      if (visited[start] || gAdj[start].size < 2) continue;
+      const ring: number[] = [start];
+      visited[start] = 1;
+      let prev = -1, cur = start;
+      for (let guard = 0; guard < groups.length + 2; guard++) {
+        const nexts = [...gAdj[cur]].filter((nb) => nb !== prev);
+        const nxt = nexts.find((nb) => !visited[nb]);
+        if (nxt === undefined) break;
+        visited[nxt] = 1;
+        ring.push(nxt);
+        prev = cur; cur = nxt;
+      }
+      if (ring.length < 6) continue;
+      // Prefer the primary eyelid opening ring (tightest around eye center with >= 6 verts)
+      let meanDist = 0;
+      for (const gi of ring) {
+        const v = groups[gi][0];
+        meanDist += Math.hypot(map.pos[v * 3] - eye.x, map.pos[v * 3 + 1] - eye.y, map.pos[v * 3 + 2] - eye.z);
+      }
+      meanDist /= ring.length;
+      const score = ring.length - meanDist * 500;
+      if (score > bestRingScore) { bestRingScore = score; bestRing = ring; }
+    }
+    if (bestRing.length < 6) continue;
+
+    // Collect all original vertices belonging ONLY to `bestRing` (so adjacent outer-skin rings stay valid `frontNb` candidates!)
+    const ringVertSet = new Set<number>();
+    for (const gi of bestRing) for (const v of groups[gi]) ringVertSet.add(v);
+
+    // For each welded group on `bestRing`, pick the anterior-facing twin (highest neighbor +Z protrusion) + its front skin neighbor
+    const repV = new Int32Array(groups.length);
+    const frontNb = new Int32Array(groups.length);
+    for (const gi of bestRing) {
+      let bestV = groups[gi][0], bestScore = -Infinity, bestNb = groups[gi][0];
+      for (const v of groups[gi]) {
+        const vz = map.pos[v * 3 + 2];
+        const nbs = adj.get(v);
+        if (!nbs) continue;
+        let maxDz = -Infinity, topNb = v, sumDz = 0, cnt = 0;
+        for (const u of nbs) {
+          if (ringVertSet.has(u)) continue;
+          const dz = map.pos[u * 3 + 2] - vz;
+          sumDz += dz; cnt++;
+          if (dz > maxDz) { maxDz = dz; topNb = u; }
+        }
+        const score = cnt > 0 ? sumDz / cnt + maxDz * 0.5 : -10;
+        if (score > bestScore) { bestScore = score; bestV = v; bestNb = topNb; }
+      }
+      repV[gi] = bestV;
+      frontNb[gi] = bestNb;
+    }
+
+    // Locate true inner canthus (closest to nose midline) and outer canthus (farthest toward temple)
+    let innerPos = 0, outerPos = 0, minLat = Infinity, maxLat = -Infinity;
+    for (let i = 0; i < bestRing.length; i++) {
+      const v = repV[bestRing[i]];
+      const lat = (map.pos[v * 3] - eye.x) * sgn;
+      if (lat < minLat) { minLat = lat; innerPos = i; }
+      if (lat > maxLat) { maxLat = lat; outerPos = i; }
+    }
+    if (innerPos === outerPos) continue;
+
+    const N = bestRing.length;
+    const walkArc = (step: 1 | -1): number[] => {
+      const arc: number[] = [];
+      let i = innerPos;
+      for (let guard = 0; guard <= N; guard++) {
+        arc.push(bestRing[i]);
+        if (i === outerPos) break;
+        i = (i + step + N) % N;
+      }
+      return arc;
+    };
+    const arcA = walkArc(1);
+    const arcB = walkArc(-1);
+    const meanY = (arc: number[]) => arc.reduce((s, gi) => s + map.pos[repV[gi] * 3 + 1], 0) / Math.max(1, arc.length);
+    const [upperG, lowerG] = meanY(arcA) >= meanY(arcB) ? [arcA, arcB] : [arcB, arcA];
+
+    const toNodes = (arc: number[]): EyeRimNode[] => {
+      const cum = new Float32Array(arc.length);
+      for (let i = 1; i < arc.length; i++) {
+        const a = repV[arc[i - 1]], b = repV[arc[i]];
+        cum[i] = cum[i - 1] + Math.hypot(
+          map.pos[b * 3] - map.pos[a * 3],
+          map.pos[b * 3 + 1] - map.pos[a * 3 + 1],
+          map.pos[b * 3 + 2] - map.pos[a * 3 + 2],
+        );
+      }
+      const total = Math.max(1e-5, cum[arc.length - 1]);
+      return arc.map((gi, i) => ({ v: repV[gi], frontNb: frontNb[gi], u: cum[i] / total }));
+    };
+
+    out.push({ eye, sgn, upper: toNodes(upperG), lower: toNodes(lowerG) });
+  }
+  return out;
+}
+
+/**
+ * Anatomically conformed 3D curved eyelashes:
+ *   • Roots directly on the welded anterior eyelid skin margin (never 2× duplicated on UV seams or buried
+ *     behind the waterline!), inheriting ALL eyelid blend shapes (`eyeBlink*`, `eyeWide*`, `eyeSquint*`,
+ *     `likeness`, `body_*`, `sculpt_*`) via blended anterior-margin vertex weights.
+ *   • Maps one continuous arc-length UV strip (`u = 0..1` inner corner → outer corner) per lid so individual
+ *     tapered lashes sweep naturally toward the temple with zero lashes in the inner tear duct!
+ *   • Emerges forward FIRST (`+Z` dominant) before gently curling upward/outward so lashes NEVER stab or
+ *     conflict with the upper eyelid crease or eye shape!
+ */
+export function buildLashes(map: BodyMap, color = '#1a1412'): THREE.SkinnedMesh | null {
   if (typeof document === 'undefined') return null;
   const body = map.body, g = body.geometry;
   const P0 = g.getAttribute('position') as THREE.BufferAttribute;
-  const pos: number[] = [], uv: number[] = [], tris: number[] = [], src: number[] = [];
+  const pos: number[] = [], uv: number[] = [], tris: number[] = [], src: Array<number | [number, number, number]> = [];
 
-  for (const { eye, rim } of findEyeLidRims(map)) {
-    const sgn = Math.sign(eye.x || 1);
-    for (const [a, b] of rim) {
-      const ya = map.pos[a * 3 + 1], yb = map.pos[b * 3 + 1];
-      const upper = (ya + yb) / 2 > eye.y - 0.001;
-      const layers: ReadonlyArray<{ lenMul: number; curlY: number; zOff: number; vTop: number }> = upper
-        ? [
-            { lenMul: 0.72, curlY: 0.25, zOff: 0.0004, vTop: 0.85 },
-            { lenMul: 1.05, curlY: 0.65, zOff: 0.0008, vTop: 1.00 },
-          ]
-        : [{ lenMul: 0.92, curlY: -0.30, zOff: 0.0004, vTop: 0.62 }];
-
+  for (const { eye, sgn, upper, lower } of findEyeLidLoops(map)) {
+    const buildArc = (
+      arc: EyeRimNode[],
+      isUpper: boolean,
+      layers: ReadonlyArray<{ lenMul: number; curlY: number; rootBlend: number; zClear: number; vTop: number }>,
+    ) => {
+      if (arc.length < 3) return;
       for (const layer of layers) {
+        const rows = 4; // 4-segment silky J-curl clears the upper eyelid fold completely in front, 3/4 & 90° profile!
         const base = pos.length / 3;
-        const rows = 3; // root -> mid-arch -> curled tip (smooth curved silhouette in 90° side profile!)
+        const cols = arc.length;
         for (let r = 0; r <= rows; r++) {
           const t = r / rows;
-          for (const [v, u] of [[a, 0], [b, 1]] as const) {
-            const dx = map.pos[v * 3] - eye.x, dy = map.pos[v * 3 + 1] - eye.y;
-            const l = Math.hypot(dx, dy) || 1;
-            // Subtle outer-corner flare (real lashes lengthen gently toward the temple side!)
-            const lateral = (dx * sgn) / 0.016; // -1 inner corner .. +1 outer corner
-            const sideTaper = 1 - 0.42 * Math.min(1, lateral * lateral) + 0.16 * Math.max(0, lateral);
-            const L = (upper ? 0.0092 : 0.0040) * sideTaper * layer.lenMul;
-            const dRoot = new THREE.Vector3((dx / l) * 0.42, (upper ? 0.35 : -0.45) + (dy / l) * 0.18, 0.84).normalize();
-            const dTip = new THREE.Vector3((dx / l) * 0.52, (upper ? 0.92 : -0.82) + layer.curlY * 0.25, 0.46).normalize();
-            const p = new THREE.Vector3(P0.getX(v), P0.getY(v), P0.getZ(v) + layer.zOff);
-            const pt = p.clone().addScaledVector(dRoot, L * t * (1 - 0.35 * t)).addScaledVector(dTip, L * 0.45 * t * t);
-            pos.push(pt.x, pt.y, pt.z);
+          for (let ci = 0; ci < cols; ci++) {
+            const node = arc[ci];
+            const u = node.u;
+            const prevNode = arc[Math.max(0, ci - 1)];
+            const nextNode = arc[Math.min(cols - 1, ci + 1)];
+            // Local tangent running smoothly inner -> outer along the sculpted eyelid curve
+            let tx = map.pos[nextNode.v * 3] - map.pos[prevNode.v * 3];
+            let ty = map.pos[nextNode.v * 3 + 1] - map.pos[prevNode.v * 3 + 1];
+            let tz = map.pos[nextNode.v * 3 + 2] - map.pos[prevNode.v * 3 + 2];
+            const tl = Math.hypot(tx, ty, tz) || 1;
+            tx /= tl; ty /= tl; tz /= tl;
+
+            // Anatomical lash length profile: zero on inner tear duct (`u < 0.12`), lush outer-third feline sweep, clean outer taper
+            const env = isUpper
+              ? lashSm(0.11, 0.25, u) * lashSm(1.00, 0.89, u) * (0.68 + 0.32 * Math.sin(Math.pow(u, 0.78) * Math.PI))
+              : lashSm(0.20, 0.34, u) * lashSm(0.95, 0.82, u) * 0.88;
+            const L = (isUpper ? 0.0058 : 0.0024) * env * layer.lenMul;
+
+            // Anchor root directly on the ANTERIOR lid margin (`lerp(v, frontNb, rootBlend)`) so lashes never penetrate skin!
+            const wb = node.frontNb !== node.v ? layer.rootBlend : 0;
+            const wa = 1 - wb;
+            const rx = P0.getX(node.v) * wa + P0.getX(node.frontNb) * wb;
+            const ry = P0.getY(node.v) * wa + P0.getY(node.frontNb) * wb;
+            const rz = P0.getZ(node.v) * wa + P0.getZ(node.frontNb) * wb + layer.zClear;
+
+            // Outward eye normal + gentle lateral temple fan (`u -> 1` fans gracefully outward!)
+            const dx = map.pos[node.v * 3] - eye.x;
+            const fanOut = (-0.12 + u * 0.42) * sgn;
+            const outX = (dx / 0.025) * 0.18 + tx * 0.22 * (u - 0.35) + fanOut * 0.28;
+
+            // Emerge FORWARD (+Z) out of the anterior lid margin FIRST so lashes clear hooded/almond upper lids,
+            // then curl gracefully UPWARD (+Y) on upper lid or gently DOWNWARD (-Y) on lower lid!
+            const dRoot = new THREE.Vector3(outX * 0.7, isUpper ? -0.06 : -0.26, 0.96).normalize();
+            const dTip = new THREE.Vector3(outX * 1.15, isUpper ? (0.48 + layer.curlY * 0.42) : -0.62, 0.72).normalize();
+            const fRoot = L * t * (1 - 0.30 * t);
+            const fTip = L * 0.56 * t * t;
+            pos.push(
+              rx + dRoot.x * fRoot + dTip.x * fTip,
+              ry + dRoot.y * fRoot + dTip.y * fTip,
+              rz + dRoot.z * fRoot + dTip.z * fTip,
+            );
             uv.push(u, t * layer.vTop);
-            src.push(v);
+            src.push(wb > 0 ? [node.v, node.frontNb, wb] : node.v);
           }
         }
         for (let r = 0; r < rows; r++) {
-          const r0 = base + r * 2, r1 = base + (r + 1) * 2;
-          tris.push(r0, r1, r0 + 1, r0 + 1, r1, r1 + 1);
+          for (let ci = 0; ci < cols - 1; ci++) {
+            const a0 = base + r * cols + ci;
+            const a1 = a0 + 1;
+            const b0 = base + (r + 1) * cols + ci;
+            const b1 = b0 + 1;
+            tris.push(a0, b0, a1, a1, b0, b1);
+          }
         }
       }
-    }
+    };
+
+    // Upper lid: 2 delicate staggered rows (tight lash-root fullness + gently curled outer fringe)
+    buildArc(upper, true, [
+      { lenMul: 0.74, curlY: 0.28, rootBlend: 0.56, zClear: 0.0004, vTop: 0.88 },
+      { lenMul: 1.00, curlY: 0.62, rootBlend: 0.70, zClear: 0.0007, vTop: 1.00 },
+    ]);
+    // Lower lid: delicate sparse fringe rooted cleanly on outer lower lid margin (never speckling the lower sclera!)
+    buildArc(lower, false, [
+      { lenMul: 0.65, curlY: -0.25, rootBlend: 0.86, zClear: 0.0009, vTop: 0.62 },
+    ]);
   }
   if (!tris.length) return null;
   const geo = new THREE.BufferGeometry();
@@ -651,39 +889,48 @@ export function buildLashes(map: BodyMap, color = '#181210'): THREE.SkinnedMesh 
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(tris);
   geo.computeVertexNormals();
-  const mat = new THREE.MeshStandardMaterial({ color, map: lashTexture(), alphaTest: 0.26, transparent: false, side: THREE.DoubleSide, roughness: 0.48 });
-  return bindFaceCardsToBody(body, geo, src, mat, 'lashes', 1);
+  const mat = new THREE.MeshPhysicalMaterial({
+    color,
+    map: lashTexture(),
+    transparent: true,
+    opacity: 0.90,
+    depthWrite: false,
+    alphaTest: 0.015,
+    side: THREE.DoubleSide,
+    roughness: 0.42,
+    specularIntensity: 0.28,
+  });
+  return bindFaceCardsToBody(body, geo, src, mat, 'lashes', 4);
 }
 
 /**
- * MetaHuman wet lacrimal tear-line meniscus & subtle inner-corner caruncle ribbon hugging each lower eyelid rim.
- * Inherits all lid blink/squint/likeness morphs so the glossy wet highlight moves seamlessly with the eyelids.
+ * MetaHuman wet lacrimal tear-line meniscus & subtle inner-corner caruncle ribbon hugging each deduplicated
+ * lower eyelid waterline rim. Inherits all lid blink/squint/likeness morphs seamlessly.
  */
 export function buildTearLine(map: BodyMap): THREE.SkinnedMesh | null {
   const body = map.body, g = body.geometry;
   const P0 = g.getAttribute('position') as THREE.BufferAttribute;
-  const pos: number[] = [], col: number[] = [], tris: number[] = [], src: number[] = [];
+  const pos: number[] = [], col: number[] = [], tris: number[] = [], src: Array<number | [number, number, number]> = [];
 
-  for (const { eye, rim } of findEyeLidRims(map)) {
-    const sgn = Math.sign(eye.x || 1);
-    for (const [a, b] of rim) {
-      const ya = map.pos[a * 3 + 1], yb = map.pos[b * 3 + 1];
-      // Lower eyelid tear meniscus + inner lacrimal corner caruncle
-      const isLower = (ya + yb) * 0.5 <= eye.y + 0.002;
-      if (!isLower) continue;
-      const base = pos.length / 3;
-      for (const v of [a, b]) {
-        const vx = P0.getX(v), vy = P0.getY(v), vz = P0.getZ(v);
-        const lateral = ((map.pos[v * 3] - eye.x) * sgn) / 0.015; // -1 inner corner .. +1 outer corner
-        const isInner = Math.max(0, Math.min(1, (-lateral - 0.35) / 0.55));
-        // Soft pale translucent tear-film color shifting gently warmer/pinker at the inner caruncle
-        const cr = 0.94 + 0.04 * isInner, cg = 0.88 - 0.24 * isInner, cb = 0.90 - 0.26 * isInner;
-        // Inner edge sits slightly back on eyeball contact; outer edge rolls onto the lower waterline rim
-        const widthY = 0.0014 + 0.0011 * isInner;
-        pos.push(vx, vy + widthY * 0.35, vz - 0.0005); col.push(cr, cg, cb); src.push(v);
-        pos.push(vx, vy - widthY * 0.65, vz + 0.0007); col.push(cr, cg, cb); src.push(v);
-      }
-      tris.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+  for (const { lower } of findEyeLidLoops(map)) {
+    if (lower.length < 3) continue;
+    const base = pos.length / 3;
+    const cols = lower.length;
+    for (let ci = 0; ci < cols; ci++) {
+      const node = lower[ci];
+      const v = node.v;
+      const vx = P0.getX(v), vy = P0.getY(v), vz = P0.getZ(v);
+      const isInner = Math.max(0, Math.min(1, (0.28 - node.u) / 0.24));
+      // Soft pale translucent tear-film color shifting gently warmer/pinker at the inner caruncle
+      const cr = 0.94 + 0.04 * isInner, cg = 0.88 - 0.22 * isInner, cb = 0.90 - 0.24 * isInner;
+      const widthY = 0.0011 + 0.0009 * isInner;
+      // Inner edge sits lightly against eyeball; outer edge hugs the anterior waterline smoothly
+      pos.push(vx, vy + widthY * 0.30, vz - 0.0004); col.push(cr, cg, cb); src.push(v);
+      pos.push(vx, vy - widthY * 0.55, vz + 0.0006); col.push(cr, cg, cb); src.push(v);
+    }
+    for (let ci = 0; ci < cols - 1; ci++) {
+      const a = base + ci * 2;
+      tris.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
     }
   }
   if (!tris.length) return null;
@@ -696,13 +943,13 @@ export function buildTearLine(map: BodyMap): THREE.SkinnedMesh | null {
     color: 0xffffff,
     vertexColors: true,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.28,
     depthWrite: false,
     roughness: 0.04,
     clearcoat: 1.0,
     clearcoatRoughness: 0.02,
     ior: 1.38,
-    specularIntensity: 1.0,
+    specularIntensity: 0.95,
     side: THREE.DoubleSide,
   });
   return bindFaceCardsToBody(body, geo, src, mat, 'eye:tearline', 3);
