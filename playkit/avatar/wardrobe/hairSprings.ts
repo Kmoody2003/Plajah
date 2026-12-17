@@ -38,7 +38,7 @@ export function rigHangingHair(
   // only the free-hanging cascade below lower-ear/jaw level swings on 8-segment spring chains.
   const H = map.head;
   const attachY = opts.attachY ?? (H.chinY + 0.012);
-  const head = map.body.skeleton.bones.find((b) => b.name === 'head');
+  const head = map.body.skeleton.bones.find((b) => b.name === 'head' || b.name === 'Head'); // 'Head' on Forge models
   if (!head) return null;
 
   const all: Array<{ m: THREE.SkinnedMesh; i: number; t: number; azBin: number; c0: number; c1: number; w1: number }> = [];

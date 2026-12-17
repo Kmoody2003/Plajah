@@ -11,6 +11,9 @@ import * as THREE from 'three/webgpu';
 import { computeAdaptiveFov } from '../../../playkit/platform/mobileStandard';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB, retarget, dressForgeModel, CMU_TO_CONTRACT, type RigSpec } from './core/character';
+import { groomForgeModel } from '../../../playkit/avatar/wardrobe/forgeHeadMap';
+import { livingHairOnRoot } from '../../../playkit/character/livingSkin';
+import { SpringBones } from '../../../playkit/character/springBones';
 import { Bird, SPECIES } from './core/bird';
 import { OPENING_IDS, INTRO_IDS, NARRATOR, LINES } from './narration';
 import { roadX } from './chapter1';
@@ -42,6 +45,12 @@ export interface OpeningCtx {
 }
 
 /** Narrator's figure: peasant.web.glb (1.29 MB) until sayo.glb ships (?sayo=1 opts in early without a wasted 404). */
+/** Lady Sayo's hair, read off her portrait (front_4x): black, parted in the centre, no fringe, a little lift on top,
+ *  the sides falling past the ears' tops to the jaw before they are drawn back to a tie low at the nape. */
+const SAYO_HAIR = {
+  color: '#141216',
+  profile: { partPosition: 0, crownLiftM: 0.01, templeVolumeM: 0.012, backVolumeM: 0.012, bangsCoverage: 0, waveAmplitude: 0.04, earExposed: false, rootHex: '#0d0c0f', midHex: '#141216', tipHex: '#1d191b' },
+};
 const SAYO_URLS = new URLSearchParams(globalThis.location?.search ?? '').has('sayo')
   ? ['/games/era-clash/3d/assets/characters/sayo.glb', '/games/era-clash/3d/assets/characters/peasant.glb']
   : ['/games/era-clash/3d/assets/characters/peasant.glb'];
@@ -84,6 +93,7 @@ export class Opening {
   timing = { clicked: 0, started: 0, beats: [] as { line: string; at: number; dur: number; spoke?: number; said?: number }[], frames: 0, ended: 0, skipped: false };
   private bird: Bird;
   private sayo: THREE.Object3D | null = null;
+  private sayoHair: SpringBones | null = null;
   private sayoMixer: THREE.AnimationMixer | null = null;
   private room = new THREE.Group();
   private letter: { tex: THREE.CanvasTexture; draw(k: number): void } | null = null;
@@ -279,6 +289,7 @@ export class Opening {
     if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); }
     this.bird.update(dt);
     this.sayoMixer?.update(dt);
+    this.sayoHair?.update(dt);
     if (this.crewOn) this.seatCrew();
     if (this.frozen) return;
     if ((!pb || pb.id !== b.line) && t >= 1 && this.si < b.shots.length - 1) { this.si++; this.st = 0; b.shots[this.si].enter?.(); }
@@ -361,7 +372,11 @@ export class Opening {
       try {
         const g = await loadGLB(url);
         const fig = cloneSkinned(g.scene); fig.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
-        dressForgeModel(fig);   // Sayo from the Forge: node materials, her living face skin, soft-edged hair strands
+        const forged = dressForgeModel(fig);   // Sayo from the Forge: node materials, her living face skin, soft-edged hair strands
+        // her hair from the avatar rig's groom (curved cards, Marschner shading, spring-hung tail) in place of the Forge's
+        // strand cards: the portrait's centre part, a little lift, the sides over the ears' tops, drawn to a low tie
+        const groom = forged ? groomForgeModel(fig, 'lowpony', SAYO_HAIR.color, SAYO_HAIR.profile) : null;
+        if (groom) { livingHairOnRoot(fig); if (groom.springs.length) this.sayoHair = new SpringBones(fig, groom.springs, []); }
         // the Forge builds Sayo at her own 1.52 m; the stand-in is a 1.56 m figure already
         let idle = g.animations.find((a) => a.name === 'idle');
         if (!idle && url !== LEND_URL) {

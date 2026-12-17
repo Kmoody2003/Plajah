@@ -270,7 +270,7 @@ function skinnedByName(map: BodyMap, mb: MeshBuilder, mat: THREE.Material, extra
 function skinnedToHead(map: BodyMap, geo: THREE.BufferGeometry, mat: THREE.Material, name: string, renderOrder = 0): THREE.SkinnedMesh {
   const n = geo.getAttribute('position').count;
   const bones = map.body.skeleton.bones;
-  const headIdx = bones.findIndex((b) => b.name === 'head');
+  const headIdx = bones.findIndex((b) => b.name === 'head' || b.name === 'Head'); // 'Head' on Forge models (forgeHeadMap.ts)
   const bi = headIdx >= 0 ? headIdx : 0;
   const si = new Uint16Array(n * 4);
   const sw = new Float32Array(n * 4);
