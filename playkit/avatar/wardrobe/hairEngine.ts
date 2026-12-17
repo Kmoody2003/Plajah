@@ -150,14 +150,14 @@ export function getAaaHairAtlas(size = 1024): AaaHairAtlas {
   //   5,6: Silky outer breakup wisps & specular flyaways
   //   7: Soft feathered hairline & baby-hair transition fringe
   const colSpecs = [
-    { clumps: 3, strandsPerClump: 120, baseFill: 0.72, widthPx: 2.0, wave: 0.036, tipStart: 0.76, rootSoft: 0.06, spread: 0.44 },
-    { clumps: 4, strandsPerClump: 105, baseFill: 0.68, widthPx: 1.9, wave: 0.046, tipStart: 0.72, rootSoft: 0.07, spread: 0.43 },
-    { clumps: 3, strandsPerClump: 86,  baseFill: 0.36, widthPx: 1.7, wave: 0.058, tipStart: 0.66, rootSoft: 0.08, spread: 0.41 },
-    { clumps: 4, strandsPerClump: 78,  baseFill: 0.32, widthPx: 1.65, wave: 0.066, tipStart: 0.62, rootSoft: 0.09, spread: 0.40 },
-    { clumps: 5, strandsPerClump: 68,  baseFill: 0.28, widthPx: 1.55, wave: 0.052, tipStart: 0.64, rootSoft: 0.09, spread: 0.42 },
-    { clumps: 2, strandsPerClump: 26,  baseFill: 0.0,  widthPx: 1.15, wave: 0.076, tipStart: 0.54, rootSoft: 0.12, spread: 0.35 },
-    { clumps: 2, strandsPerClump: 22,  baseFill: 0.0,  widthPx: 1.05, wave: 0.088, tipStart: 0.48, rootSoft: 0.14, spread: 0.33 },
-    { clumps: 6, strandsPerClump: 46,  baseFill: 0.0,  widthPx: 1.15, wave: 0.028, tipStart: 0.42, rootSoft: 0.22, spread: 0.45 },
+    { clumps: 3, strandsPerClump: 120, baseFill: 0.72, widthPx: 2.0, wave: 0.036, tipStart: 0.78, rootSoft: 0.16, spread: 0.44 },
+    { clumps: 4, strandsPerClump: 105, baseFill: 0.68, widthPx: 1.9, wave: 0.046, tipStart: 0.76, rootSoft: 0.16, spread: 0.43 },
+    { clumps: 3, strandsPerClump: 86,  baseFill: 0.36, widthPx: 1.7, wave: 0.058, tipStart: 0.72, rootSoft: 0.18, spread: 0.41 },
+    { clumps: 4, strandsPerClump: 78,  baseFill: 0.32, widthPx: 1.65, wave: 0.066, tipStart: 0.70, rootSoft: 0.18, spread: 0.40 },
+    { clumps: 5, strandsPerClump: 68,  baseFill: 0.28, widthPx: 1.55, wave: 0.052, tipStart: 0.72, rootSoft: 0.18, spread: 0.42 },
+    { clumps: 2, strandsPerClump: 26,  baseFill: 0.0,  widthPx: 1.15, wave: 0.076, tipStart: 0.58, rootSoft: 0.16, spread: 0.35 },
+    { clumps: 2, strandsPerClump: 22,  baseFill: 0.0,  widthPx: 1.05, wave: 0.088, tipStart: 0.54, rootSoft: 0.18, spread: 0.33 },
+    { clumps: 6, strandsPerClump: 54,  baseFill: 0.0,  widthPx: 1.20, wave: 0.028, tipStart: 0.46, rootSoft: 0.24, spread: 0.46 },
   ];
 
   const colScale = colW / 128;
@@ -168,12 +168,13 @@ export function getAaaHairAtlas(size = 1024): AaaHairAtlas {
     const xMaxCol = Math.floor((c + 1) * colW) - 1;
     const xMidCol = (xMinCol + xMaxCol) * 0.5;
 
-    // Cohesive shaded under-clump body fill for Tier 1 & Tier 2 (sits DARKER than top strands for 3D groove depth!)
+    // Cohesive shaded under-clump body fill for Tier 1 & Tier 2:
+    // Begins right behind the delicate micro-strand tips (`v = 0.03..0.14`) so zero skin gap or headband strip appears!
     if (spec.baseFill > 0) {
       const bodyHalfW = colW * spec.spread;
       for (let y = 0; y < size; y++) {
         const v = y / (size - 1);
-        const rootEnv = smoothstep(0.0, spec.rootSoft, v);
+        const rootEnv = smoothstep(0.03, 0.14, v);
         const tipEnv = 1 - smoothstep(spec.tipStart, 0.99, v);
         const taperW = bodyHalfW * (0.94 - 0.58 * Math.pow(v, 2.2));
         const sway = Math.sin(v * Math.PI * 2.2 + c * 1.4) * colW * spec.wave * 0.55;
@@ -218,7 +219,8 @@ export function getAaaHairAtlas(size = 1024): AaaHairAtlas {
         const depthLayer = st / Math.max(1, spec.strandsPerClump - 1);
         const offsetFrac = (rand() - 0.5) * 2;
         const sLen = clamp(clumpLen * (0.74 + rand() * 0.30), 0.32, 0.995);
-        const sRoot = c === 7 ? rand() * 0.18 : rand() * 0.06;
+        // Gentle organic strand root stagger (`v = 0.005..0.07`) eliminates uniform cut lines without thinning the root!
+        const sRoot = c === 7 ? rand() * 0.16 : 0.005 + rand() * 0.065;
         const sWidth = Math.max(0.70, spec.widthPx * colScale * (0.60 + rand() * 0.75));
         const sWaveAmp = clumpAmp * (0.75 + rand() * 0.45);
         const sDrift = (rand() - 0.5) * clumpHalfW * 0.55;
@@ -646,13 +648,14 @@ export function buildCurvedHairCardsGeometry(
         fnx = nfx; fny = nfy; fnz = nfz;
       }
 
-      const rootPinch = 0.48 + 0.52 * smoothstep(0.0, 0.18, v);
-      // Natural feathery needle-tip taper: smoothly narrows lower third so ZERO squared-off card ends protrude!
-      const tipPinch = 1 - (1 - tipTaper) * smoothstep(0.42, 1.0, v);
+      const rootPinch = 0.56 + 0.44 * smoothstep(0.0, 0.20, v);
+      // Soft salon-layered tip taper (prevents sharp spiky needle-triangle card ends in side profile!)
+      const tipPinch = 1 - (1 - tipTaper) * smoothstep(0.52, 1.0, v);
       const halfW = g.width * 0.5 * rootPinch * tipPinch;
-      // Arched C-section ridge depth fades smoothly to 0 at roots and tips (zero blocky caps!)
-      const archEnv = smoothstep(0.0, 0.14, v) * (1 - 0.85 * smoothstep(0.75, 1.0, v));
-      const ridgeOut = Math.min(0.0032, halfW * archRatio * (0.25 + 0.75 * archEnv));
+      // Arched C-section ridge depth starts nearly flat (`0.03` = ~0.06 mm) at the root so card centers NEVER
+      // poke through forehead skin ahead of their edges (eliminating accordion hairline crimps!)
+      const archEnv = smoothstep(0.08, 0.30, v) * (1 - 0.85 * smoothstep(0.75, 1.0, v));
+      const ridgeOut = Math.min(0.0030, halfW * archRatio * (0.03 + 0.97 * archEnv));
 
       const lx = p[0] - sx * halfW, ly = p[1] - sy * halfW, lz = p[2] - sz * halfW;
       const mx = p[0] + fnx * ridgeOut, my = p[1] + fny * ridgeOut, mz = p[2] + fnz * ridgeOut;
@@ -1132,22 +1135,23 @@ export function generateAaaHairGuides(
     clamp(prof.backVolumeM * 560, 6, 16),
   ];
   const crownM: [number, number, number, number] = [
-    clamp(rawCrownMm[0], 3.5, 13) * 0.001,
-    clamp(rawCrownMm[1], 6.0, 22) * 0.001,
-    clamp(rawCrownMm[2], 7.0, 24) * 0.001,
-    clamp(rawCrownMm[3], 5.0, 18) * 0.001,
+    clamp(rawCrownMm[0] * 0.52, 2.0, 5.2) * 0.001,
+    clamp(rawCrownMm[1], 6.0, 18) * 0.001,
+    clamp(rawCrownMm[2], 7.0, 20) * 0.001,
+    clamp(rawCrownMm[3], 5.0, 16) * 0.001,
   ];
   const crownLoftAt = (t: number): number => {
-    // Root `t = 0` plants -2.0 mm INSIDE the skull so zero floating gap can ever exist!
-    if (t <= 0.001) return -0.0020;
+    // Root `t = 0` plants -1.6 mm INSIDE the skull, then emerges FLUSH & TANGENTIALLY along the forehead
+    // over `u = 0..0.34` (completely eliminates any sudden pompadour/helmet roll at the front hairline!)
+    if (t <= 0.001) return -0.0016;
     const u = clamp(t, 0, 1);
-    const bodyLift = u < 0.35
-      ? crownM[0] + (crownM[1] - crownM[0]) * smoothstep(0.0, 0.35, u)
-      : u < 0.72
-        ? crownM[1] + (crownM[2] - crownM[1]) * smoothstep(0.35, 0.72, u)
-        : crownM[2] + (crownM[3] - crownM[2]) * smoothstep(0.72, 1.0, u);
-    const emerge = smoothstep(0.0, 0.16, u);
-    return -0.0020 * (1 - emerge) + bodyLift * emerge;
+    const bodyLift = u < 0.42
+      ? crownM[0] + (crownM[1] - crownM[0]) * smoothstep(0.08, 0.42, u)
+      : u < 0.74
+        ? crownM[1] + (crownM[2] - crownM[1]) * smoothstep(0.42, 0.74, u)
+        : crownM[2] + (crownM[3] - crownM[2]) * smoothstep(0.74, 1.0, u);
+    const emerge = smoothstep(0.02, 0.30, u);
+    return -0.0016 * (1 - emerge) + bodyLift * emerge;
   };
 
   const earExposed = prof.earExposed ?? prof.halfUpGather;
@@ -1156,9 +1160,9 @@ export function generateAaaHairGuides(
   const rightDropM = clamp((prof.rightLengthRatio - 0.08) * bodyH, 0.06, 0.54);
   const backDropM = clamp((prof.backLengthRatio - 0.08) * bodyH, 0.09, 0.58);
   const partAz = clamp(prof.partPosition * 0.52, -0.52, 0.52);
-  // Silky natural salon wave parameters (low-frequency fluid undulations — ZERO zig-zag kinks!)
-  const waveAmpM = 0.0026 + clamp(prof.waveAmplitude, 0.05, 0.90) * 0.0052;
-  const waveFreq = clamp(prof.waveFrequency * 0.52, 1.05, 1.75);
+  // Lush dimensional salon S-wave parameters (visible graceful wave rhythm in BOTH front and 90° profile!)
+  const waveAmpM = 0.0062 + clamp(prof.waveAmplitude, 0.08, 0.90) * 0.0098;
+  const waveFreq = clamp(prof.waveFrequency * 0.78, 1.35, 2.35);
   const shoulderFlare = clamp(prof.shoulderWidthRatio ?? 1.05, 0.85, 1.35);
 
   /**
@@ -1212,12 +1216,14 @@ export function generateAaaHairGuides(
       cur[1] += stepDir[1] * segLen;
       cur[2] += stepDir[2] * segLen;
 
-      // Soft, organic 3D salon S-wave offset (damped completely at root `t=0` and softly at tip `t=1`)
-      const env = smoothstep(0.08, 0.50, t) * (1 - 0.25 * smoothstep(0.84, 1.0, t));
+      // Soft, dimensional 3D salon S-wave offset (both lateral AND radial depth so 90° profile shows flowing waves!)
+      const env = smoothstep(0.08, 0.45, t) * (1 - 0.18 * smoothstep(0.86, 1.0, t));
       const waveAng = t * Math.PI * 2 * waveFreq + phase;
       const waveLat = Math.sin(waveAng) * waveAmpM * ampScale * env;
-      // Keep radial depth oscillation very gentle (22% of lateral) so side profile silhouette stays silky-curved!
-      const waveRad = (Math.cos(waveAng) - Math.cos(phase)) * waveAmpM * 0.22 * ampScale * env;
+      // Graceful front-to-back S-wave fullness (`52%` of lateral + gentle outward mid-back swell & soft inward tip curl!)
+      const backBodySwell = Math.sin(t * Math.PI * 0.92) * 0.0085 * ampScale;
+      const tipCurl = -Math.pow(smoothstep(0.68, 1.0, t), 1.6) * 0.0065 * ampScale;
+      const waveRad = (Math.cos(waveAng) - Math.cos(phase)) * waveAmpM * 0.52 * ampScale * env + backBodySwell + tipCurl;
 
       let px = cur[0] + outX * waveRad + latX * waveLat;
       const py = cur[1];
@@ -1248,12 +1254,21 @@ export function generateAaaHairGuides(
     }
   };
 
-  // ── LAYER 1: Unified Organic Curved Crown & Temple Cap (ZERO 90° Forehead/Temple Box Corner!) ──
+  // ── LAYER 1: Unified Organic Curved Crown & Temple Cap (Conformed to Measured body.glb Scalp Hairline!) ──
+  // Measured MakeHuman body.glb scalp hairline (`H.centre`-relative elevation):
+  //   az = 0° -> +0.294 | 30° -> +0.049 | 45° -> -0.294 | 60° -> -0.570 | 90° (over ear top -0.470) -> -0.517
+  //   Ear pinna sits strictly at az ∈ [1.415, 1.733] (81°..99°), el ∈ [-0.829, -0.470]; nape reaches el = -1.11!
+  const hairlineElAt = (absAz: number): number => {
+    const t = clamp(absAz / 1.15, 0, 1);
+    // Exact smooth C2 fit to MakeHuman forehead-to-sideburn hairline (`+0.31` center -> `+0.06` at 30° -> `-0.26` at 45° -> `-0.50` at 62°)
+    return 0.31 - 0.81 * Math.pow(t, 1.85);
+  };
+
   if (!paintedScalp && prof.halfUpGather) {
-    // 1A. Unified swept-back crown & upper-temple locks following ONE smooth human hairline arc (`|a| <= 1.24`):
-    //     Organic root stagger + subtle off-center salon sweep dissolve any uniform comb-tooth line!
-    const sweepCount = 58;
-    const gatherEl = 0.06 + (prof.gatherHeightRatio ?? 0.58) * 0.18;
+    // 1A. Unified swept-back crown & upper-temple locks tucked 4 mm behind the feathered alpha-blended fringe
+    //     with flat tangential root emergence (ZERO accordion scallops, ZERO Elvis pompadour bump!)
+    const sweepCount = 64;
+    const gatherEl = 0.04 + (prof.gatherHeightRatio ?? 0.58) * 0.14;
     const uPart = clamp(prof.partPosition * 1.6, -0.35, 0.35);
     for (let k = 0; k < sweepCount; k++) {
       const frac = (k + 0.5) / sweepCount; // 0..1 left temple -> forehead center -> right temple
@@ -1261,28 +1276,27 @@ export function generateAaaHairGuides(
       const absU = Math.abs(u);
       const sideSign = u >= uPart ? 1 : -1;
 
-      // Smooth C2 human hairline curve matching realistic 1/3 forehead height + gentle organic root stagger
-      const a0 = u * 1.24 + (rand() - 0.5) * 0.036;
-      const rootStagger = (rand() - 0.5) * 0.034;
-      const e0 = 0.41 - 0.46 * Math.pow(absU, 2.2) - 0.16 * smoothstep(0.60, 1.0, absU) + rootStagger;
+      const a0 = u * 1.14 + (rand() - 0.5) * 0.022;
+      // Plant core hairline smoothly on `hairlineElAt` (+0.010 rad) with soft organic feathering — zero skin gap behind fringe!
+      const e0 = hairlineElAt(Math.abs(a0)) + 0.010 + (rand() - 0.5) * 0.010;
       const dStart: V3 = [Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)];
 
-      // Soft salon off-center sweeping arch across forehead & upper temple (stays gracefully ABOVE the ear helix!)
-      const sweepShift = sideSign * (0.14 + 0.12 * (1 - absU));
+      // Soft natural salon sweep up & back over crown and upper temple
+      const sweepShift = sideSign * (0.14 + 0.10 * (1 - absU));
       const dMid = norm3([
-        Math.sin(a0 + sweepShift * 0.35) * (0.44 + 0.48 * absU),
-        Math.max(0.04, 0.94 - 0.88 * Math.pow(absU, 1.85)),
-        0.16 - 0.36 * absU,
+        Math.sin(a0 + sweepShift * 0.35) * (0.42 + 0.50 * absU),
+        Math.max(0.02, 0.90 - 0.92 * Math.pow(absU, 1.80)),
+        0.14 - 0.36 * absU,
       ]);
 
-      // Converge smoothly into the rear half-up gather behind upper occiput (`|aEnd| in [2.38, π]`)
-      const aEnd = sideSign * (Math.PI - 0.08 - absU * 0.62 - rand() * 0.08);
-      const eEnd = gatherEl - absU * 0.22 + (rand() - 0.5) * 0.05;
+      // Converge smoothly into the rear half-up tuck behind upper occiput (`|aEnd| in [2.32, π]`)
+      const aEnd = sideSign * (Math.PI - 0.06 - absU * 0.68 - rand() * 0.08);
+      const eEnd = gatherEl - absU * 0.28 + (rand() - 0.5) * 0.05;
       const dEnd: V3 = [Math.sin(aEnd) * Math.cos(eEnd), Math.sin(eEnd), Math.cos(aEnd) * Math.cos(eEnd)];
 
       const points: V3[] = [], facing: V3[] = [];
-      const segs = 12;
-      const cardOffset = (k % 3 === 0 ? 0.0016 : k % 3 === 1 ? 0.0005 : -0.0005);
+      const segs = 14;
+      const cardOffset = (k % 3 === 0 ? 0.0012 : k % 3 === 1 ? 0.0004 : -0.0004);
       for (let i = 0; i <= segs; i++) {
         const t = i / segs;
         const s = t * t * (3 - 2 * t);
@@ -1291,114 +1305,120 @@ export function generateAaaHairGuides(
           (1 - s) * (1 - s) * dStart[1] + 2 * (1 - s) * s * dMid[1] + s * s * dEnd[1],
           (1 - s) * (1 - s) * dStart[2] + 2 * (1 - s) * s * dMid[2] + s * s * dEnd[2],
         ]);
-        const templeTight = 1 - 0.42 * smoothstep(0.25, 1.0, absU);
-        const lift = i === 0 ? -0.0022 : crownLoftAt(t) * templeTight + cardOffset * smoothstep(0.12, 0.5, t);
+        const templeTight = 1 - 0.45 * smoothstep(0.28, 1.0, absU);
+        const lift = i === 0 ? -0.0016 : crownLoftAt(t) * templeTight + cardOffset * smoothstep(0.18, 0.55, t);
         const hit = onSkullDir(dir, lift);
         points.push(hit.p);
         facing.push(hit.n);
       }
 
-      // Central crown locks cascade smoothly from the rear gather down into the back waves;
-      // outer temple locks taper silkily into the rear half-up twist (`tipTaper: 0.12`)!
-      if (absU < 0.68) {
-        const drop = backDropM * (0.76 + 0.22 * (1 - absU)) * (0.88 + rand() * 0.20);
-        appendWaveHang(points, facing, aEnd, drop, 0.005, k * 0.79, 0.90, 0);
+      // Crown locks cascade seamlessly from the rear tuck into lush staggered back S-waves!
+      if (absU < 0.72) {
+        const drop = backDropM * (0.70 + 0.28 * (1 - absU)) * (0.84 + rand() * 0.24);
+        appendWaveHang(points, facing, aEnd, drop, 0.006, k * 0.83, 1.02, 0);
       }
 
       coreGuides.push({
         points,
         facing,
-        width: (absU < 0.48 ? 0.024 : 0.019) + rand() * 0.006,
-        arch: 0.22,
-        column: absU < 0.45 ? (k % 2) : (2 + (k % 3)),
+        width: (absU < 0.48 ? 0.023 : 0.020) + rand() * 0.005,
+        arch: 0.18,
+        column: absU < 0.35 ? (k % 2 === 0 ? 1 : 2 + (k % 3)) : (2 + (k % 3)),
         toneJitter: 0.88 + rand() * 0.24,
-        rootAo: 0.56,
-        tipTaper: absU < 0.68 ? 0.12 : 0.14,
-        bankTwist: absU < 0.68 ? (sideSign * 0.12) : 0,
+        rootAo: 0.80,
+        tipTaper: absU < 0.72 ? 0.20 : 0.16,
+        bankTwist: absU < 0.72 ? (sideSign * 0.14) : 0,
       });
     }
 
-    // 1B. Lush Swept Lower-Temple / Supra-Auricular Curtain (26 per side): completely seals the temple stubble
-    //     zone between outer forehead and the ear attachment while curving cleanly UP & OVER the ear helix (`0 ear pts`!)
+    // 1B. Full Supra-Auricular Temple & Sideburn Curtain (32 per side):
+    //     Anchored along the sideburn/temple hairline (`el = -0.46..+0.02`), arching cleanly ABOVE the ear helix
+    //     (`el = -0.32..+0.14`, ear top is `-0.470`) and sweeping all the way BEHIND the ear (`|aBack| >= 2.02 rad`)
+    //     so the entire ear & broadcast earpiece stay 100% exposed (`0 ear pts`) with ZERO temple buzzcut gap!
     for (const sideSign of [-1, 1] as const) {
-      const tuckCount = 26;
+      const tuckCount = 32;
       for (let k = 0; k < tuckCount; k++) {
-        const f = k / (tuckCount - 1); // 0 = delicate pre-ear sideburn right ahead of tragus, 1 = merges seamlessly into Layer 1A temple
-        const a0 = sideSign * (1.20 - f * 0.18 + Math.sin(f * Math.PI) * 0.03 + (rand() - 0.5) * 0.025);
-        const e0 = -0.34 + f * 0.48 + (rand() - 0.5) * 0.016;
-        // Sweep generously across the supra-auricular temple wall just ABOVE the ear pinna (zero shaved-temple gap & 0 ear pts!)
-        const aOverEar = sideSign * (1.64 + (1 - f) * 0.10 + (rand() - 0.5) * 0.03);
-        const eOverEar = -0.09 + f * 0.36;
-        // Sweep all the way back into the rear half-up twist (never stopping in a vertical cliff behind the ear!)
-        const aBack = sideSign * (2.58 + (1 - f) * 0.38 + (rand() - 0.5) * 0.05);
-        const eBack = gatherEl - 0.24 + f * 0.34;
+        const f = k / (tuckCount - 1); // 0 = pre-ear temple right ahead of upper helix, 1 = seamlessly merges into Layer 1A
+        const a0 = sideSign * (1.26 - f * 0.34 + (rand() - 0.5) * 0.020);
+        const e0 = -0.52 + f * 0.56 + (rand() - 0.5) * 0.014;
+        // Sweep gracefully JUST ABOVE the ear pinna top (`-0.34` at `f=0`, rising smoothly to `+0.14` at `f=1`)
+        const aOverEar = sideSign * (1.58 + (1 - f) * 0.10 + (rand() - 0.5) * 0.020);
+        const eOverEar = -0.34 + f * 0.48;
+        // Clear completely behind the ear (`aBack >= 2.02 rad = 116°`) before turning down or tucking into rear gather!
+        const flowsDown = f < 0.36;
+        const aBack = sideSign * (flowsDown ? (2.06 + f * 0.52) : (2.38 + (1 - f) * 0.50)) + (rand() - 0.5) * 0.04;
+        const eBack = flowsDown ? (-0.64 + f * 0.38) : (gatherEl - 0.24 + f * 0.30);
 
         const points: V3[] = [], facing: V3[] = [];
-        const segs = 12;
+        const segs = 13;
         for (let i = 0; i <= segs; i++) {
           const t = i / segs;
           const s = t * t * (3 - 2 * t);
           const a = (1 - s) * (1 - s) * a0 + 2 * (1 - s) * s * aOverEar + s * s * aBack;
           const e = (1 - s) * (1 - s) * e0 + 2 * (1 - s) * s * eOverEar + s * s * eBack;
-          const lift = i === 0 ? -0.0018 : (0.0028 + Math.sin(t * Math.PI) * (0.0034 + 0.0022 * f) + t * 0.0024);
+          const lift = i === 0 ? -0.0014 : (0.0020 + smoothstep(0.08, 0.45, t) * (0.0034 + 0.0022 * f));
           const hit = onSkull(a, e, lift);
           points.push(hit.p);
           facing.push(hit.n);
         }
+        if (flowsDown) {
+          const drop = (sideSign > 0 ? leftDropM : rightDropM) * (0.68 + 0.24 * rand());
+          appendWaveHang(points, facing, aBack, drop, 0.005, k * 1.13 + sideSign, 0.96, 0.18);
+        }
         coreGuides.push({
           points,
           facing,
-          width: (0.018 + f * 0.007) + rand() * 0.003,
-          arch: 0.18,
-          column: f < 0.25 ? (k % 2) : (2 + (k % 3)),
+          width: (0.017 + f * 0.005) + rand() * 0.003,
+          arch: 0.16,
+          column: 2 + (k % 3),
           toneJitter: 0.86 + rand() * 0.24,
-          rootAo: 0.62,
-          tipTaper: 0.10,
+          rootAo: 0.78,
+          tipTaper: flowsDown ? 0.20 : 0.16,
+          bankTwist: flowsDown ? (sideSign * 0.12) : 0,
         });
       }
-      // 14 delicate feathered baby-hair wisps softening the temple, pre-ear & supra-auricular curve
-      for (let w = 0; w < 14; w++) {
-        const wf = w / 13;
-        const a0 = sideSign * (1.26 - wf * 0.34);
-        const e0 = -0.34 + wf * 0.64;
-        const a1 = sideSign * (1.72 - wf * 0.10);
-        const e1 = 0.04 + wf * 0.42;
+      // 18 delicate alpha-blended baby-hair wisps softening the temple, sideburn & supra-auricular curve
+      for (let w = 0; w < 18; w++) {
+        const wf = w / 17;
+        const a0 = sideSign * (1.28 - wf * 0.40);
+        const e0 = -0.50 + wf * 0.64;
+        const a1 = sideSign * (1.66 - wf * 0.12);
+        const e1 = -0.28 + wf * 0.54;
         const points: V3[] = [], facing: V3[] = [];
         for (let i = 0; i <= 6; i++) {
           const t = i / 6;
-          const hit = onSkull(a0 + (a1 - a0) * t, e0 + (e1 - e0) * t, i === 0 ? -0.0012 : 0.0007 + t * 0.0016);
+          const hit = onSkull(a0 + (a1 - a0) * t, e0 + (e1 - e0) * t, i === 0 ? -0.0010 : 0.0006 + t * 0.0016);
           points.push(hit.p);
           facing.push(hit.n);
         }
         softGuides.push({
           points,
           facing,
-          width: 0.011 + rand() * 0.003,
-          arch: 0.05,
+          width: 0.012 + rand() * 0.004,
+          arch: 0.04,
           column: 7,
-          toneJitter: 0.86 + rand() * 0.14,
-          rootAo: 0.56,
-          tipTaper: 0.14,
+          toneJitter: 0.88 + rand() * 0.16,
+          rootAo: 0.76,
+          tipTaper: 0.18,
         });
       }
     }
 
-    // 1D. Feathered Forehead & Crown Baby-Hair Transition Fringe (26 soft tapered root-breakup wisps
-    //     dissolving any crisp hairline seam along the forehead arch into soft natural scalp hairs!)
-    for (let k = 0; k < 26; k++) {
-      const u = ((k + 0.5) / 26) * 2 - 1;
+    // 1D. Sheer Alpha-Blended Forehead & Temple Baby-Hair Wisps (36 fine `column: 7` wisps ONLY):
+    //     Blends seamlessly flush over Layer 1A's root with zero opaque headband ridge!
+    for (let k = 0; k < 36; k++) {
+      const u = ((k + 0.5) / 36) * 2 - 1;
       const absU = Math.abs(u);
-      const sideSign = u >= 0 ? 1 : -1;
-      const a0 = u * 1.18 + (rand() - 0.5) * 0.04;
-      // Plant 4..8 mm slightly forward of main hairline with randomized baby-hair scatter
-      const e0 = 0.37 - 0.44 * Math.pow(absU, 2.2) - 0.14 * smoothstep(0.60, 1.0, absU) - 0.028 * rand();
-      const sweepBack = 0.24 + rand() * 0.18;
+      const sideSign = u >= uPart ? 1 : -1;
+      const a0 = u * 1.16 + (rand() - 0.5) * 0.030;
+      const e0 = hairlineElAt(Math.abs(a0)) - 0.008 * rand();
+      const sweepBack = 0.20 + rand() * 0.14;
       const points: V3[] = [], facing: V3[] = [];
       for (let i = 0; i <= 5; i++) {
         const t = i / 5;
-        const a = a0 + sideSign * (0.14 + 0.18 * absU) * t;
-        const e = e0 + sweepBack * t * (1 - 0.35 * absU);
-        const lift = i === 0 ? -0.0010 : (0.0008 + t * (0.0024 + crownM[0] * 0.35));
+        const a = a0 + sideSign * (0.12 + 0.16 * absU) * t;
+        const e = e0 + sweepBack * t * (1 - 0.32 * absU);
+        const lift = i === 0 ? -0.0008 : (0.0005 + smoothstep(0.05, 0.85, t) * (0.0014 + crownM[0] * 0.35));
         const hit = onSkull(a, e, lift);
         points.push(hit.p);
         facing.push(hit.n);
@@ -1406,28 +1426,29 @@ export function generateAaaHairGuides(
       softGuides.push({
         points,
         facing,
-        width: 0.009 + rand() * 0.004,
-        arch: 0.06,
+        width: 0.010 + rand() * 0.003,
+        arch: 0.02,
         column: 7,
-        toneJitter: 0.86 + rand() * 0.18,
-        rootAo: 0.62,
-        tipTaper: 0.12,
+        toneJitter: 0.88 + rand() * 0.16,
+        rootAo: 0.82,
+        tipTaper: 0.16,
       });
     }
 
-    // 1C. Sculpted Rear Half-Up Cross-Twist Band (10 locks crossing smoothly behind upper occiput — matches back view!)
-    for (let k = 0; k < 10; k++) {
+    // 1C. Low-Profile Seamless Rear Half-Up Tuck (8 flat overlapping locks — matches Rhea's subtle back clip,
+    //     never sticking out like a bulky bun lump in 90° profile!)
+    for (let k = 0; k < 8; k++) {
       const fromSide = k % 2 === 0 ? 1 : -1;
-      const tier = Math.floor(k / 2) / 4; // 0..1 vertical stack across twist band
-      const eBand = gatherEl - 0.06 + tier * 0.14;
-      const aStart = fromSide * (2.22 + rand() * 0.16);
-      const aEnd = fromSide * (Math.PI + 0.18 + rand() * 0.18); // wraps gently past midline
+      const tier = Math.floor(k / 2) / 3;
+      const eBand = gatherEl - 0.06 + tier * 0.10;
+      const aStart = fromSide * (2.28 + rand() * 0.14);
+      const aEnd = fromSide * (Math.PI + 0.12 + rand() * 0.14);
       const points: V3[] = [], facing: V3[] = [];
       for (let i = 0; i <= 7; i++) {
         const t = i / 7;
         const a = aStart + (aEnd - aStart) * t;
-        const e = eBand + Math.sin(t * Math.PI) * 0.045 - t * 0.03;
-        const lift = i === 0 ? -0.001 : (crownM[2] * 0.85 + Math.sin(t * Math.PI) * 0.006);
+        const e = eBand + Math.sin(t * Math.PI) * 0.025 - t * 0.02;
+        const lift = i === 0 ? -0.0010 : (crownM[2] * 0.52 + Math.sin(t * Math.PI) * 0.0024);
         const hit = onSkull(a, e, lift);
         points.push(hit.p);
         facing.push(hit.n);
@@ -1435,12 +1456,49 @@ export function generateAaaHairGuides(
       coreGuides.push({
         points,
         facing,
-        width: 0.018 + rand() * 0.004,
-        arch: 0.22,
+        width: 0.017 + rand() * 0.004,
+        arch: 0.16,
         column: 2 + (k % 3),
-        toneJitter: 0.90 + rand() * 0.20,
-        rootAo: 0.62,
-        tipTaper: 0.14,
+        toneJitter: 0.90 + rand() * 0.18,
+        rootAo: 0.72,
+        tipTaper: 0.20,
+      });
+    }
+
+    // 1E. Post-Ear Mastoid & Lower-Nape Fullness Bridge (28 locks):
+    //     Starts cleanly BEHIND the ear helix (`az = 1.96..π`, `112°..180°` -> front card edge sits 4 mm behind ear
+    //     with ZERO ear occlusion!) and tucks roots strictly underneath Layer 1A/1B down to the lower nape (`el = -1.04`)!
+    const napeCount = 28;
+    for (let k = 0; k < napeCount; k++) {
+      const frac = (k + 0.5) / napeCount;
+      const sideSign = k % 2 === 0 ? 1 : -1;
+      const a0 = sideSign * (1.96 + (Math.PI - 1.96) * Math.pow(frac, 0.88) + (rand() - 0.5) * 0.05);
+      const e0 = -0.34 + 0.18 * rand();
+      const eHang = -0.82 - 0.22 * smoothstep(0.0, 0.55, frac);
+      const aHang = a0 + (sideSign * Math.PI - a0) * 0.05;
+      const points: V3[] = [], facing: V3[] = [];
+      for (let i = 0; i <= 9; i++) {
+        const t = i / 9;
+        // Tuck roots deep underneath Layer 1A/1B over `t = 0..0.38` so ZERO horizontal root seam pokes out!
+        const lift = i === 0 ? -0.0020 : (-0.0004 + 0.0056 * smoothstep(0.22, 0.90, t));
+        const hit = onSkull(a0 + (aHang - a0) * t, e0 + (eHang - e0) * t, lift);
+        points.push(hit.p);
+        facing.push(hit.n);
+      }
+      const isPostEar = frac < 0.36;
+      const baseDrop = isPostEar ? (sideSign > 0 ? leftDropM : rightDropM) : backDropM;
+      const layerDrop = baseDrop * (0.66 + 0.34 * (k % 3) / 2) * (0.88 + rand() * 0.18);
+      appendWaveHang(points, facing, aHang, layerDrop, 0.004, k * 1.31, 0.94, isPostEar ? 0.22 : 0);
+      coreGuides.push({
+        points,
+        facing,
+        width: 0.022 + rand() * 0.006,
+        arch: 0.20,
+        column: k % 2 === 0 ? (k % 2) : (2 + (k % 3)),
+        toneJitter: 0.84 + rand() * 0.22,
+        rootAo: 0.52,
+        tipTaper: 0.20,
+        bankTwist: sideSign * 0.10,
       });
     }
   } else if (!paintedScalp) {
@@ -1517,77 +1575,82 @@ export function generateAaaHairGuides(
     }
   }
 
-  // ── LAYER 2A: Deep Inner Back & Post-Ear Volume Cascade (Cohesive Lush Silhouette, ZERO Ear Occlusion!) ──
-  // Keep `minBackA = 2.16` (124° cleanly behind the ear helix!) and taper tips silkily (`tipTaper: 0.12`).
-  const innerCount = 34;
-  const minBackA = earExposed ? 2.16 : 0.88; // `2.16 rad = 124°` keeps the entire ear pinna cleanly exposed!
+  // ── LAYER 2A: Deep Inner Back & Post-Ear Volume Cascade (Starts at 1.98 rad = 113° -> ZERO Ear Occlusion!) ──
+  // Ear pinna ends at 1.733 rad (99.3°); accounting for ±0.13 rad card half-width, `minBackA = 1.98 rad` places
+  // the front edge cleanly 5 mm BEHIND the ear helix while sealing the entire nape!
+  const innerCount = 38;
+  const minBackA = earExposed ? 1.98 : 0.88;
   for (let k = 0; k < innerCount; k++) {
     const frac = (k + 0.5) / innerCount;
     const sideSign = k % 2 === 0 ? 1 : -1;
-    const a0 = sideSign * (minBackA + (Math.PI - minBackA) * Math.pow(frac, 0.92) + (rand() - 0.5) * 0.08);
-    const e0 = -0.08 + 0.38 * rand(); // tucked smoothly under the rear half-up gather
-    const eHang = -0.44 - 0.14 * frac;
-    const aHang = a0 + (sideSign * Math.PI - a0) * 0.06;
-
-    const points: V3[] = [], facing: V3[] = [];
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8;
-      const lift = i === 0 ? -0.0020 : (0.0025 + crownM[3] * 0.52 * smoothstep(0.1, 0.8, t));
-      const hit = onSkull(a0 + (aHang - a0) * t, e0 + (eHang - e0) * t, lift);
-      points.push(hit.p);
-      facing.push(hit.n);
-    }
-    const isOuterSide = frac < 0.28;
-    const targetDrop = isOuterSide ? (sideSign > 0 ? leftDropM : rightDropM) : backDropM;
-    const neckPeek = earExposed && isOuterSide ? (0.45 - frac * 1.4) : 0;
-    appendWaveHang(points, facing, aHang, targetDrop * (0.86 + rand() * 0.20), 0.004, k * 1.17, 0.80, neckPeek);
-
-    coreGuides.push({
-      points,
-      facing,
-      width: 0.025 + rand() * 0.007,
-      arch: 0.24,
-      column: k % 2, // Tier 1 dense core clumps
-      toneJitter: 0.84 + rand() * 0.18,
-      rootAo: 0.46,
-      tipTaper: 0.12,
-      bankTwist: sideSign * 0.08,
-    });
-  }
-
-  // ── LAYER 2B: Signature Outer Sculpted S-Wave Locks (Silky Layered Salon Waves — ZERO Hard Corners!) ──
-  const outerWaveCount = 44;
-  for (let k = 0; k < outerWaveCount; k++) {
-    const frac = (k + 0.5) / outerWaveCount;
-    const sideSign = k % 2 === 0 ? 1 : -1;
-    const a0 = sideSign * (minBackA + (Math.PI - minBackA) * frac + (rand() - 0.5) * 0.08);
-    const e0 = -0.02 + 0.40 * rand();
-    const eHang = -0.40 - 0.16 * frac;
+    const a0 = sideSign * (minBackA + (Math.PI - minBackA) * Math.pow(frac, 0.90) + (rand() - 0.5) * 0.06);
+    const e0 = -0.18 + 0.32 * rand(); // tucked smoothly under the rear half-up tuck
+    const eHang = -0.68 - 0.26 * frac;
     const aHang = a0 + (sideSign * Math.PI - a0) * 0.05;
 
     const points: V3[] = [], facing: V3[] = [];
     for (let i = 0; i <= 8; i++) {
       const t = i / 8;
-      const lift = i === 0 ? -0.0018 : (0.0038 + crownM[2] * 0.58 * smoothstep(0.1, 0.75, t) + 0.0018 * Math.sin(t * Math.PI));
+      // Stay deeply tucked under Layer 1A/1B over upper third (`t < 0.35`) so ZERO root seam line shows!
+      const lift = i === 0 ? -0.0020 : (-0.0005 + crownM[3] * 0.62 * smoothstep(0.24, 0.88, t));
       const hit = onSkull(a0 + (aHang - a0) * t, e0 + (eHang - e0) * t, lift);
       points.push(hit.p);
       facing.push(hit.n);
     }
-    const isOuterSide = frac < 0.34;
+    const isOuterSide = frac < 0.30;
     const targetDrop = isOuterSide ? (sideSign > 0 ? leftDropM : rightDropM) : backDropM;
-    const neckPeek = earExposed && isOuterSide ? (0.50 - frac * 1.4) : 0;
-    appendWaveHang(points, facing, aHang, targetDrop * (0.82 + rand() * 0.26), 0.007, k * 1.43, 1.08, neckPeek);
+    const layerMul = 0.72 + 0.30 * ((k % 3) / 2);
+    const neckPeek = earExposed && isOuterSide ? (0.28 - frac * 0.85) : 0;
+    appendWaveHang(points, facing, aHang, targetDrop * layerMul * (0.88 + rand() * 0.16), 0.005, k * 1.17, 0.95, neckPeek);
 
     coreGuides.push({
       points,
       facing,
-      width: 0.018 + rand() * 0.007,
-      arch: 0.24,
+      width: 0.024 + rand() * 0.006,
+      arch: 0.22,
+      column: k % 2, // Tier 1 dense core clumps
+      toneJitter: 0.84 + rand() * 0.18,
+      rootAo: 0.48,
+      tipTaper: 0.20,
+      bankTwist: sideSign * 0.10,
+    });
+  }
+
+  // ── LAYER 2B: Signature Outer Sculpted S-Wave Locks (Staggered Salon-Layered Waves — ZERO Spiky Curtain!) ──
+  const outerWaveCount = 48;
+  for (let k = 0; k < outerWaveCount; k++) {
+    const frac = (k + 0.5) / outerWaveCount;
+    const sideSign = k % 2 === 0 ? 1 : -1;
+    const a0 = sideSign * (minBackA + (Math.PI - minBackA) * frac + (rand() - 0.5) * 0.06);
+    const e0 = -0.14 + 0.34 * rand();
+    const eHang = -0.60 - 0.26 * frac;
+    const aHang = a0 + (sideSign * Math.PI - a0) * 0.04;
+
+    const points: V3[] = [], facing: V3[] = [];
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8;
+      // Tuck upper root smoothly underneath Layer 1A/1B so the side of the crown flows seamlessly into waves!
+      const lift = i === 0 ? -0.0020 : (-0.0002 + crownM[2] * 0.65 * smoothstep(0.24, 0.85, t) + 0.0014 * Math.sin(t * Math.PI));
+      const hit = onSkull(a0 + (aHang - a0) * t, e0 + (eHang - e0) * t, lift);
+      points.push(hit.p);
+      facing.push(hit.n);
+    }
+    const isOuterSide = frac < 0.36;
+    const targetDrop = isOuterSide ? (sideSign > 0 ? leftDropM : rightDropM) : backDropM;
+    const layerMul = 0.68 + 0.34 * ((k % 3) / 2);
+    const neckPeek = earExposed && isOuterSide ? (0.32 - frac * 0.90) : 0;
+    appendWaveHang(points, facing, aHang, targetDrop * layerMul * (0.86 + rand() * 0.20), 0.007, k * 1.43, 1.15, neckPeek);
+
+    coreGuides.push({
+      points,
+      facing,
+      width: 0.020 + rand() * 0.007,
+      arch: 0.22,
       column: 2 + (k % 3), // Tier 2 sculpted wavy locks
       toneJitter: 0.88 + rand() * 0.28,
       rootAo: 0.62,
-      tipTaper: 0.10,
-      bankTwist: sideSign * (0.12 + rand() * 0.12),
+      tipTaper: 0.19,
+      bankTwist: sideSign * (0.14 + rand() * 0.12),
     });
   }
 
@@ -1654,16 +1717,16 @@ export function generateAaaHairGuides(
   }
 
   // ── LAYER 3 & 4 (Soft Alpha-Blended): Feathered Forehead Hairline Baby-Hair + Delicate Rim Wisps ──
-  if (!paintedScalp) {
+  if (!paintedScalp && !prof.halfUpGather) {
     const babyCount = 28;
     for (let k = 0; k < babyCount; k++) {
       const frac = (k + 0.5) / babyCount;
       const u = frac * 2 - 1;
       const absU = Math.abs(u);
-      const a0 = u * 1.22 + (rand() - 0.5) * 0.028;
+      const a0 = u * 1.18 + (rand() - 0.5) * 0.028;
       const sideSign = a0 >= partAz ? 1 : -1;
-      // Follow the exact C2 smooth forehead-to-temple hairline arc so zero corner gap shows!
-      const eHairline = 0.58 - 0.56 * Math.pow(absU, 2.2) - 0.16 * smoothstep(0.62, 1.0, absU) + (rand() - 0.5) * 0.014;
+      // Follow the exact measured forehead-to-temple hairline arc so zero corner gap shows!
+      const eHairline = hairlineElAt(Math.abs(a0)) + (rand() - 0.5) * 0.014;
       const aEnd = a0 + sideSign * (prof.halfUpGather ? (0.34 + 0.16 * rand()) : (0.24 + 0.16 * rand()));
       const eEnd = eHairline + (prof.halfUpGather ? (0.24 - 0.08 * absU) : 0.16 * (1 - absU * 0.7));
       const points: V3[] = [], facing: V3[] = [];

@@ -72,15 +72,16 @@ function scalpOf(map: BodyMap): { scalp: Scalp; snap: (p: V3, lift: number) => {
     const r = map.region[i];
     if (r !== REGION.scalp && r !== REGION.skin) continue;
     const x = map.pos[i * 3], y = map.pos[i * 3 + 1], z = map.pos[i * 3 + 2];
-    if (y < H.eyeL.y - 0.055) continue;
-    // Exclude protruding ear pinnae on the side when building the smooth cranial dome surface
-    const isEarPinna = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.80 && y < H.eyeL.y + 0.022 && z < cz + 0.022 && z > cz - 0.055;
+    if (r !== REGION.scalp && y < H.eyeL.y - 0.055) continue;
+    if (y < H.chinY - 0.06) continue;
+    // Exclude ONLY the actual protruding ear pinna (measured on body.glb: y <= eyeL.y + 5mm, z in [cz-18mm, cz+15mm], |x| > 0.84*R)
+    // so supra-auricular temple hair AND post-ear/nape hair snap cleanly onto the real skull instead of piling up on a cutoff ledge!
+    const isEarPinna = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.84 && y < H.eyeL.y + 0.005 && z < cz + 0.015 && z > cz - 0.018;
     if (isEarPinna) continue;
     if (y >= H.eyeL.y - 0.02) head.push(x, y, z);
-    // Include smooth pre-auricular / lower-temple skin alongside `REGION.scalp` so Layer 1B temple & sideburn
-    // strands conform seamlessly below eye level instead of snapping up to a hard horizontal cutoff above the ear!
-    const isTempleWall = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.48 && y >= H.eyeL.y - 0.048 && z > cz - 0.034;
-    if (r === REGION.scalp || y >= H.eyeL.y + 0.005 || isTempleWall) {
+    // Include smooth pre-auricular / supra-auricular temple skin alongside ALL `REGION.scalp` (down to lower nape!)
+    const isTempleWall = r === REGION.skin && Math.abs(x - cx) > H.radius * 0.45 && y >= H.eyeL.y - 0.048 && z > cz - 0.036;
+    if (r === REGION.scalp || y >= H.eyeL.y + 0.004 || isTempleWall) {
       isSkullVert[i] = 1;
       scalpVerts.push(i);
     }

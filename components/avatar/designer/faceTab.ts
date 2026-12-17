@@ -274,7 +274,7 @@ export class FaceTools {
   }
 
   /** Build a morphed base head cage (body sliders + sculpts active, excluding likeness/expressions) & eye socket refs. */
-  private buildMorphedHeadCageAndEyes(body: THREE.SkinnedMesh): { cage: ReturnType<typeof headRefineOf> extends infer P ? P extends { cage: infer C } ? C : never : never; eyeRef?: EyeSocketReference } | null {
+  private buildMorphedHeadCageAndEyes(body: THREE.SkinnedMesh): { cage: ReturnType<typeof headRefineOf> extends infer P ? P extends { cage: infer C } ? C : never : never; eyeRef?: EyeSocketReference; l1BodyIds?: Uint32Array } | null {
     const plan = headRefineOf(body.geometry);
     if (!plan) return null;
     const dict = body.morphTargetDictionary ?? {};
@@ -336,7 +336,11 @@ export class FaceTools {
       }
       if (cL && cR) eyeRef = { L: cL, R: cR, radius };
     }
-    return { cage: { ...plan.cage, position: pos }, eyeRef };
+    return {
+      cage: { ...plan.cage, position: pos },
+      eyeRef,
+      l1BodyIds: plan.level === 1 ? plan.bodyId : undefined,
+    };
   }
 
   /**
@@ -430,16 +434,17 @@ export class FaceTools {
         // Prebuild Catmull-Clark Level-2 head hierarchy ONCE and reuse across initial + closed-loop passes!
         const levels = buildHeadLevels(cageData.cage, 2);
         const baseFitOpts = {
-          stiffness: 11,
-          hold: 0.28,
+          stiffness: 15,
+          hold: 0.34,
           rounds: 4,
           iterations: 360,
-          outlineWeight: 0.40,
-          symmetryBlend: 0.58,
+          outlineWeight: 0.22,
+          symmetryBlend: 0.62,
           eyeRef: cageData.eyeRef,
           skinRgb: opts.skinRgb,
           hairRgb: opts.hairRgb,
           levels,
+          l1BodyIds: cageData.l1BodyIds,
         };
         geometryReport = fitHeadGeometryFromMultiView(
           cageData.cage,
@@ -483,7 +488,7 @@ export class FaceTools {
               frontView,
               threeQuarterView,
               profileView,
-              { ...baseFitOpts, stiffness: 9.5, rounds: 3, iterations: 320, residualOffsetsM: fb.offsetsM },
+              { ...baseFitOpts, stiffness: 13.5, rounds: 3, iterations: 320, residualOffsetsM: fb.offsetsM },
             );
             this.host.commit(refined.likeness, true);
             this.invalidate();
@@ -568,12 +573,13 @@ export class FaceTools {
           height: this.photo.img.height,
         };
         geometryReport = fitHeadGeometryFromMultiView(cageData.cage, frontView, null, null, {
-          stiffness: 11,
-          hold: 0.35,
+          stiffness: 15,
+          hold: 0.36,
           iterations: 360,
-          symmetryBlend: 0.50,
+          symmetryBlend: 0.58,
           eyeRef: cageData.eyeRef,
           levels,
+          l1BodyIds: cageData.l1BodyIds,
         });
         this.host.commit(geometryReport.likeness, true);
         this.invalidate();
@@ -589,12 +595,13 @@ export class FaceTools {
           const fb = computeRenderResidualCorrections(renF.lm, this.photo.lm, eyeSpanM, { gain: 0.78 });
           if (fb.geometryPct < 98.2) {
             const refined = fitHeadGeometryFromMultiView(cageData.cage, frontView, null, null, {
-              stiffness: 9.5,
-              hold: 0.32,
+              stiffness: 13.5,
+              hold: 0.34,
               iterations: 320,
-              symmetryBlend: 0.52,
+              symmetryBlend: 0.60,
               eyeRef: cageData.eyeRef,
               levels,
+              l1BodyIds: cageData.l1BodyIds,
               residualOffsetsM: fb.offsetsM,
             });
             this.host.commit(refined.likeness, true);

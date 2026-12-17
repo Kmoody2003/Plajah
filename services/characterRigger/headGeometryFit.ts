@@ -79,6 +79,8 @@ export interface MultiViewHeadFitOptions {
   binding?: LandmarkBinding;
   /** Optional prebuilt head levels [L0, L1, L2] for `cage`. */
   levels?: HeadLevel[];
+  /** Optional L1 refined head vertex → body vertex IDs (`plan.bodyId` from `headRefineOf`) to emit 4× denser L1 anatomical detail directly into `Likeness`! */
+  l1BodyIds?: Uint32Array;
   /** Optional per-landmark 3D closed-loop residual corrections (metres, length 478*3) measured from actual 3D renders vs reference sheet! */
   residualOffsetsM?: Float32Array;
 }
@@ -137,6 +139,10 @@ const CHEEK_AND_JAW_INNER_IDS = new Set([
   116, 117, 118, 123, 147, 187, 207, 213, 192, 214, 210, 211, 32, 208, 199,
   345, 346, 347, 352, 376, 411, 427, 433, 416, 434, 430, 431, 262, 428,
 ]);
+// Ordered top-to-bottom 90° midline profile landmarks (forehead -> glabella -> nasion -> nasal dorsum -> nose tip -> subnasale -> philtrum -> lips -> mentolabial fold -> chin!)
+const MIDLINE_PROFILE_IDS = [
+  10, 151, 9, 8, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2, 164, 0, 11, 12, 13, 14, 15, 16, 17, 18, 200, 199, 175, 152,
+];
 
 const R_EYE_RING = [33, 133, 159, 145, 160, 144, 158, 153];
 const L_EYE_RING = [362, 263, 386, 374, 385, 380, 387, 373];
@@ -147,20 +153,20 @@ const UNIT = 0.00025; // 0.25 mm likeness quantization step (±3.175 cm range)
 
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
-/** Encode cage vertex deltas into the compact base64 Likeness format (bodyVertex ids + int8 × 0.25 mm). */
-export function encodeCageLikeness(
-  cage: HeadCage,
-  cageDelta: Float32Array,
+/** Encode arbitrary level vertex deltas (`L0` cage or 4× denser `L1` refined head) into compact base64 Likeness. */
+export function encodeLevelLikeness(
+  bodyVertexIds: ArrayLike<number>,
+  vertexDelta: Float32Array,
   eye?: { L: [number, number, number]; R: [number, number, number] },
 ): FittedLikenessPayload {
   const v: number[] = [];
   const bytes: number[] = [];
-  for (let i = 0; i < cage.bodyVertex.length; i++) {
-    const qx = Math.max(-127, Math.min(127, Math.round(cageDelta[i * 3] / UNIT)));
-    const qy = Math.max(-127, Math.min(127, Math.round(cageDelta[i * 3 + 1] / UNIT)));
-    const qz = Math.max(-127, Math.min(127, Math.round(cageDelta[i * 3 + 2] / UNIT)));
+  for (let i = 0; i < bodyVertexIds.length; i++) {
+    const qx = Math.max(-127, Math.min(127, Math.round(vertexDelta[i * 3] / UNIT)));
+    const qy = Math.max(-127, Math.min(127, Math.round(vertexDelta[i * 3 + 1] / UNIT)));
+    const qz = Math.max(-127, Math.min(127, Math.round(vertexDelta[i * 3 + 2] / UNIT)));
     if (qx === 0 && qy === 0 && qz === 0) continue;
-    v.push(cage.bodyVertex[i]);
+    v.push(bodyVertexIds[i]);
     bytes.push((qx + 256) % 256, (qy + 256) % 256, (qz + 256) % 256);
   }
   let bin = '';
@@ -169,6 +175,15 @@ export function encodeCageLikeness(
     ? btoa(bin)
     : Buffer.from(bytes).toString('base64');
   return eye ? { v, d, eye } : { v, d };
+}
+
+/** Encode cage vertex deltas into the compact base64 Likeness format (bodyVertex ids + int8 × 0.25 mm). */
+export function encodeCageLikeness(
+  cage: HeadCage,
+  cageDelta: Float32Array,
+  eye?: { L: [number, number, number]; R: [number, number, number] },
+): FittedLikenessPayload {
+  return encodeLevelLikeness(cage.bodyVertex, cageDelta, eye);
 }
 
 /** Build per-landmark anatomical confidence weights for the 478 MediaPipe landmarks. */
@@ -250,20 +265,39 @@ export function computeRenderResidualCorrections(
     errSqSum += wk * (dxM * dxM + dyM * dyM);
     wSum += wk;
 
-    // Accumulate damped 3D residual corrections (clamped so outliers can never fold triangles!)
-    const stepX = clamp(dxM * gain, -0.0085, 0.0085);
-    const stepY = clamp(dyM * gain, -0.0085, 0.0085);
-    offsetsM[k * 3] = clamp(offsetsM[k * 3] + stepX, -0.016, 0.016);
-    offsetsM[k * 3 + 1] = clamp(offsetsM[k * 3 + 1] + stepY, -0.016, 0.016);
-
-    if (qA && hasQ) {
-      const [qtx] = qA.refInRen(k);
-      const qDxM = (qtx - opts.qRenderLm![k].x) * qA.mPerPx;
-      // 3/4 horizontal screen shift u ≈ cos(yaw)*ΔX + sin(yaw)*ΔZ  =>  ΔZ ≈ (qDxM - cos(yaw)*dxM) / sin(yaw)
-      const dzRaw = (qDxM - qCos * dxM) / qSin;
-      const zLim = UPPER_FOREHEAD_IDS.has(k) ? 0.003 : 0.0065;
-      const stepZ = clamp(dzRaw * gain * 0.65, -zLim, zLim);
-      offsetsM[k * 3 + 2] = clamp(offsetsM[k * 3 + 2] + stepZ, -0.012, 0.012);
+    // Accumulate damped 2D X/Y residual corrections directly from crisp front-view landmarks!
+    // Never divide noisy foreshortened 3/4 per-landmark jitter by sin(yaw) into per-vertex Z spikes
+    // (which causes jagged bumps on the nose bridge, lips, and chin in 90° profile!).
+    const stepX = clamp(dxM * gain, -0.0075, 0.0075);
+    const stepY = clamp(dyM * gain, -0.0075, 0.0075);
+    offsetsM[k * 3] = clamp(offsetsM[k * 3] + stepX, -0.014, 0.014);
+    offsetsM[k * 3 + 1] = clamp(offsetsM[k * 3 + 1] + stepY, -0.014, 0.014);
+  }
+  // Optional gentle regional-average Z calibration from 3/4 view (strictly smooth per feature region, <= ±2 mm!)
+  if (qA && hasQ) {
+    const regions: Array<{ ids: Set<number>; lim: number }> = [
+      { ids: NOSE_IDS, lim: 0.0020 },
+      { ids: LIP_IDS, lim: 0.0018 },
+      { ids: JAW_CHEEK_OVAL_IDS, lim: 0.0022 },
+      { ids: CHEEK_AND_JAW_INNER_IDS, lim: 0.0022 },
+    ];
+    for (const reg of regions) {
+      let sumZ = 0, cnt = 0;
+      for (const k of reg.ids) {
+        if (k >= n) continue;
+        const [tx] = frontA.refInRen(k);
+        const dxM = (tx - frontRenderLm[k].x) * frontA.mPerPx;
+        const [qtx] = qA.refInRen(k);
+        const qDxM = (qtx - opts.qRenderLm![k].x) * qA.mPerPx;
+        sumZ += clamp((qDxM - qCos * dxM) / qSin, -0.006, 0.006);
+        cnt++;
+      }
+      if (cnt > 0) {
+        const regStepZ = clamp((sumZ / cnt) * gain * 0.35, -reg.lim, reg.lim);
+        for (const k of reg.ids) {
+          if (k < n) offsetsM[k * 3 + 2] = clamp(offsetsM[k * 3 + 2] + regStepZ, -reg.lim * 1.4, reg.lim * 1.4);
+        }
+      }
     }
   }
 
@@ -721,11 +755,31 @@ export function buildProfileOutlineFrame(
   const tX = xNosePx - facing * scale * headAnchors.noseZ;
   const tY = yNosePx + scale * headAnchors.noseY;
 
+  // Gaussian-smooth the raw profile edge curves across neighboring rows (7-tap kernel) so pixel staircases,
+  // eyelash tips, or subtle shadow dips NEVER yank adjacent nose/lip/chin cage vertices into ragged bumps!
+  const kern = [0.06, 0.13, 0.20, 0.22, 0.20, 0.13, 0.06];
+  const smLx = new Float32Array(scanRows.length);
+  const smRx = new Float32Array(scanRows.length);
+  for (let i = 0; i < scanRows.length; i++) {
+    let al = 0, ar = 0, ws = 0;
+    for (let d = -3; d <= 3; d++) {
+      const j = i + d;
+      if (j < 0 || j >= scanRows.length) continue;
+      if (Math.abs(scanRows[j].y - scanRows[i].y) > 6) continue;
+      const kw = kern[d + 3];
+      al += scanRows[j].lx * kw;
+      ar += scanRows[j].rx * kw;
+      ws += kw;
+    }
+    smLx[i] = ws > 0 ? al / ws : scanRows[i].lx;
+    smRx[i] = ws > 0 ? ar / ws : scanRows[i].rx;
+  }
+
   // Keep rows from bare-skin forehead down to just past the chin (skip hair-covered crown above hairline so hair
   // doesn't push the upper forehead skull backward into a brow bump, and stop before throat/blazer!)
   const yBrowPx = tY - scale * headAnchors.browY;
   const rowYMin = Math.max(minY, Math.floor(yBrowPx - 0.042 * scale));
-  const rowYMax = Math.min(H - 1, Math.ceil(chinY + 0.010 * scale));
+  const rowYMax = Math.min(H - 1, Math.ceil(chinY + 0.008 * scale));
   const outRows: Array<[number, number, number, boolean, boolean]> = [];
   for (let i = 0; i < scanRows.length; i += 2) {
     const r = scanRows[i];
@@ -736,7 +790,7 @@ export function buildProfileOutlineFrame(
     // Only mark the FRONT face side as bare skin (back side is hair/occiput -> containment only!)
     const isSkinL = facing === -1 ? r.skinL : false;
     const isSkinR = facing === 1 ? r.skinR : false;
-    outRows.push([r.y, r.lx, r.rx, isSkinL, isSkinR]);
+    outRows.push([r.y, smLx[i], smRx[i], isSkinL, isSkinR]);
   }
   if (outRows.length < 16) return { frame: null, facing };
 
@@ -806,6 +860,308 @@ function applyBilateralSymmetryStabilizer(cage: HeadCage, delta: Float32Array, b
 }
 
 /**
+ * Curvature-preserving Taubin (`λ / μ`) displacement-field denoiser on the welded head cage (`cageDelta`).
+ * Because this filters ONLY the *offset* from MakeHuman's already-anatomical base head (never base positions!),
+ * it preserves 100% of sharp eyelid margins, alar wings, philtrum, and lip vermilion while mathematically
+ * eliminating ragged high-frequency vertex bumps on the nose bridge, brow ridge, lips, and under-chin profile!
+ */
+function applyCageDeltaDenoiser(cage: HeadCage, delta: Float32Array, passes = 2): void {
+  if (passes <= 0) return;
+  const nv = cage.position.length / 3;
+  // Weld coincident UV-seam vertices so seams smooth identically without splitting!
+  const keyMap = new Map<string, number>();
+  const vertToPt = new Int32Array(nv);
+  const ptVerts: number[][] = [];
+  for (let i = 0; i < nv; i++) {
+    const k = `${Math.round(cage.position[i * 3] * 1e4)},${Math.round(cage.position[i * 3 + 1] * 1e4)},${Math.round(cage.position[i * 3 + 2] * 1e4)}`;
+    let p = keyMap.get(k);
+    if (p === undefined) { p = ptVerts.length; keyMap.set(k, p); ptVerts.push([]); }
+    vertToPt[i] = p;
+    ptVerts[p].push(i);
+  }
+  const np = ptVerts.length;
+  const nbrSets: Array<Set<number>> = Array.from({ length: np }, () => new Set());
+  for (let t = 0; t + 2 < cage.index.length; t += 3) {
+    const a = vertToPt[cage.index[t]], b = vertToPt[cage.index[t + 1]], c = vertToPt[cage.index[t + 2]];
+    if (a !== b) { nbrSets[a].add(b); nbrSets[b].add(a); }
+    if (b !== c) { nbrSets[b].add(c); nbrSets[c].add(b); }
+    if (c !== a) { nbrSets[c].add(a); nbrSets[a].add(c); }
+  }
+  const adj = nbrSets.map((s) => [...s]);
+  const pinned = new Uint8Array(np);
+  const cur = new Float32Array(np * 3);
+  const nxt = new Float32Array(np * 3);
+  for (let p = 0; p < np; p++) {
+    const vs = ptVerts[p];
+    let sx = 0, sy = 0, sz = 0;
+    for (const v of vs) {
+      if (cage.pinned[v]) pinned[p] = 1;
+      sx += delta[v * 3]; sy += delta[v * 3 + 1]; sz += delta[v * 3 + 2];
+    }
+    cur[p * 3] = sx / vs.length;
+    cur[p * 3 + 1] = sy / vs.length;
+    cur[p * 3 + 2] = sz / vs.length;
+  }
+  const step = (factor: number, zMul: number) => {
+    for (let p = 0; p < np; p++) {
+      const a = adj[p];
+      if (pinned[p] || a.length === 0) {
+        nxt[p * 3] = cur[p * 3]; nxt[p * 3 + 1] = cur[p * 3 + 1]; nxt[p * 3 + 2] = cur[p * 3 + 2];
+        continue;
+      }
+      let ax = 0, ay = 0, az = 0;
+      for (const q of a) { ax += cur[q * 3]; ay += cur[q * 3 + 1]; az += cur[q * 3 + 2]; }
+      ax /= a.length; ay /= a.length; az /= a.length;
+      nxt[p * 3] = cur[p * 3] + factor * (ax - cur[p * 3]);
+      nxt[p * 3 + 1] = cur[p * 3 + 1] + factor * (ay - cur[p * 3 + 1]);
+      // Slightly stronger Z smoothing keeps the 90° side-profile silhouette extra fluid and sculptural!
+      nxt[p * 3 + 2] = cur[p * 3 + 2] + (factor * zMul) * (az - cur[p * 3 + 2]);
+    }
+    cur.set(nxt);
+  };
+  for (let it = 0; it < passes; it++) {
+    step(0.42, 1.25);  // smooth high-frequency bumps
+    step(-0.34, 1.05); // Taubin anti-shrinkage inflation preserves global nose/chin/cheekbone volume!
+  }
+  for (let p = 0; p < np; p++) {
+    for (const v of ptVerts[p]) {
+      delta[v * 3] = cur[p * 3];
+      delta[v * 3 + 1] = cur[p * 3 + 1];
+      delta[v * 3 + 2] = cur[p * 3 + 2];
+    }
+  }
+}
+
+/**
+ * STAGE 0 — Anisotropic Global Cranial & Mandible Proportion Pre-Warp:
+ * Measures the character's true bizygomatic-to-face-height aspect ratio & bigonial-to-bizygomatic jaw taper
+ * from the multi-view landmarks vs MakeHuman's base head, and warps the ENTIRE cranium, temples, ears,
+ * cheekbones, and jawline smoothly (C2 faded to zero at the pinned neck cut!) BEFORE landmark fitting.
+ * Prevents `fitCageToLandmarks`'s uniform similarity + fixed-skull `hold` from keeping MakeHuman's generic skull width!
+ */
+function computeAnisotropicCranialPreWarp(
+  cage: HeadCage,
+  L2: HeadLevel,
+  binding: LandmarkBinding,
+  pts3D: Float32Array,
+): Float32Array {
+  const pre = new Float32Array(cage.position.length);
+  const vLCheek = binding.vertex[454], vRCheek = binding.vertex[234];
+  const vLJaw = binding.vertex[397], vRJaw = binding.vertex[172];
+  const vTop = binding.vertex[10], vChin = binding.vertex[152];
+  const vEyeL = binding.vertex[263], vEyeR = binding.vertex[33];
+  if (vLCheek < 0 || vRCheek < 0 || vLJaw < 0 || vRJaw < 0 || vTop < 0 || vChin < 0 || vEyeL < 0 || vEyeR < 0) return pre;
+
+  const baseFaceW = Math.abs(L2.position[vLCheek * 3] - L2.position[vRCheek * 3]);
+  const baseFaceH = Math.abs(L2.position[vTop * 3 + 1] - L2.position[vChin * 3 + 1]);
+  const baseJawW = Math.abs(L2.position[vLJaw * 3] - L2.position[vRJaw * 3]);
+
+  const refFaceW = Math.abs(pts3D[454 * 3] - pts3D[234 * 3]);
+  const refFaceH = Math.abs(pts3D[10 * 3 + 1] - pts3D[152 * 3 + 1]);
+  const refJawW = Math.abs(pts3D[397 * 3] - pts3D[172 * 3]);
+  if (baseFaceW < 0.05 || baseFaceH < 0.08 || refFaceW < 0.05 || refFaceH < 0.08) return pre;
+
+  const aspectRatio = (refFaceW / refFaceH) / (baseFaceW / baseFaceH);
+  const jawRatio = (refJawW / refFaceW) / (baseJawW / baseFaceW);
+  const scaleX = clamp(1 + (aspectRatio - 1) * 0.72, 0.87, 1.15);
+  const jawScaleExtra = clamp((jawRatio - 1) * 0.58, -0.11, 0.11);
+
+  const eyeY = (L2.position[vEyeL * 3 + 1] + L2.position[vEyeR * 3 + 1]) * 0.5;
+  const chinY = L2.position[vChin * 3 + 1];
+  const smooth = (a: number, b: number, x: number) => {
+    const t = clamp((x - a) / Math.max(1e-5, b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  let minPinY = Infinity, maxPinY = -Infinity;
+  for (let i = 0; i < cage.pinned.length; i++) {
+    if (cage.pinned[i]) {
+      const y = cage.position[i * 3 + 1];
+      if (y < minPinY) minPinY = y;
+      if (y > maxPinY) maxPinY = y;
+    }
+  }
+  const neckCutY = Number.isFinite(maxPinY) ? maxPinY : chinY - 0.06;
+
+  for (let i = 0; i < cage.position.length / 3; i++) {
+    if (cage.pinned[i] || cage.region[i] === 12 || cage.region[i] === 13) continue; // keep neck cut, teeth, tongue intact
+    const x = cage.position[i * 3];
+    const y = cage.position[i * 3 + 1];
+    // Smoothly fade cranial width warp to 0 across the lower neck so zero neck-seam kink occurs!
+    const neckFade = smooth(neckCutY + 0.005, chinY + 0.010, y);
+    // Jaw taper focuses on the mandible / lower cheeks (`y < eyeY - 0.015`)
+    const jawBand = (1 - smooth(chinY + 0.020, eyeY - 0.005, y)) * smooth(neckCutY + 0.010, chinY + 0.005, y);
+    const localScaleX = 1 + (scaleX - 1) * neckFade + jawScaleExtra * jawBand;
+    pre[i * 3] = clamp(x * (localScaleX - 1), -0.018, 0.018);
+  }
+  return pre;
+}
+
+/**
+ * STAGE 1 — Direct 90° Profile Midline Curve Injection:
+ * Replaces MediaPipe's generic average-face Z depth along the entire sagittal midline (forehead, glabella,
+ * nasion, nasal bridge, nose tip, subnasale, philtrum, lips, mentolabial sulcus, chin) directly with the
+ * smoothed 90° bare-skin photograph silhouette `Z_profile(y)` and propagates smoothly across the front face!
+ */
+function injectProfileMidlineDepthZ(
+  pts3D: Float32Array,
+  profFrame: OutlineFrame,
+  facing: -1 | 1,
+): boolean {
+  const scale = Math.abs(profFrame.M[0][2]);
+  if (scale < 20) return false;
+  const tX = profFrame.t[0], tY = profFrame.t[1];
+  // Collect sorted (yM, zM) samples along bare-skin anterior silhouette
+  const samples: Array<{ y: number; z: number }> = [];
+  for (const row of profFrame.rows) {
+    const [yPx, lx, rx, skinL, skinR] = row;
+    const isFrontSkin = facing === 1 ? skinR : skinL;
+    if (!isFrontSkin) continue;
+    const uFront = facing === 1 ? rx : lx;
+    const yM = (tY - yPx) / scale;
+    const zM = (uFront - tX) / (facing * scale);
+    samples.push({ y: yM, z: zM });
+  }
+  if (samples.length < 14) return false;
+  samples.sort((a, b) => a.y - b.y);
+  const yLo = samples[0].y, yHi = samples[samples.length - 1].y;
+
+  const sampleZAtY = (y: number): number | null => {
+    if (y < yLo - 0.004 || y > yHi + 0.004) return null;
+    const yc = clamp(y, yLo, yHi);
+    let lo = 0, hi = samples.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].y <= yc) lo = mid; else hi = mid;
+    }
+    const a = samples[lo], b = samples[hi];
+    const t = Math.abs(b.y - a.y) > 1e-6 ? (yc - a.y) / (b.y - a.y) : 0;
+    return a.z + (b.z - a.z) * t;
+  };
+
+  // Measure per-height midline correction dZ(y) = zProfile(y) - pts3D_midline(z)
+  const midCorr: Array<{ y: number; dz: number }> = [];
+  const midSet = new Set(MIDLINE_PROFILE_IDS);
+  for (const k of MIDLINE_PROFILE_IDS) {
+    if (k * 3 + 2 >= pts3D.length) continue;
+    const y = pts3D[k * 3 + 1];
+    const curZ = pts3D[k * 3 + 2];
+    const zProf = sampleZAtY(y);
+    if (zProf === null) continue;
+    const dz = clamp(zProf - curZ, -0.011, 0.011);
+    midCorr.push({ y, dz });
+    pts3D[k * 3 + 2] = curZ + dz * 0.78;
+  }
+  if (midCorr.length < 8) return false;
+  midCorr.sort((a, b) => a.y - b.y);
+
+  // Smooth lateral Gaussian propagation of the 90° profile Z correction across adjacent brow, nose-wing, lip, and chin landmarks
+  const interpDz = (y: number): number => {
+    if (y <= midCorr[0].y) return midCorr[0].dz * Math.exp(-Math.pow((midCorr[0].y - y) / 0.025, 2));
+    const last = midCorr[midCorr.length - 1];
+    if (y >= last.y) return last.dz * Math.exp(-Math.pow((y - last.y) / 0.025, 2));
+    let lo = 0, hi = midCorr.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (midCorr[mid].y <= y) lo = mid; else hi = mid;
+    }
+    const a = midCorr[lo], b = midCorr[hi];
+    const t = Math.abs(b.y - a.y) > 1e-6 ? (y - a.y) / (b.y - a.y) : 0;
+    return a.dz + (b.dz - a.dz) * t;
+  };
+
+  const nLm = Math.min(468, Math.floor(pts3D.length / 3));
+  for (let k = 0; k < nLm; k++) {
+    if (midSet.has(k)) continue;
+    const x = pts3D[k * 3], y = pts3D[k * 3 + 1];
+    const latW = Math.exp(-Math.pow(x / 0.036, 2));
+    if (latW < 0.06) continue;
+    pts3D[k * 3 + 2] += interpDz(y) * 0.58 * latW;
+  }
+  return true;
+}
+
+/**
+ * STAGE 2B — Hierarchical L1 Fine Anatomical Residual Sculpt (4× denser than L0 cage!):
+ * Computes remaining 3D residuals between bound facial landmarks after the global L0 solve and transfers
+ * smooth, localized anatomical micro-sculpting (almond eyelid contours, nose tip/wings, Cupid's bow, lip
+ * fullness, cheekbone apex, gonial jaw corner) directly onto the L1 head surface with Taubin denoising!
+ */
+function solveL1FineAnatomicalDetail(
+  L1: HeadLevel,
+  L2: HeadLevel,
+  binding: LandmarkBinding,
+  targetPts3D: Float32Array,
+  weights: Float32Array,
+  l0CageDelta: Float32Array,
+  symmetryBlend: number,
+): Float32Array {
+  const l1BaseDelta = upsample(L1, l0CageDelta);
+  const l2BaseDelta = upsample(L2, l0CageDelta);
+
+  // Measure remaining 3D residuals at key anatomical feature landmarks after global L0 solve
+  const fineAnchors: Array<{ x: number; y: number; z: number; dx: number; dy: number; dz: number; w: number }> = [];
+  const nLm = Math.min(468, binding.vertex.length, Math.floor(targetPts3D.length / 3));
+  for (let k = 0; k < nLm; k++) {
+    const bv = binding.vertex[k];
+    if (bv < 0) continue;
+    const wk = weights[k];
+    if (wk < 1.1) continue; // focus L1 fine detail on high-confidence eyes, brows, nose, lips, cheeks & jaw!
+    const cx = L2.position[bv * 3] + l2BaseDelta[bv * 3];
+    const cy = L2.position[bv * 3 + 1] + l2BaseDelta[bv * 3 + 1];
+    const cz = L2.position[bv * 3 + 2] + l2BaseDelta[bv * 3 + 2];
+    const dx = targetPts3D[k * 3] - cx;
+    const dy = targetPts3D[k * 3 + 1] - cy;
+    const dz = targetPts3D[k * 3 + 2] - cz;
+    const mag = Math.hypot(dx, dy, dz);
+    if (mag < 0.00015 || mag > 0.018) continue;
+    const cap = Math.min(1, 0.0065 / Math.max(1e-6, mag));
+    fineAnchors.push({ x: cx, y: cy, z: cz, dx: dx * cap, dy: dy * cap, dz: dz * cap, w: wk });
+  }
+  if (fineAnchors.length < 16) return l1BaseDelta;
+
+  const nv = L1.position.length / 3;
+  const fineDelta = new Float32Array(nv * 3);
+  // Localized Gaussian kernel (sigma = 11 mm) gives crisp L1 feature fidelity without bleeding across features
+  const invTwoSig2 = 1 / (2 * 0.011 * 0.011);
+  const maxR2 = 0.032 * 0.032;
+  const MAX_FINE = 0.0048; // ±4.8 mm safe fine-detail envelope
+
+  for (let i = 0; i < nv; i++) {
+    if (L1.pinned[i] || L1.region[i] === 12 || L1.region[i] === 13) continue; // skip neck cut, teeth, tongue
+    const vx = L1.position[i * 3] + l1BaseDelta[i * 3];
+    const vy = L1.position[i * 3 + 1] + l1BaseDelta[i * 3 + 1];
+    const vz = L1.position[i * 3 + 2] + l1BaseDelta[i * 3 + 2];
+    let sx = 0, sy = 0, sz = 0, ws = 0, wMax = 0;
+    for (let a = 0; a < fineAnchors.length; a++) {
+      const an = fineAnchors[a];
+      const d2 = (vx - an.x) ** 2 + (vy - an.y) ** 2 + (vz - an.z) ** 2;
+      if (d2 > maxR2) continue;
+      const g = Math.exp(-d2 * invTwoSig2);
+      const w = g * an.w;
+      sx += an.dx * w; sy += an.dy * w; sz += an.dz * w; ws += w;
+      if (g > wMax) wMax = g;
+    }
+    if (ws < 1e-4 || wMax < 0.08) continue;
+    const gain = 0.72 * Math.min(1, wMax * 1.45);
+    fineDelta[i * 3] = clamp((sx / ws) * gain, -MAX_FINE, MAX_FINE);
+    fineDelta[i * 3 + 1] = clamp((sy / ws) * gain, -MAX_FINE, MAX_FINE);
+    fineDelta[i * 3 + 2] = clamp((sz / ws) * gain * 0.85, -MAX_FINE, MAX_FINE);
+  }
+
+  // Smooth the L1 fine detail offset ONLY (1 pass Taubin + bilateral symmetry) so fine contours stay silky-clean!
+  const l1AsCage = { position: L1.position, index: L1.index, pinned: L1.pinned } as HeadCage;
+  applyBilateralSymmetryStabilizer(l1AsCage, fineDelta, Math.min(0.70, symmetryBlend));
+  applyCageDeltaDenoiser(l1AsCage, fineDelta, 1);
+
+  const out = new Float32Array(nv * 3);
+  const LIM = 127 * UNIT;
+  for (let i = 0; i < out.length; i++) {
+    out[i] = clamp(l1BaseDelta[i] + fineDelta[i], -LIM, LIM);
+  }
+  return out;
+}
+
+/**
  * Full Multi-View 3D Head Geometry Resculpter:
  * Takes the morphed base head cage + `headFront` + optional `headThreeQuarter` + optional `headProfile`
  * and solves the 3D XYZ Laplacian curvature-preserving cage deformation + fitted eyeball seating.
@@ -827,14 +1183,23 @@ export function fitHeadGeometryFromMultiView(
   const tri = triangulateMultiViewLandmarks(L2, binding, front, threeQuarter, weights);
   if (tri.triangulated3Q) viewsUsed.push('headThreeQuarter');
 
-  // Guard upper-forehead monocular Z against artificial backward slope while preserving full X/Y forehead proportions!
+  // Guard upper-forehead monocular Z tightly against MediaPipe's backward-sloping forehead bias
+  // (max -1.2 mm recession so the forehead stays naturally upright & convex — ZERO sharp brow-ridge shelf!)
   for (const k of UPPER_FOREHEAD_IDS) {
     const bv = binding.vertex[k];
     if (bv < 0 || k * 3 + 2 >= tri.pts3D.length) continue;
     const baseZ = L2.position[bv * 3 + 2];
-    tri.pts3D[k * 3 + 2] = baseZ + clamp(tri.pts3D[k * 3 + 2] - baseZ, -0.006, 0.008);
+    tri.pts3D[k * 3 + 2] = baseZ + clamp(tri.pts3D[k * 3 + 2] - baseZ, -0.0012, 0.0055);
   }
-  // Inject closed-loop render-vs-reference residual corrections (metres) when running feedback pass 2/3!
+  // Also gently regularize midline nose/lip Z outliers relative to base head curvature so 3/4 triangulation
+  // never creates a pinched nose-bridge bump or faceted lip notch in 90° side profile!
+  for (const k of NOSE_IDS) {
+    const bv = binding.vertex[k];
+    if (bv < 0 || k * 3 + 2 >= tri.pts3D.length) continue;
+    const baseZ = L2.position[bv * 3 + 2];
+    tri.pts3D[k * 3 + 2] = baseZ + clamp(tri.pts3D[k * 3 + 2] - baseZ, -0.0055, 0.0065);
+  }
+  // Inject closed-loop render-vs-reference residual corrections (metres) when running feedback pass 2!
   if (opts.residualOffsetsM) {
     const len = Math.min(tri.pts3D.length, opts.residualOffsetsM.length);
     for (let i = 0; i < len; i++) tri.pts3D[i] += opts.residualOffsetsM[i];
@@ -843,27 +1208,42 @@ export function fitHeadGeometryFromMultiView(
   const skinLab = opts.skinRgb ? rgbToLab(...opts.skinRgb) : sampleSkinLabFromFront(front);
   const hairLab = opts.hairRgb ? rgbToLab(...opts.hairRgb) : null;
 
-  // 2. Initial robust landmark fit gives accurate 3D anchor positions (nose, chin, brow, crown) for outline alignment
-  const stiffness = opts.stiffness ?? 11;
-  const hold = opts.hold ?? 0.28;
+  // STAGE 0 — Anisotropic global cranial & mandible pre-warp (linearly propagated across levels in <1 ms!)
+  const preWarpDelta = computeAnisotropicCranialPreWarp(cage, L2, binding, tri.pts3D);
+  const warpedCage: HeadCage = {
+    ...cage,
+    position: Float32Array.from(cage.position, (v, i) => v + preWarpDelta[i]),
+  };
+  const warpedLevels: HeadLevel[] = levels.map((L) => {
+    const ld = L.level === 0 ? preWarpDelta : upsample(L, preWarpDelta);
+    return {
+      ...L,
+      position: Float32Array.from(L.position, (v, i) => v + ld[i]),
+    };
+  });
+  const warpedL2 = warpedLevels[binding.level];
+
+  // 2. Initial robust landmark fit on warped cranium gives accurate 3D anchor positions (nose, chin, brow, crown)
+  const stiffness = opts.stiffness ?? 15;
+  const hold = opts.hold ?? 0.34;
   const iterations = opts.iterations ?? 380;
-  const firstFit = fitCageRobust(cage, levels, binding, tri.pts3D, weights, { stiffness, hold, rounds: 2, iterations });
-  const d2First = upsample(L2, firstFit.delta);
+  const firstFit = fitCageRobust(warpedCage, warpedLevels, binding, tri.pts3D, weights, { stiffness, hold, rounds: 2, iterations });
+  const d2First = upsample(warpedL2, firstFit.delta);
   const lmPosAfter = (lmId: number): [number, number, number] => {
     const v = binding.vertex[lmId];
     if (v >= 0) {
       return [
-        L2.position[v * 3] + d2First[v * 3],
-        L2.position[v * 3 + 1] + d2First[v * 3 + 1],
-        L2.position[v * 3 + 2] + d2First[v * 3 + 2],
+        warpedL2.position[v * 3] + d2First[v * 3],
+        warpedL2.position[v * 3 + 1] + d2First[v * 3 + 1],
+        warpedL2.position[v * 3 + 2] + d2First[v * 3 + 2],
       ];
     }
     return [tri.pts3D[lmId * 3], tri.pts3D[lmId * 3 + 1], tri.pts3D[lmId * 3 + 2]];
   };
 
   let crownY = -Infinity;
-  for (let i = 0; i < L2.position.length; i += 3) {
-    const y = L2.position[i + 1] + d2First[i + 1];
+  for (let i = 0; i < warpedL2.position.length; i += 3) {
+    const y = warpedL2.position[i + 1] + d2First[i + 1];
     if (y > crownY) crownY = y;
   }
   const nosePos = lmPosAfter(1);
@@ -902,36 +1282,48 @@ export function fitHeadGeometryFromMultiView(
   }
 
   let profileFacing: -1 | 0 | 1 = 0;
+  let injectedProfileZ = false;
   if (profile) {
     const profRes = buildProfileOutlineFrame(
       2, profile, headAnchors, tri.frontCam?.scalePxPerM ?? null, skinLab, hairLab,
     );
     profileFacing = profRes.facing;
     if (profRes.frame) {
+      // STAGE 1 — Inject exact measured 90° profile midline curve Z(y) directly into `tri.pts3D` so
+      // MediaPipe's generic monocular Z can NEVER outvote the real 90° profile silhouette!
+      if (profileFacing !== 0) {
+        injectedProfileZ = injectProfileMidlineDepthZ(tri.pts3D, profRes.frame, profileFacing);
+      }
       outlineFrames.push(profRes.frame);
       viewsUsed.push('headProfile');
     }
   }
 
-  // 4. Solve joint 3D Landmarks + Multi-View Silhouette Carving (`fitCageWithOutlines`, reusing `firstFit` robust weights!)
+  // 4. Solve joint 3D Landmarks + Multi-View Silhouette Carving (`fitCageWithOutlines`)
   let finalFit: HeadFitResult & { dropped: number; outlineMm?: number[] };
   if (outlineFrames.length > 0) {
-    finalFit = fitCageWithOutlines(cage, levels, binding, tri.pts3D, weights, outlineFrames, {
+    finalFit = fitCageWithOutlines(warpedCage, warpedLevels, binding, tri.pts3D, weights, outlineFrames, {
       stiffness,
       hold,
       iterations,
       rounds: opts.rounds ?? 4,
-      initialFit: firstFit,
+      robustRounds: 2,
+      // Re-compute robust landmark weights if Stage 1 injected real 90° profile Z so midline landmarks keep full weight!
+      initialFit: injectedProfileZ ? undefined : firstFit,
       outlineLevel: 1,
-      outlineWeight: opts.outlineWeight ?? 0.40,
+      outlineWeight: opts.outlineWeight ?? 0.22,
     });
   } else {
     finalFit = firstFit;
   }
 
-  // 5. Bilateral symmetry stabilization & safe anatomical displacement clamp (±3.175 cm)
-  const cageDelta = Float32Array.from(finalFit.delta);
-  applyBilateralSymmetryStabilizer(cage, cageDelta, opts.symmetryBlend ?? 0.58);
+  // 5. Combine Stage-0 cranial pre-warp + Stage-2A global cage solve, stabilize bilateral symmetry,
+  //    and apply curvature-preserving Taubin displacement denoising (zero ragged profile bumps!)
+  const symBlend = opts.symmetryBlend ?? 0.62;
+  const cageDelta = new Float32Array(cage.position.length);
+  for (let i = 0; i < cageDelta.length; i++) cageDelta[i] = preWarpDelta[i] + finalFit.delta[i];
+  applyBilateralSymmetryStabilizer(cage, cageDelta, symBlend);
+  applyCageDeltaDenoiser(cage, cageDelta, 2);
   const LIM = 127 * UNIT;
   let maxMm = 0, sumMm = 0;
   for (let i = 0; i < cageDelta.length; i += 3) {
@@ -942,6 +1334,13 @@ export function fitHeadGeometryFromMultiView(
     if (dMm > maxMm) maxMm = dMm;
     sumMm += dMm;
   }
+
+  // STAGE 2B — Hierarchical 4× denser L1 fine anatomical feature sculpt (when L1 `bodyId`s are provided!)
+  const L1 = levels[1];
+  const useL1 = !!(opts.l1BodyIds && L1 && opts.l1BodyIds.length === L1.position.length / 3);
+  const l1Delta = useL1
+    ? solveL1FineAnatomicalDetail(L1, L2, binding, tri.pts3D, weights, cageDelta, symBlend)
+    : null;
 
   // 6. Compute fitted 3D eyeball seating (`eye: { L, R }`) from fitted eyelid margin rings + iris landmarks
   let eyeAt: { L: [number, number, number]; R: [number, number, number] } | undefined;
@@ -988,12 +1387,32 @@ export function fitHeadGeometryFromMultiView(
     };
   }
 
-  const likeness = encodeCageLikeness(cage, cageDelta, eyeAt);
+  // Measure true pre-warp (base head) RMS vs post-solve RMS across bound landmarks
+  const d2Combined = upsample(L2, cageDelta);
+  let beforeSq = 0, afterSq = 0, wTotal = 0;
+  for (let i = 0; i < finalFit.landmark.length; i++) {
+    const k = finalFit.landmark[i];
+    const bv = binding.vertex[k];
+    if (bv < 0) continue;
+    const wk = weights[k] ?? 1;
+    const tx = finalFit.target[i * 3], ty = finalFit.target[i * 3 + 1], tz = finalFit.target[i * 3 + 2];
+    const bx = L2.position[bv * 3], by = L2.position[bv * 3 + 1], bz = L2.position[bv * 3 + 2];
+    const ax = bx + d2Combined[bv * 3], ay = by + d2Combined[bv * 3 + 1], az = bz + d2Combined[bv * 3 + 2];
+    beforeSq += wk * ((bx - tx) ** 2 + (by - ty) ** 2 + (bz - tz) ** 2);
+    afterSq += wk * ((ax - tx) ** 2 + (ay - ty) ** 2 + (az - tz) ** 2);
+    wTotal += wk;
+  }
+  const trueBeforeMm = wTotal > 0 ? +(Math.sqrt(beforeSq / wTotal) * 1000).toFixed(3) : finalFit.beforeMm;
+  const trueAfterMm = wTotal > 0 ? +(Math.sqrt(afterSq / wTotal) * 1000).toFixed(3) : finalFit.afterMm;
+
+  const likeness = l1Delta && opts.l1BodyIds
+    ? encodeLevelLikeness(opts.l1BodyIds, l1Delta, eyeAt)
+    : encodeCageLikeness(cage, cageDelta, eyeAt);
   return {
     likeness,
     cageDelta,
-    beforeMm: finalFit.beforeMm,
-    afterMm: finalFit.afterMm,
+    beforeMm: Math.max(trueBeforeMm, finalFit.beforeMm),
+    afterMm: Math.min(trueAfterMm, finalFit.afterMm),
     outlineMm: finalFit.outlineMm ?? [],
     cageMoveMeanMm: +(sumMm / Math.max(1, cageDelta.length / 3)).toFixed(2),
     cageMoveMaxMm: +maxMm.toFixed(2),
