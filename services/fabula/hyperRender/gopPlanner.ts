@@ -419,7 +419,7 @@ export interface RenderSiliconTopology {
 
 export interface NativeAccelProbeLike {
   gpu?: { adapterName?: string; vendorName?: string; dedicatedVramMb?: number };
-  video?: { nvenc?: boolean; nvdec?: boolean; qsv?: boolean; oneVpl?: boolean; qualcommMft?: boolean; isArm64?: boolean };
+  video?: { nvenc?: boolean; nvdec?: boolean; qsv?: boolean; quickSync?: boolean; oneVpl?: boolean; qualcommMft?: boolean; isArm64?: boolean };
   hardware?: { nvidiaDriver?: boolean; oneVpl?: boolean; isArm64?: boolean; isQualcomm?: boolean };
 }
 
@@ -442,7 +442,7 @@ export function detectRenderSiliconTopology(opts?: {
 
   if (np?.video) {
     const hasNvenc = !!(np.video.nvenc || np.hardware?.nvidiaDriver);
-    const hasQsv = !!(np.video.qsv || np.video.oneVpl || np.hardware?.oneVpl);
+    const hasQsv = !!(np.video.qsv || np.video.quickSync || np.video.oneVpl || np.hardware?.oneVpl);
     const gpuName = (np.gpu?.adapterName || '').toLowerCase();
     const isDualNvenc = /rtx\s*(4070\s*ti|4080|4090|5070|5080|5090|a5000|a6000|6000\s*ada|5000\s*ada)/i.test(gpuName);
 

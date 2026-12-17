@@ -6,6 +6,7 @@
 // 7-pass DesktopUltraRenderGraph + vendor UpscalerBridge, and reports 60–240 Hz telemetry.
 
 #include "d3d12_swapchain.h"
+#include "fabula_video_pipeline.h"
 #include "playkit_ipc.h"
 #include "playkit_scene_sync.h"
 #include "render_graph.h"
@@ -39,6 +40,8 @@ struct LaunchArgs {
     int height = 1080;
     int maxFrames = 0; // 0 = run until pipe closes when attached to HWND, else 1 frame
     bool selfTest = false;
+    bool fabulaProbe = false;
+    bool fabulaSelfTest = false;
 };
 
 static LaunchArgs parseArgs(int argc, char** argv) {
@@ -46,6 +49,8 @@ static LaunchArgs parseArgs(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string k = argv[i];
         if (k == "--self-test") { a.selfTest = true; continue; }
+        if (k == "--fabula-probe") { a.fabulaProbe = true; continue; }
+        if (k == "--fabula-self-test") { a.fabulaSelfTest = true; continue; }
         if (i + 1 >= argc) break;
         std::string v = argv[i + 1];
         if (k == "--parent-hwnd") { a.parentHwnd = std::stoll(v); i++; }
@@ -95,7 +100,9 @@ static int runSelfTest() {
     }
     rg.shutdown();
     upscaler->shutdown();
-    std::printf("[PlajahPlaykitNative] Self-test PASSED (PKS2 + 7-pass RenderGraph + TAAU)\n");
+    const int fabRc = FabulaNativeVideoPipeline::runSelfTest();
+    if (fabRc != 0) return fabRc;
+    std::printf("[PlajahPlaykitNative] Self-test PASSED (PKS2 + 7-pass RenderGraph + TAAU + Fabula Dual-Silicon)\n");
     return 0;
 }
 
@@ -104,6 +111,11 @@ static int runSelfTest() {
 int main(int argc, char** argv) {
     using namespace plajah;
     const LaunchArgs args = parseArgs(argc, argv);
+    if (args.fabulaProbe) {
+        std::printf("%s\n", FabulaNativeVideoPipeline::probeJson().c_str());
+        return 0;
+    }
+    if (args.fabulaSelfTest) return FabulaNativeVideoPipeline::runSelfTest();
     if (args.selfTest) return runSelfTest();
 
     NativeSwapchainHost swapchain;

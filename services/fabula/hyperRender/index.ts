@@ -19,6 +19,8 @@ export * from './streamVideoPool';
 export * from './gopPlanner';
 export * from './gopCache';
 export * from './smartPassthrough';
+export * from './workerPool';
+export * from './nativeDesktopBridge';
 
 import {
   detectRenderSiliconTopology,

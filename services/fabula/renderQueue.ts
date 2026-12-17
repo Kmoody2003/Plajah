@@ -16,6 +16,12 @@ import { rangeClips } from './rangeClips';
 import { buildMpeg2Args } from './mpeg2';
 import { planDelivery, spansFor, type DeliverPlan, type DeliverRange, type DeliverSettings, type TimelineFormat } from './deliver';
 import { canDirectSinglePassEncode } from './hyperRender/codecSelect';
+import {
+  buildNativeSwarmManifest,
+  probeNativeDesktopHyperRender,
+  runNativeDesktopSwarmExport,
+  type HyperRenderRunReport,
+} from './hyperRender';
 
 export type JobStatus = 'queued' | 'rendering' | 'encoding' | 'done' | 'error' | 'canceled';
 
@@ -35,6 +41,8 @@ export interface RenderJob {
   finishedAt?: number;
   error?: string;
   result?: { url?: string; blob?: Blob; path?: string; name: string; sizeBytes: number; note?: string };
+  /** HyperRender performance telemetry captured on completion (fps, × realtime, pass-through/cache hits). */
+  telemetry?: HyperRenderRunReport;
   /** Closed captions written into the MPEG-2 pictures (A/53 / DVD line 21), from this caption track. */
   captions?: { trackId: string; channel?: 1 | 2; maxRows?: number };
   /** Frozen inputs (not shown in UI). */
@@ -120,6 +128,59 @@ async function runJob(job: RenderJob) {
   abort = new AbortController();
   const signal = abort.signal;
   const { plan } = job;
+  // Wave 3 Fast Path: Plajah.WinUI Native Dual-Silicon NVENC + Intel QSV Single-Pass Swarm
+  // (bypasses 2-generation H.264 intermediate for local disk video cuts in H.264/HEVC 10-bit/AV1/ProRes/DNxHR/FFV1).
+  try {
+    const nativeCaps = await probeNativeDesktopHyperRender();
+    if (nativeCaps?.available && (!plan.transcode || plan.transcode.type === 'recipe')) {
+      const targetCodec = plan.transcode?.type === 'recipe' ? (plan.transcode.recipe.videoCodecId || 'h264') : 'h264';
+      const targetContainer = plan.transcode?.type === 'recipe' ? plan.transcode.recipe.containerId : 'mp4';
+      const targetAudioCodec = plan.transcode?.type === 'recipe' ? (plan.transcode.recipe.audioCodecId || 'aac') : 'aac';
+      const built = buildNativeSwarmManifest({
+        jobId: job.id,
+        outputPath: job.fileName,
+        clips: job.snap.clips,
+        mediaPool: job.snap.mediaPool,
+        container: targetContainer,
+        videoCodec: targetCodec,
+        audioCodec: targetAudioCodec,
+        audioBitrate: plan.transcode?.type === 'recipe' ? plan.transcode.recipe.audioBitrate : '320k',
+        width: plan.render.w,
+        height: plan.render.h,
+        fps: plan.render.fps,
+        bitrateBps: plan.render.bitrate,
+        tenBit: targetCodec === 'h265' || targetCodec === 'prores',
+        proResProfile: plan.transcode?.type === 'recipe' ? plan.transcode.recipe.proresProfile : null,
+        dnxProfile: plan.transcode?.type === 'recipe' ? plan.transcode.recipe.dnxProfile : null,
+        hasCubeLut: !!job.snap.cubeLut,
+      });
+      if (built.eligible && built.manifest) {
+        patch(job.id, { status: 'rendering', pct: 0.02, stage: `Native ${nativeCaps.summary}`, startedAt: performance.now(), error: undefined });
+        const nativeRes = await runNativeDesktopSwarmExport(
+          built.manifest,
+          (pct, stage) => patch(job.id, { pct, stage, etaSec: eta(job, pct) }),
+          signal,
+        );
+        if (signal.aborted) throw new DOMException('Canceled', 'AbortError');
+        if (nativeRes?.ok && nativeRes.outputPath) {
+          const note = `${nativeRes.summary} · ${nativeRes.passthroughSegments} pass-through / ${nativeRes.renderedSegments} rendered in ${(nativeRes.elapsedMs / 1000).toFixed(1)}s`;
+          patch(job.id, {
+            status: 'done',
+            pct: 1,
+            stage: undefined,
+            etaSec: undefined,
+            finishedAt: performance.now(),
+            result: { path: nativeRes.outputPath, name: job.fileName, sizeBytes: nativeRes.sizeBytes, note },
+          });
+          return;
+        }
+      }
+    }
+  } catch (nativeErr: any) {
+    if (signal.aborted || nativeErr?.name === 'AbortError') throw nativeErr;
+    // Gracefully fall through to Wave 1+2 WebGPU/WebCodecs HyperRender
+  }
+
   // Single-pass hardware direct-encode bypass: if the recipe targets MP4 HEVC/AV1 + AAC and the
   // local GPU WebCodecs encoder supports it directly, skip the slow two-generation H.264 → FFmpeg pass!
   let directCodec: 'h264' | 'h265' | 'av1' | 'vp9' = 'h264';
@@ -143,6 +204,7 @@ async function runJob(job: RenderJob) {
   }
   const renderShare = skipTranscode ? 1 : 0.6;
   patch(job.id, { status: 'rendering', pct: 0, stage: skipTranscode && directCodec !== 'h264' ? `HyperRender Direct ${directCodec.toUpperCase()}` : 'Rendering', startedAt: performance.now(), error: undefined });
+  let capturedTelemetry: HyperRenderRunReport | undefined;
   try {
     // The caption track going into the MPEG-2 as CLOSED captions is left out of the picture
     // (subtitle clips otherwise burn in), so viewers don't see the words twice.
@@ -152,6 +214,7 @@ async function runJob(job: RenderJob) {
       clips: renderClips, mediaPool: job.snap.mediaPool, format: { w: plan.render.w, h: plan.render.h, fps: plan.render.fps },
       palette: job.snap.palette, title: job.fileName, trackSettings: job.snap.trackSettings, cubeLut: job.snap.cubeLut,
       bitrate: plan.render.bitrate, quality: plan.render.quality, exactFps: true, videoCodec: directCodec,
+      onTelemetry: (t) => { capturedTelemetry = t; },
       onProgress: (p, stage) => { const pct = p * renderShare; patch(job.id, { pct, stage: stage || 'Rendering', etaSec: eta(job, pct) }); },
       signal,
     });
@@ -159,7 +222,10 @@ async function runJob(job: RenderJob) {
     if (!master) throw new Error('The renderer produced nothing (empty timeline or cancelled).');
     let result: RenderJob['result'];
     if (skipTranscode || !plan.transcode) {
-      result = { blob: master, url: URL.createObjectURL(master), name: job.fileName, sizeBytes: master.size };
+      const teleNote = capturedTelemetry
+        ? `${capturedTelemetry.effectiveFps} fps (${capturedTelemetry.realtimeMultiplier}× RT)${capturedTelemetry.passthroughFrames + capturedTelemetry.cachedFrames > 0 ? ` · ${capturedTelemetry.passthroughFrames + capturedTelemetry.cachedFrames} instant frames` : ''}`
+        : undefined;
+      result = { blob: master, url: URL.createObjectURL(master), name: job.fileName, sizeBytes: master.size, note: teleNote };
     } else {
       patch(job.id, { status: 'encoding', stage: 'Encoding' });
       const run = await import('./mpeg2Run');
@@ -186,7 +252,7 @@ async function runJob(job: RenderJob) {
       result = { blob: out.blob, url: out.blob ? URL.createObjectURL(out.blob) : undefined, path: out.outputPath, name: out.name, sizeBytes: out.sizeBytes };
       }
     }
-    patch(job.id, { status: 'done', pct: 1, stage: undefined, etaSec: undefined, finishedAt: performance.now(), result });
+    patch(job.id, { status: 'done', pct: 1, stage: undefined, etaSec: undefined, finishedAt: performance.now(), result, telemetry: capturedTelemetry });
     if (state.autoDownload && result?.blob) download(result.blob, result.name);
   } catch (e: any) {
     const canceled = signal.aborted || e?.name === 'AbortError';

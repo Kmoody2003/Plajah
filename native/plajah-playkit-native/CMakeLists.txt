@@ -17,6 +17,7 @@ add_executable(PlajahPlaykitNative
     src/render_graph.cpp
     src/upscaler_backends.cpp
     src/d3d12_swapchain.cpp
+    src/fabula_video_pipeline.cpp
 )
 
 target_include_directories(PlajahPlaykitNative PRIVATE

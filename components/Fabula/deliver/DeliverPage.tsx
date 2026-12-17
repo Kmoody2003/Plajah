@@ -15,6 +15,7 @@ import {
 import { audioCodecsFor, videoCodecsFor } from '../../../services/crossover/formats';
 import { captionCarriage, isInterlacedAt, mpeg2Preset, pickRate, rateValue } from '../../../services/fabula/mpeg2';
 import { renderQueue, type RenderJob } from '../../../services/fabula/renderQueue';
+import HyperRenderStatusBar from '../HyperRenderStatusBar';
 
 const LS = 'fabula:deliver:settings';
 const loadSettings = (): DeliverSettings => { try { return { ...DEFAULT_DELIVER, ...JSON.parse(localStorage.getItem(LS) || '{}') }; } catch { return DEFAULT_DELIVER; } };
@@ -240,6 +241,17 @@ export default function DeliverPage(p: DeliverPageProps) {
             : <button className="dvp-btn sm primary" disabled={!queued} onClick={() => void renderQueue.start()}>Render All{queued ? ` (${queued})` : ''}</button>}
         </header>
         <div className="dvp-scroll">
+          <HyperRenderStatusBar
+            clips={p.clips}
+            mediaPool={p.mediaPool}
+            width={plan.render.w}
+            height={plan.render.h}
+            fps={plan.render.fps}
+            bitrate={plan.render.bitrate}
+            videoCodec={s.videoCodec}
+            cubeLutId={p.cubeLut?.id || null}
+            cubeLutStrength={p.cubeLut?.strength}
+          />
           {!q.jobs.length && <div className="dvp-empty">Add jobs from any sequence. The queue renders in the background — switch to Edit, Color, another scene or page and keep working; progress stays in the header.</div>}
           {q.jobs.map((j, i) => <JobRow key={j.id} j={j} n={i + 1} onPublish={p.onPublish} />)}
         </div>

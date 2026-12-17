@@ -40,6 +40,9 @@ import {
   scheduleParallelGops,
   selectHardwareVideoEncoder,
   getFabulaHyperRenderCapabilities,
+  classifySegmentForWorker,
+  gopWorkerPoolAvailable,
+  GopRenderWorkerPool,
   type CompiledGopArtifact,
   type HyperRenderRunReport,
   type HyperVideoCodecId,
@@ -637,46 +640,83 @@ export async function renderFabulaToBlob(opts: RenderFabulaOpts): Promise<Blob |
           }
 
           // 2. Compile ONLY dirty GOPs across our adaptive work-stealing multi-pipeline scheduler.
+          // Worker-eligible GOPs execute truly in parallel off the main thread via WebGPU+WebCodecs
+          // workers; complex DOM/CG/Forge/LUT GOPs run on the full Pixels compositor seamlessly.
           if (dirtySegments.length > 0) {
-            const swarmRes = await scheduleParallelGops({
-              segments: dirtySegments,
-              slots: caps.topology.slots,
-              signal,
-              execute: async (seg) => {
-                const compiled = await compileTimelineGop({
-                  resolveLayers,
-                  duration,
-                  audioBuffer,
-                  config,
-                  width: renderW,
-                  height: renderH,
-                  fps: renderFps,
-                  cubeLut,
-                  bitrate: targetBitrate,
-                  quality: opts.quality,
-                  videoCodec: selectedEnc.codecId,
-                  videoPool,
-                  startFrame: seg.startFrame,
-                  endFrame: seg.endFrame,
-                  gopRecipeHash: seg.recipeHash,
-                  signal,
-                });
-                if (!compiled) throw new Error(`GOP ${seg.index} compilation returned null`);
-                skippedStaticFrames += compiled.skippedStaticFrames;
-                actualRenderedFrames += seg.frameCount;
-                // Populate the Speculative GOP Cache so future exports after tweaks are instant!
-                void sharedGopCache.put(compiled.artifact);
-                return compiled.artifact;
-              },
-              onSegmentDone: (_seg, doneCount, totalDirty, slot) => {
-                const frac = 0.05 + (doneCount / Math.max(1, totalDirty)) * 0.85;
-                wrappedProgress(
-                  frac,
-                  `HyperRender · ${slot.label} · ${doneCount}/${totalDirty} dirty GOPs (${actualPassthroughFrames + actualCachedFrames} frames instant)`,
-                );
-              },
-            });
-            for (const [idx, art] of swarmRes.results) artifacts.set(idx, art);
+            const workerPool =
+              gopWorkerPoolAvailable() && dirtySegments.length >= 2
+                ? new GopRenderWorkerPool(Math.min(4, Math.max(2, caps.topology.recommendedConcurrency)))
+                : null;
+            try {
+              const swarmRes = await scheduleParallelGops({
+                segments: dirtySegments,
+                slots: caps.topology.slots,
+                signal,
+                execute: async (seg) => {
+                  const check = workerPool
+                    ? classifySegmentForWorker(seg, clips, mediaPool, { hasCubeLut: !!cubeLut, stereoMode: opts.stereoMode })
+                    : { eligible: false, slices: [] };
+
+                  if (workerPool && check.eligible) {
+                    try {
+                      const wRes = await workerPool.compileGop({
+                        segment: seg,
+                        slices: check.slices,
+                        width: renderW,
+                        height: renderH,
+                        fps: renderFps,
+                        bitrate: targetBitrate,
+                        quality: opts.quality,
+                        videoCodec: selectedEnc.codecId,
+                        signal,
+                      });
+                      skippedStaticFrames += wRes.skippedStaticFrames;
+                      actualRenderedFrames += seg.frameCount;
+                      void sharedGopCache.put(wRes.artifact);
+                      return wRes.artifact;
+                    } catch (workerErr: any) {
+                      if (signal?.aborted || workerErr?.name === 'AbortError') throw workerErr;
+                      // Graceful fallback to full Pixels compositor if worker hit an exotic source
+                    }
+                  }
+
+                  const compiled = await compileTimelineGop({
+                    resolveLayers,
+                    duration,
+                    audioBuffer,
+                    config,
+                    width: renderW,
+                    height: renderH,
+                    fps: renderFps,
+                    cubeLut,
+                    bitrate: targetBitrate,
+                    quality: opts.quality,
+                    videoCodec: selectedEnc.codecId,
+                    videoPool,
+                    startFrame: seg.startFrame,
+                    endFrame: seg.endFrame,
+                    gopRecipeHash: seg.recipeHash,
+                    signal,
+                  });
+                  if (!compiled) throw new Error(`GOP ${seg.index} compilation returned null`);
+                  skippedStaticFrames += compiled.skippedStaticFrames;
+                  actualRenderedFrames += seg.frameCount;
+                  // Populate the Speculative GOP Cache so future exports after tweaks are instant!
+                  void sharedGopCache.put(compiled.artifact);
+                  return compiled.artifact;
+                },
+                onSegmentDone: (_seg, doneCount, totalDirty, slot) => {
+                  const frac = 0.05 + (doneCount / Math.max(1, totalDirty)) * 0.85;
+                  wrappedProgress(
+                    frac,
+                    `HyperRender · ${slot.label} · ${doneCount}/${totalDirty} dirty GOPs (${actualPassthroughFrames + actualCachedFrames} frames instant)`,
+                  );
+                },
+              });
+              for (const [idx, art] of swarmRes.results) artifacts.set(idx, art);
+            } finally {
+              workerPool?.dispose();
+            }
           }
 
           // 3. Encode audio once and losslessly splice all GOPs into the final MP4.
