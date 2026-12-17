@@ -294,9 +294,14 @@ const bg = [S[(5 * SW + 5) * 4], S[(5 * SW + 5) * 4 + 1], S[(5 * SW + 5) * 4 + 2
 const artMask = new Uint8Array(SW * SHh);
 for (let i = 0; i < SW * SHh; i++) artMask[i] = Math.abs(S[i * 4] - bg[0]) + Math.abs(S[i * 4 + 1] - bg[1]) + Math.abs(S[i * 4 + 2] - bg[2]) > 40 ? 1 : 0;
 const centreOf = (x0: number, x1: number) => { const xs: number[] = []; for (let y = 400; y < 1250; y += 4) for (let x = x0; x < x1; x++) if (artMask[y * SW + x]) xs.push(x); xs.sort((a, b) => a - b); return xs[xs.length >> 1]; };
-// the model's chin height: 1.537 m measured on the Forge's figure. (Scaling it with the figure's height was tried for the
-// 1.78 m Scribe and measured worse: head IoU 0.70 -> 0.37. FORGE_CHIN_MODEL overrides it to A/B a scale.)
-let chinModel = 1.537;
+// the model's chin height, read off the model's own face (landmark 152 is the chin), as forgeSilhouette does. It was a fixed
+// 1.537 m, Haru's: right at 1.74 m, but on the 1.52 m Sayo (chin 1.34 m) it laid the art 19 cm above her, so the head fit
+// stretched her neck towards it and paint put her face on her chest. (Scaling the constant by the spec height measured
+// worse on the 1.78 m Scribe, whose built chin is not where that scale puts it: the model's own landmark is.)
+// FORGE_CHIN_MODEL overrides it to A/B a value.
+let chinModel = NaN;
+for (const n of [...gltf.nodes, ...gltf.meshes]) if (n.extras?.face?.landmarks && Number.isNaN(chinModel)) chinModel = n.extras.face.landmarks[152 * 3 + 1];
+if (Number.isNaN(chinModel)) chinModel = 1.537 * ((spec.body.height ?? 1.74) / 1.74);
 if (process.env.FORGE_CHIN_MODEL) chinModel = Number(process.env.FORGE_CHIN_MODEL);
 const ppm = (SH.sole - SH.chin) / chinModel;
 type ViewName = 'front' | 'side' | 'back';

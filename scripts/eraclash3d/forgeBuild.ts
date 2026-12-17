@@ -231,9 +231,9 @@ async function main() {
   const dominant = (v: number) => HUMAN_JOINTS[skin.skinIndex[v * 4]] as string;
   const P = (v: number): Vec3 => [body.positions[v * 3], body.positions[v * 3 + 1], body.positions[v * 3 + 2]];
   // the kosode's V-neck shows the chest in front; a jerkin over a stand-collar shirt covers it to the neck
-  const collarY = (p: Vec3) => (wears('jerkin') ? 1.475 * CHIN_Y / 1.537 : p[2] > 0.0 ? Math.min(1.47, 1.33 + Math.abs(p[0]) * 1.5) : 1.47);
+  const collarY = (p: Vec3) => (wears('jerkin') ? 1.475 * CHIN_Y / 1.537 : p[2] > 0.0 ? Math.min(1.47 * KH, 1.33 * KH + Math.abs(p[0]) * 1.5) : 1.47 * KH); // Haru's heights, scaled to the figure
   const allRegions: Record<string, (v: number) => boolean> = {
-    kosode: (v) => { const p = P(v), b = dominant(v); return p[1] > 0.93 && p[1] < collarY(p) && /^(Hips|Spine|Spine1|Spine2|Neck|LeftShoulder|RightShoulder)$/.test(b); },
+    kosode: (v) => { const p = P(v), b = dominant(v); return p[1] > 0.93 * KH && p[1] < collarY(p) && /^(Hips|Spine|Spine1|Spine2|Neck|LeftShoulder|RightShoulder)$/.test(b); },
     // the sleeve runs on into a fingerless glove over the palm and the back of the hand (the art's navy tekko gloves)
     koteCloth: (v) => /^(Left|Right)(Arm|ArmTwist|ForeArm|ForeArmTwist|Hand)$/.test(dominant(v)),
     kyahan: (v) => /^(Left|Right)Leg$/.test(dominant(v)) && P(v)[1] < 0.5, // up to the hakama's gather under the knee

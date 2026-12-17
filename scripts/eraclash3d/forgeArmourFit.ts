@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { ARMOUR_FIT_DEFAULT, FIT_STEPS, fitParamsOf, kitPieces, type ArmourFit } from '../../services/argilla/creature/wardrobe';
+import { fitDefaultsFor, fitStepFor, fitParamsOf, kitPieces, type ArmourFit } from '../../services/argilla/creature/wardrobe';
 import { dataFile, WORK_DIR, spec } from './forgeSpec';
 
 const args = process.argv.slice(2);
@@ -37,7 +37,9 @@ const BODY_STEPS: Record<string, [number, number, number]> = {
   musculature: [0.08, CTX_BOUNDS?.musculature[0] ?? 0, CTX_BOUNDS?.musculature[2] ?? 1],
   weight: [0.08, CTX_BOUNDS?.weight[0] ?? 0, CTX_BOUNDS?.weight[2] ?? 0.8],
 };
-const STEP = (BODY ? BODY_STEPS : Object.fromEntries(fitParamsOf(kitPieces(spec.kit)).map((k) => [k, FIT_STEPS[k]!]))) as Partial<Record<keyof ArmourFit, [number, number, number]>>;
+/** The figure's height against Haru's: the height parameters' start and range scale with it. */
+const KH = (spec.body.height ?? 1.74) / 1.74;
+const STEP = (BODY ? BODY_STEPS : Object.fromEntries(fitParamsOf(kitPieces(spec.kit)).map((k) => [k, fitStepFor(k, KH)]))) as Partial<Record<keyof ArmourFit, [number, number, number]>>;
 // --only a,b: search just those (e.g. the scabbard's mounting after the sword was rebuilt)
 const ONLY = args.includes('--only') ? new Set(args[args.indexOf('--only') + 1].split(',')) : null;
 if (ONLY) for (const k of Object.keys(STEP)) if (!ONLY.has(k)) delete (STEP as Record<string, unknown>)[k];
@@ -98,7 +100,7 @@ const t0 = Date.now();
 const mins = () => ((Date.now() - t0) / 60000).toFixed(1);
 let fit: ArmourFit = BODY
   ? { ...{ build: spec.body.build, musculature: spec.body.musculature, weight: spec.body.weight }, ...(fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : {}) } as unknown as ArmourFit
-  : { ...ARMOUR_FIT_DEFAULT, ...(fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : {}) };
+  : { ...fitDefaultsFor(KH), ...(fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : {}) };
 let [best] = await evaluateAll([fit]);
 if (best < 0) throw new Error('the starting fit could not be built and scored (see the failure above)');
 console.log(`start ${(best * 100).toFixed(2)}% (${WORKERS} workers, ${Object.keys(STEP).length} parameters)`);

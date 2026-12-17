@@ -334,6 +334,8 @@ export interface ArmourFit {
   greave: number; hakGather: number;
   /** Kosode sleeves: fullness under the sode, and how much more they billow toward the hem. */
   sleeveTop: number; sleeveFull: number;
+  /** Tamoto (a lady's long kosode sleeves): the cuff's radius at the wrist, and how far the sleeve's bag hangs behind the forearm. */
+  tamotoW: number; tamotoBack: number;
   /** Uwa-obi: the sash's centre height, its band height, its stand-off from the dō. */
   obiY: number; obiH: number; obiOut: number;
   /** The dō's kebiki lacing: each cord's width and how far it stands off the plate (the art's lacing reads flat). */
@@ -352,6 +354,7 @@ export const ARMOUR_FIT_DEFAULT: ArmourFit = {
   wataRise: 0.025, wataW: 0.1, kohire: 0.035,
   greave: 0.042, hakGather: 0.47,
   sleeveTop: 0, sleeveFull: 0.03,
+  tamotoW: 0.13, tamotoBack: 0.1,
   obiY: 1.02, obiH: 0.06, obiOut: 0.012,
   odoshiW: 0.0075, odoshiT: 0.0022,
 };
@@ -376,6 +379,7 @@ export const PIECES: Record<string, { params: (keyof ArmourFit)[]; body?: boolea
   hakama: { params: ['hakLat', 'hakFB', 'hakInner', 'hakGather'], note: 'ballooning trousers, cloth' },
   eri: { params: ['eriY', 'eriH', 'eriOut'], note: 'the kosode collar' },
   kosode: { params: ['sleeveTop', 'sleeveFull'], note: 'the robe: torso cut from the body, sleeves as cloth' },
+  tamoto: { params: ['tamotoW', 'tamotoBack'], note: "a lady's long kosode sleeves: past the elbow to the wrist, wide at the cuff, the bag hanging behind the forearm; wear with kosode" },
   obi: { params: ['obiY', 'obiH', 'obiOut'], note: 'sash, holds the swords' },
   hachimaki: { params: [], note: 'headband' },
   waraji: { params: [], note: 'straw sandals' },
@@ -450,7 +454,7 @@ export const KIT_PRESETS: Record<string, string[]> = {
   // a wako swordsman: a kosode and trousers, leg wraps and straw sandals, a headcloth, the katana
   'wako-ronin': ['kosode', 'eri', 'obi', 'trousers', 'legWraps', 'waraji', 'headcloth', 'katana'],
   // a lord's daughter at home, Sengoku (Lady Sayo): an ankle-length kosode, its collars, a wide obi, tabi and sandals
-  'sengoku-lady': ['kosode', 'kosodeLong', 'eri', 'obi', 'tabi', 'waraji'],
+  'sengoku-lady': ['kosode', 'tamoto', 'kosodeLong', 'eri', 'obi', 'tabi', 'waraji'],
 };
 export type KitSpec = string | { preset?: string; pieces?: string[]; add?: string[]; without?: string[] };
 /** A kit spec resolved to its pieces, in build order. */
@@ -474,14 +478,30 @@ export const FIT_STEPS: Partial<Record<keyof ArmourFit, [number, number, number]
   wataRise: [0.01, 0, 0.07], wataW: [0.02, 0.06, 0.16], kohire: [0.015, 0, 0.08],
   greave: [0.008, 0.015, 0.06], hakGather: [0.02, 0.38, 0.56],
   sleeveTop: [0.012, 0, 0.06], sleeveFull: [0.012, 0, 0.08],
-  obiY: [0.015, 0.95, 1.1], obiH: [0.012, 0.035, 0.1], obiOut: [0.008, 0, 0.04],
+  tamotoW: [0.012, 0.07, 0.2], tamotoBack: [0.015, 0, 0.22],
+  obiY: [0.015, 0.95, 1.16], obiH: [0.012, 0.035, 0.16], obiOut: [0.008, 0, 0.04],
+};
+/** The fit parameters that are heights above the sole. Their defaults and search ranges were measured on Haru (1.74 m)
+ * and scale with the figure's height (kH = height / 1.74): on the 1.52 m Sayo the collar search ran 1.48-1.6 m, above her
+ * chin. A stored fit is absolute metres and is never rescaled. */
+export const FIT_HEIGHTS: (keyof ArmourFit)[] = ['doBottom', 'doTop', 'sodeY', 'eriY', 'obiY', 'hakGather'];
+/** The defaults for a figure kH times Haru's height. */
+export const fitDefaultsFor = (kH: number): ArmourFit => {
+  const f = { ...ARMOUR_FIT_DEFAULT };
+  for (const k of FIT_HEIGHTS) (f[k] as number) *= kH;
+  return f;
+};
+/** A search range for a figure kH times Haru's height (the step stays). */
+export const fitStepFor = (k: keyof ArmourFit, kH: number): [number, number, number] => {
+  const [st, lo, hi] = FIT_STEPS[k]!;
+  return FIT_HEIGHTS.includes(k) ? [st, lo * kH, hi * kH] : [st, lo, hi];
 };
 /** The fit parameters a kit's pieces read (the tasset count is the art's, never searched). */
 export const fitParamsOf = (pieces: string[]) => pieces.flatMap((p) => PIECES[p].params).filter((k) => k !== 'kusaCount' && FIT_STEPS[k]);
 
 /** Build a kit: the pieces named, fitted to this body. */
 export function buildKit(anatomy: HumanAnatomy, field: Field, pieces: string[], fitIn: Partial<ArmourFit> = {}): Wardrobe {
-  const fit: ArmourFit = { ...ARMOUR_FIT_DEFAULT, ...fitIn };
+  const fit: ArmourFit = { ...fitDefaultsFor(anatomy.tune.height / 1.74), ...fitIn };
   orientTo(field);
   try { return kitOf(anatomy, field, fit, new Set(pieces)); } finally { orientTo(null); }
 }
@@ -880,7 +900,7 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
         const phi = u * end;                       // round from the back of the neck
         const a = -Math.PI / 2 + lapel * phi;      // a = π/2 is the front
         // high at the back, a little lower at the sides, then down the chest to the V
-        const yc = phi <= Math.PI / 2 ? fit.eriY - 0.03 * smooth(phi / (Math.PI / 2)) : fit.eriY - 0.03 - ((phi - Math.PI / 2) / (Math.PI / 2)) * (fit.eriY - 1.42);
+        const yc = phi <= Math.PI / 2 ? fit.eriY - 0.03 * smooth(phi / (Math.PI / 2)) : fit.eriY - 0.03 - ((phi - Math.PI / 2) / (Math.PI / 2)) * (fit.eriY - 1.42 * anatomy.tune.height / 1.74); // the V's foot, on the breastbone
         const y = yc + (v - 0.5) * fit.eriH;
         const sc = sec(y);
         const r = sc.radius(a) + fit.eriOut + (lapel > 0 ? 0.004 : 0) + (1 - v) * 0.003;
@@ -891,20 +911,26 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
   }
 
   piece('kosode', 'Kosode: the inner robe, its sleeves tied short over the kote, sleeve hems on spring chains', ['Kosode, Momoyama period, the Met']);
+  // a lady's tamoto (Sayo): the sleeve runs on past the elbow to the wrist, opening into a wide cuff whose bag hangs behind
+  // the forearm; the samurai's kosode stops above the elbow, tied short over the kote
+  const longSleeve = wanted.has('tamoto');
+  if (longSleeve) piece('tamoto', "Tamoto: a lady's long kosode sleeves, wide at the wrist, the bag hanging behind the forearm", ['Kosode, Momoyama period, the Met']);
   for (const s of ['Left', 'Right'] as const) {
-    const sh = J(`${s}Arm` as HumanJoint), el = J(`${s}ForeArm` as HumanJoint);
+    const sh = J(`${s}Arm` as HumanJoint), el = J(`${s}ForeArm` as HumanJoint), wr = J(`${s}Hand` as HumanJoint);
     const axis = norm(sub(el, sh));
     const ref: Vec3 = Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
     const e1 = norm(cross(axis, ref)), e2 = cross(e1, axis);
-    const t0 = -0.08, t1 = 0.62;
+    // t runs shoulder (0) to elbow (1); past 1 the tamoto follows the forearm to just short of the wrist (t 1.92)
+    const t0 = -0.08, t1 = longSleeve ? 1.92 : 0.62;
+    const along = (t: number): Vec3 => (t <= 1 ? lerp(sh, el, t) : lerp(el, wr, t - 1));
     const mb = Cl('kosode');
-    const nu = 40, nv = 18;
+    const nu = 40, nv = longSleeve ? 30 : 18;
     const secs = new Map<number, (a: number) => number>();
     const sleeveSec = (j: number) => {
       let r = secs.get(j);
       if (!r) {
         const t = t0 + (t1 - t0) * (j / nv);
-        const sec = limbSection(field, lerp(sh, el, Math.max(0.02, t)), e1, e2, 40, 0.12);
+        const sec = limbSection(field, longSleeve ? along(Math.min(1, Math.max(0.02, t))) : lerp(sh, el, Math.max(0.02, t)), e1, e2, 40, 0.12);
         r = (a: number) => Math.max(sec(a), 0.035);
         secs.set(j, r);
       }
@@ -912,13 +938,20 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
     };
     const f = (u: number, v: number): Vec3 => {
       const t = t0 + (t1 - t0) * v;
-      const c = lerp(sh, el, t);
+      const c = longSleeve ? along(Math.max(0, t)) : lerp(sh, el, t);
       const a = u * Math.PI * 2;
       const dir = norm(add(mul(e1, Math.cos(a)), mul(e2, Math.sin(a))));
       // roomy, fuller toward the hem, and the hem hangs lower under the arm
       const sec = sleeveSec(Math.round(v * nv));
       // (sleeveFull: how much the sleeve billows past that; sleeveTop: how full it is already under the sode)
-      const r = sec(a) + 0.016 + fit.sleeveTop * (1 - v) + fit.sleeveFull * smooth01((t - 0.1) / 0.5) + Math.max(0, Math.sin(a)) * 0.012 * v;
+      let r = sec(a) + 0.016 + fit.sleeveTop * (1 - v) + fit.sleeveFull * smooth01((t - 0.1) / 0.5) + Math.max(0, Math.sin(a)) * 0.012 * v;
+      if (longSleeve) {
+        // the tamoto widens from the elbow to its cuff radius at the wrist, and its bag hangs behind the forearm, deepest
+        // at the cuff (dir's -z share: the back side of the sleeve)
+        const open = smooth01((t - 0.55) / 1.25);
+        r = Math.max(r, r + (fit.tamotoW - 0.05) * open);
+        r += fit.tamotoBack * open * Math.max(0, -dir[2]) ** 1.5;
+      }
       return add(c, mul(dir, r));
     };
     sheet(mb, nu, nv, f, `${s}Arm`, [0.6, 0.4]);
