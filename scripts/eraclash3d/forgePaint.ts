@@ -53,7 +53,10 @@ export async function paintFromSheet(c: PaintCtx) {
         const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[d] - P[a], vy = P[d + 1] - P[a + 1], vz = P[d + 2] - P[a + 2];
         area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
       }
-      const res = area > 0.35 ? 2048 : area > 0.06 ? 1024 : 512; // about 2 texels per sheet pixel at most
+      const res0 = area > 0.35 ? 2048 : area > 0.06 ? 1024 : 512; // about 2 texels per sheet pixel at most
+      // the face is repainted from the sharp front portrait by the face stage (forgeFace.py) at this picture's size: a face
+      // is small on the sheet (512) but the camera comes close to it in cutscenes
+      const res = /^face/.test(g.materials[pr.material]?.name ?? '') ? Math.max(2048, res0) : res0;
       const key = `${ni}_${pi}`, out = path.join(work, key);
       fs.writeFileSync(out + '.f32', Buffer.from(new Float32Array(P).buffer));
       fs.writeFileSync(out + '.u32', Buffer.from(Uint32Array.from(I).buffer));

@@ -10,7 +10,7 @@
 import * as THREE from 'three/webgpu';
 import { computeAdaptiveFov } from '../../../playkit/platform/mobileStandard';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { loadGLB, retarget, CMU_TO_CONTRACT, type RigSpec } from './core/character';
+import { loadGLB, retarget, dressForgeModel, CMU_TO_CONTRACT, type RigSpec } from './core/character';
 import { Bird, SPECIES } from './core/bird';
 import { OPENING_IDS, INTRO_IDS, NARRATOR, LINES } from './narration';
 import { roadX } from './chapter1';
@@ -361,6 +361,7 @@ export class Opening {
       try {
         const g = await loadGLB(url);
         const fig = cloneSkinned(g.scene); fig.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
+        dressForgeModel(fig);   // Sayo from the Forge: node materials, her living face skin, soft-edged hair strands
         // the Forge builds Sayo at her own 1.52 m; the stand-in is a 1.56 m figure already
         let idle = g.animations.find((a) => a.name === 'idle');
         if (!idle && url !== LEND_URL) {

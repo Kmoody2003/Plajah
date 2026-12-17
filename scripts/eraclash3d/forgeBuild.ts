@@ -146,7 +146,9 @@ async function main() {
   const morphNames = specs.map((s) => s.name);
 
   // ---- Head: its own mesh above a seam under the jaw, the ARKit shapes on its canonical face, painted from its landmarks
-  const SEAM = 1.5;
+  // 3.7 cm under the chin (Haru: 1.5 m under 1.537). A fixed 1.5 m sat above the 1.52 m Sayo's whole face, so her face
+  // was body skin, painted from the small sheet and never from the portrait
+  const SEAM = 1.5 * CHIN_Y / 1.537;
   const Pb = (v: number): Vec3 => [body.positions[v * 3], body.positions[v * 3 + 1], body.positions[v * 3 + 2]];
   // correctives fade out just under the seam, so the head and the body never part
   for (const d of correctives) for (let v = 0; v < d.length / 3; v++) {
@@ -240,7 +242,7 @@ async function main() {
     tabi: (v) => /^(Left|Right)(Foot|ToeBase)$/.test(dominant(v)),
     // scholar-adventurer: linen sleeves, trousers to the boots, tall boots, gloves
     // the sleeves, and the stand collar over the upper chest and neck (above the jerkin, under the collar line)
-    shirt: (v) => { const b = dominant(v), p = P(v); return /^(Left|Right)(Arm|ArmTwist|ForeArm|ForeArmTwist)$/.test(b) || (/^(Spine2|Neck|LeftShoulder|RightShoulder)$/.test(b) && p[1] > (wears('jerkin') ? 1.45 : 1.36) && p[1] < collarY(p)); },
+    shirt: (v) => { const b = dominant(v), p = P(v); return /^(Left|Right)(Arm|ArmTwist|ForeArm|ForeArmTwist)$/.test(b) || (/^(Spine2|Neck|LeftShoulder|RightShoulder)$/.test(b) && p[1] > (wears('jerkin') ? 1.45 : 1.36) * KH && p[1] < collarY(p)); },
     trousers: (v) => { const b = dominant(v); return /UpLeg$/.test(b) || (/^(Left|Right)Leg$/.test(b) && P(v)[1] >= 0.5) || (b === 'Hips' && P(v)[1] < 1.0); },
     boots: (v) => /^(Left|Right)(Foot|ToeBase)$/.test(dominant(v)) || (/^(Left|Right)Leg$/.test(dominant(v)) && P(v)[1] < 0.5),
     gloves: (v) => /^(Left|Right)Hand/.test(dominant(v)) || /^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)/.test(dominant(v)),
@@ -290,7 +292,7 @@ async function main() {
   };
   const keep = (v: number) => {
     const p = P(v), b = dominant(v);
-    return NAKED || /Hand/.test(b) || b === 'Head' || /Eye$/.test(b) || (p[1] >= collarY(p) - 0.02 && p[1] > 1.3) || !covered(v);
+    return NAKED || /Hand/.test(b) || b === 'Head' || /Eye$/.test(b) || (p[1] >= collarY(p) - 0.02 && p[1] > 1.3 * KH) || !covered(v); // 1.3 is Haru's: unscaled it cut the 1.52 m Sayo's chest out of her kosode's V
   };
   const keptTris: number[] = [];
   for (let i = 0; i < body.indices.length; i += 3) {

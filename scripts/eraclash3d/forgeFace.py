@@ -49,7 +49,7 @@ def run(*a, optional=False):
         if optional:
             print(f'face: {os.path.basename(a[0])} on {a[2]} skipped ({(r.stderr.strip().splitlines() or ["?"])[-1][:160]})')
             return False
-        sys.exit(f'face: {os.path.basename(a[0])} failed')
+        sys.exit(f'face: {os.path.basename(a[0])} failed (exit {r.returncode})')
     return True
 
 
@@ -81,6 +81,11 @@ def main():
     face_clean = os.path.join(d, 'face_clean.jpg')
     run(S('forgeFaceClean.py'), glb, 'face_painted', face_proj, face_clean, '--no-mirror', '--protect', os.path.splitext(face_proj)[0] + '.painted.png')
     face_final = face_clean
+    if 'skin_painted' in base:
+        # the body skin the sheet painted as cloth (collar on the neck, sleeve on the hands) → the face's own skin
+        toned = os.path.join(d, 'skin_toned.jpg')
+        if run(S('forgeSkinTone.py'), face_clean, skin_out or base['skin_painted'], toned, optional=True):
+            skin_out = toned
     if skin_out:
         face_final = os.path.join(d, 'face_final.jpg')
         run(S('forgeSkinSeam.py'), glb, 'face_painted', face_clean, 'skin_painted', skin_out, face_final)

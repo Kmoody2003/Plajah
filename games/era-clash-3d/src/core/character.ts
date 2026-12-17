@@ -392,6 +392,27 @@ const HEROES: Record<Hero, { url: string; height: number; name: string; mocap?: 
 /** Start the hero's model (or the one `url` swaps in) and the animation source downloading before they are needed. */
 export function prefetchHero(hero: Hero, url?: string) { HERO_URLS.add(url ?? HEROES[hero].url); loadGLB(url ?? HEROES[hero].url).catch(() => {}); loadGLB(ANIM_SOURCE_URL).catch(() => {}); }
 
+/** One mesh of a model as the Forge means it to be drawn. A Forge model's materials become node materials now, before
+ * anything keeps a reference to them (the blade's steel): its skinning and skin shading are node-built (dqSkinning.ts),
+ * and three would otherwise convert them out of sight at draw time. Its face gets living skin (expression wrinkles,
+ * blood, light through the ears; livingSkin.ts) placed by the head's landmarks. Strand cards of any model draw with
+ * alpha to coverage, so the MSAA resolve fades each strand's edge (glTF's MASK can't say so). */
+function dressForgeMesh(m: THREE.Mesh, forged: boolean) {
+  if (forged) m.material = Array.isArray(m.material) ? m.material.map(asNodeMaterial) : asNodeMaterial(m.material);
+  if (forged && !Array.isArray(m.material) && m.material.name === 'face_painted') {
+    let n: THREE.Object3D | null = m; while (n && !n.userData.face?.landmarks) n = n.parent;
+    const marks = n?.userData.face?.landmarks as number[] | undefined;
+    if (marks) m.material = livingSkinMaterial(m.material, addFaceCoords(m.geometry, marks));
+  }
+  for (const hm of [m.material].flat() as THREE.Material[]) if (hm.name === 'hairCards' && hm.alphaTest > 0) { hm.alphaToCoverage = true; hm.needsUpdate = true; }
+}
+/** A Forge character that is not the hero (Lady Sayo in the opening): dressed as loadJack dresses Haru. True if forged. */
+export function dressForgeModel(model: THREE.Object3D): boolean {
+  const forged = !!findForgeExtras(model);
+  model.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) dressForgeMesh(m, forged); });
+  return forged;
+}
+
 /** `url` swaps the hero's model (e.g. Haru v3 from the Character Forge); everything else is the hero's own. */
 export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {}): Promise<Character> {
   const H = { ...HEROES[hero], ...(opts.url ? { url: opts.url } : {}) };
@@ -406,19 +427,7 @@ export async function loadJack(hero: Hero = 'jack', opts: { url?: string } = {})
       m.castShadow = true;
       m.receiveShadow = true;
       m.frustumCulled = false;
-      // a Forge body's materials become node materials now, before anything keeps a reference to them (the blade's
-      // steel below): its skinning and skin shading are node-built (dqSkinning.ts), and three would otherwise convert
-      // them out of sight at draw time
-      if (forged) m.material = Array.isArray(m.material) ? m.material.map(asNodeMaterial) : asNodeMaterial(m.material);
-      // the face's skin: expression wrinkles, blood, light through the ears (livingSkin.ts), placed by the head's landmarks
-      if (forged && !Array.isArray(m.material) && m.material.name === 'face_painted') {
-        let n: THREE.Object3D | null = m; while (n && !n.userData.face?.landmarks) n = n.parent;
-        const marks = n?.userData.face?.landmarks as number[] | undefined;
-        if (marks) m.material = livingSkinMaterial(m.material, addFaceCoords(m.geometry, marks));
-      }
-      // strand cards: alpha to coverage, so the MSAA resolve fades each strand's edge instead of a hard cut-off
-      // (glTF's MASK can't say so; the forest's cards do the same)
-      for (const hm of [m.material].flat() as THREE.Material[]) if (hm.name === 'hairCards' && hm.alphaTest > 0) { hm.alphaToCoverage = true; hm.needsUpdate = true; }
+      dressForgeMesh(m, !!forged);
       if (forged) return;
       const mat = m.material as THREE.MeshStandardMaterial;
       // Generated albedo has some baked light; keep it matte and slightly cooler like the sheet.
