@@ -23,6 +23,7 @@ class PlajahBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PlajahSpeechPlugin())
         bridge?.registerPluginInstance(PlajahDevicePlugin())
         bridge?.registerPluginInstance(PlajahCameraPlugin())
+        bridge?.registerPluginInstance(PlajahGamePackagesPlugin())
         bridge?.registerPluginInstance(WatchNextPlugin())
     }
 
@@ -32,6 +33,8 @@ class PlajahBridgeViewController: CAPBridgeViewController {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsPictureInPictureMediaPlayback = true
+        // Zero-egress local HQ game package serving (`plajah-pkg://local/<gameId>/<path>`)
+        config.setURLSchemeHandler(PlajahPackageSchemeHandler(), forURLScheme: "plajah-pkg")
         // Same flag the Windows shell sets, so the web layer can tell which native host it's in.
         let marker = WKUserScript(
             source: "window.__PLAJAH_PLATFORM__ = 'ios'; window.__PLAJAH_IOS__ = true;",

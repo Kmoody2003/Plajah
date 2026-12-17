@@ -53,6 +53,9 @@ import {
   readInjectedAndroidHardware,
   type MobilePerfMode,
 } from '../../../playkit/platform/mobileStandard';
+import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
+import { createThreeSceneSyncAdapter, type ThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
+import { findPackage, installResolver, makeResolver } from '../../../services/gamePackages/assetResolver';
 
 const params = new URLSearchParams(location.search);
 // ── Loading screen (index.html #menuLoad): a phase line plus a bar fed by every three.js loader ──
@@ -75,6 +78,9 @@ function paintLoad() {
 }
 THREE.DefaultLoadingManager.onStart = (_u, done, total) => { assetsDone = done; assetsTotal = total; paintLoad(); };
 THREE.DefaultLoadingManager.onProgress = (_u, done, total) => { assetsDone = done; assetsTotal = total; paintLoad(); };
+// Phase 4B: zero-egress local HQ package resolution (Windows / Android / iOS)
+const ravencrestPkg = await findPackage('ravencrest');
+if (ravencrestPkg) installResolver(makeResolver(ravencrestPkg), THREE.DefaultLoadingManager);
 // The chosen hero downloads first, ahead of the world (index.html already knows the pick).
 prefetchHero((params.get('hero') ?? (window as unknown as { __heroPick?: Hero }).__heroPick) === 'elise' ? 'elise' : 'jack');
 loadStep('Waking the graphics card', 0.1);
@@ -1255,6 +1261,14 @@ const frameLoop = () => {
   }
   if (level === levels.outside) world.forest.cull(camera);
   level.post.pipeline.render();
+  if (PlaykitDesktopUltraBridge.isWinUiDesktop()) {
+    let sync = (level.scene.userData as { __desktopUltraSync?: ThreeSceneSyncAdapter }).__desktopUltraSync;
+    if (!sync) {
+      sync = createThreeSceneSyncAdapter(level.scene as any, camera as any, renderer as any);
+      (level.scene.userData as { __desktopUltraSync?: ThreeSceneSyncAdapter }).__desktopUltraSync = sync;
+    }
+    sync.pushFrame(Math.min(raw, 0.05));
+  }
   looks.render();
   comboComic.afterRender(renderer.domElement, performance.now());
   lens.update(Math.min(0.1, raw));

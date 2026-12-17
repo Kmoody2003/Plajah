@@ -6,7 +6,7 @@
 // Saves on this device at once and to the creative cloud (kind "game", with version history) when signed in.
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeftRight, Copy, Cpu, Crosshair, Globe2, Spline, Maximize2, MapPin, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { ArrowLeftRight, Copy, Cpu, Crosshair, Globe2, HardDrive, Spline, Maximize2, MapPin, Library as LibraryIcon, Download, Gamepad2, History as HistoryIcon, Move, Pencil, Play, Redo2, RotateCw, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { applyOp, describeOp, History, markerLabel, OpError, type Op } from '../../services/gamestudio/ops';
 import { AriaVibeDirector, type VibeTurnResult } from '../../services/gamestudio/ariaVibeDirector';
 import { createDesktopLlmVibeAdapter } from '../../services/gamestudio/desktopLlmVibeAdapter';
@@ -17,6 +17,7 @@ import { VibeSoundtrackEngine } from '../../services/gamestudio/vibeSoundtrackBr
 import { VibeVoiceBridge } from '../../services/gamestudio/vibeVoiceBridge';
 import { CommunityMapsDrawer } from './CommunityMapsDrawer';
 import { DesktopUltraToggle } from './DesktopUltraToggle';
+import { GamePackagesDrawer } from './GamePackagesDrawer';
 import { VibeModeOverlay } from './VibeModeOverlay';
 import { effectiveLook, effectiveMarkers, effectiveZones, ownsKind, type GameLevel, type GameProject, type Instance, type LevelDefaults, type Marker, type MarkerKind, type ParamValue, type Vec3, type Zone } from '../../services/gamestudio/schema';
 import { validateProject } from '../../services/gamestudio/validate';
@@ -135,6 +136,7 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
   const [jobsRunning, setJobsRunning] = useState(0);
   const [showLibrary, setShowLibrary] = useState(false);
   const [showMaps, setShowMaps] = useState(false);
+  const [showPackages, setShowPackages] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<string | null>(null);
@@ -570,7 +572,8 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       </div>
       {cloud && <IconBtn label="Versions" onClick={() => setShowVersions(v => !v)} testid="gs-versions"><HistoryIcon size={15}/></IconBtn>}
       <DesktopUltraToggle gameId={project.runtime.game} onNotice={setNotice}/>
-      <button onClick={() => { setShowMaps(v => !v); setShowJobs(false); setShowLibrary(false); }} aria-pressed={showMaps} title="Publish or browse player-created multiplayer maps" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showMaps ? C.accent : C.line}`, background: showMaps ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-maps-toggle"><Globe2 size={14}/>Maps</button>
+      <button onClick={() => { setShowPackages(v => !v); setShowMaps(false); setShowJobs(false); setShowLibrary(false); }} aria-pressed={showPackages} title="Native HQ game packages & local storage manager" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showPackages ? C.accent : C.line}`, background: showPackages ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-packages-toggle"><HardDrive size={14}/>Packs</button>
+      <button onClick={() => { setShowMaps(v => !v); setShowPackages(false); setShowJobs(false); setShowLibrary(false); }} aria-pressed={showMaps} title="Publish or browse player-created multiplayer maps" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showMaps ? C.accent : C.line}`, background: showMaps ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-maps-toggle"><Globe2 size={14}/>Maps</button>
       {admin && <button onClick={() => { setShowJobs(v => !v); setShowLibrary(false); }} aria-pressed={showJobs} title="Studio jobs: Character Forge, rigging, cut-outs" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showJobs ? C.accent : C.line}`, background: showJobs ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-jobs-toggle"><Cpu size={14}/>Jobs{jobsRunning > 0 && <span className="text-[10px] font-black px-1.5 rounded-full" style={{ background: C.accent, color: '#04121a' }}>{jobsRunning}</span>}</button>}
       {admin && <button onClick={() => { setShowLibrary(v => !v); setShowJobs(false); }} aria-pressed={showLibrary} title="Library: characters, props, motions and materials" className="h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12px] font-semibold" style={{ border: `1px solid ${showLibrary ? C.accent : C.line}`, background: showLibrary ? 'rgba(56,189,248,.14)' : 'transparent' }} data-testid="gs-library-toggle"><LibraryIcon size={14}/>Library</button>}
       {pro && <>
@@ -834,6 +837,11 @@ export default function GameStudioRoom({ level = 'simple', onLevel, onClose, ini
       : room !== 'world' && room !== 'story' && <StudioRoomDoor id={room} level={level === 'pro' ? 'pro' : 'simple'} onGo={setRoom}/>}
     {admin && showJobs && <JobsDrawer getToken={studioToken} onClose={() => setShowJobs(false)} onCount={setJobsRunning}/>}
     {admin && showLibrary && <LibraryDrawer getToken={studioToken} onClose={() => setShowLibrary(false)}/>}
+    {showPackages && (
+      <div className="fixed inset-y-12 right-0 z-30 shadow-2xl">
+        <GamePackagesDrawer getToken={studioToken} onClose={() => setShowPackages(false)} onNotice={setNotice}/>
+      </div>
+    )}
     {showMaps && (
       <CommunityMapsDrawer
         project={project}

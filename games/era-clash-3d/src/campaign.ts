@@ -11,6 +11,8 @@ import { initKTX2 } from './core/ktx2';
 import { setTextureTier, setReflectEnabled, preloadKtxSurfaces } from './core/materials';
 import { findPackage, makeResolver, installResolver } from '../../../services/gamePackages/assetResolver';
 import { pickTier } from '../../../services/gamePackages/tiers';
+import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
+import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
 import {
   bindFullscreenButton,
   computeAdaptiveFov,
@@ -1821,6 +1823,10 @@ let coachHidden = false;
 const lastPos = player.object.position.clone();
 const playerVel = new THREE.Vector3();
 const clock = new THREE.Clock();
+// Phase 4B: zero-overhead PKS2 binary scene sync when hosted inside Plajah Desktop WinUI
+const desktopUltraSync = PlaykitDesktopUltraBridge.isWinUiDesktop()
+  ? createThreeSceneSyncAdapter(scene as any, camera as any, renderer as any)
+  : null;
 let filming = false;   // dev film(): the live loop stands still while frames are stepped and captured
 renderer.setAnimationLoop(() => {
   // Pause 3D rendering while the opaque 2D Prologue Cutscene covers the screen so 100% of GPU & CPU
@@ -1862,6 +1868,7 @@ renderer.setAnimationLoop(() => {
   charLod?.tick(raw);
   heroKeyFrame();
   post.pipeline.render();
+  desktopUltraSync?.pushFrame(raw);
   dynres?.afterRender(raw);
   if (params.has('fps')) $('fps').textContent = `${(1000 / frameEma).toFixed(0)} fps · ${internalH}p · ${quality}`;
 });

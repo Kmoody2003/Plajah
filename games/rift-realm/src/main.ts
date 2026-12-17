@@ -11,6 +11,7 @@ import { addStudioPaths, applyStudioProject } from './studio/projectHook';
 import { createLiveVibeRuntime } from './studio/liveVibeRuntime';
 import { PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
 import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
+import { findPackage, installResolver, makeResolver } from '../../../services/gamePackages/assetResolver';
 import { addStudioTerrain } from './studio/sculptMesh';
 import { GroundCutMask } from './studio/groundCut';
 import { cutLookup } from '../../../services/gamestudio/grading';
@@ -158,6 +159,9 @@ async function boot() {
   scene.add(camera);
 
   const levelId = camp?.chapter.level ?? choice?.level ?? new URLSearchParams(location.search).get('level') ?? 'elderwood';
+  // Phase 4B: zero-egress local HQ package resolution (Windows / Android / iOS)
+  const riftPkg = await findPackage('rift-realm');
+  if (riftPkg) installResolver(makeResolver(riftPkg), THREE.DefaultLoadingManager);
   if (!getKTX2()) initKTX2(renderer);
   // one table of levels (studio/levelModules.ts), shared with the Game Studio
   const levelModule = moduleByParam(levelId);

@@ -1,0 +1,62 @@
+name: Build Desktop Ultra Native Runtime
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'native/plajah-playkit-native/**'
+      - 'rust/plajah-physics-native/**'
+      - 'playkit/shaders/**'
+      - 'scripts/games/buildDesktopUltraNative.*'
+      - '.github/workflows/build-desktop-ultra-native.yml'
+
+jobs:
+  build-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_name: win-x64
+            binary: native/plajah-playkit-native/build/Release/PlajahPlaykitNative.exe
+          - os: ubuntu-latest
+            target_name: linux-x64
+            binary: native/plajah-playkit-native/build/PlajahPlaykitNative
+          - os: macos-latest
+            target_name: mac-arm64
+            binary: native/plajah-playkit-native/build/PlajahPlaykitNative
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test & build Rust native physics crate
+        run: |
+          cargo test --manifest-path rust/plajah-physics-native/Cargo.toml
+          cargo build --release --manifest-path rust/plajah-physics-native/Cargo.toml
+
+      - name: Build PlajahPlaykitNative (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\scripts\games\buildDesktopUltraNative.ps1 -Config Release -SkipStage
+          & .\${{ matrix.binary }} --self-test
+
+      - name: Build PlajahPlaykitNative (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          chmod +x scripts/games/buildDesktopUltraNative.sh
+          ./scripts/games/buildDesktopUltraNative.sh Release
+          ./${{ matrix.binary }} --self-test
+
+      - name: Upload native runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plajah-playkit-native-${{ matrix.target_name }}
+          path: ${{ matrix.binary }}
+          retention-days: 30

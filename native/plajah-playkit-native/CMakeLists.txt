@@ -16,6 +16,7 @@ add_executable(PlajahPlaykitNative
     src/scene_sync.cpp
     src/render_graph.cpp
     src/upscaler_backends.cpp
+    src/d3d12_swapchain.cpp
 )
 
 target_include_directories(PlajahPlaykitNative PRIVATE

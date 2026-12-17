@@ -28,7 +28,9 @@ import { mergeRigid } from '../../rift-realm/src/batching';
 import { glossaVegetation } from './vegetation';
 import { loadScribe, type ScribeModel } from './scribe';
 import { UnifiedInputBuffer, type UnifiedInputFrame } from '../../../playkit/input/unifiedInput';
-import { PlajahPlatformBridge } from '../../../playkit/platform/bridge';
+import { PlajahPlatformBridge, PlaykitDesktopUltraBridge } from '../../../playkit/platform/bridge';
+import { createThreeSceneSyncAdapter } from '../../../playkit/render/threeSceneSyncAdapter';
+import { findPackage, installResolver, makeResolver } from '../../../services/gamePackages/assetResolver';
 import { Instrument } from '../../../playkit/adventure/instrument';
 import { cycleTarget, keepLock, pickTarget, yawTo } from '../../../playkit/adventure/lockOn';
 import { DialogueRunner, type DialogueNode } from '../../../playkit/adventure/dialogue';
@@ -92,6 +94,10 @@ let post: PlaykitPostHandle | null = null;
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xcfe3ee, 40, 230);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 480);
+// Phase 4B: zero-overhead PKS2 binary scene sync when hosted inside Plajah Desktop WinUI
+const desktopUltraSync = PlaykitDesktopUltraBridge.isWinUiDesktop()
+  ? createThreeSceneSyncAdapter(scene as any, camera as any, renderer as any)
+  : null;
 const cam = new FollowCamera(camera);
 const hemi = new THREE.HemisphereLight(0xdfefff, 0x5a6a3a, 1.1); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
@@ -2080,6 +2086,7 @@ const engine = new PlaykitEngine({
       updateSky();
       updateErasure(frameDt);
       if (post) post.render(); else renderer.render(scene, camera);
+      desktopUltraSync?.pushFrame(frameDt);
       return;
     }
     if (!lvl) return;
@@ -2174,6 +2181,7 @@ const engine = new PlaykitEngine({
     if (vegetation && lvl.id === 'glossa') vegetation.update(frameDt, [playerPos.set(P.x, P.y, P.z)], camera);
     updateErasure(frameDt);
     if (post) post.render(); else renderer.render(scene, camera);
+    desktopUltraSync?.pushFrame(frameDt);
   },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   readRenderStats: () => { const r = renderer.info.render as any; return { drawCalls: r.drawCalls ?? r.calls ?? 0, triangles: r.triangles ?? 0 }; },
@@ -2356,6 +2364,9 @@ function handleModeInput(dt: number) {
 
 // ── boot ──
 async function boot() {
+  // Phase 4B: zero-egress local HQ package resolution (Windows / Android / iOS)
+  const lexPkg = await findPackage('lexicon');
+  if (lexPkg) installResolver(makeResolver(lexPkg), THREE.DefaultLoadingManager);
   const validLevels: LevelId[] = ['glossa', 'cavern', 'minecart', 'rapids', 'wilds', 'temple'];
   const rawWant = (new URLSearchParams(location.search).get('level') ?? '') as LevelId;
   const hasSave = hasSavedProgress();
