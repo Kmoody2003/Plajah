@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as THREE from 'three';
 import { AUTO_QUAD_BONES, autoRigQuadrupedGlb, poseAutoRiggedAnimal } from '../playkit/avatar/animalAutoRig';
+import { AnimalMocapPlayer, setAnimalMocapBundle, getAnimalActionsForSpecies, type AnimalMocapBundle } from '../playkit/avatar/animalMocap';
+import { buildAnimalFurAndHair, ANIMAL_FUR_PROFILES } from '../playkit/avatar/animalFurHair';
 
 import { BONE_BY_NAME } from '../playkit/avatar/bodyContract';
 import {
@@ -2530,5 +2532,73 @@ test('CC0 sculpted 3D animal GLB library + automatic quadruped landmark rigger p
       rig.bones.get(f)!.getWorldPosition(fp);
       assert.ok(Number.isFinite(fp.y) && fp.y >= rig.restFootY - 0.002, `${spec.name} ${f} stays grounded above floor`);
     }
+  }
+});
+
+test('CC0 quadruped mocap player (19 clips) + Plajah shell fur & AAA hair cards (hairEngine.ts) run cleanly across species', () => {
+  const mocapPath = path.resolve(process.cwd(), 'public/games/apex/avatar/animals/mocap/quadruped_mocap_cc0.json');
+  assert.ok(fs.existsSync(mocapPath), 'CC0 quadruped_mocap_cc0.json exists');
+  const bundle = JSON.parse(fs.readFileSync(mocapPath, 'utf8')) as AnimalMocapBundle;
+  assert.equal(bundle.schema, 'plajah.animal-mocap/1');
+  assert.ok(Object.keys(bundle.families.horse).length >= 8, 'horse mocap family has 8+ clips');
+  assert.ok(Object.keys(bundle.families.fox).length >= 11, 'fox/canine/feline mocap family has 11+ clips');
+  setAnimalMocapBundle(bundle);
+
+  const dir = path.resolve(process.cwd(), 'public/games/apex/avatar/animals');
+  const testIds = ['farm-horse', 'farm-cow', 'farm-sheep', 'farm-goat', 'dog-shepherd', 'dog-retriever', 'cat-mainecoon', 'cat-sphynx'];
+  for (const id of testIds) {
+    const spec = ANIMAL_BY_ID[id]!;
+    const buf = fs.readFileSync(path.join(dir, `${id}.glb`));
+    const jsonLen = buf.readUInt32LE(12);
+    const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+    const bin = buf.subarray(20 + jsonLen + 8);
+    const prim = json.meshes[0].primitives[0];
+    const readF32 = (accIdx: number, comp: number) => {
+      const acc = json.accessors[accIdx];
+      const bv = json.bufferViews[acc.bufferView];
+      const off = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+      const out = new Float32Array(acc.count * comp);
+      for (let i = 0; i < out.length; i++) out[i] = bin.readFloatLE(off + i * 4);
+      return out;
+    };
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(readF32(prim.attributes.POSITION, 3), 3));
+    if (prim.attributes.TEXCOORD_0 !== undefined) {
+      geo.setAttribute('uv', new THREE.BufferAttribute(readF32(prim.attributes.TEXCOORD_0, 2), 2));
+    }
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial()));
+    const rig = autoRigQuadrupedGlb(grp, spec);
+
+    // 1. Test CC0 Mocap Player across species actions + smooth cross-fade + floor clamping
+    const player = new AnimalMocapPlayer();
+    const actions = getAnimalActionsForSpecies(id);
+    assert.ok(actions.length >= 6, `${spec.name} exposes ${actions.length} real mocap actions`);
+    for (const act of actions.slice(0, 5)) {
+      const ok = player.update(rig, 0.12, act.id, 0.4, 0.65, new THREE.Vector3(1.5, 1.0, 2.5), new THREE.Vector3(4, 0, 0));
+      assert.equal(ok, true, `${spec.name} plays CC0 mocap action "${act.id}"`);
+      rig.bones.get('hips')!.updateMatrixWorld(true);
+      rig.skeleton.update();
+      const fp = new THREE.Vector3();
+      for (const f of ['foot_L', 'foot_R', 'hindfoot_L', 'hindfoot_R'] as const) {
+        rig.bones.get(f)!.getWorldPosition(fp);
+        assert.ok(Number.isFinite(fp.y) && fp.y >= rig.restFootY - 0.004, `${spec.name} ${act.id} ${f} grounded above floor (${fp.y.toFixed(3)})`);
+      }
+    }
+
+    // 2. Test Plajah Shell Fur + AAA Curved Hair Cards (hairEngine.ts)
+    const furRig = buildAnimalFurAndHair(rig);
+    const prof = ANIMAL_FUR_PROFILES[id]!;
+    assert.equal(furRig.shellCount, prof.shellCount, `${spec.name} builds ${prof.shellCount} volumetric fur shells`);
+    if (prof.groomKind !== 'none') {
+      assert.ok(furRig.groomMesh && furRig.groomCardCount >= 12, `${spec.name} mounts ${furRig.groomCardCount} AAA hairEngine cards`);
+      assert.equal(furRig.groomMaterial?.userData.isAaaHair, true, `${spec.name} groom uses real hairEngine.ts Marschner material`);
+    } else {
+      assert.equal(furRig.groomMesh, null, `${spec.name} has no extra long-hair card groom`);
+    }
+    furRig.update(0.016, new THREE.Vector3(6, 0, 1), 0.85, 0.5);
+    furRig.setXRayAmount(0.75);
+    furRig.setXRayAmount(0);
+    furRig.dispose();
   }
 });

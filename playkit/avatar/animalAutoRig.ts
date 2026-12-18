@@ -467,10 +467,11 @@ function computeBranchIsolatedSkinning(
     const vx = canonPos[cid * 3], vy = canonPos[cid * 3 + 1], vz = canonPos[cid * 3 + 2];
     accum.fill(0);
 
+    // Strict centerline high-rump tail gate: NEVER touches lower hind-leg hocks or thighs!
     const isTailZone =
       vz < lm.zTailStart &&
-      vy > lm.yBelly * 0.30 &&
-      Math.abs(vx) < lm.chestHalfW * 0.72;
+      vy > lm.yBelly + lm.torsoH * 0.26 &&
+      Math.abs(vx) < lm.chestHalfW * 0.42;
 
     const isHeadNeckZone =
       vz > lm.zNeckStart &&

@@ -30,6 +30,16 @@ import {
   AUTO_QUAD_BONES,
   type AutoRiggedAnimal,
 } from '../../../playkit/avatar/animalAutoRig';
+import {
+  AnimalMocapPlayer,
+  loadAnimalMocapBundle,
+  mapMotionBarToAction,
+  type AnimalActionId,
+} from '../../../playkit/avatar/animalMocap';
+import {
+  buildAnimalFurAndHair,
+  type AnimalFurHairRig,
+} from '../../../playkit/avatar/animalFurHair';
 import { InternalAnatomyRig } from '../../../playkit/avatar/internalAnatomy';
 import {
   createInitialAnimalPhysiology,
@@ -174,6 +184,7 @@ export interface CreatureBuildStats {
   bones: number;
   muscles: number;
   furShells: number;
+  groomCards?: number;
   buildMs: number;
 }
 
@@ -183,6 +194,12 @@ export class CreaturePreviewStage {
   private model: CreatureModel | null = null;
   private vertebrate: BuiltVertebrateAnimal | null = null;
   private autoRigged: AutoRiggedAnimal | null = null;
+  private furHair: AnimalFurHairRig | null = null;
+  readonly mocapPlayer = new AnimalMocapPlayer();
+  private explicitAnimalAction: AnimalActionId | null = null;
+  private furEnabled = true;
+  private groomEnabled = true;
+  private furLengthScale = 1.0;
   private glbCache = new Map<string, THREE.Object3D>();
   private glbLoader = new GLTFLoader();
   private loadSeq = 0;
@@ -223,10 +240,55 @@ export class CreaturePreviewStage {
     this.root.visible = false;
     this.root.add(this.container);
     scene.add(this.root);
+    // Preload the 529 KB CC0 quadruped mocap library once in the background so every gait switch is instant!
+    if (typeof window !== 'undefined') void loadAnimalMocapBundle();
   }
 
   get active(): boolean {
     return this.root.visible && (!!this.model || !!this.vertebrate || !!this.autoRigged || !!this.activeAnimal);
+  }
+
+  /** Set a specific CC0 animal mocap action ('trot', 'prowl', 'graze', 'play-bow', 'sit', 'shake-off', 'kick', 'howl'), or null to track the bottom bar. */
+  setAnimalAction(action: AnimalActionId | null): void {
+    this.explicitAnimalAction = action;
+    if (action) this.mocapPlayer.setAction(action);
+  }
+
+  getAnimalAction(motionMode: 'still' | 'walk' | 'run' | 'jump' = 'still'): AnimalActionId {
+    return mapMotionBarToAction(motionMode, this.explicitAnimalAction);
+  }
+
+  setAnimalSpeed(speed: number): void {
+    this.mocapPlayer.speedMultiplier = Math.max(0.35, Math.min(2.0, speed));
+  }
+
+  getAnimalSpeed(): number {
+    return this.mocapPlayer.speedMultiplier;
+  }
+
+  setAnimalFurEnabled(on: boolean): void {
+    this.furEnabled = on;
+    this.furHair?.setFurEnabled(on);
+  }
+
+  setAnimalGroomEnabled(on: boolean): void {
+    this.groomEnabled = on;
+    this.furHair?.setGroomEnabled(on);
+  }
+
+  setAnimalFurLengthScale(scale: number): void {
+    this.furLengthScale = Math.max(0.25, Math.min(2.2, scale));
+    this.furHair?.setFurLengthScale(this.furLengthScale);
+  }
+
+  getAnimalFurState(): { furEnabled: boolean; groomEnabled: boolean; furLengthScale: number; shellCount: number; groomCards: number } {
+    return {
+      furEnabled: this.furEnabled,
+      groomEnabled: this.groomEnabled,
+      furLengthScale: this.furLengthScale,
+      shellCount: this.furHair?.shellCount ?? 0,
+      groomCards: this.furHair?.groomCardCount ?? 0,
+    };
   }
 
   /** Resolves once the currently requested CC0 animal GLB has finished loading and auto-rigging. */
@@ -252,10 +314,19 @@ export class CreaturePreviewStage {
     const rootBone = built.bones.get('hips')!;
     this.container.add(rootBone);
     this.container.add(built.mesh);
+
+    // Build and mount Plajah volumetric shell fur + AAA Marschner/Kajiya-Kay hair cards (hairEngine.ts)!
+    this.furHair = buildAnimalFurAndHair(built);
+    this.furHair.setFurEnabled(this.furEnabled);
+    this.furHair.setGroomEnabled(this.groomEnabled);
+    this.furHair.setFurLengthScale(this.furLengthScale);
+    this.container.add(this.furHair.shellGroup);
+
     this.root.updateMatrixWorld(true);
     built.skeleton.computeBoneTexture();
     built.skeleton.update();
     this.meshes = [built.mesh];
+    this.mocapPlayer.reset(this.explicitAnimalAction ?? 'idle');
 
     // Mount all 6 live beating/breathing 3D internal organs strictly inside the real sculpted ribcage cavity!
     this.organs.buildForAnimal(
@@ -276,7 +347,8 @@ export class CreaturePreviewStage {
       triangles: built.triangles,
       bones: AUTO_QUAD_BONES.length,
       muscles: 24,
-      furShells: 0,
+      furShells: this.furHair.shellCount,
+      groomCards: this.furHair.groomCardCount,
       buildMs: built.buildMs,
     };
     this.lastStats = stats;
@@ -631,6 +703,7 @@ export class CreaturePreviewStage {
     this.xrayAmount = amt;
     const on = amt > 0.02;
     this.organs.setVisible(on);
+    this.furHair?.setXRayAmount(amt);
     const shellOpacity = on ? Math.max(0.14, 1 - amt * 0.86) : 1;
     for (let i = 0; i < this.meshes.length; i++) {
       const m = this.meshes[i];
@@ -658,9 +731,15 @@ export class CreaturePreviewStage {
     if (!this.active) return;
     if (this.autoRigged && this.activeAnimal) {
       this.clock += dt;
+      const targetAction = mapMotionBarToAction(motionMode, this.explicitAnimalAction);
+      const effPhysMode: 'still' | 'walk' | 'run' | 'jump' =
+        targetAction === 'run' ? 'run'
+          : targetAction === 'jump' || targetAction === 'kick' ? 'jump'
+            : targetAction === 'walk' || targetAction === 'trot' || targetAction === 'prowl' ? 'walk'
+              : 'still';
       let lungInflation = 0.5;
       if (this.animalPhysiology) {
-        this.animalPhysiology = stepAnimalPhysiology(this.animalPhysiology, this.activeAnimal, dt, motionMode, arousal);
+        this.animalPhysiology = stepAnimalPhysiology(this.animalPhysiology, this.activeAnimal, dt, effPhysMode, arousal);
         lungInflation = this.animalPhysiology.lungInflation;
         this.organs.update({
           heartBeatSpike: this.animalPhysiology.heartBeatSpike,
@@ -670,7 +749,25 @@ export class CreaturePreviewStage {
         this.autoRigged.uniforms.uBlood.value = this.animalPhysiology.bloodPerfusion * this.activeAnimal.physiology.skinBloodFlush;
         this.autoRigged.uniforms.uPulse.value = this.animalPhysiology.heartBeatSpike;
       }
-      poseAutoRiggedAnimal(this.autoRigged, this.clock, motionMode, arousal, lungInflation, lookAt, windVec);
+      const usedMocap = this.mocapPlayer.update(
+        this.autoRigged,
+        dt,
+        targetAction,
+        arousal,
+        lungInflation,
+        lookAt,
+        windVec,
+      );
+      if (!usedMocap) {
+        poseAutoRiggedAnimal(this.autoRigged, this.clock, motionMode, arousal, lungInflation, lookAt, windVec);
+      }
+      const runSpeed01 =
+        targetAction === 'run' ? 1.0
+          : targetAction === 'trot' ? 0.65
+            : targetAction === 'walk' || targetAction === 'prowl' ? 0.30
+              : targetAction === 'jump' || targetAction === 'shake-off' ? 0.85
+                : 0.0;
+      this.furHair?.update(dt, windVec ?? new THREE.Vector3(), runSpeed01, arousal);
       this.container.updateMatrixWorld(true);
       this.autoRigged.skeleton.update();
       return;
@@ -811,6 +908,7 @@ export class CreaturePreviewStage {
       `bm0Y=${this.skeleton.boneMatrices[13]?.toFixed(3)}`,
       `bindY=${m0.bindMatrix.elements[13].toFixed(3)}`,
       `btVer=${bt?.version ?? 'null'}`,
+      ...(this.autoRigged ? [`mocap=${this.mocapPlayer.activeAction}`, `shells=${this.furHair?.shellCount ?? 0}`, `cards=${this.furHair?.groomCardCount ?? 0}`] : []),
     ].join(' ');
   }
 
@@ -821,6 +919,8 @@ export class CreaturePreviewStage {
 
   private clearStageMeshesOnly(): void {
     this.organs.dispose();
+    this.furHair?.dispose();
+    this.furHair = null;
     if (this.autoRigged) {
       this.autoRigged = null;
     }

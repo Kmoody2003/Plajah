@@ -21,3 +21,12 @@ Commercial use, rigging, morphing, and redistribution are unrestricted.
 | `farm-goat` | `farm-goat.glb` | `farm-goat` | Farm Goat | 19414 | 1.68 MB | https://mint.gg/free-3d-models/farm-goat |
 
 Total: 19.85 MB across 12 CC0 realistic standing quadruped base meshes.
+
+## Quadruped Motion-Capture & Animation Library (CC0 1.0 Universal)
+
+- **File**: `mocap/quadruped_mocap_cc0.json` (529 KB, 19 retargeted 30 Hz clips across 24 anatomical quadruped bones)
+- **Source**: [Mesh2Motion/mesh2motion-app](https://github.com/Mesh2Motion/mesh2motion-app) (`static/assets/horse/animations/*.glb` and `static/assets/fox/animations/*.glb`)
+- **License**: **CC0 1.0 Universal (Public Domain Dedication)**
+- **Included Clips**:
+  - **Equine / Hoofed (`horse`)**: `idle`, `walk`, `trot`, `run` (gallop), `rear`, `eating` (graze), `kick`, `headbut`
+  - **Canine / Feline (`fox`)**: `idle`, `idle-alert`, `walk`, `sneak` (prowl), `trot`, `run` (rotary gallop), `jump` (pounce), `play-bow`, `sit`, `howl`, `shake-off`
