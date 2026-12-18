@@ -17,6 +17,11 @@ import { ClothSim, type ClothSimSpec } from '../../character/clothSim';
 import { rigHangingHair } from './hairSprings';
 import { SoftBody, stripSoftMorphs } from '../softBody';
 import { PoseMuscleFlex } from '../poseMuscleFlex';
+import { AnatomicalShapeMorphs } from '../anatomicalMorphs';
+import { InternalAnatomyRig } from '../internalAnatomy';
+import { buildAnatomicalBrows } from '../anatomicalBrows';
+import { GarmentWindRig, DEFAULT_WIND_ENV, type WindEnvironment } from '../garmentWind';
+import type { AnatomicalShapeControls, SoftTissueBiomechanics } from '../../character/humanPhysiology';
 import { GARMENT_BY_ID, ACCESSORY_BY_ID, type OutfitSelection } from './catalog';
 
 /** base layers added for modesty (not in the catalogue) */
@@ -39,6 +44,18 @@ export class AvatarDresser {
   soft: SoftBody | null = null;
   /** live pose-space muscle flexing (biceps, deltoids, pectorals/core, back/traps, quads, calves) */
   muscles: PoseMuscleFlex | null = null;
+  /** procedural anatomical body shape morphs (bust, glutes, hip flare, pecs, delts, visceral fat, limb build) */
+  anatomical: AnatomicalShapeMorphs | null = null;
+  /** persisted anatomical shape slider values applied identically to body + garments on every apply() */
+  anatomicalShapes: Partial<AnatomicalShapeControls> = {};
+  /** real 3D skeleton-parented internal organs (heart, lungs, diaphragm, liver, stomach, kidneys, GI, ribcage) */
+  readonly organs = new InternalAnatomyRig();
+  /** real-time directional wind & fabric flutter bound onto all worn garments */
+  garmentWind: GarmentWindRig | null = null;
+  /** live wind tunnel environment (speed m/s, direction deg, gustiness) shared across garments, XPBD cloth & hair */
+  windEnv: WindEnvironment = { ...DEFAULT_WIND_ENV };
+  /** 0..0.90 X-Ray anatomy cutaway visibility (0 = opaque skin & hidden organs; >0 = translucent glass + live organs) */
+  private xrayAmount = 0;
   /** optional multi-view projected garment textures keyed by slot (preserved across redress) */
   projectedGarmentMaps: Partial<Record<'full' | 'top' | 'outer' | 'bottom', THREE.Texture>> = {};
   private wornBySlot: Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> = {};
@@ -221,6 +238,65 @@ export class AvatarDresser {
   enableSoftBody = true;
   /** set false to disable pose-space muscle flexing morphs */
   enableMuscleFlex = true;
+  /** set false to skip building internal 3D organs (zero cost when hidden regardless) */
+  enableInternalOrgans = true;
+  /** live anatomical shape slider update (60 FPS morph weights on both body and garments, zero redress) */
+  setAnatomicalShapes(shapes: Partial<AnatomicalShapeControls>): void {
+    this.anatomicalShapes = { ...this.anatomicalShapes, ...shapes };
+    this.anatomical?.apply(this.anatomicalShapes);
+  }
+  /** couple soft-tissue viscoelastic spring frequency & damping to real human body composition & age */
+  applySoftTissueBiomechanics(b: SoftTissueBiomechanics): void {
+    this.soft?.applyBiomechanics(b);
+  }
+  /**
+   * Toggle translucent X-Ray Anatomy Cutaway (`0` = opaque skin/garments, organs hidden;
+   * `0.05..0.90` = glass shell revealing the beating Heart, breathing Lungs, Diaphragm, Liver, Stomach & Ribcage).
+   */
+  setXRayCutaway(amount: number): void {
+    const amt = Math.max(0, Math.min(0.90, amount));
+    this.xrayAmount = amt;
+    const on = amt > 0.02;
+    this.organs.setVisible(on);
+    const shellOpacity = on ? Math.max(0.14, 1 - amt * 0.86) : 1;
+    const applyShellMat = (mat: THREE.Material | THREE.Material[] | null | undefined, isHairOrGear = false) => {
+      if (!mat) return;
+      const mats = Array.isArray(mat) ? mat : [mat];
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        if (!('opacity' in std)) continue;
+        if (on) {
+          if (std.userData._preXray === undefined) {
+            std.userData._preXray = { transparent: std.transparent, opacity: std.opacity, depthWrite: std.depthWrite, side: std.side };
+          }
+          std.transparent = true;
+          std.opacity = isHairOrGear ? Math.max(0.08, shellOpacity * 0.42) : Math.max(0.18, shellOpacity);
+          std.depthWrite = false;
+          std.side = THREE.FrontSide;
+        } else if (std.userData._preXray) {
+          const prev = std.userData._preXray as { transparent: boolean; opacity: number; depthWrite: boolean; side: THREE.Side };
+          std.transparent = prev.transparent;
+          std.opacity = prev.opacity;
+          std.depthWrite = prev.depthWrite;
+          std.side = prev.side;
+          delete std.userData._preXray;
+        }
+        std.needsUpdate = true;
+      }
+    };
+    applyShellMat(this.body.material, false);
+    this.body.renderOrder = on ? 2 : 0;
+    for (const it of this.items) {
+      it.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const isGarment = !!m.userData.src;
+        applyShellMat(m.material, !isGarment);
+        m.renderOrder = on ? (isGarment ? 3 : 2) : 0;
+      });
+    }
+  }
+  get xrayCutaway(): number { return this.xrayAmount; }
   /** live garment mesh lookup by slot (for Multi-View Garment Texture Projection) */
   getGarmentMeshesBySlot(): Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> { return this.wornBySlot; }
   /** bind projected turnaround textures onto currently worn garments without losing fabric normal/roughness weave */
@@ -308,18 +384,25 @@ export class AvatarDresser {
     this.cloth = null;                         // its render mesh sits beside the skirt, so it left with the garment
     this.soft = null;
     this.muscles = null;
+    this.anatomical = null;
+    this.garmentWind = null;
+    this.organs.dispose();
     this.wornBySlot = {};
     stripSoftMorphs(this.body, this.baseMorphs);
     if (this.body.morphTargetDictionary) {
       for (const k of Object.keys(this.body.morphTargetDictionary)) {
-        if (k.startsWith('muscle_')) delete this.body.morphTargetDictionary[k];
+        if (k.startsWith('muscle_') || k.startsWith('anat_')) delete this.body.morphTargetDictionary[k];
       }
     }
     this.body.geometry.setIndex(this.fullIndex.clone());
   }
 
-  /** step the simulations (pose-space muscles, soft-body jiggle, spring-bone hair, cloth); call once a frame after pose */
-  update(dt: number, exertion = 0, breathPhase = 0.5): void {
+  /** step the simulations (pose-space muscles, soft-body jiggle/tremors, universal cloth wind, spring-bone hair, XPBD cloth); call once a frame after pose */
+  update(dt: number, exertion = 0, breathPhase = 0.5, clockSec = 0): void {
+    const windVec = this.garmentWind ? this.garmentWind.update(dt, this.windEnv, clockSec) : null;
+    if (windVec && this.cloth) {
+      this.cloth.wind.copy(windVec);
+    }
     this.muscles?.update(dt, exertion, breathPhase);
     this.soft?.update(dt);
     this.springs?.update(dt);
@@ -512,8 +595,11 @@ export class AvatarDresser {
     }
     const beard = buildBeard(map, BEARD_STYLES.find((b) => b.id === sel.beard) ?? BEARD_STYLES[0], sel.hairColor);
     parent.add(beard); this.items.push(beard);
-    const brows = buildBrows(map, BROW_STYLES.find((b) => b.id === sel.brows) ?? BROW_STYLES[0], sel.hairColor);
+    // Eye-socket-anchored anatomical eyebrows (golden-ratio glabella alignment directly over each eye!)
+    const browStyle = BROW_STYLES.find((b) => b.id === sel.brows) ?? BROW_STYLES[0];
+    const brows = buildAnatomicalBrows(map, browStyle, sel.hairColor, this.eyes, sliders.sex ?? 0.5);
     parent.add(brows); this.items.push(brows);
+    void buildBrows;
     const lashes = this.paintedHair ? null : buildLashes(map);     // a photographed head has its lashes in its picture
     if (lashes) { parent.add(lashes); this.items.push(lashes); }
     const tearLine = buildTearLine(map);
@@ -525,6 +611,17 @@ export class AvatarDresser {
       this.applyProjectedGarmentMaps(this.projectedGarmentMaps);
     }
 
+    // Bind real-time directional wind & fabric flutter onto ALL worn garment layers (scaled by fabric weight!)
+    const gw = new GarmentWindRig();
+    for (const slot of ['full', 'outer', 'top', 'bottom'] as const) {
+      const meshes = wornBySlot[slot];
+      if (!meshes?.length) continue;
+      const gId = sel[slot];
+      const pat = sel.garmentOverrides?.[slot]?.pattern ?? (gId ? GARMENT_BY_ID.get(gId)?.fabric.pattern : undefined);
+      for (const m of meshes) gw.attach(m, map, slot, pat);
+    }
+    this.garmentWind = gw;
+
     this.paintSkin(map, skin);
     // Collect body + tight garments cut from body so BOTH SoftBody jiggle & PoseMuscleFlex deform harmoniously!
     const bodyAndGarments: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
@@ -534,6 +631,17 @@ export class AvatarDresser {
     }
     if (this.enableMuscleFlex) {
       try { this.muscles = new PoseMuscleFlex(map, bodyAndGarments, sliders, sculpt); } catch (e) { console.warn('[wardrobe] pose muscle flex unavailable:', e); }
+    }
+    try {
+      this.anatomical = new AnatomicalShapeMorphs(map, bodyAndGarments, this.anatomicalShapes);
+    } catch (e) {
+      console.warn('[wardrobe] anatomical morphs unavailable:', e);
+    }
+    if (this.enableInternalOrgans) {
+      try { this.organs.buildForHuman(map); } catch (e) { console.warn('[wardrobe] internal anatomy unavailable:', e); }
+    }
+    if (this.xrayAmount > 0.02) {
+      this.setXRayCutaway(this.xrayAmount);
     }
     const caps = this.capsules(map, sliders, sculpt);
     if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);

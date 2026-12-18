@@ -25,7 +25,7 @@ import { EMOTIONS, driveSpeechVisemes, fromFacs, type Performance } from '../../
 import { AvatarDresser } from '../../../playkit/avatar/wardrobe/dress';
 import { TEMPLATES, type Slot } from '../../../playkit/avatar/wardrobe/garments';
 import { HAIR_STYLES, HAIR_COLORS, BEARD_STYLES, BROW_STYLES } from '../../../playkit/avatar/wardrobe/hair';
-import { SCULPT } from '../../../playkit/avatar/sculpt';
+import { SCULPT, SCULPT_BY_ID } from '../../../playkit/avatar/sculpt';
 import { contextFromUrl, applyContextTheme, tabsForRole, type DesignerTab, type Role } from './context';
 import { FaceTools } from './faceTab';
 import { HolisticTabsController } from './holisticTabs';
@@ -54,6 +54,29 @@ import {
 import { GARMENTS, ACCESSORIES, LOOKS, GARMENT_BY_ID, ACCESSORY_BY_ID, LOOK_BY_ID, DEFAULT_OUTFIT, type Look, type OutfitSelection } from '../../../playkit/avatar/wardrobe/catalog';
 import { WOMAN_CHARACTER_TEMPLATES, WOMAN_TEMPLATE_LOOKS, WOMAN_TEMPLATE_BY_ID, type WomanCharacterTemplate } from '../../../playkit/avatar/wardrobe/womanTemplates';
 import type { EmotionalPerformanceFrame } from '../../../playkit/character/emotionEngine';
+import {
+  ANATOMICAL_BODY_PROFILES,
+  BRA_TYPES,
+  BRA_TYPE_BY_ID,
+  CUP_SIZES,
+  CUP_SIZE_BY_ID,
+  DEFAULT_ANATOMICAL_SHAPES,
+  computeHumanBodyComposition,
+  createInitialHumanPhysiology,
+  resolveEffectiveAnatomicalShapes,
+  stepHumanPhysiology,
+  type AnatomicalShapeControls,
+  type BraTypeId,
+  type CupSizeId,
+  type HumanBodyComposition,
+  type HumanPhysiologyLiveState,
+} from '../../../playkit/character/humanPhysiology';
+import { DEFAULT_WIND_ENV, type WindEnvironment } from '../../../playkit/avatar/garmentWind';
+import {
+  ANIMAL_BASE_LIBRARY,
+  ANIMAL_BY_ID,
+  type AnimalBaseSpec,
+} from '../../../playkit/character/animalLibrary';
 
 // ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Tab = DesignerTab;
@@ -69,6 +92,14 @@ const state = {
   /** live head texture projected from an uploaded portrait / head sheet in Capture */
   projectedHead: null as HeadSkin | null,
   sliders: Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])) as Record<string, number>,
+  anatomy: { ...DEFAULT_ANATOMICAL_SHAPES } as AnatomicalShapeControls,
+  cupSize: 'C' as CupSizeId,
+  braType: 'everyday' as BraTypeId,
+  gaitForce: 1.0,
+  wind: { ...DEFAULT_WIND_ENV } as WindEnvironment,
+  anatProfile: '' as string,
+  activeAnimalId: '' as string,
+  xrayCutaway: 0,
   preset: '' as string,
   skin: '#c68a64',
   iris: '#5a3a22',
@@ -83,6 +114,8 @@ let puppet2D: Puppet2DDriver | null = null;
 const foleyRig = new CharacterFoleyRig();
 let splatStage: SplatPreviewStage | null = null;
 let creatureStage: CreaturePreviewStage | null = null;
+let humanComp: HumanBodyComposition = computeHumanBodyComposition(state.sliders, state.sculpt, state.anatomy);
+let humanPhys: HumanPhysiologyLiveState = createInitialHumanPhysiology(humanComp);
 let liveExertion = 0;
 let livePulsePhase = 0;
 let liveHeartRateBpm = 64;
@@ -196,7 +229,7 @@ const key = new THREE.DirectionalLight(0xfff1e6, 1.9);
 key.position.set(1.6, 3.2, 2.4);
 key.castShadow = true;
 key.shadow.mapSize.set(2048, 2048);
-key.shadow.camera.left = -1.2; key.shadow.camera.right = 1.2; key.shadow.camera.top = 2.2; key.shadow.camera.bottom = -0.2;
+key.shadow.camera.left = -1.5; key.shadow.camera.right = 1.5; key.shadow.camera.top = 2.4; key.shadow.camera.bottom = -0.3;
 key.shadow.bias = -0.0004; key.shadow.radius = 4;
 scene.add(key);
 const rimL = new THREE.DirectionalLight(0xb44ad9, 0.55); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
@@ -221,7 +254,7 @@ ring.rotation.x = -Math.PI / 2; ring.position.y = 0.002; scene.add(ring);
 const camera = new THREE.PerspectiveCamera(30, 1, 0.02, 50);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.08; controls.enablePan = false;
-controls.minDistance = 0.35; controls.maxDistance = 6; controls.maxPolarAngle = Math.PI * 0.62;
+controls.minDistance = 0.35; controls.maxDistance = 14; controls.maxPolarAngle = Math.PI * 0.62;
 
 const VIEWS = {
   full: { target: new THREE.Vector3(0, 0.92, 0), pos: new THREE.Vector3(0.9, 1.25, 4.1) },
@@ -229,8 +262,32 @@ const VIEWS = {
   driver: { target: new THREE.Vector3(0, 1.3, 0), pos: new THREE.Vector3(-0.95, 1.35, 1.25) },
 };
 let camGoal: { target: THREE.Vector3; pos: THREE.Vector3 } | null = null;
+function frameActiveAnimal(instant = false) {
+  const b = creatureStage?.getWorldBounds();
+  if (!b) return;
+  const projW = b.size.z * 0.76 + b.size.x * 0.68;
+  const projH = b.size.y;
+  const dist = Math.max(0.95, (projH * 0.60) / 0.268, (projW * 0.58) / 0.195);
+  const goal = {
+    pos: new THREE.Vector3(b.center.x + dist * 0.72, b.center.y + b.size.y * 0.12, b.center.z + dist * 0.68),
+    target: new THREE.Vector3(b.center.x, b.center.y, b.center.z + b.size.z * 0.04),
+  };
+  if (instant) {
+    controls.target.copy(goal.target);
+    camera.position.copy(goal.pos);
+    camGoal = null;
+  } else {
+    camGoal = goal;
+  }
+}
+
 function setView(v: keyof typeof VIEWS, instant = false) {
   state.view = v;
+  if (v === 'full' && creatureStage?.active) {
+    frameActiveAnimal(instant);
+    document.querySelectorAll<HTMLButtonElement>('.ad-view').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+    return;
+  }
   const head = headHeight();
   const goal = { target: VIEWS[v].target.clone(), pos: VIEWS[v].pos.clone() };
   if (v === 'face') { goal.target.y = head; goal.pos.y = head + 0.03; }
@@ -288,9 +345,42 @@ const likenessNow = () => pendingLikeness ?? state.faceShape ?? (state.faceLook 
 const faceTintNow = () => (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.faceTint ?? null : null);
 const headSkinNow = () => state.projectedHead ?? (state.faceLook ? LOOK_BY_ID.get(state.faceLook)?.head ?? null : null);
 
+function syncBodyComposition() {
+  const effectiveShapes = resolveEffectiveAnatomicalShapes(state.anatomy, state.sliders.sex, state.cupSize, state.braType);
+  dresser?.setAnatomicalShapes(effectiveShapes);
+  humanComp = computeHumanBodyComposition(state.sliders, state.sculpt, effectiveShapes, {
+    cupSize: state.cupSize,
+    braType: state.braType,
+  });
+  dresser?.applySoftTissueBiomechanics(humanComp.softTissue);
+  const el = document.getElementById('anat-comp-summary');
+  if (el) {
+    const st = humanComp.softTissue;
+    const chestDesc = st.chestMode === 'male_pectoral'
+      ? `Male Pecs ${st.breastFreqHz}Hz (${st.breastMassGrams}g)`
+      : `Cup ${state.cupSize} (${st.breastMassGrams}g) · ${BRA_TYPE_BY_ID[state.braType].label} (-${st.breastBounceReductionPct}% bounce)`;
+    el.innerHTML = `
+      <div class="ad-metric"><span>Stature &amp; Mass</span><b>${humanComp.heightCm} cm · ${humanComp.weightKg} kg · BMI ${humanComp.bmi}</b></div>
+      <div class="ad-metric"><span>Composition</span><b>${humanComp.bodyFatPct}% fat · ${humanComp.leanMuscleKg} kg lean · WHR ${humanComp.waistToHipRatio}</b></div>
+      <div class="ad-metric"><span>Somatotype &amp; BMR</span><b>${humanComp.somatotype} · ${humanComp.bmrKcal} kcal/d</b></div>
+      <div class="ad-metric"><span>Chest / Support</span><b>${chestDesc}</b></div>
+      <div class="ad-metric"><span>Flesh Physics</span><b>Chest ${st.breastFreqHz}Hz · Glutes ${st.gluteFreqHz}Hz · Thighs ${st.thighFreqHz}Hz · Calves ${st.calfFreqHz}Hz</b></div>
+    `;
+  }
+}
+
+function setXRayCutaway(amount: number) {
+  const amt = Math.max(0, Math.min(0.85, amount));
+  state.xrayCutaway = amt;
+  holisticTabs.physXRay = amt;
+  dresser?.setXRayCutaway(amt);
+  creatureStage?.setXRayCutaway(amt);
+}
+
 function applyBody() {
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);   // playkit/avatar/bodyKit: the same mapping the games use
   poser?.setBodyPosture(state.sliders, state.sculpt);
+  syncBodyComposition();
   scheduleRedress();
 }
 let redressTimer = 0;
@@ -298,7 +388,17 @@ function scheduleRedress(delay = 160) { clearTimeout(redressTimer); redressTimer
 // ── motion preview: the same procedural walk the games use, in place, so hair springs, cloth and soft body move ──
 let poser: ContractPoser | null = null;
 let motion: 'still' | 'walk' | 'run' | 'jump' = 'still';
-let mPhase = 0, mClock = 0, mAir = 0, mVy = 0;
+let mPhase = 0, mClock = 0, mAir = 0, mVy = 0, lastStepIdx = -1;
+const liveWindVec = new THREE.Vector3();
+
+function computeViewerWindVec(nowSec: number): THREE.Vector3 {
+  const rad = (state.wind.directionDeg * Math.PI) / 180;
+  const gust = state.wind.gustiness > 0.01
+    ? 1 + state.wind.gustiness * (0.45 * Math.sin(nowSec * 1.35) + 0.30 * Math.sin(nowSec * 3.1 + 1.1))
+    : 1;
+  const spd = Math.max(0, state.wind.speedMs * Math.max(0.25, gust));
+  return liveWindVec.set(Math.cos(rad) * spd, 0.14 * spd * state.wind.gustiness * Math.sin(nowSec * 2.2), Math.sin(rad) * spd);
+}
 function setMotion(m: typeof motion) {
   if (m !== motion) poser?.startTransition(0.20);
   motion = m;
@@ -349,8 +449,8 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
       sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 14);
       sceneRoot.position.x += (0 - sceneRoot.position.x) * Math.min(1, dt * 12);
       if (springs) {
-        const breeze = 0.55 + 0.35 * Math.sin(mClock * 0.65) + 0.20 * Math.sin(mClock * 1.7 + 0.8);
-        springs.wind.set(breeze * 0.65, 0.12 * Math.sin(mClock * 1.9), -breeze * 0.45);
+        const vw = computeViewerWindVec(mClock);
+        springs.wind.set(vw.x * 0.55, vw.y * 0.45, vw.z * 0.55);
       }
     }
     return;
@@ -360,12 +460,32 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
   // Natural human cadence: ~110 steps/min (5.75 rad/s) for walk (or captured studio gait cadence), ~168 steps/min (8.80 rad/s) for run
   const walkRate = gait ? Math.max(4.4, Math.min(7.2, (gait.cadenceHz / 1.85) * 5.75)) : 5.75;
   mPhase += dt * (speed > 0.05 ? (run ? 8.80 : walkRate) : 0);
+  // Real heel-strike detection: propagates ground-reaction shockwaves through Calves (tremor) -> Thighs -> Glutes L/R -> Belly -> Chest L/R!
+  if (motion === 'walk' || motion === 'run') {
+    const stepIdx = Math.floor((mPhase + 0.35) / Math.PI);
+    if (stepIdx !== lastStepIdx) {
+      lastStepIdx = stepIdx;
+      const strikeSide: 'left' | 'right' = stepIdx % 2 === 0 ? 'left' : 'right';
+      const impactG = (run ? 1.65 : 0.90) * state.gaitForce;
+      dresser?.soft?.footStrike(strikeSide, impactG);
+    }
+  }
   let landed = false;
   if (motion === 'jump') {                 // hop every 1.4 s
-    if (mAir === 0 && mClock % 1.4 < dt) { mVy = 3.6; mAir = 1; }
-    if (mAir) { mVy -= 9.81 * dt; sceneRoot.position.y += mVy * dt; if (sceneRoot.position.y <= 0) { sceneRoot.position.y = 0; mAir = 0; landed = true; dresser?.soft?.impulse(new THREE.Vector3(0, 0.25, 0)); } }
+    if (mAir === 0 && mClock % 1.4 < dt) { mVy = 3.4 + 0.45 * state.gaitForce; mAir = 1; }
+    if (mAir) {
+      mVy -= 9.81 * dt;
+      sceneRoot.position.y += mVy * dt;
+      if (sceneRoot.position.y <= 0) {
+        sceneRoot.position.y = 0;
+        mAir = 0;
+        landed = true;
+        dresser?.soft?.footStrike('both', 1.95 * state.gaitForce);
+      }
+    }
   }
-  const amp = run ? 0.94 : motion === 'walk' ? (gait ? Math.max(0.62, Math.min(1.0, 0.65 + gait.armSwing * 0.45)) : 0.80) : 0;
+  const forceAmp = 0.78 + 0.22 * state.gaitForce;
+  const amp = (run ? 0.94 : motion === 'walk' ? (gait ? Math.max(0.62, Math.min(1.0, 0.65 + gait.armSwing * 0.45)) : 0.80) : 0) * Math.min(1.18, forceAmp);
   poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
   if ((talkLevel > 0.04 || (emoFrame && emoFrame.bodyActing.gestureIntensity > 0.55)) && motion === 'walk') {
     // Layered upper-body speaking & emotional gestures seamlessly blended over lower-body walking locomotion!
@@ -392,12 +512,17 @@ function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFra
   } else {
     sceneRoot.position.x += (0 - sceneRoot.position.x) * Math.min(1, dt * 12);
   }
-  // Real aerodynamic hair airflow opposing locomotion velocity + gentle stride bounce
+  // Real aerodynamic hair airflow opposing locomotion velocity + viewer wind tunnel vector!
   if (springs) {
     const airDrag = run ? -6.5 : motion === 'walk' ? -2.2 : -0.8;
-    springs.wind.set(Math.sin(mPhase) * (run ? 1.1 : 0.45), mAir ? -mVy * 0.9 : 0.25 * Math.sin(mPhase * 2), airDrag);
+    const vw = computeViewerWindVec(mClock);
+    springs.wind.set(
+      Math.sin(mPhase) * (run ? 1.1 : 0.45) + vw.x * 0.65,
+      (mAir ? -mVy * 0.9 : 0.25 * Math.sin(mPhase * 2)) + vw.y * 0.45,
+      airDrag + vw.z * 0.65,
+    );
   }
-  foleyRig.step(dt, { phase: mPhase, speed, landed }, holisticDoc.voice.foley);
+  foleyRig.step(dt, { phase: mPhase, speed: speed * (0.75 + 0.25 * state.gaitForce), landed }, holisticDoc.voice.foley);
 }
 
 function redress() {
@@ -412,6 +537,9 @@ function redress() {
   poser?.setBodyPosture(state.sliders, state.sculpt);
   poser?.recalibrateGround();
   dresser.apply(state.outfit, state.skin, state.sliders, state.sculpt);
+  dresser.windEnv = { ...state.wind };
+  syncBodyComposition();
+  if (state.xrayCutaway > 0.02) dresser.setXRayCutaway(state.xrayCutaway);
   void applySkinTexture(dresser.map!, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch((e) => console.warn('[skin]', e));
   applyBodyShape(dresser.morphMeshes() as any, state.sliders, state.sculpt);
   if (motion === 'still' && poser) { poser.idle(mClock); sceneRoot.position.y = poser.groundOffsetY(); }
@@ -442,7 +570,17 @@ function applyIris() { applyEyeLook(eyeMeshes, { iris: state.iris, sclera: headS
 function updateStat() {
   if (creatureStage?.active && creatureStage.lastStats) {
     const s = creatureStage.lastStats;
-    $('stat').textContent = `Argilla ${s.name} · ${s.vertices.toLocaleString()} verts · ${s.triangles.toLocaleString()} tris · ${s.bones} bones · ${s.muscles} live muscles · ${s.furShells} fur shells (${s.buildMs}ms)`;
+    const ani = creatureStage.activeAnimal;
+    if (ani && s.triangles === 0) {
+      $('stat').textContent = `Loading ${s.name} CC0 sculpted base mesh…`;
+      $('stat').dataset.debug = creatureStage.getDebugSummary();
+      return;
+    }
+    const extra = ani
+      ? ` · ${ani.physiology.weightKg}kg · ${ani.physiology.restingBpm}–${ani.physiology.maxBpm} BPM · ${creatureStage.organs.organCount} internal organs`
+      : ` · ${creatureStage.organs.organCount} internal organs`;
+    $('stat').textContent = `${ani ? 'Animal (CC0 GLB)' : 'Argilla'} ${s.name}${extra} · ${s.triangles.toLocaleString()} tris · ${s.bones} bones (${s.buildMs}ms)`;
+    $('stat').dataset.debug = creatureStage.getDebugSummary();
     return;
   }
   const meshes = morphMeshes();
@@ -450,7 +588,7 @@ function updateStat() {
   const clothStat = mountedBuildCloth
     ? ` · Build Cloth: ${mountedBuildCloth.garmentCount} pcs (${mountedBuildCloth.verts.toLocaleString()} pts, ${mountedBuildCloth.backend.toUpperCase()})`
     : '';
-  $('stat').textContent = `${verts.toLocaleString()} vertices${clothStat} · ${GARMENTS.length} garments · ${HAIR_STYLES.length} hairstyles · ${ACCESSORIES.length} gear · ${WOMAN_CHARACTER_TEMPLATES.length} templates · ${LOOKS.length} looks`;
+  $('stat').textContent = `${verts.toLocaleString()} vertices${clothStat} · ${humanComp.heightCm}cm / ${humanComp.weightKg}kg (BMI ${humanComp.bmi}) · ${dresser?.organs.organCount ?? 0} organs · ${ANIMAL_BASE_LIBRARY.length} animals · ${WOMAN_CHARACTER_TEMPLATES.length} templates`;
 }
 
 async function loadBody() {
@@ -530,8 +668,9 @@ function slider(id: string, label: string, min: number, max: number, step: numbe
 const pct = (v: number) => `${Math.round(v * 100)}`;
 const sculptSliders = (face: boolean) => {
   const groups = [...new Set(SCULPT.filter((c) => !!c.face === face).map((c) => c.group))];
+  const lim = face ? 1.6 : 1.0;
   return groups.map((g) => `<div class="ad-eyebrow">${g}</div>${SCULPT.filter((c) => c.group === g && !!c.face === face).map((c) =>
-    slider(`sc-${c.id}`, c.label, -1, 1, 0.01, state.sculpt[c.id] ?? 0, (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}`, ['', ''])).join('')}`).join('');
+    slider(`sc-${c.id}`, c.label, -lim, lim, 0.02, state.sculpt[c.id] ?? 0, (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`, ['Less', 'More'])).join('')}`).join('');
 };
 const dot = (c: string) => `<i class="ad-dot" style="background:${c}"></i>`;
 const chip = (attrs: string, label: string, on: boolean, color?: string) => `<button class="ad-chip" ${attrs} aria-pressed="${on}">${color ? dot(color) : ''}${label}</button>`;
@@ -615,8 +754,27 @@ function renderPanel() {
     ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
     pb.innerHTML = c.body;
   } else if (t === 'looks') {
-    ph.innerHTML = `<h2>Character Library</h2><p>${WOMAN_CHARACTER_TEMPLATES.length} measured studio Woman Rig Templates + ${LOOKS.length} Apex looks. Load exact body proportions & voice blueprints in one click.</p>`;
+    ph.innerHTML = `<h2>Character Library</h2><p>${ANIMAL_BASE_LIBRARY.length} Domestic &amp; Farm Animal Base Models + ${WOMAN_CHARACTER_TEMPLATES.length} measured Woman Rig Templates + ${LOOKS.length} Apex looks.</p>`;
+    const animalGroups: Array<{ cat: 'dog' | 'cat' | 'farm'; label: string }> = [
+      { cat: 'dog', label: 'Dogs (4 Base Breeds)' },
+      { cat: 'cat', label: 'Cats (3 Base Breeds)' },
+      { cat: 'farm', label: 'Farm Animals (5 Species)' },
+    ];
+    const animalSections = animalGroups.map(({ cat, label }) => {
+      const list = ANIMAL_BASE_LIBRARY.filter((a) => a.category === cat);
+      return `<div class="ad-eyebrow">${label}</div>
+        <div class="ad-looks">${list.map((a) => `<button class="ad-look" data-animal="${a.id}" aria-pressed="${state.activeAnimalId === a.id}" title="${a.breedNote}">
+          <span class="ad-look-sw"><i style="background:${a.entry.surface.colors.base}"></i><i style="background:${a.entry.surface.colors.under}"></i><i style="background:${a.entry.surface.colors.accent}"></i></span>
+          <b>${a.name}</b>
+          <small>${a.physiology.weightKg}kg · ${a.physiology.restingBpm}-${a.physiology.maxBpm} BPM${a.physiology.isRuminant ? ' · Ruminant' : a.physiology.skinBloodFlush >= 0.5 ? ' · Blood Flush' : ''}</small>
+        </button>`).join('')}</div>`;
+    }).join('');
     pb.innerHTML = `
+      ${creatureStage?.active ? `<div class="ad-chips" style="margin-bottom:8px">
+        <button type="button" class="ad-chip" data-exit-animal aria-pressed="true">Back to Human Rig</button>
+        <button type="button" class="ad-chip" data-xray-toggle="1" aria-pressed="${state.xrayCutaway > 0.05}">${state.xrayCutaway > 0.05 ? 'X-Ray Animal Organs: ON' : 'Inspect Animal 3D Organs (X-Ray)'}</button>
+      </div>` : ''}
+      ${animalSections}
       <div class="ad-eyebrow">Woman Character Rig Templates (${WOMAN_CHARACTER_TEMPLATES.length} Measured Sheets)</div>
       <div class="ad-tpl-grid">${WOMAN_CHARACTER_TEMPLATES.map((tpl) => `
         <div class="ad-tpl-card${state.look === tpl.id ? ' active' : ''}">
@@ -638,10 +796,24 @@ function renderPanel() {
       <div class="ad-eyebrow">Apex City Cast (${LOOKS.length})</div>
       <div class="ad-looks">${LOOKS.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
         <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>
-      <div class="ad-note"><b>Shared across Plajah.</b> Studio templates carry measured anthropometrics, voice clone blueprints, and turnaround sheets for 1-click likeness fitting.</div>`;
+      <div class="ad-note"><b>Shared across Plajah.</b> Humans and all ${ANIMAL_BASE_LIBRARY.length} Domestic &amp; Farm Animals carry 3D internal organs, live cardiovascular/respiratory physics, muscle flexing, blood flow &amp; fur/hair systems.</div>`;
   } else if (t === 'body') {
-    ph.innerHTML = `<h2>Body</h2><p>${BODY_PRESETS.length} fully-rigged body archetypes with sculpt-aware skeletons, posture clearance & adaptive wardrobe fit.</p>`;
+    const effShapes = resolveEffectiveAnatomicalShapes(state.anatomy, state.sliders.sex, state.cupSize, state.braType);
+    humanComp = computeHumanBodyComposition(state.sliders, state.sculpt, effShapes, { cupSize: state.cupSize, braType: state.braType });
+    const st = humanComp.softTissue;
+    const chestDesc = st.chestMode === 'male_pectoral'
+      ? `Male Pecs ${st.breastFreqHz}Hz (${st.breastMassGrams}g)`
+      : `Cup ${state.cupSize} (${st.breastMassGrams}g) · ${BRA_TYPE_BY_ID[state.braType].label} (-${st.breastBounceReductionPct}% bounce)`;
+    ph.innerHTML = `<h2>Body &amp; Anatomy Science</h2><p>${ANATOMICAL_BODY_PROFILES.length} biological Female/Male builds, cup sizes &amp; bra physics, full-body flesh tremors, cloth wind &amp; 3D organs.</p>`;
     const fm = (v: number) => (v < 0.34 ? 'Feminine' : v > 0.66 ? 'Masculine' : 'Between');
+    const signed = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}`;
+    const anatGroups = ['Female', 'Male'] as const;
+    const bioProfileSections = anatGroups.map((grp) => {
+      const items = ANATOMICAL_BODY_PROFILES.filter((p) => p.group === grp);
+      return `<div class="ad-eyebrow">${grp} Biological Profiles (${items.length})</div>
+        <div class="ad-looks">${items.map((p) => `<button class="ad-look" data-anat-profile="${p.id}" aria-pressed="${state.anatProfile === p.id}" title="${p.summary}">
+          <b>${p.label}</b><small>${p.summary}</small></button>`).join('')}</div>`;
+    }).join('');
     const bodyGroups = ['Feminine', 'Masculine', 'Neutral'] as const;
     const presetSections = bodyGroups.map((grp) => {
       const items = BODY_PRESETS.filter((p) => p.group === grp);
@@ -651,8 +823,56 @@ function renderPanel() {
           <span style="display:contents">${FIGURE.replace('<svg', `<svg style="transform:scale(${sx},${sy})"`)}</span>${p.label}</button>`;
       }).join('')}</div>`;
     }).join('');
-    pb.innerHTML = `${presetSections}
-    <div class="ad-eyebrow">Shape</div>
+    pb.innerHTML = `
+      <div class="ad-eyebrow">Live Biological Body Composition &amp; Flesh Physics</div>
+      <div class="ad-card-stack" id="anat-comp-summary">
+        <div class="ad-metric"><span>Stature &amp; Mass</span><b>${humanComp.heightCm} cm · ${humanComp.weightKg} kg · BMI ${humanComp.bmi}</b></div>
+        <div class="ad-metric"><span>Composition</span><b>${humanComp.bodyFatPct}% fat · ${humanComp.leanMuscleKg} kg lean · WHR ${humanComp.waistToHipRatio}</b></div>
+        <div class="ad-metric"><span>Somatotype &amp; BMR</span><b>${humanComp.somatotype} · ${humanComp.bmrKcal} kcal/d</b></div>
+        <div class="ad-metric"><span>Chest / Support</span><b>${chestDesc}</b></div>
+        <div class="ad-metric"><span>Flesh Physics</span><b>Chest ${st.breastFreqHz}Hz · Glutes ${st.gluteFreqHz}Hz · Thighs ${st.thighFreqHz}Hz · Calves ${st.calfFreqHz}Hz</b></div>
+      </div>
+      <div class="ad-eyebrow">3D Internal Organs &amp; X-Ray Cutaway</div>
+      <div class="ad-chips">
+        ${chip('data-xray-toggle="1"', state.xrayCutaway > 0.05 ? 'X-Ray Organs: ON' : 'Inspect 3D Organs (Heart/Lungs/Ribs)', state.xrayCutaway > 0.05)}
+        <button type="button" class="ad-chip" data-test-strike="1">Test Foot-Strike Physics</button>
+        <button type="button" class="ad-chip" data-anat-reset>Reset Anatomy Morphs</button>
+      </div>
+      ${slider('an-xray', 'X-Ray Anatomy Cutaway', 0, 0.85, 0.05, state.xrayCutaway, (v) => (v <= 0.02 ? 'Opaque' : `${Math.round(v * 100)}% Glass`), ['Opaque', 'Glass X-Ray'])}
+      <div class="ad-eyebrow">Definable Cup Sizes &amp; Bra Support Physics (Reshapes Clothes &amp; Bounce!)</div>
+      <div class="ad-chips">
+        ${CUP_SIZES.map((c) => chip(`data-cup="${c.id}"`, `${c.label}`, state.cupSize === c.id)).join('')}
+      </div>
+      <div class="ad-chips" style="margin-top:6px">
+        ${BRA_TYPES.map((b) => `<button class="ad-chip" data-bra="${b.id}" aria-pressed="${state.braType === b.id}" title="${b.summary}">${b.label} (-${b.bounceReductionPct}%)</button>`).join('')}
+      </div>
+      <div class="ad-eyebrow">Walk Impact Force &amp; Viewer Wind Tunnel (Clothes, Hair &amp; Fur)</div>
+      <div class="ad-chips">
+        <button type="button" class="ad-chip" data-wind-preset="calm" aria-pressed="${state.wind.speedMs < 0.5}">Calm (0 m/s)</button>
+        <button type="button" class="ad-chip" data-wind-preset="breeze" aria-pressed="${state.wind.speedMs >= 0.5 && state.wind.speedMs < 6}">Studio Breeze</button>
+        <button type="button" class="ad-chip" data-wind-preset="gust" aria-pressed="${state.wind.speedMs >= 6 && state.wind.speedMs < 13}">Coastal Gust</button>
+        <button type="button" class="ad-chip" data-wind-preset="storm" aria-pressed="${state.wind.speedMs >= 13}">Storm Wind</button>
+      </div>
+      ${slider('env-gaitForce', 'Walk / Stride Impact Force', 0.4, 2.0, 0.05, state.gaitForce, (v) => `${v.toFixed(2)}× G`, ['Soft Glide', 'Heavy Stomp'])}
+      ${slider('env-windSpeed', 'Viewer Wind Speed', 0, 18, 0.5, state.wind.speedMs, (v) => `${v.toFixed(1)} m/s`, ['Calm', 'Gale'])}
+      ${slider('env-windDir', 'Wind Direction', 0, 360, 5, state.wind.directionDeg, (v) => `${Math.round(v)}°`, ['0°', '360°'])}
+      ${slider('env-windGust', 'Wind Gustiness', 0, 1, 0.05, state.wind.gustiness, pct, ['Steady', 'Turbulent'])}
+      ${bioProfileSections}
+      <div class="ad-eyebrow">Breast, Male Chest, Glute, Hip &amp; Limb Shape Science (60 FPS · Refits Clothes)</div>
+      ${slider('an-bustSize', 'Bust Size (Fine Offset)', -1, 1, 0.02, state.anatomy.bustSize, signed, ['Compact', 'Full'])}
+      ${slider('an-bustShape', 'Bust Shape / Lift', -1, 1, 0.02, state.anatomy.bustShape, signed, ['Teardrop', 'High Lifted'])}
+      ${slider('an-bustFullness', 'Bust Pole Fullness', -1, 1, 0.02, state.anatomy.bustFullness, signed, ['Upper Full', 'Lower Teardrop'])}
+      ${slider('an-bustSpacing', 'Bust Spacing', -1, 1, 0.02, state.anatomy.bustSpacing, signed, ['Close-Set', 'Wide-Set'])}
+      ${slider('an-pecMass', 'Male / Athletic Pectoral Mass', -1, 1, 0.02, state.anatomy.pecMass, signed, ['Slight', 'Heavy Pecs'])}
+      ${slider('an-chestSoftness', 'Chest Flesh Softness', -1, 1, 0.02, state.anatomy.chestSoftness, signed, ['Firm Muscle', 'Soft Adipose'])}
+      ${slider('an-gluteProjection', 'Glute Projection', -1, 1, 0.02, state.anatomy.gluteProjection, signed, ['Flat', 'Full Shelf'])}
+      ${slider('an-gluteLift', 'Glute Contour / Lift', -1, 1, 0.02, state.anatomy.gluteLift, signed, ['Pear / Low', 'High Lifted'])}
+      ${slider('an-hipFlare', 'Hip Flare & WHR', -1, 1, 0.02, state.anatomy.hipFlare, signed, ['Straight', 'Wide Hourglass'])}
+      ${slider('an-deltoidCap', 'Deltoid & Trap Cap', -1, 1, 0.02, state.anatomy.deltoidCap, signed, ['Narrow', 'Capped'])}
+      ${slider('an-visceralFat', 'Abdominal / Visceral Fat', -1, 1, 0.02, state.anatomy.visceralFat, signed, ['Lean Core', 'Soft Full'])}
+      ${slider('an-limbBuild', 'Limb Build (Stringy ↔ Thick)', -1, 1, 0.02, state.anatomy.limbBuild, signed, ['Stringy / Wiry', 'Thick Dense'])}
+      ${presetSections}
+    <div class="ad-eyebrow">Core Anthropometrics</div>
     ${slider('sex', 'Body type', 0, 1, 0.01, state.sliders.sex, fm, ['Feminine', 'Masculine'])}
     ${slider('age', 'Age', 16, 90, 1, state.sliders.age, (v) => `${Math.round(v)} yrs`, ['16', '90'])}
     ${slider('height', 'Height', 0, 1, 0.01, state.sliders.height, pct, ['Shorter', 'Taller'])}
@@ -664,7 +884,7 @@ function renderPanel() {
     ${slider('blendB', 'Feature blend B', 0, 1, 0.01, state.sliders.blendB, pct, ['', ''])}
     ${slider('blendC', 'Feature blend C', 0, 1, 0.01, state.sliders.blendC, pct, ['', ''])}
     ${sculptSliders(false)}
-    <div class="ad-note"><b>Everything refits.</b> Clothes, hair and gear are rebuilt for the body as you shape it.</div>`;
+    <div class="ad-note"><b>Everything refits.</b> Clothes, internal organs, soft-tissue springs &amp; muscle correctives automatically adapt to every real human build.</div>`;
   } else if (t === 'face') {
     ph.innerHTML = '<h2>Face</h2><p>Your avatar\'s face is fully rigged — the same face drives meetings and streams.</p>';
     pb.innerHTML = `<div class="ad-eyebrow">Try an expression</div><div class="ad-chips">${Object.keys(EXPRESSIONS).map((e) =>
@@ -713,9 +933,21 @@ function renderPanel() {
       <div class="ad-eyebrow">Facial hair</div><div class="ad-chips">${BEARD_STYLES.map((b) => chip(`data-beard="${b.id}"`, b.name, state.outfit.beard === b.id)).join('')}</div>
       ${sources('hair')}`;
   } else if (t === 'outfit') {
-    ph.innerHTML = `<h2>Cloth & Wardrobe</h2><p>Plajah Build sewing patterns & XPBD fabrics + ${GARMENTS.length} wardrobe pieces and Forge period kits.</p>`;
+    ph.innerHTML = `<h2>Cloth & Wardrobe</h2><p>Plajah Build sewing patterns, live viewer cloth wind billowing + ${GARMENTS.length} wardrobe pieces and Forge kits.</p>`;
     const slots: Slot[] = ['full', 'top', 'outer', 'bottom', 'feet', 'hands'];
-    pb.innerHTML = holisticTabs.buildFashionSectionHtml()
+    const windBlock = `
+      <div class="ad-eyebrow">Live Cloth Wind Tunnel (${dresser?.garmentWind?.garmentCount ?? 0} Wind-Bound Garments)</div>
+      <div class="ad-chips">
+        <button type="button" class="ad-chip" data-wind-preset="calm" aria-pressed="${state.wind.speedMs < 0.5}">Calm</button>
+        <button type="button" class="ad-chip" data-wind-preset="breeze" aria-pressed="${state.wind.speedMs >= 0.5 && state.wind.speedMs < 6}">Studio Breeze</button>
+        <button type="button" class="ad-chip" data-wind-preset="gust" aria-pressed="${state.wind.speedMs >= 6 && state.wind.speedMs < 13}">Coastal Gust</button>
+        <button type="button" class="ad-chip" data-wind-preset="storm" aria-pressed="${state.wind.speedMs >= 13}">Storm Wind</button>
+      </div>
+      ${slider('env-windSpeed', 'Wind Speed', 0, 18, 0.5, state.wind.speedMs, (v) => `${v.toFixed(1)} m/s`, ['Calm', 'Storm'])}
+      ${slider('env-windDir', 'Wind Direction', 0, 360, 5, state.wind.directionDeg, (v) => `${Math.round(v)}°`, ['0°', '360°'])}
+      ${slider('env-windGust', 'Gust Turbulence', 0, 1, 0.05, state.wind.gustiness, pct, ['Steady', 'Gusty'])}
+    `;
+    pb.innerHTML = windBlock + holisticTabs.buildFashionSectionHtml()
       + slots.map((slot) => {
         const items = GARMENTS.filter((it) => TEMPLATES[it.template]?.slot === slot);
         const cur = state.outfit[slot];
@@ -735,10 +967,35 @@ let savedHumanName = 'Driver';
 function exitCreatureMode() {
   if (!creatureStage?.active) return;
   creatureStage.setVisible(false);
+  state.activeAnimalId = '';
   if (sceneRoot && holisticDoc.mediums.activePreview !== '3d_splat') sceneRoot.visible = true;
   const nameEl = $('name') as HTMLInputElement | null;
   if (nameEl && savedHumanName) { nameEl.value = savedHumanName; holisticDoc.name = savedHumanName; }
   updateStat();
+}
+
+function loadAnimalBase(specOrId: string | AnimalBaseSpec) {
+  const spec = typeof specOrId === 'string' ? ANIMAL_BY_ID[specOrId] : specOrId;
+  if (!spec || !creatureStage) return null;
+  const nameEl = $('name') as HTMLInputElement | null;
+  if (!creatureStage.active && nameEl?.value) savedHumanName = nameEl.value;
+  state.activeAnimalId = spec.id;
+  if (nameEl) nameEl.value = spec.name;
+  splatStage?.setVisible(false);
+  if (sceneRoot) sceneRoot.visible = false;
+  const finalizeLoadedAnimal = () => {
+    if (!creatureStage || state.activeAnimalId !== spec.id) return;
+    if (state.xrayCutaway > 0.02) creatureStage.setXRayCutaway(state.xrayCutaway);
+    // Frame the quadruped cleanly using its exact world bounding box (zero muzzle, horn, or tail cropping!)
+    frameActiveAnimal(true);
+    state.view = 'full';
+    document.querySelectorAll<HTMLButtonElement>('.ad-view').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === 'full')));
+    updateStat();
+    toast(`Loaded ${spec.name} CC0 sculpted rig (${spec.physiology.weightKg}kg · ${spec.physiology.restingBpm}–${spec.physiology.maxBpm} BPM · ${spec.physiology.coatSummary}) · ${creatureStage.organs.organCount} 3D internal organs.`);
+  };
+  const stats = creatureStage.showAnimal(spec, () => finalizeLoadedAnimal());
+  updateStat();
+  return stats;
 }
 
 function wearLook(id: string) {
@@ -767,6 +1024,7 @@ function wearLook(id: string) {
   }
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
   redress(); applyIris();
+  if (state.view === 'face') setView('face');
 }
 
 /** Crop the clean top-right neutral headshot box from a studio orthographic turnaround sheet for 1-click face fitting. */
@@ -832,10 +1090,80 @@ app.addEventListener('click', (e) => {
   if (holisticTabs.click(el)) return;
   if (faceTools.click(el)) return;
   const outfitChanged = () => { state.look = ''; redress(); renderPanel(); };
-  if (d.tab) { state.tab = d.tab as Tab; document.querySelectorAll('.ad-tab').forEach((b) => b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === d.tab))); renderPanel(); }
+  if (d.tab) {
+    state.tab = d.tab as Tab;
+    document.querySelectorAll('.ad-tab').forEach((b) => b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === d.tab)));
+    if (d.tab === 'face' && state.view === 'full' && !creatureStage?.active) setView('face');
+    renderPanel();
+  }
   else if (d.view) setView(d.view as keyof typeof VIEWS);
   else if (d.motion) setMotion(d.motion as typeof motion);
   else if (el.dataset.sculptReset !== undefined) { for (const c of SCULPT) if (c.face) delete state.sculpt[c.id]; applyBody(); renderPanel(); }
+  else if (d.animal) { loadAnimalBase(d.animal); renderPanel(); }
+  else if (d.exitAnimal !== undefined) { exitCreatureMode(); setView('full'); renderPanel(); }
+  else if (d.xrayToggle !== undefined) {
+    const next = state.xrayCutaway > 0.05 ? 0 : 0.72;
+    setXRayCutaway(next);
+    toast(next > 0 ? 'X-Ray Anatomy Cutaway ON — live beating heart, lungs, diaphragm & internal organs visible.' : 'Restored opaque skin & wardrobe.');
+    renderPanel();
+  } else if (d.testStrike !== undefined) {
+    dresser?.soft?.footStrike('both', 1.75 * state.gaitForce);
+    toast(`Fired ${state.gaitForce.toFixed(2)}× G foot-strike shockwave through calves, thighs, glutes, belly & chest!`);
+  } else if (d.cup) {
+    const cSpec = CUP_SIZE_BY_ID[d.cup as CupSizeId];
+    if (cSpec) {
+      state.cupSize = cSpec.id;
+      state.anatomy.bustSize = cSpec.bustSize;
+      syncBodyComposition();
+      renderPanel();
+      toast(`Set Cup ${cSpec.label} (${cSpec.massGrams}g/side) · ${BRA_TYPE_BY_ID[state.braType].label} · ${humanComp.softTissue.breastFreqHz} Hz bounce physics.`);
+    }
+  } else if (d.bra) {
+    const bSpec = BRA_TYPE_BY_ID[d.bra as BraTypeId];
+    if (bSpec) {
+      state.braType = bSpec.id;
+      syncBodyComposition();
+      renderPanel();
+      toast(`Applied ${bSpec.label}: -${bSpec.bounceReductionPct}% bounce reduction & updated garment bust drape.`);
+    }
+  } else if (d.windPreset) {
+    if (d.windPreset === 'calm') state.wind = { speedMs: 0, directionDeg: state.wind.directionDeg, gustiness: 0 };
+    else if (d.windPreset === 'breeze') state.wind = { speedMs: 3.2, directionDeg: 25, gustiness: 0.35 };
+    else if (d.windPreset === 'gust') state.wind = { speedMs: 9.5, directionDeg: 35, gustiness: 0.65 };
+    else if (d.windPreset === 'storm') state.wind = { speedMs: 16.5, directionDeg: 18, gustiness: 0.88 };
+    if (dresser) dresser.windEnv = { ...state.wind };
+    renderPanel();
+    toast(`Wind Tunnel: ${d.windPreset} (${state.wind.speedMs.toFixed(1)} m/s @ ${Math.round(state.wind.directionDeg)}°).`);
+  } else if (d.anatReset !== undefined) {
+    state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES };
+    state.cupSize = 'C';
+    state.braType = 'everyday';
+    state.anatProfile = '';
+    syncBodyComposition();
+    renderPanel();
+  } else if (d.anatProfile) {
+    const prof = ANATOMICAL_BODY_PROFILES.find((x) => x.id === d.anatProfile);
+    if (prof) {
+      exitCreatureMode();
+      state.anatProfile = prof.id;
+      state.preset = '';
+      state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...prof.sliders };
+      for (const c of SCULPT) if (!c.face) delete state.sculpt[c.id];
+      Object.assign(state.sculpt, prof.sculpt);
+      state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES, ...prof.anatomy };
+      if (prof.id === 'fem-voluptuous') state.cupSize = 'F';
+      else if (prof.id === 'fem-hourglass') state.cupSize = 'D';
+      else if (prof.id === 'fem-athletic') { state.cupSize = 'B'; state.braType = 'sports'; }
+      else if (prof.id === 'fem-petite-wiry') state.cupSize = 'A';
+      else if (prof.id === 'fem-mature-natural') { state.cupSize = 'D'; state.braType = 'bralette'; }
+      else if (prof.id === 'fem-pear') state.cupSize = 'B';
+      if (!state.projectedHead && state.outfit.brows === 'none') state.outfit.brows = 'natural';
+      applyBody();
+      if (state.view === 'face') setView('face');
+      renderPanel();
+      toast(`Applied ${prof.label} (${humanComp.heightCm}cm, ${humanComp.weightKg}kg, ${humanComp.bodyFatPct}% fat, WHR ${humanComp.waistToHipRatio}).`);
+    }
+  }
   else if (d.look) { wearLook(d.look); renderPanel(); }
   else if (d.templateFit) { void fitTemplateFace(d.templateFit); }
   else if (d.preset) {
@@ -1003,11 +1331,63 @@ app.addEventListener('input', (e) => {
     scheduleRedress(90);
     return;
   }
-  if (id.startsWith('sc-')) {
-    state.sculpt[id.slice(3)] = v;
+  if (id.startsWith('env-')) {
+    const key = id.slice(4);
+    el.style.setProperty('--fill', `${((v - parseFloat(el.min)) / Math.max(1e-6, parseFloat(el.max) - parseFloat(el.min))) * 100}%`);
+    const o = document.getElementById(`o-${id}`);
+    if (key === 'gaitForce') {
+      state.gaitForce = v;
+      if (o) o.textContent = `${v.toFixed(2)}× G`;
+    } else if (key === 'windSpeed') {
+      state.wind.speedMs = v;
+      if (dresser) dresser.windEnv = { ...state.wind };
+      if (o) o.textContent = `${v.toFixed(1)} m/s`;
+    } else if (key === 'windDir') {
+      state.wind.directionDeg = v;
+      if (dresser) dresser.windEnv = { ...state.wind };
+      if (o) o.textContent = `${Math.round(v)}°`;
+    } else if (key === 'windGust') {
+      state.wind.gustiness = v;
+      if (dresser) dresser.windEnv = { ...state.wind };
+      if (o) o.textContent = `${Math.round(v * 100)}%`;
+    }
+    return;
+  }
+  if (id === 'an-xray') {
+    setXRayCutaway(v);
+    el.style.setProperty('--fill', `${(v / 0.85) * 100}%`);
+    const o = document.getElementById(`o-${id}`);
+    if (o) o.textContent = v <= 0.02 ? 'Opaque' : `${Math.round(v * 100)}% Glass`;
+    return;
+  }
+  if (id.startsWith('an-')) {
+    const key = id.slice(3) as keyof AnatomicalShapeControls;
+    state.anatomy[key] = v;
+    state.anatProfile = '';
     el.style.setProperty('--fill', `${((v + 1) / 2) * 100}%`);
-    const o = document.getElementById(`o-${id}`); if (o) o.textContent = `${v > 0 ? '+' : ''}${Math.round(v * 100)}`;
-    applyBody();
+    const o = document.getElementById(`o-${id}`);
+    if (o) o.textContent = `${v > 0 ? '+' : ''}${Math.round(v * 100)}`;
+    syncBodyComposition();
+    return;
+  }
+  if (id.startsWith('sc-')) {
+    const key = id.slice(3);
+    const ch = SCULPT_BY_ID.get(key);
+    const min = parseFloat(el.min), max = parseFloat(el.max);
+    state.sculpt[key] = v;
+    el.style.setProperty('--fill', `${((v - min) / Math.max(1e-6, max - min)) * 100}%`);
+    const o = document.getElementById(`o-${id}`); if (o) o.textContent = `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+    if (ch?.face) {
+      // Silky 60 FPS GPU face sculpting (body + eyeballs + 3D brows + lashes) with auto Face close-up and ZERO mid-drag redress stutter!
+      if (state.view === 'full' && !creatureStage?.active) setView('face');
+      applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
+      // Only refit hair/gear lazily after user pauses dragging outer skull/ear boundaries
+      if (/^(headWidth|headHeight|headDepth|headFat|headRound|headOval|foreheadHeight|foreheadSlope|earSize|earOut)$/.test(key)) {
+        scheduleRedress(650);
+      }
+    } else {
+      applyBody();
+    }
     return;
   }
   state.sliders[id] = v; state.preset = '';
@@ -1279,9 +1659,7 @@ function frame() {
     camera.position.lerp(camGoal.pos, 1 - Math.exp(-dt * 6));
     if (camera.position.distanceTo(camGoal.pos) < 0.002) camGoal = null;
   }
-  // Live physiology: auto-couple locomotion + emotional arousal into full-body exertion, heart rate, blood flow & sweat
-  const locoTarget = !holisticTabs.physAutoLocomotion ? 0
-    : motion === 'run' ? 0.78 : motion === 'jump' ? 0.58 : motion === 'walk' ? 0.24 : 0;
+  // Live inherent human physiology: real body composition + locomotion + emotional arousal -> BPM, cardiac output, breath, core temp, sweat, blood perfusion & 3D beating organs!
   const emoArousal = emoFrame ? Math.max(0, emoFrame.vad.arousal - 0.35) * 0.65 : 0;
   const emoFlush = emoFrame
     ? (emoFrame.dominantEmotion === 'angry_intense' ? 0.65
@@ -1289,17 +1667,22 @@ function frame() {
         : emoFrame.dominantEmotion === 'joyful' || emoFrame.dominantEmotion === 'playful_amused' ? 0.25
           : emoFrame.dominantEmotion === 'vulnerable_sad' ? -0.35 : 0)
     : 0;
-  const targetExertion = Math.max(holisticTabs.physExertion, Math.min(1, locoTarget + emoArousal));
-  liveExertion += (targetExertion - liveExertion) * Math.min(1, dt * (targetExertion > liveExertion ? 1.8 : 0.9));
-  liveHeartRateBpm = 62 + liveExertion * 94;
-  livePulsePhase = (livePulsePhase + dt * (liveHeartRateBpm / 60) * Math.PI * 2) % (Math.PI * 2);
-  const breathRateHz = emoFrame ? emoFrame.bodyActing.breathRateHz : (0.24 + liveExertion * 0.32);
-  const breathPhase = 0.5 + 0.5 * Math.sin(nowSec * breathRateHz * Math.PI * 2);
+  humanPhys = stepHumanPhysiology(humanPhys, humanComp, dt, {
+    motion,
+    emotionalArousal: emoArousal,
+    manualExertion: holisticTabs.physExertion,
+    autoSync: holisticTabs.physAutoLocomotion,
+  });
+  liveExertion = humanPhys.exertion;
+  liveHeartRateBpm = humanPhys.heartRateBpm;
+  livePulsePhase = humanPhys.systolicPulsePhase;
+  const breathPhase = humanPhys.lungInflation;
 
   if (creatureStage?.active) {
-    creatureStage.update(dt, motion, Math.min(1, Math.max(liveExertion, emoArousal)), camera.position);
+    creatureStage.update(dt, motion, Math.min(1, Math.max(holisticTabs.physExertion, emoArousal)), camera.position, computeViewerWindVec(nowSec));
     controls.update();
     renderer.render(scene, camera);
+    $('stat').dataset.debug = creatureStage.getDebugSummary();
     render2DStage(nowSec, talkOpen);
     requestAnimationFrame(frame);
     return;
@@ -1321,25 +1704,31 @@ function frame() {
     face.life = !noBlink; face.lookAt = noBlink ? null : camera.position;
     face.update(dt, noBlink);
   }
-  // Drive full-body blood flow, cardiac pulse, sweat sheen, subcutaneous veins & SSS on live skin material
-  const autoSweat = holisticTabs.physAutoLocomotion ? Math.max(0, (liveExertion - 0.35) * 1.15) : 0;
+  // Drive full-body blood flow, cardiac pulse, sweat sheen, subcutaneous veins, SSS & beating 3D internal organs
   const effFlush = Math.max(-1, Math.min(1, holisticTabs.physFlush + emoFlush * (holisticTabs.physAutoLocomotion ? 1 : 0)));
-  const effSweat = Math.max(holisticTabs.physSweat, autoSweat);
+  const effSweat = Math.max(holisticTabs.physSweat, holisticTabs.physAutoLocomotion ? humanPhys.sweatRate : 0);
+  const effVeins = Math.max(holisticTabs.physVeins, holisticTabs.physAutoLocomotion ? humanPhys.venousEngorgement : 0);
   const effSss = holisticDoc.face.livingSkin.sss ? holisticTabs.physSss : 0;
   updateLivingSkinPhysiology(skinMat, {
     flush: effFlush,
-    exertion: liveExertion,
+    exertion: humanPhys.bloodPerfusion,
     sweat: effSweat,
-    veins: holisticTabs.physVeins,
+    veins: effVeins,
     sss: effSss,
-    pulsePhase: livePulsePhase,
+    pulsePhase: humanPhys.systolicPulsePhase,
+  });
+  dresser?.organs.update({
+    heartBeatSpike: humanPhys.heartBeatSpike,
+    lungInflation: humanPhys.lungInflation,
+    bloodPerfusion: humanPhys.bloodPerfusion,
   });
   if (dresser?.muscles) {
     dresser.muscles.enabled = holisticDoc.anatomy.muscleCorrectives;
     dresser.muscles.strength = holisticTabs.physMuscleStrength;
     dresser.muscles.manualFlex = holisticTabs.physManualFlex;
   }
-  dresser?.update(dt, liveExertion, breathPhase);  // pose-space muscles, soft body, spring-bone hair, cloth skirts
+  if (dresser) dresser.windEnv = state.wind;
+  dresser?.update(dt, liveExertion, breathPhase, nowSec);  // pose-space muscles, soft body & foot-strike tremors, universal cloth wind, spring-bone hair, XPBD cloth
   controls.update();
   renderer.render(scene, camera);
   render2DStage(nowSec, talkOpen);
@@ -1618,6 +2007,7 @@ const holisticTabs = new HolisticTabsController({
     if (!creatureStage || !res.creature) return null;
     const nameEl = $('name') as HTMLInputElement | null;
     if (!creatureStage.active && nameEl?.value) savedHumanName = nameEl.value;
+    state.activeAnimalId = '';
     holisticDoc = res.doc;
     if (nameEl) nameEl.value = res.name;
     splatStage?.setVisible(false);
@@ -1627,12 +2017,21 @@ const holisticTabs = new HolisticTabsController({
       eyeColor: res.creature.eyeColor,
       furShells: 8,
     });
+    if (state.xrayCutaway > 0.02) creatureStage.setXRayCutaway(state.xrayCutaway);
     setView('full');
     updateStat();
     return stats;
   },
+  showAnimal: (spec: AnimalBaseSpec) => loadAnimalBase(spec),
+  applyAnatomicalShapes: (shapes: Partial<AnatomicalShapeControls>) => {
+    state.anatomy = { ...DEFAULT_ANATOMICAL_SHAPES, ...shapes };
+    dresser?.setAnatomicalShapes(state.anatomy);
+    syncBodyComposition();
+  },
   exitPromptCreature: () => exitCreatureMode(),
   isCreatureActive: () => !!creatureStage?.active,
+  setXRayCutaway: (amount: number) => setXRayCutaway(amount),
+  getXRayCutaway: () => state.xrayCutaway,
   projectGarmentTextures: (panels, opts) => {
     if (!dresser?.map) return { applied: 0, summary: 'Body not loaded yet.' };
     const slotColors: Partial<Record<'full' | 'outer' | 'top' | 'bottom', string>> = {};
@@ -1656,11 +2055,32 @@ const holisticTabs = new HolisticTabsController({
     return { applied, summary };
   },
   clearGarmentTextures: () => dresser?.clearProjectedGarmentMaps(),
-  getPhysiologyTelemetry: () => ({
-    bpm: liveHeartRateBpm,
-    effectiveExertion: liveExertion,
-    muscles: dresser?.muscles?.telemetry ?? null,
-  }),
+  getPhysiologyTelemetry: () => {
+    if (creatureStage?.active && creatureStage.animalPhysiology && creatureStage.activeAnimal) {
+      const ap = creatureStage.animalPhysiology;
+      return {
+        bpm: ap.heartRateBpm,
+        effectiveExertion: ap.exertion,
+        breathRateBpm: ap.breathRateBpm,
+        coreTempC: ap.coreTempC,
+        organCount: creatureStage.organs.organCount,
+        activeAnimalName: creatureStage.activeAnimal.name,
+        isRuminant: creatureStage.activeAnimal.physiology.isRuminant,
+        muscles: null,
+      };
+    }
+    return {
+      bpm: humanPhys.heartRateBpm,
+      effectiveExertion: humanPhys.exertion,
+      cardiacOutputLpm: humanPhys.cardiacOutputLpm,
+      breathRateBpm: humanPhys.breathRateBpm,
+      coreTempC: humanPhys.coreTempC,
+      organCount: dresser?.organs.organCount ?? 0,
+      activeAnimalName: null,
+      isRuminant: false,
+      muscles: dresser?.muscles?.telemetry ?? null,
+    };
+  },
   toast,
   onChange: () => renderPanel(),
   triggerSpeakingPulse: (seconds) => { speakingUntil = performance.now() * 0.001 + seconds; },
@@ -1684,4 +2104,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, loadAnimalBase, exitCreatureMode, setXRayCutaway, setCupSize: (c: CupSizeId) => { state.cupSize = c; state.anatomy.bustSize = CUP_SIZE_BY_ID[c].bustSize; syncBodyComposition(); renderPanel(); }, setBraType: (b: BraTypeId) => { state.braType = b; syncBodyComposition(); renderPanel(); }, setWind: (w: Partial<WindEnvironment>) => { state.wind = { ...state.wind, ...w }; if (dresser) dresser.windEnv = { ...state.wind }; renderPanel(); }, setGaitForce: (f: number) => { state.gaitForce = f; renderPanel(); }, testFootStrike: (side: 'left' | 'right' | 'both' = 'both', g = state.gaitForce * 1.6) => dresser?.soft?.footStrike(side, g), getHumanComposition: () => humanComp, getHumanPhysiology: () => humanPhys, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

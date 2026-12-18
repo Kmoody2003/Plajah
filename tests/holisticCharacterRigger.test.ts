@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three';
+import { AUTO_QUAD_BONES, autoRigQuadrupedGlb, poseAutoRiggedAnimal } from '../playkit/avatar/animalAutoRig';
 
 import { BONE_BY_NAME } from '../playkit/avatar/bodyContract';
 import {
@@ -97,7 +100,34 @@ import { BROW_STYLES, HAIR_STYLES, findEyeLidLoops } from '../playkit/avatar/war
 import { driveSpeechVisemes, rigPose } from '../playkit/head/faceRig';
 import { ContractPoser, computeBodyPosture, fitSeatTargets } from '../playkit/avatar/avatarPoser';
 import { BODY_PRESETS, BODY_PRESET_BY_ID } from '../playkit/avatar/presets';
-import { SCULPT_BY_ID } from '../playkit/avatar/sculpt';
+import { SCULPT_BY_ID, sculptWeights } from '../playkit/avatar/sculpt';
+import {
+  ANATOMICAL_BODY_PROFILES,
+  BRA_TYPES,
+  BRA_TYPE_BY_ID,
+  CUP_SIZES,
+  computeHumanBodyComposition,
+  createInitialHumanPhysiology,
+  resolveEffectiveAnatomicalShapes,
+  stepHumanPhysiology,
+} from '../playkit/character/humanPhysiology';
+import {
+  ANIMAL_BASE_LIBRARY,
+  ANIMAL_BY_ID,
+  createInitialAnimalPhysiology,
+  matchAnimalFromPrompt,
+  stepAnimalPhysiology,
+} from '../playkit/character/animalLibrary';
+import { buildAnimalAnatomy } from '../services/argilla/creature/animalAnatomy';
+import {
+  buildVertebrateAnimal,
+  poseVertebrateAnimal,
+  QUAD_JOINTS,
+} from '../services/argilla/creature/vertebrateQuadruped';
+import { finishCreature } from '../services/argilla/creature/finish';
+import { InternalAnatomyRig } from '../playkit/avatar/internalAnatomy';
+import { SOFT_REGIONS } from '../playkit/avatar/softBody';
+import { fabricSuppleness } from '../playkit/avatar/garmentWind';
 import { sculptBoneDelta } from '../playkit/avatar/skeletonFit';
 import { BONES } from '../playkit/avatar/bodyContract';
 import {
@@ -775,6 +805,12 @@ test('splitCharacterSheet splits 2x2 turnaround & 3x2 head+expression sheets and
       paintRect(headSheet, c * 80 + 20, r * 80 + 16, c * 80 + 60, r * 80 + 70, [196, 140, 110, 255]);
     }
   }
+  const headFit = await extractHolisticCharacterFromPhoto({ headSheetRgba: headSheet }, res.doc, {
+    production: true, skipNetwork: true,
+  });
+  assert.deepEqual(headFit.doc.anatomy.sculpt, res.doc.anatomy.sculpt);
+  assert.deepEqual(headFit.doc.anatomy.sliders, res.doc.anatomy.sliders);
+  assert.deepEqual(headFit.doc.wardrobe, res.doc.wardrobe);
   const hSplit = splitCharacterSheet(headSheet, 'head_sheet');
   assert.equal(hSplit.layout, 'grid_3x2');
   assert.deepEqual(
@@ -2163,13 +2199,13 @@ test('Sub-6s extraction, Prompt-to-Character (humans + Argilla creatures/hybrids
   assert.ok(smith.doc.anatomy.sliders.sex > 0.8 && smith.doc.hair.beardId === 'full', 'bearded masculine blacksmith parsed');
 
   // 2. Prompt-to-Character: Argilla Creatures & Hybrids + Fast CPU SDF Baking
-  const ww = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS[3].prompt);
+  const ww = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS.find((p) => p.id === 'prompt-werewolf')!.prompt);
   assert.equal(ww.kind, 'creature', 'Werewolf Stalker routes to Argilla creature rig');
   assert.equal(ww.creature?.entry.id, 'werewolf');
   assert.equal(ww.creature?.lineageLabel, 'Towering stalker', 'film lineage matched from prompt');
   assert.ok((ww.creature?.heightMeters ?? 0) >= 2.0, 'towering stature preserved');
 
-  const pantherHybrid = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS[4].prompt);
+  const pantherHybrid = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS.find((p) => p.id === 'prompt-panther-hybrid')!.prompt);
   assert.equal(pantherHybrid.kind, 'creature', 'Panther-Woman Hybrid routes to Argilla hybrid');
   assert.equal(pantherHybrid.creature?.entry.tune.quadruped, 0, 'panther-woman hybrid stands upright');
   assert.equal(pantherHybrid.creature?.entry.surface.colors.base, '#17171b', 'obsidian black coat parsed');
@@ -2275,4 +2311,224 @@ test('Sub-6s extraction, Prompt-to-Character (humans + Argilla creatures/hybrids
   const bOff = (Math.round(0.45 * 128) * 128 + Math.round(0.75 * 128)) * 4;
   assert.ok(atlas.data[fOff] > 150 && atlas.data[fOff + 1] < 70, `front garment atlas picked up crimson (${atlas.data[fOff]},${atlas.data[fOff + 1]},${atlas.data[fOff + 2]})`);
   assert.ok(atlas.data[bOff + 1] > 125 && atlas.data[bOff] < 70, `back garment atlas picked up emerald (${atlas.data[bOff]},${atlas.data[bOff + 1]},${atlas.data[bOff + 2]})`);
+});
+
+test('Human Anatomy, Cup Size & Bra Support Biomechanics, Full-Body Flesh Tremors, Wind Suppleness & Live Organ Physiology', () => {
+  assert.equal(ANATOMICAL_BODY_PROFILES.length, 12, '12 biological Female & Male body profiles');
+  assert.equal(ANATOMICAL_BODY_PROFILES.filter((p) => p.group === 'Female').length, 6);
+  assert.equal(ANATOMICAL_BODY_PROFILES.filter((p) => p.group === 'Male').length, 6);
+  assert.equal(CUP_SIZES.length, 9, '9 definable cup sizes AA through G');
+  assert.equal(BRA_TYPES.length, 6, '6 bra support types from Braless through Sports & Minimizer');
+
+  // Compare Female Classic Hourglass (Cup D, Braless vs Sports Bra)
+  const hg = ANATOMICAL_BODY_PROFILES.find((p) => p.id === 'fem-hourglass')!;
+  const bralessShapes = resolveEffectiveAnatomicalShapes(hg.anatomy, hg.sliders.sex, 'DD', 'none');
+  const pushupShapes = resolveEffectiveAnatomicalShapes(hg.anatomy, hg.sliders.sex, 'DD', 'pushup');
+  const sportsShapes = resolveEffectiveAnatomicalShapes(hg.anatomy, hg.sliders.sex, 'DD', 'sports');
+  assert.ok(pushupShapes.bustShape > bralessShapes.bustShape + 0.5, 'push-up bra lifts breast upper pole over braless');
+  assert.ok(pushupShapes.bustSpacing < bralessShapes.bustSpacing - 0.3, 'push-up bra pulls breasts closer together');
+  assert.ok(sportsShapes.cleavageBridge > bralessShapes.cleavageBridge + 0.6, 'sports bra bridges outer garment cleavage drape smoothly');
+
+  const compBraless = computeHumanBodyComposition(hg.sliders, hg.sculpt, bralessShapes, { cupSize: 'DD', braType: 'none' });
+  const compSports = computeHumanBodyComposition(hg.sliders, hg.sculpt, sportsShapes, { cupSize: 'DD', braType: 'sports' });
+  assert.ok(compBraless.waistToHipRatio < 0.72, `hourglass WHR realistic (${compBraless.waistToHipRatio})`);
+  assert.ok(compSports.softTissue.breastAmplitudeScale < compBraless.softTissue.breastAmplitudeScale * 0.25, 'high-impact sports bra drastically locks breast motion');
+  assert.ok(compSports.softTissue.breastFreqHz > compBraless.softTissue.breastFreqHz * 1.4, 'sports bra increases effective chest spring frequency');
+  assert.equal(compSports.softTissue.breastBounceReductionPct, BRA_TYPE_BY_ID.sports.bounceReductionPct);
+
+  // Male Hypertrophy vs Tall Stringy Ectomorph vs Heavy Endomorph vs 72y Senior
+  const bb = ANATOMICAL_BODY_PROFILES.find((p) => p.id === 'male-bodybuilder')!;
+  const wiry = ANATOMICAL_BODY_PROFILES.find((p) => p.id === 'male-wiry')!;
+  const endo = ANATOMICAL_BODY_PROFILES.find((p) => p.id === 'male-heavy-endo')!;
+  const senior = ANATOMICAL_BODY_PROFILES.find((p) => p.id === 'male-senior')!;
+  const compBb = computeHumanBodyComposition(bb.sliders, bb.sculpt, bb.anatomy);
+  const compWiry = computeHumanBodyComposition(wiry.sliders, wiry.sculpt, wiry.anatomy);
+  const compEndo = computeHumanBodyComposition(endo.sliders, endo.sculpt, endo.anatomy);
+  const compSenior = computeHumanBodyComposition(senior.sliders, senior.sculpt, senior.anatomy);
+  assert.equal(compBb.softTissue.chestMode, 'male_pectoral');
+  assert.ok(compBb.softTissue.breastFreqHz > compEndo.softTissue.breastFreqHz + 1.0, 'muscular male pecs have firmer higher frequency than heavy soft chest');
+  assert.ok(compEndo.softTissue.bellyAmplitudeScale > compWiry.softTissue.bellyAmplitudeScale * 2.0, 'heavy endomorph belly moves much more than lean stringy ectomorph');
+  assert.ok(compSenior.maxHeartRateBpm < compBb.maxHeartRateBpm - 20, `72y senior Tanaka max HR (${compSenior.maxHeartRateBpm}) < 32y (${compBb.maxHeartRateBpm})`);
+  assert.ok(compWiry.heightCm > 186 && compWiry.bmi < 21, `tall stringy ectomorph realistic (${compWiry.heightCm}cm, BMI ${compWiry.bmi})`);
+
+  // SoftBody regions include independent chestL/R, gluteL/R, thighs, AND calves for foot-strike tremors!
+  const regionNames = new Set(SOFT_REGIONS.map((r) => r.name));
+  for (const req of ['chestL', 'chestR', 'gluteL', 'gluteR', 'leftThigh', 'rightThigh', 'leftCalf', 'rightCalf', 'belly', 'leftArm', 'rightArm']) {
+    assert.ok(regionNames.has(req), `SoftBody inherently models ${req}`);
+  }
+
+  // Cloth wind suppleness orders silk > linen > knit > denim > leather
+  assert.ok(fabricSuppleness('silk') > fabricSuppleness('linen'));
+  assert.ok(fabricSuppleness('linen') > fabricSuppleness('knit'));
+  assert.ok(fabricSuppleness('knit') > fabricSuppleness('denim'));
+  assert.ok(fabricSuppleness('denim') > fabricSuppleness('leather'));
+
+  // Face sculpt range supports responsive ±1.6 UI sculpting
+  const wideFace = sculptWeights({ noseWidth: 1.5, lipUpper: -1.4 });
+  assert.equal(wideFace.sculpt_noseWidth_max, 1.5);
+  assert.equal(wideFace.sculpt_lipUpper_min, 1.4);
+
+  // Live Human Physiology steps heart rate, cardiac output, lungs & core temperature under sprint!
+  let phys = createInitialHumanPhysiology(compBb);
+  const restBpm = phys.heartRateBpm;
+  for (let i = 0; i < 90; i++) {
+    phys = stepHumanPhysiology(phys, compBb, 0.05, { motion: 'run', emotionalArousal: 0.5, manualExertion: 0, autoSync: true });
+  }
+  assert.ok(phys.heartRateBpm > restBpm + 65, `sprint elevates HR cleanly (${restBpm} -> ${phys.heartRateBpm.toFixed(0)} BPM)`);
+  assert.ok(phys.cardiacOutputLpm > 12, `cardiac output rises under sprint (${phys.cardiacOutputLpm} L/min)`);
+  assert.ok(phys.coreTempC > 37.3 && phys.sweatRate > 0.4, `thermoregulation triggers sweat (${phys.coreTempC.toFixed(2)}°C)`);
+});
+
+test('12-Species Domestic & Farm Animal Base Library builds connected SDF anatomy, internal organs & veterinary physiology', () => {
+  assert.equal(ANIMAL_BASE_LIBRARY.length, 12, '12 base animals (4 dogs, 3 cats, 5 farm)');
+  assert.equal(ANIMAL_BASE_LIBRARY.filter((a) => a.category === 'dog').length, 4);
+  assert.equal(ANIMAL_BASE_LIBRARY.filter((a) => a.category === 'cat').length, 3);
+  assert.equal(ANIMAL_BASE_LIBRARY.filter((a) => a.category === 'farm').length, 5);
+
+  // Prompt-to-Character matches dogs, cats & farm animals cleanly (while keeping human hair terms like "wolf cut" human!)
+  assert.equal(buildCharacterFromPrompt('Powerful Quarter Horse stallion with flowing dark mane').animal?.id, 'farm-horse');
+  assert.equal(buildCharacterFromPrompt('Friendly Golden Retriever with feathered coat').animal?.id, 'dog-retriever');
+  assert.equal(buildCharacterFromPrompt('Hairless Sphynx cat with big ears').animal?.id, 'cat-sphynx');
+  assert.equal(buildCharacterFromPrompt('Pink farm pig with curly tail').animal?.id, 'farm-pig');
+  assert.equal(matchAnimalFromPrompt('Woman with wolf cut hair and ponytail'), null, 'hair phrases never hijack human prompts');
+
+  // Bake representative Dog, Cat, Horse & Pig with species SDF features and verify solid high-detail connected meshes!
+  for (const id of ['dog-shepherd', 'cat-sphynx', 'farm-horse', 'farm-pig']) {
+    const spec = ANIMAL_BY_ID[id]!;
+    const anat = buildAnimalAnatomy(spec);
+    const field = bakeAnatomyToField(anat, 16);
+    const model = finishCreature(field, anat, spec.entry.surface, { stride: 2, textureSize: 256, normalSize: 0 });
+    assert.ok(model.stats.triangles > 3000, `${spec.name} produced rich mesh (${model.stats.triangles} tris)`);
+    assert.equal(model.anatomy.bones.length, 33, `${spec.name} rigged on 33 Argilla bones`);
+  }
+
+  // Verify 3D internal organs mount on both Ruminant (Cow) & Non-Ruminant (Horse) skeletons
+  const chest = new THREE.Bone(); chest.name = 'chest';
+  const spine = new THREE.Bone(); spine.name = 'spine';
+  const map = new Map<string, THREE.Bone>([['chest', chest], ['spine', spine]]);
+  const cowOrgans = new InternalAnatomyRig();
+  cowOrgans.buildForAnimal(map, 0.16, true);
+  assert.ok(cowOrgans.organCount >= 6, `cow internal anatomy mounts ${cowOrgans.organCount} visceral organs & ribcage`);
+  assert.ok(spine.children.some((c) => c.name === 'animalOrgan:rumen'), 'ruminant cow mounts dedicated multi-chamber rumen');
+  cowOrgans.setVisible(true);
+  cowOrgans.update({ heartBeatSpike: 0.9, lungInflation: 0.8, bloodPerfusion: 0.7 });
+  cowOrgans.dispose();
+
+  // Verify veterinary physiology spans (Horse 36->210 BPM vs Cat 138->220 BPM vs Cow 56->115 BPM)
+  const horse = ANIMAL_BY_ID['farm-horse']!;
+  let hp = createInitialAnimalPhysiology(horse);
+  assert.equal(hp.heartRateBpm, 36);
+  for (let i = 0; i < 80; i++) hp = stepAnimalPhysiology(hp, horse, 0.05, 'run', 0.4);
+  assert.ok(hp.heartRateBpm > 165, `galloping Quarter Horse elevates HR cleanly (36 -> ${hp.heartRateBpm.toFixed(0)} BPM)`);
+
+  const cat = ANIMAL_BY_ID['cat-shorthair']!;
+  const cp = createInitialAnimalPhysiology(cat);
+  assert.ok(cp.heartRateBpm > 130, `domestic cat resting HR realistic (${cp.heartRateBpm} BPM)`);
+});
+
+test('Comparative-Anatomy Vertebrate Quadruped Engine builds 31-bone Z-limb skeletons, smooth grounded meshes & 4-beat gaits', () => {
+  for (const id of ['farm-horse', 'farm-cow', 'dog-shepherd', 'cat-shorthair', 'cat-sphynx', 'farm-sheep', 'farm-goat']) {
+    const spec = ANIMAL_BY_ID[id]!;
+    const built = buildVertebrateAnimal(spec, 64);
+    assert.equal(built.boneList.length, QUAD_JOINTS.length, `${spec.name} uses 31 comparative-anatomy vertebrate bones`);
+    assert.ok(built.triangles > 3500, `${spec.name} builds smooth Taubin-faired mesh (${built.triangles} tris)`);
+
+    // Verify true Z-shaped vertebrate forelimb & hindlimb kinematics (elbow tucked back from shoulder; hock tucked back from stifle!)
+    const P = built.layout.positions;
+    assert.ok(P.elbowL[2] < P.shoulderL[2] && P.elbowL[1] < P.shoulderL[1], `${spec.name} forelimb humerus angles backward-down to elbow`);
+    assert.ok(P.hockL[2] < P.stifleL[2] && P.hockL[1] < P.stifleL[1], `${spec.name} hindlimb tibia angles backward-down to hock`);
+
+    // Pose 4-beat walk and verify hooves/paws stay grounded near y = 0 with zero NaN
+    poseVertebrateAnimal(built, 0.4, 'walk', 0.35, new THREE.Vector3(2, 1, 2), new THREE.Vector3(2, 0, 0));
+    built.bones.get('hips')!.updateMatrixWorld(true);
+    built.skeleton.update();
+    const pos = built.geometry.getAttribute('position');
+    const v = new THREE.Vector3();
+    let minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < pos.count; i += 4) {
+      built.mesh.getVertexPosition(i, v);
+      assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z), `${spec.name} vertex ${i} finite`);
+      if (v.y < minY) minY = v.y;
+      if (v.y > maxY) maxY = v.y;
+    }
+    assert.ok(minY > -0.15 && minY < 0.15, `${spec.name} stays grounded near floor (minY=${minY.toFixed(3)})`);
+    assert.ok(maxY > built.blueprint.withersH * 0.9, `${spec.name} reaches full withers stature (${maxY.toFixed(2)}m)`);
+  }
+});
+
+test('CC0 sculpted 3D animal GLB library + automatic quadruped landmark rigger produces grounded 24-bone rigs across all 12 species', () => {
+  const dir = path.resolve(process.cwd(), 'public/games/apex/avatar/animals');
+  assert.ok(fs.existsSync(path.join(dir, 'LICENSES.md')), 'CC0 LICENSES.md provenance record exists');
+
+  for (const spec of ANIMAL_BASE_LIBRARY) {
+    const glbPath = path.join(dir, `${spec.id}.glb`);
+    assert.ok(fs.existsSync(glbPath), `CC0 base GLB exists for ${spec.id}`);
+    const buf = fs.readFileSync(glbPath);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', `${spec.id}.glb has valid glTF binary magic`);
+  }
+
+  // Parse and auto-rig representative Horse, Cow, Dog, Cat & Pig directly from their real CC0 GLBs
+  for (const id of ['farm-horse', 'farm-cow', 'dog-shepherd', 'cat-shorthair', 'farm-pig']) {
+    const spec = ANIMAL_BY_ID[id]!;
+    const buf = fs.readFileSync(path.join(dir, `${id}.glb`));
+    const jsonLen = buf.readUInt32LE(12);
+    const json = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+    const bin = buf.subarray(20 + jsonLen + 8);
+    const prim = json.meshes[0].primitives[0];
+    const posAcc = json.accessors[prim.attributes.POSITION];
+    const bv = json.bufferViews[posAcc.bufferView];
+    const off = (bv.byteOffset || 0) + (posAcc.byteOffset || 0);
+    const arr = new Float32Array(posAcc.count * 3);
+    for (let i = 0; i < arr.length; i++) arr[i] = bin.readFloatLE(off + i * 4);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    if (prim.indices !== undefined) {
+      const iAcc = json.accessors[prim.indices];
+      const ibv = json.bufferViews[iAcc.bufferView];
+      const ioff = (ibv.byteOffset || 0) + (iAcc.byteOffset || 0);
+      const iArr = iAcc.componentType === 5123 ? new Uint16Array(iAcc.count) : new Uint32Array(iAcc.count);
+      for (let i = 0; i < iAcc.count; i++) {
+        iArr[i] = iAcc.componentType === 5123 ? bin.readUInt16LE(ioff + i * 2) : bin.readUInt32LE(ioff + i * 4);
+      }
+      geo.setIndex(new THREE.BufferAttribute(iArr, 1));
+    }
+    const grp = new THREE.Group();
+    grp.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial()));
+
+    const rig = autoRigQuadrupedGlb(grp, spec);
+    assert.equal(rig.skeleton.bones.length, AUTO_QUAD_BONES.length, `${spec.name} uses 24 anatomical quadruped bones`);
+    assert.ok(Math.abs(rig.landmarks.height - spec.physiology.heightMeters) < 0.02, `${spec.name} normalized to real veterinary stature`);
+    assert.ok(rig.landmarks.organUnit > 0.03, `${spec.name} measures valid internal ribcage organ cavity`);
+
+    // Verify normalized branch-isolated skin weights & ZERO UV-seam twin weight divergence!
+    const posOut = rig.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const si = rig.geometry.getAttribute('skinIndex') as THREE.BufferAttribute;
+    const sw = rig.geometry.getAttribute('skinWeight') as THREE.BufferAttribute;
+    const seenSeam = new Map<string, number>();
+    let seamTwinsChecked = 0;
+    for (let i = 0; i < sw.count; i++) {
+      if (i % 25 === 0) {
+        const sum = sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i);
+        assert.ok(Math.abs(sum - 1) < 1e-3, `${spec.name} vertex ${i} skin weights sum to 1`);
+      }
+      const k = `${Math.round(posOut.getX(i) * 10000)},${Math.round(posOut.getY(i) * 10000)},${Math.round(posOut.getZ(i) * 10000)}`;
+      const prev = seenSeam.get(k);
+      if (prev !== undefined) {
+        seamTwinsChecked++;
+        assert.equal(si.getX(i), si.getX(prev), `${spec.name} UV-seam twins share identical bone index 0`);
+        assert.ok(Math.abs(sw.getX(i) - sw.getX(prev)) < 1e-6, `${spec.name} UV-seam twins share identical weight 0 (zero cracks!)`);
+      } else {
+        seenSeam.set(k, i);
+      }
+    }
+    assert.ok(seamTwinsChecked > 50, `${spec.name} verified ${seamTwinsChecked} UV-seam vertex pairs`);
+    poseAutoRiggedAnimal(rig, 0.35, 'walk', 0.4, 0.65);
+    rig.bones.get('hips')!.updateMatrixWorld(true);
+    rig.skeleton.update();
+    const fp = new THREE.Vector3();
+    for (const f of ['foot_L', 'foot_R', 'hindfoot_L', 'hindfoot_R'] as const) {
+      rig.bones.get(f)!.getWorldPosition(fp);
+      assert.ok(Number.isFinite(fp.y) && fp.y >= rig.restFootY - 0.002, `${spec.name} ${f} stays grounded above floor`);
+    }
+  }
 });

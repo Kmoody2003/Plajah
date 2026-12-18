@@ -19,6 +19,8 @@ import {
   type PlajahCharacterDoc,
 } from '../../playkit/character/holisticRig';
 import type { EmotionId } from '../../playkit/character/emotionEngine';
+import type { AnatomicalShapeControls } from '../../playkit/character/humanPhysiology';
+import { matchAnimalFromPrompt, type AnimalBaseSpec } from '../../playkit/character/animalLibrary';
 import {
   CODEX_BY_ID,
   applyLineage,
@@ -31,7 +33,7 @@ import {
 export interface PromptCharacterPreset {
   id: string;
   label: string;
-  kind: 'human' | 'creature';
+  kind: 'human' | 'creature' | 'animal';
   prompt: string;
 }
 
@@ -40,7 +42,7 @@ export const PROMPT_CHARACTER_PRESETS: PromptCharacterPreset[] = [
     id: 'prompt-anchor',
     label: 'Broadcast Anchor',
     kind: 'human',
-    prompt: 'Confident Latina woman in her early 30s, 172 cm athletic build, warm bronze skin, dark wavy hair, tailored charcoal blazer with cream top and dark trousers, energetic broadcast voice',
+    prompt: 'Confident Latina woman in her early 30s, 172 cm athletic hourglass build, warm bronze skin, dark wavy hair, tailored charcoal blazer with cream top and dark trousers, energetic broadcast voice',
   },
   {
     id: 'prompt-street',
@@ -52,7 +54,25 @@ export const PROMPT_CHARACTER_PRESETS: PromptCharacterPreset[] = [
     id: 'prompt-smith',
     label: 'Nordic Blacksmith',
     kind: 'human',
-    prompt: 'Stocky muscular Nordic man in his late 40s, broad shoulders, full auburn beard, fair weathered skin, olive utility jacket, brown work pants and boots, gravelly calm baritone',
+    prompt: 'Stocky muscular Nordic man in his late 40s, broad shoulders, heavy pecs, full auburn beard, fair weathered skin, olive utility jacket, brown work pants and boots, gravelly calm baritone',
+  },
+  {
+    id: 'prompt-horse',
+    label: 'Quarter Horse',
+    kind: 'animal',
+    prompt: 'Powerful chestnut Quarter Horse stallion with flowing dark mane, hooves and muscular stride',
+  },
+  {
+    id: 'prompt-retriever',
+    label: 'Golden Retriever',
+    kind: 'animal',
+    prompt: 'Friendly Golden Retriever dog with warm golden feathered coat, floppy ears and loping gait',
+  },
+  {
+    id: 'prompt-sphynx',
+    label: 'Sphynx Cat',
+    kind: 'animal',
+    prompt: 'Sleek hairless Sphynx cat with oversized ears, lean visible muscles and warm pink skin',
   },
   {
     id: 'prompt-werewolf',
@@ -75,14 +95,18 @@ export const PROMPT_CHARACTER_PRESETS: PromptCharacterPreset[] = [
 ];
 
 export interface PromptCharacterResult {
-  kind: 'human' | 'creature';
+  kind: 'human' | 'creature' | 'animal';
   prompt: string;
   name: string;
   summary: string;
   suggestedEmotion: EmotionId;
-  /** Always populated (for humans: full playable rig; for creatures: matched persona, voice & foley doc). */
+  /** Always populated (for humans: full playable rig; for creatures/animals: matched persona, voice & foley doc). */
   doc: PlajahCharacterDoc;
-  /** Populated when `kind === 'creature'`: full Argilla SDF/skeleton/motion/surface blueprint. */
+  /** Populated when `kind === 'human'`: fine anatomical shape morphs (bust, glutes, hip flare, pecs, visceral fat, limb build). */
+  anatomicalShapes?: Partial<AnatomicalShapeControls>;
+  /** Populated when `kind === 'animal'`: full domestic/farm animal base spec with veterinary physiology & species SDF features. */
+  animal?: AnimalBaseSpec;
+  /** Populated when `kind === 'creature'` or `kind === 'animal'`: Argilla SDF/skeleton/motion/surface blueprint. */
   creature?: {
     entry: CodexEntry;
     lineageLabel?: string;
@@ -285,7 +309,48 @@ export function buildCharacterFromPrompt(rawPrompt: string, baseDoc?: PlajahChar
   const tags: string[] = [];
   const suggestedEmotion = inferEmotionFromPrompt(prompt);
 
-  // 1. Check for Non-Human Argilla Creature / Hybrid first
+  // 0. Check for Domestic & Farm Animal Base Library FIRST (Dogs, Cats, Horse, Cow, Pig, Sheep, Goat)
+  const animalMatch = matchAnimalFromPrompt(prompt);
+  if (animalMatch) {
+    const customColors = { ...animalMatch.entry.surface.colors };
+    const colorHit = extractPrimaryColor(prompt);
+    // Apply explicit coat color only if user named a color outside the breed's own name (e.g. "black horse", "white goat")
+    if (colorHit && !animalMatch.name.toLowerCase().includes(colorHit.label)) {
+      customColors.base = colorHit.hex;
+    }
+    const animalSpec: AnimalBaseSpec = {
+      ...animalMatch,
+      entry: {
+        ...animalMatch.entry,
+        surface: { ...animalMatch.entry.surface, colors: customColors, furBy: { ...animalMatch.entry.surface.furBy } },
+      },
+    };
+    const name = deriveName(prompt, animalSpec.name);
+    const doc = createDefaultHolisticCharacter(`animal-${animalSpec.id}`, name);
+    doc.personality.archetype = `${animalSpec.name} (${animalSpec.category})`;
+    doc.personality.bio = `${animalSpec.breedNote}. ${animalSpec.physiology.weightKg} kg · ${animalSpec.physiology.restingBpm}–${animalSpec.physiology.maxBpm} BPM · ${animalSpec.physiology.coatSummary}.`;
+    tags.push(animalSpec.name, animalSpec.category, `${animalSpec.physiology.weightKg}kg`, `${animalSpec.physiology.restingBpm}-${animalSpec.physiology.maxBpm} BPM`);
+    if (animalSpec.physiology.isRuminant) tags.push('Ruminant');
+    if (animalSpec.physiology.skinBloodFlush >= 0.5) tags.push('Live Blood Flush');
+
+    return {
+      kind: 'animal',
+      prompt,
+      name,
+      summary: `Built ${animalSpec.name} (${animalSpec.physiology.weightKg} kg · ${animalSpec.physiology.restingBpm}–${animalSpec.physiology.maxBpm} BPM · ${animalSpec.physiology.coatSummary}) + 3D internal organs`,
+      suggestedEmotion,
+      doc,
+      animal: animalSpec,
+      creature: {
+        entry: animalSpec.entry,
+        heightMeters: animalSpec.physiology.heightMeters,
+        eyeColor: animalSpec.physiology.eyeColor,
+      },
+      tags,
+    };
+  }
+
+  // 1. Check for Non-Human Argilla Creature / Hybrid next
   const creatureMatch = resolveCreatureFromPrompt(prompt);
   if (creatureMatch) {
     const { entry, lineageLabel } = creatureMatch;
@@ -378,25 +443,45 @@ export function buildCharacterFromPrompt(rawPrompt: string, baseDoc?: PlajahChar
   else if (/\b(tall|statuesque|long[- ]?legged)\b/i.test(prompt)) { height = 0.78; tags.push('Tall'); }
   s.height = height;
 
-  // Mass, muscle & anatomical sculpts
+  // Mass, muscle & anatomical sculpts + fine biological anatomical morphs (bust, glutes, hip flare, pecs, visceral fat, limb build)
+  const anat: Partial<AnatomicalShapeControls> = {};
   let mass = 0.44;
   let muscle = sex < 0.4 ? 0.42 : 0.52;
   if (/\b(bodybuilder|jacked|ripped|shredded|massive muscle)\b/i.test(prompt)) {
-    mass = 0.64; muscle = 0.92; sc.shoulders = 0.55; sc.chest = 0.45; sc.upperArms = 0.58; sc.thighs = 0.42; tags.push('Bodybuilder');
+    mass = 0.64; muscle = 0.92; sc.shoulders = 0.55; sc.chest = 0.45; sc.upperArms = 0.58; sc.thighs = 0.42;
+    anat.pecMass = 0.85; anat.deltoidCap = 0.85; anat.limbBuild = 0.68; anat.visceralFat = -0.38;
+    tags.push('Bodybuilder');
   } else if (/\b(athletic|muscular|toned|fit|strong|fighter|warrior|runner|sprinter)\b/i.test(prompt)) {
-    mass = 0.44; muscle = 0.74; sc.shoulders = 0.25; sc.upperArms = 0.24; sc.thighs = 0.22; sc.waist = -0.18; tags.push('Athletic');
-  } else if (/\b(slender|slim|lean|skinny|lithe|thin|wiry)\b/i.test(prompt)) {
-    mass = 0.22; muscle = 0.36; sc.waist = -0.25; tags.push('Slender');
+    mass = 0.44; muscle = 0.74; sc.shoulders = 0.25; sc.upperArms = 0.24; sc.thighs = 0.22; sc.waist = -0.18;
+    anat.deltoidCap = 0.48; anat.gluteLift = 0.45; anat.visceralFat = -0.35;
+    if (sex > 0.5) anat.pecMass = 0.48;
+    tags.push('Athletic');
+  } else if (/\b(slender|slim|lean|skinny|lithe|thin|wiry|stringy|ectomorph)\b/i.test(prompt)) {
+    mass = 0.20; muscle = 0.38; sc.waist = -0.28; sc.upperArms = -0.30; sc.thighs = -0.26;
+    anat.limbBuild = -0.68; anat.visceralFat = -0.45;
+    tags.push('Stringy / Lean');
   } else if (/\b(hourglass|curvy|voluptuous)\b/i.test(prompt)) {
-    mass = 0.56; muscle = 0.42; sc.hips = 0.48; sc.glutes = 0.42; sc.bust = 0.36; sc.waist = -0.32; tags.push('Hourglass');
+    mass = 0.56; muscle = 0.42; sc.hips = 0.48; sc.glutes = 0.48; sc.chest = 0.36; sc.waist = -0.32;
+    anat.bustSize = 0.58; anat.bustShape = 0.12; anat.gluteProjection = 0.58; anat.gluteLift = 0.28; anat.hipFlare = 0.55;
+    tags.push('Hourglass');
   } else if (/\b(pear[- ]?shaped|wide hips)\b/i.test(prompt)) {
-    mass = 0.58; sc.hips = 0.56; sc.thighs = 0.44; sc.shoulders = -0.16; sc.waist = -0.18; tags.push('Pear');
-  } else if (/\b(plus[- ]?size|chubby|heavy|plush|full[- ]?figured|heavyweight)\b/i.test(prompt)) {
-    mass = 0.80; muscle = 0.34; sc.hips = 0.45; sc.belly = 0.38; sc.thighs = 0.42; sc.upperArms = 0.30; tags.push('Full-Figured');
+    mass = 0.58; sc.hips = 0.58; sc.glutes = 0.60; sc.thighs = 0.44; sc.shoulders = -0.18; sc.waist = -0.18;
+    anat.bustSize = -0.16; anat.gluteProjection = 0.70; anat.gluteLift = -0.20; anat.hipFlare = 0.76;
+    tags.push('Pear');
+  } else if (/\b(plus[- ]?size|chubby|heavy|plush|full[- ]?figured|heavyweight|endomorph|fat)\b/i.test(prompt)) {
+    mass = 0.82; muscle = 0.32; sc.hips = 0.48; sc.belly = 0.55; sc.thighs = 0.44; sc.upperArms = 0.32;
+    anat.visceralFat = 0.72; anat.limbBuild = 0.42;
+    if (sex < 0.45) { anat.bustSize = 0.72; anat.bustShape = -0.25; anat.gluteProjection = 0.72; anat.hipFlare = 0.62; }
+    tags.push('Full-Figured');
   } else if (/\b(stocky|broad|sturdy|burly|brawny)\b/i.test(prompt)) {
-    mass = 0.68; muscle = 0.70; sc.shoulders = 0.45; sc.chest = 0.35; sc.neckWidth = 0.28; sc.upperArms = 0.35; tags.push('Stocky');
+    mass = 0.68; muscle = 0.70; sc.shoulders = 0.45; sc.chest = 0.35; sc.neckWidth = 0.28; sc.upperArms = 0.35;
+    anat.pecMass = 0.52; anat.deltoidCap = 0.48; anat.limbBuild = 0.55;
+    tags.push('Stocky');
   }
-  if (/\b(broad shoulders|wide shoulders)\b/i.test(prompt)) sc.shoulders = Math.max(sc.shoulders ?? 0, 0.45);
+  if (/\b(hourglass)\b/i.test(prompt)) { anat.hipFlare = Math.max(anat.hipFlare ?? 0, 0.46); anat.gluteProjection = Math.max(anat.gluteProjection ?? 0, 0.48); anat.bustSize = Math.max(anat.bustSize ?? 0, 0.42); }
+  if (/\b(busty|full bust|large bust)\b/i.test(prompt)) { anat.bustSize = 0.78; }
+  if (/\b(heavy pecs|broad chest|big pecs)\b/i.test(prompt)) { anat.pecMass = 0.68; }
+  if (/\b(broad shoulders|wide shoulders)\b/i.test(prompt)) { sc.shoulders = Math.max(sc.shoulders ?? 0, 0.45); anat.deltoidCap = Math.max(anat.deltoidCap ?? 0, 0.45); }
   if (/\b(narrow waist|tiny waist)\b/i.test(prompt)) sc.waist = Math.min(sc.waist ?? 0, -0.38);
   s.mass = r2(mass);
   s.muscle = r2(muscle);
@@ -617,6 +702,7 @@ export function buildCharacterFromPrompt(rawPrompt: string, baseDoc?: PlajahChar
     summary: `Built Human "${name}" (${tags.slice(0, 5).join(' · ')}) in < 5 ms`,
     suggestedEmotion,
     doc,
+    ...(Object.keys(anat).length ? { anatomicalShapes: anat } : {}),
     tags,
   };
 }

@@ -80,11 +80,11 @@ export const SCULPT: SculptChannel[] = [
 
 export const SCULPT_BY_ID = new Map(SCULPT.map((c) => [c.id, c]));
 
-/** Blend-shape weights for sculpt values (−1…1). */
+/** Blend-shape weights for sculpt values (−2…2; UI face sliders run −1.6…1.6 for crisp real-time sculpting). */
 export function sculptWeights(values: Record<string, number> | undefined): Record<string, number> {
   const out: Record<string, number> = {};
   for (const c of SCULPT) {
-    const v = Math.max(-1, Math.min(1, values?.[c.id] ?? 0));
+    const v = Math.max(-2, Math.min(2, values?.[c.id] ?? 0));
     out[`sculpt_${c.id}_min`] = v < 0 ? -v : 0;
     out[`sculpt_${c.id}_max`] = v > 0 ? v : 0;
   }

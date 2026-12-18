@@ -95,7 +95,7 @@ export function normaliseAvatar(raw: unknown): AvatarConfig {
 export function normaliseSculpt(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   if (!raw || typeof raw !== 'object') return out;
-  for (const c of SCULPT) { const v = Number((raw as Record<string, unknown>)[c.id]); if (Number.isFinite(v) && v !== 0) out[c.id] = Math.max(-1, Math.min(1, v)); }
+  for (const c of SCULPT) { const v = Number((raw as Record<string, unknown>)[c.id]); if (Number.isFinite(v) && v !== 0) out[c.id] = Math.max(-2, Math.min(2, v)); }
   return out;
 }
 

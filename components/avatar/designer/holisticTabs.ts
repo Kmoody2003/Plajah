@@ -89,6 +89,8 @@ import {
   type PromptCharacterResult,
 } from '../../../services/characterRigger/promptToCharacter';
 import type { MuscleFlexTelemetry } from '../../../playkit/avatar/poseMuscleFlex';
+import type { AnimalBaseSpec } from '../../../playkit/character/animalLibrary';
+import type { AnatomicalShapeControls } from '../../../playkit/character/humanPhysiology';
 import type { CreatureBuildStats } from './creaturePreview';
 
 export interface LocalEngineProbe {
@@ -138,14 +140,31 @@ export interface HolisticTabsHost {
   loadSplatPly(file: Blob): Promise<number>;
   /** Build and stage a live rigged Argilla Creature / Hybrid inside the viewport. */
   showPromptCreature?(res: PromptCharacterResult): CreatureBuildStats | null;
-  /** Exit Argilla Creature preview and restore the live Human bodyContract rig. */
+  /** Build and stage any Domestic or Farm Animal Base Model inside the viewport. */
+  showAnimal?(spec: AnimalBaseSpec): CreatureBuildStats | null;
+  /** Apply fine anatomical body morphs synthesized from a human prompt. */
+  applyAnatomicalShapes?(shapes: Partial<AnatomicalShapeControls>): void;
+  /** Exit Argilla Creature/Animal preview and restore the live Human bodyContract rig. */
   exitPromptCreature?(): void;
   isCreatureActive?(): boolean;
+  /** Toggle translucent X-Ray Anatomy Cutaway (0..0.85) to reveal 3D beating internal organs. */
+  setXRayCutaway?(amount: number): void;
+  getXRayCutaway?(): number;
   /** Project multi-view turnaround artwork textures onto currently worn garments. */
   projectGarmentTextures?(panels: SheetPanel[], opts?: { skinHex?: string }): { applied: number; summary: string };
   clearGarmentTextures?(): void;
-  /** Live physiology + muscle telemetry snapshot for Rig/Skin UI readouts. */
-  getPhysiologyTelemetry?(): { bpm: number; effectiveExertion: number; muscles: MuscleFlexTelemetry | null };
+  /** Live physiology + muscle + internal organ telemetry snapshot for Rig/Skin UI readouts. */
+  getPhysiologyTelemetry?(): {
+    bpm: number;
+    effectiveExertion: number;
+    cardiacOutputLpm?: number;
+    breathRateBpm?: number;
+    coreTempC?: number;
+    organCount?: number;
+    activeAnimalName?: string | null;
+    isRuminant?: boolean;
+    muscles: MuscleFlexTelemetry | null;
+  };
   toast(msg: string): void;
   onChange(): void;
   triggerSpeakingPulse(seconds: number): void;
@@ -226,7 +245,7 @@ export class HolisticTabsController {
   lastCreatureStats: CreatureBuildStats | null = null;
   // Multi-view garment texture projection state
   garmentProjectionSummary = '';
-  // Live Pose-Space Muscle Flexing + Full-Body Blood-Flow / Exertion controls
+  // Live Pose-Space Muscle Flexing + Full-Body Blood-Flow / Exertion + X-Ray Internal Organs controls
   physAutoLocomotion = true;
   physManualFlex = 0;
   physMuscleStrength = 1.0;
@@ -235,6 +254,7 @@ export class HolisticTabsController {
   physSweat = 0;
   physVeins = 0.15;
   physSss = 1.0;
+  physXRay = 0;
   private chatDraft = '';
   private captureThumb: string | null = null;
 
@@ -371,7 +391,7 @@ export class HolisticTabsController {
         </div>
         <div class="ad-chips" style="margin-top:6px">
           ${PROMPT_CHARACTER_PRESETS.map((pr) =>
-            chip(`data-h-prompt-preset="${pr.id}"`, `${pr.kind === 'creature' ? '✦ ' : ''}${pr.label}`, this.promptText === pr.prompt),
+            chip(`data-h-prompt-preset="${pr.id}"`, `${pr.kind === 'animal' ? '🐾 ' : pr.kind === 'creature' ? '✦ ' : ''}${pr.label}`, this.promptText === pr.prompt),
           ).join('')}
         </div>
         <div class="ad-note" style="margin-top:8px">${esc(this.promptStatus)}</div>
@@ -424,7 +444,8 @@ export class HolisticTabsController {
           <li><b>3. Closed-Loop Gate (≥98%)</b> — Render matching Front/3⁄4/Side/Back views and score Silhouette IoU, Proportions, SSIM &amp; Lab Color ΔE</li>
         </ol>
         <div class="ad-chips" style="margin-top:10px">
-          <button class="ad-chip" data-h-run-extract aria-pressed="true" ${this.extracting ? 'disabled' : ''}>${this.extracting ? 'Extracting & Self-Checking…' : 'Run Fast Extraction (<6s)'}</button>
+          <button class="ad-chip" data-h-run-extract="production" title="Higher resolution sheets, 24 video samples, multi-view skin and a second fitting pass when needed" ${this.extracting ? "disabled" : ""}>Fit production rig</button>
+          <button class="ad-chip" data-h-run-extract="fast" ${this.extracting ? 'disabled' : ''}>${this.extracting ? 'Extracting & Self-Checking…' : 'Fast preview'}</button>
           <button class="ad-chip" data-h-proj-garments ${!this.lastPanels.length ? 'disabled' : ''}>Project Garment Textures</button>
           ${this.garmentProjectionSummary ? '<button class="ad-chip" data-h-proj-clear>Clear Projected Cloth</button>' : ''}
           <button class="ad-chip" data-h-verify-sheet ${this.verifying || !this.lastPanels.length ? 'disabled' : ''}>${this.verifying ? 'Auto-Inspecting & Fixing…' : 'Auto-Inspect & Fix (Recursive)'}</button>
@@ -516,8 +537,11 @@ export class HolisticTabsController {
       .map((dg) => `<div class="ad-note"><b>${dg.severity === 'blocker' ? 'Blocker' : 'Note'} (${esc(dg.area)}):</b> ${esc(dg.message)} <i>${esc(dg.remediation)}</i></div>`)
       .join('');
     return `
-      <div class="ad-eyebrow">Sheet &amp; Video Accuracy (${acc.overallPct.toFixed(1)}% / ${acc.targetPct}% · ${acc.passesGate ? 'PASS' : 'BELOW GATE'})</div>
+      <div class="ad-eyebrow">Reference match (${acc.overallPct.toFixed(1)}% / ${acc.targetPct}% · ${acc.passesGate ? 'PASS' : 'BELOW GATE'})</div>
       <div class="ad-card-stack">
+        <div class="ad-note">${acc.viewsVerified.length ? 'Rendered views: ' + esc(acc.viewsVerified.join(', ')) : 'Estimate only. No views verified.'}</div>
+        ${acc.faceIdentityPct == null ? '<div class="ad-note">Face identity unmeasured. Visual scores do not establish likeness.</div>' : ''}
+        ${(this.lastAccuracy?.perView ?? []).map(view => '<div class="ad-metric"><span>' + esc(view.role) + ' match</span><b>' + view.compositePct.toFixed(1) + '%</b></div>').join('')}
         <div class="ad-metric"><span>Silhouette IoU</span><b>${acc.silhouettePct.toFixed(1)}%</b></div>
         <div class="ad-metric"><span>Proportions (32-slice)</span><b>${acc.proportionPct.toFixed(1)}%</b></div>
         <div class="ad-metric"><span>Lab Color Match</span><b>${acc.colorPct.toFixed(1)}%</b></div>
@@ -732,19 +756,26 @@ export class HolisticTabsController {
     };
   }
 
-  /** Compact blood-flow, exertion, sweat, vascularity, SSS & muscle flex controls (shown in Skin + Rig tabs). */
+  /** Compact blood-flow, exertion, sweat, vascularity, SSS, muscle flex & 3D internal organ X-Ray controls (shown in Skin + Rig tabs). */
   physiologyQuickHtml(): string {
     const tel = this.host.getPhysiologyTelemetry?.();
     const bpm = Math.round(tel?.bpm ?? (62 + this.physExertion * 92));
+    const xray = this.host.getXRayCutaway?.() ?? this.physXRay;
     const m = tel?.muscles;
     const peakPct = m ? Math.round(Math.max(m.bicepsL, m.bicepsR, m.deltoids, m.chestCore, m.quadsL, m.calves) * 100) : Math.round(this.physManualFlex * 100);
+    const organMeta = tel?.organCount
+      ? `${tel.organCount} 3D organs (${tel.isRuminant ? 'Heart · Lungs · Rumen · Liver · Ribs' : 'Heart · Lungs · Diaphragm · Liver · GI · Ribs'})`
+      : 'Heart · Lungs · Diaphragm · Visceral Core';
     return `
-      <div class="ad-eyebrow">Living Blood Flow, Exertion &amp; Pose-Space Muscles</div>
+      <div class="ad-eyebrow">Living Physiology, 3D Internal Organs &amp; Pose-Space Muscles</div>
       <div class="ad-card-stack">
-        <div class="ad-metric"><span>Heart Rate / Perfusion</span><b>${bpm} BPM · ${Math.round((tel?.effectiveExertion ?? this.physExertion) * 100)}% exertion</b></div>
+        <div class="ad-metric"><span>Cardiovascular</span><b>${bpm} BPM${tel?.cardiacOutputLpm ? ` · ${tel.cardiacOutputLpm.toFixed(1)} L/min` : ''} · ${Math.round((tel?.effectiveExertion ?? this.physExertion) * 100)}% exertion</b></div>
+        <div class="ad-metric"><span>Respiration &amp; Core</span><b>${Math.round(tel?.breathRateBpm ?? 14)} br/min · ${(tel?.coreTempC ?? 36.8).toFixed(1)}°C${tel?.activeAnimalName ? ` (${esc(tel.activeAnimalName)})` : ''}</b></div>
+        <div class="ad-metric"><span>Internal Anatomy</span><b>${esc(organMeta)}</b></div>
         <div class="ad-metric"><span>Live Muscle Flex</span><b>${peakPct}% peak${m ? ` · Bi ${Math.round(Math.max(m.bicepsL, m.bicepsR) * 100)}% · Quad ${Math.round(Math.max(m.quadsL, m.quadsR) * 100)}%` : ''}</b></div>
       </div>
       <div class="ad-chips" style="margin-top:8px">
+        ${chip('data-h-xray-toggle="1"', xray > 0.05 ? 'X-Ray Internal Organs: ON' : 'Inspect 3D Organs (X-Ray)', xray > 0.05)}
         ${chip('data-h-phys-auto="1"', this.physAutoLocomotion ? 'Auto-Sync Walk/Run/Emotion: ON' : 'Auto-Sync: Manual', this.physAutoLocomotion)}
         <button class="ad-chip" data-h-phys-preset="rest">Resting</button>
         <button class="ad-chip" data-h-phys-preset="warmup">Warm-Up</button>
@@ -752,6 +783,7 @@ export class HolisticTabsController {
         <button class="ad-chip" data-h-phys-preset="rage">Adrenaline</button>
         <button class="ad-chip" data-h-phys-preset="pale">Pale Shock</button>
       </div>
+      ${sliderRow('Internal Organs X-Ray Cutaway', 'data-h-phys="xray"', 0, 0.85, 0.05, xray, xray <= 0.02 ? 'Opaque' : `${Math.round(xray * 100)}% Glass`)}
       ${sliderRow('Full-Body Exertion & Blood Flow', 'data-h-phys="exertion"', 0, 1, 0.02, this.physExertion, `${Math.round(this.physExertion * 100)}%`)}
       ${sliderRow('Facial Blush / Flush', 'data-h-phys="flush"', -1, 1, 0.04, this.physFlush, `${this.physFlush >= 0 ? '+' : ''}${Math.round(this.physFlush * 100)}%`)}
       ${sliderRow('Sweat & Athletic Sheen', 'data-h-phys="sweat"', 0, 1, 0.02, this.physSweat, `${Math.round(this.physSweat * 100)}%`)}
@@ -901,6 +933,15 @@ export class HolisticTabsController {
       this.host.onChange();
       return true;
     }
+    if (ds.hXrayToggle !== undefined) {
+      const cur = this.host.getXRayCutaway?.() ?? this.physXRay;
+      const next = cur > 0.05 ? 0 : 0.72;
+      this.physXRay = next;
+      this.host.setXRayCutaway?.(next);
+      this.host.toast(next > 0 ? 'X-Ray Anatomy Cutaway ON — live beating heart, lungs & internal organs visible.' : 'Restored opaque skin & wardrobe.');
+      this.host.onChange();
+      return true;
+    }
     if (ds.hPhysAuto !== undefined) {
       this.physAutoLocomotion = !this.physAutoLocomotion;
       this.host.onChange();
@@ -934,6 +975,7 @@ export class HolisticTabsController {
       return true;
     }
     if (ds.hRunExtract !== undefined) {
+      const production = ds.hRunExtract === "production";
       if (this.extracting) return true;
       const plan = this.plan();
       const hasAnyInput = Boolean(
@@ -956,7 +998,7 @@ export class HolisticTabsController {
         this.capturePhotoFile?.name,
         this.captureVideoFile?.name,
       ].filter(Boolean).join(' + ');
-      this.captureStatus = `Running fast multi-view extraction on ${srcNames}…`;
+      this.captureStatus = `Running ${production ? "production" : "fast"} multi-view extraction on ${srcNames}…`;
       this.host.onChange();
       void extractHolisticCharacterFromPhoto(
         {
@@ -967,7 +1009,7 @@ export class HolisticTabsController {
           videoBlob: this.captureVideoFile ?? undefined,
         },
         d,
-        { targetAccuracyPct: ACCURACY_TARGET_PCT },
+        { targetAccuracyPct: ACCURACY_TARGET_PCT, production },
       ).then(async (res) => {
         this.lastPanels = res.panels;
         this.lastMeasurement = res.analysis.measurement;
@@ -1008,7 +1050,7 @@ export class HolisticTabsController {
               projectTexture: true,
               skinHex: res.analysis.skinHex,
               hairHex: res.analysis.hairHex,
-              fast: true,
+              fast: !production,
             },
           ).catch(() => ({ projected: false, report: undefined }));
           projectedHeadOk = fitRes.projected;
@@ -1046,7 +1088,10 @@ export class HolisticTabsController {
         // repair remains 1 click away via "Auto-Inspect & Fix (Recursive)"!
         let verified: CharacterAccuracyReport | null = null;
         if (this.host.captureRenderedViews) {
-          const fastRoles = (['front', 'profile'] as SheetViewRole[]).filter((r) => res.panels.some((p) => p.role === r));
+          const roles: SheetViewRole[] = production
+            ? ['front', 'threeQuarter', 'profile', 'back', 'headFront', 'headThreeQuarter', 'headProfile']
+            : ['front', 'profile', 'headFront', 'headProfile'];
+          const fastRoles = roles.filter((r) => res.panels.some((p) => p.role === r));
           const renderedViews = await this.host.captureRenderedViews(fastRoles.length ? fastRoles : ['front']);
           verified = evaluateCharacterAccuracy({
             doc: res.doc,
@@ -1080,12 +1125,14 @@ export class HolisticTabsController {
         void this.host.saveDraft?.().catch(() => {});
         const totalSec = ((performance.now() - tExtractStart) / 1000).toFixed(2);
         this.extracting = false;
-        const accPct = this.lastAccuracy?.overallPct ?? res.accuracy.overallPct;
+        const score = verified?.viewsVerified.length
+          ? `Rendered match ${verified.overallPct.toFixed(1)}% (${verified.viewsVerified.join(', ')}) · 98% gate ${verified.passesGate ? 'passed' : 'pending'}`
+          : 'No matching render verified';
         const agNote = this.lastAgenticReport ? ` · ${this.lastAgenticReport.summary}` : '';
         const gNote = this.garmentProjectionSummary ? ` · ${this.garmentProjectionSummary}` : '';
         this.captureStatus = projectedHeadOk
-          ? `Done in ${totalSec}s · ${res.summary}${headFitSummary}${gNote} · Live face projected · Verified ${accPct.toFixed(1)}% vs 98% gate${agNote}`
-          : `Done in ${totalSec}s · ${res.summary}${headFitSummary}${gNote} · Live verified ${accPct.toFixed(1)}% vs 98% gate${agNote}`;
+          ? `Done in ${totalSec}s · ${res.summary}${headFitSummary}${gNote} · Live face projected · ${score}${agNote}`
+          : `Done in ${totalSec}s · ${res.summary}${headFitSummary}${gNote} · ${score}${agNote}`;
         this.host.toast(this.captureStatus);
         this.host.onChange();
       }).catch((err) => {
@@ -1465,9 +1512,13 @@ export class HolisticTabsController {
       else if (k === 'sss') this.physSss = v;
       else if (k === 'manualFlex') this.physManualFlex = v;
       else if (k === 'muscleStrength') this.physMuscleStrength = v;
+      else if (k === 'xray') {
+        this.physXRay = v;
+        this.host.setXRayCutaway?.(v);
+      }
       el.style.setProperty('--fill', `${((v - parseFloat(el.min)) / Math.max(1e-6, parseFloat(el.max) - parseFloat(el.min))) * 100}%`);
       const out = el.parentElement?.querySelector('output');
-      if (out) out.textContent = k === 'flush' ? `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%` : `${Math.round(v * 100)}%`;
+      if (out) out.textContent = k === 'xray' ? (v <= 0.02 ? 'Opaque' : `${Math.round(v * 100)}% Glass`) : k === 'flush' ? `${v >= 0 ? '+' : ''}${Math.round(v * 100)}%` : `${Math.round(v * 100)}%`;
       return true;
     }
     if (ds.hEmSec !== undefined && el instanceof HTMLSelectElement) {
@@ -1594,7 +1645,13 @@ export class HolisticTabsController {
     this.primaryEmotion = res.suggestedEmotion;
     this.activeTimelineId = '';
     this.emotionEngineActive = true;
-    if (res.kind === 'creature') {
+    if (res.kind === 'animal' && res.animal) {
+      const stats = this.host.showAnimal?.(res.animal) ?? null;
+      this.lastCreatureStats = stats;
+      this.promptStatus = stats
+        ? `${res.summary} · Built ${stats.triangles.toLocaleString()} tris, ${stats.bones} bones, ${stats.muscles} muscles, ${stats.furShells} fur shells in ${stats.buildMs} ms.`
+        : res.summary;
+    } else if (res.kind === 'creature') {
       const stats = this.host.showPromptCreature?.(res) ?? null;
       this.lastCreatureStats = stats;
       this.promptStatus = stats
@@ -1606,6 +1663,7 @@ export class HolisticTabsController {
       this.host.clearGarmentTextures?.();
       this.garmentProjectionSummary = '';
       this.host.applyExtractedDoc(res.doc);
+      if (res.anatomicalShapes) this.host.applyAnatomicalShapes?.(res.anatomicalShapes);
       this.promptStatus = res.summary;
     }
     this.host.toast(this.promptStatus);
