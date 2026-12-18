@@ -50,9 +50,9 @@ const tubeMaterial = (color: string) => {
  */
 export function argillaHandles(style: HairStyle): 'locs' | 'braids' | 'cards' | null {
   if (style.id === 'bald') return null;
-  if (style.strands?.kind === 'loc') return 'locs';
-  if (style.strands?.kind === 'braid' || style.id === 'cornrows' || style.id === 'braidedUpdo') return 'braids';
-  // All short/fade/textured/quiff/curly/afro/bun/ponytail/pixie/bob/lob/halfUpWaves/long styles use AAA cards!
+  // Universal AAA standard: EVERY non-bald hairstyle (including locs, box braids, cornrows, braided updo,
+  // afro, high-top fade, pompadour, mohawk, space buns, twin braids, hanging waves) runs natively through
+  // Plajah's curved-card Marschner Grooming Engine (`hairEngine.ts`) conformed to the real skull hairline!
   return 'cards';
 }
 

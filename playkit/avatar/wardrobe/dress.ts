@@ -443,7 +443,7 @@ export class AvatarDresser {
         for (const m of argilla.meshes) hair.add(m);                       // braids, locs, ponytails and long hair hang below hats
         // Hanging locks, ponytails, locs and braids rig onto smooth 20-chain dual-blended spring chains
         // (keep scalp tint & hair-tie rigidly locked to `head`!)
-        const hanging = argilla.meshes.filter((m) => m.name !== 'hair:scalp_tint' && m.name !== 'hair:tie' && (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh[];
+        const hanging = argilla.meshes.filter((m) => m.name !== 'hair:scalp_tint' && !m.name.startsWith('hair:tie') && (m as THREE.SkinnedMesh).isSkinnedMesh) as THREE.SkinnedMesh[];
         const rigOpts = style.ponytail
           ? {
               attachY: style.ponytail.at === 'crown' ? map.head.crown - 0.015 : map.head.eyeL.y - 0.025,

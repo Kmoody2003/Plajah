@@ -162,5 +162,11 @@ button { font: inherit; color: inherit; }
 .ad-sheet-modal-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .ad-hsp-preview { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ad-text); }
 .ad-hsp-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ad-dim); cursor: pointer; }
+.ad-hsp-select {
+  height: 32px; max-width: 162px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--ad-line); background: rgba(16, 18, 28, 0.92);
+  color: var(--ad-text); font: 600 12px Outfit, system-ui, sans-serif; cursor: pointer; outline: none;
+}
+.ad-hsp-select:focus { border-color: var(--pj-cyan, #00daf3); }
 .ad-sheet-modal-foot .ad-btn--brand { flex: 0 0 auto; height: 38px; padding: 0 18px; font-size: 13px; }
 .ad-sheet-modal-foot .ad-btn--brand:disabled { opacity: 0.45; cursor: not-allowed; }

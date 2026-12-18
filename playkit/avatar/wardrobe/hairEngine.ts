@@ -774,8 +774,10 @@ export interface GroomedHairTierGuides {
  */
 export function resolveGroomMode(
   style: HairStyle,
-): 'hanging' | 'short' | 'curly' | 'bun' | 'ponytail' | 'twinBun' | 'twinPony' | 'braidCards' | 'mohawk' | 'mullet' {
-  if (style.braidStyle) return 'braidCards';
+): 'hanging' | 'short' | 'curly' | 'bun' | 'ponytail' | 'twinBun' | 'twinPony' | 'braidCards' | 'locsCards' | 'cornrowsCards' | 'mohawk' | 'mullet' {
+  if (style.strands?.kind === 'loc') return 'locsCards';
+  if (style.id === 'cornrows') return 'cornrowsCards';
+  if (style.braidStyle || style.strands?.kind === 'braid') return 'braidCards';
   if (style.crest === 'mohawk') return 'mohawk';
   if (style.crest === 'mullet') return 'mullet';
   if (style.ponytail?.twin) return 'twinPony';
@@ -843,131 +845,237 @@ export function generateAaaHairGuides(
 
   const groomMode = resolveGroomMode(style);
 
-  // ── UNIVERSAL MODE A: Short / Fade / Textured / Quiff / Pompadour / Slickback / Undercut / Pixie ───────
+  // ── UNIVERSAL MODE A: Short / Fade / Textured / Quiff / Pompadour / Slickback / Undercut / High-Top / Pixie ─
   if (groomMode === 'short') {
     const sh = style.shell ?? { top: 0.014, fade: 0.5 };
     const crownMul = clamp(prof.crownLiftM / Math.max(0.008, fallback.crownLiftM), 0.55, 1.85);
-    const topThick = clamp((sh.top ?? 0.014) * crownMul, 0.003, 0.078);
+    const topThick = clamp((sh.top ?? 0.014) * crownMul, 0.003, 0.074);
     const fadeAmt = clamp(sh.fade ?? 0.5, 0, 1);
-    const volAmt = clamp(sh.volume ?? 0.25, 0, 1.6);
     const isPompadour = style.crest === 'pompadour';
+    const isHighFade = style.id === 'highfade';
     const isSlickBack = style.crest === 'slickback';
     const isUndercut = style.crest === 'undercut';
-    const isQuiff = style.id === 'quiff' || style.id === 'highfade' || isPompadour;
+    const isQuiff = style.id === 'quiff';
     const isSpiky = style.id === 'spiky' || style.id === 'textured';
     const isPixie = style.id === 'pixie';
     const isSidePart = style.id === 'sidepart' || style.id === 'ivy' || isUndercut;
-    const partX = clamp(prof.partPosition * 0.65, -0.55, 0.55);
+    const partX = clamp(prof.partPosition * 0.60, -0.50, 0.50);
 
     if (!paintedScalp) {
-      // 115 sculpted layered micro-cards radiating organically from the crown whorl with natural fade taper
-      const lockCount = topThick < 0.006 ? 78 : (isPixie || isPompadour || isSlickBack) ? 132 : 114;
+      if (isHighFade) {
+        // Crisp geometric High-Top Fade: tight tapered faded sides + dense coiled flat-top cylinder crown!
+        const flatTopY = H.crown + clamp(topThick * 0.85, 0.032, 0.068);
+        const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+        for (let k = 0; k < 185; k++) {
+          const f = (k + 0.5) / 185;
+          const az0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
+          const absAz = Math.abs(az0);
+          const eMin = hairlineElAt(absAz);
+          const el0 = eMin + (1.50 - eMin) * (1 - Math.sqrt(f));
+          const inFlatTop = el0 >= 0.30;
+          const baseHit = onSkull(az0, el0, 0.00025);
+          const points: V3[] = [], facing: V3[] = [];
+          if (!inFlatTop) {
+            // Clean tapered fade close to temples/nape
+            const fadeH = smoothstep(eMin, 0.30, el0);
+            const lift = 0.0012 + fadeH * 0.0045;
+            for (let i = 0; i <= 4; i++) {
+              const t = i / 4;
+              const hit = onSkull(az0, el0 + 0.08 * t, i === 0 ? 0.0002 : lift * (0.4 + 0.6 * t));
+              points.push(hit.p); facing.push(hit.n);
+            }
+            coreGuides.push({ points, facing, width: 0.014, arch: 0.14, column: k % 2, toneJitter: 0.84 + rand() * 0.18, rootAo: 0.65, tipTaper: 0.35 });
+          } else {
+            // Vertical dense coily stalks clipped squarely at `flatTopY` so the high-top reads as a crisp flat-top!
+            const rise = Math.max(0.012, flatTopY - baseHit.p[1]);
+            const coilR = 0.0065 + rand() * 0.0045;
+            const phase = rand() * Math.PI * 2;
+            for (let i = 0; i <= 7; i++) {
+              const t = i / 7;
+              const ang = phase + t * Math.PI * 3.0;
+              const sideX = Math.cos(ang) * coilR * Math.sin(t * Math.PI * 0.85 + 0.15);
+              const sideZ = Math.sin(ang) * coilR * Math.sin(t * Math.PI * 0.85 + 0.15);
+              const px = baseHit.p[0] + baseHit.n[0] * 0.006 * (1 - t) + sideX;
+              const py = Math.min(flatTopY, baseHit.p[1] + rise * t);
+              const pz = baseHit.p[2] + baseHit.n[2] * 0.006 * (1 - t) + sideZ;
+              points.push([px, py, pz]);
+              facing.push(norm3([baseHit.n[0] + Math.cos(ang) * 0.4, 0.55, baseHit.n[2] + Math.sin(ang) * 0.4]));
+            }
+            (k % 6 === 0 ? softGuides : coreGuides).push({ points, facing, width: 0.020 + rand() * 0.006, arch: 0.28, column: k % 6 === 0 ? 5 : (k % 2 === 0 ? 0 : 2 + (k % 3)), toneJitter: 0.82 + rand() * 0.28, rootAo: 0.44, tipTaper: 0.36 });
+          }
+        }
+        return { coreGuides, softGuides, palette };
+      }
+
+      if (isPompadour || isQuiff) {
+        // Sculpted rolled Pompadour / Quiff: sleek tight sides + full curved wave rolling smoothly BACK from the forehead hairline!
+        const rollH = clamp(topThick * (isPompadour ? 0.92 : 0.72), 0.020, 0.056);
+        // 1. Sleek tapered combed sides & nape
+        for (const sideSign of [-1, 1] as const) {
+          for (let k = 0; k < 28; k++) {
+            const frac = (k + 0.5) / 28;
+            const a0 = sideSign * (0.78 + frac * (Math.PI - 0.84));
+            const e0 = hairlineElAt(Math.abs(a0)) + 0.02;
+            const eTop = 0.52 + (1 - frac) * 0.24;
+            const points: V3[] = [], facing: V3[] = [];
+            for (let i = 0; i <= 7; i++) {
+              const t = i / 7;
+              const s = t * t * (3 - 2 * t);
+              const a = a0 + sideSign * 0.36 * s * (1 - frac * 0.6);
+              const e = e0 + (eTop - e0) * (isPompadour ? 0.42 : 0.32) * s;
+              const lift = i === 0 ? 0.00025 : (0.0028 + 0.0065 * smoothstep(0.15, 1.0, t) * (1 - fadeAmt * 0.45));
+              const hit = onSkull(a, clamp(e, -0.82, 1.38), lift);
+              points.push(hit.p); facing.push(hit.n);
+            }
+            coreGuides.push({ points, facing, width: 0.020 + rand() * 0.004, arch: 0.14, column: 2 + (k % 3), toneJitter: 0.86 + rand() * 0.20, rootAo: 0.68, tipTaper: 0.30 });
+          }
+        }
+        // 2. Sculpted front-to-back pompadour wave starting RIGHT at the exact forehead hairline (`el = hairlineElAt`)
+        //    arching up gracefully over the brow and rolling smoothly back into the upper occiput!
+        const crestLocks = 56;
+        for (let k = 0; k < crestLocks; k++) {
+          const frac = (k + 0.5) / crestLocks;
+          const u = frac * 2 - 1; // -1..+1 across front pompadour width
+          const absU = Math.abs(u);
+          const a0 = u * 0.86 + (rand() - 0.5) * 0.025;
+          const e0 = hairlineElAt(Math.abs(a0)) + (rand() - 0.5) * 0.015;
+          const dStart = norm3([Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)]);
+          const aBack = (u >= 0 ? 1 : -1) * (Math.PI - 0.18 - absU * 0.55);
+          const eBack = 0.22 - absU * 0.16;
+          const dEnd = norm3([Math.sin(aBack) * Math.cos(eBack), Math.sin(eBack), Math.cos(aBack) * Math.cos(eBack)]);
+          const dMid = norm3([Math.sin(a0 * 0.65) * 0.38, 0.94, 0.18]);
+          const archScale = (1 - 0.42 * absU * absU) * (0.90 + 0.18 * rand());
+          const points: V3[] = [], facing: V3[] = [];
+          for (let i = 0; i <= 12; i++) {
+            const t = i / 12;
+            const s = t * t * (3 - 2 * t);
+            const dir = norm3([
+              (1 - s) * (1 - s) * dStart[0] + 2 * (1 - s) * s * dMid[0] + s * s * dEnd[0],
+              (1 - s) * (1 - s) * dStart[1] + 2 * (1 - s) * s * dMid[1] + s * s * dEnd[1],
+              (1 - s) * (1 - s) * dStart[2] + 2 * (1 - s) * s * dMid[2] + s * s * dEnd[2],
+            ]);
+            // Front roll rises gently out of the forehead (`t=0.05..0.38`), peaks cleanly over front crown, then tapers smoothly into back!
+            const rollCurve = Math.sin(Math.pow(t, 0.72) * Math.PI) * rollH * archScale;
+            const lift = i === 0 ? 0.00025 : (0.0045 + rollCurve);
+            const hit = onSkullDir(dir, lift);
+            // Subtle forward pompadour overhang right at front roll peak (`t ~ 0.22`)
+            const browOverhang = isPompadour ? Math.sin(clamp(t / 0.45, 0, 1) * Math.PI) * 0.010 * (1 - absU * 0.7) : 0;
+            points.push([hit.p[0], hit.p[1], hit.p[2] + browOverhang]);
+            facing.push(hit.n);
+          }
+          coreGuides.push({ points, facing, width: 0.024 + rand() * 0.005, arch: 0.18, column: k % 3 === 0 ? 0 : (2 + (k % 3)), toneJitter: 0.86 + rand() * 0.22, rootAo: 0.58, tipTaper: 0.26 });
+        }
+        // Feathered forehead baby-hair transition
+        for (let k = 0; k < 18; k++) {
+          const u = ((k + 0.5) / 18) * 2 - 1;
+          const a0 = u * 1.04;
+          const e0 = hairlineElAt(Math.abs(a0));
+          const points: V3[] = [], facing: V3[] = [];
+          for (let i = 0; i <= 4; i++) {
+            const t = i / 4;
+            const hit = onSkull(a0 * (1 - 0.06 * t), e0 + 0.18 * t, i === 0 ? 0.00025 : 0.0014 + t * 0.006);
+            points.push(hit.p); facing.push(hit.n);
+          }
+          softGuides.push({ points, facing, width: 0.013 + rand() * 0.004, arch: 0.05, column: 7, toneJitter: 0.88 + rand() * 0.14, rootAo: 0.68, tipTaper: 0.24 });
+        }
+        return { coreGuides, softGuides, palette };
+      }
+
+      // All other short/fade/slickback/undercut/textured/spiky/sidepart/crew/buzz/pixie styles — aligned to EXACT hairlineElAt!
+      const lockCount = topThick < 0.006 ? 110 : (isPixie || isSlickBack || isUndercut) ? 156 : 142;
       const goldenAngle = Math.PI * (3 - Math.sqrt(5));
       for (let k = 0; k < lockCount; k++) {
         const f = (k + 0.5) / lockCount;
-        // Distribute across scalp dome from crown down to upper nape & above-ear temples
-        const el0 = 1.48 - f * (isPixie ? 1.88 : 1.72) + (rand() - 0.5) * 0.08;
         const az0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
         const absAz = Math.abs(az0);
-        // Keep forehead & face completely clear
-        if (absAz < 0.72 && el0 < 0.50) continue;
-        if (absAz < 1.38 && el0 < -0.24) continue;
-        // Undercut shaves lower temple/nape tight while leaving rich sculpted top volume
-        const heightNorm = smoothstep(-0.35, 0.85, el0);
-        const undercutScale = isUndercut && el0 < 0.36 ? 0.14 : 1.0;
+        const eMin = hairlineElAt(absAz);
+        // Distribute uniformly from exact forehead/temple/nape hairline up to crown apex (ZERO bald upper forehead!)
+        const el0 = eMin + (1.50 - eMin) * (1 - Math.pow(f, 0.88)) + (rand() - 0.5) * 0.05;
+        if (el0 < eMin - 0.02) continue;
+        const heightNorm = smoothstep(eMin, 0.95, el0);
+        const undercutScale = isUndercut && el0 < 0.34 ? 0.14 : 1.0;
         const fadeScale = (1 - fadeAmt * (1 - heightNorm) * 0.78) * undercutScale;
         const lockLift = Math.max(0.0018, topThick * fadeScale * (0.72 + 0.45 * heightNorm));
-        const arcAngle = (isSlickBack ? 0.54 : isPixie ? 0.48 : isQuiff ? 0.44 : 0.28) * (0.45 + 0.55 * fadeScale);
+        const arcAngle = (isSlickBack ? 0.58 : isPixie ? 0.50 : 0.32) * (0.45 + 0.55 * fadeScale);
 
-        // Comb flow: pompadour/slickback sweep cleanly straight back; quiff lifts & rolls; side-part sweeps across
         let dAz = 0;
-        let dEl = -arcAngle * (0.55 + 0.45 * (1 - heightNorm));
+        let dEl = -arcAngle * (0.50 + 0.50 * (1 - heightNorm));
         if (isSlickBack) {
-          dAz = absAz < 0.25 ? 0 : (az0 >= 0 ? 1 : -1) * Math.min(0.45, (Math.PI - absAz) * 0.28);
-          dEl = el0 > 0.2 ? (absAz < 1.2 ? 0.22 : -0.18) : -0.24;
-        } else if (isPompadour && absAz < 1.10 && el0 > 0.30) {
-          dEl = 0.32 * (1 - el0 * 0.30);
-          dAz = (az0 >= 0 ? 1 : -1) * 0.08;
-        } else if (isQuiff && absAz < 1.05 && el0 > 0.38) {
-          dEl = 0.26 * (1 - el0 * 0.35);
-          dAz = (az0 >= 0 ? 1 : -1) * 0.14;
-        } else if (isSidePart && el0 > 0.20) {
+          dAz = absAz < 0.25 ? 0 : (az0 >= 0 ? 1 : -1) * Math.min(0.45, (Math.PI - absAz) * 0.30);
+          dEl = el0 > 0.18 ? (absAz < 1.25 ? 0.26 : -0.16) : -0.22;
+        } else if (isSidePart && el0 > 0.16) {
           const sideSign = az0 >= partX ? 1 : -1;
-          dAz = sideSign * (isUndercut ? 0.46 : 0.34);
-          dEl = -0.16;
-        } else if (absAz > 0.70 && absAz < 1.85) {
-          // Temple locks sweep cleanly back over ear
+          dAz = sideSign * (isUndercut ? 0.48 : 0.36);
+          dEl = -0.14;
+        } else if (absAz > 0.65 && absAz < 1.85) {
           dAz = (az0 >= 0 ? 1 : -1) * 0.26;
           dEl = isPixie ? -0.24 : -0.10;
         }
 
-        const segs = isSlickBack || isPompadour ? 8 : 6;
+        const segs = isSlickBack ? 8 : 6;
         const points: V3[] = [], facing: V3[] = [];
         for (let i = 0; i <= segs; i++) {
           const t = i / segs;
           const s = t * t * (3 - 2 * t);
-          const spikeOut = isSpiky ? Math.pow(t, 1.35) * topThick * (0.35 + 0.45 * heightNorm) : 0;
-          const pompArch = isPompadour && absAz < 0.95 && el0 > 0.28 ? Math.sin(t * Math.PI * 0.90) * topThick * 0.72 : 0;
-          const quiffArch = !isPompadour && isQuiff && absAz < 1.15 && el0 > 0.35 ? Math.sin(t * Math.PI * 0.85) * topThick * volAmt * 0.52 : 0;
-          const lift = i === 0 ? 0.0002 : (lockLift * (0.40 + 0.60 * Math.sin(t * Math.PI * 0.85)) + spikeOut + pompArch + quiffArch);
-          const hit = onSkull(az0 + dAz * s, clamp(el0 + dEl * s, -0.55, 1.52), lift);
+          const spikeOut = isSpiky ? Math.pow(t, 1.30) * topThick * (0.38 + 0.46 * heightNorm) : 0;
+          const lift = i === 0 ? 0.00025 : (lockLift * (0.42 + 0.58 * Math.sin(t * Math.PI * 0.85)) + spikeOut);
+          const hit = onSkull(az0 + dAz * s, clamp(el0 + dEl * s, -0.82, 1.52), lift);
           points.push(hit.p);
           facing.push(hit.n);
         }
         coreGuides.push({
           points,
           facing,
-          width: (topThick < 0.008 ? 0.015 : isPixie || isSlickBack ? 0.021 : 0.018) * (0.75 + 0.40 * fadeScale) + rand() * 0.004,
-          arch: isSpiky ? 0.30 : isSlickBack ? 0.16 : 0.22,
+          width: (topThick < 0.008 ? 0.017 : isPixie || isSlickBack ? 0.022 : 0.020) * (0.78 + 0.38 * fadeScale) + rand() * 0.004,
+          arch: isSpiky ? 0.28 : isSlickBack ? 0.15 : 0.20,
           column: heightNorm > 0.55 ? (2 + (k % 3)) : (k % 2),
           toneJitter: 0.86 + rand() * 0.26,
-          rootAo: 0.62,
+          rootAo: 0.64,
           tipTaper: isSpiky ? 0.14 : 0.26,
         });
       }
 
-      // Soft feathered forehead & temple baby-hair hairline transition
-      for (let k = 0; k < 20; k++) {
-        const u = ((k + 0.5) / 20) * 2 - 1;
-        const absU = Math.abs(u);
-        const a0 = u * 1.08 + (rand() - 0.5) * 0.04;
-        const e0 = 0.54 - 0.26 * Math.pow(absU, 1.5);
+      // Soft feathered forehead & temple baby-hair hairline transition aligned to exact hairlineElAt
+      for (let k = 0; k < 22; k++) {
+        const u = ((k + 0.5) / 22) * 2 - 1;
+        const a0 = u * 1.12 + (rand() - 0.5) * 0.03;
+        const e0 = hairlineElAt(Math.abs(a0));
         const sideSign = a0 >= partX ? 1 : -1;
         const points: V3[] = [], facing: V3[] = [];
         for (let i = 0; i <= 4; i++) {
           const t = i / 4;
-          const hit = onSkull(a0 + sideSign * (isSlickBack ? 0.05 : 0.14) * t, e0 + (isQuiff || isSlickBack ? 0.20 : 0.10) * t, i === 0 ? 0.0002 : 0.0012 + t * Math.min(0.008, topThick * 0.35));
+          const hit = onSkull(a0 + sideSign * (isSlickBack ? 0.05 : 0.14) * t, e0 + (isSlickBack ? 0.22 : 0.14) * t, i === 0 ? 0.00025 : 0.0012 + t * Math.min(0.008, topThick * 0.35));
           points.push(hit.p);
           facing.push(hit.n);
         }
-        softGuides.push({ points, facing, width: 0.013 + rand() * 0.004, arch: 0.06, column: 7, toneJitter: 0.88 + rand() * 0.16, rootAo: 0.68, tipTaper: 0.30 });
+        softGuides.push({ points, facing, width: 0.014 + rand() * 0.004, arch: 0.05, column: 7, toneJitter: 0.88 + rand() * 0.16, rootAo: 0.70, tipTaper: 0.28 });
       }
     }
     return { coreGuides, softGuides, palette };
   }
 
-  // ── UNIVERSAL MODE A2: Sculpted Mohawk Crest (Centered Midline Ridge + Shaved Temples) ─────────────────
+  // ── UNIVERSAL MODE A2: Sculpted Mohawk Crest (Starts at True Forehead Hairline -> Lower Nape!) ─────────
   if (groomMode === 'mohawk') {
-    const crestH = clamp((style.shell?.top ?? 0.062) * (prof.crownLiftM / Math.max(0.01, fallback.crownLiftM)), 0.032, 0.095);
-    const crestLocks = 74;
+    const crestH = clamp((style.shell?.top ?? 0.060) * (prof.crownLiftM / Math.max(0.01, fallback.crownLiftM)), 0.030, 0.090);
+    const crestLocks = 92;
     for (let k = 0; k < crestLocks; k++) {
-      const f = k / (crestLocks - 1); // 0 = front hairline -> 1 = lower nape
-      const lat = ((k % 5) - 2) * 0.075 + (rand() - 0.5) * 0.025; // narrow midline band |az| <= 0.22
-      const elArch = f < 0.5 ? (0.48 + (1.50 - 0.48) * (f * 2)) : (1.50 - (1.50 + 0.72) * ((f - 0.5) * 2));
-      const azBase = f < 0.5 ? lat : (lat >= 0 ? Math.PI - lat : -Math.PI - lat);
-      const env = Math.sin(clamp(f * 0.92 + 0.06, 0.05, 0.98) * Math.PI);
-      const hLock = crestH * (0.48 + 0.65 * env) * (0.85 + 0.30 * rand());
-      const baseHit = onSkull(azBase, clamp(elArch, -0.75, 1.54), 0.0002);
+      const f = k / (crestLocks - 1); // 0 = true forehead hairline (+0.31) -> 1 = lower nape (-0.78)
+      const lat = ((k % 5) - 2) * 0.072 + (rand() - 0.5) * 0.022;
+      const elArch = f < 0.52 ? (0.31 + (1.50 - 0.31) * (f / 0.52)) : (1.50 - (1.50 + 0.78) * ((f - 0.52) / 0.48));
+      const azBase = f < 0.52 ? lat : (lat >= 0 ? Math.PI - lat : -Math.PI - lat);
+      const env = Math.sin(clamp(f * 0.90 + 0.07, 0.06, 0.98) * Math.PI);
+      const hLock = crestH * (0.45 + 0.68 * env) * (0.86 + 0.28 * rand());
+      const baseHit = onSkull(azBase, clamp(elArch, -0.80, 1.54), 0.00025);
       const n = baseHit.n;
       const points: V3[] = [], facing: V3[] = [];
       const segs = 7;
       for (let i = 0; i <= segs; i++) {
         const t = i / segs;
-        const fanZ = (f < 0.45 ? 0.012 : -0.018) * t * t;
+        const fanZ = (f < 0.45 ? 0.010 : -0.018) * t * t;
         const tipSway = Math.sin(k * 1.7 + t * 2.5) * 0.004 * t;
         const p: V3 = [
           baseHit.p[0] + n[0] * hLock * t + tipSway,
-          baseHit.p[1] + n[1] * hLock * t + 0.006 * env * t,
+          baseHit.p[1] + n[1] * hLock * t + 0.005 * env * t,
           baseHit.p[2] + n[2] * hLock * t + fanZ,
         ];
         points.push(p);
@@ -976,8 +1084,8 @@ export function generateAaaHairGuides(
       (k % 6 === 0 ? softGuides : coreGuides).push({
         points,
         facing,
-        width: (k % 6 === 0 ? 0.014 : 0.021) + rand() * 0.005,
-        arch: 0.26,
+        width: (k % 6 === 0 ? 0.014 : 0.022) + rand() * 0.005,
+        arch: 0.24,
         column: k % 6 === 0 ? 5 : (2 + (k % 3)),
         toneJitter: 0.86 + rand() * 0.28,
         rootAo: 0.52,
@@ -985,6 +1093,231 @@ export function generateAaaHairGuides(
       });
     }
     return { coreGuides, softGuides, palette };
+  }
+
+  // ── UNIVERSAL MODE E: Sculpted AAA Natural Locs (`locsShort`, `locsLong`, `locsTied`) ──────────────────
+  // Cleanly parted around the face (ZERO locs hanging across eyes/nose/mouth!), built from dense intertwined
+  // 2-ribbon twisted dreadlock ropes conformed to the real skull hairline + full Live Hair Sculpt support!
+  if (groomMode === 'locsCards') {
+    const isTied = style.id === 'locsTied' || style.strands?.from === 'back' || !!prof.halfUpGather;
+    const bodyH = Math.max(1.45, H.crown + 0.02);
+    const locDropM = clamp((prof.backLengthRatio - 0.05) * bodyH, 0.10, 0.50);
+    const partAz = clamp(prof.partPosition * 0.55, -0.45, 0.45);
+    const locCount = style.id === 'locsLong' ? 76 : isTied ? 62 : 66;
+    const ties: Array<{ center: V3; dir: V3; radius: number }> = [];
+
+    // Emit one textured 3D dreadlock as 2 orthogonal intertwined ribbons along its spine (reads round from every angle!)
+    const emitTwistedLoc = (spine: V3[], outDirs: V3[], radius: number, locIdx: number) => {
+      const m = spine.length;
+      if (m < 3) return;
+      for (let rib = 0; rib < 2; rib++) {
+        const phase0 = rib * Math.PI * 0.5 + locIdx * 1.13;
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i < m; i++) {
+          const u = i / (m - 1);
+          const p = spine[i];
+          const prev = spine[Math.max(0, i - 1)], next = spine[Math.min(m - 1, i + 1)];
+          const tang = norm3([next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]]);
+          const out = outDirs[i];
+          const side = norm3([tang[1] * out[2] - tang[2] * out[1], tang[2] * out[0] - tang[0] * out[2], tang[0] * out[1] - tang[1] * out[0]]);
+          const bin = norm3([tang[1] * side[2] - tang[2] * side[1], tang[2] * side[0] - tang[0] * side[2], tang[0] * side[1] - tang[1] * side[0]]);
+          const twistAng = phase0 + u * Math.PI * (6.0 + locDropM * 14.0);
+          const spiralR = radius * 0.24 * smoothstep(0.05, 0.25, u);
+          points.push([
+            p[0] + (side[0] * Math.cos(twistAng) + bin[0] * Math.sin(twistAng)) * spiralR,
+            p[1] + (side[1] * Math.cos(twistAng) + bin[1] * Math.sin(twistAng)) * spiralR,
+            p[2] + (side[2] * Math.cos(twistAng) + bin[2] * Math.sin(twistAng)) * spiralR,
+          ]);
+          facing.push(norm3([
+            side[0] * Math.cos(twistAng + Math.PI * 0.5) + bin[0] * Math.sin(twistAng + Math.PI * 0.5),
+            side[1] * Math.cos(twistAng + Math.PI * 0.5) + bin[1] * Math.sin(twistAng + Math.PI * 0.5),
+            side[2] * Math.cos(twistAng + Math.PI * 0.5) + bin[2] * Math.sin(twistAng + Math.PI * 0.5),
+          ]));
+        }
+        coreGuides.push({
+          points,
+          facing,
+          width: radius * 2.15,
+          arch: 0.36,
+          column: rib === 0 ? 0 : 1,
+          toneJitter: 0.84 + rand() * 0.28,
+          rootAo: 0.52,
+          tipTaper: 0.58, // natural rounded loc tip (NOT razor-thin wispy tip)
+          bankTwist: (rib === 0 ? 1 : -1) * 0.22,
+        });
+      }
+    };
+
+    if (isTied) {
+      // Locs, tied back: all crown & temple locs sweep cleanly BACK over the skull to a rear gather tie, then cascade down the back!
+      const tieHit = onSkull(Math.PI, 0.14, 0.012);
+      const dEnd = norm3([Math.sin(Math.PI) * Math.cos(0.14), Math.sin(0.14), Math.cos(Math.PI) * Math.cos(0.14)]);
+      ties.push({ center: tieHit.p, dir: tieHit.n, radius: 0.022 });
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      for (let k = 0; k < locCount; k++) {
+        const f = (k + 0.5) / locCount;
+        const a0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
+        const absA = Math.abs(a0);
+        const eMin = hairlineElAt(absA);
+        const e0 = eMin + (1.46 - eMin) * (1 - Math.sqrt(f));
+        const dStart = norm3([Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)]);
+        const dMid = norm3([(dStart[0] + dEnd[0]) * 0.55, Math.max(0.24, (dStart[1] + dEnd[1]) * 0.62 + 0.22), (dStart[2] + dEnd[2]) * 0.55]);
+        const spine: V3[] = [], outs: V3[] = [];
+        for (let i = 0; i <= 7; i++) {
+          const t = i / 7;
+          const s = t * t * (3 - 2 * t);
+          const dir = norm3([
+            (1 - s) * (1 - s) * dStart[0] + 2 * (1 - s) * s * dMid[0] + s * s * dEnd[0],
+            (1 - s) * (1 - s) * dStart[1] + 2 * (1 - s) * s * dMid[1] + s * s * dEnd[1],
+            (1 - s) * (1 - s) * dStart[2] + 2 * (1 - s) * s * dMid[2] + s * s * dEnd[2],
+          ]);
+          const hit = onSkullDir(dir, i === 0 ? 0.0004 : 0.0065 + Math.sin(t * Math.PI) * 0.0055);
+          spine.push(hit.p); outs.push(hit.n);
+        }
+        // Cascade thickly out from rear tie down the upper back
+        const spreadAng = (k / locCount) * Math.PI * 2;
+        const spreadR = 0.012 + 0.032 * Math.sqrt((k % 17) / 16);
+        const drop = locDropM * (0.76 + rand() * 0.30);
+        const pTie = spine[spine.length - 1];
+        for (let i = 1; i <= 10; i++) {
+          const u = i / 10;
+          const archBack = 0.030 * Math.sin(Math.min(1, u * 1.4) * Math.PI * 0.65) + 0.015 * u;
+          const wob = Math.sin(u * Math.PI * 3.0 + k * 1.2) * 0.006 * u;
+          spine.push([
+            pTie[0] + Math.cos(spreadAng) * spreadR * (0.4 + 0.8 * u) + wob,
+            pTie[1] - drop * Math.pow(u, 1.08),
+            pTie[2] - archBack - Math.abs(Math.sin(spreadAng)) * spreadR * 0.55 * u,
+          ]);
+          outs.push(norm3([Math.cos(spreadAng) * 0.45, 0.08, -0.90]));
+        }
+        emitTwistedLoc(spine, outs, 0.0062 + rand() * 0.0014, k);
+      }
+    } else {
+      // Natural parted locs (`locsLong` / `locsShort`): rooted smoothly across the entire dome from `hairlineElAt`,
+      // parting cleanly LEFT/RIGHT around the face so EYES, NOSE, AND MOUTH STAY 100% CLEAR!
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      for (let k = 0; k < locCount; k++) {
+        const f = (k + 0.5) / locCount;
+        const a0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
+        const absA = Math.abs(a0);
+        const eMin = hairlineElAt(absA);
+        const e0 = eMin + (1.46 - eMin) * (1 - Math.pow(f, 0.85));
+        // Decide which side of the part this loc drapes toward (always clearing the front face corridor |az| < 1.18!)
+        const sideSign = a0 >= partAz ? 1 : -1;
+        const targetAzAbs = absA < 1.25
+          ? (1.22 + (absA / 1.25) * 0.52 + (rand() - 0.5) * 0.14) // front/crown locs drape beside cheek/temple/ear!
+          : clamp(absA + (rand() - 0.5) * 0.12, 1.22, Math.PI);
+        const aHang = sideSign * targetAzAbs;
+        const eHang = absA < 1.45 ? -0.34 : -0.68;
+
+        const spine: V3[] = [], outs: V3[] = [];
+        // 1. Scalp-hugging curve from root over the skull dome out to the drop edge
+        for (let i = 0; i <= 7; i++) {
+          const t = i / 7;
+          const s = t * t * (3 - 2 * t);
+          const aCur = a0 + (aHang - a0) * s;
+          const eCur = e0 + (eHang - e0) * s + Math.sin(t * Math.PI) * 0.14 * (1 - smoothstep(0.4, 1.4, absA));
+          const lift = i === 0 ? 0.0004 : (0.0065 + Math.sin(t * Math.PI * 0.85) * (0.007 + prof.crownLiftM * 0.45));
+          const hit = onSkull(aCur, clamp(eCur, -0.85, 1.50), lift);
+          const hp: V3 = [hit.p[0], hit.p[1], hit.p[2]];
+          if (hp[1] < H.eyeL.y + 0.025 && hp[2] > H.centre.z + 0.042 && Math.abs(hp[0] - H.centre.x) < H.radius * 0.94) {
+            hp[0] = H.centre.x + sideSign * (H.radius * 0.96 + 0.006);
+          }
+          spine.push(hp); outs.push(hit.n);
+        }
+        // 2. Natural hanging drape down beside cheeks, over shoulders & down the back!
+        const start = spine[spine.length - 1];
+        const isFrontSide = targetAzAbs < 1.72;
+        const drop = locDropM * (isFrontSide ? 0.86 : 1.0) * (0.82 + rand() * 0.28);
+        const outX = Math.sin(aHang), outZ = Math.cos(aHang);
+        for (let i = 1; i <= 12; i++) {
+          const u = i / 12;
+          const shoulderFlare = smoothstep(0.32, 0.85, u) * 0.022;
+          const chestPullZ = isFrontSide ? smoothstep(0.18, 0.85, u) * 0.024 : 0;
+          const wob = Math.sin(u * Math.PI * (2.6 + prof.waveAmplitude * 2.0) + k * 1.37) * (0.004 + prof.waveAmplitude * 0.006) * u;
+          let px = start[0] + outX * (0.012 * u + shoulderFlare) - outZ * wob;
+          const py = start[1] - drop * u;
+          let pz = start[2] + outZ * (0.012 * u + shoulderFlare) + chestPullZ + outX * wob;
+          // Hard anatomical face-clearance guard: NEVER allow any loc to drift in front of the eyes, nose, or lips!
+          if (pz > H.centre.z + 0.045 && Math.abs(px - H.centre.x) < H.radius * 0.94) {
+            px = H.centre.x + sideSign * (H.radius * 0.96 + 0.008);
+          }
+          spine.push([px, py, pz]);
+          outs.push(norm3([outX, 0.08, outZ]));
+        }
+        emitTwistedLoc(spine, outs, 0.0062 + rand() * 0.0014, k);
+      }
+    }
+    return { coreGuides, softGuides, palette, tieAt: ties[0], ties };
+  }
+
+  // ── UNIVERSAL MODE F: Sculpted AAA Cornrows (14 Raised Skull-Hugging Braided Rows + Nape Gather!) ──────
+  if (groomMode === 'cornrowsCards') {
+    const ties: Array<{ center: V3; dir: V3; radius: number }> = [];
+    const rowCount = 14;
+    const napeHit = onSkull(Math.PI, -0.78, 0.009);
+    ties.push({ center: napeHit.p, dir: napeHit.n, radius: 0.016 });
+
+    for (let r = 0; r < rowCount; r++) {
+      const frac = (r + 0.5) / rowCount;
+      const u = frac * 2 - 1; // -1..+1 across skull from right temple -> crown center -> left temple
+      const absU = Math.abs(u);
+      const a0 = u * 1.34;
+      const e0 = hairlineElAt(Math.abs(a0)) + 0.02;
+      const dStart = norm3([Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)]);
+      const aEnd = (u >= 0 ? 1 : -1) * (Math.PI - 0.05 - absU * 0.30);
+      const eEnd = -0.78 + absU * 0.10;
+      const dEnd = norm3([Math.sin(aEnd) * Math.cos(eEnd), Math.sin(eEnd), Math.cos(aEnd) * Math.cos(eEnd)]);
+      const dMid = norm3([Math.sin(a0) * 0.58, Math.max(0.08, 0.96 - absU * 0.85), -0.05 - absU * 0.15]);
+
+      const spine: V3[] = [], sNorms: V3[] = [], oNorms: V3[] = [];
+      const steps = 22;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const s = t * t * (3 - 2 * t);
+        const dir = norm3([
+          (1 - s) * (1 - s) * dStart[0] + 2 * (1 - s) * s * dMid[0] + s * s * dEnd[0],
+          (1 - s) * (1 - s) * dStart[1] + 2 * (1 - s) * s * dMid[1] + s * s * dEnd[1],
+          (1 - s) * (1 - s) * dStart[2] + 2 * (1 - s) * s * dMid[2] + s * s * dEnd[2],
+        ]);
+        const hit = onSkullDir(dir, 0.0045 + Math.sin(t * Math.PI) * 0.0030);
+        spine.push(hit.p);
+        oNorms.push(hit.n);
+      }
+      for (let i = 0; i <= steps; i++) {
+        const prev = spine[Math.max(0, i - 1)], next = spine[Math.min(steps, i + 1)];
+        const tang = norm3([next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]]);
+        const n = oNorms[i];
+        sNorms.push(norm3([tang[1] * n[2] - tang[2] * n[1], tang[2] * n[0] - tang[0] * n[2], tang[0] * n[1] - tang[1] * n[0]]));
+      }
+      // 2 braided interlocking chevron strands forming each crisp raised cornrow ridge!
+      for (let strand = 0; strand < 2; strand++) {
+        const pts: V3[] = [], fac: V3[] = [];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const ang = t * Math.PI * 16 + strand * Math.PI;
+          const lat = Math.sin(ang) * 0.0038;
+          const dep = (0.5 + 0.5 * Math.cos(ang)) * 0.0028;
+          pts.push([
+            spine[i][0] + sNorms[i][0] * lat + oNorms[i][0] * dep,
+            spine[i][1] + sNorms[i][1] * lat + oNorms[i][1] * dep,
+            spine[i][2] + sNorms[i][2] * lat + oNorms[i][2] * dep,
+          ]);
+          fac.push(oNorms[i]);
+        }
+        coreGuides.push({ points: pts, facing: fac, width: 0.0095, arch: 0.34, column: strand, toneJitter: 0.86 + (r % 3) * 0.05, rootAo: 0.48, tipTaper: 0.55 });
+      }
+      // Neat short braided tail hanging cleanly below the nape tie
+      const tailStart = spine[steps];
+      const tPts: V3[] = [], tFac: V3[] = [];
+      for (let i = 0; i <= 5; i++) {
+        const t = i / 5;
+        tPts.push([tailStart[0] + u * 0.014 * t, tailStart[1] - 0.065 * t, tailStart[2] - 0.014 * t]);
+        tFac.push([u * 0.3, 0.1, -0.95]);
+      }
+      coreGuides.push({ points: tPts, facing: tFac, width: 0.008, arch: 0.28, column: 2, toneJitter: 0.88, rootAo: 0.62, tipTaper: 0.30 });
+    }
+    return { coreGuides, softGuides, palette, tieAt: ties[0], ties };
   }
 
   // ── UNIVERSAL MODE A3: Modern Mullet (Short Textured Crown/Sides + Flowing Shaggy Nape Cascade) ────────
@@ -1325,6 +1658,72 @@ export function generateAaaHairGuides(
       }
     };
 
+    if (style.id === 'boxbraids') {
+      // Box Braids: 58 sleek parted individual micro-braids rooting across the full skull dome & draping cleanly around shoulders (ZERO floating helmet!)
+      const partAz = clamp(prof.partPosition * 0.55, -0.45, 0.45);
+      const braidN = 58;
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      for (let k = 0; k < braidN; k++) {
+        const f = (k + 0.5) / braidN;
+        const a0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
+        const absA = Math.abs(a0);
+        const eMin = hairlineElAt(absA);
+        const e0 = eMin + (1.46 - eMin) * (1 - Math.pow(f, 0.85));
+        const sideSign = a0 >= partAz ? 1 : -1;
+        const targetAzAbs = absA < 1.24 ? (1.24 + (absA / 1.24) * 0.48 + (rand() - 0.5) * 0.12) : clamp(absA + (rand() - 0.5) * 0.10, 1.24, Math.PI);
+        const aHang = sideSign * targetAzAbs;
+        const eHang = absA < 1.45 ? -0.34 : -0.68;
+        const spine: V3[] = [], outs: V3[] = [];
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          const s = t * t * (3 - 2 * t);
+          const aCur = a0 + (aHang - a0) * s;
+          const eCur = e0 + (eHang - e0) * s + Math.sin(t * Math.PI) * 0.12 * (1 - smoothstep(0.4, 1.4, absA));
+          const hit = onSkull(aCur, clamp(eCur, -0.84, 1.50), i === 0 ? 0.0004 : 0.0048 + Math.sin(t * Math.PI) * 0.0040);
+          const hp: V3 = [hit.p[0], hit.p[1], hit.p[2]];
+          if (hp[1] < H.eyeL.y + 0.025 && hp[2] > H.centre.z + 0.042 && Math.abs(hp[0] - H.centre.x) < H.radius * 0.94) {
+            hp[0] = H.centre.x + sideSign * (H.radius * 0.96 + 0.006);
+          }
+          spine.push(hp); outs.push(hit.n);
+        }
+        const start = spine[spine.length - 1];
+        const isFrontSide = targetAzAbs < 1.72;
+        const drop = braidDropM * (isFrontSide ? 0.88 : 1.0) * (0.85 + rand() * 0.22);
+        const outX = Math.sin(aHang), outZ = Math.cos(aHang);
+        for (let i = 1; i <= 10; i++) {
+          const u = i / 10;
+          const flare = smoothstep(0.30, 0.85, u) * 0.020;
+          const chestPull = isFrontSide ? smoothstep(0.20, 0.85, u) * 0.022 : 0;
+          let px = start[0] + outX * (0.010 * u + flare);
+          const py = start[1] - drop * u;
+          const pz = start[2] + outZ * (0.010 * u + flare) + chestPull;
+          if (pz > H.centre.z + 0.045 && Math.abs(px - H.centre.x) < H.radius * 0.94) {
+            px = H.centre.x + sideSign * (H.radius * 0.96 + 0.008);
+          }
+          spine.push([px, py, pz]);
+          outs.push(norm3([outX, 0.08, outZ]));
+        }
+        // Build 2 intertwined braided strands per box braid (sleek chevron texture, round from all angles)
+        for (let rib = 0; rib < 2; rib++) {
+          const pts: V3[] = [], fac: V3[] = [];
+          const m = spine.length;
+          for (let i = 0; i < m; i++) {
+            const u = i / (m - 1);
+            const prev = spine[Math.max(0, i - 1)], next = spine[Math.min(m - 1, i + 1)];
+            const tang = norm3([next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]]);
+            const o = outs[i];
+            const sV = norm3([tang[1] * o[2] - tang[2] * o[1], tang[2] * o[0] - tang[0] * o[2], tang[0] * o[1] - tang[1] * o[0]]);
+            const ang = u * Math.PI * (12 + braidDropM * 26) + rib * Math.PI + k * 0.7;
+            const r = 0.0044 * (1 - 0.35 * u * u);
+            pts.push([spine[i][0] + sV[0] * Math.sin(ang) * r + o[0] * Math.cos(ang) * r * 0.5, spine[i][1] + sV[1] * Math.sin(ang) * r, spine[i][2] + sV[2] * Math.sin(ang) * r + o[2] * Math.cos(ang) * r * 0.5]);
+            fac.push(norm3([o[0] + sV[0] * Math.sin(ang) * 0.5, o[1], o[2] + sV[2] * Math.sin(ang) * 0.5]));
+          }
+          coreGuides.push({ points: pts, facing: fac, width: 0.0098, arch: 0.34, column: rib, toneJitter: 0.86 + rand() * 0.22, rootAo: 0.54, tipTaper: 0.42 });
+        }
+      }
+      return { coreGuides, softGuides, palette };
+    }
+
     if (isTwin) {
       for (const sideSign of [-1, 1] as const) {
         const spine: V3[] = [], sNorm: V3[] = [], oNorm: V3[] = [];
@@ -1365,59 +1764,99 @@ export function generateAaaHairGuides(
     return { coreGuides, softGuides, palette, tieAt: ties[0], ties };
   }
 
-  // ── UNIVERSAL MODE B: Volumetric Curly / Coily / Afro Spiral Cluster Groom ──────────────────────────────
+  // ── UNIVERSAL MODE B: Dense 2-Tier Volumetric Curly / Coily / Afro Spiral Canopy (Exact Hairline!) ─────
   if (groomMode === 'curly') {
     const sh = style.shell ?? { top: 0.055, fade: 0.15 };
-    const topThick = clamp(sh.top ?? 0.055, 0.022, 0.098);
+    const crownMul = clamp(prof.crownLiftM / Math.max(0.010, fallback.crownLiftM), 0.60, 1.65);
+    const topThick = clamp((sh.top ?? 0.055) * crownMul, 0.020, 0.105);
     const fadeAmt = clamp(sh.fade ?? 0.15, 0, 0.9);
+    const isAfro = style.id === 'afro';
+    const isTwa = style.id === 'twa';
+    const isCurlyTop = style.id === 'curlytop';
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
     if (!paintedScalp) {
-      const clusterCount = style.id === 'afro' ? 148 : 124;
-      for (let k = 0; k < clusterCount; k++) {
-        const f = (k + 0.5) / clusterCount;
-        const el0 = 1.48 - f * (style.id === 'curlytop' ? 1.48 : 1.92) + (rand() - 0.5) * 0.07;
+      // TIER 1: Dense inner coil bed hugging the skull from EXACT hairlineElAt (+0.31 forehead -> -0.48 temple)
+      //         sealing 100% of the crown & forehead so ZERO bare scalp patches ever peek through!
+      const innerCount = isAfro ? 112 : 92;
+      for (let k = 0; k < innerCount; k++) {
+        const f = (k + 0.5) / innerCount;
         const az0 = ((k * goldenAngle) % (Math.PI * 2)) - Math.PI;
         const absAz = Math.abs(az0);
-        if (absAz < 0.72 && el0 < 0.50) continue;
-        if (absAz < 1.32 && el0 < -0.22) continue;
-
-        const heightNorm = smoothstep(-0.32, 0.78, el0);
-        const fadeScale = 1 - fadeAmt * (1 - heightNorm) * 0.82;
-        const volR = topThick * fadeScale * (0.72 + 0.42 * rand());
-        const baseHit = onSkull(az0, el0, -0.0020);
+        const eMin = isCurlyTop ? Math.max(0.24, hairlineElAt(absAz)) : hairlineElAt(absAz);
+        const el0 = eMin + (1.50 - eMin) * (1 - Math.pow(f, 0.86));
+        const heightNorm = smoothstep(eMin, 0.82, el0);
+        const fadeScale = 1 - fadeAmt * (1 - heightNorm) * 0.80;
+        const volR = topThick * fadeScale * (0.48 + 0.24 * rand());
+        const baseHit = onSkull(az0, el0, 0.00025);
         const n = baseHit.n;
-        // Build orthonormal basis around skull surface normal for 3D helical spring-coil curl card
         const refAxis: V3 = Math.abs(n[1]) < 0.85 ? [0, 1, 0] : [1, 0, 0];
         const t1 = norm3([n[1] * refAxis[2] - n[2] * refAxis[1], n[2] * refAxis[0] - n[0] * refAxis[2], n[0] * refAxis[1] - n[1] * refAxis[0]]);
         const t2 = norm3([n[1] * t1[2] - n[2] * t1[1], n[2] * t1[0] - n[0] * t1[2], n[0] * t1[1] - n[1] * t1[0]]);
-        const coilRadius = (style.id === 'twa' ? 0.006 : 0.011) * (0.7 + 0.6 * rand());
-        const turns = style.id === 'afro' ? 1.65 : 1.35;
+        const coilR = (isTwa ? 0.007 : 0.013) * (0.75 + 0.45 * rand());
         const phase = rand() * Math.PI * 2;
-        const segs = 8;
+        const points: V3[] = [], facing: V3[] = [];
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          const ang = phase + t * Math.PI * 2.2;
+          const rad = coilR * Math.sin(t * Math.PI * 0.88 + 0.12);
+          const outD = 0.0005 + volR * Math.pow(t, 0.78);
+          points.push([
+            baseHit.p[0] + n[0] * outD + (t1[0] * Math.cos(ang) + t2[0] * Math.sin(ang)) * rad,
+            baseHit.p[1] + n[1] * outD + (t1[1] * Math.cos(ang) + t2[1] * Math.sin(ang)) * rad,
+            baseHit.p[2] + n[2] * outD + (t1[2] * Math.cos(ang) + t2[2] * Math.sin(ang)) * rad,
+          ]);
+          facing.push(norm3([n[0] + t1[0] * Math.cos(ang) * 0.45 + t2[0] * Math.sin(ang) * 0.45, n[1] + 0.12, n[2] + t1[2] * Math.cos(ang) * 0.45 + t2[2] * Math.sin(ang) * 0.45]));
+        }
+        coreGuides.push({ points, facing, width: (isTwa ? 0.020 : 0.028) + rand() * 0.006, arch: 0.34, column: k % 2, toneJitter: 0.78 + rand() * 0.22, rootAo: 0.38, tipTaper: 0.48, bankTwist: (k % 2 === 0 ? 1 : -1) * 0.35 });
+      }
+
+      // TIER 2: Lush sculpted outer spiral-curl cloud forming the full spherical Afro / curls / TWA silhouette!
+      const clusterCount = isAfro ? 176 : 148;
+      for (let k = 0; k < clusterCount; k++) {
+        const f = (k + 0.5) / clusterCount;
+        const az0 = ((k * goldenAngle + 1.1) % (Math.PI * 2)) - Math.PI;
+        const absAz = Math.abs(az0);
+        const eMin = isCurlyTop ? Math.max(0.26, hairlineElAt(absAz)) : hairlineElAt(absAz);
+        const el0 = eMin + (1.50 - eMin) * (1 - Math.pow(f, 0.88)) + (rand() - 0.5) * 0.05;
+        const heightNorm = smoothstep(eMin, 0.80, el0);
+        const fadeScale = 1 - fadeAmt * (1 - heightNorm) * 0.82;
+        // Smooth rounded dome silhouette (gently tapered right at the forehead hairline so it frames naturally)
+        const browEase = absAz < 1.05 ? smoothstep(eMin - 0.02, eMin + 0.22, el0) * 0.42 + 0.58 : 1.0;
+        const volR = topThick * fadeScale * browEase * (0.78 + 0.32 * rand());
+        const baseHit = onSkull(az0, el0, 0.00025);
+        const n = baseHit.n;
+        const refAxis: V3 = Math.abs(n[1]) < 0.85 ? [0, 1, 0] : [1, 0, 0];
+        const t1 = norm3([n[1] * refAxis[2] - n[2] * refAxis[1], n[2] * refAxis[0] - n[0] * refAxis[2], n[0] * refAxis[1] - n[1] * refAxis[0]]);
+        const t2 = norm3([n[1] * t1[2] - n[2] * t1[1], n[2] * t1[0] - n[0] * t1[2], n[0] * t1[1] - n[1] * t1[0]]);
+        const coilRadius = (isTwa ? 0.0065 : isAfro ? 0.0115 : 0.013) * (0.72 + 0.52 * rand());
+        const turns = isAfro ? 1.85 : isTwa ? 1.50 : 1.40;
+        const phase = rand() * Math.PI * 2;
+        const segs = 9;
         const points: V3[] = [], facing: V3[] = [];
         for (let i = 0; i <= segs; i++) {
           const t = i / segs;
           const ang = phase + t * Math.PI * 2 * turns;
-          const rad = coilRadius * Math.sin(t * Math.PI * 0.88 + 0.15);
-          const outD = -0.0020 * (1 - smoothstep(0, 0.2, t)) + volR * Math.pow(t, 0.85);
-          const droopY = style.id === 'curls' ? -0.018 * t * t : -0.004 * t * t;
+          const rad = coilRadius * Math.sin(t * Math.PI * 0.88 + 0.14);
+          const outD = 0.001 + volR * Math.pow(t, 0.82);
+          const droopY = style.id === 'curls' ? -0.024 * t * t : -0.005 * t * t;
           const px = baseHit.p[0] + n[0] * outD + (t1[0] * Math.cos(ang) + t2[0] * Math.sin(ang)) * rad;
           const py = baseHit.p[1] + n[1] * outD + (t1[1] * Math.cos(ang) + t2[1] * Math.sin(ang)) * rad + droopY;
           const pz = baseHit.p[2] + n[2] * outD + (t1[2] * Math.cos(ang) + t2[2] * Math.sin(ang)) * rad;
           points.push([px, py, pz]);
-          facing.push(norm3([n[0] + t1[0] * Math.cos(ang) * 0.55 + t2[0] * Math.sin(ang) * 0.55, n[1] + 0.15, n[2] + t1[2] * Math.cos(ang) * 0.55 + t2[2] * Math.sin(ang) * 0.55]));
+          facing.push(norm3([n[0] + t1[0] * Math.cos(ang) * 0.55 + t2[0] * Math.sin(ang) * 0.55, n[1] + 0.14, n[2] + t1[2] * Math.cos(ang) * 0.55 + t2[2] * Math.sin(ang) * 0.55]));
         }
-        const isHaloWisp = k % 5 === 0;
+        const isHaloWisp = k % 6 === 0;
         (isHaloWisp ? softGuides : coreGuides).push({
           points,
           facing,
-          width: (isHaloWisp ? 0.016 : 0.023) + rand() * 0.008,
-          arch: 0.30,
+          width: (isHaloWisp ? 0.016 : isTwa ? 0.018 : 0.024) + rand() * 0.007,
+          arch: 0.34,
           column: isHaloWisp ? (5 + (k % 2)) : (k % 2 === 0 ? (k % 2) : (2 + (k % 3))),
           toneJitter: 0.82 + rand() * 0.34,
           rootAo: 0.44,
-          tipTaper: 0.30,
-          bankTwist: (k % 2 === 0 ? 1 : -1) * 0.45,
+          tipTaper: 0.34,
+          bankTwist: (k % 2 === 0 ? 1 : -1) * 0.48,
         });
       }
     }
@@ -1484,7 +1923,27 @@ export function generateAaaHairGuides(
     if (groomMode === 'bun') {
       const bunR = clamp(style.bun?.size ?? 0.050, 0.032, 0.072);
       const isPuff = style.id === 'afropuff';
+      const isBraidedUpdo = style.id === 'braidedUpdo';
       const bunCenter: V3 = [gCenter[0] + gDir[0] * bunR * 0.48, gCenter[1] + gDir[1] * bunR * 0.48, gCenter[2] + gDir[2] * bunR * 0.48];
+      if (isBraidedUpdo) {
+        // Sculpted 3-strand braided rope halo coiled tightly around the base of the high braided bun!
+        for (let strand = 0; strand < 3; strand++) {
+          const pts: V3[] = [], fac: V3[] = [];
+          const ph0 = (strand / 3) * Math.PI * 2;
+          const haloSteps = 40;
+          for (let i = 0; i <= haloSteps; i++) {
+            const u = i / haloSteps;
+            const th = u * Math.PI * 2;
+            const plaitAng = u * Math.PI * 24 + ph0;
+            const rad = bunR * 0.94 + Math.sin(plaitAng) * 0.0045;
+            const ax = -bunR * 0.28 + Math.cos(plaitAng) * 0.0045;
+            const radial: V3 = [b1[0] * Math.cos(th) + b2[0] * Math.sin(th), b1[1] * Math.cos(th) + b2[1] * Math.sin(th), b1[2] * Math.cos(th) + b2[2] * Math.sin(th)];
+            pts.push([bunCenter[0] + radial[0] * rad + gDir[0] * ax, bunCenter[1] + radial[1] * rad + gDir[1] * ax, bunCenter[2] + radial[2] * rad + gDir[2] * ax]);
+            fac.push(norm3([radial[0] * 0.85 + gDir[0] * 0.45, radial[1] * 0.85 + gDir[1] * 0.45, radial[2] * 0.85 + gDir[2] * 0.45]));
+          }
+          coreGuides.push({ points: pts, facing: fac, width: 0.015, arch: 0.34, column: strand % 2, toneJitter: 0.86 + strand * 0.07, rootAo: 0.50, tipTaper: 0.48 });
+        }
+      }
       const wraps = isPuff ? 56 : 48;
       for (let k = 0; k < wraps; k++) {
         const frac = (k + 0.5) / wraps;

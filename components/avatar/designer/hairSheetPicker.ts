@@ -7,10 +7,12 @@
  * directly onto the 3D character through Plajah's universal AAA Hair Grooming Engine.
  */
 
+import { HAIR_STYLES } from '../../../playkit/avatar/wardrobe/hair';
 import {
   detectHairSheetGrid,
   extractHairFromReferenceCrop,
   type ExtractedHairStyleResult,
+  type HairSheetCell,
   type HairSheetGrid,
 } from '../../../services/characterRigger/hairSheetExtractor';
 import type { RgbaBuffer } from '../../../services/characterRigger/pipelineClient';
@@ -49,6 +51,9 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
           <i class="ad-dot" id="ad-hsp-swatch" style="background:#2d2520"></i>
           <span id="ad-hsp-summary">Click any hairstyle cell on the sheet or drag a custom box.</span>
         </div>
+        <select class="ad-hsp-select" id="ad-hsp-style" aria-label="Matched base hairstyle">
+          ${HAIR_STYLES.map((h) => `<option value="${h.id}">${esc(h.name)}</option>`).join('')}
+        </select>
         <label class="ad-hsp-check">
           <input type="checkbox" id="ad-hsp-color" />
           <span>Match colour</span>
@@ -64,6 +69,7 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
   const metaEl = backdrop.querySelector('#ad-hsp-meta') as HTMLElement;
   const summaryEl = backdrop.querySelector('#ad-hsp-summary') as HTMLElement;
   const swatchEl = backdrop.querySelector('#ad-hsp-swatch') as HTMLElement;
+  const styleSelect = backdrop.querySelector('#ad-hsp-style') as HTMLSelectElement;
   const colorCheck = backdrop.querySelector('#ad-hsp-color') as HTMLInputElement;
   const applyBtn = backdrop.querySelector('#ad-hsp-apply') as HTMLButtonElement;
   const fullBtn = backdrop.querySelector('#ad-hsp-full') as HTMLButtonElement;
@@ -87,7 +93,7 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
   closeBtn.addEventListener('click', cleanup);
   backdrop.addEventListener('click', (ev) => { if (ev.target === backdrop) cleanup(); });
 
-  const extractRect = (rectNorm: [number, number, number, number]) => {
+  const extractRect = (rectNorm: [number, number, number, number], cell?: HairSheetCell) => {
     if (!srcCanvas) return;
     selectedRect = rectNorm;
     const sw = srcCanvas.width, sh = srcCanvas.height;
@@ -98,13 +104,32 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     const g = srcCanvas.getContext('2d', { willReadFrequently: true })!;
     const raw = g.getImageData(x, y, w, h);
     const buf: RgbaBuffer = { width: w, height: h, data: raw.data };
-    const res = extractHairFromReferenceCrop(buf, { sheetName: opts.sheetName });
+    const res = extractHairFromReferenceCrop(buf, {
+      sheetName: opts.sheetName,
+      curatedStyleId: cell?.curatedStyleId,
+      curatedLabel: cell?.label,
+      curatedOverrides: cell?.curatedOverrides,
+    });
     currentResult = res;
+    styleSelect.value = res.hairStyleId;
     swatchEl.style.background = res.hairColor;
     summaryEl.textContent = `Detected: ${res.summary}`;
     applyBtn.disabled = false;
     draw();
   };
+
+  styleSelect.addEventListener('change', () => {
+    if (!currentResult) return;
+    const chosen = HAIR_STYLES.find((h) => h.id === styleSelect.value);
+    if (!chosen) return;
+    currentResult = {
+      ...currentResult,
+      hairStyleId: chosen.id,
+      styleName: chosen.name,
+      summary: `${chosen.name} (length ${Math.round(currentResult.hairProfile.backLengthRatio * 100)}%, wave ${Math.round(currentResult.hairProfile.waveAmplitude * 100)}%, bangs ${Math.round(currentResult.hairProfile.bangsCoverage * 100)}%)`,
+    };
+    summaryEl.textContent = `Selected: ${currentResult.summary}`;
+  });
 
   const draw = () => {
     if (!img) return;
@@ -114,8 +139,9 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     ctx.clearRect(0, 0, cw, ch);
     ctx.drawImage(img, 0, 0, cw, ch);
 
-    // Draw detected grid cells
+    // Draw detected grid cells + clean row style pills on curated multi-row sheets
     if (grid) {
+      const labeledRows = new Set<number>();
       grid.cells.forEach((cell, idx) => {
         const [rx, ry, rw, rh] = cell.rectNorm;
         const x = rx * cw, y = ry * ch, w = rw * cw, h = rh * ch;
@@ -128,6 +154,15 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
         if (isHover) {
           ctx.fillStyle = 'rgba(0, 218, 243, 0.10)';
           ctx.fillRect(x, y, w, h);
+        }
+        if (cell.label && !labeledRows.has(cell.row)) {
+          labeledRows.add(cell.row);
+          ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+          const tw = ctx.measureText(cell.label).width;
+          ctx.fillStyle = 'rgba(10, 12, 18, 0.84)';
+          ctx.fillRect(x + 4, y + 4, tw + 12, 19);
+          ctx.fillStyle = '#00daf3';
+          ctx.fillText(cell.label, x + 10, y + 17);
         }
       });
     }
@@ -198,7 +233,8 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     dragRect = null;
     const idx = cellAt(nx, ny);
     if (idx >= 0 && grid) {
-      extractRect(grid.cells[idx].rectNorm);
+      const cell = grid.cells[idx];
+      extractRect(cell.rectNorm, cell);
     } else {
       extractRect([0, 0, 1, 1]);
     }
@@ -232,10 +268,11 @@ export function openHairSheetPicker(opts: HairSheetPickerOptions): void {
     srcCanvas = wc;
 
     const fullRaw = wg.getImageData(0, 0, wc.width, wc.height);
-    grid = detectHairSheetGrid({ width: wc.width, height: wc.height, data: fullRaw.data });
-    metaEl.textContent = `${grid.cols} × ${grid.rows} styles detected · click a cell or drag any crop box`;
+    grid = detectHairSheetGrid({ width: wc.width, height: wc.height, data: fullRaw.data }, opts.sheetName);
+    const uniqueRows = grid.curatedSheetId ? `${grid.rows} style row${grid.rows > 1 ? 's' : ''} (${grid.cols} angles)` : `${grid.cols} × ${grid.rows} cells detected`;
+    metaEl.textContent = `${uniqueRows} · click any cell or drag a custom box`;
     // Auto-select the first cell so Apply is ready immediately
-    if (grid.cells.length) extractRect(grid.cells[0].rectNorm);
+    if (grid.cells.length) extractRect(grid.cells[0].rectNorm, grid.cells[0]);
     else extractRect([0, 0, 1, 1]);
   };
   im.onerror = () => {

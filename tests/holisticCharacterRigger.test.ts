@@ -1870,12 +1870,24 @@ test('Expanded 50-style AAA groom catalog, multi-tie geometries, and interactive
     if (st.id === 'spaceBuns' || st.id === 'twinPigtails' || st.id === 'twinBraids') {
       assert.equal(res.ties?.length, 2, `${st.id} emits dual hair ties`);
     }
-    if (st.id === 'frenchBraid' || st.id === 'highPonyWaves') {
+    if (st.id === 'frenchBraid' || st.id === 'highPonyWaves' || st.id === 'locsTied' || st.id === 'cornrows') {
       assert.ok((res.ties?.length ?? 0) >= 1 || res.tieAt, `${st.id} emits sculpted tie`);
     }
+    if (st.id === 'locsLong') {
+      // Regression invariant: Long locs must part cleanly clear of the eyes/nose/mouth!
+      let faceIntrusions = 0;
+      for (const g of res.coreGuides) {
+        for (const p of g.points) {
+          if (p[2] > fakeMap.head.centre.z + 0.048 && Math.abs(p[0] - fakeMap.head.centre.x) < fakeMap.head.radius * 0.90 && p[1] < fakeMap.head.eyeL.y + 0.02) {
+            faceIntrusions++;
+          }
+        }
+      }
+      assert.equal(faceIntrusions, 0, `locsLong keeps eyes/nose/mouth 100% clear (got ${faceIntrusions} face intrusions)`);
+    }
   }
-  for (const expectedMode of ['short', 'curly', 'bun', 'ponytail', 'hanging', 'twinBun', 'twinPony', 'braidCards', 'mohawk', 'mullet']) {
-    assert.ok(modesSeen.has(expectedMode), `groom mode '${expectedMode}' exercised across 49-style catalog`);
+  for (const expectedMode of ['short', 'curly', 'bun', 'ponytail', 'hanging', 'twinBun', 'twinPony', 'braidCards', 'locsCards', 'cornrowsCards', 'mohawk', 'mullet']) {
+    assert.ok(modesSeen.has(expectedMode), `groom mode '${expectedMode}' exercised across 50-style catalog`);
   }
 
   // Verify detectHairSheetGrid splits a clean 3x2 hairstyle sheet into 6 cells
@@ -1945,4 +1957,25 @@ test('Expanded 50-style AAA groom catalog, multi-tie geometries, and interactive
   const clayRes = extractHairFromReferenceCrop(clayBunImg, { sheetName: "Women's ponytail and bun hairstyles" });
   assert.equal(clayRes.hairStyleId, 'bun', `clay-bust high bun classified as bun (got ${clayRes.hairStyleId})`);
   assert.ok(clayRes.metrics.bangsCoverage < 0.25, `clay-bust open forehead has low bangs (${clayRes.metrics.bangsCoverage})`);
+
+  // Curated built-in multi-angle hair sheet rows map accurately to each style row
+  const dreadGrid = detectHairSheetGrid(sheet, 'Women dreadlocks hairstyles asse');
+  assert.equal(dreadGrid.rows, 3);
+  assert.equal(dreadGrid.cols, 4);
+  assert.equal(dreadGrid.cells[0].curatedStyleId, 'locsLong');
+  assert.equal(dreadGrid.cells[4].curatedStyleId, 'braidedUpdo');
+  assert.equal(dreadGrid.cells[8].curatedStyleId, 'locsShort');
+
+  const afroGrid = detectHairSheetGrid(sheet, 'Women curly afro hair asset');
+  assert.equal(afroGrid.rows, 4);
+  assert.equal(afroGrid.cols, 8);
+  assert.equal(afroGrid.cells[0].curatedStyleId, 'twa');
+  assert.equal(afroGrid.cells[8].curatedStyleId, 'afro');
+  assert.equal(afroGrid.cells[16].curatedStyleId, 'afropuff');
+  assert.equal(afroGrid.cells[24].curatedStyleId, 'curlyBob');
+
+  const ponyGrid = detectHairSheetGrid(sheet, "Women's ponytail and bun hairstyles");
+  assert.equal(ponyGrid.rows, 2);
+  assert.equal(ponyGrid.cells[0].curatedStyleId, 'highPonyWaves');
+  assert.equal(ponyGrid.cells[4].curatedStyleId, 'bun');
 });

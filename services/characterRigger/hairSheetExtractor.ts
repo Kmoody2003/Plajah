@@ -9,6 +9,7 @@
 
 import { HAIR_STYLES } from '../../playkit/avatar/wardrobe/hair';
 import { defaultProfileForStyle, type HairSheetProfile } from '../../playkit/avatar/wardrobe/hairEngine';
+import { findCuratedHairSheet } from './hairSheetCatalog';
 import type { RgbaBuffer } from './pipelineClient';
 import {
   deltaE76,
@@ -24,12 +25,19 @@ export interface HairSheetCell {
   col: number;
   /** Normalized [x, y, w, h] in 0..1 sheet coordinates. */
   rectNorm: [number, number, number, number];
+  /** Optional curated row/style label (e.g. "Style 02: High Loc Bun Updo"). */
+  label?: string;
+  /** Optional curated 3D hairstyle archetype ID mapped to this row. */
+  curatedStyleId?: string;
+  /** Optional curated profile overrides for this row. */
+  curatedOverrides?: Partial<HairSheetProfile>;
 }
 
 export interface HairSheetGrid {
   rows: number;
   cols: number;
   cells: HairSheetCell[];
+  curatedSheetId?: string;
 }
 
 export interface ExtractedHairStyleResult {
@@ -56,14 +64,59 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
 /**
- * Automatically detect grid rows & columns on a multi-style hairstyle reference sheet
- * by scanning uniform background gutters in foreground projection profiles.
+ * Automatically detect grid rows & columns on a multi-style hairstyle reference sheet.
+ * Uses the curated turnaround layout when matching a known Plajah hair sheet, and otherwise
+ * strips thin UI frame borders/dashed crop guides via a 3×3 solid-density filter before scanning
+ * row & column foreground projection gutters (supporting up to 8×6 multi-angle sheets!).
  */
-export function detectHairSheetGrid(rgba: RgbaBuffer): HairSheetGrid {
+export function detectHairSheetGrid(rgba: RgbaBuffer, sheetName?: string): HairSheetGrid {
+  const curated = findCuratedHairSheet(sheetName);
+  if (curated) {
+    const [cx0, , cx1] = curated.contentRect;
+    const cw = Math.max(0.1, cx1 - cx0);
+    const cols = curated.cols;
+    const cells: HairSheetCell[] = [];
+    curated.rows.forEach((rowSpec, r) => {
+      const [ry0, ry1] = rowSpec.yRange;
+      const rh = Math.max(0.05, ry1 - ry0);
+      for (let c = 0; c < cols; c++) {
+        const nx = cx0 + (c / cols) * cw;
+        const nw = cw / cols;
+        cells.push({
+          row: r,
+          col: c,
+          rectNorm: [nx, ry0, nw, rh],
+          label: rowSpec.label,
+          curatedStyleId: rowSpec.hairStyleId,
+          curatedOverrides: rowSpec.profileOverrides,
+        });
+      }
+    });
+    return { rows: curated.rows.length, cols, cells, curatedSheetId: curated.id };
+  }
+
   const { width: W, height: H } = rgba;
-  const mask = extractCleanForegroundMask(rgba);
+  const rawMask = extractCleanForegroundMask(rgba);
+  // Vaporize 1-2px decorative viewport frames, dashed crop lines, and tiny text headers using a 3x3 solid filter
+  // AND trim outer 3.5% frame border margin so full-sheet UI chrome never collapses gutters!
+  const padX0 = Math.floor(W * 0.035), padX1 = Math.ceil(W * 0.965) - 1;
+  const padY0 = Math.floor(H * 0.045), padY1 = Math.ceil(H * 0.945) - 1;
+  const mask = new Uint8Array(W * H);
+  for (let y = Math.max(1, padY0); y < Math.min(H - 1, padY1); y++) {
+    for (let x = Math.max(1, padX0); x < Math.min(W - 1, padX1); x++) {
+      let sum = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ro = (y + dy) * W;
+        for (let dx = -1; dx <= 1; dx++) sum += rawMask[ro + x + dx];
+      }
+      if (sum >= 6) mask[y * W + x] = 1;
+    }
+  }
   const bbox = measureMaskBbox(mask, W, H);
-  const x0 = bbox.minX, x1 = bbox.maxX, y0 = bbox.minY, y1 = bbox.maxY;
+  const x0 = bbox.maxX > bbox.minX ? bbox.minX : padX0;
+  const x1 = bbox.maxX > bbox.minX ? bbox.maxX : padX1;
+  const y0 = bbox.maxY > bbox.minY ? bbox.minY : padY0;
+  const y1 = bbox.maxY > bbox.minY ? bbox.maxY : padY1;
   const subW = Math.max(1, x1 - x0 + 1);
   const subH = Math.max(1, y1 - y0 + 1);
 
@@ -87,9 +140,8 @@ export function detectHairSheetGrid(rgba: RgbaBuffer): HairSheetGrid {
     const n = occ.length;
     const minGap = Math.max(2, Math.floor(n * minGapFrac));
     const minBand = Math.max(8, Math.floor(n * minBandFrac));
-    // Adaptive low-occupancy threshold
     const sorted = Float32Array.from(occ).sort();
-    const thresh = Math.max(0.015, Math.min(0.10, sorted[Math.floor(n * 0.20)] * 1.4 + 0.015));
+    const thresh = Math.max(0.015, Math.min(0.11, sorted[Math.floor(n * 0.18)] * 1.35 + 0.015));
 
     const bands: Array<[number, number]> = [];
     let inBand = false;
@@ -114,28 +166,28 @@ export function detectHairSheetGrid(rgba: RgbaBuffer): HairSheetGrid {
     return bands;
   };
 
-  let colBands = findBands(colOcc, 0.012, 0.09);
-  let rowBands = findBands(rowOcc, 0.014, 0.10);
+  let colBands = findBands(colOcc, 0.010, 0.075);
+  let rowBands = findBands(rowOcc, 0.012, 0.095);
 
   // Fallback for tight grid sheets where hair cells touch slightly: infer clean regular grid from aspect ratio
   if (colBands.length <= 1 && rowBands.length <= 1) {
     const aspect = W / Math.max(1, H);
     const estCols = aspect > 1.7 ? 4 : aspect > 1.25 ? 3 : 2;
-    const estRows = aspect > 1.7 ? 2 : aspect > 1.25 ? 2 : 2;
+    const estRows = 2;
     colBands = Array.from({ length: estCols }, (_, c) => [Math.floor((c / estCols) * subW), Math.floor(((c + 1) / estCols) * subW) - 1]);
     rowBands = Array.from({ length: estRows }, (_, r) => [Math.floor((r / estRows) * subH), Math.floor(((r + 1) / estRows) * subH) - 1]);
   }
 
-  // Clamp reasonable grid counts (1..6 cols, 1..5 rows)
-  const cols = clamp(colBands.length, 1, 6);
-  const rows = clamp(rowBands.length, 1, 5);
+  // Support up to 8 columns × 6 rows (covers 8-column multi-angle curly/afro sheets too!)
+  const cols = clamp(colBands.length, 1, 8);
+  const rows = clamp(rowBands.length, 1, 6);
   const cells: HairSheetCell[] = [];
   for (let r = 0; r < rows; r++) {
     const [ry0, ry1] = rowBands[r] ?? [Math.floor((r / rows) * subH), Math.floor(((r + 1) / rows) * subH) - 1];
     for (let c = 0; c < cols; c++) {
       const [cx0, cx1] = colBands[c] ?? [Math.floor((c / cols) * subW), Math.floor(((c + 1) / cols) * subW) - 1];
-      const padX = Math.round((cx1 - cx0) * 0.04);
-      const padY = Math.round((ry1 - ry0) * 0.04);
+      const padX = Math.round((cx1 - cx0) * 0.03);
+      const padY = Math.round((ry1 - ry0) * 0.03);
       const nx = clamp((x0 + cx0 - padX) / W, 0, 0.98);
       const ny = clamp((y0 + ry0 - padY) / H, 0, 0.98);
       const nw = clamp((cx1 - cx0 + 1 + padX * 2) / W, 0.02, 1 - nx);
@@ -148,11 +200,16 @@ export function detectHairSheetGrid(rgba: RgbaBuffer): HairSheetGrid {
 
 /**
  * Extract a complete 3D hairstyle preset + continuous `HairSheetProfile` directly from a cropped
- * hairstyle portrait / sheet cell RGBA image (plus optional reference sheet filename hint).
+ * hairstyle portrait / sheet cell RGBA image (plus optional reference sheet hint or curated row match).
  */
 export function extractHairFromReferenceCrop(
   crop: RgbaBuffer,
-  opts: { sheetName?: string } = {},
+  opts: {
+    sheetName?: string;
+    curatedStyleId?: string;
+    curatedLabel?: string;
+    curatedOverrides?: Partial<HairSheetProfile>;
+  } = {},
 ): ExtractedHairStyleResult {
   const { width: W, height: H, data } = crop;
   const mask = extractCleanForegroundMask(crop);
@@ -240,9 +297,11 @@ export function extractHairFromReferenceCrop(
   const fMinX = hasFace ? skinMinX : Math.floor(m.minX + subW * 0.24);
   const fMaxX = hasFace ? skinMaxX : Math.floor(m.maxX - subW * 0.24);
   const fMinY = hasFace ? skinMinY : Math.floor(m.minY + subH * 0.22);
-  const fMaxY = hasFace ? skinMaxY : Math.floor(m.minY + subH * 0.72);
+  const rawFMaxY = hasFace ? skinMaxY : Math.floor(m.minY + subH * 0.72);
   const faceW = Math.max(8, fMaxX - fMinX + 1);
-  const faceH = Math.max(10, fMaxY - fMinY + 1);
+  // Clamp face height to human cranial aspect (`<= 1.36 * faceW`) so exposed neck, collarbone, or bust pedestals
+  // never inflate `faceH` or shrink `crownRatio` on high buns & afro puffs!
+  const faceH = Math.max(10, Math.min(rawFMaxY - fMinY + 1, Math.round(faceW * 1.36)));
   const faceCx = (fMinX + fMaxX) * 0.5;
   const skinLab = skinCnt > 0 ? rgbToLab(sR / skinCnt, sG / skinCnt, sB / skinCnt) : rgbToLab(195, 152, 130);
 
@@ -337,7 +396,7 @@ export function extractHairFromReferenceCrop(
   const sideWidthRatio = clamp(sideSpanPx / faceW, 0.95, 2.6);
   const templeVolumeM = round3(clamp((sideWidthRatio - 1.0) * 0.026, 0.005, 0.028));
 
-  // 3d. Hanging drop length on left & right sides below bare chin (`fMaxY`)
+  // 3d. Continuous hanging drop length on left & right sides (stops on 3 empty rows so dark t-shirts / pedestals below the neck are NEVER counted as hanging hair!)
   const scanSideDropY = (u0: number, u1: number): number => {
     const sx0 = clamp(Math.floor(m.minX + u0 * subW), 0, W - 1);
     const sx1 = clamp(Math.floor(m.minX + u1 * subW), sx0, W - 1);
@@ -349,9 +408,9 @@ export function extractHairFromReferenceCrop(
       if (hits >= Math.max(2, Math.floor((sx1 - sx0 + 1) * 0.08))) {
         lowestY = y;
         miss = 0;
-      } else if (y > fMinY + faceH * 0.45) {
+      } else if (y > fMinY + faceH * 0.28) {
         miss++;
-        if (miss >= 5) break;
+        if (miss >= 3) break;
       }
     }
     return lowestY;
@@ -368,9 +427,9 @@ export function extractHairFromReferenceCrop(
   const leftLengthRatio = round2(clamp((((Math.max(0, leftDropY - fMinY) + faceH * 0.25) / faceH) / 7.2) * 1.05, 0.09, 0.44));
   const rightLengthRatio = round2(clamp((((Math.max(0, rightDropY - fMinY) + faceH * 0.25) / faceH) / 7.2) * 1.05, 0.09, 0.44));
 
-  // 3e. Bangs coverage + curtain-bang split + part position
-  const bY0 = clamp(Math.floor(fMinY + faceH * 0.05), 0, H - 1);
-  const bY1 = clamp(Math.floor(fMinY + faceH * 0.28), bY0, H - 1);
+  // 3e. Bangs coverage strictly inside the upper forehead above the brows (prevents eyebrows & side temples from triggering false bangs on open foreheads!)
+  const bY0 = clamp(Math.floor(fMinY + faceH * 0.02), 0, H - 1);
+  const bY1 = clamp(Math.floor(fMinY + faceH * 0.16), bY0, H - 1);
   const measureHairFrac = (xA: number, xB: number): number => {
     let hi = 0, tot = 0;
     for (let y = bY0; y <= bY1; y++) {
@@ -382,18 +441,19 @@ export function extractHairFromReferenceCrop(
     }
     return hi / Math.max(1, tot);
   };
-  const bxL0 = clamp(Math.floor(fMinX + faceW * 0.14), 0, W - 1);
-  const bxL1 = clamp(Math.floor(fMinX + faceW * 0.38), bxL0, W - 1);
-  const bxM0 = clamp(Math.floor(fMinX + faceW * 0.38), 0, W - 1);
-  const bxM1 = clamp(Math.floor(fMinX + faceW * 0.62), bxM0, W - 1);
-  const bxR0 = clamp(Math.floor(fMinX + faceW * 0.62), 0, W - 1);
-  const bxR1 = clamp(Math.floor(fMinX + faceW * 0.86), bxR0, W - 1);
+  const bxL0 = clamp(Math.floor(fMinX + faceW * 0.22), 0, W - 1);
+  const bxL1 = clamp(Math.floor(fMinX + faceW * 0.40), bxL0, W - 1);
+  const bxM0 = clamp(Math.floor(fMinX + faceW * 0.40), 0, W - 1);
+  const bxM1 = clamp(Math.floor(fMinX + faceW * 0.60), bxM0, W - 1);
+  const bxR0 = clamp(Math.floor(fMinX + faceW * 0.60), 0, W - 1);
+  const bxR1 = clamp(Math.floor(fMinX + faceW * 0.78), bxR0, W - 1);
   const bangsL = measureHairFrac(bxL0, bxL1);
   const bangsM = measureHairFrac(bxM0, bxM1);
   const bangsR = measureHairFrac(bxR0, bxR1);
-  const bangsCoverage = round2(clamp((bangsL * 0.3 + bangsM * 0.4 + bangsR * 0.3), 0, 1));
-  const curtainSplit = (bangsL > 0.25 && bangsR > 0.25 && bangsM < Math.min(bangsL, bangsR) * 0.72);
-  const asymmetricSweep = Math.abs(bangsL - bangsR) > 0.28 && Math.max(bangsL, bangsR) > 0.35;
+  const rawBangs = bangsL * 0.25 + bangsM * 0.50 + bangsR * 0.25;
+  const bangsCoverage = rawBangs < 0.26 && bangsM < 0.22 ? 0 : round2(clamp(rawBangs, 0, 1));
+  const curtainSplit = (bangsL > 0.30 && bangsR > 0.30 && bangsM < Math.min(bangsL, bangsR) * 0.65);
+  const asymmetricSweep = Math.abs(bangsL - bangsR) > 0.30 && Math.max(bangsL, bangsR) > 0.38;
 
   let bestPartU = 0.50;
   let bestSkinY = H;
@@ -454,67 +514,74 @@ export function extractHairFromReferenceCrop(
   const isBobSheet = /\bbob\b/.test(hint);
   const isLobSheet = /\blob\b/.test(hint);
 
-  let hairStyleId = 'lob';
-  if (isLocsSheet) {
-    hairStyleId = dropRatio >= 1.85 ? 'locsLong' : earExposed ? 'locsTied' : 'locsShort';
-  } else if (isBraidSheet) {
-    if (crownRatio > 0.38 && dropRatio < 1.35) hairStyleId = 'braidedUpdo';
-    else if (dropRatio < 1.20) hairStyleId = 'cornrows';
-    else if (hasTwinPeaks || (Math.abs(leftDropY - rightDropY) < faceH * 0.15 && sideWidthRatio > 1.22 && dropRatio > 1.55)) hairStyleId = 'twinBraids';
-    else if (sideWidthRatio < 1.22) hairStyleId = 'frenchBraid';
-    else hairStyleId = 'boxbraids';
-  } else if (isUpdoSheet || hasTwinPeaks) {
-    if (hasTwinPeaks) hairStyleId = hangBelowForeheadRatio >= 1.15 ? 'twinPigtails' : 'spaceBuns';
-    else if (hangBelowForeheadRatio >= 1.25) hairStyleId = waveAmplitude >= 0.44 ? 'highPonyWaves' : 'ponytail';
-    else if (hangBelowForeheadRatio >= 0.98) hairStyleId = 'lowpony';
-    else hairStyleId = crownRatio >= 0.34 ? 'bun' : 'lowbun';
-  } else if (isCurlySheet) {
-    if (dropRatio >= 1.95) hairStyleId = 'longCurly';
-    else if (dropRatio >= 1.35) hairStyleId = 'curlyBob';
-    else if (crownRatio >= 0.42 && sideWidthRatio >= 1.48) hairStyleId = 'afro';
-    else if (crownRatio >= 0.36 && sideWidthRatio < 1.32) hairStyleId = 'curlytop';
-    else if (sideWidthRatio >= 1.32) hairStyleId = 'curls';
-    else hairStyleId = 'twa';
-  } else if (isFadeSheet) {
-    hairStyleId = crownRatio >= 0.40 ? 'highfade' : crownRatio >= 0.28 ? 'undercut' : 'lowfade';
-  } else if (isSpikySheet || centerSpikeHigher) {
-    hairStyleId = centerSpikeHigher && sideWidthRatio < 1.24 ? 'mohawk' : 'spiky';
-  } else if (isBobSheet) {
-    hairStyleId = waveAmplitude >= 0.56 ? 'curlyBob' : 'bob';
-  } else if (isLobSheet) {
-    hairStyleId = curtainSplit ? 'curtainBangs' : 'lob';
-  } else if (isShagSheet) {
-    hairStyleId = dropRatio >= 1.45 ? (curtainSplit ? 'wolfcut' : 'curtainBangs') : 'shag';
-  } else {
-    // Pure visual classification (works on ANY arbitrary uploaded photo or unnamed sheet!)
-    if (hCnt < 12 && crownRatio < 0.08) hairStyleId = 'bald';
-    else if (dropRatio >= 2.05) {
-      if (waveAmplitude >= 0.62) hairStyleId = 'longCurly';
-      else if (asymmetricSweep) hairStyleId = 'sideSweep';
-      else if (waveAmplitude >= 0.32) hairStyleId = 'longWavy';
-      else hairStyleId = 'longStraight';
-    } else if (dropRatio >= 1.42) {
-      if (earExposed && bangsCoverage < 0.25 && sideWidthRatio < 1.36) hairStyleId = 'halfUpWaves';
-      else if (curtainSplit && crownRatio >= 0.26) hairStyleId = 'wolfcut';
-      else if (curtainSplit) hairStyleId = 'curtainBangs';
-      else if (bangsCoverage >= 0.35) hairStyleId = 'shag';
-      else if (waveAmplitude >= 0.58) hairStyleId = 'curlyBob';
-      else if (waveAmplitude >= 0.38) hairStyleId = 'mediumWavy';
-      else hairStyleId = 'lob';
-    } else if (dropRatio >= 1.12) {
-      if (waveAmplitude >= 0.58 && sideWidthRatio >= 1.38) hairStyleId = 'curlyBob';
-      else if (sideWidthRatio >= 1.30) hairStyleId = 'bob';
-      else if (earExposed && dropRatio > 1.24 && sideWidthRatio < 1.24) hairStyleId = 'mullet';
-      else hairStyleId = 'pixie';
+  let hairStyleId = opts.curatedStyleId || 'lob';
+  if (!opts.curatedStyleId) {
+    if (isLocsSheet) {
+      // Never trap high loc buns into `locsTied`: detect high bun updo first, then long locs, medium bob locs, tied back!
+      if (crownRatio >= 0.38 && hangBelowForeheadRatio < 1.02) hairStyleId = 'braidedUpdo';
+      else if (hangBelowForeheadRatio >= 1.28) hairStyleId = 'locsLong';
+      else if (earExposed && sideWidthRatio < 1.24 && hangBelowForeheadRatio < 0.92) hairStyleId = 'locsTied';
+      else hairStyleId = 'locsShort';
+    } else if (isBraidSheet) {
+      if (crownRatio >= 0.36 && hangBelowForeheadRatio < 1.05) hairStyleId = 'braidedUpdo';
+      else if (hangBelowForeheadRatio < 0.88) hairStyleId = 'cornrows';
+      else if (hasTwinPeaks || (Math.abs(leftDropY - rightDropY) < faceH * 0.15 && sideWidthRatio > 1.22 && hangBelowForeheadRatio > 1.25)) hairStyleId = 'twinBraids';
+      else if (sideWidthRatio < 1.22) hairStyleId = 'frenchBraid';
+      else hairStyleId = 'boxbraids';
+    } else if (isUpdoSheet || hasTwinPeaks) {
+      if (hasTwinPeaks) hairStyleId = hangBelowForeheadRatio >= 1.15 ? 'twinPigtails' : 'spaceBuns';
+      else if (hangBelowForeheadRatio >= 1.25) hairStyleId = waveAmplitude >= 0.44 ? 'highPonyWaves' : 'ponytail';
+      else if (hangBelowForeheadRatio >= 0.98) hairStyleId = 'lowpony';
+      else hairStyleId = crownRatio >= 0.34 ? 'bun' : 'lowbun';
+    } else if (isCurlySheet) {
+      if (crownRatio >= 0.44 && earExposed && hangBelowForeheadRatio < 0.95) hairStyleId = 'afropuff';
+      else if (hangBelowForeheadRatio >= 1.55) hairStyleId = 'longCurly';
+      else if (hangBelowForeheadRatio >= 1.05) hairStyleId = 'curlyBob';
+      else if (crownRatio >= 0.40 && sideWidthRatio >= 1.46) hairStyleId = 'afro';
+      else if (crownRatio >= 0.34 && sideWidthRatio < 1.32) hairStyleId = 'curlytop';
+      else if (sideWidthRatio >= 1.32) hairStyleId = 'curls';
+      else hairStyleId = 'twa';
+    } else if (isFadeSheet) {
+      hairStyleId = crownRatio >= 0.38 ? 'highfade' : crownRatio >= 0.26 ? 'undercut' : 'lowfade';
+    } else if (isSpikySheet || centerSpikeHigher) {
+      hairStyleId = centerSpikeHigher && sideWidthRatio < 1.24 ? 'mohawk' : 'spiky';
+    } else if (isBobSheet) {
+      hairStyleId = waveAmplitude >= 0.56 ? 'curlyBob' : 'bob';
+    } else if (isLobSheet) {
+      hairStyleId = curtainSplit ? 'curtainBangs' : 'lob';
+    } else if (isShagSheet) {
+      hairStyleId = hangBelowForeheadRatio >= 1.15 ? (curtainSplit ? 'wolfcut' : 'curtainBangs') : 'shag';
     } else {
-      if (crownRatio >= 0.44 && sideWidthRatio >= 1.48) hairStyleId = 'afro';
-      else if (crownRatio >= 0.38 && sideWidthRatio < 1.26) hairStyleId = hairTexStd > 28 ? 'curlytop' : 'pompadour';
-      else if (crownRatio >= 0.28 && sideWidthRatio < 1.22) hairStyleId = 'quiff';
-      else if (crownRatio <= 0.14) hairStyleId = 'buzz';
-      else if (Math.abs(partPosition) >= 0.24) hairStyleId = 'sidepart';
-      else if (earExposed && bangsCoverage < 0.12 && crownRatio >= 0.20) hairStyleId = 'slickback';
-      else if (sideWidthRatio < 1.15) hairStyleId = 'lowfade';
-      else hairStyleId = 'crew';
+      // Pure visual classification (works on ANY arbitrary uploaded photo or unnamed sheet!)
+      if (hCnt < 12 && crownRatio < 0.08) hairStyleId = 'bald';
+      else if (hangBelowForeheadRatio >= 1.60) {
+        if (waveAmplitude >= 0.62) hairStyleId = 'longCurly';
+        else if (asymmetricSweep) hairStyleId = 'sideSweep';
+        else if (waveAmplitude >= 0.32) hairStyleId = 'longWavy';
+        else hairStyleId = 'longStraight';
+      } else if (hangBelowForeheadRatio >= 1.08) {
+        if (earExposed && bangsCoverage < 0.25 && sideWidthRatio < 1.36) hairStyleId = 'halfUpWaves';
+        else if (curtainSplit && crownRatio >= 0.26) hairStyleId = 'wolfcut';
+        else if (curtainSplit) hairStyleId = 'curtainBangs';
+        else if (bangsCoverage >= 0.35) hairStyleId = 'shag';
+        else if (waveAmplitude >= 0.58) hairStyleId = 'curlyBob';
+        else if (waveAmplitude >= 0.38) hairStyleId = 'mediumWavy';
+        else hairStyleId = 'lob';
+      } else if (hangBelowForeheadRatio >= 0.85) {
+        if (waveAmplitude >= 0.58 && sideWidthRatio >= 1.38) hairStyleId = 'curlyBob';
+        else if (sideWidthRatio >= 1.30) hairStyleId = 'bob';
+        else if (earExposed && sideWidthRatio < 1.24) hairStyleId = 'mullet';
+        else hairStyleId = 'pixie';
+      } else {
+        if (crownRatio >= 0.42 && sideWidthRatio >= 1.46) hairStyleId = 'afro';
+        else if (crownRatio >= 0.36 && sideWidthRatio < 1.26) hairStyleId = hairTexStd > 28 ? 'curlytop' : 'pompadour';
+        else if (crownRatio >= 0.28 && sideWidthRatio < 1.22) hairStyleId = 'quiff';
+        else if (crownRatio <= 0.14) hairStyleId = 'buzz';
+        else if (Math.abs(partPosition) >= 0.24) hairStyleId = 'sidepart';
+        else if (earExposed && bangsCoverage < 0.12 && crownRatio >= 0.20) hairStyleId = 'slickback';
+        else if (sideWidthRatio < 1.15) hairStyleId = 'lowfade';
+        else hairStyleId = 'crew';
+      }
     }
   }
 
@@ -524,26 +591,35 @@ export function extractHairFromReferenceCrop(
   const rootHex = rgbToHex(hairR * 0.80, hairG * 0.78, hairB * 0.78);
   const tipHex = rgbToHex(clamp(hairR * 1.16, 0, 255), clamp(hairG * 1.14, 0, 255), clamp(hairB * 1.10, 0, 255));
 
+  const ov = opts.curatedOverrides ?? {};
+  const finalBackLen = ov.backLengthRatio ?? backLengthRatio;
+  const finalWave = ov.waveAmplitude ?? waveAmplitude;
+  const finalBangs = ov.bangsCoverage ?? bangsCoverage;
+  const finalCrownLift = ov.crownLiftM ?? crownLiftM;
+  const finalPart = ov.partPosition ?? partPosition;
+  const finalEar = ov.earExposed ?? (earExposed || hairStyleId === 'halfUpWaves' || hairStyleId === 'slickback' || hairStyleId === 'pompadour' || hairStyleId === 'mohawk');
+
   const hairProfile: HairSheetProfile = {
     ...baseProf,
-    partPosition,
-    crownLiftM,
+    partPosition: finalPart,
+    crownLiftM: finalCrownLift,
     templeVolumeM,
     backVolumeM: round3(clamp(0.011 + crownRatio * 0.018, 0.010, 0.024)),
-    leftLengthRatio,
-    rightLengthRatio,
-    backLengthRatio,
-    waveAmplitude,
+    leftLengthRatio: ov.backLengthRatio ?? leftLengthRatio,
+    rightLengthRatio: ov.backLengthRatio ?? rightLengthRatio,
+    backLengthRatio: finalBackLen,
+    waveAmplitude: finalWave,
     waveFrequency,
-    bangsCoverage,
+    bangsCoverage: finalBangs,
     halfUpGather: hairStyleId === 'halfUpWaves',
-    earExposed: earExposed || hairStyleId === 'halfUpWaves' || hairStyleId === 'slickback' || hairStyleId === 'pompadour' || hairStyleId === 'mohawk',
+    earExposed: finalEar,
     crownProfileMm: [round2(clamp(apexMm * 0.42, 3.8, 8.5)), apexMm, round2(clamp(apexMm * 1.05, 8.5, 22.0)), round2(clamp(apexMm * 0.75, 6.0, 15.0))],
     rootHex,
     midHex: hairHex,
     tipHex,
   };
 
+  const displayTitle = opts.curatedLabel ? `${opts.curatedLabel} (${styleObj.name})` : styleObj.name;
   return {
     hairStyleId: styleObj.id,
     styleName: styleObj.name,
@@ -553,13 +629,13 @@ export function extractHairFromReferenceCrop(
       crownRatio: round2(crownRatio),
       sideWidthRatio: round2(sideWidthRatio),
       dropRatio: round2(dropRatio),
-      bangsCoverage,
-      partPosition,
-      waveAmplitude,
+      bangsCoverage: finalBangs,
+      partPosition: finalPart,
+      waveAmplitude: finalWave,
       hasTwinPeaks,
-      earExposed,
+      earExposed: finalEar,
       curtainSplit,
     },
-    summary: `${styleObj.name} (length ${Math.round(backLengthRatio * 100)}%, wave ${Math.round(waveAmplitude * 100)}%, bangs ${Math.round(bangsCoverage * 100)}%)`,
+    summary: `${displayTitle} (length ${Math.round(finalBackLen * 100)}%, wave ${Math.round(finalWave * 100)}%, bangs ${Math.round(finalBangs * 100)}%)`,
   };
 }
