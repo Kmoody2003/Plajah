@@ -15,7 +15,7 @@ export interface SimInput {
   rail?: RailNetwork | null; airport?: AirportLayout | null;
   water?: (x: number, z: number) => boolean;
   seed?: number; maxCars?: number; dayLength?: number; startHour?: number;
-  /** inside downtown (every four-way junction there is signalised, and every junction gets crosswalks) */
+  /** inside downtown (every four-way junction there is signalised; its stop lines leave room for a crosswalk, painted at signals and all-way stops) */
   downtown?: (x: number, z: number) => boolean;
 }
 

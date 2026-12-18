@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import {
   DIRECTOR_STYLES,
+  DASH_MOUNTS,
+  DRONE_MOVES,
   type DirectorStyleId,
   type DirectorWorld,
   type DirectedShot,
@@ -20,6 +22,8 @@ import {
   type ReplaySample,
   type ReplayShotType,
   SHOT_LABEL,
+  SCENIC_HELI_FOV,
+  scenicHeliAim,
   isSegmentClear3D,
   maxObstacleTopNear,
   planBroadcastEdit,
@@ -73,7 +77,9 @@ export interface ReplayDeps {
   opponents?: () => ReplayOpponentSource[];
   hAt: (x: number, z: number) => number;
   /** Optional: the lowest y a car body may sit at (x, z, yaw): the road under its four wheels. Replay poses are clamped to it so a car never sinks into a crest. */
-  floorAt?: (x: number, z: number, yaw: number) => number;
+  floorAt?: (x: number, z: number, yaw: number, y?: number) => number;
+  /** each wheel's travel that puts the tyre on the road under the posed car (out: FL FR RL RR, + = up); replaces the recorded travel when given */
+  wheelTravel?: (m: THREE.Object3D, out: number[]) => readonly number[];
   exag: () => number;
   blocked: (x: number, z: number) => boolean;
   /** Optional 3D building rooftop height oracle at (x, z) expanded by `margin` m (returns -Infinity when clear). */
@@ -89,9 +95,15 @@ export interface ReplayDeps {
   foliageBlocks?: DirectorWorld['foliageBlocks'];
   /** Optional: weather / time of day / wind / road water, recorded at the start and about once a second, replayed and restored. */
   env?: ReplayEnvHooks;
+  /** Optional: the lake / sea level (world y). Terrain below it is open water: turns on the director's scenic coast shots. */
+  waterY?: () => number | undefined;
+  /** Optional: the direction toward the sun, for backlit-water framing */
+  sunDir?: () => { x: number; y: number; z: number };
 }
 
 const STYLE_CYCLE: DirectorStyleId[] = ['gt', 'forza', 'auteur'];
+const _carP = new THREE.Vector3();
+const _v = new THREE.Vector3();
 
 export class Replay {
   readonly track = new ReplayTrack();
@@ -113,6 +125,7 @@ export class Replay {
   private shots: DirectedShot[] = [];
   private shotIdx = -1;
   private manualCam: number | null = null;
+  private manualVariant = 0;
   private manualShown = false;
   private manualAnchor = new THREE.Vector3();
   private manualAnchorEnd = new THREE.Vector3();
@@ -133,13 +146,30 @@ export class Replay {
 
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
-  private fov = 40;
-  private slow = 1;
+  /** the camera and its aim relative to the car: the rigs ease these, and the car's own (already smooth) motion is added back exactly */
+  private camOff = new THREE.Vector3();
+  private lookOff = new THREE.Vector3();
+  /** debug A/B: the old smoothing (easing the world position toward a target moving at race speed: its lag changed with every frame time) */
+  legacySmooth = false;
+  /** the replayed car's body box in its own frame (start()): where the action cam mounts go */
+  private carBox = { x: 0.95, yTop: 1.35, zF: 2.25, zR: -2.25 };
+  private dashP = new THREE.Vector3();
+  private dashQ = new THREE.Vector3();
+  private dashUp = new THREE.Vector3(0, 1, 0);
+  private dashRough = 0;
+  private dashPrevComp = [0, 0, 0, 0];
+  private sheared = false;
+  private dashTunnel = false;
+  /** the action cam's fisheye (the post pass's barrel amount, 0 = off) and its auto-exposure lag (a multiplier on the frame's exposure) */
+  lensBarrel = 0;
+  exposureBias = 1;
+  /** crash slow-mo factor (1 = normal); read by the replay's music sync */
+  slow = 1;
   private t = 0;
   private baseNear = 1;
   private baseFov = 55;
   private world: DirectorWorld;
-  private uiLast = { fill: '', style: '', tower: '', cam: '', reason: '' };
+  private uiLast = { fill: '', style: '', tower: '', cam: '', reason: '', rec: false, recTime: '', recDot: '' };
 
   private el: {
     root: HTMLElement;
@@ -153,6 +183,9 @@ export class Replay {
     bar: HTMLElement;
     fill: HTMLElement;
     hint: HTMLElement;
+    rec: HTMLElement;
+    recDot: HTMLElement;
+    recTime: HTMLElement;
   };
 
   constructor(private d: ReplayDeps) {
@@ -164,7 +197,10 @@ export class Replay {
       deckY: this.d.deckY,
       barrierAt: this.d.barrierAt,
       foliageBlocks: this.d.foliageBlocks,
+      sunDir: this.d.sunDir,
     };
+    const waterY = this.d.waterY;
+    if (waterY) Object.defineProperty(this.world, 'waterY', { get: waterY, enumerable: true });
     const env = this.d.env;
     this.envTrack = new ReplayEnvTrack(0.25, new Set(env?.discrete ?? []), new Map(env?.wrap ?? []));
 
@@ -184,7 +220,8 @@ export class Replay {
         <div data-r="reason" style="padding:5px 10px;background:rgba(14,10,24,.64);font:600 11px JetBrains Mono,monospace;letter-spacing:.08em;color:#ffd166;border-radius:3px"></div>
       </div>
       <div data-r="bar" style="position:absolute;left:26px;right:26px;bottom:calc(8vh + 24px);height:5px;background:rgba(255,255,255,.18);border-radius:3px"><div data-r="fill" style="height:100%;width:100%;transform:scaleX(0);transform-origin:0 50%;background:linear-gradient(90deg,#FF8C00,#00DAF3);border-radius:3px"></div></div>
-      <div data-r="hint" style="position:absolute;left:26px;bottom:calc(8vh + 5px);font:500 11px Inter,sans-serif;opacity:.78;letter-spacing:.05em">Space pause · ← → seek 5s · [ ] speed · G director style · C next cut · 1-8 pick camera · Esc return</div>`;
+      <div data-r="rec" style="position:absolute;right:30px;top:calc(8vh + 18px);display:none;font:600 13px JetBrains Mono,monospace;letter-spacing:.08em;color:rgba(255,255,255,.84);text-shadow:0 1px 3px rgba(0,0,0,.7)"><span data-r="recDot" style="color:#ff3b30">&#9679;</span> REC <span data-r="recTime"></span></div>
+      <div data-r="hint" style="position:absolute;left:26px;bottom:calc(8vh + 5px);font:500 11px Inter,sans-serif;opacity:.78;letter-spacing:.05em">Space pause · ← → seek 5s · [ ] speed · G director style · C next cut · 1-9, 0 pick camera · Esc return</div>`;
     document.body.appendChild(root);
     const q = (k: string): HTMLElement => root.querySelector(`[data-r="${k}"]`) as HTMLElement;
     this.el = {
@@ -199,6 +236,9 @@ export class Replay {
       bar: q('bar'),
       fill: q('fill'),
       hint: q('hint'),
+      rec: q('rec'),
+      recDot: q('recDot'),
+      recTime: q('recTime'),
     };
     this.el.styleBtn.addEventListener('click', () => this.cycleStyle());
   }
@@ -313,6 +353,14 @@ export class Replay {
 
     const c = this.d.car();
     this.savedCar = c ? { pos: c.position.clone(), rot: c.rotation.clone() } : null;
+    if (c && this.savedCar) {
+      // the body's box in the car's own frame, once: the action cam mounts sit on it (clamped: lamp beams and effects are children too)
+      c.position.set(0, 0, 0); c.rotation.set(0, 0, 0); c.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(c);
+      c.position.copy(this.savedCar.pos); c.rotation.copy(this.savedCar.rot); c.updateMatrixWorld(true);
+      const cl = (v: number, lo: number, hi: number): number => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : (lo + hi) / 2);
+      if (!b.isEmpty()) this.carBox = { x: cl(Math.max(-b.min.x, b.max.x), 0.75, 1.1), yTop: cl(b.max.y, 1.0, 1.75), zF: cl(b.max.z, 1.7, 2.6), zR: cl(b.min.z, -2.6, -1.7) };
+    }
     this.savedOpps = (this.d.opponents?.() ?? []).map((o) => ({
       mesh: o.mesh,
       x: o.mesh.position.x,
@@ -369,7 +417,12 @@ export class Replay {
     this.el.bot.style.height = '0';
     this.d.camera.near = this.baseNear;
     this.d.camera.fov = this.baseFov;
+    this.d.camera.up.set(0, 1, 0);
     this.d.camera.updateProjectionMatrix();
+    this.lensBarrel = 0;
+    this.exposureBias = 1;
+    this.sheared = false;
+    this.el.rec.style.display = 'none';
   }
 
   key(code: string): boolean {
@@ -387,8 +440,11 @@ export class Replay {
       const next = this.shots[Math.min(this.shots.length - 1, Math.max(0, this.shotIdx) + 1)];
       this.pt = next ? next.t0 : 0;
       this.envSnap = true;
-    } else if (/^Digit[1-8]$/.test(code)) {
-      this.manualCam = Number(code.slice(5)) - 1;
+    } else if (/^Digit[0-9]$/.test(code)) {
+      const k = Number(code.slice(5));
+      const pick = Math.min(MANUAL_SHOT_ORDER.length - 1, k === 0 ? 9 : k - 1);
+      this.manualVariant = pick === this.manualCam ? this.manualVariant + 1 : 0;
+      this.manualCam = pick;
       this.manualShown = false;
       this.manualHasAnchor = false;
       this.overrideType = null;
@@ -411,7 +467,7 @@ export class Replay {
     anchorStart: THREE.Vector3,
     anchorEnd: THREE.Vector3,
     hasAnchor: boolean,
-  ): { want: THREE.Vector3; look: THREE.Vector3; fov: number; follow: number; isStatic: boolean } {
+  ): { want: THREE.Vector3; look: THREE.Vector3; fov: number; follow: number; isStatic: boolean; rigid?: boolean } {
     const style = DIRECTOR_STYLES[this.style];
     const speed = Math.abs(s.speed);
     const fx = Math.sin(s.yaw);
@@ -440,16 +496,22 @@ export class Replay {
             want.copy(anchorStart);
           }
           const d = want.distanceTo(look);
+          // lenses by the width of the frame at the car (16:9): fov = 2 atan(W / (2 d aspect)). The car (4.6 m) fills a third of a 13 m frame.
+          const lens = (w: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, (2 * Math.atan(w / (3.56 * Math.max(1, d))) * 180) / Math.PI));
           if (type === 'apex-kerb') {
             look.set(s.x + fx * 0.9, s.y + 0.46, s.z + fz * 0.9);
-            fov = Math.max(24, Math.min(48, 50 - d * 0.52));
+            fov = lens(8, 20, 50);
           } else if (type === 'crane-jib') {
             look.set(s.x + fx * leadDist * 0.75, s.y + 0.85, s.z + fz * leadDist * 0.75);
-            fov = Math.max(22, Math.min(44, 46 - d * 0.25));
+            fov = lens(shot.scenic ? 40 : 22, 14, 44);
+          } else if (shot.scenic) {
+            // the lake vista: a wider frame (26 m) aimed a little past the car toward the water, so the lake and the horizon fill the background
+            look.set(s.x + fx * leadDist * 0.5 + lx * shot.side * 3, s.y + 0.4, s.z + fz * leadDist * 0.5 + lz * shot.side * 3);
+            fov = lens(26, 8, 40);
           } else {
-            // Classic GT telephoto lens breathing as car streaks past camera
+            // Classic GT telephoto lens breathing as car streaks past camera: a tight 13 m frame, the car a third of it
             look.set(s.x + fx * leadDist * 0.5, s.y + 0.74, s.z + fz * leadDist * 0.5);
-            fov = Math.max(12, Math.min(34, 430 / Math.max(12, d + 9)));
+            fov = lens(13, 6, 36);
           }
           follow = 0;
           isStatic = true;
@@ -465,7 +527,7 @@ export class Replay {
         const r = 5.4 + Math.min(2.2, speed * 0.032);
         want.set(s.x + Math.sin(ang) * r, s.y + 1.28 + u * 0.34, s.z + Math.cos(ang) * r);
         look.set(s.x + fx * leadDist * 0.95, s.y + 0.78, s.z + fz * leadDist * 0.95);
-        fov = 42 + Math.min(10, speed * 0.11);
+        fov = 38 + Math.min(8, speed * 0.085);
         follow = 8.5;
         break;
       }
@@ -513,18 +575,107 @@ export class Replay {
         break;
       }
       case 'heli': {
-        // Broadcast helicopter sweeping smoothly above downtown skyline (auto-elevated above surrounding roofs)
-        const ang = s.yaw + Math.PI + shot.side * (0.78 - u * 1.28);
-        const r = 46 - u * 11;
-        const rawX = s.x + Math.sin(ang) * r;
-        const rawZ = s.z + Math.cos(ang) * r;
-        const obstacleTop = maxObstacleTopNear(this.world, rawX, rawZ, 22);
-        const h = Math.max(s.y + 34 - u * 6, obstacleTop + 14);
-        want.set(rawX, h, rawZ);
-        look.set(s.x + fx * 12, s.y + 0.8, s.z + fz * 12);
-        fov = 32;
-        follow = 3.2;
+        const sway = (k: number): number => Math.sin(this.pt * 0.61 + k) * 0.7 + Math.sin(this.pt * 1.37 + k * 2.1) * 0.3;
+        if (shot.scenic && hasAnchor) {
+          // over the lake: the camera ship holds station off the cliff (a slow drift), the car small on the road above the water
+          const ease = u * u * (3 - 2 * u);
+          want.lerpVectors(anchorStart, anchorEnd, ease);
+          want.x += sway(0) * 1.2; want.y += sway(1.7) * 0.8; want.z += sway(3.1) * 1.2;
+          // the car in the upper third, the water filling the bottom of the frame
+          scenicHeliAim(want, _v.set(s.x + fx * leadDist, s.y + 0.6, s.z + fz * leadDist), look);
+          fov = SCENIC_HELI_FOV;
+          follow = 0;
+          isStatic = true;
+          break;
+        }
+        // Broadcast helicopter: high and far on the side or front quarter, a long lens, a slow orbit and a slight sway. It flies to where the
+        // car will be (a second ahead), so it leads through the corners instead of trailing them.
+        const ahead = this.sampleAt(this.pt + 1.1);
+        const dYaw = Math.atan2(Math.sin(ahead.yaw - s.yaw), Math.cos(ahead.yaw - s.yaw));
+        const heading = s.yaw + dYaw * 0.6;
+        const quarter = shot.seed < 0.5 ? 0.6 : 1.25;                 // front quarter or abeam
+        const ang = heading + shot.side * (quarter + 0.35 * u);
+        const r = 82 + shot.seed * 26;
+        const cx = s.x + (ahead.x - s.x) * 0.35, cz = s.z + (ahead.z - s.z) * 0.35;
+        const rawX = cx + Math.sin(ang) * r;
+        const rawZ = cz + Math.cos(ang) * r;
+        const obstacleTop = maxObstacleTopNear(this.world, rawX, rawZ, 26);
+        const h = Math.max(s.y + 30 + shot.seed * 16, obstacleTop + 16, this.world.groundY(rawX, rawZ) + 24);
+        want.set(rawX + sway(0) * 1.5, h + sway(2.3), rawZ + sway(4.1) * 1.5);
+        const lead = Math.min(12, speed * 0.3);
+        look.set(s.x + fx * lead, s.y + 0.7, s.z + fz * lead);
+        // a 24 m frame at the car: long glass from far away
+        fov = Math.max(6, Math.min(30, (2 * Math.atan(24 / (3.56 * Math.max(1, want.distanceTo(look)))) * 180) / Math.PI));
+        follow = 1.6;
         break;
+      }
+      case 'drone': {
+        if (shot.scenic && hasAnchor) {
+          // the coast reveal: low beside the road on the land side, rising out over the cliff edge; the aim slides from the car to the water
+          const ease = u * u * (3 - 2 * u);
+          want.lerpVectors(anchorStart, anchorEnd, ease);
+          const sea = new THREE.Vector3(lx * shot.side, 0, lz * shot.side);
+          look.set(s.x, s.y + 0.7, s.z).addScaledVector(sea, 70 * ease);
+          look.y -= 14 * ease;
+          fov = 50;
+          follow = 0;
+          isStatic = true;
+          break;
+        }
+        const move = shot.variant ?? 0;
+        const safeY = (x: number, z: number, y: number): number => Math.max(y, maxObstacleTopNear(this.world, x, z, 16) + 10, this.world.groundY(x, z) + 12);
+        if (move === 0) {
+          // top-down: straight over the car, a little ahead, slowly climbing and turning with it
+          const h = 34 + u * 14;
+          const px = s.x + fx * (4 + speed * 0.12), pz = s.z + fz * (4 + speed * 0.12);
+          want.set(px - fx * 0.6, safeY(px, pz, s.y + h), pz - fz * 0.6);
+          look.set(px, s.y, pz);
+          fov = 46;
+          follow = 4;
+        } else if (move === 1) {
+          // high three-quarter reveal: from behind and above, rising and pushing past the car as it runs on
+          const back = 26 - u * 20, h = 14 + u * 22;
+          const px = s.x - fx * back + lx * shot.side * 14, pz = s.z - fz * back + lz * shot.side * 14;
+          want.set(px, safeY(px, pz, s.y + h), pz);
+          look.set(s.x + fx * (6 + u * 16), s.y + 0.5, s.z + fz * (6 + u * 16));
+          fov = 44;
+          follow = 3;
+        } else {
+          // corner sweep: the drone swings across the corner as the car goes through it, high and wide
+          const ang = s.yaw + Math.PI * 0.5 * shot.side + (u - 0.5) * 1.6 * shot.side;
+          const px = s.x + Math.sin(ang) * 30, pz = s.z + Math.cos(ang) * 30;
+          want.set(px, safeY(px, pz, s.y + 24 - u * 6), pz);
+          look.set(s.x + fx * 4, s.y + 0.5, s.z + fz * 4);
+          fov = 42;
+          follow = 2.6;
+        }
+        break;
+      }
+      case 'dashcam': {
+        // an action cam bolted to the car: rides the body rigidly (pitch, roll, every bump), a fisheye lens
+        const car = this.d.car();
+        const B = this.carBox;
+        const sd = shot.side >= 0 ? 1 : -1;
+        const mount = shot.variant ?? 0;
+        const p = this.dashP, q = this.dashQ;
+        if (mount === 0) { p.set(0, B.yTop * 0.74 + 0.08, B.zF * 0.42); q.set(0, B.yTop * 0.55, B.zF + 30); }
+        else if (mount === 1) { p.set(0, B.yTop + 0.13, -0.15); q.set(0, B.yTop * 0.75, 30); }
+        else if (mount === 2) { p.set(sd * (B.x + 0.1), B.yTop * 0.68, B.zF * 0.36); q.set(sd * B.x * 0.75, 0.5, B.zR - 7); }
+        else if (mount === 3) { p.set(0, B.yTop * 0.42, B.zR - 0.07); q.set(0, B.yTop * 0.4, B.zR - 30); }
+        else { p.set(sd * (B.x + 0.24), 0.3, -0.05); q.set(sd * B.x * 0.9, 0.34, B.zF * 0.66); }
+        if (car) {
+          car.updateMatrixWorld();
+          want.copy(p).applyMatrix4(car.matrixWorld);
+          look.copy(q).applyMatrix4(car.matrixWorld);
+          this.dashUp.set(0, 1, 0).transformDirection(car.matrixWorld);
+        } else {
+          this.local(s, p.x, p.y, p.z, want);
+          this.local(s, q.x, q.y, q.z, look);
+          this.dashUp.set(0, 1, 0);
+        }
+        fov = 84;                                                       // ~118 deg across a 16:9 frame
+        follow = 0;
+        return { want, look, fov, follow, isStatic: false, rigid: true };
       }
       case 'tunnel-chase': {
         // Tight low-slung chase camera guaranteed clear inside tunnels & narrow street canyons
@@ -555,15 +706,17 @@ export class Replay {
   }
 
   private applyLivePose(s: ReplaySample, opps: ReplayOppPose[], stepDt: number): void {
-    type CarUpdate = (sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly [number, number, number, number]) => void;
+    type CarUpdate = (sp: number, st: number, dt: number, lights?: boolean, brake?: number, wetNight?: number, wheelComp?: readonly [number, number, number, number], wheelSpeed?: readonly number[], brakeHeat?: readonly number[]) => void;
     const car = this.d.car();
     if (car) {
-      const fl = this.d.floorAt ? this.d.floorAt(s.x, s.z, s.yaw) : -Infinity;
+      const fl = this.d.floorAt ? this.d.floorAt(s.x, s.z, s.yaw, s.y) : -Infinity;
       car.position.set(s.x, Number.isFinite(fl) ? Math.max(s.y, fl) : s.y, s.z);
       car.rotation.order = 'YXZ';
       car.rotation.set(s.pitch, s.yaw, s.roll);
-      // the recorded steer, lights, brake, wet/night AND the four wheels' suspension travel, so wheels, arms and dampers stay joined
-      (car.userData.update as CarUpdate | undefined)?.(s.speed, s.steerAngle, stepDt, (s.flags & REPLAY_FLAG_HEADLIGHTS) !== 0 || s.wetNight > 0.25, s.brake, s.wetNight, s.wheelComp);
+      // the recorded steer, lights, brake, wet/night AND the four wheels' suspension travel, so wheels, arms and dampers stay joined; the travel is
+      // re-seated on the road under the body as it is drawn now (the floor clamp and the interpolation move it), so no tyre floats or sinks
+      const wt = this.d.wheelTravel ? this.d.wheelTravel(car, (car.userData.__replayTravel as number[] | undefined) ?? (car.userData.__replayTravel = [0, 0, 0, 0])) : s.wheelComp;
+      (car.userData.update as CarUpdate | undefined)?.(s.speed, s.steerAngle, stepDt, (s.flags & REPLAY_FLAG_HEADLIGHTS) !== 0 || s.wetNight > 0.25, s.brake, s.wetNight, wt as readonly [number, number, number, number] | undefined, s.wheelSpeed, s.brakeHeat);
     }
     if (!opps.length) return;
     const live = this.d.opponents?.() ?? [];
@@ -571,11 +724,12 @@ export class Replay {
       const src = live[p.slot];
       if (!src) continue;
       const m = src.mesh;
-      const ofl = this.d.floorAt ? this.d.floorAt(p.x, p.z, p.yaw) : -Infinity;
+      const ofl = this.d.floorAt ? this.d.floorAt(p.x, p.z, p.yaw, p.y) : -Infinity;
       m.position.set(p.x, Number.isFinite(ofl) ? Math.max(p.y, ofl) : p.y, p.z);
       m.rotation.order = 'YXZ';
       m.rotation.set(p.pitch, p.yaw, p.roll);
-      (m.userData.update as CarUpdate | undefined)?.(p.speed, p.steer, stepDt, p.wetNight > 0.25, p.brake, p.wetNight, p.wheelComp ?? undefined);
+      const owt = this.d.wheelTravel ? this.d.wheelTravel(m, (m.userData.__replayTravel as number[] | undefined) ?? (m.userData.__replayTravel = [0, 0, 0, 0])) : p.wheelComp ?? undefined;
+      (m.userData.update as CarUpdate | undefined)?.(p.speed, p.steer, stepDt, p.wetNight > 0.25, p.brake, p.wetNight, owt as readonly [number, number, number, number] | undefined);
     }
   }
 
@@ -650,14 +804,18 @@ export class Replay {
     const hasAnchor = useManualAnchor ? this.manualHasAnchor : baseShot.hasAnchor;
 
     const u = Math.max(0, Math.min(1, (this.pt - baseShot.t0) / Math.max(0.05, baseShot.t1 - baseShot.t0)));
-    let rig = this.computeRigFrame(activeType, baseShot, u, s, opps, anchorStart, anchorEnd, hasAnchor);
+    // a manual pick of another camera type: the planned shot's coast anchor and move are not its own (the key pressed again steps the drone move / cam mount)
+    const rigShot: DirectedShot = this.manualCam !== null && activeType !== baseShot.type
+      ? { ...baseShot, scenic: 0, variant: this.manualVariant % (activeType === 'drone' ? DRONE_MOVES.length : DASH_MOUNTS.length) }
+      : baseShot;
+    let rig = this.computeRigFrame(activeType, rigShot, u, s, opps, anchorStart, anchorEnd, hasAnchor && (useManualAnchor || rigShot === baseShot || !baseShot.scenic));
 
     // Live mid-shot 3D occlusion watchdog: if a building/bridge/cliff blocks sightline for > 0.14s,
     // cleanly cut to an unobstructed camera-car dolly / tunnel-chase rig!
     const clearNow = isSegmentClear3D(this.world, rig.want.x, rig.want.y, rig.want.z, s.x, s.y + 0.72, s.z, 0.85);
     if (!clearNow) {
       this.occludedTimer += playDt;
-      if (this.occludedTimer > 0.14 && !this.overrideType && activeType !== 'tunnel-chase' && activeType !== 'fender-brake') {
+      if (this.occludedTimer > 0.14 && !this.overrideType && activeType !== 'tunnel-chase' && activeType !== 'fender-brake' && activeType !== 'dashcam') {
         const inTun = (s.flags & REPLAY_FLAG_TUNNEL) !== 0 || !!this.world.inTunnel?.(s.x, s.z);
         this.overrideType = inTun ? 'tunnel-chase' : 'chase-dolly';
         this.cameraCut = true;
@@ -677,7 +835,7 @@ export class Replay {
     // the body across the street and ramped the lens at the zoom limit for a second or more: the "zoom" after some cuts. Cut to it.
     // (Not the heli: it rides over roofs on purpose. At most one such cut per 0.6 s, so a solver flickering at a colonnade can't strobe.)
     this.sinceCut += playDt;
-    if (!this.cameraCut && this.haveRig && activeType !== 'heli' && this.sinceCut > 0.6) {
+    if (!this.cameraCut && this.haveRig && activeType !== 'heli' && activeType !== 'dashcam' && this.sinceCut > 0.6) {
       const adv = playDt * this.rate * this.slow;                       // replay seconds this frame: continuous rigs move with them
       const cx = rig.isStatic ? 0 : s.x - this.prevRigCar.x;
       const cy = rig.isStatic ? 0 : s.y - this.prevRigCar.y;
@@ -692,12 +850,13 @@ export class Replay {
     this.haveRig = true;
 
     const styleMeta = DIRECTOR_STYLES[this.style];
+    const carP = _carP.set(s.x, s.y, s.z);
     if (this.cameraCut) {
       // Snap cleanly on broadcast cuts — never swoop across the city!
       this.camPos.copy(rig.want);
       this.camLook.copy(rig.look);
       this.fov = rig.fov;
-    } else {
+    } else if (this.legacySmooth) {
       if (rig.follow === 0) this.camPos.copy(rig.want);
       else this.camPos.lerp(rig.want, 1 - Math.exp(-playDt * rig.follow));
       this.camLook.lerp(rig.look, 1 - Math.exp(-playDt * styleMeta.panLag));
@@ -705,11 +864,51 @@ export class Replay {
       const lensStep = (rig.fov-this.fov)*(1-Math.exp(-playDt*4));
       const limit = Math.min(0.65,playDt*9);
       this.fov += Math.max(-limit,Math.min(limit,lensStep));
+    } else {
+      // The rigs ease in the car's frame. Easing the world position toward a target running at 50 m/s left the camera metres behind it,
+      // and how many metres changed with every frame's length (a 33 ms frame closes more of the gap than a 16 ms one): the car shook in
+      // the frame on every uneven frame. Here the car's own motion (already smooth) is carried exactly; only the offset eases.
+      if (rig.rigid || rig.follow === 0) this.camOff.subVectors(rig.want, carP);
+      else this.camOff.lerp(_v.subVectors(rig.want, carP), 1 - Math.exp(-playDt * rig.follow));
+      if (rig.rigid) this.lookOff.subVectors(rig.look, carP);
+      else this.lookOff.lerp(_v.subVectors(rig.look, carP), 1 - Math.exp(-playDt * styleMeta.panLag));
+      this.camPos.addVectors(carP, this.camOff);
+      this.camLook.addVectors(carP, this.lookOff);
+      // the lens: a fixed camera's zoom follows the (smooth) distance to the car closely, a moving rig's eases
+      const fixed = rig.isStatic || rig.rigid;
+      const lensStep = (rig.fov - this.fov) * (1 - Math.exp(-playDt * (fixed ? 10 : 4)));
+      const limit = playDt * (fixed ? 45 : 9);
+      this.fov += Math.max(-limit, Math.min(limit, lensStep));
     }
+    if (this.cameraCut || this.legacySmooth) { this.camOff.subVectors(this.camPos, carP); this.lookOff.subVectors(this.camLook, carP); }
 
     const cam = this.d.camera;
     cam.position.copy(this.camPos);
-    if (activeType !== 'heli' && activeType !== 'fender-brake') {
+    const onboard = activeType === 'dashcam';
+    this.lensBarrel = onboard ? 0.3 : 0;
+    if (onboard) {
+      // mount vibration: speed and road roughness (the suspension's own movement), a buzz the frame rate aliases like a real action cam's
+      const wc = s.wheelComp;
+      const rough = wc ? Math.abs(wc[0] - this.dashPrevComp[0]) + Math.abs(wc[1] - this.dashPrevComp[1]) + Math.abs(wc[2] - this.dashPrevComp[2]) + Math.abs(wc[3] - this.dashPrevComp[3]) : 0;
+      if (wc) for (let k = 0; k < 4; k++) this.dashPrevComp[k] = wc[k];
+      this.dashRough += (Math.min(0.2, rough + s.hit * 0.1) - this.dashRough) * Math.min(1, playDt * 8);
+      const sp = Math.abs(s.speed), tt = this.pt;
+      const amp = (0.0012 + sp * 0.00005) * (1 + this.dashRough * 40) * (this.paused ? 0 : 1);
+      cam.position.x += (Math.sin(tt * 97.1) * 0.6 + Math.sin(tt * 151.7 + 1.1) * 0.4) * amp;
+      cam.position.y += (Math.sin(tt * 83.3 + 0.4) * 0.6 + Math.sin(tt * 173.9) * 0.4) * amp * 1.4;
+      cam.position.z += Math.sin(tt * 119.3 + 2.2) * amp * 0.5;
+      cam.up.copy(this.dashUp);
+      // auto exposure that lags: blown out for a moment after the cut and at a tunnel exit, dark at a tunnel entry
+      const tun = (s.flags & REPLAY_FLAG_TUNNEL) !== 0;
+      if (this.cameraCut) { this.exposureBias = 1.45; this.dashTunnel = tun; }
+      else if (tun !== this.dashTunnel) { this.exposureBias = tun ? 0.5 : 2.1; this.dashTunnel = tun; }
+      this.exposureBias += (1 - this.exposureBias) * (1 - Math.exp(-playDt * 1.7));
+    } else {
+      cam.up.set(0, 1, 0);
+      this.exposureBias = 1;
+      this.dashRough = 0;
+    }
+    if (activeType !== 'heli' && activeType !== 'fender-brake' && !onboard) {
       // Subtle low-frequency broadcast camera breathing (eliminates 39/53 rad/s high-frequency aliasing jitter!)
       const speed = Math.abs(s.speed);
       const prox = 1 / Math.max(1, this.camPos.distanceTo(this.camLook) * 0.08);
@@ -718,14 +917,21 @@ export class Replay {
       cam.position.y += Math.sin(this.t * 4.3) * amp;
     }
     cam.lookAt(this.camLook);
-    const near = cam.position.distanceTo(this.camLook) < 5 ? 0.075 : 0.35;
-    if (cam.near !== near || this.cameraCut || Math.abs(cam.fov - this.fov) > 0.001) {
+    const near = onboard ? 0.05 : cam.position.distanceTo(this.camLook) < 5 ? 0.075 : 0.35;
+    // the action cam's rolling shutter: on a bump the frame skews a little (rows read out at different times), a shear in the projection
+    const shear = onboard && !this.paused ? this.dashRough * 0.5 * Math.sin(this.pt * 61.0) : 0;
+    if (cam.near !== near || this.cameraCut || Math.abs(cam.fov - this.fov) > 0.001 || shear !== 0 || this.sheared) {
       cam.near = near;
       cam.fov = this.fov;
       cam.updateProjectionMatrix();
+      if (shear !== 0) {
+        cam.projectionMatrix.elements[4] = shear * cam.projectionMatrix.elements[5] * 0.08;
+        cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+      }
+      this.sheared = shear !== 0;
     }
 
-    this.updateUi(activeType, baseShot, s);
+    this.updateUi(activeType, rigShot, s);
   }
 
   private updateUi(type: ReplayShotType, shot: DirectedShot, s: ReplaySample): void {
@@ -756,8 +962,23 @@ export class Replay {
 
     if (tower !== this.uiLast.tower) { this.uiLast.tower = tower; e.tower.innerHTML = tower; }
     const focalEq = Math.round(24 / Math.max(0.15, Math.tan((this.fov * Math.PI) / 360)));
-    const camTxt = `CAM ${this.shotIdx + 1} · ${SHOT_LABEL[type]} · ${focalEq}mm`;
+    const v = shot.variant ?? 0;
+    const label = type === 'drone' ? `${SHOT_LABEL[type]} · ${shot.scenic ? 'COAST REVEAL' : DRONE_MOVES[v % DRONE_MOVES.length]}`
+      : type === 'dashcam' ? `${SHOT_LABEL[type]} · ${DASH_MOUNTS[v % DASH_MOUNTS.length]}`
+      : SHOT_LABEL[type];
+    const lensTxt = type === 'dashcam' ? 'FISHEYE 118°' : `${focalEq}mm`;
+    const camTxt = `CAM ${this.shotIdx + 1} · ${label} · ${lensTxt}`;
     if (camTxt !== this.uiLast.cam) { this.uiLast.cam = camTxt; e.cam.textContent = camTxt; }
+    // the action cam's own overlay: a recording dot and a running clock, small, top right
+    const recOn = type === 'dashcam';
+    if (recOn !== this.uiLast.rec) { this.uiLast.rec = recOn; e.rec.style.display = recOn ? 'block' : 'none'; }
+    if (recOn) {
+      const clock = 14 * 3600 + 32 * 60 + Math.floor(this.pt);
+      const rt = `${String(Math.floor(clock / 3600)).padStart(2, '0')}:${String(Math.floor(clock / 60) % 60).padStart(2, '0')}:${String(clock % 60).padStart(2, '0')}`;
+      if (rt !== this.uiLast.recTime) { this.uiLast.recTime = rt; e.recTime.textContent = rt; }
+      const dot = Math.floor(this.pt * 1.6) % 2 === 0 ? '1' : '0.25';
+      if (dot !== this.uiLast.recDot) { this.uiLast.recDot = dot; e.recDot.style.opacity = dot; }
+    }
     const reason = this.overrideReason || (this.manualCam !== null ? 'MANUAL LOCK' : shot.reason);
     if (reason !== this.uiLast.reason) { this.uiLast.reason = reason; e.reason.textContent = reason; }
   }

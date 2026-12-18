@@ -41,15 +41,34 @@ function unitCylinder(seg = 10): THREE.BufferGeometry {
   return g;
 }
 
-/** a coil spring of unit length along +y, radius 1 (scaled per instance), `turns` turns of round wire */
-function unitCoil(turns = 6.5, wire = 0.11): THREE.BufferGeometry {
-  const pts: THREE.Vector3[] = [];
-  const n = Math.round(turns * 16);
+/**
+ * A coil spring of unit length along +y, radius 1, `turns` turns of round wire, closed (ground) end coils. Each instance is scaled
+ * (r, length, r), so the wire is built for a nominal coil (radius r0, length len0, wire radius `wire` in metres): its section is an ellipse
+ * in unit space that scales back to a round wire, and its normals are pre-divided the same way. A plain tube scaled by the length had wire
+ * ~5 cm tall and 6 mm wide: the turns overlapped into a solid slab.
+ */
+function unitCoil(turns = 6.5, wire = 0.0065, r0 = 0.05, len0 = 0.42, sides = 6): THREE.BufferGeometry {
+  const n = Math.round(turns * 18), wr = wire / r0, wa = wire / len0;
+  const pos: number[] = [], nor: number[] = [], idx: number[] = [];
   for (let i = 0; i <= n; i++) {
     const t = i / n, a = t * Math.PI * 2 * turns;
-    pts.push(new THREE.Vector3(Math.cos(a), t, Math.sin(a)));
+    // closed ends: the first and last turn lie flat (no pitch), the active coils share the rest of the height
+    const e = 1 / turns, y = t < e ? (wa) * (t / e) : t > 1 - e ? 1 - wa * ((1 - t) / e) : wa + (1 - 2 * wa) * ((t - e) / (1 - 2 * e));
+    const cx = Math.cos(a), cz = Math.sin(a);
+    for (let k = 0; k < sides; k++) {
+      const f = (k / sides) * Math.PI * 2, c = Math.cos(f), s = Math.sin(f);
+      pos.push(cx * (1 + c * wr), y + s * wa, cz * (1 + c * wr));
+      const nx = cx * c / r0, ny = s / len0, nz = cz * c / r0, l = Math.hypot(nx, ny, nz) || 1;
+      nor.push(nx / l, ny / l, nz / l);
+      if (i < n) { const a0 = i * sides + k, a1 = i * sides + ((k + 1) % sides); idx.push(a0, a1, a0 + sides, a1, a1 + sides, a0 + sides); }
+    }
   }
-  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n * 2, wire, 6, false);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.setIndex(idx);
+  return g;
 }
 
 function std(color: number, rough: number, metal: number, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -89,19 +108,27 @@ export function poseCorner(W: KitWheels, front: boolean, left: boolean, comp: nu
     damperLo: v(), damperHi: v(), rod: [v(), v()],
   } as CornerPose;
   p.hub.set(hubX, hy, z);
-  const ballLo = v(hubX, hy - 0.13, z), ballUp = v(hubX - sx * 0.04, hy + 0.15, z);
+  // the arms are rigid: each ball joint swings on an arc round its chassis pickup (constant length in the front view), so the arms pivot with the
+  // travel instead of stretching like rubber; the upper arm is the shorter one, so the top of the upright pulls in as it rises (camber gain)
+  const swing = (bx: number, by: number, px: number, py: number, dy: number): number => {
+    const L2 = (bx - px) * (bx - px) + (by - py) * (by - py), h = by + dy - py;
+    return px + sx * Math.sqrt(Math.max(1e-4, L2 - h * h));
+  };
+  const bLoX = swing(hubX, W.centreY - 0.13, inX, 0.22, comp), bUpX = swing(hubX - sx * 0.04, W.centreY + 0.15, inX + sx * 0.06, 0.53, comp);
+  const ballLo = v(bLoX, hy - 0.13, z), ballUp = v(bUpX, hy + 0.15, z);
   p.lowerA[0].copy(ballLo); p.lowerA[1].set(inX, 0.22, z + 0.22);
   p.lowerB[0].copy(ballLo); p.lowerB[1].set(inX, 0.22, z - 0.22);
   p.upperA[0].copy(ballUp); p.upperA[1].set(inX + sx * 0.06, 0.53, z + 0.15);
   p.upperB[0].copy(ballUp); p.upperB[1].set(inX + sx * 0.06, 0.53, z - 0.13);
   // damper: bottom eye on the lower arm, a third of the way in from the ball joint; top mount fixed in the tower
   p.damperLo.copy(ballLo).lerp(v(inX, 0.22, z), 0.3);
-  p.damperHi.set(sx * (wx - 0.3), 0.76, z + (front ? 0.02 : -0.02));
+  // (the top mount sits a tyre's height above the hub, under the arch's crown: at 0.76 m it stood proud of a low car's wings)
+  p.damperHi.set(sx * (wx - 0.3), W.centreY + 0.34, z + (front ? 0.02 : -0.02));
   if (front) {
     // steering arm behind the axle, swung by the steering angle round the kingpin
     const armZ = -0.12, c = Math.cos(steer), s = Math.sin(steer);
     p.rod[1].set(hubX + s * armZ, hy + 0.02, z + c * armZ);
-    p.rod[0].set(sx * 0.3, 0.3, z + armZ);
+    p.rod[0].set(sx * 0.3 + s * armZ, 0.3, z + armZ);              // the rack slides across with the steering arms (rack and pinion)
   } else {
     p.rod[0].set(sx * 0.13, 0.3, z);                              // differential output
     p.rod[1].copy(p.hub);
@@ -124,13 +151,17 @@ export function buildLiveSuspension(W: KitWheels): LiveSuspension {
   const rods = mk(cyl, std(0x141518, 0.5, 0.6), 4, 'kit-rods');
   const knuckle = new THREE.BoxGeometry(1, 1, 1);
   const knuckles = mk(knuckle, std(0x202226, 0.45, 0.7), 4, 'kit-knuckles');
-  const bodies = mk(cyl, std(0x1d1e22, 0.3, 0.8), 4, 'kit-damper');
+  // coilover: a black anodised damper body, a chromed shaft, a gunmetal powder-coated spring (round wire, closed ends) between two perches
+  // (the threaded lower seat and the top hat): dark parts that sit back in the shaded arch instead of glowing out of it
+  const round = unitCylinder(16);
+  // (the perches share the damper bodies' instanced draw: instances 4..11)
+  const bodies = mk(round, std(0x17181c, 0.34, 0.8), 12, 'kit-damper');
   const shafts = mk(cyl, std(0xd9dde3, 0.12, 1.0), 4, 'kit-shaft');
-  const springs = mk(unitCoil(), std(0xe2561f, 0.4, 0.45), 4, 'kit-springs');
+  const springs = mk(unitCoil(), std(0x4a4f57, 0.42, 0.7, { side: THREE.DoubleSide }), 4, 'kit-springs');
   const corners: CornerPose[] = [];
   const order: [boolean, boolean][] = [[true, true], [true, false], [false, true], [false, false]];
   for (const [f, l] of order) corners.push(poseCorner(W, f, l, 0, 0));
-  const tmp = new THREE.Vector3(), axis = new THREE.Vector3();
+  const tmp = new THREE.Vector3(), axis = new THREE.Vector3(), seatV = new THREE.Vector3();
   const update = (comp: readonly number[] | undefined, steer: number): void => {
     for (let i = 0; i < 4; i++) {
       const [front, left] = order[i];
@@ -149,8 +180,13 @@ export function buildLiveSuspension(W: KitWheels): LiveSuspension {
       tmp.copy(c.damperHi).addScaledVector(axis, Math.min(len * 0.95, 0.24));
       bodies.setMatrixAt(i, linkMatrix(c.damperHi, tmp, 0.024, _m));
       shafts.setMatrixAt(i, linkMatrix(tmp, c.damperLo, 0.009, _m));
-      const seat = c.damperLo.clone().addScaledVector(axis, -0.05);
+      const seat = seatV.copy(c.damperLo).addScaledVector(axis, -0.05);
       springs.setMatrixAt(i, linkMatrix(seat, c.damperHi, 0.05, _m));
+      // perches: the lower spring seat (on the body, at the spring's foot) and the top hat over the mount
+      tmp.copy(seat).addScaledVector(axis, 0.012);
+      bodies.setMatrixAt(4 + i * 2, linkMatrix(tmp, seat, 0.058, _m));
+      tmp.copy(c.damperHi).addScaledVector(axis, -0.018);
+      bodies.setMatrixAt(5 + i * 2, linkMatrix(c.damperHi, tmp, 0.062, _m));
     }
     for (const im of [arms, rods, knuckles, bodies, shafts, springs]) im.instanceMatrix.needsUpdate = true;
   };
@@ -611,6 +647,8 @@ export interface CarKit {
   zones: Record<DamageZone, THREE.Box3>;
   /** the body meshes the kit dents (the derby's crush folds them too) */
   bodyMeshes: THREE.Mesh[];
+  /** the wheel positions the kit was built for (car frame) */
+  wheels: KitWheels;
 }
 
 export interface KitOptions {
@@ -658,5 +696,5 @@ export function attachCarKit(g: THREE.Group, o: KitOptions): CarKit {
   if (typeof location !== 'undefined' && location.search.includes('kitdebug')) {
     for (const b of Object.values(zones)) g.add(new THREE.Box3Helper(b, 0xff3bd0));
   }
-  return { suspension, damage, cockpit, zones, bodyMeshes: o.bodyMeshes };
+  return { suspension, damage, cockpit, zones, bodyMeshes: o.bodyMeshes, wheels: o.wheels };
 }

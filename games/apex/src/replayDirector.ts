@@ -66,7 +66,9 @@ export type ReplayShotType =
   | 'battle'
   | 'fender-brake'
   | 'crane-jib'
-  | 'tunnel-chase';
+  | 'tunnel-chase'
+  | 'drone'
+  | 'dashcam';
 
 export const SHOT_LABEL: Record<ReplayShotType, string> = {
   heli: 'BROADCAST HELI',
@@ -77,8 +79,11 @@ export const SHOT_LABEL: Record<ReplayShotType, string> = {
   'fender-brake': 'FENDER & ROTOR CAM',
   'crane-jib': 'SKYLINE CRANE JIB',
   'tunnel-chase': 'LOW CHASE RIG',
+  drone: 'AERIAL DRONE',
+  dashcam: 'ONBOARD ACTION CAM',
 };
 
+/** keys 1-9 then 0 pick these, in order */
 export const MANUAL_SHOT_ORDER: ReplayShotType[] = [
   'trackside',
   'apex-kerb',
@@ -87,8 +92,15 @@ export const MANUAL_SHOT_ORDER: ReplayShotType[] = [
   'fender-brake',
   'crane-jib',
   'heli',
+  'drone',
+  'dashcam',
   'tunnel-chase',
 ];
+
+/** the drone's moves (DirectedShot.variant for 'drone') */
+export const DRONE_MOVES = ['TOP-DOWN', 'HIGH 3/4 REVEAL', 'CORNER SWEEP'] as const;
+/** where the action cam is mounted (DirectedShot.variant for 'dashcam') */
+export const DASH_MOUNTS = ['BONNET', 'ROOF', 'MIRROR', 'REAR BUMPER', 'WHEEL'] as const;
 
 export interface ReplaySample {
   t: number;
@@ -110,6 +122,10 @@ export interface ReplaySample {
   flags: number;
   /** suspension compression of the four wheels (m), FL FR RL RR */
   wheelComp?: [number, number, number, number];
+  /** each tyre's rolling speed at the tread (m/s), FL FR RL RR: 0 = locked under braking, above the road speed = wheelspin */
+  wheelSpeed?: [number, number, number, number];
+  /** brake rotor heat 0..1, FL FR RL RR (the disc glow) */
+  brakeHeat?: [number, number, number, number];
 }
 
 export interface ReplayOppSample {
@@ -146,6 +162,62 @@ export interface DirectorWorld {
   barrierAt?: (x: number, z: number) => { off: number; top: number; fenceOff?: number; fenceTop?: number } | null;
   /** true when trees (trunk or crown) or tall grass at the lens stand between camera `a` and car `b` */
   foliageBlocks?: (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean;
+  /** the lake / sea surface height: ground below it is open water (enables the scenic coast shots) */
+  waterY?: number;
+  /** direction toward the sun (world, normalized): scenic shots prefer the water backlit */
+  sunDir?: () => { x: number; y: number; z: number };
+}
+
+/**
+ * The open-water side of a car at (x, z) heading `yaw`: +1 / -1 in the rigs' lateral convention (l = (cos yaw, -sin yaw)), 0 when no water is
+ * near. Water = terrain below world.waterY, looked for 40-260 m out on each side.
+ */
+export function seawardSide(world: DirectorWorld, x: number, z: number, yaw: number): { side: number; dist: number } {
+  const wy = world.waterY;
+  if (wy === undefined) return { side: 0, dist: Infinity };
+  const lx = Math.cos(yaw), lz = -Math.sin(yaw);
+  let best = { side: 0, dist: Infinity };
+  for (const side of [1, -1]) {
+    let wet = 0, first = Infinity;
+    for (const d of [40, 70, 110, 160, 220, 260]) {
+      if (world.groundY(x + lx * side * d, z + lz * side * d) < wy + 0.2) { wet++; if (d < first) first = d; }
+    }
+    if (wet >= 3 && first < best.dist) best = { side, dist: first };
+  }
+  return best;
+}
+
+/**
+ * How much of a view from `cam` toward `look` (vertical fov in degrees) is open water or the sky over it: a coarse 8 x 5 ray grid marched
+ * over the terrain. 0..1; the scenic shots want about 0.4.
+ */
+export function vistaFraction(world: DirectorWorld, cam: THREE.Vector3, look: THREE.Vector3, fovDeg: number, aspect = 16 / 9): number {
+  const wy = world.waterY;
+  if (wy === undefined) return 0;
+  const f = new THREE.Vector3().subVectors(look, cam).normalize();
+  const r = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize();
+  const u = new THREE.Vector3().crossVectors(r, f);
+  const th = Math.tan((fovDeg * Math.PI) / 360);
+  let hit = 0, n = 0;
+  const d = new THREE.Vector3();
+  for (let iy = 0; iy < 5; iy++) {
+    for (let ix = 0; ix < 8; ix++) {
+      const sx = ((ix + 0.5) / 8 * 2 - 1) * th * aspect, sy = ((iy + 0.5) / 5 * 2 - 1) * th;
+      d.copy(f).addScaledVector(r, sx).addScaledVector(u, sy).normalize();
+      n++;
+      let t = 2, res = 0;                                           // 0 = land / nothing, 1 = water or the sky above it
+      while (t < 2600) {
+        const px = cam.x + d.x * t, py = cam.y + d.y * t, pz = cam.z + d.z * t;
+        const g = world.groundY(px, pz);
+        if (py <= Math.max(g, wy)) { res = g < wy + 0.2 ? 1 : 0; break; }
+        if (d.y > 0 && py > g + 400) { res = world.groundY(cam.x + d.x * 900, cam.z + d.z * 900) < wy + 0.2 ? 1 : 0; break; }
+        t += Math.max(3, t * 0.12);
+      }
+      if (t >= 2600) res = world.groundY(cam.x + d.x * 2600, cam.z + d.z * 2600) < wy + 0.2 ? 1 : 0;   // the horizon over the lake
+      hit += res;
+    }
+  }
+  return hit / n;
 }
 
 /** the barrier lines between a point `off` m from the barrier line and the track: the wall, and the fence when the point is behind it */
@@ -178,6 +250,10 @@ export interface DirectedShot {
   hasAnchor: boolean;
   focalMm: number;
   reason: string;
+  /** a scenic coast shot: the open water's side of the car (+1 / -1, the rigs' lateral convention); 0 or absent = an action shot */
+  scenic?: number;
+  /** the drone move (DRONE_MOVES) or the action cam mount (DASH_MOUNTS) */
+  variant?: number;
 }
 
 export const REPLAY_FLAG_DISCONTINUITY = 1;
@@ -547,25 +623,37 @@ export function planBroadcastEdit(
   let t = 0;
   let idx = 0;
   let lastType: ReplayShotType | null = null;
+  let prevType: ReplayShotType | null = null;
+  // the side of the line of action the last side-placed camera stood on (trackside, kerb, jib): the next one keeps it unless a neutral shot
+  // (aerial, onboard, chase) has come between, so a cut never flips the car's direction of travel on screen
+  let lineSide = 0;
+  let sinceScenic = 2;
+  let scenicCount = 0;
   let rnd = styleId === 'gt' ? 19 : styleId === 'forza' ? 73 : 131;
   const rand = (): number => {
     rnd = (rnd * 16807) % 2147483647;
     return (rnd - 1) / 2147483646;
   };
+  // rhythm: a long hold, a short one, a medium one... (never the same length three times running)
+  const RHYTHM = styleId === 'forza' ? [1.0, 0.78, 1.12, 0.86] : styleId === 'auteur' ? [1.12, 0.9, 1.0, 0.82] : [1.08, 0.84, 1.0, 0.9];
 
   while (t < totalDuration - 0.35) {
-    const baseDur = style.minHold + rand() * (style.maxHold - style.minHold);
+    const baseDur = (style.minHold + rand() * (style.maxHold - style.minHold)) * RHYTHM[idx % RHYTHM.length];
     const t1 = Math.min(totalDuration, t + baseDur);
     const info = analyzeWindow(t, t1, sampleAt, opponentsAt, world);
     const turnOutside = info.curvature > 0.08 ? -1 : info.curvature < -0.08 ? 1 : rand() < 0.5 ? 1 : -1;
+    const midS = info.samples[Math.floor(info.samples.length / 2)];
+    const sea = info.inTunnel ? { side: 0, dist: Infinity } : seawardSide(world, midS.x, midS.z, midS.yaw);
+    const kerb = kerbStrike(t, t1, sampleAt);
 
     // Council-weighted candidate priority list based on what the car is ACTUALLY doing in [t..t1]
-    const priority: Array<{ type: ReplayShotType; reason: string; durScale: number }> = [];
+    const priority: Array<{ type: ReplayShotType; reason: string; durScale: number; scenic?: number; variant?: number }> = [];
 
     if (info.inTunnel) {
       priority.push(
         { type: 'tunnel-chase', reason: 'TUNNEL CORRIDOR', durScale: 1.0 },
         { type: 'fender-brake', reason: 'TUNNEL DETAIL', durScale: 0.72 },
+        { type: 'dashcam', reason: 'TUNNEL ONBOARD', durScale: 0.8, variant: 0 },
       );
     } else if (idx === 0 && totalDuration >= 4) {
       // Classic GT / Forza opener: establishing skyline crane/heli or telephoto launch
@@ -583,9 +671,45 @@ export function planBroadcastEdit(
         );
       }
     } else {
+      // The coast: about one shot in every 3-4 cuts shows the water (the lake behind the car, the cliff from over the lake, a drone rising
+      // over the edge, the action cam on the water side). Sun over the water = look toward it (backlit water); sun inland = look back at the lit cliff.
+      if (sea.side !== 0 && sinceScenic >= (styleId === 'forza' ? 3 : 2) && info.maxHit < 0.3) {
+        const sd = world.sunDir?.();
+        const lx = Math.cos(midS.yaw), lz = -Math.sin(midS.yaw);
+        const backlit = sd ? (sd.x * lx * sea.side + sd.z * lz * sea.side) / Math.max(0.05, Math.hypot(sd.x, sd.z)) > 0.15 : true;
+        const opts: Array<{ type: ReplayShotType; reason: string; durScale: number; scenic: number; variant?: number }> = backlit
+          ? [
+            { type: 'drone', reason: 'COAST REVEAL', durScale: 1.25, scenic: sea.side, variant: 1 },
+            { type: 'trackside', reason: 'LAKE VISTA TELEPHOTO', durScale: 1.1, scenic: sea.side },
+            { type: 'heli', reason: 'OVER THE LAKE', durScale: 1.25, scenic: sea.side },
+          ]
+          : [
+            { type: 'heli', reason: 'OVER THE LAKE', durScale: 1.25, scenic: sea.side },
+            { type: 'trackside', reason: 'LAKE VISTA TELEPHOTO', durScale: 1.1, scenic: sea.side },
+            { type: 'drone', reason: 'COAST REVEAL', durScale: 1.25, scenic: sea.side, variant: 1 },
+          ];
+        opts.push({ type: 'dashcam', reason: 'CLIFF-EDGE ONBOARD', durScale: 0.8, scenic: sea.side, variant: 2 });
+        // rotate so the coast is not always shown the same way
+        for (let k = 0; k < opts.length; k++) priority.push(opts[(k + scenicCount) % opts.length]);
+      }
       // Event-driven cinematic staging (never a dumb modulo loop!)
+      if (info.maxHit > 0.3 || kerb > 0.05) {
+        priority.push({ type: 'dashcam', reason: info.maxHit > 0.3 ? 'CONTACT ONBOARD' : 'KERB STRIKE ONBOARD', durScale: 0.7, variant: info.maxHit > 0.3 ? 1 : 4 });
+      }
       if (info.closestOppDist < 22 && lastType !== 'battle') {
         priority.push({ type: 'battle', reason: 'WHEEL-TO-WHEEL BATTLE', durScale: 1.05 });
+      }
+      if (info.closestOppDist < 16) {
+        priority.push({ type: 'dashcam', reason: 'BATTLE ONBOARD', durScale: 0.72, variant: rand() < 0.5 ? 3 : 2 });
+      }
+      if (info.maxSpeed > 34 && info.absCurve < 0.25) {
+        priority.push(
+          { type: 'heli', reason: 'STRAIGHTAWAY HELI', durScale: 1.2 },
+          { type: 'drone', reason: 'STRAIGHTAWAY DRONE', durScale: 1.15, variant: 0 },
+        );
+      }
+      if (info.absCurve > 0.42 && info.avgSpeed > 18) {
+        priority.push({ type: 'drone', reason: 'CORNER SWEEP', durScale: 1.1, variant: 2 });
       }
       if ((info.maxBrake > 0.52 || info.driftRatio > 0.35) && info.avgSpeed > 10) {
         if (lastType !== 'apex-kerb') {
@@ -612,41 +736,56 @@ export function planBroadcastEdit(
       // Always provide balanced rhythmic variety across shots
       const fallbackCycle: ReplayShotType[] =
         styleId === 'auteur'
-          ? ['trackside', 'crane-jib', 'chase-dolly', 'apex-kerb', 'heli', 'fender-brake']
+          ? ['trackside', 'crane-jib', 'chase-dolly', 'drone', 'apex-kerb', 'heli', 'fender-brake', 'dashcam']
           : styleId === 'forza'
-            ? ['chase-dolly', 'apex-kerb', 'fender-brake', 'trackside', 'crane-jib', 'heli']
-            : ['trackside', 'chase-dolly', 'apex-kerb', 'crane-jib', 'heli', 'fender-brake'];
-      for (const ft of fallbackCycle) {
+            ? ['chase-dolly', 'apex-kerb', 'dashcam', 'fender-brake', 'trackside', 'drone', 'crane-jib', 'heli']
+            : ['trackside', 'chase-dolly', 'apex-kerb', 'heli', 'crane-jib', 'dashcam', 'drone', 'fender-brake'];
+      // the cadence rotates with the shot count, so the fill shots don't fall back to the same camera every time
+      for (let k = 0; k < fallbackCycle.length; k++) {
+        const ft = fallbackCycle[(k + idx) % fallbackCycle.length];
         if (!priority.some((p) => p.type === ft)) {
-          priority.push({ type: ft, reason: 'BROADCAST CADENCE', durScale: 1.0 });
+          priority.push({ type: ft, reason: 'BROADCAST CADENCE', durScale: ft === 'dashcam' ? 0.75 : ft === 'heli' || ft === 'drone' ? 1.15 : 1.0 });
         }
       }
     }
 
-    // De-duplicate back-to-back identical shot types unless forced by tunnel/occlusion
+    // never the same camera twice running, and only as a late option the one from two shots ago (stable sort keeps the priority order)
     const ordered = priority.sort((a, b) => {
-      const aRep = a.type === lastType ? 1 : 0;
-      const bRep = b.type === lastType ? 1 : 0;
-      return aRep - bRep;
+      const rep = (p: { type: ReplayShotType }): number => (p.type === lastType ? 2 : p.type === prevType ? 1 : 0);
+      return rep(a) - rep(b);
     });
 
     let chosen: DirectedShot | null = null;
     for (const cand of ordered) {
+      if (cand.type === lastType && ordered.some((o) => o.type !== lastType)) continue;
       const seed = rand();
-      const candT1 = Math.min(totalDuration, t + Math.max(style.minHold * 0.72, baseDur * cand.durScale));
+      const candT1 = cutOnAction(Math.min(totalDuration, t + Math.max(style.minHold * 0.72, baseDur * cand.durScale)), t + style.minHold * 0.6, totalDuration, sampleAt);
       const candSamples =
         Math.abs(candT1 - t1) > 0.4
           ? analyzeWindow(t, candT1, sampleAt, opponentsAt, world).samples
           : info.samples;
+      if ((cand.type === 'heli' || cand.type === 'drone') && info.inTunnel) continue;
 
+      if (cand.scenic && cand.type !== 'dashcam') {
+        // the coast: a camera placed so the water fills a good part of the frame (vistaFraction), or the shot is dropped
+        const vista = solveVistaAnchor(world, cand.type, candSamples, cand.scenic, seed);
+        if (!vista) continue;
+        chosen = {
+          t0: t, t1: candT1, type: cand.type, side: cand.scenic, seed,
+          anchor: vista.start, anchorEnd: vista.end, hasAnchor: true,
+          focalMm: cand.type === 'trackside' ? 85 : 50, reason: cand.reason, scenic: cand.scenic, variant: cand.variant,
+        };
+        break;
+      }
       if (cand.type === 'trackside' || cand.type === 'apex-kerb' || cand.type === 'crane-jib') {
-        const solved = solveStaticRigAnchor(world, cand.type, candSamples, turnOutside, seed);
+        const side = lineSide !== 0 ? lineSide : turnOutside;
+        const solved = solveStaticRigAnchor(world, cand.type, candSamples, side, seed);
         if (!solved) continue; // Occluded! Director skips cleanly to next unobstructed camera!
         chosen = {
           t0: t,
           t1: candT1,
           type: cand.type,
-          side: turnOutside,
+          side,
           seed,
           anchor: solved.start,
           anchorEnd: solved.end,
@@ -656,19 +795,20 @@ export function planBroadcastEdit(
         };
         break;
       } else {
-        // Dynamic camera rig (chase-dolly, battle, fender-brake, heli, tunnel-chase)
-        if (cand.type === 'heli' && info.inTunnel) continue;
+        // Dynamic camera rig (chase-dolly, battle, fender-brake, heli, drone, dashcam, tunnel-chase)
         chosen = {
           t0: t,
           t1: candT1,
           type: cand.type,
-          side: turnOutside,
+          side: cand.scenic || turnOutside,
           seed,
           anchor: new THREE.Vector3(),
           anchorEnd: new THREE.Vector3(),
           hasAnchor: false,
-          focalMm: cand.type === 'heli' ? 75 : cand.type === 'fender-brake' ? 55 : cand.type === 'battle' ? 45 : 38,
+          focalMm: cand.type === 'heli' ? 75 : cand.type === 'fender-brake' ? 55 : cand.type === 'battle' ? 45 : cand.type === 'dashcam' ? 14 : 38,
           reason: cand.reason,
+          scenic: cand.scenic,
+          variant: cand.variant ?? (cand.type === 'drone' ? Math.floor(seed * DRONE_MOVES.length) : cand.type === 'dashcam' ? Math.floor(seed * DASH_MOUNTS.length) : 0),
         };
         break;
       }
@@ -690,12 +830,142 @@ export function planBroadcastEdit(
     }
 
     shots.push(chosen);
+    prevType = lastType;
     lastType = chosen.type;
+    if (chosen.type === 'trackside' || chosen.type === 'apex-kerb' || chosen.type === 'crane-jib') lineSide = chosen.scenic ? 0 : chosen.side;
+    else lineSide = 0;
+    if (chosen.scenic) { sinceScenic = 0; scenicCount++; } else sinceScenic++;
     t = chosen.t1;
     idx++;
   }
 
   return shots;
+}
+
+/** the strongest kerb strike in [t0, t1]: the largest jump of one wheel's suspension travel between 0.1 s samples (m) */
+function kerbStrike(t0: number, t1: number, sampleAt: (t: number) => ReplaySample): number {
+  let best = 0;
+  let prev = sampleAt(t0).wheelComp;
+  for (let t = t0 + 0.1; t <= t1; t += 0.1) {
+    const w = sampleAt(t).wheelComp;
+    if (w && prev) for (let k = 0; k < 4; k++) best = Math.max(best, Math.abs(w[k] - prev[k]));
+    prev = w;
+  }
+  return best;
+}
+
+/**
+ * Cut on the action: a planned cut that falls within -0.7 / +0.5 s of a braking onset, an impact or a kerb strike moves onto it, so the next
+ * camera opens on the moment instead of just after it. Never earlier than `minT`.
+ */
+export function cutOnAction(t1: number, minT: number, total: number, sampleAt: (t: number) => ReplaySample): number {
+  if (t1 >= total - 0.05) return t1;
+  let best = t1, bestD = Infinity;
+  let prev = sampleAt(Math.max(0, t1 - 0.8));
+  for (let tt = t1 - 0.7; tt <= Math.min(total - 0.5, t1 + 0.5); tt += 0.1) {
+    if (tt < minT) { prev = sampleAt(tt); continue; }
+    const s = sampleAt(tt);
+    let comp = 0;
+    if (s.wheelComp && prev.wheelComp) for (let k = 0; k < 4; k++) comp = Math.max(comp, Math.abs(s.wheelComp[k] - prev.wheelComp[k]));
+    const event = (s.brake - prev.brake > 0.3 && s.brake > 0.45) || (s.hit > 0.3 && prev.hit <= 0.3) || comp > 0.05;
+    if (event && Math.abs(tt - t1) < bestD) { bestD = Math.abs(tt - t1); best = tt; }
+    prev = s;
+  }
+  return best;
+}
+
+/** the lake heli's lens (vertical degrees): wide enough that the car is small on the road above the water */
+export const SCENIC_HELI_FOV = 34;
+/** where the lake heli aims from `cam` so the car (`car`) sits in the upper third of the frame and the water fills the bottom */
+export function scenicHeliAim(cam: THREE.Vector3, car: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  const d = Math.hypot(car.x - cam.x, car.z - cam.z);
+  return out.set(car.x, car.y - d * Math.tan((SCENIC_HELI_FOV * Math.PI) / 180 / 5), car.z);
+}
+
+/**
+ * A camera for a coast shot, placed from the water's side of the road (`sea`, the rigs' lateral convention):
+ *  - trackside: on the landward side, a couple of metres up, long lens, so the lake and its horizon are the car's background;
+ *  - heli: out over the water, 90-200 m off, looking back at the cliff with the car small on the road above it;
+ *  - drone: starts low beside the road on the land side and rises out over the cliff edge (start -> end), revealing the coast.
+ * Every candidate must see the car (3D LOS) and its view must be at least ~35% water or the sky over it (vistaFraction); null when none is.
+ */
+export function solveVistaAnchor(
+  world: DirectorWorld,
+  type: ReplayShotType,
+  samples: ReplaySample[],
+  sea: number,
+  seed: number,
+): { start: THREE.Vector3; end: THREE.Vector3; score: number } | null {
+  if (!samples.length || world.waterY === undefined) return null;
+  const mid = samples[Math.floor(samples.length * 0.5)];
+  const last = samples[samples.length - 1];
+  const fx = Math.sin(mid.yaw), fz = Math.cos(mid.yaw);
+  const sx = Math.cos(mid.yaw) * sea, sz = -Math.sin(mid.yaw) * sea;            // toward the water
+  const wy = world.waterY;
+  const car = new THREE.Vector3(mid.x, mid.y + 0.7, mid.z);
+  const box: { best: { start: THREE.Vector3; end: THREE.Vector3; score: number } | null } = { best: null };
+  const sees = (p: THREE.Vector3, s: ReplaySample): boolean => isSegmentClear3D(world, p.x, p.y, p.z, s.x, s.y + 0.8, s.z, 1.15);
+  const consider = (start: THREE.Vector3, end: THREE.Vector3, fov: number, minVista: number, lookAt: THREE.Vector3): void => {
+    if (!isPointClear3D(world, start.x, start.y, start.z, 2, 0.9) || !isPointClear3D(world, end.x, end.y, end.z, 2, 0.9)) return;
+    let clear = 0;
+    for (const s of samples) if (sees(start.clone().lerp(end, Math.max(0, Math.min(1, (s.t - samples[0].t) / Math.max(0.1, last.t - samples[0].t)))), s)) clear++;
+    const ratio = clear / samples.length;
+    if (ratio < 0.72) return;
+    const v = vistaFraction(world, end.clone().lerp(start, 0.5), lookAt, fov);
+    if (v < minVista) return;
+    const score = ratio * 4 + v * 6;
+    if (!box.best || score > box.best.score) box.best = { start, end, score };
+  };
+  if (type === 'trackside') {
+    for (const ahead of [18, 30, 8, 42]) {
+      for (const lat of [10, 15, 22, 7]) {
+        const px = mid.x + fx * ahead - sx * lat, pz = mid.z + fz * ahead - sz * lat;
+        const gy = standY(world, px, pz);
+        if (Math.abs(gy - mid.y) > 9.5) continue;
+        let ay = Math.max(gy, mid.y - 1.0) + 1.6 + seed * 1.2;
+        const bar = world.barrierAt?.(px, pz);
+        if (bar) {
+          if (bar.off < 0.9) continue;                                   // on the track or at the foot of the wall
+          ay = Math.max(ay, barrierLines(bar).filter((l) => bar.off > l.at).reduce((m, l) => Math.max(m, l.top), bar.top) + 1.2);
+        }
+        const p = new THREE.Vector3(px, ay, pz);
+        const d = p.distanceTo(car);
+        // frame ~26 m wide at the car: the car a sixth of the frame, the lake behind it
+        const fov = Math.max(8, Math.min(40, (2 * Math.atan(13 / 1.78 / d) * 180) / Math.PI));
+        consider(p, p.clone(), fov, 0.3, car.clone().addScaledVector(new THREE.Vector3(sx, 0, sz), 8).setY(car.y - 0.5));
+        if (box.best && box.best.score > 9) return box.best;
+      }
+    }
+  } else if (type === 'heli') {
+    // low over the water (the lake fills the bottom of the frame), looking up at the cliff; the car sits in the upper third (scenicHeliAim)
+    for (const off of [150, 110, 200, 260]) {
+      for (const ahead of [20, -10, 50]) {
+        const px = mid.x + sx * off + fx * ahead, pz = mid.z + sz * off + fz * ahead;
+        const y = Math.max(wy + 8 + seed * 12, maxObstacleTopNear(world, px, pz, 30) + 12, world.groundY(px, pz) + 10);
+        const start = new THREE.Vector3(px, y, pz);
+        const end = new THREE.Vector3(px + fx * 30 - sx * 10, y + 4, pz + fz * 30 - sz * 10);
+        const mp = start.clone().lerp(end, 0.5);
+        consider(start, end, SCENIC_HELI_FOV, 0.3, scenicHeliAim(mp, car, new THREE.Vector3()));
+        if (box.best && box.best.score > 8.5) return box.best;
+      }
+    }
+  } else if (type === 'drone') {
+    for (const back of [24, 14, 36]) {
+      for (const land of [12, 20, 6]) {
+        const px = mid.x - fx * back - sx * land, pz = mid.z - fz * back - sz * land;
+        const sy = Math.max(standY(world, px, pz) + 5, mid.y + 4);
+        const start = new THREE.Vector3(px, sy, pz);
+        const ex = mid.x + fx * 6 + sx * (30 + seed * 25), ez = mid.z + fz * 6 + sz * (30 + seed * 25);
+        const ey = Math.max(mid.y + 38 + seed * 14, maxObstacleTopNear(world, ex, ez, 26) + 14, wy + 30);
+        const end = new THREE.Vector3(ex, ey, ez);
+        // the reveal ends looking out past the car to the water
+        const look = car.clone().addScaledVector(new THREE.Vector3(sx, 0, sz), 60).setY(Math.max(wy, car.y - 20));
+        consider(start, end, 52, 0.35, look);
+        if (box.best && box.best.score > 9) return box.best;
+      }
+    }
+  }
+  return box.best;
 }
 
 /**

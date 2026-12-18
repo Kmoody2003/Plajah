@@ -83,6 +83,8 @@ export class CamBlend {
     if (!this.last.ok) return;
     this.from.p.copy(this.last.p); this.from.q.copy(this.last.q); this.from.fov = this.last.fov; this.t = 0; this.dur = dur;
   }
+  /** drop any blend in flight and the pose it would start from: a drive torn down must not ease the next drive's camera in from where this one was */
+  cancel(): void { this.t = this.dur = 0; this.last.ok = false; }
   apply(camera: THREE.PerspectiveCamera, dt: number): void {
     if (this.t < this.dur) {
       this.t = Math.min(this.dur, this.t + dt);

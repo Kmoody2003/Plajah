@@ -18,7 +18,7 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  attribute, abs, cameraPosition, clamp, color, dot, float, floor, fract, fwidth, length, luminance,
+  attribute, abs, cameraPosition, clamp, color, cos, dot, float, floor, fract, Fn, fwidth, If, length, luminance,
   cameraViewMatrix, max, min, mix, mx_fractal_noise_float, normalMap, normalWorld, normalWorldGeometry, normalize, positionLocal, positionView,
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
   uniform, uv, vec2, vec3,
@@ -27,6 +27,39 @@ import {
   enhanceMaterialWithPlaykitGi,
   type PlaykitGiUniforms,
 } from '../../../../playkit/render/liveLighting';
+
+// the asphalt aggregate normal map (roadpbr's ground_asphalt_dry_normal, 1024). Handed in by region.ts rather than imported: roadpbr -> spray ->
+// webgpuRuntime imports this module back, and a cycle here could leave a binding uninitialised at boot
+let asphaltNormalMap: THREE.Texture | null = null;
+export function setApexAsphaltNormalMap(t: unknown): void { asphaltNormalMap = t as THREE.Texture; }
+
+/** `?asphalt=old`: the road shading before the 12-17 asphalt BRDF pass (an A/B for look reviews) */
+export const APEX_ASPHALT_OLD = typeof location !== 'undefined' && /[?&]asphalt=old\b/.test(location.search);
+
+/** spray.ts puddleNoise in TSL: the same smooth pockets the physics reads, so the puddle you see is the puddle you hit */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function tslPuddleNoise(p: any): any {
+  const pocket = float(0.5).add(sin(p.x.mul(0.21).add(sin(p.y.mul(0.16)).mul(1.4))).mul(0.25))
+    .add(sin(p.y.mul(0.23).add(sin(p.x.mul(0.18).add(0.8)).mul(1.2))).mul(0.25));
+  const detail = sin(p.x.mul(0.52).add(p.y.mul(0.41))).mul(sin(p.y.mul(0.37).sub(p.x.mul(0.33)))).mul(0.11);
+  const env = float(0.78).add(sin(p.x.mul(0.037).add(sin(p.y.mul(0.031)).mul(0.9))).mul(cos(p.y.mul(0.033).sub(sin(p.x.mul(0.027)).mul(0.7)))).mul(0.22));
+  return pocket.add(detail).mul(env);
+}
+/**
+ * spray.ts puddleAt in TSL (0 dry .. 1 deep). `bias` (a few hundredths) lets the shader pool water a little sooner in ruts and along the kerb and breaks
+ * the rim up with the aggregate. Behind a branch on the pool uniform: a dry or drained road skips the 8 sines.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function tslPuddle(p: any, level: any, bias: any): any {
+  // only the noise (from the world position) inside the branch: a node first built inside an If would be declared in its scope
+  const n = Fn(() => {
+    const r = float(-1.0).toVar();
+    If(level.greaterThan(0.01), () => { r.assign(tslPuddleNoise(p)); });
+    return r;
+  })();
+  const thr = float(0.98).sub(level.mul(0.22));
+  return smoothstep(thr, thr.add(0.13), n.add(bias));
+}
 
 export interface ApexTslSharedUniforms {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -733,7 +766,8 @@ export function createApexUsRoadTslMaterial(opts: {
     polygonOffset: true,
     polygonOffsetFactor: po,
     polygonOffsetUnits: po * 5,
-    envMapIntensity: 1.45,
+    // 1.0: the scene's environmentIntensity already carries the time of day; 1.45 lifted a sky-blue plastic sheen over the dry road
+    envMapIntensity: APEX_ASPHALT_OLD ? 1.45 : 1.0,
   });
 
   const roadUv = uv();
@@ -753,13 +787,18 @@ export function createApexUsRoadTslMaterial(opts: {
     const gCell = floor(positionWorld.xz.mul(3.4));
     const mCell = floor(positionWorld.xz.mul(0.085));
     const gA = tslHash2(gCell);
-    const gB = tslHash2(floor(positionWorld.xz.mul(0.55)).add(vec2(13.7, 5.3)));
+    // the 1.8 m layer was hash cells too: square blocks of gloss once the road got wet. Now two crossed sine ridges, no grid
+    const gB = APEX_ASPHALT_OLD
+      ? tslHash2(floor(positionWorld.xz.mul(0.55)).add(vec2(13.7, 5.3)))
+      : sin(positionWorld.x.mul(1.9).add(sin(positionWorld.z.mul(1.3)).mul(1.7))).mul(sin(positionWorld.z.mul(2.1).sub(positionWorld.x.mul(0.7)))).mul(0.5).add(0.5);
     // the 29 cm grit cells are white noise: once a cell is under ~2 pixels they alias into crawling sparkle, so they fade to their mean (0.5)
     const gFw = max(fwidth(positionWorld.x), fwidth(positionWorld.z)).mul(3.4);
     const gFade = smoothstep(float(0.35), float(1.2), gFw);
     grain = mix(gA, float(0.5), gFade).mul(0.58).add(gB.mul(0.42));
     const mWave = sin(positionWorld.x.mul(0.045).add(sin(positionWorld.z.mul(0.038)).mul(1.2))).mul(0.5).add(0.5);
-    macro = mWave.mul(0.62).add(tslHash2(mCell).mul(0.38));
+    // (the 11.8 m hash cells here were the puddles' hard-edged rectangles: smooth waves now)
+    macro = mWave.mul(0.62).add(APEX_ASPHALT_OLD ? tslHash2(mCell).mul(0.38)
+      : sin(positionWorld.z.mul(0.11).add(sin(positionWorld.x.mul(0.083)).mul(1.5))).mul(0.19).add(0.19));
   } else {
     grain = mx_fractal_noise_float(positionWorld.mul(1.85), 2, 2.2, 0.5).mul(0.5).add(0.5);
     macro = mx_fractal_noise_float(positionWorld.mul(0.065), 2, 2.0, 0.5).mul(0.5).add(0.5);
@@ -795,11 +834,62 @@ export function createApexUsRoadTslMaterial(opts: {
   const patch: any = inLen.mul(inW).mul(step(q2, float(0.45)));
   const dryCol = roadTex.mul(float(0.92).add(grain.mul(0.24))).mul(float(1.0).sub(wheelTrack.mul(0.15))).mul(edgeAO)
     .mul(float(1.0).sub(patch.mul(0.22))).mul(float(1.0).sub(crack.mul(0.5)));
-  const finalCol = dryCol.mul(float(1.0).sub(wetAmt.mul(0.28)).sub(puddleMask.mul(0.24)));
-  const dryRough = mix(mix(mix(float(0.78), float(0.92), grain), float(0.48), wheelTrack.mul(0.82)), float(0.34), crack.mul(0.85));
-  mat.colorNode = finalCol;
-  mat.roughnessNode = mix(dryRough, mix(float(0.32), float(0.05), puddleMask), wetAmt);
-  mat.metalnessNode = mix(float(0.02), float(0.09), puddleMask);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let finalCol: any;
+  if (APEX_ASPHALT_OLD) {
+    finalCol = dryCol.mul(float(1.0).sub(wetAmt.mul(0.28)).sub(puddleMask.mul(0.24)));
+    const dryRough = mix(mix(mix(float(0.78), float(0.92), grain), float(0.48), wheelTrack.mul(0.82)), float(0.34), crack.mul(0.85));
+    mat.colorNode = finalCol;
+    mat.roughnessNode = mix(dryRough, mix(float(0.32), float(0.05), puddleMask), wetAmt);
+    mat.metalnessNode = mix(float(0.02), float(0.09), puddleMask);
+  } else {
+    // Asphalt BRDF (12-17). Was: no micro-normal at all (a flat mirror plane under every roughness), a wet film of one roughness over the whole road
+    // as soon as it rained, and puddles from an 11.8 m hash-cell noise at 0.05 roughness over ~40% of the lane: hard-edged rectangles of glass.
+    // Now: dry -> damp (darker, still rough) -> wet (a film in the hollows first, roughness 0.16-0.28, broken by the aggregate normal) -> puddles
+    // (mirror) only where the physics has standing water, and the normal detail that a pixel can't resolve is folded into its roughness (Toksvig).
+    const camDist = length(positionView);
+    // the tile's paint: white ~0.78 and amber ~0.46 linear luminance on 0.05 asphalt
+    const paint = smoothstep(float(0.16), float(0.34), luminance(roadTex));
+    // aggregate micro-normal: the asphalt normal map at 2.8 m, world frame (the ribbon is near level: u = x, v = z), faded out by 60-220 m
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nTex: any = asphaltNormalMap ? tslTexture(asphaltNormalMap, positionWorld.xz.div(2.8)).rgb.mul(2.0).sub(1.0) : vec3(0.0, 0.0, 1.0);
+    const nNear = float(1.0).sub(smoothstep(float(60.0), float(220.0), camDist));
+    const w = opts.shared.uWet;
+    const damp = smoothstep(float(0.0), float(0.4), w);
+    const film = smoothstep(float(0.35), float(0.95), w);
+    // the film fills the hollows first: low macro patches, between the stones, the rutted wheel tracks
+    const hollow = macro.mul(0.5).add(float(1.0).sub(grain).mul(0.3)).add(wheelTrack.mul(0.2));
+    const fT = float(1.0).sub(film.mul(1.15));
+    const cover = smoothstep(fT.sub(0.18), fT.add(0.18), hollow).mul(smoothstep(float(0.0), float(0.15), film));
+    // standing water: the physics' puddles, pooling a little sooner in the ruts and against the kerb, the rim broken by the stones
+    const kerbSide = float(1.0).sub(smoothstep(float(0.0), float(0.1), edgeDist));
+    const pBias = wheelTrack.mul(0.035).add(kerbSide.mul(0.04)).add(grain.sub(0.5).mul(0.05)).add(nTex.x.mul(0.03));
+    const pud = tslPuddle(positionWorld.xz, opts.shared.uPool, pBias).mul(float(1.0).sub(smoothstep(float(600.0), float(1400.0), camDist)));
+    const mirror = smoothstep(float(0.25), float(0.65), pud);
+    // porous asphalt darkens by about a third soaked; the sealed paint barely; deep water darker still
+    finalCol = dryCol.mul(mix(mix(float(1.0), float(0.64), damp), mix(float(1.0), float(0.9), damp), paint)).mul(mix(float(1.0), float(0.62), mirror));
+    // dry: aggregate 0.80-0.92, the polished racing line 0.66 (was 0.48: plastic), new patches 0.72, crack sealant 0.46, beaded paint 0.58
+    const dryR = mix(mix(mix(mix(float(0.80), float(0.92), grain), float(0.66), wheelTrack.mul(0.8)), float(0.72), patch), float(0.46), crack.mul(0.85));
+    const dampR = mix(dryR, float(0.58), paint).mul(float(1.0).sub(damp.mul(0.12)));
+    const filmR = mix(float(0.16).add(grain.mul(0.12)), float(0.2), paint);
+    const rWet = mix(dampR, filmR, cover);
+    // the micro-normal: softened under the film (it fills the pores), flat in standing water, half on the paint
+    const nK = nNear.mul(mix(float(1.0), float(0.55), cover)).mul(float(1.0).sub(mirror)).mul(mix(float(1.0), float(0.5), paint)).mul(0.9);
+    const nW = normalize(normalWorldGeometry.add(vec3(nTex.x, float(0.0), nTex.y).mul(nK)));
+    mat.normalNode = nW.transformDirection(cameraViewMatrix);
+    // Toksvig: the mip-averaged normal is shorter where its texels disagree; that spread, the detail faded out with distance and the normal's change
+    // across the pixel (fwidth) all widen the lobe, so a wet road far off is a soft sheen, never a sharp mirror sparkling or crawling
+    const nLen = clamp(length(nTex), 0.3, 1.0);
+    const dN = fwidth(nW);
+    const sVar = clamp(float(1.0).sub(nLen).div(nLen), 0.0, 0.5).mul(nK.mul(nK))
+      .add(float(1.0).sub(nNear).mul(0.02)).add(min(dot(dN, dN).mul(0.5), float(0.18))).mul(float(1.0).sub(mirror));
+    const r2 = rWet.mul(rWet);
+    const rFiltered = pow(r2.mul(r2).add(sVar), 0.25);
+    mat.colorNode = finalCol;
+    mat.roughnessNode = clamp(mix(rFiltered, float(0.035), mirror), 0.03, 0.96);
+    // the SSR pass (high tier) only reflects where metalness > 0: a trace on the film, a little more in the puddles (F0 stays ~0.04 on asphalt this dark)
+    mat.metalnessNode = cover.mul(0.03).add(mirror.mul(0.06));
+  }
   mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, finalCol);
 
   if (opts.gi) {

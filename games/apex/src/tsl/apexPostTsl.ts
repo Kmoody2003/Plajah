@@ -18,6 +18,7 @@ import {
   perspectiveDepthToViewZ, pow, rtt, sin, smoothstep, sqrt, step, texture, uniform,
   uv, vec2, vec3, vec4,
 } from 'three/tsl';
+import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { CINEMATIC_LUTS, type CinematicLut } from '../../../../services/color/cinematicLutLibrary';
 import type { GameLens } from '../grade';
 import type { LensRain } from '../lensRain';
@@ -114,6 +115,8 @@ export interface ApexPostStageHandle {
     dofMaxPx?: number;
     /** the camera cut (replay shot change, view change): no motion blur on this frame */
     cut?: boolean;
+    /** barrel distortion (the replay's action cam fisheye), 0 = off */
+    barrel?: number;
   }): void;
 }
 
@@ -123,8 +126,9 @@ export interface ApexPostStageHandle {
  * Pass `{ mobileTbdr: true }` on Qualcomm Adreno / Mali / Exynos / Apple mobile WebGPU to run a
  * single-tap fused TBDR pass (zero 5-tap CAS neighbor fetches, zero MRT copies, <= 1.4 ms GPU!).
  */
-export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexPostStageHandle {
+export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean; edgeAa?: boolean }): ApexPostStageHandle {
   const mobileTbdr = Boolean(stageOpts?.mobileTbdr);
+  const edgeAa = Boolean(stageOpts?.edgeAa);
   const uSpeed = uniform(0);
   const uStreak = uniform(0);
   const uTime = uniform(0);
@@ -175,6 +179,16 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
   dirtBlank.needsUpdate = true;
   const dirtTex = texture(dirtBlank);
   const uLensDirtOn = uniform(0);
+  // the replay's action cam fisheye: barrel distortion as a warp of the screen uv (a few ALU ops; 0 = the identity)
+  const uBarrel = uniform(0);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const barrelUv = (k: any): any => {
+    const raw = uv();
+    const d = raw.sub(vec2(0.5, 0.5));
+    const da = vec2(d.x.mul(uAspect), d.y);
+    const rMax = uAspect.mul(uAspect).mul(0.25).add(0.25);
+    return vec2(0.5, 0.5).add(d.mul(float(1.0).add(k.mul(dot(da, da))).div(float(1.0).add(k.mul(rMax)))));
+  };
 
   let elapsed = 0;
 
@@ -185,7 +199,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       uPreAa.value = 1;                                        // finish() turns this off when TRAA takes the sharpen and grain
       const isDirect = Boolean(ctx.sourceTex);
       const srcTex = ctx.sourceTex ?? (ctx.internalRtt ? ctx.internalRtt(vec4(ctx.color, float(1.0))) : rtt(vec4(ctx.color, float(1.0)) as never));   // lean tiers: baked at the scene pass's size, not a full output-size pass
-      const uv0 = uv();
+      const uv0 = barrelUv(uBarrel.mul(uPreAa));                // with TRAA the fisheye goes on in finish(), after the resolve
       const center = vec2(0.5, 0.56);
       const delta = uv0.sub(center);
       const rd = length(vec2(delta.x.mul(uAspect), delta.y));
@@ -194,8 +208,13 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       // 1 color tap + 1 depth tap (zero 4-neighbor CAS fetches, zero LensRain unrolled refractions)
       // while preserving deep filmic shadow toe, cool-shadow / warm-highlight grade, clean far haze & vibrance!
       if (mobileTbdr) {
+        // edge AA for the lean desktop path (iGPU low tier had none: jaggy, crawling fences, cables, kerbs and lane lines). FXAA runs at the scene
+        // pass's own (internal) size into one RTT, before the bilinear upscale: a third of the output's pixels, and the upscale then smooths the
+        // resolved edge instead of magnifying a stair.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let col: any = clamp(srcTex.sample(uv0).rgb, vec3(0.0, 0.0, 0.0), vec3(4.0, 4.0, 4.0));
+        const aaTex: any = edgeAa && isDirect && ctx.internalRtt ? ctx.internalRtt(fxaa(srcTex)) : srcTex;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        let col: any = clamp(aaTex.sample(uv0).rgb, vec3(0.0, 0.0, 0.0), vec3(4.0, 4.0, 4.0));
         if (isDirect) {
           const sl = luminance(col);
           // Crisp shadow anchor (removes milky low-end lift without crushing golden-hour dry asphalt) + cool-shadow / warm-sun split
@@ -394,7 +413,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
     finish(resolved) {
       // the same luma-weighted 5-tap CAS, on the TRAA-resolved image (a touch lighter: TRAA's own resolve is already crisp), then the grain
       uPreAa.value = 0;
-      const uv0 = uv();
+      const uv0 = barrelUv(uBarrel);
       const s0 = resolved.sample(uv0).rgb;
       const cN = resolved.sample(clamp(uv0.add(vec2(float(0.0), uInvRes.y)), 0.001, 0.999)).rgb;
       const cS = resolved.sample(clamp(uv0.sub(vec2(float(0.0), uInvRes.y)), 0.001, 0.999)).rgb;
@@ -460,6 +479,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
         uMotion.value = Math.max(0, opts.motion ?? 0) * Math.min(1.6, (1 / 60) / Math.max(1 / 240, opts.dt || 1 / 60));
         prevViewProj.copy(curViewProj); prevCamPos.copy(camPos); prevCamDir.copy(camDir); havePrev = true;
       } else uMotion.value = 0;
+      uBarrel.value = Math.max(0, Math.min(0.6, opts.barrel ?? 0));
       if (opts.lensDirt && opts.lensDirt.amount > 0) { dirtTex.value = opts.lensDirt.texture; uLensDirtOn.value = 1; }
       else uLensDirtOn.value = 0;
     },

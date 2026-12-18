@@ -9,8 +9,9 @@ export interface SmoothPath { xz: number[][]; y: number[] }
 /**
  * @param radius      the arc radius wanted at each corner (m); where the neighbouring segments are too short for it, the arc is as big as they allow (half of each segment)
  * @param step        spacing of the output points (m)
+ * @param arcStep     angle between the points laid on each arc before resampling (rad); a fine one (0.02) gives a true curve for the kerbs at a 0.5 m step
  */
-export function smoothClosedPath(xz: number[][], y: number[] | undefined, radius = 14, step = 6): SmoothPath {
+export function smoothClosedPath(xz: number[][], y: number[] | undefined, radius = 14, step = 6, arcStep = 0.12): SmoothPath {
   let pts = xz.map((p, i) => ({ x: p[0], z: p[1], y: y ? y[i] : 0 }));
   if (pts.length > 2 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].z - pts[pts.length - 1].z) < 0.5) pts = pts.slice(0, -1);     // the closing point repeats the first
   const n = pts.length;
@@ -29,7 +30,7 @@ export function smoothClosedPath(xz: number[][], y: number[] | undefined, radius
     const side = cross > 0 ? 1 : -1;                                      // which way the centre of the arc lies
     const cx = t1.x + -u1z * r * side, cz = t1.z + u1x * r * side;
     const a0 = Math.atan2(t1.z - cz, t1.x - cx);
-    const steps = Math.max(2, Math.ceil(theta / 0.12));
+    const steps = Math.max(2, Math.ceil(theta / arcStep));
     for (let k = 0; k <= steps; k++) {
       const f = k / steps, ang = a0 + side * theta * f;                    // the arc turns the same way the road does
       poly.push({ x: cx + Math.cos(ang) * r, z: cz + Math.sin(ang) * r, y: t1.y + (t2.y - t1.y) * f });

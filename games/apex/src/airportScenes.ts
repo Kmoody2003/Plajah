@@ -274,7 +274,8 @@ export function buildAirportScenes(o: { L: AirportLayout; sim: AirportSim | null
       for (let k = -64; k < 128; k += 16) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 64, 64); g.stroke(); g.beginPath(); g.moveTo(k + 64, 0); g.lineTo(k, 64); g.stroke(); }
     });
     linkTex.wrapS = linkTex.wrapT = THREE.RepeatWrapping;
-    const linkMat = new THREE.MeshStandardMaterial({ map: linkTex, alphaTest: 0.35, transparent: false, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.7 });
+    // blended chain link: alpha-tested, the 2 px wire aliased into moire and blinked out where the mips fell under the cut
+    const linkMat = new THREE.MeshStandardMaterial({ map: linkTex, alphaTest: 0.02, transparent: true, depthWrite: false, forceSinglePass: true, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.7 });
     const pos: number[] = [], uv: number[] = [], idx: number[] = [], wire: number[] = [], posts: number[][] = [];
     let run = 0, s0 = 0, prev: number[] | null = null, prevY = 0;
     const flush = (): void => { run = 0; prev = null; };

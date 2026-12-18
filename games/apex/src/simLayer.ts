@@ -60,11 +60,11 @@ export class SimLayer {
   private _col = new THREE.Color();
   private groundCache = new Float32Array(320 * 3); // [lastX, lastZ, cachedY] per slot
 
-  constructor(private plan: SimPlan, private o: { streetHeight?: (id:string,x:number,z:number)=>number|null; ground: (x: number, z: number) => number; carGround?: (x: number, z: number) => number; water: (x: number, z: number) => boolean; keepOut?: (x: number, z: number) => boolean; /** a road's footprint as built: no station building or freight shed on it */ buildingKeepOut?: (x: number, z: number) => boolean; roadDist?: (x: number, z: number) => number }) {
+  constructor(private plan: SimPlan, private o: { streetHeight?: (id:string,x:number,z:number)=>number|null; ground: (x: number, z: number) => number; carGround?: (x: number, z: number) => number; water: (x: number, z: number) => boolean; keepOut?: (x: number, z: number) => boolean; /** a road's footprint as built: no station building or freight shed on it */ buildingKeepOut?: (x: number, z: number) => boolean; roadDist?: (x: number, z: number) => number; /** where a crosswalk may be painted (city and town streets, off the race courses) */ crosswalkOk?: (x: number, z: number) => boolean }) {
     this.group.name = 'sim-layer';
     const isMidGpuInit = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
     this.world = new SimWorld({ roads: plan.data.roads, zones: plan.data.zones, services: plan.data.services, rail: plan.net, airport: plan.L, water: o.water, maxCars: isMidGpuInit ? 72 : 240, downtown: plan.tall?.length ? denseArea(plan.tall) : undefined });
-    this.junctions = buildIntersections(this.world.signals, this.world.graph, o.carGround ?? o.ground, o.keepOut);
+    this.junctions = buildIntersections(this.world.signals, this.world.graph, o.carGround ?? o.ground, o.keepOut, o.crosswalkOk);
     this.group.add(this.junctions.group);
     this.rail = plan.net ? buildRailScenes({ net: plan.net, sim: this.world.trains, ground: o.ground, surface: o.carGround, keepOut: o.buildingKeepOut, roadDist: o.roadDist }) : null;
     this.airport = plan.L ? buildAirportScenes({ L: plan.L, sim: this.world.air, ga: this.world.ga, ground: o.ground }) : null;

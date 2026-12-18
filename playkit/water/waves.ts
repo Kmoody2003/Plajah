@@ -197,6 +197,26 @@ export class WaveField implements Surface {
   }
 }
 
+/**
+ * Short wind ripples as analytic wave trains (fragment stage, no texture): the coherent, directional capillary/chop
+ * pattern Era Clash's sea gets from its short Gerstner waves, for water whose swell is flat (rivers, harbours, the
+ * lee of a breakwater). Three trains fanned about `dir` (radians, 0 = +z), each moving at its deep-water speed; each
+ * fades once it is shorter than the pixel footprint at `dist`, so far water never sparkles. Returns a slope vec2 to
+ * add to a `normalize(vec3(s.x, 1, s.y))` style normal. Cost: three sin/cos per pixel.
+ */
+export function rippleSlopeNode(p: N, dir: N, time: N, strength: N, dist: N): N {
+  const trains: [number, number, number, number][] = [[0.0, 2.9, 0.12, 0.0], [0.55, 1.55, 0.1, 2.1], [-0.7, 0.85, 0.08, 4.4]];   // [angle off dir, len m, slope k·a, phase]
+  let sx: N = float(0), sz: N = float(0);
+  for (const [off, len, ka, ph] of trains) {
+    const a: N = dir.add(off), dx: N = sin(a), dz: N = cos(a);
+    const k = (2 * Math.PI) / len, w = Math.sqrt(G * k);
+    const f: N = p.x.mul(dx).add(p.y.mul(dz)).mul(k).sub(time.mul(w)).add(ph);
+    const s: N = cos(f).mul(strength).mul(ka).mul(smoothstep(float(len * 140), float(len * 30), dist));
+    sx = sx.sub(s.mul(dx)); sz = sz.sub(s.mul(dz));
+  }
+  return vec2(sx, sz);
+}
+
 /** A disc of `rings` × `segs`: rings spaced finely at the centre and geometrically wider out to `reach` (Era Clash's sea grid). */
 export function radialGrid(reach: number, rings: number, segs: number) {
   const first = 0.7;

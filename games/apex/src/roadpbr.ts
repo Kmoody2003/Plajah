@@ -289,8 +289,10 @@ export function injectRoadPbr(fs: string, wpExpr: string): string {
         float rr2 = texture2D(tRR, rwp / 9.5).r;                        // oil, rubber and damp patches at a larger scale
         float dryRough = clamp(0.48 + 0.46 * mix(rr2, rr, 0.58), 0.44, 0.95);
         // Damp drained asphalt stays textured satin tarmac (0.28..0.52); only discrete gPud pockets go glassy
-        float wetRough = 0.28 + 0.24 * rr2;
-        roughnessFactor = mix(roughnessFactor, mix(dryRough, wetRough, clamp(uWet, 0.0, 1.0)), gRoad);
+        // 12-17 graded like the WebGPU road: damp (up to 0.4) only darkens and smooths a little, the film comes after, low spots (rr2) first
+        float wetRough = 0.22 + 0.20 * rr2;
+        float rpFilm = smoothstep(0.35, 0.95, uWet) * smoothstep(0.0, 0.25, smoothstep(0.35, 0.95, uWet) * 1.15 - rr2 * 0.6 + 0.1);
+        roughnessFactor = mix(roughnessFactor, mix(dryRough * (1.0 - 0.12 * smoothstep(0.0, 0.4, uWet)), wetRough, rpFilm), gRoad);
       }`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (gRoad > 0.005 && rpFade > 0.005) {

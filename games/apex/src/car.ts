@@ -4,9 +4,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import fit from '../car/sovereign/fit.json';
+import { wheelMaps } from './wheelMaterials';
 
 export interface CarRig {
   group: THREE.Group;
+  /** rigs also take (..., wheelComp: each wheel's travel, m, + up into the arch, FL FR RL RR; wheelSpeed: each tyre's tread speed, m/s, 0 = locked;
+   *  brakeHeat: rotor heat 0..1) as optional trailing arguments */
   update: (speed: number, steer: number, dt: number, lights?: boolean, brake?: number, wetNight?: number) => void;
   /** scan cars: live paint (colour, optional pearl shift colour + amount, metallic flake 0..1, finish 0 gloss / 1 satin / 2 matte / 3 chrome) */
   paint?: { set: (o: { color?: number; pearl?: number; pearlAmount?: number; flake?: number; finish?: number }) => void };
@@ -109,7 +112,10 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
   for (const [r, y] of pts) prof.push(new THREE.Vector2(r, y));
   const tg = new THREE.LatheGeometry(prof, radSeg);
   tg.rotateZ(Math.PI / 2);
-  spin.add(new THREE.Mesh(tg, mat(isOff || isHeavy ? 0x111214 : 0x131416, isOff ? 0.92 : 0.84, 0.02)));
+  // the rubber: tread grooves, sipes and a satin moulded sidewall from the shared tyre map (wheelMaterials.ts); its bump on the high tier
+  const wm = wheelMaps();
+  const tyreMat = mat(isOff || isHeavy ? 0x111214 : 0x17181a, wm ? 1.0 : (isOff ? 0.92 : 0.84), 0.0, wm ? { map: wm.tyre, roughnessMap: wm.tyreRough, ...(lean ? {} : { bumpMap: wm.tyre, bumpScale: 0.6 }), sheen: lean ? 0 : 0.25, sheenRoughness: 0.6, sheenColor: new THREE.Color(0x3a3c40) } : {});
+  spin.add(new THREE.Mesh(tg, tyreMat));
   // rim finish per authentic vehicle archetype
   const spokeMat = isOff
     ? mat(0x1c1e22, 0.48, 0.72)
@@ -122,6 +128,7 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
           : isDark
             ? mat(0x17181b, 0.32, 0.72)
             : mat(0x6e6a64, 0.26, 0.94);
+  if (!lean) { spokeMat.clearcoat = 0.6; spokeMat.clearcoatRoughness = 0.08; }       // alloy under a clear lacquer: the sharp highlight over the metal's soft one
   const darkMetalMat = mat(isHeavy ? 0x5c626a : 0x202226, 0.44, 0.86, { side: THREE.DoubleSide });
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(RIM, RIM, W * 0.9, radSeg, 1, true), darkMetalMat);
   barrel.rotation.z = Math.PI / 2;
@@ -138,7 +145,8 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
     spin.add(me);
   };
   const lipColor = isOff ? 0x2c2e34 : isDark ? 0x3a3c41 : isClassic ? 0xd8dce2 : isStreet ? 0xbec4ce : 0xb2b6be;
-  const lipMat = mat(lipColor, isOff ? 0.42 : 0.18, 0.96);
+  // the lip is diamond-turned: on the high tier its highlight stretches round the rim (anisotropy along the torus's own circumference)
+  const lipMat = mat(lipColor, isOff ? 0.42 : 0.18, 0.96, lean ? {} : { anisotropy: 0.7, clearcoat: 0.4, clearcoatRoughness: 0.08 });
   if (isOff) {
     // 6-spoke rugged beadlock off-road rim + 16 machined silver perimeter bolts
     for (let i = 0; i < 6; i++) {
@@ -219,7 +227,10 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
   }
   // brake disc + archetype-matched caliper
   const DR = (isOff || isHeavy ? 0.165 : isStreet || isClassic ? 0.175 : (front ? 0.2 : 0.19));
-  const discMat = mat(0x8e9197, 0.34, 0.92, { emissive: 0xff3a00, emissiveIntensity: 0 });
+  // the rotor: machined friction ring with turning marks, drilled rows and slots, a dark hat (wheelMaterials.ts); its heat glows only on the ring
+  const discMat = wm
+    ? mat(0xe4e6ea, 1.0, 0.92, { map: wm.rotor, roughnessMap: wm.rotorRough, emissive: 0x5a0600, emissiveMap: wm.rotorHeat, emissiveIntensity: 0 })
+    : mat(0x8e9197, 0.34, 0.92, { emissive: 0x5a0600, emissiveIntensity: 0 });
   const disc = new THREE.Mesh(new THREE.CylinderGeometry(DR, DR, 0.032, lean ? 32 : 48), discMat);
   disc.rotation.z = Math.PI / 2;
   disc.position.x = -outer * 0.06;
@@ -228,7 +239,7 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
   hat.rotation.z = Math.PI / 2;
   hat.position.x = -outer * 0.045;
   spin.add(hat);
-  if (isForged && !lean) {
+  if (isForged && !lean && !wm) {                                                    // (the rotor map draws its own drilled rows)
     const holeM = new THREE.MeshBasicMaterial({ color: 0x0a0a0c });
     for (let ring = 0; ring < 2; ring++) for (let i = 0; i < 24; i++) {
       const a3 = (i / 24) * Math.PI * 2 + ring * 0.13;
@@ -242,16 +253,97 @@ export function wheel(front: boolean, left: boolean, style: WheelStyle = 'forged
   const calColor = isForged ? 0xd49a2b : isOff ? 0xb82424 : isStreet ? 0x626770 : isClassic ? 0x45484f : 0x2c2e32;
   const calTopColor = isForged ? 0xb88224 : isOff ? 0x901c1c : 0x3c3f45;
   const calScale = isStreet || isClassic || isHeavy ? 0.72 : 1.0;
-  const calMat = mat(calColor, 0.34, 0.55);
-  const cal = new THREE.Mesh(new THREE.BoxGeometry(0.075 * calScale, 0.12 * calScale, 0.25 * calScale), calMat);
-  cal.position.set(-outer * 0.06, 0.09, front ? 0.11 : -0.11);
-  cal.rotation.x = front ? 0.25 : -0.25;
+  // the caliper: a monoblock body curved to the rotor (an annular sector straddling the disc's edge, bevelled), in painted enamel under clear
+  // (no logo). It hangs on the upright (the steer group), so it steers with the wheel and never turns with it.
+  const calMat = mat(calColor, 0.42, 0.0, lean ? {} : { clearcoat: 1, clearcoatRoughness: 0.12 });
+  const phiC = Math.atan2(0.09, front ? 0.11 : -0.11);                            // where it sits round the disc (ahead of the axle at the front)
+  const arc = (r0: number, r1: number, span: number, depth: number, bevel: number): THREE.BufferGeometry => {
+    const s = new THREE.Shape(), a0 = phiC - span / 2, a1 = phiC + span / 2, n = 12;
+    for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * (i / n); const p = [-Math.cos(a) * r1, Math.sin(a) * r1]; if (i === 0) s.moveTo(p[0], p[1]); else s.lineTo(p[0], p[1]); }
+    for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * (i / n); s.lineTo(-Math.cos(a) * r0, Math.sin(a) * r0); }
+    const geo = new THREE.ExtrudeGeometry(s, { depth: depth - bevel * 2, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: lean ? 1 : 2, curveSegments: 4 });
+    geo.translate(0, 0, -(depth - bevel * 2) / 2);
+    geo.rotateY(Math.PI / 2);                                                       // shape (-z, y) -> car (z, y); the extrusion runs along the axle (x)
+    return geo;
+  };
+  const cal = new THREE.Mesh(arc(DR - 0.058 * calScale, DR + 0.02, (0.25 * calScale) / DR, 0.078 * calScale, 0.007), calMat);
+  cal.position.x = -outer * 0.06;
   steer.add(cal);
-  const calTop = new THREE.Mesh(new THREE.BoxGeometry(0.082 * calScale, 0.028 * calScale, 0.21 * calScale), lean ? calMat : mat(calTopColor, 0.4, 0.6));
-  calTop.position.set(-outer * 0.06, 0.15 * calScale + 0.02, front ? 0.11 : -0.11);
+  // the bridge over the rotor's edge, a darker band across the top of the body
+  const calTop = new THREE.Mesh(arc(DR + 0.012, DR + 0.026, (0.17 * calScale) / DR, 0.05 * calScale, 0.004), lean ? calMat : mat(calTopColor, 0.36, 0.0, { clearcoat: 1, clearcoatRoughness: 0.15 }));
+  calTop.position.x = -outer * 0.06;
   steer.add(calTop);
   return { root, steer, spin, discMat };
 }
+
+/** where a rig's four tyres are (roots in FL FR RL RR order, in the car group's frame): hub x / y / z and rolling radius, for the game's contact
+ *  solve (region.ts contactTravel) that seats each tyre on the drawn road. The wheel() tyre is 0.352 m front, 0.358 m rear before the root's scale. */
+export function wheelLayoutFrom(roots: THREE.Object3D[], scale = 1): { x: number[]; y: number[]; z: number[]; r: number[] } {
+  return {
+    x: roots.map((r) => r.position.x), y: roots.map((r) => r.position.y), z: roots.map((r) => r.position.z),
+    r: roots.map((_, i) => (i < 2 ? 0.352 : 0.358) * scale),
+  };
+}
+
+/** how dark the scene is for the brake-disc glow: 0 full daylight .. 1 night (region.ts sets it from the time of day's nightK) */
+export const discLight = { dark: 0 };
+const _glowCol = new THREE.Color();
+/**
+ * A brake disc's heat glow, from its (smoothed) rotor heat 0..1, onto the disc material (its emissiveMap is the ring's heat mask).
+ *  - nothing below 0.65 heat; above, a smoothstep ramp: a road disc after one stop barely shows, a race disc after repeated stops does
+ *  - colour like a blackbody: a dull deep red first, towards orange only at the extreme; never pink
+ *  - scaled by the scene's darkness: in daylight at most a faint tint (12%), clearly visible only at dusk or at night
+ * Cheap: returns at once while the disc is cold.
+ */
+export function setDiscGlow(m: THREE.MeshStandardMaterial | null | undefined, heat: number): void {
+  if (!m) return;
+  const t = Math.max(0, Math.min(1, (heat - 0.65) / 0.35)), s = t * t * (3 - 2 * t);
+  if (s <= 0) { if (m.emissiveIntensity !== 0) m.emissiveIntensity = 0; return; }
+  m.emissive.copy(_glowCol.setRGB(0.55 + 0.45 * s, 0.02 + 0.17 * s * s, 0.004 * s, THREE.LinearSRGBColorSpace));
+  m.emissiveIntensity = s * s * (0.12 + 0.88 * discLight.dark) * 4;
+}
+
+/** the wheel mechanics a rig draws from the simulation, per wheel (FL FR RL RR): spin angle, road-wheel steer and brake disc heat */
+export interface WheelDrive { ang: number[]; steer: number[]; glow: number[]; rate: number; heat: number }
+export function makeWheelDrive(): WheelDrive { return { ang: [0, 0, 0, 0], steer: [0, 0, 0, 0], glow: [0, 0, 0, 0], rate: 0, heat: 0 }; }
+/**
+ * One step of the drawn wheel mechanics.
+ *  - spin: each wheel turns at its own tyre speed from the wheel model (wheelSpeed, m/s at the tread): a wheel locked under braking stops dead,
+ *    a driven wheel spinning up on a launch runs ahead of the car; with no wheel model every wheel rolls at the car's speed
+ *  - steer: the steering angle split by Ackermann geometry (the inside front wheel turns more, as the sim's tyres do: 85% of true Ackermann)
+ *  - glow: each disc's heat 0..1 for setDiscGlow(), from the sim's rotor temperature (brakeHeat) when given, else estimated from the pedal
+ *    and the speed; the iron warms over seconds and cools over longer (it holds its heat)
+ * About 40 flops; no allocation.
+ */
+export function stepWheelDrive(d: WheelDrive, speed: number, steer: number, dt: number, R: number, wheelbase: number, track: number, brake: number, wheelSpeed?: readonly number[], brakeHeat?: readonly number[]): void {
+  let rate = 0;
+  for (let i = 0; i < 4; i++) {
+    const v = wheelSpeed && Number.isFinite(wheelSpeed[i]) ? wheelSpeed[i] : speed;
+    d.ang[i] = (d.ang[i] + (v / R) * dt) % (Math.PI * 2);
+    rate += Math.abs(v / R) * 0.25;
+  }
+  d.rate = rate * Math.sign(speed || 1);
+  const a = Math.abs(steer);
+  if (a > 0.015) {
+    const turnR = wheelbase / Math.tan(a), sg = Math.sign(steer);
+    const inner = sg * (a + (Math.atan(wheelbase / Math.max(0.8, turnR - track / 2)) - a) * 0.85);
+    const outer = sg * (a + (Math.atan(wheelbase / (turnR + track / 2)) - a) * 0.85);
+    d.steer[0] = steer > 0 ? inner : outer; d.steer[1] = steer > 0 ? outer : inner;      // + steer turns left: the left (FL) wheel is the inside one
+  } else d.steer[0] = d.steer[1] = steer;
+  // the disc's own thermal mass: the sim's rotor heat reads "how hard the brakes are working now" and saturates in under a second of full
+  // braking, so the drawn iron lags it, warming with a ~3.5 s time constant and cooling with ~12 s. One stop from 100 km/h leaves it near
+  // 0.5 (below the 0.65 glow threshold: road discs barely glow); repeated hard stops a lap stack it into a dull red.
+  const k = Math.min(0.1, Math.abs(dt));
+  if (brakeHeat) {
+    for (let i = 0; i < 4; i++) { const h = Math.max(0, Math.min(1, brakeHeat[i] ?? 0)); d.glow[i] += (h - d.glow[i]) * Math.min(1, k * (h > d.glow[i] ? DISC_WARM : DISC_COOL)); }
+  } else {
+    const want = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
+    d.heat += (want - d.heat) * Math.min(1, k * (want > d.heat ? DISC_WARM : DISC_COOL));
+    d.glow[0] = d.glow[1] = d.heat; d.glow[2] = d.glow[3] = d.heat * 0.9;
+  }
+}
+/** the drawn brake disc's warming and cooling rates (1/s): see stepWheelDrive */
+export const DISC_WARM = 1 / 3.5, DISC_COOL = 1 / 12;
 
 export function makeSovereign(): CarRig {
   const g = new THREE.Group();
@@ -400,12 +492,11 @@ export function makeSovereign(): CarRig {
     update(speed: number, steer: number, dt: number, _lights?: boolean, brake = 0) {
       spinAng += (speed / 0.355) * dt;
       const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
-      rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
-      const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.4;
+      rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? DISC_WARM : DISC_COOL));
       for (const w of W) {
         w.spin.rotation.x = w.left ? -spinAng : spinAng;
         w.steer.rotation.y = w.front ? steer : 0;
-        w.discMat.emissiveIntensity = w.front ? glow : glow * 0.72;
+        setDiscGlow(w.discMat, w.front ? rotorHeat : rotorHeat * 0.9);
       }
     },
   };

@@ -112,7 +112,19 @@ const FRAG = `
     float nearFade = 1.0 - smoothstep(140.0, 580.0, d3);
     float midFade = 1.0 - smoothstep(550.0, 2800.0, d3) * 0.68;
     float choppy = 0.36 + uWind * 1.10 + curSpd * 0.22 + uRain * 0.28;
-    vec2 slope = (nA.xy * 0.72 * nearFade + nB.xy * 0.58 * nearFade + nC.xy * 0.84 * midFade) * choppy + dirWave * midFade;
+    // 12-17 (Era Clash look, as the WebGPU path): the noise map is fine texture only; coherent wind ripple trains give the shape
+    vec2 slope = (nA.xy * 0.4 * nearFade + nB.xy * 0.32 * nearFade + nC.xy * 0.5 * midFade) * choppy + dirWave * midFade * 0.7;
+    {
+      vec2 rd = cur * 0.45 + uWindDir; float ra = atan(rd.x, rd.y);
+      float rStr = 0.55 + uWind * 0.9 + uStorm * 0.4 + min(curSpd, 2.0) * 0.15;
+      vec4 trains[3]; trains[0] = vec4(0.0, 2.9, 0.12, 0.0); trains[1] = vec4(0.55, 1.55, 0.1, 2.1); trains[2] = vec4(-0.7, 0.85, 0.08, 4.4);
+      for (int i = 0; i < 3; i++) {
+        vec4 tr = trains[i]; float a = ra + tr.x; vec2 dd = vec2(sin(a), cos(a));
+        float k = 6.2831853 / tr.y;
+        float s = cos(dot(wp, dd) * k - uTime * sqrt(9.81 * k) + tr.w) * rStr * tr.z * smoothstep(tr.y * 140.0, tr.y * 30.0, d3);
+        slope -= dd * s;
+      }
+    }
     // rain rings
     if (uRain > 0.02) {
       vec2 g = wp * 0.55, id = floor(g), f = fract(g) - 0.5;
@@ -133,12 +145,17 @@ const FRAG = `
     vec3 sky = vec3(0.55, 0.65, 0.78);
     if (uHaveSky > 0.5) sky = texture2D(tSky, vec2(atan(R.z, R.x) * 0.15915494 + 0.5, asin(clamp(R.y, -1.0, 1.0)) * 0.31830989 + 0.5)).rgb;
     sky *= uSkyDim;
-    // colour from depth: shallow teal / murky river, deep blue-green lake
-    float tdeep = 1.0 - exp(-dep * 0.32);
-    vec3 shallow = mix(vec3(0.11, 0.30, 0.28), vec3(0.16, 0.22, 0.14), smoothstep(0.15, 0.8, spd));
-    vec3 deep = vec3(0.012, 0.085, 0.125);
-    vec3 body = mix(shallow, deep, tdeep);
-    body *= 0.55 + 0.6 * max(uSunAmt, 0.15);
+    float lightK = 0.35 + 0.75 * max(uSunAmt, 0.12);
+    // narrow / sheltered water mirrors its banks low on the horizon, not open sky
+    float landK = max(smoothstep(0.4, 0.95, shore), 1.0 - smoothstep(2.5, 9.0, dep)) * (inside ? 1.0 : 0.0);
+    sky = mix(sky, vec3(0.045, 0.055, 0.04) * lightK + sky * 0.25, (1.0 - smoothstep(0.025, 0.2, R.y)) * landK * 0.6);
+    // 12-17 (Era Clash look): dark water that takes its colour from what it reflects; wave faces turned to the viewer glow green
+    float tdeep = 1.0 - exp(-dep * 0.45);
+    vec3 shallow = mix(vec3(0.030, 0.085, 0.075), vec3(0.050, 0.064, 0.036), smoothstep(0.15, 0.8, spd));
+    vec3 deep = vec3(0.004, 0.020, 0.032);
+    float scatter = clamp(0.14 + max(dot(N.xz, -V.xz), 0.0) * 1.6, 0.0, 1.0) * (1.0 - F * 0.6);
+    vec3 body = mix(mix(shallow, deep, tdeep), vec3(0.018, 0.095, 0.085), scatter * 0.7);
+    body *= lightK;
     float nds = clamp(dot(N, uSunDir), 0.0, 1.0);
     body += uSunCol * (nds * nds * nds) * 0.05 * (1.0 - tdeep) * uSunAmt;
     vec3 col = mix(body, sky, F);
@@ -162,7 +179,7 @@ const FRAG = `
     float caps = smoothstep(0.48, 1.0, uWind + uStorm * 0.4) * smoothstep(0.66, 0.90, hh) * 0.78 * midFade;
     float foam = clamp(bank + fast + caps + currentStreak, 0.0, 1.0);
     col = mix(col, vec3(0.88, 0.92, 0.94) * (0.5 + 0.5 * max(uSunAmt, 0.2)), foam * 0.85);
-    float alpha = clamp(0.30 + tdeep * 0.62 + F * 0.35 + foam * 0.5, 0.0, 0.96);
+    float alpha = clamp(max(1.0 - exp(-dep * 1.1), 0.38) + F * 0.35 + foam * 0.5, 0.0, 0.985);
     // Smooth wide shoreline feather eliminates harsh depth-fighting shimmer along shallow river/lake edges
     alpha *= smoothstep(0.02, 0.90, dep + (inside ? 0.0 : 1.0));
     // Only extend open Great Lake water apron to the WEST & NORTHWEST (never stick out behind inland east/south terrain borders!)

@@ -31,6 +31,9 @@ export interface CarState {
   wheelSlip: [number, number, number, number];
   // [FL, FR, RL, RR] normalized brake rotor heat (0..1)
   brakeTemp: [number, number, number, number];
+  /** [FL, FR, RL, RR] each tyre's rolling speed at the tread (wheel spin x radius, m/s): 0 = a locked wheel, above the road speed = wheelspin.
+   *  Set by the Simulation/Arcade wheel model (vehicleDynamics); the Classic model has no wheel spin and leaves it unset */
+  wheelSpeed?: [number, number, number, number];
   speedMps: number;
   forwardSpeed: number;
   lateralSpeed: number;
@@ -541,10 +544,13 @@ export function stepChassisVertical(
   state.prevCornerGround = cornerGround;
 
   // Body pitch & roll directly from 4-corner suspension deflections (matched to Three.js +X=left, +Z=front axes)
-  const frontCompAvg = (state.wheelCompression[0] + state.wheelCompression[1]) * 0.5;
-  const rearCompAvg = (state.wheelCompression[2] + state.wheelCompression[3]) * 0.5;
-  const leftCompAvg = (state.wheelCompression[0] + state.wheelCompression[2]) * 0.5;
-  const rightCompAvg = (state.wheelCompression[1] + state.wheelCompression[3]) * 0.5;
+  // (the share of each corner's compression that is only the road's own grade or cross-slope under it is taken out first: the game tilts the body
+  // onto the road plane itself, so leaving it in pitched the nose DOWN on every climb and up on every descent, and the car never matched the grade)
+  const gc = (i: number): number => state.isAirborne ? 0 : THREE.MathUtils.clamp((cornerGround[i] - avgGround) * 0.85, -maxT, maxT);
+  const frontCompAvg = (state.wheelCompression[0] - gc(0) + state.wheelCompression[1] - gc(1)) * 0.5;
+  const rearCompAvg = (state.wheelCompression[2] - gc(2) + state.wheelCompression[3] - gc(3)) * 0.5;
+  const leftCompAvg = (state.wheelCompression[0] - gc(0) + state.wheelCompression[2] - gc(2)) * 0.5;
+  const rightCompAvg = (state.wheelCompression[1] - gc(1) + state.wheelCompression[3] - gc(3)) * 0.5;
 
   const targetPitch = THREE.MathUtils.clamp((frontCompAvg - rearCompAvg) / spec.wheelbase * 1.15, -0.095, 0.095);
   const targetRoll = THREE.MathUtils.clamp((rightCompAvg - leftCompAvg) / spec.trackWidth * 1.25, -0.11, 0.11);

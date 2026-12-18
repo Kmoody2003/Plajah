@@ -11,7 +11,7 @@ import { cargoShip, concretePier, floodMast, reachStacker, rtgCrane, tugboat, ya
 export interface PortData {
   platform: { poly: number[][]; y: number };
   piers: { x: number; z: number; len: number; w: number }[];
-  ships: { x: number; z: number; len: number; w: number; rot: number; color: number }[];
+  ships: { x: number; z: number; len: number; w: number; rot: number; color: number; kind?: 'container' | 'bulk' }[];
   cranes: { x: number; z: number; rot: number }[];
   containers: number[][];                         // x, z, columns (length-wise), rows
   tanks: { x: number; z: number; r: number; h: number; roof: string }[];
@@ -84,7 +84,7 @@ export function buildPortDistrict(p: PortData, o: { waterY: number; /** somethin
   p.piers.forEach((pr) => put(concretePier(pr.len, pr.w), pr.x + pr.len / 2, y0, pr.z, Q));
 
   // ---- ships alongside: library cargo ships (container carriers), and harbour tugs standing by ----
-  p.ships.forEach((sh, i) => put(cargoShip(i + 1, sh.len, sh.w, 'container', sh.color), sh.x, o.waterY, sh.z, sh.rot + Q));
+  p.ships.forEach((sh, i) => put(cargoShip(i + 1, sh.len, sh.w, sh.kind ?? 'container', sh.color), sh.x, o.waterY, sh.z, sh.rot + Q));
   if (p.piers.length > 0) {
     put(tugboat(1), p.piers[0].x + p.piers[0].len + 26, o.waterY, p.piers[0].z - 32, 0.35 + Q);
     put(tugboat(2), p.piers[0].x + p.piers[0].len * 0.45, o.waterY, p.piers[0].z - 28, 0.04 + Q);

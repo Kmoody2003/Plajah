@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { amphitheatreBowl, bench, botanicalGlasshouse, festivalStage, flowerBed, fountain, glassMuseum, grandCivicBuilding, monument, operaHall, palmTree, pier, pontoon, promenadeLamp, sculpture, stoneEmbankment, yacht, SAND_COLOUR } from './library/civic';
 import { seeded } from './library/kit';
 import { piece } from './library/modelled';
+import { VenueDresser, type VenueOpts } from './civicVenues';
 
 /**
  * The civic riverfront on the east bank (region/civic_riverfront.json, tools/plan_civic_riverfront.py; Kenne's civic riverfront maps and sheets):
@@ -19,12 +20,16 @@ export interface CivicOpts {
   ground: (x: number, z: number) => number;
   water: (x: number, z: number) => boolean;
   blocked: (x: number, z: number, r: number) => boolean;
+  /** buildings only, and the nearest public road an access road may join (civicVenues.ts) */
+  solid?: VenueOpts['solid'];
+  road?: VenueOpts['road'];
 }
 
-export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts: Record<string, number>; spots: Record<string, [number, number, number]> } {
+export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts: Record<string, number>; spots: Record<string, [number, number, number]>; lots: number[][]; trees: number[][]; setNight: (n: number) => void } {
   const group = new THREE.Group(); group.name = 'civic-riverfront';
   const S = o.plan.shore, n = S.length, rnd = seeded(5521), counts: Record<string, number> = {}, spots: Record<string, [number, number, number]> = {};
-  const placed: { x: number; z: number; r: number }[] = [];
+  const placed: { x: number; z: number; r: number; venue?: boolean }[] = [];
+  const rots: Record<string, number> = {};
   // at each shore point: the direction along the bank (south) and the direction inland (away from the water)
   const frame = S.map((p, i) => {
     const a = S[Math.max(0, i - 1)], b = S[Math.min(n - 1, i + 1)], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, tx = (b[0] - a[0]) / L, tz = (b[1] - a[1]) / L;
@@ -49,7 +54,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
     for (const dz of [0, 60, -60, 120, -120, 180, -180, 240, -240, 300, -300]) for (let d = off; d < off + 320; d += 20) {
       const f = at(z0 + dz), x = f.x + f.nx * d, z = f.z + f.nz * d;
       if (!free(x, z, r)) continue;
-      put(make(), x, z, Math.atan2(-f.nx, -f.nz), r, kind); spots[kind] = [x, o.ground(x, z), z]; return true;
+      put(make(), x, z, Math.atan2(-f.nx, -f.nz), r, kind); spots[kind] = [x, o.ground(x, z), z]; rots[kind] = Math.atan2(-f.nx, -f.nz); return true;
     }
     return false;
   };
@@ -82,18 +87,30 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
   }
 
   const sec = (id: string): { z: number[] } | undefined => o.plan.sectors.find((s) => s.id === id);
+  // the opera hall and the marina as real places: roads, lots, forecourt, landscaping (civicVenues.ts). Its claims go into `placed` (venue: true), so the
+  // later landmarks keep clear of them; its own checks skip them (it keeps its own rectangles) and skip the hall's crude placement circle
+  let venueSkip: { x: number; z: number; r: number } | null = null;
+  const venues = new VenueDresser({
+    ground: o.ground, water: o.water, blocked: o.blocked, solid: o.solid, road: o.road, rnd: seeded(8817),
+    taken: (x, z, r) => placed.some((p) => !p.venue && p !== venueSkip && Math.hypot(p.x - x, p.z - z) < p.r + r),
+    reserve: (x, z, r) => { placed.push({ x, z, r, venue: true }); },
+  });
 
   // ---- Opera & Marina ----
   const s1 = sec('opera_marina');
   if (s1) {
     const zm = (s1.z[0] + s1.z[1]) / 2;
-    landmark(zm - 120, 70, 100, () => operaHall(1), 'opera hall');
+    if (landmark(zm - 120, 70, 100, () => operaHall(1), 'opera hall')) {
+      const op = spots['opera hall']; venueSkip = placed[placed.length - 1];
+      venues.opera(op[0], op[2], rots['opera hall']);
+    }
+    const pontoons: { x: number; z: number; ry: number; len: number }[] = [];
     // the marina: pontoons square to the bank out into the water, yachts at the fingers
     const f = at(zm + 160);
     for (let k = -2; k <= 2; k++) {
       const bx = f.x + f.tx * k * 42, bz = f.z + f.tz * k * 42, len = 110, cx = bx - f.nx * (len / 2 + 6), cz = bz - f.nz * (len / 2 + 6);
       if (!o.water(cx, cz) || !o.water(bx - f.nx * (len + 8), bz - f.nz * (len + 8))) continue;
-      put(pontoon(len, 13), cx, cz, Math.atan2(-f.nx, -f.nz), 20, 'pontoon', 1.3);
+      put(pontoon(len, 13), cx, cz, Math.atan2(-f.nx, -f.nz), 20, 'pontoon', 1.3); pontoons.push({ x: cx, z: cz, ry: Math.atan2(-f.nx, -f.nz), len });
       for (let z = -len / 2 + 8; z < len / 2 - 4; z += 12) for (const sd of [-1, 1]) {
         if (rnd() < 0.3) continue;
         const L = 16 + rnd() * 18, ox = cx - f.nx * z + f.tx * sd * (L * 0.1 + 9), oz = cz - f.nz * z + f.tz * sd * (L * 0.1 + 9);
@@ -101,6 +118,7 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
       }
     }
     spots.marina = [f.x - f.nx * 60, 6, f.z - f.nz * 60];
+    if (pontoons.length) venues.marina(pontoons, f);
   }
   // ---- Museum Plaza & Botanical Gardens ----
   const s2 = sec('museum_gardens');
@@ -141,5 +159,9 @@ export function buildCivicRiverfront(o: CivicOpts): { group: THREE.Group; counts
     for (let k = 0; k < 3; k++) landmark(s4.z[0] + 150 + k * 260, 60, 6, () => fountain(5), 'fountain');
     for (let k = 0; k < 4; k++) landmark(s4.z[0] + 100 + k * 200, 45, 2, () => sculpture(k), 'sculpture');
   }
-  return { group, counts, spots };
+  const v = venues.finish();
+  group.add(v.group);
+  for (const [k, n] of Object.entries(venues.counts)) counts['venue ' + k] = Math.round(n);
+  Object.assign(spots, venues.spots);
+  return { group, counts, spots, lots: venues.lots.map((l) => [l.x, l.z, l.w, l.d, l.rot]), trees: venues.trees, setNight: v.setNight };
 }

@@ -15,8 +15,9 @@ const GRID_DT = 1 / REPLAY_HZ;
 
 // Player frame layout (21 floats):
 // 0:t, 1:x, 2:y, 3:z, 4:yaw, 5:pitch, 6:roll, 7:speed, 8:steerAngle,
-// 9:brake, 10:wetNight, 11:latSpeed, 12:rpm, 13:gear, 14:hit, 15:flags, 16-19: wheel compression FL FR RL RR, 20: throttle
-export const STRIDE = 21;
+// 9:brake, 10:wetNight, 11:latSpeed, 12:rpm, 13:gear, 14:hit, 15:flags, 16-19: wheel compression FL FR RL RR, 20: throttle,
+// 21-24: tyre rolling speed FL FR RL RR (m/s; a frame recorded without it holds the car's speed), 25-28: brake rotor heat 0..1 (0 when not recorded)
+export const STRIDE = 29;
 // Opponent frame layout (14 floats per slot), NaN in slot 0 = no car in that slot this frame:
 // 0:x, 1:y, 2:z, 3:yaw, 4:pitch, 5:roll, 6:speed, 7:steer, 8:brake, 9:wetNight, 10-13: wheel compression (NaN = not recorded)
 export const OPP_STRIDE = 14;
@@ -49,6 +50,10 @@ export interface ReplayRecordFrame {
   flags?: number;
   /** the four wheels' suspension compression (m), FL FR RL RR, as the drive loop passes it to the car rig */
   wheelComp?: readonly number[];
+  /** each tyre's rolling speed at the tread (m/s), FL FR RL RR; missing = rolling at the car's speed */
+  wheelSpeed?: readonly number[];
+  /** brake rotor heat 0..1, FL FR RL RR */
+  brakeHeat?: readonly number[];
 }
 
 export interface ReplayOppRecord {
@@ -239,6 +244,7 @@ export class ReplayTrack {
     v[20] = frame.throttle ?? 0;
     v[12] = frame.rpm ?? 0; v[13] = frame.gear ?? 1; v[14] = frame.hit ?? 0; v[15] = flags;
     for (let k = 0; k < 4; k++) v[16 + k] = frame.wheelComp?.[k] ?? 0;
+    for (let k = 0; k < 4; k++) { v[21 + k] = frame.wheelSpeed?.[k] ?? frame.speed; v[25 + k] = frame.brakeHeat?.[k] ?? 0; }
 
     const ov = this.oppVec;
     for (let i = 0; i < this.oppCap; i++) {
@@ -321,6 +327,8 @@ export class ReplayTrack {
       speed: D[o + 7], steerAngle: D[o + 8], brake: D[o + 9], wetNight: D[o + 10], latSpeed: D[o + 11],
       throttle: D[o + 20], rpm: D[o + 12], gear: D[o + 13], hit: D[o + 14], flags: D[o + 15],
       wheelComp: [D[o + 16], D[o + 17], D[o + 18], D[o + 19]],
+      wheelSpeed: [D[o + 21], D[o + 22], D[o + 23], D[o + 24]],
+      brakeHeat: [D[o + 25], D[o + 26], D[o + 27], D[o + 28]],
     };
   }
 
@@ -349,6 +357,8 @@ export class ReplayTrack {
       hit: L(14),
       flags: f < 0.5 ? D[a + 15] : D[b + 15],
       wheelComp: [L(16), L(17), L(18), L(19)],
+      wheelSpeed: [L(21), L(22), L(23), L(24)],
+      brakeHeat: [L(25), L(26), L(27), L(28)],
     };
   }
 

@@ -134,16 +134,22 @@ export class SignalSystem {
       else control = 'stop';
       // the crossing road's half width at each approach: the widest other leg (the stop line clears it, plus the crosswalk)
       const maxHalf = Math.max(...app.map((a) => a.half));
+      // a crosswalk is painted only where people cross on foot: a signal or an all-way stop where every leg is a street, collector or avenue (no ramp, highway,
+      // service road or track), on an approach whose stop line sits where it should (not pulled into the box by a short edge). The room for one stays
+      // reserved in front of the stop line wherever the old rule (every downtown junction) put it, so the traffic stops where it always has.
+      const walkable = (control === 'signal' || control === 'allStop') && legList.every((l) => l.cls === 'street' || l.cls === 'collector' || l.cls === 'avenue');
       for (const a of app) {
         let cross = 0;
         for (const b of app) { if (b === a) continue; const dot = Math.abs(a.dx * b.dx + a.dz * b.dz); if (dot < 0.75) cross = Math.max(cross, b.half); }
         if (!cross) cross = maxHalf;
-        a.crosswalk = control === 'signal' || control === 'allStop' || (allDowntown && control !== 'none');
-        a.setback = Math.max(4, cross + (a.crosswalk ? 4.6 : 1.4) + Math.max(0, (members.length - 1) * 2));
+        const reserve = control === 'signal' || control === 'allStop' || (allDowntown && control !== 'none');
+        a.setback = Math.max(4, cross + (reserve ? 4.6 : 1.4) + Math.max(0, (members.length - 1) * 2));
         const e = edges[a.edge];
         // measured from the junction centre back along the approach
         const end = e.pts[e.pts.length - 1], over = (end[0] - cx) * a.dx + (end[1] - cz) * a.dz;    // how far past the centre the edge ends (>0 when it ends beyond)
-        a.stopS = Math.max(e.len * 0.35, e.len - a.setback - over);
+        const want = e.len - a.setback - over;
+        a.stopS = Math.max(e.len * 0.35, want);
+        a.crosswalk = walkable && reserve && want >= e.len * 0.35 && e.len >= a.setback + 6;
       }
       if (control === 'stop') {
         const top = ranks[0];
@@ -160,7 +166,7 @@ export class SignalSystem {
         // group by axis: the major approach sets axis 0
         const major = app.reduce((m, a) => (a.rank > m.rank || (a.rank === m.rank && a.lanes > m.lanes) ? a : m), app[0]);
         for (const a of app) a.group = Math.abs(a.dx * major.dx + a.dz * major.dz) > 0.7071 ? 0 : 1;
-        if (!app.some((a) => a.group === 1)) control = 'stop';
+        if (!app.some((a) => a.group === 1)) { control = 'stop'; for (const a of app) a.crosswalk = false; }
       }
       const r0 = Math.max(0, ...app.filter((a) => a.group === 0).map((a) => a.rank)), r1 = Math.max(0, ...app.filter((a) => a.group === 1).map((a) => a.rank));
       const j: Junction = {

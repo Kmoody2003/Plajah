@@ -11,17 +11,22 @@ import { buildTriClassIndex, forceHeroLod, installScreenSizeLod, transferTriClas
 import { attachCarKit } from './carKit';
 import { addSpinBlur } from './wheelBlur';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { wheel, type CarRig, type WheelStyle } from './car';
+import { wheel, wheelLayoutFrom, makeWheelDrive, stepWheelDrive, setDiscGlow, DISC_WARM, DISC_COOL, type CarRig, type WheelStyle } from './car';
 import { batchStatic, mergeByMaterial } from './carBatch';
 import { buildBodyGeometry } from './sovbody';
 import { buildDetailedEngine, type EngineArch } from './engineModels';
 import { type Vtx, toTris, toGeometry, clipRegion, splitUnion, boxRegion, sideRegion, toMesh, thicken, plane, type Tri, type Region } from './scanparts';
-import { createApexCarPaintTslMaterial, createShellTrimTslMaterial } from './tsl/carPaintTsl';
+import { createApexCarPaintTslMaterial, createShellPaintTslMaterial, createShellTrimTslMaterial, shellPaintSplit } from './tsl/carPaintTsl';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
+import { createHeadBeamMesh } from './tsl/headBeamTsl';
+import { createLampGlowMesh, fitLampAnchors, setLampState, type LampAnchor } from './tsl/lampGlowTsl';
 import { contactPatch, floorUV } from '../../../playkit/render/contactPatch';
 import { ShotDetail, sharedAsset } from '../../../playkit/render/shotDetail';
 import { loadKtxOrPlain } from './ktx2';
+import { createCarInterior, measureShell, setInteriorNight } from './carInterior';
+/** ?interior=0: the textured cars without the fitted cabin / arch liners and with the old opaque glass (A/B) */
+const NO_INTERIOR = typeof location !== 'undefined' && location.search.includes('interior=0');
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import sovSpec from '../car/sovereign/spec.json';
 import corsairSpec from '../car/corsair/spec.json';
@@ -159,11 +164,26 @@ function buildContactShadow(origin: THREE.Vector3, W: ScanSpec['wheels']): THREE
   return m;
 }
 
-function buildGroundLightPools(origin: THREE.Vector3): {
-  group: THREE.Group;
-  rearMat: THREE.MeshBasicMaterial;
-  frontMat: THREE.MeshBasicMaterial;
-} {
+type LightPools = { group: THREE.Group; rearMat: THREE.MeshBasicMaterial; front: THREE.Mesh; frontMat: THREE.MeshBasicMaterial | null };
+/**
+ * Every car's lamp glow on and above the road, driven by the car's real lamp state. The headlight beams show ONLY with the headlamps on, and
+ * then only as much as the air is dark or wet (night, dusk, rain): in clear daylight a beam is invisible. brakeRear: the rear pool also shows
+ * under braking with the lamps off (the brake lamps are always live).
+ */
+function driveLightPools(lp: LightPools, lights: boolean, wetNight: number, brake: number, brakeRear = false): void {
+  const rearDrive = lights ? Math.max(wetNight, 0.9) : 0;
+  const beam = lights ? Math.max(0, Math.min(1, (wetNight - 0.15) / 0.6)) : 0;
+  const rearOn = rearDrive > 0.06 || (brakeRear && brake > 0.08);
+  lp.group.visible = rearOn || beam > 0.01;
+  if (!lp.group.visible) return;
+  lp.group.children[0].visible = rearOn;
+  lp.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + Math.max(rearDrive, brakeRear ? brake * 0.5 : 0) * 1.05));
+  lp.front.visible = beam > 0.01;
+  lp.front.userData.beam = beam;
+  if (lp.frontMat) lp.frontMat.opacity = beam * 0.3;
+}
+
+function buildGroundLightPools(origin: THREE.Vector3): LightPools {
   // Twin focused wet-asphalt taillight reflections aligned under left & right rear LED bars
   const makeRearTwin = (): THREE.CanvasTexture => {
     const c = document.createElement('canvas'); c.width = 256; c.height = 128;
@@ -184,25 +204,21 @@ function buildGroundLightPools(origin: THREE.Vector3): {
     tx.colorSpace = THREE.SRGBColorSpace;
     return tx;
   };
-  // Subtle near-bumper tarmac specular sheen (real 3D illumination comes from playerHeadlightSpot + playerHeadlightNear in region.ts!)
+  // WebGL only: a soft pool of light on the road ahead (two blurred lobes, no edges; the lit road comes from playerHeadlightSpot in region.ts).
+  // On WebGPU the beams are tsl/headBeamTsl.ts: soft scatter cones + pool in one shared additive draw.
   const makeFrontBeams = (): THREE.CanvasTexture => {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    const c = document.createElement('canvas'); c.width = 128; c.height = 256;
     const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, 256, 256);
-    for (const [bx, tx] of [[104, 72], [152, 184]] as const) {
+    ctx.clearRect(0, 0, 128, 256);
+    for (const sx of [-1, 1]) {
       ctx.save();
-      const grad = ctx.createLinearGradient(bx, 10, tx, 240);
-      grad.addColorStop(0.0, 'rgba(255,250,236,0.75)');
-      grad.addColorStop(0.35, 'rgba(232,244,255,0.36)');
-      grad.addColorStop(1.0, 'rgba(195,220,255,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(bx - 10, 10);
-      ctx.lineTo(bx + 10, 10);
-      ctx.lineTo(tx + 44, 244);
-      ctx.lineTo(tx - 44, 244);
-      ctx.closePath();
-      ctx.fill();
+      ctx.translate(64 + sx * 22, 96);
+      ctx.scale(1, 3.2);
+      const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, 34);
+      gr.addColorStop(0, 'rgba(255,246,228,0.55)');
+      gr.addColorStop(0.45, 'rgba(255,240,215,0.2)');
+      gr.addColorStop(1, 'rgba(255,236,205,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
     const tx = new THREE.CanvasTexture(c);
@@ -214,23 +230,29 @@ function buildGroundLightPools(origin: THREE.Vector3): {
     map: makeRearTwin(), transparent: true, opacity: 0.14, depthWrite: false,
     blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
   });
-  const frontMat = new THREE.MeshBasicMaterial({
-    map: makeFrontBeams(), transparent: true, opacity: 0.0, depthWrite: false,
-    blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
-  });
   const rear = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 3.0), rearMat);
   rear.rotation.x = -Math.PI / 2;
   rear.position.set(origin.x, origin.y + 0.055, origin.z - 3.25);
   rear.renderOrder = 6; rear.userData.keep = true;
 
-  // Compact near-nose road reflection sheen (never clips hills or casts fake grey fog cones)
-  const front = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 15.0), frontMat);
-  front.rotation.x = -Math.PI / 2;
-  front.position.set(origin.x, origin.y + 0.09, origin.z + 9.2);
-  front.renderOrder = 6; front.userData.keep = true;
+  let front: THREE.Mesh, frontMat: THREE.MeshBasicMaterial | null = null;
+  if (getRegionTslContext()) {
+    front = createHeadBeamMesh();                                       // soft scatter cones + road pool, one shared additive draw
+    front.position.copy(origin);
+  } else {
+    frontMat = new THREE.MeshBasicMaterial({
+      map: makeFrontBeams(), transparent: true, opacity: 0.0, depthWrite: false,
+      blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
+    });
+    front = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 15.0), frontMat);
+    front.rotation.x = -Math.PI / 2;
+    front.position.set(origin.x, origin.y + 0.09, origin.z + 9.2);
+    front.renderOrder = 6; front.userData.keep = true;
+  }
+  front.visible = false;
 
   group.add(rear, front);
-  return { group, rearMat, frontMat };
+  return { group, rearMat, front, frontMat };
 }
 
 // exhaust, diffuser fins, front splitter, struts, canards, roof scoop and rear wing: data-driven per ScanSpec
@@ -328,8 +350,11 @@ function buildLamps(shells: THREE.Mesh[], origin: THREE.Vector3, lampsCfg?: Scan
   group: THREE.Group;
   ledR: THREE.MeshStandardMaterial;
   ledW: THREE.MeshStandardMaterial;
+  core: THREE.MeshStandardMaterial;
+  anchors: LampAnchor[];
 } {
   const g = new THREE.Group();
+  const anchors: LampAnchor[] = [];                                   // where each lens is (lamp group frame): the lit-lamp cards (tsl/lampGlowTsl.ts)
   const rc = new THREE.Raycaster();
   const surf = (x: number, y: number, dir: number, fallback: number): number => {
     rc.set(new THREE.Vector3(origin.x + x, origin.y + y, origin.z + dir * 6), new THREE.Vector3(0, 0, -dir));
@@ -341,6 +366,8 @@ function buildLamps(shells: THREE.Mesh[], origin: THREE.Vector3, lampsCfg?: Scan
   const lens = new THREE.MeshPhysicalMaterial({ color: 0xdfeaff, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.24, clearcoat: 0.7, clearcoatRoughness: 0.08, envMapIntensity: 1.2, side: THREE.DoubleSide, depthWrite: false });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xc9ccd2, roughness: 0.14, metalness: 0.95 });
   const ledW = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe6f2ff, emissiveIntensity: 4.4, roughness: 0.2 });
+  // the projector bulbs: dark behind the glass until the headlamps switch on (the DRL strips stay lit by day)
+  const core = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, emissive: 0xfff3e0, emissiveIntensity: 0.0, roughness: 0.12, metalness: 0.6 });
   const ledA = new THREE.MeshStandardMaterial({ color: 0xffb03a, emissive: 0xff8a10, emissiveIntensity: 2.2, roughness: 0.35 });
   const lensR = new THREE.MeshPhysicalMaterial({ color: 0xb0121a, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.60, clearcoat: 0.7, clearcoatRoughness: 0.09, envMapIntensity: 1.15, side: THREE.DoubleSide, depthWrite: false });
   const ledR = new THREE.MeshStandardMaterial({ color: 0xff2a20, emissive: 0xff1608, emissiveIntensity: 3.8, roughness: 0.3 });
@@ -382,8 +409,11 @@ function buildLamps(shells: THREE.Mesh[], origin: THREE.Vector3, lampsCfg?: Scan
       for (const [px, py, pr] of [[hd.w * 0.30, hd.h * 0.52, 0.024], [hd.w * 0.64, hd.h * 0.66, 0.02]]) {
         const ring = new THREE.Mesh(new THREE.TorusGeometry(pr, 0.0045, 10, 28), chrome); ring.position.set(sx * px, py, 0.058); L.add(ring);
         const cup = new THREE.Mesh(new THREE.CylinderGeometry(pr * 0.92, pr * 0.5, 0.03, 24, 1, true), chrome); cup.rotation.x = Math.PI / 2; cup.position.set(sx * px, py, 0.044); L.add(cup);
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(pr * 0.5, 16, 12), ledW); bulb.position.set(sx * px, py, 0.048); L.add(bulb);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(pr * 0.5, 16, 12), core); bulb.position.set(sx * px, py, 0.048); L.add(bulb);
       }
+      L.updateMatrix();
+      anchors.push({ p: new THREE.Vector3(sx * hd.w * 0.47, hd.h * 0.6, 0.085).applyMatrix4(L.matrix), yaw: L.rotation.y, w: hd.w * 0.85, h: Math.max(0.07, hd.h * 1.1), kind: 0 });
+      anchors.push({ p: new THREE.Vector3(sx * hd.w * 0.47, hd.h * 0.94, 0.08).applyMatrix4(L.matrix), yaw: L.rotation.y, w: hd.w * 0.95, h: 0.03, kind: 4 });
       g.add(L);
     }
     // ---- taillight: ray-cast onto rear scan surface, styled per car ----
@@ -406,6 +436,9 @@ function buildLamps(shells: THREE.Mesh[], origin: THREE.Vector3, lampsCfg?: Scan
           const core2 = bar(tl.len * 0.72, 0.010, ledR, 0.022); core2.position.y = -0.018; L.add(core2);
         }
       }
+      L.updateMatrix();
+      anchors.push({ p: new THREE.Vector3(0, 0.004, 0.066).applyMatrix4(L.matrix), yaw: Math.PI, w: tl.len * 1.1, h: tl.style === 'double-u' ? 0.11 : 0.08, kind: 1 });
+      anchors.push({ p: new THREE.Vector3(sx * tl.len * 0.35, -0.05, 0.066).applyMatrix4(L.matrix), yaw: Math.PI, w: 0.08, h: 0.04, kind: 3 });
       g.add(L);
     }
   }
@@ -418,9 +451,11 @@ function buildLamps(shells: THREE.Mesh[], origin: THREE.Vector3, lampsCfg?: Scan
     C.add(bar(tl.x * 1.9, 0.026, housing, 0));
     C.add(bar(tl.x * 1.88, 0.020, lensR, 0.010));
     C.add(bar(tl.x * 1.84, 0.011, ledR, 0.018));
+    C.updateMatrix();
+    anchors.push({ p: new THREE.Vector3(0, 0, 0.05).applyMatrix4(C.matrix), yaw: Math.PI, w: tl.x * 1.7, h: 0.04, kind: 2 });
     g.add(C);
   }
-  return { group: g, ledR, ledW };
+  return { group: g, ledR, ledW, core, anchors };
 }
 
 // underbody: flat carbon undertray with stiffening ribs, transmission tunnel, gearbox, propshaft, exhaust runs with mufflers,
@@ -1537,6 +1572,8 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
   g.updateMatrixWorld(true);
   const lamps = buildLamps(shells, origin, spec.lamps);
   carFrame.add(lamps.group);
+  const lampGlow = getRegionTslContext() ? createLampGlowMesh(lamps.anchors) : null;   // the lenses lit (one additive draw)
+  if (lampGlow) carFrame.add(lampGlow);
   carFrame.add(buildFront(shells, origin, cuts ? spec.front.openings : []));
   g.add(buildContactShadow(origin, W));
   const lightPools = buildGroundLightPools(origin);
@@ -1553,6 +1590,7 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
     if (!noDisc) g.add(w.root);
     WH.push({ root: w.root, baseY, spin: w.spin, steer: w.steer, discMat: w.discMat, front, left });
   }
+  if (!noDisc) g.userData.wheelLayout = wheelLayoutFrom(WH.map((w) => w.root), W.scale);
   const spinBlurLegacy = addSpinBlur(noDisc ? [] : WH.map((w) => ({ steer: w.steer, left: w.left, radius: 0.356, faceX: w.front ? 0.147 : 0.162 })));
   // about 1,200 small meshes were 1,200 draw calls a frame: merge what cannot move relative to its parent (carBatch.ts); keep wheel roots movable for real 4-corner suspension travel!
   const hideClosedSubGroups: Array<{ grp: THREE.Object3D; panel: string }> = [];
@@ -1564,6 +1602,7 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
       ...Object.values(pivots).map((p) => p.pivot),
       ...hideClosedSubGroups.map((h) => h.grp),
       lightPools.group,
+      ...(lampGlow ? [lampGlow] : []),
       // the driver stays its own (internally merged) group: the game hides it in the Driver view and seats the player's avatar there
       ...(g.getObjectByName('driver') ? [g.getObjectByName('driver')!] : []),
     ];
@@ -1596,21 +1635,17 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
       spinBlurLegacy.update(speed / (W.tyreR || 0.355));
       // Thermal brake rotor glow under heavy high-speed braking + HDR brake-light surge
       const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
-      rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
-      const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.8;
-      lamps.ledR.emissiveIntensity = 3.6 + brake * 5.4 + wetNight * 2.2;
-      lamps.ledW.emissiveIntensity = 5.5 + wetNight * 9.5;
-      const beamDrive = Math.max(wetNight, _lights ? 0.90 : 0);
-      lightPools.group.visible = beamDrive > 0.06;
-      if (lightPools.group.visible) {
-        lightPools.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + beamDrive * 1.05));
-        lightPools.frontMat.opacity = Math.min(0.32, Math.max(0, (beamDrive - 0.06) * 0.34));
-      }
+      rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? DISC_WARM : DISC_COOL));
+      lamps.ledR.emissiveIntensity = 0.5 + (_lights ? 2.6 : 0) + (brake > 0.05 ? 3 + brake * 5.4 : 0);   // unlit lens, running glow, brake
+      lamps.ledW.emissiveIntensity = 4.2 + (_lights ? 2 : 0);                    // DRL signature by day and night
+      lamps.core.emissiveIntensity = _lights ? 9 : 0;                             // the projector bulbs: dark glass until the headlamps are on
+      setLampState(lampGlow, dt, !!_lights, brake, speed);
+      driveLightPools(lightPools, !!_lights, wetNight, brake);
       for (let wi = 0; wi < WH.length; wi++) {
         const w = WH[wi];
         w.spin.rotation.x = w.left ? -ang : ang;
         w.steer.rotation.y = w.front ? steer : 0;
-        w.discMat.emissiveIntensity = w.front ? glow : glow * 0.72;
+        setDiscGlow(w.discMat, w.front ? rotorHeat : rotorHeat * 0.9);
         if (wheelComp) {
           const comp = Math.max(-0.15, Math.min(0.16, wheelComp[wi] ?? 0));
           w.root.position.y = w.baseY + comp;
@@ -1676,8 +1711,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   // toward the shell's own palette (shellDelightColorNode on WebGPU, SHELL_DELIGHT_GLSL on WebGL). The keys are filled in once the base pixels load.
   const delightKeys = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const trimParams = { color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0, side };
+  // 12-17: per-texel paint / trim edge on WebGPU (carPaintTsl.ts shellPaintMask): the triangle split saw-toothed window surrounds and livery lines
+  const paintSplit = getRegionTslContext() && !location.search.includes('paintsplit=0') ? shellPaintSplit(new THREE.Color(0xffffff), Number(spec.paint)) : null;
   const trimMat = (getRegionTslContext()
-    ? createShellTrimTslMaterial(trimParams, delightKeys, SHELL_DELIGHT)
+    ? createShellTrimTslMaterial(trimParams, delightKeys, SHELL_DELIGHT, paintSplit ?? undefined)
     : new THREE.MeshStandardMaterial(trimParams)) as unknown as THREE.MeshStandardMaterial;
   if (!getRegionTslContext()) {
     trimMat.onBeforeCompile = (sh) => {
@@ -1693,7 +1730,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   // paint: a clearcoat over a part-metallic base, like the scan cars' shader paint (generated maps make it a mirror metal,
   // which washed out white at grazing angles). Clearcoat stays light: at 1 its grazing sky reflection whitewashed the
   // rear haunches in the driving scene (0 there gave solid paint)
-  const paintMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.36, clearcoat: 0.3, clearcoatRoughness: 0.1, envMapIntensity: 1.0, side });
+  const paintParams = { color: 0xffffff, roughness: 0.34, metalness: 0.36, clearcoat: 0.3, clearcoatRoughness: 0.1, envMapIntensity: 1.0, side };
+  const paintNode = paintSplit ? createShellPaintTslMaterial(paintParams, delightKeys, SHELL_DELIGHT, paintSplit) : null;
+  const paintMat = paintNode ? paintNode.mat as unknown as THREE.MeshPhysicalMaterial : new THREE.MeshPhysicalMaterial(paintParams);
+  if (paintSplit) paintMat.color = paintSplit.color;                             // one Color: the trim's paint texels follow every recolour
   paintMat.name = `${spec.id}-paint`;
   // under a local reflection probe (the live high-tier probe, replays) the gloss paint gets an automotive coat: full clearcoat, near-mirror
   // (carProbe.ts applies it with the probe and puts the light coat back on release). Satin, matte and chrome finishes keep their own values.
@@ -1755,12 +1795,22 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     Promise.all(levels.map(async ([dist, file]) => [dist, await loadParts(file)] as [number, Record<string, THREE.BufferGeometry>])),
     load('base', true), load('nrm', false), load('mr', false),
   ]);
+  // wheel-arch liners + the fitted cabin (carInterior.ts), measured on lod1 before any panel is moved onto its hinge; built once per model
+  const interior = createCarInterior(spec.id, lean, () => ({
+    id: spec.id, wheels: W, cabin: spec.cabin, accent: Number(spec.accent ?? spec.paint), lean,
+    probe: measureShell(Object.values((files[levels.findIndex((l) => l[1] === 'lod1')] ?? files[0])[1]), [W.frontZ, W.rearZ]),
+    belt: (T.panels as unknown as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY,
+    noCabin: pnames.some((n) => n.startsWith('door')),                          // the panel cars open onto their own cabin (buildCabin)
+  }));
   trimMat.map = map; trimMat.normalMap = nrm; trimMat.roughnessMap = mr; trimMat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
+  if (paintSplit && paintNode && !(map as THREE.DataTexture).isDataTexture && files.length
+    && Object.keys(files[0][1]).some((k) => /(^|_)paint$/.test(k.split('#')[0]))) { paintNode.setMap(map); paintSplit.on.value = 1; }
   // The generator painted the turntable's reflections into the windows and drew the tail lamps as plain red texels, so the glass showed the
   // same sky whatever was around it and the lamps never lit. Trim triangles are re-sorted by the base map under them and where they sit:
   // dark greenhouse texels become real glass (no albedo, live environment reflections with Fresnel), red rear texels become lamp lenses
   // whose glow follows the brake and the running lights.
-  const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x06090d, roughness: 0.025, metalness: 0, ior: 1.52, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.35, side });
+  // 12-18: tinted, not opaque: the fitted cabin (carInterior.ts) shows through it; the tint and the reflections keep it reading as glass
+  const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x06090d, roughness: 0.025, metalness: 0, ior: 1.52, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.35, side, transparent: !NO_INTERIOR, opacity: NO_INTERIOR ? 1 : 0.62 });
   glassMat.name = `${spec.id}-glass`;
   glassMat.userData.allowCarProbe = true;
   const tailMat = new THREE.MeshPhysicalMaterial({ color: 0x5a0306, map, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, emissive: 0xff1a12, emissiveMap: map, emissiveIntensity: 0.15, envMapIntensity: 1.1, side });
@@ -1945,9 +1995,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     g.add(w.root);
     WH.push({ root: w.root, baseY, spin: w.spin, steer: w.steer, discMat: w.discMat, front, left });
   }
+  g.userData.wheelLayout = wheelLayoutFrom(WH.map((w) => w.root), W.scale);
   // what an open panel shows: cabin and driver behind the doors, the engine under the hood, the boot under the lid.
   // Hidden while their panel is shut (nothing of them shows through the opaque generated glass).
-  const inside: { grp: THREE.Object3D; panels: string[] }[] = [];
+  const inside: { grp: THREE.Object3D; panels: string[]; always?: boolean }[] = [];
   if (pnames.length) {
     const accent = Number(spec.accent ?? spec.paint);
     const cab = new THREE.Group();
@@ -1955,7 +2006,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     cg.scale.x = 0.9;
     cab.add(cg, buildDriver(accent, spec.cabin));
     g.add(cab);
-    inside.push({ grp: cab, panels: pnames.filter((n) => n.startsWith('door')) });
+    inside.push({ grp: cab, panels: pnames.filter((n) => n.startsWith('door')), always: !NO_INTERIOR });   // 12-18: seen through the tinted glass too
     if (spec.engine && panelSpecs.hood) { const e = buildDetailedEngine(stockEngineBay(spec.id, spec.engine)); g.add(e); inside.push({ grp: e, panels: ['hood'] }); }
     if (panelSpecs.trunk) { const tb = buildTrunk(-2.22, 0.6, 1.0); g.add(tb); inside.push({ grp: tb, panels: ['trunk'] }); }
   }
@@ -1990,12 +2041,22 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const kitSpec = (spec as unknown as { kit?: { cockpit?: false | Record<string, number> } }).kit;
   const kit = attachCarKit(g, { wheels: W, bodyMeshes, accent: Number(spec.accent ?? spec.paint), belt: (T.panels as unknown as Record<string, { beltY?: number }> | undefined)?.doorL?.beltY, cockpit: kitSpec?.cockpit });
   g.userData.kit = kit;
-  for (const i of inside) i.grp.visible = false;
+  if (!NO_INTERIOR) g.add(interior.lod);
+  if (interior.driver && !NO_INTERIOR) drv.add(interior.driver);                                  // the AI / traffic stand-in; the player's avatar hides it
+  const kitCol = interior.steeringWheel && !NO_INTERIOR ? kit.cockpit?.steeringWheel.parent : null;
+  if (kitCol) { kitCol.position.copy(interior.wheelPos); kitCol.rotation.x = interior.wheelTilt; }   // the avatar grips the wheel the cabin shows
+  g.userData.interiorInfo = interior.info;
+  // the lenses lit: these bodies paint their lamps into the texture, so the lit cards are fitted to the body (ray cast onto its nose and tail)
+  const lampSpec = (spec as unknown as { lamps?: { head?: { x: number; y: number; w?: number }; tail?: { x: number; y: number; len?: number } } }).lamps;
+  const lampGlow = getRegionTslContext() ? createLampGlowMesh(fitLampAnchors(bodyMeshes, lampSpec?.head, lampSpec?.tail)) : null;
+  if (lampGlow) g.add(lampGlow);
+  for (const i of inside) i.grp.visible = !!i.always;
   const spinBlur = addSpinBlur(WH.map((w) => ({ steer: w.steer, left: w.left, radius: 0.356, faceX: w.front ? 0.147 : 0.162 })));
   if (getRegionTslContext()) sanitizeObjectForWebGPU(g);
   // replay: the best mesh and maps whatever the shot length (the lean tier's lod0 is fetched the first time)
   g.userData.setHero = (on: boolean): void => { shot.setActive(on); forceHeroLod(g, on); };
-  let ang = 0, rotorHeat = 0, tailGlow = 0.12;
+  let tailGlow = 0.12;
+  const wd = makeWheelDrive();                                                       // per-wheel spin, Ackermann steer and disc heat from the sim (car.ts)
   return {
     group: g,
     paint: {
@@ -2019,36 +2080,32 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
       toggle: (k) => { const p = pivots[k]; if (p) p.target = p.target > 0.5 ? 0 : 1; },
       set: (k, t) => { const p = pivots[k]; if (p) p.target = t; },
     },
-    update(speed: number, steer: number, dt: number, lights?: boolean, brake = 0, wetNight = 0, wheelComp?: readonly [number, number, number, number]) {
-      ang += (speed / (W.tyreR || 0.355)) * dt;
-      spinBlur.update(speed / (W.tyreR || 0.355));
-      const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
-      rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
-      const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.8;
-      const beamDrive = Math.max(wetNight, lights ? 0.9 : 0);
+    update(speed: number, steer: number, dt: number, lights?: boolean, brake = 0, wetNight = 0, wheelComp?: readonly [number, number, number, number], wheelSpeed?: readonly number[], brakeHeat?: readonly number[]) {
+      stepWheelDrive(wd, speed, steer, dt, W.tyreR || 0.355, W.frontZ - W.rearZ, W.frontX * 2, brake, wheelSpeed, brakeHeat);
+      spinBlur.update(wd.rate);
+      const beamDrive = lights ? Math.max(wetNight, 0.9) : 0;                 // the running lamps follow the headlight switch
       // tail lamps: a dim running glow with the lights on, full brake glow on the pedal (an LED lights in ~1/20 s, fades as fast)
       const tailWant = 0.12 + beamDrive * 1.1 + Math.min(1, brake * 1.6) * 5.2;
       tailGlow += (tailWant - tailGlow) * Math.min(1, dt * 22);
       tailMat.emissiveIntensity = tailGlow;
-      lightPools.group.visible = beamDrive > 0.06 || brake > 0.08;
-      if (lightPools.group.visible) {
-        lightPools.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + Math.max(beamDrive, brake * 0.5) * 1.05));
-        lightPools.frontMat.opacity = Math.min(0.32, Math.max(0, (beamDrive - 0.06) * 0.34));
-      }
+      driveLightPools(lightPools, !!lights, wetNight, brake, true);
+      setLampState(lampGlow, dt, !!lights, brake, speed);
       for (let wi = 0; wi < WH.length; wi++) {
         const w = WH[wi];
-        w.spin.rotation.x = w.left ? -ang : ang;
-        w.steer.rotation.y = w.front ? steer : 0;
-        w.discMat.emissiveIntensity = w.front ? glow : glow * 0.72;
+        w.spin.rotation.x = w.left ? -wd.ang[wi] : wd.ang[wi];
+        w.steer.rotation.y = w.front ? wd.steer[wi] : 0;
+        setDiscGlow(w.discMat, wd.glow[wi]);
         if (wheelComp) w.root.position.y = w.baseY + Math.max(-0.15, Math.min(0.16, wheelComp[wi] ?? 0));
       }
       kit.suspension.update(wheelComp, steer);
+      interior.update(steer);                                                      // the cabin's steering wheel
+      setInteriorNight(beamDrive > 0 ? 1 : 0);                                     // the dial faces glow with the lights on
       for (const k of pnames) {
         const p = pivots[k];
         p.t += (p.target - p.t) * Math.min(1, dt * 5);
         p.pivot.quaternion.setFromAxisAngle(p.axis, p.angle * p.t);
       }
-      for (const i of inside) i.grp.visible = i.panels.some((k) => (pivots[k]?.t ?? 0) > 0.01 || (pivots[k]?.target ?? 0) > 0.01);
+      for (const i of inside) i.grp.visible = !!i.always || i.panels.some((k) => (pivots[k]?.t ?? 0) > 0.01 || (pivots[k]?.target ?? 0) > 0.01);
     },
   };
 }
@@ -2118,7 +2175,7 @@ interface OpponentTemplate {
   glassGeo: THREE.BufferGeometry | null;
   bakedMap: THREE.Texture | null;
   staticExtras: THREE.Group;
-  lampSource: { group: THREE.Group; ledR: THREE.MeshStandardMaterial; ledW: THREE.MeshStandardMaterial };
+  lampSource: { group: THREE.Group; ledR: THREE.MeshStandardMaterial; ledW: THREE.MeshStandardMaterial; core: THREE.MeshStandardMaterial; anchors: LampAnchor[] };
   wheelTemplates: OpponentWheelTemplate[];
 }
 
@@ -2611,9 +2668,11 @@ export async function loadScanOpponentCar(
   // Per-instance active LED headlamps & brake lights on hero opponents; lightweight traffic/pursuit units use the scan paint shader's built-in LED bars (saves ~12 draws/car!)
   let ledR: THREE.MeshStandardMaterial | null = null;
   let ledW: THREE.MeshStandardMaterial | null = null;
+  let core: THREE.MeshStandardMaterial | null = null;
   if (quality === 'hero') {
     ledR = lampSource.ledR.clone();
     ledW = lampSource.ledW.clone();
+    core = lampSource.core.clone();
     const lampClone = lampSource.group.clone(true);
     lampClone.position.copy(origin);
     lampClone.traverse((o) => {
@@ -2621,9 +2680,13 @@ export async function loadScanOpponentCar(
       if (!m.isMesh) return;
       if (m.material === lampSource.ledR) m.material = ledR!;
       else if (m.material === lampSource.ledW) m.material = ledW!;
+      else if (m.material === lampSource.core) m.material = core!;
     });
     g.add(lampClone);
   }
+  // every quality, lean traffic included: the lenses lit as one additive draw at the template's lamp spots
+  const lampGlow = tslCtx ? createLampGlowMesh(lampSource.anchors) : null;
+  if (lampGlow) { lampGlow.position.copy(origin); g.add(lampGlow); }
 
   const lightPools = buildGroundLightPools(origin);
   lightPools.group.visible = false;
@@ -2648,6 +2711,7 @@ export async function loadScanOpponentCar(
     g.add(cloned);
     wheels.push({ root: cloned, baseY: cloned.position.y, spin: spinObj, steer: steerObj, discMat, front: wt.front, left: wt.left });
   }
+  if (wheels.length === 4) g.userData.wheelLayout = wheelLayoutFrom(wheels.map((w) => w.root), wheels[0].root.scale.y);
   const spinBlur = addSpinBlur(wheels.map((w) => ({ steer: w.steer, left: w.left, radius: 0.356, faceX: w.front ? 0.147 : 0.162 })));
 
   let ang = 0;
@@ -2656,22 +2720,18 @@ export async function loadScanOpponentCar(
     ang += (speed / (W.tyreR || 0.355)) * dt;
     spinBlur.update(speed / (W.tyreR || 0.355));
     const heatTarget = brake > 0.15 && Math.abs(speed) > 8 ? Math.min(1, brake * Math.min(1, Math.abs(speed) / 42)) : 0;
-    rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? 2.4 : 0.65));
-    const glow = Math.max(0, (rotorHeat - 0.18) / 0.82) * 3.8;
-    if (ledR) ledR.emissiveIntensity = 3.6 + brake * 5.4 + wetNight * 2.2;
-    if (ledW) ledW.emissiveIntensity = 5.5 + wetNight * 9.5;
-    if (lightPools) {
-      const beamDrive = Math.max(wetNight, _lights ? 0.90 : 0);
-      lightPools.group.visible = beamDrive > 0.06;
-      lightPools.rearMat.opacity = Math.min(0.58, (0.12 + brake * 0.32) * (0.25 + beamDrive * 1.05));
-      lightPools.frontMat.opacity = Math.min(0.32, Math.max(0, (beamDrive - 0.06) * 0.34));
-    }
+    rotorHeat += (heatTarget - rotorHeat) * Math.min(1, dt * (heatTarget > rotorHeat ? DISC_WARM : DISC_COOL));
+    if (ledR) ledR.emissiveIntensity = 0.5 + (_lights ? 2.6 : 0) + (brake > 0.05 ? 3 + brake * 5.4 : 0);
+    if (ledW) ledW.emissiveIntensity = 4.2 + (_lights ? 2 : 0);
+    if (core) core.emissiveIntensity = _lights ? 9 : 0;
+    setLampState(lampGlow, dt, !!_lights, brake, speed);
+    if (lightPools) driveLightPools(lightPools, !!_lights, wetNight, brake);
     // wheel order matches the template's: FL, FR, RL, RR; travel is in the car frame (metres), applied before the wheel's own scale
     for (let wi = 0; wi < wheels.length; wi++) {
       const w = wheels[wi];
       w.spin.rotation.x = w.left ? -ang : ang;
       w.steer.rotation.y = w.front ? steer : 0;
-      if (w.discMat) w.discMat.emissiveIntensity = w.front ? glow : glow * 0.72;
+      setDiscGlow(w.discMat, w.front ? rotorHeat : rotorHeat * 0.9);
       if (wheelComp) { const c = wheelComp[wi]; w.root.position.y = w.baseY + (Number.isFinite(c) ? Math.max(-0.15, Math.min(0.16, c)) : 0); }
     }
   };

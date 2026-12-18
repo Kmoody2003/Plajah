@@ -710,6 +710,8 @@ export function stepCarDynamics(
   state.forwardSpeed = d.u;
   state.lateralSpeed = d.v;
   for (let i = 0; i < 4; i++) { state.wheelLoadN[i] = d.wheels[i].Fz; state.wheelSlip[i] = state.isAirborne ? 0 : d.wheels[i].slide; }
+  const wsp = state.wheelSpeed ?? (state.wheelSpeed = [0, 0, 0, 0]);                   // the drawn wheels turn at the tyre model's own spin (a lock stops them, wheelspin blurs them)
+  for (let i = 0; i < 4; i++) wsp[i] = d.wheels[i].w * c.R;
   if (!state.isAirborne) {
     for (let i = 0; i < 4; i++) state.wheelCompression[i] = Math.max(-c.travel, Math.min(c.travel, d.comp[i]));
     state.pitch = Math.max(-0.095, Math.min(0.095, d.th - ((d.road[2] + d.road[3]) - (d.road[0] + d.road[1])) / 2 / c.L));

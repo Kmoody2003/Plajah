@@ -137,14 +137,17 @@ export class ApexWater {
     const depth = s === null || c.y > g + 0.6 ? 0 : Math.max(0, s - g);
     const prev = C.depth; C.depth = depth;
     const spd = Math.hypot(c.vel.x, c.vel.z);
+    const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
     o.depth = depth; o.sunk = false;
     if (depth <= 0.02 && !C.afloat) { C.floatT = 0; o.float += (0 - o.float) * Math.min(1, dt * 6); return o; }
-    const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
     // drag: the deeper and the faster, the harder the water holds the car (a ford at a crawl; a lake at speed is a wall)
+    // (12-17) the drag is a hull's: ∝ wetted frontal area × v², and a car pushed sideways through water shows it its whole flank
+    // (4.6 m against 1.9 m), so a slide into a ford is scrubbed off hard while the car keeps tracking straight ahead
     if (!c.airborne) {
       const rate = 6 * Math.min(depth, 1.1) * Math.min(spd, 40) / 10 + (depth > 0.35 ? 0.6 : 0);
-      const k = Math.exp(-rate * dt);
-      c.vel.x *= k; c.vel.z *= k;
+      const vf = c.vel.x * fx + c.vel.z * fz, vlx = c.vel.x - fx * vf, vlz = c.vel.z - fz * vf;
+      const kf = Math.exp(-rate * dt), kl = Math.exp(-rate * 2.4 * dt);
+      c.vel.x = fx * vf * kf + vlx * kl; c.vel.z = fz * vf * kf + vlz * kl;
     }
     // afloat: lifts off the bed, rides the waves, drifts on their orbit, paddles a little on the throttle, fills and sinks
     const lift = ss(CAR_FLOAT - 0.25, CAR_FLOAT + 0.1, depth);
@@ -178,7 +181,7 @@ export class ApexWater {
           const wx = c.x + fz * ox + fx * oz, wz = c.z - fx * ox + fz * oz;
           this.wake.splash(this.sp.set(wx, s + 0.05, wz), 2, Math.min(4, 0.6 + spd * 0.12), 0.6 + spd * 0.05, 0.35 + Math.min(0.4, depth * 0.5));
         }
-        if (depth > 0.15) this.wake.trail('car', c.x, c.z, c.yaw, spd, 4.6, 1.9, dt);
+        if (depth > 0.08) this.wake.trail('car', c.x, c.z, c.yaw, spd, 4.6, 1.9, dt);   // a wading car (from ~a tyre's sidewall deep) leaves a V
       }
     }
     return o;

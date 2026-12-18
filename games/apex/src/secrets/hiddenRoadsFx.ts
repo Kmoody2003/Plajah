@@ -1,4 +1,5 @@
 import { tunnelLining } from '../tunnelLining';
+import { buildTunnelKit, tunnelRenderCfg } from '../tunnelKit';
 // Hidden roads in the world: the tunnels (a lined tube with lamps, the rock lid over the cutting, a concrete headwall round each portal) and the
 // discovery (a road is off the map, the satnav and the signs until a driver is on it; the first drive into a tunnel is its own find). The road
 // surfaces themselves are laid by buildScenicRoads() like any designed road.
@@ -47,7 +48,11 @@ export class HiddenRoads {
         }
         for (let q = 0; q < b - a; q++) for (let k = 0; k < m - 1; k++) { const o = q * m + k, n = o + m; idx.push(o, n, o + 1, o + 1, n, n + 1); }
         const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); tg.setIndex(idx); tg.computeVertexNormals();
-        const tube = new THREE.Mesh(tg, tunnelLining(tg,m,0,concrete.color.getHex())); tube.name = `tunnel:${r.id}`; tube.receiveShadow = true; this.group.add(tube);
+        const tube = new THREE.Mesh(tg, tunnelLining(tg,m,0,concrete.color.getHex())); tube.name = `tunnel:${r.id}`; tube.receiveShadow = true; tube.castShadow = !tunnelRenderCfg.off; tube.userData.cols = m; tube.userData.drop = 0.25; this.group.add(tube);
+        // fitted out (tunnelKit.ts): sealed floor over the shoulders to the wall, tiles, sodium luminaires, jet fans, exits, SOS niches, signals, name plates
+        const rings: { x: number; y: number; z: number; nx: number; nz: number }[] = [];
+        for (let i = t.from; i <= t.to; i++) { const [nx, nz] = leftNormal(r.xz, i); rings.push({ x: r.xz[i][0], y: r.y[i], z: r.xz[i][1], nx, nz }); }
+        if (rings.length > 2) this.group.add(buildTunnelKit({ id: `${r.id}:${t.from}`, name: r.name, rings, roadHalf: r.half, wallHalf: hw, wallH: WALL, rise: RISE, lift: 0.19, plateOut: 1.25, plateY: WALL + RISE + 0.75, footHalf: LID_HALF + 2, lamp: 'sodium' }).group);
         // the rock lid over the cutting: the natural ground across the road, never lower than the tube's crown plus a metre and a half of rock,
         // its edges tucked under the untouched hillside
         const lp: number[] = [], li: number[] = [], U = LID_U.length;

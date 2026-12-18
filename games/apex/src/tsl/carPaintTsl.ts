@@ -16,7 +16,7 @@ import * as THREE from 'three/webgpu';
 import {
   abs, cameraPosition, clamp, dot, float, floor, fract, frontFacing, length, log2, materialColor, max, min, mix, mod,
   normalView, normalWorld, normalize, positionLocal, positionViewDirection, positionWorld, pow,
-  reflect, sign, sin, smoothstep, step, uniform, vec2, vec3, vec4,
+  reflect, sign, sin, smoothstep, step, texture as tslTexture, uniform, uv, vec2, vec3, vec4, atan,
 } from 'three/tsl';
 import {
   enhanceMaterialWithPlaykitGi,
@@ -413,9 +413,10 @@ export function createApexCarPaintTslMaterial(opts: ApexCarPaintTslOptions): Ape
  * every key's match and keep their texels. GLSL twin: scancar.ts SHELL_DELIGHT_GLSL.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function shellDelightColorNode(keys: THREE.Vector3[], strength: number): any {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function shellDelightColorNode(keys: THREE.Vector3[], strength: number, baseNode?: any): any {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const base: any = materialColor;                                  // color x map (follows a swapped map), vec4
+  const base: any = baseNode ?? materialColor;                      // color x map (follows a swapped map), vec4
   const c = base.rgb;
   const v = max(max(c.r, c.g), max(c.b, float(1e-4)));
   const chroma = c.div(v);
@@ -439,8 +440,59 @@ export function shellDelightColorNode(keys: THREE.Vector3[], strength: number): 
 
 /** The shell's trim / unsplit body material on WebGPU: a standard PBR material whose base map is de-lit (shellDelightColorNode). */
 export function createShellTrimTslMaterial(params: { roughness: number; envMapIntensity: number; side: THREE.Side },
-  keys: THREE.Vector3[], strength: number): THREE.MeshStandardNodeMaterial {
+  keys: THREE.Vector3[], strength: number, paint?: ShellPaintSplit): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ color: 0xffffff, roughness: params.roughness, metalness: 1, envMapIntensity: params.envMapIntensity, side: params.side });
-  mat.colorNode = shellDelightColorNode(keys, strength);
+  const delit = shellDelightColorNode(keys, strength);
+  // paint texels on trim triangles take the live paint colour (shellPaintMask)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mat.colorNode = paint ? vec4(mix(delit.rgb, uniform(paint.color), shellPaintMask((materialColor as any).rgb, paint).mul(paint.on)), delit.a) : delit;
   return mat;
+}
+
+/**
+ * game_ready.py splits each shell into 'paint' and 'trim' primitives by whole triangles (a face is paint when 3 of its 4 samples are), so the
+ * edge between the solid recolourable paint and the textured trim ran along triangle edges: a saw-tooth round the window surrounds, lamps and
+ * livery lines (paint triangles painted over dark window texels, trim triangles kept the baked paint), worst on the lean tier's 40k-face LOD
+ * and whenever the paint is not the design colour. Both materials now decide per texel with split_paint's own test (sRGB hue within its
+ * window round the design paint's hue, saturation > ~0.25, value > ~0.035; 98-99% texel agreement with its mask on aurelia, corsair and
+ * sovereign): paint texels show the live paint colour on either material, the rest the de-lit base map, so the edge follows the filtered,
+ * mipped 2048 map instead of the mesh. `on` (a uniform) stays 0 until the caller knows the shell is split and its base map loaded.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export interface ShellPaintSplit { color: THREE.Color; hueC: number; hueHalf: number; on: any }
+export function shellPaintSplit(color: THREE.Color, designHex: number): ShellPaintSplit {
+  const r = ((designHex >> 16) & 255) / 255, g = ((designHex >> 8) & 255) / 255, b = (designHex & 255) / 255;
+  const h = ((Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180 / Math.PI) + 360) % 360;
+  const [lo, hi] = h >= 10 && h <= 40 ? [14, 46] : [h - 20, h + 20];          // split_paint's window (copper keeps its tuned 14-46)
+  return { color, hueC: ((lo + hi) / 2) * Math.PI / 180, hueHalf: ((hi - lo) / 2) * Math.PI / 180, on: uniform(0) };
+}
+/** 1 on texels split_paint calls paint; `c` is the linear base colour */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function shellPaintMask(c: any, paint: ShellPaintSplit): any {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const s: any = (pow as any)((max as any)(c, vec3(0, 0, 0)), vec3(1 / 2.2, 1 / 2.2, 1 / 2.2));   // split_paint works on the sRGB jpg
+  const mx = max(max(s.r, s.g), s.b), mn = min(min(s.r, s.g), s.b);
+  const sat = mx.sub(mn).div(max(mx, float(1e-6)));
+  const hue = atan(s.g.sub(s.b).mul(Math.sqrt(3)), s.r.mul(2).sub(s.g).sub(s.b));
+  const hd = abs(mod(hue.sub(paint.hueC).add(Math.PI * 3), Math.PI * 2).sub(Math.PI));   // angular distance to the window's centre
+  const w = 4 * Math.PI / 180;
+  return float(1).sub(smoothstep(float(paint.hueHalf - w), float(paint.hueHalf + w), hd))
+    .mul(smoothstep(float(0.2), float(0.3), sat)).mul(smoothstep(float(0.025), float(0.045), mx));
+}
+
+/** The split shell's paint on WebGPU: clearcoat physical paint whose non-paint texels (the triangle split's overhang) show the de-lit base map. */
+export function createShellPaintTslMaterial(params: THREE.MeshPhysicalMaterialParameters, keys: THREE.Vector3[], strength: number,
+  paint: ShellPaintSplit): { mat: THREE.MeshPhysicalNodeMaterial; setMap: (t: THREE.Texture) => void } {
+  const mat = new THREE.MeshPhysicalNodeMaterial(params);
+  const blank = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+  blank.colorSpace = THREE.SRGBColorSpace;                          // built with the base map's colour space
+  blank.needsUpdate = true;
+  // the shell maps keep flipY off and flip in the transform (repeat 1,-1 offset 0,1): sample at (u, 1 - v) explicitly
+  const baseTex = tslTexture(blank, vec2(uv().x, float(1).sub(uv().y)));
+  const raw = baseTex.rgb;
+  const delit = shellDelightColorNode(keys, strength, vec4(raw, float(1)));
+  // materialColor here is the paint colour (no map on the paint); with the split off it is the solid paint it always was
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mat.colorNode = vec4((mix as any)((materialColor as any).rgb, delit.rgb, float(1).sub(shellPaintMask(raw, paint)).mul(paint.on)), float(1));
+  return { mat, setMap: (t) => { baseTex.value = t; } };
 }

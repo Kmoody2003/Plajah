@@ -1,8 +1,10 @@
 import { tunnelLining } from '../tunnelLining';
+import { buildTunnelKit, tunnelRenderCfg, tunnelRoadVariant, tunnelStripVariant } from '../tunnelKit';
 import * as THREE from 'three';
 import { catchFence, type FencePoint } from '../catchFence';
 import { detailedStand, pitGarage } from '../trackArchitecture';
 import { TRACK_HALF, TUNNEL_CUT, cliffSurface, indexTrack, type TrackDesign } from './cliffTrack';
+import { catmullClosed, cornerSpans, kerbStrip, mergeSpans, type KerbGeo, type KerbSpan } from '../kerbs';
 import { loadTexTwin } from '../texTwin';
 
 export interface CircuitCorner {
@@ -37,6 +39,8 @@ export interface CliffRacewayHandle {
   setLights: (state: 'red' | 'green' | 'off') => void;
   /** the road surface: the game rides on it, so it must be registered as a drivable surface */
   road: THREE.Mesh;
+  /** the paved shoulders out to the barriers (drivable, like the road) */
+  shoulders?: THREE.Mesh[];
   /** the centre line, and the part of it that runs through the tunnel (where the terrain above must not hold the car up) */
   path: { x: number; z: number }[];
   tunnelPath: { x: number; z: number }[];
@@ -55,7 +59,8 @@ const TEX_BASE = '/games/apex/tex/';
 const ROAD_HALF = TRACK_HALF;
 const ROAD_WIDTH = ROAD_HALF * 2;
 const ROAD_LIFT = 0.1;
-const KERB_LIFT = 0.125;
+/** the paved shoulder's outer edge: past the barriers' back face (they stand at ROAD_HALF + 1.35, 0.55 m thick) */
+const SHOULDER_OUT = ROAD_HALF + 1.35 + 0.45;
 
 const COLS = 5;
 const texLoader = new THREE.TextureLoader();
@@ -324,65 +329,57 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
   });
   const asphaltMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
   asphaltMesh.name = 'cliffRacewayAsphalt';
+  const shoulders: THREE.Mesh[] = [];
   asphaltMesh.receiveShadow = true;
   group.add(asphaltMesh);
 
   // 1b. Edge lines, inside kerbs on every corner, and the road's side skirts (the bench under a banked road is lower than its outer edge: the skirt closes that gap)
   {
     const strip = (g: THREE.BufferGeometry, mat: THREE.Material, name: string): void => { if (!g.getAttribute('position') || g.getAttribute('position').count === 0) return; const m = new THREE.Mesh(g, mat); m.name = name; m.receiveShadow = true; group.add(m); };
-    const lineMat = new THREE.MeshStandardMaterial({ color: 0xf4f1e8, roughness: 0.55, roughnessMap: loadPbrTex('ground_asphalt_dry_roughness.png', false), normalMap: loadPbrTex('ground_asphalt_dry_normal.png', false), normalScale: new THREE.Vector2(0.6, 0.6), polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, side: THREE.DoubleSide });
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xf4f1e8, roughness: 0.55, roughnessMap: loadPbrTex('ground_asphalt_dry_roughness.png', false), normalMap: loadPbrTex('ground_asphalt_dry_normal.png', false), normalScale: new THREE.Vector2(0.6, 0.6), polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -36, side: THREE.DoubleSide });
     for (const sd of [-1, 1]) strip(buildStrip(P, sd * (ROAD_HALF - 0.62), sd * (ROAD_HALF - 0.4), ROAD_LIFT + 0.02, 6, () => true), lineMat, 'cliffEdgeLine');
-    const rumble = new THREE.MeshStandardMaterial({ map: loadPbrTex('ground_rumble_strip.png', true), normalMap: loadPbrTex('ground_rumble_strip_normal.png', false), roughnessMap: loadPbrTex('ground_rumble_strip_roughness.png', false), normalScale: new THREE.Vector2(1.4, 1.4), roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 });
-    for (const sd of [-1, 1]) {
-      const bend = (i: number): boolean => !inTunnel(i) && (sd > 0 ? (P[i].curv ?? 0) > 0.0042 : (P[i].curv ?? 0) < -0.0042);       // tighter than about a 240 m radius
-      strip(buildStrip(P, sd * (ROAD_HALF - 1.0), sd * (ROAD_HALF + 0.35), ROAD_LIFT + 0.03, 3.2, bend), rumble, 'cliffKerb');
+    // The kerbs: one strip per bend on its inside, on a Catmull-Rom path through the 6 m design points (12 samples a segment, 0.5 m) so the curve is a curve,
+    // not 6 m chords. A bend is where the design curvature is tighter than a ~240 m radius (with hysteresis so a bend's kerb is not cut into pieces), and the
+    // named corners' apexes are folded into the same runs: they used to be a second kerb ribbon laid over this one, out of phase. Striped by arc length in
+    // whole cycles, tapered at the ends; both sides in one mesh.
+    const rumble = new THREE.MeshStandardMaterial({ map: loadPbrTex('ground_rumble_strip.png', true), normalMap: loadPbrTex('ground_rumble_strip_normal.png', false), roughnessMap: loadPbrTex('ground_rumble_strip_roughness.png', false), normalScale: new THREE.Vector2(1.4, 1.4), roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -9, polygonOffsetUnits: -40 });
+    const SUB = 12, fine = catmullClosed(P.map((p) => ({ x: p.x, z: p.z, y: p.y, bank: p.bank ?? 0 })), SUB), fn = fine.length;
+    const spans: KerbSpan[] = [];
+    for (const sd of [-1, 1] as const) {
+      let on = false, from = 0;
+      for (let i = 0; i <= n; i++) {
+        const c = i < n && !inTunnel(i) ? (P[i].curv ?? 0) * sd : 0;
+        if (!on && c > 0.0042) { on = true; from = i; }
+        else if (on && c < 0.0032) { on = false; spans.push({ side: sd, from: from * SUB, to: i * SUB }); }
+      }
     }
+    const apexes = (circuit.corners ?? []).map((cn) => { let bi = 0, bd = Infinity; for (let i = 0; i < n; i++) { const d = (P[i].x - cn.x) ** 2 + (P[i].z - cn.z) ** 2; if (d < bd) { bd = d; bi = i; } } return inTunnel(bi) ? null : { x: P[bi].x, z: P[bi].z, turn: cn.turn }; }).filter((q): q is { x: number; z: number; turn: number } => !!q);
+    spans.push(...cornerSpans(fine, true, apexes, { step: 0.5, minCurv: 0.0042, maxHalf: 60, runOut: 3, minHalf: 12, k: 6 }));
+    const runs = mergeSpans(spans, fn, true, 24, 24).filter((s) => { for (let i = s.from; i <= s.to; i += SUB) if (inTunnel(Math.floor((((i % fn) + fn) % fn) / SUB))) return false; return true; });
+    const kg: KerbGeo = { pos: [], uv: [], idx: [] };
+    for (const sp of runs) kerbStrip(fine, true, sp, ROAD_HALF - 1.0, ROAD_HALF + 0.35, 3.2, 2.0, (i, _x, _z, o) => fine[i].y + sp.side * o * Math.sin(fine[i].bank) + ROAD_LIFT + 0.03, kg);
+    if (kg.idx.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(kg.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(kg.uv, 2)); g.setIndex(kg.idx); g.computeVertexNormals();
+      strip(g, rumble, 'cliffKerb');
+    }
+    console.log('kerbs: cliff raceway', runs.length, 'runs,', kg.pos.length / 3, 'vertices');
+    // The paved shoulder: the road's own banked plane carried on past the edge line to under the barriers (SHOULDER_OUT), 5 mm below the asphalt so the two
+    // never fight. The barriers stood on that plane 1.35 m out with nothing drawn under them: on an embankment the bench beside the road falls away from the
+    // high side, so they floated over a gap, and a wheel off the edge dropped onto the terrain. Now the shoulder is drawn and drivable (handle.shoulders) and the
+    // skirt that closes the gap down to the bench hangs from its outer edge, behind the barriers.
     const skirtMat = new THREE.MeshStandardMaterial({ color: 0x4a4c50, roughness: 0.9, side: THREE.DoubleSide });
-    for (const sd of [-1, 1]) strip(buildStrip(P, sd * ROAD_HALF, sd * ROAD_HALF, ROAD_LIFT - 0.02, 6, () => true, 1.6), skirtMat, 'cliffSkirt');
+    for (const sd of [-1, 1]) {
+      const g = buildStrip(P, sd * ROAD_HALF, sd * SHOULDER_OUT, ROAD_LIFT - 0.005, 6, (i) => !inTunnel(i));
+      if (g.getAttribute('position')?.count) { const m = new THREE.Mesh(g, asphaltMat); m.name = 'cliffShoulder'; m.receiveShadow = true; group.add(m); shoulders.push(m); }
+      strip(buildStrip(P, sd * SHOULDER_OUT, sd * SHOULDER_OUT, ROAD_LIFT - 0.02, 6, (i) => !inTunnel(i), 1.6), skirtMat, 'cliffSkirt');
+      strip(buildStrip(P, sd * ROAD_HALF, sd * ROAD_HALF, ROAD_LIFT - 0.02, 6, inTunnel, 1.6), skirtMat, 'cliffSkirt');      // in the tunnel the road meets its walls
+    }
   }
 
   // 2. Red-and-white rumble kerbs on apexes
+  //    (the named corners' apexes are part of the kerb runs above: no second ribbon laid over them)
   const corners = circuit.corners ?? [];
-  if (corners.length > 0) {
-    const kerbMat = new THREE.MeshStandardMaterial({
-      map: loadPbrTex('ground_rumble_strip.png', true),
-      normalMap: loadPbrTex('ground_rumble_strip_normal.png', false),
-      roughnessMap: loadPbrTex('ground_rumble_strip_roughness.png', false),
-      roughness: 0.85,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -5,
-      polygonOffsetUnits: -5,
-    });
-
-    for (const cn of corners) {
-      let bi = 0;
-      let best = Infinity;
-      for (let i = 0; i < n; i++) {
-        const d = (P[i].x - cn.x) ** 2 + (P[i].z - cn.z) ** 2;
-        if (d < best) {
-          best = d;
-          bi = i;
-        }
-      }
-      const inside = cn.turn > 0 ? 1 : -1;
-      const kerbPts: { x: number; z: number; y?: number; bank?: number }[] = [];
-      for (let k = -8; k <= 8; k++) {
-        const idx = (bi + k + n) % n;
-        const [tx, tz] = tan(idx);
-        kerbPts.push({
-          y: P[idx].y + (ROAD_HALF - 0.55) * inside * Math.sin(P[idx].bank ?? 0), bank: P[idx].bank,
-          x: P[idx].x - tz * (ROAD_HALF - 0.55) * inside,
-          z: P[idx].z + tx * (ROAD_HALF - 0.55) * inside,
-        });
-      }
-      const kGeo = buildRibbonGeometry(kerbPts, 1.85, 3.2, ground, KERB_LIFT, false);
-      const kMesh = new THREE.Mesh(kGeo, kerbMat);
-      kMesh.receiveShadow = true;
-      group.add(kMesh);
-    }
-  }
 
   // 3. Start/finish timing gantry with setLights + chequered line
   const gantryAt = 0;
@@ -517,29 +514,40 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
       const off = ROAD_HALF + 1.35;
       const bp = at(i, off, side);
 
-      // Alternating concrete Jersey base + Armco guardrail along the coastal cliffside
+      // Alternating concrete Jersey base + Armco guardrail along the coastal cliffside.
+      // Each block stands ON the paved shoulder (the road's banked plane + ROAD_LIFT, the drawn surface; it stood on the bare plane, 10 cm under the
+      // asphalt's level, over nothing) and is tilted to it: rolled to the bank across and pitched to the grade along, so its whole base meets the surface
+      // instead of one corner touching and the rest floating on an embankment.
+      const surf = (x: number, z: number): number => ground(x, z) + ROAD_LIFT - 0.005;
       if (side === 1 || i % 3 === 0) {
         for (const along of [-1.5, 1.5]) {
           const px = bp.x + tx * along;
           const pz = bp.z + tz * along;
-          const py = ground(px, pz);
-          m4.compose(new THREE.Vector3(px, py + 0.42, pz), q, new THREE.Vector3(1, 1, 1));
+          const py = surf(px, pz);
+          const fz = new THREE.Vector3(tx * 2.95, surf(px + tx * 1.475, pz + tz * 1.475) - surf(px - tx * 1.475, pz - tz * 1.475), tz * 2.95).normalize();
+          const fx = new THREE.Vector3(-tz * 0.55, surf(px - tz * 0.275, pz + tx * 0.275) - surf(px + tz * 0.275, pz - tx * 0.275), tx * 0.55).normalize();
+          const fy = new THREE.Vector3().crossVectors(fz, fx).normalize();
+          if (fy.y < 0) { fx.negate(); fy.negate(); }
+          fx.crossVectors(fy, fz).normalize();
+          m4.makeBasis(fx, fy, fz).setPosition(px + fy.x * 0.42, py + fy.y * 0.42, pz + fy.z * 0.42);
           concreteMatrices.push(m4.clone());
         }
       }
 
-      // Steel Armco W-beam rail + posts
+      // Steel Armco W-beam rail + posts, on the shoulder, the rail pitched to the grade between its posts
       const nextP = at((i + 1) % n, off, side);
       const segLen = Math.hypot(nextP.x - bp.x, nextP.z - bp.z) || 6;
       const mx = (bp.x + nextP.x) * 0.5;
       const mz = (bp.z + nextP.z) * 0.5;
-      const my = ground(mx, mz);
+      const my = surf(mx, mz);
       const segRy = Math.atan2(nextP.x - bp.x, nextP.z - bp.z);
-      q.setFromAxisAngle(yAxis, segRy);
+      const pitch = -Math.atan2(surf(nextP.x, nextP.z) - surf(bp.x, bp.z), segLen);
+      q.setFromEuler(new THREE.Euler(pitch, segRy, 0, 'YXZ'));
       m4.compose(new THREE.Vector3(mx, my + 0.72, mz), q, new THREE.Vector3(1, 1, segLen / 6));
       armcoRailMatrices.push(m4.clone());
 
-      m4.compose(new THREE.Vector3(bp.x, bp.y + 0.48, bp.z), q, new THREE.Vector3(1, 1, 1));
+      q.setFromAxisAngle(yAxis, segRy);
+      m4.compose(new THREE.Vector3(bp.x, surf(bp.x, bp.z) + 0.48, bp.z), q, new THREE.Vector3(1, 1, 1));
       armcoPostMatrices.push(m4.clone());
     }
   }
@@ -627,7 +635,8 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
     const barGeo = new THREE.BoxGeometry(ROAD_WIDTH - 2.2, 0.12, 0.28);
     const stripMatrices: THREE.Matrix4[] = [];
     const barMatrices: THREE.Matrix4[] = [];
-    for (let i = tunnelDenseFrom + 2; i < tunnelDenseTo; i += 3) {
+    // retired: these strips stood outside the arch and the bars poked through it; the tunnel kit (end of this function) lights the tube now
+    for (let i = tunnelRenderCfg.off ? tunnelDenseFrom + 2 : tunnelDenseTo; i < tunnelDenseTo; i += 3) {
       const tp = at(i, 0, 1);
       q.setFromAxisAngle(yAxis, Math.atan2(tp.tx, tp.tz));
       for (const sx of [-ROAD_HALF + 0.8, ROAD_HALF - 0.8]) {
@@ -674,7 +683,8 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
     const chevronMat = new THREE.MeshBasicMaterial({ map: chevronTex, side: THREE.DoubleSide });
     const chevronGeo = new THREE.PlaneGeometry(1.05, 0.56);
     const chevronMatrices: THREE.Matrix4[] = [];
-    for (let i = tunnelDenseFrom + 1; i < tunnelDenseTo; i += 2) {
+    // retired: the chevrons floated a metre off the walls; the kit's walkway, tiles and signs take their place
+    for (let i = tunnelRenderCfg.off ? tunnelDenseFrom + 1 : tunnelDenseTo; i < tunnelDenseTo; i += 2) {
       const tp = at(i, 0, 1);
       const baseRy = Math.atan2(tp.tx, tp.tz);
       for (const side of [-1, 1]) {
@@ -974,7 +984,20 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
     const shellMesh = new THREE.Mesh(g, shellMat);
     shellMesh.name = 'cliffRacewayTunnelShell';
     shellMesh.receiveShadow = true;
+    shellMesh.castShadow = !tunnelRenderCfg.off;                                             // the tube itself shades the road and the car (the sun came in under the rock cover's edges)
+    shellMesh.userData.cols = m; shellMesh.userData.drop = 2.2;
     group.add(shellMesh);
+    // fitted out like a real road tunnel (tunnelKit.ts): sealed floor (drain, gutter, kerb, walkway) to the wall, tiled walls, luminaires, jet fans,
+    // exits, SOS niches, lane signals, cable trays, a name plate on each portal; and the road and its edge lines inside drawn without sun or sky
+    const rings = [] as { x: number; y: number; z: number; nx: number; nz: number }[];
+    for (let i = tunnelDenseFrom; i <= tunnelDenseTo; i++) { const [tx, tz] = tan(i); rings.push({ x: P[i].x, y: P[i].y, z: P[i].z, nx: -tz, nz: tx }); }
+    const kit = buildTunnelKit({ id: 'cliff', name: 'Great Lakes Cliff Tunnel', rings, roadHalf: ROAD_HALF, wallHalf: R, wallH: WALL, rise: ARCH, lift: ROAD_LIFT, plateOut: 1.6, plateY: 7.3, footHalf: TUNNEL_CUT + 4 });
+    group.add(kit.group);
+    let s0 = 0, s1 = 0, acc = 0;
+    for (let i = 1; i <= tunnelDenseTo; i++) { acc += Math.hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z); if (i === tunnelDenseFrom) s0 = acc; }
+    s1 = acc; if (tunnelDenseFrom === 0) s0 = 0;
+    tunnelRoadVariant(asphaltMesh, tunnelDenseFrom * (COLS - 1) * 6, (tunnelDenseTo - tunnelDenseFrom) * (COLS - 1) * 6, 7.5, s0, s1);
+    group.traverse((o) => { if (o.name === 'cliffEdgeLine') tunnelStripVariant(o as THREE.Mesh, tunnelDenseFrom * 6, (tunnelDenseTo - tunnelDenseFrom) * 6, 0x4a4a46); });
   }
   // the mountain over the tunnel: the ground under it is a cutting at road level (cliffTrack.ts carve), so a rock cover is laid over the cutting from one side of
   // it to the other, and a concrete headwall closes each end round the portal opening
@@ -1027,5 +1050,5 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
   }
   // the tunnel corridor runs 40 m past each portal: the hillside is cut back to a rock face at the opening and the car must keep to the road surface through it
   const tunnelPath = tunnelDenseFrom >= 0 ? P.slice(Math.max(0, tunnelDenseFrom - 7), Math.min(n, tunnelDenseTo + 8)).map((p) => ({ x: p.x, z: p.z })) : [];
-  return { group, setLights, road: asphaltMesh, path: P.map((p) => ({ x: p.x, z: p.z })), tunnelPath };
+  return { group, setLights, road: asphaltMesh, shoulders, path: P.map((p) => ({ x: p.x, z: p.z })), tunnelPath };
 }

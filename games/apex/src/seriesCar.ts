@@ -1,7 +1,7 @@
 import { attachCarKit } from './carKit';
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { wheel,type CarRig } from './car';
+import { wheel,wheelLayoutFrom,makeWheelDrive,stepWheelDrive,setDiscGlow,type CarRig } from './car';
 import { raceDesign } from './raceSeries';
 
 export function buildSeriesCar(id:string,driver:T.Group,lean=false):CarRig {
@@ -127,9 +127,18 @@ export function buildSeriesCar(id:string,driver:T.Group,lean=false):CarRig {
     group.userData.kit=attachCarKit(group,{wheels:{frontZ:axle,rearZ:-axle,frontX:track,rearX:track,centreY:0.355,tyreR:0.355},
       bodyMeshes:group.children.filter((m):m is T.Mesh=>m instanceof T.Mesh && m.material!==glass),accent:d.color,cockpit:false});
   }
+  // the four corners in the game's order (FL FR RL RR): the contact solve seats each tyre on the road and each wheel rides its own travel
+  const corner=[true,false].flatMap(front=>[true,false].map(left=>wheels.find(w=>w.front===front&&w.left===left)!));
+  const baseY=corner.map(w=>w.root.position.y);
+  group.userData.wheelLayout=wheelLayoutFrom(corner.map(w=>w.root));
+  const wd=makeWheelDrive();
   return {group,paint:{set:o=>{if(o.color!==undefined)paint.color.setHex(o.color);}},
-    update(speed,steer,dt,lights,brake=0){
-      for(const w of wheels){w.spin.rotation.x+=(w.left?-1:1)*dt*speed/0.355;if(w.front)w.steer.rotation.y=steer;}
+    update(speed,steer,dt,lights,brake=0,_wet=0,wheelComp?:readonly number[]|null,wheelSpeed?:readonly number[],brakeHeat?:readonly number[]){
+      // per-wheel spin (a lock stops it), Ackermann steer and disc heat from the sim (car.ts stepWheelDrive)
+      stepWheelDrive(wd,speed,steer,dt,0.355,axle*2,(open?0.84:0.875)*2,brake,wheelSpeed,brakeHeat);
+      for(let i=0;i<4;i++){const w=corner[i];w.spin.rotation.x=w.left?-wd.ang[i]:wd.ang[i];w.steer.rotation.y=w.front?wd.steer[i]:0;setDiscGlow(w.discMat,wd.glow[i]);}
+      if(wheelComp)for(let i=0;i<4;i++){const c=wheelComp[i];corner[i].root.position.y=baseY[i]+(Number.isFinite(c)?Math.max(-0.15,Math.min(0.16,c)):0);}
+      if(wheelComp)(group.userData.kit as {suspension:{update:(c:readonly number[]|undefined,s:number)=>void}}|undefined)?.suspension.update(wheelComp,steer);
       rear.emissiveIntensity=(lights?0.65:0.14)+brake*3;
     }};
 }

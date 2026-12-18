@@ -473,6 +473,21 @@ export class DriveInput {
     try { a?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) }); } catch { /* not supported */ }
   }
 
+  // Start opens / closes the pause menu exactly once per physical press: the press is "held" until Start is up on EVERY connected pad (a controller
+  // Edge lists twice, or the 8 ms poller ticking between frames, used to read one press as two: the menu flashed open and shut), and a second
+  // toggle inside 300 ms is ignored
+  private startHeld = false;
+  private startAt = -1e9;
+  private startPressed(pad: Gamepad, latched: boolean): boolean {
+    let down = !!pad.buttons[9]?.pressed;
+    for (const p of (typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [])) if (p && p.connected && p.mapping === 'standard' && p.buttons[9]?.pressed) down = true;
+    const now = performance.now();
+    const fire = (down || latched) && !this.startHeld && now - this.startAt > 300;
+    if (fire) this.startAt = now;
+    this.startHeld = down;
+    return fire;
+  }
+
   private pickActiveGamepad(): Gamepad | null {
     const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
     let firstStd: Gamepad | null = null;
@@ -541,7 +556,7 @@ export class DriveInput {
       }
 
       // Start/Menu button (9) ALWAYS toggles Settings from anywhere (except Replay where Start exits Replay!)
-      if (!isReplay && edgeDown(9)) {
+      if (!isReplay && this.startPressed(pad, this.latched.has(9))) {
         this.toggleSettings();
         this.focusPanelSoon();
       }

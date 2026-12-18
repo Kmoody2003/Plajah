@@ -121,7 +121,9 @@ export function buildYards(d: YardData, ground: (x: number, z: number) => number
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: slatTexture(kind), alphaTest: 0.5, side: THREE.DoubleSide, roughness: kind === 'chain' ? 0.5 : 0.8, metalness: kind === 'chain' ? 0.5 : 0 }));
+    // chain link blends (an alpha-tested 3 px wire shimmers into moire and blinks out once the mips average it under the cut); pickets stay cut
+    const chain = kind === 'chain';
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: slatTexture(kind), alphaTest: chain ? 0.02 : 0.5, transparent: chain, depthWrite: !chain, forceSinglePass: chain, side: THREE.DoubleSide, roughness: chain ? 0.5 : 0.8, metalness: chain ? 0.5 : 0 }));
     m.name = 'yard-' + kind; m.castShadow = kind === 'picket'; m.receiveShadow = true; group.add(m);
     if (postM.length) {
       const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, height + 0.05, 6).translate(0, (height + 0.05) / 2, 0), new THREE.MeshStandardMaterial({ color: 0x9fa4a8, metalness: 0.6, roughness: 0.4 }), postM.length);

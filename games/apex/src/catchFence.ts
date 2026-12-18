@@ -62,6 +62,9 @@ export function catchFence(runs: FencePoint[][]): THREE.Group {
   for (const offset of [-64, 0, 64]) { ctx.beginPath(); ctx.moveTo(offset, 0); ctx.lineTo(offset + 64, 64); ctx.moveTo(offset + 64, 0); ctx.lineTo(offset, 64); ctx.stroke(); }
   const texture = new THREE.CanvasTexture(canvas); texture.wrapS = texture.wrapT = THREE.RepeatWrapping; texture.anisotropy = 8; texture.colorSpace = THREE.SRGBColorSpace;
   const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geometry.setIndex(indices); geometry.computeVertexNormals();
-  group.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: texture, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.58, metalness: 0.65 })));
+  // blended, not alpha-tested: a 3 px wire cut at 0.45 aliased into moire close up and, once the mips averaged the mesh under the cut, the fence
+  // blinked out in a crawling band. Blended, the mipmapped wire fades to the faint grey veil a real catch fence is at distance.
+  const cut = typeof location !== 'undefined' && location.search.includes('fenceaa=0');   // ?fenceaa=0: the old alpha-tested mesh
+  group.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: texture, transparent: !cut, depthWrite: cut, forceSinglePass: true, alphaTest: cut ? 0.45 : 0.02, side: THREE.DoubleSide, roughness: 0.58, metalness: 0.65 })));
   return group;
 }

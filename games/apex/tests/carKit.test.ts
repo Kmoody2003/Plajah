@@ -112,3 +112,16 @@ test('attachCarKit reads the shell and hides the cockpit until asked', () => {
   const none = attachCarKit(new THREE.Group(), { wheels: W, bodyMeshes: [], accent: 0, cockpit: false });
   assert.equal(none.cockpit, null);
 });
+
+test('suspension arms are rigid: the ball joints swing on arcs, the arms never stretch through the travel', () => {
+  for (const [front, left] of [[true, true], [true, false], [false, true], [false, false]] as [boolean, boolean][]) {
+    const rest = poseCorner(W, front, left, 0, 0);
+    const len = (p: ReturnType<typeof poseCorner>, k: 'lowerA' | 'upperA'): number => Math.hypot(p[k][0].x - p[k][1].x, p[k][0].y - p[k][1].y);
+    for (const c of [-0.15, -0.06, 0.07, 0.16]) {
+      const p = poseCorner(W, front, left, c, 0);
+      assert.ok(Math.abs(len(p, 'lowerA') - len(rest, 'lowerA')) < 1e-6, `lower arm length at ${c}`);
+      assert.ok(Math.abs(len(p, 'upperA') - len(rest, 'upperA')) < 1e-6, `upper arm length at ${c}`);
+      assert.ok(Math.sign(p.lowerA[0].x) === (left ? 1 : -1), 'ball joint stays outboard');
+    }
+  }
+});

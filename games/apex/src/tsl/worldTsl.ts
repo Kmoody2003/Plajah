@@ -25,13 +25,15 @@ import {
   positionViewDirection, positionWorld, pow, reflect, screenCoordinate, sin, smoothstep, sqrt, step,
   texture as tslTexture, transformNormalToView, uniform, uniformArray, uv, vec2, vec3, vec4, vertexColor, varying,
 } from 'three/tsl';
-import type { WaveField } from '../../../../playkit/water/waves';
+import { rippleSlopeNode, type WaveField } from '../../../../playkit/water/waves';
 import {
   enhanceMaterialWithPlaykitGi,
   type PlaykitGiUniforms,
 } from '../../../../playkit/render/liveLighting';
 import {
   apexHeadlightSpotTsl,
+  APEX_ASPHALT_OLD,
+  tslPuddle,
   type ApexTslSharedUniforms,
 } from './apexMaterialsTsl';
 import type { SkyState } from '../sky';
@@ -412,8 +414,12 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
   const nearFade = float(1.0).sub(smoothstep(float(140.0), float(580.0), dist));
   const midFade = float(1.0).sub(smoothstep(float(550.0), float(2800.0), dist).mul(0.68));
   const choppy = float(0.36).add(uWind.mul(1.10)).add(curSpd.mul(0.22)).add(uRain.mul(0.28));
+  // 12-17 (Era Clash look): the tiling noise map is only the fine texture now (it read as blobby, wave-less water); the shape comes
+  // from coherent wave trains: the Gerstner swell below and short analytic wind ripples running with the wind and the current
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let slope: any = nA.xy.mul(0.72).mul(nearFade).add(nB.xy.mul(0.58).mul(nearFade)).add(nC.xy.mul(0.84).mul(midFade)).mul(choppy).add(dirWave.mul(midFade));
+  let slope: any = nA.xy.mul(0.4).mul(nearFade).add(nB.xy.mul(0.32).mul(nearFade)).add(nC.xy.mul(0.5).mul(midFade)).mul(choppy).add(dirWave.mul(midFade).mul(0.7));
+  const rippleDir = atan(cur.x.mul(0.45).add(uWindDir.x), cur.y.mul(0.45).add(uWindDir.y));
+  slope = slope.add(rippleSlopeNode(wp, rippleDir, uTime, float(0.55).add(uWind.mul(0.9)).add(uStorm.mul(0.4)).add(min(curSpd, float(2.0)).mul(0.15)), dist));
 
   // Raindrop ripple rings
   const rg = wp.mul(0.55);
@@ -430,6 +436,8 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
   // the Gerstner swell (vertex-displaced; its slope here, every wave, the short ones fading with distance)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let swellVert: any = null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let crestH: any = null;
   if (opts.swell) {
     const sw = opts.swell;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -442,8 +450,11 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
     };
     const rest = positionLocal.xz.add(sw.origin.xz);
     const A = sw.amp(depthAt, rest);
-    swellVert = positionLocal.add(sw.field.displaceNode(rest, A, length(rest.sub(cameraPosition.xz))));
-    slope = slope.add(sw.field.slopeNode(varying(rest, 'vApexSwellRest'), varying(A, 'vApexSwellA'), dist).mul(midFade.mul(0.5).add(0.5)));
+    const disp = sw.field.displaceNode(rest, A, length(rest.sub(cameraPosition.xz)));
+    swellVert = positionLocal.add(disp);
+    slope = slope.add(sw.field.slopeNode(varying(rest, 'vApexSwellRest'), varying(A, 'vApexSwellA'), dist));
+    // the crest height, normalised (~-1 trough … +1 crest), for Era Clash's light-through-the-crest scatter
+    crestH = varying(disp.y.div(A.mul(sw.field.uSwell).mul(0.63).add(0.03)), 'vApexSwellH');
   }
 
   const N = normalize(vec3(slope.x, float(1.0), slope.y));
@@ -456,12 +467,23 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
   const Rraw = reflect(V.negate(), N);
   const R = vec3(Rraw.x, abs(Rraw.y).mul(0.98).add(0.02), Rraw.z);
   const skyUv = vec2(atan(R.z, R.x).mul(0.15915494).add(0.5), asin(clamp(R.y, -1.0, 1.0)).mul(0.31830989).add(0.5));
-  const skyCol = mix(vec3(0.55, 0.65, 0.78), skyTexNode.sample(skyUv).rgb, step(float(0.5), uHaveSky)).mul(uSkyDim);
+  const skyRaw = mix(vec3(0.55, 0.65, 0.78), skyTexNode.sample(skyUv).rgb, step(float(0.5), uHaveSky)).mul(uSkyDim);
+  // narrow and sheltered water (a river, a harbour basin, near a bank) mirrors its banks low on the horizon, not open sky:
+  // darken the grazing reflection there toward a dim land tone (open lake water keeps its sky horizon)
+  const lightK = float(0.35).add(max(uSunAmt, float(0.12)).mul(0.75));
+  const landK = max(smoothstep(float(0.4), float(0.95), shore), float(1.0).sub(smoothstep(float(2.5), float(9.0), dep))).mul(inside.select(float(1.0), float(0.0)));
+  const skyCol = mix(skyRaw, vec3(0.045, 0.055, 0.04).mul(lightK).add(skyRaw.mul(0.25)), float(1.0).sub(smoothstep(float(0.025), float(0.2), R.y)).mul(landK).mul(0.6));
 
-  const tdeep = float(1.0).sub(exp(dep.mul(-0.32)));
-  const shallow = mix(vec3(0.11, 0.30, 0.28), vec3(0.16, 0.22, 0.14), smoothstep(float(0.15), float(0.8), spd));
-  const deep = vec3(0.012, 0.085, 0.125);
-  let body = mix(shallow, deep, tdeep).mul(float(0.55).add(max(uSunAmt, float(0.15)).mul(0.6)));
+  // 12-17 (Era Clash look): water is dark — its colour comes from what it reflects. The body was a bright self-lit teal (~8× Era Clash's
+  // deep sea once lit), which read as painted water. Now: Era Clash's near-black deep, a jade/olive shallow, and the light through the
+  // crests — wave faces turned to the viewer glow bottle green (ocean.ts's scatter)
+  const tdeep = float(1.0).sub(exp(dep.mul(-0.45)));
+  const shallow = mix(vec3(0.030, 0.085, 0.075), vec3(0.050, 0.064, 0.036), smoothstep(float(0.15), float(0.8), spd));
+  const deep = vec3(0.004, 0.020, 0.032);
+  const crest = crestH ? smoothstep(float(0.1), float(0.95), crestH) : float(0.25);
+  const facing = max(dot(N.xz, V.xz.negate()), float(0.0));
+  const scatter = clamp(crest.mul(0.55).add(facing.mul(1.6)), 0.0, 1.0).mul(float(1.0).sub(F.mul(0.6)));
+  let body = mix(mix(shallow, deep, tdeep), vec3(0.018, 0.095, 0.085), scatter.mul(0.7)).mul(lightK);
   const nds = clamp(dot(N, uSunDir), 0.0, 1.0);
   body = body.add(uSunCol.mul(nds.mul(nds).mul(nds)).mul(0.05).mul(float(1.0).sub(tdeep)).mul(uSunAmt));
 
@@ -500,7 +522,9 @@ export function createApexWaterTslMaterial(opts: ApexWaterTslOptions): ApexWater
     uEdge.y.sub(abs(wp.y.sub(uRegion.y.add(uRegion.w.mul(0.5))))),
   );
   const edgeAlpha = mix(float(1.0), smoothstep(float(0.0), float(1300.0), mapEdgeDist), uMapFade);
-  const alpha = clamp(float(0.30).add(tdeep.mul(0.62)).add(F.mul(0.35)).add(foam.mul(0.5)), 0.0, 0.96)
+  // the water has body: light is absorbed within a metre or two (a clear lake shows its bed at the margin, not under 2 m of water)
+  const absorb = float(1.0).sub(exp(dep.mul(-1.1)));
+  const alpha = clamp(max(absorb, float(0.38)).add(F.mul(0.35)).add(foam.mul(0.5)), 0.0, 0.985)
     .mul(smoothstep(float(0.02), float(0.90), dep.add(inside.select(float(0.0), float(1.0)))))
     .mul(eastBoundary).mul(southBoundary).mul(neBoundary)
     .mul(edgeAlpha)
@@ -1302,14 +1326,23 @@ export function createApexIronportTerrainTslMaterial(
     const asph = tslTexture(opts.asphaltMap, wp.xz.div(4.5)).rgb.mul(float(0.88).add(micro.mul(0.22)));
     col = mix(col, asph.mul(1.10), road);
 
-    const gPud = smoothstep(float(0.56), float(0.72), macro).mul(uPool).mul(road);
+    // puddles: the physics' smooth pockets (spray.ts puddleAt), the rim broken by the 3.2 m noise. Was a 42 m noise at 0.05 roughness: wide sheets of glass
+    const gPud = APEX_ASPHALT_OLD ? smoothstep(float(0.56), float(0.72), macro).mul(uPool).mul(road)
+      : smoothstep(float(0.25), float(0.65), tslPuddle(wp.xz, uPool, micro.sub(0.5).mul(0.06))).mul(road);
     const gWet = uWet.mul(max(road, walk.mul(0.7)));
     col = col.mul(float(1.0).sub(gWet.mul(0.26))).mul(float(1.0).sub(gPud.mul(0.30))).mul(float(1.0).sub(uWet.mul(0.14)));
 
     let rough = mix(float(0.94), float(0.72), rockAmt);
     rough = mix(rough, float(0.45), snowMask);
     rough = mix(rough, float(0.84), road);
-    rough = mix(rough, float(0.42), gWet);
+    if (APEX_ASPHALT_OLD) rough = mix(rough, float(0.42), gWet);
+    else {
+      // dry -> damp (a little smoother) -> a film in the low spots first (0.24-0.38, rougher far off where the aggregate isn't resolved)
+      const gFilm = smoothstep(float(0.35), float(0.95), gWet), gT = float(1.0).sub(gFilm.mul(1.15));
+      const gCover = smoothstep(gT.sub(0.18), gT.add(0.18), macro.mul(0.5).add(float(1.0).sub(micro).mul(0.5))).mul(smoothstep(float(0.0), float(0.15), gFilm));
+      rough = rough.mul(float(1.0).sub(smoothstep(float(0.0), float(0.4), gWet).mul(0.12)));
+      rough = mix(rough, float(0.24).add(micro.mul(0.14)).add(smoothstep(float(80.0), float(500.0), camD).mul(0.14)), gCover);
+    }
     rough = mix(rough, float(0.05), gPud);
 
     const edgeFade = mix(
@@ -1462,7 +1495,10 @@ export function createApexIronportTerrainTslMaterial(
 
   // Localized road puddles (0.05 roughness so unifiedPost SSR mirrors skyscrapers & streetlights!)
   const pudMacro = tslNoise2(wp.xz.div(14.5)).mul(0.65).add(tslNoise2(wp.xz.div(5.2).add(7.3)).mul(0.35));
-  const gPud = smoothstep(float(0.54), float(0.70), pudMacro).mul(uPool).mul(road).mul(float(1.0).sub(smoothstep(float(600.0), float(1400.0), camD)));
+  // (12-17: the physics' puddles, as on the lean path and the race ribbon; the 14.5 m noise above stays for the old look only)
+  const gPud = (APEX_ASPHALT_OLD ? smoothstep(float(0.54), float(0.70), pudMacro).mul(uPool)
+    : smoothstep(float(0.25), float(0.65), tslPuddle(wp.xz, uPool, micro.sub(0.5).mul(0.06))))
+    .mul(road).mul(float(1.0).sub(smoothstep(float(600.0), float(1400.0), camD)));
   const gWet = uWet.mul(max(road, walk.mul(0.7)));
   col = col.mul(float(1.0).sub(gWet.mul(0.26))).mul(float(1.0).sub(gPud.mul(0.30))).mul(float(1.0).sub(uWet.mul(0.14)));
 
@@ -1483,7 +1519,14 @@ export function createApexIronportTerrainTslMaterial(
   } else {
     rough = mix(rough, float(0.84), road);
   }
-  rough = mix(rough, float(0.42), gWet);
+  if (APEX_ASPHALT_OLD) rough = mix(rough, float(0.42), gWet);
+  else {
+    // dry -> damp -> a film in the low spots first, as on the lean path (the hero normal, when on, still breaks it up near)
+    const gFilm = smoothstep(float(0.35), float(0.95), gWet), gT = float(1.0).sub(gFilm.mul(1.15));
+    const gCover = smoothstep(gT.sub(0.18), gT.add(0.18), macro.mul(0.5).add(float(1.0).sub(micro).mul(0.5))).mul(smoothstep(float(0.0), float(0.15), gFilm));
+    rough = rough.mul(float(1.0).sub(smoothstep(float(0.0), float(0.4), gWet).mul(0.12)));
+    rough = mix(rough, float(0.24).add(micro.mul(0.14)).add(smoothstep(float(80.0), float(500.0), camD).mul(0.14)), gCover);
+  }
   rough = mix(rough, float(0.05), gPud);
 
   const edgeFade = mix(
