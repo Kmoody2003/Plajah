@@ -1,8 +1,8 @@
 /**
- * components/sfx/SfxXyPad.tsx — Interactive 2D Sound Performance XY Pad.
+ * components/sfx/SfxXyPad.tsx — Plajah Design System Interactive 2D Sound Performance XY Pad.
  *
- * Drag or click anywhere on the stage to morph Material/Size (X) and Intensity/Energy (Y)
- * across all active layers in real time, with animated acoustic ripple trails and quick trigger.
+ * Drag or click anywhere on the glass stage to morph Material/Size (X) and Intensity/Energy (Y)
+ * across all active layers in real time, with Plajah live-wire orange orb & ripple trails.
  */
 
 import React, { useCallback, useRef, useState } from 'react';
@@ -36,7 +36,7 @@ export const SfxXyPad: React.FC<SfxXyPadProps> = ({
   onStop,
   onToggleLoop,
   onGenerateVariations,
-  accent = '#00DAF3',
+  accent = '#FF8C00',
 }) => {
   const padRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
@@ -91,8 +91,8 @@ export const SfxXyPad: React.FC<SfxXyPadProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-2.5">
-      {/* Interactive 2D Performance XY Stage */}
+    <div className="flex flex-col gap-3">
+      {/* Interactive 2D Performance XY Glass Stage */}
       <div
         ref={padRef}
         role="application"
@@ -101,42 +101,43 @@ export const SfxXyPad: React.FC<SfxXyPadProps> = ({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        className="relative w-full rounded-2xl border border-white/15 overflow-hidden select-none cursor-crosshair touch-none"
+        className="relative w-full rounded-[22px] border overflow-hidden select-none cursor-crosshair touch-none"
         style={{
-          height: 224,
+          height: 240,
+          borderColor: 'var(--pj-border, rgba(255,255,255,0.14))',
           background:
-            'radial-gradient(circle at 50% 45%, rgba(0,218,243,0.14), rgba(184,77,255,0.08) 46%, rgba(9,9,14,0.98) 88%)',
+            'radial-gradient(circle at 26% 26%, rgba(107,0,153,0.34), transparent 55%), radial-gradient(circle at 76% 74%, rgba(212,0,85,0.24), transparent 58%), rgba(10,8,18,0.92)',
         }}
       >
-        {/* Subtle studio grid */}
+        {/* Soft Plajah studio grid */}
         <div
-          className="absolute inset-0 pointer-events-none opacity-30"
+          className="absolute inset-0 pointer-events-none opacity-25"
           style={{
             backgroundImage:
-              'linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)',
+              'linear-gradient(to right, rgba(255,255,255,0.09) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.09) 1px, transparent 1px)',
             backgroundSize: '25% 25%',
           }}
         />
 
-        {/* Quadrant axis labels */}
-        <span className="absolute top-2 left-3 text-[9.5px] font-bold uppercase tracking-[0.14em] text-white/45 pointer-events-none">
-          ▲ {xy.yLabel} (High)
+        {/* Axis Labels */}
+        <span className="absolute top-3 left-3.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-[0.14em] bg-black/45 text-white/80 pointer-events-none">
+          ▲ {xy.yLabel}
         </span>
-        <span className="absolute bottom-2 left-3 text-[9.5px] font-mono text-white/35 pointer-events-none">
+        <span className="absolute bottom-3 left-3.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-black/45 text-white/75 pointer-events-none">
           {xy.mode === 'continuous' ? 'CONTINUOUS BED' : 'PERFORMATIVE HIT'} · X {Math.round(xy.x * 100)}% · Y {Math.round(xy.y * 100)}%
         </span>
-        <span className="absolute bottom-2 right-3 text-[9.5px] font-bold uppercase tracking-[0.14em] text-white/45 pointer-events-none">
+        <span className="absolute bottom-3 right-3.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-[0.14em] bg-black/45 text-white/80 pointer-events-none">
           {xy.xLabel} ▶
         </span>
 
         {/* Crosshairs */}
         <div
           className="absolute top-0 bottom-0 w-px pointer-events-none"
-          style={{ left: `${xy.x * 100}%`, background: `${accent}55` }}
+          style={{ left: `${xy.x * 100}%`, background: 'rgba(255,140,0,0.32)' }}
         />
         <div
           className="absolute left-0 right-0 h-px pointer-events-none"
-          style={{ top: `${(1 - xy.y) * 100}%`, background: `${accent}55` }}
+          style={{ top: `${(1 - xy.y) * 100}%`, background: 'rgba(255,140,0,0.32)' }}
         />
 
         {/* Animated acoustic ripples */}
@@ -147,70 +148,106 @@ export const SfxXyPad: React.FC<SfxXyPadProps> = ({
             style={{
               left: `${r.x * 100}%`,
               top: `${(1 - r.y) * 100}%`,
-              width: 44,
-              height: 44,
-              marginLeft: -22,
-              marginTop: -22,
+              width: 48,
+              height: 48,
+              marginLeft: -24,
+              marginTop: -24,
               border: `1.5px solid ${accent}`,
-              opacity: 0.45,
+              opacity: 0.55,
             }}
           />
         ))}
 
-        {/* Active XY puck */}
+        {/* Active Live-Wire Orange XY Puck */}
         <div
-          className="absolute w-10 h-10 -ml-5 -mt-5 rounded-full pointer-events-none flex items-center justify-center transition-transform duration-75"
+          className="absolute pointer-events-none transition-transform duration-75"
           style={{
             left: `${xy.x * 100}%`,
             top: `${(1 - xy.y) * 100}%`,
-            background: `radial-gradient(circle, ${accent}, rgba(184,77,255,0.65))`,
-            boxShadow: `0 0 26px ${accent}88, inset 0 0 8px rgba(255,255,255,0.75)`,
-            border: '2px solid rgba(255,255,255,0.85)',
-            transform: isPlaying ? 'scale(1.12)' : 'scale(1)',
+            transform: 'translate(-50%, -50%)',
           }}
         >
-          <Sparkles size={14} className="text-black" />
+          <div
+            className="w-24 h-24 rounded-full absolute -top-9 -left-9 pointer-events-none"
+            style={{
+              background: 'radial-gradient(circle, rgba(255,140,0,0.45) 0%, rgba(212,0,85,0.18) 50%, transparent 72%)',
+            }}
+          />
+          <div
+            className="w-7 h-7 rounded-full border-2 border-white flex items-center justify-center relative"
+            style={{
+              background: accent,
+              boxShadow: '0 0 22px rgba(255,140,0,0.65)',
+            }}
+          >
+            <div className="w-2 h-2 rounded-full bg-white" />
+          </div>
         </div>
       </div>
 
-      {/* Transport & Quick Performance Row */}
+      {/* Plajah Pill Action Strip */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => (isPlaying ? onStop() : onTrigger(xy.x, xy.y))}
-          className="h-8 px-3.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 text-black transition-all"
-          style={{ background: isPlaying ? '#FF8C00' : accent }}
+          className="h-9 px-4 rounded-full text-xs font-extrabold flex items-center gap-1.5 transition-all hover:brightness-110"
+          style={{
+            background: isPlaying ? '#EF4444' : 'var(--pj-orange, #FF8C00)',
+            color: isPlaying ? '#fff' : '#140804',
+            boxShadow: isPlaying ? 'none' : 'var(--pj-glow-orange, 0 6px 20px rgba(255,140,0,0.3))',
+          }}
         >
-          {isPlaying ? <><Square size={12} /> Stop</> : <><Play size={12} /> Perform / Audition</>}
+          {isPlaying ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          {isPlaying ? 'Stop' : 'Perform Sound'}
         </button>
 
         <button
           type="button"
           onClick={onToggleLoop}
-          className="h-8 px-2.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1.5"
-          style={
-            loopPreview
-              ? { borderColor: accent, color: accent, background: `${accent}18` }
-              : { borderColor: 'rgba(255,255,255,0.14)', color: 'rgba(255,255,255,0.6)' }
-          }
-          title="Loop playback continuously (ideal for room tones, ambiences & crowds)"
+          className="h-9 px-3.5 rounded-full text-xs font-bold border flex items-center gap-1.5 transition-all"
+          style={{
+            borderColor: loopPreview ? 'var(--pj-cyan, #00DAF3)' : 'var(--pj-border, rgba(255,255,255,0.14))',
+            background: loopPreview ? 'var(--pj-cyan-soft, rgba(0,218,243,0.14))' : 'var(--pj-glass-1, rgba(255,255,255,0.03))',
+            color: loopPreview ? 'var(--pj-cyan, #00DAF3)' : 'inherit',
+          }}
         >
-          <Repeat size={12} /> Loop {loopPreview ? 'On' : 'Off'}
+          <Repeat className="w-3.5 h-3.5" />
+          {loopPreview ? 'Loop ON' : 'Loop'}
         </button>
 
         <button
           type="button"
           onClick={onGenerateVariations}
-          className="h-8 px-3 rounded-lg text-[11px] font-semibold border border-[#B84DFF]/45 text-[#E0B8FF] bg-[#B84DFF]/15 hover:bg-[#B84DFF]/25 flex items-center gap-1.5"
-          title="Generate 4 deterministic seeded variations"
+          className="h-9 px-3.5 rounded-full text-xs font-bold border flex items-center gap-1.5 transition-all hover:brightness-110"
+          style={{
+            borderColor: 'var(--pj-border, rgba(255,255,255,0.14))',
+            background: 'var(--pj-glass-1, rgba(255,255,255,0.03))',
+          }}
         >
-          <Shuffle size={12} /> 4× Variations
+          <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--pj-lilac, #D0BCFF)' }} />
+          4× Variations
         </button>
 
-        <span className="ml-auto text-[10px] text-white/40 hidden sm:inline">
-          Click or drag pad to perform &amp; morph all layers live
-        </span>
+        <button
+          type="button"
+          onClick={() => {
+            const rx = Math.round((0.15 + Math.random() * 0.7) * 100) / 100;
+            const ry = Math.round((0.2 + Math.random() * 0.7) * 100) / 100;
+            addRipple(rx, ry);
+            onChangeXy(rx, ry, true);
+          }}
+          className="h-9 px-3 rounded-full text-xs font-bold border flex items-center gap-1.5 transition-all ml-auto"
+          style={{
+            borderColor: 'var(--pj-border, rgba(255,255,255,0.14))',
+            background: 'var(--pj-glass-1, rgba(255,255,255,0.03))',
+          }}
+        >
+          <Shuffle className="w-3.5 h-3.5" />
+          Random XY
+        </button>
       </div>
     </div>
   );
 };
+
+export default SfxXyPad;

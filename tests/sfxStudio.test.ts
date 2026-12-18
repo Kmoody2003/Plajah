@@ -43,6 +43,46 @@ import { selectZones } from '../services/melos/instruments/kera/zones';
 import { ingestOpenSfxDirectory } from '../scripts/sfx/ingestOpenSfxLibrary';
 import { createSfxStudioRouter } from '../routes/sfxStudio';
 import { memoryVaultStore } from '../services/fabula/genVault';
+import {
+  MORPH_NEURAL_MODELS,
+  MORPH_SPARK_PRESETS,
+  compileMorphMutationPrompt,
+  computeResonatorPartials,
+  createDefaultMorphConfig,
+  evaluateSpatialTrajectory,
+  generateAlwaysGoodWildcard,
+  quantizePitchWithGravity,
+  renderMorphedAudio,
+} from '../services/sfx/morphWarpEngine';
+import {
+  MORPH_MIDI_KNOBS,
+  applyMorphKnobValue,
+  readMorphKnobValue,
+  resetAutoKnobBanks,
+  routeMidiToMorph,
+} from '../services/sfx/midiMorphBridge';
+import {
+  apply5BandEq,
+  applyDeClick,
+  applyDeClip,
+  applyDeEss,
+  applyDeHumAndRumble,
+  applyDeReverb,
+  applySCurveFade,
+  applySpectralDenoise,
+  applySpectralSpotHeal,
+  captureNoisePrintFromRange,
+  computeSpectrogram,
+  createDefaultRepairSettings,
+  cutRange,
+  normalizeClipLufs,
+  removeDcOffset,
+  reverseClip,
+  runFullRepairPipeline,
+  silenceRange,
+  timeStretchAndPitchClip,
+  trimClip,
+} from '../services/sfx/audioRepairEngine';
 import type { ProceduralEngineId } from '../services/sfx/types';
 
 function bufferEnergy(L: Float32Array, R: Float32Array): { peak: number; rms: number; finite: boolean } {
@@ -465,4 +505,246 @@ test('/api/sfx router enforces 428 cloud consent, SSRF allowlist, encrypted BYOK
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+// ── 7. Morph & Warp 3D: Native Immersive Default, OBEY↔DISOBEY & Spatial DSP ─
+
+test('Morph & Warp 3D defaults to native immersive, obeys/disobeys music theory, and renders LUFS-safe 3D audio', () => {
+  const def = createDefaultMorphConfig();
+  assert.equal(def.spatial.immersiveDefault, true, 'Native 3D immersive must be ON by default');
+  assert.ok(MORPH_SPARK_PRESETS.length >= 5);
+  assert.ok(MORPH_NEURAL_MODELS.some((m) => m.id === 'rave_ircam'));
+  assert.ok(MORPH_NEURAL_MODELS.some((m) => m.id === 'ddsp_magenta'));
+  assert.ok(MORPH_NEURAL_MODELS.some((m) => m.id === 'vampnet_mit'));
+
+  // Theory Gravity: D Dorian = {D=2, E=4, F=5, G=7, A=9, B=11, C=0}; Eb (63) is off-scale!
+  const qObey = quantizePitchWithGravity(63, 2, 'dorian', 0.1);
+  assert.equal(qObey.zone, 'obey');
+  assert.ok([0, 2, 4, 5, 7, 9, 11].includes(((Math.round(qObey.midi) % 12) + 12) % 12), 'OBEY must snap strictly into D Dorian');
+
+  const qBend = quantizePitchWithGravity(63, 2, 'dorian', 0.5);
+  assert.equal(qBend.zone, 'bend');
+
+  const qDisobey = quantizePitchWithGravity(63, 2, 'dorian', 0.95);
+  assert.equal(qDisobey.zone, 'disobey');
+  assert.notEqual(qDisobey.midi, Math.round(qDisobey.midi), 'DISOBEY should produce microtonal xenharmonic pitch offset');
+
+  const pObey = computeResonatorPartials(220, 2, 'dorian', 0.1, 0.5, 8);
+  const pWild = computeResonatorPartials(220, 2, 'dorian', 0.95, 0.5, 8);
+  assert.equal(pObey.length, 8);
+  assert.notEqual(Math.round(pObey[1]), Math.round(pWild[1]), 'OBEY and DISOBEY resonator partials must diverge');
+
+  // Spatial trajectory across all 6 physics behaviors
+  for (const mode of ['orbit', 'swarm', 'doppler', 'breathe', 'pinball', 'manual'] as const) {
+    const f0 = evaluateSpatialTrajectory({ ...def.spatial, mode }, 0.25, 0.3, 0);
+    const f1 = evaluateSpatialTrajectory({ ...def.spatial, mode }, 1.25, 0.8, 1);
+    assert.ok(Number.isFinite(f0.azDeg) && Number.isFinite(f1.distM) && f1.distM > 0.4);
+    if (mode === 'doppler') {
+      assert.ok(f0.dopplerRatio >= 0.9 && f0.dopplerRatio <= 1.1);
+    }
+  }
+
+  // Prompt compiler + Wildcard
+  const wildCfg = compileMorphMutationPrompt('Disobey all music theory — chaotic alien metallic insect swarm whipping past my ears', def);
+  assert.ok(wildCfg.theory.disobey >= 0.8);
+  assert.equal(wildCfg.spatial.mode, 'swarm');
+  const pureCfg = compileMorphMutationPrompt('Pure angelic lydian cathedral choir orbiting gently', def);
+  assert.ok(pureCfg.theory.disobey <= 0.25);
+  assert.equal(pureCfg.theory.scaleId, 'lydian');
+  assert.equal(pureCfg.spatial.room, 'cathedral');
+  const card = generateAlwaysGoodWildcard(42);
+  assert.equal(card.spatial.immersiveDefault, true);
+
+  // Full offline 3D binaural morph render in both OBEY and DISOBEY modes
+  const sr = 24000;
+  const len = Math.floor(sr * 0.6);
+  const srcL = new Float32Array(len);
+  const srcR = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const s = Math.sin(2 * Math.PI * 180 * t) * Math.exp(-t * 3.2) * 0.6;
+    srcL[i] = s;
+    srcR[i] = s * 0.9;
+  }
+
+  const outObey = renderMorphedAudio({ source: [srcL, srcR], sampleRate: sr, config: pureCfg, midiNote: 50, durationSec: 0.6 });
+  const outWild = renderMorphedAudio({ source: [srcL, srcR], sampleRate: sr, config: wildCfg, midiNote: 50, durationSec: 0.6 });
+
+  const stObey = bufferEnergy(outObey.channels[0], outObey.channels[1]);
+  const stWild = bufferEnergy(outWild.channels[0], outWild.channels[1]);
+  assert.equal(stObey.finite, true);
+  assert.equal(stWild.finite, true);
+  assert.ok(stObey.rms > 0.01 && stWild.rms > 0.01, 'Both OBEY and DISOBEY morphs must have healthy signal');
+  assert.ok(outWild.peakDb <= -0.5, `Quality guardrail must cap peak safely (got ${outWild.peakDb} dB)`);
+  assert.equal(outObey.theoryZone, 'obey');
+  assert.equal(outWild.theoryZone, 'disobey');
+});
+
+// ── 8. Zero-Setup MIDI Hardware Auto-Mapping Bridge ──────────────────────────
+
+test('MIDI hardware auto-mapping bridge routes keys, pads, Mod/Aftertouch, Pitch Bend, Sustain & 8-knob CC banks', () => {
+  resetAutoKnobBanks();
+  assert.equal(MORPH_MIDI_KNOBS.length, 8);
+
+  // NI Komplete Kontrol note + CC 14..21
+  const noteOn = routeMidiToMorph({ kind: 'noteon', channel: 0, note: 60, velocity: 100, deviceName: 'Komplete Kontrol S49', deviceType: 'komplete_kontrol' });
+  assert.equal(noteOn?.kind, 'noteOn');
+  const niKnob2 = routeMidiToMorph({ kind: 'cc', channel: 0, cc: 16, value: 127, deviceName: 'Komplete Kontrol S49', deviceType: 'komplete_kontrol' });
+  assert.deepEqual(niKnob2 && { kind: niKnob2.kind, index: niKnob2.kind === 'knob' ? niKnob2.index : -1 }, { kind: 'knob', index: 2 });
+
+  // Akai MPK bank 70..77 auto-learn
+  const mpkKnob0 = routeMidiToMorph({ kind: 'cc', channel: 0, cc: 70, value: 64, deviceName: 'MPK mini 3', deviceType: 'generic' });
+  assert.equal(mpkKnob0?.kind, 'knob');
+  assert.equal(mpkKnob0?.kind === 'knob' ? mpkKnob0.index : -1, 0);
+
+  // Roland / M-Audio bank 80..87 auto-learn
+  const rolandKnob3 = routeMidiToMorph({ kind: 'cc', channel: 1, cc: 83, value: 90, deviceName: 'Roland A-49', deviceType: 'generic' });
+  assert.equal(rolandKnob3?.kind, 'knob');
+  assert.equal(rolandKnob3?.kind === 'knob' ? rolandKnob3.index : -1, 3);
+
+  // Expression: Mod Wheel, Channel Aftertouch, Pitch Bend, Sustain Latch
+  const mod = routeMidiToMorph({ kind: 'cc', channel: 0, cc: 1, value: 102, deviceName: 'USB MIDI', deviceType: 'generic' });
+  assert.equal(mod?.kind, 'expressionSurge');
+  const at = routeMidiToMorph({ kind: 'aftertouch', channel: 0, value: 96, deviceName: 'USB MIDI', deviceType: 'generic' });
+  assert.equal(at?.kind, 'expressionSurge');
+  const pb = routeMidiToMorph({ kind: 'pitchbend', channel: 0, bend: 0.5, deviceName: 'USB MIDI', deviceType: 'generic' });
+  assert.equal(pb?.kind, 'pitchBend');
+  const sus = routeMidiToMorph({ kind: 'cc', channel: 0, cc: 64, value: 127, deviceName: 'USB MIDI', deviceType: 'generic' });
+  assert.deepEqual(sus && { kind: sus.kind, on: sus.kind === 'latch' ? sus.on : false }, { kind: 'latch', on: true });
+
+  // All 8 encoders mutate & read back cleanly
+  let cfg = createDefaultMorphConfig();
+  for (let i = 0; i < 8; i++) {
+    cfg = applyMorphKnobValue(cfg, i, 0.75);
+    const rb = readMorphKnobValue(cfg, i);
+    assert.ok(Math.abs(rb - 0.75) < 0.03, `Knob ${i} round-trip mismatch: ${rb}`);
+  }
+});
+
+// ── 9. Single-Clip Edit & Repair DSP Engine (Spot Heal, Denoise, De-Click/Clip/Hum) ─
+
+test('Single-clip Edit & Repair engine performs Spot Healing, Denoise, De-Click, De-Clip, De-Hum & clip edits accurately', () => {
+  const sr = 24000;
+  const len = Math.floor(sr * 1.0);
+
+  // Build synthetic signal: clean 440 Hz tone + strong 3000 Hz short burst glitch at 0.45s..0.55s
+  const l = new Float32Array(len);
+  const r = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const base = Math.sin(2 * Math.PI * 440 * t) * 0.22;
+    const glitch = t >= 0.45 && t <= 0.55 ? Math.sin(2 * Math.PI * 3000 * t) * 0.65 : 0;
+    l[i] = base + glitch;
+    r[i] = base + glitch;
+  }
+
+  // 1. Spectrogram computation
+  const spec = computeSpectrogram([l, r], sr, { fftSize: 1024, maxFrames: 120 });
+  assert.ok(spec.frames > 30 && spec.frames <= 120, `Expected <=120 frames, got ${spec.frames}`);
+  assert.equal(spec.bins, 513);
+  assert.ok(spec.magnitudesDb.every((v) => Number.isFinite(v)));
+
+  // 2. Spectral Spot Healing measurably erases the 3000 Hz burst!
+  const healed = applySpectralSpotHeal([l, r], sr, [
+    { id: 'g1', startSec: 0.43, endSec: 0.57, lowHz: 2400, highHz: 3600, strength: 1.0 },
+  ]);
+  let burstRmsBefore = 0, burstRmsAfter = 0;
+  for (let i = Math.floor(sr * 0.46); i < Math.floor(sr * 0.54); i++) {
+    burstRmsBefore += l[i] * l[i];
+    burstRmsAfter += healed[0][i] * healed[0][i];
+  }
+  assert.ok(burstRmsAfter < burstRmsBefore * 0.45, `Spot heal must strongly attenuate painted 3 kHz glitch (${burstRmsAfter} vs ${burstRmsBefore})`);
+
+  // 3. Noise Print + Spectral Denoise reduces broadband hiss floor
+  const noisyL = new Float32Array(len);
+  const noisyR = new Float32Array(len);
+  let seed = 12345;
+  const nextRand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed / 4294967296) * 2 - 1; };
+  for (let i = 0; i < len; i++) {
+    const noise = nextRand() * 0.08;
+    const voice = i > sr * 0.4 && i < sr * 0.7 ? Math.sin((2 * Math.PI * 520 * i) / sr) * 0.35 : 0;
+    noisyL[i] = noise + voice;
+    noisyR[i] = noise + voice;
+  }
+  const np = captureNoisePrintFromRange([noisyL, noisyR], sr, 0.0, 0.3);
+  const denoised = applySpectralDenoise([noisyL, noisyR], sr, 18, np);
+  let floorBefore = 0, floorAfter = 0;
+  for (let i = Math.floor(sr * 0.05); i < Math.floor(sr * 0.28); i++) {
+    floorBefore += noisyL[i] * noisyL[i];
+    floorAfter += denoised[0][i] * denoised[0][i];
+  }
+  assert.ok(floorAfter < floorBefore * 0.5, 'Spectral denoise with captured noise print must cut quiet floor energy');
+
+  // 4. Auto De-Click repairs sharp single-sample spikes
+  const clickL = new Float32Array(len);
+  const clickR = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    clickL[i] = Math.sin((2 * Math.PI * 220 * i) / sr) * 0.2;
+    clickR[i] = clickL[i];
+  }
+  clickL[4000] = 0.95; clickR[4000] = 0.95;
+  clickL[12000] = -0.92; clickR[12000] = -0.92;
+  const deClicked = applyDeClick([clickL, clickR], 0.7);
+  assert.ok(deClicked.clicksRepaired >= 2, `Expected >=2 clicks repaired, got ${deClicked.clicksRepaired}`);
+  assert.ok(Math.abs(deClicked.channels[0][4000]) < 0.45, 'Spike at 4000 must be smoothed out');
+
+  // 5. De-Clip restores flat-top saturated crests
+  const clipL = new Float32Array(len);
+  const clipR = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const raw = Math.sin((2 * Math.PI * 160 * i) / sr) * 1.45;
+    clipL[i] = Math.max(-0.95, Math.min(0.95, raw));
+    clipR[i] = clipL[i];
+  }
+  const deClipped = applyDeClip([clipL, clipR], 0.94);
+  assert.ok(deClipped.clippedSamplesRestored > 100, 'De-Clip must detect and reconstruct flat-top clipped runs');
+  assert.equal(bufferEnergy(deClipped.channels[0], deClipped.channels[1]).finite, true);
+
+  // 6. Multi-Harmonic De-Hum removes 60 Hz mains hum
+  const humL = new Float32Array(len);
+  const humR = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    humL[i] = Math.sin(2 * Math.PI * 60 * t) * 0.5;
+    humR[i] = humL[i];
+  }
+  const deHummed = applyDeHumAndRumble([humL, humR], sr, 60, 1.0, 40);
+  const humBefore = bufferEnergy(humL, humR).rms;
+  const humAfter = bufferEnergy(deHummed[0], deHummed[1]).rms;
+  assert.ok(humAfter < humBefore * 0.35, `De-Hum 60Hz must strongly cut mains hum (${humAfter} vs ${humBefore})`);
+
+  // 7. De-Reverb, De-Ess, 5-Band EQ, Single-Clip Edits & Full Pipeline
+  const deRev = applyDeReverb([l, r], sr, 0.6);
+  const deEss = applyDeEss([l, r], sr, 0.6);
+  const eqd = apply5BandEq([l, r], sr, { low80Db: 3, lowMid250Db: -2, mid1kDb: 1, highMid4kDb: 2, air12kDb: 3 });
+  const trimmed = trimClip([l, r], sr, 0.2, 0.7);
+  assert.equal(trimmed[0].length, Math.round(sr * 0.5));
+  const cut = cutRange([l, r], sr, 0.2, 0.4);
+  assert.equal(cut[0].length, Math.round(sr * 0.8));
+  const silenced = silenceRange([l, r], sr, 0.2, 0.4);
+  assert.ok(Math.abs(silenced[0][Math.round(sr * 0.3)]) < 1e-6);
+  const faded = applySCurveFade([l, r], sr, 0.1, 0.1);
+  assert.ok(Math.abs(faded[0][0]) < 1e-6);
+  const rev = reverseClip(trimmed);
+  assert.equal(rev[0][0], trimmed[0][trimmed[0].length - 1]);
+  const dcRemoved = removeDcOffset([l.map((x) => x + 0.25), r.map((x) => x + 0.25)]);
+  let meanDc = 0; for (const v of dcRemoved[0]) meanDc += v;
+  assert.ok(Math.abs(meanDc / dcRemoved[0].length) < 1e-4);
+  const normed = normalizeClipLufs([l, r], sr, -14, -1);
+  const stretched = timeStretchAndPitchClip(trimmed, sr, 0.8, 3);
+  assert.ok(stretched[0].length > trimmed[0].length);
+
+  for (const ch of [deRev, deEss, eqd, normed, stretched]) {
+    assert.equal(bufferEnergy(ch[0], ch[1]).finite, true);
+  }
+
+  const fullCfg = createDefaultRepairSettings();
+  fullCfg.denoiseEnabled = true;
+  fullCfg.deClickEnabled = true;
+  fullCfg.deHumEnabled = true;
+  fullCfg.deReverbEnabled = true;
+  fullCfg.deEssEnabled = true;
+  fullCfg.eqEnabled = true;
+  const pipe = runFullRepairPipeline([l, r], sr, fullCfg);
+  assert.equal(bufferEnergy(pipe.channels[0], pipe.channels[1]).finite, true);
 });

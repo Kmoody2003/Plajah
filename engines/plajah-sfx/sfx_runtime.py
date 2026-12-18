@@ -44,6 +44,21 @@ SUPPORTED = {
         "file": "model.safetensors",
         "license": "Stability Community License",
     },
+    "rave_ircam": {
+        "name": "IRCAM RAVE Realtime VAE (BSD-3)",
+        "file": "rave_v2_percussion_vintage.ts",
+        "license": "BSD-3-Clause",
+    },
+    "ddsp_magenta": {
+        "name": "Google Magenta DDSP (Apache-2.0)",
+        "file": "ddsp_solo_instruments.onnx",
+        "license": "Apache-2.0",
+    },
+    "vampnet_mit": {
+        "name": "VampNet Masked Token Mutator (MIT)",
+        "file": "vampnet_coarse_c2f.pth",
+        "license": "MIT",
+    },
 }
 
 app = FastAPI(title="Plajah Local SFX Runtime", version="0.1.0")

@@ -11,3 +11,7 @@ export * from './essentialsVault';
 export * from './openLibrarySources';
 export * from './localLibraryStore';
 export * from './sfxGenerationClient';
+export * from './morphWarpEngine';
+export * from './realtimeMorphAudio';
+export * from './midiMorphBridge';
+export * from './audioRepairEngine';
