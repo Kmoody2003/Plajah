@@ -62,6 +62,21 @@ export const GENRE_PROFILES: GenreProfile[] = [
   { genre: 'classical', lufs: [-20, -16], plr: [15, 25], tone: { sub: 0.5, low: 0.6, lowMid: 0.6, mid: 0.65, highMid: 0.6, high: 0.6 }, feel: 'Huge dynamic range — do not squeeze it.' },
   { genre: 'noir-rodeo', lufs: [-9, -6.5], plr: [6.5, 10], tone: { sub: 0.94, low: 0.84, lowMid: 0.54, mid: 0.66, highMid: 0.72, high: 0.76 }, feel: 'Velvet noir lush strings, woody upright bass & deep sultry post-grunge intimacy colliding with raw footwork/ghettotech sub pressure, silence pockets & brass braams.' },
   { genre: 'ritual-breakbeat', lufs: [-9, -6.5], plr: [6.5, 9.5], tone: { sub: 0.9, low: 0.85, lowMid: 0.52, mid: 0.64, highMid: 0.76, high: 0.8 }, feel: 'Ultra-dry front-plane Afro-Latin hand drums & 16th oud ostinatos colliding with wide cinema brass, spiccato strings, weeping jazz trumpet & gritty racing breakbeats.' },
+  { genre: 'apex-club-anthem', lufs: [-9, -6.5], plr: [7, 10.5], tone: { sub: 0.94, low: 0.86, lowMid: 0.50, mid: 0.64, highMid: 0.76, high: 0.78 }, feel: 'Block-party commercial cinema-club benchmark (28-track Apex bar): tight 300–360 ms punch kick, dead-center mono portamento 808 sub with warm 2nd-harmonic edge, explosive 8-player brass section stabs, sweeping 220 Hz+ lush strings, stereo-bouncing dry handclaps/toms, and dead-air micro-silence drops.' },
+];
+
+/**
+ * Staple production, mixing, and arrangement standard distilled from all 28 tracks of the
+ * Apex Elohim / Noir Rodeo soundtrack (`public/games/apex/music`, `docs/pulse/APEX_ELOHIM_STUDY.md`).
+ * Embedded directly into Chora Studio & Pulse 8.3 council grounding as our commercial quality bar.
+ */
+export const APEX_PRODUCTION_BAR: readonly string[] = [
+  '1. Three-Plane Depth Mix: Front plane dead-dry (<8% verb) for kick, stereo-bouncing handclaps, laughing rimshots, congas, booming floor toms & plucked oud; Mid plane tactile (8–18% verb) for lead/vocal, woody upright bass (140–380 Hz) & muted jazz horn; Rear plane wide cinema (24–40% verb, HPF >= 220 Hz) for lush strings, big-band brass stabs & low braams.',
+  '2. Micro-Silence Pockets ("Hold Still—Then Move"): Carve 1/2 to 2 beats of true dead air right before chorus/drop downbeats and phrase turns so returns hit with 2x physical pressure while preserving PLR >= 7 dB.',
+  '3. Tight Kick + Translating Mono Sub: Keep club/808 kicks tight (260–360 ms) with 95–135 Hz round chest thump & 3 kHz beater click so they never smear separate mono portamento 808 subs (<135 Hz mono + warm 2nd/3rd tube edge at 95–240 Hz).',
+  '4. Architectural Horns & Strings: Use razor-tight flared-bell brass section stabs (2.5–4.5 kHz bite) to answer vocal/melodic breath gaps, soaring wide lush strings (>= 220 Hz) to lift pre-choruses/choruses, and dry spiccato runs or chamber quartets for dramatic pivots.',
+  '5. 4+4 Groove Trading & Percussion Choreography: Alternate 4 bars of grounded pocket/stomp with 4 bars of escalated broken fills, L/R bouncing claps & rolling floor-tom breakdowns, colliding both at full force in the final chorus.',
+  '6. Cinema Cold-Open & Signature Outro: Hook the listener in the first 8 bars with a decisive signature gesture (never meandering loops) and resolve with a memorable signature outro (chamber strings/piano or bare dry percussion circle).',
 ];
 
 export function genreProfile(genre: string): GenreProfile | undefined {
@@ -87,6 +102,10 @@ export const TECHNIQUES: Technique[] = [
   { symptom: 'dual-bass mud (upright vs sub)', move: 'Let woody upright bass own noir intros/verses/breakdowns (130–380 Hz) and hand off cleanly to mono portamento rubber sub (<135 Hz) on drops; keep club bass to 1–3 notes', where: '38–115 Hz mono sub · 130–380 Hz upright wood', school: 'noir-rodeo' },
   { symptom: 'drops lack physical impact', move: 'Carve 1/2 to 2-beat dead-air silence pockets before turns/drops and trade 4 bars straight stomp with 4 bars broken rhythm instead of slamming the limiter', where: 'bar-4 turn & pre-drop air pocket', school: 'noir-rodeo' },
   { symptom: 'white-noise build fatigue', move: 'Sweep filter cutoff & resonance on a hypnotic 16th plucked oud/synth ostinato while layering dry hand percussion and spiccato strings', where: '600 Hz–6 kHz resonant sweep · zero hiss', school: 'ritual-breakbeat' },
+  { symptom: 'brass lacks punch or bite', move: 'Use tight multi-horn section stabs with high bell flare & fast tongue (CORNU cornu-pulse-apex-horn-stabs / cornu-pulse-rodeo-braam), lift +2.5–3 dB around 2.8 kHz and +1.5 dB chest at 420 Hz', where: '420 Hz chest · 2.5–4.5 kHz flared-bell bite', school: 'apex-club-anthem' },
+  { symptom: 'strings cloud bass or sub', move: 'High-pass lush cinema strings cleanly at 210–240 Hz, widen stereo >= 85% and add +2 dB Cremonese Bridge-Hill sheen at 2.5 kHz (ARCO arco-pulse-apex-lush-strings / arco-pulse-noir-quartet)', where: 'HPF 220 Hz · 2.5 kHz Bridge Hill · 8 kHz rosin air', school: 'apex-club-anthem' },
+  { symptom: 'kick smears 808 sub', move: 'Tighten club/808 kick decay to 260–360 ms with 95–135 Hz chest knock and crisp 3.2 kHz beater click, duck mono sub (<135 Hz) cleanly under kick and keep subtle 2nd-harmonic tube warmth at 95–240 Hz', where: '50–60 Hz tight sub · 95–135 Hz chest · 3.2 kHz click', school: 'apex-club-anthem' },
+  { symptom: 'static percussion or flat drum fills', move: 'Keep claps, laughing rimshots, congas and booming floor toms dead-dry (<8% verb), bounce offbeat claps L/R across stereo and anchor breakdowns with pitched 2-mode membrane tom rolls (SOMA pulse-apex-rodeo-tom)', where: '1.8–4.4 kHz dry transient snap · L/R stereo bounce', school: 'apex-club-anthem' },
 ];
 
 export function techniquesFor(query: string): Technique[] {
@@ -102,6 +121,7 @@ export function knowledgeGrounding(genre?: string, platform?: string): string {
   const parts: string[] = [];
   if (t) parts.push(`Delivery target (${t.platform}): ${t.lufs} LUFS integrated, true-peak ≤ ${t.truePeakDb} dBTP. ${t.note}`);
   if (g) parts.push(`Genre norm (${g.genre}): masters usually ${g.lufs[0]}…${g.lufs[1]} LUFS, PLR ${g.plr[0]}–${g.plr[1]}. ${g.feel}`);
+  parts.push('Apex Commercial Production & Mix Bar (Staple Standard): ' + APEX_PRODUCTION_BAR.join(' | '));
   parts.push('Technique cues: ' + TECHNIQUES.map((x) => `${x.symptom} → ${x.move} (${x.where})`).join('; '));
   parts.push('Master Composer Scoring School: ' + MASTER_COMPOSER_LINEAGES.map((c) => `${c.composer} (${c.signature}) → Melos Presets: ${c.melosPresets.join(', ')}`).join(' | '));
   parts.push(edmCouncilGrounding(genre));
@@ -228,14 +248,17 @@ export const MASTER_COMPOSER_LINEAGES: MasterComposerLineage[] = [
     signature: 'Three-plane depth staging: dead-dry Afro-Latin hand drums, plucked 16th oud & woody upright bass in front; sultry post-grunge vocal grit & weeping muted jazz trumpet in the middle; lush velvet strings, urgent spiccato chases & huge horn braams in the rear',
     harmonicLanguage: 'Phrygian / Dorian / Aeolian noir tension with sultry minor-9th string voicings, stark 1–3 note portamento sub anchors, and chromatic brass warning stabs.',
     orchestrationRules: [
-      'Open intros and stripped breakdowns with lush velvet strings (AURA: f_aura-pulse-velvet-strings, LYRA: f_lyra-pulse-velvet-strings), woody upright bass (GRAVIS: f_pulse-sultry-upright, LYRA: f_lyra-pulse-velvet-upright), or weeping muted trumpet (LYRA: f_lyra-pulse-noir-trumpet).',
-      'Hand off seamlessly from upright bass to dead-center mono rubber-band portamento sub (BAJO: f_pulse-rubber-rodeo-sub) and horn braams (VOLTA: f_volta-pulse-elohim-braam) on club drops while trading 4 bars straight stomp with 4 bars frantic footwork/breakbeat.',
-      'Use 1/2–2 beat micro-silence pockets ("little gaps where the air goes thin") and dry heckler rimshots/congas (SOMA: f_pulse-heckler-conga-slap) to multiply impact without over-limiting.',
+      'Open intros and stripped breakdowns with lush velvet strings (ARCO: f_arco-pulse-apex-lush-strings / f_arco-pulse-noir-quartet, AURA: f_aura-pulse-velvet-strings), woody upright bass (GRAVIS: f_pulse-sultry-upright, LYRA: f_lyra-pulse-velvet-upright), or weeping muted trumpet (LYRA: f_lyra-pulse-noir-trumpet).',
+      'Hand off seamlessly from upright bass to dead-center mono 808 portamento sub (BAJO: f_pulse-apex-808-slide / f_pulse-rubber-rodeo-sub) and flared-bell horn section stabs/braams (CORNU: f_cornu-pulse-apex-horn-stabs / f_cornu-pulse-rodeo-braam, VOLTA: f_volta-pulse-elohim-braam) on drops while trading 4 bars straight stomp with 4 bars frantic footwork/breakbeat.',
+      'Carve 1/2–2 beat dead-air micro-silence pockets ("Hold Still—Then Move") before drops and punctuate breath gaps with dry stereo-bouncing handclaps, laughing rimshots, booming floor-tom rolls (SOMA: f_pulse-apex-rodeo-tom, f_pulse-heckler-conga-slap), and urgent spiccato runs (ARCO: f_arco-pulse-apex-spiccato).',
     ],
     melosPresets: [
-      'f_pulse-rubber-rodeo-sub', 'f_pulse-ritual-brass-bass', 'f_pulse-sultry-upright',
+      'f_pulse-apex-808-slide', 'f_pulse-rubber-rodeo-sub', 'f_pulse-ritual-brass-bass', 'f_pulse-sultry-upright',
+      'f_cornu-pulse-apex-horn-stabs', 'f_cornu-pulse-rodeo-braam', 'f_cornu-pulse-horn-riser-swell',
+      'f_arco-pulse-apex-lush-strings', 'f_arco-pulse-apex-spiccato', 'f_arco-pulse-noir-quartet',
       'f_aura-pulse-velvet-strings', 'f_volta-pulse-elohim-braam', 'f_Pulse Phrygian Oud Arp',
-      'f_lyra-pulse-noir-trumpet', 'f_lyra-pulse-spiccato-chase', 'f_vela-pulse-temple-oud',
+      'f_lyra-pulse-noir-trumpet', 'f_lyra-pulse-apex-brass-fanfare', 'f_lyra-pulse-spiccato-chase',
+      'f_pulse-apex-rodeo-tom', 'f_pulse-heckler-conga-slap', 'f_vela-pulse-temple-oud',
     ],
   },
 ];

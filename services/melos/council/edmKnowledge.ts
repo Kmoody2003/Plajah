@@ -162,7 +162,8 @@ export type MixEngineerId =
   | 'festival-wide'
   | 'brixton-pressure'
   | 'paris-filter'
-  | 'crystal-hi-fi';
+  | 'crystal-hi-fi'
+  | 'apex-cinema-club';
 
 export interface MixEngineerProfile {
   id: MixEngineerId;
@@ -394,6 +395,38 @@ export const MIX_ENGINEER_PROFILES: readonly MixEngineerProfile[] = [
     reverbDampHz: 5200,
     delayLevel: 0.34,
     affinityGenres: ['tokyo-deep', 'organic-house', 'afro-house', 'liquid-dnb', 'amapiano', 'melodic-techno', 'future-bass', 'trance'],
+  },
+  {
+    id: 'apex-cinema-club',
+    name: 'Dante Reyes',
+    moniker: 'Apex 3-Plane Cinema-Club',
+    creditLabel: 'Mix: Dante Reyes (Apex 3-Plane)',
+    specialty: '28-track Apex bar: dead-dry front percussion/claps/toms, tight 52 Hz kick-to-sub punch, -2.6 dB 340 Hz mud clearance, flared-bell 2.8 kHz brass bite & wide 220 Hz+ cinema strings.',
+    pressingEraId: 'now',
+    pressingEngineerId: 'nova',
+    airwindowsDrive: 'Mojo',
+    airwindowsAmt: 0.28,
+    subPunchHz: 52,
+    subPunchDb: 2.3,
+    mudCarveHz: 340,
+    mudCarveDb: -2.6,
+    presenceHz: 2800,
+    presenceDb: 1.0,
+    silkAirHz: 12000,
+    silkAirDb: 0.7,
+    topCapHz: 16800,
+    stereoWidthPct: 126,
+    monoBelowHz: 130,
+    glueThresholdDb: -15.0,
+    glueRatio: 2.4,
+    glueAttackMs: 18,
+    drumTransientAtk: 0.36,
+    drumDrive: 0.10,
+    sidechainScale: 1.08,
+    reverbLevel: 0.38,
+    reverbDampHz: 4800,
+    delayLevel: 0.28,
+    affinityGenres: ['footwork-ghettotech', 'apex-ritual', 'booty-bass', 'trap-festival', 'deep-house', 'afro-house', 'funk-disco', 'neo-soul', 'future-bass', 'melodic-techno', 'boom-bap', 'trap-soul'],
   },
 ];
 
@@ -1172,16 +1205,16 @@ export const EDM_PRESET_VAULT: Record<string, GenrePresetVault> = {
       'Contrast dark trunk 808 weight with breathy AULOS trap flutes (C5–A6) and biting Warehouse Rave / CORNU brass stabs.',
     ],
     bass: [
+      { engine: 'bajo', preset: 'pulse-apex-808-slide', credit: 'BAJO (Pulse Apex 808 Slide Sub)' },
       { engine: 'bajo', preset: 'spinz-808-punch-master', credit: 'BAJO (Spinz 808 Punch Master)' },
       { engine: 'klasma', preset: 'sub-808-punch', credit: 'KLASMA (Detroit Trunk 808)' },
       { engine: 'bajo', preset: 'uk-drill-octave-slide', credit: 'BAJO (Octave-Slide Deep 808)' },
-      { engine: 'bajo', preset: 'rage-hypertrap-distort-808', credit: 'BAJO (Rage Blown 808)' },
     ],
     harmony: [
+      { engine: 'cornu', preset: 'cornu-pulse-apex-horn-stabs', credit: 'CORNU (Pulse Apex Brass Stabs)' },
       { engine: 'onda', preset: 'Warehouse Rave Chord Stab', credit: 'ONDA (Miami Rave Stabs)' },
       { engine: 'klasma', preset: 'stab-rave-hoover', credit: 'KLASMA (Detroit Rave Hoover)' },
       { engine: 'cornu', preset: 'cornu-trap-brass-hits', credit: 'CORNU (Trunk Brass Staccato)' },
-      { engine: 'volta', preset: 'volta-rage-hypertrap-lead', credit: 'VOLTA (Hyper-Trap Razor Stabs)' },
     ],
     lead: [
       { engine: 'aulos', preset: 'aulos-trap-breath-flute', credit: 'AULOS (Breath Attack Trap Flute)' },
@@ -1361,15 +1394,15 @@ export const EDM_PRESET_VAULT: Record<string, GenrePresetVault> = {
       'Pair real CORNU Trap Brass & Trailer Braams with AULOS breath flute and dead-silent 2-beat drop fakeouts.',
     ],
     bass: [
+      { engine: 'bajo', preset: 'pulse-apex-808-slide', credit: 'BAJO (Pulse Apex 808 Slide Sub)' },
       { engine: 'bajo', preset: 'spinz-808-punch-master', credit: 'BAJO (Spinz Festival 808)' },
       { engine: 'klasma', preset: 'sub-808-distorted', credit: 'KLASMA (Distorted Festival 808)' },
-      { engine: 'bajo', preset: 'rage-hypertrap-distort-808', credit: 'BAJO (Distorted Stadium 808)' },
       { engine: 'bajo', preset: 'uk-drill-octave-slide', credit: 'BAJO (Octave-Slide Trap 808)' },
     ],
     harmony: [
+      { engine: 'cornu', preset: 'cornu-pulse-apex-horn-stabs', credit: 'CORNU (Pulse Apex Brass Stabs)' },
+      { engine: 'cornu', preset: 'cornu-pulse-rodeo-braam', credit: 'CORNU (Pulse Apex Subterranean Braam)' },
       { engine: 'cornu', preset: 'cornu-trap-brass-hits', credit: 'CORNU (Atlanta Trap Brass Hits)' },
-      { engine: 'cornu', preset: 'cornu-trailer-low-braam', credit: 'CORNU (Stadium Low Brass Wall)' },
-      { engine: 'onda', preset: 'Synthwave Juno Neon Brass', credit: 'ONDA (Stadium Trap Brass)' },
       { engine: 'volta', preset: 'volta-gate-trailer-brass-pulse', credit: 'VOLTA (Trailer Brass Pulse)' },
     ],
     lead: [
@@ -1499,7 +1532,7 @@ export function edmCouncilGrounding(genreHint?: string): string {
   } else {
     parts.push(
       'Plajah Full 16-Engine Pro & Discovered by Pulse Preset Highlights: ' +
-        'BAJO (tearout-ruin-growl, yeti-growl, riddim-vowel-chop, spinz-808-punch-master, melodic-techno-warehouse, trance-rolling-saw, hardstyle-reverse-bass, psytrance-142-machinegun, liquid-dnb-butter-sub, amapiano-log-drum-bass, pulse-rubber-rodeo-sub, pulse-ritual-brass-bass, pulse-apex-tribal-punch), ' +
+        'BAJO (tearout-ruin-growl, yeti-growl, riddim-vowel-chop, spinz-808-punch-master, melodic-techno-warehouse, trance-rolling-saw, hardstyle-reverse-bass, psytrance-142-machinegun, liquid-dnb-butter-sub, amapiano-log-drum-bass, pulse-rubber-rodeo-sub, pulse-apex-808-slide, pulse-ritual-brass-bass, pulse-apex-tribal-punch), ' +
         'ONDA (Uplifting Trance Anthem Saw, Classic Trance Gate Supersaw, Afterlife Melodic Techno Lead, Hardstyle Euphoric Screamer, Psytrance FM Squelch Acid, Warehouse Rave Chord Stab, Future Bass Lush Swell Stack, Future Bass Sidechain Chopper, Pulse Phrygian Oud Arp, Pulse Rodeo Warning Stabs, Pulse Velvet Noir Strings), ' +
         'AURA (aura-edm-deep-house-stabs, aura-edm-melodic-techno-brass, aura-gate-ibiza-trance, aura-arp-acid-303-seq, aura-hh-rage-sync-lead, aura-pulse-velvet-strings, aura-pulse-scarred-brass), ' +
         'VOLTA (volta-uplifting-trance-supersaw, volta-prog-house-pluck, volta-hardstyle-screech, volta-gate-ibiza-trance, volta-gate-future-bass-chop, volta-pulse-elohim-braam, volta-pulse-racer-womp), ' +
@@ -1509,8 +1542,10 @@ export function edmCouncilGrounding(genreHint?: string): string {
         'GRAVIS (pulse-sultry-upright, neosoul-neck-pocket, funk-thumb-seventies, fusion-fretless-singing), ' +
         'FULGUR (funk-scratch, funk-neosoul-neck, clean-glass-single, jazz-archtop, lead-singing-neck), ' +
         'TONOS (tonos-aleppo-walnut-oud, tonos-miraj-1948-sitar, tonos-mande-griot-kora, tonos-fukuyama-kiri-koto, tonos-suzhou-heritage-guzheng, tonos-erhu-singing, tonos-srinagar-walnut-santoor), ' +
-        'ARCO (arco-full-strings, arco-spiccato-strings, arco-rnb-90s-silk-violins, arco-solo-cello-expressive, arco-trailer-marcato), ' +
-        'CORNU (cornu-trailer-low-braam, cornu-epic-horn-ensemble, cornu-big-band-stabs, cornu-miles-harmon-trumpet, cornu-flugelhorn-ballad, cornu-trap-brass-hits), ' +
+        'ARCO (arco-pulse-apex-lush-strings, arco-pulse-apex-spiccato, arco-pulse-noir-quartet, arco-full-strings, arco-spiccato-strings, arco-rnb-90s-silk-violins, arco-solo-cello-expressive, arco-trailer-marcato), ' +
+        'CORNU (cornu-pulse-apex-horn-stabs, cornu-pulse-rodeo-braam, cornu-pulse-horn-riser-swell, cornu-trailer-low-braam, cornu-epic-horn-ensemble, cornu-big-band-stabs, cornu-miles-harmon-trumpet, cornu-flugelhorn-ballad, cornu-trap-brass-hits), ' +
+        'LYRA (lyra-pulse-velvet-upright, lyra-pulse-noir-trumpet, lyra-pulse-apex-brass-fanfare, lyra-pulse-spiccato-chase, lyra-pulse-velvet-strings, lyra-mark-vi-jazz-tenor, lyra-1715-cremona-titian), ' +
+        'SOMA (pulse-heckler-conga-slap, pulse-ritual-taiko-boom, pulse-apex-rodeo-tom, conga-habana-open, timpani-29-dresden), ' +
         'AULOS (aulos-tenor-sax-noir, aulos-alto-sax-soul, aulos-bari-sax-funk, aulos-bigband-sax-section, aulos-trap-breath-flute, aulos-alto-flute-cinema), ' +
         'MODULAR (edm-supersaw-anthem, edm-detroit-chord, psy-kaleido-pad, soul-velvet-pad, scape-aurora), ' +
         'SOMA (pulse-heckler-conga-slap, pulse-ritual-taiko-boom), ' +

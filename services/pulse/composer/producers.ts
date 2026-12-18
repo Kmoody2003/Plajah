@@ -309,6 +309,31 @@ export const PRODUCERS: readonly ProducerPersona[] = [
       S('outro', 8, 0.46, 0.18),
     ],
   },
+  {
+    id: 'apex-block-party', name: 'Maren Sterling',
+    approach: 'Apex cinema-club anthem: 8-bar hook-tease cold-open, tight sparse verse, lush string pre-chorus lift, brass-and-sub chorus drop, abrupt dry tom/noir breakdown, and full-force combined finale.',
+    forms: ['club', 'anthem', 'halftime'], roles: ['peak', 'lifter', 'turn', 'opener'], fills: ['tom', 'heckler', 'kickDrop'],
+    skeleton: ({ song }) => song ? [
+      S('intro', 8, 0.34, 0.56),
+      S('groove', 8, 0.54, 0.66, { treat: 'stripped' }),
+      S('build', 4, 0.70, 0.94),
+      S('drop', 16, 0.96, 1),
+      S('groove', 8, 0.56, 0.68, { optional: true }),
+      S('breakdown', 16, 0.22, 0.46, { mid: true, treat: 'drum-break' }),
+      S('build', 4, 0.68, 0.98),
+      S('drop', 16, 1, 1, { treat: 'switch', label: 'final chorus' }),
+      S('outro', 8, 0.44, 0.16),
+    ] : [
+      S('intro', 8, 0.34, 0.58),
+      S('groove', 8, 0.54, 0.68, { treat: 'stripped' }),
+      S('build', 4, 0.68, 0.96),
+      S('drop', 16, 0.96, 1),
+      S('breakdown', 16, 0.22, 0.46, { mid: true, treat: 'drum-break' }),
+      S('build', 4, 0.68, 1),
+      S('drop', 16, 1, 1, { treat: 'switch' }),
+      S('outro', 8, 0.44, 0.16),
+    ],
+  },
 ];
 
 const BY_ID = new Map(PRODUCERS.map((p) => [p.id, p]));

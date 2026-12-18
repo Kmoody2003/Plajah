@@ -181,12 +181,18 @@ export const MOMENT_VOICES: MomentVoice[] = [
   v('choir', 2, 'aura', 'aura-cine-noir-choir', 'AURA (Noir Choir)', [48, 77], 'club'),
 
   // ── brass & string sections ───────────────────────────────────────────────────────────────────
+  v('brass', 1, 'cornu', 'cornu-pulse-apex-horn-stabs', 'CORNU (Pulse Apex Brass Section Stabs)', [48, 81]),
+  v('brass', 1, 'cornu', 'cornu-pulse-rodeo-braam', 'CORNU (Pulse Apex Subterranean Braam)', [36, 65]),
+  v('brass', 1, 'cornu', 'cornu-pulse-horn-riser-swell', 'CORNU (Pulse Apex Cinema Horn Fanfare)', [43, 76]),
   v('brass', 1, 'cornu', 'cornu-epic-horn-ensemble', 'CORNU (Epic 8-Horn Choir)', [43, 76]),
   v('brass', 1, 'cornu', 'cornu-big-band-stabs', 'CORNU (Big Band Brass Stabs)', [48, 79]),
   v('brass', 1, 'cornu', 'cornu-trailer-low-braam', 'CORNU (Trailer Low Brass)', [36, 65]),
+  v('brass', 1, 'arco', 'arco-pulse-apex-lush-strings', 'ARCO (Pulse Apex Lush Cinema Strings)', [48, 86]),
+  v('brass', 1, 'arco', 'arco-pulse-noir-quartet', 'ARCO (Pulse Apex Noir Chamber Quartet)', [48, 84]),
   v('brass', 1, 'arco', 'arco-full-strings', 'ARCO (Full String Orchestra)', [43, 84]),
   v('brass', 1, 'arco', 'arco-rnb-90s-silk-violins', 'ARCO (90s Silk Violins)', [52, 86]),
   v('brass', 1, 'aulos', 'aulos-bigband-sax-section', 'AULOS (Big Band Sax Section)', [46, 79]),
+  v('brass', 1, 'lyra', 'lyra-pulse-apex-brass-fanfare', 'LYRA (Pulse Apex Brass Fanfare)', [55, 84]),
   v('brass', 1, 'lyra', 'lyra-heroic-cuivre-horns', 'LYRA (Heroic Horns)', [43, 74]),
   v('brass', 1, 'lyra', 'lyra-trombone-chorale', 'LYRA (Trombone Chorale)', [40, 70]),
   v('brass', 1, 'lyra', 'lyra-cinematic-quartet-swell', 'LYRA (Cinematic Quartet)', [43, 81]),

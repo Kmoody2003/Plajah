@@ -36,6 +36,8 @@ export interface ArcInput {
   chordAt?: (bar: number) => Chord;
   keyPc: number;
   dialect: Dialect;
+  /** Optional style id to enforce genre purity on aggressive DJ moves (e.g. no stutter chops on deep-house). */
+  styleId?: string;
 }
 
 export interface ArcReport { bassBuild: number; arpBars: number; gateBars: number; answers: number; djMoves: string[] }
@@ -149,13 +151,14 @@ export function applyArcs(inp: ArcInput): ArcReport {
 
   // ── 5. A few DJ moves, on arc points only ──
   if (id.djMoves > 0) {
+    const allowStutter = /dubstep|riddim|glitchcore|stutter-house|trap-festival|jersey-club|footwork|booty-bass|hardstyle|neurofunk|jungle|apex-ritual/.test(inp.styleId ?? '');
     const taken = (beat: number) => fx.some((e) => Math.abs(e.beat - beat) < 16 && (e.kind === 'flangerSweep' || e.kind === 'stutterFade' || e.kind === 'tapeStop'));
     const spots: Array<{ beat: number; kind: PulseFxEvent['kind']; len: number; intensity: number; why: string }> = [];
     for (const d of drops) {
-      // The end of each 16-bar line inside a long drop: a flanger or a stutter into the next 16.
+      // The end of each 16-bar line inside a long drop: a flanger/delay throw on pure house, or stutter on bass/chop genres.
       for (let k = 16; k < d.bars; k += 16) {
         const beat = (d.startBar + k) * 4;
-        spots.push(r() < 0.55
+        spots.push(!allowStutter || r() < 0.55
           ? { beat: beat - 8, kind: 'flangerSweep', len: 8, intensity: 0.5, why: 'flanger into bar 17 of the drop' }
           : { beat: beat - 2, kind: 'stutterFade', len: 2, intensity: 0.7, why: 'stutter into bar 17 of the drop' });
       }

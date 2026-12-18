@@ -121,4 +121,13 @@ export const PRESET_NOTES: Record<string, string> = {
   'Pulse Phrygian Oud Arp': 'Discovered by Pulse from high-speed ritual studies: tight zero-noise plucked 16ths build racing tension via filter cutoff sweep rather than white-noise hiss.',
   'Pulse Rodeo Warning Stabs': 'Discovered by Pulse: sharp 2–4.5 kHz brass-synth stabs timed to slice across micro-silence pockets and stereo-bouncing handclaps.',
   'Pulse Velvet Noir Strings': 'Discovered by Pulse: seductive slow-bloom cinema strings voiced warmly in the upper-mid lane so upright bass and mono club sub stay crystal-clear.',
+  'Pulse Apex Brass Section Stabs': 'Discovered by Pulse from the 28-track Apex study: 8-player flared-bell big-band punches with fast tongue attack built to answer breath gaps and slice through micro-silence stops.',
+  'Pulse Apex Subterranean Braam': 'Discovered by Pulse: physical bass trombone and tuba wall roaring with non-linear wave steepening in the wide rear cinema plane behind dry front percussion.',
+  'Pulse Apex Cinema Horn Fanfare': 'Discovered by Pulse: 8-player French horn swell calibrated for heroic pre-drop builds and block-party anthem rises.',
+  'Pulse Apex Lush Cinema Strings': 'Discovered by Pulse: sweeping 16-player silky string orchestra tuned to float cleanly above 220 Hz so mono 808 sub and woody upright bass never cloud.',
+  'Pulse Apex Spiccato Chase': 'Discovered by Pulse: razor-tight 12-player bouncing 16th-note spiccato strings with rosin bite for high-speed racing builds and urgent pivots.',
+  'Pulse Apex Noir Chamber Quartet': 'Discovered by Pulse: close-miked 4-player scoring string quartet for breathtaking stripped-back noir breakdowns and unforgettable acoustic outros.',
+  'Pulse Apex 808 Portamento Sub': 'Discovered by Pulse: dead-center mono sine 808 with quick rubbery portamento slides and subtle 2nd-harmonic tube warmth (95–260 Hz) so it translates on earbuds and club rigs alike.',
+  'Pulse Apex Booming Rodeo Tom': 'Discovered by Pulse: tight 18-inch rawhide physical floor tom tuned ultra-dry on the front plane to carry stripped breakdowns and bar-4 collision rolls.',
+  'Pulse Apex Brass Fanfare': 'Discovered by Pulse: physical lip-valve solo/lead brass horn with crisp bright bell projection for racing themes and salsa/club horn hooks.',
 };

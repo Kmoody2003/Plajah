@@ -1211,6 +1211,7 @@ export async function renderPulsePhrase(
         /flute|piccolo|traverso|whistle|clarinet|oboe|english-horn|cor-anglais|bassoon/.test(lowerTag);
       const isWorldPluckSeat = recipe.engine === 'tonos' && !isBowedSeat;
       const isPianoOrEpSeat = recipe.engine === 'clavis' || recipe.engine === 'elektra';
+      const isUprightSeat = (recipe.engine === 'gravis' || recipe.engine === 'lyra') && /upright/.test(lowerTag);
 
       if (isSaxSeat) {
         const saxBody = off.createBiquadFilter();
@@ -1222,26 +1223,37 @@ export async function renderPulsePhrase(
         chain.connect(saxBody).connect(saxReedSmooth).connect(saxAir);
         chain = saxAir;
       } else if (isBrassSeat) {
-        // Golden bell warmth + real brass projection ring (cures muffled `[P2/A0]` raw CORNU output!)
+        // Apex-calibrated flared-bell brass contour: golden chest warmth + blazing 2.75 kHz brass projection + bell air!
+        const isSectionPunch = /stabs|braam|big-band|trap|epic|full-brass|fanfare|riser/.test(lowerTag);
         const brBody = off.createBiquadFilter();
-        brBody.type = 'peaking'; brBody.frequency.value = 440; brBody.Q.value = 0.85; brBody.gain.value = 1.2;
+        brBody.type = 'peaking'; brBody.frequency.value = 420; brBody.Q.value = 0.85; brBody.gain.value = isSectionPunch ? 1.6 : 1.2;
         const brRing = off.createBiquadFilter();
-        brRing.type = 'peaking'; brRing.frequency.value = 2650; brRing.Q.value = 0.85; brRing.gain.value = 2.6;
+        brRing.type = 'peaking'; brRing.frequency.value = isSectionPunch ? 2800 : 2650; brRing.Q.value = 0.85; brRing.gain.value = isSectionPunch ? 3.2 : 2.6;
         const brAir = off.createBiquadFilter();
-        brAir.type = 'highshelf'; brAir.frequency.value = 7400; brAir.gain.value = 1.6;
+        brAir.type = 'highshelf'; brAir.frequency.value = 7600; brAir.gain.value = isSectionPunch ? 2.0 : 1.6;
         chain.connect(brBody).connect(brRing).connect(brAir);
         chain = brAir;
       } else if (isBowedSeat) {
-        // Cremonese spruce chest + singing 2.5 kHz Bridge-Hill sheen + fine bow-hair rosin air!
+        // Apex-calibrated Cremonese spruce chest + singing 2.5 kHz Bridge-Hill silk + studio condenser rosin air!
         const isCello = /cello|contrabass/.test(lowerTag);
         const stBody = off.createBiquadFilter();
-        stBody.type = 'peaking'; stBody.frequency.value = isCello ? 240 : 420; stBody.Q.value = 0.85; stBody.gain.value = 1.5;
+        stBody.type = 'peaking'; stBody.frequency.value = isCello ? 240 : 420; stBody.Q.value = 0.85; stBody.gain.value = 1.6;
         const stBridge = off.createBiquadFilter();
-        stBridge.type = 'peaking'; stBridge.frequency.value = isCello ? 1900 : 2600; stBridge.Q.value = 0.9; stBridge.gain.value = recipe.engine === 'arco' ? 2.4 : 1.1;
+        stBridge.type = 'peaking'; stBridge.frequency.value = isCello ? 1900 : 2550; stBridge.Q.value = 0.9; stBridge.gain.value = recipe.engine === 'arco' ? 2.6 : 1.4;
         const stRosin = off.createBiquadFilter();
-        stRosin.type = 'highshelf'; stRosin.frequency.value = 7800; stRosin.gain.value = 1.8;
+        stRosin.type = 'highshelf'; stRosin.frequency.value = 8000; stRosin.gain.value = 2.0;
         chain.connect(stBody).connect(stBridge).connect(stRosin);
         chain = stRosin;
+      } else if (isUprightSeat) {
+        // Woody acoustic upright double bass: warm spruce body (220 Hz) + clean finger-pluck knock (1.8 kHz) - boxiness!
+        const upChest = off.createBiquadFilter();
+        upChest.type = 'peaking'; upChest.frequency.value = 220; upChest.Q.value = 0.85; upChest.gain.value = 2.2;
+        const upBox = off.createBiquadFilter();
+        upBox.type = 'peaking'; upBox.frequency.value = 480; upBox.Q.value = 1.2; upBox.gain.value = -1.8;
+        const upPluck = off.createBiquadFilter();
+        upPluck.type = 'peaking'; upPluck.frequency.value = 1850; upPluck.Q.value = 0.95; upPluck.gain.value = 2.0;
+        chain.connect(upChest).connect(upBox).connect(upPluck);
+        chain = upPluck;
       } else if (isWoodwindSeat) {
         const wwBody = off.createBiquadFilter();
         wwBody.type = 'peaking'; wwBody.frequency.value = 520; wwBody.Q.value = 0.9; wwBody.gain.value = 1.2;
@@ -1655,6 +1667,7 @@ export async function renderPulsePhrase(
 
   let percToggle = 0;
   let hatToggle = 0;
+  let clapToggle = 0;
   for (let i = 0; i < phraseHits.length; i++) {
     const h = phraseHits[i];
     const voice = track.kit[h.drum];
@@ -1663,10 +1676,11 @@ export async function renderPulsePhrase(
     const g = off.createGain();
     g.gain.value = h.vel * voice.level * drumBoostFor(h.drum) * mekaGain[i];
     const p = off.createStereoPanner();
-    // Dynamic 3D Stereo Kit Movement:
+    // Dynamic 3D Stereo Kit Movement (Apex 3-Plane Front-Dry Choreography):
     //   • Kick & Sub-Kick stay dead-center mono (0.0) for maximum club punch!
     //   • 32nd-note / triplet pitched hat rolls sweep dynamically L -> R across the stereo field!
-    //   • Toms pan across the drum kit by pitch (-0.52 high tom -> +0.52 floor tom)!
+    //   • Toms pan across the drum kit by pitch (-0.56 high tom -> +0.56 floor tom)!
+    //   • Offbeat/fill handclaps bounce L <-> R while main beats 2 & 4 stay centered and punchy!
     //   • Shakers, perc & rims alternate L/R stereo sparkle!
     let panVal = voice.pan;
     if (h.drum === 'hatC') {
@@ -1678,9 +1692,16 @@ export async function renderPulsePhrase(
       }
     } else if (h.drum === 'tom') {
       panVal = Math.max(-0.56, Math.min(0.56, -(h.semis ?? 0) * 0.08));
+    } else if (h.drum === 'clap' && h.pan === undefined) {
+      const inBarBeat = ((h.beat % 4) + 4) % 4;
+      const isBackbeat = Math.abs(inBarBeat - 1) < 0.14 || Math.abs(inBarBeat - 3) < 0.14;
+      if (!isBackbeat) {
+        clapToggle++;
+        panVal = (clapToggle % 2 === 0 ? 1 : -1) * 0.44;
+      }
     } else if (h.drum === 'shaker' || h.drum === 'perc' || h.drum === 'rim') {
       percToggle++;
-      panVal = (percToggle % 2 === 0 ? 1 : -1) * (h.drum === 'shaker' ? 0.44 : 0.36);
+      panVal = (percToggle % 2 === 0 ? 1 : -1) * (h.drum === 'shaker' ? 0.44 : 0.38);
     }
     // Played rolls and fills carry their own stroke pan (left/right hands, grooveEngine.stroke).
     if (h.pan !== undefined) panVal += h.pan;

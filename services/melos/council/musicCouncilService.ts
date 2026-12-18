@@ -53,10 +53,31 @@ export function localAdvice(brief: MusicBrief, m: MeasuredMix = {}): MusicDelibe
   if (typeof m.corr === 'number' && m.corr < 0) mixMoves.push({ personaId: 'MIX', text: `Correlation is negative (${m.corr.toFixed(2)}) — phase issues; check mono, keep the low end centered.`, where: 'M/S · low mono' });
   if (mixMoves.length) proposals.push({ personaId: 'MIX', headline: 'Balance & clarity', moves: mixMoves.slice(0, 5) });
 
-  // ── The other three: lens-based prompts (they read the song, not the meter) ──
-  for (const id of ['PRODUCER', 'MUSICIAN', 'COMPOSER'] as MusicPersonaId[]) {
+  // ── The other three: Apex-bar lens-based production, orchestration & composition guidance ──
+  const apexStapleMove: Record<'PRODUCER' | 'MUSICIAN' | 'COMPOSER', CouncilMove> = {
+    PRODUCER: {
+      personaId: 'PRODUCER',
+      text: 'Hold the Apex production bar: hook within 8 bars, trade 4 bars grounded stomp with 4 bars escalated broken fills, carve 1/2–2 beat dead-air silence pockets before drops, and strip the breakdown abruptly before the combined finale.',
+      where: 'arrangement · pre-drop & breakdown',
+    },
+    MUSICIAN: {
+      personaId: 'MUSICIAN',
+      text: 'Pair dead-dry front percussion & woody upright bass (SOMA pulse-apex-rodeo-tom, GRAVIS pulse-sultry-upright) against wide 220 Hz+ lush strings (ARCO arco-pulse-apex-lush-strings) and tight flared-bell brass stabs (CORNU cornu-pulse-apex-horn-stabs).',
+      where: '3-plane orchestration · preset cast',
+    },
+    COMPOSER: {
+      personaId: 'COMPOSER',
+      text: 'Lock a stubbornly clear 1–4 note sub anchor (BAJO pulse-apex-808-slide) so brass fanfare calls, spiccato chases (ARCO arco-pulse-apex-spiccato) and stereo-bouncing percussion can escalate freely into a signature chamber or drum-circle outro.',
+      where: 'counterpoint · form arc',
+    },
+  };
+  for (const id of ['PRODUCER', 'MUSICIAN', 'COMPOSER'] as const) {
     const p = MUSIC_PERSONAS[id];
-    proposals.push({ personaId: id, headline: p.lens.split('—')[0].trim(), moves: p.questions.slice(0, 2).map((q) => ({ text: q })) });
+    proposals.push({
+      personaId: id,
+      headline: p.lens.split('—')[0].trim(),
+      moves: [apexStapleMove[id], ...p.questions.slice(0, 2).map((q) => ({ personaId: id, text: q }))],
+    });
   }
 
   // ── Tensions (the classic disagreements) ──

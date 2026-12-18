@@ -885,7 +885,7 @@ export function composePulseTrack(
     applyDrumIdentity({ identity, sections, hits, kicks, swing, swing8, seed: plan.seed, fourFloor: fam.fourFloor, skipPerc: influences.length > 0 });
     const comp = applyCompStyles({ identity, sections, notes, swing, swing8, rollBeats: bandGroove.chordRollBeats, keysInDrops: !fam.broken });
     const bed = applyBreakdownBeds({ identity, sections, notes, hits, automation, chordAt, keyPc: plan.keyPc, minor, swing, seed: plan.seed, band: fam.mix === 'band', dialect });
-    const arcs = applyArcs({ identity, sections, notes, fx, seed: plan.seed, club: fam.mix === 'club', chordAt: (b) => toJazzChord(chordAt(b)), keyPc: plan.keyPc, dialect });
+    const arcs = applyArcs({ identity, sections, notes, fx, seed: plan.seed, club: fam.mix === 'club', chordAt: (b) => toJazzChord(chordAt(b)), keyPc: plan.keyPc, dialect, styleId: style.id });
     identityReport = { ...identity, arcs, bed: bed?.bed ?? null, compBars: comp.changedBars, cast };
     for (const line of identity.summary) council.changes.push({ what: line, by: [] });
     for (const line of cast?.lines ?? []) council.changes.push({ what: line, by: [] });

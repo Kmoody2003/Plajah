@@ -112,6 +112,7 @@ export const SOMA_PRESET_DRUM: Record<string, DrumId> = {
   'darbuka-club-trap-doum': 'darbuka', 'tabla-lofi-chill-bayan': 'tabla',
   'frame-horror-bowed-tension': 'frame-drum', 'bendir-ambient-shimmer-pulse': 'bendir',
   'pulse-heckler-conga-slap': 'conga', 'pulse-ritual-taiko-boom': 'nagado-daiko',
+  'pulse-apex-rodeo-tom': 'concert-tom',
 };
 
 const ENTRIES: Omit<DrumKnowledge, 'photo'>[] = [

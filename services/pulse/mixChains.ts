@@ -79,7 +79,7 @@ interface BassVoice { growl: SatType; growlDrive: number; growlWet: number; body
 export function bassVoiceFor(styleId: PulseStyleId | string): BassVoice {
   const s = String(styleId);
   if (/dubstep|riddim|brostep/.test(s)) return { growl: 'fold', growlDrive: 0.55, growlWet: 0.55, bodyWet: 0.18, split: 900 };
-  if (/footwork|ghettotech/.test(s)) return { growl: 'diode', growlDrive: 0.48, growlWet: 0.46, bodyWet: 0.24, split: 950 };
+  if (/footwork|ghettotech|apex-ritual|rodeo/.test(s)) return { growl: 'diode', growlDrive: 0.46, growlWet: 0.44, bodyWet: 0.26, split: 920 };
   if (/neuro|dnb|drum|jungle|liquid/.test(s)) return { growl: /liquid/.test(s) ? 'tape' : 'diode', growlDrive: /liquid/.test(s) ? 0.25 : 0.5, growlWet: /liquid/.test(s) ? 0.25 : 0.45, bodyWet: 0.16, split: 1000 };
   if (/techno|acid|industrial|hard/.test(s)) return { growl: /acid/.test(s) ? 'diode' : 'tube', growlDrive: 0.42, growlWet: 0.4, bodyWet: 0.2, split: 1200 };
   if (/trance|psy|progressive|melodic/.test(s)) return { growl: 'tube', growlDrive: 0.3, growlWet: 0.3, bodyWet: 0.14, split: 1400 };

@@ -304,6 +304,56 @@ export const ARCO_PRESETS: OrchestraPreset[] = [
       [AR.DYNAMICS]: 0.62, [AR.BOW_POS]: 0.44, [AR.VIB_DEPTH]: 0.52, [AR.MUTE]: 0.22, [RV.MIX]: 0.28,
     },
   },
+  // ── Discovered by Pulse (Apex Elohim & Noir Rodeo 28-Track Physical String Suite) ─────────
+  {
+    id: 'arco-pulse-apex-lush-strings',
+    family: 'arco',
+    name: 'Pulse Apex Lush Cinema Strings',
+    instrument: 0,
+    ensemble: 4,
+    section: 9,
+    artic: 0,
+    description: 'Discovered by Pulse — sweeping 16-player silky cinema string orchestra calibrated to soar cleanly above club sub and upright bass.',
+    defaultNote: 64,
+    params: {
+      [AR.INSTRUMENT]: 0, [AR.ENSEMBLE]: 4, [AR.SECTION]: 9, [AR.ARTIC]: 0, [AR.MOD_DYN]: 0,
+      [AR.DYNAMICS]: 0.88, [AR.BOW_POS]: 0.42, [AR.BOW_FORCE]: 0.66, [AR.BOW_SPEED]: 0.68,
+      [AR.ROSIN]: 0.52, [AR.BODY]: 0.86, [AR.DEEP]: 0.80, [AR.VIB_DEPTH]: 0.64, [AR.VIB_SPREAD]: 0.72,
+      [AR.PORTAMENTO]: 0.42, [AR.LEGATO]: 0.88, [AR.BASS_OCTAVE]: 0.42, [AR.WIDTH]: 0.92, [RV.MIX]: 0.36,
+    },
+  },
+  {
+    id: 'arco-pulse-apex-spiccato',
+    family: 'arco',
+    name: 'Pulse Apex Spiccato Chase',
+    instrument: 0,
+    ensemble: 4,
+    section: 7,
+    artic: 2,
+    description: 'Discovered by Pulse — razor-tight 12-player bouncing spiccato string ostinato for high-speed racing builds and urgent cinema pivots.',
+    defaultNote: 64,
+    params: {
+      [AR.INSTRUMENT]: 0, [AR.ENSEMBLE]: 4, [AR.SECTION]: 7, [AR.ARTIC]: 2, [AR.MOD_DYN]: 0,
+      [AR.DYNAMICS]: 0.92, [AR.BOW_POS]: 0.34, [AR.BOW_FORCE]: 0.78, [AR.BOW_SPEED]: 0.76,
+      [AR.ROSIN]: 0.68, [AR.BODY]: 0.80, [AR.TIGHTNESS]: 0.14, [AR.VIB_DEPTH]: 0.18, [AR.WIDTH]: 0.84, [RV.MIX]: 0.22,
+    },
+  },
+  {
+    id: 'arco-pulse-noir-quartet',
+    family: 'arco',
+    name: 'Pulse Apex Noir Chamber Quartet',
+    instrument: 0,
+    ensemble: 1,
+    section: 2,
+    artic: 0,
+    description: 'Discovered by Pulse — intimate expressive scoring string quartet for velvet noir breakdowns and breathtaking cinematic outros.',
+    defaultNote: 64,
+    params: {
+      [AR.INSTRUMENT]: 0, [AR.ENSEMBLE]: 1, [AR.SECTION]: 2, [AR.ARTIC]: 0, [AR.MOD_DYN]: 0,
+      [AR.DYNAMICS]: 0.82, [AR.BOW_POS]: 0.40, [AR.BOW_FORCE]: 0.58, [AR.BOW_SPEED]: 0.60,
+      [AR.ROSIN]: 0.54, [AR.BODY]: 0.88, [AR.VIB_DEPTH]: 0.56, [AR.PORTAMENTO]: 0.36, [AR.LEGATO]: 0.84, [AR.WIDTH]: 0.76, [RV.MIX]: 0.30,
+    },
+  },
 ];
 
 export const CORNU_PRESETS: OrchestraPreset[] = [
@@ -433,8 +483,8 @@ export const CORNU_PRESETS: OrchestraPreset[] = [
     description: 'Punchy accented swing & funk big-band brass section for jazz, hip-hop, and soul horn hits.',
     defaultNote: 62,
     params: {
-      [CN.INSTRUMENT]: 0, [CN.ENSEMBLE]: 5, [CN.SECTION]: 4, [CN.ARTIC]: 3, [CN.MUTE]: 0,
-      [CN.DYNAMICS]: 0.86, [CN.TONGUE]: 0.78, [CN.BRASSINESS]: 0.76, [CN.TIGHTNESS]: 0.22, [CN.WIDTH]: 0.84, [RV.MIX]: 0.22,
+      [CN.INSTRUMENT]: 0, [CN.ENSEMBLE]: 5, [CN.SECTION]: 4, [CN.ARTIC]: 3, [CN.MUTE]: 0, [CN.MOD_DYN]: 0,
+      [CN.DYNAMICS]: 0.90, [CN.TONGUE]: 0.84, [CN.BRASSINESS]: 0.80, [CN.BELL]: 0.82, [CN.TIGHTNESS]: 0.18, [CN.WIDTH]: 0.84, [RV.MIX]: 0.22,
     },
   },
   {
@@ -493,8 +543,8 @@ export const CORNU_PRESETS: OrchestraPreset[] = [
     description: 'Ferocious sforzando low-brass wall slamming with non-linear wave steepening for IMAX trailer cues.',
     defaultNote: 41,
     params: {
-      [CN.INSTRUMENT]: 7, [CN.ENSEMBLE]: 3, [CN.SECTION]: 4, [CN.ARTIC]: 4, [CN.MUTE]: 0,
-      [CN.DYNAMICS]: 0.96, [CN.BRASSINESS]: 0.92, [CN.TONGUE]: 0.82, [CN.WIDTH]: 0.88, [RV.MIX]: 0.36,
+      [CN.INSTRUMENT]: 7, [CN.ENSEMBLE]: 3, [CN.SECTION]: 4, [CN.ARTIC]: 4, [CN.MUTE]: 0, [CN.MOD_DYN]: 0,
+      [CN.DYNAMICS]: 0.96, [CN.BRASSINESS]: 0.92, [CN.BELL]: 0.86, [CN.TONGUE]: 0.82, [CN.WIDTH]: 0.88, [RV.MIX]: 0.36,
     },
   },
   {
@@ -585,6 +635,55 @@ export const CORNU_PRESETS: OrchestraPreset[] = [
     params: {
       [CN.INSTRUMENT]: 3, [CN.ENSEMBLE]: 0, [CN.SECTION]: 0, [CN.ARTIC]: 1, [CN.MUTE]: 2,
       [CN.DYNAMICS]: 0.62, [CN.BRASSINESS]: 0.36, [CN.VIB_DEPTH]: 0.38, [RV.MIX]: 0.24,
+    },
+  },
+  // ── Discovered by Pulse (Apex Elohim & Noir Rodeo 28-Track Physical Brass Suite) ──────────
+  {
+    id: 'cornu-pulse-apex-horn-stabs',
+    family: 'cornu',
+    name: 'Pulse Apex Brass Section Stabs',
+    instrument: 0,
+    ensemble: 5,
+    section: 5,
+    artic: 3,
+    description: 'Discovered by Pulse — explosive 8-player funk/big-band horn section punches with flared-bell bite built to slice across micro-silence pockets.',
+    defaultNote: 62,
+    params: {
+      [CN.INSTRUMENT]: 0, [CN.ENSEMBLE]: 5, [CN.SECTION]: 5, [CN.ARTIC]: 3, [CN.MUTE]: 0, [CN.MOD_DYN]: 0,
+      [CN.DYNAMICS]: 0.94, [CN.TONGUE]: 0.88, [CN.BRASSINESS]: 0.84, [CN.BELL]: 0.86, [CN.LIP]: 0.62,
+      [CN.TIGHTNESS]: 0.14, [CN.WIDTH]: 0.86, [RV.MIX]: 0.24,
+    },
+  },
+  {
+    id: 'cornu-pulse-rodeo-braam',
+    family: 'cornu',
+    name: 'Pulse Apex Subterranean Braam',
+    instrument: 7,
+    ensemble: 4,
+    section: 5,
+    artic: 3,
+    description: 'Discovered by Pulse — colossal low-brass bass trombone and tuba wall roaring with non-linear wave steepening behind dry club percussion.',
+    defaultNote: 41,
+    params: {
+      [CN.INSTRUMENT]: 7, [CN.ENSEMBLE]: 4, [CN.SECTION]: 5, [CN.ARTIC]: 3, [CN.MUTE]: 0, [CN.MOD_DYN]: 0,
+      [CN.DYNAMICS]: 0.98, [CN.BRASSINESS]: 0.94, [CN.BELL]: 0.90, [CN.TONGUE]: 0.86, [CN.TIGHTNESS]: 0.18,
+      [CN.WIDTH]: 0.90, [RV.MIX]: 0.34,
+    },
+  },
+  {
+    id: 'cornu-pulse-horn-riser-swell',
+    family: 'cornu',
+    name: 'Pulse Apex Cinema Horn Fanfare',
+    instrument: 5,
+    ensemble: 2,
+    section: 5,
+    artic: 0,
+    description: 'Discovered by Pulse — heroic 8-player French horn cinema fanfare voiced for sweeping pre-drop swells and block-party anthem rises.',
+    defaultNote: 55,
+    params: {
+      [CN.INSTRUMENT]: 5, [CN.ENSEMBLE]: 2, [CN.SECTION]: 5, [CN.ARTIC]: 0, [CN.MUTE]: 0, [CN.MOD_DYN]: 0,
+      [CN.DYNAMICS]: 0.90, [CN.BRASSINESS]: 0.78, [CN.BELL]: 0.84, [CN.HAND]: 0.28, [CN.TONGUE]: 0.68,
+      [CN.WIDTH]: 0.92, [RV.MIX]: 0.34,
     },
   },
 ];

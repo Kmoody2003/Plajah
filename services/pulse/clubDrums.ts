@@ -240,12 +240,12 @@ function renderKickLayers(
   //   4: Saturated Analog Rytm / Blown 808 Slam (warm diode upper-bass crunch + crisp beater!)
   const decayBase =
     spec.drum === 'subKick' ? 0.92
-      : arch === '808-booty' ? 0.88
-        : arch === 'sub' ? 0.78
+      : arch === '808-booty' ? 0.36
+        : arch === 'sub' ? 0.58
           : arch === 'dnb' ? 0.23
-            : arch === 'rumble' ? 0.46
-              : arch === 'dubstep-heavy' ? 0.38
-                : 0.35;
+            : arch === 'rumble' ? 0.44
+              : arch === 'dubstep-heavy' ? 0.34
+                : 0.30;
   const decaySec = decayBase * (kv === 1 || kv === 3 ? 0.84 : kv === 2 || kv === 4 ? 1.08 : 1.0);
 
   // Layer 1: Phase-locked Pure Mono Sub Body (hard-hitting chest anchor!)
@@ -276,24 +276,24 @@ function renderKickLayers(
 
   if (spec.drum === 'subKick') return;
 
-  // Layer 2: Hard-Clipped Aggressive Chest Knock (180–340 Hz -> 72 Hz slam through saturator!)
+  // Layer 2: Hard-Clipped Aggressive Chest Knock (Apex 95–135 Hz round chest thump + tight punch!)
   const knock = ctx.createOscillator();
   knock.type = kv === 3 || kv === 4 ? 'sawtooth' : 'triangle';
-  const kStart = arch === 'dnb' ? 340 : kv === 0 ? 290 : kv === 1 ? 360 : kv === 3 ? 310 : 250;
+  const kStart = arch === 'dnb' ? 340 : is808 ? 275 : kv === 0 ? 290 : kv === 1 ? 360 : kv === 3 ? 310 : 255;
   knock.frequency.setValueAtTime(kStart, t0);
-  knock.frequency.exponentialRampToValueAtTime(arch === 'dnb' ? 115 : 76, t0 + 0.022);
+  knock.frequency.exponentialRampToValueAtTime(arch === 'dnb' ? 115 : is808 ? 96 : 86, t0 + 0.024);
   const knockHp = ctx.createBiquadFilter();
-  knockHp.type = 'highpass'; knockHp.frequency.value = 110;
+  knockHp.type = 'highpass'; knockHp.frequency.value = 92;
   const knockDrive = ctx.createWaveShaper();
-  knockDrive.curve = getDrumClipCurve(isHeavy || kv === 0 || kv === 3 ? 0.82 : 0.58, 0.18);
+  knockDrive.curve = getDrumClipCurve(isHeavy || is808 || kv === 0 || kv === 3 ? 0.80 : 0.58, 0.18);
   const knockLp = ctx.createBiquadFilter();
-  knockLp.type = 'lowpass'; knockLp.frequency.value = kv === 1 ? 1400 : 920;
+  knockLp.type = 'lowpass'; knockLp.frequency.value = kv === 1 ? 1400 : 980;
   const knockG = ctx.createGain();
   knockG.gain.setValueAtTime(0.001, t0);
-  knockG.gain.linearRampToValueAtTime((isHeavy ? 0.68 : 0.56) * v, t0 + 0.0012);
-  knockG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.052);
+  knockG.gain.linearRampToValueAtTime((isHeavy || is808 ? 0.70 : 0.60) * v, t0 + 0.0012);
+  knockG.gain.exponentialRampToValueAtTime(0.001, t0 + 0.056);
   knock.connect(knockHp).connect(knockDrive).connect(knockLp).connect(knockG).connect(ctx.destination);
-  knock.start(t0); knock.stop(t0 + 0.062);
+  knock.start(t0); knock.stop(t0 + 0.066);
 
   // Layer 3: Razor Transient Beater Click + Micro-Air Snap (cuts clean through dense club drops!)
   const click = ctx.createOscillator();
@@ -709,6 +709,17 @@ function renderPercLayers(
       o.connect(g).connect(rimBus);
       o.start(t0); o.stop(t0 + dec + 0.01);
     }
+    // Sharp 5 ms dry stick-on-hoop laughing rimshot crack (2.6–4.4 kHz Apex front-plane bite!)
+    const rSnap = ctx.createBufferSource();
+    rSnap.buffer = getCrispNoise(ctx);
+    const rBp = ctx.createBiquadFilter();
+    rBp.type = 'bandpass'; rBp.frequency.value = 3400; rBp.Q.value = 1.4;
+    const rG = ctx.createGain();
+    rG.gain.setValueAtTime(0.001, t0);
+    rG.gain.linearRampToValueAtTime(0.46 * v, t0 + 0.0006);
+    rG.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.009);
+    rSnap.connect(rBp).connect(rG).connect(rimBus);
+    rSnap.start(t0, 0.23 + pv * 0.07); rSnap.stop(t0 + 0.012);
     return;
   }
 
@@ -734,32 +745,63 @@ function renderPercLayers(
     return;
   }
 
-  // Aggressive Key-Tuned Tom / Club Perc (FM / Membrane punch with transient bite!)
+  // Apex 2-Mode Circular Membrane Tom & Dry Hand-Percussion (Conga / Bongo / Rodeo Floor Tom)
+  // Real circular drumhead overtone (1.59x Bessel J11 mode) + 6 ms palm/stick skin slap transient!
   const isTom = spec.drum === 'tom';
-  const baseHz = (isTom ? Math.max(76, spec.kickHz * 2.1) : Math.max(195, spec.kickHz * 4.8)) * pitchMul;
-  const decay = isTom ? 0.26 : 0.13;
+  const baseHz = (isTom ? Math.max(82, spec.kickHz * 2.15) : Math.max(195, spec.kickHz * 4.4)) * pitchMul;
+  const decay = isTom ? 0.30 : 0.15;
+  const percBus = ctx.createGain();
+  const clip = ctx.createWaveShaper();
+  clip.curve = getDrumClipCurve(isTom ? 0.58 : 0.48, 0.14);
+  percBus.connect(clip).connect(ctx.destination);
+
+  // Mode 1 (J01): Fundamental chest shell body with nonlinear tension pitch-drop
   const car = ctx.createOscillator();
   car.type = isTom ? 'sine' : 'triangle';
-  car.frequency.setValueAtTime(baseHz * (isTom ? 2.15 : 1.75), t0);
-  car.frequency.exponentialRampToValueAtTime(baseHz, t0 + (isTom ? 0.036 : 0.018));
+  car.frequency.setValueAtTime(baseHz * (isTom ? 2.25 : 1.85), t0);
+  car.frequency.exponentialRampToValueAtTime(baseHz, t0 + (isTom ? 0.034 : 0.016));
 
   const mod = ctx.createOscillator();
   mod.type = 'sine';
-  mod.frequency.value = baseHz * (pv % 2 === 0 ? 1.48 : 2.14);
+  mod.frequency.value = baseHz * (pv % 2 === 0 ? 1.59 : 2.14);
   const modG = ctx.createGain();
-  modG.gain.setValueAtTime(baseHz * (spec.percStyle === 'fm' ? 1.65 : 0.85), t0);
-  modG.gain.exponentialRampToValueAtTime(1, t0 + 0.042);
+  modG.gain.setValueAtTime(baseHz * (spec.percStyle === 'fm' ? 1.35 : 0.72), t0);
+  modG.gain.exponentialRampToValueAtTime(1, t0 + 0.036);
   mod.connect(modG).connect(car.frequency);
 
-  const clip = ctx.createWaveShaper();
-  clip.curve = getDrumClipCurve(0.55, 0.14);
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.001, t0);
-  g.gain.linearRampToValueAtTime((isTom ? 0.94 : 0.78) * v, t0 + 0.0015);
+  g.gain.linearRampToValueAtTime((isTom ? 0.96 : 0.80) * v, t0 + 0.0014);
   g.gain.exponentialRampToValueAtTime(0.0008, t0 + decay);
-  car.connect(clip).connect(g).connect(ctx.destination);
+  car.connect(g).connect(percBus);
   car.start(t0); mod.start(t0);
   car.stop(t0 + decay + 0.02); mod.stop(t0 + decay + 0.02);
+
+  // Mode 2 (J11 = 1.59x): Authentic drumhead / oak-stave conga cavity harmonic
+  const mode2 = ctx.createOscillator();
+  mode2.type = 'sine';
+  mode2.frequency.setValueAtTime(baseHz * 1.72, t0);
+  mode2.frequency.exponentialRampToValueAtTime(baseHz * 1.59, t0 + 0.022);
+  const g2 = ctx.createGain();
+  g2.gain.setValueAtTime(0.001, t0);
+  g2.gain.linearRampToValueAtTime((isTom ? 0.34 : 0.42) * v, t0 + 0.0012);
+  g2.gain.exponentialRampToValueAtTime(0.0008, t0 + decay * 0.48);
+  mode2.connect(g2).connect(percBus);
+  mode2.start(t0); mode2.stop(t0 + decay * 0.52);
+
+  // Layer 3: 6 ms physical palm/stick skin slap transient (cuts dead-dry in front of horns & strings!)
+  const slapSrc = ctx.createBufferSource();
+  slapSrc.buffer = getCrispNoise(ctx);
+  const slapBp = ctx.createBiquadFilter();
+  slapBp.type = 'bandpass';
+  slapBp.frequency.value = isTom ? 2350 : 3200;
+  slapBp.Q.value = isTom ? 1.15 : 1.35;
+  const slapG = ctx.createGain();
+  slapG.gain.setValueAtTime(0.001, t0);
+  slapG.gain.linearRampToValueAtTime((isTom ? 0.38 : 0.44) * v, t0 + 0.0008);
+  slapG.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.011);
+  slapSrc.connect(slapBp).connect(slapG).connect(percBus);
+  slapSrc.start(t0, 0.31 + pv * 0.09); slapSrc.stop(t0 + 0.015);
 }
 
 const clubShotCache = new Map<string, Promise<AudioBuffer>>();

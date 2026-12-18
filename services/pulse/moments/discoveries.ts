@@ -216,6 +216,34 @@ export const DISCOVERIES: Discovery[] = [
       },
     },
   },
+  {
+    id: 'apex-brass-section-punch',
+    name: 'Apex Brass Section Punch',
+    idea: 'Explosive 8-player flared-bell brass section stabs calibrated from Block Party King, Rodeo of the Damned, and Heel to the Dirt.',
+    status: 'gated',
+    voice: {
+      role: 'brass', tier: 1, range: [48, 81], fit: 'any', discovery: true,
+      recipe: {
+        engine: 'cornu', preset: 'cornu-pulse-apex-horn-stabs', credit: 'Discovery · Apex Brass Section Punch',
+        level: 0.72, verbSend: 0.28, delaySend: 0.14, sidechain: 0.22,
+        fallback: lyraFallback('lyra-pulse-apex-brass-fanfare', 'LYRA (Pulse Apex Brass Fanfare)'),
+      },
+    },
+  },
+  {
+    id: 'apex-lush-cinema-strings',
+    name: 'Apex Lush Cinema Strings',
+    idea: 'Sweeping 16-player silky cinema string orchestra voiced cleanly above 220 Hz to soar over dry club drums and 808 subs.',
+    status: 'gated',
+    voice: {
+      role: 'brass', tier: 1, range: [48, 86], fit: 'any', discovery: true,
+      recipe: {
+        engine: 'arco', preset: 'arco-pulse-apex-lush-strings', credit: 'Discovery · Apex Lush Cinema Strings',
+        level: 0.72, verbSend: 0.42, delaySend: 0.16, sidechain: 0.18,
+        fallback: lyraFallback('lyra-pulse-velvet-strings', 'LYRA (Pulse Lush Velvet Strings)'),
+      },
+    },
+  },
 ];
 
 /** Discoveries that may air. */

@@ -151,8 +151,8 @@ describe('Pulse 8.3 — Plajah Instrument & Preset Integrity', () => {
     }
     assert.ok(vaultCount >= 120, `Expected >=120 curated Plajah Pro Vault presets, got ${vaultCount}`);
 
-    // Verify all 6 Mix & Mastering Engineers resolve to real Pressing eras, staff engineers & Airwindows
-    assert.equal(MIX_ENGINEER_PROFILES.length, 6);
+    // Verify all 7 Mix & Mastering Engineers resolve to real Pressing eras, staff engineers & Airwindows
+    assert.equal(MIX_ENGINEER_PROFILES.length, 7);
     for (const eng of MIX_ENGINEER_PROFILES) {
       assert.ok(eraById(eng.pressingEraId), `Engineer ${eng.id}: missing Pressing era ${eng.pressingEraId}`);
       assert.ok(engIds.has(eng.pressingEngineerId), `Engineer ${eng.id}: missing Pressing staff ${eng.pressingEngineerId}`);

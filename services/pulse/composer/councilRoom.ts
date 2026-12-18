@@ -56,15 +56,15 @@ type Votes = Partial<Record<LeverId, number>>;
  * written signatures, harmony, rhythm and form in signatureCouncils.ts.
  */
 const VOTES: Record<string, Votes> = {
-  // ── Producers ──
-  'juno-ratchett': { syncopation: 0.95, swing: 0.62, humanize: 0.4, space: 0.9, reduce: 0.6, contrast: 0.6, earlyHook: 0.5, hookReturn: 0.45, darkness: 0.6, colour: 0.25, simplicity: 0.85, riff: 0.8, offbeatHook: 0.92, lyric: 0.3 },
-  'kip-marrow': { syncopation: 0.72, swing: 0.5, humanize: 0.3, space: 0.72, reduce: 0.42, contrast: 0.9, earlyHook: 0.95, hookReturn: 0.6, darkness: 0.55, colour: 0.25, simplicity: 0.82, riff: 0.75, offbeatHook: 0.72, lyric: 0.4 },
-  'dorian-vale': { syncopation: 0.22, swing: 0.3, humanize: 0.15, space: 0.45, reduce: 0.45, contrast: 0.62, earlyHook: 0.9, hookReturn: 0.72, darkness: 0.95, colour: 0.35, simplicity: 0.7, riff: 0.5, offbeatHook: 0.35, lyric: 0.6 },
-  'marlowe-crane': { syncopation: 0.45, swing: 0.75, humanize: 0.3, space: 0.5, reduce: 0.62, contrast: 0.5, earlyHook: 0.6, hookReturn: 0.6, darkness: 0.55, colour: 0.6, simplicity: 0.9, riff: 0.95, offbeatHook: 0.58, lyric: 0.35 },
-  'ezra-bloom': { syncopation: 0.4, swing: 0.55, humanize: 0.5, space: 0.55, reduce: 0.12, contrast: 0.95, earlyHook: 0.5, hookReturn: 0.95, darkness: 0.45, colour: 0.92, simplicity: 0.25, riff: 0.4, offbeatHook: 0.42, lyric: 0.7 },
-  'rook-hollis': { syncopation: 0.35, swing: 0.6, humanize: 0.95, space: 0.5, reduce: 0.82, contrast: 0.55, earlyHook: 0.4, hookReturn: 0.5, darkness: 0.5, colour: 0.1, simplicity: 0.78, riff: 0.92, offbeatHook: 0.42, lyric: 0.35 },
-  'abbot-lane': { syncopation: 0.3, swing: 0.5, humanize: 0.72, space: 0.95, reduce: 0.95, contrast: 0.7, earlyHook: 0.5, hookReturn: 0.5, darkness: 0.5, colour: 0.2, simplicity: 0.92, riff: 0.6, offbeatHook: 0.42, lyric: 0.45 },
-  'kai-rennick': { syncopation: 0.45, swing: 0.45, humanize: 0.3, space: 0.78, reduce: 0.55, contrast: 0.92, earlyHook: 0.62, hookReturn: 0.9, darkness: 0.72, colour: 0.3, simplicity: 0.62, riff: 0.65, offbeatHook: 0.5, lyric: 0.5 },
+  // ── Producers (calibrated to the 28-track Apex bar: crisp silence pockets, real contrast, early hooks & outro payoff) ──
+  'juno-ratchett': { syncopation: 0.95, swing: 0.62, humanize: 0.42, space: 0.92, reduce: 0.6, contrast: 0.72, earlyHook: 0.62, hookReturn: 0.58, darkness: 0.6, colour: 0.28, simplicity: 0.85, riff: 0.8, offbeatHook: 0.92, lyric: 0.32 },
+  'kip-marrow': { syncopation: 0.74, swing: 0.52, humanize: 0.34, space: 0.78, reduce: 0.46, contrast: 0.92, earlyHook: 0.95, hookReturn: 0.72, darkness: 0.55, colour: 0.30, simplicity: 0.82, riff: 0.75, offbeatHook: 0.72, lyric: 0.42 },
+  'dorian-vale': { syncopation: 0.28, swing: 0.32, humanize: 0.20, space: 0.62, reduce: 0.48, contrast: 0.72, earlyHook: 0.90, hookReturn: 0.76, darkness: 0.95, colour: 0.38, simplicity: 0.70, riff: 0.52, offbeatHook: 0.38, lyric: 0.60 },
+  'marlowe-crane': { syncopation: 0.48, swing: 0.75, humanize: 0.35, space: 0.64, reduce: 0.64, contrast: 0.66, earlyHook: 0.68, hookReturn: 0.68, darkness: 0.55, colour: 0.62, simplicity: 0.88, riff: 0.92, offbeatHook: 0.58, lyric: 0.38 },
+  'ezra-bloom': { syncopation: 0.42, swing: 0.56, humanize: 0.52, space: 0.68, reduce: 0.22, contrast: 0.96, earlyHook: 0.68, hookReturn: 0.95, darkness: 0.45, colour: 0.92, simplicity: 0.30, riff: 0.42, offbeatHook: 0.44, lyric: 0.72 },
+  'rook-hollis': { syncopation: 0.36, swing: 0.60, humanize: 0.92, space: 0.62, reduce: 0.82, contrast: 0.68, earlyHook: 0.56, hookReturn: 0.62, darkness: 0.50, colour: 0.16, simplicity: 0.78, riff: 0.90, offbeatHook: 0.42, lyric: 0.36 },
+  'abbot-lane': { syncopation: 0.32, swing: 0.50, humanize: 0.72, space: 0.95, reduce: 0.92, contrast: 0.78, earlyHook: 0.60, hookReturn: 0.64, darkness: 0.50, colour: 0.24, simplicity: 0.90, riff: 0.60, offbeatHook: 0.42, lyric: 0.48 },
+  'kai-rennick': { syncopation: 0.48, swing: 0.46, humanize: 0.34, space: 0.82, reduce: 0.58, contrast: 0.94, earlyHook: 0.72, hookReturn: 0.92, darkness: 0.72, colour: 0.36, simplicity: 0.64, riff: 0.65, offbeatHook: 0.52, lyric: 0.54 },
   // ── Composers (lighter vote; they pull toward melody, themes and form) ──
   'aldric-vane': { contrast: 0.85, earlyHook: 0.6, hookReturn: 0.95, darkness: 0.35, colour: 0.45, simplicity: 0.4, riff: 0.2, offbeatHook: 0.3, lyric: 0.95, swing: 0.45 },
   'elsbeth-moor': { space: 0.75, hookReturn: 0.9, darkness: 0.8, colour: 0.3, simplicity: 0.7, riff: 0.3, lyric: 0.85, contrast: 0.6 },
@@ -433,8 +433,8 @@ export function councilPolish(
   if (session.mode === 'off') return;
   const L = session.levers;
 
-  // Silence before the drop: everything stops for the last beat (or two) so the drop lands.
-  const gap = L.space >= 0.72 ? 2 : L.space >= 0.58 ? 1 : 0;
+  // Silence before the drop ("Hold Still—Then Move"): everything stops for 1 or 2 beats so the drop lands.
+  const gap = L.space >= 0.70 ? 2 : L.space >= 0.54 ? 1 : 0;
   if (gap) {
     const drops = track.sections.filter((s) => s.section === 'drop' && s.startBar > 0).map((s) => s.startBar * 4);
     for (const d of drops) {

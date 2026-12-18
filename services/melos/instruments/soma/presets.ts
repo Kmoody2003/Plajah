@@ -1863,6 +1863,22 @@ export const SOMA_PRESETS: SomaPreset[] = [
     }),
     macros: { strikePos: 0.24, hardness: 0.52, tension: 0.42, chamber: 0.84, shellBody: 0.74, hallSpace: 0.44 },
   },
+  {
+    id: 'pulse-apex-rodeo-tom',
+    name: 'Pulse Apex Booming Rodeo Tom',
+    category: 'pulse-discovered',
+    origin: 'Pulse 8.3 Block Party King / Rodeo of the Damned · Front-Plane Pitched Floor Tom',
+    acoustics: '18" Taut Rawhide · Crisp 2.6 kHz Stick Slap · Tight Punchy Low-Mid Shell',
+    description: 'Taut, booming front-plane concert/floor tom voiced for dramatic 4-bar breakdown rolls and stereo tom sweeps before heavy drops.',
+    defaultNote: 43,
+    params: buildParams({
+      [SM.STRIKER_TYPE]: 1, [SM.STRIKER_HARDNESS]: 0.74, [SM.STRIKER_MASS]: 0.58, [SM.STRIKE_POS]: 0.32,
+      [SM.HEAD_DIAMETER]: 0.58, [SM.SKIN_MATERIAL]: 1, [SM.MEMBRANE_DECAY]: 0.46, [SM.TENSION_NONLIN]: 0.62,
+      [SM.CAVITY_TYPE]: 2, [SM.CAVITY_VOLUME]: 0.66, [SM.CAVITY_COUPLING]: 0.76,
+      [SM.SHELL_MATERIAL]: 1, [SM.SHELL_RESONANCE]: 0.68, [RV.SIZE]: 0.34, [RV.MIX]: 0.08,
+    }),
+    macros: { strikePos: 0.32, hardness: 0.74, tension: 0.56, chamber: 0.76, shellBody: 0.68, hallSpace: 0.14 },
+  },
 ];
 
 export const DEFAULT_SOMA_PRESET: SomaPreset = SOMA_PRESETS[0]!;

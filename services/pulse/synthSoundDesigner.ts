@@ -20,6 +20,7 @@ import { MONO_BELOW, SC as BAJO_SC, scorch as bajoScorch } from '../melos/instru
 import { CL } from '../melos/instruments/clavis/params';
 import { EL } from '../melos/instruments/elektra/params';
 import { FG } from '../melos/instruments/fulgur/params';
+import { GV, RV as GV_RV } from '../melos/instruments/gravis/params';
 import { LY, RV as LY_RV } from '../melos/instruments/lyra/params';
 import { F as ONDA_F, P as ONDA_P, flt as ondaFlt } from '../melos/instruments/onda/params';
 import { AR, AU, CN, RV as ORCH_RV } from '../melos/instruments/orchestra/params';
@@ -137,13 +138,14 @@ export function tuneInstrumentForGenre(
       [ONDA_P.ANALOG_DRIFT, styleId === 'deep-house' || styleId === 'organic-house' || styleId === 'stutter-house' || styleId === 'jungle' ? 0.16 : 0.11],
     );
     if (styleId === 'footwork-ghettotech') {
+      const isRubberSlide = /rubber|808-slide|rodeo/.test(lowerPreset);
       entries.push(
-        [ONDA_P.GLIDE, 0.045],
-        [bajoScorch(0, BAJO_SC.DRIVE), 0.46],
+        [ONDA_P.GLIDE, isRubberSlide ? 0.14 : 0.055],
+        [bajoScorch(0, BAJO_SC.DRIVE), isRubberSlide ? 0.34 : 0.46],
       );
     } else if (styleId === 'apex-ritual') {
       entries.push(
-        [ONDA_P.GLIDE, 0.025],
+        [ONDA_P.GLIDE, /808-slide|rubber/.test(lowerPreset) ? 0.12 : 0.035],
         [bajoScorch(0, BAJO_SC.DRIVE), 0.44],
       );
     } else if (styleId === 'brazilian-bass' || styleId === 'sa-3step' || styleId === 'neurofunk') {
@@ -255,8 +257,9 @@ export function tuneInstrumentForGenre(
     const isSax = /sax|tenor|alto-smooth|alto-bebop|lyra-alto|bari|soprano/.test(lowerPreset);
     const isBrass = /trumpet|flugel|cornet|harmon|trombone|horn|brass|tuba|braam|cuivre/.test(lowerPreset) && !/english-horn/.test(lowerPreset);
     const isFluteOrReed = /flute|piccolo|traverso|whistle|clarinet|oboe|english-horn|cor-anglais|bassoon/.test(lowerPreset);
-    const isBowed = /violin|viola|cello|quartet|cremona|guarneri|silk-strings|sul-tasto|fiddle|contrabass|double-bass/.test(lowerPreset);
-    const isAcousticPiano = /piano|grand|steinway|felt|upright/.test(lowerPreset) && !/tine|rhodes|wurli|dyno|suitcase/.test(lowerPreset);
+    const isBowed = /violin|viola|cello|quartet|cremona|guarneri|silk-strings|velvet-strings|spiccato|strings|sul-tasto|fiddle|contrabass|double-bass/.test(lowerPreset);
+    const isUprightBass = /velvet-upright|upright-bass/.test(lowerPreset);
+    const isAcousticPiano = /piano|grand|steinway|felt|upright/.test(lowerPreset) && !isUprightBass && !/tine|rhodes|wurli|dyno|suitcase/.test(lowerPreset);
     const isAcousticGuitarOrPluck = /nylon|bossa|flamenco|dreadnought|parlor|torres|12string|jumbo|harp|mandolin|banjo|ukulele|pizzicato/.test(lowerPreset);
 
     if (isSax) {
@@ -294,6 +297,7 @@ export function tuneInstrumentForGenre(
     } else if (isBowed) {
       // NEVER strip `LY.NOISE` on bowed strings — it IS physical bow-hair rosin stick-slip!
       const isCelloOrBass = /cello|double-bass|contrabass/.test(lowerPreset);
+      const isPulseBowed = /pulse-spiccato|pulse-velvet-strings/.test(lowerPreset);
       entries.push(
         [LY.NOISE, 0.34],
         [LY.BODY, 0.88],
@@ -302,7 +306,7 @@ export function tuneInstrumentForGenre(
         [LY.SYMPATHETIC, 0.58],
         [LY.VEL_SENS, 0.86],
         [LY.LEGATO, 1],
-        [MASTER_GAIN, 1.25],
+        [MASTER_GAIN, isPulseBowed ? 0.58 : 1.25],
         ...studioMicEntries({ spot: isCelloOrBass ? 1 : 0, distCm: 55, micA: 3, patA: 0, micB: 1, distM: 2.6, blend: 0.42 }),
       );
     } else if (isFluteOrReed) {
@@ -315,6 +319,20 @@ export function tuneInstrumentForGenre(
         [LY.LEGATO, 1],
         [MASTER_GAIN, 1.25],
         ...studioMicEntries({ spot: 2, distCm: 40, micA: 3, patA: 0, micB: 1, distM: 2.4, blend: 0.36 }),
+      );
+    } else if (isUprightBass) {
+      // Woody acoustic upright double bass: dead-center low chest, crisp finger pluck, dry front-plane!
+      entries.push(
+        [LY.BRIGHTNESS, 0.44],
+        [LY.BODY, 0.90],
+        [LY.BODY_SIZE, 0.88],
+        [LY.EXCITE_HARD, 0.48],
+        [LY.SYMPATHETIC, 0.58],
+        [LY.HERITAGE_AGE, 0.86],
+        [LY.WIDTH, 0.14],
+        [LY.VEL_SENS, 0.86],
+        [LY_RV.MIX, 0.05],
+        [MASTER_GAIN, 1.85],
       );
     } else if (isAcousticPiano) {
       // Preserve real wool hammer felt & soundboard knock (`LY.NOISE` untouched!) + duplex sympathetic harp!
@@ -346,8 +364,8 @@ export function tuneInstrumentForGenre(
       entries.push([LY.NOISE, 0.05], [LY.WIDTH, 0.84]);
     }
 
-    // Genre-specific LYRA phrasing accents (only for keys/electric-guitars, never overwriting acoustic winds/strings)
-    if (!isSax && !isBrass && !isBowed && !isFluteOrReed) {
+    // Genre-specific LYRA phrasing accents (only for keys/electric-guitars, never overwriting acoustic winds/strings/upright)
+    if (!isSax && !isBrass && !isBowed && !isFluteOrReed && !isUprightBass) {
       if (styleId === 'piano-house' || styleId === 'stutter-house') {
         entries.push([LY.BRIGHTNESS, 0.84], [LY.EXCITE_HARD, 0.80], [LY.COMP, 0.56], [LY.WIDTH, 0.86]);
       } else if (styleId === 'french-house') {
@@ -400,20 +418,22 @@ export function tuneInstrumentForGenre(
   } else if (recipe.engine === 'arco') {
     const isSolo = /solo|cello-expressive|viola-melancholy/.test(lowerPreset);
     const isSulTasto = /sul-tasto/.test(lowerPreset);
+    const isSpiccato = /spiccato/.test(lowerPreset);
+    const isApexLush = /apex-lush|noir-quartet/.test(lowerPreset);
     entries.push(
       [AR.MOD_DYN, 0],
       [AR.VEL_SENS, 0.86],
-      [AR.LEGATO, 0.82],
-      [AR.DYNAMICS, isSulTasto ? 0.72 : 0.84],
-      [AR.BODY, 0.78],
-      [AR.DEEP, 0.74],
-      [AR.ROSIN, isSulTasto ? 0.44 : 0.58],
-      [AR.BOW_FORCE, isSulTasto ? 0.48 : 0.62],
-      [AR.BOW_SPEED, isSulTasto ? 0.52 : 0.62],
+      [AR.LEGATO, isSpiccato ? 0.35 : 0.86],
+      [AR.DYNAMICS, isSulTasto ? 0.72 : isSpiccato ? 0.90 : isApexLush ? 0.88 : 0.84],
+      [AR.BODY, isApexLush ? 0.86 : 0.78],
+      [AR.DEEP, isApexLush ? 0.80 : 0.74],
+      [AR.ROSIN, isSulTasto ? 0.44 : isSpiccato ? 0.68 : 0.56],
+      [AR.BOW_FORCE, isSulTasto ? 0.48 : isSpiccato ? 0.78 : 0.64],
+      [AR.BOW_SPEED, isSulTasto ? 0.52 : isSpiccato ? 0.76 : 0.64],
       [AR.QUALITY, isSolo ? 0.75 : 0.85],
-      [AR.WIDTH, isSolo ? 0.62 : 0.88],
-      [ORCH_RV.MIX, isUnique ? 0.34 : 0.30],
-      [MASTER_GAIN, isSolo ? 3.2 : isSulTasto ? 2.0 : 1.55],
+      [AR.WIDTH, isSolo ? 0.62 : isApexLush ? 0.92 : 0.88],
+      [ORCH_RV.MIX, isSpiccato ? 0.22 : isUnique ? 0.34 : 0.32],
+      [MASTER_GAIN, isSolo ? 3.2 : isSpiccato ? 2.4 : isSulTasto ? 2.0 : 1.75],
     );
     if (isSolo) {
       entries.push(...studioMicEntries({ spot: 0, distCm: 52, micA: 3, patA: 0, micB: 1, distM: 2.6, blend: 0.40 }));
@@ -422,19 +442,21 @@ export function tuneInstrumentForGenre(
     const isHarmon = /harmon/.test(lowerPreset);
     const isFlugelOrCup = /flugel|cup/.test(lowerPreset);
     const isTrapStacc = /trap-brass/.test(lowerPreset);
-    const isBraamOrStabs = /braam|stabs|trap|big-band|epic|full-brass/.test(lowerPreset);
+    const isApexStab = /apex-horn-stabs|big-band/.test(lowerPreset);
+    const isBraamOrStabs = /braam|stabs|trap|big-band|epic|full-brass|rodeo-braam|horn-riser/.test(lowerPreset);
     entries.push(
       [CN.MOD_DYN, 0],
       [CN.VEL_SENS, 0.88],
-      [CN.LEGATO, isBraamOrStabs ? 0.55 : 0.82],
-      [CN.DYNAMICS, isBraamOrStabs ? 0.92 : 0.86],
-      [CN.BELL, isHarmon ? 0.84 : isFlugelOrCup ? 0.78 : 0.82],
-      [CN.BRASSINESS, isBraamOrStabs ? 0.86 : isFlugelOrCup ? 0.46 : 0.62],
+      [CN.LEGATO, isBraamOrStabs ? 0.52 : 0.82],
+      [CN.DYNAMICS, isBraamOrStabs ? 0.95 : 0.86],
+      [CN.TONGUE, isApexStab || isTrapStacc ? 0.88 : isBraamOrStabs ? 0.78 : 0.62],
+      [CN.BELL, isHarmon ? 0.84 : isApexStab ? 0.88 : isFlugelOrCup ? 0.78 : 0.84],
+      [CN.BRASSINESS, isBraamOrStabs ? 0.88 : isFlugelOrCup ? 0.46 : 0.64],
       [CN.QUALITY, isBraamOrStabs ? 0.85 : 0.75],
       [CN.WIDTH, isBraamOrStabs ? 0.88 : 0.62],
-      [ORCH_RV.MIX, isUnique ? 0.34 : 0.26],
-      // Harmon mute physically attenuates ~20 dB; staccato trap hits have brief duty cycle.
-      [MASTER_GAIN, isHarmon ? 8.2 : isTrapStacc ? 5.8 : isBraamOrStabs ? 2.6 : 2.8],
+      [ORCH_RV.MIX, isApexStab ? 0.22 : isUnique ? 0.34 : 0.28],
+      // Harmon mute physically attenuates ~20 dB; staccato trap/section hits have brief duty cycle.
+      [MASTER_GAIN, isHarmon ? 8.2 : isTrapStacc ? 5.8 : isApexStab ? 4.8 : isBraamOrStabs ? 4.6 : 2.8],
     );
   } else if (recipe.engine === 'tonos') {
     const isBowed = /erhu|sarangi|esraj|dilruba|kamancheh|rebab|haegeum|morin/.test(lowerPreset);
@@ -493,6 +515,16 @@ export function tuneInstrumentForGenre(
       [FG.WIDTH, 0.84],
       [FG.ROOM, isUnique ? 0.44 : 0.34],
       ...(isCleanOrJazz ? [[MASTER_GAIN, 1.35] as [number, number]] : []),
+    );
+  } else if (recipe.engine === 'gravis') {
+    // Physical bass guitar / upright bass: lift raw GRAVIS preamp cleanly into studio range (-18..-22 dB)
+    // while keeping front-plane upright bass dead-dry with tactile woody finger punch!
+    const isUpright = /upright|flats/.test(lowerPreset);
+    entries.push(
+      [GV.COMP, isUpright ? 0.48 : 0.44],
+      ...(isUpright ? [[GV.TONE, 0.62] as [number, number]] : []),
+      [GV_RV.MIX, isUpright ? 0.05 : 0.04],
+      [MASTER_GAIN, isUpright ? 2.85 : 2.45],
     );
   } else if (recipe.engine === 'volta') {
     entries.push([VOLTA.NOISE_LVL, 0]);

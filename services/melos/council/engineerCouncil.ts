@@ -85,7 +85,7 @@ export const ENGINEER_SEATS: EngineerSeat[] = [
   {
     id: 'koa-vasquez', name: 'Koa Vasquez', title: 'The Club Signal', specialty: 'edm',
     philosophy: 'In a club, the real instrument has to sit in a synthetic world. Mic it tight in a dead room, crush it with intent, and let the sound design do the space.',
-    habits: ['Dead room, close mic, no spill', 'FET all-buttons for attitude', 'High-pass everything that is not the kick or the bass (lush strings >= 220 Hz)', 'Parallel-blends the smashed signal', 'Keeps hand percussion, rimshots and plucked oud dead-dry in front of wide cinema brass and strings', 'Carves 1/2–2 beat silence pockets before drops so mono sub returns hit twice as hard'],
+    habits: ['Dead room, close mic, no spill', 'Tight 280–360 ms club/808 kick with 95–135 Hz chest knock and 3.2 kHz click so separate mono sub stays surgical', 'High-pass everything that is not kick or bass (lush cinema strings >= 220 Hz, wide >= 85%)', 'Keeps handclaps, laughing rimshots, congas, booming toms and plucked oud dead-dry (<8% verb) in front of wide flared-bell brass stabs (+3 dB @ 2.8 kHz) and strings', 'Carves 1/2–2 beat dead-air silence pockets before drops so mono sub returns hit twice as hard'],
     avoids: ['Natural reverb on the way in', 'Low-end mud from proximity', 'Dynamic range that fights the sidechain'],
     voice: 'Fast, energetic, talks in drops and impact.',
     style: {
@@ -135,7 +135,7 @@ export const ENGINEER_SEATS: EngineerSeat[] = [
   {
     id: 'nia-rourke', name: 'Nia Rourke', title: 'The Boom Booth', specialty: 'hip-hop',
     philosophy: 'The vocal is the record. Close, dense and forward, with a pre that adds weight, FET into opto so it never moves, and enough colour that it sounds like a record, not a demo.',
-    habits: ['Vocal 10–15 cm, cardioid, pop filter', 'FET then opto in series', 'Saturation for density, never for distortion', 'Samples and live players sent through tape for grit'],
+    habits: ['Vocal 10–15 cm, cardioid, pop filter', 'FET then opto in series', 'Tight punchy kick ducking a dead-center mono portamento 808 sub with warm 2nd-harmonic tube edge (95–240 Hz)', 'Bouncing stereo handclaps and dry rimshots upfront against wide 8-player brass section stabs and lush pre-chorus strings'],
     avoids: ['Room sound on vocals', 'Sibilance', 'Dynamic vocals that fall behind the beat'],
     voice: 'Direct and confident, talks about presence and bounce.',
     style: {

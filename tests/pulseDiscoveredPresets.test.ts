@@ -19,14 +19,24 @@ import { A as AURA_A } from '../services/melos/instruments/aura/params';
 import { VOLTA } from '../services/melos/instruments/volta/params';
 import { LY } from '../services/melos/instruments/lyra/params';
 import { LYRA_PRESETS } from '../services/melos/instruments/lyra/presets';
+import { AR, CN } from '../services/melos/instruments/orchestra/params';
+import { ARCO_PRESETS, CORNU_PRESETS } from '../services/melos/instruments/orchestra/presets';
+import { SOMA_PRESETS } from '../services/melos/instruments/soma/presets';
 import { accentFor, PRESET_NOTES } from '../services/melos/instruments/presetArt';
 import { applyPresetToDoc, listPresets } from '../services/melos/beats/presetHub';
 import { getAuditionCatalog } from '../services/melos/beats/presetAuditionCatalog';
 import { newGrooveDoc, type InstrumentType } from '../services/melos/beats/grooveDoc';
 import { makeInstrumentTrack } from '../services/melos/beats/instrumentFactory';
 
-import { knowledgeGrounding, TECHNIQUES, GENRE_PROFILES, MASTER_COMPOSER_LINEAGES } from '../services/melos/council/musicKnowledge';
-import { EDM_PRESET_VAULT, edmCouncilGrounding } from '../services/melos/council/edmKnowledge';
+import {
+  APEX_PRODUCTION_BAR,
+  knowledgeGrounding,
+  TECHNIQUES,
+  GENRE_PROFILES,
+  MASTER_COMPOSER_LINEAGES,
+} from '../services/melos/council/musicKnowledge';
+import { localAdvice } from '../services/melos/council/musicCouncilService';
+import { EDM_PRESET_VAULT, MIX_ENGINEER_PROFILES, edmCouncilGrounding } from '../services/melos/council/edmKnowledge';
 import { ENGINEER_SEATS } from '../services/melos/council/engineerCouncil';
 import { MUSIC_PERSONAS } from '../services/melos/council/musicCouncilPersonas';
 import { SIGNATURE_COUNCILS } from '../services/melos/council/signatureCouncils';
@@ -70,14 +80,35 @@ describe('Discovered by Pulse — Platform Preset Library & Hygiene', () => {
     }
     assert.ok(totalDiscovered >= 15, `expected >= 15 "Discovered by Pulse" presets across 8 engines, got ${totalDiscovered}`);
 
-    // LYRA acoustic Pulse suite exists and loads cleanly
+    // LYRA acoustic Pulse suite exists and loads cleanly (5 presets incl. lyra-pulse-apex-brass-fanfare)
     const lyraPulse = LYRA_PRESETS.filter((p) => p.id.startsWith('lyra-pulse-'));
-    assert.equal(lyraPulse.length, 4);
+    assert.equal(lyraPulse.length, 5);
     const lyraTrack = makeInstrumentTrack('lyra', 1);
     doc.arrangement.push(lyraTrack);
     for (const lp of lyraPulse) {
       assert.equal(applyPresetToDoc(doc, lyraTrack.id, `f_${lp.id}`), true);
     }
+
+    // ARCO & CORNU 28-track Apex physical-model orchestral suite loads cleanly in Chora Studio with MOD_DYN=0
+    const arcoPulse = ARCO_PRESETS.filter((p) => p.id.startsWith('arco-pulse-'));
+    const cornuPulse = CORNU_PRESETS.filter((p) => p.id.startsWith('cornu-pulse-'));
+    assert.equal(arcoPulse.length, 3);
+    assert.equal(cornuPulse.length, 3);
+    const arcoTrack = makeInstrumentTrack('arco', 2);
+    const cornuTrack = makeInstrumentTrack('cornu', 3);
+    doc.arrangement.push(arcoTrack, cornuTrack);
+    for (const ap of arcoPulse) {
+      assert.equal(ap.params[AR.MOD_DYN], 0, `ARCO ${ap.id} must set MOD_DYN=0 so velocity drives bow directly`);
+      assert.equal(applyPresetToDoc(doc, arcoTrack.id, `f_${ap.id}`), true, `applyPresetToDoc failed for arco:${ap.id}`);
+      assert.ok(PRESET_NOTES[ap.name], `missing PRESET_NOTES for ARCO "${ap.name}"`);
+    }
+    for (const cp of cornuPulse) {
+      assert.equal(cp.params[CN.MOD_DYN], 0, `CORNU ${cp.id} must set MOD_DYN=0 so velocity drives horn bite directly`);
+      assert.equal(applyPresetToDoc(doc, cornuTrack.id, `f_${cp.id}`), true, `applyPresetToDoc failed for cornu:${cp.id}`);
+      assert.ok(PRESET_NOTES[cp.name], `missing PRESET_NOTES for CORNU "${cp.name}"`);
+    }
+    assert.ok(BAJO_PULSE_PRESETS.some((p) => p.id === 'pulse-apex-808-slide'));
+    assert.ok(SOMA_PRESETS.some((p) => p.id === 'pulse-apex-rodeo-tom' && p.category === 'pulse-discovered'));
 
     // Preset art registers a dedicated non-default accent color and engineer teaching notes
     assert.notEqual(accentFor('Discovered by Pulse'), accentFor('UnknownCategory'));
@@ -108,12 +139,23 @@ describe('Chora Councils, Writers & Virtual Musicians — Apex Elohim & Noir Rod
   it('grounds Music, Engineer, Signature, Writer, DJ & Virtual Band intelligence in the study', () => {
     assert.ok(GENRE_PROFILES.some((g) => g.genre === 'noir-rodeo'));
     assert.ok(GENRE_PROFILES.some((g) => g.genre === 'ritual-breakbeat'));
+    assert.ok(GENRE_PROFILES.some((g) => g.genre === 'apex-club-anthem'));
     assert.ok(TECHNIQUES.some((t) => t.school === 'noir-rodeo'));
     assert.ok(MASTER_COMPOSER_LINEAGES.some((c) => c.id === 'apex-noir-rodeo'));
+    assert.ok(APEX_PRODUCTION_BAR.length >= 6, 'APEX_PRODUCTION_BAR must codify all 6 commercial pillars');
 
     const grounding = knowledgeGrounding('noir-rodeo', 'Club / DJ');
     assert.ok(grounding.includes('pulse-rubber-rodeo-sub'));
+    assert.ok(grounding.includes('Apex Commercial Production & Mix Bar'));
     assert.ok(edmCouncilGrounding().includes('Discovered by Pulse'));
+    assert.ok(MIX_ENGINEER_PROFILES.some((m) => m.id === 'apex-cinema-club'), 'Dante Reyes apex-cinema-club mix engineer must be registered');
+
+    // Deterministic Chora Studio Music Council surfaces the Apex 3-plane & physical-model bar
+    const advice = localAdvice({ genre: 'apex-club-anthem', platform: 'Club / DJ' });
+    const joinedAdvice = advice.proposals.flatMap((p) => p.moves.map((m) => m.text)).join(' ');
+    assert.ok(joinedAdvice.includes('cornu-pulse-apex-horn-stabs'));
+    assert.ok(joinedAdvice.includes('arco-pulse-apex-lush-strings'));
+    assert.ok(joinedAdvice.includes('pulse-apex-808-slide'));
 
     assert.equal(ENGINEER_SEATS.length, 10);
     assert.ok(ENGINEER_SEATS.some((e) => e.habits.some((h) => /upright bass/i.test(h))));
@@ -144,10 +186,17 @@ describe('Chora Councils, Writers & Virtual Musicians — Apex Elohim & Noir Rod
     assert.ok(DJ_COUNCIL.some((d) => d.id === 'sable-kane'));
     assert.ok(PRODUCERS.some((p) => p.id === 'rodeo-switch'));
     assert.ok(PRODUCERS.some((p) => p.id === 'ritual-racer'));
+    assert.ok(PRODUCERS.some((p) => p.id === 'apex-block-party'));
     assert.ok(INFLUENCES['apex-ritual']);
     assert.ok(INFLUENCES['footwork-ghettotech'].guests.some((g) => g.preset === 'lyra-pulse-velvet-strings'));
     const discIds = new Set(airingDiscoveries().map((d) => d.id));
-    assert.ok(discIds.has('sultry-velvet-upright') && discIds.has('ritual-scat-heckler') && discIds.has('noir-velvet-trumpet'));
+    assert.ok(
+      discIds.has('sultry-velvet-upright') &&
+      discIds.has('ritual-scat-heckler') &&
+      discIds.has('noir-velvet-trumpet') &&
+      discIds.has('apex-brass-section-punch') &&
+      discIds.has('apex-lush-cinema-strings'),
+    );
   });
 });
 

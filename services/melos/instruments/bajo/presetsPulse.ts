@@ -153,4 +153,39 @@ export const BAJO_PULSE_PRESETS: BajoPreset[] = [
     },
     macros: { weight: 0.84, grit: 0.30, wobble: 0, space: 0.03 },
   },
+  {
+    id: 'pulse-apex-808-slide',
+    name: 'Pulse Apex 808 Portamento Sub',
+    genre: 'Discovered by Pulse',
+    description: 'Clean dead-center mono 808 sub fundamental with warm 2nd/3rd tube harmonic edge (95–260 Hz) and responsive rubber-band pitch glide — calibrated from Block Party King, Hold Still—Then Move, and Heel to the Dirt.',
+    family: 'synth',
+    params: {
+      ...base(),
+      [P.GLIDE]: 0.22,
+      [osc(0, O.ANALOG_SHAPE)]: 2, // pure warm triangle core
+      [osc(0, O.LEVEL)]: 0.66,
+      [osc(1, O.ENABLE)]: 1,
+      [osc(1, O.ANALOG_SHAPE)]: 2,
+      [osc(1, O.LEVEL)]: 0.28,
+      [osc(1, O.COARSE)]: semi(12), // warm 2nd-harmonic small-speaker translation
+      [P.SUB_LEVEL]: 0.96,
+      [P.SUB_SHAPE]: 3, // pure sine sub
+      [flt(0, F.CUTOFF)]: cut(340),
+      [flt(0, F.RES)]: 0.16,
+      [flt(0, F.ENV_AMT)]: 0.36,
+      [flt(0, F.DRIVE)]: 0.34,
+      [env(0, E.DECAY)]: sec(0.68),
+      [env(0, E.SUSTAIN)]: 0.86,
+      [env(0, E.RELEASE)]: sec(0.18),
+      [env(1, E.DECAY)]: sec(0.16),
+      [env(1, E.SUSTAIN)]: 0.10,
+      [scorch(0, SC.ALG)]: 0, // warm asymmetric tube saturation above 125 Hz
+      [scorch(0, SC.DRIVE)]: 0.32,
+      [SC.FOCUS]: 0.34,
+      [SC.SUB]: subHz(125),
+      [MONO_BELOW]: monoHz(150),
+      [RV.MIX]: 0,
+    },
+    macros: { weight: 0.94, grit: 0.32, wobble: 0, space: 0 },
+  },
 ];

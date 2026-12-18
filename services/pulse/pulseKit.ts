@@ -106,10 +106,12 @@ export function makePulseKick(archetype: PulseKickArchetype, rootPc: number): Dr
         click: 0.18, drive: 0.14, tone: 0.48, noise: 0, fm: 0,
       });
     case '808-booty':
-      // Deep trunk-rattling Miami / Detroit 808 kick: huge key-tuned boom + warm upper harmonics
+      // Iconic Miami 808 trunk boom on MEKA sub-kick patch (`decay: 1.48`) while clubDrums.ts
+      // tightens regular `kick` hits to 0.36s with warm 95-135 Hz chest punch and reserves 0.92s
+      // strictly for dedicated `subKick` drops!
       return newDrumSynth('kick', 'sub', {
-        tune: kickTuneHzForPc(rootPc, false), decay: 1.38, pitchAmt: 19, pitchDecay: 0.042,
-        click: 0.34, drive: 0.30, tone: 0.54, noise: 0, fm: 0.08,
+        tune: kickTuneHzForPc(rootPc, false), decay: 1.48, pitchAmt: 22, pitchDecay: 0.036,
+        click: 0.42, drive: 0.34, tone: 0.56, noise: 0, fm: 0.12,
       });
     case 'dubstep-heavy':
       // Tight, ultra-punchy festival dubstep kick engineered to slam through heavy wobble sub
@@ -257,10 +259,11 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
     },
     clap: {
       patch: makePulseClap(spec.clap),
-      level: 0.82,
+      level: 0.84,
       pan: 0.04,
-      verbSend: spec.clap === 'wide' ? 0.40 : 0.26,
-      delaySend: 0.16,
+      // Apex 3-Plane Front-Dry Discipline: crisp front-plane group claps cut cleanly in front of wide strings/brass
+      verbSend: spec.clap === 'wide' ? 0.16 : 0.09,
+      delaySend: 0.10,
     },
     hatC: {
       patch: newDrumSynth('hat', hatModel, {
@@ -328,10 +331,11 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
         tune: 420, decay: 0.05, noiseDecay: 0.04, mix: 0.22,
         tone: 0.78, snap: 0.75, pitchAmt: 2, detune: 1.8, drive: 0.12,
       }),
-      level: 0.46,
-      pan: -0.30,
-      verbSend: 0.26,
-      delaySend: 0.30,
+      level: 0.50,
+      pan: -0.32,
+      // Razor-dry laughing front-plane rimshot (Apex Elohim / Rodeo study: < 8% verb!)
+      verbSend: 0.05,
+      delaySend: 0.10,
     },
     cowbell: {
       // Classic TR-808 Miami / Detroit booty-bass metallic cowbell (540 Hz + 800 Hz ratio 1.48!)
@@ -340,26 +344,27 @@ export function buildPulseKit(rootPc: number, spec: PulseKitSpec): PulseKit {
       }),
       level: 0.40,
       pan: 0.42,
-      verbSend: 0.20,
-      delaySend: 0.24,
+      verbSend: 0.08,
+      delaySend: 0.12,
     },
     perc: {
       patch: spec.percStyle === 'membrane'
         ? newDrumSynth('perc', 'membrane', { tune: percHz * 0.65, decay: 0.22, ratio: 1.42, fm: 0.2, tone: 0.55, pitchAmt: 4 })
         : newDrumSynth('perc', 'fm', { tune: percHz, decay: 0.14, ratio: 1.5, fm: 0.45, tone: 0.62, pitchAmt: 3 }),
-      level: 0.34,
+      level: 0.38,
       pan: 0.54,
-      verbSend: 0.28,
-      delaySend: 0.38,
+      // Dead-dry front-plane congas/bongos/darbukka contrasting against reverberant rear cinema brass & strings!
+      verbSend: 0.06,
+      delaySend: 0.10,
     },
     tom: {
       patch: spec.percStyle === 'log'
         ? newDrumSynth('tom', 'analog', { tune: rootHz * 1.5, decay: 0.34, pitchAmt: 9, pitchDecay: 0.045, noise: 0.05, tone: 0.42, fm: 0.24 })
-        : newDrumSynth('tom', 'analog', { tune: tomHz, decay: 0.28, pitchAmt: 7, pitchDecay: 0.06, noise: 0.12, tone: 0.52, fm: 0.12 }),
-      level: 0.56,
+        : newDrumSynth('tom', 'analog', { tune: tomHz, decay: 0.30, pitchAmt: 8, pitchDecay: 0.052, noise: 0.14, tone: 0.56, fm: 0.14 }),
+      level: 0.62,
       pan: -0.26,
-      verbSend: 0.20,
-      delaySend: 0.16,
+      verbSend: 0.10,
+      delaySend: 0.08,
     },
     snareRoll: {
       patch: newDrumSynth('snare', 'analog', {

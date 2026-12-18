@@ -1,6 +1,6 @@
 # Apex Elohim — Structural, Sonic & Compositional Study for Pulse 8.3 & Chora
 
-Source folder: `D:\plajah game assets deign from promtps\racer\Music apex elohim` (15 MP3 files, studied by direct audio listening).
+Source folder: `D:\plajah game assets deign from promtps\racer\Music apex elohim` -> deployed into `public/games/apex/music/` (`music.json`: **28 unique MP3 tracks** — `menu0.mp3` + `drive0.mp3`–`drive26.mp3`, studied by direct audio listening).
 
 Purpose:
 1. Break down each track structurally, sonically, and compositionally (groove architecture, tempo/feel, harmonic/modal palette, percussion layering, bass tuning, brass/string/synth/vocal design, transitions & dynamics, mix depth staging).
@@ -206,51 +206,107 @@ Purpose:
      - Literally articulates the mix-engineering rule: *"Hands clap left, then answer right / brass cuts through like a warning sign / little gaps where the air goes thin / then the low end pulls us in!"*
   5. **Abrupt Stripped-Back Breakdown (2:00–2:32)**: Drops instantly to dry hand drums + floating vocal (`"Easy now... no ground... just breathe... then sound!"`) -> frantic tom-roll buildup.
   6. **Final Combined Climax & Percussion Circle Outro (2:32–end)**: *"Straight step, split step, both collide / hold the line and let it ride!"* -> straight 4/4 stomp and frantic broken footwork lock together at peak club pressure -> closes on an **ultra-dry stereo conga/rimshot/cowbell/clap percussion circle** (`v2` caps it with a final big brass fanfare hit!).
-- **Note on `apex elohim 2.mp3`**: Exact byte-size match (`4,299,693` bytes) to `apex elohim.mp3`.
+- **Note on `apex elohim 2.mp3`**: Exact byte-size match (`4,299,693` bytes) to `apex elohim.mp3` (`menu0.mp3`).
 
 ---
 
-## Cross-Album Synthesis: The 5 Structural, Sonic & Engineering Pillars
+## Wave 2 Additions — 14 New Apex Tracks (`drive13.mp3`–`drive26.mp3`, 6 Song Families)
 
-Studying all 14 unique tracks together reveals a remarkably cohesive, commercial-grade musical language bridging **High-Speed Cinema Ritual** (`apex elohim`, `Ritual Breakbeat`, `Ritualistic Groove`, `High-Speed Ritual 1–4`) and **Sultry Noir Footwork × GhettoTech Rodeo** (`Ride It Rough 1–3`, `Ride It Rough, Ride It Low`, `Ride Close, Ride Rough`, `Ride That Rhythm 1–2`):
+Direct audio study of the 14 newer Apex driving tracks reveals how the commercial bar matured from raw underground rodeo experiments into **radio-ready, cinematic block-party club anthems** with ultra-tight kicks, 8-player funk/big-band horn stabs, sweeping cinema strings, 2-mode booming floor toms, and breathtaking chamber-quartet / acoustic breakdowns:
 
-### 1. Front-Dry vs. Rear-Wet Depth Staging (The Mix Secret)
-- **Front Plane (Ultra-Dry, Crisp, Stereo-Separated)**: Hand percussion (congas, bongos, darbukka, timbales, sharp `2.5–4.5 kHz` laughing rimshots, L/R bouncing handclaps), plucked acoustic hooks (oud/mandolin/saz 16th ostinatos), and upright bass finger attack (`150–450 Hz` woody knock). Minimal reverb (`< 8%` send).
-- **Mid Plane (Warm, Intimate, Tactile)**: Deep post-grunge / sultry smoky vocals (`250 Hz – 2.5 kHz`), walking/plucked upright bass body, muted noir jazz trumpet (`BODY ~ 0.80`, `BRIGHTNESS ~ 0.62`), and rhythmic chopped vocal scats acting as hyper-percussive hi-hat/clavinet layers.
-- **Rear Plane (Colossal, Wide, Reverberant Cinema Space)**: Huge brass braams (`80–400 Hz` low-brass weight + `2–4.5 kHz` horn warning bite), **lush sweeping velvet strings** (`C4–G5`, high-passed gently at `~220 Hz` so they never cloud upright bass or sub), urgent 16th-note **spiccato action string ostinatos**, and ritual call-and-response choirs (`"FIRE!"`, `"Oh-oh-oh!"`).
+### 15–16. `Ride Close, Ride Rough (Dec 17)` & `v2 alt` (`drive13.mp3`, `drive14.mp3`)
+- **Family / Vibe**: **Noir Cinema Chamber-Strings × Footwork/GhettoTech Anthem** (~150–156 BPM, sultry strutting vocal + sweeping orchestral strings + intimate chamber quartet + blazing big-band brass stabs + rubbery portamento 808 sub).
+- **Structural & Arrangement Highlights**:
+  - Instant 8-bar cinematic cold-open (sultry vocal tease + lush string swell + bright brass accent) drops cleanly into a sparse tight groove where the bass hook stays 1–2 notes deep.
+  - **2:04 Intimate Chamber Quartet Pivot**: Strips the roaring club mix all the way down to a **4-player close-miked scoring string quartet + bare dry finger-plucked upright bass**, then surges back via rolling 18" floor toms into the double-force combined chorus.
+- **Instrument Targets**: `arco-pulse-noir-quartet`, `arco-pulse-apex-lush-strings`, `cornu-pulse-apex-horn-stabs`, `pulse-sultry-upright` / `lyra-pulse-velvet-upright`.
 
-### 2. Dual-Bass Architecture: Woody Upright Bass ↔ Mono Portamento Rubber Sub
-- **Noir Verses / Intros / Stripped Breakdowns**: **Acoustic Upright Double Bass** (warm woody pluck, sympathetic body resonance `130–380 Hz`, natural jazz/blues sliding walk) creates smoky, seductive intimacy.
-- **Club Drops / Booty-House & Footwork Sections**: **Deep Rubber-Band Sub Melody** (`38–115 Hz` strictly dead-center mono, `MONO_BELOW >= 0.58`) with quick portamento slides (`pitchBend` / glide `40–75 ms`) + **gritty band-limited upper-bass stabs** (`160–900 Hz`, sharp sidechain ducking on the kick) — keeping the bass hook **stubbornly simple (1–3 notes)** while the drums escalate into organized chaos!
+### 17–20. `Rodeo of the Damned` & `v2 / v3 / v4 alt` (`drive15.mp3`–`drive18.mp3`)
+- **Family / Vibe**: **Colossal Subterranean Brass Braam × Post-Grunge Footwork Rodeo** (~148–160 BPM, scarred baritone & gospel-soul belts answering towering bass trombone/tuba braams, frantic 16th spiccato string chases, and razor-dry L/R bouncing claps & laughing rimshots).
+- **Structural & Arrangement Highlights**:
+  - Trades **4 bars straight club stomp** with **4 bars broken footwork scatter**, anchored by a stubbornly simple mono 808 slide (`38–115 Hz` dead center) and ducking mid-bass stabs.
+  - Pre-drop **1/2 to 2-beat dead-air micro-silence pockets** let a single brass stab or dry rimshot hang in empty air before the low end slams back with maximum dynamic punch.
+- **Instrument Targets**: `cornu-pulse-rodeo-braam`, `arco-pulse-apex-spiccato`, `pulse-apex-808-slide`, `pulse-apex-rodeo-tom`.
 
-### 3. The 4-Bar Groove Trade & Micro-Silence Pocket Architecture
-- **4 + 4 Alternation**: Trade **4 bars of straight pounding 4/4 stomp** (booty-house / dark racing club) with **4 bars of frantic broken rhythm** (Chicago footwork triplet/16th scatter or chopped funk/jungle breakbeat).
-- **Silence Pockets ("Little gaps where the air goes thin")**: Drop all drums + bass for `1/2` to `2` beats right before bar-4 turns and chorus drops (leaving only a breathy vocal phrase, dry rimshot, or single brass swell) so the low end slams back with maximum perceived loudness without pushing the limiter harder!
-- **Abrupt Stripped-Back Breakdown -> Full Collision**: Every standout track strips abruptly into either (a) **noir intimacy** (lush strings + piano/harp + solo muted trumpet / whispered vocal) or (b) **pure dry drum circle** (congas/djembe/rimshots/vocal chant), then **combines both grooves simultaneously at full force** in the final climax!
+### 21–22. `Block Party King` & `v2 alt` (`drive19.mp3`, `drive20.mp3`)
+- **Family / Vibe**: **Funk Big-Band Horn-Section Club Stomp × GhettoTech Block-Party Anthem** (~126–134 / 152 BPM feel, explosive 8-player brass punches answering vocal breath gaps, tight 280–340 ms punchy club kick, crisp L/R stereo handclaps, Afro-Latin congas, and roaring crowd energy).
+- **Structural & Arrangement Highlights**:
+  - **The Archetypal Block-Party Skeleton** (now encoded as Pulse producer **`apex-block-party` — Maren Sterling**): 8-bar brass-and-drum cold open with instant hook tease -> sparse bass+kick+rimshot verse -> lush string pre-chorus lift -> dead-air stop -> explosive big-band brass + sub chorus -> 4+4 straight/broken groove trade -> abrupt stripped tom-roll/conga breakdown -> combined double-force climax -> dry drum-circle or brass-tag outro.
+- **Instrument Targets**: `cornu-pulse-apex-horn-stabs`, `cornu-pulse-horn-riser-swell`, `lyra-pulse-apex-brass-fanfare`, tight `clubDrums` `808-booty` kick (`0.36 s` decay, `95–135 Hz` round chest thump).
 
-### 4. Acoustic-Electronic Hybrid Melodic Drivers
-- **Hypnotic 16th Plucked Ostinato (Oud / Mandolin / Saz / Acid Pluck)**: Anchors high-speed racing tracks (`128–138 BPM`) across orchestral, tribal, and electronic transitions; builds energy via **filter cutoff & resonance sweeps** rather than generic white-noise risers.
-- **Spiccato Action Strings vs. Lush Velvet Strings**: Toggle between urgent dry 16th-note minor spiccato ostinatos (chase/build) and wide blooming legato velvet strings (sultry noir intro/breakdown/chorus halo).
-- **Brass Cuts Through Like a Warning Sign**: Tight horn section stabs (`2–4.5 kHz` punch) punctuate bar boundaries and silence pockets, contrasting with sustained subterranean brass braams on phrase downbeats.
+### 23–24. `Hold Still—Then Move` & `v2 alt` (`drive21.mp3`, `drive22.mp3`)
+- **Family / Vibe**: **Hyper-Dynamic Stop-Start Cinema Club** (~136–154 BPM, surgical full-band stops followed by spring-loaded brass & sliding 808 releases, lush sweeping strings above `220 Hz`, and an intimate chamber-string/piano close).
+- **Structural & Arrangement Highlights**:
+  - Treats **silence as a lead instrument**: deliberate 1- to 2-beat complete cutouts right before every chorus turn make the returning kick + 808 slide feel physically twice as loud without smashing the master bus.
+  - **2:43 Intimate Chamber-String / Piano Outro**: Dissolves abruptly from full club pressure into a breathtaking acoustic chamber cadence so the song lingers emotionally after it ends.
+- **Instrument Targets**: `arco-pulse-apex-lush-strings`, `arco-pulse-noir-quartet`, `pulse-apex-808-slide`, council micro-silence stop rules (`councilRoom.ts`).
 
-### 5. Instrument Tuning & Preset Blueprint (`Discovered by Pulse`)
-Every custom preset authored from this study adheres strictly to Chora's hygiene rules (zero noise floors, mono sub `< 135 Hz`, preserved wavetable frames, verified non-silent/zero-NaN/zero-clip in `plajah_audio.wasm`):
+### 25–26. `My Reins, My Name` & `v2 alt` (`drive23.mp3`, `drive24.mp3`)
+- **Family / Vibe**: **Swaggering Soul-Rodeo Cinema Anthem** (~132–150 BPM, heroic 8-horn French horn fanfare swells, woody close-miked upright bass walking in the verses before handing off to mono sliding 808 sub in the chorus, crisp dry congas & laughing rimshots).
+- **Structural & Arrangement Highlights**:
+  - Textbook **Dual-Bass Handoff**: close-miked woody upright bass (`140–380 Hz` chest + `1.8 kHz` finger attack, dead-dry `5%` verb) carries the seductive verse, then hands off seamlessly to the clean mono portamento 808 sub (`< 135 Hz`) + brass fanfare wall in the chorus.
+- **Instrument Targets**: `cornu-pulse-horn-riser-swell`, `pulse-sultry-upright`, `lyra-pulse-velvet-upright`, `pulse-apex-808-slide`.
+
+### 27–28. `Heel to the Dirt` & `v2 alt` (`drive25.mp3`, `drive26.mp3`)
+- **Family / Vibe**: **Raw Stomp-and-Tom Rodeo Showcase** (~138–156 BPM, booming 18" rawhide floor-tom rolls carrying entire breakdowns and transitions, sharp dry rimshot hecklers, fierce brass warning stabs, and double-force groove collision finale).
+- **Structural & Arrangement Highlights**:
+  - Proves percussion isn't wallpaper: **2-mode circular membrane floor toms** (`1.0x` fundamental + `1.59x` J11 Bessel overtone + `6 ms` palm/stick skin slap) and ultra-dry (`< 8%` verb) L/R bouncing claps drive whole 8-bar breakdowns solo before brass and sub explode back in.
+- **Instrument Targets**: `pulse-apex-rodeo-tom` (`SOMA`), upgraded 2-mode membrane toms & dry rimshots in `clubDrums.ts` / `pulseKit.ts`, `cornu-pulse-apex-horn-stabs`.
+
+---
+
+## Cross-Album Synthesis: The 6-Pillar Apex 28-Track Commercial Production & Mix Bar
+
+Studying all **28 unique Apex tracks** (`menu0` + `drive0`–`drive26`) establishes the permanent production, instrument-tuning, mixing, and arrangement standard across **both Chora Studio and Pulse 8.3** (codified in `APEX_PRODUCTION_BAR` in `services/melos/council/musicKnowledge.ts` and Mix Engineer `apex-cinema-club` — *Dante Reyes* in `edmKnowledge.ts`):
+
+### 1. Horns & Brass (3 Distinct Physical Archetypes)
+- **Explosive 8-Player Section Stabs (`CORNU`: `cornu-pulse-apex-horn-stabs`)**: Flared-bell `2.5–4.5 kHz` bite (`CN.BELL: 0.86`, `CN.TONGUE: 0.88`, `CN.BRASSINESS: 0.84`, `CN.MOD_DYN: 0`) answering vocal/melodic breath gaps and slicing through silence pockets.
+- **Colossal Subterranean Braams (`CORNU`: `cornu-pulse-rodeo-braam`)**: Bass trombone + tuba wall (`ARTIC: 4`, `DYNAMICS: 0.98`, `BRASSINESS: 0.92`, `BELL: 0.88`) occupying the wide reverberant rear cinema plane without masking the dry front percussion.
+- **Heroic Horn Fanfares & Smoky Solo Trumpet (`CORNU`: `cornu-pulse-horn-riser-swell`; `LYRA`: `lyra-pulse-apex-brass-fanfare` & `lyra-pulse-noir-trumpet` with physical lip-valve `LY.PHYS: 1` and `MF.ON: 0`)**.
+
+### 2. Strings (3 Distinct Physical Archetypes, HPF `>= 220 Hz`)
+- **Sweeping Wide Cinema Orchestra (`ARCO`: `arco-pulse-apex-lush-strings`)**: 16-player silky bloom (`WIDTH: 0.92`, `BASS_OCTAVE: 0.42`, `MOD_DYN: 0`), voiced in `C4–G5` and gently high-passed above `220 Hz` so zero mud collides with upright bass or sub.
+- **Razor-Tight 16th Spiccato Chase (`ARCO`: `arco-pulse-apex-spiccato`, `LYRA`: `lyra-pulse-spiccato-chase`)**: Crisp bouncing 12-player ostinato (`TIGHTNESS: 0.14`, `BOW_FORCE: 0.78`, `ROSIN: 0.68`) driving builds and high-speed pivots.
+- **Intimate Noir Chamber Quartet (`ARCO`: `arco-pulse-noir-quartet`)**: 4-player close-miked scoring strings for jaw-dropping stripped breakdowns (`Ride Close, Ride Rough (Dec 17)`) and unforgettable acoustic outros (`Hold Still—Then Move`).
+
+### 3. Tight Punchy Kick (`260–360 ms`, Zero Tail Bloat)
+- Club/808 kicks stay compact (`0.36 s` decay on `clubDrums.ts` `808-booty` kick, keeping `0.92 s` strictly for long `subKick` drops) with warm **`95–135 Hz` round chest thump** + crisp **`3.2 kHz` beater click** so the kick punches cleanly over a separate sliding 808 sub instead of smearing the low end.
+
+### 4. Dual-Bass Architecture: Woody Upright Bass ↔ Mono Portamento 808 Sub
+- **Noir Intros / Verses / Stripped Breakdowns**: Close-miked woody upright bass (`GRAVIS`: `pulse-sultry-upright`; `LYRA`: `lyra-pulse-velvet-upright`, `WIDTH: 0.14–0.16`, dead-dry `RV.MIX: 0.05`, warm `140–380 Hz` body + `1.8 kHz` finger attack).
+- **Club Drops & Booty-House / Footwork**: Dead-center mono (`< 135 Hz`, `MONO_BELOW >= 0.60`) portamento 808 sub (`BAJO`: `pulse-apex-808-slide` & `pulse-rubber-rodeo-sub`) with subtle warm 2nd/3rd tube edge (`95–260 Hz`) for small-speaker/earbud translation + ducking mid-bass stabs (`160–900 Hz`) — keeping the bass hook **stubbornly simple (1–3 notes)** while drums escalate freely!
+
+### 5. Ultra-Dry Front-Plane Percussion & 2-Mode Booming Toms
+- **Front-Plane Dry Discipline (`< 8%` verb)**: Alternating L/R stereo-bouncing offbeat/fill handclaps (keeping beats 2 & 4 anchored center), sharp `2.5–4.4 kHz` dry laughing rimshots (`5 ms` crack), Afro-Latin congas/bongos/shakers, and **2-mode circular membrane floor toms** (`1.0x` + `1.59x` J11 Bessel overtone + `6 ms` skin slap; `SOMA`: `pulse-apex-rodeo-tom` + `clubDrums.ts`).
+
+### 6. 3-Plane Depth Staging & Commercial Song Architecture
+- **Front Plane**: Ultra-dry (`< 8%` verb), bright, stereo-separated percussion, plucked oud/guitar hooks, and upright finger transient.
+- **Mid Plane**: Warm, tactile vocals, upright bass wood chest, solo muted jazz trumpet, rhythmic scat chops.
+- **Rear Plane**: Wide reverberant cinema brass braams, lush strings (`>= 220 Hz`), spiccato chases, and call-and-response choirs.
+- **Song Skeleton**: 8-bar cinematic cold-open with instant hook tease -> sparse tight verse -> lush string pre-chorus -> `1/2` to `2`-beat **dead-air micro-silence stop** -> explosive brass + sliding sub chorus -> **4+4 straight/broken groove trade** -> abrupt stripped tom/noir chamber breakdown -> double-force combined collision climax -> memorable chamber-quartet or dry drum-circle outro.
+
+---
+
+### Complete Instrument Tuning & Preset Blueprint (`Discovered by Pulse` & Apex Physical Suite)
+Every custom preset authored from this 28-track study adheres strictly to Chora's hygiene rules (zero noise floors, mono sub `< 135 Hz`, `MOD_DYN: 0` on `ARCO`/`CORNU` so velocity drives physical bow/lip pressure directly, `MF.ON: 0` when `LY.PHYS: 1` on `LYRA` brass, verified non-silent/zero-NaN/zero-clip in `plajah_audio.wasm`):
 
 | Engine | Preset Name | Sonic Origin from Study | Key DSP Tuning |
 |---|---|---|---|
+| **CORNU** | `Pulse Apex Brass Section Stabs` | `Block Party King`, `Ride That Rhythm`, `Heel to the Dirt` | 8-player big-band staccato (`ENSEMBLE=5, SECTION=5, ARTIC=3, MOD_DYN=0`), flared-bell bite (`BELL=0.86, TONGUE=0.88, BRASSINESS=0.84, TIGHTNESS=0.14`). |
+| **CORNU** | `Pulse Apex Subterranean Braam` | `Rodeo of the Damned`, `apex elohim`, `Ride It Rough V2` | Colossal Bass Trombone + Tuba wall (`ARTIC=4, MOD_DYN=0, DYNAMICS=0.98, BRASSINESS=0.92, BELL=0.88, WIDTH=0.90`). |
+| **CORNU** | `Pulse Apex Cinema Horn Fanfare` | `My Reins, My Name`, `Block Party King` | 8-horn French horn fanfare swell (`ENSEMBLE=2, SECTION=5, MOD_DYN=0, BELL=0.84, HAND=0.28, WIDTH=0.92`). |
+| **ARCO** | `Pulse Apex Lush Cinema Strings` | `Hold Still—Then Move`, `Ride Close, Ride Rough (Dec 17)` | 16-player silky cinema string orchestra (`SECTION=9, MOD_DYN=0, BASS_OCTAVE=0.42, WIDTH=0.92`, HPF `>= 220 Hz` above sub/upright). |
+| **ARCO** | `Pulse Apex Spiccato Chase` | `Rodeo of the Damned`, `Ritual Breakbeat`, `High-Speed Ritual 3` | Razor-tight 12-player bouncing 16th spiccato (`ARTIC=2, MOD_DYN=0, TIGHTNESS=0.14, BOW_FORCE=0.78, ROSIN=0.68`). |
+| **ARCO** | `Pulse Apex Noir Chamber Quartet` | `Ride Close, Ride Rough (Dec 17)` `2:04`, `Hold Still—Then Move` `2:43` | Intimate close-miked 4-player scoring quartet (`ENSEMBLE=1, SECTION=2, MOD_DYN=0, BODY=0.88, LEGATO=0.84`). |
+| **LYRA** | `Pulse Apex Brass Fanfare` / `Pulse Noir Mute Trumpet` / `Pulse Velvet Upright` / `Pulse Spiccato Chase` / `Pulse Velvet Strings` | All 28 tracks (acoustic solo & live-band core) | Physical lip-valve brass (`LY.PHYS=1, MF.ON=0`), centered dry woody upright (`WIDTH=0.14–0.16, RV.MIX=0.05, BODY=0.90`), dry rosin spiccato & silky strings. |
+| **BAJO** | `Pulse Apex 808 Portamento Sub` | `Hold Still—Then Move`, `My Reins, My Name`, `Rodeo of the Damned` | Dead-center mono sine 808 (`MONO_BELOW=0.68, GLIDE=0.22, NOISE_LEVEL=0, RV.MIX=0`) with warm 2nd-harmonic tube edge (`95–260 Hz`) for earbud translation. |
 | **BAJO** | `Pulse Rubber Rodeo Sub` | `Ride It Rough 1–3`, `Ride That Rhythm` | Dead-center mono sub (`MONO_BELOW=0.64`), fast rubbery glide (`GLIDE=0.34`), warm woody punch + band-limited grit (`SC.DRIVE=0.28`, `SC.SUB=0.72`). |
 | **BAJO** | `Pulse Ritual Brass Bass` | `High-Speed Ritual 3`, `Ritual Breakbeat` | Snarling brass-formant racing bass (`T.AMOUNT=0.26`, `SC.DRIVE=0.46`, `MONO_BELOW=0.62`, snappy filter env for 134–138 BPM breakbeats). |
 | **BAJO** | `Pulse Apex Tribal Punch` | `apex elohim`, `Ritualistic Groove` | Tight woody-analog octave sub-punch (`MONO_BELOW=0.60`, fast 140 ms pluck decay, crisp 250 Hz knock) that never blurs dense congas. |
-| **ONDA** | `Pulse Phrygian Oud Arp` | `Ritualistic Groove`, `High-Speed Ritual 3–4` | Crisp zero-noise 16th-note plucked racing ostinato with woody-acid filter bite (`NOISE_LEVEL=0`, stereo width `0.58`). |
-| **ONDA** | `Pulse Rodeo Warning Stabs` | `Ride That Rhythm`, `Ride It Rough` | Tight, razor-sharp brass-synth club warning stabs (`2–4.5 kHz` bite, fast decay, zero noise floor) built to slice through silence pockets. |
-| **ONDA** | `Pulse Velvet Noir Strings` | `Ride It Rough v3`, `Ride It Rough, Ride It Low` | Lush, smoky, seductive cinema string bed with slow velvet bloom, gentle low-end clarity, and wide stereo shimmer. |
-| **VOLTA** | `Pulse Elohim Horn Braam` | `apex elohim`, `Ride It Rough apex V2` | Huge dark circuit-modeled cinema low-brass braam with ladder drive (`LADDER_DRIVE=0.52`), diode warmth, and wide brass chorus. |
-| **VOLTA** | `Pulse High-Speed Acid Womp` | `High-Speed Ritual 1–2` | Rubbery pitch-enveloped acid-funk/electro-brass womp stab with West-Coast wavefold grit (`NOISE_LVL=0`). |
-| **AURA** | `Pulse Sultry Cinema Strings` | `Ride It Rough, Ride It Low`, `Ride Close, Ride Rough` | Solina 3-phase lush analog velvet string ensemble (`ENS_ON=1, ENS_MODE=0, ENS_MIX=0.54`, `WARMTH=0.46`, `HUM=0, CRACKLE=0`). |
-| **AURA** | `Pulse Scarred Brass Pad` | `Ride It Rough apex V2`, `apex elohim` | Dark ominous low-brass/cello drone pad with 15 IPS tape saturation (`TAPE_SAT=0.42`) for stripped breakdowns & dark outros. |
-| **VELA** | `Pulse Ritual Temple Oud` | `Ritualistic Groove`, `High-Speed Ritual 4` | Resonant wooden-metallic modal oud/marimba pluck (`M.PARTIALS=0.34`) for Afro-Middle-Eastern racing arps. |
-| **VELA** | `Pulse Noir Harp Cadence` | `Ride It Rough v3`, `High-Speed Ritual 2–3` | Crystalline intimate acoustic harp/celesta modal pluck for velvet noir breakdowns and sunset outros. |
+| **GRAVIS** | `Pulse Sultry Upright Bass` | `My Reins, My Name`, `Ride It Rough v3`, `Ride It Rough, Ride It Low` | Close-miked woody acoustic upright bass (`RV.MIX=0.05`, warm `140–380 Hz` wood chest + crisp `1.2–2.6 kHz` finger pluck, `MASTER_GAIN` lifted for upfront presence). |
+| **SOMA** | `Pulse Apex Booming Rodeo Tom` / `Pulse Heckler Rim & Conga` | `Heel to the Dirt`, `Block Party King`, `apex elohim` | Tight 18" rawhide booming floor tom (`RV.MIX=0.08`) & ultra-dry front-plane Afro-Latin hand-drum/rimshot percussion (`RV.MIX=0.05`). |
+| **ONDA** | `Pulse Phrygian Oud Arp` / `Pulse Rodeo Warning Stabs` / `Pulse Velvet Noir Strings` | `Ritualistic Groove`, `Ride That Rhythm`, `Ride It Rough v3` | Zero-noise 16th plucked ostinato, sharp `2–4.5 kHz` brass-synth warning stabs, and upper-mid velvet noir string pad. |
+| **VOLTA** | `Pulse Elohim Horn Braam` / `Pulse High-Speed Acid Womp` | `apex elohim`, `High-Speed Ritual 1–2` | Analog ladder-driven cinema braam (`LADDER_DRIVE=0.52`) & West-Coast wavefold rubber womp (`NOISE_LVL=0`). |
+| **AURA** | `Pulse Sultry Cinema Strings` / `Pulse Scarred Brass Pad` | `Ride It Rough, Ride It Low`, `Ride It Rough V2` | Solina 3-phase velvet string ensemble (`ENS_ON=1, ENS_MODE=0, HUM=0, CRACKLE=0`) & 15 IPS tape dark brass drone (`TAPE_SAT=0.42`). |
+| **VELA** | `Pulse Ritual Temple Oud` / `Pulse Noir Harp Cadence` | `Ritualistic Groove`, `Ride It Rough v3`, `High-Speed Ritual 2–4` | Resonant modal oud/marimba (`M.PARTIALS=0.34`) & crystalline acoustic harp sunset cadence. |
 | **KLASMA** | `Pulse Ducking Rodeo Growl` | `Ride It Rough`, `High-Speed Ritual 2` | Gritty rhythmic upper-bass club stab engineered to duck cleanly around heavy kicks without muddying the mono sub. |
-| **GRAVIS** | `Pulse Sultry Upright Bass` | `Ride It Rough v3`, `Ride It Rough, Ride It Low` | Woody, smoky acoustic-upright style finger-plucked double bass with warm 150–380 Hz resonance for sultry noir verses & intros. |
-| **SOMA** | `Pulse Heckler Rim & Conga` | `apex elohim`, `Ride That Rhythm`, `Ritual Breakbeat` | Ultra-dry, crisp front-plane Afro-Latin hand-drum/rimshot percussion voice with sharp transient snap. |
-| **LYRA** | `Pulse Velvet Upright` / `Pulse Noir Mute Trumpet` / `Pulse Spiccato Chase` | All tracks (acoustic core) | Physical-modeled upright bass pluck, smoky weeping solo jazz trumpet, and dry urgent spiccato chase strings for Chora & Pulse live band treatments. |

@@ -147,10 +147,10 @@ export const GRAVIS_PRESETS: GravisPreset[] = [
     { [GV.PICKUP]: 0, [GV.STRINGS]: 0, [GV.STRING_AGE]: 0.8, [GV.PREAMP]: 1, [GV.EQ_BASS]: 0.75, [GV.EQ_TREBLE]: 0.2, [GV.PLUCK_POS]: 0.9, [GV.FINGER]: 1,
       [GV.MUTE]: 0.45, [GV.COMP]: 0.55, [GV.BLEND]: 0.3, [GV.CAB]: 0, [GV.AMP_TONE]: 0 }),
   mk('pulse-sultry-upright', 'Pulse Sultry Upright Bass', 'pulse',
-    'Smoky woody upright-style finger-plucked double bass with warm 150–380 Hz body resonance and lyrical slides for noir intros and stripped breakdowns.',
-    { [GV.PICKUP]: 0, [GV.STRINGS]: 0, [GV.STRING_AGE]: 0.68, [GV.PLUCK_POS]: 0.72, [GV.FINGER]: 0.78, [GV.TONE]: 0.34,
-      [GV.MUTE]: 0.16, [GV.SUSTAIN]: 0.58, [GV.LEGATO]: 1, [GV.SLIDE]: 0.22, [GV.COMP]: 0.42, [GV.AMP_TYPE]: 0, [GV.AMP_GAIN]: 0.24,
-      [GV.CAB]: 0, [GV.BLEND]: 0.32, [GV.AMP_TONE]: 0.18, [RV.MIX]: 0.08 }),
+    'Smoky woody upright-style finger-plucked double bass with crisp finger transient (1.2–2.6 kHz), warm 140–380 Hz resonant wood chest, and lyrical slides for noir intros and stripped breakdowns.',
+    { [GV.PICKUP]: 0, [GV.STRINGS]: 0, [GV.STRING_AGE]: 0.56, [GV.PLUCK_POS]: 0.64, [GV.FINGER]: 0.68, [GV.TONE]: 0.44,
+      [GV.MUTE]: 0.12, [GV.SUSTAIN]: 0.60, [GV.LEGATO]: 1, [GV.SLIDE]: 0.24, [GV.COMP]: 0.48, [GV.AMP_TYPE]: 0, [GV.AMP_GAIN]: 0.28,
+      [GV.CAB]: 0, [GV.BLEND]: 0.30, [GV.AMP_TONE]: 0.26, [RV.MIX]: 0.05 }),
 ];
 
 export const DEFAULT_GRAVIS_PRESET = GRAVIS_PRESETS[0]!;
