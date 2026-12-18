@@ -151,6 +151,18 @@ import {
   analyzeVoicePcmToProsody,
   samplesToPerformanceBeats,
 } from '../services/characterRigger/videoMotionActingCapture';
+import {
+  PROMPT_CHARACTER_PRESETS,
+  buildCharacterFromPrompt,
+} from '../services/characterRigger/promptToCharacter';
+import { computeMuscleFlexActivations } from '../playkit/avatar/poseMuscleFlex';
+import { updateLivingSkinPhysiology } from '../playkit/avatar/skinMaterial';
+import {
+  computeBodyProjectionBounds,
+  projectGarmentAtlasPixels,
+} from '../services/characterRigger/garmentTextureProjector';
+import { buildAnatomy } from '../services/argilla/creature/anatomy';
+import { bakeAnatomyToField } from '../components/avatar/designer/creaturePreview';
 
 // ── 1. Unified Skeleton Contract & Retargeting ────────────────────────────────────────────────────────────────
 
@@ -2129,4 +2141,138 @@ test('Studio Woman Character Library (24 templates), H-01..H-06 hair grids, Emot
     samples: [],
   });
   assert.equal(ds.clips.length, 1, 'dataset upsert stores captured clip cleanly');
+});
+
+// ── 19. Fast Extraction (<6s), Prompt-to-Character (Human + Argilla Creatures), Pose-Space Muscles, Blood Flow & Multi-View Garment Projection ──
+
+test('Sub-6s extraction, Prompt-to-Character (humans + Argilla creatures/hybrids), live pose-space muscles, blood flow & multi-view garment projection', async () => {
+  // 1. Prompt-to-Character: Humans (including animal-named hair like "wolf cut" staying Human!)
+  const anchor = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS[0].prompt);
+  assert.equal(anchor.kind, 'human', 'Broadcast Anchor builds as Human');
+  assert.ok(anchor.doc.anatomy.sliders.sex < 0.2, 'feminine presentation parsed');
+  assert.equal(anchor.doc.wardrobe.avatarOutfit?.outer, 'blazer-anchor', 'tailored blazer matched');
+
+  const rider = buildCharacterFromPrompt('Tall Black woman with wolf cut hair and crimson leather biker jacket');
+  assert.equal(rider.kind, 'human', '"wolf cut" hair phrase stays Human (never false-triggers Werewolf)');
+  assert.equal(rider.doc.hair.styleId, 'wolfcut', 'wolf cut hairstyle parsed');
+  assert.equal(rider.doc.wardrobe.avatarOutfit?.outer, 'jk-biker', 'leather biker jacket parsed');
+  assert.equal(rider.doc.wardrobe.avatarOutfit?.garmentOverrides?.outer?.color, '#9e1f2d', 'crimson color override parsed');
+
+  const smith = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS[2].prompt);
+  assert.equal(smith.kind, 'human');
+  assert.ok(smith.doc.anatomy.sliders.sex > 0.8 && smith.doc.hair.beardId === 'full', 'bearded masculine blacksmith parsed');
+
+  // 2. Prompt-to-Character: Argilla Creatures & Hybrids + Fast CPU SDF Baking
+  const ww = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS[3].prompt);
+  assert.equal(ww.kind, 'creature', 'Werewolf Stalker routes to Argilla creature rig');
+  assert.equal(ww.creature?.entry.id, 'werewolf');
+  assert.equal(ww.creature?.lineageLabel, 'Towering stalker', 'film lineage matched from prompt');
+  assert.ok((ww.creature?.heightMeters ?? 0) >= 2.0, 'towering stature preserved');
+
+  const pantherHybrid = buildCharacterFromPrompt(PROMPT_CHARACTER_PRESETS[4].prompt);
+  assert.equal(pantherHybrid.kind, 'creature', 'Panther-Woman Hybrid routes to Argilla hybrid');
+  assert.equal(pantherHybrid.creature?.entry.tune.quadruped, 0, 'panther-woman hybrid stands upright');
+  assert.equal(pantherHybrid.creature?.entry.surface.colors.base, '#17171b', 'obsidian black coat parsed');
+
+  const dragon = buildCharacterFromPrompt('Scaled emerald dragon warrior hybrid with long tail and claws');
+  assert.equal(dragon.kind, 'creature');
+  assert.equal(dragon.creature?.entry.surface.covering, 'scales');
+  assert.ok((dragon.creature?.entry.tune.tail ?? 0) >= 0.85 && (dragon.creature?.entry.tune.claws ?? 0) >= 0.75);
+
+  // Verify Argilla fast CPU sparse brick baker produces valid surface bricks cleanly in < 1500 ms
+  const tBake0 = performance.now();
+  const anat = buildAnatomy(ww.creature!.entry.tune);
+  const field = bakeAnatomyToField(anat, 12);
+  const bakeMs = performance.now() - tBake0;
+  assert.ok(field.cells.length > 20, `Argilla SDF baker emitted ${field.cells.length} surface bricks`);
+  assert.ok(bakeMs < 1500, `Argilla sparse brick bake stayed fast (${Math.round(bakeMs)} ms)`);
+
+  // 3. Fast Extraction (< 6 s) reports elapsedMs
+  const fastImg: RgbaImageData = { width: 120, height: 180, data: new Uint8ClampedArray(120 * 180 * 4) };
+  paintRect(fastImg, 0, 0, 120, 180, [242, 242, 244, 255]);
+  paintRect(fastImg, 44, 14, 76, 46, [196, 146, 118, 255]); // head
+  paintRect(fastImg, 32, 48, 88, 108, [44, 52, 76, 255]);   // jacket
+  paintRect(fastImg, 38, 108, 56, 168, [32, 36, 44, 255]);  // left leg
+  paintRect(fastImg, 64, 108, 82, 168, [32, 36, 44, 255]);  // right leg
+  const extRes = await extractHolisticCharacterFromPhoto(
+    { rgba: fastImg },
+    createDefaultHolisticCharacter('fast-test', 'Fast'),
+    { skipNetwork: true },
+  );
+  assert.ok(Number.isFinite(extRes.elapsedMs) && extRes.elapsedMs < 6000, `extraction finished well under 6s (${extRes.elapsedMs} ms)`);
+
+  // 4. Live Pose-Space Muscle Flexing + Full-Body Blood-Flow / Exertion Physiology
+  const restMuscles = computeMuscleFlexActivations({
+    elbowBendL: 0.1, elbowBendR: 0.1, shoulderLiftL: 0.05, shoulderLiftR: 0.05,
+    kneeBendL: 0.04, kneeBendR: 0.04, anklePush: 0, exertion: 0, manualFlex: 0,
+  });
+  const flexMuscles = computeMuscleFlexActivations({
+    elbowBendL: 1.65, elbowBendR: 0.2, shoulderLiftL: 1.0, shoulderLiftR: 0.1,
+    kneeBendL: 1.1, kneeBendR: 0.2, anklePush: 0.85, exertion: 0.82, manualFlex: 0.6,
+  });
+  assert.ok(flexMuscles.bicepsL > restMuscles.bicepsL + 0.6, `flexed left elbow pumps bicepsL (${restMuscles.bicepsL.toFixed(2)} -> ${flexMuscles.bicepsL.toFixed(2)})`);
+  assert.ok(flexMuscles.bicepsL > flexMuscles.bicepsR + 0.2, 'asymmetric elbow bend flexes left biceps more than right');
+  assert.ok(flexMuscles.quadsL > flexMuscles.quadsR + 0.3, 'asymmetric knee drive flexes left quad more than right');
+  assert.ok(flexMuscles.calves > 0.8 && flexMuscles.deltoids > 0.7 && flexMuscles.chestCore > 0.6, 'sprint exertion activates calves, delts & core');
+
+  const testSkinMat = new THREE.MeshPhysicalMaterial();
+  testSkinMat.userData = {
+    blood: { value: 0 }, exertion: { value: 0 }, sweat: { value: 0 },
+    veins: { value: 0 }, sss: { value: 1 }, pulse: { value: 0 },
+  };
+  updateLivingSkinPhysiology(testSkinMat, { flush: 0.85, exertion: 0.9, sweat: 0.75, veins: 0.65, sss: 1.35, pulsePhase: 1.5 });
+  assert.equal(testSkinMat.userData.blood.value, 0.85);
+  assert.equal(testSkinMat.userData.exertion.value, 0.9);
+  assert.equal(testSkinMat.userData.sweat.value, 0.75);
+  assert.equal(testSkinMat.userData.veins.value, 0.65);
+  assert.equal(testSkinMat.userData.sss.value, 1.35);
+
+  // 5. Multi-View Garment Texture Projection (Front crimson + Back emerald, skin rejection & gutter dilation)
+  const makePanel = (role: 'front' | 'back', color: [number, number, number, number]): any => {
+    const w = 80, h = 120;
+    const rgba: RgbaImageData = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+    paintRect(rgba, 0, 0, w, h, [245, 245, 245, 255]);
+    paintRect(rgba, 16, 10, 64, 110, color);
+    const mask = new Uint8Array(w * h);
+    for (let y = 10; y < 110; y++) for (let x = 16; x < 64; x++) mask[y * w + x] = 1;
+    return {
+      role, rgba, mask,
+      subjectBbox: [16 / w, 10 / h, 64 / w, 110 / h] as [number, number, number, number],
+      foregroundRatio: 0.5, isHeadCloseUp: false,
+    };
+  };
+  const frontPanel = makePanel('front', [190, 32, 48, 255]); // crimson front
+  const backPanel = makePanel('back', [34, 156, 78, 255]);   // emerald back
+  // Two triangles on a garment UV atlas: left half = front-facing (+Z), right half = back-facing (-Z)
+  const gSnap = {
+    positions: new Float32Array([
+      -0.14, 1.30, 0.10,   0.14, 1.30, 0.10,   0.0, 0.95, 0.10, // front tri (+Z)
+      -0.14, 1.30, -0.10,  0.14, 1.30, -0.10,  0.0, 0.95, -0.10, // back tri (-Z)
+    ]),
+    normals: new Float32Array([
+      0, 0, 1,  0, 0, 1,  0, 0, 1,
+      0, 0, -1, 0, 0, -1, 0, 0, -1,
+    ]),
+    uvs: new Float32Array([
+      0.08, 0.15,  0.42, 0.15,  0.25, 0.85,
+      0.58, 0.15,  0.92, 0.15,  0.75, 0.85,
+    ]),
+    indices: new Uint16Array([0, 1, 2, 3, 4, 5]),
+  };
+  const bounds = computeBodyProjectionBounds(
+    new Float32Array([0, 0, 0, 0, 1.72, 0, -0.18, 1.0, -0.12, 0.18, 1.0, 0.12]),
+    4,
+  );
+  const atlas = projectGarmentAtlasPixels('outer', gSnap, bounds, [frontPanel, backPanel], {
+    size: 128,
+    baseColorHex: '#33363c',
+    skinHex: '#d8a686',
+  });
+  assert.ok(atlas.coveragePct > 85, `projected multi-view garment coverage > 85% (got ${atlas.coveragePct}%)`);
+  assert.deepEqual(atlas.viewsUsed, ['front', 'back']);
+  // Verify front UV center (0.25, 0.45) is crimson (R >> G), and back UV center (0.75, 0.45) is emerald (G >> R)!
+  const fOff = (Math.round(0.45 * 128) * 128 + Math.round(0.25 * 128)) * 4;
+  const bOff = (Math.round(0.45 * 128) * 128 + Math.round(0.75 * 128)) * 4;
+  assert.ok(atlas.data[fOff] > 150 && atlas.data[fOff + 1] < 70, `front garment atlas picked up crimson (${atlas.data[fOff]},${atlas.data[fOff + 1]},${atlas.data[fOff + 2]})`);
+  assert.ok(atlas.data[bOff + 1] > 125 && atlas.data[bOff] < 70, `back garment atlas picked up emerald (${atlas.data[bOff]},${atlas.data[bOff + 1]},${atlas.data[bOff + 2]})`);
 });

@@ -24,7 +24,7 @@ import {
   type HeadProfileView,
   type MultiViewHeadFitReport,
 } from '../../../services/characterRigger/headGeometryFit';
-import { runOpenVinoMoge } from '../../../services/characterRigger/pipelineClient';
+import { probeHolisticRuntimes, runOpenVinoMoge } from '../../../services/characterRigger/pipelineClient';
 import type { SheetPanel } from '../../../services/characterRigger/sheetAnalyzer';
 import type { Role } from './context';
 
@@ -344,6 +344,11 @@ export class FaceTools {
     };
   }
 
+  /** Pre-warm MediaPipe FaceLandmarker WASM quietly in the background so extraction & Fit Face have zero cold-start lag. */
+  prewarmLandmarker(): void {
+    void faceLandmarker().catch(() => {});
+  }
+
   /**
    * True Multi-View 3D Head Geometry Resculpter + Texture Projector from split character sheet panels
    * (`headFront` + optional `headThreeQuarter` + optional `headProfile`).
@@ -352,7 +357,7 @@ export class FaceTools {
    */
   async fitFromHeadPanels(
     panels: { front: SheetPanel; threeQuarter?: SheetPanel; profile?: SheetPanel },
-    opts: { projectTexture?: boolean; skinRgb?: [number, number, number]; hairRgb?: [number, number, number] } = {},
+    opts: { projectTexture?: boolean; skinRgb?: [number, number, number]; hairRgb?: [number, number, number]; fast?: boolean } = {},
   ): Promise<ProjectedHeadResult | null> {
     const body = this.host.body(), map = this.host.map();
     if (!body || !map) return null;
@@ -385,7 +390,7 @@ export class FaceTools {
 
     let threeQuarterView: HeadLandmarkView | null = null;
     let threeQuarterProj: { img: HTMLCanvasElement; lm: LM; yawRad: number } | null = null;
-    if (panels.threeQuarter) {
+    if (panels.threeQuarter && !opts.fast) {
       const qCv = rgbaToCanvas(panels.threeQuarter.rgba);
       const qDet = lmEngine.detect(qCv)?.faceLandmarks?.[0];
       if (qDet) {
@@ -413,9 +418,9 @@ export class FaceTools {
       ? { rgba: panels.profile.rgba, mask: panels.profile.mask }
       : null;
 
-    // Opportunistic neural depth from local OpenVINO Arc/NPU lane (`:51125`, strict 650 ms timeout so offline
-    // browsers never stall; falls back seamlessly to zero-GPU photometric mid-face relief in < 15 ms!)
-    const ovDepth = await runOpenVinoMoge(panels.front.rgba, { timeoutMs: 650 }).catch(() => null);
+    // Opportunistic neural depth from local OpenVINO Arc/NPU lane (`:51125`) ONLY when cached probe saw it online!
+    const snap = await probeHolisticRuntimes().catch(() => null);
+    const ovDepth = snap?.openVino ? await runOpenVinoMoge(panels.front.rgba, { timeoutMs: 450, health: snap.openVino }).catch(() => null) : null;
     const frontView: HeadLandmarkView = {
       lm: frontNorm,
       width: frontCv.width,
@@ -436,13 +441,14 @@ export class FaceTools {
         this.status = 'Resculpting 3D head geometry from multi-view sheets…';
         this.onChange();
         await raf();
+        const isFast = !!opts.fast;
         // Prebuild Catmull-Clark Level-2 head hierarchy ONCE and reuse across initial + closed-loop passes!
         const levels = buildHeadLevels(cageData.cage, 2);
         const baseFitOpts = {
           stiffness: 15,
           hold: 0.34,
-          rounds: 4,
-          iterations: 360,
+          rounds: isFast ? 2 : 4,
+          iterations: isFast ? 180 : 360,
           outlineWeight: 0.22,
           symmetryBlend: 0.62,
           eyeRef: cageData.eyeRef,
@@ -464,15 +470,13 @@ export class FaceTools {
         this.bind();
         await raf();
 
-        // Closed-loop 3D render-vs-reference geometric feedback pass:
-        // Renders the live 3D head straight-on (+ 3/4), measures real MediaPipe landmark error vs the reference
-        // artwork in millimetres, feeds exact 3D corrections back into the solver, and reuses the final shots
-        // directly for UV texture projection so MediaPipe runs cleanly without blocking the browser!
+        // Closed-loop 3D render-vs-reference geometric feedback pass (fast mode: 1 front render shot reused directly
+        // for residual measurement + UV projection so full extraction finishes in < 6 s!).
         const Hnow = this.host.map()?.head ?? map.head;
         const eyeSpanM = Math.max(0.045, Hnow.eyeL.distanceTo(Hnow.eyeR));
         let bestReport = geometryReport;
         const renF = await this.shot(0);
-        const renQ = threeQuarterProj ? await this.shot(threeQuarterProj.yawRad) : null;
+        const renQ = !isFast && threeQuarterProj ? await this.shot(threeQuarterProj.yawRad) : null;
         if (renF) {
           bestFinalShot = renF;
           bestQShot = renQ;
@@ -484,7 +488,7 @@ export class FaceTools {
           });
           let bestRmsMm = fb.rmsMm;
           bestReport = { ...geometryReport, closedLoopRmsMm: fb.rmsMm, closedLoopGeometryPct: fb.geometryPct };
-          if (fb.geometryPct < 98.2) {
+          if (!isFast && fb.geometryPct < 98.2) {
             this.status = `Closed-loop 3D head polish (${fb.geometryPct.toFixed(1)}% · ${fb.rmsMm.toFixed(1)}mm)…`;
             this.onChange();
             await raf();
@@ -528,14 +532,15 @@ export class FaceTools {
       let projResult: ProjectedHeadResult | null = null;
       if (opts.projectTexture) {
         const finalShot = bestFinalShot ?? (await raf(), await this.shot(0));
-        // Reuse matching oblique 3/4 render (or capture if skipped) for multi-view cheek/jaw UV fusion!
-        const qShot = threeQuarterProj ? (bestQShot ?? await this.shot(threeQuarterProj.yawRad)) : null;
+        // Reuse matching oblique 3/4 render (skip extra MediaPipe pass in fast <6s mode)
+        const qShot = !opts.fast && threeQuarterProj ? (bestQShot ?? await this.shot(threeQuarterProj.yawRad)) : null;
         if (finalShot) {
           const proj = this.projectPhotoToHeadSkin(
             body,
             this.host.map() ?? map,
             finalShot,
-            threeQuarterProj && qShot ? { threeQuarter: { img: threeQuarterProj.img, lm: threeQuarterProj.lm, shot: qShot } } : undefined,
+            !opts.fast && threeQuarterProj && qShot ? { threeQuarter: { img: threeQuarterProj.img, lm: threeQuarterProj.lm, shot: qShot } } : undefined,
+            opts.fast ? 512 : 1024,
           );
           if (proj) {
             projResult = { ...proj, geometryReport };
@@ -699,6 +704,7 @@ export class FaceTools {
     map: BodyMap,
     s: { lm: LM; toPx: (w: THREE.Vector3) => [number, number]; viewDir?: THREE.Vector3 },
     extraViews?: { threeQuarter?: { img: HTMLCanvasElement; lm: LM; shot: { lm: LM; toPx: (w: THREE.Vector3) => [number, number]; viewDir: THREE.Vector3 } } },
+    texSize = 1024,
   ): ProjectedHeadResult | null {
     if (!this.photo) return null;
     const uvAttr = body.geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
@@ -922,7 +928,7 @@ export class FaceTools {
     const pad = 0.032;
     const u0 = Math.max(0, minU - pad), v0 = Math.max(0, minV - pad);
     const u1 = Math.min(1, maxU + pad), v1 = Math.min(1, maxV + pad);
-    const SIZE = 1024;
+    const SIZE = texSize;
     const colCv = document.createElement('canvas'); colCv.width = colCv.height = SIZE;
     const cg = colCv.getContext('2d', { willReadFrequently: true })!;
     const alpCv = document.createElement('canvas'); alpCv.width = alpCv.height = SIZE;

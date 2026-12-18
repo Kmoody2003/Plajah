@@ -131,8 +131,8 @@ function withHead(base: Loaded, baseKey: string, head: HeadSkin, headUrl: string
     }
     p = new Promise<HTMLImageElement>((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error(`head skin ${headUrl.slice(0, 80)}`)); im.src = headUrl; }).then((im) => {
       const [u0, v0, u1, v1] = head.rect;
-      // 2048² preserves full 1024² face sharpness (4× faster compositing & GPU upload than 4096² with zero visual loss!)
-      const N = 2048;
+      // 1024² for live data-URL head projections (4× faster compositing during <6s extraction); 2048² for baked production heads
+      const N = headUrl.startsWith('data:') ? 1024 : 2048;
       const c = document.createElement('canvas'); c.width = c.height = N;
       const g = c.getContext('2d')!;
       g.imageSmoothingEnabled = true;
@@ -367,25 +367,71 @@ const SCATTER_LIGHT = `
 `;
 const DIRECT_DIFFUSE = 'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );';
 const glslColor = (hex: string, k = 1): string => { const c = new THREE.Color(hex); return `vec3(${(c.r * k).toFixed(4)}, ${(c.g * k).toFixed(4)}, ${(c.b * k).toFixed(4)})`; };   // THREE.Color(hex) is already linear
+export interface SkinPhysiologyState {
+  /** Facial emotional flush (-1 pale fear/cold .. 0 neutral .. +1 flushed anger/blush). */
+  flush: number;
+  /** Full-body athletic exertion & capillary blood flow (0 resting .. 1 peak sprint/effort). */
+  exertion: number;
+  /** Sweat / moisture specular sheen on brow, chest, shoulders & arms (0 dry .. 1 glistened). */
+  sweat: number;
+  /** Subcutaneous venous vascularity on forearms, hands, temples & calves (0 smooth .. 1 vascular). */
+  veins: number;
+  /** Subsurface dermal light scattering multiplier (0 off .. 1 natural .. 1.6 enhanced). */
+  sss: number;
+  /** Systolic cardiac pulse phase in radians (advances at 60–155 BPM). */
+  pulsePhase: number;
+}
+
+/** Write live full-body blood flow, cardiac pulse, sweat, veins, and SSS uniforms onto the skin material. */
+export function updateLivingSkinPhysiology(
+  mat: THREE.Material | null | undefined,
+  state: Partial<SkinPhysiologyState>,
+): void {
+  if (!mat?.userData) return;
+  const ud = mat.userData as Record<string, { value: number } | undefined>;
+  if (state.flush !== undefined && ud.blood) ud.blood.value = Math.max(-1, Math.min(1, state.flush));
+  if (state.exertion !== undefined && ud.exertion) ud.exertion.value = Math.max(0, Math.min(1, state.exertion));
+  if (state.sweat !== undefined && ud.sweat) ud.sweat.value = Math.max(0, Math.min(1, state.sweat));
+  if (state.veins !== undefined && ud.veins) ud.veins.value = Math.max(0, Math.min(1, state.veins));
+  if (state.sss !== undefined && ud.sss) ud.sss.value = Math.max(0, Math.min(1.8, state.sss));
+  if (state.pulsePhase !== undefined && ud.pulse) ud.pulse.value = state.pulsePhase;
+}
+
 function drawTeeth(mat: THREE.MeshPhysicalMaterial): void {
   if (mat.userData.teeth) return;
   mat.userData.teeth = true;
-  mat.userData.wrinkle ??= { value: [0, 0, 0, 0, 0, 0] }; mat.userData.blood ??= { value: 0 }; mat.userData.faceMm ??= { value: new THREE.Vector2(32, 65) };
+  mat.userData.wrinkle ??= { value: [0, 0, 0, 0, 0, 0] };
+  mat.userData.blood ??= { value: 0 };
+  mat.userData.exertion ??= { value: 0 };
+  mat.userData.sweat ??= { value: 0 };
+  mat.userData.veins ??= { value: 0 };
+  mat.userData.sss ??= { value: 1.0 };
+  mat.userData.pulse ??= { value: 0 };
+  mat.userData.faceMm ??= { value: new THREE.Vector2(32, 65) };
   mat.defines = { ...(mat.defines ?? {}), PLAJAH_TEETH: '' };
   const before = mat.onBeforeCompile;
   mat.onBeforeCompile = (sh, renderer) => {
     before?.call(mat, sh, renderer);
-    sh.uniforms.uWrinkle = mat.userData.wrinkle; sh.uniforms.uFlush = mat.userData.blood; sh.uniforms.uFaceMm = mat.userData.faceMm;
+    sh.uniforms.uWrinkle = mat.userData.wrinkle;
+    sh.uniforms.uFlush = mat.userData.blood;
+    sh.uniforms.uExertion = mat.userData.exertion;
+    sh.uniforms.uSweat = mat.userData.sweat;
+    sh.uniforms.uVeins = mat.userData.veins;
+    sh.uniforms.uSss = mat.userData.sss;
+    sh.uniforms.uPulse = mat.userData.pulse;
+    sh.uniforms.uFaceMm = mat.userData.faceMm;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
 attribute vec3 tooth;
 attribute vec3 face;
 attribute float thin;
 varying vec3 vTooth;
 varying vec3 vFace;
-varying float vThin;`).replace('#include <begin_vertex>', `#include <begin_vertex>
+varying float vThin;
+varying vec3 vBodyPos;`).replace('#include <begin_vertex>', `#include <begin_vertex>
 vTooth = tooth;
 vFace = face;
 vThin = thin;
+vBodyPos = position;
 if (tooth.z > 2.5) transformed += vec3(0.0, -0.006, -0.012);`);
     const lights = THREE.ShaderChunk.lights_physical_pars_fragment;
     if (lights.includes(DIRECT_DIFFUSE)) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_pars_fragment>', lights.replace(DIRECT_DIFFUSE, DIRECT_DIFFUSE + SCATTER_LIGHT));
@@ -394,8 +440,14 @@ if (tooth.z > 2.5) transformed += vec3(0.0, -0.006, -0.012);`);
 varying vec3 vTooth;
 varying vec3 vFace;
 varying float vThin;
+varying vec3 vBodyPos;
 uniform float uWrinkle[6];
 uniform float uFlush;
+uniform float uExertion;
+uniform float uSweat;
+uniform float uVeins;
+uniform float uSss;
+uniform float uPulse;
 float plajahSkin = 1.0;
 float plajahThin = 0.0;
 uniform vec2 uFaceMm;
@@ -422,18 +474,35 @@ float wrinkleDepth() {
 }`).replace('#include <color_fragment>', `#include <color_fragment>
 float wrDepth = wrinkleDepth();
 diffuseColor.rgb *= 1.0 - min(0.3, wrDepth * 420.0);              // a crease holds a little shade
-if (vTooth.z < 0.5) {                                              // skin: the blood under it
+if (vTooth.z < 0.5) {                                              // skin: full-body blood flow, cardiac pulse & dermal vascularity
   float bx = abs(vFace.x), by = vFace.y, bon = smoothstep(0.9, 1.0, vFace.z), bside = step(0.0, vFace.x);
   float bcheek = exp(-(pow((bx - 1.25) / 0.7, 2.0) + pow((by + 0.5) / 0.45, 2.0)));
   float bnose = exp(-(pow(bx / 0.45, 2.0) + pow((by + 0.45) / 0.3, 2.0)));
   float bbrow = exp(-(pow(bx / 0.5, 2.0) + pow((by - 0.3) / 0.25, 2.0)));
   float bear = vThin * smoothstep(1.7, 2.3, bx);
-  float blood = uFlush * bon * clamp(0.4 + 0.6 * bcheek + 0.4 * bnose + bear, 0.0, 1.0);
-  blood += bon * (0.3 * bcheek * mix(uWrinkle[5], uWrinkle[4], bside) + 0.35 * bbrow * uWrinkle[1]);   // bunched skin reddens
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.04, 0.76, 0.76), clamp(blood, 0.0, 1.0));
-  float bpale = clamp(-blood, 0.0, 1.0), blum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float pulseBeat = 1.0 + (0.08 + 0.14 * uExertion) * pow(max(0.0, sin(uPulse)), 3.0);
+  float faceBlood = (uFlush + uExertion * 0.68) * bon * clamp(0.4 + 0.6 * bcheek + 0.4 * bnose + bear, 0.0, 1.0);
+  faceBlood += bon * (0.3 * bcheek * mix(uWrinkle[5], uWrinkle[4], bside) + 0.35 * bbrow * uWrinkle[1]);   // bunched skin reddens
+  // Full-body capillary perfusion under exertion: neck, collarbones, upper chest, shoulders, forearms & quads warm cleanly
+  float bodyChest = smoothstep(1.12, 1.48, vBodyPos.y) * smoothstep(1.64, 1.42, vBodyPos.y);
+  float bodyArms = smoothstep(0.18, 0.38, abs(vBodyPos.x)) * smoothstep(1.05, 1.45, vBodyPos.y);
+  float bodyLegs = smoothstep(0.28, 0.72, vBodyPos.y) * smoothstep(0.96, 0.70, vBodyPos.y);
+  float bodyFlush = (1.0 - bon) * (uExertion * 0.52 + max(0.0, uFlush) * 0.22) * clamp(0.32 + 0.58 * bodyChest + 0.42 * bodyArms + 0.28 * bodyLegs, 0.0, 1.0);
+  float blood = (faceBlood + bodyFlush) * pulseBeat;
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(1.06, 0.74, 0.72), clamp(blood, 0.0, 1.0));
+  float bpale = clamp(-faceBlood, 0.0, 1.0), blum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
   diffuseColor.rgb = mix(diffuseColor.rgb, blum * vec3(1.1, 1.05, 0.93), 0.45 * bpale);
-  plajahThin = vThin;
+  // Subtle anatomical subcutaneous veins on forearms/hands, temples & calves when vascularity > 0
+  if (uVeins > 0.01) {
+    float vZone = clamp(smoothstep(0.26, 0.48, abs(vBodyPos.x)) + smoothstep(0.56, 0.22, vBodyPos.y) * 0.7 + bon * smoothstep(1.3, 1.85, bx) * smoothstep(0.1, 0.5, by) * 0.45, 0.0, 1.0);
+    float vp1 = sin(vBodyPos.x * 92.0 + sin(vBodyPos.y * 28.0) * 1.9 + vBodyPos.z * 48.0);
+    float vp2 = sin(vBodyPos.y * 68.0 - sin(vBodyPos.x * 34.0) * 1.6 + vBodyPos.z * 54.0);
+    float veinLine = smoothstep(0.84, 0.99, abs(vp1 * 0.65 + vp2 * 0.35));
+    float veinAmt = veinLine * vZone * uVeins * (0.20 + 0.14 * uExertion);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.74, 0.87, 0.96), clamp(veinAmt, 0.0, 0.34));
+  }
+  plajahSkin = clamp(uSss, 0.0, 1.8);
+  plajahThin = vThin * clamp(uSss, 0.0, 1.8);
 } else plajahSkin = 0.0;
 if (vTooth.z > 2.5) diffuseColor.rgb = ${glslColor('#8a3f48', 0.3)};                             // the tongue, in the mouth's shade
 else if (vTooth.z > 0.5) {
@@ -470,6 +539,11 @@ if (vTooth.z > 0.5) {
   float rJaw  = smoothstep(-0.75, -1.15, ry) * (1.0 - rLips);
   float zoneR = clamp(roughnessFactor - rNose * 0.13 - rBrow * 0.09 - rLips * 0.18 - rLids * 0.07 + rJaw * 0.06, 0.26, 0.72);
   roughnessFactor = mix(roughnessFactor, zoneR, ron);
+  // Exertion & athletic sweat sheen across brow, nose, collarbones, shoulders & upper chest
+  if (uSweat > 0.01) {
+    float sweatZone = clamp(ron * (0.55 + 0.45 * (rBrow + rNose)) + (1.0 - ron) * smoothstep(1.02, 1.50, vBodyPos.y) * 0.85, 0.0, 1.0);
+    roughnessFactor = clamp(roughnessFactor - sweatZone * uSweat * 0.24, 0.14, 0.74);
+  }
 }`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 if (wrDepth > 0.0) {                                                // the crease as a dent in the surface
   vec3 wsx = dFdx(-vViewPosition), wsy = dFdy(-vViewPosition);

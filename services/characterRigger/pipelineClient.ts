@@ -200,15 +200,23 @@ export function resampleFloat32Field(
   return out;
 }
 
-/** Probe both local AI runtimes and build a thermal-safe, zero-thrash multi-chip schedule. */
+let _cachedProbe: { key: string; at: number; snap: HolisticRuntimeSnapshot } | null = null;
+const PROBE_CACHE_TTL_MS = 30_000;
+
+/** Probe both local AI runtimes (cached 30 s with snappy 320 ms localhost timeout) and build a thermal-safe schedule. */
 export async function probeHolisticRuntimes(
-  opts: { openVinoUrl?: string; tela3dUrl?: string; licensePolicy?: LicensePolicy } = {},
+  opts: { openVinoUrl?: string; tela3dUrl?: string; licensePolicy?: LicensePolicy; forceRefresh?: boolean; timeoutMs?: number } = {},
 ): Promise<HolisticRuntimeSnapshot> {
   const ovUrl = opts.openVinoUrl ?? OPENVINO_LANE_URL;
   const t3Url = opts.tela3dUrl ?? TELA3D_LANE_URL;
+  const key = `${ovUrl}|${t3Url}|${opts.licensePolicy ?? ''}`;
+  if (!opts.forceRefresh && _cachedProbe && _cachedProbe.key === key && Date.now() - _cachedProbe.at < PROBE_CACHE_TTL_MS) {
+    return _cachedProbe.snap;
+  }
+  const timeoutMs = opts.timeoutMs ?? 320;
   const [openVino, tela3d] = await Promise.all([
-    fetchJsonWithTimeout<OpenVinoHealth>(`${ovUrl}/health`),
-    fetchJsonWithTimeout<Tela3dCharacterPlanResponse>(`${t3Url}/tela3d/character-plan`),
+    fetchJsonWithTimeout<OpenVinoHealth>(`${ovUrl}/health`, timeoutMs),
+    fetchJsonWithTimeout<Tela3dCharacterPlanResponse>(`${t3Url}/tela3d/character-plan`, timeoutMs),
   ]);
 
   const hw: HardwareCapabilities = {
@@ -219,7 +227,9 @@ export async function probeHolisticRuntimes(
     licensePolicy: opts.licensePolicy ?? 'permissive_worldwide',
   };
 
-  return { openVino, tela3d, plan: planHardwareExecution(hw) };
+  const snap: HolisticRuntimeSnapshot = { openVino, tela3d, plan: planHardwareExecution(hw) };
+  _cachedProbe = { key, at: Date.now(), snap };
+  return snap;
 }
 
 /**

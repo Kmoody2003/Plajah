@@ -17,7 +17,7 @@ import { BODY_PRESETS } from '../../../playkit/avatar/presets';
 import { AVATAR_STORAGE_KEY, applyBodyShape, normaliseAvatar, type AvatarConfig } from '../../../playkit/avatar/bodyKit';
 import { fitSkeleton, type BoneDeltas } from '../../../playkit/avatar/skeletonFit';
 import { ContractPoser } from '../../../playkit/avatar/avatarPoser';
-import { applySkinTexture, type HeadSkin } from '../../../playkit/avatar/skinMaterial';
+import { applySkinTexture, updateLivingSkinPhysiology, type HeadSkin } from '../../../playkit/avatar/skinMaterial';
 import { applyEyeLook } from '../../../playkit/avatar/eyeMaterial';
 import { refineHead } from '../../../playkit/avatar/headRefine';
 import { FaceDriver } from '../../../playkit/avatar/faceDriver';
@@ -32,6 +32,9 @@ import { HolisticTabsController } from './holisticTabs';
 import { mountCharacterBuildCloth, type MountedBuildCloth } from './buildClothMount';
 import { exportSceneToHolisticGlb } from './exportGlb';
 import { SplatPreviewStage } from './splatPreview';
+import { CreaturePreviewStage } from './creaturePreview';
+import { buildProjectedGarmentTextures } from '../../../services/characterRigger/garmentTextureProjector';
+import type { PromptCharacterResult } from '../../../services/characterRigger/promptToCharacter';
 import { buildPuppet2DRig, Puppet2DDriver } from '../../../services/vtuber/puppet2D';
 import { CharacterFoleyRig } from '../../../services/characterRigger/foleyRig';
 import { collectRig3DGeometryTelemetry } from '../../../services/characterRigger/agenticInspector';
@@ -79,6 +82,10 @@ let mountedBuildCloth: MountedBuildCloth | null = null;
 let puppet2D: Puppet2DDriver | null = null;
 const foleyRig = new CharacterFoleyRig();
 let splatStage: SplatPreviewStage | null = null;
+let creatureStage: CreaturePreviewStage | null = null;
+let liveExertion = 0;
+let livePulsePhase = 0;
+let liveHeartRateBpm = 64;
 
 const SKIN_TONES = ['#f6dccb', '#eac3a6', '#dba987', '#c68a64', '#a86d4a', '#8d5638', '#6e3f27', '#55301e', '#3f2316', '#2c1810'];
 const IRIS = ['#5a3a22', '#3b2414', '#6b5a2e', '#3d6b3a', '#3a5f7d', '#6f8fa8', '#4a4a4a', '#7a4b2a'];
@@ -195,6 +202,7 @@ scene.add(key);
 const rimL = new THREE.DirectionalLight(0xb44ad9, 0.55); rimL.position.set(-2.5, 2.2, -2.2); scene.add(rimL);
 const rimR = new THREE.DirectionalLight(0xff2f7d, 0.35); rimR.position.set(2.6, 1.4, -2.4); scene.add(rimR);
 splatStage = new SplatPreviewStage(scene);
+creatureStage = new CreaturePreviewStage(scene);
 
 // floor: a soft spotlit disc and a thin brand ring
 const floorTex = (() => {
@@ -432,6 +440,11 @@ function applySkin() { if (dresser?.map) void applySkinTexture(dresser.map, stat
 function applyIris() { applyEyeLook(eyeMeshes, { iris: state.iris, sclera: headSkinNow()?.sclera }); }
 
 function updateStat() {
+  if (creatureStage?.active && creatureStage.lastStats) {
+    const s = creatureStage.lastStats;
+    $('stat').textContent = `Argilla ${s.name} · ${s.vertices.toLocaleString()} verts · ${s.triangles.toLocaleString()} tris · ${s.bones} bones · ${s.muscles} live muscles · ${s.furShells} fur shells (${s.buildMs}ms)`;
+    return;
+  }
   const meshes = morphMeshes();
   const verts = meshes.reduce((a, m) => a + m.geometry.getAttribute('position').count, 0);
   const clothStat = mountedBuildCloth
@@ -665,9 +678,10 @@ function renderPanel() {
     <div class="ad-eyebrow">Features</div><div class="ad-chips"><button class="ad-chip" data-sculpt-reset>Reset face</button></div>
     ${sculptSliders(true)}`;
   } else if (t === 'skin') {
-    ph.innerHTML = '<h2>Skin & PBR Reference</h2><p>Pick a tone. Lips, nails, teeth, melanin, and micro-pore textures follow it.</p>';
+    ph.innerHTML = '<h2>Skin, Blood Flow &amp; PBR</h2><p>Skin tone, living subcutaneous blood perfusion, sweat sheen, veins, SSS &amp; pose-space muscles.</p>';
     pb.innerHTML = `<div class="ad-eyebrow">Tone</div><div class="ad-swatches">${SKIN_TONES.map((c) =>
       `<button class="ad-swatch" data-skin="${c}" style="background:${c}" aria-pressed="${state.skin === c}" aria-label="Skin tone ${c}"></button>`).join('')}</div>
+      ${holisticTabs.physiologyQuickHtml()}
       ${sources('skin')}`;
   } else if (t === 'hair') {
     ph.innerHTML = `<h2>Hair</h2><p>${HAIR_STYLES.length} AAA styles + live Hair Sculpt + clickable reference sheet picker.</p>`;
@@ -716,9 +730,22 @@ function renderPanel() {
   }
 }
 
+let savedHumanName = 'Driver';
+
+function exitCreatureMode() {
+  if (!creatureStage?.active) return;
+  creatureStage.setVisible(false);
+  if (sceneRoot && holisticDoc.mediums.activePreview !== '3d_splat') sceneRoot.visible = true;
+  const nameEl = $('name') as HTMLInputElement | null;
+  if (nameEl && savedHumanName) { nameEl.value = savedHumanName; holisticDoc.name = savedHumanName; }
+  updateStat();
+}
+
 function wearLook(id: string) {
   const l = LOOK_BY_ID.get(id) ?? WOMAN_TEMPLATE_LOOKS.find((w) => w.id === id);
   if (!l) return;
+  exitCreatureMode();
+  dresser?.clearProjectedGarmentMaps();
   state.look = l.id; state.preset = '';
   state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...l.body };
   state.skin = l.skin; if (l.iris) state.iris = l.iris;
@@ -1041,7 +1068,8 @@ function clearBuildCloth() {
   updateStat();
 }
 
-function applyHolisticDoc(next: PlajahCharacterDoc) {
+function applyHolisticDoc(next: PlajahCharacterDoc, opts?: { deferRedress?: boolean }) {
+  exitCreatureMode();
   holisticDoc = next;
   const cfg = toAvatarConfig(next);
   Object.assign(state.sliders, cfg.sliders);
@@ -1054,11 +1082,13 @@ function applyHolisticDoc(next: PlajahCharacterDoc) {
   state.projectedHead = null;
   state.look = '';
   const nameEl = $('name') as HTMLInputElement | null;
-  if (nameEl) nameEl.value = next.name || cfg.name;
+  if (nameEl) { nameEl.value = next.name || cfg.name; savedHumanName = nameEl.value; }
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
-  redress();
-  applyIris();
-  renderPanel();
+  if (!opts?.deferRedress) {
+    redress();
+    applyIris();
+    renderPanel();
+  }
 }
 
 /** Auto-save working draft to localStorage only (does NOT overwrite Apex's player.json driver avatar). */
@@ -1249,6 +1279,32 @@ function frame() {
     camera.position.lerp(camGoal.pos, 1 - Math.exp(-dt * 6));
     if (camera.position.distanceTo(camGoal.pos) < 0.002) camGoal = null;
   }
+  // Live physiology: auto-couple locomotion + emotional arousal into full-body exertion, heart rate, blood flow & sweat
+  const locoTarget = !holisticTabs.physAutoLocomotion ? 0
+    : motion === 'run' ? 0.78 : motion === 'jump' ? 0.58 : motion === 'walk' ? 0.24 : 0;
+  const emoArousal = emoFrame ? Math.max(0, emoFrame.vad.arousal - 0.35) * 0.65 : 0;
+  const emoFlush = emoFrame
+    ? (emoFrame.dominantEmotion === 'angry_intense' ? 0.65
+      : emoFrame.dominantEmotion === 'urgent_tense' ? 0.35
+        : emoFrame.dominantEmotion === 'joyful' || emoFrame.dominantEmotion === 'playful_amused' ? 0.25
+          : emoFrame.dominantEmotion === 'vulnerable_sad' ? -0.35 : 0)
+    : 0;
+  const targetExertion = Math.max(holisticTabs.physExertion, Math.min(1, locoTarget + emoArousal));
+  liveExertion += (targetExertion - liveExertion) * Math.min(1, dt * (targetExertion > liveExertion ? 1.8 : 0.9));
+  liveHeartRateBpm = 62 + liveExertion * 94;
+  livePulsePhase = (livePulsePhase + dt * (liveHeartRateBpm / 60) * Math.PI * 2) % (Math.PI * 2);
+  const breathRateHz = emoFrame ? emoFrame.bodyActing.breathRateHz : (0.24 + liveExertion * 0.32);
+  const breathPhase = 0.5 + 0.5 * Math.sin(nowSec * breathRateHz * Math.PI * 2);
+
+  if (creatureStage?.active) {
+    creatureStage.update(dt, motion, Math.min(1, Math.max(liveExertion, emoArousal)), camera.position);
+    controls.update();
+    renderer.render(scene, camera);
+    render2DStage(nowSec, talkOpen);
+    requestAnimationFrame(frame);
+    return;
+  }
+
   stepMotion(dt, talkOpen, emoFrame);
   // the face: chosen expression + Plajah Emotional Performance Engine + coarticulated speech visemes + eye gaze
   if (face) {
@@ -1265,7 +1321,25 @@ function frame() {
     face.life = !noBlink; face.lookAt = noBlink ? null : camera.position;
     face.update(dt, noBlink);
   }
-  dresser?.update(dt);                       // spring-bone hair, cloth skirts, soft body
+  // Drive full-body blood flow, cardiac pulse, sweat sheen, subcutaneous veins & SSS on live skin material
+  const autoSweat = holisticTabs.physAutoLocomotion ? Math.max(0, (liveExertion - 0.35) * 1.15) : 0;
+  const effFlush = Math.max(-1, Math.min(1, holisticTabs.physFlush + emoFlush * (holisticTabs.physAutoLocomotion ? 1 : 0)));
+  const effSweat = Math.max(holisticTabs.physSweat, autoSweat);
+  const effSss = holisticDoc.face.livingSkin.sss ? holisticTabs.physSss : 0;
+  updateLivingSkinPhysiology(skinMat, {
+    flush: effFlush,
+    exertion: liveExertion,
+    sweat: effSweat,
+    veins: holisticTabs.physVeins,
+    sss: effSss,
+    pulsePhase: livePulsePhase,
+  });
+  if (dresser?.muscles) {
+    dresser.muscles.enabled = holisticDoc.anatomy.muscleCorrectives;
+    dresser.muscles.strength = holisticTabs.physMuscleStrength;
+    dresser.muscles.manualFlex = holisticTabs.physManualFlex;
+  }
+  dresser?.update(dt, liveExertion, breathPhase);  // pose-space muscles, soft body, spring-bone hair, cloth skirts
   controls.update();
   renderer.render(scene, camera);
   render2DStage(nowSec, talkOpen);
@@ -1330,10 +1404,8 @@ const holisticTabs = new HolisticTabsController({
       projectTexture: opts?.projectTexture ?? true,
       skinRgb: parseHexRgb(opts?.skinHex),
       hairRgb: parseHexRgb(opts?.hairHex),
+      fast: opts?.fast,
     });
-    if (res?.headSkin && dresser?.map) {
-      await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch(() => {});
-    }
     return { projected: !!res?.headSkin, report: res?.geometryReport };
   },
   loadPhotoTo2DPuppet: async (file) => {
@@ -1345,7 +1417,7 @@ const holisticTabs = new HolisticTabsController({
       console.warn('[puppet2D]', err);
     }
   },
-  applyExtractedDoc: (doc) => applyHolisticDoc(doc),
+  applyExtractedDoc: (doc, opts) => applyHolisticDoc(doc, opts),
   setAccuracyReport: (acc) => { holisticDoc.accuracy = acc; },
   saveDraft: async () => { saveDraftLocal(); },
   publishToLook: async (lookId: string) => {
@@ -1524,9 +1596,10 @@ const holisticTabs = new HolisticTabsController({
   setFoleyEnabled: (on) => { foleyRig.enabled = on; if (on) foleyRig.unlockAudio(); },
   mountedClothSpecs: () => mountedBuildCloth?.clothSpecs ?? [],
   exportGlb: async (ext) => {
-    if (!sceneRoot) return null;
+    const targetRoot = creatureStage?.active ? creatureStage.root : sceneRoot;
+    if (!targetRoot) return null;
     syncHolisticDoc();
-    const res = await exportSceneToHolisticGlb(sceneRoot, holisticDoc, mountedBuildCloth?.clothSpecs ?? [], ext);
+    const res = await exportSceneToHolisticGlb(targetRoot, holisticDoc, mountedBuildCloth?.clothSpecs ?? [], ext);
     const url = URL.createObjectURL(res.blob);
     const a = document.createElement('a');
     a.href = url;
@@ -1541,6 +1614,53 @@ const holisticTabs = new HolisticTabsController({
     setActivePreview('3d_splat');
     return count;
   },
+  showPromptCreature: (res: PromptCharacterResult) => {
+    if (!creatureStage || !res.creature) return null;
+    const nameEl = $('name') as HTMLInputElement | null;
+    if (!creatureStage.active && nameEl?.value) savedHumanName = nameEl.value;
+    holisticDoc = res.doc;
+    if (nameEl) nameEl.value = res.name;
+    splatStage?.setVisible(false);
+    if (sceneRoot) sceneRoot.visible = false;
+    const stats = creatureStage.showCreature(res.creature.entry, {
+      heightMeters: res.creature.heightMeters,
+      eyeColor: res.creature.eyeColor,
+      furShells: 8,
+    });
+    setView('full');
+    updateStat();
+    return stats;
+  },
+  exitPromptCreature: () => exitCreatureMode(),
+  isCreatureActive: () => !!creatureStage?.active,
+  projectGarmentTextures: (panels, opts) => {
+    if (!dresser?.map) return { applied: 0, summary: 'Body not loaded yet.' };
+    const slotColors: Partial<Record<'full' | 'outer' | 'top' | 'bottom', string>> = {};
+    for (const sl of ['full', 'outer', 'top', 'bottom'] as const) {
+      const ov = state.outfit.garmentOverrides?.[sl]?.color;
+      const gId = state.outfit[sl];
+      const baseC = ov ?? (gId ? GARMENT_BY_ID.get(gId)?.fabric.color : undefined);
+      if (baseC) slotColors[sl] = baseC;
+    }
+    const built = buildProjectedGarmentTextures(
+      dresser.getGarmentMeshesBySlot(),
+      dresser.map.pos,
+      dresser.map.count,
+      panels,
+      { size: 384, skinHex: opts?.skinHex ?? state.skin, slotColors },
+    );
+    const applied = dresser.applyProjectedGarmentMaps(built.textures);
+    const summary = built.summaries.length
+      ? `Projected ${built.summaries.map((s) => `${s.slot} (${s.coveragePct}% via ${s.views.join('+')})`).join(', ')}`
+      : 'No full-body garment views found to project.';
+    return { applied, summary };
+  },
+  clearGarmentTextures: () => dresser?.clearProjectedGarmentMaps(),
+  getPhysiologyTelemetry: () => ({
+    bpm: liveHeartRateBpm,
+    effectiveExertion: liveExertion,
+    muscles: dresser?.muscles?.telemetry ?? null,
+  }),
   toast,
   onChange: () => renderPanel(),
   triggerSpeakingPulse: (seconds) => { speakingUntil = performance.now() * 0.001 + seconds; },
@@ -1548,7 +1668,7 @@ const holisticTabs = new HolisticTabsController({
 setView('full', true);
 renderPanel();
 fetch('/__refs/').then((r) => r.json()).then((list: string[]) => { refs = list; if (['hair', 'outfit', 'gear', 'skin'].includes(state.tab)) renderPanel(); }).catch(() => {});
-loadBody().catch((e) => { $('loading').textContent = `Could not load the body kit: ${e?.message ?? e}`; });
+loadBody().then(() => { setTimeout(() => faceTools.prewarmLandmarker(), 800); }).catch((e) => { $('loading').textContent = `Could not load the body kit: ${e?.message ?? e}`; });
 requestAnimationFrame(frame);
 let noBlink = false;
 /** hooks for the reference fitter (components/avatar/dev/lookFitter.ts) */
@@ -1564,4 +1684,4 @@ const fitHooks = {
   get root() { return sceneRoot; },
   renderPanel: () => renderPanel(),
 };
-(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };
+(window as any).designer = { get face() { return face; }, togglePerformance, fit: fitHooks, faceTools, holisticTabs, get holisticDoc() { return holisticDoc; }, applyHolisticDoc, mountBuildCloth, clearBuildCloth, get mountedBuildCloth() { return mountedBuildCloth; }, get creatureStage() { return creatureStage; }, setActivePreview, setRoleMode, setMotion, get poser() { return poser; }, state, currentConfig, setView, applyBody, renderPanel, headHeight, camera, controls, scene, get dresser() { return dresser; }, select: (tab: Tab) => { state.tab = tab; renderPanel(); } };

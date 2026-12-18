@@ -16,6 +16,7 @@ import { SpringBones, type CapsuleSpec, type SpringChainSpec } from '../../chara
 import { ClothSim, type ClothSimSpec } from '../../character/clothSim';
 import { rigHangingHair } from './hairSprings';
 import { SoftBody, stripSoftMorphs } from '../softBody';
+import { PoseMuscleFlex } from '../poseMuscleFlex';
 import { GARMENT_BY_ID, ACCESSORY_BY_ID, type OutfitSelection } from './catalog';
 
 /** base layers added for modesty (not in the catalogue) */
@@ -36,6 +37,11 @@ export class AvatarDresser {
   springs: SpringBones | null = null;
   /** soft-body jiggle (chest, belly, glutes, arms, thighs) */
   soft: SoftBody | null = null;
+  /** live pose-space muscle flexing (biceps, deltoids, pectorals/core, back/traps, quads, calves) */
+  muscles: PoseMuscleFlex | null = null;
+  /** optional multi-view projected garment textures keyed by slot (preserved across redress) */
+  projectedGarmentMaps: Partial<Record<'full' | 'top' | 'outer' | 'bottom', THREE.Texture>> = {};
+  private wornBySlot: Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> = {};
   private baseMorphs = 0;
   private likenessIndex = 0;
   private eyes: Array<{ mesh: THREE.Mesh; idx: number }> = [];
@@ -213,6 +219,33 @@ export class AvatarDresser {
   staticShape = false;
   /** set false for cast/musician avatars that don't run per-frame soft-body jiggle morphs */
   enableSoftBody = true;
+  /** set false to disable pose-space muscle flexing morphs */
+  enableMuscleFlex = true;
+  /** live garment mesh lookup by slot (for Multi-View Garment Texture Projection) */
+  getGarmentMeshesBySlot(): Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> { return this.wornBySlot; }
+  /** bind projected turnaround textures onto currently worn garments without losing fabric normal/roughness weave */
+  applyProjectedGarmentMaps(maps: Partial<Record<'full' | 'top' | 'outer' | 'bottom', THREE.Texture>>): number {
+    this.projectedGarmentMaps = { ...this.projectedGarmentMaps, ...maps };
+    let applied = 0;
+    for (const slot of ['full', 'outer', 'top', 'bottom'] as const) {
+      const tex = this.projectedGarmentMaps[slot];
+      const meshes = this.wornBySlot[slot];
+      if (!tex || !meshes?.length) continue;
+      for (const m of meshes) {
+        const mat = m.material as THREE.MeshStandardMaterial;
+        if (!mat || !('map' in mat)) continue;
+        mat.map = tex;
+        mat.color.set(0xffffff);
+        mat.needsUpdate = true;
+        applied++;
+      }
+    }
+    return applied;
+  }
+  clearProjectedGarmentMaps(): void {
+    for (const tex of Object.values(this.projectedGarmentMaps)) tex?.dispose();
+    this.projectedGarmentMaps = {};
+  }
   /** skirts as simulated cloth */
   cloth: ClothSim | null = null;
   map: BodyMap | null = null;
@@ -274,12 +307,24 @@ export class AvatarDresser {
     this.springs = null;
     this.cloth = null;                         // its render mesh sits beside the skirt, so it left with the garment
     this.soft = null;
+    this.muscles = null;
+    this.wornBySlot = {};
     stripSoftMorphs(this.body, this.baseMorphs);
+    if (this.body.morphTargetDictionary) {
+      for (const k of Object.keys(this.body.morphTargetDictionary)) {
+        if (k.startsWith('muscle_')) delete this.body.morphTargetDictionary[k];
+      }
+    }
     this.body.geometry.setIndex(this.fullIndex.clone());
   }
 
-  /** step the simulations (spring-bone hair); call once a frame after the pose is set */
-  update(dt: number): void { this.soft?.update(dt); this.springs?.update(dt); this.cloth?.update(dt); }
+  /** step the simulations (pose-space muscles, soft-body jiggle, spring-bone hair, cloth); call once a frame after pose */
+  update(dt: number, exertion = 0, breathPhase = 0.5): void {
+    this.muscles?.update(dt, exertion, breathPhase);
+    this.soft?.update(dt);
+    this.springs?.update(dt);
+    this.cloth?.update(dt);
+  }
 
   apply(sel: OutfitSelection, skin: string, sliders: Record<string, number> = {}, sculpt?: Record<string, number>): void {
     this.clear();
@@ -288,6 +333,7 @@ export class AvatarDresser {
     const hide = new Uint8Array(map.count);
     const opaqueMasks: Uint8Array[] = [];
     const wornBySlot: Partial<Record<import('./garments').Slot, THREE.SkinnedMesh[]>> = {};
+    this.wornBySlot = wornBySlot;
     const recordSlot = (slot: import('./garments').Slot, mesh: THREE.SkinnedMesh) => {
       (wornBySlot[slot] ??= []).push(mesh);
     };
@@ -474,12 +520,20 @@ export class AvatarDresser {
     if (tearLine) { parent.add(tearLine); this.items.push(tearLine); }
     for (const g of gear) { const a = buildAccessory(map, g); parent.add(a); this.items.push(a); }
 
+    // Re-apply any multi-view projected garment textures cleanly onto the newly cut garment meshes
+    if (Object.keys(this.projectedGarmentMaps).length) {
+      this.applyProjectedGarmentMaps(this.projectedGarmentMaps);
+    }
+
     this.paintSkin(map, skin);
-    // soft body over the skin and whatever was cut from it (skipped when disabled on cast musicians)
+    // Collect body + tight garments cut from body so BOTH SoftBody jiggle & PoseMuscleFlex deform harmoniously!
+    const bodyAndGarments: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
+    for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) bodyAndGarments.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
     if (this.enableSoftBody) {
-      const softMeshes: Array<{ mesh: THREE.Mesh; src: ArrayLike<number> | null }> = [{ mesh: this.body, src: null }];
-      for (const it of this.items) it.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.src) softMeshes.push({ mesh: o as THREE.Mesh, src: o.userData.src as Int32Array }); });
-      try { this.soft = new SoftBody(map, softMeshes, sliders, sculpt); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
+      try { this.soft = new SoftBody(map, bodyAndGarments, sliders, sculpt); } catch (e) { console.warn('[wardrobe] soft body unavailable:', e); }
+    }
+    if (this.enableMuscleFlex) {
+      try { this.muscles = new PoseMuscleFlex(map, bodyAndGarments, sliders, sculpt); } catch (e) { console.warn('[wardrobe] pose muscle flex unavailable:', e); }
     }
     const caps = this.capsules(map, sliders, sculpt);
     if (springs.length) this.springs = new SpringBones(this.scene, springs, caps);

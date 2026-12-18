@@ -118,6 +118,8 @@ export interface HolisticExtractionResult {
   accuracy: CharacterAccuracyReport;
   stages: ExtractionStageLog[];
   summary: string;
+  /** Wall-clock extraction duration in milliseconds (target < 6000 ms). */
+  elapsedMs: number;
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
@@ -169,14 +171,8 @@ function measurementToSummary(
   };
 }
 
-/** Decode a browser Blob/File to RGBA pixel data (up to `maxSide` px — default 768 px for sharp multi-panel sheets). */
-async function decodeBlobToRgbaAndDataUrl(blob: Blob, maxSide = 768): Promise<{ rgba: RgbaImageData; dataUrl: string }> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result ?? ''));
-    r.onerror = () => reject(r.error ?? new Error('Failed to read image'));
-    r.readAsDataURL(blob);
-  });
+/** Fast parallel-friendly browser Blob → RGBA decoder (skips eager base64 encoding unless Tela 3D RTX is online). */
+async function decodeBlobToRgbaFast(blob: Blob, maxSide = 768): Promise<RgbaImageData> {
   const bmp = await createImageBitmap(blob);
   const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
   const w = Math.max(16, Math.round(bmp.width * scale));
@@ -188,7 +184,7 @@ async function decodeBlobToRgbaAndDataUrl(blob: Blob, maxSide = 768): Promise<{ 
   g.drawImage(bmp, 0, 0, w, h);
   bmp.close?.();
   const img = g.getImageData(0, 0, w, h);
-  return { rgba: { width: w, height: h, data: img.data }, dataUrl };
+  return { width: w, height: h, data: img.data };
 }
 
 /** Encode an RGBA panel back to a PNG data URL in browser contexts (for sending split panels to Tela 3D). */
@@ -224,34 +220,29 @@ export async function extractHolisticCharacterFromPhoto(
   baseDoc: PlajahCharacterDoc,
   opts: { skipNetwork?: boolean; targetAccuracyPct?: number } = {},
 ): Promise<HolisticExtractionResult> {
+  const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const stages: ExtractionStageLog[] = [];
   let rgba = input.rgba;
-  let dataUrl = input.dataUrl;
+  const dataUrl = input.dataUrl;
   let turnaroundRgba = input.turnaroundRgba;
   let headSheetRgba = input.headSheetRgba;
   let flatLayRgba = input.flatLayRgba;
   let videoFrames = input.videoFrames ?? [];
 
-  if (!rgba && input.blob) {
-    const decoded = await decodeBlobToRgbaAndDataUrl(input.blob, 768);
-    rgba = decoded.rgba;
-    dataUrl = decoded.dataUrl;
-  }
-  if (!turnaroundRgba && input.turnaroundBlob) {
-    const decoded = await decodeBlobToRgbaAndDataUrl(input.turnaroundBlob, 1024);
-    turnaroundRgba = decoded.rgba;
-  }
-  if (!headSheetRgba && input.headSheetBlob) {
-    const decoded = await decodeBlobToRgbaAndDataUrl(input.headSheetBlob, 1024);
-    headSheetRgba = decoded.rgba;
-  }
-  if (!flatLayRgba && input.flatLayBlob) {
-    const decoded = await decodeBlobToRgbaAndDataUrl(input.flatLayBlob, 768);
-    flatLayRgba = decoded.rgba;
-  }
-  if (!videoFrames.length && input.videoBlob) {
-    videoFrames = await decodeVideoKeyframesInBrowser(input.videoBlob, 16, 384);
-  }
+  // Decode all supplied inputs & probe local runtimes IN PARALLEL for guaranteed < 6 s extraction!
+  const [decPhoto, decTurn, decHead, decFlat, decVid, probedSnap] = await Promise.all([
+    !rgba && input.blob ? decodeBlobToRgbaFast(input.blob, 704) : Promise.resolve(undefined),
+    !turnaroundRgba && input.turnaroundBlob ? decodeBlobToRgbaFast(input.turnaroundBlob, 768) : Promise.resolve(undefined),
+    !headSheetRgba && input.headSheetBlob ? decodeBlobToRgbaFast(input.headSheetBlob, 768) : Promise.resolve(undefined),
+    !flatLayRgba && input.flatLayBlob ? decodeBlobToRgbaFast(input.flatLayBlob, 640) : Promise.resolve(undefined),
+    !videoFrames.length && input.videoBlob ? decodeVideoKeyframesInBrowser(input.videoBlob, 12, 320) : Promise.resolve(undefined),
+    !opts.skipNetwork ? probeHolisticRuntimes() : Promise.resolve(null),
+  ]);
+  if (decPhoto) rgba = decPhoto;
+  if (decTurn) turnaroundRgba = decTurn;
+  if (decHead) headSheetRgba = decHead;
+  if (decFlat) flatLayRgba = decFlat;
+  if (decVid) videoFrames = decVid;
 
   // Gather all panels across turnaround sheet, head+expression sheet, single photo, flat-lay, and video keyframes
   const allPanels: SheetPanel[] = [];
@@ -332,8 +323,8 @@ export async function extractHolisticCharacterFromPhoto(
   let depthField: { depth: Float32Array; width: number; height: number } | null = null;
   let rtxReports: CharacterExtractStageReport[] = [];
 
-  if (!opts.skipNetwork) {
-    const snap = await probeHolisticRuntimes();
+  if (!opts.skipNetwork && probedSnap) {
+    const snap = probedSnap;
 
     // Stage 0: OpenVINO Vision Lane (Arc iGPU / NPU, binary RGB protocol — 0 GB RTX VRAM)
     if (snap.openVino) {
@@ -586,12 +577,13 @@ export async function extractHolisticCharacterFromPhoto(
     measuredAt: accuracy.measuredAt,
   };
 
+  const elapsedMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tStart);
   const rtxExecuted = rtxReports.filter((r) => r.executed).map((r) => r.id);
   const summary =
-    `Extracted ${nextDoc.wardrobe.garments.map((g) => `${g.buildTemplateId} (${g.fabricId})`).join(' + ')} ` +
+    `Extracted in ${(elapsedMs / 1000).toFixed(2)}s · ${nextDoc.wardrobe.garments.map((g) => `${g.buildTemplateId} (${g.fabricId})`).join(' + ')} ` +
     `from ${analysis.viewsUsed.length} view(s) (${primaryLayout}), body ${nextDoc.anatomy.tune.height.toFixed(2)} m, ` +
     `accuracy ${accuracy.overallPct.toFixed(1)}% / ${accuracy.targetPct}% gate` +
     (rtxExecuted.length ? ` · RTX bursts: ${rtxExecuted.join(', ')}` : ' · Multi-View Parametric + Plajah Build XPBD');
 
-  return { doc: nextDoc, analysis, panels: allPanels, accuracy, stages, summary };
+  return { doc: nextDoc, analysis, panels: allPanels, accuracy, stages, summary, elapsedMs };
 }
