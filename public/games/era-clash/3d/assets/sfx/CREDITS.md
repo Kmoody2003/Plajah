@@ -37,3 +37,12 @@ All CC0 (public domain), recorded, not synthesized. Taken from the CC0 packs gat
 - `glass_break_1.mp3` ← https://freesound.org/s/233605/ (CC0)
 - `glass_break_2.mp3` ← https://freesound.org/s/371094/ (CC0)
 - `glass_break_3.mp3` ← sfx_breaking_and_falling/bfh1_glass_breaking_02.ogg (CC0 pack)
+
+## flow_* (2026-12-17)
+
+Cut from Kenne's own Google Flow clips (docs/era-clash-3d-flow-assets.md):
+- flow_bell_0/1: the harbour temple bell (I04-action, Monk_ringing_bell_in_harbour)
+- flow_grapple_0/1: the hook biting a ship's rail (Grappling_hook_catching_ship_rail)
+- flow_clash_axe: katana against axe (Hand_draws_katana_striking_axe)
+- flow_oars_loop: oars and water (Norse_longship_rowing_at_sea)
+- flow_fire_loop: a burning quay (Fire_engulfs_Japanese_wooden_quay)

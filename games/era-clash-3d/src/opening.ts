@@ -15,7 +15,7 @@ import { groomForgeModel } from '../../../playkit/avatar/wardrobe/forgeHeadMap';
 import { livingHairOnRoot } from '../../../playkit/character/livingSkin';
 import { SpringBones } from '../../../playkit/character/springBones';
 import { Bird, SPECIES } from './core/bird';
-import { OPENING_IDS, INTRO_IDS, NARRATOR, LINES } from './narration';
+import { OPENING_IDS, INTRO_IDS, NARRATOR, LINES, SAYO_INTRO_IDS } from './narration';
 import { roadX } from './chapter1';
 import { OTSU } from './otsu';
 import { COAST_DZ } from './river';
@@ -72,7 +72,7 @@ interface Shot {
   enter?: () => void;
   tick?: (t: number, dt: number) => void;
 }
-interface Beat { line: string; shots: Shot[]; enter?: () => void; /** a chapter super over the first seconds (the intro beats) */ super?: { kicker: string; title: string } }
+interface Beat { line: string; shots: Shot[]; enter?: () => void; /** a Flow action clip shown over the scene for this beat (?intro=hybrid) */ insert?: string; /** a chapter super over the first seconds (the intro beats) */ super?: { kicker: string; title: string } }
 
 export class Opening {
   active = false;
@@ -174,11 +174,31 @@ export class Opening {
   /** How long each warm-up step took, ms (openingTime.mjs reports it). */
   prep = { build: 0, clips: 0, compile: [] as number[] };
   private clipSec = new Map<string, number>();
+  private hybridBeats: Beat[] = [];
+  private readonly hybrid = new URLSearchParams(location.search).get('intro') === 'hybrid';
+  private insertVid: HTMLVideoElement | null = null;
+  /** Show a Flow action clip over the scene for this beat (null hides it); it starts so its last frame lands on the line's end. */
+  private showInsert(name: string | null, dur = 8) {
+    if (!name) { if (this.insertVid) { this.insertVid.pause(); this.insertVid.style.opacity = '0'; } return; }
+    let v = this.insertVid;
+    if (!v) {
+      v = this.insertVid = document.createElement('video');
+      v.playsInline = true; v.preload = 'auto';
+      v.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:30;pointer-events:none;opacity:0;transition:opacity .25s;background:#000';
+      document.body.appendChild(v);
+    }
+    const vid = v;
+    vid.src = `/games/era-clash/3d/assets/film/${name}.mp4`;
+    vid.volume = 0.7;
+    vid.onloadedmetadata = () => { vid.currentTime = Math.max(0, (vid.duration || 8) - dur - 0.2); };
+    vid.style.opacity = '1';
+    void vid.play().catch(() => { vid.muted = true; void vid.play().catch(() => {}); });
+  }
   prepare(): Promise<void> {
     this.prepared ??= (async () => {
       const t0 = performance.now(), prep = this.prep = { build: 0, clips: 0, compile: [] as number[] };
       const buildP = this.build().then(() => { prep.build = performance.now() - t0; });
-      const clipsP = Promise.all([...INTRO_IDS, ...OPENING_IDS].map((id) => this.c.voice.getTimings(id).then((t) => { if (t.duration > 0.2) this.clipSec.set(id, t.duration); })))
+      const clipsP = Promise.all([...INTRO_IDS, ...OPENING_IDS, ...(this.hybrid ? SAYO_INTRO_IDS : [])].map((id) => this.c.voice.getTimings(id).then((t) => { if (t.duration > 0.2) this.clipSec.set(id, t.duration); })))
         .then(() => { prep.clips = performance.now() - t0; });
       await Promise.all([buildP, clipsP]);
       // Lock Beat 0's three shots directly to Sayo's real spoken sentences in n-open-castle.mp3:
@@ -227,7 +247,8 @@ export class Opening {
     await this.prepare();
     this.prepared = null;   // a later run builds afresh (finish() takes the sets down)
     this.isReady = false;
-    this.beats = [...this.introBeats.slice(Math.max(0, Math.min(this.introBeats.length, introFrom))), ...this.sayoBeats];
+    const sayo = this.hybrid && this.hybridBeats.length ? this.hybridBeats : this.sayoBeats;
+    this.beats = [...this.introBeats.slice(Math.max(0, Math.min(this.introBeats.length, introFrom))), ...sayo];
     this.active = true;
     this.timing.started = performance.now();
     this.skipBtn.style.display = ''; this.card.style.display = ''; document.body.classList.add('filming');
@@ -236,7 +257,7 @@ export class Opening {
     this.saved = { hemi: lights.hemi.intensity, amb: lights.amb.intensity, env: (scene as unknown as { environmentIntensity?: number }).environmentIntensity ?? 1, fov: camera.fov,
       vis: [hero.visible, ...allies.map((a) => a.visible)] };
     hero.visible = false; allies.forEach((a) => (a.visible = false));
-    this.c.look.setRaid(this.beats[0] === this.sayoBeats[0] ? 0.55 : 0);   // the tale opens at peace; Sayo's third night burns
+    this.c.look.setRaid(this.beats[0] === sayo[0] ? 0.55 : 0);   // the tale opens at peace; Sayo's third night burns
     // Stage Beat 0 Shot 0 (Lady Sayo's hero close-up) BEFORE revealing the 3D scene and starting her introduction
     this.enterBeat(0, false);
     this.sayoMixer?.update(0.016);
@@ -308,6 +329,7 @@ export class Opening {
     const clip = this.clipSec.get(b.line);
     this.beatDur = Math.max(b.shots.length * 1.4, clip ? clip : words * 0.3 + 0.5);
     b.enter?.(); b.shots[0].enter?.();
+    this.showInsert(b.insert ?? null, this.beatDur);
     this.showSuper(b.super ?? null);
     this.timing.beats.push({ line: b.line, at: performance.now(), dur: this.beatDur });
     if (speak) this.speakCurrentBeat();
@@ -334,6 +356,7 @@ export class Opening {
     this.timing.ended = performance.now();
     removeEventListener('keydown', this.onKey, true);
     this.c.voice.hush();
+    this.showInsert(null);
     this.skipBtn.style.display = 'none'; this.card.style.display = 'none'; document.body.classList.remove('filming');
     this.showSuper(null);
     const { scene, lights, camera, hero, allies } = this.c;
@@ -512,8 +535,40 @@ export class Opening {
     // Sayo's castle beat sets her night's look itself (the prologue beats before it may have left peace or fire)
     const castleEnter = beats[0].enter;
     beats[0].enter = () => { this.c.look.setRaid(0.55); this.c.look.setMist(0); this.crewOn = false; this.c.hero.visible = false; this.c.allies.forEach((a) => (a.visible = false)); castleEnter?.(); };
+    this.hybridBeats = this.buildHybrid(beats, sayoAt, fixed);
     this.introBeats = this.buildIntro(C, hAt, fixed, path, ship, setLights);
     this.beats = [...this.introBeats, ...this.sayoBeats];
+  }
+
+  /**
+   * ?intro=hybrid: the thirteen-beat opening (docs/era-clash-3d-flow-performance.md I01–I13) in Sayo's own Flow
+   * voice (s-intro-NN). Beats with a set filmed in the engine re-use the six-beat opening's shots, re-timed to the new
+   * lines; the rest (her father and brother, the gate, the bell, the beach, the war camp) show Kenne's Flow action
+   * clip over the scene until those sets are built. Each insert is a separate beat, so swapping one for engine shots
+   * later is a one-line change here.
+   */
+  private buildHybrid(six: Beat[], sayoAt: THREE.Vector3, fixed: (p: THREE.Vector3) => (t: number, o: THREE.Vector3) => THREE.Vector3): Beat[] {
+    const [castle, letter, hawk, , ships, boat] = six;
+    const re = (sh: Shot, share: number, extra?: Partial<Shot>): Shot => ({ ...sh, share, ...extra });
+    // an insert beat holds the camera still behind the clip (the scene keeps its look under it)
+    const hold: Shot = { share: 1, fov: 40, cam: fixed(sayoAt.clone().add(V(-0.7, 1.5, -2))), look: fixed(sayoAt.clone().add(V(0, 1.4, 0))) };
+    const ins = (n: number): Beat => ({ line: SAYO_INTRO_IDS[n - 1], insert: `A${String(n).padStart(2, '0')}`, shots: [hold] });
+    const id = (n: number) => SAYO_INTRO_IDS[n - 1];
+    return [
+      // I01: Sayo at the keep's rail at dusk; the keep on its hill
+      { line: id(1), enter: castle.enter, shots: [re(castle.shots[0], 0.58), re(castle.shots[1], 0.42)] },
+      ins(2), ins(3), ins(4), ins(5), ins(6),
+      // I07: dawn at the rail, the smoke below (over her shoulder toward the bay, then on her face)
+      { line: id(7), enter: () => { castle.enter?.(); this.c.look.setRaid(1); }, shots: [re(castle.shots[2], 0.55), re(castle.shots[0], 0.45)] },
+      // I08: one lamp, the desk, the brush down the paper; I09: closer, her brother's name
+      { line: id(8), enter: letter.enter, shots: [re(letter.shots[0], 1, { tick: (t) => this.writeAt(t * 0.85) })] },
+      { line: id(9), enter: letter.enter, shots: [re(letter.shots[1], 1, { tick: (t) => this.writeAt(0.85 + t * 0.15) })] },
+      // I10: Hayate rouses on the perch and is gone over the parapet
+      { line: id(10), enter: hawk.enter, shots: hawk.shots.map((sh) => re(sh, 0.5)) },
+      ins(11), ins(12),
+      // I13: the first hull out of the fog, then the three in their small boat
+      { line: id(13), enter: ships.enter, shots: [re(ships.shots[0], 0.5), re(boat.shots[0], 0.5, { enter: () => { boat.enter?.(); boat.shots[0].enter?.(); } })] },
+    ];
   }
 
   /**

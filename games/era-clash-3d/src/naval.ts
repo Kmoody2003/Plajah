@@ -153,7 +153,25 @@ export class Naval {
   private _w = new THREE.Vector3();
   private _c = new THREE.Vector3();
   private _l = new THREE.Vector3();
-  private sea: { wash: GainNode; bellT: number } | null = null;
+  private sea: { wash: GainNode; bellT: number; oars?: GainNode; fire?: GainNode } | null = null;
+  /** Recorded sounds cut from Kenne's Flow clips (assets/sfx/flow_*.mp3); the synthesized ones stand in until they load. */
+  private rec: Record<string, AudioBuffer[]> = {};
+  private recLoading = false;
+  private loadRec() {
+    const A = this.c.audio; if (!A || this.recLoading) return;
+    this.recLoading = true;
+    const sets: Record<string, string[]> = { bell: ['flow_bell_0', 'flow_bell_1'], grapple: ['flow_grapple_0', 'flow_grapple_1'], oars: ['flow_oars_loop'], fire: ['flow_fire_loop'] };
+    for (const [k, files] of Object.entries(sets)) {
+      void Promise.all(files.map((f) => fetch(`/games/era-clash/3d/assets/sfx/${f}.mp3`).then((r) => r.arrayBuffer()).then((b) => A.actx.decodeAudioData(b)).catch(() => null)))
+        .then((bufs) => { const ok = bufs.filter((b): b is AudioBuffer => !!b); if (ok.length) this.rec[k] = ok; });
+    }
+  }
+  private playRec(k: string, gain: number, rate = 1): boolean {
+    const A = this.c.audio, takes = this.rec[k]; if (!A || !takes?.length) return false;
+    const src = A.actx.createBufferSource(); src.buffer = takes[(Math.random() * takes.length) | 0]; src.playbackRate.value = rate;
+    const g = A.actx.createGain(); g.gain.value = gain; src.connect(g); g.connect(A.out); src.start();
+    return true;
+  }
   private onKey = (e: KeyboardEvent) => {
     if (e.repeat) return;
     if ((this.raidState === 'peek' || this.raidState === 'torchEscape') && (e.code === 'Escape' || e.code === 'Space' || e.code === 'Enter')) {
@@ -637,6 +655,7 @@ export class Naval {
       onYawChange: (y) => { player.yaw = y; player.object.rotation.y = y; },
       onHit: (_target, hitPos) => {
         this.c.spark(hitPos, 0xffd27a);
+        if (!this.playRec('grapple', 0.9, 0.95 + Math.random() * 0.1)) this.c.sfx('splinter', 0.5);
         this.startHullClimb(r, hitPos);
       },
       onMiss: (splashPos) => {
@@ -1446,6 +1465,25 @@ export class Naval {
   // ── Soundscape: dark swell wash, distant harbour temple bell, quiet oar strokes ───────────────────────
   private soundscape(dt: number, p: THREE.Vector3) {
     const A = this.c.audio; if (!A) return;
+    this.loadRec();
+    if (this.sea && !this.sea.oars && this.rec.oars) {
+      // the recorded oars and water under the boat, looped; each stroke swells it (stroke())
+      const src = A.actx.createBufferSource(); src.buffer = this.rec.oars[0]; src.loop = true;
+      const g = A.actx.createGain(); g.gain.value = 0; src.connect(g); g.connect(A.out); src.start();
+      this.sea.oars = g;
+    }
+    if (this.sea && !this.sea.fire && this.rec.fire) {
+      const src = A.actx.createBufferSource(); src.buffer = this.rec.fire[0]; src.loop = true;
+      const g = A.actx.createGain(); g.gain.value = 0; src.connect(g); g.connect(A.out); src.start();
+      this.sea.fire = g;
+    }
+    if (this.sea?.fire) {
+      // the recorded fire (a burning quay, Flow) under any raider ship that burns, louder as you near it
+      let near = Infinity;
+      for (const r of this.raiders) if (r.ship.state === 'burning') near = Math.min(near, r.ship.sideDistance(p));
+      const k = near === Infinity ? 0 : THREE.MathUtils.clamp(1 - near / 90, 0, 1);
+      this.sea.fire.gain.setTargetAtTime(0.9 * k * k, A.actx.currentTime, 0.5);
+    }
     if (!this.sea) {
       const { actx, out } = A;
       const len = actx.sampleRate * 3, buf = actx.createBuffer(1, len, actx.sampleRate), d = buf.getChannelData(0);
@@ -1466,6 +1504,8 @@ export class Naval {
 
   private bell(gain: number) {
     const A = this.c.audio; if (!A) return;
+    // the temple bell recorded in the Flow clip of the monk at the harbour bell (98 Hz, as the synth below)
+    if (this.playRec('bell', gain * 2.2, 0.97 + Math.random() * 0.06)) return;
     const { actx, out } = A, t0 = actx.currentTime;
     const g = actx.createGain(); g.gain.value = 0;
     const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
@@ -1479,6 +1519,14 @@ export class Naval {
 
   private stroke(k: number) {
     const A = this.c.audio; if (!A) return;
+    const oars = this.sea?.oars;
+    if (oars) {
+      const t = A.actx.currentTime;
+      oars.gain.cancelScheduledValues(t);
+      oars.gain.setTargetAtTime(0.35 + 0.4 * k, t, 0.08);
+      oars.gain.setTargetAtTime(0.06, t + 0.6, 0.7);
+      return;
+    }
     const { actx, out } = A, t0 = actx.currentTime;
     const n = actx.createBufferSource(), len = Math.floor(actx.sampleRate * 0.35), b = actx.createBuffer(1, len, actx.sampleRate), d = b.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);

@@ -1,34 +1,34 @@
 # Lady Sayo: Forge report
 
-2026-12-17 20:41 · spec `scripts/eraclash3d/characters/sayo/forge.json` · character `public/games/era-clash/3d/assets/characters/sayo.glb` · kit `D:/Plajah Runtime/eraclash3d/forge/sayo/kit`
+2026-12-18 02:29 · spec `scripts/eraclash3d/characters/sayo/forge.json` · character `public/games/era-clash/3d/assets/characters/sayo.glb` · kit `D:/Plajah Runtime/eraclash3d/forge/sayo/kit`
 
 ## Against the gates
 
 | Gate | Target | Now | |
 |---|---|---|---|
-| Overall (shape and colour, every view) | 95% | 68.4% | **27 short** |
-| Head (outline overlap, mean of views) | 85% | 84.7% | **0 short** |
-| Every part (overlap with the art's own part) | 80% | weakest feet 36.4% | **44 short** |
+| Overall (shape and colour, every view) | 95% | 82.3% | **13 short** |
+| Head (outline overlap, mean of views) | 85% | 86.5% | pass |
+| Every part (overlap with the art's own part) | 80% | weakest feet 36.6% | **43 short** |
 
 ## By view
 
 | View | Shape | Colour | Head IoU | Torso IoU | Legs IoU |
 |---|---|---|---|---|---|
-| front | 83.0% | 45.5% | 0.836 | 0.955 | 0.878 |
-| side | 79.2% | 37.2% | 0.859 | 0.903 | 0.77 |
-| back | 83.7% | 82.0% | 0.845 | 0.963 | 0.872 |
+| front | 84.5% | 82.9% | 0.853 | 0.969 | 0.893 |
+| side | 83.5% | 73.0% | 0.881 | 0.942 | 0.812 |
+| back | 86.2% | 83.6% | 0.862 | 0.977 | 0.892 |
 
 ## By part (weakest first)
 
 | Part | IoU | Front / side / back | Colour ΔE | Gate |
 |---|---|---|---|---|
-| feet | 36.4% | 47 / 27 / 22 | 6.1 | **44 short** |
-| arms | 40.9% | 46 / 34 / ? | 8.7 | **39 short** |
-| do | 45.2% | 55 / 47 / 32 | 4.8 | **35 short** |
-| obi | 52.4% | ? / 19 / 56 | 5.5 | **28 short** |
-| hakama | 55.6% | 55 / 35 / 66 | 3.2 | **24 short** |
-| shins | 72.1% | 76 / 62 / 76 | 3.1 | **8 short** |
-| head | 77.1% | 78 / 73 / 80 | 25.2 | **3 short** |
+| feet | 36.6% | 47 / 23 / 24 | 5.7 | **43 short** |
+| do | 40.8% | 48 / ? / 34 | 3.4 | **39 short** |
+| obi | 50.2% | 44 / ? / 56 | 2.2 | **30 short** |
+| arms | 52.7% | 58 / 10 / ? | 7.9 | **27 short** |
+| hakama | 64.8% | 74 / 42 / 67 | 2.4 | **15 short** |
+| shins | 74.3% | 76 / ? / 73 | 2.2 | **6 short** |
+| head | 80.2% | 84 / 77 / 81 | 11.1 | pass |
 
 ## Who the Forge built
 

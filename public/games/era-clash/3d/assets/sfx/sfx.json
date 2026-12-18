@@ -78,5 +78,37 @@
    "glass_break_2.mp3",
    "glass_break_3.mp3"
   ]
+ },
+ "flow_bell": {
+  "kind": "shot",
+  "files": [
+   "flow_bell_0.mp3",
+   "flow_bell_1.mp3"
+  ]
+ },
+ "flow_grapple": {
+  "kind": "shot",
+  "files": [
+   "flow_grapple_0.mp3",
+   "flow_grapple_1.mp3"
+  ]
+ },
+ "flow_clash_axe": {
+  "kind": "shot",
+  "files": [
+   "flow_clash_axe.mp3"
+  ]
+ },
+ "flow_oars_loop": {
+  "kind": "loop",
+  "files": [
+   "flow_oars_loop.mp3"
+  ]
+ },
+ "flow_fire_loop": {
+  "kind": "loop",
+  "files": [
+   "flow_fire_loop.mp3"
+  ]
  }
 }

@@ -60,12 +60,26 @@
   "r-voy1-tease",
   "r-voy2-thrill",
   "r-voy3-honor",
-  "r-voy4-quiet"
+  "r-voy4-quiet",
+  "s-intro-01",
+  "s-intro-02",
+  "s-intro-03",
+  "s-intro-04",
+  "s-intro-05",
+  "s-intro-06",
+  "s-intro-07",
+  "s-intro-08",
+  "s-intro-09",
+  "s-intro-10",
+  "s-intro-11",
+  "s-intro-12",
+  "s-intro-13"
  ],
  "voices": {
   "Narrator": "Chihiro Fujimoto (ElevenLabs v4 via Magnific)",
   "Haru": "Kenji Nakagawa (ElevenLabs v4 via Magnific)",
-  "Roland": "Original voice, Chatterbox (local, MIT) seeded from Kokoro bm_george",
-  "Chen": "Original voice, Chatterbox (local, MIT) seeded from Kokoro am_onyx"
+  "Roland": "Google Flow performance (Kenne's Flow takes, scripts/eraclash3d/flowVoices.sh); Chatterbox read kept off-repo",
+  "Chen": "Google Flow performance (Kenne's Flow takes, scripts/eraclash3d/flowVoices.sh); Chatterbox read kept off-repo",
+  "Sayo (intro)": "Google Flow performance (Kenne's I01–I13 voice takes); the Narrator credit above voices n-*"
  }
 }

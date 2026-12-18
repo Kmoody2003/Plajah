@@ -61,6 +61,7 @@ import { mountMenuNav } from './menuNav';
 import { Pad, padHint, PAD_ROWS } from './pad';
 import { Voice } from './voice';
 import { Opening } from './opening';
+import { filmWanted, playFlowFilm } from './flowFilm';
 import { Naval } from './naval';
 import { Interactions, type Offer, type OfferKind } from './core/interact';
 import { Traverse } from './core/traverse';
@@ -500,7 +501,7 @@ const RECORDED: Record<string, [string, number, [number, number]][]> = {
   hitHard: [['punch', 1, [0.78, 0.9]], ['hurt_grunt', 0.45, [0.9, 1.05]]],
   slash: [['slash', 0.95, [0.92, 1.06]]],
   block: [['clash', 0.8, [0.95, 1.1]]],
-  parry: [['clash', 1, [1.05, 1.2]]],
+  parry: [['clash', 1, [1.05, 1.2]], ['flow_clash_axe', 0.45, [0.96, 1.08]]],   // + the katana-on-axe ring from Kenne's Flow clip
   swing: [['swing', 0.55, [1.0, 1.2]]],
   swingHeavy: [['swing', 0.7, [0.8, 0.92]]],
   bodyfall: [['body_fall', 0.95, [0.9, 1.05]]],
@@ -622,6 +623,19 @@ async function enter(req: PrologueEnterRequest) {
     continuing = true;
   }
   const runOpening = CH === 0 && !continuing && !req.skipOpening && params.get('opening') !== '0';
+  if (runOpening && filmWanted(params)) {
+    // ?intro=film: the opening as the film cut from Kenne's Flow clips (its own voice and sound) in place of the
+    // in-engine one. It needs no GPU, so it plays at once and the valley's warm-up finishes underneath it.
+    music.stop();
+    opening.release();
+    prologue.reveal();
+    await playFlowFilm();
+    await stage1GpuReady.catch(() => {});
+    player.teleport(world.spawn.position, world.spawn.yaw);
+    allies.forEach((a, i) => a.object.position.copy(world.spawn.position).add(new THREE.Vector3(i ? 2.2 : -2.2, 0, -2)));
+    beginChapter();
+    return;
+  }
   await stage1GpuReady.catch(() => {});
   if (runOpening) {
     mistBefore = (lookCtl as { mist?: number } | null)?.mist ?? 0;

@@ -1,0 +1,67 @@
+{
+  "id": "sayo-flow",
+  "name": "Lady Sayo",
+  "note": "Lady Sayo scored against Kenne's Flow turnaround (D:\\plajah game assets deign from promtps\\Era clash assest, 46b1b61a), front | profile mirrored | back, keyed by u2net (D:/plajah-tmp/sayo-rig/flowSheet.py). Used to score the avatar-rig Sayo (catalog look 'sayo'); the Forge's own Sayo keeps scripts/eraclash3d/characters/sayo.",
+  "art": {
+    "portrait": "D:/Plajah Runtime/forge/sayo-flow-ref/front.png",
+    "facePortrait": "D:/Plajah Runtime/forge/sayo-flow-ref/front_4x.jpg",
+    "turnaround": "D:/Plajah Runtime/forge/sayo-flow-ref/sheet.png",
+    "views": [
+      "front",
+      "side",
+      "back"
+    ]
+  },
+  "body": {
+    "height": 1.52,
+    "build": 0.88,
+    "musculature": 0.12,
+    "weight": 0.22,
+    "age": 17,
+    "sex": 1
+  },
+  "head": {
+    "forward": 0,
+    "up": 0,
+    "scale": 1.0,
+    "width": 0.93,
+    "neck": 0.95
+  },
+  "kit": "sengoku-lady",
+  "hair": {
+    "style": "ponytail",
+    "tie": "nape",
+    "length": 0.45,
+    "density": 2.0,
+    "atlas": 2048
+  },
+  "hold": {
+    "Right": "Right:relaxed",
+    "Left": "Left:relaxed"
+  },
+  "out": {
+    "character": "D:/plajah-tmp/sayo-rig/sayo-rig.glb",
+    "kit": "D:/Plajah Runtime/eraclash3d/forge/sayo-flow/kit"
+  },
+  "gates": {
+    "overall": 0.98,
+    "part": 0.8,
+    "head": 0.85
+  },
+  "look": {
+    "palette": {
+      "kosode": "#343a5c",
+      "obi": "#8f3f47",
+      "tabi": "#ecebe6",
+      "silk": "#e6e1d6",
+      "hair": "#121114"
+    }
+  },
+  "paint": {
+    "headSides": true
+  },
+  "context": {
+    "archetype": "civilian",
+    "tradition": "jp-sengoku"
+  }
+}

@@ -47,6 +47,21 @@ const ALL: Line[] = [
   N('n-open-ships', 'Under the fog, more were coming. Long hulls, striped sails, men in fur and iron at the oars. They had been told our city was theirs.'),
   N('n-open-boat', 'My father could not turn an army. He sent three men in one small boat: his sword-arm, Haru, and the two strangers the sea had already given us. The war would be fought on the water first.'),
 
+  // ── the opening in thirteen beats (docs/era-clash-3d-flow-performance.md I01–I13), Sayo's own Flow takes ──
+  N('s-intro-01', 'My name is Sayo, daughter of Lord Takamine. I was seventeen the spring the sea opened.'),
+  N('s-intro-02', 'My father raised my brother and me alike: to read a field, a council, and a man’s silence.'),
+  N('s-intro-03', 'When the war called him inland, he took his spears, and left the castle to my brother Kotarō.'),
+  N('s-intro-04', 'On the third night the fog came in. The watch bell rang, and did not stop.'),
+  N('s-intro-05', 'Kotarō took the watch down to the shore. He looked back once, and raised his hand to me.'),
+  N('s-intro-06', 'They came out of the fog in fur and iron. He held the shore as long as one man could.'),
+  N('s-intro-07', 'By morning I was my father’s only heir, and the castle was mine to keep.'),
+  N('s-intro-08', 'I wrote to him by one lamp: how many ships, where they beached, what they burned.'),
+  N('s-intro-09', 'I wrote my brother’s name. I did not write that I was afraid.'),
+  N('s-intro-10', 'Hayate was my father’s hawk, not mine. But she knew the way to him, and would not wait for dawn.'),
+  N('s-intro-11', 'My father read it twice. He could not turn an army; the war would not let him.'),
+  N('s-intro-12', 'So he sent three men in one small boat: his sword-arm, Haru, and two strangers the sea had already given us.'),
+  N('s-intro-13', 'Under the fog, more ships were coming. The war would be fought on the water first.'),
+
   // ── at sea: clandestine pre-dawn voyage dialogues & boarding raid ──
   N('n-sea-open', 'You came. My hawk found you, and you came. But the fog has come in with them: three wakō ships are feeling their way toward the harbour. Stop them on the water, Haru, before they reach the town.'),
   H('h-sea-open', 'Chen. Roland. Quiet oars. Under this pre-dawn mist they cannot see us. We swim in silent, take the ships, and burn them before daybreak.'),
@@ -147,3 +162,5 @@ export const LINE_LIST = ALL;
 export const INTRO_IDS = ['n-intro-0', 'n-intro-1', 'n-ch1-0', 'n-ch1-1'];
 /** The opening's lines, one per shot group, in order (opening.ts). */
 export const OPENING_IDS = ['n-open-castle', 'n-open-letter', 'n-open-hawk', 'n-open-coast', 'n-open-ships', 'n-open-boat'];
+/** The thirteen-beat opening (I01–I13), in Sayo's own voice from the Flow takes (flowFilm.ts, opening.ts ?intro=hybrid). */
+export const SAYO_INTRO_IDS = Array.from({ length: 13 }, (_, i) => `s-intro-${String(i + 1).padStart(2, '0')}`);

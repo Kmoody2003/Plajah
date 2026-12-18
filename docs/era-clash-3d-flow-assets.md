@@ -134,7 +134,8 @@ The files are Kenne's Google Flow downloads in `D:\plajah game assets deign from
 | ID | file(s) | what it shows | confidence |
 |---|---|---|---|
 | M01-idle | P1/Samurai_standing_in_ready_stance_1d5ebb5d.mp4 | Standing in ready stance | sure |
-| M02-walk | P1/Samurai_walking_in_photo_studio_3718c8b6.mp4; P1/Samurai_walking_in_photo_studio_4460ac58.mp4; P1/Samurai_walking_in_circle_dce7c704.mp4 | Walks (one in a circle, the 360 take) | sure (one could be M05) |
+| M02-walk | P1/Samurai_walking_in_photo_studio_3718c8b6.mp4; P1/Samurai_walking_in_circle_dce7c704.mp4 | Side walk; the circle (360) take | sure |
+| M05-turn | P1/Samurai_walking_in_photo_studio_4460ac58.mp4 | Walks at the camera, turns side, turns away, walks back | sure (watched) |
 | M03-run | P1/Samurai_running_in_studio_22cf7db0.mp4 | Run | sure |
 | M04-sprint | P1/Samurai_sprints_and_stops_9cf12368.mp4 | Sprint and stop | sure |
 | M06-crouch-idle | P1/Samurai_crouching_in_photo_studio_063b8561.mp4 | Crouch | sure |
@@ -171,7 +172,8 @@ The files are Kenne's Google Flow downloads in `D:\plajah game assets deign from
 | ID | file(s) | what it shows | confidence |
 |---|---|---|---|
 | M01-idle | P1/Knight_standing_in_studio_9cae6b50.mp4 | Standing | sure |
-| M02-walk | P1/Knight_walking_across_studio_0bde8b19.mp4; P1/Knight_walking_in_studio_02496e2a.mp4; P1/Knight_walking_in_studio_circle_f2c72a23.mp4 | Walks | sure (one could be M05) |
+| M02-walk | P1/Knight_walking_across_studio_0bde8b19.mp4; P1/Knight_walking_in_studio_circle_f2c72a23.mp4 | Side walk; the circle (360) take | sure |
+| M05-turn | P1/Knight_walking_in_studio_02496e2a.mp4 | Front, turns side, back to front, turns again | sure (watched) |
 | M03-run | P1/Knight_running_in_studio_0271a4a9.mp4 | Run | sure |
 | M04-sprint | P1/Knight_sprinting_in_studio_a82f7549.mp4 | Sprint | sure |
 | M06-crouch-idle | P1/Knight_crouching_in_studio_4356e8fb.mp4 | Crouch | sure |
@@ -195,7 +197,7 @@ The files are Kenne's Google Flow downloads in `D:\plajah game assets deign from
 | F02-wrath | P1/Knight_delivers_sword_cut_031066e4.mp4; P1/Knight_delivers_sword_cut_eb918505.mp4; P1/Knight_striking_with_sword_08d32fa5.mp4 | Descending cut (the third could be F03) | sure / sure / guess |
 | F03-crosscut | P1/Knight_swinging_sword_in_studio_37a8bf28.mp4 | Hands high, blade level | likely |
 | F04-halfsword | P1/Knight_thrusts_sword_3490dbd9.mp4; P1/Knight_thrusts_sword_da90388c.mp4 | Thrusts | likely |
-| F06-charge | P1/Knight_attacking_in_steel_armor_485064ec.mp4 | Advancing with the sword low (could be F05) | guess |
+| F06-charge | P1/Knight_attacking_in_steel_armor_485064ec.mp4 | Heavy steps, shoulder charge, front kick, back to guard | sure (watched; not the pommel strike) |
 | F07-bind | P1/Knight_blocking_sword_and_thrusting_6c943c82.mp4 | Block, then thrust | sure |
 | F08-drop | P1/Knight_drops_down_from_platform_2831bdc9.mp4 | Drop from the platform | sure |
 | F09-flourish | P1/Knight_beckons_with_sword_1818bda6.mp4 | Beckons | sure |
@@ -205,7 +207,8 @@ The files are Kenne's Google Flow downloads in `D:\plajah game assets deign from
 | ID | file(s) | what it shows | confidence |
 |---|---|---|---|
 | M01-idle | P1/Warrior-monk_holding_staff_in_st…_ef8fed7f.mp4 | Standing with the staff | sure |
-| M02-walk | P1/Warrior_monk_walking_in_studio_032aa76b.mp4; P1/Warrior_monk_walking_in_studio_67052c64.mp4; P1/Warrior_monk_walking_in_circle_b5fbef71.mp4 | Walks | sure (one could be M05) |
+| M02-walk | P1/Warrior_monk_walking_in_studio_032aa76b.mp4; P1/Warrior_monk_walking_in_circle_b5fbef71.mp4 | Side walk; the circle (360) take | sure |
+| M05-turn | P1/Warrior_monk_walking_in_studio_67052c64.mp4 | Front, turns side, turns away, side again | sure (watched) |
 | M03-run | P1/Warrior_monk_running_in_studio_ddcc0271.mp4 | Run | sure |
 | M04-sprint | P1/Warrior_monk_sprinting_and_stopping_59d2ce48.mp4 | Sprint | sure |
 | M06-crouch-idle | P1/Warrior_crouching_with_wooden_staff_29fd30ac.mp4 | Crouch with the staff | sure |
@@ -290,8 +293,8 @@ The files are Kenne's Google Flow downloads in `D:\plajah game assets deign from
 
 ## Missing (no file found)
 
-- `haru-sheet` (optional), `haru-M05-turn`, `roland-M05-turn`, `chen-M05-turn`. One of each character's three walk clips may be the turn take; check by watching.
-- `roland-F05-pommel`, unless `Knight_attacking_in_steel_armor` is it.
+- `haru-sheet` (optional).
+- `roland-F05-pommel`: `Knight_attacking_in_steel_armor` is F06 (charge and kick), so this one still needs making.
 
 Every other ID in both prompt docs has at least one file.
 

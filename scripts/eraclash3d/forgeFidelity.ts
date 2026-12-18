@@ -178,6 +178,8 @@ function partOf(node: string, mat: string, joint: string): number {
     return P('jerkin');
   }
   if (/saya|wakizashi|sheathed/.test(node) || /^(Sageo|Saya)/.test(joint) || m === 'sageo') return P('sword');
+  // a model baked to static meshes (the avatar rig's export, scripts/avatar): its parts named on the material
+  if (m === 'arms' || m === 'do' || m === 'kyahan' && !joint) return P(m === 'kyahan' ? 'shins' : m);
   if (/_head$/.test(node) || /^(Head|Tail_|HairLock|LeftEye|RightEye)/.test(joint) || m === 'hairCards') return P('head');
   if (/^Kusazuri/.test(joint)) return P('kusazuri');
   if (/^Sode/.test(joint)) return P('sode');
@@ -227,6 +229,9 @@ function posedTris(pose: Record<string, number[]>): Tri[] {
       const UV = uvAttr !== undefined ? acc(uvAttr) as Float32Array : null;
       const idx = pr.indices !== undefined ? acc(pr.indices) : Uint32Array.from({ length: P.length / 3 }, (_, i) => i);
       const nv = P.length / 3;
+      // vertex colours multiply the base colour (glTF COLOR_0): the avatar rig carries its skin tone so
+      const vc = pr.attributes.COLOR_0 !== undefined ? acc(pr.attributes.COLOR_0) as Float32Array : null;
+      const vck = vc ? vc.length / nv : 0;
       // the ponytail's own triangles (skinned to its tail chain), so the skull's outline can be measured without it
       const jointNames: string[] = node.skin !== undefined ? gltf.skins[node.skin].joints.map((j: number) => gltf.nodes[j].name) : [];
       let onTail: Uint8Array | null = null;
@@ -245,7 +250,7 @@ function posedTris(pose: Record<string, number[]>): Tri[] {
         vPart.fill(partOf(node.name, mat.name, a >= 0 ? gltf.nodes[a].name : ''));
       }
       for (const [ik, base] of instM.entries()) {
-        const tint = instCol ? [instCol[ik * 3], instCol[ik * 3 + 1], instCol[ik * 3 + 2]] : undefined;
+        const tint0 = instCol ? [instCol[ik * 3], instCol[ik * 3 + 1], instCol[ik * 3 + 2]] : undefined;
         const pp = new Float32Array(nv * 3), nn = new Float32Array(nv * 3);
         if (node.skin !== undefined) {
           const J = acc(pr.attributes.JOINTS_0), Wt = acc(pr.attributes.WEIGHTS_0) as Float32Array, mats = skinMats[node.skin];
@@ -277,7 +282,8 @@ function posedTris(pose: Record<string, number[]>): Tri[] {
             p: vs.flatMap((v) => [pp[v * 3], pp[v * 3 + 1], pp[v * 3 + 2]]),
             n: vs.flatMap((v) => [nn[v * 3], nn[v * 3 + 1], nn[v * 3 + 2]]),
             uv: UV && mat.img ? vs.flatMap((v) => [UV[v * 2], UV[v * 2 + 1]]) : null,
-            mat, tail: onTail ? vs.some((v) => onTail![v]) : false, part: vPart[vs[0]], tint,
+            mat, tail: onTail ? vs.some((v) => onTail![v]) : false, part: vPart[vs[0]],
+            tint: vc && vck >= 3 && vc instanceof Float32Array ? [0, 1, 2].map((c) => (tint0?.[c] ?? 1) * (vc[vs[0] * vck + c] + vc[vs[1] * vck + c] + vc[vs[2] * vck + c]) / 3) : tint0,
           });
         }
       }
