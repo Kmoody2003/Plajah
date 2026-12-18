@@ -36,6 +36,7 @@ import { buildPuppet2DRig, Puppet2DDriver } from '../../../services/vtuber/puppe
 import { CharacterFoleyRig } from '../../../services/characterRigger/foleyRig';
 import { collectRig3DGeometryTelemetry } from '../../../services/characterRigger/agenticInspector';
 import { defaultProfileForStyle } from '../../../playkit/avatar/wardrobe/hairEngine';
+import { openHairSheetPicker } from './hairSheetPicker';
 import type { SheetViewRole } from '../../../services/characterRigger/sheetAnalyzer';
 import type { RgbaBuffer } from '../../../services/characterRigger/pipelineClient';
 import {
@@ -452,8 +453,15 @@ const REF_GROUPS: Record<'hair' | 'outfit' | 'gear', RegExp> = {
 const nice = (f: string) => f.replace(/_[0-9a-f]{8}\.(jpg|png)$/i, '').replace(/…/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 const sources = (t: 'hair' | 'outfit' | 'gear') => {
   const list = refs.filter((f) => REF_GROUPS[t].test(f));
-  return list.length ? `<div class="ad-eyebrow">Built from · ${list.length} reference sheets</div><div class="ad-library">${list.map((f) =>
-    `<div class="ad-ref"><img loading="lazy" src="/__refs/${encodeURIComponent(f)}" alt=""/><span>${nice(f)}</span></div>`).join('')}</div>` : '';
+  if (!list.length) return '';
+  if (t === 'hair') {
+    return `<div class="ad-eyebrow">Pick from · ${list.length} reference sheets</div>
+      <div class="ad-note" style="margin-top:0;margin-bottom:10px"><b>Click any sheet below</b> (or upload your own above) to pick an individual hairstyle cell and apply it directly onto the 3D character.</div>
+      <div class="ad-library">${list.map((f) =>
+        `<button type="button" class="ad-ref ad-ref--interactive" data-hair-sheet="${encodeURIComponent(f)}" data-hair-sheet-name="${nice(f).replace(/"/g, '&quot;')}"><img loading="lazy" src="/__refs/${encodeURIComponent(f)}" alt=""/><em>Pick style</em><span>${nice(f)}</span></button>`).join('')}</div>`;
+  }
+  return `<div class="ad-eyebrow">Built from · ${list.length} reference sheets</div><div class="ad-library">${list.map((f) =>
+    `<div class="ad-ref"><img loading="lazy" src="/__refs/${encodeURIComponent(f)}" alt=""/><span>${nice(f)}</span></div>`).join('')}</div>`;
 };
 
 function slider(id: string, label: string, min: number, max: number, step: number, value: number, fmt: (v: number) => string, ends: [string, string]) {
@@ -597,10 +605,30 @@ function renderPanel() {
     pb.innerHTML = `<div class="ad-eyebrow">Tone</div><div class="ad-swatches">${SKIN_TONES.map((c) =>
       `<button class="ad-swatch" data-skin="${c}" style="background:${c}" aria-pressed="${state.skin === c}" aria-label="Skin tone ${c}"></button>`).join('')}</div>`;
   } else if (t === 'hair') {
-    ph.innerHTML = `<h2>Hair</h2><p>${HAIR_STYLES.length} styles grown on your own scalp, plus beards and brows.</p>`;
+    ph.innerHTML = `<h2>Hair</h2><p>${HAIR_STYLES.length} AAA styles + live Hair Sculpt + clickable reference sheet picker.</p>`;
+    const curStyle = HAIR_STYLES.find((h) => h.id === state.outfit.hair) ?? HAIR_STYLES[0];
+    const hp = state.outfit.hairProfile ?? defaultProfileForStyle(curStyle, state.outfit.hairColor);
     const groups = [...new Set(HAIR_STYLES.map((h) => h.group))];
-    pb.innerHTML = groups.map((gname) => `<div class="ad-eyebrow">${gname}</div><div class="ad-chips">${HAIR_STYLES.filter((h) => h.group === gname).map((h) =>
-      chip(`data-hair="${h.id}"`, h.name, state.outfit.hair === h.id)).join('')}</div>`).join('')
+    pb.innerHTML = `
+      <div class="ad-eyebrow">Import From Hair Sheet or Photo</div>
+      <div class="ad-chips">
+        <button type="button" class="ad-chip" data-hair-upload>Upload Hair Sheet / Photo…</button>
+        <input type="file" id="ad-hair-upload-input" accept="image/*" style="display:none" />
+      </div>
+      <div class="ad-eyebrow">Live Hair Sculpt</div>
+      ${slider('hs-length', 'Length', 0.09, 0.44, 0.01, hp.backLengthRatio, (v) => `${Math.round(v * 100)}%`, ['Short', 'Long'])}
+      ${slider('hs-crown', 'Crown volume', 6, 26, 0.5, Math.round(hp.crownLiftM * 1000 * 2) / 2, (v) => `${v.toFixed(1)} mm`, ['Sleek', 'Full'])}
+      ${slider('hs-wave', 'Wave / curl', 0.05, 0.92, 0.02, hp.waveAmplitude, (v) => `${Math.round(v * 100)}%`, ['Straight', 'Curly'])}
+      ${slider('hs-bangs', 'Bangs / fringe', 0, 0.90, 0.02, hp.bangsCoverage, (v) => `${Math.round(v * 100)}%`, ['Open', 'Full'])}
+      ${slider('hs-part', 'Part position', -0.70, 0.70, 0.02, hp.partPosition, (v) => (Math.abs(v) < 0.08 ? 'Center' : v < 0 ? `L ${Math.round(-v * 100)}` : `R ${Math.round(v * 100)}`), ['Left', 'Right'])}
+      <div class="ad-chips" style="margin-top:10px">
+        ${chip('data-hair-toggle="halfUp"', 'Half-up gather', !!hp.halfUpGather)}
+        ${chip('data-hair-toggle="earExposed"', 'Expose ears', !!(hp.earExposed ?? hp.halfUpGather))}
+        <button type="button" class="ad-chip" data-hair-sculpt-reset>Reset sculpt</button>
+      </div>
+    `
+      + groups.map((gname) => `<div class="ad-eyebrow">${gname}</div><div class="ad-chips">${HAIR_STYLES.filter((h) => h.group === gname).map((h) =>
+        chip(`data-hair="${h.id}"`, h.name, state.outfit.hair === h.id)).join('')}</div>`).join('')
       + `<div class="ad-eyebrow">Colour</div><div class="ad-swatches">${HAIR_COLORS.map(([n, c]) =>
         `<button class="ad-swatch" data-haircolor="${c}" style="background:${c}" title="${n}" aria-pressed="${state.outfit.hairColor === c}" aria-label="${n}"></button>`).join('')}</div>
       <div class="ad-eyebrow">Facial hair</div><div class="ad-chips">${BEARD_STYLES.map((b) => chip(`data-beard="${b.id}"`, b.name, state.outfit.beard === b.id)).join('')}</div>
@@ -664,8 +692,98 @@ app.addEventListener('click', (e) => {
     if (slot === 'full' && id) { state.outfit.top = undefined; state.outfit.bottom = undefined; }
     if ((slot === 'top' || slot === 'bottom') && id) state.outfit.full = undefined;
     outfitChanged();
-  } else if (d.hair) { state.outfit.hair = d.hair; outfitChanged(); }
-  else if (d.haircolor) { state.outfit.hairColor = d.haircolor; outfitChanged(); }
+  } else if (d.hair) {
+    state.outfit.hair = d.hair;
+    // Clear stale extracted sheet profile when manually switching hairstyle presets so every style renders its true shape!
+    delete state.outfit.hairProfile;
+    outfitChanged();
+  } else if (d.haircolor) {
+    state.outfit.hairColor = d.haircolor;
+    if (state.outfit.hairProfile) {
+      const c = new THREE.Color(d.haircolor);
+      state.outfit.hairProfile = {
+        ...state.outfit.hairProfile,
+        rootHex: `#${c.clone().multiplyScalar(0.76).getHexString()}`,
+        midHex: d.haircolor,
+        tipHex: `#${c.clone().offsetHSL(0.008, 0.05, 0.08).getHexString()}`,
+      };
+    }
+    outfitChanged();
+  } else if (d.hairToggle) {
+    const curStyle = HAIR_STYLES.find((h) => h.id === state.outfit.hair) ?? HAIR_STYLES[0];
+    const base = state.outfit.hairProfile ?? defaultProfileForStyle(curStyle, state.outfit.hairColor);
+    const next = { ...base };
+    if (d.hairToggle === 'halfUp') {
+      next.halfUpGather = !next.halfUpGather;
+      if (next.halfUpGather) next.earExposed = true;
+    } else if (d.hairToggle === 'earExposed') {
+      next.earExposed = !(next.earExposed ?? next.halfUpGather);
+    }
+    state.outfit.hairProfile = next;
+    outfitChanged();
+  } else if (d.hairSculptReset !== undefined) {
+    delete state.outfit.hairProfile;
+    outfitChanged();
+  } else if (d.hairSheet) {
+    const fname = decodeURIComponent(d.hairSheet);
+    const title = d.hairSheetName || nice(fname);
+    openHairSheetPicker({
+      imageUrl: `/__refs/${encodeURIComponent(fname)}`,
+      title,
+      sheetName: title,
+      onApply: (res, applyColor) => {
+        state.outfit.hair = res.hairStyleId;
+        if (applyColor) {
+          state.outfit.hairColor = res.hairColor;
+          state.outfit.hairProfile = res.hairProfile;
+        } else {
+          const c = new THREE.Color(state.outfit.hairColor || '#2d2520');
+          state.outfit.hairProfile = {
+            ...res.hairProfile,
+            rootHex: `#${c.clone().multiplyScalar(0.76).getHexString()}`,
+            midHex: state.outfit.hairColor,
+            tipHex: `#${c.clone().offsetHSL(0.008, 0.05, 0.08).getHexString()}`,
+          };
+        }
+        outfitChanged();
+        toast(`Applied ${res.summary} from reference sheet.`);
+      },
+    });
+  } else if (d.hairUpload !== undefined) {
+    const inp = document.getElementById('ad-hair-upload-input') as HTMLInputElement | null;
+    if (inp) {
+      inp.value = '';
+      inp.onchange = () => {
+        const file = inp.files?.[0];
+        if (!file) return;
+        const url = URL.createObjectURL(file);
+        openHairSheetPicker({
+          imageUrl: url,
+          title: file.name.replace(/\.[^.]+$/, ''),
+          sheetName: file.name,
+          onApply: (res, applyColor) => {
+            state.outfit.hair = res.hairStyleId;
+            if (applyColor) {
+              state.outfit.hairColor = res.hairColor;
+              state.outfit.hairProfile = res.hairProfile;
+            } else {
+              const c = new THREE.Color(state.outfit.hairColor || '#2d2520');
+              state.outfit.hairProfile = {
+                ...res.hairProfile,
+                rootHex: `#${c.clone().multiplyScalar(0.76).getHexString()}`,
+                midHex: state.outfit.hairColor,
+                tipHex: `#${c.clone().offsetHSL(0.008, 0.05, 0.08).getHexString()}`,
+              };
+            }
+            outfitChanged();
+            toast(`Applied ${res.summary} from ${file.name}.`);
+            URL.revokeObjectURL(url);
+          },
+        });
+      };
+      inp.click();
+    }
+  }
   else if (d.beard) { state.outfit.beard = d.beard; outfitChanged(); }
   else if (d.brows) { state.outfit.brows = d.brows; outfitChanged(); }
   else if (d.gear) {
@@ -690,6 +808,37 @@ app.addEventListener('input', (e) => {
   const id = el.dataset.slider;
   if (!id) return;
   const v = parseFloat(el.value);
+  if (id.startsWith('hs-')) {
+    const curStyle = HAIR_STYLES.find((h) => h.id === state.outfit.hair) ?? HAIR_STYLES[0];
+    const hp = { ...(state.outfit.hairProfile ?? defaultProfileForStyle(curStyle, state.outfit.hairColor)) };
+    const key = id.slice(3);
+    const outEl = document.getElementById(`o-${id}`);
+    el.style.setProperty('--fill', `${((v - parseFloat(el.min)) / (parseFloat(el.max) - parseFloat(el.min))) * 100}%`);
+    if (key === 'length') {
+      hp.backLengthRatio = v;
+      hp.leftLengthRatio = v;
+      hp.rightLengthRatio = v;
+      if (outEl) outEl.textContent = `${Math.round(v * 100)}%`;
+    } else if (key === 'crown') {
+      hp.crownLiftM = Math.round(v * 10) / 10000;
+      hp.crownProfileMm = [Math.round(v * 0.42 * 10) / 10, v, Math.round(v * 1.06 * 10) / 10, Math.round(v * 0.74 * 10) / 10];
+      if (outEl) outEl.textContent = `${v.toFixed(1)} mm`;
+    } else if (key === 'wave') {
+      hp.waveAmplitude = v;
+      hp.waveFrequency = Math.round((1.7 + v * 2.4) * 10) / 10;
+      if (outEl) outEl.textContent = `${Math.round(v * 100)}%`;
+    } else if (key === 'bangs') {
+      hp.bangsCoverage = v;
+      if (outEl) outEl.textContent = `${Math.round(v * 100)}%`;
+    } else if (key === 'part') {
+      hp.partPosition = v;
+      if (outEl) outEl.textContent = Math.abs(v) < 0.08 ? 'Center' : v < 0 ? `L ${Math.round(-v * 100)}` : `R ${Math.round(v * 100)}`;
+    }
+    state.outfit.hairProfile = hp;
+    state.look = '';
+    scheduleRedress(90);
+    return;
+  }
   if (id.startsWith('sc-')) {
     state.sculpt[id.slice(3)] = v;
     el.style.setProperty('--fill', `${((v + 1) / 2) * 100}%`);

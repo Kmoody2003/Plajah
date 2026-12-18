@@ -326,14 +326,15 @@ export function buildArgillaHair(
       });
       meshes.push(skinnedToHead(map, softGeo, softMat, 'hair:flyaways', 2));
     }
-    if (groomed.tieAt) {
-      const tieGeo = new THREE.TorusGeometry(groomed.tieAt.radius, 0.0045, 10, 22);
-      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...groomed.tieAt.dir).normalize());
+    const allTies = groomed.ties?.length ? groomed.ties : (groomed.tieAt ? [groomed.tieAt] : []);
+    allTies.forEach((tie, ti) => {
+      const tieGeo = new THREE.TorusGeometry(tie.radius, 0.0045, 10, 22);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...tie.dir).normalize());
       tieGeo.applyQuaternion(q);
-      tieGeo.translate(...groomed.tieAt.center);
+      tieGeo.translate(...tie.center);
       const tieMat = new THREE.MeshStandardMaterial({ color: '#18161a', roughness: 0.45, metalness: 0.15 });
-      meshes.push(skinnedToHead(map, tieGeo, tieMat, 'hair:tie', 0));
-    }
+      meshes.push(skinnedToHead(map, tieGeo, tieMat, ti === 0 ? 'hair:tie' : `hair:tie_${ti}`, 0));
+    });
     return { meshes, bones: [], springs: [] };
   }
   const res = kind === 'locs'

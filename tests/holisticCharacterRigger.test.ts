@@ -123,6 +123,10 @@ import {
   solveWeakPerspective,
 } from '../services/characterRigger/headGeometryFit';
 import { buildHeadLevels, type HeadCage } from '../playkit/head/headMesh';
+import {
+  detectHairSheetGrid,
+  extractHairFromReferenceCrop,
+} from '../services/characterRigger/hairSheetExtractor';
 
 // ── 1. Unified Skeleton Contract & Retargeting ────────────────────────────────────────────────────────────────
 
@@ -1824,4 +1828,121 @@ test('Stage 2C mid-face relief, fast maxIterations=0 agentic pass, and multi-sty
   assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, crownLiftM: 0.017, templeVolumeM: 0.008, crownStdDev: 36 }), 'curlytop');
   assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, partPosition: 0.32, templeVolumeM: 0.008 }), 'sidepart');
   assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, crownWidthFrac: 0.38, sex: 0.1 }), 'bob');
+});
+
+test('Expanded 50-style AAA groom catalog, multi-tie geometries, and interactive hair reference sheet extractor', () => {
+  assert.equal(HAIR_STYLES.length, 50, `expected 50 total hairstyles (got ${HAIR_STYLES.length})`);
+
+  const fakeMap = {
+    head: {
+      centre: new THREE.Vector3(0, 1.65, 0),
+      crown: 1.77,
+      chinY: 1.51,
+      mouthY: 1.56,
+      radius: 0.095,
+      eyeL: new THREE.Vector3(0.032, 1.64, 0.082),
+      eyeR: new THREE.Vector3(-0.032, 1.64, 0.082),
+    },
+  } as any;
+  const snap = (p: [number, number, number], lift: number) => {
+    const dx = p[0], dy = p[1] - 1.65, dz = p[2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const nx = dx / l, ny = dy / l, nz = dz / l;
+    const r = 0.095 + lift;
+    return { p: [nx * r, 1.65 + ny * r, nz * r] as [number, number, number], n: [nx, ny, nz] as [number, number, number] };
+  };
+  const fakeScalp = { centre: [0, 1.65, 0] as [number, number, number], radii: [0.09, 0.11, 0.10] as [number, number, number], crown: 1.77, brow: 1.66 };
+
+  // Every single non-bald style across all 49 entries builds non-empty, NaN-free curved hair cards
+  const modesSeen = new Set<string>();
+  for (const st of HAIR_STYLES) {
+    if (st.id === 'bald') continue;
+    const mode = resolveGroomMode(st);
+    modesSeen.add(mode);
+    const res = generateAaaHairGuides(fakeMap, st, '#3b261c', fakeScalp, snap);
+    assert.ok(res.coreGuides.length >= 24, `${st.id} (${mode}) builds dense guides (got ${res.coreGuides.length})`);
+    const geo = buildCurvedHairCardsGeometry(res.coreGuides.slice(0, 8), res.palette);
+    const pos = geo.getAttribute('position');
+    assert.ok(pos && pos.count > 0, `${st.id} generates non-empty card geometry`);
+    for (let i = 0; i < Math.min(pos.count * 3, 180); i++) {
+      assert.ok(Number.isFinite(pos.array[i]), `${st.id} card vertex ${i} is finite`);
+    }
+    if (st.id === 'spaceBuns' || st.id === 'twinPigtails' || st.id === 'twinBraids') {
+      assert.equal(res.ties?.length, 2, `${st.id} emits dual hair ties`);
+    }
+    if (st.id === 'frenchBraid' || st.id === 'highPonyWaves') {
+      assert.ok((res.ties?.length ?? 0) >= 1 || res.tieAt, `${st.id} emits sculpted tie`);
+    }
+  }
+  for (const expectedMode of ['short', 'curly', 'bun', 'ponytail', 'hanging', 'twinBun', 'twinPony', 'braidCards', 'mohawk', 'mullet']) {
+    assert.ok(modesSeen.has(expectedMode), `groom mode '${expectedMode}' exercised across 49-style catalog`);
+  }
+
+  // Verify detectHairSheetGrid splits a clean 3x2 hairstyle sheet into 6 cells
+  const sheetW = 180, sheetH = 120;
+  const sheet: RgbaImageData = { width: sheetW, height: sheetH, data: new Uint8ClampedArray(sheetW * sheetH * 4) };
+  paintRect(sheet, 0, 0, sheetW, sheetH, [242, 242, 244, 255]); // clean studio white background
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 3; c++) {
+      const cx = 10 + c * 58;
+      const cy = 8 + r * 58;
+      paintRect(sheet, cx, cy, cx + 42, cy + 20, [48, 32, 24, 255]); // hair silhouette
+      paintRect(sheet, cx + 8, cy + 16, cx + 34, cy + 44, [202, 152, 124, 255]); // face silhouette
+    }
+  }
+  const grid = detectHairSheetGrid(sheet);
+  assert.equal(grid.rows, 2, `detected 2 rows on 3x2 sheet (got ${grid.rows})`);
+  assert.equal(grid.cols, 3, `detected 3 cols on 3x2 sheet (got ${grid.cols})`);
+  assert.equal(grid.cells.length, 6, 'emitted 6 normalized cells');
+
+  // Verify extractHairFromReferenceCrop distinguishes Space Buns, Mohawk, and sheet-cued Braids/Locs/Ponytail
+  const makePortrait = (paintHair: (img: RgbaImageData) => void): RgbaImageData => {
+    const img: RgbaImageData = { width: 100, height: 120, data: new Uint8ClampedArray(100 * 120 * 4) };
+    paintRect(img, 0, 0, 100, 120, [244, 244, 246, 255]); // white background
+    paintRect(img, 34, 42, 66, 82, [204, 154, 126, 255]); // face skin (height 40px)
+    paintHair(img);
+    return img;
+  };
+
+  // Twin-peak Space Buns portrait (high left & right buns above lower central crown)
+  const bunsImg = makePortrait((img) => {
+    paintRect(img, 24, 14, 42, 34, [42, 28, 22, 255]); // left bun
+    paintRect(img, 58, 14, 76, 34, [42, 28, 22, 255]); // right bun
+    paintRect(img, 30, 30, 70, 44, [42, 28, 22, 255]); // crown band
+  });
+  const bunsRes = extractHairFromReferenceCrop(bunsImg);
+  assert.equal(bunsRes.hairStyleId, 'spaceBuns', `twin-peak crop classified as spaceBuns (got ${bunsRes.hairStyleId})`);
+  assert.equal(bunsRes.metrics.hasTwinPeaks, true);
+  assert.match(bunsRes.hairColor, /^#[0-9a-f]{6}$/i);
+
+  // Center-crest Mohawk portrait (tall narrow central spike, short/shaved sides)
+  const mohawkImg = makePortrait((img) => {
+    paintRect(img, 43, 10, 57, 43, [32, 24, 22, 255]); // central mohawk fin
+  });
+  const mohawkRes = extractHairFromReferenceCrop(mohawkImg);
+  assert.equal(mohawkRes.hairStyleId, 'mohawk', `center-spike crop classified as mohawk (got ${mohawkRes.hairStyleId})`);
+
+  // Long hanging hair crop with sheet filename cues
+  const longImg = makePortrait((img) => {
+    paintRect(img, 22, 24, 78, 44, [58, 36, 24, 255]); // crown
+    paintRect(img, 18, 42, 34, 114, [58, 36, 24, 255]); // long left drape
+    paintRect(img, 66, 42, 82, 114, [58, 36, 24, 255]); // long right drape
+  });
+  const locsRes = extractHairFromReferenceCrop(longImg, { sheetName: 'dreadlocks-reference.png' });
+  assert.equal(locsRes.hairStyleId, 'locsLong', `long locs sheet cue classified as locsLong (got ${locsRes.hairStyleId})`);
+  const braidRes = extractHairFromReferenceCrop(longImg, { sheetName: 'braids-sheet.png' });
+  assert.ok(['twinBraids', 'boxbraids', 'frenchBraid'].includes(braidRes.hairStyleId), `braid sheet cue classified as braid family (got ${braidRes.hairStyleId})`);
+  const plainLongRes = extractHairFromReferenceCrop(longImg);
+  assert.ok(['longStraight', 'longWavy', 'longCurly'].includes(plainLongRes.hairStyleId), `long uncued crop classified as long family (got ${plainLongRes.hairStyleId})`);
+  assert.ok(plainLongRes.hairProfile.backLengthRatio >= 0.25, `extracted long backLengthRatio (${plainLongRes.hairProfile.backLengthRatio})`);
+
+  // Grayscale clay-bust 3D render sheet cell (dark studio BG, light-gray mannequin bust, warm brown high bun)
+  const clayBunImg: RgbaImageData = { width: 100, height: 120, data: new Uint8ClampedArray(100 * 120 * 4) };
+  paintRect(clayBunImg, 0, 0, 100, 120, [30, 32, 36, 255]); // dark studio BG
+  paintRect(clayBunImg, 34, 48, 66, 88, [168, 168, 170, 255]); // neutral gray clay face
+  paintRect(clayBunImg, 36, 16, 64, 38, [88, 56, 38, 255]); // high coiled brown bun
+  paintRect(clayBunImg, 32, 34, 68, 50, [82, 52, 36, 255]); // sleek swept crown
+  const clayRes = extractHairFromReferenceCrop(clayBunImg, { sheetName: "Women's ponytail and bun hairstyles" });
+  assert.equal(clayRes.hairStyleId, 'bun', `clay-bust high bun classified as bun (got ${clayRes.hairStyleId})`);
+  assert.ok(clayRes.metrics.bangsCoverage < 0.25, `clay-bust open forehead has low bangs (${clayRes.metrics.bangsCoverage})`);
 });

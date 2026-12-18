@@ -17,8 +17,12 @@ export interface HairStyle {
   /** shell thickness on top, and how it fades toward the neckline and ears (0 = even, 1 = skin at the bottom) */
   shell?: { top: number; fade?: number; noise?: number; noiseScale?: number; ridges?: number; volume?: number; hairline?: number };
   strands?: { kind: 'ribbon' | 'loc' | 'braid'; length: number; count: number; width: number; wave?: number; from?: 'back' | 'all' | 'crown'; bangs?: boolean };
-  bun?: { size: number; at: 'crown' | 'nape' | 'top' };
-  ponytail?: { length: number; at: 'crown' | 'nape' };
+  bun?: { size: number; at: 'crown' | 'nape' | 'top'; twin?: boolean };
+  ponytail?: { length: number; at: 'crown' | 'nape'; twin?: boolean; /** gathered tight and lying down the back (period updos), not fanned out */ sleek?: boolean };
+  /** structural groom silhouette specializations handled natively by hairEngine.ts */
+  crest?: 'mohawk' | 'mullet' | 'pompadour' | 'slickback' | 'undercut';
+  fringe?: 'curtain' | 'sideSweep' | 'full';
+  braidStyle?: 'twin' | 'french';
   /** the hanging hair is still grown on a head built from photos (its scalp and hairline are in the picture, the length below is not) */
   overPhoto?: boolean;
   source?: string;
@@ -33,14 +37,20 @@ export const HAIR_STYLES: HairStyle[] = [
   s({ id: 'crew', name: 'Crew cut', group: 'Short', shell: { top: 0.012, fade: 0.6, noise: 0.15 }, source: 'Short crew cut hairstyles' }),
   s({ id: 'ivy', name: 'Ivy league', group: 'Short', shell: { top: 0.02, fade: 0.65, noise: 0.15, volume: 0.3 }, source: "Men's classic haircut sheet" }),
   s({ id: 'sidepart', name: 'Side part', group: 'Short', shell: { top: 0.022, fade: 0.5, noise: 0.08, volume: 0.25 }, source: "Men's classic haircut sheet" }),
+  s({ id: 'slickback', name: 'Slick back', group: 'Short', shell: { top: 0.018, fade: 0.45, noise: 0.05, volume: 0.2 }, crest: 'slickback', source: "Men's classic haircut sheet" }),
   s({ id: 'lowfade', name: 'Low fade', group: 'Fade', shell: { top: 0.016, fade: 0.85, noise: 0.2 }, source: 'Man afro fade haircut views' }),
   s({ id: 'highfade', name: 'High-top fade', group: 'Fade', shell: { top: 0.06, fade: 1, noise: 0.25, noiseScale: 30, volume: 1 }, source: 'Man afro fade haircut views' }),
+  s({ id: 'undercut', name: 'Undercut', group: 'Fade', shell: { top: 0.036, fade: 0.95, noise: 0.25, volume: 0.65 }, crest: 'undercut', source: "Men's modern hairstyles" }),
   s({ id: 'waves', name: 'Waves', group: 'Fade', shell: { top: 0.006, fade: 0.5, ridges: 18 }, source: MENS }),
   s({ id: 'textured', name: 'Textured crop', group: 'Textured', shell: { top: 0.028, fade: 0.8, noise: 0.5, noiseScale: 22, volume: 0.4 }, source: "Men's modern hairstyles" }),
   s({ id: 'spiky', name: 'Spiky', group: 'Textured', shell: { top: 0.035, fade: 0.7, noise: 1.1, noiseScale: 34, volume: 0.6 }, source: 'Men spiky textured hairstyles' }),
   s({ id: 'quiff', name: 'Quiff', group: 'Textured', shell: { top: 0.045, fade: 0.75, noise: 0.25, volume: 1.4 }, source: "Men's modern hairstyles" }),
+  s({ id: 'pompadour', name: 'Pompadour', group: 'Textured', shell: { top: 0.056, fade: 0.82, noise: 0.12, volume: 1.5 }, crest: 'pompadour', source: "Men's classic haircut sheet" }),
+  s({ id: 'mohawk', name: 'Mohawk', group: 'Textured', shell: { top: 0.062, fade: 1.0, noise: 0.5, volume: 1.5 }, crest: 'mohawk', source: 'Men spiky textured hairstyles' }),
+  s({ id: 'mullet', name: 'Modern mullet', group: 'Textured', shell: { top: 0.030, fade: 0.65, noise: 0.35, volume: 0.5 }, strands: { kind: 'ribbon', length: 0.18, count: 160, width: 0.02, from: 'back', wave: 0.45 }, crest: 'mullet', source: "Men's modern hairstyles" }),
   s({ id: 'curlytop', name: 'Curly top', group: 'Curly & coily', shell: { top: 0.045, fade: 0.8, noise: 0.9, noiseScale: 40, volume: 0.8 }, source: "Men's curly hair sheet" }),
   s({ id: 'curls', name: 'Loose curls', group: 'Curly & coily', shell: { top: 0.06, fade: 0.2, noise: 0.8, noiseScale: 34, volume: 0.6 }, source: "Men's curly hair sheet" }),
+  s({ id: 'curlyBob', name: 'Curly bob', group: 'Curly & coily', shell: { top: 0.024, fade: 0, noise: 0.5 }, strands: { kind: 'ribbon', length: 0.12, count: 230, width: 0.022, from: 'all', wave: 1.35 }, source: 'Women curly afro hair' }),
   s({ id: 'afro', name: 'Afro', group: 'Curly & coily', shell: { top: 0.09, fade: 0.05, noise: 0.5, noiseScale: 26, volume: 1.2 }, source: 'Women curly afro hair' }),
   s({ id: 'twa', name: 'Short natural', group: 'Curly & coily', shell: { top: 0.025, fade: 0.1, noise: 0.6, noiseScale: 44 }, source: 'Women curly afro hair' }),
   s({ id: 'afropuff', name: 'Afro puff', group: 'Curly & coily', shell: { top: 0.008, fade: 0.1, noise: 0.3 }, bun: { size: 0.075, at: 'crown' }, source: 'Female avatar turnaround' }),
@@ -49,17 +59,26 @@ export const HAIR_STYLES: HairStyle[] = [
   s({ id: 'locsTied', name: 'Locs, tied back', group: 'Locs & braids', shell: { top: 0.012, fade: 0.2, noise: 0.4 }, strands: { kind: 'loc', length: 0.3, count: 60, width: 0.0065, from: 'back' }, source: "Men's dreadlocks and braided hair" }),
   s({ id: 'cornrows', name: 'Cornrows', group: 'Locs & braids', shell: { top: 0.007, fade: 0.1, ridges: 10 }, bun: { size: 0.035, at: 'nape' }, source: "Men's dreadlocks and braided hair" }),
   s({ id: 'boxbraids', name: 'Box braids', group: 'Locs & braids', shell: { top: 0.008, fade: 0.1, ridges: 14 }, strands: { kind: 'braid', length: 0.42, count: 70, width: 0.008, from: 'all' }, source: 'Women braided updos' }),
+  s({ id: 'twinBraids', name: 'Twin braids', group: 'Locs & braids', shell: { top: 0.010, fade: 0.05 }, braidStyle: 'twin', strands: { kind: 'ribbon', length: 0.32, count: 80, width: 0.02 }, source: 'Women braided updos' }),
+  s({ id: 'frenchBraid', name: 'French braid', group: 'Locs & braids', shell: { top: 0.010, fade: 0.05 }, braidStyle: 'french', strands: { kind: 'ribbon', length: 0.34, count: 70, width: 0.022 }, source: 'Women braided updos' }),
   s({ id: 'braidedUpdo', name: 'Braided updo', group: 'Updos', shell: { top: 0.008, fade: 0.1, ridges: 12 }, bun: { size: 0.06, at: 'top' }, source: 'Women braided updos' }),
   s({ id: 'bun', name: 'High bun', group: 'Updos', shell: { top: 0.008, fade: 0.05, noise: 0.1 }, bun: { size: 0.055, at: 'crown' }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'lowbun', name: 'Low bun', group: 'Updos', shell: { top: 0.008, fade: 0.05, noise: 0.1 }, bun: { size: 0.05, at: 'nape' }, source: 'Women formal updos' }),
+  s({ id: 'spaceBuns', name: 'Space buns', group: 'Updos', shell: { top: 0.008, fade: 0.05 }, bun: { size: 0.048, at: 'top', twin: true }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'ponytail', name: 'Ponytail', group: 'Updos', shell: { top: 0.008, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.3, at: 'crown' }, source: "Women's ponytail and bun hairstyles" }),
+  s({ id: 'highPonyWaves', name: 'High wavy pony', group: 'Updos', shell: { top: 0.010, fade: 0.05 }, ponytail: { length: 0.40, at: 'crown' }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'lowpony', name: 'Low ponytail', group: 'Updos', shell: { top: 0.01, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.26, at: 'nape' }, source: "Women's ponytail and bun hairstyles" }),
+  s({ id: 'lowponySleek', name: 'Sleek low ponytail', group: 'Updos', shell: { top: 0.01, fade: 0.05, noise: 0.1 }, ponytail: { length: 0.3, at: 'nape', sleek: true }, source: 'Sayo Flow turnaround' }),
+  s({ id: 'twinPigtails', name: 'Twin pigtails', group: 'Updos', shell: { top: 0.009, fade: 0.05 }, ponytail: { length: 0.28, at: 'crown', twin: true }, source: "Women's ponytail and bun hairstyles" }),
   s({ id: 'pixie', name: 'Pixie', group: 'Medium', shell: { top: 0.02, fade: 0.4, noise: 0.3, volume: 0.3 }, source: 'Short layered hairstyles' }),
   s({ id: 'bob', name: 'Straight bob', group: 'Medium', shell: { top: 0.012, fade: 0, noise: 0.05 }, strands: { kind: 'ribbon', length: 0.1, count: 220, width: 0.02, from: 'all' }, source: 'Women straight bob hairstyle sheet' }),
   s({ id: 'lob', name: 'Shoulder lob', group: 'Medium', shell: { top: 0.012, fade: 0, noise: 0.05 }, strands: { kind: 'ribbon', length: 0.17, count: 240, width: 0.02, from: 'all', wave: 0.2 }, source: 'Shoulder length lob hair asset' }),
+  s({ id: 'curtainBangs', name: 'Curtain bangs', group: 'Medium', shell: { top: 0.014, fade: 0, noise: 0.1 }, strands: { kind: 'ribbon', length: 0.22, count: 240, width: 0.02, from: 'all', wave: 0.45, bangs: true }, fringe: 'curtain', source: 'Women modern shag hair cuts' }),
+  s({ id: 'wolfcut', name: 'Wolf cut', group: 'Medium', shell: { top: 0.026, fade: 0, noise: 0.45, volume: 0.55 }, strands: { kind: 'ribbon', length: 0.21, count: 250, width: 0.019, from: 'all', wave: 0.65, bangs: true }, fringe: 'curtain', source: 'Women modern shag hair cuts' }),
   s({ id: 'shag', name: 'Modern shag', group: 'Medium', shell: { top: 0.022, fade: 0, noise: 0.4 }, strands: { kind: 'ribbon', length: 0.15, count: 240, width: 0.018, from: 'all', wave: 0.5, bangs: true }, source: 'Women modern shag hair cuts' }),
   s({ id: 'mediumWavy', name: 'Medium wavy', group: 'Medium', shell: { top: 0.02, fade: 0.1, noise: 0.25 }, strands: { kind: 'ribbon', length: 0.12, count: 200, width: 0.02, from: 'all', wave: 0.6 }, source: "Men's medium-length wavy hairstyles" }),
   s({ id: 'longStraight', name: 'Long straight', group: 'Long', shell: { top: 0.012, fade: 0, noise: 0.05 }, strands: { kind: 'ribbon', length: 0.34, count: 280, width: 0.02, from: 'all' }, source: "Men's long hair game assets" }),
+  s({ id: 'sideSweep', name: 'Side-swept long', group: 'Long', shell: { top: 0.015, fade: 0, noise: 0.1 }, strands: { kind: 'ribbon', length: 0.34, count: 260, width: 0.02, from: 'all', wave: 0.38, bangs: true }, fringe: 'sideSweep', source: 'Women long wavy hairstyles sheet' }),
   s({ id: 'halfUpWaves', name: 'Half-up waves', group: 'Medium', shell: { top: 0.012, fade: 0, noise: 0.10 }, strands: { kind: 'ribbon', length: 0.23, count: 120, width: 0.024, from: 'back', wave: 0.72 }, overPhoto: true, source: 'Rhea Castellanos turnaround' }),
   s({ id: 'longWavy', name: 'Long wavy', group: 'Long', shell: { top: 0.016, fade: 0, noise: 0.15 }, strands: { kind: 'ribbon', length: 0.36, count: 280, width: 0.02, from: 'all', wave: 0.8 }, source: 'Women long wavy hairstyles sheet' }),
   s({ id: 'longCurly', name: 'Long curly', group: 'Long', shell: { top: 0.03, fade: 0, noise: 0.6, noiseScale: 30 }, strands: { kind: 'ribbon', length: 0.3, count: 260, width: 0.022, from: 'all', wave: 1.4 }, source: 'Women curly afro hair' }),
