@@ -8,7 +8,7 @@ import { REGION, type BodyMap } from './bodyMap';
 import { rigidPart } from './garments';
 import { fabricMaterial, type FabricSpec } from './fabrics';
 
-export type AccessoryKind = 'glasses' | 'sunglasses' | 'sport' | 'cap' | 'beanie' | 'bucket' | 'fedora' | 'sunhat' | 'helmet' | 'watch' | 'chain' | 'earrings' | 'belt' | 'toolbelt' | 'backpack' | 'lanyard' | 'stethoscope';
+export type AccessoryKind = 'glasses' | 'sunglasses' | 'sport' | 'cap' | 'beanie' | 'bucket' | 'fedora' | 'sunhat' | 'helmet' | 'watch' | 'chain' | 'earrings' | 'belt' | 'toolbelt' | 'backpack' | 'lanyard' | 'stethoscope' | 'obi';
 export type GearSlot = 'eyes' | 'head' | 'wrist' | 'neck' | 'ears' | 'waist' | 'back';
 
 export interface AccessoryItem {
@@ -162,6 +162,40 @@ export function buildAccessory(map: BodyMap, it: AccessoryItem): THREE.Group {
       const g = new THREE.Group();
       for (const s of [1, -1]) g.add(new THREE.Mesh(new THREE.SphereGeometry(0.0045, 10, 8).translate(s * (map.head.earX - 0.002), y, map.head.centre.z + 0.0), metal(it.color)));
       add(g, 'head');
+      break;
+    }
+    case 'obi': {
+      // the kimono sash: a wide band from under the bust to the top of the hips, over the kosode, tied in a flat knot in
+      // front (the Sengoku women's obi: narrow by later standards, ~16 cm), girth measured on the body at each height
+      const hips = J.hips;
+      const band = (h: number) => { let mx = 0, zf = -Infinity, zb = Infinity, my = 0, k = 0;
+        for (let i = 0; i < map.count; i++) if ((map.region[i] === REGION.pelvis || map.region[i] === REGION.torso) && Math.abs(map.torsoH[i] - h) < 0.025) { mx = Math.max(mx, Math.abs(map.pos[i * 3] - hips.x)); zf = Math.max(zf, map.pos[i * 3 + 2]); zb = Math.min(zb, map.pos[i * 3 + 2]); my += map.pos[i * 3 + 1]; k++; }
+        return k ? { rx: mx, rz: (zf - zb) / 2, zf, zb, y: my / k } : null; };
+      const lo = band(0.44), hi = band(0.62);
+      if (!lo || !hi) break;
+      // the kosode hangs straight down from the bust (garments.ts hang()), so the band is sized from the widest the trunk
+      // gets between the waist and the bust, not the waist itself: sized to the waist it sank inside the cloth
+      // front and back apart: the trunk is not centred on the hips joint (a centred band gapped at the back and sank in front)
+      let RX = 0, ZF = -Infinity, ZB = Infinity;
+      for (const h of [0.44, 0.5, 0.56, 0.62, 0.68, 0.74]) { const b = band(h); if (b) { RX = Math.max(RX, b.rx); ZF = Math.max(ZF, b.zf); ZB = Math.min(ZB, b.zb); } }
+      const RZ = (ZF - ZB) / 2, ZC = (ZF + ZB) / 2;
+      const T = 0.05;                                         // juban + kosode + the kosode's hang ease (measured: 4.4 cm)                                       // over the juban + kosode and their ease
+      const geo = new THREE.CylinderGeometry(1, 1, 1, 64, 4, true);
+      const p = geo.getAttribute('position') as THREE.BufferAttribute;
+      for (let q = 0; q < p.count; q++) {
+        const f = p.getY(q) + 0.5;                            // 0 bottom … 1 top
+        const rx = RX + T, rz = RZ + T * 0.3;   // the bust already sets the kosode's front: in depth the band needs only the cloth
+        p.setXYZ(q, hips.x + p.getX(q) * rx, lo.y + (hi.y - lo.y) * f, ZC + p.getZ(q) * rz);
+      }
+      geo.computeVertexNormals();
+      const mat = fabricMaterial({ color: it.color, pattern: it.pattern ?? 'canvas' });
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(geo, mat));
+      // the knot in front: two flat loops either side of a wrapped centre
+      const cy = (lo.y + hi.y) / 2, fz = ZC + RZ + T * 0.3;
+      g.add(new THREE.Mesh(new THREE.BoxGeometry(0.036, (hi.y - lo.y) * 0.62, 0.012).translate(hips.x, cy, fz + 0.004), mat));
+      for (const sx of [1, -1]) g.add(new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10).scale(0.04, (hi.y - lo.y) * 0.26, 0.007).translate(hips.x + sx * 0.04, cy + 0.003, fz + 0.001), mat));
+      add(g, 'hips');
       break;
     }
     case 'belt': case 'toolbelt': {

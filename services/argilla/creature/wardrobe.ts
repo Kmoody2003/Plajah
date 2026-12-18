@@ -949,8 +949,11 @@ function kitOf(anatomy: HumanAnatomy, field: Field, fit: ArmourFit, wanted: Set<
         // the tamoto widens from the elbow to its cuff radius at the wrist, and its bag hangs behind the forearm, deepest
         // at the cuff (dir's -z share: the back side of the sleeve)
         const open = smooth01((t - 0.55) / 1.25);
-        r = Math.max(r, r + (fit.tamotoW - 0.05) * open);
-        r += fit.tamotoBack * open * Math.max(0, -dir[2]) ** 1.5;
+        // the cuff's extra width hangs DOWN (world -y) and behind, as cloth does: widening it evenly round the arm
+        // made the sleeves stand out sideways like wings in the A-pose
+        const hang = 0.55 + 0.95 * Math.max(0, -dir[1]);   // some width all round, the bag mostly below the arm
+        r = Math.max(r, r + (fit.tamotoW - 0.05) * open * hang);
+        r += fit.tamotoBack * open * Math.max(0, -dir[2]) ** 1.5 * (0.4 + 0.6 * Math.max(0, -dir[1]));
       }
       return add(c, mul(dir, r));
     };

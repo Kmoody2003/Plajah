@@ -37,8 +37,12 @@ export interface GarmentTemplate {
   /** how far the layer stands off the skin, metres */
   offset: number;
   /** extra geometry */
-  skirt?: { length: number; flare: number };
-  collar?: 'shirt' | 'polo' | 'hood' | 'turtle' | 'blazer';
+  skirt?: { length: number; flare: number; /** torsoH of the band it hangs from (default the cut's top) */ at?: number; /** down to the ankle bone (length ignored) */ toAnkle?: boolean; /** how far above the ankle the hem stops (m, default 0.015) */ hem?: number; /** ease around the legs (m, default 0.012) */ ease?: number };
+  /** kimono sleeves (tamoto): the underside of the sleeve hangs this far below the arm, metres, a bag from shoulder to cuff */
+  tamoto?: { depth: number };
+  collar?: 'shirt' | 'polo' | 'hood' | 'turtle' | 'blazer' | 'eri';
+  /** the eri's width, metres (kimono collar band; default 0.04) */
+  eriWidth?: number;
   /** shoes: a flat sole of this thickness, and its colour */
   sole?: number;
   soleColor?: string;
@@ -92,6 +96,11 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   // one-piece
   raceSuit: { id: 'raceSuit', slot: 'full', offset: 0.008, cut: { torso: [-1, 1.0], arms: 0.98, legs: [0, 0.99], neck: true }, collar: 'turtle' },
   coverall: { id: 'coverall', slot: 'full', offset: 0.011, cut: { torso: [-1, 1.0], arms: 0.97, legs: [0, 1.0] }, collar: 'shirt' },
+  // Sengoku Japan (Era Clash): the white under-kimono whose collar shows in the kosode's V, and the ankle-length kosode
+  // with its hanging tamoto sleeves; the obi is an accessory (accessories.ts 'obi'), tabi + zori one feet garment
+  juban: { id: 'juban', slot: 'top', offset: 0.004, cut: { torso: [0.42, 1.0], arms: 0.9, neckline: { kind: 'v', depth: 0.3 } }, collar: 'eri', eriWidth: 0.02 },
+  kosode: { id: 'kosode', slot: 'outer', offset: 0.011, cut: { torso: [0.38, 1.0], arms: 0.93, neckline: { kind: 'v', depth: 0.36 } },
+    skirt: { length: 0.8, flare: 0, at: 0.75, toAnkle: true, hem: 0.045, ease: 0.004 }, tamoto: { depth: 0.2 }, collar: 'eri', eriWidth: 0.042 },
   // feet / hands
   sneaker: { id: 'sneaker', slot: 'feet', offset: 0.009, cut: { feet: true }, sole: 0.022, soleColor: '#f1f0ec' },
   hightop: { id: 'hightop', slot: 'feet', offset: 0.009, cut: { feet: true, shaft: 0.9 }, sole: 0.022, soleColor: '#f1f0ec' },
@@ -100,6 +109,7 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   loafer: { id: 'loafer', slot: 'feet', offset: 0.007, cut: { feet: true }, sole: 0.014, soleColor: '#2a1c14' },
   heel: { id: 'heel', slot: 'feet', offset: 0.006, cut: { feet: true }, sole: 0.012, soleColor: '#141414' },
   sandal: { id: 'sandal', slot: 'feet', offset: 0.004, cut: { feet: true }, sole: 0.02, soleColor: '#5a4632' },
+  tabi: { id: 'tabi', slot: 'feet', offset: 0.0045, cut: { feet: true, shaft: 0.9 }, sole: 0.02, soleColor: '#c4ad80' },
   raceBoot: { id: 'raceBoot', slot: 'feet', offset: 0.009, cut: { feet: true, shaft: 0.86 }, sole: 0.012, soleColor: '#1a1a1a' },
   gloves: { id: 'gloves', slot: 'hands', offset: 0.004, cut: { hands: true } },
 };
@@ -207,7 +217,7 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     nor[j * 3] = N.getX(v); nor[j * 3 + 1] = N.getY(v); nor[j * 3 + 2] = N.getZ(v);
   }
   if (t.slot === 'feet') smoothShoe(pos, tris, n, keep, map);
-  else { drape(pos, tris, n, keep, map, P, N, t); hang(pos, tris, n, keep, map, P, t); }
+  else { drape(pos, tris, n, keep, map, P, N, t); hang(pos, tris, n, keep, map, P, t); if (t.tamoto) tamoto(pos, n, keep, map, P, t.tamoto.depth); }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   if (t.sole) {
@@ -286,7 +296,8 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
   mesh.userData.src = Int32Array.from(keep);              // its body vertex per vertex (soft-body morphs follow through)
   // extras: skirt, collar, folded 3D notched blazer lapels + button, tailored lapel/front-edge piping trim
   if (t.skirt) mesh.add(buildSkirt(map, t, fabric));
-  if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }
+  if (t.collar === 'eri') { const c = buildEri(map, t, fabric); if (c) mesh.add(c); }
+  else if (t.collar) { const c = buildCollar(map, t.collar, fabric, t.offset); if (c) mesh.add(c); }
   if (t.collar === 'blazer') {
     const lapels = buildBlazerLapels(map, geo, pos, nor, keep, tris, t, fabric, names, shapes, wts);
     if (lapels) { mesh.add(lapels); mesh.userData.hasTailoredLapels = true; }
@@ -429,7 +440,7 @@ const EASE: Record<string, number> = {
   sweater: 0.02, turtleneck: 0.016, tank: 0.003, jersey: 0.018, hoodie: 0.024, croppedHoodie: 0.02,
   shirtOpen: 0.024, jacket: 0.026, zipJacket: 0.024, blazer: 0.018, coat: 0.034, vest: 0.02, apron: 0.03,
   jeans: 0.007, trousers: 0.009, cargo: 0.018, joggers: 0.016, shorts: 0.014, denimShorts: 0.008,
-  skirtMini: 0.01, skirtMidi: 0.01, raceSuit: 0.01, coverall: 0.022, briefs: 0, bra: 0,
+  skirtMini: 0.01, skirtMidi: 0.01, juban: 0.006, kosode: 0.022, raceSuit: 0.01, coverall: 0.022, briefs: 0, bra: 0,
 };
 
 /**
@@ -534,6 +545,51 @@ function hang(pos: Float32Array, tris: number[], n: number, keep: number[], map:
   }
 }
 
+/**
+ * Tamoto: a kimono's sleeve is a long bag, not a tube. The sleeve's underside (and its front and back faces, less) is let
+ * down below the arm, deepest from a third of the way along to the cuff; the top of the sleeve stays on the arm. Down is
+ * the world's down in the bind (A-) pose, so the bag hangs from the arm the way the sheets draw it; the moved vertices
+ * keep their skin weights, so the sleeve still bends at the elbow and swings with the arm.
+ */
+/** how far below level the arms are in the sheets' A-pose (radians); the poser's relaxArms(TAMOTO_APOSE) */
+export const TAMOTO_APOSE = 1.15;
+function tamoto(pos: Float32Array, n: number, keep: number[], map: BodyMap, P: THREE.BufferAttribute, depth: number): void {
+  const axis = (sign: number) => {
+    const a = new THREE.Vector3(), b = new THREE.Vector3(); let ka = 0, kb = 0;
+    for (let i = 0; i < map.count; i++) {
+      if (Math.sign(P.getX(i)) !== sign) continue;
+      if (map.region[i] === REGION.upperArm && map.armT[i] < 0.08) { a.x += P.getX(i); a.y += P.getY(i); a.z += P.getZ(i); ka++; }
+      else if (map.region[i] === REGION.forearm && map.armT[i] > 0.9) { b.x += P.getX(i); b.y += P.getY(i); b.z += P.getZ(i); kb++; }
+    }
+    return ka && kb ? { a: a.divideScalar(ka), b: b.divideScalar(kb) } : null;
+  };
+  const ax = { 1: axis(1), [-1]: axis(-1) } as Record<number, { a: THREE.Vector3; b: THREE.Vector3 } | null>;
+  const v = new THREE.Vector3(), down = new THREE.Vector3(0, -1, 0);
+  for (let j = 0; j < n; j++) {
+    const i = keep[j], r = map.region[i];
+    if (r !== REGION.upperArm && r !== REGION.forearm) continue;
+    const A = ax[Math.sign(P.getX(i)) || 1]; if (!A) continue;
+    const dir = A.b.clone().sub(A.a); const len = dir.length(); dir.divideScalar(len);
+    v.set(pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]).sub(A.a);
+    const s = v.dot(dir) / len;                                     // 0 shoulder … 1 wrist
+    const u = v.addScaledVector(dir, -v.dot(dir)).normalize();     // round the arm
+    // the arm's own down (world down with the along-arm part removed): the bag hangs perpendicular to the arm's line
+    const dn = down.clone().addScaledVector(dir, -down.dot(dir)).normalize();
+    const side = u.dot(dn);                                         // 1 underside, 0 front/back, −1 top
+    const w = Math.max(0, Math.min(1, (side + 0.3) / 1.0)) ** 1.4;
+    const along = Math.max(0, Math.min(1, (s - 0.06) / 0.3));       // grows out of the armpit, full from a third along
+    const d = depth * w * (along * along * (3 - 2 * along));
+    // straight down in the A-pose the sheets are drawn in (arms TAMOTO_APOSE below level): in the bind (T-) pose
+    // that is partly along the arm and partly below it; the arm's own turn carries it to world down
+    const bindDrop = Math.asin(Math.max(-1, Math.min(1, -dir.y)));
+    const turn = TAMOTO_APOSE - bindDrop;
+    const along2 = Math.sin(turn), across = Math.cos(turn);
+    pos[j * 3] += (dir.x * along2 + dn.x * across) * d;
+    pos[j * 3 + 1] += (dir.y * along2 + dn.y * across) * d;
+    pos[j * 3 + 2] += (dir.z * along2 + dn.z * across) * d;
+  }
+}
+
 /** Neighbour lists packed flat (CSR) over the vertices that have any: the smoothing's inner loop, run 140 times for
  *  each of the body's ~120 blend shapes on every garment, was most of the time it takes to dress an avatar. */
 interface PackedNeighbours { active: Int32Array; start: Int32Array; nb: Int32Array }
@@ -626,7 +682,7 @@ export { rigid as rigidPart };
 
 function buildSkirt(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE.SkinnedMesh {
   // a flared tube from the waist band: its top ring is the body's girth there
-  const hips = map.joints.hips, waistH = t.cut.torso?.[1] ?? 0.4;
+  const hips = map.joints.hips, waistH = t.skirt!.at ?? t.cut.torso?.[1] ?? 0.4;
   let rx = 0.15, rz = 0.11, wy = hips.y;
   { let mx = 0, mz = 0, sy = 0, k = 0;
     for (let i = 0; i < map.count; i++) {
@@ -635,13 +691,44 @@ function buildSkirt(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE
       mx = Math.max(mx, Math.abs(map.pos[i * 3])); mz = Math.max(mz, Math.abs(map.pos[i * 3 + 2] - hips.z)); sy += map.pos[i * 3 + 1]; k++;
     }
     if (k) { rx = mx + 0.012; rz = mz + 0.015; wy = sy / k; } }
-  const seg = 48, rows = 10, L = t.skirt!.length, F = t.skirt!.flare;
+  let L = t.skirt!.length;
+  if (t.skirt!.toAnkle) {
+    // to the ankle: the lowest shin vertices, a finger above the floor
+    let ay = Infinity;
+    for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.shin && map.legT[i] > 0.9) ay = Math.min(ay, map.pos[i * 3 + 1]);
+    if (Number.isFinite(ay)) L = wy - ay - (t.skirt!.hem ?? 0.015);
+  }
+  const seg = 48, rows = t.skirt!.toAnkle ? 16 : 10, F = t.skirt!.flare;
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  // an ankle-length skirt (a kimono's) falls as a column: each ring as wide as the widest the body gets at or above it
+  // (hips, seat, thighs), front and back measured apart, so nothing pokes through and the hem doesn't bell out
+  const col = t.skirt!.toAnkle ? (() => {
+    const out: Array<{ x: number; f: number; b: number }> = [];
+    let mx = rx, mf = hips.z + rz, mb = hips.z - rz;
+    // a robe hangs straight down from the bust: its front starts there, not at the waist it is tied at
+    for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.torso && map.torsoH[i] > waistH * 0.6 && map.torsoH[i] < waistH + 0.1) mf = Math.max(mf, map.pos[i * 3 + 2] + (t.skirt!.ease ?? 0.012) + 0.006);
+    for (let r = 0; r <= rows; r++) {
+      const y = wy - (r / rows) * L;
+      for (let i = 0; i < map.count; i++) {
+        const rg = map.region[i];
+        if (rg !== REGION.pelvis && rg !== REGION.torso && rg !== REGION.thigh && rg !== REGION.shin) continue;
+        if (Math.abs(map.pos[i * 3 + 1] - y) > 0.02) continue;
+        const e = t.skirt!.ease ?? 0.012;
+        mx = Math.max(mx, Math.abs(map.pos[i * 3] - hips.x) + e);
+        mf = Math.max(mf, map.pos[i * 3 + 2] + e + 0.002); mb = Math.min(mb, map.pos[i * 3 + 2] - e);
+      }
+      out.push({ x: mx, f: mf, b: mb });
+    }
+    return out;
+  })() : null;
   for (let r = 0; r <= rows; r++) {
-    const v = r / rows, y = wy - v * L, grow = 1 + (F / Math.max(rx, rz)) * Math.pow(v, 0.8) + 0.25 * v;
+    const v = r / rows, y = wy - v * L, grow = 1 + (F / Math.max(rx, rz)) * Math.pow(v, 0.8) + (col ? 0 : 0.25 * v);
     for (let s = 0; s <= seg; s++) {
-      const a = (s / seg) * Math.PI * 2, wave = 1 + 0.025 * Math.sin(a * 9) * v;
-      pos.push(hips.x + Math.sin(a) * rx * grow * wave, y, hips.z + Math.cos(a) * rz * grow * wave);
+      const a = (s / seg) * Math.PI * 2, wave = 1 + (col ? 0.012 : 0.025) * Math.sin(a * 9) * v;
+      if (col) {
+        const c = col[r], zc = (c.f + c.b) / 2, zr = (c.f - c.b) / 2;
+        pos.push(hips.x + Math.sin(a) * c.x * grow * wave, y, zc + Math.cos(a) * zr * grow * wave);
+      } else pos.push(hips.x + Math.sin(a) * rx * grow * wave, y, hips.z + Math.cos(a) * rz * grow * wave);
       uv.push(s / seg * 3, v * 2);
     }
   }
@@ -699,6 +786,89 @@ function buildCollar(map: BodyMap, kind: NonNullable<GarmentTemplate['collar']>,
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((pos.length / 3) * 2).fill(0).map((_, i) => (i % 2 ? 0.5 : (i / 2) / (seg + 1))), 2));
   geo.setIndex(idx); geo.computeVertexNormals();
   return rigid(map, geo, 'neck', fabricMaterial(fabric), `collar:${kind}`);
+}
+
+/**
+ * Eri: a kimono's collar band. It stands a little up the back of the neck, comes round to the front and runs down both
+ * edges of the V the neckline cut (coverMask's 'v' rule: |x| = 0.075·(1 − (1 − torsoH)/depth)) to where they cross,
+ * lying on the body at the garment's offset plus its own thickness; it covers the zigzag a triangle cut leaves. Each
+ * vertex takes the skin weights of the body vertex under it, so the band moves with the neck and chest.
+ */
+function buildEri(map: BodyMap, t: GarmentTemplate, fabric: FabricSpec): THREE.SkinnedMesh | null {
+  const depth = t.cut.neckline?.depth ?? 0.3, W = t.eriWidth ?? 0.04, off = t.offset + 0.006;
+  const chestZ = map.joints.upperChest?.z ?? 0, neck = map.joints.neck;
+  if (!neck) return null;
+  const bodyG = map.body.geometry;
+  const SI = bodyG.getAttribute('skinIndex') as THREE.BufferAttribute, SW = bodyG.getAttribute('skinWeight') as THREE.BufferAttribute;
+  // candidate surface: trunk + neck vertices
+  const cand: number[] = [];
+  for (let i = 0; i < map.count; i++) if (map.region[i] === REGION.torso || map.region[i] === REGION.neck) cand.push(i);
+  // the trunk vertex nearest a (x, torsoH) on the front, or (angle, height) on the back of the neck
+  const frontAt = (x: number, h: number) => {
+    let best = -1, bd = Infinity;
+    for (const i of cand) {
+      if (map.pos[i * 3 + 2] - chestZ <= 0) continue;
+      const dd = ((map.pos[i * 3] - x) / 0.01) ** 2 + ((map.torsoH[i] - h) / 0.012) ** 2;
+      if (dd < bd) { bd = dd; best = i; }
+    }
+    return best;
+  };
+  const pts: number[] = [], skI: number[] = [], skW: number[] = [], uv: number[] = [];
+  const push = (i: number, extra: number, dy = 0) => {
+    pts.push(map.pos[i * 3] + map.normal[i * 3] * (off + extra), map.pos[i * 3 + 1] + map.normal[i * 3 + 1] * (off + extra) + dy, map.pos[i * 3 + 2] + map.normal[i * 3 + 2] * (off + extra));
+    for (let c = 0; c < 4; c++) { skI.push(SI.getComponent(i, c)); skW.push(SW.getComponent(i, c)); }
+  };
+  // one side's path from the back centre of the neck to the crossing: back half-ring, then down the V edge
+  const side = (sx: number) => {
+    const rows: Array<[number, number, number]> = [];              // [inner vertex, outer vertex, lift]
+    // the back of the neck: neck vertices near its base, by angle from the back (0) to the side front (±0.6π)
+    const ring = cand.filter((i) => map.region[i] === REGION.neck && Math.abs(map.pos[i * 3 + 1] - neck.y) < 0.03);
+    for (let k = 0; k <= 8; k++) {
+      const a = Math.PI - (k / 8) * Math.PI * 0.62;                // from straight back round to the front side
+      const want = [neck.x + sx * Math.sin(a), neck.z + Math.cos(a)];
+      let best = -1, bd = -Infinity;
+      for (const i of ring) {
+        const dx = map.pos[i * 3] - neck.x, dz = map.pos[i * 3 + 2] - neck.z, l = Math.hypot(dx, dz) || 1;
+        const dot = (dx / l) * (want[0] - neck.x) + (dz / l) * (want[1] - neck.z) - Math.abs(map.pos[i * 3 + 1] - neck.y) * 3;
+        if (dot > bd) { bd = dot; best = i; }
+      }
+      if (best >= 0) rows.push([best, best, 1 - k / 8]);
+    }
+    const n = 18;
+    for (let k = 0; k <= n; k++) {
+      const h = 1 - depth * (k / n);
+      const x = sx * 0.075 * (1 - (1 - h) / depth);
+      const inner = frontAt(x, h), outer = frontAt(x + sx * W * 1.15, h);
+      if (inner >= 0 && outer >= 0) rows.push([inner, outer, 0]);
+    }
+    return rows;
+  };
+  const idx: number[] = [];
+  for (const sx of [1, -1]) {
+    const rows = side(sx), base = pts.length / 3;
+    rows.forEach(([a, b, lift], r) => {
+      // at the back the band stands up the neck (inner edge low, outer edge W higher); in front it lies flat
+      if (lift > 0) { push(a, 0.002, -0.006 * lift); push(b, 0.004, W * 0.8 * lift); }
+      else { push(a, 0.001); push(b, 0.004); }
+      uv.push(r / rows.length, 0, r / rows.length, 1);
+    });
+    for (let r = 0; r < rows.length - 1; r++) {
+      const a = base + r * 2;
+      if (sx > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+  if (!idx.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skI, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skW, 4));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const mat = fabricMaterial(fabric); mat.side = THREE.DoubleSide;
+  const m = new THREE.SkinnedMesh(geo, mat);
+  m.name = `collar:eri:${t.id}`; m.castShadow = true; m.frustumCulled = false;
+  m.bind(map.body.skeleton, map.body.bindMatrix);
+  return m;
 }
 
 /**

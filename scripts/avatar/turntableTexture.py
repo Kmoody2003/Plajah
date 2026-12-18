@@ -213,7 +213,12 @@ colour[cloth] = skin_ref * 0.88                              # painted with the 
 lip_up = sf * Rf @ np.array(lm["points"][13]) + tf
 lip_dn = sf * Rf @ np.array(lm["points"][14]) + tf
 lip_mid = (lip_up + lip_dn) * 0.5
-near_lip = known & (np.abs(X[:, 0] - lip_mid[0]) < 0.028) & (np.abs(X[:, 1] - lip_mid[1]) < 0.008) & (X[:, 2] > lip_mid[2] - 0.015)
+# the box stops inside the mouth's own corners (landmarks 61, 291): a fixed 2.8 cm half-width ran past a small mouth's
+# corners onto the cheeks, whose skin is brighter and less saturated than lips, and painted it lip-dark (Sayo, 2026-12-17)
+lip_l61 = sf * Rf @ np.array(lm["points"][61]) + tf
+lip_r291 = sf * Rf @ np.array(lm["points"][291]) + tf
+lip_half = min(0.028, 0.85 * abs(lip_r291[0] - lip_l61[0]) / 2)
+near_lip = known & (np.abs(X[:, 0] - lip_mid[0]) < lip_half) & (np.abs(X[:, 1] - lip_mid[1]) < 0.008) & (X[:, 2] > lip_mid[2] - 0.015)
 if near_lip.sum() > 80:
     lip_med = np.median(colour[near_lip], 0)
     lip_l = cl[near_lip, 0]

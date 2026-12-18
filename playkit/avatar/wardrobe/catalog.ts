@@ -148,6 +148,10 @@ export const GARMENTS: GarmentItem[] = [
   g('blazer-anchor', 'Apex Race Day blazer', 'blazer', '#363840', 'plain', 'Rhea Castellanos turnaround', { roughness: 0.78, trimColor: '#8e222a' }),
   g('shell-cream', 'Cream knit shell', 'tank', '#e4d8bf', 'knit', 'Rhea Castellanos turnaround'),
   g('trousers-anchor', 'Charcoal suit trousers', 'trousers', '#2b2f38', 'tweed', 'Rhea Castellanos turnaround', { color2: '#24272e' }),
+  // Era Clash: Lady Sayo's kosode (Sayo Flow turnaround 46b1b61a: indigo asa, a slight slub; white juban collar; tabi + zori)
+  g('kosode-indigo', 'Indigo asa kosode', 'kosode', '#31334a', 'canvas', 'Sayo Flow turnaround', { roughness: 0.86 }),
+  g('juban-white', 'White juban', 'juban', '#e8e3d6', 'plain', 'Sayo Flow turnaround', { roughness: 0.8 }),
+  g('tabi-zori', 'White tabi on straw zori', 'tabi', '#efece4', 'plain', 'Sayo Flow turnaround'),
   g('blouse-rust', 'Rust linen blouse', 'blouse', '#a9532f', 'canvas', 'Female character turnaround'),
   g('trousers-charcoal', 'Charcoal tapered trousers', 'trousers', '#3a3b3f', 'tweed', 'Female character turnaround', { color2: '#2a2b2e' }),
   g('trousers-black', 'Black suit trousers', 'trousers', '#1b1b1e', 'plain', 'Female architect turnaround'),
@@ -219,6 +223,7 @@ export const ACCESSORIES: AccessoryItem[] = [
   a('chain-silver', 'Silver chain', 'chain', 'neck', '#c8cacc', { source: 'Jewelry and accessories asset sheet' }),
   a('earrings-gold', 'Gold studs', 'earrings', 'ears', '#d4af5a', { source: 'Jewelry and accessories asset sheet' }),
   a('earrings-pearl', 'Pearl studs', 'earrings', 'ears', '#f2eee4', { source: 'Jewelry and accessories asset sheet' }),
+  a('obi-rose', 'Rose silk obi (Lady Sayo)', 'obi', 'waist', '#86474b', { source: 'Sayo Flow turnaround' }),
   a('belt-brown', 'Brown leather belt', 'belt', 'waist', '#4a2e1c', { source: 'Formalwear and accessories flat lay' }),
   a('belt-black', 'Black leather belt', 'belt', 'waist', '#141416', { source: 'Formalwear and accessories flat lay' }),
   a('toolbelt', 'Leather tool belt', 'toolbelt', 'waist', '#4a3424', { source: WORK_SHEET }),
@@ -325,6 +330,12 @@ export const LOOKS: Look[] = [
       rootHex: '#282322', midHex: '#2b2624', tipHex: '#352822',
     },
   }, '#251d1a'),
+  // Lady Sayo, Era Clash 3D (D:\\plajah game assets deign from promtps\\Era clash assest, sheet 46b1b61a): head from her Flow
+  // turnaround + face close-up (scripts/avatar/sheetTurntable.py → headFromTurntable.ts), body fitted to the same sheet
+  L('sayo', 'Lady Sayo', 'Sayo Flow turnaround', 'Era Clash: the daimyo\'s daughter', { blendA: 0.05, blendB: 0.9, blendC: 0.05, sex: 0, age: 21, muscle: 0.4, mass: 0.32, height: 0.65 }, '#e6c2a8', {
+    top: 'juban-white', outer: 'kosode-indigo', feet: 'tabi-zori', gear: ['obi-rose'],
+    hair: 'lowpony', hairColor: '#110d0b', brows: 'none',
+  }, '#2a1a12'),
 ];
 
 export const GARMENT_BY_ID = new Map(GARMENTS.map((x) => [x.id, x]));

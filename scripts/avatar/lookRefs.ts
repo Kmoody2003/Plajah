@@ -11,6 +11,7 @@ export const LOOK_REFS: Record<string, string> = {
   suit: '0fcea94a', counsel: '93de309d',
   // the Apex Race Day anchor: the sheet's front panel, cropped (D:/plajah-tmp/rhea/refs; run with AVATAR_REFS_DIR there)
   rhea: 'rhea0001',
+  sayo: 'sayo0001',                                       // Era Clash: her Flow sheet's front panel (AVATAR_REFS_DIR=D:/plajah-tmp/sayo-rig/refs)
 };
 
 /** look → its 360° head turntable in the head and face builder folder (by hash), paired by ArcFace + by eye
@@ -19,5 +20,6 @@ export const LOOK_TURNTABLES: Record<string, string> = {
   'elder-gent': '65f43ebc', biker: 'bfd59734', 'city-woman': '5084e871',
   maker: 'de0225f3', outdoorsman: 'a13a2441', grandmother: '076c951d', trainer: 'fd7adb75', 'weekend-dad': '8d21d16c',
   suit: '5923050e', counsel: '026f3445',
-  rhea: 'rheatt01',                                       // no clip: made from her turnaround sheet + portrait by scripts/avatar/sheetTurntable.py (run with HEAD_CLIPS at its folder)
+  rhea: 'rheatt01',
+  sayo: 'sayott01',                                       // Era Clash: from her Flow sheet by sheetTurntable.py (HEAD_CLIPS=D:/plajah-tmp/sayo-rig/clips)                                       // no clip: made from her turnaround sheet + portrait by scripts/avatar/sheetTurntable.py (run with HEAD_CLIPS at its folder)
 };
