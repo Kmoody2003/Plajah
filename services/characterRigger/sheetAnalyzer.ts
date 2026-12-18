@@ -1054,18 +1054,81 @@ function detectAccentTrimHex(
       const o = idx * 4;
       const r = data[o], g = data[o + 1], b = data[o + 2];
       const { s, v } = rgbToHsv(r, g, b);
-      if (s < 0.35 || v < 0.16) continue;
+      if (s < 0.28 || v < 0.16) continue;
       if (isSkinPixel(r, g, b)) continue;
       const lab = rgbToLab(r, g, b);
-      if (deltaE76(lab, baseLab) > 20 && deltaE76(lab, innerLab) > 20) {
+      if (deltaE76(lab, baseLab) > 18 && deltaE76(lab, innerLab) > 18) {
         rSum += r; gSum += g; bSum += b; cnt++;
       }
     }
   }
-  if (cnt >= 4 && cnt / Math.max(1, fg) >= 0.002) {
+  if (cnt >= 3 && cnt / Math.max(1, fg) >= 0.001) {
     return rgbToHex(rSum / cnt, gSum / cnt, bSum / cnt);
   }
   return null;
+}
+
+export interface HairClassificationInput {
+  backLengthRatio: number;
+  crownLiftM: number;
+  templeVolumeM: number;
+  backVolumeM: number;
+  bangsCoverage: number;
+  earExposed: boolean;
+  partPosition: number;
+  waveAmplitude: number;
+  sex: number;
+  neckHairWidthFrac: number;
+  neckHairMatchesCrown: boolean;
+  crownWidthFrac: number;
+  crownNonSkinCount: number;
+  crownStdDev: number;
+}
+
+/**
+ * Multi-style hair classifier mapping measured multi-view sheet geometry & silhouette cues
+ * cleanly onto Plajah's full AAA `hairEngine.ts` groom catalog (bald, buzz, fade, crew, sidepart,
+ * quiff, curlytop, afro, bun, lowbun, ponytail, pixie, bob, lob, shag, mediumWavy, halfUpWaves,
+ * longStraight, longWavy, longCurly).
+ */
+export function classifyHairStyleFromMetrics(c: HairClassificationInput): string {
+  // 1. Long hair (shoulder-blade & below)
+  if (c.backLengthRatio >= 0.30) {
+    if (c.waveAmplitude >= 0.62) return 'longCurly';
+    if (c.waveAmplitude >= 0.28) return 'longWavy';
+    return 'longStraight';
+  }
+  // 2. Medium / shoulder-length (collarbone to shoulder)
+  if (c.backLengthRatio >= 0.18) {
+    if (c.earExposed && c.bangsCoverage < 0.26) return 'halfUpWaves';
+    if (c.bangsCoverage >= 0.30 && c.waveAmplitude >= 0.38) return 'shag';
+    if (c.waveAmplitude >= 0.44) return 'mediumWavy';
+    return 'lob';
+  }
+  // 3. Voluminous rounded curly/afro crown halo
+  if (c.crownLiftM >= 0.0185 && c.templeVolumeM >= 0.017 && c.waveAmplitude >= 0.30) {
+    return 'afro';
+  }
+  // 4. Sculpted updos (bun / lowbun / ponytail silhouette behind exposed ear)
+  if (c.backVolumeM >= 0.019 && c.earExposed && c.sex < 0.48) {
+    if (c.backLengthRatio >= 0.15) return 'ponytail';
+    return c.crownLiftM >= 0.015 ? 'bun' : 'lowbun';
+  }
+  // 5. Chin-to-collar framing styles
+  if (c.neckHairWidthFrac > 0.38 && c.neckHairMatchesCrown) return 'lob';
+  if (c.crownWidthFrac > 0.34 && c.sex < 0.48) return 'bob';
+  // 6. Ultra-short / bald / buzz
+  if (c.crownNonSkinCount < 10 && c.crownLiftM <= 0.008) return 'bald';
+  if (c.crownLiftM <= 0.0082 && c.templeVolumeM <= 0.008) return 'buzz';
+  // 7. Textured top / quiff / curly top with tapered sides
+  if (c.crownLiftM >= 0.0155 && c.templeVolumeM <= 0.010) {
+    return c.crownStdDev > 28 ? 'curlytop' : 'quiff';
+  }
+  // 8. Clean side-parted or faded short cuts
+  if (Math.abs(c.partPosition) >= 0.24 && c.templeVolumeM <= 0.010) return 'sidepart';
+  if (c.sex < 0.42) return 'pixie';
+  if (c.templeVolumeM <= 0.0085 && c.crownLiftM >= 0.011) return 'lowfade';
+  return 'crew';
 }
 
 /**
@@ -1151,9 +1214,12 @@ export function measureMultiViewCharacter(
     ? measureCenterRunWidth(backPanel.mask, backPanel.rgba.width, backPanel.rgba.height, bProf.minX, bProf.maxX, bProf.minY, bProf.maxY, 15, 18)
     : 0;
   const hipCenterW = hipCenterB > 0.08 ? Math.min(hipCenterF || hipCenterB, hipCenterB) : hipCenterF;
-  // Below fingertips (slices 18..19) gives unoccluded upper-hip / outer-thigh breadth when arms hang beside pelvis
-  const lowerHipClearW = avgSlice(fProf.profile, 18, 19);
-  const hipW = hipCenterW > 0.08 && hipCenterW < shoulderW * 0.96 ? hipCenterW : Math.max(0.14, Math.min(avgSlice(fProf.profile, 15, 18), lowerHipClearW * 1.06));
+  // Below fingertips (slices 19..20, guaranteed clear of hanging hands at slices 16..18) gives true unoccluded hip/upper-thigh breadth
+  const lowerHipClearW = avgSlice(fProf.profile, 19, 20);
+  const thighTopW = fProf.profile[20] > 0 ? fProf.profile[20] : lowerHipClearW;
+  const hipW = hipCenterW > 0.08 && hipCenterW < shoulderW * 0.92
+    ? hipCenterW
+    : Math.max(0.14, Math.min(avgSlice(fProf.profile, 15, 18), Math.max(thighTopW * 1.08, lowerHipClearW * 0.96)));
   const thighW = avgSlice(fProf.profile, 20, 22);
   const calfW = avgSlice(fProf.profile, 25, 28);
 
@@ -1175,8 +1241,10 @@ export function measureMultiViewCharacter(
   const chestDepthRatio = profChestD != null ? profChestD / Math.max(0.06, chestW) : null;
   const waistDepthRatio = profWaistD != null ? profWaistD / Math.max(0.06, waistW) : null;
 
-  // Estimate head-to-height ratio (standard human ~0.125 = 8 heads tall; stylized ~0.16..0.22)
-  let neckRow = 4;
+  // Estimate head-to-height ratio (standard adult ~0.132 = 7.6 heads tall; stylized ~0.16..0.22).
+  // Shoulder-length hair widens raw silhouette slices 4..5, so locate the sharp shoulder-onset jump
+  // (where silhouette widens ≥1.24× from neck to deltoids) to recover the true chin/neck line reliably!
+  let neckRow = 4.2;
   let minNeckW = Infinity;
   for (let i = 3; i <= 6; i++) {
     if (fProf.profile[i] > 0 && fProf.profile[i] < minNeckW) {
@@ -1184,7 +1252,17 @@ export function measureMultiViewCharacter(
       neckRow = i;
     }
   }
-  const headToHeightRatio = clamp((neckRow + 0.5) / 32, 0.10, 0.26);
+  let shoulderOnsetRow = -1;
+  for (let i = 4; i <= 7; i++) {
+    if (fProf.profile[i - 1] > 0.05 && fProf.profile[i] / fProf.profile[i - 1] >= 1.24 && fProf.profile[i] >= 0.19) {
+      shoulderOnsetRow = i;
+      break;
+    }
+  }
+  const effectiveNeckRow = shoulderOnsetRow >= 5
+    ? Math.max(neckRow, shoulderOnsetRow - 1.75)
+    : neckRow;
+  const headToHeightRatio = clamp((effectiveNeckRow + 0.35) / 32, 0.105, 0.25);
 
   // Measure bare-skin neck width (excludes flanking shoulder-length hair so long hair never inflates `neckWidth`!)
   let bareNeckSkinW = minNeckW;
@@ -1220,9 +1298,9 @@ export function measureMultiViewCharacter(
       ? Math.min(waistW, thighW * 0.96 + 0.012, shoulderW * 0.78)
       : Math.min(waistW, shoulderW * 0.94);
   const effHipW = sleevesMergedAtWaist
-    ? clamp(Math.max(thighW * 1.12, lowerHipClearW * 0.92, (profHipD ?? 0.17) * 1.10), 0.165, shoulderW * 0.92)
+    ? clamp(Math.max(thighW * 1.07, thighTopW * 1.04, (profHipD ?? 0.17) * 1.05), 0.158, shoulderW * 0.88)
     : slimLegs
-      ? Math.min(hipW, Math.max(thighW * 1.14, lowerHipClearW * 0.95))
+      ? Math.min(hipW, Math.max(thighW * 1.10, thighTopW * 1.06))
       : hipW;
   const effShoulderToWaist = shoulderW / Math.max(0.06, effWaistW);
   const effHipToWaist = effHipW / Math.max(0.06, effWaistW);
@@ -1238,18 +1316,24 @@ export function measureMultiViewCharacter(
   const bustCurveFemale = waistVsChestDepth != null ? clamp((0.99 - waistVsChestDepth) * 2.5, -0.20, 0.25) : 0;
   const slenderLimbFemale = profCalfD != null ? clamp((0.095 - profCalfD) * 12.0, -0.25, 0.25) : 0;
   const neckSlenderFemale = clamp((0.072 - bareNeckSkinW) * 6.0, -0.18, 0.18);
-  const rawFrameSex = 0.50 + (effShoulderToWaist - effHipToWaist) * 0.65 - (effHipW / Math.max(0.08, shoulderW) - 0.78) * 0.90;
+  const rawFrameSex = 0.48 + (effShoulderToWaist - effHipToWaist) * 0.42 - (effHipW / Math.max(0.08, shoulderW) - 0.72) * 0.90;
   const sex = clamp(rawFrameSex - pelvisCurveFemale - bustCurveFemale - slenderLimbFemale - neckSlenderFemale, 0.04, 0.96);
 
-  // Calibrated body mass & muscle (slim athletic women with `profThighD ~ 0.10`, `profCalfD ~ 0.08` land at mass ~0.34..0.40!)
+  // Calibrated body mass & muscle: gate athletic deltoid/lat muscle by actual shoulder width & limb thickness
+  // so slender narrow-waisted builds (`shoulderW ~ 0.25, legSlenderness ~ 0.09`) stay sleek (~0.27) rather than bulky!
   const legSlenderness = profThighD != null ? (profThighD * 0.55 + (profCalfD ?? 0.085) * 0.45) : (thighW * 0.5 + calfW * 0.5) * 0.60;
   const girthSignal = profWaistD != null
     ? (effWaistW * 0.35 + profWaistD * 0.45 + legSlenderness * 1.05)
     : (effWaistW * 0.72 + legSlenderness * 0.85);
   const mass = clamp(0.16 + (girthSignal - 0.175) * 2.4, 0.12, 0.92);
-  const muscle = clamp(0.32 + Math.max(0, effShoulderToWaist - 1.32) * 0.55 + Math.max(0, (chestDepthRatio ?? 0.65) - 0.66) * 0.45, 0.18, 0.94);
-  const height = clamp(0.5 + (0.132 - headToHeightRatio) * 5.2, 0.15, 0.92);
-  const proportions = clamp(0.5 + (0.14 - headToHeightRatio) * 3.5, 0.15, 0.95);
+  const broadShoulderBonus = Math.max(0, shoulderW - 0.258) * 4.2;
+  const taperMuscleBonus = shoulderW > 0.262
+    ? Math.max(0, effShoulderToWaist - 1.38) * 0.42
+    : Math.max(0, effShoulderToWaist - 1.56) * 0.18;
+  const limbMuscleBonus = Math.max(0, legSlenderness - 0.096) * 3.8;
+  const muscle = clamp(0.24 + broadShoulderBonus + taperMuscleBonus + limbMuscleBonus + Math.max(0, (chestDepthRatio ?? 0.65) - 0.68) * 0.45, 0.16, 0.94);
+  const height = clamp(0.5 + (0.144 - headToHeightRatio) * 5.0, 0.15, 0.92);
+  const proportions = clamp(0.5 + (0.144 - headToHeightRatio) * 3.2, 0.15, 0.95);
 
   const inferredSliders: Record<string, number> = {
     ...baseDoc.anatomy.sliders,
@@ -1263,18 +1347,18 @@ export function measureMultiViewCharacter(
   // Full anatomical body sculpt channels (MakeHuman bodyContract targets in `playkit/avatar/sculpt.ts`)
   const inferredSculpt: Record<string, number> = {
     ...baseDoc.anatomy.sculpt,
-    shoulders: Math.round(clamp((shoulderW - 0.252) * 3.8, -0.45, 0.45) * 100) / 100,
+    shoulders: Math.round(clamp((shoulderW - 0.266) * 4.2, -0.55, 0.55) * 100) / 100,
     chest: profChestD != null
       ? Math.round(clamp((profChestD - 0.158) * 3.8, -0.35, 0.45) * 100) / 100
       : Math.round(clamp((chestW - 0.195) * 3.5, -0.35, 0.40) * 100) / 100,
     waist: Math.round(clamp((effWaistW - 0.168) * 5.2, -0.50, 0.50) * 100) / 100,
-    hips: Math.round(clamp((effHipW - 0.188) * 4.5, -0.45, 0.50) * 100) / 100,
-    vShape: Math.round(clamp((effShoulderToWaist - 1.48) * 0.55, -0.30, 0.40) * 100) / 100,
+    hips: Math.round(clamp((effHipW - 0.190) * 4.5, -0.45, 0.50) * 100) / 100,
+    vShape: Math.round(clamp((effShoulderToWaist - 1.54) * 0.48, -0.30, 0.40) * 100) / 100,
     belly: waistVsChestDepth != null
       ? Math.round(clamp((waistVsChestDepth - 1.00) * 2.4, -0.32, 0.55) * 100) / 100
       : 0,
     glutes: hipVsWaistDepth != null
-      ? Math.round(clamp((hipVsWaistDepth - 1.05) * 1.9, -0.25, 0.40) * 100) / 100
+      ? Math.round(clamp((hipVsWaistDepth - 1.07) * 1.7, -0.25, 0.40) * 100) / 100
       : 0,
     upperArms: Math.round(clamp((legSlenderness - 0.105) * 5.0, -0.30, 0.35) * 100) / 100,
     thighs: Math.round(clamp(((profThighD != null ? profThighD : thighW * 0.62) - 0.108) * 6.5, -0.40, 0.45) * 100) / 100,
@@ -1453,13 +1537,6 @@ export function measureMultiViewCharacter(
   const hairCrownLiftRatio = headProfile
     ? Math.round(clamp(headProfile.subjectBbox[2] * 0.16, 0.02, 0.14) * 100) / 100
     : Math.round(clamp(hairCrownBand.avgWidthOfSubW * 0.12, 0.02, 0.12) * 100) / 100;
-
-  let hairStyleId = 'short';
-  if (hairBackLengthRatio >= 0.30) hairStyleId = 'longWavy';
-  else if (hairBackLengthRatio >= 0.18) hairStyleId = 'halfUpWaves';
-  else if (neckHairFront.avgWidthOfSubW > 0.38 && deltaE76(rgbToLab(neckHairFront.nonSkinR, neckHairFront.nonSkinG, neckHairFront.nonSkinB), hairLab) < 28) hairStyleId = 'lob';
-  else if (hairCrownBand.avgWidthOfSubW > 0.34) hairStyleId = 'bob';
-  else hairStyleId = 'crew';
 
   // ── Continuous Sheet-Driven AAA Hair Grooming Profile (`HairSheetProfile` v2) ──────────────────────────
   // Measure part position, crown loft profile (`crownProfileMm`), ear exposure (`earExposed`), temple volume,
@@ -1739,7 +1816,28 @@ export function measureMultiViewCharacter(
     }
   }
 
-  const isHalfUp = hairStyleId === 'halfUpWaves' || (bangsCoverage < 0.26 && hairBackLengthRatio >= 0.18 && hairBackLengthRatio < 0.32);
+  const neckHairMatchesCrown = deltaE76(
+    rgbToLab(neckHairFront.nonSkinR, neckHairFront.nonSkinG, neckHairFront.nonSkinB),
+    hairLab,
+  ) < 28;
+  const hairStyleId = classifyHairStyleFromMetrics({
+    backLengthRatio: hairBackLengthRatio,
+    crownLiftM,
+    templeVolumeM,
+    backVolumeM,
+    bangsCoverage,
+    earExposed,
+    partPosition,
+    waveAmplitude,
+    sex,
+    neckHairWidthFrac: neckHairFront.avgWidthOfSubW,
+    neckHairMatchesCrown,
+    crownWidthFrac: hairCrownBand.avgWidthOfSubW,
+    crownNonSkinCount: hairCrownBand.nonSkinCount,
+    crownStdDev: hairCrownBand.stdDev,
+  });
+
+  const isHalfUp = hairStyleId === 'halfUpWaves' || (earExposed && bangsCoverage < 0.26 && hairBackLengthRatio >= 0.18 && hairBackLengthRatio < 0.32);
   const hairProfile: HairSheetProfile = {
     partPosition,
     crownLiftM,

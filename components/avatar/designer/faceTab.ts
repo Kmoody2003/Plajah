@@ -24,6 +24,7 @@ import {
   type HeadProfileView,
   type MultiViewHeadFitReport,
 } from '../../../services/characterRigger/headGeometryFit';
+import { runOpenVinoMoge } from '../../../services/characterRigger/pipelineClient';
 import type { SheetPanel } from '../../../services/characterRigger/sheetAnalyzer';
 import type { Role } from './context';
 
@@ -412,12 +413,16 @@ export class FaceTools {
       ? { rgba: panels.profile.rgba, mask: panels.profile.mask }
       : null;
 
+    // Opportunistic neural depth from local OpenVINO Arc/NPU lane (`:51125`, strict 650 ms timeout so offline
+    // browsers never stall; falls back seamlessly to zero-GPU photometric mid-face relief in < 15 ms!)
+    const ovDepth = await runOpenVinoMoge(panels.front.rgba, { timeoutMs: 650 }).catch(() => null);
     const frontView: HeadLandmarkView = {
       lm: frontNorm,
       width: frontCv.width,
       height: frontCv.height,
       rgba: panels.front.rgba,
       mask: panels.front.mask,
+      ...(ovDepth ? { depth: { data: ovDepth.depth, width: ovDepth.width, height: ovDepth.height } } : {}),
     };
 
     const cageData = this.buildMorphedHeadCageAndEyes(body);
@@ -1041,18 +1046,18 @@ export class FaceTools {
         const flen = fn.length();
         if (flen < 1e-9) continue;
         fn.divideScalar(flen);
-        // Target ONLY oblique cheek/zygoma/jaw faces seen cleanly by 3/4 view where front view starts grazing!
+        // Target oblique cheek/zygoma/jaw faces seen cleanly by 3/4 view (extends smoothly toward pre-auricular jaw!)
         const viewDot = fn.dot(vd);
-        if (viewDot < 0.56 || fn.z > 0.72 || fn.z < 0.08) continue;
+        if (viewDot < 0.50 || fn.z > 0.72 || fn.z < -0.04) continue;
         const ua = uvAttr.getX(a), vaUv = uvAttr.getY(a);
         const ub = uvAttr.getX(b), vbUv = uvAttr.getY(b);
         const uc = uvAttr.getX(c), vcUv = uvAttr.getY(c);
         if (Math.max(Math.abs(ua - ub), Math.abs(ub - uc), Math.abs(uc - ua)) > 0.25) continue;
         if (ua < u0 || ua > u1 || vaUv < v0 || vaUv > v1) continue;
-        const obliqueW = smoothstep(0.56, 0.86, viewDot)
+        const obliqueW = smoothstep(0.50, 0.84, viewDot)
           * (1 - smoothstep(0.45, 0.72, fn.z))
-          * smoothstep(H.chinY + 0.002, H.chinY + 0.036, py)
-          * (1 - smoothstep(eyeSpan * 1.15, eyeSpan * 1.52, Math.abs(px - midX)));
+          * smoothstep(H.chinY - 0.002, H.chinY + 0.032, py)
+          * (1 - smoothstep(eyeSpan * 1.32, eyeSpan * 1.72, Math.abs(px - midX)));
         if (obliqueW < 0.04) continue;
         const dx0 = toUvX(ua), dy0 = toUvY(vaUv), dx1 = toUvX(ub), dy1 = toUvY(vbUv), dx2 = toUvX(uc), dy2 = toUvY(vcUv);
         const [sx0, sy0] = getQPhoto(a), [sx1, sy1] = getQPhoto(b), [sx2, sy2] = getQPhoto(c);
@@ -1103,12 +1108,12 @@ export class FaceTools {
           const qLum = 0.299 * qr + 0.587 * qg + 0.114 * qb;
           if (qLum < gLum * 0.68) continue; // never paint 3/4 hair onto side cheeks/temples!
           const fa = fAd.data[o] / 255;
-          const blend = qa * (1 - fa * 0.85) * 0.65;
+          const blend = qa * (1 - fa * 0.82) * 0.74;
           if (blend > 0.01) {
             fCd.data[o] = Math.round(fCd.data[o] * (1 - blend) + qr * blend);
             fCd.data[o + 1] = Math.round(fCd.data[o + 1] * (1 - blend) + qg * blend);
             fCd.data[o + 2] = Math.round(fCd.data[o + 2] * (1 - blend) + qb * blend);
-            const newA = Math.min(255, Math.round(Math.max(fa, qa * 0.72) * 255));
+            const newA = Math.min(255, Math.round(Math.max(fa, qa * 0.78) * 255));
             fAd.data[o] = fAd.data[o + 1] = fAd.data[o + 2] = newA;
           }
         }
@@ -1117,9 +1122,9 @@ export class FaceTools {
       }
     }
 
-    // Soften alpha mask edge (28px blur over the tightly packed 1024² face island) + suppress dark hair/shadow
-    // pixels ONLY along the very outer feather boundary (`aNorm < 0.48`) so crisp interior eyebrows, lashes,
-    // nostrils, and lips stay at 100% razor sharpness!
+    // Soften alpha mask edge (28px blur over the tightly packed 1024² face island), apply gentle low-frequency
+    // studio delighting (neutralizes directional studio shadows so 3D PBR lights never double-shadow the cheeks!),
+    // and suppress dark hair/shadow pixels ONLY along the very outer feather boundary (`aNorm < 0.48`)!
     const blurAlp = document.createElement('canvas'); blurAlp.width = blurAlp.height = SIZE;
     const bag = blurAlp.getContext('2d', { willReadFrequently: true })!;
     bag.fillStyle = '#000000';
@@ -1132,25 +1137,89 @@ export class FaceTools {
     const gutterCol = new THREE.Color(rawCheekHex ?? '#b68167').convertLinearToSRGB();
     const gr = Math.round(gutterCol.r * 255), gg = Math.round(gutterCol.g * 255), gb = Math.round(gutterCol.b * 255);
     const gutterLum = 0.299 * gr + 0.587 * gg + 0.114 * gb;
-    for (let i = 0; i < SIZE * SIZE; i++) {
-      const aByte = alpData[i * 4];
-      const aNorm = aByte / 255;
-      const o = i * 4;
-      if (aByte > 0) {
-        const pr = colData.data[o], pg = colData.data[o + 1], pb = colData.data[o + 2];
-        const pLum = 0.299 * pr + 0.587 * pg + 0.114 * pb;
-        // Suppress dark photo hair/background pixels ONLY in the outer rim (`aNorm < 0.48`) — NEVER erase eyebrows!
-        const darkGuard = aNorm < 0.48 && pLum < gutterLum * 0.56 ? smoothstep(gutterLum * 0.30, gutterLum * 0.56, pLum) : 1.0;
-        const keep = smoothstep(0.10, 0.58, aNorm) * darkGuard;
-        if (keep < 0.999) {
-          colData.data[o] = Math.round(gr + (pr - gr) * keep);
-          colData.data[o + 1] = Math.round(gg + (pg - gg) * keep);
-          colData.data[o + 2] = Math.round(gb + (pb - gb) * keep);
+
+    // Fast low-frequency illumination field (64² blurred skin-only luminance map, < 10 ms):
+    // Fills dark features (brows/eyes/nostrils/lips) with `gutterLum` before blurring so delighting NEVER creates halos!
+    const LOW = 64;
+    const lumGrid = new Float32Array(LOW * LOW);
+    const stepPx = SIZE / LOW;
+    for (let ly = 0; ly < LOW; ly++) {
+      const sy = Math.min(SIZE - 1, Math.floor((ly + 0.5) * stepPx));
+      for (let lx = 0; lx < LOW; lx++) {
+        const sx = Math.min(SIZE - 1, Math.floor((lx + 0.5) * stepPx));
+        const idx4 = (sy * SIZE + sx) * 4;
+        const a = alpData[idx4] / 255;
+        const r = colData.data[idx4], g = colData.data[idx4 + 1], b = colData.data[idx4 + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        // Treat very dark non-skin features (brows, irises, nostrils, mouth line) as neutral cheek luminance
+        const isSkin = a > 0.35 && lum >= gutterLum * 0.58 && lum <= gutterLum * 1.48;
+        lumGrid[ly * LOW + lx] = isSkin ? lum : gutterLum;
+      }
+    }
+    // Separable 7-tap box blur (×2 passes) extracts purely broad directional studio light shading
+    const blur1D = (src: Float32Array, dst: Float32Array, horiz: boolean) => {
+      for (let y = 0; y < LOW; y++) {
+        for (let x = 0; x < LOW; x++) {
+          let acc = 0, cnt = 0;
+          for (let d = -4; d <= 4; d++) {
+            const nx = horiz ? Math.max(0, Math.min(LOW - 1, x + d)) : x;
+            const ny = horiz ? y : Math.max(0, Math.min(LOW - 1, y + d));
+            acc += src[ny * LOW + nx]; cnt++;
+          }
+          dst[y * LOW + x] = acc / cnt;
         }
-        // Taper alpha cleanly with S-curve so outer feather dissolves invisibly into tone-matched base skin
-        colData.data[o + 3] = Math.round(smoothstep(0.04, 0.72, aNorm) * darkGuard * 255);
-      } else {
-        colData.data[o + 3] = 0;
+      }
+    };
+    const tmpGrid = new Float32Array(LOW * LOW);
+    blur1D(lumGrid, tmpGrid, true); blur1D(tmpGrid, lumGrid, false);
+    blur1D(lumGrid, tmpGrid, true); blur1D(tmpGrid, lumGrid, false);
+
+    const sampleLowLum = (x: number, y: number): number => {
+      const fx = Math.max(0, Math.min(LOW - 1.001, (x + 0.5) / stepPx - 0.5));
+      const fy = Math.max(0, Math.min(LOW - 1.001, (y + 0.5) / stepPx - 0.5));
+      const x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const tx = fx - x0, ty = fy - y0;
+      const a00 = lumGrid[y0 * LOW + x0], a10 = lumGrid[y0 * LOW + x0 + 1];
+      const a01 = lumGrid[(y0 + 1) * LOW + x0], a11 = lumGrid[(y0 + 1) * LOW + x0 + 1];
+      return (a00 * (1 - tx) + a10 * tx) * (1 - ty) + (a01 * (1 - tx) + a11 * tx) * ty;
+    };
+
+    for (let py = 0; py < SIZE; py++) {
+      for (let px = 0; px < SIZE; px++) {
+        const i = py * SIZE + px;
+        const aByte = alpData[i * 4];
+        const aNorm = aByte / 255;
+        const o = i * 4;
+        if (aByte > 0) {
+          let pr = colData.data[o], pg = colData.data[o + 1], pb = colData.data[o + 2];
+          const pLum = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+          // Gentle 46% studio-lighting neutralization on skin pixels (never washes out brows, eyes, lashes, or lips!)
+          if (pLum >= gutterLum * 0.52) {
+            const lLow = sampleLowLum(px, py);
+            const rawGain = gutterLum / Math.max(24, lLow);
+            const skinWeight = smoothstep(gutterLum * 0.52, gutterLum * 0.72, pLum);
+            const gain = Math.max(0.80, Math.min(1.24, 1 + (rawGain - 1) * 0.46 * skinWeight));
+            pr = Math.min(255, pr * gain);
+            pg = Math.min(255, pg * gain);
+            pb = Math.min(255, pb * gain);
+          }
+          // Suppress dark photo hair/background pixels ONLY in the outer rim (`aNorm < 0.48`) — NEVER erase eyebrows!
+          const darkGuard = aNorm < 0.48 && pLum < gutterLum * 0.56 ? smoothstep(gutterLum * 0.30, gutterLum * 0.56, pLum) : 1.0;
+          const keep = smoothstep(0.10, 0.58, aNorm) * darkGuard;
+          if (keep < 0.999) {
+            colData.data[o] = Math.round(gr + (pr - gr) * keep);
+            colData.data[o + 1] = Math.round(gg + (pg - gg) * keep);
+            colData.data[o + 2] = Math.round(gb + (pb - gb) * keep);
+          } else {
+            colData.data[o] = Math.round(pr);
+            colData.data[o + 1] = Math.round(pg);
+            colData.data[o + 2] = Math.round(pb);
+          }
+          // Taper alpha cleanly with S-curve so outer feather dissolves invisibly into tone-matched base skin
+          colData.data[o + 3] = Math.round(smoothstep(0.04, 0.72, aNorm) * darkGuard * 255);
+        } else {
+          colData.data[o + 3] = 0;
+        }
       }
     }
     cg.putImageData(colData, 0, 0);

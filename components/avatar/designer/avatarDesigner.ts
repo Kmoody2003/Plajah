@@ -1130,7 +1130,7 @@ const holisticTabs = new HolisticTabsController({
     const out: Partial<Record<SheetViewRole, RgbaBuffer>> = {};
     if (!sceneRoot) return out;
     faceTools.setOverlayVisible(false);
-    if (poser && motion === 'still') { poser.begin(); poser.relaxArms(1.26, 0.10); }
+    if (poser && motion === 'still') { poser.begin(); poser.relaxArms(1.40, 0.06); }
     const savedPos = camera.position.clone();
     const savedTgt = controls.target.clone();
     const savedFov = camera.fov;
@@ -1213,7 +1213,7 @@ const holisticTabs = new HolisticTabsController({
         face.life = !noBlink;
         face.update(0, true);
       }
-      if (poser && motion === 'still') { poser.begin(); poser.relaxArms(1.18, 0.14); }
+      if (poser && motion === 'still') { poser.idle(mClock); sceneRoot.position.y = poser.groundOffsetY(); }
       scene.background = savedBg;
       scene.environmentIntensity = savedEnvInt;
       renderer.toneMappingExposure = savedExp;

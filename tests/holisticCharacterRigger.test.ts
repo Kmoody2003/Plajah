@@ -54,6 +54,7 @@ import {
   resampleUint8Mask,
 } from '../services/characterRigger/pipelineClient';
 import {
+  classifyHairStyleFromMetrics,
   selectCanonicalVideoFrames,
   splitCharacterSheet,
 } from '../services/characterRigger/sheetAnalyzer';
@@ -113,6 +114,7 @@ import {
   recordLessonOutcome,
 } from '../services/characterRigger/rigLessonMemory';
 import {
+  applyMidFaceSurfaceRelief,
   buildLandmarkWeights,
   buildProfileOutlineFrame,
   computeRenderResidualCorrections,
@@ -1664,4 +1666,162 @@ test('Anatomical eyelash loop welding, clinical walk/run gait kinematics, and cl
   const fb = computeRenderResidualCorrections(shiftedRen, refLm, 0.095, { gain: 0.8 });
   assert.ok(fb.rmsMm > 0.1 && fb.geometryPct < 100, `detects rendered chin residual (${fb.rmsMm}mm, ${fb.geometryPct}%)`);
   assert.ok(fb.offsetsM[152 * 3 + 1] > 0.001, 'pulls low rendered chin upward (+Y in metres) to match reference');
+});
+
+test('Stage 2C mid-face relief, fast maxIterations=0 agentic pass, and multi-style hair scaling', async () => {
+  // 1. Build a curved L1 front facial patch matching HeadLevel schema for Stage 2C harmonic surface relief
+  const gx = 11, gy = 11;
+  const nVerts = gx * gy;
+  const position = new Float32Array(nVerts * 3);
+  const normal = new Float32Array(nVerts * 3);
+  const region = new Uint8Array(nVerts);
+  const pinned = new Uint8Array(nVerts);
+  const tris: number[] = [];
+  for (let y = 0; y < gy; y++) {
+    for (let x = 0; x < gx; x++) {
+      const i = y * gx + x;
+      const u = (x / (gx - 1) - 0.5) * 0.14; // -7..+7 cm
+      const v = (y / (gy - 1) - 0.5) * 0.16; // -8..+8 cm
+      position[i * 3] = u;
+      position[i * 3 + 1] = 1.62 + v;
+      position[i * 3 + 2] = 0.08 - (u * u + v * v) * 2.0;
+      const nl = Math.hypot(u * 3.5, v * 2.5, 1);
+      normal[i * 3] = (u * 3.5) / nl;
+      normal[i * 3 + 1] = (v * 2.5) / nl;
+      normal[i * 3 + 2] = 1 / nl;
+    }
+  }
+  for (let y = 0; y < gy - 1; y++) {
+    for (let x = 0; x < gx - 1; x++) {
+      const a = y * gx + x, b = a + 1, c = a + gx, d = c + 1;
+      tris.push(a, b, c, b, d, c);
+    }
+  }
+  const L1 = {
+    position,
+    normal,
+    index: new Uint32Array(tris),
+    pinned,
+    region,
+    uv: new Float32Array(nVerts * 2),
+  };
+  const vertex = new Int32Array(478).fill(-1);
+  // Anchor outer eyes (263, 33), inner eyes (362, 133), chin (152), forehead top (10), and nose center (1)
+  vertex[263] = 7 * gx + 8;
+  vertex[362] = 7 * gx + 6;
+  vertex[33] = 7 * gx + 2;
+  vertex[133] = 7 * gx + 4;
+  vertex[152] = 1 * gx + 5;
+  vertex[10] = 9 * gx + 5;
+  const pinnedVert = 5 * gx + 5;
+  vertex[1] = pinnedVert;
+  const binding = { level: 1, vertex: Array.from(vertex) };
+  const frontCam = {
+    M: [[1500, 0, 0], [0, -1500, 0]] as [[number, number, number], [number, number, number]],
+    t: [128, 128 + 1.62 * 1500] as [number, number],
+    scale: 1500,
+    yaw: 0,
+    pitch: 0,
+    roll: 0,
+  };
+  // Synthesize a neural depth map with raised cheek ridges on both sides
+  const dw = 256, dh = 256;
+  const depthData = new Float32Array(dw * dh);
+  for (let py = 0; py < dh; py++) {
+    for (let px = 0; px < dw; px++) {
+      const dxL = (px - 178) / 18, dxR = (px - 78) / 18, dy = (py - 148) / 18;
+      const bump = Math.exp(-(dxL * dxL + dy * dy)) + Math.exp(-(dxR * dxR + dy * dy));
+      depthData[py * dw + px] = 1.0 - bump * 0.015;
+    }
+  }
+  const l1Delta = new Float32Array(nVerts * 3);
+  const movedPts = applyMidFaceSurfaceRelief(
+    L1 as any,
+    L1 as any,
+    binding as any,
+    frontCam as any,
+    { lm: [], width: dw, height: dh, depth: { data: depthData, width: dw, height: dh } } as any,
+    l1Delta,
+    0.7,
+  );
+  assert.ok(movedPts >= 12, `Stage 2C sculpted ${movedPts} mid-face vertices`);
+  let maxDeltaMm = 0;
+  for (let i = 0; i < nVerts; i++) {
+    const mm = Math.hypot(l1Delta[i * 3], l1Delta[i * 3 + 1], l1Delta[i * 3 + 2]) * 1000;
+    if (mm > maxDeltaMm) maxDeltaMm = mm;
+  }
+  assert.ok(maxDeltaMm > 0.05 && maxDeltaMm <= 3.0, `Stage 2C relief stays realistic & bounded (${maxDeltaMm.toFixed(2)} mm)`);
+  const pinnedShiftMm = Math.hypot(
+    l1Delta[pinnedVert * 3],
+    l1Delta[pinnedVert * 3 + 1],
+    l1Delta[pinnedVert * 3 + 2],
+  ) * 1000;
+  assert.ok(pinnedShiftMm < 0.6, `harmonic landmark debiasing preserves pinned landmark (${pinnedShiftMm.toFixed(3)} mm)`);
+
+  // 2. Fast maxIterations=0 agentic inspection runs single-pass verification without iterative redressing
+  const baseDoc = createDefaultHolisticCharacter('FastCheck');
+  const dummyPanel = {
+    role: 'headFront' as const,
+    row: 0,
+    col: 0,
+    rect: [0, 0, 64, 64] as [number, number, number, number],
+    foregroundRatio: 0.6,
+    subjectBbox: [0.2, 0.1, 0.6, 0.8] as [number, number, number, number],
+    rgba: { width: 64, height: 64, data: new Uint8ClampedArray(64 * 64 * 4).fill(180) },
+    mask: new Uint8Array(64 * 64).fill(1),
+    isHeadCloseUp: true,
+  };
+  let applyCalls = 0;
+  const fakeMeasurement = analyzePhotoPixelsToCharacter(dummyPanel.rgba, baseDoc, { hint: 'single' }).measurement;
+  const fastRep = await runRecursiveAgenticRigLoop({
+    adapter: {
+      getDoc: () => baseDoc,
+      getState: () => ({
+        hairProfile: { ...fakeMeasurement.hairProfile },
+        eyeZOffsetM: 0,
+        sliders: { ...baseDoc.anatomy.sliders },
+        sculpt: {},
+      }),
+      applyState: async () => { applyCalls++; },
+      collectTelemetry: () => ({
+        hairCardCount: 120,
+        hairRootMeanGapMm: 0.2,
+        hairRootMaxGapMm: 0.8,
+        hairCrownMaxLiftMm: 12,
+        hairEarIntrusionCount: 0,
+        eyeCorneaVsCentralLidMm: 0.8,
+        eyeBilateralZDiffMm: 0.1,
+        foreheadProfileBumpMm: 0.7,
+      }),
+      captureViews: async () => ({ headFront: dummyPanel.rgba }),
+    },
+    referencePanels: [dummyPanel],
+    measurement: fakeMeasurement,
+    hasProjectedHeadTexture: true,
+    maxIterations: 0,
+    lessonStore: createSeedLessonStore(),
+  });
+  assert.equal(fastRep.iterations.length, 1, 'maxIterations=0 runs single-pass verification snapshot');
+  assert.equal(applyCalls, 0, 'maxIterations=0 avoids slow redress repair passes when no prior fires');
+
+  // 3. Multi-style hair classifier scales cleanly across all AAA groom families
+  const baseHair = {
+    backLengthRatio: 0.10, crownLiftM: 0.012, templeVolumeM: 0.008, backVolumeM: 0.013,
+    bangsCoverage: 0.05, earExposed: true, partPosition: 0.05, waveAmplitude: 0.35,
+    sex: 0.8, neckHairWidthFrac: 0.22, neckHairMatchesCrown: false,
+    crownWidthFrac: 0.26, crownNonSkinCount: 80, crownStdDev: 18,
+  };
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.22, earExposed: true, bangsCoverage: 0.06, sex: 0.1 }), 'halfUpWaves');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.36, waveAmplitude: 0.18, sex: 0.1 }), 'longStraight');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.36, waveAmplitude: 0.42, sex: 0.1 }), 'longWavy');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.36, waveAmplitude: 0.72, sex: 0.1 }), 'longCurly');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.22, earExposed: false, bangsCoverage: 0.38, waveAmplitude: 0.45, sex: 0.1 }), 'shag');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, crownLiftM: 0.020, templeVolumeM: 0.019, waveAmplitude: 0.42 }), 'afro');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, backVolumeM: 0.021, crownLiftM: 0.016, earExposed: true, sex: 0.1 }), 'bun');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.10, crownLiftM: 0.007, crownNonSkinCount: 2 }), 'bald');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.10, crownLiftM: 0.008, templeVolumeM: 0.007 }), 'buzz');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, crownLiftM: 0.017, templeVolumeM: 0.008, crownStdDev: 20 }), 'quiff');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, crownLiftM: 0.017, templeVolumeM: 0.008, crownStdDev: 36 }), 'curlytop');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, partPosition: 0.32, templeVolumeM: 0.008 }), 'sidepart');
+  assert.equal(classifyHairStyleFromMetrics({ ...baseHair, backLengthRatio: 0.11, crownWidthFrac: 0.38, sex: 0.1 }), 'bob');
 });

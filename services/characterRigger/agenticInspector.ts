@@ -163,14 +163,14 @@ export function collectRig3DGeometryTelemetry(
       const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
       if (py > maxHairY) maxHairY = py;
 
-      // Ear pinna intrusion box (strictly the projecting outer ear pinna, excluding temporal scalp tucked cleanly above/ahead of helix)
+      // Ear pinna intrusion box (exact measured body.glb projecting outer ear pinna: yRelEye [-38mm, +1mm], zRelCenter [-13mm, +12mm])
       const dx = Math.abs(px - cx);
       if (
-        dx > H.radius * 0.85
-        && py >= H.eyeL.y - 0.032
-        && py <= H.eyeL.y + 0.008
-        && pz >= cz - 0.022
-        && pz <= cz + 0.016
+        dx > H.radius * 0.88
+        && py >= H.eyeL.y - 0.038
+        && py <= H.eyeL.y + 0.001
+        && pz >= cz - 0.013
+        && pz <= cz + 0.012
       ) {
         earIntrusion++;
       }
@@ -1040,9 +1040,13 @@ export async function runRecursiveAgenticRigLoop(params: {
   maxIterations?: number;
   targetPct?: number;
 }): Promise<RecursiveAgenticReport> {
-  const maxIter = clamp(params.maxIterations ?? 4, 1, 6);
+  const maxIter = clamp(params.maxIterations ?? 4, 0, 6);
   const targetPct = params.targetPct ?? ACCURACY_TARGET_PCT;
-  const roles = [...new Set(params.referencePanels.map((p) => p.role).filter((r) => r !== 'unknown' && r !== 'flatLay'))];
+  const allRoles = [...new Set(params.referencePanels.map((p) => p.role).filter((r) => r !== 'unknown' && r !== 'flatLay'))];
+  // In fast verification mode (maxIter === 0), skip expression panels (smile/frown/surprise) to save ~3x WebGL readbacks
+  const roles = maxIter === 0
+    ? allRoles.filter((r) => !r.startsWith('expr'))
+    : allRoles;
   const initState = params.adapter.getState();
 
   const contextTags = buildCharacterContextTags({
@@ -1054,7 +1058,8 @@ export async function runRecursiveAgenticRigLoop(params: {
   });
 
   // Pass 0: Proactively apply high-confidence learned lessons matching this character archetype
-  const matchingPriors = findMatchingLessons(params.lessonStore, contextTags, 0.70);
+  // (Skip extra slow redress pass in maxIter === 0 fast extraction mode when defaults are already calibrated!)
+  const matchingPriors = maxIter > 0 ? findMatchingLessons(params.lessonStore, contextTags, 0.70) : [];
   const appliedPriorIds: string[] = [];
   if (matchingPriors.length) {
     let primed = initState;

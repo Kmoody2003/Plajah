@@ -75,13 +75,13 @@ export const TEMPLATES: Record<string, GarmentTemplate> = {
   // outerwear
   jacket: { id: 'jacket', slot: 'outer', offset: 0.016, cut: { torso: [0.3, 1.0], arms: 0.99, open: 0.05 }, collar: 'shirt' },
   zipJacket: { id: 'zipJacket', slot: 'outer', offset: 0.015, cut: { torso: [0.28, 1.0], arms: 0.99 }, collar: 'turtle' },
-  blazer: { id: 'blazer', slot: 'outer', offset: 0.015, cut: { torso: [0.2, 1.0], arms: 0.99, open: 0.068, openStyle: 'blazerV' }, collar: 'blazer' },
+  blazer: { id: 'blazer', slot: 'outer', offset: 0.0145, cut: { torso: [0.2, 1.0], arms: 0.99, open: 0.068, openStyle: 'blazerV' }, collar: 'blazer' },
   coat: { id: 'coat', slot: 'outer', offset: 0.018, cut: { torso: [-0.2, 1.0], arms: 0.99, legs: [0, 0.38], open: 0.05 }, collar: 'shirt' },
   vest: { id: 'vest', slot: 'outer', offset: 0.016, cut: { torso: [0.28, 0.98], open: 0.04 } },
   apron: { id: 'apron', slot: 'outer', offset: 0.02, cut: { torso: [-0.1, 0.9], legs: [0, 0.45] } },
   // bottoms
   jeans: { id: 'jeans', slot: 'bottom', offset: 0.006, cut: { torso: [-1, 0.4], legs: [0, 1.05] } },
-  trousers: { id: 'trousers', slot: 'bottom', offset: 0.008, cut: { torso: [-1, 0.42], legs: [0, 1.06] } },
+  trousers: { id: 'trousers', slot: 'bottom', offset: 0.0065, cut: { torso: [-1, 0.42], legs: [0, 1.06] } },
   cargo: { id: 'cargo', slot: 'bottom', offset: 0.011, cut: { torso: [-1, 0.4], legs: [0, 1.05] } },
   joggers: { id: 'joggers', slot: 'bottom', offset: 0.009, cut: { torso: [-1, 0.42], legs: [0, 0.97] } },
   leggings: { id: 'leggings', slot: 'bottom', offset: 0.003, cut: { torso: [-1, 0.44], legs: [0, 0.99] } },
@@ -181,16 +181,20 @@ export function buildGarment(map: BodyMap, t: GarmentTemplate, fabric: FabricSpe
     const v = keep[j];
     let off = t.offset;
     // looser at the hem and the cuffs, snug at the shoulders and waist band
-    if (t.slot === 'outer' || t.slot === 'top') off *= 1 + 0.4 * Math.max(0, 0.6 - map.torsoH[v]);
+    if (t.collar === 'blazer') {
+      // Tailored blazer follows the body's sculpted waist smoothly while staying strictly clear of inner shells
+      off *= 1 + 0.22 * Math.max(0, 0.38 - map.torsoH[v]);
+    } else if (t.slot === 'outer' || t.slot === 'top') {
+      off *= 1 + 0.4 * Math.max(0, 0.6 - map.torsoH[v]);
+    }
     let padY = 0;
-    // Structured tailored blazer shoulder pad lift (clean horizontal silhouette on shoulders without bulk)
-    if (t.collar === 'blazer' && (map.region[v] === REGION.torso || (map.region[v] === REGION.upperArm && map.armT[v] < 0.16))) {
-      const shBand = Math.max(0, Math.min(1, (map.torsoH[v] - 0.84) / 0.14));
-      const upDot = Math.max(0, N.getY(v) - 0.25) / 0.75;
+    // Structured tailored blazer shoulder pad lift (crisp vertical shoulder line WITHOUT laterally bloating deltoid width!)
+    if (t.collar === 'blazer' && (map.region[v] === REGION.torso || (map.region[v] === REGION.upperArm && map.armT[v] < 0.14))) {
+      const shBand = Math.max(0, Math.min(1, (map.torsoH[v] - 0.85) / 0.13));
+      const upDot = Math.max(0, N.getY(v) - 0.40) / 0.60;
       const shFactor = shBand * upDot;
       if (shFactor > 0.01) {
-        off += 0.0042 * shFactor;
-        padY = 0.0052 * shFactor;
+        padY = 0.0042 * shFactor;
       }
     }
     pos[j * 3] = P.getX(v) + N.getX(v) * off;
@@ -336,8 +340,8 @@ function drape(pos: Float32Array, tris: number[], n: number, keep: number[], map
   // each layer keeps to its own band above the (smoothed) body, so layers never cross: base layers up to 1.3 cm,
   // outerwear from 1.4 cm out
   const outer = t.slot === 'outer';
-  const minOff = outer ? Math.max(0.014, t.offset * 0.9) : t.offset * 0.8;
-  const maxOff = outer ? 0.05 : Math.min(0.013, t.offset * 2.5);
+  const minOff = outer ? Math.max(0.0155, t.offset * 0.95) : t.offset * 0.8;
+  const maxOff = outer ? (t.collar === 'blazer' ? 0.036 : 0.05) : Math.min(0.0115, t.offset * 2.2);
   const iters = loose * 5, edgeIters = Math.ceil(loose / 3);
   for (let it = 0; it < iters; it++) {
     relax(pos, 1, it < edgeIters);
@@ -422,9 +426,9 @@ function smoothNormalPart(f: Float32Array, nb: number[][], n: number, iters: num
 /** How loosely each garment hangs off the body (metres of ease at its fullest), and how fast it tapers. */
 const EASE: Record<string, number> = {
   tee: 0.012, vtee: 0.012, polo: 0.013, longsleeve: 0.011, henley: 0.012, shirt: 0.015, shirtRolled: 0.015, blouse: 0.016,
-  sweater: 0.02, turtleneck: 0.016, tank: 0.01, jersey: 0.018, hoodie: 0.024, croppedHoodie: 0.02,
-  shirtOpen: 0.024, jacket: 0.026, zipJacket: 0.024, blazer: 0.022, coat: 0.034, vest: 0.02, apron: 0.03,
-  jeans: 0.007, trousers: 0.012, cargo: 0.018, joggers: 0.016, shorts: 0.014, denimShorts: 0.008,
+  sweater: 0.02, turtleneck: 0.016, tank: 0.003, jersey: 0.018, hoodie: 0.024, croppedHoodie: 0.02,
+  shirtOpen: 0.024, jacket: 0.026, zipJacket: 0.024, blazer: 0.018, coat: 0.034, vest: 0.02, apron: 0.03,
+  jeans: 0.007, trousers: 0.009, cargo: 0.018, joggers: 0.016, shorts: 0.014, denimShorts: 0.008,
   skirtMini: 0.01, skirtMidi: 0.01, raceSuit: 0.01, coverall: 0.022, briefs: 0, bra: 0,
 };
 
@@ -465,20 +469,21 @@ function hang(pos: Float32Array, tris: number[], n: number, keep: number[], map:
   const rl = legAxis(-1, J.rightUpperLeg, J.rightFoot);
 
   type Ax = { a: THREE.Vector3; b: THREE.Vector3; from: number; taper: number; folds: boolean; easeScale: number; maxPush: number };
+  const isTailoredBlazer = t.collar === 'blazer';
   const axes: Record<number, Ax> = {
     0: {
       a: new THREE.Vector3(torsoBot.x, torsoTop.y, (torsoChest.z + torsoBot.z) / 2),
       b: new THREE.Vector3(torsoBot.x, torsoBot.y - 0.55, (torsoChest.z + torsoBot.z) / 2),
       from: t.slot === 'bottom' ? Math.max(0.05, torsoTop.y - torsoBot.y + 0.02) : Math.max(0.05, torsoTop.y - torsoChest.y),
-      taper: t.slot === 'outer' ? 0.02 : 0.05,
-      folds: true,
-      easeScale: 1.0,
-      maxPush: 0.032,
+      taper: isTailoredBlazer ? 0.05 : t.slot === 'outer' ? 0.02 : 0.05,
+      folds: !isTailoredBlazer,
+      easeScale: isTailoredBlazer ? 0.85 : 1.0,
+      maxPush: isTailoredBlazer ? 0.024 : 0.032,
     },
-    1: { a: la.a, b: la.b, from: 0.08, taper: 0.14, folds: false, easeScale: 0.42, maxPush: 0.014 },
-    2: { a: ra.a, b: ra.b, from: 0.08, taper: 0.14, folds: false, easeScale: 0.42, maxPush: 0.014 },
-    3: { a: ll.a, b: ll.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.07, folds: true, easeScale: 0.85, maxPush: 0.024 },
-    4: { a: rl.a, b: rl.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : 0.07, folds: true, easeScale: 0.85, maxPush: 0.024 },
+    1: { a: la.a, b: la.b, from: 0.08, taper: 0.14, folds: false, easeScale: isTailoredBlazer ? 0.28 : 0.42, maxPush: isTailoredBlazer ? 0.009 : 0.014 },
+    2: { a: ra.a, b: ra.b, from: 0.08, taper: 0.14, folds: false, easeScale: isTailoredBlazer ? 0.28 : 0.42, maxPush: isTailoredBlazer ? 0.009 : 0.014 },
+    3: { a: ll.a, b: ll.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : t.id === 'trousers' ? 0.095 : 0.07, folds: true, easeScale: t.id === 'trousers' ? 0.72 : 0.85, maxPush: t.id === 'trousers' ? 0.017 : 0.024 },
+    4: { a: rl.a, b: rl.b, from: 0.12, taper: t.id === 'jeans' ? 0.12 : t.id === 'trousers' ? 0.095 : 0.07, folds: true, easeScale: t.id === 'trousers' ? 0.72 : 0.85, maxPush: t.id === 'trousers' ? 0.017 : 0.024 },
   };
   // Identify vertices directly touching an armhole/hip-seam so ease ramps smoothly across part boundaries
   const onSeam = new Uint8Array(n);

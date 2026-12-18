@@ -39,9 +39,11 @@ export interface HeadLandmarkView {
   lm: MediaPipePoint[];
   width: number;
   height: number;
-  /** Optional RGBA & foreground mask for bare-skin silhouette outline carving. */
+  /** Optional RGBA & foreground mask for bare-skin silhouette outline carving & photometric surface relief. */
   rgba?: RgbaBuffer;
   mask?: Uint8Array;
+  /** Optional neural depth map (e.g. OpenVINO MoGe-2 / Depth-Anything-V2) for between-landmark facial relief. */
+  depth?: { data: Float32Array; width: number; height: number };
 }
 
 export interface HeadProfileView {
@@ -1162,6 +1164,251 @@ function solveL1FineAnatomicalDetail(
 }
 
 /**
+ * STAGE 2C — Landmark-Debiased Mid-Face Surface Relief (`faceDepth.py` algorithm in pure TypeScript!):
+ * Extracts true between-landmark anatomical curvature (cheekbone apex vs sub-malar hollow, orbital rim,
+ * philtrum columns, nasal ridge) along the outward `L1` vertex normal from either:
+ *   • OpenVINO MoGe-2 / Depth-Anything-V2 depth (`front.depth`), via robust affine IRLS fit, OR
+ *   • Fast zero-GPU specular-free Lambertian photometric curvature (`front.rgba`), removing linear studio lighting!
+ * Harmonically spreads & subtracts any offset at bound landmarks (24 Jacobi passes) so already-fitted
+ * sub-millimetre landmarks stay pinned while ONLY genuine between-landmark surface relief is added!
+ */
+export function applyMidFaceSurfaceRelief(
+  L1: HeadLevel,
+  L2: HeadLevel,
+  binding: LandmarkBinding,
+  frontCam: WeakPerspectiveCamera | null,
+  front: HeadLandmarkView,
+  l1Delta: Float32Array,
+  symmetryBlend: number,
+): number {
+  if (!frontCam || (!front.depth && !front.rgba)) return 0;
+  const nv = L1.position.length / 3;
+  // Compute L1 current positions & facial bounds from bound landmarks
+  const eyeL = binding.vertex[263], eyeR = binding.vertex[33], chinV = binding.vertex[152], topV = binding.vertex[10];
+  if (eyeL < 0 || eyeR < 0 || chinV < 0 || topV < 0) return 0;
+  const eyeY = (L2.position[eyeL * 3 + 1] + L2.position[eyeR * 3 + 1]) * 0.5;
+  const eyeSpan = Math.max(0.06, Math.abs(L2.position[eyeL * 3] - L2.position[eyeR * 3]));
+  const chinY = L2.position[chinV * 3 + 1];
+  const topY = L2.position[topV * 3 + 1];
+
+  // Eye socket centers in 3D head space so we keep eyelids/eyeballs 100% locked (zero relief over eyeballs!)
+  const eLx = L2.position[eyeL * 3] * 0.5 + (binding.vertex[362] >= 0 ? L2.position[binding.vertex[362] * 3] * 0.5 : 0);
+  const eRx = L2.position[eyeR * 3] * 0.5 + (binding.vertex[133] >= 0 ? L2.position[binding.vertex[133] * 3] * 0.5 : 0);
+
+  // Build 1-ring adjacency on welded L1 vertices for fast harmonic debiasing
+  const keyMap = new Map<string, number>();
+  const vertToPt = new Int32Array(nv);
+  const ptVerts: number[][] = [];
+  for (let i = 0; i < nv; i++) {
+    const k = `${Math.round(L1.position[i * 3] * 1e4)},${Math.round(L1.position[i * 3 + 1] * 1e4)},${Math.round(L1.position[i * 3 + 2] * 1e4)}`;
+    let p = keyMap.get(k);
+    if (p === undefined) { p = ptVerts.length; keyMap.set(k, p); ptVerts.push([]); }
+    vertToPt[i] = p;
+    ptVerts[p].push(i);
+  }
+  const np = ptVerts.length;
+  const nbrSets: Array<Set<number>> = Array.from({ length: np }, () => new Set());
+  for (let t = 0; t + 2 < L1.index.length; t += 3) {
+    const a = vertToPt[L1.index[t]], b = vertToPt[L1.index[t + 1]], c = vertToPt[L1.index[t + 2]];
+    if (a !== b) { nbrSets[a].add(b); nbrSets[b].add(a); }
+    if (b !== c) { nbrSets[b].add(c); nbrSets[c].add(b); }
+    if (c !== a) { nbrSets[c].add(a); nbrSets[a].add(c); }
+  }
+  const adj = nbrSets.map((s) => [...s]);
+
+  // Identify front-face visible skin points inside the facial oval (excluding eyes, teeth, tongue, neck)
+  const vis = new Uint8Array(np);
+  const sampleVal = new Float32Array(np);
+  const meshZ = new Float32Array(np);
+  const ptX = new Float32Array(np);
+  const ptY = new Float32Array(np);
+  const ptMaskW = new Float32Array(np);
+  const [m0, m1] = frontCam.M;
+  const [t0, t1] = frontCam.t;
+  const smooth = (a: number, b: number, x: number) => {
+    const t = clamp((x - a) / Math.max(1e-5, b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+
+  const hasNeuralDepth = Boolean(front.depth && front.depth.width > 8 && front.depth.height > 8);
+  const rawVals: number[] = [];
+
+  for (let p = 0; p < np; p++) {
+    const v = ptVerts[p][0];
+    if (L1.pinned[v] || L1.region[v] === 12 || L1.region[v] === 13 || L1.region[v] === 1) continue;
+    const x = L1.position[v * 3] + l1Delta[v * 3];
+    const y = L1.position[v * 3 + 1] + l1Delta[v * 3 + 1];
+    const z = L1.position[v * 3 + 2] + l1Delta[v * 3 + 2];
+    const nz = L1.normal[v * 3 + 2];
+    if (nz < 0.34 || y < chinY + 0.004 || y > topY - 0.012 || Math.abs(x) > eyeSpan * 0.92) continue;
+    // Exclude eye openings cleanly so eyelids, tear-lines, and eyelashes never shift!
+    const dEyeL = Math.hypot((x - eLx) / (eyeSpan * 0.24), (y - eyeY) / (eyeSpan * 0.14));
+    const dEyeR = Math.hypot((x - eRx) / (eyeSpan * 0.24), (y - eyeY) / (eyeSpan * 0.14));
+    const eyeClear = smooth(0.95, 1.45, Math.min(dEyeL, dEyeR));
+    if (eyeClear < 0.05) continue;
+
+    const uPx = m0[0] * x + m0[1] * y + m0[2] * z + t0;
+    const vPx = m1[0] * x + m1[1] * y + m1[2] * z + t1;
+    if (uPx < 2 || uPx >= front.width - 2 || vPx < 2 || vPx >= front.height - 2) continue;
+
+    let val = 0;
+    let valid = false;
+    if (hasNeuralDepth) {
+      const d = front.depth!;
+      const dx = clamp(Math.round((uPx / front.width) * (d.width - 1)), 0, d.width - 1);
+      const dy = clamp(Math.round((vPx / front.height) * (d.height - 1)), 0, d.height - 1);
+      val = d.data[dy * d.width + dx];
+      valid = Number.isFinite(val);
+    } else if (front.rgba) {
+      const { width: W, height: H, data } = front.rgba;
+      const sx = clamp(Math.round(uPx), 1, W - 2);
+      const sy = clamp(Math.round(vPx), 1, H - 2);
+      // 3×3 box average suppresses single-pixel noise / pores so relief captures true anatomical hollows & ridges!
+      let lumSum = 0, skinCnt = 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const o = ((sy + oy) * W + (sx + ox)) * 4;
+          const r = data[o], g = data[o + 1], b = data[o + 2];
+          if (isSkinPixel(r, g, b)) skinCnt++;
+          lumSum += 0.299 * r + 0.587 * g + 0.114 * b;
+        }
+      }
+      if (skinCnt >= 5) {
+        val = lumSum / 9;
+        valid = val > 52 && val < 244; // exclude dark brows/nostrils and clipped specular spots
+      }
+    }
+    if (!valid) continue;
+    vis[p] = 1;
+    sampleVal[p] = val;
+    meshZ[p] = z;
+    ptX[p] = x;
+    ptY[p] = y;
+    const edgeW = smooth(0.34, 0.72, nz) * smooth(chinY + 0.004, chinY + 0.025, y) * (1 - smooth(eyeSpan * 0.68, eyeSpan * 0.92, Math.abs(x)));
+    ptMaskW[p] = eyeClear * edgeW;
+    rawVals.push(val);
+  }
+  if (rawVals.length < 60) return 0;
+
+  const rawReliefM = new Float32Array(np);
+  if (hasNeuralDepth) {
+    // Robust IRLS affine depth alignment (`val ≈ a * meshZ + b`, matching `scripts/avatar/faceDepth.py`!)
+    let a = 1, b = 0;
+    const wgt = new Float32Array(np).fill(1);
+    for (let it = 0; it < 6; it++) {
+      let sZZ = 0, sZ = 0, s1 = 0, sZV = 0, sV = 0;
+      for (let p = 0; p < np; p++) {
+        if (!vis[p]) continue;
+        const w = wgt[p], z = meshZ[p], v = sampleVal[p];
+        sZZ += w * z * z; sZ += w * z; s1 += w; sZV += w * z * v; sV += w * v;
+      }
+      const det = sZZ * s1 - sZ * sZ;
+      if (Math.abs(det) < 1e-12) break;
+      a = (sZV * s1 - sZ * sV) / det;
+      b = (sZZ * sV - sZ * sZV) / det;
+      const errs: number[] = [];
+      for (let p = 0; p < np; p++) if (vis[p]) errs.push(Math.abs(sampleVal[p] - (a * meshZ[p] + b)));
+      errs.sort((x, y) => x - y);
+      const mad = 1.4826 * (errs[errs.length >> 1] || 1e-4) + 1e-6;
+      for (let p = 0; p < np; p++) {
+        if (!vis[p]) continue;
+        const e = Math.abs(sampleVal[p] - (a * meshZ[p] + b));
+        wgt[p] = 1 / Math.max(1, e / (1.5 * mad));
+      }
+    }
+    if (Math.abs(a) < 1e-6) return 0;
+    for (let p = 0; p < np; p++) {
+      if (!vis[p]) continue;
+      rawReliefM[p] = clamp((sampleVal[p] - b) / a - meshZ[p], -0.005, 0.005);
+    }
+  } else {
+    // Zero-GPU photometric relief: fit linear studio illumination plane `lum ≈ c0*x + c1*y + c2`
+    // so broad directional light cancels out and residual captures pure local cheekbone/philtrum/nose curvature!
+    const ATA = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    const ATb = [0, 0, 0];
+    for (let p = 0; p < np; p++) {
+      if (!vis[p]) continue;
+      const row = [ptX[p], ptY[p], 1];
+      for (let r = 0; r < 3; r++) {
+        ATb[r] += row[r] * sampleVal[p];
+        for (let c = 0; c < 3; c++) ATA[r][c] += row[r] * row[c];
+      }
+    }
+    for (let d = 0; d < 3; d++) ATA[d][d] += 1e-6;
+    const plane = solveLinear(ATA, ATb);
+    if (!plane) return 0;
+    let varSum = 0, cnt = 0;
+    const resid = new Float32Array(np);
+    for (let p = 0; p < np; p++) {
+      if (!vis[p]) continue;
+      const r = sampleVal[p] - (plane[0] * ptX[p] + plane[1] * ptY[p] + plane[2]);
+      resid[p] = r;
+      varSum += r * r;
+      cnt++;
+    }
+    const std = Math.sqrt(varSum / Math.max(1, cnt)) + 1e-4;
+    for (let p = 0; p < np; p++) {
+      if (!vis[p]) continue;
+      // Normalize photometric residual to subtle anatomical scale (±1.6 mm max relief!)
+      rawReliefM[p] = clamp((resid[p] / (std * 2.2)) * 0.0016, -0.0018, 0.0018);
+    }
+  }
+
+  // Harmonic landmark debiasing: pin the model's error at bound landmark anchors, diffuse over L1 (24 Jacobi passes),
+  // and subtract so sub-millimetre landmarks stay 100% locked while between-landmark surface relief survives!
+  const isAnchor = new Uint8Array(np);
+  const bias = new Float32Array(np);
+  const biasNxt = new Float32Array(np);
+  // Nearest L1 point for each bound L2 landmark (quick spatial check via L1 prefix / nearest in vis)
+  const nCageL1 = Math.min(nv, L2.position.length / 3);
+  for (let k = 0; k < Math.min(468, binding.vertex.length); k++) {
+    const bv = binding.vertex[k];
+    if (bv < 0) continue;
+    if (bv < nCageL1) {
+      const p = vertToPt[bv];
+      if (vis[p]) { isAnchor[p] = 1; bias[p] = rawReliefM[p]; }
+    }
+  }
+  for (let it = 0; it < 24; it++) {
+    for (let p = 0; p < np; p++) {
+      if (isAnchor[p] || !vis[p]) { biasNxt[p] = bias[p]; continue; }
+      const a = adj[p];
+      let s = 0, c = 0;
+      for (const q of a) if (vis[q]) { s += bias[q]; c++; }
+      biasNxt[p] = c > 0 ? s / c : bias[p];
+    }
+    bias.set(biasNxt);
+  }
+
+  // Apply debiased relief along L1 vertex normals, softly denoised & symmetrized
+  const reliefDelta = new Float32Array(nv * 3);
+  const MAX_RELIEF = hasNeuralDepth ? 0.0026 : 0.0016;
+  let movedPts = 0;
+  for (let p = 0; p < np; p++) {
+    if (!vis[p] || ptMaskW[p] < 0.04) continue;
+    const d = clamp((rawReliefM[p] - bias[p]) * ptMaskW[p], -MAX_RELIEF, MAX_RELIEF);
+    if (Math.abs(d) < 0.00008) continue;
+    movedPts++;
+    for (const v of ptVerts[p]) {
+      reliefDelta[v * 3] = L1.normal[v * 3] * d;
+      reliefDelta[v * 3 + 1] = L1.normal[v * 3 + 1] * d;
+      reliefDelta[v * 3 + 2] = L1.normal[v * 3 + 2] * d;
+    }
+  }
+  if (movedPts < 12) return 0;
+
+  const l1AsCage = { position: L1.position, index: L1.index, pinned: L1.pinned } as HeadCage;
+  applyBilateralSymmetryStabilizer(l1AsCage, reliefDelta, Math.min(0.75, symmetryBlend));
+  applyCageDeltaDenoiser(l1AsCage, reliefDelta, 1);
+
+  const LIM = 127 * UNIT;
+  for (let i = 0; i < l1Delta.length; i++) {
+    l1Delta[i] = clamp(l1Delta[i] + reliefDelta[i], -LIM, LIM);
+  }
+  return movedPts;
+}
+
+/**
  * Full Multi-View 3D Head Geometry Resculpter:
  * Takes the morphed base head cage + `headFront` + optional `headThreeQuarter` + optional `headProfile`
  * and solves the 3D XYZ Laplacian curvature-preserving cage deformation + fitted eyeball seating.
@@ -1335,12 +1582,15 @@ export function fitHeadGeometryFromMultiView(
     sumMm += dMm;
   }
 
-  // STAGE 2B — Hierarchical 4× denser L1 fine anatomical feature sculpt (when L1 `bodyId`s are provided!)
+  // STAGE 2B + 2C — Hierarchical 4× denser L1 fine anatomical feature sculpt + mid-face depth/photometric relief!
   const L1 = levels[1];
   const useL1 = !!(opts.l1BodyIds && L1 && opts.l1BodyIds.length === L1.position.length / 3);
   const l1Delta = useL1
     ? solveL1FineAnatomicalDetail(L1, L2, binding, tri.pts3D, weights, cageDelta, symBlend)
     : null;
+  if (l1Delta && L1) {
+    applyMidFaceSurfaceRelief(L1, L2, binding, tri.frontCam, front, l1Delta, symBlend);
+  }
 
   // 6. Compute fitted 3D eyeball seating (`eye: { L, R }`) from fitted eyelid margin rings + iris landmarks
   let eyeAt: { L: [number, number, number]; R: [number, number, number] } | undefined;

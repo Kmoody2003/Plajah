@@ -464,9 +464,9 @@ export class ContractPoser {
     this.turn('rightFoot', Z, stance);
     this.turn('rightFoot', X, -0.024 - weightL * 0.75);
 
-    // Natural relaxed arms hanging comfortably by the hips (1.34 rad avoids stiff A-pose flare while clearing fuller builds)
+    // Natural relaxed arms hanging comfortably by the hips (1.38 rad matches natural standing posture while clearing fuller builds)
     const armBreath = breath * 0.45;
-    const armHang = Math.max(0.96, 1.34 - this.posture.armAbduct - armBreath);
+    const armHang = Math.max(0.96, 1.38 - this.posture.armAbduct - armBreath);
     this.turn('leftUpperArm', Z, -armHang);
     this.turn('rightUpperArm', Z, armHang);
     this.turn('leftUpperArm', X, 0.035 - this.posture.armForward + Math.sin(t * 0.42 + 0.5) * 0.014 * energy);

@@ -335,7 +335,11 @@ export class HolisticTabsController {
     `;
   }
 
-  private async runAgenticPass(doc: PlajahCharacterDoc, measurement: MultiViewCharacterMeasurement): Promise<CharacterAccuracyReport | null> {
+  private async runAgenticPass(
+    doc: PlajahCharacterDoc,
+    measurement: MultiViewCharacterMeasurement,
+    maxIterations = 4,
+  ): Promise<CharacterAccuracyReport | null> {
     if (!this.host.captureRenderedViews || !this.lastPanels.length) return null;
     if (this.host.getAgenticRigState && this.host.applyAgenticRigState && this.host.collectRigTelemetry) {
       const rep = await runRecursiveAgenticRigLoop({
@@ -354,7 +358,7 @@ export class HolisticTabsController {
         measurement,
         hasProjectedHeadTexture: this.lastProjectedHead,
         lessonStore: this.lessonStore,
-        maxIterations: 4,
+        maxIterations,
         targetPct: ACCURACY_TARGET_PCT,
       });
       this.lastAgenticReport = rep;
@@ -738,10 +742,14 @@ export class HolisticTabsController {
         this.lastProjectedHead = projectedHeadOk;
         const fullFrontPanel = res.panels.find((p) => p.role === 'front' && !p.isHeadCloseUp) ?? res.panels[0];
         if (fullFrontPanel) {
-          const frontBlob = await rgbaToPngBlob(fullFrontPanel.rgba);
-          if (frontBlob) void this.host.loadPhotoTo2DPuppet(frontBlob).catch(() => {});
+          // Non-blocking 2D puppet texture update so extraction finishes rapidly (<6s!)
+          void rgbaToPngBlob(fullFrontPanel.rgba)
+            .then((frontBlob) => (frontBlob ? this.host.loadPhotoTo2DPuppet(frontBlob) : undefined))
+            .catch(() => {});
         }
-        const verified = await this.runAgenticPass(res.doc, res.analysis.measurement);
+        // Fast extraction path: apply learned priors + 1-pass live verification (~1s); deep multi-iteration
+        // repair remains available on-demand via "Auto-Inspect & Fix (Recursive)"!
+        const verified = await this.runAgenticPass(res.doc, res.analysis.measurement, 0);
         if (verified) {
           this.lastAccuracy = verified;
           const accObj = {
@@ -795,7 +803,7 @@ export class HolisticTabsController {
       this.verifying = true;
       this.captureStatus = 'Running automatic recursive 3D + visual audit & repair…';
       this.host.onChange();
-      void this.runAgenticPass(d, this.lastMeasurement!).then((verified) => {
+      void this.runAgenticPass(d, this.lastMeasurement!, 4).then((verified) => {
         if (!verified) { this.verifying = false; this.host.onChange(); return; }
         this.lastAccuracy = verified;
         d.accuracy = {

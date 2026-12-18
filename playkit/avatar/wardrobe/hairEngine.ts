@@ -652,17 +652,19 @@ export function buildCurvedHairCardsGeometry(
       // Soft salon-layered tip taper (prevents sharp spiky needle-triangle card ends in side profile!)
       const tipPinch = 1 - (1 - tipTaper) * smoothstep(0.52, 1.0, v);
       const halfW = g.width * 0.5 * rootPinch * tipPinch;
-      // Arched C-section ridge depth starts nearly flat (`0.03` = ~0.06 mm) at the root so card centers NEVER
-      // poke through forehead skin ahead of their edges (eliminating accordion hairline crimps!)
-      const archEnv = smoothstep(0.08, 0.30, v) * (1 - 0.85 * smoothstep(0.75, 1.0, v));
+      // Arched C-section ridge depth starts nearly flat (`0.03` = ~0.06 mm) at the root and ramps smoothly
+      // past the forehead hairline so card centers NEVER poke through skin or rib edge-on in 90° profile!
+      const archEnv = smoothstep(0.10, 0.34, v) * (1 - 0.85 * smoothstep(0.75, 1.0, v));
       const ridgeOut = Math.min(0.0030, halfW * archRatio * (0.03 + 0.97 * archEnv));
 
       const lx = p[0] - sx * halfW, ly = p[1] - sy * halfW, lz = p[2] - sz * halfW;
       const mx = p[0] + fnx * ridgeOut, my = p[1] + fny * ridgeOut, mz = p[2] + fnz * ridgeOut;
       const rx = p[0] + sx * halfW, ry = p[1] + sy * halfW, rz = p[2] + sz * halfW;
 
-      // Cylindrical normals tilted ±42° at card edges for genuine tubular light wrap
-      const tilt = 0.68;
+      // Cylindrical normals ramp smoothly from flush skull normal at hairline root (`v <= 0.05`) to ±42° on locks,
+      // dissolving every trace of vertical strand ribbing right at the 90° forehead edge!
+      const rootSmooth = smoothstep(0.05, 0.24, v);
+      const tilt = 0.68 * rootSmooth;
       const nlx = fnx - sx * tilt, nly = fny - sy * tilt, nlz = fnz - sz * tilt;
       const nll = Math.hypot(nlx, nly, nlz) || 1;
       const nrx = fnx + sx * tilt, nry = fny + sy * tilt, nrz = fnz + sz * tilt;
@@ -677,13 +679,14 @@ export function buildCurvedHairCardsGeometry(
       const cr = clamp(cTmp.r * jitter * ao, 0, 1.35);
       const cg = clamp(cTmp.g * jitter * ao, 0, 1.35);
       const cb = clamp(cTmp.b * jitter * ao, 0, 1.35);
+      const edgeShade = 1 - 0.16 * smoothstep(0.04, 0.22, v);
 
       // Left edge vertex
       pos.push(lx, ly, lz);
       nor.push(nlx / nll, nly / nll, nlz / nll);
       tan.push(tx, ty, tz);
       uv.push(u0, v);
-      col.push(cr * 0.84, cg * 0.84, cb * 0.84);
+      col.push(cr * edgeShade, cg * edgeShade, cb * edgeShade);
 
       // Center ridge vertex
       pos.push(mx, my, mz);
@@ -697,7 +700,7 @@ export function buildCurvedHairCardsGeometry(
       nor.push(nrx / nrl, nry / nrl, nrz / nrl);
       tan.push(tx, ty, tz);
       uv.push(u1, v);
-      col.push(cr * 0.84, cg * 0.84, cb * 0.84);
+      col.push(cr * edgeShade, cg * edgeShade, cb * edgeShade);
     }
 
     for (let i = 0; i < nPts - 1; i++) {
@@ -1141,17 +1144,16 @@ export function generateAaaHairGuides(
     clamp(rawCrownMm[3], 5.0, 16) * 0.001,
   ];
   const crownLoftAt = (t: number): number => {
-    // Root `t = 0` plants -1.6 mm INSIDE the skull, then emerges FLUSH & TANGENTIALLY along the forehead
-    // over `u = 0..0.34` (completely eliminates any sudden pompadour/helmet roll at the front hairline!)
-    if (t <= 0.001) return -0.0016;
+    // Root `t = 0` sits FLUSH on the skull (`+0.25 mm`) so the atlas's own soft feathered root alpha (`v = 0..0.14`)
+    // blends invisibly onto the forehead skin instead of being buried under skin and popping out as a solid ribbed band!
     const u = clamp(t, 0, 1);
     const bodyLift = u < 0.42
-      ? crownM[0] + (crownM[1] - crownM[0]) * smoothstep(0.08, 0.42, u)
+      ? crownM[0] + (crownM[1] - crownM[0]) * smoothstep(0.06, 0.42, u)
       : u < 0.74
         ? crownM[1] + (crownM[2] - crownM[1]) * smoothstep(0.42, 0.74, u)
         : crownM[2] + (crownM[3] - crownM[2]) * smoothstep(0.74, 1.0, u);
-    const emerge = smoothstep(0.02, 0.30, u);
-    return -0.0016 * (1 - emerge) + bodyLift * emerge;
+    const emerge = smoothstep(0.0, 0.32, u);
+    return 0.00025 * (1 - emerge) + bodyLift * emerge;
   };
 
   const earExposed = prof.earExposed ?? prof.halfUpGather;
@@ -1277,8 +1279,8 @@ export function generateAaaHairGuides(
       const sideSign = u >= uPart ? 1 : -1;
 
       const a0 = u * 1.14 + (rand() - 0.5) * 0.022;
-      // Plant core hairline smoothly on `hairlineElAt` (+0.010 rad) with soft organic feathering — zero skin gap behind fringe!
-      const e0 = hairlineElAt(Math.abs(a0)) + 0.010 + (rand() - 0.5) * 0.010;
+      // Plant core hairline FLUSH on `hairlineElAt` with natural organic stagger so soft feathered atlas roots blend cleanly into forehead skin!
+      const e0 = hairlineElAt(Math.abs(a0)) + (rand() - 0.5) * 0.022;
       const dStart: V3 = [Math.sin(a0) * Math.cos(e0), Math.sin(e0), Math.cos(a0) * Math.cos(e0)];
 
       // Soft natural salon sweep up & back over crown and upper temple
@@ -1306,7 +1308,7 @@ export function generateAaaHairGuides(
           (1 - s) * (1 - s) * dStart[2] + 2 * (1 - s) * s * dMid[2] + s * s * dEnd[2],
         ]);
         const templeTight = 1 - 0.45 * smoothstep(0.28, 1.0, absU);
-        const lift = i === 0 ? -0.0016 : crownLoftAt(t) * templeTight + cardOffset * smoothstep(0.18, 0.55, t);
+        const lift = i === 0 ? 0.00025 : crownLoftAt(t) * templeTight + cardOffset * smoothstep(0.24, 0.62, t);
         const hit = onSkullDir(dir, lift);
         points.push(hit.p);
         facing.push(hit.n);
@@ -1321,11 +1323,11 @@ export function generateAaaHairGuides(
       coreGuides.push({
         points,
         facing,
-        width: (absU < 0.48 ? 0.023 : 0.020) + rand() * 0.005,
-        arch: 0.18,
-        column: absU < 0.35 ? (k % 2 === 0 ? 1 : 2 + (k % 3)) : (2 + (k % 3)),
-        toneJitter: 0.88 + rand() * 0.24,
-        rootAo: 0.80,
+        width: (absU < 0.48 ? 0.026 : 0.022) + rand() * 0.005,
+        arch: 0.16,
+        column: 2 + (k % 3),
+        toneJitter: 0.90 + rand() * 0.20,
+        rootAo: 0.86,
         tipTaper: absU < 0.72 ? 0.20 : 0.16,
         bankTwist: absU < 0.72 ? (sideSign * 0.14) : 0,
       });
@@ -1404,21 +1406,21 @@ export function generateAaaHairGuides(
       }
     }
 
-    // 1D. Sheer Alpha-Blended Forehead & Temple Baby-Hair Wisps (36 fine `column: 7` wisps ONLY):
-    //     Blends seamlessly flush over Layer 1A's root with zero opaque headband ridge!
-    for (let k = 0; k < 36; k++) {
-      const u = ((k + 0.5) / 36) * 2 - 1;
+    // 1D. Sheer Alpha-Blended Forehead & Temple Baby-Hair Wisps (28 fine `column: 7` wisps):
+    //     Overlaps right over Layer 1A's flush feathered root (never forming an isolated front headband!).
+    for (let k = 0; k < 28; k++) {
+      const u = ((k + 0.5) / 28) * 2 - 1;
       const absU = Math.abs(u);
       const sideSign = u >= uPart ? 1 : -1;
-      const a0 = u * 1.16 + (rand() - 0.5) * 0.030;
-      const e0 = hairlineElAt(Math.abs(a0)) - 0.008 * rand();
-      const sweepBack = 0.20 + rand() * 0.14;
+      const a0 = u * 1.14 + (rand() - 0.5) * 0.036;
+      const e0 = hairlineElAt(Math.abs(a0)) - 0.004 + rand() * 0.016;
+      const sweepBack = 0.30 + rand() * 0.14;
       const points: V3[] = [], facing: V3[] = [];
-      for (let i = 0; i <= 5; i++) {
-        const t = i / 5;
-        const a = a0 + sideSign * (0.12 + 0.16 * absU) * t;
-        const e = e0 + sweepBack * t * (1 - 0.32 * absU);
-        const lift = i === 0 ? -0.0008 : (0.0005 + smoothstep(0.05, 0.85, t) * (0.0014 + crownM[0] * 0.35));
+      for (let i = 0; i <= 6; i++) {
+        const t = i / 6;
+        const a = a0 + sideSign * (0.14 + 0.18 * absU) * t;
+        const e = e0 + sweepBack * t * (1 - 0.30 * absU);
+        const lift = 0.0006 + smoothstep(0.0, 0.85, t) * (0.0022 + crownM[0] * 0.48);
         const hit = onSkull(a, e, lift);
         points.push(hit.p);
         facing.push(hit.n);
@@ -1426,12 +1428,12 @@ export function generateAaaHairGuides(
       softGuides.push({
         points,
         facing,
-        width: 0.010 + rand() * 0.003,
-        arch: 0.02,
+        width: 0.015 + rand() * 0.004,
+        arch: 0.01,
         column: 7,
-        toneJitter: 0.88 + rand() * 0.16,
-        rootAo: 0.82,
-        tipTaper: 0.16,
+        toneJitter: 0.90 + rand() * 0.14,
+        rootAo: 0.90,
+        tipTaper: 0.18,
       });
     }
 
