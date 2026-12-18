@@ -461,7 +461,12 @@ export class DriveInput {
   /** Short dual-motor haptic rumble on the controller (impacts, kerbs, drift, hydroplane) */
   /** the player's rumble strength (Settings), 0..1.5 */
   rumbleScale = 1;
+  private braking = false;
+  stopFeedback(): void {
+    try { void this.pad?.vibrationActuator?.reset?.().catch(() => {}); } catch { /* disconnected */ }
+  }
   rumble(strong: number, weak: number, ms: number): void {
+    if (this.braking || this.settingsOpen()) return;
     strong *= this.rumbleScale; weak *= this.rumbleScale;
     if (strong < 0.01 && weak < 0.01) return;
     const a = this.pad?.vibrationActuator as (GamepadHapticActuator & { playEffect?: (t: string, p: object) => Promise<unknown> }) | undefined;
@@ -519,7 +524,7 @@ export class DriveInput {
       // Standard RT/LT triggers + DirectInput axis[4]/axis[5] fallback, calibrated with deadzone & progressive modulation
       let rawT = bt(7);
       let rawB = bt(6);
-      if (pad.mapping !== 'standard' && pad.axes.length >= 6) {
+      if (pad.mapping !== 'standard' && !/xbox|xinput/i.test(pad.id) && pad.axes.length >= 6) {
         if (rawT < 0.02 && pad.axes[5] !== undefined) rawT = Math.max(0, (pad.axes[5] + 1) * 0.5);
         if (rawB < 0.02 && pad.axes[4] !== undefined) rawB = Math.max(0, (pad.axes[4] + 1) * 0.5);
       }
@@ -757,6 +762,8 @@ export class DriveInput {
     }
 
     ax.throttle = t;
+    if (b > 0 && !this.braking) this.stopFeedback();
+    this.braking = b > 0;
     ax.brake = b;
     ax.steer = s;
     ax.handbrake = hand;

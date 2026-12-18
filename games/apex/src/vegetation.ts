@@ -798,9 +798,12 @@ export class Vegetation {
     }
     this.sinceRebuild += dt;
     const leanMode = this.quality < 0.35;
-    const moveThresh = leanMode ? 11.0 : 4.5;
+    // 12-17 perf: the low tier (0.38) takes the lean CPU pacing too (budget, burst, rebuild cadence, move threshold), not the lean species cut:
+    // at race speed on an iGPU the full pacing generated 2-3 cells a frame and rebuilt every 0.22 s (20-40 ms spikes in the sim segment)
+    const leanCpu = this.quality < 0.4;
+    const moveThresh = leanCpu ? 11.0 : 4.5;
     const moved = Math.hypot(cam.x - this.lastCam.x, cam.z - this.lastCam.y);
-    const turned = (this.fwdX * this.lastFwdX + this.fwdZ * this.lastFwdZ) < (leanMode ? 0.84 : 0.94);   // ~33 / 20 deg: the cap follows the view cone (cellPriority)
+    const turned = (this.fwdX * this.lastFwdX + this.fwdZ * this.lastFwdZ) < (leanCpu ? 0.84 : 0.94);   // ~33 / 20 deg: the cap follows the view cone (cellPriority)
     if (moved < moveThresh && !turned && !this.pending && !this.dirty) return;
     // which cells should exist, and make the nearest in-frustum missing ones inside a responsive time budget
     const t0 = performance.now();
@@ -812,7 +815,7 @@ export class Vegetation {
       this.dirty = true;
       this.pending = true;
     }
-    const budget = bigJump ? 4.5 : (leanMode ? 1.0 : 2.4);
+    const budget = bigJump ? 4.5 : (leanCpu ? 1.0 : 2.4);
     let remaining = false;
     // Collect missing cells per species and generate ROUND-ROBIN across all tiers (grassNear/vergeWild/grassMid/farmCrops/shrubs)
     // so dense near-grass cells NEVER starve mid-horizon grass from carpeting the visible frame!
@@ -851,9 +854,10 @@ export class Vegetation {
       for (const q of queues) {
         if (q.idx >= q.need.length) continue;
         // Guarantee at least 1 nearest cell for grassNear & vergeWild on round 0 even when budget is tight
-        const burst = leanMode ? 1 : (q.sp.spacing >= 2.0 ? 3 : q.sp.spacing >= 1.1 ? 2 : 1);
+        const burst = leanCpu ? 1 : (q.sp.spacing >= 2.0 ? 3 : q.sp.spacing >= 1.1 ? 2 : 1);
         for (let b = 0; b < burst && q.idx < q.need.length; b++) {
-          const isHeroNear = round === 0 && b === 0 && (q.sp.name === 'grass' || q.sp.name === 'vergeWild');
+          // the guaranteed near cell: on lean pacing the first always, a second only if the first was quick (two forced dense cells were the spikes)
+          const isHeroNear = round === 0 && b === 0 && (q.sp.name === 'grass' || q.sp.name === 'vergeWild') && (!leanCpu || performance.now() - t0 < budget);
           if (!isHeroNear && performance.now() - t0 > budget) {
             remaining = true;
             break;
@@ -876,7 +880,7 @@ export class Vegetation {
     }
     this.pending = remaining;
     this.stats.genMs = performance.now() - t0;
-    const rebuildEvery = leanMode ? 0.55 : 0.22;
+    const rebuildEvery = leanCpu ? 0.55 : 0.22;
     if (this.dirty && (bigJump || this.sinceRebuild > rebuildEvery)) { this.rebuild(cam, bigJump); this.dirty = false; this.sinceRebuild = 0; }
   }
 

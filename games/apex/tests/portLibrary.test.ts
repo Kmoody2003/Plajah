@@ -72,3 +72,29 @@ test('fuseInstances folds the yard\'s container blocks into one instanced draw p
   root.traverse((o) => { const im = o as THREE.InstancedMesh; if (!im.isInstancedMesh) return; for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); all.push(new THREE.Vector3().setFromMatrixPosition(m.premultiply(im.matrixWorld))); } });
   assert.ok(all.some((p) => p.distanceTo(sample) < 1e-3), 'a box keeps its world position');
 });
+
+test('street equipment is separate from public bridge protection', async () => {
+  (globalThis as Record<string, unknown>).location ??= { search: '?scans=0&barrierproof=0' };
+  const {buildIndustrialCircuit} = await import('../src/industrialCircuit');
+  const path = Array.from({length: 96}, (_, i) => ({x: 120*Math.cos(i*Math.PI/48), z: 120*Math.sin(i*Math.PI/48)}));
+  const c = buildIndustrialCircuit({path,ground:()=>0,ys:path.map(p=>Math.max(0,p.x/10))});
+  assert.equal(c.event.visible,false);
+  assert.ok(c.event.children.length >= 24);
+  assert.equal(c.publicRails.visible,true);
+  assert.ok(c.publicRails.children.length);
+  assert.equal(c.railMask[0],3);
+  assert.equal(c.railMask[48],0);
+});
+
+test('Ironworks sidings stop at blocked parcels and carry solid wagons', async () => {
+  const { buildIronworksDistrict } = await import('../src/ironworksDistrict');
+  const district = buildIronworksDistrict({
+    route: [[-400,-400],[400,-400],[400,400],[-400,400]], sectors: {},
+    ground: () => 5, water: () => false, blocked: (_, z) => Math.abs(z) > 95,
+    rail: {x:0,z:0,dx:0,dz:1}
+  });
+  assert.equal(district.counts.track, 36);
+  assert.ok(district.counts.rollingStock >= 6);
+  assert.equal(district.solids.length, district.counts.rollingStock);
+  assert.ok(district.solids.every(b => Math.abs(b.z) + b.hd <= 95));
+});

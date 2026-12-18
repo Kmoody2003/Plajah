@@ -6,7 +6,7 @@
 // providers on the USER's linked accounts — here Plajah resells on its own provider accounts.
 // Local generation (Windows app GPU) stays free on every tier and never touches this module.
 
-export type GenKind = 'image' | 'video' | 'voice';
+export type GenKind = 'image' | 'video' | 'voice' | 'sfx';
 
 /** standard = Glow+ (or pack credits); premium = Nova+. Tier rules live in tiers.ts. */
 export type Lane = 'standard' | 'premium';
@@ -16,7 +16,8 @@ export type EngineId =
   | 'creative-upscale' | 'crisp-upscale'
   | 'motion-lite' | 'motion' | 'motion-pro' | 'motion-multi'
   | 'cinema' | 'cinema-4k'
-  | 'voice' | 'voice-studio';
+  | 'voice' | 'voice-studio'
+  | 'sfx' | 'sfx-cinema';
 
 export type ProviderId = 'google' | 'fal' | 'runware' | 'minimax' | 'elevenlabs';
 
@@ -69,7 +70,7 @@ export interface GenRequest {
 export interface Quote {
   engine: EngineId;
   units: number;
-  unitLabel: 'image' | 'second' | 'minute';
+  unitLabel: 'image' | 'second' | 'minute' | 'clip';
   credits: number;
   /** Provider cost estimate for the first route (USD). Server-only — never sent to clients. */
   estCostUsd: number;

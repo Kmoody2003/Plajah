@@ -1,3 +1,4 @@
+import { seriesCars, seriesPhysics } from '../raceSeries';
 // The 24-car roster: who they are, what they cost, how they are unlocked, and the physics spec each one drives with.
 // The Kestrel Sovereign and Aurelia Zephyr use their hand-built specs. The rest are generated from their published numbers (power, weight, drivetrain) on top of an
 // archetype (GT, muscle, rally, truck, ...), so all of them handle differently. Until a car has its own 3D body it drives with the Sovereign's (see `body`).
@@ -74,6 +75,7 @@ export const CAR_DEFS: CarDef[] = [
   { id: 'helios', make: 'Halcyon', name: 'Helios X1', pi: 999, drivetrain: 'AWD', powertrain: 'ev', aspiration: 'Electric', engineText: 'Axial-Flux EV', hp: 1450, kg: 1410, archetype: 'ev', price: 900000, unlock: { kind: 'wins', count: 20 }, body: 'scan', summary: 'The hyper-experimental flagship from the Legend of Elohim future division.', sheetUrl: CA + 'media-generation-halcyon-helios-x1-0-22e19dd0-6992-416a-813d-0154264e4df7.webp' },
   // 58 General Street & Commercial Vehicles (3D Vehicle Asset Library — buyable, tunable, and active in live traffic)
   ...GENERAL_CAR_DEFS,
+  ...seriesCars,
 ];
 
 export const CAR_BY_ID: Record<string, CarDef> = Object.fromEntries(CAR_DEFS.map((c) => [c.id, c]));
@@ -101,6 +103,7 @@ export interface RaceSignature {
 }
 const SEQ6_CLOSE = [2.92, 2.12, 1.68, 1.39, 1.18, 1.02];
 export const RACE_SIGNATURES: Record<string, RaceSignature> = {
+  ...seriesPhysics,
   apex_tcr: { character: 'Touring-car racer: close-ratio sequential, nose-heavy and pointy, brakes late and carries speed through the apex.',
     tyre: 'semiSlick', fw: 0.63, ratios: SEQ6_CLOSE, steer: 0.47, lsd: 0.35, grip: 1.04, aero: 1.25, redline: 7200,
     ride: { hz: 2.55, zeta: 0.55, roll: 1.5, front: 0.64 }, tune: { camber: -2.8, rideMm: -12, brakeBias: 64, diffLock: 40, spring: 1.1, damper: 1.1 } },

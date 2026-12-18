@@ -122,11 +122,21 @@ export class Replay {
   private overrideType: ReplayShotType | null = null;
   private overrideReason = '';
 
+  /** the rig's raw target last frame (and the car under it): a target that jumps within a shot is cut to, not eased to */
+  private prevRigWant = new THREE.Vector3();
+  private prevRigCar = new THREE.Vector3();
+  private prevRigFov = 40;
+  private haveRig = false;
+  private sinceCut = 0;
+  /** the battle shot's rival, held for the whole shot (switching to whoever was nearest swung the two-shot and its lens mid-shot) */
+  private battleSlot = -1;
+
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private fov = 40;
   private slow = 1;
   private t = 0;
+  private baseNear = 1;
   private baseFov = 55;
   private world: DirectorWorld;
   private uiLast = { fill: '', style: '', tower: '', cam: '', reason: '' };
@@ -156,7 +166,7 @@ export class Replay {
       foliageBlocks: this.d.foliageBlocks,
     };
     const env = this.d.env;
-    this.envTrack = new ReplayEnvTrack(1, new Set(env?.discrete ?? []), new Map(env?.wrap ?? []));
+    this.envTrack = new ReplayEnvTrack(0.25, new Set(env?.discrete ?? []), new Map(env?.wrap ?? []));
 
     const root = document.createElement('div');
     root.style.cssText = 'position:fixed;inset:0;display:none;pointer-events:none;font-family:Outfit,Inter,sans-serif;color:#fff;z-index:30';
@@ -296,6 +306,9 @@ export class Replay {
     this.occludedTimer = 0;
     this.overrideType = null;
     this.overrideReason = '';
+    this.haveRig = false;
+    this.battleSlot = -1;
+    this.baseNear = this.d.camera.near;
     this.baseFov = this.d.camera.fov;
 
     const c = this.d.car();
@@ -354,6 +367,7 @@ export class Replay {
     this.el.root.style.display = 'none';
     this.el.top.style.height = '0';
     this.el.bot.style.height = '0';
+    this.d.camera.near = this.baseNear;
     this.d.camera.fov = this.baseFov;
     this.d.camera.updateProjectionMatrix();
   }
@@ -393,7 +407,7 @@ export class Replay {
     shot: DirectedShot,
     u: number,
     s: ReplaySample,
-    opps: ReplayOppSample[],
+    opps: ReplayOppPose[],
     anchorStart: THREE.Vector3,
     anchorEnd: THREE.Vector3,
     hasAnchor: boolean,
@@ -457,11 +471,17 @@ export class Replay {
       }
       case 'battle': {
         // Two-shot framing both player AND nearest rival!
-        let bestOpp: ReplayOppSample | null = null;
+        let bestOpp: ReplayOppPose | null = null;
         let bestD = 32;
-        for (const op of opps) {
-          const d = Math.hypot(op.x - s.x, op.z - s.z);
-          if (d < bestD) { bestD = d; bestOpp = op; }
+        const held = this.battleSlot >= 0 ? opps.find((op) => op.slot === this.battleSlot) : undefined;
+        const heldD = held ? Math.hypot(held.x - s.x, held.z - s.z) : Infinity;
+        if (held && heldD < 48) { bestOpp = held; bestD = heldD; }
+        else {
+          for (const op of opps) {
+            const d = Math.hypot(op.x - s.x, op.z - s.z);
+            if (d < bestD) { bestD = d; bestOpp = op; }
+          }
+          this.battleSlot = bestOpp ? bestOpp.slot : -1;
         }
         if (bestOpp) {
           const midX = (s.x + bestOpp.x) * 0.5;
@@ -598,6 +618,7 @@ export class Replay {
     if (cutNow) {
       this.shotIdx = idx;
       this.manualShown = this.manualCam !== null;
+      this.battleSlot = -1;
       this.occludedTimer = 0;
       this.overrideType = null;
       this.overrideReason = '';
@@ -651,8 +672,27 @@ export class Replay {
       this.occludedTimer = Math.max(0, this.occludedTimer - playDt * 2);
     }
 
+    // A rig whose target jumps inside a shot (the battle rival lost and the two-shot falling back to the hero angle, the clear-camera
+    // solver mirroring or pulling in past a facade) is a new camera, not a camera move. Easing toward it swooped
+    // the body across the street and ramped the lens at the zoom limit for a second or more: the "zoom" after some cuts. Cut to it.
+    // (Not the heli: it rides over roofs on purpose. At most one such cut per 0.6 s, so a solver flickering at a colonnade can't strobe.)
+    this.sinceCut += playDt;
+    if (!this.cameraCut && this.haveRig && activeType !== 'heli' && this.sinceCut > 0.6) {
+      const adv = playDt * this.rate * this.slow;                       // replay seconds this frame: continuous rigs move with them
+      const cx = rig.isStatic ? 0 : s.x - this.prevRigCar.x;
+      const cy = rig.isStatic ? 0 : s.y - this.prevRigCar.y;
+      const cz = rig.isStatic ? 0 : s.z - this.prevRigCar.z;
+      const jump = Math.hypot(rig.want.x - this.prevRigWant.x - cx, rig.want.y - this.prevRigWant.y - cy, rig.want.z - this.prevRigWant.z - cz);
+      if (jump > 2.5 + 40 * adv || Math.abs(rig.fov - this.prevRigFov) > 6 + 60 * adv) this.cameraCut = true;
+    }
+    if (this.cameraCut) this.sinceCut = 0;
+    this.prevRigWant.copy(rig.want);
+    this.prevRigCar.set(s.x, s.y, s.z);
+    this.prevRigFov = rig.fov;
+    this.haveRig = true;
+
     const styleMeta = DIRECTOR_STYLES[this.style];
-    if (cutNow) {
+    if (this.cameraCut) {
       // Snap cleanly on broadcast cuts — never swoop across the city!
       this.camPos.copy(rig.want);
       this.camLook.copy(rig.look);
@@ -661,7 +701,10 @@ export class Replay {
       if (rig.follow === 0) this.camPos.copy(rig.want);
       else this.camPos.lerp(rig.want, 1 - Math.exp(-playDt * rig.follow));
       this.camLook.lerp(rig.look, 1 - Math.exp(-playDt * styleMeta.panLag));
-      this.fov += (rig.fov - this.fov) * (1 - Math.exp(-playDt * 6.5));
+      // Limit zoom velocity between cuts, especially when a subject passes a fixed lens.
+      const lensStep = (rig.fov-this.fov)*(1-Math.exp(-playDt*4));
+      const limit = Math.min(0.65,playDt*9);
+      this.fov += Math.max(-limit,Math.min(limit,lensStep));
     }
 
     const cam = this.d.camera;
@@ -675,7 +718,9 @@ export class Replay {
       cam.position.y += Math.sin(this.t * 4.3) * amp;
     }
     cam.lookAt(this.camLook);
-    if (Math.abs(cam.fov - this.fov) > 0.001) {
+    const near = cam.position.distanceTo(this.camLook) < 5 ? 0.075 : 0.35;
+    if (cam.near !== near || this.cameraCut || Math.abs(cam.fov - this.fov) > 0.001) {
+      cam.near = near;
       cam.fov = this.fov;
       cam.updateProjectionMatrix();
     }

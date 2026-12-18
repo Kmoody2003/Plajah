@@ -459,6 +459,11 @@ export class OutputRouter {
     return open.size;
   }
 
+  /** True once at least one external output window has checked in over BroadcastChannel. */
+  hasRemotePeer(): boolean {
+    return this.peerSeen;
+  }
+
   dispose(): void {
     try {
       this.channel?.postMessage({

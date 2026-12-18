@@ -10,9 +10,9 @@
 // (purple→magenta gradient primary, orange = live wire, cyan = preview, gold =
 // scripture), with per-group colour rails.
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  ChevronLeft, MonitorPlay, Plus, Pencil, BookOpen, Video, Tv, Radio,
+  ChevronLeft, MonitorPlay, Plus, Pencil, BookOpen, Video, Tv, Radio, Circle, Lock,
   RefreshCw, Settings, Check, Wifi, AlertCircle, Sliders, Copy, Trash2,
   Eye, Play, Layers, Ban, Power, VolumeX, EyeOff, Wand2, ChevronDown, Upload,
   Grid, RotateCcw, Repeat, Shuffle, FolderOpen, SkipForward, Film, X,
@@ -84,7 +84,7 @@ import { setLyricsProgram } from '../../services/ambo/lyricsProgram';
 import { lyricsFor } from '../../services/ambo/lyricFeed';
 import { startTypoTextDriver, publishScriptureToTypo, setTypoTextDemand } from '../../services/ambo/typoTextDriver';
 import { getVizParams, getVizApplyTarget, lastChangedVizMode, subscribeVizParams, numericVizParams } from '../../services/ambo/visualizerParams';
-import { TYPO_PREFIX } from '../../services/ambo/layerSources';
+import { TYPO_PREFIX, prewarmStageVisualizers } from '../../services/ambo/layerSources';
 import { ASPECT_PRESETS, aspectLabel, busAspect, busRenderSize, monitorSize, normalizeBus, setBusAspect } from '../../services/ambo/busFormat';
 import {
   registerProgramBusCanvas, notifyProgramBusFrame, subscribeProgramBusFollower,
@@ -98,6 +98,12 @@ import { setAutoScriptureSink } from '../../services/ambo/autoScripture';
 import AmboMixer from './AmboMixer';
 import { amboAudio } from '../../services/ambo/amboAudioEngine';
 import { stampScripture } from '../../services/ambo/scriptureLook';
+import { stageMultiCorder } from '../../services/ambo/stageMultiCorder';
+import StageMultiCorderModal from './StageMultiCorderModal';
+import { formatTimecode } from '../../services/transcriptGraphics/mediaTranscriber';
+import { stageProductionLock } from '../../services/ambo/stageProductionLock';
+import { StageProductionLockControl, StageProductionLockBanner } from './StageProductionLockControl';
+import { useNetworkOutputs } from '../../services/ambo/networkOutputsRuntime';
 
 import { bus as audioBus, type BusTrack } from '../../services/ambo/audioBus';
 import { setProgramVideoAudible } from '../../services/ambo/audioPriority';
@@ -812,6 +818,10 @@ useEffect(() => {
   const [isMasterProgramOn, setIsMasterProgramOn] = useState<boolean>(true);
   const [isNewShowModalOpen, setIsNewShowModalOpen] = useState<boolean>(false);
   const [isLedWallModalOpen, setIsLedWallModalOpen] = useState<boolean>(false);
+  const [isMultiCorderOpen, setIsMultiCorderOpen] = useState<boolean>(false);
+  const mcSnap = useSyncExternalStore(stageMultiCorder.subscribe, stageMultiCorder.getSnapshot);
+  const lockSnap = useSyncExternalStore(stageProductionLock.subscribe, stageProductionLock.getSnapshot);
+  const netOutputsMgr = useNetworkOutputs();
   const [showPairing, setShowPairing] = useState(false);
 
   // Reusable custom media assets in this project
@@ -1292,6 +1302,8 @@ useEffect(() => {
   }
 
   const [isProgramWindowOpen, setIsProgramWindowOpen] = useState(false);
+  const [openWindowCount, setOpenWindowCount] = useState(0);
+  const [remoteOutputPeer, setRemoteOutputPeer] = useState(false);
   const [isDisplayPickerOpen, setIsDisplayPickerOpen] = useState(false);
 
   useEffect(() => {
@@ -1409,6 +1421,25 @@ useEffect(() => {
   // physical Output Window mirrors this exact canvas/stream so there is never a
   // duplicate generator, shader, or media instance running out of sync.
   const masterBusRendererRef = useRef<LayerRenderer | null>(null);
+  const effectiveLiveStackRef = useRef<LiveStack>(effectiveLiveStack);
+  effectiveLiveStackRef.current = effectiveLiveStack;
+  const stageLiveVideoInputs = useMemo(() => {
+    const out: Array<{ id: string; label: string }> = [];
+    const seen = new Set<string>();
+    for (const s of nativeSources) {
+      if (!s?.id || seen.has(s.id)) continue;
+      seen.add(s.id);
+      out.push({ id: s.id, label: s.label || s.id });
+    }
+    for (const slot of Object.keys(effectiveLiveStack) as Array<keyof LiveStack>) {
+      const content = effectiveLiveStack[slot]?.content as any;
+      if (content?.kind === 'LIVE' && content.sourceId && !seen.has(content.sourceId)) {
+        seen.add(content.sourceId);
+        out.push({ id: content.sourceId, label: content.label || content.sourceId });
+      }
+    }
+    return out;
+  }, [nativeSources, effectiveLiveStack]);
   const masterBusTakeSeqRef = useRef<number | null>(programTake?.seq ?? null);
   const pgmOutConfig = useMemo(() => outputs.find(o => o.kind === 'PROGRAM') || outputs[0], [outputs]);
   // Full HD on its short edge: this canvas IS the projector picture. Capping it at
@@ -1434,11 +1465,8 @@ useEffect(() => {
     r.start();
     masterBusRendererRef.current = r;
     const unregBus = registerProgramBusCanvas(c);
-
-    try {
-      const stream = getProgramBusStream();
-      if (stream) publishAmboLiveOutput('ambo:audience', stream, 'Stage Audience Output');
-    } catch { /* best-effort capture */ }
+    // Program stream ('ambo:audience') is registered lazily inside registerProgramBusCanvas
+    // so Stage never burns a 60fps 1080p captureStream copy hook until Switcher/MultiCorder/NDI asks for it.
 
     const unregRtc = installProgramBusRtcHost(
       () => getProgramBusStream(),
@@ -1508,15 +1536,65 @@ useEffect(() => {
     };
   }, []);
 
-  // Track physical window open state
+  // Track physical window open state + sync Stage Production Lock automatically whenever output is active
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (routerRef.current) {
-        setIsProgramWindowOpen(routerRef.current.openCount() > 0);
+    stageProductionLock.markStageMounted(true);
+    return () => stageProductionLock.markStageMounted(false);
+  }, []);
+
+  // Idle visualizer prewarmer: pre-loads WebGL2 modules + compiles upcoming show visualizers in
+  // the background via KHR_parallel_shader_compile so clicking any visualizer is instant!
+  useEffect(() => {
+    const modes: string[] = [];
+    for (const sl of activeShow?.slides || []) {
+      for (const ly of sl.layers || []) {
+        const c = ly?.content as any;
+        if (c?.kind === 'GENERATOR' && typeof c.mode === 'string') modes.push(c.mode);
       }
-    }, 1500);
+    }
+    const run = () => { void prewarmStageVisualizers(modes); };
+    const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => number) | undefined;
+    const cancelRic = (window as any).cancelIdleCallback as ((id: number) => void) | undefined;
+    if (ric) {
+      const id = ric(run, { timeout: 1500 });
+      return () => { cancelRic?.(id); };
+    }
+    const t = setTimeout(run, 350);
+    return () => clearTimeout(t);
+  }, [activeShow?.id]);
+
+  useEffect(() => {
+    const syncWindows = () => {
+      if (!routerRef.current) return;
+      const cnt = routerRef.current.openCount();
+      setOpenWindowCount(cnt);
+      setIsProgramWindowOpen(cnt > 0);
+      setRemoteOutputPeer(routerRef.current.hasRemotePeer());
+    };
+    syncWindows();
+    const timer = setInterval(syncWindows, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const activeNetOutputCount = useMemo(() => {
+    try {
+      return netOutputsMgr.getViews().filter(v =>
+        v.config.enabled && (v.state === 'live' || v.state === 'starting' || v.state === 'waiting' || v.state === 'retrying' || v.state === 'restarting'),
+      ).length;
+    } catch {
+      return 0;
+    }
+  }, [netOutputsMgr, netOutputsMgr.getVersion()]);
+
+  useEffect(() => {
+    stageProductionLock.updateActiveOutputs({
+      openWindowCount: Math.max(openWindowCount, isProgramWindowOpen ? 1 : 0),
+      networkOutputCount: activeNetOutputCount,
+      multiCorderActive: mcSnap.active,
+      cleanFeedActive: cleanFeedOpen || stageOpen,
+      remotePeerActive: remoteOutputPeer,
+    });
+  }, [openWindowCount, isProgramWindowOpen, activeNetOutputCount, mcSnap.active, cleanFeedOpen, stageOpen, remoteOutputPeer]);
 
   const handleToggleProgramWindow = (forceScreenIndex?: number) => {
     if (!routerRef.current) return;
@@ -3648,8 +3726,23 @@ useEffect(() => {
       {/* ── ROW 1: App Bar — identity, menus, project info ── */}
       <header className="flex items-center gap-3 px-4 py-1.5 border-b border-white/[0.04]" style={{ paddingRight: 'calc(max(1rem, 140px))' }}>
         {onBack && (
-          <button onClick={onBack} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white/70 hover:text-white hover:bg-white/5 transition-colors">
-            <ChevronLeft size={16} /> Exit
+          <button
+            onClick={() => {
+              if (lockSnap.locked) {
+                stageProductionLock.notifyBlockedNavigation('Exit Stage');
+                return;
+              }
+              onBack();
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+              lockSnap.locked
+                ? 'text-amber-300/65 bg-amber-500/10 border border-amber-400/25 cursor-not-allowed'
+                : 'text-white/70 hover:text-white hover:bg-white/5'
+            }`}
+            title={lockSnap.locked ? 'Production Lock is active — hold LOCKED to unlock before exiting Stage' : 'Exit Stage'}
+          >
+            {lockSnap.locked ? <Lock size={13} className="text-amber-300" /> : <ChevronLeft size={16} />}
+            <span>Exit</span>
           </button>
         )}
         <div className="flex items-center gap-2.5">
@@ -4036,6 +4129,34 @@ useEffect(() => {
               </div>
           </AmboDropdownPortal>
         </div>
+
+        {/* ── RECORD MODE & MULTICORDER BUTTON ── */}
+        <button
+          onClick={() => {
+            setIsMultiCorderOpen(true);
+            setIsOutputMenuOpen(false);
+            setIsFileMenuOpen(false);
+            setIsDisplayPickerOpen(false);
+            setShowPairing(false);
+          }}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border ${
+            mcSnap.active
+              ? 'bg-red-600/90 text-white border-red-400 shadow-[0_0_16px_rgba(239,68,68,0.45)]'
+              : 'text-white/85 hover:text-white hover:bg-white/10 border-white/10 bg-white/5'
+          }`}
+          title="Stage Record Mode & MultiCorder — Secondary Record Bus, Per-Output Mixes, Clean Feeds, Switcher ISO, Auto Timecoded Transcription & Fabula Workflow"
+        >
+          <Circle size={11} className={mcSnap.active ? 'fill-white text-white animate-pulse' : 'fill-red-500 text-red-500'} />
+          <span>{mcSnap.active ? `REC ${formatTimecode(mcSnap.durationSec)}` : 'Record'}</span>
+          {mcSnap.active && (
+            <span className="px-1.5 py-0.2 rounded bg-black/30 font-mono text-[9.5px]">
+              {mcSnap.tracks.filter(t => t.active).length}×
+            </span>
+          )}
+        </button>
+
+        {/* ── PRODUCTION LOCK (Auto-locks when output is active; Hold to unlock) ── */}
+        <StageProductionLockControl />
 
         {/* Project Switcher & Workspace Details */}
         <div className="pl-2 ml-1 border-l flex items-center gap-2.5" style={{ borderColor: line }}>
@@ -5583,6 +5704,19 @@ useEffect(() => {
           activeBusId={activeBusClearingTarget}
         />
       )}
+
+      {/* Stage Record Mode & MultiCorder Console */}
+      <StageMultiCorderModal
+        open={isMultiCorderOpen}
+        onClose={() => setIsMultiCorderOpen(false)}
+        project={currentProject}
+        outputs={outputs}
+        getLiveStack={() => withScriptureLook(effectiveLiveStackRef.current)}
+        liveVideoInputs={stageLiveVideoInputs}
+      />
+
+      {/* Stage Production Lock Blocked-Navigation Alert Banner */}
+      <StageProductionLockBanner />
     </div>
   );
 };

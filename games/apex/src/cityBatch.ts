@@ -7,6 +7,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+/** `cityHeight` = metres above the building base + seed * CITY_SEED_STEP, seed an integer in [0, CITY_SEED_LEVELS).
+ *  Heights must stay inside +-CITY_SEED_STEP / 2. Mirrored in tsl/apexMaterialsTsl.ts (cityLevel). */
+export const CITY_SEED_STEP = 2048, CITY_SEED_LEVELS = 32;
+
 export interface CityPart { geometry: THREE.BufferGeometry; material: THREE.Material; transforms: THREE.Matrix4[]; castShadow: boolean; maxDist?: number }
 
 interface Batch { mesh: THREE.BatchedMesh; ids: Int32Array; spheres: Float32Array; vis: Uint8Array; maxDist: number }
@@ -265,6 +269,14 @@ export class CityCellBatches {
         }
         const clone = ng.clone();
         clone.applyMatrix4(it.matrix);
+        // Preserve height above this building's base after batching into world space.
+        // A per-building seed rides in the same float as whole CITY_SEED_STEP multiples (constant per triangle, so it
+        // survives interpolation exactly); the facade shader splits it back out. No extra vertex attribute.
+        const pos = clone.getAttribute('position'), height = new Float32Array(vc);
+        const me = it.matrix.elements;
+        const sd = Math.floor((Math.abs(Math.sin(me[12] * 12.9898 + me[14] * 78.233) * 43758.5453) % 1) * CITY_SEED_LEVELS);
+        for (let v = 0; v < vc; v++) height[v] = pos.getY(v) - me[13] + sd * CITY_SEED_STEP;
+        clone.setAttribute('cityHeight', new THREE.BufferAttribute(height, 1));
         geos.push(clone);
         vSum += vc;
       }

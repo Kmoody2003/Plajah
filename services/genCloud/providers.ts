@@ -37,6 +37,16 @@ const FAL_IMAGE_SIZE: Record<NonNullable<GenRequest['aspect']>, string> = {
 };
 
 export function falBody(model: string, req: GenRequest, audio = false): Record<string, unknown> {
+  if (model.includes('sound-effects')) {
+    const body: Record<string, unknown> = { text: req.prompt || req.text || '' };
+    if (req.seconds) body.duration_seconds = req.seconds;
+    return body;
+  }
+  if (model.includes('mmaudio')) {
+    const body: Record<string, unknown> = { prompt: req.prompt || req.text || '' };
+    if (req.seconds) body.duration = req.seconds;
+    return body;
+  }
   if (model.startsWith('elevenlabs/')) {
     const body: Record<string, unknown> = { text: req.text ?? req.prompt ?? '' };
     // fal takes ElevenLabs voice names ("Rachel"), not raw voice ids; unknown values fall back to fal's default.
@@ -259,6 +269,18 @@ export function elevenlabsAdapter(key: string | undefined, f: Fetch = fetch): Pr
     id: 'elevenlabs',
     configured: () => !!key,
     async submit(route: ProviderRoute, req: GenRequest): Promise<ProviderSubmit> {
+      if (route.model === 'sound-generation') {
+        const body: Record<string, unknown> = {
+          text: (req.prompt || req.text || '').trim(),
+          prompt_influence: 0.35,
+        };
+        if (req.seconds) body.duration_seconds = req.seconds;
+        const res = await f('https://api.elevenlabs.io/v1/sound-generation?output_format=mp3_44100_128', {
+          method: 'POST', headers: { 'xi-api-key': String(key), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        return { providerJobId: `sync:${route.model}`, outputs: [{ bytes: await bytesOf(res, 'elevenlabs-sfx'), mime: 'audio/mpeg', seconds: req.seconds }] };
+      }
       const voice = req.voiceId || DEFAULT_VOICE_ID;
       if (!/^[A-Za-z0-9]{8,64}$/.test(voice)) throw new Error('elevenlabs: no valid voice id');
       const res = await f(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {

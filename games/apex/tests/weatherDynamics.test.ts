@@ -33,19 +33,40 @@ test('aquaplaning needs standing water and speed; unloaded tyres lose contact ea
   assert.ok(waterContact(40, 1, 6).grip < waterContact(40, 1, 0).grip);
 });
 
-test('lens drops are sparse, leave the central view clear, drain, and reset outside driving', () => {
-  let seed = 98; const random = (): number => (seed = seed * 16807 % 2147483647) / 2147483647;
-  const lens = new LensRain(random);
-  let peak = 0, seen = 0;
-  for (let i = 0; i < 60 * 180; i++) {
-    lens.update(1 / 60, 1, 50, true, 16 / 9);
-    const drops = lens.uniforms.uLensDrops.value.filter((v) => v.w > 0);
-    peak = Math.max(peak, drops.length); if (drops.length) seen++;
-    assert.ok(drops.every((v) => v.x < 0.35 || v.x > 0.65 || v.y < 0.25 || v.y > 0.75));
+import { createCanvas } from '@napi-rs/canvas';
+
+test('rain leaves most of the chase view clear and a replay seek clears water and pending splash', () => {
+  const old = Object.getOwnPropertyDescriptor(globalThis,'document');
+  Object.defineProperty(globalThis,'document',{ configurable:true, value:{createElement:()=>createCanvas(1,1)} });
+  try {
+    let seed = 98;
+    const lens = new LensRain(() => (seed = seed * 16807 % 2147483647) / 2147483647);
+    const input = {dt:1/30,rain:1,speed:50,crossWind:0,headWind:0,gust:0,exposed:true,mode:'lens' as const,aspect:16/9};
+    const c = lens.texture.image as HTMLCanvasElement;
+    const ctx = c.getContext('2d')!;
+    let peak = 0;
+    for (let i=0;i<300;i++) {
+      lens.update(input);
+      if(i%15) continue;
+      const pixels = ctx.getImageData(0,0,c.width,c.height).data;
+      let wet = 0, centre = 0;
+      for(let j=3;j<pixels.length;j+=4) if(pixels[j]) {
+        const k = (j-3)/4;
+        wet++;
+        if(Math.abs(k%c.width/c.width-0.5)<0.15 && Math.abs(Math.floor(k/c.width)/c.height-0.5)<0.25) centre++;
+      }
+      peak = Math.max(peak,wet);
+      assert.ok(centre < c.width*c.height*0.15*0.08);
+    }
+    assert.ok(peak>0 && peak<c.width*c.height*0.08);
+    lens.splash(1);
+    lens.clear();
+    assert.equal(lens.uniforms.uLensWaterOn.value,0);
+    lens.update({...input,rain:0});
+    assert.equal(lens.amount,0);
+    lens.texture.dispose();
+  } finally {
+    if (old) Object.defineProperty(globalThis,'document',old);
+    else Reflect.deleteProperty(globalThis,'document');
   }
-  assert.ok(peak <= 6 && peak > 0 && seen > 0);
-  for (let i = 0; i < 60 * 15; i++) lens.update(1 / 60, 0, 0, true, 16 / 9);
-  assert.ok(lens.uniforms.uLensDrops.value.every((v) => v.w === 0));
-  lens.update(0.1, 1, 50, false, 16 / 9);
-  assert.ok(lens.uniforms.uLensDrops.value.every((v) => v.w === 0));
 });

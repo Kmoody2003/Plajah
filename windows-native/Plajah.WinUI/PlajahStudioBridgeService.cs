@@ -449,6 +449,7 @@ public sealed class PlajahStudioBridgeService
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
+        core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
 
         if (!string.IsNullOrEmpty(VirtualHostFolder))
         {

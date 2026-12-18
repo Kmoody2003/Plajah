@@ -61,6 +61,8 @@
     "test:direct-wire": "tsx --test tests/choraDirectWire.test.ts",
     "test:eval-direct": "tsx --test tests/evalChoraDirect.test.ts",
     "test:headless-render": "tsx --test tests/choraHeadlessRender.test.ts",
+    "test:sfx": "tsx --test tests/sfxStudio.test.ts",
+    "typecheck:sfx": "tsc -p tsconfig.sfx.json --noEmit",
     "eval:direct": "tsx scripts/evalChoraDirect.ts",
     "test:music-lab": "tsx --test tests/musicEnginePolicy.test.ts && node scripts/testMelosGeneration.mjs",
     "test:lyra": "npx tsx --test tests/lyraInstrument.test.ts && cargo test --release --manifest-path rust/plajah-audio/Cargo.toml lyra",

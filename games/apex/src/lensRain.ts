@@ -126,7 +126,7 @@ export class LensRain {
   mist(rate: number): void { this.pendingMist = Math.max(this.pendingMist, rate); }
 
   /** wipe everything (a cut, a new race, the view changed between lens and windscreen) */
-  clear(): void { this.drops.length = 0; this.films.length = 0; this.amount = 0; this.paint(); }
+  clear(): void { this.pendingSplash = this.pendingMist = 0; this.drops.length = 0; this.films.length = 0; this.amount = this.uniforms.uLensWaterOn.value = 0; this.paint(); }
 
   private add(x: number, y: number, r: number, life = 1e9, vx = 0, vy = 0): void {
     if (this.drops.length >= this.maxDrops) {

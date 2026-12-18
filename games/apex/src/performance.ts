@@ -23,6 +23,10 @@ export function frameStats(samples: readonly number[]): { fps: number; median: n
 
 /** Async GPU samples, no gl.finish/readback stalls. All data stays on this device. */
 export class FrameProfiler {
+  onSample?: (sample: Record<string, string | number | null>) => void;
+  private sampleFrames: number[] = [];
+  private sampleCpu: number[] = [];
+  private lastVisible = false;
   context: Record<string, unknown> = {};
   scene?: THREE.Scene;
   readonly adapter: { renderer: string; vendor: string; family: GpuFamily; timer: boolean; compression: string[]; backend: 'webgpu' | 'webgl2' };
@@ -101,8 +105,10 @@ export class FrameProfiler {
     const elapsed = this.last ? now - this.last : 0; this.last = now;
     if (document.visibilityState === 'visible' && elapsed > 0) {
       this.frames.push(elapsed); if (this.frames.length > 180) this.frames.shift();
+      if (this.onSample && this.lastVisible) this.sampleFrames.push(elapsed);
       if (this.captureUntil) this.capture.push(elapsed);
     }
+    this.lastVisible = !document.hidden;
     this.started = performance.now();
     try { this.renderer.info?.reset?.(); } catch { /* ok */ }
     const gl = this.gl, timer = this.timer;
@@ -130,17 +136,28 @@ export class FrameProfiler {
     const now = performance.now();
     if (this.gl && this.query && this.timer) { this.gl.endQuery(this.timer.TIME_ELAPSED_EXT); this.pending.push(this.query); this.query = null; }
     this.cpu.push(now - this.started); if (this.cpu.length > 180) this.cpu.shift();
+    if (this.onSample && !document.hidden) this.sampleCpu.push(now - this.started);
     if (now < this.nextReport) return;
     this.nextReport = now + 1000;
     const frame = frameStats(this.frames), cpu = frameStats(this.cpu), gpu = frameStats(this.gpu), info = this.renderer.info;
     const calls = this.isWebGpu ? (info?.render?.drawCalls ?? 0) : (info?.render?.calls ?? 0);
     const triangles = info?.render?.triangles ?? 0;
+    if (this.onSample) {
+      const stats = frameStats(this.sampleFrames);
+      if (stats.fps && !document.hidden) this.onSample({
+        fps: +stats.fps.toFixed(1), p95Ms: +stats.p95.toFixed(2),
+        cpuMs: +frameStats(this.sampleCpu).median.toFixed(2),
+        gpuMs: this.gpu.length ? +gpu.median.toFixed(2) : null,
+        calls, triangles, adapter: this.adapter.family, backend: this.adapter.backend
+      });
+      this.sampleCpu.length = this.sampleFrames.length = 0;
+    }
     const programs = info?.programs?.length ?? 0;
     const textures = info?.memory?.textures ?? 0;
     const report = { backend: this.adapter.backend, adapter: this.adapter.family, renderer: this.adapter.renderer, requestedGpu: this.gl?.getContextAttributes?.()?.powerPreference ?? 'high-performance', width: this.renderer.domElement.width, height: this.renderer.domElement.height, context: this.context, targetMs: 1000 / 60, fps: +frame.fps.toFixed(1), frameMedianMs: +frame.median.toFixed(2), frameP95Ms: +frame.p95.toFixed(2), cpuSubmitMedianMs: +cpu.median.toFixed(2), gpuMedianMs: this.gpu.length ? +gpu.median.toFixed(2) : null, calls, triangles, programs, textures };
     let topGroups = '';
     let topSubs = '';
-    if (this.scene) {
+    if (this.scene && this.output.closest('details')?.open) {
       const tally: Array<{ name: string; draws: number; tris: number }> = [];
       const subs: Array<{ label: string; tris: number; inst: number }> = [];
       for (const root of this.scene.children) {
@@ -206,4 +223,19 @@ export function governorFrameMs(total: number, count: number, peak: number): num
   if (count < 2) return count ? total : 0;
   const rest = total - peak;
   return (rest + Math.min(peak, 2 * rest / (count - 1))) / count;
+}
+
+// Separate presentation quality from the cost of extra passes. A forced High
+// tier still keeps its lighting, paint and building assets on integrated GPUs.
+export function racingBudget(silicon: string, adapter: string, mode: string | null) {
+  const discrete = /geforce|quadro|nvidia|arc[ (]+[ab]\d{3}|radeon.*rx\s*\d/i.test(adapter);
+  const integrated = !discrete && (silicon === 'desktop-igpu' || silicon === 'windows-arm-adreno' ||
+    /intel|iris|xe-lpg|adreno|snapdragon/i.test(adapter));
+  const lean = mode === '1' || (mode !== '0' && integrated);
+  return { integrated, lean, minScale: lean ? 0.55 : 0.65, startScale: lean ? 0.78 : 1 };
+}
+
+export function frameWindow(ms: number): number {
+  // React in roughly 0.4 s at 60 Hz, with at least eight samples under severe load.
+  return Math.max(8, Math.min(24, Math.round(400 / Math.max(1, ms))));
 }

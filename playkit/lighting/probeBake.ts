@@ -29,6 +29,8 @@ export interface ProbeBakeInput {
   layers?: number[];
   /** Rays per probe (spherical Fibonacci). */
   rays?: number;
+  /** Traverse only cells crossed by a ray on large urban bakes. */
+  traverseCells?: boolean;
   tod?: string;
   /** Cooperative yield (the browser main thread); called every ~25 ms. */
   yieldFn?: () => Promise<void>;
@@ -148,6 +150,7 @@ export async function bakeProbes(o: ProbeBakeInput): Promise<ProbeBake> {
         if (cx >= 0 && cz >= 0 && cx < bnx && cz < bnz) buckets[cz * bnx + cx].push(bi);
   });
   const near = (x: number, z: number, rad: number): number[] => {
+    if (o.traverseCells) return buckets[Math.floor((z - bz0) / CELL) * bnx + Math.floor((x - bx0) / CELL)] ?? [];
     const set = new Set<number>();
     for (let cz = Math.floor((z - rad - bz0) / CELL); cz <= Math.floor((z + rad - bz0) / CELL); cz++)
       for (let cx = Math.floor((x - rad - bx0) / CELL); cx <= Math.floor((x + rad - bx0) / CELL); cx++)
@@ -157,7 +160,25 @@ export async function bakeProbes(o: ProbeBakeInput): Promise<ProbeBake> {
 
   const cast = (cand: number[], ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, tMax: number, g: number): (Hit & { ground?: boolean }) | null => {
     let best: (Hit & { ground?: boolean }) | null = null;
-    for (const bi of cand) { const h = rayBox(ox, oy, oz, dx, dy, dz, o.boxes[bi], best ? best.t : tMax); if (h && (!best || h.t < best.t)) { h.box = bi; best = h; } }
+    if (o.traverseCells) {
+      // Amanatides-Woo traversal in XZ. A box may span several cells. Stop only
+      // when the closest intersection lies before the next cell boundary.
+      let ix = Math.floor((ox - bx0) / CELL), iz = Math.floor((oz - bz0) / CELL);
+      const sx = Math.sign(dx), sz = Math.sign(dz);
+      let tx = dx ? (bx0 + (ix + (dx > 0 ? 1 : 0)) * CELL - ox) / dx : Infinity;
+      let tz = dz ? (bz0 + (iz + (dz > 0 ? 1 : 0)) * CELL - oz) / dz : Infinity;
+      const floorT = dy < -1e-4 ? (g - oy) / dy : Infinity;
+      const limit = floorT > 1e-3 ? Math.min(tMax, floorT) : tMax;
+      while (ix >= 0 && ix < bnx && iz >= 0 && iz < bnz) {
+        for (const bi of buckets[iz * bnx + ix]) {
+          const h = rayBox(ox, oy, oz, dx, dy, dz, o.boxes[bi], best ? best.t : limit);
+          if (h && (!best || h.t < best.t)) { h.box = bi; best = h; }
+        }
+        if (Math.min(tx, tz) >= (best ? best.t : limit)) break;
+        if (tx < tz) { ix += sx; tx += CELL / Math.abs(dx); }
+        else { iz += sz; tz += CELL / Math.abs(dz); }
+      }
+    } else for (const bi of cand) { const h = rayBox(ox, oy, oz, dx, dy, dz, o.boxes[bi], best ? best.t : tMax); if (h && (!best || h.t < best.t)) { h.box = bi; best = h; } }
     // the terrain, taken as locally flat at the probe column's ground height
     if (dy < -1e-4) { const t = (g - oy) / dy; if (t > 1e-3 && t < (best ? best.t : tMax)) best = { t, nx: 0, ny: 1, nz: 0, box: -1, ground: true }; }
     return best;

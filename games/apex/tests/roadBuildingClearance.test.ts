@@ -163,9 +163,9 @@ test('city.json filter and parking lot filter leave zero generic buildings or pa
 
 test('multi-cell pad search catches roads across 32 m cell boundaries', () => {
   const { nw, onRoadFoot } = buildRoadFootIndex();
-  const k313 = nw.roads.find((r) => r.id === 'k313');
-  assert.ok(k313 && k313.pts.length >= 2, 'highway k313 present in road network');
-  const a = k313.pts[0], b = k313.pts[1];
+  const highway = nw.roads.find((r) => r.cls === 'highway' && r.pts[0][0] === 5055 && r.pts[0][1] === -3891);
+  assert.ok(highway && highway.pts.length >= 2, 'northeast highway present in road network');
+  const a = highway.pts[0], b = highway.pts[1];
   const mx = (a[0] + b[0]) * 0.5, mz = (a[1] + b[1]) * 0.5;
   assert.equal(onRoadFoot(mx, mz, 0, true), true);
   // Query 34 m away (guaranteed to cross an RF = 32 m cell boundary) with pad = 40 m

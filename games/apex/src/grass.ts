@@ -17,6 +17,7 @@ export interface GrassOpts {
   rw: number; rh: number;                                     // region size in metres (centred on the origin)
   albedoUrl: string;
   ground: (x: number, z: number) => number;                   // world height of the terrain mesh
+  lawn?: (x: number,z: number) => boolean;
   ok: (x: number, z: number) => boolean;                      // may grass grow here (not road, not water, not near the course)
 }
 
@@ -275,7 +276,9 @@ export class GrassField {
         // Low-frequency meadow height patches (rolling natural turf variation, never uniform buzzcut or weed clumps)
         const patch = 0.5 + 0.5 * Math.sin(x * 0.08 + Math.sin(z * 0.06) * 2.0);
         const baseH = (0.24 + hash(i, j, 4) * 0.22 + patch * 0.22 + Math.max(0, green) * 0.52);
-        const h = Math.min(0.68, baseH) * outerFade;
+        const lawn = this.o.lawn?.(x,z);
+        const stripe = lawn ? Math.sin((x*0.84 + z*0.54)*1.3) : 0;
+        const h = (lawn ? 0.105 + 0.048*patch + 0.036*hash(i,j,4) : Math.min(0.68, baseH)) * outerFade;
         const w = (0.95 + hash(i, j, 5) * 0.55) * scaleMult * (0.75 + 0.25 * outerFade);
 
         q.setFromAxisAngle(up, hash(i, j, 6) * 6.28318);
@@ -285,7 +288,7 @@ export class GrassField {
         im.setMatrixAt(n, m4);
 
         // Rich natural turf chroma lifted cleanly from ground albedo
-        const tone = 0.74 + hash(i, j, 7) * 0.34;
+        const tone = lawn ? 0.77 + hash(i,j,7)*0.15 + stripe*0.055 : 0.74 + hash(i, j, 7) * 0.34;
         col.setRGB(
           Math.min(1, r0 * 1.06 + 0.045) * tone,
           Math.min(1, g0 * 1.18 + 0.075) * tone,

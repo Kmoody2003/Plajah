@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * Multi-level parking structures and surface lots (Halcyon's McNamara and East Terminal garages, the rental car centre, the economy lots).
@@ -35,6 +36,31 @@ function stallRows(x0: number, z0: number, x1: number, z1: number, y: number, le
         if (alongX) lines.push(a, y, rb - 2.7, a, y, rb + 2.7); else lines.push(rb - 2.7, y, a, rb + 2.7, y, a);
       }
     }
+  }
+}
+
+/**
+ * 12-17 perf: a garage was ~230 loose meshes (every column, parapet and deck its own draw), drawn whole wherever the airfield is within
+ * 2.4 km (the cliff raceway's grid: ~320 of the race view's ~900 draws). The structure never moves, so its meshes are baked into one
+ * mesh per material and shadow setting: same triangles, same materials, a handful of draws. Lines and anything instanced are left as they are.
+ */
+function mergeStatic(group: THREE.Group): void {
+  group.updateMatrixWorld(true);
+  const buckets = new Map<string, THREE.Mesh[]>();
+  for (const c of group.children) {
+    const m = c as THREE.Mesh;
+    if (!m.isMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material) || !m.geometry.index) continue;
+    const k = `${(m.material as THREE.Material).uuid}|${m.castShadow ? 1 : 0}${m.receiveShadow ? 1 : 0}|${Object.keys(m.geometry.attributes).sort().join(',')}`;
+    const list = buckets.get(k); if (list) list.push(m); else buckets.set(k, [m]);
+  }
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const merged = mergeGeometries(list.map((m) => m.geometry.clone().applyMatrix4(m.matrix)), false);
+    if (!merged) continue;
+    merged.computeBoundingSphere(); merged.computeBoundingBox();
+    const out = new THREE.Mesh(merged, list[0].material); out.castShadow = list[0].castShadow; out.receiveShadow = list[0].receiveShadow; out.name = 'merged-static';
+    for (const m of list) group.remove(m);
+    group.add(out);
   }
 }
 
@@ -82,6 +108,7 @@ export function buildParkingGarage(o: GarageSpec): { group: THREE.Group; stalls:
     s.rotation.y = Math.PI; s.castShadow = false;
     add(new THREE.BoxGeometry(0.4, 4, 0.4), CONCRETE, cx - 11, top + 2.1, o.z0 + 0.4); add(new THREE.BoxGeometry(0.4, 4, 0.4), CONCRETE, cx + 11, top + 2.1, o.z0 + 0.4);
   }
+  mergeStatic(group);
   const lm = lineMesh(lines); lm.name = 'garage-lines'; group.add(lm);
   return { group, stalls };
 }
@@ -96,6 +123,7 @@ export function buildSurfaceLot(o: { name: string; x0: number; z0: number; x1: n
   group.add(lineMesh(lines));
   const pole = new THREE.CylinderGeometry(0.15, 0.2, 10, 6), poleMat = new THREE.MeshStandardMaterial({ color: 0x777b80, metalness: 0.6, roughness: 0.4 });
   for (let x = o.x0 + 20; x < o.x1; x += 45) for (let z = o.z0 + 20; z < o.z1; z += 45) { const p = new THREE.Mesh(pole, poleMat); p.position.set(x, o.y + 5, z); group.add(p); }
+  mergeStatic(group);
   void LINE;
   return { group, stalls };
 }

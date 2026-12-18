@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planPitRoad, pitFootprint } from '../src/pitRoad';
+import { planPitRoad, pitFootprint, pitSection } from '../src/pitRoad';
 
 /** a stadium oval: two 600 m straights joined by half circles of radius r, driven anticlockwise from the middle of the bottom straight */
 function oval(len = 600, r = 120): { x: number; z: number }[] {
@@ -47,4 +47,15 @@ test('never laid over another piece of track; no straight, no pit road', () => {
   const tight: { x: number; z: number }[] = [];
   for (let a = 0; a < Math.PI * 2; a += 0.05) tight.push({ x: Math.cos(a) * 90, z: Math.sin(a) * 90 });
   assert.equal(planPitRoad({ ...flat, route: tight }), null);
+});
+
+test('pit merges open at both ends and preserve the garage divider', () => {
+  const plan = planPitRoad({...flat, route: oval()})!;
+  for (const i of [plan.e0 + 5, plan.g0, plan.e1 - 5]) {
+    const p = plan.pts[i];
+    const section = pitSection(plan,p.x+p.hz*plan.side*7,p.z-p.hx*plan.side*7)!;
+    assert.equal(section.merge, i!==plan.g0);
+    assert.ok(section.outer > 7);
+    assert.equal(pitSection(plan,p.x-p.hz*plan.side*7,p.z+p.hx*plan.side*7),undefined);
+  }
 });

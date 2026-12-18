@@ -31,6 +31,14 @@ export function units(engine: Engine, req: GenRequest): { units: number; unitLab
     if (!res || !engine.resolutions?.includes(res)) throw new QuoteError('bad_resolution', `resolutions: ${engine.resolutions?.join(', ')}`);
     return { units: sec, unitLabel: 'second', resolution: res };
   }
+  if (engine.kind === 'sfx') {
+    const n = req.count ?? 1;
+    if (!Number.isInteger(n) || n < 1 || n > MAX_IMAGES) throw new QuoteError('bad_count', `1–${MAX_IMAGES} sound clips per request`);
+    if (req.seconds !== undefined && engine.durations?.length && !engine.durations.includes(req.seconds)) {
+      throw new QuoteError('bad_duration', `durations: ${engine.durations.join(', ')} s`);
+    }
+    return { units: n, unitLabel: 'clip' };
+  }
   const text = (req.text ?? '').trim();
   if (!text) throw new QuoteError('no_text', 'nothing to speak');
   const minutes = Math.max(0.25, Math.ceil((text.length / CHARS_PER_MINUTE) * 4) / 4);

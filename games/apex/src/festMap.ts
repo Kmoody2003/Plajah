@@ -58,14 +58,16 @@ export function createFestMap(o: FestMapOpts): { open(): void; close(): void; to
         if (ring) { r += 14; gg += 18; b += 22; }
       } else {
         // land: deep green, lighter with height, lit from the north-west
-        const shade = Math.max(-1, Math.min(1, (-hx - hz) / (MPP * 1.6)));
+        const grade = Math.hypot(hx,hz)/(2*MPP);
+        const relief = Math.min(1,Math.max(0,(grade-0.025)/0.23));
+        const shade = relief * Math.max(-1, Math.min(1, (-hx-hz)/(MPP*1.6)));
         const alt = Math.min(1, h / 500);
         r = 30 + alt * 34 + shade * 16; gg = 52 + alt * 26 + shade * 20; b = 40 + alt * 22 + shade * 14;
         const t = Math.min(1, town[Math.floor(j / TC) * tw + Math.floor(i / TC)] / 6);
         r += (64 - r) * t * 0.7; gg += (66 - gg) * t * 0.7; b += (70 - b) * t * 0.7;
         // contours: 10 m, every fifth bolder
         const c0 = Math.floor(h / 10), cx = Math.floor(hs[k + (i < W - 1 ? 1 : 0)] / 10), cz = Math.floor(hs[k + (j < H - 1 ? W : 0)] / 10);
-        if (c0 !== cx || c0 !== cz) { const major = Math.max(c0, cx, cz) % 5 === 0; const add = major ? 34 : 15; r += add; gg += add + 4; b += add; }
+        if (c0 !== cx || c0 !== cz) { const major = Math.max(c0, cx, cz) % 5 === 0; const add = (major ? 28 : 12) * relief * (1-t); r += add; gg += add; b += add; }
         if (h < 4.5) { r += 10; gg += 8; b += 2; }                          // the shore
       }
       d[q] = r; d[q + 1] = gg; d[q + 2] = b; d[q + 3] = 255;

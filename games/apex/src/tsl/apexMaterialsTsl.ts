@@ -18,10 +18,10 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, cameraPosition, clamp, color, dot, float, floor, fract, fwidth, length, luminance,
+  attribute, abs, cameraPosition, clamp, color, dot, float, floor, fract, fwidth, length, luminance,
   cameraViewMatrix, max, min, mix, mx_fractal_noise_float, normalMap, normalWorld, normalWorldGeometry, normalize, positionLocal, positionView,
   positionWorld, pow, reflect, sin, smoothstep, step, texture as tslTexture,
-  uniform, uv, vec2, vec3, vertexColor,
+  uniform, uv, vec2, vec3,
 } from 'three/tsl';
 import {
   enhanceMaterialWithPlaykitGi,
@@ -35,6 +35,7 @@ export interface ApexTslSharedUniforms {
   uNight: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   uWet: any;
+  uOvercast: ApexTslSharedUniforms['uWet'];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   uPool: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -50,6 +51,7 @@ export function createApexTslSharedUniforms(): ApexTslSharedUniforms {
     uSunDir: uniform(new THREE.Vector3(-0.75, 0.48, -0.25).normalize()),
     uNight: uniform(0),
     uWet: uniform(0),
+    uOvercast: uniform(0),
     uPool: uniform(0),
     uHlPos: uniform(new THREE.Vector3(0, -200, 0)),
     uHlDir: uniform(new THREE.Vector3(0, 0, 1)),
@@ -188,6 +190,16 @@ export function sanitizeObjectForWebGPU(root: THREE.Object3D): void {
   });
 }
 
+// Mirrors CITY_SEED_STEP / CITY_SEED_LEVELS in cityBatch.ts: `cityHeight` packs metres above the building base
+// plus a whole per-building seed step, constant per triangle so interpolation keeps it exact.
+const CITY_SEED_STEP = 2048, CITY_SEED_LEVELS = 32;
+/** Height above the building base and a 0..1 per-building seed from the packed `cityHeight` attribute. */
+function cityLevel() {
+  const raw = attribute<'float'>('cityHeight', 'float');
+  const idx = floor(raw.add(CITY_SEED_STEP / 2).div(CITY_SEED_STEP));
+  return { levelY: raw.sub(idx.mul(CITY_SEED_STEP)), seed: idx.add(0.5).div(CITY_SEED_LEVELS) };
+}
+
 /** Deterministic 2D hash in TSL for per-pane window variation & lit office occupancy. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function tslHash2(p: any) {
@@ -196,7 +208,7 @@ function tslHash2(p: any) {
 
 /** Procedural architectural sky-dome + wispy cloud + canyon + golden sun glint reflection in TSL. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function archSkyReflectionTsl(reflDir: any, sunDir: any, nightK: any, paneRand: any): any {
+function archSkyReflectionTsl(reflDir: any, sunDir: any, nightK: any, paneRand: any, overcast: any): any {
   const ry = reflDir.y;
   const sunElev = clamp(sunDir.y.mul(1.7), 0.0, 1.0);
   const goldAmt = smoothstep(float(0.02), float(0.14), sunDir.y).mul(float(1.0).sub(smoothstep(float(0.24), float(0.46), sunDir.y)));
@@ -225,10 +237,15 @@ function archSkyReflectionTsl(reflDir: any, sunDir: any, nightK: any, paneRand: 
   const nightZenith = vec3(0.055, 0.09, 0.19);
   const nightCityBounce = vec3(0.085, 0.068, 0.052).mul(float(1.0).sub(smoothstep(float(-0.18), float(0.14), ry)));
   const envNight = mix(nightHoriz, nightZenith, smoothstep(-0.05, 0.58, ry)).add(nightCityBounce);
-  return mix(envDay.add(sunGlint), envNight, nightK);
+  // Clouds suppress the direct sun reflection without tinting the street below the horizon.
+  const cloudSky = mix(vec3(0.43, 0.47, 0.52), vec3(0.19, 0.23, 0.28), smoothstep(0, 0.65, ry));
+  const diffuseSky = mix(envDay, cloudSky, overcast.mul(smoothstep(-0.08, 0.06, ry)));
+  const sunVisible = float(1).sub(overcast).mul(smoothstep(-0.04, 0.08, sunDir.y));
+  return mix(diffuseSky.add(sunGlint.mul(sunVisible)), envNight, nightK);
 }
 
 export interface ApexFacadeTslOptions {
+  cityHeight?: boolean;
   map: THREE.Texture;
   normalMap?: THREE.Texture | null;
   ormMap?: THREE.Texture | null;
@@ -241,6 +258,8 @@ export interface ApexFacadeTslOptions {
   leanGi?: boolean;
   shared: ApexTslSharedUniforms;
   gi?: PlaykitGiUniforms;
+  /** Bronze / steel / copper / corrugated sets: smooth metallic response when no _orm is present. */
+  metalTrim?: boolean;
   /** hero tex (north-star.md section 7): sample in world metres, one texture repeat per `worldTileM` along each wall (and x/z on roofs),
    *  so every building shows the material at its real-world scale whatever its UVs. Skips the height relief. */
   worldTileM?: number;
@@ -253,6 +272,8 @@ export interface ApexFacadeTslOptions {
  */
 export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.MeshStandardNodeMaterial {
   const isHero = !!opts.isHero;
+  const city = opts.cityHeight ? cityLevel() : null;
+  const levelY = city ? city.levelY : positionWorld.y;
   const mat = new THREE.MeshStandardNodeMaterial({
     roughness: 0.78,
     metalness: 0.04,
@@ -270,7 +291,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const nA = abs(nG), isRoof = step(max(nA.x, nA.z), nA.y);
     const nH = normalize(vec3(nG.x, float(0.0), nG.z).add(vec3(1e-5, 0.0, 0.0)));
     const tH = vec3(nH.z, float(0.0), nH.x.negate());
-    baseUv = mix(vec2(dot(positionWorld, tH), positionWorld.y), vec2(positionWorld.x, positionWorld.z.negate()), isRoof).div(tile);
+    baseUv = mix(vec2(dot(positionWorld, tH), levelY), vec2(positionWorld.x, positionWorld.z.negate()), isRoof).div(tile);
     worldT = mix(tH, vec3(1.0, 0.0, 0.0), isRoof);
     worldB = mix(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), isRoof);
   }
@@ -303,7 +324,7 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let nrmNode: any = null;
   if (opts.normalMap) {
-    const ns = opts.ormMap ? (isHero ? 1.55 : 1.75) : (isHero ? 2.1 : 2.4);
+    const ns = opts.ormMap ? (isHero ? 0.86 : 1.1) : (isHero ? 1.0 : 1.25);
     nrmNode = tslTexture(opts.normalMap, sampleUv);
     if (worldT) {
       // the mesh's UV derivatives no longer match the sampling, so the tangent frame is the world one built above
@@ -326,24 +347,53 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let col: any = rawTex.mul(tintCol);
 
-  // Per-building block tonal breakup + grounded street-canyon vertical AO (0..18 m)
-  const bId = floor(positionWorld.xz.div(24.0));
-  const bVar = tslHash2(bId);
-  const bWarm = tslHash2(bId.add(vec2(19.3, 7.1)));
-  const warmTint = mix(vec3(0.94, 0.97, 1.03), vec3(1.05, 0.99, 0.92), bWarm);
-  const canyonAO = mix(float(0.56), float(1.04), smoothstep(float(0.0), float(18.0), positionWorld.y));
+  // Continuous weathering across cell boundaries. Use the two sine evaluations
+  // previously spent on random grid tints, with no extra texture samples.
+  const sweep = sin(dot(positionWorld.xz, vec2(0.061, 0.037)));
+  const streak = sin(dot(positionWorld.xz, vec2(1.37, 1.91)).add(sweep.mul(3.0))).mul(0.5).add(0.5);
+  const wall = float(1).sub(smoothstep(0.35, 0.6, abs(normalWorldGeometry.y)));
+  const splash = float(1).sub(smoothstep(0.08, 1.65, levelY)).mul(wall);
+  const stain = splash.mul(streak.mul(0.13).add(0.075));
+  const canyonAO = mix(float(0.78), float(1.0), smoothstep(0, 18, levelY));
   const lum = luminance(col);
-  const mortarAO = smoothstep(float(0.06), float(0.48), lum);
-  col = col.mul(float(0.89).add(bVar.mul(0.18))).mul(warmTint).mul(float(0.68).add(mortarAO.mul(0.38))).mul(canyonAO);
+  const mortarAO = smoothstep(0.06, 0.48, lum);
+  col = col.mul(vec3(1, 1, 1).add(vec3(0.045, 0.018, -0.015).mul(sweep)))
+    .mul(float(0.88).add(mortarAO.mul(0.14))).mul(canyonAO).mul(float(1).sub(stain));
+  if (opts.heightMap && !opts.worldTileM) col = col.mul(mix(float(0.9), float(1.04), heightRel));
 
-  // Subtle height-relief micro-crevice shading + wet darkening
-  if (opts.heightMap) {
-    col = col.mul(mix(float(0.84), float(1.06), heightRel));
-  }
-  col = col.mul(float(1.0).sub(opts.shared.uWet.mul(0.24)));
-
-  // Calibrated v4 ORM sampling (R=cavity AO, G=Toksvig roughness, B=physical metalness)
+  // Per-building identity: city batches carry a constant seed per building (cityBatch.ts), so tint and age
+  // never seam across one facade. Elsewhere fall back to the continuous sweep.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const bSeed: any = city ? city.seed : sweep.mul(0.5).add(0.5);
+  const bAge = fract(bSeed.mul(7.31));
+  col = col.mul(mix(vec3(0.95, 0.965, 0.99), vec3(1.035, 1.0, 0.955), bSeed))
+    .mul(float(0.93).add(fract(bSeed.mul(3.17)).mul(0.12)));
+  // Contact shadow where the wall meets the pavement, and soffits / undersides of ledges that only see the street.
+  const contactAO = float(1).sub(float(1).sub(smoothstep(-0.1, 0.9, levelY)).mul(wall).mul(0.2));
+  const soffitAO = mix(float(1), float(0.72), smoothstep(0.25, 0.9, normalWorldGeometry.y.negate()));
+  col = col.mul(contactAO).mul(soffitAO);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let grime: any = float(0);
+  if (!opts.leanGi) {
+    // Dirt runs hanging under each storey ledge in random columns, plus broad rain staining on older buildings.
+    // The columns fade to their mean once a column is under ~2 px wide, so far facades never shimmer.
+    const tA = normalize(vec3(normalWorldGeometry.z, float(0), normalWorldGeometry.x.negate()).add(vec3(1e-5, 0, 0)));
+    const alongM = dot(positionWorld.xz, tA.xz);
+    const colU = alongM.div(0.62).add(bSeed.mul(17.0));
+    const colF = fract(colU);
+    const colR = tslHash2(vec2(floor(colU), bSeed.mul(31.0)));
+    const storeyT = fract(levelY.div(3.6).add(colR.mul(0.3)));
+    const drip = pow(storeyT, float(3)).mul(step(0.55, colR)).mul(smoothstep(0.0, 0.5, min(colF, float(1).sub(colF))));
+    const dripAA = mix(float(0.056), drip, float(1).sub(smoothstep(0.35, 1.0, fwidth(colU))));
+    const rainBand = smoothstep(0.62, 1.0, sin(alongM.mul(0.83).add(sin(levelY.mul(0.11).add(bSeed.mul(6.2))).mul(1.7)).add(bSeed.mul(40.0))).mul(0.5).add(0.5));
+    grime = wall.mul(dripAA.mul(float(0.55).add(bAge.mul(0.9))).add(rainBand.mul(bAge).mul(0.5)))
+      .mul(smoothstep(1.2, 4.0, levelY)).clamp(0, 1);
+    col = col.mul(float(1).sub(grime.mul(0.22))).mul(mix(vec3(1, 1, 1), vec3(0.97, 0.95, 0.92), grime));
+  }
+  // Rain sheets on roofs and pools near curbs. Vertical walls drain faster.
+  const wetSurface = opts.shared.uWet.mul(mix(float(1), float(0.44).add(streak.mul(0.13)), wall)
+    .add(splash.mul(0.34))).clamp(0, 1);
+  col = col.mul(float(1).sub(wetSurface.mul(0.22)));
   let rough: any = float(0.80);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let metal: any = float(0.04);
@@ -357,21 +407,49 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     metal = clamp(orm.b, 0.0, 1.0);
     col = col.mul(mix(float(0.58), float(1.05), v4Ao));
   } else {
-    // Realistic matte-satin masonry roughness variation when 2K _orm is omitted on iGPUs (crisp daylight depth, zero plastic glare!)
-    rough = mix(float(0.89), float(0.58), smoothstep(float(0.18), float(0.76), lum));
-    metal = mix(float(0.03), float(0.10), smoothstep(float(0.62), float(0.92), lum));
+    // Without _orm: brick, stone and render stay properly rough (bright stone was reading as satin plastic);
+    // metal cladding / trim sets are smooth and metallic.
+    rough = opts.metalTrim
+      ? mix(float(0.46), float(0.30), smoothstep(float(0.18), float(0.76), lum))
+      : mix(float(0.93), float(0.80), smoothstep(float(0.18), float(0.76), lum));
+    metal = opts.metalTrim ? float(0.72) : float(0.0);
+  }
+  rough = rough.add(grime.mul(0.08));
+
+  // Windows painted into ordinary facade sheets (high tier): smooth dielectric glass with a Fresnel sky/canyon
+  // reflection instead of flat blue paint. Detected from the _orm (smooth, non-metal) or from cool glass-blue albedo;
+  // both come from mip-filtered texels, so the mask itself never shimmers.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let paintedGlass: any = float(0);
+  if (!isHero && !opts.leanGi) {
+    const rawL = luminance(rawTex);
+    const blueGlass = smoothstep(1.1, 1.4, rawTex.b.div(max(rawTex.r, float(0.04)))).mul(float(1).sub(smoothstep(0.32, 0.6, rawL)));
+    paintedGlass = wall.mul(opts.ormMap
+      ? max(float(1).sub(smoothstep(0.12, 0.26, rough)).mul(float(1).sub(smoothstep(0.3, 0.5, metal))), blueGlass.mul(0.8))
+      : blueGlass);
+    const gNp = normalize(vec3(normalWorldGeometry.x, float(0), normalWorldGeometry.z).add(vec3(1e-5, 0, 0)));
+    const rdP = normalize(positionWorld.sub(cameraPosition));
+    const fresP = float(0.04).add(pow(float(1).sub(clamp(dot(gNp, rdP.negate()), 0.0, 1.0)), float(5)).mul(0.96));
+    const skyP = archSkyReflectionTsl(reflect(rdP, gNp), opts.shared.uSunDir, opts.shared.uNight, vec2(bSeed, bAge), opts.shared.uOvercast);
+    // the paint stands in for what is seen through the pane: darker and cooler behind the glass
+    const behind = col.mul(vec3(0.42, 0.46, 0.52));
+    // low in the street canyon a pane mirrors the buildings opposite, not open sky
+    const canyonRefl = mix(float(0.32), float(0.5), smoothstep(3.0, 40.0, levelY));
+    col = mix(col, mix(behind, skyP.mul(canyonRefl), clamp(fresP.mul(1.6).add(0.22), 0.0, 0.92)), paintedGlass.mul(0.9));
+    rough = mix(rough, float(0.06), paintedGlass);
+    metal = mix(metal, float(0.0), paintedGlass);
   }
 
   // Warm street-level sodium/amber bounce on lower walls (0..14 m) at night + real 3D car headlight sweep on building walls!
-  const isWallMask = float(1.0).sub(smoothstep(float(0.35), float(0.6), abs(normalWorld.y)));
-  const streetUplight = float(1.0).sub(smoothstep(float(1.5), float(14.5), positionWorld.y)).mul(opts.shared.uNight).mul(isWallMask);
+  const isWallMask = wall;
+  const streetUplight = float(1.0).sub(smoothstep(float(1.5), float(14.5), levelY)).mul(opts.shared.uNight).mul(isWallMask);
   const nightStreetBounce = col.mul(vec3(0.24, 0.15, 0.075)).mul(streetUplight).add(apexHeadlightSpotTsl(opts.shared, col).mul(0.60));
 
   // Hero architectural glass separation: smooth reflective windows + natural warm evening office glow
   if (isHero) {
     const gN = normalize(vec3(normalWorld.x, float(0.0), normalWorld.z).add(vec3(1e-5, 0.0, 0.0)));
     const gT = normalize(vec3(gN.z.negate(), float(0.0), gN.x).add(vec3(1e-5, 0.0, 0.0)));
-    const bayUv = vec2(dot(positionWorld.xz, gT.xz).div(2.4), positionWorld.y.div(3.7));
+    const bayUv = vec2(dot(positionWorld.xz, gT.xz).div(2.4), levelY.div(3.7));
     const bayId = floor(bayUv);
     const bayF = fract(bayUv);
     const inPane = smoothstep(float(0.08), float(0.16), bayF.x)
@@ -380,11 +458,11 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
       .mul(smoothstep(float(0.10), float(0.20), float(1.0).sub(bayF.y)));
     const rawLum = luminance(rawTex);
     // When _orm is absent, require genuinely dark COOL/NEUTRAL glass tint + structured window pane framing so dark brick, granite & fine masonry noise NEVER sparkle or glow at night!
-    const coolDarkGlass = smoothstep(float(0.16), float(0.05), rawLum)
+    const coolDarkGlass = float(1).sub(smoothstep(0.05, 0.16, rawLum))
       .mul(smoothstep(float(0.92), float(1.06), rawTex.b.div(max(rawTex.r, float(0.04)))))
       .mul(inPane);
     const neuralGlass = opts.ormMap
-      ? smoothstep(float(0.24), float(0.10), rough).mul(float(1.0).sub(smoothstep(float(0.28), float(0.50), metal)))
+      ? float(1).sub(smoothstep(0.10, 0.24, rough)).mul(float(1.0).sub(smoothstep(float(0.28), float(0.50), metal)))
       : coolDarkGlass;
     heroGlass = clamp(isWallMask.mul(neuralGlass), 0.0, 1.0);
 
@@ -392,9 +470,9 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
     const pRand = vec2(tslHash2(bayId.add(vec2(4.3, 1.1))), tslHash2(bayId.add(vec2(11.7, 3.9))));
     const ndv = clamp(dot(gN, rdW.negate()), 0.0, 1.0);
     const fres = float(0.24).add(pow(float(1.0).sub(ndv), float(2.5)).mul(0.76));
-    const skyRefl = archSkyReflectionTsl(reflect(rdW, gN), opts.shared.uSunDir, opts.shared.uNight, pRand);
+    const skyRefl = archSkyReflectionTsl(reflect(rdW, gN), opts.shared.uSunDir, opts.shared.uNight, pRand, opts.shared.uOvercast);
     // Natural clustered floor occupancy + 3D interior parallax depth + ceiling fixture falloff + Venetian blind variation (never flat 2D boxes!)
-    const floorSuiteH = tslHash2(vec2(bId.x.add(bId.y.mul(3.1)), bayId.y.add(11.0)));
+    const floorSuiteH = tslHash2(vec2(floor(bayId.x.div(8)), bayId.y.add(11.0)));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const suiteBias: any = smoothstep(float(0.32), float(0.78), floorSuiteH).mul(0.28);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -433,30 +511,29 @@ export function createApexFacadeTslMaterial(opts: ApexFacadeTslOptions): THREE.M
   }
 
   // Apply CUDA-baked vertex AO (`COLOR_0`) when present on v4 glTF models
-  if (opts.vertexColors) {
-    col = col.mul(vertexColor().rgb);
-  }
-
-  rough = mix(rough, rough.mul(0.45), opts.shared.uWet);
+  // NodeMaterial applies vertex colors once, including baked occlusion.
+  rough = rough.mul(float(1).sub(wetSurface.mul(0.48).mul(float(1).sub(heroGlass))));
   mat.colorNode = col;
   mat.roughnessNode = clamp(rough, 0.03, 0.98);
   mat.metalnessNode = metal;
 
-  mat.userData.tslKey = `facade:${isHero ? 'H' : 'G'}:${opts.map.userData?.srcKey ?? opts.map.uuid}:${opts.ormMap ? 1 : 0}:${opts.heightMap ? 1 : 0}:${opts.vertexColors ? 1 : 0}:${opts.tintHex ?? 'none'}:${opts.leanGi ? 'L' : 'H'}`;
+  mat.userData.tslKey = `facade:${isHero ? 'H' : 'G'}:${opts.map.userData?.srcKey ?? opts.map.uuid}:${opts.ormMap ? 1 : 0}:${opts.heightMap ? 1 : 0}:${opts.vertexColors ? 1 : 0}:${opts.tintHex ?? 'none'}:${opts.leanGi ? 'L' : 'H'}:${opts.metalTrim ? 'M' : 'S'}:${opts.cityHeight ? 'C' : 'W'}`;
   if (opts.gi) {
     enhanceMaterialWithPlaykitGi(mat, opts.gi, {
       detailStrength: opts.leanGi ? 0 : 0.12,
       detailTiling: 6.0,
       fadeStartM: 8.0,
       fadeEndM: 48.0,
-      giBounceStrength: opts.leanGi ? 0.14 : 0.11,
+      giBounceStrength: 0.16, directionalBounce: true,
     });
   }
   return mat;
 }
 
 export interface ApexGlassTslOptions {
-  tint?: 'blue' | 'cerulean' | 'bronze';
+  cityHeight?: boolean;
+  towerFacade?: boolean;
+  tint?: 'blue' | 'cerulean' | 'bronze' | 'obsidian';
   /** Adreno/mobile TBDR lean shader path: preserves sky mirror + clouds + sun glint + mullions while cutting heavy per-pane blind/hash ALU by ~45%. */
   leanMobile?: boolean;
   shared: ApexTslSharedUniforms;
@@ -469,12 +546,14 @@ export interface ApexGlassTslOptions {
  * razor-slim mullions, spandrels, and warm/cool lit interior office bays.
  */
 export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.MeshStandardNodeMaterial {
+  const levelY = opts.towerFacade ? uv().y : opts.cityHeight ? cityLevel().levelY : positionWorld.y;
   const mat = new THREE.MeshStandardNodeMaterial({
     roughness: 0.05,
     metalness: 0.22,
     envMapIntensity: 1.35,
   });
   const tintVec =
+    opts.tint === 'obsidian' ? vec3(0.22, 0.29, 0.38) :
     opts.tint === 'bronze' ? vec3(0.84, 0.68, 0.54) :
     opts.tint === 'cerulean' ? vec3(0.58, 0.78, 0.92) :
     vec3(0.56, 0.70, 0.86);
@@ -484,17 +563,21 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
   const gN = normalize(vec3(gNorm.x, float(0.0), gNorm.z).add(vec3(1e-5, 0.0, 0.0)));
   const gT = normalize(vec3(gN.z.negate(), float(0.0), gN.x).add(vec3(1e-5, 0.0, 0.0)));
 
-  const isGround = float(1.0).sub(smoothstep(float(4.4), float(5.4), positionWorld.y));
-  const bayW = mix(float(1.85), float(3.0), isGround);
+  // Align a single storefront floor with the office stack. Blending the bay
+  // width over height sheared mullions further and further from the origin.
+  const isGround = float(1).sub(step(4.6, levelY));
+  const bayW = mix(float(1.85), float(3), isGround);
   const bayH = mix(float(3.65), float(4.6), isGround);
-  const uvC = vec2(dot(positionWorld.xz, gT.xz).div(bayW), positionWorld.y.div(bayH));
+  const along = opts.towerFacade ? uv().x : dot(positionWorld.xz, gT.xz);
+  const floorV = mix(levelY.sub(4.6).div(3.65).add(1), levelY.div(4.6), isGround);
+  const uvC = vec2(along.div(bayW), floorV);
   const f = fract(uvC);
   const paneId = floor(uvC);
-  const roomId = floor(vec2(dot(positionWorld.xz, gT.xz).div(bayW.mul(2.0)), positionWorld.y.div(bayH)));
+  const roomId = floor(vec2(uvC.x.mul(0.5), floorV));
 
   // anti-aliased grid: the bars are box-filtered over the pixel's footprint in bay units (fwidth), and once a bay is only a few pixels
   // across the grid and the per-pane/per-room randomness fade to their average, so far towers read as glass, not moire
-  const fw = max(fwidth(uvC), vec2(1e-4, 1e-4));
+  const fw = max(vec2(fwidth(along).div(bayW), fwidth(levelY).div(bayH)), vec2(1e-4, 1e-4));
   const farFw = smoothstep(float(0.22), float(0.55), max(fw.x, fw.y));
   const ex = min(f.x, float(1.0).sub(f.x));
   const mull = float(1.0).sub(smoothstep(float(0.032).sub(fw.x), float(0.032).add(fw.x), ex));
@@ -502,19 +585,19 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
     smoothstep(float(0.955).sub(fw.y), float(0.955).add(fw.y), f.y),
     float(1.0).sub(smoothstep(float(0.035).sub(fw.y), float(0.035).add(fw.y), f.y)),
   );
-  const spand = float(1.0).sub(isGround).mul(smoothstep(float(14.0), float(22.0), positionWorld.y))
+  const spand = float(1.0).sub(isGround).mul(smoothstep(float(14.0), float(22.0), levelY))
     .mul(mix(float(1.0).sub(smoothstep(float(0.11).sub(fw.y), float(0.11).add(fw.y), f.y)), float(0.11), farFw));
   const bars = mix(clamp(mull.add(trans), 0.0, 1.0), float(0.14), farFw);
   const gGlass = float(1.0).sub(spand).mul(float(1.0).sub(bars));
 
   // Per-pane tempered glass normal warpage so skyscrapers shimmer pane-by-pane
   const pRand = mix(vec2(tslHash2(paneId.add(vec2(7.1, 2.3))), tslHash2(paneId.add(vec2(19.7, 5.1)))), vec2(0.5, 0.5), farFw);
-  const warpN = normalize(gN.add(gT.mul(pRand.x.sub(0.5).mul(0.075))).add(vec3(0.0, pRand.y.sub(0.5).mul(0.055), 0.0)));
+  const warpN = normalize(gN.add(gT.mul(pRand.x.sub(0.5).mul(0.022))).add(vec3(0.0, pRand.y.sub(0.5).mul(0.016), 0.0)));
 
   const rdW = normalize(positionWorld.sub(cameraPosition));
   const ndv = clamp(dot(warpN, rdW.negate()), 0.0, 1.0);
   const fres = float(0.22).add(pow(float(1.0).sub(ndv), float(2.6)).mul(0.78));
-  const reflSky = archSkyReflectionTsl(reflect(rdW, warpN), opts.shared.uSunDir, opts.shared.uNight, pRand).mul(tintVec).mul(float(0.86).add(pRand.x.mul(0.28)));
+  const reflSky = archSkyReflectionTsl(reflect(rdW, warpN), opts.shared.uSunDir, opts.shared.uNight, pRand, opts.shared.uOvercast).mul(tintVec).mul(float(0.955).add(pRand.x.mul(0.09)));
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let roomEmis: any;
@@ -534,7 +617,7 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
   } else {
     // Photorealistic 3D parallax interior office bays: clustered floor suites, recessed ceiling troffer lighting,
     // soft lower desk/workstation silhouette, partial Venetian blinds & warm/neutral/cool color temperature
-    const bCluster = floor(positionWorld.xz.div(26.0));
+    const bCluster = floor(paneId.div(8));
     const floorRoll = tslHash2(vec2(bCluster.x.add(bCluster.y.mul(3.7)), paneId.y.add(17.0)));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const suiteBoost: any = smoothstep(float(0.30), float(0.76), floorRoll).mul(0.28);
@@ -551,29 +634,63 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
       vec3(0.72, 0.85, 1.00),
       step(float(0.80), tempRoll),
     );
-    const iUv = clamp(f.add(vec2(dot(rdW, gT), rdW.y).mul(0.34)), 0.0, 1.0);
-    const ceilTroffer = smoothstep(float(0.56), float(0.95), iUv.y).mul(0.65).add(0.35);
-    const deskSil = smoothstep(float(0.05), float(0.34), iUv.y);
-    const wallDepth = float(0.66).add(sin(iUv.x.mul(6.283).add(pRand.x.mul(6.283))).mul(0.5).add(0.5).mul(0.34));
+    // Ray-box interior mapping (high tier only): each two-pane room is a real box behind the glass, so the
+    // ceiling, floor, side walls and back wall slide with parallax as the car passes. Pure ALU, no textures.
+    const roomW = bayW.mul(2.0), roomD = mix(float(3.4), float(5.5), isGround);
+    const rf = vec2(fract(uvC.x.mul(0.5)), f.y);
+    const rdN = vec3(dot(rdW, gT).div(roomW), rdW.y.div(bayH), max(dot(rdW, gN.negate()), float(0.06)).div(roomD));
+    const sx = mix(float(-1e-4), float(1e-4), step(0.0, rdN.x)), sy = mix(float(-1e-4), float(1e-4), step(0.0, rdN.y));
+    const tx = step(0.0, rdN.x).sub(rf.x).div(rdN.x.add(sx));
+    const ty = step(0.0, rdN.y).sub(rf.y).div(rdN.y.add(sy));
+    const tz = float(1).div(rdN.z);
+    const tHit = min(tz, min(tx, ty));
+    const hit = vec3(rf.x.add(rdN.x.mul(tHit)), rf.y.add(rdN.y.mul(tHit)), rdN.z.mul(tHit));
+    const isBack = step(tz, min(tx, ty));
+    const isY = float(1).sub(isBack).mul(step(ty, tx));
+    const isCeil = isY.mul(step(0.0, rdN.y));
+    const isFloor = isY.sub(isCeil);
+    const isSide = float(1).sub(isBack).sub(isY);
+    const r1 = tslHash2(roomId.add(vec2(3.3, 8.1))), r2 = tslHash2(roomId.add(vec2(13.7, 2.9)));
+    const wallTone = mix(mix(vec3(0.30, 0.27, 0.23), vec3(0.19, 0.22, 0.26), r1), vec3(0.34, 0.31, 0.27), isGround);
+    // troffer grid on the ceiling, dark carpet floor, desks / screens against the back wall, side walls darken with depth
+    const cg = fract(vec2(hit.x.mul(2.0), hit.z.mul(2.0)));
+    const troffer = smoothstep(0.18, 0.26, cg.x).mul(float(1).sub(smoothstep(0.74, 0.82, cg.x)))
+      .mul(smoothstep(0.22, 0.30, cg.y)).mul(float(1).sub(smoothstep(0.70, 0.78, cg.y))).mul(isCeil);
+    const desk = mix(float(0.62), float(1), smoothstep(0.28, 0.33, hit.y));
+    const surf = vec3(0.33, 0.33, 0.34).mul(isCeil)
+      .add(mix(vec3(0.09, 0.08, 0.075), vec3(0.15, 0.12, 0.09), r2).mul(isFloor))
+      .add(wallTone.mul(desk).mul(isBack))
+      .add(wallTone.mul(float(0.5).add(float(1).sub(hit.z).mul(0.42))).mul(isSide));
+    const edgeAO = smoothstep(0.0, 0.12, min(hit.x, float(1).sub(hit.x))).mul(smoothstep(0.0, 0.12, min(hit.y, float(1).sub(hit.y))))
+      .mul(0.45).add(0.55);
     const blindHeight = float(0.36).add(tslHash2(roomId.add(vec2(9.4, 31.2))).mul(0.58));
     const hasBlind = step(float(0.50), tslHash2(roomId.add(vec2(13.1, 47.7)))).mul(float(1.0).sub(isGround));
-    const inBlind = step(blindHeight, f.y).mul(hasBlind);
-    const blindSlat = float(0.20).add(sin(f.y.mul(54.0)).mul(0.5).add(0.5).mul(0.18));
-    const blindMask = mix(float(1.0), blindSlat, inBlind);
-    const frameVig = smoothstep(float(0.03), float(0.17), f.x).mul(smoothstep(float(0.03), float(0.17), float(1.0).sub(f.x)))
-      .mul(smoothstep(float(0.04), float(0.18), f.y)).mul(smoothstep(float(0.04), float(0.16), float(1.0).sub(f.y)));
-    const roomLevel = float(0.28).add(tslHash2(roomId).mul(0.72));
-    const roomShade = ceilTroffer.mul(deskSil).mul(wallDepth).mul(blindMask).mul(frameVig).mul(roomLevel);
-    roomEmis = lampCol.mul(litD).mul(roomShade).mul(float(0.025).add(opts.shared.uNight.mul(0.56)));
-    roomCol = mix(unlitRoom, roomEmis.mul(0.55).add(vec3(0.05, 0.048, 0.045)), litD);
+    const inBlind = step(blindHeight, f.y).mul(hasBlind).mul(float(1).sub(farFw));
+    const blindSlat = float(0.62).add(sin(f.y.mul(54.0)).mul(0.5).add(0.5).mul(0.38)).mul(mix(float(0.20), float(0.34), r2));
+    const roomLevel = float(0.45).add(tslHash2(roomId).mul(0.55));
+    // far away the box collapses to its average so distant towers do not sparkle
+    const boxShade = mix(surf.mul(edgeAO), vec3(0.2, 0.19, 0.18), farFw);
+    const lampK = litD.mul(roomLevel).mul(float(0.06).add(opts.shared.uNight.mul(1.1)));
+    // daylight reaches every room through the glass (dimmed by the low-E tint); lamps only add on top
+    const dayIn = float(0.22).mul(float(1).sub(opts.shared.uNight.mul(0.85)));
+    const litBox = boxShade.mul(lampCol.mul(lampK).add(dayIn)).add(lampCol.mul(troffer).mul(lampK).mul(0.9));
+    const blindCol = vec3(1.0, 0.96, 0.9).mul(blindSlat).mul(lampCol.mul(lampK.mul(0.6)).add(dayIn.add(0.2)));
+    roomCol = mix(mix(unlitRoom, litBox, float(0.7).add(litD.mul(0.3))), blindCol, inBlind);
+    roomEmis = mix(boxShade.mul(lampCol).mul(lampK).mul(0.95).add(lampCol.mul(troffer).mul(lampK).mul(0.7)),
+      lampCol.mul(lampK).mul(blindSlat).mul(0.45), inBlind).mul(opts.shared.uNight.mul(0.9).add(0.1));
   }
 
-  const glassCanyonAO = mix(float(0.62), float(1.0), smoothstep(float(0.0), float(18.0), positionWorld.y));
+  const glassCanyonAO = mix(float(0.62), float(1.0), smoothstep(float(0.0), float(18.0), levelY));
   const faceSunScale = mix(float(0.56), float(1.08), smoothstep(float(-0.22), float(0.68), dot(gN, normalize(opts.shared.uSunDir))));
   const glassCol = mix(roomCol, reflSky.mul(faceSunScale), clamp(fres.mul(0.84), 0.28, 0.86)).mul(glassCanyonAO);
   const spandCol = mix(vec3(0.042, 0.056, 0.082).mul(tintVec), reflSky.mul(0.42), clamp(fres.mul(0.54), 0.14, 0.48)).mul(glassCanyonAO);
   const aluCol = vec3(0.068, 0.078, 0.096).mul(glassCanyonAO);
-  const cwFinal = mix(mix(glassCol, spandCol, spand), aluCol, bars);
+  // A recessed edge darkens near the gasket, with reflected room light on its inner lip.
+  const inset = min(ex.sub(0.032), min(f.y.sub(0.035), float(0.955).sub(f.y)));
+  const reveal = float(1).sub(smoothstep(0, 0.055, inset)).mul(float(1).sub(farFw));
+  const lip = smoothstep(-0.024, 0.0, inset).mul(reveal);
+  const cwFinal = mix(mix(glassCol.mul(float(1).sub(reveal.mul(0.24))), spandCol, spand),
+    aluCol.mul(float(1).add(lip.mul(0.48))), bars);
 
   mat.colorNode = mix(vec3(0.11, 0.125, 0.15), cwFinal, gWall);
   mat.roughnessNode = mix(float(0.65), mix(mix(float(0.04), float(0.16), spand), float(0.28), bars), gWall);
@@ -582,11 +699,11 @@ export function createApexGlassTslMaterial(opts: ApexGlassTslOptions): THREE.Mes
   const nightSkyGlint = reflSky.mul(fres.mul(mix(float(0.025), float(0.24), opts.shared.uNight)));
   mat.emissiveNode = roomEmis.mul(float(0.84).add(float(1.0).sub(fres).mul(0.26)))
     .add(nightSkyGlint)
-    .mul(gGlass).mul(gWall);
+    .mul(gGlass).mul(gWall).add(roomEmis.mul(lip).mul(gWall).mul(0.085));
 
-  mat.userData.tslKey = `glass:${opts.tint ?? 'blue'}:${opts.leanMobile ? 'M' : 'H'}`;
+  mat.userData.tslKey = `glass:${opts.towerFacade ? "tower" : "world"}:${opts.tint ?? 'blue'}:${opts.leanMobile ? 'M' : 'H'}`;
   if (opts.gi) {
-    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: 0.04 });
+    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: 0, giBounceStrength: 0.04, directionalBounce: true });
   }
   return mat;
 }
@@ -686,7 +803,7 @@ export function createApexUsRoadTslMaterial(opts: {
   mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, finalCol);
 
   if (opts.gi) {
-    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: opts.leanMobile ? 0 : 0.14, detailTiling: 8.5, giBounceStrength: 0.09 });
+    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: opts.leanMobile ? 0 : 0.14, detailTiling: 8.5, giBounceStrength: 0.09, directionalBounce: true });
   }
   return mat;
 }
@@ -765,10 +882,8 @@ export function createApexWorldTriplanarPbrMaterial(opts: {
   let col: any = baseTex.mul(tintCol);
 
   // Per-building block weathering + macro architectural panel tonal breakup (breaks up repetition on 80-120 m warehouses!)
-  const bId = floor(positionWorld.xz.div(22.0));
-  const bVar = tslHash2(bId);
-  const bWarm = tslHash2(bId.add(vec2(17.3, 9.1)));
-  const warmTint = mix(vec3(0.93, 0.96, 1.02), vec3(1.05, 0.99, 0.92), bWarm);
+  const bVar = sin(dot(positionWorld.xz, vec2(0.051, -0.033))).mul(0.5).add(0.5);
+  const warmTint = mix(vec3(0.965, 0.985, 1.015), vec3(1.025, 1, 0.965), bVar);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let grain: any;
   if (opts.leanMobile) {
@@ -782,7 +897,7 @@ export function createApexWorldTriplanarPbrMaterial(opts: {
   const lum = luminance(col);
   const mortarAO = smoothstep(float(0.06), float(0.48), lum);
   // Subtle vertical rain/drip streaks + panel-bay tonal contrast so wide industrial halls read solid, not wallpapered
-  const bayStrip = float(0.92).add(tslHash2(floor(vec2(positionWorld.x.add(positionWorld.z).div(9.5), positionWorld.y.div(12.0)))).mul(0.16));
+  const bayStrip = float(1).add(sin(dot(positionWorld.xz, vec2(1.15, 0.91)).add(grain.mul(2))).mul(0.035));
   col = col.mul(float(0.86).add(bVar.mul(0.20))).mul(warmTint).mul(float(0.84).add(grain.mul(0.26))).mul(bayStrip).mul(float(0.72).add(mortarAO.mul(0.34)));
   if (opts.canyonAo) {
     // Ground-contact foundation darkening (darkest along base plinth, brightening cleanly up the facade)
@@ -811,7 +926,7 @@ export function createApexWorldTriplanarPbrMaterial(opts: {
   mat.emissiveNode = apexHeadlightSpotTsl(opts.shared, col).mul(0.55);
   mat.userData.tslKey = `triplanar:${opts.map.uuid}:${opts.tileMeters ?? 3.6}:${opts.tintHex ?? 'none'}:${opts.roughness ?? 0.84}:${opts.metalness ?? 0.04}:${opts.albedoMix ?? 1}:${opts.canyonAo ? 1 : 0}:${opts.leanMobile ? 'M' : 'H'}`;
   if (opts.gi) {
-    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: opts.leanMobile ? 0 : 0.12, detailTiling: 5.5, giBounceStrength: 0.11 });
+    enhanceMaterialWithPlaykitGi(mat, opts.gi, { detailStrength: opts.leanMobile ? 0 : 0.12, detailTiling: 5.5, giBounceStrength: 0.11, directionalBounce: !!opts.canyonAo });
   }
   return mat;
 }

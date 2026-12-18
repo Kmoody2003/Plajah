@@ -1,3 +1,4 @@
+import { tunnelLining } from '../tunnelLining';
 // Hidden roads in the world: the tunnels (a lined tube with lamps, the rock lid over the cutting, a concrete headwall round each portal) and the
 // discovery (a road is off the map, the satnav and the signs until a driver is on it; the first drive into a tunnel is its own find). The road
 // surfaces themselves are laid by buildScenicRoads() like any designed road.
@@ -46,7 +47,7 @@ export class HiddenRoads {
         }
         for (let q = 0; q < b - a; q++) for (let k = 0; k < m - 1; k++) { const o = q * m + k, n = o + m; idx.push(o, n, o + 1, o + 1, n, n + 1); }
         const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); tg.setIndex(idx); tg.computeVertexNormals();
-        const tube = new THREE.Mesh(tg, concrete); tube.name = `tunnel:${r.id}`; tube.receiveShadow = true; this.group.add(tube);
+        const tube = new THREE.Mesh(tg, tunnelLining(tg,m,0,concrete.color.getHex())); tube.name = `tunnel:${r.id}`; tube.receiveShadow = true; this.group.add(tube);
         // the rock lid over the cutting: the natural ground across the road, never lower than the tube's crown plus a metre and a half of rock,
         // its edges tucked under the untouched hillside
         const lp: number[] = [], li: number[] = [], U = LID_U.length;

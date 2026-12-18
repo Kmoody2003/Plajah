@@ -113,6 +113,27 @@ export const ENGINES: Engine[] = [
     credits: { default: 18 },
     routes: [r('elevenlabs', 'eleven_v3', { default: 0.09 }), r('fal', 'elevenlabs/tts/eleven-v4', { default: 0.09 })],
   },
+  // ── Sound FX (credits per generated sound effect / foley clip) ──────────────────────────────
+  {
+    id: 'sfx', name: 'Sound FX', kind: 'sfx', lane: 'standard',
+    blurb: 'Prompted foley, punches, doors and ambiences',
+    credits: { default: 8 },
+    durations: [2, 4, 8, 12],
+    routes: [
+      r('elevenlabs', 'sound-generation', { default: 0.03 }),
+      r('fal', 'fal-ai/elevenlabs/sound-effects/v2', { default: 0.03 }),
+    ],
+  },
+  {
+    id: 'sfx-cinema', name: 'Cinema Sound FX', kind: 'sfx', lane: 'premium',
+    blurb: 'Long-form spatial soundscapes, crowds and cinematic foley',
+    credits: { default: 14 },
+    durations: [4, 8, 12, 22],
+    routes: [
+      r('fal', 'fal-ai/mmaudio-v2/text-to-audio', { default: 0.05 }),
+      r('elevenlabs', 'sound-generation', { default: 0.04 }),
+    ],
+  },
 ];
 
 const BY_ID = new Map(ENGINES.map(e => [e.id, e]));

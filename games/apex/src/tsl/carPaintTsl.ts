@@ -14,14 +14,15 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  abs, cameraPosition, clamp, dot, float, floor, fract, frontFacing, length, max, min, mix, mod,
+  abs, cameraPosition, clamp, dot, float, floor, fract, frontFacing, length, log2, materialColor, max, min, mix, mod,
   normalView, normalWorld, normalize, positionLocal, positionViewDirection, positionWorld, pow,
-  reflect, sign, sin, smoothstep, step, uniform, vec2, vec3,
+  reflect, sign, sin, smoothstep, step, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
 import {
   enhanceMaterialWithPlaykitGi,
   type PlaykitGiUniforms,
 } from '../../../../playkit/render/liveLighting';
+import { microdetailVisibility } from '../../../../playkit/materials/microdetail';
 import type { ScanSpec } from '../scancar';
 
 export interface ApexCarPaintUpdate {
@@ -208,7 +209,7 @@ export function createApexCarPaintTslMaterial(opts: ApexCarPaintTslOptions): Ape
     const pearlBand = smoothstep(float(-0.8), float(0.8), cp.x.mul(sign(cp.z.add(0.01))).add(cp.y.mul(0.4)));
     colNode = mix(colNode, pearlRgb, uPearlAmt.mul(pearlBand));
     const fl = h31Tsl(floor(cp.mul(1100.0)));
-    const flakeMask = fLt(uFinish, float(1.5)).mul(0.65);
+    const flakeMask = fLt(uFinish, float(1.5)).mul(0.65).mul(microdetailVisibility(cp, 1100));
     colNode = colNode.mul(float(1.0).add(uFlake.mul(fl.sub(0.5)).mul(0.42).mul(flakeMask)));
     roughNode = clamp(roughNode.add(fl.sub(0.5).mul(0.04).mul(uFlake).mul(flakeMask)), 0.12, 0.90);
 
@@ -358,8 +359,8 @@ export function createApexCarPaintTslMaterial(opts: ApexCarPaintTslOptions): Ape
   colNode = colNode.mul(mix(float(0.88), float(1.0), isFront));
 
   mat.colorNode = colNode;
-  mat.roughnessNode = clamp(roughNode.mul(0.82), 0.10, 0.96);
-  mat.metalnessNode = clamp(metalNode.mul(1.12), 0.0, 1.0);
+  mat.roughnessNode = clamp(roughNode, 0.10, 0.96);
+  mat.metalnessNode = clamp(metalNode, 0.0, 1.0);
   mat.clearcoatNode = clamp(bodyNode.mul(0.72), 0.0, 0.75);
   mat.opacityNode = keepMask;
 
@@ -402,4 +403,44 @@ export function createApexCarPaintTslMaterial(opts: ApexCarPaintTslOptions): Ape
       if (o.finish !== undefined) uFinish.value = o.finish;
     },
   };
+}
+
+/**
+ * The textured shells' base map comes from an image-to-3D generator that painted its turntable lighting into the albedo: the same paint
+ * runs from ~0.46 to ~0.88 in value across UV islands (about 4x in linear light), so neighbouring panels showed fixed dark and light
+ * blotches that never moved with the sun. Each texel is matched to the shell's nearest palette key by chromaticity and value (within
+ * ~3x of it) and its value is pulled most of the way to that key's, keeping its own hue. Black trim, lamps, decals and tyres sit outside
+ * every key's match and keep their texels. GLSL twin: scancar.ts SHELL_DELIGHT_GLSL.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function shellDelightColorNode(keys: THREE.Vector3[], strength: number): any {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const base: any = materialColor;                                  // color x map (follows a swapped map), vec4
+  const c = base.rgb;
+  const v = max(max(c.r, c.g), max(c.b, float(1e-4)));
+  const chroma = c.div(v);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let best: any = float(0);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let ratio: any = float(1);
+  for (const key of keys) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const k: any = uniform(key);                                    // the Vector3 itself: setting it later re-keys the material
+    const kV = max(max(k.x, k.y), k.z);
+    const kVs = max(kV, float(1e-4));
+    const near = float(1).sub(smoothstep(float(0.08), float(0.22), length(chroma.sub(k.div(kVs)))))
+      .mul(float(1).sub(smoothstep(float(1.6), float(2.6), abs(log2(v.div(kVs))))))
+      .mul(step(float(1e-4), kV));
+    ratio = mix(ratio, kVs.div(v), step(best, near));
+    best = max(best, near);
+  }
+  return vec4(c.mul(pow(clamp(ratio, 0.4, 3.0), best.mul(strength))), base.a);
+}
+
+/** The shell's trim / unsplit body material on WebGPU: a standard PBR material whose base map is de-lit (shellDelightColorNode). */
+export function createShellTrimTslMaterial(params: { roughness: number; envMapIntensity: number; side: THREE.Side },
+  keys: THREE.Vector3[], strength: number): THREE.MeshStandardNodeMaterial {
+  const mat = new THREE.MeshStandardNodeMaterial({ color: 0xffffff, roughness: params.roughness, metalness: 1, envMapIntensity: params.envMapIntensity, side: params.side });
+  mat.colorNode = shellDelightColorNode(keys, strength);
+  return mat;
 }

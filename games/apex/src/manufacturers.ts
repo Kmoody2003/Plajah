@@ -157,6 +157,7 @@ export const CARS: Record<CarId, CarSpec> = {
       redlineRpm: 7600,
       torqueCurve: [0.68, 0.88, 0.98, 1.0, 0.94, 0.82],
       pitchBaseHz: 46,
+      soundBank: 'sc_v8_blower',
     },
     suspension: {
       architecture: 'Double-Wishbone Pushrod (Front & Rear)',
@@ -209,6 +210,7 @@ export const CARS: Record<CarId, CarSpec> = {
       redlineRpm: 8800,
       torqueCurve: [0.54, 0.72, 0.86, 0.96, 1.0, 0.93],
       pitchBaseHz: 58,
+      soundBank: 'supercar_v10',
     },
     suspension: {
       architecture: 'Active Aero Multi-Link Coilover',

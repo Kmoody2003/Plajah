@@ -178,3 +178,15 @@ test('replay preserves engine load and discrete shifts across an uneven recordin
   assert.equal(s.gear, 2);
   assert.equal(track.sampleAt(0.1).gear, 3);
 });
+
+test('long recordings retain the green flag and opponents after compaction', () => {
+  const track = new ReplayTrack();
+  for (let i=0;i<=70000;i++) {
+    const p=poseAt(i/60);
+    track.record(p,[{...p,steer:0}]);
+  }
+  assert.equal(track.startTime,0);
+  assert.ok(Math.abs(track.sampleOpponents(400)[0].x-12000)<0.1);
+  assert.ok(track.endTime>1166);
+  assert.ok(Math.abs(track.sampleAt(400).x-12000)<0.1);
+});

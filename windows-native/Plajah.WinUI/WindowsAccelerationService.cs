@@ -8,6 +8,116 @@ namespace Plajah.WinUI;
 
 public static class WindowsAccelerationService
 {
+    private static WindowsAccelerationProfile? _cachedProfile;
+
+    /// <summary>Cached hardware probe so boot & WebView init don't spin up duplicate DXGI/D3D12 probes.</summary>
+    public static WindowsAccelerationProfile CachedProbe() => _cachedProfile ??= Probe();
+
+    /// <summary>Detects NVIDIA workstation GPUs (Quadro, RTX A-series, RTX Ada Workstation, RTX PRO, NVS, Tesla).</summary>
+    public static bool IsNvidiaWorkstationGpu(string? adapterName)
+    {
+        if (string.IsNullOrWhiteSpace(adapterName)) return false;
+        var n = adapterName.ToLowerInvariant();
+        if (!n.Contains("nvidia") && !n.Contains("quadro") && !n.Contains("nvs")) return false;
+        return n.Contains("quadro")
+            || n.Contains("rtx a")
+            || n.Contains("rtx pro")
+            || n.Contains("ada generation")
+            || n.Contains(" nvs")
+            || n.Contains("tesla")
+            || System.Text.RegularExpressions.Regex.IsMatch(n, @"\bnvidia\s+t(400|600|1000)\b");
+    }
+
+    /// <summary>Detects AMD Ryzen / Threadripper / EPYC desktop & workstation chipsets.</summary>
+    public static bool IsAmdRyzenCpu(string? processorName)
+    {
+        if (string.IsNullOrWhiteSpace(processorName)) return false;
+        var n = processorName.ToLowerInvariant();
+        return n.Contains("ryzen") || n.Contains("threadripper") || n.Contains("epyc") || n.Contains("amd ");
+    }
+
+    /// <summary>Total physical RAM in megabytes (used to size V8 heap ceiling cleanly without swapping).</summary>
+    public static long GetSystemMemoryMb()
+    {
+        try
+        {
+            var st = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            if (GlobalMemoryStatusEx(ref st)) return (long)(st.ullTotalPhys / (1024UL * 1024UL));
+        }
+        catch { }
+        return 16384;
+    }
+
+    /// <summary>
+    /// Builds WebView2 / Chromium GPU & scheduler flags tuned for the detected Windows hardware:
+    ///   · NVIDIA Quadro / RTX Workstation GPUs: avoids `--enable-zero-copy` / `--enable-native-gpu-memory-buffers`
+    ///     and DirectComposition MPO overlays which cause DWM stutter, canvas readback stalls, and 15–30 fps
+    ///     "puttering" on NVIDIA Production Branch drivers; forces clean ANGLE D3D11 + persistent shader disk cache.
+    ///   · AMD Ryzen / multi-CCD workstations: disables background renderer/timer/occlusion throttling and IPC
+    ///     flooding limits so Stage + secondary Output Windows + 60 fps visualizers stay locked to vsync.
+    ///   · Memory efficiency: sizes V8 old-space cleanly for the installed RAM without runaway heap growth.
+    /// </summary>
+    public static string BuildOptimizedWebView2Arguments(WindowsAccelerationProfile profile)
+    {
+        var isArm64 = profile.Hardware.IsArm64;
+        var gpuName = profile.Gpu?.AdapterName ?? string.Empty;
+        var isNvidia = string.Equals(profile.Gpu?.VendorName, "nvidia", StringComparison.OrdinalIgnoreCase)
+            || profile.Hardware.NvidiaDriver;
+        var isNvidiaWorkstation = IsNvidiaWorkstationGpu(gpuName);
+        var ramMb = GetSystemMemoryMb();
+        var v8HeapMb = ramMb >= 24576 ? 4096 : ramMb >= 12288 ? 3072 : 2048;
+
+        // Clean Windows feature set (no Linux-only VaapiVideoDecoder).
+        // Skip UseDirectCompositionVideoOverlays on NVIDIA Workstation GPUs where multi-monitor
+        // MPO overlay promotion triggers DWM micro-stutter on Quadro Production Branch drivers.
+        var features = new System.Collections.Generic.List<string>
+        {
+            "WebCodecs",
+            "WebGPU",
+            "CanvasOopRasterization",
+            "D3D11VideoDecoder",
+            "PlatformHEVCDecoderSupport",
+            "AudioWorkletRealtimeThread",
+            "WebMachineLearningNeuralNetwork",
+            "WebNNOnnxRuntime",
+            "WebNNDirectML",
+        };
+        if (!isNvidiaWorkstation)
+        {
+            features.Add("UseDirectCompositionVideoOverlays");
+        }
+
+        var args = new System.Collections.Generic.List<string>
+        {
+            "--force_high_performance_gpu",
+            "--use-angle=d3d11",
+            "--enable-gpu-rasterization",
+            "--enable-accelerated-video-decode",
+            "--enable-accelerated-video-encode",
+            "--enable-accelerated-2d-canvas",
+            "--gpu-rasterization-msaa-sample-count=0",
+            "--enable-gpu-shader-disk-cache",
+            "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-ipc-flooding-protection",
+            "--autoplay-policy=no-user-gesture-required",
+            "--ignore-gpu-blocklist",
+            $"--enable-features={string.Join(",", features)}",
+            "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
+            $"--js-flags=--max-old-space-size={v8HeapMb}",
+        };
+
+        // Only enable zero-copy GMB on unified-memory ARM64 (Snapdragon/Adreno), never on discrete
+        // NVIDIA/AMD desktop GPUs where it stalls D3D11 shared-texture presentation & canvas blits.
+        if (isArm64 && !isNvidia)
+        {
+            args.Add("--enable-zero-copy");
+        }
+
+        return string.Join(" ", args);
+    }
+
     public static WindowsAccelerationProfile Probe()
     {
         var system = Environment.SystemDirectory;
@@ -228,6 +338,23 @@ public static class WindowsAccelerationService
 
     [DllImport("d3d12.dll")]
     private static extern int D3D12CreateDevice(IntPtr pAdapter, uint minimumFeatureLevel, ref Guid riid, out IntPtr ppDevice);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MEMORYSTATUSEX
+    {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private unsafe struct DXGI_ADAPTER_DESC1

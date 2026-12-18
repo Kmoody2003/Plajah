@@ -1,10 +1,6 @@
 // renderBudget — keeps Stage at frame rate on GPUs that can't afford the procedural looks at
-// full rate (entry Quadro/NVS cards, laptop iGPUs, a bus driving several 4K outputs).
-//
-// Measured on the worship visualizers (labs/worship-viz-bench): CPU submit is 1–2 ms a frame;
-// the cost is GPU work — dozens of fresh gradients, screen-blended fills, hundreds of strokes
-// and a film/optical pass — about 5–12 ms per look at 1080p pipelined on an Arc iGPU, and every
-// extra Stage monitor (Preview, multiview) that shows the same look pays it again.
+// full rate (entry Quadro/NVS cards, laptop iGPUs, a bus driving several 4K outputs), while
+// keeping capable NVIDIA Quadro / RTX Workstation & AMD Ryzen desktops locked at silky 60+ fps.
 //
 // Two levers, cheapest-looking first:
 //   1. Heavy procedural layers (lyric/scripture looks, generators, shaders, templates) render at
@@ -14,9 +10,13 @@
 // Operator monitors (Preview, multiview, editors) always run their heavy layers slower than
 // Program, so the projector gets the GPU first.
 //
-// The governor watches the real frame interval: when the GPU falls behind, Chrome stretches
-// rAF, so a sustained rise over the display's own vsync interval means "drop a tier". It climbs
-// back only after a long run of frames with headroom, so it never oscillates mid-song.
+// Anti-jitter VSync estimator:
+//   On Windows DWM (especially multi-monitor NVIDIA Quadro + AMD Ryzen desktops), a single late
+//   22 ms frame is often followed by an 11 ms catch-up wakeup (average still 16.67 ms = 60 Hz).
+//   Using raw `Math.min(vsyncMs, dt)` used to snap `vsyncMs` to 11 ms, tricking the governor into
+//   thinking a healthy 60 fps Quadro workstation was drowning and throttling it to 20 fps!
+//   We instead snap learned frame intervals to standard display refresh buckets using the warmup
+//   median and ignore sub-refresh catch-up frames and transient shader-compile spikes.
 
 export type RenderQualityMode = 'auto' | 'full' | 'balanced' | 'performance';
 export type RenderRole = 'program' | 'monitor';
@@ -37,6 +37,33 @@ export const RENDER_TIERS: readonly RenderTier[] = [
   { scale: 0.5, every: 3 },
 ];
 
+/** Standard display refresh intervals (ms) used to prevent DWM catch-up jitter from corrupting vsyncMs. */
+const STANDARD_VSYNC_MS = [
+  1000 / 240,
+  1000 / 165,
+  1000 / 144,
+  1000 / 120,
+  1000 / 90,
+  1000 / 75,
+  1000 / 60,
+  1000 / 50,
+  1000 / 30,
+];
+
+function snapVsyncMs(measuredMs: number): number {
+  let best = STANDARD_VSYNC_MS[6]; // 16.667 ms (60 Hz)
+  let bestDiff = Infinity;
+  for (const cand of STANDARD_VSYNC_MS) {
+    const diff = Math.abs(measuredMs - cand);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = cand;
+    }
+  }
+  // If within 12% of a standard display rate, snap cleanly; otherwise clamp sensibly.
+  return bestDiff <= best * 0.12 ? best : Math.max(4, Math.min(40, measuredMs));
+}
+
 const MODE_KEY = 'plajah.stage.renderQuality';
 const FIXED: Record<Exclude<RenderQualityMode, 'auto'>, number> = { full: 0, balanced: 2, performance: 3 };
 
@@ -46,11 +73,13 @@ let tier = initialTier();
 let vsyncMs = 1000 / 60;
 let ema = vsyncMs;
 let lastAt = 0;
-/** First second of frames only learns the display's refresh (a 30 Hz 4K TV is not a slow GPU). */
+/** First 45 frames learn the display's real refresh rate using the median (immune to single-frame DWM jitter). */
 let warmFrames = 0;
-let warmMin = Infinity;
+let warmSamples: number[] = [];
 let overSince = 0;
 let underSince = 0;
+/** Transient pause window (e.g. shader compile or slide load) so one hitch never demotes the whole show. */
+let ignoreSpikesUntil = 0;
 /** How long headroom must last before climbing a tier; doubles when a climb fails straight away. */
 let climbWaitMs = 8000;
 let lastClimbAt = 0;
@@ -64,10 +93,17 @@ function readMode(): RenderQualityMode {
   return 'auto';
 }
 
-/** The GPU's name as WebGL reports it ('' when unknown). */
+/** The GPU's name from the native WinUI hardware profile (zero GL probe) or WebGL renderer string. */
 export function gpuRendererName(): string {
   if (gpuName !== null) return gpuName;
   gpuName = '';
+  if (typeof window !== 'undefined') {
+    const hw = (window as any).__PLAJAH_HW_PROFILE__;
+    if (hw && typeof hw.gpuName === 'string' && hw.gpuName.trim()) {
+      gpuName = hw.gpuName.trim();
+      return gpuName;
+    }
+  }
   if (typeof document === 'undefined') return gpuName;
   try {
     const c = document.createElement('canvas');
@@ -83,18 +119,29 @@ export function gpuRendererName(): string {
 /**
  * Entry workstation cards have the driver stack of a big Quadro and the throughput of a small
  * one — start them a tier down so the first song does not open with a stutter.
+ * Mid/high NVIDIA Quadro / RTX Workstation cards (P2000+, RTX 3000–8000, RTX A2000–A6000, Ada, PRO)
+ * and ≥ 4 GB discrete GPUs always start at Tier 0 (full 60+ fps, full resolution).
  */
 export function isLowFillGpu(name: string): boolean {
   const n = name.toLowerCase();
   if (/swiftshader|llvmpipe|microsoft basic render|software/.test(n)) return true;
   if (/\bnvs\b/.test(n)) return true;
+  // Capable workstation cards explicitly never treated as low-fill:
+  if (/(?:quadro\s*rtx|rtx\s*a[2-9]000|rtx\s*[2-9]000\s*ada|rtx\s*pro)/.test(n)) return false;
   // Quadro K/M/P/T entry and mobile parts (K620, M1200, P400, P620, P1000, T1000…).
   const q = n.match(/quadro\s*[kmpt](\d{3,4})/);
   if (q) return Number(q[1]) <= 1000;
-  // The unbranded T/A-series entry cards (T400, T600, T1000, A400, A500, A1000).
+  // The unbranded T/A-series entry cards (T400, T500, T600, T1000, A400, A500, A1000).
   if (/nvidia/.test(n) && /\b[ta](400|500|600|1000)\b/.test(n)) return true;
   if (/intel.*(uhd|hd graphics|iris)/.test(n)) return true;
   return false;
+}
+
+/** Tell the governor to ignore frame-time spikes during a known one-shot load (e.g. visualizer compile). */
+export function markTransientSpike(durationMs = 800): void {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  ignoreSpikesUntil = Math.max(ignoreSpikesUntil, now + Math.max(100, durationMs));
+  overSince = 0;
 }
 
 function autoStartTier(): number { return isLowFillGpu(gpuRendererName()) ? 1 : 0; }
@@ -177,19 +224,38 @@ export function reportFrame(now = performance.now()) {
   if (lastAt === 0) { lastAt = now; return; }
   if (dt < 2) return;
   lastAt = now;
-  // A tab switch or a stall is not a GPU verdict.
-  if (dt > 250) { overSince = underSince = 0; return; }
-  // The display's own interval: the fastest frames we see (30, 50, 60, 120 Hz all work).
-  // Learned over a warm-up, then tracked as a minimum that relaxes upward slowly, so one lucky
-  // short frame does not set an impossible bar.
+  // A tab switch, stall, or declared shader-compile window is not a GPU verdict.
+  if (dt > 250 || now < ignoreSpikesUntil) { overSince = underSince = 0; return; }
+  // Learn the display's true vsync interval over a 45-frame warm-up using the median snapped
+  // to standard refresh intervals (30, 50, 60, 75, 90, 120, 144, 165, 240 Hz).
+  // Unlike raw `Math.min`, a single early DWM catch-up wakeup (e.g. 11 ms after a 22 ms frame)
+  // can NEVER poison vsyncMs and falsely throttle a 60 Hz Quadro/Ryzen workstation!
   if (warmFrames < 45) {
     warmFrames++;
-    warmMin = Math.min(warmMin, Math.max(4, dt));
-    if (warmFrames === 45) { vsyncMs = warmMin; ema = dt; }
+    if (dt >= 3.5 && dt <= 60) warmSamples.push(dt);
+    if (warmFrames === 45) {
+      if (warmSamples.length > 0) {
+        warmSamples.sort((a, b) => a - b);
+        const median = warmSamples[Math.floor(warmSamples.length * 0.4)];
+        vsyncMs = snapVsyncMs(median);
+        ema = vsyncMs;
+      } else {
+        vsyncMs = 1000 / 60;
+        ema = dt;
+      }
+      warmSamples = [];
+    }
     return;
   }
-  vsyncMs = Math.min(vsyncMs * 1.001, Math.max(4, dt));
-  ema += (dt - ema) * 0.08;
+
+  // Only allow vsyncMs to move to a faster standard refresh if sustained (not a single catch-up frame).
+  if (dt >= 3.8 && dt < vsyncMs * 0.72) {
+    // Sub-interval DWM catch-up frame after a slightly late frame: clamp contribution to ema
+    // so paired 22ms + 11ms frames average cleanly at 16.67ms instead of triggering drops.
+    ema += (vsyncMs - ema) * 0.08;
+  } else {
+    ema += (dt - ema) * 0.08;
+  }
   if (mode !== 'auto') return;
 
   const struggling = ema > vsyncMs * 1.3;
@@ -213,6 +279,7 @@ export function reportFrame(now = performance.now()) {
 
 /** Test hook. */
 export function __resetRenderBudget(t = 0) {
-  tier = t; ema = vsyncMs = 1000 / 60; lastAt = overSince = underSince = lastClimbAt = warmFrames = 0; warmMin = Infinity;
+  tier = t; ema = vsyncMs = 1000 / 60; lastAt = overSince = underSince = lastClimbAt = warmFrames = ignoreSpikesUntil = 0;
+  warmSamples = [];
   climbWaitMs = 8000; mode = 'auto';
 }

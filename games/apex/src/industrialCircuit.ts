@@ -274,7 +274,7 @@ export function buildJerseyBarrierRibbon(
  * Asphalt with white edge lines and a chequered start line, concrete barriers 6.9 m from the centre line (the same distance the city circuit's physics uses),
  * and tyre walls on the outside of the tight corners.
  */
-export interface IndustrialCircuit { group: THREE.Group; road: THREE.Mesh; path: { x: number; z: number }[];
+export interface IndustrialCircuit { event: THREE.Group; publicRails: THREE.Group; railMask: Uint8Array; group: THREE.Group; road: THREE.Mesh; path: { x: number; z: number }[];
   /** the barrier across each road crossing: shown only while the circuit is raced (in free roam the crossing road runs through) */
   raceFill: THREE.Object3D | null }
 /** where a road crosses the course (graded flush with it): the point, the course's direction there and how far along it the road's width reaches */
@@ -390,9 +390,13 @@ export function carveCourseFormation(heights: Float32Array, W: number, H: number
   return { cut, filled };
 }
 
-export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[]; pierClear?: (x: number, z: number) => boolean }): IndustrialCircuit {
+export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; ground: (x: number, z: number) => number; pitOpening?: (x:number,z:number)=>boolean; roadMaterial?: THREE.Material; ys?: number[]; grade?: GradeFeature[]; crossings?: CourseCrossing[]; pierClear?: (x: number, z: number) => boolean }): IndustrialCircuit {
   const P = o.path, n = P.length;
   const group = new THREE.Group(); group.name = 'industrial-circuit';
+  const event = new THREE.Group(), publicRails = new THREE.Group();
+  event.name = 'race-equipment'; event.visible = false;
+  publicRails.name = 'permanent-bridge-rails';
+  group.add(event, publicRails);
   const LIFT = 0.42;                                              // over the yard pads (0.3 m above the ground)
   const asphalt = o.roadMaterial ?? new THREE.MeshStandardMaterial({ color: 0x2a2b2d, roughness: 0.85 });
   // the road's own height: its design profile where it has one (bridge, underpass), else the ground
@@ -416,6 +420,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
   const paint = (c: number): THREE.Material => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   group.add(strip(0.09, -5.7, 0.03, paint(0xeeeeea), 8), strip(0.09, 5.7, 0.03, paint(0xeeeeea), 8));
 
+  const railMask = new Uint8Array(n);
   // start line: a chequered band across the road at the first point
   {
     const { tx, tz } = tan(0), nx = -tz, nz = tx, p = P[0], y = yAt(0) + 0.04;
@@ -423,7 +428,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     for (let c = 0; c < cells; c++) for (let r = 0; r < rows; r++) {
       const off = -6.0 + (c + 0.5) * (12.0 / cells), along = (r - 0.5) * len * 0.5;
       const q = new THREE.Mesh(new THREE.PlaneGeometry(12.0 / cells, len * 0.5), paint((c + r) % 2 ? 0x111111 : 0xf2f2f2));
-      q.rotation.x = -Math.PI / 2; q.rotation.z = -Math.atan2(tx, tz) + Math.PI; q.position.set(p.x + nx * off + tx * along, y, p.z + nz * off + tz * along); group.add(q);
+      q.rotation.x = -Math.PI / 2; q.rotation.z = -Math.atan2(tx, tz) + Math.PI; q.position.set(p.x + nx * off + tx * along, y, p.z + nz * off + tz * along); event.add(q);
     }
   }
 
@@ -450,6 +455,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
   let raceFill: THREE.Object3D | null = null;
   // Continuous, strictly vertical F-shape concrete Jersey barrier walls on both sides (realistic weathered concrete + tire-scuff PBR, zero staggering or tilted blocks!)
   {
+    const permanent: [number,number,number][][] = [];
     const greyRuns: [number, number, number][][] = [];
     const redRuns: [number, number, number][][] = [];
     const fillRuns: [number, number, number][][] = [];
@@ -460,6 +466,10 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       for (let i = 0; i < n; i++) {
         const { tx, tz } = tan(i), nx = -tz, nz = tx;
         const x = P[i].x + nx * side * 6.9, z = P[i].z + nz * side * 6.9;
+        if (o.pitOpening?.(x,z)) {
+          if (fill.length >= 2) fillRuns.push(fill);
+          fill = []; edge.push(null); continue;
+        }
         if (inCrossing(x, z)) {
           if (!fill.length && i > 0) { const q = tan(i - 1); fill.push([P[i - 1].x - q.tz * side * 6.9, yAt(i - 1) - 0.04, P[i - 1].z + q.tx * side * 6.9]); }
           fill.push([x, yAt(i) - 0.04, z]); edge.push(null); continue;
@@ -474,6 +484,18 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         edge.push({ p: [x, yb, z], corner: outsideTight });
       }
       if (fill.length >= 2) fillRuns.push(fill);
+      // The public road retains protection along drops and bridge decks only.
+      let run: [number,number,number][] = [];
+      for (let i=0;i<n;i++) {
+        const a=edge[i], b=edge[(i+1)%n];
+        if (a && b && Math.hypot(a.p[0]-b.p[0],a.p[2]-b.p[2]) < 26 &&
+            Math.max(a.p[1]-o.ground(a.p[0],a.p[2]),b.p[1]-o.ground(b.p[0],b.p[2])) > 1.4) {
+          if (!run.length) { run=[a.p]; permanent.push(run); }
+          run.push(b.p);
+          railMask[i] |= side<0 ? 1 : 2;
+          railMask[(i+1)%n] |= side<0 ? 1 : 2;
+        } else run=[];
+      }
       // Split into contiguous valid runs (skipping inside-hairpin folds where consecutive edge points double back)
       let curGrey: [number, number, number][] = [];
       let curRed: [number, number, number][] = [];
@@ -501,11 +523,13 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
     }
     const greyWall = buildJerseyBarrierRibbon(greyRuns, concreteBarrierMaterial('grey'), 'industrial-jersey-grey');
     const redWall = buildJerseyBarrierRibbon(redRuns, concreteBarrierMaterial('red'), 'industrial-jersey-red');
-    if (greyWall) group.add(greyWall);
-    if (redWall) group.add(redWall);
+    const guard = buildJerseyBarrierRibbon(permanent, concreteBarrierMaterial('grey'), 'street-deck-guard');
+    if (guard) publicRails.add(guard);
+    if (greyWall) event.add(greyWall);
+    if (redWall) event.add(redWall);
     raceFill = fillRuns.length ? buildJerseyBarrierRibbon(fillRuns, concreteBarrierMaterial('grey'), 'industrial-jersey-race-fill') : null;
     // shown only in a race: the spatial culler sets every furniture mesh's visibility from the camera each frame, which drew it in free roam too
-    if (raceFill) { raceFill.visible = false; raceFill.traverse((q) => { q.userData.noCull = true; }); group.add(raceFill); }
+    if (raceFill) { raceFill.visible = false; raceFill.traverse((q) => { q.userData.noCull = true; }); event.add(raceFill); }
   }
 
   // tyre walls on the outside of the tight corners
@@ -525,7 +549,7 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
         tp.set(x, (o.ys ? o.ys[i] : o.ground(x, z)) + 0.2 + h * 0.34, z); im.setMatrixAt(k++, m4.compose(tp, q, sc));
       }
     }
-    im.count = k; im.castShadow = true; group.add(im);
+    im.count = k; im.castShadow = true; event.add(im);
   }
   // ---- the bridge and the underpass: structure where the road leaves the ground ----
   if (o.ys) {
@@ -596,5 +620,5 @@ export function buildIndustrialCircuit(o: { path: { x: number; z: number }[]; gr
       span.updateMatrixWorld(); group.add(span);
     }
   }
-  return { group, road, path: P, raceFill };
+  return { group, road, path: P, raceFill, event, publicRails, railMask };
 }

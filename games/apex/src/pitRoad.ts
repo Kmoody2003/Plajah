@@ -94,8 +94,8 @@ function laneFrac(i: number, e0: number, e1: number, taper: number): number {
   const u = Math.min(1, Math.max(0, (i - e0) / taper), Math.max(0, (e1 - i) / taper));
   return u * u * (3 - 2 * u);
 }
-const laneInAt = (f: number, O: Offs, half: number): number => half + (O.laneIn - half) * f;
-const laneOutAt = (f: number, O: Offs, half: number): number => half + 3.5 + (O.laneOut - half - 3.5) * f;
+const laneInAt = (f: number, O: Offs, half: number): number => half - 1.35 + (O.laneIn - half + 1.35) * f;
+const laneOutAt = (f: number, O: Offs, half: number): number => half + (O.laneOut - half) * f;
 
 /** chooses the site, or null when the circuit has no straight at its start that can take a pit lane */
 export function planPitRoad(o: PlanOpts): PitPlan | null {
@@ -205,6 +205,24 @@ export function pitFootprint(plan: PitPlan): (x: number, z: number, pad: number)
     }
     return false;
   };
+}
+
+// Use the same stations for barrier cuts and physics. Only the two merge
+// zones connect the racing surface to the lane behind the concrete divider.
+export function pitSection(plan: PitPlan, x: number, z: number) {
+  let best = Infinity, index = -1;
+  for (let i = plan.e0; i <= plan.e1; i++) {
+    const p = plan.pts[i], d = (x-p.x)**2 + (z-p.z)**2;
+    if (d < best) { best = d; index = i; }
+  }
+  const p = plan.pts[index];
+  const station = index + ((x-p.x)*p.hx + (z-p.z)*p.hz) / STEP;
+  if (station < plan.e0 || station > plan.e1) return;
+  const lateral = ((x-p.x)*p.hz - (z-p.z)*p.hx)*plan.side;
+  const O = offs(plan.trackHalf);
+  const outer = laneOutAt(laneFrac(station,plan.e0,plan.e1,plan.taper), O, plan.trackHalf);
+  if (lateral < 0 || lateral > O.back + 4) return;
+  return { lateral, outer, wall: O.wall, merge: station < plan.e0+plan.taper || station > plan.e1-plan.taper };
 }
 
 function boardTexture(teams: PitTeam[]): THREE.CanvasTexture {

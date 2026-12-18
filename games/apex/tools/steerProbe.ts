@@ -9,12 +9,14 @@ const args = process.argv.slice(2);
 const flag = (n: string, d?: string): string | undefined => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d; };
 const cars = (flag('cars', 'kestrel,continental,apex_tcr') as string).split(',');
 const analog = args.includes('--pad');
+// --steering sim mirrors the in-game Steering: Simulation option (no steering limit, no counter-steer help); --sens 1.2 the sensitivity; --stick 0.6 a part-way stick
+const rawSteering = flag('steering') === 'sim', sens = Number(flag('sens', '1')), stick = Number(flag('stick', '1'));
 setWorldBounds(-1e7, 1e7, -1e7, 1e7);
 const dt = 1 / 60, flat = (): number => 0, asphalt = (): 'asphalt' => 'asphalt';
 type Model = 'classic' | 'arcade' | 'simulation';
 function step(s: CarState, spec: CarSpec, i: CarInput, m: Model): void {
   if (m === 'classic') stepCarPhysics(s, spec, i, dt, flat, asphalt, []);
-  else stepCarDynamics(s, spec, i, dt, flat, asphalt, [], DRIVE_PRESETS[m]);
+  else stepCarDynamics(s, spec, { ...i, steerSens: sens }, dt, flat, asphalt, [], rawSteering ? { ...DRIVE_PRESETS[m], steerLimit: false, counterSteer: 0 } : DRIVE_PRESETS[m]);
 }
 function atSpeed(spec: CarSpec, m: Model, v: number): CarState {
   const s = createCarState(0, 0, 0, 0);
@@ -39,7 +41,7 @@ for (const id of cars) {
           const e = v - s.forwardSpeed;
           const thr = mode === 'cruise' ? Math.max(0, Math.min(1, e * 0.5 + 0.3)) : mode === 'power' ? 1 : 0;
           const brk = mode === 'brake' ? 1 : mode === 'trail' ? (t < 0.8 ? 1 : 0) : 0;
-          step(s, spec, { throttle: thr, brake: brk, steer: 1, handbrake: false, analogSteer: analog }, m);
+          step(s, spec, { throttle: thr, brake: brk, steer: stick, handbrake: false, analogSteer: analog }, m);
           if (Math.abs(t - 1) < dt / 2) { h1 = s.yaw - y0; stMax = Math.abs(s.steerAngle ?? 0); }
           for (const tt of [0.15, 0.3, 0.6]) if (Math.abs(t - tt) < dt / 2) rs.push(deg(s.angularVel));
           latMax = Math.max(latMax, Math.abs(s.angularVel * s.speedMps) / 9.81);

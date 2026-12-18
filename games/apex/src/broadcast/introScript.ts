@@ -174,6 +174,10 @@ export function introLines(f: IntroFacts, host: IntroHost, seed = 0): Record<Int
   const fillers = set.filler.filter(usable).map((t) => fill(t.replace(/\{station\}/g, station), f, 'filler'));
   const out: Record<IntroBeat, IntroLine[]> = { open: [], track: [], lineup: [], hero: [], filler: fillers, garage: [], sky: [], clouds: [] };
   for (const [i, b] of (['open', 'track', 'lineup', 'hero', 'garage'] as const).entries()) { const l = one(b, i); if (l) out[b].push(l); }
+  if (/ironport|ironworks|harbor district|civic riverfront/i.test(f.circuit)) {
+    out.open = [fill((host.kind === 'radio' ? station + ' is live in Ironport, the Motor City. ' : 'Welcome to Ironport, the Motor City. ') + 'Apex organizes the Festival and the Circuit Series.', f, 'open')];
+    out.track = [fill('From the river docks to the assembly lines, generations of Ironport workers built the cars that put this city on the map.', f, 'track')];
+  }
   return out;
 }
 

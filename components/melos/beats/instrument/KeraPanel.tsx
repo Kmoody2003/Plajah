@@ -3,7 +3,7 @@
 // Drop an audio file, a SoundFont (.sf2/.sf3), or an SFZ + samples, and play across the keys.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Upload, Piano, Waves, Info } from 'lucide-react';
+import { X, Upload, Piano, Waves, Info, Sparkles } from 'lucide-react';
 import type { GrooveDoc, ArrangeTrack } from '../../../../services/melos/beats/grooveDoc';
 import { BeatsEngine } from '../../../../services/melos/beats/engine/BeatsEngine';
 import { programFromFile, programFromSf2, programFromSfz } from '../../../../services/melos/instruments/kera/loader';
@@ -13,6 +13,8 @@ import { liveBus, now as liveNow } from '../../../../services/melos/beats/band/l
 import { PANEL_SEAT_INTROS } from '../../../../services/melos/beats/band/live/lineAudio';
 import { InstrumentBandSeat } from './InstrumentBandSeat';
 import { KeraEditor } from './KeraEditor';
+import SfxStudioWorkspace from '../../../sfx/SfxStudioWorkspace';
+import { encodeWavBytes } from '../../../../services/sfx/dspCore';
 import { PLAYHEAD, SELECT, SURFACE } from '../theme';
 
 interface Props {
@@ -29,6 +31,7 @@ export const KeraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded 
   const [status, setStatus] = useState('Drop a sound, SoundFont, or SFZ + samples to begin');
   const [sf2Presets, setSf2Presets] = useState<{ name: string; index: number }[] | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [sfxStudioOpen, setSfxStudioOpen] = useState(false);
   const sf2Bytes = useRef<Uint8Array | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -189,6 +192,12 @@ export const KeraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded 
                 : { borderColor: 'rgba(255,255,255,0.12)', color: 'rgba(255,255,255,0.45)' }}
             ><Piano size={12} /> {track.armed ? 'Armed' : 'Arm'}</button>
           )}
+          <button
+            onClick={() => setSfxStudioOpen(true)}
+            className="h-7 px-2.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1"
+            style={{ borderColor: 'rgba(184,77,255,0.5)', color: '#E0B8FF', background: 'rgba(184,77,255,0.16)' }}
+            title="Synthesize SFX or clone any audio clip into a multi-RR generative KERA program"
+          ><Sparkles size={11} /> Synth / Clone</button>
           {stats && stats.zones > 0 && (
             <button onClick={() => void openEditor()}
               className="h-7 px-3 rounded-lg text-[11px] font-semibold border"
@@ -203,6 +212,33 @@ export const KeraPanel: React.FC<Props> = ({ track, onMutate, onClose, embedded 
 
         {editorOpen && program && (
           <KeraEditor program={program} trackId={track.id} onChange={commitProgram} onClose={() => setEditorOpen(false)} />
+        )}
+
+        {sfxStudioOpen && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 backdrop-blur-sm p-4" onClick={() => setSfxStudioOpen(false)}>
+            <div className="w-full max-w-6xl h-[86vh] rounded-2xl border border-white/15 overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <SfxStudioWorkspace
+                hostMode="kera"
+                initialTab={program?.samples.length ? 'clone' : 'perform'}
+                onGrabHostClip={async () => {
+                  let active = program;
+                  if (!active?.samples.some((s) => s.channels[0]?.length)) {
+                    const saved = track.instrument?.kera as unknown as SerializedKeraProgram | undefined;
+                    if (saved) active = await deserializeKeraProgram(saved);
+                  }
+                  const first = active?.samples.find((s) => s.channels[0]?.length);
+                  if (!first) return null;
+                  const wav = encodeWavBytes(first.channels, first.sampleRate, 16);
+                  return { name: first.name || active?.name || 'KERA Sample', blob: new Blob([wav.buffer as ArrayBuffer], { type: 'audio/wav' }) };
+                }}
+                onSendToKera={async (nextProg) => {
+                  await applyProgram(nextProg, nextProg.name);
+                  setSfxStudioOpen(false);
+                }}
+                onClose={() => setSfxStudioOpen(false)}
+              />
+            </div>
+          </div>
         )}
 
         <div className={`p-4 space-y-3 ${embedded ? 'flex-1 min-h-0 overflow-y-auto' : ''}`}>

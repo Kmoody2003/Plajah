@@ -195,17 +195,17 @@ export class WeatherRig {
   }
   setPaused(p: boolean): void { if (this.rainGain && this.actx) this.rainGain.gain.setTargetAtTime(p ? 0 : this.cur.rain * 0.07 * this.level, this.actx.currentTime, 0.2); }
 
-  step(dt: number, cam: THREE.Vector3, mapMode: boolean, carSpeed = 0, muted = false): void {
+  step(dt: number, cam: THREE.Vector3, mapMode: boolean, carSpeed = 0, muted = false, recorded = false): void {
     dt = Math.max(0, Math.min(dt, 0.05));
     this.t += dt;
     const k = 1 - Math.exp(-dt / (this.fast ? 0.9 : 7));
     const c = this.cur as unknown as Record<string, number>, tg = this.target as unknown as Record<string, number>;
-    for (const key of Object.keys(c)) c[key] += (tg[key] - c[key]) * k;
+    if (!recorded) for (const key of Object.keys(c)) c[key] += (tg[key] - c[key]) * k;
     if (this.sheltered) { this.cur.rain = 0; this.cur.wet = 0; this.flash = 0; }
-    this.stepWind(dt);
+    if (!recorded) this.stepWind(dt);
     // lightning: bright flashes with thunder a moment later
     this.flash = Math.max(0, this.flash - dt * 6);
-    if (WEATHERS[this.name].storm && this.cur.rain > 0.8 && !this.sheltered) {
+    if (!recorded && WEATHERS[this.name].storm && this.cur.rain > 0.8 && !this.sheltered) {
       this.nextBolt -= dt;
       if (this.nextBolt <= 0) {
         this.flash = 1;

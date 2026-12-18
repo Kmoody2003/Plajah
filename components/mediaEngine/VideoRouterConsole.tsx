@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Video, Radio, Cctv, Plus, Lock, Unlock, Save, Zap, Cpu, X,
-  MonitorPlay, Camera, Wifi, AlertTriangle, RefreshCw,
+  MonitorPlay, Camera, Wifi, AlertTriangle, RefreshCw, Layers, Clapperboard,
 } from 'lucide-react';
 import { MediaEngine, EngineState, AutoDirectorMode } from '../../services/mediaEngine/engine';
+import { launchFabulaWorkflow } from '../../services/productionWorkflow/fabulaWorkflowBridge';
 import { AutoDirector } from '../../services/mediaEngine/autoDirector';
 import { downloadBlob } from '../../services/mediaEngine/programRecorder';
 import { WebcamSource } from '../../services/mediaEngine/browserSources';
@@ -66,7 +67,7 @@ const fmtDur = (ms: number) => {
 
 /** RECORD + STREAM — the two outputs that leave the building. */
 const OutputsPanel: React.FC<{ engine: MediaEngine; state: EngineState }> = ({ engine, state }) => {
-  const { recording, live, lastRecording } = state.outputs;
+  const { recording, live, lastRecording, iso } = state.outputs;
   const [, setTick] = useState(0);
   const [target, setTarget] = useState<'plajah' | 'whip'>('plajah');
   const [title, setTitle] = useState('');
@@ -74,12 +75,27 @@ const OutputsPanel: React.FC<{ engine: MediaEngine; state: EngineState }> = ({ e
   const [whipUrl, setWhipUrl] = useState('');
   const [whipToken, setWhipToken] = useState('');
   const [saving, setSaving] = useState<'' | 'saving' | 'saved' | 'failed'>('');
+  const [isoFabulaState, setIsoFabulaState] = useState<'' | 'sending' | 'sent' | 'error'>('');
 
   useEffect(() => {
-    if (!recording.active && !live.active) return;
+    if (!recording.active && !live.active && !iso.active) return;
     const t = setInterval(() => setTick(n => n + 1), 1000);
     return () => clearInterval(t);
-  }, [recording.active, live.active]);
+  }, [recording.active, live.active, iso.active]);
+
+  const sendIsoToFabula = async () => {
+    if (!iso.lastSession) return;
+    setIsoFabulaState('sending');
+    try {
+      await launchFabulaWorkflow({
+        title: title.trim() || `Switcher Multi-ISO · ${new Date(iso.lastSession.startedAt).toLocaleTimeString()}`,
+        isoSession: iso.lastSession,
+      });
+      setIsoFabulaState('sent');
+    } catch {
+      setIsoFabulaState('error');
+    }
+  };
 
   const routeLabel = (destId: string) => {
     const r = state.router.routes[destId];
@@ -132,6 +148,91 @@ const OutputsPanel: React.FC<{ engine: MediaEngine; state: EngineState }> = ({ e
             </button>
           </div>
         )}
+
+        {/* MULTI-ISO RECORDER DEVICE (tied to Stage MultiCorder via BroadcastChannel + shared engine) */}
+        <div className="pt-3 border-t border-white/10 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[9px] font-black uppercase tracking-[0.22em] text-amber-300/80 flex items-center gap-1.5">
+              <Layers size={11} /> ISO Multi-Recorder Device
+            </span>
+            {iso.active ? (
+              <span className="font-mono text-[10px] font-bold" style={{ color: PGM }}>
+                ● {iso.tracks.filter(t => t.active).length} ISO · {fmtDur(Date.now() - (iso.startedAt || Date.now()))}
+              </span>
+            ) : (
+              <span className="text-[9px] text-white/40 font-mono">
+                {iso.armedSourceIds.length} armed · Stage synced
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: PROGRAM_SOURCE_ID, label: 'PGM Mix' },
+              ...state.router.sources.map(s => ({ id: s.id, label: s.label })),
+            ].map(item => {
+              const armed = iso.armedSourceIds.includes(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={iso.active}
+                  onClick={() => engine.setIsoArmed(item.id, !armed)}
+                  className="px-2 py-1 rounded-lg font-mono text-[9.5px] font-bold border transition-all disabled:opacity-60"
+                  style={armed
+                    ? { borderColor: GOLD, background: 'rgba(245,158,11,0.16)', color: '#fde68a' }
+                    : { borderColor: 'rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.03)', color: 'rgba(255,255,255,0.55)' }}
+                >
+                  {armed ? '● ' : '○ '}{item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            onClick={() => (iso.active ? void engine.stopIsoRecording() : void engine.startIsoRecording())}
+            disabled={!iso.active && iso.armedSourceIds.length === 0}
+            className="w-full py-2 rounded-xl font-mono text-[10.5px] font-black uppercase tracking-[0.12em] border transition-all disabled:opacity-40"
+            style={iso.active
+              ? { background: PGM, borderColor: PGM, color: '#fff' }
+              : { borderColor: 'rgba(245,158,11,0.4)', background: 'rgba(245,158,11,0.12)', color: '#fde68a' }}
+          >
+            {iso.active ? `Stop Multi-ISO (${iso.tracks.filter(t => t.active).length} feeds)` : `Start Multi-ISO Record (${iso.armedSourceIds.length} armed)`}
+          </button>
+
+          {iso.error && <p className="text-[10px]" style={{ color: PGM }}>{iso.error}</p>}
+
+          {iso.lastSession && !iso.active && (
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="text-white/60 font-mono">
+                  Last ISO · {iso.lastSession.tracks.length} tracks · {fmtDur(iso.lastSession.durationSec * 1000)}
+                </span>
+                <button
+                  onClick={() => void sendIsoToFabula()}
+                  disabled={isoFabulaState === 'sending'}
+                  className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#D0BCFF] to-[#FF8C00] text-black text-[9.5px] font-black uppercase tracking-wider flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Clapperboard size={11} />
+                  {isoFabulaState === 'sending' ? 'Sending…' : isoFabulaState === 'sent' ? 'Opened in Fabula' : 'Send ISOs to Fabula'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {iso.lastSession.tracks.map(t => (
+                  <button
+                    key={t.sourceId}
+                    onClick={() => t.blob && downloadBlob(t.blob, `iso-${t.label.replace(/[^\w\-]+/g, '_')}-${iso.lastSession!.startedAt}.webm`)}
+                    disabled={!t.blob}
+                    className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/15 border border-white/10 text-[9px] font-mono text-white/75 disabled:opacity-40"
+                    title="Download this ISO track"
+                  >
+                    ↓ {t.label} ({(t.bytes / 1e6).toFixed(1)} MB)
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* STREAM */}

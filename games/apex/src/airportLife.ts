@@ -90,7 +90,11 @@ export function buildAirportLife(o: { L: AirportLayout; sim: AirportSim | null; 
     const cap = Math.min(pick.length, high ? 4000 : 900, Math.max(0, carBudget)); carBudget -= cap;
     if (!cap) return;
     const m = new THREE.InstancedMesh(carGeo, carMat, cap); m.name = 'parked:' + name; m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
-    for (let i = 0; i < cap; i++) { const s = pick[Math.floor(i * pick.length / cap)]; put(m, i, s.x, s.y, s.z, s.yaw + (rnd() - 0.5) * 0.06); m.setColorAt(i, col.setHex(palette[Math.floor(rnd() * palette.length)])); }
+    // instance i takes the stall at golden-ratio step i (not the i-th in row order), so any first N instances are spread over the whole lot:
+    // the lean tiers draw only a share of them (update) and the lot thins evenly instead of emptying from one end
+    let step = Math.max(1, Math.round(cap * 0.6180339887)); const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a); while (gcd(step, cap) !== 1) step++;
+    for (let i = 0; i < cap; i++) { const s = pick[Math.floor(((i * step) % cap) * pick.length / cap)]; put(m, i, s.x, s.y, s.z, s.yaw + (rnd() - 0.5) * 0.06); m.setColorAt(i, col.setHex(palette[Math.floor(rnd() * palette.length)])); }
+    m.userData.fullCount = cap;
     m.count = cap; m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); m.castShadow = false; m.receiveShadow = true; statics.add(m); parked.push(m);
   };
   if (L.halcyon) {
@@ -177,6 +181,9 @@ export function buildAirportLife(o: { L: AirportLayout; sim: AirportSim | null; 
   const hangarRigs: AircraftRig[] = [];
 
   let lastNear = false;
+  const DETAIL_R = 1100;
+  let detailHidden = false, lastParkedShare = 1;
+  const detailObjs: THREE.Object3D[] = [...parked, people, bags, lamp, movingCars, tram, gaGroup, ...[...gv.values()].map((r) => r.m)];
   const stats = { planes: 0, people: 0, gse: 0, cars: 0, parked: 0 };
   const update = (now: number, dt: number, cam?: THREE.Vector3): void => {
     const near = !cam || distToAirport(cam.x, cam.z) < LIVE_RADIUS;
@@ -184,6 +191,25 @@ export function buildAirportLife(o: { L: AirportLayout; sim: AirportSim | null; 
     if (!near) { lastNear = false; return; }
     if (!lastNear && L.halcyon && !hangarRigs.length) for (const s of HANGAR_SPOTS) { const r = rigFor(s.id, s.kind); r.group.position.set(s.x, Y, s.z); r.group.rotation.y = s.yaw; hangarRigs.push(r); }
     lastNear = true;
+    // 12-17 perf: below the high tier, from more than DETAIL_R off the field (the cliff raceway's grid is ~2 km out) the people, bags, ground
+    // vehicles, kerb cars, lamps, tram, GA aircraft and ~2,300 parked cars (~850k triangles) are specks: hidden, and only the airliners are moved
+    const far = !!cam && (window as unknown as { perfTier?: string }).perfTier !== 'high' && distToAirport(cam.x, cam.z) > DETAIL_R;
+    if (far !== detailHidden) { detailHidden = far; for (const d of detailObjs) d.visible = !far; }
+    // lean tiers: a third of the parked cars (the airport's ~2,300 parked instances were ~850k of the cliff race view's triangles)
+    const parkedShare = (window as unknown as { perfTier?: string }).perfTier === 'high' ? 1 : 0.34;
+    if (parkedShare !== lastParkedShare) { lastParkedShare = parkedShare; for (const m of parked) m.count = Math.max(1, Math.ceil((m.userData.fullCount as number) * parkedShare)); }
+    if (far) {
+      for (const J of jets.values()) J.n = 0;
+      for (const p of o.sim?.planes ?? []) {
+        const J = jets.get(kindOf(p.type))!;
+        if (J.n >= J.base.instanceMatrix.count) continue;
+        const y = Y + p.alt + 0.02;
+        put(J.base, J.n, p.x, y, p.z, p.yaw, -p.pitch); put(J.liv, J.n, p.x, y, p.z, p.yaw, -p.pitch);
+        J.liv.setColorAt(J.n, col.setHex(kindOf(p.type) === 'cargo' ? 0x6a4a1a : AIRLINE_COLOURS[p.livery % AIRLINE_COLOURS.length])); J.n++;
+      }
+      for (const J of jets.values()) { finish(J.base, J.n); finish(J.liv, J.n); }
+      return;
+    }
     np = 0; nb = 0;
     for (const r of gv.values()) r.n = 0;
     for (const j of jets.values()) j.n = 0;

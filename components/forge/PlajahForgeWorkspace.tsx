@@ -60,7 +60,7 @@ import {
   type ForgeModel,
   type ForgeRuntime,
 } from '../../services/forge/forgeCatalog';
-import { executeForgeRun, type ForgeProgress } from '../../services/forge/forgeRunner';
+import { executeForgeRun, recordForgeOutput, type ForgeProgress } from '../../services/forge/forgeRunner';
 import {
   FORGE_PUSH_TARGETS,
   pushForgeAsset,
@@ -70,8 +70,9 @@ import ForgeCanvasStudio from './ForgeCanvasStudio';
 import ForgeLocalModelsPanel from './ForgeLocalModelsPanel';
 import ForgeModelPicker from './ForgeModelPicker';
 import GiftCreditsModal from '../genCloud/GiftCreditsModal';
+import SfxStudioWorkspace from '../sfx/SfxStudioWorkspace';
 
-type ForgeView = 'feed' | 'studio' | 'local';
+type ForgeView = 'feed' | 'studio' | 'sfx' | 'local';
 type ModalityFilter = 'all' | ForgeModality;
 
 export interface PlajahForgeWorkspaceProps {
@@ -494,6 +495,21 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setView('sfx')}
+              className="h-9 px-2.5 rounded-full flex items-center gap-2.5 text-[13px] font-medium text-left transition"
+              style={{
+                background: view === 'sfx' ? 'rgba(0,218,243,0.16)' : 'transparent',
+                color: view === 'sfx' ? 'var(--pj-text)' : 'var(--pj-text-2)',
+              }}
+            >
+              <Music size={15} style={{ color: view === 'sfx' ? '#00DAF3' : 'var(--pj-text-muted)' }} />
+              <span className="flex-1 truncate">Sound FX Studio (KERA)</span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full" style={{ background: 'rgba(0,218,243,0.16)', color: '#00DAF3' }}>
+                SFX
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => setView('local')}
               className="h-9 px-2.5 rounded-full flex items-center gap-2.5 text-[13px] font-medium text-left transition"
               style={{
@@ -595,6 +611,9 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
             <button type="button" onClick={() => setView(view === 'studio' ? 'feed' : 'studio')} className="h-8 px-3 rounded-full border text-[12px] font-semibold" style={{ borderColor: 'var(--pj-border-strong)' }}>
               {view === 'studio' ? 'Feed' : 'Mask / Upscale'}
             </button>
+            <button type="button" onClick={() => setView(view === 'sfx' ? 'feed' : 'sfx')} className="h-8 px-3 rounded-full border text-[12px] font-semibold" style={{ borderColor: view === 'sfx' ? '#00DAF3' : 'var(--pj-border-strong)', color: view === 'sfx' ? '#00DAF3' : undefined }}>
+              {view === 'sfx' ? 'Feed' : 'Sound FX'}
+            </button>
             <button type="button" onClick={() => setView(view === 'local' ? 'feed' : 'local')} className="h-8 px-3 rounded-full border text-[12px] font-semibold" style={{ borderColor: 'var(--pj-border-strong)' }}>
               Local
             </button>
@@ -624,6 +643,33 @@ const PlajahForgeWorkspace: React.FC<PlajahForgeWorkspaceProps> = ({
             onPushOutput={(output, title) => setPushTargetAsset({ output, title })}
             onBack={() => setView('feed')}
           />
+        ) : view === 'sfx' ? (
+          <div className="flex-1 min-h-0 flex flex-col">
+            <SfxStudioWorkspace
+              hostMode="forge"
+              initialPrompt={prompt || 'heavy wet bone-crunch punch in a tiled subway tunnel'}
+              compact={compact}
+              onCommitWav={async ({ url, name, design, receipt }) => {
+                const run = recordForgeOutput({
+                  title: name,
+                  prompt: design.prompt || name,
+                  url,
+                  mime: 'audio/wav',
+                  where: design.generation?.runtime === 'plajah-cloud' || design.generation?.runtime === 'byok' ? 'cloud' : 'local',
+                  creditsSpent: design.generation?.creditsCharged ?? 0,
+                  label: `Sound Studio (${design.category} · ${receipt.durationSec}s)`,
+                });
+                const out = run.outputs[0];
+                if (onUseOutput && out) {
+                  await onUseOutput([out], { runId: run.id, prompt: run.prompt });
+                } else if (out) {
+                  setPushTargetAsset({ output: out, title: name, prompt: design.prompt });
+                }
+                flash(`Saved "${name}" to Plajah Forge (${receipt.durationSec}s · 24-bit WAV)`);
+              }}
+              onClose={() => setView('feed')}
+            />
+          </div>
         ) : view === 'local' ? (
           <ForgeLocalModelsPanel
             gpuStatus={gpuStatus}

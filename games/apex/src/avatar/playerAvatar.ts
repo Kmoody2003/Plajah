@@ -227,3 +227,25 @@ export function updatePlayerDriver(driverGroup: THREE.Object3D, firstPerson: boo
 
 /** Seat the avatar without per-frame posing (one-off scenes). */
 export function seatPlayerAvatar(driverGroup: THREE.Object3D): void { seat(driverGroup); }
+
+const raceFace = { mouthPressLeft: 0.25, mouthPressRight: 0.25, browDownLeft: 0.15, browDownRight: 0.15 };
+const gridGrin = { mouthSmileLeft: 0.92, mouthSmileRight: 0.73, cheekSquintLeft: 0.38,
+  cheekSquintRight: 0.30, jawOpen: 0.09, browOuterUpLeft: 0.18 };
+const faceRight = new THREE.Vector3();
+export function gridDriverFace(group: THREE.Object3D, grin: boolean, out: THREE.Vector3): boolean {
+  const st = seated.get(group);
+  if (!st) return false;
+  if (grin) st.av.setFace(gridGrin);
+  else if (st.av.face.expression === gridGrin) st.av.setFace(raceFace);
+  if (!grin) return false;
+  const bones = st.av.poser.bones, left = bones.get('leftEye'), right = bones.get('rightEye');
+  if (left && right) {
+    left.getWorldPosition(out).lerp(right.getWorldPosition(faceRight), 0.5);
+    out.y -= 0.042;
+    return true;
+  }
+  const head = bones.get('head');
+  if (!head) return false;
+  head.localToWorld(out.set(0, 0.05, 0.076));
+  return true;
+}

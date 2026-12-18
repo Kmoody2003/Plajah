@@ -32,5 +32,31 @@
   "faces": 11999,
   "vertices": 14130,
   "kb": 584
+ },
+ "islandPad": {
+  "base_1024.jpg": {
+   "uvCover": 0.531,
+   "ktx2": "ok"
+  },
+  "base_2048.jpg": {
+   "uvCover": 0.499,
+   "ktx2": "locked: old KTX2 kept, padded one at _pad_base_2048.ktx2"
+  },
+  "mr_1024.jpg": {
+   "uvCover": 0.531,
+   "ktx2": "ok"
+  },
+  "mr_2048.jpg": {
+   "uvCover": 0.499,
+   "ktx2": "ok"
+  },
+  "nrm_1024.jpg": {
+   "uvCover": 0.531,
+   "ktx2": "ok"
+  },
+  "nrm_2048.jpg": {
+   "uvCover": 0.499,
+   "ktx2": "ok"
+  }
  }
 }

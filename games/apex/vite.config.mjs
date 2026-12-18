@@ -84,6 +84,46 @@ function currentVersionOnly() {
 
 export default defineConfig(({ command }) => ({
   plugins: [
+    {
+      name: 'apex-local-frame-samples',
+      configureServer(server) {
+        const cache = path.join(here, 'node_modules/.cache/apex-frames.json');
+        fs.mkdirSync(path.dirname(cache), {recursive:true});
+        const samples = [];
+        try { samples.push(...JSON.parse(fs.readFileSync(cache,'utf8')).slice(-300)); } catch {}
+        let saving = false;
+        server.middlewares.use('/__dev/frames', (req, res) => {
+          const host = req.headers.host;
+          if (req.socket.remoteAddress !== '127.0.0.1' || !/^127\.0\.0\.1:\d+$/.test(host) ||
+              (req.headers.origin && req.headers.origin !== 'http://' + host)) {
+            res.writeHead(403).end(); return;
+          }
+          if (req.method === 'GET') {
+            res.writeHead(200, {'Content-Type':'application/json','Cache-Control':'no-store'});
+            res.end(JSON.stringify(samples)); return;
+          }
+          if (req.method !== 'POST' || req.headers.origin !== 'http://' + host ||
+              !(Number(req.headers['content-length']) <= 1024)) {
+            res.writeHead(400).end(); return;
+          }
+          let body = '';
+          req.on('data', chunk => { body += chunk; });
+          req.on('end', () => {
+            try {
+              const row = JSON.parse(body);
+              if (!row || typeof row.fps !== 'number') throw Error();
+              samples.push({...row, time: Date.now()});
+              if (samples.length > 300) samples.shift();
+              if (!saving) {
+                saving = true;
+                fs.writeFile(cache, JSON.stringify(samples), () => { saving = false; });
+              }
+              res.writeHead(204).end();
+            } catch { res.writeHead(400).end(); }
+          });
+        });
+      },
+    },
     currentVersionOnly(),
     userMapSave(),
     mountStaticDir('/ironport-assets', IRONPORT_DIR),

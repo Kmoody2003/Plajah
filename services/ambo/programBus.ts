@@ -16,7 +16,7 @@
 //   3. Synchronized local LayerRenderer fallback (for STAGE, alpha KEY, or per-bus
 //      independent layer clearing).
 
-import { publishAppOutput } from '../mediaEngine/bridge';
+import { publishAppOutput, registerLazyAppOutput, unpublishAppOutput } from '../mediaEngine/bridge';
 
 const GLOBAL_CANVAS_KEY = '__amboProgramCanvas';
 const GLOBAL_STREAM_KEY = '__amboProgramStream';
@@ -42,6 +42,7 @@ type RtcSignalMessage =
 let masterCanvas: HTMLCanvasElement | null = null;
 let masterStream: MediaStream | null = null;
 const followers = new Set<HTMLCanvasElement>();
+const followerCtxCache = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
 const metricsListeners = new Set<(m: OutputMetricsReport) => void>();
 
 /** Shared wall-clock epoch so any fallback renderer evaluates iTime/vt in lockstep with the studio. */
@@ -85,7 +86,11 @@ export function blitProgramSurface(
   const w = dst.width || 0;
   const h = dst.height || 0;
   if (!srcW || !srcH || !w || !h) return false;
-  const ctx = dst.getContext('2d');
+  const ctx = followerCtxCache.get(dst) ?? (() => {
+    const c = dst.getContext('2d');
+    if (c) followerCtxCache.set(dst, c);
+    return c;
+  })();
   if (!ctx) return false;
   ctx.save?.();
   ctx.setTransform?.(1, 0, 0, 1, 0, 0);
@@ -129,30 +134,25 @@ export function registerProgramBusCanvas(canvas: HTMLCanvasElement | null): () =
   }
 
   if (!canvas) {
+    if (masterStream) {
+      try { masterStream.getTracks().forEach(t => t.stop()); } catch { /* */ }
+    }
     masterStream = null;
+    unpublishAppOutput('ambo:audience');
     if (typeof window !== 'undefined') {
       try { (window as any)[GLOBAL_STREAM_KEY] = null; } catch { /* */ }
     }
     return () => {};
   }
 
-  try {
-    if (typeof (canvas as any).captureStream === 'function') {
-      const stream: MediaStream = (canvas as any).captureStream(60);
-      const track = stream.getVideoTracks?.()[0];
-      if (track && 'contentHint' in track) {
-        // 'detail' tells the encoder to hold resolution under pressure — lyric
-        // and scripture text turns to mush first under 'motion'.
-        try { (track as any).contentHint = 'detail'; } catch { /* */ }
-      }
-      masterStream = stream;
-      if (typeof window !== 'undefined') {
-        try { (window as any)[GLOBAL_STREAM_KEY] = stream; } catch { /* */ }
-      }
-      publishAppOutput('ambo:audience', stream, 'Stage Audience Output', 'ambo');
-      updateRtcSenderTracks(stream);
-    }
-  } catch { /* captureStream unsupported in test env */ }
+  // Lazy captureStream(60): avoid running a 60fps 1080p CanvasCaptureHandler copy hook on
+  // every Program frame until a consumer (Switcher, MultiCorder, NDI/SRT feeder, or RTC peer)
+  // actually requests the stream!
+  masterStream = null;
+  if (typeof window !== 'undefined') {
+    try { (window as any)[GLOBAL_STREAM_KEY] = null; } catch { /* */ }
+  }
+  registerLazyAppOutput('ambo:audience', () => ensureProgramBusStream());
 
   return () => {
     if (masterCanvas === canvas) {
@@ -161,10 +161,36 @@ export function registerProgramBusCanvas(canvas: HTMLCanvasElement | null): () =
   };
 }
 
-/** Refresh the captured stream track if the master canvas resized. */
+/** Materialize the 60fps MediaStream from masterCanvas on demand (cached until canvas resets). */
+function ensureProgramBusStream(): MediaStream | null {
+  if (masterStream && masterStream.active) return masterStream;
+  if (!masterCanvas || typeof (masterCanvas as any).captureStream !== 'function') return null;
+  try {
+    const stream: MediaStream = (masterCanvas as any).captureStream(60);
+    const track = stream.getVideoTracks?.()[0];
+    if (track && 'contentHint' in track) {
+      // 'detail' tells the encoder to hold resolution under pressure — lyric
+      // and scripture text turns to mush first under 'motion'.
+      try { (track as any).contentHint = 'detail'; } catch { /* */ }
+    }
+    masterStream = stream;
+    if (typeof window !== 'undefined') {
+      try { (window as any)[GLOBAL_STREAM_KEY] = stream; } catch { /* */ }
+    }
+    publishAppOutput('ambo:audience', stream, 'Stage Audience Output', 'ambo');
+    updateRtcSenderTracks(stream);
+    return stream;
+  } catch {
+    return null;
+  }
+}
+
+/** Refresh the captured stream track if the master canvas resized (only if already active). */
 export function refreshProgramBusStream(): void {
-  if (!masterCanvas) return;
-  registerProgramBusCanvas(masterCanvas);
+  if (!masterCanvas || !masterStream) return;
+  try { masterStream.getTracks().forEach(t => t.stop()); } catch { /* */ }
+  masterStream = null;
+  ensureProgramBusStream();
 }
 
 /** Monitors of another bus, which keep that bus's shape and show Program cropped to it. */
@@ -224,7 +250,7 @@ export function getMasterProgramBusCanvas(): HTMLCanvasElement | null {
 }
 
 export function getProgramBusStream(): MediaStream | null {
-  return masterStream;
+  return ensureProgramBusStream();
 }
 
 /** From an Output Window, read the Studio's Master Program Bus canvas directly via window.opener (if same-process). */

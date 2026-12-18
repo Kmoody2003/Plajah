@@ -4,25 +4,33 @@ using System.Runtime.InteropServices;
 namespace Plajah.WinUI;
 
 /// <summary>
-/// Hybrid-CPU (P-core / E-core) scheduling hints for Windows 11.
+/// CPU Quality-of-Service, high-resolution timer pacing, and process priority tuning
+/// for Windows 11 across AMD Ryzen / Threadripper and Intel hybrid CPUs.
 ///
-/// Windows can't be told "run on core 3", but it schedules by Quality of Service: HighQoS threads
-/// get performance cores, EcoQoS threads are steered to efficiency cores at lower clocks (Intel
-/// Thread Director / AMD equivalents use the same signal). So:
-///   - the interactive shell is pinned HighQoS while it's on screen (never throttled), and drops to
-///     EcoQoS only when minimized AND silent AND not driving a studio output — so playback, live
-///     output and anything the user is watching are never put on slow cores;
-///   - bulk background work (recursive media scans) runs EcoQoS so it never competes with the UI,
-///     audio or the WebView's GPU/render processes for P-cores.
-/// The WebView2 child processes are managed by Chromium itself (it already puts hidden renderers in
-/// efficiency mode). All calls are best-effort: on Windows 10 or older hardware they're no-ops.
+/// Why this matters for smooth output & responsive UI:
+///   1. Clear both ExecutionSpeed (EcoQoS) AND IgnoreTimerResolution throttling while active so
+///      Windows 11 22H2+ never degrades background/unfocused Stage output timers to 15.6 ms.
+///   2. Hold a 1 ms multimedia timer period (`timeBeginPeriod(1)`) while active (released on Eco
+///      mode and shutdown) so rAF, audio pumping, NDI/SRT pacing, and Ryzen dual-CCD wakeups stay
+///      jitter-free without stutter or puttering.
+///   3. Elevate to ABOVE_NORMAL_PRIORITY_CLASS during active live production / Stage Production Lock
+///      so foreground/output compositing never yields to OS background indexing or Defender scans.
+///   4. Mark bulk file scans EcoThread() so they stay on background cores.
 /// </summary>
 internal static class PowerQos
 {
-    private const int ProcessPowerThrottling = 4;   // PROCESS_INFORMATION_CLASS
-    private const int ThreadPowerThrottling = 3;    // THREAD_INFORMATION_CLASS
+    private const int ProcessPowerThrottling = 4;    // PROCESS_INFORMATION_CLASS
+    private const int ThreadPowerThrottling = 3;     // THREAD_INFORMATION_CLASS
     private const uint CurrentVersion = 1;
-    private const uint ExecutionSpeed = 0x1;        // *_POWER_THROTTLING_EXECUTION_SPEED
+    private const uint ExecutionSpeed = 0x1;         // *_POWER_THROTTLING_EXECUTION_SPEED
+    private const uint IgnoreTimerResolution = 0x4;  // PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+
+    private const uint NormalPriorityClass = 0x00000020;
+    private const uint AboveNormalPriorityClass = 0x00008000;
+
+    private static readonly object SyncLock = new();
+    private static bool _highResTimerActive;
+    private static bool _productionPriority;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PowerThrottlingState
@@ -32,7 +40,10 @@ internal static class PowerQos
         public uint StateMask;
     }
 
-    /// <summary>eco=false → HighQoS (explicitly never throttled); eco=true → EcoQoS.</summary>
+    /// <summary>
+    /// eco=false → HighQoS (never throttled, timer resolution honoured, 1 ms timer active);
+    /// eco=true  → EcoQoS (efficiency cores, 1 ms timer released for battery/idle savings).
+    /// </summary>
     public static void SetProcessEco(bool eco)
     {
         try
@@ -40,12 +51,54 @@ internal static class PowerQos
             var state = new PowerThrottlingState
             {
                 Version = CurrentVersion,
-                ControlMask = ExecutionSpeed,
-                StateMask = eco ? ExecutionSpeed : 0,
+                ControlMask = ExecutionSpeed | IgnoreTimerResolution,
+                StateMask = eco ? (ExecutionSpeed | IgnoreTimerResolution) : 0,
             };
             SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, ref state, (uint)Marshal.SizeOf<PowerThrottlingState>());
         }
         catch { /* unsupported OS — ignore */ }
+
+        SetHighResTimer(!eco);
+    }
+
+    /// <summary>
+    /// Elevates process scheduling class to ABOVE_NORMAL while live Stage output or Production Lock
+    /// is active so Ryzen / workstation CPUs keep UI & output pacing silky smooth under system load.
+    /// </summary>
+    public static void SetProductionMode(bool active)
+    {
+        lock (SyncLock)
+        {
+            if (_productionPriority == active) return;
+            _productionPriority = active;
+        }
+        try
+        {
+            SetPriorityClass(GetCurrentProcess(), active ? AboveNormalPriorityClass : NormalPriorityClass);
+            if (active) SetProcessEco(false);
+        }
+        catch { /* best-effort */ }
+    }
+
+    /// <summary>Release 1 ms multimedia timer period cleanly on process shutdown.</summary>
+    public static void Shutdown()
+    {
+        SetHighResTimer(false);
+    }
+
+    private static void SetHighResTimer(bool enable)
+    {
+        lock (SyncLock)
+        {
+            if (_highResTimerActive == enable) return;
+            try
+            {
+                if (enable) timeBeginPeriod(1);
+                else timeEndPeriod(1);
+                _highResTimerActive = enable;
+            }
+            catch { /* winmm unavailable */ }
+        }
     }
 
     /// <summary>Marks the current (thread-pool) thread EcoQoS until disposed, then hands control back to the OS.</summary>
@@ -73,9 +126,18 @@ internal static class PowerQos
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetThreadInformation(IntPtr hThread, int infoClass, ref PowerThrottlingState info, uint size);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetPriorityClass(IntPtr hProcess, uint dwPriorityClass);
+
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentThread();
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    private static extern uint timeEndPeriod(uint uPeriod);
 }

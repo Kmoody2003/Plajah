@@ -21,12 +21,13 @@ import {
   Scissors, MousePointer2, FlagTriangleRight, FlagTriangleLeft,
   SlidersHorizontal, Mic2, FolderOpen, Search, Tag, FileText, RefreshCw,
   Image as ImageIcon, HardDrive, Eye, BookOpen, Disc3,
-  ChevronDown, Tv2, Swords,
+  ChevronDown, Tv2, Swords, Radio,
 } from "lucide-react";
 import SpatialStudio from "./SpatialStudio";
 const AnimaStudio = lazy(() => import("./anima/AnimaStudio"));
 const DiscAuthoring = lazy(() => import("./DiscAuthoring"));
 const CgWorkspace = lazy(() => import("./cg/CgWorkspace"));
+const FabulaWorkflowModal = lazy(() => import("./FabulaWorkflowModal"));
 import * as THREE from "three";
 import { get as idbGet, set as idbSet, del as idbDel, keys as idbKeys } from "idb-keyval";
 import { putBytes as mediaPutBytes, getBytes as mediaGetBytes, delBytes as mediaDelBytes } from "../../services/fabula/mediaStore";
@@ -92,6 +93,7 @@ import MixConsole from "./MixConsole";
 import VoiceStudio from "./VoiceStudio";
 import AudioEditor from "./AudioEditor";
 import AudioTimeline from "./AudioTimeline";
+import SfxStudioWorkspace from "../sfx/SfxStudioWorkspace";
 import ColorWheels from "./ColorWheels";
 import CurveEditor from "./CurveEditor";
 import PlajahColoristSuite from "../shared/color/PlajahColoristSuite";
@@ -693,6 +695,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
     } catch { return ""; }
   });
   const [secondScreenOpen, setSecondScreenOpen] = useState(false);
+  const [stageWorkflowOpen, setStageWorkflowOpen] = useState(false);
   const [remoteHostCode, setRemoteHostCode] = useState(null);
   const [remoteHostStatus, setRemoteHostStatus] = useState("idle");
   const [remoteHostPeers, setRemoteHostPeers] = useState([]);
@@ -8492,6 +8495,10 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                 title="Plajah Local Creative Studio — FLUX Cinema, Detail Hallucination, 3D Relighting & Cinema Motion">
                 <Sparkles size={12} className="ic-local" /> Local AI
               </button>
+              <button className="crumb" onClick={() => window.dispatchEvent(new CustomEvent("OPEN_TRANSCRIPT_GRAPHICS", { detail: {} }))}
+                title="Cue Graphics — Transcribe audio/video into Stage Scripture Full-Page & Address Lower-Third Alpha PNGs">
+                <Type size={12} style={{ color: "#D4AF37" }} /> Cue Graphics
+              </button>
               {page === "edit" && (
                 <button className={"crumb" + (runwayPluginOpen ? " on" : "")} onClick={() => setRunwayPluginOpen(!runwayPluginOpen)}
                   title="Runway Workflow Integration plugin (Resolve / Premiere style)">
@@ -8507,6 +8514,14 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
               Mobile UI
             </button>
           )}
+          <button
+            className={"crumb" + (stageWorkflowOpen ? " on" : "")}
+            onClick={() => setStageWorkflowOpen(true)}
+            title="Import Stage MultiCorder sessions, Stage project assets & permission-verified Account/Reello/Plajah TV Live Stream feeds into your Media Bin & jumpstart an Edit"
+          >
+            <Radio size={12} style={{ color: "#D4AF37" }} />
+            {" Stage & Live"}
+          </button>
           <button
             className={"crumb" + (remoteHostCode ? " on" : "")}
             onClick={() => setSecondScreenOpen(true)}
@@ -10611,7 +10626,7 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                   const cur = [...vclips].reverse().find((c) => playhead >= c.start && playhead < c.start + c.duration);
                   const ar = (vfmt.w && vfmt.h) ? vfmt.w / vfmt.h : 16 / 9;
                   const aClips = clips.filter((c) => c.trackId?.startsWith("a")).sort((a, b) => a.start - b.start);
-                  const ATABS = [["mixer", "MIXER"], ["voice", "VOICE STUDIO"], ["clips", `CLIPS · ${aClips.length}`]];
+                  const ATABS = [["mixer", "MIXER"], ["voice", "VOICE STUDIO"], ["sound", "SOUND DESIGN"], ["clips", `CLIPS · ${aClips.length}`]];
                   return (
                     <div className="audioroom">
                       <div className="audiostage">
@@ -10656,6 +10671,39 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
                           )}
                           {audioTab === "voice" && (
                             <VoiceStudio audioTracks={audioTracksList} playhead={playhead} setPlayhead={setPlayhead} setPlaying={setPlaying} onPlaceClip={placeAudioClip} ping={ping} />
+                          )}
+                          {audioTab === "sound" && (
+                            <div style={{ height: "100%", minHeight: 340, borderRadius: 10, overflow: "hidden", border: "1px solid rgba(255,255,255,0.08)" }}>
+                              <SfxStudioWorkspace
+                                hostMode="fabula"
+                                compact
+                                initialPrompt={cur?.label ? `cinematic foley sound effect for ${cur.label}` : "heavy wooden door slam in echoing hallway"}
+                                commitLabel="Commit to Timeline"
+                                onGrabHostClip={async () => {
+                                  if (!selClip) return null;
+                                  const b = await resolveClipBlob(selClip);
+                                  return b ? { name: selClip.label || "Timeline Clip", blob: b } : null;
+                                }}
+                                onCommitWav={async ({ blob, name, design, receipt }) => {
+                                  const targetTrack = (selClip && selTrackType === "audio" && selClip.trackId)
+                                    || audioTracksList.find((tr) => /sfx|foley/i.test(tr.name || ""))?.id
+                                    || audioTracksList[0]?.id
+                                    || addAudioTracksNamed(["SFX 1"])[0];
+                                  const placed = await placeAudioClip(blob, name, { trackId: targetTrack, at: playhead, duration: receipt.durationSec });
+                                  if (placed) {
+                                    const next = clips.concat([{
+                                      ...placed,
+                                      soundDesignId: design.id,
+                                      renderId: receipt.id,
+                                      shotId: cur?.shotId || undefined,
+                                    }]).filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i);
+                                    setClips(next);
+                                    commitClips(next);
+                                    ping(`Committed "${name}" (${receipt.durationSec}s 24-bit WAV) at ${fmtTc(playhead, vfmt)}`);
+                                  }
+                                }}
+                              />
+                            </div>
                           )}
                           {audioTab === "clips" && (
                             <div>
@@ -10749,6 +10797,17 @@ export default function Fabula({ currentUser = null, onOpenChoraManager, onOpenW
       </main>
 
       {ltGallery && <LowerThirdGallery onChoose={addLowerThird} onClose={() => setLtGallery(null)} />}
+
+      {stageWorkflowOpen && (
+        <Suspense fallback={null}>
+          <FabulaWorkflowModal
+            open={stageWorkflowOpen}
+            onClose={() => setStageWorkflowOpen(false)}
+            activeProductionId={prod?.id ?? null}
+            activeProductionTitle={prod?.title}
+          />
+        </Suspense>
+      )}
 
       {secondScreenOpen && (
         <div

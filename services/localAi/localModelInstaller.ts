@@ -9,7 +9,7 @@ import { isWindowsApp, getNativeMediaEngine } from '../windowsBridgeService';
 export interface ModelPackage {
   id: string;
   name: string;
-  category: 'cinema_stills' | 'detail_upscale' | 'relight' | 'cinema_video' | 'vector_2d' | 'character_bible' | 'voice_dialogue' | 'realtime_diffusion' | 'ai_intelligence' | 'prompt_enhancement';
+  category: 'cinema_stills' | 'detail_upscale' | 'relight' | 'cinema_video' | 'vector_2d' | 'character_bible' | 'voice_dialogue' | 'sfx_generation' | 'realtime_diffusion' | 'ai_intelligence' | 'prompt_enhancement';
   vramRequiredGb: number;
   sizeGb: number;
   description: string;
@@ -311,6 +311,44 @@ export const RECOMMENDED_MODELS: ModelPackage[] = [
     fileName: 'fish-speech-1.5.safetensors',
     destinationSubfolder: 'voice',
     downloadUrl: 'https://huggingface.co/fishaudio/fish-speech-1.5/resolve/main/fish-speech-1.5.safetensors',
+  },
+
+  // ── GROUP D: ON-DEVICE GENERATIVE SOUND FX & FOLEY MODELS ─────────────────
+  {
+    id: 'tangoflux_sfx',
+    name: 'TangoFlux 44.1kHz (Apache-2.0 Neural SFX)',
+    category: 'sfx_generation',
+    vramRequiredGb: 4.0,
+    sizeGb: 2.2,
+    description: 'Apache-2.0 flow-matching neural text-to-SFX model generating 44.1 kHz realistic foley, punches, doors, room tones, crowds, and ambiences in seconds on 8GB GPUs.',
+    recommendedRole: 'Primary On-Device Free Generative SFX Engine',
+    fileName: 'tangoflux.safetensors',
+    destinationSubfolder: 'sfx',
+    downloadUrl: 'https://huggingface.co/declare-lab/TangoFlux/resolve/main/tangoflux.safetensors',
+  },
+  {
+    id: 'mmaudio_v2',
+    name: 'MMAudio v2 (MIT Text & Video-to-Foley)',
+    category: 'sfx_generation',
+    vramRequiredGb: 6.0,
+    sizeGb: 3.8,
+    description: 'MIT-licensed multimodal audio generator supporting synchronized video-to-foley (for Fabula scenes) and rich text-to-SFX synthesis.',
+    recommendedRole: 'Fabula Picture-Synced Foley & Crowd Synthesizer',
+    fileName: 'mmaudio_large_44k_v2.pth',
+    destinationSubfolder: 'sfx',
+    downloadUrl: 'https://huggingface.co/hkchengrex/MMAudio/resolve/main/weights/mmaudio_large_44k_v2.pth',
+  },
+  {
+    id: 'stable_audio_open',
+    name: 'Stable Audio Open 1.0 (Stereo SFX & Audio-to-Audio)',
+    category: 'sfx_generation',
+    vramRequiredGb: 6.0,
+    sizeGb: 4.8,
+    description: '44.1 kHz stereo diffusion audio model supporting text-to-SFX and audio-to-audio clip variation (Stability Community License).',
+    recommendedRole: 'Stereo Soundscapes, Crowds & Audio-to-Audio Variations',
+    fileName: 'model.safetensors',
+    destinationSubfolder: 'sfx',
+    downloadUrl: 'https://huggingface.co/stabilityai/stable-audio-open-1.0/resolve/main/model.safetensors',
   },
 ];
 

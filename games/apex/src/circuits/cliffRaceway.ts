@@ -1,3 +1,4 @@
+import { tunnelLining } from '../tunnelLining';
 import * as THREE from 'three';
 import { catchFence, type FencePoint } from '../catchFence';
 import { detailedStand, pitGarage } from '../trackArchitecture';
@@ -969,8 +970,7 @@ export function buildCliffRacewayCircuit(opts: CliffRacewayOptions): CliffRacewa
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     g.computeVertexNormals();
-    const shellMat = portalConcreteMat.clone();
-    shellMat.side = THREE.DoubleSide;
+    const shellMat = tunnelLining(g,m,2,portalConcreteMat.color.getHex(),portalConcreteMat.map);
     const shellMesh = new THREE.Mesh(g, shellMat);
     shellMesh.name = 'cliffRacewayTunnelShell';
     shellMesh.receiveShadow = true;

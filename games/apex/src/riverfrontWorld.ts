@@ -282,6 +282,16 @@ export function buildRiverfrontWorld(opts: RiverfrontWorldOptions): RiverfrontWo
               pushLocal(pilingM, sgn * (pierW * 0.44), -3.5, zOff, 0, 0, 0, 0.42, 7.2, 0.42);
             }
           }
+          // Timber rubbing strakes, edge caps and paired mooring cleats along each slip.
+          for (const side of [-1,1]) {
+            const x = side * (pierW/2-0.12);
+            pushLocal(timberDockM,x,0.32,0,0,0,0,0.24,0.13,pierLen);
+            pushLocal(timberDockM,x+side*0.2,-0.25,0,0,0,0,0.22,0.32,pierLen);
+            for (let z=-pierLen/2+3;z<pierLen/2;z+=10.5) {
+              pushLocal(lampPostM,x,0.47,z,0,0,0,0.17,0.24,0.17);
+              pushLocal(lampHeadM,x,0.62,z,0,0,0,0.19,0.09,0.46);
+            }
+          }
           // Moored sculpted NURBS yachts at pier slips
           for (let yk = 0; yk < 4; yk++) {
             const sgn = yk % 2 === 0 ? -1 : 1;

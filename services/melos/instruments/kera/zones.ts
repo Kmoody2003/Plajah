@@ -67,7 +67,7 @@ export interface KeraProgram {
   id: string;
   name: string;
   /** Where it came from, so the UI can be honest about what round-trips. */
-  source: 'sf2' | 'sfz' | 'file' | 'empty';
+  source: 'sf2' | 'sfz' | 'file' | 'synth' | 'clone' | 'sfx' | 'empty';
   samples: KeraSample[];
   zones: KeraZone[];
   amp: KeraAmpEnv;

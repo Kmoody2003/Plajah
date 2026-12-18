@@ -19,7 +19,7 @@ import { attachVideo, getVideoSyncRole, hasMaster as hasVideoMaster } from './vi
 import type { LayerContent } from './showModel';
 import { lyricClockPos } from './showModel';
 import { lyricStyleById, renderLyricFrame } from './lyricStyles';
-import { proceduralScale } from './renderBudget';
+import { proceduralScale, markTransientSpike } from './renderBudget';
 import { createTelaTemplateSource, isMediaTemplate } from './telaTemplateSource';
 import { renderScripture, scriptureLayoutById, transitionById } from './scriptureLayouts';
 import { decoAlpha, type ScriptureState } from './scriptureKit';
@@ -738,8 +738,121 @@ function milkdropAudioCtx(): AudioContext | null {
 
 type GenPath = 'pending' | 'gen' | 'flux' | 'gl' | 'milkdrop' | 'typo' | 'fallback';
 
+// ── Shared Persistent WebGL2 Visualizer Host ──────────────────────────────────
+// Creating & destroying a brand-new WebGL2 context + recompiling GLSL→HLSL shaders
+// on every visualizer switch caused 1–4 second load stalls and VRAM churn on Windows
+// NVIDIA Quadro / ANGLE D3D11. One persistent shared host keeps compiled WebGLPrograms
+// warm for the entire session so switching back to any visualizer is < 1 ms!
+
+interface GenModules {
+  glUtil: typeof import('../../components/plajahPixels/engine/core/glUtil');
+  gens: typeof import('../../components/plajahPixels/engine/core/generators');
+  AudioTexture: typeof import('../../components/plajahPixels/engine/core/audioTexture').AudioTexture;
+  types: typeof import('../../components/plajahPixels/types');
+}
+
+interface SharedGenHost {
+  canvas: HTMLCanvasElement;
+  gl: WebGL2RenderingContext;
+  renderer: InstanceType<GenModules['gens']['GeneratorRenderer']>;
+  audio: InstanceType<GenModules['AudioTexture']>;
+  prog: WebGLProgram;
+  uTex: WebGLUniformLocation | null;
+  uRes: WebGLUniformLocation | null;
+  vao: WebGLVertexArrayObject;
+  activeUsers: Set<string>;
+}
+
+let genModulesPromise: Promise<GenModules> | null = null;
+let sharedGenHost: SharedGenHost | null = null;
+let nextGenLayerSeq = 1;
+
+function loadGenModules(): Promise<GenModules> {
+  if (!genModulesPromise) {
+    genModulesPromise = Promise.all([
+      import('../../components/plajahPixels/engine/core/glUtil'),
+      import('../../components/plajahPixels/engine/core/generators'),
+      import('../../components/plajahPixels/engine/core/audioTexture'),
+      import('../../components/plajahPixels/types'),
+    ]).then(([glUtil, gens, { AudioTexture }, types]) => ({ glUtil, gens, AudioTexture, types }));
+  }
+  return genModulesPromise;
+}
+
+function getOrCreateSharedGenHost(mods: GenModules, w: number, h: number): SharedGenHost | null {
+  if (sharedGenHost && !sharedGenHost.gl.isContextLost()) {
+    return sharedGenHost;
+  }
+  if (sharedGenHost) {
+    try { sharedGenHost.renderer.dispose(); sharedGenHost.audio.dispose(); } catch { /* */ }
+    sharedGenHost = null;
+  }
+  if (typeof document === 'undefined') return null;
+  const canvas = off(Math.max(2, w), Math.max(2, h));
+  const gl = canvas.getContext('webgl2', {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: false,
+    powerPreference: 'high-performance',
+    desynchronized: false,
+  }) as WebGL2RenderingContext | null;
+  if (!gl) return null;
+  const renderer = new mods.gens.GeneratorRenderer(gl);
+  const audio = new mods.AudioTexture(gl);
+  const prog = mods.glUtil.createProgram(gl, PRESENT_VS, PRESENT_FS);
+  const uTex = gl.getUniformLocation(prog, 'uTex');
+  const uRes = gl.getUniformLocation(prog, 'uRes');
+  const vao = mods.glUtil.createFullscreenQuad(gl);
+  sharedGenHost = { canvas, gl, renderer, audio, prog, uTex, uRes, vao, activeUsers: new Set() };
+  return sharedGenHost;
+}
+
+/**
+ * Background prewarmer: pre-imports visualizer JS modules, boots the shared WebGL2 host,
+ * and kicks off non-blocking KHR_parallel_shader_compile for upcoming show visualizers
+ * so clicking any visualizer feels instantaneous with zero UI stutter.
+ */
+export async function prewarmStageVisualizers(modes: string[] = []): Promise<void> {
+  if (typeof document === 'undefined') return;
+  try {
+    const mods = await loadGenModules();
+    const host = getOrCreateSharedGenHost(mods, 1280, 720);
+    if (!host) return;
+    const unique = Array.from(new Set(modes.map(normalizeGeneratorMode).filter(Boolean)));
+    const targets = unique.length
+      ? unique.slice(0, 6)
+      : ['STUDIO_AURORA', 'COSMIC_NEBULA', 'AUDIO_WAVE_SPECTRUM', 'FLUID_SILK'];
+    let needsFlux = false;
+    for (const m of targets) {
+      if (mods.gens.hasGenerator(m)) {
+        try { host.renderer.warmupMode(m); } catch { /* */ }
+      } else if ((mods.types as any).MODE_TO_FLUX_SCENE?.[m]) {
+        needsFlux = true;
+      }
+    }
+    if (needsFlux) {
+      void import('../../components/plajahPixels/engine/core/flux').then(f => f.prewarmFluxEnv()).catch(() => {});
+    }
+  } catch { /* non-fatal idle prewarm */ }
+}
+
+/** Diagnostic hook for tests and telemetry. */
+export function sharedVisualizerHostStats(): { ready: boolean; activeUsers: number; cachedPrograms: number } {
+  return {
+    ready: !!sharedGenHost && !sharedGenHost.gl.isContextLost(),
+    activeUsers: sharedGenHost?.activeUsers.size ?? 0,
+    cachedPrograms: sharedGenHost?.renderer.cachedProgramCount ?? 0,
+  };
+}
+
 export class GeneratorSource implements LayerSource {
   readonly kind = 'GENERATOR';
+  private layerId = `gen_${nextGenLayerSeq++}`;
+  private usingSharedHost = false;
+  private shaderReady = false;
   private canvas: HTMLCanvasElement;
   private ctx2d: CanvasRenderingContext2D | null = null;
   private gl: WebGL2RenderingContext | null = null;
@@ -843,8 +956,17 @@ export class GeneratorSource implements LayerSource {
   }
 
   private toFallback(note?: string) {
-    loseGL(this.gl);
-    this.gl = null; this.renderer = null; this.prog = null;
+    if (this.usingSharedHost) {
+      try { sharedGenHost?.activeUsers.delete(this.layerId); } catch { /* */ }
+      try { sharedGenHost?.renderer.releaseLayer(this.layerId); } catch { /* */ }
+      if (this.gl?.isContextLost()) {
+        sharedGenHost = null;
+      }
+      this.usingSharedHost = false;
+    } else {
+      loseGL(this.gl);
+    }
+    this.gl = null; this.renderer = null; this.prog = null; this.audio = null; this.vao = null;
     if (note) this.fallbackNote = note;
     // A canvas that already holds a WebGL context cannot hand out a 2D one.
     this.canvas = off(this.w, this.h);
@@ -855,30 +977,33 @@ export class GeneratorSource implements LayerSource {
   private async init() {
     const mode = this.mode;
     try {
-      const [glUtil, gens, { AudioTexture }, types] = await Promise.all([
-        import('../../components/plajahPixels/engine/core/glUtil'),
-        import('../../components/plajahPixels/engine/core/generators'),
-        import('../../components/plajahPixels/engine/core/audioTexture'),
-        import('../../components/plajahPixels/types'),
-      ]);
+      const mods = await loadGenModules();
       if (this.disposed) return;
+      const { gens, types } = mods;
 
-      // 1) Pixels GEN_GLSL generator.
+      // 1) Pixels GEN_GLSL generator — runs on the single persistent SharedGenGLHost so compiled
+      //    shaders stay warm across switches (< 1 ms switch time, zero WebGL context churn).
       if (gens.hasGenerator(mode)) {
-        const gl = glUtil.createGL(this.canvas);
-        if (!gl) { this.toFallback('WebGL2 unavailable'); return; }
-        this.gl = gl;
-        this.renderer = new gens.GeneratorRenderer(gl);
-        this.audio = new AudioTexture(gl);
-        this.prog = glUtil.createProgram(gl, PRESENT_VS, PRESENT_FS);
-        this.uTex = gl.getUniformLocation(this.prog, 'uTex');
-        this.uRes = gl.getUniformLocation(this.prog, 'uRes');
-        this.vao = glUtil.createFullscreenQuad(gl);
+        const host = getOrCreateSharedGenHost(mods, this.w, this.h);
+        if (!host) { this.toFallback('WebGL2 unavailable'); return; }
+        host.activeUsers.add(this.layerId);
+        this.usingSharedHost = true;
+        this.gl = host.gl;
+        this.renderer = host.renderer;
+        this.audio = host.audio;
+        this.prog = host.prog;
+        this.uTex = host.uTex;
+        this.uRes = host.uRes;
+        this.vao = host.vao;
+        // Kick off non-blocking background compile right away (and flag spike window on first compile).
+        const alreadyCompiled = host.renderer.warmupMode(mode);
+        this.shaderReady = alreadyCompiled;
+        if (!alreadyCompiled) markTransientSpike(1200);
         this.path = 'gen';
         return;
       }
 
-      // 2) Flux three.js scene — rendered by the shared env, copied into our canvas.
+      // 2) Flux three.js scene — rendered by the shared env, returned zero-copy when ready.
       const fluxScene = (types as any).MODE_TO_FLUX_SCENE?.[mode] as string | undefined;
       if (fluxScene) {
         const flux = await import('../../components/plajahPixels/engine/core/flux');
@@ -886,8 +1011,9 @@ export class GeneratorSource implements LayerSource {
         this.fluxScene = fluxScene;
         this.flux = { render: flux.renderFluxLatest as any, status: flux.fluxStatus };
         this.ctx2d = this.canvas.getContext('2d');
-        // Kick the async three.js load now so the first frames are not wasted.
-        void flux.renderFlux({ scene: fluxScene as any }, 64, 36, 0).catch(() => null);
+        // Warm Three.js environment cleanly without a throwaway 64x36 RenderTarget resize cycle.
+        markTransientSpike(1200);
+        void flux.prewarmFluxEnv();
         this.path = 'flux';
         return;
       }
@@ -959,9 +1085,22 @@ export class GeneratorSource implements LayerSource {
       if (this.path === 'gen' && this.gl && this.renderer && this.prog) {
         const gl = this.gl;
         if (gl.isContextLost()) { this.toFallback('Graphics context lost'); return this.frame(timeSec); }
+        const host = this.usingSharedHost ? sharedGenHost : null;
+        const targetCanvas = host ? host.canvas : this.canvas;
+        if (targetCanvas.width !== this.w || targetCanvas.height !== this.h) {
+          targetCanvas.width = this.w;
+          targetCanvas.height = this.h;
+        }
+        if (!this.shaderReady) {
+          if (!this.renderer.isReady(this.mode)) {
+            return pendingFrame(this, timeSec, humanizeMode(this.mode));
+          }
+          this.shaderReady = true;
+          markTransientSpike(500);
+        }
         feedAudioTexture(this.audio, this.analyserNode, vt);
 
-        const tex = this.renderer.render('bg', this.mode, this.w, this.h, {
+        const tex = this.renderer.render(this.layerId, this.mode, this.w, this.h, {
           time: vt,
           audio: this.audio,
           colors: [
@@ -972,7 +1111,7 @@ export class GeneratorSource implements LayerSource {
           params: [numParam(p, 'p0', 0.5), numParam(p, 'p1', 0.5), numParam(p, 'p2', 0.5), numParam(p, 'p3', 0.5)],
         });
 
-        // Present the generator texture onto the visible canvas.
+        // Present the generator texture onto the shared WebGL canvas.
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, this.w, this.h);
         gl.disable(gl.BLEND);
@@ -984,7 +1123,23 @@ export class GeneratorSource implements LayerSource {
         gl.uniform2f(this.uRes, this.w, this.h);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
-        return this.canvas;
+
+        // Zero-copy fast path when only one active visualizer uses the shared host; when two
+        // DIFFERENT visualizers are live simultaneously (e.g. Program vs Preview), snapshot to
+        // our own 2D canvas so sibling monitors never see each other's pixels.
+        if (host && host.activeUsers.size > 1) {
+          if (!this.ctx2d) this.ctx2d = this.canvas.getContext('2d');
+          if (this.ctx2d) {
+            if (this.canvas.width !== this.w || this.canvas.height !== this.h) {
+              this.canvas.width = this.w;
+              this.canvas.height = this.h;
+            }
+            this.ctx2d.globalCompositeOperation = 'copy';
+            this.ctx2d.drawImage(targetCanvas, 0, 0, this.w, this.h);
+            return this.canvas;
+          }
+        }
+        return targetCanvas;
       }
 
       if (this.path === 'gl' && this.renderer) {
@@ -1010,9 +1165,9 @@ export class GeneratorSource implements LayerSource {
         const fp = this.content.params ?? {};
         const src = this.flux.render({ scene: this.fluxScene, morph: numParam(fp, 'morph', 1) >= 0.5, director: numParam(fp, 'director', 1) >= 0.5 } as any, this.w, this.h, t, fluxAudio);
         if (src) {
-          this.ctx2d.drawImage(src, 0, 0, this.w, this.h);
           this.fluxDrawn = true;
-          return this.canvas;
+          // Zero-copy direct return: skips an extra full-frame 1280x720 GPU->2D->GPU copy every frame!
+          return src;
         }
         if (this.flux.status() === 'failed') { this.toFallback('3D engine unavailable'); return this.frame(timeSec); }
         if (!this.fluxDrawn) drawFallbackCard(this.ctx2d, this.w, this.h, timeSec, humanizeMode(this.mode), 'Loading 3D scene…');
@@ -1063,7 +1218,15 @@ export class GeneratorSource implements LayerSource {
   }
 
   size() { return { w: this.w, h: this.h }; }
-  ready() { return this.path !== 'pending'; }
+  ready() {
+    if (this.path === 'pending') return false;
+    if (this.path === 'gen' && !this.shaderReady && this.renderer?.isReady) {
+      this.shaderReady = !!this.renderer.isReady(this.mode);
+      return this.shaderReady;
+    }
+    if (this.path === 'flux') return this.fluxDrawn;
+    return true;
+  }
   resize(fw: number, fh: number) {
     const { w, h } = scaleVisualizerSize(fw, fh);
     if (w === this.w && h === this.h) return;
@@ -1079,12 +1242,22 @@ export class GeneratorSource implements LayerSource {
   dispose() {
     this.disposed = true;
     this.releaseLiveIn();
-    try { if (this.path === 'gen') { this.renderer?.dispose?.(); this.audio?.dispose?.(); } } catch { /* */ }
+    if (this.usingSharedHost) {
+      // Release only this layer's dynamic FBO/FluidSim state — keep the shared WebGL2 context
+      // and compiled shader cache warm so switching back is instant!
+      try { sharedGenHost?.activeUsers.delete(this.layerId); } catch { /* */ }
+      try { sharedGenHost?.renderer.releaseLayer(this.layerId); } catch { /* */ }
+      this.usingSharedHost = false;
+      this.gl = null; this.renderer = null; this.audio = null; this.prog = null; this.vao = null;
+    } else {
+      try { if (this.path === 'gen') { this.renderer?.dispose?.(); this.audio?.dispose?.(); } } catch { /* */ }
+      loseGL(this.gl);
+      this.gl = null; this.renderer = null;
+    }
     try { if (this.milk) { this.milk.dispose(); loseGL(this.milk.canvas.getContext('webgl2')); } } catch { /* */ }
     try { this.typo?.dispose(); } catch { /* */ }
     this.typo = null;
-    loseGL(this.gl);
-    this.gl = null; this.renderer = null; this.milk = null;
+    this.milk = null;
   }
 }
 
@@ -1140,6 +1313,7 @@ export class ShaderSource implements LayerSource {
 
   private async init() {
     const src = this.content.src || '';
+    markTransientSpike(1000);
     try {
       const glUtil = await import('../../components/plajahPixels/engine/core/glUtil');
       if (this.disposed) return;

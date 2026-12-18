@@ -125,6 +125,20 @@ export function cargoShip(seed = 1, len = 200, beam = 32, kind: 'container' | 'b
   k.slab(0, free, -len / 2 + tF * len, hwF * 2, 1.4, 0.4, mat(hc, 0.55, 0.3));
   for (const side of [-1, 1]) k.slab(side * (beam / 2 - 0.15), free, -len * 0.07, 0.12, 1.1, len * 0.78, mat(PAL.galvanized, 0.5, 0.5));   // deck rails
   for (const z of [len / 2 - len * 0.07, -len / 2 + len * 0.03]) for (const s of [-1, 1]) k.cylX(s * beam * 0.18, free + 0.8, z, 0.7, 2.2, mat(PAL.green, 0.7, 0.3), 12);   // mooring winches
+  // Deck fittings and open bow guard, above the sheer line.
+  for (const side of [-1,1]) {
+    const x=side*beam*0.29;
+    for (const t of [0.36,0.4]) {
+      k.cyl(x,free,len*t,0.45,0.8,steel,10);
+      k.cyl(x,free+0.8,len*t,0.56,0.13,steel,10);
+    }
+    for (let i=0;i<=5;i++) {
+      const z=len*(0.33+i*0.025), sx=side*beam*(0.41-i*0.039);
+      k.cyl(sx,free,z,0.06,1.12,white,6);
+      if (i) for (const y of [0.53,1.08])
+        k.beam([sx+side*beam*0.039,free+y,z-len*0.025],[sx,free+y,z],0.055,white);
+    }
+  }
   // the house aft: decks of cabins, a bridge deck with wings, the funnel and the mast
   const zs = -len / 2 + len * 0.1, dz = len * 0.075, wH = beam * 0.84, decks = kind === 'container' ? 5 : 4, top = free + decks * 2.8;
   for (let i = 0; i < decks; i++) {

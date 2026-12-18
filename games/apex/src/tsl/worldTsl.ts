@@ -1317,6 +1317,10 @@ export function createApexIronportTerrainTslMaterial(
       smoothstep(float(0.0), float(1300.0), min(uEdge.x.sub(abs(wp.x.sub(uTerrO.x))), uEdge.y.sub(abs(wp.z.sub(uTerrO.y))))),
       uMapFade,
     );
+    // Overview: use land cover and actual grade. Keep crags on steep terrain.
+    const grade = smoothstep(float(0.035),float(0.24),slopeRaw);
+    const atlas = mix(mix(biomeBase, satCol, 0.32), col, max(grade,road));
+    col = mix(col,atlas,uMapFade);
     col = mix(vec3(0.031, 0.067, 0.110), col, edgeFade);
 
     void modelWorldMatrix; void positionView;
@@ -1488,7 +1492,11 @@ export function createApexIronportTerrainTslMaterial(
     uMapFade,
   );
   // Blend outer region rim smoothly into mapBackdrop navy (#08111c) in Map Overview so terrain stays 100% opaque (zero depth/sorting artifacts!)
-  col = mix(vec3(0.031, 0.067, 0.110), col, edgeFade);
+  // Overview: use land cover and actual grade. Keep crags on steep terrain.
+    const grade = smoothstep(float(0.035),float(0.24),slopeRaw);
+    const atlas = mix(mix(biomeBase, satCol, 0.32), col, max(grade,road));
+    col = mix(col,atlas,uMapFade);
+    col = mix(vec3(0.031, 0.067, 0.110), col, edgeFade);
 
   // Keep classMap reference ready for future biome-array extension
   void opts.classMap; void uTerr; void modelWorldMatrix; void positionView;

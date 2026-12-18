@@ -141,6 +141,10 @@ interface Driver {
   defendCool: number;
   defendLane: number;
   stuckT: number;         // seconds stopped on track after the launch (into a wall, spun): then the car is turned back onto the line
+  recoverT: number;       // seconds left reversing away from whatever stopped it
+  recoverN: number;       // recoveries tried for this stop (a second stop soon after: put back on the line behind)
+  recoverCool: number;    // seconds until a recovery no longer counts toward recoverN
+  graceT: number;         // after reversing, a moment to pull away before being counted as stuck again
 }
 
 export class CompetitionEngine {
@@ -247,6 +251,32 @@ export class CompetitionEngine {
     const pts: THREE.Vector3[] = [];
     for (const p of circuitPts) if (!pts.length || Math.hypot(p.x - pts[pts.length - 1].x, p.z - pts[pts.length - 1].z) > 0.5) pts.push(p);
     while (pts.length > 3 && Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].z - pts[0].z) <= 0.5) pts.pop();
+    // A centre line that folds back on itself (Civic Riverfront's route doubles back ~25 m and turns again by x 5428 z -300: two kinks of
+    // 121° and 167° six metres apart, a tiny loop) is no corner anyone can drive: every rival braked to a crawl, spun in it, hit the wall
+    // and was reset there, lap after lap. Such a loop (over 240° of turning in under ~60 m, coming back within a third of its length of where it
+    // started) is cut out; a real hairpin turns 180° and its ends stay far apart.
+    for (let guard = 0, cut = true; cut && guard < 32 && pts.length > 8; guard++) {
+      cut = false;
+      const n = pts.length, hd = (a: THREE.Vector3, b: THREE.Vector3): number => Math.atan2(b.x - a.x, b.z - a.z);
+      for (let i = 0; i < n && !cut; i++) {
+        let turn = 0, arc = 0;
+        for (let k = 1; k <= 10; k++) {
+          const a = pts[(i + k - 1) % n], b = pts[(i + k) % n], c = pts[(i + k + 1) % n];
+          arc += Math.hypot(b.x - a.x, b.z - a.z);
+          turn += Math.abs(wrapAngle(hd(b, c) - hd(a, b)));
+          const j = (i + k + 1) % n, chord = Math.hypot(pts[j].x - pts[i].x, pts[j].z - pts[i].z);
+          if (arc > 60) break;
+          if (k >= 2 && turn > (240 * Math.PI) / 180 && chord < (arc + Math.hypot(c.x - b.x, c.z - b.z)) / 3) {
+            const drop = new Set<number>();
+            for (let m = 1; m <= k; m++) drop.add((i + m) % n);
+            const kept = pts.filter((_, q) => !drop.has(q));
+            pts.length = 0; pts.push(...kept);
+            cut = true;
+            break;
+          }
+        }
+      }
+    }
     let polyLen = 0;
     for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; polyLen += Math.hypot(b.x - a.x, b.z - a.z); }
     this.sampleN = THREE.MathUtils.clamp(Math.ceil(polyLen / SAMPLE_SPACING_M), MIN_SPLINE_SAMPLES, MAX_SPLINE_SAMPLES);
@@ -345,6 +375,7 @@ export class CompetitionEngine {
           profile: this.speedProfile(spec, latUse, brakeUse),
           rand: rng(0x9e3779b1 ^ (i * 7919) ^ Math.round(this.circuitLength)),
           t: splineT, dev: 0, zoneArmed: true, mistakeT: 0, mistakeK: 1, followT: 0, defendT: 0, defendCool: 0, defendLane: 0, stuckT: 0,
+          recoverT: 0, recoverN: 0, recoverCool: 0, graceT: 0,
         });
       }
     }
@@ -507,33 +538,82 @@ export class CompetitionEngine {
         const sp = this.sampleAtT(cProj.t, this._sampleC);
         const st = entry.state;
         if (Math.abs(cProj.lateralOffset) > maxLat) {
-          const sgn = Math.sign(cProj.lateralOffset);
-          st.pos.x = sp.pos.x + sp.rightX * sgn * maxLat;
-          st.pos.z = sp.pos.z + sp.rightZ * sgn * maxLat;
-          const vFwd = Math.max(0, st.vel.x * sp.tanX + st.vel.z * sp.tanZ) * 0.88;
-          const vLat = st.vel.x * sp.rightX + st.vel.z * sp.rightZ;
+          const sgn = Math.sign(cProj.lateralOffset), excess = Math.abs(cProj.lateralOffset) - maxLat;
+          // pushed straight back in by the overlap only. Rebuilding the position from the spline (sample point + maxLat sideways) undid the
+          // step's forward travel as well: the projection measures along the nearest sample's tangent and the rebuild interpolates between
+          // samples, so a car on a hairpin's inside wall (Escarpment's Stair) was put back on the same spot every step, throttle flat, for good.
+          st.pos.x -= sp.rightX * sgn * excess;
+          st.pos.z -= sp.rightZ * sgn * excess;
+          const vLat = st.vel.x * sp.rightX + st.vel.z * sp.rightZ, outward = vLat * sgn;
+          // The scrub and the turn back along the wall scale with how hard the car is going into it. They used to be a flat 12% of speed
+          // and half the heading error every step of contact: a car resting against a wall on the tyre model had every bit of throttle
+          // scrubbed off and its nose turned back parallel to the wall, step after step. A graze now costs a little; only a real hit costs a lot.
+          const hit = THREE.MathUtils.clamp(outward / 2.5, 0, 1);
+          const vAlong = st.vel.x * sp.tanX + st.vel.z * sp.tanZ;          // signed: a car reversing off the wall keeps reversing
+          const vFwd = vAlong * (outward > 0 ? 1 - 0.02 - 0.1 * hit : 1);
           // Cancel outward velocity into the barrier and gently bounce inward
-          const vLatNew = vLat * sgn > 0 ? -sgn * Math.min(2.2, Math.abs(vLat) * 0.25) : vLat * 0.4;
+          const vLatNew = outward > 0 ? -sgn * Math.min(2.2, outward * 0.25) : vLat;
           st.vel.x = sp.tanX * vFwd + sp.rightX * vLatNew;
           st.vel.z = sp.tanZ * vFwd + sp.rightZ * vLatNew;
-          const trackYaw = Math.atan2(sp.tanX, sp.tanZ);
-          const yawDiff = wrapAngle(trackYaw - st.yaw);
-          st.yaw = wrapAngle(st.yaw + yawDiff * 0.55 - sgn * 0.04);
-          st.angularVel *= 0.25;
+          if (outward > 0) {
+            const yawDiff = vAlong > 0 ? wrapAngle(Math.atan2(sp.tanX, sp.tanZ) - st.yaw) : 0;   // reversing off it: leave the heading alone
+            st.yaw = wrapAngle(st.yaw + yawDiff * 0.55 * hit - sgn * 0.04 * (0.25 + 0.75 * hit));
+            st.angularVel *= 1 - 0.75 * hit;
+          }
           st.speedMps = Math.hypot(st.vel.x, st.vel.z);
-          st.forwardSpeed = vFwd;
+          st.forwardSpeed = st.vel.x * Math.sin(st.yaw) + st.vel.z * Math.cos(st.yaw);
         }
         // stopped against a wall or spun round: after a moment the driver gets it pointing down the road again, on the racing line
         if (drv) {
-          drv.stuckT = this.goElapsed > LAUNCH_HOLD_S && st.speedMps < 2.5 && !entry.finished ? drv.stuckT + h : 0;
-          if (drv.stuckT > 2.5) {
-            const off = this.lineAt(this.lineOff, cProj.t);
-            st.pos.x = sp.pos.x + sp.rightX * off;
-            st.pos.z = sp.pos.z + sp.rightZ * off;
-            st.yaw = Math.atan2(sp.tanX, sp.tanZ);
-            st.vel.set(0, 0, 0); st.angularVel = 0; st.speedMps = 0; st.forwardSpeed = 0; st.lateralSpeed = 0;
-            drv.stuckT = 0; drv.dev = 0; drv.mistakeT = 0;
-            if (this.trace) this.trace.set(entry.id + ':reset', { t: cProj.t, at: this.goElapsed });
+          // A car spinning or skating sideways may have wheel speed but no course progress.
+          const forward = st.vel.x*sp.tanX + st.vel.z*sp.tanZ;
+          const blocked = st.speedMps < 3 || (forward < 1.2 && (st.speedMps < 5 || Math.abs(cProj.lateralOffset) > maxLat-0.65));
+          const racing = this.goElapsed > LAUNCH_HOLD_S && !entry.finished;
+          drv.recoverCool = Math.max(0, drv.recoverCool - h);
+          if (drv.recoverCool <= 0) drv.recoverN = 0;
+          if (drv.recoverT > 0) {
+            // reversing away (computeAIInput drives it): not counted as stuck while it does, then a moment to pull away
+            drv.recoverT -= h; drv.stuckT = 0;
+            if (drv.recoverT <= 0) drv.graceT = 0.6;
+          } else if (drv.graceT > 0) {
+            drv.graceT -= h; drv.stuckT = 0;
+          } else {
+            drv.stuckT = racing && blocked ? drv.stuckT+h : 0;
+          }
+          // stopped for 1.5 s (into a wall, spun, nosed into a hairpin's outside): first back out of it and drive on
+          if (drv.stuckT > 1.5 && drv.recoverN < 1) {
+            drv.recoverN++; drv.recoverCool = 10; drv.recoverT = 1.4; drv.stuckT = 0; drv.mistakeT = 0;
+            if (this.trace) this.trace.set(entry.id + ':reverse', { t: cProj.t, at: this.goElapsed });
+          }
+          // still stuck soon after: the last resort, back on the racing line a little behind where it stopped, rolling
+          if (drv.stuckT > 1.5) {
+            const L = this.circuitLength, safe = Math.max(0,maxLat-1.7);
+            let placed = false;
+            for (const back of [14, 24, 8, 36]) {
+              const tb = wrap01(cProj.t - back / L), sb = this.sampleAtT(tb, this._sampleA);
+              const line = Math.max(-safe,Math.min(safe,this.lineAt(this.lineOff,tb)));
+              const free = [line,0,safe,-safe].find(off=>!this.racers.some(other=>{
+                if(other===entry) return false;
+                const dx=other.state.pos.x-sb.pos.x, dz=other.state.pos.z-sb.pos.z;
+                // clear of cars there now and of cars arriving in the next second or so
+                const along = dx*sb.tanX+dz*sb.tanZ;
+                return along > -Math.max(8, other.state.speedMps * 1.2) && along < 6 && Math.abs(dx*sb.rightX+dz*sb.rightZ-off)<2.4;
+              }));
+              if (free === undefined) continue;
+              const v0 = Math.min(8, this.profileAt(drv.profile, tb));
+              st.pos.x = sb.pos.x + sb.rightX * free;
+              st.pos.z = sb.pos.z + sb.rightZ * free;
+              st.pos.y = terrainHeight(st.pos.x,st.pos.z);
+              st.yaw = Math.atan2(sb.tanX, sb.tanZ);
+              st.vel.set(sb.tanX * v0, 0, sb.tanZ * v0); st.angularVel = st.lateralSpeed = 0; st.speedMps = st.forwardSpeed = v0;
+              st.gear=1; st.shiftTimer=0; st.steerAngle=st.steerInputSmoothed=0;
+              entry.laneOffset=free; drv.t = tb;
+              drv.stuckT = 0; drv.dev = 0; drv.mistakeT = 0; drv.recoverN = 0; drv.recoverT = 0; drv.graceT = 0.6;
+              if (this.trace) this.trace.set(entry.id + ':reset', { t: tb, at: this.goElapsed });
+              placed = true;
+              break;
+            }
+            if (!placed) { drv.stuckT = 1.2; continue; }
           }
         }
         // Keep AI wheels grounded on track elevation (prevents airborne launches over kerbs/barriers)
@@ -654,6 +734,17 @@ export class CompetitionEngine {
     if (!drv) return { throttle: 0, brake: 1, steer: 0, handbrake: false };
     const L = this.circuitLength, hw = this.halfWidth, laneMax = Math.max(1.8, hw - 1.6);   // the racing line's own limit: a car's width plus a margin off the edge
     const v = state.speedMps, tNow = drv.t;
+
+    // ── Recovery: stopped against something, so reverse out of it (brake held at a standstill engages reverse on both models), steering so the
+    // nose swings down the road and toward the middle, then drive on ──
+    if (drv.recoverT > 0) {
+      const sp = this.sampleAtT(tNow + 6 / L, this._sampleB), lane = entry.laneOffset;
+      const wantYaw = Math.atan2(sp.tanX, sp.tanZ) - Math.sign(lane) * 0.5 * Math.min(1, Math.abs(lane) / 2);
+      const err = wrapAngle(wantYaw - state.yaw);
+      const steer = THREE.MathUtils.clamp(-err * 2.5, -1, 1);       // going backwards the wheel turns the nose the other way
+      if (this.trace) this.trace.set(entry.id, { vT: 0, v, steer, throttle: 0, brake: 0.7, yawErr: err, lineHere: 0, dev: drv.dev, mistake: 0, recover: 1 });
+      return { throttle: 0, brake: 0.7, steer, handbrake: false, analogSteer: true, analogPedals: true };
+    }
 
     // ── A. The plan: the speed this driver wants here (a beat ahead, for the time the brakes and tyres take to answer) ──
     const lead = 2 + v * 0.12;
@@ -921,14 +1012,22 @@ export class CompetitionEngine {
       const n = this.sampleN;
       const centerIdx = Math.floor(wrap01(hintT) * n);
       const segM = this.circuitLength / n || SAMPLE_SPACING_M;
-      const scanWin = (winR: number): void => {
+      // `slack`: metres along the lap from the hint that are free; past them each metre costs like a metre of distance. Where the line comes
+      // back near itself (a tight hairpin, Civic Riverfront's folded stretch) two legs ~25 m apart across are 50 m apart along the lap: the plain nearest sample
+      // flipped the car's place from one leg to the other and back, its heading error read ±3 rad, it steered full lock the wrong way,
+      // spun into the barrier and sat there. A car moves a few metres a step, so its place stays on its own leg.
+      let bestCost = Infinity;
+      const scanWin = (winR: number, slack: number): void => {
         for (let offset = -winR; offset <= winR; offset++) {
           const idx = (centerIdx + offset + n) % n;
           const s = this.samples[idx];
           const dx = x - s.pos.x;
           const dz = z - s.pos.z;
           const d2 = dx * dx + dz * dz;
-          if (d2 < bestD2) {
+          const over = Math.max(0, Math.abs(offset) * segM - slack);
+          const cost = d2 + over * over;
+          if (cost < bestCost) {
+            bestCost = cost;
             bestD2 = d2;
             bestIdx = idx;
           }
@@ -937,10 +1036,11 @@ export class CompetitionEngine {
       // Tight local window first (±35 m) so a car beside a parallel hairpin/switchback leg (e.g. Superior Range Glacier Pass)
       // NEVER snaps onto the opposite-direction road 7 m away!
       const tightR = Math.min(Math.floor(n * 0.04), Math.max(6, Math.ceil(35 / segM)));
-      scanWin(tightR);
+      scanWin(tightR, 14);
       if (bestD2 > 18 * 18) {
         const medR = Math.min(Math.floor(n * 0.08), Math.max(24, Math.ceil(140 / segM)));
-        scanWin(medR);
+        bestCost = Infinity;
+        scanWin(medR, 1e9);
       }
     }
 

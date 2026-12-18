@@ -40,6 +40,9 @@ export interface PlaykitStylizeContext {
   /** Optional direct texture node when no intermediate AO/SSR/bloom modified colorTex (skips redundant full-res RTT!). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   sourceTex?: any;
+  /** Optional: bake a node into a texture at the scene pass's internal resolution (a bare rtt() renders at the full output size). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  internalRtt?: (node: any) => any;
 }
 
 export interface ManuscriptHandle {

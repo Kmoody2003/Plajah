@@ -56,5 +56,39 @@
    "paint": 0.457,
    "cutFaces": 0
   }
+ },
+ "islandPad": {
+  "base_1024.jpg": {
+   "uvCover": 0.477,
+   "ktx2": "ok"
+  },
+  "base_2048.jpg": {
+   "uvCover": 0.447,
+   "ktx2": "ok"
+  },
+  "mr_1024.jpg": {
+   "uvCover": 0.477,
+   "ktx2": "ok"
+  },
+  "mr_2048.jpg": {
+   "uvCover": 0.447,
+   "ktx2": "ok"
+  },
+  "nrm_1024.jpg": {
+   "uvCover": 0.477,
+   "ktx2": "ok"
+  },
+  "nrm_2048.jpg": {
+   "uvCover": 0.447,
+   "ktx2": "ok"
+  },
+  "paint_1024.jpg": {
+   "uvCover": 0.477,
+   "ktx2": "ok"
+  },
+  "paint_2048.jpg": {
+   "uvCover": 0.447,
+   "ktx2": "ok"
+  }
  }
 }

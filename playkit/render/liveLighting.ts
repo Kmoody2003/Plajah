@@ -74,7 +74,18 @@ const LOOK_VOLUME_PRESETS: Record<Exclude<LocalLookPreset, 'custom'>, { upper: n
   'canopy-hearth':  { upper: 0x6b4420, lower: 0x3c2210, interiorMix: 0.85 },
 };
 
+/** Optional directional sky and ground bounce. Supply scene-linear horizon light
+ * and a normalized direction toward the brightest indirect source. */
+export function createDirectionalBounce() {
+  return {
+    horizon: uniform(new THREE.Color(0x7c8692)),
+    direction: uniform(new THREE.Vector3(0, 1, 0)),
+    weight: uniform(1),
+  };
+}
+
 export interface PlaykitGiUniforms {
+  directional?: ReturnType<typeof createDirectionalBounce>;
   /** Sky/canopy upper hemisphere GI bounce (RGB linear). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   uGiUpper: any;
@@ -508,6 +519,8 @@ export interface SurfaceEnhanceOptions {
   fadeEndM?: number;
   /** SH9 GI ambient bounce intensity (fills shaded canopy undersides & interiors). */
   giBounceStrength?: number;
+  /** Opt in per material, keeping existing art direction for other scenes. */
+  directionalBounce?: boolean;
   /** Optional subtle translucent edge rim (moss/foliage/organic SSS). */
   sssColorHex?: number;
   sssStrength?: number;
@@ -550,7 +563,7 @@ export function enhanceMaterialWithPlaykitGi(
   //    CRITICAL: hoist `mat.colorNode` into a single WGSL local variable via `.toVar()` so referencing it in `emissiveNode`
   //    NEVER duplicates the entire albedo shader graph (terrain noise/biomes, facade parallax, foliage textures) twice per pixel!
   const upT = normalWorld.y.mul(0.5).add(0.5).clamp(0.0, 1.0);
-  const hemiGi = mix(gi.uGiLower.rgb, gi.uGiUpper.rgb, upT);
+  const hemiGi = mix(gi.uGiLower.rgb as THREE.Node<'vec3'>, gi.uGiUpper.rgb as THREE.Node<'vec3'>, upT);
   const warmInt = vec3(0.55, 0.34, 0.14);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let surfAlb: any;
@@ -562,7 +575,17 @@ export function enhanceMaterialWithPlaykitGi(
   } else {
     surfAlb = vec3(mat.color.r, mat.color.g, mat.color.b);
   }
-  const giBounce = mix(hemiGi, warmInt, gi.uGiInteriorMix.mul(0.65)).mul(surfAlb).mul(float(giStrength));
+  let incident = hemiGi;
+  const light = opts.directionalBounce && gi.directional;
+  if (light) {
+    // Match Playkit WebGL's horizon lobe. Conductors reflect their surroundings
+    // through the specular path and should receive little diffuse fill.
+    const facing = dot(normalWorld, light.direction).mul(0.5).add(0.5).clamp(0, 1);
+    incident = mix(hemiGi, light.horizon.rgb, facing.mul(0.34));
+    const metal = (mat.metalnessNode as THREE.Node<'float'> | null) ?? float(mat.metalness);
+    surfAlb = surfAlb.mul(float(1).sub(metal.clamp(0, 1).mul(0.75))).mul(light.weight);
+  }
+  const giBounce = mix(incident, warmInt, gi.uGiInteriorMix.mul(0.65)).mul(surfAlb).mul(float(giStrength));
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let emissive: any = mat.emissiveNode ? (mat.emissiveNode as any).add(giBounce) : giBounce;

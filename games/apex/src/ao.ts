@@ -240,6 +240,8 @@ export class AoPass extends Pass {
   aoOn = true;
   /** camera motion blur shutter: 0 off, 0.5 typical */
   blur = 0;
+  /** a camera cut this frame (replay shot change, view change): no last frame to blur from; cleared after each render */
+  cut = false;
   /** real-time cinematic optical depth of field (0 off, 0.35 subtle driving bokeh) */
   dof = { strength: 0, focus: 12, farStart: 120 };
   /** extra humid valley/coastal morning & evening mist (0..1) */
@@ -297,7 +299,9 @@ export class AoPass extends Pass {
     a.uCamPos.value.setFromMatrixPosition(cam.matrixWorld); a.uProjInv.value.copy(cam.projectionMatrixInverse); a.uCamWorld.value.copy(cam.matrixWorld);
     // last frame's camera; a cut (the camera jumping more than 40 m) or any non-finite history matrix resets motion blur cleanly
     const prevFinite = this.havePrev && this.prevVP.elements.every(Number.isFinite) && Number.isFinite(this.prevPos.x) && Number.isFinite(a.uCamPos.value.x);
-    const jump = !prevFinite || this.prevPos.distanceTo(a.uCamPos.value) > 40;
+    // (a replay cut between two cameras on the same car moves far less than 40 m: reprojecting the old shot smeared one frame like a zoom)
+    const jump = !prevFinite || this.cut || this.prevPos.distanceTo(a.uCamPos.value) > 40;
+    this.cut = false;
     a.uPrevViewProj.value.copy(this.prevVP); a.uBlur.value = jump || !depth ? 0 : this.blur;
     (a.uDof.value as THREE.Vector3).set(depth ? this.dof.strength : 0, this.dof.focus, this.dof.farStart);
     a.uMistBoost.value = this.mistBoost;

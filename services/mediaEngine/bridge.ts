@@ -181,8 +181,22 @@ export async function nativeSync(masterClock: string, syncTargetMs: number): Pro
 // ── Virtual Video Bus (Inter-App Routing: Ambo ↔ Switcher ↔ Fabula) ──────────
 
 const virtualStreamBus: Map<string, MediaStream> = new Map();
+const virtualStreamFactories: Map<string, () => MediaStream | null> = new Map();
 const virtualStreamListeners: Map<string, Set<(stream: MediaStream) => void>> = new Map();
 const outputRemovalListeners = new Map<string, Set<() => void>>();
+
+/** Register a lazy stream producer for a virtual channel so 60fps captureStream() only spins up when consumed. */
+export function registerLazyAppOutput(channelId: string, factory: () => MediaStream | null): void {
+  virtualStreamFactories.set(channelId, factory);
+  const listeners = virtualStreamListeners.get(channelId);
+  if (listeners && listeners.size > 0) {
+    const s = factory();
+    if (s) {
+      virtualStreamBus.set(channelId, s);
+      listeners.forEach((cb) => cb(s));
+    }
+  }
+}
 
 if (typeof window !== 'undefined') {
   try { (window as any).__plajahVirtualStreamBus = virtualStreamBus; } catch { /* */ }
@@ -191,6 +205,7 @@ if (typeof window !== 'undefined') {
 /** Revoke an output without stopping the originating camera or call. */
 export function unpublishAppOutput(channelId: string): void {
   virtualStreamBus.delete(channelId);
+  virtualStreamFactories.delete(channelId);
   outputRemovalListeners.get(channelId)?.forEach(cb => cb());
 }
 export function onAppOutputRemoved(channelId: string, cb: () => void): () => void {
@@ -222,10 +237,21 @@ export function publishAppOutput(
   }
 }
 
-/** Retrieve an active application output stream from the bus (or the studio opener window). */
+/** Retrieve an active application output stream from the bus (or materialize a lazy producer on demand). */
 export function getAppOutputStream(channelId: string): MediaStream | null {
   const local = virtualStreamBus.get(channelId);
   if (local) return local;
+  const factory = virtualStreamFactories.get(channelId);
+  if (factory) {
+    const created = factory();
+    if (created) {
+      virtualStreamBus.set(channelId, created);
+      if (typeof window !== 'undefined') {
+        try { (window as any).__plajahVirtualStreamBus = virtualStreamBus; } catch { /* */ }
+      }
+      return created;
+    }
+  }
   if (typeof window !== 'undefined') {
     try {
       const openerBus = (window.opener as any)?.__plajahVirtualStreamBus as Map<string, MediaStream> | undefined;

@@ -142,12 +142,8 @@ void interiorRoom(vec2 uv01, vec2 roomId, vec3 viewT, float nightK, float isStor
 vec3 facadeWeatherAAA(vec3 col, vec3 fw, vec3 wn, float dist, float wet, out float microGrain) {
   float nearK = 1.0 - smoothstep(32.0, 145.0, dist);
   // Per-building block tonal & warm/cool age variation so neighbouring towers feel hand-crafted
-  vec2 bId = floor(fw.xz / 24.0);
-  float bVar = bh2(bId);
-  float bWarm = bh2(bId + 19.3);
-  col *= (0.91 + 0.19 * bVar) * mix(vec3(0.96, 0.98, 1.03), vec3(1.04, 1.00, 0.95), bWarm);
-
-  // Subtle grounded street-canyon ambient occlusion (bottom 0..16m darker, upper stories sunlit & crisp)
+  float toneSweep = sin(dot(fw.xz, vec2(0.061, 0.037)));
+  col *= vec3(1.0) + vec3(0.045, 0.018, -0.015) * toneSweep;
   float canyonAO = mix(0.72, 1.06, smoothstep(0.0, 18.0, fw.y));
   // Architectural curb splash grime (0..3.0m) + subtle rainwater streaks under ledges
   float lowN = 0.5;
@@ -351,7 +347,7 @@ export function patchFacadeMasonry(
           float darkPane = 1.0 - smoothstep(0.20, 0.52, dot(rawC, vec3(0.299, 0.587, 0.114)));
           float heurGlass = clamp((1.0 - smoothstep(0.15, 0.34, satH)) * (0.42 * coolTint + 0.58 * darkPane), 0.0, 1.0);
           ${hasO
-            ? 'float neuralGlass = smoothstep(0.24, 0.10, v4Rgh) * (1.0 - smoothstep(0.28, 0.50, v4Mtl));\n          heroGlass = isWallH * clamp(max(neuralGlass, heurGlass * smoothstep(0.55, 0.22, v4Rgh)), 0.0, 1.0);'
+            ? 'float neuralGlass = (1.0 - smoothstep(0.10, 0.24, v4Rgh)) * (1.0 - smoothstep(0.28, 0.50, v4Mtl));\n          heroGlass = isWallH * clamp(max(neuralGlass, heurGlass * (1.0 - smoothstep(0.22, 0.55, v4Rgh))), 0.0, 1.0);'
             : 'heroGlass = isWallH * heurGlass;'}
           if (heroGlass > 0.04) {
             vec3 rdH = normalize(vFW - cameraPosition);
@@ -465,7 +461,7 @@ export function patchGlassInterior(
     sh.uniforms.uIsV3 = { value: isV3Model ? 1.0 : 0.0 };
     if (gi) Object.assign(sh.uniforms, gi);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGW;\nvarying vec3 vGN;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGW; varying float vBayHeight;\nvarying vec3 vGN;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 gwp = vec4(position, 1.0);
         mat3 gnm = mat3(modelMatrix);
@@ -478,11 +474,12 @@ export function patchGlassInterior(
         gnm = gnm * mat3(batchingMatrix);
         #endif
         vGW = (modelMatrix * gwp).xyz;
+        vBayHeight = position.y;
         vGN = gnm * normal;`);
 
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vGW; varying vec3 vGN;
+        varying vec3 vGW; varying float vBayHeight; varying vec3 vGN;
         uniform float uNightG, uCurtain, uIsV3;
         uniform vec3 uSunG;
         ${hasGi ? PK_WEBGL_GI_PARS : ''}
@@ -497,11 +494,12 @@ export function patchGlassInterior(
         if (gWall > 0.01) {
           vec3 gT = normalize(vec3(-gNorm.z, 0.0, gNorm.x) + vec3(1e-5, 0.0, 0.0));
           vec3 gN = normalize(vec3(gNorm.x, 0.0, gNorm.z) + vec3(1e-5, 0.0, 0.0));
-          float isGround = 1.0 - smoothstep(4.4, 5.4, vGW.y);
+          float isGround = 1.0 - step(4.6, vBayHeight);
           vec2 baySize = mix(vec2(1.85, 3.65), vec2(3.0, 4.6), isGround);
-          vec2 uvC = vec2(dot(vGW.xz, gT.xz) / baySize.x, vGW.y / baySize.y);
+          float floorV = mix(1.0 + (vBayHeight - 4.6) / 3.65, vBayHeight / 4.6, isGround);
+          vec2 uvC = vec2(dot(vGW.xz, gT.xz) / baySize.x, floorV);
           vec2 f = fract(uvC), paneId = floor(uvC);
-          vec2 roomId = floor(vec2(dot(vGW.xz, gT.xz) / (baySize.x * 2.0), vGW.y / baySize.y));
+          vec2 roomId = floor(vec2(uvC.x * 0.5, floorV));
           float camDist = length(cameraPosition - vGW);
           float px = 1.0 / max(1.0, camDist * 0.9);
           // Slim refined architectural mullions (on v3, real 3D frames already exist, so keep shader lines razor-thin!)
@@ -516,13 +514,13 @@ export function patchGlassInterior(
           float trans = max(smoothstep(0.96 - fw.y, 0.96 + fw.y, f.y), 1.0 - smoothstep(0.035 - fw.y, 0.035 + fw.y, f.y));
           // Slim reflective spandrel band on high-rise curtain walls only (never heavy black bars on small v3 windows)
           float spandH = mix(0.18, 0.09, uIsV3);
-          float spand = (1.0 - isGround) * smoothstep(14.0, 22.0, vGW.y) * mix(1.0 - smoothstep(spandH - fw.y, spandH + fw.y, f.y), spandH, farFw);
+          float spand = (1.0 - isGround) * smoothstep(14.0, 22.0, vBayHeight) * mix(1.0 - smoothstep(spandH - fw.y, spandH + fw.y, f.y), spandH, farFw);
           float bars = mix(clamp(mull + trans, 0.0, 1.0), 2.0 * mw + 0.075, farFw);
           gGlass = (1.0 - spand) * (1.0 - bars);
 
           // Per-pane tempered glass micro-warpage (creates authentic architectural sky-mirror shimmer!)
           vec2 pRand = mix(vec2(bh2(paneId + 7.1), bh2(paneId + 19.7)), vec2(0.5), farFw);
-          vec3 warpN = normalize(gN + gT * ((pRand.x - 0.5) * 0.075) + vec3(0.0, (pRand.y - 0.5) * 0.055, 0.0));
+          vec3 warpN = normalize(gN + gT * ((pRand.x - 0.5) * 0.022) + vec3(0.0, (pRand.y - 0.5) * 0.016, 0.0));
 
           // 3D Interior Mapping raycast within 280m; vivid analytical skyline windows beyond 280m
           vec3 rdW = normalize(vGW - cameraPosition);
@@ -543,7 +541,7 @@ export function patchGlassInterior(
           float ndv = clamp(dot(warpN, -rdW), 0.0, 1.0);
           float fres = 0.22 + 0.78 * pow(1.0 - ndv, 2.6);
           float topShade = 0.72 + 0.28 * smoothstep(0.0, 0.14, 1.0 - winUv.y);
-          vec3 reflSky = archSkyReflection(reflect(rdW, warpN), uSunG, uNightG, pRand) * ${tintVec} * (0.86 + 0.28 * pRand.x);
+          vec3 reflSky = archSkyReflection(reflect(rdW, warpN), uSunG, uNightG, pRand) * ${tintVec} * (0.955 + 0.09 * pRand.x);
           vec3 glassCol = mix(rCol * topShade, reflSky, clamp(fres * 0.92, 0.28, 0.94));
 
           // Polished spandrel glass (reflective dark back-painted glass, not flat matte charcoal!)

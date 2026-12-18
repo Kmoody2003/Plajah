@@ -70,8 +70,13 @@ public sealed partial class MainWindow : Window
         Title = "Plajah";
         NativeLlmService.GpuNameProvider = () => PlajahAiNativeService.GetHardwareProfile().GpuName;
 
-        // Win11-native chrome: Mica backdrop + content extended into the title bar.
-        SystemBackdrop = new MicaBackdrop();
+        // Solid dark surface behind full-bleed opaque WebView2: avoids Win11 Mica full-window
+        // DWM desktop-blur compositing every frame behind WebView2 on multi-monitor NVIDIA Quadro
+        // & AMD Ryzen workstations.
+        if (Root != null)
+        {
+            Root.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 6, 7, 9));
+        }
         _appWindow = AppWindow;
         if (_appWindow?.TitleBar != null)
         {
@@ -219,14 +224,17 @@ public sealed partial class MainWindow : Window
         try { _asioRec.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.AsioCapture", ex); }
         try { _playkitNative.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.PlaykitNative", ex); }
         try { _syncEngine?.Dispose(); } catch (Exception ex) { CrashLog.Write("Close.SyncEngine", ex); }
+        try { PowerQos.Shutdown(); } catch { }
     }
 
     private bool _ecoMode;
+    private bool _stageProductionLocked;
+    private bool _stageOutputActive;
 
     /// <summary>
     /// EcoQoS + low WebView memory target ONLY when the window is minimized/hidden, nothing is
-    /// playing, and no studio output window depends on this page. Anything audible or on screen
-    /// stays on performance cores.
+    /// playing, Stage Production Lock / live output is NOT active, and no studio output window
+    /// depends on this page. Anything audible, live, or on screen stays on performance cores.
     /// </summary>
     private void UpdatePowerMode()
     {
@@ -236,7 +244,9 @@ public sealed partial class MainWindow : Window
                 (!w.IsVisible || (w.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized));
             var core = Web.CoreWebView2;
             var playing = core?.IsDocumentPlayingAudio ?? false;
-            var eco = minimized && !playing && _studioBridge.OutputWindowCount == 0 && !_studioBridge.IsCompositorRunning;
+            var liveProduction = _stageProductionLocked || _stageOutputActive || _studioBridge.OutputWindowCount > 0 || (_programOutHub?.HasSinks ?? false);
+            PowerQos.SetProductionMode(liveProduction);
+            var eco = minimized && !playing && !liveProduction && !_studioBridge.IsCompositorRunning;
             if (eco == _ecoMode) return;
             _ecoMode = eco;
             PowerQos.SetProcessEco(eco);
@@ -246,15 +256,29 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { CrashLog.Write("PowerMode", ex); }
     }
 
+    private string _hwProfileScript = "window.__PLAJAH_HW_PROFILE__ = null;";
+
     private async System.Threading.Tasks.Task InitWebViewAsync()
     {
-        var isArm64 = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
-        var browserArgs =
-            "--force_high_performance_gpu --use-angle=d3d11 --enable-gpu-rasterization --enable-zero-copy " +
-            "--enable-accelerated-video-decode --enable-accelerated-video-encode --enable-accelerated-2d-canvas " +
-            "--gpu-rasterization-msaa-sample-count=0 --enable-features=WebCodecs,WebGPU,CanvasOopRasterization,UseDirectCompositionVideoOverlays,D3D11VideoDecoder,VaapiVideoDecoder,PlatformHEVCDecoderSupport,AudioWorkletRealtimeThread,WebMachineLearningNeuralNetwork,WebNNOnnxRuntime,WebNNDirectML " +
-            "--disable-features=CalculateNativeWinOcclusion --autoplay-policy=no-user-gesture-required " +
-            "--ignore-gpu-blocklist --enable-native-gpu-memory-buffers";
+        var hwProfile = WindowsAccelerationService.CachedProbe();
+        var browserArgs = WindowsAccelerationService.BuildOptimizedWebView2Arguments(hwProfile);
+        try
+        {
+            var hwJson = JsonSerializer.Serialize(new
+            {
+                gpuName = hwProfile.Gpu?.AdapterName ?? "",
+                gpuVendor = hwProfile.Gpu?.VendorName ?? "",
+                vramMb = hwProfile.Gpu?.DedicatedVramMb ?? 0,
+                isNvidiaWorkstation = WindowsAccelerationService.IsNvidiaWorkstationGpu(hwProfile.Gpu?.AdapterName),
+                cpuName = hwProfile.Hardware.ProcessorName ?? "",
+                isAmdRyzen = WindowsAccelerationService.IsAmdRyzenCpu(hwProfile.Hardware.ProcessorName),
+                logicalCores = Environment.ProcessorCount,
+                ramMb = WindowsAccelerationService.GetSystemMemoryMb(),
+                isArm64 = hwProfile.Hardware.IsArm64,
+            });
+            _hwProfileScript = $"window.__PLAJAH_HW_PROFILE__ = {hwJson};";
+        }
+        catch { }
 #if DEBUG
         // A remote debugging port reads every account's session on this PC, so release builds never open one.
         try
@@ -316,7 +340,9 @@ public sealed partial class MainWindow : Window
 
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             "window.__PLAJAH_WINUI__ = true; window.__PLAJAH_PLATFORM__ = 'windows';" +
-            "if ('serviceWorker' in navigator) { navigator.serviceWorker.getRegistrations().then(function(rs) { for (var r of rs) { r.unregister(); } }); }if ('caches' in window) { caches.keys().then(function(ks) { for (var k of ks) { caches.delete(k); } }); }" +
+            _hwProfileScript +
+            // Note: Version-gated cache/SW cleanup already runs once per MSIX upgrade above;
+            // never wipe CacheStorage on every document navigation or output window open.
             "(function() {" +
             "  const _origFetch = window.fetch;" +
             "  window.fetch = function(input, init) {" +
@@ -784,8 +810,10 @@ public sealed partial class MainWindow : Window
         AttachLocalMediaAndApiHandlers(core);
         try
         {
+            core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 "window.__PLAJAH_WINUI__ = true; window.__PLAJAH_PLATFORM__ = 'windows';" +
+                _hwProfileScript +
                 "(function() {" +
                 "  try {" +
                 "    if (window.opener && window.opener.__plajahMediaEngine) {" +
@@ -873,6 +901,13 @@ public sealed partial class MainWindow : Window
             // Stage Program → network outputs (30–60 messages a second; keep this first and cheap).
             if (type == "PROGRAM_OUT_FRAME") { _programOutHub?.OnFrame(root); return; }
             if (type == "PROGRAM_OUT_AUDIO") { _programOutHub?.OnAudio(root); return; }
+            if (type == "STAGE_PRODUCTION_LOCK")
+            {
+                _stageProductionLocked = root.TryGetProperty("locked", out var lv) && lv.ValueKind == JsonValueKind.True;
+                _stageOutputActive = root.TryGetProperty("outputActive", out var ov) && ov.ValueKind == JsonValueKind.True;
+                UpdatePowerMode();
+                return;
+            }
             if (type == "LD_UDP_SEND") { LightingUdpSender.Send(root); return; }
             if (type is not null && type.StartsWith("FAB_MACHINE_", StringComparison.Ordinal)) { await Fab.HandleAsync(type, root); return; }
             // Plajah Files: files dragged in from Windows Explorer arrive as File objects; the page posts them

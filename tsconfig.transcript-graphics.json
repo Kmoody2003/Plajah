@@ -1,0 +1,28 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": [
+    "services/transcriptGraphics/*.ts",
+    "services/productionWorkflow/*.ts",
+    "services/ambo/stageMultiCorder.ts",
+    "services/ambo/stageProductionLock.ts",
+    "services/ambo/renderBudget.ts",
+    "services/ambo/layerRenderer.ts",
+    "services/ambo/layerSources.ts",
+    "services/ambo/programBus.ts",
+    "services/ambo/outputRouter.ts",
+    "services/mediaEngine/engine.ts",
+    "services/mediaEngine/bridge.ts",
+    "components/transcriptGraphics/*.tsx",
+    "components/scripture/StageMultiCorderModal.tsx",
+    "components/scripture/StageProductionLockControl.tsx",
+    "components/Fabula/FabulaWorkflowModal.tsx",
+    "components/mediaEngine/VideoRouterConsole.tsx",
+    "components/plajahPixels/engine/core/generators.ts",
+    "components/plajahPixels/engine/core/flux.ts",
+    "tests/transcriptGraphicsAndWorkflow.test.ts",
+    "tests/stageProductionLockAndPerf.test.ts"
+  ]
+}

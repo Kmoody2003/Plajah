@@ -32,5 +32,31 @@
   "faces": 12000,
   "vertices": 13292,
   "kb": 558
+ },
+ "islandPad": {
+  "base_1024.jpg": {
+   "uvCover": 0.541,
+   "ktx2": "ok"
+  },
+  "base_2048.jpg": {
+   "uvCover": 0.515,
+   "ktx2": "ok"
+  },
+  "mr_1024.jpg": {
+   "uvCover": 0.541,
+   "ktx2": "ok"
+  },
+  "mr_2048.jpg": {
+   "uvCover": 0.515,
+   "ktx2": "ok"
+  },
+  "nrm_1024.jpg": {
+   "uvCover": 0.541,
+   "ktx2": "ok"
+  },
+  "nrm_2048.jpg": {
+   "uvCover": 0.515,
+   "ktx2": "ok"
+  }
  }
 }

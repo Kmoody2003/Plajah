@@ -92,10 +92,50 @@ function corridor(lines: P[][], cell = 40): (x: number, z: number, r: number) =>
 }
 const isFreeway = (r: RepairRoad): boolean => (r.half ?? 0) >= 9 && !r.boulevard && r.kind !== 'drive' && !r.fixed;
 
-export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: RepairRoad[]; city: CityRunLike[]; stats: RepairStats } {
+/** Some imported connector chords run back along the street they are meant
+ * to join. Only remove one if a single retained street covers the whole chord. */
+export function uniqueStreetLinks(input: RepairRoad[]): RepairRoad[] {
+  const streets = input.filter(r => r.kind === 'paved' && !r.connector && r.town && !r.fixed && !r.over?.length);
+  // A short connector may have been exported twice by streets of different
+  // widths. Keep one physical road, using the wider cross-section.
+  const links = new Map<string,RepairRoad>();
+  for (const r of input) {
+    if (!r.connector || r.fixed || r.over?.length || r.kind !== 'paved' || r.xz.length !== 2) continue;
+    const key = [r.town, ...r.xz.map(p=>p.join(',')).sort()].join('|');
+    const old = links.get(key);
+    if (!old || (r.half??3.4) > (old.half??3.4)) links.set(key,r);
+  }
+  const preferred = new Set(links.values());
+  return input.filter(r => {
+    if (!r.connector || r.fixed || r.over?.length || r.kind !== 'paved' || r.xz.length !== 2) return true;
+    const [a,b] = r.xz;
+    if (!preferred.delete(r)) return false;
+    const length = len(r.xz);
+    if (!r.town || length > 120) return true;
+    const steps = Math.max(2,Math.ceil(length/4));
+    return !streets.some(street => {
+      const limit = Math.min(3.4,street.half ?? 3.4);
+      for (let j=0;j<=steps;j++) {
+        const x=a[0]+(b[0]-a[0])*j/steps, z=a[1]+(b[1]-a[1])*j/steps;
+        let covered=false;
+        for (let k=1;k<street.xz.length;k++) {
+          const p=street.xz[k-1], q=street.xz[k], dx=q[0]-p[0], dz=q[1]-p[1];
+          const t=Math.max(0,Math.min(1,((x-p[0])*dx+(z-p[1])*dz)/(dx*dx+dz*dz||1)));
+          if ((x-p[0]-t*dx)**2+(z-p[1]-t*dz)**2 <= limit*limit) { covered=true; break; }
+        }
+        if (!covered) return false;
+      }
+      return true;
+    });
+  });
+}
+
+export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: RepairRoad[]; city: CityRunLike[]; removedCity: CityRunLike[]; stats: RepairStats } {
   const st: RepairStats = { boulevardM: 0, overpasses: 0, culDeSacs: 0, interchanges: 0, ramps: 0, connectors: 0, islandsDropped: 0, roadsDropped: 0, tailsTrimmed: 0, tailM: 0, cityIslands: 0, rounds: 0 };
-  let roads: RepairRoad[] = input.slice();
+  let roads = uniqueStreetLinks(input);
+  st.roadsDropped += input.length - roads.length;
   let city = o.city.slice();
+  const removedCity: CityRunLike[] = [];
 
   // ---- 1. (the freeway through the city is in its trench: see trenchCut.ts) ----
 
@@ -248,16 +288,32 @@ export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: R
         changed = true;
       }
     }
-    // purposeless ends in the main network (country roads only; a freeway end is a terminus, a ramp ends on its road). Only once every island is
+    // purposeless ends in the main network (local streets only; a freeway end is a terminus, a ramp ends on its road). Only once every island is
     // joined: a connector must never be left pointing at a tail that is taken away in the same round
     const trim = new Map<number, { atStart: boolean; s: number }[]>();
     const islandWork = changed;
+    const cityTrim = new Map<number,{start:number;end:number}>();
+    const incomingOnly = new Set(g.edges.filter(e=>e.twin<0).map(e=>e.b));
     g.nodes.forEach((n, i) => {
       if (islandWork || find(i) !== main) return;
       const legs = new Set<number>(); for (const ei of n.out) legs.add(Math.min(ei, g.edges[ei].twin >= 0 ? g.edges[ei].twin : ei));
       // incoming one-way edges are not in `out`; country roads are two-way so this is exact for them
       if (legs.size !== 1) return;
       const e = g.edges[[...legs][0]], id = e.road;
+      if (id[0] === 'c' && !incomingOnly.has(i) && e.twin >= 0 && !served(n.x,n.z)) {
+        const index = +id.slice(1), run = city[index];
+        if (!run || run.c === 'freeway' || run.c === 'ramp' || run.c === 'rail') return;
+        const p = run.p, L = len(p);
+        const atStart = Math.hypot(p[0][0]-n.x,p[0][1]-n.z)<5;
+        const end = p[p.length-1];
+        if (!atStart && Math.hypot(end[0]-n.x,end[1]-n.z)>=5) return;
+        // Retain long access streets and any spur serving a destination along its length.
+        if (e.len > 65 || e.pts.slice(1,-1).some(q=>served(q[0],q[1]))) return;
+        const range = cityTrim.get(index) ?? {start:0,end:L};
+        if (atStart) range.start=e.len; else range.end=L-e.len;
+        cityTrim.set(index,range);
+        return;
+      }
       if (id[0] !== 'k') return;
       const r = roads[+id.slice(1)], cls = clsOf.get(id);
       if (!r || cls === 'drive' || cls === 'freeway' || r.ramp || r.airfieldAccess || r.fixed) return;
@@ -278,9 +334,21 @@ export function repairNetwork(input: RepairRoad[], o: RepairOptions): { roads: R
       next.push({ ...r, xz: slice(r.xz, a, b), prof: undefined });
     });
     roads = [...next, ...add];
+    for (const [index,range] of cityTrim) {
+      const r = city[index];
+      if (range.end-range.start < 3) dropC.add(index);
+      else {
+        if (range.start>0) removedCity.push({...r,p:slice(r.p,0,range.start)});
+        if (range.end<len(r.p)) removedCity.push({...r,p:slice(r.p,range.end,len(r.p))});
+        city[index] = {...r,p:slice(r.p,range.start,range.end)};
+      }
+      st.tailsTrimmed++; st.tailM += len(r.p)-Math.max(0,range.end-range.start);
+      changed=true;
+    }
+    for (const i of dropC) removedCity.push(city[i]);
     if (dropC.size) city = city.filter((_, i) => !dropC.has(i));
     st.rounds = round + 1;
     if (!changed) break;
   }
-  return { roads, city, stats: st };
+  return { roads, city, removedCity, stats: st };
 }

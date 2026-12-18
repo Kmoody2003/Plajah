@@ -49,3 +49,33 @@ test('racing AI: a circuit with a repeated point still has a defined racing line
   const grid = eng.createGrid(pts, [CARS.kestrel, CARS.aurelia], () => 0, { totalLaps: 1, includePlayer: false, totalCars: 6 });
   for (const r of grid) for (const v of [r.state.pos.x, r.state.pos.z, r.state.yaw]) assert.ok(Number.isFinite(v), `${r.id} starts at a defined place and heading`);
 });
+
+test('mountain laps: every junction is rounded (no kink over 30 deg), and the rounding stays on the road', async () => {
+  const { superiorRangeLap, escarpmentLap } = await import('../src/superiorLap');
+  const segMin = (p: number[], xz: number[][]): number => {
+    let best = Infinity;
+    for (let i = 0; i + 1 < xz.length; i++) {
+      const a = xz[i], b = xz[i + 1], dx = b[0] - a[0], dz = b[1] - a[1], L = dx * dx + dz * dz || 1e-9;
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L));
+      best = Math.min(best, Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t));
+    }
+    return best;
+  };
+  const r = (n: string) => roads.find((q) => q.name === n)!;
+  const laps = {
+    superior: { lap: superiorRangeLap(hw, gp), src: [hw, gp] },
+    escarpment: { lap: escarpmentLap(r('Finger Lake Loop'), r('Escarpment Road'), r('Escarpment Crest Road')), src: [r('Finger Lake Loop'), r('Escarpment Road'), r('Escarpment Crest Road')] },
+  };
+  for (const [id, { lap: { xz, y }, src }] of Object.entries(laps)) {
+    const N = xz.length;
+    assert.equal(y.length, N, `${id}: a height per point`);
+    for (let i = 0; i < N; i++) {
+      const a = xz[(i - 1 + N) % N], b = xz[i], c = xz[(i + 1) % N];
+      assert.ok(Math.hypot(c[0] - b[0], c[1] - b[1]) > 0.5, `${id}: segment ${i} has length`);
+      assert.ok(turn(heading(a, b), heading(b, c)) < 30, `${id}: no kink at ${b.map(Math.round)}`);
+      // the whole car (1 m either side) on some road's graded width: carriageway and its 1.6 m gravel shoulder (scenicRoads.ts)
+      const off = Math.min(...src.map((s) => segMin(b, s.xz) - s.half - 1.6));
+      assert.ok(off < -0.95, `${id}: ${b.map(Math.round)} is ${(off + 0.95).toFixed(2)} m too far off the road`);
+    }
+  }
+});

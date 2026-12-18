@@ -605,16 +605,29 @@ export class GeneratorRenderer {
       const base = cropDirectorBase(mode);
       const b = base ?? mode;
       let src = sim && FLUID_SIM_GLSL[b] ? HEADER + CEL_COMMON + FLUID_SIM_GLSL[b] : GEN_GLSL[b];
+      if (!src) return null;
       if (base) src = directorize(src);
+      const vs = base ? DIRECTOR_VS : VS;
       let p: WebGLProgram;
-      if (mode.startsWith('RIG_')) {
+      // Use non-blocking KHR_parallel_shader_compile for ALL live visualizers (not only RIG_*):
+      // on Windows ANGLE D3D11 + NVIDIA Quadro, synchronous FXC HLSL compilation stalls the main
+      // thread for 0.5–4 s per shader. Parallel compile keeps Stage and Program Out silky at 60 fps.
+      if (!wait && !this.opts.waitForShaders) {
         if (this.parallel === undefined) this.parallel = this.gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
         let pp = this.pending.get(key);
-        if (!pp) { pp = startProgram(this.gl, VS, src); this.pending.set(key, pp); }
-        if (!wait && !this.opts.waitForShaders && !programDone(this.gl, pp, this.parallel)) return null;
+        if (!pp) { pp = startProgram(this.gl, vs, src); this.pending.set(key, pp); }
+        if (!programDone(this.gl, pp, this.parallel)) return null;
         this.pending.delete(key);
         p = finishProgram(this.gl, pp);
-      } else p = createProgram(this.gl, base ? DIRECTOR_VS : VS, src);
+      } else {
+        const pp = this.pending.get(key);
+        if (pp) {
+          this.pending.delete(key);
+          p = finishProgram(this.gl, pp);
+        } else {
+          p = createProgram(this.gl, vs, src);
+        }
+      }
       const u: Record<string, WebGLUniformLocation | null> = {};
       for (const name of ['iResolution', 'iTime', 'iChannel0', 'iBass', 'iMid', 'iTreble', 'iLevel', 'iC0', 'iC1', 'iC2', 'iParam0', 'iParam1', 'iParam2', 'iParam3', 'iVocal', 'iChannel1', 'iChannel2', 'iChannel3', 'iSimTexel', 'iFlowOn', 'iCam', 'iCamZoom', 'iStage', 'iStage2', 'iHDR'])
         u[name] = this.gl.getUniformLocation(p, name);
@@ -627,8 +640,47 @@ export class GeneratorRenderer {
   /** Build a mode's shader now, waiting for it (dev tools and offline renders that need frame one). */
   prepare(mode: string) { this.program(mode, false, true); }
 
-  /** True once a mode's shader is built (stage rigs compile in the background). */
-  isReady(mode: string): boolean { return !!this.program(mode, false, false); }
+  /** Start non-blocking background compilation for a visualizer mode without stalling the main thread. */
+  warmupMode(mode: string): boolean {
+    if (!hasGenerator(mode)) return false;
+    const base = cropDirectorBase(mode) ?? mode;
+    const simId = SIM_MODE_ID[base] ?? cosmicSimId(base);
+    const useSim = simId !== undefined && simSupported(this.gl);
+    const key = useSim ? mode + '#sim' : mode;
+    if (this.progs.has(key)) return true;
+    if (this.pending.has(key)) {
+      return !!this.program(mode, useSim, false);
+    }
+    if (this.parallel === undefined) this.parallel = this.gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
+    if (!this.parallel) return false; // only warm asynchronously when KHR_parallel_shader_compile is supported
+    return !!this.program(mode, useSim, false);
+  }
+
+  /** True once a mode's shader is built (compiles in the background when KHR_parallel_shader_compile is available). */
+  isReady(mode: string): boolean {
+    const base = cropDirectorBase(mode) ?? mode;
+    const simId = SIM_MODE_ID[base] ?? cosmicSimId(base);
+    const useSim = simId !== undefined && simSupported(this.gl);
+    return !!this.program(mode, useSim, false);
+  }
+
+  /** Number of cached compiled visualizer programs currently warm in VRAM. */
+  get cachedProgramCount(): number { return this.progs.size; }
+
+  /** Free per-layer dynamic resources (FBOs, FluidSim, audio followers) while keeping compiled shaders cached. */
+  releaseLayer(id: string): void {
+    this.envs.delete(id);
+    this.vocals.delete(id);
+    this.stageEars.delete(id);
+    this.directors.delete(id);
+    const sim = this.sims.get(id);
+    if (sim) { try { sim.dispose(); } catch { /* */ } this.sims.delete(id); this.simModes.delete(id); }
+    const target = this.pool.get(id);
+    if (target) {
+      try { this.gl.deleteTexture(target.tex); this.gl.deleteFramebuffer(target.fbo); } catch { /* */ }
+      this.pool.delete(id);
+    }
+  }
 
   /** Render a generator mode into a pooled texture (keyed by layer id) and return it. */
   render(id: string, mode: string, w: number, h: number, ctx: GenContext): WebGLTexture {

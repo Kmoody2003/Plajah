@@ -1,3 +1,7 @@
+import { raceDesign } from './raceSeries';
+import { buildSeriesCar } from './seriesCar';
+import { stockEngineBay } from './engineAudio';
+import { bodyDetail } from './bodyDetail';
 /// <reference types="vite/client" />
 // Scan cars: image-to-mesh body plus real parts, driven by car/<id>/spec.json. Process and rationale: docs/apex-elohim/car-pipeline.md.
 // The generated mesh is only the shell. Paint is one solid clearcoat colour, wheels / brakes / suspension / engine / exhaust / lamps /
@@ -12,9 +16,11 @@ import { batchStatic, mergeByMaterial } from './carBatch';
 import { buildBodyGeometry } from './sovbody';
 import { buildDetailedEngine, type EngineArch } from './engineModels';
 import { type Vtx, toTris, toGeometry, clipRegion, splitUnion, boxRegion, sideRegion, toMesh, thicken, plane, type Tri, type Region } from './scanparts';
-import { createApexCarPaintTslMaterial } from './tsl/carPaintTsl';
+import { createApexCarPaintTslMaterial, createShellTrimTslMaterial } from './tsl/carPaintTsl';
 import { sanitizeObjectForWebGPU } from './tsl/apexMaterialsTsl';
 import { getRegionTslContext } from './tsl/webgpuRuntime';
+import { contactPatch, floorUV } from '../../../playkit/render/contactPatch';
+import { ShotDetail, sharedAsset } from '../../../playkit/render/shotDetail';
 import { loadKtxOrPlain } from './ktx2';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import sovSpec from '../car/sovereign/spec.json';
@@ -127,23 +133,16 @@ function buildContactShadow(origin: THREE.Vector3, W: ScanSpec['wheels']): THREE
   const c = document.createElement('canvas'); c.width = 256; c.height = 512;
   const g = c.getContext('2d')!;
   g.clearRect(0, 0, 256, 512);
-  // Soft outer chassis penumbra
-  const outer = g.createRadialGradient(128, 256, 40, 128, 256, 236);
-  outer.addColorStop(0, 'rgba(0,0,0,0.90)');
-  outer.addColorStop(0.58, 'rgba(0,0,0,0.58)');
-  outer.addColorStop(0.86, 'rgba(0,0,0,0.20)');
-  outer.addColorStop(1, 'rgba(0,0,0,0)');
-  g.save(); g.scale(0.56, 1); g.fillStyle = outer; g.fillRect(0, 0, 460, 512); g.restore();
-  // Deep grounded under-chassis core shadow (reaches cleanly under front splitter and rear diffuser!)
-  g.fillStyle = 'rgba(0,0,0,0.82)';
-  g.beginPath(); g.ellipse(128, 256, 70, 184, 0, 0, Math.PI * 2); g.fill();
-  // Tight dark contact pools directly under all four tyres
-  for (const [tx, ty] of [[66, 118], [190, 118], [66, 396], [190, 396]]) {
-    const tg = g.createRadialGradient(tx, ty, 6, tx, ty, 40);
-    tg.addColorStop(0, 'rgba(0,0,0,0.96)');
-    tg.addColorStop(0.62, 'rgba(0,0,0,0.55)');
-    tg.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = tg; g.beginPath(); g.ellipse(tx, ty, 34, 48, 0, 0, Math.PI * 2); g.fill();
+  const width = Math.max(2.55, Math.max(W.frontX, W.rearX) * 2 + 1.10);
+  const depth = Math.max(5.05, Math.abs(W.frontZ - W.rearZ) + 2.55);
+  const midZ = (W.frontZ + W.rearZ) * 0.5;
+  contactPatch(g, 0.5, 0.5, 0.49, 0.49, 0.76, 0.36);
+  contactPatch(g, 0.5, 0.5, 0.34, 0.42, 0.72, 0.48);
+  for (const [x, z] of [[W.frontX, W.frontZ], [W.rearX, W.rearZ]]) {
+    for (const side of [-1, 1]) {
+      const [u, v] = floorUV(side * x, z - midZ, width, depth);
+      contactPatch(g, u, v, 0.33 / width, 0.44 / depth, 0.94, 0.33);
+    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 4;
@@ -151,9 +150,8 @@ function buildContactShadow(origin: THREE.Vector3, W: ScanSpec['wheels']): THREE
     map: tex, transparent: true, depthWrite: false, opacity: 0.96,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
   });
-  const spanZ = Math.max(5.05, Math.abs(W.frontZ - W.rearZ) + 2.55);
-  const spanX = Math.max(2.55, Math.max(W.frontX, W.rearX) * 2 + 1.10);
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(spanX, spanZ), mat);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), mat);
+  m.name = 'scan-contact-shadow';
   m.rotation.x = -Math.PI / 2;
   m.position.set(origin.x, origin.y + 0.025, origin.z + (W.frontZ + W.rearZ) * 0.5);
   m.renderOrder = 3;
@@ -924,6 +922,157 @@ function smoothNormals(geo: THREE.BufferGeometry): void {
   geo.setAttribute('normal', new THREE.BufferAttribute(nm, 3));
 }
 
+// Textured shells (game_ready.py): one normal per position across every primitive of a LOD file (so UV seams, the paint / trim
+// border and the panel cuts never crease), then a light crease-preserving fairing. 12-17: the five paint-split shells (aurelia, corsair,
+// legacy_gtr, solstice_r, sovereign) shipped normals split along their UV seams (a third of the vertices >5 deg off their twin at the same
+// position, a fifth >20 deg), which read as hard-edged dark/light blotches in the clearcoat; every image-to-mesh shell also carries ~15 deg
+// (p90) of facet noise between neighbours that broke reflections into patches. Character lines sharper than ~44 deg stay sharp.
+function fairShellNormals(geos: THREE.BufferGeometry[], passes = 2): void {
+  const keyToId = new Map<number, number>();
+  const ids: Int32Array[] = [];
+  let uniq = 0;
+  for (const geo of geos) {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const id = new Int32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      // 0.5 mm grid, 15 bits per axis (+-8 m): an exact integer key below 2^53
+      const k = (Math.round(pos.getX(i) * 2000) + 16384) * 1073741824 + (Math.round(pos.getY(i) * 2000) + 16384) * 32768 + (Math.round(pos.getZ(i) * 2000) + 16384);
+      let u = keyToId.get(k);
+      if (u === undefined) { u = uniq++; keyToId.set(k, u); }
+      id[i] = u;
+    }
+    ids.push(id);
+  }
+  const acc = new Float64Array(uniq * 3);
+  const cnt = new Float64Array(uniq);
+  const deg = new Int32Array(uniq + 1);
+  const tri = (geo: THREE.BufferGeometry, f: (a: number, b: number, c: number) => void): void => {
+    const idx = geo.index ? geo.index.array : null;
+    const n = idx ? idx.length : (geo.getAttribute('position') as THREE.BufferAttribute).count;
+    for (let t = 0; t + 2 < n; t += 3) f(idx ? idx[t] : t, idx ? idx[t + 1] : t + 1, idx ? idx[t + 2] : t + 2);
+  };
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e = new THREE.Vector3();
+  geos.forEach((geo, gi) => {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute, id = ids[gi];
+    const nrm = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    // the shipped normals come from the denser source mesh: average them over the twins at each position (a face-normal rebuild of the
+    // decimated LOD doubles its facet noise); a file without normals falls back to area-weighted face normals
+    if (nrm) for (let i = 0; i < id.length; i++) { const u = id[i]; acc[u * 3] += nrm.getX(i); acc[u * 3 + 1] += nrm.getY(i); acc[u * 3 + 2] += nrm.getZ(i); cnt[u]++; }
+    tri(geo, (i0, i1, i2) => {
+      if (!nrm) {
+        a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+        b.sub(a); e.subVectors(c, a); b.cross(e);
+        for (const u of [id[i0], id[i1], id[i2]]) { acc[u * 3] += b.x; acc[u * 3 + 1] += b.y; acc[u * 3 + 2] += b.z; cnt[u] = 0; }
+      }
+      deg[id[i0] + 1] += 2; deg[id[i1] + 1] += 2; deg[id[i2] + 1] += 2;
+    });
+  });
+  // twins facing opposite ways (both skins of a zero-thickness fin) would cancel: those keep their own normals and stay out of the fairing
+  const keep = new Uint8Array(uniq);
+  for (let u = 0; u < uniq; u++) if (cnt[u] > 1 && Math.hypot(acc[u * 3], acc[u * 3 + 1], acc[u * 3 + 2]) < 0.5 * cnt[u]) keep[u] = 1;
+  for (let u = 0; u < uniq; u++) deg[u + 1] += deg[u];
+  const adj = new Int32Array(deg[uniq]);
+  const fill = deg.slice(0, uniq);
+  geos.forEach((geo, gi) => {
+    const id = ids[gi];
+    tri(geo, (i0, i1, i2) => {
+      const u0 = id[i0], u1 = id[i1], u2 = id[i2];
+      adj[fill[u0]++] = u1; adj[fill[u0]++] = u2; adj[fill[u1]++] = u0; adj[fill[u1]++] = u2; adj[fill[u2]++] = u0; adj[fill[u2]++] = u1;
+    });
+  });
+  let cur = new Float32Array(uniq * 3), nxt = new Float32Array(uniq * 3);
+  for (let u = 0; u < uniq; u++) {
+    const x = acc[u * 3], y = acc[u * 3 + 1], z = acc[u * 3 + 2], l = Math.hypot(x, y, z) || 1;
+    cur[u * 3] = x / l; cur[u * 3 + 1] = y / l; cur[u * 3 + 2] = z / l;
+  }
+  for (let p = 0; p < passes; p++) {
+    for (let u = 0; u < uniq; u++) {
+      const nx = cur[u * 3], ny = cur[u * 3 + 1], nz = cur[u * 3 + 2];
+      let sx = nx * 1.4, sy = ny * 1.4, sz = nz * 1.4;
+      for (let k = keep[u] ? deg[u + 1] : deg[u]; k < deg[u + 1]; k++) {
+        const v = adj[k]; if (keep[v]) continue;
+        const vx = cur[v * 3], vy = cur[v * 3 + 1], vz = cur[v * 3 + 2];
+        const d = nx * vx + ny * vy + nz * vz;
+        if (d > 0.72) { const w = (d - 0.72) / 0.28; sx += vx * w; sy += vy * w; sz += vz * w; }
+      }
+      const l = Math.hypot(sx, sy, sz) || 1;
+      nxt[u * 3] = sx / l; nxt[u * 3 + 1] = sy / l; nxt[u * 3 + 2] = sz / l;
+    }
+    const tmp = cur; cur = nxt; nxt = tmp;
+  }
+  geos.forEach((geo, gi) => {
+    const id = ids[gi], nm = new Float32Array(id.length * 3), own = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    for (let i = 0; i < id.length; i++) {
+      const u = id[i];
+      // a twin more than 60 deg off the welded normal is a real hard edge (a sill, a lamp bezel): it stays sharp
+      if (own && (keep[u] || own.getX(i) * cur[u * 3] + own.getY(i) * cur[u * 3 + 1] + own.getZ(i) * cur[u * 3 + 2] < 0.5)) {
+        nm[i * 3] = own.getX(i); nm[i * 3 + 1] = own.getY(i); nm[i * 3 + 2] = own.getZ(i); continue;
+      }
+      nm[i * 3] = cur[u * 3]; nm[i * 3 + 1] = cur[u * 3 + 1]; nm[i * 3 + 2] = cur[u * 3 + 2];
+    }
+    geo.setAttribute('normal', new THREE.BufferAttribute(nm, 3));
+  });
+}
+
+/** How far a texel's baked value is pulled to its palette key's (0 keeps the scan, 1 flattens it); some variation stays so panels still read as painted. */
+const SHELL_DELIGHT = 0.65;
+/** WebGL twin of carPaintTsl.ts shellDelightColorNode: c is the linear base colour (map already applied). */
+const SHELL_DELIGHT_GLSL = `uniform vec3 uDelightKey[3];
+vec3 apexDelight(vec3 c) {
+  float v = max(max(c.r, c.g), max(c.b, 1e-4));
+  vec3 chroma = c / v;
+  float best = 0.0, ratio = 1.0;
+  for (int i = 0; i < 3; i++) {
+    vec3 k = uDelightKey[i];
+    float kV = max(max(k.x, k.y), k.z), kVs = max(kV, 1e-4);
+    float near = (1.0 - smoothstep(0.08, 0.22, length(chroma - k / kVs))) * (1.0 - smoothstep(1.6, 2.6, abs(log2(v / kVs)))) * step(1e-4, kV);
+    ratio = mix(ratio, kVs / v, step(best, near));
+    best = max(best, near);
+  }
+  return c * pow(clamp(ratio, 0.4, 3.0), best * ${SHELL_DELIGHT.toFixed(2)});
+}`;
+
+/** Up to three dominant albedo colours of a textured shell (linear RGB), area-weighted over its triangles: the paint and the main trims.
+ *  Each is the median of the texels in the most covered 1/8-step sRGB cell and its neighbours; cells under 6 % of the area are not keys. */
+function shellPalette(geos: THREE.BufferGeometry[], px: { w: number; h: number; d: Uint8ClampedArray | Uint8Array }): THREE.Vector3[] {
+  const rgb: number[] = [], wt: number[] = [], cell: number[] = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e = new THREE.Vector3();
+  for (const geo of geos) {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined, uvA = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    if (!pos || !uvA) continue;
+    const idx = geo.index ? geo.index.array : null;
+    const n = idx ? idx.length : pos.count;
+    for (let t = 0; t + 2 < n; t += 3) {
+      const i0 = idx ? idx[t] : t, i1 = idx ? idx[t + 1] : t + 1, i2 = idx ? idx[t + 2] : t + 2;
+      a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+      const area = b.sub(a).cross(e.subVectors(c, a)).length(); if (area < 1e-10) continue;
+      const u = (uvA.getX(i0) + uvA.getX(i1) + uvA.getX(i2)) / 3, v = (uvA.getY(i0) + uvA.getY(i1) + uvA.getY(i2)) / 3;
+      // same image row as triClass: the maps are flipped in the texture transform, row from the top = (1 - v)
+      const x = Math.min(px.w - 1, Math.max(0, Math.floor(u * px.w))), y = Math.min(px.h - 1, Math.max(0, Math.floor((1 - v) * px.h)));
+      const o = (y * px.w + x) * 4, r = px.d[o], g = px.d[o + 1], bl = px.d[o + 2];
+      rgb.push(r, g, bl); wt.push(area); cell.push((r >> 5) * 64 + (g >> 5) * 8 + (bl >> 5));
+    }
+  }
+  const hist = new Float64Array(512);
+  let total = 0;
+  for (let i = 0; i < wt.length; i++) { hist[cell[i]] += wt[i]; total += wt[i]; }
+  const lin = (s: number): number => { const x = s / 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+  const keys: THREE.Vector3[] = [];
+  for (let k = 0; k < 3 && total > 0; k++) {
+    let best = 0;
+    for (let i = 1; i < 512; i++) if (hist[i] > hist[best]) best = i;
+    if (hist[best] < 0.06 * total) break;
+    const br = best >> 6, bg = (best >> 3) & 7, bb = best & 7;
+    const near = (q: number): boolean => Math.abs((q >> 6) - br) <= 1 && Math.abs(((q >> 3) & 7) - bg) <= 1 && Math.abs((q & 7) - bb) <= 1;
+    const ch: number[][] = [[], [], []];
+    for (let i = 0; i < cell.length; i++) if (near(cell[i])) { ch[0].push(rgb[i * 3]); ch[1].push(rgb[i * 3 + 1]); ch[2].push(rgb[i * 3 + 2]); }
+    const med = (l: number[]): number => { l.sort((p, q) => p - q); return l[l.length >> 1] ?? 0; };
+    keys.push(new THREE.Vector3(lin(med(ch[0])), lin(med(ch[1])), lin(med(ch[2]))));
+    for (let i = 0; i < 512; i++) if (near(i)) hist[i] = 0;
+  }
+  return keys;
+}
+
 export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
   if (spec.textured && !location.search.includes('scanshell=1')) return loadTexturedScanCar(spec);
   if (spec.textured && spec.wheelsScan) spec = { ...spec, wheels: spec.wheelsScan };          // the old shell keeps the wheels measured on it
@@ -1097,7 +1246,7 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
   const shells: THREE.Mesh[] = [];                 // uncut copies, only used to ray cast the true surface
   const meshes: THREE.Mesh[] = [];
   root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) meshes.push(m); });
-  const GAP = 0.0015;
+  const GAP = 0.0023;
   const gl = spec.glass, fr = spec.front;
   const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x05080d, roughness: 0.05, metalness: 0.02, ior: 1.52, reflectivity: 0.65, transparent: true, opacity: 0.72, clearcoat: 0.65, clearcoatRoughness: 0.06, envMapIntensity: 1.15, side: THREE.DoubleSide });
   const innerMat = new THREE.MeshStandardMaterial({ color: 0x2a2b2f, roughness: 0.65, metalness: 0.5, side: THREE.DoubleSide });
@@ -1220,6 +1369,8 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
     }
   }
   (window as any).__scan = { shells, origin, THREE };   // review-room debugging: ray cast the true surface
+  const detail = bodyDetail(spec, shells.map(m => m.geometry), origin, 'body', leanDriving, false);
+  if (detail) g.add(detail);
   // real door handles: recessed pocket plus a flush pull, parented to the door so they swing with it
   g.updateMatrixWorld(true);
   {
@@ -1365,7 +1516,7 @@ export async function loadScanCar(spec: ScanSpec): Promise<CarRig> {
   const carFrame = new THREE.Group();
   carFrame.position.copy(origin);
   g.add(carFrame);
-  const engineGrp = (!leanDriving && spec.engine) ? buildDetailedEngine(spec.engine) : null;
+  const engineGrp = (!leanDriving && spec.engine) ? buildDetailedEngine(stockEngineBay(spec.id, spec.engine)) : null;
   if (engineGrp) carFrame.add(engineGrp);
   if (spec.exhaust) carFrame.add(buildAero(spec.exhaust, spec.aero));
   if (!leanDriving) {
@@ -1508,6 +1659,8 @@ function loadPixels(url: string): Promise<{ d: Uint8ClampedArray; w: number; h: 
 const _texShared = new Map<string, Promise<THREE.Texture>>();
 const _glbShared = new Map<string, Promise<{ scene: THREE.Object3D }>>();
 const _pxShared = new Map<string, ReturnType<typeof loadPixels>>();
+const _nrmShared = new Map<string, Record<string, Float32Array>>();
+const _palShared = new Map<string, THREE.Vector3[]>();
 async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const T = spec.textured!;
   const W = spec.wheels;
@@ -1519,7 +1672,23 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   // an open panel shows the shell's inside: a dark lining on the back faces (door cards, hood and boot liners), not the paint
   const liningMat = new THREE.MeshStandardMaterial({ color: 0x232427, roughness: 0.82, metalness: 0.05, side: THREE.BackSide });
   liningMat.name = `${spec.id}-lining`;
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0, side });
+  // 12-17: the base map carries the generator's turntable lighting (fixed blotches on the paint); the trim / unsplit body takes it back out
+  // toward the shell's own palette (shellDelightColorNode on WebGPU, SHELL_DELIGHT_GLSL on WebGL). The keys are filled in once the base pixels load.
+  const delightKeys = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const trimParams = { color: 0xffffff, roughness: T.roughnessScale ?? 1, metalness: 1, envMapIntensity: 1.0, side };
+  const trimMat = (getRegionTslContext()
+    ? createShellTrimTslMaterial(trimParams, delightKeys, SHELL_DELIGHT)
+    : new THREE.MeshStandardMaterial(trimParams)) as unknown as THREE.MeshStandardMaterial;
+  if (!getRegionTslContext()) {
+    trimMat.onBeforeCompile = (sh) => {
+      sh.uniforms.uDelightKey = { value: delightKeys };
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>\n${SHELL_DELIGHT_GLSL}`)
+        .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb = apexDelight(diffuseColor.rgb);');
+    };
+    trimMat.customProgramCacheKey = () => 'apex-shell-delight-v1';
+  }
+  trimMat.userData.allowCarProbe = true;                                         // carProbe skips custom-shader materials without it
   trimMat.name = `${spec.id}-trim`;
   // paint: a clearcoat over a part-metallic base, like the scan cars' shader paint (generated maps make it a mirror metal,
   // which washed out white at grazing angles). Clearcoat stays light: at 1 its grazing sky reflection whitewashed the
@@ -1528,9 +1697,9 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   paintMat.name = `${spec.id}-paint`;
   // under a local reflection probe (the live high-tier probe, replays) the gloss paint gets an automotive coat: full clearcoat, near-mirror
   // (carProbe.ts applies it with the probe and puts the light coat back on release). Satin, matte and chrome finishes keep their own values.
-  const GLOSS_PROBE_LOOK = { clearcoat: 1, clearcoatRoughness: 0.035 };
+  const GLOSS_PROBE_LOOK = { clearcoat: 0.94, clearcoatRoughness: 0.155 };
   paintMat.userData.probeLook = GLOSS_PROBE_LOOK;
-  const setPaintColor = (hex: number): void => { paintMat.color.setHex(hex).multiplyScalar(2); };
+  const setPaintColor = (hex: number): void => { paintMat.color.setHex(hex); };
   setPaintColor(Number(spec.paint));
   // glTF UVs put v = 0 at the top of the image. KTX2 textures cannot be flipped on upload, so every map keeps
   // flipY off and the flip happens in the texture transform instead: identical for KTX2 and JPG, WebGL and WebGPU.
@@ -1538,14 +1707,18 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.repeat.set(1, -1); t.offset.set(0, 1);
     t.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = T.maxAnisotropy ?? 8; t.needsUpdate = true; return t;
   };
-  // a missing map resolves to a 1x1 mid-grey stand-in (a shell without a paint split has no paint_<size>): a hung promise left the car unbuilt
-  const grey = (): THREE.Texture => { const d = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1); d.needsUpdate = true; return d; };
-  const load = (name: string, color: boolean): Promise<THREE.Texture> => {
-    const url = `${T.dir}${name}_${texSize}.jpg`;
-    let p = _texShared.get(url);
-    if (!p) { p = new Promise((res) => loadKtxOrPlain(url, (t) => res(prep(t, color)), () => res(grey()))); _texShared.set(url, p); }
-    return p;
+  // Missing normals must be flat, not grey (a near-zero tangent normal).
+  const requestMap = (name: string, color: boolean, size: number) => {
+    const url = T.dir + name + '_' + size + '.jpg';
+    return sharedAsset(_texShared, url, () => new Promise<THREE.Texture>((resolve, reject) =>
+      loadKtxOrPlain(url, t => resolve(prep(t, color)), () => reject(new Error(url)))));
   };
+  const load = (name: string, color: boolean) => requestMap(name, color, texSize).catch(() => {
+    const pixel = name === 'nrm' ? [128, 128, 255, 255] : name === 'mr' ? [0, 175, 0, 255] : [128, 128, 128, 255];
+    const t = new THREE.DataTexture(new Uint8Array(pixel), 1, 1);
+    t.needsUpdate = true;
+    return t;
+  });
   const loader = new GLTFLoader();
   const levels = lean ? T.lods.filter((_, i) => i > 0 || T.lods.length === 1) : T.lods;
   // per LOD file: geometry by primitive name, in the car frame
@@ -1562,18 +1735,32 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
       const key = (m.name || m.parent?.name || 'trim').replace(/\.\d+$/, '');
       parts[parts[key] ? `${key}#${m.id}` : key] = m.geometry.clone().applyMatrix4(m.matrixWorld);
     });
+    // seam-welded, faired normals (fairShellNormals): worked out once per file, each car gets its own copy (dents tilt one car's normals)
+    let faired = _nrmShared.get(url);
+    if (!faired) {
+      fairShellNormals(Object.values(parts));
+      faired = {};
+      for (const [k, geo] of Object.entries(parts)) faired[k] = (geo.getAttribute('normal') as THREE.BufferAttribute).array as Float32Array;
+      _nrmShared.set(url, faired);
+      for (const [k, geo] of Object.entries(parts)) geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(faired[k]), 3));
+    } else {
+      for (const [k, geo] of Object.entries(parts)) {
+        const f = faired[k];
+        if (f && f.length === (geo.getAttribute('position') as THREE.BufferAttribute).count * 3) geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(f), 3));
+      }
+    }
     return parts;
   };
-  const [files, map, nrm, mr, pmap] = await Promise.all([
+  const [files, map, nrm, mr] = await Promise.all([
     Promise.all(levels.map(async ([dist, file]) => [dist, await loadParts(file)] as [number, Record<string, THREE.BufferGeometry>])),
-    load('base', true), load('nrm', false), load('mr', false), load('paint', true),
+    load('base', true), load('nrm', false), load('mr', false),
   ]);
   trimMat.map = map; trimMat.normalMap = nrm; trimMat.roughnessMap = mr; trimMat.metalnessMap = mr;   // glTF packing: G = roughness, B = metalness
   // The generator painted the turntable's reflections into the windows and drew the tail lamps as plain red texels, so the glass showed the
   // same sky whatever was around it and the lamps never lit. Trim triangles are re-sorted by the base map under them and where they sit:
   // dark greenhouse texels become real glass (no albedo, live environment reflections with Fresnel), red rear texels become lamp lenses
   // whose glow follows the brake and the running lights.
-  const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x06090d, roughness: 0.025, metalness: 0, ior: 1.52, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.35, normalMap: nrm, normalScale: new THREE.Vector2(0.08, 0.08), side });
+  const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x06090d, roughness: 0.025, metalness: 0, ior: 1.52, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.35, side });
   glassMat.name = `${spec.id}-glass`;
   glassMat.userData.allowCarProbe = true;
   const tailMat = new THREE.MeshPhysicalMaterial({ color: 0x5a0306, map, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, emissive: 0xff1a12, emissiveMap: map, emissiveIntensity: 0.15, envMapIntensity: 1.1, side });
@@ -1581,6 +1768,9 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const pxUrl = `${T.dir}base_1024.jpg`;
   if (!_pxShared.has(pxUrl)) _pxShared.set(pxUrl, loadPixels(pxUrl));
   const basePx = await _pxShared.get(pxUrl)!;
+  let palette = _palShared.get(pxUrl);
+  if (!palette && basePx && files.length) { palette = shellPalette(Object.values(files[0][1]), basePx); _palShared.set(pxUrl, palette); }
+  palette?.forEach((k, i) => delightKeys[i]?.copy(k));                            // no pixels (e.g. CORS): the keys stay zero and the map is untouched
   const triClass = (geo: THREE.BufferGeometry): Uint8Array | null => {
     const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined, uvA = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
     if (!basePx || !pos || !uvA) return null;
@@ -1616,13 +1806,13 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     sub.setIndex(count > 65535 ? new THREE.Uint32BufferAttribute(list, 1) : new THREE.Uint16BufferAttribute(list, 1));
     return sub;
   };
-  paintMat.map = pmap; paintMat.normalMap = nrm;
-  // hero polish (12-13): the generated normal map carries the generator's surface noise, which at full strength read as blotchy, hammered
-  // panels. Paint is Class-A: the base keeps a third of that relief (panel creases still show), and the clearcoat rides the smooth geometry
-  // normal above it, so reflections run clean along the body. A deeper, tighter coat than before (0.3/0.1) gives the wet-look depth; it
-  // stays under 0.6 because a full coat whitewashed the rear haunches at grazing sky angles in the driving scene.
-  paintMat.normalScale.set(0.35, 0.35);
-  paintMat.clearcoat = 0.55; paintMat.clearcoatRoughness = 0.045; paintMat.roughness = 0.3; paintMat.specularIntensity = 0.85;
+  // The segmented paint is a solid pigment. The scan's lighting and trim normals
+  // contain baked highlights and compression islands that move with the car.
+  paintMat.map = null; paintMat.normalMap = null;
+  // Keep stamped panel detail below the clear layer. The scan also contains baked lighting noise.
+  paintMat.normalScale.setScalar(0.14);
+  trimMat.normalScale.setScalar(0.65);
+  paintMat.clearcoat = 0.55; paintMat.clearcoatRoughness = 0.155; paintMat.roughness = 0.3; paintMat.specularIntensity = 0.85;
   trimMat.needsUpdate = paintMat.needsUpdate = true;
   // which part a primitive belongs to: 'paint' / 'trim' are the body, '<panel>_paint' a panel (folded into the body when it has no hinge)
   const partOf = (key: string): { part: string; paint: boolean } => {
@@ -1646,6 +1836,10 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
         if (!refCls) { cls = own; if (own) ref = buildTriClassIndex(geo, own); }
         else cls = transferTriClass(geo, refCls, 0.12, own);
       }
+      if (paint) {
+        const detail = bodyDetail(spec, [geo], origin, part, !pnames.length, true);
+        if (detail) { detail.position.copy(hinge).negate(); lvl.add(detail); }
+      }
       if (hinge.lengthSq()) geo.translate(-hinge.x, -hinge.y, -hinge.z);
       let base = geo;
       if (cls && cls.some((k) => k > 0)) {
@@ -1657,12 +1851,13 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
           const sm = new THREE.Mesh(sub, mat); sm.castShadow = k === 1; sm.receiveShadow = true; sm.userData.sharedShell = true;
           lvl.add(sm);
         }
-        if (rest) base = rest;
+        if (!rest) continue; // all triangles already emitted as glass or lamps
+        base = rest;
       }
       const m = new THREE.Mesh(base, paint ? paintMat : trimMat); m.castShadow = true; m.receiveShadow = true;
       lvl.add(m);
       if (pnames.length) {                                                       // shares the geometry, so dents carry over
-        const ln = new THREE.Mesh(geo, liningMat); ln.receiveShadow = true; ln.userData.lining = true;
+        const ln = new THREE.Mesh(geo, liningMat); ln.receiveShadow = true; ln.userData.lining = true; ln.userData.cabinLiner = true;
         lvl.add(ln);
       }
     }
@@ -1683,38 +1878,56 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     lodList.push({ lod, part, hinge });
     return lod;
   };
-  // the hero level for a lean (non-high tier) car, loaded on demand: a replay's close and long-lens shots need the best mesh and the 2048 maps
-  // whatever the live tier, so the first replay fetches lod0 and puts it in front of the lean levels (which get their files' own distances back)
-  let heroLoad: Promise<void> | null = null;
-  const loadHero = (): Promise<void> => {
-    if (heroLoad) return heroLoad;
-    heroLoad = (async () => {
-      if (lean && T.lods.length > 1) {
-        const [dist0, file0] = T.lods[0];
-        const parts = await loadParts(file0);
-        for (const { lod, part, hinge } of lodList) {
-          lod.levels.forEach((l, i) => { l.distance = levels[i]?.[0] ?? l.distance; });
-          const b = buildLevel(part, hinge, parts, null);
-          if (getRegionTslContext()) sanitizeObjectForWebGPU(b.lvl);
-          lod.addLevel(b.lvl, dist0);
-          if (lod.userData.forceLevel !== undefined) lod.userData.forceLevel = 0;
-        }
+  const shot = new ShotDetail();
+  if (lean && T.lods.length > 1) {
+    // The list is populated by lodFor before the first shot. Keep live distances intact.
+    const baseLevels = new Map<THREE.LOD, THREE.Object3D>();
+    const replace = (lod: THREE.LOD, next: THREE.Object3D) => {
+      const level = lod.levels[0];
+      lod.remove(level.object);
+      level.object = next;
+      lod.add(next);
+    };
+    shot.register(async () => {
+      const parts = await loadParts(T.lods[0][1]);
+      return lodList.map(({ lod, part, hinge }) => {
+        const { lvl } = buildLevel(part, hinge, parts, null);
+        if (getRegionTslContext()) sanitizeObjectForWebGPU(lvl);
+        return { lod, lvl };
+      });
+    }, entries => {
+      for (const { lod, lvl } of entries) {
+        if (!lvl.children.length) continue;
+        baseLevels.set(lod, lod.levels[0].object);
+        replace(lod, lvl);
       }
-      if (texSize < 2048) {
-        const big = (name: string, color: boolean): Promise<THREE.Texture> => new Promise((res) => loadKtxOrPlain(`${T.dir}${name}_2048.jpg`, (t) => res(prep(t, color))));
-        const [bMap, bNrm, bMr, bPaint] = await Promise.all([big('base', true), big('nrm', false), big('mr', false), big('paint', true)]);
-        const swap = (mat: THREE.MeshStandardMaterial, key: 'map' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'emissiveMap', from: THREE.Texture, to: THREE.Texture): void => {
-          if (mat[key] === from) { mat[key] = to; mat.needsUpdate = true; }
-        };
-        for (const m of [trimMat, paintMat, glassMat, tailMat] as THREE.MeshStandardMaterial[]) {
-          swap(m, 'map', map, bMap); swap(m, 'map', pmap, bPaint); swap(m, 'emissiveMap', map, bMap);
-          swap(m, 'normalMap', nrm, bNrm); swap(m, 'roughnessMap', mr, bMr); swap(m, 'metalnessMap', mr, bMr);
-        }
-        // the lean maps are shared with every other copy of this car on the road: they stay loaded
+    }, () => {
+      baseLevels.forEach((base, lod) => replace(lod, base));
+      baseLevels.clear();
+    });
+  }
+  if (texSize < 2048) {
+    type Key = 'map' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'emissiveMap';
+    const upgrade = (name: string, color: boolean, base: THREE.Texture, keys: Key[]) => {
+      const bindings: [THREE.MeshStandardMaterial, Key][] = [];
+      for (const mat of [trimMat, paintMat, tailMat]) {
+        for (const key of keys) if (mat[key] === base) bindings.push([mat, key]);
       }
-    })().catch(() => { /* keep the lean levels */ });
-    return heroLoad;
-  };
+      if (!bindings.length) return;
+      let current = base;
+      const bind = (next: THREE.Texture) => {
+        for (const [mat, key] of bindings) {
+          if (mat[key] === current) { mat[key] = next; mat.needsUpdate = true; }
+        }
+        current = next;
+      };
+      shot.register(() => requestMap(name, color, 2048), bind, () => bind(base));
+    };
+
+    upgrade('base', true, map, ['map', 'emissiveMap']);
+    upgrade('mr', false, mr, ['roughnessMap', 'metalnessMap']);
+    upgrade('nrm', false, nrm, ['normalMap']);
+  }
   const g = new THREE.Group();
   g.name = `scan-${spec.id}`;
   const origin = new THREE.Vector3(0, 0, 0);                                       // game_ready.py writes the car frame: centred, wheels on y = 0
@@ -1743,7 +1956,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
     cab.add(cg, buildDriver(accent, spec.cabin));
     g.add(cab);
     inside.push({ grp: cab, panels: pnames.filter((n) => n.startsWith('door')) });
-    if (spec.engine && panelSpecs.hood) { const e = buildDetailedEngine(spec.engine); g.add(e); inside.push({ grp: e, panels: ['hood'] }); }
+    if (spec.engine && panelSpecs.hood) { const e = buildDetailedEngine(stockEngineBay(spec.id, spec.engine)); g.add(e); inside.push({ grp: e, panels: ['hood'] }); }
     if (panelSpecs.trunk) { const tb = buildTrunk(-2.22, 0.6, 1.0); g.add(tb); inside.push({ grp: tb, panels: ['trunk'] }); }
   }
   // a 'driver' group in buildDriver's frame even when there is no stand-in figure: the game seats the player's avatar in it
@@ -1781,7 +1994,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
   const spinBlur = addSpinBlur(WH.map((w) => ({ steer: w.steer, left: w.left, radius: 0.356, faceX: w.front ? 0.147 : 0.162 })));
   if (getRegionTslContext()) sanitizeObjectForWebGPU(g);
   // replay: the best mesh and maps whatever the shot length (the lean tier's lod0 is fetched the first time)
-  g.userData.setHero = (on: boolean): void => { forceHeroLod(g, on); if (on) void loadHero(); };
+  g.userData.setHero = (on: boolean): void => { shot.setActive(on); forceHeroLod(g, on); };
   let ang = 0, rotorHeat = 0, tailGlow = 0.12;
   return {
     group: g,
@@ -1791,7 +2004,7 @@ async function loadTexturedScanCar(spec: ScanSpec): Promise<CarRig> {
         if (o.flake !== undefined) paintMat.metalness = 0.12 + Math.max(0, Math.min(1, o.flake)) * 0.8;
         if (o.finish !== undefined) {
           // 0 gloss, 1 satin, 2 matte, 3 chrome
-          const f = [[0.3, 0.55, 0.045], [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][Math.max(0, Math.min(3, Math.round(o.finish)))];
+          const f = [[0.3, 0.55, 0.085], [0.5, 0.15, 0.35], [0.78, 0, 0.6], [0.06, 0, 0.05]][Math.max(0, Math.min(3, Math.round(o.finish)))];
           paintMat.roughness = f[0]; paintMat.clearcoat = f[1]; paintMat.clearcoatRoughness = f[2];
           paintMat.userData.probeLook = Math.round(o.finish) === 0 ? GLOSS_PROBE_LOOK : null;
           if (o.finish === 3) paintMat.metalness = 1;
@@ -1875,10 +2088,12 @@ export const TRAFFIC_SCAN_IDS: string[] = Object.entries(SCAN_SPECS)
   .map(([id]) => id);
 
 export function hasScanCar(id: string): boolean {
-  return id in SCAN_SPECS;
+  return !!raceDesign(id) || id in SCAN_SPECS;
 }
 
 export function loadScanCarById(id: string): Promise<CarRig> {
+  const design = raceDesign(id);
+  if (design) return Promise.resolve(buildSeriesCar(id,buildDriver(design.color)));
   return loadScanCar(SCAN_SPECS[id] ?? SCAN_SPECS.kestrel);
 }
 
@@ -2200,6 +2415,12 @@ export async function loadScanOpponentCar(
   paintHex: number | string,
   quality: 'hero' | 'traffic' = 'hero',
 ): Promise<THREE.Group> {
+  if (raceDesign(id)) {
+    const rig=buildSeriesCar(id,new THREE.Group(),true);
+    rig.paint?.set({color:new THREE.Color(paintHex).getHex()});
+    rig.group.userData.update=rig.update;
+    return rig.group;
+  }
   // 12-13: a race opponent whose car has a textured, game-ready shell races in that body (the same build the player drives, so rivals
   // look as good as the hero car), at every quality and in free roam and cops-and-robbers too: cars always look their best. The shell is
   // ~10 draws against the lean scan build's ~12 and loads 1024 maps off the high tier. Its own paint stays when the shell has no paint split;

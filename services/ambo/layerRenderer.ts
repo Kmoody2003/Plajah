@@ -89,10 +89,15 @@ export class LayerRenderer {
   private ghosts: Array<{ source: LayerSource; until: number }> = [];
   private backdrop: BackdropScratch = { small: null };
   private frameNo = 0;
+  private ctx: CanvasRenderingContext2D | null = null;
+  /** Monotonic anchor mapping rAF frameTs onto getProgramEpochMs() without Date.now() jitter. */
+  private epochPerfOrigin = 0;
+  private epochWallMs = 0;
 
   constructor(private canvas: HTMLCanvasElement, private frame: RenderFrame = { w: 1920, h: 1080 }) {
     canvas.width = frame.w;
     canvas.height = frame.h;
+    this.ctx = canvas.getContext('2d');
   }
 
   setOptions(o: RendererOptions) { this.opts = { ...this.opts, ...o }; }
@@ -219,14 +224,24 @@ export class LayerRenderer {
     if (this.running) return;
     this.running = true;
     this.startedAt = performance.now();
+    const anchorEpoch = () => {
+      const epochMs = getProgramEpochMs();
+      if (epochMs !== this.epochWallMs) {
+        this.epochWallMs = epochMs;
+        this.epochPerfOrigin = epochMs > 0 ? performance.now() - (Date.now() - epochMs) : this.startedAt;
+      }
+    };
+    anchorEpoch();
     const loop = (frameTs: number) => {
       if (!this.running) return;
       const epochMs = getProgramEpochMs();
-      const timeSec = epochMs > 0 ? (Date.now() - epochMs) / 1000 : (performance.now() - this.startedAt) / 1000;
-      // The rAF timestamp, not performance.now(): it is identical for every renderer's callback in
-      // one frame. With performance.now(), Program + Preview + each multiview tile landing a few ms
-      // apart read as extra "frames", the governor learned a 4–5 ms vsync on a 60 Hz screen, decided
-      // the GPU was drowning and dropped every look to its lowest tier (1/3-rate, half-res).
+      if (epochMs !== this.epochWallMs) {
+        this.epochWallMs = epochMs;
+        this.epochPerfOrigin = epochMs > 0 ? frameTs - (Date.now() - epochMs) : this.startedAt;
+      }
+      // Hardware-VSync-locked monotonic time from rAF frameTs: eliminates Windows Date.now()
+      // integer-ms wall-clock jitter so visualizers & transitions advance smoothly every vsync.
+      const timeSec = Math.max(0, (frameTs - this.epochPerfOrigin) / 1000);
       reportFrame(frameTs);
       this.drawFrame(timeSec);
       this.raf = requestAnimationFrame(loop);
@@ -249,7 +264,7 @@ export class LayerRenderer {
 
   /** One frame. Exposed so an offline export can pump it deterministically. */
   drawFrame(timeSec: number) {
-    const ctx = this.canvas.getContext('2d');
+    const ctx = this.ctx ?? (this.ctx = this.canvas.getContext('2d'));
     if (!ctx) return;
     const { w, h } = this.frame;
 

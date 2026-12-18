@@ -301,7 +301,12 @@ export function stepCarDynamics(
   // Counter-steer headroom: when steering into a slide (same sign as beta0), always unlock full lock to catch & hold the drift
   const counterSteering = shaped * beta0 > 0 && Math.abs(beta0) > 0.06;
   const lock = counterSteering ? Math.min(effSteerMax, Math.max(baseLock, Math.abs(beta0) * 1.15 + c.alphaP)) : baseLock;
-  const driverDelta = shaped * lock;
+  // Restore some steering travel under load transfer. Never change the sign,
+  // add steering with a centred stick or affect raw wheel steering.
+  const trail = assists.steerLimit && !input.handbrake && d.u > 0
+    ? Math.min(1,input.brake*1.6) * lowT * (1-0.55*hiT) : 0;
+  const turnIn = shaped * (1 + trail * (1 - Math.abs(shaped)) * (yawA ? 0.32 : 0.16));
+  const driverDelta = turnIn * Math.min(effSteerMax, lock * (1 + trail * (yawA ? 0.26 : 0.18)));
   // Counter-steer assistance:
   // - Arcade: catches genuine slides past 8° without fighting driver turn-in.
   // - Keyboard in Simulation (when steering assist is on): subtle thumbstick-compensation catch past 9.5° so binary WASD
@@ -334,17 +339,16 @@ export function stepCarDynamics(
   else d.reverseHold = 0;
   if (d.gear === -1 && input.throttle > 0.2 && d.u > -0.6) d.gear = 1;
   const rev = d.gear === -1;
-  const throttle = rev ? input.brake : input.throttle;
+  // Let a braking driver unload the driven axle even with both triggers held.
+  const throttle = rev ? input.brake : input.throttle * (!assists.steerLimit || input.handbrake ? 1 : 1 - Math.min(1, input.brake * 1.6));
   const rawBrake = rev ? input.throttle : input.brake;
-  // Keyboard / binary-button trail-brake compensation:
-  // On a controller, a player feathers LT to ~70% while turning in; on a keyboard, S is strictly 100% slam-brake.
-  // When ABS is enabled and braking with a binary button while turning, smoothly feather into the optimal trail-braking
-  // pressure (preserving strong deceleration AND sharp front turn-in simultaneously). Straight-line S braking stays 100%!
-  const steerDemand0 = Math.min(1, Math.abs(shaped));
-  const binaryTrailFeather = !rev && assists.abs && !input.analogPedals && rawBrake > 0.4 && steerDemand0 > 0.25 && d.u > 4
-    ? (1 - (0.10 + 0.30 * (assists.brakeStab ?? 0) * Math.min(1, Math.max(0, (d.u - 12) / 14))) * Math.min(1, (steerDemand0 - 0.25) / 0.75))
-    : 1;
-  const brake = rawBrake * binaryTrailFeather;
+  // Preserve front lateral grip at high pedal pressure, including LT. Leave
+  // light trail braking, straight stops and the raw wheel model untouched.
+  const corner = Math.min(1, Math.max(0,(Math.abs(shaped)-0.05)/0.62));
+  const pressure = Math.max(0, (rawBrake-0.32)/0.68);
+  const reserve = !rev && !input.handbrake && (assists.abs || assists.steerLimit)
+    ? corner * Math.min(1, Math.max(0,(d.u-2)/6)) * (yawA ? 0.43 : 0.31) : 0;
+  const brake = rawBrake - pressure * reserve;
 
   const n = Math.max(1, Math.ceil(frame * SIM_HZ)), h = frame / n;
   // the ground under each wheel this frame (end of the frame), against the plane the body sits on
@@ -490,7 +494,12 @@ export function stepCarDynamics(
     const tcsTarget = assists.tcs && Te > 0 && maxUse > tcsAt ? Math.max(0.1, 1 - (maxUse - tcsAt) * 3) : 1;
     d.tcs += (tcsTarget - d.tcs) * Math.min(1, h * (tcsTarget < d.tcs ? 60 : 8));
     const declutch = input.handbrake;                                          // the handbrake declutches, so it can lock the rears on any drivetrain
-    const Tin = declutch ? 0 : Te * d.tcs * stmCut * ratio * c.eta;                    // torque into the axle(s)
+    const demand = declutch ? 0 : Te * d.tcs * stmCut * ratio * c.eta;
+    // Progressive clutch/motor engagement. Fade the wheel-torque limit away
+    // as road speed builds, leaving the engine curve and gearing intact.
+    const pull = Math.min(1, Math.abs(d.u) / 24);
+    const wheelLimit = c.m * c.R * ((c.frontDrive > 0 && c.frontDrive < 1 ? 8.1 : 7.3) + 4.8 * pull);
+    const Tin = !rev && demand > wheelLimit ? wheelLimit + (demand - wheelLimit) * pull ** 3 : demand;                    // torque into the axle(s)
     const engaged = d.shift === 0 && !clutchSlip && d.gear !== 0 && !declutch;
     const Ieng = engaged ? c.engineI * ratio * ratio : 0;
 
@@ -588,7 +597,7 @@ export function stepCarDynamics(
       let TbDriver = brakeHeld * c.brakeTotal * effBrakeShare * cbcTrim;
       // trail-brake stability: the rear brakes ease off as the car turns or its tail starts to step out, so the rear tyres keep the side grip
       // that holds the line (the fronts still do most of the stopping, as weight moves onto them)
-      if (i >= 2 && (assists.brakeStab ?? 0) > 0) TbDriver *= 1 - (assists.brakeStab ?? 0) * Math.min(1, steerFrac * 0.7 + Math.abs(beta) / 0.10);
+      if (i >= 2 && (assists.brakeStab ?? 0) > 0) TbDriver *= 1 - (assists.brakeStab ?? 0) * Math.min(1, steerFrac * 0.22 + Math.abs(beta) / 0.25);
       const TbHand = input.handbrake && i >= 2 ? c.handbrakeT : 0;
       let TbEsc = escBrake[i];
       // Proportional ABS + Cornering Brake Control (CBC): holds peak stopping force straight ahead and proactively reserves
@@ -596,7 +605,7 @@ export function stepCarDynamics(
       if (assists.abs && Math.abs(Vx) > 1.5 && !(input.handbrake && i >= 2)) {
         const latLoad = Math.min(1, Math.max(Math.abs(wh.alpha) / c.alphaP, steerFrac * 0.85));
         const stab = assists.brakeStab ?? 0;
-        const cbcDrop = i < 2 ? (isOutsideWheel ? 0.19 + 0.75 * stab : 0.08 + 0.6 * stab) : (isOutsideWheel ? 0.10 + 0.5 * stab : 0.05 + 0.5 * stab);
+        const cbcDrop = i < 2 ? (isOutsideWheel ? 0.19 + 0.66 * stab : 0.08 + 0.53 * stab) : (isOutsideWheel ? 0.10 + 0.32 * stab : 0.05 + 0.32 * stab);
         const kTarget = c.kappaP * (1.04 - cbcDrop * latLoad);
         const brakeSlip = -wh.kappa * Math.sign(Vx);
         const totalBrake = TbDriver + TbEsc;

@@ -24,7 +24,7 @@ export interface ForgeModel {
   blurb: string;
   /** 0 for local models; per-unit credits for cloud models. */
   creditsPerUnit: number;
-  unitLabel: 'img' | 'sec' | 'min' | 'mesh';
+  unitLabel: 'img' | 'sec' | 'min' | 'mesh' | 'clip';
   /** Cloud lane or undefined for local. */
   lane?: 'standard' | 'premium';
   /** Allowed on the current account (populated from /api/gen-cloud/engines; local is always allowed). */
@@ -53,6 +53,7 @@ const LOCAL_MODALITY: Partial<Record<ModelPackage['category'], { modality: Forge
   detail_upscale: { modality: 'upscale', needsSource: true },
   cinema_video: { modality: 'video', needsSource: true },
   voice_dialogue: { modality: 'audio' },
+  sfx_generation: { modality: 'audio' },
 };
 
 const CLOUD_ACCENTS: Record<string, string> = {
@@ -70,6 +71,8 @@ const CLOUD_ACCENTS: Record<string, string> = {
   'cinema-4k': '#6B0099',
   'voice': '#06D6A0',
   'voice-studio': '#D40055',
+  'sfx': '#00DAF3',
+  'sfx-cinema': '#B84DFF',
 };
 
 /** Build the unified hybrid model list combining installed/available local models + live cloud engines. */
@@ -93,7 +96,7 @@ export function buildForgeCatalog(opts: {
       runtime: 'local',
       blurb: pkg.recommendedRole || pkg.description,
       creditsPerUnit: 0,
-      unitLabel: mapped.modality === 'video' ? 'sec' : mapped.modality === 'audio' ? 'min' : 'img',
+      unitLabel: mapped.modality === 'video' ? 'sec' : pkg.category === 'sfx_generation' ? 'clip' : mapped.modality === 'audio' ? 'min' : 'img',
       allowed: true,
       vramGb: pkg.vramRequiredGb,
       sizeGb: pkg.sizeGb,
@@ -132,7 +135,7 @@ export function buildForgeCatalog(opts: {
       ? 'upscale'
       : e.kind === 'video'
       ? 'video'
-      : e.kind === 'voice'
+      : e.kind === 'voice' || e.kind === 'sfx'
       ? 'audio'
       : 'image';
     const defaultRes = e.resolutions?.[0];
@@ -145,7 +148,7 @@ export function buildForgeCatalog(opts: {
       runtime: 'cloud',
       blurb: e.blurb,
       creditsPerUnit: credits,
-      unitLabel: modality === 'video' ? 'sec' : modality === 'audio' ? 'min' : 'img',
+      unitLabel: modality === 'video' ? 'sec' : e.kind === 'sfx' ? 'clip' : modality === 'audio' ? 'min' : 'img',
       lane: e.lane,
       allowed: e.allowed,
       upgradeTo: e.upgradeTo,
@@ -210,6 +213,10 @@ export function estimateForgeCredits(
     return Math.round(rate * sec);
   }
   if (model.modality === 'audio') {
+    if (model.unitLabel === 'clip') {
+      const count = Math.max(1, Math.min(4, params.count ?? 1));
+      return model.creditsPerUnit * count;
+    }
     const mins = Math.max(1, Math.ceil((params.textLength ?? 300) / 900));
     return model.creditsPerUnit * mins;
   }

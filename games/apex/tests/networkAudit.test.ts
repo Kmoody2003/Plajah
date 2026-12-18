@@ -58,3 +58,21 @@ test('grade separation: a street under a freeway, and a bridge over a road, are 
   const k = buildRoadGraph([{ id: 'a', cls: 'street', pts: [[-50, 0], [50, 0]], ys: [2.5, 2.5] }, { id: 'b', cls: 'street', pts: [[0, -50], [0, 50]], ys: [2, 2] }]);
   assert.equal(k.stats.junctions, 1, 'level: a junction');
 });
+
+test('Kettle Pass joins Southgate without an unprotected freeway crossing', () => {
+  assert.equal(after.unbridgedCrossings, 0, JSON.stringify(after.examples.unbridged));
+  const pass = net.roads.find(r => r.id === 's5')!;
+  const farm = net.country.find(r => (r as {name?:string}).name?.includes('Southgate'))!;
+  assert.ok(farm && pass);
+  assert.ok(farm.xz.some(([x,z]) => Math.hypot(x-pass.pts[0][0],z-pass.pts[0][1]) < 10));
+});
+
+test('new scenic alternatives survive network repairs and meet both collectors', () => {
+  for (const name of ['Orchard Bluff Scenic Drive','Timber Hollow Cutoff','North Orchard Trail']) {
+    const r = net.country.find(r => (r as {name?:string}).name === name)!;
+    assert.ok(r, name);
+    assert.equal(r.xz[0][0], -1116);
+    assert.equal(r.xz[r.xz.length-1][0], -24);
+    assert.ok(r.xz.length > 70);
+  }
+});

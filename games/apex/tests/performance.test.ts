@@ -40,3 +40,20 @@ test('one streaming stall retains 60 Hz quality, sustained misses still lower it
   assert.equal(governorFrameMs(24 * 25, 24, 25), 25);
   assert.ok(governorFrameMs(20 * target + 4 * 34, 24, 34) > target * 1.12);
 });
+
+import { racingBudget, frameWindow } from '../src/performance';
+
+test('integrated High budget preserves discrete defaults and respects overrides', () => {
+  assert.equal(racingBudget('', 'Intel(R) Arc(TM) Graphics', null).lean, true);
+  assert.equal(racingBudget('windows-arm-adreno', '', null).lean, true);
+  assert.equal(racingBudget('desktop-igpu', 'NVIDIA RTX 4070', null).lean, false);
+  assert.equal(racingBudget('', 'Intel Arc A770', null).lean, false);
+  assert.equal(racingBudget('', 'Intel', '0').lean, false);
+  assert.equal(racingBudget('', '', '1').startScale, 0.78);
+});
+
+test('governor samples shorter windows when racing slows down', () => {
+  assert.equal(frameWindow(16.67), 24);
+  assert.equal(frameWindow(33), 12);
+  assert.equal(frameWindow(100), 8);
+});

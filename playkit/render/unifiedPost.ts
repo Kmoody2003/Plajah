@@ -23,6 +23,7 @@ import {
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { godrays } from 'three/addons/tsl/display/GodraysNode.js';
+import { bilateralBlur } from 'three/addons/tsl/display/BilateralBlurNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
@@ -87,7 +88,11 @@ export interface PlaykitPostOptions {
    * made one) and the scene camera; returns the new colour node.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  stylize?: (ctx: { color: any; depth: any; normal: any; camera: THREE.Camera; sourceTex?: any }) => any;
+  stylize?: (ctx: { color: any; depth: any; normal: any; camera: THREE.Camera; sourceTex?: any; internalRtt?: (node: any) => any }) => any;
+  /** Hand the stylize stage an internal-resolution RTT helper: a stage that bakes its input with a bare rtt() then renders a full output-size
+   *  intermediate (on a 0.55-scale iGPU frame, a 1430x1136 pass for a 786x624 image). Off by default: at internal scale < 1 it changes what
+   *  a neighbour-tap sharpen sees, so callers opt in where the extra full-res pass costs more than it gives (lean / iGPU tiers). */
+  stylizeInternalRtt?: boolean;
   /**
    * Optional finish after TRAA: sharpening and grain belong on the resolved image. Run before TRAA they sharpen the jitter itself and add
    * per-frame noise the history clamp reads as motion (crawling edges, shimmer). Gets the resolved texture node, returns the new colour.
@@ -322,7 +327,11 @@ export function createPlaykitPostPipeline(
       g.maxDensity.value = 0.45;
       g.distanceAttenuation.value = 2.0;
       const k = reference('intensity', 'float', sun);
-      rays = g.getTextureNode().r.mul(uniform(sun.color)).mul(k.mul(1.2 / 5.2).min(1.0)).mul(look.rays ?? 1);
+      // The raymarch is dithered (interleaved gradient noise) at half res; without TRAA that dither shows as a
+      // checker/stripe pattern around the sun. Smooth it at the same half res, edge-aware so rays don't bleed over towers.
+      const gb = bilateralBlur(g.getTextureNode(), float(1), 3, 0.25);
+      (gb as unknown as { resolutionScale: number }).resolutionScale = 0.5;
+      rays = gb.r.mul(uniform(sun.color)).mul(k.mul(1.2 / 5.2).min(1.0)).mul(look.rays ?? 1);
       const gain = scene.userData.godraysGain as { value: number } | undefined;
       if (gain) rays = rays.mul(reference('value', 'float', gain));
       activePasses.push('godrays');
@@ -342,8 +351,11 @@ export function createPlaykitPostPipeline(
       bloomStrengthControl = uLean;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const bright = vec4((max as any)(c.rgb.sub(float(look.bloomThreshold ?? 0.9)), float(0)), 1);
+      // Step 1 texel, not 2: GaussianBlurNode taps at uv ± dir·i texels, so a 2-texel stride only ever lands on texel centres of one parity. A glint
+      // one quarter-res texel wide then lit every other column/row: the vertical bars / checker around sun glints (period 8 internal px).
+      // sigma 9 at stride 1 keeps the old reach (sd ~7 texels, 20-texel extent); 41 taps a pass at quarter res instead of 21.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const blurred = gaussianBlur(toInternalRtt(bright, 0.25) as never, float(2.0) as never, 4) as any;
+      const blurred = gaussianBlur(toInternalRtt(bright, 0.25) as never, float(1.0) as never, 9) as any;
       c = c.add(blurred.rgb.mul(uLean));
       activePasses.push('bloom:lean');
     }
@@ -365,7 +377,7 @@ export function createPlaykitPostPipeline(
     if (opts.stylize && !dbg.includes('nostylize')) {
       try {
         const directTex = (!useAo && !useSsr && !rays && !bloomMode) ? colorTex : undefined;
-        c = opts.stylize({ color: c, depth: depthTex, normal: sceneNormal, camera, sourceTex: directTex }).rgb;
+        c = opts.stylize({ color: c, depth: depthTex, normal: sceneNormal, camera, sourceTex: directTex, internalRtt: opts.stylizeInternalRtt ? (n: unknown) => toInternalRtt(n) : undefined }).rgb;
         activePasses.push(directTex ? 'stylize:direct' : 'stylize');
       } catch (err) {
         console.warn('[playkit-post] stylize skipped:', err);

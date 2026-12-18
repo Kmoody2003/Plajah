@@ -123,6 +123,7 @@ export class BroadcastIntro {
   private cloudLayers: HTMLCanvasElement[] = [];
   private cloudFade = -1;
   private lookCur = new THREE.Vector3();
+  private shotDt = 1/60;
   private lookInit = false;
   private padWas = false;
   private onKey: (e: KeyboardEvent) => void;
@@ -343,7 +344,7 @@ export class BroadcastIntro {
     if (pos.y < gh + 0.8) pos.y = gh + 0.8;
     this.high = pos.y - gh > 60;
     if (cut || !this.lookInit || lookRate <= 0) { this.lookCur.copy(look); this.lookInit = true; }
-    else this.lookCur.lerp(look, lookRate);
+    else this.lookCur.lerp(look, 1 - Math.pow(1 - lookRate, this.shotDt * 60));
     cam.position.copy(pos);
     cam.lookAt(this.lookCur);
     if (cam.fov !== fov || cam.near !== near || cam.far !== far) { cam.fov = fov; cam.near = near; cam.far = far; cam.updateProjectionMatrix(); }
@@ -369,7 +370,10 @@ export class BroadcastIntro {
   private trackDolly(u: number, cut: boolean, s0: number, s1: number, side: number, h: number): void {
     const e = ease(u), s = s0 + (s1 - s0) * e;
     const p = this.route.at(this.sStart + s), q = this.route.at(this.sStart + s + 45);
-    const rx = p.dz, rz = -p.dx;                                           // right of the direction of travel
+    // Use a chord across the dolly, avoiding a lateral jump at each polyline joint.
+    const a = this.route.at(this.sStart+s-6), b = this.route.at(this.sStart+s+6);
+    const len = Math.hypot(b.x-a.x,b.z-a.z) || 1;
+    const rx = (b.z-a.z)/len, rz = -(b.x-a.x)/len;                                           // right of the direction of travel
     const pos = new THREE.Vector3(p.x + rx * 9 * side, 0, p.z + rz * 9 * side);
     pos.y = this.d.groundH(pos.x, pos.z) + h;
     const look = new THREE.Vector3(q.x, this.d.groundH(q.x, q.z) + 1.2, q.z);
@@ -387,7 +391,16 @@ export class BroadcastIntro {
     pos.y = this.d.groundH(pos.x, pos.z) + 1.35;
     let near = grid[0], nd = Infinity;
     for (const g of grid) { const dd = Math.abs(along(g.pos) - (L - 2.5)); if (dd < nd) { nd = dd; near = g; } }
-    const look = new THREE.Vector3(near.pos.x, near.pos.y + 0.7, near.pos.z);
+    // Keep driver labels discrete but blend the framing continuously across the two grid columns.
+    const look = new THREE.Vector3();
+    let total = 0;
+    for (const g of grid) {
+      const distance = (along(g.pos) - (L - 2.5)) / 4;
+      const weight = 1 / ((1 + distance * distance) ** 2);
+      look.addScaledVector(g.pos, weight);
+      total += weight;
+    }
+    look.divideScalar(total); look.y += 0.7;
     this.shoot(pos, look, 38, 0.5, 18000, cut, 0.08);
     return near.name;
   }
@@ -515,7 +528,8 @@ export class BroadcastIntro {
   update(dt: number): IntroHandoff | null {
     if (!this.active) return null;
     this.pollPad();
-    const st = this.timeline.step(Math.min(dt, 0.1), this.d.ready());
+    this.shotDt = Math.min(dt, 0.1);
+    const st = this.timeline.step(this.shotDt, this.d.ready());
     const cut = st.changed;
     this.garage?.update(dt);
     if (cut && st.beat === 'garage') this.garage?.setDoor(true);
@@ -525,7 +539,7 @@ export class BroadcastIntro {
       case 'open':
         // the welcome is to camera: the briefing camera's orbit, then a cut to the anchor (once she is built)
         if (!(this.anchorOpen && st.beatT >= OPEN_CUT && this.anchorShot('open', (st.beatT - OPEN_CUT) / Math.max(0.1, st.beatDur - OPEN_CUT), this.anchorCut('open', st), st.elapsed)))
-          this.opening(st.beatU, cut);
+          this.aerial(st.beatU, cut, this.player.yaw + Math.PI * 1.15, 1.12);
         break;
       case 'track': this.trackDolly(st.beatU, cut, 60, 260, 1, 4.5); break;
       case 'lineup': current = this.lineup(st.beatU, cut); break;

@@ -61,7 +61,14 @@ export class GameAudio {
   private lastScrapeAt = 0;
   private lastUpdateAt = 0;
   private sampleBuffers = new Map<string, AudioBuffer>();
-  private tireSampleGain: GainNode | null = null;
+  private rubberVoices: OscillatorNode[] = [];
+  private rubberLevel?: GainNode;
+  /** stick-slip warble on the squeal's pitch (Hz of wobble), the low tread-scrub roar under it, and the sustained metal-on-metal grind of a wall scrape */
+  private squealWobble?: GainNode;
+  private scrubRoar?: GainNode;
+  private grindGain?: GainNode;
+  private grindRes: BiquadFilterNode[] = [];
+  private squealBand?: BiquadFilterNode;
   private gravelSampleGain: GainNode | null = null;
   private brakeSampleGain: GainNode | null = null;
 
@@ -234,7 +241,7 @@ export class GameAudio {
     noiseSrc.buffer = noiseBuf;
     noiseSrc.loop = true;
 
-    const screechFilter = ctx.createBiquadFilter();
+    const screechFilter = this.squealBand = ctx.createBiquadFilter();
     screechFilter.type = 'bandpass';
     screechFilter.frequency.value = 1450;
     screechFilter.Q.value = 5.5;
@@ -247,6 +254,56 @@ export class GameAudio {
     screechGain.connect(sfxBus);
     noiseSrc.start();
     this.screechGain = screechGain;
+    // Two slightly detuned resonances carry the squeal above the motor.
+    const rubber = this.rubberLevel = ctx.createGain();
+    rubber.gain.value = 0;
+    rubber.connect(sfxBus);
+    // A real squeal is a tone, not hiss: the tread sticks and slips hundreds of times a second, so the pitch wobbles and chatters.
+    // Three partials through a resonant band, their pitch shaken by slow random noise (the stick-slip), give the recognisable screech.
+    const rubberBand = ctx.createBiquadFilter();
+    rubberBand.type = 'bandpass'; rubberBand.frequency.value = 1100; rubberBand.Q.value = 1.6;
+    rubberBand.connect(rubber);
+    const wobbleSrc = ctx.createBufferSource();
+    wobbleSrc.buffer = noiseBuf; wobbleSrc.loop = true; wobbleSrc.playbackRate.value = 0.37;
+    const wobbleLp = ctx.createBiquadFilter();
+    wobbleLp.type = 'lowpass'; wobbleLp.frequency.value = 22;
+    const wobble = this.squealWobble = ctx.createGain();
+    wobble.gain.value = 0;
+    wobbleSrc.connect(wobbleLp); wobbleLp.connect(wobble); wobbleSrc.start();
+    this.rubberVoices = [0,1,2].map(i=>{
+      const osc = ctx.createOscillator();
+      osc.type = i === 0 ? 'sawtooth' : i === 1 ? 'triangle' : 'sine';
+      const g = ctx.createGain(); g.gain.value = [0.55, 0.42, 0.3][i];
+      wobble.connect(osc.frequency);
+      osc.connect(g); g.connect(rubberBand); osc.start(); return osc;
+    });
+    // the tread scrubbing sideways: a low, rough roar under the squeal that says the tyres are working hard
+    const scrubSrc = ctx.createBufferSource();
+    scrubSrc.buffer = noiseBuf; scrubSrc.loop = true; scrubSrc.playbackRate.value = 0.83;
+    const roarBand = ctx.createBiquadFilter();
+    roarBand.type = 'bandpass'; roarBand.frequency.value = 520; roarBand.Q.value = 0.9;
+    const roar = this.scrubRoar = ctx.createGain();
+    roar.gain.value = 0;
+    scrubSrc.connect(roarBand); roarBand.connect(roar); roar.connect(sfxBus); scrubSrc.start();
+    // metal on metal: a sustained grind held up while the car scrapes a barrier (each scrape contact refreshes it), with ringing
+    // resonances of the panel and the rail that drift a little on every contact
+    const grindSrc = ctx.createBufferSource();
+    grindSrc.buffer = noiseBuf; grindSrc.loop = true; grindSrc.playbackRate.value = 1.21;
+    const grindHp = ctx.createBiquadFilter();
+    grindHp.type = 'highpass'; grindHp.frequency.value = 700;
+    const grind = this.grindGain = ctx.createGain();
+    grind.gain.value = 0;
+    grindSrc.connect(grindHp);
+    const grindBody = ctx.createGain(); grindBody.gain.value = 0.35;
+    grindHp.connect(grindBody); grindBody.connect(grind);
+    this.grindRes = [1650, 3240, 5180].map((hz, i) => {
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass'; f.frequency.value = hz; f.Q.value = 14 + i * 6;
+      const g = ctx.createGain(); g.gain.value = [2.6, 2.1, 1.5][i];
+      grindHp.connect(f); f.connect(g); g.connect(grind);
+      return f;
+    });
+    grind.connect(sfxBus); grindSrc.start();
 
     // Off-road gravel / sand scrub
     const gravelSrc = ctx.createBufferSource();
@@ -577,13 +634,24 @@ export class GameAudio {
 
     // Tire squeal (asphalt) & gravel/sand scrub (off-road)
     const maxSlip = Math.max(state.wheelSlip[0], state.wheelSlip[1], state.wheelSlip[2], state.wheelSlip[3]);
-    // squeal only when the tyres are really past their grip: a slide of more than about 2.6 m/s sideways (slip 0.35), a burnout, or the handbrake. Ordinary driving, even
-    // fast, has a little sideways slip all the time and must stay silent. Faded out at walking speed.
-    const slipExcess = Math.max(0, (maxSlip - 0.35) / 0.65);
-    const speedGate = Math.min(1, Math.max(0, (state.speedMps - 4) / 8));
-    const targetScreech = state.surface === 'asphalt' && !state.isAirborne ? (state.isDrifting ? 0.12 : slipExcess * slipExcess * 0.11) * speedGate : 0;
-    this.screechGain.gain.setTargetAtTime(targetScreech, now, 0.045);
-    this.tireSampleGain?.gain.setTargetAtTime(0, now, 0.05);       // the video-derived squeal loop stays off: it is not tied to the physics
+    // Combined tyre utilisation can peak below the old 25% gate on asphalt.
+    const lateral = Math.abs(state.lateralSpeed);
+    const slide = Math.min(1, Math.max(0,(maxSlip-0.085)/0.65,(lateral-1.7)/4.2));
+    const rolling = Math.min(1, Math.max(0, (state.speedMps - 2) / 7));
+    const burnout = throttle > 0.55 && state.gear > 0 && state.speedMps < 12 ? slide * throttle : 0;
+    const scrub = Math.max(burnout, rolling * (state.isDrifting ? 0.95 : slide));
+    const asphalt = state.surface === 'asphalt' && !state.isAirborne;
+    const pitch = 710 + 380*scrub + Math.min(230,state.speedMps*5) + 17*Math.sin(now*49);
+    // the squeal comes in early and loud (a curve, not a line): a tyre near its limit is heard well before it lets go
+    const squeal = asphalt ? Math.pow(scrub, 0.7) : 0;
+    const sqPitch = 0.86 * pitch * (1 - 0.18 * Math.min(1, state.isBraking ? 1 : 0));   // a locked-up brake squeal sits a little lower than a cornering one
+    this.rubberVoices.forEach((o,i)=>o.frequency.setTargetAtTime(sqPitch*[1, 2.01, 2.97][i],now,0.022));
+    this.squealWobble?.gain.setTargetAtTime(22 + 70*squeal, now, 0.05);
+    this.rubberLevel?.gain.setTargetAtTime(0.3*squeal, now, 0.03);
+    this.scrubRoar?.gain.setTargetAtTime(asphalt ? 0.2*scrub*Math.min(1, state.speedMps/18) : 0, now, 0.05);
+    this.squealBand?.frequency.setTargetAtTime(850 + 480*slide + 8*Math.min(62,state.speedMps), now, 0.045);
+    this.squealBand?.Q.setTargetAtTime(3.8 + 5*scrub, now, 0.055);
+    this.screechGain.gain.setTargetAtTime(0.2*squeal, now, 0.035);
 
     const offroadFactor = state.surface !== 'asphalt' && !state.isAirborne ? Math.min(1, state.speedMps / 16) * (0.25 + maxSlip * 0.75) : 0;
     if (this.gravelGain) {
@@ -676,9 +744,31 @@ export class GameAudio {
     if (!this.ctx || !out || this.muted || this.paused) return;
     const now = this.ctx.currentTime;
     const power = Math.max(0.12, Math.min(1.0, intensity));
+    const ring = (hz: number, delay: number, duration: number, gain: number) => {
+      const ctx = this.ctx!, osc = ctx.createOscillator(), amp = ctx.createGain();
+      const start = now + delay;
+      osc.frequency.setValueAtTime(hz, start);
+      osc.frequency.exponentialRampToValueAtTime(hz * 0.91, start + duration);
+      amp.gain.setValueAtTime(0.0001, start);
+      amp.gain.linearRampToValueAtTime(gain*power, start + 0.002);
+      amp.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(amp); amp.connect(out); osc.start(start); osc.stop(start + duration);
+    };
+    if (kind === 'scrape' || kind === 'wall') {
+      // hold the metal grind up while contacts keep coming (they arrive every frame or so along a barrier), then let it die away
+      const g = this.grindGain;
+      if (g) {
+        g.gain.cancelScheduledValues(now);
+        g.gain.setTargetAtTime(Math.min(0.5, 0.16 + 0.38 * power), now, 0.012);
+        g.gain.setTargetAtTime(0, now + 0.16, 0.09);
+        this.grindRes.forEach((f, i) => f.frequency.setTargetAtTime([1650, 3240, 5180][i] * (0.88 + Math.random() * 0.26), now, 0.03));
+      }
+    }
     if (kind === 'scrape') {
       if (now - this.lastScrapeAt < 0.12) return;
       this.lastScrapeAt = now;
+      ring(1780 + power*440, 0, 0.115, 0.085);
+      for (let i=0; i<3; i++) ring(3100+Math.random()*2500, i*0.031, 0.024, 0.044);
       if (!this.noiseBuffer) return;
       const ctx = this.ctx;
       const src = ctx.createBufferSource();
@@ -698,6 +788,11 @@ export class GameAudio {
 
     if (now - this.lastCrashAt < 0.095) return;
     this.lastCrashAt = now;
+    ring(kind === 'car' ? 432 : 302, 0, 0.34, 0.14);
+    ring(kind === 'car' ? 1171 : 782, 0.013, 0.21, 0.075);
+    if (power > 0.45) ring(2860, 0.042, 0.085, 0.11);
+    ring(1560,0.006,0.17,0.12);
+    ring(2341,0.029,0.29,0.08);
     const ctx = this.ctx;
 
     // 1. Heavy low-end chassis impact thump

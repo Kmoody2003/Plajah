@@ -46,9 +46,8 @@ ROADS = [
     {"name": "Orchard Lane", "surface": "paved", "half": 3.4, "speed": 70, "grade": 0.08, "bank": 0.05, "endOn": "Finger Lake Loop",
      "cp": [(1068, -4600), (980, -4820), (820, -5020), (620, -5250), (430, -5500)]},
     {"name": "Kettle Pass", "surface": "paved", "half": 3.6, "speed": 60, "grade": 0.08, "bank": 0.06,
-     # both ends used to stop in the grass (65 m and 53 m from dirt tracks): the pass now starts on the east-west country road at z 2340 (a square T)
-     # and ends where the two town streets meet at (2450, 3343)
-     "cp": [(655, 2340), (655, 2440), (655, 2545), (650, 2700), (600, 2870), (610, 3050), (720, 3190), (880, 3250), (1000, 3140), (1040, 2985), (1130, 2850),
+     # Start on Southgate Farm Road, south of the freeway.
+     "cp": [(655.18, 2525.88), (655, 2545), (650, 2700), (600, 2870), (610, 3050), (720, 3190), (880, 3250), (1000, 3140), (1040, 2985), (1130, 2850),
             (1225, 2735), (1320, 2795), (1405, 2715), (1505, 2780), (1600, 2930), (1690, 3140), (1810, 3295), (1975, 3410), (2140, 3380), (2280, 3265), (2400, 3250), (2440, 3300), (2450, 3343)]},
     # Escarpment Road: Finger Lake Loop (west shore, above the lake head) -> foothills -> the Stair (a talus apron on the sheer face, grow_north.py):
     # six legs and five hairpins up its 25 % slope (each leg gains a little more than the slope under it, paying for the flat hairpins) -> the

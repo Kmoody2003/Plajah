@@ -61,6 +61,10 @@ export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; c
   const site = (b: THREE.Box3, x: number, z: number, ry: number, yard = 4): { lo: number; hi: number } | null => {
     const r = lotRect(b, x, z, ry, yard);
     if (placed.some((p) => overlap(p, r))) return null;
+    if (o.rail) {
+      const {x:rx,z:rz,dx,dz}=o.rail, len=Math.hypot(dx,dz);
+      if (len && overlap(r,{x:rx,z:rz,hw:17,hd:211,c:dz/len,s:dx/len})) return null;
+    }
     let lo = Infinity, hi = -Infinity;
     for (const [px, pz] of lotPts(b, x, z, ry, yard)) {
       if (o.water(px, pz) || o.blocked(px, pz, 6)) return null;
@@ -119,7 +123,7 @@ export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; c
   };
 
   // ---- warehouse district (start straight and the esses): logistics centres and bulk warehouses ----
-  line('warehouse', 40, (k) => (k % 2 ? bulkWarehouse(100 + k, 36, 56, 11) : logisticsCentre(200 + k, 84, 52, 12)), 'warehouse', 2, true);
+  line('warehouse', 40, (k) => (k % 2 ? bulkWarehouse(100 + k, 36, 56, 11) : logisticsCentre(200 + k, 84, 52, 12)), 'warehouse', 1, true);
   // ---- the underpass approach: brick manufacturing halls ----
   line('underpass', 30, (k) => piece('manufacturing_hall', () => manufacturingHall(300 + k, 48, 40, 9, 4)), 'manufacturing hall', 2, true);
   // ---- container port and harbour: container blocks inland, quay cranes on the water's edge, the control tower and customs at the hairpin ----
@@ -160,21 +164,37 @@ export function buildIronworksDistrict(o: DistrictOpts): { group: THREE.Group; c
       for (let d = 60; d < 200; d += 10) { const p = R[s[1] % n], x = p[0] + (p[0] - cx) / Math.hypot(p[0] - cx, p[1] - cz) * d, z = p[1] + (p[1] - cz) / Math.hypot(p[0] - cx, p[1] - cz) * d; if (place(flareStack(46), x, z, 0, 'flare', 'pillar')) break; }
     }
   }
+  // Infill leftover industrial frontage with smaller independent service lots.
+  line('container_yard', 18, k => containerBlock(820+k,2,4,3), 'transfer yard', 1, true);
+  line('rail_yard', 18, k => bulkWarehouse(900+k,22,27,8), 'freight depot', 1, true, 12);
+  line('warehouse', 16, k => bulkWarehouse(950+k,18,24,8), 'service shop', 1, true);
   // ---- the freight rail yard on the Port Branch, under the bridge: sidings either side of the main line, wagon strings, a locomotive, a gantry, relay huts ----
   if (o.rail) {
     const { x: rx, z: rz } = o.rail, L = Math.hypot(o.rail.dx, o.rail.dz) || 1, ux = o.rail.dx / L, uz = o.rail.dz / L, vx = -uz, vz = ux;
     const yaw = Math.atan2(ux, uz), LEN = 420;
     const kinds: WagonKind[] = ['hopper', 'tanker', 'boxcar', 'flatcar'];
     for (const off of [-13.5, -9, -4.5, 4.5, 9, 13.5]) {
-      // a siding in pieces, skipping where something stands (the track at grade, a street)
-      for (let s = -LEN / 2; s < LEN / 2; s += 30) {
-        const x = rx + ux * (s + 15) + vx * off, z = rz + uz * (s + 15) + vz * off;
-        if (o.water(x, z) || o.blocked(x, z, 1.5)) continue;
-        const t = railTrack(30); t.position.set(x, o.ground(x, z) - 0.1, z); t.rotation.y = yaw; group.add(t); counts.track = (counts.track ?? 0) + 1;
-        // a wagon on most pieces; a locomotive heads each string
-        if (rnd() < 0.72) {
-          const w = s % 90 === 0 ? locomotive(700 + s) : wagon(kinds[Math.floor(rnd() * kinds.length)], 700 + s + off * 10);
-          w.position.set(x, o.ground(x, z) + 0.55, z); w.rotation.y = yaw; group.add(w); counts.rollingStock = (counts.rollingStock ?? 0) + 1;
+      // Trace a continuous siding from the bridge out. Stop at the first
+      // obstruction instead of restarting beyond it with stranded rolling stock.
+      for (const sign of [-1,1]) {
+        const at = (s:number) => {
+          const x=rx+ux*s+vx*off, z=rz+uz*s+vz*off;
+          return {x,z,y:o.ground(x,z)};
+        };
+        for (let i=0;i<LEN/60;i++) {
+          const s=sign*(i*30+15), p=at(s), a=at(s-15), b=at(s+15);
+          if (Math.abs(a.y-b.y)>1.2 || [a,at(s-7.5),p,at(s+7.5),b].some(q=>
+            o.water(q.x,q.z) || o.blocked(q.x,q.z,1.5) || Math.abs(q.y-p.y)>1.2)) break;
+          const t=railTrack(30), slope=Math.atan2(a.y-b.y,30);
+          t.position.set(p.x,(a.y+b.y)/2-0.1,p.z);
+          t.scale.z=Math.hypot(30,a.y-b.y)/30;
+          t.rotation.set(slope,yaw,0,'YXZ');
+          group.add(t); counts.track=(counts.track??0)+1;
+          if (i===0 || rnd()>0.8) continue;
+          const w=i===1 && sign===1 ? locomotive(700+s) : wagon(kinds[Math.floor(rnd()*kinds.length)],700+s+off*10);
+          w.position.set(p.x,t.position.y+0.75,p.z); w.rotation.copy(t.rotation);
+          group.add(w); counts.rollingStock=(counts.rollingStock??0)+1;
+          solids.push({x:p.x,z:p.z,hw:1.5,hd:8,rot:yaw,kind:'building'});
         }
       }
     }

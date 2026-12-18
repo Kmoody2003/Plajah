@@ -44,6 +44,8 @@ import { CouncilComposerPanel } from '../council/CouncilComposerPanel';
 import { SessionBandConsole } from '../band/SessionBandConsole';
 import { ChoraDirectPanel } from '../composer/ChoraDirectPanel';
 import { VocalTrackPanel } from './VocalTrackPanel';
+import SfxStudioWorkspace from '../../../sfx/SfxStudioWorkspace';
+import { serializeKeraProgram } from '../../../../services/melos/instruments/kera/persist';
 import { layoutVocal } from '../../../../services/melos/direct/vocalScore';
 import { compileSongBrief, type SongBrief } from '../../../../services/melos/direct/songBrief';
 import { parseSongPrompt } from '../../../../services/melos/direct/songPrompt';
@@ -865,6 +867,7 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
   const [bandOpen, setBandOpen] = useState(false);
   const [directOpen, setDirectOpen] = useState(false);
   const [vocalOpen, setVocalOpen] = useState(false);
+  const [sfxOpen, setSfxOpen] = useState(false);
   const [regionPrompt, setRegionPrompt] = useState('');
   const [partInstrument, setPartInstrument] = useState<InstrumentType>('onda');
   const [regionGenerating, setRegionGenerating] = useState(false);
@@ -1369,6 +1372,12 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
                   title="Session Band — thirteen session players who play your song live, take direction, and teach"
                   className={`h-6 px-2 rounded-md text-[10px] font-bold flex items-center gap-1 whitespace-nowrap ${bandOpen ? 'bg-[#8B5CFF] text-white' : 'text-[#B89CFF] hover:bg-white/10'}`}
                 ><Users size={11} /> Session Band</button>
+                <button
+                  onClick={() => setSfxOpen((o) => !o)}
+                  aria-pressed={sfxOpen}
+                  title="Plajah Sound Studio — interactive XY sound pad, KERA acoustic cloner, Code DSP & open-source library"
+                  className={`h-6 px-2 rounded-md text-[10px] font-bold flex items-center gap-1 whitespace-nowrap ${sfxOpen ? 'bg-[#06D6A0] text-black' : 'text-[#5EF2C7] hover:bg-white/10'}`}
+                ><Sparkles size={11} /> SFX Studio</button>
               </div>
             </div>
           )}
@@ -1452,6 +1461,85 @@ export const TimelineView: React.FC<TimelineViewProps> = (p) => {
               endBeats={Math.max(barFloorOf(p.doc, loop.startBeats) + barsSpan(p.doc, barFloorOf(p.doc, loop.startBeats), 4), loop.endBeats)}
               onClose={() => setBandOpen(false)}
             />
+          )}
+          {sfxOpen && (
+            <div className="rounded-xl border border-[#00DAF3]/30 overflow-hidden shadow-2xl" style={{ height: 520 }}>
+              <SfxStudioWorkspace
+                hostMode="chora"
+                compact
+                initialPrompt={regionPrompt || 'heavy punch impact with subway room tail'}
+                onSendToKera={async (program) => {
+                  const engine = BeatsEngine.get();
+                  await engine.init();
+                  let targetId: string | null = null;
+                  p.onMutate((d) => {
+                    const sel = d.arrangement.find((t) => t.id === selectedTrack && t.instrument?.type === 'kera');
+                    const created = sel ?? (() => {
+                      const res = addInstrument(d, 'kera');
+                      return typeof res === 'string' ? d.arrangement.find((x) => x.id === res) : res;
+                    })();
+                    if (created) {
+                      created.name = program.name;
+                      targetId = created.id;
+                    }
+                  });
+                  const serialized = await serializeKeraProgram(program);
+                  if (targetId) {
+                    const tid = targetId;
+                    p.onMutate((d) => {
+                      const t = d.arrangement.find((x) => x.id === tid);
+                      if (t?.instrument) {
+                        t.name = program.name;
+                        t.instrument.kera = serialized as unknown as Record<string, unknown>;
+                      }
+                      if (t) void engine.loadKeraProgram(t, program);
+                    });
+                    openInstrument(tid);
+                  }
+                }}
+                onCommitWav={async ({ blob, name, receipt }) => {
+                  const engine = BeatsEngine.get();
+                  await engine.init();
+                  const ctx = engine.getContext();
+                  if (!ctx) return;
+                  const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+                  const key = `sfx_${receipt.checksum}_${Date.now().toString(36)}`;
+                  engine.setSampleBuffer(key, decoded);
+                  const startBeat = Math.max(0, barFloorOf(p.doc, p.songStartBeats ?? loop.startBeats ?? 0));
+                  const tMap = songTime(p.doc).tempo;
+                  const startSec = tMap.secAt(startBeat);
+                  const endBeat = tMap.beatAt(startSec + decoded.duration);
+                  const lenBeats = Math.max(0.25, endBeat - startBeat);
+                  p.onMutate((d) => {
+                    let track = d.arrangement.find((t) => t.kind === 'audio' && /sfx|foley/i.test(t.name));
+                    if (!track) {
+                      track = {
+                        id: grooveUid(),
+                        name: 'SFX & Foley',
+                        kind: 'audio',
+                        color: '#06D6A0',
+                        gain: 1,
+                        pan: 0,
+                        muted: false,
+                        solo: false,
+                        clips: [],
+                      };
+                      d.arrangement.push(track);
+                    }
+                    track.clips.push({
+                      id: grooveUid(),
+                      name,
+                      startBeats: startBeat,
+                      lengthBeats: lenBeats,
+                      audioKey: key,
+                      audioDurationSec: decoded.duration,
+                    });
+                  });
+                  setRegionStatus(`Placed "${name}" (${receipt.durationSec}s WAV) on SFX & Foley track`);
+                }}
+                onClose={() => setSfxOpen(false)}
+              />
+            </div>
           )}
         </div>
         {/* ── TIMELINE STRIP — in working order: panels · edit tools + snap · lanes · view ── */}

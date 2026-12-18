@@ -42,6 +42,12 @@ export function createQuickMenu(o: QuickMenuOpts): QuickMenu {
   const head = document.createElement('div');
   head.innerHTML = '<div style="font:600 10px Outfit;letter-spacing:.3em;color:#ff7ab8">PAUSED</div><div data-t style="font:700 clamp(20px,4vw,24px) Outfit;margin:4px 0 10px"></div>';
   col.appendChild(head);
+  let armedAt = -Infinity;
+  const disarm = () => {
+    armedAt = -Infinity;
+    const label = buttons.get('restart')?.querySelector('[data-lbl]');
+    if (label) label.textContent = ITEMS.find(i => i.a === 'restart')!.label;
+  };
   const buttons = new Map<QuickAction, HTMLButtonElement>();
   for (const it of ITEMS) {
     const b = document.createElement('button');
@@ -53,7 +59,21 @@ export function createQuickMenu(o: QuickMenuOpts): QuickMenu {
     b.addEventListener('mouseleave', () => { if (document.activeElement !== b) lit(false); });
     b.addEventListener('focus', () => lit(true));
     b.addEventListener('blur', () => lit(false));
-    b.onclick = () => { PlajahAndroidRuntimeBridge.hapticPulse('light'); o.onAction(it.a); };
+    if (it.a === 'restart') b.addEventListener('blur', disarm);
+    b.onclick = () => {
+      if (it.a === 'restart') {
+        const now = performance.now();
+        if (now-armedAt > 3500) {
+          armedAt = now;
+          b.querySelector('[data-lbl]')!.textContent = 'CONFIRM RESTART';
+          setTimeout(() => { if (armedAt === now) disarm(); },3500);
+          return;
+        }
+        if (now-armedAt < 400) return;
+      }
+      disarm();
+      PlajahAndroidRuntimeBridge.hapticPulse('light'); o.onAction(it.a);
+    };
     buttons.set(it.a, b);
     col.appendChild(b);
   }
@@ -84,6 +104,7 @@ export function createQuickMenu(o: QuickMenuOpts): QuickMenu {
   }
   function close(): void {
     if (!isOpenNow) return;
+    disarm();
     isOpenNow = false;
     el.style.display = 'none';
     (document.activeElement as HTMLElement | null)?.blur?.();

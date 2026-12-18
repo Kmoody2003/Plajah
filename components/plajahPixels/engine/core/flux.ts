@@ -90,9 +90,17 @@ interface Env {
   rtScene: any; rtA: any; rtB: any; W: number; H: number; hW: number; hH: number;
   scenes: Map<FluxSceneId, SceneInst>;
   audio: FluxAudioState;
+  bgColor: any;
 }
+/** Keep at most 4 heavy 3D Flux scenes resident in VRAM (LRU eviction prevents Quadro/workstation VRAM bloat). */
+const MAX_CACHED_FLUX_SCENES = 4;
 let env: Env | null = null;
 let envLoading: Promise<Env | null> | null = null;
+
+/** Pre-initialize Three.js Flux environment in the background without allocating dummy render targets. */
+export function prewarmFluxEnv(): Promise<boolean> {
+  return ensureEnv().then(e => !!e).catch(() => false);
+}
 
 async function ensureEnv(): Promise<Env | null> {
   if (env) return env;
@@ -102,7 +110,16 @@ async function ensureEnv(): Promise<Env | null> {
       const THREE: any = await import(/* @vite-ignore */ 'three');
       const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
       if (!canvas) return null;
-      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, premultipliedAlpha: false });
+      // High-performance discrete GPU without unused MSAA backbuffer (scene renders to rtScene FBO).
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false,
+        alpha: false,
+        stencil: false,
+        premultipliedAlpha: false,
+        preserveDrawingBuffer: false,
+        powerPreference: 'high-performance',
+      });
       const DPR = 1; // offscreen: caller controls pixel size via w/h
       renderer.setPixelRatio(DPR);
       renderer.toneMapping = THREE.NoToneMapping; renderer.outputEncoding = THREE.LinearEncoding;
@@ -169,7 +186,7 @@ async function ensureEnv(): Promise<Env | null> {
       env = {
         THREE, renderer, DPR, HTYPE, qScene, qCam, quad, brightMat, blurMat, compMat,
         rtScene: RT(2, 2), rtA: RT(2, 2), rtB: RT(2, 2), W: 2, H: 2, hW: 1, hH: 1,
-        scenes: new Map(), audio: newFluxAudioState(),
+        scenes: new Map(), audio: newFluxAudioState(), bgColor: new THREE.Color(),
       };
       status = 'ready';
       return env;
@@ -215,9 +232,24 @@ function resolveSpec(specIn: Partial<FluxSpec>): FluxSpec {
 const sceneAvailable = (id: FluxSceneId) => fluxSceneBuilt(id) || LAB_BUILDERS.has(id);
 
 function getScene(e: Env, id: FluxSceneId): SceneInst | null {
-  const cached = e.scenes.get(id); if (cached) return cached;
+  const cached = e.scenes.get(id);
+  if (cached) {
+    // Touch LRU order: move to most-recently-used end of the Map.
+    e.scenes.delete(id);
+    e.scenes.set(id, cached);
+    return cached;
+  }
   const b = SCENE_BUILDERS[id] ?? LAB_BUILDERS.get(id); if (!b) return null;
-  const inst = b(e.THREE, e.renderer); e.scenes.set(id, inst); return inst;
+  const inst = b(e.THREE, e.renderer);
+  e.scenes.set(id, inst);
+  while (e.scenes.size > MAX_CACHED_FLUX_SCENES) {
+    const oldestKey = e.scenes.keys().next().value as FluxSceneId | undefined;
+    if (!oldestKey || oldestKey === id) break;
+    const oldInst = e.scenes.get(oldestKey);
+    e.scenes.delete(oldestKey);
+    try { oldInst?.dispose(); } catch { /* */ }
+  }
+  return inst;
 }
 
 // Flux Field — a structured Trapcode-Form dot-grid terrain over a faint Mir surface.
@@ -542,8 +574,8 @@ function renderFrame(e: Env, inst: SceneInst, spec: FluxSpec, w: number, h: numb
 
   inst.update(localT, a, spec, audio);
 
-  const bg = new THREE.Color(spec.background);
-  renderer.setClearColor(bg, 1);
+  e.bgColor.set(spec.background);
+  renderer.setClearColor(e.bgColor, 1);
   renderer.setRenderTarget(e.rtScene); renderer.clear(); renderer.render(inst.scene, inst.camera);
 
   e.brightMat.uniforms.uThresh.value = inst.brightThreshold ?? 0.85;

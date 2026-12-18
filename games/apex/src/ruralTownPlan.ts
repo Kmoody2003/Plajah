@@ -113,10 +113,18 @@ export function smoothRoad(ctrl: number[][], stepM = 18): number[][] {
   const P = (i: number): number[] => ctrl[Math.max(0, Math.min(ctrl.length - 1, i))];
   for (let i = 0; i < ctrl.length - 1; i++) {
     const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+    // Limit the spline handle beside short gate approaches to prevent turnbacks.
+    const len = (a: number[], b: number[]) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+    const chord = len(p1, p2);
+    if (chord < 0.01) continue;
+    const tangent = (a: number[], b: number[], c: number[]) =>
+      Math.min(0.5, Math.min(len(a, b) || chord, len(b, c) || chord) / Math.max(0.01, len(a, c)));
+    const tIn = tangent(p0, p1, p2), tOut = tangent(p1, p2, p3);
     const n = Math.max(2, Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / stepM));
     for (let j = 0; j < n; j++) {
       const t = j / n, t2 = t * t, t3 = t2 * t;
-      const f = (a: number, b: number, c: number, d: number): number => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      const f = (a: number, b: number, c: number, d: number): number =>
+        b + (c - b) * (3 * t2 - 2 * t3) + (c - a) * tIn * (t3 - 2 * t2 + t) + (d - b) * tOut * (t3 - t2);
       out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
     }
   }
@@ -224,6 +232,9 @@ export const COUNTY_ROADS: CountyRoad[] = [
   { name: 'Cedar Creek Wooded Dirt Road', kind: 'dirt', half: 3.8, step: 14, ctrl: ['cedar_creek', [140, -4180], [-360, -3960], [-880, -4240], [-1420, -4020], [-1960, -4280], [-2540, -4060], [-3120, -4180]] },
   { name: 'Heartland Hilltop Farm Road', kind: 'dirt', half: 3.8, step: 16, ctrl: [[-980, 2920], [-740, 2360], [-340, 1860], [180, 1440], [680, 1020], [1140, 560], 'section_corners'] },
   { name: 'Kettle Hollow Farm Lane', kind: 'dirt', half: 3.6, step: 16, ctrl: [[-3280, 3360], [-3140, 2720], [-2860, 2180], [-2340, 1860], [-1860, 1820], 'kettle_crossing'] },
+  { name: 'Orchard Bluff Scenic Drive', kind: 'paved', half: 4.1, step: 12, ctrl: [[-1116,-3390],[-960,-3390],[-780,-3270],[-570,-3210],[-340,-3280],[-170,-3400],[-24,-3400]] },
+  { name: 'Timber Hollow Cutoff', kind: 'dirt', half: 3.3, step: 10, ctrl: [[-1116,-2670],[-990,-2670],[-935,-2750],[-795,-2810],[-630,-2770],[-550,-2630],[-422,-2550],[-305,-2510],[-174,-2550],[-24,-2550]] },
+  { name: 'North Orchard Trail', kind: 'dirt', half: 3.4, step: 10, ctrl: [[-1116,-1790],[-970,-1790],[-800,-1680],[-660,-1720],[-530,-1680],[-418,-1520],[-240,-1490],[-120,-1560],[-24,-1560]] },
 ];
 
 // ---------- one town's skeleton ----------
@@ -376,7 +387,7 @@ export function planRuralNetwork(world: WorldLine[] = [], water?: (x: number, z:
       }
       // a gate is only run out to a road that is close (a second way out of the grid to a road already there); a lane to a road a kilometre off
       // served nothing on the way and met it at whatever angle
-      if (best && best.d < 400) {
+      if (best && best.d < 400 && (best.x - g.x) * g.dx + (best.z - g.z) * g.dz > 65) {
         const lead = [g.x + g.dx * 40, g.z + g.dz * 40];
         const sq = squaredApproach(lead, best, [...worldRoads.map((w) => w.xz), ...roads.map((r) => r.xz)]);
         lanes.push({ name: `${g.street} (gravel)`, kind: 'dirt', half: LANE_HALF, xz: smoothRoad([[g.x, g.z], lead, ...sq], 14) });

@@ -39,5 +39,31 @@
   "nrm_1024.ktx2": "ok",
   "mr_2048.ktx2": "ok",
   "mr_1024.ktx2": "ok"
+ },
+ "islandPad": {
+  "base_1024.jpg": {
+   "uvCover": 0.49,
+   "ktx2": "ok"
+  },
+  "base_2048.jpg": {
+   "uvCover": 0.457,
+   "ktx2": "locked: old KTX2 kept, padded one at _pad_base_2048.ktx2"
+  },
+  "mr_1024.jpg": {
+   "uvCover": 0.49,
+   "ktx2": "ok"
+  },
+  "mr_2048.jpg": {
+   "uvCover": 0.457,
+   "ktx2": "ok"
+  },
+  "nrm_1024.jpg": {
+   "uvCover": 0.49,
+   "ktx2": "ok"
+  },
+  "nrm_2048.jpg": {
+   "uvCover": 0.457,
+   "ktx2": "ok"
+  }
  }
 }

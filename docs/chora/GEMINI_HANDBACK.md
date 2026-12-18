@@ -830,3 +830,26 @@ Not verified:
 - Live human-ear auditioning in the browser at `http://127.0.0.1:3318/` (hard refresh `Ctrl+Shift+R` required since `hmr: false`) to evaluate the tuned acoustic instruments, `"For You"` storytelling solos/beds, and full-band upper arrangements subjectively.
 Requests for Claude:
 - None.
+
+
+### Plajah Sound Studio — Performative SFX Engine, KERA Acoustic Cloner, Massive Open Library & Multi-App Integration (2026-12-17)
+Changed:
+- **Core SFX Engine, Rights & Taxonomy (`services/sfx/{types,rights,ucsTaxonomy,dspCore,proceduralSfxEngine,codeDspSandbox,promptToSfx,keraCloneResynth,sfxRenderEngine,essentialsVault,openLibrarySources,localLibraryStore,sfxGenerationClient,index}.ts`)**:
+  - Built 16-category UCS taxonomy (`AMB`, `ROOM`, `CROWD`, `FGHT`, `EXPL`, `FOLEY`, `WSH`, `WEAP`, `MECH`, `WETH`, `WATR`, `FIRE`, `CREA`, `SCIFI`, `UI`, `CINE`) and strict `RightsManifest` / `canEnterEssentials()` clearance gate + exportable attribution cue sheet (`FABULA_SOUND_DESIGN_SPEC.md` §8).
+  - Built **14 stereo 48 kHz physical/procedural DSP engines** (`impact_punch`, `explosion_debris`, `room_tone`, `crowd_walla` multi-voice formant vocal tracts, `rain_weather`, `wind_air`, `water_liquid` Minnaert bubble chirps, `fire_crackle`, `footstep_foley`, `whoosh_passby` Doppler sweeps, `mechanical_door`, `creature_nature`, `scifi_energy`, `cinema_ui`) + **safe zero-DOM Sound-as-Code DSP sandbox** + **Prompt-to-SFX 4-layer compiler** + deterministic **4× Variations** + **non-destructive 16-layer master renderer & 24-bit WAV encoder**.
+  - Built **KERA Acoustic DNA Cloner & Generative Resynthesis Engine** (`keraCloneResynth.ts` + `services/melos/instruments/kera/{zones,synthProgram}.ts`): extracts 24-band spectral profile, 16 damped modal resonances, crest/attack/decay, modulation cadence, and stereo width from any clip; resynthesizes in 3 modes (`seamless_texture` phase-randomized OLA spectral morphing for infinite seamless ambiences/room tones/crowds, `modal_impact` for infinite non-repeating punches/hits/doors, and `granular_hybrid`), and compiles multi-velocity + 4× round-robin `KeraProgram`s directly playable in KERA's Rust/WASM `SampleBank`.
+  - Built **260+ instant Plajah Essentials vault** (`essentialsVault.ts`), **federated open-source search & SSRF-safe proxy** (`openLibrarySources.ts` — Wikimedia Commons CC0/PD/CC-BY, Internet Archive NASA/NPS/PD, Openverse CC0, optional BYOK Freesound v2), **My Library OPFS/IDB importer** (`localLibraryStore.ts` with Broadcast Wave `bext`/`LIST-INFO` parsing & SHA-256 deduplication), and **bulk CC0 ingestion CLI** (`scripts/sfx/ingestOpenSfxLibrary.ts`).
+- **Local GPU, Plajah Cloud SFX & Backend Routes (`routes/sfxStudio.ts`, `server.ts`, `engines/plajah-sfx/sfx_runtime.py`, `services/genCloud/{types,catalog,pricing,providers}.ts`, `services/localAi/localModelInstaller.ts`, `services/forge/forgeCatalog.ts`)**:
+  - Registered local open-weights SFX models (`tangoflux_sfx` Apache-2.0, `mmaudio_v2` MIT, `stable_audio_open` Stability Community License) and white-labeled Plajah Cloud SFX engines (`sfx` 8 cr, `sfx-cinema` 14 cr, passing 1.5× margin floor and zero provider-name leakage).
+  - Mounted `/api/sfx` router in `server.ts` with federated open search, SSRF-allowlisted proxy, AES-256-GCM BYOK vault (`genVault.ts`), local GPU sidecar bridge (`engines/plajah-sfx/sfx_runtime.py` port 51126), and strict HTTP `428 CLOUD_CONSENT_REQUIRED` gate on cloud calls.
+- **Performative SFX Studio UI Mounted Across Forge, Fabula, Chora DAW & KERA (`components/sfx/{SfxStudioWorkspace,SfxXyPad,KeraCloneLab,SfxCodeWorkbench,SfxLibraryBrowser}.tsx`, `components/forge/PlajahForgeWorkspace.tsx`, `components/Fabula/Fabula.jsx`, `components/melos/beats/timeline/TimelineView.tsx`, `components/melos/beats/instrument/KeraPanel.tsx`, `tsconfig.sfx.json`, `package.json`, `tests/sfxStudio.test.ts`)**.
+Verified:
+- `node ./node_modules/tsx/dist/cli.mjs --test tests/sfxStudio.test.ts tests/genCloud.test.ts tests/genCloudRoutes.test.ts tests/plajahForge.test.ts tests/melosKera.test.ts` -> **62/62 passed** (`0` failed, `0` skipped).
+- `node ./node_modules/typescript/bin/tsc -p tsconfig.sfx.json --noEmit` -> **0 errors** (`exit code 0`).
+- `esbuild` JSX/TSX/TS parse verification on `components/Fabula/Fabula.jsx`, `components/forge/PlajahForgeWorkspace.tsx`, `components/melos/beats/instrument/KeraPanel.tsx`, `components/melos/beats/timeline/TimelineView.tsx`, and `server.ts` -> all **parse OK**.
+- Forbidden-path check (`git diff --name-only services/melos/direct tests/choraDirect.test.ts rust/plajah-audio`) -> **0 touched**; no `git push` performed.
+Not verified:
+- Live interactive browser WebAudio auditioning & human-ear critical listening across all 260+ presets, KERA clones, and embedded Forge/Fabula/Chora/KERA UI workflows.
+- Live GPU execution of `engines/plajah-sfx/sfx_runtime.py` (no local GPU batch jobs run on this machine per house rules; tested via fixture server) and live network calls to Wikimedia/Internet Archive/Openverse/ElevenLabs/fal.ai APIs (tested with offline stubbed fetch fixtures).
+Requests for Claude:
+- None.

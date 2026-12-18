@@ -10,6 +10,8 @@
    do not show as creases. Geometry-only GLBs (position, normal, uv): the game builds one shared PBR material.
 4. Textures: base colour, normal and metal/roughness at 2048 and 1024 as JPG, plus KTX2 twins
    (UASTC for colour and normals, ETC1S for metal/roughness) when KTX-Software is installed (src/ktx2.ts loads them first).
+   Every map is island-padded first (pad_islands: 16 px nearest-texel dilation, push-pull fill beyond) so mips stay seam-free.
+   game_ready.py --pad-only <out dir> ... pads already shipped maps in place (mask from the LODs' UVs) and rebuilds the KTX2s.
 5. With --paint: paint match, then each LOD is split into a 'paint' and a 'trim' primitive and paint_<size> (grey light
    and shade) is written, so the game can recolour the paint (split_paint). --split-only redoes just this on an output folder.
 """
@@ -152,12 +154,112 @@ def ktx_encode(p, color):
     if not os.path.isfile(KTX):
         return 'no ktx'
     k = p.with_suffix('.ktx2')
-    enc = ['--encode', 'basis-lz', '--clevel', '2', '--qlevel', '160'] if p.stem.startswith('mr') else \
+    enc = ['--encode', 'basis-lz', '--clevel', '2', '--qlevel', '160'] if p.stem.replace('_pad_', '').startswith('mr') else \
           ['--encode', 'uastc', '--uastc-quality', '2', '--uastc-rdo', '--zstd', '18']
     cs = ['--assign-oetf', 'srgb', '--assign-primaries', 'bt709'] if color else ['--assign-oetf', 'linear', '--assign-primaries', 'none']
     r = subprocess.run([KTX, 'create', '--format', 'R8G8B8_SRGB' if color else 'R8G8B8_UNORM', *cs, '--generate-mipmap', *enc, str(p), str(k)],
                        capture_output=True, text=True)
     return 'ok' if r.returncode == 0 else r.stderr.strip()[:200]
+
+
+def uv_mask(out, size):
+    """the texels the car's meshes sample: every LOD's UV triangles (all primitives) rasterised at size x size.
+    glTF UVs put v = 0 at the top of the image, so the image row is v * size (as split_paint samples it)."""
+    import cv2
+    mask = np.zeros((size, size), np.uint8)
+    for lp in sorted(Path(out).glob('lod?.glb')):
+        sc = trimesh.load(lp, process=False)
+        for g in (sc.geometry.values() if hasattr(sc, 'geometry') else [sc]):
+            uv = getattr(g.visual, 'uv', None)
+            if uv is None or not len(g.faces):
+                continue
+            pts = ((np.clip(np.asarray(uv), 0, 1)[np.asarray(g.faces)] * size - 0.5) * 16).round().astype(np.int32)   # pixel centres, 4 bits subpixel
+            cv2.fillPoly(mask, list(pts), 1, lineType=cv2.LINE_8, shift=4)
+    return mask > 0
+
+
+def push_pull(x, w):
+    """fill the texels where w == 0 from a pyramid of coverage-weighted averages (push: 2x2 sums down to 1x1, pull: each
+    level's holes take the bilinear-upsampled level below), so the gaps between islands carry their neighbours' colour
+    smoothly at every size and no mip level averages in the old background"""
+    import cv2
+    pyr = [(x * w[..., None], w.astype(np.float32))]
+    while min(pyr[-1][1].shape) > 1:
+        c, ww = pyr[-1]
+        h, wd = ww.shape[0] // 2 * 2, ww.shape[1] // 2 * 2
+        c, ww = c[:h, :wd], ww[:h, :wd]
+        pyr.append((c[0::2, 0::2] + c[1::2, 0::2] + c[0::2, 1::2] + c[1::2, 1::2], ww[0::2, 0::2] + ww[1::2, 0::2] + ww[0::2, 1::2] + ww[1::2, 1::2]))
+    c, ww = pyr[-1]
+    col = c / np.maximum(ww, 1e-8)[..., None]
+    for c, ww in reversed(pyr[:-1]):
+        up = cv2.resize(col, (ww.shape[1], ww.shape[0]), interpolation=cv2.INTER_LINEAR).reshape(c.shape)
+        k = np.minimum(ww, 1.0)[..., None]                                       # >= one whole known texel under this one: its own average
+        col = c / np.maximum(ww, 1e-8)[..., None] * k + up * (1 - k)
+    return col
+
+
+def pad_islands(a, mask, normal=False, band=16, keep_px=2):
+    """UV-island padding (edge dilation). a: HxWxC uint8, mask: the texels the mesh samples (uv_mask). The islands plus
+    keep_px texels (the bilinear footprint) stay as they are; out to `band` texels beyond, each texel copies the nearest
+    island texel; everything further is filled by push_pull. The generated bakes had 2-4 px of padding on a dark background,
+    which the mipmaps (and the 4x4 GPU blocks) bled into the paint as dark seams at distance.
+    normal=True: the fill works on the decoded vectors and is renormalised (a padded normal is the island's normal, never black)."""
+    from scipy import ndimage
+    keep = ndimage.binary_dilation(mask, iterations=keep_px)
+    x = a.astype(np.float32) / 255.0
+    if normal:
+        x = x * 2 - 1
+    dist, (iy, ix) = ndimage.distance_transform_edt(~keep, return_indices=True)
+    near = dist <= band
+    x = np.where(near[..., None], x[iy, ix], x)
+    known = keep | near
+    x = np.where(known[..., None], x, push_pull(x, known.astype(np.float32)))
+    if normal:
+        x[..., 2] = np.maximum(x[..., 2], 0.05)
+        x = x / np.maximum(np.linalg.norm(x, axis=2, keepdims=True), 1e-6) * 0.5 + 0.5
+    out = (np.clip(x, 0, 1) * 255 + 0.5).astype(np.uint8)
+    out[keep] = a[keep]                                                          # the islands themselves: byte for byte
+    return out
+
+
+def pad_folder(out, report):
+    """pad every shipped map in an output folder in place ({base,nrm,mr,paint}_{2048,1024}.jpg), keeping each JPG's own
+    quantisation tables and chroma subsampling, and rebuild its KTX2 twin with ktx_encode's settings (from a lossless PNG
+    of the padded map, so the islands are not JPEG-ed twice in the KTX2)"""
+    from PIL import JpegImagePlugin
+    masks, rep = {}, {}
+    for p in sorted(Path(out).glob('*_*.jpg')):
+        name, size = p.stem.rsplit('_', 1)
+        if name not in ('base', 'nrm', 'mr', 'paint') or not size.isdigit():
+            continue
+        src = Image.open(p)
+        a = np.asarray(src.convert('RGB'))
+        if a.shape[0] not in masks:
+            masks[a.shape[0]] = uv_mask(out, a.shape[0]) if a.shape[0] == a.shape[1] else None
+        m = masks[a.shape[0]]
+        if m is None or not m.any():
+            rep[p.name] = 'no uv mask'
+            continue
+        padded = pad_islands(a, m, normal=(name == 'nrm'))
+        im = Image.fromarray(padded)
+        im.save(p, qtables=src.quantization, subsampling=JpegImagePlugin.get_sampling(src))
+        png = p.with_name('_pad_' + p.stem + '.png')
+        im.save(png)
+        k = ktx_encode(png, name in ('base', 'paint'))
+        for i in range(30 if k == 'ok' else 0):                                  # a dev server or browser may hold the old KTX2 open for a moment
+            try:
+                png.with_suffix('.ktx2').replace(p.with_suffix('.ktx2'))
+                break
+            except PermissionError:
+                if i == 29:                                                      # still held: keep the old KTX2, say so, carry on
+                    k = 'locked: old KTX2 kept, padded one at ' + png.with_suffix('.ktx2').name
+                    break
+                import time
+                time.sleep(2)
+        png.unlink()
+        rep[p.name] = {'uvCover': round(float(m.mean()), 3), 'ktx2': k}
+    report['islandPad'] = rep
+    return rep
 
 
 def srgb_to_lin(a):
@@ -274,7 +376,7 @@ def split_paint(out, paint_hex, report, panels=None, keep=None):
     im = Image.fromarray(np.repeat(grey[:, :, None], 3, 2))
     for size in (2048, 1024):
         p = out / f'paint_{size}.jpg'
-        im.resize((size, size), Image.LANCZOS).save(p, quality=92)
+        Image.fromarray(pad_islands(np.asarray(im.resize((size, size), Image.LANCZOS)), uv_mask(out, size))).save(p, quality=92)
         report.setdefault('ktx2', {})[p.with_suffix('.ktx2').name] = ktx_encode(p, True)
     rep = {'paintTexels': round(float(paint.mean()), 3)}
     for lp in sorted(out.glob('lod?.glb')):
@@ -314,6 +416,13 @@ def split_paint(out, paint_hex, report, panels=None, keep=None):
 
 
 def main():
+    if sys.argv[1] == '--pad-only':                                              # pad the shipped maps of output folders in place: game_ready.py --pad-only <out dir> ...
+        for o in map(Path, sys.argv[2:]):
+            rp = o / 'report.json'
+            report = json.loads(rp.read_text()) if rp.exists() else {}
+            print(o.name, json.dumps(pad_folder(o, report)))
+            rp.write_text(json.dumps(report, indent=1))
+        return
     folder, src, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
     if '--split-only' in sys.argv:                                               # redo step 5 on an existing output folder
         report = json.loads((out / 'report.json').read_text())
@@ -440,7 +549,8 @@ def main():
             p = out / f'{name}_{size}.jpg'
             if p.exists() and p.with_suffix('.ktx2').exists():
                 continue
-            im.resize((size, size), Image.LANCZOS).save(p, quality=92 if name == 'base' else 95)
+            m = uv_mask(out, size)                                                       # 16+ px island padding, then push-pull fill
+            Image.fromarray(pad_islands(np.asarray(im.resize((size, size), Image.LANCZOS)), m, normal=(name == 'nrm'))).save(p, quality=92 if name == 'base' else 95)
             report.setdefault('ktx2', {})[p.with_suffix('.ktx2').name] = ktx_encode(p, name == 'base')
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)

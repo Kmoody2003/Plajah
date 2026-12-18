@@ -214,6 +214,13 @@ export function resolveUpgradedSoundBank(
   return { soundBank: bank, soundUpgradeLevel: level };
 }
 
+/** Pair the mechanical model and engine-bay imagery with the same stock recording. */
+export function stockEngineBay<T extends {arch?: EngineArch; texUrl?: string}>(id: string, engine: T) {
+  const bank = ENGINE_BANKS[STOCK_BANK_BY_CAR[id === 'sovereign' ? 'kestrel' : id]];
+  if (!bank || engine.arch === 'ev') return engine;
+  return { ...engine, arch: bank.arch, texUrl: bank.texUrl };
+}
+
 export function getEngineBank(id?: string): EngineBankMeta | null {
   if (!id) return null;
   return ENGINE_BANKS[id] ?? null;

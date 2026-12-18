@@ -184,7 +184,7 @@ export function createApexPostStage(stageOpts?: { mobileTbdr?: boolean }): ApexP
       // directly with ZERO full-res intermediate RTT copy pass! Falls back to rtt() when upstream MRT/bloom exists.
       uPreAa.value = 1;                                        // finish() turns this off when TRAA takes the sharpen and grain
       const isDirect = Boolean(ctx.sourceTex);
-      const srcTex = ctx.sourceTex ?? rtt(vec4(ctx.color, float(1.0)) as never);
+      const srcTex = ctx.sourceTex ?? (ctx.internalRtt ? ctx.internalRtt(vec4(ctx.color, float(1.0))) : rtt(vec4(ctx.color, float(1.0)) as never));   // lean tiers: baked at the scene pass's size, not a full output-size pass
       const uv0 = uv();
       const center = vec2(0.5, 0.56);
       const delta = uv0.sub(center);

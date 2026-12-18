@@ -19,8 +19,75 @@ import {
 import { VideoSource as IVideoSource, FrameRef, PROGRAM_SOURCE_ID } from './types';
 import { ProgramOutput } from './programOutput';
 import { ProgramRecorder } from './programRecorder';
+import { startLocalRecording, type LiveRecordingSink } from '../localRecordingStore';
 // Publishers pull in Firebase + rtcCore — loaded only when someone actually goes live.
 import type { PlajahLiveOptions } from './programPublisher';
+
+export const ISO_MULTICORDER_CHANNEL = 'plajah-iso-multicorder-v1';
+
+export interface IsoTrackState {
+  sourceId: string;
+  label: string;
+  kind: 'program' | 'iso' | 'stage-clean' | 'stage-mix';
+  active: boolean;
+  startedAt?: number;
+  recordingId?: string;
+  bytes: number;
+  durationSec: number;
+  error?: string;
+  blob?: Blob;
+}
+
+export interface IsoSessionSummary {
+  sessionId: string;
+  startedAt: number;
+  endedAt: number;
+  durationSec: number;
+  tracks: IsoTrackState[];
+}
+
+export interface IsoRecorderState {
+  active: boolean;
+  sessionId?: string;
+  startedAt?: number;
+  /** Source ids armed for simultaneous Multi-ISO capture (includes 'PGM' when armed). */
+  armedSourceIds: string[];
+  tracks: IsoTrackState[];
+  lastSession?: IsoSessionSummary;
+  error?: string;
+}
+
+let activeMediaEngine: MediaEngine | null = null;
+export function registerActiveMediaEngine(eng: MediaEngine | null): void {
+  activeMediaEngine = eng;
+  if (typeof window !== 'undefined') {
+    try { (window as any).__plajahActiveMediaEngine = eng; } catch { /* */ }
+  }
+}
+export function getActiveMediaEngine(): MediaEngine | null {
+  if (activeMediaEngine) return activeMediaEngine;
+  if (typeof window !== 'undefined') {
+    const winEng = (window as any).__plajahActiveMediaEngine || (window.opener as any)?.__plajahActiveMediaEngine;
+    if (winEng) return winEng as MediaEngine;
+  }
+  return null;
+}
+
+/** Broadcast an ISO start/stop command so Stage MultiCorder and the Switcher stay locked across tabs. */
+export function broadcastIsoControl(msg: {
+  type: 'START_ISO' | 'STOP_ISO';
+  sessionId: string;
+  epochMs: number;
+  sourceIds?: string[];
+  includeProgram?: boolean;
+}): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    const ch = new BroadcastChannel(ISO_MULTICORDER_CHANNEL);
+    ch.postMessage(msg);
+    ch.close();
+  } catch { /* ignore */ }
+}
 
 /** A source acquired by the native engine (capture card / NDI / SRT). Frames arrive as
  *  GPU texture handles, not a browser MediaStream. No-op unless a native host is present. */
@@ -78,6 +145,8 @@ export interface OutputsState {
   recording: { active: boolean; startedAt?: number; via?: 'browser' | 'native'; error?: string };
   /** The last finished recording, ready to download or save. */
   lastRecording?: { blob: Blob; durationSec: number; at: number };
+  /** Multi-ISO recorder device — records PGM + multiple raw ISO inputs + Stage buses simultaneously. */
+  iso: IsoRecorderState;
   live: {
     active: boolean; starting?: boolean; kind?: 'plajah' | 'whip';
     streamId?: string; watchUrl?: string; startedAt?: number; error?: string;
@@ -134,9 +203,16 @@ export class MediaEngine {
         houseFormat: DEFAULT_HOUSE_FORMAT,
         perSource: {},
       },
-      outputs: { programActive: false, recording: { active: false }, live: { active: false } },
+      outputs: {
+        programActive: false,
+        recording: { active: false },
+        iso: { active: false, armedSourceIds: [PROGRAM_SOURCE_ID], tracks: [] },
+        live: { active: false },
+      },
       director: { mode: 'off' },
     };
+    registerActiveMediaEngine(this);
+    this.installIsoSyncChannel();
   }
 
   getState(): EngineState { return this.state; }
@@ -155,7 +231,30 @@ export class MediaEngine {
   // ── Program output (compositor + AFV audio) ───────────────────────────────────
   private program: ProgramOutput | null = null;
   private recorder = new ProgramRecorder();
+  private isoRecorders = new Map<string, { rec: ProgramRecorder; sink: LiveRecordingSink | null; track: IsoTrackState }>();
+  private isoSyncChan: BroadcastChannel | null = null;
   private liveStop: (() => Promise<void>) | null = null;
+
+  private installIsoSyncChannel() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    try {
+      this.isoSyncChan = new BroadcastChannel(ISO_MULTICORDER_CHANNEL);
+      this.isoSyncChan.addEventListener('message', (ev: MessageEvent) => {
+        const d = ev.data || {};
+        if (d.type === 'START_ISO' && !this.state.outputs.iso.active) {
+          void this.startIsoRecording(d.sourceIds, {
+            sessionId: d.sessionId,
+            epochMs: d.epochMs,
+            includeProgram: d.includeProgram !== false,
+          });
+        } else if (d.type === 'STOP_ISO' && this.state.outputs.iso.active) {
+          void this.stopIsoRecording();
+        }
+      });
+    } catch {
+      this.isoSyncChan = null;
+    }
+  }
 
   /** Start the browser program compositor. Idempotent. The console calls this on mount so the
    *  program monitor shows real composited pixels; record/live start it on demand too. */
@@ -233,6 +332,153 @@ export class MediaEngine {
   }
 
   clearLastRecording() { this.setOutputs({ lastRecording: undefined }); }
+
+  // ── Multi-ISO Recorder Device (built-in switcher ISO tracks + Stage tie-in) ──
+
+  setIsoArmed(sourceId: string, armed: boolean) {
+    const cur = new Set(this.state.outputs.iso.armedSourceIds);
+    if (armed) cur.add(sourceId);
+    else cur.delete(sourceId);
+    this.setOutputs({ iso: { ...this.state.outputs.iso, armedSourceIds: [...cur] } });
+  }
+
+  /**
+   * Start synchronized Multi-ISO recording across the switcher's PGM and all armed sources
+   * (including Stage secondary bus / clean feed inputs routed into the switcher).
+   */
+  async startIsoRecording(
+    explicitSourceIds?: string[],
+    opts: { sessionId?: string; epochMs?: number; includeProgram?: boolean } = {},
+  ): Promise<IsoTrackState[]> {
+    if (this.state.outputs.iso.active) return this.state.outputs.iso.tracks;
+    const startedAt = opts.epochMs || Date.now();
+    const sessionId = opts.sessionId || `iso_${startedAt.toString(36)}`;
+    const targetIds = new Set<string>(
+      explicitSourceIds && explicitSourceIds.length
+        ? explicitSourceIds
+        : this.state.outputs.iso.armedSourceIds.length
+          ? this.state.outputs.iso.armedSourceIds
+          : [PROGRAM_SOURCE_ID, ...this.state.router.sources.filter(s => s.connected || s.stream).map(s => s.id)],
+    );
+    if (opts.includeProgram) targetIds.add(PROGRAM_SOURCE_ID);
+
+    const tracks: IsoTrackState[] = [];
+    this.isoRecorders.clear();
+
+    for (const srcId of targetIds) {
+      let stream: MediaStream | null = null;
+      let label = srcId;
+      let kind: IsoTrackState['kind'] = 'iso';
+
+      if (srcId === PROGRAM_SOURCE_ID) {
+        stream = this.enableProgramOutput().stream;
+        label = 'Switcher Program (PGM)';
+        kind = 'program';
+        this.program?.audio.resume();
+      } else {
+        const src = this.sourceById(srcId);
+        if (src) {
+          stream = src.stream ?? null;
+          label = src.label || src.id;
+          kind = src.kind === 'ambo' ? (src.id.includes('clean') ? 'stage-clean' : 'stage-mix') : 'iso';
+        }
+      }
+
+      if (!stream || !stream.getTracks().length) {
+        tracks.push({ sourceId: srcId, label, kind, active: false, bytes: 0, durationSec: 0, error: 'No active stream' });
+        continue;
+      }
+
+      try {
+        const rec = new ProgramRecorder();
+        let sink: LiveRecordingSink | null = null;
+        try {
+          sink = await startLocalRecording({ title: `ISO · ${label}`, streamId: `iso:${sessionId}:${srcId}` });
+        } catch { /* non-fatal — keep in-memory blob */ }
+        const track: IsoTrackState = {
+          sourceId: srcId,
+          label,
+          kind,
+          active: true,
+          startedAt,
+          recordingId: sink?.id,
+          bytes: 0,
+          durationSec: 0,
+        };
+        rec.start(stream, {
+          timesliceMs: 1000,
+          onData: (chunk) => {
+            track.bytes += chunk.size;
+            track.durationSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+            void sink?.write(chunk);
+          },
+        });
+        this.isoRecorders.set(srcId, { rec, sink, track });
+        tracks.push(track);
+      } catch (e: any) {
+        tracks.push({ sourceId: srcId, label, kind, active: false, bytes: 0, durationSec: 0, error: e?.message || 'ISO recorder failed' });
+      }
+    }
+
+    const anyActive = tracks.some(t => t.active);
+    this.setOutputs({
+      iso: {
+        ...this.state.outputs.iso,
+        active: anyActive,
+        sessionId: anyActive ? sessionId : undefined,
+        startedAt: anyActive ? startedAt : undefined,
+        tracks,
+        error: anyActive ? undefined : 'No armed switcher sources have an active video/audio stream.',
+      },
+    });
+    return tracks;
+  }
+
+  /** Stop every active ISO recorder in lockstep and return the finished session summary. */
+  async stopIsoRecording(): Promise<IsoSessionSummary | null> {
+    const iso = this.state.outputs.iso;
+    if (!iso.active && this.isoRecorders.size === 0) return null;
+    const startedAt = iso.startedAt || Date.now();
+    const sessionId = iso.sessionId || `iso_${startedAt.toString(36)}`;
+    const finishedTracks: IsoTrackState[] = [];
+
+    await Promise.all(
+      [...this.isoRecorders.values()].map(async ({ rec, sink, track }) => {
+        const dur = rec.durationSec || Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        const blob = await rec.stop().catch(() => null);
+        await sink?.close(false).catch(() => {});
+        finishedTracks.push({
+          ...track,
+          active: false,
+          durationSec: dur,
+          bytes: blob?.size ?? track.bytes,
+          blob: blob ?? undefined,
+        });
+      }),
+    );
+    this.isoRecorders.clear();
+
+    const endedAt = Date.now();
+    const summary: IsoSessionSummary = {
+      sessionId,
+      startedAt,
+      endedAt,
+      durationSec: Math.max(1, Math.round((endedAt - startedAt) / 1000)),
+      tracks: finishedTracks,
+    };
+
+    this.setOutputs({
+      iso: {
+        ...this.state.outputs.iso,
+        active: false,
+        sessionId: undefined,
+        startedAt: undefined,
+        tracks: finishedTracks,
+        lastSession: summary,
+      },
+    });
+    return summary;
+  }
 
   /** Put the STREAM destination on air. */
   async goLive(target: LiveTarget): Promise<void> {
@@ -570,6 +816,14 @@ export class MediaEngine {
   dispose() {
     this.stopAuto();
     this.recorder.stop().catch(() => {});
+    for (const { rec, sink } of this.isoRecorders.values()) {
+      rec.stop().catch(() => {});
+      sink?.close(false).catch(() => {});
+    }
+    this.isoRecorders.clear();
+    try { this.isoSyncChan?.close(); } catch { /* */ }
+    this.isoSyncChan = null;
+    if (activeMediaEngine === this) registerActiveMediaEngine(null);
     this.liveStop?.().catch(() => {});
     this.liveStop = null;
     this.program?.dispose();

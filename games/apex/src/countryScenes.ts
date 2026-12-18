@@ -321,7 +321,7 @@ function straight(xz: number[][], step: number): Pt[] {
 }
 
 export interface RoadNetwork { roads: { kind: 'paved' | 'dirt' | 'drive'; xz: number[][]; half?: number; /** a town street (user_streets.json): it gets curbs and sidewalks */ town?: boolean;
-  /** the designed surface from the road grade pass (roadGrade.ts): [x, z, y] every 6 m; the pavement is laid on it */ prof?: Float32Array }[] }
+  /** the designed surface from the road grade pass (roadGrade.ts): [x, z, y] every 6 m; the pavement is laid on it */ prof?: Float32Array; over?: { x: number; z: number; r?: number }[] }[] }
 
 /** height of a designed profile under each point of a line (nearest profile segment, walked along with the line) */
 function profileHeights(line: Pt[], prof: Float32Array): { y: number[]; off: number[] } {
@@ -598,7 +598,11 @@ export function buildCountryScenes(o: {
       }
       // spans: water, and on a designed road anywhere it runs more than 1.5 m over the ground (a culvert bridge over a gully)
       const bedAll = roadBed(half) + SURFACE_LIFT;
-      const span = gy.map((g, i) => g < 2.5 || (!!design && ys[i] - (g + bedAll) > 1.5));
+      // Short dry profile gaps are approach fill. Preserve water, explicit freeway
+      // openings and deep cuts for rail or roads beneath the deck.
+      const span = gy.map((g, i) => g < 2.5 || (!!design && (
+        ys[i] - (g + bedAll) > 3.6 ||
+        r.over?.some(c => Math.hypot(line[i].x-c.x,line[i].z-c.z) <= (c.r ?? 18)) === true)));
       {
         const RAMP = 6;
         let i = 0;
@@ -791,6 +795,26 @@ export function buildCountryScenes(o: {
             shAcc.idx.push(q + 2, q + 6, q + 3, q + 3, q + 6, q + 7);
           }
           shAcc.v += line.length * 4;
+          // Continue both shoulders down to the cut bank. Never close the opening
+          // below an overpass, or put a strip across a street meeting this road.
+          if (design) for (let i=1; i<line.length; i++) {
+            if (span[i] || span[i-1] || Math.max(ys[i]-gy[i],ys[i-1]-gy[i-1]) < 0.85) continue;
+            for (const side of [1,-1]) {
+              const start = shAcc.v;
+              for (const j of [i-1,i]) {
+                const p=line[j], a=line[Math.max(0,j-1)], b=line[Math.min(line.length-1,j+1)];
+                const l=Math.hypot(b.x-a.x,b.z-a.z)||1, nx=side*(a.z-b.z)/l, nz=side*(b.x-a.x)/l;
+                const edge=side>0?yLeft[j]:yRight[j];
+                const reach=half+Math.max(shoulderW,1.6*(edge-gy[j]));
+                const x=p.x+nx*reach, z=p.z+nz*reach;
+                shAcc.pos.push(p.x+nx*(half-0.08),edge-0.015,p.z+nz*(half-0.08),x,Math.min(edge-0.05,o.ground(x,z)-0.12),z);
+                shAcc.uv.push(0,along[j]/7.5,1,along[j]/7.5);
+              }
+              if (side>0) shAcc.idx.push(start,start+1,start+2,start+1,start+3,start+2);
+              else shAcc.idx.push(start,start+2,start+1,start+1,start+2,start+3);
+              shAcc.v+=4;
+            }
+          }
         }
       }
     }

@@ -28,14 +28,27 @@ def main():
                 if nx < 0: nx, nz = -nx, -nz
                 return x, z, nx, nz
         raise ValueError(z)
+    def frame_smooth(z, off):
+        # The shore's normal turns at each of its vertices (every 100 m), so an offset line 300 m inland folded back on itself wherever the bank
+        # bends towards the land (by z -300 and -1600: the boulevard leg ran back 25 m and turned again, a tiny loop no car could drive). The
+        # normal is averaged along the bank over a window that grows with the offset (a line `off` inland needs the bank's bends smoothed over
+        # about that length, so its own radius never drops below zero); the riverwalk leg, 48 m in, barely moves.
+        x, zz, _, _ = frame(z)
+        sig = max(10.0, off * 0.6); ax = az = 0.0
+        for k in range(-12, 13):
+            zs = min(max(z + k * sig / 4, S[0][1]), S[-1][1] - 1e-6)
+            w = math.exp(-0.5 * (k / 4) ** 2); _, _, nx, nz = frame(zs); ax += nx * w; az += nz * w
+        L = math.hypot(ax, az)
+        return x, zz, ax / L, az / L
     def chicane(z, zc, amp):
         d = (z - zc) / 60.0
         return amp * math.exp(-d * d) * math.sin(d * 2.2)
     river, boul = [], []
     for z in range(Z0, Z1 + 1, 25):
-        x, zz, nx, nz = frame(z)
+        x, zz, nx, nz = frame_smooth(z, RIVERWALK)
         river.append((x + nx * RIVERWALK, zz + nz * RIVERWALK))
         off = BOULEVARD + chicane(z, -1450, 26) + chicane(z, -600, 22)
+        x, zz, nx, nz = frame_smooth(z, BOULEVARD)
         boul.append((x + nx * off, zz + nz * off))
     # hairpins: a half circle at each end joining the legs
     def hairpin(a, b, out_dir):

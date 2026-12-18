@@ -1062,8 +1062,8 @@ export class InCarEngineSynth {
         }
       } else {
         // Downshift rev-match blip!
-        this.triggerShiftBark(now, popScale * 0.72, false);
-        if (throttle < 0.2 && popScale > 0.2) { this.triggerPop(now + 0.06, popScale * 0.7, 1); this.overrunLeft = Math.max(this.overrunLeft, 0.6 + popScale); }
+        this.triggerShiftBark(now, Math.min(1, 0.2 + popScale * 0.88), false);
+        if (throttle < 0.35 && popScale > 0.14) { this.triggerPop(now + 0.06, popScale * 0.94, 1); this.overrunLeft = Math.max(this.overrunLeft, 0.6 + popScale); }
       }
     }
     this.lastGear = gear;
@@ -1128,7 +1128,7 @@ export class InCarEngineSynth {
     // Calibrated with each bank's measured slices.f0Hz / centroidHz + per-car pitchScale so every car sounds authentically distinct!
     if (this.clipReady && this.clipIdleSrcs.length && this.clipMidSrcs.length && this.clipHighSrcs.length && this.clipDecelSrcs.length) {
       const bankRedRatio = Math.max(0.75, Math.min(1.28, redlineRpm / Math.max(3000, meta?.redlineRpm ?? 7000)));
-      const clipPitch = Math.max(0.76, Math.min(1.26, dna.pitchScale * (0.65 + 0.35 * bankRedRatio)));
+      const clipPitch = Math.max(0.76, Math.min(1.26, (1 + (dna.pitchScale - 1) * 1.18) * (0.65 + 0.35 * bankRedRatio)));
       const idleF0 = meta?.slices.idle.f0Hz ?? 120;
       const midF0 = meta?.slices.mid.f0Hz ?? 180;
       const highF0 = meta?.slices.high.f0Hz ?? 340;
@@ -1162,7 +1162,7 @@ export class InCarEngineSynth {
       const wHigh = Math.sin(smooth(0.48, 0.76, rpmFrac) * Math.PI * 0.5);
 
       // Off-throttle engine-braking / overrun crossfade into real decel.mp3 clip
-      const decelMix = (1 - load) * smooth(0.18, 0.46, rpmFrac) * 0.72;
+      const decelMix = (1 - load) * smooth(0.14, 0.42, rpmFrac) * 0.92;
       const onMix = 1 - decelMix * 0.65;
 
       this.clipIdleGain.gain.setTargetAtTime(wIdle * onMix * (0.85 + load * 0.25), now, 0.028);

@@ -19,6 +19,17 @@ export function bulkWarehouse(seed = 1, w = 36, d = 60, h = 11): THREE.Group {
   k.slab(0, 0, d / 2 + 0.05, w * 0.32, h * 0.62, 0.15, mat(PAL.darkSteel, 0.6, 0.5));           // roller door
   k.slab(w * 0.3, 0, d / 2 + 0.05, 1.1, 2.2, 0.15, mat(PAL.red, 0.6));                         // man door
   for (let i = 0; i < 4; i++) k.slab((i - 1.5) * w * 0.22, h * 0.72, d / 2 + 0.06, w * 0.14, 1.0, 0.1, mat(PAL.glass, 0.2, 0.3));
+  // Deep pilasters and clerestory glazing on both long street elevations.
+  const bays = Math.max(2, Math.round(d/9)), pitch = d/bays;
+  for (const side of [-1,1]) {
+    const x = side*w/2;
+    for (let j=0;j<bays;j++) {
+      const z = -d/2 + (j+0.5)*pitch;
+      k.slab(x,0,z-pitch/2+0.18,0.48,h,0.36,mat(PAL.galvanized,0.52,0.45));
+      k.slab(x,h*0.64,z,0.18,h*0.17,pitch-1,mat(PAL.glass,0.2,0.3));
+      k.slab(x,h*0.81,z,0.8,0.15,pitch-0.4,mat(PAL.darkSteel,0.6,0.5));
+    }
+  }
   if (r() < 0.8) { const sx = -w / 2 - 3.2; k.cyl(sx, 4, d / 2 - 6, 2.6, 12, mat(PAL.galvanized, 0.45, 0.6)); k.cyl(sx, 16, d / 2 - 6, 2.6, 2.2, mat(PAL.galvanized, 0.45, 0.6), 16, 0.4); for (const [a, b] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) k.beam([sx + a, 0, d / 2 - 6 + b], [sx + a, 4, d / 2 - 6 + b], 0.18, mat(PAL.steel, 0.5, 0.6)); }
   return k.g;
 }
@@ -103,6 +114,16 @@ export function wagon(kind: WagonKind, seed = 1): THREE.Group {
   k.slab(0, 1.0, 0, 2.9, 0.3, 16, dark);
   for (const z of [-5.6, 5.6]) { k.slab(0, 0.3, z, 2.6, 0.7, 2.4, dark); for (const dz of [-0.9, 0.9]) for (const s of [-1, 1]) k.cylX(s * 1.2, 0.45, z + dz, 0.45, 0.16, dark, 12); }
   const body = [PAL.rust, 0x6b3a2a, 0x3c4a55, 0x7d6a4a][Math.floor(r() * 4)];
+  // Well-car side sills, tie-down ribs and reflective conspicuity strips.
+  for (const side of [-1,1]) {
+    const x = side * 1.48;
+    k.slab(x,0.88,0,0.12,0.54,15.7,mat(body,0.76,0.21));
+    for (let i = -3; i <= 3; i++) {
+      k.slab(x*1.05,1.14,i*2.1,0.05,0.09,0.65,mat(0xefbe58,0.58));
+      if (kind === 'hopper' || kind === 'boxcar' && Math.abs(i)>0)
+        k.slab(x*1.04,1.4,i*2.1,0.1,kind === 'hopper' ? 2.8 : 3.35,0.12,mat(body,0.72));
+    }
+  }
   if (kind === 'hopper') { k.slab(0, 1.3, 0, 3.0, 2.9, 15.2, mat(body, 0.85)); k.slab(0, 4.2, 0, 2.7, 0.35, 14.5, mat(0x1b1a19, 1)); }
   else if (kind === 'tanker') { k.cylZ(0, 2.7, 0, 1.45, 14.8, mat(r() < 0.5 ? PAL.black : 0xd8d6cf, 0.45, 0.35), 18); k.cyl(0, 4.1, 0, 0.5, 0.4, dark, 10); }
   else if (kind === 'boxcar') { k.slab(0, 1.3, 0, 3.0, 3.5, 15.4, mat(body, 0.85)); k.slab(1.52, 1.5, 0, 0.06, 3.0, 3.2, mat(0x2f2a26, 0.8)); }
@@ -433,11 +454,31 @@ export function quayCrane(seed = 1): THREE.Group {
   const span = 30, gauge = 16, H = 42;
   for (const x of [-gauge / 2, gauge / 2]) for (const z of [-span / 2, span / 2 - 6]) { k.slab(x, 0, z, 1.6, H, 1.6, blue); k.slab(x, 0, z, 2.4, 1.2, 3.2, mat(PAL.darkSteel, 0.6, 0.5)); }
   for (const z of [-span / 2, span / 2 - 6]) k.slab(0, H * 0.45, z, gauge + 1.6, 1.4, 1.4, blue);
-  k.slab(0, H, -4, gauge + 2.4, 2.4, span + 52, blue);                                           // boom over the quay and the water
-  k.slab(0, H + 1.2, 6, 5, 2.4, 6, white);                                                        // machinery house
-  k.slab(0, H - 3, 10, 3.2, 2.6, 3.2, mat(PAL.glass, 0.2, 0.3));                                  // trolley cab
-  k.slab(0, H + 2.4, -span / 2 - 2, 3, 14, 3, red);                                              // A-frame top
-  k.beam([0, H + 16, -span / 2 - 2], [0, H + 1.2, 40], 0.18, mat(PAL.darkSteel, 0.5, 0.6));
-  k.beam([0, H + 16, -span / 2 - 2], [0, H + 1.2, -30], 0.18, mat(PAL.darkSteel, 0.5, 0.6));
+  // Twin open lattice girders with a ship-side outreach and a land-side counterjib.
+  const rope = mat(PAL.darkSteel, 0.5, 0.6), safety = mat(0xe6aa35, 0.52, 0.25);
+  for (const side of [-1, 1]) {
+    const x = side * 4;
+    for (const level of [H, H + 3.2]) k.slab(x, level, -4, 0.75, 0.65, 82, blue);
+    for (let i = 0; i < 16; i++) {
+      const z = -45 + i * 5.125;
+      k.beam([x,H + (i % 2) * 3.2,z], [x,H + (1 - i % 2) * 3.2,z + 5.125], 0.22, blue);
+      if (!(i % 2) && side === 1) k.slab(0,H,z,8,0.48,0.48,blue);
+    }
+    for (const z of [-15,9]) {
+      k.beam([side*8,19,z],[x,H,z],0.68,blue);
+      k.beam([x,H+3,z],[x,H+20,-8],0.65,blue);
+      k.slab(side*8,1.2,z,2,0.38,5,safety);
+    }
+    for (const z of [-44,18,36]) k.beam([x,H+20,-8],[x,H+3,z],0.13,rope);
+  }
+  k.slab(0,H+20,-8,9,0.8,1,red);
+  k.slab(0,H+3.85,-30,8,4.8,12,white);
+  k.slab(0,H+5,-30,8.12,1.2,9,rope);
+  const reach = 19 + seed % 8;
+  k.slab(0,H-1,reach,9,1,4,white);
+  k.slab(-2,H-3.6,reach,3.2,2.6,3.2,mat(PAL.glass,0.2,0.3));
+  for (const x of [-3,3]) for (const z of [-1,1])
+    k.beam([x,H-1,reach+z],[x,24,reach+z],0.08,rope);
+  k.slab(0,23.2,reach,12.2,0.8,2.5,safety);
   return k.g;
 }

@@ -149,6 +149,19 @@ class TowerBuilder {
     _q.setFromEuler(_e);
     _m4.compose(_p.set(lx, ly, lz), _q, _s.set(sx, sy, sz));
     g.applyMatrix4(_m4);
+    // Bake metres along the wall and above the podium before world translation.
+    // Interpolated normals on a round tower cannot serve as a world-space UV basis.
+    if (!wantColor) {
+      const { position: p, normal: n, uv } = g.attributes;
+      const circumference = geo instanceof THREE.CylinderGeometry
+        ? Math.PI * (geo.parameters.radiusTop + geo.parameters.radiusBottom) * Math.hypot(sx, sz) / Math.SQRT2 : 0;
+      const scale = this.rootMat.getMaxScaleOnAxis();
+      for (let i = 0; i < p.count; i++) {
+        const along = circumference ? uv.getX(i) * circumference :
+          (p.getZ(i) * n.getX(i) - p.getX(i) * n.getZ(i)) / Math.max(0.001, Math.hypot(n.getX(i), n.getZ(i)));
+        uv.setXY(i, along * scale, p.getY(i) * scale);
+      }
+    }
     g.applyMatrix4(this.rootMat);
     this.b[bucket].push(g);
   }
@@ -694,10 +707,11 @@ export class IronportSignatureTowers {
       let pz = spec.z;
       let ok = isClear(px, pz, spec.clearRadius);
       if (!ok) {
-        // Search clean concentric rings nearby (up to 160 m) so the landmark lands right in its intended district without touching track/water!
-        outer: for (let dist = 24; dist <= 180; dist += 22) {
-          for (let k = 0; k < 12; k++) {
-            const a = (k / 12) * Math.PI * 2;
+        // Sample narrow gaps between blocks without shrinking the building or its setbacks.
+        outer: for (let dist = 12; dist <= 180; dist += 12) {
+          const samples = Math.ceil(Math.PI * dist / 6);
+          for (let k = 0; k < samples; k++) {
+            const a = (k / samples) * Math.PI * 2;
             const cx = spec.x + Math.cos(a) * dist;
             const cz = spec.z + Math.sin(a) * dist;
             if (isClear(cx, cz, spec.clearRadius)) {
@@ -720,20 +734,17 @@ export class IronportSignatureTowers {
 
     // 1) Blue architectural curtain-wall glass (3D parallax night interiors + sky mirror)
     const blueGlassMat: THREE.Material = (useWebGpu && tslCtx)
-      ? (createApexGlassTslMaterial({ tint: 'blue', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
+      ? (createApexGlassTslMaterial({ towerFacade: true, tint: 'blue', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
       : new THREE.MeshStandardMaterial({ color: 0x3a526e, roughness: 0.08, metalness: 0.42 });
 
     // 2) Warm bronze/resort architectural curtain-wall glass
     const warmGlassMat: THREE.Material = (useWebGpu && tslCtx)
-      ? (createApexGlassTslMaterial({ tint: 'bronze', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
+      ? (createApexGlassTslMaterial({ towerFacade: true, tint: 'bronze', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
       : new THREE.MeshStandardMaterial({ color: 0x5c4f44, roughness: 0.08, metalness: 0.36 });
 
     // 3) Obsidian dark mirror glass (Obsidian Monolith & Fragmented Monolith)
     const obsidianMat: THREE.Material = (useWebGpu && tslCtx)
-      ? (() => {
-          const m = new THREE_GPU.MeshStandardNodeMaterial({ color: 0x0d121c, roughness: 0.05, metalness: 0.38, envMapIntensity: 1.6 });
-          return m as unknown as THREE.Material;
-        })()
+      ? (createApexGlassTslMaterial({ towerFacade: true, tint: 'obsidian', leanMobile: tslCtx.leanMobile, shared: tslCtx.shared, gi: tslCtx.gi }) as unknown as THREE.Material)
       : new THREE.MeshStandardMaterial({ color: 0x0d121c, roughness: 0.06, metalness: 0.38 });
 
     // 4) Vertex-colored brushed titanium, limestone, cedar soffits, steel trusses & terrace sky-gardens
@@ -775,7 +786,7 @@ export class IronportSignatureTowers {
       mesh.name = name;
       mesh.castShadow = shadow;
       mesh.receiveShadow = shadow;
-      mesh.frustumCulled = false;
+      mesh.frustumCulled = true;
       this.group.add(mesh);
     };
 

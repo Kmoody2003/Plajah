@@ -50,6 +50,7 @@ import Stripe from 'stripe';
 import { coraRouter } from './routes/cora';
 import { createMusicLabRouter } from './routes/musicLab';
 import { createChoraDirectRouter } from './routes/choraDirect';
+import { createSfxStudioRouter } from './routes/sfxStudio';
 import { createAdminFilmIngestRouter, handleMuxAssetReadyForPublicDomain, startPublicDomainAutoIngestScheduler } from './routes/adminFilmIngest';
 import { createAdminPublishAsRouter } from './routes/adminPublishAs';
 import { learnerAuthRouter } from './routes/learnerAuth';
@@ -16565,6 +16566,10 @@ TONE: Creative, concise, direct, genuinely helpful. Never sycophantic. If a requ
   app.use('/api/chora/direct', createChoraDirectRouter({
     authenticate: authMiddleware,
     requireRegisteredUser,
+    limiter: aiLimiter,
+  }));
+  app.use('/api/sfx', express.json({ limit: '16mb' }), createSfxStudioRouter({
+    authenticate: authMiddleware,
     limiter: aiLimiter,
   }));
   app.use('/api/admin/film-ingest', createAdminFilmIngestRouter({

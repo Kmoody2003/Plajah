@@ -1,6 +1,7 @@
 import { acceptHandoff } from './services/crossover/handoff';
 import { UserAvatar } from './components/avatar/UserAvatar';
-import React, { useState, useEffect, useLayoutEffect, lazy, Suspense, useCallback, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, lazy, Suspense, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
+import { isStageProductionLocked, shouldBlockStageExit, stageProductionLock } from './services/ambo/stageProductionLock';
 import { Album, Track, AppView, ThemeType, Game, IPWorld, LiveFeed, PhotoGallery, Photo } from './types';
 import { fetchGallery } from './services/galleryService';
 import Logo from './components/Logo';
@@ -489,6 +490,7 @@ const TV_BLOCKED_VIEWS: Partial<Record<string, { feature: TvDisabledFeature; tit
   TICKET_DESIGNER: { feature: 'creatorStudio', title: 'Ticket Designer' },
   CROSSOVER:       { feature: 'fileConversion', title: 'Crossover' },
   MEDIA_CONVERTER: { feature: 'fileConversion', title: 'Media Converter' },
+  TRANSCRIPT_GRAPHICS: { feature: 'creatorStudio', title: 'Cue Graphics' },
   SPATIAL_MIXER:   { feature: 'creatorStudio', title: 'Spatial Mixer' },
   CHORA_MIXER:     { feature: 'creatorStudio', title: 'Chora Studio Mixer' },
   LD_MODE:         { feature: 'creatorStudio', title: 'LD' },
@@ -518,6 +520,7 @@ const TeleprompterApp = retryLazy(() => import('./components/teleprompter/Telepr
 const SpatialMixer = retryLazy(() => import('./components/spatialMixer/SpatialMixer'));
 const ChoraStudioMixer = retryLazy(() => import('./components/chora/ChoraStudioMixer'));
 const MediaConverter = retryLazy(() => import('./components/MediaConverter'));
+const TranscriptGraphicsStudio = retryLazy(() => import('./components/transcriptGraphics/TranscriptGraphicsStudio'));
 const MelosBeatsRoom = retryLazy(() => import('./components/melos/beats/BeatsRoom'));
 const DJConsoleView = retryLazy(() => import('./components/DJModeView'));
 const DjOutputWindow = retryLazy(() => import('./components/dj/DjOutputWindow'));
@@ -680,7 +683,7 @@ const AD_RAIL_QUIET_VIEWS = new Set<string>([
   'LIVE_HUB', 'LIVE_TV', 'PLAYER', 'MOVIE_UX', 'GAME_PLAYER', 'APP_PLAYER', 'MIX_PLAYER', 'SHOW_MODE', 'PPV_EVENTS', 'PODCAST_LISTEN', 'BOOK_READER', 'ISSUE_READER',
   // Making
   'CREATOR', 'AMBO', 'AMBO_PRO', 'PLAJAH_PIXELS', 'TELA', 'TELA_EMBED_DEMO', 'MELOS', 'MELOS_BEATS', 'SPATIAL_MIXER', 'CHORA_MIXER', 'DJ_CONSOLE',
-  'EVENT_PRODUCTION_STUDIO', 'TICKET_DESIGNER', 'EVITE_STUDIO', 'PODCAST_STUDIO', 'CROSSOVER', 'MEDIA_ROUTER', 'MEDIA_CONVERTER', 'TERRA_STUDIO',
+  'EVENT_PRODUCTION_STUDIO', 'TICKET_DESIGNER', 'EVITE_STUDIO', 'PODCAST_STUDIO', 'CROSSOVER', 'MEDIA_ROUTER', 'MEDIA_CONVERTER', 'TRANSCRIPT_GRAPHICS', 'TERRA_STUDIO',
   'TELEPROMPTER', 'SMART_DIRECTOR', 'TV_STUDIO', 'PLAJAH_STUDIO', 'FABULA', 'SCRIPT_STUDIO', 'BOOK_STUDIO', 'AUDIO_BOOK_STUDIO', 'PUBLICATION_STUDIO',
   'PITCH_DECK_STUDIO', 'AVATAR_STUDIO', 'ARTICLE_EDITOR', 'GALLERY_EDIT', 'PLAJAH_BUILD', 'PLAJAH_FORGE', 'LIVE_FX_LAB', 'LD_MODE', 'VIDEO_MANAGER', 'WORLD_MANAGER',
 ]);
@@ -971,6 +974,20 @@ const App: React.FC = () => {
   const resumedView = (pitchInitialView === 'LANDING' && !hasDeepLink && !getPlatformInfo().isTV && readResumeView()) || pitchInitialView;
   const initialView = (LEGACY_PERSONA_VIEW_ALIASES[resumedView as string] || resumedView) as AppView;
   const [view, setViewInternal] = useState<AppView>(initialView);
+  const viewRef = useRef<AppView>(view);
+  viewRef.current = view;
+  const stageProductionLocked = useSyncExternalStore(stageProductionLock.subscribe, isStageProductionLocked);
+
+  // Guard accidental tab close / page reload while Stage Production Lock is active.
+  useEffect(() => {
+    if (!stageProductionLocked || (view !== 'AMBO' && view !== 'AMBO_PRO')) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [stageProductionLocked, view]);
   // The auth listener is registered once; it reads the live view through this.
   const viewNowRef = useRef<AppView>(initialView);
   viewNowRef.current = view;
@@ -1101,6 +1118,12 @@ const App: React.FC = () => {
       let nextView = typeof newView === 'function' ? newView(prev) : newView;
       // Older persona tabs / saved resume views named views that never rendered (a blank page).
       nextView = (LEGACY_PERSONA_VIEW_ALIASES[nextView as string] || nextView) as AppView;
+      // Stage Production Lock choke point: prevents accidental click-away from Stage to any other
+      // part of Plajah while output is active or manually locked.
+      if (shouldBlockStageExit(String(prev), String(nextView), isStageProductionLocked())) {
+        stageProductionLock.notifyBlockedNavigation(String(nextView));
+        return prev;
+      }
       // One choke point for the whole TV surface. A stray deep link, a recommendation card, a
       // notification tap — anything aimed at a destination a television doesn't serve lands on
       // the TV home instead of mounting a view the remote cannot drive. Doing it HERE rather
@@ -1463,6 +1486,13 @@ const App: React.FC = () => {
       }
       const targetView = (event.state && event.state.view) || historyStackRef.current[historyStackRef.current.length - 1];
       if (targetView) {
+        if (shouldBlockStageExit(String(viewRef.current), String(targetView), isStageProductionLocked())) {
+          window.history.pushState({ view: viewRef.current }, '', window.location.pathname + window.location.search + window.location.hash);
+          historyStackRef.current.push(viewRef.current);
+          navDepthRef.current += 1;
+          stageProductionLock.notifyBlockedNavigation('Browser Back');
+          return;
+        }
         // LANDING is the bottom of the stack, not a screen a signed-in person can be "at".
         // Anonymous sessions (a podcast guest listener) are excluded on purpose: for them the
         // sign-in page is still a destination they may well want Back to reach.
@@ -2669,6 +2699,9 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
     const handleOpenMediaConverter = () => setView('MEDIA_CONVERTER' as AppView);
     window.addEventListener('OPEN_MEDIA_CONVERTER', handleOpenMediaConverter);
 
+    const handleOpenTranscriptGraphics = () => setView('TRANSCRIPT_GRAPHICS' as AppView);
+    window.addEventListener('OPEN_TRANSCRIPT_GRAPHICS', handleOpenTranscriptGraphics);
+
     // DJ Console — the standalone DJ app (still launchable from any Album view).
     const handleOpenDJConsole = () => setView('DJ_CONSOLE' as AppView);
     window.addEventListener('OPEN_DJ_CONSOLE', handleOpenDJConsole);
@@ -2865,6 +2898,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
       window.removeEventListener('OPEN_SPATIAL_MIXER', handleOpenSpatialMixer);
       window.removeEventListener('OPEN_CHORA_MIXER', handleOpenChoraMixer);
       window.removeEventListener('OPEN_MEDIA_CONVERTER', handleOpenMediaConverter);
+      window.removeEventListener('OPEN_TRANSCRIPT_GRAPHICS', handleOpenTranscriptGraphics);
       window.removeEventListener('OPEN_DJ_CONSOLE', handleOpenDJConsole);
       window.removeEventListener('OPEN_MELOS_BEATS', handleOpenMelosBeats);
       window.removeEventListener('OPEN_POSTMAN', handleOpenPostman);
@@ -4953,7 +4987,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
 
   // Creative studios get frosted-glass panels over an ambient palette wash (theme-system.css).
   useEffect(() => {
-    const creative = /^(MUSIC|MELOS|MELOS_BEATS|AMBO|AMBO_PRO|TELA.*|PLAJAH_PIXELS|PODCAST_STUDIO|SPATIAL_MIXER|EVENT_PRODUCTION_STUDIO|TERRA_STUDIO|CROSSOVER|SMART_DIRECTOR|AVATAR_STUDIO|FABULA|CHORA.*|ARTIST_MANAGER|CREATOR_HUB|MEDIA_CONVERTER)$/.test(String(view));
+    const creative = /^(MUSIC|MELOS|MELOS_BEATS|AMBO|AMBO_PRO|TELA.*|PLAJAH_PIXELS|PODCAST_STUDIO|SPATIAL_MIXER|EVENT_PRODUCTION_STUDIO|TERRA_STUDIO|CROSSOVER|SMART_DIRECTOR|AVATAR_STUDIO|FABULA|CHORA.*|ARTIST_MANAGER|CREATOR_HUB|MEDIA_CONVERTER|TRANSCRIPT_GRAPHICS)$/.test(String(view));
     if (creative) document.body.setAttribute('data-pj-creative', ''); else document.body.removeAttribute('data-pj-creative');
     return () => document.body.removeAttribute('data-pj-creative');
   }, [view]);
@@ -6914,8 +6948,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
             )
           )}
 
-          {/* Mobile Bottom Tab Bar */}
-          {(isMobile || theme === 'PHONE') && (
+          {/* Mobile Bottom Tab Bar — hidden while Stage Production Lock is active so operators cannot tap away */}
+          {(isMobile || theme === 'PHONE') && !(stageProductionLocked && (view === 'AMBO' || view === 'AMBO_PRO')) && (
             <>
               {/* Fixed bottom tab bar — 5 primary destinations + narrow More trigger */}
               <nav
@@ -8757,6 +8791,11 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
                 <MediaConverter onClose={() => setView('APPS')} />
               </Suspense>
             )}
+            {view === 'TRANSCRIPT_GRAPHICS' && (
+              <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
+                <TranscriptGraphicsStudio onClose={() => setView('APPS')} />
+              </Suspense>
+            )}
             {view === 'DJ_CONSOLE' && (
               <Suspense fallback={<div className="fixed inset-0 grid place-items-center bg-zinc-950"><div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" /></div>}>
                 {/* Standalone DJ app — no album; the user fills the crate from Chora / Locker / import.
@@ -9523,7 +9562,7 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
           </Suspense>
           )}
 
-        {!isMobile && !getPlatformInfo().isTV && !(shellHasLeftRail && shellNext.enabled) && (
+        {!isMobile && !getPlatformInfo().isTV && !(shellHasLeftRail && shellNext.enabled) && !(stageProductionLocked && (view === 'AMBO' || view === 'AMBO_PRO')) && (
           <button
             type="button"
             aria-label="Open Aria"
@@ -10028,8 +10067,8 @@ const [archiveTab, setArchiveTab] = useState<'MUSIC' | 'VIDEO' | 'MOVIES_TV' | '
         />
       )}
 
-      {/* Plajah Plan everywhere — scout (sets up work from the calendar) + the project companion over each app */}
-      {user && !user.isAnonymous && (
+      {/* Plajah Plan everywhere — hidden while Stage Production Lock is active to prevent accidental navigation */}
+      {user && !user.isAnonymous && !(stageProductionLocked && (view === 'AMBO' || view === 'AMBO_PRO')) && (
         <Suspense fallback={null}>
           <PlanScoutHost />
           <PlanCompanionHost view={view} />

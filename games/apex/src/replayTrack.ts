@@ -22,7 +22,7 @@ export const STRIDE = 21;
 export const OPP_STRIDE = 14;
 
 const MAX_FRAMES = REPLAY_HZ * 60 * 15; // 15 minutes
-const DROP_FRAMES = 600;
+
 export const DISCONTINUITY_JUMP_M = 12.0;
 /** a raw step longer than this (a stall, a hidden tab) is not filled with made-up frames: the next raw frame is stored as it is */
 const MAX_FILL_GAP_S = 0.25;
@@ -143,6 +143,7 @@ export class ReplayTrack {
   oppData = new Float32Array(0);
   oppCap = 0;
   n = 0;
+  private gridDt = GRID_DT;
   private frameCap = 4096;
   private pendingDiscontinuity = false;
   // the last raw (unresampled) frame and its opponents, and the next 60 Hz grid time to fill
@@ -162,6 +163,7 @@ export class ReplayTrack {
   markDiscontinuity(): void { this.pendingDiscontinuity = true; }
 
   clear(): void {
+    this.gridDt = GRID_DT;
     this.n = 0;
     this.oppCap = 0;
     this.oppData = new Float32Array(0);
@@ -190,9 +192,17 @@ export class ReplayTrack {
   private ensureFrame(): void {
     if (this.n < this.frameCap) return;
     if (this.n >= MAX_FRAMES) {
-      this.data.copyWithin(0, STRIDE * DROP_FRAMES);
-      if (this.oppCap > 0) this.oppData.copyWithin(0, this.oppCap * OPP_STRIDE * DROP_FRAMES);
-      this.n -= DROP_FRAMES;
+      // Keep the green flag and finish together within the same memory budget.
+      // Thin existing frames and future samples in sync, including every opponent.
+      const width = this.oppCap * OPP_STRIDE;
+      let keep = 0;
+      for (let i = 0; i < this.n; i += 2) {
+        this.data.copyWithin(keep * STRIDE, i * STRIDE, (i + 1) * STRIDE);
+        if (width) this.oppData.copyWithin(keep * width, i * width, (i + 1) * width);
+        keep++;
+      }
+      this.n = keep;
+      this.gridDt *= 2;
       return;
     }
     const cap = this.frameCap * 2;
@@ -242,7 +252,7 @@ export class ReplayTrack {
     if (!this.hasRaw || (flags & REPLAY_FLAG_DISCONTINUITY) !== 0 || frame.t - this.raw[0] > MAX_FILL_GAP_S) {
       // first frame, a teleport, or a stall: store the raw frame as it is and restart the grid from it
       this.push(v, ov);
-      this.nextGridT = frame.t + GRID_DT;
+      this.nextGridT = frame.t + this.gridDt;
     } else {
       const t0 = this.raw[0], span = frame.t - t0;
       while (this.nextGridT <= frame.t + 1e-6) {
@@ -251,7 +261,7 @@ export class ReplayTrack {
         this.scratch[0] = this.nextGridT;
         this.lerpOpp(this.rawOpp, ov, u, this.scratchOpp);
         this.push(this.scratch, this.scratchOpp);
-        this.nextGridT += GRID_DT;
+        this.nextGridT += this.gridDt;
       }
     }
     this.raw.set(v);

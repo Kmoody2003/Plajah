@@ -60,7 +60,7 @@ export class SimLayer {
   private _col = new THREE.Color();
   private groundCache = new Float32Array(320 * 3); // [lastX, lastZ, cachedY] per slot
 
-  constructor(private plan: SimPlan, private o: { ground: (x: number, z: number) => number; carGround?: (x: number, z: number) => number; water: (x: number, z: number) => boolean; keepOut?: (x: number, z: number) => boolean; /** a road's footprint as built: no station building or freight shed on it */ buildingKeepOut?: (x: number, z: number) => boolean; roadDist?: (x: number, z: number) => number }) {
+  constructor(private plan: SimPlan, private o: { streetHeight?: (id:string,x:number,z:number)=>number|null; ground: (x: number, z: number) => number; carGround?: (x: number, z: number) => number; water: (x: number, z: number) => boolean; keepOut?: (x: number, z: number) => boolean; /** a road's footprint as built: no station building or freight shed on it */ buildingKeepOut?: (x: number, z: number) => boolean; roadDist?: (x: number, z: number) => number }) {
     this.group.name = 'sim-layer';
     const isMidGpuInit = typeof window !== 'undefined' && (window as unknown as { perfTier?: string }).perfTier !== 'high';
     this.world = new SimWorld({ roads: plan.data.roads, zones: plan.data.zones, services: plan.data.services, rail: plan.net, airport: plan.L, water: o.water, maxCars: isMidGpuInit ? 72 : 240, downtown: plan.tall?.length ? denseArea(plan.tall) : undefined });
@@ -195,7 +195,8 @@ export class SimLayer {
       const base = i * 3;
       let gy = gc[base + 2];
       if (gy < -1e8 || Math.abs(c.x - gc[base]) + Math.abs(c.z - gc[base + 1]) > 2.2) {
-        gy = gFn(c.x, c.z) + 0.03;
+        const road = this.world.graph.edges[c.path[c.pi]]?.road;
+        gy = ((road ? this.o.streetHeight?.(road,c.x,c.z) : null) ?? gFn(c.x,c.z)) + 0.03;
         gc[base] = c.x;
         gc[base + 1] = c.z;
         gc[base + 2] = gy;

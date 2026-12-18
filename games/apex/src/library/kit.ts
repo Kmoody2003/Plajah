@@ -410,7 +410,7 @@ export function mat(color: number, rough = 0.85, metal = 0, emissive = 0): THREE
         color,
         roughness: rough,
         metalness: metal,
-        emissive: emissive ? new THREE.Color(emissive) : undefined,
+        emissive: emissive ?? 0,
         emissiveIntensity: emissive ? 1 : 0,
       });
     }

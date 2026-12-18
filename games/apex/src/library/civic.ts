@@ -45,8 +45,15 @@ function shell(k: Kit, x: number, y: number, z: number, r: number, _phi: number,
 export function operaHall(seed = 1): THREE.Group {
   const k = new Kit('lib:opera-hall'), podium = mat(0xc9b9a0, 0.8), white = mat(WHITE_SHELL, 0.32, 0.08), glass = mat(GLASS_CIV, 0.12, 0.38);
   k.slab(0, 0, 0, 180, 6, 120, podium);
-  for (let i = 0; i < 8; i++) k.slab(0, i * 0.75, 60 + 4 + i * 1.2, 70, 0.75, 2.4, podium);              // the grand stair to the forecourt
+  for (let i=0;i<36;i++) k.slab(0,0,60+(35.5-i)*0.35,70,(i+1)/6,0.35,podium);              // the grand stair to the forecourt
   k.slab(-35, 6, 8, 46, 14, 60, glass); k.slab(35, 6, 8, 40, 12, 52, glass);                         // the two halls' glazed walls
+  const bronze = mat(0x73553c,0.37,0.56);
+  for (const [cx,w,h] of [[-35,46,14],[35,40,12]]) {
+    for (let x=-w/2;x<=w/2;x+=2) k.slab(cx+x,6,38.12,0.14,h,0.35,bronze);
+    for (const y of [10,14,18]) k.slab(cx,y,38.12,w,0.15,0.48,bronze);
+    k.slab(cx,10.2,41,w,0.36,6,white);
+    for (const x of [-w/2+2,w/2-2]) k.cyl(cx+x,6,43,0.22,4.2,bronze);
+  }
   const sails: [number, number, number, number, number][] = [[-35, 40, 34, 1.1, -0.15], [-35, 20, 30, 1.0, -0.05], [-35, 0, 26, 0.95, 0.1], [35, 34, 30, 1.0, -0.12], [35, 14, 26, 0.95, 0], [35, -6, 22, 0.9, 0.12], [0, 52, 16, 0.9, -0.3]];
   for (const [x, z, r, phi, tilt] of sails) shell(k, x, 6, z, r, phi, -0.55 + tilt, Math.PI, white);
   return k.g;
