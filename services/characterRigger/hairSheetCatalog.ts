@@ -29,6 +29,79 @@ export interface CuratedHairSheetSpec {
 }
 
 export const CURATED_HAIR_SHEETS: CuratedHairSheetSpec[] = [
+  // ── Modular Production Groom Sheets H-01 .. H-06 (`Plajah Charcter Rigger Refernces`) — exact hash priority ──
+  {
+    id: 'h01-straight-sleek',
+    match: /4b81e9a5|h-01.*straight/i,
+    cols: 3,
+    contentRect: [0.18, 0.12, 0.72, 0.96],
+    rows: [
+      { label: '01: Blunt Chin-Length Bob', hairStyleId: 'bob', yRange: [0.12, 0.33], profileOverrides: { backLengthRatio: 0.17, bangsCoverage: 0.0, waveAmplitude: 0.08, crownLiftM: 0.011 } },
+      { label: '02: Long Layered Waist-Length', hairStyleId: 'longStraight', yRange: [0.33, 0.55], profileOverrides: { backLengthRatio: 0.39, bangsCoverage: 0.0, waveAmplitude: 0.10, crownLiftM: 0.012 } },
+      { label: '03: Sleek High Ponytail', hairStyleId: 'ponytail', yRange: [0.55, 0.76], profileOverrides: { backLengthRatio: 0.34, bangsCoverage: 0.0, waveAmplitude: 0.14, crownLiftM: 0.013, earExposed: true } },
+      { label: '04: Asymmetrical Short Pixie Cut', hairStyleId: 'pixie', yRange: [0.76, 0.96], profileOverrides: { backLengthRatio: 0.12, bangsCoverage: 0.44, partPosition: -0.45, waveAmplitude: 0.16, crownLiftM: 0.013 } },
+    ],
+  },
+  {
+    id: 'h02-wavy-layered',
+    match: /d94ed17d|h-02.*wavy/i,
+    cols: 3,
+    contentRect: [0.24, 0.13, 0.74, 0.96],
+    rows: [
+      { label: '01: Loose Shoulder-Length Beach Waves', hairStyleId: 'mediumWavy', yRange: [0.13, 0.34], profileOverrides: { backLengthRatio: 0.24, bangsCoverage: 0.0, waveAmplitude: 0.56, crownLiftM: 0.014 } },
+      { label: '02: Layered Collarbone Shag w/ Curtain Bangs', hairStyleId: 'wolfcut', yRange: [0.34, 0.55], profileOverrides: { backLengthRatio: 0.25, bangsCoverage: 0.58, partPosition: 0.0, waveAmplitude: 0.52, crownLiftM: 0.015 } },
+      { label: '03: Long Voluminous Sculpted Waves', hairStyleId: 'longWavy', yRange: [0.55, 0.76], profileOverrides: { backLengthRatio: 0.38, bangsCoverage: 0.0, waveAmplitude: 0.66, crownLiftM: 0.016 } },
+      { label: '04: Half-Up Knotted Wavy Crown', hairStyleId: 'halfUpWaves', yRange: [0.76, 0.96], profileOverrides: { backLengthRatio: 0.30, bangsCoverage: 0.08, halfUpGather: true, earExposed: true, waveAmplitude: 0.58, crownLiftM: 0.015 } },
+    ],
+  },
+  {
+    id: 'h03-curly-ringlet',
+    match: /b75396f1|3d_curly_hairstyle|h-03.*curly/i,
+    cols: 3,
+    contentRect: [0.28, 0.13, 0.70, 0.96],
+    rows: [
+      { label: '01: Voluminous Shoulder-Length Ringlets', hairStyleId: 'curlyBob', yRange: [0.13, 0.34], profileOverrides: { backLengthRatio: 0.24, bangsCoverage: 0.0, waveAmplitude: 0.88, crownLiftM: 0.018 } },
+      { label: '02: Curly Layered Bob w/ Soft Curly Fringe', hairStyleId: 'curlyBob', yRange: [0.34, 0.55], profileOverrides: { backLengthRatio: 0.19, bangsCoverage: 0.55, waveAmplitude: 0.84, crownLiftM: 0.017 } },
+      { label: '03: Long Cascading Spiral Curls', hairStyleId: 'longCurly', yRange: [0.55, 0.76], profileOverrides: { backLengthRatio: 0.38, bangsCoverage: 0.0, waveAmplitude: 0.90, crownLiftM: 0.018 } },
+      { label: '04: High Gathered Pineapple Puff', hairStyleId: 'afropuff', yRange: [0.76, 0.96], profileOverrides: { backLengthRatio: 0.14, bangsCoverage: 0.0, waveAmplitude: 0.88, crownLiftM: 0.022, earExposed: true } },
+    ],
+  },
+  {
+    id: 'h04-coily-afro',
+    match: /6e3342f7|h-04.*coily/i,
+    cols: 3,
+    contentRect: [0.22, 0.13, 0.72, 0.94],
+    rows: [
+      { label: '01: Full Rounded Halo Afro (4B/4C)', hairStyleId: 'afro', yRange: [0.13, 0.34], profileOverrides: { backLengthRatio: 0.17, bangsCoverage: 0.0, waveAmplitude: 0.92, crownLiftM: 0.025 } },
+      { label: '02: Tapered Short Natural TWA (4C)', hairStyleId: 'twa', yRange: [0.34, 0.54], profileOverrides: { backLengthRatio: 0.11, bangsCoverage: 0.0, waveAmplitude: 0.88, crownLiftM: 0.017, earExposed: true } },
+      { label: '03: High Twin Afro Puffs (4A/4B)', hairStyleId: 'spaceBuns', yRange: [0.54, 0.74], profileOverrides: { backLengthRatio: 0.12, bangsCoverage: 0.0, waveAmplitude: 0.88, crownLiftM: 0.020, earExposed: true } },
+      { label: '04: Geometric Bantu Knots (4A-4C)', hairStyleId: 'spaceBuns', yRange: [0.74, 0.94], profileOverrides: { backLengthRatio: 0.10, bangsCoverage: 0.0, waveAmplitude: 0.80, crownLiftM: 0.014, earExposed: true } },
+    ],
+  },
+  {
+    id: 'h05-braids-locs',
+    match: /442d59d8|h-05.*braid/i,
+    cols: 3,
+    contentRect: [0.22, 0.12, 0.72, 0.95],
+    rows: [
+      { label: '01: Long Box Braids (Waist-Length)', hairStyleId: 'boxbraids', yRange: [0.12, 0.33], profileOverrides: { backLengthRatio: 0.40, bangsCoverage: 0.0, waveAmplitude: 0.16, crownLiftM: 0.012 } },
+      { label: '02: Straight-Back Cornrows', hairStyleId: 'cornrows', yRange: [0.33, 0.54], profileOverrides: { backLengthRatio: 0.14, bangsCoverage: 0.0, waveAmplitude: 0.14, crownLiftM: 0.009, earExposed: true } },
+      { label: '03: Natural Matured Locs (Shoulder-Length)', hairStyleId: 'locsShort', yRange: [0.54, 0.75], profileOverrides: { backLengthRatio: 0.23, bangsCoverage: 0.0, waveAmplitude: 0.24, crownLiftM: 0.015 } },
+      { label: '04: Boho Goddess Locs', hairStyleId: 'locsLong', yRange: [0.75, 0.95], profileOverrides: { backLengthRatio: 0.35, bangsCoverage: 0.0, waveAmplitude: 0.52, crownLiftM: 0.015 } },
+    ],
+  },
+  {
+    id: 'h06-updos-wraps',
+    match: /72f4ec11|h-06.*updo/i,
+    cols: 3,
+    contentRect: [0.25, 0.13, 0.72, 0.95],
+    rows: [
+      { label: '01: Low Sleek Chignon Bun', hairStyleId: 'lowbun', yRange: [0.13, 0.34], profileOverrides: { backLengthRatio: 0.12, bangsCoverage: 0.0, waveAmplitude: 0.18, crownLiftM: 0.012, earExposed: true } },
+      { label: '02: High Messy Top-Knot', hairStyleId: 'bun', yRange: [0.34, 0.55], profileOverrides: { backLengthRatio: 0.12, bangsCoverage: 0.0, waveAmplitude: 0.32, crownLiftM: 0.018, earExposed: true } },
+      { label: '03: Braided Crown Halo Updo', hairStyleId: 'braidedUpdo', yRange: [0.55, 0.75], profileOverrides: { backLengthRatio: 0.12, bangsCoverage: 0.0, waveAmplitude: 0.22, crownLiftM: 0.017, earExposed: true } },
+      { label: '04: Draped Modest Wrap (Sleek Under-Bun)', hairStyleId: 'lowbun', yRange: [0.75, 0.95], profileOverrides: { backLengthRatio: 0.12, bangsCoverage: 0.0, waveAmplitude: 0.10, crownLiftM: 0.012, earExposed: true } },
+    ],
+  },
   {
     id: 'women-dreadlocks',
     match: /women.*dreadlock/i,

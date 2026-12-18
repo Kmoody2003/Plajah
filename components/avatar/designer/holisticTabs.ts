@@ -61,6 +61,28 @@ import {
 } from '../../../services/characterRigger/exportCharacter';
 import type { MultiViewHeadFitReport } from '../../../services/characterRigger/headGeometryFit';
 import type { ClothSimSpec } from '../../../playkit/character/clothSim';
+import {
+  EMOTION_LIST,
+  EMOTION_PRESETS,
+  PERFORMANCE_TIMELINES,
+  blendEmotions,
+  evaluatePerformanceTimeline,
+  type EmotionId,
+  type EmotionalPerformanceFrame,
+  type PerformanceTimeline,
+} from '../../../playkit/character/emotionEngine';
+import {
+  STUDIO_REFERENCE_VIDEOS,
+  createEmptyPerformanceDataset,
+  loadPerformanceDataset,
+  savePerformanceDataset,
+  upsertCapturedClip,
+  type CapturedPerformanceClip,
+  type ExtractedGaitMetrics,
+  type PerformanceDatasetStore,
+  type StudioStudyCategory,
+} from '../../../playkit/character/performanceDataset';
+import { capturePerformanceFromStudioVideo } from '../../../services/characterRigger/videoMotionActingCapture';
 
 export interface LocalEngineProbe {
   npuOnline: boolean;
@@ -166,6 +188,20 @@ export class HolisticTabsController {
   duplexState: DuplexSessionState = 'idle';
   duplexNote = 'Idle — press Start Live Duplex for real-time voice + Audio2Face barge-in.';
   duplexTurns: DuplexTurn[] = [];
+  // Plajah Emotional Performance Engine & Studio Acting/Walk Dataset state
+  emotionEngineActive = false;
+  primaryEmotion: EmotionId = 'confident';
+  secondaryEmotion: EmotionId | '' = '';
+  secondaryBlend = 0.35;
+  emotionIntensity = 1.0;
+  activeTimelineId = '';
+  timelineStartedAtSec = 0;
+  activeGaitMetrics: ExtractedGaitMetrics | null = null;
+  studioCategory: StudioStudyCategory = 'acting_emotion';
+  selectedStudioVideoId = STUDIO_REFERENCE_VIDEOS[0]?.id ?? '';
+  performanceDataset: PerformanceDatasetStore = createEmptyPerformanceDataset();
+  capturingStudioVideo = false;
+  studioCaptureStatus = 'Pick any of the 48 studio acting, voice audition, or walking motion videos below to watch/hear it and extract reusable performance data into the Plajah Dataset.';
   private chatDraft = '';
   private captureThumb: string | null = null;
 
@@ -187,6 +223,50 @@ export class HolisticTabsController {
     );
     void this.probeLocalRuntimes();
     void loadRigLessonStore().then((s) => { this.lessonStore = s; this.host.onChange(); }).catch(() => {});
+    void loadPerformanceDataset().then((ds) => { this.performanceDataset = ds; this.host.onChange(); }).catch(() => {});
+  }
+
+  /** Select a studio video by filename (e.g. when loading a Woman Character Template with a linked audition clip). */
+  selectStudioVideoByFile(file?: string): void {
+    if (!file) return;
+    const found = STUDIO_REFERENCE_VIDEOS.find((v) => v.file === file);
+    if (found) {
+      this.studioCategory = found.category;
+      this.selectedStudioVideoId = found.id;
+    }
+  }
+
+  /** Evaluate the live Plajah Emotional Performance Engine for this animation frame (returns null when inactive). */
+  currentEmotionalFrame(nowSec: number, voiceEnergy = 0): EmotionalPerformanceFrame | null {
+    if (!this.emotionEngineActive) return null;
+    if (this.activeTimelineId) {
+      const preset = PERFORMANCE_TIMELINES.find((t) => t.id === this.activeTimelineId);
+      if (preset) {
+        return evaluatePerformanceTimeline(preset, nowSec - this.timelineStartedAtSec, {
+          intensityScale: this.emotionIntensity,
+          voiceEnergy,
+        });
+      }
+      const captured = this.performanceDataset.clips.find((c) => c.id === this.activeTimelineId);
+      if (captured && captured.beats.length) {
+        const tl: PerformanceTimeline = {
+          id: captured.id,
+          name: captured.title,
+          description: captured.sourceFile,
+          durationSec: Math.max(1.5, captured.durationSec),
+          loop: true,
+          beats: captured.beats,
+        };
+        return evaluatePerformanceTimeline(tl, nowSec - this.timelineStartedAtSec, {
+          intensityScale: this.emotionIntensity,
+          voiceEnergy,
+        });
+      }
+    }
+    const weights = this.secondaryEmotion && this.secondaryEmotion !== this.primaryEmotion
+      ? [{ emotion: this.primaryEmotion, weight: 1 - this.secondaryBlend }, { emotion: this.secondaryEmotion, weight: this.secondaryBlend }]
+      : [{ emotion: this.primaryEmotion, weight: 1 }];
+    return blendEmotions(weights, { timeSec: nowSec, intensity: this.emotionIntensity, voiceEnergy });
   }
 
   /** Non-blocking local health probe for OpenVINO Arc/NPU (:51125) and Tela 3D RTX (:51124). */
@@ -443,11 +523,82 @@ export class HolisticTabsController {
     const p = d.personality;
     const plan = this.plan();
     const promptPreview = buildHolisticSystemPrompt(d);
+    const previewFrame = this.currentEmotionalFrame(performance.now() * 0.001, 0)
+      ?? blendEmotions(
+        this.secondaryEmotion && this.secondaryEmotion !== this.primaryEmotion
+          ? [{ emotion: this.primaryEmotion, weight: 1 - this.secondaryBlend }, { emotion: this.secondaryEmotion, weight: this.secondaryBlend }]
+          : [{ emotion: this.primaryEmotion, weight: 1 }],
+        { intensity: this.emotionIntensity },
+      );
+    const filteredVideos = STUDIO_REFERENCE_VIDEOS.filter((sv) => sv.category === this.studioCategory);
+    const curVideo = filteredVideos.find((sv) => sv.id === this.selectedStudioVideoId) ?? filteredVideos[0] ?? STUDIO_REFERENCE_VIDEOS[0];
+    const actingClipsCount = STUDIO_REFERENCE_VIDEOS.filter((x) => x.category === 'acting_emotion').length;
+    const walkClipsCount = STUDIO_REFERENCE_VIDEOS.filter((x) => x.category === 'walk_gait').length;
+    const turnClipsCount = STUDIO_REFERENCE_VIDEOS.filter((x) => x.category === 'turntable_360').length;
+    const capturedMatch = this.performanceDataset.clips.find((c) => c.sourceFile === curVideo?.file);
 
     return {
-      title: 'Voice & Personality',
-      subtitle: 'Rig the voice, real-time full-duplex interaction, Audio2Face-3D, foley sound, and living persona.',
+      title: 'Voice & Emotion',
+      subtitle: 'Plajah Emotional Performance Engine, studio acting/gait motion dataset (48 clips), voice cloning, and full-duplex speech.',
       body: `
+        <div class="ad-eyebrow">Plajah Emotional Performance Engine (Face + Body + Audio)</div>
+        <div class="ad-chips">
+          ${chip('data-h-em-toggle="1"', this.emotionEngineActive ? 'Emotional Engine: LIVE ON 3D RIG' : 'Enable Emotional Engine on 3D Rig', this.emotionEngineActive)}
+          <button class="ad-chip" data-h-em-apply-prosody>Sync Prosody to Voice</button>
+          <button class="ad-chip" data-h-voice-test aria-pressed="true">Speak Emotional Line</button>
+        </div>
+        <div class="ad-chips" style="margin-top:8px">
+          ${EMOTION_LIST.map((em) =>
+            chip(`data-h-em="${em.id}"`, em.label, this.primaryEmotion === em.id && !this.activeTimelineId, em.color),
+          ).join('')}
+        </div>
+        <div class="ad-field-row" style="margin-top:8px">
+          <label class="ad-field" style="margin-top:0"><span>Secondary Blend Emotion</span>
+            <select class="ad-select" data-h-em-sec>
+              <option value="" ${!this.secondaryEmotion ? 'selected' : ''}>None (Pure primary)</option>
+              ${EMOTION_LIST.map((em) => `<option value="${em.id}" ${this.secondaryEmotion === em.id ? 'selected' : ''}>${esc(em.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="ad-field" style="margin-top:0"><span>Acting Timeline Arc</span>
+            <select class="ad-select" data-h-em-timeline>
+              <option value="" ${!this.activeTimelineId ? 'selected' : ''}>Manual Emotion Blend</option>
+              ${PERFORMANCE_TIMELINES.map((tl) => `<option value="${tl.id}" ${this.activeTimelineId === tl.id ? 'selected' : ''}>${esc(tl.name)}</option>`).join('')}
+              ${this.performanceDataset.clips.map((c) => `<option value="${c.id}" ${this.activeTimelineId === c.id ? 'selected' : ''}>Dataset: ${esc(c.title)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        ${this.secondaryEmotion ? sliderRow('Secondary Blend Weight', 'data-h-emslider="blend"', 0, 0.85, 0.05, this.secondaryBlend, `${Math.round(this.secondaryBlend * 100)}%`) : ''}
+        ${sliderRow('Acting Intensity', 'data-h-emslider="intensity"', 0.1, 1.4, 0.05, this.emotionIntensity, `${Math.round(this.emotionIntensity * 100)}%`)}
+        <div class="ad-card-stack" style="margin-top:8px">
+          <div class="ad-metric"><span>VAD Emotion State</span><b>V ${previewFrame.vad.valence >= 0 ? '+' : ''}${previewFrame.vad.valence.toFixed(2)} · A ${previewFrame.vad.arousal.toFixed(2)} · D ${previewFrame.vad.dominance.toFixed(2)}</b></div>
+          <div class="ad-metric"><span>Synchronized Voice Prosody</span><b>${previewFrame.audioProsody.pitchShiftSemitones >= 0 ? '+' : ''}${previewFrame.audioProsody.pitchShiftSemitones} st · ${previewFrame.audioProsody.speakingRate}× · pause ${previewFrame.audioProsody.pauseCadenceMs}ms</b></div>
+          <div class="ad-metric"><span>Body &amp; Breath Acting</span><b>${esc(previewFrame.bodyActing.gestureStyle.replace(/_/g, ' '))} · ${Math.round(previewFrame.bodyActing.gestureIntensity * 100)}%</b></div>
+        </div>
+        <div class="ad-note"><b>Audio Delivery Directive:</b> ${esc(previewFrame.audioProsody.stylePrompt)}</div>
+
+        <div class="ad-eyebrow">Studio Acting, Voice &amp; Motion Dataset (${STUDIO_REFERENCE_VIDEOS.length} Videos · ${this.performanceDataset.clips.length} Captured)</div>
+        <div class="ad-chips">
+          ${chip('data-h-vcat="acting_emotion"', `Acting & Voice (${actingClipsCount})`, this.studioCategory === 'acting_emotion')}
+          ${chip('data-h-vcat="walk_gait"', `Walk Mocap (${walkClipsCount})`, this.studioCategory === 'walk_gait')}
+          ${chip('data-h-vcat="turntable_360"', `360° Turntables (${turnClipsCount})`, this.studioCategory === 'turntable_360')}
+        </div>
+        <label class="ad-field"><span>Select Studio Study Clip</span>
+          <select class="ad-select" data-h-studio-vid>
+            ${filteredVideos.map((sv) => `<option value="${sv.id}" ${curVideo?.id === sv.id ? 'selected' : ''}>${esc(sv.title)}${sv.hasVoiceAudio ? ' 🔊' : ''}</option>`).join('')}
+          </select>
+        </label>
+        ${curVideo ? `
+          <div class="ad-studio-video-wrap">
+            <video class="ad-studio-video" controls playsinline preload="metadata" src="/__rig-refs/${encodeURIComponent(curVideo.file)}"></video>
+          </div>
+          <div class="ad-chips" style="margin-top:8px">
+            <button class="ad-chip" data-h-capture-video="${curVideo.id}" aria-pressed="${this.capturingStudioVideo}">${this.capturingStudioVideo ? 'Extracting Performance…' : 'Capture & Save to Dataset'}</button>
+            ${capturedMatch ? `<button class="ad-chip" data-h-play-captured="${capturedMatch.id}" aria-pressed="${this.activeTimelineId === capturedMatch.id}">Play Captured on 3D Rig</button>` : ''}
+            ${curVideo.hasVoiceAudio ? `<button class="ad-chip" data-h-bind-voice="${curVideo.id}">Use Clip as Voice Clone Ref</button>` : ''}
+          </div>
+        ` : ''}
+        <div class="ad-note">${esc(this.studioCaptureStatus)}${this.activeGaitMetrics ? `<br/><b>Active Gait Calibration:</b> cadence ${this.activeGaitMetrics.cadenceHz} steps/s · bounce ${Math.round(this.activeGaitMetrics.verticalBounce * 100)}% · sway ${Math.round(this.activeGaitMetrics.hipSway * 100)}%` : ''}</div>
+
         <div class="ad-eyebrow">Full-Duplex Interaction Mode</div>
         <div class="ad-chips">
           ${chip('data-h-vengine="cascade_local"', '8 GB Split-Chip Duplex', v.engine === 'cascade_local')}
@@ -456,7 +607,7 @@ export class HolisticTabsController {
         </div>
         <div class="ad-note"><b>Active budget:</b> ${esc(plan.liveStageBudget.asr.model)} → ${esc(plan.liveStageBudget.brain.model)} → ${esc(plan.liveStageBudget.tts.model)} + ${esc(plan.liveStageBudget.faceDriver.model)} (~${plan.liveStageBudget.estimatedRtxVramGb} GB RTX).</div>
 
-        <div class="ad-eyebrow">Voice Synthesis & Zero-Shot Clone</div>
+        <div class="ad-eyebrow">Voice Synthesis &amp; Zero-Shot Clone</div>
         <div class="ad-chips">
           ${(['chatterbox', 'qwen3_tts', 'kokoro', 'native'] as TtsProviderKind[]).map((id) =>
             chip(`data-h-tts="${id}"`, id === 'chatterbox' ? 'Chatterbox (Clone)' : id === 'qwen3_tts' ? 'Qwen3-TTS (Design)' : id === 'kokoro' ? 'Kokoro-82M (0 VRAM)' : 'Native WinUI', v.ttsProvider === id),
@@ -464,7 +615,7 @@ export class HolisticTabsController {
         </div>
         <div class="ad-chips" style="margin-top:8px">
           <label class="ad-chip ad-file">Upload 3–10s Voice Sample<input type="file" accept="audio/*" data-h-voice-sample hidden/></label>
-          <button class="ad-chip" data-h-voice-test aria-pressed="true">Speak Greeting & Drive Face</button>
+          ${v.voicePromptAudioRef ? `<span class="ad-chip" aria-pressed="true">Ref: ${esc(v.voicePromptAudioRef.slice(0, 28))}</span>` : ''}
         </div>
 
         <div class="ad-eyebrow">Live Full-Duplex Booth (Mic VAD Barge-In + Audio2Face)</div>
@@ -918,6 +1069,92 @@ export class HolisticTabsController {
       this.host.onChange();
       return true;
     }
+    if (ds.hEmToggle !== undefined) {
+      this.emotionEngineActive = !this.emotionEngineActive;
+      this.timelineStartedAtSec = performance.now() * 0.001;
+      this.host.toast(this.emotionEngineActive ? 'Plajah Emotional Performance Engine LIVE on 3D rig.' : 'Emotional Performance Engine paused.');
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hEm) {
+      this.primaryEmotion = ds.hEm as EmotionId;
+      this.activeTimelineId = '';
+      this.emotionEngineActive = true;
+      const arch = EMOTION_PRESETS[this.primaryEmotion];
+      if (arch) this.host.toast(`Emotion: ${arch.label} — ${arch.shortDesc}`);
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hEmApplyProsody !== undefined) {
+      const f = this.currentEmotionalFrame(performance.now() * 0.001, 0)
+        ?? blendEmotions([{ emotion: this.primaryEmotion, weight: 1 }], { intensity: this.emotionIntensity });
+      d.voice.pitch = Math.max(-6, Math.min(6, f.audioProsody.pitchShiftSemitones));
+      d.voice.rate = Math.max(0.6, Math.min(1.5, f.audioProsody.speakingRate));
+      d.voice.emotionExaggeration = f.audioProsody.emotionExaggeration;
+      d.voice.voiceDesignPrompt = f.audioProsody.stylePrompt;
+      this.host.toast(`Synced ${EMOTION_PRESETS[f.dominantEmotion].label} prosody to Voice Rig (${d.voice.pitch >= 0 ? '+' : ''}${d.voice.pitch} st · ${d.voice.rate}×).`);
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hVcat) {
+      this.studioCategory = ds.hVcat as StudioStudyCategory;
+      const first = STUDIO_REFERENCE_VIDEOS.find((v) => v.category === this.studioCategory);
+      if (first) this.selectedStudioVideoId = first.id;
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hBindVoice) {
+      const sv = STUDIO_REFERENCE_VIDEOS.find((v) => v.id === ds.hBindVoice);
+      if (sv) {
+        d.voice.voicePromptAudioRef = sv.file;
+        d.voice.ttsProvider = 'chatterbox';
+        this.host.toast(`Bound studio audition clip "${sv.title}" as zero-shot voice clone reference.`);
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hPlayCaptured) {
+      const clip = this.performanceDataset.clips.find((c) => c.id === ds.hPlayCaptured);
+      if (clip) {
+        this.activeTimelineId = clip.id;
+        this.emotionEngineActive = true;
+        this.timelineStartedAtSec = performance.now() * 0.001;
+        if (clip.gait) this.activeGaitMetrics = clip.gait;
+        this.host.toast(`Playing captured dataset clip "${clip.title}" (${clip.beats.length} emotional beats) on 3D rig.`);
+        this.host.onChange();
+      }
+      return true;
+    }
+    if (ds.hCaptureVideo) {
+      if (this.capturingStudioVideo) return true;
+      const sv = STUDIO_REFERENCE_VIDEOS.find((v) => v.id === ds.hCaptureVideo);
+      if (!sv) return true;
+      this.capturingStudioVideo = true;
+      this.studioCaptureStatus = `Extracting motion, prosody & emotional beats from "${sv.title}"…`;
+      this.host.onChange();
+      void capturePerformanceFromStudioVideo(sv, `/__rig-refs/${encodeURIComponent(sv.file)}`, (pct) => {
+        this.studioCaptureStatus = `Extracting "${sv.title}"… ${pct}%`;
+      }).then(async (clip: CapturedPerformanceClip) => {
+        this.performanceDataset = upsertCapturedClip(this.performanceDataset, clip);
+        const saved = await savePerformanceDataset(this.performanceDataset);
+        this.capturingStudioVideo = false;
+        this.activeTimelineId = clip.id;
+        this.emotionEngineActive = true;
+        this.timelineStartedAtSec = performance.now() * 0.001;
+        if (clip.gait) this.activeGaitMetrics = clip.gait;
+        const gaitNote = clip.gait ? ` · Walk gait ${clip.gait.cadenceHz} steps/s` : '';
+        const prosNote = clip.voiceProsody ? ` · Voice RMS ${Math.round(clip.voiceProsody.peakRms * 100)}% (duty ${Math.round(clip.voiceProsody.speechDutyCycle * 100)}%)` : '';
+        this.studioCaptureStatus = `Captured "${clip.title}" (${clip.beats.length} beats${gaitNote}${prosNote}) · ${saved ? `Saved to performanceDataset.json (${this.performanceDataset.clips.length} clips)` : 'Cached in session'}.`;
+        this.host.toast(this.studioCaptureStatus);
+        this.host.onChange();
+      }).catch((err) => {
+        this.capturingStudioVideo = false;
+        this.studioCaptureStatus = `Video capture error: ${err?.message ?? err}`;
+        this.host.toast(this.studioCaptureStatus);
+        this.host.onChange();
+      });
+      return true;
+    }
     if (ds.hVengine) {
       d.voice.engine = ds.hVengine as VoiceEngineKind;
       this.host.onChange();
@@ -935,17 +1172,20 @@ export class HolisticTabsController {
     }
     if (ds.hVoiceTest !== undefined) {
       const line = d.personality.greeting || `Hi, I'm ${d.name}.`;
-      this.host.triggerSpeakingPulse(Math.max(1.6, line.length * 0.065));
+      const ef = this.currentEmotionalFrame(performance.now() * 0.001, 0.5);
+      const effRate = ef ? ef.audioProsody.speakingRate : d.voice.rate;
+      const effPitch = ef ? ef.audioProsody.pitchShiftSemitones : d.voice.pitch;
+      this.host.triggerSpeakingPulse(Math.max(1.8, (line.length * 0.065) / Math.max(0.7, effRate)));
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(line);
-          u.rate = d.voice.rate;
-          u.pitch = Math.max(0.5, Math.min(2, 1 + d.voice.pitch / 12));
+          u.rate = effRate;
+          u.pitch = Math.max(0.5, Math.min(2, 1 + effPitch / 12));
           window.speechSynthesis.speak(u);
         } catch { /* ignore headless */ }
       }
-      this.host.toast(`Testing voice (${d.voice.ttsProvider} / fallback ${d.voice.kokoroFallbackId}): "${line}"`);
+      this.host.toast(`Speaking (${ef ? EMOTION_PRESETS[ef.dominantEmotion].label : d.voice.ttsProvider} · ${effRate.toFixed(2)}× · ${effPitch >= 0 ? '+' : ''}${effPitch.toFixed(1)} st): "${line}"`);
       return true;
     }
     if (ds.hDuplexToggle !== undefined) {
@@ -1049,9 +1289,41 @@ export class HolisticTabsController {
     return false;
   }
 
-  input(el: HTMLInputElement | HTMLTextAreaElement): boolean {
+  input(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): boolean {
     const ds = el.dataset;
     const d = this.host.doc();
+
+    if (ds.hEmSec !== undefined && el instanceof HTMLSelectElement) {
+      this.secondaryEmotion = (el.value || '') as EmotionId | '';
+      this.emotionEngineActive = true;
+      this.activeTimelineId = '';
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hEmTimeline !== undefined && el instanceof HTMLSelectElement) {
+      this.activeTimelineId = el.value;
+      this.emotionEngineActive = true;
+      this.timelineStartedAtSec = performance.now() * 0.001;
+      const cap = this.performanceDataset.clips.find((c) => c.id === el.value);
+      if (cap?.gait) this.activeGaitMetrics = cap.gait;
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hStudioVid !== undefined && el instanceof HTMLSelectElement) {
+      this.selectedStudioVideoId = el.value;
+      this.host.onChange();
+      return true;
+    }
+    if (ds.hEmslider && el instanceof HTMLInputElement) {
+      const v = parseFloat(el.value);
+      if (ds.hEmslider === 'blend') this.secondaryBlend = v;
+      else if (ds.hEmslider === 'intensity') this.emotionIntensity = v;
+      this.emotionEngineActive = true;
+      el.style.setProperty('--fill', `${((v - parseFloat(el.min)) / (parseFloat(el.max) - parseFloat(el.min))) * 100}%`);
+      const out = el.parentElement?.querySelector('output');
+      if (out) out.textContent = `${Math.round(v * 100)}%`;
+      return true;
+    }
 
     if (ds.hPhoto && el instanceof HTMLInputElement && el.files?.[0]) {
       const file = el.files[0];

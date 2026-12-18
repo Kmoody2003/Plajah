@@ -49,6 +49,8 @@ import {
   type PlajahCharacterDoc,
 } from '../../../playkit/character/holisticRig';
 import { GARMENTS, ACCESSORIES, LOOKS, GARMENT_BY_ID, ACCESSORY_BY_ID, LOOK_BY_ID, DEFAULT_OUTFIT, type Look, type OutfitSelection } from '../../../playkit/avatar/wardrobe/catalog';
+import { WOMAN_CHARACTER_TEMPLATES, WOMAN_TEMPLATE_LOOKS, WOMAN_TEMPLATE_BY_ID, type WomanCharacterTemplate } from '../../../playkit/avatar/wardrobe/womanTemplates';
+import type { EmotionalPerformanceFrame } from '../../../playkit/character/emotionEngine';
 
 // ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Tab = DesignerTab;
@@ -301,18 +303,38 @@ function setMotion(m: typeof motion) {
     sceneRoot.position.y = poser.groundOffsetY();
   }
 }
-function stepMotion(dt: number, talkLevel = 0) {
+const _AX = new THREE.Vector3(1, 0, 0), _AY = new THREE.Vector3(0, 1, 0), _AZ = new THREE.Vector3(0, 0, 1);
+
+function stepMotion(dt: number, talkLevel = 0, emoFrame: EmotionalPerformanceFrame | null = null) {
   if (!poser || !sceneRoot) return;
   mClock += dt;
   const springs = dresser?.springs;
   if (motion === 'still') {
     if (!noBlink) {
-      // MetaHuman living breathing idle + layered speech beat gestures + smooth pose cross-fade + foot grounding
-      poser.idle(mClock);
-      if (talkLevel > 0.04) {
-        poser.blendUpperBody(Math.min(1, talkLevel * 1.5), () => {
-          poser!.speechGesture({ t: mClock, level: talkLevel, talk: 1, side: 'both', intensity: 0.82 });
+      // MetaHuman living breathing idle + Plajah Emotional Performance acting + layered speech beat gestures
+      poser.idle(mClock, emoFrame ? {
+        energy: 0.72 + emoFrame.bodyActing.breathDepth * 0.75,
+        breathRate: emoFrame.bodyActing.breathRateHz * Math.PI * 2,
+      } : undefined);
+      const actLevel = Math.max(talkLevel, emoFrame ? emoFrame.bodyActing.gestureIntensity * 0.42 : 0);
+      if (actLevel > 0.06) {
+        const gestureWeight = Math.min(1, talkLevel > 0.04 ? talkLevel * 1.5 : (emoFrame?.bodyActing.gestureIntensity ?? 0) * 0.55);
+        poser.blendUpperBody(gestureWeight, () => {
+          poser!.speechGesture({
+            t: mClock,
+            level: actLevel,
+            talk: talkLevel > 0.04 ? 1 : 0.75,
+            side: emoFrame?.bodyActing.gestureStyle === 'guarded_inward' ? 'left' : 'both',
+            intensity: emoFrame ? 0.45 + emoFrame.bodyActing.gestureIntensity * 0.55 : 0.82,
+          });
         });
+      }
+      if (emoFrame) {
+        poser.turn('chest', _AX, emoFrame.bodyActing.leanForwardRad * 0.65);
+        poser.turn('neck', _AY, emoFrame.headPose.yaw * 0.35);
+        poser.turn('head', _AY, emoFrame.headPose.yaw * 0.65);
+        poser.turn('head', _AX, emoFrame.headPose.pitch);
+        poser.turn('head', _AZ, emoFrame.headPose.roll);
       }
       poser.applyTransition(dt);
       const wantY = poser.groundOffsetY();
@@ -326,20 +348,28 @@ function stepMotion(dt: number, talkLevel = 0) {
     return;
   }
   const run = motion === 'run', speed = motion === 'walk' ? 1.4 : motion === 'run' ? 4.4 : 0;
-  // Natural human cadence: ~110 steps/min (5.75 rad/s) for walk, ~168 steps/min (8.80 rad/s) for athletic run
-  mPhase += dt * (speed > 0.05 ? (run ? 8.80 : 5.75) : 0);
+  const gait = holisticTabs.activeGaitMetrics;
+  // Natural human cadence: ~110 steps/min (5.75 rad/s) for walk (or captured studio gait cadence), ~168 steps/min (8.80 rad/s) for run
+  const walkRate = gait ? Math.max(4.4, Math.min(7.2, (gait.cadenceHz / 1.85) * 5.75)) : 5.75;
+  mPhase += dt * (speed > 0.05 ? (run ? 8.80 : walkRate) : 0);
   let landed = false;
   if (motion === 'jump') {                 // hop every 1.4 s
     if (mAir === 0 && mClock % 1.4 < dt) { mVy = 3.6; mAir = 1; }
     if (mAir) { mVy -= 9.81 * dt; sceneRoot.position.y += mVy * dt; if (sceneRoot.position.y <= 0) { sceneRoot.position.y = 0; mAir = 0; landed = true; dresser?.soft?.impulse(new THREE.Vector3(0, 0.25, 0)); } }
   }
-  const amp = run ? 0.94 : motion === 'walk' ? 0.80 : 0;
+  const amp = run ? 0.94 : motion === 'walk' ? (gait ? Math.max(0.62, Math.min(1.0, 0.65 + gait.armSwing * 0.45)) : 0.80) : 0;
   poser.walk({ phase: mPhase, amp, run, air: mAir, speed, t: mClock });
-  if (talkLevel > 0.04 && motion === 'walk') {
-    // Layered upper-body speaking gestures seamlessly blended over lower-body walking locomotion!
-    poser.blendUpperBody(Math.min(0.75, talkLevel * 1.15), () => {
-      poser!.speechGesture({ t: mClock, level: talkLevel, talk: 1, side: 'left', intensity: 0.70 });
+  if ((talkLevel > 0.04 || (emoFrame && emoFrame.bodyActing.gestureIntensity > 0.55)) && motion === 'walk') {
+    // Layered upper-body speaking & emotional gestures seamlessly blended over lower-body walking locomotion!
+    const w = talkLevel > 0.04 ? Math.min(0.75, talkLevel * 1.15) : Math.min(0.45, (emoFrame?.bodyActing.gestureIntensity ?? 0) * 0.55);
+    poser.blendUpperBody(w, () => {
+      poser!.speechGesture({ t: mClock, level: Math.max(talkLevel, 0.35), talk: 1, side: 'left', intensity: 0.70 });
     });
+  }
+  if (emoFrame && motion === 'walk') {
+    poser.turn('head', _AY, emoFrame.headPose.yaw * 0.55);
+    poser.turn('head', _AX, emoFrame.headPose.pitch * 0.75);
+    poser.turn('head', _AZ, emoFrame.headPose.roll * 0.75);
   }
   poser.applyTransition(dt);
   if (motion !== 'jump') {
@@ -347,7 +377,8 @@ function stepMotion(dt: number, talkLevel = 0) {
     const u = ((mPhase / (Math.PI * 2)) % 1 + 1) % 1;
     const runFloat = run ? Math.max(0, Math.sin((u * 2 - 0.16) * Math.PI * 2)) * 0.028 : 0;
     const wantY = poser.groundOffsetY() + runFloat;
-    const wantX = motion === 'walk' ? Math.sin(u * Math.PI * 2) * 0.016 : 0;
+    const swayAmp = gait ? 0.016 * (0.65 + gait.hipSway * 0.85) : 0.016;
+    const wantX = motion === 'walk' ? Math.sin(u * Math.PI * 2) * swayAmp : 0;
     sceneRoot.position.y += (wantY - sceneRoot.position.y) * Math.min(1, dt * 20);
     sceneRoot.position.x += (wantX - sceneRoot.position.x) * Math.min(1, dt * 14);
   } else {
@@ -406,7 +437,7 @@ function updateStat() {
   const clothStat = mountedBuildCloth
     ? ` · Build Cloth: ${mountedBuildCloth.garmentCount} pcs (${mountedBuildCloth.verts.toLocaleString()} pts, ${mountedBuildCloth.backend.toUpperCase()})`
     : '';
-  $('stat').textContent = `${verts.toLocaleString()} vertices${clothStat} · ${GARMENTS.length} garments · ${HAIR_STYLES.length} hairstyles · ${ACCESSORIES.length} gear · ${LOOKS.length} looks`;
+  $('stat').textContent = `${verts.toLocaleString()} vertices${clothStat} · ${GARMENTS.length} garments · ${HAIR_STYLES.length} hairstyles · ${ACCESSORIES.length} gear · ${WOMAN_CHARACTER_TEMPLATES.length} templates · ${LOOKS.length} looks`;
 }
 
 async function loadBody() {
@@ -445,13 +476,26 @@ async function loadBody() {
 
 // ── panels ────────────────────────────────────────────────────────────────────────────────────────────────────────
 let refs: string[] = [];
-const REF_GROUPS: Record<'hair' | 'outfit' | 'gear', RegExp> = {
+const REF_GROUPS: Record<'hair' | 'outfit' | 'gear' | 'skin', RegExp> = {
   hair: /hair|haircut|dread|braid|updo|bob|shag|lob|afro|ponytail|crew|beard/i,
   outfit: /tops|bottom|pants|trouser|outerwear|jacket|coat|footwear|formal|activewear|workwear|wardrobe/i,
   gear: /accessor|eyewear|jewel|bag|headwear/i,
+  skin: /skin.*(texture|pbr|material)/i,
 };
-const nice = (f: string) => f.replace(/_[0-9a-f]{8}\.(jpg|png)$/i, '').replace(/…/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
-const sources = (t: 'hair' | 'outfit' | 'gear') => {
+const STUDIO_HAIR_SHEET_LABELS: Record<string, string> = {
+  '4b81e9a5': 'H-01 · Straight & Sleek Hair',
+  'd94ed17d': 'H-02 · Wavy & Layered Hair',
+  'b75396f1': 'H-03 · Curly & Ringlet Hair',
+  '6e3342f7': 'H-04 · Coily & Afro-Textured',
+  '442d59d8': 'H-05 · Braids & Locs Groom',
+  '72f4ec11': 'H-06 · Updos, Buns & Wraps',
+};
+const nice = (f: string) => {
+  const hash = f.match(/_([0-9a-f]{8})\.(jpg|png)$/i)?.[1]?.toLowerCase();
+  if (hash && STUDIO_HAIR_SHEET_LABELS[hash]) return STUDIO_HAIR_SHEET_LABELS[hash];
+  return f.replace(/_[0-9a-f]{8}\.(jpg|png)$/i, '').replace(/…/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+};
+const sources = (t: 'hair' | 'outfit' | 'gear' | 'skin') => {
   const list = refs.filter((f) => REF_GROUPS[t].test(f));
   if (!list.length) return '';
   if (t === 'hair') {
@@ -558,10 +602,30 @@ function renderPanel() {
     ph.innerHTML = `<h2>${c.title}</h2><p>${c.subtitle}</p>`;
     pb.innerHTML = c.body;
   } else if (t === 'looks') {
-    ph.innerHTML = `<h2>Looks</h2><p>${LOOKS.length} complete characters from the reference sheets. Pick one, then make it yours.</p>`;
-    pb.innerHTML = `<div class="ad-looks">${LOOKS.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
-      <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>
-      <div class="ad-note"><b>Also the city's people.</b> Every look here walks the streets of Apex as a local.</div>`;
+    ph.innerHTML = `<h2>Character Library</h2><p>${WOMAN_CHARACTER_TEMPLATES.length} measured studio Woman Rig Templates + ${LOOKS.length} Apex looks. Load exact body proportions & voice blueprints in one click.</p>`;
+    pb.innerHTML = `
+      <div class="ad-eyebrow">Woman Character Rig Templates (${WOMAN_CHARACTER_TEMPLATES.length} Measured Sheets)</div>
+      <div class="ad-tpl-grid">${WOMAN_CHARACTER_TEMPLATES.map((tpl) => `
+        <div class="ad-tpl-card${state.look === tpl.id ? ' active' : ''}">
+          <button type="button" class="ad-tpl-thumb" data-look="${tpl.id}" title="Load ${tpl.code} ${tpl.name} (${tpl.metrics.heightCm} cm, ${tpl.metrics.weightKg} kg)">
+            <img loading="lazy" src="/__rig-refs/${encodeURIComponent(tpl.sheetFile)}" alt="${tpl.name}" />
+            <em>${tpl.code}</em>
+          </button>
+          <div class="ad-tpl-meta">
+            <strong>${tpl.name}</strong>
+            <small>${tpl.metrics.heightCm}cm · ${tpl.metrics.weightKg}kg · ${tpl.metrics.age}y</small>
+            <span>${tpl.heritage} · ${tpl.buildLabel}</span>
+          </div>
+          <div class="ad-tpl-actions">
+            <button type="button" class="ad-chip" data-look="${tpl.id}" aria-pressed="${state.look === tpl.id}">Load</button>
+            <button type="button" class="ad-chip ad-tpl-fit" data-template-fit="${tpl.id}" title="Crop headshot from ${tpl.code} turnaround sheet and auto-fit 3D face likeness">Fit Face</button>
+          </div>
+        </div>`).join('')}
+      </div>
+      <div class="ad-eyebrow">Apex City Cast (${LOOKS.length})</div>
+      <div class="ad-looks">${LOOKS.map((l) => `<button class="ad-look" data-look="${l.id}" aria-pressed="${state.look === l.id}">
+        <span class="ad-look-sw">${lookSwatches(l)}</span><b>${l.name}</b><small>${l.role ?? ''}</small></button>`).join('')}</div>
+      <div class="ad-note"><b>Shared across Plajah.</b> Studio templates carry measured anthropometrics, voice clone blueprints, and turnaround sheets for 1-click likeness fitting.</div>`;
   } else if (t === 'body') {
     ph.innerHTML = `<h2>Body</h2><p>${BODY_PRESETS.length} fully-rigged body archetypes with sculpt-aware skeletons, posture clearance & adaptive wardrobe fit.</p>`;
     const fm = (v: number) => (v < 0.34 ? 'Feminine' : v > 0.66 ? 'Masculine' : 'Between');
@@ -601,9 +665,10 @@ function renderPanel() {
     <div class="ad-eyebrow">Features</div><div class="ad-chips"><button class="ad-chip" data-sculpt-reset>Reset face</button></div>
     ${sculptSliders(true)}`;
   } else if (t === 'skin') {
-    ph.innerHTML = '<h2>Skin</h2><p>Pick a tone. Lips, nails and teeth follow it.</p>';
+    ph.innerHTML = '<h2>Skin & PBR Reference</h2><p>Pick a tone. Lips, nails, teeth, melanin, and micro-pore textures follow it.</p>';
     pb.innerHTML = `<div class="ad-eyebrow">Tone</div><div class="ad-swatches">${SKIN_TONES.map((c) =>
-      `<button class="ad-swatch" data-skin="${c}" style="background:${c}" aria-pressed="${state.skin === c}" aria-label="Skin tone ${c}"></button>`).join('')}</div>`;
+      `<button class="ad-swatch" data-skin="${c}" style="background:${c}" aria-pressed="${state.skin === c}" aria-label="Skin tone ${c}"></button>`).join('')}</div>
+      ${sources('skin')}`;
   } else if (t === 'hair') {
     ph.innerHTML = `<h2>Hair</h2><p>${HAIR_STYLES.length} AAA styles + live Hair Sculpt + clickable reference sheet picker.</p>`;
     const curStyle = HAIR_STYLES.find((h) => h.id === state.outfit.hair) ?? HAIR_STYLES[0];
@@ -652,7 +717,7 @@ function renderPanel() {
 }
 
 function wearLook(id: string) {
-  const l = LOOK_BY_ID.get(id);
+  const l = LOOK_BY_ID.get(id) ?? WOMAN_TEMPLATE_LOOKS.find((w) => w.id === id);
   if (!l) return;
   state.look = l.id; state.preset = '';
   state.sliders = { ...Object.fromEntries(SLIDERS.map((s) => [s.id, s.default])), ...l.body };
@@ -660,8 +725,75 @@ function wearLook(id: string) {
   state.outfit = { ...l.outfit, gear: [...l.outfit.gear] };
   state.sculpt = { ...(l.sculpt ?? {}) };
   state.faceLook = l.faceTint || l.likeness || l.hairShape || l.head ? l.id : ''; pendingLikeness = null; pendingHair = null; state.faceShape = null; state.projectedHead = null; faceTools.invalidate();
+  const tpl = WOMAN_TEMPLATE_BY_ID.get(id);
+  if (tpl) {
+    const nameEl = $('name') as HTMLInputElement | null;
+    if (nameEl) nameEl.value = tpl.name;
+    holisticDoc.name = tpl.name;
+    holisticDoc.voice.voiceDesignPrompt = tpl.voice.timbrePrompt;
+    holisticDoc.voice.kokoroFallbackId = tpl.voice.kokoroFallbackId;
+    holisticDoc.voice.pitch = tpl.voice.basePitchSt;
+    holisticDoc.voice.rate = tpl.voice.baseRate;
+    holisticDoc.voice.voicePromptAudioRef = tpl.voice.auditionClip;
+    holisticTabs.selectStudioVideoByFile(tpl.voice.auditionClip);
+    toast(`Loaded ${tpl.code} ${tpl.name} (${tpl.metrics.heightCm}cm, ${tpl.metrics.weightKg}kg · ${tpl.buildLabel}) + voice blueprint.`);
+  }
   applyBodyShape(morphMeshes() as any, state.sliders, state.sculpt);
   redress(); applyIris();
+}
+
+/** Crop the clean top-right neutral headshot box from a studio orthographic turnaround sheet for 1-click face fitting. */
+async function cropTemplateHeadshotBlob(tpl: WomanCharacterTemplate): Promise<Blob> {
+  const url = `/__rig-refs/${encodeURIComponent(tpl.sheetFile)}`;
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${tpl.sheetFile}`);
+  const rawBlob = await resp.blob();
+  const objUrl = URL.createObjectURL(rawBlob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('Image decode failed'));
+      im.src = objUrl;
+    });
+    const sx = Math.round(img.naturalWidth * 0.745);
+    const sy = Math.round(img.naturalHeight * 0.045);
+    const sw = Math.round(img.naturalWidth * 0.245);
+    const sh = Math.round(img.naturalHeight * 0.425);
+    const cv = document.createElement('canvas');
+    cv.width = 512;
+    cv.height = Math.round(512 * (sh / Math.max(1, sw)));
+    const ctx2 = cv.getContext('2d');
+    if (!ctx2) return rawBlob;
+    ctx2.drawImage(img, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    const cropped = await new Promise<Blob | null>((res) => cv.toBlob(res, 'image/png'));
+    return cropped ?? rawBlob;
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
+async function fitTemplateFace(id: string) {
+  const tpl = WOMAN_TEMPLATE_BY_ID.get(id);
+  if (!tpl) return;
+  wearLook(id);
+  renderPanel();
+  toast(`Fitting 3D face & projecting studio headshot for ${tpl.code} ${tpl.name}…`);
+  try {
+    const headshot = await cropTemplateHeadshotBlob(tpl);
+    const res = await faceTools.loadPhoto(headshot, {
+      showOverlay: false,
+      focusCamera: true,
+      autoMatch: true,
+      projectTexture: true,
+    });
+    if (res && dresser?.map) {
+      await applySkinTexture(dresser.map, state.sliders, state.skin, undefined, faceTintNow(), headSkinNow()).catch(() => {});
+    }
+    toast(res ? `Fitted 3D likeness from ${tpl.code} ${tpl.name}'s studio sheet.` : `Loaded ${tpl.code} ${tpl.name} rig (face detector returned no overlay).`);
+  } catch (err) {
+    toast(`Face fit error for ${tpl.name}: ${(err as Error)?.message ?? String(err)}`);
+  }
 }
 
 app.addEventListener('click', (e) => {
@@ -678,6 +810,7 @@ app.addEventListener('click', (e) => {
   else if (d.motion) setMotion(d.motion as typeof motion);
   else if (el.dataset.sculptReset !== undefined) { for (const c of SCULPT) if (c.face) delete state.sculpt[c.id]; applyBody(); renderPanel(); }
   else if (d.look) { wearLook(d.look); renderPanel(); }
+  else if (d.templateFit) { void fitTemplateFace(d.templateFit); }
   else if (d.preset) {
     const p = BODY_PRESETS.find((x) => x.id === d.preset)!;
     state.preset = p.id;
@@ -730,7 +863,7 @@ app.addEventListener('click', (e) => {
     openHairSheetPicker({
       imageUrl: `/__refs/${encodeURIComponent(fname)}`,
       title,
-      sheetName: title,
+      sheetName: `${title} ${fname}`,
       onApply: (res, applyColor) => {
         state.outfit.hair = res.hairStyleId;
         if (applyColor) {
@@ -799,6 +932,10 @@ app.addEventListener('click', (e) => {
   else if (d.iris) { state.iris = d.iris; applyIris(); renderPanel(); }
   else if (el.id === 'save') void save().then((ok) => toast(ok ? `Saved ${currentConfig().name}. Apex will use this character next time it loads.` : 'Saved to this device.'));
   else if (el.id === 'drive') void save().then(() => { location.href = `http://${location.hostname}:4332/region.html`; });
+});
+app.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el instanceof HTMLSelectElement) holisticTabs.input(el);
 });
 app.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement | HTMLTextAreaElement;
@@ -1106,21 +1243,22 @@ function frame() {
   const dt = Math.min(0.05, clock.getDelta());
   const nowSec = performance.now() * 0.001;
   const talkOpen = nowSec < speakingUntil ? 0.18 + Math.abs(Math.sin(nowSec * 14.5)) * 0.52 : 0;
+  const emoFrame = holisticTabs.currentEmotionalFrame(nowSec, talkOpen);
   if (camGoal) {
     controls.target.lerp(camGoal.target, 1 - Math.exp(-dt * 6));
     camera.position.lerp(camGoal.pos, 1 - Math.exp(-dt * 6));
     if (camera.position.distanceTo(camGoal.pos) < 0.002) camGoal = null;
   }
-  stepMotion(dt, talkOpen);
-  // the face: the chosen expression or the look's own performance, with blinks, coarticulated speech visemes, and eyes holding camera
+  stepMotion(dt, talkOpen, emoFrame);
+  // the face: chosen expression + Plajah Emotional Performance Engine + coarticulated speech visemes + eye gaze
   if (face) {
     if (perfLook && perfLook !== state.faceLook) { perfLook = ''; face.play(null); }
     const baseExpr = EXPRESSIONS[state.expression] ?? {};
-    const merged: Record<string, number> = { ...baseExpr, ...liveFaceChannels };
+    const merged: Record<string, number> = { ...baseExpr, ...(emoFrame?.faceChannels ?? {}), ...liveFaceChannels };
     if (talkOpen > 0) {
       driveSpeechVisemes(nowSec, Math.min(1, talkOpen * 1.25), {
-        energy: 1.0,
-        baseSmile: state.expression === 'smile' ? 0.30 : 0.08,
+        energy: emoFrame ? emoFrame.audioProsody.energyGain : 1.0,
+        baseSmile: state.expression === 'smile' ? 0.30 : emoFrame ? Math.max(0.04, emoFrame.vad.valence * 0.35) : 0.08,
       }, merged);
     }
     face.expression = merged;
@@ -1409,7 +1547,7 @@ const holisticTabs = new HolisticTabsController({
 });
 setView('full', true);
 renderPanel();
-fetch('/__refs/').then((r) => r.json()).then((list: string[]) => { refs = list; if (['hair', 'outfit', 'gear'].includes(state.tab)) renderPanel(); }).catch(() => {});
+fetch('/__refs/').then((r) => r.json()).then((list: string[]) => { refs = list; if (['hair', 'outfit', 'gear', 'skin'].includes(state.tab)) renderPanel(); }).catch(() => {});
 loadBody().catch((e) => { $('loading').textContent = `Could not load the body kit: ${e?.message ?? e}`; });
 requestAnimationFrame(frame);
 let noBlink = false;

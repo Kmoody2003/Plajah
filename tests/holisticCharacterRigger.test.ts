@@ -127,6 +127,30 @@ import {
   detectHairSheetGrid,
   extractHairFromReferenceCrop,
 } from '../services/characterRigger/hairSheetExtractor';
+import {
+  WOMAN_CHARACTER_TEMPLATES,
+  WOMAN_TEMPLATE_BY_ID,
+  WOMAN_TEMPLATE_LOOKS,
+  anthropometricsToRigShape,
+} from '../playkit/avatar/wardrobe/womanTemplates';
+import {
+  EMOTION_LIST,
+  EMOTION_PRESETS,
+  PERFORMANCE_TIMELINES,
+  blendEmotions,
+  evaluatePerformanceTimeline,
+  inferEmotionFromActingCues,
+} from '../playkit/character/emotionEngine';
+import {
+  STUDIO_REFERENCE_VIDEOS,
+  createEmptyPerformanceDataset,
+  upsertCapturedClip,
+} from '../playkit/character/performanceDataset';
+import {
+  analyzeGaitSeries,
+  analyzeVoicePcmToProsody,
+  samplesToPerformanceBeats,
+} from '../services/characterRigger/videoMotionActingCapture';
 
 // ── 1. Unified Skeleton Contract & Retargeting ────────────────────────────────────────────────────────────────
 
@@ -1978,4 +2002,131 @@ test('Expanded 50-style AAA groom catalog, multi-tie geometries, and interactive
   assert.equal(ponyGrid.rows, 2);
   assert.equal(ponyGrid.cells[0].curatedStyleId, 'highPonyWaves');
   assert.equal(ponyGrid.cells[4].curatedStyleId, 'bun');
+});
+
+// ── 18. Studio Woman Character Templates (24), H-01..H-06 Hair Sheets, Emotion Engine & 48-Video Dataset ───────
+
+test('Studio Woman Character Library (24 templates), H-01..H-06 hair grids, Emotion Performance Engine & 48-video motion/acting capture', () => {
+  // 1. All 24 measured Woman Character Templates convert cleanly into valid looks with quantitative height/mass ordering
+  assert.equal(WOMAN_CHARACTER_TEMPLATES.length, 24, 'all 24 Woman Character Rigging Templates cataloged');
+  assert.equal(WOMAN_TEMPLATE_LOOKS.length, 24, 'every template compiles into a playable Look');
+  const hairIds = new Set(HAIR_STYLES.map((h) => h.id));
+  const seenIds = new Set<string>();
+  for (const tpl of WOMAN_CHARACTER_TEMPLATES) {
+    assert.ok(!seenIds.has(tpl.id), `unique template id ${tpl.id}`);
+    seenIds.add(tpl.id);
+    assert.ok(WOMAN_TEMPLATE_BY_ID.has(tpl.id), `template lookup ${tpl.id}`);
+    assert.ok(hairIds.has(tpl.hairId), `${tpl.code} ${tpl.name} uses valid hair style '${tpl.hairId}'`);
+    assert.match(tpl.skinHex, /^#[0-9a-f]{6}$/i, `${tpl.code} valid skin hex`);
+    assert.match(tpl.irisHex, /^#[0-9a-f]{6}$/i, `${tpl.code} valid iris hex`);
+    assert.ok(tpl.sheetFile.endsWith('.jpg'), `${tpl.code} links turnaround JPG`);
+    assert.ok(tpl.voice.auditionClip.endsWith('.mp4'), `${tpl.code} links studio voice audition MP4`);
+    const shape = anthropometricsToRigShape(tpl.metrics, tpl.blend, tpl.buildLabel);
+    for (const [k, v] of Object.entries(shape.body)) {
+      assert.ok(Number.isFinite(v), `${tpl.code} slider ${k} is finite`);
+    }
+    for (const [k, v] of Object.entries(shape.sculpt)) {
+      assert.ok(Number.isFinite(v) && v >= -1 && v <= 1, `${tpl.code} sculpt ${k} bounded (${v})`);
+    }
+  }
+  const linh = WOMAN_TEMPLATE_BY_ID.get('tpl-isa-02-linh')!;
+  const clara = WOMAN_TEMPLATE_BY_ID.get('tpl-w-03-clara')!;
+  const astridR = WOMAN_TEMPLATE_BY_ID.get('tpl-cv-04r-astrid')!;
+  const sofiaR = WOMAN_TEMPLATE_BY_ID.get('tpl-cv-02r-sofia')!;
+  const linhShape = anthropometricsToRigShape(linh.metrics, linh.blend, linh.buildLabel);
+  const claraShape = anthropometricsToRigShape(clara.metrics, clara.blend, clara.buildLabel);
+  const astridRShape = anthropometricsToRigShape(astridR.metrics, astridR.blend, astridR.buildLabel);
+  const sofiaRShape = anthropometricsToRigShape(sofiaR.metrics, sofiaR.blend, sofiaR.buildLabel);
+  assert.ok(linhShape.body.height < claraShape.body.height && claraShape.body.height < astridRShape.body.height,
+    `height sliders preserve true measured ordering (Linh 152cm=${linhShape.body.height} < Clara 183cm=${claraShape.body.height} < Astrid-R 185cm=${astridRShape.body.height})`);
+  assert.ok(linhShape.body.mass < sofiaRShape.body.mass - 0.4,
+    `mass sliders preserve BMI span (Linh 47kg=${linhShape.body.mass} << Sofia-R 96kg=${sofiaRShape.body.mass})`);
+
+  // 2. All 6 new H-01..H-06 modular 4-row × 3-angle Hair Groom Sheets match curated specs by hash
+  const dummySheet: RgbaImageData = { width: 120, height: 120, data: new Uint8ClampedArray(120 * 120 * 4) };
+  const hSheets: Array<[string, string, string]> = [
+    ['H-01 3D_hairstyle_reference_sheet_4b81e9a5.jpg', 'bob', 'pixie'],
+    ['H-02 3D_hairstyle_reference_sheet_d94ed17d.jpg', 'mediumWavy', 'halfUpWaves'],
+    ['H-03 3D_curly_hairstyle_reference_sheet_b75396f1.jpg', 'curlyBob', 'afropuff'],
+    ['H-04 3D_hairstyle_reference_sheet_6e3342f7.jpg', 'afro', 'spaceBuns'],
+    ['H-05 3D_female_hairstyles_reference_442d59d8.jpg', 'boxbraids', 'locsLong'],
+    ['H-06 3D_ponytail_and_bun_72f4ec11.jpg', 'lowbun', 'lowbun'],
+  ];
+  for (const [sheetName, row0Style, row3Style] of hSheets) {
+    const g = detectHairSheetGrid(dummySheet, sheetName);
+    assert.equal(g.rows, 4, `${sheetName} detected 4 curated rows`);
+    assert.equal(g.cols, 3, `${sheetName} detected 3 angle columns`);
+    assert.equal(g.cells[0].curatedStyleId, row0Style, `${sheetName} row 0 -> ${row0Style}`);
+    assert.equal(g.cells[9].curatedStyleId, row3Style, `${sheetName} row 3 -> ${row3Style}`);
+  }
+
+  // 3. Plajah Emotional Performance Engine: 10 archetypes, multi-emotion VAD blending, 4 timelines & acting cue inference
+  assert.equal(EMOTION_LIST.length, 10, '10 calibrated emotional archetypes');
+  for (const e of EMOTION_LIST) {
+    assert.ok(EMOTION_PRESETS[e.id], `preset exists for ${e.id}`);
+    assert.ok(e.prosody.stylePrompt.length > 10, `${e.id} has TTS/voice-clone delivery stylePrompt`);
+  }
+  const blended = blendEmotions([{ emotion: 'joyful', weight: 0.7 }, { emotion: 'confident', weight: 0.3 }], { timeSec: 1.25, intensity: 1.0, voiceEnergy: 0.55 });
+  assert.equal(blended.dominantEmotion, 'joyful');
+  assert.ok(blended.vad.valence > 0.5 && blended.audioProsody.speakingRate > 1.0, 'joyful+confident raises valence and vocal speaking rate');
+  for (const [ch, val] of Object.entries(blended.faceChannels)) {
+    assert.ok(Number.isFinite(val) && val >= 0 && val <= 1, `blended faceChannel ${ch} bounded in [0,1]`);
+  }
+  assert.ok(PERFORMANCE_TIMELINES.length >= 4, 'at least 4 reusable performance timelines');
+  for (const tl of PERFORMANCE_TIMELINES) {
+    for (const t of [0, tl.durationSec * 0.35, tl.durationSec * 0.75, tl.durationSec * 1.15]) {
+      const f = evaluatePerformanceTimeline(tl, t, { intensityScale: 1.0, voiceEnergy: 0.4 });
+      assert.ok(Number.isFinite(f.headPose.yaw) && Number.isFinite(f.audioProsody.pitchShiftSemitones), `${tl.id}@${t.toFixed(1)}s finite pose & prosody`);
+      for (const val of Object.values(f.faceChannels)) {
+        assert.ok(val >= 0 && val <= 1, `${tl.id} ARKit channel bounded`);
+      }
+    }
+  }
+  assert.equal(inferEmotionFromActingCues({ smileScore: 0.75, browLiftScore: 0.2, browFurrowScore: 0.05, rmsEnergy: 0.6, pitchRatio: 1.12 })[0]?.emotion, 'joyful');
+  assert.equal(inferEmotionFromActingCues({ smileScore: 0.05, browLiftScore: 0.1, browFurrowScore: 0.72, rmsEnergy: 0.78, pitchRatio: 1.05 })[0]?.emotion, 'angry_intense');
+
+  // 4. Studio 48-Video Motion, Gait, Voice Prosody & Acting Dataset
+  assert.equal(STUDIO_REFERENCE_VIDEOS.length, 48, 'all 48 studio MP4 videos indexed');
+  assert.equal(STUDIO_REFERENCE_VIDEOS.filter((v) => v.category === 'acting_emotion').length, 24);
+  assert.equal(STUDIO_REFERENCE_VIDEOS.filter((v) => v.category === 'walk_gait').length, 12);
+  assert.equal(STUDIO_REFERENCE_VIDEOS.filter((v) => v.category === 'turntable_360').length, 12);
+
+  // Synthetic voice PCM: 2 seconds of alternating voiced bursts & pauses at 8kHz
+  const sr = 8000;
+  const pcm = new Float32Array(sr * 2);
+  for (let i = 0; i < pcm.length; i++) {
+    const sec = i / sr;
+    const voiced = (sec > 0.15 && sec < 0.75) || (sec > 1.05 && sec < 1.75);
+    pcm[i] = voiced ? Math.sin(2 * Math.PI * 240 * sec) * 0.25 : 0;
+  }
+  const prosody = analyzeVoicePcmToProsody(pcm, sr, 20);
+  assert.ok(prosody.summary.meanRms > 0.15 && prosody.summary.speechDutyCycle >= 0.45 && prosody.summary.speechDutyCycle <= 0.85,
+    `PCM prosody analyzer detects active speech & pauses (rms=${prosody.summary.meanRms}, duty=${prosody.summary.speechDutyCycle})`);
+
+  // Synthetic walk gait centroid series at 1.9 steps/s over 3 seconds
+  const gaitPts = Array.from({ length: 30 }, (_, i) => {
+    const t = i * 0.1;
+    return { t, cx: 0.5 + Math.sin(t * Math.PI * 1.9) * 0.04, cy: 0.5 + Math.sin(t * Math.PI * 2 * 1.9) * 0.03, motion: 0.35 };
+  });
+  const gait = analyzeGaitSeries(gaitPts);
+  assert.ok(gait.cadenceHz >= 1.5 && gait.cadenceHz <= 2.3, `gait analyzer extracts natural walk cadence (${gait.cadenceHz} Hz)`);
+
+  // Beats condensing + dataset upsert persistence helper
+  const beats = samplesToPerformanceBeats([
+    { t: 0, rms: 0.4, motionEnergy: 0.3, headNod: 0.1, headTilt: 0.05, smile: 0.7, browLift: 0.2, browFurrow: 0.05, jawOpen: 0.3, emotion: 'joyful' },
+    { t: 2.0, rms: 0.7, motionEnergy: 0.6, headNod: -0.1, headTilt: 0, smile: 0.05, browLift: 0.1, browFurrow: 0.7, jawOpen: 0.5, emotion: 'angry_intense' },
+  ]);
+  assert.equal(beats.length, 2, 'samples condense into distinct emotional beats');
+  const ds = upsertCapturedClip(createEmptyPerformanceDataset(), {
+    id: 'clip-test',
+    sourceFile: STUDIO_REFERENCE_VIDEOS[0].file,
+    title: STUDIO_REFERENCE_VIDEOS[0].title,
+    category: 'acting_emotion',
+    capturedAtIso: new Date().toISOString(),
+    durationSec: 4.0,
+    beats,
+    voiceProsody: prosody.summary,
+    samples: [],
+  });
+  assert.equal(ds.clips.length, 1, 'dataset upsert stores captured clip cleanly');
 });

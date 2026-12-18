@@ -1,0 +1,693 @@
+{
+  "version": 1,
+  "updatedAtIso": "2026-12-18T07:56:08.911Z",
+  "clips": [
+    {
+      "id": "cap-act-82c927af",
+      "sourceFile": "Woman_speaking_with_changing_emo…_82c927af.mp4",
+      "title": "Changing Emotions Speaking #2",
+      "category": "acting_emotion",
+      "capturedAtIso": "2026-12-18T07:55:40.914Z",
+      "durationSec": 15.04,
+      "beats": [
+        {
+          "timeSec": 0,
+          "emotions": [
+            {
+              "emotion": "confident",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.98,
+          "cue": "Captured beat @ 0.0s (confident)"
+        },
+        {
+          "timeSec": 3.16,
+          "emotions": [
+            {
+              "emotion": "confident",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.86,
+          "cue": "Captured beat @ 3.2s (confident)"
+        },
+        {
+          "timeSec": 6.31,
+          "emotions": [
+            {
+              "emotion": "confident",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.92,
+          "cue": "Captured beat @ 6.3s (confident)"
+        },
+        {
+          "timeSec": 9.47,
+          "emotions": [
+            {
+              "emotion": "confident",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.92,
+          "cue": "Captured beat @ 9.5s (confident)"
+        },
+        {
+          "timeSec": 12.62,
+          "emotions": [
+            {
+              "emotion": "confident",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.86,
+          "cue": "Captured beat @ 12.6s (confident)"
+        }
+      ],
+      "voiceProsody": {
+        "meanRms": 0.283,
+        "peakRms": 0.671,
+        "speechDutyCycle": 0.8,
+        "pitchBrightness": 1.17,
+        "meanPauseMs": 650
+      },
+      "samples": [
+        {
+          "t": 0,
+          "rms": 0.671,
+          "motionEnergy": 0,
+          "headNod": 0.082,
+          "headTilt": -0.01,
+          "smile": 0.16,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.58,
+          "emotion": "confident"
+        },
+        {
+          "t": 0.79,
+          "rms": 0.34,
+          "motionEnergy": 0,
+          "headNod": 0.082,
+          "headTilt": -0.01,
+          "smile": 0.16,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.29,
+          "emotion": "confident"
+        },
+        {
+          "t": 1.58,
+          "rms": 0.216,
+          "motionEnergy": 0.172,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.4,
+          "browLift": 0.38,
+          "browFurrow": 0.13,
+          "jawOpen": 0.27,
+          "emotion": "confident"
+        },
+        {
+          "t": 2.37,
+          "rms": 0.152,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.04,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.13,
+          "emotion": "neutral"
+        },
+        {
+          "t": 3.16,
+          "rms": 0.314,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.15,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.27,
+          "emotion": "confident"
+        },
+        {
+          "t": 3.94,
+          "rms": 0.177,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.08,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.15,
+          "emotion": "confident"
+        },
+        {
+          "t": 4.73,
+          "rms": 0.313,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.15,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.27,
+          "emotion": "confident"
+        },
+        {
+          "t": 5.52,
+          "rms": 0.324,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.07,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.28,
+          "emotion": "confident"
+        },
+        {
+          "t": 6.31,
+          "rms": 0.488,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.23,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.42,
+          "emotion": "confident"
+        },
+        {
+          "t": 7.1,
+          "rms": 0.433,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.2,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.37,
+          "emotion": "confident"
+        },
+        {
+          "t": 7.89,
+          "rms": 0.256,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.12,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.22,
+          "emotion": "confident"
+        },
+        {
+          "t": 8.68,
+          "rms": 0.558,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.26,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.48,
+          "emotion": "confident"
+        },
+        {
+          "t": 9.47,
+          "rms": 0.488,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.23,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.42,
+          "emotion": "confident"
+        },
+        {
+          "t": 10.26,
+          "rms": 0.285,
+          "motionEnergy": 0,
+          "headNod": 0.079,
+          "headTilt": -0.009,
+          "smile": 0.13,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.24,
+          "emotion": "confident"
+        },
+        {
+          "t": 11.05,
+          "rms": 0.059,
+          "motionEnergy": 0.172,
+          "headNod": 0.082,
+          "headTilt": -0.007,
+          "smile": 0.25,
+          "browLift": 0.45,
+          "browFurrow": 0.15,
+          "jawOpen": 0.11,
+          "emotion": "neutral"
+        },
+        {
+          "t": 11.83,
+          "rms": 0.284,
+          "motionEnergy": 0.151,
+          "headNod": 0.079,
+          "headTilt": -0.008,
+          "smile": 0.18,
+          "browLift": 0.17,
+          "browFurrow": 0.12,
+          "jawOpen": 0.31,
+          "emotion": "confident"
+        },
+        {
+          "t": 12.62,
+          "rms": 0.232,
+          "motionEnergy": 0.124,
+          "headNod": 0.077,
+          "headTilt": -0.007,
+          "smile": 0.28,
+          "browLift": 0.4,
+          "browFurrow": 0.13,
+          "jawOpen": 0.25,
+          "emotion": "confident"
+        },
+        {
+          "t": 13.41,
+          "rms": 0.022,
+          "motionEnergy": 0,
+          "headNod": 0.077,
+          "headTilt": -0.007,
+          "smile": 0.01,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.02,
+          "emotion": "neutral"
+        },
+        {
+          "t": 14.2,
+          "rms": 0.024,
+          "motionEnergy": 0,
+          "headNod": 0.077,
+          "headTilt": -0.007,
+          "smile": 0.01,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.02,
+          "emotion": "neutral"
+        },
+        {
+          "t": 14.99,
+          "rms": 0.027,
+          "motionEnergy": 0,
+          "headNod": 0.077,
+          "headTilt": -0.007,
+          "smile": 0.01,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0.02,
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "cap-walk-5de4c59c",
+      "sourceFile": "Woman_walking_in_motion_capture_5de4c59c.mp4",
+      "title": "Walk Mocap · Athletic Stride",
+      "category": "walk_gait",
+      "capturedAtIso": "2026-12-18T07:56:08.911Z",
+      "durationSec": 10.03,
+      "beats": [
+        {
+          "timeSec": 0,
+          "emotions": [
+            {
+              "emotion": "neutral",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.75,
+          "cue": "Captured beat @ 0.0s (neutral)"
+        },
+        {
+          "timeSec": 1.74,
+          "emotions": [
+            {
+              "emotion": "neutral",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.75,
+          "cue": "Captured beat @ 1.7s (neutral)"
+        },
+        {
+          "timeSec": 3.47,
+          "emotions": [
+            {
+              "emotion": "neutral",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.75,
+          "cue": "Captured beat @ 3.5s (neutral)"
+        },
+        {
+          "timeSec": 5.21,
+          "emotions": [
+            {
+              "emotion": "vulnerable_sad",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.85,
+          "cue": "Captured beat @ 5.2s (vulnerable sad)"
+        },
+        {
+          "timeSec": 6.94,
+          "emotions": [
+            {
+              "emotion": "neutral",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.75,
+          "cue": "Captured beat @ 6.9s (neutral)"
+        },
+        {
+          "timeSec": 8.68,
+          "emotions": [
+            {
+              "emotion": "neutral",
+              "weight": 1
+            }
+          ],
+          "intensity": 0.75,
+          "cue": "Captured beat @ 8.7s (neutral)"
+        }
+      ],
+      "gait": {
+        "cadenceHz": 1.88,
+        "verticalBounce": 0.18,
+        "hipSway": 0.62,
+        "armSwing": 0.25,
+        "sampleCount": 24
+      },
+      "samples": [
+        {
+          "t": 0,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.013,
+          "headTilt": 0.087,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 0.43,
+          "rms": 0,
+          "motionEnergy": 0.238,
+          "headNod": 0.018,
+          "headTilt": 0.078,
+          "smile": 0.15,
+          "browLift": 0.17,
+          "browFurrow": 0.06,
+          "jawOpen": 0.09,
+          "emotion": "neutral"
+        },
+        {
+          "t": 0.87,
+          "rms": 0,
+          "motionEnergy": 0.28,
+          "headNod": 0.022,
+          "headTilt": 0.066,
+          "smile": 0.19,
+          "browLift": 0.26,
+          "browFurrow": 0.09,
+          "jawOpen": 0.11,
+          "emotion": "neutral"
+        },
+        {
+          "t": 1.3,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.022,
+          "headTilt": 0.066,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 1.74,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.022,
+          "headTilt": 0.066,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 2.17,
+          "rms": 0,
+          "motionEnergy": 0.328,
+          "headNod": 0.03,
+          "headTilt": 0.02,
+          "smile": 0.18,
+          "browLift": 0.26,
+          "browFurrow": 0.09,
+          "jawOpen": 0.11,
+          "emotion": "neutral"
+        },
+        {
+          "t": 2.6,
+          "rms": 0,
+          "motionEnergy": 0.279,
+          "headNod": 0.031,
+          "headTilt": 0.008,
+          "smile": 0.19,
+          "browLift": 0.22,
+          "browFurrow": 0.07,
+          "jawOpen": 0.11,
+          "emotion": "neutral"
+        },
+        {
+          "t": 3.04,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.031,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 3.47,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.031,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 3.9,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.031,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 4.34,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.031,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 4.77,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.031,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 5.21,
+          "rms": 0,
+          "motionEnergy": 0.382,
+          "headNod": 0.026,
+          "headTilt": 0.027,
+          "smile": 0.22,
+          "browLift": 0.56,
+          "browFurrow": 0.19,
+          "jawOpen": 0.13,
+          "emotion": "vulnerable_sad"
+        },
+        {
+          "t": 5.64,
+          "rms": 0,
+          "motionEnergy": 0.16,
+          "headNod": 0.025,
+          "headTilt": 0.025,
+          "smile": 0.16,
+          "browLift": 0.17,
+          "browFurrow": 0.06,
+          "jawOpen": 0.1,
+          "emotion": "neutral"
+        },
+        {
+          "t": 6.07,
+          "rms": 0,
+          "motionEnergy": 0.179,
+          "headNod": 0.038,
+          "headTilt": 0.017,
+          "smile": 0.15,
+          "browLift": 0.38,
+          "browFurrow": 0.13,
+          "jawOpen": 0.09,
+          "emotion": "neutral"
+        },
+        {
+          "t": 6.51,
+          "rms": 0,
+          "motionEnergy": 0.165,
+          "headNod": 0.035,
+          "headTilt": 0.013,
+          "smile": 0.14,
+          "browLift": 0.26,
+          "browFurrow": 0.09,
+          "jawOpen": 0.08,
+          "emotion": "neutral"
+        },
+        {
+          "t": 6.94,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.035,
+          "headTilt": 0.013,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 7.37,
+          "rms": 0,
+          "motionEnergy": 0.16,
+          "headNod": 0.036,
+          "headTilt": 0.01,
+          "smile": 0.11,
+          "browLift": 0.26,
+          "browFurrow": 0.09,
+          "jawOpen": 0.07,
+          "emotion": "neutral"
+        },
+        {
+          "t": 7.81,
+          "rms": 0,
+          "motionEnergy": 0.155,
+          "headNod": 0.038,
+          "headTilt": 0.008,
+          "smile": 0.15,
+          "browLift": 0.26,
+          "browFurrow": 0.09,
+          "jawOpen": 0.09,
+          "emotion": "neutral"
+        },
+        {
+          "t": 8.24,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.038,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 8.68,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.038,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 9.11,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.038,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 9.54,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.038,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        },
+        {
+          "t": 9.98,
+          "rms": 0,
+          "motionEnergy": 0,
+          "headNod": 0.038,
+          "headTilt": 0.008,
+          "smile": 0,
+          "browLift": 0,
+          "browFurrow": 0,
+          "jawOpen": 0,
+          "emotion": "neutral"
+        }
+      ]
+    }
+  ]
+}

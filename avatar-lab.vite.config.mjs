@@ -42,9 +42,10 @@ const basesBridge = {
 
 // Read-only: the designer's live body kit, and the reference sheets it shows in the wardrobe / hair libraries.
 const KIT = process.env.AVATAR_KIT_DIR ?? 'D:/Plajah Runtime/avatar/kit';
-// the look sheets, plus the head and face builder's turnaround sheets (the people its turntables show)
+const RIG_REFS_DIR = process.env.AVATAR_RIG_REFS_DIR ?? 'D:/plajah game assets deign from promtps/Plajah Charcter Rigger Refernces';
+// the look sheets, plus the head and face builder's turnaround sheets, plus the new Character Rigger References asset sheets
 const REFS = process.env.AVATAR_REFS_DIR ? [process.env.AVATAR_REFS_DIR]
-  : ['D:/plajah game assets deign from promtps/racer/Game Avatars & NPCs', 'D:/plajah game assets deign from promtps/racer/head and face builder'];
+  : ['D:/plajah game assets deign from promtps/racer/Game Avatars & NPCs', 'D:/plajah game assets deign from promtps/racer/head and face builder', RIG_REFS_DIR];
 const readOnly = (route, dirs, allow) => ({
   name: `avatar-lab-${route}`,
   configureServer(server) {
@@ -163,6 +164,65 @@ const playerSave = {
         res.statusCode = 400;
         res.end();
       }
+    });
+    // Persistent Plajah Motion, Acting & Emotional Performance Capture Dataset (`playkit/character/performanceDataset.json`)
+    server.middlewares.use('/__performance-dataset', async (req, res) => {
+      const fs = await import('node:fs');
+      const dsPath = 'playkit/character/performanceDataset.json';
+      if (req.method === 'GET') {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(fs.existsSync(dsPath) ? fs.readFileSync(dsPath) : JSON.stringify({ version: 1, clips: [] }));
+        return;
+      }
+      if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        fs.writeFileSync(dsPath, `${JSON.stringify(parsed, null, 2)}\n`);
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: true, count: Array.isArray(parsed?.clips) ? parsed.clips.length : 0 }));
+      } catch {
+        res.statusCode = 400;
+        res.end();
+      }
+    });
+    // Read-only media bridge for `Plajah Charcter Rigger Refernces` (sheets .jpg/.png + studio acting/walking/turntable .mp4 with Range streaming)
+    server.middlewares.use('/__rig-refs', async (req, res) => {
+      const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+      const fs = await import('node:fs');
+      if (rel === '') {
+        res.setHeader('Content-Type', 'application/json');
+        const files = fs.existsSync(RIG_REFS_DIR) ? fs.readdirSync(RIG_REFS_DIR).filter((f) => /\.(jpg|png|mp4|wav|mp3)$/i.test(f)) : [];
+        res.end(JSON.stringify(files));
+        return;
+      }
+      if (rel.includes('..') || !/^[^/\\]+\.(jpg|png|mp4|wav|mp3)$/i.test(rel)) { res.statusCode = 400; res.end(); return; }
+      const fullPath = `${RIG_REFS_DIR}/${rel}`;
+      if (!fs.existsSync(fullPath)) { res.statusCode = 404; res.end(); return; }
+      const stat = fs.statSync(fullPath);
+      const ext = rel.toLowerCase().split('.').pop();
+      const mime = ext === 'mp4' ? 'video/mp4' : ext === 'jpg' ? 'image/jpeg' : ext === 'png' ? 'image/png' : ext === 'wav' ? 'audio/wav' : 'audio/mpeg';
+      const range = req.headers.range;
+      if (range && ext === 'mp4') {
+        const m = /^bytes=(\d+)-(\d*)$/.exec(range);
+        if (m) {
+          const start = parseInt(m[1], 10);
+          const end = m[2] ? Math.min(stat.size - 1, parseInt(m[2], 10)) : stat.size - 1;
+          res.statusCode = 206;
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Content-Length', end - start + 1);
+          res.setHeader('Content-Type', mime);
+          fs.createReadStream(fullPath, { start, end }).pipe(res);
+          return;
+        }
+      }
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Length', stat.size);
+      res.setHeader('Content-Type', mime);
+      fs.createReadStream(fullPath).pipe(res);
     });
   },
 };

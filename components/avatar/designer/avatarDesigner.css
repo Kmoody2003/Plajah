@@ -170,3 +170,46 @@ button { font: inherit; color: inherit; }
 .ad-hsp-select:focus { border-color: var(--pj-cyan, #00daf3); }
 .ad-sheet-modal-foot .ad-btn--brand { flex: 0 0 auto; height: 38px; padding: 0 18px; font-size: 13px; }
 .ad-sheet-modal-foot .ad-btn--brand:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Studio Woman Character Rig Templates gallery + Emotional Performance Engine & Studio Dataset controls */
+.ad-tpl-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.ad-tpl-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 7px; border-radius: 14px;
+  min-width: 0; overflow: hidden;
+  border: 1px solid var(--ad-line); background: rgba(255, 255, 255, 0.03);
+  transition: border-color 0.16s, background 0.16s;
+}
+.ad-tpl-card.active {
+  background: linear-gradient(rgba(18, 14, 24, 0.94), rgba(18, 14, 24, 0.94)) padding-box, var(--pj-grad-brand) border-box;
+  border: 1.5px solid transparent;
+}
+.ad-tpl-thumb {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 10px;
+  overflow: hidden; background: #141218; cursor: pointer;
+}
+.ad-tpl-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ad-tpl-thumb em {
+  position: absolute; top: 5px; left: 5px; font-style: normal; font-size: 9.5px; font-weight: 800;
+  letter-spacing: 0.06em; padding: 2px 6px; border-radius: 99px;
+  background: rgba(2, 2, 6, 0.82); color: var(--pj-cyan, #00daf3); border: 1px solid rgba(255,255,255,0.12);
+}
+.ad-tpl-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ad-tpl-meta strong { font-size: 13px; font-weight: 800; color: var(--ad-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-tpl-meta small { font-size: 11px; color: var(--ad-dim); font-variant-numeric: tabular-nums; }
+.ad-tpl-meta span { font-size: 10.5px; color: var(--ad-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ad-tpl-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; }
+.ad-tpl-actions .ad-chip { height: 27px; padding: 0 4px; font-size: 10.5px; text-align: center; min-width: 0; white-space: nowrap; }
+.ad-tpl-fit { border-color: rgba(0, 218, 243, 0.32); color: var(--pj-cyan, #00daf3); }
+.ad-tpl-fit:hover { border-color: rgba(0, 218, 243, 0.8); color: #fff; }
+
+.ad-select {
+  width: 100%; border-radius: 12px; border: 1px solid var(--ad-line);
+  background: rgba(16, 14, 24, 0.92); color: var(--ad-text);
+  padding: 8px 10px; font: 600 12.5px Outfit, system-ui, sans-serif; outline: none; cursor: pointer;
+}
+.ad-select:focus { border-color: color-mix(in srgb, var(--ad-accent, #D40055) 65%, transparent); }
+.ad-studio-video-wrap {
+  margin-top: 10px; border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--ad-line); background: #07060a;
+}
+.ad-studio-video { display: block; width: 100%; max-height: 220px; background: #000; }
